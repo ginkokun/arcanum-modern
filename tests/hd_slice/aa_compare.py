@@ -2,6 +2,8 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -65,14 +67,82 @@ class Comparison(unittest.TestCase):
             self.assertEqual((row["all_paths_longest_gap_ms"],row["selected_unmeasured_ms"]), (20,0))
             self.assertEqual(result["summary"]["p99_ms"]["max_abs_paired_noise"], 0)
             self.assertNotIn("private target",json.dumps(result))
+            # Exercise the actual one-window CLI using the same trace as the pair reader.
+            def check(valid, reason=None):
+                proc = subprocess.run([sys.executable, aa.__file__, "preflight", route, folder],
+                                      text=True, capture_output=True)
+                self.assertEqual(proc.returncode, 0 if valid else 1, proc)
+                self.assertFalse(proc.stderr)
+                self.assertNotIn(tmp, proc.stdout)
+                self.assertNotIn("private", proc.stdout)
+                result = json.loads(proc.stdout)
+                self.assertIs(result["valid"], valid)
+                if reason:
+                    self.assertIn(reason, result["reason"])
+                return result
+
+            one = check(True)
+            self.assertEqual((one["intervals"],one["seconds"]), (3000,60))
+            self.assertEqual(one["trace_sha256"], result["runs"][-1]["trace_sha256"])
+            self.assertNotIn("summary", one)
+            markers = folder/"markers.json"
+            markers.unlink()
+            check(False, "missing")
+            for changes, reason in [
+                ({"settings": "a"*64}, "identity"),
+                ({"observations": receipt["observations"][:1]}, "missed/extra"),
+                ({"observations": [receipt["observations"][0], ["1:end-unchanged",off+91*NS,"private other"]]}, "state"),
+                ({"observations": [receipt["observations"][0], ["1:end-unchanged",off+92*NS,"private target"]]}, "action time")]:
+                markers.write_text(json.dumps(dict(receipt, **changes)))
+                check(False, reason)
+            markers.write_text(json.dumps(receipt))
+            route.write_text(json.dumps(dict(cfg, expected=list(expected))))
+            self.assertEqual(check(False, "uncalibrated")["stage"], "route")
+            route.write_text(json.dumps(cfg))
+            # Menu-only, orphan main presents, and just 1 s of main in a long TIG window.
+            menu = body.replace(",2,1,12,", ",1,1,12,")
+            rows = timeline([0, *times]).splitlines()
+            orphan = "\n".join([rows[0]] + [line.replace(",1,", ",0,", 1) for line in rows[2:]])+"\n"
+            for raw, reason in [(menu,"in-loop"), (orphan,"in-loop"),
+                                (body.replace(",2,1,12,", ",1,1,12,", 2950), "coverage"),
+                                (body.replace(",2,1,12,", ",private,1,12,", 1), "malformed")]:
+                trace.write_text(header+raw+"# end\n")
+                check(False, reason)
+
+            def orphan_after(n):
+                # Of 3000 complete intervals, leave only the first n inside the loop.
+                rows = body.splitlines()
+                rows[n+4:] = [r.replace(",1,", ",0,", 1) for r in rows[n+4:]]
+                trace.write_text(header+"\n".join(rows)+"\n# end\n")
+            orphan_after(1)
+            check(False, "coverage")
+            self.assertEqual(aa.run(folder, route, cfg, 2)[-1]["seconds"], 60)
+            orphan_after(2850)
+            edge = check(True)
+            self.assertEqual((edge["seconds"], edge["intervals"]), (57, 2850))
+            # Excluding the first endpoint leaves only 56.98 s.
+            trace.write_text(trace.read_text().replace(f"{start},1,", f"{start},0,"))
+            check(False, "coverage")
+            # A transition uses its own shorter cue window.
+            travel = aa.cues("transition")
+            route.write_text(json.dumps(dict(cfg, scene="transition", entry="cold",
+                                             expected={k:k for k,_ in travel})))
+            obs = [[k,off+(31+t)*NS,k] for (k,_),t in zip(travel, [0,5,6,7,8,9,19])]
+            markers.write_text(json.dumps(dict(receipt, route=aa.digest(route), observations=obs)))
+            trace.write_text(header+body+"# end\n")
+            self.assertEqual(check(True)["seconds"], 19)
+            route.write_text(json.dumps(cfg))
+            markers.write_text(json.dumps(receipt))
             trace.write_text(header+timeline(t+5_000_000 for t in times)+"# end\n")
             clipped = aa.run(folder,route,cfg,2)[-1]
             self.assertEqual((clipped["n"],clipped["longest_clipped_edge_ms"],clipped["selected_unmeasured_ms"]), (2999,15,20))
-            for raw, reason in [(header.replace("drops=0","drops=1")+body+"# end\n","saturated"), (header+body,"unsealed"),
+            for raw, reason in [(header.replace("1720x720","1280x800")+body+"# end\n","geometry"),
+                    (header.replace("drops=0","drops=1")+body+"# end\n","saturated"), (header+body,"unsealed"),
                     (header+timeline(times,step)+"# end\n","exclusive"),
                     (header+timeline([start-step,start,start+step,end+step])+"# end\n","boundary"),
                     (header+timeline([start-step,end-step,end,end+step])+"# end\n","boundary")]:
                 trace.write_text(raw)
+                check(False,reason)
                 with self.assertRaisesRegex(ValueError,reason):
                     aa.run(folder,route,cfg,2)
             trace.write_text((dirs[0]/"trace.csv").read_text().replace(" drops=","  drops="))

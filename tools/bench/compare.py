@@ -12,11 +12,16 @@ import time
 MANIFEST = Path(__file__).with_name("actions.json")
 PLAN = json.loads(MANIFEST.read_bytes())
 NS = 1_000_000_000
+MIN_MAIN_SECONDS = 57  # Non-transition coverage gate shared with slice_accept.
+
+
+class CaptureRejected(ValueError):
+    """Only protocol diagnostics (no input paths or observed states)."""
 
 
 def require(ok, reason):
     if not ok:
-        raise ValueError(reason)
+        raise CaptureRejected(reason)
 
 
 def digest(path):
@@ -46,7 +51,7 @@ def calibration(path):
     hz = route["fixed_hz"]
     require(hz is None or (type(hz) in (int, float) and 1 <= hz <= 1000), "unverified refresh: use null")
     expected = route["expected"]
-    require(set(expected) == {c for c, _ in cues(scene)} and
+    require(isinstance(expected, dict) and set(expected) == {c for c, _ in cues(scene)} and
             all(isinstance(v, str) and v.strip() for v in expected.values()), "uncalibrated checkpoint(s)")
     require(type(route["tolerance_ms"]) is int and 0 < route["tolerance_ms"] <= 2000, "invalid timing tolerance")
     return route
@@ -105,7 +110,7 @@ def metrics(d, hz):
     return result
 
 
-def run(folder, route_path, route, selected):
+def run(folder, route_path, route, selected, *, require_main=False):
     trace, receipt_path = folder/"trace.csv", folder/"markers.json"
     r = json.loads(receipt_path.read_bytes())
     require(r["mode"] == "manual" and r["route"] == digest(route_path) and
@@ -127,7 +132,7 @@ def run(folder, route_path, route, selected):
                   "other ui services sim autosave camera iso main_display late world window scroll move upload final present".split()}
         intervals, walls = [], {k: [] for k in stages}
         observed_scroll = left = right = False
-        previous = stream = first = last = None
+        previous = stream = prior_lid = first = last = None
         payload = longest = edge = serial = loop = 0
         for line in iter(f.readline, "# end\n"):
             require(line, "unsealed trace")
@@ -154,21 +159,25 @@ def run(folder, route_path, route, selected):
                 if previous < start or ns > end:
                     edge = max(edge, overlap)
                 elif stream == path == selected:
-                    intervals.append(overlap)
                     amount = int(row[ix["upload_bytes"]])
                     require(amount >= 0, "negative payload")
-                    payload += amount
                     parts = {k:int(row[i]) for k,i in stages.items()}
                     require(min(parts.values()) >= 0 and sum(parts.values()) <= overlap, "impossible exclusive work")
-                    for k, duration in parts.items():
-                        walls[k].append(duration)
-            previous, stream = ns, path
+                    # Preflight requires both main returns in gameplay; a loop may
+                    # advance between them. Still validate every row as in A/A.
+                    if not require_main or (path == 2 and prior_lid and lid):
+                        intervals.append(overlap)
+                        payload += amount
+                        for k, duration in parts.items():
+                            walls[k].append(duration)
+            previous, stream, prior_lid = ns, path, lid
         require(not f.read(1) and first is not None and start-first >= PLAN["settle_s"]*NS and
                 end <= last, "missing warmup, measurement boundary, or bad footer")
     require(left and right, "no successful returns bracketing window")
     require(edge <= NS/20, f"censored boundary stall: {edge/1e6:.3f} ms inside window; rerun")
     require(route["scene"] != "pan" or observed_scroll, "pan has no observed in-loop scroll work")
-    require(intervals and sum(intervals) > 0, "no measurable same-path interval")
+    require(sum(intervals) > 0, "no measurable in-loop main interval" if require_main
+            else "no measurable same-path interval")
     data = metrics(intervals, route["fixed_hz"])
     data.update(upload_MB_s=payload/data["seconds"]/1e6, bytes_per_flip=payload/len(intervals),
                 all_paths_longest_gap_ms=longest/1e6, longest_clipped_edge_ms=edge/1e6,
@@ -179,6 +188,29 @@ def run(folder, route_path, route, selected):
         values.sort()
         data.update({k[:-3]+f"_p{q}_ms": quantile(values,q)/1e6 for q in (95,99)})
     return (r["binary"], h["build"], h["flags"]), int(h["sync_mono"]), digest(trace), digest(receipt_path), data
+
+
+def preflight(route_path, folder):
+    """Check one sealed main-path capture; independence and noise require all pairs."""
+    stage = "route"
+    try:
+        route = calibration(route_path)
+        stage = "capture"
+        identity, _, trace, markers, stats = run(folder, route_path, route, 2, require_main=True)
+        require(route["scene"] == "transition" or stats["seconds"] >= MIN_MAIN_SECONDS,
+                "incomplete main coverage")
+        return dict(valid=True, scope="single main window", scene=route["scene"],
+                    logical=route["logical"], entry=route["entry"], binary_sha256=identity[0],
+                    trace_sha256=trace, markers_sha256=markers, route_sha256=digest(route_path),
+                    intervals=stats["n"], seconds=stats["seconds"])
+    except CaptureRejected as error:
+        reason = str(error)
+    except OSError:
+        reason = "missing or unreadable file"
+    except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, RecursionError):
+        # Native parser errors may include private filenames, column text or input values.
+        reason = "malformed data"
+    return dict(valid=False, stage=stage, reason=reason)
 
 
 def compare(route_path, folders, selected):
@@ -210,12 +242,19 @@ if __name__ == "__main__":
     rec = sub.add_parser("record")
     for name in ("route","binary","settings","markers"):
         rec.add_argument(name, type=Path)
+    check = sub.add_parser("preflight", help="check one main-path window before collecting more")
+    check.add_argument("route", type=Path)
+    check.add_argument("folder", type=Path, metavar="RUN")
     aa = sub.add_parser("aa")
     aa.add_argument("route", type=Path)
     aa.add_argument("folders", type=Path, nargs=10, metavar="RUN")
     aa.add_argument("--path", type=int, choices=(1,2), default=2)
     args = ap.parse_args()
     try:
+        if args.command == "preflight":
+            report = preflight(args.route, args.folder)
+            print(json.dumps(report, allow_nan=False))
+            sys.exit(0 if report["valid"] else 1)
         if args.command == "aa":
             print(json.dumps(compare(args.route, args.folders, args.path), indent=2, allow_nan=False))
         elif args.command == "record":

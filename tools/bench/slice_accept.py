@@ -118,7 +118,7 @@ def qualify(root):
                 mode = ("HD" if size == PRIMARY else "control") if candidate else "Classic"
                 w, h = map(int, size.split("x"))
                 payload = stats["bytes_per_flip"]
-                bench.require(scene == "transition" or stats["seconds"] >= 57, "incomplete coverage")
+                bench.require(scene == "transition" or stats["seconds"] >= bench.MIN_MAIN_SECONDS, "incomplete coverage")
                 if mode != "HD":
                     bench.require(payload == w*h*4, "unexpected physical control")
                 else:
