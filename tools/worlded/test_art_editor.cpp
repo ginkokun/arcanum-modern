@@ -100,9 +100,79 @@ void gui() {
     require(window.windowTitle().startsWith("étude.art"),"Decomposed game resource path");window.close();
     std::cout<<"GUI: direction edits, mirroring, crosshair drag, zoom and atomic save passed\n";
 }
+void hdItem(const QString& python,const QString& builder) {
+    QTemporaryDir tmp;
+    const auto root=tmp.filePath("fixture"), store=tmp.filePath("store");
+    require(tmp.isValid() && QDir(root).mkpath("data/art"),"HD fixture");
+    const auto source=Art::create(1,13,{},{{10,8,0,-2,7,-4,5}},{Bytes(80,2)});
+    const auto& original=source.encode();
+    QByteArray bytes(reinterpret_cast<const char*>(original.data()),qsizetype(original.size()));
+    QFile file(root+"/data/art/item.art");
+    require(file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size(),"HD source");
+    file.close();
+    const auto sha=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+    const auto witness=sha+"@data/art/item.art";
+    ArtWindow editor;
+    editor.setInstallation(root);
+    editor.openResource("art/item.art");
+    QImage rgba(20,16,QImage::Format_RGBA8888);
+    for(int y=0;y<16;++y) for(int x=0;x<20;++x)
+        rgba.setPixel(x,y,qRgba(x+1,y+2,71,(20*y+x)%256));
+    auto encode=[](const QImage& image) {
+        QBuffer b;
+        require(b.open(QIODevice::WriteOnly) && image.save(&b,"PNG"),"HD fixture PNG");
+        return b.data();
+    };
+    auto build=[&](const QByteArray& png) {
+        return store+"/"+editor.exportHdItem(png,witness,store,python,builder);
+    };
+    const auto input=encode(rgba);
+    rejects([&]{ build(encode(rgba.copy(0,0,19,16))); });
+    rejects([&]{ build(encode(rgba.convertToFormat(QImage::Format_RGB32))); });
+    rejects([&]{ editor.exportHdItem(input,"wrong",store,python,builder); });
+    rejects([&]{ editor.exportHdItem(input,sha+"@wrong.art",store,python,builder); });
+    require(!QFile::exists(store),"Invalid HD input staged a pack");
+    const auto pack=build(input);
+    require(pack==build(input),"Identical input did not reproduce a version");
+    QFile manifest(pack+"/manifest.json");
+    require(manifest.open(QIODevice::ReadOnly),"HD manifest missing");
+    const auto doc=QJsonDocument::fromJson(manifest.readAll()).object();
+    const auto resources=doc["resources"].toArray();
+    const auto r=resources.at(0).toObject();
+    const auto frames=r["frames"].toArray();
+    const auto f=frames.at(0).toObject();
+    require(doc["schema_version"]==1 && resources.size()==1 && r["art_path"]=="art/item.art"
+        && r["source_sha256"]==sha && r["scale"]==2 && r["fps"]==13 && r["action_frame"]==0
+        && frames.size()==1 && f["rotation"]==0 && f["frame"]==0 && f["palette"]==0
+        && f["logical_size"].toArray()==QJsonArray{10,8} && f["anchor"].toArray()==QJsonArray{-2,7}
+        && f["offset"].toArray()==QJsonArray{-4,5},"Changed HD metadata");
+    QImage result(pack+"/"+f["image"].toString());
+    result=result.convertToFormat(QImage::Format_RGBA8888);
+    require(result.size()==rgba.size(),"Wrong exported image size");
+    for(int y=0;y<16;++y) for(int x=0;x<20;++x)
+        require(result.pixel(x,y)==rgba.pixel(x,y),"Lost straight RGBA pixels");
+    if (qEnvironmentVariableIsSet("ARC_HD_MANIFEST_PROBE")) {
+        QProcess probe;
+        probe.start(qEnvironmentVariable("ARC_HD_MANIFEST_PROBE"),{pack});
+        require(probe.waitForStarted(),"Cannot start runtime reader");
+        probe.closeWriteChannel();
+        require(probe.waitForFinished() && probe.exitCode()==0 &&
+            probe.readAllStandardOutput().startsWith("arc-pilot\nready\n"),"v1 runtime reader rejected editor pack");
+        std::cout<<"Runtime v1 reader accepted the editor pack\n";
+    }
+    rgba.setPixel(0,0,qRgba(9,8,7,127));
+    require(pack!=build(encode(rgba)),"Edited pixels reused the old pack");
+    require(file.open(QIODevice::ReadOnly) && file.readAll()==bytes && !QFile::exists(store+"/active"),
+        "Export changed source or activated a pack");
+}
+
 int main(int argc,char** argv) {
     QApplication app(argc,argv);
     try {
+        if (argc==4 && QString::fromLocal8Bit(argv[1])=="--hd-item") {
+            hdItem(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]));
+            return 0;
+        }
         formats();pngs();gui();
         auto args=app.arguments();auto game=args.indexOf("--game");
         if(game>=0 && game+1<args.size()) {

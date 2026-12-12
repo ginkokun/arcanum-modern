@@ -26,3 +26,16 @@ Activate swaps STORE/active [current, previous?] without editing settings. Use r
 For private transfer, copy VERSION/ and VERSION.json (receipt) to a store with empty .arc-hd-store marker, not active;
 verify on target. `python3 build/source-plan/arc-hd.py uninstall STORE VERSION` removes only that managed version.
 Removing the current version returns to Classic. Keep all data outside git and release packages.
+
+### ART Editor bridge (build tree only)
+
+For one witnessed, locally owned static item (one stored rotation, one frame,
+only palette 0), the ART Editor backend accepts a 2× RGBA8 PNG. Untagged input
+is treated as sRGB. It sends tightly packed straight RGBA8 rows on stdin to
+the existing builder's `editor` recipe. The same bytes must be supplied for
+verification. Export builds a version only; it never activates it. No UI yet.
+
+With `WORLDED_BUILD_GUI=ON`, build `art-editor-check` on Linux or macOS.
+Run `ctest -R '^art_editor_hd$' --output-on-failure` in the build directory.
+On Linux set `ARC_HD_MANIFEST_PROBE` to an absolute path to the engine's
+`check-hd-manifest` to pass the editor-produced pack to the v1 reader too.
