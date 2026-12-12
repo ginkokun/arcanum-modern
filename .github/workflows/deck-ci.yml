@@ -154,6 +154,7 @@ jobs:
           python3 tools/bench/slice_accept_test.py
       - name: Check isolated HD + Bench package without game assets
         run: |
+          bash tests/test_deck_bench_mounts.sh
           sha256sum dist/ArcanumModern*.zip build/linux-x64/{CMakeCache.txt,arcanum-ce} > "$RUNNER_TEMP/regular.sha256"
           bash tools/deck/bench-package.sh
           sha256sum --check "$RUNNER_TEMP/regular.sha256"

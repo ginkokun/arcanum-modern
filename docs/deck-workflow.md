@@ -86,7 +86,13 @@ them, rebuild it once from the checkout (use the configured tag if different):
 podman build -t localhost/arcanum-deck-sdk:2 -f tools/deck/Containerfile tools/deck
 ```
 
-This configures `build/linux-x64-bench` with both `ARC_HD_SLICE` and `ARC_BENCH`
+This command mounts only the selected source tree and required Git metadata
+read-only, with write access to its `build/{linux-x64-bench,launcher,uap-tools}`
+and `dist/bench` directories. No shared workspace, backups or Go cache are mounted.
+Use a dedicated worktree free of private files. A first build needs network access
+for source dependencies.
+
+It configures `build/linux-x64-bench` with both `ARC_HD_SLICE` and `ARC_BENCH`
 ON. Static PNG/zlib and initial-exec TLS keep the normal Linux package checks
 in force. The command checks both cache entries, runs package and runtime tests,
 then reports the engine and ZIP SHA-256 in the evidence log. It does not install
