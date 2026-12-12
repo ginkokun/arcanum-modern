@@ -84,8 +84,12 @@ without a verified `inventory.json` is not accepted. The inventory includes comp
 group IDs and file hashes. The transferable private cache contains the stock
 receipt, manifest and straight RGBA8 PNGs with explicit sRGB. Recheck with
 `verify --out` and the same kit, SPEC and witnesses; an absent work directory is
-allowed. Use the original builder for pre-change versions (its script hash is part
-of the identity). No `active` pointer is created. Cleanup requires the exact job,
+allowed. This check pins the exact kit; a different platform cannot reuse its lock.
+For stock Linux target verification, use the matching Git revision and run
+`python3 build/source-plan/arc-hd.py verify EXPORT/cache ROOT Arcanum nearest SPEC --owned-local`
+against independent target witnesses. Require the exported version on stdout.
+Windows native source identity uses LF regardless of CRLF checkout. Use the original
+builder for pre-change versions (its script hash is part of the identity). No `active` pointer is created. Cleanup requires the exact job,
 verified independent export and no extra entries. It never removes the export.
 
 ## Developer check (Linux)
@@ -95,9 +99,11 @@ cmake -S tools/worlded -B build/source-plan
 cmake --build build/source-plan --target arc-hd
 python3 tools/hd-production-kit/assemble.py build/source-plan /tmp/hd-test-kit
 # Use the assembly lock_sha256 as HD_LOCK. Add --probe /absolute/path/to/check-hd-group for TIG.
-python3 -I -B /tmp/hd-test-kit/smoke.py --lock-sha256 "$HD_LOCK"
+python3 -I -B /tmp/hd-test-kit/smoke.py --lock-sha256 "$HD_LOCK" --stock-builder build/source-plan/arc-hd.py
 ```
 
+PR CI compares the Windows version and SHA-256 of the entire cache file map
+with stock-verified Linux output without publishing any files.
 The optional Linux probe checks real TIG static rendering and action group
 decode/fallback, not just manifest indexing. Only 2× sRGB is targeted.
 No claims about gameplay, animation quality, physical display or throughput.

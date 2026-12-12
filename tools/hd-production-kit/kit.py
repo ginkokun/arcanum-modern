@@ -143,7 +143,8 @@ def run(args):
     if command == "export":
         require(not out.exists(), "export to a new directory")
     builder = runpy.run_path(str(KIT / "arc-hd.py"))
-    target, _, required = builder["plan"](args.input, "Arcanum", "nearest", args.spec)
+    target, _, required = builder["plan"](args.input, "Arcanum", "nearest", args.spec,
+                                              scanner_stderr=subprocess.PIPE)
     version = hashlib.sha256(encode(target)).hexdigest()
     free = shutil.disk_usage(work.parent).free
     groups = target["groups"]

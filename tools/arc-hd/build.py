@@ -108,7 +108,7 @@ def folder(path, create):
     if create: path.mkdir(mode=0o700, exist_ok=True)
     check(not path.is_symlink() and path.is_dir(), path)
 
-def plan(root, module, recipe, spec, editor=None):
+def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None):
     check(recipe in ('nearest', 'corners', 'chart', 'editor'), 'unknown recipe')
     groups, seen, size, count = {}, set(), 0, 0
     picks = json.loads(read(Path(spec), 1<<20))
@@ -122,7 +122,7 @@ def plan(root, module, recipe, spec, editor=None):
         check(isinstance(members,list) and 1 <= len(members) <= 64
               and all(isinstance(m,list) and len(m)==2 for m in members), 'bad group')
         cmd = [here.with_name('arc-hd.exe' if os.name == 'nt' else 'arc-hd'),'plan',root,module,family,*sum(members, [])]
-        result = json.loads(subprocess.check_output(cmd))
+        result = json.loads(subprocess.check_output(cmd, stderr=scanner_stderr))
         by_path = {r['art_path']:r for r in result['resources']}
         group = [by_path[path] for path,witness in members]
         check(result['runtime_verified'] and not seen.intersection(by_path), 'duplicate or unverified')

@@ -49,7 +49,7 @@ def runtime(probe, source, pack, tmp):
     assert decode("3") == b"original\n"
 
 
-def exercise(tmp, kit, pin, probe):
+def exercise(tmp, kit, pin, probe, stock):
     source, spec, work, export = [tmp / n for n in ("source", "groups.json", "work", "export")]
     fixture(source, spec)
     prefix = ([kit / "hd-kit.cmd"] if os.name == "nt" else
@@ -59,6 +59,8 @@ def exercise(tmp, kit, pin, probe):
         result = subprocess.run([*prefix, command, "--lock-sha256", lock, "--owned-local",
                                  "--input", source, "--spec", spec, "--work", job, *extra],
                                 capture_output=True, timeout=60)
+        if fail:
+            assert not result.stderr and b".art" not in result.stdout, "private diagnostic escaped"
         rows = [json.loads(line) for line in result.stdout.splitlines()]
         assert rows and rows[-1]["event"] == ("error" if fail else "ok"), result
         assert bool(result.returncode) == fail, result
@@ -148,7 +150,16 @@ def exercise(tmp, kit, pin, probe):
     assert not work.exists() and index.read_bytes() == copy and spec.read_bytes() == original
     assert (export / "cache" / version / "manifest.json").read_bytes() == baseline
     cli("verify", "--out", export)  # transferable with no workspace
-    print(json.dumps(dict(event="smoke_pass", version=version, images=34, tig=bool(probe))))
+    if stock:
+        target = subprocess.check_output([sys.executable, "-I", "-B", stock, "verify",
+                                          export / "cache", source, "Arcanum", "nearest",
+                                          spec, "--owned-local"])
+        assert target.decode().strip() == version
+    # Covers versioned paths, receipt, manifest and every PNG, not the host-specific kit.
+    file_map = json.dumps(json.loads(copy)["files"], sort_keys=True).encode()
+    print(json.dumps(dict(event="smoke_pass", version=version, images=34, tig=bool(probe),
+                          stock_verified=bool(stock), cache_sha256=hashlib.sha256(file_map).hexdigest(),
+                          manifest_sha256=hashlib.sha256(baseline).hexdigest())))
 
 
 if __name__ == "__main__":
@@ -157,7 +168,8 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--lock-sha256", required=True)
     cli.add_argument("--probe", type=Path, help="optional Linux check-hd-group")
+    cli.add_argument("--stock-builder", type=Path, help="stock Linux arc-hd.py to verify the transfer")
     args = cli.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         exercise(Path(temp), Path(__file__).resolve().parent, args.lock_sha256,
-                 args.probe.resolve() if args.probe else None)
+                 args.probe.resolve() if args.probe else None, args.stock_builder)
