@@ -315,6 +315,7 @@ int tig_video_flip(void)
         published.reason = SDL_GetAtomicInt(&device_lost) ? HD_RESET : HD_HELD;
         return TIG_ERR_GENERIC;
     }
+    if (!next.hd) hd_targets_classic_presented();
     published = next;
     if (!published.hd) hd_release_texture();
     hd_switched();

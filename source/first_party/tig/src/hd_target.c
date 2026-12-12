@@ -40,6 +40,7 @@ bool hd_targets_pending(void) {
     return false;
 }
 static uint64_t serial, rejections;
+static bool rejected;
 
 static void clear(Slot *slot)
 {
@@ -56,6 +57,7 @@ void hd_targets_configure(size_t bytes, int renderer_axis)
     axis = SDL_clamp(renderer_axis, 0, 16384);
     in_window = suspended = false;
     rejections = 0;
+    rejected = false;
 }
 
 size_t hd_targets_bytes(void) { return used; }
@@ -158,7 +160,7 @@ void hd_target_finish(SDL_Surface *s, uint64_t order, bool overwrite)
     if (!slot || !slot->pending || slot->target.order != order) return;
     HdTarget *t = &slot->target;
     slot->pending = false;
-    t->valid = !rejections && (slot->was_valid || (overwrite && t->clip.w == t->w && t->clip.h == t->h));
+    t->valid = !rejected && (slot->was_valid || (overwrite && t->clip.w == t->w && t->clip.h == t->h));
 }
 
 bool hd_targets_follow(SDL_Surface *src, SDL_Surface *dst)
@@ -167,10 +169,21 @@ bool hd_targets_follow(SDL_Surface *src, SDL_Surface *dst)
 }
 
 uint64_t hd_targets_rejections(void) { return rejections; }
+bool hd_targets_rejected(void) { return rejected; }
+
+void hd_targets_classic_presented(void)
+{
+    if (!rejected) return;
+    /* Discard even writes begun after the fault. All targets stay invalid
+     * until a new full overwrite; a late acknowledgement cannot repair them. */
+    for (size_t i = 0; i < SDL_arraysize(slots); ++i) slots[i].pending = false;
+    rejected = false;
+}
 
 void hd_targets_reject(void)
 {
     /* A later full overwrite must not hide an unsupported operation this frame. */
+    rejected = true;
     if (rejections != UINT64_MAX) ++rejections;
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) {
         slots[i].target.valid = false;

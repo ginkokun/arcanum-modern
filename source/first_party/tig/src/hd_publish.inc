@@ -80,7 +80,7 @@ static bool hd_current(const HdPublication *frame) {
     if (!frame->hd) return true;
     const HdTarget *t = hd_target_get(tig_video_state.surface);
     return !hd_live_failed() && t && t->valid && t->generation == frame->generation && t->order == frame->order
-        && !hd_targets_pending() && !hd_targets_rejections();
+        && !hd_targets_pending() && !hd_targets_rejected();
 }
 static bool hd_fits(SDL_Renderer *r, const HdTarget *t) {
     SDL_FRect d;
@@ -113,7 +113,7 @@ static bool hd_publish_frame(HdPublication *next) {
     const HdTarget *t = hd_target_get(s);
     if (live.attempted && (!hd_targets_enabled() || hd_live_failed())) next->reason = HD_PACK;
     else if (!hd_targets_enabled()) next->reason = HD_CLASSIC;
-    else if (hd_targets_rejections() || slide_overlay || (native_overlay && native_overlay != world_ui)
+    else if (hd_targets_rejected() || slide_overlay || (native_overlay && native_overlay != world_ui)
         || (cursor_overlay && cursor_overlay != world_cursor)) next->reason = HD_REJECTED;
     else if (!t || !t->valid || hd_targets_pending()) next->reason = HD_INCOMPLETE;
     else if (!hd_fits(r, t)) next->reason = HD_OUTPUT;

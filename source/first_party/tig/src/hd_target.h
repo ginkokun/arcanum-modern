@@ -37,7 +37,9 @@ void hd_target_release(SDL_Surface *logical);
 void hd_targets_window(bool composing);
 bool hd_targets_follow(SDL_Surface *src, SDL_Surface *dst);
 void hd_targets_reject(void);
-uint64_t hd_targets_rejections(void); /* sticky until a fresh configuration */
+uint64_t hd_targets_rejections(void); /* diagnostic total since configuration */
+bool hd_targets_rejected(void); /* current candidate only */
+void hd_targets_classic_presented(void);
 void hd_target_legacy(SDL_Surface *src, SDL_Surface *dst, const TigRect *rect);
 
 /* Begin only a participating physical write. On success acknowledge its saved

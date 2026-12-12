@@ -2,6 +2,59 @@ static int overlays, reads;
 static bool reset_at_cursor;
 static SDL_Surface *base_capture;
 static SDL_Texture *marker;
+static void verify_solid(SDL_Surface *box, int reason, uint32_t color) {
+    uint64_t serial = published.serial;
+    int before = present_count, tick = frame;
+    CHECK(!tig_video_flip() && present_count == before+1 && published.serial == serial+1 && frame == tick);
+    CHECK(published.reason == reason && published.hd == (reason == HD_READY));
+    for (int y = 0; y < 2*HEIGHT; ++y) {
+        uint32_t *p = (uint32_t *)((Uint8 *)box->pixels + y*box->pitch);
+        for (int x = 0; x < 2*WIDTH; ++x) CHECK((p[1+x] & 0xffffff) == color);
+    }
+}
+static void test_reject_recovery(SDL_Surface *front, SDL_Surface *box) {
+    TigVideoBuffer dst = {.surface=front, .frame=world.frame};
+    TigVideoBuffer small = {.surface=SDL_CreateSurface(3,2,front->format), .frame={0,0,3,2}};
+    TigVideoBuffer clean = {.surface=SDL_CreateSurface(WIDTH,HEIGHT,front->format), .frame=world.frame};
+    TigVideoBufferBlitInfo stretch = {.src_video_buffer=&small, .src_rect=&small.frame,
+        .dst_video_buffer=&dst, .dst_rect=&dst.frame};
+    TigVideoBufferBlitInfo copy = {.src_video_buffer=&clean, .src_rect=&clean.frame,
+        .dst_video_buffer=&dst, .dst_rect=&dst.frame};
+    CHECK(small.surface && clean.surface && !tig_video_buffer_fill(&small,NULL,0x862419)
+        && !tig_video_buffer_fill(&clean,NULL,0x674529));
+    CHECK(hd_target_get(front) && hd_target_get(front)->valid);
+    uint64_t generation = hd_target_get(front)->generation;
+    CHECK(!tig_video_buffer_blit(&stretch) && !hd_failed_count && !hd_front_incomplete);
+    verify_solid(box,HD_REJECTED,0x862419);
+    CHECK(!tig_video_buffer_blit(&copy));
+    verify_solid(box,HD_READY,0x674529);
+    CHECK(published.generation == generation && hd_targets_rejections() == 1);
+
+    /* A failed flip is not a boundary. Even a full write in A cannot recover A. */
+    CHECK(!tig_video_buffer_blit(&stretch));
+    int before = present_count;
+    fail_uploads = 1;
+    CHECK(tig_video_flip() && published.reason == HD_HELD && present_count == before);
+    CHECK(!tig_video_buffer_blit(&copy) && !hd_target_get(front)->valid);
+    const HdTarget *late = hd_target_begin(front,NULL);
+    CHECK(late);
+    uint64_t stale = late->order;
+    verify_solid(box,HD_REJECTED,0x674529);
+    hd_target_finish(front,stale,true);
+    CHECK(!hd_target_get(front)->valid && !hd_targets_pending());
+    verify_solid(box,HD_INCOMPLETE,0x674529);
+    CHECK(SDL_SetSurfaceClipRect(front,&(SDL_Rect){1,0,WIDTH-1,HEIGHT}) && !tig_video_buffer_blit(&copy));
+    CHECK(SDL_SetSurfaceClipRect(front,NULL));
+    verify_solid(box,HD_INCOMPLETE,0x674529);
+    /* A tracked, invalid input is not a clean original, even for an opaque copy. */
+    CHECK(!tig_video_blit(&world,&world.frame,&dst.frame));
+    verify_solid(box,HD_REJECTED,0x102030);
+    CHECK(hd_targets_rejections() == 3 && !tig_video_fill(NULL,0xabc123));
+    verify_solid(box,HD_READY,0xabc123);
+    SDL_DestroySurface(small.surface);
+    SDL_DestroySurface(clean.surface);
+    fputs("PASS: rejected frame falls back once; only a new complete overwrite restores HD\n",stderr);
+}
 static void capture(SDL_Renderer *r) {
     base_capture = SDL_RenderReadPixels(r, NULL);
     CHECK(base_capture && base_capture->w == WIDTH*2 && base_capture->h == HEIGHT*2);
@@ -15,7 +68,8 @@ static void native_cursor(SDL_Renderer *r) {
 }
 static void read_world(SDL_Renderer *r) {
     unsigned color;
-    CHECK(++reads == 1 && !tig_video_buffer_get_pixel_color(&world,0,0,&color) && color == 0x102030 && hd_targets_rejections());
+    CHECK(!hd_targets_rejected() && ++reads == 1 && !tig_video_buffer_get_pixel_color(&world,0,0,&color)
+        && color == 0x102030 && hd_targets_rejected());
     capture(r);
 }
 static void verify_frame(SDL_Surface *output, int reason) {
@@ -114,6 +168,11 @@ static void test_publish(SDL_Surface *front) {
     fail_uploads = 2;
     CHECK(tig_video_flip() && !fail_uploads && published.reason == HD_HELD && present_count == before);
     verify_frame(box,HD_READY);
+    native_overlay = cursor_overlay = NULL;
+    test_reject_recovery(front,box);
+    CHECK(!tig_video_buffer_fill(&world,NULL,0x102030) && !tig_video_blit(&world,&world.frame,&world.frame));
+    CHECK(!tig_video_fill(&(TigRect){2,1,1,1},0x456789));
+    cursor_overlay = native_cursor;
     native_overlay = read_world; verify_frame(box,HD_REJECTED);
     native_overlay = cursor_overlay = NULL;
     hd_targets_configure(0,0);
