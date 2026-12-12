@@ -43,6 +43,12 @@ with tempfile.TemporaryDirectory() as tmp:
         Path('art/'+winner).write_bytes(art(rot))
         a,b = pack(first,rot,winner,10), pack(second,rot,winner,90)
         manifest(first,a); manifest(second,b)
+        if rot == 1:
+            version = Path("0"*64)
+            manifest(version, pack(version,rot,winner,20))
+            Path("active").write_text(json.dumps([str(version)]))
+            subprocess.run([probe,"0","1000000","1000000","1024","1"], check=True,
+                env=dict(os.environ, ARC_TEST_LIVE="1", ARC_HD_STORE=tmp), capture_output=True)
         def run(base, p=0, cap=1000000, stage=1000000, axis=1024):
             q=subprocess.run([probe,str(p),str(cap),str(stage),str(axis),str(rot)],capture_output=True,check=True)
             expected = ['original'] if base is None else [str(base+i) for i in range(rot*3)]

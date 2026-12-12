@@ -209,6 +209,28 @@ size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count
     return used;
 }
 
+/* Resolve only the active slot under a pinned store. */
+bool hd_manifest_active(HdManifest *out, const char *store) {
+    if (!store || !*store) return false;
+    int fd = open(store, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    FILE *fp = open_beneath(fd, "active");
+    struct stat st;
+    json_t *list = fp && !fstat(fileno(fp), &st) && st.st_size <= 256 ? read_document(fp) : NULL;
+    if (fp) fclose(fp);
+    const char *version = json_string_value(json_array_get(list, 0));
+    const char *prev = json_string_value(json_array_get(list, 1));
+    bool ok = false;
+    if (version && digest(version) && (json_array_size(list) == 1
+        || (json_array_size(list) == 2 && prev && digest(prev)))) {
+        char path[128]; const char *root = path;
+        snprintf(path, sizeof(path), "/proc/self/fd/%d/%s", fd, version);
+        ok = hd_manifests_load(out, &root, 1) == 1;
+    }
+    json_decref(list); close(fd);
+    return ok;
+}
+
 void hd_manifest_close(HdManifest *pack)
 {
     if (pack->root_fd >= 0) close(pack->root_fd);

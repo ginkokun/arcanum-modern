@@ -6,10 +6,26 @@
 
 #define MIB ((size_t)1024 * 1024)
 static struct { HdManifest *roots; size_t count, limit, stage, used; int axis; } cfg;
+static uint64_t epoch;
+static bool failed;
+static HdManifest active = {.root_fd=-1};
+bool hd_live_failed(void) { return failed; }
+size_t hd_live_bytes(void) { return cfg.used; }
+bool hd_live_pack(bool enable, int axis) {
+    ++epoch;
+    failed = false;
+    if (hd_groups_enabled()) hd_groups_configure(NULL,0,0,0,0);
+    hd_manifest_close(&active);
+    active = (HdManifest){.root_fd=-1};
+    if (!enable || !hd_manifest_active(&active, SDL_getenv("ARC_HD_STORE"))) return false;
+    hd_groups_configure(&active,1,128*MIB,64*MIB,axis);
+    return true;
+}
 
-struct HdGroup { size_t refs, charge; int rot, count; HdImage images[]; };
+struct HdGroup { uint64_t epoch; size_t refs, charge; int rot, count; HdImage images[]; };
 typedef struct { int32_t w, h, encoded, x, y, dx, dy; } HdGeometry;
 struct HdSource {
+    uint64_t epoch;
     char path[TIG_MAX_PATH], sha[65];
     int rot, count, fps, action, tried;
     HdGroup *groups[4];
@@ -40,7 +56,7 @@ HdSource *hd_source_prepare(const char *winner, const HdStamp stamp) {
     while (i < cfg.count && !json_object_get(cfg.roots[i].by_art, path)) ++i;
     if (i == cfg.count) return NULL;
     TigFile *stream = hd_verified_open(winner, stamp);
-    if (!stream) return NULL;
+    if (!stream) { failed = true; return NULL; }
     HdStamp current;
     int n = tig_file_filelength(stream);
     uint8_t *bytes = NULL;
@@ -55,9 +71,11 @@ HdSource *hd_source_prepare(const char *winner, const HdStamp stamp) {
     if (count < 1 || count > 4096 || h[2]!=8) goto done;
     size_t geom=rot*count*sizeof(HdGeometry), charge=sizeof(*s)+geom;
     if (offset+geom>(size_t)n || !fits(charge) || !(s=calloc(1,charge))) goto done;
+    s->epoch = epoch;
     strcpy(s->path,path); hash(s->sha,bytes,n); memcpy(s->geometry,bytes+offset,geom);
     s->rot=rot; s->count=count; s->fps=h[1]; s->action=h[7]; cfg.used+=charge;
 done:
+    if (!s) failed = true;
     free(bytes); tig_file_fclose(stream);
     return s;
 }
@@ -142,6 +160,7 @@ static HdGroup *load(HdManifest *root, HdSource *s, int palette) {
     size_t i, charge = sizeof(HdGroup) + n * sizeof(HdImage);
     HdGroup *g = fits(charge) ? calloc(1, charge) : NULL;
     if (!g) return NULL;
+    g->epoch = epoch;
     g->rot = s->rot; g->count = s->count; g->refs = 1; g->charge = charge; cfg.used += charge;
     json_array_foreach(json_object_get(r,"frames"), i, f) {
         if (num(f,"palette") != palette) continue;
@@ -164,10 +183,11 @@ miss:
 }
 
 HdGroup *hd_group_pin(HdSource *s, int p) {
-    if (!s || p < 0 || p >= 4) return NULL;
+    if (!s || s->epoch != epoch || p < 0 || p >= 4) return NULL;
     if (!(s->tried & (1 << p))) {
         s->tried |= 1 << p;
         for (size_t i = 0; i < cfg.count && !s->groups[p]; ++i) s->groups[p] = load(&cfg.roots[i], s, p);
+        if (!s->groups[p]) failed = true;
         if (!s->groups[p]) fprintf(stderr, "HD: no complete sequence for %s palette %d\n", s->path, p);
     }
     if (s->groups[p]) ++s->groups[p]->refs;
@@ -175,5 +195,5 @@ HdGroup *hd_group_pin(HdSource *s, int p) {
 }
 
 const HdImage *hd_group_frame(const HdGroup *g, int d, int f) {
-    return g && d >= 0 && d < g->rot && f >= 0 && f < g->count ? &g->images[d*g->count+f] : NULL;
+    return g && g->epoch == epoch && d >= 0 && d < g->rot && f >= 0 && f < g->count ? &g->images[d*g->count+f] : NULL;
 }

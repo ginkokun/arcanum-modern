@@ -14,9 +14,14 @@ typedef struct HdPublication {
     uint64_t serial, generation, order; /* last successful present; zero serial means none */
     bool hd;
     enum { HD_CLASSIC, HD_READY, HD_INCOMPLETE, HD_REJECTED, HD_OUTPUT,
-        HD_TEXTURE, HD_RESET, HD_HELD } reason; /* last attempt */
+        HD_TEXTURE, HD_RESET, HD_HELD, HD_PACK } reason; /* last attempt */
 } HdPublication;
 HdPublication tig_video_publication(void);
+bool tig_video_hd_desired(void);
+void tig_video_hd_request(bool hd);
+bool tig_video_hd_pending(void);
+void tig_video_hd_begin(void);
+void tig_video_hd_redrawn(void);
 typedef void (*HdLayer)(SDL_Renderer *);
 void tig_video_world_layers(HdLayer ui, HdLayer cursor);
 #endif

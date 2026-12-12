@@ -35,6 +35,53 @@ static void verify_frame(SDL_Surface *output, int reason) {
     }
     SDL_DestroySurface(base_capture);
 }
+static void draw_live(GameDrawInfo *d) {
+    CHECK((*d->rects)->rect.width == WIDTH && (*d->rects)->rect.height == HEIGHT && tig_video_flip());
+    CHECK(!tig_video_buffer_fill(&world,NULL,0x10202f+live.generation));
+}
+static void test_live(SDL_Surface *box) {
+    gamelib_iso_content_rect = gamelib_iso_content_rect_ex = world.frame;
+    gamelib_draw_func = draw_live; windows[1].flags = 0;
+    CHECK(SDL_SetSurfaceBlendMode(panel.surface,SDL_BLENDMODE_NONE) && SDL_SetSurfaceAlphaMod(panel.surface,255));
+    CHECK(!tig_video_buffer_fill(&panel,NULL,0x7090ab));
+    CHECK(!tig_video_hd_desired() && !tig_video_hd_pending());
+    tig_video_hd_request(true); tig_video_hd_request(false);
+    CHECK(!tig_video_hd_pending() && !live.generation);
+    int tick = frame;
+    for (int i=0; i<6; ++i) {
+        bool hd = !(i%2); have_pack = i >= 2;
+        uint64_t serial = published.serial;
+        tig_video_hd_request(hd); tig_video_hd_request(hd);
+        if (i == 4) {
+            tig_window_num_windows = 2;
+            gamelib_invalidate_rect(&(TigRect){1,1,1,1});
+            TigRectListNode *free_list = tig_rect_free_node_head, *dirty = gamelib_dirty_rects_head;
+            invalid_projection = true;
+            for (int j=0; j<5; ++j) CHECK(!gamelib_draw() && tig_rect_free_node_head == free_list
+                && gamelib_dirty_rects_head == dirty && tig_video_hd_pending() && live.generation == (unsigned)i);
+            invalid_projection = false;
+        }
+        CHECK(gamelib_draw() && !gamelib_dirty && !tig_video_hd_pending() && live.generation == (unsigned)i+1);
+        bad_group = i == 2;
+        CHECK(tig_video_flip() && published.serial == serial);
+        fail_uploads = i == 5;
+        if (fail_uploads) CHECK(!tig_window_display() && hd_transition && physical && published.serial == serial && published.hd);
+        if (i == 4) CHECK(SDL_SetSurfaceClipRect(panel.surface,&(SDL_Rect){0,0,1,1}) && !tig_window_display()
+            && hd_front_incomplete && published.serial == serial && SDL_SetSurfaceClipRect(panel.surface,NULL));
+        CHECK(!tig_window_display() && published.serial == serial+1 && !hd_transition);
+        CHECK(published.reason == (!hd ? HD_CLASSIC : i == 4 ? HD_READY : HD_PACK));
+        CHECK(((uint32_t*)box->pixels)[1] % 0x1000000 == 0x102030+i && frame == tick);
+        CHECK(tig_video_hd_desired() == hd && published.hd == (i == 4));
+        if (!hd) CHECK(!physical && !hd_targets_bytes());
+        if (i == 4) {
+            CHECK(hd_transition_peak >= hd_targets_bytes() && hd_transition_peak);
+            CHECK(sample(hd_target_get(tig_video_state.surface),2,6) == 0x7090ab);
+            tig_window_num_windows = 1; tig_window_invalidate_rect(&windows[1].frame);
+            CHECK(!tig_window_display() && published.hd && frame == tick);
+            CHECK(sample(hd_target_get(tig_video_state.surface),2,6) == 0x102034);
+        }
+    }
+}
 static void test_publish(SDL_Surface *front) {
     TigVideoState saved = tig_video_state;
     CHECK(SDL_Init(SDL_INIT_EVENTS));
@@ -47,6 +94,7 @@ static void test_publish(SDL_Surface *front) {
     marker = SDL_CreateTexture(r,front->format,SDL_TEXTUREACCESS_STREAMING,1,1);
     CHECK(marker && SDL_UpdateTexture(marker,NULL,&(uint32_t){0xaabb77},4));
     tig_fade_state.enabled = false; cursor_overlay = NULL;
+    test_live(box);
     hd_targets_configure(4096,4096);
     CHECK(!tig_video_buffer_fill(&world,NULL,0x102030));
     const HdTarget *t = hd_target_begin(world.surface,NULL);
