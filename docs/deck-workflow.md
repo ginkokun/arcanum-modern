@@ -76,6 +76,35 @@ ard drop MRV-123-short-slug        # after merge or abandonment
 data. It does not replace visual, gameplay, performance or controller checks on the
 docked Deck.
 
+## Isolated HD + Bench package
+
+Run `ard bench-package` from the clean worktree for the revision under test. The
+rootless SDK needs the static PNG and zlib archives. If your existing image lacks
+them, rebuild it once from the checkout (use the configured tag if different):
+
+```sh
+podman build -t localhost/arcanum-deck-sdk:2 -f tools/deck/Containerfile tools/deck
+```
+
+This command mounts only the selected source tree and required Git metadata
+read-only, with write access to its `build/{linux-x64-bench,launcher,uap-tools}`
+and `dist/bench` directories. No shared workspace, backups or Go cache are mounted.
+Use a dedicated worktree free of private files. A first build needs network access
+for source dependencies.
+
+It configures `build/linux-x64-bench` with both `ARC_HD_SLICE` and `ARC_BENCH`
+ON. Static PNG/zlib and initial-exec TLS keep the normal Linux package checks
+in force. The command checks both cache entries, runs package and runtime tests,
+then reports the engine and ZIP SHA-256 in the evidence log. It does not install
+anything or need player files. Normal builds retain their defaults.
+
+Only after a successful run, use `dist/bench/<full-git-sha>/ArcanumModern-linux-x64.zip`
+in a disposable test layer. Check the ZIP and extracted `arcanum-modern` against
+the logged hashes before running. Do not copy it over the regular ZIP: `ard deploy-test`
+still selects the regular build. Leave the player's installation and saves unmounted.
+Tracing still needs `ARC_BENCH=1` and a private, fresh `ARC_BENCH_FILE` path at
+runtime. This package is for local testing, not release or evidence of Deck acceptance.
+
 ## Automation and approvals
 
 | Automated locally | Needs Ilya |

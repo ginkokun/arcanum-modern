@@ -152,3 +152,9 @@ jobs:
           python3 tests/hd_slice/work_trace.py build/linux-x64/check-classic-ref
           python3 tests/hd_slice/aa_compare.py
           python3 tools/bench/slice_accept_test.py
+      - name: Check isolated HD + Bench package without game assets
+        run: |
+          bash tests/test_deck_bench_mounts.sh
+          sha256sum dist/ArcanumModern*.zip build/linux-x64/{CMakeCache.txt,arcanum-ce} > "$RUNNER_TEMP/regular.sha256"
+          bash tools/deck/bench-package.sh
+          sha256sum --check "$RUNNER_TEMP/regular.sha256"
