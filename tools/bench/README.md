@@ -1,4 +1,6 @@
 # Before HD: one Classic A/A cell
+
+For a targeted single-window follow-up, see the [Steam Deck scheduler diagnostic](deck-scheduler.md).
 **Deck baseline pending.** No FPS target, GPU escalation or hardware claim follows from synthetic data. This is a manual cue/observation driver, not deterministic game replay: it sends no input or simulation ticks. Use an observer on a second terminal without taking game focus; all actions use the game's normal keyboard/mouse/main-loop/scroll path.
 
 1. On AC in KDE/Xwayland, fix 3440×1440 external output, viewport/zoom, input, overlays and thermal starting band. Record the actual renderer, binary, settings, display/VRR and fixture hashes privately. Use `null` for unverified/variable refresh. Don't force clocks. Prepass the route; settle in scene ≥30 s before measuring each fresh process.
