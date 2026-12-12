@@ -228,6 +228,13 @@ EOF
     logged "$wt" test in_sdk "$wt" "$script"
 }
 
+cmd_bench_package() {
+    local wt; wt=$(worktree "${1:-}")
+    guard_write "$wt/build/linux-x64-bench"; guard_write "$wt/dist/bench"
+    heavy_lock; check_free "$ARD_ROOT" "$ARD_MIN_FREE_HOME_GB"
+    logged "$wt" bench-package in_sdk "$wt" "bash tools/deck/bench-package.sh"
+}
+
 cmd_package() {
     local wt; wt=$(worktree "${1:-}")
     heavy_lock
@@ -464,6 +471,7 @@ usage: ard <command> [args]
   build [wt]                   compile in the SDK container (one heavy job at a time)
   test [wt]                    CI unit/regression tests + native checks
   package [wt]                 Linux x64 ZIP + package/launcher/runtime checks
+  bench-package [wt]           isolated HD + trace test ZIP (no installation)
   test-install [--recreate]    copy the game (no saves) to the isolated test install
   backup-saves                 archive player and test saves to backups/
   deploy-test [wt]             install the package into the test install (snapshot first)
@@ -485,6 +493,7 @@ case "$cmd" in
     build) cmd_build "$@" ;;
     test) cmd_test "$@" ;;
     package) cmd_package "$@" ;;
+    bench-package) cmd_bench_package "$@" ;;
     test-install) cmd_test_install "$@" ;;
     backup-saves) cmd_backup_saves ;;
     deploy-test) cmd_deploy_test "$@" ;;
