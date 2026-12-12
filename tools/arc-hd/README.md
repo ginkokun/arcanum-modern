@@ -54,9 +54,6 @@ As above, use an independent witness and a private STORE outside ROOT.
 Success prints one version hash; inspect `STORE/VERSION/manifest.json`.
 A missing or invalid PNG exits nonzero with its frame index on stderr before
 staging. Nothing is activated. To test with **synthetic inputs only**, run
-`ctest --test-dir build/source-plan -R '^art_editor_hd`. On Linux set
-`ARC_HD_MANIFEST_PROBE` to an absolute path to the engine's `check-hd-manifest`
-to check both the static and animated exports with the v1 reader.
- -V`. On Linux set
+`ctest --test-dir build/source-plan -R '^art_editor_hd$' -V`. On Linux set
 `ARC_HD_MANIFEST_PROBE` to an absolute path to the engine's `check-hd-manifest`
 to check both the static and animated exports with the v1 reader.
