@@ -37,7 +37,13 @@ def samples(root, module, r):
         i += n
     return colors, frames
 
-def render(root, module, group, recipe):
+def render(root, module, group, recipe, editor=None):
+    if recipe == 'editor':
+        w,h = group[0]['frames'][0]['logical_size']
+        stride = 8*w
+        rows = b''.join(b'\0'+editor[i:i+stride] for i in range(0,len(editor),stride))
+        yield png(2*w,2*h,rows)
+        return
     cells = [samples(root, module, r) for r in group]
     for j, r in enumerate(group):
         colors, frames = cells[j]
@@ -92,13 +98,16 @@ def folder(path, create):
     if create: path.mkdir(mode=0o700, exist_ok=True)
     check(not path.is_symlink() and path.is_dir(), path)
 
-def plan(root, module, recipe, spec):
-    check(recipe in ('nearest', 'corners', 'chart'), 'unknown recipe')
+def plan(root, module, recipe, spec, editor=None):
+    check(recipe in ('nearest', 'corners', 'chart', 'editor'), 'unknown recipe')
     groups, seen, size, count = {}, set(), 0, 0
     picks = json.loads(read(Path(spec), 1<<20))
     check(isinstance(picks,list) and 1 <= len(picks) <= 8, 'expected 1..8 families')
     tool = dict(backend='cpu-stored-png-1', recipe=recipe, toolchain=sha(here.read_bytes()),
                 native=reader.native_id().decode(), module=module, scale=2, schema_version=1)
+    if recipe == 'editor':
+        check(len(picks) == 1, 'expected one static item')
+        tool['rgba_sha256'] = sha(editor)
     for family, members in picks:
         check(isinstance(members,list) and 1 <= len(members) <= 64
               and all(isinstance(m,list) and len(m)==2 for m in members), 'bad group')
@@ -108,6 +117,11 @@ def plan(root, module, recipe, spec):
         group = [by_path[path] for path,witness in members]
         check(result['runtime_verified'] and not seen.intersection(by_path), 'duplicate or unverified')
         seen.update(by_path)
+        if recipe == 'editor':
+            check(len(group) == 1 and len(group[0]['frames']) == 1 and group[0]['palettes'] == [0],
+                  'expected one static item with only palette zero')
+            w,h = group[0]['frames'][0]['logical_size']
+            check(len(editor) == w*h*16, 'wrong editor RGBA size')
         for r in group:
             for f in r['frames']:
                 w,h = f['logical_size']
@@ -131,7 +145,9 @@ def run(command, store, *args):
         check(rights=='--owned-local' and command in ('build','verify','activate','rollback'), 'usage')
         root = Path(root).resolve()
         check(not store.resolve().is_relative_to(root), 'store inside installation')
-        target, groups, required = plan(root, module, recipe, spec)
+        # The editor checks the PNG against the witnessed ART before sending straight RGBA8.
+        editor = sys.stdin.buffer.read((16<<20)+1) if recipe == 'editor' else None
+        target, groups, required = plan(root, module, recipe, spec, editor)
         version = sha(encode(target))
     folder(store, command=='build')
     fcntl.flock(os.open(store,os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)  # process lifetime
@@ -176,7 +192,8 @@ def run(command, store, *args):
                 'frames_per_rotation','fps','action_frame')}, scale=2, frames=entries))
             frames.extend(entries)
         cached = None
-        if writing:
+        # Never substitute a cached image for actual editor input.
+        if writing and recipe != 'editor':
             for v in [version]+live:
                 previous = json.loads(read(store/(v+'.json')))
                 check(sha(encode(previous['target']))==v, 'cache receipt mismatch')
@@ -190,7 +207,8 @@ def run(command, store, *args):
                     cached = (read(path,17<<20) for path in paths)
                     print('reuse',key,file=sys.stderr)
                     break
-        for i,(frame,data) in enumerate(zip(frames,cached or render(root,module,group,recipe),strict=True)):
+        images = cached or render(root,module,group,recipe,editor)
+        for i,(frame,data) in enumerate(zip(frames,images,strict=True)):
             image = name(key,i)
             if writing and (cached is None or v!=version):
                 write(pack/image,data)
@@ -212,7 +230,7 @@ def run(command, store, *args):
             check(n<=65536 and (p.name in expected or p.name.casefold() not in expected),p)
     if command in ('activate','rollback') and live[:1]!=[version]:
         check(command!='rollback' or live[1:]==[version], 'not previous version')
-        check((target,groups)==plan(root,module,recipe,spec)[:2], 'source changed during verification')
+        check((target,groups)==plan(root,module,recipe,spec,editor)[:2], 'source changed during verification')
         write(active,encode([version]+live[:1]))
     print(version)
 

@@ -110,7 +110,21 @@ with tempfile.TemporaryDirectory() as tmp:
         c = run('build',reused=1)
         assert c!=a and run('verify')==c and pointer.read_bytes()==before
         assert [i for i,(l,r) in enumerate(zip(frames(a),frames(c))) if l['image']!=r['image']]==changed
+    # The ART Editor sends its one decoded RGBA8 item through the same pack writer.
+    def authored(data, success=True):
+        p = subprocess.run([sys.executable,builder,'build',store,root,'Arcanum','editor',spec,'--owned-local'],
+                           input=data,capture_output=True)
+        assert (p.returncode==0)==success, p.stderr
+        return p.stdout.decode().strip()
+    rgba = bytes(range(144))
+    authored(rgba,False)  # multiple resources
     setup(chart=True)
+    authored(rgba[:-1],False)
+    authored(rgba+b'x',False)
+    version = authored(rgba)
+    assert subprocess.check_output([probe,store/version],input=b'').startswith(b'arc-pilot\n')
+    assert pixels(version) == b''.join(b'\0'+rgba[i:i+24] for i in range(0,144,24))
+    assert authored(rgba[::-1]) != version
     d = run('build','chart')
     assert pixels(d)[1]==4 and pixels(d)[5]==2 and run('verify','chart')==d
     (root/'data/art/west.art').write_bytes(art(other))

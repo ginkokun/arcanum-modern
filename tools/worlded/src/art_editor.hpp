@@ -1,5 +1,6 @@
 #pragma once
 #include "art_png.hpp"
+#include "art_hd.hpp"
 #include "editor_tools.hpp"
 #include <QSaveFile>
 #include <QImageReader>
@@ -53,7 +54,7 @@ protected:
 class ArtWindow : public QMainWindow {
     std::unique_ptr<Art> art_;
     std::shared_ptr<Installation> installation_;
-    QString path_,name_,game_;
+    QString path_,name_,game_,resource_;
     bool dirty_=false,refreshing_=false;
     QTimer timer_;
     ArtCanvas* canvas_=new ArtCanvas;
@@ -129,7 +130,7 @@ class ArtWindow : public QMainWindow {
     }
     void installDocument(Art next, const QString& name, const QString& path, bool dirty) {
         next.validate();timer_.stop();play_->setText("Play");art_=std::make_unique<Art>(std::move(next));
-        name_=name;path_=path;dirty_=dirty;refreshing_=true;
+        name_=name;path_=path;resource_.clear();dirty_=dirty;refreshing_=true;
         rotation_->clear();for (unsigned r=0;r<art_->rotations();++r) rotation_->addItem(QString::number(r));
         palette_->clear();for (unsigned p=0;p<4;++p) if (art_->palette_available(p)) palette_->addItem(QString("Palette %1").arg(p),p);
         frame_->setRange(0,int(art_->frames())-1);frame_->setValue(0);timeline_->setRange(0,int(art_->frames())-1);
@@ -257,12 +258,19 @@ public:
     }
     void setInstallation(const QString& path) {
         auto next=std::make_shared<Installation>(std::filesystem::u8path(path.toUtf8().constData()));
-        installation_=std::move(next);game_=QFileInfo(path).absoluteFilePath();refreshLibrary();
+        resource_.clear();installation_=std::move(next);game_=QFileInfo(path).absoluteFilePath();refreshLibrary();
     }
     void openResource(const QString& resource) {
         if (!installation_) throw std::runtime_error("Choose an Arcanum installation first");
         Art next(installation_->read(utf8_cp1252(resource.toStdString())));next.validate();if(!leave())return;
         installDocument(std::move(next),QFileInfo(resource).fileName(),{},false);
+        resource_=resource;
+    }
+    QString exportHdItem(const QByteArray& png, const QString& witness, const QString& store,
+                         const QString& python, const QString& builder) const {
+        if (!art_ || resource_.isEmpty() || dirty_)
+            throw std::runtime_error("Open an unmodified ART resource first");
+        return export_hd_item(*art_,game_,resource_,witness,png,store,python,builder);
     }
     void openFile(const QString& path) {
         QFile file(path);if(!file.open(QIODevice::ReadOnly) || file.size()>qint64(resource_limit))throw std::runtime_error("Cannot read ART file");
