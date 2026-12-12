@@ -36,6 +36,12 @@ menu transitions on an isolated game copy. Include physical key holds and delaye
 releases when checking keyboard behavior; instantaneous synthetic taps can hide
 event-order bugs. Identify the test process and window before automating input.
 
+## Agent-first Tooling
+
+- Provide a documented CLI for each supported workflow. For services called by agents, provide a documented API or MCP tool. No workflow should depend on clicking through a GUI.
+- Define predictable inputs and machine-readable output, and use exit codes or structured errors that explain what failed and how to proceed.
+- Verify the documented entry point as an agent would run it, without interactive prompts, and specify how to verify the result. Call out genuinely human-only acceptance steps separately.
+
 ## Git and Documentation
 
 Track engine and mod code, scripts, tests, documentation, and
