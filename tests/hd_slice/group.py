@@ -75,3 +75,6 @@ with tempfile.TemporaryDirectory() as tmp:
             f['image_sha256']=sha256(data).hexdigest(); manifest(first,r); run(90)
         Path('art/'+winner).write_bytes(art(rot)+b'new winner'); run(None)
 print("PASS: whole ART sequences, source and PNG identity, geometry, budgets, fallback and action pins")
+
+import static_family
+static_family.run(probe)

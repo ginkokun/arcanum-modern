@@ -426,6 +426,9 @@ int tig_art_touch(tig_art_id_t art_id);
 void sub_5022B0(TigArtBlitPaletteAdjustCallback callback);
 TigArtBlitPaletteAdjustCallback sub_5022C0(void);
 void sub_5022D0(void);
+#ifdef ARC_HD_SLICE
+void tig_art_prepare_static(const TigArtBlitInfo* draw);
+#endif
 int tig_art_blit(TigArtBlitInfo* blit_info);
 int tig_art_type(tig_art_id_t art_id);
 unsigned int tig_art_num_get(tig_art_id_t art_id);

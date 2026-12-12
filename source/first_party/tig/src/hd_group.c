@@ -8,6 +8,8 @@
 static struct { HdManifest *roots; size_t count, limit, stage, used; int axis; } cfg;
 static uint64_t epoch;
 static bool failed;
+static bool scenery;
+bool hd_static_enabled(void) { return scenery; }
 static HdManifest active = {.root_fd=-1};
 bool hd_live_failed(void) { return failed; }
 size_t hd_live_bytes(void) { return cfg.used; }
@@ -35,6 +37,8 @@ struct HdSource {
 void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int axis) {
     tig_art_flush(); /* only the normal ART cache; action pins are independent */
     cfg.roots = roots; cfg.count = roots && count <= 64 ? count : 0; /* bounded, never truncate */
+    const char *opt = SDL_getenv("ARC_HD_STATIC");
+    scenery = cfg.count && opt && !strcmp(opt, "1");
     cfg.limit = SDL_min(resident, 256 * MIB);
     cfg.stage = SDL_min(staging, 128 * MIB);
     cfg.axis = SDL_clamp(axis, 0, 16384);
@@ -192,6 +196,12 @@ HdGroup *hd_group_pin(HdSource *s, int p) {
     }
     if (s->groups[p]) ++s->groups[p]->refs;
     return s->groups[p];
+}
+
+/* Borrow only an already verified group; never hash or decode at blit. */
+const HdImage *hd_static_frame(HdSource *s, int palette, int direction) {
+    if (!scenery || !s || s->count != 1 || palette < 0 || palette >= 4) return NULL;
+    return hd_group_frame(s->groups[palette], s->rot == 1 ? 0 : direction, 0);
 }
 
 const HdImage *hd_group_frame(const HdGroup *g, int d, int f) {

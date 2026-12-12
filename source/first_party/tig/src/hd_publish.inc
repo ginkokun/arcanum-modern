@@ -1,5 +1,6 @@
 #ifdef ARC_HD_SLICE
 #include "hd_group.h"
+SDL_Surface *hd_art_surface(TigVideoBuffer *b) { return b->surface; }
 static SDL_AtomicInt device_lost;
 static SDL_Texture *physical;
 static HdPublication published;

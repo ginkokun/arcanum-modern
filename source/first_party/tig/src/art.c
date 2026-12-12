@@ -1,6 +1,7 @@
 #include "tig/art.h"
 #ifdef ARC_HD_SLICE
 #include "hd_group.h"
+#include "hd_target.h"
 #endif
 
 #include <limits.h>
@@ -535,6 +536,19 @@ void sub_5022D0(void)
     }
 }
 
+#ifdef ARC_HD_SLICE
+/* Queue preflight only. Cache eviction before dispatch means original ART. */
+void tig_art_prepare_static(const TigArtBlitInfo *b)
+{
+    if (!hd_static_enabled() || tig_art_type(b->art_id) != TIG_ART_TYPE_SCENERY
+        || (b->flags & ~(TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL))) return;
+    int i = sub_51AA90(b->art_id);
+    if (i >= 0 && tig_art_cache_entries[i].hdr.num_frames == 1)
+        hd_group_release(tig_art_hd_begin(b->art_id, tig_art_id_palette_get(b->art_id)));
+}
+#include "hd_static.inc"
+#endif
+
 // 0x502360
 int tig_art_blit(TigArtBlitInfo* blit_info)
 {
@@ -583,6 +597,9 @@ int tig_art_blit(TigArtBlitInfo* blit_info)
         }
     }
 
+#ifdef ARC_HD_SLICE
+    bool paired = hd_pair_art(&tig_art_cache_entries[cache_entry_index], &mut_art_blit_info);
+#endif
     if (sub_505940(mut_art_blit_info.flags, &(vb_blit_info.flags)) == TIG_OK
         && sub_520FB0(mut_art_blit_info.dst_video_buffer, vb_blit_info.flags) == TIG_OK
         && art_get_video_buffer(cache_entry_index, mut_art_blit_info.art_id, &video_buffer) == TIG_OK) {
@@ -625,9 +642,15 @@ int tig_art_blit(TigArtBlitInfo* blit_info)
         vb_blit_info.src_video_buffer = video_buffer;
         vb_blit_info.dst_rect = mut_art_blit_info.dst_rect;
         vb_blit_info.dst_video_buffer = mut_art_blit_info.dst_video_buffer;
+#ifdef ARC_HD_SLICE
+        if (paired) return hd_art_complete(tig_video_buffer_blit(&vb_blit_info));
+#endif
         return tig_video_buffer_blit(&vb_blit_info);
     }
 
+#ifdef ARC_HD_SLICE
+    if (paired) return hd_art_complete(art_blit(cache_entry_index, &mut_art_blit_info));
+#endif
     if ((mut_art_blit_info.flags & TIG_ART_BLT_BLEND_ANY) != 0) {
         tig_video_buffer_data(mut_art_blit_info.dst_video_buffer, &video_buffer_data);
 

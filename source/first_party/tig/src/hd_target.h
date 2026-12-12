@@ -35,6 +35,8 @@ void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite);
 const HdTarget *hd_target_get(SDL_Surface *logical);
 void hd_target_release(SDL_Surface *logical);
 void hd_targets_window(bool composing);
+SDL_Surface *hd_art_surface(TigVideoBuffer *buffer);
+extern SDL_Surface *hd_art_destination;
 bool hd_targets_follow(SDL_Surface *src, SDL_Surface *dst);
 void hd_targets_reject(void);
 uint64_t hd_targets_rejections(void); /* diagnostic total since configuration */

@@ -163,9 +163,11 @@ void hd_target_finish(SDL_Surface *s, uint64_t order, bool overwrite)
     t->valid = !rejected && (slot->was_valid || (overwrite && t->clip.w == t->w && t->clip.h == t->h));
 }
 
+/* Only the synchronous logical half of a known paired ART draw. */
+SDL_Surface *hd_art_destination;
 bool hd_targets_follow(SDL_Surface *src, SDL_Surface *dst)
 {
-    return limit && (in_window || lookup(src) || lookup(dst));
+    return limit && (!hd_art_destination || dst != hd_art_destination) && (in_window || lookup(src) || lookup(dst));
 }
 
 uint64_t hd_targets_rejections(void) { return rejections; }

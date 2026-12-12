@@ -133,6 +133,15 @@ static void test_live(SDL_Surface *box) {
             tig_window_num_windows = 1; tig_window_invalidate_rect(&windows[1].frame);
             CHECK(!tig_window_display() && published.hd && frame == tick);
             CHECK(sample(hd_target_get(tig_video_state.surface),2,6) == 0x102034);
+            /* Synthetic in-memory scenery through W, actual D0 and final letterbox. */
+            unsigned char rgba[6*8*4] = {32,64,96,255,1,2,3,255};
+            prop = &(HdImage){6,8,rgba};
+            sprite(TIG_ART_TYPE_SCENERY<<ART_ID_TYPE_SHIFT,1,0,3,4);
+            prop = NULL;
+            tig_window_invalidate_rect(NULL);
+            CHECK(!tig_window_display() && published.hd && frame == tick);
+            CHECK((((uint32_t*)box->pixels)[3]&0xffffff) == 0x204060);
+            CHECK((((uint32_t*)box->pixels)[4]&0xffffff) == 0x010203);
         }
     }
 }
