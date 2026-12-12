@@ -11,12 +11,14 @@ static size_t used, limit;
 static int axis;
 static bool in_window, suspended;
 bool hd_front_incomplete;
+bool hd_transition;
+size_t hd_transition_peak;
 unsigned hd_failed_count;
 static SDL_Surface *failed[16];
 /* Only the front itself can be repaired from the retained inputs. */
 bool hd_inputs_ready(SDL_Surface *front) { return !hd_failed_count || (hd_failed_count == 1 && failed[0] == front); }
 void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite) {
-    if ((!limit && !suspended && !hd_failed_count) || hd_failed_count > SDL_arraysize(failed)) return;
+    if ((!limit && !suspended && !hd_failed_count && !hd_transition) || hd_failed_count > SDL_arraysize(failed)) return;
     unsigned pos = hd_failed_count;
     for (unsigned i = 0; i < hd_failed_count; ++i) {
         SDL_Surface *bad = failed[i];
@@ -103,6 +105,7 @@ static Slot *acquire(SDL_Surface *s)
         uint32_t *pixels = SDL_malloc(bytes);
         if (!pixels) break;
         used += bytes;
+        if (hd_transition && used > hd_transition_peak) hd_transition_peak = used;
         slots[i].logical = s;
         slots[i].target = (HdTarget){.pixels=pixels, .w=2*s->w, .h=2*s->h,
             .pitch=pitch, .generation=serial};

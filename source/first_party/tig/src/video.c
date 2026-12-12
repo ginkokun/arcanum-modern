@@ -316,6 +316,8 @@ int tig_video_flip(void)
         return TIG_ERR_GENERIC;
     }
     published = next;
+    if (!published.hd) hd_release_texture();
+    hd_switched();
 #else
     BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer));
 #endif
@@ -1402,6 +1404,9 @@ void tig_video_window_destroy(void)
     if (watching) SDL_RemoveEventWatch(hd_reset_watch, NULL);
     hd_release_texture();
     published = (HdPublication){0};
+    if (live.attempted) hd_live_pack(false, 0);
+    live = (struct HdSwitch){0};
+    hd_transition = false;
     hd_front_incomplete = watching = armed = false;
     hd_failed_count = 0;
 #endif
@@ -1550,6 +1555,11 @@ int tig_video_resize_logical(int width, int height)
 #ifdef ARC_HD_SLICE
     hd_release_texture();
     hd_target_release(tig_video_state.surface);
+    if (live.attempted) {
+        hd_live_pack(false, 0);
+        live.attempted = false;
+        live.queued = SDL_GetTicksNS();
+    }
     hd_front_incomplete = hd_failed_count != 0;
 #endif
     SDL_DestroySurface(tig_video_state.surface); SDL_DestroyTexture(tig_video_state.texture);

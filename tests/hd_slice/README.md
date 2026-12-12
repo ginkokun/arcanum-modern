@@ -20,3 +20,14 @@ World/window counts and summed clipped areas measure submitted rects, not unique
 ## Physical targets (#09)
 
 With `-DARC_HD_SLICE=ON`, the Classic oracle also exercises the optional main-thread target pool on a transparent window with a scratch surface. It checks ordered tracking and invalidation, not HD rendering. The pool starts disabled; configuring a byte budget and backend axis limit enables lazy allocation. A missing physical write keeps the target invalid until a complete overwrite. Shutdown, successful resize or unsafe allocation discards the pool. No physical samples are presented.
+
+## Live graphics control (Linux, ARC_HD_SLICE=ON)
+
+Set ARC_HD_STORE to the absolute private store containing the builder's active pointer.
+Select Classic or HD under Graphics, or bind Graphics: Classic / HD in Key bindings
+(unbound by default). F9 is independent. The button saves graphics.mode in modern-ui/settings.ini;
+the adjacent status is the last actual presentation, not a promise of replacement art.
+Missing/failed packs stay Classic. Toggle off and back on to reread the active version.
+The switch waits for an unlocked world draw. Event logs report latency in ns, old/new
+pool + charged groups + nominal texture bytes, and peak physical target bytes during
+the transition, not driver allocations or total process RSS.

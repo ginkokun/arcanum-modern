@@ -35,6 +35,38 @@ static void verify_frame(SDL_Surface *output, int reason) {
     }
     SDL_DestroySurface(base_capture);
 }
+static void test_live(SDL_Surface *box) {
+    CHECK(!tig_video_hd_desired() && !tig_video_hd_pending());
+    tig_video_hd_request(true);
+    tig_video_hd_request(false);
+    CHECK(!tig_video_hd_pending() && !live.generation);
+    int tick = frame;
+    for (int i=0; i<6; ++i) {
+        bool hd = !(i%2);
+        have_pack = i >= 2;
+        uint64_t serial = published.serial;
+        tig_video_hd_request(hd);
+        tig_video_hd_request(hd);
+        CHECK(tig_video_hd_pending());
+        tig_video_hd_begin();
+        CHECK(tig_video_flip() && !tig_video_hd_pending() && live.generation == (unsigned)i+1);
+        CHECK(!tig_video_buffer_fill(&world,NULL,0x102030+i));
+        bad_group = i == 2;
+        tig_video_hd_redrawn();
+        CHECK(tig_video_flip() && published.serial == serial);
+        tig_window_invalidate_rect(&(TigRect){1,1,1,1});
+        if (i == 5) {
+            fail_uploads = 1;
+            CHECK(!tig_window_display() && hd_transition && physical && published.serial == serial && published.hd);
+        }
+        CHECK(!tig_window_display() && published.serial == serial+1 && !hd_transition);
+        CHECK(published.reason == (!hd ? HD_CLASSIC : i == 4 ? HD_READY : HD_PACK));
+        CHECK(((uint32_t*)box->pixels)[1] % 0x1000000 == 0x102030+i && frame == tick);
+        CHECK(tig_video_hd_desired() == hd && published.hd == (i == 4));
+        if (!hd) CHECK(!physical && !hd_targets_bytes());
+        if (i == 4) CHECK(hd_transition_peak >= hd_targets_bytes() && hd_transition_peak);
+    }
+}
 static void test_publish(SDL_Surface *front) {
     TigVideoState saved = tig_video_state;
     CHECK(SDL_Init(SDL_INIT_EVENTS));
@@ -47,6 +79,7 @@ static void test_publish(SDL_Surface *front) {
     marker = SDL_CreateTexture(r,front->format,SDL_TEXTUREACCESS_STREAMING,1,1);
     CHECK(marker && SDL_UpdateTexture(marker,NULL,&(uint32_t){0xaabb77},4));
     tig_fade_state.enabled = false; cursor_overlay = NULL;
+    test_live(box);
     hd_targets_configure(4096,4096);
     CHECK(!tig_video_buffer_fill(&world,NULL,0x102030));
     const HdTarget *t = hd_target_begin(world.surface,NULL);

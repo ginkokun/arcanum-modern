@@ -1562,6 +1562,35 @@ static void option_section(float x,float y,float w,const char* title)
 }
 
 #include "modern_keys.inc"
+#ifdef ARC_HD_SLICE
+static bool graphics_key;
+bool modern_graphics_safe(void)
+{
+    return window && !tactical_active() && !SDL_TextInputActive(window)
+        && !modern_graphics.deadline && !slide_ui_is_active() && !tig_movie_is_playing();
+}
+static void toggle_graphics(void)
+{
+    if (!modern_graphics_safe()) return;
+    tig_video_hd_request(!tig_video_hd_desired());
+    save_settings();
+}
+static const char* graphics_status(void)
+{
+    HdPublication actual = tig_video_publication();
+    if (tig_video_hd_pending()) return tr("En attente","Pending");
+    if (actual.hd) return "HD";
+    switch (actual.reason) {
+    case HD_PACK: return tr("Classique : pack indisponible","Classic: pack unavailable");
+    case HD_OUTPUT: return tr("Classique : sortie non 2×","Classic: output not 2×");
+    case HD_REJECTED: return tr("Classique : opération incompatible","Classic: unsupported operation");
+    case HD_INCOMPLETE: return tr("Classique : image incomplète","Classic: incomplete frame");
+    case HD_TEXTURE: return tr("Classique : texture indisponible","Classic: texture unavailable");
+    case HD_RESET: case HD_HELD: return tr("Classique : image retenue","Classic: frame held");
+    default: return tr("Classique","Classic");
+    }
+}
+#endif
 
 #include "modern_background.inc"
 #include "modern_portrait_import.inc"
@@ -1918,6 +1947,14 @@ static void draw_menu(void)
         option_row(ox,y+331,ow,tr("Cartes HD","HD maps"),true);
         option_button((SDL_FRect){ox+option_label_width(ow),y+334,ow-option_label_width(ow),36},446,
             tr("Lancer la génération…","Start generation…"),false,!pending);
+#ifdef ARC_HD_SLICE
+        option_row(ox,y+374,ow,key_label(KB_GRAPHICS),true);
+        float gx=ox+option_label_width(ow);
+        option_button((SDL_FRect){gx,y+377,112,36},449,
+            tig_video_hd_desired()?"HD":tr("Classique","Classic"),false,modern_graphics_safe());
+        button_label(0,graphics_status(),(SDL_FRect){gx+118,y+374,ox+ow-gx-118,42},false,MUTED);
+        y+=23;
+#endif
         option_section(ox,y+399,ow,tr("Déplacements","Movement"));
         option_row(ox,y+443,ow,tr("Mode de caméra","Camera mode"),true);
         option_button((SDL_FRect){ox+option_label_width(ow),y+446,206,36},429,follow_camera?tr("Vue suivie","Follow Camera"):tr("Libre","Free"),false,!pending);
@@ -1928,6 +1965,9 @@ static void draw_menu(void)
         option_choice(ox,y+571,ow,tr("Taille du texte","Text size"),scale,426,427,!pending && text_scale>75,!pending && text_scale<150,true);
         button_label(MENU_BUTTON_FONT,tr("Aperçu du texte","Text preview"),(SDL_FRect){ox,y+627,option_label_width(ow)-12,42},false,GOLD);
         option_button((SDL_FRect){ox+option_label_width(ow),y+630,206,36},428,tr("Par défaut","Defaults"),false,!pending && text_scale!=100);
+#ifdef ARC_HD_SLICE
+        y-=23;
+#endif
     }
     rule(ox,y+h-116,ow,(SDL_Color){151,114,65,210});
     if(pending){
@@ -2291,6 +2331,11 @@ void modern_ui_menu_tick(void)
             if(!proceed){SDL_Event quit={0};quit.type=SDL_EVENT_QUIT;SDL_PushEvent(&quit);}
         }
         break;
+#ifdef ARC_HD_SLICE
+    case 449:
+        if(type==MM_WINDOW_OPTIONS && options_tab<0)toggle_graphics();
+        break;
+#endif
     case 410: modern_graphics_mode(-1); break;
     case 411: modern_graphics_mode(1); break;
     case 412: modern_graphics_resolution(-1); break;
@@ -2626,6 +2671,9 @@ static void save_settings(void)
     FILE* f=fopen("modern-ui/settings.ini.tmp","w");
     if(f) {
         fprintf(f,"TextScale=%d\nFollowCamera=%d\nSkipMapGeneration=%d\n",text_scale,(int)follow_camera,(int)skip_map_generation);
+#ifdef ARC_HD_SLICE
+        fprintf(f,"graphics.mode=%s\n",tig_video_hd_desired()?"hd":"classic");
+#endif
         if(fclose(f)==0) SDL_RenamePath("modern-ui/settings.ini.tmp","modern-ui/settings.ini");
     }
 }
@@ -2633,6 +2681,9 @@ static void save_settings(void)
 static void load_settings(void)
 {
     text_scale=100;follow_camera=false;skip_map_generation=false;
+#ifdef ARC_HD_SLICE
+    tig_video_hd_request(false);
+#endif
     FILE* file=fopen("modern-ui/settings.ini","r");
     if(!file)return;
     char line[128];int value,legacy_buttons=0,legacy_book=0;bool explicit_scale=false;
@@ -2642,6 +2693,10 @@ static void load_settings(void)
         else if(sscanf(line,"ButtonTextScale=%d",&value)==1 && value>=75 && value<=150 && value%25==0)legacy_buttons=value;
         else if(sscanf(line,"SkipMapGeneration=%d",&value)==1)skip_map_generation=value==1;
         else if(sscanf(line,"FollowCamera=%d",&value)==1)follow_camera=value==1;
+#ifdef ARC_HD_SLICE
+        else if(!strncmp(line,"graphics.mode=",14))
+            tig_video_hd_request(strcspn(line,"\r\n")==16 && !strncmp(line+14,"hd",2));
+#endif
     }
     fclose(file);
     /* Keep the larger previous reading preference when migrating two controls. */
@@ -2753,6 +2808,13 @@ static bool handle_binding_event(SDL_Event* event)
     const int actions[]={2,0,1,3,6,5,8,9,951,950,1100,-1,-1,-1,-1,7,-1,952};
     int binding=-1;
     for(int i=0;i<KB_COUNT;i++)if(key_is(i,key,mods)){binding=i;break;}
+#ifdef ARC_HD_SLICE
+    if(binding==KB_GRAPHICS) {
+        if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat && !native_panel()
+            && intgame_mode_get()!=INTGAME_MODE_DIALOG && modern_graphics_safe())graphics_key=!graphics_key;
+        return true;
+    }
+#endif
     if(binding==KB_SORT)return true; /* Active only inside the inventory. */
     if(binding>=0) {
         if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat && !native_panel() && intgame_mode_get()!=INTGAME_MODE_DIALOG) {
@@ -3236,6 +3298,12 @@ void modern_ui_tick(void)
     modern_map_route_tick();
     tactical_tick();
     follow_walk_tick();
+#ifdef ARC_HD_SLICE
+    if(graphics_key) {
+        graphics_key=false;
+        if(!mainmenu_ui_is_active() && !native_panel() && intgame_mode_get()!=INTGAME_MODE_DIALOG)toggle_graphics();
+    }
+#endif
     if(pending_action==999 && tactical_active())pending_action=-1;
     if(pending_action==999) {
         pending_action=-1;

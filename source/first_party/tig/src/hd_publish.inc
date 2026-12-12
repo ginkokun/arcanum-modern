@@ -1,9 +1,51 @@
 #ifdef ARC_HD_SLICE
+#include "hd_group.h"
 static SDL_AtomicInt device_lost;
 static SDL_Texture *physical;
 static HdPublication published;
 static HdLayer world_ui, world_cursor;
 static bool watching, armed;
+static struct HdSwitch {
+    bool desired, attempted, drawing;
+    uint64_t queued, start, generation;
+    size_t previous_bytes;
+} live;
+
+bool tig_video_hd_desired(void) { return live.desired; }
+void tig_video_hd_request(bool hd) {
+    if (live.desired != hd) live.queued = SDL_GetTicksNS();
+    live.desired = hd;
+}
+bool tig_video_hd_pending(void) { return live.desired != live.attempted; }
+
+/* At the first unlocked world draw with valid projection. No nested flips
+ * until the world AND a complete window composition have succeeded. */
+void tig_video_hd_begin(void) {
+    live.start = live.queued;
+    ++live.generation;
+    live.drawing = hd_transition = armed = true;
+    hd_transition_peak = hd_targets_bytes();
+    live.attempted = live.desired;
+    live.previous_bytes = hd_targets_bytes() + hd_live_bytes() + (physical ? (size_t)physical->w*physical->h*4 : 0);
+    hd_targets_configure(0,0);
+    SDL_PropertiesID props = SDL_GetRendererProperties(tig_video_state.renderer);
+    int axis = SDL_clamp(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 16384), 0, 16384);
+    if (hd_live_pack(live.attempted, axis)) hd_targets_configure(64u*1024*1024,axis);
+}
+void tig_video_hd_redrawn(void) {
+    live.drawing = false;
+    hd_front_incomplete = true; /* D0 must repair the entire front before flip. */
+}
+static void hd_switched(void) {
+    if (!hd_transition) return;
+    hd_transition = false;
+    size_t texture_bytes = physical ? (size_t)physical->w*physical->h*4 : 0;
+    SDL_Log("Graphics generation=%llu desired=%s presented=%s reason=%d latency_ns=%llu old_bytes=%zu new_bytes=%zu peak_target_bytes=%zu",
+        (unsigned long long)live.generation, live.attempted ? "HD" : "Classic", published.hd ? "HD" : "Classic",
+        published.reason, (unsigned long long)(SDL_GetTicksNS()-live.start),
+        live.previous_bytes, hd_targets_bytes()+hd_live_bytes()+texture_bytes, hd_transition_peak);
+}
+
 HdPublication tig_video_publication(void) { return published; }
 void tig_video_world_layers(HdLayer ui, HdLayer cursor) { world_ui = ui; world_cursor = cursor; }
 /* The window compositor partitions the screen into opaque copies and solid fills. */
@@ -33,10 +75,10 @@ static void hd_release_texture(void) {
     physical = NULL;
 }
 static bool hd_current(const HdPublication *frame) {
-    if (hd_front_incomplete || hd_failed_count || SDL_GetAtomicInt(&device_lost)) return false;
+    if (live.drawing || hd_front_incomplete || hd_failed_count || SDL_GetAtomicInt(&device_lost)) return false;
     if (!frame->hd) return true;
     const HdTarget *t = hd_target_get(tig_video_state.surface);
-    return t && t->valid && t->generation == frame->generation && t->order == frame->order
+    return !hd_live_failed() && t && t->valid && t->generation == frame->generation && t->order == frame->order
         && !hd_targets_pending() && !hd_targets_rejections();
 }
 static bool hd_fits(SDL_Renderer *r, const HdTarget *t) {
@@ -68,7 +110,8 @@ static bool hd_publish_frame(HdPublication *next) {
     if (!r || !s || !s->pixels || (s->flags & SDL_SURFACE_LOCKED) || !hd_current(next)) return false;
     if (armed && (SDL_GetRenderTarget(r) || SDL_RenderViewportSet(r) || SDL_RenderClipEnabled(r))) return false;
     const HdTarget *t = hd_target_get(s);
-    if (!hd_targets_enabled()) next->reason = HD_CLASSIC;
+    if (live.attempted && (!hd_targets_enabled() || hd_live_failed())) next->reason = HD_PACK;
+    else if (!hd_targets_enabled()) next->reason = HD_CLASSIC;
     else if (hd_targets_rejections() || slide_overlay || (native_overlay && native_overlay != world_ui)
         || (cursor_overlay && cursor_overlay != world_cursor)) next->reason = HD_REJECTED;
     else if (!t || !t->valid || hd_targets_pending()) next->reason = HD_INCOMPLETE;
@@ -82,7 +125,6 @@ static bool hd_publish_frame(HdPublication *next) {
         if (physical && hd_draw_base(physical,t->pixels,t->w,t->h,t->pitch) && hd_current(next)) return true;
         *next = (HdPublication){.serial=next->serial, .reason=HD_TEXTURE};
     }
-    hd_release_texture();
     return hd_current(next) && hd_draw_base(tig_video_state.texture,s->pixels,s->w,s->h,s->pitch);
 }
 #endif

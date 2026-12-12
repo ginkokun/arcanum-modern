@@ -25,6 +25,8 @@ size_t hd_targets_bytes(void);
 bool hd_targets_enabled(void);
 bool hd_targets_pending(void);
 extern bool hd_front_incomplete;
+extern bool hd_transition;
+extern size_t hd_transition_peak;
 extern unsigned hd_failed_count;
 bool hd_inputs_ready(SDL_Surface *front);
 bool hd_covers(TigVideoBuffer *src, const TigRect *r);

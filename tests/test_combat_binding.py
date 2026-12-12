@@ -38,6 +38,8 @@ static bool modern_follow_camera_active(void){return follow_camera && !active &&
 static bool native_panel(void){return panel;}
 static int intgame_mode_get(void){return mode;}
 static bool tactical_active(void){return active;}
+static bool graphics_key;
+static bool modern_graphics_safe(void){return !active && !typing;}
 static int combat_input_actor(void){return 42;}
 static bool tig_movie_is_playing(void){return false;}
 static bool tactical_camera_event(SDL_Event* e){(void)e;return false;}
@@ -62,6 +64,14 @@ static bool press(int key,int mods){
 }
 int main(void){
     memcpy(key_binding,key_defaults,sizeof(key_binding));
+#ifdef ARC_HD_SLICE
+    assert(!key_binding[KB_GRAPHICS]);
+    key_binding[KB_GRAPHICS]=SDL_SCANCODE_B;
+    active=true;assert(press(SDL_SCANCODE_B,0) && !graphics_key);active=false;
+    typing=true;assert(!press(SDL_SCANCODE_B,0) && !graphics_key);typing=false;
+    assert(press(SDL_SCANCODE_B,0) && graphics_key && pending_action==-1);
+    assert(press(SDL_SCANCODE_B,0) && !graphics_key && pending_action==-1);
+#endif
     gamepad_consumed=true;
     assert(press(SDL_SCANCODE_R,0) && pending_action==-1);
     gamepad_consumed=false;
@@ -113,4 +123,6 @@ with tempfile.TemporaryDirectory(prefix='arcanum-combat-binding-') as directory:
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra',
                     '-Wno-unused-variable', str(path / 'test.c'), '-o', str(path / 'test')], check=True)
     subprocess.run([str(path / 'test')], check=True)
+    subprocess.run([os.environ.get('CC','cc'), '-DARC_HD_SLICE', str(path/'test.c'), '-o', str(path/'hd')], check=True)
+    subprocess.run([str(path/'hd')], check=True)
 print('PASS: original actions, movement exceptions, rebinding, native Space, modifiers, panels and held-key release')

@@ -54,6 +54,17 @@ int main(int argc, char **argv) {
         if (!im || im->w != 4 || im->h != 2 || im->rgba[3] != 128) return 4;
         printf("%d ", im->rgba[0]);
     }
+    if (g && SDL_getenv("ARC_TEST_LIVE")) {
+        if (!hd_live_pack(true, 4096) || hd_group_frame(g,0,0)) return 9;
+        char image[96];
+        snprintf(image,sizeof(image),"%064d/images/0_0_0.png",0);
+        if (rename(image,"held.png") || tig_art_hd_begin(actor,0) || !hd_live_failed()) return 12;
+        if (rename("held.png",image) || tig_art_hd_begin(actor,0) || !hd_live_pack(true, 4096)) return 13;
+        HdGroup *fresh = tig_art_hd_begin(actor,0);
+        if (!hd_group_frame(fresh,0,0) || hd_live_failed()) return 10;
+        if (hd_live_pack(false,0) || hd_group_frame(fresh,0,0)) return 11;
+        hd_group_release(fresh);
+    }
     hd_group_release(g); tig_art_exit(); tig_file_exit(); tig_palette_exit(); tig_color_exit(); tig_memory_exit();
     return 0;
 }

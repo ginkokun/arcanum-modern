@@ -5,6 +5,11 @@
 #include "tig/bench_trace.h"
 #ifdef ARC_HD_SLICE
 #include "hd_group.h"
+/* The group probe exercises the real store. Isolate this in-memory ART cache. */
+static bool have_pack, bad_group;
+bool hd_live_pack(bool enable, int axis) { return enable && have_pack && axis >= 12; }
+bool hd_live_failed(void) { return bad_group; }
+size_t hd_live_bytes(void) { return 0; }
 #endif
 #include "hd_ops.h"
 #include "classic_types.inc"

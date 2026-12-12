@@ -896,6 +896,10 @@ bool gamelib_draw(void)
         return false;
     }
 
+#ifdef ARC_HD_SLICE
+    bool switching = !in_draw && tig_video_hd_pending() && modern_graphics_safe();
+    if (switching) gamelib_invalidate_rect(NULL);
+#endif
     if (!gamelib_dirty) {
         bench_world(BW_CLEAN);
         BENCH_END(parent);
@@ -916,7 +920,13 @@ bool gamelib_draw(void)
         draw_info.sectors = sectors;
         draw_info.rects = &gamelib_dirty_rects_head;
         bench_world(BW_DRAWN);
+#ifdef ARC_HD_SLICE
+        if (switching) tig_video_hd_begin();
+#endif
         gamelib_draw_func(&draw_info);
+#ifdef ARC_HD_SLICE
+        if (switching) tig_video_hd_redrawn();
+#endif
         sector_list_destroy(sectors);
 
         node = gamelib_dirty_rects_head;
