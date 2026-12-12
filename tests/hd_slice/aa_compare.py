@@ -108,9 +108,22 @@ class Comparison(unittest.TestCase):
                                 (body.replace(",2,1,12,", ",private,1,12,", 1), "malformed")]:
                 trace.write_text(header+raw+"# end\n")
                 check(False, reason)
-            # Exactly 57 s of main passes. A transition uses its own shorter cue window.
-            trace.write_text(header+body.replace(",2,1,12,", ",1,1,12,", 151)+"# end\n")
-            self.assertEqual(check(True)["seconds"], 57)
+
+            def orphan_after(n):
+                # Of 3000 complete intervals, leave only the first n inside the loop.
+                rows = body.splitlines()
+                rows[n+4:] = [r.replace(",1,", ",0,", 1) for r in rows[n+4:]]
+                trace.write_text(header+"\n".join(rows)+"\n# end\n")
+            orphan_after(1)
+            check(False, "coverage")
+            self.assertEqual(aa.run(folder, route, cfg, 2)[-1]["seconds"], 60)
+            orphan_after(2850)
+            edge = check(True)
+            self.assertEqual((edge["seconds"], edge["intervals"]), (57, 2850))
+            # Excluding the first endpoint leaves only 56.98 s.
+            trace.write_text(trace.read_text().replace(f"{start},1,", f"{start},0,"))
+            check(False, "coverage")
+            # A transition uses its own shorter cue window.
             travel = aa.cues("transition")
             route.write_text(json.dumps(dict(cfg, scene="transition", entry="cold",
                                              expected={k:k for k,_ in travel})))

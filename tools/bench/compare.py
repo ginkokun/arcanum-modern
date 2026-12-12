@@ -131,8 +131,8 @@ def run(folder, route_path, route, selected, *, require_main=False):
         stages = {k+"_ns": col.index(k+"_ns") for k in
                   "other ui services sim autosave camera iso main_display late world window scroll move upload final present".split()}
         intervals, walls = [], {k: [] for k in stages}
-        observed_scroll = left = right = in_loop = False
-        previous = stream = first = last = None
+        observed_scroll = left = right = False
+        previous = stream = prior_lid = first = last = None
         payload = longest = edge = serial = loop = 0
         for line in iter(f.readline, "# end\n"):
             require(line, "unsealed trace")
@@ -159,23 +159,25 @@ def run(folder, route_path, route, selected, *, require_main=False):
                 if previous < start or ns > end:
                     edge = max(edge, overlap)
                 elif stream == path == selected:
-                    in_loop |= lid > 0 and path == 2 and overlap > 0
-                    intervals.append(overlap)
                     amount = int(row[ix["upload_bytes"]])
                     require(amount >= 0, "negative payload")
-                    payload += amount
                     parts = {k:int(row[i]) for k,i in stages.items()}
                     require(min(parts.values()) >= 0 and sum(parts.values()) <= overlap, "impossible exclusive work")
-                    for k, duration in parts.items():
-                        walls[k].append(duration)
-            previous, stream = ns, path
+                    # Preflight requires both main returns in gameplay; a loop may
+                    # advance between them. Still validate every row as in A/A.
+                    if not require_main or (path == 2 and prior_lid and lid):
+                        intervals.append(overlap)
+                        payload += amount
+                        for k, duration in parts.items():
+                            walls[k].append(duration)
+            previous, stream, prior_lid = ns, path, lid
         require(not f.read(1) and first is not None and start-first >= PLAN["settle_s"]*NS and
                 end <= last, "missing warmup, measurement boundary, or bad footer")
     require(left and right, "no successful returns bracketing window")
     require(edge <= NS/20, f"censored boundary stall: {edge/1e6:.3f} ms inside window; rerun")
-    require(not require_main or in_loop, "no measurable in-loop main interval")
     require(route["scene"] != "pan" or observed_scroll, "pan has no observed in-loop scroll work")
-    require(intervals and sum(intervals) > 0, "no measurable same-path interval")
+    require(sum(intervals) > 0, "no measurable in-loop main interval" if require_main
+            else "no measurable same-path interval")
     data = metrics(intervals, route["fixed_hz"])
     data.update(upload_MB_s=payload/data["seconds"]/1e6, bytes_per_flip=payload/len(intervals),
                 all_paths_longest_gap_ms=longest/1e6, longest_clipped_edge_ms=edge/1e6,

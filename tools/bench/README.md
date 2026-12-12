@@ -7,8 +7,8 @@
 4. In a new private directory per process, launch the instrumented game with `ARC_BENCH=1 ARC_BENCH_FILE=/absolute/new/trace.csv`. On the **same host**, run `python3 tools/bench/compare.py record route.json /path/to/tested/binary settings.json run/markers.json`; enter the actual state at each cue. This records observer acknowledgment time, not engine input or actual scanout. Use a separate markers file for each transition window and reference the same process trace via local symlinks. Preserve failed captures and rerun on missed timing, wrong state, changed focus, mode or divergent RNG; never pool manual and automated inputs.
    After a clean exit, check **one** window: `python3 tools/bench/compare.py preflight route.json run`.
    Use the directory containing `markers.json` and `trace.csv` (for travel, one entry at a time after the process exits).
-   Exit 0 and JSON `valid: true` mean only that the shared capture checks passed, with in-loop main returns
-   and ≥57 s of main intervals for non-transition scenes. A rejected capture exits 1 with a redacted
+   Exit 0 and JSON `valid: true` mean only that the shared capture checks passed, with both endpoints of each counted
+   main interval inside gameplay loops and ≥57 s of those intervals for non-transition scenes. A rejected capture exits 1 with a redacted
    `stage` and `reason`; fix it before collecting more. This does not test cross-run identity, independence,
    noise or hardware/HD acceptance. Keep the original data private.
 5. Collect five matched pairs for each cell before interpreting it. Alternate collection order (AB, BA, …); pass folders in paired A,B order: `python3 tools/bench/compare.py aa route.json A1 B1 A2 B2 A3 B3 A4 B4 A5 B5 > redacted.json`. Only share the table and hashes, never paths, settings, traces, saves or capture images. A clock-bridged v2 recorder is required; an old/incomplete/overflowed capture is not comparable. Never pass disjoint windows from the same process as independent repeats.
