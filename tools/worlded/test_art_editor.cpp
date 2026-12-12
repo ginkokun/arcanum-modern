@@ -151,19 +151,77 @@ void hdItem(const QString& python,const QString& builder) {
     require(result.size()==rgba.size(),"Wrong exported image size");
     for(int y=0;y<16;++y) for(int x=0;x<20;++x)
         require(result.pixel(x,y)==rgba.pixel(x,y),"Lost straight RGBA pixels");
-    if (qEnvironmentVariableIsSet("ARC_HD_MANIFEST_PROBE")) {
+    auto checkManifest=[](const QString& path) {
+        if (!qEnvironmentVariableIsSet("ARC_HD_MANIFEST_PROBE")) return;
         QProcess probe;
-        probe.start(qEnvironmentVariable("ARC_HD_MANIFEST_PROBE"),{pack});
+        probe.start(qEnvironmentVariable("ARC_HD_MANIFEST_PROBE"),{path});
         require(probe.waitForStarted(),"Cannot start runtime reader");
         probe.closeWriteChannel();
         require(probe.waitForFinished() && probe.exitCode()==0 &&
             probe.readAllStandardOutput().startsWith("arc-pilot\nready\n"),"v1 runtime reader rejected editor pack");
         std::cout<<"Runtime v1 reader accepted the editor pack\n";
-    }
+    };
+    checkManifest(pack);
     rgba.setPixel(0,0,qRgba(9,8,7,127));
     require(pack!=build(encode(rgba)),"Edited pixels reused the old pack");
     require(file.open(QIODevice::ReadOnly) && file.readAll()==bytes && !QFile::exists(store+"/active"),
         "Export changed source or activated a pack");
+
+    // Exercise the noninteractive entry point with unequal sizes and signed geometry.
+    const std::vector<ArtFrame> geometry={{10,8,0,-2,7,-4,5},{4,7,0,1,-1,3,-2},{10,8,0,0,6,-3,-5}};
+    auto animation=Art::create(1,17,{},geometry,{Bytes(80,2),Bytes(28,3),Bytes(80,4)});
+    animation.set_action_frame(1);
+    const auto& encoded=animation.encode();
+    QByteArray originalArt(reinterpret_cast<const char*>(encoded.data()),qsizetype(encoded.size()));
+    QFile artFile(root+"/data/art/loop.art");
+    require(artFile.open(QIODevice::WriteOnly) && artFile.write(originalArt)==originalArt.size(),"Animation fixture");
+    artFile.close();
+    const auto digest=QCryptographicHash::hash(originalArt,QCryptographicHash::Sha256).toHex();
+    const auto seqStore=tmp.filePath("sequence");
+    auto run=[&](bool success=true) {
+        QProcess cli;
+        cli.start(QCoreApplication::applicationDirPath()+"/art-editor",{"--hd-sequence",seqStore,root,
+            "art/loop.art",QString::fromLatin1(digest)+"@data/art/loop.art",tmp.path(),"--owned-local"});
+        require(cli.waitForFinished() && cli.exitStatus()==QProcess::NormalExit,"Sequence CLI did not finish");
+        const auto output=cli.readAllStandardOutput().trimmed();
+        if (!success) {
+            require(cli.exitCode()!=0 && output.isEmpty() && cli.readAllStandardError().contains("HD frame 1:")
+                && !QFile::exists(seqStore),"Bad middle frame was not rejected before staging");
+        } else {
+            if (cli.exitCode()) throw std::runtime_error(cli.readAllStandardError().toStdString());
+            require(output.size()==64,"Missing sequence version");
+        }
+        return seqStore+"/"+QString::fromLatin1(output);
+    };
+    const QImage images[]={rgba,rgba.copy(0,0,8,14),rgba.mirrored(true,false)};
+    require(images[2].save(tmp.filePath("2.png")) && images[0].save(tmp.filePath("0.png")),"Sequence PNGs");
+    run(false); // Missing frame 1 must not shift frame 2 into its place.
+    require(images[0].save(tmp.filePath("1.png")),"Wrong size fixture");
+    run(false);
+    require(images[1].save(tmp.filePath("1.png")),"Middle frame");
+    const auto sequence=run();
+    require(sequence==run(),"Sequence version changed on repeat");
+    QFile output(sequence+"/manifest.json");
+    require(output.open(QIODevice::ReadOnly),"Missing sequence manifest");
+    const auto resource=QJsonDocument::fromJson(output.readAll()).object()["resources"].toArray().at(0).toObject();
+    const auto entries=resource["frames"].toArray();
+    require(resource["fps"]==17 && resource["action_frame"]==1 && resource["frames_per_rotation"]==3
+        && entries.size()==3,"Lost animation timing");
+    for (int i=0;i<3;++i) {
+        const auto entry=entries.at(i).toObject();
+        const auto& g=geometry[i];
+        require(entry["frame"]==i && entry["rotation"]==0 && entry["palette"]==0
+            && entry["logical_size"].toArray()==QJsonArray{int(g.width),int(g.height)}
+            && entry["anchor"].toArray()==QJsonArray{g.hot_x,g.hot_y}
+            && entry["offset"].toArray()==QJsonArray{g.offset_x,g.offset_y},"Wrong sequence geometry or order");
+        auto decoded=QImage(sequence+"/"+entry["image"].toString()).convertToFormat(QImage::Format_RGBA8888);
+        require(decoded.size()==images[i].size(),"Wrong sequence size");
+        for (int y=0;y<decoded.height();++y) for (int x=0;x<decoded.width();++x)
+            require(decoded.pixel(x,y)==images[i].pixel(x,y),"Sequence lost straight RGBA pixels");
+    }
+    checkManifest(sequence);
+    require(artFile.open(QIODevice::ReadOnly) && artFile.readAll()==originalArt && !QFile::exists(seqStore+"/active"),
+        "Sequence export changed source or activated pack");
 }
 
 int main(int argc,char** argv) {

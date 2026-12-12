@@ -125,6 +125,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert subprocess.check_output([probe,store/version],input=b'').startswith(b'arc-pilot\n')
     assert pixels(version) == b''.join(b'\0'+rgba[i:i+24] for i in range(0,144,24))
     assert authored(rgba[::-1]) != version
+    # The CI-built v1 reader must also accept a complete single-rotation action.
+    path = root/'data/art/loop.art'
+    data = art(west,east,west)
+    path.write_bytes(data)
+    original_spec = spec.read_bytes()
+    spec.write_text(json.dumps([['item', [['art/loop.art',hashlib.sha256(data).hexdigest()+'@data/art/loop.art']]]]))
+    authored(rgba*2,False)
+    authored(rgba*3+b'x',False)
+    version = authored(rgba*3)
+    assert [f['frame'] for f in frames(version)] == [0,1,2]
+    assert subprocess.check_output([probe,store/version],input=b'').startswith(b'arc-pilot\nready\n')
+    assert authored(rgba*2+rgba[::-1]) != version
+    spec.write_bytes(original_spec)
     d = run('build','chart')
     assert pixels(d)[1]==4 and pixels(d)[5]==2 and run('verify','chart')==d
     (root/'data/art/west.art').write_bytes(art(other))

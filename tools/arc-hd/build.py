@@ -39,10 +39,15 @@ def samples(root, module, r):
 
 def render(root, module, group, recipe, editor=None):
     if recipe == 'editor':
-        w,h = group[0]['frames'][0]['logical_size']
-        stride = 8*w
-        rows = b''.join(b'\0'+editor[i:i+stride] for i in range(0,len(editor),stride))
-        yield png(2*w,2*h,rows)
+        # Only the witnessed ART defines the boundaries, not the incoming pixels.
+        start = 0
+        for frame in group[0]['frames']:
+            w,h = frame['logical_size']
+            stride = 8*w
+            end = start + stride*2*h
+            rows = b''.join(b'\0'+editor[i:i+stride] for i in range(start,end,stride))
+            yield png(2*w,2*h,rows)
+            start = end
         return
     cells = [samples(root, module, r) for r in group]
     for j, r in enumerate(group):
@@ -106,7 +111,7 @@ def plan(root, module, recipe, spec, editor=None):
     tool = dict(backend='cpu-stored-png-1', recipe=recipe, toolchain=sha(here.read_bytes()),
                 native=reader.native_id().decode(), module=module, scale=2, schema_version=1)
     if recipe == 'editor':
-        check(len(picks) == 1, 'expected one static item')
+        check(len(picks) == 1, 'expected one editor item')
         tool['rgba_sha256'] = sha(editor)
     for family, members in picks:
         check(isinstance(members,list) and 1 <= len(members) <= 64
@@ -118,10 +123,10 @@ def plan(root, module, recipe, spec, editor=None):
         check(result['runtime_verified'] and not seen.intersection(by_path), 'duplicate or unverified')
         seen.update(by_path)
         if recipe == 'editor':
-            check(len(group) == 1 and len(group[0]['frames']) == 1 and group[0]['palettes'] == [0],
-                  'expected one static item with only palette zero')
-            w,h = group[0]['frames'][0]['logical_size']
-            check(len(editor) == w*h*16, 'wrong editor RGBA size')
+            check(len(group) == 1 and group[0]['rotations'] == 1 and group[0]['palettes'] == [0]
+                  and 1 <= len(group[0]['frames']) <= 32, 'expected one rotation, 1..32 frames and palette zero only')
+            expected = sum(w*h*16 for w,h in (f['logical_size'] for f in group[0]['frames']))
+            check(expected <= 16<<20 and len(editor) == expected, 'expected a complete RGBA sequence (max 16 MiB)')
         for r in group:
             for f in r['frames']:
                 w,h = f['logical_size']

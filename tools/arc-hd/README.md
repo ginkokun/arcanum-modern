@@ -35,7 +35,25 @@ is treated as sRGB. It sends tightly packed straight RGBA8 rows on stdin to
 the existing builder's `editor` recipe. The same bytes must be supplied for
 verification. Export builds a version only; it never activates it. No UI yet.
 
-With `WORLDED_BUILD_GUI=ON`, build `art-editor-check` on Linux or macOS.
-Run `ctest -R '^art_editor_hd$' --output-on-failure` in the build directory.
-On Linux set `ARC_HD_MANIFEST_PROBE` to an absolute path to the engine's
-`check-hd-manifest` to pass the editor-produced pack to the v1 reader too.
+For a short animation use the build-tree editor on Linux/macOS (Qt 6.4+,
+`python3` 3.10+ on PATH). The command runs without opening a window. Supply
+one witnessed ART in the Arcanum module, one stored rotation, only palette 0
+and 2–32 frames. Put each frame's 2× straight RGBA8 PNG in FRAMES: `0.png`,
+`1.png`, …, `N-1.png` (decimal, no padding, no symlinks). The ART determines N,
+order, individual dimensions, signed anchors/offsets, FPS and action frame.
+Only these N filenames are read. Limit: 16 MiB decoded RGBA in total.
+
+```sh
+cmake -S tools/worlded -B build/source-plan -DWORLDED_BUILD_GUI=ON
+cmake --build build/source-plan --target art-editor-check
+build/source-plan/art-editor --hd-sequence "$STORE" "$ROOT" art/loop.art \
+  "$SHA256@$ORIGIN" "$FRAMES" --owned-local
+```
+
+As above, use an independent witness and a private STORE outside ROOT.
+Success prints one version hash; inspect `STORE/VERSION/manifest.json`.
+A missing or invalid PNG exits nonzero with its frame index on stderr before
+staging. Nothing is activated. To test with **synthetic inputs only**, run
+`ctest --test-dir build/source-plan -R '^art_editor_hd$' -V`. On Linux set
+`ARC_HD_MANIFEST_PROBE` to an absolute path to the engine's `check-hd-manifest`
+to check both the static and animated exports with the v1 reader.
