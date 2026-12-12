@@ -151,3 +151,4 @@ jobs:
           python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
           python3 tests/hd_slice/work_trace.py build/linux-x64/check-classic-ref
           python3 tests/hd_slice/aa_compare.py
+          python3 tools/bench/slice_accept_test.py
