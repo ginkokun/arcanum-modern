@@ -898,7 +898,12 @@ bool gamelib_draw(void)
 
 #ifdef ARC_HD_SLICE
     bool switching = !in_draw && tig_video_hd_pending() && modern_graphics_safe();
-    if (switching) gamelib_invalidate_rect(NULL);
+    if (switching) {
+        if (!location_screen_rect_to_loc_rect(&gamelib_iso_content_rect_ex, &loc_rect)) { BENCH_END(parent); return false; }
+        gamelib_invalidate_rect(NULL);
+    }
+#else
+    const bool switching = false;
 #endif
     if (!gamelib_dirty) {
         bench_world(BW_CLEAN);
@@ -908,7 +913,7 @@ bool gamelib_draw(void)
 
     in_draw = true;
 
-    if (location_screen_rect_to_loc_rect(&gamelib_iso_content_rect_ex, &loc_rect)) {
+    if (switching || location_screen_rect_to_loc_rect(&gamelib_iso_content_rect_ex, &loc_rect)) {
         if (gamelib_view_options.type == VIEW_TYPE_ISOMETRIC) {
             sector_rect_from_loc_rect(&loc_rect, &sector_rect);
         }

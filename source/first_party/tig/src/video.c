@@ -1557,8 +1557,7 @@ int tig_video_resize_logical(int width, int height)
     hd_target_release(tig_video_state.surface);
     if (live.attempted) {
         hd_live_pack(false, 0);
-        live.attempted = false;
-        live.queued = SDL_GetTicksNS();
+        live.attempted = false; live.queued = SDL_GetTicksNS();
     }
     hd_front_incomplete = hd_failed_count != 0;
 #endif

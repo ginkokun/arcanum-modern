@@ -404,6 +404,7 @@ int tig_window_display(void)
 #ifdef ARC_HD_SLICE
         if (repair) node->rect = tig_window_screen_rect;
         if (repair && hd_transition) {
+            hd_seed_front();
             /* The first rect now covers all of these dirty regions. */
             while (node->next) {
                 TigRectListNode *extra = node->next;
@@ -537,7 +538,7 @@ void sub_51D050(TigRect* src_rect, TigVideoBuffer* dst_video_buffer, int dx, int
                         }
 
 #ifdef ARC_HD_SLICE
-                        if (hd_failed_count && !hd_covers(src_video_buffer, &blt_src_rect)) hd_front_incomplete = true;
+                        if ((hd_transition || hd_failed_count) && !hd_covers(src_video_buffer, &blt_src_rect)) hd_front_incomplete = true;
 #endif
                         blt_dst_rect.x = dirty_rect.x - v45;
                         blt_dst_rect.y = dirty_rect.y - v47;

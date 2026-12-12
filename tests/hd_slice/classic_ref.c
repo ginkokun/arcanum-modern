@@ -65,7 +65,16 @@ void object_get_rect(int64_t obj,unsigned flags,TigRect* r) {
     CHECK(!flags); *r=obj==WALL ? wall_rect : (TigRect){1-meta.hot_x,2-meta.hot_y,meta.width,meta.height};
 }
 bool roof_hit_test(int x,int y) { return x==roof_rect.x && y==roof_rect.y; }
-bool location_screen_rect_to_loc_rect(TigRect* r,LocRect* l) { (void)r; *l=(LocRect){0}; return true; }
+static int gamelib_renderlock_cnt=1, gamelib_window_rect_x, gamelib_window_rect_y;
+static bool in_draw, gamelib_dirty, invalid_projection;
+static TigRect gamelib_iso_content_rect, gamelib_iso_content_rect_ex;
+static TigRectListNode *gamelib_dirty_rects_head, *gamelib_pending_dirty_rects_head;
+static ViewOptions gamelib_view_options;
+static void (*gamelib_draw_func)(GameDrawInfo*);
+SectorListNode* sector_list_create(LocRect* r) { (void)r; return NULL; }
+void sector_list_destroy(SectorListNode* n) { CHECK(!n); }
+bool modern_graphics_safe(void) { return true; }
+bool location_screen_rect_to_loc_rect(TigRect* r,LocRect* l) { (void)r; *l=(LocRect){0}; return !invalid_projection; }
 bool sector_rect_from_loc_rect(LocRect* l,SectorRect* s) {
     (void)l; *s=(SectorRect){.num_rows=1,.rows={{.num_cols=1,.num_hor_tiles={1},.num_vert_tiles=1}}}; return true;
 }

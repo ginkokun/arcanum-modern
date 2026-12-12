@@ -10,19 +10,15 @@ static struct HdSwitch {
     uint64_t queued, start, generation;
     size_t previous_bytes;
 } live;
-
 bool tig_video_hd_desired(void) { return live.desired; }
 void tig_video_hd_request(bool hd) {
     if (live.desired != hd) live.queued = SDL_GetTicksNS();
     live.desired = hd;
 }
 bool tig_video_hd_pending(void) { return live.desired != live.attempted; }
-
-/* At the first unlocked world draw with valid projection. No nested flips
- * until the world AND a complete window composition have succeeded. */
+/* Block nested flips until both world draw and full D0 repair succeed. */
 void tig_video_hd_begin(void) {
-    live.start = live.queued;
-    ++live.generation;
+    live.start = live.queued; ++live.generation;
     live.drawing = hd_transition = armed = true;
     hd_transition_peak = hd_targets_bytes();
     live.attempted = live.desired;
@@ -32,9 +28,14 @@ void tig_video_hd_begin(void) {
     int axis = SDL_clamp(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 16384), 0, 16384);
     if (hd_live_pack(live.attempted, axis)) hd_targets_configure(64u*1024*1024,axis);
 }
-void tig_video_hd_redrawn(void) {
-    live.drawing = false;
-    hd_front_incomplete = true; /* D0 must repair the entire front before flip. */
+void tig_video_hd_redrawn(void) { live.drawing = false; hd_front_incomplete = true; }
+/* Initialize only the backing, before the guarded full D0 partition writes. */
+void hd_seed_front(void) {
+    SDL_Surface *s = tig_video_state.surface;
+    const HdTarget *t = hd_targets_pending() ? NULL : hd_target_begin(s,NULL);
+    if (!t) return;
+    SDL_memset(t->pixels,0,(size_t)t->pitch*t->h);
+    hd_target_finish(s,t->order,true);
 }
 static void hd_switched(void) {
     if (!hd_transition) return;

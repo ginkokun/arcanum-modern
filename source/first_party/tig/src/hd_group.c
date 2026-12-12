@@ -9,10 +9,8 @@ static struct { HdManifest *roots; size_t count, limit, stage, used; int axis; }
 static uint64_t epoch;
 static bool failed;
 static HdManifest active = {.root_fd=-1};
-
 bool hd_live_failed(void) { return failed; }
 size_t hd_live_bytes(void) { return cfg.used; }
-
 bool hd_live_pack(bool enable, int axis) {
     ++epoch;
     failed = false;
@@ -189,10 +187,8 @@ HdGroup *hd_group_pin(HdSource *s, int p) {
     if (!(s->tried & (1 << p))) {
         s->tried |= 1 << p;
         for (size_t i = 0; i < cfg.count && !s->groups[p]; ++i) s->groups[p] = load(&cfg.roots[i], s, p);
-        if (!s->groups[p]) {
-            failed = true;
-            fprintf(stderr, "HD: no complete sequence for %s palette %d\n", s->path, p);
-        }
+        if (!s->groups[p]) failed = true;
+        if (!s->groups[p]) fprintf(stderr, "HD: no complete sequence for %s palette %d\n", s->path, p);
     }
     if (s->groups[p]) ++s->groups[p]->refs;
     return s->groups[p];

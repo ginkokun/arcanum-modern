@@ -209,10 +209,8 @@ size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count
     return used;
 }
 
-/* Resolve exactly the builder's active slot, never the rollback slot. Keep
- * the store directory pinned even if its pathname changes mid-read. */
-bool hd_manifest_active(HdManifest *out, const char *store)
-{
+/* Resolve only the active slot under a pinned store. */
+bool hd_manifest_active(HdManifest *out, const char *store) {
     if (!store || !*store) return false;
     int fd = open(store, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return false;
@@ -225,13 +223,11 @@ bool hd_manifest_active(HdManifest *out, const char *store)
     bool ok = false;
     if (version && digest(version) && (json_array_size(list) == 1
         || (json_array_size(list) == 2 && prev && digest(prev)))) {
-        char path[128];
+        char path[128]; const char *root = path;
         snprintf(path, sizeof(path), "/proc/self/fd/%d/%s", fd, version);
-        const char *root = path;
         ok = hd_manifests_load(out, &root, 1) == 1;
     }
-    json_decref(list);
-    close(fd);
+    json_decref(list); close(fd);
     return ok;
 }
 

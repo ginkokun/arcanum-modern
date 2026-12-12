@@ -1564,19 +1564,16 @@ static void option_section(float x,float y,float w,const char* title)
 #include "modern_keys.inc"
 #ifdef ARC_HD_SLICE
 static bool graphics_key;
-bool modern_graphics_safe(void)
-{
+bool modern_graphics_safe(void) {
     return window && !tactical_active() && !SDL_TextInputActive(window)
         && !modern_graphics.deadline && !slide_ui_is_active() && !tig_movie_is_playing();
 }
-static void toggle_graphics(void)
-{
+static void toggle_graphics(void) {
     if (!modern_graphics_safe()) return;
     tig_video_hd_request(!tig_video_hd_desired());
     save_settings();
 }
-static const char* graphics_status(void)
-{
+static const char* graphics_status(void) {
     HdPublication actual = tig_video_publication();
     if (tig_video_hd_pending()) return tr("En attente","Pending");
     if (actual.hd) return "HD";
@@ -2332,9 +2329,7 @@ void modern_ui_menu_tick(void)
         }
         break;
 #ifdef ARC_HD_SLICE
-    case 449:
-        if(type==MM_WINDOW_OPTIONS && options_tab<0)toggle_graphics();
-        break;
+    case 449: if(type==MM_WINDOW_OPTIONS && options_tab<0)toggle_graphics(); break;
 #endif
     case 410: modern_graphics_mode(-1); break;
     case 411: modern_graphics_mode(1); break;
@@ -3299,10 +3294,8 @@ void modern_ui_tick(void)
     tactical_tick();
     follow_walk_tick();
 #ifdef ARC_HD_SLICE
-    if(graphics_key) {
-        graphics_key=false;
-        if(!mainmenu_ui_is_active() && !native_panel() && intgame_mode_get()!=INTGAME_MODE_DIALOG)toggle_graphics();
-    }
+    if(graphics_key && !mainmenu_ui_is_active() && !native_panel() && intgame_mode_get()!=INTGAME_MODE_DIALOG)toggle_graphics();
+    graphics_key=false;
 #endif
     if(pending_action==999 && tactical_active())pending_action=-1;
     if(pending_action==999) {
