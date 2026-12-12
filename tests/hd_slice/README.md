@@ -20,3 +20,11 @@ World/window counts and summed clipped areas measure submitted rects, not unique
 ## Physical targets (#09)
 
 With `-DARC_HD_SLICE=ON`, the Classic oracle also exercises the optional main-thread target pool on a transparent window with a scratch surface. It checks ordered tracking and invalidation, not HD rendering. The pool starts disabled; configuring a byte budget and backend axis limit enables lazy allocation. A missing physical write keeps the target invalid until a complete overwrite. Shutdown, successful resize or unsafe allocation discards the pool. No physical samples are presented.
+
+## Ordinary scenery (#13)
+
+Linux HD builds: set `ARC_HD_STATIC=1` before selecting HD with an active `ARC_HD_STORE`.
+Only single-frame scenery with a verified effective palette, unscaled ordinary draw and optional horizontal flip qualifies.
+Queue preflight verifies the group before dispatch. Unsupported raw operations retain the whole-frame fallback.
+Run `group.py` and `classic_ref.py` with their respective probes. The diagonal join is synthetic; tile support deferred.
+No hardware, private pack or visual sign-off is implied.

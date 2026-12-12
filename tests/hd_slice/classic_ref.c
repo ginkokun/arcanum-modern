@@ -7,6 +7,9 @@
 #include "hd_group.h"
 /* The group probe exercises the real store. Isolate this in-memory ART cache. */
 static bool have_pack, bad_group;
+static HdImage *prop;
+bool hd_static_enabled(void) { return prop != NULL; }
+const HdImage *hd_static_frame(HdSource *s, int p, int d) { return prop; }
 bool hd_live_pack(bool enable, int axis) { return enable && have_pack && axis >= 12; }
 bool hd_live_failed(void) { return bad_group; }
 size_t hd_live_bytes(void) { return 0; }
@@ -131,6 +134,9 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #define SDL_UpdateTexture upload
 #define SDL_RenderPresent present
 #include "hd_publish.inc"
+#ifdef ARC_HD_SLICE
+#include "hd_static.inc"
+#endif
 #include "classic_steps.inc"
 #undef SDL_RenderPresent
 #undef SDL_UpdateTexture

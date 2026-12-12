@@ -13,6 +13,8 @@ bool hd_groups_enabled(void);
 bool hd_live_pack(bool enable, int axis);
 bool hd_live_failed(void);
 size_t hd_live_bytes(void);
+bool hd_static_enabled(void);
+const HdImage *hd_static_frame(HdSource *source, int palette, int direction);
 HdSource *hd_source_prepare(const char *winner, const HdStamp stamp);
 void hd_source_release(HdSource *source);
 /* Before paint only: pin the result (NULL = original) for the action. Pass -1 for custom/unknown palettes. */

@@ -10,7 +10,9 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
     *m = (TigPaletteModifyInfo){.flags = TIG_PALETTE_MODIFY_TINT};
     return tig_art_type(id) == TIG_ART_TYPE_ITEM && tig_art_item_id_disposition_get(id) == TIG_ART_ITEM_DISPOSITION_GROUND;
 }
+#include "static_probe.inc"
 int main(int argc, char **argv) {
+    if (argc == 2) return family(argv[1]);
     if (argc != 6) return 1;
     TigInitInfo init = {.bpp = 32, .art_file_path_resolver = resolve};
     tig_memory_init(&init); tig_color_init(&init); tig_palette_init(&init); tig_art_init(&init);

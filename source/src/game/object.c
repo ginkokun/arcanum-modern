@@ -4852,6 +4852,10 @@ void object_flush_pending_blits(void)
         return;
     }
 
+#ifdef ARC_HD_SLICE
+    for (index = 0; index < object_blit_queue_size; ++index)
+        tig_art_prepare_static(&object_pending_blits[index].blit_info);
+#endif
     qsort(object_pending_blits, object_blit_queue_size, sizeof(*object_pending_blits), object_compare_blits);
 
     for (index = 0; index < object_blit_queue_size; index++) {
