@@ -93,6 +93,40 @@ static void draw_live(GameDrawInfo *d) {
     CHECK((*d->rects)->rect.width == WIDTH && (*d->rects)->rect.height == HEIGHT && tig_video_flip());
     CHECK(!tig_video_buffer_fill(&world,NULL,0x10202f+live.generation));
 }
+static void test_actor_live(SDL_Surface *box) {
+    int saved = frame;
+    unsigned char rgba[6*4*4] = {0};
+    for (int pass=0; pass<2; ++pass) {
+        frame = 0;
+        combat_action_points = 9;
+        AnimRunInfo run={.flags=0x10}; run.params[0].obj=ACTOR;
+        for (int step=0; step<3; ++step) {
+            CHECK(frame == step && !tig_video_buffer_fill(&world,NULL,0x102034));
+            HdImage detail = {6,4,rgba};
+            actor_sample = &detail;
+            for (int i=0; i<24; ++i) {
+                rgba[4*i] = pass ? i+1 : 7; rgba[4*i+1] = step; rgba[4*i+3] = 255;
+            }
+            sprite(actor_id(),1-meta.hot_x,2-meta.hot_y,3,2);
+            TigRect roof = roof_rect;
+            CHECK(!tig_video_buffer_fill(&world,&roof,0x121314));
+            tig_window_invalidate_rect(NULL);
+            CHECK(!tig_window_display() && published.hd && frame==step);
+            uint32_t *row = (uint32_t*)box->pixels + 4*(box->pitch/4);
+            CHECK((row[7]&0xffffff)==((pass?15:7)<<16 | step<<8));
+            CHECK((row[8]&0xffffff)==((pass?16:7)<<16 | step<<8));
+            CHECK((((uint32_t*)box->pixels)[2*(box->pitch/4)+7]&0xffffff)==0x121314);
+            int64_t obj=0;
+            CHECK(sub_43D9F0(3,2,&obj,0) && obj==ACTOR && !sub_43D9F0(3,1,&obj,0));
+            CHECK(sub_43D9F0(2,2,&obj,0) && obj==WALL && sub_43D9F0(2,1,&obj,0) && obj==WALL);
+            CHECK(sub_42CC80(&run)==(step<2) && !!(run.flags&4)==(step>=1));
+            if (!(run.flags&16)) CHECK(combat_consume_action_points(ACTOR,3));
+            CHECK(combat_action_points==(step==2 ? 6 : 9));
+        }
+    }
+    actor_sample = NULL;
+    frame = saved;
+}
 static void test_live(SDL_Surface *box) {
     gamelib_iso_content_rect = gamelib_iso_content_rect_ex = world.frame;
     gamelib_draw_func = draw_live; windows[1].flags = 0;
@@ -142,6 +176,7 @@ static void test_live(SDL_Surface *box) {
             CHECK(!tig_window_display() && published.hd && frame == tick);
             CHECK((((uint32_t*)box->pixels)[3]&0xffffff) == 0x204060);
             CHECK((((uint32_t*)box->pixels)[4]&0xffffff) == 0x010203);
+            test_actor_live(box);
         }
     }
 }

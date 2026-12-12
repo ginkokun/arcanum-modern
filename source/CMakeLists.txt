@@ -445,7 +445,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(oracle_inc "${CMAKE_CURRENT_BINARY_DIR}/classic_types.inc" "${CMAKE_CURRENT_BINARY_DIR}/classic_steps.inc")
     add_custom_command(OUTPUT ${oracle_inc}
         COMMAND python3 "${oracle}/classic_ref.py" --generate "${CMAKE_CURRENT_BINARY_DIR}"
-        DEPENDS "${oracle}/classic_ref.py" src/game/anim.c src/game/gamelib.c src/game/object.c
+        DEPENDS "${oracle}/classic_ref.py" src/game/combat.c src/game/anim.c src/game/gamelib.c src/game/object.c
             first_party/tig/src/art.c first_party/tig/src/video.c first_party/tig/src/window.c
         VERBATIM)
     add_executable(check-classic-ref EXCLUDE_FROM_ALL "${oracle}/classic_ref.c" ${oracle_inc})

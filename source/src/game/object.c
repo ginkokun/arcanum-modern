@@ -54,6 +54,9 @@ typedef struct ObjectBlitInfo {
 typedef struct ObjectBlitRectInfo {
     /* 0000 */ TigRect src_rect;
     /* 0010 */ TigRect dst_rect;
+#ifdef ARC_HD_SLICE
+    int64_t actor;
+#endif
 } ObjectBlitRectInfo;
 
 typedef struct ObjectRenderColors {
@@ -915,6 +918,9 @@ void object_draw(GameDrawInfo* draw_info)
                                                                 }
 
                                                                 object_enqueue_blit(&art_blit_info, order);
+#ifdef ARC_HD_SLICE
+                                                                object_pending_rects[object_blit_queue_size-1].actor = obj_node->obj;
+#endif
 
                                                                 // CE: Highlight in a second pass if needed. Unlike the hovered obj, which
                                                                 // is rendered at `INT_MAX`, the highlighted object is rendered just one
@@ -4840,6 +4846,9 @@ void object_enqueue_blit(TigArtBlitInfo* blit_info, int order)
     object_pending_rects[object_blit_queue_size].src_rect = *blit_info->src_rect;
     object_pending_rects[object_blit_queue_size].dst_rect = *blit_info->dst_rect;
 
+#ifdef ARC_HD_SLICE
+    object_pending_rects[object_blit_queue_size].actor = OBJ_HANDLE_NULL;
+#endif
     ++object_blit_queue_size;
 }
 
@@ -4853,15 +4862,23 @@ void object_flush_pending_blits(void)
     }
 
 #ifdef ARC_HD_SLICE
-    for (index = 0; index < object_blit_queue_size; ++index)
+    for (index = 0; index < object_blit_queue_size; ++index) {
         tig_art_prepare_static(&object_pending_blits[index].blit_info);
+        tig_art_prepare_actor(object_pending_rects[index].actor, &object_pending_blits[index].blit_info);
+    }
 #endif
     qsort(object_pending_blits, object_blit_queue_size, sizeof(*object_pending_blits), object_compare_blits);
 
     for (index = 0; index < object_blit_queue_size; index++) {
         object_pending_blits[index].blit_info.src_rect = &(object_pending_rects[object_pending_blits[index].rect_index].src_rect);
         object_pending_blits[index].blit_info.dst_rect = &(object_pending_rects[object_pending_blits[index].rect_index].dst_rect);
+#ifdef ARC_HD_SLICE
+        tig_art_select_actor(object_pending_rects[object_pending_blits[index].rect_index].actor);
+#endif
         tig_window_blit_art(object_iso_window_handle, &(object_pending_blits[index].blit_info));
+#ifdef ARC_HD_SLICE
+        tig_art_select_actor(OBJ_HANDLE_NULL);
+#endif
     }
 
     object_blit_queue_size = 0;
@@ -4940,6 +4957,9 @@ void sub_443620(unsigned int flags, int scale, int x, int y, tig_art_id_t art_id
 // 0x443770
 void sub_443770(int64_t obj)
 {
+#ifdef ARC_HD_SLICE
+    tig_art_prepare_actor(obj,NULL);
+#endif
     sub_4D9A90(obj);
     sub_4437C0(obj);
     object_render_palette_clear(obj);

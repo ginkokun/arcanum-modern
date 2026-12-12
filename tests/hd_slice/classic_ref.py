@@ -26,6 +26,7 @@ def generate(out):
         (tig / "art.c", "tig_art_type tig_art_id_rotation_get tig_art_id_frame_get tig_art_id_frame_set tig_art_id_flags_get tig_art_id_palette_get tig_art_id_anim_get tig_art_anim_data tig_art_frame_data sub_502FD0 art_blit sub_504790 tig_art_id_damaged_get tig_art_id_damaged_set tig_art_id_flags_set tig_art_id_palette_set tig_art_wall_id_p_piece_get tig_art_wall_id_p_piece_set tig_art_id_rotation_set tig_art_tile_id_flippable1_get tig_art_tile_id_flippable2_get tig_art_tile_id_flippable_get sub_505940 tig_art_blit"),
         (tig / "video.c", "tig_video_window_get tig_video_buffer_set_color_key tig_video_buffer_create tig_video_buffer_destroy tig_video_resize_logical tig_video_buffer_data tig_video_buffer_lock tig_video_buffer_unlock tig_video_buffer_get_pixel_color tig_video_buffer_fill sub_520FB0 tig_video_buffer_blit tig_video_blit tig_video_fill tig_video_3d_begin_scene tig_video_3d_end_scene tig_video_flip"),
         (tig / "window.c", "tig_window_handle_to_index tig_window_invalidate_rect tig_window_scroll sub_51D050 tig_window_display"),
+        (src / "src/game/combat.c", "combat_consume_action_points"),
         (src / "src/game/object.c", "sub_43D9F0"), (src / "src/game/gamelib.c", "gamelib_draw_game gamelib_invalidate_rect gamelib_draw"), (src / "src/game/anim.c", "sub_42CC80")]:
         source = path.read_text()
         for name in names.split():
