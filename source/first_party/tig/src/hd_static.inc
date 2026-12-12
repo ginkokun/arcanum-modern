@@ -25,11 +25,12 @@ static bool hd_seed_world(SDL_Surface *s)
 
 static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surface *cache)
 {
-    if (!hd_static_enabled() || !hd_targets_enabled() || hd_art_destination || tig_art_bits_per_pixel != 32
+    if ((!hd_static_enabled() && !hd_actor_enabled()) || !hd_targets_enabled() || hd_art_destination || tig_art_bits_per_pixel != 32
         || (b->flags & ~(TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X)))
         return false;
     int type = tig_art_type(b->art_id);
-    if (type != TIG_ART_TYPE_CRITTER && type != TIG_ART_TYPE_ROOF && type != TIG_ART_TYPE_SCENERY)
+    bool actor = type == TIG_ART_TYPE_CRITTER || type == TIG_ART_TYPE_MONSTER || type == TIG_ART_TYPE_UNIQUE_NPC;
+    if (!actor && type != TIG_ART_TYPE_ROOF && type != TIG_ART_TYPE_SCENERY)
         return false;
     if (type == TIG_ART_TYPE_ROOF && tig_art_id_flags_get(b->art_id)) return false;
     int d = tig_art_id_rotation_get(b->art_id), f = tig_art_id_frame_get(b->art_id);
@@ -38,6 +39,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     TigPalette *palette = e->hdr.palette_tbl[p];
     if (!palette || !e->palette_tbl[p] || memcmp(palette,e->palette_tbl[p],sizeof(*palette))) return false;
     const HdImage *image = type == TIG_ART_TYPE_SCENERY && !f ? hd_static_frame(e->hdr.hd,p,d) : NULL;
+    if (actor) image = hd_action_frame(e->path,e->hdr.hd_stamp,p,d,f);
     /* Plain indexed foreground samples retain the original mask. Cached
      * non-replacements already use the ordered SDL color-key copy. */
     if (!image && cache) return false;
@@ -76,6 +78,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
             if (flip) u = 2*w-1-u;
             /* SDL keys the cached source, never the replacement or indexed path. */
             if (cache && ((uint32_t *)cache->pixels)[v/2 * (cache->pitch/4) + u/2] == key) continue;
+            if (actor && image && !e->pixels_tbl[d][f][(v/2)*w + u/2]) continue;
             if (image) row[x] = hd_over(image->rgba + 4*(image->w*v + u), row[x]);
             else {
                 uint8_t index = e->pixels_tbl[d][f][(v/2)*w + u/2];

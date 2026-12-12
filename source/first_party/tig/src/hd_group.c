@@ -8,7 +8,8 @@
 static struct { HdManifest *roots; size_t count, limit, stage, used; int axis; } cfg;
 static uint64_t epoch;
 static bool failed;
-static bool scenery;
+static bool scenery, actors;
+bool hd_actor_enabled(void) { return actors; }
 bool hd_static_enabled(void) { return scenery; }
 static HdManifest active = {.root_fd=-1};
 bool hd_live_failed(void) { return failed; }
@@ -29,16 +30,75 @@ typedef struct { int32_t w, h, encoded, x, y, dx, dy; } HdGeometry;
 struct HdSource {
     uint64_t epoch;
     char path[TIG_MAX_PATH], sha[65];
+    HdStamp stamp;
+    unsigned refs;
     int rot, count, fps, action, tried;
     HdGroup *groups[4];
     HdGeometry geometry[];
 };
 
+/* A v1 sequence is a resolved ART path + SHA and effective palette in one
+ * generation. Hold the verified source (which owns its complete groups)
+ * outside the evictable ART cache. Never steal another actor's live pin. */
+typedef struct { int64_t owner; HdSource *source; int palette; } Action;
+static Action pins[64], *selected;
+
+void hd_action_clear(void) {
+    selected = NULL;
+    for (size_t i = 0; i < SDL_arraysize(pins); ++i) hd_source_release(pins[i].source);
+    memset(pins, 0, sizeof(pins));
+}
+
+void hd_action_pin(int64_t owner, HdSource *s, int p) {
+    Action *slot = NULL;
+    for (size_t i = 0; i < SDL_arraysize(pins); ++i) {
+        if (pins[i].owner == owner) { slot = &pins[i]; break; }
+        if (!pins[i].owner) slot = &pins[i];
+    }
+    if (!s && (!slot || !slot->owner)) return;
+    if (slot && slot->source == s && slot->palette == p) return;
+    if (!slot) { failed = true; return; }
+    hd_group_release(hd_group_pin(s,p)); /* complete preflight or a sticky miss */
+    if (s) ++s->refs;
+    hd_source_release(slot->source);
+    *slot = (Action){s ? owner : 0, s, p};
+}
+
+void tig_art_select_actor(int64_t owner) {
+    selected = NULL;
+    if (owner && actors)
+        for (size_t i = 0; i < SDL_arraysize(pins); ++i)
+            if (pins[i].owner == owner) { selected = &pins[i]; break; }
+}
+
+/* A reloaded cache entry must be the same winner, not merely the same AID. */
+static bool same_art(HdSource *s, const char *path, const HdStamp stamp) {
+    if (!s || s->epoch != epoch || memcmp(stamp,s->stamp,sizeof(s->stamp))) return false;
+    for (size_t i = 0; ; ++i) {
+        int c = path[i] == '\\' ? '/' : SDL_tolower((unsigned char)path[i]);
+        if (c != (unsigned char)s->path[i]) return false;
+        if (!c) return true;
+    }
+}
+
+const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int d, int f) {
+    if (!selected) return NULL;
+    if (selected->palette != p || !same_art(selected->source,path,stamp)) {
+        failed = true; /* changed between preflight and paint: no mixed publication */
+        return NULL;
+    }
+    HdSource *s = selected->source;
+    return hd_group_frame(s->groups[p], s->rot == 1 ? 0 : d, f);
+}
+
 void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int axis) {
+    hd_action_clear();
     tig_art_flush(); /* only the normal ART cache; action pins are independent */
     cfg.roots = roots; cfg.count = roots && count <= 64 ? count : 0; /* bounded, never truncate */
     const char *opt = SDL_getenv("ARC_HD_STATIC");
     scenery = cfg.count && opt && !strcmp(opt, "1");
+    opt = SDL_getenv("ARC_HD_ACTOR");
+    actors = cfg.count && opt && !strcmp(opt, "1");
     cfg.limit = SDL_min(resident, 256 * MIB);
     cfg.stage = SDL_min(staging, 128 * MIB);
     cfg.axis = SDL_clamp(axis, 0, 16384);
@@ -61,6 +121,14 @@ HdSource *hd_source_prepare(const char *winner, const HdStamp stamp) {
     if (i == cfg.count) return NULL;
     TigFile *stream = hd_verified_open(winner, stamp);
     if (!stream) { failed = true; return NULL; }
+    for (size_t k = 0; actors && k < SDL_arraysize(pins); ++k) {
+        HdSource *held = pins[k].source;
+        if (same_art(held,path,stamp)) {
+            tig_file_fclose(stream);
+            ++held->refs;
+            return held;
+        }
+    }
     HdStamp current;
     int n = tig_file_filelength(stream);
     uint8_t *bytes = NULL;
@@ -75,6 +143,8 @@ HdSource *hd_source_prepare(const char *winner, const HdStamp stamp) {
     if (count < 1 || count > 4096 || h[2]!=8) goto done;
     size_t geom=rot*count*sizeof(HdGeometry), charge=sizeof(*s)+geom;
     if (offset+geom>(size_t)n || !fits(charge) || !(s=calloc(1,charge))) goto done;
+    s->refs = 1;
+    memcpy(s->stamp,stamp,sizeof(s->stamp));
     s->epoch = epoch;
     strcpy(s->path,path); hash(s->sha,bytes,n); memcpy(s->geometry,bytes+offset,geom);
     s->rot=rot; s->count=count; s->fps=h[1]; s->action=h[7]; cfg.used+=charge;
@@ -92,7 +162,7 @@ void hd_group_release(HdGroup *g) {
 }
 
 void hd_source_release(HdSource *s) {
-    if (!s) return;
+    if (!s || --s->refs) return;
     for (int i = 0; i < 4; ++i) hd_group_release(s->groups[i]);
     cfg.used -= sizeof(*s) + s->rot * s->count * sizeof(HdGeometry);
     free(s);

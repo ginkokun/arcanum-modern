@@ -78,3 +78,6 @@ print("PASS: whole ART sequences, source and PNG identity, geometry, budgets, fa
 
 import static_family
 static_family.run(probe)
+
+import actor
+actor.run(probe)

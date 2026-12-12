@@ -428,6 +428,8 @@ TigArtBlitPaletteAdjustCallback sub_5022C0(void);
 void sub_5022D0(void);
 #ifdef ARC_HD_SLICE
 void tig_art_prepare_static(const TigArtBlitInfo* draw);
+void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo* draw);
+void tig_art_select_actor(int64_t owner);
 #endif
 int tig_art_blit(TigArtBlitInfo* blit_info);
 int tig_art_type(tig_art_id_t art_id);

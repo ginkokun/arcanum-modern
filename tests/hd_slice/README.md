@@ -28,3 +28,12 @@ Only single-frame scenery with a verified effective palette, unscaled ordinary d
 Queue preflight verifies the group before dispatch. Unsupported raw operations retain the whole-frame fallback.
 Run `group.py` and `classic_ref.py` with their respective probes. The diagonal join is synthetic; tile support deferred.
 No hardware, private pack or visual sign-off is implied.
+
+## One actor action (#14)
+
+Set `ARC_HD_ACTOR=1` independently of `ARC_HD_STATIC=1` before selecting HD on Linux.
+Only the ordered primary draw of a critter, monster or unique NPC using a verified
+ordinary unscaled palette qualifies. Up to 64 object pins retain complete v1 sequences
+through ART eviction; changing the action or palette selects a new sequence.
+Run `group.py` for actual ART/PNG dispatch and `classic_ref.py` for the injected
+actor's picker, action marker, synthetic NPC turn debit and final presentation.

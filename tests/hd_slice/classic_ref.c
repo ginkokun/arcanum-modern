@@ -9,6 +9,9 @@
 static bool have_pack, bad_group;
 static HdImage *prop;
 bool hd_static_enabled(void) { return prop != NULL; }
+static HdImage *actor_sample;
+bool hd_actor_enabled(void) { return actor_sample != NULL; }
+const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int d, int f) { return actor_sample; }
 const HdImage *hd_static_frame(HdSource *s, int p, int d) { return prop; }
 bool hd_live_pack(bool enable, int axis) { return enable && have_pack && axis >= 12; }
 bool hd_live_failed(void) { return bad_group; }
@@ -137,6 +140,19 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #ifdef ARC_HD_SLICE
 #include "hd_static.inc"
 #endif
+/* Minimal NPC turn: only the successful debit path is expected. */
+#include "game/combat.h"
+static int combat_turn_based_active=1, combat_action_points;
+static bool tactical_enabled;
+static ObjectNode npc={ACTOR,NULL}, *dword_5FC240=&npc;
+static CombatCallbacks combat_callbacks;
+bool player_is_local_pc_obj(int64_t obj) { return false; }
+int64_t obj_field_int64_get(int64_t obj,int field) { abort(); }
+int critter_fatigue_current(int64_t obj) { abort(); }
+void sub_4B2210(int64_t a,int64_t b,CombatContext* c) { abort(); }
+void combat_dmg(CombatContext* c) { abort(); }
+void modern_combat_rejected(int64_t a,int64_t b,int r,int n) { abort(); }
+void combat_turn_based_next_subturn(void) { abort(); }
 #include "classic_steps.inc"
 #undef SDL_RenderPresent
 #undef SDL_UpdateTexture
