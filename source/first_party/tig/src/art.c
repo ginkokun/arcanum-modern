@@ -597,12 +597,14 @@ int tig_art_blit(TigArtBlitInfo* blit_info)
         }
     }
 
-#ifdef ARC_HD_SLICE
-    bool paired = hd_pair_art(&tig_art_cache_entries[cache_entry_index], &mut_art_blit_info);
-#endif
-    if (sub_505940(mut_art_blit_info.flags, &(vb_blit_info.flags)) == TIG_OK
+    bool cached = sub_505940(mut_art_blit_info.flags, &(vb_blit_info.flags)) == TIG_OK
         && sub_520FB0(mut_art_blit_info.dst_video_buffer, vb_blit_info.flags) == TIG_OK
-        && art_get_video_buffer(cache_entry_index, mut_art_blit_info.art_id, &video_buffer) == TIG_OK) {
+        && art_get_video_buffer(cache_entry_index, mut_art_blit_info.art_id, &video_buffer) == TIG_OK;
+#ifdef ARC_HD_SLICE
+    bool paired = hd_pair_art(&tig_art_cache_entries[cache_entry_index], &mut_art_blit_info,
+        cached ? hd_art_surface(video_buffer) : NULL);
+#endif
+    if (cached) {
         if ((mut_art_blit_info.flags & TIG_ART_BLT_BLEND_COLOR_CONST) != 0) {
             vb_blit_info.lerp_colors[0] = mut_art_blit_info.color;
         } else if ((mut_art_blit_info.flags & TIG_ART_BLT_BLEND_COLOR_LERP) != 0) {

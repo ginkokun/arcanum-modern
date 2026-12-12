@@ -11,8 +11,8 @@ static int family_path(tig_art_id_t id, char *path, size_t n)
 
 static int family(const char *mode)
 {
-    bool changed = !strcmp(mode,"changed"), detail = !strcmp(mode,"detail");
-    bool paired = detail || !strcmp(mode,"nearest");
+    bool changed = !strcmp(mode,"changed"), detail = !strcmp(mode,"detail"), key = !strcmp(mode,"key");
+    bool paired = key || detail || !strcmp(mode,"nearest");
     TigInitInfo init = {.bpp=32,.art_file_path_resolver=family_path};
     tig_memory_init(&init); tig_color_init(&init); tig_palette_init(&init); tig_art_init(&init);
     tig_color_set_rgba_settings(0xff0000,0xff00,0xff,0xff000000);
@@ -60,9 +60,10 @@ static int family(const char *mode)
                 int u = flip ? 11-x+2*pan : x-2*pan;
                 bool covered = y/2==2 && x/2>=2 && x/2<2+k;
                 unsigned base = covered ? 0x551122 : u<0 || u>=12 ? 0x204060 : u<6 ? 0x884422 : 0x448822;
+                if (key && !covered && u>=0 && u<6) base = flip ? 0x00ff00 : 0x204060;
                 CHECK((((uint32_t*)front->pixels)[y/2*(front->pitch/4)+x/2]&0xffffff)==base);
                 if (!paired) continue;
-                unsigned want = base;
+                unsigned want = key && !covered && u==6 ? 0x00ff00 : base;
                 if (detail && !covered && u>=0 && u<12)
                     want = y ? ((u+1)<<16) | ((y+1)<<8) | (y==u/2+1 ? 255 : 7) : ((u+33)/2<<16) | 0x2033;
                 CHECK((out->pixels[y*(out->pitch/4)+x]&0xffffff)==want);
@@ -76,7 +77,7 @@ static int family(const char *mode)
         b.flags = TIG_ART_BLT_PALETTE_ORIGINAL;
         CHECK(!tig_art_blit(&b) && hd_target_get(s)->valid);
         unsigned sample = hd_target_get(s)->pixels[2]&0xffffff;
-        CHECK(sample == (detail ? 0x010307 : 0x884422));
+        CHECK(sample == (detail ? 0x010307 : key ? 0x00ff00 : 0x884422));
         src = (TigRect){0,0,3,4}; dst = src;
         TigPalette custom = {.colors={[2]=0x123456}};
         b.palette = &custom;

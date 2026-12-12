@@ -16,9 +16,9 @@ def run(probe):
         root = Path(tmp)
         (root/'art').mkdir()
         (root/'first/images').mkdir(parents=True)
-        for mode in ('classic','disabled','nearest','detail','changed'):
+        for mode in ('classic','disabled','nearest','key','detail','changed'):
             resources = []
-            for part, color in enumerate((0x884422,0x448822,0x551122)):
+            for part, color in enumerate((0x00ff00 if mode=='key' else 0x884422,0x448822,0x551122)):
                 header = [1,12,8,1,0,0,0,-1,1]+[0]*8+[12]*8+[0]*8
                 art = struct.pack("<33i",*header)+struct.pack("<I",color)*256
                 art += struct.pack("<7i",3,4,12,-1,1,-2,1)+bytes([2]*12)
@@ -27,7 +27,9 @@ def run(probe):
                 if part==2:
                     continue
                 def sample(x,y):
-                    if mode=='nearest':
+                    if mode=='key' and x==6:
+                        return b'\0\xff\0\xff'  # green replacement over non-key source
+                    if mode in ('nearest','key'):
                         return color.to_bytes(3,'big')+b'\xff'
                     return bytes([x+1,y+1,255 if y==x//2+1 else 7,255 if y else 128])
                 rows = b''.join(b'\0'+b''.join(sample(x+part*6,y) for x in range(6)) for y in range(8))

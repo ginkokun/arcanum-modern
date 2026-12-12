@@ -23,7 +23,7 @@ static bool hd_seed_world(SDL_Surface *s)
     return t->valid;
 }
 
-static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b)
+static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surface *cache)
 {
     if (!hd_static_enabled() || !hd_targets_enabled() || hd_art_destination || tig_art_bits_per_pixel != 32
         || (b->flags & ~(TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X)))
@@ -40,7 +40,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b)
     const HdImage *image = type == TIG_ART_TYPE_SCENERY && !f ? hd_static_frame(e->hdr.hd,p,d) : NULL;
     /* Plain indexed foreground samples retain the original mask. Cached
      * non-replacements already use the ordered SDL color-key copy. */
-    if (!image && !(b->flags & (TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X))) return false;
+    if (!image && cache) return false;
     SDL_Surface *s = hd_art_surface(b->dst_video_buffer);
     SDL_Rect clip;
     const HdTarget *prior = hd_target_get(s);
@@ -52,6 +52,9 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b)
     int w = frm->width, h = frm->height;
     if (a->width != z->width || a->height != z->height || w <= 0 || h <= 0 || w > 8192 || h > 8192
         || (image && (image->w != w*2 || image->h != h*2))) return false;
+    Uint32 key;
+    if (cache && (cache->w != w || cache->h != h || SDL_MUSTLOCK(cache) || (cache->flags & SDL_SURFACE_LOCKED)
+        || cache->format != SDL_PIXELFORMAT_XRGB8888 || !SDL_GetSurfaceColorKey(cache,&key))) return false;
     /* Intersection in destination space: viewport, request and translated original frame. */
     int64_t ox = (int64_t)z->x-a->x, oy = (int64_t)z->y-a->y;
     int64_t l = SDL_max(0,SDL_max(z->x,ox)), top = SDL_max(0,SDL_max(z->y,oy));
@@ -71,6 +74,8 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b)
         for (int x = t->clip.x; x < t->clip.x + t->clip.w; ++x) {
             int u = x - 2*ox;
             if (flip) u = 2*w-1-u;
+            /* SDL keys the cached source, never the replacement or indexed path. */
+            if (cache && ((uint32_t *)cache->pixels)[v/2 * (cache->pitch/4) + u/2] == key) continue;
             if (image) row[x] = hd_over(image->rgba + 4*(image->w*v + u), row[x]);
             else {
                 uint8_t index = e->pixels_tbl[d][f][(v/2)*w + u/2];
