@@ -9,6 +9,11 @@ is not a live task queue. Prefer the smallest reversible change. Preserve Renais
 gameplay, saves, input, timing and the required Classic reference. Escalate material
 scope, architecture, cost or rights decisions to Ilya before proceeding.
 
+For artwork, asset restoration, visual themes, lighting, atmosphere, animation and
+artistic review, follow the [creative canon and art direction](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/research/CREATIVE-CANON.md).
+Use approved references and keep HD restoration separate from optional HD+ artwork;
+this guidance does not authorize gameplay changes, asset publication or new scope.
+
 Work in `ginkokun/arcanum-modern`, PRs to `deck/workflow` only. Verify the actual
 remote before pushing. Treat `adraenor/arcanum-modern` as fetch-only. No upstream
 PR, paid compute, system change or publication is authorized by this guide.
