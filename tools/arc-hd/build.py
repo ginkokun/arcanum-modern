@@ -1,9 +1,14 @@
-"""Offline pilot only. Python 3.10+ on Linux/macOS, beside the built arc-hd and reader."""
-import ctypes, fcntl, functools, hashlib, json, os, re, shutil, struct, subprocess, sys, zlib
+"""Offline pilot only. Python 3.10+ on Linux/macOS or the Windows kit, beside the built arc-hd and reader."""
+import ctypes, functools, hashlib, json, os, re, shutil, struct, subprocess, sys, zlib
 from pathlib import Path
 
+if os.name == 'nt':
+    import msvcrt
+else:
+    import fcntl
+
 here = Path(__file__).resolve()
-reader = ctypes.CDLL(str(here.with_name('libarc-hd-reader.so')))
+reader = ctypes.CDLL(str(here.with_name('arc-hd-reader.dll' if os.name == 'nt' else 'libarc-hd-reader.so')))
 reader.native_id.restype = ctypes.c_char_p
 sha = lambda b: hashlib.sha256(b).hexdigest()
 encode = lambda obj: json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()
@@ -116,7 +121,7 @@ def plan(root, module, recipe, spec, editor=None):
     for family, members in picks:
         check(isinstance(members,list) and 1 <= len(members) <= 64
               and all(isinstance(m,list) and len(m)==2 for m in members), 'bad group')
-        cmd = [here.with_name('arc-hd'),'plan',root,module,family,*sum(members, [])]
+        cmd = [here.with_name('arc-hd.exe' if os.name == 'nt' else 'arc-hd'),'plan',root,module,family,*sum(members, [])]
         result = json.loads(subprocess.check_output(cmd))
         by_path = {r['art_path']:r for r in result['resources']}
         group = [by_path[path] for path,witness in members]
@@ -155,11 +160,15 @@ def run(command, store, *args):
         target, groups, required = plan(root, module, recipe, spec, editor)
         version = sha(encode(target))
     folder(store, command=='build')
-    fcntl.flock(os.open(store,os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)  # process lifetime
+    if os.name != 'nt':
+        fcntl.flock(os.open(store,os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)  # process lifetime
     marker = store/'.arc-hd-store'
     if command=='build' and not any(store.iterdir()):
         marker.touch(exist_ok=False)
     check(read(marker,0)==b'', 'not a private store')
+    if os.name == 'nt':
+        # Windows locks may extend beyond EOF. Keep the empty marker unchanged.
+        msvcrt.locking(os.open(marker, os.O_RDWR | os.O_BINARY), msvcrt.LK_NBLCK, 1)
     write = functools.partial(stage, store/'.arc-hd-txn')  # one reserved scratch name under lock
     active, pack, receipt = store/'active', store/version, store/(version+'.json')
     live = json.loads(read(active,256)) if active.exists() or active.is_symlink() else []
