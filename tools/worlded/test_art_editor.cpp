@@ -169,6 +169,9 @@ void hdItem(const QString& python,const QString& builder) {
 int main(int argc,char** argv) {
     QApplication app(argc,argv);
     try {
+        require(hd_item_spec("art/item.art","sha@data/art/item.art") ==
+            R"([["item",[["art/item.art","sha@data/art/item.art"]]]])",
+            "Editor planner spec must contain one group with one nested member");
         if (argc==4 && QString::fromLocal8Bit(argv[1])=="--hd-item") {
             hdItem(QString::fromLocal8Bit(argv[2]),QString::fromLocal8Bit(argv[3]));
             return 0;

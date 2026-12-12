@@ -39,6 +39,15 @@ inline QImage hd_item_image(const Art& art, const QByteArray& png) {
     return rgba;
 }
 
+// QJsonArray{array} can select the copy constructor instead of nesting a
+// singleton. Keep the planner's group and member lists explicit on every compiler.
+inline QByteArray hd_item_spec(const QString& resource, const QString& witness) {
+    QJsonArray members, groups;
+    members.append(QJsonArray{resource,witness});
+    groups.append(QJsonArray{"item",members});
+    return QJsonDocument(groups).toJson(QJsonDocument::Compact);
+}
+
 // Build-tree pilot: only for owned local inputs, with an independent SHA256@ORIGIN.
 // The existing builder owns the metadata, PNG encoding, hashes and private store.
 inline QString export_hd_item(const Art& art, const QString& root, const QString& resource,
@@ -51,9 +60,7 @@ inline QString export_hd_item(const Art& art, const QString& root, const QString
     if (!witness.startsWith(QString::fromLatin1(sha)+"@"))
         throw std::runtime_error("ART document does not match the witness");
     const auto image = hd_item_image(art,png);
-    const QJsonArray member{resource,witness};
-    const QJsonArray group{"item",QJsonArray{member}};
-    const auto spec = QJsonDocument(QJsonArray{group}).toJson(QJsonDocument::Compact);
+    const auto spec = hd_item_spec(resource,witness);
     QTemporaryFile file;
     if (!file.open() || file.write(spec)!=spec.size() || !file.flush())
         throw std::runtime_error("Cannot stage the source witness");
