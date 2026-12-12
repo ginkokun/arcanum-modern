@@ -2,13 +2,20 @@
 
 ## Scope
 
-This repository contains Arcanum Renaissance and its complete engine source in
-`source/`. The local `game/` installation is a working copy; only the selected
-interface resources in `game/modern-ui/` belong in Git. Deploying validated builds
-and mod resources to the main game installation at `/mnt/sshd/Jeux/Arcanum/` is
-authorized. Never modify,
-overwrite, rename, or delete its saves. Any testing that writes saves must use an
-isolated game copy, not the main installation.
+Read the [engineering manifesto](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/research/MANIFESTO.md)
+before planning, implementing or reviewing. [Owner decisions](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/research/CONTEXT.md)
+and approved ADR/plan gates govern scope; the [roadmap](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/ROADMAP.md)
+is not a live task queue. Prefer the smallest reversible change. Preserve Renaissance
+gameplay, saves, input, timing and the required Classic reference. Escalate material
+scope, architecture, cost or rights decisions to Ilya before proceeding.
+
+Work in `ginkokun/arcanum-modern`, PRs to `deck/workflow` only. Verify the actual
+remote before pushing. Treat `adraenor/arcanum-modern` as fetch-only. No upstream
+PR, paid compute, system change or publication is authorized by this guide.
+
+Never write to the player's installation, saves, protected paths or faulty SD card.
+Use isolated copies for tests and only authorized inputs. The local `game/` is a
+working copy, not a source of assets for Git.
 
 ## Source Organization
 
@@ -44,14 +51,14 @@ event-order bugs. Identify the test process and window before automating input.
 
 ## Git and Documentation
 
-Track engine and mod code, scripts, tests, documentation, and
-interface resources. Keep game archives, executables, saves, generated captures,
-logs, and personal settings excluded. Inspect the exact staged list before any
+Track code, tests, scripts, docs and cleared interface resources only. Keep protected
+originals and derivatives, archives, binaries, saves, captures, logs, credentials
+and personal settings out of Git. Inspect the exact staged list before any
 commit. Do not commit unless requested.
 
-Batch requested changes and finish local validation before release preflight.
-Validate complete packages before creating the release tag, as described below.
-Publish one release for the completed set of changes.
+Release preparation below applies only to a separately approved release. Batch
+changes, validate locally and verify distribution rights before release preflight.
+Neither a merge nor a green check authorizes tagging, publishing or live deployment.
 
 All agents and subagents must be CONCISE and precise in responses and documentation.
 Include only useful information. Omit development anecdotes, conversation history,
@@ -125,29 +132,15 @@ pagination and footer controls, against the user's request.
 
 ## Steam Deck Agent Workflow
 
-Applies to the local Steam Deck workspace (`tools/deck/`); full procedure in
-`docs/deck-workflow.md`. Where it conflicts with the rules above, this section wins locally.
+Follow the [PR and handoff checklist](docs/deck-workflow.md#pr-and-handoff) in
+cloud and local work. Check Marvin, open PRs and active branches first. Holly
+coordinates; use one branch and isolated worktree per task. Implementers and
+reviewers work in separate runs. Workers never merge. Require independent approval
+of the exact revision and passing relevant checks before an authorized merge.
+Record engineering, physical verification and Ilya's acceptance separately.
 
-- Tasks, dependencies and acceptance criteria come from Marvin cards (`MRV-NNN`). Read the
-  card before work, transition it to `running`, attach results and move it to `review`.
-  Close a card only after Ilya accepts it.
-- Roles: Claude Code implements; Codex CLI reviews independently (read-only) and implements
-  only when a card is explicitly assigned to it; Ilya authorizes accounts and accepts
-  visual and gameplay results on the docked Steam Deck.
-- One task per worktree and branch: `ard task MRV-NNN slug` creates `mrv/MRV-NNN-slug` under
-  `wt/`. Never let two agents edit the same worktree. Run `ard` steps in order:
-  `build`, `test`, `package`, `deploy-test`, `smoke`, `review`, `rollback`.
-- Never write to the player's game copy, its saves, the faulty SD card or paths in
-  `ARD_PROTECTED`; `ard` refuses them. Deploy only to the isolated test install. The
-  rule above that authorizes deploying to the main installation does not apply here.
-- One heavy job (build, tests, packaging, smoke, deployment) at a time; `ard` holds a lock
-  and limits container CPUs and memory. Check `ard preflight` before long runs.
-- No `sudo`, no disabling SteamOS read-only mode, no sandbox or approval bypass, no
-  credentials in Git. Machine paths live in `~/.config/arcanum-dev/env`.
-- Work lives in the fork (`fork` remote, Ilya's decision 2026-12-11): push task branches
-  there; they may build on the fork's open PR branches. Do not push to upstream or open
-  upstream PRs without Ilya's agreement on direction; `ard upstream-branch` prepares
-  `pr/<name>` with only the task commits. Never merge.
-- A task is done when: card criteria are met; `ard test` passes; the package deploys,
-  passes `ard smoke` and rolls back; Codex review has no open blocker or major finding;
-  results and evidence are attached to the card.
+On Deck, follow the [local loop](docs/deck-workflow.md#task-loop). Use `ard` on
+the isolated test install only, honor `ARD_PROTECTED` and check `ard preflight`
+before long runs. One heavy job at a time. Never use `sudo`, disable SteamOS
+read-only mode, bypass a guard or change credentials. Machine paths stay in
+`~/.config/arcanum-dev/env`. Stop if the task forbids reads required by a step.
