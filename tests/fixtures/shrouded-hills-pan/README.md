@@ -7,6 +7,20 @@ This procedure creates a private starting save for the Steam Deck Classic pan be
 3. At the central street by the well, leave the party stationary with the normal HUD visible. Save a new slot. Load it in a fresh process. If the camera recenters, save a separate slot from that settled view. In a fresh process, load a working copy of the second slot and check the same character position, camera origin and HUD.
 4. Keep the four slot files in a private reference directory. Record SHA-256 checksums for every file. For each run, make a fresh writable copy in the disposable profile's Arcanum save directory, normally `modules/Arcanum/Save/`. Keep the slot filenames together.
 
+## Reuse the local reference on Steam Deck
+
+The verified private fixture is staged at `~/Arcanum-test-fixtures/shrouded-hills-pan/`. If that directory is missing on another Deck, create a reference using the procedure above and record its own manifest. Make a fresh writable copy for each run:
+
+```sh
+cd ~/Arcanum-test-fixtures/shrouded-hills-pan
+sha256sum -c SHA256SUMS || exit 1
+run_dir=$(mktemp -d)
+cp -R modules "$run_dir/"
+chmod -R u+rwX "$run_dir/modules"
+```
+
+Set `$run_dir/modules` as the save root of the disposable test profile. The reference stays read-only.
+
 The reference in MRV-736 attachment 317 has a local SHA-256 manifest digest of `5644c3a1afe4f092f05dd1c4036e839162f360f365ecf0fbf7701d375297b768`. Recreated saves can differ byte-for-byte as game time and generated object state vary. The pan calibration remains **INCONCLUSIVE**.
 
 ## Publication check
