@@ -14,11 +14,7 @@
 
 namespace worlded {
 // An HD replacement is a separate image, never a new indexed Art document.
-inline QImage hd_item_image(const Art& art, const QByteArray& png) {
-    if (art.rotations()!=1 || art.frames()!=1 || art.palette_available(1)
-        || art.palette_available(2) || art.palette_available(3))
-        throw std::runtime_error("Expected one static frame and palette zero only");
-    const auto& frame = art.frame(0,0);
+inline QImage hd_frame_image(const ArtFrame& frame, const QByteArray& png) {
     // PNG IHDR bit depth / colour type: accepting Qt's automatic 16-to-8
     // conversion or an indexed source here would not be a lossless import.
     if (frame.width>8192 || frame.height>8192 || frame.width*frame.height>(1u<<20)
@@ -50,16 +46,32 @@ inline QByteArray hd_item_spec(const QString& resource, const QString& witness) 
 
 // Build-tree pilot: only for owned local inputs, with an independent SHA256@ORIGIN.
 // The existing builder owns the metadata, PNG encoding, hashes and private store.
-inline QString export_hd_item(const Art& art, const QString& root, const QString& resource,
-                              const QString& witness, const QByteArray& png, const QString& store,
-                              const QString& python, const QString& builder) {
+template<class ReadPng>
+inline QString export_hd_frames(const Art& art, const QString& root, const QString& resource,
+                                const QString& witness, ReadPng readPng, const QString& store,
+                                const QString& python, const QString& builder) {
+    if (art.rotations()!=1 || art.frames()>32 || art.palette_available(1)
+        || art.palette_available(2) || art.palette_available(3))
+        throw std::runtime_error("Expected one rotation, 1..32 frames and palette zero only");
     const auto& bytes = art.encode();
     const auto sha = QCryptographicHash::hash(
         QByteArrayView(reinterpret_cast<const char*>(bytes.data()),qsizetype(bytes.size())),
         QCryptographicHash::Sha256).toHex();
     if (!witness.startsWith(QString::fromLatin1(sha)+"@"))
         throw std::runtime_error("ART document does not match the witness");
-    const auto image = hd_item_image(art,png);
+    // Validate the entire sequence before the builder can touch the store.
+    QByteArray rgba;
+    for (unsigned i=0; i<art.frames(); ++i) {
+        try {
+            const auto& frame = art.frame(0,i);
+            if (rgba.size() + qint64(frame.width)*frame.height*16 > (16<<20))
+                throw std::runtime_error("Decoded sequence exceeds 16 MiB");
+            const auto image = hd_frame_image(frame,readPng(i));
+            rgba.append(reinterpret_cast<const char*>(image.constBits()),image.sizeInBytes());
+        } catch (const std::exception& e) {
+            throw std::runtime_error("HD frame "+std::to_string(i)+": "+e.what());
+        }
+    }
     const auto spec = hd_item_spec(resource,witness);
     QTemporaryFile file;
     if (!file.open() || file.write(spec)!=spec.size() || !file.flush())
@@ -67,7 +79,7 @@ inline QString export_hd_item(const Art& art, const QString& root, const QString
     QProcess process;
     process.start(python,{builder,"build",store,root,"Arcanum","editor",file.fileName(),"--owned-local"});
     if (!process.waitForStarted() ||
-        process.write(reinterpret_cast<const char*>(image.constBits()),image.sizeInBytes())!=image.sizeInBytes())
+        process.write(rgba)!=rgba.size())
         throw std::runtime_error("Cannot send the HD item to arc-hd");
     process.closeWriteChannel();
     if (!process.waitForFinished(60000) || process.exitStatus()!=QProcess::NormalExit || process.exitCode())
@@ -76,5 +88,12 @@ inline QString export_hd_item(const Art& art, const QString& root, const QString
     if (!QRegularExpression("^[0-9a-f]{64}$").match(version).hasMatch())
         throw std::runtime_error("Missing arc-hd version");
     return version;
+}
+
+inline QString export_hd_item(const Art& art, const QString& root, const QString& resource,
+                              const QString& witness, const QByteArray& png, const QString& store,
+                              const QString& python, const QString& builder) {
+    if (art.frames()!=1) throw std::runtime_error("Expected one static frame");
+    return export_hd_frames(art,root,resource,witness,[&](unsigned){return png;},store,python,builder);
 }
 }
