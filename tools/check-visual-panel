@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Exercise a real software-rendered upper panel with wholly synthetic inputs."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def chunk(tag, data):
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag+data))
+
+def png(brass=False, width=1370, extra=b""):
+    def row(y):
+        if brass:
+            return bytes((215 if y % 8 else 127, 150, 45, 255))*width
+        return bytes((43, 62, 78, 0 if y < 22 else 200))*width
+    data = b"".join(b"\0"+row(y) for y in range(92))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, 92, 8, 6, 0, 0, 0))
+            + chunk(b"sRGB", b"\0") + extra + chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b""))
+
+def theme(root, data):
+    dest = root/"brass"
+    dest.mkdir(parents=True)
+    (dest/"background.png").write_bytes(data)
+    meta = dest/"theme.json"
+    meta.write_text(json.dumps(dict(version=1, id="brass", slot="hud.top.background", sha256=sha(data))))
+    return meta
+
+def check(args, report):
+    build = args.build_dir.resolve()
+    probes = [build/("panel-"+mode+"-probe") for mode in ("stock", "theme")]
+    if not any(line == "CMAKE_HOME_DIRECTORY:INTERNAL="+str(ROOT/"source")
+               for line in (build/"CMakeCache.txt").read_text().splitlines()):
+        raise OSError("wrong checkout")
+    subprocess.run(["cmake","--build",build,"--target",*(p.name for p in probes)],check=True,stdout=sys.stderr)
+    report["backend"] = "SDL3 software / synthetic game data"
+    report["build_sha"] = subprocess.check_output(["git","rev-parse","HEAD"], cwd=ROOT, text=True).strip()
+    report["dirty"] = bool(subprocess.check_output(["git","status","--porcelain","--",
+        "source","tests/visual_panel","tools/check-visual-panel"],cwd=ROOT))
+    report["binary_sha256"] = {p.name: sha(p.read_bytes()) for p in probes}
+    report["fixture_sha256"] = sha(png())
+    report["cases"] = []
+    report["peak_bytes_upper_bounds"] = dict(image_and_decoder=2*1024**2+504160, extra_texture_payload=504160)
+    if args.write_theme:
+        theme(args.write_theme, png(True))
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        def run(case, expect, mode=1, selected="brass", data=None, patch=None):
+            path = base/case
+            path.mkdir()
+            env = {k:v for k,v in os.environ.items() if not k.startswith("ARC_PANEL_")}
+            env.update(ARC_PANEL_ROOT=str(path), ARC_PANEL_THEME=selected)
+            if case == "bypass":
+                env["ARC_PANEL_BYPASS"] = "1"
+            if case == "absent":
+                del env["ARC_PANEL_THEME"]
+            if case != "missing-stock":
+                (path/"stock.png").write_bytes(png(width=100 if case=="bad-stock" else 1370))
+            meta = theme(path, png(True) if data is None else data)
+            if patch:
+                meta.write_text(patch(meta.read_text()))
+            fingerprint = sha(meta.read_bytes())
+            image = meta.parent/"background.png"
+            if case == "missing":
+                meta.unlink()
+            if case == "escape":
+                moved = image.rename(base/"outside.png")
+                image.symlink_to(moved)
+            if case == "hardlink":
+                os.link(image,path/"other.png")
+            if case == "alias":
+                (path/"Brass").mkdir()
+            p = subprocess.run([probes[mode],case], cwd=path, env=env, capture_output=True, timeout=15)
+            if p.returncode == 2:
+                raise OSError("probe setup failed")
+            if p.returncode or b"reason:"+expect.encode()+b"\n" not in p.stderr:
+                raise ValueError(f"{case}: probe={p.returncode}, expected {expect}, {p.stderr[-160:]!r}")
+            frame = (path/"frame.rgba").read_bytes()
+            if len(frame) != 1120*84*4:
+                raise ValueError("short readback")
+            report["cases"].append(dict(id=case, requested=env.get("ARC_PANEL_THEME","stock"),
+                preparation=expect, config_sha256=fingerprint, pixels=sha(frame), events=sha(p.stdout)))
+            return frame, p.stdout
+
+        reference, events = run("feature-off","stock",0)
+        report["cases"][-1].update(actual="stock")
+        for case, reason, opts in (
+            ("stock","stock",dict(selected="stock")), ("absent","stock",{}), ("bypass","bypass",{}),
+            ("brass","prepared",{}), ("rollback","prepared",{}), ("reset","prepared",{}),
+            ("hardlink","image",{}), ("failed-draw","prepared",{}),
+            ("bad-json-size","manifest",dict(patch=lambda s:s+" "*4096)),
+            ("mismatch","manifest",dict(patch=lambda s:s.replace("brass","silver"))),
+            ("failed-flip","prepared",{}), ("budget","decode",{}), ("missing","manifest",{}),
+            ("bad-id","id",dict(selected="../brass")), ("escape","image",{}), ("alias","manifest",{}),
+            ("unknown","manifest",dict(patch=lambda s:s.replace(": 1,",": 2,"))),
+            ("duplicate","manifest",dict(patch=lambda s:'{"id":"brass",'+s[1:])),
+            ("slot","manifest",dict(patch=lambda s:s.replace("top","bottom"))),
+            ("digest","image",dict(patch=lambda s:s.replace(sha(png(True)),"0"*64))),
+            ("oversize","image",dict(data=bytes(1024**2+1))), ("corrupt","image",dict(data=b"x")),
+            ("animation","image",dict(data=png(True,extra=chunk(b"acTL",bytes(8))))),
+            ("dimensions","decode",dict(data=png(True,width=1369))),
+            ("crc","decode",dict(data=png(True)[:-1]+b"x")),
+            ("bad-stock","stock-layout",{}), ("missing-stock","generated",{}),
+            ("perturb-hit","prepared",{}), ("perturb-action","prepared",{}),
+        ):
+            frame, trace = run(case,reason,**opts)
+            if (trace != events) != (case in ("perturb-hit","perturb-action")):
+                raise ValueError(case+": action trace parity or negative control")
+            if case in ("bad-stock","missing-stock"):
+                # Repeat with substitution compiled out and the same stock failure.
+                control = base/case
+                other = subprocess.run([probes[0],case],cwd=control,capture_output=True,check=True)
+                if frame != (control/"frame.rgba").read_bytes() or trace != other.stdout:
+                    raise ValueError(case+": stock failure path changed")
+                report["cases"][-1].update(actual="generated" if case=="missing-stock" else "stock")
+                continue
+            changed = 0
+            if frame != reference:
+                for i in range(0,len(frame),4):
+                    if frame[i:i+4] == reference[i:i+4]:
+                        continue
+                    y, x = divmod(i//4,1120)
+                    sx, sy = (x-95)*1370/930, y*1370/930
+                    if not (20 <= sy < 84 and (430 <= sx < 525 or 885 <= sx < 988)):
+                        raise ValueError(f"{case}: outside decorative mask at {x},{y}")
+                    changed += 1
+            if bool(changed) != (case in ("brass","perturb-hit","perturb-action")):
+                raise ValueError(case+": expected changed/unchanged pixels")
+            report["cases"][-1].update(actual="brass" if changed else "stock", changed=changed)
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise OSError(message)
+
+if __name__ == "__main__":
+    parser = Parser()
+    parser.add_argument("--build-dir",type=Path,default=ROOT/"build/panel")
+    parser.add_argument("--fixture",choices=["synthetic"],default="synthetic")
+    parser.add_argument("--cases",choices=["all"],default="all")
+    parser.add_argument("--json",action="store_true")
+    parser.add_argument("--write-theme",type=Path,help="Create a new brass directory; never overwrite")
+    result = {}
+    try:
+        check(parser.parse_args(),result)
+    except (OSError,subprocess.SubprocessError) as e:
+        result.update(result="INCONCLUSIVE",remediation="Build both probes and retry: "+str(e))
+        status = 2
+    except ValueError as e:
+        result.update(result="FAIL",remediation="Inspect failing case: "+str(e))
+        status = 1
+    else:
+        result.update(result="PASS",remediation=None)
+        status = 0
+    print(json.dumps(result))
+    sys.exit(status)
