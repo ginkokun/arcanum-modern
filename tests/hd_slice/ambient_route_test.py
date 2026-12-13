@@ -27,7 +27,9 @@ def run(probe, root):
         assert header["valid"] == "1" and header["diagnostic"] == "route4"
         sync = int(header["sync_sdl"]), int(header["sync_mono"])
         rows = list(csv.DictReader(line for line in stream if not line.startswith("#")))
-        stamps = [int(row["ns"]) for row in rows if row["path"] in ("1","2") and row["success"]=="1"]
+        # Synthetic rig switches to 800×600 logical after video init.
+        stamps = [coverage.compare.route_upload(row, "800x600") for row in rows
+                  if row["path"] in ("1","2") and row["success"]=="1"]
         assert len(stamps) == len(oracle) == 15
     assert side.stat().st_mode & 0o077 == 0
     assert set(line.split(",")[0] for line in side.read_text().splitlines()) == {"route4","drop","present","end"}
@@ -40,9 +42,10 @@ def run(probe, root):
     assert summary["actor"] == dict(candidates=8, sampled=8, tinted=6)
     assert shadow["static"]["ambient"] == shadow["actor"]["ambient"] == {"shape_pass":2}
     assert drops["static"]["palette_override"] == 3 and drops["static"]["color_blend"] == 1
-    for name, time in zip(oracle,stamps):
+    for name, stamp in zip(oracle,stamps):
         one = {}
-        coverage.inventory(side,sync,time,time,aggregate=one,returns=[time])
+        time = stamp[0]
+        coverage.inventory(side,sync,time,time,aggregate=one,returns=[stamp])
         hd = name in ("ambient","cool","original","white","recovered")
         assert one["batches"]["hd_surface"] == (hd or name=="covered")
         assert one["batches"]["hd_surface_with_detail"] == hd

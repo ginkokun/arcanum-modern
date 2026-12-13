@@ -22,6 +22,8 @@ DROPS = ("not_visited", "other_type", "target", "palette_override", "color_blend
 
 def score_batch(data, summary):
     loaded, reason, hd, detail, *totals = data
+    # video.c only assigns HD_RESET/HD_HELD when no successful return is logged.
+    require(reason not in (6, 7), "failed presentation reason on successful return")
     require(len(totals)==6 and hd in (0,1) and hd==(reason==1) and detail in (0,1)
             and detail <= hd <= loaded, "inconsistent HD publication")
     for f in range(2):
@@ -54,7 +56,7 @@ def inventory(path, sync, start, end, *, aggregate=None, returns=None):
         legacy = header == "route1,%d,%d\n" % sync
         integrated = aggregate is not None
         project = header == ("route4,%d,%d\n" if integrated else "route3,%d,%d\n") % sync
-        require(not integrated or project, "require matching aggregate observer")
+        require(not integrated or (project and returns is not None), "require matching aggregate observer")
         pos = 0
         require(legacy or project or header == "route2,%d,%d\n" % sync, "wrong process or diagnostic version")
         drops = None if legacy else {k: Counter() for k in FAMILIES}
@@ -111,8 +113,9 @@ def inventory(path, sync, start, end, *, aggregate=None, returns=None):
                 if integrated:
                     inside = start <= t <= end
                     loaded, reason = score_batch(data, aggregate if inside else None)
-                    if inside and returns is not None:
-                        require(pos<len(returns) and t==returns[pos],"publication timestamp differs from trace")
+                    if inside:
+                        require(pos < len(returns) and (t, reason == 1) == returns[pos],
+                                "publication timestamp or base differs from trace")
                         pos += 1
                 else:
                     loaded, reason = data
@@ -137,7 +140,7 @@ def inventory(path, sync, start, end, *, aggregate=None, returns=None):
                 entry["sampled_draws"] += sample
         else:
             raise compare.CaptureRejected("diagnostic overflow")
-    if integrated and returns is not None:
+    if integrated:
         require(pos == len(returns),"publication count differs from trace")
     require(len({k[0] for k in keys}) == len(keys), "ambiguous source keys")
     return counts, frames, drops, shadow

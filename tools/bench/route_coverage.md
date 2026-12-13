@@ -119,7 +119,12 @@ route4 trace and sidecar, no `--private-keys`. There is no assembly inventory.
 The route4 sidecar contains counters and timestamps only; it records successful
 publication batches rather than identifying individual draws. The parser
 requires the same clock bridge, every in-window TIG return in trace order,
-a sealed stream and internally consistent counters. A batch includes work
+a sealed stream and internally consistent counters. Only route4 additionally
+cross-checks each return against the last upload dimensions (1× Classic or
+2× HD), pitch, XRGB8888 format, zero errors and a single base payload. A
+texture failure followed by another upload can be a real Classic recovery;
+the trace aggregates bytes, so this ambiguous case invalidates the diagnostic.
+Reset/held are not successful publication reasons. A batch includes work
 since the last successful TIG return, including work begun before a marker.
 
 - `what_if` remains a no-store Classic projection. It never credits samples.
@@ -132,8 +137,9 @@ since the last successful TIG return, including work begun before a marker.
   pixel's 2×2 block, ignoring the unused X byte. No pixels are exported.
   `detail_with_samples` and `detail_with_tinted_samples` require both base detail
   and the respective samples **in the same batch**. This does not prove which
-  object survived occlusion, or what was visible after overlays. For this
-  diagnostic only, exit 0 requires the latter co-occurrence. Exit 1 with
+  object survived occlusion, or what was visible after overlays. For example,
+  a tinted tree could be erased and an untinted actor supply all the detail.
+  For this diagnostic only, exit 0 requires the latter co-occurrence. Exit 1 with
   `capture_valid=true` means no such batch; otherwise repair the capture.
   `classic_after_samples` counts sampled batches that still presented Classic;
   `classic_fallback` excludes deliberately selected Classic (`reason=classic`).

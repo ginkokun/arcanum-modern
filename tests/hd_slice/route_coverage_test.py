@@ -130,18 +130,42 @@ with tempfile.TemporaryDirectory() as tmp:
     # Same observer/calibration, keyless aggregate stream. The synthetic rows
     # here validate framing only; ambient_route_test.py proves actual pixels.
     trace = root/"trace.csv"
-    trace.write_text(trace.read_text().replace("diagnostic=route ","diagnostic=route4 "))
+    short = trace.read_text().replace("diagnostic=route ","diagnostic=route4 ")
+    trace.write_text(short)
     assert not aa.preflight(route,root)["valid"]
     assert not check(newer,False)["capture_valid"]
     batch = "1,1,1,1,1,1,1,1,1,1"
     combined = ("route4,1,1\n" + "".join(f"present,{start+i*20000000},{batch}\n"
                                          for i in range(3001)) + "end,3002\n")
+    assert not check(combined,False)["capture_valid"]  # missing upload metadata
+    template = (short.replace(",upload_bytes,", ",attempt_bytes,upload_bytes,upload_errors,width,height,pitch,format,")
+                .replace("0,1,0,0,-1,", "0,1,0,0,-1," + ","*6)
+                .replace(",2,1,12,", ",2,1,UPLOAD,"))
+    physical = "19814400,19814400,0,3440,1440,13760,370546692"
+    classic = "4953600,4953600,0,1720,720,6880,370546692"
+    fallback = combined.replace(batch,"1,3,0,0,1,1,1,1,1,1")
+    for metadata in (classic, physical.replace("3440","3441"), physical.replace("1440,","720,"),
+                     physical.replace("13760","13761"), physical.replace("370546692","0"),
+                     physical.replace(",0,",",1,"), physical.replace("19814400","1",1),
+                     physical.replace("19814400,0,","0,0,")):
+        trace.write_text(template.replace("UPLOAD", metadata))
+        assert not check(combined,False)["capture_valid"], metadata
+    trace.write_text(template.replace("UPLOAD", classic))
+    for reason in (6, 7):
+        assert not check(fallback.replace(",1,3,0,0,", f",1,{reason},0,0,"),False)["capture_valid"]
+    assert check(fallback,False)["aggregate"]["batches"]["classic_fallback"] == 3001
+    trace.write_text(template.replace("UPLOAD", classic.replace("4953600","24768000")))
+    assert not check(fallback.replace(",1,3,0,0,",",1,5,0,0,"),False)["capture_valid"]
+    trace.write_text(template.replace("UPLOAD", physical))
+    assert not check(fallback,False)["capture_valid"]
     assert check(combined,True)["aggregate"]["batches"]["detail_with_tinted_samples"] == 3001
     assert not check(combined,False,True)["capture_valid"]
     for replacement in ("1,3,0,0,1,1,1,1,1,1","1,1,1,0,1,1,1,1,1,1",
                         "1,1,1,1,1,0,0,1,0,0","0,0,0,0,0,0,0,0,0,0"):
+        trace.write_text(template.replace("UPLOAD", physical if replacement.startswith("1,1,") else classic))
         result = check(combined.replace(batch,replacement),False)
         assert result["capture_valid"] and not result["aggregate"]["batches"]["detail_with_tinted_samples"]
+    trace.write_text(template.replace("UPLOAD", physical))
     for bad in (combined.replace(batch,"1,3,0,1,1,1,1,1,1,1",1),
                 combined.replace(batch,"1,1,1,1,1,0,1,1,1,1",1),
                 combined.replace(str(start),str(start+1),1),

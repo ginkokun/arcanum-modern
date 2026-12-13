@@ -110,6 +110,24 @@ def metrics(d, hz):
     return result
 
 
+def route_upload(row, logical):
+    """Match one successful TIG return to a single 1× or 2× XRGB8888 base."""
+    w, h = map(int, logical.split("x"))
+    width, height = int(row["width"]), int(row["height"])
+    hd = (width, height) == (2*w, 2*h)
+    require(hd or (width, height) == (w, h), "unexpected TIG base size")
+    # hd_target pads to cache lines; SDL's 1× XRGB8888 surface is tightly packed.
+    # bench_upload sums active bytes, not pitch. Multiple uploads (e.g. texture
+    # then Classic recovery) lack per-upload metadata: do not certify them.
+    pitch = ((4*width + 63) & ~63) if hd else 4*width
+    require(int(row["pitch"]) == pitch and int(row["format"]) == 0x16161804,
+            "unexpected TIG pitch or pixel format")
+    require(int(row["upload_errors"]) == 0 and
+            int(row["attempt_bytes"]) == int(row["upload_bytes"]) == width*height*4,
+            "missing, failed or ambiguous TIG upload")
+    return int(row["ns"]), hd
+
+
 def run(folder, route_path, route, selected, *, require_main=False, diagnostic=False):
     trace, receipt_path = folder/"trace.csv", folder/"markers.json"
     r = json.loads(receipt_path.read_bytes())
@@ -129,6 +147,8 @@ def run(folder, route_path, route, selected, *, require_main=False, diagnostic=F
         marks = checkpoints(route, r, int(h["sync_sdl"])-int(h["sync_mono"]))
         start, end = min(marks.values()), max(marks.values())
         col = f.readline().rstrip().split(",")
+        if observed is not None:
+            require(len(set(col)) == len(col), "duplicate route4 trace fields")
         ix = {k: col.index(k) for k in ("ns", "loop_id", "present_id", "path", "success", "upload_bytes")}
         stages = {k+"_ns": col.index(k+"_ns") for k in
                   "other ui services sim autosave camera iso main_display late world window scroll move upload final present".split()}
@@ -157,7 +177,7 @@ def run(folder, route_path, route, selected, *, require_main=False, diagnostic=F
             if start <= ns <= end:
                 publications += path in (1, 2)
                 if observed is not None and path in (1, 2):
-                    observed.append(ns)
+                    observed.append(route_upload(dict(zip(col, row)), route["logical"]))
                 observed_scroll |= lid > 0 and int(row[stages["scroll_ns"]]) > 0
             if previous is not None and ns > start and previous < end:
                 overlap = min(ns, end)-max(previous, start)
