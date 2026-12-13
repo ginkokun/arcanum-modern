@@ -106,6 +106,20 @@ with tempfile.TemporaryDirectory() as tmp:
     image.rename(store/"removed")
     check()
     (store/"removed").rename(image)
+    for field in (dict(schema_version=True), dict(scale=2.0), dict(scale=float("nan")), {}):
+        bad = dict(target,**field)
+        tag = sha(encode(bad))
+        # Never change an input tree outside this synthetic store.
+        if tag != version:
+            (store/version).rename(store/tag)
+        journal = store/(tag+".json")
+        before = journal.read_bytes() if journal.exists() else None
+        journal.write_bytes(encode(dict(target=bad,hashes={"a"*64:["0"*64 if not field else "f"*64]})))
+        check(corners_version=tag)
+        if tag != version:
+            (store/tag).rename(store/version)
+        if before is not None:
+            journal.write_bytes(before)
     (store/"active").touch()
     check()
     (store/"active").unlink()
@@ -115,6 +129,32 @@ with tempfile.TemporaryDirectory() as tmp:
     (private/"scratch").unlink()
     (private/"scratch").mkdir(mode=0o700)
     assert not list((private/"scratch").iterdir())
+    # Real Git regression: peeling a missing commit must not populate a partial clone.
+    # Only the disposable file:// origin below exists; no host remotes or network.
+    origin, peer = root/"origin", root/"partial"
+    def git(path, *args):
+        return subprocess.check_output(["/usr/bin/git", "-C", path, "-c", "user.name=probe",
+                                        "-c", "user.email=probe@example.invalid", *args],
+                                       env=api["ENV"], text=True).strip()
+    for repo in (origin, peer):
+        repo.mkdir()
+        git(repo, "init", "-q")
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(origin, "commit", "-qm", "test", "--allow-empty")
+    git(peer, "remote", "add", "origin", origin.as_uri())
+    git(peer, "config", "remote.origin.promisor", "true")
+    git(peer, "config", "remote.origin.partialclonefilter", "blob:none")
+    (peer/".git/HEAD").write_text(git(origin,"rev-parse","HEAD")+"\n")
+    def snapshot():
+        return {p: sha(p.read_bytes()) if p.is_file() else None for p in peer.rglob("*")}
+    before = snapshot()
+    try:
+        api["build"](peer,receipt,receipt["binary_sha256"])
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("missing commit accepted")
+    assert snapshot() == before
     if not real:
         check(src="0"*40)
         check(device="/dev/mmcblk0p1")

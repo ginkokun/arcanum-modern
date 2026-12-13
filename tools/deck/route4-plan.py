@@ -16,6 +16,9 @@ SAVE = "5644c3a1afe4f092f05dd1c4036e839162f360f365ecf0fbf7701d375297b768"
 SCOPE = "MRV-736/346/route4/1:east/one-classic-hd-pair"
 FLAGS = ("ARC_HD_SLICE", "ARC_BENCH", "ARC_HD_ROUTE", "ARC_HD_AMBIENT_POC")
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_NO_REPLACE_OBJECTS": "1",
+       # Even rev-parse HEAD^{commit} can populate a partial clone. No transports,
+       # including file://; the second guard also covers Git without NO_LAZY_FETCH.
+       "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "GIT_TERMINAL_PROMPT": "0",
        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_OPTIONAL_LOCKS": "0"}
 
 
@@ -36,6 +39,10 @@ def unique(items):
     result = dict(items)
     require(len(items) == len(result), "duplicate receipt fields")
     return result
+
+
+def nonfinite(_):
+    raise Stop("non-finite number in JSON metadata")
 
 
 def absolute(s):
@@ -125,7 +132,7 @@ def plan(private, seal, expected):
             "require an owner-only private directory (0700)")
     raw = read(private/"receipt.json", 16384)
     require(digest(raw) == seal, "receipt differs from independent pin")
-    r = json.loads(raw, object_pairs_hook=unique)
+    r = json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
     pins = {"binary_sha256", "cache_sha256", "driver_sha256", "install_sha256", "save_sha256", "corners_version"}
     require(isinstance(r, dict) and set(r) == pins | {"worktree","reference","store","scope","engine","route_sha256","test_root"}
             and (r["scope"],r["engine"],r["route_sha256"],r["test_root"]) == (SCOPE,ENGINE,ROUTE,str(test))
@@ -150,16 +157,17 @@ def plan(private, seal, expected):
     require(regular(store/".arc-hd-store").st_size == 0, "missing private store marker")
     version = r["corners_version"]
     directory(store/version)
-    journal = json.loads(read(store/(version+".json"), 65536), object_pairs_hook=unique)
+    journal = json.loads(read(store/(version+".json"), 65536), object_pairs_hook=unique, parse_constant=nonfinite)
     target = journal["target"]
     require(digest(json.dumps(target, sort_keys=True, separators=(",",":")).encode()) == version
-            and target["recipe"] == "corners" and target["schema_version"] == 1 and target["scale"] == 2
+            and target["recipe"] == "corners" and type(target["schema_version"]) is int and target["schema_version"] == 1
+            and type(target["scale"]) is int and target["scale"] == 2
             and len(target["groups"]) == 1 and target["groups"][0][1] == 1,
             "require pinned #346 single-group corners journal")
     key, count = target["groups"][0]
     require(type(count) is int and re.fullmatch("[0-9a-f]{64}", key) and set(journal["hashes"]) == {key}
             and isinstance(journal["hashes"][key], list) and len(journal["hashes"][key]) == 1
-            and re.fullmatch("[0-9a-f]{64}", journal["hashes"][key][0]), "need a complete image journal")
+            and re.fullmatch("[0-9a-f]{64}", journal["hashes"][key][0]) and journal["hashes"][key][0] != "0"*64, "need a complete image journal")
     directory(store/version/"images")
     require(regular(store/version/"manifest.json").st_size and regular(store/version/"images"/(key+"_0.png")).st_size,
             "incomplete local store")
