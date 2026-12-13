@@ -67,3 +67,38 @@ outside installations to retain the generated fixture (use a fresh directory
 after a failed run); otherwise it is discarded. Do **not** activate this store
 in the game. It matches only the generated source, not a map, and says nothing
 about device performance, actual route coverage or visual acceptance.
+
+### MRV-736 outdoor tint experiment (Linux, not a package or a benchmark)
+
+Use a fresh build directory. This is separate from route diagnostics. The
+compile option defaults OFF and requires the HD slice; do not combine it with
+a route build, deploy it or use its timings. No game files or GPU are needed.
+
+```sh
+cmake -S source -B build/ambient -DARC_HD_SLICE=ON -DARC_HD_AMBIENT_POC=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
+cmake --build build/ambient --target arcanum-ce check-hd-group
+python3 -B tests/hd_slice/ambient.py build/ambient/first_party/tig/check-hd-group
+```
+
+Exit 0 and `event=ambient_synthetic_pass` mean the temporary v1 store was
+exercised through the real TIG reader, window and software presentation path.
+The probe compares every pre-present RGB pixel at 1600×1200, not just the HD
+state. It uses a test callback in place of the game's outdoor callback. It
+checks an animated masked actor and scenery together, light changes, ORIGINAL,
+white, a late explicit override and a late constant blend in separate mixed
+frames, a full redraw and Classic rollback. Both mixed frames must discard
+**all** the prior HD detail and match a Classic reference, even though the
+unsupported draw was elsewhere. For nonzero exit see stderr (probe condition
+or build error); do not infer performance or scene coverage from this test.
+
+The trusted hook stamps the selected effective palette at creation/refresh;
+the proof checks its generation and all 256 entries before pinning and drawing.
+Only a plain world sprite with the known transform can use a changed palette.
+For base-color, straight-alpha HD v1 samples apply Classic's integer
+`floor(channel * tint / 255)` before compositing. Never tint alpha, ORIGINAL
+or an already-adjusted indexed pixel again. There is no inference of tint from
+a palette comparison or added support for overrides, remaps or blends.
+Pre-lit textures, emissive semantics and other special effects remain unproven;
+do not infer suitability for arbitrary packs. The extra validation is not a
+production cost proposal. Real lighting, actual HD coverage and performance
+still need separate evidence on the target machine.

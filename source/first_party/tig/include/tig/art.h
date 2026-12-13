@@ -424,6 +424,9 @@ void tig_art_mirroring_set(bool enabled);
 int tig_art_exists(tig_art_id_t art_id);
 int tig_art_touch(tig_art_id_t art_id);
 void sub_5022B0(TigArtBlitPaletteAdjustCallback callback);
+#ifdef ARC_HD_AMBIENT_POC
+void tig_art_register_outdoor(TigArtBlitPaletteAdjustCallback callback);
+#endif
 TigArtBlitPaletteAdjustCallback sub_5022C0(void);
 void sub_5022D0(void);
 #ifdef ARC_HD_SLICE

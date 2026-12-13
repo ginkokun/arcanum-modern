@@ -8,6 +8,30 @@ static uint32_t hd_over(const unsigned char *p, uint32_t old)
     return color;
 }
 
+#ifdef ARC_HD_AMBIENT_POC
+/* Validate both before pinning and at draw; never mutate pinned straight RGBA. */
+static bool hd_palette_tint(const TigArtCacheEntry *entry, int p, int type, unsigned *rgb)
+{
+    const TigPalette *src = entry->hdr.palette_tbl[p], *dst = entry->palette_tbl[p];
+    if (!src || !dst) return false;
+    *rgb = 0xffffff;
+    if (type != TIG_ART_TYPE_SCENERY && type != TIG_ART_TYPE_CRITTER
+        && type != TIG_ART_TYPE_UNIQUE_NPC && type != TIG_ART_TYPE_MONSTER)
+        return !memcmp(src,dst,sizeof(*src));
+    const HdAmbient *a = &entry->hdr.ambient[p];
+    if (a->generation != ambient_generation || a->kind == HD_UNKNOWN) return false;
+    /* A plain source can be shared across types in the cache. An adjusted
+     * palette must instead come from this same supported outdoor family. */
+    if (a->kind == HD_UNLIT) return !memcmp(src,dst,sizeof(*src));
+    if (a->type != type) return false;
+    if (a->rgb == 0xffffff) return !memcmp(src,dst,sizeof(*src));
+    for (unsigned i = 0; i < 256; ++i)
+        if (tig_color_mul(src->colors[i],a->rgb) != dst->colors[i]) return false;
+    *rgb = a->rgb;
+    return true;
+}
+#endif
+
 /* A previously unpaired world contains only Classic samples. Seed before
  * the first accepted draw; never reconstruct a lost or partial backing. */
 static bool hd_seed_world(SDL_Surface *s)
@@ -37,7 +61,14 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     int p = tig_art_id_palette_get(b->art_id);
     if (!e->hdr.palette_tbl[p]) p = 0;
     TigPalette *palette = e->hdr.palette_tbl[p];
+#ifdef ARC_HD_AMBIENT_POC
+    unsigned tint;
+    if (!hd_palette_tint(e,p,type,&tint)) return false;
+    if (b->flags & TIG_ART_BLT_PALETTE_ORIGINAL) tint = 0xffffff;
+    else palette = e->palette_tbl[p]; /* indexed foreground is already lit */
+#else
     if (!palette || !e->palette_tbl[p] || memcmp(palette,e->palette_tbl[p],sizeof(*palette))) return false;
+#endif
     const HdImage *image = type == TIG_ART_TYPE_SCENERY && !f ? hd_static_frame(e->hdr.hd,p,d) : NULL;
     if (actor) image = hd_action_frame(e->path,e->hdr.hd_stamp,p,d,f);
     /* Plain indexed foreground samples retain the original mask. Cached
@@ -79,8 +110,19 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
             /* SDL keys the cached source, never the replacement or indexed path. */
             if (cache && ((uint32_t *)cache->pixels)[v/2 * (cache->pitch/4) + u/2] == key) continue;
             if (actor && image && !e->pixels_tbl[d][f][(v/2)*w + u/2]) continue;
-            if (image) row[x] = hd_over(image->rgba + 4*(image->w*v + u), row[x]);
-            else {
+            if (image) {
+                const unsigned char *sample = image->rgba + 4*(image->w*v + u);
+#ifdef ARC_HD_AMBIENT_POC
+                unsigned char lit[4];
+                if (tint != 0xffffff) {
+                    for (int c = 0; c < 3; ++c)
+                        lit[c] = tig_color_mult_table[256*sample[c] + ((tint >> (16-8*c)) & 255)];
+                    lit[3] = sample[3];
+                    sample = lit;
+                }
+#endif
+                row[x] = hd_over(sample, row[x]);
+            } else {
                 uint8_t index = e->pixels_tbl[d][f][(v/2)*w + u/2];
                 if (index) row[x] = palette->colors[index];
             }
