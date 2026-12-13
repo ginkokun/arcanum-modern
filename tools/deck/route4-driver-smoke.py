@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -94,9 +95,21 @@ def validate(plan):
             "discard_and_verify_after_each"], "unexpected plan requirements")
 
 
-def podman(*args):
-    return subprocess.run(["podman", *map(str, args)], check=True, capture_output=True,
-                          text=True, timeout=30).stdout.strip()
+def podman(*args, check=True):
+    env = os.environ.copy()
+    for key in ("CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY"):
+        env.pop(key, None)
+    return subprocess.run(["/usr/bin/podman", "--remote=false", *map(str, args)], check=check,
+                          capture_output=True, text=True, timeout=30, env=env)
+
+
+def owned_container(cid, ownership):
+    require(re.fullmatch(r"[0-9a-f]{64}", cid), "invalid created container ID")
+    metadata, = json.loads(podman("container", "inspect", cid).stdout)
+    labels = metadata["Config"].get("Labels") or {}
+    require(metadata["Id"] == cid and labels.get("org.arcanum.route4.owner") == ownership,
+            "container ownership could not be verified")
+    return metadata
 
 
 def exercise(mode, scope, fixture, image):
@@ -107,15 +120,17 @@ def exercise(mode, scope, fixture, image):
         mounts = {"/fixture": (fixture, False), "/scratch": (scratch, True), "/report": (report, True)}
         options = [f"--volume={host}:{guest}:{'rw' if writable else 'ro'}"
                    for guest, (host, writable) in mounts.items()]
-        name = f"route4-smoke-{scratch.name}"
+        ownership = secrets.token_hex(32)
+        # A failed create yields no trusted ID, even if a container with a
+        # matching name already exists. Never look up or remove by name.
+        cid = podman("create", "--label", f"org.arcanum.route4.owner={ownership}", "--pull=never",
+                     "--network=none", "--read-only", "--read-only-tmpfs=false", "--cap-drop=ALL",
+                     "--security-opt=no-new-privileges", "--http-proxy=false", "--unsetenv-all",
+                     "--no-hosts", "--workdir=/scratch", "--env=HOME=/scratch",
+                     f"--env=MODE={mode}", *options, "--entrypoint=/usr/bin/python3",
+                     image, "-IB", "-c", GUEST).stdout.strip()
+        metadata = owned_container(cid, ownership)
         try:
-            cid = podman("create", "--name", name, "--pull=never", "--network=none", "--read-only",
-                         "--read-only-tmpfs=false", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                         "--http-proxy=false", "--unsetenv-all",
-                         "--no-hosts", "--workdir=/scratch", "--env=HOME=/scratch",
-                         f"--env=MODE={mode}", *options, "--entrypoint=/usr/bin/python3",
-                         image, "-IB", "-c", GUEST)
-            metadata, = json.loads(podman("inspect", cid))
             host = metadata["HostConfig"]
             require(host["NetworkMode"] == "none" and host["ReadonlyRootfs"], "unexpected isolation")
             actual = {m["Destination"]: (Path(m["Source"]), m["RW"]) for m in metadata["Mounts"]}
@@ -123,9 +138,9 @@ def exercise(mode, scope, fixture, image):
             podman("start", "--attach", cid)
             require((report / "result.json").is_file(), "fixture did not finish")
         finally:
-            if subprocess.run(["podman", "container", "exists", name], check=False).returncode == 0:
-                podman("rm", "--force", name)
-            require(subprocess.run(["podman", "container", "exists", name], check=False).returncode == 1,
+            owned_container(cid, ownership)
+            podman("rm", "--force", cid)
+            require(podman("container", "exists", cid, check=False).returncode == 1,
                     "layer cleanup could not be verified")
 
 
@@ -150,8 +165,8 @@ def main():
     # Stdin is data only. Neither commands nor mount options are taken from the plan.
     plan = json.loads(sys.stdin.buffer.read(8193), object_pairs_hook=decode)
     validate(plan)
-    require(podman("info", "--format", "{{.Host.Security.Rootless}}") == "true", "rootless SDK required")
-    image = podman("image", "inspect", "--format", "{{.Id}}", IMAGE)
+    require(podman("info", "--format", "{{.Host.Security.Rootless}}").stdout.strip() == "true", "rootless SDK required")
+    image = podman("image", "inspect", "--format", "{{.Id}}", IMAGE).stdout.strip()
     require(re.fullmatch(r"(sha256:)?[0-9a-f]{64}", image), "unexpected SDK image digest")
     receipt = cwd / ("used-" + plan["receipt_sha256"])
     try:

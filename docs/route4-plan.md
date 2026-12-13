@@ -135,3 +135,9 @@ scope before either container starts, including for unsuccessful attempts.
 The test checks container cleanup, actual mounts, no external interface or
 connectivity and refusal of replay, unknown commands and unknown paths.
 This path has no game entry point or real store staging.
+
+Every Podman operation uses the local rootless CLI. The driver accepts
+cleanup only after a successful create and inspection of its full container
+ID with the per-attempt ownership label. Cleanup rechecks ownership and
+removes by that ID. A create failure or ownership mismatch leaves other
+containers untouched.
