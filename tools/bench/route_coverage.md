@@ -43,13 +43,32 @@ Older route1 sidecars lack rejection counters (null, never inferred). A changed 
 source, write failure, 2,048-source overflow or 1,048,576-row limit can leave route.csv unsealed.
 Use one fresh short process. Exit 0: a diagnostic inventory, **not** HD acceptance.
 
-- In route2, count noneligible attempts by first failed check for each family at the next
+- In route2 and route3, count noneligible attempts by first failed check for each family at the next
   successful TIG return within the window; successful eligible draws use their own completion time.
   Counts near a boundary may differ by one presentation batch. Failed logical blits take precedence.
   `palette_changed` means the cached palette differed bytewise from the source palette, even with
   original-palette flags. Lighting can cause it. This is different from an explicit override,
   a color blend, a missing palette or an unsupported shape. Never change lighting to force eligibility.
   The Classic prepass requires no store; family flags control replacement, not observation.
+- Route3 adds a **what-if** breakdown of existing `palette_changed` rejections. Use only a
+  Classic prepass **without a pack**. Older captures report `what_if: null`; never infer
+  provenance from their counts. `static` and `actor` each separate:
+  - `source_only`: ORIGINAL selects the raw palette. Applying ambient tint would be incorrect;
+    this may include deliberately unlit objects.
+  - `ambient`: the registered outdoor callback produced a tint-only operation at cache load
+    or refresh, the family and callback generation still match, and all 256 cached colors
+    match Classic's integer multiply. Matching colors alone cannot identify a tint.
+  - `unclassified`: the remaining palette mismatches, including stale, untrusted or modified
+    palettes, or runs with a pack configured. Overrides, blends, special flags and missing
+    palettes stay separate early rejections. Do not infer emissive or special material semantics.
+  - `shape_pass` means only that remaining ordinary no-pack geometry, sequence, owner and
+    path checks passed. Other counters identify the next failed check. No candidate, source
+    verification, action pin, visibility, sample, publication, timing or acceptance credit.
+    A nonzero hypothetical number alone still exits 1 with `valid=false`.
+  - `batches` counts publications with at least one such ambient pass, and intersections with
+    other target rejections or other ART types. It cannot infer draw order or actual fallback.
+    In the synthetic mixed control a disjoint palette override after a sampled replacement
+    rejects the same target: the whole readback matches Classic. A real route may differ.
 - Count successful sorted-world blits with a nonempty geometric intersection under the plain 2×
   palette/flag/size constraints. Scenery must be single-frame; actors need owner context. Count
   repeat draws, not distinct objects. Group by actual cached canonical ART path and effective palette;

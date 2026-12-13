@@ -1,5 +1,18 @@
 #ifdef ARC_HD_ROUTE
 #include "hd_route.h"
+
+/* Palette equality by itself cannot identify a tint: distinct tints can map
+ * every color of a sparse palette identically, but not a replacement pixel. */
+static bool route_tint_matches(const TigArtCacheEntry *e, int p, int type)
+{
+    const RouteTint *t = &e->hdr.route_tint[p];
+    if (!t->epoch || t->epoch != route_epoch || t->type != type) return false;
+    for (int i = 0; i < 256; ++i)
+        if (tig_color_mul(e->hdr.palette_tbl[p]->colors[i], t->tint) != e->palette_tbl[p]->colors[i])
+            return false;
+    return true;
+}
+
 #define ROUTE_STAGE(reason) do { if (observe) hd_route_reason = (reason); } while (0)
 #else
 #define ROUTE_STAGE(reason) ((void)0)
@@ -58,7 +71,18 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     ROUTE_STAGE(HR_NO_PALETTE);
     if (!palette || !e->palette_tbl[p]) return false;
     ROUTE_STAGE(HR_CHANGED);
-    if (memcmp(palette,e->palette_tbl[p],sizeof(*palette))) return false;
+    if (memcmp(palette,e->palette_tbl[p],sizeof(*palette))) {
+#ifdef ARC_HD_ROUTE
+        /* No-store Classic prepass only. skip below is always true, so this
+         * path cannot touch a target or admit a replacement. */
+        if (!observe || pairing || hd_groups_enabled() || (!actor && type != TIG_ART_TYPE_SCENERY)) return false;
+        if (b->flags & TIG_ART_BLT_PALETTE_ORIGINAL) hd_route_shadow = HS_SOURCE;
+        else if (route_tint_matches(e,p,type)) hd_route_shadow = HS_AMBIENT;
+        else return false;
+#else
+        return false;
+#endif
+    }
     const HdImage *image = type == TIG_ART_TYPE_SCENERY && !f ? hd_static_frame(e->hdr.hd,p,d) : NULL;
     if (actor && pairing) image = hd_action_frame(e->path,e->hdr.hd_stamp,p,d,f);
     /* Plain indexed foreground samples retain the original mask. Cached

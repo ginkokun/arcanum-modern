@@ -133,6 +133,24 @@ typedef struct TigArtFileFrameData {
 // Serializeable.
 static_assert(sizeof(TigArtFileFrameData) == 0x1C, "wrong size");
 
+#ifdef ARC_HD_ROUTE
+/* Main thread. Only the game register for the outdoor hook is a witness.
+ * Snapshot the actual result during creation/rebuild, never rerun the hook. */
+typedef struct {
+    unsigned tint;
+    int type;
+    uint64_t epoch;
+} RouteTint;
+static RouteTint route_generated;
+static uint64_t route_epoch;
+static TigArtBlitPaletteAdjustCallback route_ambient;
+
+void tig_route_ambient(TigArtBlitPaletteAdjustCallback callback)
+{
+    route_ambient = callback;
+}
+#endif
+
 typedef struct TigArtHeader {
     /* 0000 */ unsigned int flags;
     /* 0004 */ int fps;
@@ -147,6 +165,9 @@ typedef struct TigArtHeader {
     HdStamp hd_stamp;
     HdSource *hd;
     bool hd_tried;
+#ifdef ARC_HD_ROUTE
+    RouteTint route_tint[MAX_PALETTES];
+#endif
 #endif
 } TigArtHeader;
 
@@ -513,6 +534,10 @@ int tig_art_touch(tig_art_id_t art_id)
 void sub_5022B0(TigArtBlitPaletteAdjustCallback callback)
 {
     dword_604744 = callback;
+#ifdef ARC_HD_ROUTE
+    route_ambient = NULL;
+    ++route_epoch;
+#endif
 }
 
 // 0x5022C0
@@ -533,6 +558,9 @@ void sub_5022D0(void)
                 sub_505000(tig_art_cache_entries[index].art_id,
                     tig_art_cache_entries[index].hdr.palette_tbl[palette],
                     tig_art_cache_entries[index].palette_tbl[palette]);
+#ifdef ARC_HD_ROUTE
+                tig_art_cache_entries[index].hdr.route_tint[palette] = route_generated;
+#endif
             }
         }
         art_invalidate(index);
@@ -2691,7 +2719,15 @@ void sub_505000(tig_art_id_t art_id, TigPalette* src_palette, TigPalette* dst_pa
         modify_info.src_palette = src_palette;
         modify_info.dst_palette = dst_palette;
         tig_palette_modify(&modify_info);
+#ifdef ARC_HD_ROUTE
+        route_generated = (RouteTint){0};
+        if (dword_604744 == route_ambient && modify_info.flags == TIG_PALETTE_MODIFY_TINT)
+            route_generated = (RouteTint){modify_info.tint_color, tig_art_type(art_id), route_epoch};
+#endif
     } else {
+#ifdef ARC_HD_ROUTE
+        route_generated = (RouteTint){0};
+#endif
         tig_palette_copy(dst_palette, src_palette);
     }
 }
@@ -5905,6 +5941,9 @@ int sub_51B710(tig_art_id_t art_id, const char* filename, TigArtHeader* hdr, Tig
             }
 
             sub_505000(art_id, hdr->palette_tbl[palette], palette_tbl[palette]);
+#ifdef ARC_HD_ROUTE
+            hdr->route_tint[palette] = route_generated;
+#endif
         }
     }
 

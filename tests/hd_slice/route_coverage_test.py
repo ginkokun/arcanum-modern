@@ -31,26 +31,40 @@ with tempfile.TemporaryDirectory() as tmp:
 
     store_smoke.smoke(root, builder, probe, capture)
     for name in ("valid", "corrupt"):
-        entries, frames, drops = read(name)
+        entries, frames, drops, _ = read(name)
         assert not any(drops.values())
         entry, = entries.values()
         assert tuple(entries) == (("static","art/part0.art",0,0,0),)
         assert entry["draws"] == 3 and entry["sampled_draws"] == (name == "valid")
         assert frames == {"classic":2, "pack_loaded":1, "hd" if name=="valid" else "pack":1}
+    env = dict(os.environ, ARC_HD_STORE=str(root/"store"), ARC_HD_STATIC="1", ARC_HD_ACTOR="0",
+               SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software", **capture("mixed"))
+    subprocess.run([probe, "store", "mixed"], cwd=root/"scene/data", env=env, check=True)
+    entries, frames, drops, _ = read("mixed")
+    assert next(iter(entries.values()))["sampled_draws"] == 1
+    assert frames == {"classic":2, "pack_loaded":1, "rejected":1}
+    assert drops["static"] == {"palette_override":1}
+    fixture = root/"scene/data/art"
+    (fixture/"part2.art").write_bytes((fixture/"part0.art").read_bytes())  # synthetic actor
     for flag in "01":
         name = "nostore"+flag
         env = dict(os.environ, ARC_HD_STATIC=flag, ARC_HD_ACTOR=flag,
                    SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software", **capture(name))
         env.pop("ARC_HD_STORE", None)
         subprocess.run([probe, "store", "classic"], cwd=root/"scene/data", env=env, check=True)
-        entries, frames, drops = read(name)
+        entries, frames, drops, shadow = read(name)
         entry, = entries.values()
         assert entry["draws"] == 3 and not entry["sampled_draws"]
         assert frames == {"classic":3, "pack_loaded":0}
-        assert drops["static"] == {"palette_override":3, "palette_changed":3}
+        assert drops["static"] == {"palette_override":3, "palette_changed":15}, drops
+        assert drops["actor"] == {"palette_changed":9}, drops
+        assert shadow["static"]["ambient"] == {"shape_pass":3, "scaled":3}, shadow
+        assert shadow["static"]["source_only"] == {"shape_pass":3}
+        assert shadow["actor"]["ambient"] == {"shape_pass":3, "owner_missing":3}
+        assert shadow["batches"] == {"ambient_shape_pass":3, "also_other_target_rejections":3}
     actor.run(probe, capture)
     for mode in ("classic","both"):
-        entries, _, _ = read(mode)
+        entries, _, _, _ = read(mode)
         assert len(entries) == 54, entries
         assert all(k[0]=="actor" and v["sampled_draws"] == v["draws"]*(mode=="both")
                    for k,v in entries.items())
@@ -98,7 +112,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result["capture_valid"] and not result["valid"]
     assert result["static"]["attempts"] == 7 and result["static"]["rejections"] == {"palette_changed":7}
     assert result["actor"]["attempts"] == 2 and result["actor"]["rejections"] == {"palette_override":2}
-    for bad in (filtered.replace(",8,7\n",",8,0\n"),filtered.replace(",8,7\n",",8,1048576\n"),
+    assert result["what_if"] is None
+    newer = filtered.replace("route2","route3").replace(",0,8,7\n",",0,20,7,2\n").replace(",1,3,2\n",",1,3,2,0\n")
+    result = check(newer,False)
+    assert result["capture_valid"] and not result["valid"] and result["static"]["draws"] == 0
+    assert result["what_if"]["static"]["ambient"] == {"shape_pass":7}
+    assert result["what_if"]["batches"] == {"ambient_shape_pass":1, "also_other_target_rejections":1}
+    assert result["static"]["attempts"] == 7 and result["static"]["rejections"] == {"palette_changed":7}
+    for bad in (newer.replace(",20,7,2",",20,7,0"), newer.replace(",20,7,2",",8,7,2"),
+                newer.replace(",20,7,2",",20,7,3"), newer.replace(",0,20,7,2",",2,20,7,2"),
+                filtered.replace(",8,7\n",",8,0\n"),filtered.replace(",8,7\n",",8,1048576\n"),
                 filtered.replace(",8,7\n",",88,7\n"),filtered.replace(f"drop,{start}",f"drop,{start-1}"),
                 rows[:-6], rows+"extra\n", rows.replace("route1,1,1","route1,2,1"),
                 rows.replace("art/unit","art/../unit"),rows.replace("end,3005","end,3004"),

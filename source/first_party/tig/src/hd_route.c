@@ -15,10 +15,11 @@ typedef struct {
 static struct {
     FILE *file;
     Winner winners[2048];
-    unsigned count, rows, family, rejected[3][HR_LIMIT];
+    unsigned count, rows, family, rejected[3][HS_LIMIT][HR_LIMIT];
     bool invalid, actor;
     int index, palette, direction, frame, width, height;
 } logbook;
+enum HdRouteShadow hd_route_shadow;
 enum HdRouteDrop hd_route_reason;
 bool hd_route_world, hd_route_sample;
 
@@ -38,7 +39,7 @@ void hd_route_start(uint64_t sdl, uint64_t mono)
         fputs("ARC_HD_ROUTE: require a fresh absolute report path in a private directory\n", stderr);
         return;
     }
-    record_row(fprintf(logbook.file, "route2,%" PRIu64 ",%" PRIu64 "\n", sdl, mono));
+    record_row(fprintf(logbook.file, "route3,%" PRIu64 ",%" PRIu64 "\n", sdl, mono));
 }
 
 void hd_route_stop(void)
@@ -58,6 +59,7 @@ void tig_route_begin(const TigArtBlitInfo *draw, bool actor)
     int type = tig_art_type(draw->art_id);
     logbook.family = type == TIG_ART_TYPE_SCENERY ? 0
         : (type == TIG_ART_TYPE_CRITTER || type == TIG_ART_TYPE_MONSTER || type == TIG_ART_TYPE_UNIQUE_NPC) ? 1 : 2;
+    hd_route_shadow = HS_NONE;
     hd_route_reason = HR_NOT_VISITED;
     logbook.actor = actor;
     logbook.index = -1;
@@ -74,6 +76,8 @@ void hd_route_candidate(const char *winner, const HdStamp stamp, bool actor, int
     if (!hd_manifest_art_path(path)) { hd_route_reason = HR_PATH; return; }
     if (!strcmp(path, "art/badart.art")) { hd_route_reason = HR_BADART; return; }
     if (!stamp[2]) { logbook.invalid = true; return; }
+    /* No keys or samples for hypothetical draws. This is not a source witness. */
+    if (hd_route_shadow) { hd_route_reason = HR_SHAPE_PASS; return; }
     unsigned i = 0;
     while (i < logbook.count && strcmp(logbook.winners[i].path, path)) ++i;
     if (i == logbook.count) {
@@ -99,7 +103,8 @@ void tig_route_end(int result)
 {
     if (hd_route_world && !logbook.invalid && (result != TIG_OK || logbook.index < 0)) {
         enum HdRouteDrop reason = result != TIG_OK ? HR_FAILED : logbook.family == 2 ? HR_OTHER_TYPE : hd_route_reason;
-        if (++logbook.rejected[logbook.family][reason] >= 1048576) logbook.invalid = true;
+        unsigned shadow = result == TIG_OK && logbook.family != 2 ? hd_route_shadow : HS_NONE;
+        if (++logbook.rejected[logbook.family][shadow][reason] >= 1048576) logbook.invalid = true;
     } else if (hd_route_world && !logbook.invalid)
         record_row(fprintf(logbook.file, "draw,%" PRIu64 ",%d,%d,%d,%d,%d,%d,%d,%d\n",
             (uint64_t)SDL_GetTicksNS(), logbook.index, logbook.actor, logbook.palette, logbook.direction,
@@ -112,15 +117,16 @@ void hd_route_present(bool loaded, int reason)
     if (!logbook.file || logbook.invalid) return;
     /* Aggregate rejections to the next successful TIG return. No rejected names or pixel data. */
     for (unsigned family = 0; family < 3; ++family) {
+        for (unsigned shadow = 0; shadow < HS_LIMIT; ++shadow)
         for (unsigned why = 0; why < HR_LIMIT; ++why) {
-            unsigned *count = &logbook.rejected[family][why];
+            unsigned *count = &logbook.rejected[family][shadow][why];
             if (!*count) continue;
-            record_row(fprintf(logbook.file, "drop,%" PRIu64 ",%u,%u,%u\n",
-                hd_route_last_return(), family, why, *count));
+            record_row(fprintf(logbook.file, "drop,%" PRIu64 ",%u,%u,%u,%u\n",
+                hd_route_last_return(), family, why, *count, shadow));
             *count = 0;
             if (logbook.invalid) return;
         }
     }
     record_row(fprintf(logbook.file, "present,%" PRIu64 ",%d,%d\n",
-            hd_route_last_return(), loaded, reason));
+        hd_route_last_return(), loaded, reason));
 }

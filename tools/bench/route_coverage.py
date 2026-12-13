@@ -12,7 +12,8 @@ REASONS = ("classic", "hd", "incomplete", "rejected", "output", "texture", "rese
 
 
 FAMILIES = ("static", "actor", "other")
-# Order is the private route2 wire contract (HdRouteDrop).
+SHADOWS = ('none', 'source_only', 'ambient')
+# Order is the private route2/3 wire contract (HdRouteDrop).
 DROPS = ("not_visited", "other_type", "target", "palette_override", "color_blend",
          "other_blend", "flags", "palette_missing", "palette_changed", "surface",
          "scaled", "shape", "cache", "clipped", "sequence", "timing", "owner_missing",
@@ -26,8 +27,13 @@ def inventory(path, sync, start, end):
     with path.open(encoding="ascii", newline="") as stream:
         header = stream.readline(128)
         legacy = header == "route1,%d,%d\n" % sync
-        require(legacy or header == "route2,%d,%d\n" % sync, "wrong process or diagnostic version")
+        project = header == "route3,%d,%d\n" % sync
+        require(legacy or project or header == "route2,%d,%d\n" % sync, "wrong process or diagnostic version")
         drops = None if legacy else {k: Counter() for k in FAMILIES}
+        shadow = None
+        if project:
+            shadow = {f: {k: Counter() for k in SHADOWS[1:]} for f in FAMILIES[:2]}
+            shadow["batches"] = Counter()
         batch = set()
         for serial in range(1, 1048576):
             row = stream.readline(512)
@@ -49,14 +55,29 @@ def inventory(path, sync, start, end):
             require(not batch or t == previous, "rejections outside publication")
             previous = t
             if kind == "drop":
-                family, why, n = data
-                require(not legacy and 0 <= family < len(FAMILIES) and 0 <= why < len(DROPS)
-                        and 0 < n < 1048576 and (family, why) not in batch, "invalid rejection counter")
-                batch.add((family, why))
+                family, why, n, mode = data if project else [*data, 0]
+                require(not legacy and 0 <= family < len(FAMILIES) and 0 <= mode < len(SHADOWS)
+                        and 0 < n < 1048576 and (family, why, mode) not in batch, "invalid rejection counter")
+                if mode:
+                    require(family < 2 and (9 <= why <= 18 or why == len(DROPS))
+                            and not (family == 0 and why == DROPS.index("owner_missing")), "invalid shadow gate")
+                else:
+                    require(0 <= why < len(DROPS), "invalid rejection reason")
+                batch.add((family, why, mode))
                 if start <= t <= end:
-                    drops[FAMILIES[family]][DROPS[why]] += n
+                    drops[FAMILIES[family]]["palette_changed" if mode else DROPS[why]] += n
+                    if mode:
+                        gate = "shape_pass" if why == len(DROPS) else DROPS[why]
+                        shadow[FAMILIES[family]][SHADOWS[mode]][gate] += n
                 continue
             if kind == "present":
+                # Co-occurrence in a publication batch, not proof of final visibility or fallback.
+                if project and start <= t <= end and any(w == len(DROPS) and m == 2 for _, w, m in batch):
+                    shadow["batches"]["ambient_shape_pass"] += 1
+                    if any(f < 2 and (w != len(DROPS) or m != 2) for f, w, m in batch):
+                        shadow["batches"]["also_other_target_rejections"] += 1
+                    if any(f == 2 for f, _, _ in batch):
+                        shadow["batches"]["also_other_types"] += 1
                 batch.clear()
                 loaded, reason = data
                 require(loaded in (0,1) and 0 <= reason < len(REASONS), "invalid publication")
@@ -81,7 +102,7 @@ def inventory(path, sync, start, end):
         else:
             raise compare.CaptureRejected("diagnostic overflow")
     require(len({k[0] for k in keys}) == len(keys), "ambiguous source keys")
-    return counts, frames, drops
+    return counts, frames, drops, shadow
 
 
 def summarize(route_path, folder, binary, private):
@@ -94,11 +115,11 @@ def summarize(route_path, folder, binary, private):
         meta = dict(item.split("=", 1) for item in f.readline()[2:].split())
     sync = int(meta["sync_sdl"]), int(meta["sync_mono"])
     marks = compare.checkpoints(route, json.loads((folder/"markers.json").read_bytes()), sync[0]-sync[1])
-    counts, frames, drops = inventory(folder/"route.csv", sync, min(marks.values()), max(marks.values()))
+    counts, frames, drops, shadow = inventory(folder/"route.csv", sync, min(marks.values()), max(marks.values()))
     require(sum(frames[r] for r in REASONS) == stats["publications"] > 0, "incomplete publication coverage")
     result = dict(scope="pan diagnostic only", binary_sha256=identity[0], trace_sha256=trace,
                   route_sha256=compare.digest(route_path), publications=frames,
-                  valid=bool(counts), capture_valid=True, source_witness="missing: independent SHA256@ORIGIN required")
+                  what_if=shadow, valid=bool(counts), capture_valid=True, source_witness="missing: independent SHA256@ORIGIN required")
     for family in FAMILIES:
         group = {k:v for k,v in counts.items() if k[0] == family}
         result[family] = dict(groups=len({k[:3] for k in group}), frame_keys=len(group),
@@ -106,6 +127,10 @@ def summarize(route_path, folder, binary, private):
                               sampled_draws=sum(v["sampled_draws"] for v in group.values()))
         result[family]["rejections"] = None if drops is None else drops[family]
         result[family]["attempts"] = None if drops is None else result[family]["draws"] + sum(drops[family].values())
+    if shadow is not None:
+        for family in FAMILIES[:2]:
+            classified = sum(sum(c.values()) for c in shadow[family].values())
+            shadow[family]["unclassified"] = drops[family]["palette_changed"] - classified
     if not counts:
         if drops is None:
             result["reason"] = "no eligible draws; legacy route1 did not record rejection reasons"

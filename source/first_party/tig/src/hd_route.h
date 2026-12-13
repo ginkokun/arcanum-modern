@@ -4,8 +4,10 @@
 enum HdRouteDrop {
     HR_NOT_VISITED, HR_OTHER_TYPE, HR_TARGET, HR_OVERRIDE, HR_COLOR, HR_BLEND, HR_FLAGS,
     HR_NO_PALETTE, HR_CHANGED, HR_SURFACE, HR_SCALE, HR_SHAPE, HR_CACHE, HR_CLIP,
-    HR_SEQUENCE, HR_TIMING, HR_OWNER, HR_PATH, HR_BADART, HR_FAILED, HR_LIMIT
+    HR_SEQUENCE, HR_TIMING, HR_OWNER, HR_PATH, HR_BADART, HR_FAILED, HR_SHAPE_PASS, HR_LIMIT
 };
+enum HdRouteShadow { HS_NONE, HS_SOURCE, HS_AMBIENT, HS_LIMIT };
+extern enum HdRouteShadow hd_route_shadow;
 extern enum HdRouteDrop hd_route_reason;
 extern bool hd_route_world, hd_route_sample;
 void hd_route_start(uint64_t sdl, uint64_t mono);

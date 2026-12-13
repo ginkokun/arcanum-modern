@@ -431,6 +431,7 @@ void tig_art_prepare_static(const TigArtBlitInfo* draw);
 void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo* draw);
 void tig_art_select_actor(int64_t owner);
 #ifdef ARC_HD_ROUTE
+void tig_route_ambient(TigArtBlitPaletteAdjustCallback callback);
 void tig_route_begin(const TigArtBlitInfo* draw, bool actor);
 void tig_route_end(int result);
 #endif
