@@ -27,6 +27,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -I -B tools/hd-production-kit/test_cuda.py
           cmake -S tools/worlded -B native -DBUILD_TESTING=OFF
           cmake --build native --target arc-hd --parallel 2
           python3 tools/hd-production-kit/assemble.py native kit
