@@ -1,5 +1,8 @@
 /* The generated material is a skin only. Controls, counts and the clock use
  * native game data/art. Coordinates below refer to the tightly cropped skin. */
+#ifdef ARC_HD_SLICE
+#include "modern_panel.h"
+#endif
 static SDL_Texture* top_bar_texture;
 #define TOP_BAR_WIDTH 930.0f
 #define TOP_BAR_SOURCE_WIDTH 1370.0f
@@ -81,7 +84,12 @@ static void top_bar_clock(SDL_FRect r,DateTime now)
 static void draw_top_bar(bool available)
 {
     SDL_FRect r=top_bar_rect(0,0,TOP_BAR_SOURCE_WIDTH,TOP_BAR_SOURCE_HEIGHT);
-    if(top_bar_texture)SDL_RenderTexture(renderer,top_bar_texture,NULL,&r);
+    if(top_bar_texture) {
+#ifdef ARC_HD_SLICE
+        if(!panel_draw_alternate(renderer,&r))
+#endif
+            SDL_RenderTexture(renderer,top_bar_texture,NULL,&r);
+    }
     else hud_frame(r,false);
     /* Replace the entire generated pictograms, including their borders. */
     const int slots[]={0,2,3,1},actions[]={1,0,3,2};

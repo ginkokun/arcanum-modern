@@ -3074,6 +3074,9 @@ bool modern_ui_init(void)
     SDL_Surface* top_bar=SDL_LoadPNG("modern-ui/top-bar.png");
     if(top_bar) {
         top_bar_texture=SDL_CreateTextureFromSurface(renderer,top_bar);
+#ifdef ARC_HD_SLICE
+        if(top_bar_texture)panel_prepare(renderer,top_bar);
+#endif
         SDL_DestroySurface(top_bar);
         if(top_bar_texture)SDL_SetTextureScaleMode(top_bar_texture,SDL_SCALEMODE_LINEAR);
     }
@@ -3369,6 +3372,9 @@ void modern_ui_exit(void)
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
     SDL_DestroyTexture(single_player_texture);single_player_texture=NULL;
+#ifdef ARC_HD_SLICE
+    panel_release();
+#endif
     SDL_DestroyTexture(top_bar_texture);top_bar_texture=NULL;
     SDL_DestroyTexture(bottom_bar_texture);bottom_bar_texture=NULL;
     for(int i=0;i<2;i++){SDL_DestroyTexture(bottom_bar_liquid[i]);bottom_bar_liquid[i]=NULL;}

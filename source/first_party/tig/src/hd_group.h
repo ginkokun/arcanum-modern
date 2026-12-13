@@ -4,6 +4,8 @@
 #include "hd_provenance.h"
 typedef struct HdSource HdSource;
 typedef struct { int w, h; unsigned char *rgba; } HdImage;
+/* Caller owns w*h*4 bytes; scratch caps cumulative libpng allocations. No world state. */
+bool hd_decode_rgba(HdImage *image, const unsigned char *bytes, size_t n, size_t scratch, int axis);
 typedef struct HdGroup HdGroup;
 
 /* Main-thread generation boundary (also on source changes). Roots borrowed until reconfigure; pins survive. */

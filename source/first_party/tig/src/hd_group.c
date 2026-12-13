@@ -183,15 +183,15 @@ static void *png_alloc(png_structp png, size_t n) {
 static void png_drop(png_structp png, void *p) { (void)png; free(p); }
 static void png_bad(png_structp png, png_const_charp msg) { (void)msg; png_longjmp(png, 1); }
 
-static bool decode(HdImage *image, const unsigned char *bytes, size_t n) {
-    Reader r = {bytes, n, cfg.stage - n};
+bool hd_decode_rgba(HdImage *image, const unsigned char *bytes, size_t n, size_t scratch, int axis) {
+    Reader r = {bytes, n, scratch};
     png_structp png = png_create_read_struct_2(PNG_LIBPNG_VER_STRING, NULL, png_bad, png_bad, &r, png_alloc, png_drop);
     png_infop info = png ? png_create_info_struct(png) : NULL;
     bool ok = false;
     if (!info || setjmp(png_jmpbuf(png))) goto end;
     png_set_read_fn(png, &r, read_png);
     png_set_crc_action(png, PNG_CRC_ERROR_QUIT, PNG_CRC_ERROR_QUIT);
-    png_set_user_limits(png, cfg.axis, cfg.axis);
+    png_set_user_limits(png, axis, axis);
     png_read_info(png, info);
     if (png_get_image_width(png, info) != (unsigned)image->w || png_get_image_height(png, info) != (unsigned)image->h
         || png_get_color_type(png, info) != PNG_COLOR_TYPE_RGBA || png_get_bit_depth(png, info) != 8
@@ -214,7 +214,8 @@ static bool image_ok(HdManifest *root, json_t *f, HdImage *out) {
     char digest[65];
     bool ok = bytes && fread(bytes, 1, n, fp) == (size_t)n && fgetc(fp) == EOF && !ferror(fp);
     if (ok) hash(digest, bytes, n);
-    ok = ok && !strcmp(digest, json_string_value(json_object_get(f, "image_sha256"))) && decode(out, bytes, n);
+    ok = ok && !strcmp(digest, json_string_value(json_object_get(f, "image_sha256")))
+        && hd_decode_rgba(out, bytes, n, cfg.stage - n, cfg.axis);
     free(bytes); fclose(fp);
     return ok;
 }

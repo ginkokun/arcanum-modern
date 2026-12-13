@@ -133,8 +133,9 @@ static int unique_spelling(int fd, const char *name)
 }
 
 /* Enumeration checks spelling; only the kernel resolves a prefix or file beneath root. */
-static FILE *open_beneath(int root, const char *path)
+FILE *hd_open_beneath(int root, const char *path)
 {
+    if (!path || !*path || strlen(path) > 512) return NULL;
     struct open_how how = { .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV };
     char prefix[513], *name = prefix;
     strcpy(prefix, path);
@@ -164,7 +165,7 @@ bool hd_loose_unique(char *resolved, const char *logical, FILE *winner)
     resolved[n-k-1]=0;
     int root=open(resolved,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     if (root<0) return false;
-    FILE *proof=open_beneath(root,resolved+n-k);
+    FILE *proof=hd_open_beneath(root,resolved+n-k);
     close(root);
     struct stat a,b;
     bool ok=proof && !fstat(fileno(proof),&a) && !fstat(fileno(winner),&b) && a.st_dev==b.st_dev && a.st_ino==b.st_ino;
@@ -174,7 +175,7 @@ bool hd_loose_unique(char *resolved, const char *logical, FILE *winner)
 
 FILE *hd_manifest_open_image(const HdManifest *pack, const char *path)
 {
-    return canonical(path, 1) ? open_beneath(pack->root_fd, path) : NULL;
+    return canonical(path, 1) ? hd_open_beneath(pack->root_fd, path) : NULL;
 }
 
 static json_t *read_document(FILE *fp)
@@ -195,7 +196,7 @@ size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count
     size_t used = 0;
     for (size_t i = 0; i < count; i++) {
         int fd = open(roots[i], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        FILE *fp = fd < 0 ? NULL : open_beneath(fd, "manifest.json");
+        FILE *fp = fd < 0 ? NULL : hd_open_beneath(fd, "manifest.json");
         json_t *doc = fp ? read_document(fp) : NULL;
         if (fp) fclose(fp);
         json_t *index = json_object();
@@ -214,7 +215,7 @@ bool hd_manifest_active(HdManifest *out, const char *store) {
     if (!store || !*store) return false;
     int fd = open(store, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return false;
-    FILE *fp = open_beneath(fd, "active");
+    FILE *fp = hd_open_beneath(fd, "active");
     struct stat st;
     json_t *list = fp && !fstat(fileno(fp), &st) && st.st_size <= 256 ? read_document(fp) : NULL;
     if (fp) fclose(fp);
