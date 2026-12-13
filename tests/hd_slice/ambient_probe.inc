@@ -41,24 +41,27 @@ static int ambient_test(void)
     tig_art_register_outdoor(test_outdoor);
     TigVideoBuffer *vb;
     CHECK(!tig_window_vbid_get(win,&vb));
-    SDL_Surface *logical = hd_art_surface(vb), *reference = NULL;
+    SDL_Surface *logical = hd_art_surface(vb), *reference = NULL, *marked = NULL;
     const unsigned dim = 0x304050;
     /* All 256 Classic entries collide for these two tints, but HD red differs. */
     const unsigned alias = 0x2f4050;
     CHECK(tig_color_mul(0x884422,dim)==tig_color_mul(0x884422,alias));
     CHECK(expect_sample(0,0,2,2,dim)!=expect_sample(0,0,2,2,alias));
-    const unsigned lights[] = {dim,dim,0x4bbfee,dim,0xffffff,dim,dim,alias,dim};
-    for (int pass=0; pass<9; ++pass) {
-        bool hd = pass>0 && pass<8;
-        bool original = pass==3;
-        bool mixed = pass==5 || pass==6;
-        int frame = pass==2 || pass==4;
-        if (pass==1 || pass==8) {
+    enum { START, MARKED, PREFIX, DIM, COOL, RAW, WHITE, LATE, BLEND, DAMAGED, STALE, UNKNOWN, RECOVERED, LAST };
+    for (int pass=START; pass<=LAST; ++pass) {
+        bool hd = pass>MARKED && pass<LAST;
+        bool original = pass==RAW;
+        bool invalidated = pass>=DAMAGED && pass<=UNKNOWN;
+        bool late = pass==LATE || pass==BLEND;
+        bool rejected = pass==PREFIX || late || invalidated;
+        int frame = pass==COOL || pass==WHITE;
+        if (pass==PREFIX || pass==LAST) {
             tig_video_hd_request(hd);
             tig_video_hd_begin();
         }
         CHECK(hd_groups_enabled()==hd);
-        outdoor = lights[pass];
+        if (pass==UNKNOWN || pass==RECOVERED) tig_art_register_outdoor(test_outdoor);
+        outdoor = pass==COOL ? 0x4bbfee : pass==WHITE ? 0xffffff : pass==RECOVERED ? alias : dim;
         sub_5022D0();
         CHECK(!tig_video_buffer_fill(vb,NULL,0x204060));
         TigRect area = {0,0,3,4}, a = {380,300,3,4}, b = {420,300,3,4};
@@ -70,18 +73,44 @@ static int ambient_test(void)
         actor.dst_rect = &b;
         tig_art_prepare_static(&tree);
         tig_art_prepare_actor(17,&actor);
+        TigRect aside = {480,300,3,4};
+        TigPalette override = {.colors={[2]=0}};
+        TigArtBlitInfo marker = tree;
+        marker.dst_rect = &aside;
+        marker.flags = pass==BLEND ? TIG_ART_BLT_BLEND_COLOR_CONST : TIG_ART_BLT_PALETTE_OVERRIDE;
+        marker.palette = &override;
         unsigned before = hashes;
+        if (pass==PREFIX) {
+            /* No paired target yet: a later seed must not hide this override. */
+            CHECK(!hd_target_get(logical) && !hd_targets_rejected());
+            CHECK(!tig_window_blit_art(win,&marker) && hd_targets_rejected());
+        }
         CHECK(!tig_window_blit_art(win,&tree));
+        if (invalidated) {
+            /* Both groups preflighted. Break the actor witness only at dispatch. */
+            const HdTarget *out = hd_target_get(logical);
+            CHECK(out && out->valid && !hd_targets_rejected());
+            CHECK((out->pixels[602*(out->pitch/4)+762]&0xffffff)==expect_sample(0,0,2,2,dim));
+            if (pass==DAMAGED) {
+                TigArtAnimData d;
+                CHECK(!tig_art_anim_data(actor.art_id,&d));
+                d.palette1->colors[255] ^= 1;
+            } else {
+                sub_5022B0(test_outdoor);
+                if (pass==UNKNOWN) sub_5022D0();
+            }
+        }
         tig_art_select_actor(17);
         CHECK(!tig_window_blit_art(win,&actor));
         tig_art_select_actor(0);
         CHECK(hashes==before && !hd_live_failed());
+        CHECK(hd_targets_rejected()==(pass==PREFIX || invalidated));
         unsigned tint = original ? 0xffffff : outdoor;
         for (int k=0; k<2; ++k) {
             int x = k ? b.x : a.x;
             Uint32 *row = (Uint32 *)logical->pixels + 301*(logical->pitch/4);
             CHECK((row[x+1]&0xffffff) == (tig_color_mul(0x884422,tint)&0xffffff));
-            if (hd) {
+            if (hd && pass!=PREFIX && !invalidated) {
                 const HdTarget *out = hd_target_get(logical);
                 CHECK(out && out->valid && !hd_targets_rejected());
                 unsigned got = out->pixels[602*(out->pitch/4)+2*x+2]&0xffffff;
@@ -89,23 +118,15 @@ static int ambient_test(void)
                 CHECK(got == expect_sample(k,frame,2,2,tint));
             }
         }
-        if (mixed || !hd) {
-            /* A later unsupported draw on the same target, away from both details. */
-            TigRect aside = {480,300,3,4};
-            TigPalette override = {.colors={[2]=0x000000}};
-            tree.dst_rect = &aside;
-            tree.flags = pass==6 ? TIG_ART_BLT_BLEND_COLOR_CONST : TIG_ART_BLT_PALETTE_OVERRIDE;
-            tree.color = 0;
-            tree.palette = &override;
-            CHECK(!tig_window_blit_art(win,&tree) && hd_targets_rejected()==mixed);
+        if (late || pass==MARKED) CHECK(!tig_window_blit_art(win,&marker) && hd_targets_rejected()==late);
+        if (late || pass==PREFIX || pass==MARKED)
             CHECK(!(((Uint32 *)logical->pixels)[301*(logical->pitch/4)+481]&0xffffff));
-        }
-        if (pass==1 || pass==8) tig_video_hd_redrawn();
+        if (pass==PREFIX || pass==LAST) tig_video_hd_redrawn();
         tig_window_invalidate_rect(NULL);
         CHECK(!tig_window_display());
         HdPublication pub = tig_video_publication();
-        CHECK(pub.serial==(uint64_t)pass+1 && pub.hd==(hd && !mixed));
-        CHECK(pub.reason==(!hd ? HD_CLASSIC : mixed ? HD_REJECTED : HD_READY));
+        CHECK(pub.serial==(uint64_t)pass+1 && pub.hd==(hd && !rejected));
+        CHECK(pub.reason==(!hd ? HD_CLASSIC : rejected ? HD_REJECTED : HD_READY));
         CHECK(store_frame && store_frame->w==1600 && store_frame->h==1200);
         SDL_Surface *pixels = SDL_ConvertSurface(store_frame,SDL_PIXELFORMAT_XRGB8888);
         CHECK(pixels);
@@ -119,17 +140,21 @@ static int ambient_test(void)
                         if (u>=0 && u<6 && v>=0 && v<8) want=expect_sample(k,frame,u,v,tint);
                     }
                     CHECK((row[x]&0xffffff)==want);
-                } else if (pass) {
-                    const Uint32 *ref = (Uint32 *)reference->pixels + y*(reference->pitch/4);
+                } else if (pass>MARKED) {
+                    SDL_Surface *base = (late || pass==PREFIX) ? marked : reference;
+                    const Uint32 *ref = (Uint32 *)base->pixels + y*(base->pitch/4);
+                    if ((row[x]&0xffffff)!=(ref[x]&0xffffff))
+                        fprintf(stderr,"pass=%d x=%d y=%d got=%x ref=%x\n",pass,x,y,row[x],ref[x]);
                     CHECK((row[x]&0xffffff)==(ref[x]&0xffffff));
                 }
             }
         }
-        if (!pass) reference=pixels;
+        if (pass==START) reference=pixels;
+        else if (pass==MARKED) marked=pixels;
         else SDL_DestroySurface(pixels);
         SDL_DestroySurface(store_frame);
         store_frame=NULL;
-        if (pass==7) {
+        if (pass==RECOVERED) {
             TigArtAnimData d;
             CHECK(!tig_art_anim_data(tree.art_id,&d));
             d.palette1->colors[255] ^= 1;
@@ -142,9 +167,10 @@ static int ambient_test(void)
         }
     }
     SDL_DestroySurface(reference);
+    SDL_DestroySurface(marked);
     tig_window_exit(); tig_mouse_exit(); tig_rect_exit(); tig_video_exit();
     tig_art_exit(); tig_file_exit(); tig_palette_exit(); tig_color_exit(); tig_memory_exit();
     SDL_Quit();
-    puts("classic,ambient,cool,original,white,override-fallback,blend-fallback,recovered,classic");
+    puts("classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic");
     return 0;
 }

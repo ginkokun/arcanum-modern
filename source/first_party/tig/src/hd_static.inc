@@ -9,15 +9,19 @@ static uint32_t hd_over(const unsigned char *p, uint32_t old)
 }
 
 #ifdef ARC_HD_AMBIENT_POC
+static bool hd_ambient_family(int type)
+{
+    return type == TIG_ART_TYPE_SCENERY || type == TIG_ART_TYPE_CRITTER
+        || type == TIG_ART_TYPE_UNIQUE_NPC || type == TIG_ART_TYPE_MONSTER;
+}
+
 /* Validate both before pinning and at draw; never mutate pinned straight RGBA. */
 static bool hd_palette_tint(const TigArtCacheEntry *entry, int p, int type, unsigned *rgb)
 {
     const TigPalette *src = entry->hdr.palette_tbl[p], *dst = entry->palette_tbl[p];
     if (!src || !dst) return false;
     *rgb = 0xffffff;
-    if (type != TIG_ART_TYPE_SCENERY && type != TIG_ART_TYPE_CRITTER
-        && type != TIG_ART_TYPE_UNIQUE_NPC && type != TIG_ART_TYPE_MONSTER)
-        return !memcmp(src,dst,sizeof(*src));
+    if (!hd_ambient_family(type)) return !memcmp(src,dst,sizeof(*src));
     const HdAmbient *a = &entry->hdr.ambient[p];
     if (a->generation != ambient_generation || a->kind == HD_UNKNOWN) return false;
     /* A plain source can be shared across types in the cache. An adjusted
@@ -49,9 +53,15 @@ static bool hd_seed_world(SDL_Surface *s)
 
 static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surface *cache)
 {
-    if ((!hd_static_enabled() && !hd_actor_enabled()) || !hd_targets_enabled() || hd_art_destination || tig_art_bits_per_pixel != 32
-        || (b->flags & ~(TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X)))
+    if ((!hd_static_enabled() && !hd_actor_enabled()) || !hd_targets_enabled() || hd_art_destination || tig_art_bits_per_pixel != 32)
         return false;
+    if (b->flags & ~(TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X)) {
+#ifdef ARC_HD_AMBIENT_POC
+        /* An early override cannot be proven equivalent by seeding Classic later. */
+        if (hd_ambient_family(tig_art_type(b->art_id))) hd_targets_reject();
+#endif
+        return false;
+    }
     int type = tig_art_type(b->art_id);
     bool actor = type == TIG_ART_TYPE_CRITTER || type == TIG_ART_TYPE_MONSTER || type == TIG_ART_TYPE_UNIQUE_NPC;
     if (!actor && type != TIG_ART_TYPE_ROOF && type != TIG_ART_TYPE_SCENERY)
@@ -63,7 +73,11 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     TigPalette *palette = e->hdr.palette_tbl[p];
 #ifdef ARC_HD_AMBIENT_POC
     unsigned tint;
-    if (!hd_palette_tint(e,p,type,&tint)) return false;
+    if (!hd_palette_tint(e,p,type,&tint)) {
+        /* Returning false alone can still copy cached Classic over prior HD. */
+        if (hd_ambient_family(type)) hd_targets_reject();
+        return false;
+    }
     if (b->flags & TIG_ART_BLT_PALETTE_ORIGINAL) tint = 0xffffff;
     else palette = e->palette_tbl[p]; /* indexed foreground is already lit */
 #else

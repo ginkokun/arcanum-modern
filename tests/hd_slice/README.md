@@ -85,10 +85,13 @@ exercised through the real TIG reader, window and software presentation path.
 The probe compares every pre-present RGB pixel at 1600×1200, not just the HD
 state. It uses a test callback in place of the game's outdoor callback. It
 checks an animated masked actor and scenery together, light changes, ORIGINAL,
-white, a late explicit override and a late constant blend in separate mixed
-frames, a full redraw and Classic rollback. Both mixed frames must discard
-**all** the prior HD detail and match a Classic reference, even though the
-unsupported draw was elsewhere. For nonzero exit see stderr (probe condition
+white, a full redraw and Classic rollback. Six frames must match a complete
+Classic control: an explicit override before the first paired draw, a late
+override, a late constant blend and three actor faults after HD scenery and
+actor preflight (unused palette mutation, stale callback, untrusted refresh).
+For these sprite families, neither later seeding from Classic nor a cached
+logical copy is evidence of equivalent HD rendering (ADR-001 L25). For
+nonzero exit see stderr (probe condition
 or build error); do not infer performance or scene coverage from this test.
 
 The trusted hook stamps the selected effective palette at creation/refresh;

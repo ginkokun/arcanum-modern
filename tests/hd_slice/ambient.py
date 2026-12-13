@@ -45,7 +45,7 @@ def run(probe):
         env = dict(os.environ, ARC_HD_STORE=tmp, ARC_HD_STATIC='1', ARC_HD_ACTOR='1',
                    ARC_BENCH='0', SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software')
         result = subprocess.check_output([probe, 'ambient'], env=env, cwd=root, text=True, timeout=30)
-        if result.strip() != 'classic,ambient,cool,original,white,override-fallback,blend-fallback,recovered,classic':
+        if result.strip() != 'classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic':
             raise ValueError('unexpected publication sequence; check ARC_HD_AMBIENT_POC build')
         print(json.dumps(dict(event='ambient_synthetic_pass', frames=result.strip().split(','))))
 
