@@ -5847,7 +5847,10 @@ int sub_51B710(tig_art_id_t art_id, const char* filename, TigArtHeader* hdr, Tig
     }
 
 #ifdef ARC_HD_SLICE
-    if (hd_groups_enabled()) hd_file_stamp(stream, hdr->hd_stamp);
+#ifndef ARC_HD_ROUTE
+    if (hd_groups_enabled())
+#endif
+        hd_file_stamp(stream, hdr->hd_stamp);
 #endif
     if (!art_read_header(hdr, stream)) {
         tig_file_fclose(stream);

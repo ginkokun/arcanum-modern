@@ -1,0 +1,82 @@
+"""Asset-free route prepass: real TIG and CLI, independent synthetic timestamps."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import actor
+import store_smoke
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"tools/bench"))
+import compare as aa
+import route_coverage as coverage
+
+builder, probe = [Path(arg).resolve(strict=True) for arg in sys.argv[1:]]
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+
+    def capture(name):
+        return dict(ARC_BENCH="1", ARC_BENCH_FILE=str(root/f"{name}.csv"),
+                    ARC_HD_ROUTE_FILE=str(root/f"{name}.private"))
+
+    def read(name):
+        header = (root/f"{name}.csv").read_text().splitlines()[0]
+        meta = dict(item.split("=", 1) for item in header[2:].split())
+        assert meta["diagnostic"] == "route"
+        sync = int(meta["sync_sdl"]), int(meta["sync_mono"])
+        path = root/f"{name}.private"
+        assert path.stat().st_mode & 0o077 == 0
+        return coverage.inventory(path, sync, 0, 2**64)
+
+    store_smoke.smoke(root, builder, probe, capture)
+    for name in ("valid", "corrupt"):
+        entries, frames = read(name)
+        entry, = entries.values()
+        assert tuple(entries) == (("static","art/part0.art",0,0,0),)
+        assert entry["draws"] == 3 and entry["sampled_draws"] == (name == "valid")
+        assert frames == {"classic":2, "pack_loaded":1, "hd" if name=="valid" else "pack":1}
+    actor.run(probe, capture)
+    for mode in ("classic","both"):
+        entries, _ = read(mode)
+        assert len(entries) == 54, entries
+        assert all(k[0]=="actor" and v["sampled_draws"] == v["draws"]*(mode=="both")
+                   for k,v in entries.items())
+        assert sum(v["draws"] for v in entries.values()) == 864
+
+    route = root/"route.json"
+    cfg = dict(scene="pan",logical="1720x720",entry="short",tolerance_ms=500,fixed_hz=50,
+               expected={k:"private" for k,_ in aa.cues("pan")},settings_sha256="0"*64)
+    route.write_text(json.dumps(cfg))
+    start = 31*aa.NS
+    receipt = dict(mode="manual",route=aa.digest(route),binary=aa.digest(probe),settings="0"*64,
+                   observations=[[k,start+t*aa.NS,"private"] for k,t in aa.cues("pan")],
+                   manifest=aa.digest(aa.MANIFEST))
+    (root/"markers.json").write_text(json.dumps(receipt))
+    cols = "ns loop_id present_id path success upload_bytes".split()
+    cols += [s+"_ns" for s in "other ui services sim autosave camera iso main_display late world window scroll move upload final present".split()]
+    with (root/"trace.csv").open("w") as stream:
+        print("# v=2 valid=1 drops=0 failed_presents=0 failed_uploads=0 io_error=0 build=test config=1720x720 flags=0 clock=SDL_GetTicksNS diagnostic=route sync_sdl=1 sync_mono=1", file=stream)
+        print(",".join(cols), file=stream)
+        print("0,1,0,0,-1," + ",".join([""]*17), file=stream)
+        for i in range(3003):
+            print(f"{start+(i-1)*20000000},1,{i+1},2,1,12," + ",".join(["1"]*16), file=stream)
+        print("# end", file=stream)
+    assert not aa.preflight(route,root)["valid"]
+    def check(data, ok, private=False):
+        (root/"route.csv").write_text(data)
+        cmd = [sys.executable, "-B", coverage.__file__, route, root, probe]
+        run = subprocess.run(cmd + (["--private-keys"] if private else []), capture_output=True, text=True)
+        assert run.returncode == (0 if ok else 1) and not run.stderr, run
+        assert tmp not in run.stdout and "private" not in run.stdout
+        assert ("art/" in run.stdout) == (ok and private)
+        return json.loads(run.stdout)
+    rows = (f"route1,1,1\nkey,0,art/unit.art,1,1\ndraw,{start-1},0,0,0,0,0,32,24,0\n"
+            f"draw,{start},0,0,0,0,0,32,24,0\n"
+            + "".join(f"present,{start+i*20000000},0,0\n" for i in range(3001)) + "end,3005\n")
+    assert check(rows,True)["static"]["draws"] == 1
+    assert check(rows,True,True)["local_only"][0]["art_path"]=="art/unit.art"
+    for bad in (rows[:-6], rows+"extra\n", rows.replace("route1,1,1","route1,2,1"),
+                rows.replace("art/unit","art/../unit"),rows.replace("end,3005","end,3004"),
+                rows.replace("end,3005","key,1,art/unit.art,1,1\nend,3006")):
+        check(bad,False)
+print("PASS: synthetic candidate, replacement, fallback, route isolation and diagnostic-only CLI")

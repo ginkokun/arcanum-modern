@@ -230,7 +230,8 @@ EOF
 
 # Unlike the normal SDK loop, never expose the workspace root or save backups.
 cmd_bench_package() {
-    local wt gitdir private src path
+    local wt gitdir private src path profile=$1
+    shift
     wt=$(worktree "${1:-}")
     gitdir=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)
     [[ "$gitdir" == "$(realpath -- "$ARD_REPO/.git")" ]] || die "unexpected Git directory"
@@ -250,15 +251,15 @@ cmd_bench_package() {
     local mounts=(-v "$wt:$wt:ro")
     if [[ -f "$wt/.git" ]]; then mounts+=(-v "$gitdir:$gitdir:ro"); fi
     # The launcher and UAP builders keep their own worktree-local caches.
-    for path in "$wt"/build/{linux-x64-bench,launcher,uap-tools} "$wt/dist/bench"; do
+    for path in "$wt"/build/{linux-x64-"$profile",launcher,uap-tools} "$wt/dist/$profile"; do
         [[ "$(realpath -m -- "$path")" == "$path" ]] || die "symlink in bench output: $path"
         guard_write "$path"
         mkdir -p "$path"
         mounts+=(-v "$path:$path:rw")
     done
-    logged "$wt" bench-package podman run --rm --init --cpus "$ARD_CPUS" --memory "$ARD_MEMORY" \
+    logged "$wt" "$profile-package" podman run --rm --init --cpus "$ARD_CPUS" --memory "$ARD_MEMORY" \
         "${mounts[@]}" -w "$wt" -e GIT_OPTIONAL_LOCKS=0 -e ARCANUM_BUILD_JOBS="$ARD_JOBS" \
-        "$ARD_IMAGE" bash tools/deck/bench-package.sh
+        "$ARD_IMAGE" bash tools/deck/bench-package.sh "$profile"
 }
 
 cmd_package() {
@@ -497,6 +498,7 @@ usage: ard <command> [args]
   build [wt]                   compile in the SDK container (one heavy job at a time)
   test [wt]                    CI unit/regression tests + native checks
   package [wt]                 Linux x64 ZIP + package/launcher/runtime checks
+  route-package [wt]           diagnostic only, never for timing
   bench-package [wt]           isolated HD + trace test ZIP (no installation)
   test-install [--recreate]    copy the game (no saves) to the isolated test install
   backup-saves                 archive player and test saves to backups/
@@ -519,7 +521,8 @@ case "$cmd" in
     build) cmd_build "$@" ;;
     test) cmd_test "$@" ;;
     package) cmd_package "$@" ;;
-    bench-package) cmd_bench_package "$@" ;;
+    bench-package) cmd_bench_package bench "$@" ;;
+    route-package) cmd_bench_package route "$@" ;;
     test-install) cmd_test_install "$@" ;;
     backup-saves) cmd_backup_saves ;;
     deploy-test) cmd_deploy_test "$@" ;;

@@ -1,3 +1,7 @@
+#ifdef ARC_HD_ROUTE
+#include "hd_route.h"
+#endif
+
 static uint32_t hd_over(const unsigned char *p, uint32_t old)
 {
     unsigned a = p[3], color = 0;
@@ -25,7 +29,13 @@ static bool hd_seed_world(SDL_Surface *s)
 
 static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surface *cache)
 {
-    if ((!hd_static_enabled() && !hd_actor_enabled()) || !hd_targets_enabled() || hd_art_destination || tig_art_bits_per_pixel != 32
+#ifdef ARC_HD_ROUTE
+    const bool observe = hd_route_world;
+#else
+    const bool observe = false;
+#endif
+    bool pairing = (hd_static_enabled() || hd_actor_enabled()) && hd_targets_enabled();
+    if ((!pairing && !observe) || hd_art_destination || tig_art_bits_per_pixel != 32
         || (b->flags & ~(TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X)))
         return false;
     int type = tig_art_type(b->art_id);
@@ -39,14 +49,16 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     TigPalette *palette = e->hdr.palette_tbl[p];
     if (!palette || !e->palette_tbl[p] || memcmp(palette,e->palette_tbl[p],sizeof(*palette))) return false;
     const HdImage *image = type == TIG_ART_TYPE_SCENERY && !f ? hd_static_frame(e->hdr.hd,p,d) : NULL;
-    if (actor) image = hd_action_frame(e->path,e->hdr.hd_stamp,p,d,f);
+    if (actor && pairing) image = hd_action_frame(e->path,e->hdr.hd_stamp,p,d,f);
     /* Plain indexed foreground samples retain the original mask. Cached
      * non-replacements already use the ordered SDL color-key copy. */
-    if (!image && cache) return false;
+    bool skip = !pairing || (!image && cache);
+    if (skip && !observe) return false;
     SDL_Surface *s = hd_art_surface(b->dst_video_buffer);
     SDL_Rect clip;
-    const HdTarget *prior = hd_target_get(s);
-    if ((!prior && !image) || (prior && !prior->valid) || SDL_MUSTLOCK(s) || (s->flags & SDL_SURFACE_LOCKED)
+    const HdTarget *prior = skip ? NULL : hd_target_get(s);
+    skip |= !prior && !image;
+    if ((skip && !observe) || (prior && !prior->valid) || SDL_MUSTLOCK(s) || (s->flags & SDL_SURFACE_LOCKED)
         || !SDL_GetSurfaceClipRect(s,&clip) || clip.w != s->w || clip.h != s->h
         || SDL_GetSurfaceColorspace(s) != SDL_COLORSPACE_SRGB || SDL_SurfaceHasColorKey(s)) return false;
     const TigRect *a = b->src_rect, *z = b->dst_rect;
@@ -62,6 +74,16 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     int64_t l = SDL_max(0,SDL_max(z->x,ox)), top = SDL_max(0,SDL_max(z->y,oy));
     int64_t r = SDL_min(s->w,SDL_min((int64_t)z->x+z->width,ox+w));
     int64_t bottom = SDL_min(s->h,SDL_min((int64_t)z->y+z->height,oy+h));
+#ifdef ARC_HD_ROUTE
+    /* Reuse the physical path's palette, geometry and clip checks even in Classic.
+     * Never create a target or touch an action pin just for observation. */
+    if (observe && l < r && top < bottom && (actor || (type == TIG_ART_TYPE_SCENERY && !f && e->hdr.num_frames == 1))
+        && e->hdr.num_frames > 0 && e->hdr.num_frames <= 4096 && f >= 0 && f < e->hdr.num_frames
+        && e->hdr.fps >= 1 && e->hdr.fps <= 1000 && e->hdr.action_frame >= -1 && e->hdr.action_frame < e->hdr.num_frames)
+        hd_route_candidate(e->path, e->hdr.hd_stamp, actor, p, (e->hdr.flags & TIG_ART_0x01) ? 1 : 8,
+            e->hdr.num_frames, d, f, w, h);
+    if (skip) return false;
+#endif
     if (l >= r || top >= bottom) {
         hd_art_destination = s; /* indexed no-op still takes a logical lock */
         return true;
@@ -79,8 +101,13 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
             /* SDL keys the cached source, never the replacement or indexed path. */
             if (cache && ((uint32_t *)cache->pixels)[v/2 * (cache->pitch/4) + u/2] == key) continue;
             if (actor && image && !e->pixels_tbl[d][f][(v/2)*w + u/2]) continue;
-            if (image) row[x] = hd_over(image->rgba + 4*(image->w*v + u), row[x]);
-            else {
+            if (image) {
+                const unsigned char *sample = image->rgba + 4*(image->w*v + u);
+#ifdef ARC_HD_ROUTE
+                if (observe && sample[3]) hd_route_sample = true;
+#endif
+                row[x] = hd_over(sample, row[x]);
+            } else {
                 uint8_t index = e->pixels_tbl[d][f][(v/2)*w + u/2];
                 if (index) row[x] = palette->colors[index];
             }

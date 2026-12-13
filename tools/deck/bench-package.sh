@@ -2,10 +2,17 @@
 # Test only. Run at the checkout root in the Deck SDK or Deck CI.
 set -euo pipefail
 
-build=build/linux-x64-bench
-out=dist/bench/$(git rev-parse HEAD)
+profile=bench
+route=OFF
+case "${1:-bench}" in
+    route) profile=route; route=ON ;;
+    bench) ;;
+    *) echo "Expected bench or route profile" >&2; exit 1 ;;
+esac
+build=build/linux-x64-$profile
+out=dist/$profile/$(git rev-parse HEAD)
 args=(-DCMAKE_BUILD_TYPE=RelWithDebInfo -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
-      -DARC_BENCH:BOOL=ON -DARC_HD_SLICE:BOOL=ON -DCMAKE_C_FLAGS=-ftls-model=initial-exec)
+      -DARC_HD_ROUTE:BOOL="$route" -DARC_BENCH:BOOL=ON -DARC_HD_SLICE:BOOL=ON -DCMAKE_C_FLAGS=-ftls-model=initial-exec)
 # Keep the portable package import allowlist, including no direct loader import.
 png=$(cc -print-file-name=libpng.a)
 zlib=$(cc -print-file-name=libz.a)
@@ -21,6 +28,7 @@ for dep in fpattern sdl3 sdl3_mixer zlib; do
     fi
 done
 cmake -S source -B "$build" "${args[@]}"
+grep -Fx "ARC_HD_ROUTE:BOOL=$route" "$build/CMakeCache.txt"
 grep -Fx 'ARC_BENCH:BOOL=ON' "$build/CMakeCache.txt"
 grep -Fx 'ARC_HD_SLICE:BOOL=ON' "$build/CMakeCache.txt"
 python3 tools/check-sdl-runtime.py "$build"

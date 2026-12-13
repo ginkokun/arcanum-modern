@@ -1,4 +1,10 @@
 #include "tig/bench_trace.h"
+#ifdef ARC_HD_ROUTE
+#include "hd_route.h"
+#define DIAG_TAG " diagnostic=route"
+#else
+#define DIAG_TAG ""
+#endif
 #include <SDL3/SDL.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -37,6 +43,10 @@ static struct {
     FILE* file;
     SDL_Thread* writer;
 } s;
+
+#ifdef ARC_HD_ROUTE
+uint64_t hd_route_last_return(void) { return s.last; }
+#endif
 
 static Record* slot(int seq)
 {
@@ -172,7 +182,7 @@ static bool header(bool valid)
 {
     return fprintf(s.file, "# v=2 valid=%d drops=%020" PRIu64 " failed_presents=%020" PRIu64
             " failed_uploads=%020" PRIu64 " io_error=%d build=%.80s config=%dx%d flags=0x%x clock=SDL_GetTicksNS"
-            " sync_sdl=%020" PRIu64 " sync_mono=%020" PRIu64 "\n",
+            DIAG_TAG " sync_sdl=%020" PRIu64 " sync_mono=%020" PRIu64 "\n",
                valid, s.drops + s.lost_writes, s.failures, s.failed_updates, SDL_GetAtomicInt(&s.io_error), ARC_BENCH_BUILD, s.width, s.height, s.flags, s.sync_sdl, s.sync_mono) > 0;
 }
 
@@ -224,6 +234,9 @@ void bench_start(int width, int height, unsigned flags)
         s.start = s.last = s.cursor = SDL_GetTicksNS();
         s.writer = SDL_CreateThread(write_trace, "bench-writer", NULL);
     }
+#ifdef ARC_HD_ROUTE
+    if (s.writer) hd_route_start(s.sync_sdl, s.sync_mono);
+#endif
     if (!s.writer) {
         if (s.file) fclose(s.file);
         fputs("ARC_BENCH: segment invalid; could not start output\n", stderr);
@@ -235,5 +248,8 @@ void bench_stop(void)
     if (!s.writer) return;
     SDL_SetAtomicInt(&s.state, TRACE_SEALED);
     SDL_WaitThread(s.writer, NULL);
+#ifdef ARC_HD_ROUTE
+    hd_route_stop();
+#endif
     s.writer = NULL;
 }

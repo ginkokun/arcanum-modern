@@ -1,0 +1,105 @@
+/* Main thread, diagnostic builds only. No asset I/O, no owner or filesystem identifiers on disk. */
+#include "tig/art.h"
+#include "hd_route.h"
+#include "hd_manifest.h"
+#include <fcntl.h>
+#include <inttypes.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef struct {
+    char path[TIG_MAX_PATH];
+    HdStamp stamp;
+} Winner;
+
+static struct {
+    FILE *file;
+    Winner winners[2048];
+    unsigned count, rows;
+    bool invalid, actor;
+    int index, palette, direction, frame, width, height;
+} logbook;
+bool hd_route_world, hd_route_sample;
+
+static void record_row(int bytes)
+{
+    if (bytes <= 0 || ++logbook.rows >= 1048576) logbook.invalid = true;
+}
+
+void hd_route_start(uint64_t sdl, uint64_t mono)
+{
+    const char *path = SDL_getenv("ARC_HD_ROUTE_FILE");
+    if (!path || !*path) return;
+    memset(&logbook, 0, sizeof(logbook));
+    int fd = path[0] == '/' ? open(path, O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC, 0600) : -1;
+    if (fd < 0 || !(logbook.file = fdopen(fd, "w"))) {
+        if (fd >= 0) close(fd);
+        fputs("ARC_HD_ROUTE: require a fresh absolute report path in a private directory\n", stderr);
+        return;
+    }
+    record_row(fprintf(logbook.file, "route1,%" PRIu64 ",%" PRIu64 "\n", sdl, mono));
+}
+
+void hd_route_stop(void)
+{
+    if (!logbook.file) return;
+    if (!logbook.invalid && !hd_route_world && !ferror(logbook.file))
+        fprintf(logbook.file, "end,%u\n", logbook.rows);
+    if (fclose(logbook.file) || logbook.invalid || hd_route_world)
+        fputs("ARC_HD_ROUTE: incomplete diagnostic; discard and check source stability, caps and storage\n", stderr);
+    logbook.file = NULL;
+}
+
+void tig_route_begin(bool actor)
+{
+    hd_route_world = logbook.file && !logbook.invalid;
+    logbook.actor = actor;
+    logbook.index = -1;
+    hd_route_sample = false;
+}
+
+void hd_route_candidate(const char *winner, const HdStamp stamp, bool actor, int palette,
+    int rotations, int frames, int direction, int frame, int width, int height)
+{
+    if (actor && !logbook.actor) return;
+    char path[TIG_MAX_PATH];
+    if (SDL_strlcpy(path, winner, sizeof(path)) >= sizeof(path)) { logbook.invalid = true; return; }
+    for (char *p = path; *p; ++p) *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
+    if (!hd_manifest_art_path(path) || !strcmp(path, "art/badart.art")) return;
+    if (!stamp[2]) { logbook.invalid = true; return; }
+    unsigned i = 0;
+    while (i < logbook.count && strcmp(logbook.winners[i].path, path)) ++i;
+    if (i == logbook.count) {
+        if (i == SDL_arraysize(logbook.winners)) { logbook.invalid = true; return; }
+        ++logbook.count;
+        strcpy(logbook.winners[i].path, path);
+        memcpy(logbook.winners[i].stamp, stamp, sizeof(HdStamp));
+        record_row(fprintf(logbook.file, "key,%u,%s,%d,%d\n", i, path, rotations, frames));
+    } else if (memcmp(logbook.winners[i].stamp, stamp, sizeof(HdStamp))) {
+        logbook.invalid = true;
+        return;
+    }
+    logbook.index = (int)i;
+    logbook.actor = actor;
+    logbook.palette = palette;
+    logbook.direction = rotations == 1 ? 0 : direction;
+    logbook.frame = frame;
+    logbook.width = width;
+    logbook.height = height;
+}
+
+void tig_route_end(int result)
+{
+    if (hd_route_world && result == TIG_OK && logbook.index >= 0 && !logbook.invalid)
+        record_row(fprintf(logbook.file, "draw,%" PRIu64 ",%d,%d,%d,%d,%d,%d,%d,%d\n",
+            (uint64_t)SDL_GetTicksNS(), logbook.index, logbook.actor, logbook.palette, logbook.direction,
+            logbook.frame, logbook.width, logbook.height, hd_route_sample));
+    hd_route_world = false;
+}
+
+void hd_route_present(bool loaded, int reason)
+{
+    if (logbook.file && !logbook.invalid)
+        record_row(fprintf(logbook.file, "present,%" PRIu64 ",%d,%d\n",
+            hd_route_last_return(), loaded, reason));
+}

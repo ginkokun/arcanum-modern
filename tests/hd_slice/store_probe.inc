@@ -39,7 +39,13 @@ static int store_smoke(const char *control)
         CHECK(!tig_video_buffer_fill(b.dst_video_buffer, NULL, 0x204060));
         CHECK(!tig_art_scenery_id_create(0,0,0,0,0,&b.art_id));
         tig_art_prepare_static(&b);
+#ifdef ARC_HD_ROUTE
+        tig_route_begin(false);
+#endif
         CHECK(!tig_art_blit(&b));
+#ifdef ARC_HD_ROUTE
+        tig_route_end(TIG_OK);
+#endif
         CHECK(hd_live_failed() == (pass == 1 && corrupt));
         if (pass) tig_video_hd_redrawn();
         tig_window_invalidate_rect(NULL);
