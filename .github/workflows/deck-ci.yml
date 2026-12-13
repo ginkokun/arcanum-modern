@@ -151,6 +151,7 @@ jobs:
           cmake -S source -B build/linux-x64 -DARC_HD_AMBIENT_POC=ON
           cmake --build build/linux-x64 --target arcanum-ce check-hd-group check-classic-ref
           python3 -B tests/hd_slice/ambient_route_test.py build/linux-x64/first_party/tig/check-hd-group
+          python3 -IB tests/test_route4_plan.py
           python3 -B tests/hd_slice/group.py build/linux-x64/first_party/tig/check-hd-group
           python3 -B tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
       - name: Check Classic parity and opt-in work counters without game assets
