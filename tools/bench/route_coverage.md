@@ -36,10 +36,20 @@ python3 -B tools/bench/route_coverage.py "$ROUTE" "$RUN" "$GAME"
 
 Only the first **coverage** command's totals, reasons and hashes may leave the machine. Keep paths,
 keys, sidecars, traces, settings and all game data private. Restore the layer and verify rollback.
-Exit 1: fix the reported capture problem; no valid candidate list. A changed winner stamp, unstable
+Exit 1: no usable candidate list. If `capture_valid` is false, fix the capture problem.
+If true, the capture succeeded but had no eligible draws. Check per-family `attempts`
+and `rejections`: zero attempts means no observed sorted dispatches, not a bad pack.
+Older route1 sidecars lack rejection counters (null, never inferred). A changed winner stamp, unstable
 source, write failure, 2,048-source overflow or 1,048,576-row limit can leave route.csv unsealed.
 Use one fresh short process. Exit 0: a diagnostic inventory, **not** HD acceptance.
 
+- In route2, count noneligible attempts by first failed check for each family at the next
+  successful TIG return within the window; successful eligible draws use their own completion time.
+  Counts near a boundary may differ by one presentation batch. Failed logical blits take precedence.
+  `palette_changed` means the cached palette differed bytewise from the source palette, even with
+  original-palette flags. Lighting can cause it. This is different from an explicit override,
+  a color blend, a missing palette or an unsupported shape. Never change lighting to force eligibility.
+  The Classic prepass requires no store; family flags control replacement, not observation.
 - Count successful sorted-world blits with a nonempty geometric intersection under the plain 2×
   palette/flag/size constraints. Scenery must be single-frame; actors need owner context. Count
   repeat draws, not distinct objects. Group by actual cached canonical ART path and effective palette;

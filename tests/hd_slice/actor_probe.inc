@@ -62,7 +62,7 @@ static int actor(const char *mode)
             unsigned before = hashes;
             tig_art_select_actor(27);
 #ifdef ARC_HD_ROUTE
-            tig_route_begin(true);
+            tig_route_begin(&b, true);
 #endif
             CHECK(!tig_art_blit(&b) && hashes==before && !hd_art_destination);
 #ifdef ARC_HD_ROUTE

@@ -1,5 +1,8 @@
 #ifdef ARC_HD_ROUTE
 #include "hd_route.h"
+#define ROUTE_STAGE(reason) do { if (observe) hd_route_reason = (reason); } while (0)
+#else
+#define ROUTE_STAGE(reason) ((void)0)
 #endif
 
 static uint32_t hd_over(const unsigned char *p, uint32_t old)
@@ -35,9 +38,14 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     const bool observe = false;
 #endif
     bool pairing = (hd_static_enabled() || hd_actor_enabled()) && hd_targets_enabled();
-    if ((!pairing && !observe) || hd_art_destination || tig_art_bits_per_pixel != 32
-        || (b->flags & ~(TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X)))
+    ROUTE_STAGE(HR_TARGET);
+    if ((!pairing && !observe) || hd_art_destination || tig_art_bits_per_pixel != 32) return false;
+    if (b->flags & ~(TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X)) {
+        ROUTE_STAGE(b->flags & TIG_ART_BLT_PALETTE_OVERRIDE ? HR_OVERRIDE :
+            b->flags & TIG_ART_BLT_BLEND_COLOR_ANY ? HR_COLOR :
+            b->flags & TIG_ART_BLT_BLEND_ANY ? HR_BLEND : HR_FLAGS);
         return false;
+    }
     int type = tig_art_type(b->art_id);
     bool actor = type == TIG_ART_TYPE_CRITTER || type == TIG_ART_TYPE_MONSTER || type == TIG_ART_TYPE_UNIQUE_NPC;
     if (!actor && type != TIG_ART_TYPE_ROOF && type != TIG_ART_TYPE_SCENERY)
@@ -47,7 +55,10 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     int p = tig_art_id_palette_get(b->art_id);
     if (!e->hdr.palette_tbl[p]) p = 0;
     TigPalette *palette = e->hdr.palette_tbl[p];
-    if (!palette || !e->palette_tbl[p] || memcmp(palette,e->palette_tbl[p],sizeof(*palette))) return false;
+    ROUTE_STAGE(HR_NO_PALETTE);
+    if (!palette || !e->palette_tbl[p]) return false;
+    ROUTE_STAGE(HR_CHANGED);
+    if (memcmp(palette,e->palette_tbl[p],sizeof(*palette))) return false;
     const HdImage *image = type == TIG_ART_TYPE_SCENERY && !f ? hd_static_frame(e->hdr.hd,p,d) : NULL;
     if (actor && pairing) image = hd_action_frame(e->path,e->hdr.hd_stamp,p,d,f);
     /* Plain indexed foreground samples retain the original mask. Cached
@@ -58,14 +69,19 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     SDL_Rect clip;
     const HdTarget *prior = skip ? NULL : hd_target_get(s);
     skip |= !prior && !image;
+    ROUTE_STAGE(HR_SURFACE);
     if ((skip && !observe) || (prior && !prior->valid) || SDL_MUSTLOCK(s) || (s->flags & SDL_SURFACE_LOCKED)
         || !SDL_GetSurfaceClipRect(s,&clip) || clip.w != s->w || clip.h != s->h
         || SDL_GetSurfaceColorspace(s) != SDL_COLORSPACE_SRGB || SDL_SurfaceHasColorKey(s)) return false;
     const TigRect *a = b->src_rect, *z = b->dst_rect;
     TigArtFileFrameData *frm = &e->hdr.frames_tbl[d][f];
     int w = frm->width, h = frm->height;
-    if (a->width != z->width || a->height != z->height || w <= 0 || h <= 0 || w > 8192 || h > 8192
+    ROUTE_STAGE(HR_SCALE);
+    if (a->width != z->width || a->height != z->height) return false;
+    ROUTE_STAGE(HR_SHAPE);
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192
         || (image && (image->w != w*2 || image->h != h*2))) return false;
+    ROUTE_STAGE(HR_CACHE);
     Uint32 key;
     if (cache && (cache->w != w || cache->h != h || SDL_MUSTLOCK(cache) || (cache->flags & SDL_SURFACE_LOCKED)
         || cache->format != SDL_PIXELFORMAT_XRGB8888 || !SDL_GetSurfaceColorKey(cache,&key))) return false;
@@ -77,11 +93,16 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
 #ifdef ARC_HD_ROUTE
     /* Reuse the physical path's palette, geometry and clip checks even in Classic.
      * Never create a target or touch an action pin just for observation. */
-    if (observe && l < r && top < bottom && (actor || (type == TIG_ART_TYPE_SCENERY && !f && e->hdr.num_frames == 1))
-        && e->hdr.num_frames > 0 && e->hdr.num_frames <= 4096 && f >= 0 && f < e->hdr.num_frames
-        && e->hdr.fps >= 1 && e->hdr.fps <= 1000 && e->hdr.action_frame >= -1 && e->hdr.action_frame < e->hdr.num_frames)
-        hd_route_candidate(e->path, e->hdr.hd_stamp, actor, p, (e->hdr.flags & TIG_ART_0x01) ? 1 : 8,
-            e->hdr.num_frames, d, f, w, h);
+    if (observe) {
+        if (l >= r || top >= bottom) hd_route_reason = HR_CLIP;
+        else if ((!actor && (type != TIG_ART_TYPE_SCENERY || f || e->hdr.num_frames != 1))
+            || e->hdr.num_frames < 1 || e->hdr.num_frames > 4096 || f < 0 || f >= e->hdr.num_frames)
+            hd_route_reason = HR_SEQUENCE;
+        else if (e->hdr.fps < 1 || e->hdr.fps > 1000 || e->hdr.action_frame < -1 || e->hdr.action_frame >= e->hdr.num_frames)
+            hd_route_reason = HR_TIMING;
+        else hd_route_candidate(e->path, e->hdr.hd_stamp, actor, p, (e->hdr.flags & TIG_ART_0x01) ? 1 : 8,
+                e->hdr.num_frames, d, f, w, h);
+    }
     if (skip) return false;
 #endif
     if (l >= r || top >= bottom) {
@@ -117,6 +138,8 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     hd_art_destination = s;
     return true;
 }
+
+#undef ROUTE_STAGE
 
 static int hd_art_complete(int rc)
 {

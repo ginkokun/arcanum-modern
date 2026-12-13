@@ -1,5 +1,6 @@
 """Asset-free route prepass: real TIG and CLI, independent synthetic timestamps."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -30,14 +31,26 @@ with tempfile.TemporaryDirectory() as tmp:
 
     store_smoke.smoke(root, builder, probe, capture)
     for name in ("valid", "corrupt"):
-        entries, frames = read(name)
+        entries, frames, drops = read(name)
+        assert not any(drops.values())
         entry, = entries.values()
         assert tuple(entries) == (("static","art/part0.art",0,0,0),)
         assert entry["draws"] == 3 and entry["sampled_draws"] == (name == "valid")
         assert frames == {"classic":2, "pack_loaded":1, "hd" if name=="valid" else "pack":1}
+    for flag in "01":
+        name = "nostore"+flag
+        env = dict(os.environ, ARC_HD_STATIC=flag, ARC_HD_ACTOR=flag,
+                   SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software", **capture(name))
+        env.pop("ARC_HD_STORE", None)
+        subprocess.run([probe, "store", "classic"], cwd=root/"scene/data", env=env, check=True)
+        entries, frames, drops = read(name)
+        entry, = entries.values()
+        assert entry["draws"] == 3 and not entry["sampled_draws"]
+        assert frames == {"classic":3, "pack_loaded":0}
+        assert drops["static"] == {"palette_override":3, "palette_changed":3}
     actor.run(probe, capture)
     for mode in ("classic","both"):
-        entries, _ = read(mode)
+        entries, _, _ = read(mode)
         assert len(entries) == 54, entries
         assert all(k[0]=="actor" and v["sampled_draws"] == v["draws"]*(mode=="both")
                    for k,v in entries.items())
@@ -75,8 +88,20 @@ with tempfile.TemporaryDirectory() as tmp:
             + "".join(f"present,{start+i*20000000},0,0\n" for i in range(3001)) + "end,3005\n")
     assert check(rows,True)["static"]["draws"] == 1
     assert check(rows,True,True)["local_only"][0]["art_path"]=="art/unit.art"
-    for bad in (rows[:-6], rows+"extra\n", rows.replace("route1,1,1","route1,2,1"),
+    empty = "route2,1,1\n"+rows[rows.index("present,"):].replace("end,3005", "end,3002")
+    result = check(empty,False)
+    assert result["capture_valid"] and "no sorted" in result["reason"]
+    legacy = check(empty.replace("route2","route1"),False)
+    assert legacy["capture_valid"] and legacy["actor"]["attempts"] is None
+    filtered = empty.replace("present,", f"drop,{start},0,8,7\ndrop,{start},1,3,2\npresent,",1).replace("end,3002","end,3004")
+    result = check(filtered,False)
+    assert result["capture_valid"] and not result["valid"]
+    assert result["static"]["attempts"] == 7 and result["static"]["rejections"] == {"palette_changed":7}
+    assert result["actor"]["attempts"] == 2 and result["actor"]["rejections"] == {"palette_override":2}
+    for bad in (filtered.replace(",8,7\n",",8,0\n"),filtered.replace(",8,7\n",",8,1048576\n"),
+                filtered.replace(",8,7\n",",88,7\n"),filtered.replace(f"drop,{start}",f"drop,{start-1}"),
+                rows[:-6], rows+"extra\n", rows.replace("route1,1,1","route1,2,1"),
                 rows.replace("art/unit","art/../unit"),rows.replace("end,3005","end,3004"),
                 rows.replace("end,3005","key,1,art/unit.art,1,1\nend,3006")):
-        check(bad,False)
+        assert not check(bad,False)["capture_valid"]
 print("PASS: synthetic candidate, replacement, fallback, route isolation and diagnostic-only CLI")

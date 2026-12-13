@@ -15,10 +15,11 @@ typedef struct {
 static struct {
     FILE *file;
     Winner winners[2048];
-    unsigned count, rows;
+    unsigned count, rows, family, rejected[3][HR_LIMIT];
     bool invalid, actor;
     int index, palette, direction, frame, width, height;
 } logbook;
+enum HdRouteDrop hd_route_reason;
 bool hd_route_world, hd_route_sample;
 
 static void record_row(int bytes)
@@ -37,7 +38,7 @@ void hd_route_start(uint64_t sdl, uint64_t mono)
         fputs("ARC_HD_ROUTE: require a fresh absolute report path in a private directory\n", stderr);
         return;
     }
-    record_row(fprintf(logbook.file, "route1,%" PRIu64 ",%" PRIu64 "\n", sdl, mono));
+    record_row(fprintf(logbook.file, "route2,%" PRIu64 ",%" PRIu64 "\n", sdl, mono));
 }
 
 void hd_route_stop(void)
@@ -50,9 +51,14 @@ void hd_route_stop(void)
     logbook.file = NULL;
 }
 
-void tig_route_begin(bool actor)
+void tig_route_begin(const TigArtBlitInfo *draw, bool actor)
 {
     hd_route_world = logbook.file && !logbook.invalid;
+    if (!hd_route_world) return;
+    int type = tig_art_type(draw->art_id);
+    logbook.family = type == TIG_ART_TYPE_SCENERY ? 0
+        : (type == TIG_ART_TYPE_CRITTER || type == TIG_ART_TYPE_MONSTER || type == TIG_ART_TYPE_UNIQUE_NPC) ? 1 : 2;
+    hd_route_reason = HR_NOT_VISITED;
     logbook.actor = actor;
     logbook.index = -1;
     hd_route_sample = false;
@@ -61,11 +67,12 @@ void tig_route_begin(bool actor)
 void hd_route_candidate(const char *winner, const HdStamp stamp, bool actor, int palette,
     int rotations, int frames, int direction, int frame, int width, int height)
 {
-    if (actor && !logbook.actor) return;
+    if (actor && !logbook.actor) { hd_route_reason = HR_OWNER; return; }
     char path[TIG_MAX_PATH];
     if (SDL_strlcpy(path, winner, sizeof(path)) >= sizeof(path)) { logbook.invalid = true; return; }
     for (char *p = path; *p; ++p) *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
-    if (!hd_manifest_art_path(path) || !strcmp(path, "art/badart.art")) return;
+    if (!hd_manifest_art_path(path)) { hd_route_reason = HR_PATH; return; }
+    if (!strcmp(path, "art/badart.art")) { hd_route_reason = HR_BADART; return; }
     if (!stamp[2]) { logbook.invalid = true; return; }
     unsigned i = 0;
     while (i < logbook.count && strcmp(logbook.winners[i].path, path)) ++i;
@@ -90,7 +97,10 @@ void hd_route_candidate(const char *winner, const HdStamp stamp, bool actor, int
 
 void tig_route_end(int result)
 {
-    if (hd_route_world && result == TIG_OK && logbook.index >= 0 && !logbook.invalid)
+    if (hd_route_world && !logbook.invalid && (result != TIG_OK || logbook.index < 0)) {
+        enum HdRouteDrop reason = result != TIG_OK ? HR_FAILED : logbook.family == 2 ? HR_OTHER_TYPE : hd_route_reason;
+        if (++logbook.rejected[logbook.family][reason] >= 1048576) logbook.invalid = true;
+    } else if (hd_route_world && !logbook.invalid)
         record_row(fprintf(logbook.file, "draw,%" PRIu64 ",%d,%d,%d,%d,%d,%d,%d,%d\n",
             (uint64_t)SDL_GetTicksNS(), logbook.index, logbook.actor, logbook.palette, logbook.direction,
             logbook.frame, logbook.width, logbook.height, hd_route_sample));
@@ -99,7 +109,18 @@ void tig_route_end(int result)
 
 void hd_route_present(bool loaded, int reason)
 {
-    if (logbook.file && !logbook.invalid)
-        record_row(fprintf(logbook.file, "present,%" PRIu64 ",%d,%d\n",
+    if (!logbook.file || logbook.invalid) return;
+    /* Aggregate rejections to the next successful TIG return. No rejected names or pixel data. */
+    for (unsigned family = 0; family < 3; ++family) {
+        for (unsigned why = 0; why < HR_LIMIT; ++why) {
+            unsigned *count = &logbook.rejected[family][why];
+            if (!*count) continue;
+            record_row(fprintf(logbook.file, "drop,%" PRIu64 ",%u,%u,%u\n",
+                hd_route_last_return(), family, why, *count));
+            *count = 0;
+            if (logbook.invalid) return;
+        }
+    }
+    record_row(fprintf(logbook.file, "present,%" PRIu64 ",%d,%d\n",
             hd_route_last_return(), loaded, reason));
 }
