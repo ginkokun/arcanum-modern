@@ -1,5 +1,7 @@
 """Link one unscaled 1:east readback to sealed route4 and bench streams."""
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -37,25 +39,36 @@ def bench_header(stream):
     return fields
 
 
-def frame(folder):
-    link = (folder / "frame.link").read_text(encoding="ascii").splitlines()
-    require(len(link) == 1, "expected one frame link")
-    schema, start, returned, width, height = link[0].split(",")
+def read_frame_link(path):
+    with path.open(encoding="ascii", newline="") as stream:
+        line = stream.readline(256)
+        require(line.endswith("\n") and not stream.read(1), "expected one complete frame link")
+    schema, start, returned, width, height, digest = line[:-1].split(",")
+    require(schema == "route4-frame-v2" and all(UNSIGNED.fullmatch(v) for v in (start, returned, width, height))
+            and re.fullmatch(r"[a-f0-9]{64}", digest), "invalid frame link")
     start, returned = int(start), int(returned)
-    require(schema == "route4" and 0 < start < returned, "invalid frame link")
+    require(0 < start < returned, "invalid readback time")
     require((int(width), int(height)) == OUTPUT, "unexpected unscaled output dimensions")
-    image = folder / "frame.bmp"
-    with image.open("rb") as stream:
+    return start, returned, digest
+
+
+def frame(folder):
+    start, returned, digest = read_frame_link(folder / "frame.link")
+    with (folder / "frame.bmp").open("rb") as stream:
         header = stream.read(54)
-    magic, length, _, pixel_offset = struct.unpack_from("<2sIII", header)
-    info_size, width, height, planes, bits, compression = struct.unpack_from("<IiiHHI", header, 14)
-    require(magic == b"BM" and length == image.stat().st_size and (width, height) == OUTPUT
-            and info_size >= 40 and planes == 1
-            and (bits, compression) in ((24, 0), (32, 0), (32, 3)),
-            "bad final image dimensions or format")
-    stride = ((width * bits + 31) // 32) * 4
-    require(pixel_offset >= 14 + info_size and pixel_offset + stride * height <= length,
-            "truncated final image")
+        magic, length, _, pixel_offset = struct.unpack_from("<2sIII", header)
+        info_size, width, height, planes, bits, compression = struct.unpack_from("<IiiHHI", header, 14)
+        require(magic == b"BM" and length == os.fstat(stream.fileno()).st_size and (width, height) == OUTPUT
+                and info_size >= 40 and planes == 1
+                and (bits, compression) in ((24, 0), (32, 0), (32, 3)),
+                "bad final image dimensions or format")
+        stride = ((width * bits + 31) // 32) * 4
+        require(pixel_offset >= 14 + info_size and pixel_offset + stride * height <= length <= 32 * 1024**2,
+                "invalid final image length")
+        actual = hashlib.sha256(header)
+        for block in iter(lambda: stream.read(1 << 16), b""):
+            actual.update(block)
+    require(actual.hexdigest() == digest, "final image SHA-256 differs from frame link")
     return start, returned
 
 
@@ -89,6 +102,8 @@ def find_return(path, start, stamp):
                 continue
             require(1 <= path_id <= 5 and lid in (0, loop) and pid == serial + 1 and values[4] == "1"
                     and all(UNSIGNED.fullmatch(value) for value in values[5:]), "invalid bench presentation")
+            if ns >= start and matched is None:
+                require(ns == stamp, "linked return is not the first presentation after readback")
             serial = pid
             row = dict(zip(BENCH_COLUMNS, values))
             entry = int(row["entry_ns"])

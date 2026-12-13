@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from compare import CaptureRejected, require
-from route4_frame import ORIGIN, SYNC_MARGIN_NS, bench_header
+from route4_frame import ORIGIN, SYNC_MARGIN_NS, bench_header, read_frame_link
 
 MAX_GAP_NS = 75_000_000
 
@@ -68,22 +68,18 @@ def wait_for_frame(report, samples, focus, now, sleep, before, offset):
         require(0 <= now() - readings[-1][0] <= MAX_GAP_NS, "camera observation stalled")
         require(focus(), "game lost focus")
         if linked.exists():
-            line = linked.read_text(encoding="ascii")
-            if line.endswith("\n"):
-                schema, start, returned, _, _ = line.strip().split(",")
-                start, returned = int(start), int(returned)
-                require(schema == "route4" and 0 < start < returned, "invalid frame link")
-                first = [row for row in readings if row[0] <= start + offset - SYNC_MARGIN_NS]
-                last = [row for row in readings if row[0] >= returned + offset + SYNC_MARGIN_NS]
-                if first and last:
-                    require(last[0][0] - first[-1][0] <= 250_000_000,
-                            "frame observations too far apart")
-                    result = {"id": "1:east"}
-                    for key, (stamp, origin) in (("before", first[-1]), ("after", last[0])):
-                        result[key] = {"mono_ns": stamp, "origin": origin, "focused": True}
-                    with (report / "frame-cue.json").open("x", encoding="ascii") as out:
-                        json.dump(result, out)
-                    return
+            start, returned, _ = read_frame_link(linked)
+            first = [row for row in readings if row[0] <= start + offset - SYNC_MARGIN_NS]
+            last = [row for row in readings if row[0] >= returned + offset + SYNC_MARGIN_NS]
+            if first and last:
+                require(last[0][0] - first[-1][0] <= 250_000_000,
+                        "frame observations too far apart")
+                result = {"id": "1:east"}
+                for key, (stamp, origin) in (("before", first[-1]), ("after", last[0])):
+                    result[key] = {"mono_ns": stamp, "origin": origin, "focused": True}
+                with (report / "frame-cue.json").open("x", encoding="ascii") as out:
+                    json.dump(result, out)
+                return
         sleep(0.005)
     raise CaptureRejected("timed out waiting for linked frame and matching camera samples")
 

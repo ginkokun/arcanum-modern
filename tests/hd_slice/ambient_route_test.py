@@ -1,6 +1,7 @@
 """Cloud-only, aggregate counter checks against the independent SDL readback oracle."""
 import contextlib
 import csv
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -38,10 +39,10 @@ def run(probe, root):
         assert len(stamps) == len(oracle) == 15
     link = (frame / "frame.link").read_text().splitlines()
     assert len(link) == 1
-    schema, requested, returned, width, height = link[0].split(",")
-    assert schema == "route4" and 0 < int(requested) < int(returned) == stamps[0][0]
-    with (frame / "frame.bmp").open("rb") as image:
-        bmp = image.read(26)
+    schema, requested, returned, width, height, digest = link[0].split(",")
+    assert schema == "route4-frame-v2" and 0 < int(requested) < int(returned) == stamps[0][0]
+    bmp = (frame / "frame.bmp").read_bytes()
+    assert hashlib.sha256(bmp).hexdigest() == digest
     assert bmp[:2] == b"BM" and struct.unpack_from("<ii", bmp, 18) == (int(width), int(height))
     assert {p.name for p in frame.iterdir()} == {"frame.link", "frame.bmp"}
     # A leftover request from a dead observer has no lock and never arms SDL.

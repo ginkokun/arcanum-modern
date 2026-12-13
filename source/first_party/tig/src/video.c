@@ -6,6 +6,7 @@
 
 #if defined(ARC_HD_ROUTE) && defined(ARC_HD_AMBIENT_POC)
 #define ARC_HD_FRAME_CAPTURE
+#include "world_updates_codec.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -321,12 +322,18 @@ static FILE* route_frame_open(int dir, const char* name)
     return out;
 }
 
-static bool route_frame_link(int dir, int request, SDL_Surface* pixels, uint64_t start, uint64_t returned)
+static bool route_frame_link(int dir, int request, SDL_Surface* pixels, const void* bmp, size_t size,
+    uint64_t start, uint64_t returned)
 {
+    uint8_t digest[32];
+    char hex[65];
+    rw_sha256(bmp, size, digest);
+    for (size_t i = 0; i < sizeof(digest); ++i) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+
     FILE* link = route_frame_open(dir, "frame.link.pending");
     if (!link) return false;
-    bool ok = fprintf(link, "route4,%" PRIu64 ",%" PRIu64 ",%d,%d\n",
-        start, returned, pixels->w, pixels->h) > 0;
+    bool ok = fprintf(link, "route4-frame-v2,%" PRIu64 ",%" PRIu64 ",%d,%d,%s\n",
+        start, returned, pixels->w, pixels->h, hex) > 0;
     ok = fclose(link) == 0 && ok && route_frame_active(request)
         && linkat(dir, "frame.link.pending", dir, "frame.link", 0) == 0;
     unlinkat(dir, "frame.link.pending", 0);
@@ -345,7 +352,7 @@ static void route_frame_write(int dir, int request, SDL_Surface* pixels, uint64_
         FILE* file = data && size > 0 && route_frame_active(request) ? route_frame_open(dir, "frame.bmp") : NULL;
         if (file) {
             bool written = fwrite(data, 1, (size_t)size, file) == (size_t)size;
-            if (fclose(file) != 0 || !written || !route_frame_link(dir, request, pixels, start, returned))
+            if (fclose(file) != 0 || !written || !route_frame_link(dir, request, pixels, data, (size_t)size, start, returned))
                 unlinkat(dir, "frame.bmp", 0);
         }
     }

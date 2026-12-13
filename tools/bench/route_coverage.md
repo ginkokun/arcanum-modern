@@ -165,14 +165,17 @@ and continues observing without sending input. It cancels the request on
 exit. If the observer dies, the lock expires even when the file remains.
 The engine reads after overlays and publishes the image and link only
 while the lock is live, following a successful TIG present with a new
-bench return. A failed attempt requires a new process.
+bench return. The link carries the SHA-256 of the exact BMP bytes written
+by SDL. A failed attempt requires a new process.
 
 The observer writes `frame-cue.json` with the last eligible sample
 before the readback and the first after the matching return, using the
 trace clock bridge. The observer rejects focus loss, camera drift and
 gaps in the camera samples. `python3 -B tools/bench/route4_frame.py PRIVATE_REPORT_DIR`
 uses this file, `frame.bmp`, `frame.link`, `trace.csv` and `route.csv` to
-cross-check the unique return, upload, cue and both complete trace seals. For the Deck
+cross-check the image digest, upload, cue and both complete trace seals.
+The linked return must be the first presentation after the framebuffer
+readback began, even if an intervening presentation has no route4 row. For the Deck
 experiment the required final image size is 3440×1440. A successful link
 does not establish which object's pixels survived; inspect the local
 control mask and matching RGB blocks separately. Leave capture off for

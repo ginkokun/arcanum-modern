@@ -1,5 +1,6 @@
 """One-cue observer and sealed-frame proof checks with synthetic input only."""
 import fcntl
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -24,6 +25,7 @@ UPLOAD = ("11000000,1,1,2,1,10500000,0,0,0,0,0,0,19814400,19814400,0,3440,1440,1
           + 19 * ",0" + "\n")
 SIDECAR = "route4,1000000,91000000\npresent,11000000,1,1,1,1,1,1,1,0,0,0\nend,2\n"
 ORIGIN = [244172, -3487068]
+LINK = "route4-frame-v2,10000000,11000000,3440,1440,{}\n"
 
 
 def check_observer(folder, outcome):
@@ -43,7 +45,7 @@ def check_observer(folder, outcome):
                 raise AssertionError("request published without a lease")
         if outcome == "interrupt":
             raise KeyboardInterrupt
-        (folder / "frame.link").write_text("route4,10000000,11000000,3440,1440\n")
+        (folder / "frame.link").write_text(LINK.format("0" * 64))
         stamp = 180_000_000 if outcome == "gap" else 102_000_000
         return [(stamp, [1, 2] if outcome == "drift" else ORIGIN)]
 
@@ -58,11 +60,11 @@ def check_observer(folder, outcome):
     assert not list(folder.glob("frame.request*"))
 
 
-def require_rejected(folder):
+def require_rejected(folder, reason=None):
     try:
         verify(folder)
-    except CaptureRejected:
-        pass
+    except CaptureRejected as error:
+        assert reason is None or reason in str(error), error
     else:
         raise AssertionError("invalid input accepted")
 
@@ -83,16 +85,43 @@ with tempfile.TemporaryDirectory() as tmp:
     with bmp.open("wb") as stream:
         stream.write(bitmap_header)
         stream.truncate(54 + pixels)
+    digest = hashlib.sha256(bmp.read_bytes()).hexdigest()
+    link = folder / "frame.link"
+    link.write_text(LINK.format(digest))
     bench, route = folder / "trace.csv", folder / "route.csv"
     bench.write_text(HEADER + COLUMNS + LOOP + UPLOAD + "# end\n")
     route.write_text(SIDECAR)
     assert verify(folder) == {"linked": True, "mode": "hd", "reason": "hd"}
+
+    # Same dimensions and file size with different pixels must fail.
+    with bmp.open("r+b") as image:
+        image.seek(54)
+        image.write(b"x")
+    require_rejected(folder, "SHA-256 differs")
+    with bmp.open("r+b") as image:
+        image.seek(54)
+        image.write(b"\0")
 
     later = UPLOAD.replace("11000000,1,1", "13000000,1,2").replace("10500000", "12500000")
     bench.write_text(HEADER + COLUMNS + LOOP + UPLOAD + later + "# end\n")
     require_rejected(folder)
     route.write_text(SIDECAR.replace("end,2\n", SIDECAR.splitlines()[1].replace("11000000", "13000000") + "\nend,3\n"))
     assert verify(folder) == {"linked": True, "mode": "hd", "reason": "hd"}
+    # Both traces are sealed and agree on the later return. It still cannot
+    # stand in for the first successful output of this readback.
+    cue = folder / "frame-cue.json"
+    initial_cue = cue.read_text()
+    observations = json.loads(initial_cue)
+    observations["after"]["mono_ns"] = 104_000_000
+    cue.write_text(json.dumps(observations))
+    link.write_text(LINK.format(digest).replace("11000000", "13000000"))
+    require_rejected(folder, "not the first presentation")
+    # Also reject an intervening non-TIG output, which has no route4 row.
+    bench.write_text(HEADER + COLUMNS + LOOP + UPLOAD.replace(",1,2,1,", ",1,3,1,") + later + "# end\n")
+    route.write_text(SIDECAR.replace("11000000", "13000000"))
+    require_rejected(folder, "not the first presentation")
+    cue.write_text(initial_cue)
+    link.write_text(LINK.format(digest))
     bench.write_text(HEADER + COLUMNS + LOOP + UPLOAD + "# end\n")
 
     route.write_text(SIDECAR.replace("11000000", "11000001"))
