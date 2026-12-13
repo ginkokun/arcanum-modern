@@ -46,6 +46,38 @@ refusal of a redirected or foreign job, dry run and cleanup. Capture the pin,
 OS build, free bytes, driver API/device memory and redacted result. Windows Server
 2022 CI tests the launcher only. Neither CI nor CPU smoke accepts CUDA or Deck.
 
+## Optional CUDA execution check (not inference)
+
+Use the authenticated kit above on Windows x64, with a pre-existing, trusted
+NVIDIA driver (CUDA Driver API ≥11.8; first visible device compute capability ≥8.0).
+This command needs **no source tree, game, model, toolkit or separate runtime**.
+The kit lock covers the original PTX and its runner. Separately approve the
+installed System32 `nvcuda.dll` SHA-256 using trusted host inventory and supply it
+as `HD_DRIVER`. Check with `Get-FileHash "$([Environment]::SystemDirectory)\nvcuda.dll"`
+from 64-bit PowerShell; a measured hash alone does not establish trust. The pin
+guards that entry DLL, not the entire OS driver or JIT chain. Stop on mismatch;
+do not change the driver. CPU preflight remains a separate detection-only path.
+
+```powershell
+./hd-kit.cmd cuda-smoke --lock-sha256 $env:HD_LOCK --driver-sha256 $env:HD_DRIVER
+if ($LASTEXITCODE) { throw 'No CUDA acceptance; inspect the error event' }
+```
+
+[Driver API](https://docs.nvidia.com/cuda/archive/11.8.0/cuda-driver-api/group__CUDA__EXEC.html)
+launches one 256-thread block. Lane i replaces 13i+1 with 3x+7 in a 1 KiB buffer.
+The runner synchronizes and compares every word before accepting. Require exit 0,
+`event=ok`, `stage=verified`, `synchronized=true` and `verified_words=256`.
+Record the device, driver API, total and free bytes, kernel and result hashes.
+The 128 MiB post-context free-space floor is a guard, not a peak estimate: driver
+context and JIT allocations are extra. JIT caching is disabled in this process.
+Allow one minute at the agent boundary, then stop on timeout. A missing result,
+`error` or nonzero exit is **not** a GPU pass. Never mix this test with CPU output,
+a model-quality decision, throughput or physical Deck acceptance.
+
+`python3 -I -B tools/hd-production-kit/test_cuda.py` tests protocol doubles only.
+The staged smoke also rejects missing/mismatched pins; neither executes GPU code.
+The separate command above is required on each target GPU.
+
 ## Private local run
 
 Use an isolated, legally owned, read-only source tree, never the main installation

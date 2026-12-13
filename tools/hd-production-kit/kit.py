@@ -220,7 +220,25 @@ class Parser(argparse.ArgumentParser):
 
 
 def main():
-    parser = Parser(description=__doc__, allow_abbrev=False)
+    if sys.argv[1:2] == ["cuda-smoke"]:
+        gpu = Parser(prog="hd-kit.cmd cuda-smoke", allow_abbrev=False,
+                     description="Optional synthetic GPU check only. No fallback or game inputs.")
+        gpu.add_argument("--lock-sha256", required=True, help="trusted kit pin")
+        gpu.add_argument("--driver-sha256", required=True, help="approved System32 nvcuda.dll pin")
+        args = gpu.parse_args(sys.argv[2:])
+        local(KIT)
+        check_bundle(args.lock_sha256)
+        pin = args.driver_sha256.lower()
+        require(len(pin) == 64 and not set(pin) - set("0123456789abcdef"),
+                "provide the trusted SHA-256 of the installed NVIDIA driver DLL")
+        result = runpy.run_path(str(KIT / "cuda_smoke.py"))["smoke"](pin)
+        if "error" in result:
+            emit("error", command="cuda-smoke", **result)
+            sys.exit(2)
+        emit("ok", command="cuda-smoke", **result)
+        return
+    parser = Parser(description=__doc__, allow_abbrev=False,
+                    epilog="Separate GPU execution test: cuda-smoke --help")
     parser.add_argument("command", choices=OPTIONS)
     for name in ("input", "spec", "work"):
         parser.add_argument("--" + name, type=Path, required=True)

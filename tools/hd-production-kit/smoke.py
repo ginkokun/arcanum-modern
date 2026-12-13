@@ -55,6 +55,13 @@ def exercise(tmp, kit, pin, probe, stock):
     prefix = ([kit / "hd-kit.cmd"] if os.name == "nt" else
               [sys.executable, "-I", "-B", kit / "kit.py"])
 
+    # No GPU required: an absent or deliberately mismatched pin must never launch.
+    for extra in ([], ["--driver-sha256", "0"*64]):
+        failed = subprocess.run([*prefix, "cuda-smoke", "--lock-sha256", pin, *extra],
+                                capture_output=True, timeout=30)
+        assert failed.returncode == 2 and not failed.stderr, failed
+        assert json.loads(failed.stdout)["event"] == "error"
+
     def cli(command, *extra, fail=False, job=work, lock=pin):
         result = subprocess.run([*prefix, command, "--lock-sha256", lock, "--owned-local",
                                  "--input", source, "--spec", spec, "--work", job, *extra],

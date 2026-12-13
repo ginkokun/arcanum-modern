@@ -43,6 +43,7 @@ def assemble():
     shutil.copyfile(args.build / "arc-hd.py", dest / "arc-hd.py")
     shutil.copyfile(src / "kit.py", dest / "kit.py")
     shutil.copyfile(src / "smoke.py", dest / "smoke.py")
+    shutil.copyfile(src / "cuda_smoke.py", dest / "cuda_smoke.py")
     lock = dict(format=1, recipe="nearest", scale=2, weights=[],
                 dependencies={"python-3.12.10-embed-amd64.zip": PYTHON,
                               "zlib-1.3.1.tar.gz": ZLIB} if windows else {},
