@@ -122,3 +122,16 @@ Pass the absolute **clean #41 checkout** as one additional argument to use
 the actual compiled ELF/cache and the CLI subprocess against synthetic test
 roots only (use an authorized isolated cloud scratch, never real data).
 Neither test launches that executable or an actual driver.
+
+## Deck disposable-layer smoke
+
+Run `python3 -IB tests/test_route4_driver_smoke.py PRIVATE_SCRATCH_PARENT`
+on the Deck with the local rootless SDK image available. The test passes a
+plan from the synthetic planner regression to the driver as JSON on stdin.
+The driver accepts only the fixed operation records. It uses a fixed synthetic
+payload and mounts only an empty read-only fixture, disposable scratch and
+private output. The driver claims the receipt digest once in the marked test
+scope before either container starts, including for unsuccessful attempts.
+The test checks container cleanup, actual mounts, no external interface or
+connectivity and refusal of replay, unknown commands and unknown paths.
+This path has no game entry point or real store staging.
