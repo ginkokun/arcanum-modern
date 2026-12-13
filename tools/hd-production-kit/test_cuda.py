@@ -1,14 +1,59 @@
 """Driver protocol doubles only: never load a driver or execute PTX."""
 import ctypes as c
 import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import runpy
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 smoke = runpy.run_path(str(Path(__file__).with_name("cuda_smoke.py")))["smoke"]
+entry = runpy.run_path(str(Path(__file__).with_name("kit.py")))
+main, problem = entry["main"], entry["Problem"]
+
+
+class Isolation(unittest.TestCase):
+    def test_windows_cpu_preflight(self):
+        # Real CLI/planning flow, substituting only the native planner, bundle
+        # and platform-specific path guards on this non-Windows test host.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = root / "groups.json"
+            spec.write_text("[]")
+            source = root / "source"
+            source.mkdir()
+            work = root / "job"
+            argv = ["kit.py", "preflight", "--input", str(source), "--spec", str(spec),
+                    "--work", str(work), "--lock-sha256", "0"*64, "--owned-local"]
+
+            def plan(*args, **kwargs):
+                return {"groups": [["group", 1]]}, {}, 1
+
+            with patch.dict(main.__globals__, WIN=True, local=Path, check_bundle=lambda _: None), \
+                 patch.object(sys, "argv", argv), patch.object(c, "WinDLL", create=True) as load, \
+                 patch.object(runpy, "run_path", return_value={"plan": plan}) as module, \
+                 patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                load.return_value.cuInit.return_value = 1  # Any attempted probe still fails the test.
+                main()
+            load.assert_not_called()
+            load.return_value.cuInit.assert_not_called()
+            module.assert_called_once_with(str(Path(__file__).with_name("arc-hd.py").absolute()))
+            planned, done = map(json.loads, stdout.getvalue().splitlines())
+            self.assertEqual(planned["cuda"], {"status": "skipped", "reason": "cpu-only"})
+            self.assertEqual(done, {"event": "ok", "command": "preflight"})
+
+    def test_gpu_cli_requires_pin(self):
+        # Test rejected arguments here, not by opening the host driver during CPU smoke.
+        for extra in ([], ["--driver-sha256", "invalid"]):
+            argv = ["kit.py", "cuda-smoke", "--lock-sha256", "0"*64, *extra]
+            with patch.object(sys, "argv", argv), patch.dict(main.__globals__, check_bundle=lambda _: None), \
+                 patch.object(runpy, "run_path") as module, self.assertRaises(problem):
+                main()
+            module.assert_not_called()
 
 
 class Driver:

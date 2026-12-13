@@ -1,6 +1,5 @@
 """Offline v1 pilot controller. One local agent and one private job per work root."""
 import argparse
-import ctypes
 import hashlib
 import json
 import os
@@ -90,24 +89,6 @@ def check_bundle(pin):
                 "launch hd-kit.cmd on Windows 11 x64 with its embedded Python")
 
 
-def cuda_probe():
-    # Probe driver's API, never infer recipe support or change the driver.
-    if not WIN:
-        return {"status": "not-windows"}
-    try:
-        lib = ctypes.WinDLL("nvcuda.dll", winmode=0x800)  # System32 only
-        version, memory, device = ctypes.c_int(), ctypes.c_size_t(), ctypes.c_int()
-        for func, args in [(lib.cuInit, (0,)), (lib.cuDriverGetVersion, (ctypes.byref(version),)),
-                           (lib.cuDeviceGet, (ctypes.byref(device), 0)),
-                           (lib.cuDeviceTotalMem_v2, (ctypes.byref(memory), device))]:
-            status = func(*args)
-            if status:
-                return {"status": "driver-error", "code": status}
-        return {"status": "detected", "driver_api": version.value, "device0_mib": memory.value >> 20}
-    except (OSError, AttributeError):
-        return {"status": "unavailable"}
-
-
 def invoke(operation, store, args, version):
     cmd = [sys.executable, "-I", "-B", KIT / "arc-hd.py", operation, store,
            args.input, "Arcanum", "nearest", args.spec, "--owned-local"]
@@ -152,7 +133,8 @@ def run(args):
                     recipe="nearest", backend="cpu", weights=[], groups=groups,
                     recipe_sha256=hashlib.sha256(encode({k: v for k, v in target.items() if k != "groups"})).hexdigest())
     emit("planned", **metadata, images=sum(n for _, n in groups), free_bytes=free,
-         required_bytes=required + (17 << 20), cuda=cuda_probe() if command == "preflight" else None)
+         required_bytes=required + (17 << 20),
+         cuda={"status": "skipped", "reason": "cpu-only"} if command == "preflight" else None)
     if command in ("preflight", "build", "resume"):
         require(free >= required + (17 << 20), "insufficient workspace; move to a larger disk")
     if command == "preflight":
