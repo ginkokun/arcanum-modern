@@ -8,6 +8,9 @@
 /* The group probe exercises the real store. Isolate this in-memory ART cache. */
 static bool have_pack, bad_group;
 static HdImage *prop;
+#ifdef ARC_HD_ROUTE
+bool hd_groups_enabled(void) { return have_pack; }
+#endif
 bool hd_static_enabled(void) { return prop != NULL; }
 static HdImage *actor_sample;
 bool hd_actor_enabled(void) { return actor_sample != NULL; }

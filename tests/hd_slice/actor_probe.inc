@@ -1,3 +1,6 @@
+#ifdef ARC_HD_ROUTE
+#include "tig/bench_trace.h"
+#endif
 static int actor_path(tig_art_id_t id, char *path, size_t n)
 {
     SDL_snprintf(path,n,"art\\actor%d.art",tig_art_id_anim_get(id));
@@ -9,6 +12,10 @@ static int actor(const char *mode)
     TigInitInfo init = {.bpp=32,.art_file_path_resolver=actor_path};
     tig_memory_init(&init); tig_color_init(&init); tig_palette_init(&init); tig_art_init(&init);
     tig_color_set_rgba_settings(0xff0000,0xff00,0xff,0xff000000);
+#ifdef ARC_HD_ROUTE
+    bench_start(10,4,0);
+    bench_loop();
+#endif
     CHECK(tig_file_repository_add("."));
     HdManifest pack;
     CHECK(hd_manifests_load(&pack,(const char*[]){"first"},1));
@@ -54,7 +61,13 @@ static int actor(const char *mode)
             }
             unsigned before = hashes;
             tig_art_select_actor(27);
+#ifdef ARC_HD_ROUTE
+            tig_route_begin(&b, true);
+#endif
             CHECK(!tig_art_blit(&b) && hashes==before && !hd_art_destination);
+#ifdef ARC_HD_ROUTE
+            tig_route_end(TIG_OK);
+#endif
             tig_art_select_actor(0);
             const HdTarget *out = hd_target_get(s);
             CHECK((out!=NULL)==detail);
@@ -105,6 +118,9 @@ static int actor(const char *mode)
         tig_art_select_actor(0);
     }
 done:
+#ifdef ARC_HD_ROUTE
+    bench_stop();
+#endif
     hd_targets_configure(0,0); hd_groups_configure(NULL,0,0,0,0); hd_manifest_close(&pack);
     CHECK(!hd_live_bytes());
     tig_video_buffer_destroy(b.dst_video_buffer);

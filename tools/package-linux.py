@@ -40,6 +40,11 @@ def validate_dependencies(output, allowed_rpath='$ORIGIN/ArcanumModern/lib'):
 def package(exe, build_dir, output):
     binary = exe.read_bytes()
     validate_elf(binary)
+    cache = (build_dir/'CMakeCache.txt').read_text()
+    # Either the cache OR the binary may be stale after an experiment.
+    poc = re.search(r'^ARC_HD_AMBIENT_POC:[^=]+=(.*)$', cache, re.M)
+    if (poc and poc[1].upper() not in ("OFF","FALSE","0","NO")) or b"ARC_HD_AMBIENT_POC: experiment only" in binary:
+        raise ValueError("Ambient proof is not packageable: reconfigure ARC_HD_AMBIENT_POC=OFF and rebuild")
     imports = validate_dependencies(subprocess.check_output(['readelf', '-d', str(exe)], text=True))
     versions = subprocess.check_output(['readelf', '--version-info', str(exe)], text=True)
     glibc = re.findall(r'GLIBC_(\d+(?:\.\d+)+)', versions)
@@ -71,7 +76,6 @@ def package(exe, build_dir, output):
     files.update(resources.cinematic_files())
     for name in resources.ASSETS:
         files['modern-ui/'+name] = (ROOT/'game/modern-ui'/name).read_bytes()
-    cache = (build_dir/'CMakeCache.txt').read_text()
     if notice := re.search(r'^ARC_HD_JANSSON_NOTICE:INTERNAL=(.+)$', cache, re.M):
         files['ArcanumModern/licenses/jansson.txt'] = Path(notice[1]).read_bytes()
     for name, license_file in [('SDL3', 'LICENSE.txt'), ('SDL3_mixer', 'LICENSE.txt'),

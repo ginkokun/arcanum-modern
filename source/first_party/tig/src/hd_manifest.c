@@ -38,6 +38,8 @@ static int canonical(const char *s, int image)
     return image ? strspn(s, SEGMENT) == n - 4 : strspn(s, SEGMENT ".") == n;
 }
 
+bool hd_manifest_art_path(const char *path) { return canonical(path, 0); }
+
 static int version(const char *s)
 {
     int end = 0;

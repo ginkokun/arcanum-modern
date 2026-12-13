@@ -424,12 +424,19 @@ void tig_art_mirroring_set(bool enabled);
 int tig_art_exists(tig_art_id_t art_id);
 int tig_art_touch(tig_art_id_t art_id);
 void sub_5022B0(TigArtBlitPaletteAdjustCallback callback);
+#if defined(ARC_HD_AMBIENT_POC) || defined(ARC_HD_ROUTE)
+void tig_art_register_outdoor(TigArtBlitPaletteAdjustCallback callback);
+#endif
 TigArtBlitPaletteAdjustCallback sub_5022C0(void);
 void sub_5022D0(void);
 #ifdef ARC_HD_SLICE
 void tig_art_prepare_static(const TigArtBlitInfo* draw);
 void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo* draw);
 void tig_art_select_actor(int64_t owner);
+#ifdef ARC_HD_ROUTE
+void tig_route_begin(const TigArtBlitInfo* draw, bool actor);
+void tig_route_end(int result);
+#endif
 #endif
 int tig_art_blit(TigArtBlitInfo* blit_info);
 int tig_art_type(tig_art_id_t art_id);

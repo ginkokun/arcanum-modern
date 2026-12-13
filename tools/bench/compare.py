@@ -110,7 +110,7 @@ def metrics(d, hz):
     return result
 
 
-def run(folder, route_path, route, selected, *, require_main=False):
+def run(folder, route_path, route, selected, *, require_main=False, diagnostic=False):
     trace, receipt_path = folder/"trace.csv", folder/"markers.json"
     r = json.loads(receipt_path.read_bytes())
     require(r["mode"] == "manual" and r["route"] == digest(route_path) and
@@ -120,6 +120,8 @@ def run(folder, route_path, route, selected, *, require_main=False):
         header = f.readline(2048)
         require(header.startswith("# v=2 "), "not a v2 trace")
         h = dict(kv.split("=", 1) for kv in header[2:].split())
+        require(h.get("diagnostic") in (("route","route4") if diagnostic else (None,)), "wrong diagnostic build")
+        observed = [] if h.get("diagnostic") == "route4" else None
         require(h["valid"] == "1" and all(int(h[k]) == 0 for k in
                 ("drops", "failed_presents", "failed_uploads", "io_error")), "invalid/saturated trace")
         require(h["config"] == route["logical"] and h["clock"] == "SDL_GetTicksNS" and
@@ -132,6 +134,7 @@ def run(folder, route_path, route, selected, *, require_main=False):
                   "other ui services sim autosave camera iso main_display late world window scroll move upload final present".split()}
         intervals, walls = [], {k: [] for k in stages}
         observed_scroll = left = right = False
+        publications = 0
         previous = stream = prior_lid = first = last = None
         payload = longest = edge = serial = loop = 0
         for line in iter(f.readline, "# end\n"):
@@ -152,6 +155,9 @@ def run(folder, route_path, route, selected, *, require_main=False):
             left |= ns <= start
             right |= ns >= end
             if start <= ns <= end:
+                publications += path in (1, 2)
+                if observed is not None and path in (1, 2):
+                    observed.append(ns)
                 observed_scroll |= lid > 0 and int(row[stages["scroll_ns"]]) > 0
             if previous is not None and ns > start and previous < end:
                 overlap = min(ns, end)-max(previous, start)
@@ -179,6 +185,10 @@ def run(folder, route_path, route, selected, *, require_main=False):
     require(sum(intervals) > 0, "no measurable in-loop main interval" if require_main
             else "no measurable same-path interval")
     data = metrics(intervals, route["fixed_hz"])
+    if diagnostic:
+        data["publications"] = publications
+        if observed is not None:
+            data["route_returns"] = observed
     data.update(upload_MB_s=payload/data["seconds"]/1e6, bytes_per_flip=payload/len(intervals),
                 all_paths_longest_gap_ms=longest/1e6, longest_clipped_edge_ms=edge/1e6,
                 selected_unmeasured_ms=(end-start-sum(intervals))/1e6)

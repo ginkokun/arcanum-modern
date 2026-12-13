@@ -141,9 +141,21 @@ jobs:
           python3 tests/hd_slice/source_scan.py build/source-plan/arc-hd build/linux-x64/check-hd-source
           python3 tests/hd_slice/build.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-manifest
           python3 -B tests/hd_slice/store_smoke.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-group
+      - name: Check isolated world route diagnostics
+        run: |
+          cmake -S source -B build/linux-x64 -DARC_BENCH=ON -DARC_HD_ROUTE=ON
+          cmake --build build/linux-x64 --target arcanum-ce check-hd-group
+          python3 -B tests/hd_slice/route_coverage_test.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-group
+      - name: Check opt-in ambient tint + aggregate route observer (synthetic only)
+        run: |
+          cmake -S source -B build/linux-x64 -DARC_HD_AMBIENT_POC=ON
+          cmake --build build/linux-x64 --target arcanum-ce check-hd-group check-classic-ref
+          python3 -B tests/hd_slice/ambient_route_test.py build/linux-x64/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/group.py build/linux-x64/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
       - name: Check Classic parity and opt-in work counters without game assets
         run: |
-          cmake -S source -B build/linux-x64 -DARC_HD_SLICE=OFF -DARC_BENCH=OFF
+          cmake -S source -B build/linux-x64 -DARC_HD_SLICE=OFF -DARC_BENCH=OFF -DARC_HD_ROUTE=OFF -DARC_HD_AMBIENT_POC=OFF
           cmake --build build/linux-x64 --target check-classic-ref
           python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
           cmake -S source -B build/linux-x64 -DARC_BENCH=ON

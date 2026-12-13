@@ -4875,7 +4875,14 @@ void object_flush_pending_blits(void)
 #ifdef ARC_HD_SLICE
         tig_art_select_actor(object_pending_rects[object_pending_blits[index].rect_index].actor);
 #endif
+#ifdef ARC_HD_ROUTE
+        tig_route_begin(&object_pending_blits[index].blit_info,
+            object_pending_rects[object_pending_blits[index].rect_index].actor != OBJ_HANDLE_NULL);
+        int result = tig_window_blit_art(object_iso_window_handle, &object_pending_blits[index].blit_info);
+        tig_route_end(result);
+#else
         tig_window_blit_art(object_iso_window_handle, &(object_pending_blits[index].blit_info));
+#endif
 #ifdef ARC_HD_SLICE
         tig_art_select_actor(OBJ_HANDLE_NULL);
 #endif
