@@ -37,3 +37,33 @@ ordinary unscaled palette qualifies. Up to 64 object pins retain complete v1 seq
 through ART eviction; changing the action or palette selects a new sequence.
 Run `group.py` for actual ART/PNG dispatch and `classic_ref.py` for the injected
 actor's picker, action marker, synthetic NPC turn debit and final presentation.
+
+## Live-store smoke (synthetic only, Linux x64)
+
+Run from a disposable checkout, with the Linux build prerequisites and Python 3.10+.
+No installation, external assets, settings or window server are needed. Do not mount
+the player installation, saves, or a real pack. The two build trees must be distinct.
+
+```sh
+cmake -S source -B build/engine -DARC_HD_SLICE=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
+cmake --build build/engine --target check-hd-group
+cmake -S tools/worlded -B build/source-plan -DBUILD_TESTING=OFF
+cmake --build build/source-plan --target arc-hd
+python3 -B tests/hd_slice/store_smoke.py build/source-plan/arc-hd.py build/engine/first_party/tig/check-hd-group
+```
+
+The runner writes original test ART and uses the stock editor recipe to build,
+verify and activate a private v1 store. Only the probe process gets its path in
+`ARC_HD_STORE`. It draws a brown 32×24 scenery marker, switches to a 64×48
+cyan/magenta diagonal pattern, then returns to Classic. A separate copy with a
+corrupt PNG must present Classic with `HD_PACK`. Each run checks all six frames
+via the real TIG window, flip and pre-present SDL software readback, not a mode bit.
+
+Expect exit 0 and one stdout JSON object with `event=synthetic_store_pass`,
+a version, `valid=["classic","detail","classic"]` and
+`corrupt=["classic","pack-fallback","classic"]`. For nonzero exit inspect
+stderr, including the failing probe condition. Append `--out NEW_DIRECTORY`
+outside installations to retain the generated fixture (use a fresh directory
+after a failed run); otherwise it is discarded. Do **not** activate this store
+in the game. It matches only the generated source, not a map, and says nothing
+about device performance, actual route coverage or visual acceptance.
