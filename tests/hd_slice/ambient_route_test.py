@@ -4,6 +4,7 @@ import csv
 import io
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,9 +19,13 @@ import route_coverage as coverage
 def run(probe, root):
     trace = root/"trace.csv"
     side = root/"route.csv"
+    frame = root / "frame"
+    frame.mkdir(mode=0o700)
+    (frame / "frame.request").touch()
     captured = io.StringIO()
     with contextlib.redirect_stdout(captured):
-        ambient.run(probe, capture=dict(ARC_BENCH="1", ARC_BENCH_FILE=str(trace), ARC_HD_ROUTE_FILE=str(side)))
+        ambient.run(probe, capture=dict(ARC_BENCH="1", ARC_BENCH_FILE=str(trace),
+                 ARC_HD_ROUTE_FILE=str(side), ARC_HD_ROUTE_CAPTURE=str(frame)))
     oracle = json.loads(captured.getvalue())["frames"]
     with trace.open() as stream:
         header = dict(item.split("=", 1) for item in stream.readline()[2:].split())
@@ -31,6 +36,14 @@ def run(probe, root):
         stamps = [coverage.compare.route_upload(row, "800x600") for row in rows
                   if row["path"] in ("1","2") and row["success"]=="1"]
         assert len(stamps) == len(oracle) == 15
+    link = (frame / "frame.link").read_text().splitlines()
+    assert len(link) == 1
+    schema, requested, returned, width, height = link[0].split(",")
+    assert schema == "route4" and 0 < int(requested) < int(returned) == stamps[0][0]
+    with (frame / "frame.bmp").open("rb") as image:
+        bmp = image.read(26)
+    assert bmp[:2] == b"BM" and struct.unpack_from("<ii", bmp, 18) == (int(width), int(height))
+    assert {p.name for p in frame.iterdir()} == {"frame.request", "frame.link", "frame.bmp"}
     assert side.stat().st_mode & 0o077 == 0
     assert set(line.split(",")[0] for line in side.read_text().splitlines()) == {"route4","drop","present","end"}
     summary = {}

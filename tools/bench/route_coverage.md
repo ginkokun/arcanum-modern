@@ -152,3 +152,31 @@ covering the route, isolated input and rollback, and a final-image reference.
 Rebuild without probes and repeat Classic A/A before measured A/B. The normal
 build and bench/route package scripts explicitly reset the experimental option;
 the Linux packager also rejects experimental caches and stale proof binaries.
+
+### Optional one-cue framebuffer evidence
+
+The ambient route diagnostic may take a single native-size final readback
+when the disposable driver sets `ARC_HD_ROUTE_CAPTURE` to an absolute,
+private 0700 output directory. With the game focused and independently
+observed at the frozen `1:east` origin, the driver arms the readback by
+running `python3 -B tools/bench/route4_observe.py REPORT ORIGINS_LOG WINDOW_ID`.
+The observer checks the camera and focus, creates the empty `frame.request`
+and continues observing without sending any input. The engine reads after
+overlays and keeps the image and link only after a successful TIG present
+with a new bench return. A failed attempt requires a new process.
+
+The observer writes `frame-cue.json` with the last eligible sample
+before the readback and the first after the matching return, using the
+trace clock bridge. The observer rejects focus loss, camera drift and
+gaps in the camera samples. `python3 -B tools/bench/route4_frame.py PRIVATE_REPORT_DIR`
+uses this file, `frame.bmp`, `frame.link`, `trace.csv` and `route.csv` to
+cross-check the exact return, upload, cue and trace seals. For the Deck
+experiment the required final image size is 3440×1440. A successful link
+does not establish which object's pixels survived; inspect the local
+control mask and matching RGB blocks separately. Leave capture off for
+timings. Keep all image and trace files private.
+
+Run `python3 -IB tests/hd_slice/route4_observer_test.py` for the
+observer, exact link and fallback checks with synthetic input. The
+ambient oracle also checks the BMP and matching bench return from
+an actual one-shot SDL readback.
