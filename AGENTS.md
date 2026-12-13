@@ -54,6 +54,14 @@ event-order bugs. Identify the test process and window before automating input.
 - Define predictable inputs and machine-readable output, and use exit codes or structured errors that explain what failed and how to proceed.
 - Verify the documented entry point as an agent would run it, without interactive prompts, and specify how to verify the result. Call out genuinely human-only acceptance steps separately.
 
+## Mandatory LLM Wiki knowledge lifecycle
+
+The [Arcanum LLM Wiki](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/index.md) is the single internal knowledge entry point. All agents and subagents must read its index, relevant topics, [operating contract](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/SCHEMA.md) and authoritative evidence before substantive work. The wiki bootstrap is tracked in [research PR #20](https://github.com/ginkokun/arcanum-renaissance-research/pull/20); until it is merged, use that PR's exact revision and do not claim the main-branch wiki is active.
+
+Register and synthesize every durable research result, architecture proposal/decision, completed implementation, review, negative finding, experiment, defect, test, device verification, acceptance, operational procedure and lesson learned through the wiki. Do not leave lasting information solely in a chat, PR, task comment or local report. Submit a reviewable research-repo wiki update with exact source/PR/test/MRV IDs, affected pages, log and lint results before handoff. If no durable knowledge changed, state why. If access or review blocks the update, provide a precise ingest packet to the coordinator and track documentation pending on the associated Marvin card. Documentation is complete only after merge and readback.
+
+Marvin remains the live task and acceptance authority. Code, approved ADRs/specs and exact test evidence retain their own authority; the wiki is the single maintained synthesis and navigation layer, not a duplicate backlog. Required code-adjacent build/user docs remain with code; link them. Do not delete original material until a lossless, versioned migration is verified, all live references and consumers are checked, and redundant copies can safely be removed. A summary is not a substitute for original evidence. No new release, task gate, paid work or scope authority is implied. Use independent review and authorized merge as elsewhere in this guide.
+
 ## Git and Documentation
 
 Track code, tests, scripts, docs and cleared interface resources only. Keep protected
@@ -74,7 +82,7 @@ Edit the main README carefully: it is a user and contributor guide, not a change
 Keep it focused on installation,
 features, controls, configuration, build instructions, and limitations. Do not add
 chronological progress reports, descriptions of our own bug fixes, or manual test
-diaries. Report task-specific changes and test results in the conversation.
+diaries. Report task-specific changes and test results in the handoff and ingest durable knowledge through the LLM Wiki.
 
 ## Release Preparation
 
