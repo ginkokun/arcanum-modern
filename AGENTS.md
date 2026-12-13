@@ -2,15 +2,15 @@
 
 ## Scope
 
-Read the [engineering manifesto](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/research/MANIFESTO.md)
-before planning, implementing or reviewing. [Owner decisions](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/research/CONTEXT.md)
-and approved ADR/plan gates govern scope; the [roadmap](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/ROADMAP.md)
+Read the [engineering manifesto](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/sources/research/MANIFESTO.md)
+before planning, implementing or reviewing. [Owner decisions](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/sources/research/CONTEXT.md)
+and approved ADR/plan gates govern scope; the [roadmap](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/sources/ROADMAP.md)
 is not a live task queue. Prefer the smallest reversible change. Preserve Renaissance
 gameplay, saves, input, timing and the required Classic reference. Escalate material
 scope, architecture, cost or rights decisions to Ilya before proceeding.
 
 For artwork, asset restoration, visual themes, lighting, atmosphere, animation and
-artistic review, follow the [creative canon and art direction](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/research/CREATIVE-CANON.md).
+artistic review, follow the [creative canon and art direction](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/sources/research/CREATIVE-CANON.md).
 Use approved references and keep HD restoration separate from optional HD+ artwork;
 this guidance does not authorize gameplay changes, asset publication or new scope.
 
