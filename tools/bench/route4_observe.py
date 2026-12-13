@@ -1,16 +1,38 @@
 """Arm the one-shot route4 capture while the existing observer holds 1:east."""
 import argparse
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import time
 
 from compare import CaptureRejected, require
-from route4_frame import ORIGIN, SYNC_MARGIN_NS
+from route4_frame import ORIGIN, SYNC_MARGIN_NS, bench_header
 
 MAX_GAP_NS = 75_000_000
+
+
+@contextmanager
+def capture_request(report):
+    request = report / "frame.request"
+    pending = report / "frame.request.pending"
+    # Publish only after locking. A dead observer drops its lock even if it
+    # cannot run the unlink cleanup.
+    with pending.open("xb") as lease:
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX)
+            os.link(pending, request)
+            try:
+                pending.unlink()
+                yield
+            finally:
+                request.unlink()
+        finally:
+            pending.unlink(missing_ok=True)
 
 
 def observe(report, samples, focus, now=time.monotonic_ns, sleep=time.sleep):
@@ -23,17 +45,17 @@ def observe(report, samples, focus, now=time.monotonic_ns, sleep=time.sleep):
     require(before is not None and 0 <= now() - before[0] <= MAX_GAP_NS
             and before[1] == ORIGIN, "missing fresh observation at 1:east")
 
-    with (report / "trace.csv").open(encoding="ascii") as trace:
-        header = trace.readline(2048)
-    require(header.startswith("# v=2 "), "not a v2 trace")
-    fields = dict(kv.split("=", 1) for kv in header[2:].split())
-    require(fields["diagnostic"] == "route4" and fields["clock"] == "SDL_GetTicksNS",
-            "expected active route4 bench trace")
+    with (report / "trace.csv").open(encoding="ascii", newline="") as trace:
+        fields = bench_header(trace)
     sdl, mono = int(fields["sync_sdl"]), int(fields["sync_mono"])
     require(min(sdl, mono) > 0, "missing clock bridge")
     offset = mono - sdl
 
-    (report / "frame.request").touch(mode=0o600, exist_ok=False)
+    with capture_request(report):
+        wait_for_frame(report, samples, focus, now, sleep, before, offset)
+
+
+def wait_for_frame(report, samples, focus, now, sleep, before, offset):
     deadline = now() + 2_000_000_000
     readings = [before]
     linked = report / "frame.link"
@@ -84,6 +106,10 @@ def read_samples(stream, *, initial=False):
         rows.append((stamp, [x, y]))
 
 
+def interrupted(_signum, _frame):
+    raise CaptureRejected("observer interrupted")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, help="fresh private directory mounted as the capture output")
@@ -91,6 +117,8 @@ def main():
     parser.add_argument("window", type=int, help="Xwayland window ID from the disposable driver")
     args = parser.parse_args()
     os.umask(0o077)
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, interrupted)
     try:
         report = args.report
         require(report.is_absolute() and report == report.resolve(strict=True) and report.is_dir()

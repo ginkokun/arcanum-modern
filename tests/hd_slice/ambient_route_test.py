@@ -14,6 +14,7 @@ import ambient
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/"tools/bench"))
 import route_coverage as coverage
+from route4_observe import capture_request
 
 
 def run(probe, root):
@@ -21,9 +22,8 @@ def run(probe, root):
     side = root/"route.csv"
     frame = root / "frame"
     frame.mkdir(mode=0o700)
-    (frame / "frame.request").touch()
     captured = io.StringIO()
-    with contextlib.redirect_stdout(captured):
+    with capture_request(frame), contextlib.redirect_stdout(captured):
         ambient.run(probe, capture=dict(ARC_BENCH="1", ARC_BENCH_FILE=str(trace),
                  ARC_HD_ROUTE_FILE=str(side), ARC_HD_ROUTE_CAPTURE=str(frame)))
     oracle = json.loads(captured.getvalue())["frames"]
@@ -43,7 +43,15 @@ def run(probe, root):
     with (frame / "frame.bmp").open("rb") as image:
         bmp = image.read(26)
     assert bmp[:2] == b"BM" and struct.unpack_from("<ii", bmp, 18) == (int(width), int(height))
-    assert {p.name for p in frame.iterdir()} == {"frame.request", "frame.link", "frame.bmp"}
+    assert {p.name for p in frame.iterdir()} == {"frame.link", "frame.bmp"}
+    # A leftover request from a dead observer has no lock and never arms SDL.
+    stale = root / "stale"
+    stale.mkdir(mode=0o700)
+    (stale / "frame.request").touch()
+    with contextlib.redirect_stdout(io.StringIO()):
+        ambient.run(probe, capture=dict(ARC_BENCH="1", ARC_BENCH_FILE=str(root / "stale-trace.csv"),
+                    ARC_HD_ROUTE_FILE=str(root / "stale-route.csv"), ARC_HD_ROUTE_CAPTURE=str(stale)))
+    assert {p.name for p in stale.iterdir()} == {"frame.request"}
     assert side.stat().st_mode & 0o077 == 0
     assert set(line.split(",")[0] for line in side.read_text().splitlines()) == {"route4","drop","present","end"}
     summary = {}

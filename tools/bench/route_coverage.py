@@ -47,7 +47,7 @@ def score_batch(data, summary):
     return loaded, reason
 
 
-def inventory(path, sync, start, end, *, aggregate=None, returns=None):
+def inventory(path, sync, start, end, *, aggregate=None, returns=None, check_all_returns=False):
     require(path.stat().st_size <= 96*1024**2, "oversize diagnostic")
     keys, counts, frames = [], {}, Counter()
     previous = 0
@@ -113,7 +113,7 @@ def inventory(path, sync, start, end, *, aggregate=None, returns=None):
                 if integrated:
                     inside = start <= t <= end
                     loaded, reason = score_batch(data, aggregate if inside else None)
-                    if inside:
+                    if inside or check_all_returns:
                         require(pos < len(returns) and (t, reason == 1) == returns[pos],
                                 "publication timestamp or base differs from trace")
                         pos += 1
