@@ -39,3 +39,22 @@ world line for plain Classic mode. Pack lookups and sampled draws are not in thi
 log and are reported as N/A. The menu positions assume a 3440x1440 output.
 The output directory holds game-derived data: keep it local. A failed run is not
 retried. The check makes no performance or acceptance claim.
+
+Constraints, all checked before anything is written:
+
+- `--out` is new, its parent exists, no symlink leads to it, it is not on SD/MMC
+  storage, and it overlaps no input, the lock, the tool's checkout or a protected
+  path. An existing report is never overwritten.
+- `ard` pins `--lock` and `--install` and adds `ARD_GAME`, `ARD_BACKUPS` and
+  `ARD_PROTECTED` as `--protected`. Inputs and the lock overlap none of them; the
+  install overlaps no other input. No mounted path holds `:` or `,`.
+- The install has the receipt written by `ard test-install`, naming a protected
+  source. The fixture's `SHA256SUMS` is the approved one and lists exactly the
+  regular files under `modules/`; links are refused.
+- Only the container this run created is stopped or removed, by full ID after its
+  random label is verified, and its removal is verified.
+
+A run is invalid (exit 1) if a world window is empty, the game does not quit
+with status 0, cleanup cannot be verified, the install changes or anything else
+fails. `report.json` then lists the cause under `blocker` or `problems`, keeps the
+steps that were seen, and has `"valid": false`.

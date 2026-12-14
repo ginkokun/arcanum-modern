@@ -54,6 +54,9 @@ def main():
                     break
                 time.sleep(0.02)
     finally:
+        # Sampling ends when the game's memory goes away; let its own exit finish first.
+        with suppress(subprocess.TimeoutExpired):
+            game.wait(timeout=5)
         with suppress(ProcessLookupError):
             if game.poll() is None:
                 game.terminate()

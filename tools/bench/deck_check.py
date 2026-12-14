@@ -3,6 +3,16 @@
 
 Screenshots, logs and samples stay in --out and are private game-derived data.
 Only report.json is free of them. This makes no performance or acceptance claim.
+
+Constraints, checked before anything is written (see deck_guard.py):
+--out does not exist, its parent does, no symlink leads to it, and it overlaps no
+input, the lock, this checkout or a protected path. Inputs and the lock overlap no
+protected path; the test install overlaps no other input and carries its receipt.
+An existing report is never overwritten.
+
+Exit status 0 means a valid run without replay mismatches. A run is invalid for an
+empty world window, an unsuccessful quit, a cleanup error or any other failure;
+once --out exists, report.json records it.
 """
 
 import argparse
@@ -11,17 +21,21 @@ import hashlib
 import json
 import os
 import re
+import signal
 import struct
 import subprocess as sp
 import sys
 import time
 import zlib
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
 
 import deck_center_pointer
 import deck_welcome
 import deck_world_log
+from deck_guard import (APPROVED_FIXTURE, Blocked, OwnedContainer, check_fixture_receipt,
+                        check_install_receipt, check_paths, need)
 
 BENCH = Path(__file__).resolve().parent
 IMAGE = "localhost/arcanum-deck-route-sdk:b5826da"
@@ -34,15 +48,6 @@ MOVES = (((-24, -12), ("Right", "Down")), ((24, 12), ("Left", "Up")),
          ((-24, 12), ("Right", "Up")), ((24, -12), ("Left", "Down")),
          ((-20, 0), ("Right",)), ((20, 0), ("Left",)),
          ((0, -10), ("Down",)), ((0, 10), ("Up",)))
-
-
-class Blocked(RuntimeError):
-    """A precondition or observation failed. Stop; do not retry."""
-
-
-def need(condition, message):
-    if not condition:
-        raise Blocked(message)
 
 
 def output(*command, timeout=5):
@@ -79,6 +84,12 @@ def load_actions(path):
                  "an action is still/seconds or pan/to")
             camera_path(tuple(action["to"]))
     need(any(a["op"] == "still" for a in spec["actions"]), "a still scene is required")
+    need(spec.get("fixture_manifest_sha256") == APPROVED_FIXTURE, "actions name an unapproved save fixture")
+    start = spec.get("start_origin")
+    need(isinstance(start, list) and len(start) == 2 and all(type(v) is int for v in start),
+         "start_origin needs two integers")
+    need(isinstance(spec.get("settle_s"), (int, float)) and 0 <= spec["settle_s"] <= 60,
+         "settle_s must be 0 to 60")
     return spec
 
 
@@ -132,6 +143,9 @@ def desktop_environment():
 
 
 def preflight(args):
+    check_install_receipt(args.install, args.protected)
+    check_fixture_receipt(args.fixture)
+    spec = load_actions(args.actions)
     desktop_environment()
     need(Path("/sys/class/power_supply/ACAD/online").read_text().strip() == "1", "not on AC power")
     need(not output("podman", "ps", "-q"), "a container is already running")
@@ -154,13 +168,11 @@ def preflight(args):
         packaged = hashlib.sha256(unzip.stdout.read()).hexdigest()
     need(unzip.returncode == 0 and packaged == digest(binary), "packaged engine differs from the build")
 
-    spec = load_actions(args.actions)
     manifest = args.fixture / "SHA256SUMS"
     need(digest(manifest) == spec["fixture_manifest_sha256"], "save fixture manifest is not approved")
     need(sp.run(["sha256sum", "--quiet", "-c", str(manifest.resolve())], cwd=args.fixture,
                 stdout=sp.DEVNULL).returncode == 0, "save fixture digest mismatch")
     need(all((args.references / name).is_file() for name in REFERENCES), "screen references are missing")
-    need(args.install.is_dir(), "isolated test install is missing")
     identity = {"engine_sha": sha, "engine_binary_sha256": packaged, "package_sha256": digest(package),
                 "fixture_manifest_sha256": spec["fixture_manifest_sha256"],
                 "pack_store_metadata_sha256": None, "display": display_mode()}
@@ -208,7 +220,9 @@ def capture(window, path):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1147, 480, 8, 2, 0, 0, 0))
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "wb") as out:
+        out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1147, 480, 8, 2, 0, 0, 0))
                      + chunk(b"IDAT", zlib.compress(b"".join(rows), 1)) + chunk(b"IEND", b""))
 
 
@@ -381,7 +395,13 @@ class Session:
             time.sleep(0.08)
         raise Blocked("camera did not reach its target")
 
-    def actions(self, spec):
+    def window_size(self):
+        """The live window size, which must cover the recorded display."""
+        fields = dict(line.split("=", 1) for line in
+                      output("xdotool", "getwindowgeometry", "--shell", self.window).splitlines() if "=" in line)
+        return int(fields["WIDTH"]), int(fields["HEIGHT"])
+
+    def actions(self, spec, steps):
         start = tuple(spec["start_origin"])
         self.center_pointer()
         self.pan(start)
@@ -390,7 +410,6 @@ class Session:
             self.focus()
             need(tuple(self.live()["origin"]) == start, "camera drifted while settling")
             time.sleep(0.1)
-        steps = []
         for action in spec["actions"]:
             self.focus()
             first, offset = self.live(), len(self.log_bytes())
@@ -409,12 +428,13 @@ class Session:
             zooms.add((last["world_zoom"], tuple(last["logical"])))
             need(len(zooms) == 1, f"zoom changed during {action['name']}")
             zoom, logical = zooms.pop()
+            width, height = self.window_size()
+            need((width, height) == (3440, 1440), "the game window does not cover the 3440x1440 display")
             steps.append({"name": action["name"], "op": action["op"], "origin": last["origin"],
                           "logical": list(logical),
-                          "zoom": {"engine_world_zoom": zoom, "output_per_logical_x": round(3440 / logical[0], 4),
-                                   "output_per_logical_y": round(1440 / logical[1], 4)},
+                          "zoom": {"engine_world_zoom": zoom, "output_per_logical_x": round(width / logical[0], 4),
+                                   "output_per_logical_y": round(height / logical[1], 4)},
                           "log": [offset, len(self.log_bytes())]})
-        return steps
 
     def quit(self):
         self.focus()
@@ -430,56 +450,113 @@ class Session:
         return False
 
 
-def launch(args, number, spec, package, symbols, engine, deadline):
+def launch(args, number, spec, package, symbols, engine, deadline, record):
+    """One device run. Fills record as it goes, so that a failure keeps what was seen."""
     run = args.out / f"run-{number}"
-    run.mkdir(parents=True)
+    run.mkdir()
     sp.run(["cp", "-a", str(args.fixture / "modules"), str(run)], check=True)
     sp.run(["sha256sum", "--quiet", "-c", str((args.fixture / "SHA256SUMS").resolve())], cwd=run,
            check=True, stdout=sp.DEVNULL)
     (run / "symbols.json").write_text(json.dumps(symbols))
     session = Session(run, args.references, engine, deadline)
     session.before = {int(w, 16) for w in re.findall(r"0x[0-9a-f]+", output("xprop", "-root", "_NET_CLIENT_LIST"))}
-    name = f"mrv796-s5-{os.getpid()}-{number}"
     script = """unzip -oq /run/candidate.zip -d /game
 printf '%s\\n' Width=1720 Height=720 Mode=1 Logos=0 Intro=0 > modern-ui/graphics.ini
 printf '%s\\n' SkipMapGeneration=1 graphics.mode=hd > modern-ui/settings.ini
 printf '%s' /private/modules > modern-ui/save-directory.txt
 exec python3 -B /run/observer.py"""
-    command = ["podman", "run", "--name", name, "--init", "--pull=never", "--network=none",
+    options = ["--name", f"mrv796-s5-{os.getpid()}-{number}", "--init", "--pull=never", "--network=none",
                "--cpus", "6", "--memory", "8g", "--hostname", os.uname().nodename,
                "--env", "DISPLAY", "--env", "XAUTHORITY=/run/host-xauth"]
     for item in ("SDL_VIDEO_DRIVER=x11", "SDL_AUDIO_DRIVER=dummy", "SDL_RENDER_DRIVER=software",
                  "SDL_LOGGING=app=verbose,*=info", "LD_LIBRARY_PATH=/game/ArcanumModern/lib"):
-        command += ["--env", item]
+        options += ["--env", item]
     mounts = [f"{os.environ['XAUTHORITY']}:/run/host-xauth:ro", "/tmp/.X11-unix:/tmp/.X11-unix:ro",
               f"{args.install}:/game:O", f"{run}:/private", f"{package}:/run/candidate.zip:ro",
               f"{BENCH / 'deck_observer.py'}:/run/observer.py:ro", f"{run / 'symbols.json'}:/run/symbols.json:ro"]
     if args.store:
         mounts.append(f"{args.store}:/store:ro")
         for item in ("ARC_HD_STORE=/store", "ARC_HD_STATIC=1", "ARC_HD_ACTOR=1"):
-            command += ["--env", item]
+            options += ["--env", item]
     for mount in mounts:
-        command += ["--volume", mount]
-    command += ["--workdir", "/game", IMAGE, "bash", "-euc", script]
-    with session.log.open("wb") as log:
-        child = sp.Popen(command, stdout=log, stderr=log)
+        options += ["--volume", mount]
+    options += ["--workdir", "/game", IMAGE, "bash", "-euc", script]
+    steps, problems = record["steps"], record["problems"]
+    container, child, ranges = OwnedContainer(), None, []
+    with session.log.open("xb") as log:
         try:
+            ident = container.create(options)
+            record["container_id"] = ident
+            child = sp.Popen([container.podman, "start", "--attach", ident], stdout=log, stderr=log)
             session.load_save()
-            steps = session.actions(spec)
+            session.actions(spec, steps)
             time.sleep(0.5)
-            normal_quit = session.quit()
-        except BaseException:
+            record["normal_quit"] = session.quit()
+            need(record["normal_quit"], "the game did not quit after the quit request")
+            record["exit_code"] = child.wait(timeout=15)
+            need(record["exit_code"] == 0, f"the game exited with status {record['exit_code']}")
+        except BaseException as error:
+            problems.append(describe(error))
             (run / "blocked").touch()
-            raise
         finally:
-            # Only the container started here is ever stopped or removed.
-            sp.run(["podman", "stop", "--time", "3", "--ignore", name], stdout=sp.DEVNULL, timeout=30)
-            sp.run(["podman", "rm", "--force", "--ignore", name], stdout=sp.DEVNULL, timeout=30)
-            child.wait(timeout=30)
-    rows = deck_world_log.parse(session.log_bytes())
-    for step in steps:
-        step["world"] = deck_world_log.window(rows, *step.pop("log"))
-    return {"steps": steps, "normal_quit": normal_quit}
+            with deferred_signals():
+                try:
+                    container.cleanup()
+                    record["cleanup"] = "verified"
+                except Exception as error:
+                    record["cleanup"] = "failed"
+                    record["container_id"] = container.id
+                    problems.append("cleanup: " + describe(error))
+                if child:
+                    try:
+                        child.wait(timeout=30)
+                    except sp.TimeoutExpired:
+                        child.kill()  # Only the local attach client.
+                        child.wait()
+                        problems.append("cleanup: the podman attach client did not end")
+    ranges = [step.pop("log") for step in steps]
+    try:
+        rows = deck_world_log.parse(session.log_bytes())
+        for step, limits in zip(steps, ranges):
+            step["world"] = deck_world_log.window(rows, *limits)
+    except (OSError, ValueError) as error:
+        problems.append(describe(error))
+    problems += validate(record, spec)
+
+
+def validate(record, spec):
+    """Problems visible in the record itself."""
+    found = []
+    if [s["name"] for s in record["steps"]] != [a["name"] for a in spec["actions"]]:
+        found.append("not every action completed")
+    for step in record["steps"]:
+        if not step.get("world", {}).get("requested"):
+            found.append(f"empty world window in {step['name']}")
+    if not record["normal_quit"]:
+        found.append("no successful quit")
+    return found
+
+
+def describe(error):
+    if isinstance(error, Blocked):
+        return str(error)
+    return f"{type(error).__name__}: {error}"
+
+
+@contextmanager
+def deferred_signals():
+    """Let cleanup finish; a second interrupt must not cut it short."""
+    names = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    previous = [signal.signal(name, signal.SIG_IGN) for name in names]
+    try:
+        yield
+    finally:
+        for name, handler in zip(names, previous):
+            signal.signal(name, handler)
+
+
+def interrupted(number, _frame):
+    raise Blocked(f"interrupted by signal {number}")
 
 
 def show(report):
@@ -488,9 +565,12 @@ def show(report):
     print(f"engine {identity['engine_sha']}")
     print(f"display {mode['width']}x{mode['height']} @ {mode['hz']} Hz")
     for number, run in enumerate(report["runs"], 1):
-        print(f"run {number} (normal quit: {'yes' if run['normal_quit'] else 'no'})")
+        print(f"run {number} (normal quit: {'yes' if run['normal_quit'] else 'no'}, cleanup: {run['cleanup']})")
         for step in run["steps"]:
-            world, zoom = step["world"], step["zoom"]
+            world, zoom = step.get("world"), step["zoom"]
+            if world is None:
+                print(f"  {step['name']}: no world counts")
+                continue
             reasons = " ".join(f"{k}={world[k]}" for k in deck_world_log.FIELDS[2:])
             print(f"  {step['name']}: zoom={zoom['output_per_logical_y']} (engine {zoom['engine_world_zoom']})"
                   f" logical={step['logical'][0]}x{step['logical'][1]} requested={world['requested']}"
@@ -500,12 +580,15 @@ def show(report):
     print("repeat mismatches: " + ("N/A" if found is None else str(len(found))))
     for item in found or []:
         print("  " + json.dumps(item))
+    for problem in report["problems"]:
+        print("INVALID: " + problem)
     if report["blocker"]:
         print("BLOCKED: " + report["blocker"])
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--engine", type=Path, required=True, help="clean checkout holding the bench build")
     parser.add_argument("--sha", required=True, help="full engine SHA that must be checked out")
     parser.add_argument("--fixture", type=Path, required=True, help="approved benchmark save with SHA256SUMS")
@@ -513,51 +596,81 @@ def main(argv=None):
     parser.add_argument("--install", type=Path, required=True, help="isolated test install, layered read-only")
     parser.add_argument("--store", type=Path, help="verified HD pack store, mounted read-only")
     parser.add_argument("--lock", type=Path, required=True, help="the shared heavy-job lock file")
+    parser.add_argument("--protected", action="append", default=[],
+                        help="path that must not be read or written; repeat (ard adds its own)")
     parser.add_argument("--out", type=Path, required=True, help="new private evidence directory")
     parser.add_argument("--actions", type=Path, default=BENCH / "deck_check_actions.json")
     parser.add_argument("--runs", type=int, choices=(1, 2), default=2)
     parser.add_argument("--budget-s", type=int, default=600, help="limit for all device runs together")
     parser.add_argument("--preflight-only", action="store_true")
     args = parser.parse_args(argv)
-    for name in ("engine", "fixture", "references", "install", "store", "out", "actions", "lock"):
-        if getattr(args, name) is not None:
-            setattr(args, name, getattr(args, name).resolve())
     os.umask(0o077)
     report = {"identity": None, "runs": [], "repeat_mismatches": None, "pack_lookups": "N/A",
-              "sampled_draws": "N/A", "blocker": None}
+              "sampled_draws": "N/A", "blocker": None, "problems": [], "valid": False}
+    created = False
+    previous = {name: signal.signal(name, interrupted) for name in (signal.SIGTERM, signal.SIGHUP)}
     try:
-        need(not args.out.exists(), "--out already exists; a blocked run is not retried in place")
+        need(0 < args.budget_s <= 1500, "--budget-s must be 1 to 1500")
+        out, inputs, lock_path = check_paths(
+            args.out, {name: getattr(args, name) for name in
+                       ("engine", "fixture", "references", "install", "store", "actions")}
+            | {"tool": BENCH.parents[1]}, args.lock, args.protected)
+        args.out, args.lock = out, lock_path
+        for name in ("engine", "fixture", "references", "install", "store", "actions"):
+            setattr(args, name, inputs.get(name))
         with args.lock.open("rb") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as error:
                 raise Blocked("another heavy job holds the lock") from error
             spec, report["identity"], package, symbols, engine = preflight(args)
-            args.out.mkdir(parents=True)
+            args.out.mkdir(mode=0o700)  # Exclusive: from here on the record is ours.
+            created = True
             if args.preflight_only:
                 print(json.dumps(report["identity"], indent=2))
-                return 0
-            before = tree_fingerprint(args.install)
-            deadline = time.monotonic() + args.budget_s
-            try:
-                for number in range(1, args.runs + 1):
-                    need(display_mode() == report["identity"]["display"], "display mode changed")
-                    report["runs"].append(launch(args, number, spec, package, symbols, engine, deadline))
-            finally:
-                report["install_unchanged"] = tree_fingerprint(args.install) == before
-            need(report["install_unchanged"], "the test install changed")
-            if len(report["runs"]) == 2:
-                report["repeat_mismatches"] = deck_world_log.mismatches(
-                    report["runs"][0]["steps"], report["runs"][1]["steps"])
-    except (Blocked, OSError, ValueError, RuntimeError, sp.SubprocessError) as error:
-        report["blocker"] = f"{type(error).__name__}: {error}" if not isinstance(error, Blocked) else str(error)
-    if args.out.is_dir():
-        (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+            else:
+                device_runs(args, report, spec, package, symbols, engine)
+    except BaseException as error:
+        report["blocker"] = describe(error)
+    finally:
+        for name, handler in previous.items():
+            signal.signal(name, handler)
+    report["valid"] = not (report["blocker"] or report["problems"])
+    if created:
+        try:
+            with (args.out / "report.json").open("x") as stream:
+                stream.write(json.dumps(report, indent=2) + "\n")
+        except OSError as error:
+            report["blocker"], report["valid"] = f"cannot write the report: {error}", False
+            print(json.dumps(report))
     if report["identity"]:
         show(report)
     elif report["blocker"]:
         print("BLOCKED: " + report["blocker"])
-    return 1 if report["blocker"] or report["repeat_mismatches"] else 0
+    return 0 if report["valid"] and not report["repeat_mismatches"] else 1
+
+
+def device_runs(args, report, spec, package, symbols, engine):
+    before = tree_fingerprint(args.install)
+    deadline = time.monotonic() + args.budget_s
+    try:
+        for number in range(1, args.runs + 1):
+            need(display_mode() == report["identity"]["display"], "display mode changed")
+            record = {"steps": [], "normal_quit": False, "exit_code": None, "cleanup": "not needed",
+                      "container_id": None, "problems": []}
+            report["runs"].append(record)
+            try:
+                launch(args, number, spec, package, symbols, engine, deadline, record)
+            finally:
+                report["problems"] += [f"run {number}: {p}" for p in record["problems"]]
+            need(not record["problems"], f"run {number} is invalid; no further run")
+    finally:
+        report["install_unchanged"] = tree_fingerprint(args.install) == before
+        if not report["install_unchanged"]:
+            report["problems"].append("the test install changed")
+    if len(report["runs"]) == 2:
+        report["repeat_mismatches"] = deck_world_log.mismatches(
+            report["runs"][0]["steps"], report["runs"][1]["steps"])
 
 
 if __name__ == "__main__":

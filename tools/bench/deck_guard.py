@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Fail-closed rules of the Deck check: paths, input receipts and container ownership.
+
+Nothing here writes, except cleanup of a container that this run created.
+"""
+
+import os
+import re
+import secrets
+import stat
+import subprocess as sp
+from pathlib import Path
+
+LABEL = "arcanum.deck-check"
+APPROVED_FIXTURE = "5644c3a1afe4f092f05dd1c4036e839162f360f365ecf0fbf7701d375297b768"
+# Characters that would change the meaning of a podman --volume specification.
+UNSAFE = re.compile(r"[:,\n\r\0]")
+
+
+class Blocked(RuntimeError):
+    """A precondition or observation failed. Stop; do not retry."""
+
+
+def need(condition, message):
+    if not condition:
+        raise Blocked(message)
+
+
+def overlaps(a, b):
+    return a == b or a in b.parents or b in a.parents
+
+
+def mount_source(path):
+    return sp.check_output(["findmnt", "-no", "SOURCE", "--target", str(path)],
+                           text=True, stderr=sp.DEVNULL, timeout=5).strip()
+
+
+def check_paths(out, inputs, lock, protected):
+    """Return resolved (out, inputs, lock), or block before anything is written.
+
+    out must be new, inside an existing directory reached without symlinks, and
+    disjoint from every input, the lock and every protected path. No input or the
+    lock may lie in or around a protected path. The test install is disjoint from
+    every other input.
+    """
+    need(protected and all(str(p) for p in protected), "no protected paths were given")
+    protected = [Path(p).resolve() for p in protected]
+    need(all(p != Path("/") for p in protected), "a protected path is the filesystem root")
+
+    need(not os.path.lexists(out), "--out already exists; a blocked run is not retried in place")
+    out = Path(os.path.abspath(out))
+    need(out.parent.is_dir(), "the parent of --out is not an existing directory")
+    need(out.parent.resolve() == out.parent, "--out is reached through a symlink")
+
+    inputs = {name: Path(path).resolve() for name, path in inputs.items() if path is not None}
+    lock = Path(os.path.abspath(lock))
+    need(os.path.lexists(lock) and stat.S_ISREG(lock.lstat().st_mode), "the lock is not a regular file")
+    lock = lock.resolve()
+
+    for name, path in [("out", out), ("lock", lock), *inputs.items()]:
+        need(not UNSAFE.search(str(path)), f"the {name} path holds a character that is not allowed")
+        need(not any(overlaps(path, p) for p in protected), f"the {name} path overlaps a protected path")
+    for name, path in [("lock", lock), *inputs.items()]:
+        need(not overlaps(out, path), f"--out overlaps the {name} path")
+        if name != "install":
+            need("install" not in inputs or not overlaps(inputs["install"], path),
+                 f"the test install overlaps the {name} path")
+    need(not mount_source(out.parent).startswith("/dev/mmcblk"), "--out is on SD/MMC storage")
+    return out, inputs, lock
+
+
+def check_install_receipt(install, protected):
+    """The marker written by `ard test-install` must name a protected source copy."""
+    marker = install / ".ard-test-install"
+    need(marker.is_file() and not marker.is_symlink(), "the test install has no receipt")
+    fields = dict(line.split("=", 1) for line in marker.read_text().splitlines() if "=" in line)
+    need(fields.get("source", "").startswith("/") and fields.get("created")
+         and re.fullmatch(r"[0-9a-f]{64}", fields.get("source_fingerprint", "")),
+         "the test install receipt is invalid")
+    source = Path(fields["source"]).resolve()
+    need(any(source == p or p in source.parents for p in map(lambda p: Path(p).resolve(), protected)),
+         "the test install receipt names an unexpected source")
+
+
+def check_fixture_receipt(fixture):
+    """SHA256SUMS must list exactly the regular files under modules/, without links."""
+    manifest, modules = fixture / "SHA256SUMS", fixture / "modules"
+    need(manifest.is_file() and not manifest.is_symlink(), "the save fixture has no receipt")
+    need(modules.is_dir() and not modules.is_symlink(), "the save fixture has no modules directory")
+    listed = []
+    for line in manifest.read_text().splitlines():
+        match = re.fullmatch(r"[0-9a-f]{64} [ *](?:\./)?(modules/.+)", line)
+        need(match and ".." not in Path(match[1]).parts, "the save fixture receipt is invalid")
+        listed.append(match[1])
+    files = []
+    for path in modules.rglob("*"):
+        mode = path.lstat().st_mode
+        need(stat.S_ISREG(mode) or stat.S_ISDIR(mode), "the save fixture holds a link or special file")
+        if stat.S_ISREG(mode):
+            files.append(path.relative_to(fixture).as_posix())
+    need(listed and sorted(listed) == sorted(files), "the save fixture differs from its receipt")
+
+
+class OwnedContainer:
+    """One container, identified by the full ID returned at creation and a random label.
+
+    A name collision or any other failed creation leaves every existing
+    container alone. Stop and removal address only the verified full ID.
+    """
+
+    def __init__(self, podman="podman"):
+        self.podman, self.token, self.id = podman, secrets.token_hex(16), None
+
+    def _run(self, *args, timeout=30):
+        return sp.run([self.podman, *args], stdout=sp.PIPE, stderr=sp.PIPE, text=True, timeout=timeout)
+
+    def create(self, options):
+        done = self._run("create", "--label", f"{LABEL}={self.token}", *options, timeout=60)
+        need(done.returncode == 0, "podman create failed")
+        ident = done.stdout.strip()
+        need(re.fullmatch(r"[0-9a-f]{64}", ident), "podman create returned no container ID")
+        self.id = ident
+        return ident
+
+    def cleanup(self):
+        """Remove the owned container and verify that it is gone. Raise if not certain."""
+        if self.id is None:
+            # Creation may have failed or timed out after the container appeared.
+            found = self._run("ps", "--all", "--no-trunc", "--quiet", "--filter", f"label={LABEL}={self.token}")
+            need(found.returncode == 0, "cannot look for a container of this run")
+            ids = found.stdout.split()
+            if not ids:
+                return
+            need(len(ids) == 1 and re.fullmatch(r"[0-9a-f]{64}", ids[0]), "ambiguous containers of this run")
+            self.id = ids[0]
+        if not self._exists():
+            return
+        seen = self._run("inspect", "--type", "container", "--format",
+                         f'{{{{.Id}}}} {{{{index .Config.Labels "{LABEL}"}}}}', self.id)
+        need(seen.returncode == 0 and seen.stdout.split() == [self.id, self.token],
+             f"ownership of container {self.id} is not verified; it was not touched")
+        self._run("stop", "--time", "3", self.id)
+        self._run("rm", "--force", self.id)
+        need(not self._exists(), f"container {self.id} is still present")
+
+    def _exists(self):
+        code = self._run("container", "exists", self.id).returncode
+        need(code in (0, 1), f"cannot tell whether container {self.id} exists")
+        return code == 0
