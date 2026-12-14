@@ -1,5 +1,8 @@
 #include "tig/video.h"
 #include "hd_ops.h"
+#ifdef ARC_HD_SLICE
+#include "hd_group.h"
+#endif
 
 #include <limits.h>
 #include <stdio.h>
@@ -112,6 +115,9 @@ int tig_video_init(TigInitInfo* init_info)
     tig_video_screenshot_key = -1;
     dword_6103A4 = 0;
 
+#ifdef ARC_HD_SLICE
+    hd_ambient_stats_begin();
+#endif
     tig_video_initialized = true;
     bench_start(init_info->width, init_info->height, init_info->flags);
 
@@ -270,6 +276,7 @@ int tig_video_flip(void)
     if (!hd_publish_frame(&next)) {
         BENCH_END(parent);
         published.reason = SDL_GetAtomicInt(&device_lost) ? HD_RESET : HD_HELD;
+        hd_ambient_present(0, published.reason, live.attempted, false);
         return TIG_ERR_GENERIC;
     }
 #else
@@ -313,10 +320,12 @@ int tig_video_flip(void)
 #ifdef ARC_HD_SLICE
     if (!hd_current(&next) || !BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer))) {
         published.reason = SDL_GetAtomicInt(&device_lost) ? HD_RESET : HD_HELD;
+        hd_ambient_present(0, published.reason, live.attempted, false);
         return TIG_ERR_GENERIC;
     }
     if (!next.hd) hd_targets_classic_presented();
     published = next;
+    hd_ambient_present(published.serial, published.reason, live.attempted, published.hd);
     if (!published.hd) hd_release_texture();
     hd_switched();
 #else

@@ -166,11 +166,77 @@ static int ambient_test(void)
             CHECK(!tig_art_hd_begin(tree.art_id,0)); /* identical but untrusted */
         }
     }
+    /* Same HD store and families, changing ONLY tint at full generation
+     * boundaries. Classic must leave the requested option intact. */
+    tig_art_register_outdoor(test_outdoor);
+    SDL_Environment *env = SDL_GetEnvironment();
+    const char *settings[] = { NULL, "0", "1", "1", "1", "0", "invalid" };
+    SDL_Surface *baseline = NULL;
+    for (unsigned i=0; i<SDL_arraysize(settings); ++i) {
+        const bool hd = i != 3;
+        const bool lit = i==2 || i==4;
+        if (i!=3 && i!=4) {
+            if (settings[i]) CHECK(SDL_SetEnvironmentVariable(env,"ARC_HD_AMBIENT",settings[i],true));
+            else CHECK(SDL_UnsetEnvironmentVariable(env,"ARC_HD_AMBIENT"));
+        }
+        tig_video_hd_request(hd);
+        tig_video_hd_begin();
+        CHECK(hd_groups_enabled()==hd && hd_ambient_enabled()==lit);
+        outdoor = dim;
+        sub_5022D0();
+        CHECK(!tig_video_buffer_fill(vb,NULL,0x204060));
+        TigRect area = {0,0,3,4}, a = {380,300,3,4}, b = {420,300,3,4};
+        TigArtBlitInfo tree = {.src_rect=&area,.dst_rect=&a,.dst_video_buffer=vb,.flags=TIG_ART_BLT_SCRATCH_VALID};
+        CHECK(!tig_art_scenery_id_create(0,0,0,0,0,&tree.art_id));
+        TigArtBlitInfo actor = tree;
+        actor.art_id = (unsigned)TIG_ART_TYPE_CRITTER<<28;
+        actor.dst_rect = &b;
+        tig_art_prepare_static(&tree);
+        tig_art_prepare_actor(17,&actor);
+        CHECK(!tig_window_blit_art(win,&tree));
+        tig_art_select_actor(17);
+        CHECK(!tig_window_blit_art(win,&actor));
+        tig_art_select_actor(0);
+        tig_video_hd_redrawn();
+        tig_window_invalidate_rect(NULL);
+        CHECK(!tig_window_display() && store_frame && store_frame->w==1600 && store_frame->h==1200);
+        SDL_Surface *pixels = SDL_ConvertSurface(store_frame,SDL_PIXELFORMAT_XRGB8888);
+        CHECK(pixels);
+        if (!baseline) baseline = pixels;
+        unsigned changed[2] = {0,0};
+        for (int y=0;y<1200;++y) {
+            const Uint32 *row = (Uint32 *)pixels->pixels + y*(pixels->pitch/4);
+            const Uint32 *ref = (Uint32 *)baseline->pixels + y*(baseline->pitch/4);
+            const Uint32 *classic = (Uint32 *)reference->pixels + y*(reference->pitch/4);
+            if (!lit) {
+                if (hd) {
+                    CHECK(!memcmp(row,ref,1600*sizeof(*ref)));
+                    /* Pre-tint HD expands the Classic indexed surface by nearest. */
+                    const Uint32 *src = (Uint32 *)logical->pixels + (y/2)*(logical->pitch/4);
+                    for (int x=0;x<1600;++x) CHECK(((row[x]^src[x/2])&0xffffff)==0);
+                } else CHECK(!memcmp(row,classic,1600*sizeof(*classic)));
+            } else {
+                CHECK(tig_video_publication().hd);
+                for (int x=0;x<1600;++x) {
+                    if (row[x]==ref[x]) continue;
+                    int k = x>=840, u = x-(k?840:760), v = y-600;
+                    CHECK(u>=0 && u<6 && v>=0 && v<8);
+                    CHECK((row[x]&0xffffff)==expect_sample(k,0,u,v,dim));
+                    ++changed[k];
+                }
+            }
+        }
+        CHECK(!lit || (changed[0] && changed[1]));
+        if (pixels!=baseline) SDL_DestroySurface(pixels);
+        SDL_DestroySurface(store_frame);
+        store_frame=NULL;
+    }
+    SDL_DestroySurface(baseline);
     SDL_DestroySurface(reference);
     SDL_DestroySurface(marked);
     tig_window_exit(); tig_mouse_exit(); tig_rect_exit(); tig_video_exit();
     tig_art_exit(); tig_file_exit(); tig_palette_exit(); tig_color_exit(); tig_memory_exit();
     SDL_Quit();
-    puts("classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic");
+    puts("classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic,absent,off,on,bypass,restored,off-again,malformed");
     return 0;
 }

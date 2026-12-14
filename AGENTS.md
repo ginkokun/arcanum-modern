@@ -3,8 +3,8 @@
 ## Scope
 
 Read the [engineering manifesto](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/sources/research/MANIFESTO.md)
-before planning, implementing or reviewing. [Owner decisions](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/sources/research/CONTEXT.md)
-and approved ADR/plan gates govern scope; the [roadmap](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/sources/ROADMAP.md)
+before planning, implementing or reviewing. Read the [current owner decisions](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/decisions.md) and [Roles from 2026-12-14](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/engineering.md#roles-from-2026-12-14).
+They supersede conflicting historical [CONTEXT.md](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/sources/research/CONTEXT.md) and older prompts. Approved ADRs and the current plan govern scope; the [roadmap](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/sources/ROADMAP.md)
 is not a live task queue. Prefer the smallest reversible change. Preserve Renaissance
 gameplay, saves, input, timing and the required Classic reference. Escalate material
 scope, architecture, cost or rights decisions to Ilya before proceeding.
@@ -56,7 +56,7 @@ event-order bugs. Identify the test process and window before automating input.
 
 ## Mandatory LLM Wiki knowledge lifecycle
 
-The [Arcanum LLM Wiki](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/index.md) is the single internal knowledge entry point. All agents and subagents must read its index, relevant topics, [operating contract](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/SCHEMA.md) and authoritative evidence before substantive work. The wiki bootstrap is tracked in [research PR #20](https://github.com/ginkokun/arcanum-renaissance-research/pull/20); until it is merged, use that PR's exact revision and do not claim the main-branch wiki is active.
+The [Arcanum LLM Wiki](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/index.md) is the single internal knowledge entry point. All agents and subagents must read its index, relevant topics, [operating contract](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/SCHEMA.md) and authoritative evidence before substantive work. Use the Wiki in research `main`; use exact revisions when citing evidence.
 
 Register and synthesize every durable research result, architecture proposal/decision, completed implementation, review, negative finding, experiment, defect, test, device verification, acceptance, operational procedure and lesson learned through the wiki. Do not leave lasting information solely in a chat, PR, task comment or local report. Submit a reviewable research-repo wiki update with exact source/PR/test/MRV IDs, affected pages, log and lint results before handoff. If no durable knowledge changed, state why. If access or review blocks the update, provide a precise ingest packet to the coordinator and track documentation pending on the associated Marvin card. Documentation is complete only after merge and readback.
 
@@ -146,11 +146,18 @@ pagination and footer controls, against the user's request.
 ## Steam Deck Agent Workflow
 
 Follow the [PR and handoff checklist](docs/deck-workflow.md#pr-and-handoff) in
-cloud and local work. Check Marvin, open PRs and active branches first. Holly
-coordinates; use one branch and isolated worktree per task. Implementers and
-reviewers work in separate runs. Workers never merge. Require independent approval
-of the exact revision and passing relevant checks before an authorized merge.
-Record engineering, physical verification and Ilya's acceptance separately.
+cloud and local work. Check Marvin, open PRs and active branches first. Use one
+branch and isolated worktree per task. Follow [Roles from 2026-12-14](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/engineering.md#roles-from-2026-12-14): Holly
+coordinates and checks Done when, Claude CLI takes the critical path and Deck
+checks, cloud agents take independent parallel work, and Codex CLI on the Deck
+is reserve for prepared commands only. An independent reviewer must be a cloud
+agent who did not author the change. Every engine PR is reviewed against the
+[extension-point rules](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/implementation-plan.md#extension-points-to-keep-open-now); name the rule in any finding. Workers never merge.
+Require approval of the exact revision and relevant green CI before an
+authorized merge. Holly does not change plan order or accept work; Ilya accepts.
+Development Deck checks may use a named unmerged SHA; acceptance checks use a
+merged SHA. Ingest the numerical Deck report through a research PR before any
+cleanup. Keep engineering, physical verification and owner acceptance separate.
 
 On Deck, follow the [local loop](docs/deck-workflow.md#task-loop). Use `ard` on
 the isolated test install only, honor `ARD_PROTECTED` and check `ard preflight`

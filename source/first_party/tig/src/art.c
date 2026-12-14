@@ -133,7 +133,7 @@ typedef struct TigArtFileFrameData {
 // Serializeable.
 static_assert(sizeof(TigArtFileFrameData) == 0x1C, "wrong size");
 
-#ifdef ARC_HD_AMBIENT_POC
+#ifdef ARC_HD_SLICE
 /* Stamp only the callback which produced this effective palette. No inference
  * from palette differences: two tints can agree on every indexed color. */
 typedef struct {
@@ -160,9 +160,7 @@ typedef struct TigArtHeader {
     HdStamp hd_stamp;
     HdSource *hd;
     bool hd_tried;
-#ifdef ARC_HD_AMBIENT_POC
     HdAmbient ambient[MAX_PALETTES];
-#endif
 #endif
 } TigArtHeader;
 
@@ -529,13 +527,13 @@ int tig_art_touch(tig_art_id_t art_id)
 void sub_5022B0(TigArtBlitPaletteAdjustCallback callback)
 {
     dword_604744 = callback;
-#ifdef ARC_HD_AMBIENT_POC
+#ifdef ARC_HD_SLICE
     outdoor_hook = NULL;
     ++ambient_generation;
 #endif
 }
 
-#ifdef ARC_HD_AMBIENT_POC
+#ifdef ARC_HD_SLICE
 void tig_art_register_outdoor(TigArtBlitPaletteAdjustCallback callback)
 {
     sub_5022B0(callback);
@@ -544,6 +542,10 @@ void tig_art_register_outdoor(TigArtBlitPaletteAdjustCallback callback)
 
 static void hd_adjust_palette(tig_art_id_t id, TigArtHeader *hdr, int p, TigPalette *dst)
 {
+    if (!hd_ambient_enabled()) {
+        sub_505000(id, hdr->palette_tbl[p], dst);
+        return;
+    }
     TigPaletteModifyInfo m = {0};
     HdAmbient *a = &hdr->ambient[p];
     *a = (HdAmbient){ambient_generation, 0xffffff, tig_art_type(id), HD_UNLIT};
@@ -578,7 +580,7 @@ void sub_5022D0(void)
     for (index = 0; index < tig_art_cache_entries_length; index++) {
         for (palette = 0; palette < MAX_PALETTES; palette++) {
             if (tig_art_cache_entries[index].hdr.palette_tbl[palette] != NULL) {
-#ifdef ARC_HD_AMBIENT_POC
+#ifdef ARC_HD_SLICE
                 TigArtCacheEntry *e = &tig_art_cache_entries[index];
                 hd_adjust_palette(e->art_id, &e->hdr, palette, e->palette_tbl[palette]);
 #else
@@ -5737,13 +5739,8 @@ static HdSource *art_hd_prepare(tig_art_id_t id, int *effective_palette)
     if (i < 0) return NULL;
     TigArtHeader *hdr = &tig_art_cache_entries[i].hdr;
     if (!hdr->palette_tbl[palette]) palette = 0;
-#ifdef ARC_HD_AMBIENT_POC
     unsigned ignored;
     if (!hd_palette_tint(&tig_art_cache_entries[i], palette, tig_art_type(id), &ignored)) return NULL;
-#else
-    TigPalette *effective = tig_art_cache_entries[i].palette_tbl[palette];
-    if (!effective || !hdr->palette_tbl[palette] || memcmp(effective, hdr->palette_tbl[palette], sizeof(*effective))) return NULL;
-#endif
     if (!hdr->hd_tried) {
         hdr->hd_tried = true;
         hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp);
@@ -5959,7 +5956,7 @@ int sub_51B710(tig_art_id_t art_id, const char* filename, TigArtHeader* hdr, Tig
                 }
             }
 
-#ifdef ARC_HD_AMBIENT_POC
+#ifdef ARC_HD_SLICE
             hd_adjust_palette(art_id, hdr, palette, palette_tbl[palette]);
 #else
             sub_505000(art_id, hdr->palette_tbl[palette], palette_tbl[palette]);

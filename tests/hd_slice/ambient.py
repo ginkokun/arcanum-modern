@@ -43,10 +43,33 @@ def run(probe):
             pack_version='0.1.0', pixel_format='rgba8-srgb-straight', resources=resources)))
         (root/'active').write_text(json.dumps([version]))
         env = dict(os.environ, ARC_HD_STORE=tmp, ARC_HD_STATIC='1', ARC_HD_ACTOR='1',
-                   ARC_BENCH='0', SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software')
-        result = subprocess.check_output([probe, 'ambient'], env=env, cwd=root, text=True, timeout=30)
-        if result.strip() != 'classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic':
-            raise ValueError('unexpected publication sequence; check ARC_HD_AMBIENT_POC build')
+                   ARC_HD_AMBIENT='1', ARC_HD_AMBIENT_STATS='1', ARC_BENCH='0', SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software')
+        proc = subprocess.run([probe, 'ambient'], env=env, cwd=root, capture_output=True, text=True, timeout=30)
+        if proc.returncode:
+            sys.stderr.write(proc.stderr)
+            proc.check_returncode()
+        result = proc.stdout
+        if result.strip() != 'classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic,absent,off,on,bypass,restored,off-again,malformed':
+            raise ValueError('unexpected publication sequence; check HD slice build')
+        reports = [json.loads(line) for line in proc.stderr.splitlines() if line.startswith('{"event":"ambient_world"')]
+        if len(reports) != 21:
+            raise ValueError('missing world present receipts')
+        for n, report in enumerate(reports, 1):
+            if (report['serial'] != n or report['attempts'] != sum(report['rejected'].values()) + report['sampled']
+                    or report['tinted'] > report['sampled']):
+                raise ValueError(f'bad receipt: {report}')
+        for index in (3, 4, 12, 16, 18):
+            r = reports[index]
+            if not r['hd'] or r['tinted'] != 2 or not r['peak_backing_bytes']:
+                raise ValueError(f'not two tinted replacements on HD: {r}')
+        for index in (14, 15, 19, 20):
+            r = reports[index]
+            if not r['requested'] or r['rejected']['palette'] != 2 or r['sampled']:
+                raise ValueError(f'tint was not bypassed: {r}')
+        if reports[17]['requested'] or reports[17]['attempts'] or reports[17]['hd']:
+            raise ValueError('Classic did not bypass the switch')
+        if reports[7]['hd'] or reports[7]['rejected']['override'] != 1 or reports[7]['tinted'] != 2:
+            raise ValueError('late rejection was not counted separately from samples')
         print(json.dumps(dict(event='ambient_synthetic_pass', frames=result.strip().split(','))))
 
 

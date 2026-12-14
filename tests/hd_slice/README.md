@@ -68,40 +68,60 @@ after a failed run); otherwise it is discarded. Do **not** activate this store
 in the game. It matches only the generated source, not a map, and says nothing
 about device performance, actual route coverage or visual acceptance.
 
-### MRV-736 outdoor tint experiment (Linux, not a package or a benchmark)
+### F1 / MRV-778: independently switched outdoor tint (Linux HD slice)
 
-Use a fresh build directory. This is separate from route diagnostics. The
-compile option defaults OFF and requires the HD slice; do not combine it with
-a route build, deploy it or use its timings. No game files or GPU are needed.
+Use the regular HD slice, not a special PoC or route build. No game files or GPU
+are needed for the synthetic test:
 
 ```sh
-cmake -S source -B build/ambient -DARC_HD_SLICE=ON -DARC_HD_AMBIENT_POC=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
+cmake -S source -B build/ambient -DARC_HD_SLICE=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
 cmake --build build/ambient --target arcanum-ce check-hd-group
 python3 -B tests/hd_slice/ambient.py build/ambient/first_party/tig/check-hd-group
 ```
 
-Exit 0 and `event=ambient_synthetic_pass` mean the temporary v1 store was
-exercised through the real TIG reader, window and software presentation path.
-The probe compares every pre-present RGB pixel at 1600×1200, not just the HD
-state. It uses a test callback in place of the game's outdoor callback. It
-checks an animated masked actor and scenery together, light changes, ORIGINAL,
-white, a full redraw and Classic rollback. Six frames must match a complete
-Classic control: an explicit override before the first paired draw, a late
-override, a late constant blend and three actor faults after HD scenery and
-actor preflight (unused palette mutation, stale callback, untrusted refresh).
-For these sprite families, neither later seeding from Classic nor a cached
-logical copy is evidence of equivalent HD rendering (ADR-001 L25). For
-nonzero exit see stderr (probe condition
-or build error); do not infer performance or scene coverage from this test.
+Exit 0 and `ambient_synthetic_pass` mean the temporary v1 store was exercised
+through TIG, a window and software presentation. A test callback replaces the
+game hook. The fixture checks masked animation and scenery, changing light,
+ORIGINAL, white, early and late overrides, blend, damaged/stale/untrusted
+palettes and recovery. With HD enabled, absent, off, off again and malformed
+settings must match byte for byte; the on result differs only inside the two
+sprites. A Classic round trip bypasses the setting without losing it.
 
-The trusted hook stamps the selected effective palette at creation/refresh;
-the proof checks its generation and all 256 entries before pinning and drawing.
-Only a plain world sprite with the known transform can use a changed palette.
-For base-color, straight-alpha HD v1 samples apply Classic's integer
-`floor(channel * tint / 255)` before compositing. Never tint alpha, ORIGINAL
-or an already-adjusted indexed pixel again. There is no inference of tint from
-a palette comparison or added support for overrides, remaps or blends.
-Pre-lit textures, emissive semantics and other special effects remain unproven;
-do not infer suitability for arbitrary packs. The extra validation is not a
-production cost proposal. Real lighting, actual HD coverage and performance
-still need separate evidence on the target machine.
+Only `ARC_HD_AMBIENT=1` opts in at a full HD mode boundary. The existing active
+store, static/actor switches, verified source and sequence pins still apply.
+The outdoor callback stamps the effective palette at creation/refresh;
+generation and all 256 entries are checked before pinning and drawing. Apply
+Classic's integer `floor(channel * tint / 255)` to straight sRGB samples before
+compositing. Never tint alpha, ORIGINAL or adjusted indexed foreground twice.
+No inferred light, palette-override support, remaps or new pack fields.
+
+#### Short Deck development check (not acceptance or a benchmark)
+
+Use only the authorized isolated Deck SDK/test installation and separate fresh
+offline layers. Record the exact unmerged PR head (`git rev-parse HEAD`), clean
+checkout, binary SHA-256, display, zoom, renderer, lighting and save/pack
+identities. Build via `tools/deck/bench-package.sh` in the prepared SDK; verify
+the HD slice, executable and local corners pack before launch. Do not mix in
+route4, use a stale pinned binary or install into the player's game.
+
+Set `graphics.mode=hd` only in the layer's modern-ui/settings.ini, point
+`ARC_HD_STORE` at the verified temporary active store and set
+`ARC_HD_STATIC=1 ARC_HD_ACTOR=1 ARC_HD_AMBIENT_STATS=1`. Reproduce the same
+lit outdoor view (save 317, object at 1:east, matching calibrated geometry)
+with the setting absent, then `ARC_HD_AMBIENT=0`, then `=1`. Keep camera,
+light, layers and cursor fixed, and record the inclusive serial range of the
+actual scene, not menu/loading. Return off vs absent differing pixels only
+for comparable captures, otherwise N/A. Keep all private data local.
+
+Each successful TIG present emits one stderr JSON line with
+`event=ambient_world`. In the fixed interval, sum attempts, rejections by
+first failed check, sampled draws (replacement contributed nonzero alpha)
+and tinted subset. Count presents by requested/hd/reason (HdPublication:
+0 Classic, 1 HD, 2 incomplete, 3 rejected, 4 output, 5 texture, 6 reset,
+7 held, 8 pack); take maximum peak_backing_bytes (process pool peak).
+No receipts, gaps, ambiguous interval or `ambient_invalid` (failed flip or
+8192-record cap) invalidate the check. Success needs actual tinted draws
+and uninterrupted HD in the lit interval. An override can still reject the
+entire frame after sampling: report this, never relax the guard. Do not
+infer performance or visual acceptance. Ingest the sanitized report through
+a research PR before any cleanup; verify isolation hashes afterwards.
