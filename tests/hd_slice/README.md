@@ -21,6 +21,19 @@ or allocation exhaustion). Held or reset attempts do not present. Classic-only r
 have no world counters. Other layers can report alongside these fields. This is not
 proof that a pack object was sampled. The HD Classic oracle above checks the SDL log.
 
+## HD world presentation (S2)
+
+Run the Classic oracle above with `-DARC_HD_SLICE=ON`. The output is SDL's existing
+letterbox. Sampling is nearest for exact positive integer multiples of the **HD texture**
+(2× the logical frame), linear otherwise. This is a presentation rule, not a new
+visual option. It does not change zoom, logical coordinates, overlays or Classic.
+
+The no-window fixture compares the 3440×1440 output bytes with the original nearest
+upload at logical 1720×720. At logical 1280×720 on 1920×1080 (zoom 1.5) it checks
+HD against a linear reference. Each case tests a stale filter on a reused texture,
+all four edge picks and a byte-identical return to Classic. Smaller controls cover
+a half-pixel margin and 1.5× magnification of the HD texture. No Deck claim.
+
 ## Bounded trace (#02)
 
 Configure with `-DARC_BENCH=ON`, then build `check-bench-trace` and run the executable in a new empty directory. To capture a segment, launch the instrumented game with `ARC_BENCH=1 ARC_BENCH_FILE=/new/path.csv` (parent must exist; default: `arc-bench.csv`). Existing files are never overwritten. Normal builds have no recorder.
