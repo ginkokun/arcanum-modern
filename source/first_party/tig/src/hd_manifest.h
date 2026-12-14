@@ -13,6 +13,7 @@ typedef struct HdManifest {
 /* Call once per configuration generation. out has count slots, highest priority first. */
 size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count);
 void hd_manifest_close(HdManifest *pack);
+bool hd_manifest_art_path(const char *path);
 bool hd_manifest_active(HdManifest *out, const char *store);
 FILE *hd_manifest_open_image(const HdManifest *pack, const char *path);
 /* Shared exact-spelling, no-link, regular-file opener. Caller supplies a validated relative path. */

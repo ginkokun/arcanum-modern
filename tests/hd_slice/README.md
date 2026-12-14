@@ -67,3 +67,42 @@ outside installations to retain the generated fixture (use a fresh directory
 after a failed run); otherwise it is discarded. Do **not** activate this store
 in the game. It matches only the generated source, not a map, and says nothing
 about device performance, actual route coverage or visual acceptance.
+
+### MRV-736 outdoor tint experiment (Linux, not a package or a benchmark)
+
+Use a fresh build directory. For the combined, aggregate-only variant see
+[route4](../../tools/bench/route_coverage.md#integrated-probe-route4-cloud-only-not-a-package).
+The compile option defaults OFF and requires the HD slice. Never deploy this
+proof or use its timings. No game files or GPU are needed.
+
+```sh
+cmake -S source -B build/ambient -DARC_HD_SLICE=ON -DARC_HD_AMBIENT_POC=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
+cmake --build build/ambient --target arcanum-ce check-hd-group
+python3 -B tests/hd_slice/ambient.py build/ambient/first_party/tig/check-hd-group
+```
+
+Exit 0 and `event=ambient_synthetic_pass` mean the temporary v1 store was
+exercised through the real TIG reader, window and software presentation path.
+The probe compares every pre-present RGB pixel at 1600×1200, not just the HD
+state. It uses a test callback in place of the game's outdoor callback. It
+checks an animated masked actor and scenery together, light changes, ORIGINAL,
+white, complete occlusion by a fill, a full redraw and Classic rollback. Six frames must match a complete
+Classic control: an explicit override before the first paired draw, a late
+override, a late constant blend and three actor faults after HD scenery and
+actor preflight (unused palette mutation, stale callback, untrusted refresh).
+For these sprite families, neither later seeding from Classic nor a cached
+logical copy is evidence of equivalent HD rendering (ADR-001 L25). For
+nonzero exit see stderr (probe condition
+or build error); do not infer performance or scene coverage from this test.
+
+The trusted hook stamps the selected effective palette at creation/refresh;
+the proof checks its generation and all 256 entries before pinning and drawing.
+Only a plain world sprite with the known transform can use a changed palette.
+For base-color, straight-alpha HD v1 samples apply Classic's integer
+`floor(channel * tint / 255)` before compositing. Never tint alpha, ORIGINAL
+or an already-adjusted indexed pixel again. There is no inference of tint from
+a palette comparison or added support for overrides, remaps or blends.
+Pre-lit textures, emissive semantics and other special effects remain unproven;
+do not infer suitability for arbitrary packs. The extra validation is not a
+production cost proposal. Real lighting, actual HD coverage and performance
+still need separate evidence on the target machine.

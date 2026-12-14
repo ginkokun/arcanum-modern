@@ -5,7 +5,7 @@ from pathlib import Path
 from static_family import png
 
 
-def run(probe):
+def run(probe, capture=None):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root/'art').mkdir()
@@ -40,6 +40,9 @@ def run(probe):
             (root/'art/actor0.art').write_bytes(original)
             (root/'first/manifest.json').write_text(json.dumps(dict(schema_version=1, pack_id='pilot',
                 pack_version='0.1.0', pixel_format='rgba8-srgb-straight', resources=resources)))
-            subprocess.run([probe, 'actor', mode], cwd=root, check=True, env=dict(os.environ,
+            env = dict(os.environ)
+            if capture:
+                env.update(capture(mode))
+            subprocess.run([probe, 'actor', mode], cwd=root, check=True, env=dict(env,
                 ARC_HD_STATIC=str(int(mode!='actor')), ARC_HD_ACTOR=str(int(mode!='off'))))
     print("PASS: ordered complete actor action, normalized facings, masks, palette, eviction and whole-group fallback")

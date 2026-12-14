@@ -1,5 +1,8 @@
 #include "tig/video.h"
 #include "hd_ops.h"
+#ifdef ARC_HD_ROUTE
+#include "hd_route.h"
+#endif
 
 #include <limits.h>
 #include <stdio.h>
@@ -317,6 +320,14 @@ int tig_video_flip(void)
     }
     if (!next.hd) hd_targets_classic_presented();
     published = next;
+#ifdef ARC_HD_ROUTE
+#ifdef ARC_HD_AMBIENT_POC
+    hd_route_present(hd_groups_enabled(), next.reason, next.hd,
+        next.hd ? hd_target_get(tig_video_state.surface) : NULL);
+#else
+    hd_route_present(hd_groups_enabled(), next.reason);
+#endif
+#endif
     if (!published.hd) hd_release_texture();
     hd_switched();
 #else
