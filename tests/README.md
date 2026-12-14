@@ -24,13 +24,13 @@ not a passing result. Missing prerequisites fail the corresponding tests.
 Use an ordinary source checkout including repository-owned fixtures, not a
 player installation. The existing per-platform CI jobs remain independent.
 
-| Label | Inputs (override directories at configure time with `-DNAME=/absolute/path`) |
+| Label | Inputs (override paths at configure time with `-DNAME=/absolute/path`) |
 | --- | --- |
 | engine | `ENGINE_DIR` (build/linux-x64): check-gamepad, check-save-directory, check-name-input, check-classic-ref and renaissance-launcher-ui |
 | hd | `HD_DIR` (build/hd, ARC_HD_SLICE=ON): check-classic-ref, check-hd-source, check-hd-manifest, check-hd-provenance, check-hd-group; `PLAN_DIR` (build/source-plan): WorldED arc-hd target including arc-hd.py. The synthetic visual-panel check builds its probes. |
 | bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref and check-bench-trace |
-| worlded | `WORLDED_DIR` (build/worlded): WorldED with GUI and BUILD_TESTING enabled. Its own CTest directory also has the Qt-native unit tests. |
-| package | `WINDOWS_ZIP` (dist/ArcanumModern-windows-x64.zip): portable package without game data, not the installer |
+| worlded | `WORLDED_DIR` (build/worlded): WorldED with GUI and BUILD_TESTING enabled. Use its build directory containing the CLI and Qt test executables and arc-hd.py (HD case on Unix). |
+| package | `LINUX_ZIP` (dist/ArcanumModern-linux-x64.zip) and matching `LINUX_SOURCES_ZIP` (dist/ArcanumModern-dependency-sources-linux-x64.zip); `WINDOWS_ZIP` (dist/ArcanumModern-windows-x64.zip): portable package without game data, not the installer |
 | go | Local Go 1.24+; optional real installation and download inputs unset |
 
 Use the [Deck CI](../.github/workflows/deck-ci.yml) build recipes with separate

@@ -11,6 +11,9 @@ set(HD_DIR "${root}/build/hd" CACHE PATH "ARC_HD_SLICE=ON build")
 set(BENCH_DIR "${root}/build/bench" CACHE PATH "ARC_BENCH=ON build")
 set(WORLDED_DIR "${root}/build/worlded" CACHE PATH "WorldED executables")
 set(PLAN_DIR "${root}/build/source-plan" CACHE PATH "arc-hd and arc-hd.py")
+set(LINUX_ZIP "${root}/dist/ArcanumModern-linux-x64.zip" CACHE FILEPATH "Linux package")
+set(LINUX_SOURCES_ZIP "${root}/dist/ArcanumModern-dependency-sources-linux-x64.zip"
+    CACHE FILEPATH "Matching dependency sources")
 set(WINDOWS_ZIP "${root}/dist/ArcanumModern-windows-x64.zip" CACHE FILEPATH "Windows package")
 
 function(register_test label path)
@@ -59,11 +62,35 @@ register_test(standalone tests/test_save_editor.cjs node tests/test_save_editor.
 register_test(standalone tests/test_deck_review_handoff.sh bash tests/test_deck_review_handoff.sh)
 register_test(standalone tests/test_deck_bench_mounts.sh bash tests/test_deck_bench_mounts.sh)
 
+# These scripts also have no-argument unit modes above. Verify the existing
+# release-free CI outputs separately, without creating or installing anything.
+register_test(package linux_archive "${Python3_EXECUTABLE}" -B
+    tests/test_linux_package.py "${LINUX_ZIP}")
+register_test(package linux_dependency_sources "${Python3_EXECUTABLE}" -B
+    tests/test_dependency_source_packages.py "${LINUX_ZIP}" "${LINUX_SOURCES_ZIP}")
 python_test(package tests/test_windows_package.py "${WINDOWS_ZIP}")
 python_test(worlded tests/test_worlded.py "${WORLDED_DIR}/worlded")
 python_test(worlded tests/test_worlded_gui.py "${WORLDED_DIR}/worlded-gui-check")
 python_test(worlded tests/test_house_export.py "${WORLDED_DIR}/worlded-house-export")
 python_test(worlded tests/test_script_editor_cli.py "${WORLDED_DIR}/script-editor")
+
+# Use the native tests' original commands and working directory from
+# tools/worlded/CMakeLists.txt. The binaries need not exist to list the suite.
+function(worlded_test name executable)
+    register_test(worlded "${name}" "${CMAKE_COMMAND}" -E chdir "${WORLDED_DIR}"
+        "${WORLDED_DIR}/${executable}" ${ARGN})
+endfunction()
+worlded_test(art_editor art-editor-check -platform offscreen)
+if(UNIX)
+    worlded_test(art_editor_hd art-editor-check -platform offscreen
+        --hd-item "${Python3_EXECUTABLE}" "${WORLDED_DIR}/arc-hd.py")
+endif()
+worlded_test(art_editor_smoke art-editor --smoke-test -platform offscreen)
+worlded_test(worlded_campaign worlded-campaign-check -platform offscreen)
+worlded_test(worlded_inventory worlded-inventory-check -platform offscreen)
+worlded_test(worlded_update_export worlded-update-export-check)
+worlded_test(script_editor script-editor-check -platform offscreen)
+
 python_test(engine tests/test_launcher_ui.py "${ENGINE_DIR}/renaissance-launcher-ui")
 
 # Save and trace checks require an empty disposable working directory, even
