@@ -3,9 +3,9 @@
 One private operator, one fresh directory per job. This is the deterministic CPU
 **nearest** pilot, not neural processing, an installer, or the Unix ART Editor.
 It calls [arc-hd](../arc-hd/README.md) to plan, build and re-render for verification.
-No weights or CUDA runtime are shipped. Preflight queries the existing NVIDIA driver
-API and device 0 memory on Windows; a missing driver is reported, not installed.
-Detection is not a GPU execution test. No network access is required at runtime.
+No weights or CUDA runtime are shipped. CPU commands and the staged smoke do not
+query or load the NVIDIA driver. Preflight reports `cuda.status=skipped` with
+`reason=cpu-only`, not a device result. No network access is required at runtime.
 
 ## Assemble once (trusted Windows build host only)
 
@@ -43,7 +43,7 @@ Require exit 0 and `smoke_pass` (34 images). This invokes the packaged launcher:
 two static neighbours, one action (8 rotations × 2 frames × 2 palettes), simulated
 first-group checkpoint interruption, damaged cache recovery, verified export,
 refusal of a redirected or foreign job, dry run and cleanup. Capture the pin,
-OS build, free bytes, driver API/device memory and redacted result. Windows Server
+OS build, free bytes and redacted result. Windows Server
 2022 CI tests the launcher only. Neither CI nor CPU smoke accepts CUDA or Deck.
 
 ## Optional CUDA execution check (not inference)
@@ -56,7 +56,8 @@ installed System32 `nvcuda.dll` SHA-256 using trusted host inventory and supply 
 as `HD_DRIVER`. Check with `Get-FileHash "$([Environment]::SystemDirectory)\nvcuda.dll"`
 from 64-bit PowerShell; a measured hash alone does not establish trust. The pin
 guards that entry DLL, not the entire OS driver or JIT chain. Stop on mismatch;
-do not change the driver. CPU preflight remains a separate detection-only path.
+do not change the driver. Without independent trust, skip this command; the CPU
+path remains available.
 
 ```powershell
 ./hd-kit.cmd cuda-smoke --lock-sha256 $env:HD_LOCK --driver-sha256 $env:HD_DRIVER
@@ -74,8 +75,9 @@ Allow one minute at the agent boundary, then stop on timeout. A missing result,
 `error` or nonzero exit is **not** a GPU pass. Never mix this test with CPU output,
 a model-quality decision, throughput or physical Deck acceptance.
 
-`python3 -I -B tools/hd-production-kit/test_cuda.py` tests protocol doubles only.
-The staged smoke also rejects missing/mismatched pins; neither executes GPU code.
+`python3 -I -B tools/hd-production-kit/test_cuda.py` checks CPU isolation, rejected
+pins and the GPU protocol with doubles only. The staged smoke never invokes
+`cuda-smoke`, even with a deliberately invalid pin.
 The separate command above is required on each target GPU.
 
 ## Private local run
@@ -104,8 +106,8 @@ Run-Kit cleanup @job --out C:\hd\verified --apply
 ```
 
 Stdout JSON Lines: `planned` includes group IDs/counts, recipe and dependency
-identities, disk budget and (preflight only) driver status. `building` lists all
-pending groups. `built` counts reused groups, `verified` is the builder check,
+identities, disk budget and (preflight only) the explicit CUDA skip. `building` lists
+all pending groups. `built` counts reused groups, `verified` is the builder check,
 `export_verified` includes inventory SHA. Require final `ok`; `error` exits 2.
 On interruption keep the whole batch pending. Resume rechecks witnesses and
 reuses only hash-matching complete groups, then verifies all pixels. For changed
