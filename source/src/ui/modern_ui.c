@@ -1579,7 +1579,7 @@ static const char* graphics_status(void) {
     if (actual.hd) return "HD";
     switch (actual.reason) {
     case HD_PACK: return tr("Classique : pack indisponible","Classic: pack unavailable");
-    case HD_OUTPUT: return tr("Classique : sortie non 2×","Classic: output not 2×");
+    case HD_OUTPUT: return tr("Classique : sortie incompatible","Classic: incompatible output");
     case HD_REJECTED: return tr("Classique : opération incompatible","Classic: unsupported operation");
     case HD_MEMORY: return tr("Classique : mémoire HD insuffisante","Classic: HD memory exhausted");
     case HD_INCOMPLETE: return tr("Classique : image incomplète","Classic: incomplete frame");
