@@ -1,0 +1,112 @@
+cmake_minimum_required(VERSION 3.20)
+project(ArcanumTests LANGUAGES NONE)
+enable_testing()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+
+# These are build outputs, never a game installation. Listing the inventory
+# does not require SDL, Qt or a package. Missing inputs fail at test time.
+set(ENGINE_DIR "${root}/build/linux-x64" CACHE PATH "Native engine checks and launcher")
+set(HD_DIR "${root}/build/hd" CACHE PATH "ARC_HD_SLICE=ON build")
+set(BENCH_DIR "${root}/build/bench" CACHE PATH "ARC_BENCH=ON build")
+set(WORLDED_DIR "${root}/build/worlded" CACHE PATH "WorldED executables")
+set(PLAN_DIR "${root}/build/source-plan" CACHE PATH "arc-hd and arc-hd.py")
+set(WINDOWS_ZIP "${root}/dist/ArcanumModern-windows-x64.zip" CACHE FILEPATH "Windows package")
+
+function(register_test label path)
+    add_test(NAME "${path}" COMMAND ${ARGN} WORKING_DIRECTORY "${root}")
+    set_tests_properties("${path}" PROPERTIES LABELS "${label}")
+endfunction()
+
+function(python_test label path)
+    register_test("${label}" "${path}" "${Python3_EXECUTABLE}" -B "${root}/${path}" ${ARGN})
+endfunction()
+
+# Deliberately explicit: a new file needs a runnable command, not just a
+# matching glob. The inventory check enumerates files independently.
+foreach(name IN ITEMS
+    actor_walls aid_descriptions always_run_option auto_level_schemes autosave
+    background_choices background_creation background_effects background_loadout
+    background_name background_profile background_rules binding_drag camera_keys
+    campaign_reward ce_animation_preview ce_portrait ce_quantity ce_reaction ce_running
+    ce_spell_cost ce_stun ce_text ce_waiting combat_binding combat_defaults
+    combat_diagnostics combat_exit combat_feedback combat_hover combat_music
+    combat_resources companion_movement companion_traps crash_report creation_controls
+    creation_draft creation_navigation critical_ui ctest_registry
+    dependency_source_packages dialog_camera dialog_mouse_release display_config
+    ffmpeg_download floating_health follow_input follower_commands follower_lifetime
+    follower_limit follower_pickup follower_references follower_roster footstep_range
+    free_camera hotkey_assignment house_catalog hover_details hud_messages hud_transitions
+    interaction_path inventory_filters inventory_middle_sort inventory_search_input
+    inventory_transfer_all keyboard_capture line_clipping linux_package
+    localization_baseline lock_states macos_package maintained_spells manual_companion
+    map_archive map_cache_residency map_camera map_coordinates map_fog map_local_input
+    map_native_notes map_notes map_route map_travel menu_feedback mes_bounds
+    module_repositories native_layout nested_followers notebook_map_scope
+    object_combat_exit options_controls party_combat party_distance party_grouping
+    party_hotkeys party_transitions path_capacity pathfinding play_qol portrait_catalogue
+    portrait_image positional_sound_range qol_preferences quest_filters quickslot_hints
+    save_delete save_diagnostics save_menu save_rename script_native_actions scroll_cast
+    shared_turns sheet_labels sheet_navigation tactical_camera tactical_combat
+    tactical_object_lifetime townmap_fog_cache tutorial_content tutorial_start uap_compat
+    uap_overlays uap_startup ui_localization wall_union windows_full_package windows_setup
+    world_bubbles world_route world_update_gui world_updates world_zoom
+    worlded_windows_package written_books
+)
+    python_test(standalone "tests/test_${name}.py")
+endforeach()
+register_test(standalone tests/test_save_editor.cjs node tests/test_save_editor.cjs)
+register_test(standalone tests/test_deck_review_handoff.sh bash tests/test_deck_review_handoff.sh)
+register_test(standalone tests/test_deck_bench_mounts.sh bash tests/test_deck_bench_mounts.sh)
+
+python_test(package tests/test_windows_package.py "${WINDOWS_ZIP}")
+python_test(worlded tests/test_worlded.py "${WORLDED_DIR}/worlded")
+python_test(worlded tests/test_worlded_gui.py "${WORLDED_DIR}/worlded-gui-check")
+python_test(worlded tests/test_house_export.py "${WORLDED_DIR}/worlded-house-export")
+python_test(worlded tests/test_script_editor_cli.py "${WORLDED_DIR}/script-editor")
+python_test(engine tests/test_launcher_ui.py "${ENGINE_DIR}/renaissance-launcher-ui")
+
+# Save and trace checks require an empty disposable working directory, even
+# on the second invocation. Use the same isolation for every native check.
+function(native_test label name exe)
+    register_test("${label}" "${name}" "${Python3_EXECUTABLE}" -c
+        "import subprocess,sys,tempfile\nwith tempfile.TemporaryDirectory() as d: sys.exit(subprocess.call([sys.argv[1]], cwd=d))"
+        "${exe}")
+endfunction()
+native_test(engine tests/test_gamepad.c "${ENGINE_DIR}/check-gamepad")
+native_test(engine tests/test_save_directory.c "${ENGINE_DIR}/check-save-directory")
+native_test(engine check-name-input "${ENGINE_DIR}/check-name-input")
+native_test(bench tests/hd_slice/bench_trace_test.c "${BENCH_DIR}/check-bench-trace")
+
+# The HD group driver also invokes static_family.py and actor.py.
+set(tig "${HD_DIR}/first_party/tig")
+foreach(probe manifest provenance group)
+    python_test(hd "tests/hd_slice/${probe}.py" "${tig}/check-hd-${probe}")
+endforeach()
+python_test(hd tests/hd_slice/source_scan.py "${PLAN_DIR}/arc-hd" "${HD_DIR}/check-hd-source")
+python_test(hd tests/hd_slice/build.py "${PLAN_DIR}/arc-hd.py" "${tig}/check-hd-manifest")
+python_test(hd tests/hd_slice/store_smoke.py "${PLAN_DIR}/arc-hd.py" "${tig}/check-hd-group")
+foreach(mode ENGINE HD BENCH)
+    string(TOLOWER "${mode}" label)
+    register_test("${label}" "tests/hd_slice/classic_ref.py:${label}" "${Python3_EXECUTABLE}"
+        -B tests/hd_slice/classic_ref.py "${${mode}_DIR}/check-classic-ref")
+endforeach()
+python_test(bench tests/hd_slice/work_trace.py "${BENCH_DIR}/check-classic-ref")
+python_test(standalone tests/hd_slice/aa_compare.py)
+python_test(standalone tools/bench/slice_accept_test.py)
+python_test(standalone tools/community-service/test_handler.py)
+register_test(standalone tools/hd-production-kit/test_cuda.py "${Python3_EXECUTABLE}"
+    -I -B tools/hd-production-kit/test_cuda.py)
+register_test(hd tests/visual_panel/probe.c "${root}/tools/check-visual-panel"
+    --build-dir "${HD_DIR}" --fixture synthetic --cases all --json)
+
+# Keep optional installed-game and network integrations out of the Go unit suites.
+foreach(module launcher uap)
+    register_test(go "tools/${module}" "${CMAKE_COMMAND}" -E env GOTOOLCHAIN=local
+        --unset=UAP_TEST_DOWNLOAD --unset=UAP_TEST_GAME --unset=RENAISSANCE_LAUNCHER_PACKAGE
+        --unset=RENAISSANCE_LAUNCHER_BINARY --unset=RENAISSANCE_ENGINE_BINARY
+        go -C "${root}/tools/${module}" test ./...)
+endforeach()
+
+add_subdirectory(world_updates_codec)
+add_subdirectory(world_updates_state)
