@@ -133,6 +133,19 @@ typedef struct TigArtFileFrameData {
 // Serializeable.
 static_assert(sizeof(TigArtFileFrameData) == 0x1C, "wrong size");
 
+#if defined(ARC_HD_AMBIENT_POC) || defined(ARC_HD_ROUTE)
+/* Stamp only the callback which produced this effective palette. No inference
+ * from palette differences: two tints can agree on every indexed color. */
+typedef struct {
+    uint64_t generation;
+    unsigned rgb;
+    int type;
+    enum { HD_UNLIT, HD_OUTDOOR, HD_UNKNOWN } kind;
+} HdAmbient;
+static uint64_t ambient_generation;
+static TigArtBlitPaletteAdjustCallback outdoor_hook;
+#endif
+
 typedef struct TigArtHeader {
     /* 0000 */ unsigned int flags;
     /* 0004 */ int fps;
@@ -147,6 +160,9 @@ typedef struct TigArtHeader {
     HdStamp hd_stamp;
     HdSource *hd;
     bool hd_tried;
+#if defined(ARC_HD_AMBIENT_POC) || defined(ARC_HD_ROUTE)
+    HdAmbient ambient[MAX_PALETTES];
+#endif
 #endif
 } TigArtHeader;
 
@@ -387,6 +403,9 @@ int tig_art_init(TigInitInfo* init_info)
         return TIG_ERR_ALREADY_INITIALIZED;
     }
 
+#ifdef ARC_HD_AMBIENT_POC
+    fputs("ARC_HD_AMBIENT_POC: experiment only, not for packages\n", stderr);
+#endif
     tig_art_cache_entries_capacity = 512;
     tig_art_cache_entries_length = 0;
     tig_art_cache_entries = (TigArtCacheEntry*)MALLOC(sizeof(TigArtCacheEntry) * tig_art_cache_entries_capacity);
@@ -513,7 +532,39 @@ int tig_art_touch(tig_art_id_t art_id)
 void sub_5022B0(TigArtBlitPaletteAdjustCallback callback)
 {
     dword_604744 = callback;
+#if defined(ARC_HD_AMBIENT_POC) || defined(ARC_HD_ROUTE)
+    outdoor_hook = NULL;
+    ++ambient_generation;
+#endif
 }
+
+#if defined(ARC_HD_AMBIENT_POC) || defined(ARC_HD_ROUTE)
+void tig_art_register_outdoor(TigArtBlitPaletteAdjustCallback callback)
+{
+    sub_5022B0(callback);
+    outdoor_hook = callback;
+}
+
+static void hd_adjust_palette(tig_art_id_t id, TigArtHeader *hdr, int p, TigPalette *dst)
+{
+    TigPaletteModifyInfo m = {0};
+    HdAmbient *a = &hdr->ambient[p];
+    *a = (HdAmbient){ambient_generation, 0xffffff, tig_art_type(id), HD_UNLIT};
+    if (!dword_604744 || !dword_604744(id, &m)) {
+        tig_palette_copy(dst, hdr->palette_tbl[p]);
+        return;
+    }
+    m.src_palette = hdr->palette_tbl[p];
+    m.dst_palette = dst;
+    tig_palette_modify(&m);
+    if (outdoor_hook == dword_604744 && m.flags == TIG_PALETTE_MODIFY_TINT) {
+        a->kind = HD_OUTDOOR;
+        a->rgb = m.tint_color & 0xffffff;
+    } else {
+        a->kind = HD_UNKNOWN;
+    }
+}
+#endif
 
 // 0x5022C0
 TigArtBlitPaletteAdjustCallback sub_5022C0(void)
@@ -530,9 +581,14 @@ void sub_5022D0(void)
     for (index = 0; index < tig_art_cache_entries_length; index++) {
         for (palette = 0; palette < MAX_PALETTES; palette++) {
             if (tig_art_cache_entries[index].hdr.palette_tbl[palette] != NULL) {
+#if defined(ARC_HD_AMBIENT_POC) || defined(ARC_HD_ROUTE)
+                TigArtCacheEntry *e = &tig_art_cache_entries[index];
+                hd_adjust_palette(e->art_id, &e->hdr, palette, e->palette_tbl[palette]);
+#else
                 sub_505000(tig_art_cache_entries[index].art_id,
                     tig_art_cache_entries[index].hdr.palette_tbl[palette],
                     tig_art_cache_entries[index].palette_tbl[palette]);
+#endif
             }
         }
         art_invalidate(index);
@@ -5684,8 +5740,13 @@ static HdSource *art_hd_prepare(tig_art_id_t id, int *effective_palette)
     if (i < 0) return NULL;
     TigArtHeader *hdr = &tig_art_cache_entries[i].hdr;
     if (!hdr->palette_tbl[palette]) palette = 0;
+#ifdef ARC_HD_AMBIENT_POC
+    unsigned ignored;
+    if (!hd_palette_tint(&tig_art_cache_entries[i], palette, tig_art_type(id), &ignored)) return NULL;
+#else
     TigPalette *effective = tig_art_cache_entries[i].palette_tbl[palette];
     if (!effective || !hdr->palette_tbl[palette] || memcmp(effective, hdr->palette_tbl[palette], sizeof(*effective))) return NULL;
+#endif
     if (!hdr->hd_tried) {
         hdr->hd_tried = true;
         hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp);
@@ -5847,7 +5908,10 @@ int sub_51B710(tig_art_id_t art_id, const char* filename, TigArtHeader* hdr, Tig
     }
 
 #ifdef ARC_HD_SLICE
-    if (hd_groups_enabled()) hd_file_stamp(stream, hdr->hd_stamp);
+#ifndef ARC_HD_ROUTE
+    if (hd_groups_enabled())
+#endif
+        hd_file_stamp(stream, hdr->hd_stamp);
 #endif
     if (!art_read_header(hdr, stream)) {
         tig_file_fclose(stream);
@@ -5901,7 +5965,11 @@ int sub_51B710(tig_art_id_t art_id, const char* filename, TigArtHeader* hdr, Tig
                 }
             }
 
+#if defined(ARC_HD_AMBIENT_POC) || defined(ARC_HD_ROUTE)
+            hd_adjust_palette(art_id, hdr, palette, palette_tbl[palette]);
+#else
             sub_505000(art_id, hdr->palette_tbl[palette], palette_tbl[palette]);
+#endif
         }
     }
 

@@ -1,5 +1,19 @@
 #include "tig/video.h"
 #include "hd_ops.h"
+#ifdef ARC_HD_ROUTE
+#include "hd_route.h"
+#endif
+
+#if defined(ARC_HD_ROUTE) && defined(ARC_HD_AMBIENT_POC)
+#define ARC_HD_FRAME_CAPTURE
+#include "world_updates_codec.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include <limits.h>
 #include <stdio.h>
@@ -262,6 +276,91 @@ void tig_video_set_overlay(void (*draw)(SDL_Renderer*))
 
 #include "hd_publish.inc"
 // 0x51F8F0
+#ifdef ARC_HD_FRAME_CAPTURE
+// The observer locks the request inode before publishing it. Unlink or
+// process exit invalidates the lease, including while readback is in progress.
+static bool route_frame_active(int request)
+{
+    struct stat attr;
+    if (fstat(request, &attr) || attr.st_nlink == 0) return false;
+    if (flock(request, LOCK_SH | LOCK_NB) < 0) return errno == EWOULDBLOCK;
+    flock(request, LOCK_UN);
+    return false;
+}
+
+static int route_frame_request(int* request)
+{
+    static bool attempted;
+    const char* path = SDL_getenv("ARC_HD_ROUTE_CAPTURE");
+    if (attempted || !path || path[0] != '/') return -1;
+
+    int dir = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0) return -1;
+    struct stat attr;
+    if (fstat(dir, &attr) || attr.st_uid != geteuid() || (attr.st_mode & 0777) != 0700) {
+        close(dir);
+        return -1;
+    }
+    int fd = openat(dir, "frame.request", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0 || fstat(fd, &attr) || !S_ISREG(attr.st_mode)
+        || attr.st_uid != geteuid() || attr.st_size != 0 || !route_frame_active(fd)) {
+        if (fd >= 0) close(fd);
+        close(dir);
+        return -1;
+    }
+    attempted = true;
+    *request = fd;
+    return dir;
+}
+
+static FILE* route_frame_open(int dir, const char* name)
+{
+    int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return NULL;
+    FILE* out = fdopen(fd, "wb");
+    if (!out) close(fd);
+    return out;
+}
+
+static bool route_frame_link(int dir, int request, SDL_Surface* pixels, const void* bmp, size_t size,
+    uint64_t start, uint64_t returned)
+{
+    uint8_t digest[32];
+    char hex[65];
+    rw_sha256(bmp, size, digest);
+    for (size_t i = 0; i < sizeof(digest); ++i) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+
+    FILE* link = route_frame_open(dir, "frame.link.pending");
+    if (!link) return false;
+    bool ok = fprintf(link, "route4-frame-v2,%" PRIu64 ",%" PRIu64 ",%d,%d,%s\n",
+        start, returned, pixels->w, pixels->h, hex) > 0;
+    ok = fclose(link) == 0 && ok && route_frame_active(request)
+        && linkat(dir, "frame.link.pending", dir, "frame.link", 0) == 0;
+    unlinkat(dir, "frame.link.pending", 0);
+    return ok;
+}
+
+static void route_frame_write(int dir, int request, SDL_Surface* pixels, uint64_t start, uint64_t returned)
+{
+    if (!pixels || returned <= start || !route_frame_active(request)) return;
+    SDL_IOStream* bmp = SDL_IOFromDynamicMem();
+    if (!bmp) return;
+    if (SDL_SaveBMP_IO(pixels, bmp, false)) {
+        const void* data = SDL_GetPointerProperty(SDL_GetIOProperties(bmp),
+            SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, NULL);
+        Sint64 size = SDL_TellIO(bmp);
+        FILE* file = data && size > 0 && route_frame_active(request) ? route_frame_open(dir, "frame.bmp") : NULL;
+        if (file) {
+            bool written = fwrite(data, 1, (size_t)size, file) == (size_t)size;
+            if (fclose(file) != 0 || !written || !route_frame_link(dir, request, pixels, data, (size_t)size, start, returned))
+                unlinkat(dir, "frame.bmp", 0);
+        }
+    }
+    SDL_CloseIO(bmp);
+}
+
+#endif
+
 int tig_video_flip(void)
 {
     BENCH_BEGIN(parent, BS_UPLOAD);
@@ -311,12 +410,43 @@ int tig_video_flip(void)
 
     BENCH_END(parent);
 #ifdef ARC_HD_SLICE
+#ifdef ARC_HD_FRAME_CAPTURE
+    int frame_request = -1;
+    int frame_dir = route_frame_request(&frame_request);
+    uint64_t previous_return = hd_route_last_return();
+    uint64_t readback_start = frame_dir >= 0 ? SDL_GetTicksNS() : 0;
+    SDL_Surface* readback = frame_dir >= 0 && route_frame_active(frame_request) ? SDL_RenderReadPixels(tig_video_state.renderer, NULL) : NULL;
+#endif
     if (!hd_current(&next) || !BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer))) {
+#ifdef ARC_HD_FRAME_CAPTURE
+        if (frame_dir >= 0) {
+            SDL_DestroySurface(readback);
+            close(frame_request);
+            close(frame_dir);
+        }
+#endif
         published.reason = SDL_GetAtomicInt(&device_lost) ? HD_RESET : HD_HELD;
         return TIG_ERR_GENERIC;
     }
     if (!next.hd) hd_targets_classic_presented();
     published = next;
+#ifdef ARC_HD_ROUTE
+#ifdef ARC_HD_AMBIENT_POC
+    hd_route_present(hd_groups_enabled(), next.reason, next.hd,
+        next.hd ? hd_target_get(tig_video_state.surface) : NULL);
+#else
+    hd_route_present(hd_groups_enabled(), next.reason);
+#endif
+#endif
+#ifdef ARC_HD_FRAME_CAPTURE
+    if (frame_dir >= 0) {
+        uint64_t returned = hd_route_last_return();
+        if (returned > previous_return) route_frame_write(frame_dir, frame_request, readback, readback_start, returned);
+        SDL_DestroySurface(readback);
+        close(frame_request);
+        close(frame_dir);
+    }
+#endif
     if (!published.hd) hd_release_texture();
     hd_switched();
 #else

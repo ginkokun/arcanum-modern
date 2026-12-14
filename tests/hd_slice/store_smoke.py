@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 
-def smoke(root, builder, probe):
+def smoke(root, builder, probe, capture=None):
     # Synthetic loose source in the same format as static_family.py.
     data = root / 'scene/data'
     (data / 'art').mkdir(parents=True)
@@ -41,6 +41,8 @@ def smoke(root, builder, probe):
     def check(folder, mode, expected):
         env = dict(os.environ, ARC_HD_STORE=str(folder), ARC_HD_STATIC='1', ARC_HD_ACTOR='0',
                    ARC_BENCH='0', SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software')
+        if capture:
+            env.update(capture(mode))
         result = subprocess.check_output([probe, 'store', mode], env=env, cwd=data, text=True, timeout=30)
         if result.strip() != expected:
             raise ValueError(f'{mode}: unexpected probe output; rebuild check-hd-group')

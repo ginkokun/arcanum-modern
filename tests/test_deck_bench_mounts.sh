@@ -28,6 +28,10 @@ for wt in "$ARD_REPO" "$ARD_WT/check"; do
         done
     } > "$tmp/expected"
     awk '$0=="-v" {getline; print}' "$tmp/args" | diff -u "$tmp/expected" -
+    tools/deck/ard route-package "$wt"
+    sed 's@/linux-x64-bench@/linux-x64-route@g; s@/dist/bench@/dist/route@g' "$tmp/expected" > "$tmp/route"
+    awk '$0=="-v" {getline; print}' "$tmp/args" | diff -u "$tmp/route" -
+    test "$(tail -1 "$tmp/args")" = route
     for var in ARD_BACKUPS ARD_GAME ARD_TEST_ROOT ARD_PROTECTED; do
         if env "$var=$wt/private" tools/deck/ard bench-package "$wt"; then exit 1; fi
     done

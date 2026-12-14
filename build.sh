@@ -4,7 +4,7 @@ arcanum_project=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 arcanum_build=${ARCANUM_BUILD_DIR:-"$arcanum_project/build"}
 arcanum_sdk=${ARCANUM_BUILD_SDK:-/tmp/arcanum-ce-sdk}
 arcanum_cache=${ARCANUM_DEPENDENCY_CACHE:-/tmp/arcanum-ce-build/_deps}
-args=(-DCMAKE_BUILD_TYPE=RelWithDebInfo -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF)
+args=(-DARC_HD_AMBIENT_POC:BOOL=OFF -DARC_HD_ROUTE:BOOL=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF)
 if [[ -x "$arcanum_sdk/usr/bin/cmake" ]]; then
     arcanum_cmake="$arcanum_sdk/usr/bin/cmake"
     export LD_LIBRARY_PATH="$arcanum_sdk/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

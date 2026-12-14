@@ -230,7 +230,11 @@ bool light_init(GameInitInfo* init_info)
     light_indoor_color = tig_color_make(255, 255, 255);
 
     light_ambient_palettes_init();
+#if defined(ARC_HD_AMBIENT_POC) || defined(ARC_HD_ROUTE)
+    tig_art_register_outdoor(sub_4DE0B0);
+#else
     sub_5022B0(sub_4DE0B0);
+#endif
     sub_5022D0();
 
     return true;

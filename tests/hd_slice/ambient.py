@@ -1,0 +1,56 @@
+"""Synthetic-only active v1 store. No game, save, network, GPU or installed files."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+from static_family import png
+
+
+def run(probe, *, capture=None):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root/'art').mkdir()
+        version = 'a'*64
+        pack = root/version
+        (pack/'images').mkdir(parents=True)
+        resources = []
+        for actor in (0, 1):
+            count = 1+actor
+            header = [1,12,8,1,0,0,0,-1,count] + [0]*8 + [12*count]*8 + [0]*8
+            art = struct.pack('<33i', *header) + struct.pack('<I', 0x884422)*256
+            art += struct.pack('<7i', 3,4,12,-1,1,-2,1)*count
+            art += (bytes([0 if actor else 2])+bytes([2])*11)*count
+            path = f'art/part{2*actor}.art'
+            (root/path).write_bytes(art)
+            if not actor:
+                (root/'art/mouse.art').write_bytes(art)
+            frames = []
+            for f in range(count):
+                def pixel(x, y):
+                    return bytes([211-actor*63, 23+x*31, 255-f*54, (0,128,255)[y%3]])
+                data = png(b''.join(b'\0'+b''.join(pixel(x,y) for x in range(6)) for y in range(8)))
+                image = f'images/{actor}-{f}.png'
+                (pack/image).write_bytes(data)
+                frames.append(dict(rotation=0, frame=f, palette=0, logical_size=[3,4], anchor=[-1,1],
+                                   offset=[-2,1], image=image, image_sha256=sha256(data).hexdigest()))
+            resources.append(dict(art_path=path, source_sha256=sha256(art).hexdigest(), rotations=1,
+                                  frames_per_rotation=count, action_frame=-1, fps=12, scale=2, frames=frames))
+        (pack/'manifest.json').write_text(json.dumps(dict(schema_version=1, pack_id='ambient',
+            pack_version='0.1.0', pixel_format='rgba8-srgb-straight', resources=resources)))
+        (root/'active').write_text(json.dumps([version]))
+        env = dict(os.environ, ARC_HD_STORE=tmp, ARC_HD_STATIC='1', ARC_HD_ACTOR='1',
+                   ARC_BENCH='0', SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software')
+        if capture:
+            env.update(capture)
+        result = subprocess.check_output([probe, 'ambient'], env=env, cwd=root, text=True, timeout=30)
+        if result.strip() != 'classic,classic-marker,prefix-fallback,ambient,cool,original,white,covered,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic':
+            raise ValueError('unexpected publication sequence; check ARC_HD_AMBIENT_POC build')
+        print(json.dumps(dict(event='ambient_synthetic_pass', frames=result.strip().split(','))))
+
+
+if __name__ == '__main__':
+    run(Path(sys.argv[1]).resolve(strict=True))
