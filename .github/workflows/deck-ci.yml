@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Check Deck review handoff without an agent
+        run: bash tests/test_deck_review_handoff.sh
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update

@@ -1,9 +1,13 @@
 # Steam Deck development workflow
 
 See [AGENTS.md](../AGENTS.md#steam-deck-agent-workflow) for scope and safety.
-Holly coordinates cloud implementers and separate reviewers. Local Codex or
-Claude works only on explicit assignments; a tool name is not an assignment.
-Ilya authorizes access, forwards local work and accepts the product.
+Follow [Roles from 2026-12-14](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/engineering.md#roles-from-2026-12-14). Holly keeps Marvin aligned with the Wiki plan,
+dispatches approved work and checks reports against Done when; she does not
+change plan order or accept work. Claude CLI handles critical-path work, Deck
+checks and Hamburg preparation. Cloud agents handle parallel work and independent
+review; they do not touch the Deck or merge. Local Codex CLI is reserve for
+prepared commands only. Ilya makes decisions, authorizes access and merges, and
+accepts the product; he does not relay reports between agents.
 
 ## PR and handoff
 
@@ -18,18 +22,26 @@ copying private logs:
   `git diff "$base...$head"` and record the eventual merge SHA separately.
 - **Evidence:** environment, flags, input/artifact hashes, reproducible CLI
   commands, regression and failure cases, PASS/FAIL/INCONCLUSIVE, CI link.
-- **Review:** independent run, findings and explicit verdict. Require approval,
-  no open blocker/major or failing tests, and green relevant CI on the proposed
-  revision. Recheck base/head before merge; renew review and checks on changes.
+- **Review:** a cloud agent other than the author reviews the exact proposed
+  revision. Check the [extension-point rules](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/implementation-plan.md#extension-points-to-keep-open-now) and name the broken rule in any
+  finding. Require explicit approval, no open blocker/major or failing tests and
+  green relevant CI. Recheck base/head before merge; renew review and checks on changes.
   Only the owner or an explicitly authorized orchestrator merges.
 - **Remaining gates:** list unverified checks, next owner, device result and
   Ilya's acceptance separately. Do not infer performance from CI or smoke.
 
-Holly sends the pinned revision, checks, budget, allowed paths and stop/restore
-conditions **via Ilya** to the local agent. Ilya forwards the sanitized receipt
-or Marvin attachment ID back. No direct integration without explicit approval.
-Holly verifies revision, environment and rollback, then records the result or
-routes a bounded follow-up. Never duplicate a live device run.
+Before a Deck run, the card lists the exact SHA, numerical outputs, budget,
+allowed paths and stop/restore conditions. A development check may use an
+unmerged SHA and must label it; acceptance checks use a merged SHA. The operator
+records the actual SHA, environment, counts, units, checks and rollback evidence.
+Ingest the report as a file through a research PR before any cleanup; link the
+report from Marvin. Preserve evidence and keep protected game data out of Git.
+If ingestion is blocked, retain the evidence and report the blocker. Restore
+the test deployment when required for safety without destroying evidence.
+Holly checks the report against Done when; do not duplicate a live device run.
+Ask Ilya to call the architect if a result fits no fork branch, two runs on one
+task in a row are inconclusive, work conflicts with an owner decision or another
+task, or Ilya changes a decision or the plan order.
 
 **Example: MRV-734 → MRV-736.** [PR #22](https://github.com/ginkokun/arcanum-modern/pull/22)
 added offline qualification, not a hardware verdict. Base
@@ -66,9 +78,10 @@ of scope, skip these steps and use only an approved isolated path or report the 
 
 ## Setup
 
-Use SteamOS as the unprivileged `deck` user with Git, Podman, Python 3,
-Codex CLI (required by preflight), Claude Code and `gh`. Ilya handles account
-authorization. Set `ARD_ROOT` in the calling shell to the configured workspace
+Use SteamOS as the unprivileged `deck` user with Git, Podman and Python 3.
+Claude CLI is the primary agent for Deck work. Codex CLI is optional reserve;
+missing it does not fail preflight. Use `gh` when needed for an approved GitHub
+handoff; Ilya handles account authorization. Set `ARD_ROOT` in the calling shell to the configured workspace
 on healthy storage (≥3 GB free for builds and ≥5 GB for the test install).
 Only for approved initial setup:
 
@@ -94,18 +107,20 @@ cd "$ARD_ROOT/wt/MRV-123-short-slug"
 ```
 
 After the authorized commit, confirm the worktree is clean and HEAD matches
-the proposed SHA. Run build, tests, package, deployment, smoke, independent
-review and verified rollback for this full loop. Stop at any failure; do not
-deploy stale artifacts.
+the proposed SHA. Run build, tests, package, deployment and smoke on the Deck.
+Prepare the pinned handoff for a separate cloud review and verify rollback.
+Stop at any failure; do not deploy stale artifacts.
 
 ```sh
 ard build && ard test && ard package && ard deploy-test
 ```
 
 Record the deployment ID and ZIP hash from the receipt. Run `ard smoke`, then
-`ard review "$PWD" "$base"` for independent local review. Use `ard play-test`
-for scheduled owner checks only. Always restore this deployment, including
-after failed smoke or review: `ard rollback "${id:?set deployment ID}"`.
+`ard review "$PWD" "$base"` to check the diff and emit a pending review handoff.
+It does not run an agent or give a verdict. Use `ard play-test` only for
+scheduled owner checks. Ingest the numerical report before cleaning evidence.
+Restore the deployment with `ard rollback "${id:?set deployment ID}"`, including
+after failures; preserve the evidence even when immediate restoration is needed.
 Verify restoration before another deployment. If a partial deploy has no
 receipt or restoration fails, stop and escalate; never guess an ID.
 
@@ -116,7 +131,7 @@ receipt or restoration fails, stop and escalate; never guess an ID.
 | `package` | `dist/ArcanumModern-linux-x64.zip`, package/source/launcher tests, runtime `ldd` and `--check-movies`, SHA-256 |
 | `deploy-test` | Backs up saves, snapshots every file it will replace, extracts the ZIP into the test install, records the deployment |
 | `smoke` | Starts the deployed engine under Xvfb on real game data with `ARCANUM_UI_SELFTEST=1`; passes on `MODERN UI TEST PASS` |
-| `review` | `codex exec -s read-only` on `git diff base...HEAD` (default base `deck/workflow`); findings with severity, file:line and verdict |
+| `review` | Read-only diff check; JSON with base/head/merge-base SHAs and `review_status: pending`. No agent or approval |
 | `rollback` | Restores the latest (or given) deployment, removes files it added, verifies hashes |
 
 `ard smoke` proves that the engine starts and its interface initializes on the game
@@ -154,8 +169,8 @@ runtime. This package is for local testing, not release or evidence of Deck acce
 
 ## Automation and approvals
 
-`ard` does not poll Marvin, push or merge. Its read-only reviewer reports to
-the caller; legacy role labels do not change who owns the card. Do not run
+`ard` does not poll Marvin, dispatch agents, push or merge. Its review handoff
+is not an independent review. Do not run
 `ard upstream-branch` as part of the fork workflow. To interrupt a job use
 Ctrl+C; identify its own SDK container with `podman ps` before stopping it.
 
@@ -164,7 +179,8 @@ Ctrl+C; identify its own SDK container with `podman ps` before stopping it.
 One heavy job at a time (`state/heavy.lock`). Containers are limited to 6 CPUs and 8 GB
 RAM, builds to 4 parallel jobs (`ARD_CPUS`, `ARD_MEMORY`, `ARD_JOBS`). `ard preflight`
 reports free space, AC power and lock state. A clean build takes about 1.4 GB per
-worktree; remove finished worktrees with `ard drop`.
+worktree. Only after ingesting Deck reports and preserving review evidence, remove
+finished worktrees with `ard drop`.
 
 ## Marvin
 

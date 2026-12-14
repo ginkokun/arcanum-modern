@@ -141,13 +141,14 @@ cmd_preflight() {
     local fail=0
     check() { if eval "$2" >/dev/null 2>&1; then printf '  ok    %s\n' "$1"; else printf '  FAIL  %s\n' "$1"; fail=1; fi; }
     warn() { if eval "$2" >/dev/null 2>&1; then printf '  ok    %s\n' "$1"; else printf '  warn  %s\n' "$1"; fi; }
-    echo "SteamOS $(. /etc/os-release; echo "$VERSION_ID build $BUILD_ID"), $(uname -m), kernel $(uname -r)"
-    echo "tools: $(git --version | cut -d' ' -f3) git, podman $(podman --version | cut -d' ' -f3), $(codex --version 2>/dev/null), claude $(claude --version 2>/dev/null | cut -d' ' -f1), gh $(gh --version 2>/dev/null | head -1 | cut -d' ' -f3)"
+    echo "SteamOS $(. /etc/os-release; echo "${VERSION_ID:-unknown} build ${BUILD_ID:-unknown}"), $(uname -m), kernel $(uname -r)"
+    echo "tools: $(git --version | cut -d' ' -f3) git, podman $(podman --version | cut -d' ' -f3), gh $(gh --version 2>/dev/null | head -1 | cut -d' ' -f3)"
     check "config $ARD_CONFIG" "[[ -n '$ARD_GAME' && -n '$ARD_TEST_ROOT' ]]"
     check "repository $ARD_REPO" "git -C '$ARD_REPO' rev-parse"
     check "remote upstream" "git -C '$ARD_REPO' remote get-url upstream"
     check "SDK image $ARD_IMAGE" "podman image exists '$ARD_IMAGE'"
-    check "codex CLI" "command -v codex"
+    warn "Claude CLI (Deck operator)" "command -v claude"
+    warn "Codex CLI (optional reserve)" "command -v codex"
     warn "gh authenticated" "gh auth status"
     check "player game copy readable" "[[ -r '$ARD_GAME/arcanum1.dat' ]]"
     check "test root not on SD/MMC" "! findmnt -no SOURCE --target '$(dirname -- "$ARD_TEST_ROOT")' | grep -q '^/dev/mmcblk'"
@@ -418,26 +419,18 @@ exit $status' 2>&1 | tee "$log"
     assert_game_untouched "$before"
 }
 
-# Independent read-only review of base...HEAD by Codex CLI (codex exec -s read-only). Codex config is not modified.
+# Local pre-check and read-only handoff. Independent review is a separate cloud run.
 cmd_review() {
-    local wt; wt=$(worktree "${1:-}")
-    local base=${2:-$ARD_BASE}
-    local ev out; ev=$(evidence_dir "$wt"); out=$ev/$STAMP-codex-review.md
-    git -C "$wt" diff --quiet || die "commit the change before review"
-    local prompt
-    git -C "$wt" rev-parse --verify --quiet "$base" >/dev/null || die "unknown base: $base"
-    prompt="You are the independent code reviewer for branch $(branch_of "$wt") of Arcanum Renaissance.
-Do not modify files. Follow AGENTS.md. Inspect the change with 'git diff $base...HEAD' and
-'git log $base..HEAD', reading surrounding code as needed. Review only that change for
-correctness, regressions, safety and scope.
-Build, test, package, deploy and smoke logs for this branch are in $ev (read them; do not rerun heavy jobs).
-Do not contact Marvin, GitHub or other services; Claude Code attaches results to the card.
-Report each finding with severity (blocker/major/minor/nit), file:line, reproduction or reasoning, and a
-recommended change. End with a verdict line: 'VERDICT: approve' or 'VERDICT: changes requested'."
-    say "codex review (read-only sandbox) -> $out"
-    codex exec -s read-only -C "$wt" -o "$out" "$prompt" < /dev/null > "$ev/$STAMP-codex-review.log" 2>&1 \
-        || die "codex failed; see $ev/$STAMP-codex-review.log"
-    cat "$out"
+    local wt requested base head ancestor status
+    wt=$(worktree "${1:-}")
+    requested=${2:-$ARD_BASE}
+    status=$(git -C "$wt" status --porcelain --untracked-files=normal)
+    [[ -z "$status" ]] || die "review handoff needs a clean worktree; commit or remove pending changes"
+    base=$(git -C "$wt" rev-parse --verify --quiet --end-of-options "$requested^{commit}") || die "unknown base: $requested"
+    head=$(git -C "$wt" rev-parse --verify HEAD)
+    ancestor=$(git -C "$wt" merge-base "$base" "$head") || die "base and head have no common ancestor"
+    git -C "$wt" --no-pager diff --no-ext-diff --check "$ancestor" "$head" >&2 || die "diff check failed; fix findings before requesting cloud review"
+    printf '{"review_status":"pending","base_sha":"%s","head_sha":"%s","merge_base_sha":"%s"}\n' "$base" "$head" "$ancestor"
 }
 
 # Branch with only the task commits on top of upstream, for an agreed upstream PR. Never pushes.
@@ -503,7 +496,7 @@ usage: ard <command> [args]
   deploy-test [wt]             install the package into the test install (snapshot first)
   smoke [wt]                   headless start of the test install with the UI self-test
   rollback [id]                restore the test install from a deployment snapshot
-  review [wt] [base]           independent read-only Codex review of base...HEAD
+  review [wt] [base]           local diff check + pinned cloud review handoff (no agent)
   upstream-branch [wt]         pr/<name>: task commits rebased onto upstream (no push)
   drop <wt> [--force]          remove a task worktree and its branch
   play-test [args]             run the test install for manual acceptance
