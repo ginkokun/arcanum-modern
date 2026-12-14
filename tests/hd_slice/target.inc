@@ -55,18 +55,19 @@ static void test_targets(void)
     CHECK(!t->valid);
     alias = SDL_CreateSurfaceFrom(s->w, s->h, s->format, s->pixels, s->pitch);
     CHECK(alias && !hd_target_begin(alias, NULL) && !hd_targets_bytes());
+    CHECK(!hd_targets_exhausted());
     SDL_DestroySurface(alias);
 
     hd_targets_configure(bytes, 4096);
     CHECK(hd_target_begin(s, NULL) && hd_targets_bytes() == bytes);
     CHECK(!hd_target_begin(panel.surface, NULL) && !hd_targets_bytes() && !hd_target_get(s));
     hd_targets_configure(bytes-1, 4096);
-    CHECK(!hd_target_begin(s, NULL) && !hd_targets_bytes());
+    CHECK(!hd_target_begin(s, NULL) && !hd_targets_bytes() && hd_targets_exhausted());
     hd_targets_configure(bytes, 2*WIDTH-1);
-    CHECK(!hd_target_begin(s, NULL));
+    CHECK(!hd_target_begin(s, NULL) && !hd_targets_exhausted());
     hd_targets_configure(bytes, 4096);
     fail_alloc = true;
-    CHECK(!hd_target_begin(s, NULL));
+    CHECK(!hd_target_begin(s, NULL) && hd_targets_exhausted());
     fail_alloc = false;
     CHECK(!hd_targets_bytes() && !hd_target_begin(s, NULL)); /* suspended */
 
@@ -76,7 +77,7 @@ static void test_targets(void)
         tiny[i] = SDL_CreateSurface(1,1,SDL_PIXELFORMAT_XRGB8888);
         CHECK(tiny[i] && (hd_target_begin(tiny[i], NULL) != NULL) == (i < 16));
     }
-    CHECK(!hd_targets_bytes());
+    CHECK(!hd_targets_bytes() && hd_targets_exhausted());
     for (int i = 0; i < 17; ++i) SDL_DestroySurface(tiny[i]);
 
     hd_targets_configure(4096, 4096);

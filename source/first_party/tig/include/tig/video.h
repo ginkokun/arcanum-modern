@@ -14,7 +14,7 @@ typedef struct HdPublication {
     uint64_t serial, generation, order; /* last successful present; zero serial means none */
     bool hd;
     enum { HD_CLASSIC, HD_READY, HD_INCOMPLETE, HD_REJECTED, HD_OUTPUT,
-        HD_TEXTURE, HD_RESET, HD_HELD, HD_PACK } reason; /* last attempt */
+        HD_TEXTURE, HD_RESET, HD_HELD, HD_PACK, HD_MEMORY } reason; /* last attempt */
 } HdPublication;
 HdPublication tig_video_publication(void);
 bool tig_video_hd_desired(void);

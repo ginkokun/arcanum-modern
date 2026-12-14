@@ -6,6 +6,21 @@ The runner compiles the checked-out Classic world-dispatch, art dispatch and ind
 
 The checked-in transcript comes from unmodified engine functions at fork commit `f6caaf727b6016905e36f5c076b61574b503a1a5`. For an audit, redirect the executable's stdout to a **new temporary file** and diff it; never automatically bless output from candidate code. Independent hand-computed samples guard the golden itself. Tiny geometry and a synthetic object table are not a full scene replay, hardware/compositor capture, or Deck sign-off.
 
+## World publication log (S1)
+
+For an HD-enabled build set `SDL_LOGGING=app=verbose` before launch. Filter SDL output for
+`Graphics generation=` and `world_requested=`. The first present and the final totals
+(when more than one present succeeded) also appear at info level. Ignore `summary=1`
+when counting individual presents. Take differences of snapshots within a generation;
+do not sum cumulative counts. A mode change, logical resize or shutdown ends a generation.
+
+Each successful TIG present with HD requested adds one to `world_requested` and one
+to `world_shown` (HD world) or a Classic fallback: `world_incomplete`, `world_rejected`,
+`world_output`, `world_texture`, `world_pack` or `world_memory` (target pool byte, slot
+or allocation exhaustion). Held or reset attempts do not present. Classic-only runs
+have no world counters. Other layers can report alongside these fields. This is not
+proof that a pack object was sampled. The HD Classic oracle above checks the SDL log.
+
 ## Bounded trace (#02)
 
 Configure with `-DARC_BENCH=ON`, then build `check-bench-trace` and run the executable in a new empty directory. To capture a segment, launch the instrumented game with `ARC_BENCH=1 ARC_BENCH_FILE=/new/path.csv` (parent must exist; default: `arc-bench.csv`). Existing files are never overwritten. Normal builds have no recorder.
