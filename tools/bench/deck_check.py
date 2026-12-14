@@ -163,10 +163,10 @@ def preflight(args):
     need(args.install.is_dir(), "isolated test install is missing")
     identity = {"engine_sha": sha, "engine_binary_sha256": packaged, "package_sha256": digest(package),
                 "fixture_manifest_sha256": spec["fixture_manifest_sha256"],
-                "pack_active_sha256": None, "display": display_mode()}
+                "pack_store_metadata_sha256": None, "display": display_mode()}
     if args.store:
         need(args.store.is_dir(), "pack store is missing")
-        identity["pack_active_sha256"] = tree_fingerprint(args.store)[1]
+        identity["pack_store_metadata_sha256"] = tree_fingerprint(args.store)[1]
     return spec, identity, package, symbol_table(binary), engine
 
 
