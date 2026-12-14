@@ -231,6 +231,9 @@ bool light_init(GameInitInfo* init_info)
 
     light_ambient_palettes_init();
     sub_5022B0(sub_4DE0B0);
+#ifdef ARC_HD_ROUTE
+    tig_route_ambient(sub_4DE0B0);
+#endif
     sub_5022D0();
 
     return true;
