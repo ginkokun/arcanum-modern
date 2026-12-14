@@ -6,8 +6,9 @@ dispatches approved work and checks reports against Done when; she does not
 change plan order or accept work. Claude CLI handles critical-path work, Deck
 checks and Hamburg preparation. Cloud agents handle parallel work and independent
 review; they do not touch the Deck or merge. Local Codex CLI is reserve for
-prepared commands only. Ilya makes decisions, authorizes access and merges, and
-accepts the product; he does not relay reports between agents.
+prepared commands only. Ilya makes decisions, authorizes access and accepts the
+product; he does not relay reports between agents. Holly merges under
+[D-20](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/decisions.md).
 
 ## PR and handoff
 
@@ -22,11 +23,13 @@ copying private logs:
   `git diff "$base...$head"` and record the eventual merge SHA separately.
 - **Evidence:** environment, flags, input/artifact hashes, reproducible CLI
   commands, regression and failure cases, PASS/FAIL/INCONCLUSIVE, CI link.
-- **Review:** a cloud agent other than the author reviews the exact proposed
-  revision. Check the [extension-point rules](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/implementation-plan.md#extension-points-to-keep-open-now) and name the broken rule in any
+- **Review:** an independent cloud agent other than the author, running Astra 6.3
+  high, reviews and approves the exact proposed PR head. Check the [extension-point rules](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/implementation-plan.md#extension-points-to-keep-open-now) and name the broken rule in any
   finding. Require explicit approval, no open blocker/major or failing tests and
   green relevant CI. Recheck base/head before merge; renew review and checks on changes.
-  Only the owner or an explicitly authorized orchestrator merges.
+  Holly merges after exact-head approval and green checks; a PR that changes the
+  research Wiki’s `wiki/decisions.md` still requires Ilya’s authorization. After
+  merging, delete the branch unless open work builds on it. A merge is not acceptance.
 - **Remaining gates:** list unverified checks, next owner, device result and
   Ilya's acceptance separately. Do not infer performance from CI or smoke.
 
