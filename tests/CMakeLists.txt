@@ -12,6 +12,7 @@ set(BENCH_DIR "${root}/build/bench" CACHE PATH "ARC_BENCH=ON build")
 set(WORLDED_DIR "${root}/build/worlded" CACHE PATH "WorldED executables")
 set(PLAN_DIR "${root}/build/source-plan" CACHE PATH "arc-hd and arc-hd.py")
 set(LINUX_ZIP "${root}/dist/ArcanumModern-linux-x64.zip" CACHE FILEPATH "Linux package")
+set(LAUNCHER_TESTS "${root}/build/launcher/launcher-tests-linux" CACHE FILEPATH "Linux launcher test binary")
 set(LINUX_SOURCES_ZIP "${root}/dist/ArcanumModern-dependency-sources-linux-x64.zip"
     CACHE FILEPATH "Matching dependency sources")
 set(WINDOWS_ZIP "${root}/dist/ArcanumModern-windows-x64.zip" CACHE FILEPATH "Windows package")
@@ -68,6 +69,8 @@ register_test(package linux_archive "${Python3_EXECUTABLE}" -B
     tests/test_linux_package.py "${LINUX_ZIP}")
 register_test(package linux_dependency_sources "${Python3_EXECUTABLE}" -B
     tests/test_dependency_source_packages.py "${LINUX_ZIP}" "${LINUX_SOURCES_ZIP}")
+register_test(package linux_launcher_archive "${Python3_EXECUTABLE}" -B
+    tests/check_launcher_archive.py "${LAUNCHER_TESTS}" "${LINUX_ZIP}")
 python_test(package tests/test_windows_package.py "${WINDOWS_ZIP}")
 python_test(worlded tests/test_worlded.py "${WORLDED_DIR}/worlded")
 python_test(worlded tests/test_worlded_gui.py "${WORLDED_DIR}/worlded-gui-check")
