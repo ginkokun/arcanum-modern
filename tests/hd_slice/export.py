@@ -1,5 +1,5 @@
 """Synthetic only. Export every rotation, frame and palette of one eight-rotation ART, then clean up."""
-import hashlib, json, struct, subprocess, sys, tempfile, zlib
+import hashlib, json, os, struct, subprocess, sys, tempfile, zlib
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_worlded import archive
@@ -67,6 +67,17 @@ def decode_png(data):
 
 def tree(path):
     return {str(p.relative_to(path)): sha(p.read_bytes()) for p in sorted(path.rglob('*')) if p.is_file()}
+
+
+def snapshot(path):
+    """lstat view: links and folders are recorded, never followed."""
+    out = {}
+    for base, dirs, files in os.walk(path):
+        for name in dirs + files:
+            p = Path(base) / name
+            rel = p.relative_to(path).as_posix()
+            out[rel] = ('link', os.readlink(p)) if p.is_symlink() else 'dir' if p.is_dir() else sha(p.read_bytes())
+    return out
 
 
 def run(*args, ok=True):
@@ -138,37 +149,70 @@ with tempfile.TemporaryDirectory(prefix='arc-hd-export-synthetic-') as tmp:
     assert run('clean', out) == dict(removed=96) and not out.exists()
     assert 'no .arc-hd-export marker' in run('clean', root, ok=False) and tree(root) == before
 
-    # A foreign file survives, and so does the folder that holds it.
+    # Foreign files and folders survive; only this export's own entries go.
     run('export', out, root, 'Arcanum', KEY, witness, '--owned-local')
     (out / 'rgba/p1/notes.txt').write_bytes(b'mine')
+    (out / 'index/extra').mkdir()
+    (out / 'mine').mkdir()
+    (out / 'mine/x.txt').write_bytes(b'mine')
     assert 'did not create' in run('clean', out, ok=False)
-    assert tree(out) == {'rgba/p1/notes.txt': sha(b'mine')}
-    (out / 'rgba/p1/notes.txt').unlink()
-    for d in (out / 'rgba/p1', out / 'rgba', out): d.rmdir()
+    assert snapshot(out) == {'index': 'dir', 'index/extra': 'dir', 'mine': 'dir', 'mine/x.txt': sha(b'mine'),
+                             'rgba': 'dir', 'rgba/p1': 'dir', 'rgba/p1/notes.txt': sha(b'mine')}, snapshot(out)
+    for p in ('rgba/p1/notes.txt', 'mine/x.txt'): (out / p).unlink()
+    for d in ('rgba/p1', 'rgba', 'index/extra', 'index', 'mine', ''): (out / d).rmdir()
 
-    # A tampered receipt cannot name anything but this export's own images.
-    run('export', out, root, 'Arcanum', KEY, witness, '--owned-local')
-    (out / 'keep.txt').write_bytes(b'mine')
-    receipt = json.loads((out / 'export.json').read_bytes())
-    for bad in ('keep.txt', '../game/arcanum1.dat', '../game/x.png', str(root / 'x.png')):
-        (out / 'export.json').write_text(json.dumps(dict(receipt, files=[bad])))
-        assert 'bad receipt entry' in run('clean', out, ok=False)
-    assert (out / 'keep.txt').read_bytes() == b'mine' and tree(root) == before
-    (out / 'export.json').write_text(json.dumps(receipt))
-    (out / 'keep.txt').unlink()
-    assert run('clean', out) == dict(removed=96) and not out.exists()
-
-    # A folder redirected by a symlink is refused before anything outside OUT is touched.
-    run('export', out, root, 'Arcanum', KEY, witness, '--owned-local')
+    # Every refusal happens before the first change, inside or outside OUT.
     victim = tmp / 'victim'
     (victim / 'r0').mkdir(parents=True)
     (victim / 'r0/0000.png').write_bytes(b'keep')
-    for p in sorted((out / 'rgba/p3').rglob('*'), key=lambda p: -len(p.parts)):
-        p.unlink() if p.is_file() else p.rmdir()
-    (out / 'rgba/p3').rmdir()
-    (out / 'rgba/p3').symlink_to(victim, target_is_directory=True)
-    assert 'redirected path' in run('clean', out, ok=False)
-    assert (victim / 'r0/0000.png').read_bytes() == b'keep'
+    (victim / 'export.json').write_bytes(b'keep')
+    outside = snapshot(victim)
+
+    def relink(path, target):
+        saved = path.read_bytes()
+        path.unlink()
+        path.symlink_to(target)
+        return lambda: (path.unlink(), path.write_bytes(saved))
+
+    def edit(change):
+        path = out / 'export.json'
+        saved = path.read_bytes()
+        path.write_text(json.dumps(change(json.loads(saved))))
+        return lambda: path.write_bytes(saved)
+
+    def swap_folder():
+        (out / 'rgba/p3').rename(tmp / 'p3-saved')
+        (out / 'rgba/p3').symlink_to(victim, target_is_directory=True)
+        return lambda: ((out / 'rgba/p3').unlink(), (tmp / 'p3-saved').rename(out / 'rgba/p3'))
+
+    def drop_receipt():
+        (out / 'export.json').rename(tmp / 'receipt-saved')
+        return lambda: (tmp / 'receipt-saved').rename(out / 'export.json')
+
+    first = 'index/r0/0000.png'
+    cases = [
+        ('export.json is not a regular file', lambda: relink(out / 'export.json', victim / 'export.json')),
+        ('.arc-hd-export is not a regular file', lambda: relink(out / '.arc-hd-export', victim / 'export.json')),
+        (f'{first} is not a regular file', lambda: relink(out / first, victim / 'r0/0000.png')),
+        ('redirected folder: rgba/p3', swap_folder),
+        ('do not match', lambda: edit(lambda m: dict(m, files=m['files'] + ['keep.png']))),
+        ('do not match', lambda: edit(lambda m: dict(m, files=['../game/x.png'] + m['files'][1:]))),
+        ('do not match', lambda: edit(lambda m: dict(m, files=m['files'][::-1]))),
+        ('bad frame entry', lambda: edit(lambda m: dict(m, frames=[dict(m['frames'][0], rotation=9)]))),
+        ('bad frame entry', lambda: edit(lambda m: dict(m, frames=['x']))),
+        ('bad palette slots', lambda: edit(lambda m: dict(m, palettes=[0, '../x']))),
+        ('bad receipt', lambda: edit(lambda m: dict(m, schema='other'))),
+        ('no receipt', drop_receipt),
+    ]
+    run('export', out, root, 'Arcanum', KEY, witness, '--owned-local')
+    for message, setup in cases:
+        undo = setup()
+        state = snapshot(out)
+        assert message in run('clean', out, ok=False), message
+        assert snapshot(out) == state and snapshot(victim) == outside, message
+        undo()
+    assert run('clean', out) == dict(removed=96) and not out.exists()
+    assert snapshot(victim) == outside and tree(root) == before
 
     # An error mid-export removes its own partial output; a killed export stays cleanable.
     fail = ('import runpy,sys,os;ns=runpy.run_path(sys.argv[1]);g=ns["main"].__globals__;w=g["write"];n=[0]\n'
@@ -183,6 +227,28 @@ with tempfile.TemporaryDirectory(prefix='arc-hd-export-synthetic-') as tmp:
             assert 'injected' in p.stderr and not target.exists()
         else:
             assert p.returncode == 9 and not json.loads((target / 'export.json').read_bytes())['complete']
-            assert run('clean', target) == dict(removed=7) and not target.exists()
+            assert run('clean', target) == dict(removed=8) and not target.exists()
+
+    # Receipt publication is atomic: a kill at the final rename keeps the previous receipt usable.
+    kill = ('import runpy,sys,os;ns=runpy.run_path(sys.argv[1]);r=os.replace;n=[0]\n'
+            'def rep(a,b):\n n[0]+=1\n if n[0]==int(sys.argv[2]): os._exit(9)\n r(a,b)\n'
+            'os.replace=rep;sys.exit(ns["main"](sys.argv[3:]))')
+    for step, published in ((1, False), (2, True)):
+        target = tmp / f'publish{step}'
+        p = subprocess.run([sys.executable, '-c', kill, exporter, str(step), 'export', target, root, 'Arcanum', KEY,
+                            witness, '--owned-local'], capture_output=True, text=True, timeout=60)
+        assert p.returncode == 9, p
+        pending = json.loads((target / '.export.json.pending').read_bytes())
+        if published:  # all images written; the old receipt is intact and the new one waits
+            old = json.loads((target / 'export.json').read_bytes())
+            assert not old['complete'] and pending['complete'] and old['files'] == pending['files']
+            assert run('clean', target) == dict(removed=96) and not target.exists()
+        else:  # killed before the first receipt existed: only the marker and the pending file
+            assert sorted(p.name for p in target.iterdir()) == ['.arc-hd-export', '.export.json.pending']
+            assert run('clean', target) == dict(removed=0) and not target.exists()
+    # A torn pending file next to a valid receipt is ours and goes; the receipt still governs.
+    run('export', out, root, 'Arcanum', KEY, witness, '--owned-local')
+    (out / '.export.json.pending').write_bytes(b'{"tor')
+    assert run('clean', out) == dict(removed=96) and not out.exists()
     assert tree(root) == before
 print('arc-hd export: synthetic eight-rotation export and cleanup passed')

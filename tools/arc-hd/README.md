@@ -43,9 +43,12 @@ reader as `build`; with a witness the export is `runtime_verified`. OUT receives
 `export.json`: the scanner's sizes, anchors, offsets, FPS, action frame and palette slots, `frame_ms`,
 the source hash, and the SHA-256 of every image. RGBA images = rotations × frames × palettes; index
 images = rotations × frames. Per-rotation folders keep frame order for sequence models.
-`export.json` lists every file before the first image is written, so `clean` also removes an interrupted
-export. `clean` requires the `.arc-hd-export` marker, deletes only listed images, refuses paths that leave
-OUT, keeps any other file and then exits nonzero. Synthetic check:
+`export.json` lists every file before the first image is written and is replaced atomically
+(`.export.json.pending`, then rename), so an interrupted export keeps a usable receipt and stays cleanable.
+`clean` first validates the whole folder: a regular, non-link marker and receipt owned by the user, a file
+list equal to the one derived from the receipt's frame table, and no linked image or folder. Any mismatch
+refuses before the first change. It then removes only those images, the pending file, its own folders,
+the receipt and the marker; any other entry stays and `clean` exits nonzero. Synthetic check:
 `python3 tests/hd_slice/export.py build/source-plan/arc-hd-export.py build/source-plan/arc-hd`.
 
 ### ART Editor bridge (build tree only)

@@ -10,7 +10,7 @@ from pathlib import Path
 here = Path(__file__).resolve()
 builder = runpy.run_path(str(here.with_name('arc-hd.py')))  # reuse the pilot's reader bridge
 check, sha, samples = builder['check'], builder['sha'], builder['samples']
-MARKER, RECEIPT, SCHEMA = '.arc-hd-export', 'export.json', 'arc-hd-export-1'
+MARKER, RECEIPT, PENDING, SCHEMA = '.arc-hd-export', 'export.json', '.export.json.pending', 'arc-hd-export-1'
 USAGE = 'usage: export OUT ROOT MODULE ART [SHA256@ORIGIN] --owned-local | clean OUT'
 
 
@@ -33,22 +33,41 @@ def rgba(indices, colors):
     return out
 
 
+def names(frames, palettes):
+    """Relative image names derived from the frame table; sequence folders keep frame order."""
+    check(isinstance(palettes, list) and palettes and len(set(palettes)) == len(palettes)
+          and all(type(p) is int and 0 <= p <= 3 for p in palettes), 'bad palette slots')
+    check(isinstance(frames, list) and 0 < len(frames) <= 32768, 'bad frame table')
+    out = []
+    for f in frames:
+        check(isinstance(f, dict), 'bad frame entry')
+        r, n = f.get('rotation'), f.get('frame')
+        check(type(r) is int and type(n) is int and 0 <= r <= 7 and 0 <= n <= 4095, 'bad frame entry')
+        cell = f'r{r}/{n:04d}.png'
+        out.append(('index/' + cell, {str(p): f'rgba/p{p}/' + cell for p in palettes}))
+    return out
+
+
 def layout(meta):
-    """Relative file names; sequence folders keep frame order for temporal models."""
     files = []
-    for f in meta['frames']:
-        cell = f"r{f['rotation']}/{f['frame']:04d}.png"
-        f['index_image'] = 'index/' + cell
-        f['rgba_images'] = {str(p): f'rgba/p{p}/' + cell for p in meta['palettes']}
-        files += [f['index_image'], *f['rgba_images'].values()]
+    for f, (index, colours) in zip(meta['frames'], names(meta['frames'], meta['palettes'])):
+        f['index_image'], f['rgba_images'] = index, colours
+        files += [index, *colours.values()]
     return files
 
 
-def inside(out, rel):
-    """Refuse any path that leaves OUT through a symlink or a '..'."""
-    path = out / rel
-    check(Path(os.path.realpath(path)) == Path(os.path.realpath(out)) / rel, f'redirected path: {rel}')
-    return path
+def folders(files):
+    """Every folder this export creates, deepest first."""
+    dirs = {Path(rel).parents[i].as_posix() for rel in files for i in range(len(Path(rel).parts) - 1)}
+    return sorted(dirs, key=lambda d: (-d.count('/'), d))
+
+
+def regular(path, what):
+    """An existing plain file of ours: not a link, owned by this user where that is known."""
+    st = path.lstat()
+    check(path.is_file() and not path.is_symlink(), f'{what} is not a regular file')
+    check(not hasattr(os, 'getuid') or st.st_uid == os.getuid(), f'{what} belongs to another user')
+    return st
 
 
 def write(path, data):
@@ -57,37 +76,68 @@ def write(path, data):
         f.write(data)
 
 
-def clean(out):
-    """Remove exactly what the receipt lists, then empty folders. Foreign files are kept."""
-    out = Path(out).absolute()
+def publish(out, meta):
+    """Atomic receipt: the previous receipt stays valid until the new one is complete on disk."""
+    tmp = out / PENDING
+    if os.path.lexists(tmp):
+        regular(tmp, PENDING)
+        tmp.unlink()
+    with tmp.open('xb') as f:
+        f.write(json.dumps(meta, indent=1).encode())
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, out / RECEIPT)
+
+
+def owned(out):
+    """Validate the whole folder before anything is changed; return what this export may remove."""
     check(out.is_dir() and not out.is_symlink(), f'not an export folder: {out.name}')
     marker = out / MARKER
-    check(marker.is_file() and not marker.is_symlink() and marker.stat().st_size == 0,
-          f'no {MARKER} marker; refusing to touch {out.name}')
-    receipt = out / RECEIPT
-    files = []
-    if receipt.exists():
+    check(os.path.lexists(marker), f'no {MARKER} marker; refusing to touch {out.name}')
+    check(regular(marker, MARKER).st_size == 0, f'{MARKER} is not empty')
+    receipt, files = out / RECEIPT, []
+    if os.path.lexists(receipt):
+        check(regular(receipt, RECEIPT).st_size <= 64 << 20, 'receipt too large')
         meta = json.loads(receipt.read_bytes())
-        check(meta.get('schema') == SCHEMA and isinstance(meta.get('files'), list), 'bad receipt')
-        files = meta['files']
+        check(isinstance(meta, dict) and meta.get('schema') == SCHEMA, 'bad receipt')
+        files = [rel for index, colours in names(meta.get('frames'), meta.get('palettes'))
+                 for rel in (index, *colours.values())]
+        check(meta.get('files') == files, 'receipt files do not match its frame table')
+    else:  # interrupted before the first receipt was published
+        check({p.name for p in out.iterdir()} <= {MARKER, PENDING}, 'no receipt; refusing to touch other files')
+    for d in folders(files):
+        path = out / d
+        check(not os.path.lexists(path) or (path.is_dir() and not path.is_symlink()), f'redirected folder: {d}')
+    for rel in files:
+        path = out / rel
+        if os.path.lexists(path):
+            regular(path, rel)
+            check(Path(os.path.realpath(path)) == Path(os.path.realpath(out)) / rel, f'redirected path: {rel}')
+    if os.path.lexists(out / PENDING):
+        regular(out / PENDING, PENDING)
+    return files
+
+
+def clean(out):
+    """Remove exactly what this export created. Anything else stays, and clean then exits nonzero."""
+    out = Path(out).absolute()
+    files = owned(out)  # refuses before the first change
     removed = 0
     for rel in files:
-        check(isinstance(rel, str) and rel.endswith('.png') and not Path(rel).is_absolute()
-              and '..' not in Path(rel).parts, f'bad receipt entry: {rel!r}')
-        path = inside(out, rel)
-        if path.is_file():
-            path.unlink()
+        if os.path.lexists(out / rel):
+            (out / rel).unlink()
             removed += 1
-    receipt.unlink(missing_ok=True)
-    marker.unlink()
-    for folder in sorted((p for p in out.rglob('*') if p.is_dir() and not p.is_symlink()),
-                         key=lambda p: -len(p.parts)):
-        if not any(folder.iterdir()):
-            folder.rmdir()
-    left = sorted(str(p.relative_to(out)) for p in out.rglob('*'))
+    (out / PENDING).unlink(missing_ok=True)
+    for d in folders(files):
+        path = out / d
+        if path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+    (out / RECEIPT).unlink(missing_ok=True)
+    (out / MARKER).unlink()  # last: a crash before here leaves a cleanable folder
+    left = sorted(str(p.relative_to(out)) for p in out.iterdir())
     if not left:
         out.rmdir()
-    check(not left, f'kept {len(left)} files this export did not create: {left[:5]}')
+    check(not left, f'kept {len(left)} entries this export did not create: {left[:5]}')
     return dict(removed=removed)
 
 
@@ -116,20 +166,20 @@ def export(out, root, module, art, *rest):
     (out / MARKER).touch(exist_ok=False)
     meta['complete'] = False
     meta['files'] = files  # listed first, so an interrupted export is still cleanable
-    write(out / RECEIPT, json.dumps(meta, indent=1).encode())
+    publish(out, meta)
     try:
         for f, indices in zip(meta['frames'], frames, strict=True):
             w, h = f['logical_size']
             data = png(w, h, 1, indices)
-            write(inside(out, f['index_image']), data)
+            write(out / f['index_image'], data)
             f['index_sha256'] = sha(data)
             f['rgba_sha256'] = {}
             for p, rel in f['rgba_images'].items():
                 data = png(w, h, 4, rgba(indices, colors[int(p)]))
-                write(inside(out, rel), data)
+                write(out / rel, data)
                 f['rgba_sha256'][p] = sha(data)
         meta['complete'] = True
-        (out / RECEIPT).write_bytes(json.dumps(meta, indent=1).encode())
+        publish(out, meta)
     except BaseException:
         try:
             clean(out)
