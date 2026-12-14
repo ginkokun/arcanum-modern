@@ -39,6 +39,7 @@ jobs:
           python3 tests/test_combat_exit.py
           python3 tests/test_map_route.py
           python3 tests/test_world_route.py
+          python3 tests/test_deck_check.py
           python3 tests/test_crash_report.py
           python3 tests/test_line_clipping.py
           python3 tests/test_ce_text.py

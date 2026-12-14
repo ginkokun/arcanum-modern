@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Run inside the check container: start the game and sample its state, read-only."""
+
+import json
+import os
+import struct
+import subprocess
+import sys
+import time
+from contextlib import suppress
+from pathlib import Path
+
+GAME = Path("/game/arcanum-modern")
+
+
+def main():
+    symbols = json.loads(Path("/run/symbols.json").read_text())
+    game = subprocess.Popen([str(GAME), "--renaissance-launcher", "-geometry=1720x720"])
+    Path("/private/app.pid").write_text(f"{game.pid}\n")
+    try:
+        proc = Path(f"/proc/{game.pid}")
+        for _ in range(250):
+            if game.poll() is not None:
+                return game.returncode
+            with suppress(FileNotFoundError):
+                if (proc / "exe").resolve(strict=True) == GAME:
+                    break
+            time.sleep(0.02)
+        base = next(int(line.split("-", 1)[0], 16)
+                    for line in (proc / "maps").read_text().splitlines()
+                    if line.endswith(str(GAME)) and line.split()[2] == "00000000")
+        with (proc / "mem").open("rb", buffering=0) as mem, \
+                Path("/private/state.jsonl").open("x", buffering=1) as out:
+            def read(fmt, name, offset=0):
+                size = struct.calcsize(fmt)
+                return struct.unpack(fmt, os.pread(mem.fileno(), size, base + symbols[name] + offset))
+
+            while game.poll() is None:
+                try:
+                    count, selected = read("<ii", "mainmenu_ui_load_game_window_info", 200)
+                    print(json.dumps({
+                        "ns": time.monotonic_ns(),
+                        "origin": [read("<q", "location_origin_x")[0], read("<q", "location_origin_y")[0]],
+                        "menu": read("<i", "mainmenu_ui_window_type")[0],
+                        "invite": read("<B", "tutorial_invite")[0],
+                        "saves": count, "selected": selected,
+                        "mouse": list(read("<ii", "tig_mouse_state", 28)),
+                        "logical": [read("<i", "hrp_iso_window_width")[0],
+                                    read("<i", "hrp_iso_window_height")[0]],
+                        "scrolling": read("<B", "is_scrolling")[0],
+                        "world_zoom": round(read("<f", "world_zoom")[0], 4),
+                    }), file=out)
+                except (OSError, struct.error):
+                    break
+                time.sleep(0.02)
+    finally:
+        with suppress(ProcessLookupError):
+            if game.poll() is None:
+                game.terminate()
+        game.wait()
+    return game.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

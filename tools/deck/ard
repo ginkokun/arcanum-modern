@@ -500,6 +500,7 @@ usage: ard <command> [args]
   upstream-branch [wt]         pr/<name>: task commits rebased onto upstream (no push)
   drop <wt> [--force]          remove a task worktree and its branch
   play-test [args]             run the test install for manual acceptance
+  deck-check [args]            isolated load + actions + replay check (see deck_check.py --help)
   status                       worktrees, deployments, disk, locks
 EOF
 }
@@ -522,6 +523,8 @@ case "$cmd" in
     upstream-branch) cmd_upstream_branch "$@" ;;
     drop) cmd_drop "$@" ;;
     play-test) cmd_play_test "$@" ;;
+    deck-check) require_test_install; exec python3 -B "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../bench/deck_check.py" \
+        --lock "$ARD_STATE/heavy.lock" --install "$(test_install)" "$@" ;;
     status) cmd_status ;;
     ""|-h|--help|help) usage ;;
     *) usage; exit 2 ;;

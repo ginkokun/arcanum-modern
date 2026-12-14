@@ -22,3 +22,20 @@ For a targeted single-window follow-up, see the [Steam Deck scheduler diagnostic
 5. Collect five matched pairs for each cell before interpreting it. Alternate collection order (AB, BA, …); pass folders in paired A,B order: `python3 tools/bench/compare.py aa route.json A1 B1 A2 B2 A3 B3 A4 B4 A5 B5 > redacted.json`. Only share the table and hashes, never paths, settings, traces, saves or capture images. A clock-bridged v2 recorder is required; an old/incomplete/overflowed capture is not comparable. Never pass disjoint windows from the same process as independent repeats.
 6. Return quantiles (nearest rank), FPS, exclusive stage walls, payload/interval and misses proxy use adjacent successful returns of the selected path within each window: main=2 by default, `--path 1` for TIG/unknown (not necessarily gameplay). Only complete homogeneous intervals enter quantiles. The measured window must be bracketed by successful returns; a boundary gap with >50 ms **inside** the window invalidates the cell rather than hiding a stall. Report the longest clipped edge, all-path gap and time not covered by selected intervals; time outside never enters metrics. Duplicate process clock anchors are rejected even if traces are reserialized. Discontinuities re-prime; map `all_paths_longest_gap_ms` includes other present paths. Output includes per-run metrics, both five-run median/ranges and max absolute paired noise, not pooled samples. `null` = NA; ≥10% of intervals below half a refresh period suppresses the misses proxy (conservative bunching heuristic). Queued returns are not scanout.
 7. Run a separate 30-minute primary-mode warm soak, preserving local first/last five-minute pacing, memory, temperature, swap and supported sensor observations; do not mix soak/sensor logs with short runs. The recorder seals at 30 minutes from launch: use contiguous externally recorded rootless telemetry for the full soak and label any untraced portion NA. On Deck verify Classic parity, focus, expected hits/camera, saves/rollback and stage attribution. Missing hardware, unstable checkpoints or noisy A/A: stop at **baseline pending**, not a GPU go decision.
+
+## One-command Deck check (MRV-796)
+
+```sh
+tools/deck/ard deck-check --engine CHECKOUT --sha FULL_SHA --fixture APPROVED_SAVE \
+    --references PRIVATE_REFERENCES --store VERIFIED_PACK --out NEW_PRIVATE_DIR
+```
+
+It loads the benchmark save in a container (no network, test install layered
+read-only), runs `deck_check_actions.json` twice and prints the engine SHA, display
+mode, live zoom and the world reason counts of each action. `CHECKOUT` must be
+clean and hold a `bench-package.sh` build. `--preflight-only` starts no game.
+`Classic` counts HD requests that were presented as Classic; the engine logs no
+world line for plain Classic mode. Pack lookups and sampled draws are not in this
+log and are reported as N/A. The menu positions assume a 3440x1440 output.
+The output directory holds game-derived data: keep it local. A failed run is not
+retried. The check makes no performance or acceptance claim.
