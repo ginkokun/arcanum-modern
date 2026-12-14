@@ -306,7 +306,7 @@ class Session:
         welcome = pixels(self.references / "welcome.reference.png")
         menu = pixels(self.engine / "game/modern-ui/main-menu.png",
                       "scale=853:480,pad=1147:480:147:0:black")
-        dismissed = []
+        dismissed, visible_since = [], []
 
         def main_menu():
             sample = self.state()
@@ -315,9 +315,13 @@ class Session:
             raw = self.screen()
             shown = max(difference(raw, welcome, ((510, 174, 638, 194), (379, 313, 767, 320)))) < 4
             if shown and sample["invite"] == 1 and not dismissed:
-                self.focus()
-                deck_welcome.dismiss(int(self.window))
-                dismissed.append(True)
+                # A key sent as soon as the dialog appears can be lost. Send one, later.
+                visible_since.append(time.monotonic())
+                if visible_since[-1] - visible_since[0] >= 2:
+                    self.focus()
+                    deck_welcome.dismiss(int(self.window))
+                    dismissed.append(True)
+                    (self.run / "welcome-escape.sent").touch()
                 return False
             scores = difference(raw, menu, ((169, 38, 330, 444), (817, 38, 978, 444), (421, 10, 725, 131)))
             return not shown and sample["invite"] == 0 and sum(scores) / 3 < 22
