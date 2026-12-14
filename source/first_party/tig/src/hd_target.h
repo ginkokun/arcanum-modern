@@ -24,6 +24,7 @@ void hd_targets_configure(size_t bytes, int renderer_axis);
 size_t hd_targets_bytes(void);
 bool hd_targets_enabled(void);
 bool hd_targets_pending(void);
+bool hd_targets_exhausted(void);
 extern bool hd_front_incomplete;
 void hd_seed_front(void);
 extern bool hd_transition;
