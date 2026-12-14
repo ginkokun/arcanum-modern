@@ -49,6 +49,7 @@ if(UNIX OR (WIN32 AND ARC_HD_WINDOWS_KIT))
     endif()
     add_dependencies(arc-hd arc-hd-reader)
     configure_file(../arc-hd/build.py arc-hd.py COPYONLY)
+    configure_file(../arc-hd/export.py arc-hd-export.py COPYONLY)
 endif()
 
 add_executable(worlded src/main.cpp)
