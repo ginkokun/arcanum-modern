@@ -59,6 +59,7 @@ foreach(name IN ITEMS
 )
     python_test(standalone "tests/test_${name}.py")
 endforeach()
+python_test(format tests/test_changed_format.py)
 register_test(standalone tests/test_save_editor.cjs node tests/test_save_editor.cjs)
 register_test(standalone tests/test_deck_review_handoff.sh bash tests/test_deck_review_handoff.sh)
 register_test(standalone tests/test_deck_bench_mounts.sh bash tests/test_deck_bench_mounts.sh)

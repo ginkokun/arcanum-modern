@@ -84,3 +84,20 @@ zoom/startup checks in its own Deck CI step.
 | `test_uap_startup.py` | Reads the absent source file `source/src/ui/modern_uap_startup.c`. |
 | `test_world_zoom.py` | S3 pairs world zoom with its six-display regression. |
 | `test_written_books.py` | The extracted book UI needs the missing `text_line_height` helper. |
+
+## Changed-line formatting
+
+Install clang-format-14 (or set `CLANG_FORMAT` to its executable). From the repository
+root, check committed changes with:
+
+```sh
+python3 tools/check-changed-format.py "$(git merge-base origin/deck/workflow HEAD)"
+python3 tests/test_changed_format.py
+```
+
+The checker compares `BASE [HEAD]` commit blobs, never edits the checkout and uses
+the head's `source/.clang-format` across C, C++, Objective-C, headers and `.inc` files.
+It prints JSON with a checked-line count and 1-based line numbers per file.
+Exit 0 means clean, 1 means format the reported lines, 2 means the check failed.
+Deck CI uses the PR merge base, the push's previous SHA, or the first parent on
+manual dispatch. Deletions and untouched context do not need reformatting.
