@@ -194,6 +194,27 @@ with tempfile.TemporaryDirectory() as tmp:
         assert out["checked_lines"] == 1 and out["exempt_lines"] == 2, out
         unequal_move = merged(begin + tick * 3 + block + tick + end, repeat_base, repeat_upstream)
         sync(unequal_move, {source: [6, 7]}, target=repeat_base, expected=repeat_upstream)
+    # An occurrence after a stable anchor cannot account for a missing
+    # occurrence before it. The restored trailing tick must not hide a move.
+    block = "    n  = 2;\n    total  += 1;\n"
+    for tail in ("    tail();\n", "    tail();\n" * 2):
+        before = revision(body=begin + tick * 3 + tail + end)
+        with_tick = revision(before, body=begin + tick * 3 + tail + tick + end, setting="fork")
+        lit = revision(before, body=begin + tick + block + tick * 2 + tail + end)
+        git("update-ref", ref, lit)
+        clean_tail = merged(begin + tick + block + tick * 2 + tail + tick + end, with_tick, lit)
+        out = sync(clean_tail, {}, target=with_tick, expected=lit)
+        assert out["checked_lines"] == 0 and out["exempt_lines"] == 2, out
+        moved_tail = merged(begin + tick * 2 + block + tick + tail + tick + end, with_tick, lit)
+        out = sync(moved_tail, {source: [5, 6]}, target=with_tick, expected=lit)
+        assert out["checked_lines"] == 2 and out["exempt_lines"] == 0, out
+
+    # Without a common anchor distinguishing two possible source positions,
+    # do not exempt the copy Git picks when the other copy was deleted.
+    duplicate = revision(start, body=bad * 2 + anchors)
+    git("update-ref", ref, duplicate)
+    ambiguous_copy = merged(bad + anchors, base, duplicate)
+    sync(ambiguous_copy, {source: [1]}, expected=duplicate)
     # Unrelated upstream: no exemption, even for an identical blob.
     git("update-ref", ref, revision(body=bad + anchors, setting="unrelated"))
     out = check(1, {source: [1]}, base, clean, "--upstream", ref)

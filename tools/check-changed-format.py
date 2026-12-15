@@ -62,7 +62,7 @@ def numbers(spans):
     return {i for start, count in spans for i in range(start, start + count)}
 
 
-def upstream_windows(rows, upstream_rows):
+def upstream_windows(rows, upstream_rows, *, same_count=False):
     positions = defaultdict(list)
     for i, row in enumerate(upstream_rows):
         positions[row].append(i)
@@ -77,17 +77,17 @@ def upstream_windows(rows, upstream_rows):
         seen[row] += 1
         matches = positions.get(row, ())
         delta = len(matches) - counts[row]
+        if same_count and delta:
+            continue
         first = max(0, rank + min(delta, 0))
         last = min(len(matches) - 1, rank + max(delta, 0))
         if first <= last:
             yield i, matches[first], matches[last]
 
 
-def moved(rows, upstream):
+def crossed(windows):
     # A diff can prefer a moved block over the shorter line it crossed.
-    # Check inversions between occurrence windows, in both directions so
-    # either side of the crossing remains a candidate for formatting.
-    windows = list(upstream_windows(rows, git("cat-file", "blob", upstream).split(b"\n")))
+    # Retain whichever side of an inversion was added relative to BASE.
     high = -1
     for i, first, last in windows:
         if last < high:
@@ -100,7 +100,42 @@ def moved(rows, upstream):
         low = min(low, last)
 
 
-def sync_spans(data, new, spans, upstream):
+def stable_anchors(rows, upstream_rows, base_rows):
+    def exact_occurrences(reference):
+        return {i: first for i, first, _ in upstream_windows(rows, reference, same_count=True)}
+
+    # Establish exact positions in all three versions. Discard anchors
+    # involved in a reorder on either side, instead of picking an arbitrary
+    # subset and treating it as stable.
+    base = exact_occurrences(base_rows)
+    upstream = exact_occurrences(upstream_rows)
+    known = sorted(base.keys() & upstream.keys())
+    base_anchors = [(i, base[i], base[i]) for i in known]
+    upstream_anchors = [(i, upstream[i], upstream[i]) for i in known]
+    disputed = set(crossed(base_anchors)) | set(crossed(upstream_anchors))
+    return [(i - 1, upstream[i]) for i in known if i not in disputed]
+
+
+def uncertain(rows, upstream_rows, base_rows):
+    # Check crossings of the anchors themselves too, not just crossings
+    # inside their intervals.
+    yield from crossed(list(upstream_windows(rows, upstream_rows)))
+
+    # Repeated occurrences on the far side of an agreed anchor cannot make
+    # a relocated line fit the occurrence window on this side.
+    anchors = stable_anchors(rows, upstream_rows, base_rows)
+    anchors.append((len(rows), len(upstream_rows)))
+    start = origin = 0
+    for end, upstream_end in anchors:
+        windows = list(upstream_windows(rows[start:end], upstream_rows[origin:upstream_end]))
+        yield from (start + i for i in crossed(windows))
+        exact = Counter(first for _, first, last in windows if first == last)
+        aligned = {i for i, first, last in windows if first == last and exact[first] == 1}
+        yield from (start + i for i in range(1, end - start + 1) if i not in aligned)
+        start, origin = end + 1, upstream_end + 1
+
+
+def sync_spans(data, new, spans, upstream, old):
     if new == upstream:
         return []
     # Intersect *head positions*, never sets of upstream texts. If Git picks
@@ -110,7 +145,9 @@ def sync_spans(data, new, spans, upstream):
     incoming = numbers(added(upstream, new))
     rows = data.split(b"\n")
     ambiguous = {rows[i - 1] for i in incoming - local}
-    incoming.update(moved(rows, upstream))
+    base_rows = git("cat-file", "blob", old).split(b"\n") if old else ()
+    upstream_rows = git("cat-file", "blob", upstream).split(b"\n")
+    incoming.update(uncertain(rows, upstream_rows, base_rows))
     return [(i, 1) for i in sorted(local) if i in incoming or rows[i - 1] in ambiguous]
 
 
@@ -140,7 +177,7 @@ def changes(base, head, upstream):
             total = sum(count for _, count in spans)
             reference = upstream_blob(upstream, name) if upstream else None
             if reference:
-                spans = sync_spans(data, new, spans, reference)
+                spans = sync_spans(data, new, spans, reference, old if existing and before == name else None)
             yield name, data, spans, total
 
 
