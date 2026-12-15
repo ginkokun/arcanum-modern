@@ -28,7 +28,12 @@ static void render_cursor(void) {}
 static void tig_video_set_cursor_overlay(void (*callback)(void)) { native_cursor=callback!=NULL; }
 static void tig_window_invalidate_rect(const void* rect) { assert(rect==NULL); redraws++; }
 static int mode=INTGAME_MODE_MAIN, rotating=ROTWIN_TYPE_MSG, pending_action=-1;
-static void modern_ui_menu_tick(void) {}
+/* Its first action in the real UI is world_zoom_sync(). */
+static void modern_ui_menu_tick(void) { assert(!enabled || in_game); }
+static void modern_map_route_tick(void) {}
+static bool mainmenu_ui_is_active(void) { return menu; }
+static void follow_walk_tick(void) {}
+static void modern_intgame_cursor_sync(void) {}
 static void world_zoom_sync(void) {}
 static bool tactical_active(void) { return false; }
 static void tactical_tick(void) {}
