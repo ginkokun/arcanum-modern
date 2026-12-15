@@ -1,0 +1,23 @@
+name: Hamburg inference
+on:
+  pull_request:
+    branches: [deck/workflow]
+    paths: ['tools/hamburg-infer/**', '.github/workflows/hamburg-infer.yml']
+  push:
+    branches: [deck/workflow]
+    paths: ['tools/hamburg-infer/**', '.github/workflows/hamburg-infer.yml']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/h4"
+          "$RUNNER_TEMP/h4/bin/python" -m pip install --only-binary=:all: --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.8.0+cpu torchvision==0.23.0+cpu
+          "$RUNNER_TEMP/h4/bin/python" -m pip install --only-binary=:all: -r tools/hamburg-infer/test-requirements.txt
+          OMP_NUM_THREADS=1 "$RUNNER_TEMP/h4/bin/python" -B tools/hamburg-infer/test_infer.py -v
