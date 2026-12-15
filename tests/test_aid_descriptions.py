@@ -45,6 +45,16 @@ code = r'''
 #include <string.h>
 #include <strings.h>
 typedef uint32_t Uint32;
+typedef uint16_t Uint16;
+static char* SDL_UCS4ToUTF8(Uint32 c,char* dst){
+    if(c<128)*dst++=(char)c;
+    else {
+        if(c>=2048){*dst++=(char)(224|(c>>12));*dst++=(char)(128|((c>>6)&63));}
+        else *dst++=(char)(192|(c>>6));
+        *dst++=(char)(128|(c&63));
+    }
+    return dst;
+}
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
 #define SDL_strcasecmp strcasecmp
 /* Model SDL's UTF-8 iterator; the production encoding boundary is below. */
@@ -83,10 +93,11 @@ static const char* label(int n){assert(n>=0);return missing_label?NULL:"Libell\x
 #define modern_intgame_text label
 '''
 code += (UI/'modern_encoding.h').read_text().replace('#include <SDL3/SDL.h>', '')
-code += function('from_game') + '\n' + function('game_text')
+code += function('game_text')
 code += '\n#include "modern_aid.inc"\n'
 code += r'''
 int main(void){
+    game_encoding = parse_game_encoding("windows-1252");
     char out[2000],utf8[8192],roundtrip[8192];
     assert(modern_ui_item_description(1,out,sizeof(out)));
     assert(strstr(out,"Libell\xe9") && strstr(out,"3/3"));

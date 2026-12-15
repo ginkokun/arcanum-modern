@@ -84,14 +84,61 @@ The runner writes original test ART and uses the stock editor recipe to build,
 verify and activate a private v1 store. Only the probe process gets its path in
 `ARC_HD_STORE`. It draws a brown 32×24 scenery marker, switches to a 64×48
 cyan/magenta diagonal pattern, then returns to Classic. A separate copy with a
-corrupt PNG must present Classic with `HD_PACK`. Each run checks all six frames
+corrupt PNG must present Classic with `HD_PACK`. Two further cases compare the
+same two draws with and without a palette override. The runner checks all 12 frames
 via the real TIG window, flip and pre-present SDL software readback, not a mode bit.
 
 Expect exit 0 and one stdout JSON object with `event=synthetic_store_pass`,
-a version, `valid=["classic","detail","classic"]` and
+a version, both `valid` and `pair` equal to `["classic","detail","classic"]`,
+`override=["classic","override-fallback","classic"]` and
 `corrupt=["classic","pack-fallback","classic"]`. For nonzero exit inspect
 stderr, including the failing probe condition. Append `--out NEW_DIRECTORY`
 outside installations to retain the generated fixture (use a fresh directory
 after a failed run); otherwise it is discarded. Do **not** activate this store
 in the game. It matches only the generated source, not a map, and says nothing
 about device performance, actual route coverage or visual acceptance.
+
+### F5 / MRV-779: palette override after a replacement
+
+**Yes for the tested order on a tracked surface: the entire frame falls back.**
+In `pair` and `override`, the first draw leaves cyan and magenta pixels in a
+valid HD target. The second draw is in a disjoint rectangle on the same window.
+With the original palette both replacements reach the output. With an explicit
+palette the target becomes invalid immediately, the pack remains healthy, and
+the flip reports `HD_REJECTED`. The second marker is blue and **every** output
+RGB pixel matches the Classic reference for those two draws, including the
+brown first marker. This is not occlusion or a missing image.
+
+Source trail at `3e22e4b` (paths under `source/`):
+
+- [src/game/object.c](../../source/src/game/object.c#L4486-L4518) recomputes render
+  flags from [src/game/light.c](../../source/src/game/light.c#L1062-L1286)
+  (`sub_4DC210`). One color sets `ORF_20000000`; two select an array instead.
+  [sub_442D90](../../source/src/game/object.c#L4537-L4598) sets
+  `TIG_ART_BLT_PALETTE_OVERRIDE` for `OF_STONED` grayscale or software
+  single-color tint and modifies a per-object palette. The accelerated tint
+  branch uses constant color instead. Don't-light suppresses the tint selector;
+  [add/subtract/multiply](../../source/src/game/object.c#L4420-L4438) clear the
+  override on recompute. This is distinct from a changed ambient palette.
+- [object_setup_blit](../../source/src/game/object.c#L4741-L4788) copies the
+  ordinary world object's flags and palette pointer; special blends can replace
+  those flags. The [queue](../../source/src/game/object.c#L4831-L4884) adds
+  scratch, sorts and calls [tig_window_blit_art](../../source/first_party/tig/src/window.c#L834-L855).
+  Other explicit setters under `src/ui/`: `charedit_ui.c:2603`,
+  `inven_ui.c:3484,3722`, `schematic_ui.c:1382`. Counts alone do not identify
+  which setter ran.
+- Under `first_party/tig/src/`, the override bit (0x8) excludes both the cached
+  [blit](../../source/first_party/tig/src/art.c#L2940-L2945) and
+  [HD pairing](../../source/first_party/tig/src/hd_static.inc#L26-L30).
+  The indexed path (`art.c:3122,3226–3228`) locks and applies the supplied palette.
+  [Legacy writes](../../source/first_party/tig/src/video.c#L602-L623) to the
+  tracked destination [latch rejection and invalidate all targets](../../source/first_party/tig/src/hd_target.c#L176-L208);
+  [publication](../../source/first_party/tig/src/hd_publish.inc#L153-L179)
+  uses the logical frame.
+
+**Real scene still unverified.** The [December 14 snapshot](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/verification.md#evidence-snapshot-2026-12-14)
+counts 38/177 static and 46/112 actor overrides **without** a pack; with the pack
+no replacement was sampled. The fixture injects the flags, not a game scene.
+To settle the real-scene fork, correlate a sampled replacement, a subsequent
+override on that target and the present reason within one frame. Do not infer
+their order or change the plan from these aggregate counts.

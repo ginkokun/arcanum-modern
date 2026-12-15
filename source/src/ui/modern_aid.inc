@@ -94,7 +94,7 @@ bool modern_ui_item_description(int64_t object,char* result,size_t capacity)
     if(!entry)return false;
     char utf8[8192],encoded[8192];
     if(!aid_expand(tr(entry->fr,entry->en),utf8,sizeof(utf8)))return false;
-    /* This API feeds the engine's CP1252 detail capture. Convert only here,
+    /* This API feeds the engine's encoded detail capture. Convert only here,
      * at the UI boundary, and never truncate an existing fallback description. */
     to_game(utf8,encoded,sizeof(encoded));
     size_t length=strlen(encoded);
