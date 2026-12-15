@@ -50,7 +50,7 @@ EXIT = {"matched_repeat": 0, "preflight_only": 0, "invalid": 1,
 SYMBOLS = ("mainmenu_ui_load_game_window_info", "tutorial_invite", "hrp_iso_window_height",
            "hrp_iso_window_width", "location_origin_y", "location_origin_x", "is_scrolling",
            "mainmenu_ui_window_type", "tig_mouse_state", "world_zoom", "tick_start",
-           "SDL_EventLoggingVerbosity", "tig_ping_timestamp")
+           "SDL_EventLoggingVerbosity", "tig_ping_timestamp", "mainmenu_ui_active")
 REFERENCES = ("welcome.reference.png", "single-player.reference.png", "save-picker.reference.png")
 # Camera steps reachable with the arrow keys, from the calibrated pan harness.
 MOVES = (((-24, -12), ("Right", "Down")), ((24, 12), ("Left", "Up")),
@@ -255,10 +255,15 @@ class Session:
             return None
         return found[0] if len(found) == 1 else None
 
-    def wait(self, what, seconds, ready, focused=True):
-        end = min(self.deadline, time.monotonic() + seconds)
-        self.wait_deadline = end
-        while time.monotonic() < end:
+    def wait(self, what, seconds, ready, focused=True, *, raw_clock=False):
+        if raw_clock:
+            clock = lambda: time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+            end = self.wait_deadline_raw_ns = clock() + int(
+                min(seconds, max(0, self.deadline - time.monotonic())) * 1e9)
+        else:
+            clock = time.monotonic
+            end = min(self.deadline, clock() + seconds)
+        while clock() < end:
             if focused:
                 self.focus()
             result = ready()
@@ -286,14 +291,22 @@ class Session:
         sp.run(["xdotool", "mousemove", "--window", self.window, str(x), str(y), "click", "1"],
                check=True, timeout=3)
 
-    def screen(self):
+    def screen(self, *, deadline_raw_ns=None):
         path = self.run / "screen.private.png"
         path.unlink(missing_ok=True)  # A failed capture must not leave an older image to read.
         self.ready()
+        timeout = 10
+        if deadline_raw_ns is not None:
+            remaining = (deadline_raw_ns - time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)) / 1e9
+            if remaining <= 0:
+                raise WaitTimeout("menu deadline reached before capture")
+            timeout = min(timeout, remaining)
         try:
             done = sp.run([sys.executable, "-I", "-B", str(CAPTURE), self.window, str(path)],
-                          stdout=sp.DEVNULL, stderr=sp.PIPE, timeout=10)
+                          stdout=sp.DEVNULL, stderr=sp.PIPE, timeout=timeout)
         except sp.TimeoutExpired as error:
+            if deadline_raw_ns is not None and time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW) >= deadline_raw_ns:
+                raise WaitTimeout("menu deadline reached during capture") from error
             raise Blocked("window capture timed out") from error
         need(done.returncode == 0 and path.is_file(), "window capture failed")
         return pixels(path)
@@ -312,6 +325,10 @@ class Session:
         self.wait("engine startup", 30, lambda: b"Arcanum Modern: startup complete" in self.log_bytes(), False)
         self.wait("a 3440x1440 game window", 15, lambda: self.window_size() == WINDOW, False)
         self.await_welcome()
+        if self.require_welcome:
+            rows = deck_world_log.parse(self.log_bytes())
+            need(rows, "no verified Graphics generation in the menu; no diagnostic navigation")
+            self.menu_generation = rows[-1][1]
         self.click(1720, 573)
         self.await_panel("single player menu", "single-player.reference.png",
                          ((485, 82, 662, 117), (493, 220, 524, 247)),
@@ -339,42 +356,99 @@ class Session:
             return [json.loads(line) for line in path.read_bytes().split(b"\n")[:-1]]
 
         def prepare_escape():
-            baseline = deck_welcome.prepare(self.welcome, self.log_bytes(), history())
-            need(time.monotonic() < self.wait_deadline, "menu deadline reached before Escape")
-            return baseline
+            return deck_welcome.prepare(self.welcome, self.log_bytes(), history())
 
         def main_menu():
             nonlocal baseline
+            deadline = self.wait_deadline_raw_ns
+            self.welcome["deadline_raw_ns"] = deadline
             sample = self.state()
             if not sample or sample["menu"] != 2:
                 return False
-            raw = self.screen()
+            raw = self.screen(deadline_raw_ns=deadline)
+            rendered = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+            if rendered >= deadline:
+                raise WaitTimeout("menu deadline reached during capture")
             shown = max(difference(raw, welcome, ((510, 174, 638, 194), (379, 313, 767, 320)))) < 4
             if shown and sample["invite"] == 1 and baseline is None:
                 # A key sent as soon as the dialog appears can be lost. Send one, later.
                 visible_since.append(time.monotonic())
                 if visible_since[-1] - visible_since[0] >= 2:
                     self.ready()
-                    baseline = deck_welcome.dismiss(int(self.window), self.welcome, prepare_send=prepare_escape)
+                    baseline = deck_welcome.dismiss(int(self.window), self.welcome, prepare_send=prepare_escape,
+                                                    deadline_raw_ns=deadline)
                     (self.run / "welcome-escape.sent").touch()
                 return False
             scores = difference(raw, menu, ((169, 38, 330, 444), (817, 38, 978, 444), (421, 10, 725, 131)))
             if shown or sample["invite"] != 0 or sum(scores) / 3 >= 22:
                 return False
+            if time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW) >= deadline:
+                raise WaitTimeout("menu deadline reached during visual confirmation")
             if baseline is None:
                 self.welcome["outcome"] = "not_shown"
                 need(not visible_since and not self.require_welcome,
                      "welcome not confirmed; no diagnostic navigation")
                 return True
-            deck_welcome.observe(self.welcome, self.log_bytes(), baseline, history(), timed_out=False)
-            return time.monotonic() < self.wait_deadline and self.welcome["outcome"] == "received_dismissed"
+            deck_welcome.observe(self.welcome, self.log_bytes(), baseline, history(),
+                                 deadline_raw_ns=deadline, rendered_raw_ns=rendered)
+            return self.welcome["outcome"] == "received_dismissed"
 
         try:
-            self.wait("the main menu", 25, main_menu)
+            self.wait("the main menu", 25, main_menu, raw_clock=True)
         except WaitTimeout:
-            if baseline is not None and time.monotonic() < self.deadline:
-                deck_welcome.observe(self.welcome, self.log_bytes(), baseline, history(), timed_out=True)
+            if baseline is not None:
+                deck_welcome.observe(self.welcome, self.log_bytes(), baseline, history(),
+                                     deadline_raw_ns=self.wait_deadline_raw_ns)
             raise
+
+    def check_world_entry(self, record):
+        """One short, no-input observation before the diagnostic's action sequence."""
+        gate = record["world_entry"] = {"outcome": "not_observed", "menu_generation": self.menu_generation}
+        observed_at = None
+
+        def gameplay():
+            nonlocal observed_at
+            data = self.log_bytes()
+            log_read_at = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+            sample = self.state()
+            if not sample or sample.get("menu_active") != 0:
+                return False
+            gate.update(logical=sample.get("logical"), zoom=sample.get("world_zoom"))
+            observed = deck_world_log.gameplay(data, self.menu_generation)
+            if observed is None:
+                return False
+            gate.update(observed)
+            if observed_at is None:
+                # Verify the observer subsequently sampled the world, not a stale
+                # size or menu flag from before the first logged gameplay present.
+                observed_at = log_read_at
+            now = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+            if now >= self.wait_deadline_raw_ns:
+                raise WaitTimeout("world evidence arrived after the deadline")
+            if not observed_at < sample.get("raw_ns", 0) <= now:
+                return False
+            if gate["world"]["memory"]:
+                gate["outcome"] = "memory_fallback" if gate["logical"] == [1720, 720] else "zoom_mismatch"
+                raise Blocked(f"diagnostic world gate: {gate['outcome']}")
+            if (gate["logical"], gate["zoom"]) != ([1720, 720], 2.0):
+                gate["outcome"] = "zoom_mismatch"
+                raise Blocked("diagnostic world gate: zoom_mismatch")
+            if gate["post_load"]["requested"] and gate["post_load"]["shown"]:
+                return True
+            return False
+
+        try:
+            self.wait("diagnostic world evidence", 3, gameplay, raw_clock=True)
+        except WaitTimeout as error:
+            if "logical" in gate and (gate["logical"], gate["zoom"]) != ([1720, 720], 2.0):
+                gate["outcome"] = "zoom_mismatch"
+            else:
+                gate["outcome"] = "no_hd_present" if "world" in gate else "no_gameplay_generation"
+            raise Blocked(f"diagnostic world gate: {gate['outcome']}") from error
+        except ValueError as error:
+            gate["outcome"] = "invalid_telemetry"
+            raise Blocked(f"diagnostic world gate: {error}") from error
+        gate["outcome"] = "hd_observed"
 
     def center_pointer(self):
         self.ready()
@@ -536,6 +610,8 @@ exec python3 -B /run/observer.py"""
             record["container_id"] = ident
             child = attach_podman(ident, log)
             session.load_save()
+            if args.runs == 1:
+                session.check_world_entry(record)
             session.actions(spec, steps)
             time.sleep(0.5)
             record["normal_quit"] = session.quit()
@@ -635,6 +711,8 @@ def show(report):
         print(f"run {number} (normal quit: {'yes' if run['normal_quit'] else 'no'}, cleanup: {run['cleanup']})")
         if "welcome" in run:
             print("  welcome: " + json.dumps(run["welcome"]))
+        if "world_entry" in run:
+            print("  world entry: " + json.dumps(run["world_entry"]))
         for step in run["steps"]:
             world, zoom = step.get("world"), step["zoom"]
             if world is None:

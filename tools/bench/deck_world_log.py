@@ -6,6 +6,7 @@ import re
 FIELDS = ("requested", "shown", "incomplete", "rejected", "output", "texture", "pack", "memory")
 _GENERATION = re.compile(r"Graphics generation=(\d+) (.*)")
 _COUNT = re.compile(r"\bworld_([a-z]+)=(\d+)")
+_BEGINNING = re.compile(rb"(?m)^(?:INFO: )?\[Beginning Game\]\r?\n")
 
 
 def reconcile(counts):
@@ -46,6 +47,36 @@ def window(rows, start, end):
                 total[key] += delta[key]
         before[generation] = counts
     return reconcile(total)
+
+
+def gameplay(log, menu_generation):
+    """Keep only one newly observed generation, with actual presents after load."""
+    starts = list(_BEGINNING.finditer(log))
+    if not starts:
+        return None
+    if len(starts) != 1:
+        raise ValueError("ambiguous loaded-game marker")
+    start = starts[0].end()
+    rows = parse(log)
+    newer = [(offset, gen, counts) for offset, gen, counts in rows
+             if offset >= start and gen > menu_generation]
+    if not newer:
+        return None
+    generation = newer[0][1]
+    if any(gen != generation for _, gen, _ in newer):
+        raise ValueError("more than one graphics generation after load")
+    for raw in log[newer[0][0]:].splitlines(keepends=True):
+        if not raw.endswith(b"\n"):
+            continue
+        match = _GENERATION.search(raw.decode("utf-8", "replace").rstrip("\r\n"))
+        if match and "summary=1" not in match.group(2).split() and int(match.group(1)) != generation:
+            raise ValueError("graphics generation changed after the first gameplay present")
+    # Post-load deltas exclude the menu and any presentation during save load.
+    # Also retain the cumulative first gameplay generation, so even an early
+    # memory fallback in that generation blocks the diagnostic.
+    counts = newer[-1][2]
+    post_load = window([row for row in rows if row[1] == generation], start, len(log))
+    return {"generation": generation, "world": counts, "post_load": post_load}
 
 
 def signature(step):

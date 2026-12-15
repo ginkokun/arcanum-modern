@@ -252,6 +252,12 @@ class FakeSession:
         if FakeSession.scenario == "no-load":
             raise deck_check.Blocked("timed out waiting for the main menu")
 
+    def check_world_entry(self, record):
+        record["world_entry"] = {"outcome": "hd_observed"}
+        if FakeSession.scenario == "world-blocker":
+            record["world_entry"]["outcome"] = "memory_fallback"
+            raise deck_check.Blocked("diagnostic world gate: memory_fallback")
+
     def log_bytes(self):
         return self.log.read_bytes()
 
@@ -323,6 +329,13 @@ def whole_runs(root, podman):
         assert report["observation_valid"] and "valid" not in report
     status, report = check(root / "evidence/preflight", extra=("--preflight-only",))
     assert (status, report["outcome"], report["observation_valid"], report["success"]) == (0, "preflight_only", False, False)
+    status, report = check(root / "evidence/stop-before-actions", "world-blocker", extra=("--runs", "1"))
+    assert status == 1 and report["outcome"] == "invalid"
+    assert report["runs"][0]["world_entry"]["outcome"] == "memory_fallback"
+    assert not report["runs"][0]["steps"] and report["runs"][0]["cleanup"] == "verified"
+    status, report = check(root / "evidence/replay-unchanged", "world-blocker")
+    assert status == 0 and report["outcome"] == "matched_repeat"
+    assert all("world_entry" not in run for run in report["runs"])
 
     cases = (("unreconciled", "", 0, "do not add up"), ("empty", "", 0, "empty world window in pan-east"), ("no-quit", "", 0, "did not quit"),
              ("", "", 3, "status 3"), ("", "stuck", 0, "still present"), ("", "foreign", 0, "not verified"),
@@ -384,7 +397,8 @@ def welcome_receipts(root):
 
     def simulate(after, invite, *, before=initial, xfocus=7, tick_start=1000, lose_focus=False,
                  logging=1, end=1200, final_start=1000, sent=True, delayed_tail=b"",
-                 pre=(73, 92), post=(125, 141, 185), clock=1100, expect=None, render=True):
+                 pre=(73, 92), post=(125, 141, 185), clock=1100, expect=None, render=True,
+                 deadline=1210, returned=1120, late_capture=False, command_ok=True):
         session = deck_check_session(root, root, root, float("inf"))
         session.window = "7"
 
@@ -392,7 +406,7 @@ def welcome_receipts(root):
             return re.sub(rb"timestamp=(\d+)", lambda m: b"timestamp=%d" % (int(m[1]) * ms), data)
 
         session.log.write_bytes(timed(before))
-        session.wait_deadline = 35
+        session.wait_deadline_raw_ns = deadline * ms
         state = {"menu": 2, "invite": 1, "tick_start": tick_start * ms if tick_start else None,
                  "event_logging": logging}
         history = root / "state.jsonl"
@@ -401,12 +415,25 @@ def welcome_receipts(root):
                 state.update(raw_ns=t * ms, ping=ping)
                 print(json.dumps(state), file=stream)
         session.state = lambda: state
-        session.screen = lambda: state["invite"] if render else 1
+        now = [1098]
+
+        def capture(*, deadline_raw_ns):
+            assert deadline_raw_ns == deadline * ms
+            if late_capture and now[0] > returned:
+                now[0] = deadline + 1
+            return state["invite"] if render else 1
+
+        def sent_escape(*_args, **_kwargs):
+            now[0] = returned
+
+        session.screen = capture
         session.ready = lambda: None
 
-        def wait(what, seconds, ready):
-            assert (what, seconds) == ("the main menu", 25)
-            assert not ready() and not ready()  # First sighting, then two seconds later.
+        def wait(what, seconds, ready, *, raw_clock):
+            assert (what, seconds, raw_clock) == ("the main menu", 25, True)
+            assert not ready()
+            now[0] = clock
+            assert not ready()  # Second observation, two seconds later.
             with session.log.open("ab") as stream:
                 stream.write(timed(after))
             if lose_focus:
@@ -415,22 +442,24 @@ def welcome_receipts(root):
                 for t, ping in zip((1130, 1150, end), post):
                     state.update(invite=invite, raw_ns=t * ms, ping=ping, tick_start=final_start * ms)
                     print(json.dumps(state), file=stream)
-            if ready():
+            now[0] = end + 1
+            if now[0] < deadline and ready():
                 return
             if delayed_tail:
                 with session.log.open("ab") as stream:
                     stream.write(delayed_tail)
-                if ready():
+                if now[0] < deadline and ready():
                     return
+            now[0] = max(now[0], deadline)
             raise deck_check.WaitTimeout("timed out waiting for the main menu")
 
         session.wait = wait
         with patch.object(deck_check, "pixels", side_effect=[1, 0]), \
                 patch.object(deck_check, "difference", side_effect=lambda a, b, _: [0 if a == b else 99]), \
-                patch.object(time, "monotonic", side_effect=[10, 12, 12, 13, 14, 35]), \
-                patch.object(time, "clock_gettime_ns", side_effect=[clock * ms, 1120 * ms] + [end * ms] * 4), \
+                patch.object(time, "monotonic", side_effect=[10, 12]), \
+                patch.object(time, "clock_gettime_ns", side_effect=lambda _: now[0] * ms), \
                 patch.object(subprocess, "check_output", side_effect=["7\n", f"{xfocus}\n"]) as x, \
-                patch.object(subprocess, "run") as send:
+                patch.object(subprocess, "run", side_effect=sent_escape) as send:
             try:
                 session.await_welcome()
                 passed = True
@@ -441,9 +470,11 @@ def welcome_receipts(root):
             if not sent:
                 send.assert_not_called()
             else:
-                send.assert_called_once_with(["xdotool", "key", "Escape"], check=True, timeout=2)
-                assert session.welcome["send_raw_ns"] == 1100 * ms
-                assert session.welcome["return_raw_ns"] == 1120 * ms
+                send.assert_called_once_with(["xdotool", "key", "Escape"], check=True,
+                                             timeout=min(2, (deadline - clock) / 1000))
+                assert session.welcome["send_raw_ns"] == clock * ms
+                assert session.welcome["return_raw_ns"] == returned * ms
+                assert session.welcome["command_ok"] == command_ok
         assert session.welcome["active"] == 7 and session.welcome["input_focus"] == xfocus
         assert passed == (session.welcome["outcome"] == "received_dismissed")
         assert "SDL EVENT" not in json.dumps(session.welcome)
@@ -464,8 +495,9 @@ def welcome_receipts(root):
     assert simulate(key, 1, post=(110, 110, 110), expect={"alive_at_end": False}) == "loop_not_alive"
     assert simulate(b"", 1, post=(120, 120, 185)) == "loop_not_alive"  # strict > R
     assert simulate(b"", 1, post=(99, 99, 99)) == "loop_not_alive"
-    assert simulate(b"", 1, end=1650, post=(125, 150, 150)) == "inconclusive"  # observer gap
-    assert simulate(key, 1, end=1640, post=(125, 140, 140), expect={"alive_at_end": False}) == "loop_not_alive"
+    assert simulate(b"", 1, end=1650, deadline=1660, post=(125, 150, 150)) == "inconclusive"  # observer gap
+    assert simulate(key, 1, end=1640, deadline=1650,
+                    post=(125, 140, 140), expect={"alive_at_end": False}) == "loop_not_alive"
     assert simulate(b"", 1, post=(125, 124, 185)) == "inconclusive"
     assert simulate(key, 0, post=(125, 151, 185)) == "inconclusive"
     assert simulate(key, 0, post=(125, None, 185)) == "inconclusive"
@@ -473,7 +505,7 @@ def welcome_receipts(root):
     for pre in ((73, 73), (73, None), (73, 96), (73, 72)):
         assert simulate(b"", 1, pre=pre, sent=False) == "inconclusive"
     assert simulate(b"", 1, tick_start=400, sent=False) == "inconclusive"
-    assert simulate(b"", 1, clock=1575, sent=False) == "inconclusive"
+    assert simulate(b"", 1, clock=1575, deadline=1650, sent=False) == "inconclusive"
     assert simulate(key + exposed, 1) == "received_not_dismissed"
     assert simulate(exposed, 1) == "no_confirmed_receipt"
     assert simulate(key + b"SDL EVENT: SDL_EVENT_WINDOW_FOC", 0) == "inconclusive"
@@ -506,6 +538,65 @@ def welcome_receipts(root):
     for broken in (key[:-1], key + key, key.replace(b"=110", b"=bad") + exposed,
                    key.replace(b"=110", b"=201"), focus.replace(b"GAINED", b"LOST") + key):
         assert simulate(broken, 1) == "inconclusive"
+
+    # Neither a late command, capture, or SDL timestamp can qualify.
+    assert simulate(key, 0, returned=1210, command_ok=False) == "inconclusive"
+    assert simulate(key, 0, late_capture=True) == "inconclusive"
+    assert simulate(key.replace(b"=110", b"=156"), 1, deadline=1155) == "inconclusive"
+    # The only extra live ping and apparent invite clearance arrived after the deadline.
+    assert simulate(b"", 1, deadline=1155, post=(125, 125, 185),
+                    expect={"alive_at_end": False, "pings_after_return": 1}) == "loop_not_alive"
+    assert simulate(key, 0, deadline=1125) == "inconclusive"
+
+
+def gameplay_entry(root):
+    """The actual pre-input gate, on synthetic observer and complete log lines only."""
+    menu = line(1, 200, 0, 0, 0, 0, 0, 0, 200)
+    before_load_hd = line(2, 1, 1, 0, 0, 0, 0, 0, 0)
+    marker = b"INFO: [Beginning Game]\n"
+    hd = line(2, 2, 2, 0, 0, 0, 0, 0, 0)
+    pack = line(2, 1, 0, 0, 0, 0, 0, 1, 0)
+    memory = line(2, 1, 0, 0, 0, 0, 0, 0, 1)
+
+    def observed(payload, zoom=2.0, logical=(1720, 720), menu_active=0,
+                 expected="hd_observed"):
+        session = deck_check_session(root, root, root, float("inf"))
+        session.menu_generation = 1
+        session.wait_deadline_raw_ns = 100
+        session.log_bytes = lambda: menu + payload
+        observed_at = iter((1, 4))
+        session.state = lambda: {"menu_active": menu_active, "logical": list(logical),
+                                 "world_zoom": zoom, "raw_ns": next(observed_at)}
+
+        def wait(what, seconds, ready, *, raw_clock):
+            assert (what, seconds, raw_clock) == ("diagnostic world evidence", 3, True)
+            if not ready() and not ready():
+                raise deck_check.WaitTimeout()
+
+        session.wait = wait
+        record = {}
+        n = iter((2, 3, 5, 6))
+        with patch.object(time, "clock_gettime_ns", side_effect=lambda _: next(n)):
+            assert rejected(session.check_world_entry, record) == (expected != "hd_observed")
+        gate = record["world_entry"]
+        assert gate["outcome"] == expected, gate
+        return gate
+
+    gate = observed(before_load_hd + marker + hd)
+    assert gate["generation"] == 2 and gate["post_load"]["shown"] == 1 and gate["world"]["memory"] == 0
+    observed(marker + memory, expected="memory_fallback")
+    observed(memory + marker + line(2, 2, 1, 0, 0, 0, 0, 0, 1), expected="memory_fallback")
+    observed(marker + hd, zoom=1, logical=(3440, 1440), expected="zoom_mismatch")
+    observed(marker + hd, menu_active=1, expected="no_gameplay_generation")
+    observed(marker + hd[:-1], expected="no_gameplay_generation")
+    observed(marker + line(1, 201, 1, 0, 0, 0, 0, 0, 200), expected="no_gameplay_generation")
+    observed(marker + line(2, 400, 400, 0, 0, 0, 0, 0, 0, prefix="summary=1 "),
+             expected="no_gameplay_generation")
+    observed(hd + marker, expected="no_gameplay_generation")
+    observed(marker + hd + line(3, 5, 5, 0, 0, 0, 0, 0, 0), expected="invalid_telemetry")
+    observed(marker + hd + b"Graphics generation=3 desired=Classic presented=Classic reason=0\n",
+             expected="invalid_telemetry")
+    observed(marker + pack, expected="no_hd_present")
 
 
 
@@ -650,6 +741,7 @@ def main():
         zoom_samples(root)
         welcome_preflight(root)
         welcome_receipts(root)
+        gameplay_entry(root)
         window_and_capture(root)
         whole_runs(root, podman)
         capture_failure_cleans_up(root, podman)

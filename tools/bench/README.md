@@ -46,7 +46,9 @@ the bench binary must expose unique `tig_ping_timestamp`, `tick_start` and
 shown, focused window must agree with the test. After 2 seconds of welcome,
 require two distinct, advancing TIG readings in the last 500 ms, on the
 verified SDL clock. Send **one** Escape or stop. No manual input or retry.
-The menu deadline remains 25 seconds.
+The menu deadline remains 25 seconds. The command, Escape, invite clearance
+and visual menu confirmation must all be inside that monotonic-raw deadline;
+post-deadline key or observer data cannot qualify.
 
 Each run's `welcome` records X and SDL window IDs, command status, send and
 return times (CLOCK_MONOTONIC_RAW ns), matching SDL key timestamps (ns since
@@ -77,6 +79,16 @@ The check enables `SDL_EVENT_LOGGING=1` inside the container only. Keep the
 log, detailed observer stream and game data private. For pinned SDL 3.4.8/X11,
 a log offset alone cannot reject buffered input. Verify the SDL timestamps
 and the entire sampled interval; no keyboard attribution is implied.
+
+The one-run diagnostic has a separate pre-action gate. After loading, it gives
+the game up to three seconds for a fresh no-menu sample at zoom 2.0 with a
+1720×720 logical surface and a new graphics generation, distinct from the one
+observed before leaving the menu. It requires positive cumulative deltas for
+`world_requested` and `world_shown` in complete per-present log entries after
+`[Beginning Game]`, and zero `world_memory` in that generation. Summary lines,
+menu counts and the post-quit aggregate do not qualify. `world_entry` records
+the gate outcome, observed zoom and counts. Stop without camera input or timed
+actions if the gate fails. The normal two-run replay has no such HD gate.
 
 Constraints, all checked before anything is written:
 

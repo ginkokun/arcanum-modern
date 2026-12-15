@@ -101,8 +101,9 @@ def prepare(receipt, log, samples):
     return log, start, sample, earlier, len(samples) - 1
 
 
-def dismiss(window, receipt=None, *, prepare_send=None):
+def dismiss(window, receipt=None, *, prepare_send=None, deadline_raw_ns=None):
     """Send once. A successful xdotool command is not an SDL receipt."""
+    timeout = 2
     if receipt is not None:
         receipt.update(outcome="inconclusive", target=window, command_ok=False)
     active = subprocess.check_output(
@@ -126,13 +127,25 @@ def dismiss(window, receipt=None, *, prepare_send=None):
             raise RuntimeError(f"{error}; Escape not sent") from error
         _, start, sample, earlier, _ = baseline
         send = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+        if send >= deadline_raw_ns:
+            receipt["reason"] = "menu deadline reached before Escape"
+            raise RuntimeError("menu deadline reached; Escape not sent")
         if send < sample["raw_ns"] or send - min(earlier, start + sample["ping"] * MS) >= FRESH:
             receipt["reason"] = "stale or misaligned TIG ping"
             raise RuntimeError("TIG and driver clocks disagree; Escape not sent.")
         receipt["send_raw_ns"] = send
-    subprocess.run(["xdotool", "key", "Escape"], check=True, timeout=2)
+        timeout = min(timeout, (deadline_raw_ns - send) / 1e9)
+    try:
+        subprocess.run(["xdotool", "key", "Escape"], check=True, timeout=timeout)
+    except subprocess.SubprocessError:
+        if receipt is not None:
+            receipt["reason"] = "Escape command did not complete successfully within its budget"
+        raise
     if receipt is not None:
-        receipt["return_raw_ns"] = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+        returned = receipt["return_raw_ns"] = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+        if not send <= returned < deadline_raw_ns:
+            receipt["reason"] = "Escape command returned outside the menu deadline"
+            raise RuntimeError(receipt["reason"])
         receipt["command_ok"] = True
         return baseline
     return None
@@ -164,16 +177,32 @@ def read_keys(receipt, log, prefix, start, end):
             raise ValueError("ambiguous Escape receipt")
 
 
-def classify(receipt, log, baseline, samples, timed_out):
+def classify(receipt, log, baseline, samples, deadline, rendered):
     prefix, start, before, _, index = baseline
     send, returned = receipt["send_raw_ns"], receipt["return_raw_ns"]
-    rows = samples[index:]
+    now = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+    if rendered is None:
+        boundary = deadline
+        if not deadline <= now < deadline + FRESH:
+            raise ValueError("missed the menu timeout evidence boundary")
+    else:
+        boundary = rendered
+        if not returned < rendered <= now < deadline:
+            raise ValueError("visual menu confirmation exceeded the deadline")
+    # Post-deadline samples can never make a stalled loop alive or clear the invite.
+    # Truncate after the first excluded sample; don't cherry-pick later rows.
+    rows = []
+    for row in samples[index:]:
+        if type(row.get("raw_ns")) is not int:
+            raise ValueError("invalid observer clock")
+        if row["raw_ns"] >= boundary:
+            break
+        rows.append(row)
     if not rows or rows[0] != before:
         raise ValueError("missing observer baseline")
     pings = list(validated_pings(rows, start))
     end = rows[-1]["raw_ns"]
-    now = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
-    if not receipt.get("command_ok") or not start < send <= returned < end or not 0 <= now - end < FRESH:
+    if not receipt.get("command_ok") or not start < send <= returned < end or not 0 < boundary - end < FRESH:
         raise ValueError("unverified dismissal sample boundary")
     if any(b["raw_ns"] - a["raw_ns"] >= FRESH for a, b in zip(rows, rows[1:])):
         raise ValueError("observer gap during dismissal")
@@ -185,16 +214,16 @@ def classify(receipt, log, baseline, samples, timed_out):
     read_keys(receipt, log, prefix, start, end)
     event = receipt.get("escape_sdl_ns")
     threshold = event if event else returned - start
-    alive = now - start - pings[-1] * MS < FRESH and len({p for p in pings if p * MS > threshold}) >= 2
+    alive = boundary - start - pings[-1] * MS < FRESH and len({p for p in pings if p * MS > threshold}) >= 2
     receipt.update(invite_cleared=cleared is not None, invite_cleared_raw_ns=cleared,
                    pings_after_return=len(after), ping_first_after_return_ms=after[0] if after else None,
                    ping_last_ms=pings[-1], ping_gap_max_ms=max(b - a for a, b in zip(pings, pings[1:])),
                    alive_at_end=alive)
     if cleared is not None:
-        if not event or event >= cleared - start or timed_out:
+        if not event or event >= cleared - start or rendered is None:
             raise ValueError("no confirmed Escape before visual dismissal within the deadline")
         return "received_dismissed"  # Caller already verified the rendered menu.
-    if not timed_out:
+    if rendered is not None:
         raise ValueError("welcome still open")
     if not alive:
         receipt.update(thread_state=rows[-1].get("thread_state"), syscall=rows[-1].get("syscall"))
@@ -202,7 +231,7 @@ def classify(receipt, log, baseline, samples, timed_out):
     return "received_not_dismissed" if event else "no_confirmed_receipt"
 
 
-def observe(receipt, log, baseline, samples, *, timed_out):
+def observe(receipt, log, baseline, samples, *, deadline_raw_ns, rendered_raw_ns=None):
     """Re-evaluate complete evidence; never retain a tentative success or raw log."""
     receipt["outcome"] = "inconclusive"
     for field in ("escape_sdl_ns", "key_up_sdl_ns", "reason", "invite_cleared", "invite_cleared_raw_ns",
@@ -210,7 +239,7 @@ def observe(receipt, log, baseline, samples, *, timed_out):
                   "alive_at_end"):
         receipt.pop(field, None)
     try:
-        receipt["outcome"] = classify(receipt, log, baseline, samples, timed_out)
+        receipt["outcome"] = classify(receipt, log, baseline, samples, deadline_raw_ns, rendered_raw_ns)
     except ValueError as error:
         receipt["reason"] = str(error)
 

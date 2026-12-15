@@ -60,6 +60,7 @@ def main():
                         "ns": time.monotonic_ns(),
                         "origin": [read("<q", "location_origin_x")[0], read("<q", "location_origin_y")[0]],
                         "menu": read("<i", "mainmenu_ui_window_type")[0],
+                        "menu_active": read("<B", "mainmenu_ui_active")[0],
                         "invite": invite,
                         "ping": ping,
                         **(thread_sample(proc) if invite else {}),
