@@ -33,9 +33,14 @@ jobs:
             libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
       - name: Check CTest inventory and unregistered-file regression
         run: |
-          cmake -S tests -B build/ctest
+          cmake -S tests -B build/ctest -DHD_DIR="$PWD/build/linux-x64"
           python3 tests/check_ctest_registry.py build/ctest
           ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/test_ctest_registry[.]py$'
+      - name: Run additional synthetic tests and native world-update checks
+        run: |
+          ctest --test-dir build/ctest --output-on-failure --no-tests=error -j 2 -L '^deck-extra$'
+          cmake --build build/ctest --parallel 2
+          ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^world_update_(codec|state)$'
       - name: Check tactical camera and input handling
         run: |
           python3 tests/test_tactical_camera.py
@@ -133,6 +138,7 @@ jobs:
       - name: Check optional HD v1 manifest reader
         run: |
           cmake -S source -B build/linux-x64 -DARC_HD_SLICE=ON
+          ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/visual_panel/probe[.]c$'
           cmake --build build/linux-x64 --target check-hd-manifest
           python3 tests/hd_slice/manifest.py build/linux-x64/first_party/tig/check-hd-manifest
           cmake --build build/linux-x64 --target check-hd-provenance

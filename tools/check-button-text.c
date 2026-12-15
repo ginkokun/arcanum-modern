@@ -86,6 +86,20 @@ static void check_labels(void)
     SDL_GetRenderClipRect(renderer,&after);assert(!memcmp(&old_clip,&after,sizeof(after)));
     SDL_SetRenderClipRect(renderer,NULL);mouse_x=x;mouse_y=y;
 }
+static void check_large_font(void)
+{
+    /* A large menu font must fit the atlas with both alphabets present. */
+    float saved_density = density;
+    NativeFont large = {0};
+    density = 2880.0f / 900.0f;
+    assert(make_font(&large, book_font_data, 63.0f));
+    assert(large.size == 63.0f && large.density > 0);
+    assert(large.glyphs[glyph_index(0x0401)].xadvance > 0);
+    assert(large.glyphs[glyph_index(0x010D)].xadvance > 0);
+    SDL_DestroyTexture(large.texture);
+    density = saved_density;
+}
+
 static void check_settings(void)
 {
     FILE* file=fopen("modern-ui/settings.ini","w");assert(file);fputs("TextSize=24\n",file);fclose(file);
@@ -343,6 +357,7 @@ int main(int argc,char** argv)
 
     const char* portrait_check=SDL_getenv("ARCANUM_CHECK_PORTRAIT");
     if(portrait_check){check_portrait_in_game(pc,portrait_check);return 0;}
+    check_large_font();
     check_settings();
     const int scales[]={75,100,125,150};
     for(int s=0;s<4;s++){

@@ -42,3 +42,34 @@ Use the [Deck CI](../.github/workflows/deck-ci.yml) build recipes with separate
 output directories for the three engine configurations. The Windows installer
 test (`test-windows-setup.ps1`) is intentionally release-runner-only, never an
 installation step in this suite.
+
+## CI coverage
+
+At `3e22e4b`, 63 of 145 top-level test files had no workflow invocation.
+Deck CI runs 49 of those via the additive `deck-extra` label. It also runs
+the offline community-service handler under that label, both native
+world-update checks and the synthetic visual-panel probe (in the HD build).
+Use `ctest --test-dir build/ctest -N -L '^deck-extra$'` to list the selection;
+drop `-N` and add `--output-on-failure --no-tests=error` to run it.
+The existing platform, packaging and engine checks remain separate.
+
+These 14 files under `tests/` are **not connected by this change**. All remain
+registered and runnable; no failure is marked as a pass. S3 owns the three
+zoom/startup checks in its own Deck CI step.
+
+| File | Reason |
+| --- | --- |
+| `test_aid_descriptions.py` | Compares the real bilingual AID catalogue in `resources/aid/descriptions.json`, not a synthetic fixture. |
+| `test_binding_drag.py` | The SDL key-event stub lacks `mod` and `SDL_KMOD_SHIFT`. |
+| `test_creation_controls.py` | The extracted character editor lacks `modern_charedit_editable` and the top-bar include. |
+| `test_critical_ui.py` | The extracted party rows need `bottom_bar_rect` and `party_row_height` stubs. |
+| `test_display_config.py` | S3 pairs display sizing with its start-up zoom regression. |
+| `test_hud_transitions.py` | S3 updates the incomplete tick harness (missing `modern_map_route_tick`) for first-frame activation. |
+| `test_maintained_spells.py` | The fixture's `MagicTechRunInfo` has no `parent_obj`. |
+| `test_menu_feedback.py` | The extracted button handler calls the unstubbed `modern_pad_menu_pulse`. |
+| `test_play_qol.py` | The fixture omits `map_label_target`, required by the extracted code. |
+| `test_quickslot_hints.py` | The extracted hints now call `tr` without a translation stub. |
+| `test_tutorial_content.py` | Builds the real tutorial pack from sector and script inputs under `resources/tutorial`, not synthetic data. |
+| `test_uap_startup.py` | Reads the absent source file `source/src/ui/modern_uap_startup.c`. |
+| `test_world_zoom.py` | S3 pairs world zoom with its six-display regression. |
+| `test_written_books.py` | The extracted book UI needs the missing `text_line_height` helper. |

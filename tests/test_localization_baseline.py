@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""MRV-735: exercise the no-pack UI and seed synthetic fixtures for later stages."""
+"""MRV-735: no-pack baseline and synthetic L1 encoding checks."""
 import argparse
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+SAMPLES = {'ru': 'ЁЖёж', 'uk': 'ҐЄІЇґєії'}
 PACK = Path('modern-ui/language-packs/ru')
 
 
@@ -30,18 +32,42 @@ def fixtures(out):
           '{402}{Probe PC}{1}{5}{condB}{401}{actB}\n', 'ascii')
     write(PACK / 'interface.tsv', '# synthetic\r\nProbe %d\tПроба ё %d\r\n', 'utf-8')
 
+    for locale, sample in SAMPLES.items():
+        write(Path(locale) / 'probe.mes', f'{{401}}{{{sample}}}\n', 'cp1251')
+        write(Path(locale) / 'probe.dlg', f'{{401}}{{{sample}}}{{1}}{{5}}{{}}{{0}}{{}}\n', 'cp1251')
+        write(Path(locale) / 'probe.tsv', f'Probe\t{sample}\r\n', 'utf-8')
+
 
 def definition(file, name):
     """Use the production bodies, as in test_mes_bounds.py and test_ui_localization.py."""
     src = (ROOT / 'source/src' / file).read_text()
-    match = re.search(r'^(?:bool |const char\* )' + name + r'\([^\n]*\)\n(?:\{[^\n]*\}$|\{\n.*?^\})',
+    match = re.search(r'^(?:static )?(?:bool |void |const char\* )' + name + r'\([^\n]*\)\n(?:\{[^\n]*\}$|\{\n.*?^\})',
                       src, re.M | re.S)
     if not match:
         raise ValueError(f'Cannot extract {name} from {file}')
     return match.group()
 
 
-def check(tmp):
+def sdl_probe(tmp):
+    """Compile the UI boundary with real SDL, using no window or installed font."""
+    ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
+    font = re.search(r'^typedef struct NativeFont \{.*?^\} NativeFont;', ui, re.M | re.S).group()
+    functions = ('load_settings', 'save_settings', 'game_text', 'fold', 'glyph_points', 'text_draw')
+    (tmp / 'display.inc').write_text(font + '\nstatic NativeFont fonts[1];\n' +
+                                     '\n'.join(definition('ui/modern_ui.c', f) for f in functions))
+    flags = os.getenv('L1_SDL_FLAGS')
+    if not flags:
+        flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'sdl3'], text=True)
+    exe = tmp / 'display'
+    subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
+                    '-I', str(tmp), '-I', str(ROOT / 'source/src'),
+                    str(ROOT / 'tests/localization_encoding_probe.c'), '-o', str(exe),
+                    *shlex.split(flags)], check=True)
+    (tmp / 'modern-ui').mkdir()
+    return exe
+
+
+def check(tmp, use_sdl):
     tree = tmp / 'inputs'
     fixtures(tree)
     functions = [('game/mes.c', 'parse_field'), ('game/mes.c', 'parse_entry'),
@@ -64,15 +90,32 @@ def check(tmp):
     assert lines and all(line.endswith(b'\r\n') for line in lines), 'synthetic TSV must use CRLF on every line'
     rows = [line[:-2].decode('utf-8') for line in lines]
     assert [r.split('\t') for r in rows if r and not r.startswith('#')] == [['Probe %d', 'Проба ё %d']]
+    display = sdl_probe(tmp) if use_sdl else None
+    for locale, expected in SAMPLES.items():
+        for kind in ('mes', 'dlg', 'tsv'):
+            path = tree / locale / ('probe.' + kind)
+            if kind == 'tsv':
+                key, raw = path.read_bytes().removesuffix(b'\r\n').split(b'\t')
+                assert key == b'Probe' and raw.decode() == expected
+            else:
+                raw = subprocess.check_output([exe, kind + '-text', path])
+                assert raw.decode('cp1251') == expected
+            if display:
+                # The UI takes UTF-8 labels but the game stores names in its configured encoding.
+                subprocess.run([display, kind, raw, expected, expected.lower(), expected.encode('cp1251')],
+                               cwd=tmp, check=True, env={**os.environ, 'ARCANUM_GAME_ENCODING': ''})
+    if display:
+        print('PASS: RU/UK x MES/DLG/TSV: SDL draw pixels, search and input; settings and fallback')
     print('PASS: no-pack EN/FR/other; two scoped legacy MES files, NPC/PC DLG and UTF-8 TSV fixtures')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--emit-fixtures', type=Path, metavar='NEW_DIRECTORY')
+    parser.add_argument('--sdl', action='store_true', help='also test native SDL3 display, search and input')
     args = parser.parse_args()
     if args.emit_fixtures:
         fixtures(args.emit_fixtures)
     else:
         with tempfile.TemporaryDirectory(prefix='arcanum-lang-baseline-') as directory:
-            check(Path(directory))
+            check(Path(directory), args.sdl)

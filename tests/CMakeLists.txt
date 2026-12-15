@@ -138,5 +138,24 @@ foreach(module launcher uap)
         go -C "${root}/tools/${module}" test ./...)
 endforeach()
 
+# Additional synthetic checks not covered by the original workflow steps.
+# Preserve their standalone label and leave excluded tests runnable (README.md).
+foreach(name IN ITEMS
+    actor_walls always_run_option background_choices background_creation
+    background_effects background_loadout background_name background_profile
+    background_rules campaign_reward combat_defaults combat_hover combat_resources
+    companion_movement companion_traps creation_draft creation_navigation
+    dialog_mouse_release follower_commands follower_lifetime follower_limit
+    follower_pickup follower_references footstep_range hover_details inventory_filters
+    inventory_middle_sort inventory_search_input lock_states manual_companion map_archive
+    mes_bounds native_layout object_combat_exit options_controls portrait_catalogue
+    portrait_image positional_sound_range quest_filters save_delete save_menu
+    script_native_actions scroll_cast tactical_object_lifetime townmap_fog_cache
+    tutorial_start uap_overlays wall_union world_bubbles
+)
+    set_property(TEST "tests/test_${name}.py" APPEND PROPERTY LABELS deck-extra)
+endforeach()
+set_property(TEST tools/community-service/test_handler.py APPEND PROPERTY LABELS deck-extra)
+
 add_subdirectory(world_updates_codec)
 add_subdirectory(world_updates_state)
