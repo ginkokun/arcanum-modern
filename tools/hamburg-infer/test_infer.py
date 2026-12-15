@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import io
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -148,6 +149,25 @@ class TestCLI(unittest.TestCase):
         for name in names:
             recipe = self.verify_pixels(name)["recipe"]
             self.assertEqual(recipe["parameters"]["native_scale"], 4 if name == "lollypop" else 2)
+
+    @unittest.skipUnless(importlib.util.find_spec("spandrel"), "optional spatial CPU integration")
+    def test_spandrel_cli(self):
+        import torch
+        from spandrel.architectures.Compact import Compact
+        fixture(self.src)
+        config = {}
+        for name in models.CANDIDATES["spandrel"]:
+            scale = 4 if name == "lollypop" else 2
+            net = Compact(num_feat=4, num_conv=1, upscale=scale)
+            # Zero residual gives exact nearest output; no downloaded weights.
+            tensors = {k: torch.zeros_like(v) for k, v in net.state_dict().items()}
+            path = self.root / (name + ".pth")
+            torch.save({"params_ema": tensors}, path)
+            config[name] = dict(path=path.name, sha256=models.sha(path.read_bytes()))
+        infer.write(self.cfg, config)
+        self.cli("spandrel", "--weights", self.cfg)
+        for name in config:
+            self.assertEqual(self.verify_pixels(name)["recipe"]["architecture"], "Compact")
 
     def test_window_edges_and_anchor(self):
         cells = [dict(anchor=[-i, 1], logical_size=[8, 8]) for i in range(3)]

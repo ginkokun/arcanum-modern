@@ -18,5 +18,6 @@ jobs:
           persist-credentials: false
       - run: |
           python3 -m venv "$RUNNER_TEMP/h4"
+          "$RUNNER_TEMP/h4/bin/python" -m pip install --only-binary=:all: --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.8.0+cpu torchvision==0.23.0+cpu
           "$RUNNER_TEMP/h4/bin/python" -m pip install --only-binary=:all: -r tools/hamburg-infer/test-requirements.txt
-          "$RUNNER_TEMP/h4/bin/python" -B tools/hamburg-infer/test_infer.py -v
+          OMP_NUM_THREADS=1 "$RUNNER_TEMP/h4/bin/python" -B tools/hamburg-infer/test_infer.py -v
