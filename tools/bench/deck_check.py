@@ -50,7 +50,7 @@ EXIT = {"matched_repeat": 0, "preflight_only": 0, "invalid": 1,
 SYMBOLS = ("mainmenu_ui_load_game_window_info", "tutorial_invite", "hrp_iso_window_height",
            "hrp_iso_window_width", "location_origin_y", "location_origin_x", "is_scrolling",
            "mainmenu_ui_window_type", "tig_mouse_state", "world_zoom", "tick_start",
-           "SDL_EventLoggingVerbosity")
+           "SDL_EventLoggingVerbosity", "tig_ping_timestamp")
 REFERENCES = ("welcome.reference.png", "single-player.reference.png", "save-picker.reference.png")
 # Camera steps reachable with the arrow keys, from the calibrated pan harness.
 MOVES = (((-24, -12), ("Right", "Down")), ((24, 12), ("Left", "Up")),
@@ -218,6 +218,7 @@ class Session:
         self.log, self.window, self.before = run / "game.private.log", None, set()
         self.zoom, self.cursor = None, 0
         self.welcome = {"outcome": "not_observed"}
+        self.require_welcome = False
 
     def state(self, fresh=0.5):
         path = self.run / "state.jsonl"
@@ -256,6 +257,7 @@ class Session:
 
     def wait(self, what, seconds, ready, focused=True):
         end = min(self.deadline, time.monotonic() + seconds)
+        self.wait_deadline = end
         while time.monotonic() < end:
             if focused:
                 self.focus()
@@ -331,8 +333,15 @@ class Session:
                       "scale=853:480,pad=1147:480:147:0:black")
         baseline, visible_since = None, []
 
+        def history():
+            # A writer can be appending the next line. Ignore only that unfinished sample.
+            path = self.run / "state.jsonl"
+            return [json.loads(line) for line in path.read_bytes().split(b"\n")[:-1]]
+
         def prepare_escape():
-            return deck_welcome.prepare(self.welcome, self.log_bytes(), self.state())
+            baseline = deck_welcome.prepare(self.welcome, self.log_bytes(), history())
+            need(time.monotonic() < self.wait_deadline, "menu deadline reached before Escape")
+            return baseline
 
         def main_menu():
             nonlocal baseline
@@ -354,15 +363,17 @@ class Session:
                 return False
             if baseline is None:
                 self.welcome["outcome"] = "not_shown"
+                need(not visible_since and not self.require_welcome,
+                     "welcome not confirmed; no diagnostic navigation")
                 return True
-            deck_welcome.observe(self.welcome, self.log_bytes(), baseline, self.state(), timed_out=False)
-            return self.welcome["outcome"] == "received_dismissed"
+            deck_welcome.observe(self.welcome, self.log_bytes(), baseline, history(), timed_out=False)
+            return time.monotonic() < self.wait_deadline and self.welcome["outcome"] == "received_dismissed"
 
         try:
             self.wait("the main menu", 25, main_menu)
         except WaitTimeout:
             if baseline is not None and time.monotonic() < self.deadline:
-                deck_welcome.observe(self.welcome, self.log_bytes(), baseline, self.state(), timed_out=True)
+                deck_welcome.observe(self.welcome, self.log_bytes(), baseline, history(), timed_out=True)
             raise
 
     def center_pointer(self):
@@ -493,6 +504,7 @@ def launch(args, number, spec, package, symbols, engine, deadline, record):
            check=True, stdout=sp.DEVNULL)
     (run / "symbols.json").write_text(json.dumps(symbols))
     session = Session(run, args.references, engine, deadline)
+    session.require_welcome = args.runs == 1
     record["welcome"] = session.welcome
     session.before = {int(w, 16) for w in re.findall(r"0x[0-9a-f]+", output("xprop", "-root", "_NET_CLIENT_LIST"))}
     script = """unzip -oq /run/candidate.zip -d /game

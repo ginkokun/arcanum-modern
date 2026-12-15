@@ -21,6 +21,8 @@ def events(log):
     if not log.endswith(b"\n"):
         raise ValueError("partial SDL log boundary")
     for line in log.split(b"\n")[:-1]:
+        if b"SDL EVENT:" in line and not line.startswith(b"SDL EVENT: "):
+            raise ValueError("unrecognized SDL log prefix")
         if line.startswith(b"SDL EVENT: SDL_EVENT_WINDOW_"):
             event = WINDOW.fullmatch(line)
             if not event:
@@ -36,15 +38,37 @@ def events(log):
             if down != (state == b"pressed"):
                 raise ValueError("inconsistent SDL keyboard event")
             yield (b"KEY_DOWN" if down else b"KEY_UP"), int(timestamp), int(window), (
-                down and (repeat, scan, key) == (b"false", b"41", b"27"))
+                (repeat, scan, key) == (b"false", b"41", b"27"))
         elif line.startswith(b"SDL EVENT:") and b" (" not in line and (
                 b"SDL_EVENT_WINDOW_FOCUS_GAINED".startswith(line.removeprefix(b"SDL EVENT: "))
                 or b"SDL_EVENT_KEY_DOWN".startswith(line.removeprefix(b"SDL EVENT: "))):
             raise ValueError("truncated SDL evidence")
 
 
-def prepare(receipt, log, sample):
+MS = 1_000_000
+FRESH = 500 * MS
+
+
+def validated_pings(rows, start):
+    """TIG stamps each menu iteration before the SDL pump, in truncated SDL ms."""
+    previous_raw, previous_ping = 0, 0
+    for row in rows:
+        raw, ping = row.get("raw_ns"), row.get("ping")
+        if row.get("event_logging") != 1 or row.get("tick_start") != start:
+            raise ValueError("SDL clock epoch or logging changed")
+        if row.get("menu") != 2 or row.get("invite") not in (0, 1):
+            raise ValueError("unverified menu state")
+        if type(raw) is not int or raw <= previous_raw or type(ping) is not int or not 0 < ping < 2**32:
+            raise ValueError("missing ping or invalid observer clock")
+        if ping < previous_ping or ping * MS > raw - start:
+            raise ValueError("TIG ping decreased or led the SDL clock")
+        previous_raw, previous_ping = raw, ping
+        yield ping
+
+
+def prepare(receipt, log, samples):
     """Prove logging, clock and this one SDL window before spending the one send."""
+    sample = samples[-1] if samples else None
     if not sample or sample.get("menu") != 2 or sample.get("invite") != 1:
         raise ValueError("no fresh welcome flag before Escape")
     start, now = sample.get("tick_start"), sample.get("raw_ns")
@@ -66,7 +90,15 @@ def prepare(receipt, log, sample):
     if shown != {focused} or focused is None:
         raise ValueError("no unique shown and focused SDL window before Escape")
     receipt["sdl_window"] = focused
-    return log, start, now
+    recent = [row for row in samples if row["raw_ns"] > now - FRESH]
+    pings = list(validated_pings(recent, start))
+    if len(set(pings)) < 2 or any(row["raw_ns"] - start - ping * MS >= FRESH
+                                 for row, ping in zip(recent, pings)):
+        raise ValueError("no fresh advancing TIG ping before Escape")
+    receipt["ping_before_send_ms"] = pings[-1]
+    # At the actual send, both observations must still be inside the gate.
+    earlier = max(row["raw_ns"] for row in recent if row["ping"] != pings[-1])
+    return log, start, sample, earlier, len(samples) - 1
 
 
 def dismiss(window, receipt=None, *, prepare_send=None):
@@ -92,9 +124,12 @@ def dismiss(window, receipt=None, *, prepare_send=None):
         except ValueError as error:
             receipt["reason"] = str(error)
             raise RuntimeError(f"{error}; Escape not sent") from error
-        receipt["send_raw_ns"] = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
-        if receipt["send_raw_ns"] < baseline[2]:
-            raise RuntimeError("SDL and driver clocks disagree; Escape not sent.")
+        _, start, sample, earlier, _ = baseline
+        send = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+        if send < sample["raw_ns"] or send - min(earlier, start + sample["ping"] * MS) >= FRESH:
+            receipt["reason"] = "stale or misaligned TIG ping"
+            raise RuntimeError("TIG and driver clocks disagree; Escape not sent.")
+        receipt["send_raw_ns"] = send
     subprocess.run(["xdotool", "key", "Escape"], check=True, timeout=2)
     if receipt is not None:
         receipt["return_raw_ns"] = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
@@ -103,66 +138,81 @@ def dismiss(window, receipt=None, *, prepare_send=None):
     return None
 
 
-def observe(receipt, log, baseline, sample, *, timed_out):
-    """Report only this welcome interval; never put raw log data in the report."""
-    receipt["outcome"] = "inconclusive"
-    receipt.pop("escape_sdl_ns", None)
-    receipt.pop("activity_sdl_ns", None)
-    receipt["reason"] = "unverified dismissal sample"
-    if not receipt.get("command_ok") or not sample or sample.get("menu") != 2:
-        return
-    prefix, start, _ = baseline
-    end, invite = sample.get("raw_ns"), sample.get("invite")
-    send, returned = receipt["send_raw_ns"], receipt["return_raw_ns"]
-    if not end or not start < send <= returned < end or invite not in (0, 1):
-        return
-    receipt["invite_cleared"] = invite == 0
-    receipt["logging_enabled"] = sample.get("event_logging") == 1
-    if not receipt["logging_enabled"] or start != sample.get("tick_start"):
-        receipt["reason"] = "SDL logging or clock epoch changed"
-        return
+def read_keys(receipt, log, prefix, start, end):
+    """Log silence is never evidence that the game loop is alive."""
     if not log.startswith(prefix):
-        receipt["reason"] = "SDL log prefix changed"
-        return
+        raise ValueError("SDL log prefix changed")
+    for name, elapsed, window, escape in events(log[len(prefix):] or b"\n"):
+        if name in LIFECYCLE:
+            raise ValueError("SDL window or focus changed during dismissal")
+        if window != receipt["sdl_window"]:
+            if name in {b"KEY_DOWN", b"KEY_UP", b"EXPOSED"}:
+                raise ValueError("unverified SDL window during dismissal")
+            continue
+        if not 0 < elapsed <= end - start:
+            raise ValueError("SDL event is outside the verified sample boundary")
+        if name not in {b"KEY_DOWN", b"KEY_UP"}:
+            continue
+        if elapsed <= receipt["send_raw_ns"] - start or not escape:
+            raise ValueError("buffered, repeated or unexpected keyboard input")
+        if name == b"KEY_DOWN" and "escape_sdl_ns" not in receipt:
+            receipt["escape_sdl_ns"] = elapsed
+        elif (name == b"KEY_UP" and receipt.get("escape_sdl_ns", elapsed + 1) <= elapsed
+              and "key_up_sdl_ns" not in receipt):
+            receipt["key_up_sdl_ns"] = elapsed
+        else:
+            raise ValueError("ambiguous Escape receipt")
 
-    # X11_GetEventTimestamp uses SDL_GetTicksNS (src/video/x11/SDL_x11events.c:1041).
-    # An offset alone is unsafe: Podman can deliver buffered pre-send logs after
-    # either X focus query. Require both a new record and an in-interval SDL tick.
-    suffix = log[len(prefix):]
-    hits, watermark = [], None
+
+def classify(receipt, log, baseline, samples, timed_out):
+    prefix, start, before, _, index = baseline
+    send, returned = receipt["send_raw_ns"], receipt["return_raw_ns"]
+    rows = samples[index:]
+    if not rows or rows[0] != before:
+        raise ValueError("missing observer baseline")
+    pings = list(validated_pings(rows, start))
+    end = rows[-1]["raw_ns"]
+    now = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
+    if not receipt.get("command_ok") or not start < send <= returned < end or not 0 <= now - end < FRESH:
+        raise ValueError("unverified dismissal sample boundary")
+    if any(b["raw_ns"] - a["raw_ns"] >= FRESH for a, b in zip(rows, rows[1:])):
+        raise ValueError("observer gap during dismissal")
+
+    cleared = next((row["raw_ns"] for row in rows if not row["invite"]), None)
+    if cleared is not None and (cleared <= send or any(r["invite"] for r in rows if r["raw_ns"] > cleared)):
+        raise ValueError("inconsistent welcome transition")
+    after = sorted({ping for ping in pings if ping * MS > returned - start})
+    read_keys(receipt, log, prefix, start, end)
+    event = receipt.get("escape_sdl_ns")
+    threshold = event if event else returned - start
+    alive = now - start - pings[-1] * MS < FRESH and len({p for p in pings if p * MS > threshold}) >= 2
+    receipt.update(invite_cleared=cleared is not None, invite_cleared_raw_ns=cleared,
+                   pings_after_return=len(after), ping_first_after_return_ms=after[0] if after else None,
+                   ping_last_ms=pings[-1], ping_gap_max_ms=max(b - a for a, b in zip(pings, pings[1:])),
+                   alive_at_end=alive)
+    if cleared is not None:
+        if not event or event >= cleared - start or timed_out:
+            raise ValueError("no confirmed Escape before visual dismissal within the deadline")
+        return "received_dismissed"  # Caller already verified the rendered menu.
+    if not timed_out:
+        raise ValueError("welcome still open")
+    if not alive:
+        receipt.update(thread_state=rows[-1].get("thread_state"), syscall=rows[-1].get("syscall"))
+        return "loop_not_alive"
+    return "received_not_dismissed" if event else "no_confirmed_receipt"
+
+
+def observe(receipt, log, baseline, samples, *, timed_out):
+    """Re-evaluate complete evidence; never retain a tentative success or raw log."""
+    receipt["outcome"] = "inconclusive"
+    for field in ("escape_sdl_ns", "key_up_sdl_ns", "reason", "invite_cleared", "invite_cleared_raw_ns",
+                  "pings_after_return", "ping_first_after_return_ms", "ping_last_ms", "ping_gap_max_ms",
+                  "alive_at_end"):
+        receipt.pop(field, None)
     try:
-        for name, elapsed, window, escape in events(suffix or b"\n"):
-            if name in LIFECYCLE:
-                raise ValueError("SDL window or focus changed during dismissal")
-            if window != receipt["sdl_window"]:
-                if name in {b"KEY_DOWN", b"KEY_UP", b"EXPOSED"}:
-                    raise ValueError("unverified SDL window during dismissal")
-                continue
-            if not 0 < elapsed <= end - start:
-                raise ValueError("SDL event is outside the verified sample boundary")
-            if escape and elapsed > send - start:
-                hits.append(elapsed)
-            if name in {b"KEY_DOWN", b"KEY_UP", b"EXPOSED"} and elapsed > returned - start:
-                watermark = max(watermark or 0, elapsed)
+        receipt["outcome"] = classify(receipt, log, baseline, samples, timed_out)
     except ValueError as error:
         receipt["reason"] = str(error)
-        return
-    if len(hits) > 1:
-        receipt["reason"] = "ambiguous Escape receipt"
-        return
-    if hits:
-        receipt["escape_sdl_ns"] = hits[0]
-    if watermark is not None:
-        receipt["activity_sdl_ns"] = watermark
-    if hits and not invite and not timed_out:
-        receipt["outcome"] = "received_dismissed"
-    elif timed_out and invite and watermark is not None:
-        receipt["outcome"] = "received_not_dismissed" if hits else "no_confirmed_receipt"
-    else:
-        receipt["reason"] = "no confirmed Escape/dismissal or post-send activity watermark"
-        return
-    receipt.pop("reason")
-
 
 
 def main():

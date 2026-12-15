@@ -13,6 +13,16 @@ from pathlib import Path
 GAME = Path("/game/arcanum-modern")
 
 
+def thread_sample(proc):
+    """Optional main-thread evidence. Never persist syscall arguments or addresses."""
+    state = number = None
+    with suppress(OSError, IndexError):
+        state = (proc / "stat").read_bytes().rsplit(b") ", 1)[1][:1].decode("ascii", "replace")
+    with suppress(OSError, ValueError, IndexError):
+        number = int((proc / "syscall").read_bytes().split()[0])
+    return {"thread_state": state, "syscall": number}
+
+
 def main():
     symbols = json.loads(Path("/run/symbols.json").read_text())
     launch_raw = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
@@ -40,6 +50,8 @@ def main():
                 try:
                     count, selected = read("<ii", "mainmenu_ui_load_game_window_info", 200)
                     tick_start = read("<Q", "tick_start")[0]
+                    ping = read("<I", "tig_ping_timestamp")[0]
+                    invite = read("<B", "tutorial_invite")[0]
                     raw_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
                     print(json.dumps({
                         "raw_ns": raw_ns,
@@ -48,7 +60,9 @@ def main():
                         "ns": time.monotonic_ns(),
                         "origin": [read("<q", "location_origin_x")[0], read("<q", "location_origin_y")[0]],
                         "menu": read("<i", "mainmenu_ui_window_type")[0],
-                        "invite": read("<B", "tutorial_invite")[0],
+                        "invite": invite,
+                        "ping": ping,
+                        **(thread_sample(proc) if invite else {}),
                         "saves": count, "selected": selected,
                         "mouse": list(read("<ii", "tig_mouse_state", 28)),
                         "logical": [read("<i", "hrp_iso_window_width")[0],

@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/bench"))
+import deck_observer  # noqa: E402
 import deck_check  # noqa: E402
 import deck_guard  # noqa: E402
 import deck_world_log as log  # noqa: E402
@@ -350,6 +352,23 @@ esac
 '''
 
 
+def welcome_preflight(root):
+    """The real preflight symbol gate on controlled nm output; no private binary."""
+    ping = "00001000 B tig_ping_timestamp"
+    others = [f"00002000 B {name}" for name in deck_check.SYMBOLS if name != "tig_ping_timestamp"]
+    for count in (0, 1, 2):
+        with patch.object(deck_check, "output", return_value="\n".join(others + [ping] * count)) as nm:
+            if count == 1:
+                assert deck_check.symbol_table("bench")["tig_ping_timestamp"] == 0x1000
+            else:
+                assert rejected(deck_check.symbol_table, "bench")
+            nm.assert_called_once_with("nm", "bench", timeout=30)
+    assert deck_observer.thread_sample(root) == {"thread_state": None, "syscall": None}
+    (root / "stat").write_text("1 (name with ) parens) S 321 0")
+    (root / "syscall").write_text("202 0x1234 0x5678")
+    assert deck_observer.thread_sample(root) == {"thread_state": "S", "syscall": 202}
+
+
 def welcome_receipts(root):
     """Exercise the real send, parser, timeout/continue decision and private log boundary."""
     focus = (b"SDL EVENT: SDL_EVENT_WINDOW_FOCUS_GAINED (timestamp=10 windowid=14 "
@@ -359,26 +378,43 @@ def welcome_receipts(root):
     exposed = focus.replace(b"FOCUS_GAINED", b"EXPOSED").replace(b"=10", b"=130")
     key = (b"SDL EVENT: SDL_EVENT_KEY_DOWN (timestamp=110 windowid=14 which=0 state=pressed "
            b"repeat=false scancode=41 keycode=27 mod=0x0)\n")
+    ms = 1_000_000
+    up = key.replace(b"KEY_DOWN", b"KEY_UP").replace(b"pressed", b"released").replace(b"=110", b"=118")
     progress = line(1, 200, 0, 0, 0, 0, 0, 0, 200)
 
     def simulate(after, invite, *, before=initial, xfocus=7, tick_start=1000, lose_focus=False,
-                 logging=1, end=1200, final_start=1000, sent=True, delayed_tail=b""):
+                 logging=1, end=1200, final_start=1000, sent=True, delayed_tail=b"",
+                 pre=(73, 92), post=(125, 141, 185), clock=1100, expect=None, render=True):
         session = deck_check_session(root, root, root, float("inf"))
         session.window = "7"
-        session.log.write_bytes(before)
-        state = {"menu": 2, "invite": 1, "tick_start": tick_start, "raw_ns": 1095, "event_logging": logging}
+
+        def timed(data):
+            return re.sub(rb"timestamp=(\d+)", lambda m: b"timestamp=%d" % (int(m[1]) * ms), data)
+
+        session.log.write_bytes(timed(before))
+        session.wait_deadline = 35
+        state = {"menu": 2, "invite": 1, "tick_start": tick_start * ms if tick_start else None,
+                 "event_logging": logging}
+        history = root / "state.jsonl"
+        with history.open("w") as stream:
+            for t, ping in zip((1075, 1095), pre):
+                state.update(raw_ns=t * ms, ping=ping)
+                print(json.dumps(state), file=stream)
         session.state = lambda: state
-        session.screen = lambda: state["invite"]
+        session.screen = lambda: state["invite"] if render else 1
         session.ready = lambda: None
 
         def wait(what, seconds, ready):
             assert (what, seconds) == ("the main menu", 25)
             assert not ready() and not ready()  # First sighting, then two seconds later.
             with session.log.open("ab") as stream:
-                stream.write(after)
+                stream.write(timed(after))
             if lose_focus:
                 raise deck_check.Blocked("the test window lost focus")
-            state.update(invite=invite, raw_ns=end, tick_start=final_start)
+            with history.open("a") as stream:
+                for t, ping in zip((1130, 1150, end), post):
+                    state.update(invite=invite, raw_ns=t * ms, ping=ping, tick_start=final_start * ms)
+                    print(json.dumps(state), file=stream)
             if ready():
                 return
             if delayed_tail:
@@ -391,8 +427,8 @@ def welcome_receipts(root):
         session.wait = wait
         with patch.object(deck_check, "pixels", side_effect=[1, 0]), \
                 patch.object(deck_check, "difference", side_effect=lambda a, b, _: [0 if a == b else 99]), \
-                patch.object(time, "monotonic", side_effect=[10, 12, 35]), \
-                patch.object(time, "clock_gettime_ns", side_effect=[1100, 1120]), \
+                patch.object(time, "monotonic", side_effect=[10, 12, 12, 13, 14, 35]), \
+                patch.object(time, "clock_gettime_ns", side_effect=[clock * ms, 1120 * ms] + [end * ms] * 4), \
                 patch.object(subprocess, "check_output", side_effect=["7\n", f"{xfocus}\n"]) as x, \
                 patch.object(subprocess, "run") as send:
             try:
@@ -406,14 +442,38 @@ def welcome_receipts(root):
                 send.assert_not_called()
             else:
                 send.assert_called_once_with(["xdotool", "key", "Escape"], check=True, timeout=2)
-                assert session.welcome["send_raw_ns"] == 1100
-                assert session.welcome["return_raw_ns"] == 1120
+                assert session.welcome["send_raw_ns"] == 1100 * ms
+                assert session.welcome["return_raw_ns"] == 1120 * ms
         assert session.welcome["active"] == 7 and session.welcome["input_focus"] == xfocus
         assert passed == (session.welcome["outcome"] == "received_dismissed")
         assert "SDL EVENT" not in json.dumps(session.welcome)
+        for name, value in (expect or {}).items():
+            assert session.welcome[name] == value, session.welcome
         return session.welcome["outcome"]
 
-    assert simulate(key, 0) == "received_dismissed"
+    assert simulate(key, 0, expect={"invite_cleared_raw_ns": 1130 * ms}) == "received_dismissed"
+    assert simulate(key.replace(b"=110", b"=135"), 0) == "inconclusive"  # hit after clearance
+    assert simulate(b"prefix: " + key, 1) == "inconclusive"
+    assert simulate(key, 0, render=False) == "inconclusive"
+    assert simulate(key + up, 1, expect={"escape_sdl_ns": 110 * ms, "key_up_sdl_ns": 118 * ms,
+                                        "ping_before_send_ms": 92, "ping_first_after_return_ms": 125,
+                                        "pings_after_return": 3, "ping_last_ms": 185,
+                                        "ping_gap_max_ms": 44, "alive_at_end": True}) == "received_not_dismissed"
+    # Both samples follow the event, not necessarily the xdotool return.
+    assert simulate(key, 1, post=(112, 115, 115)) == "received_not_dismissed"
+    assert simulate(key, 1, post=(110, 110, 110), expect={"alive_at_end": False}) == "loop_not_alive"
+    assert simulate(b"", 1, post=(120, 120, 185)) == "loop_not_alive"  # strict > R
+    assert simulate(b"", 1, post=(99, 99, 99)) == "loop_not_alive"
+    assert simulate(b"", 1, end=1650, post=(125, 150, 150)) == "inconclusive"  # observer gap
+    assert simulate(key, 1, end=1640, post=(125, 140, 140), expect={"alive_at_end": False}) == "loop_not_alive"
+    assert simulate(b"", 1, post=(125, 124, 185)) == "inconclusive"
+    assert simulate(key, 0, post=(125, 151, 185)) == "inconclusive"
+    assert simulate(key, 0, post=(125, None, 185)) == "inconclusive"
+    assert simulate(key, 0, post=(125, 124, 185)) == "inconclusive"
+    for pre in ((73, 73), (73, None), (73, 96), (73, 72)):
+        assert simulate(b"", 1, pre=pre, sent=False) == "inconclusive"
+    assert simulate(b"", 1, tick_start=400, sent=False) == "inconclusive"
+    assert simulate(b"", 1, clock=1575, sent=False) == "inconclusive"
     assert simulate(key + exposed, 1) == "received_not_dismissed"
     assert simulate(exposed, 1) == "no_confirmed_receipt"
     assert simulate(key + b"SDL EVENT: SDL_EVENT_WINDOW_FOC", 0) == "inconclusive"
@@ -421,12 +481,13 @@ def welcome_receipts(root):
     assert simulate(exposed + b"SDL EVENT: SDL_EVENT_KEY_D", 1) == "inconclusive"
     assert simulate(exposed + b"SDL EVENT: SDL_EVENT_KEY_D\n", 1) == "inconclusive"
     assert simulate(progress + key.replace(b"=110", b"=90"), 1) == "inconclusive"
-    assert simulate(key + exposed.replace(b"=130", b"=119"), 1) == "inconclusive"
+    assert simulate(key + exposed.replace(b"=130", b"=119"), 1) == "received_not_dismissed"
+    assert simulate(key + exposed.replace(b"=130", b"=119"), 1, post=(None,) * 3) == "inconclusive"
     assert simulate(exposed, 1, before=initial + key.replace(b"=110", b"=90")) == "no_confirmed_receipt"
     for other in (key.replace(b"=110", b"=90"), key.replace(b"false", b"true"),
                   key.replace(b"41", b"42"), key.replace(b"keycode=27", b"keycode=28"),
                   key.replace(b"KEY_DOWN", b"KEY_UP").replace(b"pressed", b"released")):
-        assert simulate(other + exposed, 1) == "no_confirmed_receipt"
+        assert simulate(other + exposed, 1) == "inconclusive"
     assert simulate(key + exposed.replace(b"windowid=14", b"windowid=99"), 1) == "inconclusive"
     assert simulate(exposed + key.replace(b"windowid=14", b"windowid=99"), 1) == "inconclusive"
     assert simulate(key, 0, xfocus=8, sent=False) == "inconclusive"
@@ -440,7 +501,8 @@ def welcome_receipts(root):
     assert simulate(key, 0, before=shown + focus.replace(b"GAINED", b"LOST"), sent=False) == "inconclusive"
     assert simulate(key, 0, before=initial + shown.replace(b"windowid=14", b"windowid=15"), sent=False) == "inconclusive"
     assert simulate(key, 0, before=initial + b"SDL EVENT: SDL_EVENT_KEY_D", sent=False) == "inconclusive"
-    assert simulate(b"", 1) == "inconclusive"
+    assert simulate(b"", 1) == "no_confirmed_receipt"
+    assert simulate(b"", 1, post=(None,) * 3) == "inconclusive"
     for broken in (key[:-1], key + key, key.replace(b"=110", b"=bad") + exposed,
                    key.replace(b"=110", b"=201"), focus.replace(b"GAINED", b"LOST") + key):
         assert simulate(broken, 1) == "inconclusive"
@@ -490,7 +552,7 @@ def capture_failure_cleans_up(root, podman):
     record = {"steps": [], "normal_quit": False, "exit_code": None, "cleanup": "not needed",
               "container_id": None, "problems": []}
     args = argparse.Namespace(out=root / "evidence/capture", fixture=root / "fixture", references=root / "refs",
-                              install=root / "install", store=None)
+                              install=root / "install", store=None, runs=1)
     args.out.mkdir()
     spec = deck_check.load_actions(deck_check.BENCH / "deck_check_actions.json")
     deck_check.launch(args, 1, spec, root / "package", {}, root / "engine", float("inf"), record)
@@ -586,6 +648,7 @@ def main():
         podman.reset(containers={"b" * 64: {"name": "taken", "label": "other"}})
         assert rejected(deck_guard.check_containers, "image")
         zoom_samples(root)
+        welcome_preflight(root)
         welcome_receipts(root)
         window_and_capture(root)
         whole_runs(root, podman)

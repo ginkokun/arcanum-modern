@@ -40,35 +40,43 @@ log and are reported as N/A. The menu positions assume a 3440x1440 output.
 The output directory holds game-derived data: keep it local. A failed run is not
 retried. The check makes no performance or acceptance claim.
 
-For a single diagnostic pass add `--runs 1`. If the welcome dialog appears,
-the check sends Escape **once** after 2 seconds, only when both the active
-window and raw X input focus match the game and pinned SDL telemetry is usable.
-The 25-second menu deadline is unchanged. Each run's `welcome` receipt records
-X IDs, the send and return boundaries (Linux CLOCK_MONOTONIC_RAW nanoseconds),
-command success, SDL focus ID,
-matching SDL timestamps when present, and whether the invite flag cleared.
+For a single diagnostic pass add `--runs 1`. Run `--preflight-only` first;
+the bench binary must expose unique `tig_ping_timestamp`, `tick_start` and
+`SDL_EventLoggingVerbosity` symbols. Both X focus checks and SDL's single
+shown, focused window must agree with the test. After 2 seconds of welcome,
+require two distinct, advancing TIG readings in the last 500 ms, on the
+verified SDL clock. Send **one** Escape or stop. No manual input or retry.
+The menu deadline remains 25 seconds.
 
-- `received_dismissed`: SDL queued a non-repeat Escape for the focused window
-  after the send and the invite cleared. Only a visually confirmed menu
-  permits navigation.
-- `received_not_dismissed`: that event was logged but the invite remained
-  at timeout and fresh SDL activity after the send command returned was logged.
-  This does not identify which handler consumed the key.
-- `no_confirmed_receipt`: invite remained and a same-window SDL event was
-  logged with a timestamp after the send command returned, without a matching
-  Escape. A graphics row alone has no such timestamp. This is not proof of
-  a transport fault.
-- `inconclusive`: e.g. focus mismatch, a partial log, ambiguous window,
-  unavailable evidence, or no fresh SDL activity while the dialog remains.
-  If SDL focus, clock or logging is unverified before the send, no Escape is sent.
-  `not_shown` skips dismissal; `not_observed` means no menu verdict.
+Each run's `welcome` records X and SDL window IDs, command status, send and
+return times (CLOCK_MONOTONIC_RAW ns), matching SDL key timestamps (ns since
+`tick_start`) and first observed invite clearance (raw ns). The observer reads
+TIG's existing pre-pump timestamp (truncated SDL ms), not the event queue.
+The receipt gives the last pre-send ping, count and first distinct reading
+strictly after command return, last reading, maximum sampled jump (ms) and
+end freshness (<500 ms). These are samples, not an iteration count.
 
-The check enables `SDL_EVENT_LOGGING=1` in the container only. Keep the
-event stream and game data private. For pinned SDL 3.4.8/X11 the observer
-requires unique `SDL_EventLoggingVerbosity` and `tick_start` symbols from the
-bench build to verify logging and align SDL ticks with the send boundary.
-A log offset alone cannot reject buffered input.
-No attribution to a specific keyboard or guarantee of UI handling is implied.
+- `received_dismissed`: SDL logged a matching non-repeat Escape after send,
+  the invite cleared and the rendered menu matched before timeout. Only
+  this outcome allows the diagnostic to proceed.
+- `received_not_dismissed`: the invite stayed up until timeout despite a
+  matching key and two distinct TIG values strictly after the event.
+  This does not identify a handler or directly observe dispatch.
+- `no_confirmed_receipt`: no key lines in the suffix, invite still up at
+  timeout, two distinct TIG values strictly after command return. Neither
+  a silent log nor a moving loop proves a specific transport failure.
+- `loop_not_alive`: insufficient advances after that boundary or stale
+  final TIG stamp at timeout with fresh observer samples. Optional last
+  main-thread state and syscall number (no arguments) are clues, not cause.
+- `inconclusive`: inconsistent telemetry, missing observations, unexpected
+  keys, focus transitions, or no verified event before dismissal.
+  `not_shown` blocks a diagnostic; a normal replay can skip an absent
+  welcome. `not_observed` means no menu verdict.
+
+The check enables `SDL_EVENT_LOGGING=1` inside the container only. Keep the
+log, detailed observer stream and game data private. For pinned SDL 3.4.8/X11,
+a log offset alone cannot reject buffered input. Verify the SDL timestamps
+and the entire sampled interval; no keyboard attribution is implied.
 
 Constraints, all checked before anything is written:
 
