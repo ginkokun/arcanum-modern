@@ -15,6 +15,10 @@ LABEL = "arcanum.deck-check"
 APPROVED_FIXTURE = "5644c3a1afe4f092f05dd1c4036e839162f360f365ecf0fbf7701d375297b768"
 # Characters that would change the meaning of a podman --volume specification.
 UNSAFE = re.compile(r"[:,\n\r\0]")
+# Every Podman call runs on this machine: the flag wins over configuration, and
+# variables that select another service are not passed on.
+PODMAN = ("podman", "--remote=false")
+REMOTE_VARIABLES = ("CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY")
 
 
 class Blocked(RuntimeError):
@@ -24,6 +28,26 @@ class Blocked(RuntimeError):
 def need(condition, message):
     if not condition:
         raise Blocked(message)
+
+
+def local_environment():
+    return {k: v for k, v in os.environ.items() if k not in REMOTE_VARIABLES}
+
+
+def run_podman(*args, timeout=30):
+    return sp.run([*PODMAN, *args], env=local_environment(), stdout=sp.PIPE, stderr=sp.PIPE,
+                  text=True, timeout=timeout)
+
+
+def attach_podman(ident, log):
+    return sp.Popen([*PODMAN, "start", "--attach", ident], env=local_environment(), stdout=log, stderr=log)
+
+
+def check_containers(image):
+    running = run_podman("ps", "--quiet")
+    need(running.returncode == 0, "cannot list containers")
+    need(not running.stdout.strip(), "a container is already running")
+    need(run_podman("image", "exists", image).returncode == 0, "SDK image is missing")
 
 
 def overlaps(a, b):
@@ -108,14 +132,11 @@ class OwnedContainer:
     container alone. Stop and removal address only the verified full ID.
     """
 
-    def __init__(self, podman="podman"):
-        self.podman, self.token, self.id = podman, secrets.token_hex(16), None
-
-    def _run(self, *args, timeout=30):
-        return sp.run([self.podman, *args], stdout=sp.PIPE, stderr=sp.PIPE, text=True, timeout=timeout)
+    def __init__(self):
+        self.token, self.id = secrets.token_hex(16), None
 
     def create(self, options):
-        done = self._run("create", "--label", f"{LABEL}={self.token}", *options, timeout=60)
+        done = run_podman("create", "--label", f"{LABEL}={self.token}", *options, timeout=60)
         need(done.returncode == 0, "podman create failed")
         ident = done.stdout.strip()
         need(re.fullmatch(r"[0-9a-f]{64}", ident), "podman create returned no container ID")
@@ -126,7 +147,7 @@ class OwnedContainer:
         """Remove the owned container and verify that it is gone. Raise if not certain."""
         if self.id is None:
             # Creation may have failed or timed out after the container appeared.
-            found = self._run("ps", "--all", "--no-trunc", "--quiet", "--filter", f"label={LABEL}={self.token}")
+            found = run_podman("ps", "--all", "--no-trunc", "--quiet", "--filter", f"label={LABEL}={self.token}")
             need(found.returncode == 0, "cannot look for a container of this run")
             ids = found.stdout.split()
             if not ids:
@@ -135,15 +156,15 @@ class OwnedContainer:
             self.id = ids[0]
         if not self._exists():
             return
-        seen = self._run("inspect", "--type", "container", "--format",
-                         f'{{{{.Id}}}} {{{{index .Config.Labels "{LABEL}"}}}}', self.id)
+        seen = run_podman("inspect", "--type", "container", "--format",
+                          f'{{{{.Id}}}} {{{{index .Config.Labels "{LABEL}"}}}}', self.id)
         need(seen.returncode == 0 and seen.stdout.split() == [self.id, self.token],
              f"ownership of container {self.id} is not verified; it was not touched")
-        self._run("stop", "--time", "3", self.id)
-        self._run("rm", "--force", self.id)
+        run_podman("stop", "--time", "3", self.id)
+        run_podman("rm", "--force", self.id)
         need(not self._exists(), f"container {self.id} is still present")
 
     def _exists(self):
-        code = self._run("container", "exists", self.id).returncode
+        code = run_podman("container", "exists", self.id).returncode
         need(code in (0, 1), f"cannot tell whether container {self.id} exists")
         return code == 0

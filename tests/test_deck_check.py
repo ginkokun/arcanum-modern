@@ -4,6 +4,7 @@
 No game, display, container engine or private file is used; `podman` is a fake.
 """
 
+import argparse
 import contextlib
 import hashlib
 import io
@@ -12,6 +13,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,11 +22,17 @@ import deck_check  # noqa: E402
 import deck_guard  # noqa: E402
 import deck_world_log as log  # noqa: E402
 
+# whole_runs replaces these attributes.
+deck_check_session, deck_check_output = deck_check.Session, deck_check.output
+
 FAKE_PODMAN = r'''#!/usr/bin/env python3
 import json, os, sys
 path = os.environ["FAKE_PODMAN"]
 state = json.load(open(path))
 args = sys.argv[1:]
+if args.pop(0) != "--remote=false" or any(k in os.environ for k in
+        ("CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY")):
+    sys.exit(99)
 state["calls"].append(args)
 command, code, mode = args[0], 0, state["mode"]
 containers = state["containers"]
@@ -40,6 +48,10 @@ if command == "create":
             code = 125
         else:
             print(ident)
+elif command == "ps" and "--filter" not in args:
+    print("\n".join(containers))
+elif command == "image":
+    pass
 elif command == "ps":
     want = args[args.index("--filter") + 1].rsplit("=", 1)[1]
     print("\n".join(i for i, c in containers.items() if c["label"] == want))
@@ -231,7 +243,11 @@ class FakeSession:
             if not (FakeSession.scenario == "empty" and action["name"] == "pan-east"):
                 total += 1
                 with self.log.open("ab") as stream:
-                    stream.write(line(1, total, total, 0, 0, 0, 0, 0, 0))
+                    seen = total - 1 if FakeSession.scenario == "unreconciled" else total
+                    if FakeSession.scenario == "differs" and "run-2" in str(self.log):
+                        stream.write(line(1, total, total - 1, 0, 0, 0, 0, 0, 1))
+                    else:
+                        stream.write(line(1, total, seen, 0, 0, 0, 0, 0, 0))
             steps.append({"name": action["name"], "op": action["op"], "origin": [0, 0], "logical": [1720, 720],
                           "zoom": {"engine_world_zoom": 2.0, "output_per_logical_x": 2.0,
                                    "output_per_logical_y": 2.0},
@@ -253,19 +269,20 @@ def whole_runs(root, podman):
     deck_guard.mount_source = lambda path: "/dev/sda1"
     os.environ["XAUTHORITY"] = str(root / "lock")
 
-    def check(out, scenario="", mode="", exit=0):
+    def check(out, scenario="", mode="", exit=0, extra=()):
         FakeSession.scenario = scenario
         podman.reset(mode, exit)
         argv = ["--engine", root / "engine", "--sha", "0" * 40, "--fixture", root / "fixture",
                 "--references", root / "refs", "--install", root / "install", "--lock", root / "lock",
-                "--protected", root / "game", "--out", out]
+                "--protected", root / "game", "--out", out, *extra]
         with contextlib.redirect_stdout(io.StringIO()):
             status = deck_check.main([str(a) for a in argv])
         path = Path(out) / "report.json"
         return status, json.loads(path.read_text()) if path.is_file() else None
 
     status, report = check(root / "evidence/good")
-    assert status == 0 and report["valid"] and report["repeat_mismatches"] == [], report
+    assert status == 0 and report["success"] and report["repeat_mismatches"] == [], report
+    assert report["outcome"] == "matched_repeat" and report["observation_valid"]
     assert [r["cleanup"] for r in report["runs"]] == ["verified", "verified"]
 
     old = (root / "evidence/good/report.json").read_bytes()
@@ -277,19 +294,140 @@ def whole_runs(root, podman):
         status, report = check(out)
         assert status == 1 and report is None and not out.exists(), "nothing written"
 
-    cases = (("empty", "", 0, "empty world window in pan-east"), ("no-quit", "", 0, "did not quit"),
+    for name, scenario, extra, expected, code in (
+            ("differs", "differs", (), "valid_observation_mismatch", 3),
+            ("one", "", ("--runs", "1"), "incomplete_one_run", 4)):
+        status, report = check(root / f"evidence/{name}", scenario, extra=extra)
+        assert (status, report["outcome"], report["success"]) == (code, expected, False), report
+        assert report["observation_valid"] and "valid" not in report
+    status, report = check(root / "evidence/preflight", extra=("--preflight-only",))
+    assert (status, report["outcome"], report["observation_valid"], report["success"]) == (0, "preflight_only", False, False)
+
+    cases = (("unreconciled", "", 0, "do not add up"), ("empty", "", 0, "empty world window in pan-east"), ("no-quit", "", 0, "did not quit"),
              ("", "", 3, "status 3"), ("", "stuck", 0, "still present"), ("", "foreign", 0, "not verified"),
              ("no-load", "", 0, "main menu"), ("interrupt", "", 0, "KeyboardInterrupt"),
              ("no-load", "stuck", 0, "main menu"))
     for number, (scenario, mode, exit, expected) in enumerate(cases):
         status, report = check(root / f"evidence/bad-{number}", scenario, mode, exit)
-        assert status == 1 and report and not report["valid"], (scenario, mode)
+        assert status == 1 and report["outcome"] == "invalid", (scenario, mode)
+        assert not report["observation_valid"] and not report["success"]
         assert len(report["runs"]) == 1 and report["repeat_mismatches"] is None
         assert any(expected in p for p in report["problems"]), report["problems"]
-        if scenario != "no-load":
+        if scenario not in ("no-load", "unreconciled"):
             assert report["runs"][0]["steps"], "what was seen is kept"
         if mode:
             assert report["runs"][0]["cleanup"] == "failed" and report["runs"][0]["container_id"] == "a" * 64
+
+
+FAKE_XDOTOOL = r'''#!/bin/sh
+echo "$1" >> "$FAKE_XDOTOOL.calls"
+case "$1" in
+    getactivewindow) echo 7 ;;
+    getwindowgeometry) cat "$FAKE_XDOTOOL" ;;
+esac
+'''
+
+
+def window_and_capture(root):
+    """No capture or input unless the window is exact; a dying capture is only an error."""
+    (root / "bin/xdotool").write_text(FAKE_XDOTOOL)
+    (root / "bin/xdotool").chmod(0o755)
+    geometry = root / "geometry"
+    os.environ["FAKE_XDOTOOL"] = str(geometry)
+    calls = root / "geometry.calls"
+    marker = root / "captured"
+    child = root / "capture.py"
+    child.write_text(f"import os, pathlib\npathlib.Path({str(marker)!r}).touch()\nos.abort()\n")
+    session = deck_check.Session(root, root, root, float("inf"))
+    session.window = "7"
+    real, deck_check.CAPTURE = deck_check.CAPTURE, child
+    for text in ("WIDTH=1720\nHEIGHT=720\n", "WIDTH=3440\nHEIGHT=1439\n", "WIDTH=3440\n", ""):
+        geometry.write_text(text)
+        calls.write_text("")
+        for action in (session.screen, lambda: session.click(1, 1), session.center_pointer, session.quit):
+            assert rejected(action), text
+        assert not marker.exists()
+        assert set(calls.read_text().split()) == {"getactivewindow", "getwindowgeometry"}, "no input was sent"
+    geometry.write_text("WIDTH=3440\nHEIGHT=1440\n")
+    (root / "screen.private.png").write_bytes(b"stale")
+    assert rejected(session.screen) and marker.exists()
+    assert not (root / "screen.private.png").exists()
+    deck_check.CAPTURE = real
+
+
+def capture_failure_cleans_up(root, podman):
+    """The real capture path fails inside a whole run; the container is still removed."""
+    class Failing(FakeSession):
+        def load_save(self):
+            session = deck_check_session(self.log.parent, root, root, float("inf"))
+            session.window = "7"
+            session.screen()
+
+    (root / "geometry").write_text("WIDTH=3440\nHEIGHT=1440\n")
+    deck_check.Session, real = Failing, deck_check.CAPTURE
+    deck_check.output = lambda *c, **k: "" if c[0] == "xprop" else deck_check_output(*c, **k)
+    deck_check.CAPTURE = root / "capture.py"
+    podman.reset()
+    record = {"steps": [], "normal_quit": False, "exit_code": None, "cleanup": "not needed",
+              "container_id": None, "problems": []}
+    args = argparse.Namespace(out=root / "evidence/capture", fixture=root / "fixture", references=root / "refs",
+                              install=root / "install", store=None)
+    args.out.mkdir()
+    spec = deck_check.load_actions(deck_check.BENCH / "deck_check_actions.json")
+    deck_check.launch(args, 1, spec, root / "package", {}, root / "engine", float("inf"), record)
+    deck_check.CAPTURE = real
+    assert "window capture failed" in record["problems"] and record["cleanup"] == "verified", record
+    assert not podman.state()["containers"]
+
+
+def zoom_samples(root):
+    """Every recorded sample counts, including the ones inside a pan that were never polled."""
+    def sample(zoom=2.0, logical=(1720, 720)):
+        return {"ns": time.monotonic_ns(), "origin": [0, 0], "world_zoom": zoom, "logical": list(logical)}
+
+    class Panning(deck_check_session):
+        def __init__(self, run, inside):
+            super().__init__(run, run, run, float("inf"))
+            self.inside = inside
+
+        def record(self, *samples):
+            with (self.run / "state.jsonl").open("a") as stream:
+                stream.writelines(json.dumps(s) + "\n" for s in samples)
+
+        def focus(self):
+            pass
+
+        ready = center_pointer = focus
+
+        def live(self):
+            current = sample()
+            self.record(current)
+            return current
+
+        def pan(self, target):
+            if target != (0, 0):
+                self.record(sample(), *self.inside, sample())
+
+    spec = {"start_origin": [0, 0], "settle_s": 0, "actions": [{"name": "pan-east", "op": "pan", "to": [-100, 0]}]}
+    cases = (([], None), ([sample(1.0, (3440, 1440))], "zoom changed"), ([sample(1.5)], "does not match"),
+             ([sample(float("nan"))], "no usable zoom"), ([sample(2.0, (0, 720))], "no usable zoom"),
+             ([{"ns": 0}], "no usable zoom"))
+    for number, (inside, expected) in enumerate(cases):
+        run = root / f"zoom-{number}"
+        run.mkdir()
+        session, steps = Panning(run, inside), []
+        session.record(sample())
+        if expected is None:
+            session.actions(spec, steps)
+            assert steps[0]["zoom_samples"] >= 4
+            continue
+        try:
+            session.actions(spec, steps)
+        except deck_check.Blocked as error:
+            assert expected in str(error) and "during pan-east" in str(error), error
+        else:
+            raise AssertionError(expected)
+        assert not steps
 
 
 def ard_pins(root):
@@ -322,7 +460,16 @@ def main():
         receipts(root)
         podman = Podman(root)
         ownership(podman)
+        os.environ.update(CONTAINER_HOST="ssh://synthetic.invalid", CONTAINER_CONNECTION="synthetic",
+                          CONTAINER_SSHKEY="synthetic")
+        podman.reset()
+        deck_guard.check_containers("image")
+        podman.reset(containers={"b" * 64: {"name": "taken", "label": "other"}})
+        assert rejected(deck_guard.check_containers, "image")
+        zoom_samples(root)
+        window_and_capture(root)
         whole_runs(root, podman)
+        capture_failure_cleans_up(root, podman)
         ard_pins(root)
     print("Deck check synthetic tests passed.")
 

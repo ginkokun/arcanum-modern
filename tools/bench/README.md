@@ -54,7 +54,24 @@ Constraints, all checked before anything is written:
 - Only the container this run created is stopped or removed, by full ID after its
   random label is verified, and its removal is verified.
 
-A run is invalid (exit 1) if a world window is empty, the game does not quit
-with status 0, cleanup cannot be verified, the install changes or anything else
-fails. `report.json` then lists the cause under `blocker` or `problems`, keeps the
-steps that were seen, and has `"valid": false`.
+Every Podman call uses `--remote=false`, without `CONTAINER_HOST`,
+`CONTAINER_CONNECTION` or `CONTAINER_SSHKEY`. The game window must be exactly
+3440x1440 before each capture and input; capture runs in its own process. Every
+engine sample from the first action to the last must carry one zoom that matches
+the window and logical size. In each world count, `requested` must equal the sum
+of the outcomes.
+
+A run is invalid if any of this fails, a world window is empty, the game does not
+quit with status 0, cleanup cannot be verified, the install changes or anything
+else fails. `report.json` then lists the cause under `blocker` or `problems` and
+keeps the steps that were seen. Its `outcome` and the exit status are:
+
+| `outcome` | Meaning | Exit |
+| --- | --- | --- |
+| `matched_repeat` | two valid runs that agree; only this sets `success` | 0 |
+| `invalid` | see above | 1 |
+| `valid_observation_mismatch` | two valid runs that differ | 3 |
+| `incomplete_one_run` | one valid run (`--runs 1`), nothing replayed | 4 |
+| `preflight_only` | checks passed, nothing observed | 0 |
+
+`observation_valid` is true for the three outcomes with a valid device observation.

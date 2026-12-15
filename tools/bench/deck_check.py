@@ -10,23 +10,27 @@ input, the lock, this checkout or a protected path. Inputs and the lock overlap 
 protected path; the test install overlaps no other input and carries its receipt.
 An existing report is never overwritten.
 
-Exit status 0 means a valid run without replay mismatches. A run is invalid for an
-empty world window, an unsuccessful quit, a cleanup error or any other failure;
-once --out exists, report.json records it.
+report.json has one outcome, and the exit status follows it:
+  matched_repeat             two valid runs that agree (exit 0, the only success)
+  invalid                    an empty or unreconciled world window, unverified zoom or
+                             window size, unsuccessful quit, cleanup error or any
+                             other failure (exit 1)
+  valid_observation_mismatch two valid runs that differ (exit 3)
+  incomplete_one_run         one valid run, so nothing was replayed (exit 4)
+  preflight_only             --preflight-only passed, nothing was observed (exit 0)
 """
 
 import argparse
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import signal
-import struct
 import subprocess as sp
 import sys
 import time
-import zlib
 from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,11 +38,15 @@ from pathlib import Path
 import deck_center_pointer
 import deck_welcome
 import deck_world_log
-from deck_guard import (APPROVED_FIXTURE, Blocked, OwnedContainer, check_fixture_receipt,
-                        check_install_receipt, check_paths, need)
+from deck_guard import (APPROVED_FIXTURE, Blocked, OwnedContainer, attach_podman, check_containers,
+                        check_fixture_receipt, check_install_receipt, check_paths, need)
 
 BENCH = Path(__file__).resolve().parent
 IMAGE = "localhost/arcanum-deck-route-sdk:b5826da"
+CAPTURE = BENCH / "deck_capture.py"
+WINDOW = (3440, 1440)
+EXIT = {"matched_repeat": 0, "preflight_only": 0, "invalid": 1,
+        "valid_observation_mismatch": 3, "incomplete_one_run": 4}
 SYMBOLS = ("mainmenu_ui_load_game_window_info", "tutorial_invite", "hrp_iso_window_height",
            "hrp_iso_window_width", "location_origin_y", "location_origin_x", "is_scrolling",
            "mainmenu_ui_window_type", "tig_mouse_state", "world_zoom")
@@ -148,13 +156,12 @@ def preflight(args):
     spec = load_actions(args.actions)
     desktop_environment()
     need(Path("/sys/class/power_supply/ACAD/online").read_text().strip() == "1", "not on AC power")
-    need(not output("podman", "ps", "-q"), "a container is already running")
+    check_containers(IMAGE)
     for pattern in (("-x", "arcanum-modern|arcanum-ce"), ("-f", "SteamLaunch AppId")):
         need(sp.run(["pgrep", *pattern], stdout=sp.DEVNULL).returncode == 1, "a game is running")
     locked = output("busctl", "--user", "call", "org.freedesktop.ScreenSaver", "/ScreenSaver",
                     "org.freedesktop.ScreenSaver", "GetActive")
     need(locked == "b false", "the screen is locked or its state is unknown")
-    need(sp.run(["podman", "image", "exists", IMAGE]).returncode == 0, "SDK image is missing")
 
     engine = args.engine.resolve()
     sha = output("git", "-C", str(engine), "rev-parse", "HEAD")
@@ -182,50 +189,6 @@ def preflight(args):
     return spec, identity, package, symbol_table(binary), engine
 
 
-def capture(window, path):
-    """Save the game window as a PNG. Private: it shows game art."""
-    import ctypes as c
-
-    class XImage(c.Structure):
-        _fields_ = ([(k, c.c_int) for k in ("width", "height", "xoffset", "format")] + [("data", c.c_void_p)]
-                    + [(k, c.c_int) for k in ("byte_order", "bitmap_unit", "bitmap_bit_order",
-                                              "bitmap_pad", "depth", "bytes_per_line", "bits_per_pixel")]
-                    + [(k, c.c_ulong) for k in ("red_mask", "green_mask", "blue_mask")])
-
-    x = c.CDLL("libX11.so.6")
-    x.XOpenDisplay.restype = c.c_void_p
-    x.XOpenDisplay.argtypes = [c.c_char_p]
-    x.XCloseDisplay.argtypes = [c.c_void_p]
-    x.XGetImage.restype = c.POINTER(XImage)
-    x.XGetImage.argtypes = [c.c_void_p, c.c_ulong, c.c_int, c.c_int, c.c_uint, c.c_uint, c.c_ulong, c.c_int]
-    x.XDestroyImage.argtypes = [c.POINTER(XImage)]
-    display = x.XOpenDisplay(None)
-    need(display, "cannot open the X display")
-    try:
-        image = x.XGetImage(display, int(window), 0, 0, 3440, 1440, c.c_ulong(-1).value, 2)
-        need(image, "window capture failed")
-        v = image.contents
-        need((v.bits_per_pixel, v.byte_order, v.red_mask) == (32, 0, 0xFF0000), "unexpected pixel format")
-        buffer = c.string_at(v.data, v.bytes_per_line * 1440)
-        rows = []
-        for y in range(0, 1440, 3):  # Every third pixel: the 1147x480 reference grid.
-            pixels = buffer[y * v.bytes_per_line:y * v.bytes_per_line + 4 * 3440]
-            rgb = bytearray(3 * 1147)
-            rgb[0::3], rgb[1::3], rgb[2::3] = pixels[2::12], pixels[1::12], pixels[0::12]
-            rows.append(b"\0" + rgb)
-        x.XDestroyImage(image)
-    finally:
-        x.XCloseDisplay(display)
-
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "wb") as out:
-        out.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1147, 480, 8, 2, 0, 0, 0))
-                     + chunk(b"IDAT", zlib.compress(b"".join(rows), 1)) + chunk(b"IEND", b""))
-
-
 def pixels(image, filters=None):
     command = ["ffmpeg", "-v", "error", "-i", str(image)] + (["-vf", filters] if filters else [])
     return sp.check_output(command + ["-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=5)
@@ -248,6 +211,7 @@ class Session:
     def __init__(self, run, references, engine, deadline):
         self.run, self.references, self.engine, self.deadline = run, references, engine, deadline
         self.log, self.window, self.before = run / "game.private.log", None, set()
+        self.zoom, self.cursor = None, 0
 
     def state(self, fresh=0.5):
         path = self.run / "state.jsonl"
@@ -295,14 +259,35 @@ class Session:
             time.sleep(0.15)
         raise Blocked(f"timed out waiting for {what}")
 
-    def click(self, x, y):
+    def window_size(self):
+        text = output("xdotool", "getwindowgeometry", "--shell", self.window)
+        fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+        try:
+            return int(fields["WIDTH"]), int(fields["HEIGHT"])
+        except (KeyError, ValueError) as error:
+            raise Blocked("the game window size is unknown") from error
+
+    def ready(self):
+        """Required before each capture and each input: focus and the exact window size."""
         self.focus()
+        size = self.window_size()
+        need(size == WINDOW, f"the game window is {size[0]}x{size[1]}, not {WINDOW[0]}x{WINDOW[1]}")
+
+    def click(self, x, y):
+        self.ready()
         sp.run(["xdotool", "mousemove", "--window", self.window, str(x), str(y), "click", "1"],
                check=True, timeout=3)
 
     def screen(self):
         path = self.run / "screen.private.png"
-        capture(self.window, path)
+        path.unlink(missing_ok=True)  # A failed capture must not leave an older image to read.
+        self.ready()
+        try:
+            done = sp.run([sys.executable, "-I", "-B", str(CAPTURE), self.window, str(path)],
+                          stdout=sp.DEVNULL, stderr=sp.PIPE, timeout=10)
+        except sp.TimeoutExpired as error:
+            raise Blocked("window capture timed out") from error
+        need(done.returncode == 0 and path.is_file(), "window capture failed")
         return pixels(path)
 
     def await_panel(self, label, filename, boxes, matches):
@@ -317,6 +302,7 @@ class Session:
     def load_save(self):
         self.window = self.wait("the game window", 30, self.find_window, focused=False)
         self.wait("engine startup", 30, lambda: b"Arcanum Modern: startup complete" in self.log_bytes(), False)
+        self.wait("a 3440x1440 game window", 15, lambda: self.window_size() == WINDOW, False)
         welcome = pixels(self.references / "welcome.reference.png")
         menu = pixels(self.engine / "game/modern-ui/main-menu.png",
                       "scale=853:480,pad=1147:480:147:0:black")
@@ -332,7 +318,7 @@ class Session:
                 # A key sent as soon as the dialog appears can be lost. Send one, later.
                 visible_since.append(time.monotonic())
                 if visible_since[-1] - visible_since[0] >= 2:
-                    self.focus()
+                    self.ready()
                     deck_welcome.dismiss(int(self.window))
                     dismissed.append(True)
                     (self.run / "welcome-escape.sent").touch()
@@ -357,7 +343,7 @@ class Session:
         self.wait("the loaded game", 25, lambda: b"[Beginning Game]" in self.log_bytes())
 
     def center_pointer(self):
-        self.focus()
+        self.ready()
         start = time.monotonic_ns()
         deck_center_pointer.center(int(self.window))
 
@@ -380,6 +366,7 @@ class Session:
             plan = camera_path((target[0] - now[0], target[1] - now[1]))
             count = next((i for i, step in enumerate(plan) if step != plan[0]), len(plan))
             (dx, dy), keys = MOVES[plan[0]]
+            self.ready()
             try:
                 sp.run(["xdotool", "keydown", "--delay", "0", *keys], check=True, timeout=2)
                 until = min(end, time.monotonic() + 0.5)
@@ -395,11 +382,32 @@ class Session:
             time.sleep(0.08)
         raise Blocked("camera did not reach its target")
 
-    def window_size(self):
-        """The live window size, which must cover the recorded display."""
-        fields = dict(line.split("=", 1) for line in
-                      output("xdotool", "getwindowgeometry", "--shell", self.window).splitlines() if "=" in line)
-        return int(fields["WIDTH"]), int(fields["HEIGHT"])
+    def verify_zoom(self, sample):
+        """Zoom must be the one in effect: it matches the window and never changes."""
+        zoom, logical = sample.get("world_zoom"), sample.get("logical")
+        need(type(zoom) in (int, float) and math.isfinite(zoom) and zoom > 0
+             and isinstance(logical, list) and len(logical) == 2
+             and all(type(v) is int and v > 0 for v in logical), "a sample has no usable zoom")
+        need(all(abs(size / side - zoom) <= 0.005 * zoom for size, side in zip(WINDOW, logical)),
+             f"zoom {zoom} does not match logical {logical[0]}x{logical[1]}")
+        current = (zoom, tuple(logical))
+        self.zoom = self.zoom or current
+        need(current == self.zoom, "zoom changed")
+
+    def sample_end(self):
+        """The offset after the last complete sample line."""
+        return (self.run / "state.jsonl").read_bytes().rfind(b"\n") + 1
+
+    def check_samples(self):
+        """Verify every sample recorded since the last call, not only the polled ones."""
+        end = self.sample_end()
+        with (self.run / "state.jsonl").open("rb") as stream:
+            stream.seek(self.cursor)
+            lines = stream.read(end - self.cursor).splitlines()
+        for raw in lines:
+            self.verify_zoom(json.loads(raw))
+        self.cursor = end
+        return len(lines)
 
     def actions(self, spec, steps):
         start = tuple(spec["start_origin"])
@@ -410,34 +418,37 @@ class Session:
             self.focus()
             need(tuple(self.live()["origin"]) == start, "camera drifted while settling")
             time.sleep(0.1)
+        self.verify_zoom(self.live())
+        self.cursor = self.sample_end()
         for action in spec["actions"]:
             self.focus()
             first, offset = self.live(), len(self.log_bytes())
-            zooms = {(first["world_zoom"], tuple(first["logical"]))}
+            self.verify_zoom(first)
             if action["op"] == "pan":
                 self.pan((start[0] + action["to"][0], start[1] + action["to"][1]))
             else:
                 end = time.monotonic() + action["seconds"]
                 while time.monotonic() < end:
                     self.focus()
-                    sample = self.live()
-                    need(sample["origin"] == first["origin"], "camera moved during a still scene")
-                    zooms.add((sample["world_zoom"], tuple(sample["logical"])))
+                    need(self.live()["origin"] == first["origin"], "camera moved during a still scene")
                     time.sleep(0.05)
             last = self.live()
-            zooms.add((last["world_zoom"], tuple(last["logical"])))
-            need(len(zooms) == 1, f"zoom changed during {action['name']}")
-            zoom, logical = zooms.pop()
-            width, height = self.window_size()
-            need((width, height) == (3440, 1440), "the game window does not cover the 3440x1440 display")
+            self.verify_zoom(last)
+            try:
+                samples = self.check_samples()
+            except Blocked as error:
+                raise Blocked(f"{error} during {action['name']}") from error
+            need(samples, f"no engine samples during {action['name']}")
+            self.ready()
+            zoom, logical = self.zoom
             steps.append({"name": action["name"], "op": action["op"], "origin": last["origin"],
-                          "logical": list(logical),
-                          "zoom": {"engine_world_zoom": zoom, "output_per_logical_x": round(width / logical[0], 4),
-                                   "output_per_logical_y": round(height / logical[1], 4)},
+                          "logical": list(logical), "zoom_samples": samples,
+                          "zoom": {"engine_world_zoom": zoom, "output_per_logical_x": round(WINDOW[0] / logical[0], 4),
+                                   "output_per_logical_y": round(WINDOW[1] / logical[1], 4)},
                           "log": [offset, len(self.log_bytes())]})
 
     def quit(self):
-        self.focus()
+        self.ready()
         sp.run(["xdotool", "key", "alt+F4"], check=True, timeout=2)
         time.sleep(1)
         if self.find_window():
@@ -487,7 +498,7 @@ exec python3 -B /run/observer.py"""
         try:
             ident = container.create(options)
             record["container_id"] = ident
-            child = sp.Popen([container.podman, "start", "--attach", ident], stdout=log, stderr=log)
+            child = attach_podman(ident, log)
             session.load_save()
             session.actions(spec, steps)
             time.sleep(0.5)
@@ -537,6 +548,26 @@ def validate(record, spec):
     return found
 
 
+def classify(report, preflight_only):
+    """One outcome, from the evidence in the report. Anything unexpected is invalid."""
+    if report["blocker"] or report["problems"]:
+        return "invalid"
+    runs, found = len(report["runs"]), report["repeat_mismatches"]
+    if preflight_only:
+        return "preflight_only" if not runs else "invalid"
+    if runs == 1 and found is None:
+        return "incomplete_one_run"
+    if runs == 2 and found is not None:
+        return "valid_observation_mismatch" if found else "matched_repeat"
+    return "invalid"
+
+
+def conclude(report, preflight_only):
+    outcome = report["outcome"] = classify(report, preflight_only)
+    report["observation_valid"] = outcome not in ("invalid", "preflight_only")
+    report["success"] = outcome == "matched_repeat"
+
+
 def describe(error):
     if isinstance(error, Blocked):
         return str(error)
@@ -584,6 +615,7 @@ def show(report):
         print("INVALID: " + problem)
     if report["blocker"]:
         print("BLOCKED: " + report["blocker"])
+    print("outcome: " + report["outcome"])
 
 
 def main(argv=None):
@@ -606,7 +638,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     os.umask(0o077)
     report = {"identity": None, "runs": [], "repeat_mismatches": None, "pack_lookups": "N/A",
-              "sampled_draws": "N/A", "blocker": None, "problems": [], "valid": False}
+              "sampled_draws": "N/A", "blocker": None, "problems": [], "outcome": "invalid",
+              "observation_valid": False, "success": False}
     created = False
     previous = {name: signal.signal(name, interrupted) for name in (signal.SIGTERM, signal.SIGHUP)}
     try:
@@ -635,19 +668,21 @@ def main(argv=None):
     finally:
         for name, handler in previous.items():
             signal.signal(name, handler)
-    report["valid"] = not (report["blocker"] or report["problems"])
+    conclude(report, args.preflight_only)
     if created:
         try:
             with (args.out / "report.json").open("x") as stream:
                 stream.write(json.dumps(report, indent=2) + "\n")
         except OSError as error:
-            report["blocker"], report["valid"] = f"cannot write the report: {error}", False
+            report["blocker"] = f"cannot write the report: {error}"
+            conclude(report, args.preflight_only)
             print(json.dumps(report))
     if report["identity"]:
         show(report)
     elif report["blocker"]:
         print("BLOCKED: " + report["blocker"])
-    return 0 if report["valid"] and not report["repeat_mismatches"] else 1
+        print("outcome: " + report["outcome"])
+    return EXIT[report["outcome"]]
 
 
 def device_runs(args, report, spec, package, symbols, engine):

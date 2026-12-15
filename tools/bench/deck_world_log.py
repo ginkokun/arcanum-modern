@@ -8,6 +8,13 @@ _GENERATION = re.compile(r"Graphics generation=(\d+) (.*)")
 _COUNT = re.compile(r"\bworld_([a-z]+)=(\d+)")
 
 
+def reconcile(counts):
+    """The engine records exactly one outcome per request."""
+    if counts["requested"] != sum(counts[k] for k in FIELDS[1:]):
+        raise ValueError("World outcomes do not add up to the requested count.")
+    return counts
+
+
 def parse(log):
     """Return (byte offset, generation, counts) for each per-present line."""
     rows, offset = [], 0
@@ -19,7 +26,7 @@ def parse(log):
             if counts:  # Classic transition lines carry no world counters.
                 if set(counts) != set(FIELDS):
                     raise ValueError("Unknown world counter set; update the parser.")
-                rows.append((offset, int(match.group(1)), counts))
+                rows.append((offset, int(match.group(1)), reconcile(counts)))
         offset += len(raw)
     return rows
 
@@ -38,7 +45,7 @@ def window(rows, start, end):
             for key in FIELDS:
                 total[key] += delta[key]
         before[generation] = counts
-    return total
+    return reconcile(total)
 
 
 def signature(step):
