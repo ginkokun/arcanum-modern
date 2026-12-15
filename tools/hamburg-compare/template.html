@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Renaissance · Blind comparison</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:clamp(16px,4vw,64px);max-width:1640px;background:#141719;color:#f5f2eb;font:16px/1.5 system-ui,sans-serif}
+header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(22px,3vw,34px);line-height:1.2;font-weight:600;letter-spacing:-.03em;margin:0}
+small{font:600 12px monospace;color:#e5bc7b;letter-spacing:.08em}
+p,output{color:#c4c9cb}
+nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:25px 0}
+button,select{color:inherit;background:#262a2d;padding:8px 14px;border:1px solid #495056;border-radius:6px;cursor:pointer;font:inherit;max-width:100%}
+button:hover,select:hover{border-color:#e5bc7b}
+button:disabled{opacity:.55;cursor:default}
+output{font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:16px}
+article{min-width:0;background:#222629;border:1px solid #393e42;border-radius:10px;padding:12px}
+h2{display:flex;justify-content:space-between;align-items:center;margin:0 0 12px;font-size:18px}
+h2 button{font-size:14px}
+.stage{display:grid;place-items:safe center;overflow:auto;background:#353a3c;min-height:210px;border-radius:5px}
+.strip{position:relative;flex:none}
+img{position:absolute}
+</style>
+<header><small>RENAISSANCE / HD</small><h1>Blind comparison</h1></header>
+<p>Choose a favourite to inspect it at three sizes. Record the letter before opening the separate key.</p>
+<nav>
+<select id="clip" aria-label="Sequence"></select>
+<button id="play">Pause</button><button id="step">Next frame</button>
+<output id="counter"></output>
+<button id="all" hidden>All candidates</button>
+</nav>
+<main></main>
+<script>
+const clips = __CLIPS__;
+const select = document.querySelector('#clip');
+const play = document.querySelector('#play');
+const step = document.querySelector('#step');
+const all = document.querySelector('#all');
+const grid = document.querySelector('main');
+const counter = document.querySelector('output');
+const letter = i => String.fromCharCode(65 + i);
+let clip, frame = 0, timer, favourite = null, views = [];
+clips.forEach(c => select.add(new Option(
+  'Group ' + c.group + ' · Palette ' + c.p + ' · Rotation ' + c.r, select.length)));
+function paint() {
+  const f = clip.frames[frame];
+  for (const {image, index, scale, x, y} of views) {
+    image.style.left = (x - f.x) * scale + 'px';
+    image.style.top = (y - f.y) * scale + 'px';
+    image.style.width = f.w * scale + 'px';
+    image.style.height = f.h * scale + 'px';
+    image.src = f.images[index];
+  }
+  counter.textContent = (frame+1) + ' / ' + clip.frames.length + ' · ' + clip.fps + ' fps';
+}
+function next() {
+  frame = (frame + 1) % clip.frames.length;
+  paint();
+}
+function playback(active) {
+  clearInterval(timer);
+  timer = active && !play.disabled ? setInterval(next, 1000 / clip.fps) : null;
+  play.textContent = timer ? 'Pause' : 'Play';
+}
+function show(index) {
+  favourite = index;
+  all.hidden = index === null;
+  grid.replaceChildren();
+  views = [];
+  // A fixed origin avoids introducing jitter when adjacent frames differ in size.
+  const extent = fn => Math.max(...clip.frames.map(fn));
+  const x = extent(f => f.x), y = extent(f => f.y);
+  const w = x + extent(f => f.w - f.x), h = y + extent(f => f.h - f.y);
+  const list = index === null ? clip.frames[0].images.map((_, i) => [i, 2])
+                             : [1.5, 2, 3].map(scale => [index, scale]);
+  for (const [i, scale] of list) {
+    const card = document.createElement('article');
+    const title = document.createElement('h2');
+    title.textContent = letter(i) + ' · ' + scale + '×';
+    if (index === null) {
+      const pick = document.createElement('button');
+      pick.textContent = 'Inspect ' + letter(i);
+      pick.onclick = () => show(i);
+      title.append(pick);
+    }
+    const stage = document.createElement('div'), strip = document.createElement('div');
+    stage.className = 'stage';
+    strip.className = 'strip';
+    strip.style.width = w * scale + 'px';
+    strip.style.height = h * scale + 'px';
+    const image = new Image();
+    image.alt = 'Candidate ' + letter(i);
+    strip.append(image);
+    stage.append(strip);
+    card.append(title, stage);
+    grid.append(card);
+    views.push({image, index:i, scale, x, y});
+  }
+  paint();
+}
+function choose() {
+  clip = clips[select.selectedIndex];
+  frame = 0;
+  play.disabled = step.disabled = clip.frames.length === 1;
+  show(favourite);
+  playback(true);
+}
+select.onchange = choose;
+play.onclick = () => playback(!timer);
+step.onclick = () => { playback(false); next(); };
+all.onclick = () => show(null);
+choose();
+</script>
+</html>
