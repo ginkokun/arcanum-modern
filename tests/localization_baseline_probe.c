@@ -30,7 +30,20 @@ int main(int argc, char** argv)
     assert(argc >= 3);
     FILE* file = fopen(argv[2], "rb");
     assert(file != NULL);
-    if (strcmp(argv[1], "dlg") == 0) {
+    if (!strcmp(argv[1], "mes-text") || !strcmp(argv[1], "dlg-text")) {
+        char text[MAX_STRING];
+        if (!strcmp(argv[1], "mes-text")) {
+            MesFileEntry e = { .str = text };
+            assert(parse_entry(file, &e) && e.num == 401);
+        } else {
+            char alternate[1000], conditions[1000], actions[1000];
+            DialogFileEntry e = { .str = text, .data.female_str = alternate,
+                                  .conditions = conditions, .actions = actions };
+            int line = 1;
+            assert(dialog_parse_entry(file, &e, &line) && e.num == 401 && e.data.gender == 1);
+        }
+        assert(fputs(text, stdout) >= 0);
+    } else if (strcmp(argv[1], "dlg") == 0) {
         char text[1000], alternate[1000], conditions[1000], actions[1000];
         DialogFileEntry e = { .str = text, .data.female_str = alternate,
                              .conditions = conditions, .actions = actions };
