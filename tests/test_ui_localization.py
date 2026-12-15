@@ -19,8 +19,31 @@ for path in sorted(ui.glob('modern*')):
         assert formats.findall(fr)==formats.findall(en),(path,fr,en)
         pairs.append(match.groups())
 assert pairs
-spanish = dict((json.loads(en), json.loads(es)) for en, es in
-               re.findall(r'\{('+literal+r'), ('+literal+r')\}', (ui/'modern_spanish.inc').read_text()))
+spanish_row = re.compile(r'[ \t]*\{[ \t]*('+literal+r')[ \t]*,[ \t]*('+literal+r')[ \t]*\},[ \t]*')
+
+
+def parse_spanish_row(row):
+    match = spanish_row.fullmatch(row)
+    if not match:
+        raise ValueError(f'Malformed Spanish label row: {row!r}')
+    return tuple(map(json.loads,match.groups()))
+
+
+assert parse_spanish_row('{"Label", "Etiqueta"},') == parse_spanish_row(
+    '{ "Label", "Etiqueta" },') == ('Label', 'Etiqueta')
+for invalid in ('{"Label" "Etiqueta"},', '{"Label",},', ''):
+    try:
+        parse_spanish_row(invalid)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f'Accepted malformed or missing Spanish label: {invalid!r}')
+spanish_body = re.search(r'^[^\n]*\bspanish_labels\[\] = \{\n(.*?)^\};',
+                         (ui/'modern_spanish.inc').read_text(), re.M | re.S).group(1)
+spanish_rows = [parse_spanish_row(row) for row in spanish_body.splitlines()]
+spanish_keys = [en.encode('utf-8') for en, _ in spanish_rows]
+assert all(a < b for a,b in zip(spanish_keys,spanish_keys[1:])), 'Spanish labels must be sorted and unique'
+spanish = dict(spanish_rows)
 code='''#include <assert.h>
 #include <string.h>
 #include <stdio.h>
