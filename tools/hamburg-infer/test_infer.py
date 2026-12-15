@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import io
 import importlib.util
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
@@ -98,6 +100,75 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(self.inventory()["completed"][0]["result_sha256"],
                          first["completed"][0]["result_sha256"])
         self.assertEqual(self.inventory()["pending"], [])
+
+    def test_missing_and_malformed_receipts_and_wrong_identity(self):
+        fixture(self.src, "a")
+        fixture(self.src, "b")
+        self.cli()
+        good = self.out / "nearest/a/result.json"
+        other = self.out / "nearest/b/result.json"
+        originals = good.read_bytes(), good.stat().st_mtime_ns
+        for invalid in (None, b'{"group":', b'\xff', b'{"schema":"hamburg-result-1"}', b'[]'):
+            with self.subTest(invalid=invalid):
+                if invalid is None:
+                    other.unlink()
+                else:
+                    other.write_bytes(invalid)
+                self.assertEqual([r["reused"] for r in self.cli()[:-1]], [True, False])
+                self.assertEqual((good.read_bytes(), good.stat().st_mtime_ns), originals)
+        proof = infer.read(other)
+        proof["source_sha256"] = "9" * 64
+        infer.write(other, proof)
+        expected = other.read_bytes(), other.stat().st_mtime_ns
+        self.assertIn("recipe changed", self.cli(code=1)[1]["error"])
+        self.assertEqual((other.read_bytes(), other.stat().st_mtime_ns), expected)
+        self.assertEqual((good.read_bytes(), good.stat().st_mtime_ns), originals)
+        # Input identity is also bound to the job if its result cannot be read.
+        other.unlink()
+        source = self.src / "b/export.json"
+        export = infer.read(source)
+        export["source_sha256"] = "9" * 64
+        infer.write(source, export)
+        self.assertIn("different job", self.cli(code=2)[0]["error"])
+        self.assertFalse(other.exists())
+        self.assertEqual((good.read_bytes(), good.stat().st_mtime_ns), originals)
+
+    @unittest.skipIf(os.name == "nt", "Windows symlinks require special privileges")
+    def test_reject_output_symlinks_before_writing(self):
+        fixture(self.src)
+        target = self.root / "untouched"
+        target.mkdir()
+        link = self.root / "redirect"
+        link.symlink_to(target, target_is_directory=True)
+        for out in (link, link / "nested"):
+            with self.subTest(out=out):
+                self.out = out
+                self.assertIn("link", self.cli(code=2)[0]["error"])
+                self.assertEqual(list(target.iterdir()), [])
+
+    def test_check_output_reparse_before_mkdir(self):
+        redirected = self.root / "junction"
+        redirected.mkdir()
+        original = Path.lstat
+
+        def reparse(path, **kwargs):
+            if path == redirected:
+                return SimpleNamespace(st_mode=0o040755, st_file_attributes=0x400)
+            return original(path, **kwargs)
+
+        with patch.object(Path, "lstat", reparse):
+            with self.assertRaisesRegex(ValueError, "link"):
+                infer.output_root(redirected / "absent")
+        self.assertEqual(list(redirected.iterdir()), [])
+
+    def test_cuda_host_tag_required_and_bound_to_job(self):
+        fixture(self.src)
+        infer.write(self.cfg, {"gameup": {"path": "unused", "sha256": "1"*64}})
+        args = ("--weights", self.cfg, "--device", "cuda")
+        self.assertIn("--cuda-tag", self.cli("onnx", *args, code=2)[0]["error"])
+        self.assertFalse(self.out.exists())
+        self.cli("onnx", *args, "--cuda-tag", "synthetic-1", code=1)
+        self.assertIn("different job", self.cli("onnx", *args, "--cuda-tag", "synthetic-2", code=2)[0]["error"])
 
     def test_bad_group_stays_out(self):
         fixture(self.src, "a")

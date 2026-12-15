@@ -33,6 +33,25 @@ def plain(path):
     return path
 
 
+def existing(path):
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    plain(path)
+    return True
+
+
+def output_root(path):
+    # Inspect before resolve(): resolving would hide the redirects we reject.
+    path = path.absolute()
+    require(".." not in path.parts, "use an OUT path without parent traversal")
+    for item in (*reversed(path.parents), path):
+        if existing(item):
+            require(item.is_dir(), "OUT path component is not a directory")
+    return path.resolve()
+
+
 def local(root, rel, create=False):
     path = root
     for part in Path(rel).parts[:-1]:
@@ -41,7 +60,8 @@ def local(root, rel, create=False):
             path.mkdir(exist_ok=True)
         plain(path)
     target = path / Path(rel).name
-    return plain(target) if target.exists() or target.is_symlink() else target
+    existing(target)
+    return target
 
 
 def write(path, data):
@@ -152,6 +172,28 @@ def verify(meta, output, receipt):
             "output count mismatch; check for foreign files")
 
 
+def receipt_identity(value):
+    """Recognize well-formed provenance, independently of its output images."""
+    keys = ("schema", "group", "model", "source_sha256", "export_sha256", "recipe")
+    if not isinstance(value, dict) or not all(k in value for k in keys):
+        return None
+    if isinstance(value["schema"], str) and value["schema"].startswith("hamburg-result-"):
+        require(value["schema"] == "hamburg-result-1", "unknown result schema; use a fresh OUT")
+    else:
+        return None
+    recipe = value["recipe"]
+    if not (isinstance(value["group"], str) and isinstance(value["model"], str)
+            and all(isinstance(value[k], str) and re.fullmatch("[0-9a-f]{64}", value[k])
+                    for k in ("source_sha256", "export_sha256"))
+            and isinstance(recipe, dict)
+            and recipe.get("model") == value["model"]
+            and isinstance(recipe.get("parameters"), dict)
+            and recipe.get("device") in ("cpu", "cuda")
+            and isinstance(recipe.get("precision"), str)):
+        return None
+    return {k: value[k] for k in keys}
+
+
 def process(group, dest, recipe, predict, job):
     meta, digest = parse_export(group)
     job["export_sha256"] = digest
@@ -159,17 +201,29 @@ def process(group, dest, recipe, predict, job):
                    source_sha256=meta["source_sha256"], export_sha256=digest, recipe=recipe)
     dest.mkdir(exist_ok=True)
     stamp = plain(dest) / "result.json"
-    if stamp.exists():
-        previous = read(plain(stamp))
-        require(all(previous[k] == v for k, v in receipt.items()),
-                "input or recipe changed; use a fresh OUT")
+    if existing(stamp):
+        require(stamp.is_file(), "result receipt is not a regular file")
+        raw = stamp.read_bytes()
         try:
-            verify(meta, dest, previous)
-        except (ValueError, KeyError, IndexError, OSError):
-            stamp.unlink()  # No longer a complete group.
-        else:
-            return dict(reused=True, count=previous["count"], result_sha256=sha(stamp.read_bytes()),
-                        seconds_per_frame=previous["seconds_per_frame"])
+            previous = json.loads(raw)
+        except (ValueError, UnicodeError):
+            previous = None
+        identity = receipt_identity(previous)
+        if identity:
+            require(identity == receipt, "input or recipe changed; use a fresh OUT")
+            try:
+                verify(meta, dest, previous)
+                seconds = previous["seconds_per_frame"]
+                require(type(seconds) in (float, int) and 0 <= seconds < float("inf"),
+                        "invalid receipt timing")
+            except (ValueError, KeyError, IndexError, TypeError, OSError):
+                pass
+            else:
+                return dict(reused=True, count=previous["count"], result_sha256=sha(raw),
+                            seconds_per_frame=seconds)
+        # This is no longer a completed group. Drop its stale commit marker
+        # before regenerating, so a failed recovery cannot appear complete.
+        stamp.unlink()
 
     frames = []
     nf = meta["frames_per_rotation"]
@@ -184,7 +238,13 @@ def process(group, dest, recipe, predict, job):
 
 
 def run(args):
-    src, dst = args.input.resolve(strict=True), args.output.resolve()
+    src, dst = args.input.resolve(strict=True), output_root(args.output)
+    cuda_tag = getattr(args, "cuda_tag", None)
+    if args.device == "cuda":
+        require(cuda_tag and re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", cuda_tag),
+                "CUDA needs --cuda-tag for this host and GPU; see README")
+    else:
+        require(cuda_tag is None, "--cuda-tag is for CUDA only")
     require(src.is_dir() and not dst.is_relative_to(src) and not src.is_relative_to(dst),
             "INPUT and OUT must be disjoint")
     groups = sorted(plain(p) for p in src.iterdir() if p.is_dir())
@@ -210,17 +270,19 @@ def run(args):
     jobs = [dict(group=g.name, model=m, export_sha256=exports[g.name],
                  weight_sha256=config.get(m, {}).get("sha256")) for m in names for g in groups]
     plan = dict(schema="hamburg-job-1", backend=args.backend, device=args.device,
-                groups=[g.name for g in groups], models=list(names),
+                groups=[g.name for g in groups], models=list(names), exports=exports,
                 weights={m: config.get(m, {}).get("sha256") for m in names})
+    if cuda_tag:
+        plan["cuda_tag"] = cuda_tag
     dst.mkdir(parents=True, exist_ok=True)
     marker = dst / "job.json"
-    if marker.exists():
+    if existing(marker):
         require(read(plain(marker)) == plan, "different job in OUT; choose a fresh directory")
     else:
         require(not any(dst.iterdir()), "OUT must be empty or a matching job")
         with marker.open("x", encoding="utf-8") as f:
             json.dump(plan, f)
-    inventory = dst / "inventory.json"
+    inventory = local(dst, "inventory.json")
     with plain(marker).open("r+b") as handle:
         lock(handle)
         done, errors = [], []
@@ -237,6 +299,8 @@ def run(args):
                 plain(dest)
                 try:
                     recipe, predict = models.adapter(model, args.device, config, root)
+                    if cuda_tag:
+                        recipe["cuda_tag"] = cuda_tag
                 except Exception as exc:
                     emit(event="model_failed", model=model, error=str(exc))
                     for group in groups:
@@ -268,6 +332,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--weights", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--cuda-tag", help="unique non-private label for this CUDA host/GPU setup")
     parser.add_argument("--model", help="run just one named candidate in this backend")
     try:
         return run(parser.parse_args())

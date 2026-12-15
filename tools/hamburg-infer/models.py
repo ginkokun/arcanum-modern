@@ -84,7 +84,8 @@ def temporal(data, device, recipe):
     options = ort.SessionOptions()
     if device == "cuda":
         options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
-    session = ort.InferenceSession(data, sess_options=options, providers=[provider])
+    provider_options = {"device_id": "0", "use_tf32": "0"} if device == "cuda" else {}
+    session = ort.InferenceSession(data, sess_options=options, providers=[(provider, provider_options)])
     session.disable_fallback()
     require(session.get_providers()[0] == provider, f"failed to activate {provider}")
     item, = session.get_inputs()
@@ -94,7 +95,7 @@ def temporal(data, device, recipe):
     dtype = {"tensor(float)": np.float32, "tensor(float16)": np.float16}.get(item.type)
     require(dtype is not None, "expected float or half input")
     recipe.update(onnxruntime=ort.__version__, provider=provider, precision=dtype.__name__,
-                  output_type=result.type)
+                  output_type=result.type, provider_options=session.get_provider_options().get(provider, {}))
     return lambda batch: session.run([result.name], {item.name: batch.astype(dtype, copy=False)})[0]
 
 

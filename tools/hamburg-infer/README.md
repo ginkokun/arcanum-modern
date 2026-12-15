@@ -12,7 +12,9 @@ target machine; the CI requirements are a CPU test environment, not the Windows 
 The spatial path additionally requires **spandrel==0.4.2**, a matched Torch /
 torchvision pair with restricted tensor loading (tested dependency target: Torch
 2.8.0, torchvision 0.23.0), einops and safetensors. The separate temporal path uses
-onnxruntime (CPU) **or** onnxruntime-gpu (CUDA), not both. The CLI installs nothing.
+onnxruntime (CPU) **or** onnxruntime-gpu (CUDA), not both. The CLI installs nothing. H6's CPU-ONNX kit lock
+is intentionally narrower; it does not install Spandrel, Torch or CUDA ORT.
+Provide the separately verified runtime for any other candidate path.
 
 Give INPUT one direct subfolder per complete [H2 export](https://github.com/ginkokun/arcanum-modern/pull/50)
 with a unique portable name. Each contains export.json (arc-hd-export-1),
@@ -33,7 +35,9 @@ python infer.py onnx INPUT TEMPORAL --weights DRIVE/weights.json --device cpu
 The first command is for synthetic checks only; omit it for existing exports.
 Use `--model realesrgan`, `--model lollypop` or `--model aomr` with spandrel
 to run one candidate rather than all three. For a CUDA attempt use a fresh OUT
-and `--device cuda`; a failed run does not retry on CPU. CPU results are for
+and `--device cuda --cuda-tag TESTHOST_GPU_SETUP`; use a unique non-private tag
+for this machine, GPU and driver/runtime setup. A different tag cannot reuse
+results in the same OUT. A failed run does not retry on CPU. CPU results are for
 quality only. Do not extrapolate speed or change drivers.
 
 Supply a trusted local H5 mapping. Example **shape**, not filenames or trusted
@@ -68,7 +72,9 @@ directory. Supply only trusted, self-contained files; a digest alone is not trus
   OUT/model/group/result.json by SHA-256. Its frames list preserves per-sequence
   order under rgba/pP/rD/NNNN.png, and records dimensions, input/output SHA-256,
   PNG bytes and seconds. The group records source, H2 receipt, runner and weight
-  hashes, settings, runtime and requested device. Preserve provenance outside
+  hashes, settings, runtime and requested device. CUDA adds the supplied host/GPU
+  tag; ONNX records the active provider and its reported options. Reused timings
+  describe the original run on that setup, never a fresh benchmark. Preserve provenance outside
   the blind page. For H7, stage only fully verified candidate subfolders
   of each OUT beneath one comparison root, matching the same H2 inputs.
 - JSON Lines on stdout: completed (including reuse and mean seconds per frame),
@@ -80,7 +86,10 @@ directory. Supply only trusted, self-contained files; a digest alone is not trus
   count, order, dimensions and hashes. Inventory snapshots at start, every 100
   groups and on normal exit or Ctrl-C. After a hard kill, resume first: snapshots
   can lag, incomplete groups may contain partial files. Revalidation skips intact
-  groups and recomputes missing/damaged groups in full. Changed recipe/source
+  groups and recomputes missing/damaged groups in full, including a missing or
+  malformed result receipt. OUT and its existing ancestors cannot be symlinks
+  or reparse points (including Windows junctions). The job pins each H2 export
+  receipt hash, even if an output receipt is missing. Changed recipe/source
   on a completed group requires fresh OUT. Never consume a failed group.
 - Synthetic regression: in a Python 3.12 venv install the CPU-only
   Torch pair and `-r test-requirements.txt` as in the
