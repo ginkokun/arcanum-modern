@@ -104,15 +104,28 @@ python tools/hamburg-umbra/resume.py --mode mosr --device cpu --models "$MODELS"
 Repeat the same command after interruption. Keep INPUT, the independently
 pinned runtime and weights unchanged. A different export or recipe needs a
 fresh OUT. Never point it at a fresh-run H3 comparison result. `job.json`
-binds the exports and recipe and locks out concurrent writers. Each complete
+binds the exports and recipe and is published atomically under a persistent
+`job.lock` file. Do not move or delete the lock file. Each complete
 group commits through an atomic `inventory.json` update. Restart rechecks
 source hashes, the result hash, geometry, order and all 2× RGBA PNGs. Only
 uncommitted or damaged groups run again. Inspect `completed[].reused`,
 `pending` and `failed`; require exit 0, a JSON `completed` event and no pending
 or failed groups. On error inspect the JSON failure before retrying.
 
+Before each native worker starts, the job records `OUT/in-flight.json`. It only
+clears that record after the worker finishes and the launcher has confirmed its
+exit. If the launcher dies during native inference, the next run fails closed
+on all platforms: the old worker might still be using the GPU or scratch. Do
+not start another OUT to work around it. Leave scratch untouched and confirm the
+old worker and its children are no longer running on the execution host. If
+that cannot be proved, restart that host (not just the launcher or shell).
+With no job running and shutdown verified, rename only `in-flight.json` out of
+that name to preserve it for diagnosis. Run the same command. A missing PID by
+itself is not proof; a launcher can die before recording a native PID.
+
 Normal cleanup removes only scratch created by this invocation. Interrupted
-scratch and quarantined groups (`.stage-*`, `.snapshot-*`, `.rejected-*`)
-are outside the model folder; inspect before removing them once the job
-has stopped. Keep job and inventory together. This does not install a runtime,
-build a pack, or demonstrate Windows/CUDA rehearsal.
+scratch and quarantined groups (`.job-*`, `.inventory-*`, `.in-flight-*`,
+`.stage-*`, `.rejected-*`) are outside the model folder; inspect before
+removing them once the job and native worker have stopped. Keep job and inventory
+together. This does not install a runtime, build a pack, or demonstrate
+Windows/CUDA rehearsal.

@@ -1,12 +1,15 @@
 """Resume a single Umbra recipe by complete H2 group. Use the same arguments on restart."""
 import json
 import os
+import re
+import socket
+import subprocess
 from pathlib import Path
 import tempfile
 
 from PIL import Image
 
-from run import child, cli, file_sha, inventory, prepare, render_group, require, sequences, sha, write
+from run import child, cli, execute, file_sha, inventory, prepare, render_group, require, scratch, sequences, sha
 from runtime import plain
 
 
@@ -19,14 +22,63 @@ def lock(handle):
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def sync_dir(path):
+    if os.name == "posix":
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def atomic_json(path, value):
+    # Publish only a fully written file, including at the first job creation.
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.stem}-") as tmp:
+        stage = Path(tmp) / path.name
+        with stage.open("x", encoding="utf-8") as handle:
+            json.dump(value, handle, sort_keys=True, allow_nan=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        stage.replace(path)
+        sync_dir(path.parent)
+
+
+def initialization_scratch(path):
+    if not re.fullmatch(r"\.job-[a-z0-9_]{8}", path.name):
+        return False
+    plain(path, want_directory=True)
+    for entry in path.iterdir():
+        if entry.name != "job.json":
+            return False
+        plain(entry)
+    return True
+
+
+def guarded_inference(record, args, work, group):
+    # Record before spawning, not after: the parent can die during spawn. A
+    # failed wait or interruption never authorizes clearing the record.
+    atomic_json(record, dict(schema="hamburg-umbra-in-flight-1", launcher_pid=os.getpid(),
+                             host=socket.gethostname(), runner=str(args.runner),
+                             device=args.device, model=args.mode,
+                             group=group, scratch=str(work)))
+    try:
+        execute(args, work)
+    except subprocess.CalledProcessError:
+        # subprocess.run has waited for this pinned native apphost to exit.
+        record.unlink()
+        sync_dir(record.parent)
+        raise
+    else:
+        record.unlink()
+        sync_dir(record.parent)
+
+
 def snapshot(out, jobs, done, failed=None):
     state = dict(schema="hamburg-infer-1", completed=[done[k] for k in jobs if k in done],
                  failed=[jobs[failed]] if failed else [],
                  pending=[jobs[k] for k in jobs if k not in done and k != failed])
-    with tempfile.TemporaryDirectory(dir=out, prefix=".snapshot-") as tmp:
-        path = Path(tmp) / "inventory.json"
-        write(path, state)
-        path.replace(out / "inventory.json")
+    atomic_json(out / "inventory.json", state)
 
 
 def inputs(group, job):
@@ -90,14 +142,24 @@ def resume(args):
     plan = dict(schema="hamburg-umbra-job-1", recipe=recipe, jobs=jobs)
     out.mkdir(parents=True, exist_ok=True)
     marker, index, mode = out / "job.json", out / "inventory.json", out / args.mode
-    if not os.path.lexists(marker):
+    lockfile, active = out / "job.lock", out / "in-flight.json"
+    if os.path.lexists(lockfile):
+        plain(lockfile)
+    elif not os.path.lexists(marker):
         require(not any(out.iterdir()), "OUT must be empty or a matching job")
-        with marker.open("x", encoding="utf-8") as handle:
-            json.dump(plan, handle, sort_keys=True)
-    plain(marker)
-    with marker.open("r+b") as handle:
+    fd = os.open(lockfile, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "r+b") as handle:
         lock(handle)
-        require(json.load(handle) == plan, "input or recipe changed; choose a fresh OUT")
+        require(not os.path.lexists(active),
+                "in-flight.json remains; Umbra may still be running. Do not retry or clean up "
+                "before verified shutdown; see the P1 recovery instructions")
+        if os.path.lexists(marker):
+            plain(marker)
+            require(json.loads(marker.read_bytes()) == plan, "input or recipe changed; choose a fresh OUT")
+        else:
+            require(all(p == lockfile or initialization_scratch(p) for p in out.iterdir()),
+                    "OUT must be empty or a matching job")
+            atomic_json(marker, plan)
         mode.mkdir(exist_ok=True)
         plain(mode, want_directory=True)
         require(all(p.name in jobs for p in mode.iterdir()), "unexpected output group")
@@ -126,9 +188,15 @@ def resume(args):
             if key in done:
                 continue
             try:
-                with tempfile.TemporaryDirectory(dir=out, prefix=".stage-") as tmp:
-                    staged = Path(tmp) / key
-                    row = render_group(args, group, staged, recipe)
+                def keep():
+                    return os.path.lexists(active)
+
+                def invoke(config, work):
+                    guarded_inference(active, config, work, key)
+
+                with scratch(out, keep, prefix=".stage-") as tmp:
+                    staged = tmp / key
+                    row = render_group(args, group, staged, recipe, invoke, keep)
                     entry = verified(staged, jobs[key], inputs(group, jobs[key]), recipe, row)
                     require(entry, f"{key}: output verification failed")
                     require(args.runtime_snapshot == inventory(args.runner.parent), "runtime changed")

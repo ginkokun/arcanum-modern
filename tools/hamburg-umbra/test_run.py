@@ -1,11 +1,14 @@
 """CLI integration with an explicitly fake executable; no weights or inference."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from PIL import Image
@@ -259,12 +262,91 @@ resume.cli(resume.resume, "test abrupt exit")
         self.assertEqual([r["group"] for r in state["pending"]], ["second"])
         self.assertEqual([r["group"] for r in state["completed"]], ["sample"])
         from resume import lock
-        with (self.out / "job.json").open("r+b") as handle:
+        with (self.out / "job.lock").open("r+b") as handle:
             lock(handle)
             self.resumed(args, ok=False, called=False)
         self.assertEqual(self.resumed(args)["reused"], 1)
         self.assertEqual(state["completed"][0]["result_sha256"],
                          json.loads(index.read_bytes())["completed"][0]["result_sha256"])
+
+    def test_abrupt_exit_before_first_job_marker(self):
+        args = self.resume_args()
+        script = """
+import os, resume
+original = resume.json.dump
+def stop(value, handle, **kwargs):
+    if value.get("schema") == "hamburg-umbra-job-1":
+        handle.write('{"schema":"partial')
+        handle.flush()
+        os._exit(38)
+    return original(value, handle, **kwargs)
+resume.json.dump = stop
+resume.cli(resume.resume, "test abrupt initialization")
+"""
+        call = subprocess.run([sys.executable, "-c", script, *args[2:]],
+                              cwd=Path(__file__).parent, capture_output=True)
+        self.assertEqual(call.returncode, 38, call.stderr)
+        self.assertFalse((self.out / "job.json").exists())
+        self.assertTrue((self.out / "job.lock").is_file())
+        self.assertEqual(len(list(self.out.glob(".job-*/job.json"))), 1)
+        self.assertEqual(self.resumed(args)["groups"], 1)
+
+    def test_abrupt_exit_during_native_worker_blocks_rerun(self):
+        start = self.root / "child-started"
+        release = self.root / "release-child"
+        finish = self.root / "child-finished"
+        source = self.runner.read_text().replace(
+            "tmp = Path(tmp)", """tmp = Path(tmp)
+import os, time
+directory = Path(modeldir)
+if not (directory / 'release-child').exists():
+    (directory / 'child-started').write_text(str(os.getpid()))
+    deadline = time.monotonic() + 15
+    while not (directory / 'release-child').exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert (directory / 'release-child').exists()
+    (directory / 'child-finished').touch()
+    sys.exit(0)""")
+        self.runner.write_text(source)
+        self.pin_bundle()
+        args = self.resume_args()
+
+        def wait(path):
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if path.exists() and (path != start or path.stat().st_size):
+                    return
+                time.sleep(0.01)
+            self.fail(f"synthetic worker did not report {path.name}")
+
+        with (self.root / "worker.log").open("w+b") as log:
+            launcher = subprocess.Popen(args, stdout=log, stderr=log)
+            try:
+                wait(start)
+                launcher.kill()
+                self.assertEqual(launcher.wait(timeout=10), -signal.SIGKILL)
+                os.kill(int(start.read_text()), 0)
+                guard = self.out / "in-flight.json"
+                state = json.loads(guard.read_bytes())
+                scratch = Path(state["scratch"])
+                self.assertTrue(scratch.joinpath("frames.json").is_file())
+                report = self.resumed(args, ok=False, called=False)
+                self.assertIn("Umbra may still be running", report["error"])
+                self.assertFalse(finish.exists())
+                self.assertEqual(json.loads(guard.read_bytes()), state)
+                self.assertTrue(scratch.exists())
+            finally:
+                release.touch()
+                if launcher.poll() is None:
+                    launcher.kill()
+                    launcher.wait(timeout=10)
+        wait(finish)
+        self.assertTrue(guard.exists())  # Exit does not clear a stale record.
+        self.resumed(args, ok=False, called=False)
+        # Controlled fixture: the child promises it will now exit without
+        # rendering any frames. Emulate the documented operator recovery.
+        guard.rename(self.out / "in-flight.fixture.json")
+        self.assertEqual(self.resumed(args)["groups"], 1)
 
     def test_corrupt_or_partial_output(self):
         args = self.resume_args()

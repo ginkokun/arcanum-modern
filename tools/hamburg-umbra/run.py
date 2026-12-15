@@ -1,5 +1,6 @@
 """H3: H2 group folders -> 2x RGBA groups with pinned Gallean Umbra."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import io
 from importlib.metadata import version
@@ -7,6 +8,7 @@ import os
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -74,10 +76,19 @@ def execute(args, work):
                    check=True, cwd=args.runner.parent, env=env)
 
 
-def process(args, group, dest, seq, invoke):
+@contextmanager
+def scratch(parent, keep, prefix=None):
+    work = Path(tempfile.mkdtemp(dir=parent, prefix=prefix))
+    try:
+        yield work
+    finally:
+        if not keep():
+            shutil.rmtree(work)
+
+
+def process(args, group, dest, seq, invoke, keep):
     start = time.monotonic()
-    with tempfile.TemporaryDirectory(dir=dest) as tmp:
-        work = Path(tmp)
+    with scratch(dest, keep) as work:
         specs = []
         for i, (rel, digest, f) in enumerate(seq):
             raw = child(group, rel).read_bytes()
@@ -131,13 +142,13 @@ def prepare(args, root, out):
     return groups, weight, recipe
 
 
-def render_group(args, group, dest, recipe, invoke=execute):
+def render_group(args, group, dest, recipe, invoke=execute, keep=lambda: False):
     receipt = child(group, "export.json").read_bytes()
     meta = json.loads(receipt)
     dest.mkdir(parents=True)
     frames, times = [], []
     for p, r, seq in sequences(meta):
-        rows, seconds = process(args, group, dest, seq, invoke)
+        rows, seconds = process(args, group, dest, seq, invoke, keep)
         frames.extend(rows)
         timing = dict(palette=p, rotation=r, count=len(seq), seconds=seconds)
         times.append(timing)
