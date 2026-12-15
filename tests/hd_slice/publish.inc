@@ -204,10 +204,14 @@ static void test_publish(SDL_Surface *front) {
     marker = SDL_CreateTexture(r,front->format,SDL_TEXTUREACCESS_STREAMING,1,1);
     CHECK(marker && SDL_UpdateTexture(marker,NULL,&(uint32_t){0xaabb77},4));
     tig_fade_state.enabled = false; cursor_overlay = NULL;
-    test_world_scale(1720, 720, 3440, 1440, SDL_SCALEMODE_NEAREST);
-    test_world_scale(1280, 720, 1920, 1080, SDL_SCALEMODE_LINEAR);
-    test_world_scale(6, 4, 25, 16, SDL_SCALEMODE_NEAREST); /* 4x with a half-pixel margin */
-    test_world_scale(6, 4, 18, 12, SDL_SCALEMODE_LINEAR); /* 3x logical = 1.5x backing */
+    test_world_scale(1720, 720, 3440, 1440, SDL_SCALEMODE_NEAREST, true);
+    test_world_scale(1280, 720, 1920, 1080, SDL_SCALEMODE_LINEAR, true);
+    test_world_scale(1280, 720, 2560, 1440, SDL_SCALEMODE_NEAREST, true);
+    test_world_scale(1152, 720, 2560, 1600, SDL_SCALEMODE_LINEAR, true);
+    test_world_scale(1280, 720, 3840, 2160, SDL_SCALEMODE_LINEAR, true);
+    test_world_scale(1152, 720, 1920, 1200, SDL_SCALEMODE_LINEAR, true);
+    test_world_scale(6, 4, 25, 16, SDL_SCALEMODE_NEAREST, false); /* 4x with a half-pixel margin */
+    test_world_scale(6, 4, 18, 12, SDL_SCALEMODE_LINEAR, false); /* 3x logical = 1.5x backing */
     fputs("PASS: HD world scaling, exact 2x bytes, 1080p at 1.5, four edge picks and Classic return\n", stderr);
     SDL_LogOutputFunction previous;
     void *data;

@@ -449,11 +449,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_options(check-hd-source PRIVATE -ffunction-sections -fdata-sections)
     target_link_options(check-hd-source PRIVATE -Wl,--gc-sections -Wl,--wrap=compat_fopen)
     target_link_libraries(check-hd-source PRIVATE tig)
-    set(oracle_inc "${CMAKE_CURRENT_BINARY_DIR}/classic_types.inc" "${CMAKE_CURRENT_BINARY_DIR}/classic_steps.inc")
+    set(oracle_inc "${CMAKE_CURRENT_BINARY_DIR}/classic_types.inc" "${CMAKE_CURRENT_BINARY_DIR}/classic_steps.inc"
+        "${CMAKE_CURRENT_BINARY_DIR}/classic_zoom.inc")
     add_custom_command(OUTPUT ${oracle_inc}
         COMMAND python3 "${oracle}/classic_ref.py" --generate "${CMAKE_CURRENT_BINARY_DIR}"
         DEPENDS "${oracle}/classic_ref.py" src/game/combat.c src/game/anim.c src/game/gamelib.c src/game/object.c
-            first_party/tig/src/art.c first_party/tig/src/video.c first_party/tig/src/window.c
+            src/ui/modern_ui.c first_party/tig/src/art.c first_party/tig/src/video.c first_party/tig/src/window.c
         VERBATIM)
     add_executable(check-classic-ref EXCLUDE_FROM_ALL "${oracle}/classic_ref.c" ${oracle_inc})
     target_include_directories(check-classic-ref PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"

@@ -450,7 +450,7 @@ int tig_art_misc_id_create(unsigned int num, unsigned int palette, tig_art_id_t*
         return TIG_ERR_INVALID_PARAM;
     }
 
-    *art_id_ptr = (TIG_ART_TYPE_MISC << ART_ID_TYPE_SHIFT)
+    *art_id_ptr = ((unsigned int)TIG_ART_TYPE_MISC << ART_ID_TYPE_SHIFT)
         | ((num & (ART_ID_MAX_NUM - 1)) << ART_ID_NUM_SHIFT)
         | ((palette & (MAX_PALETTES - 1)) << ART_ID_PALETTE_SHIFT);
 

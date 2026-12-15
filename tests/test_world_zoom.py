@@ -40,6 +40,7 @@ static int intgame_mode_get(void){return mode;}
 static int hrp_iso_window_width_get(void){return logical_w;}
 static int hrp_iso_window_height_get(void){return logical_h;}
 static bool SDL_GetWindowSize(void* win,int* w,int* h){(void)win;*w=window_w;*h=window_h;return true;}
+static bool SDL_GetRenderOutputSize(void* r,int* w,int* h){return SDL_GetWindowSize(r,w,h);}
 static unsigned SDL_GetMouseState(float* x,float* y){(void)x;(void)y;return buttons;}
 static bool SDL_RenderCoordinatesFromWindow(void* r,float x,float y,float* rx,float* ry){
     (void)r;float scale=fminf((float)window_w/logical_w,(float)window_h/logical_h);
@@ -55,12 +56,15 @@ static bool modern_world_resize(int w,int h,float ax,float ay){
 }
 ''' + source[start:state_end] + source[sync_start:end] + r'''
 int main(void){
-    world_zoom_sync();assert(resizes==0);
+    in_game=false;world_zoom_sync();assert(resizes==0 && !zoom_started);
+    in_game=true;world_zoom_sync();assert(resizes==1 && logical_w==1280 && logical_h==720);
+    assert(world_zoom==1.5f && !zoom_pending);
+    origin_x=origin_y=0;
     SDL_Event e={.type=1,.wheel={1200,650,-1,0}};
-    assert(world_zoom_event(&e));assert(zoom_pending && world_zoom<1);
+    assert(world_zoom_event(&e));assert(zoom_pending && fabsf(world_zoom-1.5f/1.12f)<.001);
     assert(fabsf(zoom_anchor_x-1200.0f/1920)<.001);
     int before_w=logical_w,before_h=logical_h;
-    world_zoom_sync();assert(resizes==1 && logical_w>1920 && logical_h>1080);
+    world_zoom_sync();assert(resizes==2 && logical_w>before_w && logical_h>before_h);
     /* Cursor anchor stays on the same world pixel, within integer rounding. */
     assert(fabsf((logical_w-before_w)*zoom_anchor_x-origin_x)<=1);
     assert(fabsf((logical_h-before_h)*zoom_anchor_y-origin_y)<=1);
