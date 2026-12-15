@@ -21,12 +21,19 @@ or allocation exhaustion). Held or reset attempts do not present. Classic-only r
 have no world counters. Other layers can report alongside these fields. This is not
 proof that a pack object was sampled. The HD Classic oracle above checks the SDL log.
 
-## HD world presentation (S2)
+## HD world presentation (S2, S4)
 
 Run the Classic oracle above with `-DARC_HD_SLICE=ON`. The output is SDL's existing
 letterbox. Sampling is nearest for exact positive integer multiples of the **HD texture**
 (2× the logical frame), linear otherwise. This is a presentation rule, not a new
 visual option. It does not change zoom, logical coordinates, overlays or Classic.
+
+In the HD build the oracle runs the checked-out `world_zoom_sync` on six SDL
+software outputs, with a stub world resize and no window. Each fresh run prints
+one `S4 world` line per output on stderr: output size, start-up zoom, logical
+size, reason and numeric publication code. All six must report `reason=HD`.
+The oracle exits nonzero on any fallback or byte mismatch. Restoring the old
+`hd_fits` requirement that the output rect equal the HD backing rejects 1920×1080.
 
 The no-window fixture compares the 3440×1440 output bytes with the original nearest
 upload at logical 1720×720. At logical 1280×720 on 1920×1080 (zoom 1.5) it checks

@@ -2106,7 +2106,7 @@ static bool creation_menu_action(int action)
 static bool hud_region(float x,float y);
 static int zoom_base_width,zoom_base_height;
 static float world_zoom=1,zoom_anchor_x=.5f,zoom_anchor_y=.5f;
-static bool zoom_pending;
+static bool zoom_pending, zoom_started;
 static bool world_zoom_allowed(void)
 {
     int panel=native_panel(),mode=intgame_mode_get();
@@ -2229,21 +2229,29 @@ void modern_follow_camera_tick(void)
 
 static void world_zoom_sync(void)
 {
-    int output_width,output_height;
-    if(!window || !SDL_GetWindowSize(window,&output_width,&output_height)
-        || output_width<=0 || output_height<=0)return;
-    /* Match the usable window, including fullscreen areas reserved by macOS. */
+    if (!window) return;
+    /* Both Classic and HD use the same world raster. Window units can differ
+     * from output pixels on HiDPI; leave legacy and menu sizing alone. */
+    bool active = enabled && in_game && !intgame_is_compact_interface();
+    int output_width, output_height;
+    bool sized = active ? SDL_GetRenderOutputSize(renderer, &output_width, &output_height)
+                        : SDL_GetWindowSize(window, &output_width, &output_height);
+    if (!sized || output_width <= 0 || output_height <= 0) return;
     float scale=fmaxf(1,fmaxf(800.0f/output_width,600.0f/output_height));
     scale=fminf(scale,fminf(4096.0f/output_width,4096.0f/output_height));
     zoom_base_width=(int)lroundf(output_width*scale);
     zoom_base_height=(int)lroundf(output_height*scale);
     float minimum=fmaxf(.5f,fmaxf(zoom_base_width/4096.0f,zoom_base_height/4096.0f));
     float maximum=fminf(zoom_base_width/800.0f,zoom_base_height/600.0f);
-    world_zoom=fmaxf(minimum,fminf(maximum,world_zoom));
-    /* A modal blocks camera input, not its scale. Resetting here exposed a
-     * 100% world frame when a panel closed before the next UI tick. Keep the
-     * same raster throughout modern panels, dialogue and pause menus. */
-    bool active=enabled && in_game && !intgame_is_compact_interface();
+    /* Seed only the first valid world frame. Modal UI, F9 and subsequent
+     * resizes must not replace a player's wheel setting with the default. */
+    if (active) {
+        if (!zoom_started) {
+            world_zoom = zoom_base_height / 720.0f;
+            zoom_started = true;
+        }
+        world_zoom = fmaxf(minimum, fminf(maximum, world_zoom));
+    }
     float zoom=active?world_zoom:1;
     int width=(int)lroundf(zoom_base_width/zoom),height=(int)lroundf(zoom_base_height/zoom);
     if(width==hrp_iso_window_width_get() && height==hrp_iso_window_height_get()) {zoom_pending=false;return;}
@@ -3141,6 +3149,7 @@ bool modern_ui_init(void)
         if(skill_icons_texture)SDL_SetTextureScaleMode(skill_icons_texture,SDL_SCALEMODE_LINEAR);
     }
     mes_load("mes\\OptionsOffOn.mes",&option_boolean_file);
+    zoom_started = zoom_pending = in_game = false;
     enabled=true;
     combat_tactical_enable();
     if(SDL_getenv("ARCANUM_UI_SELFTEST")) verify_text_layout();
@@ -3324,6 +3333,8 @@ static void follow_walk_tick(void)
 
 void modern_ui_tick(void)
 {
+    /* The menu tick below already synchronizes the raster. */
+    if (enabled) in_game = true;
     modern_ui_menu_tick();
     modern_map_route_tick();
     tactical_tick();
@@ -3348,7 +3359,6 @@ void modern_ui_tick(void)
     modern_bubbles_sync(enabled);
     modern_written_sync(enabled);
     if(!enabled) {modern_followers_sync(false);return;}
-    in_game=true;
     panels_tick();
     if(pending_action>=0) {int action=pending_action;pending_action=-1;activate(action);}
     bool active=visible();

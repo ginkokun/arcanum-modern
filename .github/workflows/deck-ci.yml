@@ -103,6 +103,8 @@ jobs:
           python3 tests/test_notebook_map_scope.py
           python3 tests/test_nested_followers.py
           node tests/test_save_editor.cjs
+      - name: Check initial world zoom, display configuration and first HUD tick
+        run: ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/test_(world_zoom|display_config|hud_transitions)[.]py$'
       - name: Check localization baseline without game assets
         run: python3 tests/test_localization_baseline.py
       - name: Build and package Linux x64
@@ -174,3 +176,17 @@ jobs:
           sha256sum dist/ArcanumModern*.zip build/linux-x64/{CMakeCache.txt,arcanum-ce} > "$RUNNER_TEMP/regular.sha256"
           bash tools/deck/bench-package.sh
           sha256sum --check "$RUNNER_TEMP/regular.sha256"
+
+  hd-sanitizers:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install Linux HD probe dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git python3-dev libpng-dev zlib1g-dev \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
+            libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
+      - name: Check synthetic HD fixtures with ASan and UBSan
+        run: bash tests/hd_slice/sanitize.sh
