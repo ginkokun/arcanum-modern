@@ -236,10 +236,21 @@ class TestCLI(unittest.TestCase):
         infer.write(self.cfg, {"gameup": {"path": "test.onnx", "sha256": digest}})
         real, cuda = ort.InferenceSession, "CUDAExecutionProvider"
         made, live = [], []
+        fail_next = False
+
+        class NodeArg:
+            # Model ORT Python's reference_internal ownership: metadata can
+            # retain the session after the runner drops its direct reference.
+            def __init__(self, owner, node):
+                self.owner = owner
+                self.name, self.type, self.shape = node.name, node.type, node.shape
 
         class Session:
-            def __init__(self, data, sess_options, providers):
+            def __init__(self, data, sess_options, providers, *, enable_fallback=True):
                 test.assertEqual(live, [], "previous session must be released first")
+                test.assertIs(enable_fallback, False)
+                if fail_next:
+                    raise RuntimeError("synthetic CUDA out of memory")
                 (name, options), = providers
                 test.assertEqual((name, options), (cuda, {"device_id": "0", "use_tf32": "0"}))
                 test.assertEqual(sess_options.get_session_config_entry("session.disable_cpu_ep_fallback"), "1")
@@ -259,6 +270,12 @@ class TestCLI(unittest.TestCase):
 
             def get_provider_options(self):
                 return {cuda: {"device_id": "0", "use_tf32": "0"}}
+
+            def get_inputs(self):
+                return [NodeArg(self, node) for node in self.inner.get_inputs()]
+
+            def get_outputs(self):
+                return [NodeArg(self, node) for node in self.inner.get_outputs()]
 
             def __getattr__(self, name):
                 return getattr(self.inner, name)
@@ -280,6 +297,42 @@ class TestCLI(unittest.TestCase):
                 patch.object(ort, "InferenceSession", Session):
             with self.assertRaisesRegex(ValueError, "fixed 64x64 shape not applied"):
                 models.temporal(graph(), "cuda", {})
+            predictor = models.temporal(graph(models.FIXED_DIMS), "cuda", {})
+            self.assertEqual(len(live), 1)
+            other_shape = np.zeros((1, 15, 64, 128), dtype=np.float32)
+            fail_next = True
+            with self.assertRaisesRegex(RuntimeError, "synthetic CUDA out of memory"):
+                predictor(other_shape)
+            self.assertEqual(live, [], "constructor failure must not retain old session")
+            fail_next = False
+            self.assertEqual(predictor(other_shape).shape, (1, 3, 128, 256))
+
+    def test_onnx_cuda_constructor_failure_is_jsonl_without_retry(self):
+        import onnxruntime as ort
+        fixture(self.src)
+        digest = infer.write(self.root / "test.onnx", graph(models.FIXED_DIMS))
+        infer.write(self.cfg, {"gameup": {"path": "test.onnx", "sha256": digest}})
+        attempts = []
+        cuda = "CUDAExecutionProvider"
+
+        def fail(_session, providers, provider_options, *args, **kwargs):
+            attempts.append(providers)
+            raise RuntimeError("synthetic CUDA out of memory")
+
+        args = SimpleNamespace(backend="onnx", device="cuda", cuda_tag="synthetic-failure",
+                               input=self.src, model=None, output=self.out, weights=self.cfg)
+        output = io.StringIO()
+        with patch.object(ort, "get_available_providers", lambda: [cuda, "CPUExecutionProvider"]), \
+                patch.object(ort.InferenceSession, "_create_inference_session", fail), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(infer.run(args), 1)
+
+        self.assertEqual(attempts, [[(cuda, {"device_id": "0", "use_tf32": "0"})]])
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([event["event"] for event in events], ["model_failed", "summary"])
+        self.assertIn("synthetic CUDA out of memory", events[0]["error"])
+        self.assertFalse((self.out / "gameup/sample").exists())
+        self.assertEqual(len(self.inventory()["failed"]), 1)
 
     def test_three_spatial_candidates(self):
         fixture(self.src)

@@ -76,6 +76,11 @@ directory. Supply only trusted, self-contained files; a digest alone is not trus
   multiples, crop the predicted centre to exactly double its own footprint.
   Accept float32/float16 input as declared by the graph. The recorded precision
   is the input type, not a claim about every internal kernel.
+  For CUDA the runner specializes the session per aligned canvas size, drops
+  the previous session before building its replacement, and disallows CPU
+  graph placement and Python fallback. The prior 611-frame run was on a
+  standalone workaround, not this revision. The synthetic lifecycle test
+  uses CPU ORT; this integrated CLI still needs a Windows CUDA rerun.
 - Consume only completed entries from OUT/inventory.json. Each identifies
   OUT/model/group/result.json by SHA-256. Its frames list preserves per-sequence
   order under rgba/pP/rD/NNNN.png, and records dimensions, input/output SHA-256,

@@ -87,8 +87,11 @@ def fixed_session(ort, data, provider, provider_options, h, w):
     options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
     for name, size in zip(FIXED_DIMS, (1, h, w)):
         options.add_free_dimension_override_by_name(name, size)
-    session = ort.InferenceSession(data, sess_options=options, providers=[(provider, provider_options)])
-    session.disable_fallback()
+    # Disable the Python wrapper's fallback at entry, before an EP error can
+    # trigger a CPU retry or print non-JSON output. The session option above
+    # separately disables CPU graph placement.
+    session = ort.InferenceSession(data, sess_options=options, providers=[(provider, provider_options)],
+                                   enable_fallback=False)
     require(session.get_providers()[0] == provider, f"failed to activate {provider}")
     item, = session.get_inputs()
     require(item.shape == [1, 15, h, w], f"fixed {h}x{w} shape not applied; input dims must be named "
@@ -120,16 +123,19 @@ def temporal(data, device, recipe):
                   output_type=result.type, provider_options=session.get_provider_options().get(provider, {}))
     if device != "cuda":
         return lambda batch: session.run([result.name], {item.name: batch.astype(dtype, copy=False)})[0]
+    # ORT NodeArgs may keep their native session alive. Retain names, not
+    # the probe metadata, so a canvas change drops the probe before allocation.
+    input_name, output_name = item.name, result.name
     recipe["onnx_session"] = "fixed-shape per HxW"
     active = {"shape": (64, 64), "session": session}
-    del session  # the dict holds the only reference, so a shape change can release it
+    del session, item, result
 
     def predict(batch):
         shape = tuple(batch.shape[2:])
         if active["shape"] != shape:
             active.update(shape=None, session=None)  # free GPU memory before the next session
             active.update(shape=shape, session=fixed_session(ort, data, provider, provider_options, *shape))
-        return active["session"].run([result.name], {item.name: batch.astype(dtype, copy=False)})[0]
+        return active["session"].run([output_name], {input_name: batch.astype(dtype, copy=False)})[0]
 
     return predict
 
