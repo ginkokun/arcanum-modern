@@ -2123,11 +2123,11 @@ static void draw_menu(void)
         option_button((SDL_FRect){ox+option_label_width(ow),y+313,ow-option_label_width(ow),36},446,
             tr("Lancer la génération…","Start generation…"),false,!pending);
 #ifdef ARC_HD_SLICE
-        option_row(ox,y+357,ow,key_label(KB_GRAPHICS),true);
+        option_row(ox, y + 357, ow, key_label(KB_GRAPHICS), true);
         float gx=ox+option_label_width(ow);
-        option_button((SDL_FRect){gx,y+360,112,36},449,
-            tig_video_hd_desired()?"HD":tr("Classique","Classic"),false,modern_graphics_safe());
-        button_label(0,graphics_status(),(SDL_FRect){gx+118,y+357,ox+ow-gx-118,42},false,MUTED);
+        option_button((SDL_FRect) { gx, y + 360, 112, 36 }, 449,
+            tig_video_hd_desired() ? "HD" : tr("Classique", "Classic"), false, modern_graphics_safe());
+        button_label(0, graphics_status(), (SDL_FRect) { gx + 118, y + 357, ox + ow - gx - 118, 42 }, false, MUTED);
         y += 43;
 #endif
         option_section(ox,y+365,ow,tr("Déplacements","Movement"));
@@ -2140,7 +2140,7 @@ static void draw_menu(void)
         option_choice(ox,y+530,ow,tr("Taille du texte","Text size"),scale,426,427,!pending && text_scale>75,!pending && text_scale<150,true);
         snprintf(scale,sizeof(scale),"%d %%",button_scale);
         option_choice(ox,y+578,ow,tr("Texte des boutons","Button text"),scale,474,475,!pending && button_scale>75,!pending && button_scale<150,true);
-        button_label(MENU_BUTTON_FONT,tr("Aperçu du texte","Text preview"),(SDL_FRect){ox,y+628,option_label_width(ow)-12,42},false,GOLD);
+        button_label(MENU_BUTTON_FONT, tr("Aperçu du texte", "Text preview"), (SDL_FRect) { ox, y + 628, option_label_width(ow) - 12, 42 }, false, GOLD);
         option_button((SDL_FRect){ox+option_label_width(ow),y+631,206,36},428,tr("Par défaut","Defaults"),false,!pending && (text_scale!=100 || button_scale!=100));
 #ifdef ARC_HD_SLICE
         y -= 43;
@@ -2910,7 +2910,8 @@ static void load_settings(void)
         encoding_source = "invalid-fallback";
     settings_loaded = true;
     if (!explicit_scale) {
-        text_scale = button_scale ? button_scale : legacy_book ? legacy_book : 100;
+        text_scale = button_scale ? button_scale : legacy_book ? legacy_book
+                                                               : 100;
         if (legacy_book > text_scale) text_scale = legacy_book;
     }
     if(!button_scale)button_scale=explicit_scale?text_scale:100;

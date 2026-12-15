@@ -1,11 +1,11 @@
 /* Standalone test: TIG file reads use stdio; no game, pack loader or VFS mount. */
+#include "game/mes.h"
 #include <assert.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include "game/mes.h"
 
 typedef FILE TigFile;
 #define consume_next_char fgetc
@@ -16,7 +16,10 @@ typedef FILE TigFile;
 #define SDL_strcasecmp strcasecmp
 #define SDL_arraysize(a) (sizeof(a) / sizeof((a)[0]))
 #include "../source/src/ui/modern_spanish.inc"
-static bool modern_uap_spanish(void) { return false; } /* No pack in this baseline. */
+static bool modern_uap_spanish(void)
+{
+    return false;
+} /* No pack in this baseline. */
 static const char* current_mes_file_path = "mes\\probe.mes";
 static int mes_file_parse_line;
 static const mes_file_handle_t intgame_mes_file = 1;
