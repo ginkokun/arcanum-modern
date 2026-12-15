@@ -2,6 +2,8 @@
 import argparse
 import hashlib
 import io
+from importlib.metadata import version
+import os
 import json
 from pathlib import Path
 import re
@@ -12,7 +14,7 @@ import time
 
 from PIL import Image
 
-PIN = "230e97970caef0ae50ee9d366e1fc4aba1b3ce1e"
+from runtime import digest as file_sha, inventory, PIN, runner_path, verify
 WEIGHTS = {"vsr": "basicvsrpp-reds4.safetensors", "mosr": "mosr-aomr-2x.safetensors"}
 
 
@@ -63,7 +65,13 @@ def sequences(meta):
 
 
 def execute(args, work):
-    subprocess.run([args.runner, args.mode, args.device, args.models, work], check=True)
+    # Do not let inherited injection/extra-dependency variables substitute bundle files.
+    overrides = {"DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS", "DOTNET_SHARED_STORE",
+                 "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT"}
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() not in overrides and not k.upper().startswith("DYLD_")}
+    subprocess.run([args.runner, args.mode, args.device, args.models, work],
+                   check=True, cwd=args.runner.parent, env=env)
 
 
 def process(args, group, dest, seq, invoke):
@@ -82,9 +90,10 @@ def process(args, group, dest, seq, invoke):
                 (work / f"{i}.in").write_bytes(im.tobytes())
             specs.append(dict(W=w, H=h, X=x, Y=y))
         write(work / "frames.json", specs)
+        require(args.runtime_snapshot == inventory(args.runner.parent), "runtime changed after verification")
         invoke(args, work)
-        require(child(work, "completed").read_text() == PIN and
-                len(list(work.glob("*.out"))) == len(seq), "wrong runner or frame count")
+        require(child(work, "completed").read_text() == "ok" and
+                len(list(work.glob("*.out"))) == len(seq), "missing completion marker or wrong frame count")
         rows = []
         for i, (rel, digest, f) in enumerate(seq):
             w, h = (n * 2 for n in f["logical_size"])
@@ -110,19 +119,18 @@ def run(args, invoke=execute):
     require(groups and all(g.is_dir() and g.resolve() == g for g in groups), "expected group directories")
     args.models = args.models.resolve(strict=True)
     weight = child(args.models, WEIGHTS[args.mode])
-    require(sha(weight.read_bytes()) == args.weight_sha256, "wrong safetensors SHA-256")
-    args.runner = args.runner.resolve(strict=True)
-    require(args.runner.is_file(), "missing Umbra executable")
-    if args.device == "cuda":
-        native = "torch_cuda.dll" if sys.platform == "win32" else "libtorch_cuda.so"
-        require((args.runner.parent / native).is_file(),
-                f"CUDA requires a validated runtime with {native} beside the runner; no CPU fallback")
-    recipe = dict(weight_sha256=args.weight_sha256, runner_sha256=sha(args.runner.read_bytes()),
-                  device=args.device, precision="fp32", umbra=PIN,
-                  parameters=dict(alpha="Umbra", reduction="avg_pool2d(2)" if args.mode == "vsr" else "none",
-                                  tiling=False, palettes="separate", alignment="negative anchor"))
-    for dll in ("UmbraFrames.dll", "Umbra.dll"):
-        recipe[dll + "_sha256"] = sha(child(args.runner.parent, dll).read_bytes())
+    require(file_sha(weight) == args.weight_sha256, "wrong safetensors SHA-256")
+    args.runner = runner_path(args.runner)
+    require(not out.is_relative_to(args.runner.parent), "output must be outside the runtime bundle")
+    args.runtime_snapshot = verify(args.runner, args.device, args.runtime_manifest, args.runtime_sha256)
+    vsr = args.mode == "vsr"
+    recipe = dict(model=args.mode, weight_sha256=args.weight_sha256,
+                  runtime_manifest_sha256=args.runtime_sha256, device=args.device,
+                  precision="float32", umbra=PIN, pillow=version("Pillow"),
+                  code={p.name: file_sha(p) for p in (Path(__file__), Path(__file__).with_name("runtime.py"))},
+                  parameters=dict(scale=2, native_scale=4 if vsr else 2, tiling=False, batch=1,
+                                  reduction="avg_pool2d(2)" if vsr else None,
+                                  alpha="Umbra", palette="per-palette", alignment="negative anchor"))
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         stage = Path(temp)
         completed = []
@@ -142,8 +150,9 @@ def run(args, invoke=execute):
             common = dict(group=group.name, model=args.mode, count=len(frames), seconds_per_frame=avg)
             result = dict(schema="hamburg-result-1", **common, source_sha256=meta["source_sha256"],
                           export_sha256=sha(receipt), recipe=recipe, frames=frames, sequences=times)
-            completed.append(dict(**common, result_sha256=write(dest / "result.json", result)))
-        require(sha(weight.read_bytes()) == args.weight_sha256, "weight changed")
+            completed.append(dict(**common, reused=False, result_sha256=write(dest / "result.json", result)))
+        require(args.runtime_snapshot == inventory(args.runner.parent), "runtime changed during inference")
+        require(file_sha(weight) == args.weight_sha256, "weight changed")
         write(stage / "inventory.json", dict(schema="hamburg-infer-1", completed=completed, pending=[], failed=[]))
         out.mkdir()
         for item in sorted(stage.iterdir(), key=lambda p: p.name == "inventory.json"):
@@ -153,9 +162,10 @@ def run(args, invoke=execute):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("input", "output", "runner", "models"):
+    for key in ("input", "output", "runner", "models", "runtime-manifest"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--weight-sha256", required=True)
+    parser.add_argument("--runtime-sha256", required=True)
     parser.add_argument("--mode", choices=WEIGHTS, required=True)
     parser.add_argument("--device", choices=["cpu", "cuda"], required=True)
     try:

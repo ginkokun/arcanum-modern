@@ -9,7 +9,7 @@ import unittest
 
 from PIL import Image
 
-from run import PIN, WEIGHTS, sha, write
+from run import WEIGHTS, sha, write
 
 
 class Harness(unittest.TestCase):
@@ -35,11 +35,15 @@ class Harness(unittest.TestCase):
                 frames.append(f)
         self.meta = dict(schema="arc-hd-export-1", complete=True, source_sha256="b"*64,
                          rotations=2, frames_per_rotation=3, palettes=[0, 3], frames=frames)
-        self.runner = self.root / "synthetic"
+        self.bundle = self.root / "bundle"
+        self.bundle.mkdir()
+        self.runner = self.bundle / "synthetic"
+        self.called = self.root / "called"
         self.runner.write_text("""#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
 _, mode, device, modeldir, tmp = sys.argv
+Path(modeldir, 'called').touch()
 assert mode == Path(modeldir, 'mode').read_text() and device == 'cpu'
 tmp = Path(tmp)
 for i, s in enumerate(json.loads((tmp/'frames.json').read_text())):
@@ -47,19 +51,31 @@ for i, s in enumerate(json.loads((tmp/'frames.json').read_text())):
     data = (tmp / f'{i}.in').read_bytes()
     assert len(data) == 4*s['W']*s['H']
     (tmp / f'{i}.out').write_bytes(data*4)
-(tmp/'completed').write_text('""" + PIN + """')
+(tmp/'completed').write_text('ok')
 """)
         self.runner.chmod(0o700)
-        for file in ("UmbraFrames.dll", "Umbra.dll"):
-            (self.root / file).write_bytes(b"synthetic")
+        for file in ("UmbraFrames.dll", "Umbra.dll", "Gallean.Common.dll", "TorchSharp.dll",
+                     "UmbraFrames.deps.json", "UmbraFrames.runtimeconfig.json",
+                     "libLibTorchSharp.so", "libtorch_cpu.so"):
+            (self.bundle / file).write_bytes(file.encode())
+        self.pin_bundle()
 
-    def cli(self, mode="vsr", ok=True, digest=None, device="cpu"):
+    def pin_bundle(self):
+        self.manifest = self.root / "runtime.json"
+        data = subprocess.check_output([sys.executable, Path(__file__).with_name("runtime.py"),
+                                        "--runner", self.runner, "--device", "cpu"])
+        self.manifest.write_bytes(data)
+        self.runtime_sha = sha(data)
+
+    def cli(self, mode="vsr", ok=True, digest=None, device="cpu", verify_not_invoked=False):
+        self.called.unlink(missing_ok=True)
         write(self.group / "export.json", self.meta)
         (self.root / WEIGHTS[mode]).write_bytes(b"synthetic")
         (self.root / "mode").write_text(mode)
         call = subprocess.run([sys.executable, Path(__file__).with_name("run.py"),
                                "--input", self.group.parent, "--output", self.out,
                                "--runner", self.runner, "--models", self.root,
+                               "--runtime-manifest", self.manifest, "--runtime-sha256", self.runtime_sha,
                                "--mode", mode, "--device", device, "--weight-sha256",
                                digest or hashlib.sha256(b"synthetic").hexdigest()],
                               text=True, capture_output=True)
@@ -72,6 +88,8 @@ for i, s in enumerate(json.loads((tmp/'frames.json').read_text())):
             self.assertNotEqual(call.returncode, 0)
             self.assertEqual(json.loads(call.stderr.splitlines()[-1])["event"], "failed")
             self.assertFalse((self.out / "inventory.json").exists())
+            if verify_not_invoked:
+                self.assertFalse(self.called.exists(), call.stderr)
 
     def check_mode(self, mode):
         self.cli(mode)
@@ -95,7 +113,52 @@ for i, s in enumerate(json.loads((tmp/'frames.json').read_text())):
         self.check_mode("mosr")
 
     def test_cuda_without_runtime(self):
-        self.cli(device="cuda", ok=False)
+        self.cli(device="cuda", ok=False, verify_not_invoked=True)
+        doc = json.loads(self.manifest.read_bytes())
+        doc["device"] = "cuda"
+        self.runtime_sha = write(self.manifest, doc)
+        self.cli(device="cuda", ok=False, verify_not_invoked=True)
+
+    def test_runtime_changes_between_sequences_do_not_publish(self):
+        src = self.runner.read_text()
+        self.runner.write_text(src + "\nPath(__file__).with_name('Umbra.dll').write_bytes(b'changed')\n")
+        self.pin_bundle()
+        self.cli(ok=False)
+        self.assertTrue(self.called.exists())
+
+    def test_bad_manifest_digest(self):
+        self.manifest.write_bytes(self.manifest.read_bytes() + b" ")
+        self.cli(ok=False, verify_not_invoked=True)
+
+    def test_stale_apphost_and_mixed_assemblies(self):
+        for p in (self.runner, self.bundle / "UmbraFrames.dll", self.bundle / "Umbra.dll",
+                  self.bundle / "libtorch_cpu.so"):
+            original = p.read_bytes()
+            p.write_bytes(b"stale")
+            self.cli(ok=False, verify_not_invoked=True)
+            p.write_bytes(original)
+
+    def test_missing_or_unexpected_runtime_file(self):
+        (self.bundle / "Umbra.dll").unlink()
+        self.cli(ok=False, verify_not_invoked=True)
+        (self.bundle / "Umbra.dll").write_bytes(b"Umbra.dll")
+        (self.bundle / "unexpected.dll").write_bytes(b"stale")
+        self.cli(ok=False, verify_not_invoked=True)
+
+    def test_symlink_not_accepted(self):
+        p = self.bundle / "Umbra.dll"
+        p.rename(self.root / "Umbra.dll")
+        p.symlink_to(self.root / "Umbra.dll")
+        self.cli(ok=False, verify_not_invoked=True)
+
+    def test_reject_stale_cuda_library(self):
+        doc = json.loads(self.manifest.read_bytes())
+        doc["device"] = "cuda"
+        native = self.bundle / "libtorch_cuda.so"
+        doc["files"][native.name] = sha(b"verified CUDA")
+        self.runtime_sha = write(self.manifest, doc)
+        native.write_bytes(b"stale")
+        self.cli(device="cuda", ok=False, verify_not_invoked=True)
 
     def test_reject_bad_model(self):
         self.cli(ok=False, digest="f"*64)
@@ -112,8 +175,10 @@ for i, s in enumerate(json.loads((tmp/'frames.json').read_text())):
         source = self.runner.read_text()
         for bad in ["data", "data*4 if i != 1 else b''"]:
             self.runner.write_text(source.replace("data*4", bad))
+            self.pin_bundle()
             self.cli(ok=False)
         self.runner.write_text(source.replace("data*4)", "data*4) if i else None"))
+        self.pin_bundle()
         self.cli(ok=False)
 
     def test_no_overwrite(self):

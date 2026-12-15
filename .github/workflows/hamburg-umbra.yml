@@ -30,4 +30,6 @@ jobs:
           git -C "$SRC" sparse-checkout set --no-cone '/tools/Umbra/' '/src/Gallean.Common/' '/Directory.*' '/Version.props' '/global.json' '/LICENSE'
           git -C "$SRC" checkout
           dotnet build tools/hamburg-umbra/UmbraFrames.csproj -c Release -p:GalleanRoot="$SRC" --artifacts-path "$RUNNER_TEMP/h3"
-          "$RUNNER_TEMP/h3/bin/UmbraFrames/release/UmbraFrames" self-test
+          RUNNER="$RUNNER_TEMP/h3/bin/UmbraFrames/release/UmbraFrames"
+          "$RUNNER" self-test
+          "$RUNNER_TEMP/py/bin/python" tools/hamburg-umbra/runtime.py --runner "$RUNNER" --device cpu > "$RUNNER_TEMP/runtime.json"

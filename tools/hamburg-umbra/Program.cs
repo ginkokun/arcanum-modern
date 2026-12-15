@@ -2,7 +2,6 @@ using System.Text.Json;
 using Umbra;
 
 // Internal protocol. One private directory per ordered sequence; never a pack.
-const string revision = "230e97970caef0ae50ee9d366e1fc4aba1b3ce1e";
 if (args is ["self-test"]) {
     var a = Make(new(1, 1, -3, 5), [10, 20, 30, 255]);
     var b = Make(new(1, 1, -3, 5), [50, 60, 70, 255]);
@@ -43,7 +42,7 @@ switch (args[0]) {
 }
 for (int i = 0; i < results.Length; ++i)
     File.WriteAllBytes(Path.Combine(work, $"{i}.out"), results[i].Pixels.Span);
-File.WriteAllText(Path.Combine(work, "completed"), revision);
+File.WriteAllText(Path.Combine(work, "completed"), "ok");
 
 static UmbraFrame Make(Spec s, byte[] rgba)
 {
