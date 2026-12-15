@@ -42,19 +42,25 @@ retried. The check makes no performance or acceptance claim.
 
 For a single diagnostic pass add `--runs 1`. If the welcome dialog appears,
 the check sends Escape **once** after 2 seconds, only when both the active
-window and raw X input focus match the game. The existing 25-second menu
-deadline applies. Each run's `welcome` receipt records X IDs, the send boundary
-(Linux CLOCK_MONOTONIC_RAW nanoseconds), command success, SDL focus ID,
-matching SDL timestamp if present, and whether the invite flag cleared.
+window and raw X input focus match the game and pinned SDL telemetry is usable.
+The 25-second menu deadline is unchanged. Each run's `welcome` receipt records
+X IDs, the send and return boundaries (Linux CLOCK_MONOTONIC_RAW nanoseconds),
+command success, SDL focus ID,
+matching SDL timestamps when present, and whether the invite flag cleared.
 
 - `received_dismissed`: SDL queued a non-repeat Escape for the focused window
   after the send and the invite cleared. Only a visually confirmed menu
   permits navigation.
 - `received_not_dismissed`: that event was logged but the invite remained
-  at timeout. This does not identify which handler consumed the key.
-- `no_confirmed_receipt`: invite remained, SDL focus and a live app log
-  were observed but no matching queue entry. Not proof of a transport fault.
-- `inconclusive`: e.g. focus mismatch, ambiguous event or unavailable evidence.
+  at timeout and fresh SDL activity after the send command returned was logged.
+  This does not identify which handler consumed the key.
+- `no_confirmed_receipt`: invite remained and a same-window SDL event was
+  logged with a timestamp after the send command returned, without a matching
+  Escape. A graphics row alone has no such timestamp. This is not proof of
+  a transport fault.
+- `inconclusive`: e.g. focus mismatch, a partial log, ambiguous window,
+  unavailable evidence, or no fresh SDL activity while the dialog remains.
+  If SDL focus, clock or logging is unverified before the send, no Escape is sent.
   `not_shown` skips dismissal; `not_observed` means no menu verdict.
 
 The check enables `SDL_EVENT_LOGGING=1` in the container only. Keep the

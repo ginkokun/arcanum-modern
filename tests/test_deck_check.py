@@ -354,15 +354,19 @@ def welcome_receipts(root):
     """Exercise the real send, parser, timeout/continue decision and private log boundary."""
     focus = (b"SDL EVENT: SDL_EVENT_WINDOW_FOCUS_GAINED (timestamp=10 windowid=14 "
              b"event=SDL_EVENT_WINDOW_FOCUS_GAINED data1=0 data2=0)\n")
+    shown = focus.replace(b"FOCUS_GAINED", b"SHOWN").replace(b"=10", b"=8")
+    initial = shown + focus
+    exposed = focus.replace(b"FOCUS_GAINED", b"EXPOSED").replace(b"=10", b"=130")
     key = (b"SDL EVENT: SDL_EVENT_KEY_DOWN (timestamp=110 windowid=14 which=0 state=pressed "
            b"repeat=false scancode=41 keycode=27 mod=0x0)\n")
     progress = line(1, 200, 0, 0, 0, 0, 0, 0, 200)
 
-    def simulate(after, invite, *, before=focus, xfocus=7, tick_start=1000, lose_focus=False, logging=1):
+    def simulate(after, invite, *, before=initial, xfocus=7, tick_start=1000, lose_focus=False,
+                 logging=1, end=1200, final_start=1000, sent=True, delayed_tail=b""):
         session = deck_check_session(root, root, root, float("inf"))
         session.window = "7"
         session.log.write_bytes(before)
-        state = {"menu": 2, "invite": 1, "tick_start": tick_start, "raw_ns": 1200, "event_logging": logging}
+        state = {"menu": 2, "invite": 1, "tick_start": tick_start, "raw_ns": 1095, "event_logging": logging}
         session.state = lambda: state
         session.screen = lambda: state["invite"]
         session.ready = lambda: None
@@ -374,53 +378,73 @@ def welcome_receipts(root):
                 stream.write(after)
             if lose_focus:
                 raise deck_check.Blocked("the test window lost focus")
-            state["invite"] = invite
-            if not ready():
-                raise deck_check.WaitTimeout("timed out waiting for the main menu")
+            state.update(invite=invite, raw_ns=end, tick_start=final_start)
+            if ready():
+                return
+            if delayed_tail:
+                with session.log.open("ab") as stream:
+                    stream.write(delayed_tail)
+                if ready():
+                    return
+            raise deck_check.WaitTimeout("timed out waiting for the main menu")
 
         session.wait = wait
         with patch.object(deck_check, "pixels", side_effect=[1, 0]), \
                 patch.object(deck_check, "difference", side_effect=lambda a, b, _: [0 if a == b else 99]), \
                 patch.object(time, "monotonic", side_effect=[10, 12, 35]), \
-                patch.object(time, "clock_gettime_ns", return_value=1100), \
+                patch.object(time, "clock_gettime_ns", side_effect=[1100, 1120]), \
                 patch.object(subprocess, "check_output", side_effect=["7\n", f"{xfocus}\n"]) as x, \
                 patch.object(subprocess, "run") as send:
             try:
                 session.await_welcome()
                 passed = True
-            except (deck_check.Blocked, RuntimeError):
+            except RuntimeError:
                 passed = False
             assert [c.args[0] for c in x.call_args_list] == [
                 ["xdotool", "getactivewindow"], ["xdotool", "getwindowfocus", "-f"]]
-            if xfocus != 7:
+            if not sent:
                 send.assert_not_called()
             else:
                 send.assert_called_once_with(["xdotool", "key", "Escape"], check=True, timeout=2)
                 assert session.welcome["send_raw_ns"] == 1100
+                assert session.welcome["return_raw_ns"] == 1120
         assert session.welcome["active"] == 7 and session.welcome["input_focus"] == xfocus
         assert passed == (session.welcome["outcome"] == "received_dismissed")
         assert "SDL EVENT" not in json.dumps(session.welcome)
         return session.welcome["outcome"]
 
     assert simulate(key, 0) == "received_dismissed"
-    assert simulate(key, 1) == "received_not_dismissed"
-    assert simulate(progress, 1) == "no_confirmed_receipt"
-    assert simulate(progress, 1, before=focus + key) == "no_confirmed_receipt"
-    for other in (key.replace(b"110", b"90"), key.replace(b"false", b"true"),
-                  key.replace(b"windowid=14", b"windowid=99"), key.replace(b"41", b"42"),
-                  key.replace(b"keycode=27", b"keycode=28"), key.replace(b"KEY_DOWN", b"KEY_UP")):
-        assert simulate(other + progress, 1) == "no_confirmed_receipt"
-    assert simulate(key, 0, xfocus=8) == "inconclusive"
-    assert simulate(progress, 1, logging=0) == "inconclusive"
-    assert simulate(key, 0, tick_start=None) == "inconclusive"
+    assert simulate(key + exposed, 1) == "received_not_dismissed"
+    assert simulate(exposed, 1) == "no_confirmed_receipt"
+    assert simulate(key + b"SDL EVENT: SDL_EVENT_WINDOW_FOC", 0) == "inconclusive"
+    assert simulate(key[:-1], 0, delayed_tail=b"\n") == "received_dismissed"
+    assert simulate(exposed + b"SDL EVENT: SDL_EVENT_KEY_D", 1) == "inconclusive"
+    assert simulate(exposed + b"SDL EVENT: SDL_EVENT_KEY_D\n", 1) == "inconclusive"
+    assert simulate(progress + key.replace(b"=110", b"=90"), 1) == "inconclusive"
+    assert simulate(key + exposed.replace(b"=130", b"=119"), 1) == "inconclusive"
+    assert simulate(exposed, 1, before=initial + key.replace(b"=110", b"=90")) == "no_confirmed_receipt"
+    for other in (key.replace(b"=110", b"=90"), key.replace(b"false", b"true"),
+                  key.replace(b"41", b"42"), key.replace(b"keycode=27", b"keycode=28"),
+                  key.replace(b"KEY_DOWN", b"KEY_UP").replace(b"pressed", b"released")):
+        assert simulate(other + exposed, 1) == "no_confirmed_receipt"
+    assert simulate(key + exposed.replace(b"windowid=14", b"windowid=99"), 1) == "inconclusive"
+    assert simulate(exposed + key.replace(b"windowid=14", b"windowid=99"), 1) == "inconclusive"
+    assert simulate(key, 0, xfocus=8, sent=False) == "inconclusive"
+    assert simulate(exposed, 1, logging=0, sent=False) == "inconclusive"
+    assert simulate(key, 0, tick_start=None, sent=False) == "inconclusive"
     assert simulate(key, 0, lose_focus=True) == "inconclusive"
-    assert simulate(progress, 0) == "inconclusive"  # Clearing alone is not receipt.
-    assert simulate(key, 0, before=b"no SDL logging\n") == "inconclusive"
-    assert simulate(key, 0, before=focus.replace(b"GAINED", b"LOST")) == "inconclusive"
+    assert simulate(exposed, 0) == "inconclusive"  # Clearing alone is not receipt.
+    assert simulate(key, 0, end=1105) == "inconclusive"
+    assert simulate(key, 0, final_start=999) == "inconclusive"
+    assert simulate(key, 0, before=b"no SDL logging\n", sent=False) == "inconclusive"
+    assert simulate(key, 0, before=shown + focus.replace(b"GAINED", b"LOST"), sent=False) == "inconclusive"
+    assert simulate(key, 0, before=initial + shown.replace(b"windowid=14", b"windowid=15"), sent=False) == "inconclusive"
+    assert simulate(key, 0, before=initial + b"SDL EVENT: SDL_EVENT_KEY_D", sent=False) == "inconclusive"
     assert simulate(b"", 1) == "inconclusive"
-    for broken in (key[:-1], key + key, key.replace(b"110", b"bad") + progress,
-                   key.replace(b"110", b"201"), focus.replace(b"GAINED", b"LOST") + key):
+    for broken in (key[:-1], key + key, key.replace(b"=110", b"=bad") + exposed,
+                   key.replace(b"=110", b"=201"), focus.replace(b"GAINED", b"LOST") + key):
         assert simulate(broken, 1) == "inconclusive"
+
 
 
 def window_and_capture(root):

@@ -329,38 +329,41 @@ class Session:
         welcome = pixels(self.references / "welcome.reference.png")
         menu = pixels(self.engine / "game/modern-ui/main-menu.png",
                       "scale=853:480,pad=1147:480:147:0:black")
-        offset, visible_since = None, []
+        baseline, visible_since = None, []
+
+        def prepare_escape():
+            return deck_welcome.prepare(self.welcome, self.log_bytes(), self.state())
 
         def main_menu():
-            nonlocal offset
+            nonlocal baseline
             sample = self.state()
             if not sample or sample["menu"] != 2:
                 return False
             raw = self.screen()
             shown = max(difference(raw, welcome, ((510, 174, 638, 194), (379, 313, 767, 320)))) < 4
-            if shown and sample["invite"] == 1 and offset is None:
+            if shown and sample["invite"] == 1 and baseline is None:
                 # A key sent as soon as the dialog appears can be lost. Send one, later.
                 visible_since.append(time.monotonic())
                 if visible_since[-1] - visible_since[0] >= 2:
                     self.ready()
-                    offset = self.log.stat().st_size
-                    deck_welcome.dismiss(int(self.window), self.welcome)
+                    baseline = deck_welcome.dismiss(int(self.window), self.welcome, prepare_send=prepare_escape)
                     (self.run / "welcome-escape.sent").touch()
                 return False
             scores = difference(raw, menu, ((169, 38, 330, 444), (817, 38, 978, 444), (421, 10, 725, 131)))
-            return not shown and sample["invite"] == 0 and sum(scores) / 3 < 22
+            if shown or sample["invite"] != 0 or sum(scores) / 3 >= 22:
+                return False
+            if baseline is None:
+                self.welcome["outcome"] = "not_shown"
+                return True
+            deck_welcome.observe(self.welcome, self.log_bytes(), baseline, self.state(), timed_out=False)
+            return self.welcome["outcome"] == "received_dismissed"
 
         try:
             self.wait("the main menu", 25, main_menu)
         except WaitTimeout:
-            if offset is not None and time.monotonic() < self.deadline:
-                deck_welcome.observe(self.welcome, self.log_bytes(), offset, self.state(), timed_out=True)
+            if baseline is not None and time.monotonic() < self.deadline:
+                deck_welcome.observe(self.welcome, self.log_bytes(), baseline, self.state(), timed_out=True)
             raise
-        if offset is not None:
-            deck_welcome.observe(self.welcome, self.log_bytes(), offset, self.state(), timed_out=False)
-            need(self.welcome["outcome"] == "received_dismissed", "welcome Escape receipt inconclusive")
-        else:
-            self.welcome["outcome"] = "not_shown"
 
     def center_pointer(self):
         self.ready()
