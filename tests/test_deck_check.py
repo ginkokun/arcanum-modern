@@ -26,8 +26,17 @@ import deck_world_log as log  # noqa: E402
 deck_check_session, deck_check_output = deck_check.Session, deck_check.output
 
 FAKE_PODMAN = r'''#!/usr/bin/env python3
-import json, os, sys
+import fcntl, json, os, sys
+# Real Podman reports its own errors as 125. A crash must not exit 1, which
+# `container exists` reads as "no such container".
+def crashed(*error):
+    sys.__excepthook__(*error)
+    os._exit(125)
+sys.excepthook = crashed
 path = os.environ["FAKE_PODMAN"]
+# The attach client runs beside cleanup: one call at a time reads and rewrites the state.
+lock = open(path + ".lock", "w")
+fcntl.flock(lock, fcntl.LOCK_EX)
 state = json.load(open(path))
 args = sys.argv[1:]
 if args.pop(0) != "--remote=false" or any(k in os.environ for k in
@@ -222,6 +231,12 @@ def ownership(podman):
         assert rejected(box.cleanup), mode
         assert bool(podman.touched()) == (mode == "stuck"), mode
 
+    podman.reset()
+    box = deck_guard.OwnedContainer()
+    box.create(["--name", "mine"])
+    podman.path.write_text("")
+    assert rejected(box.cleanup), "a failing podman is not read as an absent container"
+
 
 class FakeSession:
     scenario = ""
@@ -316,7 +331,10 @@ def whole_runs(root, podman):
         if scenario not in ("no-load", "unreconciled"):
             assert report["runs"][0]["steps"], "what was seen is kept"
         if mode:
-            assert report["runs"][0]["cleanup"] == "failed" and report["runs"][0]["container_id"] == "a" * 64
+            seen = (scenario, mode, report["runs"][0])
+            assert report["runs"][0]["cleanup"] == "failed" and report["runs"][0]["container_id"] == "a" * 64, seen
+            assert list(podman.state()["containers"]) == ["a" * 64], seen
+            assert mode == "stuck" or not podman.touched(), seen
 
 
 FAKE_XDOTOOL = r'''#!/bin/sh
