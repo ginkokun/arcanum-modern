@@ -27,6 +27,11 @@ def validate_macho(data, dylib=False, *, arch='arm64'):
         raise ValueError('Expected a Mach-O executable')
 
 
+def verify_vendor_slice(path, arch):
+    # -verify_arch consumes trailing architecture names, so input comes first.
+    subprocess.run(['lipo', str(path), '-verify_arch', arch], check=True)
+
+
 def validate_dependencies(output):
     dependencies = []
     for line in output.splitlines()[1:]:
@@ -94,7 +99,7 @@ def package(app, build_dir, output, *, arch='arm64'):
                 validate_macho((stage/name).read_bytes(), arch=arch)
                 validate_dependencies(subprocess.check_output(['otool', '-L', str(stage/name)], text=True))
             # The pinned 7-Zip vendor executable may itself contain both slices.
-            subprocess.run(['lipo', '-verify_arch', arch, str(stage/'ArcanumModern/uap/7zz')], check=True)
+            verify_vendor_slice(stage/'ArcanumModern/uap/7zz', arch)
         for name in ('renaissance-launcher', 'ArcanumModern/launcher/renaissance-launcher-ui'):
             subprocess.run(['codesign', '--force', '--sign', '-', str(stage/name)], check=True)
         shutil.copyfile(stage/'renaissance-launcher', bundle/'Contents/MacOS/renaissance-launcher')

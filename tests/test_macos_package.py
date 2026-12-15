@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import struct
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     'package_macos', Path(__file__).resolve().parents[1]/'tools/package-macos.py')
@@ -34,6 +35,12 @@ class MacPackageTests(unittest.TestCase):
                      struct.pack('<8I', 0xfeedfacf, 0x100000c, 0, 6, 0, 0, 0, 0)):
             with self.subTest(data=data[:16]), self.assertRaises(ValueError):
                 package.validate_macho(data)
+
+    def test_vendor_arch_check_passes_binary_before_architecture_list(self):
+        binary = Path('scratch runtime')/'7zz'
+        with patch.object(package.subprocess, 'run') as lipo:
+            package.verify_vendor_slice(binary, 'x86_64')
+        lipo.assert_called_once_with(['lipo', str(binary), '-verify_arch', 'x86_64'], check=True)
 
     def test_system_libraries(self):
         output = ('app:\n'

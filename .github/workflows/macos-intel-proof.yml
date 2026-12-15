@@ -49,7 +49,7 @@ jobs:
           for binary in "$engine" "$bundle/Contents/MacOS/renaissance-launcher" \
               "$payload/renaissance-launcher" "$payload/ArcanumModern/launcher/renaissance-launcher-ui" \
               "$uap/uap-helper" "$bundle"/Contents/Frameworks/*.dylib; do
-            test "$(lipo -archs "$binary")" = x86_64
+            test "$(lipo "$binary" -archs)" = x86_64
             vtool -show-build "$binary"
             otool -L "$binary"
             # Reject package linkages to a build machine rather than the app.
@@ -59,7 +59,7 @@ jobs:
               exit 1
             fi
           done
-          lipo -verify_arch x86_64 "$uap/7zz"
+          lipo "$uap/7zz" -verify_arch x86_64
           vtool -arch x86_64 -show-build "$uap/7zz"
           codesign --verify --strict "$uap/uap-helper"
           codesign --verify --strict "$uap/7zz"
