@@ -1,0 +1,30 @@
+name: H6 private install
+on:
+  pull_request:
+    branches: [deck/workflow]
+    paths:
+      - 'tools/hd-production-kit/h6/**'
+      - 'tools/hd-production-kit/kit.py'
+      - '.github/workflows/h6.yml'
+permissions:
+  contents: read
+jobs:
+  windows-double:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Pinned Windows venv, synthetic runner, uninstall and refusal paths
+        env:
+          H6_TEST_WHEELS: '1'
+        run: |
+          python -m venv --copies .h6-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.h6-test\Scripts\python.exe -m pip install --only-binary=:all: --require-hashes -r tools/hd-production-kit/h6/requirements-win312.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.h6-test\Scripts\python.exe -I -B tools/hd-production-kit/h6/test_h6.py
