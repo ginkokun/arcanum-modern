@@ -101,3 +101,22 @@ It prints JSON with a checked-line count and 1-based line numbers per file.
 Exit 0 means clean, 1 means format the reported lines, 2 means the check failed.
 Deck CI uses the PR merge base, the push's previous SHA, or the first parent on
 manual dispatch. Deletions and untouched context do not need reformatting.
+
+For upstream syncs preserve merge history (no squash). In a full checkout, use
+the same fixed public source as CI, never a URL or revision from the PR:
+
+```sh
+git fetch --no-tags --no-recurse-submodules https://github.com/adraenor/arcanum-modern.git \
+  +refs/heads/main:refs/i4/upstream-main &&
+python3 tools/check-changed-format.py "$(git merge-base origin/deck/workflow HEAD)" \
+  --upstream refs/i4/upstream-main
+```
+
+Check JSON `mode`, `upstream_base` (U, the unique common ancestor of HEAD and
+fetched main) and `exempt_lines`. Reviewers match U to the intended sync SHA.
+In `sync` mode only same-path upstream lines aligned at the same head positions
+are exempt. New resolutions, later edits, copies and moves still count; ambiguous
+duplicate alignments and crossed lines may conservatively require formatting.
+Multiple best ancestors are an error (exit 2). With no common history, or U
+already in BASE, the check is `ordinary`. If fetch fails, omit `--upstream` as
+CI does: all changed lines are checked even if a stale ref exists.

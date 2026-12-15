@@ -20,11 +20,13 @@ with tempfile.TemporaryDirectory() as tmp:
         git("add", ".")
         git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
 
-    def check(code, lines=None, **extra):
-        result = subprocess.run([sys.executable, checker, "HEAD^"], cwd=repo, env={**env, **extra},
+    def check(code, lines=None, *args, **extra):
+        result = subprocess.run([sys.executable, checker, *(args or ("HEAD^",))], cwd=repo, env={**env, **extra},
                                 capture_output=True, text=True)
         assert result.returncode == code, (result.returncode, result.stdout, result.stderr)
         output = json.loads(result.stdout)
+        if not args and code != 2:
+            assert output["mode"] == "ordinary" and output["exempt_lines"] == 0, output
         if lines is not None:
             assert output["unformatted"] == lines, output
         return output
@@ -76,3 +78,99 @@ with tempfile.TemporaryDirectory() as tmp:
     commit()
     check(2)
     print("PASS: inherited context, rename, added file, indentation, deletion, multiple hunks and tool errors")
+
+    # Assemble real commit graphs without depending on the installed merge
+    # strategy. The two parents can disagree on conflict.c; the tree is the
+    # candidate resolution, just as on a PR head or its GitHub merge commit.
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    style.write_bytes((root / "source/.clang-format").read_bytes())
+    ref = "refs/i4/upstream-main"
+    bad = "int   upstream=1;\n"
+    anchors = "int a;\nint b;\nint c;\n"
+    source = "source/sync [1].c"
+    conflict = "conflict.c"
+    extra = "extra.c"
+
+    def revision(*parents, body=anchors, setting="initial", copy=""):
+        (repo / source).write_text(body)
+        (repo / conflict).write_text(f"int {setting};\n")
+        (repo / extra).write_text(copy)
+        git("add", ".")
+        tree = git("write-tree").decode().strip()
+        links = [arg for parent in parents for arg in ("-p", parent)]
+        return git("commit-tree", tree, *links, "-m", "graph fixture").decode().strip()
+
+    start = revision()
+    base = revision(start, setting="fork")
+    upstream = revision(start, body=bad + anchors)
+    git("update-ref", ref, upstream)
+    clean = revision(base, upstream, body=bad + anchors, setting="fork")
+    after = revision(clean, body=bad + anchors, setting="fork", copy="int n = 2;\n")
+
+    def sync(head, lines, count=None, *, target=base, expected=upstream):
+        out = check(int(bool(lines)), lines, target, head, "--upstream", ref)
+        assert out["mode"] == "sync" and out["upstream_base"] == expected, out
+        if count is not None:
+            assert out["checked_lines"] == count and out["exempt_lines"] == 1, out
+
+    sync(clean, {}, 0)
+    sync(after, {}, 1)
+    push = revision(base, after, body=bad + anchors, setting="fork", copy="int n = 2;\n")
+    sync(push, {}, 1)
+    # Fetch failure: omit the flag even if the private ref is left over.
+    out = check(1, {source: [1]}, base, clean)
+    assert out["mode"] == "ordinary" and out["upstream_base"] is None and not out["exempt_lines"]
+    # A normal PR once upstream is already in the target.
+    ordinary = revision(push, body=bad + anchors, setting="fork", copy=bad)
+    out = check(1, {extra: [1]}, push, ordinary, "--upstream", ref)
+    assert out["mode"] == "ordinary" and out["upstream_base"] == upstream and not out["exempt_lines"]
+
+    # Non-conflicting merge edits, follow-ups, cross-path copies, same-file
+    # duplicate and move, and even a whitespace-only upstream alteration.
+    def merged(body, *parents, copy=""):
+        return revision(*(parents or (base, upstream)), body=body, setting="fork", copy=copy)
+
+    sync(merged(bad + anchors + "int n=2;\n"), {source: [5]}, 1)
+    sync(merged(bad + anchors, clean, copy="int n=2;\n"), {extra: [1]}, 1)
+    sync(merged(bad + anchors, copy=bad), {extra: [1]}, 1)
+    sync(merged(bad + anchors + bad), {source: [5]}, 1)
+    sync(merged(anchors + bad), {source: [4]})
+    sync(merged(bad.replace("   ", "  ") + anchors), {source: [1]})
+    # Two equal-length alignments of a move must not hide a new violation.
+    sync(merged("int a;\n" + bad + "int b;\nint c;\n"), {source: [2]})
+    # Two parents can align different copies, leaving an empty intersection.
+    opposite = revision(start, body=anchors + bad, setting="fork")
+    sync(merged(bad + anchors + bad, opposite, upstream), {source: [1]}, target=opposite)
+    # Same blob moved to a new path is not a same-path exemption.
+    sync(merged("", copy=bad + anchors), {extra: [1]})
+
+    foreign = revision(start, body=bad + anchors, copy="int other;\n")
+    for head in (merged(bad + anchors, base, foreign), merged(bad + anchors, base)):
+        out = check(1, {source: [1]}, base, head, "--upstream", ref)
+        assert out["mode"] == "ordinary" and out["exempt_lines"] == 0, out
+    modified = revision(upstream, body=bad + anchors, copy=bad)
+    sync(merged(bad + anchors, base, modified, copy=bad), {extra: [1]}, 1)
+
+    divergent = revision(upstream, body=bad + anchors, setting="upstream")
+    git("update-ref", ref, divergent)
+    sync(after, {}, 1)  # upstream main advanced, but U is still the synced revision
+    resolved = revision(base, divergent, body=bad + anchors, setting="resolved")
+    sync(resolved, {}, 1, expected=divergent)
+    broken = revision(base, divergent, body=bad + anchors, setting="  broken")
+    sync(broken, {conflict: [1]}, 1, expected=divergent)
+    # Git aligns the longer moved block as unchanged and marks the shorter
+    # anchor as an insertion. Both moved upstream lines still need checking.
+    block = bad + "int   second=2;\n"
+    moved = revision(start, body="int a;\n" + block + "int b;\nint c;\n")
+    git("update-ref", ref, moved)
+    sync(merged(block + anchors, base, moved), {source: [1, 2]}, expected=moved)
+    # Unrelated upstream: no exemption, even for an identical blob.
+    git("update-ref", ref, revision(body=bad + anchors, setting="unrelated"))
+    out = check(1, {source: [1]}, base, clean, "--upstream", ref)
+    assert out["mode"] == "ordinary" and out["upstream_base"] is None, out
+    # Cross merges: neither maximal common ancestor can be preferred.
+    git("update-ref", ref, revision(divergent, base))
+    err = check(2, None, base, resolved, "--upstream", ref)
+    assert "unique upstream merge base" in err["error"], err
+    print("PASS: sync PR/push, ordinary fallback, resolutions, copies, moves, foreign and ambiguous histories")

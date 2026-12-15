@@ -23,7 +23,81 @@ def commit(ref):
     return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
 
 
-def changes(base, head):
+def upstream_base(head, ref):
+    if not ref:
+        return None
+    result = subprocess.run(["git", "merge-base", "--all", head, commit(ref)], stdout=subprocess.PIPE)
+    if result.returncode == 1:  # unrelated histories
+        return None
+    result.check_returncode()
+    bases = result.stdout.decode().split()
+    if len(bases) != 1:
+        raise ValueError(f"Expected a unique upstream merge base, got {bases}")
+    return bases[0]
+
+
+def is_ancestor(ancestor, base):
+    result = subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, base])
+    if result.returncode != 1:
+        result.check_returncode()
+    return result.returncode == 0
+
+
+def upstream_blob(upstream, name):
+    # No rename detection here: exemption requires the exact same regular path.
+    entry = git("ls-tree", "-z", upstream, "--", ":(literal)" + name)
+    if entry.startswith(b"100"):
+        return entry.split(b"\t", 1)[0].split()[2].decode()
+    return None
+
+
+def added(old, new):
+    patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--text",
+                "--unified=0", "--inter-hunk-context=0", old, new)
+    return [(int(m[1]), int(m[2] or 1)) for m in HUNK.finditer(patch) if m[2] != b"0"]
+
+
+def numbers(spans):
+    return {i for start, count in spans for i in range(start, start + count)}
+
+
+def moved(rows, upstream):
+    # A diff can prefer a moved block over the shorter line it crossed.
+    # Check inversions in both directions. Use the full range of occurrences
+    # so repeated braces or blank lines aren't mistaken for unique anchors.
+    first, last = {}, {}
+    for i, row in enumerate(git("cat-file", "blob", upstream).split(b"\n")):
+        first.setdefault(row, i)
+        last[row] = i
+    high, low = -1, float("inf")
+    for i, row in enumerate(rows, 1):
+        if row in first:
+            if last[row] < high:
+                yield i
+            high = max(high, first[row])
+    for i in reversed(range(len(rows))):
+        row = rows[i]
+        if row in last:
+            if first[row] > low:
+                yield i + 1
+            low = min(low, last[row])
+
+
+def sync_spans(data, new, spans, upstream):
+    if new == upstream:
+        return []
+    # Intersect *head positions*, never sets of upstream texts. If Git picks
+    # opposite copies of a duplicate in the two diffs, keep checking the
+    # base additions rather than let both copies through unchecked.
+    local = numbers(spans)
+    incoming = numbers(added(upstream, new))
+    rows = data.split(b"\n")
+    ambiguous = {rows[i - 1] for i in incoming - local}
+    incoming.update(moved(rows, upstream))
+    return [(i, 1) for i in sorted(local) if i in incoming or rows[i - 1] in ambiguous]
+
+
+def changes(base, head, upstream):
     # Raw blob IDs avoid path quoting, pathspecs, working tree edits and symlinks.
     raw = git("diff", "--raw", "--no-abbrev", "-z", "--find-renames", "--diff-filter=AMRT", base, head, "--")
     fields = iter(raw.split(b"\0"))
@@ -42,13 +116,15 @@ def changes(base, head):
         if not data:
             continue
         if existing:
-            patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--text",
-                        "--unified=0", "--inter-hunk-context=0", old, new)
-            spans = [(int(m[1]), int(m[2] or 1)) for m in HUNK.finditer(patch) if m[2] != b"0"]
+            spans = added(old, new)
         else:
             spans = [(1, data.count(b"\n") + int(not data.endswith(b"\n")))]
         if spans:
-            yield name, data, spans
+            total = sum(count for _, count in spans)
+            reference = upstream_blob(upstream, name) if upstream else None
+            if reference:
+                spans = sync_spans(data, new, spans, reference)
+            yield name, data, spans, total
 
 
 def violations(name, data, spans, style):
@@ -80,19 +156,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", help="base revision, normally the PR merge base")
     parser.add_argument("head", nargs="?", default="HEAD")
+    parser.add_argument("--upstream", help="trusted, freshly fetched upstream main ref")
     args = parser.parse_args()
     base, head = commit(args.base), commit(args.head)
+    upstream = upstream_base(head, args.upstream)
+    sync = upstream and not is_ancestor(upstream, base)
     failures = {}
+    exempt = 0
     checked = 0
     with tempfile.TemporaryDirectory() as tmp:
         style = Path(tmp) / ".clang-format"
         style.write_bytes(git("cat-file", "blob", head + ":source/.clang-format"))
-        for name, data, spans in changes(base, head):
-            checked += sum(count for _, count in spans)
+        for name, data, spans, total in changes(base, head, upstream if sync else None):
+            count = sum(size for _, size in spans)
+            exempt += total - count
+            if not count:
+                continue
+            checked += count
             lines = violations(name, data, spans, style)
             if lines:
                 failures[name] = lines
-    print(json.dumps(dict(base=base, head=head, checked_lines=checked, unformatted=failures)))
+    print(json.dumps(dict(base=base, head=head, mode="sync" if sync else "ordinary",
+                          upstream_base=upstream, exempt_lines=exempt,
+                          checked_lines=checked, unformatted=failures)))
     return int(bool(failures))
 
 

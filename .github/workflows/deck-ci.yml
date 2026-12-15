@@ -208,4 +208,13 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             BASE=$(git merge-base "$BASE" HEAD)
           fi
-          python3 tools/check-changed-format.py "$BASE"
+          # Only a successful refresh of the public, fixed upstream earns exemptions.
+          args=()
+          if GIT_TERMINAL_PROMPT=0 git fetch --no-tags --no-recurse-submodules \
+              https://github.com/adraenor/arcanum-modern.git \
+              +refs/heads/main:refs/i4/upstream-main; then
+            args=(--upstream refs/i4/upstream-main)
+          else
+            echo "::warning::Upstream unavailable; checking all changed lines"
+          fi
+          python3 tools/check-changed-format.py "$BASE" "${args[@]}"
