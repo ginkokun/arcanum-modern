@@ -1,0 +1,33 @@
+name: Hamburg Umbra
+on:
+  pull_request:
+    branches: [deck/workflow]
+    paths:
+      - 'tools/hamburg-umbra/**'
+      - '.github/workflows/hamburg-umbra.yml'
+permissions:
+  contents: read
+jobs:
+  adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '11.0.100'
+      - name: Synthetic CLI fixtures and pinned API build (no model weights)
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/python" -m pip install --only-binary=:all: Pillow==13.0.0
+          "$RUNNER_TEMP/py/bin/python" tools/hamburg-umbra/test_run.py -v
+          export SRC="$RUNNER_TEMP/Gallean"
+          git clone --no-checkout --depth 1 --filter=blob:none --branch v0.20.4 https://github.com/GalleanDev/Gallean.git "$SRC"
+          test "$(git -C "$SRC" rev-parse HEAD)" = 230e97970caef0ae50ee9d366e1fc4aba1b3ce1e
+          git -C "$SRC" sparse-checkout set --no-cone '/tools/Umbra/' '/src/Gallean.Common/' '/Directory.*' '/Version.props' '/global.json' '/LICENSE'
+          git -C "$SRC" checkout
+          dotnet build tools/hamburg-umbra/UmbraFrames.csproj -c Release -p:GalleanRoot="$SRC" --artifacts-path "$RUNNER_TEMP/h3"
+          "$RUNNER_TEMP/h3/bin/UmbraFrames/release/UmbraFrames" self-test
