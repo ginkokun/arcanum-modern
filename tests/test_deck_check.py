@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/bench"))
@@ -243,6 +244,7 @@ class FakeSession:
 
     def __init__(self, run, references, engine, deadline):
         self.log = run / "game.private.log"
+        self.welcome = {"outcome": "not_observed"}
 
     def load_save(self):
         if FakeSession.scenario == "no-load":
@@ -296,6 +298,8 @@ def whole_runs(root, podman):
         return status, json.loads(path.read_text()) if path.is_file() else None
 
     status, report = check(root / "evidence/good")
+    assert all("SDL_EVENT_LOGGING=1" in call and "SDL_LOGGING=app=verbose,*=info" in call
+               for call in podman.state()["calls"] if call[0] == "create")
     assert status == 0 and report["success"] and report["repeat_mismatches"] == [], report
     assert report["outcome"] == "matched_repeat" and report["observation_valid"]
     assert [r["cleanup"] for r in report["runs"]] == ["verified", "verified"]
@@ -344,6 +348,79 @@ case "$1" in
     getwindowgeometry) cat "$FAKE_XDOTOOL" ;;
 esac
 '''
+
+
+def welcome_receipts(root):
+    """Exercise the real send, parser, timeout/continue decision and private log boundary."""
+    focus = (b"SDL EVENT: SDL_EVENT_WINDOW_FOCUS_GAINED (timestamp=10 windowid=14 "
+             b"event=SDL_EVENT_WINDOW_FOCUS_GAINED data1=0 data2=0)\n")
+    key = (b"SDL EVENT: SDL_EVENT_KEY_DOWN (timestamp=110 windowid=14 which=0 state=pressed "
+           b"repeat=false scancode=41 keycode=27 mod=0x0)\n")
+    progress = line(1, 200, 0, 0, 0, 0, 0, 0, 200)
+
+    def simulate(after, invite, *, before=focus, xfocus=7, tick_start=1000, lose_focus=False, logging=1):
+        session = deck_check_session(root, root, root, float("inf"))
+        session.window = "7"
+        session.log.write_bytes(before)
+        state = {"menu": 2, "invite": 1, "tick_start": tick_start, "raw_ns": 1200, "event_logging": logging}
+        session.state = lambda: state
+        session.screen = lambda: state["invite"]
+        session.ready = lambda: None
+
+        def wait(what, seconds, ready):
+            assert (what, seconds) == ("the main menu", 25)
+            assert not ready() and not ready()  # First sighting, then two seconds later.
+            with session.log.open("ab") as stream:
+                stream.write(after)
+            if lose_focus:
+                raise deck_check.Blocked("the test window lost focus")
+            state["invite"] = invite
+            if not ready():
+                raise deck_check.WaitTimeout("timed out waiting for the main menu")
+
+        session.wait = wait
+        with patch.object(deck_check, "pixels", side_effect=[1, 0]), \
+                patch.object(deck_check, "difference", side_effect=lambda a, b, _: [0 if a == b else 99]), \
+                patch.object(time, "monotonic", side_effect=[10, 12, 35]), \
+                patch.object(time, "clock_gettime_ns", return_value=1100), \
+                patch.object(subprocess, "check_output", side_effect=["7\n", f"{xfocus}\n"]) as x, \
+                patch.object(subprocess, "run") as send:
+            try:
+                session.await_welcome()
+                passed = True
+            except (deck_check.Blocked, RuntimeError):
+                passed = False
+            assert [c.args[0] for c in x.call_args_list] == [
+                ["xdotool", "getactivewindow"], ["xdotool", "getwindowfocus", "-f"]]
+            if xfocus != 7:
+                send.assert_not_called()
+            else:
+                send.assert_called_once_with(["xdotool", "key", "Escape"], check=True, timeout=2)
+                assert session.welcome["send_raw_ns"] == 1100
+        assert session.welcome["active"] == 7 and session.welcome["input_focus"] == xfocus
+        assert passed == (session.welcome["outcome"] == "received_dismissed")
+        assert "SDL EVENT" not in json.dumps(session.welcome)
+        return session.welcome["outcome"]
+
+    assert simulate(key, 0) == "received_dismissed"
+    assert simulate(key, 1) == "received_not_dismissed"
+    assert simulate(progress, 1) == "no_confirmed_receipt"
+    assert simulate(progress, 1, before=focus + key) == "no_confirmed_receipt"
+    for other in (key.replace(b"110", b"90"), key.replace(b"false", b"true"),
+                  key.replace(b"windowid=14", b"windowid=99"), key.replace(b"41", b"42"),
+                  key.replace(b"keycode=27", b"keycode=28"), key.replace(b"KEY_DOWN", b"KEY_UP")):
+        assert simulate(other + progress, 1) == "no_confirmed_receipt"
+    assert simulate(key, 0, xfocus=8) == "inconclusive"
+    assert simulate(progress, 1, logging=0) == "inconclusive"
+    assert simulate(key, 0, tick_start=None) == "inconclusive"
+    assert simulate(key, 0, lose_focus=True) == "inconclusive"
+    assert simulate(progress, 0) == "inconclusive"  # Clearing alone is not receipt.
+    assert simulate(key, 0, before=b"no SDL logging\n") == "inconclusive"
+    assert simulate(key, 0, before=focus.replace(b"GAINED", b"LOST")) == "inconclusive"
+    assert simulate(b"", 1) == "inconclusive"
+    for broken in (key[:-1], key + key, key.replace(b"110", b"bad") + progress,
+                   key.replace(b"110", b"201"), focus.replace(b"GAINED", b"LOST") + key):
+        assert simulate(broken, 1) == "inconclusive"
 
 
 def window_and_capture(root):
@@ -485,6 +562,7 @@ def main():
         podman.reset(containers={"b" * 64: {"name": "taken", "label": "other"}})
         assert rejected(deck_guard.check_containers, "image")
         zoom_samples(root)
+        welcome_receipts(root)
         window_and_capture(root)
         whole_runs(root, podman)
         capture_failure_cleans_up(root, podman)

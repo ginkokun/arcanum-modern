@@ -15,6 +15,7 @@ GAME = Path("/game/arcanum-modern")
 
 def main():
     symbols = json.loads(Path("/run/symbols.json").read_text())
+    launch_raw = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
     game = subprocess.Popen([str(GAME), "--renaissance-launcher", "-geometry=1720x720"])
     Path("/private/app.pid").write_text(f"{game.pid}\n")
     try:
@@ -38,7 +39,12 @@ def main():
             while game.poll() is None:
                 try:
                     count, selected = read("<ii", "mainmenu_ui_load_game_window_info", 200)
+                    tick_start = read("<Q", "tick_start")[0]
+                    raw_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
                     print(json.dumps({
+                        "raw_ns": raw_ns,
+                        "event_logging": read("<i", "SDL_EventLoggingVerbosity")[0],
+                        "tick_start": tick_start if launch_raw <= tick_start <= raw_ns else None,
                         "ns": time.monotonic_ns(),
                         "origin": [read("<q", "location_origin_x")[0], read("<q", "location_origin_y")[0]],
                         "menu": read("<i", "mainmenu_ui_window_type")[0],

@@ -49,7 +49,8 @@ EXIT = {"matched_repeat": 0, "preflight_only": 0, "invalid": 1,
         "valid_observation_mismatch": 3, "incomplete_one_run": 4}
 SYMBOLS = ("mainmenu_ui_load_game_window_info", "tutorial_invite", "hrp_iso_window_height",
            "hrp_iso_window_width", "location_origin_y", "location_origin_x", "is_scrolling",
-           "mainmenu_ui_window_type", "tig_mouse_state", "world_zoom")
+           "mainmenu_ui_window_type", "tig_mouse_state", "world_zoom", "tick_start",
+           "SDL_EventLoggingVerbosity")
 REFERENCES = ("welcome.reference.png", "single-player.reference.png", "save-picker.reference.png")
 # Camera steps reachable with the arrow keys, from the calibrated pan harness.
 MOVES = (((-24, -12), ("Right", "Down")), ((24, 12), ("Left", "Up")),
@@ -207,11 +208,16 @@ def difference(raw, reference, boxes):
     return scores
 
 
+class WaitTimeout(Blocked):
+    """Normal wait deadline, distinct from loss of focus or capture errors."""
+
+
 class Session:
     def __init__(self, run, references, engine, deadline):
         self.run, self.references, self.engine, self.deadline = run, references, engine, deadline
         self.log, self.window, self.before = run / "game.private.log", None, set()
         self.zoom, self.cursor = None, 0
+        self.welcome = {"outcome": "not_observed"}
 
     def state(self, fresh=0.5):
         path = self.run / "state.jsonl"
@@ -257,7 +263,7 @@ class Session:
             if result:
                 return result
             time.sleep(0.15)
-        raise Blocked(f"timed out waiting for {what}")
+        raise WaitTimeout(f"timed out waiting for {what}")
 
     def window_size(self):
         text = output("xdotool", "getwindowgeometry", "--shell", self.window)
@@ -303,30 +309,7 @@ class Session:
         self.window = self.wait("the game window", 30, self.find_window, focused=False)
         self.wait("engine startup", 30, lambda: b"Arcanum Modern: startup complete" in self.log_bytes(), False)
         self.wait("a 3440x1440 game window", 15, lambda: self.window_size() == WINDOW, False)
-        welcome = pixels(self.references / "welcome.reference.png")
-        menu = pixels(self.engine / "game/modern-ui/main-menu.png",
-                      "scale=853:480,pad=1147:480:147:0:black")
-        dismissed, visible_since = [], []
-
-        def main_menu():
-            sample = self.state()
-            if not sample or sample["menu"] != 2:
-                return False
-            raw = self.screen()
-            shown = max(difference(raw, welcome, ((510, 174, 638, 194), (379, 313, 767, 320)))) < 4
-            if shown and sample["invite"] == 1 and not dismissed:
-                # A key sent as soon as the dialog appears can be lost. Send one, later.
-                visible_since.append(time.monotonic())
-                if visible_since[-1] - visible_since[0] >= 2:
-                    self.ready()
-                    deck_welcome.dismiss(int(self.window))
-                    dismissed.append(True)
-                    (self.run / "welcome-escape.sent").touch()
-                return False
-            scores = difference(raw, menu, ((169, 38, 330, 444), (817, 38, 978, 444), (421, 10, 725, 131)))
-            return not shown and sample["invite"] == 0 and sum(scores) / 3 < 22
-
-        self.wait("the main menu", 25, main_menu)
+        self.await_welcome()
         self.click(1720, 573)
         self.await_panel("single player menu", "single-player.reference.png",
                          ((485, 82, 662, 117), (493, 220, 524, 247)),
@@ -341,6 +324,43 @@ class Session:
                          lambda s: s["menu"] == 7 and (s["saves"], s["selected"]) == (1, 0))
         self.click(2576, 1269)
         self.wait("the loaded game", 25, lambda: b"[Beginning Game]" in self.log_bytes())
+
+    def await_welcome(self):
+        welcome = pixels(self.references / "welcome.reference.png")
+        menu = pixels(self.engine / "game/modern-ui/main-menu.png",
+                      "scale=853:480,pad=1147:480:147:0:black")
+        offset, visible_since = None, []
+
+        def main_menu():
+            nonlocal offset
+            sample = self.state()
+            if not sample or sample["menu"] != 2:
+                return False
+            raw = self.screen()
+            shown = max(difference(raw, welcome, ((510, 174, 638, 194), (379, 313, 767, 320)))) < 4
+            if shown and sample["invite"] == 1 and offset is None:
+                # A key sent as soon as the dialog appears can be lost. Send one, later.
+                visible_since.append(time.monotonic())
+                if visible_since[-1] - visible_since[0] >= 2:
+                    self.ready()
+                    offset = self.log.stat().st_size
+                    deck_welcome.dismiss(int(self.window), self.welcome)
+                    (self.run / "welcome-escape.sent").touch()
+                return False
+            scores = difference(raw, menu, ((169, 38, 330, 444), (817, 38, 978, 444), (421, 10, 725, 131)))
+            return not shown and sample["invite"] == 0 and sum(scores) / 3 < 22
+
+        try:
+            self.wait("the main menu", 25, main_menu)
+        except WaitTimeout:
+            if offset is not None and time.monotonic() < self.deadline:
+                deck_welcome.observe(self.welcome, self.log_bytes(), offset, self.state(), timed_out=True)
+            raise
+        if offset is not None:
+            deck_welcome.observe(self.welcome, self.log_bytes(), offset, self.state(), timed_out=False)
+            need(self.welcome["outcome"] == "received_dismissed", "welcome Escape receipt inconclusive")
+        else:
+            self.welcome["outcome"] = "not_shown"
 
     def center_pointer(self):
         self.ready()
@@ -470,6 +490,7 @@ def launch(args, number, spec, package, symbols, engine, deadline, record):
            check=True, stdout=sp.DEVNULL)
     (run / "symbols.json").write_text(json.dumps(symbols))
     session = Session(run, args.references, engine, deadline)
+    record["welcome"] = session.welcome
     session.before = {int(w, 16) for w in re.findall(r"0x[0-9a-f]+", output("xprop", "-root", "_NET_CLIENT_LIST"))}
     script = """unzip -oq /run/candidate.zip -d /game
 printf '%s\\n' Width=1720 Height=720 Mode=1 Logos=0 Intro=0 > modern-ui/graphics.ini
@@ -480,7 +501,7 @@ exec python3 -B /run/observer.py"""
                "--cpus", "6", "--memory", "8g", "--hostname", os.uname().nodename,
                "--env", "DISPLAY", "--env", "XAUTHORITY=/run/host-xauth"]
     for item in ("SDL_VIDEO_DRIVER=x11", "SDL_AUDIO_DRIVER=dummy", "SDL_RENDER_DRIVER=software",
-                 "SDL_LOGGING=app=verbose,*=info", "LD_LIBRARY_PATH=/game/ArcanumModern/lib"):
+                 "SDL_EVENT_LOGGING=1", "SDL_LOGGING=app=verbose,*=info", "LD_LIBRARY_PATH=/game/ArcanumModern/lib"):
         options += ["--env", item]
     mounts = [f"{os.environ['XAUTHORITY']}:/run/host-xauth:ro", "/tmp/.X11-unix:/tmp/.X11-unix:ro",
               f"{args.install}:/game:O", f"{run}:/private", f"{package}:/run/candidate.zip:ro",
@@ -597,6 +618,8 @@ def show(report):
     print(f"display {mode['width']}x{mode['height']} @ {mode['hz']} Hz")
     for number, run in enumerate(report["runs"], 1):
         print(f"run {number} (normal quit: {'yes' if run['normal_quit'] else 'no'}, cleanup: {run['cleanup']})")
+        if "welcome" in run:
+            print("  welcome: " + json.dumps(run["welcome"]))
         for step in run["steps"]:
             world, zoom = step.get("world"), step["zoom"]
             if world is None:

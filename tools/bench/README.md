@@ -40,6 +40,30 @@ log and are reported as N/A. The menu positions assume a 3440x1440 output.
 The output directory holds game-derived data: keep it local. A failed run is not
 retried. The check makes no performance or acceptance claim.
 
+For a single diagnostic pass add `--runs 1`. If the welcome dialog appears,
+the check sends Escape **once** after 2 seconds, only when both the active
+window and raw X input focus match the game. The existing 25-second menu
+deadline applies. Each run's `welcome` receipt records X IDs, the send boundary
+(Linux CLOCK_MONOTONIC_RAW nanoseconds), command success, SDL focus ID,
+matching SDL timestamp if present, and whether the invite flag cleared.
+
+- `received_dismissed`: SDL queued a non-repeat Escape for the focused window
+  after the send and the invite cleared. Only a visually confirmed menu
+  permits navigation.
+- `received_not_dismissed`: that event was logged but the invite remained
+  at timeout. This does not identify which handler consumed the key.
+- `no_confirmed_receipt`: invite remained, SDL focus and a live app log
+  were observed but no matching queue entry. Not proof of a transport fault.
+- `inconclusive`: e.g. focus mismatch, ambiguous event or unavailable evidence.
+  `not_shown` skips dismissal; `not_observed` means no menu verdict.
+
+The check enables `SDL_EVENT_LOGGING=1` in the container only. Keep the
+event stream and game data private. For pinned SDL 3.4.8/X11 the observer
+requires unique `SDL_EventLoggingVerbosity` and `tick_start` symbols from the
+bench build to verify logging and align SDL ticks with the send boundary.
+A log offset alone cannot reject buffered input.
+No attribution to a specific keyboard or guarantee of UI handling is implied.
+
 Constraints, all checked before anything is written:
 
 - `--out` is new, its parent exists, no symlink leads to it, it is not on SD/MMC
