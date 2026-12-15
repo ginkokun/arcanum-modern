@@ -10,7 +10,7 @@ static Slot slots[16];
 static size_t used, limit, peak_used;
 size_t hd_targets_peak_bytes(void) { return peak_used; }
 static int axis;
-static bool in_window, suspended;
+static bool in_window, suspended, exhausted;
 bool hd_front_incomplete;
 bool hd_transition;
 size_t hd_transition_peak;
@@ -36,6 +36,7 @@ void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite) {
     } else if (!in_window && overwrite && pos < hd_failed_count) failed[pos] = failed[--hd_failed_count];
 }
 bool hd_targets_enabled(void) { return limit || suspended; }
+bool hd_targets_exhausted(void) { return exhausted; }
 bool hd_targets_pending(void) {
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) if (slots[i].pending) return true;
     return false;
@@ -56,7 +57,7 @@ void hd_targets_configure(size_t bytes, int renderer_axis)
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) clear(&slots[i]);
     limit = SDL_min(bytes, 64u * 1024 * 1024);
     axis = SDL_clamp(renderer_axis, 0, 16384);
-    in_window = suspended = false;
+    in_window = suspended = exhausted = false;
     rejections = 0;
     rejected = false;
 }
@@ -120,6 +121,7 @@ static Slot *acquire(SDL_Surface *s)
 
 static const HdTarget *begin(SDL_Surface *s, const TigRect *rect, bool physical)
 {
+    bool pool_full = false;
     if (!limit) return NULL;
     if (!s || s->format != SDL_PIXELFORMAT_XRGB8888 || !s->pixels ||
         s->w <= 0 || s->h <= 0 || s->w > axis / 2 || s->h > axis / 2 ||
@@ -136,7 +138,12 @@ static const HdTarget *begin(SDL_Surface *s, const TigRect *rect, bool physical)
 
     ++serial;
     Slot *slot = acquire(s);
-    if (!slot) goto suspend;
+    if (!slot) {
+        /* Only capacity (bytes, slots) or malloc can fail with a live pool.
+         * Aliasing already suspended it in lookup; geometry never gets here. */
+        pool_full = limit != 0;
+        goto suspend;
+    }
     HdTarget *t = &slot->target;
     t->clip = (SDL_Rect){2*x, 2*y, 2*(right-x), 2*(bottom-y)};
     t->order = serial;
@@ -148,6 +155,7 @@ static const HdTarget *begin(SDL_Surface *s, const TigRect *rect, bool physical)
 suspend:
     hd_targets_configure(0, 0);
     suspended = true;
+    exhausted = pool_full;
     return NULL;
 }
 

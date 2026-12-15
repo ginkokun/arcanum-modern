@@ -11,6 +11,26 @@ static struct HdSwitch {
     uint64_t queued, start, generation;
     size_t previous_bytes;
 } live;
+/* One successful TIG present, one world outcome. Held/reset attempts do not
+ * present. Never infer pack sampling or other layers from a world outcome. */
+static struct HdWorldCounts {
+    unsigned long long requested, count[HD_MEMORY+1];
+} world_counts;
+static void hd_world_format(char *line, size_t size) {
+    const unsigned long long *n = world_counts.count;
+    SDL_snprintf(line,size,"world_requested=%llu world_shown=%llu world_incomplete=%llu world_rejected=%llu"
+        " world_output=%llu world_texture=%llu world_pack=%llu world_memory=%llu",
+        world_counts.requested,n[HD_READY],n[HD_INCOMPLETE],n[HD_REJECTED],
+        n[HD_OUTPUT],n[HD_TEXTURE],n[HD_PACK],n[HD_MEMORY]);
+}
+static void hd_world_end(void) {
+    if (world_counts.requested > 1) {
+        char line[320];
+        hd_world_format(line,sizeof(line));
+        SDL_Log("Graphics generation=%llu summary=1 %s",(unsigned long long)live.generation,line);
+    }
+    world_counts = (struct HdWorldCounts){0};
+}
 bool tig_video_hd_desired(void) { return live.desired; }
 void tig_video_hd_request(bool hd) {
     if (live.desired != hd) live.queued = SDL_GetTicksNS();
@@ -19,6 +39,7 @@ void tig_video_hd_request(bool hd) {
 bool tig_video_hd_pending(void) { return live.desired != live.attempted; }
 /* Block nested flips until both world draw and full D0 repair succeed. */
 void tig_video_hd_begin(void) {
+    hd_world_end();
     live.start = live.queued; ++live.generation;
     live.drawing = hd_transition = armed = true;
     hd_transition_peak = hd_targets_bytes();
@@ -39,13 +60,26 @@ void hd_seed_front(void) {
     hd_target_finish(s,t->order,true);
 }
 static void hd_switched(void) {
-    if (!hd_transition) return;
+    if (!live.attempted && !hd_transition) return;
+    char line[320];
+    if (live.attempted) {
+        ++world_counts.requested;
+        ++world_counts.count[published.reason];
+        /* Avoid per-frame I/O in ordinary play. S5 opts into app=verbose. */
+        if (!hd_transition && SDL_GetLogPriority(SDL_LOG_CATEGORY_APPLICATION) > SDL_LOG_PRIORITY_VERBOSE) return;
+        hd_world_format(line,sizeof(line));
+        if (!hd_transition) {
+            SDL_LogVerbose(SDL_LOG_CATEGORY_APPLICATION,"Graphics generation=%llu reason=%d %s",
+                (unsigned long long)live.generation,published.reason,line);
+            return;
+        }
+    } else line[0] = 0;
     hd_transition = false;
     size_t texture_bytes = physical ? (size_t)physical->w*physical->h*4 : 0;
-    SDL_Log("Graphics generation=%llu desired=%s presented=%s reason=%d latency_ns=%llu old_bytes=%zu new_bytes=%zu peak_target_bytes=%zu",
+    SDL_Log("Graphics generation=%llu desired=%s presented=%s reason=%d latency_ns=%llu old_bytes=%zu new_bytes=%zu peak_target_bytes=%zu%s%s",
         (unsigned long long)live.generation, live.attempted ? "HD" : "Classic", published.hd ? "HD" : "Classic",
         published.reason, (unsigned long long)(SDL_GetTicksNS()-live.start),
-        live.previous_bytes, hd_targets_bytes()+hd_live_bytes()+texture_bytes, hd_transition_peak);
+        live.previous_bytes, hd_targets_bytes()+hd_live_bytes()+texture_bytes, hd_transition_peak, live.attempted ? " " : "", line);
 }
 
 HdPublication tig_video_publication(void) { return published; }
@@ -83,16 +117,27 @@ static bool hd_current(const HdPublication *frame) {
     return !hd_live_failed() && t && t->valid && t->generation == frame->generation && t->order == frame->order
         && !hd_targets_pending() && !hd_targets_rejected();
 }
-static bool hd_fits(SDL_Renderer *r, const HdTarget *t) {
+static bool hd_fits(SDL_Renderer* r, const HdTarget* t, SDL_ScaleMode* sampling)
+{
     SDL_FRect d;
     int width, height, w, h;
     float x, y;
     SDL_RendererLogicalPresentation mode;
-    return SDL_GetRenderOutputSize(r, &width, &height) && SDL_GetRenderLogicalPresentation(r, &w, &h, &mode)
-        && mode == SDL_LOGICAL_PRESENTATION_LETTERBOX && w == t->w/2 && h == t->h/2
-        && SDL_GetRenderLogicalPresentationRect(r, &d) && d.w == t->w && d.h == t->h
-        && d.x >= 0 && d.y >= 0 && d.x+d.w <= width && d.y+d.h <= height
-        && d.x == SDL_floorf(d.x) && d.y == SDL_floorf(d.y) && SDL_GetRenderScale(r,&x,&y) && x == 1 && y == 1;
+    if (!SDL_GetRenderOutputSize(r, &width, &height)
+        || !SDL_GetRenderLogicalPresentation(r, &w, &h, &mode)
+        || mode != SDL_LOGICAL_PRESENTATION_LETTERBOX || w != t->w / 2 || h != t->h / 2
+        || !SDL_GetRenderLogicalPresentationRect(r, &d)
+        || !(d.w > 0 && d.h > 0 && d.x >= 0 && d.y >= 0 && d.x + d.w <= width && d.y + d.h <= height)
+        || !SDL_GetRenderScale(r, &x, &y) || x != 1 || y != 1)
+        return false;
+
+    /* Keep SDL's original letterbox (including half-pixel margins) for input
+     * and overlays. Only the world's 2x backing changes its sampling filter. */
+    float multiple = SDL_floorf(d.w / t->w);
+    *sampling = multiple >= 1 && d.w == multiple * t->w && d.h == multiple * t->h
+        ? SDL_SCALEMODE_NEAREST
+        : SDL_SCALEMODE_LINEAR;
+    return true;
 }
 static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, int height, int pitch) {
     SDL_Renderer *r = tig_video_state.renderer;
@@ -108,21 +153,24 @@ static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, in
 static bool hd_publish_frame(HdPublication *next) {
     SDL_Surface *s = tig_video_state.surface;
     SDL_Renderer *r = tig_video_state.renderer;
+    SDL_ScaleMode sampling;
     armed |= hd_targets_enabled();
     if (!r || !s || !s->pixels || (s->flags & SDL_SURFACE_LOCKED) || !hd_current(next)) return false;
     if (armed && (SDL_GetRenderTarget(r) || SDL_RenderViewportSet(r) || SDL_RenderClipEnabled(r))) return false;
     const HdTarget *t = hd_target_get(s);
     if (live.attempted && (!hd_targets_enabled() || hd_live_failed())) next->reason = HD_PACK;
     else if (!hd_targets_enabled()) next->reason = HD_CLASSIC;
+    else if (hd_targets_exhausted()) next->reason = HD_MEMORY;
     else if (hd_targets_rejected() || slide_overlay || (native_overlay && native_overlay != world_ui)
         || (cursor_overlay && cursor_overlay != world_cursor)) next->reason = HD_REJECTED;
     else if (!t || !t->valid || hd_targets_pending()) next->reason = HD_INCOMPLETE;
-    else if (!hd_fits(r, t)) next->reason = HD_OUTPUT;
+    else if (!hd_fits(r, t, &sampling)) next->reason = HD_OUTPUT;
     else {
         if (!physical) {
             physical = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, t->w, t->h);
-            if (physical && !SDL_SetTextureScaleMode(physical, SDL_SCALEMODE_NEAREST)) hd_release_texture();
         }
+        /* The output can resize without invalidating the logical surface. */
+        if (physical && !SDL_SetTextureScaleMode(physical, sampling)) hd_release_texture();
         *next = (HdPublication){next->serial, t->generation, t->order, true, HD_READY};
         if (physical && hd_draw_base(physical,t->pixels,t->w,t->h,t->pitch) && hd_current(next)) return true;
         *next = (HdPublication){.serial=next->serial, .reason=HD_TEXTURE};

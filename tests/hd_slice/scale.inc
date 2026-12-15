@@ -1,0 +1,75 @@
+/* Exercise the same SDL mouse-motion conversion and integer cast as message.c. */
+static SDL_Point edge_pick(SDL_Renderer* renderer, int x, int y)
+{
+    float u, v;
+    CHECK(SDL_RenderCoordinatesFromWindow(renderer, (float)x, (float)y, &u, &v));
+    return (SDL_Point){ (int)u, (int)v };
+}
+
+static void test_world_scale(int w, int h, int width, int height, SDL_ScaleMode expected)
+{
+    TigVideoState saved = tig_video_state;
+    SDL_Surface* box = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_XRGB8888);
+    SDL_Renderer* r = SDL_CreateSoftwareRenderer(box);
+    SDL_Surface* front = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_XRGB8888);
+    CHECK(box && front && r && SDL_SetRenderLogicalPresentation(r, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX));
+    tig_video_state.renderer = r;
+    tig_video_state.surface = front;
+    tig_video_state.texture = SDL_CreateTexture(r, front->format, SDL_TEXTUREACCESS_STREAMING, w, h);
+    CHECK(tig_video_state.texture && SDL_SetTextureScaleMode(tig_video_state.texture, SDL_SCALEMODE_NEAREST));
+    hd_targets_configure(0, 0);
+    CHECK(SDL_FillSurfaceRect(front, NULL, 0x123456) && !tig_video_flip() && published.reason == HD_CLASSIC);
+    SDL_Surface* classic = SDL_DuplicateSurface(box);
+    CHECK(classic && classic->pitch == box->pitch);
+    size_t bytes = (size_t)box->pitch * height;
+    SDL_Point edges[] = { { 0, height / 2 }, { width - 1, height / 2 }, { width / 2, 0 }, { width / 2, height - 1 } };
+    SDL_Point picks[SDL_arraysize(edges)];
+    for (size_t i = 0; i < SDL_arraysize(edges); ++i)
+        picks[i] = edge_pick(r, edges[i].x, edges[i].y);
+    if (width == 1920 && height == 1080) {
+        CHECK(picks[0].x == 0 && picks[1].x == 1279 && picks[2].y == 0 && picks[3].y == 719);
+    }
+
+    hd_targets_configure(64u * 1024 * 1024, 4096);
+    const HdTarget* t = hd_target_begin(front, NULL);
+    CHECK(t);
+    for (int y = 0; y < t->h; ++y) {
+        uint32_t* row = t->pixels + y * (t->pitch / 4);
+        for (int x = 0; x < t->w; ++x)
+            row[x] = ((x ^ y) & 1) ? 0xff0000 : 0x0000ff;
+    }
+    hd_target_finish(front, t->order, true);
+
+    /* Independent full-output reference. At exact 2x this is the original
+     * nearest streaming upload, without the new mode chooser. */
+    SDL_Texture* reference = SDL_CreateTexture(r, front->format, SDL_TEXTUREACCESS_STREAMING, t->w, t->h);
+    CHECK(reference && SDL_SetTextureScaleMode(reference, expected)
+        && SDL_UpdateTexture(reference, NULL, t->pixels, t->pitch)
+        && SDL_RenderClear(r) && SDL_RenderTexture(r, reference, NULL, NULL) && SDL_RenderPresent(r));
+    SDL_Surface* oracle = SDL_DuplicateSurface(box);
+    CHECK(oracle && oracle->pitch == box->pitch && memcmp(oracle->pixels, classic->pixels, bytes));
+    SDL_DestroyTexture(reference);
+
+    for (int pass = 0; pass < 2; ++pass) {
+        /* A cached streaming texture can carry the filter from another output. */
+        if (pass) CHECK(SDL_SetTextureScaleMode(physical, expected == SDL_SCALEMODE_LINEAR ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR));
+        CHECK(SDL_FillSurfaceRect(box, NULL, 0) && !tig_video_flip());
+        CHECK(published.hd && published.reason == HD_READY);
+        SDL_ScaleMode mode;
+        CHECK(SDL_GetTextureScaleMode(physical, &mode) && mode == expected);
+        CHECK(!memcmp(box->pixels, oracle->pixels, bytes));
+        for (size_t i = 0; i < SDL_arraysize(edges); ++i) {
+            SDL_Point pick = edge_pick(r, edges[i].x, edges[i].y);
+            CHECK(pick.x == picks[i].x && pick.y == picks[i].y);
+        }
+    }
+
+    hd_targets_configure(0, 0);
+    CHECK(!tig_video_flip() && published.reason == HD_CLASSIC && !memcmp(box->pixels, classic->pixels, bytes));
+    SDL_DestroySurface(classic);
+    SDL_DestroySurface(oracle);
+    SDL_DestroyRenderer(r);
+    SDL_DestroySurface(front);
+    SDL_DestroySurface(box);
+    tig_video_state = saved;
+}

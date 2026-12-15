@@ -6,6 +6,34 @@ The runner compiles the checked-out Classic world-dispatch, art dispatch and ind
 
 The checked-in transcript comes from unmodified engine functions at fork commit `f6caaf727b6016905e36f5c076b61574b503a1a5`. For an audit, redirect the executable's stdout to a **new temporary file** and diff it; never automatically bless output from candidate code. Independent hand-computed samples guard the golden itself. Tiny geometry and a synthetic object table are not a full scene replay, hardware/compositor capture, or Deck sign-off.
 
+## World publication log (S1)
+
+For an HD-enabled build set `SDL_LOGGING=app=verbose` before launch. Filter SDL output for
+`Graphics generation=` and `world_requested=`. The first present and the final totals
+(when more than one present succeeded) also appear at info level. Ignore `summary=1`
+when counting individual presents. Take differences of snapshots within a generation;
+do not sum cumulative counts. A mode change, logical resize or shutdown ends a generation.
+
+Each successful TIG present with HD requested adds one to `world_requested` and one
+to `world_shown` (HD world) or a Classic fallback: `world_incomplete`, `world_rejected`,
+`world_output`, `world_texture`, `world_pack` or `world_memory` (target pool byte, slot
+or allocation exhaustion). Held or reset attempts do not present. Classic-only runs
+have no world counters. Other layers can report alongside these fields. This is not
+proof that a pack object was sampled. The HD Classic oracle above checks the SDL log.
+
+## HD world presentation (S2)
+
+Run the Classic oracle above with `-DARC_HD_SLICE=ON`. The output is SDL's existing
+letterbox. Sampling is nearest for exact positive integer multiples of the **HD texture**
+(2× the logical frame), linear otherwise. This is a presentation rule, not a new
+visual option. It does not change zoom, logical coordinates, overlays or Classic.
+
+The no-window fixture compares the 3440×1440 output bytes with the original nearest
+upload at logical 1720×720. At logical 1280×720 on 1920×1080 (zoom 1.5) it checks
+HD against a linear reference. Each case tests a stale filter on a reused texture,
+all four edge picks and a byte-identical return to Classic. Smaller controls cover
+a half-pixel margin and 1.5× magnification of the HD texture. No Deck claim.
+
 ## Bounded trace (#02)
 
 Configure with `-DARC_BENCH=ON`, then build `check-bench-trace` and run the executable in a new empty directory. To capture a segment, launch the instrumented game with `ARC_BENCH=1 ARC_BENCH_FILE=/new/path.csv` (parent must exist; default: `arc-bench.csv`). Existing files are never overwritten. Normal builds have no recorder.
@@ -56,17 +84,64 @@ The runner writes original test ART and uses the stock editor recipe to build,
 verify and activate a private v1 store. Only the probe process gets its path in
 `ARC_HD_STORE`. It draws a brown 32×24 scenery marker, switches to a 64×48
 cyan/magenta diagonal pattern, then returns to Classic. A separate copy with a
-corrupt PNG must present Classic with `HD_PACK`. Each run checks all six frames
+corrupt PNG must present Classic with `HD_PACK`. Two further cases compare the
+same two draws with and without a palette override. The runner checks all 12 frames
 via the real TIG window, flip and pre-present SDL software readback, not a mode bit.
 
 Expect exit 0 and one stdout JSON object with `event=synthetic_store_pass`,
-a version, `valid=["classic","detail","classic"]` and
+a version, both `valid` and `pair` equal to `["classic","detail","classic"]`,
+`override=["classic","override-fallback","classic"]` and
 `corrupt=["classic","pack-fallback","classic"]`. For nonzero exit inspect
 stderr, including the failing probe condition. Append `--out NEW_DIRECTORY`
 outside installations to retain the generated fixture (use a fresh directory
 after a failed run); otherwise it is discarded. Do **not** activate this store
 in the game. It matches only the generated source, not a map, and says nothing
 about device performance, actual route coverage or visual acceptance.
+
+### F5 / MRV-779: palette override after a replacement
+
+**Yes for the tested order on a tracked surface: the entire frame falls back.**
+In `pair` and `override`, the first draw leaves cyan and magenta pixels in a
+valid HD target. The second draw is in a disjoint rectangle on the same window.
+With the original palette both replacements reach the output. With an explicit
+palette the target becomes invalid immediately, the pack remains healthy, and
+the flip reports `HD_REJECTED`. The second marker is blue and **every** output
+RGB pixel matches the Classic reference for those two draws, including the
+brown first marker. This is not occlusion or a missing image.
+
+Source trail at `3e22e4b` (paths under `source/`):
+
+- [src/game/object.c](../../source/src/game/object.c#L4486-L4518) recomputes render
+  flags from [src/game/light.c](../../source/src/game/light.c#L1062-L1286)
+  (`sub_4DC210`). One color sets `ORF_20000000`; two select an array instead.
+  [sub_442D90](../../source/src/game/object.c#L4537-L4598) sets
+  `TIG_ART_BLT_PALETTE_OVERRIDE` for `OF_STONED` grayscale or software
+  single-color tint and modifies a per-object palette. The accelerated tint
+  branch uses constant color instead. Don't-light suppresses the tint selector;
+  [add/subtract/multiply](../../source/src/game/object.c#L4420-L4438) clear the
+  override on recompute. This is distinct from a changed ambient palette.
+- [object_setup_blit](../../source/src/game/object.c#L4741-L4788) copies the
+  ordinary world object's flags and palette pointer; special blends can replace
+  those flags. The [queue](../../source/src/game/object.c#L4831-L4884) adds
+  scratch, sorts and calls [tig_window_blit_art](../../source/first_party/tig/src/window.c#L834-L855).
+  Other explicit setters under `src/ui/`: `charedit_ui.c:2603`,
+  `inven_ui.c:3484,3722`, `schematic_ui.c:1382`. Counts alone do not identify
+  which setter ran.
+- Under `first_party/tig/src/`, the override bit (0x8) excludes both the cached
+  [blit](../../source/first_party/tig/src/art.c#L2940-L2945) and
+  [HD pairing](../../source/first_party/tig/src/hd_static.inc#L26-L30).
+  The indexed path (`art.c:3122,3226–3228`) locks and applies the supplied palette.
+  [Legacy writes](../../source/first_party/tig/src/video.c#L602-L623) to the
+  tracked destination [latch rejection and invalidate all targets](../../source/first_party/tig/src/hd_target.c#L176-L208);
+  [publication](../../source/first_party/tig/src/hd_publish.inc#L153-L179)
+  uses the logical frame.
+
+**Real scene still unverified.** The [December 14 snapshot](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/verification.md#evidence-snapshot-2026-12-14)
+counts 38/177 static and 46/112 actor overrides **without** a pack; with the pack
+no replacement was sampled. The fixture injects the flags, not a game scene.
+To settle the real-scene fork, correlate a sampled replacement, a subsequent
+override on that target and the present reason within one frame. Do not infer
+their order or change the plan from these aggregate counts.
 
 ### F1 / MRV-778: independently switched outdoor tint (Linux HD slice)
 
@@ -101,24 +176,32 @@ Use only the authorized isolated Deck SDK/test installation and separate fresh
 offline layers. Record the exact unmerged PR head (`git rev-parse HEAD`), clean
 checkout, binary SHA-256, display, zoom, renderer, lighting and save/pack
 identities. Build via `tools/deck/bench-package.sh` in the prepared SDK; verify
-the HD slice, executable and local corners pack before launch. Do not mix in
+the HD slice, executable and local corners pack before launch. Preflight
+the isolated driver's reference directory and required images on the host
+and in its intended mount before scheduling the scene. Do not mix in
 route4, use a stale pinned binary or install into the player's game.
 
 Set `graphics.mode=hd` only in the layer's modern-ui/settings.ini, point
 `ARC_HD_STORE` at the verified temporary active store and set
 `ARC_HD_STATIC=1 ARC_HD_ACTOR=1 ARC_HD_AMBIENT_STATS=1`. Reproduce the same
 lit outdoor view (save 317, object at 1:east, matching calibrated geometry)
-with the setting absent, then `ARC_HD_AMBIENT=0`, then `=1`. Keep camera,
-light, layers and cursor fixed, and record the inclusive serial range of the
-actual scene, not menu/loading. Return off vs absent differing pixels only
-for comparable captures, otherwise N/A. Keep all private data local.
+with `ARC_HD_AMBIENT` unset, then explicitly `0`, then `1`. Record the
+inclusive serial range of the actual scene, not menu/loading. Compare absent
+and off only at matched simulation state, camera, lighting, overlays and
+cursor, with identical build, store, renderer, zoom, logical/output geometry
+and capture point. Report differing pixels as N/A (not zero) if either
+capture or comparability is missing. Keep all private data local.
 
 Each successful TIG present emits one stderr JSON line with
 `event=ambient_world`. In the fixed interval, sum attempts, rejections by
 first failed check, sampled draws (replacement contributed nonzero alpha)
 and tinted subset. Count presents by requested/hd/reason (HdPublication:
 0 Classic, 1 HD, 2 incomplete, 3 rejected, 4 output, 5 texture, 6 reset,
-7 held, 8 pack); take maximum peak_backing_bytes (process pool peak).
+7 held, 8 pack, 9 memory). Failed flips (6/7) are not presents. Take the
+maximum peak_backing_bytes (process pool peak, not transition peak). Compare
+requested-HD receipts with S1 world counter deltas for the same interval;
+never add per-present receipts to cumulative world counts. Co-occurrence of
+a sample and override does not establish F5 order or a common destination.
 No receipts, gaps, ambiguous interval or `ambient_invalid` (failed flip or
 8192-record cap) invalidate the check. Success needs actual tinted draws
 and uninterrupted HD in the lit interval. An override can still reject the

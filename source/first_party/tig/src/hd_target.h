@@ -25,6 +25,7 @@ size_t hd_targets_bytes(void);
 size_t hd_targets_peak_bytes(void); /* process high-water, backing pool only */
 bool hd_targets_enabled(void);
 bool hd_targets_pending(void);
+bool hd_targets_exhausted(void);
 extern bool hd_front_incomplete;
 void hd_seed_front(void);
 extern bool hd_transition;

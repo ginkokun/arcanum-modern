@@ -1413,6 +1413,7 @@ void tig_video_window_destroy(void)
 #ifdef ARC_HD_SLICE
     if (watching) SDL_RemoveEventWatch(hd_reset_watch, NULL);
     hd_release_texture();
+    hd_world_end();
     published = (HdPublication){0};
     if (live.attempted) hd_live_pack(false, 0);
     live = (struct HdSwitch){0};
@@ -1566,6 +1567,7 @@ int tig_video_resize_logical(int width, int height)
     hd_release_texture();
     hd_target_release(tig_video_state.surface);
     if (live.attempted) {
+        hd_world_end();
         hd_live_pack(false, 0);
         live.attempted = false; live.queued = SDL_GetTicksNS();
     }

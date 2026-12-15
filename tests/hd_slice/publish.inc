@@ -1,3 +1,11 @@
+static int world_lines;
+static char last_graphics[768];
+static void SDLCALL capture_graphics(void *data, int category, SDL_LogPriority priority, const char *line) {
+    (void)data; (void)category; (void)priority;
+    if (strncmp(line,"Graphics generation=",20)) return;
+    if (strstr(line," world_requested=") && !strstr(line," summary=")) ++world_lines;
+    SDL_strlcpy(last_graphics,line,sizeof(last_graphics));
+}
 static int overlays, reads;
 static bool reset_at_cursor;
 static SDL_Surface *base_capture;
@@ -160,7 +168,10 @@ static void test_live(SDL_Surface *box) {
         CHECK(published.reason == (!hd ? HD_CLASSIC : i == 4 ? HD_READY : HD_PACK));
         CHECK(((uint32_t*)box->pixels)[1] % 0x1000000 == 0x102030+i && frame == tick);
         CHECK(tig_video_hd_desired() == hd && published.hd == (i == 4));
-        if (!hd) CHECK(!physical && !hd_targets_bytes());
+        if (!hd) CHECK(!physical && !hd_targets_bytes() && strstr(last_graphics,"desired=Classic")
+            && !strstr(last_graphics,"world_"));
+        else CHECK(strstr(last_graphics,"world_requested=1 ") && strstr(last_graphics,
+            i == 4 ? "world_shown=1 " : "world_pack=1 "));
         if (i == 4) {
             CHECK(hd_transition_peak >= hd_targets_bytes() && hd_transition_peak);
             CHECK(sample(hd_target_get(tig_video_state.surface),2,6) == 0x7090ab);
@@ -180,6 +191,7 @@ static void test_live(SDL_Surface *box) {
         }
     }
 }
+#include "scale.inc"
 static void test_publish(SDL_Surface *front) {
     TigVideoState saved = tig_video_state;
     CHECK(SDL_Init(SDL_INIT_EVENTS));
@@ -192,7 +204,23 @@ static void test_publish(SDL_Surface *front) {
     marker = SDL_CreateTexture(r,front->format,SDL_TEXTUREACCESS_STREAMING,1,1);
     CHECK(marker && SDL_UpdateTexture(marker,NULL,&(uint32_t){0xaabb77},4));
     tig_fade_state.enabled = false; cursor_overlay = NULL;
+    test_world_scale(1720, 720, 3440, 1440, SDL_SCALEMODE_NEAREST);
+    test_world_scale(1280, 720, 1920, 1080, SDL_SCALEMODE_LINEAR);
+    test_world_scale(6, 4, 25, 16, SDL_SCALEMODE_NEAREST); /* 4x with a half-pixel margin */
+    test_world_scale(6, 4, 18, 12, SDL_SCALEMODE_LINEAR); /* 3x logical = 1.5x backing */
+    fputs("PASS: HD world scaling, exact 2x bytes, 1080p at 1.5, four edge picks and Classic return\n", stderr);
+    SDL_LogOutputFunction previous;
+    void *data;
+    SDL_GetLogOutputFunction(&previous,&data);
+    SDL_LogPriority level = SDL_GetLogPriority(SDL_LOG_CATEGORY_APPLICATION);
+    SDL_SetLogOutputFunction(capture_graphics,NULL);
+    SDL_SetLogPriority(SDL_LOG_CATEGORY_APPLICATION,SDL_LOG_PRIORITY_INFO);
     test_live(box);
+    CHECK(world_lines == 3); /* only the three HD switch boundaries at info */
+    SDL_SetLogPriority(SDL_LOG_CATEGORY_APPLICATION,SDL_LOG_PRIORITY_VERBOSE);
+    world_lines = 0;
+    tig_video_hd_request(true);
+    CHECK(gamelib_draw() && live.attempted);
     hd_targets_configure(4096,4096);
     CHECK(!tig_video_buffer_fill(&world,NULL,0x102030));
     const HdTarget *t = hd_target_begin(world.surface,NULL);
@@ -219,6 +247,20 @@ static void test_publish(SDL_Surface *front) {
     cursor_overlay = native_cursor;
     native_overlay = read_world; verify_frame(box,HD_REJECTED);
     native_overlay = cursor_overlay = NULL;
+    bad_group = true;
+    CHECK(!tig_video_flip() && published.reason == HD_PACK);
+    bad_group = false;
+    hd_targets_configure(1,4096);
+    CHECK(!hd_target_begin(front,NULL));
+    CHECK(!tig_video_flip() && published.reason == HD_MEMORY);
+    CHECK(!tig_video_flip() && published.reason == HD_MEMORY);
+    const char *totals = "world_requested=16 world_shown=5 world_incomplete=2 world_rejected=4"
+        " world_output=1 world_texture=1 world_pack=1 world_memory=2";
+    CHECK(world_lines == 16 && strstr(last_graphics,totals));
+    tig_video_hd_request(false);
+    CHECK(gamelib_draw() && !live.attempted);
+    CHECK(strstr(last_graphics," summary=1 ") && strstr(last_graphics,totals));
+    CHECK(!tig_window_display() && published.reason == HD_CLASSIC);
     hd_targets_configure(0,0);
     CHECK(!tig_video_flip() && published.reason == HD_CLASSIC && !physical);
     hd_targets_configure(4096,4096);
@@ -264,6 +306,10 @@ static void test_publish(SDL_Surface *front) {
     reset_at_cursor = true;
     CHECK(SDL_UpdateTexture(marker,NULL,&(uint32_t){0},4));
     CHECK(tig_video_flip() && tig_video_flip() && published.reason == HD_RESET && published.serial == serial && present_count == before+3);
+    CHECK(world_lines == 16);
+    SDL_SetLogOutputFunction(previous,data);
+    SDL_SetLogPriority(SDL_LOG_CATEGORY_APPLICATION,level);
+    fputs("PASS: world publication log, all fallback buckets, no held/reset or HD-off presents\n",stderr);
     hd_targets_configure(0,0); SDL_RemoveEventWatch(hd_reset_watch,NULL);
     hd_release_texture();
     SDL_DestroyRenderer(r); SDL_DestroySurface(box);
