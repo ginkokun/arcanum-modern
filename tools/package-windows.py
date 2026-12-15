@@ -46,12 +46,12 @@ def movie_files(build_dir, platform):
     return files
 
 
-def uap_files(platform):
+def uap_files(platform, *, macos_arch="arm64"):
     spec = importlib.util.spec_from_file_location('uap_builder', ROOT/'tools/build-uap.py')
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
     with tempfile.TemporaryDirectory(prefix='arcanum-uap-') as directory:
-        return builder.build(platform, Path(directory), ROOT/'build/uap-tools')
+        return builder.build(platform, Path(directory), ROOT/'build/uap-tools', macos_arch=macos_arch)
 
 
 def separate_dependency_sources(files, output, target, components=('ffmpeg', '7zip')):
@@ -101,11 +101,11 @@ def separate_dependency_sources(files, output, target, components=('ffmpeg', '7z
     print(f'Created optional dependency sources: {destination}')
 
 
-def launcher_files(target="windows", build_dir=None):
+def launcher_files(target="windows", build_dir=None, *, macos_arch="arm64"):
     spec = importlib.util.spec_from_file_location('launcher_builder', ROOT/'tools/build-launcher.py')
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
-    return builder.files(target, build_dir)
+    return builder.files(target, build_dir, macos_arch=macos_arch)
 
 
 def house_files():

@@ -66,7 +66,11 @@ def extract(archive, destination):
         source.extractall(destination, filter='data')
 
 
-def build(target, destination, cache):
+def macos_go_arch(arch):
+    return {'arm64': 'arm64', 'x86_64': 'amd64'}[arch]
+
+
+def build(target, destination, cache, *, macos_arch="arm64"):
     host_os = platform.system().lower()
     host_arch = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'amd64', 'AMD64': 'amd64'}[platform.machine()]
     host = host_os+'-'+host_arch
@@ -77,11 +81,13 @@ def build(target, destination, cache):
         extract(compiler_archive, compiler)
     host_seven = '7z2604-mac.tar.xz' if host_os == 'darwin' else f'7z2604-linux-{"x64" if host_arch == "amd64" else "arm64"}.tar.xz'
     extract(seven_archive(cache, host_seven), cache/'7zip-host')
-    os_name, arch = {'windows': ('windows', 'amd64'), 'macos': ('darwin', 'arm64'), 'linux': ('linux', 'amd64')}[target]
+    os_name, arch = {'windows': ('windows', 'amd64'), 'macos': ('darwin', macos_go_arch(macos_arch)), 'linux': ('linux', 'amd64')}[target]
     destination.mkdir(parents=True, exist_ok=True)
     helper = destination/'ArcanumModern/uap'
     helper.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, GOOS=os_name, GOARCH=arch, CGO_ENABLED='0', GOCACHE=str(cache/'go-cache'), GOTOOLCHAIN='local')
+    if target == 'macos' and arch == 'amd64':
+        env.update(GOAMD64='v1')
     binary = helper/('uap-helper.exe' if target == 'windows' else 'uap-helper')
     subprocess.run([str(compiler/'go/bin/go'), 'test', './...'], cwd=ROOT/'tools/uap',
                    env=dict(env, GOOS=host_os, GOARCH=host_arch), check=True)

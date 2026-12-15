@@ -1,0 +1,73 @@
+name: Intel macOS diagnostic proof
+on:
+  pull_request:
+    branches: [deck/workflow]
+    paths: ['.github/workflows/macos-intel-proof.yml']
+permissions:
+  contents: read
+jobs:
+  native-proof:
+    # One diagnostic branch, never part of ordinary PR or release jobs.
+    if: github.event.pull_request.head.repo.full_name == 'ginkokun/arcanum-modern' && github.head_ref == 'mrv/821-intel-macos-proof'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm native Intel host and run portable packaging tests
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          test "$(sysctl -n machdep.cpu.vendor)" = GenuineIntel
+          sw_vers
+          xcodebuild -version
+          cmake --version
+          python3 --version
+          python3 tests/test_macos_package.py
+      - name: Build and package the asset-free Intel runtime
+        env:
+          ARCANUM_MACOS_ARCH: x86_64
+          ARCANUM_BUILD_JOBS: "4"
+        run: |
+          set -euo pipefail
+          bash ./build-macos.sh "$RUNNER_TEMP/ArcanumModern-macos-x86_64.zip"
+      - name: Verify the package, embedded binaries, and synthetic runtime probes
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/ArcanumModern-macos-x86_64.zip"
+          python3 tests/test_dependency_source_packages.py "$archive" "$RUNNER_TEMP/ArcanumModern-dependency-sources-macos-x86_64.zip"
+          RENAISSANCE_LAUNCHER_PACKAGE="$archive" build/launcher/launcher-tests-macos-x86_64 -test.v -test.run '^(TestTargetPackageNames|TestIntelMacRejectsArm64UpdateChecksum|TestDistributedPackage)$'
+
+          payload="$RUNNER_TEMP/intel-smoke"
+          ditto -x -k "$archive" "$payload"
+          bundle="$payload/Arcanum Modern.app"
+          engine="$bundle/Contents/MacOS/Arcanum Community Edition"
+          uap="$payload/ArcanumModern/uap"
+          codesign --verify --strict --deep "$bundle"
+          for binary in "$engine" "$bundle/Contents/MacOS/renaissance-launcher" \
+              "$payload/renaissance-launcher" "$payload/ArcanumModern/launcher/renaissance-launcher-ui" \
+              "$uap/uap-helper" "$bundle"/Contents/Frameworks/*.dylib; do
+            test "$(lipo -archs "$binary")" = x86_64
+            vtool -show-build "$binary"
+            otool -L "$binary"
+            # Reject package linkages to a build machine rather than the app.
+            load_commands=$(otool -l "$binary")
+            if grep -qE 'path (/usr/local|/opt/homebrew|/Users/|/private/)' <<< "$load_commands"; then
+              echo "Nonportable LC_RPATH: $binary" >&2
+              exit 1
+            fi
+          done
+          lipo -verify_arch x86_64 "$uap/7zz"
+          vtool -arch x86_64 -show-build "$uap/7zz"
+          codesign --verify --strict "$uap/uap-helper"
+          codesign --verify --strict "$uap/7zz"
+
+          # A scratch cwd, no game install, downloaded runtime update or original movie.
+          cd "$(mktemp -d)"
+          "$engine" --check-movies
+          "$uap/uap-helper" -h
+          printf 'intel proof\n' > fixture.txt
+          "$uap/7zz" a -tzip fixture.zip fixture.txt
+          "$uap/7zz" t fixture.zip

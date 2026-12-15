@@ -15,6 +15,19 @@ class MacPackageTests(unittest.TestCase):
     def test_native_arm64_executable(self):
         package.validate_macho(struct.pack('<8I', 0xfeedfacf, 0x100000c, 0, 2, 0, 0, 0, 0))
 
+    def test_native_intel_thin_executable_and_dylib(self):
+        for kind in (2, 6):
+            intel = struct.pack('<8I', 0xfeedfacf, 0x1000007, 3, kind, 0, 0, 0, 0)
+            package.validate_macho(intel, dylib=kind == 6, arch='x86_64')
+            with self.assertRaises(ValueError):
+                package.validate_macho(intel, dylib=kind == 6, arch='arm64')
+
+    def test_intel_rejects_arm_haswell_and_fat_headers(self):
+        for magic, cpu, subtype in ((0xfeedfacf, 0x100000c, 0), (0xfeedfacf, 0x1000007, 8),
+                                    (0xbebafeca, 0x1000007, 3)):
+            with self.assertRaises(ValueError):
+                package.validate_macho(struct.pack('<8I', magic, cpu, subtype, 2, 0, 0, 0, 0), arch='x86_64')
+
     def test_reject_incompatible_binaries(self):
         for data in (b'', b'\x7fELF'+bytes(64), b'MZ'+bytes(64),
                      struct.pack('<8I', 0xfeedfacf, 0x1000007, 3, 2, 0, 0, 0, 0),

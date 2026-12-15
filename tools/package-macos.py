@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a standalone arm64 macOS ZIP without game data or personal settings."""
+"""Create a standalone native macOS ZIP without game data or personal settings."""
 import argparse
 import hashlib
 import importlib.util
@@ -16,10 +16,13 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def validate_macho(data, dylib=False):
-    # Require a thin, little-endian ARM64 executable, not an Intel/Rosetta build.
-    if len(data) < 32 or struct.unpack_from('<III', data) != (0xfeedfacf, 0x100000c, 0):
-        raise ValueError('Expected a native arm64 Mach-O binary')
+MACH_ARCH = {'arm64': (0x100000c, 0), 'x86_64': (0x1000007, 3)}
+
+
+def validate_macho(data, dylib=False, *, arch='arm64'):
+    # Thin Mach-O only; generic x86_64, not x86_64h (Haswell).
+    if len(data) < 32 or struct.unpack_from('<III', data) != (0xfeedfacf, *MACH_ARCH[arch]):
+        raise ValueError(f'Expected a thin {arch} Mach-O binary')
     if struct.unpack_from('<I', data, 12)[0] != (6 if dylib else 2):
         raise ValueError('Expected a Mach-O executable')
 
@@ -37,13 +40,17 @@ def validate_dependencies(output):
     return dependencies
 
 
-def package(app, build_dir, output):
+def package(app, build_dir, output, *, arch='arm64'):
     info = plistlib.loads((app/'Contents/Info.plist').read_bytes())
     executable = info['CFBundleExecutable']
     if Path(executable).name != executable:
         raise ValueError('Invalid bundle executable name')
     binary = app/'Contents/MacOS'/executable
-    validate_macho(binary.read_bytes())
+    validate_macho(binary.read_bytes(), arch=arch)
+    target = f'macos-{arch}'
+    minimum = '11.0' if arch == 'arm64' else '13.0'
+    if arch == 'x86_64' and info.get('LSMinimumSystemVersion') != minimum:
+        raise ValueError('Intel bundle deployment target does not match package metadata')
     imports = validate_dependencies(subprocess.check_output(['otool', '-L', str(binary)], text=True))
     # Reuse the release asset allowlist, never copy the installed modern-ui folder.
     spec = importlib.util.spec_from_file_location('windows_package', ROOT/'tools/package-windows.py')
@@ -61,26 +68,33 @@ def package(app, build_dir, output):
         frameworks.mkdir(exist_ok=True)
         for name in resources.MOVIE_LIBRARIES['macos']:
             data = movies.pop('ArcanumModern/lib/'+name)
-            validate_macho(data, dylib=True)
+            validate_macho(data, dylib=True, arch=arch)
             library = frameworks/name
             library.write_bytes(data)
             validate_dependencies(subprocess.check_output(['otool', '-L', str(library)], text=True))
             subprocess.run(['codesign', '--force', '--sign', '-', str(library)], check=True)
         if {p.name for p in frameworks.iterdir()} != set(resources.MOVIE_LIBRARIES['macos']):
             raise ValueError('Unexpected framework in app bundle')
-        movies.update(resources.uap_files('macos'))
-        movies.update(resources.launcher_files('macos', build_dir))
+        movies.update(resources.uap_files('macos', macos_arch=arch))
+        movies.update(resources.launcher_files('macos', build_dir, macos_arch=arch))
         movies['Play Arcanum Renaissance.command'] = (ROOT/'tools/macos/Play Arcanum Renaissance.command').read_bytes()
         movies.update(resources.house_files())
         movies.update(resources.tutorial_files())
         movies.update(resources.cinematic_files())
-        resources.separate_dependency_sources(movies, output, 'macos-arm64')
+        resources.separate_dependency_sources(movies, output, target)
         for name, data in movies.items():
             destination = stage/name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
             if name in ('renaissance-launcher', 'Play Arcanum Renaissance.command', 'ArcanumModern/launcher/renaissance-launcher-ui', 'ArcanumModern/uap/uap-helper', 'ArcanumModern/uap/7zz'):
                 destination.chmod(0o755)
+        if arch == 'x86_64':
+            for name in ('renaissance-launcher', 'ArcanumModern/launcher/renaissance-launcher-ui',
+                         'ArcanumModern/uap/uap-helper'):
+                validate_macho((stage/name).read_bytes(), arch=arch)
+                validate_dependencies(subprocess.check_output(['otool', '-L', str(stage/name)], text=True))
+            # The pinned 7-Zip vendor executable may itself contain both slices.
+            subprocess.run(['lipo', '-verify_arch', arch, str(stage/'ArcanumModern/uap/7zz')], check=True)
         for name in ('renaissance-launcher', 'ArcanumModern/launcher/renaissance-launcher-ui'):
             subprocess.run(['codesign', '--force', '--sign', '-', str(stage/name)], check=True)
         shutil.copyfile(stage/'renaissance-launcher', bundle/'Contents/MacOS/renaissance-launcher')
@@ -127,8 +141,8 @@ def package(app, build_dir, output):
         (notices/'README.md').write_text((ROOT/'README.md').read_text().replace('(resources/aid/LICENSE.txt)', '(licenses/aid.txt)').replace('(source/LICENSE.md)', '(licenses/arcanum-ce.md)').replace('(source/README.md)', '(https://github.com/cdomergue/arcanum-modern/blob/main/source/README.md)').replace('(docs/repository.md)', '(https://github.com/cdomergue/arcanum-modern/blob/main/docs/repository.md)').replace('(game/modern-ui/', '(../modern-ui/').replace('(docs/development.md', '(https://github.com/cdomergue/arcanum-modern/blob/main/docs/development.md').replace('(docs/screenshots/', '(https://raw.githubusercontent.com/cdomergue/arcanum-modern/main/docs/screenshots/'))
         git = ['git', '-c', f'safe.directory={ROOT}', '-C', str(ROOT)]
         manifest = {
-            'target': 'macos-arm64', 'includes_game_data': False, 'launcher_format': 1,
-            'version': re.search(r'ARCANUM_RENAISSANCE_VERSION "([^"]+)"', (ROOT/'source/src/ui/modern_version.h').read_text()).group(1), 'minimum_macos': '11.0', 'signature': 'ad-hoc',
+            'target': target, 'includes_game_data': False, 'launcher_format': 1,
+            'version': re.search(r'ARCANUM_RENAISSANCE_VERSION "([^"]+)"', (ROOT/'source/src/ui/modern_version.h').read_text()).group(1), 'minimum_macos': minimum, 'signature': 'ad-hoc',
             'revision': subprocess.check_output(git+['rev-parse', 'HEAD'], text=True).strip(),
             'working_tree_modified': bool(subprocess.check_output(git+['status', '--porcelain'], text=True).strip()),
             'imports': imports,
@@ -149,9 +163,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', type=Path, required=True)
     parser.add_argument('--build-dir', type=Path, required=True)
-    parser.add_argument('--output', type=Path, default=ROOT/'dist/ArcanumModern-macos-arm64.zip')
+    parser.add_argument('--arch', choices=MACH_ARCH, default='arm64')
+    parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     try:
-        package(args.app, args.build_dir, args.output)
+        output = args.output or ROOT/f'dist/ArcanumModern-macos-{args.arch}.zip'
+        package(args.app, args.build_dir, output, arch=args.arch)
     except (ValueError, OSError, KeyError, struct.error, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Packaging failed: {error}\n')
