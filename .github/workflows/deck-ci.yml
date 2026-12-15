@@ -181,7 +181,7 @@ jobs:
       - name: Install Linux HD probe dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git python3 libpng-dev zlib1g-dev \
+          sudo apt-get install -y build-essential cmake ninja-build git python3-dev libpng-dev zlib1g-dev \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
             libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
       - name: Check synthetic HD fixtures with ASan and UBSan

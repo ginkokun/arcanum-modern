@@ -45,10 +45,12 @@ installation step in this suite.
 
 ## HD sanitizers
 
-On Linux with GCC and the [Deck CI](../.github/workflows/deck-ci.yml) HD
+On Linux with GCC, Python 3 development headers and the [Deck CI](../.github/workflows/deck-ci.yml) HD
 dependencies, run `bash tests/hd_slice/sanitize.sh` from the checkout root.
 It builds separate HD probes, planner and native reader in `build/hd-sanitize`,
 then runs the synthetic `hd` label under AddressSanitizer and UndefinedBehaviorSanitizer.
+An instrumented Python launcher keeps the builder isolated (`-I`) while using
+malloc instead of pymalloc so that leak checks see individual allocations.
 A build error, empty selection, failed test or sanitizer report fails the command.
 The ordinary build and packaging are not reused. This is not a Deck run.
 
