@@ -111,10 +111,7 @@ def process(args, group, dest, seq, invoke):
     return rows, seconds
 
 
-def run(args, invoke=execute):
-    root, out = args.input.resolve(strict=True), args.output.resolve()
-    require(root not in out.parents and out != root and not out.exists() and not args.output.is_symlink(),
-            "choose a fresh output outside input")
+def prepare(args, root, out):
     groups = sorted(root.iterdir())
     require(groups and all(g.is_dir() and g.resolve() == g for g in groups), "expected group directories")
     args.models = args.models.resolve(strict=True)
@@ -131,26 +128,36 @@ def run(args, invoke=execute):
                   parameters=dict(scale=2, native_scale=4 if vsr else 2, tiling=False, batch=1,
                                   reduction="avg_pool2d(2)" if vsr else None,
                                   alpha="Umbra", palette="per-palette", alignment="negative anchor"))
+    return groups, weight, recipe
+
+
+def render_group(args, group, dest, recipe, invoke=execute):
+    receipt = child(group, "export.json").read_bytes()
+    meta = json.loads(receipt)
+    dest.mkdir(parents=True)
+    frames, times = [], []
+    for p, r, seq in sequences(meta):
+        rows, seconds = process(args, group, dest, seq, invoke)
+        frames.extend(rows)
+        timing = dict(palette=p, rotation=r, count=len(seq), seconds=seconds)
+        times.append(timing)
+        print(json.dumps(dict(event="sequence", model=args.mode, group=group.name, **timing)), flush=True)
+    avg = sum(t["seconds"] for t in times) / len(frames)
+    common = dict(group=group.name, model=args.mode, count=len(frames), seconds_per_frame=avg)
+    result = dict(schema="hamburg-result-1", **common, source_sha256=meta["source_sha256"],
+                  export_sha256=sha(receipt), recipe=recipe, frames=frames, sequences=times)
+    return dict(**common, reused=False, result_sha256=write(dest / "result.json", result))
+
+
+def run(args, invoke=execute):
+    root, out = args.input.resolve(strict=True), args.output.resolve()
+    require(root not in out.parents and out != root and not out.exists() and not args.output.is_symlink(),
+            "choose a fresh output outside input")
+    groups, weight, recipe = prepare(args, root, out)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp:
         stage = Path(temp)
-        completed = []
-        for group in groups:
-            receipt = child(group, "export.json").read_bytes()
-            meta = json.loads(receipt)
-            dest = stage / args.mode / group.name
-            dest.mkdir(parents=True)
-            frames, times = [], []
-            for p, r, seq in sequences(meta):
-                rows, seconds = process(args, group, dest, seq, invoke)
-                frames.extend(rows)
-                timing = dict(palette=p, rotation=r, count=len(seq), seconds=seconds)
-                times.append(timing)
-                print(json.dumps(dict(event="sequence", model=args.mode, group=group.name, **timing)), flush=True)
-            avg = sum(t["seconds"] for t in times) / len(frames)
-            common = dict(group=group.name, model=args.mode, count=len(frames), seconds_per_frame=avg)
-            result = dict(schema="hamburg-result-1", **common, source_sha256=meta["source_sha256"],
-                          export_sha256=sha(receipt), recipe=recipe, frames=frames, sequences=times)
-            completed.append(dict(**common, reused=False, result_sha256=write(dest / "result.json", result)))
+        completed = [render_group(args, group, stage / args.mode / group.name, recipe, invoke)
+                     for group in groups]
         require(args.runtime_snapshot == inventory(args.runner.parent), "runtime changed during inference")
         require(file_sha(weight) == args.weight_sha256, "weight changed")
         write(stage / "inventory.json", dict(schema="hamburg-infer-1", completed=completed, pending=[], failed=[]))
@@ -160,8 +167,8 @@ def run(args, invoke=execute):
     print(json.dumps(dict(event="completed", groups=len(completed), model=args.mode)))
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def cli(command, description):
+    parser = argparse.ArgumentParser(description=description)
     for key in ("input", "output", "runner", "models", "runtime-manifest"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--weight-sha256", required=True)
@@ -169,7 +176,11 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=WEIGHTS, required=True)
     parser.add_argument("--device", choices=["cpu", "cuda"], required=True)
     try:
-        run(parser.parse_args())
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+        command(parser.parse_args())
+    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.CalledProcessError) as exc:
         print(json.dumps(dict(event="failed", error=str(exc))), file=sys.stderr)
         sys.exit(1)
+
+
+if __name__ == "__main__":
+    cli(run, __doc__)

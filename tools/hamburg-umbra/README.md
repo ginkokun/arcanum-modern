@@ -90,3 +90,29 @@ receipts are compatible for inspection, not proof of P1 production resume.
 A failure returns nonzero; do not score partial output. If VSR cannot run,
 record that result for the planned fallback; absent MOSR blocks H11. Verify
 both model runs on the target machine before counting H3 as demonstrated.
+
+
+## P1 · resumable working files (MRV-737)
+
+Use `resume.py` instead of `run.py` **from the first run**, with a dedicated
+empty OUT for each recipe on one trusted host. For example:
+
+```bash
+python tools/hamburg-umbra/resume.py --mode mosr --device cpu --models "$MODELS" --weight-sha256 "$MOSR_SHA" --runner "$RUNNER" --runtime-manifest "$WORK/umbra-runtime.json" --runtime-sha256 "$RUNTIME_SHA" --input "$INPUT" --output "$WORK/mosr-job"
+```
+
+Repeat the same command after interruption. Keep INPUT, the independently
+pinned runtime and weights unchanged. A different export or recipe needs a
+fresh OUT. Never point it at a fresh-run H3 comparison result. `job.json`
+binds the exports and recipe and locks out concurrent writers. Each complete
+group commits through an atomic `inventory.json` update. Restart rechecks
+source hashes, the result hash, geometry, order and all 2× RGBA PNGs. Only
+uncommitted or damaged groups run again. Inspect `completed[].reused`,
+`pending` and `failed`; require exit 0, a JSON `completed` event and no pending
+or failed groups. On error inspect the JSON failure before retrying.
+
+Normal cleanup removes only scratch created by this invocation. Interrupted
+scratch and quarantined groups (`.stage-*`, `.snapshot-*`, `.rejected-*`)
+are outside the model folder; inspect before removing them once the job
+has stopped. Keep job and inventory together. This does not install a runtime,
+build a pack, or demonstrate Windows/CUDA rehearsal.
