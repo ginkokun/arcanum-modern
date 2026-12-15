@@ -113,6 +113,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert out["mode"] == "sync" and out["upstream_base"] == expected, out
         if count is not None:
             assert out["checked_lines"] == count and out["exempt_lines"] == 1, out
+        return out
 
     sync(clean, {}, 0)
     sync(after, {}, 1)
@@ -165,6 +166,34 @@ with tempfile.TemporaryDirectory() as tmp:
     moved = revision(start, body="int a;\n" + block + "int b;\nint c;\n")
     git("update-ref", ref, moved)
     sync(merged(block + anchors, base, moved), {source: [1, 2]}, expected=moved)
+    # Repeated anchors must be tracked by occurrence, not by their text's
+    # full-file first/last positions. Keep the 2 bad lines after the first
+    # tick for the clean control, then move them past the second tick.
+    begin = "void f()\n{\n"
+    tick = "    tick();\n"
+    end = "}\n"
+    repeat_start = revision(body=begin + tick * 3 + end)
+    repeat_base = revision(repeat_start, body=begin + tick * 3 + end, setting="fork")
+    for block in ("    n  = 2;\n" * 2, "    n  = 2;\n    total  += 1;\n"):
+        upstream_body = begin + tick + block + tick * 2 + end
+        repeat_upstream = revision(repeat_start, body=upstream_body)
+        git("update-ref", ref, repeat_upstream)
+        unchanged = merged(upstream_body, repeat_base, repeat_upstream)
+        out = sync(unchanged, {}, target=repeat_base, expected=repeat_upstream)
+        assert out["checked_lines"] == 0 and out["exempt_lines"] == 2, out
+        moved_body = begin + tick * 2 + block + tick + end
+        moved_block = merged(moved_body, repeat_base, repeat_upstream)
+        out = sync(moved_block, {source: [5, 6]}, target=repeat_base, expected=repeat_upstream)
+        assert out["checked_lines"] == 2 and out["exempt_lines"] == 0, out
+
+        # A new tick alone shifts coordinates but does not move the block.
+        # With one more occurrence, shifting across two ticks still crosses
+        # at least one inherited occurrence, so formatting must fail.
+        append_tick = merged(begin + tick + block + tick * 3 + end, repeat_base, repeat_upstream)
+        out = sync(append_tick, {}, target=repeat_base, expected=repeat_upstream)
+        assert out["checked_lines"] == 1 and out["exempt_lines"] == 2, out
+        unequal_move = merged(begin + tick * 3 + block + tick + end, repeat_base, repeat_upstream)
+        sync(unequal_move, {source: [6, 7]}, target=repeat_base, expected=repeat_upstream)
     # Unrelated upstream: no exemption, even for an identical blob.
     git("update-ref", ref, revision(body=bad + anchors, setting="unrelated"))
     out = check(1, {source: [1]}, base, clean, "--upstream", ref)

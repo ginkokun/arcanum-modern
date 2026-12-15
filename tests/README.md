@@ -117,6 +117,8 @@ fetched main) and `exempt_lines`. Reviewers match U to the intended sync SHA.
 In `sync` mode only same-path upstream lines aligned at the same head positions
 are exempt. New resolutions, later edits, copies and moves still count; ambiguous
 duplicate alignments and crossed lines may conservatively require formatting.
+The move guard follows the ordered occurrences of repeated anchors, not the
+first and last positions of the text in the whole file.
 Multiple best ancestors are an error (exit 2). With no common history, or U
 already in BASE, the check is `ordinary`. If fetch fails, omit `--upstream` as
 CI does: all changed lines are checked even if a stale ref exists.

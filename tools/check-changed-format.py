@@ -1,6 +1,7 @@
 """Check changed C-family lines in two commits, without editing the checkout."""
 import argparse
 from bisect import bisect_right
+from collections import Counter, defaultdict
 import json
 import os
 from pathlib import Path
@@ -61,26 +62,42 @@ def numbers(spans):
     return {i for start, count in spans for i in range(start, start + count)}
 
 
+def upstream_windows(rows, upstream_rows):
+    positions = defaultdict(list)
+    for i, row in enumerate(upstream_rows):
+        positions[row].append(i)
+
+    counts = Counter(rows)
+    seen = Counter()
+    for i, row in enumerate(rows, 1):
+        # With equal counts each occurrence has one rank, including runs of
+        # identical lines. Otherwise allow the slack for inserted/deleted
+        # occurrences (but not an arbitrary match anywhere in the file).
+        rank = seen[row]
+        seen[row] += 1
+        matches = positions.get(row, ())
+        delta = len(matches) - counts[row]
+        first = max(0, rank + min(delta, 0))
+        last = min(len(matches) - 1, rank + max(delta, 0))
+        if first <= last:
+            yield i, matches[first], matches[last]
+
+
 def moved(rows, upstream):
     # A diff can prefer a moved block over the shorter line it crossed.
-    # Check inversions in both directions. Use the full range of occurrences
-    # so repeated braces or blank lines aren't mistaken for unique anchors.
-    first, last = {}, {}
-    for i, row in enumerate(git("cat-file", "blob", upstream).split(b"\n")):
-        first.setdefault(row, i)
-        last[row] = i
-    high, low = -1, float("inf")
-    for i, row in enumerate(rows, 1):
-        if row in first:
-            if last[row] < high:
-                yield i
-            high = max(high, first[row])
-    for i in reversed(range(len(rows))):
-        row = rows[i]
-        if row in last:
-            if first[row] > low:
-                yield i + 1
-            low = min(low, last[row])
+    # Check inversions between occurrence windows, in both directions so
+    # either side of the crossing remains a candidate for formatting.
+    windows = list(upstream_windows(rows, git("cat-file", "blob", upstream).split(b"\n")))
+    high = -1
+    for i, first, last in windows:
+        if last < high:
+            yield i
+        high = max(high, first)
+    low = float("inf")
+    for i, first, last in reversed(windows):
+        if first > low:
+            yield i
+        low = min(low, last)
 
 
 def sync_spans(data, new, spans, upstream):
