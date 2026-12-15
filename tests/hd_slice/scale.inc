@@ -1,3 +1,24 @@
+#include <math.h>
+
+/* Exercise the active world branch of modern_ui.c on the actual software
+ * output. No SDL window: the menu size path must not supply a default. */
+static bool enabled = true, in_game = true, window = true;
+static int zoom_base_width, zoom_base_height;
+static float world_zoom, zoom_anchor_x, zoom_anchor_y;
+static bool zoom_started, zoom_pending;
+static SDL_Renderer* renderer;
+static bool intgame_is_compact_interface(void) { return false; }
+static int hrp_iso_window_width_get(void) { return 800; }
+static int hrp_iso_window_height_get(void) { return 600; }
+static bool modern_world_resize(int w, int h, float x, float y)
+{
+    CHECK(x == .5f && y == .5f);
+    return SDL_SetRenderLogicalPresentation(renderer, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+}
+#define SDL_GetWindowSize(...) false
+#include "classic_zoom.inc"
+#undef SDL_GetWindowSize
+
 /* Exercise the same SDL mouse-motion conversion and integer cast as message.c. */
 static SDL_Point edge_pick(SDL_Renderer* renderer, int x, int y)
 {
@@ -6,13 +27,28 @@ static SDL_Point edge_pick(SDL_Renderer* renderer, int x, int y)
     return (SDL_Point){ (int)u, (int)v };
 }
 
-static void test_world_scale(int w, int h, int width, int height, SDL_ScaleMode expected)
+static void test_world_scale(int w, int h, int width, int height, SDL_ScaleMode expected, bool startup)
 {
     TigVideoState saved = tig_video_state;
     SDL_Surface* box = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_XRGB8888);
     SDL_Renderer* r = SDL_CreateSoftwareRenderer(box);
+    CHECK(box && r);
+    if (startup) {
+        renderer = r;
+        world_zoom = 1;
+        zoom_started = zoom_pending = false;
+        world_zoom_sync();
+        renderer = NULL;
+        int logical_w, logical_h;
+        SDL_RendererLogicalPresentation mode;
+        CHECK(zoom_started && world_zoom == (float)height / 720);
+        CHECK(SDL_GetRenderLogicalPresentation(r, &logical_w, &logical_h, &mode)
+            && mode == SDL_LOGICAL_PRESENTATION_LETTERBOX && logical_w == w && logical_h == h);
+    } else {
+        CHECK(SDL_SetRenderLogicalPresentation(r, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX));
+    }
     SDL_Surface* front = SDL_CreateSurface(w, h, SDL_PIXELFORMAT_XRGB8888);
-    CHECK(box && front && r && SDL_SetRenderLogicalPresentation(r, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX));
+    CHECK(front);
     tig_video_state.renderer = r;
     tig_video_state.surface = front;
     tig_video_state.texture = SDL_CreateTexture(r, front->format, SDL_TEXTUREACCESS_STREAMING, w, h);
@@ -54,6 +90,11 @@ static void test_world_scale(int w, int h, int width, int height, SDL_ScaleMode 
         /* A cached streaming texture can carry the filter from another output. */
         if (pass) CHECK(SDL_SetTextureScaleMode(physical, expected == SDL_SCALEMODE_LINEAR ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR));
         CHECK(SDL_FillSurfaceRect(box, NULL, 0) && !tig_video_flip());
+        if (startup && pass == 0) {
+            HdPublication result = tig_video_publication();
+            fprintf(stderr, "S4 world output=%dx%d zoom=%.6f logical=%dx%d reason=%s code=%d\n",
+                width, height, world_zoom, w, h, result.hd && result.reason == HD_READY ? "HD" : "fallback", result.reason);
+        }
         CHECK(published.hd && published.reason == HD_READY);
         SDL_ScaleMode mode;
         CHECK(SDL_GetTextureScaleMode(physical, &mode) && mode == expected);
