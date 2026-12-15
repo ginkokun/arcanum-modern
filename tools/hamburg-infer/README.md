@@ -40,6 +40,14 @@ for this machine, GPU and driver/runtime setup. A different tag cannot reuse
 results in the same OUT. A failed run does not retry on CPU. CPU results are for
 quality only. Do not extrapolate speed or change drivers.
 
+GameUp on CUDA uses one fixed-shape ONNX session per canvas size (dims
+`batch_size`=1, `height`, `width` overridden; the previous session is released
+first). A dynamic-shape session leaves shape nodes (`Gather`, `Unsqueeze`) on CPU,
+which the forbidden CPU fallback rejects. A 64×64 probe session is built before the
+first group. Tested drivers: 529.04 failed every CUDA allocation with
+`cudaErrorDevicesUnavailable`; 621.47 works on an RTX 3050 Laptop (ORT 1.26.0).
+The minimum working driver is not established.
+
 Supply a trusted local H5 mapping. Example **shape**, not filenames or trusted
 hashes: replace each placeholder with an independently checked lowercase SHA-256.
 Only entries for the selected models are required. Paths resolve inside the JSON's

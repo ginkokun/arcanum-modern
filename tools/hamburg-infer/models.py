@@ -76,18 +76,40 @@ def spatial(data, suffix, scale, device, recipe):
     return predict
 
 
+FIXED_DIMS = ("batch_size", "height", "width")  # GameUp's symbolic input dimensions
+
+
+def fixed_session(ort, data, provider, provider_options, h, w):
+    """One session per H×W. With dynamic H/W, ORT keeps shape nodes (Gather,
+    Unsqueeze) on CPU, which the forbidden CPU fallback turns into a failure."""
+    options = ort.SessionOptions()
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
+    for name, size in zip(FIXED_DIMS, (1, h, w)):
+        options.add_free_dimension_override_by_name(name, size)
+    session = ort.InferenceSession(data, sess_options=options, providers=[(provider, provider_options)])
+    session.disable_fallback()
+    require(session.get_providers()[0] == provider, f"failed to activate {provider}")
+    item, = session.get_inputs()
+    require(item.shape == [1, 15, h, w], f"fixed {h}x{w} shape not applied; input dims must be named "
+            + "/".join(FIXED_DIMS))
+    return session
+
+
 def temporal(data, device, recipe):
     import onnxruntime as ort
 
     provider = "CUDAExecutionProvider" if device == "cuda" else "CPUExecutionProvider"
     require(provider in ort.get_available_providers(), f"{provider} missing: check installed runtime")
-    options = ort.SessionOptions()
     if device == "cuda":
-        options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
-    provider_options = {"device_id": "0", "use_tf32": "0"} if device == "cuda" else {}
-    session = ort.InferenceSession(data, sess_options=options, providers=[(provider, provider_options)])
-    session.disable_fallback()
-    require(session.get_providers()[0] == provider, f"failed to activate {provider}")
+        # Probe one 64×64 session before any group: activation, I/O contract, recipe.
+        provider_options = {"device_id": "0", "use_tf32": "0"}
+        session = fixed_session(ort, data, provider, provider_options, 64, 64)
+    else:
+        options = ort.SessionOptions()
+        session = ort.InferenceSession(data, sess_options=options, providers=[(provider, {})])
+        session.disable_fallback()
+        require(session.get_providers()[0] == provider, f"failed to activate {provider}")
     item, = session.get_inputs()
     result, = session.get_outputs()
     require(len(item.shape) == 4 and item.shape[1] == 15, "expected five stacked RGB frames (N,15,H,W)")
@@ -96,7 +118,20 @@ def temporal(data, device, recipe):
     require(dtype is not None, "expected float or half input")
     recipe.update(onnxruntime=ort.__version__, provider=provider, precision=dtype.__name__,
                   output_type=result.type, provider_options=session.get_provider_options().get(provider, {}))
-    return lambda batch: session.run([result.name], {item.name: batch.astype(dtype, copy=False)})[0]
+    if device != "cuda":
+        return lambda batch: session.run([result.name], {item.name: batch.astype(dtype, copy=False)})[0]
+    recipe["onnx_session"] = "fixed-shape per HxW"
+    active = {"shape": (64, 64), "session": session}
+    del session  # the dict holds the only reference, so a shape change can release it
+
+    def predict(batch):
+        shape = tuple(batch.shape[2:])
+        if active["shape"] != shape:
+            active.update(shape=None, session=None)  # free GPU memory before the next session
+            active.update(shape=shape, session=fixed_session(ort, data, provider, provider_options, *shape))
+        return active["session"].run([result.name], {item.name: batch.astype(dtype, copy=False)})[0]
+
+    return predict
 
 
 def adapter(model, device, config, root):
