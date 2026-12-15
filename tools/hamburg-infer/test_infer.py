@@ -170,6 +170,31 @@ class TestCLI(unittest.TestCase):
         self.cli("onnx", *args, "--cuda-tag", "synthetic-1", code=1)
         self.assertIn("different job", self.cli("onnx", *args, "--cuda-tag", "synthetic-2", code=2)[0]["error"])
 
+    def test_export_mutation_after_plan_is_not_committed(self):
+        fixture(self.src, "a")
+        fixture(self.src, "b")
+        changed = self.src / "b/export.json"
+        expected = models.sha(changed.read_bytes())
+        changed_data = infer.read(changed)
+        changed_data["source_sha256"] = "9" * 64
+        adapter = models.adapter
+
+        def mutate(*args):
+            infer.write(changed, changed_data)
+            return adapter(*args)
+
+        args = argparse.Namespace(input=self.src, output=self.out, backend="nearest",
+                                  device="cpu", model=None)
+        with patch.object(models, "adapter", mutate), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(infer.run(args), 1)
+        self.assertEqual([j["group"] for j in self.inventory()["completed"]], ["a"])
+        failure, = self.inventory()["failed"]
+        self.assertEqual(failure["export_sha256"], expected)
+        self.assertIn("changed after planning", failure["error"])
+        self.assertFalse((self.out / "nearest/b").exists())
+        self.assertEqual(infer.read(self.out / "job.json")["exports"]["b"], expected)
+        self.assertIn("different job", self.cli(code=2)[0]["error"])
+
     def test_bad_group_stays_out(self):
         fixture(self.src, "a")
         fixture(self.src, "b")

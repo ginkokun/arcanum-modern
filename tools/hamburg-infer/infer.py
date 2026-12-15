@@ -196,7 +196,7 @@ def receipt_identity(value):
 
 def process(group, dest, recipe, predict, job):
     meta, digest = parse_export(group)
-    job["export_sha256"] = digest
+    require(digest == job["export_sha256"], "H2 export changed after planning; use a fresh OUT")
     receipt = dict(schema="hamburg-result-1", group=group.name, model=recipe["model"],
                    source_sha256=meta["source_sha256"], export_sha256=digest, recipe=recipe)
     dest.mkdir(exist_ok=True)
