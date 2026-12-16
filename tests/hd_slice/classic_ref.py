@@ -22,8 +22,9 @@ def generate(out):
     win_limit = re.search(r"^#define TIG_WINDOW_BUTTON_MAX .*", (tig / "window.c").read_text(), re.M)[0]
     (out / "classic_types.inc").write_text(win_limit + "\n" + types)
     ui = (src / "src/ui/modern_ui.c").read_text()
-    start = ui.index("static void world_zoom_sync(void)\n{")
-    (out / "classic_zoom.inc").write_text(ui[start:ui.index("\n}", start) + 2] + "\n")
+    start = ui.index("static float world_zoom_clamp(float zoom)\n{")
+    sync = ui.index("static void world_zoom_sync(void)\n{", start)
+    (out / "classic_zoom.inc").write_text(ui[start:ui.index("\n}", sync) + 2] + "\n")
     bodies = []
     for path, names in [
         (tig / "art.c", "tig_art_type tig_art_id_rotation_get tig_art_id_frame_get tig_art_id_frame_set tig_art_id_flags_get tig_art_id_palette_get tig_art_id_anim_get tig_art_anim_data tig_art_frame_data sub_502FD0 art_blit sub_504790 tig_art_id_damaged_get tig_art_id_damaged_set tig_art_id_flags_set tig_art_id_palette_set tig_art_wall_id_p_piece_get tig_art_wall_id_p_piece_set tig_art_id_rotation_set tig_art_tile_id_flippable1_get tig_art_tile_id_flippable2_get tig_art_tile_id_flippable_get sub_505940 tig_art_blit"),
