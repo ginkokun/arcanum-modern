@@ -3,6 +3,7 @@
 
 from contextlib import redirect_stdout
 import io
+from itertools import product
 import json
 from pathlib import Path
 import shutil
@@ -43,10 +44,10 @@ def boundary(kind, index, step, origin, counts, generation=2, zoom=2, logical=(1
             "zoom": zoom, "logical": list(logical), "scrolling": 0} | counts
 
 
-def events(rejected=False):
+def events(rejected=False, loaded=(242860, -3487680), prepare_rejected=False):
     data = [identity()]
     start = SCENARIO.start
-    o = start
+    o = loaded
     counts = dict.fromkeys(FIELDS, 0)
     for i, step in enumerate(SCENARIO.steps):
         if i == 0:
@@ -56,9 +57,12 @@ def events(rejected=False):
             data.append(boundary("step_start", i, step.op, o, counts))
         if step.op != "end":
             counts = dict(counts)
-            counts["requested"] += 8 + int(rejected)
+            failed = rejected or (prepare_rejected and step.name in fixture.PREPARATION)
+            counts["requested"] += 8 + int(failed)
             counts["shown"] += 8
-            counts["rejected"] += int(rejected)
+            counts["rejected"] += int(failed)
+        if step.op == "align":
+            o = start
         if step.op == "pan":
             o = tuple(a + b for a, b in zip(start, step.argument, strict=True))
         data.append(boundary("step_end", i, step.op, o, counts))
@@ -82,16 +86,23 @@ class Evidence(unittest.TestCase):
 
     def test_action_file_and_complete_match(self):
         self.assertEqual(SCENARIO.content,
-                         b"load\nstill 10\nstill 4\npan -100 0\nstill 4\npan 0 0\nend\n")
+                         b"load\nstill 3\nalign 244272 -3487068\nstill 10\nstill 4\npan -100 0\nstill 4\npan 0 0\nend\n")
         result = self.accepted(events())
         self.assertEqual(result["menu_generation"], 1)
         self.assertEqual(result["gameplay_generation"], 2)
-        self.assertEqual(result["steps"][2]["origin"][0], SCENARIO.start[0] - 100)
+        self.assertEqual(result["steps"][1]["origin"][0], SCENARIO.start[0] - 100)
+        self.assertEqual(result["loaded_origin"], [242860, -3487680])
+        self.assertEqual(result["aligned_origin"], list(SCENARIO.start))
+        self.assertEqual(list(result["preparation"]), ["observe", "align", "settle"])
+        self.assertEqual(len(result["steps"]), 4)
         self.assertEqual(result["load"]["start"]["memory"], 5)
         self.assertTrue(all(step["world"]["memory"] == 0 for step in result["steps"]))
         self.assertEqual(result["steps"][-1]["origin"], list(SCENARIO.start))
         self.assertFalse(fixture.compare(result, self.accepted(events())))
         self.assertTrue(fixture.compare(result, self.accepted(events(rejected=True))))
+        self.assertFalse(fixture.compare(result, self.accepted(events(prepare_rejected=True))))
+        self.assertEqual(fixture.compare(result, self.accepted(events(loaded=(242861, -3487680)))),
+                         [{"action": "*", "field": "loaded_origin"}])
 
     def test_invalid_plan_does_not_render_partial_script(self):
         spec = json.loads(driver.ACTIONS.read_bytes())
@@ -108,10 +119,10 @@ class Evidence(unittest.TestCase):
         for index, change in (
                 (0, {"build_sha": "b"*40}), (0, {"scenario_sha256": "b"*64}),
                 (0, {"driver": "wayland"}), (0, {"mode": [3440, 1440, 0]}),
-                (2, {"generation": 1}), (2, {"origin": [1, 1]}), (2, {"zoom": 1}),
+                (2, {"generation": 1}), (2, {"zoom": 1}),
                 (3, {"scrolling": 1}), (4, {"logical": [3440, 1440]}),
                 (4, {"memory": 1}), (5, {"shown": 0}),
-                (6, {"origin": [1, 2]}), (8, {"requested": 1}), (-1, {"keyboard": True}),
+                (6, {"origin": [244273, -3487068]}), (8, {"requested": 1}), (-1, {"keyboard": True}),
                 (-1, {"mouse_buttons": 1}), (-1, {"player_quit": True})):
             rows = events()
             rows[index] |= change
@@ -148,10 +159,13 @@ class OwnedRun(unittest.TestCase):
         self.save = self.path / "fixture"
         module = self.save / "modules" / "Arcanum"
         module.mkdir(parents=True)
-        sent = module / "save.txt"
-        sent.write_bytes(b"no game assets")
+        lines = []
+        for ext in (".tfaf", ".tfai", ".gsi", ".bmp"):
+            sent = module / ("Slot0001" + ext)
+            sent.write_text("synthetic: " + ext)
+            lines.append(driver.digest(sent) + "  " + sent.relative_to(self.save).as_posix() + "\n")
         manifest = self.save / "SHA256SUMS"
-        manifest.write_text(driver.digest(sent) + "  modules/Arcanum/save.txt\n")
+        manifest.write_text("".join(lines))
         patcher = patch.object(driver, "APPROVED_FIXTURE", driver.digest(manifest))
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -160,7 +174,8 @@ class OwnedRun(unittest.TestCase):
         self.args = SimpleNamespace(sha=HEAD, out=self.path, fixture=self.save, install=self.install,
                                     budget_s=5, store=None)
 
-    def simulate(self, streams, *, wrong_label=False, rootless="true", info_code=0, uid=1000, euid=1000):
+    def simulate(self, streams, *, wrong_label=False, rootless="true", info_code=0, uid=1000, euid=1000,
+                 bad_copy=False):
         self.calls, self.created, self.owned, self.attach = [], 0, False, 0
         self.label = ""
 
@@ -204,6 +219,8 @@ class OwnedRun(unittest.TestCase):
             log.write(streams[self.attach])
             log.flush()
             self.attach += 1
+            if bad_copy:
+                (self.path / f"run-{self.attach}" / "modules/Arcanum/unexpected").write_text("extra")
             return FakeAttach()
 
         report = {"identity": {"package_sha256": driver.digest(self.package)}, "runs": []}
@@ -241,6 +258,47 @@ class OwnedRun(unittest.TestCase):
         self.assertIn("mismatch", report["runs"][0]["problem"])
         self.assertEqual(report["runs"][0]["cleanup"], "verified")
         self.assertFalse(report["runs"][0]["scenario_exit_verified"])
+        self.assertTrue(report["runs"][0]["copy_tree"]["valid"])
+        self.assertEqual(report["blocker"], report["runs"][0]["problem"])
+
+    def test_primary_failures_and_stop_attribution(self):
+        for camera_error, tree_error, cleanup_error in product((False, True), repeat=3):
+            if not (camera_error or tree_error or cleanup_error):
+                continue  # Two valid repetitions are tested separately.
+            with self.subTest(camera_error=camera_error, tree_error=tree_error, cleanup_error=cleanup_error):
+                rows = events()
+                if camera_error:
+                    rows[6]["origin"] = [244273, -3487068]
+                    rows[-1] = outcome("invalid", "unexpected_input_or_close")
+                report = self.simulate([payload(rows)], bad_copy=tree_error, wrong_label=cleanup_error)
+                self.assertEqual(self.created, 1)
+                run = report["runs"][0]
+                self.assertEqual(run["copy_tree"]["valid"], not tree_error)
+                self.assertEqual(run["cleanup"], "failed" if cleanup_error else "verified")
+                first = ("alignment did not reach the calibrated reference" if camera_error else
+                         run["cleanup_problem"] if cleanup_error else "unexpected_copy_file")
+                self.assertEqual(report["blocker"], first)
+                self.assertEqual(run["termination_class"] if camera_error else None,
+                                 "unattributed_after_driver_stop_request" if camera_error else None)
+                if camera_error:
+                    self.assertTrue(run["own_stop_before_terminal_read"])
+                self.assertEqual([x["layer"] for x in run["failures"]],
+                                 (["scenario"] if camera_error else []) + (["cleanup"] if cleanup_error else [])
+                                 + (["copy_tree"] if tree_error else []))
+                (self.path / "candidate.zip").unlink()
+                shutil.rmtree(self.path / "run-1")
+
+    def test_interruption_observation_is_not_external_input_attribution(self):
+        for keys, label in ((0, "unattributed_before_driver_stop_zero_counted_keys_and_buttons"),
+                            (1, "engine_counted_keyboard_or_mouse_button_before_driver_stop")):
+            rows = events()[:3] + [outcome("invalid", "unexpected_input_or_close", key=keys)]
+            report = self.simulate([payload(rows)])
+            run = report["runs"][0]
+            self.assertEqual(run["termination_class"], label)
+            self.assertFalse(run["own_stop_before_terminal_read"])
+            self.assertTrue(run["copy_tree"]["valid"])
+            (self.path / "candidate.zip").unlink()
+            shutil.rmtree(self.path / "run-1")
 
     def test_wrong_owner_not_touched_and_no_second_launch(self):
         report = self.simulate([payload(events())], wrong_label=True)
@@ -356,7 +414,7 @@ class OwnedRun(unittest.TestCase):
         with ZipFile(self.package, "w") as archive:
             archive.write(binary, "arcanum-modern")
             archive.writestr("ArcanumModern/manifest.json", manifest)
-        with patch.object(driver, "output", return_value="1 T bench_scenario_arm\n2 T bench_scenario_event\n3 T bench_scenario_graphics"):
+        with patch.object(driver, "output", return_value="1 T bench_scenario_arm\n2 T bench_scenario_event\n3 T bench_scenario_graphics\n4 T scroll_bench_steps\n5 T scroll_bench_step"):
             self.assertEqual(driver.verify_zip(self.package, binary, HEAD), driver.digest(binary))
         with ZipFile(self.package, "a") as archive:
             link = ZipInfo("modern-ui/escape")
