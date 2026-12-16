@@ -47,6 +47,7 @@ def smoke(root, builder, probe):
         return result.strip().split(',')
 
     positive = check(store, 'valid', 'classic,detail,classic')
+    reads = check(store, 'reads', 'classic,detail,reads-preserve-detail,classic')
     pair = check(store, 'pair', 'classic,detail,classic')
     override = check(store, 'override', 'classic,override-fallback,classic')
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -55,7 +56,7 @@ def smoke(root, builder, probe):
         image.write_bytes(b'bad')
         negative = check(broken, 'corrupt', 'classic,original-sequence,classic')
     return dict(event='synthetic_store_pass', version=built, valid=positive, corrupt=negative,
-                pair=pair, override=override)
+                pair=pair, override=override, reads=reads)
 
 
 def main():

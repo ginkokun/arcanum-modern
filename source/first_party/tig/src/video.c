@@ -336,6 +336,7 @@ int tig_video_flip(void)
         published.reason = SDL_GetAtomicInt(&device_lost) ? HD_RESET : HD_HELD;
         return TIG_ERR_GENERIC;
     }
+    hd_recovery_presented(&next);
     if (!next.hd) hd_targets_classic_presented();
     published = next;
     if (!published.hd) hd_release_texture();
@@ -1101,14 +1102,27 @@ int tig_video_buffer_blit(TigVideoBufferBlitInfo* blit_info)
         return TIG_OK;
     }
 
-    if (stretched) {
+    bool snapshot = (blit_info->flags & TIG_VIDEO_BUFFER_BLIT_SNAPSHOT) != 0;
+    if (stretched || snapshot) {
+        SDL_Surface* src = blit_info->src_video_buffer->surface;
+        SDL_Surface* dst = blit_info->dst_video_buffer->surface;
         SDL_ScaleMode scale_mode = (blit_info->flags & TIG_VIDEO_BUFFER_BLIT_SCALE_LINEAR)
             ? SDL_SCALEMODE_LINEAR
             : SDL_SCALEMODE_NEAREST;
 
-        hd_target_legacy(blit_info->src_video_buffer->surface, blit_info->dst_video_buffer->surface, NULL);
-        if (!SDL_BlitSurfaceScaled(blit_info->src_video_buffer->surface, &native_src_rect, blit_info->dst_video_buffer->surface, &native_dst_rect, scale_mode)) {
-            hd_write(NULL, blit_info->dst_video_buffer->surface, false, false);
+        if (snapshot) {
+            /* The source is not an HD producer for this copy. A tracked or
+             * aliased destination still follows the ordinary legacy path. */
+            hd_write(src, dst, true, false);
+            hd_target_legacy(NULL, dst, NULL);
+        } else {
+            hd_target_legacy(src, dst, NULL);
+        }
+        bool ok = stretched
+            ? SDL_BlitSurfaceScaled(src, &native_src_rect, dst, &native_dst_rect, scale_mode)
+            : SDL_BlitSurface(src, &native_src_rect, dst, &native_dst_rect);
+        if (!ok) {
+            hd_write(NULL, dst, false, false);
             return TIG_ERR_GENERIC;
         }
     } else {
@@ -1429,6 +1443,7 @@ void tig_video_window_destroy(void)
     published = (HdPublication){0};
     if (live.attempted) hd_live_pack(false, 0);
     live = (struct HdSwitch){0};
+    recovery = (struct HdRecovery) { 0 };
     hd_transition = false;
     hd_front_incomplete = watching = armed = false;
     hd_failed_count = 0;
@@ -1519,7 +1534,7 @@ int tig_video_buffer_data_to_bmp(SDL_Surface* surface, TigRect* rect, const char
         return TIG_ERR_IO;
     }
 
-    hd_target_legacy(NULL, surface, NULL);
+    /* BMP encoding only reads this Classic surface. */
     if (rect->x == 0
         && rect->y == 0
         && rect->width == surface->w
@@ -1578,6 +1593,7 @@ int tig_video_resize_logical(int width, int height)
 #ifdef ARC_HD_SLICE
     hd_release_texture();
     hd_target_release(tig_video_state.surface);
+    recovery = (struct HdRecovery) { 0 };
     if (live.attempted) {
         hd_world_end();
         hd_live_pack(false, 0);

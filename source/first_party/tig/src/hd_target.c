@@ -9,7 +9,7 @@ typedef struct {
 static Slot slots[16];
 static size_t used, limit;
 static int axis;
-static bool in_window, suspended, exhausted;
+static bool in_window, suspended, exhausted, paused;
 bool hd_front_incomplete;
 bool hd_transition;
 size_t hd_transition_peak;
@@ -34,7 +34,9 @@ void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite) {
             && ++hd_failed_count <= SDL_arraysize(failed)) failed[pos] = dst;
     } else if (!in_window && overwrite && pos < hd_failed_count) failed[pos] = failed[--hd_failed_count];
 }
-bool hd_targets_enabled(void) { return limit || suspended; }
+bool hd_targets_enabled(void) { return !paused && (limit || suspended); }
+bool hd_targets_paused(void) { return paused; }
+void hd_targets_pause(bool pause) { paused = pause; }
 bool hd_targets_exhausted(void) { return exhausted; }
 bool hd_targets_pending(void) {
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) if (slots[i].pending) return true;
@@ -56,7 +58,7 @@ void hd_targets_configure(size_t bytes, int renderer_axis)
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) clear(&slots[i]);
     limit = SDL_min(bytes, 64u * 1024 * 1024);
     axis = SDL_clamp(renderer_axis, 0, 16384);
-    in_window = suspended = exhausted = false;
+    in_window = suspended = exhausted = paused = false;
     rejections = 0;
     rejected = false;
 }
@@ -120,7 +122,7 @@ static Slot *acquire(SDL_Surface *s)
 static const HdTarget *begin(SDL_Surface *s, const TigRect *rect, bool physical)
 {
     bool pool_full = false;
-    if (!limit) return NULL;
+    if (!limit || paused) return NULL;
     if (!s || s->format != SDL_PIXELFORMAT_XRGB8888 || !s->pixels ||
         s->w <= 0 || s->h <= 0 || s->w > axis / 2 || s->h > axis / 2 ||
         s->pitch < 4 * s->w || serial == UINT64_MAX) goto suspend;
@@ -171,11 +173,28 @@ void hd_target_finish(SDL_Surface *s, uint64_t order, bool overwrite)
     t->valid = !rejected && (slot->was_valid || (overwrite && t->clip.w == t->w && t->clip.h == t->h));
 }
 
+/* The logical surface must be a complete original. A recovery caller may
+ * use this only for the authoritative world, before its full redraw. */
+bool hd_target_seed_original(SDL_Surface* s)
+{
+    if (!s || SDL_MUSTLOCK(s) || (s->flags & SDL_SURFACE_LOCKED)) return false;
+    const HdTarget* t = hd_target_begin(s, NULL);
+    if (!t) return false;
+    for (int y = 0; y < t->h; ++y) {
+        const uint32_t* p = (const uint32_t*)s->pixels + y / 2 * (s->pitch / 4);
+        uint32_t* q = t->pixels + y * (t->pitch / 4);
+        for (int x = 0; x < t->w; ++x)
+            q[x] = p[x / 2];
+    }
+    hd_target_finish(s, t->order, true);
+    return t->valid;
+}
+
 /* Only the synchronous logical half of a known paired ART draw. */
 SDL_Surface *hd_art_destination;
 bool hd_targets_follow(SDL_Surface *src, SDL_Surface *dst)
 {
-    return limit && (!hd_art_destination || dst != hd_art_destination) && (in_window || lookup(src) || lookup(dst));
+    return !paused && limit && (!hd_art_destination || dst != hd_art_destination) && (in_window || lookup(src) || lookup(dst));
 }
 
 uint64_t hd_targets_rejections(void) { return rejections; }
