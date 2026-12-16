@@ -89,6 +89,9 @@ static int64_t scroll_origin;
  */
 static bool is_scrolling;
 #ifdef ARC_BENCH_SCENARIO_LINUX
+static bool scroll_bench_record_rate;
+static bool scroll_bench_rate_limited;
+
 bool scroll_bench_active(void)
 {
     return is_scrolling;
@@ -230,6 +233,11 @@ void scroll_start(int direction)
     // In non-editor mode, enforce scroll rate limit.
     if (!scroll_init_info.editor) {
         if ((unsigned int)tig_timer_between(scroll_ping_time, gamelib_ping_time) < scroll_fps) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            if (scroll_bench_record_rate) {
+                scroll_bench_rate_limited = true;
+            }
+#endif
             return;
         }
 
@@ -245,39 +253,7 @@ void scroll_start(int direction)
     dx = 0;
     dy = 0;
 
-    // Calculate scroll deltas based on direction.
-    switch (direction) {
-    case SCROLL_DIRECTION_UP:
-        dy = scroll_speed_y;
-        break;
-    case SCROLL_DIRECTION_UP_RIGHT:
-        dx = -(scroll_speed_x + SCROLL_DIAG_X);
-        dy = scroll_speed_y + SCROLL_DIAG_Y;
-        break;
-    case SCROLL_DIRECTION_RIGHT:
-        dx = -scroll_speed_x;
-        break;
-    case SCROLL_DIRECTION_DOWN_RIGHT:
-        dx = -(scroll_speed_x + SCROLL_DIAG_X);
-        dy = -(scroll_speed_y + SCROLL_DIAG_Y);
-        break;
-    case SCROLL_DIRECTION_DOWN:
-        dy = -scroll_speed_y;
-        break;
-    case SCROLL_DIRECTION_DOWN_LEFT:
-        dx = scroll_speed_x + SCROLL_DIAG_X;
-        dy = -(scroll_speed_y + SCROLL_DIAG_Y);
-        break;
-    case SCROLL_DIRECTION_LEFT:
-        dx = scroll_speed_x;
-        break;
-    case SCROLL_DIRECTION_UP_LEFT:
-        dx = scroll_speed_x + SCROLL_DIAG_X;
-        dy = scroll_speed_y + SCROLL_DIAG_Y;
-        break;
-    default:
-        break;
-    }
+#include "scroll_delta.inc"
 
     // In editor mode, perform the scroll immediately.
     if (scroll_init_info.editor) {
@@ -429,6 +405,36 @@ void scroll_start(int direction)
         }
     }
 }
+
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool scroll_bench_steps(ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS])
+{
+    if (scroll_init_info.editor || scroll_func != NULL || scroll_speed_x < 1 || scroll_speed_y < 1) {
+        return false;
+    }
+    for (int direction = 0; direction < SCROLL_BENCH_DIRECTIONS; ++direction) {
+        int dx = 0;
+        int dy = 0;
+#include "scroll_delta.inc"
+        steps[direction] = (ScrollBenchStep) { dx, dy };
+    }
+    return true;
+}
+
+ScrollBenchResult scroll_bench_step(ScrollDirection direction, ScrollBenchStep planned)
+{
+    ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS];
+    if ((unsigned)direction >= SCROLL_BENCH_DIRECTIONS || !scroll_bench_steps(steps)
+        || steps[direction].x != planned.x || steps[direction].y != planned.y) {
+        return SCROLL_BENCH_UNAVAILABLE;
+    }
+    scroll_bench_record_rate = true;
+    scroll_bench_rate_limited = false;
+    scroll_start(direction);
+    scroll_bench_record_rate = false;
+    return scroll_bench_rate_limited ? SCROLL_BENCH_RATE_LIMITED : SCROLL_BENCH_ATTEMPTED;
+}
+#endif
 
 /**
  * Ends scrolling and resets the cursor.

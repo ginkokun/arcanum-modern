@@ -1,5 +1,6 @@
 #ifdef ARC_BENCH_SCENARIO_LINUX
 #include "../../shared/world_updates_codec.h"
+#include "bench_scenario_align.inc"
 #include "bench_scenario_parse.inc"
 #include "game/modern_save_directory.h"
 #include <fcntl.h>
@@ -23,6 +24,7 @@ static struct {
     uint64_t deadline, until, menu_generation;
     unsigned index;
     ScenarioSample before, base;
+    ScenarioAlign align;
     SDL_Window* window;
     SDL_DisplayID display;
     float hz;
@@ -186,6 +188,8 @@ static int scenario_exit(void)
     uint64_t keys, buttons;
     bench_scenario_inputs(&keys, &buttons);
     if (scenario.completed) scenario_ok();
+    free(scenario.align.route);
+    scenario.align.route = NULL;
     printf("ARC_SCENARIO {\"event\":\"exit\",\"outcome\":\"%s\",\"reason\":\"%s\","
            "\"keyboard\":%" PRIu64 ",\"mouse_buttons\":%" PRIu64 ",\"player_quit\":false}\n",
         scenario.completed && !scenario.error ? "scenario_exit" : "invalid",
@@ -229,13 +233,58 @@ static bool scenario_tick(void)
     }
 
     const ScenarioStep* step = &scenario.plan.steps[scenario.index];
-    const char* name = step->op == SC_STILL ? "still" : step->op == SC_PAN ? "pan"
-                                                                           : "end";
+    const char* name = step->op == SC_STILL ? "still"
+        : step->op == SC_ALIGN              ? "align"
+        : step->op == SC_PAN                ? "pan"
+                                            : "end";
+    if (!scenario.phase_active && scenario.plan.steps[scenario.index - 1].op == SC_ALIGN
+        && (now.x != scenario.base.x || now.y != scenario.base.y || now.scrolling)) {
+        scenario.error = "align_camera_drift";
+        return false;
+    }
     if (!scenario.phase_active) {
         scenario.before = now;
         scenario.phase_active = true;
         scenario.until = scenario_now() + (step->op == SC_STILL ? (uint64_t)step->x : 5) * UINT64_C(1000000000);
         scenario_emit_boundary("step_start", name, &now);
+        if (step->op == SC_ALIGN) {
+            scenario.error = now.scrolling ? "align_camera_drift"
+                                           : scenario_align_prepare(&scenario.align, now.x, now.y, step->x, step->y, scenario_now());
+            if (!scenario_ok()) return false;
+        }
+    }
+    if (step->op == SC_ALIGN) {
+        if (scenario.align.next < scenario.align.count
+            && (!intgame_mode_supports_scrolling(intgame_mode_get()) || modern_combat_input_blocked()
+                || modern_follow_camera_active())) {
+            scenario.error = "align_scroll_unavailable";
+            return false;
+        }
+        bool done;
+        scenario.error = scenario_align_tick(&scenario.align, now.x, now.y, scenario_now(), &done);
+        if (scenario.error) return false;
+        if (!done) return true;
+        scroll_stop();
+        if (!scenario_ok()) return false;
+        uint64_t stopped_at = scenario_now();
+        if (!stopped_at || stopped_at < scenario.align.progress
+            || stopped_at - scenario.align.start >= SC_ALIGN_TIME_NS) {
+            scenario.error = "align_time_limit";
+            return false;
+        }
+        scenario_sample(&now);
+        if (now.x != step->x || now.y != step->y || now.scrolling) {
+            scenario.error = "align_wrong_reference";
+            return false;
+        }
+        scenario.base.x = now.x;
+        scenario.base.y = now.y;
+        free(scenario.align.route);
+        scenario.align.route = NULL;
+        scenario_emit_boundary("step_end", name, &now);
+        ++scenario.index;
+        scenario.phase_active = false;
+        return true;
     }
     if (step->op == SC_END) {
         scenario_emit_boundary("step_end", name, &now);
