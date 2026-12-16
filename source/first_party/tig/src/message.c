@@ -1,5 +1,6 @@
 #include "tig/message.h"
 
+#include "tig/bench_trace.h"
 #include "tig/button.h"
 #include "tig/core.h"
 #include "tig/kb.h"
@@ -100,6 +101,9 @@ void tig_message_ping(void)
     tig_message_enqueue(&message);
 
     for (index = 0; !tig_movie_is_playing() && index < tig_message_key_handlers_count; index++) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        if (bench_scenario_active()) break; // No shortcut runs ahead of the event gate.
+#endif
         if (tig_kb_is_key_pressed(tig_message_key_handlers[index].key)) {
             if (!tig_message_key_triggers[index]) {
                 tig_message_key_triggers[index] = true;
@@ -115,6 +119,10 @@ void tig_message_ping(void)
     }
 
     while (SDL_PollEvent(&event)) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        if (bench_scenario_event(event.type)) continue;
+        if (bench_scenario_active() && bench_scenario_interrupted()) continue;
+#endif
         if (native_event_filter != NULL && native_event_filter(&event)) {
             /* A dialog can open on DOWN and consume the physical UP. Stop
              * software repeats without dispatching an action beneath the UI. */

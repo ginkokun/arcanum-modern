@@ -2107,6 +2107,16 @@ static bool hud_region(float x,float y);
 static int zoom_base_width,zoom_base_height;
 static float world_zoom=1,zoom_anchor_x=.5f,zoom_anchor_y=.5f;
 static bool zoom_pending, zoom_started;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+float modern_ui_bench_zoom(void)
+{
+    return world_zoom;
+}
+bool modern_ui_bench_ready(void)
+{
+    return enabled && skip_map_generation && !follow_camera;
+}
+#endif
 static bool world_zoom_allowed(void)
 {
     int panel=native_panel(),mode=intgame_mode_get();

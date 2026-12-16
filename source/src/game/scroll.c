@@ -88,6 +88,12 @@ static int64_t scroll_origin;
  * 0x5D11C0
  */
 static bool is_scrolling;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool scroll_bench_active(void)
+{
+    return is_scrolling;
+}
+#endif
 
 /**
  * The maximum scroll distance from the scroll center.

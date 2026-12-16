@@ -37,5 +37,19 @@ bool bench_present(unsigned path, bool success);
 #define BENCH_END(name) ((void)0)
 #define BENCH_PRESENT(path, call) (call)
 #endif
+#ifdef ARC_BENCH_SCENARIO_LINUX
+#include <stdint.h>
+typedef struct {
+    uint64_t generation, requested, shown, incomplete, rejected, output, texture, pack, memory;
+} BenchScenarioCounts;
+
+void bench_scenario_arm(bool (*before_load)(void));
+bool bench_scenario_active(void);
+bool bench_scenario_menu_ready(void);
+bool bench_scenario_interrupted(void);
+bool bench_scenario_event(uint32_t type);
+void bench_scenario_inputs(uint64_t* keys, uint64_t* buttons);
+void bench_scenario_graphics(BenchScenarioCounts* counts);
+#endif
 #define BENCH_DO(stage, call) do { BENCH_BEGIN(parent_stage, stage); call; BENCH_END(parent_stage); } while (0)
 #endif
