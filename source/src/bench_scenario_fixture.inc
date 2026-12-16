@@ -8,9 +8,8 @@
 enum { FIXTURE_TARGET_X = 90228,
     FIXTURE_TARGET_Y = 84144,
     FIXTURE_SEED_X = 90226,
-    FIXTURE_SEED_Y = 84176,
-    FIXTURE_MAX_PATH = 64 };
-#define FIXTURE_WALK_NS UINT64_C(30000000000)
+    FIXTURE_SEED_Y = 84176 };
+#define FIXTURE_WALK_NS UINT64_C(60000000000)
 #define FIXTURE_STILL_NS UINT64_C(3000000000)
 #define FIXTURE_SAVE_GATE_NS UINT64_C(30000000000)
 
@@ -106,6 +105,15 @@ static bool fixture_stationary(const FixtureState* a, const FixtureState* b)
         && a->tile == b->tile && a->origin_x == b->origin_x && a->origin_y == b->origin_y;
 }
 
+// Native Move may alter actor/goal state before returning false. Only a
+// fresh safe, stationary snapshot can attest refusal without movement.
+static bool fixture_confirm_refused_order(const FixtureState* before, FixtureState* after)
+{
+    return scenario_ok() && scenario_mode() && fixture_state(after) && after->ready && !scroll_bench_active()
+        && hrp_iso_window_width_get() == 1720 && hrp_iso_window_height_get() == 720 && modern_ui_bench_zoom() == 2.0f
+        && fixture_same_world(before, after) && fixture_stationary(before, after);
+}
+
 static void fixture_emit(const char* event, const FixtureState* s, int path_length)
 {
     printf("ARC_FIXTURE {\"event\":\"%s\",\"tile\":[%" PRId64 ",%" PRId64 "],"
@@ -122,19 +130,36 @@ static void fixture_emit(const char* event, const FixtureState* s, int path_leng
     fflush(stdout);
 }
 
-static bool fixture_walk(int64_t actor, int64_t from, int64_t target, int* count)
+static bool fixture_preview(int64_t actor, int64_t target, AnimPath* path, BenchPathTrace* trace)
+{
+    path_bench_trace_begin(actor);
+    const bool found = anim_preview_path(actor, target, false, path);
+    *trace = path_bench_trace_latest();
+    path_bench_trace_end();
+    if (trace->reason && !strcmp(trace->reason, "not_run")) trace->reason = "preview_precheck";
+    return found;
+}
+
+static const char* fixture_walk(int64_t actor, int64_t target, int* count, BenchPathTrace* trace)
 {
     AnimPath preview;
-    if (from == target || !anim_preview_path(actor, target, false, &preview)
-        || preview.max < 1 || preview.max > FIXTURE_MAX_PATH) return false;
-    int64_t tile = from;
-    for (int i = 0; i < preview.max; ++i) {
-        const int direction = preview.rotations[i];
-        if (direction < 0 || direction > 7 || !location_in_dir(tile, direction, &tile)) return false;
-    }
-    if (tile != target || !anim_goal_move_to_tile(actor, target)) return false;
+    if (!fixture_preview(actor, target, &preview, trace)) return "fixture_path_not_found";
+    path_bench_trace_begin(actor); // Native movement will stream/replan itself.
+    if (!anim_goal_move_to_tile(actor, target)) return "fixture_order_refused";
     *count = preview.max;
-    return true;
+    return NULL;
+}
+
+static void fixture_trace_json(const BenchPathTrace* trace)
+{
+    const char* reason = trace->reason ? trace->reason : "not_run";
+    printf("{\"reason\":\"%s\",\"unclamped_steps\":", reason);
+    if (trace->unclamped_steps > 0)
+        printf("%d", trace->unclamped_steps);
+    else
+        printf("null");
+    printf(",\"expanded\":%d,\"grid\":[%d,%d],\"elapsed_ms\":%d}",
+        trace->expanded, trace->width, trace->height, trace->elapsed_ms);
 }
 
 static bool fixture_slot_unused(void)
@@ -147,7 +172,8 @@ static bool fixture_slot_unused(void)
 }
 
 typedef struct {
-    FixtureState initial, arrived;
+    FixtureState initial, arrived, last;
+    BenchPathTrace preview;
     uint64_t phase_at;
     unsigned phase;
     int32_t expected_map;
@@ -157,6 +183,7 @@ typedef struct {
 static const char* fixture_build_step(FixtureBuild* build, const FixtureState* s, uint64_t now,
     const char* token, bool* completed)
 {
+    build->last = *s;
     if (!now) return "fixture_monotonic_unavailable";
     if (modern_autosave_bench_fixture_requested()) return "fixture_autosave_requested";
     if (s->map != build->expected_map) return "fixture_wrong_map";
@@ -176,7 +203,15 @@ static const char* fixture_build_step(FixtureBuild* build, const FixtureState* s
         if (!fixture_stationary(&build->initial, s)) return "fixture_start_drift";
         if (now - build->phase_at < FIXTURE_STILL_NS) return NULL;
         int count;
-        if (!fixture_walk(s->actor, s->tile, target, &count)) return "fixture_path_refused";
+        const char* refusal = fixture_walk(s->actor, target, &count, &build->preview);
+        if (refusal) {
+            if (!strcmp(refusal, "fixture_order_refused")) {
+                FixtureState after;
+                if (!fixture_confirm_refused_order(s, &after)) return "fixture_unverified_order_refusal";
+                build->last = after;
+            }
+            return refusal;
+        }
         fixture_emit("walk_order", s, count);
         break;
     }
@@ -184,6 +219,7 @@ static const char* fixture_build_step(FixtureBuild* build, const FixtureState* s
         if (now - build->phase_at >= FIXTURE_WALK_NS) return "fixture_arrival_timeout";
         if (s->goal) return NULL;
         if (s->tile != target || s->offset_x || s->offset_y) return "fixture_wrong_arrival";
+        path_bench_trace_end();
         build->arrived = *s;
         fixture_emit("walk_arrived", s, 0);
         break;
@@ -224,5 +260,5 @@ static const char* fixture_build_step(FixtureBuild* build, const FixtureState* s
 
 static bool fixture_valid_stop(const char* reason)
 {
-    return reason && (!strcmp(reason, "fixture_path_refused") || !strcmp(reason, "fixture_arrival_timeout") || !strcmp(reason, "fixture_wrong_arrival") || !strcmp(reason, "fixture_unsafe_game_state") || !strcmp(reason, "fixture_start_drift") || !strcmp(reason, "fixture_arrival_drift") || !strcmp(reason, "fixture_wrong_seed_state"));
+    return reason && (!strcmp(reason, "fixture_path_not_found") || !strcmp(reason, "fixture_order_refused") || !strcmp(reason, "fixture_arrival_timeout") || !strcmp(reason, "fixture_wrong_arrival") || !strcmp(reason, "fixture_unsafe_game_state") || !strcmp(reason, "fixture_start_drift") || !strcmp(reason, "fixture_arrival_drift") || !strcmp(reason, "fixture_wrong_seed_state"));
 }

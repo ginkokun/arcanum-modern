@@ -205,38 +205,21 @@ game. The preexisting standalone MRV-736 tool is not used by either S5 mode.
 
 ### Local S5 fixture candidate authoring (not S5)
 
-This single-use, second-attempt Steam Deck tool is separate from ordinary S5 and
-the #78 alignment evidence mode. It is not a new S5 pin, a visual check, a
-measurement, or permission to launch. After independent exact-head review,
-green Deck CI and a verified merged bench package, use the matching `ard`,
-unchanged approved original S5 fixture, standard Deck heavy lock, AC and the
-existing receipted isolated test installation. Compare the returned
-`identity.pack_store_metadata_sha256` with the last known HD-playing
-alignment evidence receipt before any launch; a changed or unverified
-fingerprint is not authorization to substitute another store.
-
-```sh
-CHECKOUT/tools/deck/ard s5-fixture-build --engine CHECKOUT --sha FULL_MERGED_BUILD_SHA \
-  --fixture APPROVED_ORIGINAL_S5_FIXTURE --store VERIFIED_PACK \
-  --out NEW_PRIVATE_PREFLIGHT_DIR --preflight-only
-```
-
-Preflight exits 11, starts no game/container, and does not reserve the attempt.
-There is no arbitrary script, target, save name, fixture digest or retry option.
-After an independently cleared preflight (and only the authorized physical
-gate), omit `--preflight-only` and use a different new private output directory.
-Keep the original `.s5-fixture-option-a-attempt-1` ledger unchanged. The
-driver reads its recorded build and plan hash and checks that this route is
-byte-for-byte the original. It then reserves `.s5-fixture-option-a-attempt-2`
-under the same canonical user-owned heavy lock across revisions, before
-any container creation. Keep both reservations on failure or uncertainty;
-a second use of this command cannot launch, even with a different build or
-output. If attempt 2 fails, stop and return the evidence. No third attempt
-is provided.
+The previous two physical candidate attempts are exhausted. Keep both
+`.s5-fixture-option-a-attempt-1` and `.s5-fixture-option-a-attempt-2`
+unchanged. `ard s5-fixture-build` retains its existing read-only
+`--preflight-only` path (exit 11, no reservation/game/container); physical
+launch is disabled even when preflight passes. This PR does not provide an
+alternate fixture build command, a re-arm or a third attempt. A qualifying
+route-probe outcome below is evidence for the separate exact reviewed
+decision about one final fixture build, not a new authorization or pin.
 
 The native build accepts only `load / still 3 / walk 90228 84144 / still 3 /
 save / end`, uses the ordinary tile movement API, and refuses an active goal,
-wrong tile, unsafe state or arrival after 30 seconds. No real/synthetic input
+wrong tile, unsafe state or arrival at/after 60 seconds. The Boolean native
+preview alone gates one order; the native short return is 1–8 directions,
+not a full route. The stop receipt distinguishes preview not found, order
+refused, arrival timeout and inactive goal at a wrong tile or offset. No real/synthetic input
 or camera override is sent. The save waits for one fixed-size token from
 the driver on a private read-only mount. The driver sends it atomically only
 after the pre-save source/copy inventory and exact WorldUpdates derivatives
@@ -260,3 +243,56 @@ verified pre-save stop; 10/`invalid`; 11/`preflight_only`. The candidate is
 explicitly unapproved. Keep all private outputs on the device, with only
 sanitized receipt information in Research. An independent reload, camera/render
 comparisons and any permanent fixture pin are separately reviewed gates.
+
+
+### Local S5 route probe (one observation, no save, not S5)
+
+The corrected native ARC_BENCH probe runs only the fixed `load / still 3 /
+probe / end` plan in the owned fixture copy. It records four read-only
+ordinary previews in the declared order: `90228 84144`, `90228 84141`,
+`90227 84145`, `90228 84145`. Blocking, occupancy and bounded native trace
+(reason, full/pre-clamp count where available, expanded grid and elapsed
+time) are evidence only. The native movement trace describes the last
+actual `path_make` invocation for this actor, not a replan count; it may be
+`not_run` when no invocation occurred. The first true native preview
+authorizes exactly one ordinary Move goal to its original final tile. The normal animation graph
+owns short-segment replanning; the probe does not replay, reissue or add
+waypoints. If all previews return false, no order is issued. If the one order
+is accepted, the probe observes for at most 60 seconds and proves arrival
+only at the target tile with zero offsets, no active goal and all original
+ownership, gameplay-HD and safety checks still valid. A false native Move
+return is a verified refusal only after a fresh safe, stationary observation
+of the live actor and world; otherwise the attempt is invalid. The observation never
+saves, allows autosave, injects input, compares timings or enters S5.
+
+After independent exact-head review, green Deck CI and an exact merged-SHA
+bench package, preflight using the verified seed fixture, test installation,
+HD store from the successful last HD-playing receipt, normal AC/display
+configuration and canonical heavy lock:
+
+```sh
+CHECKOUT/tools/deck/ard s5-route-probe --engine CHECKOUT --sha FULL_MERGED_BUILD_SHA \
+  --fixture APPROVED_ORIGINAL_S5_FIXTURE --store VERIFIED_PACK \
+  --out NEW_PRIVATE_PREFLIGHT_DIR --preflight-only
+```
+
+Compare `identity.pack_store_metadata_sha256` with that reviewed past HD
+receipt. Preflight opens no game/container and consumes no attempt.
+Only after clearing the physical gate, omit `--preflight-only` and use a
+different new private output directory. The independently keyed
+`.s5-route-probe-attempt-1` reservation is created atomically under the
+canonical heavy lock, across all SHAs and output directories, after
+validating both historical fixture reservations. It is never reset,
+including for a refused order, failed setup or incomplete attempt. No
+arbitrary target, alternate path, second run, candidate output or input option
+is provided; `--runs`, `--scenario-only` and the other mode switches are
+not part of this command.
+
+Stdout and `route-probe-report.json`: 12/`route_probe_arrived` for exact
+safe arrival, 13/`route_probe_stopped` for verified no-preview/refused/
+wrong-arrival/timeout, 14/`invalid` for incomplete/unsafe execution, and
+15/`preflight_only`. The receipt requires the exact verified private
+copy-tree, install, store and owned cleanup; the first blocker is preserved
+and later cleanup and provenance failures remain separate. Reports and raw
+materials stay on the Deck. Neither a verified preview nor probe arrival is
+an S5, F1 or S6 acceptance result, or a new fixture pin.

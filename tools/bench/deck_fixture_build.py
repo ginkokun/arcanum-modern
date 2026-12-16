@@ -46,13 +46,32 @@ EVENTS = ("load", "walk_order", "walk_arrived", "save_ready", "save_result")
 STOP_PHASES = {
     "fixture_wrong_seed_state": (0,),
     "fixture_start_drift": (1,),
-    "fixture_path_refused": (1,),
+    "fixture_path_not_found": (1,),
+    "fixture_order_refused": (1,),
     "fixture_arrival_timeout": (2,),
     "fixture_wrong_arrival": (2,),
     "fixture_arrival_drift": (3, 4),
     "fixture_unsafe_game_state": (0, 1, 2, 3, 4),
 }
 NEED = guard.need
+PATH_STOP = {"fixture_path_not_found", "fixture_order_refused", "fixture_arrival_timeout", "fixture_wrong_arrival"}
+TRACE_REASONS = {"not_run", "preview_precheck", "direct_or_blocked", "range", "npc_quota", "allocation",
+                 "unreachable", "time_budget", "capacity", "found"}
+
+
+def check_trace(row):
+    scenario.keys(row, ("reason", "unclamped_steps", "expanded", "grid", "elapsed_ms"))
+    NEED(type(row["reason"]) is str and row["reason"] in TRACE_REASONS
+         and (row["unclamped_steps"] is None or scenario.bounded(row["unclamped_steps"], 1, 200))
+         and scenario.bounded(row["expanded"], 0, 1000000)
+         and scenario.size(row["grid"], 0, 201) and scenario.bounded(row["elapsed_ms"], 0, 600000),
+         "malformed native path trace")
+
+
+def fixture_build_reviewed_for_launch():
+    # Both historical reservations are spent. A later reviewed PR must bind
+    # its specific probe decision, selected target, timeout and new ledger.
+    return False
 
 
 def manifest_image(root, deadline):
@@ -175,7 +194,8 @@ class Receipt:
         *lines, self.tail = (self.tail + chunk).split(b"\n")
         NEED(len(self.tail) <= scenario.MAX_LINE, "unterminated fixture engine line")
         for line in lines:
-            NEED(not line.startswith(scenario.PREFIX), "ordinary scenario output is not fixture evidence")
+            NEED(not line.startswith((scenario.PREFIX, b"ARC_ROUTE_PROBE ")),
+                 "ordinary or route probe output is not fixture evidence")
             if line.startswith(PREFIX):
                 NEED(len(line) <= scenario.MAX_LINE and not self.ended, "invalid extra fixture receipt")
                 self.event(scenario.decode(line[len(PREFIX):]))
@@ -186,7 +206,16 @@ class Receipt:
             self.read_identity(row)
         elif event == "exit":
             self.read_exit(row)
+        elif event == "path_failure":
+            scenario.keys(row, ("event", "tile", "offsets", "preview", "last_trace"))
+            NEED(self.identity is not None and len(self.events) in (1, 2)
+                 and "path_failure" not in self.record and scenario.size(row["tile"], 0, 2**31 - 1)
+                 and scenario.size(row["offsets"], -2**31, 2**31 - 1), "unverified fixture path failure")
+            check_trace(row["preview"])
+            check_trace(row["last_trace"])
+            self.record["path_failure"] = row
         else:
+            NEED("path_failure" not in self.record, "native states after path failure")
             self.read_state(row)
 
     def read_identity(self, row):
@@ -220,7 +249,7 @@ class Receipt:
         NEED(row["map"] == self.seed["map"] and row["story"] == self.seed["story"]
              and row["tile"] == (SEED if i < 2 else TARGET)
              and (i >= 2 or row["origin"] == OLD_ORIGIN), "fixture PC, seed or map differs")
-        NEED(scenario.bounded(row["path_length"], 1, 64) if i == 1 else
+        NEED(scenario.bounded(row["path_length"], 1, 8) if i == 1 else
              scenario.bounded(row["path_length"], 0, 0), "invalid fixture path count")
         previous = self.events[-1] if self.events else self.seed
         NEED(previous["game_time"] <= row["game_time"]
@@ -240,6 +269,13 @@ class Receipt:
              "invalid fixture terminal record")
         self.record["native_exit"] = row
         NEED(row["keyboard"] == row["mouse_buttons"] == 0, "input observed in fixture build")
+        NEED((row["reason"] in PATH_STOP) == ("path_failure" in self.record), "fixture path failure trace missing or unexpected")
+        if row["reason"] in PATH_STOP:
+            last = self.record["path_failure"]
+            if row["reason"] in ("fixture_path_not_found", "fixture_order_refused"):
+                NEED(last["tile"] == SEED and last["offsets"] == [0, 0], "fixture stop drift before accepted order")
+            elif row["reason"] == "fixture_wrong_arrival":
+                NEED(last["tile"] != TARGET or last["offsets"] != [0, 0], "fixture wrong arrival contradicts its stop tile")
         if row["outcome"] == "fixture_built":
             NEED(self.identity is not None and len(self.events) == len(EVENTS)
                  and row["reason"] == "end" and row["save_success"] and row["save_invoked"], "unverified fixture save")
@@ -466,6 +502,8 @@ def main(argv=None):
     previous = {name: signal.signal(name, deck.stop_signal) for name in (signal.SIGTERM, signal.SIGHUP)}
     try:
         deadline = time.monotonic() + BUDGET
+        NEED(args.preflight_only or fixture_build_reviewed_for_launch(),
+             "fixture builder launch is frozen pending separately reviewed probe evidence")
         NEED(OLD == EXPECTED_OLD, "fixture authoring requires the unchanged seed manifest pin")
         inputs = {name: getattr(args, name) for name in ("engine", "fixture", "install", "store")}
         args.out, inputs, args.lock = guard.check_paths(args.out, inputs | {"tool": deck.BENCH.parents[1]},

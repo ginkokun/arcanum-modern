@@ -23,6 +23,8 @@ enum {
     OBJ_F_LOCATION,
     OBJ_F_OFFSET_X,
     OBJ_F_OFFSET_Y,
+    OBJ_F_FLAGS,
+    OBJ_F_TYPE,
     INTGAME_MODE_MAIN = 0
 };
 typedef struct {
@@ -39,7 +41,56 @@ static int scenario_condition, walk_goal, preview_ok = 1, save_ok = 1,
                                           save_count, walk_count, existing;
 static bool in_dialog, autosave, active_combat, selected, dead, blocked, autosave_request, input;
 static int64_t actor_tile, origin_x, origin_y;
-static int occupied, path_steps = 32;
+static int actor_offset_x, order_effect;
+static bool invalid_view;
+static unsigned elapsed_game_ms = 1245;
+typedef struct {
+    const char* reason;
+    int unclamped_steps, expanded, width, height, elapsed_ms;
+} BenchPathTrace;
+typedef struct ObjectNode {
+    int64_t obj;
+    struct ObjectNode* next;
+} ObjectNode;
+typedef struct {
+    ObjectNode* head;
+} ObjectList;
+enum { OBJ_TM_CRITTER = 1,
+    OBJ_TM_SCENERY = 2,
+    OBJ_TM_CONTAINER = 4,
+    OF_NO_BLOCK = 8 };
+static bool occupied_fixture;
+static int occupancy_flags, occupancy_type;
+static ObjectNode test_occupant = { 2, NULL };
+static int path_steps = 8, refusals, preview_ordinal;
+static uint64_t probe_clock;
+static int64_t ordered;
+static bool scan_tiles;
+static const int64_t sample_tiles[] = {
+    LOCATION_MAKE(90228, 84144),
+    LOCATION_MAKE(90228, 84141),
+    LOCATION_MAKE(90227, 84145),
+    LOCATION_MAKE(90228, 84145),
+};
+static void path_bench_trace_begin(int64_t actor) { assert(actor == 1); }
+static BenchPathTrace path_bench_trace_latest(void) { return (BenchPathTrace) { "found", 75, 4, 100, 125, 2 }; }
+static void path_bench_trace_end(void) { }
+static bool tile_is_blocking(int64_t loc, bool loose)
+{
+    assert(loc && !loose);
+    return false;
+}
+static void object_list_location(int64_t loc, int flags, ObjectList* l)
+{
+    assert(loc && flags == 7);
+    l->head = occupied_fixture ? &test_occupant : NULL;
+}
+static void object_list_destroy(ObjectList* l) { assert(l); }
+static bool obj_type_is_critter(int type) { return type == OBJ_TM_CRITTER; }
+static bool scenario_ok(void) { return !input && !autosave_request; }
+static bool scenario_mode(void) { return !input; }
+static bool scroll_bench_active(void) { return false; }
+static uint64_t scenario_now(void) { return probe_clock; }
 static int64_t player_get_local_pc_obj(void) { return 1; }
 static bool obj_handle_is_valid(int64_t obj) { return obj == 1; }
 static bool player_is_pc_obj(int64_t obj) { return obj == 1; }
@@ -56,13 +107,19 @@ static int64_t obj_field_int64_get(int64_t obj, int field)
 }
 static int obj_field_int32_get(int64_t obj, int field)
 {
+    if (obj == 2) {
+        if (field == OBJ_F_TYPE) return occupancy_type;
+        if (field == OBJ_F_FLAGS) return occupancy_flags;
+        assert(0);
+    }
+
     assert(obj == 1 && (field == OBJ_F_OFFSET_X || field == OBJ_F_OFFSET_Y));
-    return 0;
+    return field == OBJ_F_OFFSET_X ? actor_offset_x : 0;
 }
 static int map_current_map(void) { return 16; }
 static int intgame_mode_get(void) { return scenario_condition; }
 static int script_story_state_get(void) { return 4; }
-static DateTime sub_45A7C0(void) { return (DateTime) { 341, 1245 }; }
+static DateTime sub_45A7C0(void) { return (DateTime) { 341, elapsed_game_ms }; }
 static int modern_followers_get(int64_t* f, int n)
 {
     assert(f && n == 128);
@@ -70,6 +127,7 @@ static int modern_followers_get(int64_t* f, int n)
 }
 static bool critter_is_dead(int64_t obj)
 {
+    if (obj == 2) return true;
     assert(obj == 1);
     return dead;
 }
@@ -110,31 +168,39 @@ static void location_origin_get(int64_t* x, int64_t* y)
     *x = origin_x;
     *y = origin_y;
 }
-static int hrp_iso_window_width_get(void) { return 1720; }
+static int hrp_iso_window_width_get(void) { return invalid_view ? 3440 : 1720; }
 static int hrp_iso_window_height_get(void) { return 720; }
 static float modern_ui_bench_zoom(void) { return 2.0f; }
 static bool anim_preview_path(int64_t actor, int64_t dst, bool adjacent,
     AnimPath* p)
 {
-    assert(actor == 1 && dst == LOCATION_MAKE(90228, 84144) && !adjacent);
+    assert(actor == 1 && !adjacent);
     memset(p, 0, sizeof(*p));
     p->max = path_steps;
-    p->rotations[0] = p->rotations[1] = 1;
+    if (scan_tiles) {
+        assert(preview_ordinal < 4 && dst == sample_tiles[preview_ordinal]);
+        return preview_ordinal++ >= refusals;
+    }
+    assert(dst == LOCATION_MAKE(90228, 84144));
     return preview_ok;
-}
-static bool location_in_dir(int64_t loc, int dir, int64_t* dest)
-{
-    assert(dir == 0 || dir == 1);
-    *dest = occupied ? loc
-                     : LOCATION_MAKE(LOCATION_GET_X(loc) + dir,
-                         LOCATION_GET_Y(loc) - 1);
-    return true;
 }
 static bool anim_goal_move_to_tile(int64_t actor, int64_t dst)
 {
-    assert(actor == 1 && dst == LOCATION_MAKE(90228, 84144));
+    assert(actor == 1 && dst && (!scan_tiles || preview_ordinal == 4));
+    ordered = dst;
     ++walk_count;
-    return true;
+    if (!save_ok) {
+        if (order_effect == 1) ++elapsed_game_ms;
+        if (order_effect == 2) walk_goal = 1;
+        if (order_effect == 3) actor_tile = dst;
+        if (order_effect == 4) actor_offset_x = 1;
+        if (order_effect == 5) in_dialog = true;
+        if (order_effect == 6) input = true;
+        if (order_effect == 7) autosave_request = true;
+        if (order_effect == 8) ++origin_x;
+        if (order_effect == 9) invalid_view = true;
+    }
+    return save_ok;
 }
 static void tig_file_list_create(TigFileList* f, const char* pattern)
 {
@@ -151,6 +217,7 @@ static bool gamelib_save(const char* slot, const char* label)
 
 /* PARSER */
 /* BUILD */
+/* ROUTE */
 
 static const char* token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -171,6 +238,17 @@ static const char* tick(FixtureBuild* b, uint64_t ns, bool* completed)
 
 int main(void)
 {
+    assert(!route_probe_occupied(route_probe_tiles[0]));
+    occupied_fixture = true;
+    occupancy_type = OBJ_TM_SCENERY;
+    assert(route_probe_occupied(route_probe_tiles[0]));
+    occupancy_flags = OF_NO_BLOCK;
+    assert(!route_probe_occupied(route_probe_tiles[0]));
+    occupancy_flags = 0;
+    occupancy_type = OBJ_TM_CRITTER;
+    assert(!route_probe_occupied(route_probe_tiles[0]));
+    occupied_fixture = false;
+
     ScenarioPlan plan = { .count = 9 };
     const char* good = FIXTURE_SCENARIO_TEXT;
     assert(!scenario_parse((const unsigned char*)good, strlen(good), &plan) && plan.count == 9);
@@ -187,7 +265,7 @@ int main(void)
         assert(!scenario_fixture_parse((const unsigned char*)wrong[i],
             strlen(wrong[i]), &plan));
     assert(fixture_parse_token(token) && !fixture_parse_token("1") && !fixture_parse_token(NULL));
-    assert(fixture_valid_stop("fixture_path_refused") && !fixture_valid_stop("fixture_save_gate_refused"));
+    assert(fixture_valid_stop("fixture_path_not_found") && !fixture_valid_stop("fixture_save_gate_refused"));
     assert(mkdir(FIXTURE_GATE_DIR, 0700) == 0);
     assert(fixture_save_gate(token) == 0);
     assert(symlink("out", FIXTURE_GATE_DIR "/ready") == 0);
@@ -203,19 +281,15 @@ int main(void)
     assert(!tick(&b, sec, &completed));
     assert(!tick(&b, sec * 3, &completed) && walk_count == 0);
     preview_ok = 0;
-    assert(!strcmp(tick(&b, sec * 4, &completed), "fixture_path_refused"));
+    assert(!strcmp(tick(&b, sec * 4, &completed), "fixture_path_not_found") && walk_count == 0);
     preview_ok = 1;
-    occupied = 1;
-    assert(!strcmp(tick(&b, sec * 4, &completed), "fixture_path_refused"));
-    occupied = 0;
-    path_steps = 65;
-    assert(!strcmp(tick(&b, sec * 4, &completed), "fixture_path_refused"));
-    assert(!save_count && !walk_count);
-    path_steps = 32;
-    assert(!tick(&b, sec * 4, &completed) && walk_count == 1);
+    save_ok = 0;
+    assert(!strcmp(tick(&b, sec * 4, &completed), "fixture_order_refused") && walk_count == 1);
+    save_ok = 1;
+    assert(!tick(&b, sec * 4, &completed) && walk_count == 2);
     state(before, 242860, -3487680, true);
     assert(!tick(&b, sec * 5, &completed));
-    assert(!strcmp(tick(&b, sec * 34, &completed), "fixture_arrival_timeout"));
+    assert(!strcmp(tick(&b, sec * 64, &completed), "fixture_arrival_timeout"));
     state(before, 242860, -3487680, false);
     assert(!strcmp(tick(&b, sec * 6, &completed), "fixture_wrong_arrival"));
     assert(!save_count);
@@ -267,6 +341,95 @@ int main(void)
     save_ok = 1;
     assert(!tick(&b, sec * 11, &completed) && b.save_invoked && b.saved && save_count == 2);
     assert(!tick(&b, sec * 12, &completed) && completed);
+    assert(scenario_route_probe_parse((const unsigned char*)ROUTE_PROBE_SCENARIO,
+               strlen(ROUTE_PROBE_SCENARIO), &plan)
+        && plan.steps[2].op == SC_PROBE && plan.count == 4);
+    assert(!scenario_route_probe_parse((const unsigned char*)good, strlen(good), &plan));
+    assert(!scenario_fixture_parse((const unsigned char*)ROUTE_PROBE_SCENARIO, strlen(ROUTE_PROBE_SCENARIO), &plan));
+    assert(!scenario_parse((const unsigned char*)ROUTE_PROBE_SCENARIO, strlen(ROUTE_PROBE_SCENARIO), &plan));
+    scan_tiles = true;
+    assert(route_probe_valid_stop("route_probe_no_preview") && !route_probe_valid_stop("route_probe_unsafe"));
+    const int previous_saves = save_count;
+    for (refusals = 0; refusals <= 4; ++refusals) {
+        RouteProbe probe = { .expected_map = 16 };
+        FixtureState st;
+        unsigned orders = walk_count;
+        completed = false;
+        preview_ordinal = 0;
+        state(before, 242860, -3487680, false);
+        assert(fixture_state(&st));
+        assert(!route_probe_step(&probe, &st, sec, 120 * sec, &completed));
+        assert(!route_probe_step(&probe, &st, 3 * sec, 120 * sec, &completed));
+        assert(preview_ordinal == 0 && walk_count == (int)orders);
+        probe_clock = 4 * sec;
+        const char* r = route_probe_step(&probe, &st, probe_clock, 120 * sec, &completed);
+        assert(preview_ordinal == 4);
+        if (refusals == 4) {
+            assert(r && !strcmp(r, "route_probe_no_preview") && walk_count == (int)orders);
+            continue;
+        }
+        assert(r == NULL && !completed && ordered == sample_tiles[refusals] && walk_count == (int)orders + 1);
+        st.goal = true;
+        st.tile = LOCATION_MAKE(90228, 84168);
+        assert(!route_probe_step(&probe, &st, 5 * sec, 120 * sec, &completed) && !completed);
+        assert(!route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed) && !completed);
+        assert(!strcmp(route_probe_step(&probe, &st, 64 * sec, 120 * sec, &completed), "route_probe_arrival_timeout"));
+        st.goal = false;
+        assert(!strcmp(route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed), "route_probe_wrong_arrival"));
+        st.tile = ordered;
+        st.offset_x = 1;
+        assert(!strcmp(route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed), "route_probe_wrong_arrival"));
+        st.offset_x = 0;
+        autosave_request = true;
+        assert(!strcmp(route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed), "route_probe_unsafe"));
+        autosave_request = false;
+        assert(!route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed) && completed);
+        assert(walk_count == (int)orders + 1);
+    }
+    assert(save_count == previous_saves);
+
+    // A native false can leave live state different from the pre-order
+    // snapshot. Only effect 1 remains a safe, actual native refusal.
+    save_ok = 0;
+    refusals = 0;
+    for (order_effect = 1; order_effect <= 9; ++order_effect) {
+        const int prior_orders = walk_count;
+        FixtureState before_order;
+        RouteProbe rejected = { .expected_map = 16 };
+        completed = false;
+        preview_ordinal = 0;
+        state(before, 242860, -3487680, false);
+        assert(fixture_state(&before_order));
+        assert(!route_probe_step(&rejected, &before_order, sec, 120 * sec, &completed));
+        probe_clock = 4 * sec;
+        const char* stopped = route_probe_step(&rejected, &before_order, probe_clock, 120 * sec, &completed);
+        assert(walk_count == prior_orders + 1 && !completed);
+        if (order_effect == 1)
+            assert(!strcmp(stopped, "route_probe_order_refused"));
+        else
+            assert(stopped && !route_probe_valid_stop(stopped));
+        state(before, 242860, -3487680, false);
+        actor_offset_x = 0;
+        in_dialog = input = autosave_request = invalid_view = false;
+    }
+    scan_tiles = false;
+    for (order_effect = 1; order_effect <= 9; ++order_effect) {
+        const int prior_orders = walk_count;
+        FixtureBuild rejected = { .expected_map = 16 };
+        completed = false;
+        state(before, 242860, -3487680, false);
+        assert(!tick(&rejected, sec, &completed));
+        const char* stopped = tick(&rejected, 4 * sec, &completed);
+        assert(stopped && walk_count == prior_orders + 1 && !completed && save_count == previous_saves);
+        if (order_effect == 1) {
+            assert(!strcmp(stopped, "fixture_order_refused"));
+            assert(rejected.last.time.milliseconds == elapsed_game_ms);
+        } else {
+            assert(!fixture_valid_stop(stopped));
+        }
+        actor_offset_x = 0;
+        in_dialog = input = autosave_request = invalid_view = false;
+    }
     puts("{\"fixture_parser\":\"pass\",\"guarded_path_and_save\":\"pass\","
          "\"bounded_gate\":\"pass\",\"game_launched\":false}");
 }

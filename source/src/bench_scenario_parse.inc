@@ -9,7 +9,8 @@ enum ScenarioOp { SC_LOAD,
     SC_PAN,
     SC_END,
     SC_WALK,
-    SC_SAVE };
+    SC_SAVE,
+    SC_PROBE };
 typedef struct {
     enum ScenarioOp op;
     int32_t x, y;

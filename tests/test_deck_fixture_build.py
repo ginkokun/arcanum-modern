@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/bench"))
 import deck_copy_tree as copies
 import deck_fixture_build as build
+import deck_route_probe as probe
 
 HEAD = "a" * 40
 OLD_SLOT = "Slot0001"
@@ -50,7 +51,7 @@ def identity(sha):
 
 
 def state(i):
-    obj = {"event": build.EVENTS[i], "path_length": 33 if i == 1 else 0,
+    obj = {"event": build.EVENTS[i], "path_length": 8 if i == 1 else 0,
            "alive": True, "map": 345, "game_mode": 0, "story": 9, "followers": 2,
            "origin": build.OLD_ORIGIN if i < 2 else [244220, -3487080],
            "game_time": [600, [1100, 1200, 1300, 1400, 1500][i]],
@@ -150,7 +151,11 @@ def synthetic_ard_child(argv):
             if self.stage == 0:
                 rows = [identity(opts["sha"]), state(0), state(1)]
                 if verb == "stop":
-                    rows += [terminal("fixture_stopped", "fixture_wrong_arrival", save=False)]
+                    trace = {"reason": "unreachable", "unclamped_steps": None, "expanded": 12,
+                             "grid": [100, 100], "elapsed_ms": 7}
+                    rows += [{"event": "path_failure", "tile": build.SEED, "offsets": [0, 0],
+                              "preview": trace | {"reason": "found", "unclamped_steps": 35}, "last_trace": trace},
+                             terminal("fixture_stopped", "fixture_wrong_arrival", save=False)]
                 else:
                     rows += [state(2), state(3)]
                 emit(self.log, *rows)
@@ -191,7 +196,8 @@ def synthetic_ard_child(argv):
             assert timeout in (5, 30)
             return 1 if verb in ("stop", "after-ready", "after-ready-dirty", "after-ready-dirty-store") else 0
 
-    with (patch.object(build.deck, "preflight", side_effect=preflight),
+    with (patch.object(build, "fixture_build_reviewed_for_launch", return_value=(verb != "frozen")),
+          patch.object(build.deck, "preflight", side_effect=preflight),
           patch.object(build.deck, "output", side_effect=lambda *a, **k: f"{a[-1]} {'b' * 40} {'c' * 40}"),
           patch.object(build.guard, "mount_source", return_value="safe-local"),
           patch.object(build.deck, "alignment_home", return_value=root),
@@ -206,6 +212,184 @@ def synthetic_ard_child(argv):
         return build.main(argv[5:])
 
 
+def probe_rows(found=(False, True, False, True), result="arrived", *, key=0):
+    trace = {"reason": "found", "unclamped_steps": 35, "expanded": 18, "grid": [100, 100], "elapsed_ms": 3}
+    other = {"reason": "unreachable", "unclamped_steps": None, "expanded": 1,
+             "grid": [100, 100], "elapsed_ms": 1}
+    ident = identity(HEAD) | {"scenario_sha256": hashlib.sha256(probe.PLAN).hexdigest()}
+    fields = ("alive", "map", "game_mode", "story", "followers", "origin", "game_time", "tile", "goal_active",
+              "dialog", "tutorial", "combat", "turn_based", "companion_selected", "autosave_busy", "logical", "zoom")
+    load = {k: state(0)[k] for k in fields} | {"event": "load", "offsets": [0, 0], "elapsed_ms": 0,
+                                                       "result": "observed", "trace": None}
+    rows = [ident, load]
+    rows.extend({"event": "preview", "tile": tile, "blocking": False, "occupied": True,
+                 "found": ok, "returned_steps": 8 if ok else 0, "trace": trace if ok else other}
+                for tile, ok in zip(probe.TILES, found))
+    if any(found):
+        accepted = result != "refused"
+        target = probe.TILES[found.index(True)]
+        rows.append({"event": "order", "tile": target, "accepted": accepted})
+        rows.append(load | {"event": "result", "tile": target if result == "arrived" else build.SEED,
+                            "goal_active": result == "timeout", "game_time": [600, 1900], "trace": trace,
+                            "elapsed_ms": 0 if not accepted else (60001 if result == "timeout" else 5000),
+                            "result": result})
+    reasons = {"arrived": "end", "refused": "route_probe_order_refused", "wrong_arrival": "route_probe_wrong_arrival",
+               "timeout": "route_probe_arrival_timeout"}
+    rows.append({"event": "exit", "outcome": "route_probe_arrived" if any(found) and result == "arrived"
+                 else "route_probe_stopped", "keyboard": key, "mouse_buttons": 0, "save_invoked": False,
+                 "reason": reasons[result] if any(found) else "route_probe_no_preview"})
+    return rows
+
+
+def synthetic_probe_child(argv):
+    tool = Path(probe.__file__).resolve()
+    assert argv[:5] == ["-I", "-B", "-X", "pycache_prefix=/dev/null", str(tool)]
+    root = Path(os.environ["SYNTHETIC_ARD_ROOT"]).resolve()
+    fixture_sha = build.deck.digest(root / "fixture/SHA256SUMS")
+    package = root / "synthetic.zip"
+    verb = os.environ.get("TEST_NATIVE_OUTCOME", "")
+    plan_sha = hashlib.sha256(probe.PLAN).hexdigest()
+
+    def preflight(args, spec, extras):
+        assert args.ard_entry == tool.parents[1] / "deck/ard" and spec.content == probe.PLAN
+        store_sha = build.deck.pack_store_fingerprint(args.store)
+        assert spec.digest == plan_sha and args.store == root / "store"
+        assert set(extras) == {"tools/bench/deck_route_probe.py", "tools/bench/deck_fixture_build.py"}
+        return spec, package, CONN, {"package_sha256": build.deck.digest(package), "scenario_sha256": plan_sha,
+                                     "pack_store_metadata_sha256": store_sha}
+
+    class Container:
+        attempted = False
+
+        def create(self, options, deadline):
+            self.attempted = True
+            assert "--network=none" in options and "--pull=never" in options
+            assert "ARC_BENCH_ROUTE_PROBE=1" in options and "ARC_BENCH_FIXTURE_SEED_MAP=345" in options
+            assert not any("s5-fixture-gate" in v or "ARC_BENCH_FIXTURE_BUILD" in v for v in options)
+            assert "ARC_HD_STORE=/store" in options
+            with (root / "launch-count").open("a") as out:
+                out.write("native route probe mock\n")
+            return "a" * 64
+
+        def cleanup(self):
+            pass
+
+    class Child:
+        emitted = False
+
+        def __init__(self, log):
+            self.log = log
+            self.code = int(verb not in ("", "copy-dirty", "store-dirty"))
+
+        def poll(self):
+            if not self.emitted:
+                found = (False,) * 4 if verb == "no-preview" else (False, True, False, True)
+                result = verb if verb in ("refused", "timeout", "wrong_arrival") else "arrived"
+                for row in probe_rows(found, result, key=int(verb == "input")):
+                    self.log.write(probe.PREFIX + json.dumps(row).encode() + b"\n")
+                self.log.flush()
+                if verb == "copy-dirty":
+                    (Path(self.log.name).parent / "modules" / MODULE / "unexpected").touch()
+                if verb == "store-dirty":
+                    (root / "store/content").unlink()
+                self.emitted = True
+                return None
+            return self.code
+
+        def wait(self, timeout):
+            return self.code
+
+    with (patch.object(build.deck, "preflight", side_effect=preflight),
+          patch.object(build.deck, "output", side_effect=lambda *a, **k: f"{a[-1]} {'b' * 40} {'c' * 40}"),
+          patch.object(build.guard, "mount_source", return_value="safe-local"),
+          patch.object(build.deck, "alignment_home", return_value=root),
+          patch.object(build, "OLD", fixture_sha), patch.object(build, "EXPECTED_OLD", fixture_sha),
+          patch.object(build.deck, "APPROVED_FIXTURE", fixture_sha),
+          patch.object(build.guard, "OwnedContainer", Container),
+          patch.object(build.guard, "attach_podman", side_effect=lambda ident, log: Child(log)),
+          patch.object(build.deck, "require_ac"), patch.object(build.deck, "connection", return_value=CONN)):
+        return probe.main(argv[5:])
+
+
+class RouteProbe(unittest.TestCase):
+    def test_order_and_arrival_bound_to_receipt(self):
+        for prefix in (build.PREFIX, build.scenario.PREFIX):
+            with self.assertRaisesRegex(build.guard.Blocked, "foreign scenario receipt"):
+                probe.Receipt(HEAD, {}, OLD_METADATA).feed(prefix + b'{}\n')
+        for result in ("arrived", "refused", "timeout", "wrong_arrival"):
+            evidence = probe.Receipt(HEAD, {}, OLD_METADATA)
+            for row in probe_rows(result=result):
+                evidence.event(row)
+            evidence.finish(int(result != "arrived"))
+        for movement in ({"goal_active": True}, {"tile": probe.TILES[1]}, {"offsets": [1, 0]},
+                         {"origin": [0, 0]}, {"dialog": True}, {"autosave_busy": True},
+                         {"game_time": [600, 1099]}):
+            with self.subTest(refused_with=movement):
+                rows = probe_rows(result="refused")
+                rows[-2].update(movement)
+                evidence = probe.Receipt(HEAD, {}, OLD_METADATA)
+                with self.assertRaises(build.guard.Blocked):
+                    for row in rows:
+                        evidence.event(row)
+        for index, change in ((2, {"tile": [1, 1]}), (6, {"tile": probe.TILES[-1]}),
+                              (7, {"offsets": [0, -1]}), (7, {"elapsed_ms": 60000}),
+                              (8, {"save_invoked": True}), (8, {"keyboard": 1})):
+            with self.subTest(index=index, change=change):
+                rows = probe_rows()
+                rows[index].update(change)
+                evidence = probe.Receipt(HEAD, {}, OLD_METADATA)
+                with self.assertRaises(build.guard.Blocked):
+                    for row in rows:
+                        evidence.event(row)
+
+    def test_ard_route_probe_single_global_attempt_past_ledgers_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            call = Ard().runner(work)
+            markers = work / "Games/Arcanum-dev/state"
+            mode = {"command": "s5-route-probe"}
+            self.assertIn("historical fixture ledgers", call("no-history", 14, **mode)["blocker"])
+            (markers / build.SECOND_ATTEMPT).write_text(f"{probe.SECOND_BUILD} {build.FIRST_ATTEMPT_PLAN_SHA256}\n")
+            history = tuple((markers / marker).read_bytes() for marker in (build.FIRST_ATTEMPT, build.SECOND_ATTEMPT))
+            self.assertIn("--store", call("no-store", 14, "--preflight-only", store=None, **mode)["blocker"])
+            for flag in ("--runs", "--scenario-only", "--align-evidence-only"):
+                call("mixed", 2, flag, **mode)
+            self.assertEqual(call("preflight", 15, "--preflight-only", **mode)["outcome"], "preflight_only")
+            self.assertFalse((markers / probe.LEDGER).exists())
+            self.assertFalse((work / "launch-count").exists())
+            ran = call("probe", 12, **mode)
+            self.assertEqual(ran["outcome"], "route_probe_arrived")
+            self.assertEqual(ran["attempt"]["order"]["tile"], probe.TILES[1])
+            self.assertTrue(ran["attempt"]["copy_tree"]["valid"])
+            self.assertTrue(ran["attempt"]["copy_discarded"])
+            self.assertTrue(ran["pack_store_unchanged"])
+            self.assertFalse((work / "probe/report.json").exists())
+            self.assertFalse((work / "probe/candidate").exists())
+            self.assertEqual((markers / probe.LEDGER).read_text(), f"{HEAD} {hashlib.sha256(probe.PLAN).hexdigest()}\n")
+            self.assertEqual(tuple((markers / marker).read_bytes() for marker in
+                                   (build.FIRST_ATTEMPT, build.SECOND_ATTEMPT)), history)
+            self.assertIn("already attempted", call("replay", 14, sha="c" * 40, **mode)["blocker"])
+            self.assertIn("canonical ard heavy.lock", call("second-state", 14, state=work / "other-lock",
+                                                          **mode)["blocker"])
+            self.assertEqual((work / "launch-count").read_text().splitlines(), ["native route probe mock"])
+
+    def test_ard_route_probe_stop_and_copy_or_store_failure(self):
+        for verb, expected in (("no-preview", 13), ("refused", 13), ("timeout", 13), ("wrong_arrival", 13),
+                               ("input", 14), ("copy-dirty", 14), ("store-dirty", 14)):
+            with self.subTest(verb=verb), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                call = Ard().runner(work)
+                markers = work / "Games/Arcanum-dev/state"
+                (markers / build.SECOND_ATTEMPT).write_text(
+                    f"{probe.SECOND_BUILD} {build.FIRST_ATTEMPT_PLAN_SHA256}\n")
+                report = call("probe", expected, outcome=verb, command="s5-route-probe")
+                self.assertEqual(report["outcome"], "route_probe_stopped" if expected == 13 else "invalid")
+                if verb == "no-preview":
+                    self.assertNotIn("order", report["attempt"])
+                self.assertEqual(report["attempt"]["cleanup"], "verified")
+                self.assertFalse((work / "probe/candidate").exists())
+
+
 class Receipts(unittest.TestCase):
     def test_native_sequence_and_cross_mode_refusal(self):
         calls = []
@@ -218,9 +402,11 @@ class Receipts(unittest.TestCase):
         self.assertEqual(log["states"][-1]["tile"], build.TARGET)
         with self.assertRaisesRegex(build.guard.Blocked, "ordinary"):
             build.Receipt(HEAD, {}, OLD_METADATA, lambda: None).feed(b'ARC_SCENARIO {"event":"identity"}\n')
+        with self.assertRaisesRegex(build.guard.Blocked, "route probe"):
+            build.Receipt(HEAD, {}, OLD_METADATA, lambda: None).feed(b'ARC_ROUTE_PROBE {"event":"identity"}\n')
         invalid = build.Receipt(HEAD, {}, OLD_METADATA, lambda: None)
         invalid.event(identity(HEAD))
-        with self.assertRaisesRegex(build.guard.Blocked, "unverified no-save"):
+        with self.assertRaisesRegex(build.guard.Blocked, "path failure trace missing"):
             invalid.event(terminal("fixture_stopped", "fixture_wrong_arrival", save=False))
 
     def test_wrong_seed_or_unsafe_state_refuses_before_permit(self):
@@ -275,7 +461,8 @@ class Ard(unittest.TestCase):
         py = work / "bin/python3"
         py.write_text(f"#!{sys.executable}\nimport runpy, sys\n"
                       f"run = runpy.run_path({str(Path(__file__).resolve())!r})\n"
-                      "raise SystemExit(run['synthetic_ard_child'](sys.argv[1:]))\n")
+                      "key = 'synthetic_probe_child' if 'deck_route_probe.py' in sys.argv[5] else 'synthetic_ard_child'\n"
+                      "raise SystemExit(run[key](sys.argv[1:]))\n")
         py.chmod(0o700)
         env = dict(os.environ, PATH=str(py.parent) + os.pathsep + os.environ["PATH"], PYTHONDONTWRITEBYTECODE="1",
                    ARD_ROOT=str(work), ARD_STATE=str(markers), ARD_CONFIG=str(work / "absent-config"),
@@ -283,8 +470,9 @@ class Ard(unittest.TestCase):
                    ARD_PROTECTED=str(work / "unmounted"), ARD_BACKUPS=str(work / "backups"),
                    SYNTHETIC_ARD_ROOT=str(work))
 
-        def call(name, code, *flags, sha=HEAD, outcome="", state=markers, store="store"):
-            args = [ROOT / "tools/deck/ard", "s5-fixture-build", "--engine", work / "engine", "--sha", sha,
+        def call(name, code, *flags, sha=HEAD, outcome="", state=markers, store="store", command="s5-fixture-build"):
+
+            args = [ROOT / "tools/deck/ard", command, "--engine", work / "engine", "--sha", sha,
                     "--fixture", work / "fixture", "--out", work / name, *flags]
             if store is not None:
                 args += ["--store", work / store]
@@ -330,6 +518,17 @@ class Ard(unittest.TestCase):
             self.assertIn("already attempted", call("replay", 10, sha="c" * 40)["blocker"])
             self.assertIn("canonical ard heavy.lock", call("alternate-state", 10, state=work / "other-lock")["blocker"])
             self.assertEqual((work / "launch-count").read_text(), "synthetic\n")
+
+    def test_physical_fixture_mode_frozen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            call = self.runner(work)
+            self.assertFalse(build.fixture_build_reviewed_for_launch())
+            self.assertEqual(call("dry", 11, "--preflight-only", outcome="frozen")["outcome"], "preflight_only")
+            self.assertIn("fixture builder launch is frozen", call("frozen", 10, outcome="frozen")["blocker"])
+            self.assertFalse((work / "frozen").exists())
+            self.assertFalse((work / "launch-count").exists())
+            self.assertFalse((work / "Games/Arcanum-dev/state" / build.SECOND_ATTEMPT).exists())
 
     def test_store_required_for_launch_and_dry_run_without_reservation(self):
         with tempfile.TemporaryDirectory() as tmp:

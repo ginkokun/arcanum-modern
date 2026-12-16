@@ -148,12 +148,22 @@ with tempfile.TemporaryDirectory(prefix="mrv839-no-assets-") as directory:
     scroll_api += scroll[scroll.index("enum { SCROLL_BENCH_DIRECTIONS"):scroll.index("bool scroll_bench_active")]
     engine = SCENARIO.read_text()
     structures = engine[engine.index("typedef struct {"):engine.index("// This clock")]
-    guards = engine[engine.index("static bool scenario_ok(void)"):engine.index("static void scenario_emit_boundary")]
+    guards = engine[engine.index("static bool scenario_ok(void)\n{"):engine.index("static void scenario_emit_boundary")]
     body = engine[engine.index("static int scenario_exit(void)"):engine.rindex("#endif")]
     align_case = Path(__file__).with_name("align.c").read_text()
     fixture.write_text(prefix + PARSER.read_text() + scroll_api
-                       + '''typedef struct { bool saved, save_invoked; } FixtureBuild;
-typedef struct { int unused; } FixtureState;
+                       + '''#define LOCATION_GET_X(v) ((v)&0xFFFFFFFF)
+#define LOCATION_GET_Y(v) (((v) >> 32) & 0xFFFFFFFF)
+typedef struct { int64_t tile; int offset_x, offset_y; } FixtureState;
+typedef struct { int unused; } BenchPathTrace;
+typedef struct { FixtureState last; BenchPathTrace preview; bool saved, save_invoked; } FixtureBuild;
+typedef struct { int unused; } RouteProbe;
+static BenchPathTrace path_bench_trace_latest(void) { return (BenchPathTrace){0}; }
+static void path_bench_trace_end(void) {}
+static void fixture_trace_json(const BenchPathTrace* trace) { (void)trace; }
+static bool route_probe_valid_stop(const char* reason) { (void)reason; return false; }
+static const char* route_probe_step(RouteProbe* probe, const FixtureState* st, uint64_t now, uint64_t deadline, bool* done)
+{ (void)probe;(void)st;(void)now;(void)deadline;(void)done;return "unexpected_probe"; }
 static bool fixture_valid_stop(const char* reason) { (void)reason; return false; }
 static bool modern_autosave_bench_fixture_requested(void) { return false; }
 static bool fixture_state(FixtureState* s) { (void)s; return false; }
