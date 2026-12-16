@@ -83,8 +83,11 @@ A pack/manifest failure, changed source, or a mismatch between a verified pin
 and paint still prevents HD publication. The 128 MiB live group cap and 64
 actor pin slots are unchanged; nothing is persisted. The second stage evicts only
 the oldest complete groups with no actor pin or other live reference, and only
-when their space can satisfy the requested group. The verified source can
-reload an evicted group. A separate bounded original-only action record keeps the
+when their space can satisfy the requested group. Under pressure the selected
+PNGs must pass the existing capped decoder before any eviction; validation
+does not retain decoded pixels. A draw batch holds the groups it prepared
+until dispatch ends. The verified source can reload an evicted group;
+temporary capacity refusals can be retried by a new action. A separate bounded original-only action record keeps the
 choice across ART cache eviction and pressure relief until an action/palette
 change or owner release. If those records saturate, active HD actor pins and
 scenery remain usable; untracked actor actions stay original until reset.
@@ -101,7 +104,12 @@ owner reuse and saturation/reset. The real live-budget fixture visits ten
 16 MiB decoded groups across ten software presents under the standard 128 MiB
 limit. It checks LRU order, adjacent replacements, live actor and external pins,
 original-only owner stability after a pin slot frees, and Classic fallback when
-a pinned source changes. This is not device or full-game acceptance.
+a pinned source changes. Mixed queued tests cover corrupt and disappearing
+images, an insufficient reclaimable total, and later admission of a different
+actor without switching the first action. A one-byte-headroom fixture checks
+sound and corrupt PNGs, plus an ART change after validation, when even source
+metadata needs reclaim. This is not
+device or full-game acceptance.
 
 ## Live-store smoke (synthetic only, Linux x64)
 

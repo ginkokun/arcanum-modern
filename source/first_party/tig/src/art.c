@@ -421,6 +421,7 @@ int tig_art_init(TigInitInfo* init_info)
 void tig_art_exit(void)
 {
 #ifdef ARC_HD_SLICE
+    hd_static_cancel();
     hd_action_clear();
 #endif
     if (tig_art_initialized) {
@@ -540,14 +541,14 @@ void sub_5022D0(void)
 }
 
 #ifdef ARC_HD_SLICE
-/* Queue preflight only. Cache eviction before dispatch means original ART. */
+/* Batch preflights hold verified groups through dispatch; other callers use the cache only. */
 void tig_art_prepare_static(const TigArtBlitInfo *b)
 {
     if (!hd_static_enabled() || tig_art_type(b->art_id) != TIG_ART_TYPE_SCENERY
         || (b->flags & ~(TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL))) return;
     int i = sub_51AA90(b->art_id);
     if (i >= 0 && tig_art_cache_entries[i].hdr.num_frames == 1)
-        hd_group_release(tig_art_hd_begin(b->art_id, tig_art_id_palette_get(b->art_id)));
+        hd_static_hold(tig_art_hd_begin(b->art_id, tig_art_id_palette_get(b->art_id)));
 }
 #include "hd_static.inc"
 #endif
@@ -5688,8 +5689,9 @@ static HdSource* art_hd_prepare(tig_art_id_t id, int* effective_palette, int* ow
     TigPalette *effective = tig_art_cache_entries[i].palette_tbl[palette];
     if (!effective || !hdr->palette_tbl[palette] || memcmp(effective, hdr->palette_tbl[palette], sizeof(*effective))) return NULL;
     if (!hdr->hd_tried) {
-        hdr->hd_tried = true;
-        hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp, palette);
+        bool retryable = false;
+        hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp, palette, &retryable);
+        hdr->hd_tried = !retryable;
     }
     *effective_palette = palette;
     if (owner_entry) *owner_entry = i;
