@@ -92,8 +92,17 @@ verify and activate a private v1 store. Only the probe process gets its path in
 `ARC_HD_STORE`. It draws a brown 32×24 scenery marker, switches to a 64×48
 cyan/magenta diagonal pattern, then returns to Classic. A separate copy with a
 corrupt PNG must present Classic with `HD_PACK`. Two further cases compare the
-same two draws with and without a palette override. The runner checks all 12 frames
-via the real TIG window, flip and pre-present SDL software readback, not a mode bit.
+same two draws with and without a palette override. The runner checks these frames via the real TIG window, flip and pre-present
+SDL software readback, not a mode bit. A further control takes a save thumbnail
+and a BMP through the registered F12 handler, verifies both Classic reads and
+expects the next frame to retain the replacement samples without a new reject.
+
+The Classic reference runner also drives F7 recovery through the real game
+draw boundary with deterministic synthetic draws. It compares all output
+pixels after a rejected write, checks that the next supported world frame is
+HD without a pack reload (including under a tactical-mode test double), and
+checks 600 persistent unsupported frames for Classic parity and bounded
+rebuilds. It does not launch a game, use a physical display or measure timing.
 
 Expect exit 0 and one stdout JSON object with `event=synthetic_store_pass`,
 a version, both `valid` and `pair` equal to `["classic","detail","classic"]`,
