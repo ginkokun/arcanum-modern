@@ -2456,7 +2456,13 @@ static void world_zoom_sync(void)
                 SDL_Log("World zoom: unable to resize framebuffer");
             }
         }
-        if (active && zoom_failed_width) world_zoom = (float)zoom_base_width / hrp_iso_window_width_get();
+        if (active && zoom_failed_width) {
+            /* The retained raster fits the drawable on its tighter axis. Keep
+             * the result in the same normalized units as the zoom limits. */
+            float fit_x = (float)output_width / hrp_iso_window_width_get();
+            float fit_y = (float)output_height / hrp_iso_window_height_get();
+            world_zoom = scale * fminf(fit_x, fit_y);
+        }
     }
     zoom_pending = false;
 }
@@ -2473,9 +2479,12 @@ static bool world_zoom_event(SDL_Event* event)
     if(x<0 || x>1 || y<0 || y>1)return true;
     float delta=event->wheel.y;
     if(event->wheel.direction==SDL_MOUSEWHEEL_FLIPPED)delta=-delta;
-    /* Step from the zoom in use, including a clamp imposed by this display. */
+    if (delta == 0) return true;
+    /* A failed resize can leave the visible zoom outside the allowed range.
+     * Clamping a wheel step must not move opposite to that step. */
     float next = world_zoom_clamp(world_zoom * powf(1.12f, fmaxf(-8, fminf(8, delta))));
-    if (next != world_zoom) zoom_factor = next / (zoom_base_height / 720.0f);
+    if (delta > 0 ? next <= world_zoom : next >= world_zoom) return true;
+    zoom_factor = next / (zoom_base_height / 720.0f);
     world_zoom = next;
     zoom_failed_width = zoom_failed_height = 0;
     zoom_anchor_x=fmaxf(0,fminf(1,x));zoom_anchor_y=fmaxf(0,fminf(1,y));zoom_pending=true;

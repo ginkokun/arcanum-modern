@@ -121,6 +121,52 @@ static void test_display_roundtrips(void){
     assert(world_zoom==2 && zoom_factor==1 && logical_w==1720 && logical_h==720);
     puts("PASS: six dock/undock roundtrips with default and wheel zoom, visible clamp, and failed preview");
 }
+static void test_failed_aspect_wheel(void){
+    /* 1280x720 retained on 3440x1440 is letterboxed at 2x, not 2.6875x. */
+    reset_zoom(1920,1080);
+    fail_resize=true;window_w=3440;window_h=1440;world_zoom_sync();
+    assert(world_zoom==2 && zoom_factor==1 && logical_w==1280 && logical_h==720);
+    SDL_Event e={.type=1,.wheel={1720,720,0,0}};
+    int calls=resize_attempts;
+    assert(world_zoom_event(&e) && !zoom_pending);
+    world_zoom_sync();
+    assert(world_zoom==2 && zoom_factor==1 && resize_attempts==calls);
+    fail_resize=false;e.wheel.y=-1;
+    assert(world_zoom_event(&e));world_zoom_sync();
+    assert(fabsf(world_zoom-2.0f/1.12f)<.00001f && logical_w==1926 && logical_h==806);
+
+    /* A real allowed raster can be retained below the new minimum. */
+    reset_zoom(3440,1440);
+    e.wheel.y=-6;assert(world_zoom_event(&e));world_zoom_sync();
+    const float selected=zoom_factor;
+    const int rw=logical_w,rh=logical_h;
+    fail_resize=true;window_w=1280;window_h=720;world_zoom_sync();
+    const float fit=fminf(1280.0f/rw,720.0f/rh);
+    assert(fit<.5f && world_zoom==fit && zoom_factor==selected);
+    e.wheel.mouse_x=640;e.wheel.mouse_y=360;e.wheel.y=-1;
+    calls=resize_attempts;
+    assert(world_zoom_event(&e) && !zoom_pending);
+    world_zoom_sync();
+    assert(world_zoom==fit && zoom_factor==selected && resize_attempts==calls);
+    fail_resize=false;e.wheel.y=1;
+    assert(world_zoom_event(&e));world_zoom_sync();
+    assert(world_zoom==.5f && logical_w==2560 && logical_h==1440);
+
+    /* Inject a retained raster below today's minimum dimensions to exercise
+     * the symmetric case: the visible zoom is above the allowed maximum. */
+    reset_zoom(1920,1080);
+    logical_w=800;logical_h=500;
+    fail_resize=true;window_w=1280;window_h=720;world_zoom_sync();
+    assert(world_zoom==1.44f && zoom_factor==1);
+    calls=resize_attempts;
+    assert(world_zoom_event(&e) && !zoom_pending);
+    world_zoom_sync();
+    assert(world_zoom==1.44f && zoom_factor==1 && resize_attempts==calls);
+    fail_resize=false;e.wheel.y=-1;
+    assert(world_zoom_event(&e));world_zoom_sync();
+    assert(world_zoom==1.2f && logical_w==1067 && logical_h==600);
+    puts("PASS: failed cross-aspect resize fits both axes; wheel directions and zero delta do not reverse or retry");
+}
 int main(void){
     in_game=false;world_zoom_sync();assert(resizes==0 && !zoom_started);
     in_game=true;world_zoom_sync();assert(resizes==1 && logical_w==1280 && logical_h==720);
@@ -182,6 +228,7 @@ int main(void){
     puts("PASS: wheel direction, fractional steps, limits, cursor anchor, letterboxing, modal/F9 restore and allocation failure");
     fail_resize=false;
     test_display_roundtrips();
+    test_failed_aspect_wheel();
 }
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-zoom-test-') as directory:
