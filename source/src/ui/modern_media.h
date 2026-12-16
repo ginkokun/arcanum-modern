@@ -1,0 +1,27 @@
+#ifndef ARCANUM_UI_MODERN_MEDIA_H_
+#define ARCANUM_UI_MODERN_MEDIA_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef enum ModernMediaKind {
+    MODERN_MEDIA_PORTRAIT,
+    MODERN_MEDIA_ICON,
+    MODERN_MEDIA_MOVIE,
+} ModernMediaKind;
+
+/* Safe before UI initialization, including the first startup logo. */
+bool modern_media_enabled(void);
+bool modern_media_set(bool enabled);
+bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
+    char* path, size_t capacity);
+bool modern_media_movie_path(const char* path);
+#define MODERN_MEDIA_MOVIE_MAX_BYTES (512ULL * 1024 * 1024)
+
+enum {
+    MODERN_MEDIA_MOVIE_MAX_WIDTH = 3840,
+    MODERN_MEDIA_MOVIE_MAX_HEIGHT = 2160,
+};
+bool modern_media_movie_size(int width, int height);
+
+#endif /* ARCANUM_UI_MODERN_MEDIA_H_ */

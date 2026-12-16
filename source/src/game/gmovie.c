@@ -4,6 +4,7 @@
 
 #include "game/gsound.h"
 #include "game/mes.h"
+#include "ui/modern_media.h"
 
 /**
  * "movies.mes"
@@ -78,23 +79,12 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
     unsigned int movie_flags;
 
     // Presentation-only replacements live outside the campaign data and map cache.
-    char replacement[TIG_MAX_PATH] = {0};
-    SDL_PathInfo info;
-    if (SDL_strncasecmp(path, "movies\\", 7) == 0) {
-        const char* filename = path + 7;
-        size_t length = SDL_strlen(filename);
-        if (length > 4 && SDL_strcasecmp(filename + length - 4, ".bik") == 0
-            && !SDL_strchr(filename, '/') && !SDL_strchr(filename, '\\')) {
-            int written = SDL_snprintf(replacement, sizeof(replacement), "modern-ui/hd-movies/%s", filename);
-            if (written < 0 || (size_t)written >= sizeof(replacement)
-                || !SDL_GetPathInfo(replacement, &info) || info.type != SDL_PATHTYPE_FILE) {
-                replacement[0] = '\0';
-            }
-        }
-    }
+    char replacement[TIG_MAX_PATH];
+    bool replaced = SDL_strncasecmp(path, "movies\\", 7) == 0
+        && modern_media_path(MODERN_MEDIA_MOVIE, path + 7, 0, replacement, sizeof(replacement));
 
     // The movie player needs a physical path, including for archived movies.
-    if (!*replacement && !tig_file_extract(path, temp_path)) return;
+    if (!replaced && !tig_file_extract(path, temp_path)) return;
 
     // Lock game sound system to ensure exclusive audio access during movie
     // playback.
@@ -121,7 +111,7 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
 
     // Play the movie. This is a blocking call, which will return when movie
     // playback ends.
-    if (!*replacement) {
+    if (!replaced) {
         tig_movie_play(temp_path, movie_flags, sound_track);
     } else if (tig_movie_play(replacement, movie_flags, sound_track) != TIG_OK
         && tig_file_extract(path, temp_path)) {

@@ -40,6 +40,8 @@ set(SRCS
     "src/game/modern_autosave.h"
     "src/game/modern_save_directory.c"
     "src/game/modern_save_directory.h"
+    "src/ui/modern_media.c"
+    "src/ui/modern_media.h"
     "src/ui/modern_movie.c"
     "src/ui/modern_movie.h"
     "src/ui/modern_graphics.c"
@@ -395,6 +397,31 @@ add_custom_command(TARGET arcanum-ce POST_BUILD
 
 add_executable(check-utf8-files EXCLUDE_FROM_ALL "../tools/check-utf8-files.c")
 target_link_libraries(check-utf8-files PRIVATE ${TIG_LIBRARY})
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    set(media_includes "${CMAKE_CURRENT_BINARY_DIR}/replacement_paths.inc")
+    set(movie_request "${CMAKE_CURRENT_BINARY_DIR}/replacement_movie_request.inc")
+    add_custom_command(OUTPUT "${media_includes}" "${movie_request}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tests/replacement_media/extract.py" "${media_includes}" "${movie_request}"
+        DEPENDS "../tests/replacement_media/extract.py" "src/ui/modern_ui.c" "src/game/gmovie.c"
+        VERBATIM)
+    add_executable(check-replacement-media EXCLUDE_FROM_ALL
+        "../tests/replacement_media/probe.c" "src/ui/modern_media.c" "${media_includes}")
+    target_include_directories(check-replacement-media PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(check-replacement-media PRIVATE SDL3::SDL3)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(check-replacement-movie EXCLUDE_FROM_ALL
+            "../tests/replacement_media/movie_probe.c" "src/ui/modern_media.c" "${movie_request}")
+        target_include_directories(check-replacement-movie PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
+        target_link_libraries(check-replacement-movie PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
+        add_dependencies(check-replacement-movie arcanum-ffmpeg)
+    endif()
+    if(UNIX)
+        target_link_libraries(check-replacement-media PRIVATE m)
+    endif()
+endif()
+
 add_executable(check-name-input EXCLUDE_FROM_ALL "../tools/check-name-input.c")
 target_link_libraries(check-name-input PRIVATE ${TIG_LIBRARY})
 # Native housing checks operate only on a marked disposable game copy.

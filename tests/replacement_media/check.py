@@ -1,0 +1,69 @@
+"""Run the replacement-media probe in a private, disposable synthetic fixture."""
+
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+
+root = Path(__file__).resolve().parents[2]
+probe = Path(sys.argv[1]).resolve()
+
+
+def png(width, height, red):
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    rgba = bytes((red, 0, 0, 255))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(
+        b"IDAT", zlib.compress((b"\x00" + rgba * width) * height)) + chunk(b"IEND", b"")
+
+
+with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
+    fixture = Path(directory)
+    ui = fixture / "modern-ui"
+    ui.mkdir()
+
+    def bench():
+        return json.loads(subprocess.check_output([sys.executable, "-B", root / "tools/bench/media_report.py", fixture]))
+
+    assert bench() == {"replacement_files": {"icons": 0, "portraits": 0, "movies": 0}}
+    for folder in ("hd-icons", "hd-portraits", "hd-movies"):
+        (ui / folder).mkdir()
+    (ui / "settings.ini").write_bytes(b"TextScale=125\nButtonTextScale=75\nGameEncoding=utf-8\n")
+    (ui / "graphics.ini").write_bytes(b"Intro=1\nLogos=1\n")
+    original_settings = {p: p.read_bytes() for p in (ui / "settings.ini", ui / "graphics.ini")}
+
+    (fixture / "ok-icon.png").write_bytes(png(1, 1, 0x42))
+    (fixture / "ok-portrait.png").write_bytes(png(1, 1, 0x55))
+    (fixture / "ok-movie.bik").write_bytes(b"Valid synthetic backend marker")
+    for kind in ("icon.png", "portrait.png", "movie.bik"):
+        (fixture / f"broken-{kind}").write_bytes(b"broken")
+    (fixture / "large-icon.png").write_bytes(png(257, 1, 0x42))
+    (fixture / "large-portrait.png").write_bytes(png(2049, 1, 0x55))
+    with (fixture / "large-movie.bik").open("wb") as stream:
+        stream.write(b"Valid synthetic backend marker")
+        stream.truncate(512 * 1024**2 + 1)
+
+    receipt = json.loads(subprocess.check_output([probe], cwd=fixture))
+    assert receipt["no_files"] == receipt["off"] == receipt["off_again"] == "original"
+    assert receipt["on"] == "replacement_where_available"
+    assert receipt["broken"] == receipt["oversized"] == "original"
+    assert (ui / "media.ini").read_bytes() == b"ReplacementMedia=off\n"
+    assert all(p.read_bytes() == saved for p, saved in original_settings.items())
+    print(json.dumps(receipt))
+
+    # Restore a valid stand-in to prove the persisted setting still wins before
+    # UI setup in a new process. No real decoder call or physical device.
+    (ui / "hd-movies/Logo.bik").write_bytes(b"Valid synthetic backend marker")
+    startup = json.loads(subprocess.check_output([probe, "startup-off"], cwd=fixture))
+    assert startup == {"startup_movie": "original", "ui_initialized": False}
+    print(json.dumps(startup))
+
+    (ui / "hd-icons/not-a-file").mkdir()
+    (ui / "hd-portraits/second.png").write_bytes(png(1, 1, 0x55))
+    assert bench() == {"replacement_files": {"icons": 1, "portraits": 2, "movies": 1}}
+    print(json.dumps(bench()))

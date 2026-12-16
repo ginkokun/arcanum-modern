@@ -8,17 +8,22 @@
 #define STBI_MAX_DIMENSIONS 8192
 #include "../../third_party/stb/stb_image.h"
 
-static unsigned char* portrait_image_load(const char* path,int* width,int* height)
+static unsigned char* portrait_image_load_bounded(const char* path, int* width, int* height, int max_dimension)
 {
     SDL_PathInfo info;
     if(!SDL_GetPathInfo(path,&info) || info.type!=SDL_PATHTYPE_FILE || info.size>64*1024*1024)return NULL;
     size_t length;void* bytes=SDL_LoadFile(path,&length);
     if(!bytes)return NULL;
     int channels,w,h;unsigned char* pixels=NULL;
-    if(length<=64*1024*1024 && stbi_info_from_memory(bytes,(int)length,&w,&h,&channels)
-        && w>0 && h>0 && w<=8192 && h<=8192 && (int64_t)w*h<=24*1024*1024)
+    if (length <= 64 * 1024 * 1024 && stbi_info_from_memory(bytes, (int)length, &w, &h, &channels)
+        && w > 0 && h > 0 && w <= max_dimension && h <= max_dimension && (int64_t)w * h <= 24 * 1024 * 1024)
         pixels=stbi_load_from_memory(bytes,(int)length,width,height,&channels,4);
     SDL_free(bytes);return pixels;
+}
+
+static unsigned char* portrait_image_load(const char* path, int* width, int* height)
+{
+    return portrait_image_load_bounded(path, width, height, 8192);
 }
 
 typedef struct PortraitColor {unsigned char r,g,b;} PortraitColor;
