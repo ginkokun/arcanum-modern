@@ -104,6 +104,26 @@ if(ARC_BENCH)
         set(revision unknown)
     endif()
     target_sources(tig PRIVATE src/bench_trace.c)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_compile_definitions(tig PUBLIC ARC_BENCH_SCENARIO_LINUX)
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND SDL_X11)
+        find_package(X11 REQUIRED)
+        target_sources(tig PRIVATE src/bench_x11.c)
+        target_include_directories(tig PRIVATE "${X11_X11_INCLUDE_PATH}")
+        target_compile_definitions(tig PRIVATE ARC_BENCH_X11)
+
+        set(escape_tests "${CMAKE_SOURCE_DIR}/../tests/bench_x11")
+        set(escape_ui "${CMAKE_SOURCE_DIR}/src/ui")
+        add_custom_command(OUTPUT welcome.inc
+            COMMAND python3 "${escape_tests}/extract.py" welcome.inc
+            DEPENDS "${escape_tests}/extract.py" "${escape_ui}/modern_ui.c" "${escape_ui}/modern_tutorial.inc"
+            VERBATIM)
+        add_executable(check-bench-x11 EXCLUDE_FROM_ALL "${escape_tests}/probe.c" welcome.inc)
+        target_include_directories(check-bench-x11 PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+        target_compile_definitions(check-bench-x11 PRIVATE ARC_BENCH ARC_BENCH_X11)
+        target_link_libraries(check-bench-x11 PRIVATE SDL3::SDL3 X11::X11)
+    endif()
     target_compile_definitions(tig PUBLIC ARC_BENCH PRIVATE "ARC_BENCH_BUILD=\"${revision}/$<CONFIG>\"")
 endif()
 

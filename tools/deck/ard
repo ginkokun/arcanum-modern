@@ -462,6 +462,21 @@ cmd_drop() {
     say "removed worktree $name and branch $br (evidence kept in $ARD_STATE/evidence)"
 }
 
+# The pinned options follow the caller's, so that they win; the protected list only grows.
+cmd_deck_check() {
+    require_test_install
+    local -a pinned=(--lock "$ARD_STATE/heavy.lock" --install "$(test_install)") extra
+    IFS=: read -r -a extra <<< "$ARD_PROTECTED"
+    local path
+    for path in "$ARD_GAME" "$ARD_BACKUPS" "${extra[@]}"; do
+        if [[ -n "$path" ]]; then pinned+=(--protected "$path"); fi
+    done
+    local entry tool
+    entry=$(readlink -f -- "${BASH_SOURCE[0]}")
+    tool=$(realpath -- "$(dirname -- "$entry")/../bench/deck_check.py")
+    exec python3 -I -B -X pycache_prefix=/dev/null "$tool" "$@" "${pinned[@]}" --ard-entry "$entry"
+}
+
 cmd_status() {
     echo "worktrees:"; git -C "$ARD_REPO" worktree list | sed 's/^/  /'
     if [[ -n "$ARD_TEST_ROOT" && -f "$ARD_TEST_ROOT/deploy-history.tsv" ]]; then
@@ -500,6 +515,7 @@ usage: ard <command> [args]
   upstream-branch [wt]         pr/<name>: task commits rebased onto upstream (no push)
   drop <wt> [--force]          remove a task worktree and its branch
   play-test [args]             run the test install for manual acceptance
+  deck-check [args]            isolated no-input native scenario (see deck_check.py --help)
   status                       worktrees, deployments, disk, locks
 EOF
 }
@@ -522,6 +538,7 @@ case "$cmd" in
     upstream-branch) cmd_upstream_branch "$@" ;;
     drop) cmd_drop "$@" ;;
     play-test) cmd_play_test "$@" ;;
+    deck-check) cmd_deck_check "$@" ;;
     status) cmd_status ;;
     ""|-h|--help|help) usage ;;
     *) usage; exit 2 ;;

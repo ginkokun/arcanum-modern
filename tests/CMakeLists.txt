@@ -36,7 +36,7 @@ foreach(name IN ITEMS
     ce_spell_cost ce_stun ce_text ce_waiting combat_binding combat_defaults
     combat_diagnostics combat_exit combat_feedback combat_hover combat_music
     combat_resources companion_movement companion_traps crash_report creation_controls
-    creation_draft creation_navigation critical_ui ctest_registry
+    creation_draft creation_navigation critical_ui ctest_registry deck_check deck_ingress
     dependency_source_packages dialog_camera dialog_mouse_release display_config
     ffmpeg_download floating_health follow_input follower_commands follower_lifetime
     follower_limit follower_pickup follower_references follower_roster footstep_range
@@ -108,6 +108,8 @@ native_test(engine tests/test_gamepad.c "${ENGINE_DIR}/check-gamepad")
 native_test(engine tests/test_save_directory.c "${ENGINE_DIR}/check-save-directory")
 native_test(engine check-name-input "${ENGINE_DIR}/check-name-input")
 native_test(bench tests/hd_slice/bench_trace_test.c "${BENCH_DIR}/check-bench-trace")
+
+native_test(bench tests/bench_x11/probe.c "${BENCH_DIR}/first_party/tig/check-bench-x11")
 
 # The HD group driver also invokes static_family.py and actor.py.
 set(tig "${HD_DIR}/first_party/tig")

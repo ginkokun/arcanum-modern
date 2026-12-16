@@ -28,7 +28,7 @@ player installation. The existing per-platform CI jobs remain independent.
 | --- | --- |
 | engine | `ENGINE_DIR` (build/linux-x64): check-gamepad, check-save-directory, check-name-input, check-classic-ref and renaissance-launcher-ui |
 | hd | `HD_DIR` (build/hd, ARC_HD_SLICE=ON): check-classic-ref, check-hd-source, check-hd-manifest, check-hd-provenance, check-hd-group; `PLAN_DIR` (build/source-plan): WorldED arc-hd target including arc-hd.py and arc-hd-export.py. The synthetic visual-panel check builds its probes. |
-| bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref and check-bench-trace |
+| bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref, check-bench-trace and first_party/tig/check-bench-x11 |
 | worlded | `WORLDED_DIR` (build/worlded): WorldED with GUI and BUILD_TESTING enabled. Use its build directory containing the CLI and Qt test executables and arc-hd.py (HD case on Unix). |
 | package | `LINUX_ZIP` (dist/ArcanumModern-linux-x64.zip) with `LAUNCHER_TESTS` (build/launcher/launcher-tests-linux) and matching `LINUX_SOURCES_ZIP` (dist/ArcanumModern-dependency-sources-linux-x64.zip); `WINDOWS_ZIP` (dist/ArcanumModern-windows-x64.zip): portable package without game data, not the installer |
 | go | Local Go 1.24+; optional real installation and download inputs unset |
@@ -42,6 +42,92 @@ Use the [Deck CI](../.github/workflows/deck-ci.yml) build recipes with separate
 output directories for the three engine configurations. The Windows installer
 test (`test-windows-setup.ps1`) is intentionally release-runner-only, never an
 installation step in this suite.
+
+## In-engine S5 scenario (MRV-839)
+
+In an isolated **Linux ARC_BENCH + ARC_HD_SLICE** build, the driver can set
+`ARC_BENCH_SCENARIO` to an LF-terminated ASCII file (maximum 2048 bytes and
+16 commands). The entire file is read and hashed before the engine or window
+starts. Example:
+
+```text
+load
+still 4
+pan -100 0
+still 4
+pan 0 0
+end
+```
+
+The first and last commands are `load` and `end`; at least one still is
+required. Each still lasts 1–30 seconds (60 seconds total); pan coordinates
+are signed offsets from the first gameplay sample, confined to ±200 pixels
+per axis. Pan uses the existing arrow scroll function with unchanged rates
+and camera bounds, and refuses overshoot or a step left unfinished after
+five seconds. The overall engine budget is 120 seconds; the supervising
+driver must also enforce its external process deadline for blocking engine
+operations. The mode requires only the internal launcher flag, the
+receipted isolated test installation, `modern-ui/tutorial/dismissed-v1`,
+an independent save copy at `/private/modules`, and the ordinary bench
+fixture configuration: native UI, borderless mode, no intro/logos or map
+generation, and no follow-camera. The mode does not write those settings.
+No exclusive display mode is applied; transient autosaves and mouse-edge
+scrolling are disabled during the diagnostic.
+
+Lines prefixed `ARC_SCENARIO ` are JSON. Identity reports the build and
+scenario hashes, SDL X11 mode, and own window in pixels. Boundaries report
+index, command, generation, origin, zoom, logical size, scrolling flag, and
+the cumulative S1 counters; compute each delta within its generation and
+do not combine menu counts with gameplay. `scenario_exit` requires `end`
+and successful ordinary teardown; it is not a player's quit. Any read
+keyboard or mouse-button event invalidates the run without recording the
+input payload. Leave `ARC_BENCH_X11_ESCAPE` unset and SDL event logging
+off (`SDL_EVENT_LOGGING` unset or 0); the scenario refuses to start otherwise.
+Other interactive events (wheel, gamepad actions, text,
+touch, or close) also invalidate it. Absence of an exit record is not a pass.
+
+```sh
+python3 -B tests/bench_scenario/check.py
+python3 -B tests/bench_scenario/check.py /absolute/path/to/bench/arcanum-ce
+```
+
+The second command enters only malformed/missing-fixture refusal paths.
+The first exercises the actual parser and normal-menu load seam with
+test doubles. Neither command starts the game or proves physical S5
+replays, HD performance, KDE input, save acceptance or player quit.
+
+## S5 passive Escape probe (MRV-837)
+
+On Linux with SDL X11 development headers, Xvfb and xauth:
+
+```sh
+cmake -S source -B build/bench -DARC_BENCH=ON
+cmake --build build/bench --target check-bench-x11
+probe=build/bench/first_party/tig/check-bench-x11
+"$probe"
+timeout 20s xvfb-run -a -s '-screen 0 640x480x24 -nolisten tcp' "$probe" --private-xvfb
+```
+
+The first command running the probe tests filtering and dummy-video exclusion
+without a display. Only run the second in private Xvfb. It creates its own
+SDL window and child, rejects a mismatched fixture target, sends an Escape
+pair to each separately, counts one SDL KEY_DOWN and exercises the extracted
+welcome key branch and next menu tick. JSON and exit 0 mean success;
+a failed assertion exits 1, bad arguments 2. This does not test the real
+driver, the whole UI, a Deck, or save loading.
+
+Only `ARC_BENCH_X11_ESCAPE=1` in a Linux X11 bench process arms the SDL
+X11 hook. Leave unset to disable. The observer ABI is ten unsigned 64-bit
+symbols prefixed `bench_x11_`: `window` (nonzero only while armed),
+`escape_code`, `count`, `other_count`, `last_ns` (SDL ticks),
+`last_window`, `last_code`, `last_state`, `last_sent` (X send_event),
+`last_serial`. A different XID on that SDL connection contributes only an
+aggregate Escape count. No other keys are recorded. Require a matching
+window and code, both counts initially zero, and stable snapshots; reject
+ambiguity or multiple hits. A hit means ingress before SDL filtering, not
+enqueue or UI dispatch. Match the SDL window, KEY_DOWN, subsequent menu
+heartbeat and actual invite state separately; a missing log alone proves
+nothing. Do not install a second SDL X11 hook.
 
 ## HD sanitizers
 
@@ -101,3 +187,26 @@ It prints JSON with a checked-line count and 1-based line numbers per file.
 Exit 0 means clean, 1 means format the reported lines, 2 means the check failed.
 Deck CI uses the PR merge base, the push's previous SHA, or the first parent on
 manual dispatch. Deletions and untouched context do not need reformatting.
+
+For upstream syncs preserve merge history (no squash). In a full checkout, use
+the same fixed public source as CI, never a URL or revision from the PR:
+
+```sh
+git fetch --no-tags --no-recurse-submodules https://github.com/adraenor/arcanum-modern.git \
+  +refs/heads/main:refs/i4/upstream-main &&
+python3 tools/check-changed-format.py "$(git merge-base origin/deck/workflow HEAD)" \
+  --upstream refs/i4/upstream-main
+```
+
+Check JSON `mode`, `upstream_base` (U, the unique common ancestor of HEAD and
+fetched main) and `exempt_lines`. Reviewers match U to the intended sync SHA.
+In `sync` mode only same-path upstream lines aligned at the same head positions
+are exempt. New resolutions, later edits, copies and moves still count; ambiguous
+duplicate alignments and crossed lines may conservatively require formatting.
+The move guard matches ordered occurrences within intervals bounded by
+unambiguous common anchors in BASE, HEAD and U. Repeated lines cannot borrow
+a match from across an anchor. Where a same-path alignment is ambiguous, keep
+the BASE additions in the check.
+Multiple best ancestors are an error (exit 2). With no common history, or U
+already in BASE, the check is `ordinary`. If fetch fails, omit `--upstream` as
+CI does: all changed lines are checked even if a stale ref exists.

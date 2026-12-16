@@ -33,6 +33,9 @@ void scroll_speed_set(ScrollSpeed value);
 ScrollSpeed scroll_speed_get(void);
 void scroll_start(int direction);
 void scroll_stop(void);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool scroll_bench_active(void);
+#endif
 void scroll_by(int64_t dx, int64_t dy);
 void scroll_fps_set(int fps);
 void scroll_distance_set(int distance);
