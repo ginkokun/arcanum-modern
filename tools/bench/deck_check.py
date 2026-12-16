@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import signal
@@ -439,33 +440,65 @@ def device_runs(args, report, spec, package, conn):
     report["success"] = not different
 
 
-def alignment_attempt_slot(args, *, reserve=False):
-    """Call under the ard heavy lock; a reserved attempt is never reused."""
-    need(re.fullmatch(r"[a-f0-9]{40}", args.sha), "alignment reservation needs full build SHA")
+def alignment_home():
+    # The OS account, never HOME or an ard environment/config override.
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+@contextmanager
+def run_lock(args):
+    if not args.align_evidence_only:
+        with args.lock.open("rb") as lock:
+            yield lock, None
+        return
+    home = alignment_home()
+    components = ("Games", "Arcanum-dev", "state")
+    canonical = home.joinpath(*components, "heavy.lock")
+    need(home.is_absolute() and home.resolve() == home and args.lock == canonical,
+         "alignment diagnostic requires the canonical ard heavy.lock")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    state = os.open(home, flags)
+    try:
+        for folder in ("", *components):
+            if folder:
+                subdir = os.open(folder, flags, dir_fd=state)
+                os.close(state)
+                state = subdir
+            meta = os.fstat(state)
+            need(meta.st_uid == os.getuid() and meta.st_mode & 0o022 == 0,
+                 "unowned or writable canonical alignment state")
+        lock = os.open(canonical.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
+        with os.fdopen(lock, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            need(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                 and info.st_nlink == 1 and info.st_mode & 0o022 == 0,
+                 "invalid canonical alignment lock")
+            yield stream, state
+    finally:
+        os.close(state)
+
+
+def alignment_attempt_slot(args, state, *, reserve=False):
+    """Call under the canonical heavy lock; a reserved attempt is never reused."""
+    need(state is not None and re.fullmatch(r"[a-f0-9]{40}", args.sha), "alignment reservation needs full build SHA")
     marker = args.lock.with_name(f".s5-align-attempt-{args.sha}")
     protected = [Path(p).resolve() for p in args.protected]
     inputs = [p for p in (args.engine, args.install, args.fixture, args.store, args.out) if p is not None]
     need(not any(guard.overlaps(marker, p) for p in protected + inputs), "unsafe alignment reservation location")
     need(not guard.mount_source(marker.parent).startswith("/dev/mmcblk"), "alignment state is on SD/MMC")
-    parent = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        info = os.fstat(parent)
-        need(info.st_uid == os.getuid() and info.st_mode & 0o022 == 0, "unowned or writable alignment state directory")
-        try:
-            os.stat(marker.name, dir_fd=parent, follow_symlinks=False)
-        except FileNotFoundError:
-            pass
-        else:
-            raise Blocked("alignment diagnostic already attempted for this build")
-        if reserve:
-            fd = os.open(marker.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
-            with os.fdopen(fd, "wb") as stream:
-                stream.write((args.sha + "\n").encode("ascii"))
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.fsync(parent)
-    finally:
-        os.close(parent)
+        os.stat(marker.name, dir_fd=state, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        raise Blocked("alignment diagnostic already attempted for this build")
+    if reserve:
+        fd = os.open(marker.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=state)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write((args.sha + "\n").encode("ascii"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.fsync(state)
 
 
 def alignment_run(args, report, spec, package, conn):
@@ -595,14 +628,14 @@ def main(argv=None):
         args.out, inputs, args.lock = check_paths(args.out, inputs | {"tool": BENCH.parents[1]}, args.lock, args.protected)
         for key in ("engine", "fixture", "install", "store"):
             setattr(args, key, inputs.get(key))
-        with args.lock.open("rb") as lock:
+        with run_lock(args) as (lock, state):
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as error:
                 raise Blocked("another heavy job holds the lock") from error
             spec, package, conn, report["identity"] = preflight(args)
             if args.align_evidence_only:
-                alignment_attempt_slot(args)
+                alignment_attempt_slot(args, state)
             args.out.mkdir(mode=0o700)
             created = True
             if args.preflight_only:
@@ -610,7 +643,7 @@ def main(argv=None):
             elif args.align_evidence_only:
                 # After validated arguments and preflight, before any launch
                 # preparation, and still holding the same heavy lock.
-                alignment_attempt_slot(args, reserve=True)
+                alignment_attempt_slot(args, state, reserve=True)
                 alignment_run(args, report, spec, package, conn)
             else:
                 device_runs(args, report, spec, package, conn)

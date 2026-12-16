@@ -13,6 +13,11 @@ WINDOW = (3440, 1440)
 LOGICAL = (1720, 720)
 REFERENCE = (244272, -3487068)
 PREPARATION = frozenset(("observe", "align", "settle"))
+# Native bench_scenario_align.inc and its wrapper in bench_scenario.inc.
+ALIGNMENT_STOPS = frozenset(("align_camera_drift", "align_distance_limit", "align_edge_blocked",
+                             "align_invalid_origin", "align_no_exact_route", "align_no_progress", "align_overshoot",
+                             "align_route_allocation_failed", "align_scroll_unavailable", "align_time_limit",
+                             "align_wrong_reference", "align_wrong_step"))
 MAX_LOG = 64 * 1024 * 1024
 MAX_LINE = 16 * 1024
 NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
@@ -246,7 +251,8 @@ class Receipt:
         if self.plan.alignment_evidence:
             require(clean_input, "unexpected input in alignment diagnostic")
             if row["outcome"] == "invalid" and row["reason"].startswith("align_"):
-                require("align_start" in self.record, "alignment stop without a verified start")
+                require(aligning, "alignment stop outside active alignment")
+                require(row["reason"] in ALIGNMENT_STOPS, "unknown native alignment stop reason")
                 require(row["reason"] != "align_wrong_step" or "align_mismatch" in row,
                         "alignment mismatch evidence missing")
                 self.record["alignment_stop"] = row["reason"]

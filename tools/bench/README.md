@@ -110,8 +110,10 @@ CHECKOUT/tools/deck/ard deck-check --align-evidence-only --engine CHECKOUT --sha
 ```
 
 For the authorized diagnostic only, omit `--preflight-only` and use a
-different new private output. Under the existing ard heavy lock, a
-non-preflight call atomically reserves that full build SHA after argument and
+different new private output. This mode alone uses the OS account's canonical
+`~/Games/Arcanum-dev/state/heavy.lock`, with owned, non-symlink components. A
+custom `ARD_STATE`, `HOME` or `--lock` cannot move its reservation. Under that
+same pinned heavy lock, a non-preflight call reserves the full build SHA after argument and
 preflight validation and after creating its new output, but before any
 launch preparation. The marker is retained in the private ard state alongside
 the lock, even on an interrupted or failed attempt. Preflight never consumes
@@ -122,9 +124,11 @@ Output is stdout and `alignment-report.json`, with scope separate from S5.
 Use the mode-specific exit codes:
 
 - **4 / align_reached:** exact reference, stopped scrolling and verified end.
-- **5 / align_stopped:** verified live, pre-stop alignment failure with zero
-  counted input, a known alignment start and the complete payload for
-  `align_wrong_step`; no measurements. Keep the primary engine reason.
+- **5 / align_stopped:** a known native alignment failure in the active
+  alignment phase, received before the stop request with zero counted input;
+  `align_wrong_step` requires the complete payload. A stop after alignment,
+  even an engine-detected camera drift, is not an alignment observation.
+  Keep the primary engine reason; no measurements.
 - **6 / invalid:** missing or untrusted receipt, another stop reason, counted
   input, bad identity/geometry, copy or cleanup failure, or another gate.
   A late scan cannot prove a diagnostic outcome. Stop without retry.

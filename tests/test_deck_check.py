@@ -339,6 +339,23 @@ class OwnedRun(unittest.TestCase):
                 (self.path / "candidate.zip").unlink()
                 shutil.rmtree(self.path / "run-1")
 
+    def test_alignment_stop_must_be_a_known_reason_during_active_alignment(self):
+        complete = alignment_events()
+        for boundary, reason, error in (
+                (6, "align_unknown", "unknown native alignment stop reason"),
+                (7, "align_camera_drift", "alignment stop outside active alignment"),
+                (8, "align_edge_blocked", "alignment stop outside active alignment"),
+                (9, "align_edge_blocked", "alignment stop outside active alignment")):
+            with self.subTest(boundary=boundary, reason=reason):
+                receipt = fixture.Receipt(ALIGNMENT, HEAD, {"steps": []})
+                with self.assertRaisesRegex(ValueError, error):
+                    receipt.feed(payload([*complete[:boundary], outcome("invalid", reason)]))
+                self.assertNotIn("alignment_stop", receipt.record)
+        valid = fixture.Receipt(ALIGNMENT, HEAD, {"steps": []})
+        valid.feed(payload(alignment_events("align_edge_blocked")))
+        valid.finish(1)
+        self.assertEqual(valid.record["alignment_stop"], "align_edge_blocked")
+
     def test_alignment_receipt_invalid_attach_or_input_and_separate_s5_runner(self):
         rows = alignment_events("align_wrong_step")
         receipt = fixture.Receipt(ALIGNMENT, HEAD, {"steps": []})
@@ -573,7 +590,7 @@ def synthetic_ard_child(args):
 
     def preflight(opts):
         assert opts.ard_entry == tool.parents[1] / "deck/ard" and opts.align_evidence_only
-        assert opts.lock == work / "state/heavy.lock"
+        assert opts.lock == work / "Games/Arcanum-dev/state/heavy.lock"
         return ALIGNMENT, package, CONN, {"package_sha256": driver.digest(package), "scenario_sha256": ALIGNMENT.digest}
 
     def launch(opts, number, plan, pkg, conn, record, deadline, package_sha):
@@ -590,7 +607,8 @@ def synthetic_ard_child(args):
         record.update(alignment_exit_verified=True, cleanup="verified", copy_tree={"valid": True})
 
     with patch.object(driver, "preflight", side_effect=preflight), patch.object(driver, "launch", side_effect=launch), \
-            patch.object(driver, "verify_inputs"), patch.object(guard, "mount_source", return_value="safe"):
+            patch.object(driver, "verify_inputs"), patch.object(guard, "mount_source", return_value="safe"), \
+            patch.object(driver, "alignment_home", return_value=work):
         return driver.main(args[5:])
 
 
@@ -598,9 +616,12 @@ class ArdAlignment(unittest.TestCase):
     def test_ard_entry_exit_codes_exclusive_mode_and_consumed_attempt(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
-            for name in ("test/install", "state", "bin", "protected", "backups", "engine", "fixture", "other-lock"):
+            for name in ("test/install", "Games/Arcanum-dev/state", "bin", "protected", "backups", "engine",
+                         "fixture", "other-lock"):
                 (work / name).mkdir(parents=True)
-            (work / "state/heavy.lock").touch()
+            markers = work / "Games/Arcanum-dev/state"
+            (markers / "heavy.lock").touch()
+            (work / "other-lock/heavy.lock").touch()
             (work / "synthetic.zip").write_bytes(b"synthetic only")
             (work / "test/install/.ard-test-install").touch()
             python3 = work / "bin/python3"
@@ -609,7 +630,6 @@ class ArdAlignment(unittest.TestCase):
                                "raise SystemExit(run['synthetic_ard_child'](sys.argv[1:]))\n")
             python3.chmod(0o700)
             test_ard = Path(driver.__file__).resolve().parents[1] / "deck/ard"
-            markers = work / "state"
             launch_count = work / "synthetic-launches"
             env = dict(os.environ, PATH=str(python3.parent) + os.pathsep + os.environ["PATH"],
                        PYTHONDONTWRITEBYTECODE="1", ARD_ROOT=str(work), ARD_STATE=str(markers),
@@ -618,10 +638,11 @@ class ArdAlignment(unittest.TestCase):
                        ARD_BACKUPS=str(work / "backups"),
                        SYNTHETIC_ARD_ROOT=str(work))
 
-            def invoke(name, code, *flags, sha=HEAD, reason=""):
+            def invoke(name, code, *flags, sha=HEAD, reason="", state=markers):
                 done = subprocess.run([test_ard, "deck-check", "--align-evidence-only", "--engine", work / "engine",
                                        "--sha", sha, "--fixture", work / "fixture", "--out", work / name, *flags],
-                                      env=dict(env, SYNTHETIC_ARD_EXIT=reason), text=True, capture_output=True, timeout=10)
+                                      env=dict(env, SYNTHETIC_ARD_EXIT=reason, ARD_STATE=str(state)),
+                                      text=True, capture_output=True, timeout=10)
                 self.assertEqual(done.returncode, code, done.stderr + done.stdout)
                 if code == 2:
                     return done
@@ -648,10 +669,51 @@ class ArdAlignment(unittest.TestCase):
             self.assertEqual(blocked["outcome"], "invalid")
             self.assertIn("already attempted", blocked["blocker"])
             self.assertEqual(launch_count.read_text().splitlines(), ["synthetic"])
+            caller_lock = invoke("alternate-cli-lock", 6, "--lock", work / "other-lock/heavy.lock")
+            self.assertIn("already attempted", caller_lock["blocker"])  # ard's pinned argument wins.
+            alternate_state = invoke("alternate-state", 6, state=work / "other-lock")
+            self.assertIn("canonical ard heavy.lock", alternate_state["blocker"])
+            self.assertEqual(launch_count.read_text().splitlines(), ["synthetic"])
             reached = invoke("reached-next-sha", 4, sha="b" * 40)
             self.assertEqual(reached["outcome"], "align_reached")
             self.assertEqual(reached["steps"], [])
             self.assertEqual(launch_count.read_text().splitlines(), ["synthetic", "synthetic"])
+
+    def test_direct_cli_rejects_noncanonical_state_and_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for name in ("Games/Arcanum-dev/state", "alternate", "protected", "engine", "fixture", "install"):
+                (root / name).mkdir(parents=True)
+            state = root / "Games/Arcanum-dev/state"
+            (state / "heavy.lock").touch()
+            alternate = root / "alternate/heavy.lock"
+            alternate.touch()
+            opts = ["--align-evidence-only", "--engine", str(root / "engine"), "--sha", HEAD,
+                    "--fixture", str(root / "fixture"), "--install", str(root / "install"),
+                    "--protected", str(root / "protected"), "--out", str(root / "not-created")]
+
+            def refused(lock):
+                out = io.StringIO()
+                with patch.object(driver, "alignment_home", return_value=root), \
+                        patch.object(guard, "mount_source", return_value="safe"), \
+                        patch.object(driver, "preflight") as preflight, redirect_stdout(out):
+                    self.assertEqual(driver.main(opts + ["--lock", str(lock)]), 6)
+                    preflight.assert_not_called()
+                self.assertEqual(json.loads(out.getvalue())["outcome"], "invalid")
+                self.assertFalse((root / "not-created").exists())
+                return json.loads(out.getvalue())["blocker"]
+
+            self.assertIn("canonical ard heavy.lock", refused(alternate))
+            state.chmod(0o777)
+            self.assertIn("writable canonical", refused(state / "heavy.lock"))
+            state.chmod(0o755)
+            state.rename(root / "preserved")
+            state.symlink_to(alternate.parent, target_is_directory=True)
+            self.assertIn("canonical ard heavy.lock", refused(state / "heavy.lock"))
+            with patch.dict(os.environ, {"HOME": str(root / "alternate"), "ARD_STATE": str(root / "alternate")}), \
+                    patch.object(driver.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(root))):
+                self.assertEqual(driver.alignment_home(), root)
+
 
 
 if __name__ == "__main__":
