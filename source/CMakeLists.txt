@@ -18,6 +18,7 @@ add_subdirectory("first_party/bink_compat" EXCLUDE_FROM_ALL)
 add_subdirectory("first_party/mss_compat" EXCLUDE_FROM_ALL)
 add_subdirectory("first_party/tig" EXCLUDE_FROM_ALL)
 include("../tools/cmake/ffmpeg.cmake")
+find_package(Threads REQUIRED)
 
 # ------------------------------------------------------------------------------
 # ARCANUM
@@ -40,6 +41,8 @@ set(SRCS
     "src/game/modern_autosave.h"
     "src/game/modern_save_directory.c"
     "src/game/modern_save_directory.h"
+    "src/ui/modern_media.c"
+    "src/ui/modern_media.h"
     "src/ui/modern_movie.c"
     "src/ui/modern_movie.h"
     "src/ui/modern_graphics.c"
@@ -360,13 +363,23 @@ target_sources(arcanum-ce PUBLIC
     ${SRCS}
 )
 
+if(ARC_BENCH AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    execute_process(COMMAND git rev-parse --verify HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE scenario_sha OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT scenario_sha MATCHES "^[0-9a-f]+$")
+        set(scenario_sha unknown)
+    endif()
+    set_property(SOURCE src/main.c APPEND PROPERTY COMPILE_DEFINITIONS "ARC_BENCH_SCENARIO_SHA=\"${scenario_sha}\"")
+endif()
+
 target_include_directories(arcanum-ce PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 
 target_link_libraries(arcanum-ce PUBLIC
     ${TIG_LIBRARY}
-    ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil
+    ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads
 )
 add_dependencies(arcanum-ce arcanum-ffmpeg)
 if(APPLE)
@@ -385,6 +398,31 @@ add_custom_command(TARGET arcanum-ce POST_BUILD
 
 add_executable(check-utf8-files EXCLUDE_FROM_ALL "../tools/check-utf8-files.c")
 target_link_libraries(check-utf8-files PRIVATE ${TIG_LIBRARY})
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    set(media_includes "${CMAKE_CURRENT_BINARY_DIR}/replacement_paths.inc")
+    set(movie_request "${CMAKE_CURRENT_BINARY_DIR}/replacement_movie_request.inc")
+    add_custom_command(OUTPUT "${media_includes}" "${movie_request}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tests/replacement_media/extract.py" "${media_includes}" "${movie_request}"
+        DEPENDS "../tests/replacement_media/extract.py" "src/ui/modern_ui.c" "src/game/gmovie.c"
+        VERBATIM)
+    add_executable(check-replacement-media EXCLUDE_FROM_ALL
+        "../tests/replacement_media/probe.c" "src/ui/modern_media.c" "${media_includes}")
+    target_include_directories(check-replacement-media PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(check-replacement-media PRIVATE SDL3::SDL3)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(check-replacement-movie EXCLUDE_FROM_ALL
+            "../tests/replacement_media/movie_probe.c" "src/ui/modern_media.c" "${movie_request}")
+        target_include_directories(check-replacement-movie PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
+        target_link_libraries(check-replacement-movie PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
+        add_dependencies(check-replacement-movie arcanum-ffmpeg)
+    endif()
+    if(UNIX)
+        target_link_libraries(check-replacement-media PRIVATE m)
+    endif()
+endif()
+
 add_executable(check-name-input EXCLUDE_FROM_ALL "../tools/check-name-input.c")
 target_link_libraries(check-name-input PRIVATE ${TIG_LIBRARY})
 # Native housing checks operate only on a marked disposable game copy.
@@ -393,7 +431,7 @@ list(REMOVE_ITEM HOUSE_CHECK_SRCS "src/main.c")
 # WorldED test copies need native inventory generation for authored NPCs.
 add_executable(worlded-native-inventory EXCLUDE_FROM_ALL "../tools/worlded/prepare_inventory.c" ${HOUSE_CHECK_SRCS})
 target_include_directories(worlded-native-inventory PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(worlded-native-inventory PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
+target_link_libraries(worlded-native-inventory PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
 if(WIN32)
     target_link_libraries(worlded-native-inventory PRIVATE shell32)
 endif()
@@ -404,7 +442,7 @@ if(WIN32)
 endif()
 add_executable(check-house EXCLUDE_FROM_ALL "../tools/house/check-house.c" ${HOUSE_CHECK_SRCS})
 target_include_directories(check-house PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(check-house PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
+target_link_libraries(check-house PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
 if(WIN32)
     add_custom_command(TARGET check-house POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ffmpeg_outputs} "$<TARGET_FILE_DIR:check-house>"
@@ -413,7 +451,7 @@ endif()
 
 add_executable(probe-world-updates EXCLUDE_FROM_ALL "../tools/world-updates/check-world-updates.c" ${HOUSE_CHECK_SRCS})
 target_include_directories(probe-world-updates PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(probe-world-updates PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
+target_link_libraries(probe-world-updates PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
 if(WIN32)
     add_custom_command(TARGET probe-world-updates POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ffmpeg_outputs} "$<TARGET_FILE_DIR:probe-world-updates>" VERBATIM)
@@ -421,7 +459,7 @@ endif()
 
 add_executable(check-campaign EXCLUDE_FROM_ALL "../tools/check-campaign.c" ${HOUSE_CHECK_SRCS})
 target_include_directories(check-campaign PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(check-campaign PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
+target_link_libraries(check-campaign PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
 add_dependencies(check-campaign arcanum-ffmpeg)
 if(WIN32)
     add_custom_command(TARGET check-campaign POST_BUILD
@@ -433,7 +471,7 @@ set(TEXT_CHECK_SRCS ${HOUSE_CHECK_SRCS})
 list(REMOVE_ITEM TEXT_CHECK_SRCS "src/ui/modern_ui.c")
 add_executable(check-text-size EXCLUDE_FROM_ALL "../tools/check-button-text.c" ${TEXT_CHECK_SRCS})
 target_include_directories(check-text-size PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(check-text-size PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
+target_link_libraries(check-text-size PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
 add_dependencies(check-text-size arcanum-ffmpeg)
 if(WIN32)
     add_custom_command(TARGET check-text-size POST_BUILD
@@ -502,9 +540,10 @@ if(NOT MSVC)
     target_link_libraries(check-gamepad PRIVATE m)
 endif()
 
-add_executable(check-movie EXCLUDE_FROM_ALL "../tools/check-movie.c" "src/ui/modern_gamepad.c")
+add_executable(check-movie EXCLUDE_FROM_ALL
+    "../tools/check-movie.c" "src/ui/modern_gamepad.c" "src/ui/modern_media.c")
 target_include_directories(check-movie PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(check-movie PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
+target_link_libraries(check-movie PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
 add_dependencies(check-movie arcanum-ffmpeg)
 
 # SDL HID on Android requires C++ linker.

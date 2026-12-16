@@ -4,6 +4,7 @@
 
 #include "game/gsound.h"
 #include "game/mes.h"
+#include "ui/modern_media.h"
 
 /**
  * "movies.mes"
@@ -77,11 +78,13 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
     char temp_path[TIG_MAX_PATH];
     unsigned int movie_flags;
 
-    // Copy movie file from DAT archive to file system. This is needed because
-    // underlying BINK player needs a file path.
-    if (!tig_file_extract(path, temp_path)) {
-        return;
-    }
+    // Presentation-only replacements live outside the campaign data and map cache.
+    char replacement[TIG_MAX_PATH];
+    bool replaced = SDL_strncasecmp(path, "movies\\", 7) == 0
+        && modern_media_path(MODERN_MEDIA_MOVIE, path + 7, 0, replacement, sizeof(replacement));
+
+    // The movie player needs a physical path, including for archived movies.
+    if (!replaced && !tig_file_extract(path, temp_path)) return;
 
     // Lock game sound system to ensure exclusive audio access during movie
     // playback.
@@ -108,7 +111,12 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
 
     // Play the movie. This is a blocking call, which will return when movie
     // playback ends.
-    tig_movie_play(temp_path, movie_flags, sound_track);
+    if (!replaced) {
+        tig_movie_play(temp_path, movie_flags, sound_track);
+    } else if (tig_movie_play(replacement, movie_flags, sound_track) != TIG_OK
+        && tig_file_extract(path, temp_path)) {
+        tig_movie_play(temp_path, movie_flags, sound_track);
+    }
 
     // Resume sound system.
     gsound_unlock();

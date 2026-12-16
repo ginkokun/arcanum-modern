@@ -34,6 +34,10 @@ void modern_health_change(int64_t actor,int old_damage,int new_damage);
 void modern_health_reset(void);
 bool modern_ui_init(void);
 bool modern_ui_prepare_maps(const char* executable);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+float modern_ui_bench_zoom(void);
+bool modern_ui_bench_ready(void);
+#endif
 SDL_Texture* modern_ui_loading_label(SDL_Renderer* target,const char* text,float size);
 void modern_ui_exit(void);
 bool modern_ui_enabled(void);
@@ -146,6 +150,7 @@ typedef struct ModernOption {
 } ModernOption;
 bool modern_cyclic_state(int id,ModernOption* option);
 void modern_cyclic_adjust(int id,int direction);
+bool modern_options_in_play(void);
 bool modern_options_state(int index,ModernOption* option);
 void modern_options_adjust(int index,int direction);
 bool modern_options_select(int tab);

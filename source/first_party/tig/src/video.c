@@ -1,5 +1,8 @@
 #include "tig/video.h"
 #include "hd_ops.h"
+#ifdef ARC_BENCH_X11
+#include "bench_x11.h"
+#endif
 
 #include <limits.h>
 #include <stdio.h>
@@ -113,6 +116,9 @@ int tig_video_init(TigInitInfo* init_info)
     dword_6103A4 = 0;
 
     tig_video_initialized = true;
+#ifdef ARC_BENCH_X11
+    bench_x11_start(tig_video_state.window);
+#endif
     bench_start(init_info->width, init_info->height, init_info->flags);
 
     return TIG_OK;
@@ -121,6 +127,9 @@ int tig_video_init(TigInitInfo* init_info)
 // 0x51F3F0
 void tig_video_exit(void)
 {
+#ifdef ARC_BENCH_X11
+    bench_x11_stop();
+#endif
     bench_stop();
     tig_video_window_destroy();
     tig_video_initialized = false;
@@ -261,6 +270,18 @@ void tig_video_set_overlay(void (*draw)(SDL_Renderer*))
 }
 
 #include "hd_publish.inc"
+#ifdef ARC_BENCH_SCENARIO_LINUX
+void bench_scenario_graphics(BenchScenarioCounts* counts)
+{
+#ifdef ARC_HD_SLICE
+    const unsigned long long* n = world_counts.count;
+    *counts = (BenchScenarioCounts) { live.generation, world_counts.requested, n[HD_READY],
+        n[HD_INCOMPLETE], n[HD_REJECTED], n[HD_OUTPUT], n[HD_TEXTURE], n[HD_PACK], n[HD_MEMORY] };
+#else
+    *counts = (BenchScenarioCounts) { 0 };
+#endif
+}
+#endif
 // 0x51F8F0
 int tig_video_flip(void)
 {

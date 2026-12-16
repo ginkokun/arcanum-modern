@@ -60,6 +60,14 @@
 #include "ui/modern_launcher.inc"
 #include "ui/modern_crash.inc"
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+#include "bench_scenario.inc"
+
+#define GAME_EXIT_SUCCESS (scenario_exit())
+#else
+#define GAME_EXIT_SUCCESS EXIT_SUCCESS
+#endif
+
 static void main_loop(void);
 static void handle_mouse_scroll(void);
 static void handle_keyboard_scroll(void);
@@ -74,6 +82,9 @@ static int dword_5CFF00;
 // 0x401000
 int main(int argc, char** argv)
 {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (!scenario_begin(argc, argv)) return scenario_exit();
+#endif
     modern_crash_install();
     int launcher_result = modern_launcher_entry(&argc, argv);
     if (launcher_result >= 0) return launcher_result;
@@ -128,6 +139,12 @@ int main(int argc, char** argv)
 
     highres_config_load();
     highres_config = highres_config_get();
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (scenario.enabled && (highres_config->windowed || highres_config->logos || highres_config->intro)) {
+        scenario.error = "bench_fixture_requires_borderless_no_intro_or_logos";
+        return scenario_exit();
+    }
+#endif
 
     init_info.texture_width = 1024;
     init_info.texture_height = 1024;
@@ -247,7 +264,7 @@ int main(int argc, char** argv)
     init_info.window_name = "Arcanum Renaissance";
 
     if (tig_init(&init_info) != TIG_OK) {
-        return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
+        return GAME_EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
     modern_movie_init();
 
@@ -267,7 +284,7 @@ int main(int argc, char** argv)
     intgame_set_iso_window_height(init_info.height);
     if (!intgame_create_iso_window(&(game_init_info.iso_window_handle))) {
         tig_exit();
-        return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
+        return GAME_EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
 
     tig_mouse_hide();
@@ -279,7 +296,7 @@ int main(int argc, char** argv)
     if (!gamelib_init(&game_init_info)) {
         tig_window_destroy(game_init_info.iso_window_handle);
         tig_exit();
-        return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
+        return GAME_EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
 
     if (strstr(lpCmdLine, "-dialogcheck") != NULL) {
@@ -322,33 +339,40 @@ int main(int argc, char** argv)
         gameuilib_exit();
         tig_window_destroy(game_init_info.iso_window_handle);
         tig_exit();
-        return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
+        return GAME_EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
 
     if (!gamelib_mod_load(gamelib_default_module_name_get())) {
         tig_debug_printf("Error loading default module %s\n",
             gamelib_default_module_name_get());
         // FIXME: Missing graceful shutdown sequence.
-        return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
+        return GAME_EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
 
     if (!gameuilib_mod_load()) {
         tig_debug_printf("Error loading UI module data\n");
         // FIXME: Missing graceful shutdown sequence.
-        return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
+        return GAME_EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
 
     gamelib_splash_clear();
     modern_ui_init();
     char* map_executable = modern_maps_executable(argv[0]);
-    bool maps_continue = worlded_test || modern_ui_prepare_maps(map_executable);
+    bool maps_continue;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (scenario.enabled && (!modern_ui_bench_ready() || !scenario_ok())) {
+        scenario.error = scenario.error ? scenario.error : "fixture_requires_skip_maps_and_fixed_camera";
+        maps_continue = false;
+    } else
+#endif
+        maps_continue = worlded_test || modern_ui_prepare_maps(map_executable);
     SDL_free(map_executable);
     if (!maps_continue) {
         modern_ui_exit();
         gameuilib_exit();
         gamelib_exit();
         tig_exit();
-        return EXIT_SUCCESS;
+        return GAME_EXIT_SUCCESS;
     }
 
     if (!worlded_test && highres_config->intro) {
@@ -379,11 +403,19 @@ int main(int argc, char** argv)
         }
     } else entered_game = mainmenu_ui_handle();
     if (!entered_game) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        if (scenario.enabled) {
+            if (scenario_ok()) scenario.error = "menu_load_refused";
+            modern_ui_exit();
+            gameuilib_mod_unload();
+            gamelib_mod_unload();
+        }
+#endif
         gameuilib_exit();
         gamelib_exit();
         tig_exit();
         tig_memory_print_stats(TIG_MEMORY_STATS_PRINT_ALL_BLOCKS);
-        return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
+        return GAME_EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
 
     if (strstr(lpCmdLine, "-logcheck") != NULL) {
@@ -410,7 +442,7 @@ int main(int argc, char** argv)
     tig_exit();
     tig_memory_print_stats(TIG_MEMORY_STATS_PRINT_ALL_BLOCKS);
 
-    return EXIT_SUCCESS;
+    return GAME_EXIT_SUCCESS;
 }
 
 // 0x401560
@@ -473,6 +505,12 @@ void main_loop(void)
         BENCH_BEGIN(ui_parent, BS_UI);
         modern_ui_tick();
         if(modern_ui_take_pause_request()) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            if (scenario.enabled) {
+                scenario.error = "unexpected_pause";
+                return;
+            }
+#endif
             modern_mainmenu_pause_start();
             if(!mainmenu_ui_handle())return;
             BENCH_END(ui_parent);
@@ -480,17 +518,37 @@ void main_loop(void)
         }
         BENCH_END(ui_parent);
         tig_ping();
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        if (scenario.enabled && !scenario_ok()) return;
+#endif
         gamelib_ping();
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        if (!scenario.enabled)
+#endif
         BENCH_DO(BS_AUTOSAVE, modern_autosave_tick());
         BENCH_DO(BS_CAMERA, modern_follow_camera_tick());
         iso_redraw();
         BENCH_DO(BS_MAIN, tig_window_display());
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        if (scenario.enabled) {
+            if (mainmenu_ui_is_active() || gameuilib_wants_mainmenu()) {
+                scenario.error = "unexpected_menu";
+                return;
+            }
+        }
+#endif
         // On early return main's bench_leave_loop also ends late input.
         (void)bench_stage(BS_LATE);
         pc_obj = player_get_local_pc_obj();
 
         while (tig_message_dequeue(&message) == TIG_OK) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            if (scenario.enabled && message.type == TIG_MESSAGE_QUIT) {
+                scenario.error = "unexpected_quit";
+                return;
+            }
+#endif
             if (message.type == TIG_MESSAGE_QUIT
                 && mainmenu_ui_confirm_quit() == TIG_WINDOW_MODAL_DIALOG_CHOICE_OK) {
                 mainmenu_ui_reset();
@@ -504,12 +562,21 @@ void main_loop(void)
             intgame_process_event(&message);
 
             if (gameuilib_wants_mainmenu()) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+                if (scenario.enabled) {
+                    scenario.error = "unexpected_menu";
+                    return;
+                }
+#endif
                 mainmenu_ui_start(MM_TYPE_DEFAULT);
                 if (!mainmenu_ui_handle()) {
                     return;
                 }
             }
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            if (!scenario.enabled)
+#endif
             if (intgame_mode_supports_scrolling(intgame_mode_get())) {
                 handle_keyboard_scroll();
             }
@@ -793,6 +860,11 @@ void main_loop(void)
             }
         }
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        if (scenario.enabled) {
+            if (!scenario_tick()) return;
+        } else
+#endif
         if (intgame_mode_supports_scrolling(intgame_mode_get())) {
             handle_mouse_scroll();
         }
