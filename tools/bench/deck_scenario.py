@@ -62,6 +62,7 @@ class Plan:
     start: tuple
     steps: tuple
     content: bytes
+    alignment_evidence: bool = False
 
     @property
     def digest(self):
@@ -107,6 +108,14 @@ def plan(raw):
         else:
             lines.append(step.op)
     return Plan(tuple(spec["start_origin"]), tuple(steps), ("\n".join(lines) + "\n").encode("ascii"))
+
+
+def alignment_plan():
+    x, y = REFERENCE
+    steps = (Step("load", "load"), Step("observe", "still", 3),
+             Step("align", "align", REFERENCE), Step("end", "end"))
+    return Plan(REFERENCE, steps, f"load\nstill 3\nalign {x} {y}\nend\n".encode("ascii"),
+                alignment_evidence=True)
 
 
 class Receipt:
@@ -184,6 +193,8 @@ class Receipt:
                         and all(row[k] >= self.previous[k] for k in FIELDS), "camera drift or counters went backwards between steps")
             if step.op in ("still", "align"):
                 require(row["scrolling"] == 0, "still or alignment starts scrolling")
+            if self.plan.alignment_evidence and step.op == "align":
+                self.record["align_start"] = row
             self.before = row
             return
         before = self.before
@@ -222,20 +233,35 @@ class Receipt:
 
     def read_exit(self, row):
         validate_exit(row)
+        aligning = self.before is not None and self.before["step"] == "align"
         if "align_mismatch" in row:
-            require(self.before is not None and self.before["step"] == "align",
-                    "alignment mismatch outside active alignment")
+            require(aligning, "alignment mismatch outside active alignment")
         self.ended = True
+        clean_input = row["keyboard"] == 0 and row["mouse_buttons"] == 0
+        if self.plan.alignment_evidence and not clean_input and "align_mismatch" in row:
+            row = {k: v for k, v in row.items() if k != "align_mismatch"}
+            self.record["align_mismatch_provenance"] = "not_retained_nonzero_input"
         self.record["engine_exit"] = row
         self.record["engine_exit_observed"] = "before_driver_stop"
+        if self.plan.alignment_evidence:
+            require(clean_input, "unexpected input in alignment diagnostic")
+            if row["outcome"] == "invalid" and row["reason"].startswith("align_"):
+                require("align_start" in self.record, "alignment stop without a verified start")
+                require(row["reason"] != "align_wrong_step" or "align_mismatch" in row,
+                        "alignment mismatch evidence missing")
+                self.record["alignment_stop"] = row["reason"]
+                return
         require(row["outcome"] == "scenario_exit" and row["reason"] == "end", "engine stopped: " + row["reason"])
-        require(row["keyboard"] == 0 and row["mouse_buttons"] == 0 and self.index == len(self.plan.steps)
+        require(clean_input and self.index == len(self.plan.steps)
                 and self.before is None, "unexpected input or incomplete scenario at exit")
 
     def finish(self, exit_code):
         require(not (self.tail.startswith(PREFIX) or self.tail and PREFIX.startswith(self.tail)), "partial final receipt")
-        require(exit_code == 0 and self.ended and self.index == len(self.plan.steps),
-                "no verified clean scenario exit")
+        if self.plan.alignment_evidence and "alignment_stop" in self.record:
+            require(exit_code == 1 and self.ended, "no verified alignment stop exit")
+        else:
+            require(exit_code == 0 and self.ended and self.index == len(self.plan.steps),
+                    "no verified clean scenario exit")
 
 
 def validate_exit(row):

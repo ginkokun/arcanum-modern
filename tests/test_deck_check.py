@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 import io
 from itertools import product
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,6 +26,7 @@ from deck_world_log import FIELDS
 HEAD = "a" * 40
 SCENARIO = fixture.plan(driver.ACTIONS.read_bytes())
 BUILD = SCENARIO.digest
+ALIGNMENT = fixture.alignment_plan()
 CONN = (":1", Path("/tmp/.X11-unix/X1"), Path("/fixture/auth"), (1, 2, 3, 4))
 CONTAINER = "1" * 64
 
@@ -68,6 +70,26 @@ def events(rejected=False, loaded=(242860, -3487680), prepare_rejected=False):
         data.append(boundary("step_end", i, step.op, o, counts))
     data.append(outcome("scenario_exit"))
     return data
+
+
+def alignment_events(reason=None, key=0, mouse=0, *, mismatch=True):
+    rows = events()[:6 if reason else 7]
+    rows[0]["scenario_sha256"] = ALIGNMENT.digest
+    if reason:
+        terminal = outcome("invalid", reason, key=key, mouse=mouse)
+        if reason == "align_wrong_step" and mismatch:
+            terminal["align_mismatch"] = {
+                "route_step": 28, "direction": 7, "native_branch": "perception_boundary",
+                "predicted": [24, 12], "requested": [0, 12], "observed": [0, 12],
+                "effective_distance": 8, "horizontal_limit": True, "vertical_limit": False,
+            }
+        rows.append(terminal)
+    else:
+        arrived = rows[-1]
+        rows.extend([arrived | {"event": event, "index": 3, "step": "end"}
+                     for event in ("step_start", "step_end")])
+        rows.append(outcome("scenario_exit", key=key, mouse=mouse))
+    return rows
 
 
 def payload(rows):
@@ -167,11 +189,14 @@ class Evidence(unittest.TestCase):
 
 
 class FakeAttach:
+    def __init__(self, status=0):
+        self.status = status
+
     def poll(self):
-        return 0
+        return self.status
 
     def wait(self, timeout):
-        return 0
+        return self.status
 
 
 class OwnedRun(unittest.TestCase):
@@ -201,7 +226,7 @@ class OwnedRun(unittest.TestCase):
                                     budget_s=5, store=None)
 
     def simulate(self, streams, *, wrong_label=False, rootless="true", info_code=0, uid=1000, euid=1000,
-                 bad_copy=False):
+                 bad_copy=False, spec=SCENARIO, engine_code=0):
         self.calls, self.created, self.owned, self.attach = [], 0, False, 0
         self.label = ""
 
@@ -247,17 +272,85 @@ class OwnedRun(unittest.TestCase):
             self.attach += 1
             if bad_copy:
                 (self.path / f"run-{self.attach}" / "modules/Arcanum/unexpected").write_text("extra")
-            return FakeAttach()
+            return FakeAttach(engine_code)
 
         report = {"identity": {"package_sha256": driver.digest(self.package)}, "runs": []}
         with patch.object(guard, "run_podman", side_effect=local), patch.object(driver, "attach_podman", side_effect=startup), \
                 patch.object(guard.os, "getuid", return_value=uid), patch.object(guard.os, "geteuid", return_value=euid), \
                 patch.object(driver, "connection", return_value=CONN), patch.object(driver, "require_ac"):
             try:
-                driver.device_runs(self.args, report, SCENARIO, self.package, CONN)
+                if spec.alignment_evidence:
+                    report["outcome"] = "invalid"
+                    driver.alignment_run(self.args, report, spec, self.package, CONN)
+                else:
+                    driver.device_runs(self.args, report, spec, self.package, CONN)
             except guard.Blocked as error:
                 report["problem"] = str(error)
         return report
+
+    def test_alignment_script_and_diagnostic_outcomes(self):
+        self.assertEqual(ALIGNMENT.content, b"load\nstill 3\nalign 244272 -3487068\nend\n")
+        for reason, expected in ((None, "align_reached"), ("align_wrong_step", "align_stopped"),
+                                 ("align_edge_blocked", "align_stopped")):
+            with self.subTest(reason=reason):
+                rows = alignment_events(reason)
+                report = self.simulate([payload(rows)], spec=ALIGNMENT, engine_code=int(bool(reason)))
+                self.assertEqual(self.created, 1)
+                self.assertEqual(report["outcome"], expected)
+                run = report["run"]
+                self.assertTrue(run["alignment_exit_verified"])
+                self.assertEqual(run["engine_exit"], rows[-1])
+                self.assertEqual(run["engine_exit_observed"], "before_driver_stop")
+                self.assertEqual(run["align_start"], rows[5])
+                self.assertEqual(run["loaded_origin"], [242860, -3487680])
+                self.assertEqual(run["steps"], [])
+                if not reason:
+                    self.assertEqual(tuple(run["aligned_origin"]), fixture.REFERENCE)
+                (self.path / "candidate.zip").unlink()
+                shutil.rmtree(self.path / "run-1")
+
+    def test_alignment_invalid_does_not_retry_or_replace_first_blocker(self):
+        late = alignment_events("align_wrong_step")
+        late[0]["scenario_sha256"] = BUILD
+        for rows, copy_failure, cleanup_failure in (
+                (late, False, False),
+                (alignment_events("align_wrong_step", mismatch=False), False, False),
+                (alignment_events("align_wrong_step", key=1), False, False),
+                (alignment_events("align_wrong_step", mouse=1), False, False),
+                (alignment_events("unexpected_input_or_close"), False, False),
+                (alignment_events("own_window_lost_focus"), False, False),
+                (alignment_events("time_limit"), False, False),
+                (alignment_events(), True, False),
+                (alignment_events("align_wrong_step"), True, True)):
+            with self.subTest(rows=rows[-1], copy_failure=copy_failure, cleanup_failure=cleanup_failure):
+                report = self.simulate([payload(rows)], spec=ALIGNMENT, bad_copy=copy_failure,
+                                       wrong_label=cleanup_failure, engine_code=int(rows[-1]["outcome"] == "invalid"))
+                self.assertEqual(self.created, 1)
+                self.assertEqual(report["outcome"], "invalid")
+                run = report["run"]
+                self.assertEqual(run["steps"], [])
+                self.assertEqual(report["blocker"], run["problem"])
+                self.assertEqual(run["copy_tree"]["valid"], not copy_failure)
+                if copy_failure and cleanup_failure:
+                    self.assertEqual(run["problem"], "engine stopped: align_wrong_step")
+                    self.assertEqual([x["layer"] for x in run["failures"]], ["alignment", "cleanup", "copy_tree"])
+                else:
+                    self.assertNotIn("align_mismatch", run.get("engine_exit", {}))
+                (self.path / "candidate.zip").unlink()
+                shutil.rmtree(self.path / "run-1")
+
+    def test_alignment_receipt_invalid_attach_or_input_and_separate_s5_runner(self):
+        rows = alignment_events("align_wrong_step")
+        receipt = fixture.Receipt(ALIGNMENT, HEAD, {"steps": []})
+        receipt.feed(payload(rows))
+        with self.assertRaisesRegex(ValueError, "no verified alignment stop exit"):
+            receipt.finish(0)
+        for option in ({"key": 1}, {"mouse": 1}):
+            receipt = fixture.Receipt(ALIGNMENT, HEAD, {"steps": []})
+            with self.assertRaisesRegex(ValueError, "unexpected input in alignment diagnostic"):
+                receipt.feed(payload(alignment_events(**option)))
+        with self.assertRaisesRegex(guard.Blocked, "not an S5 run"):
+            driver.device_runs(self.args, {}, ALIGNMENT, self.package, CONN)
 
     def test_exact_two_owned_repetitions(self):
         report = self.simulate([payload(events()), payload(events())])
@@ -467,6 +560,98 @@ class OwnedRun(unittest.TestCase):
             archive.writestr(link, "../fixture")
         with self.assertRaises(guard.Blocked):
             driver.verify_zip(self.package, binary, HEAD)
+
+
+def synthetic_ard_child(args):
+    """The actual ard shell command invokes the real Python CLI with local test doubles."""
+    tool = Path(driver.__file__).resolve()
+    assert args[:5] == ["-I", "-B", "-X", "pycache_prefix=/dev/null", str(tool)]
+    work = Path(os.environ["SYNTHETIC_ARD_ROOT"]).resolve()
+    package = work / "synthetic.zip"
+    tested_exit = os.environ.get("SYNTHETIC_ARD_EXIT", "")
+    rows = alignment_events(tested_exit or None)
+
+    def preflight(opts):
+        assert opts.ard_entry == tool.parents[1] / "deck/ard" and opts.align_evidence_only
+        assert opts.lock == work / "state/heavy.lock"
+        return ALIGNMENT, package, CONN, {"package_sha256": driver.digest(package), "scenario_sha256": ALIGNMENT.digest}
+
+    def launch(opts, number, plan, pkg, conn, record, deadline, package_sha):
+        assert number == 1 and plan == ALIGNMENT and opts.install == work / "test/install"
+        assert package_sha == driver.digest(pkg) and conn == CONN
+        with (work / "synthetic-launches").open("a") as log:
+            log.write("synthetic\n")
+        evidence = fixture.Receipt(plan, opts.sha, record)
+        rows[0]["build_sha"] = opts.sha
+        evidence.feed(payload(rows))
+        evidence.finish(int(bool(tested_exit)))
+        if tested_exit:
+            driver.blocker(record, "alignment", "engine stopped: " + tested_exit)
+        record.update(alignment_exit_verified=True, cleanup="verified", copy_tree={"valid": True})
+
+    with patch.object(driver, "preflight", side_effect=preflight), patch.object(driver, "launch", side_effect=launch), \
+            patch.object(driver, "verify_inputs"), patch.object(guard, "mount_source", return_value="safe"):
+        return driver.main(args[5:])
+
+
+class ArdAlignment(unittest.TestCase):
+    def test_ard_entry_exit_codes_exclusive_mode_and_consumed_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            for name in ("test/install", "state", "bin", "protected", "backups", "engine", "fixture", "other-lock"):
+                (work / name).mkdir(parents=True)
+            (work / "state/heavy.lock").touch()
+            (work / "synthetic.zip").write_bytes(b"synthetic only")
+            (work / "test/install/.ard-test-install").touch()
+            python3 = work / "bin/python3"
+            python3.write_text(f"#!{sys.executable}\nimport runpy, sys\n"
+                               f"run = runpy.run_path({str(Path(__file__).resolve())!r})\n"
+                               "raise SystemExit(run['synthetic_ard_child'](sys.argv[1:]))\n")
+            python3.chmod(0o700)
+            test_ard = Path(driver.__file__).resolve().parents[1] / "deck/ard"
+            markers = work / "state"
+            launch_count = work / "synthetic-launches"
+            env = dict(os.environ, PATH=str(python3.parent) + os.pathsep + os.environ["PATH"],
+                       PYTHONDONTWRITEBYTECODE="1", ARD_ROOT=str(work), ARD_STATE=str(markers),
+                       ARD_CONFIG=str(work / "absent-config"), ARD_TEST_ROOT=str(work / "test"),
+                       ARD_GAME=str(work / "protected"), ARD_PROTECTED=str(work / "unmounted"),
+                       ARD_BACKUPS=str(work / "backups"),
+                       SYNTHETIC_ARD_ROOT=str(work))
+
+            def invoke(name, code, *flags, sha=HEAD, reason=""):
+                done = subprocess.run([test_ard, "deck-check", "--align-evidence-only", "--engine", work / "engine",
+                                       "--sha", sha, "--fixture", work / "fixture", "--out", work / name, *flags],
+                                      env=dict(env, SYNTHETIC_ARD_EXIT=reason), text=True, capture_output=True, timeout=10)
+                self.assertEqual(done.returncode, code, done.stderr + done.stdout)
+                if code == 2:
+                    return done
+                return json.loads(done.stdout)
+
+            invoke("bad-runs", 2, "--runs", "2")
+            invoke("bad-mix", 2, "--scenario-only")
+            self.assertFalse(launch_count.exists())
+            self.assertEqual(list(markers.glob(".s5-align-attempt-*")), [])
+            dry = invoke("dry", 7, "--preflight-only")
+            self.assertEqual(dry["outcome"], "preflight_only")
+            self.assertIsNone(dry["run"])
+            self.assertFalse(launch_count.exists())
+            self.assertEqual(list(markers.glob(".s5-align-attempt-*")), [])
+            stopped = invoke("stopped", 5, reason="align_wrong_step")
+            self.assertEqual(stopped["outcome"], "align_stopped")
+            self.assertEqual(stopped["steps"], [])
+            self.assertEqual(stopped["run"]["engine_exit"], alignment_events("align_wrong_step")[-1])
+            self.assertEqual(stopped, json.loads((work / "stopped/alignment-report.json").read_text()))
+            self.assertFalse((work / "stopped/report.json").exists())
+            self.assertEqual(launch_count.read_text().splitlines(), ["synthetic"])
+            self.assertEqual((markers / f".s5-align-attempt-{HEAD}").read_text(), HEAD + "\n")
+            blocked = invoke("attempt-2", 6)
+            self.assertEqual(blocked["outcome"], "invalid")
+            self.assertIn("already attempted", blocked["blocker"])
+            self.assertEqual(launch_count.read_text().splitlines(), ["synthetic"])
+            reached = invoke("reached-next-sha", 4, sha="b" * 40)
+            self.assertEqual(reached["outcome"], "align_reached")
+            self.assertEqual(reached["steps"], [])
+            self.assertEqual(launch_count.read_text().splitlines(), ["synthetic", "synthetic"])
 
 
 if __name__ == "__main__":

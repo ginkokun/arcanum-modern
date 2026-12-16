@@ -85,6 +85,59 @@ Keep raw logs, the copied save and ZIP local; ingest the receipt through
 a research PR before cleanup. There is no S6 frame-time claim or acceptance
 of F1/S5/S6 from a tool build.
 
+### One-launch alignment evidence (not S5)
+
+This mode reuses the locally owned no-input harness, fixture and setup gates.
+The script is fixed to `load` → `still 3` → `align 244272 -3487068` → `end`
+and its SHA-256 must match the engine identity. It takes neither
+`--scenario-only` nor `--runs`, keeps measured steps empty, and cannot produce
+a matched repeat or any F1/S6 or visual/performance acceptance.
+
+Complete the three pre-launch checks from the architecture brief: the
+receipted install's graphics configuration, the historical calibration
+evidence, and the production planner prediction. From the exact reviewed
+checkout, `python3 -B tests/bench_scenario/check.py` checks the four-line engine
+script and prints the planner's route/table under the stated centred-anchor
+hypothesis; preserve that report. A disagreement blocks the launch. This
+fixture never starts the game and does not establish a Deck result.
+
+Use the same exact-reviewed build and successful package/fixture, power,
+display and rootless preflight as above:
+
+```sh
+CHECKOUT/tools/deck/ard deck-check --align-evidence-only --engine CHECKOUT --sha FULL_SHA \
+    --fixture APPROVED_SAVE --store VERIFIED_PACK --out NEW_PREFLIGHT_OUTPUT --preflight-only
+```
+
+For the authorized diagnostic only, omit `--preflight-only` and use a
+different new private output. Under the existing ard heavy lock, a
+non-preflight call atomically reserves that full build SHA after argument and
+preflight validation and after creating its new output, but before any
+launch preparation. The marker is retained in the private ard state alongside
+the lock, even on an interrupted or failed attempt. Preflight never consumes
+it. A further attempt at the same SHA is refused even with a different output
+directory. Do not remove the marker to retry.
+
+Output is stdout and `alignment-report.json`, with scope separate from S5.
+Use the mode-specific exit codes:
+
+- **4 / align_reached:** exact reference, stopped scrolling and verified end.
+- **5 / align_stopped:** verified live, pre-stop alignment failure with zero
+  counted input, a known alignment start and the complete payload for
+  `align_wrong_step`; no measurements. Keep the primary engine reason.
+- **6 / invalid:** missing or untrusted receipt, another stop reason, counted
+  input, bad identity/geometry, copy or cleanup failure, or another gate.
+  A late scan cannot prove a diagnostic outcome. Stop without retry.
+- **7 / preflight_only:** no game or container started; not an observation.
+  Syntactically invalid command lines are rejected by argparse as usual.
+
+Keep the exact loaded origin, accepted alignment boundary, engine terminal
+record and separately checked cleanup and copied tree. Copy or cleanup
+failure invalidates the diagnostic without replacing an earlier engine
+blocker. Record the SHA-256 of alignment-report.json. Preserve private
+evidence for sanitized Research ingestion;
+do not infer Deck acceptance from the outcomes.
+
 ### Read-only retained-copy receipt (check 10)
 
 Use the same reviewed checkout and verified isolated test install. With
