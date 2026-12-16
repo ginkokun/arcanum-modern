@@ -120,6 +120,18 @@ int main(int argc, char** argv){
 #endif
             return 0;
         }
+        if (!strcmp(argv[1],"preset-apply")) {
+            assert(argc==6);
+            int sort=key_binding[KB_SORT];
+            assert(key_options_action(atoi(argv[5])) && exclusive_calls==1);
+            key_load();
+            assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_SORT]==sort);
+            assert(key_mode_binding==mode && exclusive_calls==1);
+#ifdef ARC_HD_SLICE
+            assert(key_binding[KB_GRAPHICS]==graphics);
+#endif
+            return 0;
+        }
 #ifdef ARC_HD_SLICE
         assert(key_binding[KB_GRAPHICS]==graphics);
         if (graphics) {
@@ -342,6 +354,21 @@ with tempfile.TemporaryDirectory(prefix='arcanum-preferences-') as d:
     ini.write_bytes(named_conflict)
     run(hd, 'preset-refuse', 5, 0, 12, '2') # Layout presets retain custom HD; Defaults does not.
     assert ini.read_bytes() == named_conflict and no_temps()
+
+    # A layout preset must not reset Inventory from B back to I while
+    # retaining Sort on I: the invalid resulting profile would lose its settings on reload.
+    numeric_conflict = header + b'0=5\n16=12\n18=44\nclassic_hd=0\n'
+    valid_preset = header + b'0=5\n16=27\n18=44\nclassic_hd=0\n'
+    for executable in (classic, hd):
+        ini.write_bytes(numeric_conflict)
+        run(executable, 'preset-refuse', 5, 44, 0, '2')
+        assert ini.read_bytes() == numeric_conflict and no_temps()
+        for action in (422, 423):
+            ini.write_bytes(valid_preset)
+            run(executable, 'preset-apply', 5, 44, 0, str(action))
+            final_lines = ini.read_bytes().splitlines()
+            assert b'0=12' in final_lines and b'16=27' in final_lines and b'classic_hd=0' in final_lines
+            assert no_temps()
 
     def rewrite_without_loss(tail, refuse, *flags):
         original = header + tail

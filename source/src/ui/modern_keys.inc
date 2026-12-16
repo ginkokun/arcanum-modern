@@ -360,6 +360,8 @@ static bool key_options_action(int action)
             if (!next[i])
                 continue;
             bool occupied = next[i] == key_mode_binding;
+            for (int j = 0; j < i; ++j)
+                occupied |= next[i] == next[j];
 #ifdef ARC_HD_SLICE
             occupied |= next[i] == next[KB_GRAPHICS];
 #endif
