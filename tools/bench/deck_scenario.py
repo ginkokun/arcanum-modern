@@ -1,0 +1,232 @@
+"""Translate the approved JSON plan and validate the native S5 receipt stream."""
+
+from dataclasses import dataclass
+import hashlib
+import json
+import re
+
+from deck_guard import APPROVED_FIXTURE
+from deck_world_log import FIELDS, mismatches, reconcile
+
+PREFIX = b"ARC_SCENARIO "
+WINDOW = (3440, 1440)
+LOGICAL = (1720, 720)
+MAX_LOG = 64 * 1024 * 1024
+MAX_LINE = 16 * 1024
+NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def object_pairs(pairs):
+    value = {}
+    for key, field in pairs:
+        require(key not in value, "duplicate JSON key")
+        value[key] = field
+    return value
+
+
+def decode(raw):
+    data = json.loads(raw, object_pairs_hook=object_pairs,
+                      parse_constant=lambda _: require(False, "non-finite JSON value"))
+    require(type(data) is dict, "expected a JSON object")
+    return data
+
+
+def keys(obj, named):
+    require(type(obj) is dict and obj.keys() == set(named), "unexpected receipt or plan fields")
+
+
+def bounded(value, lo, hi):
+    return type(value) is int and lo <= value <= hi
+
+
+def size(coords, lo, hi):
+    return type(coords) is list and len(coords) == 2 and all(bounded(x, lo, hi) for x in coords)
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str
+    op: str
+    argument: int | tuple | None = None
+
+
+@dataclass(frozen=True)
+class Plan:
+    start: tuple
+    steps: tuple
+    content: bytes
+
+    @property
+    def digest(self):
+        return hashlib.sha256(self.content).hexdigest()
+
+
+def plan(raw):
+    require(len(raw) <= 16 * 1024, "action plan too large")
+    spec = decode(raw)
+    keys(spec, ("version", "fixture_manifest_sha256", "start_origin", "settle_s", "actions"))
+    require(type(spec["version"]) is int and spec["version"] == 1, "unsupported action plan")
+    require(spec["fixture_manifest_sha256"] == APPROVED_FIXTURE, "unapproved save fixture")
+    require(size(spec["start_origin"], -2**31, 2**31 - 1), "invalid start origin")
+    require(bounded(spec["settle_s"], 1, 30), "invalid settled scene duration")
+    actions = spec["actions"]
+    require(type(actions) is list and 1 <= len(actions) <= 13, "invalid scenario action count")
+    steps = [Step("load", "load"), Step("settle", "still", spec["settle_s"])]
+    seen = {"load", "settle", "end"}
+    for action in actions:
+        require(type(action) is dict, "invalid action")
+        name, op = action.get("name"), action.get("op")
+        require(isinstance(name, str) and NAME.fullmatch(name) and name not in seen, "invalid or repeated action name")
+        seen.add(name)
+        if op == "still":
+            keys(action, ("name", "op", "seconds"))
+            require(bounded(action["seconds"], 1, 30), "invalid still duration")
+            steps.append(Step(name, op, action["seconds"]))
+        else:
+            keys(action, ("name", "op", "to"))
+            require(op == "pan" and size(action["to"], -200, 200), "invalid bounded pan")
+            steps.append(Step(name, op, tuple(action["to"])))
+    require(any(step.op == "still" for step in steps[2:]), "plan needs a still action after settling")
+    require(sum(s.argument for s in steps if s.op == "still") <= 60, "too much still time")
+    steps.append(Step("end", "end"))
+    lines = []
+    for step in steps:
+        if step.op == "pan":
+            lines.append(f"pan {step.argument[0]} {step.argument[1]}")
+        elif step.op == "still":
+            lines.append(f"still {step.argument}")
+        else:
+            lines.append(step.op)
+    return Plan(tuple(spec["start_origin"]), tuple(steps), ("\n".join(lines) + "\n").encode("ascii"))
+
+
+class Receipt:
+    """Validate each record while it arrives. Retain only bounded typed fields."""
+
+    def __init__(self, scenario, sha, record):
+        self.plan, self.sha, self.record = scenario, sha, record
+        self.index, self.before, self.previous = 0, None, None
+        self.menu, self.generation, self.identity, self.ended = None, None, None, False
+        self.tail = b""
+        self.total = 0
+
+    def feed(self, chunk):
+        self.total += len(chunk)
+        require(self.total <= MAX_LOG, "engine log exceeded size limit")
+        *lines, self.tail = (self.tail + chunk).split(b"\n")
+        require(len(self.tail) <= MAX_LINE, "unterminated engine log line is too large")
+        for line in lines:
+            if line.startswith(PREFIX):
+                require(len(line) <= MAX_LINE, "oversize scenario receipt")
+                self.event(decode(line[len(PREFIX):]))
+
+    def event(self, row):
+        require(not self.ended, "receipt after terminal scenario exit")
+        kind = row.get("event")
+        if kind == "identity":
+            self.read_identity(row)
+        elif kind in ("step_start", "step_end"):
+            self.boundary(row)
+        elif kind == "exit":
+            self.read_exit(row)
+        else:
+            raise ValueError("unknown scenario record")
+
+    def read_identity(self, row):
+        keys(row, ("event", "build_sha", "scenario_sha256", "driver", "mode", "window"))
+        require(self.identity is None, "duplicate scenario identity")
+        require(row["build_sha"] == self.sha and row["scenario_sha256"] == self.plan.digest,
+                "build SHA or scenario digest mismatch")
+        mode = row["mode"]
+        require(row["driver"] == "x11" and size(row["window"], 1, 16384) and tuple(row["window"]) == WINDOW
+                and type(mode) is list and len(mode) == 3 and size(mode[:2], 1, 16384) and tuple(mode[:2]) == WINDOW
+                and type(mode[2]) in (int, float) and 1 <= mode[2] <= 1000, "unexpected device display")
+        self.identity = self.record["engine_identity"] = row
+
+    def boundary(self, row):
+        keys(row, ("event", "step", "index", "generation", "origin", "zoom", "logical", "scrolling", *FIELDS))
+        require(self.identity is not None and self.index < len(self.plan.steps), "unexpected step boundary")
+        step = self.plan.steps[self.index]
+        start = row["event"] == "step_start"
+        require(type(row["index"]) is int and row["index"] == self.index and row["step"] == step.op
+                and start == (self.before is None), "wrong or repeated step boundary")
+        require(bounded(row["generation"], 0, 2**64 - 1)
+                and size(row["origin"], -2**31, 2**31 - 1)
+                and size(row["logical"], 1, 16384)
+                and type(row["zoom"]) in (int, float) and 0 < row["zoom"] <= 8
+                and bounded(row["scrolling"], 0, 1)
+                and all(bounded(row[k], 0, 2**64 - 1) for k in FIELDS), "invalid boundary values")
+        reconcile(row)
+        if self.index == 0 and start:
+            self.menu = self.record["menu_generation"] = row["generation"]
+        else:
+            require(tuple(row["logical"]) == LOGICAL and row["zoom"] == 2
+                    and all(abs(a / b / row["zoom"] - 1) <= 0.005
+                            for a, b in zip(self.identity["window"], row["logical"], strict=True)),
+                    "wrong gameplay zoom or geometry")
+            require(row["shown"] > 0 and row["memory"] == 0, "gameplay has no HD present or has memory fallback")
+            if self.generation is None:
+                require(row["generation"] > self.menu, "gameplay did not start a fresh generation")
+                require(tuple(row["origin"]) == self.plan.start, "loaded camera does not match calibrated start")
+                self.generation = self.record["gameplay_generation"] = row["generation"]
+            require(row["generation"] == self.generation, "gameplay generation changed")
+        if start:
+            if self.previous is not None:
+                require(row["origin"] == self.previous["origin"]
+                        and all(row[k] >= self.previous[k] for k in FIELDS), "camera drift or counters went backwards between steps")
+            if step.op == "still":
+                require(row["scrolling"] == 0, "still scene starts scrolling")
+            self.before = row
+            return
+        before = self.before
+        stopped = tuple(row["origin"])
+        if step.op == "load":
+            self.record["load"] = {"start": before, "end": row}
+        else:
+            if step.op == "pan":
+                expected = tuple(a + b for a, b in zip(self.plan.start, step.argument, strict=True))
+                require(stopped == expected and row["scrolling"] == 0, "pan target or stopped state did not match")
+            else:
+                require(row["origin"] == before["origin"] and row["scrolling"] == 0, "camera or scroll state changed")
+            delta = reconcile({k: row[k] - before[k] for k in FIELDS})
+            require(min(delta.values()) >= 0, "scenario counters went backwards")
+            if step.op == "end":
+                require(delta["requested"] == 0, "unexpected present inside scenario end")
+            else:
+                require(delta["requested"] > 0 and delta["shown"] > 0 and delta["memory"] == 0, "step has no HD present or a memory fallback")
+                self.record["steps"].append({"name": step.name, "op": step.op,
+                                             "origin": row["origin"], "zoom": row["zoom"],
+                                             "logical": row["logical"], "world": delta})
+        self.before = None
+        self.previous = row
+        self.index += 1
+
+    def read_exit(self, row):
+        keys(row, ("event", "outcome", "reason", "keyboard", "mouse_buttons", "player_quit"))
+        self.ended = True
+        require(bounded(row["keyboard"], 0, 2**64 - 1) and bounded(row["mouse_buttons"], 0, 2**64 - 1)
+                and row["player_quit"] is False and type(row["reason"]) is str
+                and len(row["reason"]) <= 64 and re.fullmatch(r"[a-z_]+", row["reason"]),
+                "invalid scenario exit record")
+        self.record["engine_exit"] = row
+        require(row["outcome"] == "scenario_exit" and row["reason"] == "end", "engine stopped: " + row["reason"])
+        require(row["keyboard"] == 0 and row["mouse_buttons"] == 0 and self.index == len(self.plan.steps)
+                and self.before is None, "unexpected input or incomplete scenario at exit")
+
+    def finish(self, exit_code):
+        require(not (self.tail.startswith(PREFIX) or self.tail and PREFIX.startswith(self.tail)), "partial final receipt")
+        require(exit_code == 0 and self.ended and self.index == len(self.plan.steps),
+                "no verified clean scenario exit")
+
+
+def compare(first, second):
+    result = mismatches(first["steps"], second["steps"])
+    for field in ("driver", "mode", "window"):
+        if first["engine_identity"][field] != second["engine_identity"][field]:
+            result.append({"action": "*", "field": field})
+    return result

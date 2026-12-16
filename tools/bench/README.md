@@ -22,3 +22,66 @@ For a targeted single-window follow-up, see the [Steam Deck scheduler diagnostic
 5. Collect five matched pairs for each cell before interpreting it. Alternate collection order (AB, BA, …); pass folders in paired A,B order: `python3 tools/bench/compare.py aa route.json A1 B1 A2 B2 A3 B3 A4 B4 A5 B5 > redacted.json`. Only share the table and hashes, never paths, settings, traces, saves or capture images. A clock-bridged v2 recorder is required; an old/incomplete/overflowed capture is not comparable. Never pass disjoint windows from the same process as independent repeats.
 6. Return quantiles (nearest rank), FPS, exclusive stage walls, payload/interval and misses proxy use adjacent successful returns of the selected path within each window: main=2 by default, `--path 1` for TIG/unknown (not necessarily gameplay). Only complete homogeneous intervals enter quantiles. The measured window must be bracketed by successful returns; a boundary gap with >50 ms **inside** the window invalidates the cell rather than hiding a stall. Report the longest clipped edge, all-path gap and time not covered by selected intervals; time outside never enters metrics. Duplicate process clock anchors are rejected even if traces are reserialized. Discontinuities re-prime; map `all_paths_longest_gap_ms` includes other present paths. Output includes per-run metrics, both five-run median/ranges and max absolute paired noise, not pooled samples. `null` = NA; ≥10% of intervals below half a refresh period suppresses the misses proxy (conservative bunching heuristic). Queued returns are not scanout.
 7. Run a separate 30-minute primary-mode warm soak, preserving local first/last five-minute pacing, memory, temperature, swap and supported sensor observations; do not mix soak/sensor logs with short runs. The recorder seals at 30 minutes from launch: use contiguous externally recorded rootless telemetry for the full soak and label any untraced portion NA. On Deck verify Classic parity, focus, expected hits/camera, saves/rollback and stage attribution. Missing hardware, unstable checkpoints or noisy A/A: stop at **baseline pending**, not a GPU go decision.
+
+## One-command, no-input Deck check (MRV-796)
+
+After exact-head review and CI, use an isolated test installation and the
+approved copied save. Build both Linux flags (`ARC_BENCH`, `ARC_HD_SLICE`)
+with the existing bench-package command. From the invoking local Deck
+desktop session, with local Unix `DISPLAY` and private `XAUTHORITY`, use
+the same reviewed, clean checkout for `ard`, the action plan, and the engine:
+
+```sh
+CHECKOUT/tools/deck/ard deck-check --scenario-only --engine CHECKOUT --sha FULL_SHA \
+    --fixture APPROVED_SAVE --store VERIFIED_PACK --out NEW_PRIVATE_DIR --preflight-only
+```
+
+Preflight creates no game/container. Use a **different** new private output
+directory without `--preflight-only` for the one approved attempt. The attempt
+plans exactly two runs; it stops at the first invalid record and does not
+retry. The terminal engine receipt and zero attach exit must both be
+observed within the same monotonic time budget. The legacy
+screenshot/keyboard/mouse/Alt+F4 runner is not an option. Use the ordinary
+session user, never sudo; local Podman must confirm rootless mode at
+preflight and before each container creation. Only the conservative, independently owned container cleanup is used after a
+failure. A normal scenario exit is not a player's quit.
+
+The driver renders version 1 of `deck_check_actions.json` into one bounded
+scenario (`load`, settling still, the four declared actions, `end`) and
+checks the engine's exact checkout SHA and scenario SHA-256. The receipt
+also binds `ard`, driver modules, and action plan to the same exact Git tree
+and records their SHA-256 values. It copies the verified save for each run, uses the test installation only as a Podman
+overlay, records `modern-ui/tutorial/dismissed-v1` as fixture state, and
+rechecks the original install and fixture before the next run. The verified
+bench ZIP is snapshotted privately. The only display connection inputs are
+those of the invoking local SDL session; the container has no network and
+mounts only the selected X socket and auth file. No `kscreen-doctor`,
+window search, screen capture, synthetic input, remote-control permission,
+or X11 Event logging is used. The engine's own window and mode receipt is
+the evidence.
+
+Menu counts are separate from gameplay. Each gameplay action reconciles
+the eight S1 reason counters, returns nonzero HD presents and no memory
+fallbacks, and remains in one new gameplay generation at 1720×720 / zoom
+2.0 relative to 3440×1440. A still checks origin and stopped scrolling;
+a pan checks calibrated target and stopped scrolling. Every raw outcome,
+tally, and both actual display readings are retained in the private run
+directory. Repetition compares named actions, origin, resolution, zoom,
+and observed nonzero reason buckets. Absolute present totals vary with
+timing; the report retains both totals and does not compare timing.
+Exact pack lookups and sampled draws are explicitly N/A: the native S5
+receipt reports presents by reason, not per-asset telemetry.
+
+`matched_repeat` exits 0; `valid_observation_mismatch` exits 3; invalid
+conditions exit 1. `preflight_only` exits 0 and is not an observation.
+Unexpected input, a bad identity/boundary, a failed load, stale/shifting
+sensor evidence, unverified cleanup, or a mutated fixture fails closed.
+Keep raw logs, the copied save and ZIP local; ingest the receipt through
+a research PR before cleanup. There is no S6 frame-time claim or acceptance
+of F1/S5/S6 from a tool build.
+
+`--welcome-probe-only` is a distinct, permanently blocked launch path in
+this driver. With `--preflight-only` it can inspect the existing Escape
+probe ABI using read-only Git and nm, but returns exit 1 and
+`launch_allowed: false`. It never uses the display, injects a key or runs a
+game. The preexisting standalone MRV-736 tool is not used by either S5 mode.
