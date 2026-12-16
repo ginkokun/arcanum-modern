@@ -168,6 +168,7 @@ jobs:
           python3 tests/hd_slice/work_trace.py build/linux-x64/check-classic-ref
           python3 tests/hd_slice/aa_compare.py
           python3 tools/bench/slice_accept_test.py
+          python3 -B tests/bench_scenario/check.py build/linux-x64/arcanum-ce
       - name: Check passive Escape observation on private Xvfb
         run: |
           cmake --build build/linux-x64 --target check-bench-x11

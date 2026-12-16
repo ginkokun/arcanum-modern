@@ -43,6 +43,59 @@ output directories for the three engine configurations. The Windows installer
 test (`test-windows-setup.ps1`) is intentionally release-runner-only, never an
 installation step in this suite.
 
+## In-engine S5 scenario (MRV-839)
+
+In an isolated **Linux ARC_BENCH + ARC_HD_SLICE** build, the driver can set
+`ARC_BENCH_SCENARIO` to an LF-terminated ASCII file (maximum 2048 bytes and
+16 commands). The entire file is read and hashed before the engine or window
+starts. Example:
+
+```text
+load
+still 4
+pan -100 0
+still 4
+pan 0 0
+end
+```
+
+The first and last commands are `load` and `end`; at least one still is
+required. Each still lasts 1–30 seconds (60 seconds total); pan coordinates
+are signed offsets from the first gameplay sample, confined to ±200 pixels
+per axis. Pan uses the existing arrow scroll function with unchanged rates
+and camera bounds, and refuses overshoot or a step left unfinished after
+five seconds. The overall engine budget is 120 seconds; the supervising
+driver must also enforce its external process deadline for blocking engine
+operations. The mode requires only the internal launcher flag, the
+receipted isolated test installation, `modern-ui/tutorial/dismissed-v1`,
+an independent save copy at `/private/modules`, and the ordinary bench
+fixture configuration: native UI, borderless mode, no intro/logos or map
+generation, and no follow-camera. The mode does not write those settings.
+No exclusive display mode is applied; transient autosaves and mouse-edge
+scrolling are disabled during the diagnostic.
+
+Lines prefixed `ARC_SCENARIO ` are JSON. Identity reports the build and
+scenario hashes, SDL X11 mode, and own window in pixels. Boundaries report
+index, command, generation, origin, zoom, logical size, scrolling flag, and
+the cumulative S1 counters; compute each delta within its generation and
+do not combine menu counts with gameplay. `scenario_exit` requires `end`
+and successful ordinary teardown; it is not a player's quit. Any read
+keyboard or mouse-button event invalidates the run without recording the
+input payload. Leave `ARC_BENCH_X11_ESCAPE` unset and SDL event logging
+off (`SDL_EVENT_LOGGING` unset or 0); the scenario refuses to start otherwise.
+Other interactive events (wheel, gamepad actions, text,
+touch, or close) also invalidate it. Absence of an exit record is not a pass.
+
+```sh
+python3 -B tests/bench_scenario/check.py
+python3 -B tests/bench_scenario/check.py /absolute/path/to/bench/arcanum-ce
+```
+
+The second command enters only malformed/missing-fixture refusal paths.
+The first exercises the actual parser and normal-menu load seam with
+test doubles. Neither command starts the game or proves physical S5
+replays, HD performance, KDE input, save acceptance or player quit.
+
 ## S5 passive Escape probe (MRV-837)
 
 On Linux with SDL X11 development headers, Xvfb and xauth:

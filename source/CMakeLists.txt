@@ -360,6 +360,16 @@ target_sources(arcanum-ce PUBLIC
     ${SRCS}
 )
 
+if(ARC_BENCH AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    execute_process(COMMAND git rev-parse --verify HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE scenario_sha OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT scenario_sha MATCHES "^[0-9a-f]+$")
+        set(scenario_sha unknown)
+    endif()
+    set_property(SOURCE src/main.c APPEND PROPERTY COMPILE_DEFINITIONS "ARC_BENCH_SCENARIO_SHA=\"${scenario_sha}\"")
+endif()
+
 target_include_directories(arcanum-ce PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
