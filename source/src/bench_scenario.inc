@@ -1,6 +1,7 @@
 #ifdef ARC_BENCH_SCENARIO_LINUX
 #include "../../shared/world_updates_codec.h"
 #include "bench_scenario_align.inc"
+#include "bench_scenario_crash.inc"
 #include "bench_scenario_parse.inc"
 #include "game/modern_save_directory.h"
 #include "game/modern_world_updates.h"
@@ -136,6 +137,10 @@ static bool scenario_begin(int argc, char** argv)
     else {
         if (scenario.fixture_build)
             memcpy(scenario.fixture_token, getenv("ARC_BENCH_FIXTURE_TOKEN"), sizeof(scenario.fixture_token));
+        if (scenario.route_probe && !scenario_crash_install()) {
+            scenario.error = "route_probe_crash_report_unavailable";
+            return false;
+        }
         if (scenario.fixture_build || scenario.route_probe)
             modern_autosave_bench_fixture_arm();
         bench_scenario_arm(scenario_before_load);
@@ -225,6 +230,17 @@ static bool scenario_before_load(void)
     scenario.menu_generation = scenario.before.graphics.generation;
     if (!scenario.fixture_build && !scenario.route_probe) scenario_emit_boundary("step_start", "load", &scenario.before);
     return true;
+}
+
+/* Not a terminal receipt: teardown may itself fail after this breadcrumb. */
+static void scenario_route_teardown(void)
+{
+    if (!scenario.route_probe) return;
+    printf("ARC_ROUTE_PROBE {\"event\":\"teardown\",\"completed\":%s,\"reason\":\"%s\"}\n",
+        scenario.completed ? "true" : "false",
+        scenario.error ? scenario.error : scenario.completed ? "end"
+                                                             : "main_loop_exit");
+    fflush(stdout);
 }
 
 static int scenario_exit(void)
@@ -326,7 +342,7 @@ static bool scenario_tick(void)
             return false;
         }
         if (scenario.route_probe) {
-            const char* problem = route_probe_step(&scenario.probe, &state, scenario_now(), scenario.deadline, &scenario.completed);
+            const char* problem = route_probe_step(&scenario.probe, &state, &now.graphics, scenario_now(), scenario.deadline, &scenario.completed);
             if (!scenario.error) scenario.error = problem;
             return !scenario.error && !scenario.completed;
         }

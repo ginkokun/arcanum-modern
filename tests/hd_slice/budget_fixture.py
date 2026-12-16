@@ -80,5 +80,5 @@ def run(probe):
     for mode in ('budget-live', 'budget-queued', 'budget-corrupt', 'budget-disappeared',
                  'budget-too-few-victims', 'budget-retry', 'budget-metadata-valid', 'budget-metadata-corrupt',
                  'budget-metadata-art-changed', 'budget-metadata-actor-retry', 'budget-metadata-static-retry',
-                 'budget-metadata-saturated', 'budget-metadata-saturated-pin-change'):
+                 'budget-metadata-saturated', 'budget-metadata-saturated-pin-change', 'budget-stand-walk', 'budget-stand-walk-full'):
         run_one(probe, mode)

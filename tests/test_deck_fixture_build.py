@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import signal
 from pathlib import Path
 import struct
 import subprocess
@@ -267,6 +268,7 @@ def synthetic_probe_child(argv):
             assert "ARC_BENCH_ROUTE_PROBE=1" in options and "ARC_BENCH_FIXTURE_SEED_MAP=345" in options
             assert not any("s5-fixture-gate" in v or "ARC_BENCH_FIXTURE_BUILD" in v for v in options)
             assert "ARC_HD_STORE=/store" in options
+            assert any(o.endswith(":/private/route-diagnostics:rw") for o in options)
             with (root / "launch-count").open("a") as out:
                 out.write("native route probe mock\n")
             return "a" * 64
@@ -287,6 +289,21 @@ def synthetic_probe_child(argv):
                 result = verb if verb in ("refused", "timeout", "wrong_arrival") else "arrived"
                 for row in probe_rows(found, result, key=int(verb == "input")):
                     self.log.write(probe.PREFIX + json.dumps(row).encode() + b"\n")
+                    if verb == "native-crash" and row["event"] == "order":
+                        breadcrumb = {"event": "teardown", "completed": False, "reason": "route_probe_unsafe"}
+                        self.log.write(probe.PREFIX + json.dumps(breadcrumb).encode() + b"\n")
+                        raw = "signal=0x000000000000000b " + " ".join(
+                            f"{key}=0x0000000000000000" for key in ("fault", "ip", "sp", "fp"))
+                        self.log.write(probe.CRASH_PREFIX + raw.encode() + b"\n")
+                        child = subprocess.run([sys.executable, "-c",
+                                                "import os, resource, signal; "
+                                                "resource.setrlimit(resource.RLIMIT_CORE, (0,0)); "
+                                                "os.kill(os.getpid(),signal.SIGSEGV)"])
+                        assert child.returncode == -signal.SIGSEGV
+                        self.code = 128 - child.returncode
+                        for path in (Path(self.log.name).parent / "modules").glob("**/*"):
+                            path.chmod(0o500 if path.is_dir() else 0o400)
+                        break
                 self.log.flush()
                 if verb == "copy-dirty":
                     (Path(self.log.name).parent / "modules" / MODULE / "unexpected").touch()
@@ -299,12 +316,17 @@ def synthetic_probe_child(argv):
         def wait(self, timeout):
             return self.code
 
+    def inspect(*args, **_kwargs):
+        assert args[0] == "inspect" and args[-1] == "a" * 64
+        return subprocess.CompletedProcess(args, 0, "2026-12-16T22:00:00Z 2026-12-16T22:00:03.125Z", "")
+
     with (patch.object(build.deck, "preflight", side_effect=preflight),
           patch.object(build.deck, "output", side_effect=lambda *a, **k: f"{a[-1]} {'b' * 40} {'c' * 40}"),
           patch.object(build.guard, "mount_source", return_value="safe-local"),
           patch.object(build.deck, "alignment_home", return_value=root),
           patch.object(build, "OLD", fixture_sha), patch.object(build, "EXPECTED_OLD", fixture_sha),
           patch.object(build.deck, "APPROVED_FIXTURE", fixture_sha),
+          patch.object(build.guard, "run_podman", side_effect=inspect),
           patch.object(build.guard, "OwnedContainer", Container),
           patch.object(build.guard, "attach_podman", side_effect=lambda ident, log: Child(log)),
           patch.object(build.deck, "require_ac"), patch.object(build.deck, "connection", return_value=CONN)):
@@ -388,6 +410,51 @@ class RouteProbe(unittest.TestCase):
                     self.assertNotIn("order", report["attempt"])
                 self.assertEqual(report["attempt"]["cleanup"], "verified")
                 self.assertFalse((work / "probe/candidate").exists())
+
+    def test_native_crash_before_terminal_discards_only_verified_owner_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            call = Ard().runner(work)
+            markers = work / "Games/Arcanum-dev/state"
+            (markers / build.SECOND_ATTEMPT).write_text(
+                f"{probe.SECOND_BUILD} {build.FIRST_ATTEMPT_PLAN_SHA256}\n")
+            seed = build.deck.digest(work / "fixture/SHA256SUMS")
+            report = call("probe", 16, outcome="native-crash", command="s5-route-probe")
+            attempt = report["attempt"]
+            self.assertEqual(report["outcome"], "native_crash")
+            self.assertEqual(attempt["native_crash_signal"], signal.SIGSEGV)
+            self.assertTrue(attempt["crash_signal_matches"])
+            self.assertTrue(attempt["copy_discarded"])
+            self.assertFalse(attempt["native_exit_verified"])
+            self.assertEqual(attempt["teardown"]["reason"], "route_probe_unsafe")
+            self.assertEqual(attempt["cleanup"], "verified")
+            self.assertEqual(attempt["podman_wall_times"]["finished"], "2026-12-16T22:00:03.125Z")
+            self.assertFalse((work / "probe/attempt/modules").exists())
+            self.assertEqual(build.deck.digest(work / "fixture/SHA256SUMS"), seed)
+            for timestamp in ("container_start_requested", "order_seen", "exit_seen"):
+                self.assertGreater(attempt["wall_ns"][timestamp], 0)
+
+    def test_removal_of_readonly_leftovers_is_local_and_no_follow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            outside = work / "protected"
+            outside.mkdir()
+            (outside / "sentinel").write_text("protected")
+            outside.chmod(0o500)
+            run = work / "run"
+            leftovers = run / "modules" / "aborted"
+            leftovers.mkdir(parents=True)
+            (leftovers / "leftover").write_text("partial")
+            (leftovers / "leftover").chmod(0o400)
+            (leftovers / "not-ours").symlink_to(outside, target_is_directory=True)
+            leftovers.chmod(0o500)
+            (run / "modules").chmod(0o500)
+            probe.discard_owned_modules(run)
+            self.assertFalse((run / "modules").exists())
+            self.assertEqual((outside / "sentinel").read_text(), "protected")
+            self.assertEqual(outside.stat().st_mode & 0o777, 0o500)
+            outside.chmod(0o700)
+
 
 
 class Receipts(unittest.TestCase):
