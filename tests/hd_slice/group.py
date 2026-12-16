@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
         def run(base, p=0, cap=1000000, stage=1000000, axis=1024):
             q=subprocess.run([probe,str(p),str(cap),str(stage),str(axis),str(rot)],capture_output=True,check=True)
             expected = ['original'] if base is None else [str(base+i) for i in range(rot*3)]
-            assert q.stdout.decode().split()==expected and q.stderr.count(b'no complete sequence') <= 1,(expected,q.stdout,q.stderr)
+            assert q.stdout.decode().split()==expected and q.stderr.count(b'HD: original for ') <= 1,(expected,q.stdout,q.stderr)
         run(10); run(40,1); run(10,3); run(None,-1); run(None,axis=3); run(None,stage=800); run(None,stage=3500); run(None,cap=100)
         if rot == 8 and winner == 'unit.art':
             # Exercise the actual native source stamp and manifest-to-source
@@ -94,4 +94,6 @@ import static_family
 static_family.run(probe)
 
 import actor
+import sequence
 actor.run(probe)
+sequence.run(probe)
