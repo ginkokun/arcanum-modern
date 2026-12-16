@@ -69,15 +69,18 @@ def observe(receipt, log, baseline, samples, *, deadline_raw_ns, rendered_raw_ns
     welcome.observe(receipt, log, baseline, samples, deadline_raw_ns=deadline_raw_ns,
                     rendered_raw_ns=rendered_raw_ns)
     evidence = receipt["outcome"]
+    alive = receipt.pop("alive_at_end", None)
+    receipt["legacy_alive_at_end"] = alive
     receipt["outcome"] = "inconclusive"
     receipt.pop("ingress", None)
+    receipt.pop("pings_after_ingress", None)
     if evidence == "inconclusive":
         return
     _, start, _, _, index = baseline
     end = rendered_raw_ns if rendered_raw_ns is not None else deadline_raw_ns
     send = receipt["send_raw_ns"] - start
     try:
-        hit = None
+        hit, pings = None, set()
         for row in samples[index:]:
             if row["raw_ns"] >= end:
                 break
@@ -87,6 +90,7 @@ def observe(receipt, log, baseline, samples, *, deadline_raw_ns, rendered_raw_ns
                 raise ValueError("lost or unknown X focus during diagnostic")
             if (p["window"], p["escape_code"]) != (target, code) or p["other_count"]:
                 raise ValueError("target or keycode changed, or another window saw Escape")
+            pings.add(row["ping"])
             if p["count"] == 0:
                 if hit or any(p[key] for key in FIELDS[4:]):
                     raise ValueError("incoherent X11 observation")
@@ -104,11 +108,14 @@ def observe(receipt, log, baseline, samples, *, deadline_raw_ns, rendered_raw_ns
         receipt["ingress"] = bool(hit)
         # A late ingress cannot borrow earlier heartbeat as proof of
         # subsequent pumping. It also cannot prove what the handler saw.
-        if (evidence == "loop_not_alive" or
-                (hit and event is None and len({row["ping"] for row in samples[index:]
-                 if row["raw_ns"] < end and row["ping"] * welcome.MS > hit["last_ns"]}) < 2)):
-            receipt["outcome"] = evidence
-        elif evidence == "received_dismissed" and receipt["alive_at_end"]:
+        if hit is not None:
+            later = sum(ping * welcome.MS > hit["last_ns"] for ping in pings)
+            receipt["pings_after_ingress"] = later
+            if event is None and later < 2:
+                raise ValueError("confirmed X11 ingress without SDL KEY_DOWN or two later distinct menu pings")
+        if evidence == "loop_not_alive":
+            receipt["outcome"] = "loop_not_alive"
+        elif evidence == "received_dismissed" and alive:
             receipt["outcome"] = "dismissed"
         elif evidence == "received_not_dismissed":
             receipt["outcome"] = "enqueued_not_dismissed"

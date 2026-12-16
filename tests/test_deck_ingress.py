@@ -51,6 +51,7 @@ class Diagnostic(unittest.TestCase):
             ingress.observe(receipt, PREFIX + log, baseline, rows, deadline_raw_ns=1210 * MS,
                             rendered_raw_ns=1200 * MS if dismissed else None)
         self.assertEqual(receipt["outcome"], kind, receipt)
+        return receipt
 
     def test_receipt_forks(self):
         empty, hit = [probe()] * 3, [self.hit] * 3
@@ -69,6 +70,14 @@ class Diagnostic(unittest.TestCase):
         self.simulate("inconclusive", DOWN, hit[:2] + [probe()])
         self.simulate("inconclusive", DOWN, [self.hit | {"last_ns": 111 * MS}] * 3)
         self.simulate("inconclusive", DOWN, [self.hit | {"last_sent": 0}] * 3)
+
+    def test_late_ingress_does_not_borrow_earlier_heartbeat(self):
+        for ticks, later in ((176, 1), (185, 0)):
+            receipt = self.simulate("inconclusive", b"", [probe(), probe(), self.hit | {"last_ns": ticks * MS}])
+            self.assertTrue(receipt["ingress"])
+            self.assertTrue(receipt["legacy_alive_at_end"])  # Legacy heartbeat: after return, not after ingress.
+            self.assertEqual(receipt["pings_after_ingress"], later)
+            self.assertIn("without SDL KEY_DOWN or two later distinct menu pings", receipt["reason"])
 
     def test_pre_send_gate(self):
         for changes in (dict(owned=None), dict(target=9), dict(active=8), dict(focus=8), dict(raw_ns=1600 * MS)):
@@ -109,6 +118,27 @@ class Diagnostic(unittest.TestCase):
         self.assertEqual(receipt["cleanup"], "not needed")
         for field in ("success", "normal_quit", "game_started", "input_sent", "launch_allowed"):
             self.assertIs(receipt[field], False)
+
+
+    def test_static_preflight_disables_index_refresh_and_fsmonitor(self):
+        args = ["--engine", ".", "--sha", "fixture", "--fixture", ".", "--references", ".",
+                "--install", ".", "--lock", "unused", "--out", "unused",
+                "--welcome-probe-only", "--preflight-only"]
+        output = io.StringIO()
+        cwd = str(Path.cwd().resolve())
+        with (patch.object(deck_check, "output", side_effect=["fixture", ""]) as git,
+              patch.object(ingress, "symbol_table", return_value={"bench_x11_window": 256}) as symbols,
+              patch.object(deck_check, "digest", return_value="not-an-artifact-receipt"),
+              redirect_stdout(output)):
+            self.assertEqual(deck_check.main(args), 1)
+        self.assertEqual([call.args for call in git.call_args_list], [
+            ("git", "-C", cwd, "rev-parse", "HEAD"),
+            ("git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", cwd,
+             "status", "--porcelain", "--untracked-files=no")])
+        symbols.assert_called_once_with(Path(cwd) / "build/linux-x64-bench/arcanum-ce")
+        receipt = json.loads(output.getvalue())
+        self.assertEqual(receipt["symbol_status"], "present")
+        self.assertIs(receipt["launch_allowed"], False)
 
 
 if __name__ == "__main__":

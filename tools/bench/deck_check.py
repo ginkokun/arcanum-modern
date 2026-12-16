@@ -768,7 +768,9 @@ def main(argv=None):
                 engine = args.engine.resolve(strict=True)
                 sha = output("git", "-C", str(engine), "rev-parse", "HEAD")
                 need(sha == args.sha, "mismatched engine checkout")
-                need(not output("git", "-C", str(engine), "status", "--porcelain", "--untracked-files=no"),
+                # No index refresh or repository-provided fsmonitor hook in static preflight.
+                need(not output("git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(engine),
+                                "status", "--porcelain", "--untracked-files=no"),
                      "engine checkout has local changes")
                 binary = engine / "build/linux-x64-bench/arcanum-ce"
                 symbols = deck_ingress.symbol_table(binary)
