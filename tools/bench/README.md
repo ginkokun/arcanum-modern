@@ -178,7 +178,7 @@ failed/conflicting outcomes are invalid. No observed file count is an allowance.
 The scenario records the first observed blocker without replacing it with
 a later cleanup or copy failure; those receipts are separate. A terminal
 event first read after a driver stop request never proves a user action.
-Only an invalid \`align_wrong_step\` engine exit may include an \`align_mismatch\`
+Only an invalid `align_wrong_step` engine exit may include an `align_mismatch`
 object: 1-based route step, native direction (0–7), predicted/requested/observed
 origin deltas, native branch, effective distance and two axis-limit flags.
 A missing native request is null. The diagnostic includes no actor identity
@@ -192,3 +192,53 @@ this driver. With `--preflight-only` it can inspect the existing Escape
 probe ABI using read-only Git and nm, but returns exit 1 and
 `launch_allowed: false`. It never uses the display, injects a key or runs a
 game. The preexisting standalone MRV-736 tool is not used by either S5 mode.
+
+### Local S5 fixture candidate authoring (not S5)
+
+This single-use Steam Deck operator tool is separate from both ordinary S5 and
+the #78 alignment evidence mode. It is not a new S5 pin, a visual check, a
+measurement, or permission to launch. After independent exact-head review,
+green Deck CI and a verified merged bench package, use the matching `ard`,
+unchanged approved original S5 fixture, standard Deck heavy lock, AC and the
+existing receipted isolated test installation:
+
+```sh
+CHECKOUT/tools/deck/ard s5-fixture-build --engine CHECKOUT --sha FULL_MERGED_BUILD_SHA \
+  --fixture APPROVED_ORIGINAL_S5_FIXTURE --out NEW_PRIVATE_PREFLIGHT_DIR --preflight-only
+```
+
+Preflight exits 11, starts no game/container, and does not reserve the attempt.
+There is no arbitrary script, target, save name, fixture digest or retry option.
+After an independently cleared preflight (and only the authorized physical
+gate), omit `--preflight-only` and use a different new private output directory.
+This reserves the single reviewed path under the canonical user-owned heavy
+lock across revisions, before any container creation. Keep the reservation on
+failure or uncertainty; any changed path needs separate approval and exact
+review. Do not retry this command with a new revision or delete the ledger.
+
+The native build accepts only `load / still 3 / walk 90228 84144 / still 3 /
+save / end`, uses the ordinary tile movement API, and refuses an active goal,
+wrong tile, unsafe state or arrival after 30 seconds. No real/synthetic input
+or camera override is sent. The save waits for one fixed-size token from
+the driver on a private read-only mount. The driver sends it atomically only
+after the pre-save source/copy inventory and exact WorldUpdates derivatives
+pass verification. The game then rechecks its state and checks the new slot
+does not exist before calling the native save path. A synchronous or queued
+autosave request is refused and latched as an invalid fixture attempt before
+it can write; this does not change player settings or either S5 mode.
+
+After cleanup the driver requires the original save, backup and package
+members to remain unchanged, exactly four newly generated native slot files,
+and the exact existing WorldUpdates log prefix plus only one in-interval
+native `save-published` record for this source and destination slot. This
+normal save side effect is not permitted in either S5 verifier. The unchanged
+isolated install is also checked with a local before/after content digest.
+Unverified cleanup, new input, malformed/partial saves and extra files block
+candidate promotion. Rollback or publication to a player's save does not exist.
+
+`fixture-build-report.json` and stdout: 8/`fixture_built` for a verified private
+`candidate/` with four files and a new `SHA256SUMS`; 9/`fixture_stopped` for a
+verified pre-save stop; 10/`invalid`; 11/`preflight_only`. The candidate is
+explicitly unapproved. Keep all private outputs on the device, with only
+sanitized receipt information in Research. An independent reload, camera/render
+comparisons and any permanent fixture pin are separately reviewed gates.

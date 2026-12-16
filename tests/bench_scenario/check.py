@@ -152,6 +152,16 @@ with tempfile.TemporaryDirectory(prefix="mrv839-no-assets-") as directory:
     body = engine[engine.index("static int scenario_exit(void)"):engine.rindex("#endif")]
     align_case = Path(__file__).with_name("align.c").read_text()
     fixture.write_text(prefix + PARSER.read_text() + scroll_api
+                       + '''typedef struct { bool saved, save_invoked; } FixtureBuild;
+typedef struct { int unused; } FixtureState;
+static bool fixture_valid_stop(const char* reason) { (void)reason; return false; }
+static bool modern_autosave_bench_fixture_requested(void) { return false; }
+static bool fixture_state(FixtureState* s) { (void)s; return false; }
+static const char* fixture_build_step(FixtureBuild* b, const FixtureState* s,
+    uint64_t n, const char* t, bool* c) {
+    (void)b; (void)s; (void)n; (void)t; (void)c; return "unexpected_fixture_mode";
+}
+'''
                        + align_case.replace("/* PLAN */", ALIGN.read_text())
                          .replace("/* STATE */", structures).replace("/* ENGINE GUARD */", guards)
                          .replace("/* ENGINE TICK */", body))

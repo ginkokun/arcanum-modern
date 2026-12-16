@@ -113,14 +113,35 @@ int main(void){
   modern_autosave_before_map_change();assert(write_count==writes+1);assert_complete();
  }
  file_count=0;gamelib_save("SlotAZZY","Tail");gamelib_save("SlotAZZZ","Tail");modern_autosave_before_map_change();modern_autosave_before_map_change();assert(autosaves()==3);assert(find_file("save\\SlotAZZYTail.gsi")<0);assert(find_file("save\\SlotAZZZTail.gsi")>=0);assert_complete();
+#ifdef ARC_BENCH_SCENARIO_LINUX
+ int fixture_writes=write_count, fixture_renames=rename_count, fixture_files=file_count;
+ assert(autosave_enabled==1 && !modern_autosave_bench_fixture_requested());
+ modern_autosave_bench_fixture_arm();
+ modern_autosave_tick();assert(!modern_autosave_bench_fixture_requested());
+ void (*requests[])(void)={modern_autosave_before_combat,modern_autosave_before_map_change,modern_autosave_after_combat};
+ for (int i=0;i<3;i++) {
+  fixture_autosave_requested=false;
+  requests[i]();
+  assert(modern_autosave_bench_fixture_requested());
+  assert(write_count==fixture_writes && rename_count==fixture_renames && file_count==fixture_files);
+  modern_autosave_reset();assert(modern_autosave_bench_fixture_requested());
+ }
+ fixture_autosave_requested=false;autosave_pending=true;now+=1000;
+ modern_autosave_tick();assert(modern_autosave_bench_fixture_requested());
+ fixture_autosave_requested=false;assert(!autosave_write() && modern_autosave_bench_fixture_requested());
+ assert(autosave_enabled==1 && write_count==fixture_writes && rename_count==fixture_renames && file_count==fixture_files);
+ puts("PASS: opt-in fixture refuses synchronous combat/map and deferred/periodic autosave without writes");
+#endif
  puts("PASS: persistent rotation, wrap, manual preservation, save/rename failures, safe-state guards, immediate pre-combat save, deferred combat and load/reset cancellation");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-autosave-') as folder:
     directory = Path(folder)
     (directory / 'test.c').write_text(harness + source + tests)
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror', str(directory / 'test.c'), '-o', str(directory / 'test')], check=True)
-    subprocess.run([str(directory / 'test')], check=True)
+    for flags in ([], ['-DARC_BENCH_SCENARIO_LINUX']):
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror', *flags,
+                        str(directory / 'test.c'), '-o', str(directory / 'test')], check=True)
+        subprocess.run([str(directory / 'test')], check=True)
 
 archive_source = (ROOT / 'source/first_party/tig/src/file.c').read_text()
 start = archive_source.index('bool tig_file_archive_native(const char* dst, const char* src)\n{')

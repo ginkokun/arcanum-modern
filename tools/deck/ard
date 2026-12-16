@@ -473,7 +473,9 @@ cmd_deck_check() {
     done
     local entry tool
     entry=$(readlink -f -- "${BASH_SOURCE[0]}")
-    tool=$(realpath -- "$(dirname -- "$entry")/../bench/deck_check.py")
+    local script=deck_check.py
+    [[ "$cmd" != s5-fixture-build ]] || script=deck_fixture_build.py
+    tool=$(realpath -- "$(dirname -- "$entry")/../bench/$script")
     exec python3 -I -B -X pycache_prefix=/dev/null "$tool" "$@" "${pinned[@]}" --ard-entry "$entry"
 }
 
@@ -516,6 +518,7 @@ usage: ard <command> [args]
   drop <wt> [--force]          remove a task worktree and its branch
   play-test [args]             run the test install for manual acceptance
   deck-check [args]            isolated no-input native scenario (see deck_check.py --help)
+  s5-fixture-build [args]      one isolated candidate fixture; not S5 or acceptance
   status                       worktrees, deployments, disk, locks
 EOF
 }
@@ -538,7 +541,7 @@ case "$cmd" in
     upstream-branch) cmd_upstream_branch "$@" ;;
     drop) cmd_drop "$@" ;;
     play-test) cmd_play_test "$@" ;;
-    deck-check) cmd_deck_check "$@" ;;
+    deck-check|s5-fixture-build) cmd_deck_check "$@" ;;
     status) cmd_status ;;
     ""|-h|--help|help) usage ;;
     *) usage; exit 2 ;;

@@ -1,0 +1,228 @@
+/* This code is included only by the Linux ARC_BENCH scenario. It does not expose
+ * movement, save, or gate controls to the normal player or the S5 parser. */
+#define FIXTURE_WALK_TEXT "walk 90228 84144\n"
+#define FIXTURE_SCENARIO_TEXT "load\nstill 3\n" FIXTURE_WALK_TEXT "still 3\nsave\nend\n"
+#define FIXTURE_GATE_DIR "/run/s5-fixture-gate"
+#define FIXTURE_SLOT "Slot0096"
+#define FIXTURE_DESCRIPTION "S5Fixture"
+enum { FIXTURE_TARGET_X = 90228,
+    FIXTURE_TARGET_Y = 84144,
+    FIXTURE_SEED_X = 90226,
+    FIXTURE_SEED_Y = 84176,
+    FIXTURE_MAX_PATH = 64 };
+#define FIXTURE_WALK_NS UINT64_C(30000000000)
+#define FIXTURE_STILL_NS UINT64_C(3000000000)
+#define FIXTURE_SAVE_GATE_NS UINT64_C(30000000000)
+
+static bool scenario_fixture_parse(const unsigned char* text, size_t size, ScenarioPlan* plan)
+{
+    static const unsigned char expected[] = FIXTURE_SCENARIO_TEXT;
+    if (size != sizeof(expected) - 1 || memcmp(text, expected, size) != 0) return false;
+    *plan = (ScenarioPlan) {
+        .steps = { { SC_LOAD, 0, 0 }, { SC_STILL, 3, 0 },
+            { SC_WALK, FIXTURE_TARGET_X, FIXTURE_TARGET_Y }, { SC_STILL, 3, 0 },
+            { SC_SAVE, 0, 0 }, { SC_END, 0, 0 } },
+        .count = 6,
+    };
+    return true;
+}
+
+static bool fixture_parse_token(const char* token)
+{
+    return token && strlen(token) == 64 && strspn(token, "0123456789abcdef") == 64;
+}
+
+static int fixture_save_gate(const char* token)
+{
+    // Private parent-controlled read-only mount. Missing waits; an incorrect,
+    // oversized, linked or partial publication is an immediate refusal.
+    int path = open(FIXTURE_GATE_DIR, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    if (path < 0) return -1;
+    int fd = openat(path, "ready", O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+    int fault = errno;
+    close(path);
+    if (fd < 0) return fault == ENOENT ? 0 : -1;
+    char actual[65];
+    struct stat status;
+    bool valid = fstat(fd, &status) == 0 && S_ISREG(status.st_mode)
+        && status.st_nlink == 1 && status.st_size == 64
+        && read(fd, actual, sizeof(actual)) == 64 && memcmp(actual, token, 64) == 0;
+    close(fd);
+    return valid ? 1 : -1;
+}
+
+typedef struct {
+    int64_t actor, tile, origin_x, origin_y;
+    DateTime time;
+    int map, mode, story, followers, offset_x, offset_y;
+    bool alive, combat, turn_based, dialog, tutorial, autosave, companion, goal, ready;
+} FixtureState;
+
+static bool fixture_state(FixtureState* s)
+{
+    *s = (FixtureState) { 0 };
+    s->actor = player_get_local_pc_obj();
+    if (!s->actor || !obj_handle_is_valid(s->actor)
+        || !player_is_pc_obj(s->actor) || tig_net_is_active()
+        || SDL_strcasecmp(gamelib_current_module_name_get(), "Arcanum") != 0
+        || strcmp(modern_save_directory_get(), "/private/modules") != 0) return false;
+    int64_t followers[128];
+    s->tile = obj_field_int64_get(s->actor, OBJ_F_LOCATION);
+    s->offset_x = obj_field_int32_get(s->actor, OBJ_F_OFFSET_X);
+    s->offset_y = obj_field_int32_get(s->actor, OBJ_F_OFFSET_Y);
+    s->map = map_current_map();
+    s->mode = intgame_mode_get();
+    s->story = script_story_state_get();
+    s->time = sub_45A7C0();
+    s->followers = modern_followers_get(followers, SDL_arraysize(followers));
+    s->alive = !critter_is_dead(s->actor) && !critter_is_unconscious(s->actor);
+    s->combat = combat_critter_is_combat_mode_active(s->actor);
+    s->turn_based = combat_turn_based_is_active();
+    s->dialog = dialog_ui_is_local_pc_in_dialog();
+    s->tutorial = modern_tutorial_active();
+    s->autosave = modern_autosave_bench_busy();
+    s->companion = modern_party_selected() != OBJ_HANDLE_NULL;
+    s->goal = sub_423300(s->actor, NULL);
+    s->ready = s->alive && s->map > 0 && s->mode == INTGAME_MODE_MAIN
+        && !s->combat && !s->turn_based && !s->dialog && !s->tutorial && !s->autosave && !s->companion
+        && !mainmenu_ui_is_active() && !wmap_ui_is_created() && !teleport_is_teleporting()
+        && !gamelib_in_reset() && !gamelib_in_load() && !gamelib_in_save()
+        && !modern_follow_camera_active() && !modern_combat_input_blocked()
+        && !*modern_world_updates_error();
+    location_origin_get(&s->origin_x, &s->origin_y);
+    return true;
+}
+
+static bool fixture_same_world(const FixtureState* a, const FixtureState* b)
+{
+    return a->actor == b->actor && a->map == b->map && a->story == b->story && a->followers == b->followers
+        && (b->time.days > a->time.days
+            || (b->time.days == a->time.days && b->time.milliseconds >= a->time.milliseconds));
+}
+
+static bool fixture_stationary(const FixtureState* a, const FixtureState* b)
+{
+    return !b->goal && !a->offset_x && !a->offset_y && !b->offset_x && !b->offset_y
+        && a->tile == b->tile && a->origin_x == b->origin_x && a->origin_y == b->origin_y;
+}
+
+static void fixture_emit(const char* event, const FixtureState* s, int path_length)
+{
+    printf("ARC_FIXTURE {\"event\":\"%s\",\"tile\":[%" PRId64 ",%" PRId64 "],"
+           "\"origin\":[%" PRId64 ",%" PRId64 "],\"map\":%d,\"game_mode\":%d,\"story\":%d,"
+           "\"game_time\":[%u,%u],\"logical\":[%d,%d],\"zoom\":%.9g,\"followers\":%d,\"alive\":%s,\"combat\":%s,"
+           "\"turn_based\":%s,\"dialog\":%s,\"tutorial\":%s,\"autosave_busy\":%s,"
+           "\"companion_selected\":%s,\"goal_active\":%s,\"path_length\":%d}\n",
+        event, LOCATION_GET_X(s->tile), LOCATION_GET_Y(s->tile), s->origin_x, s->origin_y,
+        s->map, s->mode, s->story, s->time.days, s->time.milliseconds,
+        hrp_iso_window_width_get(), hrp_iso_window_height_get(), (double)modern_ui_bench_zoom(), s->followers,
+        s->alive ? "true" : "false", s->combat ? "true" : "false", s->turn_based ? "true" : "false",
+        s->dialog ? "true" : "false", s->tutorial ? "true" : "false", s->autosave ? "true" : "false",
+        s->companion ? "true" : "false", s->goal ? "true" : "false", path_length);
+    fflush(stdout);
+}
+
+static bool fixture_walk(int64_t actor, int64_t from, int64_t target, int* count)
+{
+    AnimPath preview;
+    if (from == target || !anim_preview_path(actor, target, false, &preview)
+        || preview.max < 1 || preview.max > FIXTURE_MAX_PATH) return false;
+    int64_t tile = from;
+    for (int i = 0; i < preview.max; ++i) {
+        const int direction = preview.rotations[i];
+        if (direction < 0 || direction > 7 || !location_in_dir(tile, direction, &tile)) return false;
+    }
+    if (tile != target || !anim_goal_move_to_tile(actor, target)) return false;
+    *count = preview.max;
+    return true;
+}
+
+static bool fixture_slot_unused(void)
+{
+    TigFileList found;
+    tig_file_list_create(&found, "Save\\" FIXTURE_SLOT "*");
+    const bool unused = found.count == 0;
+    tig_file_list_destroy(&found);
+    return unused;
+}
+
+typedef struct {
+    FixtureState initial, arrived;
+    uint64_t phase_at;
+    unsigned phase;
+    int32_t expected_map;
+    bool save_invoked, saved;
+} FixtureBuild;
+
+static const char* fixture_build_step(FixtureBuild* build, const FixtureState* s, uint64_t now,
+    const char* token, bool* completed)
+{
+    if (!now) return "fixture_monotonic_unavailable";
+    if (modern_autosave_bench_fixture_requested()) return "fixture_autosave_requested";
+    if (s->map != build->expected_map) return "fixture_wrong_map";
+    const int64_t target = LOCATION_MAKE((int64_t)FIXTURE_TARGET_X, (int64_t)FIXTURE_TARGET_Y);
+    if (build->phase && (now < build->phase_at || !fixture_same_world(&build->initial, s)))
+        return "fixture_world_drift";
+    if (!s->ready) return "fixture_unsafe_game_state";
+    switch (build->phase) {
+    case 0:
+        if (!fixture_stationary(s, s) || s->tile != LOCATION_MAKE((int64_t)FIXTURE_SEED_X, (int64_t)FIXTURE_SEED_Y)
+            || s->origin_x != 242860 || s->origin_y != -3487680)
+            return "fixture_wrong_seed_state";
+        build->initial = *s;
+        fixture_emit("load", s, 0);
+        break;
+    case 1: {
+        if (!fixture_stationary(&build->initial, s)) return "fixture_start_drift";
+        if (now - build->phase_at < FIXTURE_STILL_NS) return NULL;
+        int count;
+        if (!fixture_walk(s->actor, s->tile, target, &count)) return "fixture_path_refused";
+        fixture_emit("walk_order", s, count);
+        break;
+    }
+    case 2:
+        if (now - build->phase_at >= FIXTURE_WALK_NS) return "fixture_arrival_timeout";
+        if (s->goal) return NULL;
+        if (s->tile != target || s->offset_x || s->offset_y) return "fixture_wrong_arrival";
+        build->arrived = *s;
+        fixture_emit("walk_arrived", s, 0);
+        break;
+    case 3:
+        if (!fixture_stationary(&build->arrived, s)) return "fixture_arrival_drift";
+        if (now - build->phase_at < FIXTURE_STILL_NS) return NULL;
+        fixture_emit("save_ready", s, 0);
+        break;
+    case 4: {
+        if (!fixture_stationary(&build->arrived, s)) return "fixture_arrival_drift";
+        if (now - build->phase_at >= FIXTURE_SAVE_GATE_NS) return "fixture_save_gate_timeout";
+        const int permit = fixture_save_gate(token);
+        if (!permit) return NULL;
+        if (permit != 1 || !fixture_slot_unused()) return "fixture_save_gate_refused";
+        if (bench_scenario_focus_lost() || bench_scenario_interrupted()) return "fixture_interrupted_at_save";
+        if (modern_autosave_bench_fixture_requested()) return "fixture_autosave_requested";
+        FixtureState confirmed;
+        if (!fixture_state(&confirmed) || !confirmed.ready) return "fixture_unsafe_game_state";
+        if (!fixture_same_world(s, &confirmed) || !fixture_stationary(&build->arrived, &confirmed))
+            return "fixture_arrival_drift";
+        build->save_invoked = true;
+        build->saved = gamelib_save(FIXTURE_SLOT, FIXTURE_DESCRIPTION);
+        if (!build->saved) return "fixture_native_save_failed";
+        fixture_emit("save_result", &confirmed, 0);
+        break;
+    }
+    case 5:
+        if (!fixture_stationary(&build->arrived, s) || !build->saved) return "fixture_after_save_drift";
+        *completed = true;
+        return NULL;
+    default:
+        return "fixture_invalid_phase";
+    }
+    build->phase_at = now;
+    ++build->phase;
+    return NULL;
+}
+
+static bool fixture_valid_stop(const char* reason)
+{
+    return reason && (!strcmp(reason, "fixture_path_refused") || !strcmp(reason, "fixture_arrival_timeout") || !strcmp(reason, "fixture_wrong_arrival") || !strcmp(reason, "fixture_unsafe_game_state") || !strcmp(reason, "fixture_start_drift") || !strcmp(reason, "fixture_arrival_drift") || !strcmp(reason, "fixture_wrong_seed_state"));
+}
