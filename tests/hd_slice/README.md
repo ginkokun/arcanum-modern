@@ -81,11 +81,23 @@ The same ART+palette is logged at most once per pack generation, including
 after ART cache eviction; diagnostics are bounded independently of rendering.
 A pack/manifest failure, changed source, or a mismatch between a verified pin
 and paint still prevents HD publication. The 128 MiB live group cap and 64
-actor pin slots are unchanged; nothing is persisted and there is no eviction
-policy in this change. A separate bounded original-only action record keeps the
+actor pin slots are unchanged; nothing is persisted. The second stage evicts only
+the oldest complete groups with no actor pin or other live reference, and only
+when their space can satisfy the requested group. Under pressure the selected
+PNGs must pass the existing capped decoder before any eviction; validation
+does not retain decoded pixels. A draw batch holds the groups it prepared
+until dispatch ends. The verified source can reload an evicted group;
+temporary capacity refusals can be retried by a new action. An original-only
+actor does not reauthenticate the same unselected ART or spend newly free
+residency on it. If that path still backs a verified pin, its provenance is
+still checked. Scenery waiting on source metadata retries only when enough
+eligible room is actually available. A separate bounded original-only action record keeps the
 choice across ART cache eviction and pressure relief until an action/palette
 change or owner release. If those records saturate, active HD actor pins and
-scenery remain usable; untracked actor actions stay original until reset.
+scenery remain usable; untracked actor actions stay original until reset,
+without authenticating or reserving a different source. A held same-action
+pin retains its exact verified source; a changed shared winner still fails
+closed.
 
 `group.py` also drives software TIG presents for two healthy palettes, a
 missing second palette, a truncated second-palette PNG, and a 65th owner of
@@ -95,8 +107,21 @@ a later healthy-only frame needs no mode reset. Separate group checks cover a
 one-sequence resident budget and a source that changes under a pin before a
 staging-budget refusal. Actor frames cover slot release, a real Classic
 placeholder between frames of the same action, action boundaries,
-owner reuse and saturation/reset. This is not device or
-full-game acceptance.
+owner reuse and saturation/reset. The real live-budget fixture visits ten
+16 MiB decoded groups across ten software presents under the standard 128 MiB
+limit. It checks LRU order, adjacent replacements, live actor and external pins,
+original-only owner stability after a pin slot frees, and Classic fallback when
+a pinned source changes. Mixed queued tests cover corrupt and disappearing
+images, an insufficient reclaimable total, and later admission of a different
+actor without switching the first action. A one-byte-headroom fixture checks
+sound and corrupt PNGs, an ART change after validation, and no repeated
+raw ART hashes at a persistent metadata limit. The same original-only actor
+cannot displace warm art when capacity returns, a new actor may admit, and
+scenery retries after sufficient capacity reappears. Under saturated tracking,
+asset-free tests also confirm that an untracked owner does not load a distinct
+cold ART or displace existing work even after release, and that unchanged
+positive pins and changed-source detection still work. This is not
+device or full-game acceptance.
 
 ## Live-store smoke (synthetic only, Linux x64)
 
