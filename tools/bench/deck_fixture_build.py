@@ -259,7 +259,7 @@ class Receipt:
         self.record["native_exit_verified"] = True
 
 
-def attempt_slot(args, state, *, reserve=False):
+def attempt_slot(args, state, store_sha, *, reserve=False):
     """Attempt 2 only, with the original same-route reservation still in place."""
     NEED(state is not None, "canonical fixture state is required")
     plan_digest = hashlib.sha256(PLAN).hexdigest()
@@ -289,6 +289,7 @@ def attempt_slot(args, state, *, reserve=False):
     else:
         raise guard.Blocked("fixture path already attempted")
     if reserve:
+        deck.require_same_pack_store(args.store, store_sha)
         fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=state)
         with os.fdopen(fd, "wb") as stream:
             stream.write(f"{args.sha} {plan_digest}\n".encode("ascii"))
@@ -363,7 +364,9 @@ def author(args, package, conn, report, deadline, initial_install, seed, module,
         with log_path.open("xb") as log:
             deck.require_ac()
             NEED(deck.connection() == conn, "fixture display connection changed")
-            ident = owned.create(install_mounts(args, run, package, conn, token, seed), deadline)
+            options = install_mounts(args, run, package, conn, token, seed)
+            deck.require_same_pack_store(args.store, report["identity"]["pack_store_metadata_sha256"])
+            ident = owned.create(options, deadline)
             record["container_created"] = True
             NEED(time.monotonic() < deadline, "fixture container creation exceeded deadline")
             child = guard.attach_podman(ident, log)
@@ -489,17 +492,20 @@ def main(argv=None):
             NEED(seed["tile"] == SEED, "native fixture seed metadata differs from the calibrated load")
             initial_install = manifest_image(args.install, deadline)
             report["identity"]["install_sha256"] = initial_install
-            attempt_slot(args, state)
+            store_sha = report["identity"]["pack_store_metadata_sha256"]
+            attempt_slot(args, state, store_sha)
+            deck.require_same_pack_store(args.store, store_sha)
             args.out.mkdir(mode=0o700)
             created = True
             if args.preflight_only:
                 report["outcome"] = "preflight_only"
             else:
-                attempt_slot(args, state, reserve=True)
+                attempt_slot(args, state, store_sha, reserve=True)
                 try:
                     author(args, package, conn, report, deadline, initial_install, seed, module, slot)
                 except BaseException as error:
-                    report["blocker"] = report["blocker"] or deck.describe(error)
+                    record = report["attempt"] or {}
+                    report["blocker"] = record.get("problem") or report["blocker"] or deck.describe(error)
                 finally:
                     if "pack_store_unchanged" not in report:
                         record = report["attempt"] if report["attempt"] is not None else {}

@@ -104,6 +104,14 @@ def pack_store_fingerprint(root):
     return tree_fingerprint(root, require_content=True)
 
 
+def require_same_pack_store(root, expected):
+    try:
+        actual = pack_store_fingerprint(root)
+    except (OSError, ValueError, Blocked) as error:
+        raise Blocked("pack store missing or changed since preflight") from error
+    need(actual == expected, "pack store missing or changed since preflight")
+
+
 def checked_sha(engine, sha):
     need(re.fullmatch(r"[a-f0-9]{40}", sha), "--sha needs a complete Git SHA")
     need(output("git", "-C", str(engine), "rev-parse", "HEAD") == sha, "wrong engine checkout")
@@ -328,7 +336,7 @@ def observe_exit(record, private_log):
             record["termination_class"] = "unattributed_before_driver_stop_zero_counted_keys_and_buttons"
 
 
-def launch(args, number, spec, package, conn, record, deadline, package_sha):
+def launch(args, number, spec, package, conn, record, deadline, package_sha, store_sha):
     run = args.out / f"run-{number}"
     owned, child = OwnedContainer(), None
     private_log = run / "engine.private.log"
@@ -345,7 +353,9 @@ def launch(args, number, spec, package, conn, record, deadline, package_sha):
             need(time.monotonic() < deadline, "no remaining scenario time budget")
             require_ac()
             need(connection() == conn, "invoking display connection changed")
-            ident = owned.create(container_options(args, number, run, package, conn), deadline)
+            options = container_options(args, number, run, package, conn)
+            require_same_pack_store(args.store, store_sha)
+            ident = owned.create(options, deadline)
             record["container_created"] = True
             need(time.monotonic() < deadline, "creation used the remaining scenario time budget")
             child = attach_podman(ident, log)
@@ -416,7 +426,8 @@ def verify_inputs(args, report, original_install, record):
 
 def verify_pack_store(args, report, record):
     try:
-        unchanged = pack_store_fingerprint(args.store) == report["identity"]["pack_store_metadata_sha256"]
+        require_same_pack_store(args.store, report["identity"]["pack_store_metadata_sha256"])
+        unchanged = True
     except (OSError, ValueError, Blocked):
         unchanged = False
     report["pack_store_unchanged"] = unchanged
@@ -443,7 +454,8 @@ def device_runs(args, report, spec, package, conn):
         record = {"steps": [], "problem": None, "cleanup": "not needed", "container_created": False,
                   "scenario_exit_verified": False, "player_quit": False}
         report["runs"].append(record)
-        launch(args, number, spec, snapshot, conn, record, deadline, package_sha)
+        launch(args, number, spec, snapshot, conn, record, deadline, package_sha,
+               report["identity"]["pack_store_metadata_sha256"])
         verify_inputs(args, report, original_install, record)
         if record["problem"] is not None or not record["scenario_exit_verified"] or record["cleanup"] != "verified":
             report["blocker"] = record["problem"] or "stop at first invalid run"
@@ -500,7 +512,7 @@ def canonical_run_lock(args):
         os.close(state)
 
 
-def alignment_attempt_slot(args, state, *, reserve=False):
+def alignment_attempt_slot(args, state, store_sha, *, reserve=False):
     """Call under the canonical heavy lock; a reserved attempt is never reused."""
     need(state is not None and re.fullmatch(r"[a-f0-9]{40}", args.sha), "alignment reservation needs full build SHA")
     marker = args.lock.with_name(f".s5-align-attempt-{args.sha}")
@@ -515,6 +527,7 @@ def alignment_attempt_slot(args, state, *, reserve=False):
     else:
         raise Blocked("alignment diagnostic already attempted for this build")
     if reserve:
+        require_same_pack_store(args.store, store_sha)
         fd = os.open(marker.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=state)
         with os.fdopen(fd, "wb") as stream:
             stream.write((args.sha + "\n").encode("ascii"))
@@ -531,7 +544,8 @@ def alignment_run(args, report, spec, package, conn):
     record = {"steps": [], "problem": None, "cleanup": "not needed", "container_created": False,
               "alignment_exit_verified": False, "player_quit": False}
     report["run"] = record
-    launch(args, 1, spec, snapshot, conn, record, deadline, package_sha)
+    launch(args, 1, spec, snapshot, conn, record, deadline, package_sha,
+           report["identity"]["pack_store_metadata_sha256"])
     verify_inputs(args, report, original_install, record)
     stopped = "alignment_stop" in record
     only_alignment = [item["layer"] for item in record.get("failures", [])] == (["alignment"] if stopped else [])
@@ -656,8 +670,10 @@ def main(argv=None):
             except OSError as error:
                 raise Blocked("another heavy job holds the lock") from error
             spec, package, conn, report["identity"] = preflight(args)
+            store_sha = report["identity"]["pack_store_metadata_sha256"]
             if args.align_evidence_only:
-                alignment_attempt_slot(args, state)
+                alignment_attempt_slot(args, state, store_sha)
+            require_same_pack_store(args.store, store_sha)
             args.out.mkdir(mode=0o700)
             created = True
             if args.preflight_only:
@@ -665,7 +681,7 @@ def main(argv=None):
             elif args.align_evidence_only:
                 # After validated arguments and preflight, before any launch
                 # preparation, and still holding the same heavy lock.
-                alignment_attempt_slot(args, state, reserve=True)
+                alignment_attempt_slot(args, state, store_sha, reserve=True)
                 alignment_run(args, report, spec, package, conn)
             else:
                 device_runs(args, report, spec, package, conn)

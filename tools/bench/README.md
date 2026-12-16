@@ -41,7 +41,10 @@ All three HD modes (S5, alignment evidence, and fixture authoring) require
 directory or a placeholder. Preflight rejects a missing, non-directory or
 empty store (including one containing only directories/zero-byte files)
 before creating output or reserving an attempt. The store is mounted
-read-only and its metadata fingerprint is checked again after the run.
+read-only. Compare its initial metadata fingerprint after the slow preflight
+checks, immediately before reservation/container creation, and after the
+run. A change after reservation still blocks creation but does not restore
+the spent attempt.
 
 Preflight creates no game/container. Use a **different** new private output
 directory without `--preflight-only` for the one approved attempt. The attempt

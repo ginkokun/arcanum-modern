@@ -97,6 +97,29 @@ def synthetic_ard_child(argv):
         return original_snapshot(*args)
 
     original_snapshot = build.deck.snapshot_candidate
+    original_manifest = build.manifest_image
+    original_inputs = build.deck.verify_inputs
+
+    def manifest(*args):
+        observed = original_manifest(*args)
+        if verb == "store-missing-during-install-scan":
+            (root / "store/content").unlink()
+            (root / "store").rmdir()
+        elif verb == "store-empty-during-install-scan":
+            (root / "store/content").unlink()
+        elif verb == "store-changed-during-install-scan":
+            (root / "store/content").write_bytes(b"other pack content")
+        return observed
+
+    def connection():
+        if verb == "store-changed-before-create":
+            (root / "store/content").write_bytes(b"other pack content")
+        return CONN
+
+    def inputs(*args):
+        if verb == "late-verification-exception":
+            raise RuntimeError("later unexpected verification exception")
+        return original_inputs(*args)
 
     class Container:
         attempted = False
@@ -159,7 +182,7 @@ def synthetic_ard_child(argv):
                         continue
                     data = gsi(NEW_METADATA) if ext == ".gsi" else b"native mock bytes"
                     (dest / filename).write_bytes(data)
-                emit(self.log, state(4), terminal(key=int(verb == "input")))
+                emit(self.log, state(4), terminal(key=int(verb in ("input", "late-verification-exception"))))
                 self.log.flush()
                 self.stage += 1
             return 0
@@ -177,7 +200,9 @@ def synthetic_ard_child(argv):
           patch.object(build.guard, "OwnedContainer", Container),
           patch.object(build.guard, "attach_podman", side_effect=lambda ident, log: Child(log)),
           patch.object(build.deck, "snapshot_candidate", side_effect=snapshot),
-          patch.object(build.deck, "require_ac"), patch.object(build.deck, "connection", return_value=CONN)):
+          patch.object(build, "manifest_image", side_effect=manifest),
+          patch.object(build.deck, "verify_inputs", side_effect=inputs),
+          patch.object(build.deck, "require_ac"), patch.object(build.deck, "connection", side_effect=connection)):
         return build.main(argv[5:])
 
 
@@ -362,6 +387,38 @@ class Ard(unittest.TestCase):
             self.assertFalse(receipt["pack_store_unchanged"])
             self.assertFalse((work / "launch-count").exists())
             self.assertTrue((work / "Games/Arcanum-dev/state" / build.SECOND_ATTEMPT).exists())
+
+    def test_store_loss_during_full_install_scan_does_not_create_output_or_ledger(self):
+        for verb in ("store-missing-during-install-scan", "store-empty-during-install-scan",
+                     "store-changed-during-install-scan"):
+            for flags in ((), ("--preflight-only",)):
+                with self.subTest(verb=verb, flags=flags), tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp)
+                    receipt = self.runner(work)("blocked-before-reservation", 10, *flags, outcome=verb)
+                    self.assertIn("pack store missing or changed since preflight", receipt["blocker"])
+                    self.assertFalse((work / "blocked-before-reservation").exists())
+                    self.assertFalse((work / "launch-count").exists())
+                    self.assertFalse((work / "Games/Arcanum-dev/state" / build.SECOND_ATTEMPT).exists())
+
+    def test_store_change_after_reservation_stops_before_owned_create(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            receipt = self.runner(work)("build", 10, outcome="store-changed-before-create")
+            self.assertEqual(receipt["blocker"], "pack store missing or changed since preflight")
+            self.assertFalse(receipt["pack_store_unchanged"])
+            self.assertFalse((work / "launch-count").exists())
+            self.assertTrue((work / "Games/Arcanum-dev/state" / build.SECOND_ATTEMPT).exists())
+
+    def test_later_exception_does_not_replace_first_record_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            receipt = self.runner(work)("build", 10, outcome="late-verification-exception")
+            first = receipt["attempt"]["failures"][0]["reason"]
+            self.assertNotEqual(first, "RuntimeError")
+            self.assertIn("input", first)
+            self.assertEqual(receipt["blocker"], first)
+            self.assertTrue(receipt["pack_store_unchanged"])
+            self.assertFalse((work / "build/candidate").exists())
 
     def test_ard_stops_without_a_save_and_fails_closed_on_dirty_or_partial_results(self):
         for outcome, code in (("stop", 9), ("after-ready", 9), ("dirty", 10),

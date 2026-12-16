@@ -229,7 +229,7 @@ class OwnedRun(unittest.TestCase):
                                     budget_s=5, store=self.store)
 
     def simulate(self, streams, *, wrong_label=False, rootless="true", info_code=0, uid=1000, euid=1000,
-                 bad_copy=False, spec=SCENARIO, engine_code=0):
+                 bad_copy=False, spec=SCENARIO, engine_code=0, store_changes_at_create=False):
         self.calls, self.created, self.owned, self.attach = [], 0, False, 0
         self.label = ""
 
@@ -277,11 +277,16 @@ class OwnedRun(unittest.TestCase):
                 (self.path / f"run-{self.attach}" / "modules/Arcanum/unexpected").write_text("extra")
             return FakeAttach(engine_code)
 
+        def connection():
+            if store_changes_at_create:
+                (self.store / "content").unlink()
+            return CONN
+
         report = {"identity": {"package_sha256": driver.digest(self.package),
                                "pack_store_metadata_sha256": driver.pack_store_fingerprint(self.store)}, "runs": []}
         with patch.object(guard, "run_podman", side_effect=local), patch.object(driver, "attach_podman", side_effect=startup), \
                 patch.object(guard.os, "getuid", return_value=uid), patch.object(guard.os, "geteuid", return_value=euid), \
-                patch.object(driver, "connection", return_value=CONN), patch.object(driver, "require_ac"):
+                patch.object(driver, "connection", side_effect=connection), patch.object(driver, "require_ac"):
             try:
                 if spec.alignment_evidence:
                     report["outcome"] = "invalid"
@@ -478,6 +483,17 @@ class OwnedRun(unittest.TestCase):
                 (self.path / "candidate.zip").unlink()
                 shutil.rmtree(self.path / "run-1")
 
+    def test_mutated_store_before_owned_create_blocks_s5_and_alignment(self):
+        for spec in (SCENARIO, ALIGNMENT):
+            with self.subTest(alignment=spec.alignment_evidence):
+                report = self.simulate([], spec=spec, store_changes_at_create=True)
+                self.assertEqual(self.created, 0)
+                self.assertIn("pack store missing or changed since preflight", report["blocker"])
+                self.assertFalse(report["pack_store_unchanged"])
+                (self.path / "candidate.zip").unlink()
+                shutil.rmtree(self.path / "run-1")
+                (self.store / "content").write_bytes(b"synthetic pack content")
+
     def test_preflight_requires_rootless_before_ps_or_image(self):
         with patch.object(guard.os, "getuid", return_value=1000), patch.object(guard.os, "geteuid", return_value=1000):
             with patch.object(guard, "run_podman", return_value=SimpleNamespace(returncode=0, stdout="false")) as local:
@@ -551,9 +567,10 @@ class OwnedRun(unittest.TestCase):
         lock = self.path / "lock"
         lock.touch()
         buffer = io.StringIO()
-        inputs = {"engine": self.path, "fixture": self.save, "install": self.install}
+        inputs = {"engine": self.path, "fixture": self.save, "install": self.install, "store": self.store}
+        identity = {"pack_store_metadata_sha256": driver.pack_store_fingerprint(self.store)}
         with patch.object(driver, "check_paths", return_value=(out, inputs, lock)), \
-                patch.object(driver, "preflight", return_value=(SCENARIO, self.package, CONN, {})), \
+                patch.object(driver, "preflight", return_value=(SCENARIO, self.package, CONN, identity)), \
                 patch.object(driver, "device_runs") as execute, redirect_stdout(buffer):
             self.assertEqual(driver.main(args), 0)
         execute.assert_not_called()
@@ -594,14 +611,16 @@ def synthetic_ard_child(args):
 
     def preflight(opts):
         assert opts.ard_entry == tool.parents[1] / "deck/ard"
-        driver.pack_store_fingerprint(opts.store)
+        store_sha = driver.pack_store_fingerprint(opts.store)
         assert opts.lock == work / "Games/Arcanum-dev/state/heavy.lock"
         chosen = ALIGNMENT if opts.align_evidence_only else SCENARIO
-        return chosen, package, CONN, {"package_sha256": driver.digest(package), "scenario_sha256": chosen.digest}
+        return chosen, package, CONN, {"package_sha256": driver.digest(package), "scenario_sha256": chosen.digest,
+                                       "pack_store_metadata_sha256": store_sha}
 
-    def launch(opts, number, plan, pkg, conn, record, deadline, package_sha):
+    def launch(opts, number, plan, pkg, conn, record, deadline, package_sha, store_sha):
         assert number == 1 and plan == ALIGNMENT and opts.install == work / "test/install"
         assert package_sha == driver.digest(pkg) and conn == CONN
+        assert store_sha == driver.pack_store_fingerprint(opts.store)
         with (work / "synthetic-launches").open("a") as log:
             log.write("synthetic\n")
         evidence = fixture.Receipt(plan, opts.sha, record)
