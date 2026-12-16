@@ -109,6 +109,8 @@ native_test(engine tests/test_save_directory.c "${ENGINE_DIR}/check-save-directo
 native_test(engine check-name-input "${ENGINE_DIR}/check-name-input")
 native_test(bench tests/hd_slice/bench_trace_test.c "${BENCH_DIR}/check-bench-trace")
 
+native_test(bench tests/bench_x11/probe.c "${BENCH_DIR}/first_party/tig/check-bench-x11")
+
 # The HD group driver also invokes static_family.py and actor.py.
 set(tig "${HD_DIR}/first_party/tig")
 foreach(probe manifest provenance group)
