@@ -19,6 +19,7 @@ void modern_combat_sync(void);
 bool modern_combat_input_blocked(void);
 #ifdef ARC_HD_SLICE
 bool modern_graphics_safe(void);
+bool modern_graphics_recovery_safe(void);
 #endif
 void modern_combat_log(int64_t object, const char* text);
 void modern_combat_event(int64_t attacker,int64_t target,const char* raw);

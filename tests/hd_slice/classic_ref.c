@@ -7,13 +7,18 @@
 #include "hd_group.h"
 /* The group probe exercises the real store. Isolate this in-memory ART cache. */
 static bool have_pack, bad_group;
+static unsigned pack_changes;
 static HdImage *prop;
 bool hd_static_enabled(void) { return prop != NULL; }
 static HdImage *actor_sample;
 bool hd_actor_enabled(void) { return actor_sample != NULL; }
 const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int d, int f) { return actor_sample; }
 const HdImage *hd_static_frame(HdSource *s, int p, int d) { return prop; }
-bool hd_live_pack(bool enable, int axis) { return enable && have_pack && axis >= 12; }
+bool hd_live_pack(bool enable, int axis)
+{
+    ++pack_changes;
+    return enable && have_pack && axis >= 12;
+}
 bool hd_live_failed(void) { return bad_group; }
 size_t hd_live_bytes(void) { return 0; }
 #endif
@@ -79,7 +84,10 @@ static ViewOptions gamelib_view_options;
 static void (*gamelib_draw_func)(GameDrawInfo*);
 SectorListNode* sector_list_create(LocRect* r) { (void)r; return NULL; }
 void sector_list_destroy(SectorListNode* n) { CHECK(!n); }
-bool modern_graphics_safe(void) { return true; }
+static GameInitInfo gamelib_init_info;
+static bool fixture_tactical;
+bool modern_graphics_safe(void) { return !fixture_tactical; }
+bool modern_graphics_recovery_safe(void) { return true; }
 bool location_screen_rect_to_loc_rect(TigRect* r,LocRect* l) { (void)r; *l=(LocRect){0}; return !invalid_projection; }
 bool sector_rect_from_loc_rect(LocRect* l,SectorRect* s) {
     (void)l; *s=(SectorRect){.num_rows=1,.rows={{.num_cols=1,.num_hor_tiles={1},.num_vert_tiles=1}}}; return true;
