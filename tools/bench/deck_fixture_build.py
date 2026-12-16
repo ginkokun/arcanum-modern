@@ -32,6 +32,10 @@ FILES = {".bmp": SLOT + ".bmp", ".tfaf": SLOT + ".tfaf", ".tfai": SLOT + ".tfai"
 OLD = guard.APPROVED_FIXTURE
 EXPECTED_OLD = "5644c3a1afe4f092f05dd1c4036e839162f360f365ecf0fbf7701d375297b768"
 PLAN = b"load\nstill 3\nwalk 90228 84144\nstill 3\nsave\nend\n"
+FIRST_ATTEMPT_BUILD = "8f58818d8e8cd42019cf45ae4665760f7def87db"
+FIRST_ATTEMPT_PLAN_SHA256 = "1aa9f237b84f3849fa3535a4b24b717b84cf8653df52b317a467a4549e6ba320"
+FIRST_ATTEMPT = ".s5-fixture-option-a-attempt-1"
+SECOND_ATTEMPT = ".s5-fixture-option-a-attempt-2"
 TARGET = [90228, 84144]
 SEED = [90226, 84176]
 OLD_ORIGIN = [242860, -3487680]
@@ -256,14 +260,28 @@ class Receipt:
 
 
 def attempt_slot(args, state, *, reserve=False):
-    """One reservation for this exact path across all builds; no retry flags."""
+    """Attempt 2 only, with the original same-route reservation still in place."""
     NEED(state is not None, "canonical fixture state is required")
-    name = ".s5-fixture-option-a-attempt-1"
-    path = args.lock.with_name(name)
+    plan_digest = hashlib.sha256(PLAN).hexdigest()
+    NEED(plan_digest == FIRST_ATTEMPT_PLAN_SHA256, "fixture route differs from attempt 1")
     protected = [Path(p).resolve() for p in args.protected]
-    NEED(not any(guard.overlaps(path, p) for p in
-                 [args.engine, args.install, args.fixture, args.out, *protected, *([args.store] if args.store else [])])
-         and not guard.mount_source(path.parent).startswith("/dev/mmcblk"), "unsafe fixture attempt ledger")
+    inputs = [args.engine, args.install, args.fixture, args.out, args.store, *protected]
+    NEED(not any(guard.overlaps(args.lock.with_name(name), p)
+                 for name in (FIRST_ATTEMPT, SECOND_ATTEMPT) for p in inputs)
+         and not guard.mount_source(args.lock.parent).startswith("/dev/mmcblk"), "unsafe fixture attempt ledger")
+
+    expected = f"{FIRST_ATTEMPT_BUILD} {plan_digest}\n".encode("ascii")
+    try:
+        fd = os.open(FIRST_ATTEMPT, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
+    except OSError as error:
+        raise guard.Blocked("verified fixture attempt 1 ledger is required") from error
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        NEED(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+             and info.st_nlink == 1 and not info.st_mode & 0o022 and info.st_size == len(expected)
+             and stream.read(len(expected) + 1) == expected, "fixture attempt 1 ledger does not match")
+
+    name = SECOND_ATTEMPT
     try:
         os.stat(name, dir_fd=state, follow_symlinks=False)
     except FileNotFoundError:
@@ -273,7 +291,7 @@ def attempt_slot(args, state, *, reserve=False):
     if reserve:
         fd = os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=state)
         with os.fdopen(fd, "wb") as stream:
-            stream.write((args.sha + " " + hashlib.sha256(PLAN).hexdigest() + "\n").encode("ascii"))
+            stream.write(f"{args.sha} {plan_digest}\n".encode("ascii"))
             stream.flush()
             os.fsync(stream.fileno())
         os.fsync(state)
@@ -439,7 +457,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     os.umask(0o077)
     report = {"scope": "disposable S5 fixture candidate build only; not S5", "identity": None,
-              "attempt": None, "outcome": "invalid", "blocker": None, "planned_path_orders": [TARGET]}
+              "attempt_number": 2, "attempt": None, "outcome": "invalid", "blocker": None,
+              "planned_path_orders": [TARGET]}
     created = False
     previous = {name: signal.signal(name, deck.stop_signal) for name in (signal.SIGTERM, signal.SIGHUP)}
     try:
@@ -477,7 +496,15 @@ def main(argv=None):
                 report["outcome"] = "preflight_only"
             else:
                 attempt_slot(args, state, reserve=True)
-                author(args, package, conn, report, deadline, initial_install, seed, module, slot)
+                try:
+                    author(args, package, conn, report, deadline, initial_install, seed, module, slot)
+                except BaseException as error:
+                    report["blocker"] = report["blocker"] or deck.describe(error)
+                finally:
+                    if "pack_store_unchanged" not in report:
+                        record = report["attempt"] if report["attempt"] is not None else {}
+                        deck.verify_pack_store(args, report, record)
+                        report["blocker"] = report["blocker"] or record.get("problem")
     except BaseException as error:
         if report["blocker"] is None:
             report["blocker"] = deck.describe(error)

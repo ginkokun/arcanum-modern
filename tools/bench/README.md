@@ -36,6 +36,13 @@ CHECKOUT/tools/deck/ard deck-check --scenario-only --engine CHECKOUT --sha FULL_
     --fixture APPROVED_SAVE --store VERIFIED_PACK --out NEW_PRIVATE_DIR --preflight-only
 ```
 
+All three HD modes (S5, alignment evidence, and fixture authoring) require
+`--store`. Supply the verified local HD pack directory, not an empty
+directory or a placeholder. Preflight rejects a missing, non-directory or
+empty store (including one containing only directories/zero-byte files)
+before creating output or reserving an attempt. The store is mounted
+read-only and its metadata fingerprint is checked again after the run.
+
 Preflight creates no game/container. Use a **different** new private output
 directory without `--preflight-only` for the one approved attempt. The attempt
 plans exactly two runs; it stops at the first invalid record and does not
@@ -195,26 +202,34 @@ game. The preexisting standalone MRV-736 tool is not used by either S5 mode.
 
 ### Local S5 fixture candidate authoring (not S5)
 
-This single-use Steam Deck operator tool is separate from both ordinary S5 and
+This single-use, second-attempt Steam Deck tool is separate from ordinary S5 and
 the #78 alignment evidence mode. It is not a new S5 pin, a visual check, a
 measurement, or permission to launch. After independent exact-head review,
 green Deck CI and a verified merged bench package, use the matching `ard`,
 unchanged approved original S5 fixture, standard Deck heavy lock, AC and the
-existing receipted isolated test installation:
+existing receipted isolated test installation. Compare the returned
+`identity.pack_store_metadata_sha256` with the last known HD-playing
+alignment evidence receipt before any launch; a changed or unverified
+fingerprint is not authorization to substitute another store.
 
 ```sh
 CHECKOUT/tools/deck/ard s5-fixture-build --engine CHECKOUT --sha FULL_MERGED_BUILD_SHA \
-  --fixture APPROVED_ORIGINAL_S5_FIXTURE --out NEW_PRIVATE_PREFLIGHT_DIR --preflight-only
+  --fixture APPROVED_ORIGINAL_S5_FIXTURE --store VERIFIED_PACK \
+  --out NEW_PRIVATE_PREFLIGHT_DIR --preflight-only
 ```
 
 Preflight exits 11, starts no game/container, and does not reserve the attempt.
 There is no arbitrary script, target, save name, fixture digest or retry option.
 After an independently cleared preflight (and only the authorized physical
 gate), omit `--preflight-only` and use a different new private output directory.
-This reserves the single reviewed path under the canonical user-owned heavy
-lock across revisions, before any container creation. Keep the reservation on
-failure or uncertainty; any changed path needs separate approval and exact
-review. Do not retry this command with a new revision or delete the ledger.
+Keep the original `.s5-fixture-option-a-attempt-1` ledger unchanged. The
+driver reads its recorded build and plan hash and checks that this route is
+byte-for-byte the original. It then reserves `.s5-fixture-option-a-attempt-2`
+under the same canonical user-owned heavy lock across revisions, before
+any container creation. Keep both reservations on failure or uncertainty;
+a second use of this command cannot launch, even with a different build or
+output. If attempt 2 fails, stop and return the evidence. No third attempt
+is provided.
 
 The native build accepts only `load / still 3 / walk 90228 84144 / still 3 /
 save / end`, uses the ordinary tile movement API, and refuses an active goal,

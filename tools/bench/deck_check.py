@@ -85,14 +85,23 @@ def digest(path):
         return stream_digest(stream)
 
 
-def tree_fingerprint(root):
+def tree_fingerprint(root, *, require_content=False):
     """Do not read game assets: compare directory metadata, including link entries."""
     rows = []
+    has_content = False
     for path in sorted(Path(root).rglob("*")):
         info = path.lstat()
         need(stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode), "a test input contains links or special files")
+        has_content |= stat.S_ISREG(info.st_mode) and info.st_size > 0
         rows.append(f"{path.relative_to(root)}\0{info.st_mode}\0{info.st_size}\0{info.st_mtime_ns}")
+    need(not require_content or has_content, "--store has no nonempty regular file")
     return hashlib.sha256("\n".join(rows).encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def pack_store_fingerprint(root):
+    need(root is not None, "--store is required for HD Deck runs")
+    need(root.is_dir() and not root.is_symlink(), "--store is not a directory")
+    return tree_fingerprint(root, require_content=True)
 
 
 def checked_sha(engine, sha):
@@ -192,6 +201,7 @@ def require_ac():
 
 
 def preflight(args, *, spec=None, extras=None):
+    pack_store = pack_store_fingerprint(args.store)
     checked_sha(args.engine, args.sha)
     driver_args = (args.engine, args.sha, args.ard_entry)
     driver_hashes, actions = driver_receipt(*driver_args, extras=extras) if extras else driver_receipt(*driver_args)
@@ -213,14 +223,12 @@ def preflight(args, *, spec=None, extras=None):
     require_ac()
     conn = connection()
     check_containers(IMAGE)
-    if args.store:
-        need(args.store.is_dir(), "pack store not found")
     return spec, package, conn, {"engine_sha": args.sha, "engine_binary_sha256": engine_hash,
                                   "package_sha256": package_hash, "scenario_sha256": spec.digest,
                                   "driver_sources_sha256": driver_hashes, "podman_rootless": True,
                                   "fixture_manifest_sha256": APPROVED_FIXTURE, "fixture_marker": MARKER,
                                   "active_worldupdate_packages": active, "matching_worldupdate_overlay_members": overlays,
-                                  "pack_store_metadata_sha256": tree_fingerprint(args.store) if args.store else None}
+                                  "pack_store_metadata_sha256": pack_store}
 
 
 def container_options(args, number, run, package, conn):
@@ -234,9 +242,8 @@ def container_options(args, number, run, package, conn):
     mounts = [f"{sock}:{sock}:ro", f"{auth}:/run/host-xauth:ro", f"{args.install}:/game:O",
               f"{run / 'modules'}:/private/modules:rw", f"{package}:/run/candidate.zip:ro",
               f"{run / 'scenario.txt'}:{SCENARIO_PATH}:ro"]
-    if args.store:
-        mounts.append(f"{args.store}:/store:ro")
-        env += ["ARC_HD_STORE=/store", "ARC_HD_STATIC=1", "ARC_HD_ACTOR=1"]
+    mounts.append(f"{args.store}:/store:ro")
+    env += ["ARC_HD_STORE=/store", "ARC_HD_STATIC=1", "ARC_HD_ACTOR=1"]
     for entry in env:
         opts += ["--env", entry]
     for entry in mounts:
@@ -396,10 +403,6 @@ def verify_inputs(args, report, original_install, record):
         ("original_fixture_verified", lambda: copies.fixture(args.fixture, APPROVED_FIXTURE) is not None,
          "original fixture changed"),
     ]
-    if args.store:
-        checks.append(("pack_store_unchanged",
-                       lambda: tree_fingerprint(args.store) == report["identity"]["pack_store_metadata_sha256"],
-                       "pack store changed"))
     for name, check, reason in checks:
         try:
             ok = check()
@@ -408,6 +411,17 @@ def verify_inputs(args, report, original_install, record):
         report[name] = ok
         if not ok:
             blocker(record, "source_integrity", reason)
+    verify_pack_store(args, report, record)
+
+
+def verify_pack_store(args, report, record):
+    try:
+        unchanged = pack_store_fingerprint(args.store) == report["identity"]["pack_store_metadata_sha256"]
+    except (OSError, ValueError, Blocked):
+        unchanged = False
+    report["pack_store_unchanged"] = unchanged
+    if not unchanged:
+        blocker(record, "source_integrity", "pack store changed")
 
 
 def snapshot_candidate(args, report, package):

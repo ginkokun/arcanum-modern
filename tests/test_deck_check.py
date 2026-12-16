@@ -222,8 +222,11 @@ class OwnedRun(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.package = self.path / "bench.zip"
         self.package.write_bytes(b"never executed")
+        self.store = self.path / "store"
+        self.store.mkdir()
+        (self.store / "content").write_bytes(b"synthetic pack content")
         self.args = SimpleNamespace(sha=HEAD, out=self.path, fixture=self.save, install=self.install,
-                                    budget_s=5, store=None)
+                                    budget_s=5, store=self.store)
 
     def simulate(self, streams, *, wrong_label=False, rootless="true", info_code=0, uid=1000, euid=1000,
                  bad_copy=False, spec=SCENARIO, engine_code=0):
@@ -274,7 +277,8 @@ class OwnedRun(unittest.TestCase):
                 (self.path / f"run-{self.attach}" / "modules/Arcanum/unexpected").write_text("extra")
             return FakeAttach(engine_code)
 
-        report = {"identity": {"package_sha256": driver.digest(self.package)}, "runs": []}
+        report = {"identity": {"package_sha256": driver.digest(self.package),
+                               "pack_store_metadata_sha256": driver.pack_store_fingerprint(self.store)}, "runs": []}
         with patch.object(guard, "run_podman", side_effect=local), patch.object(driver, "attach_podman", side_effect=startup), \
                 patch.object(guard.os, "getuid", return_value=uid), patch.object(guard.os, "geteuid", return_value=euid), \
                 patch.object(driver, "connection", return_value=CONN), patch.object(driver, "require_ac"):
@@ -589,9 +593,11 @@ def synthetic_ard_child(args):
     rows = alignment_events(tested_exit or None)
 
     def preflight(opts):
-        assert opts.ard_entry == tool.parents[1] / "deck/ard" and opts.align_evidence_only
+        assert opts.ard_entry == tool.parents[1] / "deck/ard"
+        driver.pack_store_fingerprint(opts.store)
         assert opts.lock == work / "Games/Arcanum-dev/state/heavy.lock"
-        return ALIGNMENT, package, CONN, {"package_sha256": driver.digest(package), "scenario_sha256": ALIGNMENT.digest}
+        chosen = ALIGNMENT if opts.align_evidence_only else SCENARIO
+        return chosen, package, CONN, {"package_sha256": driver.digest(package), "scenario_sha256": chosen.digest}
 
     def launch(opts, number, plan, pkg, conn, record, deadline, package_sha):
         assert number == 1 and plan == ALIGNMENT and opts.install == work / "test/install"
@@ -617,12 +623,13 @@ class ArdAlignment(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
             for name in ("test/install", "Games/Arcanum-dev/state", "bin", "protected", "backups", "engine",
-                         "fixture", "other-lock"):
+                         "fixture", "other-lock", "store", "empty-store"):
                 (work / name).mkdir(parents=True)
             markers = work / "Games/Arcanum-dev/state"
             (markers / "heavy.lock").touch()
             (work / "other-lock/heavy.lock").touch()
             (work / "synthetic.zip").write_bytes(b"synthetic only")
+            (work / "store/content").write_bytes(b"synthetic pack content")
             (work / "test/install/.ard-test-install").touch()
             python3 = work / "bin/python3"
             python3.write_text(f"#!{sys.executable}\nimport runpy, sys\n"
@@ -638,9 +645,13 @@ class ArdAlignment(unittest.TestCase):
                        ARD_BACKUPS=str(work / "backups"),
                        SYNTHETIC_ARD_ROOT=str(work))
 
-            def invoke(name, code, *flags, sha=HEAD, reason="", state=markers):
-                done = subprocess.run([test_ard, "deck-check", "--align-evidence-only", "--engine", work / "engine",
-                                       "--sha", sha, "--fixture", work / "fixture", "--out", work / name, *flags],
+            def invoke(name, code, *flags, sha=HEAD, reason="", state=markers, store="store",
+                       mode="--align-evidence-only"):
+                args = [test_ard, "deck-check", mode, "--engine", work / "engine", "--sha", sha,
+                        "--fixture", work / "fixture", "--out", work / name, *flags]
+                if store is not None:
+                    args += ["--store", work / store]
+                done = subprocess.run(args,
                                       env=dict(env, SYNTHETIC_ARD_EXIT=reason, ARD_STATE=str(state)),
                                       text=True, capture_output=True, timeout=10)
                 self.assertEqual(done.returncode, code, done.stderr + done.stdout)
@@ -650,6 +661,13 @@ class ArdAlignment(unittest.TestCase):
 
             invoke("bad-runs", 2, "--runs", "2")
             invoke("bad-mix", 2, "--scenario-only")
+            for mode, code in (("--scenario-only", 1), ("--align-evidence-only", 6)):
+                for store in (None, "missing-store", "empty-store"):
+                    for flags in ((), ("--preflight-only",)):
+                        with self.subTest(mode=mode, store=store, flags=flags):
+                            rejected = invoke("bad-store", code, *flags, mode=mode, store=store)
+                            self.assertIn("--store", rejected["blocker"])
+                            self.assertFalse((work / "bad-store").exists())
             self.assertFalse(launch_count.exists())
             self.assertEqual(list(markers.glob(".s5-align-attempt-*")), [])
             dry = invoke("dry", 7, "--preflight-only")

@@ -242,9 +242,11 @@ class Case(unittest.TestCase):
         self.write_zip({"arcanum-modern": binary}, revision=revision)
         lock = self.root / "lock"
         lock.touch()
+        store = self.root / "hd-store"
+        self.put(store / "some/version/member", b"nonempty synthetic pack")
         invoke = ["--scenario-only", "--preflight-only", "--engine", str(engine), "--sha", revision,
                   "--fixture", str(self.original), "--install", str(self.install), "--protected", str(protected),
-                  "--lock", str(lock)]
+                  "--lock", str(lock), "--store", str(store)]
         symbols = "\n".join(f"{i} T {name}" for i, name in enumerate(
             ("bench_scenario_arm", "bench_scenario_event", "bench_scenario_graphics", "scroll_bench_steps",
              "scroll_bench_step"), 1))
@@ -272,6 +274,7 @@ class Case(unittest.TestCase):
         self.assertEqual(ready["identity"]["active_worldupdate_packages"], 1)
         self.assertEqual(ready["identity"]["matching_worldupdate_overlay_members"], 4)
         self.assertEqual(ready["identity"]["package_sha256"], self.zip_hash)
+        self.assertEqual(ready["identity"]["pack_store_metadata_sha256"], driver.tree_fingerprint(store))
         self.write_zip({"arcanum-modern": binary, copies.WORLD + "/bundled.mes": b"not protected"},
                        revision=revision)
         mismatch = preflight("overlay-mismatch", 1)
