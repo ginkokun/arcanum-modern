@@ -120,7 +120,13 @@ void tig_message_ping(void)
 
     while (SDL_PollEvent(&event)) {
 #ifdef ARC_BENCH_SCENARIO_LINUX
-        if (bench_scenario_event(event.type)) continue;
+        bool owned_focus_loss = false;
+        if (bench_scenario_active() && event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            SDL_Window* window;
+            owned_focus_loss = tig_video_window_get(&window) != TIG_OK
+                || SDL_GetWindowID(window) == event.window.windowID;
+        }
+        if (bench_scenario_event(event.type, owned_focus_loss)) continue;
         if (bench_scenario_active() && bench_scenario_interrupted()) continue;
 #endif
         if (native_event_filter != NULL && native_event_filter(&event)) {

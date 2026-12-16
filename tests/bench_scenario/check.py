@@ -62,13 +62,18 @@ cases = r"""
 static bool ready(void) { return true; }
 int main(void) {
     uint64_t keys, buttons;
-    assert(!bench_scenario_event(SDL_EVENT_KEY_DOWN) && !event_fixture_interrupted());
+    assert(!bench_scenario_event(SDL_EVENT_KEY_DOWN, false) && !event_fixture_interrupted());
     bench_scenario_arm(ready);
-    assert(!bench_scenario_event(0) && !event_fixture_interrupted());
-    assert(bench_scenario_event(SDL_EVENT_KEY_UP) && event_fixture_interrupted());
-    assert(bench_scenario_event(SDL_EVENT_MOUSE_BUTTON_DOWN));
-    assert(bench_scenario_event(SDL_EVENT_MOUSE_BUTTON_UP));
-    assert(bench_scenario_event(SDL_EVENT_QUIT));
+    assert(!bench_scenario_event(0, false) && !event_fixture_interrupted());
+    assert(!bench_scenario_event(SDL_EVENT_WINDOW_FOCUS_LOST, false) && !event_fixture_interrupted());
+    assert(bench_scenario_event(SDL_EVENT_WINDOW_FOCUS_LOST, true) && event_fixture_interrupted());
+    // Gain within the same SDL drain must not clear the interruption.
+    assert(!bench_scenario_event(SDL_EVENT_WINDOW_FOCUS_GAINED, true));
+    assert(bench_scenario_focus_lost() && event_fixture_interrupted());
+    assert(bench_scenario_event(SDL_EVENT_KEY_UP, false) && event_fixture_interrupted());
+    assert(bench_scenario_event(SDL_EVENT_MOUSE_BUTTON_DOWN, false));
+    assert(bench_scenario_event(SDL_EVENT_MOUSE_BUTTON_UP, false));
+    assert(bench_scenario_event(SDL_EVENT_QUIT, false));
     bench_scenario_inputs(&keys, &buttons);
     assert(keys == 1 && buttons == 2);
     parse("load\nstill 4\npan -100 0\nstill 4\npan 0 0\nend\n", true);
@@ -115,7 +120,7 @@ with tempfile.TemporaryDirectory(prefix="mrv839-no-assets-") as directory:
     event_code = event_code.replace("bench_scenario_menu_ready", "event_fixture_menu_ready")
     event_code = event_code.replace("bench_scenario_interrupted", "event_fixture_interrupted")
     event_types = re.findall(r"case (SDL_EVENT_[A-Z_]+):", event_code)
-    enum = "enum { UNUSED, " + ", ".join(event_types) + " };\n"
+    enum = "enum { SDL_EVENT_WINDOW_FOCUS_GAINED, " + ", ".join(event_types) + " };\n"
     fixture.write_text(prefix + PARSER.read_text() + parser + menu + fn + enum + event_code + cases)
     run = work / "test"
     subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra", "-Werror",

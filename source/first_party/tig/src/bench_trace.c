@@ -240,7 +240,7 @@ void bench_stop(void)
 
 #ifdef ARC_BENCH_SCENARIO_LINUX
 static bool (*scenario_before_load)(void);
-static bool scenario_interrupted;
+static bool scenario_interrupted, scenario_focus_lost;
 static uint64_t scenario_keys, scenario_buttons;
 
 void bench_scenario_arm(bool (*before_load)(void))
@@ -252,7 +252,9 @@ bool bench_scenario_active(void) { return scenario_before_load != NULL; }
 bool bench_scenario_menu_ready(void) { return scenario_before_load && scenario_before_load(); }
 bool bench_scenario_interrupted(void) { return scenario_interrupted; }
 
-bool bench_scenario_event(uint32_t type)
+bool bench_scenario_focus_lost(void) { return scenario_focus_lost; }
+
+bool bench_scenario_event(uint32_t type, bool owned_window)
 {
     if (!scenario_before_load) return false;
     switch (type) {
@@ -263,6 +265,10 @@ bool bench_scenario_event(uint32_t type)
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         ++scenario_buttons;
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        if (!owned_window) return false;
+        scenario_focus_lost = true;
         break;
     case SDL_EVENT_MOUSE_WHEEL:
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:

@@ -103,7 +103,9 @@ static bool scenario_begin(int argc, char** argv)
 static bool scenario_ok(void)
 {
     uint64_t now = scenario_now();
-    if (bench_scenario_interrupted())
+    if (bench_scenario_focus_lost())
+        scenario.error = "own_window_lost_focus";
+    else if (bench_scenario_interrupted())
         scenario.error = "unexpected_input_or_close";
     else if ((!now || now >= scenario.deadline) && !scenario.error)
         scenario.error = "time_limit";

@@ -47,7 +47,8 @@ void bench_scenario_arm(bool (*before_load)(void));
 bool bench_scenario_active(void);
 bool bench_scenario_menu_ready(void);
 bool bench_scenario_interrupted(void);
-bool bench_scenario_event(uint32_t type);
+bool bench_scenario_focus_lost(void);
+bool bench_scenario_event(uint32_t type, bool owned_window);
 void bench_scenario_inputs(uint64_t* keys, uint64_t* buttons);
 void bench_scenario_graphics(BenchScenarioCounts* counts);
 #endif
