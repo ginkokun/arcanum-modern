@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import signal
@@ -44,6 +45,7 @@ SOURCE_FILES = {
 }
 IMAGE = "localhost/arcanum-deck-route-sdk:b5826da"
 EXIT = {"matched_repeat": 0, "preflight_only": 0, "invalid": 1, "valid_observation_mismatch": 3}
+ALIGNMENT_EXIT = {"align_reached": 4, "align_stopped": 5, "invalid": 6, "preflight_only": 7}
 RUNS = 2
 BUDGET = 600
 MARKER = "modern-ui/tutorial/dismissed-v1"
@@ -196,7 +198,7 @@ def preflight(args):
     tree_fingerprint(args.install)  # Reject links before overlay extraction.
     fixture_valid(args.fixture)
     _, _, module, _, _ = copies.fixture(args.fixture, APPROVED_FIXTURE)
-    spec = scenario.plan(actions)
+    spec = scenario.alignment_plan() if args.align_evidence_only else scenario.plan(actions)
     package = args.engine / "dist/bench" / args.sha / "ArcanumModern-linux-x64.zip"
     binary = args.engine / "build/linux-x64-bench/arcanum-ce"
     need(package.is_file() and binary.is_file() and not package.is_symlink() and not binary.is_symlink(),
@@ -339,12 +341,18 @@ def launch(args, number, spec, package, conn, record, deadline, package_sha):
             need(time.monotonic() < deadline, "creation used the remaining scenario time budget")
             child = attach_podman(ident, log)
             await_engine(child, private_log, evidence, deadline)
-            record["scenario_exit_verified"] = True
+            verified = "alignment_exit_verified" if spec.alignment_evidence else "scenario_exit_verified"
+        record[verified] = True
     except BaseException as error:
+        if spec.alignment_evidence and "alignment_stop" in record:
+            blocker(record, "alignment", "engine stopped: " + record["alignment_stop"])
         blocker(record, "scenario", describe(error))
+    else:
+        if spec.alignment_evidence and "alignment_stop" in record:
+            blocker(record, "alignment", "engine stopped: " + record["alignment_stop"])
     finally:
         with finish_cleanup():
-            if owned.attempted and not record["scenario_exit_verified"]:
+            if owned.attempted and not any(record.get(k) for k in ("scenario_exit_verified", "alignment_exit_verified")):
                 record["own_stop_requested"] = True
                 record["own_stop_before_terminal_read"] = "engine_exit" not in record
             try:
@@ -400,14 +408,19 @@ def verify_inputs(args, report, original_install, record):
             blocker(record, "source_integrity", reason)
 
 
-def device_runs(args, report, spec, package, conn):
-    deadline = time.monotonic() + args.budget_s
+def snapshot_candidate(args, report, package):
     snapshot = args.out / "candidate.zip"
     with package.open("rb") as source, snapshot.open("xb") as target:
         shutil.copyfileobj(source, target)
     package_sha = report["identity"]["package_sha256"]
     need(digest(snapshot) == package_sha, "bench package changed before snapshot")
-    original_install = tree_fingerprint(args.install)
+    return snapshot, package_sha, tree_fingerprint(args.install)
+
+
+def device_runs(args, report, spec, package, conn):
+    need(not spec.alignment_evidence, "alignment evidence is not an S5 run")
+    deadline = time.monotonic() + args.budget_s
+    snapshot, package_sha, original_install = snapshot_candidate(args, report, package)
     for number in range(1, RUNS + 1):
         need(digest(snapshot) == package_sha, "private bench snapshot changed")
         need(time.monotonic() < deadline, "scenario time budget exceeded")
@@ -425,6 +438,87 @@ def device_runs(args, report, spec, package, conn):
     report["observation_valid"] = True
     report["outcome"] = "valid_observation_mismatch" if different else "matched_repeat"
     report["success"] = not different
+
+
+def alignment_home():
+    # The OS account, never HOME or an ard environment/config override.
+    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+@contextmanager
+def run_lock(args):
+    if not args.align_evidence_only:
+        with args.lock.open("rb") as lock:
+            yield lock, None
+        return
+    home = alignment_home()
+    components = ("Games", "Arcanum-dev", "state")
+    canonical = home.joinpath(*components, "heavy.lock")
+    need(home.is_absolute() and home.resolve() == home and args.lock == canonical,
+         "alignment diagnostic requires the canonical ard heavy.lock")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    state = os.open(home, flags)
+    try:
+        for folder in ("", *components):
+            if folder:
+                subdir = os.open(folder, flags, dir_fd=state)
+                os.close(state)
+                state = subdir
+            meta = os.fstat(state)
+            need(meta.st_uid == os.getuid() and meta.st_mode & 0o022 == 0,
+                 "unowned or writable canonical alignment state")
+        lock = os.open(canonical.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
+        with os.fdopen(lock, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            need(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                 and info.st_nlink == 1 and info.st_mode & 0o022 == 0,
+                 "invalid canonical alignment lock")
+            yield stream, state
+    finally:
+        os.close(state)
+
+
+def alignment_attempt_slot(args, state, *, reserve=False):
+    """Call under the canonical heavy lock; a reserved attempt is never reused."""
+    need(state is not None and re.fullmatch(r"[a-f0-9]{40}", args.sha), "alignment reservation needs full build SHA")
+    marker = args.lock.with_name(f".s5-align-attempt-{args.sha}")
+    protected = [Path(p).resolve() for p in args.protected]
+    inputs = [p for p in (args.engine, args.install, args.fixture, args.store, args.out) if p is not None]
+    need(not any(guard.overlaps(marker, p) for p in protected + inputs), "unsafe alignment reservation location")
+    need(not guard.mount_source(marker.parent).startswith("/dev/mmcblk"), "alignment state is on SD/MMC")
+    try:
+        os.stat(marker.name, dir_fd=state, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        raise Blocked("alignment diagnostic already attempted for this build")
+    if reserve:
+        fd = os.open(marker.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=state)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write((args.sha + "\n").encode("ascii"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.fsync(state)
+
+
+def alignment_run(args, report, spec, package, conn):
+    need(spec.alignment_evidence, "S5 plan cannot be used for alignment evidence")
+    deadline = time.monotonic() + args.budget_s
+    snapshot, package_sha, original_install = snapshot_candidate(args, report, package)
+    need(time.monotonic() < deadline, "scenario time budget exceeded")
+    record = {"steps": [], "problem": None, "cleanup": "not needed", "container_created": False,
+              "alignment_exit_verified": False, "player_quit": False}
+    report["run"] = record
+    launch(args, 1, spec, snapshot, conn, record, deadline, package_sha)
+    verify_inputs(args, report, original_install, record)
+    stopped = "alignment_stop" in record
+    only_alignment = [item["layer"] for item in record.get("failures", [])] == (["alignment"] if stopped else [])
+    if (record["alignment_exit_verified"] and record["cleanup"] == "verified" and record["copy_tree"]["valid"]
+            and not record["steps"] and only_alignment
+            and (stopped or tuple(record.get("aligned_origin", ())) == spec.start)):
+        report["outcome"] = "align_stopped" if stopped else "align_reached"
+    else:
+        report["blocker"] = record["problem"] or "alignment diagnostic did not complete with verified cleanup"
 
 
 def retained_copy(args):
@@ -487,6 +581,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--scenario-only", action="store_true", help="native scenario; never send input")
+    mode.add_argument("--align-evidence-only", action="store_true", help="one native alignment diagnostic, no measurements")
     mode.add_argument("--verify-retained-copy", action="store_true", help="read-only check of retained S5 copy")
     mode.add_argument("--welcome-probe-only", action="store_true", help="blocked; optional static ABI check")
     parser.add_argument("--engine", type=Path, required=True)
@@ -503,23 +598,28 @@ def main(argv=None):
     parser.add_argument("--artifact-sha256")
     parser.add_argument("--started", type=int, help="independently observed attempt start, Unix seconds")
     parser.add_argument("--finished", type=int, help="independently observed attempt end, Unix seconds")
-    parser.add_argument("--runs", type=int, choices=(RUNS,), default=RUNS)
+    parser.add_argument("--runs", type=int, choices=(RUNS,))
     parser.add_argument("--budget-s", type=int, default=BUDGET)
     parser.add_argument("--preflight-only", action="store_true")
     args = parser.parse_args(argv)
+    if args.align_evidence_only and args.runs is not None:
+        parser.error("--align-evidence-only does not take --runs")
     if args.welcome_probe_only:
         return welcome_refusal(args)
     if args.verify_retained_copy:
         return retained_copy(args)
     if args.out is None or any(x is not None for x in (args.retained_copy, args.artifact, args.artifact_sha256,
                                                        args.started, args.finished)):
-        parser.error("scenario-only requires --out and no retained-copy inputs")
+        parser.error("scenario mode requires --out and no retained-copy inputs")
     os.umask(0o077)
     report = {"scope": "in-engine scenario, no input", "identity": None, "runs": [],
               "repeat_mismatches": None, "blocker": None, "outcome": "invalid",
               "observation_valid": False, "success": False, "frame_time": "N/A",
               "pack_lookups": "N/A", "sampled_draws": "N/A",
               "asset_telemetry_note": "native S5 reports presents and their fallback reasons, not pack lookups or draw sampling"}
+    if args.align_evidence_only:
+        report = {"scope": "native alignment evidence only; not S5", "identity": None,
+                  "steps": [], "run": None, "blocker": None, "outcome": "invalid"}
     created = False
     previous = {name: signal.signal(name, stop_signal) for name in (signal.SIGTERM, signal.SIGHUP)}
     try:
@@ -528,16 +628,23 @@ def main(argv=None):
         args.out, inputs, args.lock = check_paths(args.out, inputs | {"tool": BENCH.parents[1]}, args.lock, args.protected)
         for key in ("engine", "fixture", "install", "store"):
             setattr(args, key, inputs.get(key))
-        with args.lock.open("rb") as lock:
+        with run_lock(args) as (lock, state):
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as error:
                 raise Blocked("another heavy job holds the lock") from error
             spec, package, conn, report["identity"] = preflight(args)
+            if args.align_evidence_only:
+                alignment_attempt_slot(args, state)
             args.out.mkdir(mode=0o700)
             created = True
             if args.preflight_only:
                 report["outcome"] = "preflight_only"
+            elif args.align_evidence_only:
+                # After validated arguments and preflight, before any launch
+                # preparation, and still holding the same heavy lock.
+                alignment_attempt_slot(args, state, reserve=True)
+                alignment_run(args, report, spec, package, conn)
             else:
                 device_runs(args, report, spec, package, conn)
     except BaseException as error:
@@ -548,14 +655,17 @@ def main(argv=None):
             signal.signal(name, old)
     if created:
         try:
-            with (args.out / "report.json").open("x", encoding="utf-8") as evidence:
+            file = "alignment-report.json" if args.align_evidence_only else "report.json"
+            with (args.out / file).open("x", encoding="utf-8") as evidence:
                 evidence.write(json.dumps(report, indent=2) + "\n")
         except OSError:
-            report.update(outcome="invalid", success=False, report_write_problem="could not write report")
+            report.update(outcome="invalid", report_write_problem="could not write report")
+            if not args.align_evidence_only:
+                report["success"] = False
             if report["blocker"] is None:
                 report["blocker"] = report["report_write_problem"]
     print(json.dumps(report))
-    return EXIT[report["outcome"]]
+    return (ALIGNMENT_EXIT if args.align_evidence_only else EXIT)[report["outcome"]]
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ SCENARIO = ROOT / "source/src/bench_scenario.inc"
 SCROLL = ROOT / "source/src/game/scroll.h"
 prefix = r"""
 #include <assert.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -148,7 +149,7 @@ with tempfile.TemporaryDirectory(prefix="mrv839-no-assets-") as directory:
     engine = SCENARIO.read_text()
     structures = engine[engine.index("typedef struct {"):engine.index("// This clock")]
     guards = engine[engine.index("static bool scenario_ok(void)"):engine.index("static void scenario_emit_boundary")]
-    body = engine[engine.index("static bool scenario_world_ok"):engine.rindex("#endif")]
+    body = engine[engine.index("static int scenario_exit(void)"):engine.rindex("#endif")]
     align_case = Path(__file__).with_name("align.c").read_text()
     fixture.write_text(prefix + PARSER.read_text() + scroll_api
                        + align_case.replace("/* PLAN */", ALIGN.read_text())

@@ -118,6 +118,10 @@ static void scenario_emit_boundary(const char* phase, const char* step, const Sc
         ++align_end;
     }
 }
+static void bench_scenario_inputs(uint64_t* keys, uint64_t* buttons)
+{
+    *keys = *buttons = 0;
+}
 /* ENGINE TICK */
 
 static void camera(int x, int y)
@@ -308,11 +312,82 @@ static void test_engine_tick(void)
     free(scenario.align.route);
 }
 
+static void test_diagnostic_plan(void)
+{
+    static const char good[] = "load\nstill 3\nalign 244272 -3487068\nend\n";
+    static const char no_still[] = "load\nalign 244272 -3487068\nend\n";
+    static const char late_align[] = "load\nstill 3\nstill 10\nalign 244272 -3487068\nend\n";
+    assert(!scenario_parse((const unsigned char*)no_still, strlen(no_still), &scenario.plan));
+    assert(!scenario_parse((const unsigned char*)late_align, strlen(late_align), &scenario.plan));
+    start_alignment(242860, -3487680);
+    assert(scenario_parse((const unsigned char*)good, strlen(good), &scenario.plan));
+    assert(scenario.plan.count == 4 && scenario.plan.steps[3].op == SC_END);
+    scenario.enabled = true;
+    scenario.index = 1; // Loaded game state is a test double; still/align/end are native.
+    assert(scenario_tick());
+    clock_ns += UINT64_C(3000000000);
+    assert(scenario_tick() && scenario.index == 2);
+    for (unsigned i = 0; scenario.index == 2 && i < 80; ++i) {
+        assert(scenario_tick());
+        clock_ns += UINT64_C(30000000);
+    }
+    assert(scenario.index == 3 && align_end == 1 && scroll_calls == 60);
+    assert(!scenario_tick() && scenario.completed && !scenario.error);
+    assert(scenario_exit() == EXIT_SUCCESS);
+}
+
+static void test_architect_prediction(void)
+{
+    const int x = 242860, y = -3487680, tx = 244272, ty = -3487068;
+    const int offsets[] = { 0, 40, -40 };
+    const unsigned expected[][3] = { { 15, 13, 17 }, { 18, 17, 20 }, { 22, 20, 23 },
+        { 25, 23, 27 }, { 28, 27, 30 }, { 32, 30, 33 }, { 35, 33, 37 }, { 38, 37, 40 },
+        { 42, 40, 43 }, { 45, 43, 47 } };
+    camera(x, y);
+    ScenarioAlign a = { 0 };
+    assert(!scenario_align_prepare(&a, x, y, tx, ty, clock_ns, UINT64_MAX));
+    assert(a.count == 60 && scroll_calls == 0);
+    for (unsigned i = 0; i < a.count; ++i)
+        assert(a.route[i] == (i < 7 ? SCROLL_DIRECTION_LEFT : i == 8 ? SCROLL_DIRECTION_DOWN_LEFT
+                                                                     : SCROLL_DIRECTION_UP_LEFT));
+    printf("{\"production_alignment_route\":[[6,7],[7,1],[5,1],[7,51]],\"anchor_x_offsets\":[0,40,-40],\"table\":[");
+    for (int d = 4; d <= 13; ++d) {
+        printf("%s[%d", d == 4 ? "" : ",", d);
+        for (unsigned j = 0; j < sizeof(offsets) / sizeof(*offsets); ++j) {
+            unsigned first = 0;
+            int dx = 0, dy = 0;
+            for (unsigned i = 0; i < a.count; ++i) {
+                ScrollBenchStep step = a.steps[a.route[i]];
+                dx += step.x;
+                dy += step.y;
+                // Hypothesis: the selected anchor was centred at load except
+                // for this horizontal offset; no heading-toward exception.
+                assert(abs(dy) < 40 * d);
+                if (abs(dx + offsets[j]) >= 80 * d) {
+                    assert(a.route[i] == SCROLL_DIRECTION_UP_LEFT && step.x == 24 && step.y == 12);
+                    first = i + 1;
+                    break;
+                }
+            }
+            if (first != expected[d - 4][j])
+                fprintf(stderr, "production planner prediction differs: distance=%d anchor_x=%d got=%u expected=%u\n",
+                    d, offsets[j], first, expected[d - 4][j]);
+            assert(first == expected[d - 4][j]);
+            printf(",%u", first);
+        }
+        printf("]");
+    }
+    puts("],\"game_launched\":false}");
+    free(a.route);
+}
+
 int main(void)
 {
     test_route();
     test_planner_deadlines();
     test_invalid();
     test_engine_tick();
+    test_diagnostic_plan();
+    test_architect_prediction();
     puts("{\"native_alignment_fixture\":\"pass\",\"example_moves\":60,\"game_launched\":false}");
 }
