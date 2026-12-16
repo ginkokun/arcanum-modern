@@ -63,8 +63,37 @@ def sdl_probe(tmp):
                     '-I', str(tmp), '-I', str(ROOT / 'source/src'),
                     str(ROOT / 'tests/localization_encoding_probe.c'), '-o', str(exe),
                     *shlex.split(flags)], check=True)
-    (tmp / 'modern-ui').mkdir()
+    (tmp / 'modern-ui').mkdir(exist_ok=True)
     return exe
+
+
+def check_settings_sync(tmp):
+    """E2: assert state, the rewritten keys and reload on three synthetic INIs."""
+    ini = tmp / 'modern-ui/settings.ini'
+    ini.parent.mkdir(exist_ok=True)
+    (tmp / 'settings_sync.inc').write_text('\n'.join(
+        definition('ui/modern_ui.c', f) for f in ('load_settings', 'save_settings')))
+    exe = tmp / 'settings_sync'
+    subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
+                    '-DARC_HD_SLICE', '-I', str(tmp), '-I', str(ROOT / 'source/src'),
+                    str(ROOT / 'tests/settings_sync_probe.c'), '-o', str(exe)], check=True)
+    env = {k: v for k, v in os.environ.items() if k != 'ARCANUM_GAME_ENCODING'}
+    cases = {
+        'pre-sync': ('TextScale=125\nFollowCamera=1\nSkipMapGeneration=1\nGameEncoding=windows-1251\n',
+                     '125 125 1 1 50 100 0 settings 1', 'classic'),
+        'hd': ('graphics.mode=hd\n', '100 100 0 0 50 100 1 default 0', 'hd'),
+        'upstream': ('TextScale=75\nButtonTextScale=150\nLevelCap=100\nXPGain=50\n',
+                     '75 150 0 0 100 50 0 default 0', 'classic'),
+    }
+    for label, (original, state, mode) in cases.items():
+        ini.write_text(original)
+        assert subprocess.check_output([exe], cwd=tmp, env=env, text=True).strip() == state, label
+        saved = ini.read_text()
+        assert set(original.splitlines()) <= set(saved.splitlines()), label
+        assert f'graphics.mode={mode}' in saved.splitlines(), label
+        assert subprocess.check_output([exe], cwd=tmp, env=env, text=True).strip() == state, label
+        assert ini.read_text() == saved, label
+    print('PASS: E2 Classic default, HD and upstream options survive settings read/write/reload')
 
 
 def check(tmp, use_sdl):
@@ -76,7 +105,10 @@ def check(tmp, use_sdl):
     dialog = (ROOT / 'source/src/game/dialog.c').read_text()
     entry_type = re.search(r'^typedef struct DialogFileEntry \{.*?^\} DialogFileEntry;',
                            dialog, re.M | re.S).group()
-    (tmp / 'engine.inc').write_text(entry_type + '\n' + '\n'.join(definition(*f) for f in functions))
+    capacity = re.search(r'^#define MES_BOOK_CAPACITY .+$',
+                         (ROOT / 'source/src/game/mes.c').read_text(), re.M).group()
+    (tmp / 'engine.inc').write_text(capacity + '\n' + entry_type + '\n' +
+                                   '\n'.join(definition(*f) for f in functions))
     exe = tmp / 'probe'
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
                     '-I', str(tmp), '-I', str(ROOT / 'source/src'),
@@ -119,3 +151,4 @@ if __name__ == '__main__':
     else:
         with tempfile.TemporaryDirectory(prefix='arcanum-lang-baseline-') as directory:
             check(Path(directory), args.sdl)
+            check_settings_sync(Path(directory))

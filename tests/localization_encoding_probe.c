@@ -1,13 +1,25 @@
 /* MRV-735: software renderer with a distinct synthetic pixel per atlas slot.
  * No font, window, donor data or production language-pack loader. */
-#include <assert.h>
-#include <stdio.h>
+#include "../source/third_party/stb/stb_truetype.h"
+#include "game/modern_progression.h"
 #include "ui/modern_encoding.h"
 #include "ui/modern_glyphs.h"
-#include "../source/third_party/stb/stb_truetype.h"
+#include <assert.h>
+#include <stdio.h>
 
 static bool follow_camera, skip_map_generation, settings_loaded;
-static int text_scale;
+static int text_scale, button_scale;
+static ProgressionRules config;
+ProgressionRules modern_progression_rules(bool defaults)
+{
+    assert(defaults);
+    return config;
+}
+void modern_progression_set_rules(ProgressionRules rules, bool defaults)
+{
+    assert(defaults);
+    config = rules;
+}
 static char configured_encoding[32];
 static const char* encoding_source;
 static SDL_Renderer* renderer;

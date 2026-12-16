@@ -6,6 +6,23 @@
 #define UAP_ROOT_EN "modern-ui/uap-en/active/"
 static char module_paths[5][TIG_MAX_PATH];
 static bool disabled;
+#define UAP_SPANISH UAP_ROOT_EN "hotfix/spanish/"
+static bool spanish;
+
+bool modern_uap_spanish(void)
+{
+    return spanish;
+}
+
+static bool marker_matches(const char* path, const char* expected)
+{
+    FILE* file = fopen(path, "rb");
+    if (!file) return false;
+    char marker[32];
+    size_t size = fread(marker, 1, sizeof(marker), file);
+    fclose(file);
+    return size == strlen(expected) && !memcmp(marker, expected, size);
+}
 
 static const char* active_root(void)
 {
@@ -45,8 +62,10 @@ static const char* hotfix_root(void)
         if (!file) continue;
         size_t size = fread(marker, 1, sizeof(marker) - 1, file);
         fclose(file);
-        const char* expected = i % 2 ? "1.1.0-en-1\n" : "1.1.0-fr-1\n";
-        if (size != strlen(expected) || strcmp(marker, expected)) continue;
+        // Keep the installed version active if the player declines the upgrade.
+        const char* current = i % 2 ? "1.2.0-en-1\n" : "1.2.0-fr-1\n";
+        const char* previous = i % 2 ? "1.1.0-en-1\n" : "1.1.0-fr-1\n";
+        if (size != strlen(current) || (strcmp(marker, current) && strcmp(marker, previous))) continue;
         const char* files[] = {"Arcanum8.dat", "Arcanum.PATCH8", "french-module.dat"};
         bool complete = true;
         for (int j = 0; j < (i % 2 ? 2 : 3); j++) {
@@ -74,6 +93,7 @@ static bool hotfix_load(void)
 
 bool modern_uap_load(void)
 {
+    spanish = false;
     if (!modern_uap_ready()) return hotfix_load();
     const char* root = active_root();
     bool french = !strcmp(root, UAP_ROOT_FR);
@@ -98,7 +118,17 @@ bool modern_uap_load(void)
             return false;
         }
     }
-    return hotfix_load();
+    if (!hotfix_load()) return false;
+    if (!french && hotfix_root()
+        && marker_matches(UAP_ROOT_EN "hotfix/ready", "1.2.0-en-1\n")
+        && marker_matches(UAP_SPANISH "ready", "v3-1.2.0-es-1\n")) {
+        FILE* module = fopen(UAP_SPANISH "module.dat", "rb");
+        if (!module) return false;
+        fclose(module);
+        if (!tig_file_repository_add(UAP_SPANISH "global.dat")) return false;
+        spanish = true;
+    }
+    return true;
 }
 
 bool modern_uap_module_load(const char* module)
@@ -138,6 +168,13 @@ bool modern_uap_module_load(const char* module)
             }
             SDL_strlcpy(module_paths[mounted++], path, TIG_MAX_PATH);
         }
+    }
+    if (spanish && !SDL_strcasecmp(module, "Arcanum")) {
+        if (!tig_file_repository_add(UAP_SPANISH "module.dat")) {
+            modern_uap_module_unload();
+            return false;
+        }
+        SDL_strlcpy(module_paths[mounted++], UAP_SPANISH "module.dat", TIG_MAX_PATH);
     }
     return true;
 }
