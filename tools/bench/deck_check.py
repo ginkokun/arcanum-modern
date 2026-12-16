@@ -85,14 +85,31 @@ def digest(path):
         return stream_digest(stream)
 
 
-def tree_fingerprint(root):
+def tree_fingerprint(root, *, require_content=False):
     """Do not read game assets: compare directory metadata, including link entries."""
     rows = []
+    has_content = False
     for path in sorted(Path(root).rglob("*")):
         info = path.lstat()
         need(stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode), "a test input contains links or special files")
+        has_content |= stat.S_ISREG(info.st_mode) and info.st_size > 0
         rows.append(f"{path.relative_to(root)}\0{info.st_mode}\0{info.st_size}\0{info.st_mtime_ns}")
+    need(not require_content or has_content, "--store has no nonempty regular file")
     return hashlib.sha256("\n".join(rows).encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def pack_store_fingerprint(root):
+    need(root is not None, "--store is required for HD Deck runs")
+    need(root.is_dir() and not root.is_symlink(), "--store is not a directory")
+    return tree_fingerprint(root, require_content=True)
+
+
+def require_same_pack_store(root, expected):
+    try:
+        actual = pack_store_fingerprint(root)
+    except (OSError, ValueError, Blocked) as error:
+        raise Blocked("pack store missing or changed since preflight") from error
+    need(actual == expected, "pack store missing or changed since preflight")
 
 
 def checked_sha(engine, sha):
@@ -192,6 +209,7 @@ def require_ac():
 
 
 def preflight(args, *, spec=None, extras=None):
+    pack_store = pack_store_fingerprint(args.store)
     checked_sha(args.engine, args.sha)
     driver_args = (args.engine, args.sha, args.ard_entry)
     driver_hashes, actions = driver_receipt(*driver_args, extras=extras) if extras else driver_receipt(*driver_args)
@@ -213,14 +231,12 @@ def preflight(args, *, spec=None, extras=None):
     require_ac()
     conn = connection()
     check_containers(IMAGE)
-    if args.store:
-        need(args.store.is_dir(), "pack store not found")
     return spec, package, conn, {"engine_sha": args.sha, "engine_binary_sha256": engine_hash,
                                   "package_sha256": package_hash, "scenario_sha256": spec.digest,
                                   "driver_sources_sha256": driver_hashes, "podman_rootless": True,
                                   "fixture_manifest_sha256": APPROVED_FIXTURE, "fixture_marker": MARKER,
                                   "active_worldupdate_packages": active, "matching_worldupdate_overlay_members": overlays,
-                                  "pack_store_metadata_sha256": tree_fingerprint(args.store) if args.store else None}
+                                  "pack_store_metadata_sha256": pack_store}
 
 
 def container_options(args, number, run, package, conn):
@@ -234,9 +250,8 @@ def container_options(args, number, run, package, conn):
     mounts = [f"{sock}:{sock}:ro", f"{auth}:/run/host-xauth:ro", f"{args.install}:/game:O",
               f"{run / 'modules'}:/private/modules:rw", f"{package}:/run/candidate.zip:ro",
               f"{run / 'scenario.txt'}:{SCENARIO_PATH}:ro"]
-    if args.store:
-        mounts.append(f"{args.store}:/store:ro")
-        env += ["ARC_HD_STORE=/store", "ARC_HD_STATIC=1", "ARC_HD_ACTOR=1"]
+    mounts.append(f"{args.store}:/store:ro")
+    env += ["ARC_HD_STORE=/store", "ARC_HD_STATIC=1", "ARC_HD_ACTOR=1"]
     for entry in env:
         opts += ["--env", entry]
     for entry in mounts:
@@ -321,7 +336,7 @@ def observe_exit(record, private_log):
             record["termination_class"] = "unattributed_before_driver_stop_zero_counted_keys_and_buttons"
 
 
-def launch(args, number, spec, package, conn, record, deadline, package_sha):
+def launch(args, number, spec, package, conn, record, deadline, package_sha, store_sha):
     run = args.out / f"run-{number}"
     owned, child = OwnedContainer(), None
     private_log = run / "engine.private.log"
@@ -338,7 +353,9 @@ def launch(args, number, spec, package, conn, record, deadline, package_sha):
             need(time.monotonic() < deadline, "no remaining scenario time budget")
             require_ac()
             need(connection() == conn, "invoking display connection changed")
-            ident = owned.create(container_options(args, number, run, package, conn), deadline)
+            options = container_options(args, number, run, package, conn)
+            require_same_pack_store(args.store, store_sha)
+            ident = owned.create(options, deadline)
             record["container_created"] = True
             need(time.monotonic() < deadline, "creation used the remaining scenario time budget")
             child = attach_podman(ident, log)
@@ -396,10 +413,6 @@ def verify_inputs(args, report, original_install, record):
         ("original_fixture_verified", lambda: copies.fixture(args.fixture, APPROVED_FIXTURE) is not None,
          "original fixture changed"),
     ]
-    if args.store:
-        checks.append(("pack_store_unchanged",
-                       lambda: tree_fingerprint(args.store) == report["identity"]["pack_store_metadata_sha256"],
-                       "pack store changed"))
     for name, check, reason in checks:
         try:
             ok = check()
@@ -408,6 +421,18 @@ def verify_inputs(args, report, original_install, record):
         report[name] = ok
         if not ok:
             blocker(record, "source_integrity", reason)
+    verify_pack_store(args, report, record)
+
+
+def verify_pack_store(args, report, record):
+    try:
+        require_same_pack_store(args.store, report["identity"]["pack_store_metadata_sha256"])
+        unchanged = True
+    except (OSError, ValueError, Blocked):
+        unchanged = False
+    report["pack_store_unchanged"] = unchanged
+    if not unchanged:
+        blocker(record, "source_integrity", "pack store changed")
 
 
 def snapshot_candidate(args, report, package):
@@ -429,7 +454,8 @@ def device_runs(args, report, spec, package, conn):
         record = {"steps": [], "problem": None, "cleanup": "not needed", "container_created": False,
                   "scenario_exit_verified": False, "player_quit": False}
         report["runs"].append(record)
-        launch(args, number, spec, snapshot, conn, record, deadline, package_sha)
+        launch(args, number, spec, snapshot, conn, record, deadline, package_sha,
+               report["identity"]["pack_store_metadata_sha256"])
         verify_inputs(args, report, original_install, record)
         if record["problem"] is not None or not record["scenario_exit_verified"] or record["cleanup"] != "verified":
             report["blocker"] = record["problem"] or "stop at first invalid run"
@@ -486,7 +512,7 @@ def canonical_run_lock(args):
         os.close(state)
 
 
-def alignment_attempt_slot(args, state, *, reserve=False):
+def alignment_attempt_slot(args, state, store_sha, *, reserve=False):
     """Call under the canonical heavy lock; a reserved attempt is never reused."""
     need(state is not None and re.fullmatch(r"[a-f0-9]{40}", args.sha), "alignment reservation needs full build SHA")
     marker = args.lock.with_name(f".s5-align-attempt-{args.sha}")
@@ -501,6 +527,7 @@ def alignment_attempt_slot(args, state, *, reserve=False):
     else:
         raise Blocked("alignment diagnostic already attempted for this build")
     if reserve:
+        require_same_pack_store(args.store, store_sha)
         fd = os.open(marker.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=state)
         with os.fdopen(fd, "wb") as stream:
             stream.write((args.sha + "\n").encode("ascii"))
@@ -517,7 +544,8 @@ def alignment_run(args, report, spec, package, conn):
     record = {"steps": [], "problem": None, "cleanup": "not needed", "container_created": False,
               "alignment_exit_verified": False, "player_quit": False}
     report["run"] = record
-    launch(args, 1, spec, snapshot, conn, record, deadline, package_sha)
+    launch(args, 1, spec, snapshot, conn, record, deadline, package_sha,
+           report["identity"]["pack_store_metadata_sha256"])
     verify_inputs(args, report, original_install, record)
     stopped = "alignment_stop" in record
     only_alignment = [item["layer"] for item in record.get("failures", [])] == (["alignment"] if stopped else [])
@@ -642,8 +670,10 @@ def main(argv=None):
             except OSError as error:
                 raise Blocked("another heavy job holds the lock") from error
             spec, package, conn, report["identity"] = preflight(args)
+            store_sha = report["identity"]["pack_store_metadata_sha256"]
             if args.align_evidence_only:
-                alignment_attempt_slot(args, state)
+                alignment_attempt_slot(args, state, store_sha)
+            require_same_pack_store(args.store, store_sha)
             args.out.mkdir(mode=0o700)
             created = True
             if args.preflight_only:
@@ -651,7 +681,7 @@ def main(argv=None):
             elif args.align_evidence_only:
                 # After validated arguments and preflight, before any launch
                 # preparation, and still holding the same heavy lock.
-                alignment_attempt_slot(args, state, reserve=True)
+                alignment_attempt_slot(args, state, store_sha, reserve=True)
                 alignment_run(args, report, spec, package, conn)
             else:
                 device_runs(args, report, spec, package, conn)

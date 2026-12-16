@@ -87,7 +87,39 @@ def synthetic_ard_child(argv):
         assert spec.content == build.PLAN and spec.digest == plan_sha and not spec.alignment_evidence
         assert extras == {"tools/bench/deck_fixture_build.py": tool}
         opts["sha"] = args.sha
-        return spec, package, CONN, {"package_sha256": build.deck.digest(package), "scenario_sha256": plan_sha}
+        return spec, package, CONN, {"package_sha256": build.deck.digest(package), "scenario_sha256": plan_sha,
+                                     "pack_store_metadata_sha256": build.deck.pack_store_fingerprint(args.store)}
+
+    def snapshot(*args):
+        if verb == "prelaunch-failure":
+            (root / "store/content").unlink()
+            raise build.guard.Blocked("synthetic snapshot failure")
+        return original_snapshot(*args)
+
+    original_snapshot = build.deck.snapshot_candidate
+    original_manifest = build.manifest_image
+    original_inputs = build.deck.verify_inputs
+
+    def manifest(*args):
+        observed = original_manifest(*args)
+        if verb == "store-missing-during-install-scan":
+            (root / "store/content").unlink()
+            (root / "store").rmdir()
+        elif verb == "store-empty-during-install-scan":
+            (root / "store/content").unlink()
+        elif verb == "store-changed-during-install-scan":
+            (root / "store/content").write_bytes(b"other pack content")
+        return observed
+
+    def connection():
+        if verb == "store-changed-before-create":
+            (root / "store/content").write_bytes(b"other pack content")
+        return CONN
+
+    def inputs(*args):
+        if verb == "late-verification-exception":
+            raise RuntimeError("later unexpected verification exception")
+        return original_inputs(*args)
 
     class Container:
         attempted = False
@@ -95,6 +127,8 @@ def synthetic_ard_child(argv):
         def create(self, options, deadline):
             self.attempted = True
             assert "--network=none" in options and "--pull=never" in options
+            assert f"{root / 'store'}:/store:ro" in options
+            assert "ARC_HD_STORE=/store" in options
             assert any(value.endswith(":/run/s5-fixture-gate:ro") for value in options)
             assert "ARC_BENCH_FIXTURE_BUILD=1" in options and "ARC_BENCH_FIXTURE_SEED_MAP=345" in options
             with (root / "launch-count").open("a") as out:
@@ -121,6 +155,8 @@ def synthetic_ard_child(argv):
                     rows += [state(2), state(3)]
                 emit(self.log, *rows)
                 self.log.flush()
+                if verb in ("store-dirty", "after-ready-dirty-store"):
+                    (root / "store/content").unlink()
                 if verb == "dirty":
                     (Path(self.log.name).parent / "modules" / MODULE / "unknown.bin").write_bytes(b"dirty")
                 self.stage += 1
@@ -131,8 +167,8 @@ def synthetic_ard_child(argv):
                 attempt = Path(self.log.name).parent
                 assert len((attempt / "gate/ready").read_bytes()) == 64
                 dest = attempt / "modules" / MODULE
-                if verb in ("after-ready", "after-ready-dirty"):
-                    if verb == "after-ready-dirty":
+                if verb in ("after-ready", "after-ready-dirty", "after-ready-dirty-store"):
+                    if verb in ("after-ready-dirty", "after-ready-dirty-store"):
                         (dest / "unknown.bin").write_bytes(b"unexpected after gate")
                     emit(self.log, terminal("fixture_stopped", "fixture_arrival_drift", save=False))
                     self.log.flush()
@@ -146,14 +182,14 @@ def synthetic_ard_child(argv):
                         continue
                     data = gsi(NEW_METADATA) if ext == ".gsi" else b"native mock bytes"
                     (dest / filename).write_bytes(data)
-                emit(self.log, state(4), terminal(key=int(verb == "input")))
+                emit(self.log, state(4), terminal(key=int(verb in ("input", "late-verification-exception"))))
                 self.log.flush()
                 self.stage += 1
             return 0
 
         def wait(self, timeout):
             assert timeout in (5, 30)
-            return 1 if verb in ("stop", "after-ready", "after-ready-dirty") else 0
+            return 1 if verb in ("stop", "after-ready", "after-ready-dirty", "after-ready-dirty-store") else 0
 
     with (patch.object(build.deck, "preflight", side_effect=preflight),
           patch.object(build.deck, "output", side_effect=lambda *a, **k: f"{a[-1]} {'b' * 40} {'c' * 40}"),
@@ -163,7 +199,10 @@ def synthetic_ard_child(argv):
           patch.object(build.deck, "APPROVED_FIXTURE", digest),
           patch.object(build.guard, "OwnedContainer", Container),
           patch.object(build.guard, "attach_podman", side_effect=lambda ident, log: Child(log)),
-          patch.object(build.deck, "require_ac"), patch.object(build.deck, "connection", return_value=CONN)):
+          patch.object(build.deck, "snapshot_candidate", side_effect=snapshot),
+          patch.object(build, "manifest_image", side_effect=manifest),
+          patch.object(build.deck, "verify_inputs", side_effect=inputs),
+          patch.object(build.deck, "require_ac"), patch.object(build.deck, "connection", side_effect=connection)):
         return build.main(argv[5:])
 
 
@@ -219,12 +258,16 @@ class Receipts(unittest.TestCase):
 
 
 class Ard(unittest.TestCase):
-    def runner(self, work):
+    def runner(self, work, *, first_attempt=True):
         for name in ("test/install", "Games/Arcanum-dev/state", "bin", "protected", "backups", "engine",
-                     "other-lock"):
+                     "other-lock", "store"):
             (work / name).mkdir(parents=True)
         markers = work / "Games/Arcanum-dev/state"
         (markers / "heavy.lock").touch()
+        if first_attempt:
+            (markers / build.FIRST_ATTEMPT).write_text(
+                f"{build.FIRST_ATTEMPT_BUILD} {build.FIRST_ATTEMPT_PLAN_SHA256}\n")
+        (work / "store/content").write_bytes(b"synthetic pack member")
         (work / "other-lock/heavy.lock").touch()
         (work / "synthetic.zip").write_bytes(b"synthetic only")
         (work / "test/install/.ard-test-install").touch()
@@ -240,9 +283,11 @@ class Ard(unittest.TestCase):
                    ARD_PROTECTED=str(work / "unmounted"), ARD_BACKUPS=str(work / "backups"),
                    SYNTHETIC_ARD_ROOT=str(work))
 
-        def call(name, code, *flags, sha=HEAD, outcome="", state=markers):
+        def call(name, code, *flags, sha=HEAD, outcome="", state=markers, store="store"):
             args = [ROOT / "tools/deck/ard", "s5-fixture-build", "--engine", work / "engine", "--sha", sha,
                     "--fixture", work / "fixture", "--out", work / name, *flags]
+            if store is not None:
+                args += ["--store", work / store]
             done = subprocess.run(args, env=dict(env, TEST_NATIVE_OUTCOME=outcome, ARD_STATE=str(state)),
                                   text=True, capture_output=True, timeout=15)
             self.assertEqual(done.returncode, code, done.stderr + done.stdout)
@@ -259,7 +304,20 @@ class Ard(unittest.TestCase):
             call("align", 2, "--align-evidence-only")
             self.assertEqual(call("dry", 11, "--preflight-only")["outcome"], "preflight_only")
             self.assertFalse((work / "launch-count").exists())
+            markers = work / "Games/Arcanum-dev/state"
+            first = (markers / build.FIRST_ATTEMPT).read_bytes()
+            info = (markers / build.FIRST_ATTEMPT).stat()
+            self.assertFalse((markers / build.SECOND_ATTEMPT).exists())
             built = call("build", 8)
+            self.assertEqual(built["attempt_number"], 2)
+            self.assertEqual(hashlib.sha256(build.PLAN).hexdigest(),
+                             "1aa9f237b84f3849fa3535a4b24b717b84cf8653df52b317a467a4549e6ba320")
+            self.assertEqual((markers / build.SECOND_ATTEMPT).read_text(),
+                             f"{HEAD} {build.FIRST_ATTEMPT_PLAN_SHA256}\n")
+            self.assertEqual((markers / build.FIRST_ATTEMPT).read_bytes(), first)
+            after = (markers / build.FIRST_ATTEMPT).stat()
+            self.assertEqual((after.st_ino, after.st_mtime_ns), (info.st_ino, info.st_mtime_ns))
+            self.assertTrue(built["pack_store_unchanged"])
             self.assertEqual(built["outcome"], "fixture_built")
             digest = built["attempt"]["candidate"]["manifest_sha256"]
             self.assertNotEqual(digest, built["identity"]["scenario_sha256"])
@@ -273,6 +331,95 @@ class Ard(unittest.TestCase):
             self.assertIn("canonical ard heavy.lock", call("alternate-state", 10, state=work / "other-lock")["blocker"])
             self.assertEqual((work / "launch-count").read_text(), "synthetic\n")
 
+    def test_store_required_for_launch_and_dry_run_without_reservation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            call = self.runner(work)
+            (work / "empty/subdir").mkdir(parents=True)
+            (work / "empty/subdir/placeholder").touch()
+            (work / "regular-file").touch()
+            for store in (None, "missing", "empty", "regular-file"):
+                for flags in ((), ("--preflight-only",)):
+                    with self.subTest(store=store, flags=flags):
+                        out = "blocked-store"
+                        self.assertIn("--store", call(out, 10, *flags, store=store)["blocker"])
+                        self.assertFalse((work / out).exists())
+                        self.assertFalse((work / "launch-count").exists())
+                        self.assertFalse((work / "Games/Arcanum-dev/state" / build.SECOND_ATTEMPT).exists())
+
+    def test_first_ledger_must_bind_the_observed_original_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            call = self.runner(work, first_attempt=False)
+            markers = work / "Games/Arcanum-dev/state"
+            first = markers / build.FIRST_ATTEMPT
+            self.assertIn("attempt 1 ledger", call("missing-first", 10)["blocker"])
+            first.write_text(f"{build.FIRST_ATTEMPT_BUILD} {'0' * 64}\n")
+            self.assertIn("attempt 1 ledger", call("wrong-plan", 10, "--preflight-only")["blocker"])
+            first.unlink()
+            first.symlink_to(work / "store/content")
+            self.assertIn("attempt 1 ledger", call("linked-first", 10)["blocker"])
+            self.assertFalse((work / "launch-count").exists())
+            self.assertFalse((markers / build.SECOND_ATTEMPT).exists())
+            self.assertFalse(any((work / x).exists() for x in ("missing-first", "wrong-plan", "linked-first")))
+
+    def test_mutated_store_invalidates_result_even_when_native_stopped_first(self):
+        for verb in ("store-dirty", "after-ready-dirty-store"):
+            with self.subTest(verb=verb), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                receipt = self.runner(work)("build", 10, outcome=verb)
+                self.assertFalse(receipt["pack_store_unchanged"])
+                self.assertFalse((work / "build/candidate").exists())
+                self.assertEqual(receipt["attempt"]["failures"][-1],
+                                 {"layer": "source_integrity", "reason": "pack store changed"})
+                if verb == "after-ready-dirty-store":
+                    self.assertIn("unchanged", receipt["blocker"])
+                    self.assertNotEqual(receipt["blocker"], "pack store changed")
+                else:
+                    self.assertEqual(receipt["blocker"], "pack store changed")
+
+    def test_invalid_author_setup_retains_primary_and_reports_store_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            receipt = self.runner(work)("build", 10, outcome="prelaunch-failure")
+            self.assertEqual(receipt["blocker"], "synthetic snapshot failure")
+            self.assertIsNone(receipt["attempt"])
+            self.assertFalse(receipt["pack_store_unchanged"])
+            self.assertFalse((work / "launch-count").exists())
+            self.assertTrue((work / "Games/Arcanum-dev/state" / build.SECOND_ATTEMPT).exists())
+
+    def test_store_loss_during_full_install_scan_does_not_create_output_or_ledger(self):
+        for verb in ("store-missing-during-install-scan", "store-empty-during-install-scan",
+                     "store-changed-during-install-scan"):
+            for flags in ((), ("--preflight-only",)):
+                with self.subTest(verb=verb, flags=flags), tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp)
+                    receipt = self.runner(work)("blocked-before-reservation", 10, *flags, outcome=verb)
+                    self.assertIn("pack store missing or changed since preflight", receipt["blocker"])
+                    self.assertFalse((work / "blocked-before-reservation").exists())
+                    self.assertFalse((work / "launch-count").exists())
+                    self.assertFalse((work / "Games/Arcanum-dev/state" / build.SECOND_ATTEMPT).exists())
+
+    def test_store_change_after_reservation_stops_before_owned_create(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            receipt = self.runner(work)("build", 10, outcome="store-changed-before-create")
+            self.assertEqual(receipt["blocker"], "pack store missing or changed since preflight")
+            self.assertFalse(receipt["pack_store_unchanged"])
+            self.assertFalse((work / "launch-count").exists())
+            self.assertTrue((work / "Games/Arcanum-dev/state" / build.SECOND_ATTEMPT).exists())
+
+    def test_later_exception_does_not_replace_first_record_problem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            receipt = self.runner(work)("build", 10, outcome="late-verification-exception")
+            first = receipt["attempt"]["failures"][0]["reason"]
+            self.assertNotEqual(first, "RuntimeError")
+            self.assertIn("input", first)
+            self.assertEqual(receipt["blocker"], first)
+            self.assertTrue(receipt["pack_store_unchanged"])
+            self.assertFalse((work / "build/candidate").exists())
+
     def test_ard_stops_without_a_save_and_fails_closed_on_dirty_or_partial_results(self):
         for outcome, code in (("stop", 9), ("after-ready", 9), ("dirty", 10),
                               ("after-ready-dirty", 10), ("partial", 10), ("input", 10)):
@@ -281,6 +428,7 @@ class Ard(unittest.TestCase):
                 receipt = self.runner(work)("build", code, outcome=outcome)
                 self.assertEqual(receipt["outcome"], "fixture_stopped" if code == 9 else "invalid")
                 self.assertFalse((work / "build/candidate").exists())
+                self.assertTrue(receipt["pack_store_unchanged"])
                 self.assertEqual((work / "cleanup-count").read_text(), "synthetic owned cleanup\n")
                 if outcome in ("stop", "dirty"):
                     self.assertFalse((work / "build/attempt/gate/ready").exists())
