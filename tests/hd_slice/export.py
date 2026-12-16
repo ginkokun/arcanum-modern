@@ -250,5 +250,25 @@ with tempfile.TemporaryDirectory(prefix='arc-hd-export-synthetic-') as tmp:
     run('export', out, root, 'Arcanum', KEY, witness, '--owned-local')
     (out / '.export.json.pending').write_bytes(b'{"tor')
     assert run('clean', out) == dict(removed=96) and not out.exists()
+    # Native action timing is independent of the zero-based image indices.
+    active_archive = root / 'modules/Arcanum.dat'
+    original_archive = active_archive.read_bytes()
+    try:
+        for action in (-1, 0, FRAMES, FRAMES + 1):
+            native = bytearray(data)
+            struct.pack_into('<i', native, 28, action)
+            active_archive.write_bytes(archive([(r'art\critter\unit.art', bytes(native), True)]))
+            action_witness = sha(native) + '@modules/Arcanum.dat'
+            if action > FRAMES:
+                err = run('export', out, root, 'Arcanum', KEY, action_witness, '--owned-local', ok=False)
+                assert 'Unsupported ART timing' in err and not out.exists(), err
+                continue
+            assert run('export', out, root, 'Arcanum', KEY, action_witness, '--owned-local')['runtime_verified']
+            receipt = json.loads((out / 'export.json').read_bytes())
+            assert (receipt['fps'], receipt['action_frame'], receipt['frames_per_rotation']) == (FPS, action, FRAMES)
+            assert receipt['frames'][-1]['frame'] == FRAMES - 1
+            assert run('clean', out) == dict(removed=96) and not out.exists()
+    finally:
+        active_archive.write_bytes(original_archive)
     assert tree(root) == before
-print('arc-hd export: synthetic eight-rotation export and cleanup passed')
+print('arc-hd export: synthetic rotations, native action bounds and cleanup passed')
