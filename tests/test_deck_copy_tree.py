@@ -79,7 +79,7 @@ class Case(unittest.TestCase):
                 line += f"{self.stamp}\t{self.slot}\texample.pack\tsafe-op\tapplied\tDone\n"
             self.put(self.world / "updates.log", line.encode())
 
-    def write_zip(self, extras=None):
+    def write_zip(self, extras=None, *, revision=None):
         data = {copies.WORLD + "/bundled.mes": (self.install / copies.WORLD / "bundled.mes").read_bytes()}
         for name in ("runtime.rwp", "manifest.json", self.resource):
             data[f"{copies.WORLD}/example.pack/2/{name}"] = (self.installed / name).read_bytes()
@@ -87,9 +87,10 @@ class Case(unittest.TestCase):
         with ZipFile(self.archive, "w") as archive:
             for name, blob in data.items():
                 archive.writestr(name, blob)
-            archive.writestr("ArcanumModern/manifest.json",
-                             json.dumps({"sha256": {name: copies.hashlib.sha256(blob).hexdigest()
-                                                    for name, blob in data.items()}}))
+            manifest = {"sha256": {name: copies.hashlib.sha256(blob).hexdigest() for name, blob in data.items()}}
+            if revision is not None:
+                manifest.update(revision=revision, working_tree_modified=False, includes_game_data=False)
+            archive.writestr("ArcanumModern/manifest.json", json.dumps(manifest))
         self.zip_hash = copies.sha(self.archive)
 
     def verify(self, start=None, end=None, *, historical=False, zip_hash=None):
@@ -226,6 +227,59 @@ class Case(unittest.TestCase):
         (self.installed / "runtime.rwp").write_bytes(b"counterfeit")
         self.write_zip()
         self.assert_invalid("install_runtime_manifest_mismatch")
+
+    def test_real_preflight_checks_overlay_and_registered_sources(self):
+        protected = self.root / "protected"
+        protected.mkdir()
+        self.put(self.install / ".ard-test-install",
+                 f"source={protected}\ncreated=synthetic\nsource_fingerprint={'0' * 64}\n".encode())
+        engine = self.root / "driver"
+        revision = "a" * 40
+        binary = b"synthetic bench binary, never executed"
+        self.put(engine / "build/linux-x64-bench/arcanum-ce", binary)
+        self.archive = engine / "dist/bench" / revision / "ArcanumModern-linux-x64.zip"
+        self.archive.parent.mkdir(parents=True)
+        self.write_zip({"arcanum-modern": binary}, revision=revision)
+        lock = self.root / "lock"
+        lock.touch()
+        invoke = ["--scenario-only", "--preflight-only", "--engine", str(engine), "--sha", revision,
+                  "--fixture", str(self.original), "--install", str(self.install), "--protected", str(protected),
+                  "--lock", str(lock)]
+        symbols = "\n".join(f"{i} T {name}" for i, name in enumerate(
+            ("bench_scenario_arm", "bench_scenario_event", "bench_scenario_graphics", "scroll_bench_steps",
+             "scroll_bench_step"), 1))
+
+        def preflight(label, status):
+            out = io.StringIO()
+            args = invoke + ["--out", str(self.root / label)]
+            # Keep real preflight, fixture/package readers, install check, and planner.
+            with patch.object(driver, "checked_sha"), \
+                    patch.object(driver, "driver_receipt", return_value=({}, driver.ACTIONS.read_bytes())), \
+                    patch.object(driver, "APPROVED_FIXTURE", self.approved), \
+                    patch.object(guard, "mount_source", return_value="safe"), \
+                    patch.object(driver, "output", return_value=symbols), patch.object(driver, "require_ac"), \
+                    patch.object(driver, "connection") as connect, patch.object(driver, "check_containers"), \
+                    patch.object(driver, "device_runs") as launch, redirect_stdout(out):
+                self.assertEqual(driver.main(args), status, out.getvalue())
+                launch.assert_not_called()
+                if status:
+                    connect.assert_not_called()
+            return json.loads(out.getvalue())
+
+        ready = preflight("ready", 0)
+        self.assertEqual(ready["outcome"], "preflight_only")
+        self.assertEqual(ready["runs"], [])
+        self.assertEqual(ready["identity"]["active_worldupdate_packages"], 1)
+        self.assertEqual(ready["identity"]["matching_worldupdate_overlay_members"], 4)
+        self.assertEqual(ready["identity"]["package_sha256"], self.zip_hash)
+        self.write_zip({"arcanum-modern": binary, copies.WORLD + "/bundled.mes": b"not protected"},
+                       revision=revision)
+        mismatch = preflight("overlay-mismatch", 1)
+        self.assertEqual(mismatch["blocker"], "overlay_install_digest_mismatch")
+        self.put(self.installed / "runtime.rwp", b"not canonical runtime")
+        self.write_zip({"arcanum-modern": binary}, revision=revision)
+        mismatch = preflight("registered-runtime-mismatch", 1)
+        self.assertEqual(mismatch["blocker"], "install_runtime_manifest_mismatch")
 
     def test_standalone_read_only_sanitized(self):
         source = self.root / "protected"
