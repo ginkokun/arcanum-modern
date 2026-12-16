@@ -21,15 +21,15 @@ import models
 from fixture import fixture
 
 
-def graph():
+def graph(dims=(1, "h", "w")):
     """A weightless identity-centre nearest-resize graph with the GameUp I/O contract."""
     from onnx import TensorProto as T, helper as h
     network = h.make_graph([
         h.make_node("Gather", ["x", "channels"], ["centre"], axis=1),
         h.make_node("Resize", ["centre", "", "scales"], ["y"], mode="nearest",
                     coordinate_transformation_mode="asymmetric", nearest_mode="floor")],
-        "fixture", [h.make_tensor_value_info("x", T.FLOAT, [1, 15, "h", "w"])],
-        [h.make_tensor_value_info("y", T.FLOAT, [1, 3, "h2", "w2"])],
+        "fixture", [h.make_tensor_value_info("x", T.FLOAT, [dims[0], 15, *dims[1:]])],
+        [h.make_tensor_value_info("y", T.FLOAT, [dims[0], 3, "h2", "w2"])],
         [h.make_tensor("channels", T.INT64, [3], [6, 7, 8]),
          h.make_tensor("scales", T.FLOAT, [4], [1, 1, 2, 2])])
     return h.make_model(network, opset_imports=[h.make_opsetid("", 17)], ir_version=9).SerializeToString()
@@ -226,6 +226,113 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(recipe["parameters"]["window"], 5)
         (self.root / "test.onnx").write_bytes(b"changed")
         self.assertIn("SHA-256", self.cli("onnx", "--weights", self.cfg, code=1)[0]["error"])
+
+    def test_onnx_cuda_fixed_shape_sessions(self):
+        """CUDA path logic on CPU ORT: CUDAExecutionProvider is swapped for CPU, so
+        this checks session options, fixed shapes and lifecycle, not CUDA kernels."""
+        import onnxruntime as ort
+        fixture(self.src)
+        digest = infer.write(self.root / "test.onnx", graph(models.FIXED_DIMS))
+        infer.write(self.cfg, {"gameup": {"path": "test.onnx", "sha256": digest}})
+        real, cuda = ort.InferenceSession, "CUDAExecutionProvider"
+        made, live = [], []
+        fail_next = False
+
+        class NodeArg:
+            # Model ORT Python's reference_internal ownership: metadata can
+            # retain the session after the runner drops its direct reference.
+            def __init__(self, owner, node):
+                self.owner = owner
+                self.name, self.type, self.shape = node.name, node.type, node.shape
+
+        class Session:
+            def __init__(self, data, sess_options, providers, *, enable_fallback=True):
+                test.assertEqual(live, [], "previous session must be released first")
+                test.assertIs(enable_fallback, False)
+                if fail_next:
+                    raise RuntimeError("synthetic CUDA out of memory")
+                (name, options), = providers
+                test.assertEqual((name, options), (cuda, {"device_id": "0", "use_tf32": "0"}))
+                test.assertEqual(sess_options.get_session_config_entry("session.disable_cpu_ep_fallback"), "1")
+                test.assertEqual(sess_options.graph_optimization_level, ort.GraphOptimizationLevel.ORT_ENABLE_ALL)
+                # The CPU stand-in rejects disabled CPU fallback; overrides are kept.
+                sess_options.add_session_config_entry("session.disable_cpu_ep_fallback", "0")
+                self.inner = real(data, sess_options=sess_options, providers=["CPUExecutionProvider"])
+                made.append(tuple(self.inner.get_inputs()[0].shape[2:]))
+                live.append(id(self))
+
+            def __del__(self):
+                if id(self) in live:
+                    live.remove(id(self))
+
+            def get_providers(self):
+                return [cuda]
+
+            def get_provider_options(self):
+                return {cuda: {"device_id": "0", "use_tf32": "0"}}
+
+            def get_inputs(self):
+                return [NodeArg(self, node) for node in self.inner.get_inputs()]
+
+            def get_outputs(self):
+                return [NodeArg(self, node) for node in self.inner.get_outputs()]
+
+            def __getattr__(self, name):
+                return getattr(self.inner, name)
+
+        test = self
+        args = SimpleNamespace(backend="onnx", device="cuda", cuda_tag="synthetic-fixed", input=self.src,
+                               model=None, output=self.out, weights=self.cfg)
+        with patch.object(ort, "get_available_providers", lambda: [cuda, "CPUExecutionProvider"]), \
+                patch.object(ort, "InferenceSession", Session), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(infer.run(args), 0)
+        recipe = self.verify_pixels("gameup")["recipe"]
+        self.assertEqual((recipe["provider"], recipe["onnx_session"]), (cuda, "fixed-shape per HxW"))
+        self.assertEqual(made[0], (64, 64))
+        self.assertGreater(len(made), 1, "fixture should exercise a shape change")
+        self.assertTrue(all(a != b for a, b in zip(made, made[1:])), "one session per consecutive shape")
+        self.assertTrue(all(h % 64 == 0 and w % 64 == 0 for h, w in made))
+        # Symbolic dims not named batch_size/height/width cannot be fixed: fail before any group.
+        with patch.object(ort, "get_available_providers", lambda: [cuda]), \
+                patch.object(ort, "InferenceSession", Session):
+            with self.assertRaisesRegex(ValueError, "fixed 64x64 shape not applied"):
+                models.temporal(graph(), "cuda", {})
+            predictor = models.temporal(graph(models.FIXED_DIMS), "cuda", {})
+            self.assertEqual(len(live), 1)
+            other_shape = np.zeros((1, 15, 64, 128), dtype=np.float32)
+            fail_next = True
+            with self.assertRaisesRegex(RuntimeError, "synthetic CUDA out of memory"):
+                predictor(other_shape)
+            self.assertEqual(live, [], "constructor failure must not retain old session")
+            fail_next = False
+            self.assertEqual(predictor(other_shape).shape, (1, 3, 128, 256))
+
+    def test_onnx_cuda_constructor_failure_is_jsonl_without_retry(self):
+        import onnxruntime as ort
+        fixture(self.src)
+        digest = infer.write(self.root / "test.onnx", graph(models.FIXED_DIMS))
+        infer.write(self.cfg, {"gameup": {"path": "test.onnx", "sha256": digest}})
+        attempts = []
+        cuda = "CUDAExecutionProvider"
+
+        def fail(_session, providers, provider_options, *args, **kwargs):
+            attempts.append(providers)
+            raise RuntimeError("synthetic CUDA out of memory")
+
+        args = SimpleNamespace(backend="onnx", device="cuda", cuda_tag="synthetic-failure",
+                               input=self.src, model=None, output=self.out, weights=self.cfg)
+        output = io.StringIO()
+        with patch.object(ort, "get_available_providers", lambda: [cuda, "CPUExecutionProvider"]), \
+                patch.object(ort.InferenceSession, "_create_inference_session", fail), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(infer.run(args), 1)
+
+        self.assertEqual(attempts, [[(cuda, {"device_id": "0", "use_tf32": "0"})]])
+        events = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([event["event"] for event in events], ["model_failed", "summary"])
+        self.assertIn("synthetic CUDA out of memory", events[0]["error"])
+        self.assertFalse((self.out / "gameup/sample").exists())
+        self.assertEqual(len(self.inventory()["failed"]), 1)
 
     def test_three_spatial_candidates(self):
         fixture(self.src)
