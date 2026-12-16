@@ -104,15 +104,17 @@ verdicts and a timestamp-independent digest, not paths or save data. Exit 0
 verifies the supplied copy only, not S5. Missing independent archive/attempt
 evidence, or a ZIP-only or mismatching installation resource, is a blocker.
 Do not use the generated backup's own name or log to set the time bounds.
+A pristine copy does not establish this historical receipt. An unchanged copy
+can still be valid for a live run with no generated outputs.
 
 The exact four original files and their copied versions must still match.
 Generated outputs may only be one bounded backup under the canonical
-`modules/<module>/WorldUpdates` root plus its optional sibling update log.
+`modules/<module>/WorldUpdates` root with exactly one sibling update log.
 Derive the package inventory from the protected isolated install's registry,
 authoring manifests, and exact matching runtime package; match every archive
 resource to those bytes. The ZIP overlays no unverifiable WorldUpdates file.
 The four backup slot files must match the four independent input hashes.
-README and any log are bound to the exact slot, backup, and attempt interval;
+README and its required log are bound to the exact slot, backup, and attempt interval;
 unexplained files, linked/special files, unknown/duplicate operations and
 failed/conflicting outcomes are invalid. No observed file count is an allowance.
 

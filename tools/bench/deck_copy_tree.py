@@ -294,8 +294,7 @@ def check_overlay(install, archive, candidate_sha):
     return bounded_file(archive, MAX_ZIP, inspect)
 
 
-def approved_sources(install, archive, candidate_sha, module):
-    overlays = check_overlay(install, archive, candidate_sha)
+def approved_sources(install, module):
     manual, bundled = (read_registry(install, entry) for entry in ("index.mes", "bundled.mes"))
     compiler = package_compiler()
     expected, ops, active = {}, {}, 0
@@ -309,7 +308,7 @@ def approved_sources(install, archive, candidate_sha, module):
         for name, want in inventory.items():
             expected[f"{identity}-{revision}/{name}"] = want
             need(len(expected) <= MAX_FILES, "too_many_active_package_files")
-    return expected, ops, active, overlays
+    return expected, ops, active
 
 
 def clock(text, started, finished):
@@ -317,7 +316,7 @@ def clock(text, started, finished):
     return int(text)
 
 
-def read_provenance(root, module, slot, backup, stamp, started, finished, has_log, ops):
+def read_provenance(root, module, slot, backup, stamp, started, finished, ops):
     readme = blob(lookup(root, backup + "/README.txt"), 1024).decode("utf-8")
     headings = readme.split("\n", 4)
     need(len(headings) == 5 and headings[0] == "Renaissance pre-update backup"
@@ -326,8 +325,6 @@ def read_provenance(root, module, slot, backup, stamp, started, finished, has_lo
          and headings[4] == README_TAIL, "invalid_backup_readme")
     created = clock(headings[3][9:], started, finished)
     need(created >= stamp, "backup_chronology_mismatch")
-    if not has_log:
-        return []
     raw = blob(lookup(root, "updates.log"), 1024 * 1024).decode("utf-8")
     need(raw.endswith("\n") and "\r" not in raw, "invalid_worldupdates_log")
     outcomes, seen, backups, previous = [], set(), 0, started
@@ -354,12 +351,13 @@ def read_provenance(root, module, slot, backup, stamp, started, finished, has_lo
     return outcomes
 
 
-def verify(original, copied, install, archive, candidate_sha, started, finished, approved):
+def verify(original, copied, install, archive, candidate_sha, started, finished, approved, *, historical=False):
     """No mutation or execution. Return only counts, verdicts and normalized hashes."""
     result = {"valid": False, "original_verified": False, "pinned_copied": 0}
     try:
         need(type(started) is int and type(finished) is int and 0 < started <= finished
              and finished - started <= 720, "unverified_attempt_time_window")
+        overlays = check_overlay(install, archive, candidate_sha) if historical else None
         original_manifest, original_paths, module, slot, slot_files = fixture(original, approved)
         result["original_verified"] = True
         need(blob(lookup(copied, "SHA256SUMS"), 1024 * 1024) == original_manifest, "copied_manifest_changed")
@@ -374,6 +372,7 @@ def verify(original, copied, install, archive, candidate_sha, started, finished,
         world_path = f"modules/{module}/WorldUpdates"
         if not extra:
             need(folders == {module}, "unexpected_copy_directory")
+            need(not historical, "historical_backup_missing")
             result.update(valid=True, backup=False, normalized=normalized(["unchanged"]))
             return result
         prefix = world_path + "/"
@@ -386,22 +385,22 @@ def verify(original, copied, install, archive, candidate_sha, started, finished,
         match = re.fullmatch(f"before-{re.escape(slot)}-([0-9]{{1,12}})-([1-9][0-9]{{0,9}})", backup)
         need(match is not None and int(match.group(2)) <= 2**32 - 1, "wrong_backup_slot_or_name")
         stamp = clock(match.group(1), started, finished)
-        expected, ops, active, overlays = approved_sources(install, archive, candidate_sha, module)
+        need("updates.log" in children, "worldupdates_backup_log_missing")
+        if overlays is None:
+            overlays = check_overlay(install, archive, candidate_sha)
+        expected, ops, active = approved_sources(install, module)
         need(active > 0, "no_trusted_active_packages")
-        has_log = "updates.log" in children
         comparable = slot_files | expected
-        expected_members = {backup + "/" + name for name in comparable} | {backup + "/README.txt"}
-        if has_log:
-            expected_members.add("updates.log")
+        expected_members = {backup + "/" + name for name in comparable} | {backup + "/README.txt", "updates.log"}
         need(children == expected_members, "unexpected_or_missing_backup_members")
         all_dirs = parents(files)
         need({"modules/" + name for name in folders} == all_dirs - {"modules"}, "unexpected_copy_directory")
         for path, want in comparable.items():
             need(sha(lookup(world, backup + "/" + path), MAX_SAVE) == want, "backup_content_digest_mismatch")
-        outcomes = read_provenance(world, module, slot, backup, stamp, started, finished, has_log, ops)
-        result.update(valid=True, backup=True, log_present=has_log, active_packages=active,
+        outcomes = read_provenance(world, module, slot, backup, stamp, started, finished, ops)
+        result.update(valid=True, backup=True, log_present=True, active_packages=active,
                       matched_overlay_members=overlays, recorded_operations=len(outcomes),
-                      normalized=normalized({"members": comparable, "operations": outcomes, "log_present": has_log}))
+                      normalized=normalized({"members": comparable, "operations": outcomes, "log_present": True}))
     except CopyError as error:
         result["reason"] = str(error)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RuntimeError, BadZipFile, EOFError, OverflowError):

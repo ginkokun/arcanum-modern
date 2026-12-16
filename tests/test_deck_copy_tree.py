@@ -92,10 +92,10 @@ class Case(unittest.TestCase):
                                                     for name, blob in data.items()}}))
         self.zip_hash = copies.sha(self.archive)
 
-    def verify(self, start=None, end=None):
-        return copies.verify(self.original, self.copy, self.install, self.archive, self.zip_hash,
+    def verify(self, start=None, end=None, *, historical=False, zip_hash=None):
+        return copies.verify(self.original, self.copy, self.install, self.archive, self.zip_hash if zip_hash is None else zip_hash,
                              self.stamp - 2 if start is None else start, self.stamp + 2 if end is None else end,
-                             self.approved)
+                             self.approved, historical=historical)
 
     def assert_invalid(self, reason):
         result = self.verify()
@@ -119,9 +119,18 @@ class Case(unittest.TestCase):
         self.assertEqual(self.verify()["normalized"], result["normalized"])
         self.write_provenance(operation=False)
         self.assertNotEqual(self.verify()["normalized"], result["normalized"])
+
+    def test_backup_requires_sibling_log(self):
         (self.world / "updates.log").unlink()
+        self.assert_invalid("worldupdates_backup_log_missing")
+        self.assertEqual(self.verify(historical=True)["reason"], "worldupdates_backup_log_missing")
+
+    def test_live_pristine_copy_and_missing_historical_evidence(self):
+        shutil.rmtree(self.world)
         self.assertTrue(self.verify()["valid"])
-        self.assertFalse(self.verify()["log_present"])
+        self.assertFalse(self.verify()["backup"])
+        self.assertEqual(self.verify(historical=True)["reason"], "historical_backup_missing")
+        self.assertEqual(self.verify(historical=True, zip_hash="0" * 64)["reason"], "unverified_candidate_zip")
 
     def test_unknown_file_and_empty_directory(self):
         unexpected = self.put(self.saved_package / "objects" / "unknown.mob", b"unapproved")
@@ -240,10 +249,23 @@ class Case(unittest.TestCase):
             launch.assert_not_called()
         result = json.loads(out.getvalue())
         self.assertTrue(result["copy_tree"]["valid"])
+        self.assertTrue(result["copy_tree"]["backup"])
+        self.assertTrue(result["copy_tree"]["log_present"])
         self.assertFalse(result["launch_allowed"])
         self.assertNotIn(str(self.root), out.getvalue())
         self.assertEqual(before, {p.relative_to(self.root): (p.stat().st_mtime_ns, p.stat().st_size)
                                   for p in self.root.rglob("*")})
+        shutil.rmtree(self.world)
+        for digest, expected in ((self.zip_hash, "historical_backup_missing"),
+                                 ("0" * 64, "unverified_candidate_zip")):
+            invoke[invoke.index("--artifact-sha256") + 1] = digest
+            out = io.StringIO()
+            with patch.object(driver, "checked_sha"), patch.object(driver, "driver_receipt"), \
+                    patch.object(driver, "APPROVED_FIXTURE", self.approved), patch.object(guard, "mount_source", return_value="safe"), \
+                    patch.object(driver, "device_runs") as launch, redirect_stdout(out):
+                self.assertEqual(driver.main(invoke), 1)
+                launch.assert_not_called()
+            self.assertEqual(json.loads(out.getvalue())["copy_tree"]["reason"], expected)
 
 
 if __name__ == "__main__":

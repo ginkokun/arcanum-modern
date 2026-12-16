@@ -449,7 +449,7 @@ def retained_copy(args):
                 need(not guard.mount_source(path).startswith("/dev/mmcblk"), "verifier input is on SD/MMC")
             result["copy_tree"] = copies.verify(selected["fixture"], selected["retained_copy"],
                                                selected["install"], selected["artifact"], args.artifact_sha256,
-                                               args.started, args.finished, APPROVED_FIXTURE)
+                                               args.started, args.finished, APPROVED_FIXTURE, historical=True)
             result["success"] = result["copy_tree"]["valid"]
     except (OSError, ValueError, Blocked, BadZipFile, sp.SubprocessError) as error:
         result["blocker"] = describe(error)
