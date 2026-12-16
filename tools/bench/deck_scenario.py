@@ -11,6 +11,8 @@ from deck_world_log import FIELDS, mismatches, reconcile
 PREFIX = b"ARC_SCENARIO "
 WINDOW = (3440, 1440)
 LOGICAL = (1720, 720)
+REFERENCE = (244272, -3487068)
+PREPARATION = frozenset(("observe", "align", "settle"))
 MAX_LOG = 64 * 1024 * 1024
 MAX_LINE = 16 * 1024
 NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
@@ -72,12 +74,14 @@ def plan(raw):
     keys(spec, ("version", "fixture_manifest_sha256", "start_origin", "settle_s", "actions"))
     require(type(spec["version"]) is int and spec["version"] == 1, "unsupported action plan")
     require(spec["fixture_manifest_sha256"] == APPROVED_FIXTURE, "unapproved save fixture")
-    require(size(spec["start_origin"], -2**31, 2**31 - 1), "invalid start origin")
-    require(bounded(spec["settle_s"], 1, 30), "invalid settled scene duration")
+    require(size(spec["start_origin"], -2**31, 2**31 - 1)
+            and tuple(spec["start_origin"]) == REFERENCE, "invalid calibrated reference")
+    require(bounded(spec["settle_s"], 10, 10), "invalid settled scene duration")
     actions = spec["actions"]
-    require(type(actions) is list and 1 <= len(actions) <= 13, "invalid scenario action count")
-    steps = [Step("load", "load"), Step("settle", "still", spec["settle_s"])]
-    seen = {"load", "settle", "end"}
+    require(type(actions) is list and len(actions) == 4, "invalid scenario action count")
+    steps = [Step("load", "load"), Step("observe", "still", 3),
+             Step("align", "align", REFERENCE), Step("settle", "still", 10)]
+    seen = set(PREPARATION) | {"load", "end"}
     for action in actions:
         require(type(action) is dict, "invalid action")
         name, op = action.get("name"), action.get("op")
@@ -91,13 +95,13 @@ def plan(raw):
             keys(action, ("name", "op", "to"))
             require(op == "pan" and size(action["to"], -200, 200), "invalid bounded pan")
             steps.append(Step(name, op, tuple(action["to"])))
-    require(any(step.op == "still" for step in steps[2:]), "plan needs a still action after settling")
+    require(any(step.op == "still" for step in steps[4:]), "plan needs a still action after settling")
     require(sum(s.argument for s in steps if s.op == "still") <= 60, "too much still time")
     steps.append(Step("end", "end"))
     lines = []
     for step in steps:
-        if step.op == "pan":
-            lines.append(f"pan {step.argument[0]} {step.argument[1]}")
+        if step.op in ("align", "pan"):
+            lines.append(f"{step.op} {step.argument[0]} {step.argument[1]}")
         elif step.op == "still":
             lines.append(f"still {step.argument}")
         else:
@@ -172,23 +176,28 @@ class Receipt:
             require(row["shown"] > 0 and row["memory"] == 0, "gameplay has no HD present or has memory fallback")
             if self.generation is None:
                 require(row["generation"] > self.menu, "gameplay did not start a fresh generation")
-                require(tuple(row["origin"]) == self.plan.start, "loaded camera does not match calibrated start")
                 self.generation = self.record["gameplay_generation"] = row["generation"]
             require(row["generation"] == self.generation, "gameplay generation changed")
         if start:
             if self.previous is not None:
                 require(row["origin"] == self.previous["origin"]
                         and all(row[k] >= self.previous[k] for k in FIELDS), "camera drift or counters went backwards between steps")
-            if step.op == "still":
-                require(row["scrolling"] == 0, "still scene starts scrolling")
+            if step.op in ("still", "align"):
+                require(row["scrolling"] == 0, "still or alignment starts scrolling")
             self.before = row
             return
         before = self.before
         stopped = tuple(row["origin"])
         if step.op == "load":
             self.record["load"] = {"start": before, "end": row}
+            self.record["loaded_origin"] = row["origin"]
         else:
-            if step.op == "pan":
+            if step.op == "align":
+                require(stopped == self.plan.start and row["scrolling"] == 0, "alignment did not reach the calibrated reference")
+                require(all(abs(a - b) <= 2048 for a, b in zip(before["origin"], stopped, strict=True)),
+                        "alignment exceeded camera displacement limit")
+                self.record["aligned_origin"] = row["origin"]
+            elif step.op == "pan":
                 expected = tuple(a + b for a, b in zip(self.plan.start, step.argument, strict=True))
                 require(stopped == expected and row["scrolling"] == 0, "pan target or stopped state did not match")
             else:
@@ -198,22 +207,24 @@ class Receipt:
             if step.op == "end":
                 require(delta["requested"] == 0, "unexpected present inside scenario end")
             else:
-                require(delta["requested"] > 0 and delta["shown"] > 0 and delta["memory"] == 0, "step has no HD present or a memory fallback")
-                self.record["steps"].append({"name": step.name, "op": step.op,
-                                             "origin": row["origin"], "zoom": row["zoom"],
-                                             "logical": row["logical"], "world": delta})
+                if step.op != "align":
+                    require(delta["requested"] > 0 and delta["shown"] > 0 and delta["memory"] == 0,
+                            "step has no HD present or a memory fallback")
+                if step.name in PREPARATION:
+                    self.record.setdefault("preparation", {})[step.name] = {"start": before, "end": row}
+                else:
+                    self.record["steps"].append({"name": step.name, "op": step.op,
+                                                 "origin": row["origin"], "zoom": row["zoom"],
+                                                 "logical": row["logical"], "world": delta})
         self.before = None
         self.previous = row
         self.index += 1
 
     def read_exit(self, row):
-        keys(row, ("event", "outcome", "reason", "keyboard", "mouse_buttons", "player_quit"))
+        validate_exit(row)
         self.ended = True
-        require(bounded(row["keyboard"], 0, 2**64 - 1) and bounded(row["mouse_buttons"], 0, 2**64 - 1)
-                and row["player_quit"] is False and type(row["reason"]) is str
-                and len(row["reason"]) <= 64 and re.fullmatch(r"[a-z_]+", row["reason"]),
-                "invalid scenario exit record")
         self.record["engine_exit"] = row
+        self.record["engine_exit_observed"] = "before_driver_stop"
         require(row["outcome"] == "scenario_exit" and row["reason"] == "end", "engine stopped: " + row["reason"])
         require(row["keyboard"] == 0 and row["mouse_buttons"] == 0 and self.index == len(self.plan.steps)
                 and self.before is None, "unexpected input or incomplete scenario at exit")
@@ -224,8 +235,21 @@ class Receipt:
                 "no verified clean scenario exit")
 
 
+def validate_exit(row):
+    keys(row, ("event", "outcome", "reason", "keyboard", "mouse_buttons", "player_quit"))
+    require(row["event"] == "exit" and row["outcome"] in ("scenario_exit", "invalid")
+            and bounded(row["keyboard"], 0, 2**64 - 1) and bounded(row["mouse_buttons"], 0, 2**64 - 1)
+            and row["player_quit"] is False and type(row["reason"]) is str
+            and len(row["reason"]) <= 64 and re.fullmatch(r"[a-z_]+", row["reason"]),
+            "invalid scenario exit record")
+
+
 def compare(first, second):
     result = mismatches(first["steps"], second["steps"])
+    if first["loaded_origin"] != second["loaded_origin"]:
+        result.append({"action": "*", "field": "loaded_origin"})
+    if first.get("copy_tree", {}).get("normalized") != second.get("copy_tree", {}).get("normalized"):
+        result.append({"action": "*", "field": "copy_tree"})
     for field in ("driver", "mode", "window"):
         if first["engine_identity"][field] != second["engine_identity"][field]:
             result.append({"action": "*", "field": field})
