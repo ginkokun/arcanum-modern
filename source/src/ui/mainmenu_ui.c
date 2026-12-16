@@ -4,6 +4,10 @@
 #include "ui/mainmenu_ui.h"
 #include "ui/modern_ui.h"
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+#include "tig/bench_trace.h"
+#endif
+
 #include <stdio.h>
 
 #include "game/area.h"
@@ -1735,6 +1739,30 @@ void sub_5412E0(bool a1)
     intgame_show();
 }
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+static bool mainmenu_bench_load(void)
+{
+    if (!mainmenu_ui_active || mainmenu_ui_window_type != MM_WINDOW_MAINMENU
+        || modern_tutorial_active() || bench_scenario_interrupted() || !bench_scenario_menu_ready()) return false;
+    // The existing menu transitions build the normal save list. No button or
+    // keyboard event is constructed or dispatched.
+    mainmenu_ui_close(false);
+    mainmenu_ui_window_type = MM_WINDOW_SINGLE_PLAYER;
+    mainmenu_ui_open();
+    if (!mainmenu_ui_active || mainmenu_ui_window_type != MM_WINDOW_SINGLE_PLAYER) return false;
+    mainmenu_ui_close(false);
+    mainmenu_ui_window_type = MM_WINDOW_LOAD_GAME;
+    mainmenu_ui_open();
+    if (!mainmenu_ui_active || mainmenu_ui_window_type != MM_WINDOW_LOAD_GAME
+        || mainmenu_ui_gsl.count != 1 || mainmenu_ui_load_game_window_info.cnt != 1) return false;
+    modern_mainmenu_save_select(0);
+    if (!mainmenu_ui_gsi_loaded || mainmenu_ui_gsi.version != 25
+        || bench_scenario_interrupted() || !bench_scenario_menu_ready()) return false;
+    sub_5480C0(2); // Same semantic action as the Load button.
+    return !mainmenu_ui_active && dword_5C3FB8 && !bench_scenario_interrupted();
+}
+#endif
+
 // 0x541590
 bool mainmenu_ui_handle(void)
 {
@@ -1768,6 +1796,13 @@ bool mainmenu_ui_handle(void)
         iso_redraw();
         tig_window_display();
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        if (bench_scenario_active()) {
+            bool loaded = mainmenu_bench_load();
+            if (!loaded && mainmenu_ui_active) mainmenu_ui_close(false);
+            return loaded;
+        }
+#endif
         while (tig_message_dequeue(&msg) == TIG_OK) {
             switch (msg.type) {
             case TIG_MESSAGE_QUIT:
