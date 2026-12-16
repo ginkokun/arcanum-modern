@@ -11,7 +11,18 @@
 
 #define SDL_getenv getenv
 #define SDL_strcasecmp strcasecmp
-#define SDL_RenamePath rename
+static bool fail_rename;
+static unsigned close_countdown;
+static bool SDL_RenamePath(const char* a, const char* b)
+{
+    return !fail_rename && rename(a, b) == 0;
+}
+
+static int probe_fclose(FILE* file)
+{
+    int status = fclose(file);
+    return close_countdown && --close_countdown == 0 ? EOF : status;
+}
 
 static int text_scale, button_scale, game_encoding;
 static bool follow_camera, skip_map_generation, settings_loaded;
@@ -39,18 +50,35 @@ void modern_progression_set_rules(ProgressionRules settings, bool defaults)
     config = settings;
 }
 
+#ifdef ARC_HD_SLICE
 static void tig_video_hd_request(bool requested) { hd = requested; }
 static bool tig_video_hd_desired(void) { return hd; }
+#endif
+
+#define fclose probe_fclose
+#include "ui/modern_ini.inc"
+#undef fclose
 
 #include "settings_sync.inc"
 
-int main(void)
+int main(int argc, char** argv)
 {
-    hd = true; /* Missing/invalid mode must reset the previous session to Classic. */
+#ifdef ARC_HD_SLICE
+    hd = true; /* Missing/invalid mode must reset the previous session to Classic.
+                */
+#endif
     load_settings();
     assert(settings_loaded);
-    printf("%d %d %d %d %d %d %d %s %d\n", text_scale, button_scale, follow_camera,
-        skip_map_generation, config.cap, config.rate, hd, encoding_source, game_encoding);
+    printf("%d %d %d %d %d %d %d %s %d\n", text_scale, button_scale,
+        follow_camera, skip_map_generation, config.cap, config.rate, hd,
+        encoding_source, game_encoding);
+    if (argc == 2) {
+        text_scale = 150;
+        fail_rename = !strcmp(argv[1], "--fail-rename");
+        if (!strcmp(argv[1], "--fail-close"))
+            close_countdown = 2; /* Existing input first, then the temporary output. */
+    }
     save_settings();
+    assert(!close_countdown);
     return 0;
 }

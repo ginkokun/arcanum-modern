@@ -19,8 +19,8 @@ code = r'''
 #include <string.h>
 typedef int SDL_Scancode;
 enum {SDL_BUTTON_MIDDLE=2};
-enum {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_SPACE=44, SDL_SCANCODE_COMMA=54, SDL_SCANCODE_PERIOD=55, SDL_SCANCODE_SLASH=56, SDL_SCANCODE_COUNT=512};
-enum {SDL_KMOD_SHIFT=3, SDL_KMOD_CTRL=192, SDL_KMOD_ALT=768, SDL_KMOD_GUI=3072};
+enum {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_SPACE=44, SDL_SCANCODE_COMMA=54, SDL_SCANCODE_PERIOD=55, SDL_SCANCODE_SLASH=56, SDL_SCANCODE_F5=62, SDL_SCANCODE_COUNT=512};
+enum {SDL_KMOD_SHIFT=3, SDL_KMOD_CTRL=192, SDL_KMOD_ALT=768, SDL_KMOD_GUI=3072, SDL_KMOD_MODE=16384, SDL_KMOD_LEVEL5=4};
 enum {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, INTGAME_MODE_DIALOG=10};
 typedef struct {int type; struct {int scancode,mod; bool repeat;} key;} SDL_Event;
 // SDL controller behavior is covered by check-gamepad; model event ownership here.
@@ -51,6 +51,7 @@ code += "static int SDL_GetScancodeFromKey(int key,void* mods){(void)mods;return
 code += keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
 code += keys[keys.index('static int key_chord'):keys.index('static const char* key_name')]
 code += function(keys, 'static int key_default(int i)')
+code += '\n#ifdef ARC_HD_SLICE\n' + function(keys, 'static bool key_graphics_f5_mods(int mods)') + '\n#endif\n'
 code += function(ui, 'static bool handle_binding_event(SDL_Event* event)')
 code += '\nstatic bool handle_ui_event(SDL_Event* e){return handle_binding_event(e);}\n'
 code += function(ui, 'static bool handle_event(SDL_Event* event)')
@@ -62,15 +63,48 @@ static bool press(int key,int mods){
     e.type=SDL_EVENT_KEY_UP;handle_event(&e);
     return consumed;
 }
+static unsigned group_releases;
+static bool f5_event(int type,int mods,bool repeat){
+    SDL_Event e={.type=type,.key={SDL_SCANCODE_F5,mods,repeat}};
+    bool consumed=handle_event(&e);
+    if(type==SDL_EVENT_KEY_UP && !consumed)++group_releases; /* Native F5's release path. */
+    return consumed;
+}
 int main(void){
     memcpy(key_binding,key_defaults,sizeof(key_binding));
+    assert(!f5_event(SDL_EVENT_KEY_DOWN,0,false));
+    assert(!f5_event(SDL_EVENT_KEY_DOWN,SDL_KMOD_SHIFT,true));
+    assert(!f5_event(SDL_EVENT_KEY_UP,SDL_KMOD_SHIFT,false) && group_releases==1 && !graphics_key);
 #ifdef ARC_HD_SLICE
-    assert(!key_binding[KB_GRAPHICS]);
+    assert(key_binding[KB_GRAPHICS]==CLASSIC_HD_DEFAULT);
+    assert(f5_event(SDL_EVENT_KEY_DOWN,SDL_KMOD_SHIFT,false) && graphics_key);
+    graphics_key=false;
+    assert(f5_event(SDL_EVENT_KEY_DOWN,SDL_KMOD_SHIFT,true) && !graphics_key);
+    assert(f5_event(SDL_EVENT_KEY_UP,0,false) && group_releases==1 && !graphics_key);
+    for (int i=0;i<5;i++){
+        int extra[]={SDL_KMOD_CTRL,SDL_KMOD_ALT,SDL_KMOD_GUI,SDL_KMOD_MODE,SDL_KMOD_LEVEL5};
+        assert(!f5_event(SDL_EVENT_KEY_DOWN,extra[i]|SDL_KMOD_SHIFT,false));
+        assert(!f5_event(SDL_EVENT_KEY_UP,extra[i]|SDL_KMOD_SHIFT,false) && !graphics_key);
+    }
+    typing=true;
+    assert(f5_event(SDL_EVENT_KEY_DOWN,SDL_KMOD_SHIFT,false) && !graphics_key);
+    assert(f5_event(SDL_EVENT_KEY_UP,0,false) && group_releases==6);
+    typing=false;
+    panel=true;
+    assert(f5_event(SDL_EVENT_KEY_DOWN,SDL_KMOD_SHIFT,false) && !graphics_key);
+    assert(f5_event(SDL_EVENT_KEY_UP,0,false) && group_releases==6);
+    panel=false;
+    key_binding[KB_GRAPHICS]=0;
+    assert(!f5_event(SDL_EVENT_KEY_DOWN,SDL_KMOD_SHIFT,false) && !graphics_key);
+    assert(!f5_event(SDL_EVENT_KEY_UP,0,false) && group_releases==7);
     key_binding[KB_GRAPHICS]=SDL_SCANCODE_B;
     active=true;assert(press(SDL_SCANCODE_B,0) && !graphics_key);active=false;
     typing=true;assert(!press(SDL_SCANCODE_B,0) && !graphics_key);typing=false;
     assert(press(SDL_SCANCODE_B,0) && graphics_key && pending_action==-1);
     assert(press(SDL_SCANCODE_B,0) && !graphics_key && pending_action==-1);
+#else
+    assert(!f5_event(SDL_EVENT_KEY_DOWN,SDL_KMOD_SHIFT,false));
+    assert(!f5_event(SDL_EVENT_KEY_UP,0,false) && group_releases==2 && !graphics_key);
 #endif
     gamepad_consumed=true;
     assert(press(SDL_SCANCODE_R,0) && pending_action==-1);

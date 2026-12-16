@@ -7,11 +7,28 @@ enum {KB_INVENTORY,KB_JOURNAL,KB_CHARACTER,KB_MAP,KB_SPELLS,KB_SKILLS,
 #endif
     KB_COUNT};
 enum {KEY_SHIFT=1<<16,KEY_MOUSE=1<<17};
+#include <limits.h>
+// Upstream v2 disk slot only. The fork has no combat-mode event handler yet.
+// In HD builds its internal KB_GRAPHICS index may have the same number; never
+// use an in-memory graphics index to address the numbered file.
+enum { KB_MODE = 18,
+    KEY_INI_UNKNOWN_MAX = 64 };
+_Static_assert(KB_LAST + 1 == KB_MODE, "numbered actions must match upstream order");
+static int key_mode_binding = SDL_SCANCODE_SPACE;
+#ifdef ARC_HD_SLICE
+#define CLASSIC_HD_KEY "classic_hd"
+enum { CLASSIC_HD_DEFAULT = SDL_SCANCODE_F5 | KEY_SHIFT };
+#endif
 static int key_binding[KB_COUNT];
 /* Original shortcuts, with A/S/W moved to leave physical WASD available. */
-static const int key_defaults[KB_COUNT]={SDL_SCANCODE_I,SDL_SCANCODE_L,SDL_SCANCODE_C,SDL_SCANCODE_G,
-    SDL_SCANCODE_M,SDL_SCANCODE_K,SDL_SCANCODE_T,SDL_SCANCODE_H,SDL_SCANCODE_H|KEY_SHIFT,SDL_SCANCODE_P,
-    SDL_SCANCODE_E,SDL_SCANCODE_W,SDL_SCANCODE_A,SDL_SCANCODE_S,SDL_SCANCODE_D,SDL_SCANCODE_R,KEY_MOUSE|SDL_BUTTON_MIDDLE,SDL_SCANCODE_A|KEY_SHIFT};
+static const int key_defaults[KB_COUNT] = { SDL_SCANCODE_I, SDL_SCANCODE_L, SDL_SCANCODE_C, SDL_SCANCODE_G,
+    SDL_SCANCODE_M, SDL_SCANCODE_K, SDL_SCANCODE_T, SDL_SCANCODE_H, SDL_SCANCODE_H | KEY_SHIFT, SDL_SCANCODE_P,
+    SDL_SCANCODE_E, SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_R, KEY_MOUSE | SDL_BUTTON_MIDDLE, SDL_SCANCODE_A | KEY_SHIFT
+#ifdef ARC_HD_SLICE
+    ,
+    [KB_GRAPHICS] = CLASSIC_HD_DEFAULT
+#endif
+};
 static const int key_legacy_defaults[]={SDL_SCANCODE_I,SDL_SCANCODE_J,SDL_SCANCODE_C,SDL_SCANCODE_G,
     SDL_SCANCODE_M,SDL_SCANCODE_K,SDL_SCANCODE_T,SDL_SCANCODE_R,SDL_SCANCODE_H,SDL_SCANCODE_P,
     SDL_SCANCODE_E,SDL_SCANCODE_W,SDL_SCANCODE_A,SDL_SCANCODE_S,SDL_SCANCODE_D,SDL_SCANCODE_SPACE|KEY_SHIFT,KEY_MOUSE|SDL_BUTTON_MIDDLE};
@@ -78,13 +95,55 @@ static void key_reset_defaults(int* bindings)
 {
     for(int i=0;i<KB_COUNT;i++)bindings[i]=key_default(i);
 }
+static int key_ini_id(const char* line, const char** value)
+{
+    char* end;
+    errno = 0;
+    long id = strtol(line, &end, 10);
+    if (errno == ERANGE || end == line || *end != '=' || id < 0 || id > KB_MODE)
+        return -1;
+    if (value)
+        *value = end + 1;
+    return (int)id;
+}
+
+static bool key_ini_value(const char* value, int* result)
+{
+    char* end;
+    errno = 0;
+    long parsed = strtol(value, &end, 10);
+    if (errno == ERANGE || end == value || parsed < 0 || parsed > INT_MAX
+        || end[strspn(end, " \t\r\n\v\f")] != '\0')
+        return false;
+    *result = (int)parsed;
+    return true;
+}
+
+static bool key_ini_known(const char* line)
+{
+    return modern_ini_key(line, "version") || modern_ini_key(line, "inventory_middle_sort")
+#ifdef ARC_HD_SLICE
+        || modern_ini_key(line, CLASSIC_HD_KEY)
+#endif
+        || key_ini_id(line, NULL) >= 0;
+}
+
 static void key_save(void)
 {
-    FILE* f=fopen("modern-ui/keys.ini.tmp","w");if(!f)return;
-    fprintf(f,"version=2\n");
-    for(int i=0;i<KB_COUNT;i++)fprintf(f,"%d=%d\n",i,key_binding[i]);
-    if(fclose(f)==0)SDL_RenamePath("modern-ui/keys.ini.tmp","modern-ui/keys.ini");
+    FILE* f = fopen("modern-ui/keys.ini.tmp", "wb");
+    if (!f)
+        return;
+    fputs("version=2" MODERN_INI_EOL, f);
+    for (int i = 0; i < KB_MODE; ++i)
+        fprintf(f, "%d=%d" MODERN_INI_EOL, i, key_binding[i]);
+    fprintf(f, "%d=%d" MODERN_INI_EOL, KB_MODE, key_mode_binding);
+#ifdef ARC_HD_SLICE
+    fprintf(f, CLASSIC_HD_KEY "=%d" MODERN_INI_EOL, key_binding[KB_GRAPHICS]);
+#endif
+    // Exceeding the 64-record/127-byte limit leaves the existing file intact.
+    modern_ini_finish(f, "modern-ui/keys.ini", "modern-ui/keys.ini.tmp", key_ini_known, KEY_INI_UNKNOWN_MAX);
 }
+
 static bool key_allowed(int key)
 {
     key&=~KEY_SHIFT;
@@ -96,21 +155,75 @@ static bool key_allowed(int key)
     return (letter>=SDLK_A && letter<=SDLK_Z) || (key>=SDL_SCANCODE_A && key<=SDL_SCANCODE_Z) || key==SDL_SCANCODE_SPACE
         || key==SDL_SCANCODE_UP || key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_DOWN || key==SDL_SCANCODE_RIGHT;
 }
+
+#ifdef ARC_HD_SLICE
+static bool key_graphics_f5_mods(int mods)
+{
+    return (mods & SDL_KMOD_SHIFT)
+        && !(mods & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI | SDL_KMOD_MODE | SDL_KMOD_LEVEL5));
+}
+#endif
+
+static bool key_allowed_for(int i, int key)
+{
+#ifdef ARC_HD_SLICE
+    if (i == KB_GRAPHICS && key == CLASSIC_HD_DEFAULT)
+        return true;
+#else
+    (void)i;
+#endif
+    return key_allowed(key);
+}
+
 static void key_load(void)
 {
     key_reset_defaults(key_binding);
-    FILE* f=fopen("modern-ui/keys.ini","r");if(!f)return;
+    key_mode_binding = SDL_SCANCODE_SPACE;
+    FILE* f = fopen("modern-ui/keys.ini", "rb");
+    if (!f) return;
     int next[KB_COUNT];memcpy(next,key_binding,sizeof(next));int i,k,version=0;bool sort_loaded=false;int legacy_sort=1;
     bool loaded[KB_COUNT]={0};
-    char line[128];
-    while(fgets(line,sizeof(line),f)) {
-        if(sscanf(line,"version=%d",&k)==1)version=k;
-        else if(sscanf(line,"inventory_middle_sort=%d",&k)==1) {
-            if(k==0 || k==1)legacy_sort=k;
-        } else if(sscanf(line,"%d=%d",&i,&k)==2 && i>=0 && i<KB_COUNT && (!k || key_allowed(k))
-            && (!(k&KEY_MOUSE) || i==KB_SORT)) {next[i]=k;loaded[i]=true;if(i==KB_SORT)sort_loaded=true;}
+    char line[MODERN_INI_PREFIX];
+    bool complete, mode_loaded = false;
+    int mode = SDL_SCANCODE_SPACE;
+#ifdef ARC_HD_SLICE
+    int graphics = key_default(KB_GRAPHICS);
+#endif
+    while (modern_ini_read(f, line, &complete)) {
+        if (!complete)
+            continue;
+        if (modern_ini_key(line, "version")) {
+            if (key_ini_value(line + sizeof("version"), &k))
+                version = k;
+        } else if (modern_ini_key(line, "inventory_middle_sort")) {
+            if (key_ini_value(line + sizeof("inventory_middle_sort"), &k) && (k == 0 || k == 1))
+                legacy_sort = k;
+#ifdef ARC_HD_SLICE
+        } else if (modern_ini_key(line, CLASSIC_HD_KEY)) {
+            if (key_ini_value(line + sizeof(CLASSIC_HD_KEY), &k)
+                && (!k || (key_allowed_for(KB_GRAPHICS, k) && !(k & KEY_MOUSE))))
+                graphics = k;
+#endif
+        } else {
+            const char* value;
+            i = key_ini_id(line, &value);
+            if (i >= 0 && key_ini_value(value, &k) && (!k || key_allowed(k))
+                && (!(k & KEY_MOUSE) || i == KB_SORT)) {
+                if (i == KB_MODE) {
+                    mode = k;
+                    mode_loaded = true;
+                } else {
+                    next[i] = k;
+                    loaded[i] = true;
+                    if (i == KB_SORT)
+                        sort_loaded = true;
+                }
+            }
+        }
     }
-    fclose(f);
+    bool readable = !ferror(f);
+    if (fclose(f) != 0 || !readable)
+        return;
     if(!sort_loaded && !legacy_sort)next[KB_SORT]=0;
     // Migrate only the complete old default profile; preserve custom bindings.
     bool legacy=version<2;
@@ -119,14 +232,36 @@ static void key_load(void)
         if(i!=KB_SORT && next[KB_SORT]==key_default(i))legacy=false;
     if(legacy){int sort=next[KB_SORT];key_reset_defaults(next);next[KB_SORT]=sort;}
     if(!loaded[KB_LAST])for(i=0;i<KB_LAST;i++)if(next[i]==next[KB_LAST])next[KB_LAST]=0;
-    for(i=0;i<KB_COUNT;i++)for(int j=0;j<i;j++)if(next[i] && next[i]==next[j])return;
+    for (i = 0; i < KB_MODE; ++i) {
+        for (int j = 0; j < i; ++j) {
+            if (next[i] && next[i] == next[j])
+                return;
+        }
+        if (mode && mode == next[i]) {
+            if (mode_loaded)
+                return; // Explicit duplicate numeric actions retain the upstream fallback.
+            mode = 0; // A missing numeric mode may use only an unoccupied Space.
+        }
+#ifdef ARC_HD_SLICE
+        if (graphics == next[i])
+            graphics = 0;
+#endif
+    }
+#ifdef ARC_HD_SLICE
+    next[KB_GRAPHICS] = graphics == mode ? 0 : graphics;
+#endif
     memcpy(key_binding,next,sizeof(next));
+    key_mode_binding = mode;
     if(legacy)key_save();
 }
 static bool key_assign(int i,int key)
 {
-    if(i<0 || i>=KB_COUNT || (key && !key_allowed(key)) || ((key&KEY_MOUSE) && i!=KB_SORT)) {
+    if (i < 0 || i >= KB_COUNT || (key && !key_allowed_for(i, key)) || ((key & KEY_MOUSE) && i != KB_SORT)) {
         SDL_strlcpy(key_status,tr("Touche réservée : utilisez une lettre, une flèche ou Espace.","Reserved key: use a letter, arrow or Space."),sizeof(key_status));return false;
+    }
+    if (key && key == key_mode_binding) {
+        snprintf(key_status, sizeof(key_status), "%s : %s", tr("Déjà utilisée", "Already used"), key_label(KB_COMBAT));
+        return false;
     }
     for(int j=0;j<KB_COUNT;j++)if(j!=i && key && key_binding[j]==key) {
         snprintf(key_status,sizeof(key_status),"%s : %s",tr("Déjà utilisée","Already used"),key_label(j));return false;
@@ -151,9 +286,14 @@ static bool key_options_event(SDL_Event* event)
     if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat) {
         if(event->key.scancode==SDL_SCANCODE_ESCAPE){key_edit=-1;key_status[0]=0;}
         else if(event->key.scancode==SDL_SCANCODE_BACKSPACE || event->key.scancode==SDL_SCANCODE_DELETE)key_assign(key_edit,0);
-        else if(event->key.scancode!=SDL_SCANCODE_LSHIFT && event->key.scancode!=SDL_SCANCODE_RSHIFT
-            && !(event->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_ALT|SDL_KMOD_GUI)))
+        else if (event->key.scancode != SDL_SCANCODE_LSHIFT && event->key.scancode != SDL_SCANCODE_RSHIFT
+            && !(event->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) {
+#ifdef ARC_HD_SLICE
+            if (event->key.scancode == SDL_SCANCODE_F5 && !key_graphics_f5_mods(event->key.mod))
+                return true;
+#endif
             key_assign(key_edit,key_chord(event->key.scancode,event->key.mod));
+        }
     }
     return event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP || event->type==SDL_EVENT_TEXT_INPUT;
 }
@@ -198,9 +338,15 @@ static bool key_options_action(int action)
     }
     if(action>=422 && action<=424){
         int sort=key_binding[KB_SORT];
+#ifdef ARC_HD_SLICE
+        int graphics = key_binding[KB_GRAPHICS];
+#endif
         key_reset_defaults(key_binding);
         if(action!=424){
             key_binding[KB_SORT]=sort;
+#ifdef ARC_HD_SLICE
+            key_binding[KB_GRAPHICS] = graphics;
+#endif
             const char* keys=action==422?"zqsd":"wasd";
             for(int j=0;j<4;j++)key_binding[KB_UP+j]=SDL_GetScancodeFromKey(keys[j],NULL);
         }

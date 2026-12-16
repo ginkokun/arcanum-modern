@@ -23,6 +23,8 @@ void modern_progression_set_rules(ProgressionRules rules, bool defaults)
 static char configured_encoding[32];
 static const char* encoding_source;
 static SDL_Renderer* renderer;
+#include "ui/modern_ini.inc"
+
 #include "display.inc"
 
 static void check_display(const char* label, const char* expected)
