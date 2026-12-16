@@ -65,7 +65,15 @@ bool hd_live_pack(bool enable, int axis) {
     return true;
 }
 
-struct HdGroup { uint64_t epoch; size_t refs, charge; int rot, count; HdImage images[]; };
+struct HdGroup {
+    uint64_t epoch;
+    size_t refs, charge;
+    int rot, count, palette;
+    HdSource* owner;
+    HdGroup *older, *newer;
+    HdImage images[];
+};
+static HdGroup *oldest, *newest;
 typedef struct { int32_t w, h, encoded, x, y, dx, dy; } HdGeometry;
 struct HdSource {
     uint64_t epoch;
@@ -80,7 +88,12 @@ struct HdSource {
 /* A v1 sequence is a resolved ART path + SHA and effective palette in one
  * generation. Hold the verified source (which owns its complete groups)
  * outside the evictable ART cache. Never steal another actor's live pin. */
-typedef struct { int64_t owner; HdSource *source; int palette; } Action;
+typedef struct {
+    int64_t owner;
+    HdSource* source;
+    HdGroup* group;
+    int palette;
+} Action;
 static Action pins[64], *selected;
 
 /* An original-only action holds no image/source storage and cannot use an HD
@@ -122,9 +135,17 @@ static void remember_original(int64_t owner, json_t* resource, int palette)
     originals_full = true;
 }
 
-void hd_action_clear(void) {
+static void release_action(const Action* action)
+{
+    hd_group_release(action->group);
+    hd_source_release(action->source);
+}
+
+void hd_action_clear(void)
+{
     selected = NULL;
-    for (size_t i = 0; i < SDL_arraysize(pins); ++i) hd_source_release(pins[i].source);
+    for (size_t i = 0; i < SDL_arraysize(pins); ++i)
+        release_action(&pins[i]);
     memset(pins, 0, sizeof(pins));
     memset(originals, 0, sizeof(originals));
     originals_full = false;
@@ -148,16 +169,15 @@ void hd_action_pin(int64_t owner, HdSource* s, const char* winner, int p)
     bool admit = slot && !originals_full;
     HdGroup* group = admit ? hd_group_pin(s, p) : NULL;
     if (group) {
-        ++s->refs;
-        hd_group_release(group);
+        ++s->refs; /* the action also takes the group reference from hd_group_pin */
     } else if (resource) {
         if (s && !admit)
             sequence_original(s->path, p, originals_full ? "actor fallback tracking full" : "actor pin capacity");
         remember_original(owner, resource, p);
     }
     if (slot) {
-        hd_source_release(slot->source);
-        *slot = group ? (Action) { owner, s, p } : (Action) { 0 };
+        release_action(slot);
+        *slot = group ? (Action) { owner, s, group, p } : (Action) { 0 };
     }
 }
 
@@ -185,6 +205,49 @@ static bool same_art(HdSource *s, const char *path, const HdStamp stamp) {
     }
 }
 
+/* Only complete, source-owned groups are on the list. An actor pin or an
+ * outside caller owns an additional reference, so it cannot be evicted. */
+static void group_unlink(HdGroup* group)
+{
+    if (group->older)
+        group->older->newer = group->newer;
+    else
+        oldest = group->newer;
+    if (group->newer)
+        group->newer->older = group->older;
+    else
+        newest = group->older;
+    group->older = group->newer = NULL;
+}
+
+static void group_append(HdGroup* group)
+{
+    group->older = newest;
+    if (newest)
+        newest->newer = group;
+    else
+        oldest = group;
+    newest = group;
+}
+
+static void group_use(HdGroup* group)
+{
+    if (!group || !group->owner || newest == group) return;
+    group_unlink(group);
+    group_append(group);
+}
+
+static void group_forget(HdSource* source, int palette)
+{
+    HdGroup* group = source->groups[palette];
+    if (!group) return;
+    group_unlink(group);
+    group->owner = NULL;
+    source->groups[palette] = NULL;
+    source->tried &= ~(1 << palette); /* the verified source can reload this group */
+    hd_group_release(group);
+}
+
 const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int d, int f) {
     if (!selected) return NULL;
     if (selected->palette != p || !same_art(selected->source,path,stamp)) {
@@ -192,8 +255,11 @@ const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int
         return NULL;
     }
     HdSource *s = selected->source;
-    const HdImage* image = hd_group_frame(s->groups[p], s->rot == 1 ? 0 : d, f);
-    if (!image) failed = true; /* a verified pin must contain this frame */
+    const HdImage* image = hd_group_frame(selected->group, s->rot == 1 ? 0 : d, f);
+    if (!image)
+        failed = true; /* a verified pin must contain this frame */
+    else
+        group_use(selected->group);
     return image;
 }
 
@@ -214,6 +280,25 @@ void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_
 
 bool hd_groups_enabled(void) { return cfg.count != 0; }
 static bool fits(size_t bytes) { return cfg.used <= cfg.limit && bytes <= cfg.limit - cfg.used; }
+
+static bool reserve(size_t bytes)
+{
+    if (fits(bytes)) return true;
+    if (bytes > cfg.limit) return false;
+
+    /* If the unpinned groups are not enough, preserve them as well. */
+    size_t need = cfg.used - (cfg.limit - bytes);
+    for (HdGroup* group = oldest; need && group; group = group->newer) {
+        if (group->refs == 1) need -= SDL_min(need, group->charge);
+    }
+    if (need) return false;
+    for (HdGroup* group = oldest; !fits(bytes) && group;) {
+        HdGroup* next = group->newer;
+        if (group->refs == 1) group_forget(group->owner, group->palette);
+        group = next;
+    }
+    return true;
+}
 
 static void hash(char out[65], const void *ptr, size_t n) {
     uint8_t bytes[32]; rw_sha256(ptr,n,bytes);
@@ -267,7 +352,7 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
     if (count < 1 || count > 4096 || h[2] != 8) goto bad_source;
     size_t geom = rot * count * sizeof(HdGeometry), charge = sizeof(*s) + geom;
     if (offset + geom > (size_t)n) goto bad_source;
-    if (!fits(charge) || !(s = calloc(1, charge))) {
+    if (!reserve(charge) || !(s = calloc(1, charge))) {
         sequence_original(path, palette, "source resident budget");
         goto done;
     }
@@ -299,7 +384,8 @@ void hd_group_release(HdGroup *g) {
 
 void hd_source_release(HdSource *s) {
     if (!s || --s->refs) return;
-    for (int i = 0; i < 4; ++i) hd_group_release(s->groups[i]);
+    for (int i = 0; i < 4; ++i)
+        group_forget(s, i);
     cfg.used -= sizeof(*s) + s->rot * s->count * sizeof(HdGeometry);
     free(s);
 }
@@ -362,6 +448,30 @@ static bool pair(json_t *o, const char *key, int a, int b) {
     return json_number_value(json_array_get(p, 0)) == a && json_number_value(json_array_get(p, 1)) == b;
 }
 
+/* Reject an incomplete shape or an impossible total before displacing any
+ * resident image. The manifest has already checked unique, in-range tuples. */
+static bool can_load_group(json_t* resource, const HdSource* source, int palette, size_t total)
+{
+    if (total > cfg.limit) return false;
+    int count = 0;
+    size_t index;
+    json_t* item;
+    json_array_foreach(json_object_get(resource, "frames"), index, item)
+    {
+        if (num(item, "palette") != palette) continue;
+        int k = num(item, "rotation") * source->count + num(item, "frame");
+        HdGeometry g = source->geometry[k];
+        if (!pair(item, "logical_size", g.w, g.h) || !pair(item, "anchor", g.x, g.y)
+            || !pair(item, "offset", g.dx, g.dy) || g.w < 1 || g.h < 1
+            || g.w > cfg.axis / 2 || g.h > cfg.axis / 2) return false;
+        size_t bytes = (size_t)g.w * g.h * 16;
+        if (bytes > 64 * MIB || bytes > cfg.limit - total) return false;
+        total += bytes;
+        ++count;
+    }
+    return count == source->rot * source->count && reserve(total);
+}
+
 static HdGroup *load(HdManifest *root, HdSource *s, int palette) {
     json_t *r = json_object_get(root->by_art, s->path), *f;
     if (!r || strcmp(json_string_value(json_object_get(r,"source_sha256")), s->sha) || num(r,"scale") != 2
@@ -369,7 +479,7 @@ static HdGroup *load(HdManifest *root, HdSource *s, int palette) {
         || num(r,"fps") != s->fps || num(r,"action_frame") != s->action) return NULL;
     int n = s->rot * s->count, done = 0;
     size_t i, charge = sizeof(HdGroup) + n * sizeof(HdImage);
-    HdGroup *g = fits(charge) ? calloc(1, charge) : NULL;
+    HdGroup* g = can_load_group(r, s, palette, charge) ? calloc(1, charge) : NULL;
     if (!g) return NULL;
     g->epoch = epoch;
     g->rot = s->rot; g->count = s->count; g->refs = 1; g->charge = charge; cfg.used += charge;
@@ -400,14 +510,27 @@ HdGroup *hd_group_pin(HdSource *s, int p) {
         for (size_t i = 0; i < cfg.count && !s->groups[p]; ++i) s->groups[p] = load(&cfg.roots[i], s, p);
         if (!s->groups[p]) sequence_original(s->path, p, "no complete sequence");
     }
-    if (s->groups[p]) ++s->groups[p]->refs;
+    HdGroup* group = s->groups[p];
+    if (group) {
+        if (!group->owner) {
+            group->owner = s;
+            group->palette = p;
+            group_append(group);
+        } else {
+            group_use(group);
+        }
+        ++group->refs;
+    }
     return s->groups[p];
 }
 
 /* Borrow only an already verified group; never hash or decode at blit. */
 const HdImage *hd_static_frame(HdSource *s, int palette, int direction) {
     if (!scenery || !s || s->count != 1 || palette < 0 || palette >= 4) return NULL;
-    return hd_group_frame(s->groups[palette], s->rot == 1 ? 0 : direction, 0);
+    HdGroup* group = s->groups[palette];
+    const HdImage* image = hd_group_frame(group, s->rot == 1 ? 0 : direction, 0);
+    if (image) group_use(group);
+    return image;
 }
 
 const HdImage *hd_group_frame(const HdGroup *g, int d, int f) {

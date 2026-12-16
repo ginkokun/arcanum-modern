@@ -16,9 +16,12 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 
 /* The sequence fixture reuses the setup helpers above. */
 #include "sequence_probe.inc"
+
+#include "budget_probe.inc"
 int main(int argc, char **argv) {
     if (argc == 2) return family(argv[1]);
     if (argc == 3 && !strcmp(argv[1],"store")) return store_smoke(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "sequence") && !strcmp(argv[2], "budget-live")) return sequence_live_budget();
     if (argc == 3 && !strcmp(argv[1], "sequence")) return sequence_probe(argv[2]);
     if (argc == 3) return actor(argv[2]);
     if (argc != 6) return 1;

@@ -94,6 +94,8 @@ import static_family
 static_family.run(probe)
 
 import actor
+import budget_fixture
 import sequence
 actor.run(probe)
 sequence.run(probe)
+budget_fixture.run(probe)
