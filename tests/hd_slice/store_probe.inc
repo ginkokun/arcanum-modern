@@ -76,7 +76,7 @@ static int store_smoke(const char *control)
     }
     SDL_Surface *reference = NULL;
     for (int pass = 0; pass < 3; ++pass) {
-        bool hd = pass == 1 && !corrupt && !override_draw;
+        bool hd = pass == 1 && !override_draw;
         if (pass) {
             tig_video_hd_request(pass == 1);
             tig_video_hd_begin();
@@ -122,14 +122,14 @@ static int store_smoke(const char *control)
                 CHECK(hd_targets_rejected() == override_draw && t && t->valid == !override_draw);
             }
         }
-        CHECK(hd_live_failed() == (pass == 1 && corrupt));
+        CHECK(!hd_live_failed());
         if (pass) tig_video_hd_redrawn();
         tig_window_invalidate_rect(NULL);
         CHECK(!tig_window_display());
         HdPublication frame = tig_video_publication();
         CHECK(frame.serial == (uint64_t)pass + 1 + (reads && pass == 2) && frame.hd == hd);
-        CHECK(frame.reason == (pass != 1 ? HD_CLASSIC : corrupt ? HD_PACK :
-            override_draw ? HD_REJECTED : HD_READY));
+        CHECK(frame.reason == (pass != 1 ? HD_CLASSIC : override_draw ? HD_REJECTED
+                                                                      : HD_READY));
         CHECK(store_frame && store_frame->w == 1600 && store_frame->h == 1200);
         SDL_Surface *pixels = SDL_ConvertSurface(store_frame, SDL_PIXELFORMAT_XRGB8888);
         CHECK(pixels);
@@ -138,13 +138,17 @@ static int store_smoke(const char *control)
             for (int x=0; x<pixels->w; ++x) {
                 unsigned rgb = p[x]&0xffffff;
                 int u = x-768, v = y-576;
-                if (hd) {
+                if (hd && !corrupt) {
                     unsigned expected = 0x204060;
                     if (u>=0 && v>=0 && u<64 && v<48)
                         expected = (u+v)%8 < 4 ? 0x00ffff : 0xff00ff;
                     if (pair && x>=128 && y>=128 && x<192 && y<176)
                         expected = (x+y)%8 < 4 ? 0x00ffff : 0xff00ff;
                     CHECK(rgb == expected);
+                } else if (hd) {
+                    /* Stock art participates in the HD world; exact 2x nearest
+                     * publication need not match filtered Classic edges. */
+                    CHECK(rgb == (u >= 0 && v >= 0 && u < 64 && v < 48 ? 0x884422 : 0x204060));
                 } else {
                     /* The scaled Classic texture may filter the outermost edge. */
                     if (u>=1 && v>=1 && u<63 && v<47) CHECK(rgb == 0x884422);
@@ -169,7 +173,7 @@ static int store_smoke(const char *control)
     tig_window_exit(); tig_mouse_exit(); tig_rect_exit(); tig_video_exit();
     tig_art_exit(); tig_file_exit(); tig_palette_exit(); tig_color_exit(); tig_memory_exit();
     SDL_Quit();
-    puts(reads ? "classic,detail,reads-preserve-detail,classic" : corrupt ? "classic,pack-fallback,classic"
+    puts(reads ? "classic,detail,reads-preserve-detail,classic" : corrupt ? "classic,original-sequence,classic"
             : override_draw                                               ? "classic,override-fallback,classic"
                                                                           : "classic,detail,classic");
     return 0;

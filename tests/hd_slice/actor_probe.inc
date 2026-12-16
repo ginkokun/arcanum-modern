@@ -59,7 +59,7 @@ static int actor(const char *mode)
             const HdTarget *out = hd_target_get(s);
             CHECK((out!=NULL)==detail);
             if (!strcmp(mode,"incomplete")) {
-                CHECK(hd_live_failed());
+                CHECK(!hd_live_failed());
                 goto done;
             }
             CHECK(!hd_targets_rejected() && !hd_live_failed() && (!detail || out->valid));
