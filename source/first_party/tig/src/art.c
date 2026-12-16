@@ -5692,7 +5692,8 @@ static HdSource* art_hd_prepare(tig_art_id_t id, int* effective_palette, int* ow
     *effective_palette = palette;
     if (owner_entry) *owner_entry = i;
     const char* winner = tig_art_cache_entries[i].path;
-    if (owner && hd_action_keeps_original(owner, winner, hdr->hd_stamp, palette)) return NULL;
+    HdSource* cached;
+    if (owner && hd_action_cached(owner, winner, hdr->hd_stamp, palette, &cached)) return cached;
     if (!hdr->hd_tried && (owner || !hdr->hd_wait_bytes[palette] || hd_source_room_ready(hdr->hd_wait_bytes[palette]))) {
         size_t wait_bytes = 0;
         hdr->hd = hd_source_prepare(winner, hdr->hd_stamp, palette, &wait_bytes);

@@ -379,3 +379,86 @@ static int sequence_budget_actor_metadata(void)
     puts("PASS: original-only metadata phase does not retry, new owner can admit, verified source change fails closed");
     return 0;
 }
+
+static int budget_saturation_path(tig_art_id_t id, char* path, size_t n)
+{
+    if (tig_art_type(id) != TIG_ART_TYPE_MONSTER) return family_path(id, path, n);
+    SDL_strlcpy(path, "art\\part7.art", n);
+    return TIG_OK;
+}
+
+static int sequence_budget_actor_saturated(const char* mode)
+{
+    bool changed_case = !strcmp(mode, "budget-metadata-saturated-pin-change");
+    CHECK(changed_case || !strcmp(mode, "budget-metadata-saturated"));
+    TigInitInfo init = { .bpp = 32, .art_file_path_resolver = budget_saturation_path };
+    tig_memory_init(&init);
+    tig_color_init(&init);
+    tig_palette_init(&init);
+    tig_art_init(&init);
+    CHECK(tig_file_repository_add(".") && hd_live_pack(true, 4096));
+    hd_group_release(budget_group(2));
+    const size_t one = hd_live_bytes();
+    hd_live_pack(false, 0);
+
+    HdManifest pack;
+    CHECK(hd_manifest_active(&pack, SDL_getenv("ARC_HD_STORE")));
+    hd_groups_configure(&pack, 1, one + 1, 64u * 1024 * 1024, 4096);
+    TigArtBlitInfo actor = { .art_id = (unsigned)TIG_ART_TYPE_CRITTER << 28, .flags = TIG_ART_BLT_PALETTE_ORIGINAL };
+    /* Owners 1..64 pin one group; 65..320 fill the fallback memo; 321 overflows it. */
+    for (int owner = 1; owner <= 321; ++owner)
+        tig_art_prepare_actor(owner, &actor);
+    CHECK(!hd_live_failed() && hd_live_bytes() == one);
+    const unsigned warm = hashes;
+    tig_art_prepare_actor(2, &actor);
+    TigFile* source = tig_file_fopen("art\\part2.art", "rb");
+    HdStamp stamp;
+    CHECK(source && hd_file_stamp(source, stamp));
+    tig_file_fclose(source);
+    tig_art_select_actor(2);
+    const HdImage* loaded = hd_action_frame("art\\part2.art", stamp, 0, 0, 0);
+    CHECK(loaded && loaded->rgba[0] == 34 && hashes == warm && !hd_live_failed());
+    tig_art_select_actor(0);
+
+    if (changed_case) {
+        FILE* changed = fopen("art/part2.art", "ab");
+        CHECK(changed && fputc(0, changed) == 0 && !fclose(changed));
+        tig_art_prepare_actor(400, &actor);
+        CHECK(hd_live_failed() && hashes == warm && hd_live_bytes() == one);
+    } else {
+        TigArtBlitInfo cold = { .art_id = (unsigned)TIG_ART_TYPE_MONSTER << 28, .flags = TIG_ART_BLT_PALETTE_ORIGINAL };
+        for (int i = 0; i < 3; ++i)
+            tig_art_prepare_actor(400, &cold);
+        const unsigned pinned = hashes;
+        CHECK(!hd_live_failed() && hd_live_bytes() == one);
+        for (int owner = 1; owner <= 64; ++owner)
+            tig_art_prepare_actor(owner, NULL);
+        tig_art_prepare_actor(400, &cold);
+        tig_art_prepare_actor(401, &cold); /* fresh owner remains untracked until a live reset */
+        const unsigned released = hashes;
+        printf("saturation-auth active=%u released=%u resident_before=%zu resident_after=%zu\n",
+            pinned - warm, released - pinned, one, hd_live_bytes());
+        CHECK(pinned == warm && released == pinned && hd_live_bytes() == one);
+
+        /* The existing reset policy still permits this authentic cold source. */
+        hd_groups_configure(&pack, 1, one + 1, 64u * 1024 * 1024, 4096);
+        tig_art_prepare_actor(400, &cold);
+        source = tig_file_fopen("art\\part7.art", "rb");
+        CHECK(source && hd_file_stamp(source, stamp));
+        tig_file_fclose(source);
+        tig_art_select_actor(400);
+        loaded = hd_action_frame("art\\part7.art", stamp, 0, 0, 0);
+        CHECK(loaded && loaded->h == 2046 && loaded->rgba[0] == 39 && !hd_live_failed());
+        tig_art_select_actor(0);
+    }
+    hd_groups_configure(NULL, 0, 0, 0, 0);
+    hd_manifest_close(&pack);
+    CHECK(!hd_live_bytes());
+    tig_art_exit();
+    tig_file_exit();
+    tig_palette_exit();
+    tig_color_exit();
+    tig_memory_exit();
+    printf("PASS: %s: saturated actors avoid cold admission and preserve verified pin identity\n", mode);
+    return 0;
+}

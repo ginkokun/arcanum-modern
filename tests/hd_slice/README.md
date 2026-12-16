@@ -94,7 +94,10 @@ still checked. Scenery waiting on source metadata retries only when enough
 eligible room is actually available. A separate bounded original-only action record keeps the
 choice across ART cache eviction and pressure relief until an action/palette
 change or owner release. If those records saturate, active HD actor pins and
-scenery remain usable; untracked actor actions stay original until reset.
+scenery remain usable; untracked actor actions stay original until reset,
+without authenticating or reserving a different source. A held same-action
+pin retains its exact verified source; a changed shared winner still fails
+closed.
 
 `group.py` also drives software TIG presents for two healthy palettes, a
 missing second palette, a truncated second-palette PNG, and a 65th owner of
@@ -114,7 +117,10 @@ actor without switching the first action. A one-byte-headroom fixture checks
 sound and corrupt PNGs, an ART change after validation, and no repeated
 raw ART hashes at a persistent metadata limit. The same original-only actor
 cannot displace warm art when capacity returns, a new actor may admit, and
-scenery retries after sufficient capacity reappears. This is not
+scenery retries after sufficient capacity reappears. Under saturated tracking,
+asset-free tests also confirm that an untracked owner does not load a distinct
+cold ART or displace existing work even after release, and that unchanged
+positive pins and changed-source detection still work. This is not
 device or full-game acceptance.
 
 ## Live-store smoke (synthetic only, Linux x64)

@@ -24,7 +24,8 @@ const HdImage* hd_action_frame(const char* path, const HdStamp stamp, int palett
 const HdImage* hd_static_frame(HdSource* source, int palette, int direction);
 HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette, size_t* wait_bytes);
 bool hd_source_room_ready(size_t wait_bytes);
-bool hd_action_keeps_original(int64_t owner, const char* winner, const HdStamp stamp, int palette);
+/* A decisive cached action returns its borrowed verified source or NULL for original. */
+bool hd_action_cached(int64_t owner, const char* winner, const HdStamp stamp, int palette, HdSource** result);
 void hd_static_hold(HdGroup* group);
 void hd_static_cancel(void);
 void hd_source_release(HdSource *source);

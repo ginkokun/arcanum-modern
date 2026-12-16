@@ -145,22 +145,41 @@ static HdSource* source_held(const char* path)
     return NULL;
 }
 
-bool hd_action_keeps_original(int64_t owner, const char* winner, const HdStamp stamp, int palette)
+bool hd_action_cached(int64_t owner, const char* winner, const HdStamp stamp, int palette, HdSource** result)
 {
+    *result = NULL;
     const OriginalAction* action = original_action(owner);
+    if (!action && !originals_full) return false;
     char path[TIG_MAX_PATH];
-    if (!action || action->palette != palette || !source_key(winner, path)
-        || action->resource != declared_source(path, NULL)) return false;
+    if (!source_key(winner, path)) return false;
+    bool original = action && action->palette == palette && action->resource == declared_source(path, NULL);
+    if (!original && !originals_full) return false;
 
     /* Someone else can still rely on this ART. Verify their winner without
      * staging, hashing or admitting a group for the original-only actor. */
-    HdSource* held = source_held(path);
-    if (held) {
-        TigFile* stream = memcmp(held->stamp, stamp, sizeof(HdStamp)) ? NULL : hd_verified_open(winner, stamp);
+    bool pinned = false;
+    HdSource* same = NULL;
+    for (size_t i = 0; actors && i < SDL_arraysize(pins); ++i) {
+        HdSource* source = pins[i].source;
+        if (!source || source->epoch != epoch || strcmp(source->path, path)) continue;
+        pinned = true;
+        if (memcmp(source->stamp, stamp, sizeof(HdStamp))) failed = true;
+        if (pins[i].owner == owner && pins[i].palette == palette) same = source;
+    }
+    if (pinned && !failed) {
+        TigFile* stream = hd_verified_open(winner, stamp);
         if (stream)
             tig_file_fclose(stream);
         else
             failed = true;
+    }
+    /* A full original table forbids new pins, not an already verified
+     * same-action pin. Return that exact borrowed source, not a new one. */
+    if (!original && !failed) {
+        if (same)
+            *result = same;
+        else
+            sequence_original(path, palette, "actor fallback tracking full");
     }
     return true;
 }
