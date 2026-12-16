@@ -13,6 +13,8 @@ void modern_autosave_before_map_change(void);
 void modern_autosave_tick(void);
 #ifdef ARC_BENCH_SCENARIO_LINUX
 bool modern_autosave_bench_busy(void);
+void modern_autosave_bench_fixture_arm(void);
+bool modern_autosave_bench_fixture_requested(void);
 #endif
 
 #endif

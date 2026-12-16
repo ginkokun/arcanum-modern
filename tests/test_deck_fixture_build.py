@@ -131,6 +131,13 @@ def synthetic_ard_child(argv):
                 attempt = Path(self.log.name).parent
                 assert len((attempt / "gate/ready").read_bytes()) == 64
                 dest = attempt / "modules" / MODULE
+                if verb in ("after-ready", "after-ready-dirty"):
+                    if verb == "after-ready-dirty":
+                        (dest / "unknown.bin").write_bytes(b"unexpected after gate")
+                    emit(self.log, terminal("fixture_stopped", "fixture_arrival_drift", save=False))
+                    self.log.flush()
+                    self.stage += 1
+                    return 1
                 (dest / "WorldUpdates").mkdir()
                 suffix = f"{int(time.time())}\t{OLD_SLOT}\t\t\tsave-published\t{build.SLOT}\n"
                 (dest / "WorldUpdates/updates.log").write_text(suffix)
@@ -146,7 +153,7 @@ def synthetic_ard_child(argv):
 
         def wait(self, timeout):
             assert timeout in (5, 30)
-            return 1 if verb == "stop" else 0
+            return 1 if verb in ("stop", "after-ready", "after-ready-dirty") else 0
 
     with (patch.object(build.deck, "preflight", side_effect=preflight),
           patch.object(build.deck, "output", side_effect=lambda *a, **k: f"{a[-1]} {'b' * 40} {'c' * 40}"),
@@ -267,15 +274,22 @@ class Ard(unittest.TestCase):
             self.assertEqual((work / "launch-count").read_text(), "synthetic\n")
 
     def test_ard_stops_without_a_save_and_fails_closed_on_dirty_or_partial_results(self):
-        for outcome, code in (("stop", 9), ("dirty", 10), ("partial", 10), ("input", 10)):
+        for outcome, code in (("stop", 9), ("after-ready", 9), ("dirty", 10),
+                              ("after-ready-dirty", 10), ("partial", 10), ("input", 10)):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
                 receipt = self.runner(work)("build", code, outcome=outcome)
-                self.assertEqual(receipt["outcome"], "fixture_stopped" if outcome == "stop" else "invalid")
+                self.assertEqual(receipt["outcome"], "fixture_stopped" if code == 9 else "invalid")
                 self.assertFalse((work / "build/candidate").exists())
                 self.assertEqual((work / "cleanup-count").read_text(), "synthetic owned cleanup\n")
                 if outcome in ("stop", "dirty"):
                     self.assertFalse((work / "build/attempt/gate/ready").exists())
+                if outcome == "after-ready":
+                    self.assertTrue((work / "build/attempt/gate/ready").exists())
+                    self.assertTrue(receipt["attempt"]["no_save_copy"]["matches_pre_save_snapshot"])
+                    self.assertEqual(receipt["stop_reason"], "fixture_arrival_drift")
+                if outcome == "after-ready-dirty":
+                    self.assertIn("unchanged", receipt["blocker"])
 
 
 if __name__ == "__main__":

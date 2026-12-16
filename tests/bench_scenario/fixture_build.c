@@ -37,7 +37,7 @@ typedef struct {
 } DateTime;
 static int scenario_condition, walk_goal, preview_ok = 1, save_ok = 1,
                                           save_count, walk_count, existing;
-static bool in_dialog, autosave, active_combat, selected;
+static bool in_dialog, autosave, active_combat, selected, dead, blocked, autosave_request, input;
 static int64_t actor_tile, origin_x, origin_y;
 static int occupied, path_steps = 32;
 static int64_t player_get_local_pc_obj(void) { return 1; }
@@ -71,7 +71,7 @@ static int modern_followers_get(int64_t* f, int n)
 static bool critter_is_dead(int64_t obj)
 {
     assert(obj == 1);
-    return false;
+    return dead;
 }
 static bool critter_is_unconscious(int64_t obj)
 {
@@ -100,7 +100,10 @@ static bool gamelib_in_reset(void) { return false; }
 static bool gamelib_in_load(void) { return false; }
 static bool gamelib_in_save(void) { return false; }
 static bool modern_follow_camera_active(void) { return false; }
-static bool modern_combat_input_blocked(void) { return false; }
+static bool modern_combat_input_blocked(void) { return blocked; }
+static bool modern_autosave_bench_fixture_requested(void) { return autosave_request; }
+static bool bench_scenario_focus_lost(void) { return false; }
+static bool bench_scenario_interrupted(void) { return input; }
 static const char* modern_world_updates_error(void) { return ""; }
 static void location_origin_get(int64_t* x, int64_t* y)
 {
@@ -241,6 +244,21 @@ int main(void)
     existing = 1;
     assert(!strcmp(tick(&b, sec * 11, &completed), "fixture_save_gate_refused") && !save_count);
     existing = 0;
+    FixtureState at_permit;
+    assert(fixture_state(&at_permit) && at_permit.ready);
+    dead = true;
+    assert(!strcmp(fixture_build_step(&b, &at_permit, sec * 11, token, &completed), "fixture_unsafe_game_state"));
+    dead = false;
+    blocked = true;
+    assert(!strcmp(fixture_build_step(&b, &at_permit, sec * 11, token, &completed), "fixture_unsafe_game_state"));
+    blocked = false;
+    input = true;
+    assert(!strcmp(fixture_build_step(&b, &at_permit, sec * 11, token, &completed), "fixture_interrupted_at_save"));
+    input = false;
+    autosave_request = true;
+    assert(!strcmp(fixture_build_step(&b, &at_permit, sec * 11, token, &completed), "fixture_autosave_requested"));
+    autosave_request = false;
+    assert(!b.save_invoked && !save_count);
     FixtureBuild invalid = b;
     save_ok = 0;
     assert(!strcmp(tick(&invalid, sec * 11, &completed),

@@ -118,8 +118,10 @@ static bool scenario_begin(int argc, char** argv)
     else if (!scenario_fixture())
         scenario.error = "isolated_fixture_marker_required";
     else {
-        if (scenario.fixture_build)
+        if (scenario.fixture_build) {
             memcpy(scenario.fixture_token, getenv("ARC_BENCH_FIXTURE_TOKEN"), sizeof(scenario.fixture_token));
+            modern_autosave_bench_fixture_arm();
+        }
         bench_scenario_arm(scenario_before_load);
     }
     return !scenario.error;
@@ -132,6 +134,8 @@ static bool scenario_ok(void)
         scenario.error = "own_window_lost_focus";
     else if (bench_scenario_interrupted())
         scenario.error = "unexpected_input_or_close";
+    else if (scenario.fixture_build && modern_autosave_bench_fixture_requested() && !scenario.error)
+        scenario.error = "fixture_autosave_requested";
     else if ((!now || now >= scenario.deadline) && !scenario.error)
         scenario.error = "time_limit";
     return !scenario.error;

@@ -158,6 +158,7 @@ static const char* fixture_build_step(FixtureBuild* build, const FixtureState* s
     const char* token, bool* completed)
 {
     if (!now) return "fixture_monotonic_unavailable";
+    if (modern_autosave_bench_fixture_requested()) return "fixture_autosave_requested";
     if (s->map != build->expected_map) return "fixture_wrong_map";
     const int64_t target = LOCATION_MAKE((int64_t)FIXTURE_TARGET_X, (int64_t)FIXTURE_TARGET_Y);
     if (build->phase && (now < build->phase_at || !fixture_same_world(&build->initial, s)))
@@ -197,10 +198,16 @@ static const char* fixture_build_step(FixtureBuild* build, const FixtureState* s
         const int permit = fixture_save_gate(token);
         if (!permit) return NULL;
         if (permit != 1 || !fixture_slot_unused()) return "fixture_save_gate_refused";
+        if (bench_scenario_focus_lost() || bench_scenario_interrupted()) return "fixture_interrupted_at_save";
+        if (modern_autosave_bench_fixture_requested()) return "fixture_autosave_requested";
+        FixtureState confirmed;
+        if (!fixture_state(&confirmed) || !confirmed.ready) return "fixture_unsafe_game_state";
+        if (!fixture_same_world(s, &confirmed) || !fixture_stationary(&build->arrived, &confirmed))
+            return "fixture_arrival_drift";
         build->save_invoked = true;
         build->saved = gamelib_save(FIXTURE_SLOT, FIXTURE_DESCRIPTION);
         if (!build->saved) return "fixture_native_save_failed";
-        fixture_emit("save_result", s, 0);
+        fixture_emit("save_result", &confirmed, 0);
         break;
     }
     case 5:

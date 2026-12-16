@@ -379,7 +379,13 @@ def author(args, package, conn, report, deadline, initial_install, seed, module,
         NEED(0 <= native_finished - started <= BUDGET and launch_tick <= native_tick < deadline,
              "fixture attempt clock or deadline mismatch")
         NEED(abs((native_finished - started) - (native_tick - launch_tick)) <= 2, "fixture wall clock changed")
-        if stage:
+        native = record.get("native_exit", {})
+        # A host permit does not prove that the engine invoked the save.
+        # Only the complete live terminal with matching process status changes
+        # the allowed copied-tree shape.
+        saved = record["native_exit_verified"] and native["outcome"] == "fixture_built" and native["save_invoked"]
+        if saved:
+            NEED(stage, "fixture save has no verified pre-save snapshot")
             post = copied_snapshot(run, module)
             NEED(stage["tick"] <= native_tick and stage["start"] <= native_finished
                  and abs((native_finished - stage["start"]) - (native_tick - stage["tick"])) <= 2,
@@ -394,6 +400,9 @@ def author(args, package, conn, report, deadline, initial_install, seed, module,
             record["no_save_copy"] = copies.verify(args.fixture, run, args.install, package, package_hash,
                                                    started, native_finished, OLD)
             NEED(record["no_save_copy"]["valid"], "fixture failed without an unchanged native slot copy")
+            if stage:
+                NEED(stage["snapshot"] == copied_snapshot(run, module), "fixture copy changed after a no-save permit")
+                record["no_save_copy"]["matches_pre_save_snapshot"] = True
     except (OSError, ValueError, guard.Blocked) as error:
         deck.blocker(record, "copy_tree", deck.describe(error))
     deck.verify_inputs(args, report, install_metadata, record)
@@ -412,7 +421,9 @@ def author(args, package, conn, report, deadline, initial_install, seed, module,
         NEED(stage and record.get("after_save_copy", {}).get("valid"), "fixture native output is not verified")
         publish_candidate(run, args, module, slot_hashes, record)
     else:
-        NEED(not stage and record["no_save_copy"]["valid"], "no-save fixture stop is not verified")
+        NEED(record.get("no_save_copy", {}).get("valid") and (not stage or
+             record["no_save_copy"].get("matches_pre_save_snapshot")), "no-save fixture stop is not verified")
+        report["stop_reason"] = record["native_exit"]["reason"]
     report["outcome"] = outcome
 
 

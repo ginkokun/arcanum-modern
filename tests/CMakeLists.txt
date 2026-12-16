@@ -36,7 +36,7 @@ foreach(name IN ITEMS
     ce_spell_cost ce_stun ce_text ce_waiting combat_binding combat_defaults
     combat_diagnostics combat_exit combat_feedback combat_hover combat_music
     combat_resources companion_movement companion_traps crash_report creation_controls
-    creation_draft creation_navigation critical_ui ctest_registry deck_check deck_copy_tree deck_ingress
+    creation_draft creation_navigation critical_ui ctest_registry deck_check deck_copy_tree deck_fixture_build deck_ingress
     dependency_source_packages dialog_camera dialog_mouse_release display_config
     ffmpeg_download floating_health follow_input follower_commands follower_lifetime
     follower_limit follower_pickup follower_references follower_roster footstep_range

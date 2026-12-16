@@ -223,7 +223,9 @@ or camera override is sent. The save waits for one fixed-size token from
 the driver on a private read-only mount. The driver sends it atomically only
 after the pre-save source/copy inventory and exact WorldUpdates derivatives
 pass verification. The game then rechecks its state and checks the new slot
-does not exist before calling the native save path.
+does not exist before calling the native save path. A synchronous or queued
+autosave request is refused and latched as an invalid fixture attempt before
+it can write; this does not change player settings or either S5 mode.
 
 After cleanup the driver requires the original save, backup and package
 members to remain unchanged, exactly four newly generated native slot files,

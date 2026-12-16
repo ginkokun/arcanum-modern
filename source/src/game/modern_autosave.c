@@ -24,6 +24,27 @@ static bool autosave_pending;
 static bool autosave_running;
 static tig_timestamp_t autosave_requested_at;
 #ifdef ARC_BENCH_SCENARIO_LINUX
+static bool fixture_autosave_armed;
+static bool fixture_autosave_requested;
+
+void modern_autosave_bench_fixture_arm(void)
+{
+    fixture_autosave_armed = true;
+    if (autosave_pending || autosave_running) fixture_autosave_requested = true;
+}
+
+bool modern_autosave_bench_fixture_requested(void)
+{
+    return fixture_autosave_requested;
+}
+
+static bool autosave_fixture_refuse(void)
+{
+    if (!fixture_autosave_armed) return false;
+    fixture_autosave_requested = true;
+    return true;
+}
+
 bool modern_autosave_bench_busy(void)
 {
     return autosave_pending || autosave_running;
@@ -118,6 +139,9 @@ static void autosave_prune(int newest)
 
 static bool autosave_write(void)
 {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (autosave_fixture_refuse()) return false;
+#endif
     GameSaveList saves;
     int newest = -1;
     int generation;
@@ -193,6 +217,9 @@ void modern_autosave_reset(void)
 
 void modern_autosave_after_combat(void)
 {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (autosave_fixture_refuse()) return;
+#endif
     if (!settings_get_value(&settings, MODERN_AUTOSAVE_KEY) || modern_tutorial_active() || gamelib_in_reset() || gamelib_in_load() || gamelib_in_save() || teleport_is_teleporting()) return;
     gamelib_save_log("autosave_request", "after_combat_deferred");
     autosave_pending = true;
@@ -201,6 +228,9 @@ void modern_autosave_after_combat(void)
 
 void modern_autosave_before_combat(void)
 {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (autosave_fixture_refuse()) return;
+#endif
     gamelib_save_log("autosave_request", "before_combat");
     if (autosave_safe()) {
         autosave_pending = false;
@@ -212,6 +242,9 @@ void modern_autosave_before_combat(void)
 
 void modern_autosave_before_map_change(void)
 {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (autosave_fixture_refuse()) return;
+#endif
     gamelib_save_log("autosave_request", "before_map_change");
     if (autosave_safe()) {
         autosave_pending = false;
@@ -223,6 +256,9 @@ void modern_autosave_before_map_change(void)
 
 void modern_autosave_tick(void)
 {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (autosave_pending && autosave_fixture_refuse()) return;
+#endif
     if (!settings_get_value(&settings, MODERN_AUTOSAVE_KEY) || modern_tutorial_active()) { autosave_pending=false; return; }
     if (autosave_pending && tig_timer_elapsed(autosave_requested_at) >= 1000 && autosave_safe()) {
         autosave_pending = false;
