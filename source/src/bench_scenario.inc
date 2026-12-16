@@ -1,0 +1,295 @@
+#ifdef ARC_BENCH_SCENARIO_LINUX
+#include "../../shared/world_updates_codec.h"
+#include "bench_scenario_parse.inc"
+#include "game/modern_save_directory.h"
+#include <fcntl.h>
+#include <inttypes.h>
+#include <sys/stat.h>
+#include <time.h>
+
+typedef struct {
+    BenchScenarioCounts graphics;
+    int64_t x, y;
+    int width, height;
+    float zoom;
+    bool scrolling;
+} ScenarioSample;
+
+static struct {
+    ScenarioPlan plan;
+    bool enabled, load_started, started, completed, phase_active;
+    const char* error;
+    char sha[65];
+    uint64_t deadline, until, menu_generation;
+    unsigned index;
+    ScenarioSample before, base;
+    SDL_Window* window;
+    SDL_DisplayID display;
+    float hz;
+} scenario;
+
+// This clock survives SDL initialization and teardown.
+static uint64_t scenario_now(void)
+{
+    struct timespec time;
+    if (clock_gettime(CLOCK_MONOTONIC, &time) != 0) return 0;
+    return (uint64_t)time.tv_sec * UINT64_C(1000000000) + (uint64_t)time.tv_nsec;
+}
+
+static bool scenario_file(const char* path)
+{
+    // Do not block on a FIFO or follow a replaced last path component.
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return false;
+    struct stat status;
+    unsigned char bytes[SC_MAX_BYTES + 1], digest[32];
+    size_t size = 0;
+    if (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) || status.st_size < 1 || status.st_size > SC_MAX_BYTES) {
+        close(fd);
+        return false;
+    }
+    while (size < sizeof(bytes)) {
+        ssize_t count = read(fd, bytes + size, sizeof(bytes) - size);
+        if (count < 0) {
+            close(fd);
+            return false;
+        }
+        if (!count) break;
+        size += (size_t)count;
+    }
+    close(fd);
+    if ((off_t)size != status.st_size || !scenario_parse(bytes, size, &scenario.plan)) return false;
+    rw_sha256(bytes, size, digest);
+    for (size_t i = 0; i < sizeof(digest); ++i)
+        snprintf(scenario.sha + i * 2, 3, "%02x", (unsigned)digest[i]);
+    return true;
+}
+
+static bool scenario_fixture(void)
+{
+    struct stat marker, copy;
+    // The existing isolated driver overlays a receipted test installation
+    // and exposes only the copied save tree at /private/modules.
+    return lstat(".ard-test-install", &marker) == 0 && S_ISREG(marker.st_mode) && marker.st_size > 0
+        && lstat("modern-ui/tutorial/dismissed-v1", &marker) == 0 && S_ISREG(marker.st_mode)
+        && lstat("/private/modules", &copy) == 0 && S_ISDIR(copy.st_mode);
+}
+
+static bool scenario_before_load(void);
+
+static bool scenario_begin(int argc, char** argv)
+{
+    const char* path = getenv("ARC_BENCH_SCENARIO");
+    if (!path) return true;
+    scenario.enabled = true;
+    uint64_t start = scenario_now();
+    scenario.deadline = start + UINT64_C(120000000000);
+    if (!start)
+        scenario.error = "monotonic_clock_unavailable";
+    else if (!scenario_file(path))
+        scenario.error = "invalid_scenario_file";
+    else if (argc != 2 || strcmp(argv[1], "--renaissance-launcher") != 0)
+        scenario.error = "scenario_requires_only_launcher_flag";
+    else if (getenv("ARC_BENCH_X11_ESCAPE")
+        || (getenv("SDL_EVENT_LOGGING") && strcmp(getenv("SDL_EVENT_LOGGING"), "0") != 0))
+        scenario.error = "input_payload_logging_not_allowed";
+    else if (!scenario_fixture())
+        scenario.error = "isolated_fixture_marker_required";
+    else
+        bench_scenario_arm(scenario_before_load);
+    return !scenario.error;
+}
+
+static bool scenario_ok(void)
+{
+    uint64_t now = scenario_now();
+    if (bench_scenario_focus_lost())
+        scenario.error = "own_window_lost_focus";
+    else if (bench_scenario_interrupted())
+        scenario.error = "unexpected_input_or_close";
+    else if ((!now || now >= scenario.deadline) && !scenario.error)
+        scenario.error = "time_limit";
+    return !scenario.error;
+}
+
+static void scenario_emit_boundary(const char* phase, const char* step, const ScenarioSample* sample)
+{
+    const BenchScenarioCounts* w = &sample->graphics;
+    printf("ARC_SCENARIO {\"event\":\"%s\",\"step\":\"%s\",\"index\":%u,"
+           "\"generation\":%" PRIu64 ",\"origin\":[%" PRId64 ",%" PRId64 "],"
+           "\"zoom\":%.9g,\"logical\":[%d,%d],\"scrolling\":%d,"
+           "\"requested\":%" PRIu64 ",\"shown\":%" PRIu64 ",\"incomplete\":%" PRIu64 ","
+           "\"rejected\":%" PRIu64 ",\"output\":%" PRIu64 ",\"texture\":%" PRIu64 ","
+           "\"pack\":%" PRIu64 ",\"memory\":%" PRIu64 "}\n",
+        phase, step, scenario.index, w->generation, sample->x, sample->y,
+        (double)sample->zoom, sample->width, sample->height, sample->scrolling, w->requested, w->shown,
+        w->incomplete, w->rejected, w->output, w->texture, w->pack, w->memory);
+    fflush(stdout);
+}
+
+static void scenario_sample(ScenarioSample* s)
+{
+    bench_scenario_graphics(&s->graphics);
+    location_origin_get(&s->x, &s->y);
+    s->width = hrp_iso_window_width_get();
+    s->height = hrp_iso_window_height_get();
+    s->zoom = modern_ui_bench_zoom();
+    s->scrolling = scroll_bench_active();
+}
+
+static bool scenario_mode(void)
+{
+    SDL_Window* win;
+    int width, height;
+    if (tig_video_window_get(&win) != TIG_OK || !SDL_GetWindowSizeInPixels(win, &width, &height)) return false;
+    const char* driver = SDL_GetCurrentVideoDriver();
+    SDL_DisplayID id = SDL_GetDisplayForWindow(win);
+    const SDL_DisplayMode* mode = id ? SDL_GetCurrentDisplayMode(id) : NULL;
+    if (!driver || strcmp(driver, "x11") || !mode || mode->w != 3440 || mode->h != 1440
+        || width != 3440 || height != 1440 || !(SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS)
+        || !(mode->refresh_rate > 0)
+        || (scenario.window && (scenario.window != win || scenario.display != id || scenario.hz != mode->refresh_rate))) return false;
+    if (!scenario.window) {
+        scenario.window = win;
+        scenario.display = id;
+        scenario.hz = mode->refresh_rate;
+        printf("ARC_SCENARIO {\"event\":\"identity\",\"build_sha\":\"%s\",\"scenario_sha256\":\"%s\","
+               "\"driver\":\"x11\",\"mode\":[3440,1440,%.9g],\"window\":[3440,1440]}\n",
+            ARC_BENCH_SCENARIO_SHA, scenario.sha, (double)scenario.hz);
+        fflush(stdout);
+    }
+    return true;
+}
+
+static bool scenario_before_load(void)
+{
+    if (!scenario_ok()) return false;
+    if (!scenario_mode()) {
+        scenario.error = "invalid_display_mode";
+        return false;
+    }
+    if (strcmp(modern_save_directory_get(), "/private/modules") != 0) {
+        scenario.error = "wrong_save_copy";
+        return false;
+    }
+    if (scenario.load_started) return true;
+    scenario.load_started = true;
+    scenario_sample(&scenario.before);
+    scenario.menu_generation = scenario.before.graphics.generation;
+    scenario_emit_boundary("step_start", "load", &scenario.before);
+    return true;
+}
+
+static int scenario_exit(void)
+{
+    if (!scenario.enabled) return EXIT_SUCCESS;
+    uint64_t keys, buttons;
+    bench_scenario_inputs(&keys, &buttons);
+    if (scenario.completed) scenario_ok();
+    printf("ARC_SCENARIO {\"event\":\"exit\",\"outcome\":\"%s\",\"reason\":\"%s\","
+           "\"keyboard\":%" PRIu64 ",\"mouse_buttons\":%" PRIu64 ",\"player_quit\":false}\n",
+        scenario.completed && !scenario.error ? "scenario_exit" : "invalid",
+        scenario.error ? scenario.error : scenario.completed ? "end"
+                                                             : "engine_exited_early",
+        keys, buttons);
+    fflush(stdout);
+    return scenario.completed && !scenario.error ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+static bool scenario_world_ok(const ScenarioSample* s)
+{
+    const BenchScenarioCounts* w = &s->graphics;
+    return s->width == 1720 && s->height == 720 && s->zoom == 2.0f
+        && w->generation != scenario.menu_generation && w->shown && !w->memory
+        && w->requested == w->shown + w->incomplete + w->rejected + w->output + w->texture + w->pack + w->memory;
+}
+
+static bool scenario_tick(void)
+{
+    if (!scenario_ok()) return false;
+    if (!scenario_mode()) {
+        scenario.error = "window_mode_changed";
+        return false;
+    }
+    ScenarioSample now;
+    scenario_sample(&now);
+    if (!scenario.started) {
+        if (!scenario_world_ok(&now)) {
+            scenario.error = "invalid_gameplay_generation_zoom_or_hd";
+            return false;
+        }
+        scenario.base = now;
+        scenario_emit_boundary("step_end", "load", &now);
+        scenario.index = 1;
+        scenario.started = true;
+    }
+    if (!scenario_world_ok(&now) || now.graphics.generation != scenario.base.graphics.generation) {
+        scenario.error = "gameplay_generation_zoom_or_hd_changed";
+        return false;
+    }
+
+    const ScenarioStep* step = &scenario.plan.steps[scenario.index];
+    const char* name = step->op == SC_STILL ? "still" : step->op == SC_PAN ? "pan"
+                                                                           : "end";
+    if (!scenario.phase_active) {
+        scenario.before = now;
+        scenario.phase_active = true;
+        scenario.until = scenario_now() + (step->op == SC_STILL ? (uint64_t)step->x : 5) * UINT64_C(1000000000);
+        scenario_emit_boundary("step_start", name, &now);
+    }
+    if (step->op == SC_END) {
+        scenario_emit_boundary("step_end", name, &now);
+        scenario.completed = true;
+        return false;
+    }
+    if (step->op == SC_STILL) {
+        if (now.x != scenario.before.x || now.y != scenario.before.y || now.scrolling) {
+            scenario.error = "still_camera_moved";
+            return false;
+        }
+        if (scenario_now() < scenario.until) return true;
+    } else {
+        // Origin values should be game-map offsets, never extreme integers.
+        if (scenario.base.x < INT32_MIN || scenario.base.x > INT32_MAX
+            || scenario.base.y < INT32_MIN || scenario.base.y > INT32_MAX) {
+            scenario.error = "invalid_camera_origin";
+            return false;
+        }
+        const int64_t x = scenario.base.x + step->x, y = scenario.base.y + step->y;
+        if (now.x != x || now.y != y) {
+            if (scenario_now() >= scenario.until) {
+                scenario.error = "pan_no_progress_or_time_limit";
+                return false;
+            }
+            if (!intgame_mode_supports_scrolling(intgame_mode_get()) || modern_combat_input_blocked()
+                || modern_follow_camera_active()) {
+                scenario.error = "scroll_not_available";
+                return false;
+            }
+            // Same timed path as an arrow key, not a direct camera relocation.
+            scroll_start(now.x != x ? (now.x > x ? SCROLL_DIRECTION_RIGHT : SCROLL_DIRECTION_LEFT)
+                                    : (now.y > y ? SCROLL_DIRECTION_DOWN : SCROLL_DIRECTION_UP));
+            int64_t moved_x, moved_y;
+            location_origin_get(&moved_x, &moved_y);
+            if ((now.x != x && (moved_y != now.y || (now.x > x ? moved_x < x || moved_x > now.x : moved_x > x || moved_x < now.x)))
+                || (now.x == x && (moved_x != x || (now.y > y ? moved_y < y || moved_y > now.y : moved_y > y || moved_y < now.y)))) {
+                scenario.error = "unreachable_pan_offset";
+                return false;
+            }
+            return true;
+        }
+        scroll_stop();
+        scenario_sample(&now);
+    }
+
+    if (now.graphics.requested <= scenario.before.graphics.requested
+        || now.graphics.shown <= scenario.before.graphics.shown) {
+        scenario.error = "no_hd_present_in_step";
+        return false;
+    }
+    scenario_emit_boundary("step_end", name, &now);
+    ++scenario.index;
+    scenario.phase_active = false;
+    return true;
+}
+#endif

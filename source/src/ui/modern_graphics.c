@@ -1,4 +1,5 @@
 #include "ui/modern_graphics.h"
+#include "tig/bench_trace.h"
 #include "ui/modern_ui.h"
 
 #include <stdio.h>
@@ -173,6 +174,13 @@ void modern_graphics_tick(void)
 void modern_graphics_init(SDL_Window* window)
 {
     display_window = window;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    // TIG already owns a borderless window; never apply an exclusive mode.
+    if (bench_scenario_active()) {
+        modern_graphics_begin();
+        return;
+    }
+#endif
     ModernDisplaySettings settings;
     FILE* file = fopen("modern-ui/graphics.ini", "r");
     if (file) {
