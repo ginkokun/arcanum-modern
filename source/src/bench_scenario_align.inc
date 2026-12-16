@@ -1,7 +1,8 @@
 /* Bench only: precompute an exact route in the rectangle between load and reference.
  * Use the real native deltas. Edges/perception limits are checked after each call;
  * the algebraic route's existence does not prove that the loaded map permits it. */
-enum { SC_ALIGN_DISTANCE = 2048 };
+enum { SC_ALIGN_DISTANCE = 2048,
+    SC_ALIGN_CLOCK_BATCH = 64 };
 #define SC_ALIGN_TIME_NS UINT64_C(20000000000)
 #define SC_ALIGN_NO_PROGRESS_NS UINT64_C(2000000000)
 
@@ -10,8 +11,18 @@ typedef struct {
     uint8_t* route;
     unsigned count, next;
     int64_t x, y, target_x, target_y, min_x, max_x, min_y, max_y;
-    uint64_t start, progress;
+    uint64_t start, progress, deadline;
 } ScenarioAlign;
+
+static uint64_t scenario_now(void);
+
+static const char* scenario_align_timeout(const ScenarioAlign* align, uint64_t now)
+{
+    if (!now || now < align->start) return "monotonic_clock_unavailable";
+    if (now >= align->deadline) return "time_limit";
+    if (now - align->start >= SC_ALIGN_TIME_NS) return "align_time_limit";
+    return NULL;
+}
 
 static unsigned scenario_align_gcd(unsigned a, unsigned b)
 {
@@ -30,9 +41,12 @@ static unsigned scenario_align_parent(unsigned cell, unsigned width, ScrollBench
 }
 
 static const char* scenario_align_prepare(ScenarioAlign* align, int64_t x, int64_t y,
-    int32_t target_x, int32_t target_y, uint64_t now)
+    int32_t target_x, int32_t target_y, uint64_t now, uint64_t deadline)
 {
-    if (!now) return "monotonic_clock_unavailable";
+    align->start = align->progress = now;
+    align->deadline = deadline;
+    const char* error = scenario_align_timeout(align, now);
+    if (error) return error;
     if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX)
         return "align_invalid_origin";
     int64_t dx = llabs((int64_t)target_x - x);
@@ -47,7 +61,6 @@ static const char* scenario_align_prepare(ScenarioAlign* align, int64_t x, int64
     align->y = y;
     align->target_x = target_x;
     align->target_y = target_y;
-    align->start = align->progress = now;
     if (!dx && !dy) return NULL;
     if (!scroll_bench_steps(align->steps)) return "align_scroll_unavailable";
 
@@ -60,7 +73,10 @@ static const char* scenario_align_prepare(ScenarioAlign* align, int64_t x, int64
         gx = scenario_align_gcd(gx, (unsigned)abs(step.x));
         gy = scenario_align_gcd(gy, (unsigned)abs(step.y));
     }
-    if (!gx || !gy || dx % gx || dy % gy) return "align_no_exact_route";
+    if (!gx || !gy || dx % gx || dy % gy) {
+        error = scenario_align_timeout(align, scenario_now());
+        return error ? error : "align_no_exact_route";
+    }
 
     unsigned width = (unsigned)(dx / gx) + 1;
     unsigned height = (unsigned)(dy / gy) + 1;
@@ -73,15 +89,19 @@ static const char* scenario_align_prepare(ScenarioAlign* align, int64_t x, int64
 
     uint8_t* parent = malloc(cells);
     uint32_t* open = malloc((size_t)cells * sizeof(*open));
+    uint8_t* route = NULL;
     if (!parent || !open) {
-        free(parent);
-        free(open);
-        return "align_route_allocation_failed";
+        error = "align_route_allocation_failed";
+        goto finish;
     }
     memset(parent, UINT8_MAX, cells);
     parent[origin] = SCROLL_BENCH_DIRECTIONS;
     open[0] = origin;
     for (unsigned read = 0, write = 1; read < write && parent[target] == UINT8_MAX; ++read) {
+        if (read % SC_ALIGN_CLOCK_BATCH == 0) {
+            error = scenario_align_timeout(align, scenario_now());
+            if (error) goto finish;
+        }
         unsigned cell = open[read];
         for (unsigned direction = 0; direction < SCROLL_BENCH_DIRECTIONS; ++direction) {
             int nx = (int)(cell % width) + unit[direction].x;
@@ -94,32 +114,56 @@ static const char* scenario_align_prepare(ScenarioAlign* align, int64_t x, int64
         }
     }
     free(open);
+    open = NULL;
+    // A search that just exhausted the grid must still report an expired deadline.
+    error = scenario_align_timeout(align, scenario_now());
+    if (error) goto finish;
     if (parent[target] == UINT8_MAX) {
-        free(parent);
-        return "align_no_exact_route";
+        error = "align_no_exact_route";
+        goto finish;
     }
-    for (unsigned cell = target; cell != origin; cell = scenario_align_parent(cell, width, unit[parent[cell]]))
-        ++align->count;
-    align->route = malloc(align->count);
-    if (!align->route) {
-        free(parent);
-        return "align_route_allocation_failed";
+    unsigned count = 0;
+    for (unsigned cell = target; cell != origin; cell = scenario_align_parent(cell, width, unit[parent[cell]])) {
+        if (count % SC_ALIGN_CLOCK_BATCH == 0) {
+            error = scenario_align_timeout(align, scenario_now());
+            if (error) goto finish;
+        }
+        ++count;
+    }
+    route = malloc(count);
+    if (!route) {
+        error = "align_route_allocation_failed";
+        goto finish;
     }
     unsigned cell = target;
-    for (unsigned i = align->count; i > 0; --i) {
+    for (unsigned i = count; i > 0; --i) {
+        if ((count - i) % SC_ALIGN_CLOCK_BATCH == 0) {
+            error = scenario_align_timeout(align, scenario_now());
+            if (error) goto finish;
+        }
         uint8_t direction = parent[cell];
-        align->route[i - 1] = direction;
+        route[i - 1] = direction;
         cell = scenario_align_parent(cell, width, unit[direction]);
     }
+    error = scenario_align_timeout(align, scenario_now());
+    if (!error) {
+        align->count = count;
+        align->route = route;
+        route = NULL;
+    }
+finish:
+    free(route);
+    free(open);
     free(parent);
-    return NULL;
+    return error;
 }
 
 static const char* scenario_align_tick(ScenarioAlign* align, int64_t x, int64_t y, uint64_t now, bool* done)
 {
     *done = false;
-    if (!now || now < align->progress) return "monotonic_clock_unavailable";
-    if (now - align->start >= SC_ALIGN_TIME_NS) return "align_time_limit";
+    const char* error = scenario_align_timeout(align, now);
+    if (error) return error;
+    if (now < align->progress) return "monotonic_clock_unavailable";
     if (x != align->x || y != align->y) return "align_camera_drift";
     if (align->next == align->count) {
         *done = x == align->target_x && y == align->target_y;

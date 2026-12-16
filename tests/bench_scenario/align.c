@@ -7,7 +7,8 @@ typedef void SDL_Window;
 typedef unsigned SDL_DisplayID;
 
 static int64_t camera_x, camera_y;
-static uint64_t clock_ns, presents;
+static uint64_t clock_ns, presents, clock_jump_value;
+static unsigned clock_calls, clock_jump_on;
 static unsigned scroll_calls;
 static bool focus_lost, input_seen, display_ok, can_scroll, scrolling;
 static int move_style;
@@ -62,7 +63,11 @@ static void location_origin_get(int64_t* x, int64_t* y)
 /* PLAN */
 /* STATE */
 
-static uint64_t scenario_now(void) { return clock_ns; }
+static uint64_t scenario_now(void)
+{
+    if (++clock_calls == clock_jump_on) clock_ns = clock_jump_value;
+    return clock_ns;
+}
 static bool bench_scenario_focus_lost(void) { return focus_lost; }
 static bool bench_scenario_interrupted(void) { return input_seen; }
 /* ENGINE GUARD */
@@ -116,6 +121,7 @@ static void camera(int x, int y)
     camera_x = x;
     camera_y = y;
     clock_ns = UINT64_C(1000000000);
+    clock_calls = clock_jump_on = 0;
     focus_lost = input_seen = scrolling = false;
     can_scroll = display_ok = true;
     presents = scroll_calls = align_start = align_end = 0;
@@ -127,7 +133,7 @@ static void test_route(void)
     const int x = 242860, y = -3487680, tx = 244272, ty = -3487068;
     camera(x, y);
     ScenarioAlign a = { 0 };
-    assert(!scenario_align_prepare(&a, x, y, tx, ty, clock_ns));
+    assert(!scenario_align_prepare(&a, x, y, tx, ty, clock_ns, UINT64_MAX));
     assert(a.count == 60 && scroll_calls == 0);
     bool done = false;
     for (unsigned i = 0; i < a.count; ++i) {
@@ -141,15 +147,49 @@ static void test_route(void)
 
     a = (ScenarioAlign) { 0 };
     camera(x, y);
-    assert(!strcmp(scenario_align_prepare(&a, x, y, x + 2, y, clock_ns), "align_no_exact_route"));
+    assert(!strcmp(scenario_align_prepare(&a, x, y, x + 2, y, clock_ns, UINT64_MAX), "align_no_exact_route"));
     // These are lattice coordinates, but no route can move only 4px without
     // leaving the zero-height envelope.
-    assert(!strcmp(scenario_align_prepare(&a, x, y, x + 4, y, clock_ns), "align_no_exact_route"));
-    assert(!strcmp(scenario_align_prepare(&a, x, y, x, y - 2049, clock_ns), "align_distance_limit"));
-    assert(!strcmp(scenario_align_prepare(&a, INT64_MIN, y, x, y, clock_ns), "align_invalid_origin"));
+    assert(!strcmp(scenario_align_prepare(&a, x, y, x + 4, y, clock_ns, UINT64_MAX), "align_no_exact_route"));
+    assert(!strcmp(scenario_align_prepare(&a, x, y, x, y - 2049, clock_ns, UINT64_MAX), "align_distance_limit"));
+    assert(!strcmp(scenario_align_prepare(&a, INT64_MIN, y, x, y, clock_ns, UINT64_MAX), "align_invalid_origin"));
     assert(!a.route && scroll_calls == 0);
-    assert(!scenario_align_prepare(&a, x, y, x, y, clock_ns));
+    assert(!scenario_align_prepare(&a, x, y, x, y, clock_ns, UINT64_MAX));
     assert(!scenario_align_tick(&a, x, y, clock_ns, &done) && done && scroll_calls == 0);
+}
+
+static void test_planner_deadlines(void)
+{
+    // Single-axis 40px takes exactly two expansions. Its deadline reads
+    // are: initial expansion, exhausted/found result, reverse count, route
+    // fill, final publication check. The real 60-step route has more than
+    // one expansion batch, so read 2 can interrupt its search in progress.
+    const struct {
+        int dx, dy;
+        unsigned sample;
+        uint64_t expires_after, total_after;
+        const char* reason;
+    } cases[] = {
+        { 1412, 612, 2, SC_ALIGN_TIME_NS, UINT64_C(120000000000), "align_time_limit" },
+        { 4, 0, 2, SC_ALIGN_TIME_NS, UINT64_C(120000000000), "align_time_limit" },
+        { 4, 0, 2, UINT64_C(5000000000), UINT64_C(5000000000), "time_limit" },
+        { 40, 0, 3, SC_ALIGN_TIME_NS, UINT64_C(120000000000), "align_time_limit" },
+        { 40, 0, 4, UINT64_C(5000000000), UINT64_C(5000000000), "time_limit" },
+        { 40, 0, 5, SC_ALIGN_TIME_NS, UINT64_C(120000000000), "align_time_limit" },
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        const int x = 242860, y = -3487680;
+        camera(x, y);
+        clock_jump_on = cases[i].sample;
+        uint64_t start = clock_ns;
+        clock_jump_value = start + cases[i].expires_after;
+        ScenarioAlign a = { 0 };
+        const char* error = scenario_align_prepare(&a, x, y, x + cases[i].dx, y + cases[i].dy,
+            start, start + cases[i].total_after);
+        assert(error && !strcmp(error, cases[i].reason));
+        assert(clock_calls == clock_jump_on && !a.route && a.count == 0);
+        assert(!scroll_calls && camera_x == x && camera_y == y);
+    }
 }
 
 static void test_invalid(void)
@@ -161,7 +201,7 @@ static void test_invalid(void)
     for (int style = RATE; style <= RATE_WITH_MOVEMENT; ++style) {
         camera(x, y);
         ScenarioAlign a = { 0 };
-        assert(!scenario_align_prepare(&a, x, y, x + 20, y, clock_ns));
+        assert(!scenario_align_prepare(&a, x, y, x + 20, y, clock_ns, UINT64_MAX));
         move_style = style;
         const char* error = scenario_align_tick(&a, x, y, clock_ns, &done);
         if (style == RATE) {
@@ -176,7 +216,7 @@ static void test_invalid(void)
 
     camera(x, y);
     ScenarioAlign a = { 0 };
-    assert(!scenario_align_prepare(&a, x, y, x + 20, y, clock_ns));
+    assert(!scenario_align_prepare(&a, x, y, x + 20, y, clock_ns, UINT64_MAX));
     assert(!strcmp(scenario_align_tick(&a, x + 1, y, clock_ns, &done), "align_camera_drift"));
     assert(!strcmp(scenario_align_tick(&a, x, y, clock_ns + SC_ALIGN_NO_PROGRESS_NS, &done), "align_no_progress"));
     assert(!strcmp(scenario_align_tick(&a, x, y, clock_ns + SC_ALIGN_TIME_NS, &done), "align_time_limit"));
@@ -237,6 +277,13 @@ static void test_engine_tick(void)
     display_ok = false;
     assert(!scenario_tick() && !strcmp(scenario.error, "window_mode_changed") && scroll_calls == 0);
 
+    // Three pre-planner reads, then the initial and second BFS batches.
+    start_alignment(x, y);
+    clock_jump_on = 5;
+    clock_jump_value = clock_ns + SC_ALIGN_TIME_NS;
+    assert(!scenario_tick() && !strcmp(scenario.error, "align_time_limit"));
+    assert(!scroll_calls && !scenario.align.route && scenario.align.count == 0);
+
     // Check both clocks in the production tick, before any further movement.
     start_alignment(x, y);
     assert(scenario_tick() && scroll_calls == 1);
@@ -252,6 +299,7 @@ static void test_engine_tick(void)
 int main(void)
 {
     test_route();
+    test_planner_deadlines();
     test_invalid();
     test_engine_tick();
     puts("{\"native_alignment_fixture\":\"pass\",\"example_moves\":60,\"game_launched\":false}");

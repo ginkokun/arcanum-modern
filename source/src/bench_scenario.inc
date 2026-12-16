@@ -249,7 +249,7 @@ static bool scenario_tick(void)
         scenario_emit_boundary("step_start", name, &now);
         if (step->op == SC_ALIGN) {
             scenario.error = now.scrolling ? "align_camera_drift"
-                                           : scenario_align_prepare(&scenario.align, now.x, now.y, step->x, step->y, scenario_now());
+                                           : scenario_align_prepare(&scenario.align, now.x, now.y, step->x, step->y, scenario_now(), scenario.deadline);
             if (!scenario_ok()) return false;
         }
     }
@@ -267,11 +267,9 @@ static bool scenario_tick(void)
         scroll_stop();
         if (!scenario_ok()) return false;
         uint64_t stopped_at = scenario_now();
-        if (!stopped_at || stopped_at < scenario.align.progress
-            || stopped_at - scenario.align.start >= SC_ALIGN_TIME_NS) {
-            scenario.error = "align_time_limit";
-            return false;
-        }
+        scenario.error = scenario_align_timeout(&scenario.align, stopped_at);
+        if (!scenario.error && stopped_at < scenario.align.progress) scenario.error = "monotonic_clock_unavailable";
+        if (scenario.error) return false;
         scenario_sample(&now);
         if (now.x != step->x || now.y != step->y || now.scrolling) {
             scenario.error = "align_wrong_reference";
