@@ -167,6 +167,8 @@ int main(void){
     CHECK(pan>0&&pan<64&&L>R&&R>0&&EQ(L,0.5f*g),"partial left keeps near side and attenuates far side");
     play_at(gsound_listener_x+275,100,&pan);
     CHECK(pan>64&&pan<127&&R>L&&L>0&&EQ(R,0.5f*g),"partial right keeps near side and attenuates far side");
+    AIL_quick_set_volume(h,100,63);RENDER();
+    CHECK(ST&&EQ(L,0.5f*g)&&R<L&&R>0.98f*L,"extravol 63 is a real, slight left pan (not centre)");
     AIL_quick_set_volume(h,0,0);RENDER();
     CHECK(EQ(L,0.0f)&&EQ(R,0.0f),"zero volume stays silent");
     AIL_quick_set_volume(h,100,-5);RENDER();
