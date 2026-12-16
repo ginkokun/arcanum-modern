@@ -275,6 +275,10 @@ Paths are relative to the game folder.
 
 In **Options → Graphics**, set **Camera** to **Follow Camera** to keep your character centered as you move with the keyboard. Select **Free** to pan manually. During turn-based combat, the tactical camera follows the active turn.
 
+In **Options → Graphics**, [**Replacement media**](docs/replacement-media.md)
+controls installed portraits, inventory icons and movies independently of
+the Classic/HD world setting.
+
 In **Options → Graphics**, **Text size** adjusts the HUD, dialogues, descriptions
 and journal. **Button text** scales button labels independently. Both settings
 range from 75% to 150% and default to 100%. The journal’s **A− / A+** controls

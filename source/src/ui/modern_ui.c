@@ -78,6 +78,8 @@
 #include "ui/schematic_ui.h"
 #include <tig/tig.h>
 
+#include "ui/modern_media.h"
+
 #include "modern_glyphs.h"
 
 #define FONT_COUNT 7
@@ -590,20 +592,9 @@ static SDL_Texture* art_inventory_png(tig_art_id_t id, int* width, int* height)
     char resource[260];
     if (name_resolve_path(id, resource, sizeof(resource)) != TIG_OK) return NULL;
     const char* name = SDL_strrchr(resource, '\\');
-    if (!name || SDL_strchr(++name, '/')) return NULL;
-    size_t length = SDL_strlen(name);
-    if (length <= 4 || SDL_strcasecmp(name + length - 4, ".art") != 0) return NULL;
-
-    int palette = tig_art_id_palette_get(id);
     char path[300];
-    int written = palette == 0
-        ? SDL_snprintf(path, sizeof(path), "modern-ui/hd-icons/%.*s.png", (int)length - 4, name)
-        : SDL_snprintf(path, sizeof(path), "modern-ui/hd-icons/%.*s.p%d.png", (int)length - 4, name, palette);
-    if (written < 0 || (size_t)written >= sizeof(path)) return NULL;
-    for (char* ch = path; *ch; ch++) *ch = (char)SDL_tolower((unsigned char)*ch);
-
-    SDL_PathInfo info;
-    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || info.size > 1024 * 1024) return NULL;
+    if (!name || !modern_media_path(MODERN_MEDIA_ICON, name + 1, tig_art_id_palette_get(id), path, sizeof(path)))
+        return NULL;
 
     size_t size;
     void* bytes = SDL_LoadFile(path, &size);
@@ -1577,44 +1568,57 @@ static HdPortrait* hd_portrait(int number)
     char bitmap[260];
     portrait_path(number, bitmap, sizeof(bitmap), 64);
     const char* name = SDL_strrchr(bitmap, '\\');
-    if (!name || SDL_strchr(name + 1, '/')) return oldest;
-    name++;
-    size_t length = SDL_strlen(name);
-    if (length <= 4 || SDL_strcasecmp(name + length - 4, ".bmp") != 0) return oldest;
-
     char path[300];
-    int written = SDL_snprintf(path, sizeof(path), "modern-ui/hd-portraits/%.*s.png",
-        (int)length - 4, name);
-    if (written < 0 || (size_t)written >= sizeof(path)) return oldest;
+    if (!name || !modern_media_path(MODERN_MEDIA_PORTRAIT, name + 1, 0, path, sizeof(path)))
+        return oldest;
 
     int width, height;
-    unsigned char* pixels = portrait_image_load(path, &width, &height);
+    unsigned char* pixels = portrait_image_load_bounded(path, &width, &height, 2048);
     if (!pixels) return oldest;
-    if (width <= 2048 && height <= 2048) {
-        SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height,
-            SDL_PIXELFORMAT_RGBA32, pixels, width * 4);
-        if (surface) {
-            oldest->texture = SDL_CreateTextureFromSurface(renderer, surface);
-            SDL_DestroySurface(surface);
-        }
-        if (oldest->texture) {
-            oldest->width = width;
-            oldest->height = height;
-            SDL_SetTextureScaleMode(oldest->texture, SDL_SCALEMODE_LINEAR);
-            if (SDL_getenv("ARCANUM_HD_PORTRAIT_TRACE")) {
-                tig_debug_printf("HD portrait: id=%d size=%dx%d file=%s\n",
-                    number, width, height, path);
-            }
+    SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height,
+        SDL_PIXELFORMAT_RGBA32, pixels, width * 4);
+    if (surface) {
+        oldest->texture = SDL_CreateTextureFromSurface(renderer, surface);
+        SDL_DestroySurface(surface);
+    }
+    if (oldest->texture) {
+        oldest->width = width;
+        oldest->height = height;
+        SDL_SetTextureScaleMode(oldest->texture, SDL_SCALEMODE_LINEAR);
+        if (SDL_getenv("ARCANUM_HD_PORTRAIT_TRACE")) {
+            tig_debug_printf("HD portrait: id=%d size=%dx%d file=%s\n", number, width, height, path);
         }
     }
     stbi_image_free(pixels);
     return oldest;
 }
 
+static void refresh_media_art(void)
+{
+    int keep = 0;
+    for (int i = 0; i < art_count; i++) {
+        tig_art_id_t id = arts[i].id;
+        if (tig_art_type(id) == TIG_ART_TYPE_ITEM
+            && tig_art_item_id_disposition_get(id) == TIG_ART_ITEM_DISPOSITION_INVENTORY
+            && tig_art_id_frame_get(id) == 0 && tig_art_id_rotation_get(id) == 0) {
+            SDL_DestroyTexture(arts[i].texture);
+        } else {
+            arts[keep++] = arts[i];
+        }
+    }
+    art_count = keep;
+    art_png_bytes = 0;
+    for (size_t i = 0; i < SDL_arraysize(hd_portraits); i++) {
+        SDL_DestroyTexture(hd_portraits[i].texture);
+        hd_portraits[i] = (HdPortrait) { 0 };
+    }
+    hd_portrait_clock = 0;
+}
+
 static void draw_portrait(int number,SDL_FRect rect)
 {
-    HdPortrait* hd = hd_portrait(number);
-    if (!hd->texture && number!=portrait_number) {
+    HdPortrait* hd = modern_media_enabled() ? hd_portrait(number) : NULL;
+    if ((!hd || !hd->texture) && number != portrait_number) {
         SDL_DestroyTexture(portrait_texture);portrait_texture=NULL;portrait_number=number;
         char path[260];portrait_path(number,path,sizeof(path),128);
         TigVideoBuffer* buffer=NULL;
@@ -1630,7 +1634,8 @@ static void draw_portrait(int number,SDL_FRect rect)
     }
     fill(rect,(SDL_Color){17,12,9,255});outline(rect,GOLD);
     rect.x+=5;rect.y+=5;rect.w-=10;rect.h-=10;
-    if (hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
+    if (hd && hd->texture)
+        fitted_texture(hd->texture, hd->width, hd->height, rect);
     else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
 }
 
@@ -2000,7 +2005,7 @@ static void draw_menu(void)
     if(type==MM_WINDOW_NEW_CHAR || type==MM_WINDOW_PREGEN_CHAR) {draw_character_menu();return;}
     if(type==MM_WINDOW_LOAD_GAME || type==MM_WINDOW_SAVE_GAME) {draw_load_menu();return;}
     if(type==MM_WINDOW_CHAREDIT) {draw_character_sheet();return;}
-    float w = options ? fminf(1010,canvas_w-32) : 610, h = options ? 830 : 660;
+    float w = options ? fminf(1010, canvas_w - 32) : 610, h = options ? (options_tab < 0 ? 874 : 830) : 660;
     float x = (canvas_w-w)/2, y = (canvas_h-h)/2;
     frame((SDL_FRect){x,y,w,h});
     centered(3, options ? menu_text(12) : "Arcanum Renaissance", canvas_w/2, y+33, GOLD);
@@ -2130,6 +2135,11 @@ static void draw_menu(void)
         button_label(0, graphics_status(), (SDL_FRect) { gx + 118, y + 357, ox + ow - gx - 118, 42 }, false, MUTED);
         y += 43;
 #endif
+        option_row(ox, y + 357, ow, tr("Médias de remplacement", "Replacement media"), true);
+        option_button((SDL_FRect) { ox + option_label_width(ow), y + 360, 248, 36 }, 424,
+            modern_media_enabled() ? tr("Si disponibles", "When available") : tr("Originaux uniquement", "Originals only"),
+            false, !pending);
+        y += 43;
         option_section(ox,y+365,ow,tr("Déplacements","Movement"));
         option_row(ox,y+405,ow,tr("Mode de caméra","Camera mode"),true);
         option_button((SDL_FRect){ox+option_label_width(ow),y+408,206,36},429,follow_camera?tr("Vue suivie","Follow Camera"):tr("Libre","Free"),false,!pending);
@@ -2145,6 +2155,7 @@ static void draw_menu(void)
 #ifdef ARC_HD_SLICE
         y -= 43;
 #endif
+        y -= 43;
     }
     if(options_tab!=0)rule(ox,y+h-116,ow,(SDL_Color){151,114,65,210});
     if(pending){
@@ -2536,6 +2547,14 @@ void modern_ui_menu_tick(void)
     case 414: modern_graphics_apply(); break;
     case 415: modern_graphics_confirm(); break;
     case 416: modern_graphics_cancel(); break;
+    case 424:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
+            if (modern_media_set(!modern_media_enabled()))
+                refresh_media_art();
+            else
+                SDL_Log("Could not save the replacement media preference in modern-ui/media.ini");
+        }
+        break;
     case 429:
         if(type==MM_WINDOW_OPTIONS && options_tab<0 && !modern_graphics.deadline) {
             follow_camera=!follow_camera;
