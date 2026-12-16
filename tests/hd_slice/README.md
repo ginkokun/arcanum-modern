@@ -149,3 +149,69 @@ no replacement was sampled. The fixture injects the flags, not a game scene.
 To settle the real-scene fork, correlate a sampled replacement, a subsequent
 override on that target and the present reason within one frame. Do not infer
 their order or change the plan from these aggregate counts.
+
+### F1 / MRV-778: independently switched outdoor tint (Linux HD slice)
+
+Use the regular HD slice, not a special PoC or route build. No game files or GPU
+are needed for the synthetic test:
+
+```sh
+cmake -S source -B build/ambient -DARC_HD_SLICE=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
+cmake --build build/ambient --target arcanum-ce check-hd-group
+python3 -B tests/hd_slice/ambient.py build/ambient/first_party/tig/check-hd-group
+```
+
+Exit 0 and `ambient_synthetic_pass` mean the temporary v1 store was exercised
+through TIG, a window and software presentation. A test callback replaces the
+game hook. The fixture checks masked animation and scenery, changing light,
+ORIGINAL, white, early and late overrides, blend, damaged/stale/untrusted
+palettes and recovery. With HD enabled, absent, off, off again and malformed
+settings must match byte for byte; the on result differs only inside the two
+sprites. A Classic round trip bypasses the setting without losing it.
+
+Only `ARC_HD_AMBIENT=1` opts in at a full HD mode boundary. The existing active
+store, static/actor switches, verified source and sequence pins still apply.
+The outdoor callback stamps the effective palette at creation/refresh;
+generation and all 256 entries are checked before pinning and drawing. Apply
+Classic's integer `floor(channel * tint / 255)` to straight sRGB samples before
+compositing. Never tint alpha, ORIGINAL or adjusted indexed foreground twice.
+No inferred light, palette-override support, remaps or new pack fields.
+
+#### Short Deck development check (not acceptance or a benchmark)
+
+Use only the authorized isolated Deck SDK/test installation and separate fresh
+offline layers. Record the exact unmerged PR head (`git rev-parse HEAD`), clean
+checkout, binary SHA-256, display, zoom, renderer, lighting and save/pack
+identities. Build via `tools/deck/bench-package.sh` in the prepared SDK; verify
+the HD slice, executable and local corners pack before launch. Preflight
+the isolated driver's reference directory and required images on the host
+and in its intended mount before scheduling the scene. Do not mix in
+route4, use a stale pinned binary or install into the player's game.
+
+Set `graphics.mode=hd` only in the layer's modern-ui/settings.ini, point
+`ARC_HD_STORE` at the verified temporary active store and set
+`ARC_HD_STATIC=1 ARC_HD_ACTOR=1 ARC_HD_AMBIENT_STATS=1`. Reproduce the same
+lit outdoor view (save 317, object at 1:east, matching calibrated geometry)
+with `ARC_HD_AMBIENT` unset, then explicitly `0`, then `1`. Record the
+inclusive serial range of the actual scene, not menu/loading. Compare absent
+and off only at matched simulation state, camera, lighting, overlays and
+cursor, with identical build, store, renderer, zoom, logical/output geometry
+and capture point. Report differing pixels as N/A (not zero) if either
+capture or comparability is missing. Keep all private data local.
+
+Each successful TIG present emits one stderr JSON line with
+`event=ambient_world`. In the fixed interval, sum attempts, rejections by
+first failed check, sampled draws (replacement contributed nonzero alpha)
+and tinted subset. Count presents by requested/hd/reason (HdPublication:
+0 Classic, 1 HD, 2 incomplete, 3 rejected, 4 output, 5 texture, 6 reset,
+7 held, 8 pack, 9 memory). Failed flips (6/7) are not presents. Take the
+maximum peak_backing_bytes (process pool peak, not transition peak). Compare
+requested-HD receipts with S1 world counter deltas for the same interval;
+never add per-present receipts to cumulative world counts. Co-occurrence of
+a sample and override does not establish F5 order or a common destination.
+No receipts, gaps, ambiguous interval or `ambient_invalid` (failed flip or
+8192-record cap) invalidate the check. Success needs actual tinted draws
+and uninterrupted HD in the lit interval. An override can still reject the
+entire frame after sampling: report this, never relax the guard. Do not
+infer performance or visual acceptance. Ingest the sanitized report through
+a research PR before any cleanup; verify isolation hashes afterwards.

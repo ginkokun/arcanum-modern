@@ -7,7 +7,8 @@ typedef struct {
 } Slot;
 
 static Slot slots[16];
-static size_t used, limit;
+static size_t used, limit, peak_used;
+size_t hd_targets_peak_bytes(void) { return peak_used; }
 static int axis;
 static bool in_window, suspended, exhausted;
 bool hd_front_incomplete;
@@ -108,6 +109,7 @@ static Slot *acquire(SDL_Surface *s)
         uint32_t *pixels = SDL_malloc(bytes);
         if (!pixels) break;
         used += bytes;
+        if (used > peak_used) peak_used = used;
         if (hd_transition && used > hd_transition_peak) hd_transition_peak = used;
         slots[i].logical = s;
         slots[i].target = (HdTarget){.pixels=pixels, .w=2*s->w, .h=2*s->h,

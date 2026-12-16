@@ -13,7 +13,13 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 #include "static_probe.inc"
 #include "store_probe.inc"
 #include "actor_probe.inc"
+#ifdef ARC_HD_SLICE
+#include "ambient_probe.inc"
+#endif
 int main(int argc, char **argv) {
+#ifdef ARC_HD_SLICE
+    if (argc == 2 && !strcmp(argv[1],"ambient")) return ambient_test();
+#endif
     if (argc == 2) return family(argv[1]);
     if (argc == 3 && !strcmp(argv[1],"store")) return store_smoke(argv[2]);
     if (argc == 3) return actor(argv[2]);

@@ -8,7 +8,8 @@
 static struct { HdManifest *roots; size_t count, limit, stage, used; int axis; } cfg;
 static uint64_t epoch;
 static bool failed;
-static bool scenery, actors;
+static bool scenery, actors, ambient;
+bool hd_ambient_enabled(void) { return ambient; }
 bool hd_actor_enabled(void) { return actors; }
 bool hd_static_enabled(void) { return scenery; }
 static HdManifest active = {.root_fd=-1};
@@ -99,6 +100,8 @@ void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_
     scenery = cfg.count && opt && !strcmp(opt, "1");
     opt = SDL_getenv("ARC_HD_ACTOR");
     actors = cfg.count && opt && !strcmp(opt, "1");
+    opt = SDL_getenv("ARC_HD_AMBIENT");
+    ambient = cfg.count && opt && !strcmp(opt, "1");
     cfg.limit = SDL_min(resident, 256 * MIB);
     cfg.stage = SDL_min(staging, 128 * MIB);
     cfg.axis = SDL_clamp(axis, 0, 16384);
