@@ -125,3 +125,37 @@ keeps the steps that were seen. Its `outcome` and the exit status are:
 | `preflight_only` | checks passed, nothing observed | 0 |
 
 `observation_valid` is true for the three outcomes with a valid device observation.
+
+## Welcome-only X11 diagnostic (S5)
+
+This checkpoint has no device launcher or input sender. The preflight
+requires the existing `deck-check` arguments, adds
+`--welcome-probe-only --preflight-only`, and inspects the exact checkout
+and the bench executable's ten eight-byte probe symbols. A symbol pass
+means only that the ABI is present, not that the binary is an authorized
+device artifact. It returns exit 1 and JSON `launch_allowed: false`
+whether symbols are present or not. Without preflight, the same mode stops
+before touching the display, starting a game, or creating a container.
+There is nothing to stop or clean up; this is not a normal game quit.
+The existing S5 replay path is unchanged.
+
+`python3 -B tests/test_deck_ingress.py` tests the observer ABI and receipt
+classifier with synthetic rows, without a display or Podman. The private
+Xvfb fixture in `tests/bench_x11` exercises real SDL on windows it creates
+itself and is tested separately by Deck CI. It is not KDE/Xwayland or game
+evidence. The classifier distinguishes addressed input not observed at
+ingress, observed ingress without confirmed SDL enqueue, enqueue without
+dismissal, and verified dismissal. An independent post-event heartbeat
+does not by itself prove a particular queued event reached the UI handler.
+Ambiguous windows, stale evidence, lost focus or an unverified owned target
+cannot qualify.
+
+Before any actual welcome-only run, a separate reviewed path must prove
+the window and display belong to the isolated test process independently
+of XID, active-window and focus metadata. It must not depend on global
+input or on changing session permissions. After the one Escape pair,
+stop at the welcome boundary and clean up only the owned container;
+do not navigate to the save picker or call the replay driver's quit
+sequence. Full S5 still needs a separately approved way through save
+loading, world checks and both unchanged replays. No S5/F1/S6 acceptance
+follows from this checkpoint.

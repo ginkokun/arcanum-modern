@@ -28,7 +28,7 @@ player installation. The existing per-platform CI jobs remain independent.
 | --- | --- |
 | engine | `ENGINE_DIR` (build/linux-x64): check-gamepad, check-save-directory, check-name-input, check-classic-ref and renaissance-launcher-ui |
 | hd | `HD_DIR` (build/hd, ARC_HD_SLICE=ON): check-classic-ref, check-hd-source, check-hd-manifest, check-hd-provenance, check-hd-group; `PLAN_DIR` (build/source-plan): WorldED arc-hd target including arc-hd.py. The synthetic visual-panel check builds its probes. |
-| bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref and check-bench-trace |
+| bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref, check-bench-trace and first_party/tig/check-bench-x11 |
 | worlded | `WORLDED_DIR` (build/worlded): WorldED with GUI and BUILD_TESTING enabled. Use its build directory containing the CLI and Qt test executables and arc-hd.py (HD case on Unix). |
 | package | `LINUX_ZIP` (dist/ArcanumModern-linux-x64.zip) with `LAUNCHER_TESTS` (build/launcher/launcher-tests-linux) and matching `LINUX_SOURCES_ZIP` (dist/ArcanumModern-dependency-sources-linux-x64.zip); `WINDOWS_ZIP` (dist/ArcanumModern-windows-x64.zip): portable package without game data, not the installer |
 | go | Local Go 1.24+; optional real installation and download inputs unset |
@@ -42,6 +42,39 @@ Use the [Deck CI](../.github/workflows/deck-ci.yml) build recipes with separate
 output directories for the three engine configurations. The Windows installer
 test (`test-windows-setup.ps1`) is intentionally release-runner-only, never an
 installation step in this suite.
+
+## S5 passive Escape probe (MRV-837)
+
+On Linux with SDL X11 development headers, Xvfb and xauth:
+
+```sh
+cmake -S source -B build/bench -DARC_BENCH=ON
+cmake --build build/bench --target check-bench-x11
+probe=build/bench/first_party/tig/check-bench-x11
+"$probe"
+timeout 20s xvfb-run -a -s '-screen 0 640x480x24 -nolisten tcp' "$probe" --private-xvfb
+```
+
+The first command running the probe tests filtering and dummy-video exclusion
+without a display. Only run the second in private Xvfb. It creates its own
+SDL window and child, rejects a mismatched fixture target, sends an Escape
+pair to each separately, counts one SDL KEY_DOWN and exercises the extracted
+welcome key branch and next menu tick. JSON and exit 0 mean success;
+a failed assertion exits 1, bad arguments 2. This does not test the real
+driver, the whole UI, a Deck, or save loading.
+
+Only `ARC_BENCH_X11_ESCAPE=1` in a Linux X11 bench process arms the SDL
+X11 hook. Leave unset to disable. The observer ABI is ten unsigned 64-bit
+symbols prefixed `bench_x11_`: `window` (nonzero only while armed),
+`escape_code`, `count`, `other_count`, `last_ns` (SDL ticks),
+`last_window`, `last_code`, `last_state`, `last_sent` (X send_event),
+`last_serial`. A different XID on that SDL connection contributes only an
+aggregate Escape count. No other keys are recorded. Require a matching
+window and code, both counts initially zero, and stable snapshots; reject
+ambiguity or multiple hits. A hit means ingress before SDL filtering, not
+enqueue or UI dispatch. Match the SDL window, KEY_DOWN, subsequent menu
+heartbeat and actual invite state separately; a missing log alone proves
+nothing. Do not install a second SDL X11 hook.
 
 ## HD sanitizers
 
@@ -101,3 +134,26 @@ It prints JSON with a checked-line count and 1-based line numbers per file.
 Exit 0 means clean, 1 means format the reported lines, 2 means the check failed.
 Deck CI uses the PR merge base, the push's previous SHA, or the first parent on
 manual dispatch. Deletions and untouched context do not need reformatting.
+
+For upstream syncs preserve merge history (no squash). In a full checkout, use
+the same fixed public source as CI, never a URL or revision from the PR:
+
+```sh
+git fetch --no-tags --no-recurse-submodules https://github.com/adraenor/arcanum-modern.git \
+  +refs/heads/main:refs/i4/upstream-main &&
+python3 tools/check-changed-format.py "$(git merge-base origin/deck/workflow HEAD)" \
+  --upstream refs/i4/upstream-main
+```
+
+Check JSON `mode`, `upstream_base` (U, the unique common ancestor of HEAD and
+fetched main) and `exempt_lines`. Reviewers match U to the intended sync SHA.
+In `sync` mode only same-path upstream lines aligned at the same head positions
+are exempt. New resolutions, later edits, copies and moves still count; ambiguous
+duplicate alignments and crossed lines may conservatively require formatting.
+The move guard matches ordered occurrences within intervals bounded by
+unambiguous common anchors in BASE, HEAD and U. Repeated lines cannot borrow
+a match from across an anchor. Where a same-path alignment is ambiguous, keep
+the BASE additions in the check.
+Multiple best ancestors are an error (exit 2). With no common history, or U
+already in BASE, the check is `ordinary`. If fetch fails, omit `--upstream` as
+CI does: all changed lines are checked even if a stale ref exists.

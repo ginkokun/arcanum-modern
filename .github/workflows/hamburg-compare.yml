@@ -1,0 +1,25 @@
+name: Hamburg blind comparison
+on:
+  pull_request:
+    branches: [deck/workflow]
+    paths: ['tools/hamburg-compare/**', '.github/workflows/hamburg-compare.yml']
+  push:
+    branches: [deck/workflow]
+    paths: ['tools/hamburg-compare/**', '.github/workflows/hamburg-compare.yml']
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Validate blinded frames and offline playback
+        run: |
+          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/compare"
+          source "$RUNNER_TEMP/compare/bin/activate"
+          python -m pip install --only-binary=:all: --require-hashes -r tools/hamburg-compare/ci-requirements.txt
+          export H7_CHROME="$(command -v google-chrome)"
+          test -x "$H7_CHROME"
+          python tools/hamburg-compare/test_compare.py -v

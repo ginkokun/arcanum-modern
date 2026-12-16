@@ -13,6 +13,24 @@ from pathlib import Path
 GAME = Path("/game/arcanum-modern")
 
 
+PROBE_FIELDS = ("window", "escape_code", "count", "other_count", "last_ns",
+                "last_window", "last_code", "last_state", "last_sent", "last_serial")
+
+
+def read_probe(read, symbols):
+    if not any(k.startswith("bench_x11_") for k in symbols):
+        return {}
+    if {k for k in symbols if k.startswith("bench_x11_")} != {
+            "bench_x11_" + field for field in PROBE_FIELDS}:
+        raise ValueError("incomplete X11 probe symbol table")
+
+    def snapshot():
+        return {field: read("<Q", "bench_x11_" + field)[0] for field in PROBE_FIELDS}
+
+    first, second = snapshot(), snapshot()
+    return {"x11": first if first == second else None}
+
+
 def thread_sample(proc):
     """Optional main-thread evidence. Never persist syscall arguments or addresses."""
     state = number = None
@@ -52,9 +70,11 @@ def main():
                     tick_start = read("<Q", "tick_start")[0]
                     ping = read("<I", "tig_ping_timestamp")[0]
                     invite = read("<B", "tutorial_invite")[0]
+                    probe = read_probe(read, symbols)
                     raw_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC_RAW)
                     print(json.dumps({
                         "raw_ns": raw_ns,
+                        **probe,
                         "event_logging": read("<i", "SDL_EventLoggingVerbosity")[0],
                         "tick_start": tick_start if launch_raw <= tick_start <= raw_ns else None,
                         "ns": time.monotonic_ns(),

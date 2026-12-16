@@ -36,6 +36,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import deck_center_pointer
+import deck_ingress
 import deck_welcome
 import deck_world_log
 from deck_guard import (APPROVED_FIXTURE, Blocked, OwnedContainer, attach_podman, check_containers,
@@ -750,8 +751,33 @@ def main(argv=None):
     parser.add_argument("--actions", type=Path, default=BENCH / "deck_check_actions.json")
     parser.add_argument("--runs", type=int, choices=(1, 2), default=2)
     parser.add_argument("--budget-s", type=int, default=600, help="limit for all device runs together")
+    parser.add_argument("--welcome-probe-only", action="store_true",
+                        help="fail-closed device diagnostic; --preflight-only checks symbols without a display")
     parser.add_argument("--preflight-only", action="store_true")
     args = parser.parse_args(argv)
+    if args.welcome_probe_only:
+        # Never route a welcome-only diagnostic through load_save(), global
+        # input, or quit(). No private, independently owned device display
+        # is wired up for this mode, so refuse before using DISPLAY or Podman.
+        result = {"outcome": "blocked", "mode": "welcome_probe_only",
+                  "reason": "no independently owned device display",
+                  "input_sent": False, "game_started": False, "launch_allowed": False,
+                  "cleanup": "not needed", "normal_quit": False, "success": False}
+        if args.preflight_only:
+            try:
+                engine = args.engine.resolve(strict=True)
+                sha = output("git", "-C", str(engine), "rev-parse", "HEAD")
+                need(sha == args.sha, "mismatched engine checkout")
+                need(not output("git", "-C", str(engine), "status", "--porcelain", "--untracked-files=no"),
+                     "engine checkout has local changes")
+                binary = engine / "build/linux-x64-bench/arcanum-ce"
+                symbols = deck_ingress.symbol_table(binary)
+                result.update(engine_sha=sha, engine_binary_sha256=digest(binary),
+                              probe_symbols=sorted(symbols), symbol_status="present")
+            except (Blocked, OSError, ValueError, sp.SubprocessError) as error:
+                result.update(symbol_status="blocked", symbol_error=describe(error))
+        print(json.dumps(result))
+        return 1
     os.umask(0o077)
     report = {"identity": None, "runs": [], "repeat_mismatches": None, "pack_lookups": "N/A",
               "sampled_draws": "N/A", "blocker": None, "problems": [], "outcome": "invalid",
