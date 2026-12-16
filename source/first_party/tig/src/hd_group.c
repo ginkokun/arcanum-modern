@@ -114,13 +114,18 @@ typedef struct {
 static OriginalAction originals[256];
 static bool originals_full;
 
+static bool source_key(const char* winner, char path[TIG_MAX_PATH])
+{
+    if (!winner || SDL_strlcpy(path, winner, TIG_MAX_PATH) >= TIG_MAX_PATH) return false;
+    for (char* p = path; *p; ++p)
+        *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
+    return true;
+}
+
 static json_t* action_resource(const char* winner)
 {
     char path[TIG_MAX_PATH];
-    if (!winner || SDL_strlcpy(path, winner, sizeof(path)) >= sizeof(path)) return NULL;
-    for (char* p = path; *p; ++p)
-        *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
-    return declared_source(path, NULL);
+    return source_key(winner, path) ? declared_source(path, NULL) : NULL;
 }
 
 static OriginalAction* original_action(int64_t owner)
@@ -129,6 +134,35 @@ static OriginalAction* original_action(int64_t owner)
         if (originals[i].owner == owner) return &originals[i];
     }
     return NULL;
+}
+
+static HdSource* source_held(const char* path)
+{
+    for (size_t i = 0; actors && i < SDL_arraysize(pins); ++i) {
+        HdSource* source = pins[i].source;
+        if (source && source->epoch == epoch && !strcmp(source->path, path)) return source;
+    }
+    return NULL;
+}
+
+bool hd_action_keeps_original(int64_t owner, const char* winner, const HdStamp stamp, int palette)
+{
+    const OriginalAction* action = original_action(owner);
+    char path[TIG_MAX_PATH];
+    if (!action || action->palette != palette || !source_key(winner, path)
+        || action->resource != declared_source(path, NULL)) return false;
+
+    /* Someone else can still rely on this ART. Verify their winner without
+     * staging, hashing or admitting a group for the original-only actor. */
+    HdSource* held = source_held(path);
+    if (held) {
+        TigFile* stream = memcmp(held->stamp, stamp, sizeof(HdStamp)) ? NULL : hd_verified_open(winner, stamp);
+        if (stream)
+            tig_file_fclose(stream);
+        else
+            failed = true;
+    }
+    return true;
 }
 
 static void remember_original(int64_t owner, json_t* resource, int palette)
@@ -340,6 +374,11 @@ static bool room_for(size_t bytes)
     return need == 0;
 }
 
+bool hd_source_room_ready(size_t wait_bytes)
+{
+    return room_for(wait_bytes);
+}
+
 static bool reserve(size_t bytes)
 {
     if (!room_for(bytes)) return false;
@@ -360,22 +399,19 @@ static json_t* group_resource(HdManifest* root, const char* path, const char* sh
 static size_t group_charge(json_t* resource, const HdShape* shape, int palette);
 static bool group_valid_pngs(HdManifest* root, json_t* resource, int palette);
 
-HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette, bool* retryable)
+HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette, size_t* wait_bytes)
 {
-    *retryable = false;
+    *wait_bytes = 0;
     char path[TIG_MAX_PATH];
-    if (SDL_strlcpy(path, winner, sizeof(path)) >= sizeof(path)) return NULL;
-    for (char* p = path; *p; ++p)
-        *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
+    if (!source_key(winner, path)) return NULL;
     if (!declared_source(path, NULL)) return NULL;
     TigFile* stream = hd_verified_open(winner, stamp);
     if (!stream) {
         failed = true;
         return NULL;
     }
-    for (size_t k = 0; actors && k < SDL_arraysize(pins); ++k) {
-        HdSource* held = pins[k].source;
-        if (!held || held->epoch != epoch || strcmp(held->path, path)) continue;
+    HdSource* held = source_held(path);
+    if (held) {
         tig_file_fclose(stream);
         /* Detect a changed live winner before any staging/size refusal can
          * disguise it as an ordinary budget miss. Do not drop the old pin. */
@@ -423,10 +459,11 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
             json_t* resource = group_resource(&cfg.roots[i], path, sha, &shape);
             size_t requested = group_charge(resource, &shape, palette);
             if (!requested || charge > cfg.limit - requested) continue;
-            if (room_for(charge + requested))
+            size_t needed = charge + requested;
+            if (room_for(needed))
                 candidates |= UINT64_C(1) << i;
-            else
-                *retryable = true;
+            else if (!*wait_bytes || needed < *wait_bytes)
+                *wait_bytes = needed;
         }
         free(bytes);
         bytes = NULL;
@@ -454,7 +491,7 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
         if (!reserve(charge)) {
             free(s);
             s = NULL;
-            *retryable = true;
+            *wait_bytes = charge;
             goto source_budget;
         }
     }
@@ -468,7 +505,7 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
     s->fps = h[1];
     s->action = h[7];
     cfg.used += charge;
-    *retryable = false;
+    *wait_bytes = 0;
     goto done;
 source_budget:
     sequence_original(path, palette, "source resident budget or unavailable sequence");

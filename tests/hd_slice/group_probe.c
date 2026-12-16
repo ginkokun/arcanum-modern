@@ -34,6 +34,7 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "sequence")) {
         if (!strcmp(argv[2], "budget-live")) return sequence_live_budget();
         if (!strcmp(argv[2], "budget-retry")) return sequence_budget_retry();
+        if (!strcmp(argv[2], "budget-metadata-actor-retry")) return sequence_budget_actor_metadata();
         if (!strncmp(argv[2], "budget-metadata-", 16)) return sequence_budget_metadata(argv[2]);
         if (!strncmp(argv[2], "budget-", 7)) return sequence_budget_mixed(argv[2]);
         return sequence_probe(argv[2]);

@@ -25,6 +25,8 @@ def fixture(root, mode):
     for i in range(10):
         w = 1024
         h = 1024
+        if i == 2 and mode == 'budget-metadata-actor-retry':
+            h = 1023
         if i == 7:
             if mode == 'budget-too-few-victims':
                 h = 2048
@@ -77,5 +79,5 @@ def run_one(probe, mode):
 def run(probe):
     for mode in ('budget-live', 'budget-queued', 'budget-corrupt', 'budget-disappeared',
                  'budget-too-few-victims', 'budget-retry', 'budget-metadata-valid', 'budget-metadata-corrupt',
-                 'budget-metadata-art-changed'):
+                 'budget-metadata-art-changed', 'budget-metadata-actor-retry', 'budget-metadata-static-retry'):
         run_one(probe, mode)

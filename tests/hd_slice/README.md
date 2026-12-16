@@ -87,7 +87,11 @@ when their space can satisfy the requested group. Under pressure the selected
 PNGs must pass the existing capped decoder before any eviction; validation
 does not retain decoded pixels. A draw batch holds the groups it prepared
 until dispatch ends. The verified source can reload an evicted group;
-temporary capacity refusals can be retried by a new action. A separate bounded original-only action record keeps the
+temporary capacity refusals can be retried by a new action. An original-only
+actor does not reauthenticate the same unselected ART or spend newly free
+residency on it. If that path still backs a verified pin, its provenance is
+still checked. Scenery waiting on source metadata retries only when enough
+eligible room is actually available. A separate bounded original-only action record keeps the
 choice across ART cache eviction and pressure relief until an action/palette
 change or owner release. If those records saturate, active HD actor pins and
 scenery remain usable; untracked actor actions stay original until reset.
@@ -107,8 +111,10 @@ original-only owner stability after a pin slot frees, and Classic fallback when
 a pinned source changes. Mixed queued tests cover corrupt and disappearing
 images, an insufficient reclaimable total, and later admission of a different
 actor without switching the first action. A one-byte-headroom fixture checks
-sound and corrupt PNGs, plus an ART change after validation, when even source
-metadata needs reclaim. This is not
+sound and corrupt PNGs, an ART change after validation, and no repeated
+raw ART hashes at a persistent metadata limit. The same original-only actor
+cannot displace warm art when capacity returns, a new actor may admit, and
+scenery retries after sufficient capacity reappears. This is not
 device or full-game acceptance.
 
 ## Live-store smoke (synthetic only, Linux x64)

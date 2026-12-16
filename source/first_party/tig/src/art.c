@@ -146,6 +146,7 @@ typedef struct TigArtHeader {
 #ifdef ARC_HD_SLICE
     HdStamp hd_stamp;
     HdSource *hd;
+    size_t hd_wait_bytes[MAX_PALETTES];
     bool hd_tried;
 #endif
 } TigArtHeader;
@@ -5677,7 +5678,7 @@ bool tig_art_cache_entry_load(tig_art_id_t art_id, const char* path, int cache_e
 }
 
 #ifdef ARC_HD_SLICE
-static HdSource* art_hd_prepare(tig_art_id_t id, int* effective_palette, int* owner_entry)
+static HdSource* art_hd_prepare(tig_art_id_t id, int* effective_palette, int* owner_entry, int64_t owner)
 {
     int palette = *effective_palette;
     if (owner_entry) *owner_entry = -1;
@@ -5688,19 +5689,22 @@ static HdSource* art_hd_prepare(tig_art_id_t id, int* effective_palette, int* ow
     if (!hdr->palette_tbl[palette]) palette = 0;
     TigPalette *effective = tig_art_cache_entries[i].palette_tbl[palette];
     if (!effective || !hdr->palette_tbl[palette] || memcmp(effective, hdr->palette_tbl[palette], sizeof(*effective))) return NULL;
-    if (!hdr->hd_tried) {
-        bool retryable = false;
-        hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp, palette, &retryable);
-        hdr->hd_tried = !retryable;
-    }
     *effective_palette = palette;
     if (owner_entry) *owner_entry = i;
+    const char* winner = tig_art_cache_entries[i].path;
+    if (owner && hd_action_keeps_original(owner, winner, hdr->hd_stamp, palette)) return NULL;
+    if (!hdr->hd_tried && (owner || !hdr->hd_wait_bytes[palette] || hd_source_room_ready(hdr->hd_wait_bytes[palette]))) {
+        size_t wait_bytes = 0;
+        hdr->hd = hd_source_prepare(winner, hdr->hd_stamp, palette, &wait_bytes);
+        hdr->hd_wait_bytes[palette] = wait_bytes;
+        hdr->hd_tried = !wait_bytes;
+    }
     return hdr->hd;
 }
 
-HdGroup *tig_art_hd_begin(tig_art_id_t id, int palette)
+HdGroup* tig_art_hd_begin(tig_art_id_t id, int palette)
 {
-    HdSource* source = art_hd_prepare(id, &palette, NULL);
+    HdSource* source = art_hd_prepare(id, &palette, NULL, 0);
     return hd_group_pin(source,palette);
 }
 
@@ -5717,7 +5721,7 @@ void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo *b)
     bool plain = !(b->flags & ~(TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL));
     if (!plain) return; /* transient blends must not evict an active sequence */
     int i;
-    HdSource* source = art_hd_prepare(b->art_id, &p, &i);
+    HdSource* source = art_hd_prepare(b->art_id, &p, &i, owner);
     const TigArtCacheEntry* entry = i >= 0 ? &tig_art_cache_entries[i] : NULL;
     /* The Classic placeholder does not prove that the actor changed actions. */
     const char* winner = entry && strcmp(entry->path, "art\\badart.art") ? entry->path : NULL;

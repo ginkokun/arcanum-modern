@@ -258,7 +258,8 @@ static int sequence_budget_metadata(const char* mode)
 {
     bool valid = !strcmp(mode, "budget-metadata-valid");
     bool changed = !strcmp(mode, "budget-metadata-art-changed");
-    CHECK(valid || changed || !strcmp(mode, "budget-metadata-corrupt"));
+    bool static_retry = !strcmp(mode, "budget-metadata-static-retry");
+    CHECK(valid || changed || static_retry || !strcmp(mode, "budget-metadata-corrupt"));
     TigInitInfo init = { .bpp = 32, .art_file_path_resolver = family_path };
     tig_memory_init(&init);
     tig_color_init(&init);
@@ -276,11 +277,27 @@ static int sequence_budget_metadata(const char* mode)
     hd_group_release(budget_group(0)); /* intentionally leave only one byte for new source metadata */
     CHECK(hd_live_bytes() == one);
     if (changed) remove_png_on_hash = "art/part7.art"; /* remove verified ART during PNG validation */
-    HdGroup* group = tig_art_hd_begin(budget_art_id(7), 0);
+    HdGroup* group;
+    if (static_retry) {
+        HdGroup* held = budget_group(0);
+        unsigned before = hashes;
+        CHECK(!tig_art_hd_begin(budget_art_id(7), 0));
+        CHECK(hashes == before + 1);
+        for (int i = 0; i < 3; ++i) {
+            hd_group_release(budget_group(0)); /* transient borrow/release cannot free the held group */
+            CHECK(!tig_art_hd_begin(budget_art_id(7), 0));
+            CHECK(hashes == before + 1 && hd_live_bytes() == one);
+        }
+        hd_group_release(held);
+        group = tig_art_hd_begin(budget_art_id(7), 0);
+        CHECK(group && hashes > before + 1);
+    } else {
+        group = tig_art_hd_begin(budget_art_id(7), 0);
+    }
     CHECK(!remove_png_on_hash && hd_live_failed() == changed && hd_live_bytes() <= one + 1);
     if (changed) {
         CHECK(!group && hd_live_bytes() == one); /* post-validation ART change is globally fatal and cannot reclaim */
-    } else if (valid) {
+    } else if (valid || static_retry) {
         const HdImage* image = hd_group_frame(group, 0, 0);
         CHECK(image && image->w == 2048 && image->h == 2046 && image->rgba[0] == 39);
     } else {
@@ -299,5 +316,66 @@ static int sequence_budget_metadata(const char* mode)
     tig_color_exit();
     tig_memory_exit();
     printf("PASS: %s: source metadata only displaces after the selected sequence verifies\n", mode);
+    return 0;
+}
+
+static int sequence_budget_actor_metadata(void)
+{
+    TigInitInfo init = { .bpp = 32, .art_file_path_resolver = family_path };
+    tig_memory_init(&init);
+    tig_color_init(&init);
+    tig_palette_init(&init);
+    tig_art_init(&init);
+    CHECK(tig_file_repository_add(".") && hd_live_pack(true, 4096));
+    hd_group_release(budget_group(0));
+    const size_t one = hd_live_bytes();
+    hd_live_pack(false, 0);
+
+    HdManifest pack;
+    CHECK(hd_manifest_active(&pack, SDL_getenv("ARC_HD_STORE")));
+    hd_groups_configure(&pack, 1, one + 1, 64u * 1024 * 1024, 4096);
+    HdGroup* held = budget_group(0); /* no room to admit the actor's metadata or reclaim this group */
+    CHECK(hd_live_bytes() == one);
+    TigArtBlitInfo actor = { .art_id = (unsigned)TIG_ART_TYPE_CRITTER << 28, .flags = TIG_ART_BLT_PALETTE_ORIGINAL };
+    const unsigned before = hashes;
+    tig_art_prepare_actor(1, &actor);
+    const unsigned first = hashes;
+    CHECK(first == before + 1 && !hd_live_failed() && hd_live_bytes() == one);
+    for (unsigned i = 0; i < 3; ++i) {
+        actor.art_id = tig_art_id_rotation_set(actor.art_id, i);
+        tig_art_prepare_actor(1, &actor);
+        CHECK(!hd_live_failed() && hd_live_bytes() == one);
+    }
+    printf("metadata-auth first=%u repeated=%u\n", first - before, hashes - first);
+    CHECK(hashes == first); /* an original-only action must not read/hash the whole ART again */
+    hd_group_release(held);
+
+    tig_art_prepare_actor(1, &actor);
+    CHECK(hashes == first && !hd_live_failed() && hd_live_bytes() == one); /* not an action boundary */
+    tig_art_prepare_actor(2, &actor);
+    TigFile* source = tig_file_fopen("art\\part2.art", "rb");
+    HdStamp stamp;
+    CHECK(source && hd_file_stamp(source, stamp));
+    tig_file_fclose(source);
+    tig_art_select_actor(1);
+    CHECK(!hd_action_frame("art\\part2.art", stamp, 0, 0, 0) && !hd_live_failed());
+    tig_art_select_actor(2);
+    const HdImage* loaded = hd_action_frame("art\\part2.art", stamp, 0, 0, 0);
+    CHECK(loaded && loaded->w == 2048 && loaded->h == 2046 && !hd_live_failed());
+    tig_art_select_actor(0);
+
+    FILE* changed = fopen("art/part2.art", "ab");
+    CHECK(changed && fputc(0, changed) == 0 && !fclose(changed));
+    tig_art_prepare_actor(1, &actor);
+    CHECK(hd_live_failed()); /* detect the changed live winner even before native ART eviction */
+    hd_groups_configure(NULL, 0, 0, 0, 0);
+    hd_manifest_close(&pack);
+    CHECK(!hd_live_bytes());
+    tig_art_exit();
+    tig_file_exit();
+    tig_palette_exit();
+    tig_color_exit();
+    tig_memory_exit();
+    puts("PASS: original-only metadata phase does not retry, new owner can admit, verified source change fails closed");
     return 0;
 }
