@@ -20,6 +20,7 @@ HdPublication tig_video_publication(void);
 bool tig_video_hd_desired(void);
 void tig_video_hd_request(bool hd);
 bool tig_video_hd_pending(void);
+bool tig_video_hd_resize_pending(void);
 void tig_video_hd_begin(void);
 /* A rejected frame has already been presented; restore the current HD mode. */
 bool tig_video_hd_recovery_pending(void);

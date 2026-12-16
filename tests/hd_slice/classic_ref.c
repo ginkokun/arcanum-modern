@@ -85,9 +85,9 @@ static void (*gamelib_draw_func)(GameDrawInfo*);
 SectorListNode* sector_list_create(LocRect* r) { (void)r; return NULL; }
 void sector_list_destroy(SectorListNode* n) { CHECK(!n); }
 static GameInitInfo gamelib_init_info;
-static bool fixture_tactical;
-bool modern_graphics_safe(void) { return !fixture_tactical; }
-bool modern_graphics_recovery_safe(void) { return true; }
+static bool fixture_tactical, fixture_graphics_blocked;
+bool modern_graphics_recovery_safe(void) { return !fixture_graphics_blocked; }
+bool modern_graphics_safe(void) { return !fixture_tactical && modern_graphics_recovery_safe(); }
 bool location_screen_rect_to_loc_rect(TigRect* r,LocRect* l) { (void)r; *l=(LocRect){0}; return !invalid_projection; }
 bool sector_rect_from_loc_rect(LocRect* l,SectorRect* s) {
     (void)l; *s=(SectorRect){.num_rows=1,.rows={{.num_cols=1,.num_hor_tiles={1},.num_vert_tiles=1}}}; return true;
@@ -167,6 +167,7 @@ void combat_turn_based_next_subturn(void) { abort(); }
 #ifdef ARC_HD_SLICE
 #include "ops.inc"
 #include "publish.inc"
+#include "tactical_resize.inc"
 #include "target.inc"
 #endif
 
@@ -240,7 +241,10 @@ int main(int argc, char** argv) {
     }
     for(int y=0;y<HEIGHT;y++) CHECK(padded[y][WIDTH]==0xabababab && padded[y][WIDTH+1]==0xabababab);
 #ifdef ARC_HD_SLICE
-    if (!work_test && !pixel_fault && !pick_fault) test_targets();
+    if (!work_test && !pixel_fault && !pick_fault) {
+        test_targets();
+        test_tactical_resize();
+    }
 #endif
     tig_rect_exit(); SDL_DestroyTexture(tig_video_state.texture); SDL_DestroyRenderer(r);
     SDL_DestroySurface(output); SDL_DestroySurface(tig_video_state.surface); SDL_DestroySurface(panel.surface);
