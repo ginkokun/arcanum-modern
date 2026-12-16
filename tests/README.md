@@ -168,7 +168,7 @@ zoom/startup checks in its own Deck CI step.
 | `test_quickslot_hints.py` | The extracted hints now call `tr` without a translation stub. |
 | `test_tutorial_content.py` | Builds the real tutorial pack from sector and script inputs under `resources/tutorial`, not synthetic data. |
 | `test_uap_startup.py` | Reads the absent source file `source/src/ui/modern_uap_startup.c`. |
-| `test_world_zoom.py` | S3 pairs world zoom with its six-display regression. |
+| `test_world_zoom.py` | S3 keeps six-display startup zoom; S7 exercises synthetic 1280×720 round trips and wheel zoom in both builds. |
 | `test_written_books.py` | The extracted book UI needs the missing `text_line_height` helper. |
 
 ## Changed-line formatting

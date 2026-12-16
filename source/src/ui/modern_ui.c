@@ -2279,7 +2279,8 @@ static bool creation_menu_action(int action)
 /* Zoom affects the world raster only; native fonts and controls retain their density. */
 static bool hud_region(float x,float y);
 static int zoom_base_width,zoom_base_height;
-static float world_zoom=1,zoom_anchor_x=.5f,zoom_anchor_y=.5f;
+static float world_zoom = 1, zoom_factor = 1, zoom_anchor_x = .5f, zoom_anchor_y = .5f;
+static int zoom_failed_width, zoom_failed_height;
 static bool zoom_pending, zoom_started;
 #ifdef ARC_BENCH_SCENARIO_LINUX
 float modern_ui_bench_zoom(void)
@@ -2411,6 +2412,13 @@ void modern_follow_camera_tick(void)
     }
 }
 
+static float world_zoom_clamp(float zoom)
+{
+    float minimum = fmaxf(.5f, fmaxf(zoom_base_width / 4096.0f, zoom_base_height / 4096.0f));
+    float maximum = fminf(zoom_base_width / 800.0f, zoom_base_height / 600.0f);
+    return fmaxf(minimum, fminf(maximum, zoom));
+}
+
 static void world_zoom_sync(void)
 {
     if (!window) return;
@@ -2425,30 +2433,42 @@ static void world_zoom_sync(void)
     scale=fminf(scale,fminf(4096.0f/output_width,4096.0f/output_height));
     zoom_base_width=(int)lroundf(output_width*scale);
     zoom_base_height=(int)lroundf(output_height*scale);
-    float minimum=fmaxf(.5f,fmaxf(zoom_base_width/4096.0f,zoom_base_height/4096.0f));
-    float maximum=fminf(zoom_base_width/800.0f,zoom_base_height/600.0f);
-    /* Seed only the first valid world frame. Modal UI, F9 and subsequent
-     * resizes must not replace a player's wheel setting with the default. */
+    /* D-26: resize clamps the effective zoom, not the player's wheel setting. */
     if (active) {
-        if (!zoom_started) {
-            world_zoom = zoom_base_height / 720.0f;
-            zoom_started = true;
+        zoom_started = true;
+        world_zoom = world_zoom_clamp((zoom_base_height / 720.0f) * zoom_factor);
+    }
+    float zoom = active ? world_zoom : 1;
+    int width = (int)lroundf(zoom_base_width / zoom), height = (int)lroundf(zoom_base_height / zoom);
+    if (width == hrp_iso_window_width_get() && height == hrp_iso_window_height_get()) {
+        zoom_failed_width = zoom_failed_height = 0;
+    } else {
+        /* Do not retry the same failed resize every frame. A different target
+         * or another wheel action may try again without losing the setting. */
+        if (width != zoom_failed_width || height != zoom_failed_height) {
+            float ax = active && zoom_pending ? zoom_anchor_x : .5f;
+            float ay = active && zoom_pending ? zoom_anchor_y : .5f;
+            if (modern_world_resize(width, height, ax, ay)) {
+                zoom_failed_width = zoom_failed_height = 0;
+            } else {
+                zoom_failed_width = width;
+                zoom_failed_height = height;
+                SDL_Log("World zoom: unable to resize framebuffer");
+            }
         }
-        world_zoom = fmaxf(minimum, fminf(maximum, world_zoom));
+        if (active && zoom_failed_width) {
+            /* The retained raster fits the drawable on its tighter axis. Keep
+             * the result in the same normalized units as the zoom limits. */
+            float fit_x = (float)output_width / hrp_iso_window_width_get();
+            float fit_y = (float)output_height / hrp_iso_window_height_get();
+            world_zoom = scale * fminf(fit_x, fit_y);
+        }
     }
-    float zoom=active?world_zoom:1;
-    int width=(int)lroundf(zoom_base_width/zoom),height=(int)lroundf(zoom_base_height/zoom);
-    if(width==hrp_iso_window_width_get() && height==hrp_iso_window_height_get()) {zoom_pending=false;return;}
-    float ax=active && zoom_pending?zoom_anchor_x:.5f,ay=active && zoom_pending?zoom_anchor_y:.5f;
-    if(!modern_world_resize(width,height,ax,ay)) {
-        world_zoom=(float)zoom_base_width/hrp_iso_window_width_get();
-        SDL_Log("World zoom: unable to resize framebuffer");
-    }
-    zoom_pending=false;
+    zoom_pending = false;
 }
 static bool world_zoom_event(SDL_Event* event)
 {
-    if(event->type!=SDL_EVENT_MOUSE_WHEEL || !world_zoom_allowed() || native_panel())return false;
+    if (event->type != SDL_EVENT_MOUSE_WHEEL || !zoom_started || !world_zoom_allowed() || native_panel()) return false;
     int w,h;SDL_GetWindowSize(window,&w,&h);if(w<=0 || h<=0)return false;
     float x=event->wheel.mouse_x/w,y=event->wheel.mouse_y/h;
     if(hud_region(x*canvas_w,y*canvas_h))return true;
@@ -2459,9 +2479,14 @@ static bool world_zoom_event(SDL_Event* event)
     if(x<0 || x>1 || y<0 || y>1)return true;
     float delta=event->wheel.y;
     if(event->wheel.direction==SDL_MOUSEWHEEL_FLIPPED)delta=-delta;
-    float minimum=fmaxf(.5f,fmaxf(zoom_base_width/4096.0f,zoom_base_height/4096.0f));
-    float maximum=fminf(zoom_base_width/800.0f,zoom_base_height/600.0f);
-    world_zoom=fmaxf(minimum,fminf(maximum,world_zoom*powf(1.12f,fmaxf(-8,fminf(8,delta)))));
+    if (delta == 0) return true;
+    /* A failed resize can leave the visible zoom outside the allowed range.
+     * Clamping a wheel step must not move opposite to that step. */
+    float next = world_zoom_clamp(world_zoom * powf(1.12f, fmaxf(-8, fminf(8, delta))));
+    if (delta > 0 ? next <= world_zoom : next >= world_zoom) return true;
+    zoom_factor = next / (zoom_base_height / 720.0f);
+    world_zoom = next;
+    zoom_failed_width = zoom_failed_height = 0;
     zoom_anchor_x=fmaxf(0,fminf(1,x));zoom_anchor_y=fmaxf(0,fminf(1,y));zoom_pending=true;
     return true;
 }
