@@ -321,6 +321,16 @@ class RouteProbe(unittest.TestCase):
             for row in probe_rows(result=result):
                 evidence.event(row)
             evidence.finish(int(result != "arrived"))
+        for movement in ({"goal_active": True}, {"tile": probe.TILES[1]}, {"offsets": [1, 0]},
+                         {"origin": [0, 0]}, {"dialog": True}, {"autosave_busy": True},
+                         {"game_time": [600, 1099]}):
+            with self.subTest(refused_with=movement):
+                rows = probe_rows(result="refused")
+                rows[-2].update(movement)
+                evidence = probe.Receipt(HEAD, {}, OLD_METADATA)
+                with self.assertRaises(build.guard.Blocked):
+                    for row in rows:
+                        evidence.event(row)
         for index, change in ((2, {"tile": [1, 1]}), (6, {"tile": probe.TILES[-1]}),
                               (7, {"offsets": [0, -1]}), (7, {"elapsed_ms": 60000}),
                               (8, {"save_invoked": True}), (8, {"keyboard": 1})):

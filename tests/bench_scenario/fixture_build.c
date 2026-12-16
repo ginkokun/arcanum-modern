@@ -41,6 +41,9 @@ static int scenario_condition, walk_goal, preview_ok = 1, save_ok = 1,
                                           save_count, walk_count, existing;
 static bool in_dialog, autosave, active_combat, selected, dead, blocked, autosave_request, input;
 static int64_t actor_tile, origin_x, origin_y;
+static int actor_offset_x, order_effect;
+static bool invalid_view;
+static unsigned elapsed_game_ms = 1245;
 typedef struct {
     const char* reason;
     int unclamped_steps, expanded, width, height, elapsed_ms;
@@ -84,7 +87,7 @@ static void object_list_location(int64_t loc, int flags, ObjectList* l)
 }
 static void object_list_destroy(ObjectList* l) { assert(l); }
 static bool obj_type_is_critter(int type) { return type == OBJ_TM_CRITTER; }
-static bool scenario_ok(void) { return !input; }
+static bool scenario_ok(void) { return !input && !autosave_request; }
 static bool scenario_mode(void) { return !input; }
 static bool scroll_bench_active(void) { return false; }
 static uint64_t scenario_now(void) { return probe_clock; }
@@ -111,12 +114,12 @@ static int obj_field_int32_get(int64_t obj, int field)
     }
 
     assert(obj == 1 && (field == OBJ_F_OFFSET_X || field == OBJ_F_OFFSET_Y));
-    return 0;
+    return field == OBJ_F_OFFSET_X ? actor_offset_x : 0;
 }
 static int map_current_map(void) { return 16; }
 static int intgame_mode_get(void) { return scenario_condition; }
 static int script_story_state_get(void) { return 4; }
-static DateTime sub_45A7C0(void) { return (DateTime) { 341, 1245 }; }
+static DateTime sub_45A7C0(void) { return (DateTime) { 341, elapsed_game_ms }; }
 static int modern_followers_get(int64_t* f, int n)
 {
     assert(f && n == 128);
@@ -165,7 +168,7 @@ static void location_origin_get(int64_t* x, int64_t* y)
     *x = origin_x;
     *y = origin_y;
 }
-static int hrp_iso_window_width_get(void) { return 1720; }
+static int hrp_iso_window_width_get(void) { return invalid_view ? 3440 : 1720; }
 static int hrp_iso_window_height_get(void) { return 720; }
 static float modern_ui_bench_zoom(void) { return 2.0f; }
 static bool anim_preview_path(int64_t actor, int64_t dst, bool adjacent,
@@ -186,6 +189,17 @@ static bool anim_goal_move_to_tile(int64_t actor, int64_t dst)
     assert(actor == 1 && dst && (!scan_tiles || preview_ordinal == 4));
     ordered = dst;
     ++walk_count;
+    if (!save_ok) {
+        if (order_effect == 1) ++elapsed_game_ms;
+        if (order_effect == 2) walk_goal = 1;
+        if (order_effect == 3) actor_tile = dst;
+        if (order_effect == 4) actor_offset_x = 1;
+        if (order_effect == 5) in_dialog = true;
+        if (order_effect == 6) input = true;
+        if (order_effect == 7) autosave_request = true;
+        if (order_effect == 8) ++origin_x;
+        if (order_effect == 9) invalid_view = true;
+    }
     return save_ok;
 }
 static void tig_file_list_create(TigFileList* f, const char* pattern)
@@ -373,6 +387,49 @@ int main(void)
         assert(walk_count == (int)orders + 1);
     }
     assert(save_count == previous_saves);
+
+    // A native false can leave live state different from the pre-order
+    // snapshot. Only effect 1 remains a safe, actual native refusal.
+    save_ok = 0;
+    refusals = 0;
+    for (order_effect = 1; order_effect <= 9; ++order_effect) {
+        const int prior_orders = walk_count;
+        FixtureState before_order;
+        RouteProbe rejected = { .expected_map = 16 };
+        completed = false;
+        preview_ordinal = 0;
+        state(before, 242860, -3487680, false);
+        assert(fixture_state(&before_order));
+        assert(!route_probe_step(&rejected, &before_order, sec, 120 * sec, &completed));
+        probe_clock = 4 * sec;
+        const char* stopped = route_probe_step(&rejected, &before_order, probe_clock, 120 * sec, &completed);
+        assert(walk_count == prior_orders + 1 && !completed);
+        if (order_effect == 1)
+            assert(!strcmp(stopped, "route_probe_order_refused"));
+        else
+            assert(stopped && !route_probe_valid_stop(stopped));
+        state(before, 242860, -3487680, false);
+        actor_offset_x = 0;
+        in_dialog = input = autosave_request = invalid_view = false;
+    }
+    scan_tiles = false;
+    for (order_effect = 1; order_effect <= 9; ++order_effect) {
+        const int prior_orders = walk_count;
+        FixtureBuild rejected = { .expected_map = 16 };
+        completed = false;
+        state(before, 242860, -3487680, false);
+        assert(!tick(&rejected, sec, &completed));
+        const char* stopped = tick(&rejected, 4 * sec, &completed);
+        assert(stopped && walk_count == prior_orders + 1 && !completed && save_count == previous_saves);
+        if (order_effect == 1) {
+            assert(!strcmp(stopped, "fixture_order_refused"));
+            assert(rejected.last.time.milliseconds == elapsed_game_ms);
+        } else {
+            assert(!fixture_valid_stop(stopped));
+        }
+        actor_offset_x = 0;
+        in_dialog = input = autosave_request = invalid_view = false;
+    }
     puts("{\"fixture_parser\":\"pass\",\"guarded_path_and_save\":\"pass\","
          "\"bounded_gate\":\"pass\",\"game_launched\":false}");
 }

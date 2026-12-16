@@ -105,6 +105,15 @@ static bool fixture_stationary(const FixtureState* a, const FixtureState* b)
         && a->tile == b->tile && a->origin_x == b->origin_x && a->origin_y == b->origin_y;
 }
 
+// Native Move may alter actor/goal state before returning false. Only a
+// fresh safe, stationary snapshot can attest refusal without movement.
+static bool fixture_confirm_refused_order(const FixtureState* before, FixtureState* after)
+{
+    return scenario_ok() && scenario_mode() && fixture_state(after) && after->ready && !scroll_bench_active()
+        && hrp_iso_window_width_get() == 1720 && hrp_iso_window_height_get() == 720 && modern_ui_bench_zoom() == 2.0f
+        && fixture_same_world(before, after) && fixture_stationary(before, after);
+}
+
 static void fixture_emit(const char* event, const FixtureState* s, int path_length)
 {
     printf("ARC_FIXTURE {\"event\":\"%s\",\"tile\":[%" PRId64 ",%" PRId64 "],"
@@ -195,7 +204,14 @@ static const char* fixture_build_step(FixtureBuild* build, const FixtureState* s
         if (now - build->phase_at < FIXTURE_STILL_NS) return NULL;
         int count;
         const char* refusal = fixture_walk(s->actor, target, &count, &build->preview);
-        if (refusal) return refusal;
+        if (refusal) {
+            if (!strcmp(refusal, "fixture_order_refused")) {
+                FixtureState after;
+                if (!fixture_confirm_refused_order(s, &after)) return "fixture_unverified_order_refusal";
+                build->last = after;
+            }
+            return refusal;
+        }
         fixture_emit("walk_order", s, count);
         break;
     }

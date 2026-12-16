@@ -13,11 +13,11 @@
 #include <sys/stat.h>
 #include <time.h>
 
-#include "bench_scenario_fixture.inc"
-
 static bool scenario_ok(void);
 static bool scenario_mode(void);
 static uint64_t scenario_now(void);
+
+#include "bench_scenario_fixture.inc"
 #include "bench_scenario_route_probe.inc"
 
 typedef struct {
@@ -330,8 +330,9 @@ static bool scenario_tick(void)
             if (!scenario.error) scenario.error = problem;
             return !scenario.error && !scenario.completed;
         }
-        scenario.error = fixture_build_step(&scenario.fixture, &state, scenario_now(), scenario.fixture_token,
+        const char* problem = fixture_build_step(&scenario.fixture, &state, scenario_now(), scenario.fixture_token,
             &scenario.completed);
+        if (!scenario.error) scenario.error = problem;
         return !scenario.error && !scenario.completed;
     }
     const ScenarioStep* step = &scenario.plan.steps[scenario.index];

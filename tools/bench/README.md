@@ -252,13 +252,17 @@ probe / end` plan in the owned fixture copy. It records four read-only
 ordinary previews in the declared order: `90228 84144`, `90228 84141`,
 `90227 84145`, `90228 84145`. Blocking, occupancy and bounded native trace
 (reason, full/pre-clamp count where available, expanded grid and elapsed
-time) are evidence only. The first true native preview authorizes exactly one
-ordinary Move goal to its original final tile. The normal animation graph
+time) are evidence only. The native movement trace describes the last
+actual `path_make` invocation for this actor, not a replan count; it may be
+`not_run` when no invocation occurred. The first true native preview
+authorizes exactly one ordinary Move goal to its original final tile. The normal animation graph
 owns short-segment replanning; the probe does not replay, reissue or add
 waypoints. If all previews return false, no order is issued. If the one order
 is accepted, the probe observes for at most 60 seconds and proves arrival
 only at the target tile with zero offsets, no active goal and all original
-ownership, gameplay-HD and safety checks still valid. The observation never
+ownership, gameplay-HD and safety checks still valid. A false native Move
+return is a verified refusal only after a fresh safe, stationary observation
+of the live actor and world; otherwise the attempt is invalid. The observation never
 saves, allows autosave, injects input, compares timings or enters S5.
 
 After independent exact-head review, green Deck CI and an exact merged-SHA

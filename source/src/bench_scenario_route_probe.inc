@@ -117,7 +117,11 @@ static const char* route_probe_step(RouteProbe* probe, const FixtureState* s, ui
             LOCATION_GET_X(probe->target), LOCATION_GET_Y(probe->target), accepted ? "true" : "false");
         fflush(stdout);
         if (!accepted) {
-            route_probe_sample("result", &rechecked, 0, "refused", &trace);
+            FixtureState after;
+            const uint64_t refused_at = scenario_now();
+            if (refused_at < ordered_at || refused_at >= deadline) return "route_probe_time_limit";
+            if (!fixture_confirm_refused_order(&rechecked, &after)) return "route_probe_unverified_refusal";
+            route_probe_sample("result", &after, 0, "refused", &trace);
             return "route_probe_order_refused";
         }
         return NULL;

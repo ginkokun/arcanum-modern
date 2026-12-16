@@ -103,7 +103,8 @@ class Receipt:
             exact = row["tile"] == order["tile"] and row["offsets"] == [0, 0] and not row["goal_active"]
             timely = row["elapsed_ms"] < 60000
             valid = {"refused": not order["accepted"] and row["elapsed_ms"] == 0 and not row["goal_active"]
-                                and row["tile"] == author.SEED and row["offsets"] == [0, 0],
+                                and row["tile"] == author.SEED and row["offsets"] == [0, 0]
+                                and row["origin"] == load["origin"],
                      "arrived": order["accepted"] and exact and timely,
                      "timeout": order["accepted"] and not timely,
                      "wrong_arrival": order["accepted"] and not exact and timely and not row["goal_active"]}
