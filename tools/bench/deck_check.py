@@ -301,6 +301,10 @@ def late_exit(path):
 def observe_exit(record, private_log):
     if "engine_exit" not in record and record.get("own_stop_requested"):
         if (row := late_exit(private_log)) is not None:
+            # This scan cannot attest identity or a still-active alignment. Keep
+            # terminal status and counters, not the unverified route diagnostic.
+            if row.pop("align_mismatch", None) is not None:
+                record["align_mismatch_provenance"] = "not_retained_unverified_late_exit"
             record["engine_exit"] = row
             record["engine_exit_observed"] = "after_driver_stop_request"
     row = record.get("engine_exit")

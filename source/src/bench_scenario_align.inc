@@ -12,6 +12,12 @@ typedef struct {
     unsigned count, next;
     int64_t x, y, target_x, target_y, min_x, max_x, min_y, max_y;
     uint64_t start, progress, deadline;
+    struct {
+        unsigned route_step;
+        ScrollDirection direction;
+        ScrollBenchStep predicted, observed;
+        ScrollBenchObservation native;
+    } mismatch;
 } ScenarioAlign;
 
 static uint64_t scenario_now(void);
@@ -173,7 +179,8 @@ static const char* scenario_align_tick(ScenarioAlign* align, int64_t x, int64_t 
 
     ScrollDirection direction = (ScrollDirection)align->route[align->next];
     ScrollBenchStep step = align->steps[direction];
-    ScrollBenchResult result = scroll_bench_step(direction, step);
+    ScrollBenchObservation observation;
+    ScrollBenchResult result = scroll_bench_step(direction, step, &observation);
     if (result == SCROLL_BENCH_UNAVAILABLE) return "align_scroll_unavailable";
 
     int64_t moved_x, moved_y;
@@ -183,7 +190,14 @@ static const char* scenario_align_tick(ScenarioAlign* align, int64_t x, int64_t 
     if (moved_x == x && moved_y == y) return "align_edge_blocked";
     if (moved_x < align->min_x || moved_x > align->max_x || moved_y < align->min_y || moved_y > align->max_y)
         return "align_overshoot";
-    if (moved_x != x + step.x || moved_y != y + step.y) return "align_wrong_step";
+    if (moved_x != x + step.x || moved_y != y + step.y) {
+        align->mismatch.route_step = align->next + 1;
+        align->mismatch.direction = direction;
+        align->mismatch.predicted = step;
+        align->mismatch.observed = (ScrollBenchStep) { (int)(moved_x - x), (int)(moved_y - y) };
+        align->mismatch.native = observation;
+        return "align_wrong_step";
+    }
     align->x = moved_x;
     align->y = moved_y;
     align->progress = now;
@@ -193,4 +207,26 @@ static const char* scenario_align_tick(ScenarioAlign* align, int64_t x, int64_t 
         if (!*done) return "align_wrong_reference";
     }
     return NULL;
+}
+
+enum { SC_ALIGN_MISMATCH_RECEIPT_BYTES = 512 };
+
+static void scenario_align_format_mismatch(const ScenarioAlign* align, char receipt[SC_ALIGN_MISMATCH_RECEIPT_BYTES])
+{
+    const ScrollBenchObservation* native = &align->mismatch.native;
+    const char* branches[] = { "none", "unlimited", "inside_perception", "toward_anchor",
+        "perception_boundary", "perception_blocked" };
+    char requested[32] = "null";
+    if (native->branch != SCROLL_BENCH_NATIVE_NONE && native->branch != SCROLL_BENCH_NATIVE_BLOCKED) {
+        snprintf(requested, sizeof(requested), "[%d,%d]", native->requested.x, native->requested.y);
+    }
+    int length = snprintf(receipt, SC_ALIGN_MISMATCH_RECEIPT_BYTES,
+        ",\"align_mismatch\":{\"route_step\":%u,\"direction\":%d,\"native_branch\":\"%s\","
+        "\"predicted\":[%d,%d],\"observed\":[%d,%d],\"effective_distance\":%d,"
+        "\"horizontal_limit\":%s,\"vertical_limit\":%s,\"requested\":%s}",
+        align->mismatch.route_step, (int)align->mismatch.direction, branches[native->branch],
+        align->mismatch.predicted.x, align->mismatch.predicted.y,
+        align->mismatch.observed.x, align->mismatch.observed.y, native->effective_distance,
+        native->horizontal_limit ? "true" : "false", native->vertical_limit ? "true" : "false", requested);
+    if (length < 0 || length >= SC_ALIGN_MISMATCH_RECEIPT_BYTES) receipt[0] = '\0';
 }

@@ -104,6 +104,32 @@ class Evidence(unittest.TestCase):
         self.assertEqual(fixture.compare(result, self.accepted(events(loaded=(242861, -3487680)))),
                          [{"action": "*", "field": "loaded_origin"}])
 
+    def test_native_mismatch_is_bounded_and_only_an_invalid_alignment_exit(self):
+        mismatch = {"route_step": 28, "direction": 7, "native_branch": "perception_boundary",
+                    "predicted": [24, 12], "requested": [0, 12], "observed": [0, 12],
+                    "effective_distance": 8, "horizontal_limit": True, "vertical_limit": False}
+        invalid = outcome("invalid", "align_wrong_step")
+        row = invalid | {"align_mismatch": mismatch}
+        record = {"steps": []}
+        receipt = fixture.Receipt(SCENARIO, HEAD, record)
+        with self.assertRaisesRegex(ValueError, "engine stopped: align_wrong_step"):
+            receipt.feed(payload([*events()[:6], row]))
+        self.assertEqual(record["engine_exit"], row)
+        self.assertEqual(record["steps"], [])
+        self.assertEqual(record["engine_exit_observed"], "before_driver_stop")
+        with self.assertRaisesRegex(ValueError, "outside active alignment"):
+            self.accepted([identity(), row])
+        for bad in (outcome("scenario_exit") | {"align_mismatch": mismatch},
+                    outcome("invalid", "align_edge_blocked") | {"align_mismatch": mismatch},
+                    *[invalid | {"align_mismatch": mismatch | change} for change in (
+                        {"route_step": 0}, {"direction": 8}, {"direction": True},
+                        {"observed": [2049, 0]}, {"observed": [24, 12]}, {"observed": [0, 0]},
+                        {"requested": None}, {"requested": [True, 12]}, {"horizontal_limit": 1},
+                        {"effective_distance": -1}, {"native_branch": "unknown"}, {"actor": 1})]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                fixture.validate_exit(bad)
+        fixture.validate_exit(invalid)  # Historical receipts were emitted without a payload.
+
     def test_invalid_plan_does_not_render_partial_script(self):
         spec = json.loads(driver.ACTIONS.read_bytes())
         for change in ({"version": True}, {"extra": 0}, {"settle_s": 31}, {"fixture_manifest_sha256": "0"*64},
@@ -260,6 +286,24 @@ class OwnedRun(unittest.TestCase):
         self.assertFalse(report["runs"][0]["scenario_exit_verified"])
         self.assertTrue(report["runs"][0]["copy_tree"]["valid"])
         self.assertEqual(report["blocker"], report["runs"][0]["problem"])
+
+    def test_late_exit_without_verified_identity_or_alignment_strips_mismatch(self):
+        mismatch = {"route_step": 28, "direction": 7, "native_branch": "perception_boundary",
+                    "predicted": [24, 12], "requested": [0, 12], "observed": [0, 12],
+                    "effective_distance": 8, "horizontal_limit": True, "vertical_limit": False}
+        terminal = outcome("invalid", "align_wrong_step", key=2, mouse=1)
+        rows = [identity() | {"build_sha": "b" * 40}, terminal | {"align_mismatch": mismatch}]
+        report = self.simulate([payload(rows)])
+        self.assertEqual(self.created, 1)
+        run = report["runs"][0]
+        self.assertEqual(run["engine_exit"], terminal)
+        self.assertEqual(run["engine_exit_observed"], "after_driver_stop_request")
+        self.assertEqual(run["align_mismatch_provenance"], "not_retained_unverified_late_exit")
+        self.assertTrue(run["own_stop_before_terminal_read"])
+        self.assertEqual(run["cleanup"], "verified")
+        self.assertIn("mismatch", run["problem"])
+        self.assertFalse(run["scenario_exit_verified"])
+        self.assertNotIn("termination_class", run)
 
     def test_primary_failures_and_stop_attribution(self):
         for camera_error, tree_error, cleanup_error in product((False, True), repeat=3):

@@ -160,20 +160,16 @@ with tempfile.TemporaryDirectory(prefix="mrv839-no-assets-") as directory:
 
     scrolling = SCROLL.with_suffix(".c").read_text()
     native_start = scrolling.index("void scroll_start(int direction)\n{")
-    native_end = scrolling.index("    // Manual control uses", native_start)
-    native = scrolling[native_start:native_end] + "}\n"
+    native_end = scrolling.index("\n}\n", native_start) + len("\n}\n")
+    native = scrolling[native_start:native_end]
     bridge_start = scrolling.index("bool scroll_bench_steps(")
     bridge = scrolling[bridge_start:scrolling.index("#endif", bridge_start)]
-    # Only the native rate gate and ordinary no-distance-limit branch are
-    # run here; the bench scenario fixture above tests clipping/error handling.
-    for decl in ("TigArtFrameData art_frame_data;", "int64_t center_x;", "int64_t center_y;",
-                 "int viewport_center_x;", "int viewport_center_y;", "int hor;", "int vert;",
-                 "bool blocked;", "int64_t viewport_center_loc;", "int rot;"):
-        assert decl in native
-        native = native.replace(f"    {decl}\n", "")
+    diagnostic = scrolling[scrolling.index("static bool scroll_bench_record_rate;"):
+                           scrolling.index("bool scroll_bench_active(void)")]
     rate_case = Path(__file__).with_name("scroll_rate.c").read_text()
     fixture.write_text(prefix + scroll_api + '#define ARC_BENCH_SCENARIO_LINUX 1\n'
-                       + rate_case.replace("/* NATIVE SCROLL START */", native).replace("/* BENCH BRIDGE */", bridge))
+                       + rate_case.replace("/* OBSERVATION */", diagnostic).replace("/* NATIVE SCROLL START */", native)
+                         .replace("/* BENCH BRIDGE */", bridge))
     subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(SCROLL.parent), str(fixture), "-o", str(run)], check=True)
     subprocess.run([run], check=True)
