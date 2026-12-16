@@ -11,5 +11,8 @@ void modern_autosave_before_combat(void);
 void modern_autosave_after_combat(void);
 void modern_autosave_before_map_change(void);
 void modern_autosave_tick(void);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool modern_autosave_bench_busy(void);
+#endif
 
 #endif

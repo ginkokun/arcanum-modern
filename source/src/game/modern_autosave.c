@@ -23,6 +23,13 @@
 static bool autosave_pending;
 static bool autosave_running;
 static tig_timestamp_t autosave_requested_at;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool modern_autosave_bench_busy(void)
+{
+    return autosave_pending || autosave_running;
+}
+#endif
+
 static const char autosave_digits[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 static const char autosave_stage[] = "MdrnAuto";
 static const char* autosave_extensions[] = { ".tfaf", ".tfai", ".bmp" };

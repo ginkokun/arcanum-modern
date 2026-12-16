@@ -3,10 +3,16 @@
 #include "bench_scenario_align.inc"
 #include "bench_scenario_parse.inc"
 #include "game/modern_save_directory.h"
+#include "game/modern_world_updates.h"
+#include "game/obj_pool.h"
+#include "ui/follower_ui.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <sys/stat.h>
 #include <time.h>
+
+#include "bench_scenario_fixture.inc"
 
 typedef struct {
     BenchScenarioCounts graphics;
@@ -18,13 +24,15 @@ typedef struct {
 
 static struct {
     ScenarioPlan plan;
-    bool enabled, load_started, started, completed, phase_active;
+    bool enabled, load_started, started, completed, phase_active, fixture_build;
     const char* error;
     char sha[65];
     uint64_t deadline, until, menu_generation;
     unsigned index;
     ScenarioSample before, base;
     ScenarioAlign align;
+    FixtureBuild fixture;
+    char fixture_token[65];
     SDL_Window* window;
     SDL_DisplayID display;
     float hz;
@@ -60,7 +68,10 @@ static bool scenario_file(const char* path)
         size += (size_t)count;
     }
     close(fd);
-    if ((off_t)size != status.st_size || !scenario_parse(bytes, size, &scenario.plan)) return false;
+    if ((off_t)size != status.st_size) return false;
+    bool parsed = scenario.fixture_build ? scenario_fixture_parse(bytes, size, &scenario.plan)
+                                         : scenario_parse(bytes, size, &scenario.plan);
+    if (!parsed) return false;
     rw_sha256(bytes, size, digest);
     for (size_t i = 0; i < sizeof(digest); ++i)
         snprintf(scenario.sha + i * 2, 3, "%02x", (unsigned)digest[i]);
@@ -82,12 +93,21 @@ static bool scenario_before_load(void);
 static bool scenario_begin(int argc, char** argv)
 {
     const char* path = getenv("ARC_BENCH_SCENARIO");
-    if (!path) return true;
+    const char* fixture_mode = getenv("ARC_BENCH_FIXTURE_BUILD");
+    const char* fixture_map = fixture_mode ? getenv("ARC_BENCH_FIXTURE_SEED_MAP") : NULL;
+    if (!path && !fixture_mode) return true;
     scenario.enabled = true;
+    scenario.fixture_build = fixture_mode != NULL;
     uint64_t start = scenario_now();
     scenario.deadline = start + UINT64_C(120000000000);
     if (!start)
         scenario.error = "monotonic_clock_unavailable";
+    else if (scenario.fixture_build
+        && (strcmp(fixture_mode, "1") != 0 || !path || strcmp(path, "/run/bench-scenario") != 0
+            || !fixture_parse_token(getenv("ARC_BENCH_FIXTURE_TOKEN")) || !fixture_map
+            || !scenario_number(&fixture_map, &scenario.fixture.expected_map) || *fixture_map
+            || scenario.fixture.expected_map <= 0))
+        scenario.error = "fixture_owned_entry_required";
     else if (!scenario_file(path))
         scenario.error = "invalid_scenario_file";
     else if (argc != 2 || strcmp(argv[1], "--renaissance-launcher") != 0)
@@ -97,8 +117,11 @@ static bool scenario_begin(int argc, char** argv)
         scenario.error = "input_payload_logging_not_allowed";
     else if (!scenario_fixture())
         scenario.error = "isolated_fixture_marker_required";
-    else
+    else {
+        if (scenario.fixture_build)
+            memcpy(scenario.fixture_token, getenv("ARC_BENCH_FIXTURE_TOKEN"), sizeof(scenario.fixture_token));
         bench_scenario_arm(scenario_before_load);
+    }
     return !scenario.error;
 }
 
@@ -155,9 +178,9 @@ static bool scenario_mode(void)
         scenario.window = win;
         scenario.display = id;
         scenario.hz = mode->refresh_rate;
-        printf("ARC_SCENARIO {\"event\":\"identity\",\"build_sha\":\"%s\",\"scenario_sha256\":\"%s\","
+        printf("%s {\"event\":\"identity\",\"build_sha\":\"%s\",\"scenario_sha256\":\"%s\","
                "\"driver\":\"x11\",\"mode\":[3440,1440,%.9g],\"window\":[3440,1440]}\n",
-            ARC_BENCH_SCENARIO_SHA, scenario.sha, (double)scenario.hz);
+            scenario.fixture_build ? "ARC_FIXTURE" : "ARC_SCENARIO", ARC_BENCH_SCENARIO_SHA, scenario.sha, (double)scenario.hz);
         fflush(stdout);
     }
     return true;
@@ -178,7 +201,7 @@ static bool scenario_before_load(void)
     scenario.load_started = true;
     scenario_sample(&scenario.before);
     scenario.menu_generation = scenario.before.graphics.generation;
-    scenario_emit_boundary("step_start", "load", &scenario.before);
+    if (!scenario.fixture_build) scenario_emit_boundary("step_start", "load", &scenario.before);
     return true;
 }
 
@@ -188,6 +211,19 @@ static int scenario_exit(void)
     uint64_t keys, buttons;
     bench_scenario_inputs(&keys, &buttons);
     if (scenario.completed) scenario_ok();
+    if (scenario.fixture_build) {
+        bool complete = scenario.completed && !scenario.error && scenario.fixture.saved && !keys && !buttons;
+        bool stopped = !scenario.fixture.save_invoked && !keys && !buttons && fixture_valid_stop(scenario.error);
+        printf("ARC_FIXTURE {\"event\":\"exit\",\"outcome\":\"%s\",\"reason\":\"%s\","
+               "\"keyboard\":%" PRIu64 ",\"mouse_buttons\":%" PRIu64 ",\"save_invoked\":%s,\"save_success\":%s}\n",
+            complete ? "fixture_built" : stopped ? "fixture_stopped"
+                                                 : "invalid",
+            complete ? "end" : scenario.error ? scenario.error
+                                              : "fixture_engine_exited_early",
+            keys, buttons, scenario.fixture.save_invoked ? "true" : "false", scenario.fixture.saved ? "true" : "false");
+        fflush(stdout);
+        return complete ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     free(scenario.align.route);
     scenario.align.route = NULL;
     char mismatch[SC_ALIGN_MISMATCH_RECEIPT_BYTES] = "";
@@ -226,7 +262,7 @@ static bool scenario_tick(void)
             return false;
         }
         scenario.base = now;
-        scenario_emit_boundary("step_end", "load", &now);
+        if (!scenario.fixture_build) scenario_emit_boundary("step_end", "load", &now);
         scenario.index = 1;
         scenario.started = true;
     }
@@ -235,6 +271,16 @@ static bool scenario_tick(void)
         return false;
     }
 
+    if (scenario.fixture_build) {
+        FixtureState state;
+        if (!fixture_state(&state) || now.scrolling) {
+            scenario.error = "fixture_wrong_owner_or_scrolling";
+            return false;
+        }
+        scenario.error = fixture_build_step(&scenario.fixture, &state, scenario_now(), scenario.fixture_token,
+            &scenario.completed);
+        return !scenario.error && !scenario.completed;
+    }
     const ScenarioStep* step = &scenario.plan.steps[scenario.index];
     const char* name = step->op == SC_STILL ? "still"
         : step->op == SC_ALIGN              ? "align"

@@ -102,11 +102,11 @@ def checked_sha(engine, sha):
                     "status", "--porcelain", "--untracked-files=no"), "engine checkout has local changes")
 
 
-def driver_receipt(engine, sha, ard_entry):
+def driver_receipt(engine, sha, ard_entry, extras=None):
     """Bind the driver, launched entry point, helpers, and action bytes to the engine SHA."""
     need(BENCH == engine / "tools/bench" and ard_entry is not None
          and ard_entry.absolute() == engine / ARD_PATH, "run ard from the exact pinned engine checkout")
-    files = SOURCE_FILES | {ARD_PATH: ard_entry.absolute()}
+    files = SOURCE_FILES | {ARD_PATH: ard_entry.absolute()} | (extras or {})
     hashes, actions = {}, None
     for name, path in files.items():
         need(path == engine / name and path.resolve(strict=True) == path and path.is_file(),
@@ -191,14 +191,16 @@ def require_ac():
     need(Path("/sys/class/power_supply/ACAD/online").read_text().strip() == "1", "not on AC power")
 
 
-def preflight(args):
+def preflight(args, *, spec=None, extras=None):
     checked_sha(args.engine, args.sha)
-    driver_hashes, actions = driver_receipt(args.engine, args.sha, args.ard_entry)
+    driver_args = (args.engine, args.sha, args.ard_entry)
+    driver_hashes, actions = driver_receipt(*driver_args, extras=extras) if extras else driver_receipt(*driver_args)
     check_install_receipt(args.install, args.protected)
     tree_fingerprint(args.install)  # Reject links before overlay extraction.
     fixture_valid(args.fixture)
     _, _, module, _, _ = copies.fixture(args.fixture, APPROVED_FIXTURE)
-    spec = scenario.alignment_plan() if args.align_evidence_only else scenario.plan(actions)
+    if spec is None:
+        spec = scenario.alignment_plan() if args.align_evidence_only else scenario.plan(actions)
     package = args.engine / "dist/bench" / args.sha / "ArcanumModern-linux-x64.zip"
     binary = args.engine / "build/linux-x64-bench/arcanum-ce"
     need(package.is_file() and binary.is_file() and not package.is_symlink() and not binary.is_symlink(),
@@ -451,6 +453,12 @@ def run_lock(args):
         with args.lock.open("rb") as lock:
             yield lock, None
         return
+    with canonical_run_lock(args) as opened:
+        yield opened
+
+
+@contextmanager
+def canonical_run_lock(args):
     home = alignment_home()
     components = ("Games", "Arcanum-dev", "state")
     canonical = home.joinpath(*components, "heavy.lock")
