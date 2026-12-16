@@ -3,8 +3,8 @@
 /* Exercise the active world branch of modern_ui.c on the actual software
  * output. No SDL window: the menu size path must not supply a default. */
 static bool enabled = true, in_game = true, window = true;
-static int zoom_base_width, zoom_base_height;
-static float world_zoom, zoom_anchor_x, zoom_anchor_y;
+static int zoom_base_width, zoom_base_height, zoom_failed_width, zoom_failed_height;
+static float world_zoom, zoom_factor, zoom_anchor_x, zoom_anchor_y;
 static bool zoom_started, zoom_pending;
 static SDL_Renderer* renderer;
 static bool intgame_is_compact_interface(void) { return false; }
@@ -35,7 +35,8 @@ static void test_world_scale(int w, int h, int width, int height, SDL_ScaleMode 
     CHECK(box && r);
     if (startup) {
         renderer = r;
-        world_zoom = 1;
+        world_zoom = zoom_factor = 1;
+        zoom_failed_width = zoom_failed_height = 0;
         zoom_started = zoom_pending = false;
         world_zoom_sync();
         renderer = NULL;
