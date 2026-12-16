@@ -3767,8 +3767,8 @@ static bool mainmenu_present_loading_label(const char* text)
         label_height *= width * 0.9f / label_width;
         label_width = width * 0.9f;
     }
-    SDL_FRect destination = {(width - label_width) / 2, (height - label_height) / 2,
-        label_width, label_height};
+    SDL_FRect destination = { (width - label_width) / 2, (height - label_height) / 2,
+        label_width, label_height };
     Uint8 r, g, b, a;
     SDL_GetRenderDrawColor(renderer, &r, &g, &b, &a);
     bool drawn = SDL_SetRenderLogicalPresentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_DISABLED)
