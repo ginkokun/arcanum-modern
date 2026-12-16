@@ -1595,6 +1595,9 @@ int tig_video_resize_logical(int width, int height)
     hd_target_release(tig_video_state.surface);
     recovery = (struct HdRecovery) { 0 };
     if (live.attempted) {
+        /* Restore the already attempted preference, including a failed mount.
+         * Further resizes before the next draw retain this one restore. */
+        live.restore_after_resize = live.desired;
         hd_world_end();
         hd_live_pack(false, 0);
         live.attempted = false; live.queued = SDL_GetTicksNS();

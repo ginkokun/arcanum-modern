@@ -7,7 +7,7 @@ static HdPublication published;
 static HdLayer world_ui, world_cursor;
 static bool watching, armed;
 static struct HdSwitch {
-    bool desired, attempted, drawing;
+    bool desired, attempted, drawing, restore_after_resize;
     uint64_t queued, start, generation;
     size_t previous_bytes;
 } live;
@@ -42,13 +42,22 @@ static void hd_world_end(void) {
 }
 bool tig_video_hd_desired(void) { return live.desired; }
 void tig_video_hd_request(bool hd) {
-    if (live.desired != hd) live.queued = SDL_GetTicksNS();
+    if (live.desired != hd) {
+        live.queued = SDL_GetTicksNS();
+        live.restore_after_resize = false;
+    }
     live.desired = hd;
 }
 bool tig_video_hd_pending(void) { return live.desired != live.attempted; }
+
+bool tig_video_hd_resize_pending(void)
+{
+    return live.restore_after_resize && live.desired && !live.attempted;
+}
 /* Block nested flips until both world draw and full D0 repair succeed. */
 void tig_video_hd_begin(void) {
     hd_world_end();
+    live.restore_after_resize = false;
     recovery = (struct HdRecovery) { 0 };
     live.start = live.queued; ++live.generation;
     live.drawing = hd_transition = armed = true;

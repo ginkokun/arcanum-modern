@@ -897,7 +897,9 @@ bool gamelib_draw(void)
     }
 
 #ifdef ARC_HD_SLICE
-    bool switching = !in_draw && tig_video_hd_pending() && modern_graphics_safe();
+    // Only resuming the selected mode may bypass the tactical player-switch guard.
+    bool switching = !in_draw && tig_video_hd_pending()
+        && (modern_graphics_safe() || (tig_video_hd_resize_pending() && modern_graphics_recovery_safe()));
     TigVideoBuffer* world;
     bool recovering = !in_draw && !switching && tig_video_hd_recovery_pending()
         && modern_graphics_recovery_safe()
