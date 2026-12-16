@@ -15,7 +15,7 @@ import stat
 import subprocess as sp
 import sys
 import time
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 BENCH = Path(__file__).absolute().parent
 # The ard entry point starts Python in isolated mode; only these checkout
@@ -23,6 +23,7 @@ BENCH = Path(__file__).absolute().parent
 if __name__ == "__main__":
     sys.path.insert(0, str(BENCH))
 
+import deck_copy_tree as copies
 import deck_guard as guard
 import deck_scenario as scenario
 import deck_world_log as world
@@ -34,6 +35,8 @@ ACTION_PATH = "tools/bench/deck_check_actions.json"
 ARD_PATH = "tools/deck/ard"
 SOURCE_FILES = {
     "tools/bench/deck_check.py": Path(__file__).absolute(),
+    "tools/bench/deck_copy_tree.py": Path(copies.__file__).absolute(),
+    "tools/world-updates/package.py": copies.PACKAGE_TOOL,
     "tools/bench/deck_guard.py": Path(guard.__file__).absolute(),
     "tools/bench/deck_scenario.py": Path(scenario.__file__).absolute(),
     "tools/bench/deck_world_log.py": Path(world.__file__).absolute(),
@@ -168,8 +171,8 @@ def verify_zip(package, binary, sha):
     need(packaged == expected, "packaged engine differs from the bench build")
     names = {line.split()[-1] for line in output("nm", "--defined-only", str(binary), timeout=30).splitlines()
              if len(line.split()) >= 3}
-    need({"bench_scenario_arm", "bench_scenario_event", "bench_scenario_graphics"} <= names,
-         "bench executable does not expose the native scenario")
+    need({"bench_scenario_arm", "bench_scenario_event", "bench_scenario_graphics", "scroll_bench_steps",
+          "scroll_bench_step"} <= names, "bench executable does not expose the native alignment scenario")
     return expected
 
 
@@ -192,6 +195,7 @@ def preflight(args):
     check_install_receipt(args.install, args.protected)
     tree_fingerprint(args.install)  # Reject links before overlay extraction.
     fixture_valid(args.fixture)
+    _, _, module, _, _ = copies.fixture(args.fixture, APPROVED_FIXTURE)
     spec = scenario.plan(actions)
     package = args.engine / "dist/bench" / args.sha / "ArcanumModern-linux-x64.zip"
     binary = args.engine / "build/linux-x64-bench/arcanum-ce"
@@ -200,6 +204,8 @@ def preflight(args):
     package_hash = digest(package)
     engine_hash = verify_zip(package, binary, args.sha)
     need(package_hash == digest(package), "bench package changed during verification")
+    overlays = copies.check_overlay(args.install, package, package_hash)
+    _, _, active = copies.approved_sources(args.install, module)
     require_ac()
     conn = connection()
     check_containers(IMAGE)
@@ -209,6 +215,7 @@ def preflight(args):
                                   "package_sha256": package_hash, "scenario_sha256": spec.digest,
                                   "driver_sources_sha256": driver_hashes, "podman_rootless": True,
                                   "fixture_manifest_sha256": APPROVED_FIXTURE, "fixture_marker": MARKER,
+                                  "active_worldupdate_packages": active, "matching_worldupdate_overlay_members": overlays,
                                   "pack_store_metadata_sha256": tree_fingerprint(args.store) if args.store else None}
 
 
@@ -263,18 +270,63 @@ def await_engine(child, log_path, evidence, deadline):
             time.sleep(0.05)
 
 
-def launch(args, number, spec, package, conn, record, deadline):
+def blocker(record, layer, message):
+    record.setdefault("failures", []).append({"layer": layer, "reason": message})
+    if record.get("problem") is None:
+        record["problem"] = message
+
+
+def late_exit(path):
+    """Observe only a well-formed terminal row; never replay invalid actions."""
+    if not path.is_file() or path.stat().st_size > scenario.MAX_LOG:
+        return None
+    found = None
+    with path.open("rb") as stream:
+        while line := stream.readline(scenario.MAX_LINE + 1):
+            if not line.endswith(b"\n") or len(line) > scenario.MAX_LINE:
+                return None
+            if line.startswith(scenario.PREFIX):
+                try:
+                    row = scenario.decode(line[len(scenario.PREFIX):])
+                    if row.get("event") == "exit":
+                        scenario.validate_exit(row)
+                        if found is not None:
+                            return None
+                        found = row
+                except ValueError:
+                    return None
+    return found
+
+
+def observe_exit(record, private_log):
+    if "engine_exit" not in record and record.get("own_stop_requested"):
+        if (row := late_exit(private_log)) is not None:
+            record["engine_exit"] = row
+            record["engine_exit_observed"] = "after_driver_stop_request"
+    row = record.get("engine_exit")
+    if row and row["reason"] == "unexpected_input_or_close":
+        if record["engine_exit_observed"] == "after_driver_stop_request":
+            record["termination_class"] = "unattributed_after_driver_stop_request"
+        elif row["keyboard"] or row["mouse_buttons"]:
+            record["termination_class"] = "engine_counted_keyboard_or_mouse_button_before_driver_stop"
+        else:
+            record["termination_class"] = "unattributed_before_driver_stop_zero_counted_keys_and_buttons"
+
+
+def launch(args, number, spec, package, conn, record, deadline, package_sha):
     run = args.out / f"run-{number}"
-    run.mkdir(mode=0o700)
-    shutil.copytree(args.fixture / "modules", run / "modules", symlinks=True)
-    shutil.copyfile(args.fixture / "SHA256SUMS", run / "SHA256SUMS")
-    fixture_valid(run)
-    (run / "scenario.txt").write_bytes(spec.content)
     owned, child = OwnedContainer(), None
     private_log = run / "engine.private.log"
     evidence = scenario.Receipt(spec, args.sha, record)
-    with private_log.open("xb") as log:
-        try:
+    started = time.time_ns() // 10**9
+    try:
+        run.mkdir(mode=0o700)
+        shutil.copytree(args.fixture / "modules", run / "modules", symlinks=True)
+        shutil.copyfile(args.fixture / "SHA256SUMS", run / "SHA256SUMS")
+        fixture_valid(run)
+        copies.fixture(run, APPROVED_FIXTURE)
+        (run / "scenario.txt").write_bytes(spec.content)
+        with private_log.open("xb") as log:
             need(time.monotonic() < deadline, "no remaining scenario time budget")
             require_ac()
             need(connection() == conn, "invoking display connection changed")
@@ -284,27 +336,64 @@ def launch(args, number, spec, package, conn, record, deadline):
             child = attach_podman(ident, log)
             await_engine(child, private_log, evidence, deadline)
             record["scenario_exit_verified"] = True
-        except BaseException as error:
-            record["problem"] = describe(error)
-        finally:
-            with finish_cleanup():
+    except BaseException as error:
+        blocker(record, "scenario", describe(error))
+    finally:
+        with finish_cleanup():
+            if owned.attempted and not record["scenario_exit_verified"]:
+                record["own_stop_requested"] = True
+                record["own_stop_before_terminal_read"] = "engine_exit" not in record
+            try:
+                owned.cleanup()
+                if owned.attempted:
+                    record["cleanup"] = "verified"
+            except Exception as error:
+                record["cleanup"] = "failed"
+                record["cleanup_problem"] = describe(error)
+                blocker(record, "cleanup", record["cleanup_problem"])
+            if child:
                 try:
-                    owned.cleanup()
-                    if owned.attempted:
-                        record["cleanup"] = "verified"
-                except Exception as error:
-                    record["cleanup"] = "failed"
-                    record["cleanup_problem"] = describe(error)
-                if child:
+                    record["process_exit"] = child.wait(timeout=30)
+                except Exception:
+                    record["cleanup_problem"] = "own attach client did not exit"
+                    blocker(record, "cleanup", record["cleanup_problem"])
                     try:
-                        record["process_exit"] = child.wait(timeout=30)
-                    except sp.TimeoutExpired:
                         child.kill()  # The local Podman attach client, never another container.
                         child.wait(timeout=5)
-                        record["cleanup_problem"] = "own attach client did not exit"
-    fixture_valid(run)
-    need(not record["problem"] and record["cleanup"] == "verified"
-         and not record.get("cleanup_problem") and record["scenario_exit_verified"], "stop at first invalid run")
+                    except (OSError, sp.SubprocessError):
+                        record["cleanup"] = "failed"
+    finished = time.time_ns() // 10**9
+    record["attempt_interval"] = {"start_epoch_s": started, "end_epoch_s": finished}
+    try:
+        observe_exit(record, private_log)
+    except OSError:
+        record["terminal_observation_unavailable"] = True
+    # Keep copy evidence even when execution or cleanup already failed. A
+    # matching inventory cannot turn a still-running container into a valid run.
+    record["copy_tree"] = copies.verify(args.fixture, run, args.install, package, package_sha,
+                                        started, finished, APPROVED_FIXTURE)
+    if not record["copy_tree"]["valid"]:
+        blocker(record, "copy_tree", record["copy_tree"]["reason"])
+
+
+def verify_inputs(args, report, original_install, record):
+    checks = [
+        ("install_unchanged", lambda: tree_fingerprint(args.install) == original_install, "test install changed"),
+        ("original_fixture_verified", lambda: copies.fixture(args.fixture, APPROVED_FIXTURE) is not None,
+         "original fixture changed"),
+    ]
+    if args.store:
+        checks.append(("pack_store_unchanged",
+                       lambda: tree_fingerprint(args.store) == report["identity"]["pack_store_metadata_sha256"],
+                       "pack store changed"))
+    for name, check, reason in checks:
+        try:
+            ok = check()
+        except (OSError, ValueError, Blocked):
+            ok = False
+        report[name] = ok
+        if not ok:
+            blocker(record, "source_integrity", reason)
 
 
 def device_runs(args, report, spec, package, conn):
@@ -312,31 +401,61 @@ def device_runs(args, report, spec, package, conn):
     snapshot = args.out / "candidate.zip"
     with package.open("rb") as source, snapshot.open("xb") as target:
         shutil.copyfileobj(source, target)
-    need(digest(snapshot) == report["identity"]["package_sha256"], "bench package changed before snapshot")
+    package_sha = report["identity"]["package_sha256"]
+    need(digest(snapshot) == package_sha, "bench package changed before snapshot")
     original_install = tree_fingerprint(args.install)
-    try:
-        for number in range(1, RUNS + 1):
-            need(digest(snapshot) == report["identity"]["package_sha256"], "private bench snapshot changed")
-            need(time.monotonic() < deadline, "scenario time budget exceeded")
-            record = {"steps": [], "problem": None, "cleanup": "not needed", "container_created": False,
-                      "scenario_exit_verified": False, "player_quit": False}
-            report["runs"].append(record)
-            launch(args, number, spec, snapshot, conn, record, deadline)
-            need(tree_fingerprint(args.install) == original_install, "test install changed")
-            fixture_valid(args.fixture)
-            if args.store:
-                need(tree_fingerprint(args.store) == report["identity"]["pack_store_metadata_sha256"], "pack store changed")
-    finally:
-        report["install_unchanged"] = tree_fingerprint(args.install) == original_install
-        report["original_fixture_verified"] = False
-        fixture_valid(args.fixture)
-        report["original_fixture_verified"] = True
+    for number in range(1, RUNS + 1):
+        need(digest(snapshot) == package_sha, "private bench snapshot changed")
+        need(time.monotonic() < deadline, "scenario time budget exceeded")
+        record = {"steps": [], "problem": None, "cleanup": "not needed", "container_created": False,
+                  "scenario_exit_verified": False, "player_quit": False}
+        report["runs"].append(record)
+        launch(args, number, spec, snapshot, conn, record, deadline, package_sha)
+        verify_inputs(args, report, original_install, record)
+        if record["problem"] is not None or not record["scenario_exit_verified"] or record["cleanup"] != "verified":
+            report["blocker"] = record["problem"] or "stop at first invalid run"
+            return
     need(time.monotonic() < deadline, "scenario time budget exceeded")
     different = scenario.compare(*report["runs"])
     report["repeat_mismatches"] = different
     report["observation_valid"] = True
     report["outcome"] = "valid_observation_mismatch" if different else "matched_repeat"
     report["success"] = not different
+
+
+def retained_copy(args):
+    result = {"mode": "verify_retained_copy", "launch_allowed": False, "success": False}
+    try:
+        need(not args.preflight_only and args.out is None and all(x is not None for x in
+             (args.retained_copy, args.artifact, args.artifact_sha256, args.started, args.finished)),
+             "standalone verifier requires retained copy, verified archive and attempt interval only")
+        selected = {k: getattr(args, k).absolute() for k in ("engine", "fixture", "install", "retained_copy", "artifact", "lock")}
+        need(all(p.resolve(strict=True) == p for p in selected.values()), "linked retained-copy input path")
+        protected = [Path(p).resolve(strict=True) for p in args.protected]
+        roots = {k: selected[k] for k in ("install", "fixture", "retained_copy")}
+        for name, p in selected.items():
+            need(protected and not any(guard.overlaps(p, root) for root in protected),
+                 "verifier input overlaps protected source")
+            need(all(name == k or not guard.overlaps(p, root) for k, root in roots.items()),
+                 "retained-copy inputs must be independently located")
+        lock = selected["lock"]
+        need(stat.S_ISREG(lock.lstat().st_mode) and lock.lstat().st_nlink == 1, "invalid verifier lock")
+        with lock.open("rb") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            engine = selected["engine"]
+            checked_sha(engine, args.sha)
+            driver_receipt(engine, args.sha, args.ard_entry)
+            check_install_receipt(selected["install"], protected)
+            for path in roots.values():
+                need(not guard.mount_source(path).startswith("/dev/mmcblk"), "verifier input is on SD/MMC")
+            result["copy_tree"] = copies.verify(selected["fixture"], selected["retained_copy"],
+                                               selected["install"], selected["artifact"], args.artifact_sha256,
+                                               args.started, args.finished, APPROVED_FIXTURE, historical=True)
+            result["success"] = result["copy_tree"]["valid"]
+    except (OSError, ValueError, Blocked, BadZipFile, sp.SubprocessError) as error:
+        result["blocker"] = describe(error)
+    print(json.dumps(result))
+    return 0 if result["success"] else 1
 
 
 def welcome_refusal(args):
@@ -364,6 +483,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--scenario-only", action="store_true", help="native scenario; never send input")
+    mode.add_argument("--verify-retained-copy", action="store_true", help="read-only check of retained S5 copy")
     mode.add_argument("--welcome-probe-only", action="store_true", help="blocked; optional static ABI check")
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--ard-entry", type=Path, help=argparse.SUPPRESS)
@@ -373,13 +493,23 @@ def main(argv=None):
     parser.add_argument("--store", type=Path)
     parser.add_argument("--lock", type=Path, required=True)
     parser.add_argument("--protected", action="append", default=[])
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--retained-copy", type=Path)
+    parser.add_argument("--artifact", type=Path)
+    parser.add_argument("--artifact-sha256")
+    parser.add_argument("--started", type=int, help="independently observed attempt start, Unix seconds")
+    parser.add_argument("--finished", type=int, help="independently observed attempt end, Unix seconds")
     parser.add_argument("--runs", type=int, choices=(RUNS,), default=RUNS)
     parser.add_argument("--budget-s", type=int, default=BUDGET)
     parser.add_argument("--preflight-only", action="store_true")
     args = parser.parse_args(argv)
     if args.welcome_probe_only:
         return welcome_refusal(args)
+    if args.verify_retained_copy:
+        return retained_copy(args)
+    if args.out is None or any(x is not None for x in (args.retained_copy, args.artifact, args.artifact_sha256,
+                                                       args.started, args.finished)):
+        parser.error("scenario-only requires --out and no retained-copy inputs")
     os.umask(0o077)
     report = {"scope": "in-engine scenario, no input", "identity": None, "runs": [],
               "repeat_mismatches": None, "blocker": None, "outcome": "invalid",
@@ -407,7 +537,8 @@ def main(argv=None):
             else:
                 device_runs(args, report, spec, package, conn)
     except BaseException as error:
-        report["blocker"] = describe(error)
+        if report["blocker"] is None:
+            report["blocker"] = describe(error)
     finally:
         for name, old in previous.items():
             signal.signal(name, old)
@@ -416,7 +547,9 @@ def main(argv=None):
             with (args.out / "report.json").open("x", encoding="utf-8") as evidence:
                 evidence.write(json.dumps(report, indent=2) + "\n")
         except OSError:
-            report.update(outcome="invalid", success=False, blocker="could not write report")
+            report.update(outcome="invalid", success=False, report_write_problem="could not write report")
+            if report["blocker"] is None:
+                report["blocker"] = report["report_write_problem"]
     print(json.dumps(report))
     return EXIT[report["outcome"]]
 

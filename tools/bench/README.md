@@ -47,7 +47,8 @@ preflight and before each container creation. Only the conservative, independent
 failure. A normal scenario exit is not a player's quit.
 
 The driver renders version 1 of `deck_check_actions.json` into one bounded
-scenario (`load`, settling still, the four declared actions, `end`) and
+scenario (`load`, `still 3`, `align 244272 -3487068`, `still 10`, the
+four declared actions, `end`) and
 checks the engine's exact checkout SHA and scenario SHA-256. The receipt
 also binds `ard`, driver modules, and action plan to the same exact Git tree
 and records their SHA-256 values. It copies the verified save for each run, uses the test installation only as a Podman
@@ -66,8 +67,12 @@ fallbacks, and remains in one new gameplay generation at 1720×720 / zoom
 2.0 relative to 3440×1440. A still checks origin and stopped scrolling;
 a pan checks calibrated target and stopped scrolling. Every raw outcome,
 tally, and both actual display readings are retained in the private run
-directory. Repetition compares named actions, origin, resolution, zoom,
-and observed nonzero reason buckets. Absolute present totals vary with
+directory. The actual loaded origin is separate from the calibrated reference:
+it must match the second load, not the reference. The engine must reach the
+reference and stop before settling. Observation, alignment and settling are
+not measured actions. Repetition compares the four named actions, loaded and
+measured origins, resolution, zoom, observed nonzero reason buckets, and
+normalized generated save evidence. Absolute present totals vary with
 timing; the report retains both totals and does not compare timing.
 Exact pack lookups and sampled draws are explicitly N/A: the native S5
 receipt reports presents by reason, not per-asset telemetry.
@@ -79,6 +84,43 @@ sensor evidence, unverified cleanup, or a mutated fixture fails closed.
 Keep raw logs, the copied save and ZIP local; ingest the receipt through
 a research PR before cleanup. There is no S6 frame-time claim or acceptance
 of F1/S5/S6 from a tool build.
+
+### Read-only retained-copy receipt (check 10)
+
+Use the same reviewed checkout and verified isolated test install. With
+independently observed start/end Unix seconds for the retained attempt and
+the original bench ZIP digest from its receipt, run:
+
+```sh
+CHECKOUT/tools/deck/ard deck-check --verify-retained-copy --engine CHECKOUT --sha FULL_SHA \
+    --fixture APPROVED_SAVE --retained-copy RETAINED_RUN_DIRECTORY \
+    --artifact RETAINED_CANDIDATE_ZIP --artifact-sha256 ORIGINAL_ZIP_SHA256 \
+    --started OBSERVED_START_EPOCH_S --finished OBSERVED_END_EPOCH_S
+```
+
+This mode only reads under the shared lock. It opens no display, starts no
+game or container, and writes no receipt file. Output contains sanitized counts,
+verdicts and a timestamp-independent digest, not paths or save data. Exit 0
+verifies the supplied copy only, not S5. Missing independent archive/attempt
+evidence, or a ZIP-only or mismatching installation resource, is a blocker.
+Do not use the generated backup's own name or log to set the time bounds.
+A pristine copy does not establish this historical receipt. An unchanged copy
+can still be valid for a live run with no generated outputs.
+
+The exact four original files and their copied versions must still match.
+Generated outputs may only be one bounded backup under the canonical
+`modules/<module>/WorldUpdates` root with exactly one sibling update log.
+Derive the package inventory from the protected isolated install's registry,
+authoring manifests, and exact matching runtime package; match every archive
+resource to those bytes. The ZIP overlays no unverifiable WorldUpdates file.
+The four backup slot files must match the four independent input hashes.
+README and its required log are bound to the exact slot, backup, and attempt interval;
+unexplained files, linked/special files, unknown/duplicate operations and
+failed/conflicting outcomes are invalid. No observed file count is an allowance.
+
+The scenario records the first observed blocker without replacing it with
+a later cleanup or copy failure; those receipts are separate. A terminal
+event first read after a driver stop request never proves a user action.
 
 `--welcome-probe-only` is a distinct, permanently blocked launch path in
 this driver. With `--preflight-only` it can inspect the existing Escape
