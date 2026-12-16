@@ -471,8 +471,10 @@ cmd_deck_check() {
     for path in "$ARD_GAME" "$ARD_BACKUPS" "${extra[@]}"; do
         if [[ -n "$path" ]]; then pinned+=(--protected "$path"); fi
     done
-    local tool; tool=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../bench/deck_check.py
-    exec python3 -B "$tool" "$@" "${pinned[@]}"
+    local entry tool
+    entry=$(readlink -f -- "${BASH_SOURCE[0]}")
+    tool=$(realpath -- "$(dirname -- "$entry")/../bench/deck_check.py")
+    exec python3 -I -B -X pycache_prefix=/dev/null "$tool" "$@" "${pinned[@]}" --ard-entry "$entry"
 }
 
 cmd_status() {

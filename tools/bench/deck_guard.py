@@ -9,6 +9,7 @@ import re
 import secrets
 import stat
 import subprocess as sp
+import time
 from pathlib import Path
 
 LABEL = "arcanum.deck-check"
@@ -43,7 +44,22 @@ def attach_podman(ident, log):
     return sp.Popen([*PODMAN, "start", "--attach", ident], env=local_environment(), stdout=log, stderr=log)
 
 
+def require_rootless(timeout=30):
+    need(os.getuid() != 0 and os.getuid() == os.geteuid(),
+         "run the scenario as the unprivileged Deck session user (no sudo)")
+    info = run_podman("info", "--format", "{{.Host.Security.Rootless}}", timeout=timeout)
+    need(info.returncode == 0 and info.stdout.strip() == "true",
+         "local Podman did not confirm rootless operation")
+
+
+def time_left(deadline):
+    remaining = deadline - time.monotonic()
+    need(remaining > 0, "scenario time budget exceeded")
+    return remaining
+
+
 def check_containers(image):
+    require_rootless()
     running = run_podman("ps", "--quiet")
     need(running.returncode == 0, "cannot list containers")
     need(not running.stdout.strip(), "a container is already running")
@@ -133,10 +149,13 @@ class OwnedContainer:
     """
 
     def __init__(self):
-        self.token, self.id = secrets.token_hex(16), None
+        self.token, self.id, self.attempted = secrets.token_hex(16), None, False
 
-    def create(self, options):
-        done = run_podman("create", "--label", f"{LABEL}={self.token}", *options, timeout=60)
+    def create(self, options, deadline):
+        require_rootless(timeout=min(30, time_left(deadline)))
+        timeout = min(60, time_left(deadline))
+        self.attempted = True
+        done = run_podman("create", "--label", f"{LABEL}={self.token}", *options, timeout=timeout)
         need(done.returncode == 0, "podman create failed")
         ident = done.stdout.strip()
         need(re.fullmatch(r"[0-9a-f]{64}", ident), "podman create returned no container ID")
@@ -145,6 +164,8 @@ class OwnedContainer:
 
     def cleanup(self):
         """Remove the owned container and verify that it is gone. Raise if not certain."""
+        if not self.attempted:
+            return
         if self.id is None:
             # Creation may have failed or timed out after the container appeared.
             found = run_podman("ps", "--all", "--no-trunc", "--quiet", "--filter", f"label={LABEL}={self.token}")

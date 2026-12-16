@@ -5,6 +5,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -159,7 +160,7 @@ class OwnedRun(unittest.TestCase):
         self.args = SimpleNamespace(sha=HEAD, out=self.path, fixture=self.save, install=self.install,
                                     budget_s=5, store=None)
 
-    def simulate(self, streams, *, wrong_label=False):
+    def simulate(self, streams, *, wrong_label=False, rootless="true", info_code=0, uid=1000, euid=1000):
         self.calls, self.created, self.owned, self.attach = [], 0, False, 0
         self.label = ""
 
@@ -167,7 +168,10 @@ class OwnedRun(unittest.TestCase):
             self.calls.append(args)
             cmd = args[0]
             text, code = "", 0
-            if cmd == "create":
+            if cmd == "info":
+                self.assertEqual(args, ("info", "--format", "{{.Host.Security.Rootless}}"))
+                text, code = rootless, info_code
+            elif cmd == "create":
                 self.created += 1
                 self.label = args[2].split("=", 1)[1]
                 self.owned = True
@@ -204,6 +208,7 @@ class OwnedRun(unittest.TestCase):
 
         report = {"identity": {"package_sha256": driver.digest(self.package)}, "runs": []}
         with patch.object(guard, "run_podman", side_effect=local), patch.object(driver, "attach_podman", side_effect=startup), \
+                patch.object(guard.os, "getuid", return_value=uid), patch.object(guard.os, "geteuid", return_value=euid), \
                 patch.object(driver, "connection", return_value=CONN), patch.object(driver, "require_ac"):
             try:
                 driver.device_runs(self.args, report, SCENARIO, self.package, CONN)
@@ -214,6 +219,7 @@ class OwnedRun(unittest.TestCase):
     def test_exact_two_owned_repetitions(self):
         report = self.simulate([payload(events()), payload(events())])
         self.assertEqual(self.created, 2)
+        self.assertEqual([call[0] for call in self.calls].count("info"), 2)
         self.assertTrue(report["success"])
         for run in report["runs"]:
             self.assertTrue(run["scenario_exit_verified"])
@@ -241,6 +247,68 @@ class OwnedRun(unittest.TestCase):
         self.assertEqual(self.created, 1)
         self.assertEqual(report["runs"][0]["cleanup"], "failed")
         self.assertTrue(all(call[0] not in ("stop", "rm") for call in self.calls))
+
+    def test_rootless_is_mandatory_before_create(self):
+        for opts, calls in (({"uid": 0, "euid": 0}, []), ({"euid": 0}, []),
+                            ({"rootless": "false"}, ["info"]), ({"rootless": ""}, ["info"]),
+                            ({"rootless": "true", "info_code": 1}, ["info"])):
+            with self.subTest(opts=opts):
+                report = self.simulate([], **opts)
+                self.assertEqual([c[0] for c in self.calls], calls)
+                self.assertEqual(self.created, 0)
+                self.assertEqual(len(report["runs"]), 1)
+                self.assertFalse(report["runs"][0]["container_created"])
+                self.assertEqual(report["runs"][0]["cleanup"], "not needed")
+                (self.path / "candidate.zip").unlink()
+                shutil.rmtree(self.path / "run-1")
+
+    def test_preflight_requires_rootless_before_ps_or_image(self):
+        with patch.object(guard.os, "getuid", return_value=1000), patch.object(guard.os, "geteuid", return_value=1000):
+            with patch.object(guard, "run_podman", return_value=SimpleNamespace(returncode=0, stdout="false")) as local:
+                with self.assertRaisesRegex(guard.Blocked, "rootless"):
+                    guard.check_containers(driver.IMAGE)
+                local.assert_called_once_with("info", "--format", "{{.Host.Security.Rootless}}", timeout=30)
+
+    def test_early_terminal_with_late_attach_eof_is_invalid(self):
+        log = self.path / "late.private.log"
+        log.write_bytes(payload(events()))
+        child = SimpleNamespace(poll=iter([None, 0]).__next__)
+        receipt = fixture.Receipt(SCENARIO, HEAD, {"steps": []})
+        with patch.object(driver.time, "sleep"), patch.object(driver.time, "monotonic", side_effect=[.99, .99, 1.01]), \
+                patch.object(receipt, "finish", wraps=receipt.finish) as finish:
+            with self.assertRaisesRegex(guard.Blocked, "time budget"):
+                driver.await_engine(child, log, receipt, 1)
+        self.assertTrue(receipt.ended)
+        finish.assert_not_called()
+
+    def test_driver_checkout_and_exact_action_bytes(self):
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(self.path), *args], stderr=subprocess.DEVNULL).decode().strip()
+
+        git("init")
+        sources = {name: self.path / name for name in driver.SOURCE_FILES}
+        entry = self.path / driver.ARD_PATH
+        for name, location in (sources | {driver.ARD_PATH: entry}).items():
+            location.parent.mkdir(parents=True, exist_ok=True)
+            location.write_text(name + "\n")
+        git("add", "tools")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "synthetic receipts")
+        sha = git("rev-parse", "HEAD")
+        action = sources[driver.ACTION_PATH]
+        with patch.object(driver, "BENCH", self.path / "tools/bench"), patch.object(driver, "SOURCE_FILES", sources):
+            identities, plan = driver.driver_receipt(self.path, sha, entry)
+            self.assertEqual(set(identities), set(sources) | {driver.ARD_PATH})
+            self.assertEqual(identities[driver.ACTION_PATH], driver.digest(action))
+            self.assertEqual(plan, action.read_bytes())
+            with self.assertRaisesRegex(guard.Blocked, "exact pinned engine checkout"):
+                driver.driver_receipt(self.path, sha, self.path / "other/ard")
+            action.write_text("changed outside the reviewed action plan")
+            with self.assertRaisesRegex(guard.Blocked, driver.ACTION_PATH):
+                driver.driver_receipt(self.path, sha, entry)
+            git("checkout", "--", driver.ACTION_PATH)
+            entry.write_text("changed arcanum launcher")
+            with self.assertRaisesRegex(guard.Blocked, driver.ARD_PATH):
+                driver.driver_receipt(self.path, sha, entry)
 
     def test_running_child_bad_identity_stops_immediately(self):
         rows = events()
@@ -276,6 +344,7 @@ class OwnedRun(unittest.TestCase):
         report = json.loads(buffer.getvalue())
         self.assertEqual(report, json.loads((out / "report.json").read_text()))
         self.assertEqual(report["outcome"], "preflight_only")
+        self.assertEqual([report[k] for k in ("frame_time", "pack_lookups", "sampled_draws")], ["N/A"] * 3)
         self.assertFalse(report["success"])
         self.assertFalse(report["observation_valid"])
 

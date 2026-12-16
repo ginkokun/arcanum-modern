@@ -28,23 +28,29 @@ For a targeted single-window follow-up, see the [Steam Deck scheduler diagnostic
 After exact-head review and CI, use an isolated test installation and the
 approved copied save. Build both Linux flags (`ARC_BENCH`, `ARC_HD_SLICE`)
 with the existing bench-package command. From the invoking local Deck
-desktop session, with local Unix `DISPLAY` and private `XAUTHORITY`:
+desktop session, with local Unix `DISPLAY` and private `XAUTHORITY`, use
+the same reviewed, clean checkout for `ard`, the action plan, and the engine:
 
 ```sh
-tools/deck/ard deck-check --scenario-only --engine CHECKOUT --sha FULL_SHA     --fixture APPROVED_SAVE --store VERIFIED_PACK --out NEW_PRIVATE_DIR --preflight-only
+CHECKOUT/tools/deck/ard deck-check --scenario-only --engine CHECKOUT --sha FULL_SHA \
+    --fixture APPROVED_SAVE --store VERIFIED_PACK --out NEW_PRIVATE_DIR --preflight-only
 ```
 
 Preflight creates no game/container. Use a **different** new private output
 directory without `--preflight-only` for the one approved attempt. The attempt
 plans exactly two runs; it stops at the first invalid record and does not
-retry. The legacy screenshot/keyboard/mouse/Alt+F4 runner is not an option.
-Only the conservative, independently owned container cleanup is used after a
+retry. The terminal engine receipt and zero attach exit must both be
+observed within the same monotonic time budget. The legacy
+screenshot/keyboard/mouse/Alt+F4 runner is not an option. Use the ordinary
+session user, never sudo; local Podman must confirm rootless mode at
+preflight and before each container creation. Only the conservative, independently owned container cleanup is used after a
 failure. A normal scenario exit is not a player's quit.
 
 The driver renders version 1 of `deck_check_actions.json` into one bounded
 scenario (`load`, settling still, the four declared actions, `end`) and
-checks the engine's exact checkout SHA and scenario SHA-256. It copies the
-verified save for each run, uses the test installation only as a Podman
+checks the engine's exact checkout SHA and scenario SHA-256. The receipt
+also binds `ard`, driver modules, and action plan to the same exact Git tree
+and records their SHA-256 values. It copies the verified save for each run, uses the test installation only as a Podman
 overlay, records `modern-ui/tutorial/dismissed-v1` as fixture state, and
 rechecks the original install and fixture before the next run. The verified
 bench ZIP is snapshotted privately. The only display connection inputs are
@@ -63,6 +69,8 @@ tally, and both actual display readings are retained in the private run
 directory. Repetition compares named actions, origin, resolution, zoom,
 and observed nonzero reason buckets. Absolute present totals vary with
 timing; the report retains both totals and does not compare timing.
+Exact pack lookups and sampled draws are explicitly N/A: the native S5
+receipt reports presents by reason, not per-asset telemetry.
 
 `matched_repeat` exits 0; `valid_observation_mismatch` exits 3; invalid
 conditions exit 1. `preflight_only` exits 0 and is not an observation.

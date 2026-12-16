@@ -17,12 +17,28 @@ import sys
 import time
 from zipfile import ZipFile
 
+BENCH = Path(__file__).absolute().parent
+# The ard entry point starts Python in isolated mode; only these checkout
+# modules should be imported from the project.
+if __name__ == "__main__":
+    sys.path.insert(0, str(BENCH))
+
+import deck_guard as guard
 import deck_scenario as scenario
+import deck_world_log as world
 from deck_guard import (APPROVED_FIXTURE, Blocked, OwnedContainer, UNSAFE, attach_podman, check_containers,
                         check_fixture_receipt, check_install_receipt, check_paths, need)
 
-BENCH = Path(__file__).resolve().parent
 ACTIONS = BENCH / "deck_check_actions.json"
+ACTION_PATH = "tools/bench/deck_check_actions.json"
+ARD_PATH = "tools/deck/ard"
+SOURCE_FILES = {
+    "tools/bench/deck_check.py": Path(__file__).absolute(),
+    "tools/bench/deck_guard.py": Path(guard.__file__).absolute(),
+    "tools/bench/deck_scenario.py": Path(scenario.__file__).absolute(),
+    "tools/bench/deck_world_log.py": Path(world.__file__).absolute(),
+    ACTION_PATH: ACTIONS,
+}
 IMAGE = "localhost/arcanum-deck-route-sdk:b5826da"
 EXIT = {"matched_repeat": 0, "preflight_only": 0, "invalid": 1, "valid_observation_mismatch": 3}
 RUNS = 2
@@ -79,6 +95,25 @@ def checked_sha(engine, sha):
     need(output("git", "-C", str(engine), "rev-parse", "HEAD") == sha, "wrong engine checkout")
     need(not output("git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(engine),
                     "status", "--porcelain", "--untracked-files=no"), "engine checkout has local changes")
+
+
+def driver_receipt(engine, sha, ard_entry):
+    """Bind the driver, launched entry point, helpers, and action bytes to the engine SHA."""
+    need(BENCH == engine / "tools/bench" and ard_entry is not None
+         and ard_entry.absolute() == engine / ARD_PATH, "run ard from the exact pinned engine checkout")
+    files = SOURCE_FILES | {ARD_PATH: ard_entry.absolute()}
+    hashes, actions = {}, None
+    for name, path in files.items():
+        need(path == engine / name and path.resolve(strict=True) == path and path.is_file(),
+             "driver source is not the tracked checkout path: " + name)
+        expected = sp.check_output(["git", "--no-replace-objects", "-C", str(engine),
+                                    "cat-file", "blob", f"{sha}:{name}"], stderr=sp.DEVNULL, timeout=10)
+        need(len(expected) <= 1024 * 1024 and path.stat().st_size == len(expected)
+             and path.read_bytes() == expected, "driver source differs from pinned SHA: " + name)
+        hashes[name] = hashlib.sha256(expected).hexdigest()
+        if name == ACTION_PATH:
+            actions = expected
+    return hashes, actions
 
 
 def connection():
@@ -153,10 +188,11 @@ def require_ac():
 
 def preflight(args):
     checked_sha(args.engine, args.sha)
+    driver_hashes, actions = driver_receipt(args.engine, args.sha, args.ard_entry)
     check_install_receipt(args.install, args.protected)
     tree_fingerprint(args.install)  # Reject links before overlay extraction.
     fixture_valid(args.fixture)
-    spec = scenario.plan(ACTIONS.read_bytes())
+    spec = scenario.plan(actions)
     package = args.engine / "dist/bench" / args.sha / "ArcanumModern-linux-x64.zip"
     binary = args.engine / "build/linux-x64-bench/arcanum-ce"
     need(package.is_file() and binary.is_file() and not package.is_symlink() and not binary.is_symlink(),
@@ -171,6 +207,7 @@ def preflight(args):
         need(args.store.is_dir(), "pack store not found")
     return spec, package, conn, {"engine_sha": args.sha, "engine_binary_sha256": engine_hash,
                                   "package_sha256": package_hash, "scenario_sha256": spec.digest,
+                                  "driver_sources_sha256": driver_hashes, "podman_rootless": True,
                                   "fixture_manifest_sha256": APPROVED_FIXTURE, "fixture_marker": MARKER,
                                   "pack_store_metadata_sha256": tree_fingerprint(args.store) if args.store else None}
 
@@ -219,6 +256,7 @@ def await_engine(child, log_path, evidence, deadline):
                 need(time.monotonic() < deadline, "scenario time budget exceeded")
                 evidence.feed(data)
             if status is not None:
+                need(time.monotonic() < deadline, "scenario time budget exceeded")
                 evidence.finish(status)
                 return
             need(time.monotonic() < deadline, "scenario time budget exceeded")
@@ -240,7 +278,7 @@ def launch(args, number, spec, package, conn, record, deadline):
             need(time.monotonic() < deadline, "no remaining scenario time budget")
             require_ac()
             need(connection() == conn, "invoking display connection changed")
-            ident = owned.create(container_options(args, number, run, package, conn))
+            ident = owned.create(container_options(args, number, run, package, conn), deadline)
             record["container_created"] = True
             need(time.monotonic() < deadline, "creation used the remaining scenario time budget")
             child = attach_podman(ident, log)
@@ -252,7 +290,8 @@ def launch(args, number, spec, package, conn, record, deadline):
             with finish_cleanup():
                 try:
                     owned.cleanup()
-                    record["cleanup"] = "verified"
+                    if owned.attempted:
+                        record["cleanup"] = "verified"
                 except Exception as error:
                     record["cleanup"] = "failed"
                     record["cleanup_problem"] = describe(error)
@@ -269,15 +308,16 @@ def launch(args, number, spec, package, conn, record, deadline):
 
 
 def device_runs(args, report, spec, package, conn):
+    deadline = time.monotonic() + args.budget_s
     snapshot = args.out / "candidate.zip"
     with package.open("rb") as source, snapshot.open("xb") as target:
         shutil.copyfileobj(source, target)
     need(digest(snapshot) == report["identity"]["package_sha256"], "bench package changed before snapshot")
     original_install = tree_fingerprint(args.install)
-    deadline = time.monotonic() + args.budget_s
     try:
         for number in range(1, RUNS + 1):
             need(digest(snapshot) == report["identity"]["package_sha256"], "private bench snapshot changed")
+            need(time.monotonic() < deadline, "scenario time budget exceeded")
             record = {"steps": [], "problem": None, "cleanup": "not needed", "container_created": False,
                       "scenario_exit_verified": False, "player_quit": False}
             report["runs"].append(record)
@@ -291,6 +331,7 @@ def device_runs(args, report, spec, package, conn):
         report["original_fixture_verified"] = False
         fixture_valid(args.fixture)
         report["original_fixture_verified"] = True
+    need(time.monotonic() < deadline, "scenario time budget exceeded")
     different = scenario.compare(*report["runs"])
     report["repeat_mismatches"] = different
     report["observation_valid"] = True
@@ -325,6 +366,7 @@ def main(argv=None):
     mode.add_argument("--scenario-only", action="store_true", help="native scenario; never send input")
     mode.add_argument("--welcome-probe-only", action="store_true", help="blocked; optional static ABI check")
     parser.add_argument("--engine", type=Path, required=True)
+    parser.add_argument("--ard-entry", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--fixture", type=Path, required=True)
     parser.add_argument("--install", type=Path, required=True)
@@ -341,7 +383,9 @@ def main(argv=None):
     os.umask(0o077)
     report = {"scope": "in-engine scenario, no input", "identity": None, "runs": [],
               "repeat_mismatches": None, "blocker": None, "outcome": "invalid",
-              "observation_valid": False, "success": False, "frame_time": "N/A"}
+              "observation_valid": False, "success": False, "frame_time": "N/A",
+              "pack_lookups": "N/A", "sampled_draws": "N/A",
+              "asset_telemetry_note": "native S5 reports presents and their fallback reasons, not pack lookups or draw sampling"}
     created = False
     previous = {name: signal.signal(name, stop_signal) for name in (signal.SIGTERM, signal.SIGHUP)}
     try:
