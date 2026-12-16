@@ -5676,9 +5676,10 @@ bool tig_art_cache_entry_load(tig_art_id_t art_id, const char* path, int cache_e
 }
 
 #ifdef ARC_HD_SLICE
-static HdSource *art_hd_prepare(tig_art_id_t id, int *effective_palette)
+static HdSource* art_hd_prepare(tig_art_id_t id, int* effective_palette, int* owner_entry)
 {
     int palette = *effective_palette;
+    if (owner_entry) *owner_entry = -1;
     if (!hd_groups_enabled() || palette < 0 || palette >= MAX_PALETTES) return NULL;
     int i = sub_51AA90(id);
     if (i < 0) return NULL;
@@ -5691,26 +5692,32 @@ static HdSource *art_hd_prepare(tig_art_id_t id, int *effective_palette)
         hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp, palette);
     }
     *effective_palette = palette;
+    if (owner_entry) *owner_entry = i;
     return hdr->hd;
 }
 
 HdGroup *tig_art_hd_begin(tig_art_id_t id, int palette)
 {
-    HdSource *source = art_hd_prepare(id,&palette);
+    HdSource* source = art_hd_prepare(id, &palette, NULL);
     return hd_group_pin(source,palette);
 }
 
 void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo *b)
 {
     if (!owner || !hd_actor_enabled()) return;
-    if (!b) { hd_action_pin(owner,NULL,0); return; }
+    if (!b) {
+        hd_action_release(owner);
+        return;
+    }
     int type = tig_art_type(b->art_id);
     if (type != TIG_ART_TYPE_CRITTER && type != TIG_ART_TYPE_MONSTER && type != TIG_ART_TYPE_UNIQUE_NPC) return;
     int p = tig_art_id_palette_get(b->art_id);
     bool plain = !(b->flags & ~(TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL));
     if (!plain) return; /* transient blends must not evict an active sequence */
-    HdSource *source = art_hd_prepare(b->art_id,&p);
-    hd_action_pin(owner,source,p);
+    int i;
+    HdSource* source = art_hd_prepare(b->art_id, &p, &i);
+    const TigArtCacheEntry* entry = i >= 0 ? &tig_art_cache_entries[i] : NULL;
+    hd_action_pin(owner, source, entry ? entry->path : NULL, p);
 }
 #endif
 

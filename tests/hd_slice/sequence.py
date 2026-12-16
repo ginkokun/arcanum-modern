@@ -1,4 +1,4 @@
-"""Asset-free F8 fixture: two effective palettes, playback and 65 pin owners."""
+"""Asset-free F8 fixture: two palettes, playback, pin capacity and bounded tracking."""
 import hashlib
 import json
 import os
@@ -19,7 +19,7 @@ def png(color):
 
 
 def run(probe):
-    for mode in ('both', 'missing', 'corrupt', 'pins', 'budget', 'source-changed'):
+    for mode in ('both', 'missing', 'corrupt', 'pins', 'saturated', 'budget', 'source-changed', 'pinned-oversize'):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             (root / 'art').mkdir()
@@ -48,18 +48,27 @@ def run(probe):
             source = dict(art_path='art/part0.art', source_sha256=hashlib.sha256(art).hexdigest(), rotations=1,
                           frames_per_rotation=1, action_frame=-1, fps=12, scale=2, frames=frames)
             resources = [source]
-            if mode == 'pins':
-                (root / 'art/part2.art').write_bytes(art)
-                resources.append(dict(source, art_path='art/part2.art'))
+            has_actor = mode in ('pins', 'saturated', 'pinned-oversize')
+            if has_actor:
+                header[7:9] = [2, 3]
+                actor = struct.pack('<33i', *header) + art[132:132 + 2048]
+                actor += struct.pack('<7i', 32, 24, 768, -1, 1, -2, 1) * 3 + bytes([2]) * (3 * 768)
+                if mode == 'pinned-oversize':
+                    # Keep staged images legal below the same deliberately small ART ceiling.
+                    actor += bytes(131072)
+                (root / 'art/part2.art').write_bytes(actor)
+                sequence = [dict(frame, frame=i) for frame in frames for i in range(3)]
+                resources.append(dict(source, art_path='art/part2.art', source_sha256=hashlib.sha256(actor).hexdigest(),
+                                      frames_per_rotation=3, action_frame=2, frames=sequence))
             manifest = dict(schema_version=1, pack_id='f8-fixture', pack_version='0.1.0',
                             pixel_format='rgba8-srgb-straight', resources=resources)
             (store / version / 'manifest.json').write_text(json.dumps(manifest))
-            env = dict(os.environ, ARC_HD_STORE=str(store), ARC_HD_STATIC='1', ARC_HD_ACTOR=str(int(mode == 'pins')),
+            env = dict(os.environ, ARC_HD_STORE=str(store), ARC_HD_STATIC='1', ARC_HD_ACTOR=str(int(has_actor)),
                        ARC_BENCH='0', SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software')
             result = subprocess.run([probe, 'sequence', mode], cwd=root, env=env, text=True, capture_output=True, timeout=30)
             if result.returncode:
                 raise RuntimeError(f'{mode}: {result.stdout}{result.stderr}')
-            expected = 0 if mode in ('both', 'source-changed') else 1
+            expected = 0 if mode in ('both', 'source-changed', 'pinned-oversize') else 1
             if result.stderr.count('HD: original for ') != expected:
                 raise RuntimeError(f'{mode}: expected {expected} sequence diagnostics: {result.stderr}')
             print(result.stdout.strip())

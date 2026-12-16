@@ -83,31 +83,89 @@ struct HdSource {
 typedef struct { int64_t owner; HdSource *source; int palette; } Action;
 static Action pins[64], *selected;
 
+/* An original-only action holds no image/source storage and cannot use an HD
+ * pin. Keep its decision across ART cache eviction and temporary pressure. */
+typedef struct {
+    int64_t owner;
+    json_t* resource;
+    int palette;
+} OriginalAction;
+static OriginalAction originals[256];
+static bool originals_full;
+
+static json_t* action_resource(const char* winner)
+{
+    char path[TIG_MAX_PATH];
+    if (!winner || SDL_strlcpy(path, winner, sizeof(path)) >= sizeof(path)) return NULL;
+    for (char* p = path; *p; ++p)
+        *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
+    return declared_source(path, NULL);
+}
+
+static OriginalAction* original_action(int64_t owner)
+{
+    for (size_t i = 0; i < SDL_arraysize(originals); ++i) {
+        if (originals[i].owner == owner) return &originals[i];
+    }
+    return NULL;
+}
+
+static void remember_original(int64_t owner, json_t* resource, int palette)
+{
+    for (size_t i = 0; i < SDL_arraysize(originals); ++i) {
+        if (originals[i].owner) continue;
+        originals[i] = (OriginalAction) { .owner = owner, .resource = resource, .palette = palette };
+        return;
+    }
+    /* Beyond the tracking bound, an unknown actor may already be drawing an
+     * original action. Do not mix it with HD later in this generation. */
+    originals_full = true;
+}
+
 void hd_action_clear(void) {
     selected = NULL;
     for (size_t i = 0; i < SDL_arraysize(pins); ++i) hd_source_release(pins[i].source);
     memset(pins, 0, sizeof(pins));
+    memset(originals, 0, sizeof(originals));
+    originals_full = false;
 }
 
-void hd_action_pin(int64_t owner, HdSource *s, int p) {
+void hd_action_pin(int64_t owner, HdSource* s, const char* winner, int p)
+{
+    json_t* resource = action_resource(winner);
+    OriginalAction* original = original_action(owner);
+    if (winner && original) {
+        if (resource && original->resource == resource && original->palette == p) return;
+        *original = (OriginalAction) { 0 };
+    }
     Action *slot = NULL;
     for (size_t i = 0; i < SDL_arraysize(pins); ++i) {
         if (pins[i].owner == owner) { slot = &pins[i]; break; }
         if (!pins[i].owner) slot = &pins[i];
     }
-    if (!s && (!slot || !slot->owner)) return;
-    if (slot && slot->source == s && slot->palette == p) return;
-    if (!slot) {
-        sequence_original(s->path, p, "actor pin capacity");
-        return;
-    }
-    HdGroup* group = hd_group_pin(s, p);
+    if (winner && slot && slot->owner == owner
+        && (failed || (s && slot->source == s && slot->palette == p))) return;
+    bool admit = slot && !originals_full;
+    HdGroup* group = admit ? hd_group_pin(s, p) : NULL;
     if (group) {
         ++s->refs;
         hd_group_release(group);
+    } else if (resource) {
+        if (s && !admit)
+            sequence_original(s->path, p, originals_full ? "actor fallback tracking full" : "actor pin capacity");
+        remember_original(owner, resource, p);
     }
-    hd_source_release(slot->source);
-    *slot = group ? (Action) { owner, s, p } : (Action) { 0 };
+    if (slot) {
+        hd_source_release(slot->source);
+        *slot = group ? (Action) { owner, s, p } : (Action) { 0 };
+    }
+}
+
+void hd_action_release(int64_t owner)
+{
+    OriginalAction* original = original_action(owner);
+    if (original) *original = (OriginalAction) { 0 };
+    hd_action_pin(owner, NULL, NULL, 0);
 }
 
 void tig_art_select_actor(int64_t owner) {
@@ -169,15 +227,23 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
     for (char* p = path; *p; ++p)
         *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
     if (!declared_source(path, NULL)) return NULL;
-    TigFile *stream = hd_verified_open(winner, stamp);
-    if (!stream) { failed = true; return NULL; }
+    TigFile* stream = hd_verified_open(winner, stamp);
+    if (!stream) {
+        failed = true;
+        return NULL;
+    }
     for (size_t k = 0; actors && k < SDL_arraysize(pins); ++k) {
-        HdSource *held = pins[k].source;
-        if (same_art(held,path,stamp)) {
-            tig_file_fclose(stream);
-            ++held->refs;
-            return held;
+        HdSource* held = pins[k].source;
+        if (!held || held->epoch != epoch || strcmp(held->path, path)) continue;
+        tig_file_fclose(stream);
+        /* Detect a changed live winner before any staging/size refusal can
+         * disguise it as an ordinary budget miss. Do not drop the old pin. */
+        if (memcmp(held->stamp, stamp, sizeof(HdStamp))) {
+            failed = true;
+            return NULL;
         }
+        ++held->refs;
+        return held;
     }
     HdStamp current;
     int n = tig_file_filelength(stream);
