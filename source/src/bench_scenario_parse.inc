@@ -5,31 +5,32 @@ enum { SC_MAX_BYTES = 2048,
     SC_MAX_OFFSET = 200 };
 enum ScenarioOp { SC_LOAD,
     SC_STILL,
+    SC_ALIGN,
     SC_PAN,
     SC_END };
 typedef struct {
     enum ScenarioOp op;
-    int x, y;
+    int32_t x, y;
 } ScenarioStep;
 typedef struct {
     ScenarioStep steps[SC_MAX_STEPS];
     unsigned count;
 } ScenarioPlan;
 
-static bool scenario_number(const char** cursor, int* value)
+static bool scenario_number(const char** cursor, int32_t* value)
 {
     const char* p = *cursor;
     bool negative = *p == '-';
     if (negative) ++p;
     const char* start = p;
-    int number = 0;
+    int64_t number = 0;
     while (*p >= '0' && *p <= '9') {
-        if (p - start == 3) return false;
         number = number * 10 + (*p++ - '0');
+        if (number > (negative ? -(int64_t)INT32_MIN : INT32_MAX)) return false;
     }
     if (p == start || (p - start > 1 && *start == '0') || (negative && number == 0)) return false;
     *cursor = p;
-    *value = negative ? -number : number;
+    *value = (int32_t)(negative ? -number : number);
     return true;
 }
 
@@ -62,10 +63,18 @@ static bool scenario_parse(const unsigned char* data, size_t size, ScenarioPlan*
             if (still_seconds > 60) return false;
             step->op = SC_STILL;
             still = true;
+        } else if (strncmp(line, "align ", 6) == 0) {
+            const char* p = line + 6;
+            // Optional for existing scripts. If present, there is exactly one
+            // alignment, directly after the observation still.
+            if (parsed.count != 3 || parsed.steps[1].op != SC_STILL
+                || !scenario_number(&p, &step->x) || *p++ != ' ' || !scenario_number(&p, &step->y) || *p) return false;
+            step->op = SC_ALIGN;
         } else if (strncmp(line, "pan ", 4) == 0) {
             const char* p = line + 4;
             if (!scenario_number(&p, &step->x) || *p++ != ' ' || !scenario_number(&p, &step->y) || *p
-                || abs(step->x) > SC_MAX_OFFSET || abs(step->y) > SC_MAX_OFFSET) return false;
+                || step->x < -SC_MAX_OFFSET || step->x > SC_MAX_OFFSET
+                || step->y < -SC_MAX_OFFSET || step->y > SC_MAX_OFFSET) return false;
             step->op = SC_PAN;
         } else if (strcmp(line, "end") == 0 && still) {
             step->op = SC_END;
