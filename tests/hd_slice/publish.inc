@@ -191,6 +191,7 @@ static void test_live(SDL_Surface *box) {
         }
     }
 }
+#include "recovery.inc"
 #include "scale.inc"
 static void test_publish(SDL_Surface *front) {
     TigVideoState saved = tig_video_state;
@@ -313,6 +314,10 @@ static void test_publish(SDL_Surface *front) {
     CHECK(world_lines == 16);
     SDL_SetLogOutputFunction(previous,data);
     SDL_SetLogPriority(SDL_LOG_CATEGORY_APPLICATION,level);
+    /* Start the separate recovery test after the injected device-loss case. */
+    SDL_RemoveEventWatch(hd_reset_watch, NULL);
+    hd_start_watch();
+    test_hd_recovery(box);
     fputs("PASS: world publication log, all fallback buckets, no held/reset or HD-off presents\n",stderr);
     hd_targets_configure(0,0); SDL_RemoveEventWatch(hd_reset_watch,NULL);
     hd_release_texture();

@@ -1734,9 +1734,14 @@ static void option_section(float x,float y,float w,const char* title)
 #include "modern_keys.inc"
 #ifdef ARC_HD_SLICE
 static bool graphics_key;
-bool modern_graphics_safe(void) {
-    return window && !tactical_active() && !SDL_TextInputActive(window)
+bool modern_graphics_recovery_safe(void)
+{
+    return window && !SDL_TextInputActive(window)
         && !modern_graphics.deadline && !slide_ui_is_active() && !tig_movie_is_playing();
+}
+bool modern_graphics_safe(void)
+{
+    return modern_graphics_recovery_safe() && !tactical_active();
 }
 static void toggle_graphics(void) {
     if (!modern_graphics_safe()) return;
