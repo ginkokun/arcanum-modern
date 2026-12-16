@@ -12,6 +12,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PARSER = ROOT / "source/src/bench_scenario_parse.inc"
 MENU = ROOT / "source/src/ui/mainmenu_ui.c"
 TRACE = ROOT / "source/first_party/tig/src/bench_trace.c"
+ALIGN = ROOT / "source/src/bench_scenario_align.inc"
+SCENARIO = ROOT / "source/src/bench_scenario.inc"
+SCROLL = ROOT / "source/src/game/scroll.h"
 prefix = r"""
 #include <assert.h>
 #include <stdbool.h>
@@ -78,6 +81,18 @@ int main(void) {
     assert(keys == 1 && buttons == 2);
     parse("load\nstill 4\npan -100 0\nstill 4\npan 0 0\nend\n", true);
     parse("load\nstill 30\nstill 30\npan 0 -200\nend\n", true);
+    parse("load\nstill 3\nalign 244272 -3487068\nstill 10\npan -100 0\nend\n", true);
+    parse("load\nstill 3\nalign 2147483647 -2147483648\nend\n", true);
+    parse("load\nstill 3\nalign 2147483648 -2147483648\nend\n", false);
+    parse("load\nstill 3\nalign 2147483647 -2147483649\nend\n", false);
+    parse("load\nalign 0 0\nstill 3\nend\n", false);
+    parse("load\nstill 3\nstill 10\nalign 0 0\nend\n", false);
+    parse("load\nstill 3\nalign 0 0\nalign 0 0\nend\n", false);
+    parse("load\nstill 3\nalign 0  0\nend\n", false);
+    parse("load\nstill 3\nalign 0 -0\nend\n", false);
+    parse("load\nstill 3\nalign 00000 0\nend\n", false);
+    parse("load\nstill 3\nalign 0 0 extra\nend\n", false);
+    parse("load\nstill 3\npan -2147483648 0\nend\n", false);
     parse("load\nstill 0\nend\n", false);
     parse("load\nstill 01\nend\n", false);
     parse("load\nstill 31\nend\n", false);
@@ -125,6 +140,42 @@ with tempfile.TemporaryDirectory(prefix="mrv839-no-assets-") as directory:
     run = work / "test"
     subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra", "-Werror",
                     str(fixture), "-o", str(run)], check=True)
+    subprocess.run([run], check=True)
+
+    scroll = SCROLL.read_text()
+    scroll_api = scroll[scroll.index("typedef enum ScrollDirection"):scroll.index("typedef void (*ScrollFunc)")]
+    scroll_api += scroll[scroll.index("enum { SCROLL_BENCH_DIRECTIONS"):scroll.index("bool scroll_bench_active")]
+    engine = SCENARIO.read_text()
+    structures = engine[engine.index("typedef struct {"):engine.index("// This clock")]
+    guards = engine[engine.index("static bool scenario_ok(void)"):engine.index("static void scenario_emit_boundary")]
+    body = engine[engine.index("static bool scenario_world_ok"):engine.rindex("#endif")]
+    align_case = Path(__file__).with_name("align.c").read_text()
+    fixture.write_text(prefix + PARSER.read_text() + scroll_api
+                       + align_case.replace("/* PLAN */", ALIGN.read_text())
+                         .replace("/* STATE */", structures).replace("/* ENGINE GUARD */", guards)
+                         .replace("/* ENGINE TICK */", body))
+    subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra", "-Werror",
+                    "-I", str(SCROLL.parent), str(fixture), "-o", str(run)], check=True)
+    subprocess.run([run], check=True)
+
+    scrolling = SCROLL.with_suffix(".c").read_text()
+    native_start = scrolling.index("void scroll_start(int direction)\n{")
+    native_end = scrolling.index("    // Manual control uses", native_start)
+    native = scrolling[native_start:native_end] + "}\n"
+    bridge_start = scrolling.index("bool scroll_bench_steps(")
+    bridge = scrolling[bridge_start:scrolling.index("#endif", bridge_start)]
+    # Only the native rate gate and ordinary no-distance-limit branch are
+    # run here; the bench scenario fixture above tests clipping/error handling.
+    for decl in ("TigArtFrameData art_frame_data;", "int64_t center_x;", "int64_t center_y;",
+                 "int viewport_center_x;", "int viewport_center_y;", "int hor;", "int vert;",
+                 "bool blocked;", "int64_t viewport_center_loc;", "int rot;"):
+        assert decl in native
+        native = native.replace(f"    {decl}\n", "")
+    rate_case = Path(__file__).with_name("scroll_rate.c").read_text()
+    fixture.write_text(prefix + scroll_api + '#define ARC_BENCH_SCENARIO_LINUX 1\n'
+                       + rate_case.replace("/* NATIVE SCROLL START */", native).replace("/* BENCH BRIDGE */", bridge))
+    subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra", "-Werror",
+                    "-I", str(SCROLL.parent), str(fixture), "-o", str(run)], check=True)
     subprocess.run([run], check=True)
 
     if len(sys.argv) > 1:

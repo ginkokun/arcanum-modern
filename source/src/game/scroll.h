@@ -34,7 +34,19 @@ ScrollSpeed scroll_speed_get(void);
 void scroll_start(int direction);
 void scroll_stop(void);
 #ifdef ARC_BENCH_SCENARIO_LINUX
+enum { SCROLL_BENCH_DIRECTIONS = SCROLL_DIRECTION_UP_LEFT + 1 };
+typedef struct {
+    int x, y;
+} ScrollBenchStep;
+typedef enum {
+    SCROLL_BENCH_UNAVAILABLE,
+    SCROLL_BENCH_ATTEMPTED,
+    SCROLL_BENCH_RATE_LIMITED,
+} ScrollBenchResult;
+
 bool scroll_bench_active(void);
+bool scroll_bench_steps(ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS]);
+ScrollBenchResult scroll_bench_step(ScrollDirection direction, ScrollBenchStep planned);
 #endif
 void scroll_by(int64_t dx, int64_t dy);
 void scroll_fps_set(int fps);
