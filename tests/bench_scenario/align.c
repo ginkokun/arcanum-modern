@@ -32,8 +32,9 @@ static bool scroll_bench_steps(ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS])
     return can_scroll;
 }
 
-static ScrollBenchResult scroll_bench_step(ScrollDirection direction, ScrollBenchStep step)
+static ScrollBenchResult scroll_bench_step(ScrollDirection direction, ScrollBenchStep step, ScrollBenchObservation* observation)
 {
+    *observation = (ScrollBenchObservation) { 0 };
     ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS];
     if (!scroll_bench_steps(steps) || steps[direction].x != step.x || steps[direction].y != step.y)
         return SCROLL_BENCH_UNAVAILABLE;
@@ -43,6 +44,8 @@ static ScrollBenchResult scroll_bench_step(ScrollDirection direction, ScrollBenc
         return SCROLL_BENCH_RATE_LIMITED;
     }
     scrolling = true;
+    observation->branch = SCROLL_BENCH_NATIVE_UNLIMITED;
+    observation->requested = step;
     if (move_style == NORMAL) {
         camera_x += step.x;
         camera_y += step.y;
@@ -87,7 +90,8 @@ static void scroll_start(int direction)
 {
     ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS];
     assert(scroll_bench_steps(steps));
-    assert(scroll_bench_step((ScrollDirection)direction, steps[direction]) == SCROLL_BENCH_ATTEMPTED);
+    ScrollBenchObservation observation;
+    assert(scroll_bench_step((ScrollDirection)direction, steps[direction], &observation) == SCROLL_BENCH_ATTEMPTED);
 }
 
 static void scenario_sample(ScenarioSample* sample)
@@ -210,6 +214,14 @@ static void test_invalid(void)
             assert(!scenario_align_tick(&a, x, y, clock_ns + 1, &done) && done && scroll_calls == 2);
         } else {
             assert(error && !strcmp(error, expected[style]) && !done && a.next == 0);
+        }
+        assert((a.mismatch.route_step == 1) == (style == PARTIAL));
+        if (style == PARTIAL) {
+            assert(a.mismatch.direction == SCROLL_DIRECTION_LEFT);
+            assert(a.mismatch.predicted.x == 20 && a.mismatch.observed.x == 10);
+            char wire[SC_ALIGN_MISMATCH_RECEIPT_BYTES] = "";
+            scenario_align_format_mismatch(&a, wire);
+            assert(strstr(wire, "\"observed\":[10,0]") && strstr(wire, "\"requested\":[20,0]"));
         }
         free(a.route);
     }

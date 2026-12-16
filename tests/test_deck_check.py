@@ -104,6 +104,32 @@ class Evidence(unittest.TestCase):
         self.assertEqual(fixture.compare(result, self.accepted(events(loaded=(242861, -3487680)))),
                          [{"action": "*", "field": "loaded_origin"}])
 
+    def test_native_mismatch_is_bounded_and_only_an_invalid_alignment_exit(self):
+        mismatch = {"route_step": 28, "direction": 7, "native_branch": "perception_boundary",
+                    "predicted": [24, 12], "requested": [0, 12], "observed": [0, 12],
+                    "effective_distance": 8, "horizontal_limit": True, "vertical_limit": False}
+        invalid = outcome("invalid", "align_wrong_step")
+        row = invalid | {"align_mismatch": mismatch}
+        record = {"steps": []}
+        receipt = fixture.Receipt(SCENARIO, HEAD, record)
+        with self.assertRaisesRegex(ValueError, "engine stopped: align_wrong_step"):
+            receipt.feed(payload([*events()[:6], row]))
+        self.assertEqual(record["engine_exit"], row)
+        self.assertEqual(record["steps"], [])
+        self.assertEqual(record["engine_exit_observed"], "before_driver_stop")
+        with self.assertRaisesRegex(ValueError, "outside active alignment"):
+            self.accepted([identity(), row])
+        for bad in (outcome("scenario_exit") | {"align_mismatch": mismatch},
+                    outcome("invalid", "align_edge_blocked") | {"align_mismatch": mismatch},
+                    *[invalid | {"align_mismatch": mismatch | change} for change in (
+                        {"route_step": 0}, {"direction": 8}, {"direction": True},
+                        {"observed": [2049, 0]}, {"observed": [24, 12]}, {"observed": [0, 0]},
+                        {"requested": None}, {"requested": [True, 12]}, {"horizontal_limit": 1},
+                        {"effective_distance": -1}, {"native_branch": "unknown"}, {"actor": 1})]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                fixture.validate_exit(bad)
+        fixture.validate_exit(invalid)  # Historical receipts were emitted without a payload.
+
     def test_invalid_plan_does_not_render_partial_script(self):
         spec = json.loads(driver.ACTIONS.read_bytes())
         for change in ({"version": True}, {"extra": 0}, {"settle_s": 31}, {"fixture_manifest_sha256": "0"*64},

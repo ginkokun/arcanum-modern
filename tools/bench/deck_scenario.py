@@ -222,6 +222,9 @@ class Receipt:
 
     def read_exit(self, row):
         validate_exit(row)
+        if "align_mismatch" in row:
+            require(self.before is not None and self.before["step"] == "align",
+                    "alignment mismatch outside active alignment")
         self.ended = True
         self.record["engine_exit"] = row
         self.record["engine_exit_observed"] = "before_driver_stop"
@@ -236,12 +239,32 @@ class Receipt:
 
 
 def validate_exit(row):
-    keys(row, ("event", "outcome", "reason", "keyboard", "mouse_buttons", "player_quit"))
+    base = ("event", "outcome", "reason", "keyboard", "mouse_buttons", "player_quit")
+    keys(row, (*base, "align_mismatch") if "align_mismatch" in row else base)
     require(row["event"] == "exit" and row["outcome"] in ("scenario_exit", "invalid")
             and bounded(row["keyboard"], 0, 2**64 - 1) and bounded(row["mouse_buttons"], 0, 2**64 - 1)
             and row["player_quit"] is False and type(row["reason"]) is str
             and len(row["reason"]) <= 64 and re.fullmatch(r"[a-z_]+", row["reason"]),
             "invalid scenario exit record")
+
+    if "align_mismatch" in row:
+        require(row["outcome"] == "invalid" and row["reason"] == "align_wrong_step",
+                "unexpected alignment mismatch payload")
+        mismatch = row["align_mismatch"]
+        keys(mismatch, ("route_step", "direction", "native_branch", "predicted", "observed", "requested",
+                        "effective_distance", "horizontal_limit", "vertical_limit"))
+        branch = mismatch["native_branch"]
+        require(bounded(mismatch["route_step"], 1, 2049**2) and bounded(mismatch["direction"], 0, 7)
+                and isinstance(branch, str) and branch in ("none", "unlimited", "inside_perception", "toward_anchor",
+                                                           "perception_boundary", "perception_blocked")
+                and bounded(mismatch["effective_distance"], 0, 2**31 - 1)
+                and all(type(mismatch[k]) is bool for k in ("horizontal_limit", "vertical_limit"))
+                and all(size(mismatch[k], -2048, 2048) and mismatch[k] != [0, 0] for k in ("predicted", "observed"))
+                and mismatch["predicted"] != mismatch["observed"],
+                "invalid alignment mismatch values")
+        require(mismatch["requested"] is None if branch in ("none", "perception_blocked")
+                else size(mismatch["requested"], -2048, 2048) and mismatch["requested"] != [0, 0],
+                "invalid native scroll request")
 
 
 def compare(first, second):

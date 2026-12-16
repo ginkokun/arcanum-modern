@@ -190,12 +190,15 @@ static int scenario_exit(void)
     if (scenario.completed) scenario_ok();
     free(scenario.align.route);
     scenario.align.route = NULL;
+    char mismatch[SC_ALIGN_MISMATCH_RECEIPT_BYTES] = "";
+    if (scenario.error && !strcmp(scenario.error, "align_wrong_step") && scenario.align.mismatch.route_step)
+        scenario_align_format_mismatch(&scenario.align, mismatch);
     printf("ARC_SCENARIO {\"event\":\"exit\",\"outcome\":\"%s\",\"reason\":\"%s\","
-           "\"keyboard\":%" PRIu64 ",\"mouse_buttons\":%" PRIu64 ",\"player_quit\":false}\n",
+           "\"keyboard\":%" PRIu64 ",\"mouse_buttons\":%" PRIu64 ",\"player_quit\":false%s}\n",
         scenario.completed && !scenario.error ? "scenario_exit" : "invalid",
         scenario.error ? scenario.error : scenario.completed ? "end"
                                                              : "engine_exited_early",
-        keys, buttons);
+        keys, buttons, mismatch);
     fflush(stdout);
     return scenario.completed && !scenario.error ? EXIT_SUCCESS : EXIT_FAILURE;
 }
