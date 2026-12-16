@@ -32,6 +32,17 @@ static const char* tr(const char* fr,const char* en){(void)en;return fr;}
 static const char* key_label(int i){(void)i;return "Other action";}
 static bool fail_rename;
 static bool SDL_RenamePath(const char* a,const char* b){return !fail_rename && rename(a,b)==0;}
+static bool fail_open;
+static unsigned exclusive_calls;
+static Uint64 SDL_GetPerformanceCounter(void){return 17;}
+static FILE* probe_fopen(const char* path,const char* mode){
+    if(!strcmp(mode,"wbx")){
+        assert(strstr(path,"keys.ini.tmp."));
+        ++exclusive_calls;
+        if(fail_open){errno=EACCES;return NULL;}
+    }
+    return fopen(path,mode);
+}
 static bool dirty;
 static int64_t pc=1;
 static int64_t player_get_local_pc_obj(void){return pc;}
@@ -52,7 +63,8 @@ static int SDL_GetScancodeFromKey(int key,void* mods){
 }
 static SDL_Keycode SDL_GetKeyFromScancode(int key,int mods,bool event){(void)mods;(void)event;return azerty&&key==51?'m':key>=4&&key<=29?key-4+'a':0;}
 """
-code=prelude+(root/'modern_ini.inc').read_text()+keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
+code=prelude+'\n#define fopen probe_fopen\n'+(root/'modern_ini.inc').read_text()+'\n#undef fopen\n'
+code+=keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
 code+='\n'.join(function(keys,n) for n in ['key_chord','key_is','key_default','key_reset_defaults',
     'key_ini_id','key_ini_value','key_ini_known'])
 code+='\n'.join(function(keys,n) for n in ['key_save','key_allowed'])
@@ -86,6 +98,28 @@ int main(int argc, char** argv){
         assert(KB_MODE==18 && KB_LAST==17 && KB_COMBAT==15);
         key_load();
         assert(key_binding[KB_INVENTORY]==inventory && key_mode_binding==mode);
+        assert(exclusive_calls==0); /* Loading alone must never open a writer. */
+        if (!strcmp(argv[1],"legacy-read")) {
+            assert(argc==6);
+            assert(key_binding[KB_COMBAT]==atoi(argv[5]));
+#ifdef ARC_HD_SLICE
+            assert(key_binding[KB_GRAPHICS]==graphics);
+#endif
+            return 0;
+        }
+        if (!strcmp(argv[1],"preset-refuse")) {
+            int before[KB_COUNT];memcpy(before,key_binding,sizeof(before));
+            int presets[]={422,423,424};
+            int n=argc==6?atoi(argv[5]):3;
+            for(int j=0;j<n;j++){
+                assert(key_options_action(presets[j]));
+                assert(!memcmp(before,key_binding,sizeof(before)) && key_mode_binding==mode && exclusive_calls==0);
+            }
+#ifdef ARC_HD_SLICE
+            assert(key_binding[KB_GRAPHICS]==graphics);
+#endif
+            return 0;
+        }
 #ifdef ARC_HD_SLICE
         assert(key_binding[KB_GRAPHICS]==graphics);
         if (graphics) {
@@ -108,8 +142,10 @@ int main(int argc, char** argv){
 #endif
         }
         if (!strcmp(argv[1],"rewrite")) {
-            fail_rename=argc==6;
+            fail_rename=argc==6 && !strcmp(argv[5],"fail-rename");
+            fail_open=argc==6 && !strcmp(argv[5],"fail-open");
             assert(key_assign(KB_INVENTORY,SDL_SCANCODE_B));
+            assert(exclusive_calls==1);
         } else if (!strcmp(argv[1],"save")) {
             key_save();
         }
@@ -216,7 +252,8 @@ with tempfile.TemporaryDirectory(prefix='arcanum-preferences-') as d:
     shifted_source = code.replace(old_enum, old_enum.replace('KB_GRAPHICS,', 'KB_TEST_INTERNAL_SLOT,KB_GRAPHICS,'))
     shifted = compile_probe('test-shifted', shifted_source, '-DARC_HD_SLICE')
     ini = p/'modern-ui/keys.ini'
-    temp = ini.with_suffix('.ini.tmp')
+    def no_temps():
+        return not list(ini.parent.glob('keys.ini.tmp.*'))
     header = b'version=2\n'
     default = (1 << 16) | 62
     named = b'classic_hd=27\r\n'
@@ -234,7 +271,7 @@ with tempfile.TemporaryDirectory(prefix='arcanum-preferences-') as d:
         ini.write_bytes(original)
         graphics = 0 if executable == classic else 27
         run(executable, 'load', 12, 44, graphics)
-        assert ini.read_bytes() == original and not temp.exists()
+        assert ini.read_bytes() == original and no_temps()
         run(executable, 'rewrite', 12, 44, graphics)
         saved = ini.read_bytes()
         assert b'0=5\n' in saved and b'18=44\n' in saved and saved.count(b'classic_hd=') == 1, saved
@@ -275,9 +312,36 @@ with tempfile.TemporaryDirectory(prefix='arcanum-preferences-') as d:
     for tail, inventory, mode, graphics in cases:
         ini.write_bytes(header + tail)
         run(hd, 'load', inventory, mode, graphics)
-        assert ini.read_bytes() == header + tail and not temp.exists()
+        assert ini.read_bytes() == header + tail and no_temps()
         run(classic, 'load', inventory, mode)
-        assert ini.read_bytes() == header + tail and not temp.exists()
+        assert ini.read_bytes() == header + tail and no_temps()
+
+    old_defaults = b''.join(f'{i}={v}\r\n'.encode() for i, v in enumerate(
+        (12, 13, 6, 10, 16, 14, 23, 21, 11, 19, 8, 26, 4, 22, 7, 65580, 131074)))
+    for version in (b'', b'version=0\r\n', b'version=1\r\n', b'version=2\r\n',
+                    b'version=3\r\n', b'version=invalid\r\n',
+                    b'version=2\r\nversion=1\r\n', b'version=1\x00future\r\n'):
+        original = version + old_defaults + b'# preserved\r\nclassic_hd=0\r\n'
+        for executable in (classic, hd):
+            ini.write_bytes(original)
+            legacy = version in (b'', b'version=0\r\n', b'version=1\r\n')
+            run(executable, 'legacy-read', 12, 44, 0, '21' if legacy else '65580')
+            assert ini.read_bytes() == original and no_temps()
+            if legacy:
+                run(executable, 'save', 12, 44)
+                actual = ini.read_bytes()
+                assert actual.startswith(header) and b'15=21\n' in actual and b'# preserved\r\n' in actual
+            assert no_temps()
+
+    reserved_conflict = header + b'0=5\n18=12\nclassic_hd=0\n'
+    for executable in (classic, hd):
+        ini.write_bytes(reserved_conflict)
+        run(executable, 'preset-refuse', 5, 12)
+        assert ini.read_bytes() == reserved_conflict and no_temps()
+    named_conflict = header + b'0=5\n18=0\nclassic_hd=12\n'
+    ini.write_bytes(named_conflict)
+    run(hd, 'preset-refuse', 5, 0, 12, '2') # Layout presets retain custom HD; Defaults does not.
+    assert ini.read_bytes() == named_conflict and no_temps()
 
     def rewrite_without_loss(tail, refuse, *flags):
         original = header + tail
@@ -294,8 +358,6 @@ with tempfile.TemporaryDirectory(prefix='arcanum-preferences-') as d:
     rewrite_without_loss(b'#' + b'x' * 126, False)
     rewrite_without_loss(b'#' + b'x' * 127, True)
     rewrite_without_loss(b'# rename denied\r\n', True, 'fail-rename')
-    assert not temp.exists()
-    temp.mkdir()
-    rewrite_without_loss(b'# temporary path blocked\n', True)
-    assert temp.is_dir()
+    rewrite_without_loss(b'# exclusive open denied\n', True, 'fail-open')
+    assert no_temps()
     print('PASS: E6 18 vs named binding matrix, intact vanilla Space, raw records/order and atomic failure')

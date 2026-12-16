@@ -51,7 +51,12 @@ profiles only. Known lines are written canonically; foreign records follow
 them in their original relative order, including their original bytes and
 line endings. A key profile with more than 64 foreign records or a physical
 record exceeding 127 bytes is left intact; a failed temporary write or
-rename never replaces the existing profile.
+rename never replaces the existing profile. Loading is read-only, including
+legacy profiles: the original version-0/1 (or unversioned) full-default
+mapping is still interpreted in memory, then written only on deliberate
+save. A malformed or version-2-or-newer marker never triggers that mapping.
+An incompatible keyboard preset is refused without replacing an owner's
+existing binding profile.
 
 Key profiles share upstream's version-2 numeric slots 0–18. Slot 18 is
 reserved for upstream's combat mode and does not add combat behavior to

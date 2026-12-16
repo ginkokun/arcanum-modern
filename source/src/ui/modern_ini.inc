@@ -8,6 +8,24 @@
 #endif
 
 enum { MODERN_INI_PREFIX = 128 };
+enum { MODERN_INI_TEMP_PATH = 96,
+    MODERN_INI_TEMP_TRIES = 16 };
+
+static FILE* modern_ini_begin(const char* path, char temporary[MODERN_INI_TEMP_PATH])
+{
+    static unsigned sequence;
+    for (unsigned attempt = 0; attempt < MODERN_INI_TEMP_TRIES; ++attempt) {
+        int length = snprintf(temporary, MODERN_INI_TEMP_PATH, "%s.tmp.%llx.%x",
+            path, (unsigned long long)SDL_GetPerformanceCounter(), ++sequence);
+        if (length < 0 || length >= MODERN_INI_TEMP_PATH)
+            return NULL;
+        // An existing name, including a stale link, must never be opened for writing.
+        FILE* output = fopen(temporary, "wbx");
+        if (output || errno != EEXIST)
+            return output;
+    }
+    return NULL;
+}
 
 static bool modern_ini_key(const char* line, const char* key)
 {
@@ -62,24 +80,26 @@ static bool modern_ini_preserve(FILE* input, FILE* output,
     unsigned unknown = 0;
     size_t size;
     while ((size = modern_ini_prefix(input, line)) != 0) {
+        bool longer = false;
+        if (size == MODERN_INI_PREFIX - 1 && line[size - 1] != '\n') {
+            int next = fgetc(input);
+            if (next != EOF) {
+                if (max_unknown || ungetc(next, input) == EOF)
+                    return false;
+                longer = true;
+            } else if (ferror(input)) {
+                return false;
+            }
+        }
         // Append unknown records after canonical known records. Keeping them
         // in order also preserves an unterminated final record exactly.
-        FILE* copy = !memchr(line, '\0', size) && known(line) ? NULL : output;
-        if (max_unknown) {
-            // The profile format retains at most 127 bytes per physical line.
-            if (size == MODERN_INI_PREFIX - 1 && line[size - 1] != '\n'
-                && (fgetc(input) != EOF || ferror(input)))
-                return false;
-            if (copy && ++unknown > max_unknown)
-                return false;
-            if (copy && fwrite(line, 1, size, copy) != size)
-                return false;
-        } else {
-            if (copy && fwrite(line, 1, size, copy) != size)
-                return false;
-            if (!modern_ini_rest(input, copy, line, size, NULL))
-                return false;
-        }
+        FILE* copy = !longer && !memchr(line, '\0', size) && known(line) ? NULL : output;
+        if (copy && max_unknown && ++unknown > max_unknown)
+            return false;
+        if (copy && fwrite(line, 1, size, copy) != size)
+            return false;
+        if (longer && !modern_ini_rest(input, copy, line, size, NULL))
+            return false;
     }
     return !ferror(input);
 }

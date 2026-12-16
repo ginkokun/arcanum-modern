@@ -130,7 +130,9 @@ static bool key_ini_known(const char* line)
 
 static void key_save(void)
 {
-    FILE* f = fopen("modern-ui/keys.ini.tmp", "wb");
+    const char* path = "modern-ui/keys.ini";
+    char temporary[MODERN_INI_TEMP_PATH];
+    FILE* f = modern_ini_begin(path, temporary);
     if (!f)
         return;
     fputs("version=2" MODERN_INI_EOL, f);
@@ -141,7 +143,7 @@ static void key_save(void)
     fprintf(f, CLASSIC_HD_KEY "=%d" MODERN_INI_EOL, key_binding[KB_GRAPHICS]);
 #endif
     // Exceeding the 64-record/127-byte limit leaves the existing file intact.
-    modern_ini_finish(f, "modern-ui/keys.ini", "modern-ui/keys.ini.tmp", key_ini_known, KEY_INI_UNKNOWN_MAX);
+    modern_ini_finish(f, path, temporary, key_ini_known, KEY_INI_UNKNOWN_MAX);
 }
 
 static bool key_allowed(int key)
@@ -181,7 +183,10 @@ static void key_load(void)
     key_mode_binding = SDL_SCANCODE_SPACE;
     FILE* f = fopen("modern-ui/keys.ini", "rb");
     if (!f) return;
-    int next[KB_COUNT];memcpy(next,key_binding,sizeof(next));int i,k,version=0;bool sort_loaded=false;int legacy_sort=1;
+    int next[KB_COUNT];
+    memcpy(next, key_binding, sizeof(next));
+    int i, k, legacy_sort = 1;
+    bool sort_loaded = false, legacy_version = true;
     bool loaded[KB_COUNT]={0};
     char line[MODERN_INI_PREFIX];
     bool complete, mode_loaded = false;
@@ -190,12 +195,14 @@ static void key_load(void)
     int graphics = key_default(KB_GRAPHICS);
 #endif
     while (modern_ini_read(f, line, &complete)) {
+        if (modern_ini_key(line, "version")) {
+            if (!complete || !key_ini_value(line + sizeof("version"), &k) || k >= 2)
+                legacy_version = false;
+            continue;
+        }
         if (!complete)
             continue;
-        if (modern_ini_key(line, "version")) {
-            if (key_ini_value(line + sizeof("version"), &k))
-                version = k;
-        } else if (modern_ini_key(line, "inventory_middle_sort")) {
+        if (modern_ini_key(line, "inventory_middle_sort")) {
             if (key_ini_value(line + sizeof("inventory_middle_sort"), &k) && (k == 0 || k == 1))
                 legacy_sort = k;
 #ifdef ARC_HD_SLICE
@@ -225,8 +232,9 @@ static void key_load(void)
     if (fclose(f) != 0 || !readable)
         return;
     if(!sort_loaded && !legacy_sort)next[KB_SORT]=0;
-    // Migrate only the complete old default profile; preserve custom bindings.
-    bool legacy=version<2;
+    // Interpret only the complete old default profile as legacy. Loading is
+    // read-only; the current values are persisted only on a deliberate save.
+    bool legacy = legacy_version;
     for(i=0;i<KB_SORT;i++)if(!loaded[i] || next[i]!=key_legacy_defaults[i])legacy=false;
     if(next[KB_SORT])for(i=0;i<KB_COUNT;i++)
         if(i!=KB_SORT && next[KB_SORT]==key_default(i))legacy=false;
@@ -252,7 +260,6 @@ static void key_load(void)
 #endif
     memcpy(key_binding,next,sizeof(next));
     key_mode_binding = mode;
-    if(legacy)key_save();
 }
 static bool key_assign(int i,int key)
 {
@@ -337,19 +344,31 @@ static bool key_options_action(int action)
         key_edit=-1;return true;
     }
     if(action>=422 && action<=424){
-        int sort=key_binding[KB_SORT];
+        int next[KB_COUNT];
+        key_reset_defaults(next);
+        if (action != 424) {
+            next[KB_SORT] = key_binding[KB_SORT];
 #ifdef ARC_HD_SLICE
-        int graphics = key_binding[KB_GRAPHICS];
+            next[KB_GRAPHICS] = key_binding[KB_GRAPHICS];
 #endif
-        key_reset_defaults(key_binding);
-        if(action!=424){
-            key_binding[KB_SORT]=sort;
-#ifdef ARC_HD_SLICE
-            key_binding[KB_GRAPHICS] = graphics;
-#endif
-            const char* keys=action==422?"zqsd":"wasd";
-            for(int j=0;j<4;j++)key_binding[KB_UP+j]=SDL_GetScancodeFromKey(keys[j],NULL);
+            const char* keys = action == 422 ? "zqsd" : "wasd";
+            for (int j = 0; j < 4; ++j)
+                next[KB_UP + j] = SDL_GetScancodeFromKey(keys[j], NULL);
         }
+        // Never install a preset that invalidates a preserved binding on reload.
+        for (int i = 0; i < KB_MODE; ++i) {
+            if (!next[i])
+                continue;
+            bool occupied = next[i] == key_mode_binding;
+#ifdef ARC_HD_SLICE
+            occupied |= next[i] == next[KB_GRAPHICS];
+#endif
+            if (occupied) {
+                snprintf(key_status, sizeof(key_status), "%s : %s", tr("Déjà utilisée", "Already used"), key_label(i));
+                return true;
+            }
+        }
+        memcpy(key_binding, next, sizeof(next));
         key_edit=-1;key_status[0]=0;key_save();return true;
     }
     return false;

@@ -102,7 +102,9 @@ def check_settings_sync(tmp):
     # Canonical-looking text at the old 511-byte reader boundary is not a new record.
     prefix = b'FutureField='
     unknown = (b'# retained comment\r\n' + prefix + b'x' * (511 - len(prefix))
-               + b'TextScale=175\x00\xff-tail\r\nFutureLast=untouched')
+               + b'TextScale=100\x00\xff-tail\r\n'
+               + b'TextScale=75\x00opaque\r\n'
+               + b'TextScale=75' + b' ' * 128 + b'\x00-overlong\r\nFutureLast=untouched')
     for program, hd_mode in [(exe, True), (classic, False)]:
         graphics = b'graphics.mode=hd\r\n'
         ini.write_bytes(b'TextScale=125\r\n' + graphics + unknown)
@@ -114,22 +116,18 @@ def check_settings_sync(tmp):
         state = subprocess.check_output([program], cwd=tmp, env=env, text=True).split()
         assert state[0] == '150' and state[6] == str(int(hd_mode)), state
         assert ini.read_bytes() == saved
-        temporary = ini.with_suffix('.ini.tmp')
         original = b'TextScale=125\r\n' + graphics + unknown
-        for failure in ('--fail-close', '--fail-rename'):
+        for failure in ('--fail-open', '--open-exhausted', '--fail-close', '--fail-rename'):
             ini.write_bytes(original)
             subprocess.run([program, failure], cwd=tmp, env=env, check=True, capture_output=True)
-            assert ini.read_bytes() == original and not temporary.exists(), failure
-        # If opening the temporary file fails, leave both paths undisturbed.
-        temporary.mkdir()
-        subprocess.run([program, '--change'], cwd=tmp, env=env, check=True, capture_output=True)
-        assert ini.read_bytes() == original and temporary.is_dir()
-        temporary.rmdir()
+            assert ini.read_bytes() == original and not list(ini.parent.glob('settings.ini.tmp.*')), failure
+        subprocess.run([program, '--retry-open'], cwd=tmp, env=env, check=True, capture_output=True)
+        assert ini.read_bytes() == saved and not list(ini.parent.glob('settings.ini.tmp.*'))
     # If existing settings cannot be read, don't replace them with defaults.
     ini.unlink()
     ini.mkdir()
     subprocess.run([classic], cwd=tmp, env=env, check=True, capture_output=True)
-    assert ini.is_dir() and not ini.with_suffix('.ini.tmp').exists()
+    assert ini.is_dir() and not list(ini.parent.glob('settings.ini.tmp.*'))
     ini.rmdir()
     print('PASS: E6 settings raw bytes and no-HD graphics; failure-safe open/read/close/rename')
 

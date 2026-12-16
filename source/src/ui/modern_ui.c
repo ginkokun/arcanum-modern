@@ -2919,7 +2919,9 @@ static bool settings_ini_known(const char* line)
 
 static void save_settings(void)
 {
-    FILE* f = fopen("modern-ui/settings.ini.tmp", "wb");
+    const char* path = "modern-ui/settings.ini";
+    char temporary[MODERN_INI_TEMP_PATH];
+    FILE* f = modern_ini_begin(path, temporary);
     if (!f)
         return;
 
@@ -2932,7 +2934,7 @@ static void save_settings(void)
 #ifdef ARC_HD_SLICE
     fprintf(f, "graphics.mode=%s" MODERN_INI_EOL, tig_video_hd_desired() ? "hd" : "classic");
 #endif
-    modern_ini_finish(f, "modern-ui/settings.ini", "modern-ui/settings.ini.tmp", settings_ini_known, 0);
+    modern_ini_finish(f, path, temporary, settings_ini_known, 0);
 }
 
 static void load_settings(void)
@@ -2946,8 +2948,10 @@ static void load_settings(void)
     configured_encoding[0] = 0;
     char line[MODERN_INI_PREFIX];
     int value, legacy_book = 0;
-    bool explicit_scale = false;
-    while (file && modern_ini_read(file, line, NULL)) {
+    bool explicit_scale = false, complete;
+    while (file && modern_ini_read(file, line, &complete)) {
+        if (!complete)
+            continue;
         if(sscanf(line," GameEncoding = %31s",configured_encoding)==1)continue;
         if(sscanf(line,"TextScale=%d",&value)==1 && value>=75 && value<=150 && value%25==0){text_scale=value;explicit_scale=true;}
         else if(sscanf(line,"TextSize=%d",&value)==1 && value>=16 && value<=26)legacy_book=25*((value+2)/5);
