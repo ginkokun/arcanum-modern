@@ -78,7 +78,8 @@ static int resource_ok(json_t *r)
         || !digest(str(r, "source_sha256")) || (scale != 2 && scale != 4)
         || (rotations != 1 && rotations != 8) || count < 1
         || !integer(json_object_get(r, "fps"), 1, 1000)
-        || !integer(json_object_get(r, "action_frame"), -1, count - 1)
+        // The native one-based action marker can name the final frame.
+        || !integer(json_object_get(r, "action_frame"), -1, count)
         || !n || n > 131072) return 0;
 
     uint32_t seen[4096] = {0}; /* bounded independently of declared counts */
