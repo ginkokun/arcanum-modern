@@ -1677,6 +1677,8 @@ void sub_5412E0(bool a1)
                     exit(EXIT_FAILURE);
                 }
 
+                gamelib_begin_new_campaign();
+
                 fade_data.flags = 0;
                 fade_data.color = 0;
                 fade_data.steps = 64;
@@ -3089,12 +3091,14 @@ bool sub_5432B0(const char* name)
         if (gamelib_load(name)) {
             gamelib_current_mode_name_set(mainmenu_ui_gsi.module_name);
 
-            mes_file_entry.num = 5000; // "Game Loaded Successfully."
-            mes_get_msg(mainmenu_ui_mainmenu_mes_file, &mes_file_entry);
-
-            ui_message.type = UI_MSG_TYPE_EXCLAMATION;
-            ui_message.str = mes_file_entry.str;
-            ui_display_msg(&ui_message);
+            // The core load has already displayed the more specific warning.
+            if (!gamelib_last_load_recovered_progression()) {
+                mes_file_entry.num = 5000; // "Game Loaded Successfully."
+                mes_get_msg(mainmenu_ui_mainmenu_mes_file, &mes_file_entry);
+                ui_message.type = UI_MSG_TYPE_EXCLAMATION;
+                ui_message.str = mes_file_entry.str;
+                ui_display_msg(&ui_message);
+            }
 
             mainmenu_ui_start_new_game = false;
             sub_5412D0();
@@ -4688,6 +4692,7 @@ void mainmenu_ui_shop_refresh(TigRect* rect)
         return;
     }
     if (map_by_type(MAP_TYPE_SHOPPING_MAP) == 0) {
+        gamelib_begin_new_campaign();
         sub_5412D0();
         return;
     }
