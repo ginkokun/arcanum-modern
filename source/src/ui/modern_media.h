@@ -13,11 +13,10 @@ typedef enum ModernMediaKind {
 /* Safe before UI initialization, including the first startup logo. */
 bool modern_media_enabled(void);
 bool modern_media_set(bool enabled);
+/* Movie lookup maps the selected name only; the player's timed preflight does all movie I/O. */
 bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     char* path, size_t capacity);
 bool modern_media_movie_path(const char* path);
-#define MODERN_MEDIA_MOVIE_MAX_BYTES (512ULL * 1024 * 1024)
-
 enum {
     MODERN_MEDIA_MOVIE_MAX_WIDTH = 3840,
     MODERN_MEDIA_MOVIE_MAX_HEIGHT = 2160,

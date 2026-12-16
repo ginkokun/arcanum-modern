@@ -44,9 +44,9 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         (fixture / f"broken-{kind}").write_bytes(b"broken")
     (fixture / "large-icon.png").write_bytes(png(257, 1, 0x42))
     (fixture / "large-portrait.png").write_bytes(png(2049, 1, 0x55))
-    with (fixture / "large-movie.bik").open("wb") as stream:
-        stream.write(b"Valid synthetic backend marker")
-        stream.truncate(512 * 1024**2 + 1)
+    # The routing stub stands in for a frame rejected by the renderer cap.
+    # Bink dimensions and >512 MiB sparse trailing bytes are tested natively.
+    (fixture / "large-movie.bik").write_bytes(b"Frame too large for the renderer")
 
     receipt = json.loads(subprocess.check_output([probe], cwd=fixture))
     assert receipt["no_files"] == receipt["off"] == receipt["off_again"] == "original"

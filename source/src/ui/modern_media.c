@@ -85,8 +85,7 @@ bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
         if (SDL_strcasecmp(ext, ".bik") != 0)
             return false;
         written = SDL_snprintf(path, capacity, MEDIA_MOVIE_DIR "%s", filename);
-        limit = MODERN_MEDIA_MOVIE_MAX_BYTES;
-        break;
+        return written >= 0 && (size_t)written < capacity;
     default:
         return false;
     }
@@ -100,8 +99,6 @@ bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE)
         return false;
-    if (kind == MODERN_MEDIA_MOVIE && (info.size == 0 || info.size > limit))
-        SDL_Log("Replacement movie refused: reason=%s", info.size == 0 ? "empty" : "size");
     return info.size > 0 && info.size <= limit;
 }
 

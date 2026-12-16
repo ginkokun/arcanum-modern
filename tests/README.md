@@ -210,3 +210,28 @@ the BASE additions in the check.
 Multiple best ancestors are an error (exit 2). With no common history, or U
 already in BASE, the check is `ordinary`. If fetch fails, omit `--upstream` as
 CI does: all changed lines are checked even if a stale ref exists.
+
+
+## Replacement media preflight (MRV-830)
+
+Run the synthetic native Linux checks with the normal engine build:
+
+```sh
+cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie
+python3 -B tests/replacement_media/check.py build/linux-x64/check-replacement-media
+python3 -B tests/replacement_media/check_movie.py build/linux-x64/check-replacement-movie
+```
+
+The movie cases use generated Bink inputs and dummy audio/video, not game files.
+The selected replacement has a two-second monotonic preflight budget for its
+path lookup, one open, structure and first decode. Its first video frame is
+uploaded before the visual transition, without rewind or reopen. A timed-out
+file operation can occupy the one worker slot until it returns, so while it
+drains another request uses the original immediately (`preflight_busy`). This
+is neither a filename blacklist nor a wait on the abandoned operation.
+
+The test holds a real pipe read across the deadline, starts the original while
+the worker is still blocked, verifies repeated calls do not spawn more work,
+then releases it and plays the same replacement. A separate case delays the
+calling thread and holds cleanup of its expired ready result. Measurements are
+subject to OS scheduling, and do not bound GPU calls or stock-file reads.

@@ -13,18 +13,26 @@ frames = 120
 start = 48 + 4 * frames
 
 
-def bink(width=16, height=16, packet_size=16):
+def bink(width=16, height=16, packet_size=16, lead_audio=None):
     packets = []
+    audio_header = b"" if lead_audio is None else struct.pack("<IHHI", 1920, 8000, 0, 0)
+    first_offset = start + len(audio_header)
+    offsets = []
+    length = first_offset
     for frame in range(frames):
-        # BIKk: three 32-bit aligned filled YUV420 planes and no audio.
+        # BIKk: three 32-bit aligned filled YUV420 planes.
         planes = struct.pack("<4I", 0, 1 | ((40 + frame % 160) << 1), 257, 257)
-        packets.append(planes + bytes(packet_size - len(planes)))
-    length = start + frames * packet_size
-    header = struct.pack("<4s11I", b"BIKk", length - 8, frames, packet_size, frames,
-                         width, height, 30, 1, 0, 0, 0)
-    indexes = struct.pack(f"<{frames}I", *((start + i * packet_size) | 1 for i in range(frames)))
-    assert len(header) + len(indexes) == start
-    return header + indexes + b"".join(packets)
+        audio = b"" if frame else lead_audio
+        audio_prefix = b"" if lead_audio is None else struct.pack("<I", len(audio)) + audio
+        packet = audio_prefix + planes + bytes(packet_size - len(planes))
+        offsets.append(length | 1)
+        packets.append(packet)
+        length += len(packet)
+    header = struct.pack("<4s11I", b"BIKk", length - 8, frames, max(map(len, packets)), frames,
+                         width, height, 30, 1, 0, int(lead_audio is not None), 0)
+    indexes = struct.pack(f"<{frames}I", *offsets)
+    assert len(header) + len(audio_header) + len(indexes) == first_offset
+    return header + audio_header + indexes + b"".join(packets)
 
 
 def run(case, data, mode=None, off=False):
@@ -35,13 +43,18 @@ def run(case, data, mode=None, off=False):
         if off:
             (movies.parent / "media.ini").write_bytes(b"ReplacementMedia=off\n")
         target = movies / "Logo.bik"
-        target.write_bytes(data)
+        if data is not None:
+            target.write_bytes(data)
+        if case == "large_trailing":
+            with target.open("ab") as handle:
+                handle.truncate(513 * 1024 * 1024)
         if case == "stock":
             (root / "synthetic-archive-start").write_bytes(data)
         if case == "replace_path":
             (root / "synthetic-second.bik").write_bytes(b"not the verified input")
-        receipt = json.loads(subprocess.check_output([probe, mode or case], cwd=root))
-        assert (target.stat().st_size != len(data)) == (case in ("late_cut", "replace_path"))
+        receipt = json.loads(subprocess.check_output([probe, mode or case], cwd=root, timeout=8))
+        if data is not None:
+            assert (target.stat().st_size != len(data)) == (case in ("late_cut", "replace_path", "large_trailing"))
         print(json.dumps({"case": case, **receipt}))
         return receipt
 
@@ -61,7 +74,8 @@ fails_early("non_bink", b"x" * 64, "open_or_format|format")
 fails_early("dimensions", bink(width=3841, height=16), "dimensions")
 fails_early("renderer_cap", valid, "dimensions")
 fails_early("first_frame_control", valid, "first_frame")
-for case, data in (("valid", valid), ("trailing", valid + b"trailing metadata")):
+fails_early("upload_failure", valid, "first_frame")
+for case, data in (("valid", valid), ("trailing", valid + b"trailing metadata"), ("large_trailing", valid)):
     r = run(case, data)
     assert r["replacement_frames"] == frames and not r["original_starts"] and not r["refusals"], r
     assert r["replacement_opens"] == 1, r
@@ -77,11 +91,30 @@ assert r["replacement_opens"] == 1 and (
 ), r
 r = run("skip", valid)
 assert r["skip"] and 0 < r["replacement_frames"] < frames and not r["original_starts"] and not r["refusals"], r
-fails_early("timeout", valid, "timeout")
-fails_early("timeout_read", valid, "timeout")
+for case in ("blocked_stat", "blocked_open", "blocked_read", "late_ready", "late_observation"):
+    r = run(case, valid)
+    assert r["timeouts"] == r["first_uploads"] == 1 and r["busy_fallbacks"] == 12, r
+    assert r["original_starts"] == r["refusals"] == 13 and r["replacement_frames"] == frames, r
+    assert 2_000_000 <= r["timeout_us"] < 2_750_000 and r["path_checks"] == 2, r
+    assert r["callback_cancelled"] == (case in ("blocked_open", "blocked_read")), r
+
+r = run("blocked_shutdown", valid)
+assert r["timeouts"] == 1 and r["busy_fallbacks"] == 12 and r["original_starts"] == 13, r
+assert r["path_checks"] == 1 and r["replacement_opens"] == r["replacement_frames"] == r["fades"] == 0, r
+
+# 512-sample Bink RDFT block at mono 8 kHz, all-zero transform coefficients.
+# Include precisely one block in the selected lead-in and no later packets.
+r = run("audio_first", bink(lead_audio=struct.pack("<I", 1920) + bytes(68)))
+assert r["first_audio_blocks"] == r["first_uploads"] == r["replacement_opens"] == r["audio_resumes"] == 1, r
+assert r["replacement_frames"] == frames and not r["original_starts"], r
+fails_early("audio_first_bad", bink(lead_audio=struct.pack("<I", 1920)), "first_audio")
+
+r = run("no_file", None)
+assert r["path_checks"] == r["original_starts"] == 1, r
+assert r["replacement_opens"] == r["replacement_frames"] == r["refusals"] == r["fades"] == 0, r
 r = run("switch_off", valid, off=True)
 assert r["replacement_opens"] == r["replacement_frames"] == r["refusals"] == r["fades"] == 0, r
-assert r["original_starts"] == 1, r
+assert r["original_starts"] == 1 and r["path_checks"] == 0, r
 
 for failure, reason in (("read_error", "read"), ("packet_flag", "corrupt_packet")):
     r = run(failure, valid)

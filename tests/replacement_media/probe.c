@@ -182,9 +182,12 @@ static int tig_movie_play(const char* path, unsigned flags, int track)
         movie_original++;
         return TIG_OK;
     }
-    assert(strcmp(path, "modern-ui/hd-movies/Logo.bik") == 0);
+    assert(strcmp(path, "modern-ui/hd-movies/Logo.bik") == 0 || strcmp(path, "modern-ui/hd-movies/Missing.bik") == 0);
+    // Name mapping performs no I/O. Model the timed player's missing/failure
+    // result here; check-replacement-movie tests the real native preflight.
     FILE* file = fopen(path, "rb");
-    assert(file);
+    if (!file)
+        return 1;
     int marker = fgetc(file);
     fclose(file);
     if (marker != 'V')
