@@ -5717,7 +5717,9 @@ void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo *b)
     int i;
     HdSource* source = art_hd_prepare(b->art_id, &p, &i);
     const TigArtCacheEntry* entry = i >= 0 ? &tig_art_cache_entries[i] : NULL;
-    hd_action_pin(owner, source, entry ? entry->path : NULL, p);
+    /* The Classic placeholder does not prove that the actor changed actions. */
+    const char* winner = entry && strcmp(entry->path, "art\\badart.art") ? entry->path : NULL;
+    hd_action_pin(owner, winner ? source : NULL, winner, p);
 }
 #endif
 

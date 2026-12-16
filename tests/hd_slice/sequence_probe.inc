@@ -1,4 +1,11 @@
 
+static int sequence_actor_path(tig_art_id_t id, char* path, size_t n)
+{
+    if (tig_art_type(id) != TIG_ART_TYPE_CRITTER) return family_path(id, path, n);
+    SDL_snprintf(path, n, "art\\actor\\part2.art");
+    return TIG_OK;
+}
+
 /* Native two-palette fixture with actual TIG presentation and RGB readback. */
 static unsigned sequence_pixel(SDL_Surface* pixels, int x, int y)
 {
@@ -84,7 +91,7 @@ static int sequence_probe(const char* mode)
     bool full = !strcmp(mode, "both") || pins;
     CHECK(full || !strcmp(mode, "missing") || !strcmp(mode, "corrupt"));
     CHECK(SDL_Init(SDL_INIT_VIDEO) && !strcmp(SDL_GetCurrentVideoDriver(), "dummy"));
-    TigInitInfo init = { .bpp = 32, .width = 1600, .height = 1200, .flags = TIG_INITIALIZE_WINDOWED, .art_file_path_resolver = family_path };
+    TigInitInfo init = { .bpp = 32, .width = 1600, .height = 1200, .flags = TIG_INITIALIZE_WINDOWED, .art_file_path_resolver = pins && !saturated ? sequence_actor_path : family_path };
     tig_memory_init(&init);
     tig_color_init(&init);
     tig_palette_init(&init);
@@ -115,7 +122,9 @@ static int sequence_probe(const char* mode)
             tig_video_hd_request(hd);
             tig_video_hd_begin();
         }
+        bool placeholder = pins && !saturated && pass == 4;
         if (pass == 4) tig_art_flush(); /* repeat the miss after the ART cache entry was evicted */
+        if (placeholder) CHECK(!rename("art/actor", "art/actor-hidden"));
         CHECK(!tig_video_buffer_fill(b.dst_video_buffer, NULL, 0x204060));
         if (pair && pass == 4 && !pins) {
             tig_art_prepare_static(&second);
@@ -143,8 +152,6 @@ static int sequence_probe(const char* mode)
                     owner = 2; /* a retained HD owner is unaffected by saturation */
                 } else if (pass == 5 && saturated) {
                     tig_art_prepare_actor(65, NULL); /* reuse a known token without switching untracked owners */
-                } else if (pass == 4 && !saturated) {
-                    hd_action_pin(65, NULL, NULL, 0); /* a transient unresolved draw is not a release */
                 } else if (pass == 6 && !saturated) {
                     second.art_id = tig_art_id_palette_set(second.art_id, 0); /* action boundary */
                 } else if (pass == 7 && !saturated) {
@@ -174,9 +181,13 @@ static int sequence_probe(const char* mode)
                                       ? (pins && !saturated && pass == 6 ? 0x00ffff : 0xffff00)
                                       : 0x226688)
                                    : 0x204060;
-        CHECK(sequence_pixel(store_frame, 134, 134) == second_rgb);
+        CHECK(sequence_pixel(store_frame, 134, 134) == (placeholder ? 0x662266 : second_rgb));
         SDL_DestroySurface(store_frame);
         store_frame = NULL;
+        if (placeholder) {
+            CHECK(!rename("art/actor-hidden", "art/actor"));
+            tig_art_flush();
+        }
     }
     tig_window_exit();
     tig_mouse_exit();

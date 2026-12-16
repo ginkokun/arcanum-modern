@@ -56,9 +56,14 @@ def run(probe):
                 if mode == 'pinned-oversize':
                     # Keep staged images legal below the same deliberately small ART ceiling.
                     actor += bytes(131072)
-                (root / 'art/part2.art').write_bytes(actor)
+                actor_path = 'art/actor/part2.art' if mode == 'pins' else 'art/part2.art'
+                (root / actor_path).parent.mkdir(exist_ok=True)
+                (root / actor_path).write_bytes(actor)
+                if mode == 'pins':
+                    placeholder = actor[:1156] + struct.pack('<I', 0x662266) * 256 + actor[2180:]
+                    (root / 'art/badart.art').write_bytes(placeholder)
                 sequence = [dict(frame, frame=i) for frame in frames for i in range(3)]
-                resources.append(dict(source, art_path='art/part2.art', source_sha256=hashlib.sha256(actor).hexdigest(),
+                resources.append(dict(source, art_path=actor_path, source_sha256=hashlib.sha256(actor).hexdigest(),
                                       frames_per_rotation=3, action_frame=2, frames=sequence))
             manifest = dict(schema_version=1, pack_id='f8-fixture', pack_version='0.1.0',
                             pixel_format='rgba8-srgb-straight', resources=resources)

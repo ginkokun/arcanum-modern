@@ -93,7 +93,8 @@ an otherwise verified sequence. It samples both the original and HD
 rectangles, reverses scenery draw order after an ART flush, and verifies that
 a later healthy-only frame needs no mode reset. Separate group checks cover a
 one-sequence resident budget and a source that changes under a pin before a
-staging-budget refusal. Actor frames cover slot release, action boundaries,
+staging-budget refusal. Actor frames cover slot release, a real Classic
+placeholder between frames of the same action, action boundaries,
 owner reuse and saturation/reset. This is not device or
 full-game acceptance.
 
