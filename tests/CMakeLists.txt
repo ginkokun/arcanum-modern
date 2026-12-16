@@ -49,8 +49,9 @@ foreach(name IN ITEMS
     module_repositories native_layout nested_followers notebook_map_scope
     object_combat_exit options_controls party_combat party_distance party_grouping
     party_hotkeys party_transitions path_capacity pathfinding play_qol portrait_catalogue
-    portrait_image positional_sound_range qol_preferences quest_filters quickslot_hints
-    save_delete save_diagnostics save_menu save_rename script_native_actions scroll_cast
+    portrait_image positional_sound_pan positional_sound_range qol_preferences quest_filters
+    quickslot_hints
+    save_delete save_diagnostics save_menu save_rename scheme_balance script_native_actions scroll_cast
     shared_turns sheet_labels sheet_navigation tactical_camera tactical_combat
     tactical_object_lifetime text_overlay townmap_fog_cache tutorial_content tutorial_start uap_compat
     uap_overlays uap_startup ui_catalogue ui_localization wall_union windows_full_package windows_setup
@@ -153,7 +154,8 @@ foreach(name IN ITEMS
     follower_pickup follower_references footstep_range hover_details inventory_filters
     inventory_middle_sort inventory_search_input lock_states manual_companion map_archive
     mes_bounds native_layout object_combat_exit options_controls portrait_catalogue
-    portrait_image positional_sound_range quest_filters save_delete save_menu
+    portrait_image positional_sound_pan positional_sound_range quest_filters save_delete
+    save_menu scheme_balance
     script_native_actions scroll_cast tactical_object_lifetime text_overlay townmap_fog_cache
     tutorial_start uap_overlays ui_catalogue wall_union world_bubbles
 )

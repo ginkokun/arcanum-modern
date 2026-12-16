@@ -1550,8 +1550,13 @@ Sound* gsound_scheme_parse_entry(SoundScheme* scheme, const char* path)
     // Convert percentage-based values to the raw 0-GSOUND_VOLUME_MAX range.
     sound->volume_min = GSOUND_VOLUME_MAX * sound->volume_min / 100;
     sound->volume_max = GSOUND_VOLUME_MAX * sound->volume_max / 100;
-    sound->balance_left = GSOUND_VOLUME_MAX * sound->balance_left / 100;
-    sound->balance_right = GSOUND_VOLUME_MAX * sound->balance_right / 100;
+    // 50% is the centre; the linear scale would round it to 63, left of centre.
+    sound->balance_left = sound->balance_left == 50
+        ? GSOUND_BALANCE_CENTER
+        : GSOUND_VOLUME_MAX * sound->balance_left / 100;
+    sound->balance_right = sound->balance_right == 50
+        ? GSOUND_BALANCE_CENTER
+        : GSOUND_VOLUME_MAX * sound->balance_right / 100;
 
     // Clamp all converted values to the valid raw range.
     if (sound->volume_min < 0) {
