@@ -125,7 +125,10 @@ Only an invalid \`align_wrong_step\` engine exit may include an \`align_mismatch
 object: 1-based route step, native direction (0–7), predicted/requested/observed
 origin deltas, native branch, effective distance and two axis-limit flags.
 A missing native request is null. The diagnostic includes no actor identity
-or position, and does not change alignment or make a failed run valid.
+or position, and does not change alignment or make a failed run valid. The driver
+only retains it from the validated active phase before requesting a stop. A
+fallback terminal scan records status and counters, but omits the diagnostic
+because it cannot verify that phase or engine identity.
 
 `--welcome-probe-only` is a distinct, permanently blocked launch path in
 this driver. With `--preflight-only` it can inspect the existing Escape

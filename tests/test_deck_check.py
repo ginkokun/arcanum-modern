@@ -287,6 +287,24 @@ class OwnedRun(unittest.TestCase):
         self.assertTrue(report["runs"][0]["copy_tree"]["valid"])
         self.assertEqual(report["blocker"], report["runs"][0]["problem"])
 
+    def test_late_exit_without_verified_identity_or_alignment_strips_mismatch(self):
+        mismatch = {"route_step": 28, "direction": 7, "native_branch": "perception_boundary",
+                    "predicted": [24, 12], "requested": [0, 12], "observed": [0, 12],
+                    "effective_distance": 8, "horizontal_limit": True, "vertical_limit": False}
+        terminal = outcome("invalid", "align_wrong_step", key=2, mouse=1)
+        rows = [identity() | {"build_sha": "b" * 40}, terminal | {"align_mismatch": mismatch}]
+        report = self.simulate([payload(rows)])
+        self.assertEqual(self.created, 1)
+        run = report["runs"][0]
+        self.assertEqual(run["engine_exit"], terminal)
+        self.assertEqual(run["engine_exit_observed"], "after_driver_stop_request")
+        self.assertEqual(run["align_mismatch_provenance"], "not_retained_unverified_late_exit")
+        self.assertTrue(run["own_stop_before_terminal_read"])
+        self.assertEqual(run["cleanup"], "verified")
+        self.assertIn("mismatch", run["problem"])
+        self.assertFalse(run["scenario_exit_verified"])
+        self.assertNotIn("termination_class", run)
+
     def test_primary_failures_and_stop_attribution(self):
         for camera_error, tree_error, cleanup_error in product((False, True), repeat=3):
             if not (camera_error or tree_error or cleanup_error):
