@@ -11,7 +11,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/bench"))
 import deck_check
 import deck_ingress as ingress
-import deck_observer as observer
 
 MS = 1_000_000
 PREFIX = b"".join(
@@ -88,15 +87,14 @@ class Diagnostic(unittest.TestCase):
                 ingress.prepare({}, PREFIX, [self.before[0], self.before[1] | {"x11": bad}], **self.x)
 
     def test_coherent_samples_and_symbol_table(self):
-        self.assertEqual(observer.PROBE_FIELDS, ingress.FIELDS)
-        self.assertEqual(observer.read_probe(None, {}), {})
+        self.assertEqual(ingress.read_probe(None, {}), {})
         symbols = dict(zip(ingress.SYMBOLS, range(256, 336, 8), strict=True))
-        self.assertEqual(observer.read_probe(lambda _, k: (symbols[k],), symbols),
+        self.assertEqual(ingress.read_probe(lambda _, k: (symbols[k],), symbols),
                          {"x11": dict(zip(ingress.FIELDS, symbols.values(), strict=True))})
         with self.assertRaises(ValueError):
-            observer.read_probe(None, {ingress.SYMBOLS[0]: 256})
+            ingress.read_probe(None, {ingress.SYMBOLS[0]: 256})
         responses = iter(range(20))
-        self.assertEqual(observer.read_probe(lambda *_: (next(responses),), symbols), {"x11": None})
+        self.assertEqual(ingress.read_probe(lambda *_: (next(responses),), symbols), {"x11": None})
         nm = "\n".join(f"{offset:x} 8 B {key}" for key, offset in symbols.items())
         with patch("subprocess.check_output", return_value=nm):
             self.assertEqual(ingress.symbol_table("fixture"), symbols)
@@ -105,8 +103,8 @@ class Diagnostic(unittest.TestCase):
             with patch("subprocess.check_output", return_value=bad), self.assertRaises(ValueError):
                 ingress.symbol_table("fixture")
 
-    def test_opt_in_device_launch_stops_before_touching_display(self):
-        args = ["--engine", ".", "--sha", "unused", "--fixture", ".", "--references", ".",
+    def test_welcome_probe_stops_before_touching_display(self):
+        args = ["--engine", ".", "--sha", "unused", "--fixture", ".",
                 "--install", ".", "--lock", "unused", "--out", "unused", "--welcome-probe-only"]
         output = io.StringIO()
         with patch("subprocess.run") as run, patch("subprocess.check_output") as check, redirect_stdout(output):
@@ -121,12 +119,12 @@ class Diagnostic(unittest.TestCase):
 
 
     def test_static_preflight_disables_index_refresh_and_fsmonitor(self):
-        args = ["--engine", ".", "--sha", "fixture", "--fixture", ".", "--references", ".",
+        args = ["--engine", ".", "--sha", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--fixture", ".",
                 "--install", ".", "--lock", "unused", "--out", "unused",
                 "--welcome-probe-only", "--preflight-only"]
         output = io.StringIO()
         cwd = str(Path.cwd().resolve())
-        with (patch.object(deck_check, "output", side_effect=["fixture", ""]) as git,
+        with (patch.object(deck_check, "output", side_effect=["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ""]) as git,
               patch.object(ingress, "symbol_table", return_value={"bench_x11_window": 256}) as symbols,
               patch.object(deck_check, "digest", return_value="not-an-artifact-receipt"),
               redirect_stdout(output)):

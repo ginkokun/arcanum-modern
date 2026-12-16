@@ -23,139 +23,57 @@ For a targeted single-window follow-up, see the [Steam Deck scheduler diagnostic
 6. Return quantiles (nearest rank), FPS, exclusive stage walls, payload/interval and misses proxy use adjacent successful returns of the selected path within each window: main=2 by default, `--path 1` for TIG/unknown (not necessarily gameplay). Only complete homogeneous intervals enter quantiles. The measured window must be bracketed by successful returns; a boundary gap with >50 ms **inside** the window invalidates the cell rather than hiding a stall. Report the longest clipped edge, all-path gap and time not covered by selected intervals; time outside never enters metrics. Duplicate process clock anchors are rejected even if traces are reserialized. Discontinuities re-prime; map `all_paths_longest_gap_ms` includes other present paths. Output includes per-run metrics, both five-run median/ranges and max absolute paired noise, not pooled samples. `null` = NA; ≥10% of intervals below half a refresh period suppresses the misses proxy (conservative bunching heuristic). Queued returns are not scanout.
 7. Run a separate 30-minute primary-mode warm soak, preserving local first/last five-minute pacing, memory, temperature, swap and supported sensor observations; do not mix soak/sensor logs with short runs. The recorder seals at 30 minutes from launch: use contiguous externally recorded rootless telemetry for the full soak and label any untraced portion NA. On Deck verify Classic parity, focus, expected hits/camera, saves/rollback and stage attribution. Missing hardware, unstable checkpoints or noisy A/A: stop at **baseline pending**, not a GPU go decision.
 
-## One-command Deck check (MRV-796)
+## One-command, no-input Deck check (MRV-796)
+
+After exact-head review and CI, use an isolated test installation and the
+approved copied save. Build both Linux flags (`ARC_BENCH`, `ARC_HD_SLICE`)
+with the existing bench-package command. From the invoking local Deck
+desktop session, with local Unix `DISPLAY` and private `XAUTHORITY`:
 
 ```sh
-tools/deck/ard deck-check --engine CHECKOUT --sha FULL_SHA --fixture APPROVED_SAVE \
-    --references PRIVATE_REFERENCES --store VERIFIED_PACK --out NEW_PRIVATE_DIR
+tools/deck/ard deck-check --scenario-only --engine CHECKOUT --sha FULL_SHA     --fixture APPROVED_SAVE --store VERIFIED_PACK --out NEW_PRIVATE_DIR --preflight-only
 ```
 
-It loads the benchmark save in a container (no network, test install layered
-read-only), runs `deck_check_actions.json` twice and prints the engine SHA, display
-mode, live zoom and the world reason counts of each action. `CHECKOUT` must be
-clean and hold a `bench-package.sh` build. `--preflight-only` starts no game.
-`Classic` counts HD requests that were presented as Classic; the engine logs no
-world line for plain Classic mode. Pack lookups and sampled draws are not in this
-log and are reported as N/A. The menu positions assume a 3440x1440 output.
-The output directory holds game-derived data: keep it local. A failed run is not
-retried. The check makes no performance or acceptance claim.
+Preflight creates no game/container. Use a **different** new private output
+directory without `--preflight-only` for the one approved attempt. The attempt
+plans exactly two runs; it stops at the first invalid record and does not
+retry. The legacy screenshot/keyboard/mouse/Alt+F4 runner is not an option.
+Only the conservative, independently owned container cleanup is used after a
+failure. A normal scenario exit is not a player's quit.
 
-For a single diagnostic pass add `--runs 1`. Run `--preflight-only` first;
-the bench binary must expose unique `tig_ping_timestamp`, `tick_start` and
-`SDL_EventLoggingVerbosity` symbols. Both X focus checks and SDL's single
-shown, focused window must agree with the test. After 2 seconds of welcome,
-require two distinct, advancing TIG readings in the last 500 ms, on the
-verified SDL clock. Send **one** Escape or stop. No manual input or retry.
-The menu deadline remains 25 seconds. The command, Escape, invite clearance
-and visual menu confirmation must all be inside that monotonic-raw deadline;
-post-deadline key or observer data cannot qualify.
+The driver renders version 1 of `deck_check_actions.json` into one bounded
+scenario (`load`, settling still, the four declared actions, `end`) and
+checks the engine's exact checkout SHA and scenario SHA-256. It copies the
+verified save for each run, uses the test installation only as a Podman
+overlay, records `modern-ui/tutorial/dismissed-v1` as fixture state, and
+rechecks the original install and fixture before the next run. The verified
+bench ZIP is snapshotted privately. The only display connection inputs are
+those of the invoking local SDL session; the container has no network and
+mounts only the selected X socket and auth file. No `kscreen-doctor`,
+window search, screen capture, synthetic input, remote-control permission,
+or X11 Event logging is used. The engine's own window and mode receipt is
+the evidence.
 
-Each run's `welcome` records X and SDL window IDs, command status, send and
-return times (CLOCK_MONOTONIC_RAW ns), matching SDL key timestamps (ns since
-`tick_start`) and first observed invite clearance (raw ns). The observer reads
-TIG's existing pre-pump timestamp (truncated SDL ms), not the event queue.
-The receipt gives the last pre-send ping, count and first distinct reading
-strictly after command return, last reading, maximum sampled jump (ms) and
-end freshness (<500 ms). These are samples, not an iteration count.
+Menu counts are separate from gameplay. Each gameplay action reconciles
+the eight S1 reason counters, returns nonzero HD presents and no memory
+fallbacks, and remains in one new gameplay generation at 1720×720 / zoom
+2.0 relative to 3440×1440. A still checks origin and stopped scrolling;
+a pan checks calibrated target and stopped scrolling. Every raw outcome,
+tally, and both actual display readings are retained in the private run
+directory. Repetition compares named actions, origin, resolution, zoom,
+and observed nonzero reason buckets. Absolute present totals vary with
+timing; the report retains both totals and does not compare timing.
 
-- `received_dismissed`: SDL logged a matching non-repeat Escape after send,
-  the invite cleared and the rendered menu matched before timeout. Only
-  this outcome allows the diagnostic to proceed.
-- `received_not_dismissed`: the invite stayed up until timeout despite a
-  matching key and two distinct TIG values strictly after the event.
-  This does not identify a handler or directly observe dispatch.
-- `no_confirmed_receipt`: no key lines in the suffix, invite still up at
-  timeout, two distinct TIG values strictly after command return. Neither
-  a silent log nor a moving loop proves a specific transport failure.
-- `loop_not_alive`: insufficient advances after that boundary or stale
-  final TIG stamp at timeout with fresh observer samples. Optional last
-  main-thread state and syscall number (no arguments) are clues, not cause.
-- `inconclusive`: inconsistent telemetry, missing observations, unexpected
-  keys, focus transitions, or no verified event before dismissal.
-  `not_shown` blocks a diagnostic; a normal replay can skip an absent
-  welcome. `not_observed` means no menu verdict.
+`matched_repeat` exits 0; `valid_observation_mismatch` exits 3; invalid
+conditions exit 1. `preflight_only` exits 0 and is not an observation.
+Unexpected input, a bad identity/boundary, a failed load, stale/shifting
+sensor evidence, unverified cleanup, or a mutated fixture fails closed.
+Keep raw logs, the copied save and ZIP local; ingest the receipt through
+a research PR before cleanup. There is no S6 frame-time claim or acceptance
+of F1/S5/S6 from a tool build.
 
-The check enables `SDL_EVENT_LOGGING=1` inside the container only. Keep the
-log, detailed observer stream and game data private. For pinned SDL 3.4.8/X11,
-a log offset alone cannot reject buffered input. Verify the SDL timestamps
-and the entire sampled interval; no keyboard attribution is implied.
-
-The one-run diagnostic has a separate pre-action gate. After loading, it gives
-the game up to three seconds for a fresh no-menu sample at zoom 2.0 with a
-1720×720 logical surface and a new graphics generation, distinct from the one
-observed before leaving the menu. It requires positive cumulative deltas for
-`world_requested` and `world_shown` in complete per-present log entries after
-`[Beginning Game]`, and zero `world_memory` in that generation. Summary lines,
-menu counts and the post-quit aggregate do not qualify. `world_entry` records
-the gate outcome, observed zoom and counts. Stop without camera input or timed
-actions if the gate fails. The normal two-run replay has no such HD gate.
-
-Constraints, all checked before anything is written:
-
-- `--out` is new, its parent exists, no symlink leads to it, it is not on SD/MMC
-  storage, and it overlaps no input, the lock, the tool's checkout or a protected
-  path. An existing report is never overwritten.
-- `ard` pins `--lock` and `--install` and adds `ARD_GAME`, `ARD_BACKUPS` and
-  `ARD_PROTECTED` as `--protected`. Inputs and the lock overlap none of them; the
-  install overlaps no other input. No mounted path holds `:` or `,`.
-- The install has the receipt written by `ard test-install`, naming a protected
-  source. The fixture's `SHA256SUMS` is the approved one and lists exactly the
-  regular files under `modules/`; links are refused.
-- Only the container this run created is stopped or removed, by full ID after its
-  random label is verified, and its removal is verified.
-
-Every Podman call uses `--remote=false`, without `CONTAINER_HOST`,
-`CONTAINER_CONNECTION` or `CONTAINER_SSHKEY`. The game window must be exactly
-3440x1440 before each capture and input; capture runs in its own process. Every
-engine sample from the first action to the last must carry one zoom that matches
-the window and logical size. In each world count, `requested` must equal the sum
-of the outcomes.
-
-A run is invalid if any of this fails, a world window is empty, the game does not
-quit with status 0, cleanup cannot be verified, the install changes or anything
-else fails. `report.json` then lists the cause under `blocker` or `problems` and
-keeps the steps that were seen. Its `outcome` and the exit status are:
-
-| `outcome` | Meaning | Exit |
-| --- | --- | --- |
-| `matched_repeat` | two valid runs that agree; only this sets `success` | 0 |
-| `invalid` | see above | 1 |
-| `valid_observation_mismatch` | two valid runs that differ | 3 |
-| `incomplete_one_run` | one valid run (`--runs 1`), nothing replayed | 4 |
-| `preflight_only` | checks passed, nothing observed | 0 |
-
-`observation_valid` is true for the three outcomes with a valid device observation.
-
-## Welcome-only X11 diagnostic (S5)
-
-This checkpoint has no device launcher or input sender. The preflight
-requires the existing `deck-check` arguments, adds
-`--welcome-probe-only --preflight-only`, and inspects the exact checkout
-and the bench executable's ten eight-byte probe symbols. A symbol pass
-means only that the ABI is present, not that the binary is an authorized
-device artifact. It returns exit 1 and JSON `launch_allowed: false`
-whether symbols are present or not. Without preflight, the same mode stops
-before touching the display, starting a game, or creating a container.
-There is nothing to stop or clean up; this is not a normal game quit.
-The existing S5 replay path is unchanged.
-
-`python3 -B tests/test_deck_ingress.py` tests the observer ABI and receipt
-classifier with synthetic rows, without a display or Podman. The private
-Xvfb fixture in `tests/bench_x11` exercises real SDL on windows it creates
-itself and is tested separately by Deck CI. It is not KDE/Xwayland or game
-evidence. The classifier distinguishes addressed input not observed at
-ingress, observed ingress without confirmed SDL enqueue, enqueue without
-dismissal, and verified dismissal. An independent post-event heartbeat
-does not by itself prove a particular queued event reached the UI handler.
-Ambiguous windows, stale evidence, lost focus or an unverified owned target
-cannot qualify.
-
-Before any actual welcome-only run, a separate reviewed path must prove
-the window and display belong to the isolated test process independently
-of XID, active-window and focus metadata. It must not depend on global
-input or on changing session permissions. After the one Escape pair,
-stop at the welcome boundary and clean up only the owned container;
-do not navigate to the save picker or call the replay driver's quit
-sequence. Full S5 still needs a separately approved way through save
-loading, world checks and both unchanged replays. No S5/F1/S6 acceptance
-follows from this checkpoint.
+`--welcome-probe-only` is a distinct, permanently blocked launch path in
+this driver. With `--preflight-only` it can inspect the existing Escape
+probe ABI using read-only Git and nm, but returns exit 1 and
+`launch_allowed: false`. It never uses the display, injects a key or runs a
+game. The preexisting standalone MRV-736 tool is not used by either S5 mode.

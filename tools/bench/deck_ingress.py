@@ -7,7 +7,7 @@ credential. A private test fixture is not authorization for a device run.
 
 import subprocess
 
-import deck_welcome as welcome
+import deck_welcome_evidence as welcome
 
 FIELDS = ("window", "escape_code", "count", "other_count", "last_ns",
           "last_window", "last_code", "last_state", "last_sent", "last_serial")
@@ -125,3 +125,17 @@ def observe(receipt, log, baseline, samples, *, deadline_raw_ns, rendered_raw_ns
             raise ValueError("no independent menu heartbeat after enqueue")
     except (KeyError, ValueError) as error:
         receipt["reason"] = str(error)
+
+
+def read_probe(read, symbols):
+    if not any(k.startswith("bench_x11_") for k in symbols):
+        return {}
+    if {k for k in symbols if k.startswith("bench_x11_")} != {
+            "bench_x11_" + field for field in FIELDS}:
+        raise ValueError("incomplete X11 probe symbol table")
+
+    def snapshot():
+        return {field: read("<Q", "bench_x11_" + field)[0] for field in FIELDS}
+
+    first, second = snapshot(), snapshot()
+    return {"x11": first if first == second else None}

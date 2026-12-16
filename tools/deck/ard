@@ -513,7 +513,7 @@ usage: ard <command> [args]
   upstream-branch [wt]         pr/<name>: task commits rebased onto upstream (no push)
   drop <wt> [--force]          remove a task worktree and its branch
   play-test [args]             run the test install for manual acceptance
-  deck-check [args]            isolated load + actions + replay check (see deck_check.py --help)
+  deck-check [args]            isolated no-input native scenario (see deck_check.py --help)
   status                       worktrees, deployments, disk, locks
 EOF
 }

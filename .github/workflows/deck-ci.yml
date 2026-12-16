@@ -170,6 +170,7 @@ jobs:
           python3 tests/hd_slice/work_trace.py build/linux-x64/check-classic-ref
           python3 tests/hd_slice/aa_compare.py
           python3 tools/bench/slice_accept_test.py
+          python3 -B tests/bench_scenario/check.py build/linux-x64/arcanum-ce
       - name: Check passive Escape observation on private Xvfb
         run: |
           cmake --build build/linux-x64 --target check-bench-x11
@@ -182,12 +183,17 @@ jobs:
           sha256sum dist/ArcanumModern*.zip build/linux-x64/{CMakeCache.txt,arcanum-ce} > "$RUNNER_TEMP/regular.sha256"
           bash tools/deck/bench-package.sh
           sha256sum --check "$RUNNER_TEMP/regular.sha256"
+      - name: Validate S5 bench package identity without a display
+        run: |
+          sha=$(git rev-parse HEAD)
+          PYTHONPATH="$PWD/tools/bench" python3 -B -c 'from pathlib import Path; import sys; from deck_check import verify_zip; print(verify_zip(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]))' \
+              "dist/bench/$sha/ArcanumModern-linux-x64.zip" build/linux-x64-bench/arcanum-ce "$sha"
       - name: Static ABI preflight must not authorize the welcome-only run
         run: |
           tmp=$(mktemp -d)
           exit_code=0
           python3 -B tools/bench/deck_check.py --engine "$PWD" --sha "$(git rev-parse HEAD)" \
-              --fixture "$tmp" --references "$tmp" --install "$tmp" --lock "$tmp/lock" \
+              --fixture "$tmp" --install "$tmp" --lock "$tmp/lock" \
               --out "$tmp/out" --welcome-probe-only --preflight-only > "$tmp/receipt.json" || exit_code=$?
           cat "$tmp/receipt.json"
           test "$exit_code" -eq 1
