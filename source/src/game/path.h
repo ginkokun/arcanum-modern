@@ -41,6 +41,16 @@ typedef struct WmapPathInfo {
 } WmapPathInfo;
 
 int path_make(PathCreateInfo* path_create_info);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+typedef struct {
+    const char* reason;
+    int unclamped_steps, expanded, width, height, elapsed_ms;
+} BenchPathTrace;
+
+void path_bench_trace_begin(int64_t actor);
+BenchPathTrace path_bench_trace_latest(void);
+void path_bench_trace_end(void);
+#endif
 /* Full route (up to max_rotations) to one of at most 25 standing tiles.
  * On success, to is the selected goal. Does not use adjacency shortcuts. */
 int path_make_to_goals(PathCreateInfo* info, const int64_t* goals, int count);

@@ -61,6 +61,29 @@ static tig_duration_t dword_5DE600;
 
 #include "modern_path_search.inc"
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+// Set only for the private bench actor. No additional reads, timers, or logs
+// are injected into the search. The ordinary streaming result is unchanged.
+static _Thread_local int64_t bench_path_actor;
+static _Thread_local BenchPathTrace bench_path_trace;
+
+void path_bench_trace_begin(int64_t actor)
+{
+    bench_path_actor = actor;
+    bench_path_trace = (BenchPathTrace) { "not_run", -1, 0, 0, 0, 0 };
+}
+
+BenchPathTrace path_bench_trace_latest(void)
+{
+    return bench_path_trace;
+}
+
+void path_bench_trace_end(void)
+{
+    bench_path_actor = OBJ_HANDLE_NULL;
+}
+#endif
+
 // 0x41F3C0
 static int path_make_internal(PathCreateInfo* path_create_info)
 {
@@ -132,6 +155,10 @@ static int path_make_internal(PathCreateInfo* path_create_info)
         }
     }
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (bench_path_actor && bench_path_actor == path_create_info->obj && v2 > 0)
+        bench_path_trace.unclamped_steps = v2;
+#endif
     if (v2 > 8) {
         v2 = 8;
     }
@@ -143,8 +170,23 @@ int path_make(PathCreateInfo* info)
 {
     tig_timestamp_t started;tig_timer_now(&started);
     path_trace=(PathTrace){"direct_or_blocked",0,0,0};
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    const bool record = bench_path_actor && bench_path_actor == info->obj;
+    if (record) bench_path_trace.unclamped_steps = -1;
+    int result = path_make_internal(info);
+    const tig_duration_t elapsed = tig_timer_elapsed(started);
+    if (record) {
+        bench_path_trace.reason = path_trace.reason;
+        bench_path_trace.expanded = path_trace.expanded;
+        bench_path_trace.width = path_trace.width;
+        bench_path_trace.height = path_trace.height;
+        bench_path_trace.elapsed_ms = (int)elapsed;
+    }
+    path_trace_log(info, result, elapsed);
+#else
     int result=path_make_internal(info);
     path_trace_log(info,result,tig_timer_elapsed(started));
+#endif
     return result;
 }
 
