@@ -73,6 +73,24 @@ through ART eviction; changing the action or palette selects a new sequence.
 Run `group.py` for actual ART/PNG dispatch and `classic_ref.py` for the injected
 actor's picker, action marker, synthetic NPC turn debit and final presentation.
 
+## F8: sequence fallback, not a graphics-mode fault
+
+A missing or unreadable palette sequence or a budget/pin miss uses the original
+for that sequence. Verified neighbors retain their HD pixels and draw order.
+The same ART+palette is logged at most once per pack generation, including
+after ART cache eviction; diagnostics are bounded independently of rendering.
+A pack/manifest failure, changed source, or a mismatch between a verified pin
+and paint still prevents HD publication. The 128 MiB live group cap and 64
+actor pin slots are unchanged; there is no eviction policy in this change.
+
+`group.py` also drives software TIG presents for two healthy palettes, a
+missing second palette, a truncated second-palette PNG, and a 65th owner of
+an otherwise verified sequence. It samples both the original and HD
+rectangles, reverses scenery draw order after an ART flush, and verifies that
+a later healthy-only frame needs no mode reset. Separate group checks cover a
+one-sequence resident budget and the fatal changed-source control. This is not device or
+full-game acceptance.
+
 ## Live-store smoke (synthetic only, Linux x64)
 
 Run from a disposable checkout, with the Linux build prerequisites and Python 3.10+.
@@ -91,14 +109,14 @@ The runner writes original test ART and uses the stock editor recipe to build,
 verify and activate a private v1 store. Only the probe process gets its path in
 `ARC_HD_STORE`. It draws a brown 32×24 scenery marker, switches to a 64×48
 cyan/magenta diagonal pattern, then returns to Classic. A separate copy with a
-corrupt PNG must present Classic with `HD_PACK`. Two further cases compare the
+corrupt PNG must render the original sequence without disabling HD publication. Two further cases compare the
 same two draws with and without a palette override. The runner checks all 12 frames
 via the real TIG window, flip and pre-present SDL software readback, not a mode bit.
 
 Expect exit 0 and one stdout JSON object with `event=synthetic_store_pass`,
 a version, both `valid` and `pair` equal to `["classic","detail","classic"]`,
 `override=["classic","override-fallback","classic"]` and
-`corrupt=["classic","pack-fallback","classic"]`. For nonzero exit inspect
+`corrupt=["classic","original-sequence","classic"]`. For nonzero exit inspect
 stderr, including the failing probe condition. Append `--out NEW_DIRECTORY`
 outside installations to retain the generated fixture (use a fresh directory
 after a failed run); otherwise it is discarded. Do **not** activate this store

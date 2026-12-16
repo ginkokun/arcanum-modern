@@ -53,7 +53,7 @@ def smoke(root, builder, probe):
         broken = shutil.copytree(store, Path(tmp)/'copy')
         image, = (broken / built / 'images').glob('*.png')
         image.write_bytes(b'bad')
-        negative = check(broken, 'corrupt', 'classic,pack-fallback,classic')
+        negative = check(broken, 'corrupt', 'classic,original-sequence,classic')
     return dict(event='synthetic_store_pass', version=built, valid=positive, corrupt=negative,
                 pair=pair, override=override)
 

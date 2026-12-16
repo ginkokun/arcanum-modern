@@ -21,7 +21,7 @@ void hd_action_pin(int64_t owner, HdSource *source, int palette);
 void hd_action_clear(void);
 const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int palette, int direction, int frame);
 const HdImage *hd_static_frame(HdSource *source, int palette, int direction);
-HdSource *hd_source_prepare(const char *winner, const HdStamp stamp);
+HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette);
 void hd_source_release(HdSource *source);
 /* Before paint only: pin the result (NULL = original) for the action. Pass -1 for custom/unknown palettes. */
 HdGroup *tig_art_hd_begin(tig_art_id_t id, int palette);

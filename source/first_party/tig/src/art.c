@@ -5688,7 +5688,7 @@ static HdSource *art_hd_prepare(tig_art_id_t id, int *effective_palette)
     if (!effective || !hdr->palette_tbl[palette] || memcmp(effective, hdr->palette_tbl[palette], sizeof(*effective))) return NULL;
     if (!hdr->hd_tried) {
         hdr->hd_tried = true;
-        hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp);
+        hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp, palette);
     }
     *effective_palette = palette;
     return hdr->hd;

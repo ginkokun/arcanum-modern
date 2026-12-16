@@ -13,9 +13,13 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 #include "static_probe.inc"
 #include "store_probe.inc"
 #include "actor_probe.inc"
+
+/* The sequence fixture reuses the setup helpers above. */
+#include "sequence_probe.inc"
 int main(int argc, char **argv) {
     if (argc == 2) return family(argv[1]);
     if (argc == 3 && !strcmp(argv[1],"store")) return store_smoke(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "sequence")) return sequence_probe(argv[2]);
     if (argc == 3) return actor(argv[2]);
     if (argc != 6) return 1;
     TigInitInfo init = {.bpp = 32, .art_file_path_resolver = resolve};
@@ -64,7 +68,7 @@ int main(int argc, char **argv) {
         if (!hd_live_pack(true, 4096) || hd_group_frame(g,0,0)) return 9;
         char image[96];
         snprintf(image,sizeof(image),"%064d/images/0_0_0.png",0);
-        if (rename(image,"held.png") || tig_art_hd_begin(actor,0) || !hd_live_failed()) return 12;
+        if (rename(image, "held.png") || tig_art_hd_begin(actor, 0) || hd_live_failed()) return 12;
         if (rename("held.png",image) || tig_art_hd_begin(actor,0) || !hd_live_pack(true, 4096)) return 13;
         HdGroup *fresh = tig_art_hd_begin(actor,0);
         if (!hd_group_frame(fresh,0,0) || hd_live_failed()) return 10;

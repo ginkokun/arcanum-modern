@@ -9,6 +9,46 @@ static struct { HdManifest *roots; size_t count, limit, stage, used; int axis; }
 static uint64_t epoch;
 static bool failed;
 static bool scenery, actors;
+/* This bounds diagnostics only: a full log table never changes rendering or
+ * the independent resident/staging budgets. Manifest entries are borrowed
+ * until the next configuration and identify a resource in that generation. */
+static struct {
+    json_t* resource;
+    unsigned palettes;
+} misses[1024];
+static size_t miss_count;
+static bool miss_log_full;
+
+static json_t* declared_source(const char* path, const char* sha)
+{
+    for (size_t i = 0; i < cfg.count; ++i) {
+        json_t* r = json_object_get(cfg.roots[i].by_art, path);
+        if (r && (!sha || !strcmp(json_string_value(json_object_get(r, "source_sha256")), sha))) return r;
+    }
+    return NULL;
+}
+
+static void sequence_original(const char* path, int palette, const char* reason)
+{
+    if (palette < 0 || palette >= 4) return;
+    json_t* resource = declared_source(path, NULL);
+    if (!resource) return;
+    for (size_t i = 0; i < miss_count; ++i) {
+        if (misses[i].resource != resource) continue;
+        if (misses[i].palettes & (1u << palette)) return;
+        misses[i].palettes |= 1u << palette;
+        fprintf(stderr, "HD: original for %s palette %d (%s)\n", path, palette, reason);
+        return;
+    }
+    if (miss_count == SDL_arraysize(misses)) {
+        if (!miss_log_full) fprintf(stderr, "HD: additional sequence fallback diagnostics suppressed\n");
+        miss_log_full = true;
+        return;
+    }
+    misses[miss_count].resource = resource;
+    misses[miss_count++].palettes = 1u << palette;
+    fprintf(stderr, "HD: original for %s palette %d (%s)\n", path, palette, reason);
+}
 bool hd_actor_enabled(void) { return actors; }
 bool hd_static_enabled(void) { return scenery; }
 static HdManifest active = {.root_fd=-1};
@@ -57,11 +97,17 @@ void hd_action_pin(int64_t owner, HdSource *s, int p) {
     }
     if (!s && (!slot || !slot->owner)) return;
     if (slot && slot->source == s && slot->palette == p) return;
-    if (!slot) { failed = true; return; }
-    hd_group_release(hd_group_pin(s,p)); /* complete preflight or a sticky miss */
-    if (s) ++s->refs;
+    if (!slot) {
+        sequence_original(s->path, p, "actor pin capacity");
+        return;
+    }
+    HdGroup* group = hd_group_pin(s, p);
+    if (group) {
+        ++s->refs;
+        hd_group_release(group);
+    }
     hd_source_release(slot->source);
-    *slot = (Action){s ? owner : 0, s, p};
+    *slot = group ? (Action) { owner, s, p } : (Action) { 0 };
 }
 
 void tig_art_select_actor(int64_t owner) {
@@ -88,11 +134,15 @@ const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int
         return NULL;
     }
     HdSource *s = selected->source;
-    return hd_group_frame(s->groups[p], s->rot == 1 ? 0 : d, f);
+    const HdImage* image = hd_group_frame(s->groups[p], s->rot == 1 ? 0 : d, f);
+    if (!image) failed = true; /* a verified pin must contain this frame */
+    return image;
 }
 
 void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int axis) {
     hd_action_clear();
+    miss_count = 0;
+    miss_log_full = false;
     tig_art_flush(); /* only the normal ART cache; action pins are independent */
     cfg.roots = roots; cfg.count = roots && count <= 64 ? count : 0; /* bounded, never truncate */
     const char *opt = SDL_getenv("ARC_HD_STATIC");
@@ -112,13 +162,13 @@ static void hash(char out[65], const void *ptr, size_t n) {
     for (size_t i=0; i<32; ++i) snprintf(out+2*i, 3, "%02x", bytes[i]);
 }
 
-HdSource *hd_source_prepare(const char *winner, const HdStamp stamp) {
+HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette)
+{
     char path[TIG_MAX_PATH];
     if (SDL_strlcpy(path, winner, sizeof(path)) >= sizeof(path)) return NULL;
-    for (char *p = path; *p; ++p) *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
-    size_t i = 0;
-    while (i < cfg.count && !json_object_get(cfg.roots[i].by_art, path)) ++i;
-    if (i == cfg.count) return NULL;
+    for (char* p = path; *p; ++p)
+        *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
+    if (!declared_source(path, NULL)) return NULL;
     TigFile *stream = hd_verified_open(winner, stamp);
     if (!stream) { failed = true; return NULL; }
     for (size_t k = 0; actors && k < SDL_arraysize(pins); ++k) {
@@ -133,23 +183,43 @@ HdSource *hd_source_prepare(const char *winner, const HdStamp stamp) {
     int n = tig_file_filelength(stream);
     uint8_t *bytes = NULL;
     HdSource *s = NULL;
-    if (n < 132 || (size_t)n > cfg.stage || !(bytes=malloc(n)) || tig_file_fread(bytes,1,n,stream)!=(size_t)n
-        || tig_file_fgetc(stream)!=EOF || tig_file_ferror(stream) || !hd_file_stamp(stream,current)
-        || memcmp(stamp,current,sizeof(current))) goto done;
+    if (n < 132) goto bad_source;
+    if ((size_t)n > cfg.stage || !(bytes = malloc(n))) {
+        sequence_original(path, palette, "source staging budget");
+        goto done;
+    }
+    if (tig_file_fread(bytes, 1, n, stream) != (size_t)n || tig_file_fgetc(stream) != EOF
+        || tig_file_ferror(stream) || !hd_file_stamp(stream, current)
+        || memcmp(stamp, current, sizeof(current))) goto bad_source;
+    char sha[65];
+    hash(sha, bytes, n);
+    if (!declared_source(path, sha)) goto bad_source;
     /* Same LE32 wire fields as TIG art_read_header, before any mirror aliases. */
     int32_t h[9]; memcpy(h, bytes, sizeof(h));
     int rot=(h[0]&1)?1:8, count=h[8];
     size_t offset=132+1024*(!!h[3]+!!h[4]+!!h[5]+!!h[6]);
-    if (count < 1 || count > 4096 || h[2]!=8) goto done;
-    size_t geom=rot*count*sizeof(HdGeometry), charge=sizeof(*s)+geom;
-    if (offset+geom>(size_t)n || !fits(charge) || !(s=calloc(1,charge))) goto done;
+    if (count < 1 || count > 4096 || h[2] != 8) goto bad_source;
+    size_t geom = rot * count * sizeof(HdGeometry), charge = sizeof(*s) + geom;
+    if (offset + geom > (size_t)n) goto bad_source;
+    if (!fits(charge) || !(s = calloc(1, charge))) {
+        sequence_original(path, palette, "source resident budget");
+        goto done;
+    }
     s->refs = 1;
-    memcpy(s->stamp,stamp,sizeof(s->stamp));
+    memcpy(s->stamp, stamp, sizeof(s->stamp));
     s->epoch = epoch;
-    strcpy(s->path,path); hash(s->sha,bytes,n); memcpy(s->geometry,bytes+offset,geom);
-    s->rot=rot; s->count=count; s->fps=h[1]; s->action=h[7]; cfg.used+=charge;
+    strcpy(s->path, path);
+    memcpy(s->sha, sha, sizeof(sha));
+    memcpy(s->geometry, bytes + offset, geom);
+    s->rot = rot;
+    s->count = count;
+    s->fps = h[1];
+    s->action = h[7];
+    cfg.used += charge;
+    goto done;
+bad_source:
+    failed = true;
 done:
-    if (!s) failed = true;
     free(bytes); tig_file_fclose(stream);
     return s;
 }
@@ -262,8 +332,7 @@ HdGroup *hd_group_pin(HdSource *s, int p) {
     if (!(s->tried & (1 << p))) {
         s->tried |= 1 << p;
         for (size_t i = 0; i < cfg.count && !s->groups[p]; ++i) s->groups[p] = load(&cfg.roots[i], s, p);
-        if (!s->groups[p]) failed = true;
-        if (!s->groups[p]) fprintf(stderr, "HD: no complete sequence for %s palette %d\n", s->path, p);
+        if (!s->groups[p]) sequence_original(s->path, p, "no complete sequence");
     }
     if (s->groups[p]) ++s->groups[p]->refs;
     return s->groups[p];
