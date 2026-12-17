@@ -1,0 +1,51 @@
+name: Upstream stereo and mono compatibility proof
+on:
+  push:
+    branches: ['review/MRV-847-stereo-mono-proof-a5dc215']
+    paths: ['.github/workflows/positional-stereo-proof.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'ginkokun/arcanum-modern'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Require semantic reds and guarded candidate green under sanitizers
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          PAN_TEST_CFLAGS: -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie
+          BALANCE_TEST_CFLAGS: -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 42d54c979b9156f59ae35567a32b99702227afb7
+          test "$(git rev-parse HEAD^^)" = 6a1773065f100dd7c186c804dc836057a30dc7df
+          test "$(git rev-parse HEAD^^^)" = a5dc2157ee6e450551751ba0be3a02db5d0f9626
+          scratch=$(mktemp -d)
+          mkdir -p "$scratch/base/tests" "$scratch/prior/tests"
+          git archive a5dc2157ee6e450551751ba0be3a02db5d0f9626 source/first_party/mss_compat source/src/game/gsound.c | tar -xf - -C "$scratch/base"
+          git archive 6a1773065f100dd7c186c804dc836057a30dc7df source/first_party/mss_compat source/src/game/gsound.c | tar -xf - -C "$scratch/prior"
+          for variant in base prior; do
+            cp tests/test_{positional_sound_pan,scheme_balance}.py "$scratch/$variant/tests"
+          done
+          rc=0
+          python3 "$scratch/base/tests/test_positional_sound_pan.py" > "$scratch/red-pan" 2>&1 || rc=$?
+          test "$rc" = 1
+          grep -F 'FAIL: left source is heard only on the left' "$scratch/red-pan"
+          rc=0
+          python3 "$scratch/base/tests/test_scheme_balance.py" > "$scratch/red-balance" 2>&1 || rc=$?
+          test "$rc" = 1
+          grep -F 'FAIL: amb.wav /bal:50' "$scratch/red-balance"
+          rc=0
+          python3 "$scratch/prior/tests/test_positional_sound_pan.py" > "$scratch/red-mono" 2>&1 || rc=$?
+          test "$rc" = 1
+          grep -F 'FAIL: mono clears a reused track and keeps volume' "$scratch/red-mono"
+          grep -F 'FAIL: never request forced stereo on mono or unknown output' "$scratch/red-mono"
+          python3 tests/test_positional_sound_pan.py
+          python3 tests/test_scheme_balance.py
+          python3 tests/test_positional_sound_range.py
