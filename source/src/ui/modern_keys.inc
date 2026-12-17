@@ -1,28 +1,14 @@
 /* Physical bindings: labels follow the active SDL keyboard layout. */
-enum { KB_INVENTORY,
-    KB_JOURNAL,
-    KB_CHARACTER,
-    KB_MAP,
-    KB_SPELLS,
-    KB_SKILLS,
-    KB_SCHEMATICS,
-    KB_REST,
-    KB_STEALTH,
-    KB_STEAL,
-    KB_END,
-    KB_UP,
-    KB_LEFT,
-    KB_DOWN,
-    KB_RIGHT,
-    KB_COMBAT,
-    KB_SORT,
-    KB_LAST,
-    KB_MODE,
+// clang-format off
+enum {KB_INVENTORY,KB_JOURNAL,KB_CHARACTER,KB_MAP,KB_SPELLS,KB_SKILLS,
+    KB_SCHEMATICS,KB_REST,KB_STEALTH,KB_STEAL,KB_END,
+    KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,KB_COMBAT,KB_SORT,KB_LAST,KB_MODE,
 #ifdef ARC_HD_SLICE
     /* Not a numbered slot: keys.ini stores it as graphics=. Slot 18 is KB_MODE. */
     KB_GRAPHICS,
 #endif
-    KB_COUNT };
+    KB_COUNT};
+// clang-format on
 enum {KEY_SHIFT=1<<16,KEY_MOUSE=1<<17};
 static int key_binding[KB_COUNT];
 /* Original shortcuts, with A/S/W moved to leave physical WASD available. */
@@ -34,30 +20,15 @@ static const int key_legacy_defaults[]={SDL_SCANCODE_I,SDL_SCANCODE_J,SDL_SCANCO
     SDL_SCANCODE_E,SDL_SCANCODE_W,SDL_SCANCODE_A,SDL_SCANCODE_S,SDL_SCANCODE_D,SDL_SCANCODE_SPACE|KEY_SHIFT,KEY_MOUSE|SDL_BUTTON_MIDDLE};
 /* Display order is independent of the persisted binding IDs. */
 enum {KEY_ROWS_PER_PAGE=10};
-static const int key_display_order[KB_COUNT] = {
-    KB_INVENTORY,
-    KB_SORT,
-    KB_JOURNAL,
-    KB_CHARACTER,
-    KB_MAP,
-    KB_SPELLS,
-    KB_SKILLS,
-    KB_SCHEMATICS,
-    KB_REST,
-    KB_STEALTH,
-    KB_STEAL,
-    KB_END,
-    KB_COMBAT,
-    KB_MODE,
-    KB_LAST,
-    KB_UP,
-    KB_LEFT,
-    KB_DOWN,
-    KB_RIGHT,
+// clang-format off
+static const int key_display_order[KB_COUNT]={KB_INVENTORY,KB_SORT,KB_JOURNAL,KB_CHARACTER,
+    KB_MAP,KB_SPELLS,KB_SKILLS,KB_SCHEMATICS,KB_REST,KB_STEALTH,KB_STEAL,KB_END,
+    KB_COMBAT,KB_MODE,KB_LAST,KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,
 #ifdef ARC_HD_SLICE
     KB_GRAPHICS,
 #endif
 };
+// clang-format on
 static int key_edit=-1,key_page,key_mouse_capture;
 static bool key_gamepad;
 static char key_status[256];
@@ -95,7 +66,7 @@ static int key_chord(int key,int mods)
 }
 static bool key_is(int i,int key,int mods)
 {
-    return key_binding[i] != 0 && key_binding[i] == key_chord(key, mods);
+    return key_binding[i]!=0 && key_binding[i]==key_chord(key,mods);
 }
 static const char* key_name(int i)
 {
@@ -124,22 +95,22 @@ static void key_reset_defaults(int* bindings)
 {
     for(int i=0;i<KB_COUNT;i++)bindings[i]=key_default(i);
 }
+// clang-format off
 static void key_save(void)
 {
     FILE* f=fopen("modern-ui/keys.ini.tmp","w");if(!f)return;
-    fprintf(f, "version=2\n");
-    for (int i = 0; i <= KB_MODE; i++)
-        fprintf(f, "%d=%d\n", i, key_binding[i]);
+    fprintf(f,"version=2\n");
+    for(int i=0;i<=KB_MODE;i++)fprintf(f,"%d=%d\n",i,key_binding[i]);
 #ifdef ARC_HD_SLICE
-    fprintf(f, "graphics=%d\n", key_binding[KB_GRAPHICS]);
+    fprintf(f,"graphics=%d\n",key_binding[KB_GRAPHICS]);
 #endif
     if(fclose(f)==0)SDL_RenamePath("modern-ui/keys.ini.tmp","modern-ui/keys.ini");
 }
 static bool key_allowed(int key)
 {
     key&=~KEY_SHIFT;
-    if (key & KEY_MOUSE) return key == (KEY_MOUSE | SDL_BUTTON_MIDDLE)
-        || key == (KEY_MOUSE | SDL_BUTTON_X1) || key == (KEY_MOUSE | SDL_BUTTON_X2);
+    if(key&KEY_MOUSE)return key==(KEY_MOUSE|SDL_BUTTON_MIDDLE)
+        || key==(KEY_MOUSE|SDL_BUTTON_X1) || key==(KEY_MOUSE|SDL_BUTTON_X2);
     /* AZERTY places M on the physical semicolon key. */
     SDL_Keycode letter=SDL_GetKeyFromScancode(key,SDL_KMOD_NONE,false);
     /* Numbers, modal controls and function keys belong to the engine. */
@@ -158,18 +129,11 @@ static void key_load(void)
         else if(sscanf(line,"inventory_middle_sort=%d",&k)==1) {
             if(k==0 || k==1)legacy_sort=k;
 #ifdef ARC_HD_SLICE
-        } else if (sscanf(line, "graphics=%d", &k) == 1) {
-            if (!k || (key_allowed(k) && !(k & KEY_MOUSE))) {
-                next[KB_GRAPHICS] = k;
-                loaded[KB_GRAPHICS] = true;
-            }
+        } else if(sscanf(line,"graphics=%d",&k)==1) {
+            if(!k || (key_allowed(k) && !(k&KEY_MOUSE))){next[KB_GRAPHICS]=k;loaded[KB_GRAPHICS]=true;}
 #endif
-        } else if (sscanf(line, "%d=%d", &i, &k) == 2 && i >= 0 && i <= KB_MODE && (!k || key_allowed(k))
-            && (!(k & KEY_MOUSE) || i == KB_SORT)) {
-            next[i] = k;
-            loaded[i] = true;
-            if (i == KB_SORT) sort_loaded = true;
-        }
+        } else if(sscanf(line,"%d=%d",&i,&k)==2 && i>=0 && i<=KB_MODE && (!k || key_allowed(k))
+            && (!(k&KEY_MOUSE) || i==KB_SORT)) {next[i]=k;loaded[i]=true;if(i==KB_SORT)sort_loaded=true;}
     }
     fclose(f);
     if(!sort_loaded && !legacy_sort)next[KB_SORT]=0;
@@ -179,14 +143,13 @@ static void key_load(void)
     if(next[KB_SORT])for(i=0;i<KB_COUNT;i++)
         if(i!=KB_SORT && next[KB_SORT]==key_default(i))legacy=false;
     if(legacy){int sort=next[KB_SORT];key_reset_defaults(next);next[KB_SORT]=sort;}
-    for (int id = KB_LAST; id < KB_COUNT; id++)
-        if (!loaded[id])
-            for (i = 0; i < id; i++)
-                if (next[i] == next[id]) next[id] = 0;
+    for(int id=KB_LAST;id<KB_COUNT;id++)if(!loaded[id])
+        for(i=0;i<id;i++)if(next[i]==next[id])next[id]=0;
     for(i=0;i<KB_COUNT;i++)for(int j=0;j<i;j++)if(next[i] && next[i]==next[j])return;
     memcpy(key_binding,next,sizeof(next));
     if(legacy)key_save();
 }
+// clang-format on
 static bool key_assign(int i,int key)
 {
     if(i<0 || i>=KB_COUNT || (key && !key_allowed(key)) || ((key&KEY_MOUSE) && i!=KB_SORT)) {
@@ -231,10 +194,10 @@ static void draw_key_options(float x,float y,float w)
         int index=key_page*KEY_ROWS_PER_PAGE+row;
         if(index>=KB_COUNT)break;
         int i=key_display_order[index];
-        float yy = y + 190 + row * 40;
+        float yy=y+190+row*40;
         option_row(x,yy,w,key_label(i),true);
-        option_button((SDL_FRect) { x + option_label_width(w), yy + 2, 228, 36 }, 480 + i,
-            key_edit == i ? tr("Appuyez sur une touche", "Press a key") : key_name(i), key_edit == i, true);
+        option_button((SDL_FRect){x+option_label_width(w),yy+2,228,36},480+i,
+            key_edit==i?tr("Appuyez sur une touche","Press a key"):key_name(i),key_edit==i,true);
     }
     const char* hint=key_edit>=0?tr("Échap annule. Retour arrière efface le raccourci.","Escape cancels. Backspace clears the binding."):
         tr("Sélectionnez une touche pour modifier son affectation.","Select a key to change its binding.");
