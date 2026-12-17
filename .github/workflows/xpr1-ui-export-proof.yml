@@ -1,0 +1,43 @@
+name: XPR1 recovery and localization proof
+on:
+  push:
+    branches: ['review/MRV-846-xpr1-ui-export-proof-a5dc215']
+    paths: ['.github/workflows/xpr1-ui-export-proof.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'ginkokun/arcanum-modern'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Prove exact source, progression and localization
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e0ab64f1f6fb8f7cfd15495cf8bb27b69513126f
+          test "$(git rev-parse HEAD^^)" = c5ee6f8183199021733edd9d2453f52a8aa29f9f
+          test "$(git rev-list --parents -n1 HEAD^^)" = "c5ee6f8183199021733edd9d2453f52a8aa29f9f 8528aaeba28de3b1d21949f33ed8794228ae2b08 a5dc2157ee6e450551751ba0be3a02db5d0f9626"
+          test "$(git rev-parse HEAD^^{tree})" = 326f93f40f99f1b71943bf621f558782ae527c92
+          test "$(git rev-parse HEAD^{tree})" = e9f7d51c5d724f361729ddbd1ae4b9356b578ffb
+          cat > "$RUNNER_TEMP/asan-cc" <<'CC_WRAPPER'
+          #!/bin/sh
+          exec cc -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie "$@"
+          CC_WRAPPER
+          chmod +x "$RUNNER_TEMP/asan-cc"
+          export CC="$RUNNER_TEMP/asan-cc"
+          python3 tests/test_modern_progression_file.py
+          python3 tests/test_save_diagnostics.py
+          python3 tests/test_autosave.py
+          python3 tests/test_ui_localization.py
+          python3 tools/language-packs/pack.py --export "$RUNNER_TEMP/english.tsv"
+          test "$(grep -Fxc 'Save loaded. Level cap reset to uncapped and XP gain to 100%. Change them in Options > Game.' "$RUNNER_TEMP/english.tsv")" = 1 || test "$(grep -Fc 'Save loaded. Level cap reset to uncapped and XP gain to 100%. Change them in Options > Game.' "$RUNNER_TEMP/english.tsv")" = 1
+          python3 tools/language-packs/pack.py tools/language-packs/sample
+          cd tools/launcher
+          RENAISSANCE_PACK_CANDIDATE=../../dist/arcanum-de-1.0.0.zip go test -count=1 -v -run TestPack
