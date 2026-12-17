@@ -84,12 +84,13 @@ int AILCALL AIL_quick_play(HAUDIO audio, unsigned loop_count)
 /*
  * `extravol` is the Miles pan: 0 hard left, 64 centre, 127 hard right. The
  * near side keeps unity gain and the far side fades linearly; the exact Miles
- * curve is not reproduced. Centre disables forced stereo so a reused track
- * keeps no previous pan and centred output is unchanged.
+ * curve is not reproduced. Centre, mono, and unknown output disable forced
+ * stereo so reused tracks retain ordinary gain without a stale pan.
  */
 void AILCALL AIL_quick_set_volume(HAUDIO audio, int volume, int extravol)
 {
     MIX_StereoGains gains = { 1.0f, 1.0f };
+    SDL_AudioSpec output_spec;
 
     MIX_SetTrackGain(audio->track, (float)volume / 128.0f);
 
@@ -99,7 +100,10 @@ void AILCALL AIL_quick_set_volume(HAUDIO audio, int volume, int extravol)
         extravol = 127;
     }
 
-    if (extravol == 64) {
+    // Query the actual output, not the requested format: it can change when
+    // SDL switches devices. Stereo and surround have front left/right.
+    if (extravol == 64 || !MIX_GetMixerFormat(mixer, &output_spec)
+        || output_spec.channels < 2) {
         MIX_SetTrackStereo(audio->track, NULL);
         return;
     }

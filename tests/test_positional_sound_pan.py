@@ -29,6 +29,7 @@ sdl_h = r'''
 #include <stddef.h>
 typedef uint32_t SDL_PropertiesID;
 typedef struct SDL_IOStream SDL_IOStream;
+typedef struct SDL_AudioSpec { int format, channels, freq; } SDL_AudioSpec;
 #define SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK 0u
 SDL_PropertiesID SDL_CreateProperties(void);
 bool SDL_SetNumberProperty(SDL_PropertiesID props, const char* name, int64_t value);
@@ -46,7 +47,8 @@ typedef struct MIX_StereoGains { float left; float right; } MIX_StereoGains;
 #define MIX_PROP_PLAY_LOOPS_NUMBER "loops"
 bool MIX_Init(void);
 void MIX_Quit(void);
-MIX_Mixer* MIX_CreateMixerDevice(uint32_t devid, const void* spec);
+MIX_Mixer* MIX_CreateMixerDevice(uint32_t devid, const SDL_AudioSpec* spec);
+bool MIX_GetMixerFormat(MIX_Mixer* mixer, SDL_AudioSpec* spec);
 void MIX_DestroyMixer(MIX_Mixer* mixer);
 MIX_Track* MIX_CreateTrack(MIX_Mixer* mixer);
 void MIX_DestroyTrack(MIX_Track* track);
@@ -75,7 +77,17 @@ void SDL_DestroyProperties(SDL_PropertiesID p){(void)p;}
 SDL_IOStream* SDL_IOFromConstMem(const void* m,size_t s){(void)m;(void)s;return NULL;}
 bool MIX_Init(void){return true;}
 void MIX_Quit(void){}
-MIX_Mixer* MIX_CreateMixerDevice(uint32_t d,const void* s){(void)d;(void)s;return &the_mixer;}
+MIX_Mixer* MIX_CreateMixerDevice(uint32_t d,const SDL_AudioSpec* s){(void)d;(void)s;return &the_mixer;}
+static int stub_output_channels=2;
+static bool stub_output_known=true;
+int stub_unsupported_stereo_calls;
+void stub_set_output(bool known,int channels){stub_output_known=known;stub_output_channels=channels;}
+bool MIX_GetMixerFormat(MIX_Mixer* m,SDL_AudioSpec* s){
+    (void)m;
+    if(!stub_output_known)return false;
+    s->channels=stub_output_channels;
+    return true;
+}
 void MIX_DestroyMixer(MIX_Mixer* m){(void)m;}
 MIX_Track* MIX_CreateTrack(MIX_Mixer* m){(void)m;MIX_Track* t=calloc(1,sizeof(*t));t->gain=1.0f;return t;}
 void MIX_DestroyTrack(MIX_Track* t){free(t);}
@@ -92,6 +104,7 @@ bool MIX_SetTrackGain(MIX_Track* t,float g){stub_last=t;t->gain=g<0?0:g;return t
 /* release-3.2.2: NULL disables spatialization; negative gains clamp to 0. */
 bool MIX_SetTrackStereo(MIX_Track* t,const MIX_StereoGains* g){
     stub_last=t;stub_stereo_calls++;
+    if(g&&(!stub_output_known||stub_output_channels<2))stub_unsupported_stereo_calls++;
     t->stereo=g!=NULL;
     if(g){t->left=g->left<0?0:g->left;t->right=g->right<0?0:g->right;}
     return true;
@@ -119,7 +132,8 @@ test_c = r'''
 #define GSOUND_ISOMETRIC_Y_SCALE 2
 #define OBJ_HANDLE_NULL 0
 typedef int TigSoundPositionalSize;
-extern int stub_stereo_calls;
+extern int stub_stereo_calls,stub_unsupported_stereo_calls;
+void stub_set_output(bool known,int channels);
 void stub_render(float sample,float* gain,bool* stereo,float* l,float* r);
 static int64_t gsound_listener_x=1000,gsound_listener_y=500;
 static int sound_minimum_radius[4]={0,0,0,0};
@@ -175,6 +189,27 @@ int main(void){
     CHECK(EQ(L,0.5f*g)&&EQ(R,0.0f),"below-range extravol clamps to hard left");
     AIL_quick_set_volume(h,100,500);RENDER();
     CHECK(EQ(L,0.0f)&&EQ(R,0.5f*g),"above-range extravol clamps to hard right");
+    stub_set_output(true,1);
+    AIL_quick_set_volume(h,80,127);RENDER();
+    CHECK(!ST&&EQ(G,80/128.0f)&&EQ(L,R),"mono clears a reused track and keeps volume");
+    AIL_quick_set_volume(h,60,0);RENDER();
+    CHECK(!ST&&EQ(G,60/128.0f)&&EQ(L,R),"mono remains ordinary gain for a new pan");
+    stub_set_output(true,2);
+    AIL_quick_set_volume(h,100,0);RENDER();
+    CHECK(ST&&EQ(L,0.5f*g)&&EQ(R,0.0f),"stereo panning resumes when stereo returns");
+    stub_set_output(false,2);
+    AIL_quick_set_volume(h,90,127);RENDER();
+    CHECK(!ST&&EQ(G,90/128.0f)&&EQ(L,R),"unknown output clears a reused track and keeps volume");
+    stub_set_output(true,0);
+    AIL_quick_set_volume(h,70,0);RENDER();
+    CHECK(!ST&&EQ(G,70/128.0f)&&EQ(L,R),"an output without known channels keeps ordinary gain");
+    stub_set_output(true,6);
+    AIL_quick_set_volume(h,100,127);RENDER();
+    CHECK(ST&&EQ(L,0.0f)&&EQ(R,0.5f*g),"surround output supports front-left/right pan");
+    AIL_quick_set_volume(h,100,64);RENDER();
+    CHECK(!ST&&EQ(L,R),"centre clears the front-left/right override");
+    CHECK(stub_unsupported_stereo_calls==0,"never request forced stereo on mono or unknown output");
+    stub_set_output(true,2);
     int before=stub_stereo_calls;
     HSTREAM s=AIL_open_stream(NULL,"music.mp3",0);
     AIL_set_stream_volume(s,90);RENDER();
@@ -203,4 +238,4 @@ with tempfile.TemporaryDirectory(prefix='arcanum-sound-pan-') as directory:
     print(result.stdout, end='')
     if result.returncode != 0:
         raise SystemExit('FAIL: positional pan does not reach SDL_mixer')
-print('PASS: hard left/right, partial pan, neutral centre, centre after pan, clamping, music untouched')
+print('PASS: hard left/right, partial pan, neutral centre, centre after pan, clamping, mono/unknown and device-format changes, music untouched')
