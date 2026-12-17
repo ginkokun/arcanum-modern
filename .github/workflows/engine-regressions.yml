@@ -21,6 +21,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            source/first_party/tig/src
             source/src
             tests
       - name: Check dialog shutdown
@@ -28,3 +29,6 @@ jobs:
       - name: Check movie audio synchronization
         if: ${{ !cancelled() }}
         run: python3 tests/test_movie_audio_sync.py
+      - name: Check world copy at fractional scales
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_world_copy.py
