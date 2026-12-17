@@ -177,7 +177,15 @@ static SDL_Texture* t_create(SDL_Renderer* r, SDL_PixelFormat f, SDL_TextureAcce
 {
     return track(SDL_CreateTexture(r, f, a, w, h), false);
 }
-static SDL_Texture* t_from_surface(SDL_Renderer* r, SDL_Surface* s) { return track(SDL_CreateTextureFromSurface(r, s), true); }
+static int fail_png_textures; /* simulated SDL texture failures for decoded replacements */
+static SDL_Texture* t_from_surface(SDL_Renderer* r, SDL_Surface* s)
+{
+    if (fail_png_textures > 0) {
+        fail_png_textures--;
+        return NULL;
+    }
+    return track(SDL_CreateTextureFromSurface(r, s), true);
+}
 static void t_destroy(SDL_Texture* t)
 {
     if (!t) return;
@@ -417,6 +425,103 @@ static bool fallback_and_release(void)
     return failures == before;
 }
 
+/* HD residents: their textures in arts[] order-independent form. */
+typedef struct Residents {
+    int count;
+    size_t bytes;
+    SDL_Texture* textures[600];
+} Residents;
+static Residents residents(void)
+{
+    Residents r = { 0 };
+    for (int i = 0; i < art_count; i++)
+        if (arts[i].png_bytes) r.textures[r.count++] = arts[i].texture;
+    r.bytes = art_png_bytes;
+    return r;
+}
+static bool same_residents(const Residents* a, const Residents* b)
+{
+    if (a->count != b->count || a->bytes != b->bytes) return false;
+    for (int i = 0; i < a->count; i++) {
+        bool found = false;
+        for (int j = 0; j < b->count && !found; j++)
+            found = a->textures[i] == b->textures[j];
+        if (!found) return false;
+    }
+    return true;
+}
+static void check_staging(const char* where)
+{
+#ifdef ART_PNG_STAGING
+    if (art_png_staging_bytes) FAIL("%s: %zu staging bytes left", where, art_png_staging_bytes);
+#else
+    (void)where;
+#endif
+}
+
+/* A replacement that fails to load at a full budget, with every resident
+ * releasable, must leave the residents and the budget untouched. */
+static bool hd_failed_admission(void)
+{
+    int before = failures;
+    frame(); /* A: 64 x 256x256 = 16 MiB */
+    EXPECT_PASS("fill", pass(100, 64, 1), 64, 0, 64, 64, 64, 0);
+    frame();
+    frame(); /* C: residents unused in B and C, so releasable */
+    EXPECT_PASS("C queued", pass(100, 4, 1), 4, 0, 0, 0, 0, 0);
+    Residents start = residents();
+    int x = destroyed, d = decodes;
+    if (draw(HD(950)) != 1) FAIL("undecodable replacement: no Classic fallback");
+    check_staging("undecodable");
+    if (decodes - d != 1) FAIL("undecodable replacement: %d decodes", decodes - d);
+    fail_png_textures = 1;
+    if (draw(HD(170)) != 1) FAIL("texture failure: no Classic fallback");
+    fail_png_textures = 0;
+    check_staging("texture failure");
+    Residents end = residents();
+    if (!same_residents(&start, &end))
+        FAIL("failed admission changed residents: %d/%zu -> %d/%zu", start.count, start.bytes, end.count, end.bytes);
+    if (destroyed != x) FAIL("failed admission destroyed %d textures", destroyed - x);
+    check_accounting("hd_failed_admission");
+    /* The same frame can still admit a valid replacement by releasing one
+     * resident that is not queued. */
+    if (draw(HD(171)) != 2) FAIL("valid replacement after failures not HD");
+    check_staging("valid replacement");
+    check_accounting("hd_failed_admission admitted");
+    reset();
+    return failures == before;
+}
+
+/* Retry with the icon's own validated charge, not the 256x256 upper bound. */
+static bool hd_mixed_sizes(void)
+{
+    int before = failures;
+    frame(); /* A: budget full of 256x256 icons; 64x64 T waits as Classic. */
+    EXPECT_PASS("A fill", pass(100, 64, 1), 64, 0, 64, 64, 64, 0);
+    EXPECT_PASS("A small", pass(400, 1, 1), 0, 1, 1, 0, 1, 0);
+    frame(); /* B: 100 was visible in A: nothing to release. */
+    EXPECT_PASS("B", pass(101, 63, 1), 63, 0, 0, 0, 0, 0);
+    EXPECT_PASS("B small", pass(400, 1, 1), 0, 1, 0, 0, 0, 0);
+    frame(); /* C: 128x128 Q releases 100; T then fits in the 192 KiB left. */
+    EXPECT_PASS("C medium", pass(300, 1, 1), 1, 0, 1, 1, 1, 1);
+    EXPECT_PASS("C", pass(101, 63, 1), 63, 0, 0, 0, 0, 0);
+    EXPECT_PASS("C small", pass(400, 1, 1), 1, 0, 1, 1, 1, 1);
+    size_t expected = 63u * 256 * 256 * 4 + 128 * 128 * 4 + 64 * 64 * 4;
+    if (art_png_bytes != expected) FAIL("C bytes %zu, expected %zu", art_png_bytes, expected);
+    /* A 256x256 icon does not fit in the 176 KiB left: Classic, no decode. */
+    EXPECT_PASS("C large", pass(170, 1, 1), 0, 1, 1, 0, 1, 0);
+    check_accounting("hd_mixed_sizes C");
+    frame(); /* D: same icons, reversed order: no churn. */
+    EXPECT_PASS("D large", pass(170, 1, 1), 0, 1, 0, 0, 0, 0);
+    EXPECT_PASS("D small", pass(400, 1, 1), 1, 0, 0, 0, 0, 0);
+    EXPECT_PASS("D", pass(163, 63, -1), 63, 0, 0, 0, 0, 0);
+    EXPECT_PASS("D medium", pass(300, 1, 1), 1, 0, 0, 0, 0, 0);
+    check_staging("hd_mixed_sizes");
+    check_accounting("hd_mixed_sizes");
+    reset();
+    return failures == before;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) {
@@ -431,15 +536,25 @@ int main(int argc, char** argv)
         return 2;
     }
     int linked = SDL_GetVersion(), hd = 0;
-    bool results[] = { classic_513(), classic_current_frame_full(), hd_65(&hd), hd_full_frame_70(),
-        hd_current_frame_full(), fallback_and_release() };
-    printf("{\"sdl_compiled\":\"%d.%d.%d\",\"sdl_linked\":\"%d.%d.%d\",\"renderer\":\"%s\",\"hd_65_shown\":%d,"
-           "\"classic_513\":%s,\"classic_current_frame_full\":%s,\"hd_65\":%s,\"hd_full_frame_70\":%s,"
-           "\"hd_current_frame_full\":%s,\"fallback_release\":%s,\"failures\":%d}\n",
+    struct {
+        const char* name;
+        bool pass;
+    } results[] = {
+        { "classic_513", classic_513() },
+        { "classic_current_frame_full", classic_current_frame_full() },
+        { "hd_65", hd_65(&hd) },
+        { "hd_full_frame_70", hd_full_frame_70() },
+        { "hd_current_frame_full", hd_current_frame_full() },
+        { "hd_failed_admission", hd_failed_admission() },
+        { "hd_mixed_sizes", hd_mixed_sizes() },
+        { "fallback_release", fallback_and_release() },
+    };
+    printf("{\"sdl_compiled\":\"%d.%d.%d\",\"sdl_linked\":\"%d.%d.%d\",\"renderer\":\"%s\",\"hd_65_shown\":%d",
         SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_VERSIONNUM_MAJOR(linked),
-        SDL_VERSIONNUM_MINOR(linked), SDL_VERSIONNUM_MICRO(linked), SDL_GetRendererName(renderer), hd,
-        results[0] ? "true" : "false", results[1] ? "true" : "false", results[2] ? "true" : "false",
-        results[3] ? "true" : "false", results[4] ? "true" : "false", results[5] ? "true" : "false", failures);
+        SDL_VERSIONNUM_MINOR(linked), SDL_VERSIONNUM_MICRO(linked), SDL_GetRendererName(renderer), hd);
+    for (size_t i = 0; i < SDL_arraysize(results); i++)
+        printf(",\"%s\":%s", results[i].name, results[i].pass ? "true" : "false");
+    printf(",\"failures\":%d}\n", failures);
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(target);
     SDL_Quit();

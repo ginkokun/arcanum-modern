@@ -37,8 +37,9 @@ blocks = [
     declaration(r"^static int art_count;"),
     declaration(r"^static size_t art_png_bytes;"),
     declaration(r"^static Uint64 art_frame = 1;"),
+    declaration(r"^static size_t art_png_staging_bytes;[^\n]*"),
     declaration(r"^static unsigned art_reclaim_logs;"),
     declaration(r"^static HdPortrait hd_portraits\[\d+\];"),
     declaration(r"^static Uint64 hd_portrait_clock;"),
 ] + [match[0] for match in functions]
-Path(sys.argv[1]).write_text("\n\n".join(blocks) + "\n")
+Path(sys.argv[1]).write_text("#define ART_PNG_STAGING 1\n" + "\n\n".join(blocks) + "\n")
