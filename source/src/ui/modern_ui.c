@@ -133,7 +133,8 @@ static ArtTexture arts[512];
 static int art_count;
 static size_t art_png_bytes;
 static Uint64 art_frame = 1;
-static size_t art_png_staging_bytes; /* decoded replacement not yet admitted */
+static size_t art_png_staging_bytes; /* decoded pixels (CPU) not yet uploaded */
+static unsigned art_png_texture_failures;
 static unsigned art_reclaim_logs;
 static SDL_Texture *wood_texture, *paper_texture;
 static SDL_Texture* menu_background;
@@ -602,7 +603,10 @@ static bool art_evict(bool png_only)
     int victim = -1;
     for (int i = 0; i < art_count; i++) {
         if (arts[i].used >= keep || (png_only && !arts[i].png_bytes)) continue;
-        if (victim < 0 || arts[i].used < arts[victim].used) victim = i;
+        bool better = victim < 0 || arts[i].used < arts[victim].used;
+        /* A table slot comes from stale Classic art before any HD replacement. */
+        if (victim >= 0 && !arts[i].png_bytes != !arts[victim].png_bytes) better = !arts[i].png_bytes;
+        if (better) victim = i;
     }
     if (victim < 0) {
         if (art_reclaim_logs < 8) {
@@ -633,8 +637,9 @@ static bool art_png_room(size_t bytes)
     return available >= bytes;
 }
 
-/* PNG replacements keep the inventory ART palette and frame identity. */
-static SDL_Texture* art_inventory_png(tig_art_id_t id, int* width, int* height, size_t* deferred)
+/* PNG replacements keep the inventory ART palette and frame identity.
+ * Returns decoded RGBA pixels for an icon whose charge can be admitted. */
+static unsigned char* art_inventory_png(tig_art_id_t id, int* width, int* height, size_t* deferred)
 {
     if (tig_art_type(id) != TIG_ART_TYPE_ITEM
         || tig_art_item_id_disposition_get(id) != TIG_ART_ITEM_DISPOSITION_INVENTORY
@@ -666,21 +671,8 @@ static SDL_Texture* art_inventory_png(tig_art_id_t id, int* width, int* height, 
             *deferred = (size_t)*width * *height * 4;
     }
     SDL_free(bytes);
-    if (!pixels) return NULL;
-
-    SDL_Texture* texture = NULL;
-    SDL_Surface* surface = SDL_CreateSurfaceFrom(*width, *height, SDL_PIXELFORMAT_RGBA32, pixels, *width * 4);
-    if (surface) {
-        texture = SDL_CreateTextureFromSurface(renderer, surface);
-        SDL_DestroySurface(surface);
-    }
-    stbi_image_free(pixels);
-    if (texture) {
-        SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
-        SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
-        art_png_staging_bytes += (size_t)*width * *height * 4;
-    }
-    return texture;
+    if (pixels) art_png_staging_bytes += (size_t)*width * *height * 4;
+    return pixels;
 }
 
 static ArtTexture* art_get(tig_art_id_t id)
@@ -702,20 +694,35 @@ static ArtTexture* art_get(tig_art_id_t id)
     if (art_count >= (int)SDL_arraysize(arts) && !art_evict(false)) return NULL;
     int png_width, png_height;
     size_t png_deferred = 0;
-    SDL_Texture* png = art_inventory_png(id, &png_width, &png_height, &png_deferred);
-    if (png) {
-        /* The replacement is ready: only now release residents for it. */
+    unsigned char* png_pixels = art_inventory_png(id, &png_width, &png_height, &png_deferred);
+    if (png_pixels) {
+        /* The image is decoded: release just enough residents, then upload,
+         * so live HD textures never exceed the budget. */
         size_t png_bytes = (size_t)png_width * png_height * 4;
-        art_png_staging_bytes -= png_bytes;
         while (art_png_bytes + png_bytes > 16 * 1024 * 1024 && art_evict(true)) { }
+        SDL_Texture* png = NULL;
         if (art_png_bytes + png_bytes <= 16 * 1024 * 1024) {
+            SDL_Surface* surface = SDL_CreateSurfaceFrom(png_width, png_height, SDL_PIXELFORMAT_RGBA32, png_pixels, png_width * 4);
+            if (surface) {
+                png = SDL_CreateTextureFromSurface(renderer, surface);
+                SDL_DestroySurface(surface);
+            }
+            if (!png && art_png_texture_failures++ < 8)
+                tig_debug_printf("UI art cache: HD texture failed id=0x%08x %dx%d: %s; Classic shown (hd_bytes=%zu)\n",
+                    (unsigned)id, png_width, png_height, SDL_GetError(), art_png_bytes);
+        } else {
+            png_deferred = png_bytes;
+        }
+        stbi_image_free(png_pixels);
+        art_png_staging_bytes -= png_bytes;
+        if (png) {
+            SDL_SetTextureBlendMode(png, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureScaleMode(png, SDL_SCALEMODE_LINEAR);
             art_png_bytes += png_bytes;
             ArtTexture* art = &arts[art_count++];
             *art = (ArtTexture) { .id = id, .texture = png, .width = png_width, .height = png_height, .png_bytes = png_bytes, .used = art_frame };
             return art;
         }
-        SDL_DestroyTexture(png); /* never drawn */
-        png_deferred = png_bytes;
     }
 
     TigVideoBufferCreateInfo ci = {0};

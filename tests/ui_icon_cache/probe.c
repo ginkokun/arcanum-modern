@@ -180,6 +180,11 @@ static SDL_Texture* t_create(SDL_Renderer* r, SDL_PixelFormat f, SDL_TextureAcce
 static int fail_png_textures; /* simulated SDL texture failures for decoded replacements */
 static SDL_Texture* t_from_surface(SDL_Renderer* r, SDL_Surface* s)
 {
+    /* Live HD textures, including the one being created, stay within 16 MiB. */
+    size_t live_png = (size_t)s->w * s->h * 4;
+    for (int i = 0; i < LEDGER; i++)
+        if (ledger[i].texture && ledger[i].png) live_png += (size_t)ledger[i].w * ledger[i].h * 4;
+    if (live_png > 16u * 1024 * 1024) FAIL("HD texture creation at %zu live bytes exceeds 16 MiB", live_png);
     if (fail_png_textures > 0) {
         fail_png_textures--;
         return NULL;
@@ -474,14 +479,31 @@ static bool hd_failed_admission(void)
     if (draw(HD(950)) != 1) FAIL("undecodable replacement: no Classic fallback");
     check_staging("undecodable");
     if (decodes - d != 1) FAIL("undecodable replacement: %d decodes", decodes - d);
-    fail_png_textures = 1;
-    if (draw(HD(170)) != 1) FAIL("texture failure: no Classic fallback");
-    fail_png_textures = 0;
-    check_staging("texture failure");
     Residents end = residents();
     if (!same_residents(&start, &end))
-        FAIL("failed admission changed residents: %d/%zu -> %d/%zu", start.count, start.bytes, end.count, end.bytes);
-    if (destroyed != x) FAIL("failed admission destroyed %d textures", destroyed - x);
+        FAIL("undecodable replacement changed residents: %d/%zu -> %d/%zu", start.count, start.bytes, end.count,
+            end.bytes);
+    if (destroyed != x) FAIL("undecodable replacement destroyed %d textures", destroyed - x);
+    check_accounting("hd_failed_admission undecodable");
+    /* SDL fails after the one required release: Classic, a distinct failure,
+     * no other resident released. */
+#ifdef ART_PNG_TEXTURE_FAILURES
+    unsigned texture_failures = art_png_texture_failures;
+#endif
+    fail_png_textures = 1;
+    if (draw(HD(170)) != 1) FAIL("texture failure: no Classic fallback");
+    if (fail_png_textures) FAIL("texture failure: texture not attempted");
+    fail_png_textures = 0;
+    check_staging("texture failure");
+    end = residents();
+    if (end.count < start.count - 1 || end.bytes < start.bytes - 256u * 256 * 4)
+        FAIL("texture failure released more than needed: %d/%zu -> %d/%zu", start.count, start.bytes, end.count,
+            end.bytes);
+#ifdef ART_PNG_TEXTURE_FAILURES
+    if (art_png_texture_failures != texture_failures + 1) FAIL("texture failure not reported");
+#else
+    FAIL("no art_png_texture_failures counter");
+#endif
     check_accounting("hd_failed_admission");
     /* The same frame can still admit a valid replacement by releasing one
      * resident that is not queued. */
@@ -522,6 +544,55 @@ static bool hd_mixed_sizes(void)
     return failures == before;
 }
 
+/* Full budget, only 32 KiB releasable: a 256 KiB icon stays Classic and
+ * releases nothing. */
+static bool hd_insufficient_reclaim(void)
+{
+    int before = failures;
+    frame(); /* A: 63 x 256x256 + 16 x 64x64 = 16 MiB */
+    EXPECT_PASS("A large", pass(100, 63, 1), 63, 0, 63, 63, 63, 0);
+    EXPECT_PASS("A small", pass(400, 16, 1), 16, 0, 16, 16, 16, 0);
+    if (art_png_bytes != 16u * 1024 * 1024) FAIL("A: %zu HD bytes", art_png_bytes);
+    frame(); /* B: 400 and 401 leave the screen. */
+    EXPECT_PASS("B large", pass(100, 63, 1), 63, 0, 0, 0, 0, 0);
+    EXPECT_PASS("B small", pass(402, 14, 1), 14, 0, 0, 0, 0, 0);
+    frame(); /* C */
+    EXPECT_PASS("C large", pass(100, 63, 1), 63, 0, 0, 0, 0, 0);
+    EXPECT_PASS("C small", pass(402, 14, 1), 14, 0, 0, 0, 0, 0);
+    Residents start = residents();
+    EXPECT_PASS("C incoming", pass(170, 1, 1), 0, 1, 1, 0, 1, 0);
+    Residents end = residents();
+    if (!same_residents(&start, &end)) FAIL("insufficient reclaim released HD residents");
+    frame(); /* D: still insufficient, no retry work. */
+    EXPECT_PASS("D large", pass(100, 63, 1), 63, 0, 0, 0, 0, 0);
+    EXPECT_PASS("D small", pass(402, 14, 1), 14, 0, 0, 0, 0, 0);
+    EXPECT_PASS("D incoming", pass(170, 1, 1), 0, 1, 0, 0, 0, 0);
+    check_staging("hd_insufficient_reclaim");
+    check_accounting("hd_insufficient_reclaim");
+    reset();
+    return failures == before;
+}
+
+/* A full table takes a stale Classic slot before an older HD resident. */
+static bool slot_prefers_classic(void)
+{
+    int before = failures;
+    frame(); /* A: 64 HD */
+    EXPECT_PASS("A", pass(100, 64, 1), 64, 0, 64, 64, 64, 0);
+    frame(); /* B: 448 Classic fill the table. */
+    for (int i = 0; i < 448; i++)
+        if (draw(CLASSIC(5000 + i)) != 1) FAIL("fill %d", i);
+    if (art_count != 512) FAIL("table %d entries", art_count);
+    frame(); /* C */
+    Residents start = residents();
+    if (draw(CLASSIC(6000)) != 1) FAIL("new Classic key not drawn");
+    Residents end = residents();
+    if (!same_residents(&start, &end)) FAIL("Classic slot released an HD resident: %d -> %d", start.count, end.count);
+    check_accounting("slot_prefers_classic");
+    reset();
+    return failures == before;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) {
@@ -547,6 +618,8 @@ int main(int argc, char** argv)
         { "hd_current_frame_full", hd_current_frame_full() },
         { "hd_failed_admission", hd_failed_admission() },
         { "hd_mixed_sizes", hd_mixed_sizes() },
+        { "hd_insufficient_reclaim", hd_insufficient_reclaim() },
+        { "slot_prefers_classic", slot_prefers_classic() },
         { "fallback_release", fallback_and_release() },
     };
     printf("{\"sdl_compiled\":\"%d.%d.%d\",\"sdl_linked\":\"%d.%d.%d\",\"renderer\":\"%s\",\"hd_65_shown\":%d",

@@ -69,6 +69,7 @@ static int art_count;
 static size_t art_png_bytes;
 static Uint64 art_frame = 1;
 static size_t art_png_staging_bytes;
+static unsigned art_png_texture_failures;
 static unsigned art_reclaim_logs;
 static HdPortrait hd_portraits[8];
 static Uint64 hd_portrait_clock;
