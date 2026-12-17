@@ -1,0 +1,44 @@
+name: Upstream stereo synthetic regression
+on:
+  push:
+    branches: ['review/MRV-847-stereo-proof-a5dc215']
+    paths: ['.github/workflows/positional-stereo-proof.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'ginkokun/arcanum-modern'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Require exact baseline red and candidate green under sanitizers
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          PAN_TEST_CFLAGS: -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie
+          BALANCE_TEST_CFLAGS: -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 6a1773065f100dd7c186c804dc836057a30dc7df
+          test "$(git rev-parse HEAD^^)" = a5dc2157ee6e450551751ba0be3a02db5d0f9626
+          scratch=$(mktemp -d)
+          git archive a5dc2157ee6e450551751ba0be3a02db5d0f9626 source/first_party/mss_compat source/src/game/gsound.c | tar -xf - -C "$scratch"
+          mkdir "$scratch/tests"
+          cp tests/test_{positional_sound_pan,scheme_balance}.py "$scratch/tests"
+          rc=0
+          python3 "$scratch/tests/test_positional_sound_pan.py" > "$scratch/red-pan" 2>&1 || rc=$?
+          test "$rc" = 1
+          grep -F 'FAIL: positional pan does not reach SDL_mixer' "$scratch/red-pan"
+          grep -F 'FAIL: left source is heard only on the left' "$scratch/red-pan"
+          rc=0
+          python3 "$scratch/tests/test_scheme_balance.py" > "$scratch/red-balance" 2>&1 || rc=$?
+          test "$rc" = 1
+          grep -F 'FAIL: ambient scheme balance' "$scratch/red-balance"
+          grep -F 'FAIL: amb.wav /bal:50' "$scratch/red-balance"
+          python3 tests/test_positional_sound_pan.py
+          python3 tests/test_scheme_balance.py
+          python3 tests/test_positional_sound_range.py
