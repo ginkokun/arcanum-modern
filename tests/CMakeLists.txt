@@ -54,7 +54,7 @@ foreach(name IN ITEMS
     save_delete save_diagnostics save_menu save_rename scheme_balance script_native_actions scroll_cast
     shared_turns sheet_labels sheet_navigation tactical_camera tactical_combat
     tactical_object_lifetime text_overlay townmap_fog_cache tutorial_content tutorial_start uap_compat
-    uap_overlays uap_startup ui_catalogue ui_localization wall_union windows_full_package windows_setup
+    uap_overlays uap_startup ui_catalogue ui_icon_cache ui_localization wall_union windows_full_package windows_setup
     world_bubbles world_route world_update_gui world_updates world_zoom
     worlded_windows_package written_books
 )
