@@ -143,7 +143,7 @@ The ordinary build and packaging are not reused. This is not a Deck run.
 ## CI coverage
 
 At `3e22e4b`, 63 of 145 top-level test files had no workflow invocation.
-Deck CI runs 49 of those via the additive `deck-extra` label. It also runs
+Deck CI runs 50 of those via the additive `deck-extra` label. It also runs
 the offline community-service handler under that label, both native
 world-update checks and the synthetic visual-panel probe (in the HD build).
 Use `ctest --test-dir build/ctest -N -L '^deck-extra$'` to list the selection;
