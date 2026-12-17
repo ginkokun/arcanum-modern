@@ -1,0 +1,66 @@
+name: Intel macOS 26.06 native packaging proof
+on:
+  push:
+    branches: ['review/MRV-821-intel-native-a5dc215']
+    paths: ['.github/workflows/macos-intel-2606-proof.yml']
+permissions:
+  contents: read
+jobs:
+  native-proof:
+    if: github.repository == 'ginkokun/arcanum-modern'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact candidate and package on Intel
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = f8154bce0f1fa05f5d07a439bdb7e6ad6128f684
+          # Owned candidate-only Intel native proof (no artifact publication)
+          # Set the owned workflow runner to macos-15-intel, with contents: read,
+          # persist-credentials: false, and check out the exact proposed merge SHA.
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -n machdep.cpu.vendor)" = GenuineIntel
+          test "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" != 1
+          sw_vers
+          xcodebuild -version
+          python3 tests/test_macos_package.py
+          python3 tests/test_dependency_source_packages.py
+          apt="$RUNNER_TEMP/ArcanumModern-macos-x86_64.zip"
+          src="$RUNNER_TEMP/ArcanumModern-dependency-sources-macos-x86_64.zip"
+          ARCANUM_MACOS_ARCH=x86_64 ARCANUM_BUILD_JOBS=4 bash ./build-macos.sh "$apt"
+          python3 tests/test_dependency_source_packages.py "$apt" "$src"
+          RENAISSANCE_LAUNCHER_PACKAGE="$apt" build/launcher/launcher-tests-macos-x86_64 -test.v -test.run '^(TestTargetPackageNames|TestIntelMacRejectsArm64UpdateChecksum|TestDistributedPackage)$'
+          payload="$RUNNER_TEMP/intel-smoke"
+          ditto -x -k "$apt" "$payload"
+          bundle="$payload/Arcanum Modern.app"
+          engine="$bundle/Contents/MacOS/Arcanum Community Edition"
+          uap="$payload/ArcanumModern/uap"
+          codesign --verify --strict --deep "$bundle"
+          for binary in "$engine" "$bundle/Contents/MacOS/renaissance-launcher" "$payload/renaissance-launcher" "$payload/ArcanumModern/launcher/renaissance-launcher-ui" "$uap/uap-helper" "$uap/7zz" "$bundle"/Contents/Frameworks/*.dylib; do
+            test "$(lipo "$binary" -archs)" = x86_64
+            vtool -show-build "$binary"
+            otool -L "$binary"
+            load_commands=$(otool -l "$binary")
+            if grep -qE 'path (/usr/local|/opt/homebrew|/Users/|/private/)' <<< "$load_commands"; then
+              echo "Nonportable LC_RPATH: $binary" >&2
+              exit 1
+            fi
+          done
+          codesign --verify --strict "$uap/uap-helper"
+          codesign --verify --strict "$uap/7zz"
+          shasum -a 256 "$apt" "$src"
+          cd "$(mktemp -d)"
+          "$engine" --check-movies
+          "$uap/uap-helper" -h
+          printf 'harmless Intel UAP extraction fixture\n' > fixture.txt
+          "$uap/7zz" a -t7z "$PWD/fixture.7z" fixture.txt
+          "$uap/7zz" x -y "-o$PWD/extracted" "$PWD/fixture.7z"
+          cmp fixture.txt extracted/fixture.txt
+          # This is the packaged 7zz and actual extraction argument shape used by
+          # UAP prepare. Full installer verification/overlay is not exercised with
+          # synthetic game files and this is not physical Intel or macOS 13 proof.
