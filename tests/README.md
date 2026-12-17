@@ -43,6 +43,31 @@ output directories for the three engine configurations. The Windows installer
 test (`test-windows-setup.ps1`) is intentionally release-runner-only, never an
 installation step in this suite.
 
+## Settings and key profiles (MRV-835)
+
+`python3 -B tests/test_qol_preferences.py` and
+`python3 -B tests/test_localization_baseline.py` exercise synthetic temporary
+profiles only. Known lines are written canonically; foreign records follow
+them in their original relative order, including their original bytes and
+line endings. A key profile with more than 64 foreign records or a physical
+record exceeding 127 bytes is left intact; a failed temporary write or
+rename never replaces the existing profile. Loading is read-only, including
+legacy profiles: the original version-0/1 (or unversioned) full-default
+mapping is still interpreted in memory, then written only on deliberate
+save. A malformed or version-2-or-newer marker never triggers that mapping.
+An incompatible keyboard preset is refused without replacing an owner's
+existing binding profile.
+
+Key profiles share upstream's version-2 numeric slots 0–18. Slot 18 is
+reserved for upstream's combat mode and does not add combat behavior to
+this fork. HD builds store Classic/HD as `classic_hd=<code>`; `classic_hd=0`
+explicitly disables the shortcut. Its default is Shift+F5, independent of
+what old slots 18 and 19 contain. Rebind or disable it in Settings. Plain
+F5 retains its native group action. Builds without HD keep an existing
+named record as-is and do not act on it. Old numbered graphics bindings
+are not imported: upstream and old-fork slot 18 profiles can be
+byte-identical and cannot be distinguished reliably.
+
 ## In-engine S5 scenario (MRV-839)
 
 In an isolated **Linux ARC_BENCH + ARC_HD_SLICE** build, the driver can set

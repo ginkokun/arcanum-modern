@@ -52,7 +52,7 @@ def sdl_probe(tmp):
     """Compile the UI boundary with real SDL, using no window or installed font."""
     ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
     font = re.search(r'^typedef struct NativeFont \{.*?^\} NativeFont;', ui, re.M | re.S).group()
-    functions = ('load_settings', 'save_settings', 'game_text', 'fold', 'glyph_points', 'text_draw')
+    functions = ('load_settings', 'settings_ini_known', 'save_settings', 'game_text', 'fold', 'glyph_points', 'text_draw')
     (tmp / 'display.inc').write_text(font + '\nstatic NativeFont fonts[1];\n' +
                                      '\n'.join(definition('ui/modern_ui.c', f) for f in functions))
     flags = os.getenv('L1_SDL_FLAGS')
@@ -72,7 +72,7 @@ def check_settings_sync(tmp):
     ini = tmp / 'modern-ui/settings.ini'
     ini.parent.mkdir(exist_ok=True)
     (tmp / 'settings_sync.inc').write_text('\n'.join(
-        definition('ui/modern_ui.c', f) for f in ('load_settings', 'save_settings')))
+        definition('ui/modern_ui.c', f) for f in ('load_settings', 'settings_ini_known', 'save_settings')))
     exe = tmp / 'settings_sync'
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
                     '-DARC_HD_SLICE', '-I', str(tmp), '-I', str(ROOT / 'source/src'),
@@ -94,6 +94,42 @@ def check_settings_sync(tmp):
         assert subprocess.check_output([exe], cwd=tmp, env=env, text=True).strip() == state, label
         assert ini.read_text() == saved, label
     print('PASS: E2 Classic default, HD and upstream options survive settings read/write/reload')
+
+    classic = tmp / 'settings_classic'
+    subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
+                    '-I', str(tmp), '-I', str(ROOT / 'source/src'),
+                    str(ROOT / 'tests/settings_sync_probe.c'), '-o', str(classic)], check=True)
+    # Canonical-looking text at the old 511-byte reader boundary is not a new record.
+    prefix = b'FutureField='
+    unknown = (b'# retained comment\r\n' + prefix + b'x' * (511 - len(prefix))
+               + b'TextScale=100\x00\xff-tail\r\n'
+               + b'TextScale=75\x00opaque\r\n'
+               + b'TextScale=75' + b' ' * 128 + b'\x00-overlong\r\nFutureLast=untouched')
+    for program, hd_mode in [(exe, True), (classic, False)]:
+        graphics = b'graphics.mode=hd\r\n'
+        ini.write_bytes(b'TextScale=125\r\n' + graphics + unknown)
+        state = subprocess.check_output([program, '--change'], cwd=tmp, env=env, text=True).split()
+        assert state[0] == '125' and state[6] == str(int(hd_mode)), state
+        saved = ini.read_bytes()
+        assert b'TextScale=150\n' in saved and saved.count(b'graphics.mode=') == 1, saved
+        assert saved.endswith(unknown if hd_mode else graphics + unknown), saved
+        state = subprocess.check_output([program], cwd=tmp, env=env, text=True).split()
+        assert state[0] == '150' and state[6] == str(int(hd_mode)), state
+        assert ini.read_bytes() == saved
+        original = b'TextScale=125\r\n' + graphics + unknown
+        for failure in ('--fail-open', '--open-exhausted', '--fail-close', '--fail-rename'):
+            ini.write_bytes(original)
+            subprocess.run([program, failure], cwd=tmp, env=env, check=True, capture_output=True)
+            assert ini.read_bytes() == original and not list(ini.parent.glob('settings.ini.tmp.*')), failure
+        subprocess.run([program, '--retry-open'], cwd=tmp, env=env, check=True, capture_output=True)
+        assert ini.read_bytes() == saved and not list(ini.parent.glob('settings.ini.tmp.*'))
+    # If existing settings cannot be read, don't replace them with defaults.
+    ini.unlink()
+    ini.mkdir()
+    subprocess.run([classic], cwd=tmp, env=env, check=True, capture_output=True)
+    assert ini.is_dir() and not list(ini.parent.glob('settings.ini.tmp.*'))
+    ini.rmdir()
+    print('PASS: E6 settings raw bytes and no-HD graphics; failure-safe open/read/close/rename')
 
 
 def check(tmp, use_sdl):

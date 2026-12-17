@@ -1731,6 +1731,7 @@ static void option_section(float x,float y,float w,const char* title)
     rule(x,y+31,w,(SDL_Color){151,114,65,210});
 }
 
+#include "modern_ini.inc"
 #include "modern_keys.inc"
 #ifdef ARC_HD_SLICE
 static bool graphics_key;
@@ -2919,20 +2920,51 @@ static void search_focus(bool on)
     if(on) SDL_StartTextInput(window); else SDL_StopTextInput(window);
 }
 
+static bool settings_ini_known(const char* line)
+{
+    const char* const keys[] = {
+        "TextScale",
+        "TextSize",
+        "ButtonTextScale",
+        "LevelCap",
+        "XPGain",
+        "FollowCamera",
+        "SkipMapGeneration",
+#ifdef ARC_HD_SLICE
+        "graphics.mode",
+#endif
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); ++i) {
+        if (modern_ini_key(line, keys[i]))
+            return true;
+    }
+    // GameEncoding alone allows whitespace around the key and '=' on read.
+    line += strspn(line, " \t\n\r\f\v");
+    const char encoding[] = "GameEncoding";
+    if (strncmp(line, encoding, sizeof(encoding) - 1))
+        return false;
+    line += sizeof(encoding) - 1;
+    return line[strspn(line, " \t\n\r\f\v")] == '=';
+}
+
 static void save_settings(void)
 {
-    FILE* f=fopen("modern-ui/settings.ini.tmp","w");
-    if(f) {
-        ProgressionRules defaults=modern_progression_rules(true);
-        fprintf(f,"TextScale=%d\nButtonTextScale=%d\nLevelCap=%d\nXPGain=%d\n",
-            text_scale,button_scale,defaults.cap,defaults.rate);
-        fprintf(f,"FollowCamera=%d\nSkipMapGeneration=%d\n",(int)follow_camera,(int)skip_map_generation);
-        if (*configured_encoding) fprintf(f, "GameEncoding=%s\n", configured_encoding);
+    const char* path = "modern-ui/settings.ini";
+    char temporary[MODERN_INI_TEMP_PATH];
+    FILE* f = modern_ini_begin(path, temporary);
+    if (!f)
+        return;
+
+    ProgressionRules defaults = modern_progression_rules(true);
+    fprintf(f, "TextScale=%d" MODERN_INI_EOL "ButtonTextScale=%d" MODERN_INI_EOL "LevelCap=%d" MODERN_INI_EOL "XPGain=%d" MODERN_INI_EOL,
+        text_scale, button_scale, defaults.cap, defaults.rate);
+    fprintf(f, "FollowCamera=%d" MODERN_INI_EOL "SkipMapGeneration=%d" MODERN_INI_EOL, (int)follow_camera, (int)skip_map_generation);
+    if (*configured_encoding)
+        fprintf(f, "GameEncoding=%s" MODERN_INI_EOL, configured_encoding);
 #ifdef ARC_HD_SLICE
-        fprintf(f,"graphics.mode=%s\n",tig_video_hd_desired()?"hd":"classic");
+    fprintf(f, "graphics.mode=%s" MODERN_INI_EOL, tig_video_hd_desired() ? "hd" : "classic");
 #endif
-        if(fclose(f)==0) SDL_RenamePath("modern-ui/settings.ini.tmp","modern-ui/settings.ini");
-    }
+    modern_ini_finish(f, path, temporary, settings_ini_known, 0);
 }
 
 static void load_settings(void)
@@ -2942,10 +2974,14 @@ static void load_settings(void)
 #ifdef ARC_HD_SLICE
     tig_video_hd_request(false);
 #endif
-    FILE* file=fopen("modern-ui/settings.ini","r");
+    FILE* file = fopen("modern-ui/settings.ini", "rb");
     configured_encoding[0] = 0;
-    char line[128];int value,legacy_book=0;bool explicit_scale=false;
-    while(file && fgets(line,sizeof(line),file)) {
+    char line[MODERN_INI_PREFIX];
+    int value, legacy_book = 0;
+    bool explicit_scale = false, complete;
+    while (file && modern_ini_read(file, line, &complete)) {
+        if (!complete)
+            continue;
         if(sscanf(line," GameEncoding = %31s",configured_encoding)==1)continue;
         if(sscanf(line,"TextScale=%d",&value)==1 && value>=75 && value<=150 && value%25==0){text_scale=value;explicit_scale=true;}
         else if(sscanf(line,"TextSize=%d",&value)==1 && value>=16 && value<=26)legacy_book=25*((value+2)/5);
@@ -3063,6 +3099,19 @@ bool modern_camera_key(int scancode)
 
 static bool handle_binding_event(SDL_Event* event)
 {
+#ifdef ARC_HD_SLICE
+    if (event->key.scancode == SDL_SCANCODE_F5) {
+        // The native group feature acts on release. The common captured-key
+        // path owns the release only if this exact non-repeat press owned F5.
+        if (event->type != SDL_EVENT_KEY_DOWN || event->key.repeat
+            || !key_graphics_f5_mods(event->key.mod)
+            || !key_is(KB_GRAPHICS, event->key.scancode, event->key.mod))
+            return false;
+        if (!native_panel() && intgame_mode_get() != INTGAME_MODE_DIALOG && modern_graphics_safe())
+            graphics_key = !graphics_key;
+        return true;
+    }
+#endif
     if((event->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_ALT|SDL_KMOD_GUI)) || SDL_TextInputActive(window))return false;
     int key=event->key.scancode,mods=event->key.mod;
     if(key>=SDL_SCANCODE_1 && key<=SDL_SCANCODE_0 && !native_panel()
