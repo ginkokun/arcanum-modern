@@ -1597,10 +1597,16 @@ int tig_video_resize_logical(int width, int height)
         SDL_DestroySurface(surface); SDL_DestroyTexture(texture);
         return TIG_ERR_GENERIC;
     }
+#ifdef ARC_HD_SLICE
+    /* HD publication requires the letterboxed presentation (hd_publish.inc). */
+    SDL_RendererLogicalPresentation presentation = SDL_LOGICAL_PRESENTATION_LETTERBOX;
+#else
     /* The world raster follows the window aspect, rounded to whole pixels.
      * Letterboxing that rounding error can expose a row or column of clear
      * colour. Use the same full output for drawing and input conversion. */
-    if (!SDL_SetRenderLogicalPresentation(tig_video_state.renderer, width, height, SDL_LOGICAL_PRESENTATION_STRETCH)) {
+    SDL_RendererLogicalPresentation presentation = SDL_LOGICAL_PRESENTATION_STRETCH;
+#endif
+    if (!SDL_SetRenderLogicalPresentation(tig_video_state.renderer, width, height, presentation)) {
         SDL_DestroySurface(surface); SDL_DestroyTexture(texture);
         return TIG_ERR_GENERIC;
     }
