@@ -1801,15 +1801,14 @@ static float option_label_width(float w)
     return fminf(300,w*.45f);
 }
 
+// clang-format off
 static void option_row(float x,float y,float w,const char* label,bool enabled)
 {
-    float height = options_tab == 0 ? 38 : options_tab == 3 ? 40
-                                                            : 42;
-    button_label(1, label, (SDL_FRect) { x, y, option_label_width(w) - 12, height }, false, enabled ? GOLD : MUTED);
-    rule(x, y + (options_tab == 0 ? 38 : options_tab == 3 ? 40
-                                                          : 44),
-        w, (SDL_Color) { 104, 78, 48, 110 });
+    float height=options_tab==0?38:options_tab==3?40:42;
+    button_label(1,label,(SDL_FRect){x,y,option_label_width(w)-12,height},false,enabled?GOLD:MUTED);
+    rule(x,y+(options_tab==0?38:options_tab==3?40:44),w,(SDL_Color){104,78,48,110});
 }
+// clang-format on
 
 static void option_choice(float x,float y,float w,const char* label,const char* value,
     int left,int right,bool less,bool more,bool enabled)
@@ -2043,7 +2042,9 @@ static void sheet_item(int64_t obj,int category,int index,const char** name,cons
 
 #include "modern_sheet.inc"
 
-static void draw_choice(const char* question, const char* left, const char* right);
+// clang-format off
+static void draw_choice(const char* question,const char* left,const char* right);
+// clang-format on
 
 bool modern_ui_confirm(const char* message)
 {
@@ -2072,13 +2073,14 @@ bool modern_ui_confirm(const char* message)
 
 #include "modern_tutorial.inc"
 
+// clang-format off
 static void draw_menu(void)
 {
-    MainMenuWindowType type = mainmenu_ui_window_type_get();
-    if (tutorial_choosing && !confirming_menu) {
+    MainMenuWindowType type=mainmenu_ui_window_type_get();
+    if(tutorial_choosing && !confirming_menu){
         draw_menu_background();
-        draw_choice(tr("Quelles commandes voulez-vous apprendre ?", "Which controls would you like to learn?"),
-            tr("Clavier / souris", "Keyboard / mouse"), tr("Manette", "Gamepad"));
+        draw_choice(tr("Quelles commandes voulez-vous apprendre ?","Which controls would you like to learn?"),
+            tr("Clavier / souris","Keyboard / mouse"),tr("Manette","Gamepad"));
         return;
     }
     if(type==MM_WINDOW_MAINMENU && !confirming_menu && tutorial_invite){tutorial_draw_invite();return;}
@@ -2087,10 +2089,7 @@ static void draw_menu(void)
     bool pause = type == MM_WINDOW_MAINMENU_IN_PLAY || type == MM_WINDOW_MAINMENU_IN_PLAY_LOCKED || type == MM_WINDOW_26;
     if((pause || type==MM_WINDOW_SINGLE_PLAYER || type==MM_WINDOW_PICK_NEW_OR_PREGEN) && !confirming_menu && draw_navigation_menu(type))return;
     draw_menu_background();
-    if (confirming_menu) {
-        draw_choice(confirmation_text, menu_text(260), menu_text(54));
-        return;
-    }
+    if (confirming_menu) {draw_choice(confirmation_text,menu_text(260),menu_text(54));return;}
     if(type==MM_WINDOW_NEW_CHAR || type==MM_WINDOW_PREGEN_CHAR) {draw_character_menu();return;}
     if(type==MM_WINDOW_LOAD_GAME || type==MM_WINDOW_SAVE_GAME) {draw_load_menu();return;}
     if(type==MM_WINDOW_CHAREDIT) {draw_character_sheet();return;}
@@ -2262,6 +2261,7 @@ static void draw_menu(void)
         }
     }
 }
+// clang-format on
 
 static void menu_name_focus(bool focus)
 {
@@ -2490,33 +2490,35 @@ void modern_follow_camera_tick(void)
         if (llabs(step_x)<hrp_iso_window_width_get() && llabs(step_y)<hrp_iso_window_height_get()) {
             scroll_by(step_x,step_y);
         } else {
-            location_origin_scroll(step_x, step_y);
+            location_origin_scroll(step_x,step_y);
             iso_invalidate_rect(NULL);
         }
     }
 }
 
-static void world_zoom_log(int width, int height, bool resized)
+// clang-format off
+static void world_zoom_log(int width,int height,bool resized)
 {
     /* A held trigger can resize every frame. Sample at most twice a second
      * and retain only this session's first 128 samples. */
     static unsigned samples;
     static Uint64 next;
-    Uint64 now = SDL_GetTicks();
-    if (samples >= 128 || (resized && now < next)) return;
-    next = now + 500;
-    int w = 0, h = 0;
-    SDL_FRect r = { 0 };
-    SDL_GetRenderOutputSize(renderer, &w, &h);
-    SDL_GetRenderLogicalPresentationRect(renderer, &r);
-    FILE* log = fopen("ArcanumModern/world-zoom.log", samples ? "a" : "w");
-    if (log) {
-        fprintf(log, "ticks_ms=%llu requested=%dx%d resized=%d output=%dx%d viewport=%.1f,%.1f,%.1f,%.1f\n",
-            (unsigned long long)now, width, height, resized, w, h, r.x, r.y, r.w, r.h);
+    Uint64 now=SDL_GetTicks();
+    if(samples>=128 || (resized && now<next))return;
+    next=now+500;
+    int w=0,h=0;
+    SDL_FRect r={0};
+    SDL_GetRenderOutputSize(renderer,&w,&h);
+    SDL_GetRenderLogicalPresentationRect(renderer,&r);
+    FILE* log=fopen("ArcanumModern/world-zoom.log",samples?"a":"w");
+    if(log){
+        fprintf(log,"ticks_ms=%llu requested=%dx%d resized=%d output=%dx%d viewport=%.1f,%.1f,%.1f,%.1f\n",
+            (unsigned long long)now,width,height,resized,w,h,r.x,r.y,r.w,r.h);
         fclose(log);
         samples++;
     }
 }
+// clang-format on
 
 static float world_zoom_clamp(float zoom)
 {
@@ -2741,9 +2743,8 @@ void modern_ui_menu_tick(void)
     button_count=0;
 }
 
-/* Native play panels share this file's text, materials and input helpers.
- * Order matters: each include may use definitions from earlier ones. */
 // clang-format off
+/* Native play panels share this file's text, materials and input helpers. */
 #include "modern_map_cache.inc"
 #include "modern_panels.inc"
 #include "modern_floating_health.inc"
@@ -2878,13 +2879,14 @@ static bool hud_region(float x,float y)
 
 #include "modern_tutorial_lessons.inc"
 
-static int hit(float x, float y)
+static int hit(float x,float y)
 {
     for(int i=button_count-1;i>=0;i--) if(buttons[i].enabled && inside(buttons[i].rect,x,y)) return buttons[i].action;
     return -1;
 }
 
-static void quickslot_hint(int slot, char* hint, size_t capacity, bool show_key)
+// clang-format off
+static void quickslot_hint(int slot,char* hint,size_t capacity,bool show_key)
 {
     hint[0]=0;
     if(slot<0 || slot>=20)return;
@@ -2895,27 +2897,27 @@ static void quickslot_hint(int slot, char* hint, size_t capacity, bool show_key)
         int64_t item=hk->item_obj.obj;
         if(!item || !obj_handle_is_valid(item))return;
         /* Examine preserves identification rules and the installed translation. */
-        object_examine(item, combat_input_actor(), name);
-    } else if (hk->type == HOTKEY_SPELL && hk->data >= 0 && hk->data < SPELL_COUNT)
+        object_examine(item,combat_input_actor(),name);
+    } else if(hk->type==HOTKEY_SPELL && hk->data>=0 && hk->data<SPELL_COUNT)
         SDL_strlcpy(name,spell_name(hk->data),sizeof(name));
     else if(hk->type==HOTKEY_SKILL && hk->data>=0 && hk->data<4)
         SDL_strlcpy(name,sub_57A700(hk->data),sizeof(name));
     if(!*name)return;
-    if (show_key)
-        snprintf(hint, capacity, "[%s%d] %s", slot >= 10 ? tr("Maj + ", "Shift + ") : "", (slot + 1) % 10, game_text(name));
-    else
-        SDL_strlcpy(hint, game_text(name), capacity);
+    if(show_key)snprintf(hint,capacity,"[%s%d] %s",slot>=10?tr("Maj + ","Shift + "):"",(slot+1)%10,game_text(name));
+    else SDL_strlcpy(hint,game_text(name),capacity);
     if(hk->type==HOTKEY_ITEM_SPELL && hk->data>=0 && hk->data<SPELL_COUNT) {
         SDL_strlcat(hint," · ",capacity);
         SDL_strlcat(hint,game_text(spell_name(hk->data)),capacity);
     }
 }
+// clang-format on
 
+// clang-format off
 static void draw_quickslot_hint(void)
 {
     SDL_FRect anchor={0};int slot=-1;
     if(native_panel()) {
-        slot = binding_slot_at(mouse_x, mouse_y);
+        slot=binding_slot_at(mouse_x,mouse_y);
         if(slot>=0)anchor=binding_slots[slot%10];
     } else if(hud) {
         for(int i=button_count-1;i>=0;i--)if(inside(buttons[i].rect,mouse_x,mouse_y)) {
@@ -2923,9 +2925,7 @@ static void draw_quickslot_hint(void)
             break;
         }
     }
-    char hint[4096];
-    quickslot_hint(slot, hint, sizeof(hint), true);
-    if (!*hint) return;
+    char hint[4096];quickslot_hint(slot,hint,sizeof(hint),true);if(!*hint)return;
     float width=fminf(fminf(540,canvas_w-24),fmaxf(150,text_measure(1,hint)+28));
     float xx=fmaxf(12,fminf(canvas_w-width-12,anchor.x+anchor.w/2-width/2));
     SDL_FRect content={xx+14,0,width-28,0};
@@ -2934,7 +2934,9 @@ static void draw_quickslot_hint(void)
     SDL_FRect box={xx,yy,width,height};hud_panel(box);
     content.y=yy+9;content.h=height-18;menu_paragraph(hint,content,0,GOLD);
 }
+// clang-format on
 
+// clang-format off
 static void render_overlay(SDL_Renderer* target)
 {
     if(slide_ui_is_active() || tig_movie_is_playing())return;
@@ -2944,7 +2946,7 @@ static void render_overlay(SDL_Renderer* target)
     if(journal && !capturing && !captured && SDL_getenv("ARCANUM_UI_CAPTURE_DIR")) capture_reviews();
     update_geometry();
     int ww,wh;
-    SDL_GetWindowSize(window, &ww, &wh);
+    SDL_GetWindowSize(window,&ww,&wh);
     float mx,my;SDL_GetMouseState(&mx,&my);
     if(!gamepad.active && ww>0 && wh>0) {mouse_x=mx*canvas_w/ww;mouse_y=my*canvas_h/wh;}
     int old_w,old_h;SDL_RendererLogicalPresentation old_mode;
@@ -2954,7 +2956,7 @@ static void render_overlay(SDL_Renderer* target)
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
     button_count=0;
     button_overflow_hint[0]=0;
-    tutorial_pad_visible = false;
+    tutorial_pad_visible=false;
     if(menu) {
         draw_menu();
         if(mainmenu_ui_window_type_get()==MM_WINDOW_MAINMENU && !confirming_menu) {
@@ -2987,15 +2989,12 @@ static void render_overlay(SDL_Renderer* target)
         tutorial_draw_lesson();
         drawing_play_panel=false;
     }
-    if (key_edit < 0 && !*button_overflow_hint && !tutorial_pad_visible)
-        for (int i = button_count - 1; i >= 0; i--)
-            if (inside(buttons[i].rect, mouse_x, mouse_y)) {
-                int action = buttons[i].action, binding = key_for_action(action);
-                char hint[256] = "";
-                if (binding >= 0) snprintf(hint, sizeof(hint), "%s [%s]", key_label(binding), key_name(binding));
-                if (*hint) hud_control_hint(hint, buttons[i].rect, mouse_x, 450);
-                break;
-            }
+    if(key_edit<0 && !*button_overflow_hint && !tutorial_pad_visible)for(int i=button_count-1;i>=0;i--)if(inside(buttons[i].rect,mouse_x,mouse_y)) {
+        int action=buttons[i].action,binding=key_for_action(action);char hint[256]="";
+        if(binding>=0)snprintf(hint,sizeof(hint),"%s [%s]",key_label(binding),key_name(binding));
+        if(*hint)hud_control_hint(hint,buttons[i].rect,mouse_x,450);
+        break;
+    }
     if(!menu && !journal)draw_quickslot_hint();
     if(*button_overflow_hint) {
         float width=fminf(540,canvas_w-24);
@@ -3012,6 +3011,7 @@ static void render_overlay(SDL_Renderer* target)
     SDL_SetRenderDrawBlendMode(renderer,old_blend);
     SDL_SetRenderLogicalPresentation(renderer,old_w,old_h,old_mode);
 }
+// clang-format on
 
 static void render_cursor(SDL_Renderer* target)
 {
@@ -3098,18 +3098,15 @@ static void load_settings(void)
     modern_progression_set_rules(defaults,true);
 }
 
+// clang-format off
 static void activate(int action)
 {
-    if (action == 1112) {
-        if (!mainmenu_ui_is_active() && !native_panel() && !journal && intgame_mode_get() != INTGAME_MODE_DIALOG
-            && (tactical_active() || combat_realtime_active()) && !tig_net_is_active()) {
-            selector = 0;
-            party_menu_obj = 0;
-            tactical_has_preview = false;
-            if (intgame_mode_get() == INTGAME_MODE_SPELL)
-                spell_ui_cancel();
-            else if (intgame_mode_get() == INTGAME_MODE_SKILL || intgame_mode_get() == INTGAME_MODE_ITEM)
-                intgame_mode_set(INTGAME_MODE_MAIN);
+    if(action==1112){
+        if(!mainmenu_ui_is_active() && !native_panel() && !journal && intgame_mode_get()!=INTGAME_MODE_DIALOG
+            && (tactical_active() || combat_realtime_active()) && !tig_net_is_active()){
+            selector=0;party_menu_obj=0;tactical_has_preview=false;
+            if(intgame_mode_get()==INTGAME_MODE_SPELL)spell_ui_cancel();
+            else if(intgame_mode_get()==INTGAME_MODE_SKILL || intgame_mode_get()==INTGAME_MODE_ITEM)intgame_mode_set(INTGAME_MODE_MAIN);
             combat_turn_based_toggle();
         }
         return;
@@ -3145,6 +3142,7 @@ static void activate(int action)
         } else modern_intgame_action(action);
     }
 }
+// clang-format on
 
 static bool handle_event(SDL_Event* event)
 {
@@ -3196,6 +3194,7 @@ bool modern_camera_key(int scancode)
     return false;
 }
 
+// clang-format off
 static bool handle_binding_event(SDL_Event* event)
 {
     if((event->key.mod&(SDL_KMOD_CTRL|SDL_KMOD_ALT|SDL_KMOD_GUI)) || SDL_TextInputActive(window))return false;
@@ -3214,11 +3213,11 @@ static bool handle_binding_event(SDL_Event* event)
             follow_walk_taps|=1U<<(i-KB_UP);
         return true;
     }
-    const int actions[] = { 2, 0, 1, 3, 6, 5, 8, 9, 951, 950, 1100, -1, -1, -1, -1, 7, -1, 952, 1112 };
+    const int actions[]={2,0,1,3,6,5,8,9,951,950,1100,-1,-1,-1,-1,7,-1,952,1112};
     int binding=-1;
     for(int i=0;i<KB_COUNT;i++)if(key_is(i,key,mods)){binding=i;break;}
 #ifdef ARC_HD_SLICE
-    if (binding == KB_GRAPHICS) {
+    if(binding==KB_GRAPHICS) {
         if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat && !native_panel()
             && intgame_mode_get()!=INTGAME_MODE_DIALOG && modern_graphics_safe())graphics_key=!graphics_key;
         return true;
@@ -3235,13 +3234,14 @@ static bool handle_binding_event(SDL_Event* event)
         return true;
     }
     /* Unassigned defaults must not trigger an engine shortcut. */
-    for (int i = 0; i < KB_COUNT; i++)
-        if ((i < KB_UP || i == KB_COMBAT || i == KB_LAST || i == KB_MODE) && key_default(i) == key_chord(key, mods)) return true;
+    for(int i=0;i<KB_COUNT;i++)if((i<KB_UP || i==KB_COMBAT || i==KB_LAST || i==KB_MODE) && key_default(i)==key_chord(key,mods))return true;
     // The native A shortcut has moved to its own configurable binding.
     if(key==SDL_GetScancodeFromKey('a',NULL))return true;
     return false;
 }
+// clang-format on
 
+// clang-format off
 static bool handle_ui_event(SDL_Event* event)
 {
     if(save_directory_open && save_directory_event(event))return true;
@@ -3294,20 +3294,17 @@ static bool handle_ui_event(SDL_Event* event)
             if(menu)menu_button_sound(pressed_action,TIG_BUTTON_STATE_PRESSED);
             maintained_pressed_id=-1;
             if(pressed_action>=2500 && pressed_action<2505) {
-                int index = maintained_page * (tactical_active() ? 5 : 3) + pressed_action - 2500;
-                if (index < maintained_count) {
-                    maintained_pressed_id = maintained_ids[index];
-                    maintained_pressed_actor = maintained_actor;
-                }
+                int index=maintained_page*(tactical_active()?5:3)+pressed_action-2500;
+                if(index<maintained_count){maintained_pressed_id=maintained_ids[index];maintained_pressed_actor=maintained_actor;}
             }
             return true;
         }
-        if (!event->button.down && click_captured) {
-            int released_action = hit(mouse_x, mouse_y);
-            if (released_action >= 300 && released_action < 320) released_action = 300 + (released_action - 300) % 10 + hotbar_offset();
-            if (event->button.button == SDL_BUTTON_LEFT && pressed_action == released_action) {
-                if (menu) menu_button_sound(pressed_action, TIG_BUTTON_STATE_RELEASED);
-                pending_action = pressed_action;
+        if(!event->button.down && click_captured) {
+            int released_action=hit(mouse_x,mouse_y);
+            if(released_action>=300 && released_action<320)released_action=300+(released_action-300)%10+hotbar_offset();
+            if(event->button.button==SDL_BUTTON_LEFT && pressed_action==released_action) {
+                if(menu)menu_button_sound(pressed_action,TIG_BUTTON_STATE_RELEASED);
+                pending_action=pressed_action;
             }
             pressed_action=-1;click_captured=false;return true;
         }
@@ -3315,28 +3312,17 @@ static bool handle_ui_event(SDL_Event* event)
     }
     if(menu) {
         MainMenuWindowType type=mainmenu_ui_window_type_get();
-        if (tutorial_choosing && !confirming_menu) {
-            if (event->type == SDL_EVENT_MOUSE_MOTION) tutorial_key_choice = -1;
-            if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP) {
-                if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
-                    switch (event->key.scancode) {
-                    case SDL_SCANCODE_ESCAPE:
-                        pending_action = 681;
-                        break;
-                    case SDL_SCANCODE_LEFT:
-                        tutorial_key_choice = 450;
-                        break;
-                    case SDL_SCANCODE_RIGHT:
-                        tutorial_key_choice = 451;
-                        break;
-                    case SDL_SCANCODE_TAB:
-                        tutorial_key_choice = tutorial_key_choice == 450 ? 451 : 450;
-                        break;
-                    case SDL_SCANCODE_RETURN:
-                        pending_action = tutorial_key_choice == 451 ? 451 : 450;
-                        break;
-                    default:
-                        break;
+        if(tutorial_choosing && !confirming_menu){
+            if(event->type==SDL_EVENT_MOUSE_MOTION)tutorial_key_choice=-1;
+            if(event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP){
+                if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat){
+                    switch(event->key.scancode){
+                    case SDL_SCANCODE_ESCAPE:pending_action=681;break;
+                    case SDL_SCANCODE_LEFT:tutorial_key_choice=450;break;
+                    case SDL_SCANCODE_RIGHT:tutorial_key_choice=451;break;
+                    case SDL_SCANCODE_TAB:tutorial_key_choice=tutorial_key_choice==450?451:450;break;
+                    case SDL_SCANCODE_RETURN:pending_action=tutorial_key_choice==451?451:450;break;
+                    default:break;
                     }
                 }
                 return true;
@@ -3457,6 +3443,7 @@ static bool handle_ui_event(SDL_Event* event)
     }
     return false;
 }
+// clang-format on
 
 static SDL_Texture* make_material(bool paper)
 {
@@ -3474,6 +3461,7 @@ static SDL_Texture* make_material(bool paper)
     return rgba_texture(256,256,pixels);
 }
 
+// clang-format off
 bool modern_ui_init(void)
 {
     modern_health_reset();
@@ -3528,7 +3516,7 @@ bool modern_ui_init(void)
     bottom_bar_load();
     pad_wheel_load();
     confirmation_load();
-    SDL_Surface* play_panel = SDL_LoadPNG("modern-ui/play-panel.png");
+    SDL_Surface* play_panel=SDL_LoadPNG("modern-ui/play-panel.png");
     if(play_panel) {
         play_panel_texture=SDL_CreateTextureFromSurface(renderer,play_panel);
         SDL_DestroySurface(play_panel);
@@ -3557,7 +3545,7 @@ bool modern_ui_init(void)
     }
     mes_load("mes\\OptionsOffOn.mes",&option_boolean_file);
     zoom_started = zoom_pending = in_game = false;
-    mes_load("mes\\OptionsCombatMode.mes", &combat_mode_file);
+    mes_load("mes\\OptionsCombatMode.mes",&combat_mode_file);
     enabled=true;
     combat_tactical_enable();
     if(SDL_getenv("ARCANUM_UI_SELFTEST")) verify_text_layout();
@@ -3570,6 +3558,7 @@ bool modern_ui_init(void)
     tig_debug_printf("Arcanum Modern: native interface initialized.\n");
     return true;
 }
+// clang-format on
 
 bool modern_ui_enabled(void) {return enabled;}
 bool modern_ui_take_pause_request(void) {bool requested=pad_pause_request;pad_pause_request=false;return requested;}
@@ -3715,10 +3704,10 @@ static void follow_walk_tick(void)
     if (follow_walk_animation() && location_dist(tile,follow_walk.destination)>2)return;
     Uint64 now=SDL_GetTicks();
     if (now<retry_at)return;
-    retry_at = now + 100;
+    retry_at=now+100;
     // Give the native walker a continuous straight path. Renew it before
     // the last tile, when the engine would otherwise return to its idle pose.
-    for (int steps = held ? 8 : 1; steps > 0; --steps) {
+    for (int steps=held ? 8 : 1; steps>0; --steps) {
         int64_t destination;
         AnimPath path;
         if (!location_in_range(tile,direction,steps,&destination)
@@ -3739,6 +3728,7 @@ static void follow_walk_tick(void)
     follow_walk_log("blocked",pc,direction,held,taps,0);
 }
 
+// clang-format off
 void modern_ui_tick(void)
 {
     /* The menu tick below already synchronizes the raster. */
@@ -3747,10 +3737,7 @@ void modern_ui_tick(void)
     modern_map_route_tick();
     /* A turn change can clear pending actor commands, but the mode switch
      * belongs to the whole encounter, even during an enemy's action. */
-    if (pending_action == 1112) {
-        pending_action = -1;
-        activate(1112);
-    }
+    if(pending_action==1112){pending_action=-1;activate(1112);}
     tactical_tick();
     follow_walk_tick();
 #ifdef ARC_HD_SLICE
@@ -3783,10 +3770,11 @@ void modern_ui_tick(void)
         && (intgame_mode_get()==INTGAME_MODE_MAIN || intgame_mode_get()==INTGAME_MODE_DIALOG || intgame_mode_get()==INTGAME_MODE_SPELL || intgame_mode_get()==INTGAME_MODE_SKILL || intgame_mode_get()==INTGAME_MODE_ITEM || journal)
         && iso_interface_window_get()==ROTWIN_TYPE_MSG;
     modern_intgame_hud_hide(hud || journal || native_panel());
-    if (hud && !journal && !native_panel() && !mainmenu_ui_is_active() && intgame_mode_get() == INTGAME_MODE_MAIN)
+    if(hud && !journal && !native_panel() && !mainmenu_ui_is_active() && intgame_mode_get()==INTGAME_MODE_MAIN)
         modern_intgame_cursor_sync();
     party_tick();
 }
+// clang-format on
 
 void modern_ui_journal_open(void)
 {
@@ -3806,6 +3794,7 @@ void modern_ui_message(const char* text)
     for(char* p=message_text;*p;p++) if(*p=='\n' || *p=='\r') *p=' ';
 }
 
+// clang-format off
 void modern_ui_exit(void)
 {
     save_directory_shutdown();
@@ -3818,10 +3807,7 @@ void modern_ui_exit(void)
     }
     portrait_editor_close();
     tactical_portraits_clear();
-    if (combat_mode_file != MES_FILE_HANDLE_INVALID) {
-        mes_unload(combat_mode_file);
-        combat_mode_file = MES_FILE_HANDLE_INVALID;
-    }
+    if(combat_mode_file!=MES_FILE_HANDLE_INVALID){mes_unload(combat_mode_file);combat_mode_file=MES_FILE_HANDLE_INVALID;}
     if(option_boolean_file!=MES_FILE_HANDLE_INVALID){mes_unload(option_boolean_file);option_boolean_file=MES_FILE_HANDLE_INVALID;}
     modern_graphics_cancel();
     SDL_free(ui_translation_data);
@@ -3843,10 +3829,8 @@ void modern_ui_exit(void)
     SDL_DestroyTexture(top_bar_texture);top_bar_texture=NULL;
     SDL_DestroyTexture(bottom_bar_texture);bottom_bar_texture=NULL;
     for(int i=0;i<2;i++){SDL_DestroyTexture(bottom_bar_liquid[i]);bottom_bar_liquid[i]=NULL;}
-    SDL_DestroyTexture(confirmation_texture);
-    confirmation_texture = NULL;
-    SDL_DestroyTexture(pad_wheel_texture);
-    pad_wheel_texture = NULL;
+    SDL_DestroyTexture(confirmation_texture);confirmation_texture=NULL;
+    SDL_DestroyTexture(pad_wheel_texture);pad_wheel_texture=NULL;
     SDL_DestroyTexture(hud_atlas);hud_atlas=NULL;drawing_hud=false;
     SDL_DestroyTexture(play_panel_texture);play_panel_texture=NULL;drawing_play_panel=false;
     SDL_DestroyTexture(skill_icons_texture);skill_icons_texture=NULL;
@@ -3867,6 +3851,7 @@ void modern_ui_exit(void)
     free(lines);lines=NULL;line_count=line_capacity=0;
     enabled=false;
 }
+// clang-format on
 
 /* Optional QA captures exercise the real journal at native display resolutions. */
 static void capture_reviews(void)
