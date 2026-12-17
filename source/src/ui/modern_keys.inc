@@ -145,6 +145,10 @@ static void key_load(void)
     if(legacy){int sort=next[KB_SORT];key_reset_defaults(next);next[KB_SORT]=sort;}
     for(int id=KB_LAST;id<KB_COUNT;id++)if(!loaded[id])
         for(i=0;i<id;i++)if(next[i]==next[id])next[id]=0;
+#ifdef ARC_HD_SLICE
+    // A conflicting HD toggle loses its key; numbered bindings stay as saved.
+    if(next[KB_GRAPHICS])for(i=0;i<KB_GRAPHICS;i++)if(next[i]==next[KB_GRAPHICS]){next[KB_GRAPHICS]=0;break;}
+#endif
     for(i=0;i<KB_COUNT;i++)for(int j=0;j<i;j++)if(next[i] && next[i]==next[j])return;
     memcpy(key_binding,next,sizeof(next));
     if(legacy)key_save();
