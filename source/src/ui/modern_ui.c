@@ -340,6 +340,13 @@ const char* modern_ui_translate(const char* fr, const char* en)
     return strcmp(modern_intgame_text(0),"Niveau")==0?fr:en;
 }
 
+const char* modern_ui_progression_recovery_warning(void)
+{
+    return modern_ui_translate(
+        "Sauvegarde chargée. Niveau sans limite, gains d'XP à 100 %. Réglages : Options > Jeu.",
+        "Save loaded. Level cap reset to uncapped and XP gain to 100%. Change them in Options > Game.");
+}
+
 #include "modern_encoding.h"
 
 static SDL_Texture* rgba_texture(int w, int h, Uint32* pixels)

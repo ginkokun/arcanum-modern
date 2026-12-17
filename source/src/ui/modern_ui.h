@@ -105,6 +105,7 @@ int modern_logbook_entry(int index, char* text, size_t capacity);
 const char* modern_logbook_state_label(int state);
 const char* modern_logbook_tab_label(int tab);
 const char* modern_ui_translate(const char* fr,const char* en);
+const char* modern_ui_progression_recovery_warning(void);
 bool modern_ui_item_description(int64_t object,char* result,size_t capacity);
 void modern_intgame_hud_hide(bool hide);
 void modern_intgame_action(int action);
