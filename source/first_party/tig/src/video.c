@@ -270,6 +270,9 @@ void tig_video_set_overlay(void (*draw)(SDL_Renderer*))
 }
 
 #include "hd_publish.inc"
+#ifndef ARC_HD_SLICE
+#include "world_copy.inc"
+#endif
 #ifdef ARC_BENCH_SCENARIO_LINUX
 void bench_scenario_graphics(BenchScenarioCounts* counts)
 {
@@ -305,14 +308,10 @@ int tig_video_flip(void)
     /* At fractional scales even a full logical rectangle can be truncated
      * by the software renderer (e.g. 1670 * (1920 / 1670) < 1920).
      * Copy the world in output pixels, then restore logical input/overlays. */
-    SDL_Renderer* renderer = tig_video_state.renderer;
-    SDL_RendererLogicalPresentation mode;
-    int width, height;
-    bool world = SDL_GetRenderLogicalPresentation(renderer, &width, &height, &mode)
-        && mode == SDL_LOGICAL_PRESENTATION_STRETCH;
-    if (world) SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-    SDL_RenderTexture(renderer, tig_video_state.texture, NULL, NULL);
-    if (world) SDL_SetRenderLogicalPresentation(renderer, width, height, mode);
+    if (!world_copy(tig_video_state.renderer, tig_video_state.texture)) {
+        BENCH_END(parent);
+        return TIG_ERR_GENERIC;
+    }
 #endif
 
     /* Native-resolution slides participate in the engine fade, unlike HUD text. */
@@ -1611,7 +1610,9 @@ int tig_video_resize_logical(int width, int height)
         return TIG_ERR_GENERIC;
     }
     hd_targets_configure(0, 0);
-#ifdef ARC_HD_SLICE
+#ifndef ARC_HD_SLICE
+    world_copy_rearm();
+#else
     hd_release_texture();
     hd_target_release(tig_video_state.surface);
     recovery = (struct HdRecovery) { 0 };
