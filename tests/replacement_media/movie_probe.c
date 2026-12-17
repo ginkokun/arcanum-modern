@@ -123,6 +123,9 @@ static bool sync_mode;
 static SDL_AudioStream* sync_stream;
 static bool sync_playing;
 static Uint64 sync_last, sync_rate, sync_frame_bytes, sync_queued, sync_played, sync_put;
+// Elapsed sample time below one sample, in ns * rate units, carried to the
+// next poll: dropping it made the model fall behind the clock on long clips.
+static Uint64 sync_fraction;
 static Uint64 sync_stall_ns, sync_resume_at, sync_truncated;
 static double sync_max_before, sync_max_after, sync_max_window, sync_first_after;
 static unsigned sync_after_samples, sync_resync_logs;
@@ -130,7 +133,9 @@ static unsigned sync_after_samples, sync_resync_logs;
 static void sync_advance(void)
 {
     if (sync_playing && simulated_time > sync_last) {
-        Uint64 capacity = (simulated_time - sync_last) * sync_rate / SDL_NS_PER_SECOND;
+        Uint64 time = (simulated_time - sync_last) * sync_rate + sync_fraction;
+        Uint64 capacity = time / SDL_NS_PER_SECOND;
+        sync_fraction = time % SDL_NS_PER_SECOND;
         Uint64 take = SDL_min(capacity, sync_queued);
         sync_queued -= take;
         sync_played += take;
@@ -211,6 +216,31 @@ static int probe_send_packet(AVCodecContext* codec, const AVPacket* packet)
     return avcodec_send_packet(codec, packet);
 }
 
+// Fixture facts observed from the demuxed stream, not from the mode name:
+// audio packets read before the first picture packet of the replacement,
+// and the picture packet index before which the first audio packet arrives.
+static const AVFormatContext* read_format;
+static int64_t read_video_packets;
+static unsigned lead_audio_reads;
+static int64_t sync_audio_from = -1;
+
+static void probe_observe_packet(const AVFormatContext* format, const AVPacket* packet)
+{
+    if (format != read_format) {
+        read_format = format;
+        read_video_packets = 0;
+    }
+    enum AVMediaType type = format->streams[packet->stream_index]->codecpar->codec_type;
+    if (type == AVMEDIA_TYPE_VIDEO)
+        read_video_packets++;
+    else if (type == AVMEDIA_TYPE_AUDIO) {
+        if (!stock_opens && !frames && !read_video_packets)
+            lead_audio_reads++;
+        if (sync_audio_from < 0)
+            sync_audio_from = read_video_packets;
+    }
+}
+
 static int probe_read_frame(AVFormatContext* format, AVPacket* packet)
 {
     if (!stock_opens && !frames)
@@ -222,6 +252,8 @@ static int probe_read_frame(AVFormatContext* format, AVPacket* packet)
     if (frames && strcmp(mode, "read_error") == 0)
         return AVERROR(EIO);
     int status = av_read_frame(format, packet);
+    if (status >= 0)
+        probe_observe_packet(format, packet);
     if (status >= 0 && frames && strcmp(mode, "packet_flag") == 0)
         packet->flags |= AV_PKT_FLAG_CORRUPT;
     return status;
@@ -251,12 +283,13 @@ static bool probe_present(SDL_Renderer* target)
     if (!frames && !stock_opens) {
         // No second packet fetch between upload and the first visible frame.
         assert(first_uploads == 1);
-        assert(SDL_GetAtomicInt(&first_reads) == 1 + (!strcmp(mode, "blocked_read") || !strcmp(mode, "late_ready") || !strcmp(mode, "late_observation") || !strcmp(mode, "audio_first") || (sync_mode && strncmp(mode, "sync_late", 9))));
+        assert(SDL_GetAtomicInt(&first_reads) == 1 + (!strcmp(mode, "blocked_read") || !strcmp(mode, "late_ready") || !strcmp(mode, "late_observation")) + lead_audio_reads);
     }
-    if (sync_mode && sync_stream) {
+    if (sync_mode && sync_stream && sync_audio_from >= 0 && frames >= sync_audio_from) {
         sync_advance();
-        // The synthetic movie is 30 frames/s with one 1/30 s audio block per frame.
-        double skew = frames / 30.0 - (double)sync_played / sync_rate;
+        // The synthetic movie is 30 frames/s with one 1/30 s audio block per
+        // frame from picture sync_audio_from on: audio media time starts there.
+        double skew = (frames - sync_audio_from) / 30.0 - (double)sync_played / sync_rate;
         double size = skew < 0 ? -skew : skew;
         if (!sync_resume_at)
             sync_max_before = SDL_max(sync_max_before, size);
@@ -502,7 +535,8 @@ int main(int argc, char** argv)
            "\"audio_played_ms\":%.3f,\"audio_truncated_ms\":%.3f,"
            "\"skew_before_max_ms\":%.3f,\"skew_resume_window_max_ms\":%.3f,"
            "\"skew_after_1s_first_ms\":%.3f,\"skew_after_1s_max_ms\":%.3f,"
-           "\"skew_after_1s_samples\":%u,\"stall_ms\":%.3f,\"resync_logs\":%u}\n",
+           "\"skew_after_1s_samples\":%u,\"stall_ms\":%.3f,\"resync_logs\":%u,"
+           "\"audio_from_frame\":%lld,\"lead_audio_reads\":%u}\n",
         replacement_opens, stock_opens ? 0 : frames, fades, original_starts,
         stock_opens ? frames : 0, stock_opens, refusals, reason,
         (unsigned long long)preflight_us, skip_sent ? "true" : "false",
@@ -513,7 +547,8 @@ int main(int argc, char** argv)
         sync_rate ? sync_put * 1e3 / sync_rate : 0.0, sync_rate ? sync_played * 1e3 / sync_rate : 0.0,
         sync_rate ? sync_truncated * 1e3 / sync_rate : 0.0, sync_max_before * 1e3,
         sync_max_window * 1e3, sync_first_after * 1e3, sync_max_after * 1e3,
-        sync_after_samples, sync_stall_ns / 1e6, sync_resync_logs);
+        sync_after_samples, sync_stall_ns / 1e6, sync_resync_logs,
+        (long long)sync_audio_from, lead_audio_reads);
     if (!shutdown) {
         SDL_DestroyRenderer(renderer);
         SDL_DestroySurface(surface);
