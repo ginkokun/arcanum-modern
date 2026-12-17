@@ -37,7 +37,7 @@ foreach(name IN ITEMS
     combat_diagnostics combat_exit combat_feedback combat_hover combat_music
     combat_resources companion_movement companion_traps crash_report creation_controls
     creation_draft creation_navigation critical_ui ctest_registry deck_check deck_copy_tree deck_fixture_build deck_ingress
-    dependency_source_packages dialog_camera dialog_mouse_release display_config
+    dependency_source_packages dialog_camera dialog_mouse_release dialog_shutdown display_config
     ffmpeg_download floating_health follow_input follower_commands follower_lifetime
     follower_limit follower_pickup follower_references follower_roster footstep_range
     free_camera hotkey_assignment house_catalog hover_details hud_messages hud_transitions
@@ -150,7 +150,7 @@ foreach(name IN ITEMS
     background_effects background_loadout background_name background_profile
     background_rules campaign_reward combat_defaults combat_hover combat_resources
     companion_movement companion_traps creation_draft creation_navigation
-    dialog_mouse_release follower_commands follower_lifetime follower_limit
+    dialog_mouse_release dialog_shutdown follower_commands follower_lifetime follower_limit
     follower_pickup follower_references footstep_range hover_details inventory_filters
     inventory_middle_sort inventory_search_input lock_states manual_companion map_archive
     mes_bounds native_layout object_combat_exit options_controls portrait_catalogue
