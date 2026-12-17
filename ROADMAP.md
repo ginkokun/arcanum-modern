@@ -10,7 +10,12 @@ We want Arcanum to feel at home on modern PCs and handhelds. Steam Deck is one o
 
 ### Play it in your language
 
-Our initial focus is English, French, Spanish, Russian, and Ukrainian. We’re making language packs modular so the community can add more languages without waiting for a new build. If you’d like to contribute a translation, we’d love to hear from you.
+The launcher supports optional language packs, so a translation can be updated without a new engine release. Spanish already has a pack.
+
+- **Russian and Ukrainian are in progress.** The goal is to translate the whole game, including dialogue, quests, books, item descriptions, and the Renaissance interface and additions, not just the menus. The Russian work starts from Grand Fix 1.3, and the Ukrainian work starts from [Arcanum UA](https://github.com/lu4nik/arcanum-ua). Independent reviewers will check meaning against the English game and check consistency across each translation. We’re correcting the inherited text and filling gaps, not just repackaging it.
+- **Czech is a candidate for a future pack.** We’re evaluating Birdman’s fan translation and DDTerr’s [Czech UAP update](https://cz-uap.4fan.cz/index.html) as a starting point. Coverage and permission to redistribute still need checking.
+
+If you’d like to contribute to a translation, we’d love to hear from you.
 
 ### The original art, now in HD
 
