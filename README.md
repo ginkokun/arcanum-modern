@@ -82,11 +82,24 @@ Download the package for your platform from
 | Platform | Install and launch |
 | --- | --- |
 | Windows x64 | Run [the setup](https://github.com/adraenor/arcanum-modern/releases/latest/download/ArcanumModern-windows-x64-setup.exe) and select your Arcanum folder. Launch from the desktop or Start menu shortcut. For the ZIP, extract into the game folder and run **Play Arcanum Renaissance.bat**. |
-| macOS | Requires Apple Silicon and macOS 11 or later. Extract the ZIP into the game folder and open **Arcanum Modern.app**. |
+| macOS Apple Silicon | Requires macOS 11 or later. Extract the arm64 ZIP into the game folder and open **Arcanum Modern.app**. |
+| macOS Intel (experimental) | The build targets macOS 13 or later. Extract `ArcanumModern-macos-x86_64-experimental.zip` into a separate copy of the game folder and open **Arcanum Modern.app**. |
 | Linux x64 | Extract the ZIP into the game folder and run **Play Arcanum Renaissance.sh**, or enter `./"Play Arcanum Renaissance.sh"` in a terminal there. |
 
 Installation preserves the original executable, saved games and personal settings.
 Back up your saves before changing engines or installing game patches.
+
+### Optional language packs
+
+Open **Languages** in the launcher to browse installed and available packs.
+**Refresh** checks the maintained catalogue. **Install** or **Update** downloads
+the selected release. **Select** activates an installed pack for this game folder.
+To import a ZIP offline, place it in `modern-ui/language-packs/`, use the arrows
+to find the ZIP and choose **Import**, then select its language. Installed packs
+work offline. **Automatic** follows the installed edition, including a previous
+Spanish installation. **Disabled** returns to the underlying game. To uninstall
+a pack, select it and press **Remove** twice. The original game and saves stay
+in place. See the [translator guide](https://github.com/adraenor/arcanum-modern/blob/main/docs/language-packs.md).
 
 ### Russian, Ukrainian and other community translations
 
@@ -161,16 +174,11 @@ folder. **Play now** remains available.
   for **UAP 2.0.2 Base + Race Mod with hotfixes 1.2.0**, using the original English text. An existing
   UAP installation is detected and kept. Manual installation remains available
   for additional components. See [installation and restoration](docs/uap.md).
-- **Spanish** is available for eligible English game files. On Spanish-speaking
-  systems the launcher offers Clan DLAN V3 with Renaissance, UAP and hotfix
-  text in Spanish. Select **ES** in the launcher to request it manually.
-  Reopen the launcher if you already have the Renaissance UAP. Choose
-  **Instalar en español** for the full download (about 527 MB) or just the V3
-  translation (about 42 MB) if the English Renaissance UAP and hotfixes 1.2.0
-  are active. Voices keep their original language. A previous manual V3
-  installation may require a separate clean English copy. To return to English,
-  close the game and rename `modern-ui/uap-en/active/hotfix/spanish` to
-  `spanish.off`. See [instalación en español](docs/uap-es.md).
+- **Spanish** requires the English Renaissance UAP 2.0.2 with Hotfixes 1.2.0.
+  Open **Languages**, use the arrows to find **Español**, then choose **Install**.
+  The launcher verifies the [Spanish release](https://github.com/adraenor/arcanum-renaissance-spanish-pack/releases)
+  and selects it for the next launch. Voices keep their original language.
+  See [instalación en español](docs/uap-es.md).
 - Recognized existing UAP 2.0.2 installations receive a separate optional offer
   for [Dergash’s UAP hotfixes](https://github.com/Dergash/arcanum-uap-hotfixes),
   with original English text or a French adaptation. Conflicting game data is
@@ -178,10 +186,7 @@ folder. **Play now** remains available.
 
 ## Controls
 
-Change bindings in **Options → Key bindings**. AZERTY and QWERTY presets are
-available. Original letter shortcuts are retained except A, S and W, which
-share the movement keys: their actions use Shift + A, H and G respectively.
-Existing custom bindings are preserved.
+Choose an AZERTY or QWERTY preset or customize controls in **Options → Key bindings**.
 
 | Action | Default |
 | --- | --- |
@@ -192,84 +197,63 @@ Existing custom bindings are preserved.
 | Stealth / pickpocket | Shift + H / P |
 | Ready / unready weapons | R |
 | Last active shortcut | Shift + A |
-| Called shot: head / arms / legs (hold while attacking) | QWERTY key positions `,` / `.` / `/` (`;` / `:` / `!` on AZERTY) |
+| Aim for head / arms / legs | Hold `,` / `.` / `/` (`;` / `:` / `!` on AZERTY) while attacking |
+| Switch between real-time and turn-based combat | Space |
 | End turn | E |
-| Move character (follow camera) or pan (free camera) | WASD positions, ZQSD on AZERTY. Arrow keys also pan in free mode. |
-| Zoom game view, travel map, local map or continent map | Mouse wheel over the world or map |
-| Use quick slot | 1–0 |
+| Move (follow camera) or pan (free camera) | WASD or ZQSD on AZERTY. Arrow keys also pan. |
+| Zoom the world or a map | Mouse wheel |
+| Use a quick slot | 1–0 |
+| Assign a quick slot | Hover over an item, spell or skill and press 1–0, or drag it to the bar |
+| Second quick-slot bar | Hold Shift while using or assigning a slot |
+| Sort inventory / transfer a stack | Middle-click / Shift-click |
+| Interact with scenery / attack it | Left-click / Alt + left-click |
 | Close panel | Escape or Space |
 | Open pause menu | Escape |
 
-- **Quick slots:** hover an item, spell or skill and press **1–0**, or drag it
-  onto the bar. Assignments are saved separately for each controlled character.
-- **Inventory:** Shift-click transfers a whole stack. Middle-click runs the same
-  arrangement as the sort button. Rebind **Sort inventory** to a keyboard key,
-  middle click or Mouse 4/5 in **Options → Key bindings**; Backspace clears it.
-  **Transfer all** moves bag contents to or from a companion or container,
-  leaving equipped or immovable items.
-- **Companions:** outside combat, click a portrait to select and detach a
-  companion. Use the portrait's **`=` / `/`** control to toggle grouping.
-  Click the portrait again, **Player**, or right-click the world to return to
-  your main character. Right-click a familiar’s portrait to have it wait, follow again,
-  or dismiss it permanently. Dismissal frees the slot for a new familiar.
-- **Combat:** select an available ally in the initiative bar to act. Allies
-  with consecutive turns can switch while they have action points. **End turn**
-  finishes the selected character; enemies act after the group finishes.
-  Left-click doors, containers and scenery to interact with them, including during combat.
-  Hold **Alt** while clicking to attack them.
-  Use **Companions: auto / manual** beside the combat log to let companions act automatically
-  or take manual control again. Your character remains under manual control.
-  Changes wait for the current companion action to finish and preserve remaining
-  action points. The choice carries over to subsequent combats and is preserved
-  in saves, including saves made outside combat.
-- **Second hotbar:** hold **Shift** to display the second bank; release it to return
-  to the first. **Shift + 1–0** activates its slots. Hold Shift when assigning
-  items, spells or skills by number or drag-and-drop. Both banks are saved.
-- **Maps and journal:** drag the map to pan. On travel and continent maps, the
-  mouse wheel zooms in and out continuously, down to the full map. Travel
-  destinations and route points follow the zoomed view.
-  The map footer shows your current position and the coordinates under the
-  cursor. Open **Note → By click** to place a personal note, or **Note → By coordinates**
-  to enter its west and south coordinates on the displayed map.
-  Set a route and use the travel
-  button to follow it; the cancel control clears it. In the journal, the star
-  marks favorites and the pin tracks a quest.
-  The **Companions** chapter lists companions' last known locations and whether
-  they are following, waiting, or have left. Existing saves can recover waiting
-  companions when their link to your character is still recorded. See the
-  [companion journal guide](docs/companion-journal.md) for its limits.
+**Inventory.** Switching weapons keeps their shortcuts in place. Potion and scroll
+shortcuts reactivate when you restock. **Transfer all** moves bag contents to
+or from a companion or container, leaving equipped and immovable items in place.
+
+**Companions.** Outside combat, click a portrait to control a companion and
+right-click the world to return to your character. Use `=` or `/` on the portrait
+to regroup or detach them. Right-click a familiar’s portrait to give orders
+or dismiss it permanently.
+
+**Combat** starts in turn-based mode. Use the initiative bar to switch between
+allies with consecutive turns and action points left. **End turn** affects only the
+selected character. Choose **Auto allies** or **Manual allies** beside the combat
+log. In real time, companions act on their own. Your save remembers both settings.
+
+**Maps and journal.** Drag to pan. Use **Note** to mark a spot by clicking or
+entering coordinates. In the journal, star a quest to mark it as a favorite
+or pin it to track it. The [Companions chapter](docs/companion-journal.md)
+shows each companion’s status and last known location.
 
 ### Controllers and Steam Deck
 
-SDL-compatible gamepads work directly with the native interface. Connect one
-before or during play. **Options → Key bindings → Gamepad** lists the controls
-and provides vibration, stick dead zone and pointer speed settings. Button prompts
-follow the connected controller's face-button labels.
+Adjust vibration, stick dead zone and pointer speed in
+**Options → Key bindings → Gamepad**.
 
 | Control | Action |
 | --- | --- |
-| Left stick | Move outside turn-based combat; navigate controls in panels |
-| D-pad | Navigate panels; in play: up journal, left character, right map, down inventory |
-| Right stick | Point in the world or on maps; choose a slot while the radial menu is open |
-| South face button (A / Cross) | Activate the focused control; interact with an object ahead or at the pointer |
-| East face button (B / Circle) | Cancel or go back |
-| West face button (X / Square) | Open inventory |
-| North face button (Y / Triangle) | Ready weapons; use or transfer the focused inventory item |
-| Hold LB / L1 | Show the ten quick slots; choose with either stick and release to activate |
-| LT / L2 while holding LB / L1 | Show the second (Alt) quick-slot bar; release LT to return to the first |
-| Hold RB / R1 | Open the menu wheel; choose with either stick and release to open |
+| Left stick | Tilt to walk, push fully to run, or navigate panels |
+| D-pad | Navigate panels or open the journal (↑), character sheet (←), map (→) or inventory (↓) |
+| Right stick | Point at objects, targets or map locations |
+| A / Cross | Confirm or interact with the object ahead or under the pointer |
+| B / Circle | Cancel or go back |
+| X / Square | Open inventory or assign a quick slot in the inventory, spells or skills panel |
+| Y / Triangle | Ready weapons, use or transfer an item, or open orders from a companion’s portrait |
+| Hold LB / L1 | Open quick slots. Hold LT / L2 for the second bar. |
+| Hold RB / R1 | Open the menu wheel |
 | Right stick click | Cycle visible targets |
 | LB / RB in panels | Previous / next page where supported |
 | Left stick click | End the current combat turn |
-| Start / Options; Back / View | Pause menu; journal |
+| Start / Options | Pause menu |
+| Back / View | Open the journal or skip an optional gamepad tutorial lesson |
 
-Tilt the left stick slightly to walk or fully to run. Use the right stick to activate the cursor (for combat targets and action-point previews); moving the left stick returns to direct character control.
-Press A to interact with objects or NPCs in front of you. Hold RB to open the quick-access wheel (Character, Journal, Map, Inventory, Skills, Spells, Schematics, Rest, Fate Points).
-
-On Steam Deck, use a Steam Input **Gamepad** layout so the game receives controller
-events. Keyboard/mouse layouts continue to use the keyboard controls instead.
-The trackpad, mouse and keyboard remain available; use the on-screen keyboard
-for names and search text. Controller settings are stored in `modern-ui/gamepad.ini`.
+Use either stick to select a wheel option, then release the shoulder button to confirm.
+On Steam Deck, choose a **Gamepad** layout in Steam Input and press **Steam + X**
+to open the on-screen keyboard.
 
 ## Preferences and saves
 
@@ -299,6 +283,7 @@ are stored with your next save. Older saves start uncapped at 100% XP gain.
 | `modern-ui/settings.ini` | Interface and gameplay preferences |
 | `modern-ui/graphics.ini` | Display mode and resolution |
 | `modern-ui/keys.ini` | Keyboard and inventory sorting bindings |
+| `modern-ui/gamepad.ini` | Controller settings |
 | `modern-ui/notebook-*.txt` | Favorites, tracked quests and map notes per character |
 | `arcanum.cfg` | Engine and game settings |
 | `modern-ui/save-directory.txt` | Selected save directory |
@@ -369,8 +354,10 @@ no original game data in its standard packages.
   [source](https://github.com/SCARaw/Arcanum-Item-Description-Project),
   [MIT license](resources/aid/LICENSE.txt).
 - **Spanish translation** by Clan DLAN, with the V3 adaptation by L@Zar0.
-  Renaissance [downloads the original archive](docs/uap-es.md) on request
-  and builds the Spanish text pack locally.
+  Renaissance contributors adapted the translation for UAP and Dergash Hotfixes
+  and translated the new interface and campaign content. The [Spanish pack
+  repository](https://github.com/adraenor/arcanum-renaissance-spanish-pack)
+  includes the original notices and source checksums.
 - **Noto fonts**: [SIL Open Font License](game/modern-ui/FONT-LICENSE.txt).
 - **FFmpeg**: LGPL 2.1 or later. Runtime packages include license notices;
   matching dependency sources and build scripts are distributed as separate
@@ -385,3 +372,7 @@ Thanks to [OliverCooperMirror](https://github.com/OliverCooperMirror),
 [Seldon24](https://www.reddit.com/user/Seldon24),
 [LazarusHimself](https://www.reddit.com/user/LazarusHimself) and [SCARaw](https://www.reddit.com/user/SCARaw/) for helping find bugs
 and suggesting new features.
+
+## Contribute a translation
+
+[Create a language pack repository, publish your ZIP and open a pull request to add it to the launcher](https://github.com/adraenor/arcanum-modern/blob/main/docs/language-packs.md).

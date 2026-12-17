@@ -1,4 +1,5 @@
 /build/
+/target/
 /review/
 /game/*
 !/game/modern-ui/
@@ -12,6 +13,8 @@
 !/game/modern-ui/top-bar.png
 !/game/modern-ui/bottom-bar.png
 !/game/modern-ui/hud-atlas.png
+!/game/modern-ui/gamepad-wheel.png
+!/game/modern-ui/confirmation.png
 !/game/modern-ui/play-panel.png
 !/game/modern-ui/death-background.png
 !/game/modern-ui/inventory-actions.png

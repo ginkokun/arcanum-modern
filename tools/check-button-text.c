@@ -20,6 +20,7 @@
 #include "game/gsound.h"
 #include "game/highres_config.h"
 #include "game/name.h"
+#include "game/modern_house.h"
 #include "ui/gameuilib.h"
 #include "ui/sleep_ui.h"
 #include "ui/fate_ui.h"
@@ -309,6 +310,97 @@ static void check_native_map_note(void)
 #include "check-companion-journal.inc"
 #include "check-map-coordinates.inc"
 #include "check-gamepad-ui.inc"
+#include "check-tutorial-gamepad.inc"
+
+/* Run with --party-fixture and ARCANUM_CHECK_WORLD_EDGES=1. Read before
+ * HUD composition and presentation so the test also works on GPU backends. */
+static void check_world_pixels(SDL_Renderer* output)
+{
+    int w,h;
+    SDL_FRect view;
+    assert(SDL_GetRenderOutputSize(output,&w,&h));
+    assert(SDL_GetRenderLogicalPresentationRect(output,&view));
+    assert(view.x==0 && view.y==0 && view.w==w && view.h==h);
+    SDL_Surface* s=SDL_RenderReadPixels(output,NULL);
+    assert(s && s->w==w && s->h==h);
+    for(int y=0;y<h;y++)for(int x=0;x<w;x+=y==0 || y==h-1?1:w-1){
+        Uint8 r,g,b;
+        assert(SDL_ReadSurfacePixel(s,x,y,&r,&g,&b,NULL));
+        assert(r==255 && g==255 && b==255);
+    }
+    SDL_DestroySurface(s);
+}
+
+static void check_world_edges(void)
+{
+    const int sizes[][2]={{1920,1080},{1280,800},{1365,767}};
+    for(size_t i=0;i<SDL_arraysize(sizes);i++){
+        assert(SDL_SetWindowSize(window,sizes[i][0],sizes[i][1]));
+        for(int z=55;z<=165;z+=10){
+            world_zoom=z/100.0f;
+            world_zoom_sync();
+            assert(tig_video_fill(NULL,tig_color_make(255,255,255))==TIG_OK);
+            tig_video_set_slide_overlay(check_world_pixels);
+            SDL_SetRenderDrawColor(renderer,0,0,255,255);
+            assert(tig_video_flip()==TIG_OK);
+            tig_video_set_slide_overlay(NULL);
+        }
+    }
+    capture_frame("world-edges");
+    puts("PASS: all four world edges across fractional zooms and window sizes");
+}
+
+static void check_confirmation(void)
+{
+    assert(confirmation_texture);
+    assert(SDL_SetWindowSize(window,1600,900));
+    button_scale=text_scale=100;
+    capture_frame("confirmation-world");
+    tutorial_checked=true;tutorial_invite=false;
+    mainmenu_ui_start(MM_TYPE_IN_PLAY);
+    capture_frame("confirmation-pause");
+    confirming_menu=true;
+    const int messages[]={5100,5150,5064};
+    const char* names[]={"confirmation-quit","confirmation-delete","confirmation-overwrite"};
+    for(int i=0;i<3;i++){
+        SDL_strlcpy(confirmation_text,menu_text(messages[i]),sizeof(confirmation_text));
+        assert(*confirmation_text);
+        capture_frame(names[i]);
+        assert(button_count==2 && buttons[0].action==450 && buttons[1].action==451);
+        for(int j=0;j<2;j++){
+            SDL_FRect r=buttons[j].rect;
+            assert(hit(r.x+r.w/2,r.y+r.h/2)==450+j);
+            assert(r.y+r.h<canvas_h && r.x>0 && r.x+r.w<canvas_w);
+        }
+    }
+    SDL_strlcpy(confirmation_text,menu_text(5100),sizeof(confirmation_text));
+    assert(SDL_SetWindowSize(window,800,600));button_scale=text_scale=150;
+    capture_frame("confirmation-large");
+    SDL_strlcat(confirmation_text,"\n",sizeof(confirmation_text));
+    SDL_strlcat(confirmation_text,menu_text(5150),sizeof(confirmation_text));
+    capture_frame("confirmation-multiline");
+    assert(buttons[0].rect.y+buttons[0].rect.h<canvas_h);
+    assert(SDL_SetWindowSize(window,2560,1440));button_scale=text_scale=100;
+    mainmenu_ui_close(false);
+    mainmenu_ui_window_type_set(MM_WINDOW_MAINMENU);
+    mainmenu_ui_open();
+    SDL_strlcpy(confirmation_text,menu_text(5100),sizeof(confirmation_text));
+    capture_frame("confirmation-title");
+    SDL_Event event={0};event.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.button=SDL_BUTTON_LEFT;event.button.down=true;
+    for(int j=0;j<2;j++){
+        SDL_FRect r=buttons[j].rect;
+        event.button.x=(r.x+r.w/2)*2560/canvas_w;
+        event.button.y=(r.y+r.h/2)*1440/canvas_h;
+        event.type=SDL_EVENT_MOUSE_BUTTON_DOWN;event.button.down=true;
+        assert(handle_event(&event) && pressed_action==450+j);
+        SDL_Delay(120);
+        event.type=SDL_EVENT_MOUSE_BUTTON_UP;event.button.down=false;
+        assert(handle_event(&event) && pending_action==450+j);
+        pending_action=-1;
+    }
+    puts("PASS: localized confirmation dialogs, title and pause menus, large text, held clicks on both actions");
+}
 
 int main(int argc,char** argv)
 {
@@ -331,7 +423,8 @@ int main(int argc,char** argv)
     highres_config_load();
     TigInitInfo init={0};init.width=1360;init.height=768;init.bpp=32;
     init.texture_width=init.texture_height=2048;init.flags=TIG_INITIALIZE_WINDOWED|TIG_INITIALIZE_NO_SOUND;
-    if(SDL_getenv("ARCANUM_CHECK_TUTORIAL_PORTRAIT") || SDL_getenv("ARCANUM_CHECK_MAP_COORDINATES"))init.flags &= ~TIG_INITIALIZE_NO_SOUND;
+    if(SDL_getenv("ARCANUM_CHECK_TUTORIAL_PORTRAIT") || SDL_getenv("ARCANUM_CHECK_TUTORIAL_GAMEPAD")
+        || SDL_getenv("ARCANUM_CHECK_MAP_COORDINATES"))init.flags &= ~TIG_INITIALIZE_NO_SOUND;
     init.art_file_path_resolver=name_resolve_path;init.art_id_reset_func=name_normalize_aid;init.sound_file_path_resolver=gsound_resolve_path;
     puts("Initialize TIG");assert(tig_init(&init)==TIG_OK);intgame_set_iso_window_width(init.width);intgame_set_iso_window_height(init.height);
     puts("Initialize game");GameInitInfo game={0};assert(intgame_create_iso_window(&game.iso_window_handle)&&gamelib_init(&game));
@@ -340,9 +433,17 @@ int main(int argc,char** argv)
     printf("Test process %ld, SDL window %u, isolated directory %s\n",(long)getpid(),SDL_GetWindowID(window),argv[1]);
 
     if(SDL_getenv("ARCANUM_CHECK_SPANISH")){
-        assert(modern_uap_spanish());
+        assert(!modern_uap_spanish());
+        assert(strstr(game_text(stat_name(STAT_STRENGTH)), "Fuerza"));
+        const char* agent = modern_house_description(61005);
+        assert(agent && !strcmp(agent, "Agente inmobiliario"));
+        TigFile* dialogue = tig_file_fopen("dlg/48301_estate_agent.dlg", "rt");
+        char line[512];
+        assert(dialogue && tig_file_fgets(line, sizeof(line), dialogue));
+        assert(strstr(line, "agente inmobiliario"));
+        tig_file_fclose(dialogue);
         assert(!strcmp(tr("Niveau maximum","Level cap"),"Nivel máximo"));
-        assert(!strcmp(modern_tutorial_dialog_path("dlg\\48874_guide.dlg"),"tutorial\\es\\48874_guide.dlg"));
+        assert(!strcmp(modern_tutorial_dialog_path("dlg\\48874_guide.dlg"),"tutorial\\pack\\48874_guide.dlg"));
         assert(strstr(modern_tutorial_quest_text(1980),"Lobos"));
         mes_file_handle_t books;
         assert(mes_load("mes\\gamebook.mes",&books));
@@ -354,7 +455,7 @@ int main(int argc,char** argv)
         } while(mes_find_next(books,&entry));
         assert(long_entries==13);
         assert(mes_unload(books));
-        puts("PASS: Spanish UI, guide, journal and 13 full-length book entries");
+        puts("PASS: Spanish UI, stats, housing, dialogue, guide, journal and 13 full-length book entries");
     }
     capture_dir=argv[2];
     if(argc==4 && !strcmp(argv[3],"--party-fixture"))create_party_fixture();
@@ -364,6 +465,9 @@ int main(int argc,char** argv)
     int64_t pc=player_get_local_pc_obj();object_flags_unset(pc,OF_OFF);
     location_origin_set(obj_field_int64_get(pc,OBJ_F_LOCATION));iso_interface_refresh();
 
+    if(SDL_getenv("ARCANUM_CHECK_TUTORIAL_GAMEPAD")){check_tutorial_gamepad();return 0;}
+    if(SDL_getenv("ARCANUM_CHECK_WORLD_EDGES")){check_world_edges();return 0;}
+    if(SDL_getenv("ARCANUM_CHECK_CONFIRMATION")){check_confirmation();return 0;}
     if(SDL_getenv("ARCANUM_CHECK_GAMEPAD")){check_gamepad_ui();return 0;}
     if(SDL_getenv("ARCANUM_CHECK_PARTY_HINTS")){check_party_hints();return 0;}
     if(SDL_getenv("ARCANUM_CHECK_NATIVE_MAP_NOTE")){check_native_map_note();return 0;}
