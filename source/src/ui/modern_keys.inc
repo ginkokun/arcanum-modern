@@ -4,12 +4,15 @@ enum {KB_INVENTORY,KB_JOURNAL,KB_CHARACTER,KB_MAP,KB_SPELLS,KB_SKILLS,
     KB_SCHEMATICS,KB_REST,KB_STEALTH,KB_STEAL,KB_END,
     KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,KB_COMBAT,KB_SORT,KB_LAST,KB_MODE,
 #ifdef ARC_HD_SLICE
-    /* Not a numbered slot: keys.ini stores it as graphics=. Slot 18 is KB_MODE. */
+    /* Not a numbered slot: keys.ini stores it as classic_hd=. Slot 18 is KB_MODE. */
     KB_GRAPHICS,
 #endif
     KB_COUNT};
 // clang-format on
 enum {KEY_SHIFT=1<<16,KEY_MOUSE=1<<17};
+#ifdef ARC_HD_SLICE
+#define CLASSIC_HD_KEY "classic_hd"
+#endif
 static int key_binding[KB_COUNT];
 /* Original shortcuts, with A/S/W moved to leave physical WASD available. */
 static const int key_defaults[KB_COUNT]={SDL_SCANCODE_I,SDL_SCANCODE_L,SDL_SCANCODE_C,SDL_SCANCODE_G,
@@ -102,7 +105,7 @@ static void key_save(void)
     fprintf(f,"version=2\n");
     for(int i=0;i<=KB_MODE;i++)fprintf(f,"%d=%d\n",i,key_binding[i]);
 #ifdef ARC_HD_SLICE
-    fprintf(f,"graphics=%d\n",key_binding[KB_GRAPHICS]);
+    fprintf(f,CLASSIC_HD_KEY "=%d\n",key_binding[KB_GRAPHICS]);
 #endif
     if(fclose(f)==0)SDL_RenamePath("modern-ui/keys.ini.tmp","modern-ui/keys.ini");
 }
@@ -129,7 +132,7 @@ static void key_load(void)
         else if(sscanf(line,"inventory_middle_sort=%d",&k)==1) {
             if(k==0 || k==1)legacy_sort=k;
 #ifdef ARC_HD_SLICE
-        } else if(sscanf(line,"graphics=%d",&k)==1) {
+        } else if(sscanf(line,CLASSIC_HD_KEY "=%d",&k)==1) {
             if(!k || (key_allowed(k) && !(k&KEY_MOUSE))){next[KB_GRAPHICS]=k;loaded[KB_GRAPHICS]=true;}
 #endif
         } else if(sscanf(line,"%d=%d",&i,&k)==2 && i>=0 && i<=KB_MODE && (!k || key_allowed(k))

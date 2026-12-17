@@ -121,22 +121,22 @@ int main(void){
     key_load();assert(!key_binding[KB_GRAPHICS] && key_binding[KB_MODE]==SDL_SCANCODE_SPACE);
     assert(key_assign(KB_GRAPHICS,SDL_SCANCODE_X));
     f=fopen("modern-ui/keys.ini","r");assert(f);bool named=false;
-    while(fgets(line,sizeof(line),f)){assert(strncmp(line,"19=",3));named|=atoi(line+9)==SDL_SCANCODE_X && !strncmp(line,"graphics=",9);}
+    while(fgets(line,sizeof(line),f)){assert(strncmp(line,"19=",3));named|=atoi(line+11)==SDL_SCANCODE_X && !strncmp(line,"classic_hd=",11);}
     fclose(f);assert(named);
     memset(key_binding,0,sizeof(key_binding));key_load();assert(key_binding[KB_GRAPHICS]==SDL_SCANCODE_X && key_binding[KB_MODE]==SDL_SCANCODE_SPACE);
     assert(!key_assign(KB_GRAPHICS,SDL_SCANCODE_SPACE)); /* Already the combat mode switch. */
-    /* graphics= colliding with a saved slot drops only the HD toggle. */
+    /* classic_hd= colliding with a saved slot drops only the HD toggle. */
     f=fopen("modern-ui/keys.ini","w");assert(f);
-    fprintf(f,"version=2\n0=%d\n5=%d\ngraphics=%d\n",SDL_SCANCODE_B,SDL_SCANCODE_Z,SDL_SCANCODE_B);fclose(f);
+    fprintf(f,"version=2\n0=%d\n5=%d\nclassic_hd=%d\n",SDL_SCANCODE_B,SDL_SCANCODE_Z,SDL_SCANCODE_B);fclose(f);
     key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_B && key_binding[KB_SKILLS]==SDL_SCANCODE_Z && !key_binding[KB_GRAPHICS]);
     f=fopen("modern-ui/keys.ini","w");assert(f);
-    fprintf(f,"version=2\n5=%d\ngraphics=%d\n",SDL_SCANCODE_Z,SDL_SCANCODE_I);fclose(f); /* Default inventory key. */
+    fprintf(f,"version=2\n5=%d\nclassic_hd=%d\n",SDL_SCANCODE_Z,SDL_SCANCODE_I);fclose(f); /* Default inventory key. */
     key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_SKILLS]==SDL_SCANCODE_Z && !key_binding[KB_GRAPHICS]);
 #else
     /* Without HD the file is upstream's: version plus slots 0..18 only. */
     assert(KB_COUNT==19 && remove("modern-ui/keys.ini")==0);key_load();key_save();
     f=fopen("modern-ui/keys.ini","r");assert(f);int rows=0;
-    while(fgets(line,sizeof(line),f)){assert(!strstr(line,"graphics"));rows++;}
+    while(fgets(line,sizeof(line),f)){assert(!strstr(line,"classic_hd"));rows++;}
     fclose(f);assert(rows==1+19);
 #endif
     notebook_sync();assert(tracked_quest==-1 && !map_memo_count);
