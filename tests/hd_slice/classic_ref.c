@@ -155,6 +155,8 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #undef SDL_SetRenderLogicalPresentation
 #undef SDL_GetRenderLogicalPresentation
 #undef SDL_RenderTexture
+#undef SDL_GetRenderLogicalPresentationRect
+#undef SDL_GetCurrentRenderOutputSize
 #endif
 /* Minimal NPC turn: only the successful debit path is expected. */
 #include "game/combat.h"

@@ -21,7 +21,8 @@ typedef struct {
     int fail_disable, fail_restore, fail_draw, bad_rect;
     bool fail_draw_always, lying;
     int sets, draws, pixel_draws;
-    int output_w, output_h;
+    int output_w, output_h; /* View state SDL caches; rect and current size use it. */
+    int phys_w, phys_h; /* Size the backend reports. */
 } SDL_Renderer;
 static SDL_Renderer R;
 static int logs;
@@ -57,6 +58,8 @@ static bool SDL_RenderTexture(SDL_Renderer* r, SDL_Texture* t, const SDL_FRect* 
 }
 static bool SDL_GetCurrentRenderOutputSize(SDL_Renderer* r, int* w, int* h)
 { *w = r->output_w; *h = r->output_h; return true; }
+static bool SDL_GetRenderOutputSize(SDL_Renderer* r, int* w, int* h)
+{ *w = r->phys_w; *h = r->phys_h; return true; }
 static void* SDL_GetRenderTarget(SDL_Renderer* r) { return r->target; }
 static bool SDL_RenderClipEnabled(SDL_Renderer* r) { return r->clip; }
 static bool SDL_RenderViewportSet(SDL_Renderer* r) { return r->viewport; }
@@ -65,7 +68,8 @@ static bool SDL_GetRenderScale(SDL_Renderer* r, float* x, float* y) { *x = *y = 
 
 static void reset(SDL_RendererLogicalPresentation mode)
 {
-    R = (SDL_Renderer){.width = 1670, .height = 940, .mode = mode, .scale = 1, .output_w = 1920, .output_h = 1080};
+    R = (SDL_Renderer){.width = 1670, .height = 940, .mode = mode, .scale = 1, .output_w = 1920, .output_h = 1080,
+        .phys_w = 1920, .phys_h = 1080};
     memset(&world_copy_state, 0, sizeof(world_copy_state));
     logs = 0;
 }
@@ -121,9 +125,18 @@ int main(void)
      * re-assert checks the current output, not the rectangle saved before. */
     reset(SDL_LOGICAL_PRESENTATION_STRETCH); R.fail_restore = 1;
     assert(!world_copy(&R, t));
-    R.output_w = 2560; R.output_h = 1440;
+    R.output_w = R.phys_w = 2560; R.output_h = R.phys_h = 1440;
     assert(world_copy(&R, t) && !world_copy_state.restore_pending && R.draws == 2 && R.pixel_draws == 1);
     assert(world_copy(&R, t) && R.pixel_draws == 2 && world_copy_state.failed == 1);
+
+    /* N11 with a stale view: the window grew but SDL's cached view (rectangle and
+     * current size) still has the old output. Withheld until it is current. */
+    reset(SDL_LOGICAL_PRESENTATION_STRETCH); R.fail_restore = 1;
+    assert(!world_copy(&R, t));
+    R.phys_w = 2560; R.phys_h = 1440;
+    assert(!world_copy(&R, t) && world_copy_state.restore_pending && world_copy_state.failed == 2 && R.draws == 1);
+    R.output_w = 2560; R.output_h = 1440;
+    assert(world_copy(&R, t) && !world_copy_state.restore_pending && R.draws == 2);
 
     /* N11: re-assert fails: frame withheld and counted, nothing drawn over the unverified mode. */
     reset(SDL_LOGICAL_PRESENTATION_STRETCH); R.fail_restore = 1;

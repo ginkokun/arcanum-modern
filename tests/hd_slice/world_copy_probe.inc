@@ -107,9 +107,19 @@ static void test_world_copy_resize(void)
     SDL_PumpEvents();
     int w, h;
     CHECK(SDL_GetCurrentRenderOutputSize(r, &w, &h) && w == 2560 && h == 1440);
+    /* N11, stale view: the cached rectangle and current size still say 1920x1080
+     * although the backend reports 2560x1440. Withheld, nothing drawn. */
+    wcf.stale = true;
+    wcf.stale_w = 1920;
+    wcf.stale_h = 1080;
+    f = wc_frame();
+    wc_withheld(&f);
+    free(f.pixels);
+    CHECK(world_copy_state.restore_pending && world_copy_state.failed == failed + 2);
+    wcf.stale = false;
     f = wc_frame();
     wc_shown(&f);
-    CHECK(!world_copy_state.restore_pending && world_copy_state.failed == failed + 1);
+    CHECK(!world_copy_state.restore_pending && world_copy_state.failed == failed + 2);
     free(f.pixels);
     f = wc_frame();
     wc_shown(&f);

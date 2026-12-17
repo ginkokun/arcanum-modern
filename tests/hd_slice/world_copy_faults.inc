@@ -4,6 +4,9 @@
 static struct {
     int fail_disable, fail_restore, lie_restore, fail_draw;
     bool draw_always, lying;
+    /* Stale view: SDL's cached rectangle and current size from before a resize. */
+    bool stale;
+    int stale_w, stale_h;
 } wcf;
 
 static bool wcf_set(SDL_Renderer* r, int w, int h, SDL_RendererLogicalPresentation m)
@@ -45,6 +48,25 @@ static bool wcf_draw(SDL_Renderer* r, SDL_Texture* t, const SDL_FRect* src, cons
     return SDL_RenderTexture(r, t, src, dst);
 }
 
+static bool wcf_rect(SDL_Renderer* r, SDL_FRect* rect)
+{
+    bool ok = SDL_GetRenderLogicalPresentationRect(r, rect);
+    if (wcf.stale) *rect = (SDL_FRect) { 0, 0, (float)wcf.stale_w, (float)wcf.stale_h };
+    return ok;
+}
+
+static bool wcf_current_size(SDL_Renderer* r, int* w, int* h)
+{
+    bool ok = SDL_GetCurrentRenderOutputSize(r, w, h);
+    if (wcf.stale) {
+        *w = wcf.stale_w;
+        *h = wcf.stale_h;
+    }
+    return ok;
+}
+
+#define SDL_GetRenderLogicalPresentationRect wcf_rect
+#define SDL_GetCurrentRenderOutputSize wcf_current_size
 #define SDL_SetRenderLogicalPresentation wcf_set
 #define SDL_GetRenderLogicalPresentation wcf_get
 #define SDL_RenderTexture wcf_draw

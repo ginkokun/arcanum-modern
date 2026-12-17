@@ -67,15 +67,17 @@ static bool world_copy_restore(SDL_Renderer* renderer, const WorldCopyPresentati
 }
 
 /* Re-assert on a later frame. The window may have been resized since the
- * presentation was saved, so the rectangle is checked against the current
- * output: STRETCH (the only mode saved here) fills it. */
+ * presentation was saved, so the rectangle is checked against the output
+ * size reported by the backend: STRETCH (the only mode saved here) fills it.
+ * SDL_GetCurrentRenderOutputSize comes from the same cached view state as the
+ * rectangle and could not detect a stale one. */
 static bool world_copy_reassert(SDL_Renderer* renderer, const WorldCopyPresentation* saved)
 {
     WorldCopyPresentation now;
     int output_w, output_h;
     return SDL_SetRenderLogicalPresentation(renderer, saved->width, saved->height, saved->mode)
         && world_copy_read(renderer, &now)
-        && SDL_GetCurrentRenderOutputSize(renderer, &output_w, &output_h)
+        && SDL_GetRenderOutputSize(renderer, &output_w, &output_h)
         && now.width == saved->width && now.height == saved->height && now.mode == saved->mode
         && now.rect.x == 0.0f && now.rect.y == 0.0f
         && now.rect.w == (float)output_w && now.rect.h == (float)output_h;
