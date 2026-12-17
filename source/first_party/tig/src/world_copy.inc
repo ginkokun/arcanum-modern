@@ -66,6 +66,21 @@ static bool world_copy_restore(SDL_Renderer* renderer, const WorldCopyPresentati
         && world_copy_verified(renderer, saved);
 }
 
+/* Re-assert on a later frame. The window may have been resized since the
+ * presentation was saved, so the rectangle is checked against the current
+ * output: STRETCH (the only mode saved here) fills it. */
+static bool world_copy_reassert(SDL_Renderer* renderer, const WorldCopyPresentation* saved)
+{
+    WorldCopyPresentation now;
+    int output_w, output_h;
+    return SDL_SetRenderLogicalPresentation(renderer, saved->width, saved->height, saved->mode)
+        && world_copy_read(renderer, &now)
+        && SDL_GetCurrentRenderOutputSize(renderer, &output_w, &output_h)
+        && now.width == saved->width && now.height == saved->height && now.mode == saved->mode
+        && now.rect.x == 0.0f && now.rect.y == 0.0f
+        && now.rect.w == (float)output_w && now.rect.h == (float)output_h;
+}
+
 static void world_copy_logical(SDL_Renderer* renderer, SDL_Texture* texture, const char* why,
     unsigned long long* count)
 {
@@ -108,7 +123,7 @@ static bool world_copy(SDL_Renderer* renderer, SDL_Texture* texture)
         return true;
     }
     if (world_copy_state.restore_pending) {
-        if (!world_copy_restore(renderer, &world_copy_state.saved)) {
+        if (!world_copy_reassert(renderer, &world_copy_state.saved)) {
             world_copy_log("saved presentation not re-asserted", ++world_copy_state.failed);
             return false;
         }

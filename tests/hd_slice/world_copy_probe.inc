@@ -81,6 +81,49 @@ static void wc_recovers(const WcFrame* pixel, const WcFrame* logical)
     free(b.pixels);
 }
 
+/* Restore refused, then the window is resized with the same aspect before the
+ * next frame: the re-assert must accept the new output (dummy video driver). */
+static void test_world_copy_resize(void)
+{
+    CHECK(SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy") && SDL_InitSubSystem(SDL_INIT_VIDEO));
+    SDL_Window* window = SDL_CreateWindow("world copy", 1920, 1080, SDL_WINDOW_RESIZABLE);
+    CHECK(window);
+    SDL_Renderer* r = SDL_CreateRenderer(window, "software");
+    CHECK(r);
+    SDL_Renderer* old = tig_video_state.renderer;
+    tig_video_state.renderer = r;
+    CHECK(tig_video_resize_logical(1280, 720) == TIG_OK);
+    wc_fill();
+    unsigned long long pixels = world_copy_state.pixel, failed = world_copy_state.failed;
+    WcFrame f = wc_frame();
+    wc_shown(&f);
+    CHECK(world_copy_state.pixel == pixels + 1);
+    free(f.pixels);
+    wcf.fail_restore = 1;
+    f = wc_frame();
+    wc_withheld(&f);
+    free(f.pixels);
+    CHECK(SDL_SetWindowSize(window, 2560, 1440) && SDL_SyncWindow(window));
+    SDL_PumpEvents();
+    int w, h;
+    CHECK(SDL_GetCurrentRenderOutputSize(r, &w, &h) && w == 2560 && h == 1440);
+    f = wc_frame();
+    wc_shown(&f);
+    CHECK(!world_copy_state.restore_pending && world_copy_state.failed == failed + 1);
+    free(f.pixels);
+    f = wc_frame();
+    wc_shown(&f);
+    CHECK(world_copy_state.pixel == pixels + 2);
+    free(f.pixels);
+    SDL_FRect rect;
+    CHECK(SDL_GetRenderLogicalPresentationRect(r, &rect) && rect.w == 2560 && rect.h == 1440);
+    SDL_DestroyTexture(tig_video_state.texture);
+    tig_video_state.texture = NULL;
+    SDL_DestroyRenderer(r);
+    SDL_DestroyWindow(window);
+    tig_video_state.renderer = old;
+}
+
 static void test_world_copy(void)
 {
     work_test = true; /* No transcript rows. */
@@ -203,7 +246,9 @@ static void test_world_copy(void)
     CHECK(target && SDL_SetRenderTarget(r, target));
     unsigned long long skipped = world_copy_state.skipped;
     f = wc_frame();
-    CHECK(f.rc == TIG_OK && f.overlays == 1 && world_copy_state.skipped == skipped + 1);
+    /* One Present attempt, refused by SDL; the caller's target is left as it was. */
+    CHECK(f.rc == TIG_OK && f.overlays == 1 && f.presents == 1 && !last_present_ok);
+    CHECK(SDL_GetRenderTarget(r) == target && world_copy_state.skipped == skipped + 1);
     free(f.pixels);
     CHECK(SDL_SetRenderTarget(r, NULL));
     SDL_DestroyTexture(target);
@@ -214,6 +259,7 @@ static void test_world_copy(void)
 
     free(pixel.pixels);
     free(logical.pixels);
+    test_world_copy_resize();
     printf("PASS: world copy N1, N4a, N4b, N5' (both forms), N6', N10, N11 and refusal on the real flip;"
            " pixel=%llu skipped=%llu refused=%llu failed=%llu\n",
         world_copy_state.pixel,

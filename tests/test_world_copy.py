@@ -21,6 +21,7 @@ typedef struct {
     int fail_disable, fail_restore, fail_draw, bad_rect;
     bool fail_draw_always, lying;
     int sets, draws, pixel_draws;
+    int output_w, output_h;
 } SDL_Renderer;
 static SDL_Renderer R;
 static int logs;
@@ -29,7 +30,7 @@ static bool SDL_GetRenderLogicalPresentation(SDL_Renderer* r, int* w, int* h, SD
 { *w = r->width; *h = r->height; *m = r->mode; return true; }
 static bool SDL_GetRenderLogicalPresentationRect(SDL_Renderer* r, SDL_FRect* rect)
 {
-    *rect = (SDL_FRect){0, 0, 1920, 1080};
+    *rect = (SDL_FRect){0, 0, r->output_w, r->output_h};
     if (r->lying) rect->w = 1919; /* True result, wrong state. */
     return true;
 }
@@ -54,6 +55,8 @@ static bool SDL_RenderTexture(SDL_Renderer* r, SDL_Texture* t, const SDL_FRect* 
     if (r->fail_draw_always && r->mode == SDL_LOGICAL_PRESENTATION_DISABLED) return false;
     return !(r->fail_draw && !--r->fail_draw);
 }
+static bool SDL_GetCurrentRenderOutputSize(SDL_Renderer* r, int* w, int* h)
+{ *w = r->output_w; *h = r->output_h; return true; }
 static void* SDL_GetRenderTarget(SDL_Renderer* r) { return r->target; }
 static bool SDL_RenderClipEnabled(SDL_Renderer* r) { return r->clip; }
 static bool SDL_RenderViewportSet(SDL_Renderer* r) { return r->viewport; }
@@ -62,7 +65,7 @@ static bool SDL_GetRenderScale(SDL_Renderer* r, float* x, float* y) { *x = *y = 
 
 static void reset(SDL_RendererLogicalPresentation mode)
 {
-    R = (SDL_Renderer){.width = 1670, .height = 940, .mode = mode, .scale = 1};
+    R = (SDL_Renderer){.width = 1670, .height = 940, .mode = mode, .scale = 1, .output_w = 1920, .output_h = 1080};
     memset(&world_copy_state, 0, sizeof(world_copy_state));
     logs = 0;
 }
@@ -113,6 +116,14 @@ int main(void)
     R.bad_rect = 0;
     assert(world_copy(&R, t) && R.draws == 2 && R.pixel_draws == 1 && world_copy_state.skipped == 1);
     assert(world_copy(&R, t) && R.pixel_draws == 2);
+
+    /* Restore refused, then the window is resized with the same aspect: the
+     * re-assert checks the current output, not the rectangle saved before. */
+    reset(SDL_LOGICAL_PRESENTATION_STRETCH); R.fail_restore = 1;
+    assert(!world_copy(&R, t));
+    R.output_w = 2560; R.output_h = 1440;
+    assert(world_copy(&R, t) && !world_copy_state.restore_pending && R.draws == 2 && R.pixel_draws == 1);
+    assert(world_copy(&R, t) && R.pixel_draws == 2 && world_copy_state.failed == 1);
 
     /* N11: re-assert fails: frame withheld and counted, nothing drawn over the unverified mode. */
     reset(SDL_LOGICAL_PRESENTATION_STRETCH); R.fail_restore = 1;
