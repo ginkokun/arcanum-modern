@@ -15,6 +15,8 @@ static bool modern_world_resize(int w, int h, float x, float y)
     CHECK(x == .5f && y == .5f);
     return SDL_SetRenderLogicalPresentation(renderer, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
 }
+/* Upstream diagnostic only; the oracle writes no log file. */
+static void world_zoom_log(int w, int h, bool resized) { (void)w; (void)h; (void)resized; }
 #define SDL_GetWindowSize(...) false
 #include "classic_zoom.inc"
 #undef SDL_GetWindowSize
