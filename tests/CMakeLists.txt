@@ -45,7 +45,7 @@ foreach(name IN ITEMS
     inventory_transfer_all keyboard_capture line_clipping linux_package
     localization_baseline lock_states macos_package maintained_spells manual_companion
     map_archive map_cache_residency map_camera map_coordinates map_fog map_local_input
-    map_native_notes map_notes map_route map_travel menu_feedback mes_bounds
+    map_native_notes map_notes map_route map_travel menu_feedback mes_bounds modern_progression_file
     module_repositories native_layout nested_followers notebook_map_scope
     object_combat_exit options_controls party_combat party_distance party_grouping
     party_hotkeys party_transitions path_capacity pathfinding play_qol portrait_catalogue
