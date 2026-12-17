@@ -92,8 +92,12 @@ void gui() {
     require(view->transform().m11()==16,"Pixel zoom");
     require(QDir(temp.path()).mkpath("data/art"),"Resource directory");
     require(QFile::copy(input,temp.filePath("data/art/épreuve.art")),"Accented resource fixture");
+    auto decomposed=QStringLiteral("data/art/étude.art").normalized(QString::NormalizationForm_D);
+    require(QFile::copy(input,temp.filePath(decomposed)),"Decomposed resource fixture");
     window.setInstallation(temp.path());window.openResource("art/épreuve.art");
-    require(window.windowTitle().startsWith("épreuve.art"),"Accented game resource path");window.close();
+    require(window.windowTitle().startsWith("épreuve.art"),"Accented game resource path");
+    window.openResource("art/étude.art");
+    require(window.windowTitle().startsWith("étude.art"),"Decomposed game resource path");window.close();
     std::cout<<"GUI: direction edits, mirroring, crosshair drag, zoom and atomic save passed\n";
 }
 int main(int argc,char** argv) {
