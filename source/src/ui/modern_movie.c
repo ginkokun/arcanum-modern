@@ -35,7 +35,10 @@ typedef struct Movie {
     Uint64 start;
     Sint64 renderer_limit;
     MovieRequest* request;
-    double end_time;
+    double end_time, frame_duration, audio_origin, audio_media;
+    bool bink_timeline;
+    Uint64 audio_bytes, audio_byte_rate;
+    unsigned audio_resyncs;
     int64_t expected_packets, video_packets;
     const char* replacement_error;
 } Movie;
@@ -92,6 +95,37 @@ static AVCodecContext* movie_decoder(AVStream* stream, bool replacement)
     return context;
 }
 
+// The picture follows the wall clock and the audio device plays queued samples.
+// A stall longer than the queued audio makes the device play silence, so the
+// following samples are late by the rest of the stall. Delay the picture clock
+// by that lag, so both continue together and the remaining audio is not cut.
+static void movie_audio_resync(Movie* movie)
+{
+    if (!movie->started || !movie->audio_byte_rate)
+        return;
+    int queued = SDL_GetAudioStreamQueued(movie->sound);
+    if (queued < 0 || (Uint64)queued > movie->audio_bytes)
+        return;
+    Uint64 elapsed = SDL_GetTicksNS() - movie->start;
+    double played = (double)(movie->audio_bytes - (Uint64)queued) / movie->audio_byte_rate;
+    double lag = elapsed / 1e9 - movie->audio_origin - played;
+    if (lag <= movie->frame_duration)
+        return;
+    movie->start += (Uint64)(lag * 1e9);
+    if (movie->audio_resyncs++ < 8)
+        SDL_Log("Movie audio resync: lag_ms=%.0f audio_ms=%.0f video_ms=%.0f",
+            lag * 1e3, played * 1e3, movie->end_time * 1e3);
+}
+
+static bool movie_audio_put(Movie* movie, const void* samples, size_t size)
+{
+    movie_audio_resync(movie);
+    if (!SDL_PutAudioStreamData(movie->sound, samples, (int)size))
+        return false;
+    movie->audio_bytes += size;
+    return true;
+}
+
 static bool movie_audio(Movie* movie, AVFrame* frame)
 {
     if (movie->silent) return true;
@@ -105,10 +139,17 @@ static bool movie_audio(Movie* movie, AVFrame* frame)
             movie->silent = true;
             return true;
         }
-        if (movie->started) SDL_ResumeAudioStreamDevice(movie->sound);
+        movie->audio_byte_rate = (Uint64)frame->sample_rate * channels * sizeof(float);
+        if (movie->started) {
+            // Audio opened after the first picture starts at its media time.
+            // A stall before it is a lag, resynchronized before the first put.
+            movie->audio_origin = movie->bink_timeline ? movie->audio_media
+                                                       : (SDL_GetTicksNS() - movie->start) / 1e9;
+            SDL_ResumeAudioStreamDevice(movie->sound);
+        }
     }
     if (frame->format == AV_SAMPLE_FMT_FLT)
-        return SDL_PutAudioStreamData(movie->sound, frame->data[0], frame->nb_samples * channels * sizeof(float));
+        return movie_audio_put(movie, frame->data[0], (size_t)frame->nb_samples * channels * sizeof(float));
     if (frame->format != AV_SAMPLE_FMT_FLTP) return false;
     size_t size = (size_t)frame->nb_samples * channels * sizeof(float);
     float* samples = SDL_malloc(size);
@@ -116,7 +157,7 @@ static bool movie_audio(Movie* movie, AVFrame* frame)
     for (int n = 0; n < frame->nb_samples; n++)
         for (int c = 0; c < channels; c++)
             samples[n * channels + c] = ((const float*)frame->extended_data[c])[n];
-    bool ok = SDL_PutAudioStreamData(movie->sound, samples, (int)size);
+    bool ok = movie_audio_put(movie, samples, size);
     SDL_free(samples);
     return ok;
 }
@@ -179,6 +220,7 @@ static bool movie_video(Movie* movie, AVFrame* frame, bool uploaded)
         if (movie->sound) SDL_ResumeAudioStreamDevice(movie->sound);
     }
     movie->end_time = timestamp + duration;
+    movie->frame_duration = duration;
     return true;
 }
 
@@ -613,6 +655,7 @@ static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
         if (message.type == TIG_MESSAGE_QUIT) movie_quit = movie.stopped = true;
     int read_result = 0;
     bool ok = true;
+    movie.bink_timeline = !strcmp(movie.format->iformat->name, "bink");
     if (movie.replacement && !movie.stopped) {
         movie_events(&movie);
         if (!movie.stopped)
@@ -630,6 +673,10 @@ static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
             movie.video_packets++;
             ok = movie_decode(&movie, movie.video, movie.packet, true);
         } else if (!movie.stopped && movie.audio && movie.packet->stream_index == movie.audio_index) {
+            // Bink stores a frame's audio before its picture, and its audio PTS
+            // skips frames without audio: use the next picture's time instead.
+            movie.audio_media = movie.video_packets
+                * av_q2d(movie.format->streams[movie.video_index]->time_base);
             ok = movie_decode(&movie, movie.audio, movie.packet, false);
         }
         av_packet_unref(movie.packet);
