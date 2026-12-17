@@ -1,0 +1,32 @@
+name: Movie A/V upstream synthetic regression
+on:
+  push:
+    branches: ['review/MRV-851-movie-proof-a5dc215']
+    paths: ['.github/workflows/movie-audio-proof.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'ginkokun/arcanum-modern'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Require exact baseline red and candidate green under sanitizers
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          CFLAGS: -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-pie -no-pie
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 4f30567c99110385bd6ddbff1e911ddb25beac50
+          test "$(git rev-parse HEAD^^)" = a5dc2157ee6e450551751ba0be3a02db5d0f9626
+          git show 'a5dc2157ee6e450551751ba0be3a02db5d0f9626:source/src/ui/modern_movie.c' > "$RUNNER_TEMP/movie-baseline.c"
+          rc=0
+          python3 tests/test_movie_audio_sync.py --source "$RUNNER_TEMP/movie-baseline.c" > "$RUNNER_TEMP/red.jsonl" || rc=$?
+          test "$rc" = 1
+          python3 -c 'import json,sys; a=[json.loads(l) for l in open(sys.argv[1])]; assert len(a)==16 and sum(bool(r["failures"]) for r in a)==7 and [r for r in a if r["case"]=="underrun"][0]["tail_loss_ms"]>1900' "$RUNNER_TEMP/red.jsonl"
+          python3 tests/test_movie_audio_sync.py
