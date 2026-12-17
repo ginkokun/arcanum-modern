@@ -51,7 +51,10 @@ PREAMBLE = r"""
 #define TB_EXPIRE_DEFAULT 0
 #define TB_TYPE_WHITE 0
 #define AI_SPEAK_OK 0
+#define INTGAME_MODE_MAIN 0
 #define INTGAME_MODE_DIALOG 7
+#define INTGAME_MODE_BARTER 8
+#define TIG_MOUSE_BUTTON_LEFT 1
 #define GD_COUNT 2
 #define MES_FILE_HANDLE_INVALID (-1)
 #define CALLOC calloc
@@ -83,10 +86,16 @@ static int invalid_releases;
 static int released;
 static int released_at_table_exit;
 static bool late_notify;
+static bool notify_npc;
+static bool duplicate_notify;
 static int notifications;
 static int order[4];
 static int order_count;
-static int main_mode;
+static int mode_stack[3];
+static int mode_depth;
+static bool mode_transition;
+static bool dword_64C6D8;
+static MessageFilter intgame_dialog_process_event_func;
 static bool gameuilib_initialized;
 static mes_file_handle_t* dialog_mes_files;
 static DialogFile* dialog_files;
@@ -100,6 +109,7 @@ static void* gamelib_scratch_video_buffer;
 void dialog_ui_start_dialog(int64_t, int64_t, int, int, int);
 void dialog_ui_end_dialog(int64_t, int);
 void dialog_ui_notify_dialog_ended(int64_t);
+void dialog_ui_notify_dialog_started(int64_t);
 void dialog_ui_notify_object_destroyed(int64_t);
 void dialog_unload(int);
 static void sub_412F60(int);
@@ -120,19 +130,44 @@ static void dialog_speaker_set(int64_t obj) {}
 static int64_t dialog_speaker_get(int64_t obj) { return obj; }
 static bool player_is_local_pc_obj(int64_t obj) { return obj == PC; }
 static int64_t player_get_local_pc_obj(void) { return PC; }
-static bool intgame_dialog_begin(MessageFilter func)
+static int intgame_mode_get(void) { return mode_stack[mode_depth]; }
+static void tig_mouse_cancel_button(int button) {}
+static void tc_show(void) {}
+static void tc_hide(void) {}
+
+/* Model only the stack and dialog notification branches of intgame_mode_set. */
+static bool intgame_mode_set(int mode)
 {
-    main_mode = INTGAME_MODE_DIALOG;
+    if (mode_transition) {
+        return true;
+    }
+
+    mode_transition = true;
+    int prev = intgame_mode_get();
+    bool push = mode != INTGAME_MODE_MAIN;
+    bool pop = !push && mode_depth > 0;
+    if (push) {
+        assert(mode_depth < 2);
+        mode_depth++;
+    } else if (pop) {
+        mode = mode_stack[--mode_depth];
+    }
+
+    if (prev == INTGAME_MODE_DIALOG) {
+        if (pop) {
+            dialog_ui_end_dialog(PC, 0);
+        } else {
+            dialog_ui_notify_dialog_ended(PC);
+        }
+    }
+    if (mode == INTGAME_MODE_DIALOG && !push) {
+        dialog_ui_notify_dialog_started(PC);
+    }
+
+    mode_stack[mode_depth] = mode;
+    mode_transition = false;
     return true;
 }
-static void intgame_dialog_end(void)
-{
-    if (main_mode == INTGAME_MODE_DIALOG) {
-        main_mode = 0;
-        dialog_ui_notify_dialog_ended(PC);
-    }
-}
-static int intgame_mode_get(void) { return main_mode; }
 static bool intgame_is_compact_interface(void) { return true; }
 static void script_set_callbacks(void (*start)(int64_t, int64_t, int, int, int),
                                  void (*line)(void)) {}
@@ -209,7 +244,11 @@ static void test_dialog_exit(void)
 static void test_map_exit(void)
 {
     order[order_count++] = 4;
-    sub_4601D0(NPC);
+    int64_t obj = notify_npc ? NPC : PC;
+    sub_4601D0(obj);
+    if (duplicate_notify) {
+        sub_4601D0(obj);
+    }
     if (late_notify) {
         dialog_ui_notify_dialog_started(PC);
     }
@@ -226,34 +265,48 @@ int main(int argc, char** argv)
     ui_init(&callbacks);
     assert(dialog_ui_init(NULL));
     late_notify = strcmp(argv[1], "late-notify") == 0;
+    notify_npc = strcmp(argv[1], "live-npc") == 0;
+    duplicate_notify = strcmp(argv[1], "duplicate-player") == 0;
     if (strcmp(argv[1], "none") != 0 && strcmp(argv[1], "notify-only") != 0 && !late_notify) {
         dialog_files = calloc(1, sizeof(*dialog_files));
         assert(dialog_files != NULL);
         dialog_files_capacity = 1;
         dialog_ui_start_dialog(PC, NPC, 1, 0, 0);
         assert(dialog_files[0].refcount == 1);
-        if (strcmp(argv[1], "normal") == 0) {
-            dialog_ui_end_dialog(PC, 0);
-            assert(released == 1);
-            assert(dialog_files[0].refcount == 0);
-        } else if (strcmp(argv[1], "suspended") == 0) {
-            intgame_dialog_end();
+        bool resume = strcmp(argv[1], "pause-resume-close") == 0;
+        if (resume || strcmp(argv[1], "suspended") == 0) {
+            assert(intgame_mode_set(INTGAME_MODE_BARTER));
             assert(!dialog_ui_is_in_dialog(PC));
-            assert(dialog_files[0].refcount == 1);
+            assert(!dialog_ui_is_local_pc_in_dialog());
+            assert(released == 0 && dialog_files[0].refcount == 1);
+            if (resume) {
+                assert(intgame_mode_set(INTGAME_MODE_MAIN));
+                assert(intgame_mode_get() == INTGAME_MODE_DIALOG);
+                assert(dialog_ui_is_in_dialog(PC));
+                assert(dialog_ui_is_local_pc_in_dialog());
+                assert(released == 0 && dialog_files[0].refcount == 1);
+            }
+        }
+        if (resume || strcmp(argv[1], "normal") == 0) {
+            intgame_dialog_end();
+            assert(intgame_mode_get() == INTGAME_MODE_MAIN);
+            assert(!dialog_ui_is_in_dialog(PC));
+            assert(!dialog_ui_is_local_pc_in_dialog());
+            assert(released == 1 && dialog_files[0].refcount == 0);
         }
     } else if (strcmp(argv[1], "notify-only") == 0) {
         dialog_ui_notify_dialog_started(PC);
         assert(dialog_ui_is_in_dialog(PC));
     }
 
-    int expected = (strcmp(argv[1], "live") == 0 || strcmp(argv[1], "normal") == 0
-                    || strcmp(argv[1], "suspended") == 0) ? 1 : 0;
+    int expected = (strcmp(argv[1], "none") == 0 || strcmp(argv[1], "notify-only") == 0
+                    || late_notify) ? 0 : 1;
     gameuilib_exit();
     gamelib_exit();
 
     assert(order_count == 4);
     assert(order[0] == 1 && order[1] == 2 && order[2] == 3 && order[3] == 4);
-    assert(notifications == 1);
+    assert(notifications == (duplicate_notify ? 2 : 1));
     printf("released=%d at_table_exit=%d invalid=%d active=%d local_active=%d\n",
            released, released_at_table_exit, invalid_releases,
            dialog_ui_is_in_dialog(PC), dialog_ui_is_local_pc_in_dialog());
@@ -271,6 +324,17 @@ def lifecycle_source(sources):
     data = ui[ui.index("#define MAX_ENTRIES"):ui.index("// 0x567330")]
     data = re.sub(r"(?m)^static [^\n]*;\n", lambda m: (
         "" if "(" in m[0] else m[0]), data)
+    intgame = sources["ui/intgame.c"]
+    mode_set = function(intgame, "intgame_mode_set")
+    for pattern in (
+        r"if \(mode != INTGAME_MODE_MAIN\) \{\s*intgame_mode_stack_size\+\+;\s*v18 = true;",
+        r"mode = intgame_mode_stack\[--intgame_mode_stack_size\];\s*v2 = true;",
+        r"if \(v2\) \{\s*dialog_ui_end_dialog\(player_get_local_pc_obj\(\), 0\);\s*\} else \{"
+        r"\s*dialog_ui_notify_dialog_ended\(player_get_local_pc_obj\(\)\);",
+        r"if \(!v18\) \{\s*dialog_ui_notify_dialog_started\(player_get_local_pc_obj\(\)\);",
+    ):
+        if not re.search(pattern, mode_set):
+            raise ValueError("The production dialog mode-stack transitions changed; update the fixture")
     game_ui = sources["ui/gameuilib.c"]
     game = sources["game/gamelib.c"]
     app = sources["main.c"]
@@ -280,6 +344,7 @@ def lifecycle_source(sources):
     game_exits = exit_table(game, {"Map": "test_map_exit", "Dialog": "test_dialog_exit"}, "\n};")
     return "\n".join([
         PREAMBLE, data, UI_STUBS, INTERCEPT,
+        functions(intgame, "intgame_dialog_begin", "intgame_dialog_end"),
         functions(ui, "dialog_ui_init", "dialog_ui_exit", "dialog_ui_is_in_dialog",
                   "sub_567420", "dialog_ui_start_dialog", "dialog_ui_end_dialog", "sub_5679C0",
                   "dialog_ui_is_local_pc_in_dialog", "dialog_ui_notify_dialog_ended",
@@ -365,7 +430,7 @@ class DialogShutdown(unittest.TestCase):
     def setUpClass(cls):
         sources = {name: (SOURCE / name).read_text(encoding="utf-8") for name in (
             "ui/dialog_ui.c", "ui/tb_ui.c", "ui/gameuilib.c", "game/dialog.c",
-            "game/ui.c", "game/gamelib.c", "main.c",
+            "game/ui.c", "game/gamelib.c", "ui/intgame.c", "main.c",
         )}
         scratch = tempfile.TemporaryDirectory(prefix="arcanum-dialog-shutdown-")
         cls.addClassCleanup(scratch.cleanup)
@@ -390,14 +455,23 @@ class DialogShutdown(unittest.TestCase):
     def test_dialog_ended_normally(self):
         self.check_case("normal", 1)
 
-    def test_live_dialog_released_before_dialog_library_exit(self):
-        self.check_case("live", 1)
+    def test_live_dialog_then_player_destroyed_after_table_exit(self):
+        self.check_case("live-player", 1)
+
+    def test_live_dialog_then_npc_destroyed_after_table_exit(self):
+        self.check_case("live-npc", 1)
+
+    def test_duplicate_player_destruction_notifies_twice_but_releases_once(self):
+        self.check_case("duplicate-player", 1)
 
     def test_active_ui_notification_without_loaded_dialog(self):
         self.check_case("notify-only", 0)
 
     def test_suspended_ui_still_owns_the_loaded_file(self):
         self.check_case("suspended", 1)
+
+    def test_pause_resume_then_normal_close_releases_once(self):
+        self.check_case("pause-resume-close", 1)
 
     def test_notification_after_shutdown_is_ignored(self):
         self.check_case("late-notify", 0)
