@@ -75,6 +75,14 @@ but its old entries have no timestamps. File modification time only dates the
 last write; it cannot timestamp every entry. Prefer the new event journal for
 correlation. Ordinary SDL/TIG debug output is not automatically a persistent log.
 
+The legacy sector log and `ArcanumModern/world-updates/errors.log` each
+keep an active segment of at most 1 MiB and one `.previous.log` segment.
+They rotate before appending a line that would cross the limit. A pre-existing
+oversized log is retained as the first previous segment after upgrade. If the
+diagnostic cannot be written or rotated, normal game logic continues; the
+existing debug messages are unchanged. `Save/WorldUpdates/updates.log` is
+not affected.
+
 ## Crash reports are separate
 
 On Windows, `ArcanumModern/game-process.log` records the engine executable's
