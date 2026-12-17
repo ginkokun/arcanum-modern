@@ -76,7 +76,7 @@ def inventory(ui=UI):
             pair = PAIR.match(source, match.end())
             if pair:
                 add(pair[1], pair.start(1))
-            elif not source.startswith(('const char* fr,const char* en)', *indirect.get(name, ())), match.end()):
+            elif not source.startswith(('const char* fr,const char* en)', 'const char* fr, const char* en)', *indirect.get(name, ())), match.end()):
                 raise ValueError('unindexed-call:%s:%d' % (name, source.count('\n', 0, match.start()) + 1))
 
         if name in ('modern_keys.inc', 'modern_combat.inc'):
