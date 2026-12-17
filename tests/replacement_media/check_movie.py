@@ -13,16 +13,16 @@ frames = 120
 start = 48 + 4 * frames
 
 
-def bink(width=16, height=16, packet_size=16, lead_audio=None):
+def bink(width=16, height=16, packet_size=16, lead_audio=None, audio_rate=8000, every_frame=False, audio_from=0):
     packets = []
-    audio_header = b"" if lead_audio is None else struct.pack("<IHHI", 1920, 8000, 0, 0)
+    audio_header = b"" if lead_audio is None else struct.pack("<IHHI", 1920, audio_rate, 0, 0)
     first_offset = start + len(audio_header)
     offsets = []
     length = first_offset
     for frame in range(frames):
         # BIKk: three 32-bit aligned filled YUV420 planes.
         planes = struct.pack("<4I", 0, 1 | ((40 + frame % 160) << 1), 257, 257)
-        audio = b"" if frame else lead_audio
+        audio = lead_audio if (frame >= audio_from if every_frame else not frame) else b""
         audio_prefix = b"" if lead_audio is None else struct.pack("<I", len(audio)) + audio
         packet = audio_prefix + planes + bytes(packet_size - len(planes))
         offsets.append(length | 1)
@@ -48,7 +48,7 @@ def run(case, data, mode=None, off=False):
         if case == "large_trailing":
             with target.open("ab") as handle:
                 handle.truncate(513 * 1024 * 1024)
-        if case == "stock":
+        if case == "stock" or case.endswith("_stock"):
             (root / "synthetic-archive-start").write_bytes(data)
         if case == "replace_path":
             (root / "synthetic-second.bik").write_bytes(b"not the verified input")
@@ -128,3 +128,25 @@ assert r["original_starts"] == r["stock_opens"] == 1 and r["original_frames"] ==
 r = run("replace_path", valid)
 assert r["replacement_opens"] == 1 and r["replacement_frames"] == frames, r
 assert r["original_starts"] == r["refusals"] == 0, r
+
+# MRV-849: one 480-sample block per 1/30 s frame (mono 14.4 kHz), audio device
+# modelled on the probe clock. A 2 s main-thread stall exceeds the queued audio.
+frame_ms = 1000 / 30
+synced = bink(lead_audio=struct.pack("<I", 1920) + bytes(72), audio_rate=14400, every_frame=True)
+for path in ("replacement", "stock"):
+    for kind in ("steady", "pause", "stall"):
+        r = run(f"sync_{kind}_{path}", synced, off=path == "stock")
+        assert r["replacement_frames" if path == "replacement" else "original_frames"] == frames, r
+        assert not r["refusals"] and abs(r["audio_put_ms"] - frames * frame_ms) < 0.01, r
+        assert r["skew_before_max_ms"] <= frame_ms and r["audio_truncated_ms"] <= frame_ms, r
+        assert r["resync_logs"] == (kind == "stall"), r
+        if kind != "steady":
+            assert r["skew_after_1s_samples"] > 0 and r["skew_after_1s_max_ms"] <= frame_ms, r
+
+# Audio whose first block arrives after the first picture starts from that moment.
+late = bink(lead_audio=struct.pack("<I", 1920) + bytes(72), audio_rate=14400, every_frame=True, audio_from=10)
+for path in ("replacement", "stock"):
+    r = run(f"sync_late_{path}", late, off=path == "stock")
+    assert r["replacement_frames" if path == "replacement" else "original_frames"] == frames, r
+    assert not r["refusals"] and not r["resync_logs"] and r["audio_truncated_ms"] <= frame_ms, r
+    assert abs(r["audio_put_ms"] - (frames - 10) * frame_ms) < 0.01, r
