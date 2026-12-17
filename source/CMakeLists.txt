@@ -421,6 +421,18 @@ if(Python3_Interpreter_FOUND)
     if(UNIX)
         target_link_libraries(check-replacement-media PRIVATE m)
     endif()
+    # Production icon cache from modern_ui.c on the pinned SDL3 (MRV-848).
+    set(icon_cache_include "${CMAKE_CURRENT_BINARY_DIR}/ui_icon_cache.inc")
+    add_custom_command(OUTPUT "${icon_cache_include}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tests/ui_icon_cache/extract.py" "${icon_cache_include}"
+        DEPENDS "../tests/ui_icon_cache/extract.py" "src/ui/modern_ui.c"
+        VERBATIM)
+    add_executable(check-ui-icon-cache EXCLUDE_FROM_ALL "../tests/ui_icon_cache/probe.c" "${icon_cache_include}")
+    target_include_directories(check-ui-icon-cache PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(check-ui-icon-cache PRIVATE SDL3::SDL3)
+    if(UNIX)
+        target_link_libraries(check-ui-icon-cache PRIVATE m)
+    endif()
 endif()
 
 add_executable(check-name-input EXCLUDE_FROM_ALL "../tools/check-name-input.c")

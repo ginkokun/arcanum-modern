@@ -591,14 +591,16 @@ static void art_frame_begin(void)
     art_frame++;
 }
 
-/* Release the least recently used entry not used in the current frame;
- * with png_only, only an HD replacement. Pointers into arts[] are only valid
- * until the next art_get(). */
+/* Release the least recently used entry not used in the current frame. With
+ * png_only, release only an HD replacement also unused in the previous frame:
+ * replacing a visible HD icon would make it reload, and so on. Pointers into
+ * arts[] are only valid until the next art_get(). */
 static bool art_evict(bool png_only)
 {
+    Uint64 keep = png_only ? art_frame - 1 : art_frame;
     int victim = -1;
     for (int i = 0; i < art_count; i++) {
-        if (arts[i].used == art_frame || (png_only && !arts[i].png_bytes)) continue;
+        if (arts[i].used >= keep || (png_only && !arts[i].png_bytes)) continue;
         if (victim < 0 || arts[i].used < arts[victim].used) victim = i;
     }
     if (victim < 0) {
@@ -625,7 +627,7 @@ static bool art_png_room(void)
 {
     if (art_png_bytes + 256 * 256 * 4 <= 16 * 1024 * 1024) return true;
     for (int i = 0; i < art_count; i++)
-        if (arts[i].png_bytes && arts[i].used != art_frame) return true;
+        if (arts[i].png_bytes && arts[i].used < art_frame - 1) return true;
     return false;
 }
 
@@ -684,7 +686,7 @@ static ArtTexture* art_get(tig_art_id_t id)
     for (int i = 0; i < art_count; i++)
         if (arts[i].id == id) {
             /* Retry HD for a budget stand-in not drawn this frame, once the
-             * budget has room or an HD entry can be reclaimed. */
+             * budget has room or an HD entry can be released. */
             if (!arts[i].png_retry || arts[i].used == art_frame || !art_png_room()) {
                 arts[i].used = art_frame;
                 return &arts[i];

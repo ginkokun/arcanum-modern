@@ -54,7 +54,7 @@ foreach(name IN ITEMS
     save_delete save_diagnostics save_menu save_rename scheme_balance script_native_actions scroll_cast
     shared_turns sheet_labels sheet_navigation tactical_camera tactical_combat
     tactical_object_lifetime text_overlay townmap_fog_cache tutorial_content tutorial_start uap_compat
-    uap_overlays uap_startup ui_catalogue ui_icon_cache ui_localization wall_union windows_full_package windows_setup
+    uap_overlays uap_startup ui_catalogue ui_localization wall_union windows_full_package windows_setup
     world_bubbles world_route world_update_gui world_updates world_zoom
     worlded_windows_package written_books
 )
@@ -97,6 +97,9 @@ worlded_test(worlded_update_export worlded-update-export-check)
 worlded_test(script_editor script-editor-check -platform offscreen)
 
 python_test(engine tests/test_launcher_ui.py "${ENGINE_DIR}/renaissance-launcher-ui")
+python_test(engine tests/test_ui_icon_cache.py "${ENGINE_DIR}/check-ui-icon-cache")
+register_test(hd "tests/test_ui_icon_cache.py:hd" "${Python3_EXECUTABLE}" -B
+    "${root}/tests/test_ui_icon_cache.py" "${HD_DIR}/check-ui-icon-cache")
 
 # Save and trace checks require an empty disposable working directory, even
 # on the second invocation. Use the same isolation for every native check.
