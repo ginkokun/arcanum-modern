@@ -270,6 +270,9 @@ void tig_video_set_overlay(void (*draw)(SDL_Renderer*))
 }
 
 #include "hd_publish.inc"
+#ifndef ARC_HD_SLICE
+#include "world_copy.inc"
+#endif
 #ifdef ARC_BENCH_SCENARIO_LINUX
 void bench_scenario_graphics(BenchScenarioCounts* counts)
 {
@@ -299,8 +302,16 @@ int tig_video_flip(void)
     (void)bench_stage(BS_FINAL);
     bench_upload(surface->w, surface->h, surface->pitch, surface->format, updated);
 
+    /* Overlays leave their last draw colour on the renderer. */
+    SDL_SetRenderDrawColor(tig_video_state.renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
     SDL_RenderClear(tig_video_state.renderer);
-    SDL_RenderTexture(tig_video_state.renderer, tig_video_state.texture, NULL, NULL);
+    /* At fractional scales even a full logical rectangle can be truncated
+     * by the software renderer (e.g. 1670 * (1920 / 1670) < 1920).
+     * Copy the world in output pixels, then restore logical input/overlays. */
+    if (!world_copy(tig_video_state.renderer, tig_video_state.texture)) {
+        BENCH_END(parent);
+        return TIG_ERR_GENERIC;
+    }
 #endif
 
     /* Native-resolution slides participate in the engine fade, unlike HUD text. */
@@ -1585,12 +1596,23 @@ int tig_video_resize_logical(int width, int height)
         SDL_DestroySurface(surface); SDL_DestroyTexture(texture);
         return TIG_ERR_GENERIC;
     }
-    if (!SDL_SetRenderLogicalPresentation(tig_video_state.renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
+#ifdef ARC_HD_SLICE
+    /* HD publication requires the letterboxed presentation (hd_publish.inc). */
+    SDL_RendererLogicalPresentation presentation = SDL_LOGICAL_PRESENTATION_LETTERBOX;
+#else
+    /* The world raster follows the window aspect, rounded to whole pixels.
+     * Letterboxing that rounding error can expose a row or column of clear
+     * colour. Use the same full output for drawing and input conversion. */
+    SDL_RendererLogicalPresentation presentation = SDL_LOGICAL_PRESENTATION_STRETCH;
+#endif
+    if (!SDL_SetRenderLogicalPresentation(tig_video_state.renderer, width, height, presentation)) {
         SDL_DestroySurface(surface); SDL_DestroyTexture(texture);
         return TIG_ERR_GENERIC;
     }
     hd_targets_configure(0, 0);
-#ifdef ARC_HD_SLICE
+#ifndef ARC_HD_SLICE
+    world_copy_rearm();
+#else
     hd_release_texture();
     hd_target_release(tig_video_state.surface);
     recovery = (struct HdRecovery) { 0 };

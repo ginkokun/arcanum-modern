@@ -100,6 +100,10 @@ int main(void){
     for(int i=0;i<=KB_SORT;i++)fprintf(f,"%d=%d\n",i,i==KB_INVENTORY?(SDL_SCANCODE_A|KEY_SHIFT):key_legacy_defaults[i]);
     fclose(f);key_load();assert(key_binding[KB_INVENTORY]==(SDL_SCANCODE_A|KEY_SHIFT));
     assert(key_binding[KB_COMBAT]==(SDL_SCANCODE_SPACE|KEY_SHIFT) && key_binding[KB_LAST]==0);
+    /* A player who already uses Space keeps it. The HUD switch stays available. */
+    f=fopen("modern-ui/keys.ini","w");assert(f);
+    fprintf(f,"version=2\n%d=%d\n",KB_END,SDL_SCANCODE_SPACE);fclose(f);
+    key_load();assert(key_binding[KB_END]==SDL_SCANCODE_SPACE && !key_binding[KB_MODE]);
     /* Logical menu letters follow AZERTY; camera directions retain physical WASD. */
     assert(remove("modern-ui/keys.ini")==0);azerty=true;key_load();
     assert(key_binding[KB_LAST]==(SDL_SCANCODE_Q|KEY_SHIFT));
@@ -108,6 +112,33 @@ int main(void){
     assert(key_binding[KB_SPELLS]==51);
     assert(key_assign(KB_SPELLS,51));key_load();assert(key_binding[KB_SPELLS]==51);
     azerty=false;
+#ifdef ARC_HD_SLICE
+    /* Slot 18 keeps upstream's meaning; the HD toggle has its own named entry. */
+    assert(KB_MODE==18 && KB_GRAPHICS==19 && KB_COUNT==20);
+    f=fopen("modern-ui/keys.ini","w");assert(f);fprintf(f,"version=2\n18=%d\n",SDL_SCANCODE_V);fclose(f);
+    key_load();assert(key_binding[KB_MODE]==SDL_SCANCODE_V && !key_binding[KB_GRAPHICS]);
+    f=fopen("modern-ui/keys.ini","w");assert(f);fprintf(f,"version=2\n19=%d\n",SDL_SCANCODE_Y);fclose(f);
+    key_load();assert(!key_binding[KB_GRAPHICS] && key_binding[KB_MODE]==SDL_SCANCODE_SPACE);
+    assert(key_assign(KB_GRAPHICS,SDL_SCANCODE_X));
+    f=fopen("modern-ui/keys.ini","r");assert(f);bool named=false;
+    while(fgets(line,sizeof(line),f)){assert(strncmp(line,"19=",3));named|=atoi(line+11)==SDL_SCANCODE_X && !strncmp(line,"classic_hd=",11);}
+    fclose(f);assert(named);
+    memset(key_binding,0,sizeof(key_binding));key_load();assert(key_binding[KB_GRAPHICS]==SDL_SCANCODE_X && key_binding[KB_MODE]==SDL_SCANCODE_SPACE);
+    assert(!key_assign(KB_GRAPHICS,SDL_SCANCODE_SPACE)); /* Already the combat mode switch. */
+    /* classic_hd= colliding with a saved slot drops only the HD toggle. */
+    f=fopen("modern-ui/keys.ini","w");assert(f);
+    fprintf(f,"version=2\n0=%d\n5=%d\nclassic_hd=%d\n",SDL_SCANCODE_B,SDL_SCANCODE_Z,SDL_SCANCODE_B);fclose(f);
+    key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_B && key_binding[KB_SKILLS]==SDL_SCANCODE_Z && !key_binding[KB_GRAPHICS]);
+    f=fopen("modern-ui/keys.ini","w");assert(f);
+    fprintf(f,"version=2\n5=%d\nclassic_hd=%d\n",SDL_SCANCODE_Z,SDL_SCANCODE_I);fclose(f); /* Default inventory key. */
+    key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_SKILLS]==SDL_SCANCODE_Z && !key_binding[KB_GRAPHICS]);
+#else
+    /* Without HD the file is upstream's: version plus slots 0..18 only. */
+    assert(KB_COUNT==19 && remove("modern-ui/keys.ini")==0);key_load();key_save();
+    f=fopen("modern-ui/keys.ini","r");assert(f);int rows=0;
+    while(fgets(line,sizeof(line),f)){assert(!strstr(line,"classic_hd"));rows++;}
+    fclose(f);assert(rows==1+19);
+#endif
     notebook_sync();assert(tracked_quest==-1 && !map_memo_count);
     tracked_quest=1024;journal_marks[journal_mark_count++]=(JournalMark){1,1024};
     map_memos[map_memo_count++]=(MapMemo){.mode=2,.map=504,.townmap=17,.x=120,.y=-53,.text="Entrée derrière l’église"};
@@ -122,7 +153,8 @@ int main(void){
     puts("PASS: conflicts, reserved keys, rebinding/unbinding round-trip, corrupt-file fallback and per-character UTF-8 notes");
 }
 '''
-with tempfile.TemporaryDirectory(prefix='arcanum-preferences-') as d:
-    p=Path(d);(p/'test.c').write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Wno-unused-variable',str(p/'test.c'),'-o',str(p/'test')],check=True)
-    subprocess.run([str(p/'test')],cwd=p,check=True)
+for flags in ([],['-DARC_HD_SLICE']):
+    with tempfile.TemporaryDirectory(prefix='arcanum-preferences-') as d:
+        p=Path(d);(p/'test.c').write_text(code)
+        subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Wno-unused-variable',*flags,str(p/'test.c'),'-o',str(p/'test')],check=True)
+        subprocess.run([str(p/'test')],cwd=p,check=True)

@@ -86,6 +86,18 @@ Download the package for your platform from
 Installation preserves the original executable, saved games and personal settings.
 Back up your saves before changing engines or installing game patches.
 
+### Optional language packs
+
+Open **Languages** in the launcher to browse installed and available packs.
+**Refresh** checks the maintained catalogue. **Install** or **Update** downloads
+the selected release. **Select** activates an installed pack for this game folder.
+To import a ZIP offline, place it in `modern-ui/language-packs/`, use the arrows
+to find the ZIP and choose **Import**, then select its language. Installed packs
+work offline. **Automatic** follows the installed edition, including a previous
+Spanish installation. **Disabled** returns to the underlying game. To uninstall
+a pack, select it and press **Remove** twice. The original game and saves stay
+in place. See the [translator guide](https://github.com/adraenor/arcanum-modern/blob/main/docs/language-packs.md).
+
 ### Russian, Ukrainian and other community translations
 
 Install the translation separately. The launcher and Renaissance-specific menus
@@ -159,16 +171,11 @@ folder. **Play now** remains available.
   for **UAP 2.0.2 Base + Race Mod with hotfixes 1.2.0**, using the original English text. An existing
   UAP installation is detected and kept. Manual installation remains available
   for additional components. See [installation and restoration](docs/uap.md).
-- **Spanish** is available for eligible English game files. On Spanish-speaking
-  systems the launcher offers Clan DLAN V3 with Renaissance, UAP and hotfix
-  text in Spanish. Select **ES** in the launcher to request it manually.
-  Reopen the launcher if you already have the Renaissance UAP. Choose
-  **Instalar en español** for the full download (about 527 MB) or just the V3
-  translation (about 42 MB) if the English Renaissance UAP and hotfixes 1.2.0
-  are active. Voices keep their original language. A previous manual V3
-  installation may require a separate clean English copy. To return to English,
-  close the game and rename `modern-ui/uap-en/active/hotfix/spanish` to
-  `spanish.off`. See [instalación en español](docs/uap-es.md).
+- **Spanish** requires the English Renaissance UAP 2.0.2 with Hotfixes 1.2.0.
+  Open **Languages**, use the arrows to find **Español**, then choose **Install**.
+  The launcher verifies the [Spanish release](https://github.com/adraenor/arcanum-renaissance-spanish-pack/releases)
+  and selects it for the next launch. Voices keep their original language.
+  See [instalación en español](docs/uap-es.md).
 - Recognized existing UAP 2.0.2 installations receive a separate optional offer
   for [Dergash’s UAP hotfixes](https://github.com/Dergash/arcanum-uap-hotfixes),
   with original English text or a French adaptation. Conflicting game data is
@@ -191,6 +198,7 @@ Existing custom bindings are preserved.
 | Ready / unready weapons | R |
 | Last active shortcut | Shift + A |
 | Called shot: head / arms / legs (hold while attacking) | QWERTY key positions `,` / `.` / `/` (`;` / `:` / `!` on AZERTY) |
+| Switch between real-time and turn-based combat | Space |
 | End turn | E |
 | Move character (follow camera) or pan (free camera) | WASD positions, ZQSD on AZERTY. Arrow keys also pan in free mode. |
 | Zoom game view, travel map, local map or continent map | Mouse wheel over the world or map |
@@ -210,12 +218,17 @@ Existing custom bindings are preserved.
   Click the portrait again, **Player**, or right-click the world to return to
   your main character. Right-click a familiar’s portrait to have it wait, follow again,
   or dismiss it permanently. Dismissal frees the slot for a new familiar.
-- **Combat:** select an available ally in the initiative bar to act. Allies
+- **Combat** starts in turn-based mode by default. Press **Space** or click
+  **Real Time** to control your character while companions fight on their own.
+  Press **Space** again or click **Turn Based** to stop the action and rebuild
+  the turn order. The selected mode carries over to the next fight and is saved
+  with your game.
+- In **turn-based combat**, select an available ally in the initiative bar to act. Allies
   with consecutive turns can switch while they have action points. **End turn**
   finishes the selected character; enemies act after the group finishes.
   Left-click doors, containers and scenery to interact with them, including during combat.
   Hold **Alt** while clicking to attack them.
-  Use **Companions: auto / manual** beside the combat log to let companions act automatically
+  Use **Auto allies / Manual allies** beside the combat log to let companions act automatically
   or take manual control again. Your character remains under manual control.
   Changes wait for the current companion action to finish and preserve remaining
   action points. The choice carries over to subsequent combats and is preserved
@@ -262,7 +275,13 @@ follow the connected controller's face-button labels.
 | Start / Options; Back / View | Pause menu; journal |
 
 Tilt the left stick slightly to walk or fully to run. Use the right stick to activate the cursor (for combat targets and action-point previews); moving the left stick returns to direct character control.
-Press A to interact with objects or NPCs in front of you. Hold RB to open the quick-access wheel (Character, Journal, Map, Inventory, Skills, Spells, Schematics, Rest, Fate Points).
+Press A to interact with objects or NPCs in front of you. Point at a companion’s portrait with the right stick and press Y to open their orders. Hold RB to open the quick-access wheel (Character, Journal, Map, Inventory, Skills, Spells, Schematics, Rest, Fate Points).
+
+Choose **Keyboard / mouse** or **Gamepad** when starting or replaying the
+island tutorial. The lessons keep your selection even if you use a trackpad.
+In the gamepad tutorial, **Back / View** skips an optional lesson. Press
+**D-pad up** to open the journal. Search and map notes accept text from
+the on-screen keyboard. On Steam Deck, press **Steam + X** to open it.
 
 On Steam Deck, use a Steam Input **Gamepad** layout so the game receives controller
 events. Keyboard/mouse layouts continue to use the keyboard controls instead.
@@ -371,8 +390,10 @@ no original game data in its standard packages.
   [source](https://github.com/SCARaw/Arcanum-Item-Description-Project),
   [MIT license](resources/aid/LICENSE.txt).
 - **Spanish translation** by Clan DLAN, with the V3 adaptation by L@Zar0.
-  Renaissance [downloads the original archive](docs/uap-es.md) on request
-  and builds the Spanish text pack locally.
+  Renaissance contributors adapted the translation for UAP and Dergash Hotfixes
+  and translated the new interface and campaign content. The [Spanish pack
+  repository](https://github.com/adraenor/arcanum-renaissance-spanish-pack)
+  includes the original notices and source checksums.
 - **Noto fonts**: [SIL Open Font License](game/modern-ui/FONT-LICENSE.txt).
 - **FFmpeg**: LGPL 2.1 or later. Runtime packages include license notices;
   matching dependency sources and build scripts are distributed as separate
@@ -387,3 +408,7 @@ Thanks to [OliverCooperMirror](https://github.com/OliverCooperMirror),
 [Seldon24](https://www.reddit.com/user/Seldon24),
 [LazarusHimself](https://www.reddit.com/user/LazarusHimself) and [SCARaw](https://www.reddit.com/user/SCARaw/) for helping find bugs
 and suggesting new features.
+
+## Contribute a translation
+
+[Create a language pack repository, publish your ZIP and open a pull request to add it to the launcher](https://github.com/adraenor/arcanum-modern/blob/main/docs/language-packs.md).

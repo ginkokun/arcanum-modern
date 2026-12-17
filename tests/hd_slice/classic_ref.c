@@ -113,9 +113,10 @@ static bool upload(SDL_Texture* texture, const SDL_Rect* rect, const void* pixel
     CHECK(base); rgb("D0",base); SDL_DestroySurface(base);
     return SDL_UpdateTexture(texture,rect,pixels,pitch);
 }
+static bool last_present_ok;
 static bool present(SDL_Renderer* renderer) {
     ++present_count;
-    if (work_test) return SDL_RenderPresent(renderer);
+    if (work_test) return last_present_ok = SDL_RenderPresent(renderer);
     SDL_Surface* s=SDL_RenderReadPixels(renderer,NULL); CHECK(s);
     rgb("F",s); SDL_DestroySurface(s); return SDL_RenderPresent(renderer);
 }
@@ -147,6 +148,15 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #include "hd_publish.inc"
 #ifdef ARC_HD_SLICE
 #include "hd_static.inc"
+#else
+#include "world_copy_faults.inc"
+/* The fault macros apply to world_copy.inc only. */
+#include "world_copy.inc"
+#undef SDL_SetRenderLogicalPresentation
+#undef SDL_GetRenderLogicalPresentation
+#undef SDL_RenderTexture
+#undef SDL_GetRenderLogicalPresentationRect
+#undef SDL_GetCurrentRenderOutputSize
 #endif
 /* Minimal NPC turn: only the successful debit path is expected. */
 #include "game/combat.h"
@@ -169,9 +179,19 @@ void combat_turn_based_next_subturn(void) { abort(); }
 #include "publish.inc"
 #include "tactical_resize.inc"
 #include "target.inc"
+#else
+#include "world_copy_probe.inc"
 #endif
 
 int main(int argc, char** argv) {
+    if (argc == 2 && !strcmp(argv[1], "worldcopy")) {
+#ifdef ARC_HD_SLICE
+        puts("SKIP: world copy is not compiled into HD builds");
+#else
+        test_world_copy();
+#endif
+        return 0;
+    }
     work_test=argc==2 && !strcmp(argv[1],"work");
     pixel_fault=argc==2 && !strcmp(argv[1],"pixel"); pick_fault=argc==2 && !strcmp(argv[1],"pick");
     static uint32_t padded[HEIGHT][WIDTH+2];

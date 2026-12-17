@@ -13,6 +13,7 @@ code = r'''
 #include <stdbool.h>
 #include <stdio.h>
 #include "game/highres_config.h"
+#define world_zoom_log(...) ((void)0)
 static int zoom_base_width, zoom_base_height, zoom_failed_width, zoom_failed_height, actual_w=800, actual_h=600;
 static int output_w=1728, output_h=1084, calls;
 static float world_zoom=1, zoom_factor=1, zoom_anchor_x=.5f, zoom_anchor_y=.5f;

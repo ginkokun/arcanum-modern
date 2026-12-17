@@ -45,7 +45,7 @@ foreach(name IN ITEMS
     inventory_transfer_all keyboard_capture line_clipping linux_package
     localization_baseline lock_states macos_package maintained_spells manual_companion
     map_archive map_cache_residency map_camera map_coordinates map_fog map_local_input
-    map_native_notes map_notes map_route map_travel menu_feedback mes_bounds
+    map_native_notes map_notes map_route map_travel menu_feedback mes_bounds modern_progression_file
     module_repositories native_layout nested_followers notebook_map_scope
     object_combat_exit options_controls party_combat party_distance party_grouping
     party_hotkeys party_transitions path_capacity pathfinding play_qol portrait_catalogue
@@ -55,7 +55,7 @@ foreach(name IN ITEMS
     shared_turns sheet_labels sheet_navigation tactical_camera tactical_combat
     tactical_object_lifetime text_overlay townmap_fog_cache tutorial_content tutorial_start uap_compat
     uap_overlays uap_startup ui_catalogue ui_localization wall_union windows_full_package windows_setup
-    world_bubbles world_route world_update_gui world_updates world_zoom
+    world_bubbles world_copy world_route world_update_gui world_updates world_zoom
     worlded_windows_package written_books
 )
     python_test(standalone "tests/test_${name}.py")
