@@ -189,6 +189,35 @@ class WorldEdTests(unittest.TestCase):
         result = json.loads(self.run_cli('inspect', path, 'mes/example.mes').stdout)
         self.assertEqual(result['entries'], [{'id': 1, 'text': 'ok'}])
 
+    def test_loose_keys_compose_before_cp1252(self):
+        import unicodedata
+        # Both root and data/ lookups must read the actual, possibly NFD, path.
+        for folder in ('art', 'data/art'):
+            (self.root / folder).mkdir(parents=True)
+            self.file(folder + '/e\u0301preuve.art', folder.encode())
+            self.assertEqual(self.run_cli('read', self.root, 'art/épreuve.art').stdout, folder)
+        self.assertEqual(json.loads(self.run_cli('catalog', self.root).stdout)['sources'], 2)
+
+        expected = {'art/épreuve.art'}
+        for byte in range(1, 256):
+            char = bytes([byte]).decode('cp1252', errors='ignore')
+            nfd = unicodedata.normalize('NFD', char)
+            if nfd != char:
+                self.file(f'art/{byte}-{nfd}.art', b'x')
+                expected.add(f'art/{byte}-{char}.art')
+        rows = self.run_cli('catalog', self.root).stdout.splitlines()
+        self.assertEqual({json.loads(row)['path'] for row in rows}, expected)
+        self.file('art/x\u0301.art', b'x')
+        self.assertIn('CP1252', self.run_cli('catalog', self.root, ok=False).stderr)
+
+    def test_ambiguous_loose_keys(self):
+        (self.root / 'art').mkdir()
+        self.file('art/e\u0301.art', b'one')
+        if (self.root / 'art/é.art').exists():
+            self.skipTest('Filesystem aliases canonical spellings')
+        self.file('art/é.art', b'two')
+        self.assertIn('Ambiguous', self.run_cli('catalog', self.root, ok=False).stderr)
+
     def test_managed_overlays_require_activation_and_follow_runtime_order(self):
         game = self.root / 'managed'; game.mkdir()
         def dat(path, value):

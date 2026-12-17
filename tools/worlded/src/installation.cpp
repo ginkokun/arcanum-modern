@@ -2,8 +2,10 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <map>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 
 namespace worlded {
 namespace fs = std::filesystem;
@@ -11,6 +13,50 @@ namespace {
 std::string lower(std::string value) {
     for (char& c : value) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     return value;
+}
+// The CLI also indexes loose files and has no Qt dependency. Only their virtual
+// names need NFC: macOS may enumerate decomposed names, but I/O needs the
+// original path. No CP1252 character decomposes into more than a base + one mark.
+std::string loose_name(const fs::path& relative, std::map<std::string, bool>& layer) {
+    auto key = relative.generic_u8string();
+    // Unicode 15.0 canonical mappings: singleton aliases of CP1252 characters
+    // and their marks first, then all nontrivial NFD pairs for CP1252.
+    static constexpr struct { std::string_view from, to; } forms[] = {
+        {u8"\u0340", u8"\u0300"}, {u8"\u0341", u8"\u0301"},
+        {u8"\u037e", ";"}, {u8"\u0387", u8"·"}, {u8"\u1fef", "\x60"},
+        {u8"\u1ffd", u8"´"}, {u8"\u212a", "K"}, {u8"\u212b", u8"Å"},
+        {u8"A\u0300", u8"À"}, {u8"E\u0300", u8"È"}, {u8"I\u0300", u8"Ì"}, {u8"O\u0300", u8"Ò"},
+        {u8"U\u0300", u8"Ù"}, {u8"a\u0300", u8"à"}, {u8"e\u0300", u8"è"}, {u8"i\u0300", u8"ì"},
+        {u8"o\u0300", u8"ò"}, {u8"u\u0300", u8"ù"}, {u8"A\u0301", u8"Á"}, {u8"E\u0301", u8"É"},
+        {u8"I\u0301", u8"Í"}, {u8"O\u0301", u8"Ó"}, {u8"U\u0301", u8"Ú"}, {u8"Y\u0301", u8"Ý"},
+        {u8"a\u0301", u8"á"}, {u8"e\u0301", u8"é"}, {u8"i\u0301", u8"í"}, {u8"o\u0301", u8"ó"},
+        {u8"u\u0301", u8"ú"}, {u8"y\u0301", u8"ý"}, {u8"A\u0302", u8"Â"}, {u8"E\u0302", u8"Ê"},
+        {u8"I\u0302", u8"Î"}, {u8"O\u0302", u8"Ô"}, {u8"U\u0302", u8"Û"}, {u8"a\u0302", u8"â"},
+        {u8"e\u0302", u8"ê"}, {u8"i\u0302", u8"î"}, {u8"o\u0302", u8"ô"}, {u8"u\u0302", u8"û"},
+        {u8"A\u0303", u8"Ã"}, {u8"N\u0303", u8"Ñ"}, {u8"O\u0303", u8"Õ"}, {u8"a\u0303", u8"ã"},
+        {u8"n\u0303", u8"ñ"}, {u8"o\u0303", u8"õ"}, {u8"A\u0308", u8"Ä"}, {u8"E\u0308", u8"Ë"},
+        {u8"I\u0308", u8"Ï"}, {u8"O\u0308", u8"Ö"}, {u8"U\u0308", u8"Ü"}, {u8"Y\u0308", u8"Ÿ"},
+        {u8"a\u0308", u8"ä"}, {u8"e\u0308", u8"ë"}, {u8"i\u0308", u8"ï"}, {u8"o\u0308", u8"ö"},
+        {u8"u\u0308", u8"ü"}, {u8"y\u0308", u8"ÿ"}, {u8"A\u030a", u8"Å"}, {u8"a\u030a", u8"å"},
+        {u8"S\u030c", u8"Š"}, {u8"Z\u030c", u8"Ž"}, {u8"s\u030c", u8"š"}, {u8"z\u030c", u8"ž"},
+        {u8"C\u0327", u8"Ç"}, {u8"c\u0327", u8"ç"},
+    };
+    bool composed = false;
+    if (std::any_of(key.begin(), key.end(), [](unsigned char c) { return c >= 128; })) {
+        for (const auto& form : forms) {
+            for (auto pos = key.find(form.from); pos != std::string::npos;
+                 pos = key.find(form.from, pos + form.to.size())) {
+                key.replace(pos, form.from.size(), form.to);
+                composed = true;
+            }
+        }
+    }
+    auto name = resource_name(utf8_cp1252(key));
+    // Fail closed on new collisions within one layer, not ordinary overrides.
+    auto [existing, inserted] = layer.emplace(name, composed);
+    if (!inserted && (composed || existing->second))
+        throw std::runtime_error("Ambiguous normalized loose resource name");
+    return name;
 }
 fs::path child(const fs::path& root, const std::string& name) {
     if (fs::is_directory(root)) for (const auto& p : fs::directory_iterator(root))
@@ -24,6 +70,7 @@ void Installation::add_archive(const fs::path& path) {
 }
 void Installation::add_directory(const fs::path& path) {
     if (!fs::is_directory(path)) return;
+    std::map<std::string, bool> layer;
     for (fs::recursive_directory_iterator it(path), end; it != end; ++it) {
         auto relative = it->path().lexically_relative(path);
         auto first = lower(relative.begin()->u8string());
@@ -34,7 +81,7 @@ void Installation::add_directory(const fs::path& path) {
         // Do not traverse redirected folders or saved game files.
         if (it->is_symlink()) continue;
         if (!it->is_regular_file()) continue;
-        auto name = resource_name(utf8_cp1252(relative.generic_u8string()));
+        auto name = loose_name(relative, layer);
         resources_[name].push_back({it->path(), {}, it->file_size(),{}});
     }
 }
@@ -47,9 +94,10 @@ Installation::Installation(const fs::path& game, const std::string& module) {
     for (const auto& folder : {"art", "proto", "mes", "rules", "scr", "dlg", "maps", "townmap", "worldmap"}) {
         auto directory = child(game, folder);
         if (!fs::is_directory(directory)) continue;
+        std::map<std::string, bool> layer;
         for (fs::recursive_directory_iterator it(directory), end; it != end; ++it) {
             if (it->is_symlink() || !it->is_regular_file()) continue;
-            auto name = resource_name(utf8_cp1252(it->path().lexically_relative(game).generic_u8string()));
+            auto name = loose_name(it->path().lexically_relative(game), layer);
             resources_[name].push_back({it->path(), {}, it->file_size(),{}});
         }
     }
