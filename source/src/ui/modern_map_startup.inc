@@ -59,9 +59,11 @@ static bool prepare_maps(const char* executable, bool manual)
         centered(0, failed
             ? tr("La préparation n’a pas pu se terminer.", "Preparation could not be completed.")
             : tr("Les cartes sont créées à partir de votre installation du jeu.", "Maps are generated from your installed game files."), cx, cy - 88, GOLD);
+        // clang-format off
         centered(0, failed
             ? tr("Journal : modern-ui/.map-work/generation.log", "Log: modern-ui/.map-work/generation.log")
-            : tr("Cette étape peut prendre du temps et utiliser environ 8 Go.", "This can take a while and use about 8 GB of disk space."), cx, cy - 50, MUTED);
+            : tr("5 à 10 min selon votre PC  ·  Environ 8 Go sur le disque", "5 to 10 min depending on your PC  ·  About 8 GB on disk"), cx, cy - 50, MUTED);
+        // clang-format on
         SDL_FRect track = {cx - 350, cy + 5, 700, 22};
         fill(track, (SDL_Color){7,6,4,255}); outline(track, MUTED);
         double fraction = progress.total ? (double)progress.done / progress.total : 0;

@@ -14,7 +14,7 @@ start = 48 + 4 * frames
 
 
 def bink(width=16, height=16, packet_size=16, lead_audio=None, audio_rate=8000, every_frame=False, audio_from=0,
-         count=frames):
+         count=frames, gap_start=0, gap_count=0):
     packets = []
     audio_header = b"" if lead_audio is None else struct.pack("<IHHI", 1920, audio_rate, 0, 0)
     first_offset = 48 + 4 * count + len(audio_header)
@@ -23,7 +23,8 @@ def bink(width=16, height=16, packet_size=16, lead_audio=None, audio_rate=8000, 
     for frame in range(count):
         # BIKk: three 32-bit aligned filled YUV420 planes.
         planes = struct.pack("<4I", 0, 1 | ((40 + frame % 160) << 1), 257, 257)
-        audio = lead_audio if (frame >= audio_from if every_frame else not frame) else b""
+        has_audio = frame >= audio_from and not gap_start <= frame < gap_start + gap_count
+        audio = lead_audio if (has_audio if every_frame else not frame) else b""
         audio_prefix = b"" if lead_audio is None else struct.pack("<I", len(audio)) + audio
         packet = audio_prefix + planes + bytes(packet_size - len(planes))
         offsets.append(length | 1)
@@ -55,7 +56,8 @@ def run(case, data, mode=None, off=False):
             (root / "synthetic-second.bik").write_bytes(b"not the verified input")
         receipt = json.loads(subprocess.check_output([probe, mode or case], cwd=root, timeout=8))
         if data is not None:
-            assert (target.stat().st_size != len(data)) == (case in ("late_cut", "replace_path", "large_trailing"))
+            assert (target.stat().st_size != len(data)) == (
+                case in ("late_cut", "replace_path", "large_trailing", "sync_late_cut_audio_replacement"))
         print(json.dumps({"case": case, **receipt}))
         return receipt
 
@@ -98,6 +100,7 @@ for case in ("blocked_stat", "blocked_open", "blocked_read", "late_ready", "late
     assert r["original_starts"] == r["refusals"] == 13 and r["replacement_frames"] == frames, r
     assert 2_000_000 <= r["timeout_us"] < 2_750_000 and r["path_checks"] == 2, r
     assert r["callback_cancelled"] == (case in ("blocked_open", "blocked_read")), r
+    assert not r["resync_logs"], r
 
 r = run("blocked_shutdown", valid)
 assert r["timeouts"] == 1 and r["busy_fallbacks"] == 12 and r["original_starts"] == 13, r
@@ -171,3 +174,43 @@ for path in ("replacement", "stock"):
     assert r["replacement_frames" if path == "replacement" else "original_frames"] == 60 * 30, r
     assert not r["refusals"] and not r["resync_logs"] and abs(r["audio_put_ms"] - 60000) < 0.01, r
     assert r["skew_before_max_ms"] <= frame_ms and r["audio_truncated_ms"] <= frame_ms, r
+
+# The core follows picture lateness, not absent audio packets.
+gapped = bink(lead_audio=struct.pack("<I", 1920) + bytes(72), audio_rate=14400, every_frame=True,
+              gap_start=45, gap_count=12)
+for path in ("replacement", "stock"):
+    off = path == "stock"
+    shown = "original_frames" if off else "replacement_frames"
+    gap = run(f"sync_gap_steady_{path}", gapped, off=off)
+    assert gap[shown] == frames and not gap["resync_logs"] and not gap["refusals"], gap
+    assert abs(gap["elapsed_ms"] - frames * frame_ms) <= frame_ms, gap
+    stalled = run(f"sync_gap_stall_{path}", gapped, off=off)
+    assert stalled[shown] == frames and stalled["resync_logs"] == 1 and not stalled["refusals"], stalled
+    assert stalled["skew_after_1s_samples"] and stalled["skew_after_1s_max_ms"] <= frame_ms, stalled
+
+    tail = run(f"sync_tail_normal_{path}", synced, off=off)
+    assert tail[shown] == frames and tail["flushes"] == 1 and not tail["tail_reason"], tail
+    assert 0 < tail["drain_ms"] <= 250 and not tail["audio_truncated_ms"], tail
+    assert tail["counted_movie"] == frames and tail["counted_final"] == 1, tail
+    for event in ("skip", "quit"):
+        r = run(f"sync_{event}_during_drain_{path}", synced, off=off)
+        assert r[shown] == frames and r["flushes"] == 1 and 10 <= r["drain_ms"] <= 16, r
+        assert r["quit_posts"] == (event == "quit") and not r["refusals"], r
+        assert r["original_starts"] == off, r
+
+    counted = run(f"sync_count_final_{path}", synced, off=off)
+    assert counted[shown] == counted["counted_movie"] == frames and counted["counted_final"] == 1, counted
+
+stuck = run("sync_tail_stuck_stock", synced, off=True)
+assert stuck["flushes"] == 1 and 250 <= stuck["drain_ms"] <= 254, stuck
+assert stuck["tail_reason"] == "drain timed out", stuck
+dead = run("sync_tail_unbound_stock", synced, off=True)
+assert not dead["flushes"] and dead["tail_reason"] == "inactive device", dead
+skipped = run("sync_playback_skip_replacement", synced)
+assert skipped["skip"] and 0 < skipped["replacement_frames"] < frames and not skipped["flushes"], skipped
+assert not skipped["original_starts"] and not skipped["refusals"], skipped
+cut_audio = bink(packet_size=32768, lead_audio=struct.pack("<I", 1920) + bytes(72),
+                 audio_rate=14400, every_frame=True)
+cut = run("sync_late_cut_audio_replacement", cut_audio)
+assert cut["late_cut"] and 0 < cut["replacement_frames"] < frames and not cut["flushes"], cut
+assert cut["original_starts"] == cut["refusals"] == 1 and cut["reason"] == "truncated", cut
