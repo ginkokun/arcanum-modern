@@ -2191,6 +2191,11 @@ bool modern_ui_confirm(const char* message)
 
 enum { OPTIONS_GAME_HELP_FOOTER = 27, OPTIONS_BACK_WIDTH = 144 };
 
+static float options_game_frame_height(float height, float top, float canvas_height)
+{
+    return fmaxf(height, fminf(height + OPTIONS_GAME_HELP_FOOTER, canvas_height - top - 8));
+}
+
 static void draw_autopick_help(const char* help, float x, float row, float width, float bottom)
 {
     // Autopick is the last row: let its reading text use the empty footer
@@ -2227,7 +2232,7 @@ static void draw_menu(void)
     float x = (canvas_w-w)/2, y = (canvas_h-h)/2;
     float frame_h = h;
     if (options && options_tab == 0) {
-        frame_h = fmaxf(h, fminf(h + OPTIONS_GAME_HELP_FOOTER, canvas_h - y - 8));
+        frame_h = options_game_frame_height(h, y, canvas_h);
     }
     frame((SDL_FRect){x,y,w,frame_h});
     centered(3, options ? menu_text(12) : "Arcanum Renaissance", canvas_w/2, y+33, GOLD);

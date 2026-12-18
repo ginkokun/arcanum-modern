@@ -20,6 +20,7 @@ def function(name):
 code = r'''
 #include <assert.h>
 #include <stdbool.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,8 +52,12 @@ static int text_scale;
 static float text_size(void) {return 20*text_scale/100.f;}
 static const SDL_Color MUTED = {1,2,3,255};
 """
-code += '\n' + function('draw_autopick_help')
-assert 'draw_autopick_help(help, ox, row, ow, y + frame_h);' in function('draw_menu')
+for name in ('options_game_frame_height', 'draw_autopick_help'):
+    code += '\n' + function(name)
+menu = function('draw_menu')
+assert 'frame_h = options_game_frame_height(h, y, canvas_h);' in menu
+assert 'frame((SDL_FRect){x,y,w,frame_h});' in menu
+assert 'draw_autopick_help(help, ox, row, ow, y + frame_h);' in menu
 
 code += r'''
 static void compare(const char* lf,const char* crlf,float width)
@@ -85,7 +90,8 @@ static void autopick_help(const char* help, float width)
     /* All eight Game options, two AI settings, cap/rate, two save
      * settings, Companions heading, then the unlimited followers row. */
     const float row=panel_top+175+(8+4+2+1)*33+40;
-    const float bottom=panel_top+830+OPTIONS_GAME_HELP_FOOTER;
+    const float bottom=panel_top+options_game_frame_height(830,panel_top,900);
+    assert(bottom<=900-8);
     const float back_x_end=x+OPTIONS_BACK_WIDTH;
     float help_right=x+width;
 
