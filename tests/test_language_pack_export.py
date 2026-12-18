@@ -44,6 +44,8 @@ aid_key = "Casts any random spell:30% chance you will be the target"
 aid_6100 = "@i43@:1-12 @i44@:3-9 (5% Chance of Fear) @i46@:20 @i28@:10 MC:20"
 aid_6100_translation = "@i43@:1-12 @i44@:3-9 (5% chance of fear) @i46@:20 @i28@:10 MC:20"
 assert check_catalogue(f"{aid_key}\tChance to target you: 30%\n".encode()) == 1
+for prose in ("30% no chance", "30% ne risque rien", "30% немає шансу"):
+    assert check_catalogue(f"{aid_key}\t{prose}\n".encode()) == 1
 assert check_catalogue(f"{aid_6100}\t{aid_6100_translation}\n".encode()) == 1
 for key, value in ((aid_6100, aid_6100_translation.replace("5%", "5")),
                    (aid_6100, aid_6100_translation.replace("@i43@", "@i44@")),

@@ -149,6 +149,16 @@ assert(!strcmp(aid_translation(&effect),"A random spell has a 30% chance to targ
 assert(!strcmp(modern_ui_translate("fallback",aid_key),aid_key));
 assert(ui_translation_count==1);
 reset_catalogue();
+const char* examples[]={"30% no chance","30% ne risque rien","30% немає шансу"};
+for (size_t i=0;i<SDL_arraysize(examples);i++) {
+    char row[256];
+    SDL_snprintf(row,sizeof(row),"%s\t%s\n",aid_key,examples[i]);
+    fixture=row;
+    assert(!strcmp(aid_translation(&effect),examples[i]));
+    assert(!strcmp(modern_ui_translate("fallback",aid_key),aid_key));
+    assert(ui_translation_count==1);
+    reset_catalogue();
+}
 
 '''
 code+=f'puts("PASS: {len(pairs)} built-in UI strings, external catalogue, format validation and fallback");\n}}\n'

@@ -713,5 +713,11 @@ fn aid_literal_percentage() -> Result<()> {
     assert!(interface(valid.replace("5% chance of fear) @i46@", "5% chance of fear) @i47@")
         .as_bytes()).is_err());
     assert!(interface(b"30% Chance\t30% chance\n").is_err());
+    let aid_15159 = "Casts any random spell:30% chance you will be the target";
+    for prose in ["30% no chance", "30% ne risque rien", "30% немає шансу"] {
+        let row = format!("{aid_15159}\t{prose}\n");
+        assert!(interface(row.as_bytes())?.is_empty());
+        store.install(&archive(&meta, &[("interface.tsv", &row)]), None)?;
+    }
     Ok(())
 }

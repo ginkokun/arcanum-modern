@@ -52,7 +52,7 @@ def check_catalogue(raw):
                 or (key not in AID_LITERAL_KEYS and FORMAT.findall(key) != FORMAT.findall(value))
                 or TOKEN.findall(key) != TOKEN.findall(value)
                 or (key in AID_LITERAL_KEYS and '@' in TOKEN.sub('', value))
-                or any(f.endswith('n') for f in FORMAT.findall(value))):
+                or (key not in AID_LITERAL_KEYS and any(f.endswith('n') for f in FORMAT.findall(value)))):
             raise ValueError(f'Invalid or repeated translation on line {n}')
         keys.add(key)
     if not 0 < len(keys) <= 4096:

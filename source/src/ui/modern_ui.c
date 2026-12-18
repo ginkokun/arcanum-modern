@@ -300,11 +300,7 @@ static bool ui_aid_literal_matches(const char* english, const char* localized)
         if (*p == '%') english_percents++;
     }
     for (const char* p = localized; *p; p++) {
-        if (*p != '%') continue;
-        localized_percents++;
-        const char* end = p + 1;
-        while (*end && SDL_strchr("-+ #0'123456789.*$hljztL", *end)) end++;
-        if (*end == 'n') return false;
+        if (*p == '%') localized_percents++;
     }
     if (english_percents != localized_percents) return false;
 

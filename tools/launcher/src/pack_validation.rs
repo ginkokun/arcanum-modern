@@ -234,8 +234,7 @@ pub(super) fn interface(bytes: &[u8]) -> Result<HashMap<String, String>> {
             i + 1
         );
         ensure!(
-            !FORMAT.find_iter(key).any(|m| m.as_str().ends_with('n'))
-                && (!aid_literal || !FORMAT.find_iter(value).any(|m| m.as_str().ends_with('n'))),
+            !FORMAT.find_iter(key).any(|m| m.as_str().ends_with('n')),
             "unsafe format"
         );
         seen.insert(key);
