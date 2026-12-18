@@ -24,6 +24,8 @@ use validation::*;
 #[path = "pack_menu.rs"]
 mod menu;
 pub use menu::PackPage;
+#[cfg(windows)]
+pub use menu::LanguageChoice;
 #[cfg(test)]
 #[path = "pack_tests.rs"]
 mod tests;
@@ -244,7 +246,42 @@ impl Store {
         if !matches!(locale, "auto" | "off") {
             self.compatible(&self.local(locale)?.meta)?;
         }
+        self.write_selected(locale)
+    }
+
+    fn write_selected(&self, locale: &str) -> Result<()> {
         self.write("selected", format!("{locale}\n").as_bytes())
+    }
+
+    // A row advertised as installed does not authorize a download if it
+    // disappears before the click arrives.
+    fn choose_game_language(
+        &mut self,
+        locale: &str,
+        download: bool,
+        cancelled: &dyn Fn() -> bool,
+        begin_selection: impl FnOnce() -> bool,
+    ) -> Result<()> {
+        ensure!(self.language_override.is_none(), "language is set by ARCANUM_UI_LANGUAGE");
+        ensure!(!game_running(&self.root), "game is running");
+        ensure!(!cancelled(), "cancelled");
+        self.checked = None;
+        if !matches!(locale, "auto" | "off") {
+            ensure!(valid_locale(locale), "invalid locale");
+            match self.local(locale) {
+                Ok(pack) => self.compatible(&pack.meta)?,
+                Err(err) if download && err.downcast_ref::<io::Error>().is_some_and(|e| {
+                    e.kind() == io::ErrorKind::NotFound
+                }) => {
+                    self.download(locale, cancelled)?;
+                    self.compatible(&self.local(locale)?.meta)?;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        ensure!(!game_running(&self.root), "game is running");
+        ensure!(!cancelled() && begin_selection(), "cancelled");
+        self.write_selected(locale)
     }
 
     fn release(&self, locale: &str) -> Option<&Release> {
@@ -481,7 +518,10 @@ impl App {
             s.cache();
             self.update_selected_pack(&mut s, &|| self.cancelled());
             let lang = s.load_labels();
-            self.set(|v| v.pack.language = lang);
+            self.set(|v| {
+                v.pack.language = lang;
+                v.pack.update_picker(&s, false);
+            });
         }
     }
 

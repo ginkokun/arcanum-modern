@@ -54,6 +54,17 @@ pub fn ui_language(locale: &str) -> String {
 fn spanish(en: &str) -> &str {
     match en {
         "Languages" => "Idiomas",
+        "Game language" => "Idioma del juego",
+        "Environment override" => "Configurado por el entorno",
+        "ARCANUM_UI_LANGUAGE controls the language." => "ARCANUM_UI_LANGUAGE controla el idioma.",
+        "Download & select" => "Descargar y elegir",
+        "Manage languages…" => "Gestionar idiomas…",
+        "Downloading language…" => "Descargando el idioma…",
+        "Cancelling language change…" => "Cancelando el cambio de idioma…",
+        "Language selected" => "Idioma seleccionado",
+        "Language change cancelled" => "Cambio de idioma cancelado",
+        "Language change failed" => "Error al cambiar el idioma",
+        "Cancel" => "Cancelar",
         "Select" => "Elegir",
         "Automatic" => "Automático",
         "Disabled" => "Desactivado",

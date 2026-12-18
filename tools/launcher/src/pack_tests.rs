@@ -721,3 +721,93 @@ fn aid_literal_percentage() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn game_language_choice_uses_offline_local_or_verified_catalogue() -> Result<()> {
+    for case in ["success", "offline", "wrong-digest", "cancel", "late-cancel", "stale-local"] {
+        let (root, mut s) = fixture("en", false);
+        let local = custom(&s);
+        s.install(&archive(&local, &[("interface.tsv", "Level\tLayer")]), None)?;
+        s.select("zz")?;
+        let expected = spanish(&mut s, true);
+        let cancelled = Rc::new(Cell::new(false));
+        let requested_cancel = Rc::clone(&cancelled);
+        s.fetch = Box::new(move |_, _, _, _| match case {
+            "offline" => anyhow::bail!("offline"),
+            "wrong-digest" => Ok(Vec::new()),
+            "cancel" => {
+                requested_cancel.set(true);
+                Ok(expected.clone())
+            }
+            "stale-local" => panic!("a row advertised as installed does not authorize a download"),
+            _ => Ok(expected.clone()),
+        });
+        let result = s.choose_game_language("es", case != "stale-local", &|| cancelled.get(),
+            || case != "late-cancel");
+        let fresh = Store::open(root.path(), &s.engine)?;
+        if case == "success" {
+            result?;
+            assert_eq!(fresh.choice(), "es");
+            assert_eq!(fresh.active(), "es");
+        } else {
+            assert!(result.is_err(), "{case}");
+            assert_eq!(fresh.choice(), "zz", "{case}");
+            assert_eq!(fresh.active(), "zz", "{case}");
+        }
+
+        // Even a locale in the catalogue takes its valid installed copy when
+        // offline; a choice is not a request to update to the latest version.
+        let old = s.release("es").unwrap().meta.clone();
+        if s.local("es").is_err() {
+            s.install(&archive(&old, &[("interface.tsv", "Level\tNivel")]), None)
+                .or_else(|_| {
+                    let bytes = spanish(&mut s, true);
+                    s.install(&bytes, None)
+                })?;
+        }
+        let published = s.catalogue.packs.iter_mut().find(|r| r.meta.locale == "es").unwrap();
+        published.meta.version = "1.99.0".into();
+        s.fetch = Box::new(|_, _, _, _| panic!("valid installed choice should never fetch"));
+        s.choose_game_language("es", false, &|| false, || true)?;
+        assert_eq!(s.active(), "es");
+        assert_eq!(s.local("es")?.meta.version, old.version);
+        s.choose_game_language("off", false, &|| false, || true)?;
+        assert_eq!(s.choice(), "off");
+        assert!(s.local("es").is_ok());
+        s.choose_game_language("auto", false, &|| false, || true)?;
+        assert_eq!(s.choice(), "auto");
+        s.language_override = Some("es".into());
+        assert!(s.choose_game_language("off", false, &|| false, || true).is_err());
+        assert_eq!(s.choice(), "auto");
+    }
+    Ok(())
+}
+
+#[test]
+fn game_language_menu_names_and_leave_advanced_management() -> Result<()> {
+    let (_root, mut s) = fixture("en", false);
+    let mut m = custom(&s);
+    m.name = "Українська".into();
+    s.install(&archive(&m, &[("interface.tsv", "Level\tРівень")]), None)?;
+    put(&s.dir, "private.zip", b"fixture");
+    let mut page = PackPage {
+        language: "en".into(),
+        ..Default::default()
+    };
+    page.update_picker(&s, true);
+    let rows = page.picker_choices;
+    assert_eq!(page.picker_title, "Game language: Automatic");
+    assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["auto", "off", "es", "zz", ""]);
+    assert_eq!(rows[2].command(), "pick:download:es");
+    assert!(rows[2].title.starts_with("Español"));
+    assert_eq!(rows[3].title, m.name);
+    assert_eq!(rows[3].command(), "pick:local:zz");
+    assert_eq!(rows[4].command(), "language");
+    assert!(s.options().iter().any(|entry| entry.command == "import"));
+    s.legacy = false;
+    s.language_override = Some("es".into());
+    let mut page = PackPage::default();
+    page.update_picker(&s, true);
+    assert_eq!(page.picker_choices.len(), 1);
+    Ok(())
+}
