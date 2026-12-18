@@ -1,6 +1,7 @@
 """Exercise the real SDL launcher renderer without a desktop session."""
 import argparse
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -140,3 +141,24 @@ with tempfile.TemporaryDirectory(prefix='renaissance-ui-test-') as directory:
     switched = check_frames_sequence(['legacy-2', 'ru-2', 'uk-2', 'legacy-2', 'ru-2', 'future'])
     assert switched == [pixels[n] for n in ('legacy-2', 'ru-2', 'uk-2', 'legacy-2', 'ru-2', 'legacy-2')]
     print('PASS: all stock captions paint in RU/UK; one-process switches, legacy and incomplete metadata')
+
+    # This regular translation measures 152.89 logical pixels in the shipped
+    # font, just over the 150 px Privacy control. No characters may be clipped.
+    long_labels = fixed_labels.copy()
+    long_labels[7] = 'Условия приватности'
+    store_scene('long-privacy', scene(1, suffix=extension(long_labels)))
+    files = [str(realizations[n]) for n in ('legacy-1', 'long-privacy')]
+    output = subprocess.check_output(
+        [str(args.renderer.resolve()), files[0], str(args.background.resolve()), str(args.font.resolve()),
+         '--check-label-fit', files[1]], text=True,
+        env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+    ).splitlines()
+    assert len(output) == 2, output
+    pattern = r'privacy ([\d.]+) fitted ([\d.]+) guard ([a-f0-9]+)$'
+    stock, translated = (re.search(pattern, line).groups() for line in output)
+    assert stock[0] == stock[1], stock
+    assert 150 < float(translated[0]) < 160, translated
+    assert 130 < float(translated[1]) <= 138, translated
+    assert stock[2] == translated[2], output  # real readbacks: borders and neighbors are unchanged
+    assert output[0].split('),')[0] != output[1].split('),')[0], output
+    print('PASS: long Cyrillic Privacy caption fits; button border, neighbors and click target stay intact')
