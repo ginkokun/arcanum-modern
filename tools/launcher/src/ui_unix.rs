@@ -1,5 +1,5 @@
 use super::*;
-use crate::{platform::software, process_log::ProcessLog};
+use crate::{platform::software, process_log::ProcessLog, text::localized_group};
 use anyhow::ensure;
 use std::{
     env, fs,
@@ -11,6 +11,38 @@ use std::{
 };
 
 const RENDERER: &str = "ArcanumModern/launcher/renaissance-launcher-ui";
+// Wire order and per-caption byte limit match tools/launcher-ui/main.c.
+const CHROME_LABELS: [(&str, &str); 9] = [
+    ("Langues", "Languages"),
+    ("Actualités", "News"),
+    ("Feedbacks", "Feedbacks"),
+    ("Retirer", "Remove"),
+    ("Actualiser", "Refresh"),
+    ("Versions plus anciennes sur GitHub", "Older releases on GitHub"),
+    ("Envoyer", "Send"),
+    ("Confidentialité", "Privacy"),
+    (
+        "Ça vous plaît ? Une étoile sur GitHub !",
+        "You like it? Star it on GitHub!",
+    ),
+];
+const LABEL_LIMIT: usize = 128;
+
+fn renderer_labels(language: &str) -> String {
+    localized_group(language, CHROME_LABELS)
+        .map(|label| {
+            if label.len() <= LABEL_LIMIT
+                && !label.trim().is_empty()
+                && !label.contains(['\0', '\t', '\r', '\n'])
+            {
+                label
+            } else {
+                // Empty field asks the renderer for its legacy default.
+                String::new()
+            }
+        })
+        .join("\t")
+}
 
 pub fn show_launcher(app: &Arc<App>, prefs: Preferences) -> Result<()> {
     let driver = env::var("SDL_RENDER_DRIVER").unwrap_or_default();
@@ -80,8 +112,11 @@ impl Controls {
             "es" => 2,
             _ => 0,
         };
+        let labels = renderer_labels(lang);
+        // Keep the original nine header fields and every following line in
+        // place. Old renderers ignore the tab-delimited suffix to the header.
         format!(
-            "{} {} {} {} {} {tab} {} {} {language}\n{status}\n{}{}\n{heading}\n{}\n{}\n{}",
+            "{} {} {} {} {} {tab} {} {} {language}\tlabels-v1\t{labels}\n{status}\n{}{}\n{heading}\n{}\n{}\n{}",
             v.percent,
             self.prefs.auto_play,
             !v.busy() && !v.phase.fatal(),
@@ -247,7 +282,7 @@ mod tests {
         let _labels = crate::TEST_LABELS.lock().unwrap();
         let tmp = tempfile::tempdir()?;
         let app = App::new(tmp.path().to_owned(), vec![], true);
-        // The SDL reader expects nine fields, then one line per control.
+        // The original nine fields and every following line stay in place.
         // These values come from the original launcher preview.
         for (locale, language, status, title, feedback) in [
             (
@@ -287,7 +322,9 @@ mod tests {
                 assert!(ui.tick() == Next::Wait);
                 let state = ui.renderer_state();
                 let lines: Vec<_> = state.splitn(7, '\n').collect();
-                assert_eq!(lines[0], format!("64 false true true 0 {tab} 0 0 {locale}"));
+                let (header, labels) = lines[0].split_once("\tlabels-v1\t").unwrap();
+                assert_eq!(header, format!("64 false true true 0 {tab} 0 0 {locale}"));
+                assert_eq!(labels, renderer_labels(language));
                 assert_eq!(lines[1], status);
                 assert!(lines[2].ends_with(crate::BUILD_VERSION));
                 assert_eq!(lines[3], heading);
@@ -297,6 +334,92 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn installed_catalogue_labels_follow_switches_without_changing_the_old_state() -> Result<()> {
+        use sha2::{Digest, Sha256};
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let packs = root.join("modern-ui/language-packs");
+        let engine = crate::BUILD_VERSION;
+        let ru = ["Языки", "Новости", "Отклики", "Удалить", "Обновить список",
+            "Прежние выпуски", "Отправить", "Личные данные", "Поставить звезду"];
+        let uk = ["Мови", "Новини", "Відгуки", "Видалити", "Оновити список",
+            "Попередні випуски", "Надіслати", "Особисті дані", "Поставити зірку"];
+        // Fixed protocol order, independent of the producer's table.
+        let keys = ["Languages", "News", "Feedbacks", "Remove", "Refresh",
+            "Older releases on GitHub", "Send", "Privacy", "You like it? Star it on GitHub!"];
+        for (locale, captions) in [("ru", ru), ("uk", uk)] {
+            let path = packs.join(locale);
+            fs::create_dir_all(&path)?;
+            let table = keys.into_iter().zip(captions)
+                .map(|(key, value)| format!("{key}\t{value}\n"))
+                .collect::<String>();
+            fs::write(path.join("interface.tsv"), &table)?;
+            fs::write(path.join("pack.json"), serde_json::to_vec(&serde_json::json!({
+                "format": 1, "locale": locale, "name": "Fixture", "author": "Test",
+                "license": "MIT", "version": "1.0.0", "minimum": engine,
+                "maximum": engine, "editions": ["en", "fr"], "encoding": "utf-8",
+                "files": {"interface.tsv": hex::encode(Sha256::digest(table))}
+            }))?)?;
+        }
+        let app = App::new(root.to_owned(), vec![], false);
+        app.set(|v| v.ready = true);
+        let mut ui = Controls::new(&app, Preferences {
+            language: "en".into(),
+            auto_play: false,
+        });
+        let mut prev = String::new();
+        for (locale, selected, expected) in [
+            ("ru", "ru", ru.join("\t")),
+            ("uk", "uk", uk.join("\t")),
+            ("en", "off", keys.join("\t")),
+        ] {
+            fs::write(packs.join("selected"), format!("{selected}\n"))?;
+            app.prepare_packs(); // No upgrade phase or network, just validate/read installed TSV.
+            assert!(ui.tick() == Next::Wait);
+            assert_eq!(ui.prefs.language, locale);
+            for (packs_open, feedback, tab) in [(false, false, 0), (true, false, 2), (false, true, 1)] {
+                app.set(|v| v.pack.open = packs_open);
+                ui.feedback = feedback;
+                assert!(ui.tick() == Next::Wait);
+                let state = ui.renderer_state();
+                let rows: Vec<_> = state.splitn(7, '\n').collect();
+                let (legacy, labels) = rows[0].split_once("\tlabels-v1\t").unwrap();
+                assert_eq!(legacy.split_ascii_whitespace().count(), 9);
+                assert_eq!(legacy.split_ascii_whitespace().nth(5), Some(tab.to_string().as_str()));
+                assert_eq!(labels, expected, "{locale}, page {tab}");
+                assert!(legacy.ends_with(" 0")); // RU/UK do not extend the numeric locale.
+                assert_eq!(rows[4], ui.view.play_label(locale));
+                if tab == 0 {
+                    assert_ne!(prev, state); // Changes to the labels alone reach the normal writer.
+                    prev = state;
+                }
+            }
+            assert_eq!(fs::read_to_string(packs.join("selected"))?, format!("{selected}\n"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn renderer_label_fields_are_bounded_and_do_not_create_wire_lines() {
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let max = "Я".repeat(LABEL_LIMIT / 2);
+        crate::text::set_labels("ru", "en", std::collections::HashMap::from([
+            ("Languages".to_owned(), max.clone()),
+            ("News".to_owned(), format!("{max}Я")),
+            ("Feedbacks".to_owned(), "Отклики\nподпись".into()),
+            ("Remove".to_owned(), "Убрать\tвыбор".into()),
+        ]));
+        let labels = renderer_labels("ru");
+        let fields: Vec<_> = labels.split('\t').collect();
+        assert_eq!(fields.len(), CHROME_LABELS.len());
+        assert_eq!(fields[0], max);
+        assert!(fields[1..4].iter().all(|field| field.is_empty()));
+        assert!(!labels.contains(['\n', '\r', '\0']));
+        crate::text::set_labels("en", "en", std::collections::HashMap::new());
     }
 
     #[cfg(target_os = "linux")]

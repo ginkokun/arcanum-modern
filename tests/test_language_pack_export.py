@@ -35,6 +35,12 @@ for path in sorted((root/'tools/launcher/src').rglob('*.rs')):
             assert en in keys, (path.name, en)
             launcher.add(en)
 assert {'Unavailable', 'Changes unavailable', 'List changed. Please select again.'} <= launcher
+unix = (root/'tools/launcher/src/ui_unix.rs').read_text(encoding='utf-8')
+chrome = unix.split('const CHROME_LABELS:', 1)[1].split('];', 1)[0].split('= [', 1)[1]
+captions = {json.loads(label) for label in re.findall(rf'\(\s*{literal}\s*,\s*({literal})\s*,?\s*\)', chrome)}
+assert len(captions) == 9
+assert {'Languages', 'News', 'Feedbacks', 'Remove', 'Refresh'} <= captions <= keys
+launcher.update(captions)
 print(f'PASS: {len(keys)} exported keys, {len(launcher)} distinct launcher labels')
 
 # This AID key is rendered as prose; its percent is not a conversion.

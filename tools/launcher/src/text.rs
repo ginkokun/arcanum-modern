@@ -21,9 +21,21 @@ pub fn set_labels(locale: &str, base: &str, entries: HashMap<String, String>) {
 }
 
 pub fn localized(language: &str, fr: &str, en: &str) -> String {
-    let labels = LABELS.read().unwrap();
+    resolve_label(LABELS.read().unwrap().as_ref(), language, fr, en)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn localized_group<const N: usize>(
+    language: &str,
+    labels: [(&str, &str); N],
+) -> [String; N] {
+    let catalogue = LABELS.read().unwrap();
+    labels.map(|(fr, en)| resolve_label(catalogue.as_ref(), language, fr, en))
+}
+
+fn resolve_label(labels: Option<&Labels>, language: &str, fr: &str, en: &str) -> String {
     let mut lang = language;
-    if let Some(labels) = labels.as_ref().filter(|l| l.locale == lang) {
+    if let Some(labels) = labels.filter(|l| l.locale == lang) {
         if let Some(translated) = labels.entries.get(en) {
             return translated.clone();
         }
