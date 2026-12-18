@@ -20,6 +20,11 @@ add_subdirectory("first_party/tig" EXCLUDE_FROM_ALL)
 include("../tools/cmake/ffmpeg.cmake")
 find_package(Threads REQUIRED)
 
+option(ARC_MOVIE_REPLACEMENT_LAYER "Build the fork replacement-movie layer and movie present accounting" ON)
+if(ARC_MOVIE_REPLACEMENT_LAYER)
+    add_compile_definitions(ARC_MOVIE_REPLACEMENT_LAYER)
+endif()
+
 # ------------------------------------------------------------------------------
 # ARCANUM
 # ------------------------------------------------------------------------------
@@ -399,7 +404,7 @@ add_custom_command(TARGET arcanum-ce POST_BUILD
 add_executable(check-utf8-files EXCLUDE_FROM_ALL "../tools/check-utf8-files.c")
 target_link_libraries(check-utf8-files PRIVATE ${TIG_LIBRARY})
 find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
+if(Python3_Interpreter_FOUND AND ARC_MOVIE_REPLACEMENT_LAYER)
     set(media_includes "${CMAKE_CURRENT_BINARY_DIR}/replacement_paths.inc")
     set(movie_request "${CMAKE_CURRENT_BINARY_DIR}/replacement_movie_request.inc")
     add_custom_command(OUTPUT "${media_includes}" "${movie_request}"
