@@ -39,7 +39,7 @@ static unsigned codepoint(const char** p)
 
 static const stbtt_bakedchar* glyph(unsigned c, SDL_Texture** atlas, int* index)
 {
-    if (c >= CYRILLIC_FIRST && c < CYRILLIC_FIRST + CYRILLIC_COUNT && cyrillic_present[c - CYRILLIC_FIRST]) {
+    if (cyrillic_font && c >= CYRILLIC_FIRST && c < CYRILLIC_FIRST + CYRILLIC_COUNT && cyrillic_present[c - CYRILLIC_FIRST]) {
         if (atlas) *atlas = cyrillic_font;
         if (index) *index = (int)(c - CYRILLIC_FIRST);
         return cyrillic_glyphs;
@@ -60,12 +60,16 @@ static float width(const char* text)
 {float w=0;while(*text && *text!='\n'){unsigned c=codepoint(&text);w+=advance(c);}return w;}
 static void text(const char* str,float x,float y,SDL_Color color)
 {
+    SDL_Texture* current_atlas = NULL;
     while(*str && *str!='\n'){
         unsigned c=codepoint(&str);stbtt_aligned_quad q;float baseline=y+18;
         SDL_Texture* atlas;
         int index;
         const stbtt_bakedchar* chars = glyph(c, &atlas, &index);
-        SDL_SetTextureColorMod(atlas,color.r,color.g,color.b);SDL_SetTextureAlphaMod(atlas,color.a);
+        if (atlas != current_atlas) {
+            SDL_SetTextureColorMod(atlas,color.r,color.g,color.b);SDL_SetTextureAlphaMod(atlas,color.a);
+            current_atlas = atlas;
+        }
         stbtt_GetBakedQuad(chars,FONT_SIZE,FONT_SIZE,index,&x,&baseline,&q,1);
         SDL_FRect src={q.s0*FONT_SIZE,q.t0*FONT_SIZE,(q.s1-q.s0)*FONT_SIZE,(q.t1-q.t0)*FONT_SIZE};
         SDL_FRect dst={q.x0,q.y0,q.x1-q.x0,q.y1-q.y0};SDL_RenderTexture(renderer,atlas,&src,&dst);
@@ -155,7 +159,7 @@ static bool report_render(void)
         for (int x = 0; x < rgba->w*4; x++) hash = (hash ^ row[x])*16777619u;
     }
     SDL_DestroySurface(rgba);
-    printf("PASS: launcher background, UTF-8 text, notes and controls rendered (%08x)\n", (unsigned)hash);
+    printf("PASS: launcher background, UTF-8 text, notes and controls rendered (%08x), status width %.2f\n", (unsigned)hash, width(status_text));
     return true;
 }
 static void community_action(int item,const char* path,SDL_Window* window)
@@ -212,7 +216,9 @@ int main(int argc,char** argv)
     font = font_atlas(font_data, LATIN_FIRST, LATIN_COUNT, glyphs);
     cyrillic_font = font_atlas(font_data, CYRILLIC_FIRST, CYRILLIC_COUNT, cyrillic_glyphs);
     SDL_free(font_data);
-    if (!font || !cyrillic_font) return 1;
+    if (!font) return 1;
+    // A missing second texture must not prevent use of the original Latin atlas.
+    if (!cyrillic_font) SDL_Log("Launcher Cyrillic atlas unavailable; using fallback glyphs");
     SDL_StartTextInput(window);
     bool running=true;while(running){read_state(argv[1]);SDL_Event event;
         while(SDL_PollEvent(&event)){SDL_ConvertEventToRenderCoordinates(renderer,&event);
