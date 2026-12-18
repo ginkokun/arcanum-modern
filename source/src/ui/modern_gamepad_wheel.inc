@@ -4,7 +4,8 @@ static SDL_Texture* pad_wheel_texture;
 
 static void pad_wheel_load(void)
 {
-    SDL_Surface* surface=SDL_LoadPNG("modern-ui/gamepad-wheel.png");
+    SDL_Surface* surface=modern_ui_image("modern-ui/gamepad-wheel.png",1536,2048,
+        modern_gamepad_wheel_png,modern_gamepad_wheel_png_size);
     if(!surface)return;
     if(surface->w==1536 && surface->h==2048)
         pad_wheel_texture=SDL_CreateTextureFromSurface(renderer,surface);
@@ -97,7 +98,7 @@ static void pad_draw_wheel(void)
         }else{
             Hotkey* hotkey=modern_hotkey_get(offset+i);
             bool occupied=hotkey && hotkey->type!=HOTKEY_NONE;
-            if(occupied)draw_art_id(hotkey->art_id,(SDL_FRect){x-30,y-47,60,60},true);
+            if(occupied)draw_quickslot_item(hotkey,(SDL_FRect){x-30,y-47,60,60});
             char number[16];snprintf(number,sizeof(number),"%s%d",offset?"Alt + ":"",(i+1)%10);
             pad_wheel_text(occupied?BUTTON_FONT:3,number,x,y+(occupied?33:0),116,48,active?ivory:cream);
         }

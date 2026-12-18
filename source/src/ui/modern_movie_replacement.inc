@@ -1,5 +1,19 @@
 // Fork replacement request worker. Included by modern_movie.c only when enabled.
 // clang-format off
+static AVCodecContext* movie_replacement_decoder(AVStream* stream)
+{
+    const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+    if (!codec) return NULL;
+    AVCodecContext* context = avcodec_alloc_context3(codec);
+    if (!context) return NULL;
+    context->err_recognition = AV_EF_EXPLODE;
+    if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
+        context->max_pixels = MODERN_MEDIA_MOVIE_MAX_WIDTH * MODERN_MEDIA_MOVIE_MAX_HEIGHT;
+    if (avcodec_parameters_to_context(context, stream->codecpar) < 0
+        || avcodec_open2(context, codec, NULL) < 0) avcodec_free_context(&context);
+    return context;
+}
+
 enum {
     MOVIE_PENDING,
     MOVIE_READY,
@@ -168,12 +182,12 @@ static bool movie_read_first(MovieRequest* request)
         return false;
 
     request->error = "first_frame";
-    request->video = movie_decoder(video, true);
+    request->video = movie_replacement_decoder(video);
     if (request->audio_index >= 0) {
         AVStream* audio = request->format->streams[request->audio_index];
         if (audio->codecpar->sample_rate <= 0)
             return false;
-        request->audio = movie_decoder(audio, true);
+        request->audio = movie_replacement_decoder(audio);
     }
     request->first = av_frame_alloc();
     AVPacket* audio_packet = av_packet_alloc();

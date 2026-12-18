@@ -18,23 +18,33 @@ class InventoryTest(unittest.TestCase):
                 "#!/usr/bin/env python3\n"
                 "import os, sys, pathlib\n"
                 "assert 'RENAISSANCE_LAUNCHER_BINARY' not in os.environ\n"
-                "assert sys.argv[1:] == ['-test.v', "
-                "'-test.run=^(TestDistributedPackage|TestPosixNativeArchiveDetection)$']\n"
-                "print(pathlib.Path(os.environ['RENAISSANCE_LAUNCHER_PACKAGE']).read_text())\n"
+                "assert 'RENAISSANCE_ENGINE_BINARY' not in os.environ\n"
+                "assert sys.argv[1] == '--exact' and sys.argv[3:] == ['--test-threads=1']\n"
+                "name = sys.argv[2]\n"
+                "first = 'install::tests::distributed_package'\n"
+                "second = 'platform::native::tests::native_archive_detection'\n"
+                "assert name in (first, second)\n"
+                "mode = pathlib.Path(os.environ['RENAISSANCE_LAUNCHER_PACKAGE']).read_text()\n"
+                "if mode == 'zero' and name == second:\n"
+                "    print('running 0 tests')\n"
+                "else:\n"
+                "    result = 'ignored' if mode == 'skip' and name == second else 'ok'\n"
+                "    print(f'test {name} ... {result}')\n"
             )
             runner.chmod(0o700)
             cmd = [sys.executable, Path(__file__).with_name("check_launcher_archive.py"), runner, archive]
-            env = dict(os.environ, RENAISSANCE_LAUNCHER_BINARY="not-the-archive")
+            env = dict(os.environ, RENAISSANCE_LAUNCHER_BINARY="not-the-archive",
+                       RENAISSANCE_ENGINE_BINARY="not-the-archive")
             missing = subprocess.run(cmd, env=env, capture_output=True, text=True)
             self.assertIn("Required prebuilt launcher input missing", missing.stderr)
             self.assertNotEqual(missing.returncode, 0)
-            first = "--- PASS: TestDistributedPackage (0s)\n"
-            second = "TestPosixNativeArchiveDetection (0s)"
-            archive.write_text(first + "--- SKIP: " + second)
-            skipped = subprocess.run(cmd, env=env, capture_output=True, text=True)
-            self.assertIn("Missing launcher test passes: TestPosixNativeArchiveDetection", skipped.stderr)
-            self.assertNotEqual(skipped.returncode, 0)
-            archive.write_text(first + "--- PASS: " + second)
+            for mode in ("skip", "zero"):
+                archive.write_text(mode)
+                rejected = subprocess.run(cmd, env=env, capture_output=True, text=True)
+                self.assertIn("Missing launcher test pass: platform::native::tests::native_archive_detection",
+                              rejected.stderr)
+                self.assertNotEqual(rejected.returncode, 0)
+            archive.write_text("pass")
             subprocess.run(cmd, env=env, check=True, capture_output=True)
 
     def test_unregistered_file_fails(self):

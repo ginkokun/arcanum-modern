@@ -1,0 +1,45 @@
+name: Engine regressions
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CC: gcc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            source/src
+            tests
+      - name: Check dialog shutdown
+        run: python3 tests/test_dialog_shutdown.py
+      - name: Check movie audio synchronization
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_movie_audio_sync.py
+      - name: Check interface translations and language pack fallback
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_ui_localization.py
+      - name: Check persistent quick slots and inventory references
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/test_party_hotkeys.py
+          python3 tests/test_binding_drag.py
+          python3 tests/test_quickslot_hints.py
+      - name: Check HD map pixels and worker completion
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tests/test_map_lighting.py
+          rustc --edition=2021 --test -O source/src/ui/map_tiles.rs -o "$RUNNER_TEMP/test-map-tiles"
+          "$RUNNER_TEMP/test-map-tiles"

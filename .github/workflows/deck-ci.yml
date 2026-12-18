@@ -117,7 +117,8 @@ jobs:
           python3 tests/test_linux_package.py
           python3 tests/test_house_catalog.py
           ./build.sh
-          cmake --build build/linux-x64 --target check-name-input check-gamepad check-save-directory
+          cmake --build build/linux-x64 --target check-name-input check-gamepad check-save-directory check-ui-images
+          build/linux-x64/check-ui-images
           (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-save-directory")
           build/linux-x64/check-name-input
           cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie
