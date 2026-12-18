@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Exercise persisted bindings and character-separated notes using production C."""
 from pathlib import Path
-import os, subprocess, tempfile
+import os, shlex, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]/'source/src/ui'
 keys=(root/'modern_keys.inc').read_text()
 notes=(root/'modern_notebook.inc').read_text()
+pad=(root/'modern_gamepad_ui.inc').read_text()
+companions=(root.parent/'game/modern_companions.inc').read_text()
 def function(source,name):
     start=source.index('static ',source.rfind('\n',0,source.index(name+'('))+1)
     end=source.index('\n}',source.index('{',start))+2
@@ -52,8 +54,90 @@ code=prelude+keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
 code+='\n'.join(function(keys,n) for n in ['key_default','key_reset_defaults','key_save','key_allowed','key_load','key_assign'])
 code+=notes[notes.index('typedef struct JournalMark'):notes.index('static void notebook_action')]
 code+=r'''
+struct { bool enabled, rumble; int deadzone, cursor_speed; } gamepad;
+#define SDL_clamp(v,lo,hi) ((v)<(lo)?(lo):(v)>(hi)?(hi):(v))
+static bool pad_read_unavailable;
+static char* preference_fgets(char* line,int length,FILE* stream){
+    return pad_read_unavailable?NULL:fgets(line,length,stream);
+}
+#define fgets preference_fgets
+'''
+code+=function(pad,'pad_save')+'\n'+function(pad,'pad_load')
+code+=r'''
+#undef fgets
+typedef FILE TigFile;
+enum {OID_TYPE_GUID=2,OID_TYPE_P=3,OBJ_HANDLE_NULL=0};
+enum {COMPANION_PRESENT,COMPANION_WAITING,COMPANION_UNAVAILABLE};
+typedef struct { int32_t type; int32_t words[5]; } ObjectID;
+typedef struct { ObjectID id; int description,map,state,recovered; int64_t location; } CompanionEntry;
+_Static_assert(sizeof(ObjectID)==24,"test IDs must have the persisted width");
+static int64_t registry_pc=1;
+static int64_t registry_player(void){return registry_pc;}
+static bool gamelib_in_load(void){return false;}
+static bool gamelib_in_reset(void){return false;}
+static ObjectID registry_id(int64_t obj){return (ObjectID){OID_TYPE_GUID,{(int32_t)obj}};}
+static bool objid_is_equal(ObjectID a,ObjectID b){return memcmp(&a,&b,sizeof(a))==0;}
+static bool map_get_name(int map,char** name){static char map_name[]="fixture map";*name=map_name;return map==1;}
+static FILE* tig_file_fopen(const char* path,const char* mode){
+    assert(!strcmp(path,"Save\\Current\\renaissance-companions.dat"));
+    return fopen("companions.dat",mode);
+}
+static bool registry_read_unavailable;
+static size_t tig_file_fread(void* value,size_t size,size_t count,TigFile* stream){
+    return registry_read_unavailable?0:fread(value,size,count,stream);
+}
+#define tig_file_fwrite fwrite
+#define tig_file_fclose fclose
+static long tig_file_ftell(FILE* stream){return ftell(stream);}
+static long tig_file_filelength(FILE* stream){
+    long position=ftell(stream);
+    assert(position>=0 && fseek(stream,0,SEEK_END)==0);
+    long length=ftell(stream);
+    assert(length>=0 && fseek(stream,position,SEEK_SET)==0);
+    return length;
+}
+#define player_get_local_pc_obj registry_player
+#define obj_get_id registry_id
+'''
+code+=companions[companions.index('#define COMPANION_LIMIT'):companions.index('static int companion_index')]
+code+=r'''
+/* Only the stored registry is under test; do not run map scanning. */
+static void modern_companions_refresh(void){}
+'''
+code+=companions[companions.index('bool modern_companions_save('):companions.index('int modern_companions_count(')]
+code+=r'''
+#undef obj_get_id
+#undef player_get_local_pc_obj
+
+static void check_optional_preferences(void){
+    gamepad.enabled=true;gamepad.rumble=true;gamepad.deadzone=17;gamepad.cursor_speed=104;
+    pad_load();assert(gamepad.enabled && gamepad.rumble && gamepad.deadzone==17 && gamepad.cursor_speed==104);
+    gamepad.enabled=false;gamepad.rumble=false;gamepad.deadzone=25;gamepad.cursor_speed=150;
+    pad_save();
+    gamepad.enabled=true;gamepad.rumble=true;gamepad.deadzone=17;gamepad.cursor_speed=104;
+    pad_read_unavailable=true;pad_load();pad_read_unavailable=false;
+    assert(gamepad.enabled && gamepad.rumble && gamepad.deadzone==17 && gamepad.cursor_speed==104);
+    pad_load();assert(!gamepad.enabled && !gamepad.rumble && gamepad.deadzone==25 && gamepad.cursor_speed==150);
+
+    assert(companion_begin() && companion_loaded && companion_count==0);
+    companion_entries[0]=(CompanionEntry){.id=registry_id(2),.description=3,.map=1,
+        .state=COMPANION_WAITING,.recovered=1,.location=42};
+    companion_count=1;assert(modern_companions_save());modern_companions_reset();
+    registry_read_unavailable=true;
+    assert(companion_begin() && companion_loaded && companion_count==0);
+    registry_read_unavailable=false;modern_companions_reset();
+    assert(companion_begin() && companion_count==1);
+    assert(objid_is_equal(companion_entries[0].id,registry_id(2)));
+    assert(companion_entries[0].description==3 && companion_entries[0].map==1
+        && companion_entries[0].state==COMPANION_WAITING && companion_entries[0].recovered==1
+        && companion_entries[0].location==42);
+    registry_pc=3;
+    assert(companion_begin() && companion_loaded && companion_count==0);
+}
+
 int main(void){
     assert(mkdir("modern-ui",0700)==0);
+    check_optional_preferences();
     key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_SORT]==(KEY_MOUSE|SDL_BUTTON_MIDDLE));
     assert(KB_COMBAT==15 && key_binding[KB_COMBAT]==SDL_SCANCODE_R);
     assert(!key_assign(KB_INVENTORY,SDL_SCANCODE_L));
@@ -123,10 +207,10 @@ int main(void){
     assert(map_memo_count==1 && map_memos[0].map==504 && map_memos[0].townmap==17 && map_memos[0].x==120 && map_memos[0].y==-53);
     assert(!strcmp(map_memos[0].text,"Entrée derrière l’église"));
     assert(journal_mark_index(0,1024)==-1); /* IDs are scoped by chapter. */
-    puts("PASS: conflicts, reserved keys, rebinding/unbinding round-trip, corrupt-file fallback and per-character UTF-8 notes");
+    puts("PASS: conflicts, reserved keys, rebinding/unbinding round-trip, fallback, controller preferences, companion registry and per-character UTF-8 notes");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-preferences-') as d:
     p=Path(d);(p/'test.c').write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Wno-unused-variable',str(p/'test.c'),'-o',str(p/'test')],check=True)
+    subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Wno-unused-variable',str(p/'test.c'),'-o',str(p/'test')],check=True)
     subprocess.run([str(p/'test')],cwd=p,check=True)

@@ -105,6 +105,13 @@ unsuccessful optional open or a short read without either stream flag does
 not identify a cause. Ordinary absence of an optional file or field stays
 silent.
 
+The optional `renaissance-companions.dat` journal registry is not among those
+required sidecars. Its reader starts with an empty registry if the file is absent
+or cannot be read, and ignores a registry for a different character.
+`modern-ui/gamepad.ini` is an installation preference, not part of a save;
+if it provides no readable settings, current controller preferences stay intact.
+Neither reader emits the fixed load-decision events above.
+
 ## Crash reports are separate
 
 On Windows, `ArcanumModern/game-process.log` records the engine executable's
