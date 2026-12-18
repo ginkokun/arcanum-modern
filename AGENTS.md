@@ -22,6 +22,10 @@ Never write to the player's installation, saves, protected paths or faulty SD ca
 Use isolated copies for tests and only authorized inputs. The local `game/` is a
 working copy, not a source of assets for Git.
 
+## Git commit identity
+
+For new Arcanum commits made on Ilya’s behalf (including branches prepared for upstream), use `ginkokun <290965345+ginkokun@users.noreply.github.com>` for both Git author and committer. Put that exact identity and the verification requirement in every handoff message to an agent that may commit. Set it in the repository, not in global Git config. Preserve existing published commits and other contributors’ authorship.
+
 ## Source Organization
 
 Engine and Renaissance modules are versioned directly in `source/`. UI code
