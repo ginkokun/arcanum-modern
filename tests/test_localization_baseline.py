@@ -101,14 +101,17 @@ def check(tmp, use_sdl):
     fixtures(tree)
     functions = [('game/mes.c', 'parse_field'), ('game/mes.c', 'parse_entry'),
                  ('game/dialog.c', 'dialog_parse_field'), ('game/dialog.c', 'dialog_parse_entry'),
-                 ('ui/intgame.c', 'modern_intgame_text'), ('ui/modern_ui.c', 'modern_ui_translate')]
+                 ('ui/intgame.c', 'modern_intgame_text')]
+    ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
+    start = ui.index('typedef struct UiTranslation')
+    catalogue = ui[start:ui.index('\n}', ui.index('const char* modern_ui_translate(', start)) + 2]
     dialog = (ROOT / 'source/src/game/dialog.c').read_text()
     entry_type = re.search(r'^typedef struct DialogFileEntry \{.*?^\} DialogFileEntry;',
                            dialog, re.M | re.S).group()
     capacity = re.search(r'^#define MES_BOOK_CAPACITY .+$',
                          (ROOT / 'source/src/game/mes.c').read_text(), re.M).group()
     (tmp / 'engine.inc').write_text(capacity + '\n' + entry_type + '\n' +
-                                   '\n'.join(definition(*f) for f in functions))
+                                   '\n'.join(definition(*f) for f in functions) + '\n' + catalogue)
     exe = tmp / 'probe'
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
                     '-I', str(tmp), '-I', str(ROOT / 'source/src'),

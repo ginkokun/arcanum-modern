@@ -81,6 +81,11 @@ def check(exe):
         if actual != expected:
             raise SystemExit("\n".join(difflib.unified_diff(expected, actual, lineterm="")))
     print("PASS: fresh Classic runs match W, D0, F, target and action records; both injected faults detected.")
+    # Non-HD world copy guard on the real flip (SKIP in HD builds, which do not compile it).
+    result = subprocess.run([exe, "worldcopy"], text=True, capture_output=True, timeout=60)
+    if result.returncode or not result.stdout.startswith(("PASS:", "SKIP:")):
+        raise SystemExit(f"worldcopy failed ({result.returncode}):\n{result.stdout}{result.stderr}")
+    print(result.stdout.strip())
 
 
 if __name__ == "__main__":

@@ -15,11 +15,37 @@ typedef FILE TigFile;
 #define tig_debug_printf(...) ((void)0)
 #define SDL_strcasecmp strcasecmp
 #define SDL_arraysize(a) (sizeof(a) / sizeof((a)[0]))
-#include "../source/src/ui/modern_spanish.inc"
-static bool modern_uap_spanish(void)
+#define SDL_strcmp strcmp
+#define SDL_strlen strlen
+#define SDL_strchr strchr
+#define SDL_strncmp strncmp
+#define SDL_snprintf snprintf
+#define SDL_free free
+#define SDL_qsort qsort
+#define SDL_bsearch bsearch
+enum { SDL_PATHTYPE_FILE = 1 };
+typedef struct {
+    int type;
+    size_t size;
+} SDL_PathInfo;
+/* No interface language pack in this baseline. */
+static const char* SDL_getenv(const char* name)
 {
+    (void)name;
+    return NULL;
+}
+static bool SDL_GetPathInfo(const char* path, SDL_PathInfo* info)
+{
+    (void)path;
+    (void)info;
     return false;
-} /* No pack in this baseline. */
+}
+static void* SDL_LoadFile(const char* path, size_t* size)
+{
+    (void)path;
+    (void)size;
+    return NULL;
+}
 static const char* current_mes_file_path = "mes\\probe.mes";
 static int mes_file_parse_line;
 static const mes_file_handle_t intgame_mes_file = 1;

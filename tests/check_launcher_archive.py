@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 
-TESTS = ("TestDistributedPackage", "TestPosixNativeArchiveDetection")
+TESTS = ("install::tests::distributed_package", "platform::native::tests::native_archive_detection")
 
 
 def main():
@@ -20,22 +20,21 @@ def main():
             parser.error(f"Required prebuilt launcher input missing: {path}")
 
     env = dict(os.environ, RENAISSANCE_LAUNCHER_PACKAGE=str(args.archive.resolve()))
-    # A binary override would bypass the ZIP in TestPosixNativeArchiveDetection.
+    # A launcher override would bypass the ZIP in native_archive_detection.
     env.pop("RENAISSANCE_LAUNCHER_BINARY", None)
     env.pop("RENAISSANCE_ENGINE_BINARY", None)
-    result = subprocess.run(
-        [args.runner.resolve(), "-test.v", "-test.run=^(" + "|".join(TESTS) + ")$"],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    print(result.stdout, end="")
-    if result.returncode:
-        return 1
-    # Go exits zero for skipped tests and for a pattern matching no tests.
-    passed = set(re.findall(r"^--- PASS: (\w+) ", result.stdout, re.MULTILINE))
-    missing = sorted(set(TESTS) - passed)
-    if missing:
-        print("Missing launcher test passes:", ", ".join(missing), file=sys.stderr)
-        return 1
+    for name in TESTS:
+        result = subprocess.run(
+            [args.runner.resolve(), "--exact", name, "--test-threads=1"],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        print(result.stdout, end="")
+        if result.returncode:
+            return 1
+        # libtest exits zero if the filter matches no tests.
+        if not re.search(rf"^test {re.escape(name)} \.\.\. ok$", result.stdout, re.MULTILINE):
+            print("Missing launcher test pass:", name, file=sys.stderr)
+            return 1
     return 0
 
 

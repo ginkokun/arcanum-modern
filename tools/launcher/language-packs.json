@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "revision": 2,
+  "packs": [
+    {
+      "format": 1,
+      "locale": "es",
+      "name": "Español",
+      "author": "Clan DLAN, L@Zar0 and Arcanum Renaissance contributors",
+      "license": "See notices/Clan-DLAN-V3.txt, notices/Clan-DLAN-license.rtf and notices/AID.txt",
+      "version": "1.0.1",
+      "minimum": "2.5.0",
+      "maximum": "2.99.99",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "windows-1252",
+      "repo": "adraenor/arcanum-renaissance-spanish-pack",
+      "asset": "arcanum-es-1.0.1.zip",
+      "sha256": "39a6a22f179338a998a4073977a1e4a425e504b8df1e30935e177554ede7794c"
+    }
+  ]
+}

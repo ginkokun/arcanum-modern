@@ -13,6 +13,7 @@ set(WORLDED_DIR "${root}/build/worlded" CACHE PATH "WorldED executables")
 set(PLAN_DIR "${root}/build/source-plan" CACHE PATH "arc-hd and arc-hd.py")
 set(LINUX_ZIP "${root}/dist/ArcanumModern-linux-x64.zip" CACHE FILEPATH "Linux package")
 set(LAUNCHER_TESTS "${root}/build/launcher/launcher-tests-linux" CACHE FILEPATH "Linux launcher test binary")
+set(UPDATE_DIST "${root}/dist" CACHE PATH "Release-validation archives and update index")
 set(LINUX_SOURCES_ZIP "${root}/dist/ArcanumModern-dependency-sources-linux-x64.zip"
     CACHE FILEPATH "Matching dependency sources")
 set(WINDOWS_ZIP "${root}/dist/ArcanumModern-windows-x64.zip" CACHE FILEPATH "Windows package")
@@ -42,11 +43,11 @@ foreach(name IN ITEMS
     follower_limit follower_pickup follower_references follower_roster footstep_range
     free_camera hotkey_assignment house_catalog hover_details hud_messages hud_transitions
     interaction_path inventory_filters inventory_middle_sort inventory_search_input
-    inventory_transfer_all keyboard_capture line_clipping linux_package
+    inventory_transfer_all keyboard_capture language_pack_export line_clipping linux_package
     localization_baseline lock_states macos_package maintained_spells manual_companion
-    map_archive map_cache_residency map_camera map_coordinates map_fog map_local_input
-    map_native_notes map_notes map_route map_travel menu_feedback mes_bounds
-    module_repositories native_layout nested_followers notebook_map_scope
+    map_archive map_cache_residency map_camera map_coordinates map_fog map_lighting map_local_input
+    map_native_notes map_notes map_route map_travel menu_feedback mes_bounds modern_progression_file
+    module_repositories movie_audio_sync native_layout nested_followers notebook_map_scope
     object_combat_exit options_controls party_combat party_distance party_grouping
     party_hotkeys party_transitions path_capacity pathfinding play_qol portrait_catalogue
     portrait_image positional_sound_pan positional_sound_range qol_preferences quest_filters
@@ -55,7 +56,7 @@ foreach(name IN ITEMS
     shared_turns sheet_labels sheet_navigation tactical_camera tactical_combat
     tactical_object_lifetime text_overlay townmap_fog_cache tutorial_content tutorial_start uap_compat
     uap_overlays uap_startup ui_catalogue ui_localization wall_union windows_full_package windows_setup
-    world_bubbles world_route world_update_gui world_updates world_zoom
+    world_bubbles world_copy world_route world_update_gui world_updates world_zoom
     worlded_windows_package written_books
 )
     python_test(standalone "tests/test_${name}.py")
@@ -74,6 +75,12 @@ register_test(package linux_dependency_sources "${Python3_EXECUTABLE}" -B
 register_test(package linux_launcher_archive "${Python3_EXECUTABLE}" -B
     tests/check_launcher_archive.py "${LAUNCHER_TESTS}" "${LINUX_ZIP}")
 python_test(package tests/test_windows_package.py "${WINDOWS_ZIP}")
+register_test(package tests/test_legacy_updates.py "${Python3_EXECUTABLE}" -B -c
+    "import json,pathlib,subprocess,sys
+dist=pathlib.Path(sys.argv[2])
+tag=json.loads((dist/'renaissance-update.json').read_text())['tag']
+subprocess.run([sys.executable,'-B',sys.argv[1],str(dist),tag],check=True)"
+    tests/test_legacy_updates.py "${UPDATE_DIST}")
 python_test(worlded tests/test_worlded.py "${WORLDED_DIR}/worlded")
 python_test(worlded tests/test_worlded_gui.py "${WORLDED_DIR}/worlded-gui-check")
 python_test(worlded tests/test_house_export.py "${WORLDED_DIR}/worlded-house-export")
@@ -109,6 +116,7 @@ function(native_test label name exe)
         "${exe}")
 endfunction()
 native_test(engine tests/test_gamepad.c "${ENGINE_DIR}/check-gamepad")
+native_test(engine tests/test_ui_images.c "${ENGINE_DIR}/check-ui-images")
 native_test(engine tests/test_save_directory.c "${ENGINE_DIR}/check-save-directory")
 native_test(engine check-name-input "${ENGINE_DIR}/check-name-input")
 native_test(bench tests/hd_slice/bench_trace_test.c "${BENCH_DIR}/check-bench-trace")
@@ -138,13 +146,16 @@ register_test(standalone tools/hd-production-kit/test_cuda.py "${Python3_EXECUTA
 register_test(hd tests/visual_panel/probe.c "${root}/tools/check-visual-panel"
     --build-dir "${HD_DIR}" --fixture synthetic --cases all --json)
 
-# Keep optional installed-game and network integrations out of the Go unit suites.
-foreach(module launcher uap)
-    register_test(go "tools/${module}" "${CMAKE_COMMAND}" -E env GOTOOLCHAIN=local
+# Keep optional installed-game and network integrations out of the Rust unit suites.
+function(rust_test module package)
+    register_test(rust "tools/${module}" "${CMAKE_COMMAND}" -E env
         --unset=UAP_TEST_DOWNLOAD --unset=UAP_TEST_GAME --unset=RENAISSANCE_LAUNCHER_PACKAGE
         --unset=RENAISSANCE_LAUNCHER_BINARY --unset=RENAISSANCE_ENGINE_BINARY
-        go -C "${root}/tools/${module}" test ./...)
-endforeach()
+        --unset=RENAISSANCE_PACK_TEST --unset=RENAISSANCE_PACK_CANDIDATE
+        cargo test --locked --release -p "${package}")
+endfunction()
+rust_test(launcher renaissance-launcher)
+rust_test(uap uap-helper)
 
 # Additional synthetic checks not covered by the original workflow steps.
 # Preserve their standalone label and leave excluded tests runnable (README.md).

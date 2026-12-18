@@ -22,6 +22,10 @@ Never write to the player's installation, saves, protected paths or faulty SD ca
 Use isolated copies for tests and only authorized inputs. The local `game/` is a
 working copy, not a source of assets for Git.
 
+## Git commit identity
+
+For new Arcanum commits made on Ilya’s behalf (including branches prepared for upstream), use `ginkokun <290965345+ginkokun@users.noreply.github.com>` for both Git author and committer. Put that exact identity and the verification requirement in every handoff message to an agent that may commit. Set it in the repository, not in global Git config. Preserve existing published commits and other contributors’ authorship.
+
 ## Source Organization
 
 Engine and Renaissance modules are versioned directly in `source/`. UI code
@@ -31,6 +35,10 @@ and license notices documented in `source/README.md`.
 `game/modern-ui/` contains the mod's fonts, background, and local preferences.
 
 ## Development and Verification
+
+Include every new test in CI when preparing or merging a pull request.
+Use the engine regression workflow for standalone engine tests and the
+appropriate platform or packaging job for tests with specific requirements.
 
 For each newly reported bug whose existing diagnostics do not explain the failure,
 add focused persistent logging as part of the investigation or fix. Record useful
