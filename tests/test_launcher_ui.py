@@ -44,16 +44,22 @@ with tempfile.TemporaryDirectory(prefix='renaissance-ui-test-') as directory:
     def glyph_frame(label):
         # Exercise button centering, status centering and word wrapping in notes.
         state.write_text(f'100 false true true 0 0 0 0 0\n{label}\nVersion 2.5.0\nNotes\n{label}\nAutomatic\n{label} {label}\n', encoding='utf-8')
-        return subprocess.check_output(
+        output = subprocess.check_output(
             [str(args.renderer.resolve()), str(state), str(args.background.resolve()),
              str(args.font.resolve()), '--check-render'],
             env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+            text=True,
         )
+        pixels, advance = output.strip().rsplit(', status width ', 1)
+        return pixels, float(advance)
 
     fallback = glyph_frame('?')
     for letter in 'ЯяЁёҐґЄєІіЇї':
-        assert glyph_frame(letter) != fallback, f'{letter} rendered as the fallback glyph'
+        assert glyph_frame(letter)[0] != fallback[0], f'{letter} rendered as the fallback glyph'
     assert glyph_frame('🐈') == fallback
-    assert glyph_frame('Русский') != glyph_frame('???????')
-    assert glyph_frame('Українська') != glyph_frame('??????????')
-    print('PASS: Russian and Ukrainian glyphs render, and unsupported text falls back')
+    for word in ('Русский', 'Українська'):
+        frame, width = glyph_frame(word)
+        missing_frame, missing_width = glyph_frame('?' * len(word))
+        assert frame != missing_frame, (word, 'paint')
+        assert width != missing_width, (word, 'measure')
+    print('PASS: Russian and Ukrainian glyphs measure and paint, and unsupported text falls back')
