@@ -462,3 +462,120 @@ static int sequence_budget_actor_saturated(const char* mode)
     printf("PASS: %s: saturated actors avoid cold admission and preserve verified pin identity\n", mode);
     return 0;
 }
+
+static int budget_walk_path(tig_art_id_t id, char* path, size_t n)
+{
+    if (tig_art_type(id) != TIG_ART_TYPE_CRITTER)
+        return family_path(id, path, n);
+    SDL_strlcpy(
+        path, tig_art_id_anim_get(id) == 1 ? "art\\part7.art" : "art\\part2.art",
+        n);
+    return TIG_OK;
+}
+
+static const HdImage* budget_walk_frame(int owner, const char* path)
+{
+    HdStamp stamp;
+    TigFile* source = tig_file_fopen(path, "rb");
+    CHECK(source && hd_file_stamp(source, stamp));
+    tig_file_fclose(source);
+    tig_art_select_actor(owner);
+    const HdImage* frame = hd_action_frame(path, stamp, 0, 0, 0);
+    tig_art_select_actor(0);
+    return frame;
+}
+
+/* Route observability is not a clearance for HD actor action transitions.
+ * Keep another owner's stand pinned while switching under both table limits
+ * and resident pressure; reload the Classic ART before the actual walk blit. */
+static int sequence_budget_stand_walk(bool full)
+{
+    const size_t limit = 128u * 1024 * 1024;
+    CHECK(SDL_Init(SDL_INIT_VIDEO) && !strcmp(SDL_GetCurrentVideoDriver(), "dummy"));
+    TigInitInfo init = { .bpp = 32,
+        .width = 1600,
+        .height = 1200,
+        .flags = TIG_INITIALIZE_WINDOWED,
+        .art_file_path_resolver = budget_walk_path };
+    tig_memory_init(&init);
+    tig_color_init(&init);
+    tig_palette_init(&init);
+    tig_art_init(&init);
+    CHECK(tig_file_repository_add(".") && !tig_video_init(&init));
+    init.width = 800;
+    init.height = 600;
+    CHECK(!tig_video_resize_logical(init.width, init.height));
+    CHECK(!tig_rect_init(&init) && !tig_window_init(&init) && !tig_mouse_init(&init) && !tig_mouse_hide());
+    tig_window_handle_t window;
+    TigWindowData data = { .rect = { 0, 0, 800, 600 }, .background_color = 0x204060 };
+    CHECK(!tig_window_create(&data, &window));
+    tig_video_hd_request(true);
+    tig_video_hd_begin();
+
+    TigRect src = { 0, 0, 32, 24 }, dst = { 64, 64, 32, 24 };
+    TigArtBlitInfo actor = { .art_id = (unsigned)TIG_ART_TYPE_CRITTER << 28,
+        .src_rect = &src,
+        .dst_rect = &dst,
+        .flags = TIG_ART_BLT_PALETTE_ORIGINAL };
+    CHECK(!tig_window_vbid_get(window, &actor.dst_video_buffer));
+    const tig_art_id_t stand = actor.art_id, walk = tig_art_id_anim_set(stand, 1);
+    const char* stand_path = "art\\part2.art";
+    const char* walk_path = "art\\part7.art";
+    CHECK(stand != walk);
+    const int owners = full ? 321 : 64;
+    for (int owner = 1; owner <= owners; ++owner)
+        tig_art_prepare_actor(owner, &actor);
+    const HdImage* frame = budget_walk_frame(2, stand_path);
+    CHECK(frame && frame->rgba[0] == 34 && !budget_walk_frame(321, stand_path));
+
+    TigArtBlitInfo scenery = actor;
+    scenery.art_id = budget_art_id(0);
+    tig_art_hd_static_begin();
+    tig_art_prepare_static(&scenery);
+    for (unsigned i = 1; i < 7; ++i)
+        hd_group_release(budget_group(i));
+    CHECK(hd_live_bytes() > 112u * 1024 * 1024 && hd_live_bytes() < limit);
+
+    actor.art_id = walk;
+    if (full) {
+        tig_art_prepare_actor(321, &actor);
+        CHECK(!budget_walk_frame(321, walk_path));
+    }
+    tig_art_prepare_actor(1, &actor);
+    tig_art_flush();
+    TigArtAnimData reloaded;
+    CHECK(!tig_art_anim_data(walk, &reloaded));
+    frame = budget_walk_frame(1, walk_path);
+    CHECK(full ? frame == NULL : frame && frame->rgba[0] == 39);
+    frame = budget_walk_frame(2, stand_path);
+    CHECK(frame && frame->rgba[0] == 34);
+    CHECK(!tig_art_blit(&scenery));
+    tig_art_select_actor(1);
+    CHECK(!tig_art_blit(&actor));
+    tig_art_select_actor(0);
+    actor.art_id = stand;
+    tig_art_prepare_actor(1, &actor);
+    frame = budget_walk_frame(1, stand_path);
+    CHECK(full ? frame == NULL : frame && frame->rgba[0] == 34);
+    CHECK(!hd_live_failed() && hd_live_bytes() <= limit);
+    frame = budget_walk_frame(2, stand_path);
+    CHECK(frame && frame->rgba[0] == 34);
+    tig_art_hd_static_end();
+    for (int owner = 1; owner <= owners; ++owner)
+        tig_art_prepare_actor(owner, NULL);
+
+    tig_window_exit();
+    tig_mouse_exit();
+    tig_rect_exit();
+    tig_video_exit();
+    tig_art_exit();
+    tig_file_exit();
+    tig_palette_exit();
+    tig_color_exit();
+    tig_memory_exit();
+    CHECK(!hd_live_bytes());
+    SDL_Quit();
+    puts("PASS: native stand/walk/stand under resident pressure, open batch, "
+         "full tables and ART reload");
+    return 0;
+}

@@ -12,7 +12,8 @@ static const int64_t route_probe_tiles[] = {
 typedef struct {
     FixtureState initial;
     uint64_t phase_at;
-    unsigned phase;
+    unsigned phase, progress_count;
+    int64_t last_progress_tile;
     int64_t target;
     int32_t expected_map;
 } RouteProbe;
@@ -66,7 +67,26 @@ static bool route_probe_occupied(int64_t target)
     return occupied;
 }
 
-static const char* route_probe_step(RouteProbe* probe, const FixtureState* s, uint64_t now, uint64_t deadline,
+static void route_probe_progress(RouteProbe* probe, const FixtureState* s,
+    const BenchScenarioCounts* w, uint64_t elapsed)
+{
+    if (probe->last_progress_tile == s->tile || probe->progress_count >= 64) return;
+    probe->last_progress_tile = s->tile;
+    ++probe->progress_count;
+    const BenchPathTrace trace = path_bench_trace_latest();
+    printf("ARC_ROUTE_PROBE {\"event\":\"progress\",\"tile\":[%" PRId64 ",%" PRId64 "],"
+           "\"offsets\":[%d,%d],\"elapsed_ms\":%" PRIu64 ",\"replans\":%u,\"trace\":",
+        LOCATION_GET_X(s->tile), LOCATION_GET_Y(s->tile), s->offset_x, s->offset_y,
+        elapsed / UINT64_C(1000000), trace.searches ? trace.searches - 1 : 0);
+    fixture_trace_json(&trace);
+    printf(",\"hd\":[%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
+           ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 "]}\n",
+        w->requested, w->shown, w->incomplete, w->rejected, w->output, w->texture, w->pack, w->memory);
+    fflush(stdout);
+}
+
+static const char* route_probe_step(RouteProbe* probe, const FixtureState* s,
+    const BenchScenarioCounts* w, uint64_t now, uint64_t deadline,
     bool* completed)
 {
     if (!now || now >= deadline || now < probe->phase_at) return "route_probe_time_limit";
@@ -110,6 +130,7 @@ static const char* route_probe_step(RouteProbe* probe, const FixtureState* s, ui
         if (ordered_at < now || ordered_at >= deadline) return "route_probe_time_limit";
         probe->phase = 2; // Only this phase transition is allowed to issue an order.
         probe->phase_at = ordered_at;
+        probe->last_progress_tile = rechecked.tile;
         path_bench_trace_begin(s->actor);
         const bool accepted = anim_goal_move_to_tile(s->actor, probe->target);
         const BenchPathTrace trace = path_bench_trace_latest();
@@ -128,6 +149,7 @@ static const char* route_probe_step(RouteProbe* probe, const FixtureState* s, ui
     }
     if (probe->phase != 2) return "route_probe_invalid_phase";
     const uint64_t elapsed = now - probe->phase_at;
+    route_probe_progress(probe, s, w, elapsed);
     if (elapsed < FIXTURE_WALK_NS && s->goal) return NULL;
     const BenchPathTrace trace = path_bench_trace_latest();
     path_bench_trace_end();

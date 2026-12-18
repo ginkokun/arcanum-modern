@@ -47,6 +47,7 @@ static unsigned elapsed_game_ms = 1245;
 typedef struct {
     const char* reason;
     int unclamped_steps, expanded, width, height, elapsed_ms;
+    unsigned searches;
 } BenchPathTrace;
 typedef struct ObjectNode {
     int64_t obj;
@@ -73,7 +74,17 @@ static const int64_t sample_tiles[] = {
     LOCATION_MAKE(90228, 84145),
 };
 static void path_bench_trace_begin(int64_t actor) { assert(actor == 1); }
-static BenchPathTrace path_bench_trace_latest(void) { return (BenchPathTrace) { "found", 75, 4, 100, 125, 2 }; }
+static BenchPathTrace path_bench_trace_latest(void)
+{
+    return (BenchPathTrace) { "found", 75, 4, 100, 125, 2, 1 };
+}
+
+typedef struct {
+    uint64_t requested, shown, incomplete, rejected, output, texture, pack,
+        memory;
+} BenchScenarioCounts;
+
+static const BenchScenarioCounts route_hd = { .requested = 1, .shown = 1 };
 static void path_bench_trace_end(void) { }
 static bool tile_is_blocking(int64_t loc, bool loose)
 {
@@ -358,11 +369,14 @@ int main(void)
         preview_ordinal = 0;
         state(before, 242860, -3487680, false);
         assert(fixture_state(&st));
-        assert(!route_probe_step(&probe, &st, sec, 120 * sec, &completed));
-        assert(!route_probe_step(&probe, &st, 3 * sec, 120 * sec, &completed));
+        assert(!route_probe_step(&probe, &st, &route_hd, sec, 120 * sec,
+            &completed));
+        assert(!route_probe_step(&probe, &st, &route_hd, 3 * sec, 120 * sec,
+            &completed));
         assert(preview_ordinal == 0 && walk_count == (int)orders);
         probe_clock = 4 * sec;
-        const char* r = route_probe_step(&probe, &st, probe_clock, 120 * sec, &completed);
+        const char* r = route_probe_step(&probe, &st, &route_hd, probe_clock,
+            120 * sec, &completed);
         assert(preview_ordinal == 4);
         if (refusals == 4) {
             assert(r && !strcmp(r, "route_probe_no_preview") && walk_count == (int)orders);
@@ -371,19 +385,40 @@ int main(void)
         assert(r == NULL && !completed && ordered == sample_tiles[refusals] && walk_count == (int)orders + 1);
         st.goal = true;
         st.tile = LOCATION_MAKE(90228, 84168);
-        assert(!route_probe_step(&probe, &st, 5 * sec, 120 * sec, &completed) && !completed);
-        assert(!route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed) && !completed);
-        assert(!strcmp(route_probe_step(&probe, &st, 64 * sec, 120 * sec, &completed), "route_probe_arrival_timeout"));
+        for (unsigned step = 0; step < 70; ++step) {
+            st.tile = LOCATION_MAKE((int64_t)90226, (int64_t)(84176 + step));
+            assert(!route_probe_step(&probe, &st, &route_hd, 5 * sec + step,
+                       120 * sec, &completed)
+                && !completed);
+            assert(!route_probe_step(&probe, &st, &route_hd, 5 * sec + step,
+                       120 * sec, &completed)
+                && !completed);
+        }
+        assert(probe.progress_count == 64);
+        assert(!route_probe_step(&probe, &st, &route_hd, 6 * sec, 120 * sec,
+                   &completed)
+            && !completed);
+        assert(!strcmp(route_probe_step(&probe, &st, &route_hd, 64 * sec,
+                           120 * sec, &completed),
+            "route_probe_arrival_timeout"));
         st.goal = false;
-        assert(!strcmp(route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed), "route_probe_wrong_arrival"));
+        assert(!strcmp(route_probe_step(&probe, &st, &route_hd, 6 * sec,
+                           120 * sec, &completed),
+            "route_probe_wrong_arrival"));
         st.tile = ordered;
         st.offset_x = 1;
-        assert(!strcmp(route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed), "route_probe_wrong_arrival"));
+        assert(!strcmp(route_probe_step(&probe, &st, &route_hd, 6 * sec,
+                           120 * sec, &completed),
+            "route_probe_wrong_arrival"));
         st.offset_x = 0;
         autosave_request = true;
-        assert(!strcmp(route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed), "route_probe_unsafe"));
+        assert(!strcmp(route_probe_step(&probe, &st, &route_hd, 6 * sec,
+                           120 * sec, &completed),
+            "route_probe_unsafe"));
         autosave_request = false;
-        assert(!route_probe_step(&probe, &st, 6 * sec, 120 * sec, &completed) && completed);
+        assert(!route_probe_step(&probe, &st, &route_hd, 6 * sec, 120 * sec,
+                   &completed)
+            && completed);
         assert(walk_count == (int)orders + 1);
     }
     assert(save_count == previous_saves);
@@ -400,9 +435,11 @@ int main(void)
         preview_ordinal = 0;
         state(before, 242860, -3487680, false);
         assert(fixture_state(&before_order));
-        assert(!route_probe_step(&rejected, &before_order, sec, 120 * sec, &completed));
+        assert(!route_probe_step(&rejected, &before_order, &route_hd, sec,
+            120 * sec, &completed));
         probe_clock = 4 * sec;
-        const char* stopped = route_probe_step(&rejected, &before_order, probe_clock, 120 * sec, &completed);
+        const char* stopped = route_probe_step(&rejected, &before_order, &route_hd, probe_clock,
+            120 * sec, &completed);
         assert(walk_count == prior_orders + 1 && !completed);
         if (order_effect == 1)
             assert(!strcmp(stopped, "route_probe_order_refused"));

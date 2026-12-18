@@ -33,6 +33,10 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1],"store")) return store_smoke(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "sequence")) {
         if (!strcmp(argv[2], "budget-live")) return sequence_live_budget();
+        if (!strcmp(argv[2], "budget-stand-walk"))
+            return sequence_budget_stand_walk(false);
+        if (!strcmp(argv[2], "budget-stand-walk-full"))
+            return sequence_budget_stand_walk(true);
         if (!strcmp(argv[2], "budget-retry")) return sequence_budget_retry();
         if (!strcmp(argv[2], "budget-metadata-actor-retry")) return sequence_budget_actor_metadata();
         if (!strncmp(argv[2], "budget-metadata-saturated", 25)) return sequence_budget_actor_saturated(argv[2]);

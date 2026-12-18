@@ -70,7 +70,7 @@ static _Thread_local BenchPathTrace bench_path_trace;
 void path_bench_trace_begin(int64_t actor)
 {
     bench_path_actor = actor;
-    bench_path_trace = (BenchPathTrace) { "not_run", -1, 0, 0, 0, 0 };
+    bench_path_trace = (BenchPathTrace) { "not_run", -1, 0, 0, 0, 0, 0 };
 }
 
 BenchPathTrace path_bench_trace_latest(void)
@@ -176,6 +176,7 @@ int path_make(PathCreateInfo* info)
     int result = path_make_internal(info);
     const tig_duration_t elapsed = tig_timer_elapsed(started);
     if (record) {
+        if (bench_path_trace.searches != UINT_MAX) ++bench_path_trace.searches;
         bench_path_trace.reason = path_trace.reason;
         bench_path_trace.expanded = path_trace.expanded;
         bench_path_trace.width = path_trace.width;

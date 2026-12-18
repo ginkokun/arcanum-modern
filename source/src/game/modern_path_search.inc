@@ -58,14 +58,31 @@ static void path_trace_log(PathCreateInfo* info,int result,tig_duration_t elapse
     if(!path_manual_actor(info->obj) || (result>0 && dx<=32 && dy<=32 && elapsed<20))return;
     static Uint64 window;static int count;Uint64 now=SDL_GetTicks();
     if(now-window>=1000){window=now;count=0;}if(count++>=20)return;
-    int saved_errno=errno;FILE* log=fopen("ArcanumModern/pathfinding.log","ab+");
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    const char* current_log = "ArcanumModern/pathfinding.log";
+    const char* previous_log = "ArcanumModern/pathfinding.previous.log";
+    const char* route_log = getenv("ARC_BENCH_ROUTE_PROBE");
+    if (route_log && !strcmp(route_log, "1")) {
+        current_log = "/private/route-diagnostics/pathfinding.log";
+        previous_log = "/private/route-diagnostics/pathfinding.previous.log";
+    }
+#else
+#define current_log "ArcanumModern/pathfinding.log"
+#define previous_log "ArcanumModern/pathfinding.previous.log"
+#endif
+    int saved_errno = errno;
+    FILE* log = fopen(current_log, "ab+");
     if(log){
         fseek(log,0,SEEK_END);
         if(ftell(log)>=1024*1024){
             fclose(log);log=NULL;
-            if(remove("ArcanumModern/pathfinding.previous.log")==0 || errno==ENOENT)
-                if(rename("ArcanumModern/pathfinding.log","ArcanumModern/pathfinding.previous.log")==0)
-                    log=fopen("ArcanumModern/pathfinding.log","ab");
+            if (remove(previous_log) == 0 || errno == ENOENT)
+                if (rename(current_log, previous_log) == 0)
+                    log = fopen(current_log, "ab");
+#ifndef ARC_BENCH_SCENARIO_LINUX
+#undef current_log
+#undef previous_log
+#endif
         }
         if(log){
             fprintf(log,"ticks_ms=%llu actor=%llu dx=%lld dy=%lld capacity=%d flags=%x result=%d reason=%s expanded=%d grid=%dx%d elapsed_ms=%d\n",
