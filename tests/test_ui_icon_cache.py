@@ -52,7 +52,8 @@ lines = result.stdout.strip().splitlines()
 report = json.loads(lines[-1]) if lines else {}
 print(json.dumps(report, sort_keys=True))
 scenarios = ("classic_513", "classic_current_frame_full", "hd_65", "hd_full_frame_70", "hd_current_frame_full",
-             "hd_failed_admission", "hd_mixed_sizes", "hd_insufficient_reclaim", "slot_prefers_classic", "fallback_release")
+             "hd_failed_admission", "hd_mixed_sizes", "hd_insufficient_reclaim", "slot_prefers_classic", "fallback_release",
+             "clock_full_table")
 problems = []
 if report.get("sdl_compiled") != pinned or report.get("sdl_linked") != pinned:
     problems.append(f"SDL3 {report.get('sdl_compiled')}/{report.get('sdl_linked')}, pinned {pinned}")

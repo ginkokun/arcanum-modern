@@ -1,17 +1,19 @@
-"""Extract the production UI icon cache (types, state and functions) for probe.c."""
+"""Extract the production UI icon cache (types, state, functions and the top-bar clock) for probe.c."""
 
 from pathlib import Path
 import re
 import sys
 
 
-source = (Path(__file__).resolve().parents[2] / "source/src/ui/modern_ui.c").read_text()
+ui = Path(__file__).resolve().parents[2] / "source/src/ui"
+source = (ui / "modern_ui.c").read_text()
+top_bar = (ui / "modern_top_bar.inc").read_text()
 
 
-def definition(name):
-    match = re.search(rf"^static [^\n;=]*\b{name}\([^\n;]*\)\n\{{.*?^\}}", source, re.M | re.S)
+def definition(name, text=source, file="modern_ui.c"):
+    match = re.search(rf"^static [^\n;=]*\b{name}\([^\n;]*\)\n\{{.*?^\}}", text, re.M | re.S)
     if match is None:
-        raise ValueError(f"modern_ui.c: missing definition {name}")
+        raise ValueError(f"{file}: missing definition {name}")
     return match
 
 
@@ -42,5 +44,5 @@ blocks = [
     declaration(r"^static unsigned art_reclaim_logs;"),
     declaration(r"^static HdPortrait hd_portraits\[\d+\];"),
     declaration(r"^static Uint64 hd_portrait_clock;"),
-] + [match[0] for match in functions]
+] + [match[0] for match in functions] + [definition("top_bar_clock", top_bar, "modern_top_bar.inc")[0]]
 Path(sys.argv[1]).write_text("#define ART_PNG_STAGING 1\n#define ART_PNG_TEXTURE_FAILURES 1\n" + "\n\n".join(blocks) + "\n")

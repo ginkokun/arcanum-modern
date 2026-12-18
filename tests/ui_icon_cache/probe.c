@@ -239,6 +239,18 @@ static unsigned char* t_decode(const unsigned char* bytes, int size, int* w, int
 
 static SDL_Renderer* renderer;
 static SDL_Texture* skill_icons_texture;
+/* Top-bar clock: interface art 207 is the time strip, 208-215 the moons. */
+typedef struct DateTime {
+    int64_t seconds;
+} DateTime;
+static int64_t datetime_seconds_since_reference_date(DateTime* time) { return time->seconds; }
+static int tig_art_interface_id_create(int number, int a, int b, int c, tig_art_id_t* id)
+{
+    (void)a, (void)b, (void)c;
+    *id = CLASSIC(number);
+    return TIG_OK;
+}
+static void fill(SDL_FRect rect, SDL_Color color) { (void)rect, (void)color; }
 
 #include "ui_icon_cache.inc"
 
@@ -593,6 +605,33 @@ static bool slot_prefers_classic(void)
     return failures == before;
 }
 
+static SDL_Texture* cached_texture(tig_art_id_t id)
+{
+    for (int i = 0; i < art_count; i++)
+        if (arts[i].id == id) return arts[i].texture;
+    return NULL;
+}
+/* The clock draws two cached strips; looking up the moon must not change the
+ * time strip it already holds when the full table releases an entry. */
+static bool clock_full_table(void)
+{
+    int before = failures;
+    frame(); /* A: 511 stale entries */
+    for (int i = 0; i < 511; i++)
+        if (draw(CLASSIC(5000 + i)) != 1) FAIL("fill %d", i);
+    frame(); /* B: the time strip is the last entry of a full table. */
+    if (draw(CLASSIC(207)) != 1 || art_count != 512 || arts[511].id != CLASSIC(207)) FAIL("time strip not last");
+    frame(); /* C: the moon is not cached. */
+    top_bar_clock((SDL_FRect) { 0, 0, 128, 30 }, (DateTime) { 0 });
+    SDL_Texture* strip = cached_texture(CLASSIC(207));
+    SDL_Texture* moon = cached_texture(CLASSIC(208));
+    if (!strip || !find(strip) || find(strip)->drawn != test_frame) FAIL("clock did not draw the time strip");
+    if (!moon || !find(moon) || find(moon)->drawn != test_frame) FAIL("clock did not draw the moon strip");
+    check_accounting("clock_full_table");
+    reset();
+    return failures == before;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) {
@@ -621,6 +660,7 @@ int main(int argc, char** argv)
         { "hd_insufficient_reclaim", hd_insufficient_reclaim() },
         { "slot_prefers_classic", slot_prefers_classic() },
         { "fallback_release", fallback_and_release() },
+        { "clock_full_table", clock_full_table() },
     };
     printf("{\"sdl_compiled\":\"%d.%d.%d\",\"sdl_linked\":\"%d.%d.%d\",\"renderer\":\"%s\",\"hd_65_shown\":%d",
         SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_VERSIONNUM_MAJOR(linked),
