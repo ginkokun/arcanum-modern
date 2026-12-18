@@ -112,6 +112,23 @@ assert(!strcmp(modern_ui_translate("S","S"),"Ю"));
 assert(!strcmp(modern_ui_translate("route","Follow the plotted route"),"Следовать маршруту"));
 reset_catalogue();
 '''
+code+=r'''
+fixture="Casts any random spell:30% chance you will be the target\tChance to target you: 30%\n";
+assert(ui_translation_count==0);
+const char* aid_key="Casts any random spell:30% chance you will be the target";
+(void)modern_ui_translate("fallback",aid_key);
+assert(ui_translation_count==1);
+assert(!strcmp(ui_translation_for("fallback",aid_key,true),"Chance to target you: 30%"));
+assert(!strcmp(modern_ui_translate("fallback",aid_key),aid_key));
+reset_catalogue();
+fixture="@i43@:1-12 @i44@:3-9 (5% Chance of Fear) @i46@:20 @i28@:10 MC:20\t"
+        "@i43@:1-12 @i44@:3-9 (5% chance of fear) @i46@:20 @i28@:10 MC:20\n";
+const char* aid_6100="@i43@:1-12 @i44@:3-9 (5% Chance of Fear) @i46@:20 @i28@:10 MC:20";
+assert(!strcmp(ui_translation_for("fallback",aid_6100,true),
+               "@i43@:1-12 @i44@:3-9 (5% chance of fear) @i46@:20 @i28@:10 MC:20"));
+assert(!strcmp(modern_ui_translate("fallback",aid_6100),aid_6100));
+reset_catalogue();
+'''
 code+=f'puts("PASS: {len(pairs)} built-in UI strings, external catalogue, format validation and fallback");\n}}\n'
 with tempfile.TemporaryDirectory(prefix='arcanum-localization-') as directory:
     p=Path(directory);(p/'test.c').write_text(code)
