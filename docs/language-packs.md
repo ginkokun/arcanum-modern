@@ -71,8 +71,9 @@ Check both fonts at several text sizes, including accents, punctuation, long nam
 
 On launchers with a **Game language** dropdown, select an installed language directly, or select a
 **Download & select** entry to install it and activate it after verification. A cancelled or failed
-selection keeps the previous language. **Manage languages…** opens the existing ZIP import,
-update and removal tools. Use the pointer or keyboard (Tab to the control, arrows and Enter;
+selection keeps the previous language. If a previously saved pack is unavailable, the dropdown
+shows the actual fallback language without changing the saved choice. **Manage languages…**
+opens the existing ZIP import, update and removal tools. Use the pointer or keyboard (Tab to the control, arrows and Enter;
 Escape closes the list). A controller configured by the platform to send those inputs uses
 the same navigation; the launcher does not add native controller bindings.
 

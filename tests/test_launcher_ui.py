@@ -78,5 +78,5 @@ with tempfile.TemporaryDirectory(prefix='renaissance-ui-test-') as directory:
         env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
         text=True,
     )
-    assert output.splitlines()[1:] == ['pick:local:uk', 'pick:download:ru', 'close-picker'], output
-    print('PASS: game language dropdown keyboard choice, pointer choice and dismissal')
+    assert output.splitlines()[1:] == ['game-language', 'pick:local:uk', 'pick:download:ru', 'close-picker', 'cancel-picker'], output
+    print('PASS: game language dropdown keyboard choice, pointer choice, dismissal and held activation')

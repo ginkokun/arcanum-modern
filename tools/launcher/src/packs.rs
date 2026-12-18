@@ -178,13 +178,19 @@ impl Store {
         Ok(())
     }
 
-    fn write(&self, name: &str, data: &[u8]) -> Result<()> {
+    fn stage_write(&self, data: &[u8]) -> Result<tempfile::NamedTempFile> {
         crate::mkdir(&self.dir)?;
         let mut tmp = tempfile::Builder::new()
             .prefix(".write-")
             .tempfile_in(&self.dir)?;
         tmp.write_all(data)?;
-        tmp.persist(self.dir.join(name)).map_err(|e| e.error)?;
+        Ok(tmp)
+    }
+
+    fn write(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.stage_write(data)?
+            .persist(self.dir.join(name))
+            .map_err(|e| e.error)?;
         Ok(())
     }
 
@@ -266,22 +272,52 @@ impl Store {
         ensure!(!game_running(&self.root), "game is running");
         ensure!(!cancelled(), "cancelled");
         self.checked = None;
+        let mut staged = None;
         if !matches!(locale, "auto" | "off") {
             ensure!(valid_locale(locale), "invalid locale");
             match self.local(locale) {
                 Ok(pack) => self.compatible(&pack.meta)?,
-                Err(err) if download && err.downcast_ref::<io::Error>().is_some_and(|e| {
-                    e.kind() == io::ErrorKind::NotFound
-                }) => {
-                    self.download(locale, cancelled)?;
-                    self.compatible(&self.local(locale)?.meta)?;
+                Err(err)
+                    if download && err.downcast_ref::<io::Error>().is_some_and(|e| {
+                        e.kind() == io::ErrorKind::NotFound
+                    }) =>
+                {
+                    ensure!(
+                        self.dir.join(locale).symlink_metadata().is_err_and(|e| {
+                            e.kind() == io::ErrorKind::NotFound
+                        }),
+                        "unmanaged or damaged directory"
+                    );
+                    staged = Some(self.stage_download(locale, cancelled)?.0);
                 }
                 Err(err) => return Err(err),
             }
         }
+        let selected = self.stage_write(format!("{locale}\n").as_bytes())?;
         ensure!(!game_running(&self.root), "game is running");
         ensure!(!cancelled() && begin_selection(), "cancelled");
-        self.write_selected(locale)
+
+        // Installing alone may change the effective language (a stale choice
+        // or Automatic with legacy Spanish). Publish only after the cancel
+        // gate and roll back a new installation if saving the choice fails.
+        if let Some(stage) = staged {
+            let path = self.dir.join(locale);
+            ensure!(
+                path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound),
+                "language directory changed during download"
+            );
+            fs::rename(stage.path(), &path)?;
+            if let Err(e) = selected.persist(self.dir.join("selected")) {
+                fs::rename(&path, stage.path())
+                    .with_context(|| format!("saving language selection: {} (rollback)", e.error))?;
+                return Err(e.error.into());
+            }
+            // The staging path no longer belongs to this transaction.
+            let _ = stage.keep();
+        } else {
+            selected.persist(self.dir.join("selected")).map_err(|e| e.error)?;
+        }
+        Ok(())
     }
 
     fn release(&self, locale: &str) -> Option<&Release> {
@@ -291,7 +327,11 @@ impl Store {
             .find(|p| p.meta.locale == locale)
     }
 
-    fn download(&self, locale: &str, cancelled: &dyn Fn() -> bool) -> Result<()> {
+    fn stage_download(
+        &self,
+        locale: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(tempfile::TempDir, Meta)> {
         let p = self.release(locale).context("not in catalogue")?;
         self.compatible(&p.meta)?;
         let url = format!(
@@ -301,10 +341,24 @@ impl Store {
         let data = (self.fetch)(&url, PACK_LIMIT, Duration::from_secs(60), cancelled)?;
         ensure!(!cancelled(), "cancelled");
         ensure!(!game_running(&self.root), "game is running");
-        self.install(&data, Some(p))
+        self.stage_install(&data, Some(p))
+    }
+
+    fn download(&self, locale: &str, cancelled: &dyn Fn() -> bool) -> Result<()> {
+        let (stage, meta) = self.stage_download(locale, cancelled)?;
+        self.publish_install(stage, meta)
     }
 
     fn install(&self, data: &[u8], expected: Option<&Release>) -> Result<()> {
+        let (stage, meta) = self.stage_install(data, expected)?;
+        self.publish_install(stage, meta)
+    }
+
+    fn stage_install(
+        &self,
+        data: &[u8],
+        expected: Option<&Release>,
+    ) -> Result<(tempfile::TempDir, Meta)> {
         let hash = digest(data);
         ensure!(
             expected.is_none_or(|p| p.sha256 == hash),
@@ -317,11 +371,15 @@ impl Store {
         let stage = builder.prefix(".stage-").tempdir_in(&self.dir)?;
         extract(data, stage.path())?;
         let pack = validate(stage.path())?;
-        let m = &pack.meta;
-        self.compatible(m)?;
+        let m = pack.meta;
+        self.compatible(&m)?;
         if let Some(p) = expected.or_else(|| self.release(&m.locale)) {
-            ensure!(hash == p.sha256 && *m == p.meta, "catalogue mismatch");
+            ensure!(hash == p.sha256 && m == p.meta, "catalogue mismatch");
         }
+        Ok((stage, m))
+    }
+
+    fn publish_install(&self, stage: tempfile::TempDir, m: Meta) -> Result<()> {
         let path = self.dir.join(&m.locale);
         let old = self.dir.join(format!("{}.previous", m.locale));
         let replacing = match path.symlink_metadata() {

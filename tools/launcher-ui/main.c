@@ -312,31 +312,70 @@ static bool picker_event(const SDL_Event* event)
     }
 }
 
-/* Headless input probe. Verify that focus, pointer rows and dismissal use
- * the same event handler as the displayed launcher. */
-static bool probe_picker_input(void)
-{
-    if (!picker_tab || picker_count() != 5 || !picker_enabled) return false;
-    SDL_Event e = {.type = SDL_EVENT_KEY_DOWN};
-    e.key.key = SDLK_DOWN;
-    for (int i = 0; i < 3; ++i) if (!picker_event(&e)) return false;
-    e.key.key = SDLK_RETURN;
-    if (!picker_event(&e)) return false;
-    e.type = SDL_EVENT_MOUSE_BUTTON_UP;
-    e.button.button = SDL_BUTTON_LEFT;
-    SDL_FRect ru = picker_row(2);
-    e.button.x = ru.x + ru.w / 2;
-    e.button.y = ru.y + ru.h / 2;
-    if (!picker_event(&e)) return false;
-    e.type = SDL_EVENT_KEY_DOWN;
-    e.key.key = SDLK_ESCAPE;
-    return picker_event(&e);
-}
-
 static void activate_language(void)
 {
     if (picker_pending) action("cancel-picker");
     else if (picker_enabled) action("game-language");
+}
+
+static bool language_event(const SDL_Event* event)
+{
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.repeat) {
+        SDL_Keycode key = event->key.key;
+        /* A rendered state change does not turn a held key into a new
+         * activation or dismissal. Keep navigation autorepeat. */
+        if (key == SDLK_ESCAPE || ((picker_tab || focus_item == 2) &&
+            (key == SDLK_RETURN || key == SDLK_SPACE))) return true;
+    }
+    if (picker_event(event)) return true;
+    if (event->type == SDL_EVENT_KEY_DOWN && focus_item == 2 &&
+        (event->key.key == SDLK_RETURN || event->key.key == SDLK_SPACE)) {
+        activate_language();
+        return true;
+    }
+    return false;
+}
+
+/* Headless input probe uses the same event handler as the displayed launcher. */
+static bool probe_picker_input(void)
+{
+    if (!picker_tab || picker_count() != 5 || !picker_enabled) return false;
+    focus_item = 2;
+    picker_tab = 0;
+    SDL_Event e = {.type = SDL_EVENT_KEY_DOWN};
+    e.key.key = SDLK_RETURN;
+    if (!language_event(&e)) return false; /* Open with a fresh press. */
+    picker_tab = 1;
+    e.key.repeat = true;
+    if (!language_event(&e)) return false; /* Still holding Return: do not choose Automatic. */
+    e.key.key = SDLK_SPACE;
+    if (!language_event(&e)) return false;
+    e.key.key = SDLK_DOWN;
+    for (int i = 0; i < 3; ++i) if (!language_event(&e)) return false; /* Navigation repeats. */
+    e.key.key = SDLK_RETURN;
+    e.key.repeat = false;
+    if (!language_event(&e)) return false;
+    e = (SDL_Event){.type = SDL_EVENT_MOUSE_BUTTON_UP};
+    e.button.button = SDL_BUTTON_LEFT;
+    SDL_FRect ru = picker_row(2);
+    e.button.x = ru.x + ru.w / 2;
+    e.button.y = ru.y + ru.h / 2;
+    if (!language_event(&e)) return false;
+    e = (SDL_Event){.type = SDL_EVENT_KEY_DOWN};
+    e.key.key = SDLK_ESCAPE;
+    if (!language_event(&e)) return false;
+    picker_tab = 0;
+    e.key.repeat = true;
+    if (!language_event(&e)) { /* Main loop would interpret this as Quit. */
+        action("unexpected-held-escape");
+    }
+    e.key.key = SDLK_RETURN;
+    if (!language_event(&e)) return false; /* Do not reopen from held activation. */
+    picker_pending = 1;
+    e.key.key = SDLK_SPACE;
+    if (!language_event(&e)) return false; /* Do not cancel from held activation. */
+    e.key.repeat = false;
+    return language_event(&e); /* A fresh press can still cancel. */
 }
 
 static void community_action(int item,const char* path,SDL_Window* window)
@@ -400,14 +439,14 @@ int main(int argc,char** argv)
     SDL_StartTextInput(window);
     bool running=true;while(running){read_state(argv[1]);SDL_Event event;
         while(SDL_PollEvent(&event)){SDL_ConvertEventToRenderCoordinates(renderer,&event);
-            if(picker_event(&event)) continue;
+            if(language_event(&event)) continue;
             if(event.type==SDL_EVENT_QUIT){if(closable){action("quit");running=false;}}
             else if(event.type==SDL_EVENT_MOUSE_WHEEL){scroll_line-=(int)(event.wheel.y*3);if(scroll_line<0)scroll_line=0;}
             else if(event.type==SDL_EVENT_TEXT_INPUT && feedback_tab && focus_item==5){size_t n=strlen(feedback_text),add=strlen(event.text.text);if(n+add<sizeof(feedback_text))memcpy(feedback_text+n,event.text.text,add+1);}
             else if(event.type==SDL_EVENT_MOUSE_BUTTON_UP&&event.button.button==SDL_BUTTON_LEFT){float x=event.button.x,y=event.button.y;if(inside(play_button,x,y)&&playable)action("play");else if(inside(offer?install_button:auto_button,x,y))action("auto");else if(inside(language_button,x,y))activate_language();else {int item=-1;if(inside(news_tab,x,y))item=3;else if(inside(feedback_tab_button,x,y))item=4;else if(packs_tab){for(int i=0;i<5;i++)if(inside(pack_buttons[i],x,y))item=5+i;}else if(!feedback_tab&&inside(releases_button,x,y))item=5;else if(feedback_tab){if(inside(feedback_field,x,y))item=5;else if(inside(send_button,x,y))item=6;else if(inside(privacy_button,x,y))item=7;else if(inside(github_button,x,y))item=8;}if(item>=0){focus_item=item;community_action(item,argv[1],window);}}}
             else if(event.type==SDL_EVENT_KEY_DOWN){
                 if(feedback_tab&&focus_item==5){size_t n=strlen(feedback_text);if(event.key.key==SDLK_V&&(event.key.mod&(SDL_KMOD_CTRL|SDL_KMOD_GUI))){char* pasted=SDL_GetClipboardText();if(pasted){size_t add=strlen(pasted);if(n+add<sizeof(feedback_text))memcpy(feedback_text+n,pasted,add+1);SDL_free(pasted);}continue;}if(event.key.key==SDLK_BACKSPACE&&n){do{n--;}while(n&&((unsigned char)feedback_text[n]&0xc0)==0x80);feedback_text[n]=0;continue;}if(event.key.key==SDLK_RETURN&&n+1<sizeof(feedback_text)){feedback_text[n]='\n';feedback_text[n+1]=0;continue;}if(event.key.key==SDLK_SPACE)continue;}
-                switch(event.key.key){case SDLK_ESCAPE:if(closable){action("quit");running=false;}break;case SDLK_TAB:focus_item=(focus_item+1)%(packs_tab?10:feedback_tab?9:6);break;case SDLK_RETURN:case SDLK_SPACE:if(focus_item==0){if(playable)action("play");}else if(focus_item==1)action("auto");else if(focus_item==2)activate_language();else community_action(focus_item,argv[1],window);break;case SDLK_DOWN:scroll_line++;break;case SDLK_UP:if(scroll_line>0)scroll_line--;break;case SDLK_PAGEDOWN:scroll_line+=6;break;case SDLK_PAGEUP:scroll_line-=6;if(scroll_line<0)scroll_line=0;break;}}
+                switch(event.key.key){case SDLK_ESCAPE:if(closable){action("quit");running=false;}break;case SDLK_TAB:focus_item=(focus_item+1)%(packs_tab?10:feedback_tab?9:6);break;case SDLK_RETURN:case SDLK_SPACE:if(focus_item==0){if(playable)action("play");}else if(focus_item==1)action("auto");else community_action(focus_item,argv[1],window);break;case SDLK_DOWN:scroll_line++;break;case SDLK_UP:if(scroll_line>0)scroll_line--;break;case SDLK_PAGEDOWN:scroll_line+=6;break;case SDLK_PAGEUP:scroll_line-=6;if(scroll_line<0)scroll_line=0;break;}}
         }
         draw();if(check){if(!status_text||!notes||!report_render()||(check_picker&&!probe_picker_input()))return 1;running=false;}SDL_RenderPresent(renderer);SDL_Delay(33);
     }

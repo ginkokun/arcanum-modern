@@ -278,7 +278,8 @@ impl Window {
                 } else {
                     0
                 };
-                AppendMenuW(menu, MF_STRING | flag, index + 1, wide(&choice.title).as_ptr());
+                let title = wide(&choice.title.replace('&', "&&"));
+                AppendMenuW(menu, MF_STRING | flag, index + 1, title.as_ptr());
             }
             let mut r: RECT = zeroed();
             if GetWindowRect(self.control(LANGUAGE), &mut r) != 0 {

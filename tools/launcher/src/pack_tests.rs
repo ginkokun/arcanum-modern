@@ -784,6 +784,79 @@ fn game_language_choice_uses_offline_local_or_verified_catalogue() -> Result<()>
 }
 
 #[test]
+fn game_language_cancellation_keeps_stale_and_automatic_fallback_effective() -> Result<()> {
+    for (saved, legacy, fallback) in [("es", false, ""), ("auto", true, "legacy")] {
+        let (root, mut store) = fixture("en", legacy);
+        store.write_selected(saved)?;
+        let previous = fs::read(store.dir.join("selected"))?;
+        let data = spanish(&mut store, true);
+        let fetched = Rc::new(Cell::new(false));
+        let flag = Rc::clone(&fetched);
+        store.fetch = Box::new(move |_, _, _, _| {
+            flag.set(true);
+            Ok(data.clone())
+        });
+        let at_commit = Cell::new(false);
+        let dir = store.dir.clone();
+        let engine = store.engine.clone();
+        let app = App::new(root.path().to_owned(), Vec::new(), false);
+        app.set(|v| {
+            v.pack.working = true;
+            v.pack.picker_pending = true;
+        });
+        // Use the ordinary cancellation command and the worker's atomic
+        // selection gate; only the transport is a synthetic ZIP.
+        let result = store.choose_game_language("es", true, &|| app.game_language_cancelled(), || {
+            // Cancelling can still win here; validated ZIP must not be visible.
+            assert!(fetched.get());
+            let fresh = Store::open(root.path(), &engine).unwrap();
+            assert_eq!(fresh.choice(), saved);
+            assert_eq!(fresh.active(), fallback);
+            assert!(!fresh.dir.join("es").exists());
+            assert!(names(&dir).iter().any(|name| name.starts_with(".stage-")));
+            at_commit.set(true);
+            app.game_language_command("cancel-picker");
+            app.begin_game_language_selection()
+        });
+        assert!(at_commit.get());
+        assert!(app.game_language_cancelled());
+        assert_eq!(result.unwrap_err().to_string(), "cancelled");
+        let fresh = Store::open(root.path(), &store.engine)?;
+        assert_eq!(fresh.active(), fallback);
+        assert_eq!(fs::read(fresh.dir.join("selected"))?, previous);
+        assert!(!fresh.dir.join("es").exists());
+        assert!(!names(&fresh.dir).iter().any(|name| name.starts_with(".stage-")));
+        assert_eq!(fresh.legacy, legacy);
+    }
+    Ok(())
+}
+
+#[test]
+fn game_language_failed_selection_rolls_back_published_pack() -> Result<()> {
+    let (root, mut store) = fixture("en", true);
+    // A directory at the settings path deterministically prevents replacing
+    // it on supported hosts without relying on process UID or mode bits.
+    let marker = store.dir.join("selected");
+    put(&marker, "keep", b"fixture");
+    let data = spanish(&mut store, true);
+    store.fetch = Box::new(move |_, _, _, _| Ok(data.clone()));
+    assert_eq!(store.active(), "legacy");
+    let reached_commit = Cell::new(false);
+    assert!(store.choose_game_language("es", true, &|| false, || {
+        reached_commit.set(true);
+        true
+    }).is_err());
+    assert!(reached_commit.get());
+    let fresh = Store::open(root.path(), &store.engine)?;
+    assert_eq!(fresh.active(), "legacy");
+    assert_eq!(fresh.choice(), "auto");
+    assert_eq!(fs::read(marker.join("keep"))?, b"fixture");
+    assert!(!fresh.dir.join("es").exists());
+    assert_eq!(names(&fresh.dir), ["selected"]);
+    Ok(())
+}
+
+#[test]
 fn game_language_menu_names_and_leave_advanced_management() -> Result<()> {
     let (_root, mut s) = fixture("en", false);
     let mut m = custom(&s);
@@ -809,5 +882,68 @@ fn game_language_menu_names_and_leave_advanced_management() -> Result<()> {
     let mut page = PackPage::default();
     page.update_picker(&s, true);
     assert_eq!(page.picker_choices.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn game_language_label_reports_effective_fallback_not_saved_unavailable_pack() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    for (edition, legacy, requested, failure, effective) in [
+        ("en", false, "zz", "missing", "English"),
+        ("fr", false, "zz", "invalid", "Français"),
+        ("en", false, "zz", "incompatible", "English"),
+        ("en", true, "es", "missing", "Español"),
+    ] {
+        let (_root, mut store) = fixture(edition, legacy);
+        let mut meta = custom(&store);
+        meta.name = "Unavailable Test Language".into();
+        if matches!(failure, "invalid" | "incompatible") {
+            store.install(&archive(&meta, &[("interface.tsv", "Level\tLayer")]), None)?;
+            if failure == "invalid" {
+                put(&store.dir, "zz/interface.tsv", b"changed");
+            } else {
+                store.engine = "99.1.0".into();
+            }
+        }
+        store.language_override = None;
+        store.write_selected(requested)?;
+        let mut page = PackPage {
+            language: "en".into(),
+            ..Default::default()
+        };
+        page.update_picker(&store, true);
+        assert!(page.picker_title.contains(effective), "{failure}: {}", page.picker_title);
+        assert!(!page.picker_title.contains(&meta.name));
+        assert!(page.picker_selected.is_empty());
+        assert_eq!(page.picker_status, format!("{requested}: Saved language unavailable"));
+        assert_eq!(store.choice(), requested);
+    }
+    Ok(())
+}
+
+#[test]
+fn closing_picker_during_checks_does_not_restore_stale_modal() -> Result<()> {
+    let (root, store) = fixture("en", false);
+    let app = App::new(root.path().to_owned(), Vec::new(), false);
+    app.set(|view| {
+        view.ready = true;
+        view.pack.picker_open = true;
+        view.pack.working = true;
+        view.pack.picker_status = "Checking languages…".into();
+    });
+    let mut stale = app.snapshot().pack;
+    app.game_language_command("close-picker");
+    let closed = app.snapshot().pack;
+    assert!(!closed.picker_open);
+    assert!(closed.working); // no concurrent second worker
+    stale.language = "en".into();
+    stale.update_picker(&store, true);
+    assert!(!stale.picker_choices.is_empty());
+    app.finish_game_language_picker(stale, true);
+    let page = app.snapshot().pack;
+    assert!(!page.working && !page.picker_open);
+    assert!(page.picker_choices.is_empty());
+    assert!(page.picker_status.is_empty());
+    assert!(!page.picker_title.is_empty());
     Ok(())
 }

@@ -329,19 +329,33 @@ impl PackPage {
     pub(super) fn update_picker(&mut self, store: &Store, with_choices: bool) {
         let lang = &self.language;
         let tr = |fr: &str, en: &str| localized(lang, fr, en);
-        self.picker_selected = store.choice();
-        let name = match self.picker_selected.as_str() {
-            "auto" => tr("Automatique", "Automatic"),
-            "off" => tr("Désactivé", "Disabled"),
-            other => store.local(other).map_or_else(
-                |_| other.to_owned(),
-                |pack| pack.meta.name.clone(),
-            ),
-        };
+        let requested = store.choice();
+        self.picker_selected = requested.clone();
         let name = if store.language_override.is_some() {
+            self.picker_selected.clear();
             tr("Variable d’environnement", "Environment override")
         } else {
-            name
+            match requested.as_str() {
+                "auto" => tr("Automatique", "Automatic"),
+                "off" => tr("Désactivé", "Disabled"),
+                other if store.active() == other => store.local(other).map_or_else(
+                    |_| other.to_owned(),
+                    |pack| pack.meta.name.clone(),
+                ),
+                other => {
+                    let fallback = match store.language().as_str() {
+                        "fr" => "Français",
+                        "es" => "Español",
+                        _ => "English",
+                    };
+                    self.picker_selected.clear();
+                    if self.picker_status.is_empty() {
+                        let unavailable = tr("Langue enregistrée indisponible", "Saved language unavailable");
+                        self.picker_status = format!("{other}: {unavailable}");
+                    }
+                    format!("{fallback} ({})", tr("secours", "fallback"))
+                }
+            }
         };
         self.picker_title = format!("{}: {}", tr("Langue du jeu", "Game language"), name);
         if !with_choices {
@@ -379,6 +393,16 @@ impl PackPage {
 }
 
 impl App {
+    pub(super) fn game_language_cancelled(&self) -> bool {
+        self.stopped() || self.language_selection.load(Ordering::Acquire) == CANCELLED
+    }
+
+    pub(super) fn begin_game_language_selection(&self) -> bool {
+        self.language_selection
+            .compare_exchange(PENDING, SELECTING, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
     pub fn game_language_command(self: &Arc<Self>, command: &str) {
         let mut start = None;
         let choice = command.strip_prefix("pick:").and_then(|s| s.split_once(':'));
@@ -394,11 +418,13 @@ impl App {
                 }
                 return;
             }
-            if page.working {
+            if command == "close-picker" && !page.picker_pending {
+                page.picker_open = false;
+                page.picker_choices.clear();
+                page.picker_status.clear();
                 return;
             }
-            if command == "close-picker" {
-                page.picker_open = false;
+            if page.working {
                 return;
             }
             if !v.ready || v.phase.offer().is_some() || v.phase.fatal() || self.preview {
@@ -435,15 +461,14 @@ impl App {
         let Some((mut page, engine)) = start else { return; };
         let app = self.clone();
         let choice = choice.map(|(kind, id)| (kind == "download", id.to_owned()));
+        let opening = choice.is_none();
         std::thread::spawn(move || {
             match Store::open(&app.root, &engine) {
                 Ok(mut store) => {
-                    let cancelled = || app.stopped() || app.language_selection.load(Ordering::Acquire) == CANCELLED;
+                    let cancelled = || app.game_language_cancelled();
                     let result = choice.map(|(download, id)| {
                         let result = store.choose_game_language(&id, download, &cancelled, || {
-                            app.language_selection.compare_exchange(
-                                PENDING, SELECTING, Ordering::AcqRel, Ordering::Acquire,
-                            ).is_ok()
+                            app.begin_game_language_selection()
                         });
                         if result.is_ok() && id == "es" && store.legacy_marker {
                             if let Err(e) = store.migrate_spanish(&|| app.stopped()) {
@@ -457,7 +482,9 @@ impl App {
                     page.picker_status = match result {
                         None => String::new(),
                         Some(Ok(())) => localized(&page.language, "Langue sélectionnée", "Language selected"),
-                        Some(Err(_)) if cancelled() => localized(&page.language, "Téléchargement annulé", "Language change cancelled"),
+                        Some(Err(_)) if app.language_selection.load(Ordering::Acquire) != SELECTING && cancelled() => {
+                            localized(&page.language, "Téléchargement annulé", "Language change cancelled")
+                        }
                         Some(Err(e)) => {
                             app.record(format!("language choice: {e:#}"));
                             format!("{}: {e:#}", localized(&page.language, "Échec", "Language change failed"))
@@ -470,9 +497,22 @@ impl App {
                     page.picker_status = e.to_string();
                 }
             }
-            page.picker_pending = false;
-            page.working = false;
-            app.set(|v| v.pack = page);
+            app.finish_game_language_picker(page, opening);
+        });
+    }
+
+    pub(super) fn finish_game_language_picker(&self, mut page: PackPage, opening: bool) {
+        page.picker_pending = false;
+        page.working = false;
+        self.set(|v| {
+            // Escape or an outside click can dismiss the list while its
+            // worker is validating packs. Do not reopen from its snapshot.
+            if opening && !v.pack.picker_open {
+                page.picker_open = false;
+                page.picker_choices.clear();
+                page.picker_status.clear();
+            }
+            v.pack = page;
         });
     }
 }

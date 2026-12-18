@@ -55,6 +55,8 @@ fn spanish(en: &str) -> &str {
     match en {
         "Languages" => "Idiomas",
         "Game language" => "Idioma del juego",
+        "fallback" => "alternativo",
+        "Saved language unavailable" => "El idioma guardado no está disponible",
         "Environment override" => "Configurado por el entorno",
         "ARCANUM_UI_LANGUAGE controls the language." => "ARCANUM_UI_LANGUAGE controla el idioma.",
         "Download & select" => "Descargar y elegir",
