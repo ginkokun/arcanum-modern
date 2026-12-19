@@ -1077,3 +1077,145 @@ fn closing_picker_during_checks_does_not_restore_stale_modal() -> Result<()> {
     assert!(!page.picker_title.is_empty());
     Ok(())
 }
+
+fn discovery_catalogues(store: &Store) -> (Catalogue, Catalogue) {
+    // Keep this test meaningful after new locales join the bundled catalogue.
+    let mut previous = store.catalogue.clone();
+    previous.revision += 1;
+    previous.packs.retain(|p| matches!(p.meta.locale.as_str(), "es" | "fr"));
+    let mut next = previous.clone();
+    next.revision += 1;
+    for (locale, title) in [("ru", "Русский"), ("uk", "Українська")] {
+        let mut p = store.release("es").unwrap().clone();
+        p.meta.locale = locale.into();
+        p.meta.name = title.into();
+        p.meta.encoding = "utf-8".into();
+        p.meta.minimum = "2.6.1".into();
+        p.meta.maximum = "2.6.1".into();
+        p.asset = format!("arcanum-{locale}-{}.zip", p.meta.version);
+        next.packs.push(p);
+    }
+    (previous, next)
+}
+
+#[test]
+fn game_language_open_discovers_catalogue_for_next_open() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    let (root, store) = fixture("en", false);
+    let (previous, next) = discovery_catalogues(&store);
+    store.write("catalogue.json", &serde_json::to_vec(&previous)?)?;
+    store.write_selected("off")?;
+
+    let mut app = App::new(root.path().to_owned(), Vec::new(), false);
+    Arc::get_mut(&mut app).unwrap().responses.insert(catalogue_url(), serde_json::to_vec(&next)?);
+    app.set(|v| {
+        v.ready = true;
+        v.installed = "2.6.1".into();
+    });
+    let wait = |ready: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !ready() {
+            assert!(start.elapsed() < Duration::from_secs(3), "picker worker did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let choice = |locale: &str| app.snapshot().pack.picker_choices
+        .into_iter().find(|row| row.id == locale);
+
+    app.game_language_command("game-language");
+    wait(&|| !app.snapshot().pack.working);
+    assert!(app.snapshot().pack.picker_open);
+    let es = choice("es").unwrap();
+    let fr = choice("fr").unwrap();
+    assert!(choice("ru").is_none() && choice("uk").is_none());
+
+    wait(&|| Store::cached_catalogue(&store.dir).is_ok_and(|c| c.revision == next.revision));
+    assert!(choice("ru").is_none() && choice("uk").is_none()); // live menu unchanged
+    app.game_language_command("close-picker");
+    app.game_language_command("game-language");
+    wait(&|| !app.snapshot().pack.working);
+    for locale in ["ru", "uk"] {
+        assert_eq!(choice(locale).unwrap().command(), format!("pick:download:{locale}"));
+    }
+    assert_eq!(choice("es"), Some(es));
+    assert_eq!(choice("fr"), Some(fr));
+    assert_eq!(Store::cached_catalogue(&store.dir)?.packs[..2], previous.packs[..]);
+    assert_eq!(store.choice(), "off");
+    assert_eq!(names(&store.dir), ["catalogue.json", "selected"]); // only a catalogue request
+    Ok(())
+}
+
+#[test]
+fn game_language_discovery_is_bounded_and_leaves_existing_choices_alone() -> Result<()> {
+    for case in ["closed", "offline", "timeout", "invalid", "newer", "management", "selection"] {
+        let (root, store) = fixture("en", true);
+        let (previous, next) = discovery_catalogues(&store);
+        store.write("catalogue.json", &serde_json::to_vec(&previous)?)?;
+        store.write_selected("auto")?;
+        let mut store = Store::open(root.path(), "2.6.1")?;
+        let app = App::new(root.path().to_owned(), Vec::new(), false);
+        app.set(|v| {
+            v.ready = true;
+            v.pack.picker_open = true;
+            v.pack.language = "es".into();
+            v.pack.update_picker(&store, true);
+        });
+        let initial = app.snapshot().pack;
+        let worker_app = app.clone();
+        let dir = store.dir.clone();
+        let expected = next.revision;
+        let mut newer = next.clone();
+        newer.revision += 1;
+        store.fetch = Box::new(move |url, limit, timeout, cancelled| {
+            assert_eq!(url, catalogue_url());
+            assert_eq!(limit, 1 << 20);
+            assert_eq!(timeout, Duration::from_secs(5));
+            assert!(!cancelled() && !worker_app.snapshot().busy());
+            match case {
+                "closed" => worker_app.game_language_command("close-picker"),
+                "offline" => anyhow::bail!("network unavailable"),
+                "timeout" => anyhow::bail!("request timed out"),
+                "invalid" => return Ok(b"invalid catalogue".to_vec()),
+                "newer" => put(&dir, "catalogue.json", serde_json::to_vec(&newer)?),
+                "management" | "selection" => worker_app.set(|v| {
+                    v.pack.picker_open = false;
+                    v.pack.open = case == "management";
+                    v.pack.picker_pending = case == "selection";
+                    v.pack.working = true;
+                }),
+                _ => unreachable!(),
+            }
+            Ok(serde_json::to_vec(&next)?)
+        });
+        app.refresh_game_language_catalogue(&store);
+        let observed = app.snapshot().pack;
+        match case {
+            "closed" => assert!(!observed.picker_open && observed.picker_choices.is_empty()),
+            "management" => assert!(observed.open && observed.working && !observed.picker_open),
+            "selection" => assert!(observed.picker_pending && observed.working && !observed.picker_open),
+            _ => assert_eq!(observed, initial),
+        }
+        let revision = match case {
+            "closed" => expected,
+            "newer" => expected + 1,
+            _ => previous.revision,
+        };
+        assert_eq!(Store::cached_catalogue(&store.dir)?.revision, revision);
+        assert_eq!(store.choice(), "auto");
+        assert_eq!(store.active(), "legacy");
+        assert_eq!(names(&store.dir), ["catalogue.json", "selected"]);
+        assert!(root.path().join(LEGACY).join("ready").is_file());
+    }
+    Ok(())
+}
+
+#[test]
+fn picker_catalogue_refresh_coalesces_and_rate_limits_repeated_opens() {
+    let mut refresh = PickerCatalogueRefresh::default();
+    let now = Instant::now();
+    assert!(refresh.start(now));
+    assert!(!refresh.start(now + Duration::from_secs(90))); // still in flight
+    refresh.in_flight = false;
+    assert!(!refresh.start(now + Duration::from_secs(59)));
+    assert!(refresh.start(now + Duration::from_secs(60)));
+}

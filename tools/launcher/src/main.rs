@@ -180,6 +180,7 @@ struct App {
     state: Mutex<View>,
     cancel_update: AtomicBool,
     language_selection: std::sync::atomic::AtomicU8,
+    picker_catalogue_refresh: Mutex<packs::PickerCatalogueRefresh>,
     shutdown: AtomicBool,
     changed: Condvar,
     #[cfg(test)]
@@ -234,6 +235,7 @@ impl App {
             state: Mutex::new(v),
             cancel_update: AtomicBool::new(false),
             language_selection: 0.into(),
+            picker_catalogue_refresh: Mutex::default(),
             shutdown: AtomicBool::new(false),
             changed: Condvar::new(),
             #[cfg(test)]

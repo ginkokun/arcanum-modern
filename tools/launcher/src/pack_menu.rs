@@ -466,7 +466,7 @@ impl App {
         let choice = choice.map(|(kind, id)| (kind == "download", id.to_owned()));
         let opening = choice.is_none();
         std::thread::spawn(move || {
-            match Store::open(&app.root, &engine) {
+            let discovery = match Store::open(&app.root, &engine) {
                 Ok(mut store) => {
                     let cancelled = || app.game_language_cancelled();
                     let result = choice.map(|(download, id)| {
@@ -494,14 +494,78 @@ impl App {
                         }
                     };
                     page.update_picker(&store, page.picker_open);
+                    opening.then_some(store)
                 }
                 Err(e) => {
                     page.picker_open = false;
                     page.picker_status = e.to_string();
+                    None
                 }
-            }
+            };
             app.finish_game_language_picker(page, opening);
+
+            // Never replace a visible menu: its rows may already have focus or
+            // be under the pointer. The next open takes the refreshed snapshot.
+            if let Some(store) = discovery {
+                #[cfg(test)]
+                let store = {
+                    let Some(data) = app.responses.get(&catalogue_url()).cloned() else {
+                        return;
+                    };
+                    let mut store = store;
+                    store.fetch = Box::new(move |url, _, _, _| {
+                        assert_eq!(url, catalogue_url());
+                        Ok(data.clone())
+                    });
+                    store
+                };
+                app.refresh_game_language_catalogue(&store);
+            }
         });
+    }
+
+    pub(super) fn refresh_game_language_catalogue(&self, store: &Store) {
+        let view = self.snapshot();
+        if self.stopped()
+            || !view.pack.picker_open
+            || view.pack.working
+            || store.language_override.is_some()
+            || !self.picker_catalogue_refresh.lock().unwrap().start(Instant::now())
+        {
+            return;
+        }
+
+        let result = (|| -> Result<()> {
+            let data = store.fetch_catalogue(5, &|| self.stopped())?;
+            let next = catalogue(&data)?;
+            if next.revision <= store.catalogue.revision {
+                return Ok(());
+            }
+            let staged = store.stage_write(&data)?;
+
+            // No network or pack validation under the state lock. Serialize the
+            // cache commit with explicit selection/management and never replace
+            // a newer catalogue those actions have already published.
+            let view = self.state.lock().unwrap();
+            if self.stopped()
+                || view.pack.open
+                || view.pack.picker_pending
+                || (view.pack.working && !view.pack.picker_open)
+                || view.phase.has_offer() || view.phase.fatal()
+            {
+                return Ok(());
+            }
+            if next.revision > Store::cached_catalogue(&store.dir)?.revision {
+                staged.persist(store.dir.join("catalogue.json")).map_err(|e| e.error)?;
+            }
+            Ok(())
+        })();
+        self.picker_catalogue_refresh.lock().unwrap().in_flight = false;
+        if let Err(e) = result {
+            if !self.stopped() {
+                self.record(format!("language catalogue discovery: {e:#}"));
+            }
+        }
     }
 
     pub(super) fn finish_game_language_picker(&self, mut page: PackPage, opening: bool) {

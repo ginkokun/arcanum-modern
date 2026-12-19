@@ -85,15 +85,40 @@ fn catalogue_url() -> String {
     )
 }
 
+#[derive(Default)]
+pub(super) struct PickerCatalogueRefresh {
+    in_flight: bool,
+    last_attempt: Option<Instant>,
+}
+
+impl PickerCatalogueRefresh {
+    fn start(&mut self, now: Instant) -> bool {
+        if self.in_flight
+            || self.last_attempt.is_some_and(|last| {
+                now.duration_since(last) < Duration::from_secs(60)
+            })
+        {
+            return false;
+        }
+        self.in_flight = true;
+        self.last_attempt = Some(now);
+        true
+    }
+}
+
 impl Store {
-    fn open(root: &Path, engine: &str) -> Result<Self> {
-        let dir = directory(root, "modern-ui/language-packs")?;
+    fn cached_catalogue(dir: &Path) -> Result<Catalogue> {
         let bundled = catalogue(BUNDLED)?;
-        let catalogue = regular(&dir.join("catalogue.json"), 1 << 20)
+        Ok(regular(&dir.join("catalogue.json"), 1 << 20)
             .and_then(|b| catalogue(&b))
             .ok()
             .filter(|c| c.revision > bundled.revision)
-            .unwrap_or(bundled);
+            .unwrap_or(bundled))
+    }
+
+    fn open(root: &Path, engine: &str) -> Result<Self> {
+        let dir = directory(root, "modern-ui/language-packs")?;
+        let catalogue = Self::cached_catalogue(&dir)?;
         let mut s = Self {
             root: root.to_owned(),
             dir,
@@ -194,13 +219,12 @@ impl Store {
         Ok(())
     }
 
+    fn fetch_catalogue(&self, timeout: u64, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+        (self.fetch)(&catalogue_url(), 1 << 20, Duration::from_secs(timeout), cancelled)
+    }
+
     fn refresh(&mut self, timeout: u64, cancelled: &dyn Fn() -> bool) -> Result<()> {
-        let data = (self.fetch)(
-            &catalogue_url(),
-            1 << 20,
-            Duration::from_secs(timeout),
-            cancelled,
-        )?;
+        let data = self.fetch_catalogue(timeout, cancelled)?;
         let next = catalogue(&data)?;
         if next == self.catalogue {
             return Ok(());
