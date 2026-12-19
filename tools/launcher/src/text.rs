@@ -66,6 +66,9 @@ fn spanish(en: &str) -> &str {
         "Language selected" => "Idioma seleccionado",
         "Language change cancelled" => "Cambio de idioma cancelado",
         "Language change failed" => "Error al cambiar el idioma",
+        "Looking for more languages…" => "Buscando más idiomas…",
+        "Could not check for more languages. Showing local choices." =>
+            "No se pudieron buscar más idiomas. Se muestran las opciones locales.",
         "Cancel" => "Cancelar",
         "Select" => "Elegir",
         "Automatic" => "Automático",

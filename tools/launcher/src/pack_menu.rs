@@ -40,6 +40,9 @@ pub struct PackPage {
     pub picker_title: String,
     pub picker_status: String,
     pub picker_selected: String,
+    picker_generation: u64,
+    picker_eligible: Vec<String>,
+    picker_previous_kinds: Vec<(String, bool)>,
 }
 
 #[derive(Clone, Default)]
@@ -364,7 +367,7 @@ impl PackPage {
         if !with_choices {
             return;
         }
-        self.picker_choices.clear();
+        self.picker_choices = vec![Self::manage_choice(&self.language)];
         if store.language_override.is_some() {
             self.picker_status = tr(
                 "ARCANUM_UI_LANGUAGE définit la langue.",
@@ -388,10 +391,41 @@ impl PackPage {
                 self.picker_choices.push(LanguageChoice { id: option.id, title, download });
             }
         }
-        self.picker_choices.push(LanguageChoice {
-            title: tr("Gérer les langues…", "Manage languages…"),
+    }
+
+    fn manage_choice(language: &str) -> LanguageChoice {
+        LanguageChoice {
+            title: localized(language, "Gérer les langues…", "Manage languages…"),
             ..Default::default()
-        });
+        }
+    }
+
+    fn merge_picker_choices(&mut self, next: Vec<LanguageChoice>) {
+        self.picker_eligible = next.iter().map(|row| row.id.clone()).collect();
+        for row in next {
+            if let Some(current) = self.picker_choices.iter_mut().find(|e| e.id == row.id) {
+                if current.download != row.download {
+                    self.picker_previous_kinds.push((current.id.clone(), current.download));
+                }
+                *current = row;
+            } else {
+                self.picker_choices.push(row);
+            }
+        }
+    }
+
+    fn picker_command(&self, kind: &str, id: &str) -> Option<(bool, String)> {
+        let requested = match kind {
+            "local" => false,
+            "download" => true,
+            _ => return None,
+        };
+        let row = self.picker_choices.iter().find(|row| {
+            !row.id.is_empty() && row.id == id && self.picker_eligible.contains(&row.id)
+        })?;
+        (row.download == requested
+            || self.picker_previous_kinds.iter().any(|(old, download)| old == id && *download == requested))
+            .then(|| (row.download, row.id.clone()))
     }
 }
 
@@ -406,7 +440,146 @@ impl App {
             .is_ok()
     }
 
+    fn current_picker(&self, generation: u64) -> bool {
+        let view = self.state.lock().unwrap();
+        !self.stopped() && view.pack.picker_open && view.pack.picker_generation == generation
+    }
+
+    fn open_game_language_picker(self: &Arc<Self>) {
+        let mut start = None;
+        self.set(|view| {
+            let page = &mut view.pack;
+            if !view.ready || view.phase.has_offer() || view.phase.fatal() || self.preview
+                || page.working || page.picker_open
+            {
+                return;
+            }
+            page.open = false;
+            page.confirm = false;
+            page.picker_open = true;
+            page.picker_generation = page.picker_generation.wrapping_add(1);
+            page.picker_choices = vec![PackPage::manage_choice(&page.language)];
+            page.picker_eligible.clear();
+            if std::env::var_os(LANGUAGE).is_none() {
+                for (id, fr, en) in [
+                    ("auto", "Automatique", "Automatic"),
+                    ("off", "Désactivé", "Disabled"),
+                ] {
+                    page.picker_choices.push(LanguageChoice {
+                        id: id.into(),
+                        title: localized(&page.language, fr, en),
+                        download: false,
+                    });
+                    page.picker_eligible.push(id.into());
+                }
+            }
+            page.picker_previous_kinds.clear();
+            page.picker_status = localized(
+                &page.language, "Vérification des langues…", "Checking languages…",
+            );
+            start = Some((page.picker_generation, view.installed.clone()));
+        });
+        let Some((generation, engine)) = start else { return; };
+        let app = self.clone();
+        std::thread::spawn(move || {
+            let result = app.load_picker_catalogues(generation, &engine);
+            if let Err(e) = result {
+                if app.current_picker(generation) {
+                    app.record(format!("language catalogue discovery: {e:#}"));
+                    app.picker_status(generation, |lang| localized(
+                        lang,
+                        "Catalogue indisponible. Les langues locales restent disponibles.",
+                        "Could not check for more languages. Showing local choices.",
+                    ));
+                }
+            }
+        });
+    }
+
+    fn picker_status(&self, generation: u64, status: impl FnOnce(&str) -> String) {
+        self.set(|view| {
+            let page = &mut view.pack;
+            if page.picker_open && page.picker_generation == generation {
+                page.picker_status = status(&page.language);
+            }
+        });
+    }
+
+    fn publish_picker_catalogue(&self, generation: u64, store: &Store, discovering: bool) {
+        let mut next = PackPage {
+            language: store.language(),
+            ..Default::default()
+        };
+        next.update_picker(store, true);
+        self.set(|view| {
+            let page = &mut view.pack;
+            if !page.picker_open || page.picker_generation != generation {
+                return;
+            }
+            page.picker_title = next.picker_title;
+            page.picker_selected = next.picker_selected;
+            page.merge_picker_choices(next.picker_choices);
+            page.picker_status = if discovering {
+                localized(&next.language, "Recherche d’autres langues…", "Looking for more languages…")
+            } else {
+                next.picker_status
+            };
+        });
+    }
+
+    fn load_picker_catalogues(&self, generation: u64, engine: &str) -> Result<()> {
+        let mut store = Store::open(&self.root, engine)?;
+        store.cache();
+        if !self.current_picker(generation) {
+            return Ok(());
+        }
+        let discover = store.language_override.is_none()
+            && !self.picker_catalogue_attempted.swap(true, Ordering::AcqRel);
+        #[cfg(test)]
+        let discover = discover && self.picker_catalogue_fetch.is_some();
+        self.publish_picker_catalogue(generation, &store, discover);
+        if !discover || !self.current_picker(generation) {
+            return Ok(());
+        }
+        #[cfg(test)]
+        if let Some(fetch) = self.picker_catalogue_fetch.clone() {
+            store.fetch = Box::new(move |url, limit, timeout, cancelled| {
+                assert_eq!(url, catalogue_url());
+                assert_eq!(limit, 1 << 20);
+                assert_eq!(timeout, Duration::from_secs(5));
+                fetch(cancelled)
+            });
+        }
+        let data = store.fetch_catalogue(5, &|| !self.current_picker(generation))?;
+        if !self.current_picker(generation) {
+            return Ok(());
+        }
+        let next = catalogue(&data)?;
+        ensure!(next == store.catalogue || next.revision > store.catalogue.revision, "stale catalogue");
+        if next == store.catalogue {
+            self.publish_picker_catalogue(generation, &store, false);
+            return Ok(());
+        }
+        let staged = store.stage_write(&data)?;
+        {
+            // Serialize publication with explicit picks/management. Network and
+            // validation of installed pack bytes stay off the UI state lock.
+            let view = self.state.lock().unwrap();
+            if self.stopped() || !view.pack.picker_open || view.pack.picker_generation != generation {
+                return Ok(());
+            }
+            staged.persist(store.dir.join("catalogue.json")).map_err(|e| e.error)?;
+        }
+        store.catalogue = next;
+        self.publish_picker_catalogue(generation, &store, false);
+        Ok(())
+    }
+
     pub fn game_language_command(self: &Arc<Self>, command: &str) {
+        if command == "game-language" {
+            self.open_game_language_picker();
+            return;
+        }
         let mut start = None;
         let choice = command.strip_prefix("pick:").and_then(|s| s.split_once(':'));
         self.set(|v| {
@@ -433,62 +606,50 @@ impl App {
             if !v.ready || v.phase.has_offer() || v.phase.fatal() || self.preview {
                 return;
             }
-            if let Some((kind, id)) = choice {
-                if !page.picker_open || !page.picker_choices.iter().any(|e| {
-                    !e.id.is_empty() && e.id == id && kind == if e.download { "download" } else { "local" }
-                }) {
-                    return;
-                }
-            } else if command != "game-language" {
+            let Some((download, id)) = choice.and_then(|(kind, id)| page.picker_command(kind, id)) else {
+                return;
+            };
+            if !page.picker_open {
                 return;
             }
             page.open = false;
             page.confirm = false;
-            page.picker_open = choice.is_none();
-            page.picker_pending = choice.is_some();
-            if choice.is_none() {
-                page.picker_choices.clear();
-            }
+            page.picker_open = false;
+            page.picker_pending = true;
             page.working = true;
             page.picker_status = localized(
                 &page.language, "Vérification des langues…", "Checking languages…",
             );
-            if let Some(("download", _)) = choice {
+            if download {
                 page.picker_status = localized(
                     &page.language, "Téléchargement de la langue…", "Downloading language…",
                 );
             }
             self.language_selection.store(PENDING, Ordering::Release);
-            start = Some((page.clone(), v.installed.clone()));
+            start = Some((page.clone(), v.installed.clone(), download, id));
         });
-        let Some((mut page, engine)) = start else { return; };
+        let Some((mut page, engine, download, id)) = start else { return; };
         let app = self.clone();
-        let choice = choice.map(|(kind, id)| (kind == "download", id.to_owned()));
-        let opening = choice.is_none();
         std::thread::spawn(move || {
             match Store::open(&app.root, &engine) {
                 Ok(mut store) => {
                     let cancelled = || app.game_language_cancelled();
-                    let result = choice.map(|(download, id)| {
-                        let result = store.choose_game_language(&id, download, &cancelled, || {
-                            app.begin_game_language_selection()
-                        });
-                        if result.is_ok() && id == "es" && store.legacy_marker {
-                            if let Err(e) = store.migrate_spanish(&|| app.stopped()) {
-                                app.record(format!("Spanish cleanup: {e:#}"));
-                            }
-                        }
-                        result
+                    let result = store.choose_game_language(&id, download, &cancelled, || {
+                        app.begin_game_language_selection()
                     });
+                    if result.is_ok() && id == "es" && store.legacy_marker {
+                        if let Err(e) = store.migrate_spanish(&|| app.stopped()) {
+                            app.record(format!("Spanish cleanup: {e:#}"));
+                        }
+                    }
                     store.cache();
                     page.language = store.load_labels();
                     page.picker_status = match result {
-                        None => String::new(),
-                        Some(Ok(())) => localized(&page.language, "Langue sélectionnée", "Language selected"),
-                        Some(Err(_)) if app.language_selection.load(Ordering::Acquire) != SELECTING && cancelled() => {
+                        Ok(()) => localized(&page.language, "Langue sélectionnée", "Language selected"),
+                        Err(_) if app.language_selection.load(Ordering::Acquire) != SELECTING && cancelled() => {
                             localized(&page.language, "Téléchargement annulé", "Language change cancelled")
                         }
-                        Some(Err(e)) => {
+                        Err(e) => {
                             app.record(format!("language choice: {e:#}"));
                             format!("{}: {e:#}", localized(&page.language, "Échec", "Language change failed"))
                         }
@@ -500,7 +661,7 @@ impl App {
                     page.picker_status = e.to_string();
                 }
             }
-            app.finish_game_language_picker(page, opening);
+            app.finish_game_language_picker(page, false);
         });
     }
 
@@ -517,5 +678,26 @@ impl App {
             }
             v.pack = page;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_kind_changes_by_stable_id_and_stale_ids_cannot_be_chosen() {
+        let choice = |id: &str, download| LanguageChoice { id: id.into(), download, title: id.into() };
+        let mut page = PackPage::default();
+        page.merge_picker_choices(vec![choice("", false), choice("es", false), choice("ru", true)]);
+        assert!(page.picker_command("download", "es").is_none()); // never advertised
+        page.merge_picker_choices(vec![choice("", false), choice("ru", false), choice("uk", true)]);
+        assert_eq!(
+            page.picker_choices.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["", "es", "ru", "uk"],
+        );
+        assert_eq!(page.picker_command("download", "ru"), Some((false, "ru".into())));
+        assert!(page.picker_command("local", "es").is_none());
+        assert!(page.picker_command("local", "missing").is_none());
     }
 }
