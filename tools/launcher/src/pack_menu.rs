@@ -10,11 +10,15 @@ pub struct LanguageChoice {
     pub id: String,
     pub title: String,
     pub download: bool,
+    pub unavailable: bool,
+    name: String,
 }
 
 impl LanguageChoice {
     pub fn command(&self) -> String {
-        if self.id.is_empty() {
+        if self.unavailable {
+            String::new()
+        } else if self.id.is_empty() {
             "language".into()
         } else {
             format!("pick:{}:{}", if self.download { "download" } else { "local" }, self.id)
@@ -41,7 +45,6 @@ pub struct PackPage {
     pub picker_status: String,
     pub picker_selected: String,
     picker_generation: u64,
-    picker_eligible: Vec<String>,
     picker_previous_kinds: Vec<(String, bool)>,
 }
 
@@ -383,12 +386,15 @@ impl PackPage {
                 if self.picker_choices.iter().any(|entry| entry.id == option.id) {
                     continue;
                 }
+                let name = option.title;
                 let title = if download {
-                    format!("{} · {}", option.title, tr("Télécharger et choisir", "Download & select"))
+                    format!("{name} · {}", tr("Télécharger et choisir", "Download & select"))
                 } else {
-                    option.title
+                    name.clone()
                 };
-                self.picker_choices.push(LanguageChoice { id: option.id, title, download });
+                self.picker_choices.push(LanguageChoice {
+                    id: option.id, name, title, download, unavailable: false,
+                });
             }
         }
     }
@@ -401,7 +407,16 @@ impl PackPage {
     }
 
     fn merge_picker_choices(&mut self, next: Vec<LanguageChoice>) {
-        self.picker_eligible = next.iter().map(|row| row.id.clone()).collect();
+        for current in &mut self.picker_choices {
+            if !next.iter().any(|row| row.id == current.id) {
+                current.unavailable = true;
+                current.title = format!(
+                    "{} · {}",
+                    current.name,
+                    localized(&self.language, "Indisponible", "Unavailable"),
+                );
+            }
+        }
         for row in next {
             if let Some(current) = self.picker_choices.iter_mut().find(|e| e.id == row.id) {
                 if current.download != row.download {
@@ -421,7 +436,7 @@ impl PackPage {
             _ => return None,
         };
         let row = self.picker_choices.iter().find(|row| {
-            !row.id.is_empty() && row.id == id && self.picker_eligible.contains(&row.id)
+            !row.id.is_empty() && row.id == id && !row.unavailable
         })?;
         (row.download == requested
             || self.picker_previous_kinds.iter().any(|(old, download)| old == id && *download == requested))
@@ -459,18 +474,18 @@ impl App {
             page.picker_open = true;
             page.picker_generation = page.picker_generation.wrapping_add(1);
             page.picker_choices = vec![PackPage::manage_choice(&page.language)];
-            page.picker_eligible.clear();
             if std::env::var_os(LANGUAGE).is_none() {
                 for (id, fr, en) in [
                     ("auto", "Automatique", "Automatic"),
                     ("off", "Désactivé", "Disabled"),
                 ] {
+                    let title = localized(&page.language, fr, en);
                     page.picker_choices.push(LanguageChoice {
                         id: id.into(),
-                        title: localized(&page.language, fr, en),
-                        download: false,
+                        name: title.clone(),
+                        title,
+                        ..Default::default()
                     });
-                    page.picker_eligible.push(id.into());
                 }
             }
             page.picker_previous_kinds.clear();
@@ -687,7 +702,9 @@ mod tests {
 
     #[test]
     fn picker_kind_changes_by_stable_id_and_stale_ids_cannot_be_chosen() {
-        let choice = |id: &str, download| LanguageChoice { id: id.into(), download, title: id.into() };
+        let choice = |id: &str, download| LanguageChoice {
+            id: id.into(), download, name: id.into(), title: id.into(), ..Default::default()
+        };
         let mut page = PackPage::default();
         page.merge_picker_choices(vec![choice("", false), choice("es", false), choice("ru", true)]);
         assert!(page.picker_command("download", "es").is_none()); // never advertised
@@ -698,6 +715,8 @@ mod tests {
         );
         assert_eq!(page.picker_command("download", "ru"), Some((false, "ru".into())));
         assert!(page.picker_command("local", "es").is_none());
+        assert_eq!(page.picker_choices[1].title, "es · Unavailable");
+        assert!(page.picker_choices[1].command().is_empty());
         assert!(page.picker_command("local", "missing").is_none());
     }
 }
