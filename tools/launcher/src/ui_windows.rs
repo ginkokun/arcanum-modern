@@ -318,18 +318,47 @@ impl Window {
             // only appends rows until dismissal.
             return;
         }
-        let labels: Vec<_> = rows[old_count..].iter().map(|row| wide(&row.title)).collect();
+        let changed: Vec<_> = self.picker_rows.borrow().iter().zip(&rows).enumerate()
+            .filter(|(_, (old, new))| old.title != new.title)
+            .map(|(index, (old, new))| (index, old.title.clone(), wide(&new.title)))
+            .collect();
         let initial = rows.iter().position(|row| !row.id.is_empty() && row.id == selected);
-        self.picker_rows.replace(rows);
-        for label in &labels {
-            // Strings remain available to native accessibility. Owner drawing
-            // projects the current label even if the kind changes in place.
-            let index = SendMessageW(list, LB_ADDSTRING, 0, label.as_ptr() as LPARAM);
-            if index < 0 {
-                let count = SendMessageW(list, LB_GETCOUNT, 0, 0);
-                self.picker_rows.borrow_mut().truncate(count.max(0) as usize);
+        let mut rows = rows;
+        let selection = SendMessageW(list, LB_GETCURSEL, 0, 0);
+        let caret = SendMessageW(list, LB_GETCARETINDEX, 0, 0);
+        let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+        if !first {
+            SendMessageW(list, WM_SETREDRAW, 0, 0);
+        }
+        // LISTBOX has no LB_SETITEMTEXT. Exchange only a changed label at
+        // the same persisted row index, without exposing intermediate geometry
+        // to painting/input; preserve selection, caret and scroll anchor.
+        for (index, old, title) in &changed {
+            if SendMessageW(list, LB_INSERTSTRING, *index, title.as_ptr() as LPARAM) == *index as LRESULT {
+                SendMessageW(list, LB_DELETESTRING, index + 1, 0);
+            } else {
+                rows[*index].title.clone_from(old);
+            }
+        }
+        let mut count = old_count;
+        for row in &rows[old_count..] {
+            let label = wide(&row.title);
+            if SendMessageW(list, LB_ADDSTRING, 0, label.as_ptr() as LPARAM) < 0 {
                 break;
             }
+            count += 1;
+        }
+        rows.truncate(count);
+        self.picker_rows.replace(rows);
+        if !first {
+            SendMessageW(list, LB_SETCURSEL, selection as WPARAM, 0);
+            if caret >= 0 {
+                SendMessageW(list, LB_SETCARETINDEX, caret as WPARAM, 0);
+            }
+            if top >= 0 {
+                SendMessageW(list, LB_SETTOPINDEX, top as WPARAM, 0);
+            }
+            SendMessageW(list, WM_SETREDRAW, 1, 0);
         }
         if first {
             if let Some(index) = initial {
@@ -362,7 +391,7 @@ impl Window {
 
     unsafe fn select_language_row(&self, row: usize) {
         let action = self.picker_rows.borrow().get(row).map(|row| row.command());
-        if let Some(action) = action {
+        if let Some(action) = action.filter(|action| !action.is_empty()) {
             self.ui.borrow_mut().action(&action);
             self.refresh();
         }
@@ -407,6 +436,44 @@ impl Window {
             }
             WM_CHAR => true,
             _ => false,
+        }
+    }
+
+    unsafe fn route_picker_key(&self, msg: &MSG) -> bool {
+        if self.swallow_held_picker_key(msg) {
+            return true;
+        }
+        let key = msg.wParam as u16;
+        if !self.picker_visible.get() || msg.message != WM_KEYDOWN
+            || !matches!(key, VK_ESCAPE | VK_RETURN | VK_SPACE)
+        {
+            return false;
+        }
+        if msg.lParam & (1 << 30) == 0 {
+            self.picker_held_key.set(key);
+            let list = self.control(LANGUAGE_LIST);
+            if key == VK_ESCAPE || GetFocus() != list {
+                // Shift+Tab can put focus on the original button while the
+                // list is still open. Keep dialog defaults out of this path.
+                self.ui.borrow_mut().action("close-picker");
+                self.refresh();
+            } else {
+                let row = SendMessageW(list, LB_GETCURSEL, 0, 0);
+                if row >= 0 {
+                    self.select_language_row(row as usize);
+                }
+            }
+        }
+        true
+    }
+
+    unsafe fn dispatch_message(&self, msg: &MSG) {
+        if !self.route_picker_key(msg)
+            && !self.dismiss_picker_from_outside_click(msg)
+            && IsDialogMessageW(self.hwnd, msg) == 0
+        {
+            TranslateMessage(msg);
+            DispatchMessageW(msg);
         }
     }
 
@@ -512,7 +579,8 @@ impl Window {
         if let Some(row) = self.picker_rows.borrow().get(item.itemID as usize) {
             let mut r = item.rcItem;
             r.left += self.s(6);
-            Self::text(item.hDC, &row.title, r, self.font, GOLD, DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            let color = if row.unavailable { MUTED } else { GOLD };
+            Self::text(item.hDC, &row.title, r, self.font, color, DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
         if item.itemState & ODS_FOCUS as u32 != 0 {
             DrawFocusRect(item.hDC, &item.rcItem);
@@ -630,26 +698,7 @@ unsafe extern "system" fn language_list_proc(
     let Some(w) = ACTIVE.with(|active| active.borrow().clone()) else {
         return DefSubclassProc(hwnd, msg, wp, lp);
     };
-    let activation = matches!(wp as u16, VK_RETURN | VK_SPACE | VK_ESCAPE);
     match msg {
-        WM_GETDLGCODE if activation => {
-            return DefSubclassProc(hwnd, msg, wp, lp) | DLGC_WANTMESSAGE as LRESULT;
-        }
-        WM_KEYDOWN if activation => {
-            if lp & (1 << 30) == 0 {
-                w.picker_held_key.set(wp as u16);
-                if wp as u16 == VK_ESCAPE {
-                    w.ui.borrow_mut().action("close-picker");
-                    w.refresh();
-                } else {
-                    let row = SendMessageW(hwnd, LB_GETCURSEL, 0, 0);
-                    if row >= 0 {
-                        w.select_language_row(row as usize);
-                    }
-                }
-            }
-            return 0;
-        }
         WM_LBUTTONDOWN => w.picker_press.set(w.language_hit(hwnd, lp)),
         WM_LBUTTONUP => {
             let pressed = w.picker_press.take();
@@ -822,13 +871,7 @@ unsafe fn message_loop(window: &Window) -> Result<()> {
             -1 => return Err(io::Error::last_os_error().into()),
             _ => {}
         }
-        if window.swallow_held_picker_key(&msg) || window.dismiss_picker_from_outside_click(&msg) {
-            continue;
-        }
-        if IsDialogMessageW(window.hwnd, &msg) == 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        window.dispatch_message(&msg);
     }
 }
 
@@ -852,4 +895,140 @@ pub fn show_launcher(app: &Arc<App>, prefs: Preferences) -> Result<()> {
         app.launch()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packs::LanguageChoice;
+
+    // Win32 builds exercise the same pre-dialog dispatcher as the message
+    // loop. No game, global input injection, or pack download is involved.
+    #[test]
+    fn picker_keys_stay_local_after_focus_returns_to_language_button() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let app = App::new(root.path().to_owned(), Vec::new(), false);
+        app.set(|v| v.ready = true);
+        let window = unsafe { create_window(&app, Preferences::default())? };
+        ACTIVE.with(|active| active.replace(Some(window.clone())));
+        let result = (|| unsafe {
+            window.create_controls()?;
+            ShowWindow(window.hwnd, SW_SHOWNORMAL);
+            let button = window.control(LANGUAGE);
+            let list = window.control(LANGUAGE_LIST);
+            let dispatch = |hwnd, message, key: u16, repeat| {
+                let mut msg: MSG = zeroed();
+                msg.hwnd = hwnd;
+                msg.message = message;
+                msg.wParam = key as usize;
+                msg.lParam = if repeat { 1 << 30 } else { 0 };
+                window.dispatch_message(&msg);
+            };
+
+            for key in [VK_ESCAPE, VK_RETURN] {
+                app.set(|v| {
+                    v.pack.picker_open = true;
+                    v.pack.picker_choices = vec![LanguageChoice::default()];
+                });
+                window.refresh();
+                assert!(window.picker_visible.get());
+                // Reproduce the resulting native focus change from Shift+Tab.
+                SetFocus(button);
+                assert_eq!(GetFocus(), button);
+                assert_ne!(GetFocus(), list);
+                dispatch(button, WM_KEYDOWN, key, false);
+                assert!(!app.snapshot().pack.picker_open);
+                assert!(!window.picker_visible.get());
+                dispatch(button, WM_KEYDOWN, key, true);
+                dispatch(button, WM_KEYUP, key, false);
+                assert!(!window.ui.borrow().closing);
+                assert!(!window.launch.get());
+                assert_eq!(window.picker_held_key.get(), 0);
+                let mut queued: MSG = zeroed();
+                assert_eq!(PeekMessageW(&mut queued, window.hwnd, WM_CLOSE, WM_CLOSE, PM_REMOVE), 0);
+            }
+
+            let off = |unavailable, title: &str| {
+                let mut row = LanguageChoice::default();
+                row.id = "off".into();
+                row.title = title.into();
+                row.unavailable = unavailable;
+                row
+            };
+            let open = |row| {
+                app.set(|v| {
+                    v.pack.picker_open = true;
+                    v.pack.picker_choices = vec![LanguageChoice::default(), row];
+                });
+                window.refresh();
+                SendMessageW(list, LB_SETCURSEL, 1, 0);
+            };
+            open(off(false, "Disabled"));
+            let top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
+            let caret = SendMessageW(list, LB_GETCARETINDEX, 0, 0);
+            app.set(|v| v.pack.picker_choices[1] = off(true, "Disabled · Unavailable"));
+            window.refresh();
+            assert_eq!(SendMessageW(list, LB_GETTOPINDEX, 0, 0), top);
+            assert_eq!(SendMessageW(list, LB_GETCARETINDEX, 0, 0), caret);
+            assert_eq!(SendMessageW(list, LB_GETCURSEL, 0, 0), 1);
+            let mut label = [0u16; 128];
+            let length = SendMessageW(list, LB_GETTEXT, 1, label.as_mut_ptr() as LPARAM);
+            assert!(length > 0);
+            assert_eq!(String::from_utf16_lossy(&label[..length as usize]), "Disabled · Unavailable");
+            window.select_language_row(usize::MAX);
+            dispatch(list, WM_KEYDOWN, VK_RETURN, false);
+            dispatch(list, WM_KEYUP, VK_RETURN, false);
+            assert!(app.snapshot().pack.picker_open);
+            assert!(!app.snapshot().pack.picker_pending);
+
+            let play = window.control(PLAY);
+            dispatch(play, WM_LBUTTONDOWN, 0, false);
+            dispatch(play, WM_LBUTTONUP, 0, false);
+            assert!(!app.snapshot().pack.picker_open);
+            assert!(!window.launch.get());
+
+            open(off(false, "Disabled"));
+            dispatch(list, WM_KEYDOWN, VK_RETURN, false);
+            dispatch(button, WM_KEYUP, VK_RETURN, false);
+            let selected = root.path().join("modern-ui/language-packs/selected");
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while app.snapshot().pack.working {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(std::fs::read_to_string(selected)?, "off\n");
+            assert!(!app.snapshot().pack.picker_open);
+
+            // With the selector closed, its keyboard filter falls through to
+            // the ordinary dialog actions, including default IDs 1 and 2.
+            let mut plain: MSG = zeroed();
+            plain.hwnd = play;
+            plain.message = WM_KEYDOWN;
+            for key in [VK_RETURN, VK_ESCAPE] {
+                plain.wParam = key as usize;
+                assert!(!window.route_picker_key(&plain));
+            }
+            dispatch(window.hwnd, WM_COMMAND, 65535, false);
+            assert!(!window.launch.get());
+            dispatch(window.hwnd, WM_COMMAND, 2, false);
+            let mut close: MSG = zeroed();
+            assert_ne!(PeekMessageW(&mut close, window.hwnd, WM_CLOSE, WM_CLOSE, PM_REMOVE), 0);
+            dispatch(window.hwnd, WM_COMMAND, 1, false);
+            assert!(window.launch.get());
+            Ok(())
+        })();
+        unsafe {
+            if IsWindow(window.hwnd) != 0 {
+                DestroyWindow(window.hwnd);
+            }
+            ACTIVE.with(|active| active.replace(None));
+            UnregisterClassW(
+                wide("RenaissanceLauncherWindow").as_ptr(),
+                GetModuleHandleW(null()),
+            );
+            let mut queued: MSG = zeroed();
+            while PeekMessageW(&mut queued, null_mut(), WM_QUIT, WM_QUIT, PM_REMOVE) != 0 {}
+        }
+        result
+    }
 }

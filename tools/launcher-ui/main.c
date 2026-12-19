@@ -246,7 +246,8 @@ static void draw_picker(void)
         SDL_FRect row = picker_row(i);
         SDL_Rect clip = {(int)row.x, (int)row.y, (int)row.w, (int)row.h};
         SDL_SetRenderClipRect(renderer, &clip);
-        button(row, label, i + picker_scroll == picker_index, 1);
+        char cmd[48];
+        button(row, label, i + picker_scroll == picker_index, picker_command(i + picker_scroll, cmd));
         SDL_SetRenderClipRect(renderer, NULL);
     }
 }
@@ -409,6 +410,21 @@ static bool probe_picker_input(void)
     if (!language_event(&e)) return false;
     e.type = SDL_EVENT_MOUSE_BUTTON_UP;
     if (!language_event(&e)) return false;
+    /* A grey row with no action is not selectable by either input. */
+    notes = "language\tManage languages\n\tUnavailable";
+    picker_index = 1;
+    e = (SDL_Event){.type = SDL_EVENT_KEY_DOWN};
+    e.key.key = SDLK_RETURN;
+    if (!language_event(&e)) return false;
+    SDL_FRect disabled = picker_row(1);
+    e = (SDL_Event){.type = SDL_EVENT_MOUSE_BUTTON_DOWN};
+    e.button.button = SDL_BUTTON_LEFT;
+    e.button.x = disabled.x + disabled.w / 2;
+    e.button.y = disabled.y + disabled.h / 2;
+    if (!language_event(&e)) return false;
+    e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    if (!language_event(&e)) return false;
+    notes = after;
     e = (SDL_Event){.type = SDL_EVENT_KEY_DOWN};
     e.key.key = SDLK_ESCAPE;
     if (!language_event(&e)) return false;

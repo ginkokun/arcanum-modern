@@ -1041,10 +1041,8 @@ fn game_language_menu_names_and_leave_advanced_management() -> Result<()> {
     m.name = "Українська".into();
     s.install(&archive(&m, &[("interface.tsv", "Level\tРівень")]), None)?;
     put(&s.dir, "private.zip", b"fixture");
-    let mut page = PackPage {
-        language: "en".into(),
-        ..Default::default()
-    };
+    let mut page = PackPage::default();
+    page.language = "en".into();
     page.update_picker(&s, true);
     let rows = page.picker_choices;
     assert_eq!(page.picker_title, "Game language: Automatic");
@@ -1085,10 +1083,8 @@ fn game_language_label_reports_effective_fallback_not_saved_unavailable_pack() -
         }
         store.language_override = None;
         store.write_selected(requested)?;
-        let mut page = PackPage {
-            language: "en".into(),
-            ..Default::default()
-        };
+        let mut page = PackPage::default();
+        page.language = "en".into();
         page.update_picker(&store, true);
         assert!(page.picker_title.contains(effective), "{failure}: {}", page.picker_title);
         assert!(!page.picker_title.contains(&meta.name));
