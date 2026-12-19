@@ -901,6 +901,7 @@ pub fn show_launcher(app: &Arc<App>, prefs: Preferences) -> Result<()> {
 mod tests {
     use super::*;
     use crate::packs::LanguageChoice;
+    use std::time::Duration;
 
     // Win32 builds exercise the same pre-dialog dispatcher as the message
     // loop. No game, global input injection, or pack download is involved.
