@@ -140,7 +140,9 @@ typedef struct {
     uint64_t generation;
     unsigned rgb;
     int type;
-    enum { HD_UNLIT, HD_OUTDOOR, HD_UNKNOWN } kind;
+    enum { HD_UNLIT,
+        HD_OUTDOOR,
+        HD_UNKNOWN } kind;
 } HdAmbient;
 static uint64_t ambient_generation;
 static TigArtBlitPaletteAdjustCallback outdoor_hook;
@@ -542,15 +544,15 @@ void tig_art_register_outdoor(TigArtBlitPaletteAdjustCallback callback)
     outdoor_hook = callback;
 }
 
-static void hd_adjust_palette(tig_art_id_t id, TigArtHeader *hdr, int p, TigPalette *dst)
+static void hd_adjust_palette(tig_art_id_t id, TigArtHeader* hdr, int p, TigPalette* dst)
 {
     if (!hd_ambient_enabled()) {
         sub_505000(id, hdr->palette_tbl[p], dst);
         return;
     }
-    TigPaletteModifyInfo m = {0};
-    HdAmbient *a = &hdr->ambient[p];
-    *a = (HdAmbient){ambient_generation, 0xffffff, tig_art_type(id), HD_UNLIT};
+    TigPaletteModifyInfo m = { 0 };
+    HdAmbient* a = &hdr->ambient[p];
+    *a = (HdAmbient) { ambient_generation, 0xffffff, tig_art_type(id), HD_UNLIT };
     if (!dword_604744 || !dword_604744(id, &m)) {
         tig_palette_copy(dst, hdr->palette_tbl[p]);
         return;
@@ -583,7 +585,7 @@ void sub_5022D0(void)
         for (palette = 0; palette < MAX_PALETTES; palette++) {
             if (tig_art_cache_entries[index].hdr.palette_tbl[palette] != NULL) {
 #ifdef ARC_HD_SLICE
-                TigArtCacheEntry *e = &tig_art_cache_entries[index];
+                TigArtCacheEntry* e = &tig_art_cache_entries[index];
                 hd_adjust_palette(e->art_id, &e->hdr, palette, e->palette_tbl[palette]);
 #else
                 sub_505000(tig_art_cache_entries[index].art_id,
