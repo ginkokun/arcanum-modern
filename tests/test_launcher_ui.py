@@ -65,8 +65,8 @@ with tempfile.TemporaryDirectory(prefix='renaissance-ui-test-') as directory:
     print('PASS: Russian and Ukrainian glyphs measure and paint, and unsupported text falls back')
     state.write_text(
         '100 false true true 0 3 0 0 0\nReady\nVersion 2.5.2\nChoose game language\nPlay\nLaunch automatically\n'
-        'pick:local:auto\tAutomatic\npick:local:off\tDisabled\npick:download:ru\tРусский · Download & select\n'
-        'pick:local:uk\t* Українська\nlanguage\tManage languages…',
+        'language\tManage languages…\npick:local:auto\tAutomatic\npick:local:off\tDisabled\n'
+        'pick:download:ru\tРусский · Download & select\npick:local:uk\t* Українська',
         encoding='utf-8',
     )
     state.with_suffix('.txt.language').write_text(

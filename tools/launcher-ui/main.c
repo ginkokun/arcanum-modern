@@ -22,6 +22,8 @@ static char *state, *status_text, *version_text, *heading, *play_text, *auto_tex
 static int percent, automatic, playable, closable = 1, offer, scroll_line, focus_item;
 static int packs_tab, feedback_tab, community_available, community_busy, language;
 static int picker_tab, picker_index, picker_scroll, picker_enabled, picker_pending;
+static int picker_press = -2;
+static char picker_press_id[48];
 static char picker_caption[256] = "Game language";
 static char picker_status[512], picker_cancel[64] = "Cancel";
 static char feedback_text[8001];
@@ -128,7 +130,7 @@ static void read_state(const char* path)
     int old_packs=packs_tab, old_picker=picker_tab;
     packs_tab=feedback_tab==2;picker_tab=feedback_tab==3;feedback_tab=feedback_tab==1;
     if(old_offer!=offer || old_packs!=packs_tab){scroll_line=0;focus_item=0;}
-    if(old_picker!=picker_tab){picker_scroll=picker_index=0;focus_item=2;}
+    if(old_picker!=picker_tab){picker_scroll=picker_index=0;focus_item=2;picker_press=-2;}
     automatic=strcmp(a,"true")==0;playable=strcmp(p,"true")==0;closable=strcmp(c,"true")==0;
     status_text=fields[1];version_text=fields[2];heading=fields[3];play_text=fields[4];auto_text=fields[5];notes=fields[6];
 }
@@ -153,7 +155,7 @@ static void draw_notes(void)
 enum { PICKER_VISIBLE = 11 };
 static SDL_FRect picker_row(int row)
 {
-    return (SDL_FRect){412, 63 + 27 * row, 405, 27};
+    return (SDL_FRect){412, 90 + 27 * row, 405, 27};
 }
 
 static const char* picker_line(int index)
@@ -184,27 +186,49 @@ static void picker_move(int offset)
     if (picker_index >= picker_scroll + PICKER_VISIBLE) picker_scroll = picker_index - PICKER_VISIBLE + 1;
 }
 
-static void picker_choose(int index)
+static bool picker_command(int index, char cmd[48])
 {
     const char* line = picker_line(index);
-    if (!line) return;
+    if (!line) return false;
     const char* end = strchr(line, '\n');
     const char* tab = strchr(line, '\t');
-    char cmd[48];
-    if (!tab || (end && tab > end) || tab - line >= (int)sizeof(cmd)) return;
+    if (!tab || (end && tab > end) || tab - line >= 48) return false;
     memcpy(cmd, line, (size_t)(tab - line));
     cmd[tab - line] = 0;
-    if (strcmp(cmd, "language") == 0 || SDL_strncmp(cmd, "pick:local:", 11) == 0
-        || SDL_strncmp(cmd, "pick:download:", 14) == 0) action(cmd);
+    return strcmp(cmd, "language") == 0 || SDL_strncmp(cmd, "pick:local:", 11) == 0
+        || SDL_strncmp(cmd, "pick:download:", 14) == 0;
+}
+
+static const char* picker_id(const char* cmd)
+{
+    const char* colon = strrchr(cmd, ':');
+    return colon ? colon + 1 : cmd;
+}
+
+static void picker_choose(int index)
+{
+    char cmd[48];
+    if (picker_command(index, cmd)) action(cmd);
+}
+
+static int picker_hit(float x, float y)
+{
+    for (int i = 0; i < PICKER_VISIBLE && picker_line(i + picker_scroll); ++i) {
+        if (inside(picker_row(i), x, y)) return i + picker_scroll;
+    }
+    return -1;
 }
 
 static void draw_picker(void)
 {
     if (!picker_tab) return;
-    if (!notes || !*notes) {
-        button(picker_row(0), heading && *heading ? heading : "Checking languages...", 0, 0);
-        return;
+    if (heading && *heading) {
+        SDL_Rect clip = {412, 63, 405, 27};
+        SDL_SetRenderClipRect(renderer, &clip);
+        button((SDL_FRect){412, 63, 405, 27}, heading, 0, 0);
+        SDL_SetRenderClipRect(renderer, NULL);
     }
+    if (!notes || !*notes) return;
     picker_move(0);
     for (int i = 0; i < PICKER_VISIBLE; ++i) {
         const char* line = picker_line(i + picker_scroll);
@@ -286,15 +310,29 @@ static bool picker_event(const SDL_Event* event)
     case SDL_EVENT_MOUSE_WHEEL:
         picker_move(event->wheel.y > 0 ? -3 : 3);
         return true;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (event->button.button == SDL_BUTTON_LEFT) {
+            float x = event->button.x, y = event->button.y;
+            char cmd[48];
+            picker_press = picker_hit(x, y);
+            picker_press_id[0] = 0;
+            if (picker_press >= 0 && picker_command(picker_press, cmd)) {
+                SDL_strlcpy(picker_press_id, picker_id(cmd), sizeof(picker_press_id));
+            }
+        }
+        return true;
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (event->button.button == SDL_BUTTON_LEFT) {
-            for (int i = 0; i < PICKER_VISIBLE && picker_line(i + picker_scroll); ++i) {
-                if (inside(picker_row(i), event->button.x, event->button.y)) {
-                    picker_choose(i + picker_scroll);
-                    return true;
-                }
+            float x = event->button.x, y = event->button.y;
+            int row = picker_hit(x, y), press = picker_press;
+            char cmd[48];
+            picker_press = -2;
+            if (row >= 0 && row == press && picker_command(row, cmd)
+                && strcmp(picker_press_id, picker_id(cmd)) == 0) {
+                action(cmd);
+            } else if (press == -1 && row == -1) {
+                action("close-picker");
             }
-            action("close-picker");
         }
         return true;
     case SDL_EVENT_KEY_DOWN:
@@ -351,15 +389,25 @@ static bool probe_picker_input(void)
     e.key.key = SDLK_SPACE;
     if (!language_event(&e)) return false;
     e.key.key = SDLK_DOWN;
-    for (int i = 0; i < 3; ++i) if (!language_event(&e)) return false; /* Navigation repeats. */
+    for (int i = 0; i < 4; ++i) if (!language_event(&e)) return false; /* Navigation repeats. */
     e.key.key = SDLK_RETURN;
     e.key.repeat = false;
     if (!language_event(&e)) return false;
-    e = (SDL_Event){.type = SDL_EVENT_MOUSE_BUTTON_UP};
+    e = (SDL_Event){.type = SDL_EVENT_MOUSE_BUTTON_DOWN};
     e.button.button = SDL_BUTTON_LEFT;
-    SDL_FRect ru = picker_row(2);
+    SDL_FRect ru = picker_row(3);
     e.button.x = ru.x + ru.w / 2;
     e.button.y = ru.y + ru.h / 2;
+    /* A row arriving under a held click must not become a download. */
+    const char* after = notes;
+    notes = "language\tManage languages";
+    if (!language_event(&e)) return false;
+    notes = after;
+    e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    if (!language_event(&e)) return false;
+    e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    if (!language_event(&e)) return false;
+    e.type = SDL_EVENT_MOUSE_BUTTON_UP;
     if (!language_event(&e)) return false;
     e = (SDL_Event){.type = SDL_EVENT_KEY_DOWN};
     e.key.key = SDLK_ESCAPE;
