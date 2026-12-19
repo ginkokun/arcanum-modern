@@ -503,7 +503,7 @@ impl App {
                     app.record(format!("language catalogue discovery: {e:#}"));
                     app.picker_status(generation, |lang| localized(
                         lang,
-                        "Catalogue indisponible. Les langues locales restent disponibles.",
+                        "Catalogue indisponible. Choix locaux affichés.",
                         "Could not check for more languages. Showing local choices.",
                     ));
                 }
