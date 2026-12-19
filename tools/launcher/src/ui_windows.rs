@@ -14,9 +14,12 @@ use windows_sys::Win32::{
     Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETMARGINS},
-        Input::KeyboardAndMouse::EnableWindow,
-        Shell::ShellExecuteW,
+        Controls::{
+            DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETMARGINS, MEASUREITEMSTRUCT, ODS_FOCUS,
+            ODS_SELECTED,
+        },
+        Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus, VK_ESCAPE, VK_RETURN, VK_SPACE},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, ShellExecuteW},
         WindowsAndMessaging::*,
     },
 };
@@ -35,6 +38,8 @@ const STATUS: i32 = 112;
 const GITHUB: i32 = 113;
 const RELEASES: i32 = 114;
 const PACK: i32 = 115;
+const LANGUAGE_LIST: i32 = 120;
+const CLOSE_LANGUAGE_LIST: u32 = WM_APP + 1;
 const PACK_ACTIONS: [&str; 5] = ["previous", "next", "apply", "remove", "refresh"];
 const GOLD: u32 = 0x9fcef1;
 const MUTED: u32 = 0x83999e;
@@ -79,7 +84,11 @@ struct Window {
     ui: RefCell<Controls>,
     labels: RefCell<HashMap<i32, String>>,
     launch: Cell<bool>,
-    picker_in_progress: Cell<bool>,
+    picker_visible: Cell<bool>,
+    picker_rows: RefCell<Vec<crate::packs::LanguageChoice>>,
+    picker_press: Cell<Option<usize>>,
+    picker_held_key: Cell<u16>,
+    picker_dismiss_click: Cell<bool>,
 }
 
 // A Win32 call can synchronously re-enter the window procedure. Keep the
@@ -172,6 +181,20 @@ impl Window {
         {
             button(PACK + i as i32, x, 489, w, 26)?;
         }
+        // Keep the existing language/Cancel button and its tab stop. A native
+        // list box can append to a fixed viewport while it owns input; a modal
+        // TrackPopupMenu or a stock combo's popup controls selection/dismissal
+        // outside this window's event loop.
+        let picker = create(
+            LANGUAGE_LIST,
+            "LISTBOX",
+            WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY as u32
+                | LBS_OWNERDRAWFIXED as u32 | LBS_HASSTRINGS as u32
+                | LBS_NOINTEGRALHEIGHT as u32 | LBS_DISABLENOSCROLL as u32,
+            486, 87, 331, 202,
+        )?;
+        ShowWindow(picker, SW_HIDE);
+        ensure!(SetWindowSubclass(picker, Some(language_list_proc), 1, 0) != 0, "language list input");
         Ok(())
     }
 
@@ -256,43 +279,135 @@ impl Window {
         EnableWindow(self.control(LANGUAGE), (v.pack.picker_pending
             || (v.ready && !v.busy() && !v.phase.has_offer() && !v.phase.fatal() && !ui.app.preview)) as i32);
         InvalidateRect(self.hwnd, null(), 0);
-        let popup = (v.pack.picker_open && !v.pack.working && !self.picker_in_progress.get())
-            .then(|| (v.pack.picker_choices.clone(), v.pack.picker_selected.clone()));
+        let picker = v.pack.picker_open;
+        let choices = v.pack.picker_choices.clone();
+        let selected = v.pack.picker_selected.clone();
         drop(ui);
-        if let Some((choices, selected)) = popup {
-            self.language_popup(&choices, &selected);
+        self.refresh_language_list(picker, choices, &selected);
+    }
+
+    unsafe fn refresh_language_list(
+        &self,
+        open: bool,
+        rows: Vec<crate::packs::LanguageChoice>,
+        selected: &str,
+    ) {
+        let list = self.control(LANGUAGE_LIST);
+        if !open {
+            if self.picker_visible.replace(false) {
+                self.picker_press.set(None);
+                if GetFocus() == list {
+                    SetFocus(self.control(LANGUAGE));
+                }
+                ShowWindow(list, SW_HIDE);
+                SendMessageW(list, LB_RESETCONTENT, 0, 0);
+                self.picker_rows.borrow_mut().clear();
+            }
+            return;
+        }
+
+        let first = !self.picker_visible.get();
+        if !first && self.picker_rows.borrow().as_slice() == rows.as_slice() {
+            return;
+        }
+        let old_count = self.picker_rows.borrow().len();
+        if old_count > rows.len()
+            || !self.picker_rows.borrow().iter().zip(&rows).all(|(a, b)| a.id == b.id)
+        {
+            // Do not change any position in a visible list. The Rust model
+            // only appends rows until dismissal.
+            return;
+        }
+        let labels: Vec<_> = rows[old_count..].iter().map(|row| wide(&row.title)).collect();
+        let initial = rows.iter().position(|row| !row.id.is_empty() && row.id == selected);
+        self.picker_rows.replace(rows);
+        for label in &labels {
+            // Strings remain available to native accessibility. Owner drawing
+            // projects the current label even if the kind changes in place.
+            let index = SendMessageW(list, LB_ADDSTRING, 0, label.as_ptr() as LPARAM);
+            if index < 0 {
+                let count = SendMessageW(list, LB_GETCOUNT, 0, 0);
+                self.picker_rows.borrow_mut().truncate(count.max(0) as usize);
+                break;
+            }
+        }
+        if first {
+            if let Some(index) = initial {
+                SendMessageW(list, LB_SETCURSEL, index, 0);
+            }
+            self.picker_visible.set(true);
+            SetWindowPos(list, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetFocus(list);
+        }
+        InvalidateRect(list, null(), 1);
+    }
+
+    unsafe fn language_hit(&self, list: HWND, lp: LPARAM) -> Option<usize> {
+        let index = SendMessageW(list, LB_ITEMFROMPOINT, 0, lp) as u32;
+        if index >> 16 != 0 {
+            return None;
+        }
+        let index = index as u16 as usize;
+        let mut rect: RECT = zeroed();
+        let x = lp as i16 as i32;
+        let y = (lp >> 16) as i16 as i32;
+        // LB_ITEMFROMPOINT returns the nearest row even in empty client space.
+        if SendMessageW(list, LB_GETITEMRECT, index, (&mut rect as *mut RECT) as LPARAM) < 0
+            || x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom
+        {
+            return None;
+        }
+        Some(index)
+    }
+
+    unsafe fn select_language_row(&self, row: usize) {
+        let action = self.picker_rows.borrow().get(row).map(|row| row.command());
+        if let Some(action) = action {
+            self.ui.borrow_mut().action(&action);
+            self.refresh();
         }
     }
 
-    unsafe fn language_popup(&self, choices: &[crate::packs::LanguageChoice], selected: &str) {
-        self.picker_in_progress.set(true);
-        let menu = CreatePopupMenu();
-        let mut action = "close-picker".to_owned();
-        if !menu.is_null() {
-            for (index, choice) in choices.iter().enumerate() {
-                let flag = if !choice.id.is_empty() && choice.id == selected {
-                    MF_CHECKED
-                } else {
-                    0
-                };
-                let title = wide(&choice.title.replace('&', "&&"));
-                AppendMenuW(menu, MF_STRING | flag, index + 1, title.as_ptr());
-            }
-            let mut r: RECT = zeroed();
-            if GetWindowRect(self.control(LANGUAGE), &mut r) != 0 {
-                let index = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN, r.right, r.bottom, 0,
-                    self.hwnd, null());
-                if index > 0 {
-                    if let Some(choice) = choices.get(index as usize - 1) {
-                        action = choice.command();
-                    }
-                }
-            }
-            DestroyMenu(menu);
+    unsafe fn dismiss_picker_from_outside_click(&self, msg: &MSG) -> bool {
+        if matches!(msg.message, WM_LBUTTONUP | WM_NCLBUTTONUP)
+            && self.picker_dismiss_click.replace(false)
+        {
+            return true;
         }
-        // Native menus dispatch messages. Do not retain a RefCell borrow.
-        self.ui.borrow_mut().action(&action);
-        self.picker_in_progress.set(false);
+        if matches!(msg.message, WM_LBUTTONDOWN | WM_NCLBUTTONDOWN) {
+            self.picker_dismiss_click.set(false);
+            if self.picker_visible.get()
+                && msg.hwnd != self.control(LANGUAGE_LIST)
+                && msg.hwnd != self.control(LANGUAGE)
+            {
+                // A click whose purpose is dismissal must not also press Play.
+                self.picker_dismiss_click.set(true);
+                self.ui.borrow_mut().action("close-picker");
+                self.refresh();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn swallow_held_picker_key(&self, msg: &MSG) -> bool {
+        let key = self.picker_held_key.get();
+        if key == 0 || msg.wParam as u16 != key {
+            return false;
+        }
+        match msg.message {
+            WM_KEYUP => {
+                self.picker_held_key.set(0);
+                true
+            }
+            WM_KEYDOWN if msg.lParam & (1 << 30) != 0 => true,
+            WM_KEYDOWN => {
+                self.picker_held_key.set(0);
+                false
+            }
+            WM_CHAR => true,
+            _ => false,
+        }
     }
 
     unsafe fn command(&self, id: i32) {
@@ -307,6 +422,7 @@ impl Window {
             NEWS => "news",
             FEEDBACK => "feedback",
             LANGUAGE if self.ui.borrow().view.pack.picker_pending => "cancel-picker",
+            LANGUAGE if self.ui.borrow().view.pack.picker_open => "close-picker",
             LANGUAGE => "game-language",
             115..=119 => PACK_ACTIONS[(id - PACK) as usize],
             SEND => {
@@ -390,6 +506,19 @@ impl Window {
         }
     }
 
+    unsafe fn draw_language_choice(&self, item: &DRAWITEMSTRUCT) {
+        let selected = item.itemState & ODS_SELECTED as u32 != 0;
+        Self::fill(item.hDC, item.rcItem, if selected { 0x293c4c } else { 0x182832 });
+        if let Some(row) = self.picker_rows.borrow().get(item.itemID as usize) {
+            let mut r = item.rcItem;
+            r.left += self.s(6);
+            Self::text(item.hDC, &row.title, r, self.font, GOLD, DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+        if item.itemState & ODS_FOCUS as u32 != 0 {
+            DrawFocusRect(item.hDC, &item.rcItem);
+        }
+    }
+
     unsafe fn paint(&self) {
         let mut ps: PAINTSTRUCT = zeroed();
         let dc = BeginPaint(self.hwnd, &mut ps);
@@ -421,7 +550,8 @@ impl Window {
             Self::text(
                 memory,
                 &v.pack.picker_status,
-                self.rect(82, 208, 818, 236),
+                if v.pack.picker_open { self.rect(486, 61, 817, 87) }
+                else { self.rect(82, 208, 818, 236) },
                 self.font,
                 MUTED,
                 DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
@@ -494,6 +624,54 @@ impl Window {
     }
 }
 
+unsafe extern "system" fn language_list_proc(
+    hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize,
+) -> LRESULT {
+    let Some(w) = ACTIVE.with(|active| active.borrow().clone()) else {
+        return DefSubclassProc(hwnd, msg, wp, lp);
+    };
+    let activation = matches!(wp as u16, VK_RETURN | VK_SPACE | VK_ESCAPE);
+    match msg {
+        WM_GETDLGCODE if activation => {
+            return DefSubclassProc(hwnd, msg, wp, lp) | DLGC_WANTMESSAGE as LRESULT;
+        }
+        WM_KEYDOWN if activation => {
+            if lp & (1 << 30) == 0 {
+                w.picker_held_key.set(wp as u16);
+                if wp as u16 == VK_ESCAPE {
+                    w.ui.borrow_mut().action("close-picker");
+                    w.refresh();
+                } else {
+                    let row = SendMessageW(hwnd, LB_GETCURSEL, 0, 0);
+                    if row >= 0 {
+                        w.select_language_row(row as usize);
+                    }
+                }
+            }
+            return 0;
+        }
+        WM_LBUTTONDOWN => w.picker_press.set(w.language_hit(hwnd, lp)),
+        WM_LBUTTONUP => {
+            let pressed = w.picker_press.take();
+            let released = w.language_hit(hwnd, lp);
+            let result = DefSubclassProc(hwnd, msg, wp, lp);
+            if let Some(row) = pressed.filter(|row| Some(*row) == released) {
+                w.select_language_row(row);
+            }
+            return result;
+        }
+        WM_CANCELMODE | WM_CAPTURECHANGED => w.picker_press.set(None),
+        WM_KILLFOCUS if wp as HWND != w.control(LANGUAGE) => {
+            PostMessageW(w.hwnd, CLOSE_LANGUAGE_LIST, 0, 0);
+        }
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, Some(language_list_proc), id);
+        }
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let Some(w) = ACTIVE.with(|active| active.borrow().clone()) else {
         return DefWindowProcW(hwnd, msg, wp, lp);
@@ -504,16 +682,31 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_TIMER => w.refresh(),
         WM_DRAWITEM => {
             if lp != 0 {
-                w.draw_button(&*(lp as *const DRAWITEMSTRUCT));
+                let item = &*(lp as *const DRAWITEMSTRUCT);
+                if item.CtlID == LANGUAGE_LIST as u32 {
+                    w.draw_language_choice(item);
+                } else {
+                    w.draw_button(item);
+                }
             }
             return 1;
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
+        WM_MEASUREITEM if wp == LANGUAGE_LIST as usize && lp != 0 => {
+            (*(lp as *mut MEASUREITEMSTRUCT)).itemHeight = w.s(25) as u32;
+            return 1;
+        }
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             SetTextColor(wp as HDC, 0xb0c9dc);
             SetBkColor(wp as HDC, DARK);
             return w.brush as isize;
         }
         WM_COMMAND => w.command((wp & 0xffff) as i32),
+        CLOSE_LANGUAGE_LIST => {
+            if w.picker_visible.get() && GetFocus() != w.control(LANGUAGE_LIST) {
+                w.ui.borrow_mut().action("close-picker");
+                w.refresh();
+            }
+        }
         WM_CLOSE => {
             w.ui.borrow_mut().action("quit");
             w.refresh();
@@ -607,7 +800,11 @@ unsafe fn create_window(app: &Arc<App>, prefs: Preferences) -> Result<Rc<Window>
         ui: RefCell::new(Controls::new(app, prefs)),
         labels: RefCell::new(HashMap::new()),
         launch: Cell::new(false),
-        picker_in_progress: Cell::new(false),
+        picker_visible: Cell::new(false),
+        picker_rows: RefCell::new(Vec::new()),
+        picker_press: Cell::new(None),
+        picker_held_key: Cell::new(0),
+        picker_dismiss_click: Cell::new(false),
     }))
 }
 
@@ -624,6 +821,9 @@ unsafe fn message_loop(window: &Window) -> Result<()> {
             0 => return Ok(()),
             -1 => return Err(io::Error::last_os_error().into()),
             _ => {}
+        }
+        if window.swallow_held_picker_key(&msg) || window.dismiss_picker_from_outside_click(&msg) {
+            continue;
         }
         if IsDialogMessageW(window.hwnd, &msg) == 0 {
             TranslateMessage(&msg);
