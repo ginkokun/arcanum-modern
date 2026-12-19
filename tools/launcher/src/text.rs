@@ -68,7 +68,7 @@ fn spanish(en: &str) -> &str {
         "Language change failed" => "Error al cambiar el idioma",
         "Looking for more languages…" => "Buscando más idiomas…",
         "Could not check for more languages. Showing local choices." =>
-            "No se pudieron buscar más idiomas. Se muestran las opciones locales.",
+            "No se pudo consultar la lista. Opciones locales.",
         "Cancel" => "Cancelar",
         "Select" => "Elegir",
         "Automatic" => "Automático",

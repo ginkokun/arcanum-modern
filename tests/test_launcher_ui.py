@@ -1,6 +1,7 @@
 """Exercise the real SDL launcher renderer without a desktop session."""
 import argparse
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -80,3 +81,48 @@ with tempfile.TemporaryDirectory(prefix='renaissance-ui-test-') as directory:
     )
     assert output.splitlines()[1:] == ['game-language', 'pick:local:uk', 'pick:download:ru', 'close-picker', 'cancel-picker'], output
     print('PASS: game language dropdown keyboard choice, pointer choice, dismissal and held activation')
+
+    # The asynchronous offline message is drawn in the same 405 px slot on
+    # every SDL locale. Use the production defaults for EN/FR/ES rather than
+    # duplicating the copy; RU/UK are authored pack-override fixtures.
+    english = 'Could not check for more languages. Showing local choices.'
+    launcher = ROOT/'tools/launcher/src'
+    french = re.search(
+        rf'"([^"]+)",\s*"{re.escape(english)}"',
+        (launcher/'pack_menu.rs').read_text(encoding='utf-8'),
+    ).group(1)
+    spanish = re.search(
+        rf'"{re.escape(english)}"\s*=>\s*"([^"]+)"',
+        (launcher/'text.rs').read_text(encoding='utf-8'),
+    ).group(1)
+    offline = [
+        ('en', 0, english),
+        ('fr', 1, french),
+        ('es', 2, spanish),
+        ('ru', 0, 'Список не обновился. Текущие варианты ниже.'),
+        ('uk', 0, 'Список не оновився. Поточні варіанти нижче.'),
+    ]
+
+    def offline_frame(code, heading, status=''):
+        state.write_text(
+            f'100 false true true 0 3 0 0 {code}\n{status}\nVersion 2.6.1\n{heading}\nPlay\nAutomatic\n'
+            'language\tManage languages…\npick:local:off\tDisabled',
+            encoding='utf-8',
+        )
+        output = subprocess.check_output(
+            [str(args.renderer.resolve()), str(state), str(args.background.resolve()),
+             str(args.font.resolve()), '--check-render'],
+            env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+            text=True,
+        )
+        pixels, advance = output.strip().rsplit(', status width ', 1)
+        return pixels, float(advance)
+
+    for locale, code, label in offline:
+        # The heading is visibly painted over the picker without changing
+        # the ordinary status line. Measure the same glyph path separately
+        # using the renderer's existing width diagnostic for the status line.
+        assert offline_frame(code, label)[0] != offline_frame(code, '')[0], locale
+        _, width = offline_frame(code, label, label)
+        assert 0 < width <= 405, (locale, width)
+        print(f'PASS: {locale} offline heading fits in 405 px ({width:.2f} px)')
