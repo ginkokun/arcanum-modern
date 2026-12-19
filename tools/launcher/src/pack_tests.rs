@@ -1048,12 +1048,12 @@ fn game_language_menu_names_and_leave_advanced_management() -> Result<()> {
     page.update_picker(&s, true);
     let rows = page.picker_choices;
     assert_eq!(page.picker_title, "Game language: Automatic");
-    assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["auto", "off", "es", "zz", ""]);
-    assert_eq!(rows[2].command(), "pick:download:es");
-    assert!(rows[2].title.starts_with("Español"));
-    assert_eq!(rows[3].title, m.name);
-    assert_eq!(rows[3].command(), "pick:local:zz");
-    assert_eq!(rows[4].command(), "language");
+    assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["", "auto", "off", "es", "zz"]);
+    assert_eq!(rows[3].command(), "pick:download:es");
+    assert!(rows[3].title.starts_with("Español"));
+    assert_eq!(rows[4].title, m.name);
+    assert_eq!(rows[4].command(), "pick:local:zz");
+    assert_eq!(rows[0].command(), "language");
     assert!(s.options().iter().any(|entry| entry.command == "import"));
     s.legacy = false;
     s.language_override = Some("es".into());
@@ -1124,4 +1124,177 @@ fn closing_picker_during_checks_does_not_restore_stale_modal() -> Result<()> {
     assert!(page.picker_status.is_empty());
     assert!(!page.picker_title.is_empty());
     Ok(())
+}
+
+fn picker_catalogues(store: &Store) -> (Catalogue, Catalogue) {
+    // Use a newer local revision so this still tests discovery after the
+    // bundle itself lists Russian and Ukrainian in a later game release.
+    let mut previous = store.catalogue.clone();
+    previous.revision += 1;
+    previous.packs.retain(|p| matches!(p.meta.locale.as_str(), "es" | "fr"));
+    let mut next = previous.clone();
+    next.revision += 1;
+    for (locale, title) in [("ru", "Русский"), ("uk", "Українська")] {
+        let mut p = store.release("es").unwrap().clone();
+        p.meta.locale = locale.into();
+        p.meta.name = title.into();
+        p.meta.encoding = "utf-8".into();
+        p.meta.minimum = "2.6.1".into();
+        p.meta.maximum = "2.6.1".into();
+        p.asset = format!("arcanum-{locale}-{}.zip", p.meta.version);
+        next.packs.push(p);
+    }
+    (previous, next)
+}
+
+fn ready_picker(root: &Path, fetch: Arc<PickerCatalogueFetch>) -> Arc<App> {
+    let mut app = App::new(root.to_owned(), Vec::new(), false);
+    Arc::get_mut(&mut app).unwrap().picker_catalogue_fetch = Some(fetch);
+    app.set(|v| {
+        v.ready = true;
+        v.installed = "2.6.1".into();
+    });
+    app
+}
+
+fn wait_picker(ready: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !ready() {
+        assert!(Instant::now() < deadline, "language picker did not reach expected state");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn game_language_shows_cached_rows_while_fetching_and_appends_in_place() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let _labels = TEST_LABELS.lock().unwrap();
+    let (root, store) = fixture("en", false);
+    let (previous, next) = picker_catalogues(&store);
+    store.write("catalogue.json", &serde_json::to_vec(&previous)?)?;
+    store.write_selected("off")?;
+    let payload = serde_json::to_vec(&next)?;
+    let held = Arc::new(AtomicBool::new(true));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = ready_picker(root.path(), {
+        let (held, calls) = (held.clone(), calls.clone());
+        Arc::new(move |cancelled| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while held.load(Ordering::Acquire) {
+                ensure!(!cancelled() && Instant::now() < deadline, "fixture fetch interrupted");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(payload.clone())
+        })
+    });
+    app.game_language_command("game-language");
+    wait_picker(|| calls.load(Ordering::SeqCst) == 1);
+    let before = app.snapshot();
+    assert!(before.pack.picker_open && !before.busy());
+    assert_eq!(before.pack.picker_status, "Looking for more languages…");
+    assert_eq!(before.pack.picker_selected, "off");
+    assert_eq!(
+        before.pack.picker_choices.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["", "auto", "off", "es", "fr"],
+    );
+    app.game_language_command("game-language"); // already open: no second fetch
+    held.store(false, Ordering::Release);
+    wait_picker(|| app.snapshot().pack.picker_choices.len() == 7);
+    let after = app.snapshot().pack;
+    assert!(after.picker_open && after.picker_status.is_empty());
+    assert_eq!(after.picker_choices[..5], before.pack.picker_choices[..]);
+    assert_eq!(after.picker_choices[5].command(), "pick:download:ru");
+    assert_eq!(after.picker_choices[6].command(), "pick:download:uk");
+    assert_eq!(after.picker_selected, "off");
+    assert_eq!(store.choice(), "off");
+    assert_eq!(names(&store.dir), ["catalogue.json", "selected"]); // no pack downloaded
+
+    app.game_language_command("close-picker");
+    app.game_language_command("game-language");
+    wait_picker(|| app.snapshot().pack.picker_choices.len() == 7);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn game_language_closing_cancels_discovery_and_does_not_reopen_or_refetch() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let _labels = TEST_LABELS.lock().unwrap();
+    let (root, store) = fixture("en", true);
+    let (previous, next) = picker_catalogues(&store);
+    store.write("catalogue.json", &serde_json::to_vec(&previous)?)?;
+    let observed_cancel = Arc::new(AtomicBool::new(false));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let payload = serde_json::to_vec(&next)?;
+    let app = ready_picker(root.path(), {
+        let (calls, observed_cancel) = (calls.clone(), observed_cancel.clone());
+        Arc::new(move |cancelled| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            wait_picker(cancelled);
+            observed_cancel.store(true, Ordering::Release);
+            // Even a late success after cancellation must be discarded.
+            Ok(payload.clone())
+        })
+    });
+    app.game_language_command("game-language");
+    wait_picker(|| calls.load(Ordering::SeqCst) == 1);
+    app.game_language_command("close-picker");
+    wait_picker(|| observed_cancel.load(Ordering::Acquire));
+    assert!(!app.snapshot().pack.picker_open);
+    app.game_language_command("game-language");
+    wait_picker(|| app.snapshot().pack.picker_choices.len() == 5);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(app.snapshot().pack.picker_choices.iter().all(|e| !matches!(e.id.as_str(), "ru" | "uk")));
+    assert_eq!(Store::open(root.path(), "2.6.1")?.catalogue, previous);
+    assert_eq!(store.active(), "legacy");
+    assert!(root.path().join(LEGACY).join("ready").is_file());
+    Ok(())
+}
+
+#[test]
+fn game_language_failed_or_stale_discovery_keeps_choices_and_one_status() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    for case in ["offline", "stale"] {
+        let (root, store) = fixture("en", false);
+        let (previous, mut stale) = picker_catalogues(&store);
+        stale.revision = previous.revision - 1;
+        store.write("catalogue.json", &serde_json::to_vec(&previous)?)?;
+        store.write_selected("off")?;
+        let payload = serde_json::to_vec(&stale)?;
+        let app = ready_picker(root.path(), Arc::new(move |_| {
+            if case == "offline" {
+                anyhow::bail!("mock HTTP failure");
+            }
+            Ok(payload.clone())
+        }));
+        app.game_language_command("game-language");
+        wait_picker(|| app.snapshot().pack.picker_status.starts_with("Could not check"));
+        let page = app.snapshot().pack;
+        assert!(page.picker_open && !page.working);
+        assert_eq!(page.picker_choices.len(), 5);
+        assert_eq!(page.picker_selected, "off");
+        assert_eq!(Store::open(root.path(), "2.6.1")?.catalogue, previous);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opens a native Windows test window with disposable authored metadata"]
+fn native_language_picker_discovery_window() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    let (root, store) = fixture("en", false);
+    let (previous, next) = picker_catalogues(&store);
+    store.write("catalogue.json", &serde_json::to_vec(&previous)?)?;
+    let payload = serde_json::to_vec(&next)?;
+    let app = ready_picker(root.path(), Arc::new(move |cancelled| {
+        for _ in 0..40 {
+            ensure!(!cancelled(), "cancelled");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(payload.clone())
+    }));
+    eprintln!("Use mouse and keyboard during the four-second authored delay. Select only Automatic or Disabled; listed language ZIPs and game startup are not part of this fixture.");
+    crate::ui::show_launcher(&app, crate::Preferences::default())
 }

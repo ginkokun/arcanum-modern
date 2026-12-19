@@ -76,9 +76,12 @@ On launchers with a **Game language** dropdown, select an installed language dir
 **Download & select** entry to install it and activate it after verification. A cancelled or failed
 selection keeps the previous language. If a previously saved pack is unavailable, the dropdown
 shows the actual fallback language without changing the saved choice. **Manage languages…**
-opens the existing ZIP import, update and removal tools. Use the pointer or keyboard (Tab to the control, arrows and Enter;
-Escape closes the list). A controller configured by the platform to send those inputs uses
-the same navigation; the launcher does not add native controller bindings.
+opens the existing ZIP import, update and removal tools. The list opens from the local
+catalogue and checks once per launcher session for more languages. New choices appear
+in the open list without moving existing choices. Offline, the local list still works.
+Use the pointer or keyboard (Tab to the control, arrows and Enter; Escape closes the list).
+A controller configured by the platform to send those inputs uses the same navigation;
+the launcher does not add native controller bindings.
 
 The launcher remembers each installation's choice. For development, `ARCANUM_UI_LANGUAGE=de` explicitly selects the directory `modern-ui/language-packs/de/`. Unset it before testing the launcher's selection. **Automatic** follows the installed edition and recognises the legacy Spanish overlay. **Disabled** suppresses both optional and legacy overlays.
 
@@ -130,7 +133,7 @@ gh pr create --repo adraenor/arcanum-modern --base main --draft \
   --body "Release URL, SHA-256, credits, compatibility, tests and known gaps"
 ```
 
-Replace the example PR body with your results and mark the PR ready when the checks pass. After the catalogue change reaches `main`, players can choose **Refresh** in **Languages**.
+Replace the example PR body with your results and mark the PR ready when the checks pass. After the catalogue change reaches `main`, players can open **Game language** to check for it, or use **Refresh** in **Manage languages…**.
 
 For updates, publish a new immutable tag and asset, then update the existing catalogue entry and increment the catalogue revision. Keep previous releases available for offline users. The launcher checks for updates to the selected pack before starting the game.
 

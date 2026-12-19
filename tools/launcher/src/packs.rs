@@ -35,6 +35,8 @@ const LEGACY: &str = "modern-ui/uap-en/active/hotfix/spanish";
 const LANGUAGE: &str = "ARCANUM_UI_LANGUAGE";
 const ENCODING: &str = "ARCANUM_GAME_ENCODING";
 type Fetch = dyn Fn(&str, u64, Duration, &dyn Fn() -> bool) -> Result<Vec<u8>>;
+#[cfg(test)]
+pub(super) type PickerCatalogueFetch = dyn Fn(&dyn Fn() -> bool) -> Result<Vec<u8>> + Send + Sync;
 
 struct Store {
     root: PathBuf,
@@ -194,13 +196,12 @@ impl Store {
         Ok(())
     }
 
+    fn fetch_catalogue(&self, timeout: u64, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+        (self.fetch)(&catalogue_url(), 1 << 20, Duration::from_secs(timeout), cancelled)
+    }
+
     fn refresh(&mut self, timeout: u64, cancelled: &dyn Fn() -> bool) -> Result<()> {
-        let data = (self.fetch)(
-            &catalogue_url(),
-            1 << 20,
-            Duration::from_secs(timeout),
-            cancelled,
-        )?;
+        let data = self.fetch_catalogue(timeout, cancelled)?;
         let next = catalogue(&data)?;
         if next == self.catalogue {
             return Ok(());
