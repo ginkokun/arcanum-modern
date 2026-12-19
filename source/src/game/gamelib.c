@@ -337,6 +337,9 @@ bool gamelib_init(GameInitInfo* init_info)
     if (!init_info->editor) modern_save_directory_init();
 
     settings_register(&settings, DIFFICULTY_KEY, "1", difficulty_changed);
+    settings_register(&settings, MODERN_ENEMY_AI_KEY, "0", NULL);
+    settings_register(&settings, MODERN_ALLY_AI_KEY, "0", NULL);
+    settings_register(&settings, MODERN_AI_PROMPT_KEY, "0", NULL);
     settings_register(&settings, MODERN_FOLLOWER_AUTO_PICKUP_KEY, "1", NULL);
     settings_register(&settings, MODERN_UNLIMITED_FOLLOWERS_KEY, "0", NULL);
     settings_register(&settings, MODERN_AUTOSAVE_KEY, "1", modern_autosave_reset);
@@ -970,6 +973,21 @@ void gamelib_current_mode_name_set(const char* name)
 
 #include "game/modern_save_log.inc"
 
+/* Called only after an existing short-read check; no guess without stream evidence. */
+const char* gamelib_save_read_refusal_detail(TigFile* stream, const char* unreadable_detail, const char* truncated_detail)
+{
+    int saved_errno = errno;
+    const char* detail = NULL;
+    if (tig_file_ferror(stream)) {
+        detail = unreadable_detail;
+    } else if (tig_file_feof(stream)) {
+        detail = truncated_detail;
+    }
+    errno = saved_errno;
+    return detail;
+}
+
+
 // 0x403030
 static bool gamelib_save_impl(const char* name, const char* description)
 {
@@ -1152,6 +1170,18 @@ static bool gamelib_save_impl(const char* name, const char* description)
     return true;
 }
 
+static bool last_load_recovered_progression;
+
+bool gamelib_last_load_recovered_progression(void)
+{
+    return last_load_recovered_progression;
+}
+
+void gamelib_begin_new_campaign(void)
+{
+    last_load_recovered_progression = false;
+}
+
 bool gamelib_save(const char* name, const char* description)
 {
     save_diagnostic_phase = "begin";
@@ -1163,7 +1193,7 @@ bool gamelib_save(const char* name, const char* description)
 }
 
 // 0x403410
-static bool gamelib_load_internal(const char* name)
+static bool gamelib_load_internal(const char* name, bool* recovered_progression)
 {
     int start_pos = 0;
     int pos;
@@ -1323,8 +1353,13 @@ static bool gamelib_load_internal(const char* name)
         failed_final_check = "background_rules";
     } else if (!modern_world_updates_finish_load()) {
         failed_final_check = "world_updates";
-    } else if (!modern_progression_load()) {
-        failed_final_check = "progression";
+    } else {
+        ModernProgressionLoadResult result = modern_progression_load();
+        if (result == MODERN_PROGRESSION_LOAD_FAILED) {
+            failed_final_check = "progression";
+        } else if (result == MODERN_PROGRESSION_LOAD_RECOVERED_RULES) {
+            *recovered_progression = true;
+        }
     }
     if (failed_final_check != NULL) {
         gamelib_save_log("load_finalize_failure", failed_final_check);
@@ -1348,7 +1383,19 @@ bool gamelib_load(const char* name)
     const char* previous_phase = save_diagnostic_phase;
     save_diagnostic_phase = "begin";
     gamelib_save_log("load_begin", "");
-    bool success = gamelib_load_internal(name);
+    bool recovered_progression = false;
+    bool success = gamelib_load_internal(name, &recovered_progression);
+    last_load_recovered_progression = success && recovered_progression;
+    if (last_load_recovered_progression) {
+        gamelib_save_log("load_finalize_recovery", "progression_xpr1");
+        // Every message handler copies the text before this returns.
+        char notice[512];
+        UiMessage warning = {
+            .type = UI_MSG_TYPE_EXCLAMATION,
+            .str = (char*)modern_ui_progression_recovered_notice(notice, sizeof(notice)),
+        };
+        ui_display_msg(&warning);
+    }
     gamelib_save_log(success ? "load_success" : "load_failure", "");
     save_diagnostic_phase = previous_phase;
     return success;
