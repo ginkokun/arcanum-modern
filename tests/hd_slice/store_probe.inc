@@ -8,12 +8,52 @@ static void store_readback(SDL_Renderer *renderer)
     CHECK(store_frame);
 }
 
+static void store_read_only(tig_window_handle_t window)
+{
+    TigVideoBuffer* preview;
+    TigVideoBufferCreateInfo info = { .width = 468, .height = 300 };
+    CHECK(!tig_video_buffer_create(&info, &preview));
+    TigRect src = { 0, 0, 800, 600 }, dst = { 0, 0, 468, 300 };
+    TigWindowBlitInfo blit = { .type = TIG_WINDOW_BLT_WINDOW_TO_VIDEO_BUFFER,
+        .src_window_handle = window,
+        .dst_video_buffer = preview,
+        .src_rect = &src,
+        .dst_rect = &dst,
+        .vb_blit_flags = TIG_VIDEO_BUFFER_BLIT_SCALE_LINEAR | TIG_VIDEO_BUFFER_BLIT_SNAPSHOT };
+    uint64_t before = hd_targets_rejections();
+    CHECK(!tig_window_blit(&blit) && hd_targets_rejections() == before);
+    CHECK(!hd_target_get(hd_art_surface(preview)));
+    Uint8 r, g, b, a;
+    CHECK(SDL_ReadSurfacePixel(hd_art_surface(preview), 234, 150, &r, &g, &b, &a)
+        && r == 0x88 && g == 0x44 && b == 0x22);
+    CHECK(!tig_video_buffer_destroy(preview));
+
+    TigInitInfo init = { 0 };
+    TigVideoScreenshotSettings cfg = { .key = SDL_SCANCODE_F12 };
+    CHECK(!tig_message_init(&init) && !tig_video_screenshot_set_settings(&cfg)
+        && !tig_video_screenshot_make() && hd_targets_rejections() == before);
+    SDL_Surface* bmp = SDL_LoadBMP("screen0000.bmp");
+    CHECK(bmp && bmp->w == 800 && bmp->h == 600);
+    CHECK(SDL_ReadSurfacePixel(bmp, 384, 288, &r, &g, &b, &a) && r == 0x88 && g == 0x44 && b == 0x22);
+    SDL_DestroySurface(bmp);
+    tig_message_exit();
+
+    const unsigned long long serial = tig_video_publication().serial;
+    CHECK(!tig_window_display());
+    HdPublication frame = tig_video_publication();
+    CHECK(frame.serial == serial + 1 && frame.reason == HD_READY && frame.hd && hd_targets_rejections() == before);
+    CHECK(SDL_ReadSurfacePixel(store_frame, 768, 576, &r, &g, &b, &a) && r == 0 && g == 0xff && b == 0xff);
+    SDL_DestroySurface(store_frame);
+    store_frame = NULL;
+}
+
 static int store_smoke(const char *control)
 {
     bool corrupt = !strcmp(control, "corrupt");
     bool override_draw = !strcmp(control, "override");
     bool pair = override_draw || !strcmp(control, "pair");
-    CHECK(corrupt || pair || !strcmp(control, "valid"));
+    bool reads = !strcmp(control, "reads");
+    CHECK(corrupt || pair || reads || !strcmp(control, "valid"));
     CHECK(SDL_Init(SDL_INIT_VIDEO) && !strcmp(SDL_GetCurrentVideoDriver(), "dummy"));
     TigInitInfo init = {.bpp=32, .width=1600, .height=1200, .flags=TIG_INITIALIZE_WINDOWED,
         .art_file_path_resolver=family_path};
@@ -36,7 +76,7 @@ static int store_smoke(const char *control)
     }
     SDL_Surface *reference = NULL;
     for (int pass = 0; pass < 3; ++pass) {
-        bool hd = pass == 1 && !corrupt && !override_draw;
+        bool hd = pass == 1 && !override_draw;
         if (pass) {
             tig_video_hd_request(pass == 1);
             tig_video_hd_begin();
@@ -82,14 +122,14 @@ static int store_smoke(const char *control)
                 CHECK(hd_targets_rejected() == override_draw && t && t->valid == !override_draw);
             }
         }
-        CHECK(hd_live_failed() == (pass == 1 && corrupt));
+        CHECK(!hd_live_failed());
         if (pass) tig_video_hd_redrawn();
         tig_window_invalidate_rect(NULL);
         CHECK(!tig_window_display());
         HdPublication frame = tig_video_publication();
-        CHECK(frame.serial == (uint64_t)pass+1 && frame.hd == hd);
-        CHECK(frame.reason == (pass != 1 ? HD_CLASSIC : corrupt ? HD_PACK :
-            override_draw ? HD_REJECTED : HD_READY));
+        CHECK(frame.serial == (uint64_t)pass + 1 + (reads && pass == 2) && frame.hd == hd);
+        CHECK(frame.reason == (pass != 1 ? HD_CLASSIC : override_draw ? HD_REJECTED
+                                                                      : HD_READY));
         CHECK(store_frame && store_frame->w == 1600 && store_frame->h == 1200);
         SDL_Surface *pixels = SDL_ConvertSurface(store_frame, SDL_PIXELFORMAT_XRGB8888);
         CHECK(pixels);
@@ -98,13 +138,17 @@ static int store_smoke(const char *control)
             for (int x=0; x<pixels->w; ++x) {
                 unsigned rgb = p[x]&0xffffff;
                 int u = x-768, v = y-576;
-                if (hd) {
+                if (hd && !corrupt) {
                     unsigned expected = 0x204060;
                     if (u>=0 && v>=0 && u<64 && v<48)
                         expected = (u+v)%8 < 4 ? 0x00ffff : 0xff00ff;
                     if (pair && x>=128 && y>=128 && x<192 && y<176)
                         expected = (x+y)%8 < 4 ? 0x00ffff : 0xff00ff;
                     CHECK(rgb == expected);
+                } else if (hd) {
+                    /* Stock art participates in the HD world; exact 2x nearest
+                     * publication need not match filtered Classic edges. */
+                    CHECK(rgb == (u >= 0 && v >= 0 && u < 64 && v < 48 ? 0x884422 : 0x204060));
                 } else {
                     /* The scaled Classic texture may filter the outermost edge. */
                     if (u>=1 && v>=1 && u<63 && v<47) CHECK(rgb == 0x884422);
@@ -122,13 +166,15 @@ static int store_smoke(const char *control)
         else SDL_DestroySurface(pixels);
         SDL_DestroySurface(store_frame);
         store_frame = NULL;
+        if (reads && pass == 1) store_read_only(window);
     }
     SDL_DestroySurface(reference);
     if (scratch) tig_video_buffer_destroy(scratch);
     tig_window_exit(); tig_mouse_exit(); tig_rect_exit(); tig_video_exit();
     tig_art_exit(); tig_file_exit(); tig_palette_exit(); tig_color_exit(); tig_memory_exit();
     SDL_Quit();
-    puts(corrupt ? "classic,pack-fallback,classic" :
-        override_draw ? "classic,override-fallback,classic" : "classic,detail,classic");
+    puts(reads ? "classic,detail,reads-preserve-detail,classic" : corrupt ? "classic,original-sequence,classic"
+            : override_draw                                               ? "classic,override-fallback,classic"
+                                                                          : "classic,detail,classic");
     return 0;
 }

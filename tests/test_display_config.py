@@ -5,7 +5,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / 'source/src/ui/modern_ui.c').read_text()
-start = source.index('static void world_zoom_sync(void)')
+start = source.index('static float world_zoom_clamp(float zoom)')
 end = source.index('\nstatic bool world_zoom_event', start)
 code = r'''
 #include <assert.h>
@@ -13,9 +13,10 @@ code = r'''
 #include <stdbool.h>
 #include <stdio.h>
 #include "game/highres_config.h"
-static int zoom_base_width, zoom_base_height, actual_w=800, actual_h=600;
+#define world_zoom_log(...) ((void)0)
+static int zoom_base_width, zoom_base_height, zoom_failed_width, zoom_failed_height, actual_w=800, actual_h=600;
 static int output_w=1728, output_h=1084, calls;
-static float world_zoom=1, zoom_anchor_x=.5f, zoom_anchor_y=.5f;
+static float world_zoom=1, zoom_factor=1, zoom_anchor_x=.5f, zoom_anchor_y=.5f;
 static bool zoom_pending, zoom_started, enabled=true, in_game=true;
 static void *window=(void*)1, *renderer=(void*)2;
 static int density=1;
@@ -41,12 +42,13 @@ int main(void){
     remove("modern-ui/graphics.ini");highres_config_load();assert(!c->loaded);
     world_zoom_sync();assert(actual_w==1148 && actual_h==720);
     world_zoom_sync();assert(calls==1);
-    world_zoom=.8f;world_zoom_sync();assert(actual_w==2160 && actual_h==1355);
-    output_w=1920;output_h=1080;world_zoom_sync();assert(actual_w==2400 && actual_h==1350);
+    zoom_factor=.8f/(1084.0f/720.0f);world_zoom_sync();assert(actual_w==2160 && actual_h==1355);
+    /* Preserve world height (1355), not the old effective zoom (.8). */
+    output_w=1920;output_h=1080;world_zoom_sync();assert(actual_w==2409 && actual_h==1355);
     enabled=false;world_zoom_sync();assert(actual_w==1920 && actual_h==1080);
     output_w=800;output_h=500;world_zoom_sync();assert(actual_w==960 && actual_h==600);
     output_w=0;output_h=0;world_zoom_sync();assert(actual_w==960 && actual_h==600);
-    output_w=7680;output_h=4320;enabled=true;world_zoom=.5f;world_zoom_sync();
+    output_w=7680;output_h=4320;enabled=true;zoom_factor=.1f;world_zoom_sync();
     assert(actual_w==4096 && actual_h==2304);
     /* Simulate a fresh process for every display. The menu and an unusable
      * drawable must not consume the one-time world default. */
@@ -55,7 +57,7 @@ int main(void){
         {3840,2160,1280}, {3440,1440,1720}, {1920,1200,1152},
     };
     for (unsigned i=0;i<sizeof(displays)/sizeof(displays[0]);++i) {
-        zoom_started=false;
+        zoom_started=false;zoom_factor=1;
         in_game=false;world_zoom_sync();assert(!zoom_started);
         output_w=output_h=0;
         in_game=true;world_zoom_sync();assert(!zoom_started);

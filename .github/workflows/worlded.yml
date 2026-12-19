@@ -33,11 +33,50 @@ on:
 permissions:
   contents: read
 jobs:
+  # MRV-840: no checkout, token permissions, local runner or simulated macOS result.
+  # During the owner-approved trial Holly must verify an authenticated local receipt
+  # for the independently reviewed PR head, current base and merge tree. Run the
+  # GUI configure, build, CTest and housing steps below by handoff to an isolated Mac
+  # account in a clean workspace without secrets or game data; verify dependencies.
+  # Record SDK/Qt versions and outcomes; any changed input invalidates the receipt.
+  # At expiry require a fresh hosted run, not a partial retry. To remove early,
+  # revert this workflow change. Manual dispatch always includes hosted macOS.
+  platforms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      os: ${{ steps.route.outputs.os }}
+    steps:
+      - id: route
+        name: Select hosted platforms
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          os='["ubuntu-24.04","macos-15","windows-2022"]'
+          now=$(date -u +%Y%m%d%H%M)
+          if [[ "$GITHUB_REPOSITORY" == ginkokun/arcanum-modern &&
+                "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == deck/workflow &&
+                "$HEAD_REPO" == "$GITHUB_REPOSITORY" &&
+                -n "$HEAD_SHA" && -n "$BASE_SHA" && -n "$GITHUB_SHA" &&
+                "$now" -ge 202612161004 && "$now" -lt 202612231004 ]]; then
+            os='["ubuntu-24.04","windows-2022"]'
+            note='Hosted macOS NOT RUN. Independent review and local Mac receipt required before merge. Trial ends 2026-12-23 10:04 UTC.'
+            echo "::warning::$note"
+            echo "### $note" >> "$GITHUB_STEP_SUMMARY"
+            echo "Head: $HEAD_SHA / base: $BASE_SHA / test merge: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "os=$os" >> "$GITHUB_OUTPUT"
+
   explorer:
+    needs: platforms
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        os: ${{ fromJSON(needs.platforms.outputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

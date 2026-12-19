@@ -1,6 +1,7 @@
 /* Additive estate content. Stable object GUIDs and ownership globals are save ABI.
  * Never replace a base SEC: its object ordering belongs to existing save DIFs. */
 #include "game/modern_house.h"
+#include "game/modern_uap.h"
 #include "game/modern_world_updates_internal.h"
 #include <stdio.h>
 #include <string.h>
@@ -148,7 +149,7 @@ void modern_house_load(void)
         else for(int i=0;i<4;i++)if(*handles[i]!=MES_FILE_HANDLE_INVALID)mes_unload(*handles[i]);
     }
     mes_unload(catalog);
-    ready = property_count > 0 && mes_load("house/descriptions.mes", &descriptions);
+    ready = property_count > 0 && mes_load(tig_file_exists("house/pack.mes", NULL) ? "house/pack.mes" : "house/descriptions.mes", &descriptions);
     if(ready)rw_operations_set_observers(prepare_update,configure_update,NULL);
 }
 const char* modern_house_description(int num)

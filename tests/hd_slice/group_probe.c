@@ -2,7 +2,17 @@
 #include "tig/tig.h"
 static unsigned hashes;
 void __real_rw_sha256(const void *, size_t, uint8_t *);
-void __wrap_rw_sha256(const void *p,size_t n,uint8_t *d) { ++hashes; __real_rw_sha256(p,n,d); }
+static const char* remove_png_on_hash;
+void __wrap_rw_sha256(const void* p, size_t n, uint8_t* d)
+{
+    ++hashes;
+    __real_rw_sha256(p, n, d);
+    if (remove_png_on_hash && n >= 8 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8)) {
+        const char* path = remove_png_on_hash;
+        remove_png_on_hash = NULL;
+        if (remove(path)) abort();
+    }
+}
 static int resolve(tig_art_id_t id, char *path, size_t n) {
     SDL_strlcpy(path, tig_art_type(id)==TIG_ART_TYPE_ITEM ? "ART\\missing.art" : "ART\\unit.art", n); return TIG_OK;
 }
@@ -13,6 +23,11 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 #include "static_probe.inc"
 #include "store_probe.inc"
 #include "actor_probe.inc"
+
+/* The sequence fixture reuses the setup helpers above. */
+#include "sequence_probe.inc"
+
+#include "budget_probe.inc"
 #ifdef ARC_HD_SLICE
 #include "ambient_probe.inc"
 #endif
@@ -22,6 +37,15 @@ int main(int argc, char **argv) {
 #endif
     if (argc == 2) return family(argv[1]);
     if (argc == 3 && !strcmp(argv[1],"store")) return store_smoke(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "sequence")) {
+        if (!strcmp(argv[2], "budget-live")) return sequence_live_budget();
+        if (!strcmp(argv[2], "budget-retry")) return sequence_budget_retry();
+        if (!strcmp(argv[2], "budget-metadata-actor-retry")) return sequence_budget_actor_metadata();
+        if (!strncmp(argv[2], "budget-metadata-saturated", 25)) return sequence_budget_actor_saturated(argv[2]);
+        if (!strncmp(argv[2], "budget-metadata-", 16)) return sequence_budget_metadata(argv[2]);
+        if (!strncmp(argv[2], "budget-", 7)) return sequence_budget_mixed(argv[2]);
+        return sequence_probe(argv[2]);
+    }
     if (argc == 3) return actor(argv[2]);
     if (argc != 6) return 1;
     TigInitInfo init = {.bpp = 32, .art_file_path_resolver = resolve};
@@ -70,7 +94,7 @@ int main(int argc, char **argv) {
         if (!hd_live_pack(true, 4096) || hd_group_frame(g,0,0)) return 9;
         char image[96];
         snprintf(image,sizeof(image),"%064d/images/0_0_0.png",0);
-        if (rename(image,"held.png") || tig_art_hd_begin(actor,0) || !hd_live_failed()) return 12;
+        if (rename(image, "held.png") || tig_art_hd_begin(actor, 0) || hd_live_failed()) return 12;
         if (rename("held.png",image) || tig_art_hd_begin(actor,0) || !hd_live_pack(true, 4096)) return 13;
         HdGroup *fresh = tig_art_hd_begin(actor,0);
         if (!hd_group_frame(fresh,0,0) || hd_live_failed()) return 10;

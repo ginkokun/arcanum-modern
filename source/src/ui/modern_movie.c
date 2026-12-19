@@ -1,11 +1,33 @@
-#include <tig/bench_trace.h>
 #include "ui/modern_movie.h"
-#include "ui/modern_ui.h"
 #include "ui/modern_gamepad.h"
-#include <tig/tig.h>
+#include "ui/modern_ui.h"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/samplefmt.h>
+#include <string.h>
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+#include "ui/modern_media.h"
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <process.h>
+#include <windows.h>
+#else
+#include <pthread.h>
+#include <time.h>
+#endif
+#include <tig/bench_trace.h>
+#endif
+#include <tig/tig.h>
+
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+#define MOVIE_PRESENT(path, call) BENCH_PRESENT(path, call)
+#else
+#define MOVIE_PRESENT(path, call) (call)
+#endif
+
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+typedef struct MovieRequest MovieRequest;
+#endif
 
 typedef struct Movie {
     AVFormatContext* format;
@@ -22,7 +44,17 @@ typedef struct Movie {
     ModernPadState pad;
     bool skip_pad;
     Uint64 start;
-    double end_time;
+    double end_time, frame_duration, audio_origin;
+    Uint64 audio_bytes, audio_byte_rate;
+    unsigned audio_resyncs;
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    bool replacement;
+    bool first_uploaded;
+    Sint64 renderer_limit;
+    MovieRequest* request;
+    int64_t expected_packets, video_packets;
+    const char* replacement_error;
+#endif
 } Movie;
 
 static bool movie_quit;
@@ -61,6 +93,41 @@ static void movie_wait(Movie* movie, double seconds)
     }
 }
 
+// The last picture can finish while the stream still has input to consume.
+// Flush conversion and give that tail a short, event-responsive opportunity
+// to drain. SDL's input queue does not measure hardware playback latency.
+static void movie_finish_audio(Movie* movie)
+{
+    if (!movie->sound || movie->stopped)
+        return;
+    if (!SDL_GetAudioStreamDevice(movie->sound) || SDL_AudioStreamDevicePaused(movie->sound)) {
+        SDL_Log("Movie audio tail: inactive device");
+        return;
+    }
+    if (!SDL_FlushAudioStream(movie->sound)) {
+        SDL_Log("Movie audio tail: flush failed");
+        return;
+    }
+    const Uint64 drain_limit_ns = 250 * SDL_NS_PER_MS;
+    Uint64 started = SDL_GetTicksNS();
+    while (!movie->stopped) {
+        int queued = SDL_GetAudioStreamQueued(movie->sound);
+        if (queued < 0) {
+            SDL_Log("Movie audio tail: queue query failed");
+            return;
+        }
+        if (!queued)
+            return;
+        if (SDL_GetTicksNS() - started >= drain_limit_ns) {
+            SDL_Log("Movie audio tail: drain timed out");
+            return;
+        }
+        movie_events(movie);
+        if (!movie->stopped && SDL_GetTicksNS() - started < drain_limit_ns)
+            SDL_Delay(2);
+    }
+}
+
 static AVCodecContext* movie_decoder(AVStream* stream)
 {
     const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
@@ -72,6 +139,48 @@ static AVCodecContext* movie_decoder(AVStream* stream)
     return context;
 }
 
+// The audio device keeps draining during a main-thread stall. Once it
+// underruns, let the picture clock wait for the remaining audio instead of
+// letting the picture end early and destroying a still-queued audio tail.
+static bool movie_is_bink(const Movie* movie)
+{
+    return strcmp(movie->format->iformat->name, "bink") == 0;
+}
+
+static bool movie_audio_put(Movie* movie, const void* data, int bytes)
+{
+    if (movie->started && movie->audio_byte_rate) {
+        // SDL reports input bytes consumed, not the physical playback position.
+        int queued = SDL_GetAudioStreamQueued(movie->sound);
+        if (queued >= 0 && (Uint64)queued <= movie->audio_bytes) {
+            Uint64 now = SDL_GetTicksNS();
+            Uint64 elapsed_ns = now - movie->start;
+            double elapsed = elapsed_ns / 1e9;
+            double consumed = (double)(movie->audio_bytes - (Uint64)queued) / movie->audio_byte_rate;
+            double lag = elapsed - movie->audio_origin - consumed;
+            // Do not infer a stall from missing audio packets alone.
+            // Rebase at most by how far the main thread missed picture time.
+            double media_time = movie->end_time;
+            if (!movie_is_bink(movie))
+                media_time -= movie->frame_duration;
+            double late = elapsed - media_time;
+            if (lag > late)
+                lag = late;
+            if (lag > movie->frame_duration) {
+                double lag_ns = lag * 1e9;
+                movie->start += lag_ns < elapsed_ns ? (Uint64)lag_ns : elapsed_ns;
+                if (movie->audio_resyncs++ < 8)
+                    SDL_Log("Movie audio resync: lag_ms=%.0f", lag * 1e3);
+            }
+        }
+    }
+    if (!SDL_PutAudioStreamData(movie->sound, data, bytes))
+        return false;
+    movie->audio_bytes += (Uint64)bytes;
+    return true;
+}
+
+// clang-format off
 static bool movie_audio(Movie* movie, AVFrame* frame)
 {
     if (movie->silent) return true;
@@ -85,10 +194,19 @@ static bool movie_audio(Movie* movie, AVFrame* frame)
             movie->silent = true;
             return true;
         }
-        if (movie->started) SDL_ResumeAudioStreamDevice(movie->sound);
+        if (frame->sample_rate > 0)
+            movie->audio_byte_rate = (Uint64)frame->sample_rate * channels * sizeof(float);
+        if (movie->started) {
+            // Bink returns a frame's audio before its picture, and audio PTS
+            // skips frames without audio. Use the end of the last picture,
+            // not the wall time (which may already include a stall).
+            movie->audio_origin = movie_is_bink(movie)
+                ? movie->end_time : (SDL_GetTicksNS() - movie->start) / 1e9;
+            SDL_ResumeAudioStreamDevice(movie->sound);
+        }
     }
     if (frame->format == AV_SAMPLE_FMT_FLT)
-        return SDL_PutAudioStreamData(movie->sound, frame->data[0], frame->nb_samples * channels * sizeof(float));
+        return movie_audio_put(movie, frame->data[0], frame->nb_samples * channels * sizeof(float));
     if (frame->format != AV_SAMPLE_FMT_FLTP) return false;
     size_t size = (size_t)frame->nb_samples * channels * sizeof(float);
     float* samples = SDL_malloc(size);
@@ -96,14 +214,28 @@ static bool movie_audio(Movie* movie, AVFrame* frame)
     for (int n = 0; n < frame->nb_samples; n++)
         for (int c = 0; c < channels; c++)
             samples[n * channels + c] = ((const float*)frame->extended_data[c])[n];
-    bool ok = SDL_PutAudioStreamData(movie->sound, samples, (int)size);
+    bool ok = movie_audio_put(movie, samples, (int)size);
     SDL_free(samples);
     return ok;
 }
+// clang-format on
 
-static bool movie_video(Movie* movie, AVFrame* frame)
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+static bool movie_validate_size(Sint64 limit, int width, int height)
 {
-    if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUVA420P) return false;
+    return modern_media_movie_size(width, height)
+        && (limit <= 0 || (width <= limit && height <= limit));
+}
+#endif
+
+static bool movie_texture(Movie* movie, const AVFrame* frame)
+{
+    if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUVA420P)
+        return false;
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    if (movie->replacement && !movie_validate_size(movie->renderer_limit, frame->width, frame->height))
+        return false;
+#endif
     if (!movie->texture) {
         SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_IYUV);
@@ -117,6 +249,27 @@ static bool movie_video(Movie* movie, AVFrame* frame)
         if (!movie->texture) return false;
         SDL_SetTextureScaleMode(movie->texture, SDL_SCALEMODE_LINEAR);
     }
+    return true;
+}
+
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+static bool movie_upload(Movie* movie, const AVFrame* frame)
+{
+    return movie_texture(movie, frame)
+        && SDL_UpdateYUVTexture(movie->texture, NULL, frame->data[0], frame->linesize[0],
+            frame->data[1], frame->linesize[1], frame->data[2], frame->linesize[2]);
+}
+#endif
+
+static bool movie_video(Movie* movie, AVFrame* frame)
+{
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    bool uploaded = movie->first_uploaded;
+    movie->first_uploaded = false;
+    if (!uploaded && !movie_texture(movie, frame)) return false;
+#else
+    if (!movie_texture(movie, frame)) return false;
+#endif
     AVStream* stream = movie->format->streams[movie->video_index];
     double timestamp = frame->best_effort_timestamp == AV_NOPTS_VALUE ? movie->end_time
         : frame->best_effort_timestamp * av_q2d(stream->time_base);
@@ -124,34 +277,55 @@ static bool movie_video(Movie* movie, AVFrame* frame)
         : stream->avg_frame_rate.num > 0 ? av_q2d(av_inv_q(stream->avg_frame_rate)) : 1.0 / 30;
     if (movie->started) movie_wait(movie, timestamp);
     if (movie->stopped) return true;
-    if (!SDL_UpdateYUVTexture(movie->texture, NULL, frame->data[0], frame->linesize[0],
+    // clang-format off
+    if (
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        !uploaded &&
+#endif
+        !SDL_UpdateYUVTexture(movie->texture, NULL, frame->data[0], frame->linesize[0],
             frame->data[1], frame->linesize[1], frame->data[2], frame->linesize[2])) return false;
+    // clang-format on
     SDL_SetRenderLogicalPresentation(movie->renderer, frame->width, frame->height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     SDL_SetRenderDrawColor(movie->renderer, 0, 0, 0, 255);
     SDL_RenderClear(movie->renderer);
     if (!SDL_RenderTexture(movie->renderer, movie->texture, NULL, NULL)
-        || !BENCH_PRESENT(BENCH_PATH_MOVIE, SDL_RenderPresent(movie->renderer))) return false;
+        || !MOVIE_PRESENT(BENCH_PATH_MOVIE, SDL_RenderPresent(movie->renderer))) return false;
     if (!movie->started) {
         movie->start = SDL_GetTicksNS();
         movie->started = true;
         if (movie->sound) SDL_ResumeAudioStreamDevice(movie->sound);
     }
     movie->end_time = timestamp + duration;
+    movie->frame_duration = duration;
     return true;
 }
 
-static bool movie_decode(Movie* movie, AVCodecContext* decoder, const AVPacket* packet, bool video)
+static bool movie_receive(Movie* movie, AVCodecContext* decoder, bool video)
 {
-    int result = avcodec_send_packet(decoder, packet);
-    if (result < 0) return false;
+    int result;
     while ((result = avcodec_receive_frame(decoder, movie->frame)) >= 0) {
-        bool ok = video ? movie_video(movie, movie->frame) : movie_audio(movie, movie->frame);
+        bool ok =
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+            !(movie->replacement && (movie->frame->flags & AV_FRAME_FLAG_CORRUPT)) &&
+#endif
+            (video ? movie_video(movie, movie->frame) : movie_audio(movie, movie->frame));
         av_frame_unref(movie->frame);
         if (!ok) return false;
         if (movie->stopped) return true;
     }
     return result == AVERROR(EAGAIN) || result == AVERROR_EOF;
 }
+
+static bool movie_decode(Movie* movie, AVCodecContext* decoder, const AVPacket* packet, bool video)
+{
+    int result = avcodec_send_packet(decoder, packet);
+    if (result < 0) return false;
+    return movie_receive(movie, decoder, video);
+}
+
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+#include "modern_movie_replacement.inc"
+#endif
 
 static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
 {
@@ -162,18 +336,30 @@ static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
     movie.ignore_keys = (flags & TIG_MOVIE_IGNORE_KEYBOARD) != 0;
     if (!path || tig_video_renderer_get(&movie.renderer) != TIG_OK) return TIG_ERR_INVALID_PARAM;
     int result = TIG_ERR_IO;
-    if (avformat_open_input(&movie.format, path, NULL, NULL) < 0) goto cleanup;
-    if (avformat_find_stream_info(movie.format, NULL) < 0) goto cleanup;
-    for (unsigned i = 0; i < movie.format->nb_streams; i++) {
-        AVStream* stream = movie.format->streams[i];
-        if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && movie.video_index < 0) movie.video_index = i;
-        if (stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && stream->id == sound_track) movie.audio_index = i;
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    movie.replacement = modern_media_movie_path(path);
+    if (movie.replacement) {
+        movie.renderer_limit = SDL_GetNumberProperty(SDL_GetRendererProperties(movie.renderer),
+            SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
+        if (!movie_preflight(&movie, path, sound_track))
+            goto cleanup;
+    } else
+#endif
+    {
+        if (avformat_open_input(&movie.format, path, NULL, NULL) < 0) goto cleanup;
+        if (avformat_find_stream_info(movie.format, NULL) < 0) goto cleanup;
+        for (unsigned i = 0; i < movie.format->nb_streams; i++) {
+            AVStream* stream = movie.format->streams[i];
+            if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && movie.video_index < 0) movie.video_index = i;
+            if (stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && stream->id == sound_track) movie.audio_index = i;
+        }
+        if (movie.video_index < 0) goto cleanup;
+        movie.video = movie_decoder(movie.format->streams[movie.video_index]);
+        if (movie.audio_index >= 0) movie.audio = movie_decoder(movie.format->streams[movie.audio_index]);
+        movie.frame = av_frame_alloc();
+        movie.packet = av_packet_alloc();
+        if (!movie.video || (movie.audio_index >= 0 && !movie.audio) || !movie.frame || !movie.packet) goto cleanup;
     }
-    if (movie.video_index < 0) goto cleanup;
-    movie.video = movie_decoder(movie.format->streams[movie.video_index]);
-    if (movie.audio_index >= 0) movie.audio = movie_decoder(movie.format->streams[movie.audio_index]);
-    movie.frame = av_frame_alloc(); movie.packet = av_packet_alloc();
-    if (!movie.video || (movie.audio_index >= 0 && !movie.audio) || !movie.frame || !movie.packet) goto cleanup;
 
     SDL_Texture* target = SDL_GetRenderTarget(movie.renderer);
     int old_width, old_height;
@@ -193,19 +379,64 @@ static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
         if (message.type == TIG_MESSAGE_QUIT) movie_quit = movie.stopped = true;
     int read_result = 0;
     bool ok = true;
-    while (!movie.stopped && (read_result = av_read_frame(movie.format, movie.packet)) >= 0) {
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    if (movie.replacement && !movie.stopped) {
         movie_events(&movie);
-        if (!movie.stopped && movie.packet->stream_index == movie.video_index)
+        if (!movie.stopped) {
+            movie.first_uploaded = true;
+            ok = movie_video(&movie, movie.frame);
+        }
+        av_frame_unref(movie.frame);
+        if (ok && movie.audio && !movie.stopped)
+            ok = movie_receive(&movie, movie.audio, false);
+    }
+#endif
+    while (ok && !movie.stopped && (read_result = av_read_frame(movie.format, movie.packet)) >= 0) {
+        movie_events(&movie);
+        // clang-format off
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        if (!movie.stopped && movie.replacement && (movie.packet->flags & AV_PKT_FLAG_CORRUPT)) {
+            movie.replacement_error = "corrupt_packet";
+            ok = false;
+        } else
+#endif
+        if (!movie.stopped && movie.packet->stream_index == movie.video_index) {
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+            if (movie.replacement) movie.video_packets++;
+#endif
             ok = movie_decode(&movie, movie.video, movie.packet, true);
-        else if (!movie.stopped && movie.audio && movie.packet->stream_index == movie.audio_index)
+        } else if (!movie.stopped && movie.audio && movie.packet->stream_index == movie.audio_index) {
             ok = movie_decode(&movie, movie.audio, movie.packet, false);
+        }
+        // clang-format on
         av_packet_unref(movie.packet);
-        if (!ok) break;
+        if (!ok) {
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+            if (movie.replacement && !movie.replacement_error)
+                movie.replacement_error = "decode_or_render";
+#endif
+            break;
+        }
     }
     if (ok && !movie.stopped && read_result == AVERROR_EOF) {
-        ok = movie_decode(&movie, movie.video, NULL, true);
-        if (ok && movie.audio) ok = movie_decode(&movie, movie.audio, NULL, false);
-        if (movie.started) movie_wait(&movie, movie.end_time);
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        if (movie.replacement && movie.video_packets != movie.expected_packets) {
+            movie.replacement_error = "truncated";
+            ok = false;
+        } else
+#endif
+        {
+            ok = movie_decode(&movie, movie.video, NULL, true);
+            if (ok && movie.audio) ok = movie_decode(&movie, movie.audio, NULL, false);
+            if (ok && movie.started) {
+                movie_wait(&movie, movie.end_time);
+                movie_finish_audio(&movie);
+            }
+        }
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    } else if (ok && !movie.stopped && movie.replacement) {
+        movie.replacement_error = "read";
+#endif
     }
     SDL_DestroyAudioStream(movie.sound); movie.sound = NULL;
     while (!movie_quit && movie.skip_key != SDL_SCANCODE_UNKNOWN && tig_kb_is_key_pressed(movie.skip_key)) {
@@ -218,7 +449,8 @@ static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
     if (movie_quit) tig_message_post_quit(0);
     if (!(flags & TIG_MOVIE_NO_FINAL_FLIP)) {
         SDL_SetRenderDrawColor(movie.renderer, 0, 0, 0, 255);
-        SDL_RenderClear(movie.renderer); BENCH_PRESENT(BENCH_PATH_MOVIE_END, SDL_RenderPresent(movie.renderer));
+        SDL_RenderClear(movie.renderer);
+        MOVIE_PRESENT(BENCH_PATH_MOVIE_END, SDL_RenderPresent(movie.renderer));
     }
     if (flags & TIG_MOVIE_FADE_OUT) tig_video_fade(0, 0, 0, 0);
     SDL_SetRenderLogicalPresentation(movie.renderer, old_width, old_height, old_mode);
@@ -229,12 +461,29 @@ static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
     if (ok && (movie.stopped || read_result == AVERROR_EOF)) result = TIG_OK;
 cleanup:
     modern_pad_exit(&movie.pad);
-    if (result != TIG_OK) SDL_Log("Cannot play movie %s: %s", path, SDL_GetError());
+    if (result != TIG_OK) {
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        if (movie.replacement) {
+            if (movie.replacement_error)
+                SDL_Log("Replacement movie refused: reason=%s", movie.replacement_error);
+            else if (movie.started || movie.texture)
+                SDL_Log("Replacement movie refused: reason=decode_or_render");
+        } else
+#endif
+        {
+            SDL_Log("Cannot play movie %s: %s", path, SDL_GetError());
+        }
+    }
     SDL_DestroyAudioStream(movie.sound);
     SDL_DestroyTexture(movie.texture);
     av_packet_free(&movie.packet); av_frame_free(&movie.frame);
     avcodec_free_context(&movie.video); avcodec_free_context(&movie.audio);
     avformat_close_input(&movie.format);
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    if (movie.request && SDL_GetAtomicInt(&movie.request->state) == MOVIE_CLAIMED)
+        movie_request_clear(movie.request);
+    movie_request_release(movie.request);
+#endif
     return result;
 }
 

@@ -81,11 +81,36 @@ int AILCALL AIL_quick_play(HAUDIO audio, unsigned loop_count)
     return ret ? 1 : 0;
 }
 
+/*
+ * `extravol` is the Miles pan: 0 hard left, 64 centre, 127 hard right. The
+ * near side keeps unity gain and the far side fades linearly; the exact Miles
+ * curve is not reproduced. Centre disables forced stereo so a reused track
+ * keeps no previous pan and centred output is unchanged.
+ */
 void AILCALL AIL_quick_set_volume(HAUDIO audio, int volume, int extravol)
 {
-    (void)extravol;
+    MIX_StereoGains gains = { 1.0f, 1.0f };
 
     MIX_SetTrackGain(audio->track, (float)volume / 128.0f);
+
+    if (extravol < 0) {
+        extravol = 0;
+    } else if (extravol > 127) {
+        extravol = 127;
+    }
+
+    if (extravol == 64) {
+        MIX_SetTrackStereo(audio->track, NULL);
+        return;
+    }
+
+    if (extravol < 64) {
+        gains.right = (float)extravol / 64.0f;
+    } else {
+        gains.left = (float)(127 - extravol) / 63.0f;
+    }
+
+    MIX_SetTrackStereo(audio->track, &gains);
 }
 
 void AILCALL AIL_quick_shutdown(void)

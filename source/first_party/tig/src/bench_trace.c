@@ -237,3 +237,61 @@ void bench_stop(void)
     SDL_WaitThread(s.writer, NULL);
     s.writer = NULL;
 }
+
+#ifdef ARC_BENCH_SCENARIO_LINUX
+static bool (*scenario_before_load)(void);
+static bool scenario_interrupted, scenario_focus_lost;
+static uint64_t scenario_keys, scenario_buttons;
+
+void bench_scenario_arm(bool (*before_load)(void))
+{
+    scenario_before_load = before_load;
+}
+
+bool bench_scenario_active(void) { return scenario_before_load != NULL; }
+bool bench_scenario_menu_ready(void) { return scenario_before_load && scenario_before_load(); }
+bool bench_scenario_interrupted(void) { return scenario_interrupted; }
+
+bool bench_scenario_focus_lost(void) { return scenario_focus_lost; }
+
+bool bench_scenario_event(uint32_t type, bool owned_window)
+{
+    if (!scenario_before_load) return false;
+    switch (type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        ++scenario_keys;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        ++scenario_buttons;
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        if (!owned_window) return false;
+        scenario_focus_lost = true;
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING:
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        break;
+    default:
+        return false;
+    }
+    scenario_interrupted = true;
+    return true;
+}
+
+void bench_scenario_inputs(uint64_t* keys, uint64_t* buttons)
+{
+    *keys = scenario_keys;
+    *buttons = scenario_buttons;
+}
+#endif

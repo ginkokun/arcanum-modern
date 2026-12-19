@@ -27,6 +27,30 @@ For private transfer, copy VERSION/ and VERSION.json (receipt) to a store with e
 verify on target. `python3 build/source-plan/arc-hd.py uninstall STORE VERSION` removes only that managed version.
 Removing the current version returns to Classic. Keep all data outside git and release packages.
 
+### Working-file export of one ART (build tree)
+
+For model comparison and later pack recipes, export every stored rotation, frame and palette
+of one locally owned ART as working files. The output is not a pack and never enters Git or a release.
+
+```sh
+python3 build/source-plan/arc-hd-export.py export OUT ROOT MODULE art/PATH.art [SHA256@ORIGIN] --owned-local
+python3 build/source-plan/arc-hd-export.py clean OUT
+```
+
+OUT must not exist and must be outside ROOT. The ART is read in place through the same scanner and
+reader as `build`; with a witness the export is `runtime_verified`. OUT receives `index/rD/NNNN.png`
+(8-bit grey, raw palette indices), `rgba/pP/rD/NNNN.png` (straight RGBA8, index 0 transparent) and
+`export.json`: the scanner's sizes, anchors, offsets, FPS, action frame and palette slots, `frame_ms`,
+the source hash, and the SHA-256 of every image. RGBA images = rotations × frames × palettes; index
+images = rotations × frames. Per-rotation folders keep frame order for sequence models.
+`export.json` lists every file before the first image is written and is replaced atomically
+(`.export.json.pending`, then rename), so an interrupted export keeps a usable receipt and stays cleanable.
+`clean` first validates the whole folder: a regular, non-link marker and receipt owned by the user, a file
+list equal to the one derived from the receipt's frame table, and no linked image or folder. Any mismatch
+refuses before the first change. It then removes only those images, the pending file, its own folders,
+the receipt and the marker; any other entry stays and `clean` exits nonzero. Synthetic check:
+`python3 tests/hd_slice/export.py build/source-plan/arc-hd-export.py build/source-plan/arc-hd`.
+
 ### ART Editor bridge (build tree only)
 
 For one witnessed, locally owned static item (one stored rotation, one frame,

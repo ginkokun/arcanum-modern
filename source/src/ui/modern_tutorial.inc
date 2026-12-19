@@ -14,6 +14,8 @@ enum TutorialStep {
 };
 static enum TutorialStep tutorial_step;
 static bool tutorial_checked, tutorial_invite, tutorial_starting;
+static bool tutorial_choosing, tutorial_gamepad, tutorial_pad_visible;
+static int tutorial_key_choice;
 static int tutorial_last_menu = -1;
 static int64_t tutorial_origin;
 static bool tutorial_departure, tutorial_skip, tutorial_new_session;
@@ -47,7 +49,7 @@ void modern_tutorial_load(void)
     if(!SDL_GetPathInfo("ArcanumModern/tutorial/base/tutorial/session-v1",&info))return;
     if(!tig_file_repository_add("ArcanumModern/tutorial/base"))return;
     if(!mes_load("tutorial/fr/journal.mes",&tutorial_journal_fr))return;
-    if(!mes_load("tutorial/en/journal.mes",&tutorial_journal_en)){
+    if(!mes_load(tig_file_exists("tutorial/pack/journal.mes",NULL) ? "tutorial/pack/journal.mes" : "tutorial/en/journal.mes",&tutorial_journal_en)){
         mes_unload(tutorial_journal_fr);
         tutorial_journal_fr=MES_FILE_HANDLE_INVALID;
         return;
@@ -60,13 +62,14 @@ const char* modern_tutorial_dialog_path(const char* path)
     if(!tutorial_pack_loaded || !path)return NULL;
     if(SDL_strcasecmp(path,"dlg\\48874_guide.dlg")!=0
         && SDL_strcasecmp(path,"dlg/48874_guide.dlg")!=0)return NULL;
-    return tr("tutorial\\fr\\48874_guide.dlg","tutorial\\en\\48874_guide.dlg");
+    if(tig_file_exists("tutorial/pack/48874_guide.dlg",NULL))return "tutorial\\pack\\48874_guide.dlg";
+    return tr("fr","en")[0]=='f' ? "tutorial\\fr\\48874_guide.dlg" : "tutorial\\en\\48874_guide.dlg";
 }
 
 static const char* tutorial_journal_lookup(int num)
 {
     if(!tutorial_pack_loaded)return NULL;
-    mes_file_handle_t handle=tr("fr","en")[0]=='f'?tutorial_journal_fr:tutorial_journal_en;
+    mes_file_handle_t handle=!tig_file_exists("tutorial/pack/journal.mes",NULL) && tr("fr","en")[0]=='f'?tutorial_journal_fr:tutorial_journal_en;
     MesFileEntry entry={.num=num};
     return handle!=MES_FILE_HANDLE_INVALID && mes_search(handle,&entry)?entry.str:NULL;
 }
@@ -140,8 +143,8 @@ static void tutorial_draw_invite(void)
 {
     draw_menu_background();
     float w=fminf(canvas_w-32,760), x=(canvas_w-w)/2;
-    const char* description=tr("Découvrez les spécificités d’Arcanum Renaissance par rapport au jeu de base. Rencontrez le garde et apprenez à voyager et à combattre ensemble. Certaines étapes nécessitent un clavier, même à la manette.",
-        "Discover what makes Arcanum Renaissance different from the base game. Meet the guard and learn to travel and fight together. Some steps require a keyboard, even with a controller.");
+    const char* description=tr("Découvrez les spécificités d’Arcanum Renaissance par rapport au jeu de base. Rencontrez le garde et apprenez à voyager et à combattre ensemble.",
+        "Discover what makes Arcanum Renaissance different from the base game. Meet the guard and learn to travel and fight together.");
     int rows=menu_paragraph(description,(SDL_FRect){0,0,w-48,0},0,GOLD);
     float text_height=rows*text_line_height(), height=260+text_height, y=(canvas_h-height)/2;
     menu_plaque((SDL_FRect){x,y,w,height},true,false);
@@ -175,10 +178,19 @@ static void tutorial_start_location(bool island)
     if(!island)overridden=false;
 }
 
-static void tutorial_begin(void)
+static void tutorial_choose_controls(void)
+{
+    tutorial_choosing=true;
+    tutorial_key_choice=-1;
+    button_count=0;
+    modern_pad_barrier(&gamepad);
+}
+
+static void tutorial_begin(bool controller)
 {
     if (!tutorial_pack_loaded) return;
     tutorial_voice_stop();
+    tutorial_gamepad=controller;
     tutorial_invite=false;
     tutorial_starting=true;
     tutorial_new_session=true;
@@ -195,10 +207,21 @@ static bool tutorial_menu_tick(int type)
     if (!tutorial_available) return false;
     tutorial_voice_stop();
     if(tutorial_step==TUTORIAL_SERVICES && (type==MM_WINDOW_MAINMENU_IN_PLAY || type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED))tutorial_pause_seen=true;
+    if(tutorial_choosing){
+        int choice=pending_action;
+        pending_action=-1;
+        if(choice==450 || choice==451 || choice==681){
+            tutorial_choosing=false;
+            button_count=0;
+            modern_pad_barrier(&gamepad);
+            if(choice!=681)tutorial_begin(choice==451);
+        }
+        return true;
+    }
     if (type==MM_WINDOW_MAINMENU && tutorial_invite) {
         int choice=pending_action;
         pending_action=-1;
-        if (choice==680) tutorial_begin();
+        if (choice==680) tutorial_choose_controls();
         if (choice==681 || choice==682) {
             if (choice==682 && !tutorial_save_marker("dismissed-v1")) return true;
             tutorial_invite=false;
@@ -207,11 +230,13 @@ static bool tutorial_menu_tick(int type)
     }
     if (type==MM_WINDOW_SINGLE_PLAYER && pending_action==680) {
         pending_action=-1;
-        tutorial_begin();
+        tutorial_choose_controls();
+        return true;
     }
     if (!tutorial_starting) {
         if (type==MM_WINDOW_MAINMENU || type==MM_WINDOW_SINGLE_PLAYER) {
             tutorial_start_location(false);
+            tutorial_gamepad=false;
             tutorial_departure=false;
             tutorial_new_session=false;
             tutorial_step=TUTORIAL_IDLE;

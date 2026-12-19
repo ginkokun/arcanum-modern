@@ -20,7 +20,11 @@ HdPublication tig_video_publication(void);
 bool tig_video_hd_desired(void);
 void tig_video_hd_request(bool hd);
 bool tig_video_hd_pending(void);
+bool tig_video_hd_resize_pending(void);
 void tig_video_hd_begin(void);
+/* A rejected frame has already been presented; restore the current HD mode. */
+bool tig_video_hd_recovery_pending(void);
+
 void tig_video_hd_redrawn(void);
 typedef void (*HdLayer)(SDL_Renderer *);
 void tig_video_world_layers(HdLayer ui, HdLayer cursor);
@@ -65,11 +69,17 @@ typedef unsigned int TigVideoBufferBlitFlags;
 // pixel sampling produces ugly blank lines when a PC is inside a structure
 // (which makes walls semitransparent).
 #define TIG_VIDEO_BUFFER_BLIT_SCALE_LINEAR 0x80000000u
+// Copy Classic pixels to a disposable readback buffer, not an HD intermediate.
+#define TIG_VIDEO_BUFFER_BLIT_SNAPSHOT 0x40000000u
 
 #define TIG_VIDEO_BUFFER_BLIT_FLIP_ANY (TIG_VIDEO_BUFFER_BLIT_FLIP_X | TIG_VIDEO_BUFFER_BLIT_FLIP_Y)
 
 // Opaque handle.
 typedef struct TigVideoBuffer TigVideoBuffer;
+
+#ifdef ARC_HD_SLICE
+void tig_video_hd_recover(TigVideoBuffer* world);
+#endif
 
 typedef struct TigVideoBufferCreateInfo {
     /* 0000 */ TigVideoBufferCreateFlags flags;

@@ -47,6 +47,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run(root, other).stdout == "a\nready\n-\n"
     manifest.write_bytes(raw)
     assert run(root, other).stdout == "z\na\nready\nX-\n"
+    # The marker is native timing, not the zero-based indexed image number.
+    numbered = [dict(frame, frame=i) for i in range(3)]
+    for action in (-1, 0, 1, 3, 4):
+        timed = dict(resource, frames_per_rotation=3, action_frame=action, frames=numbered)
+        manifest.write_text(json.dumps(dict(gold, resources=[timed])))
+        p = run(root)
+        if action <= 3:
+            assert p.stdout == "z\nready\nX\n", (action, p)
+        else:
+            assert p.stdout == "ready\n\n" and p.stderr.count("disabled root") == 1, (action, p)
+    manifest.write_bytes(raw)
     assert run().stdout == "ready\n\n"
     with subprocess.Popen([probe, root], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as p:
         assert p.stdout.readline() == "z\n" and p.stdout.readline() == "ready\n"

@@ -4,8 +4,26 @@
 
 #define UAP_ROOT_FR "modern-ui/uap-fr/active/"
 #define UAP_ROOT_EN "modern-ui/uap-en/active/"
-static char module_paths[5][TIG_MAX_PATH];
+/* French UAP + hotfix uses five slots; Spanish uses English UAP's spare slots. */
+static char module_paths[6][TIG_MAX_PATH];
 static bool disabled;
+#define UAP_SPANISH UAP_ROOT_EN "hotfix/spanish/"
+static bool spanish;
+
+bool modern_uap_spanish(void)
+{
+    return spanish;
+}
+
+static bool marker_matches(const char* path, const char* expected)
+{
+    FILE* file = fopen(path, "rb");
+    if (!file) return false;
+    char marker[32];
+    size_t size = fread(marker, 1, sizeof(marker), file);
+    fclose(file);
+    return size == strlen(expected) && !memcmp(marker, expected, size);
+}
 
 static const char* active_root(void)
 {
@@ -45,8 +63,10 @@ static const char* hotfix_root(void)
         if (!file) continue;
         size_t size = fread(marker, 1, sizeof(marker) - 1, file);
         fclose(file);
-        const char* expected = i % 2 ? "1.1.0-en-1\n" : "1.1.0-fr-1\n";
-        if (size != strlen(expected) || strcmp(marker, expected)) continue;
+        // Keep the installed version active if the player declines the upgrade.
+        const char* current = i % 2 ? "1.2.0-en-1\n" : "1.2.0-fr-1\n";
+        const char* previous = i % 2 ? "1.1.0-en-1\n" : "1.1.0-fr-1\n";
+        if (size != strlen(current) || (strcmp(marker, current) && strcmp(marker, previous))) continue;
         const char* files[] = {"Arcanum8.dat", "Arcanum.PATCH8", "french-module.dat"};
         bool complete = true;
         for (int j = 0; j < (i % 2 ? 2 : 3); j++) {
@@ -72,9 +92,30 @@ static bool hotfix_load(void)
     return tig_file_repository_add(path);
 }
 
+static bool language_pack_directory(char path[TIG_MAX_PATH], const char* directory)
+{
+    const char* language = SDL_getenv("ARCANUM_UI_LANGUAGE");
+    if (!language || !strcmp(language, "off")) return false;
+    size_t length = SDL_strlen(language);
+    if (length < 2 || length > 15) return false;
+    for (size_t i = 0; i < length; i++) {
+        if ((language[i] < 'a' || language[i] > 'z') && language[i] != '-') return false;
+    }
+    SDL_snprintf(path, TIG_MAX_PATH, "modern-ui/language-packs/%s/%s", language, directory);
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
+}
+
+static bool load_language_pack(void)
+{
+    char path[TIG_MAX_PATH];
+    return !language_pack_directory(path, "global") || tig_file_repository_add(path);
+}
+
 bool modern_uap_load(void)
 {
-    if (!modern_uap_ready()) return hotfix_load();
+    spanish = false;
+    if (!modern_uap_ready()) return hotfix_load() && load_language_pack();
     const char* root = active_root();
     bool french = !strcmp(root, UAP_ROOT_FR);
     const char* archives[] = {
@@ -98,13 +139,34 @@ bool modern_uap_load(void)
             return false;
         }
     }
-    return hotfix_load();
+    if (!hotfix_load()) return false;
+    if (!SDL_getenv("ARCANUM_UI_LANGUAGE") && !french && hotfix_root()
+        && marker_matches(UAP_ROOT_EN "hotfix/ready", "1.2.0-en-1\n")
+        && marker_matches(UAP_SPANISH "ready", "v3-1.2.0-es-1\n")) {
+        FILE* module = fopen(UAP_SPANISH "module.dat", "rb");
+        if (!module) return false;
+        fclose(module);
+        if (!tig_file_repository_add(UAP_SPANISH "global.dat")) return false;
+        spanish = true;
+    }
+    return load_language_pack();
+}
+
+static bool module_path_mount(const char* path, size_t* mounted)
+{
+    if (*mounted >= SDL_arraysize(module_paths)) {
+        tig_debug_printf("Cannot track another module overlay: %s\n", path);
+        return false;
+    }
+    if (!tig_file_repository_add(path)) return false;
+    SDL_strlcpy(module_paths[(*mounted)++], path, TIG_MAX_PATH);
+    return true;
 }
 
 bool modern_uap_module_load(const char* module)
 {
     modern_uap_module_unload();
-    int mounted = 0;
+    size_t mounted = 0;
     if (modern_uap_ready()) {
         const char* root = active_root();
         const char* files[3] = {0};
@@ -118,11 +180,7 @@ bool modern_uap_module_load(const char* module)
         for (int i = 0; i < 3 && files[i]; i++) {
             char path[TIG_MAX_PATH];
             snprintf(path, sizeof(path), "%s%s", root, files[i]);
-            if (!tig_file_repository_add(path)) {
-                modern_uap_module_unload();
-                return false;
-            }
-            SDL_strlcpy(module_paths[mounted++], path, TIG_MAX_PATH);
+            if (!module_path_mount(path, &mounted)) goto failed;
         }
     }
     const char* hotfix = hotfix_root();
@@ -132,21 +190,27 @@ bool modern_uap_module_load(const char* module)
         for (int i = 0; i < (french ? 2 : 1); i++) {
             char path[TIG_MAX_PATH];
             snprintf(path, sizeof(path), "%s%s", hotfix, files[i]);
-            if (!tig_file_repository_add(path)) {
-                modern_uap_module_unload();
-                return false;
-            }
-            SDL_strlcpy(module_paths[mounted++], path, TIG_MAX_PATH);
+            if (!module_path_mount(path, &mounted)) goto failed;
         }
     }
+    if (spanish && !SDL_strcasecmp(module, "Arcanum")
+        && !module_path_mount(UAP_SPANISH "module.dat", &mounted)) goto failed;
+    char path[TIG_MAX_PATH];
+    if (!SDL_strcasecmp(module, "Arcanum") && language_pack_directory(path, "module")
+        && !module_path_mount(path, &mounted)) goto failed;
     return true;
+
+failed:
+    modern_uap_module_unload();
+    return false;
 }
 
 void modern_uap_module_unload(void)
 {
-    for (int i = 4; i >= 0; i--) {
-        if (*module_paths[i]) tig_file_repository_remove(module_paths[i]);
-        *module_paths[i] = 0;
+    for (size_t i = SDL_arraysize(module_paths); i > 0; i--) {
+        char* path = module_paths[i - 1];
+        if (*path) tig_file_repository_remove(path);
+        *path = '\0';
     }
 }
 

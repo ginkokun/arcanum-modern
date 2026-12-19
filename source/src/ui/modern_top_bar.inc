@@ -51,18 +51,20 @@ static void top_bar_clock(SDL_FRect r,DateTime now)
     const int phase_limits[]={0,4,9,13,14,18,23,27};
     int phase=((seconds+43200)/84600)%28,moon=0;
     while(moon<7 && phase>phase_limits[moon])moon++;
-    ArtTexture* strips[2];tig_art_id_t id;
-    if(tig_art_interface_id_create(207,0,0,0,&id)!=TIG_OK)return;
-    strips[0]=art_get(id);
-    if(tig_art_interface_id_create(208+moon,0,0,0,&id)!=TIG_OK)return;
-    strips[1]=art_get(id);
-    if(!strips[0] || !strips[1])return;
-    int total=strips[0]->width+strips[1]->width;
+    /* Copy each strip: the next art_get() can move cache entries, while
+     * textures looked up in this frame stay alive until it ends. */
+    ArtTexture strips[2], *found;
+    tig_art_id_t id;
+    if (tig_art_interface_id_create(207, 0, 0, 0, &id) != TIG_OK || !(found = art_get(id))) return;
+    strips[0] = *found;
+    if (tig_art_interface_id_create(208 + moon, 0, 0, 0, &id) != TIG_OK || !(found = art_get(id))) return;
+    strips[1] = *found;
+    int total = strips[0].width + strips[1].width;
     int offset=(total+(seconds+73800)%86400*total/86400-64)%total;
     fill(r,(SDL_Color){0,0,0,255});
     int remaining=128,drawn=0,cycle=0;
     for(int n=0;n<3 && remaining>0;n++,cycle=1-cycle) {
-        ArtTexture* art=strips[cycle];
+        ArtTexture* art = &strips[cycle];
         if(offset>=art->width){offset-=art->width;continue;}
         int width=SDL_min(art->width-offset,remaining);
         SDL_FRect src={offset,0,width,30};

@@ -135,13 +135,15 @@ class Catalogue(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Duplicate scene object GUID'):
                 house.build(self.catalog, scenes/'invalid', scenes)
 
-    def test_native_headers_and_both_languages(self):
+    def test_native_headers_and_all_languages(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);house.build(self.catalog,root)
             for script in (root/'base/scr').glob('*.scr'):
                 b=script.read_bytes();self.assertEqual(struct.unpack_from('<ii',b,52),(1,1));self.assertEqual(len(b),196)
+            self.assertFalse((root/"base/es").exists())
             for lang in house.LANGUAGES:
-                self.assertTrue((root/lang/'dlg/48301_estate_agent.dlg').read_bytes().decode('cp1252'))
-                self.assertIn('{61003}',(root/lang/'house/descriptions.mes').read_bytes().decode('cp1252'))
+                local = root/lang
+                self.assertTrue((local/'dlg/48301_estate_agent.dlg').read_bytes().decode('cp1252'))
+                self.assertIn('{61003}',(local/'house/descriptions.mes').read_bytes().decode('cp1252'))
 
 if __name__=='__main__':unittest.main()

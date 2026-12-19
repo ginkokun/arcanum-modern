@@ -7,10 +7,19 @@ static HdPublication published;
 static HdLayer world_ui, world_cursor;
 static bool watching, armed;
 static struct HdSwitch {
-    bool desired, attempted, drawing;
+    bool desired, attempted, drawing, restore_after_resize;
     uint64_t queued, start, generation;
     size_t previous_bytes;
 } live;
+/* Measured in successful TIG presents, not time or held flip attempts. The
+ * first retry is immediate; repeated failures skip progressively more
+ * physical work without changing the selected graphics mode or pack. */
+enum { HD_RETRY_FIRST = 2,
+    HD_RETRY_MAX = 120 };
+static struct HdRecovery {
+    bool pending, rebuilding;
+    unsigned wait, backoff;
+} recovery;
 /* One successful TIG present, one world outcome. Held/reset attempts do not
  * present. Never infer pack sampling or other layers from a world outcome. */
 static struct HdWorldCounts {
@@ -33,13 +42,23 @@ static void hd_world_end(void) {
 }
 bool tig_video_hd_desired(void) { return live.desired; }
 void tig_video_hd_request(bool hd) {
-    if (live.desired != hd) live.queued = SDL_GetTicksNS();
+    if (live.desired != hd) {
+        live.queued = SDL_GetTicksNS();
+        live.restore_after_resize = false;
+    }
     live.desired = hd;
 }
 bool tig_video_hd_pending(void) { return live.desired != live.attempted; }
+
+bool tig_video_hd_resize_pending(void)
+{
+    return live.restore_after_resize && live.desired && !live.attempted;
+}
 /* Block nested flips until both world draw and full D0 repair succeed. */
 void tig_video_hd_begin(void) {
     hd_world_end();
+    live.restore_after_resize = false;
+    recovery = (struct HdRecovery) { 0 };
     live.start = live.queued; ++live.generation;
     live.drawing = hd_transition = armed = true;
     hd_transition_peak = hd_targets_bytes();
@@ -51,6 +70,48 @@ void tig_video_hd_begin(void) {
     if (hd_live_pack(live.attempted, axis)) hd_targets_configure(64u*1024*1024,axis);
 }
 void tig_video_hd_redrawn(void) { live.drawing = false; hd_front_incomplete = true; }
+
+bool tig_video_hd_recovery_pending(void)
+{
+    return recovery.pending && !recovery.wait && live.desired && live.attempted
+        && !live.drawing && !SDL_GetAtomicInt(&device_lost)
+        && hd_inputs_ready(tig_video_state.surface) && !hd_targets_rejected() && !hd_live_failed();
+}
+
+void tig_video_hd_recover(TigVideoBuffer* world)
+{
+    recovery.pending = false;
+    recovery.rebuilding = live.drawing = true;
+    hd_targets_pause(false);
+
+    /* Preserve target identities: another unsupported write into a known
+     * world target (even before its first new sprite) must still reject.
+     * Only the authoritative logical world can seed; invalid scratch inputs
+     * still require an opaque covering write. No packs or pins are reopened. */
+    SDL_Surface* s = hd_art_surface(world);
+    if (hd_target_get(s)) hd_target_seed_original(s);
+}
+
+bool hd_rebuilding_front(void) { return hd_transition || recovery.rebuilding; }
+
+static void hd_recovery_presented(const HdPublication* next)
+{
+    bool retried = recovery.rebuilding;
+    recovery.rebuilding = false;
+    if (next->hd) {
+        recovery = (struct HdRecovery) { 0 };
+    } else if (next->reason == HD_REJECTED && hd_targets_rejected() && live.desired && live.attempted) {
+        recovery.pending = true;
+        if (retried) {
+            recovery.backoff = recovery.backoff ? SDL_min(recovery.backoff * 2, (unsigned)HD_RETRY_MAX) : HD_RETRY_FIRST;
+            recovery.wait = recovery.backoff;
+            hd_targets_pause(true);
+            SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "HD recovery: retry in %u presents", recovery.wait);
+        }
+    } else if (recovery.wait) {
+        --recovery.wait;
+    }
+}
 /* Initialize only the backing, before the guarded full D0 partition writes. */
 void hd_seed_front(void) {
     SDL_Surface *s = tig_video_state.surface;
@@ -158,7 +219,10 @@ static bool hd_publish_frame(HdPublication *next) {
     if (!r || !s || !s->pixels || (s->flags & SDL_SURFACE_LOCKED) || !hd_current(next)) return false;
     if (armed && (SDL_GetRenderTarget(r) || SDL_RenderViewportSet(r) || SDL_RenderClipEnabled(r))) return false;
     const HdTarget *t = hd_target_get(s);
-    if (live.attempted && (!hd_targets_enabled() || hd_live_failed())) next->reason = HD_PACK;
+    if (live.attempted && (hd_live_failed() || (!hd_targets_enabled() && !hd_targets_paused())))
+        next->reason = HD_PACK;
+    else if (hd_targets_paused())
+        next->reason = HD_REJECTED;
     else if (!hd_targets_enabled()) next->reason = HD_CLASSIC;
     else if (hd_targets_exhausted()) next->reason = HD_MEMORY;
     else if (hd_targets_rejected() || slide_overlay || (native_overlay && native_overlay != world_ui)

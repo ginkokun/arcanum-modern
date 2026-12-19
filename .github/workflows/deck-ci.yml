@@ -27,7 +27,7 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git python3 binutils unzip \
+          sudo apt-get install -y build-essential cmake ninja-build git python3 binutils unzip xvfb xauth \
             libpng-dev \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
             libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
@@ -49,6 +49,9 @@ jobs:
           python3 tests/test_combat_exit.py
           python3 tests/test_map_route.py
           python3 tests/test_world_route.py
+          python3 tests/test_deck_check.py
+          python3 -B tests/test_deck_copy_tree.py
+          python3 tests/test_deck_ingress.py
           python3 tests/test_crash_report.py
           python3 tests/test_line_clipping.py
           python3 tests/test_ce_text.py
@@ -114,9 +117,14 @@ jobs:
           python3 tests/test_linux_package.py
           python3 tests/test_house_catalog.py
           ./build.sh
-          cmake --build build/linux-x64 --target check-name-input check-gamepad check-save-directory
+          cmake --build build/linux-x64 --target check-name-input check-gamepad check-save-directory check-ui-images
+          build/linux-x64/check-ui-images
           (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-save-directory")
           build/linux-x64/check-name-input
+          cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie check-ui-icon-cache
+          python3 -B tests/replacement_media/check.py build/linux-x64/check-replacement-media
+          python3 -B tests/test_ui_icon_cache.py build/linux-x64/check-ui-icon-cache
+          python3 -B tests/replacement_media/check_movie.py build/linux-x64/check-replacement-movie
           build/linux-x64/check-gamepad
           python3 tools/package-linux.py --exe build/linux-x64/arcanum-ce --build-dir build/linux-x64
           python3 tests/test_linux_package.py dist/ArcanumModern-linux-x64.zip
@@ -155,6 +163,7 @@ jobs:
           cmake --build build/linux-x64 --target check-hd-source
           python3 tests/hd_slice/source_scan.py build/source-plan/arc-hd build/linux-x64/check-hd-source
           python3 tests/hd_slice/build.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-manifest
+          python3 tests/hd_slice/export.py build/source-plan/arc-hd-export.py build/source-plan/arc-hd
           python3 -B tests/hd_slice/store_smoke.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-group
           cmake --build build/linux-x64 --target arcanum-ce
           python3 -B tests/hd_slice/ambient.py build/linux-x64/first_party/tig/check-hd-group
@@ -170,12 +179,37 @@ jobs:
           python3 tests/hd_slice/work_trace.py build/linux-x64/check-classic-ref
           python3 tests/hd_slice/aa_compare.py
           python3 tools/bench/slice_accept_test.py
+          python3 -B tests/bench_scenario/check.py build/linux-x64/arcanum-ce
+          python3 -B tests/bench_scenario/check_fixture.py build/linux-x64/arcanum-ce
+          python3 -B tests/test_deck_fixture_build.py
+      - name: Check passive Escape observation on private Xvfb
+        run: |
+          cmake --build build/linux-x64 --target check-bench-x11
+          probe=build/linux-x64/first_party/tig/check-bench-x11
+          "$probe"
+          timeout 20s xvfb-run -a -s '-screen 0 640x480x24 -nolisten tcp' "$probe" --private-xvfb
       - name: Check isolated HD + Bench package without game assets
         run: |
           bash tests/test_deck_bench_mounts.sh
           sha256sum dist/ArcanumModern*.zip build/linux-x64/{CMakeCache.txt,arcanum-ce} > "$RUNNER_TEMP/regular.sha256"
           bash tools/deck/bench-package.sh
           sha256sum --check "$RUNNER_TEMP/regular.sha256"
+      - name: Validate S5 bench package identity without a display
+        run: |
+          sha=$(git rev-parse HEAD)
+          PYTHONPATH="$PWD/tools/bench" python3 -B -c 'from pathlib import Path; import sys; from deck_check import verify_zip; print(verify_zip(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]))' \
+              "dist/bench/$sha/ArcanumModern-linux-x64.zip" build/linux-x64-bench/arcanum-ce "$sha"
+      - name: Static ABI preflight must not authorize the welcome-only run
+        run: |
+          tmp=$(mktemp -d)
+          exit_code=0
+          python3 -B tools/bench/deck_check.py --engine "$PWD" --sha "$(git rev-parse HEAD)" \
+              --fixture "$tmp" --install "$tmp" --lock "$tmp/lock" \
+              --out "$tmp/out" --welcome-probe-only --preflight-only > "$tmp/receipt.json" || exit_code=$?
+          cat "$tmp/receipt.json"
+          test "$exit_code" -eq 1
+          test ! -e "$tmp/out"
+          python3 -c 'import json,sys;r=json.load(open(sys.argv[1])); assert r["symbol_status"]=="present" and len(r["probe_symbols"])==10 and r["launch_allowed"] is False and r["input_sent"] is False' "$tmp/receipt.json"
 
   hd-sanitizers:
     runs-on: ubuntu-22.04
@@ -190,3 +224,33 @@ jobs:
             libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
       - name: Check synthetic HD fixtures with ASan and UBSan
         run: bash tests/hd_slice/sanitize.sh
+
+  changed-format:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check changed C-family lines against source/.clang-format
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format-14
+          python3 tests/test_changed_format.py
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            BASE=$(git merge-base "$BASE" HEAD)
+          fi
+          # Only a successful refresh of the public, fixed upstream earns exemptions.
+          args=()
+          if GIT_TERMINAL_PROMPT=0 git fetch --no-tags --no-recurse-submodules \
+              https://github.com/adraenor/arcanum-modern.git \
+              +refs/heads/main:refs/i4/upstream-main; then
+            args=(--upstream refs/i4/upstream-main)
+          else
+            echo "::warning::Upstream unavailable; checking all changed lines"
+          fi
+          python3 tools/check-changed-format.py "$BASE" "${args[@]}"

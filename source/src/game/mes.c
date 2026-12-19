@@ -17,9 +17,10 @@ typedef struct MesFile {
 } MesFile;
 
 static bool find_mes_file(const char* path, int* index_ptr);
-static void mes_load_internal(MesFile* mes_file);
+static void mes_load_internal(MesFile* mes_file, const char* repository, const char* resource);
+#define MES_BOOK_CAPACITY 4096
 static bool parse_entry(TigFile* stream, MesFileEntry* mes_file_entry);
-static bool parse_field(TigFile* stream, char* buffer);
+static bool parse_field(TigFile* stream, char* buffer, int capacity);
 static TigFile* mes_file_open(const char* path, const char* mode);
 static void mes_file_close(TigFile* stream);
 static int consume_next_char(TigFile* stream);
@@ -100,6 +101,11 @@ static MesFile* mes_files;
  */
 bool mes_load(const char* path, mes_file_handle_t* mes_file_handle_ptr)
 {
+    return mes_load_repository(NULL, path, path, mes_file_handle_ptr);
+}
+
+bool mes_load_repository(const char* repository, const char* resource, const char* path, mes_file_handle_t* mes_file_handle_ptr)
+{
     int index;
     MesFile mes_file;
 
@@ -120,7 +126,7 @@ bool mes_load(const char* path, mes_file_handle_t* mes_file_handle_ptr)
 
     // Keep current path for error reporting.
     current_mes_file_path = path;
-    mes_load_internal(&mes_file);
+    mes_load_internal(&mes_file, repository, resource);
 
     // Check if any entries were loaded.
     if (mes_file.num_entries == 0) {
@@ -452,14 +458,19 @@ bool find_mes_file(const char* path, int* index_ptr)
  *
  * 0x4D4920
  */
-void mes_load_internal(MesFile* mes_file)
+void mes_load_internal(MesFile* mes_file, const char* repository, const char* resource)
 {
     TigFile* stream;
     MesFileEntry mes_file_entry;
-    char buffer[MAX_STRING];
+    char buffer[MES_BOOK_CAPACITY];
     int offset;
 
-    stream = mes_file_open(mes_file->path, "rt");
+    if (repository) {
+        mes_file_parse_pos = mes_file_parse_len = 0;
+        stream = tig_file_fopen_repository(repository, resource);
+    } else {
+        stream = mes_file_open(resource, "rt");
+    }
     if (stream == NULL) {
         return;
     }
@@ -515,10 +526,10 @@ void mes_load_internal(MesFile* mes_file)
  */
 bool parse_entry(TigFile* stream, MesFileEntry* mes_file_entry)
 {
-    char buffer[MAX_STRING];
+    char buffer[MES_BOOK_CAPACITY];
 
     // Parse the number field.
-    if (!parse_field(stream, buffer)) {
+    if (!parse_field(stream, buffer, MAX_STRING)) {
         return false;
     }
 
@@ -531,8 +542,11 @@ bool parse_entry(TigFile* stream, MesFileEntry* mes_file_entry)
 
     mes_file_entry->num = atoi(buffer);
 
-    // Parse the text field.
-    if (!parse_field(stream, buffer)) {
+    // Books are paginated directly from the MES entry. Other callers
+    // may copy text to MAX_STRING-sized buffers.
+    int capacity = !SDL_strcasecmp(current_mes_file_path, "mes\\gamebook.mes")
+        ? MES_BOOK_CAPACITY : MAX_STRING;
+    if (!parse_field(stream, buffer, capacity)) {
         tig_debug_printf("Warning! Missing text on line: %d (%s)\n",
             mes_file_parse_line,
             current_mes_file_path);
@@ -549,7 +563,7 @@ bool parse_entry(TigFile* stream, MesFileEntry* mes_file_entry)
  *
  * 0x4D4B50
  */
-bool parse_field(TigFile* stream, char* buffer)
+bool parse_field(TigFile* stream, char* buffer, int capacity)
 {
     int ch;
     int pos;
@@ -596,7 +610,7 @@ bool parse_field(TigFile* stream, char* buffer)
         }
 
         // Reserve one byte for the terminating NUL, including oversized fields.
-        if (pos < MAX_STRING - 1) {
+        if (pos < capacity - 1) {
             buffer[pos++] = (char)ch;
         } else {
             too_long = true;

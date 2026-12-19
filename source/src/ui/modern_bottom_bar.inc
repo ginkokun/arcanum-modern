@@ -42,8 +42,8 @@ static void bottom_bar_load(void)
 
 static SDL_FRect bottom_bar_rect(float x,float y,float w,float h)
 {
-    /* Larger reading text needs room for the title, facts and gauges together. */
-    float width=fminf(BOTTOM_BAR_WIDTH*fmaxf(1,text_scale/100.0f),canvas_w-16);
+    /* Reading preferences must not move the hotbar or its hit targets. */
+    float width=fminf(BOTTOM_BAR_WIDTH,canvas_w-16);
     float scale=width/BOTTOM_BAR_SOURCE_WIDTH;
     return (SDL_FRect){(canvas_w-width)/2+x*scale,
         canvas_h-10-BOTTOM_BAR_SOURCE_HEIGHT*scale+y*scale,w*scale,h*scale};
@@ -96,6 +96,18 @@ static bool draw_bottom_hover(SDL_FRect content)
 {
     if(journal || native_panel() || hud_region(mouse_x,mouse_y))return false;
     const ModernDetails* detail=modern_hover_details();if(!detail)return false;
+    /* Keep room for two lines and any gauges. In combat the turn buttons
+     * occupy the lower part of the panel, so use the space above the HUD. */
+    float line_height=fminf(text_line_height(),floorf(bottom_bar_message_rect().h/3));
+    float bar_height=detail->bar_count?line_height:0,extra_height=detail->extra_count?24:0;
+    float needed=2*line_height+bar_height+extra_height;
+    if(needed>content.h) {
+        content.w=fminf(canvas_w-80,720);
+        content.x=(canvas_w-content.w)/2;
+        content.h=fmaxf(60,needed);
+        content.y=bottom_bar_rect(0,0,0,0).y-content.h-26;
+        hud_panel((SDL_FRect){content.x-12,content.y-10,content.w+24,content.h+20});
+    }
     bool picture=detail->portrait>=0 || detail->icon>=0;
     if(detail->portrait>=0)draw_portrait(detail->portrait,(SDL_FRect){content.x,content.y+2,48,57});
     else if(detail->icon>=0)draw_art(detail->icon,(SDL_FRect){content.x,content.y+2,48,48},true);
@@ -113,8 +125,6 @@ static bool draw_bottom_hover(SDL_FRect content)
     }
     /* Use the common reading size. Reserve scaled rows for numeric gauges;
      * long translated descriptions paginate inside the black panel. */
-    float line_height=text_line_height();
-    float bar_height=detail->bar_count?line_height:0,extra_height=detail->extra_count?24:0;
     SDL_FRect text={content.x,content.y,content.w,content.h-bar_height-extra_height};
     char body[45000];snprintf(body,sizeof(body),"%s%s%s",detail->title,*description?"\n":"",description);
     const char* translated=game_text(body);
@@ -148,6 +158,7 @@ static bool draw_bottom_hover(SDL_FRect content)
 }
 
 static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content);
+static void draw_combat_mode_button(SDL_FRect content,bool turn_based);
 
 static void draw_bottom_bar(int64_t pc,bool available,bool combat)
 {
@@ -156,20 +167,26 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat)
         SDL_RenderTexture(renderer,bottom_bar_texture,NULL,&dst);
     } else hud_frame(bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT),true);
 
-    const float slots[]={536,641,746,850,951,1049,1147,1249,1355,1459};
+    const float slots[]={536,641,746,850,951,1048,1146,1248,1354,1458};
     const float widths[]={94,94,94,93,91,91,91,94,94,93};
-    SDL_FRect number_ink=button_text_bounds(0,"0123456789+");
+    SDL_FRect number_ink=button_text_bounds(BUTTON_FONT,"0123456789+");
     for(int i=0;i<10;i++) {
-        SDL_FRect r=bottom_bar_rect(slots[i],14,widths[i],94);
+        /* Brass rims span rows 12..104 in the source. Align both edges of
+           the inset independently so rounding cannot shift the gold frame. */
+        SDL_FRect r=bottom_bar_rect(slots[i],11,widths[i],94);
+        SDL_FRect face=bottom_bar_rect(slots[i]+8,19,widths[i]-16,78);
+        face.w=floorf(face.x+face.w)-floorf(face.x);
+        face.h=floorf(face.y+face.h)-floorf(face.y);
+        face.x=floorf(face.x);
+        face.y=floorf(face.y);
         Hotkey* hk=!combat || combat_player_controls(pc)?modern_hotkey_get(hotbar_offset()+i):NULL;
-        if(hk && hk->type!=HOTKEY_NONE)draw_art_id(hk->art_id,
-            (SDL_FRect){r.x+3,r.y+3,r.w-6,r.h-6},true);
+        draw_quickslot_item(hk,face);
         top_bar_control(r,300+hotbar_offset()+i,available);
         char key[8];snprintf(key,sizeof(key),"%s%d",hotbar_offset()?"+":"",(i+1)%10);
-        float yy=r.y+r.h-4-number_ink.y-number_ink.h;
+        float yy=face.y+face.h-2-number_ink.y-number_ink.h;
         /* A dark outline keeps the key readable over bright item/spell art. */
-        text_draw(0,key,r.x+5,yy+1,(SDL_Color){0,0,0,255});
-        text_draw(0,key,r.x+4,yy,GOLD);
+        text_draw(BUTTON_FONT,key,face.x+4,yy+1,(SDL_Color){0,0,0,255});
+        text_draw(BUTTON_FONT,key,face.x+3,yy,GOLD);
     }
     top_bar_native_button(bottom_bar_rect(226,36,134,136),combat?1103:7,470,true,available);
     top_bar_native_button(bottom_bar_rect(1774,36,134,136),5,472,true,available);
@@ -187,6 +204,10 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat)
     bottom_bar_number(gold,bottom_bar_rect(230,198,185,51));
 
     SDL_FRect content=bottom_bar_message_rect();
+    if(!combat && combat_realtime_active()){
+        draw_combat_mode_button(content,false);
+        content.h-=36;
+    }
     if(combat)draw_tactical_bottom_content(pc,available,content);
     else if(draw_bottom_hover(content)) {
         /* Hover inspection has priority over transient messages. */

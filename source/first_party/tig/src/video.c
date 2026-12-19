@@ -1,5 +1,8 @@
 #include "tig/video.h"
 #include "hd_ops.h"
+#ifdef ARC_BENCH_X11
+#include "bench_x11.h"
+#endif
 #ifdef ARC_HD_SLICE
 #include "hd_group.h"
 #endif
@@ -119,6 +122,9 @@ int tig_video_init(TigInitInfo* init_info)
     hd_ambient_stats_begin();
 #endif
     tig_video_initialized = true;
+#ifdef ARC_BENCH_X11
+    bench_x11_start(tig_video_state.window);
+#endif
     bench_start(init_info->width, init_info->height, init_info->flags);
 
     return TIG_OK;
@@ -127,6 +133,9 @@ int tig_video_init(TigInitInfo* init_info)
 // 0x51F3F0
 void tig_video_exit(void)
 {
+#ifdef ARC_BENCH_X11
+    bench_x11_stop();
+#endif
     bench_stop();
     tig_video_window_destroy();
     tig_video_initialized = false;
@@ -267,6 +276,21 @@ void tig_video_set_overlay(void (*draw)(SDL_Renderer*))
 }
 
 #include "hd_publish.inc"
+#ifndef ARC_HD_SLICE
+#include "world_copy.inc"
+#endif
+#ifdef ARC_BENCH_SCENARIO_LINUX
+void bench_scenario_graphics(BenchScenarioCounts* counts)
+{
+#ifdef ARC_HD_SLICE
+    const unsigned long long* n = world_counts.count;
+    *counts = (BenchScenarioCounts) { live.generation, world_counts.requested, n[HD_READY],
+        n[HD_INCOMPLETE], n[HD_REJECTED], n[HD_OUTPUT], n[HD_TEXTURE], n[HD_PACK], n[HD_MEMORY] };
+#else
+    *counts = (BenchScenarioCounts) { 0 };
+#endif
+}
+#endif
 // 0x51F8F0
 int tig_video_flip(void)
 {
@@ -285,8 +309,16 @@ int tig_video_flip(void)
     (void)bench_stage(BS_FINAL);
     bench_upload(surface->w, surface->h, surface->pitch, surface->format, updated);
 
+    /* Overlays leave their last draw colour on the renderer. */
+    SDL_SetRenderDrawColor(tig_video_state.renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
     SDL_RenderClear(tig_video_state.renderer);
-    SDL_RenderTexture(tig_video_state.renderer, tig_video_state.texture, NULL, NULL);
+    /* At fractional scales even a full logical rectangle can be truncated
+     * by the software renderer (e.g. 1670 * (1920 / 1670) < 1920).
+     * Copy the world in output pixels, then restore logical input/overlays. */
+    if (!world_copy(tig_video_state.renderer, tig_video_state.texture)) {
+        BENCH_END(parent);
+        return TIG_ERR_GENERIC;
+    }
 #endif
 
     /* Native-resolution slides participate in the engine fade, unlike HUD text. */
@@ -323,6 +355,7 @@ int tig_video_flip(void)
         hd_ambient_present(0, published.reason, live.attempted, false);
         return TIG_ERR_GENERIC;
     }
+    hd_recovery_presented(&next);
     if (!next.hd) hd_targets_classic_presented();
     published = next;
     hd_ambient_present(published.serial, published.reason, live.attempted, published.hd);
@@ -1089,14 +1122,27 @@ int tig_video_buffer_blit(TigVideoBufferBlitInfo* blit_info)
         return TIG_OK;
     }
 
-    if (stretched) {
+    bool snapshot = (blit_info->flags & TIG_VIDEO_BUFFER_BLIT_SNAPSHOT) != 0;
+    if (stretched || snapshot) {
+        SDL_Surface* src = blit_info->src_video_buffer->surface;
+        SDL_Surface* dst = blit_info->dst_video_buffer->surface;
         SDL_ScaleMode scale_mode = (blit_info->flags & TIG_VIDEO_BUFFER_BLIT_SCALE_LINEAR)
             ? SDL_SCALEMODE_LINEAR
             : SDL_SCALEMODE_NEAREST;
 
-        hd_target_legacy(blit_info->src_video_buffer->surface, blit_info->dst_video_buffer->surface, NULL);
-        if (!SDL_BlitSurfaceScaled(blit_info->src_video_buffer->surface, &native_src_rect, blit_info->dst_video_buffer->surface, &native_dst_rect, scale_mode)) {
-            hd_write(NULL, blit_info->dst_video_buffer->surface, false, false);
+        if (snapshot) {
+            /* The source is not an HD producer for this copy. A tracked or
+             * aliased destination still follows the ordinary legacy path. */
+            hd_write(src, dst, true, false);
+            hd_target_legacy(NULL, dst, NULL);
+        } else {
+            hd_target_legacy(src, dst, NULL);
+        }
+        bool ok = stretched
+            ? SDL_BlitSurfaceScaled(src, &native_src_rect, dst, &native_dst_rect, scale_mode)
+            : SDL_BlitSurface(src, &native_src_rect, dst, &native_dst_rect);
+        if (!ok) {
+            hd_write(NULL, dst, false, false);
             return TIG_ERR_GENERIC;
         }
     } else {
@@ -1417,6 +1463,7 @@ void tig_video_window_destroy(void)
     published = (HdPublication){0};
     if (live.attempted) hd_live_pack(false, 0);
     live = (struct HdSwitch){0};
+    recovery = (struct HdRecovery) { 0 };
     hd_transition = false;
     hd_front_incomplete = watching = armed = false;
     hd_failed_count = 0;
@@ -1507,7 +1554,7 @@ int tig_video_buffer_data_to_bmp(SDL_Surface* surface, TigRect* rect, const char
         return TIG_ERR_IO;
     }
 
-    hd_target_legacy(NULL, surface, NULL);
+    /* BMP encoding only reads this Classic surface. */
     if (rect->x == 0
         && rect->y == 0
         && rect->width == surface->w
@@ -1558,15 +1605,30 @@ int tig_video_resize_logical(int width, int height)
         SDL_DestroySurface(surface); SDL_DestroyTexture(texture);
         return TIG_ERR_GENERIC;
     }
-    if (!SDL_SetRenderLogicalPresentation(tig_video_state.renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
+#ifdef ARC_HD_SLICE
+    /* HD publication requires the letterboxed presentation (hd_publish.inc). */
+    SDL_RendererLogicalPresentation presentation = SDL_LOGICAL_PRESENTATION_LETTERBOX;
+#else
+    /* The world raster follows the window aspect, rounded to whole pixels.
+     * Letterboxing that rounding error can expose a row or column of clear
+     * colour. Use the same full output for drawing and input conversion. */
+    SDL_RendererLogicalPresentation presentation = SDL_LOGICAL_PRESENTATION_STRETCH;
+#endif
+    if (!SDL_SetRenderLogicalPresentation(tig_video_state.renderer, width, height, presentation)) {
         SDL_DestroySurface(surface); SDL_DestroyTexture(texture);
         return TIG_ERR_GENERIC;
     }
     hd_targets_configure(0, 0);
-#ifdef ARC_HD_SLICE
+#ifndef ARC_HD_SLICE
+    world_copy_rearm();
+#else
     hd_release_texture();
     hd_target_release(tig_video_state.surface);
+    recovery = (struct HdRecovery) { 0 };
     if (live.attempted) {
+        /* Restore the already attempted preference, including a failed mount.
+         * Further resizes before the next draw retain this one restore. */
+        live.restore_after_resize = live.desired;
         hd_world_end();
         hd_live_pack(false, 0);
         live.attempted = false; live.queued = SDL_GetTicksNS();

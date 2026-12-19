@@ -38,15 +38,7 @@ static bool hd_palette_tint(const TigArtCacheEntry *entry, int p, int type, unsi
  * the first accepted draw; never reconstruct a lost or partial backing. */
 static bool hd_seed_world(SDL_Surface *s)
 {
-    const HdTarget *t = hd_target_begin(s, NULL);
-    if (!t) return false;
-    for (int y = 0; y < t->h; ++y) {
-        const uint32_t *p = (uint32_t *)s->pixels + y/2 * (s->pitch/4);
-        uint32_t *q = t->pixels + y * (t->pitch/4);
-        for (int x = 0; x < t->w; ++x) q[x] = p[x/2];
-    }
-    hd_target_finish(s,t->order,true);
-    return t->valid;
+    return hd_target_seed_original(s);
 }
 
 /* Optional, per-present diagnostic; no resource paths or frame data.

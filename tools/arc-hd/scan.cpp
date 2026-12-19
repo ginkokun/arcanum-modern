@@ -62,8 +62,10 @@ void inspect(std::ostream& out, const Installation& install, const fs::path& roo
     const auto count = art.rotations() * art.frames();
     require(count <= frames_left, "Family exceeds 32768 stored frames");
     frames_left -= count;
+    // Native action timing is one-based; the last frame is a valid marker.
     require(art.fps() >= 1 && art.fps() <= 1000 && art.action_frame() >= -1
-        && art.action_frame() < static_cast<int>(art.frames()), "Unsupported ART timing: " + path);
+            && art.action_frame() <= static_cast<int>(art.frames()),
+        "Unsupported ART timing: " + path);
     out << "{\"art_path\":\"" << path << "\",\"source_sha256\":\"" << sha
         << "\",\"path_sha256\":\"" << hash(path.data(), path.size()) << "\",\"source_kind\":\""
         << (sources.back().archive ? "archive" : "loose") << "\",\"source_location\":\"" << origin

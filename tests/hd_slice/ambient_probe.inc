@@ -23,6 +23,96 @@ static unsigned expect_sample(int actor, int frame, int x, int y, unsigned tint)
     return rgb;
 }
 
+/* Keep one verified action pinned and one latched to Original while the same
+ * art and palette acquire a new outdoor tint. A third owner proves that a
+ * slot is actually available without switching the latched action mid-way. */
+static void ambient_mixed_cache(tig_window_handle_t win, TigVideoBuffer* vb)
+{
+    enum { PIN_COUNT = 64, FIRST_OWNER = 401, ORIGINAL_OWNER = 501, CONTROL_OWNER = 502 };
+    TigRect area = {0, 0, 3, 4};
+    TigRect dst[] = {{320,280,3,4}, {360,280,3,4}, {400,280,3,4}, {440,280,3,4}};
+    TigArtBlitInfo tree = {.src_rect = &area, .dst_rect = &dst[0], .dst_video_buffer = vb,
+        .flags = TIG_ART_BLT_SCRATCH_VALID};
+    CHECK(!tig_art_scenery_id_create(0,0,0,0,0,&tree.art_id));
+    TigArtBlitInfo actor = tree;
+    actor.art_id = (unsigned)TIG_ART_TYPE_CRITTER << 28;
+    const int owners[] = {FIRST_OWNER, ORIGINAL_OWNER, CONTROL_OWNER};
+    SDL_Surface* logical = hd_art_surface(vb);
+    SDL_Surface* baseline = NULL;
+    unsigned warm_hashes = 0;
+    size_t warm_bytes = 0;
+
+    for (int pass = 0; pass < 4; ++pass) {
+        bool lit = pass == 1 || pass == 2;
+        if (pass != 2) {
+            CHECK(SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "ARC_HD_AMBIENT", lit ? "1" : "0", true));
+            tig_video_hd_request(true);
+            tig_video_hd_begin();
+        }
+        CHECK(hd_groups_enabled() && hd_ambient_enabled() == lit);
+        const unsigned dim = 0x304050, cool = 0x4bbfee;
+        outdoor = pass == 2 ? cool : dim;
+        sub_5022D0();
+        CHECK(!tig_video_buffer_fill(vb,NULL,0x204060));
+        if (pass == 1) {
+            for (int i = 0; i < PIN_COUNT; ++i) tig_art_prepare_actor(FIRST_OWNER + i, &actor);
+        } else if (pass == 2) {
+            tig_art_prepare_actor(FIRST_OWNER + 1, NULL);
+            tig_art_prepare_actor(FIRST_OWNER, &actor);
+        }
+        tig_art_prepare_actor(ORIGINAL_OWNER, &actor);
+        if (pass == 2) tig_art_prepare_actor(CONTROL_OWNER, &actor);
+        tig_art_hd_static_begin();
+        tig_art_prepare_static(&tree);
+        CHECK(!tig_window_blit_art(win,&tree));
+        tig_art_hd_static_end();
+        for (size_t i = 0; i < SDL_arraysize(owners); ++i) {
+            actor.dst_rect = &dst[i + 1];
+            tig_art_select_actor(owners[i]);
+            CHECK(!tig_window_blit_art(win,&actor));
+        }
+        tig_art_select_actor(0);
+        tig_video_hd_redrawn();
+        tig_window_invalidate_rect(NULL);
+        CHECK(!tig_window_display() && store_frame && store_frame->w == 1600 && store_frame->h == 1200);
+        if (lit) CHECK(tig_video_publication().hd && !hd_live_failed() && !hd_targets_rejected());
+        if (pass == 1) {
+            warm_hashes = hashes;
+            warm_bytes = hd_live_bytes();
+            CHECK(warm_hashes && warm_bytes);
+        } else if (pass == 2) {
+            CHECK(hashes == warm_hashes && hd_live_bytes() == warm_bytes);
+        }
+        SDL_Surface* frame = SDL_ConvertSurface(store_frame, SDL_PIXELFORMAT_XRGB8888);
+        CHECK(frame);
+        for (int y = 0; y < frame->h; ++y) {
+            const Uint32* out = (Uint32*)frame->pixels + y*(frame->pitch/4);
+            const Uint32* src = (Uint32*)logical->pixels + (y/2)*(logical->pitch/4);
+            for (int x = 0; x < frame->w; ++x) {
+                unsigned expected = src[x/2] & 0xffffff;
+                if (lit) {
+                    for (int k = 0; k < 4; ++k) {
+                        if (k == 2 || (k == 3 && pass != 2)) continue; // held Original, never tinted twice
+                        int u = x - 2*dst[k].x, v = y - 2*dst[k].y;
+                        if (u >= 0 && u < 6 && v >= 0 && v < 8)
+                            expected = expect_sample(k != 0, 0, u, v, outdoor);
+                    }
+                }
+                CHECK((out[x] & 0xffffff) == expected);
+            }
+            if (pass == 3) {
+                const Uint32* ref = (Uint32*)baseline->pixels + y*(baseline->pitch/4);
+                CHECK(!memcmp(out, ref, (size_t)frame->w*sizeof(*out)));
+            }
+        }
+        if (pass == 0) baseline = frame;
+        else SDL_DestroySurface(frame);
+        SDL_DestroySurface(store_frame);
+        store_frame = NULL;
+    }
+    SDL_DestroySurface(baseline);
+}
+
 static int ambient_test(void)
 {
     CHECK(SDL_Init(SDL_INIT_VIDEO) && !strcmp(SDL_GetCurrentVideoDriver(),"dummy"));
@@ -231,12 +321,13 @@ static int ambient_test(void)
         SDL_DestroySurface(store_frame);
         store_frame=NULL;
     }
+    ambient_mixed_cache(win, vb);
     SDL_DestroySurface(baseline);
     SDL_DestroySurface(reference);
     SDL_DestroySurface(marked);
     tig_window_exit(); tig_mouse_exit(); tig_rect_exit(); tig_video_exit();
     tig_art_exit(); tig_file_exit(); tig_palette_exit(); tig_color_exit(); tig_memory_exit();
     SDL_Quit();
-    puts("classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic,absent,off,on,bypass,restored,off-again,malformed");
+    puts("classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic,absent,off,on,bypass,restored,off-again,malformed,mixed-off,mixed-full,mixed-refresh,mixed-off-again");
     return 0;
 }

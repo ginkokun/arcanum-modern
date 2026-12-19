@@ -106,7 +106,7 @@ int main(void){
         const ModernAidEntry* e=&modern_aid_entries[i];
         assert(aid_entry(e->id)==e);
         for(int lang=0;lang<2;lang++){
-            french=lang;
+            french=lang==1;
             assert(aid_expand(tr(e->fr,e->en),utf8,sizeof(utf8)));
             assert(!strchr(utf8,'@'));
             to_game(utf8,out,sizeof(out));from_game(out,roundtrip,sizeof(roundtrip));

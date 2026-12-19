@@ -88,6 +88,24 @@ static int64_t scroll_origin;
  * 0x5D11C0
  */
 static bool is_scrolling;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+static bool scroll_bench_record_rate;
+static bool scroll_bench_rate_limited;
+static ScrollBenchObservation* scroll_bench_observation;
+
+static void scroll_bench_record(ScrollBenchNative branch, int dx, int dy)
+{
+    if (scroll_bench_observation) {
+        scroll_bench_observation->branch = branch;
+        scroll_bench_observation->requested = (ScrollBenchStep) { dx, dy };
+    }
+}
+
+bool scroll_bench_active(void)
+{
+    return is_scrolling;
+}
+#endif
 
 /**
  * The maximum scroll distance from the scroll center.
@@ -224,6 +242,11 @@ void scroll_start(int direction)
     // In non-editor mode, enforce scroll rate limit.
     if (!scroll_init_info.editor) {
         if ((unsigned int)tig_timer_between(scroll_ping_time, gamelib_ping_time) < scroll_fps) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            if (scroll_bench_record_rate) {
+                scroll_bench_rate_limited = true;
+            }
+#endif
             return;
         }
 
@@ -239,39 +262,7 @@ void scroll_start(int direction)
     dx = 0;
     dy = 0;
 
-    // Calculate scroll deltas based on direction.
-    switch (direction) {
-    case SCROLL_DIRECTION_UP:
-        dy = scroll_speed_y;
-        break;
-    case SCROLL_DIRECTION_UP_RIGHT:
-        dx = -(scroll_speed_x + SCROLL_DIAG_X);
-        dy = scroll_speed_y + SCROLL_DIAG_Y;
-        break;
-    case SCROLL_DIRECTION_RIGHT:
-        dx = -scroll_speed_x;
-        break;
-    case SCROLL_DIRECTION_DOWN_RIGHT:
-        dx = -(scroll_speed_x + SCROLL_DIAG_X);
-        dy = -(scroll_speed_y + SCROLL_DIAG_Y);
-        break;
-    case SCROLL_DIRECTION_DOWN:
-        dy = -scroll_speed_y;
-        break;
-    case SCROLL_DIRECTION_DOWN_LEFT:
-        dx = scroll_speed_x + SCROLL_DIAG_X;
-        dy = -(scroll_speed_y + SCROLL_DIAG_Y);
-        break;
-    case SCROLL_DIRECTION_LEFT:
-        dx = scroll_speed_x;
-        break;
-    case SCROLL_DIRECTION_UP_LEFT:
-        dx = scroll_speed_x + SCROLL_DIAG_X;
-        dy = scroll_speed_y + SCROLL_DIAG_Y;
-        break;
-    default:
-        break;
-    }
+#include "scroll_delta.inc"
 
     // In editor mode, perform the scroll immediately.
     if (scroll_init_info.editor) {
@@ -284,10 +275,16 @@ void scroll_start(int direction)
 
     // Retrieve the effective scroll distance.
     distance = scroll_distance_get();
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (scroll_bench_observation) scroll_bench_observation->effective_distance = distance;
+#endif
     if (distance == 0) {
         // No distance limit.
         tig_art_interface_id_create(direction + 679, 0, 0, 0, &art_id);
         scroll_cursor_art_set(art_id);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        scroll_bench_record(SCROLL_BENCH_NATIVE_UNLIMITED, dx, dy);
+#endif
         scroll_by(dx, dy);
         return;
     }
@@ -307,11 +304,20 @@ void scroll_start(int direction)
     // center.
     hor = abs(viewport_center_x - dx - (int)center_x);
     vert = abs(viewport_center_y - dy - (int)center_y);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (scroll_bench_observation) {
+        scroll_bench_observation->horizontal_limit = hor >= 80 * distance;
+        scroll_bench_observation->vertical_limit = vert >= 40 * distance;
+    }
+#endif
 
     // Check if scrolling is within perception-based limits.
     if (hor < 80 * distance && vert < 40 * distance) {
         tig_art_interface_id_create(direction + 679, 0, 0, 0, &art_id);
         scroll_cursor_art_set(art_id);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        scroll_bench_record(SCROLL_BENCH_NATIVE_INSIDE_PERCEPTION, dx, dy);
+#endif
         scroll_by(dx, dy);
         return;
     }
@@ -324,6 +330,9 @@ void scroll_start(int direction)
         || rot == direction) {
         tig_art_interface_id_create(direction + 679, 0, 0, 0, &art_id);
         scroll_cursor_art_set(art_id);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        scroll_bench_record(SCROLL_BENCH_NATIVE_TOWARD_ANCHOR, dx, dy);
+#endif
         scroll_by(dx, dy);
         return;
     }
@@ -386,10 +395,16 @@ void scroll_start(int direction)
     if (!blocked) {
         tig_art_interface_id_create(direction + 679, 0, 0, 0, &art_id);
         scroll_cursor_art_set(art_id);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        scroll_bench_record(SCROLL_BENCH_NATIVE_BOUNDARY, dx, dy);
+#endif
         scroll_by(dx, dy);
         return;
     }
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    scroll_bench_record(SCROLL_BENCH_NATIVE_BLOCKED, 0, 0);
+#endif
     // Scrolling is blocked. Update the mouse cursor and set appropriate offsets
     // so it appears sticked to the relevant edge.
     tig_art_interface_id_create(678, 0, 0, 0, &art_id);
@@ -423,6 +438,39 @@ void scroll_start(int direction)
         }
     }
 }
+
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool scroll_bench_steps(ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS])
+{
+    if (scroll_init_info.editor || scroll_func != NULL || scroll_speed_x < 1 || scroll_speed_y < 1) {
+        return false;
+    }
+    for (int direction = 0; direction < SCROLL_BENCH_DIRECTIONS; ++direction) {
+        int dx = 0;
+        int dy = 0;
+#include "scroll_delta.inc"
+        steps[direction] = (ScrollBenchStep) { dx, dy };
+    }
+    return true;
+}
+
+ScrollBenchResult scroll_bench_step(ScrollDirection direction, ScrollBenchStep planned, ScrollBenchObservation* observation)
+{
+    *observation = (ScrollBenchObservation) { 0 };
+    ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS];
+    if ((unsigned)direction >= SCROLL_BENCH_DIRECTIONS || !scroll_bench_steps(steps)
+        || steps[direction].x != planned.x || steps[direction].y != planned.y) {
+        return SCROLL_BENCH_UNAVAILABLE;
+    }
+    scroll_bench_record_rate = true;
+    scroll_bench_rate_limited = false;
+    scroll_bench_observation = observation;
+    scroll_start(direction);
+    scroll_bench_observation = NULL;
+    scroll_bench_record_rate = false;
+    return scroll_bench_rate_limited ? SCROLL_BENCH_RATE_LIMITED : SCROLL_BENCH_ATTEMPTED;
+}
+#endif
 
 /**
  * Ends scrolling and resets the cursor.

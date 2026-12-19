@@ -73,6 +73,56 @@ through ART eviction; changing the action or palette selects a new sequence.
 Run `group.py` for actual ART/PNG dispatch and `classic_ref.py` for the injected
 actor's picker, action marker, synthetic NPC turn debit and final presentation.
 
+## F8: sequence fallback, not a graphics-mode fault
+
+A missing or unreadable palette sequence or a budget/pin miss uses the original
+for that sequence. Verified neighbors retain their HD pixels and draw order.
+The same ART+palette is logged at most once per pack generation, including
+after ART cache eviction; diagnostics are bounded independently of rendering.
+A pack/manifest failure, changed source, or a mismatch between a verified pin
+and paint still prevents HD publication. The 128 MiB live group cap and 64
+actor pin slots are unchanged; nothing is persisted. The second stage evicts only
+the oldest complete groups with no actor pin or other live reference, and only
+when their space can satisfy the requested group. Under pressure the selected
+PNGs must pass the existing capped decoder before any eviction; validation
+does not retain decoded pixels. A draw batch holds the groups it prepared
+until dispatch ends. The verified source can reload an evicted group;
+temporary capacity refusals can be retried by a new action. An original-only
+actor does not reauthenticate the same unselected ART or spend newly free
+residency on it. If that path still backs a verified pin, its provenance is
+still checked. Scenery waiting on source metadata retries only when enough
+eligible room is actually available. A separate bounded original-only action record keeps the
+choice across ART cache eviction and pressure relief until an action/palette
+change or owner release. If those records saturate, active HD actor pins and
+scenery remain usable; untracked actor actions stay original until reset,
+without authenticating or reserving a different source. A held same-action
+pin retains its exact verified source; a changed shared winner still fails
+closed.
+
+`group.py` also drives software TIG presents for two healthy palettes, a
+missing second palette, a truncated second-palette PNG, and a 65th owner of
+an otherwise verified sequence. It samples both the original and HD
+rectangles, reverses scenery draw order after an ART flush, and verifies that
+a later healthy-only frame needs no mode reset. Separate group checks cover a
+one-sequence resident budget and a source that changes under a pin before a
+staging-budget refusal. Actor frames cover slot release, a real Classic
+placeholder between frames of the same action, action boundaries,
+owner reuse and saturation/reset. The real live-budget fixture visits ten
+16 MiB decoded groups across ten software presents under the standard 128 MiB
+limit. It checks LRU order, adjacent replacements, live actor and external pins,
+original-only owner stability after a pin slot frees, and Classic fallback when
+a pinned source changes. Mixed queued tests cover corrupt and disappearing
+images, an insufficient reclaimable total, and later admission of a different
+actor without switching the first action. A one-byte-headroom fixture checks
+sound and corrupt PNGs, an ART change after validation, and no repeated
+raw ART hashes at a persistent metadata limit. The same original-only actor
+cannot displace warm art when capacity returns, a new actor may admit, and
+scenery retries after sufficient capacity reappears. Under saturated tracking,
+asset-free tests also confirm that an untracked owner does not load a distinct
+cold ART or displace existing work even after release, and that unchanged
+positive pins and changed-source detection still work. This is not
+device or full-game acceptance.
+
 ## Live-store smoke (synthetic only, Linux x64)
 
 Run from a disposable checkout, with the Linux build prerequisites and Python 3.10+.
@@ -91,14 +141,25 @@ The runner writes original test ART and uses the stock editor recipe to build,
 verify and activate a private v1 store. Only the probe process gets its path in
 `ARC_HD_STORE`. It draws a brown 32×24 scenery marker, switches to a 64×48
 cyan/magenta diagonal pattern, then returns to Classic. A separate copy with a
-corrupt PNG must present Classic with `HD_PACK`. Two further cases compare the
-same two draws with and without a palette override. The runner checks all 12 frames
-via the real TIG window, flip and pre-present SDL software readback, not a mode bit.
+corrupt PNG must draw the original sequence without disabling HD publication.
+Two further cases compare the same two draws with and without a palette override.
+The runner checks these frames via the real TIG window, flip and pre-present SDL
+software readback, not a mode bit. A further control takes a save thumbnail
+and a BMP through the registered F12 handler, verifies both Classic reads and
+expects the next frame to retain the replacement samples without a new reject.
+
+The Classic reference runner also drives F7 recovery through the real game
+draw boundary with deterministic synthetic draws. It compares all output
+pixels after a rejected write, checks that the next supported world frame is
+HD without a pack reload (including under a tactical-mode test double), and
+checks 600 persistent unsupported frames for Classic parity and bounded
+rebuilds. It does not launch a game, use a physical display or measure timing.
 
 Expect exit 0 and one stdout JSON object with `event=synthetic_store_pass`,
 a version, both `valid` and `pair` equal to `["classic","detail","classic"]`,
 `override=["classic","override-fallback","classic"]` and
-`corrupt=["classic","pack-fallback","classic"]`. For nonzero exit inspect
+`corrupt=["classic","original-sequence","classic"]`, and
+`reads=["classic","detail","reads-preserve-detail","classic"]`. For nonzero exit inspect
 stderr, including the failing probe condition. Append `--out NEW_DIRECTORY`
 outside installations to retain the generated fixture (use a fresh directory
 after a failed run); otherwise it is discarded. Do **not** activate this store
@@ -168,6 +229,14 @@ ORIGINAL, white, early and late overrides, blend, damaged/stale/untrusted
 palettes and recovery. With HD enabled, absent, off, off again and malformed
 settings must match byte for byte; the on result differs only inside the two
 sprites. A Classic round trip bypasses the setting without losing it.
+
+The mixed-cache case fills the actor slots with one verified synthetic action
+and latches another owner to Original. After the outdoor tint changes and a
+slot is freed, a fresh owner can sample while the latched owner remains
+Original. Compare actual presented pixels, preserve alpha and steady source
+hash counts and residency, and require the repeated OFF frame to match
+byte for byte. This is still a dummy/software-renderer fixture, not a
+lit scene or a Vulkan check.
 
 Only `ARC_HD_AMBIENT=1` opts in at a full HD mode boundary. The existing active
 store, static/actor switches, verified source and sequence pins still apply.

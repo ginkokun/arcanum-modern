@@ -290,7 +290,8 @@ def build(catalog, output, scenes=ROOT/'resources/house'):
         (base/relative).parent.mkdir(parents=True, exist_ok=True)
         (base/relative).write_bytes(data)
     for lang in LANGUAGES:
-        local = output/lang; (local/'dlg').mkdir(parents=True,exist_ok=True); (local/'house').mkdir(exist_ok=True)
+        local = output/lang
+        (local/'dlg').mkdir(parents=True,exist_ok=True); (local/'house').mkdir(exist_ok=True)
         (local/'dlg/48301_estate_agent.dlg').write_bytes(dialogue(catalog,lang).encode('cp1252'))
         seller = catalog['seller']
         guard = []

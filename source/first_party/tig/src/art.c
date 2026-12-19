@@ -159,6 +159,7 @@ typedef struct TigArtHeader {
 #ifdef ARC_HD_SLICE
     HdStamp hd_stamp;
     HdSource *hd;
+    size_t hd_wait_bytes[MAX_PALETTES];
     bool hd_tried;
     HdAmbient ambient[MAX_PALETTES];
 #endif
@@ -435,6 +436,7 @@ int tig_art_init(TigInitInfo* init_info)
 void tig_art_exit(void)
 {
 #ifdef ARC_HD_SLICE
+    hd_static_cancel();
     hd_action_clear();
 #endif
     if (tig_art_initialized) {
@@ -595,14 +597,14 @@ void sub_5022D0(void)
 }
 
 #ifdef ARC_HD_SLICE
-/* Queue preflight only. Cache eviction before dispatch means original ART. */
+/* Batch preflights hold verified groups through dispatch; other callers use the cache only. */
 void tig_art_prepare_static(const TigArtBlitInfo *b)
 {
     if (!hd_static_enabled() || tig_art_type(b->art_id) != TIG_ART_TYPE_SCENERY
         || (b->flags & ~(TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL))) return;
     int i = sub_51AA90(b->art_id);
     if (i >= 0 && tig_art_cache_entries[i].hdr.num_frames == 1)
-        hd_group_release(tig_art_hd_begin(b->art_id, tig_art_id_palette_get(b->art_id)));
+        hd_static_hold(tig_art_hd_begin(b->art_id, tig_art_id_palette_get(b->art_id)));
 }
 #include "hd_static.inc"
 #endif
@@ -5731,9 +5733,10 @@ bool tig_art_cache_entry_load(tig_art_id_t art_id, const char* path, int cache_e
 }
 
 #ifdef ARC_HD_SLICE
-static HdSource *art_hd_prepare(tig_art_id_t id, int *effective_palette)
+static HdSource* art_hd_prepare(tig_art_id_t id, int* effective_palette, int* owner_entry, int64_t owner)
 {
     int palette = *effective_palette;
+    if (owner_entry) *owner_entry = -1;
     if (!hd_groups_enabled() || palette < 0 || palette >= MAX_PALETTES) return NULL;
     int i = sub_51AA90(id);
     if (i < 0) return NULL;
@@ -5741,31 +5744,44 @@ static HdSource *art_hd_prepare(tig_art_id_t id, int *effective_palette)
     if (!hdr->palette_tbl[palette]) palette = 0;
     unsigned ignored;
     if (!hd_palette_tint(&tig_art_cache_entries[i], palette, tig_art_type(id), &ignored)) return NULL;
-    if (!hdr->hd_tried) {
-        hdr->hd_tried = true;
-        hdr->hd = hd_source_prepare(tig_art_cache_entries[i].path, hdr->hd_stamp);
-    }
     *effective_palette = palette;
+    if (owner_entry) *owner_entry = i;
+    const char* winner = tig_art_cache_entries[i].path;
+    HdSource* cached;
+    if (owner && hd_action_cached(owner, winner, hdr->hd_stamp, palette, &cached)) return cached;
+    if (!hdr->hd_tried && (owner || !hdr->hd_wait_bytes[palette] || hd_source_room_ready(hdr->hd_wait_bytes[palette]))) {
+        size_t wait_bytes = 0;
+        hdr->hd = hd_source_prepare(winner, hdr->hd_stamp, palette, &wait_bytes);
+        hdr->hd_wait_bytes[palette] = wait_bytes;
+        hdr->hd_tried = !wait_bytes;
+    }
     return hdr->hd;
 }
 
-HdGroup *tig_art_hd_begin(tig_art_id_t id, int palette)
+HdGroup* tig_art_hd_begin(tig_art_id_t id, int palette)
 {
-    HdSource *source = art_hd_prepare(id,&palette);
+    HdSource* source = art_hd_prepare(id, &palette, NULL, 0);
     return hd_group_pin(source,palette);
 }
 
 void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo *b)
 {
     if (!owner || !hd_actor_enabled()) return;
-    if (!b) { hd_action_pin(owner,NULL,0); return; }
+    if (!b) {
+        hd_action_release(owner);
+        return;
+    }
     int type = tig_art_type(b->art_id);
     if (type != TIG_ART_TYPE_CRITTER && type != TIG_ART_TYPE_MONSTER && type != TIG_ART_TYPE_UNIQUE_NPC) return;
     int p = tig_art_id_palette_get(b->art_id);
     bool plain = !(b->flags & ~(TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL));
     if (!plain) return; /* transient blends must not evict an active sequence */
-    HdSource *source = art_hd_prepare(b->art_id,&p);
-    hd_action_pin(owner,source,p);
+    int i;
+    HdSource* source = art_hd_prepare(b->art_id, &p, &i, owner);
+    const TigArtCacheEntry* entry = i >= 0 ? &tig_art_cache_entries[i] : NULL;
+    /* The Classic placeholder does not prove that the actor changed actions. */
+    const char* winner = entry && strcmp(entry->path, "art\\badart.art") ? entry->path : NULL;
+    hd_action_pin(owner, winner ? source : NULL, winner, p);
 }
 #endif
 

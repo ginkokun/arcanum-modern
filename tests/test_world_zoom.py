@@ -9,13 +9,14 @@ root = Path(__file__).resolve().parents[1]
 source = (root / 'source/src/ui/modern_ui.c').read_text()
 start = source.index('static int zoom_base_width,zoom_base_height;')
 state_end = source.index('bool modern_follow_camera_active(void)', start)
-sync_start = source.index('static void world_zoom_sync(void)', state_end)
+sync_start = source.index('static float world_zoom_clamp(float zoom)', state_end)
 end = source.index('void modern_ui_menu_tick(void)', start)
 code = r'''
 #include <assert.h>
 #include <stdbool.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #define SDL_EVENT_MOUSE_WHEEL 1
 #define SDL_MOUSEWHEEL_FLIPPED 1
 #define SDL_BUTTON_LMASK 1
@@ -26,10 +27,11 @@ code = r'''
 #define INTGAME_MODE_SKILL 2
 #define INTGAME_MODE_ITEM 3
 #define SDL_Log(...) ((void)0)
+#define world_zoom_log(...) ((void)0)
 typedef struct {int type;struct {float mouse_x,mouse_y,y;int direction;} wheel;} SDL_Event;
 static bool enabled=true,in_game=true,journal,menu,compact,fail_resize;
 static int panel;
-static int mode,buttons,logical_w=1920,logical_h=1080,window_w=1920,window_h=1080,resizes;
+static int mode,buttons,logical_w=1920,logical_h=1080,window_w=1920,window_h=1080,resizes,resize_attempts;
 static float canvas_w=1600,canvas_h=900,origin_x,origin_y;
 static void *window=(void*)1,*renderer;
 static bool visible(void){return enabled && in_game;}
@@ -49,12 +51,123 @@ static bool SDL_RenderCoordinatesFromWindow(void* r,float x,float y,float* rx,fl
 }
 static bool hud_region(float x,float y){(void)x;return y<70 || y>770;}
 static bool modern_world_resize(int w,int h,float ax,float ay){
+    resize_attempts++;
     if(fail_resize)return false;
     assert(w>=800 && h>=600 && w<=4096 && h<=4096);
     origin_x+=(int)((w-logical_w)*ax);origin_y+=(int)((h-logical_h)*ay);
     logical_w=w;logical_h=h;resizes++;return true;
 }
 ''' + source[start:state_end] + source[sync_start:end] + r'''
+static void reset_zoom(int w,int h){
+    window_w=w;window_h=h;zoom_factor=1;zoom_started=false;zoom_pending=false;
+    zoom_failed_width=zoom_failed_height=0;
+    world_zoom_sync();
+}
+
+static void test_display_roundtrips(void){
+    const int displays[][3]={
+        {1920,1080,1280}, {2560,1440,1280}, {2560,1600,1152},
+        {3840,2160,1280}, {3440,1440,1720}, {1920,1200,1152},
+    };
+    for(unsigned i=0;i<sizeof displays/sizeof displays[0];i++){
+        const int w=displays[i][0],h=displays[i][1];
+        for(int steps=-2;steps<=2;steps+=2){
+            reset_zoom(w,h);
+            assert(logical_w==displays[i][2] && logical_h==720);
+            SDL_Event e={.type=1,.wheel={w/2.0f,h/2.0f,steps>0?1:-1,0}};
+            for(int j=0;j<abs(steps);j++){
+                assert(world_zoom_event(&e));
+                world_zoom_sync();
+            }
+            const float selected=zoom_factor, before=world_zoom;
+            const int bw=logical_w,bh=logical_h;
+            assert(steps==0 ? selected==1 : (steps<0 ? selected<1 : selected>1));
+            window_w=1280;window_h=720;world_zoom_sync();
+            assert(zoom_factor==selected && world_zoom<=1.2f && logical_h>=600);
+            window_w=w;window_h=h;world_zoom_sync();
+            assert(zoom_factor==selected && world_zoom==before && logical_w==bw && logical_h==bh);
+        }
+    }
+
+    reset_zoom(1280,720);
+    assert(logical_w==1280 && logical_h==720 && world_zoom==1);
+    window_w=3440;window_h=1440;world_zoom_sync();
+    assert(logical_w==1720 && logical_h==720 && world_zoom==2 && zoom_factor==1);
+
+    /* At the smaller output the .5x minimum is stricter in relative terms.
+     * Wheel input starts at that visible clamp, not at the latent preference. */
+    SDL_Event e={.type=1,.wheel={1720,720,-7,0}};
+    assert(world_zoom_event(&e));world_zoom_sync();
+    float selected=zoom_factor;
+    assert(selected>.42f && selected<.5f);
+    window_w=1280;window_h=720;world_zoom_sync();
+    assert(world_zoom==.5f && zoom_factor==selected);
+    e.wheel.mouse_x=640;e.wheel.mouse_y=360;e.wheel.y=-1;
+    assert(world_zoom_event(&e));world_zoom_sync();
+    assert(world_zoom==.5f && zoom_factor==selected);
+    e.wheel.y=1;
+    assert(world_zoom_event(&e));world_zoom_sync();
+    assert(fabsf(world_zoom-.5f*1.12f)<.00001f);
+    window_w=3440;window_h=1440;world_zoom_sync();
+    assert(fabsf(world_zoom-2.0f*.5f*1.12f)<.00001f);
+
+    /* A failed display-driven allocation keeps the preference and reports
+     * the visible raster. Repeated syncs must not retry the same allocation. */
+    reset_zoom(3440,1440);
+    fail_resize=true;window_w=1280;window_h=720;
+    int calls=resize_attempts;
+    world_zoom_sync();world_zoom_sync();
+    assert(zoom_factor==1 && logical_w==1720 && logical_h==720 && resize_attempts==calls+1);
+    fail_resize=false;window_w=3440;window_h=1440;world_zoom_sync();
+    assert(world_zoom==2 && zoom_factor==1 && logical_w==1720 && logical_h==720);
+    puts("PASS: six dock/undock roundtrips with default and wheel zoom, visible clamp, and failed preview");
+}
+static void test_failed_aspect_wheel(void){
+    /* 1280x720 retained on 3440x1440 is letterboxed at 2x, not 2.6875x. */
+    reset_zoom(1920,1080);
+    fail_resize=true;window_w=3440;window_h=1440;world_zoom_sync();
+    assert(world_zoom==2 && zoom_factor==1 && logical_w==1280 && logical_h==720);
+    SDL_Event e={.type=1,.wheel={1720,720,0,0}};
+    int calls=resize_attempts;
+    assert(world_zoom_event(&e) && !zoom_pending);
+    world_zoom_sync();
+    assert(world_zoom==2 && zoom_factor==1 && resize_attempts==calls);
+    fail_resize=false;e.wheel.y=-1;
+    assert(world_zoom_event(&e));world_zoom_sync();
+    assert(fabsf(world_zoom-2.0f/1.12f)<.00001f && logical_w==1926 && logical_h==806);
+
+    /* A real allowed raster can be retained below the new minimum. */
+    reset_zoom(3440,1440);
+    e.wheel.y=-6;assert(world_zoom_event(&e));world_zoom_sync();
+    const float selected=zoom_factor;
+    const int rw=logical_w,rh=logical_h;
+    fail_resize=true;window_w=1280;window_h=720;world_zoom_sync();
+    const float fit=fminf(1280.0f/rw,720.0f/rh);
+    assert(fit<.5f && world_zoom==fit && zoom_factor==selected);
+    e.wheel.mouse_x=640;e.wheel.mouse_y=360;e.wheel.y=-1;
+    calls=resize_attempts;
+    assert(world_zoom_event(&e) && !zoom_pending);
+    world_zoom_sync();
+    assert(world_zoom==fit && zoom_factor==selected && resize_attempts==calls);
+    fail_resize=false;e.wheel.y=1;
+    assert(world_zoom_event(&e));world_zoom_sync();
+    assert(world_zoom==.5f && logical_w==2560 && logical_h==1440);
+
+    /* Inject a retained raster below today's minimum dimensions to exercise
+     * the symmetric case: the visible zoom is above the allowed maximum. */
+    reset_zoom(1920,1080);
+    logical_w=800;logical_h=500;
+    fail_resize=true;window_w=1280;window_h=720;world_zoom_sync();
+    assert(world_zoom==1.44f && zoom_factor==1);
+    calls=resize_attempts;
+    assert(world_zoom_event(&e) && !zoom_pending);
+    world_zoom_sync();
+    assert(world_zoom==1.44f && zoom_factor==1 && resize_attempts==calls);
+    fail_resize=false;e.wheel.y=-1;
+    assert(world_zoom_event(&e));world_zoom_sync();
+    assert(world_zoom==1.2f && logical_w==1067 && logical_h==600);
+    puts("PASS: failed cross-aspect resize fits both axes; wheel directions and zero delta do not reverse or retry");
+}
 int main(void){
     in_game=false;world_zoom_sync();assert(resizes==0 && !zoom_started);
     in_game=true;world_zoom_sync();assert(resizes==1 && logical_w==1280 && logical_h==720);
@@ -114,11 +227,16 @@ int main(void){
     e.wheel.mouse_x=1280;world_zoom_event(&e);fail_resize=true;world_zoom_sync();
     assert(fabsf(world_zoom-(float)zoom_base_width/logical_w)<.001 && !zoom_pending);
     puts("PASS: wheel direction, fractional steps, limits, cursor anchor, letterboxing, modal/F9 restore and allocation failure");
+    fail_resize=false;
+    test_display_roundtrips();
+    test_failed_aspect_wheel();
 }
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-zoom-test-') as directory:
     c = Path(directory) / 'test.c'
     exe = Path(directory) / 'test'
     c.write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c11','-Wall','-Wextra',str(c),'-lm','-o',str(exe)],check=True)
-    subprocess.run([str(exe)],check=True)
+    for flags in ([], ['-DARC_HD_SLICE']):
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra',
+                        *flags, str(c), '-lm', '-o', str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)

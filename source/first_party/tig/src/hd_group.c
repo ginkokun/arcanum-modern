@@ -10,6 +10,46 @@ static uint64_t epoch;
 static bool failed;
 static bool scenery, actors, ambient;
 bool hd_ambient_enabled(void) { return ambient; }
+/* This bounds diagnostics only: a full log table never changes rendering or
+ * the independent resident/staging budgets. Manifest entries are borrowed
+ * until the next configuration and identify a resource in that generation. */
+static struct {
+    json_t* resource;
+    unsigned palettes;
+} misses[1024];
+static size_t miss_count;
+static bool miss_log_full;
+
+static json_t* declared_source(const char* path, const char* sha)
+{
+    for (size_t i = 0; i < cfg.count; ++i) {
+        json_t* r = json_object_get(cfg.roots[i].by_art, path);
+        if (r && (!sha || !strcmp(json_string_value(json_object_get(r, "source_sha256")), sha))) return r;
+    }
+    return NULL;
+}
+
+static void sequence_original(const char* path, int palette, const char* reason)
+{
+    if (palette < 0 || palette >= 4) return;
+    json_t* resource = declared_source(path, NULL);
+    if (!resource) return;
+    for (size_t i = 0; i < miss_count; ++i) {
+        if (misses[i].resource != resource) continue;
+        if (misses[i].palettes & (1u << palette)) return;
+        misses[i].palettes |= 1u << palette;
+        fprintf(stderr, "HD: original for %s palette %d (%s)\n", path, palette, reason);
+        return;
+    }
+    if (miss_count == SDL_arraysize(misses)) {
+        if (!miss_log_full) fprintf(stderr, "HD: additional sequence fallback diagnostics suppressed\n");
+        miss_log_full = true;
+        return;
+    }
+    misses[miss_count].resource = resource;
+    misses[miss_count++].palettes = 1u << palette;
+    fprintf(stderr, "HD: original for %s palette %d (%s)\n", path, palette, reason);
+}
 bool hd_actor_enabled(void) { return actors; }
 bool hd_static_enabled(void) { return scenery; }
 static HdManifest active = {.root_fd=-1};
@@ -26,8 +66,24 @@ bool hd_live_pack(bool enable, int axis) {
     return true;
 }
 
-struct HdGroup { uint64_t epoch; size_t refs, charge; int rot, count; HdImage images[]; };
-typedef struct { int32_t w, h, encoded, x, y, dx, dy; } HdGeometry;
+struct HdGroup {
+    uint64_t epoch;
+    size_t refs, charge;
+    int rot, count, palette;
+    HdSource* owner;
+    HdGroup *older, *newer, *batch_next;
+    bool batched;
+    HdImage images[];
+};
+static HdGroup *oldest, *newest, *batch_head;
+static unsigned batch_depth;
+typedef struct {
+    int32_t w, h, encoded, x, y, dx, dy;
+} HdGeometry;
+typedef struct {
+    int rot, count, fps, action;
+    const unsigned char* geometry;
+} HdShape;
 struct HdSource {
     uint64_t epoch;
     char path[TIG_MAX_PATH], sha[65];
@@ -41,28 +97,157 @@ struct HdSource {
 /* A v1 sequence is a resolved ART path + SHA and effective palette in one
  * generation. Hold the verified source (which owns its complete groups)
  * outside the evictable ART cache. Never steal another actor's live pin. */
-typedef struct { int64_t owner; HdSource *source; int palette; } Action;
+typedef struct {
+    int64_t owner;
+    HdSource* source;
+    HdGroup* group;
+    int palette;
+} Action;
 static Action pins[64], *selected;
 
-void hd_action_clear(void) {
-    selected = NULL;
-    for (size_t i = 0; i < SDL_arraysize(pins); ++i) hd_source_release(pins[i].source);
-    memset(pins, 0, sizeof(pins));
+/* An original-only action holds no image/source storage and cannot use an HD
+ * pin. Keep its decision across ART cache eviction and temporary pressure. */
+typedef struct {
+    int64_t owner;
+    json_t* resource;
+    int palette;
+} OriginalAction;
+static OriginalAction originals[256];
+static bool originals_full;
+
+static bool source_key(const char* winner, char path[TIG_MAX_PATH])
+{
+    if (!winner || SDL_strlcpy(path, winner, TIG_MAX_PATH) >= TIG_MAX_PATH) return false;
+    for (char* p = path; *p; ++p)
+        *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
+    return true;
 }
 
-void hd_action_pin(int64_t owner, HdSource *s, int p) {
+static json_t* action_resource(const char* winner)
+{
+    char path[TIG_MAX_PATH];
+    return source_key(winner, path) ? declared_source(path, NULL) : NULL;
+}
+
+static OriginalAction* original_action(int64_t owner)
+{
+    for (size_t i = 0; i < SDL_arraysize(originals); ++i) {
+        if (originals[i].owner == owner) return &originals[i];
+    }
+    return NULL;
+}
+
+static HdSource* source_held(const char* path)
+{
+    for (size_t i = 0; actors && i < SDL_arraysize(pins); ++i) {
+        HdSource* source = pins[i].source;
+        if (source && source->epoch == epoch && !strcmp(source->path, path)) return source;
+    }
+    return NULL;
+}
+
+bool hd_action_cached(int64_t owner, const char* winner, const HdStamp stamp, int palette, HdSource** result)
+{
+    *result = NULL;
+    const OriginalAction* action = original_action(owner);
+    if (!action && !originals_full) return false;
+    char path[TIG_MAX_PATH];
+    if (!source_key(winner, path)) return false;
+    bool original = action && action->palette == palette && action->resource == declared_source(path, NULL);
+    if (!original && !originals_full) return false;
+
+    /* Someone else can still rely on this ART. Verify their winner without
+     * staging, hashing or admitting a group for the original-only actor. */
+    bool pinned = false;
+    HdSource* same = NULL;
+    for (size_t i = 0; actors && i < SDL_arraysize(pins); ++i) {
+        HdSource* source = pins[i].source;
+        if (!source || source->epoch != epoch || strcmp(source->path, path)) continue;
+        pinned = true;
+        if (memcmp(source->stamp, stamp, sizeof(HdStamp))) failed = true;
+        if (pins[i].owner == owner && pins[i].palette == palette) same = source;
+    }
+    if (pinned && !failed) {
+        TigFile* stream = hd_verified_open(winner, stamp);
+        if (stream)
+            tig_file_fclose(stream);
+        else
+            failed = true;
+    }
+    /* A full original table forbids new pins, not an already verified
+     * same-action pin. Return that exact borrowed source, not a new one. */
+    if (!original && !failed) {
+        if (same)
+            *result = same;
+        else
+            sequence_original(path, palette, "actor fallback tracking full");
+    }
+    return true;
+}
+
+static void remember_original(int64_t owner, json_t* resource, int palette)
+{
+    for (size_t i = 0; i < SDL_arraysize(originals); ++i) {
+        if (originals[i].owner) continue;
+        originals[i] = (OriginalAction) { .owner = owner, .resource = resource, .palette = palette };
+        return;
+    }
+    /* Beyond the tracking bound, an unknown actor may already be drawing an
+     * original action. Do not mix it with HD later in this generation. */
+    originals_full = true;
+}
+
+static void release_action(const Action* action)
+{
+    hd_group_release(action->group);
+    hd_source_release(action->source);
+}
+
+void hd_action_clear(void)
+{
+    selected = NULL;
+    for (size_t i = 0; i < SDL_arraysize(pins); ++i)
+        release_action(&pins[i]);
+    memset(pins, 0, sizeof(pins));
+    memset(originals, 0, sizeof(originals));
+    originals_full = false;
+}
+
+void hd_action_pin(int64_t owner, HdSource* s, const char* winner, int p)
+{
+    json_t* resource = action_resource(winner);
+    OriginalAction* original = original_action(owner);
+    if (winner && original) {
+        if (resource && original->resource == resource && original->palette == p) return;
+        *original = (OriginalAction) { 0 };
+    }
     Action *slot = NULL;
     for (size_t i = 0; i < SDL_arraysize(pins); ++i) {
         if (pins[i].owner == owner) { slot = &pins[i]; break; }
         if (!pins[i].owner) slot = &pins[i];
     }
-    if (!s && (!slot || !slot->owner)) return;
-    if (slot && slot->source == s && slot->palette == p) return;
-    if (!slot) { failed = true; return; }
-    hd_group_release(hd_group_pin(s,p)); /* complete preflight or a sticky miss */
-    if (s) ++s->refs;
-    hd_source_release(slot->source);
-    *slot = (Action){s ? owner : 0, s, p};
+    if (winner && slot && slot->owner == owner
+        && (failed || (s && slot->source == s && slot->palette == p))) return;
+    bool admit = slot && !originals_full;
+    HdGroup* group = admit ? hd_group_pin(s, p) : NULL;
+    if (group) {
+        ++s->refs; /* the action also takes the group reference from hd_group_pin */
+    } else if (resource) {
+        if (s && !admit)
+            sequence_original(s->path, p, originals_full ? "actor fallback tracking full" : "actor pin capacity");
+        remember_original(owner, resource, p);
+    }
+    if (slot) {
+        release_action(slot);
+        *slot = group ? (Action) { owner, s, group, p } : (Action) { 0 };
+    }
+}
+
+void hd_action_release(int64_t owner)
+{
+    OriginalAction* original = original_action(owner);
+    if (original) *original = (OriginalAction) { 0 };
+    hd_action_pin(owner, NULL, NULL, 0);
 }
 
 void tig_art_select_actor(int64_t owner) {
@@ -82,6 +267,49 @@ static bool same_art(HdSource *s, const char *path, const HdStamp stamp) {
     }
 }
 
+/* Only complete, source-owned groups are on the list. An actor pin or an
+ * outside caller owns an additional reference, so it cannot be evicted. */
+static void group_unlink(HdGroup* group)
+{
+    if (group->older)
+        group->older->newer = group->newer;
+    else
+        oldest = group->newer;
+    if (group->newer)
+        group->newer->older = group->older;
+    else
+        newest = group->older;
+    group->older = group->newer = NULL;
+}
+
+static void group_append(HdGroup* group)
+{
+    group->older = newest;
+    if (newest)
+        newest->newer = group;
+    else
+        oldest = group;
+    newest = group;
+}
+
+static void group_use(HdGroup* group)
+{
+    if (!group || !group->owner || newest == group) return;
+    group_unlink(group);
+    group_append(group);
+}
+
+static void group_forget(HdSource* source, int palette)
+{
+    HdGroup* group = source->groups[palette];
+    if (!group) return;
+    group_unlink(group);
+    group->owner = NULL;
+    source->groups[palette] = NULL;
+    source->tried &= ~(1 << palette); /* the verified source can reload this group */
+    hd_group_release(group);
+}
+
 const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int d, int f) {
     if (!selected) return NULL;
     if (selected->palette != p || !same_art(selected->source,path,stamp)) {
@@ -89,11 +317,56 @@ const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int
         return NULL;
     }
     HdSource *s = selected->source;
-    return hd_group_frame(s->groups[p], s->rot == 1 ? 0 : d, f);
+    const HdImage* image = hd_group_frame(selected->group, s->rot == 1 ? 0 : d, f);
+    if (!image)
+        failed = true; /* a verified pin must contain this frame */
+    else
+        group_use(selected->group);
+    return image;
 }
 
-void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int axis) {
+void tig_art_hd_static_begin(void)
+{
+    if (scenery) ++batch_depth;
+}
+
+void hd_static_cancel(void)
+{
+    batch_depth = 0;
+    while (batch_head) {
+        HdGroup* group = batch_head;
+        HdSource* source = group->owner; /* the batch also holds the verified source */
+        batch_head = group->batch_next;
+        group->batch_next = NULL;
+        group->batched = false;
+        hd_group_release(group);
+        hd_source_release(source);
+    }
+}
+
+void tig_art_hd_static_end(void)
+{
+    if (batch_depth && !--batch_depth) hd_static_cancel();
+}
+
+void hd_static_hold(HdGroup* group)
+{
+    if (!group || !group->owner || !batch_depth || group->batched) {
+        hd_group_release(group); /* outside a batch or already held by this batch */
+        return;
+    }
+    group->batched = true;
+    group->batch_next = batch_head;
+    batch_head = group;
+    ++group->owner->refs;
+}
+
+void hd_groups_configure(HdManifest* roots, size_t count, size_t resident, size_t staging, int axis)
+{
+    hd_static_cancel();
     hd_action_clear();
+    miss_count = 0;
+    miss_log_full = false;
     tig_art_flush(); /* only the normal ART cache; action pins are independent */
     cfg.roots = roots; cfg.count = roots && count <= 64 ? count : 0; /* bounded, never truncate */
     const char *opt = SDL_getenv("ARC_HD_STATIC");
@@ -110,49 +383,158 @@ void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_
 bool hd_groups_enabled(void) { return cfg.count != 0; }
 static bool fits(size_t bytes) { return cfg.used <= cfg.limit && bytes <= cfg.limit - cfg.used; }
 
+static bool room_for(size_t bytes)
+{
+    if (fits(bytes)) return true;
+    if (bytes > cfg.limit) return false;
+
+    /* If the unpinned groups are not enough, preserve them as well. */
+    size_t need = cfg.used - (cfg.limit - bytes);
+    for (HdGroup* group = oldest; need && group; group = group->newer) {
+        if (group->refs == 1) need -= SDL_min(need, group->charge);
+    }
+    return need == 0;
+}
+
+bool hd_source_room_ready(size_t wait_bytes)
+{
+    return room_for(wait_bytes);
+}
+
+static bool reserve(size_t bytes)
+{
+    if (!room_for(bytes)) return false;
+    for (HdGroup* group = oldest; !fits(bytes) && group;) {
+        HdGroup* next = group->newer;
+        if (group->refs == 1) group_forget(group->owner, group->palette);
+        group = next;
+    }
+    return true;
+}
+
 static void hash(char out[65], const void *ptr, size_t n) {
     uint8_t bytes[32]; rw_sha256(ptr,n,bytes);
     for (size_t i=0; i<32; ++i) snprintf(out+2*i, 3, "%02x", bytes[i]);
 }
 
-HdSource *hd_source_prepare(const char *winner, const HdStamp stamp) {
+static json_t* group_resource(HdManifest* root, const char* path, const char* sha, const HdShape* shape);
+static size_t group_charge(json_t* resource, const HdShape* shape, int palette);
+static bool group_valid_pngs(HdManifest* root, json_t* resource, int palette);
+
+HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette, size_t* wait_bytes)
+{
+    *wait_bytes = 0;
     char path[TIG_MAX_PATH];
-    if (SDL_strlcpy(path, winner, sizeof(path)) >= sizeof(path)) return NULL;
-    for (char *p = path; *p; ++p) *p = *p == '\\' ? '/' : (char)SDL_tolower((unsigned char)*p);
-    size_t i = 0;
-    while (i < cfg.count && !json_object_get(cfg.roots[i].by_art, path)) ++i;
-    if (i == cfg.count) return NULL;
-    TigFile *stream = hd_verified_open(winner, stamp);
-    if (!stream) { failed = true; return NULL; }
-    for (size_t k = 0; actors && k < SDL_arraysize(pins); ++k) {
-        HdSource *held = pins[k].source;
-        if (same_art(held,path,stamp)) {
-            tig_file_fclose(stream);
-            ++held->refs;
-            return held;
+    if (!source_key(winner, path)) return NULL;
+    if (!declared_source(path, NULL)) return NULL;
+    TigFile* stream = hd_verified_open(winner, stamp);
+    if (!stream) {
+        failed = true;
+        return NULL;
+    }
+    HdSource* held = source_held(path);
+    if (held) {
+        tig_file_fclose(stream);
+        /* Detect a changed live winner before any staging/size refusal can
+         * disguise it as an ordinary budget miss. Do not drop the old pin. */
+        if (memcmp(held->stamp, stamp, sizeof(HdStamp))) {
+            failed = true;
+            return NULL;
         }
+        ++held->refs;
+        return held;
     }
     HdStamp current;
     int n = tig_file_filelength(stream);
     uint8_t *bytes = NULL;
     HdSource *s = NULL;
-    if (n < 132 || (size_t)n > cfg.stage || !(bytes=malloc(n)) || tig_file_fread(bytes,1,n,stream)!=(size_t)n
-        || tig_file_fgetc(stream)!=EOF || tig_file_ferror(stream) || !hd_file_stamp(stream,current)
-        || memcmp(stamp,current,sizeof(current))) goto done;
+    if (n < 132) goto bad_source;
+    if ((size_t)n > cfg.stage || !(bytes = malloc(n))) {
+        sequence_original(path, palette, "source staging budget");
+        goto done;
+    }
+    if (tig_file_fread(bytes, 1, n, stream) != (size_t)n || tig_file_fgetc(stream) != EOF
+        || tig_file_ferror(stream) || !hd_file_stamp(stream, current)
+        || memcmp(stamp, current, sizeof(current))) goto bad_source;
+    char sha[65];
+    hash(sha, bytes, n);
+    if (!declared_source(path, sha)) goto bad_source;
     /* Same LE32 wire fields as TIG art_read_header, before any mirror aliases. */
     int32_t h[9]; memcpy(h, bytes, sizeof(h));
     int rot=(h[0]&1)?1:8, count=h[8];
     size_t offset=132+1024*(!!h[3]+!!h[4]+!!h[5]+!!h[6]);
-    if (count < 1 || count > 4096 || h[2]!=8) goto done;
-    size_t geom=rot*count*sizeof(HdGeometry), charge=sizeof(*s)+geom;
-    if (offset+geom>(size_t)n || !fits(charge) || !(s=calloc(1,charge))) goto done;
+    if (count < 1 || count > 4096 || h[2] != 8) goto bad_source;
+    size_t geom = rot * count * sizeof(HdGeometry), charge = sizeof(*s) + geom;
+    if (offset + geom > (size_t)n) goto bad_source;
+    if (fits(charge)) {
+        s = calloc(1, charge);
+        if (!s) goto source_budget;
+        memcpy(s->geometry, bytes + offset, geom);
+    } else {
+        if (charge > cfg.stage) goto source_budget;
+        /* Source bookkeeping must not displace images before the selected
+         * palette proves it can be admitted. Inspect the wire geometry while
+         * it is in staging, then release those bytes before inspecting PNGs. */
+        const HdShape shape = { rot, count, h[1], h[7], bytes + offset };
+        uint64_t candidates = 0;
+        for (size_t i = 0; i < cfg.count; ++i) {
+            json_t* resource = group_resource(&cfg.roots[i], path, sha, &shape);
+            size_t requested = group_charge(resource, &shape, palette);
+            if (!requested || charge > cfg.limit - requested) continue;
+            size_t needed = charge + requested;
+            if (room_for(needed))
+                candidates |= UINT64_C(1) << i;
+            else if (!*wait_bytes || needed < *wait_bytes)
+                *wait_bytes = needed;
+        }
+        free(bytes);
+        bytes = NULL;
+        bool verified = false;
+        for (size_t i = 0; i < cfg.count && !verified; ++i) {
+            if (!(candidates & (UINT64_C(1) << i))) continue;
+            json_t* resource = json_object_get(cfg.roots[i].by_art, path);
+            verified = group_valid_pngs(&cfg.roots[i], resource, palette);
+        }
+        if (!verified) goto source_budget;
+        s = calloc(1, charge);
+        if (!s) goto source_budget;
+        /* Read the shape from the same open, authenticated source. Also
+         * confirm that its name still resolves to this verified winner. */
+        TigFile* check = hd_verified_open(winner, stamp);
+        if (!check || tig_file_fseek(stream, offset, SEEK_SET)
+            || tig_file_fread(s->geometry, 1, geom, stream) != geom
+            || !hd_file_stamp(stream, current) || memcmp(stamp, current, sizeof(current))) {
+            if (check) tig_file_fclose(check);
+            free(s);
+            s = NULL;
+            goto bad_source;
+        }
+        tig_file_fclose(check);
+        if (!reserve(charge)) {
+            free(s);
+            s = NULL;
+            *wait_bytes = charge;
+            goto source_budget;
+        }
+    }
     s->refs = 1;
-    memcpy(s->stamp,stamp,sizeof(s->stamp));
+    memcpy(s->stamp, stamp, sizeof(s->stamp));
     s->epoch = epoch;
-    strcpy(s->path,path); hash(s->sha,bytes,n); memcpy(s->geometry,bytes+offset,geom);
-    s->rot=rot; s->count=count; s->fps=h[1]; s->action=h[7]; cfg.used+=charge;
+    strcpy(s->path, path);
+    memcpy(s->sha, sha, sizeof(sha));
+    s->rot = rot;
+    s->count = count;
+    s->fps = h[1];
+    s->action = h[7];
+    cfg.used += charge;
+    *wait_bytes = 0;
+    goto done;
+source_budget:
+    sequence_original(path, palette, "source resident budget or unavailable sequence");
+    goto done;
+bad_source:
+    failed = true;
 done:
-    if (!s) failed = true;
     free(bytes); tig_file_fclose(stream);
     return s;
 }
@@ -166,7 +548,8 @@ void hd_group_release(HdGroup *g) {
 
 void hd_source_release(HdSource *s) {
     if (!s || --s->refs) return;
-    for (int i = 0; i < 4; ++i) hd_group_release(s->groups[i]);
+    for (int i = 0; i < 4; ++i)
+        group_forget(s, i);
     cfg.used -= sizeof(*s) + s->rot * s->count * sizeof(HdGeometry);
     free(s);
 }
@@ -186,7 +569,8 @@ static void *png_alloc(png_structp png, size_t n) {
 static void png_drop(png_structp png, void *p) { (void)png; free(p); }
 static void png_bad(png_structp png, png_const_charp msg) { (void)msg; png_longjmp(png, 1); }
 
-bool hd_decode_rgba(HdImage *image, const unsigned char *bytes, size_t n, size_t scratch, int axis) {
+static bool decode_rgba(HdImage* image, const unsigned char* bytes, size_t n, size_t scratch, int axis, bool discard)
+{
     Reader r = {bytes, n, scratch};
     png_structp png = png_create_read_struct_2(PNG_LIBPNG_VER_STRING, NULL, png_bad, png_bad, &r, png_alloc, png_drop);
     png_infop info = png ? png_create_info_struct(png) : NULL;
@@ -199,14 +583,22 @@ bool hd_decode_rgba(HdImage *image, const unsigned char *bytes, size_t n, size_t
     if (png_get_image_width(png, info) != (unsigned)image->w || png_get_image_height(png, info) != (unsigned)image->h
         || png_get_color_type(png, info) != PNG_COLOR_TYPE_RGBA || png_get_bit_depth(png, info) != 8
         || !png_get_valid(png, info, PNG_INFO_sRGB) || png_get_valid(png, info, PNG_INFO_iCCP)) goto end;
+    /* With no destination libpng validates the same rows using only its
+     * existing capped working storage; no second decoded image is kept. */
     int passes = png_set_interlace_handling(png);
     for (int p = 0; p < passes; ++p)
-        for (int y = 0; y < image->h; ++y) png_read_row(png, image->rgba + (size_t)y * image->w * 4, NULL);
+        for (int y = 0; y < image->h; ++y)
+            png_read_row(png, discard ? NULL : image->rgba + (size_t)y * image->w * 4, NULL);
     png_read_end(png, info);
     ok = !r.n;
 end:
     png_destroy_read_struct(&png, &info, NULL);
     return ok;
+}
+
+bool hd_decode_rgba(HdImage* image, const unsigned char* bytes, size_t n, size_t scratch, int axis)
+{
+    return decode_rgba(image, bytes, n, scratch, axis, false);
 }
 
 static bool image_ok(HdManifest *root, json_t *f, HdImage *out) {
@@ -218,7 +610,7 @@ static bool image_ok(HdManifest *root, json_t *f, HdImage *out) {
     bool ok = bytes && fread(bytes, 1, n, fp) == (size_t)n && fgetc(fp) == EOF && !ferror(fp);
     if (ok) hash(digest, bytes, n);
     ok = ok && !strcmp(digest, json_string_value(json_object_get(f, "image_sha256")))
-        && hd_decode_rgba(out, bytes, n, cfg.stage - n, cfg.axis);
+        && decode_rgba(out, bytes, n, cfg.stage - n, cfg.axis, !out->rgba);
     free(bytes); fclose(fp);
     return ok;
 }
@@ -229,14 +621,79 @@ static bool pair(json_t *o, const char *key, int a, int b) {
     return json_number_value(json_array_get(p, 0)) == a && json_number_value(json_array_get(p, 1)) == b;
 }
 
-static HdGroup *load(HdManifest *root, HdSource *s, int palette) {
-    json_t *r = json_object_get(root->by_art, s->path), *f;
-    if (!r || strcmp(json_string_value(json_object_get(r,"source_sha256")), s->sha) || num(r,"scale") != 2
-        || num(r,"rotations") != s->rot || num(r,"frames_per_rotation") != s->count
-        || num(r,"fps") != s->fps || num(r,"action_frame") != s->action) return NULL;
+static json_t* group_resource(HdManifest* root, const char* path, const char* sha, const HdShape* shape)
+{
+    json_t* resource = json_object_get(root->by_art, path);
+    if (!resource || strcmp(json_string_value(json_object_get(resource, "source_sha256")), sha)
+        || num(resource, "scale") != 2 || num(resource, "rotations") != shape->rot
+        || num(resource, "frames_per_rotation") != shape->count || num(resource, "fps") != shape->fps
+        || num(resource, "action_frame") != shape->action) return NULL;
+    return resource;
+}
+
+/* Return the complete group's resident charge before any eviction. The
+ * manifest has already checked unique, in-range tuples. */
+static size_t group_charge(json_t* resource, const HdShape* shape, int palette)
+{
+    int frames = shape->rot * shape->count;
+    size_t total = sizeof(HdGroup) + frames * sizeof(HdImage);
+    if (!resource || total > cfg.limit) return 0;
+    int count = 0;
+    size_t index;
+    json_t* item;
+    json_array_foreach(json_object_get(resource, "frames"), index, item)
+    {
+        if (num(item, "palette") != palette) continue;
+        int k = num(item, "rotation") * shape->count + num(item, "frame");
+        HdGeometry g;
+        memcpy(&g, shape->geometry + (size_t)k * sizeof(g), sizeof(g));
+        if (!pair(item, "logical_size", g.w, g.h) || !pair(item, "anchor", g.x, g.y)
+            || !pair(item, "offset", g.dx, g.dy) || g.w < 1 || g.h < 1
+            || g.w > cfg.axis / 2 || g.h > cfg.axis / 2) return 0;
+        size_t bytes = (size_t)g.w * g.h * 16;
+        if (bytes > 64 * MIB || bytes > cfg.limit - total) return 0;
+        total += bytes;
+        ++count;
+    }
+    return count == frames ? total : 0;
+}
+
+static bool group_valid_pngs(HdManifest* root, json_t* resource, int palette)
+{
+    size_t index;
+    json_t* item;
+    json_array_foreach(json_object_get(resource, "frames"), index, item)
+    {
+        if (num(item, "palette") != palette) continue;
+        json_t* size = json_object_get(item, "logical_size");
+        HdImage discard = { .w = 2 * (int)json_number_value(json_array_get(size, 0)),
+            .h = 2 * (int)json_number_value(json_array_get(size, 1)) };
+        if (!image_ok(root, item, &discard)) return false;
+    }
+    return true;
+}
+
+static HdGroup* load(HdManifest* root, HdSource* s, int palette, bool* retryable)
+{
+    const HdShape shape = { s->rot, s->count, s->fps, s->action, (const unsigned char*)s->geometry };
+    json_t* r = group_resource(root, s->path, s->sha, &shape);
+    size_t total = group_charge(r, &shape, palette);
+    if (!total) return NULL;
+    if (!room_for(total)) {
+        *retryable = true;
+        return NULL;
+    }
+    /* Under pressure, reject bad files before disturbing the LRU. Read
+     * again with the same digest check when decoding the admitted group. */
+    if (!fits(total) && !group_valid_pngs(root, r, palette)) return NULL;
+    if (!reserve(total)) {
+        *retryable = true;
+        return NULL;
+    }
     int n = s->rot * s->count, done = 0;
     size_t i, charge = sizeof(HdGroup) + n * sizeof(HdImage);
-    HdGroup *g = fits(charge) ? calloc(1, charge) : NULL;
+    json_t* f;
+    HdGroup* g = calloc(1, charge);
     if (!g) return NULL;
     g->epoch = epoch;
     g->rot = s->rot; g->count = s->count; g->refs = 1; g->charge = charge; cfg.used += charge;
@@ -263,19 +720,34 @@ miss:
 HdGroup *hd_group_pin(HdSource *s, int p) {
     if (!s || s->epoch != epoch || p < 0 || p >= 4) return NULL;
     if (!(s->tried & (1 << p))) {
-        s->tried |= 1 << p;
-        for (size_t i = 0; i < cfg.count && !s->groups[p]; ++i) s->groups[p] = load(&cfg.roots[i], s, p);
-        if (!s->groups[p]) failed = true;
-        if (!s->groups[p]) fprintf(stderr, "HD: no complete sequence for %s palette %d\n", s->path, p);
+        bool retryable = false;
+        for (size_t i = 0; i < cfg.count && !s->groups[p]; ++i) {
+            s->groups[p] = load(&cfg.roots[i], s, p, &retryable);
+        }
+        if (s->groups[p] || !retryable) s->tried |= 1 << p;
+        if (!s->groups[p]) sequence_original(s->path, p, "no complete sequence");
     }
-    if (s->groups[p]) ++s->groups[p]->refs;
+    HdGroup* group = s->groups[p];
+    if (group) {
+        if (!group->owner) {
+            group->owner = s;
+            group->palette = p;
+            group_append(group);
+        } else {
+            group_use(group);
+        }
+        ++group->refs;
+    }
     return s->groups[p];
 }
 
 /* Borrow only an already verified group; never hash or decode at blit. */
 const HdImage *hd_static_frame(HdSource *s, int palette, int direction) {
     if (!scenery || !s || s->count != 1 || palette < 0 || palette >= 4) return NULL;
-    return hd_group_frame(s->groups[palette], s->rot == 1 ? 0 : direction, 0);
+    HdGroup* group = s->groups[palette];
+    const HdImage* image = hd_group_frame(group, s->rot == 1 ? 0 : direction, 0);
+    if (image) group_use(group);
+    return image;
 }
 
 const HdImage *hd_group_frame(const HdGroup *g, int d, int f) {

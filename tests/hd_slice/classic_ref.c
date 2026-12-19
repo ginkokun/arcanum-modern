@@ -7,6 +7,7 @@
 #include "hd_group.h"
 /* The group probe exercises the real store. Isolate this in-memory ART cache. */
 static bool have_pack, bad_group;
+static unsigned pack_changes;
 static HdImage *prop;
 bool hd_static_enabled(void) { return prop != NULL; }
 bool hd_ambient_enabled(void) { return false; }
@@ -14,7 +15,11 @@ static HdImage *actor_sample;
 bool hd_actor_enabled(void) { return actor_sample != NULL; }
 const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int d, int f) { return actor_sample; }
 const HdImage *hd_static_frame(HdSource *s, int p, int d) { return prop; }
-bool hd_live_pack(bool enable, int axis) { return enable && have_pack && axis >= 12; }
+bool hd_live_pack(bool enable, int axis)
+{
+    ++pack_changes;
+    return enable && have_pack && axis >= 12;
+}
 bool hd_live_failed(void) { return bad_group; }
 size_t hd_live_bytes(void) { return 0; }
 #endif
@@ -80,7 +85,10 @@ static ViewOptions gamelib_view_options;
 static void (*gamelib_draw_func)(GameDrawInfo*);
 SectorListNode* sector_list_create(LocRect* r) { (void)r; return NULL; }
 void sector_list_destroy(SectorListNode* n) { CHECK(!n); }
-bool modern_graphics_safe(void) { return true; }
+static GameInitInfo gamelib_init_info;
+static bool fixture_tactical, fixture_graphics_blocked;
+bool modern_graphics_recovery_safe(void) { return !fixture_graphics_blocked; }
+bool modern_graphics_safe(void) { return !fixture_tactical && modern_graphics_recovery_safe(); }
 bool location_screen_rect_to_loc_rect(TigRect* r,LocRect* l) { (void)r; *l=(LocRect){0}; return !invalid_projection; }
 bool sector_rect_from_loc_rect(LocRect* l,SectorRect* s) {
     (void)l; *s=(SectorRect){.num_rows=1,.rows={{.num_cols=1,.num_hor_tiles={1},.num_vert_tiles=1}}}; return true;
@@ -106,9 +114,10 @@ static bool upload(SDL_Texture* texture, const SDL_Rect* rect, const void* pixel
     CHECK(base); rgb("D0",base); SDL_DestroySurface(base);
     return SDL_UpdateTexture(texture,rect,pixels,pitch);
 }
+static bool last_present_ok;
 static bool present(SDL_Renderer* renderer) {
     ++present_count;
-    if (work_test) return SDL_RenderPresent(renderer);
+    if (work_test) return last_present_ok = SDL_RenderPresent(renderer);
     SDL_Surface* s=SDL_RenderReadPixels(renderer,NULL); CHECK(s);
     rgb("F",s); SDL_DestroySurface(s); return SDL_RenderPresent(renderer);
 }
@@ -140,6 +149,15 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #include "hd_publish.inc"
 #ifdef ARC_HD_SLICE
 #include "hd_static.inc"
+#else
+#include "world_copy_faults.inc"
+/* The fault macros apply to world_copy.inc only. */
+#include "world_copy.inc"
+#undef SDL_SetRenderLogicalPresentation
+#undef SDL_GetRenderLogicalPresentation
+#undef SDL_RenderTexture
+#undef SDL_GetRenderLogicalPresentationRect
+#undef SDL_GetCurrentRenderOutputSize
 #endif
 /* Minimal NPC turn: only the successful debit path is expected. */
 #include "game/combat.h"
@@ -160,10 +178,21 @@ void combat_turn_based_next_subturn(void) { abort(); }
 #ifdef ARC_HD_SLICE
 #include "ops.inc"
 #include "publish.inc"
+#include "tactical_resize.inc"
 #include "target.inc"
+#else
+#include "world_copy_probe.inc"
 #endif
 
 int main(int argc, char** argv) {
+    if (argc == 2 && !strcmp(argv[1], "worldcopy")) {
+#ifdef ARC_HD_SLICE
+        puts("SKIP: world copy is not compiled into HD builds");
+#else
+        test_world_copy();
+#endif
+        return 0;
+    }
     work_test=argc==2 && !strcmp(argv[1],"work");
     pixel_fault=argc==2 && !strcmp(argv[1],"pixel"); pick_fault=argc==2 && !strcmp(argv[1],"pick");
     static uint32_t padded[HEIGHT][WIDTH+2];
@@ -233,7 +262,10 @@ int main(int argc, char** argv) {
     }
     for(int y=0;y<HEIGHT;y++) CHECK(padded[y][WIDTH]==0xabababab && padded[y][WIDTH+1]==0xabababab);
 #ifdef ARC_HD_SLICE
-    if (!work_test && !pixel_fault && !pick_fault) test_targets();
+    if (!work_test && !pixel_fault && !pick_fault) {
+        test_targets();
+        test_tactical_resize();
+    }
 #endif
     tig_rect_exit(); SDL_DestroyTexture(tig_video_state.texture); SDL_DestroyRenderer(r);
     SDL_DestroySurface(output); SDL_DestroySurface(tig_video_state.surface); SDL_DestroySurface(panel.surface);

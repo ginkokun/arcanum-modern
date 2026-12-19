@@ -1,10 +1,11 @@
 /* Standalone test: TIG file reads use stdio; no game, pack loader or VFS mount. */
+#include "game/mes.h"
 #include <assert.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "game/mes.h"
+#include <strings.h>
 
 typedef FILE TigFile;
 #define consume_next_char fgetc
@@ -12,6 +13,40 @@ typedef FILE TigFile;
 #define SDL_isdigit(c) isdigit((unsigned char)(c))
 #define SDL_isspace(c) isspace((unsigned char)(c))
 #define tig_debug_printf(...) ((void)0)
+#define SDL_strcasecmp strcasecmp
+#define SDL_arraysize(a) (sizeof(a) / sizeof((a)[0]))
+#define SDL_strcmp strcmp
+#define SDL_strlen strlen
+#define SDL_strchr strchr
+#define SDL_strncmp strncmp
+#define SDL_snprintf snprintf
+#define SDL_free free
+#define SDL_qsort qsort
+#define SDL_bsearch bsearch
+enum { SDL_PATHTYPE_FILE = 1 };
+typedef struct {
+    int type;
+    size_t size;
+} SDL_PathInfo;
+/* No interface language pack in this baseline. */
+static const char* SDL_getenv(const char* name)
+{
+    (void)name;
+    return NULL;
+}
+static bool SDL_GetPathInfo(const char* path, SDL_PathInfo* info)
+{
+    (void)path;
+    (void)info;
+    return false;
+}
+static void* SDL_LoadFile(const char* path, size_t* size)
+{
+    (void)path;
+    (void)size;
+    return NULL;
+}
+static const char* current_mes_file_path = "mes\\probe.mes";
 static int mes_file_parse_line;
 static const mes_file_handle_t intgame_mes_file = 1;
 static char level[MAX_STRING];

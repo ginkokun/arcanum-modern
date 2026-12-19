@@ -16,14 +16,54 @@
 #include "game/timeevent.h"
 #include "game/ui.h"
 
-#define PROGRESSION_XP_MAX 2000000000
-#define PROGRESSION_GROUPS 128
-#define ENCOUNTER_GRACE_MS 5000
+#include "modern_progression_file.inc"
 
 typedef struct PendingCombatXP {
     int64_t leader;
     int amount;
 } PendingCombatXP;
+
+static ProgressionRules new_game = {50, 100};
+static ProgressionRules current = {50, 100};
+static unsigned xp_remainder;
+
+ProgressionRules modern_progression_rules(bool defaults)
+{
+    return defaults ? new_game : current;
+}
+
+void modern_progression_set_rules(ProgressionRules rules, bool defaults)
+{
+    if (!valid_rules(rules)) return;
+    if (defaults) new_game = rules;
+    current = rules;
+}
+
+int modern_progression_limit(void)
+{
+    return current.cap && !tig_net_is_active() ? SDL_min(current.cap, level_maximum()) : level_maximum();
+}
+
+/* Keep fractional XP between small awards. Shared combat rewards pass here
+ * once for the whole party, after difficulty and background adjustments. */
+int modern_progression_gain(int amount)
+{
+    if (amount <= 0 || tig_net_is_active()) return amount;
+    int64_t scaled = (int64_t)amount * current.rate + xp_remainder;
+    xp_remainder = (unsigned)(scaled % 100);
+    return (int)(scaled / 100);
+}
+
+int modern_progression_total(int64_t member, int xp, int gain)
+{
+    int ceiling = PROGRESSION_XP_MAX;
+    if (gain > 0 && current.cap && !tig_net_is_active()) {
+        if (stat_base_get(member, STAT_LEVEL) >= current.cap) return xp;
+        ceiling = SDL_max(xp, level_experience_for_level(current.cap));
+    }
+    int64_t total = (int64_t)xp + gain;
+    return (int)SDL_clamp(total, (int64_t)0, (int64_t)ceiling);
+}
 
 static PendingCombatXP pending[PROGRESSION_GROUPS];
 static int pending_count;
@@ -34,6 +74,8 @@ static const char* progression_path="Save\\Current\\modern-progression.dat";
 
 void modern_progression_reset(void)
 {
+    current = new_game;
+    xp_remainder = 0;
     memset(pending,0,sizeof(pending));pending_count=0;
     grace_remaining=0;travelling=sharing=false;last_award=SDL_GetTicks();
 }
@@ -74,7 +116,7 @@ static void award_member(int64_t member,int amount)
     if(obj_field_int32_get(member,OBJ_F_TYPE)==OBJ_TYPE_NPC)
         xp=SDL_max(xp,level_experience_for_level(stat_base_get(member,STAT_LEVEL)));
     stat_base_set(member,STAT_EXPERIENCE_POINTS,
-        (int)SDL_min((int64_t)PROGRESSION_XP_MAX,(int64_t)xp+amount));
+        modern_progression_total(member,xp,amount));
 }
 
 static bool fighting_near_member(int64_t leader,int64_t member)
@@ -123,44 +165,39 @@ void modern_progression_tick(void)
     }
 }
 
+static int progression_write_award(int index, void* data)
+{
+    int64_t leader = pending[index].leader;
+    *(ObjectID*)data = obj_handle_is_valid(leader) ? obj_get_id(leader) : (ObjectID){.type = OID_TYPE_NULL};
+    return pending[index].amount;
+}
+
+static bool progression_read_award(const void* data, int amount)
+{
+    int64_t leader = obj_pool_perm_lookup(*(const ObjectID*)data);
+    if (!leader) return true;
+    if (obj_field_int32_get(leader, OBJ_F_TYPE) != OBJ_TYPE_PC) return false;
+    for (int i = 0; i < pending_count; i++) {
+        if (pending[i].leader == leader) return false;
+    }
+    pending[pending_count++] = (PendingCombatXP){leader, amount};
+    return true;
+}
+
 /* Optional member of the existing save archive: native data.sav stays intact. */
 bool modern_progression_save(void)
 {
-    TigFile* file=tig_file_fopen(progression_path,"wb");if(!file)return false;
-    unsigned version=1;
-    bool ok=tig_file_fwrite(&version,sizeof(version),1,file)==1
-        && tig_file_fwrite(&grace_remaining,sizeof(grace_remaining),1,file)==1
-        && tig_file_fwrite(&pending_count,sizeof(pending_count),1,file)==1;
-    for(int i=0;ok && i<pending_count;i++) {
-        ObjectID id=obj_handle_is_valid(pending[i].leader)?obj_get_id(pending[i].leader):(ObjectID){.type=OID_TYPE_NULL};
-        ok=tig_file_fwrite(&id,sizeof(id),1,file)==1
-            && tig_file_fwrite(&pending[i].amount,sizeof(pending[i].amount),1,file)==1;
-    }
-    if(tig_file_fclose(file)!=0)ok=false;
-    return ok;
+    ObjectID id;
+    return progression_file_save(progression_path, grace_remaining, pending_count,
+        &id, sizeof(id), progression_write_award, current, xp_remainder);
 }
 
 bool modern_progression_load(void)
 {
     modern_progression_reset();
-    if(!tig_file_exists(progression_path,NULL))return true;
-    TigFile* file=tig_file_fopen(progression_path,"rb");if(!file)return false;
-    unsigned version=0,grace=0;int count=0;
-    bool ok=tig_file_fread(&version,sizeof(version),1,file)==1 && version==1
-        && tig_file_fread(&grace,sizeof(grace),1,file)==1 && grace<=ENCOUNTER_GRACE_MS
-        && tig_file_fread(&count,sizeof(count),1,file)==1 && count>=0 && count<=PROGRESSION_GROUPS;
-    for(int i=0;ok && i<count;i++) {
-        ObjectID id;int amount;
-        ok=tig_file_fread(&id,sizeof(id),1,file)==1
-            && tig_file_fread(&amount,sizeof(amount),1,file)==1 && amount>=0 && amount<=PROGRESSION_XP_MAX;
-        if(!ok)break;
-        int64_t leader=obj_pool_perm_lookup(id);
-        if(!leader)continue;
-        if(obj_field_int32_get(leader,OBJ_F_TYPE)!=OBJ_TYPE_PC){ok=false;break;}
-        for(int j=0;j<pending_count;j++)if(pending[j].leader==leader)ok=false;
-        if(ok)pending[pending_count++]=(PendingCombatXP){leader,amount};
-    }
-    if(tig_file_fclose(file)!=0)ok=false;
-    if(!ok){modern_progression_reset();return false;}
-    grace_remaining=grace;return true;
+    ObjectID id;
+    ProgressionFileResult result = progression_file_load(progression_path,
+        &id, sizeof(id), progression_read_award, &grace_remaining, &current, &xp_remainder);
+    if (result == PROGRESSION_FILE_INVALID) modern_progression_reset();
+    return result == PROGRESSION_FILE_OK;
 }

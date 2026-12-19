@@ -20,11 +20,17 @@ bool hd_ambient_enabled(void);
 void hd_ambient_stats_begin(void);
 void hd_ambient_present(uint64_t serial, int reason, bool requested, bool shown);
 bool hd_actor_enabled(void);
-void hd_action_pin(int64_t owner, HdSource *source, int palette);
+void hd_action_pin(int64_t owner, HdSource* source, const char* winner, int palette);
+void hd_action_release(int64_t owner);
 void hd_action_clear(void);
-const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int palette, int direction, int frame);
-const HdImage *hd_static_frame(HdSource *source, int palette, int direction);
-HdSource *hd_source_prepare(const char *winner, const HdStamp stamp);
+const HdImage* hd_action_frame(const char* path, const HdStamp stamp, int palette, int direction, int frame);
+const HdImage* hd_static_frame(HdSource* source, int palette, int direction);
+HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette, size_t* wait_bytes);
+bool hd_source_room_ready(size_t wait_bytes);
+/* A decisive cached action returns its borrowed verified source or NULL for original. */
+bool hd_action_cached(int64_t owner, const char* winner, const HdStamp stamp, int palette, HdSource** result);
+void hd_static_hold(HdGroup* group);
+void hd_static_cancel(void);
 void hd_source_release(HdSource *source);
 /* Before paint only: pin the result (NULL = original) for the action. Pass -1 for custom/unknown palettes. */
 HdGroup *tig_art_hd_begin(tig_art_id_t id, int palette);

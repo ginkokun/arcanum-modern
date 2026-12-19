@@ -22,13 +22,14 @@ def generate(out):
     win_limit = re.search(r"^#define TIG_WINDOW_BUTTON_MAX .*", (tig / "window.c").read_text(), re.M)[0]
     (out / "classic_types.inc").write_text(win_limit + "\n" + types)
     ui = (src / "src/ui/modern_ui.c").read_text()
-    start = ui.index("static void world_zoom_sync(void)\n{")
-    (out / "classic_zoom.inc").write_text(ui[start:ui.index("\n}", start) + 2] + "\n")
+    start = ui.index("static float world_zoom_clamp(float zoom)\n{")
+    sync = ui.index("static void world_zoom_sync(void)\n{", start)
+    (out / "classic_zoom.inc").write_text(ui[start:ui.index("\n}", sync) + 2] + "\n")
     bodies = []
     for path, names in [
         (tig / "art.c", "tig_art_type tig_art_id_rotation_get tig_art_id_frame_get tig_art_id_frame_set tig_art_id_flags_get tig_art_id_palette_get tig_art_id_anim_get tig_art_anim_data tig_art_frame_data sub_502FD0 art_blit sub_504790 tig_art_id_damaged_get tig_art_id_damaged_set tig_art_id_flags_set tig_art_id_palette_set tig_art_wall_id_p_piece_get tig_art_wall_id_p_piece_set tig_art_id_rotation_set tig_art_tile_id_flippable1_get tig_art_tile_id_flippable2_get tig_art_tile_id_flippable_get sub_505940 tig_art_blit"),
         (tig / "video.c", "tig_video_window_get tig_video_buffer_set_color_key tig_video_buffer_create tig_video_buffer_destroy tig_video_resize_logical tig_video_buffer_data tig_video_buffer_lock tig_video_buffer_unlock tig_video_buffer_get_pixel_color tig_video_buffer_fill sub_520FB0 tig_video_buffer_blit tig_video_blit tig_video_fill tig_video_3d_begin_scene tig_video_3d_end_scene tig_video_flip"),
-        (tig / "window.c", "tig_window_handle_to_index tig_window_invalidate_rect tig_window_scroll sub_51D050 tig_window_display"),
+        (tig / "window.c", "tig_window_handle_to_index tig_window_invalidate_rect tig_window_scroll sub_51D050 tig_window_display tig_window_vbid_get"),
         (src / "src/game/combat.c", "combat_consume_action_points"),
         (src / "src/game/object.c", "sub_43D9F0"), (src / "src/game/gamelib.c", "gamelib_draw_game gamelib_invalidate_rect gamelib_draw"), (src / "src/game/anim.c", "sub_42CC80")]:
         source = path.read_text()
@@ -80,6 +81,11 @@ def check(exe):
         if actual != expected:
             raise SystemExit("\n".join(difflib.unified_diff(expected, actual, lineterm="")))
     print("PASS: fresh Classic runs match W, D0, F, target and action records; both injected faults detected.")
+    # Non-HD world copy guard on the real flip (SKIP in HD builds, which do not compile it).
+    result = subprocess.run([exe, "worldcopy"], text=True, capture_output=True, timeout=60)
+    if result.returncode or not result.stdout.startswith(("PASS:", "SKIP:")):
+        raise SystemExit(f"worldcopy failed ({result.returncode}):\n{result.stdout}{result.stderr}")
+    print(result.stdout.strip())
 
 
 if __name__ == "__main__":

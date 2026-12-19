@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "fixture_manifest_sha256": "5644c3a1afe4f092f05dd1c4036e839162f360f365ecf0fbf7701d375297b768",
+  "start_origin": [244272, -3487068],
+  "settle_s": 10,
+  "actions": [
+    {"name": "still-start", "op": "still", "seconds": 4},
+    {"name": "pan-east", "op": "pan", "to": [-100, 0]},
+    {"name": "still-east", "op": "still", "seconds": 4},
+    {"name": "pan-return", "op": "pan", "to": [0, 0]}
+  ]
+}

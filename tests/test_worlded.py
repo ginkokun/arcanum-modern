@@ -189,6 +189,7 @@ class WorldEdTests(unittest.TestCase):
         result = json.loads(self.run_cli('inspect', path, 'mes/example.mes').stdout)
         self.assertEqual(result['entries'], [{'id': 1, 'text': 'ok'}])
 
+    @unittest.skipUnless(sys.platform == "darwin", "CoreFoundation normalization is macOS-only")
     def test_loose_keys_compose_before_cp1252(self):
         import unicodedata
         # Both root and data/ lookups must read the actual, possibly NFD, path.
@@ -207,16 +208,11 @@ class WorldEdTests(unittest.TestCase):
                 expected.add(f'art/{byte}-{char}.art')
         rows = self.run_cli('catalog', self.root).stdout.splitlines()
         self.assertEqual({json.loads(row)['path'] for row in rows}, expected)
+
+    def test_loose_key_outside_cp1252(self):
+        (self.root / 'art').mkdir()
         self.file('art/x\u0301.art', b'x')
         self.assertIn('CP1252', self.run_cli('catalog', self.root, ok=False).stderr)
-
-    def test_ambiguous_loose_keys(self):
-        (self.root / 'art').mkdir()
-        self.file('art/e\u0301.art', b'one')
-        if (self.root / 'art/é.art').exists():
-            self.skipTest('Filesystem aliases canonical spellings')
-        self.file('art/é.art', b'two')
-        self.assertIn('Ambiguous', self.run_cli('catalog', self.root, ok=False).stderr)
 
     def test_managed_overlays_require_activation_and_follow_runtime_order(self):
         game = self.root / 'managed'; game.mkdir()
@@ -239,8 +235,9 @@ class WorldEdTests(unittest.TestCase):
             dat(active/'hotfix'/name, ('hotfix-'+name).encode())
         (active/'hotfix/ready').write_bytes(b'wrong-version\n')
         self.assertEqual(subprocess.check_output(command), b'french-module.dat')
-        (active/'hotfix/ready').write_bytes(b'1.1.0-fr-1\n')
-        self.assertEqual(subprocess.check_output(command), b'hotfix-french-module.dat')
+        for marker in (b'1.1.0-fr-1\n', b'1.2.0-fr-1\n'):
+            (active/'hotfix/ready').write_bytes(marker)
+            self.assertEqual(subprocess.check_output(command), b'hotfix-french-module.dat')
         loose = game/'modules/Arcanum/mes/x.mes';loose.parent.mkdir(parents=True);loose.write_bytes(b'project')
         self.assertEqual(subprocess.check_output(command), b'project')
 

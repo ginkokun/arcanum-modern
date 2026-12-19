@@ -4862,6 +4862,7 @@ void object_flush_pending_blits(void)
     }
 
 #ifdef ARC_HD_SLICE
+    tig_art_hd_static_begin();
     for (index = 0; index < object_blit_queue_size; ++index) {
         tig_art_prepare_static(&object_pending_blits[index].blit_info);
         tig_art_prepare_actor(object_pending_rects[index].actor, &object_pending_blits[index].blit_info);
@@ -4880,6 +4881,9 @@ void object_flush_pending_blits(void)
         tig_art_select_actor(OBJ_HANDLE_NULL);
 #endif
     }
+#ifdef ARC_HD_SLICE
+    tig_art_hd_static_end();
+#endif
 
     object_blit_queue_size = 0;
 }

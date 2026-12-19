@@ -52,8 +52,22 @@ with tempfile.TemporaryDirectory() as tmp:
         def run(base, p=0, cap=1000000, stage=1000000, axis=1024):
             q=subprocess.run([probe,str(p),str(cap),str(stage),str(axis),str(rot)],capture_output=True,check=True)
             expected = ['original'] if base is None else [str(base+i) for i in range(rot*3)]
-            assert q.stdout.decode().split()==expected and q.stderr.count(b'no complete sequence') <= 1,(expected,q.stdout,q.stderr)
+            assert q.stdout.decode().split()==expected and q.stderr.count(b'HD: original for ') <= 1,(expected,q.stdout,q.stderr)
         run(10); run(40,1); run(10,3); run(None,-1); run(None,axis=3); run(None,stage=800); run(None,stage=3500); run(None,cap=100)
+        if rot == 8 and winner == 'unit.art':
+            # Exercise the actual native source stamp and manifest-to-source
+            # identity check, including a valid but nonmatching marker.
+            native_action = bytearray(art(rot))
+            struct.pack_into("<i", native_action, 28, 3)
+            Path('art/'+winner).write_bytes(native_action)
+            native_sha = sha256(native_action).hexdigest()
+            final_a = dict(a, source_sha256=native_sha, action_frame=3)
+            final_b = dict(b, source_sha256=native_sha, action_frame=3)
+            manifest(first, final_a); manifest(second, final_b); run(10)
+            for wrong_action in (2, 4):
+                manifest(first, dict(final_a, action_frame=wrong_action)); run(90)
+            Path('art/'+winner).write_bytes(art(rot))
+            manifest(first, a); manifest(second, b)
         collision=Path('art/'+winner.upper()); collision.write_bytes(art(rot)); run(None)
         dat=Path('sample.dat'); entry=('art/'+winner,art(rot),True); dat.write_bytes(archive([entry]))
         run(10); collision.unlink()  # Ambiguity in a lower loose root must not poison the winning archive.
@@ -80,4 +94,8 @@ import static_family
 static_family.run(probe)
 
 import actor
+import budget_fixture
+import sequence
 actor.run(probe)
+sequence.run(probe)
+budget_fixture.run(probe)

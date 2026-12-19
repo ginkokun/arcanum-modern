@@ -897,13 +897,20 @@ bool gamelib_draw(void)
     }
 
 #ifdef ARC_HD_SLICE
-    bool switching = !in_draw && tig_video_hd_pending() && modern_graphics_safe();
-    if (switching) {
+    // Only resuming the selected mode may bypass the tactical player-switch guard.
+    bool switching = !in_draw && tig_video_hd_pending()
+        && (modern_graphics_safe() || (tig_video_hd_resize_pending() && modern_graphics_recovery_safe()));
+    TigVideoBuffer* world;
+    bool recovering = !in_draw && !switching && tig_video_hd_recovery_pending()
+        && modern_graphics_recovery_safe()
+        && tig_window_vbid_get(gamelib_init_info.iso_window_handle, &world) == TIG_OK;
+    const bool redraw_world = switching || recovering;
+    if (redraw_world) {
         if (!location_screen_rect_to_loc_rect(&gamelib_iso_content_rect_ex, &loc_rect)) { BENCH_END(parent); return false; }
         gamelib_invalidate_rect(NULL);
     }
 #else
-    const bool switching = false;
+    const bool redraw_world = false;
 #endif
     if (!gamelib_dirty) {
         bench_world(BW_CLEAN);
@@ -913,7 +920,7 @@ bool gamelib_draw(void)
 
     in_draw = true;
 
-    if (switching || location_screen_rect_to_loc_rect(&gamelib_iso_content_rect_ex, &loc_rect)) {
+    if (redraw_world || location_screen_rect_to_loc_rect(&gamelib_iso_content_rect_ex, &loc_rect)) {
         if (gamelib_view_options.type == VIEW_TYPE_ISOMETRIC) {
             sector_rect_from_loc_rect(&loc_rect, &sector_rect);
         }
@@ -927,10 +934,12 @@ bool gamelib_draw(void)
         bench_world(BW_DRAWN);
 #ifdef ARC_HD_SLICE
         if (switching) tig_video_hd_begin();
+        else if (recovering)
+            tig_video_hd_recover(world);
 #endif
         gamelib_draw_func(&draw_info);
 #ifdef ARC_HD_SLICE
-        if (switching) tig_video_hd_redrawn();
+        if (redraw_world) tig_video_hd_redrawn();
 #endif
         sector_list_destroy(sectors);
 
@@ -1345,7 +1354,16 @@ static bool gamelib_load_internal(const char* name)
 
     save_diagnostic_phase = "finalize";
     gamelib_save_log("load_phase", "");
-    if (!background_rules_saved_objects_valid() || !modern_world_updates_finish_load() || !modern_progression_load()) {
+    const char* failed_final_check = NULL;
+    if (!background_rules_saved_objects_valid()) {
+        failed_final_check = "background_rules";
+    } else if (!modern_world_updates_finish_load()) {
+        failed_final_check = "world_updates";
+    } else if (!modern_progression_load()) {
+        failed_final_check = "progression";
+    }
+    if (failed_final_check != NULL) {
+        gamelib_save_log("load_finalize_failure", failed_final_check);
         modern_world_updates_abort_load();
         in_load = false;
         return false;
@@ -1646,7 +1664,7 @@ bool gamelib_saveinfo_init(const char* name, const char* description, GameSaveIn
     win_blit_info.src_rect = &src_rect;
     win_blit_info.dst_video_buffer = save_info->thumbnail_video_buffer;
     win_blit_info.dst_rect = &dst_rect;
-    win_blit_info.vb_blit_flags = TIG_VIDEO_BUFFER_BLIT_SCALE_LINEAR;
+    win_blit_info.vb_blit_flags = TIG_VIDEO_BUFFER_BLIT_SCALE_LINEAR | TIG_VIDEO_BUFFER_BLIT_SNAPSHOT;
     if (tig_window_blit(&win_blit_info) != TIG_OK) {
         tig_debug_printf("gamelib: ERROR: Build thumbnail FAILED to Blit!\n");
         if (tig_video_buffer_destroy(save_info->thumbnail_video_buffer) != TIG_OK) {
