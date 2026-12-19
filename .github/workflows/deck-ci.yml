@@ -1,54 +1,49 @@
-name: F1 formatter patch
+name: Deck F1 synthetic probe artifact
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  formatter:
+  probe:
     runs-on: ubuntu-22.04
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: c538b28b7f2331e9bbba08338ee5ceca4bd958ac
+          ref: d3fe89aed3c18f00ccfd7a37120c3e34bc0c04d4
           persist-credentials: false
           fetch-depth: 0
       - run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = c538b28b7f2331e9bbba08338ee5ceca4bd958ac
-          test "$(git rev-parse HEAD^{tree})" = 9b4e7c23a708fb4d3aadb2942a91573981276eed
+          test "$(git rev-parse HEAD)" = d3fe89aed3c18f00ccfd7a37120c3e34bc0c04d4
+          test "$(git rev-parse HEAD^{tree})" = c0c41d0906b87171f3e801470444806fdb5d2b5f
           sudo apt-get update
-          sudo apt-get install -y clang-format-14
-          clang-format-14 --version
-          python3 - <<'PY'
-          import runpy
-          from pathlib import Path
-          import subprocess
-          rules = runpy.run_path("tools/check-changed-format.py")
-          base = "8d73db3af83ccc8212bf21e3af0f7414f0f7d38a"
-          style = Path("source/.clang-format").resolve()
-          names = {
-              "source/first_party/tig/src/art.c",
-              "source/first_party/tig/src/hd_static.inc",
-              "tests/hd_slice/ambient_probe.inc",
-              "tests/hd_slice/group_probe.c",
-          }
-          for name, data, spans, _ in rules["changes"](base, "HEAD", None):
-              if name not in names:
-                  continue
-              result = subprocess.check_output(
-                  ["clang-format-14", "--Werror", f"--style=file:{style}", f"--assume-filename={name}"]
-                  + [f"--lines={start}:{start+count-1}" for start, count in spans],
-                  input=data,
-              )
-              Path(name).write_bytes(result)
-          PY
-          git diff --check
-          git diff --binary --no-ext-diff > f1-format.patch
-          test -s f1-format.patch
-          git diff --stat
+          sudo apt-get install -y clang-format-14 cmake ninja-build build-essential git python3 binutils libpng-dev \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxfixes-dev libxinerama-dev libxcursor-dev \
+            libxss-dev libxtst-dev libxkbcommon-dev libasound2-dev libpulse-dev libudev-dev
+          git fetch --no-tags https://github.com/adraenor/arcanum-modern.git +refs/heads/main:refs/i4/upstream-main
+          python3 tools/check-changed-format.py 8d73db3af83ccc8212bf21e3af0f7414f0f7d38a --upstream refs/i4/upstream-main
+          cmake -S source -B build/probe -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DARC_HD_SLICE=ON -DARC_BENCH=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
+          cmake --build build/probe --target check-hd-group -j2
+          probe=build/probe/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/ambient.py "$probe"
+          mkdir -p payload/lib
+          cp "$probe" tests/hd_slice/ambient.py tests/hd_slice/static_family.py payload/
+          ldd "$probe" | tee payload/build-ldd.txt
+          ! grep -q 'not found' payload/build-ldd.txt
+          while read -r name path; do
+            case "$name" in
+              libSDL*|libpng16*|libjansson*|libz.so.*)
+                [ -f "$path" ] && cp -L "$path" "payload/lib/$name";;
+            esac
+          done < <(awk '$2 == "=>" { print $1, $3 }' payload/build-ldd.txt)
+          readelf -h -l -d -V "$probe" > payload/elf.txt
+          git show -s --format='%H %T %P' HEAD > payload/source.txt
+          (cd payload; find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+          tar -czf f1-deck-probe.tar.gz -C payload .
       - uses: actions/upload-artifact@v7.0.2
         with:
-          name: f1-format-c538b28
-          path: f1-format.patch
+          name: f1-deck-probe-d3fe89a
+          path: f1-deck-probe.tar.gz
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 3
