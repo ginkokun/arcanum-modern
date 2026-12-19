@@ -11,14 +11,17 @@ jobs:
         with:
           ref: c538b28b7f2331e9bbba08338ee5ceca4bd958ac
           persist-credentials: false
+          fetch-depth: 0
       - run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = c538b28b7f2331e9bbba08338ee5ceca4bd958ac
           test "$(git rev-parse HEAD^{tree})" = 9b4e7c23a708fb4d3aadb2942a91573981276eed
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build build-essential git python3 binutils libpng-dev \
-            libx11-dev libxext-dev libxrandr-dev libxi-dev libxfixes-dev \
+          sudo apt-get install -y clang-format-14 cmake ninja-build build-essential git python3 binutils libpng-dev \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxfixes-dev libxinerama-dev libxcursor-dev \
             libxss-dev libxkbcommon-dev libasound2-dev libpulse-dev libudev-dev
+          git fetch --no-tags https://github.com/adraenor/arcanum-modern.git +refs/heads/main:refs/i4/upstream-main
+          python3 tools/check-changed-format.py 8d73db3af83ccc8212bf21e3af0f7414f0f7d38a --upstream refs/i4/upstream-main
           cmake -S source -B build/probe -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DARC_HD_SLICE=ON -DARC_BENCH=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
           cmake --build build/probe --target check-hd-group -j2
