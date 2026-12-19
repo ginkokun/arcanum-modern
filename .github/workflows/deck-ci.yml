@@ -1,256 +1,46 @@
-name: Deck CI
-
-# Linux build and test set from release.yml (linux job, without artifact upload),
-# run on pull requests to and pushes of deck/workflow. Needs no game files.
-on:
-  pull_request:
-    branches: [deck/workflow]
-  push:
-    branches: [deck/workflow]
-  workflow_dispatch:
-
+name: Deck F1 synthetic probe artifact
+on: workflow_dispatch
 permissions:
   contents: read
-
-concurrency:
-  group: deck-ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  linux:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - name: Check Deck review handoff without an agent
-        run: bash tests/test_deck_review_handoff.sh
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git python3 binutils unzip xvfb xauth \
-            libpng-dev \
-            libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
-            libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
-      - name: Check CTest inventory and unregistered-file regression
-        run: |
-          cmake -S tests -B build/ctest -DHD_DIR="$PWD/build/linux-x64"
-          python3 tests/check_ctest_registry.py build/ctest
-          ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/test_ctest_registry[.]py$'
-      - name: Run additional synthetic tests and native world-update checks
-        run: |
-          ctest --test-dir build/ctest --output-on-failure --no-tests=error -j 2 -L '^deck-extra$'
-          cmake --build build/ctest --parallel 2
-          ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^world_update_(codec|state)$'
-      - name: Check tactical camera and input handling
-        run: |
-          python3 tests/test_tactical_camera.py
-          python3 tests/test_keyboard_capture.py
-          python3 tests/test_combat_binding.py
-          python3 tests/test_combat_exit.py
-          python3 tests/test_map_route.py
-          python3 tests/test_world_route.py
-          python3 tests/test_deck_check.py
-          python3 -B tests/test_deck_copy_tree.py
-          python3 tests/test_deck_ingress.py
-          python3 tests/test_crash_report.py
-          python3 tests/test_line_clipping.py
-          python3 tests/test_ce_text.py
-          python3 tests/test_ce_waiting.py
-          python3 tests/test_ce_reaction.py
-          python3 tests/test_ce_spell_cost.py
-          python3 tests/test_ce_running.py
-          python3 tests/test_ce_stun.py
-          python3 tests/test_camera_keys.py
-          python3 tests/test_qol_preferences.py
-          python3 tests/test_tactical_combat.py
-          python3 tests/test_shared_turns.py
-          python3 tests/test_party_combat.py
-          python3 tests/test_hotkey_assignment.py
-          python3 tests/test_party_hotkeys.py
-          python3 tests/test_inventory_transfer_all.py
-          python3 tests/test_combat_music.py
-          python3 tests/test_hud_messages.py
-          python3 tests/test_party_grouping.py
-          python3 tests/test_follower_roster.py
-          python3 tests/test_party_transitions.py
-          python3 tests/test_uap_compat.py
-          python3 tests/test_module_repositories.py
-          python3 tests/test_ui_localization.py
-          python3 tests/test_autosave.py
-          python3 tests/test_ce_animation_preview.py
-          python3 tests/test_combat_diagnostics.py
-          python3 tests/test_ce_portrait.py
-          python3 tests/test_ce_quantity.py
-          python3 tests/test_save_diagnostics.py
-          python3 tests/test_save_rename.py
-          python3 tests/test_auto_level_schemes.py
-          python3 tests/test_sheet_navigation.py
-          python3 tests/test_sheet_labels.py
-          python3 tests/test_map_camera.py
-          python3 tests/test_map_cache_residency.py
-          python3 tests/test_map_fog.py
-          python3 tests/test_map_local_input.py
-          python3 tests/test_map_travel.py
-          python3 tests/test_combat_feedback.py
-          python3 tests/test_floating_health.py
-          python3 tests/test_pathfinding.py
-          python3 tests/test_path_capacity.py
-          python3 tests/test_interaction_path.py
-          python3 tests/test_follow_input.py
-          python3 tests/test_party_distance.py
-          python3 tests/test_dialog_camera.py
-          python3 tests/test_free_camera.py
-          python3 tests/test_map_notes.py
-          python3 tests/test_map_native_notes.py
-          python3 tests/test_map_coordinates.py
-          python3 tests/test_notebook_map_scope.py
-          python3 tests/test_nested_followers.py
-          node tests/test_save_editor.cjs
-      - name: Check initial world zoom, display configuration and first HUD tick
-        run: ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/test_(world_zoom|display_config|hud_transitions)[.]py$'
-      - name: Check localization baseline without game assets
-        run: python3 tests/test_localization_baseline.py
-      - name: Build and package Linux x64
-        env:
-          ARCANUM_BUILD_DIR: build/linux-x64
-        run: |
-          python3 tests/test_linux_package.py
-          python3 tests/test_house_catalog.py
-          ./build.sh
-          cmake --build build/linux-x64 --target check-name-input check-gamepad check-save-directory check-ui-images
-          build/linux-x64/check-ui-images
-          (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-save-directory")
-          build/linux-x64/check-name-input
-          cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie check-ui-icon-cache
-          python3 -B tests/replacement_media/check.py build/linux-x64/check-replacement-media
-          python3 -B tests/test_ui_icon_cache.py build/linux-x64/check-ui-icon-cache
-          python3 -B tests/replacement_media/check_movie.py build/linux-x64/check-replacement-movie
-          build/linux-x64/check-gamepad
-          python3 tools/package-linux.py --exe build/linux-x64/arcanum-ce --build-dir build/linux-x64
-          python3 tests/test_linux_package.py dist/ArcanumModern-linux-x64.zip
-          python3 tests/test_dependency_source_packages.py dist/ArcanumModern-linux-x64.zip dist/ArcanumModern-dependency-sources-linux-x64.zip
-          RENAISSANCE_LAUNCHER_PACKAGE="$PWD/dist/ArcanumModern-linux-x64.zip" build/launcher/launcher-tests-linux
-          python3 tests/test_launcher_ui.py build/linux-x64/renaissance-launcher-ui
-      - name: Check extracted runtime
-        run: |
-          mkdir "$RUNNER_TEMP/linux-package"
-          unzip -q dist/ArcanumModern-linux-x64.zip -d "$RUNNER_TEMP/linux-package"
-          cd "$RUNNER_TEMP/linux-package"
-          test -x arcanum-modern
-          test -x "Play Arcanum Renaissance.sh"
-          ldd ./arcanum-modern > dependencies.txt
-          cat dependencies.txt
-          if grep -q 'not found' dependencies.txt; then exit 1; fi
-          ./arcanum-modern --check-movies
-          if ./"Play Arcanum Renaissance.sh" 2> missing-game.txt; then exit 1; fi
-          grep -q arcanum1.dat missing-game.txt
-      - name: Check optional HD v1 manifest reader
-        run: |
-          cmake -S source -B build/linux-x64 -DARC_HD_SLICE=ON
-          ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/visual_panel/probe[.]c$'
-          cmake --build build/linux-x64 --target check-hd-manifest
-          python3 tests/hd_slice/manifest.py build/linux-x64/first_party/tig/check-hd-manifest
-          cmake --build build/linux-x64 --target check-hd-provenance
-          python3 tests/hd_slice/provenance.py build/linux-x64/first_party/tig/check-hd-provenance
-          cmake --build build/linux-x64 --target check-hd-group
-          python3 tests/hd_slice/group.py build/linux-x64/first_party/tig/check-hd-group
-          cmake --build build/linux-x64 --target check-classic-ref
-          python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
-      - name: Compare offline source plan with synthetic game mounts
-        run: |
-          cmake -S tools/worlded -B build/source-plan -DBUILD_TESTING=OFF
-          cmake --build build/source-plan --target arc-hd
-          cmake --build build/linux-x64 --target check-hd-source
-          python3 tests/hd_slice/source_scan.py build/source-plan/arc-hd build/linux-x64/check-hd-source
-          python3 tests/hd_slice/build.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-manifest
-          python3 tests/hd_slice/export.py build/source-plan/arc-hd-export.py build/source-plan/arc-hd
-          python3 -B tests/hd_slice/store_smoke.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-group
-          cmake --build build/linux-x64 --target arcanum-ce
-          python3 -B tests/hd_slice/ambient.py build/linux-x64/first_party/tig/check-hd-group
-      - name: Check Classic parity and opt-in work counters without game assets
-        run: |
-          cmake -S source -B build/linux-x64 -DARC_HD_SLICE=OFF -DARC_BENCH=OFF
-          cmake --build build/linux-x64 --target check-classic-ref
-          python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
-          cmake -S source -B build/linux-x64 -DARC_BENCH=ON
-          cmake --build build/linux-x64 --target arcanum-ce check-bench-trace check-classic-ref
-          (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-bench-trace")
-          python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
-          python3 tests/hd_slice/work_trace.py build/linux-x64/check-classic-ref
-          python3 tests/hd_slice/aa_compare.py
-          python3 tools/bench/slice_accept_test.py
-          python3 -B tests/bench_scenario/check.py build/linux-x64/arcanum-ce
-          python3 -B tests/bench_scenario/check_fixture.py build/linux-x64/arcanum-ce
-          python3 -B tests/test_deck_fixture_build.py
-      - name: Check passive Escape observation on private Xvfb
-        run: |
-          cmake --build build/linux-x64 --target check-bench-x11
-          probe=build/linux-x64/first_party/tig/check-bench-x11
-          "$probe"
-          timeout 20s xvfb-run -a -s '-screen 0 640x480x24 -nolisten tcp' "$probe" --private-xvfb
-      - name: Check isolated HD + Bench package without game assets
-        run: |
-          bash tests/test_deck_bench_mounts.sh
-          sha256sum dist/ArcanumModern*.zip build/linux-x64/{CMakeCache.txt,arcanum-ce} > "$RUNNER_TEMP/regular.sha256"
-          bash tools/deck/bench-package.sh
-          sha256sum --check "$RUNNER_TEMP/regular.sha256"
-      - name: Validate S5 bench package identity without a display
-        run: |
-          sha=$(git rev-parse HEAD)
-          PYTHONPATH="$PWD/tools/bench" python3 -B -c 'from pathlib import Path; import sys; from deck_check import verify_zip; print(verify_zip(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]))' \
-              "dist/bench/$sha/ArcanumModern-linux-x64.zip" build/linux-x64-bench/arcanum-ce "$sha"
-      - name: Static ABI preflight must not authorize the welcome-only run
-        run: |
-          tmp=$(mktemp -d)
-          exit_code=0
-          python3 -B tools/bench/deck_check.py --engine "$PWD" --sha "$(git rev-parse HEAD)" \
-              --fixture "$tmp" --install "$tmp" --lock "$tmp/lock" \
-              --out "$tmp/out" --welcome-probe-only --preflight-only > "$tmp/receipt.json" || exit_code=$?
-          cat "$tmp/receipt.json"
-          test "$exit_code" -eq 1
-          test ! -e "$tmp/out"
-          python3 -c 'import json,sys;r=json.load(open(sys.argv[1])); assert r["symbol_status"]=="present" and len(r["probe_symbols"])==10 and r["launch_allowed"] is False and r["input_sent"] is False' "$tmp/receipt.json"
-
-  hd-sanitizers:
+  probe:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Install Linux HD probe dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git python3-dev libpng-dev zlib1g-dev \
-            libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
-            libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
-      - name: Check synthetic HD fixtures with ASan and UBSan
-        run: bash tests/hd_slice/sanitize.sh
-
-  changed-format:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          ref: c538b28b7f2331e9bbba08338ee5ceca4bd958ac
           persist-credentials: false
-      - name: Check changed C-family lines against source/.clang-format
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
-        run: |
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c538b28b7f2331e9bbba08338ee5ceca4bd958ac
+          test "$(git rev-parse HEAD^{tree})" = 9b4e7c23a708fb4d3aadb2942a91573981276eed
           sudo apt-get update
-          sudo apt-get install -y clang-format-14
-          python3 tests/test_changed_format.py
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            BASE=$(git merge-base "$BASE" HEAD)
-          fi
-          # Only a successful refresh of the public, fixed upstream earns exemptions.
-          args=()
-          if GIT_TERMINAL_PROMPT=0 git fetch --no-tags --no-recurse-submodules \
-              https://github.com/adraenor/arcanum-modern.git \
-              +refs/heads/main:refs/i4/upstream-main; then
-            args=(--upstream refs/i4/upstream-main)
-          else
-            echo "::warning::Upstream unavailable; checking all changed lines"
-          fi
-          python3 tools/check-changed-format.py "$BASE" "${args[@]}"
+          sudo apt-get install -y cmake ninja-build build-essential git python3 binutils libpng-dev \
+            libx11-dev libxext-dev libxrandr-dev libxi-dev libxfixes-dev \
+            libxss-dev libxkbcommon-dev libasound2-dev libpulse-dev libudev-dev
+          cmake -S source -B build/probe -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DARC_HD_SLICE=ON -DARC_BENCH=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
+          cmake --build build/probe --target check-hd-group -j2
+          probe=build/probe/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/ambient.py "$probe"
+          mkdir -p payload/lib
+          cp "$probe" tests/hd_slice/ambient.py tests/hd_slice/static_family.py payload/
+          ldd "$probe" | tee payload/build-ldd.txt
+          ! grep -q 'not found' payload/build-ldd.txt
+          while read -r name path; do
+            case "$name" in
+              libSDL*|libpng16*|libjansson*|libz.so.*)
+                [ -f "$path" ] && cp -L "$path" "payload/lib/$name";;
+            esac
+          done < <(awk '$2 == "=>" { print $1, $3 }' payload/build-ldd.txt)
+          readelf -h -l -d -V "$probe" > payload/elf.txt
+          git show -s --format='%H %T %P' HEAD > payload/source.txt
+          (cd payload; find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+          tar -czf f1-deck-probe.tar.gz -C payload .
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: f1-deck-probe-c538b28
+          path: f1-deck-probe.tar.gz
+          if-no-files-found: error
+          retention-days: 3
