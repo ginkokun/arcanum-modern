@@ -82,19 +82,25 @@ proof of effective runtime mounts.
 Tests from tools/bench:
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary test_s5_stationary_backend test_s5_stationary_podman
 
-## Effective tmpfs evidence and unresolved declaration
+## Declared and effective tmpfs evidence
 
-An asset-free rootless Podman 6.0.2 fixture on Deck showed the effective
-`/tmp` as `tmpfs` rooted at `/`, with `rw,nosuid,nodev,noexec,relatime`
-in the mount options, no propagation tag, and superblock options
-`rw,size=16384k,uid=1000,gid=1000,inode64,huge=advise`. The kernel check
-now admits only that closed option set (the four required VFS restriction
-flags are mandatory), and checks the requested capacity as exactly 16 MiB
-rather than the unit spelling. Unknown mount or superblock options refuse.
+An asset-free rootless Podman 6.0.2 fixture on Deck showed no `/tmp` row in
+`Mounts`. Its `HostConfig.Tmpfs["/tmp"]` declaration reported the five required
+options `rw,noexec,nosuid,nodev,size=16m` and the defaults `rprivate,tmpcopyup`.
+The driver requires that single HostConfig destination and all five options,
+and permits either of those two additional options only there, without
+duplicates. If a separate `Mounts` row reports `/tmp`, it must be a unique
+tmpfs row with exactly the five required options.
 
-That same fixture had no `/tmp` row in `Mounts`. Its
-`HostConfig.Tmpfs["/tmp"]` declaration appended `rprivate,tmpcopyup`.
-This spelling remains rejected by the existing exact-five declaration
-check; `/tmp` is not accepted using kernel evidence alone. This is not a
-successful device run of a reviewed M2 driver, and `--launch` remains
-blocked.
+The effective kernel mount in the fixture was `tmpfs` rooted at `/`, with
+`rw,nosuid,nodev,noexec,relatime` mount options, no propagation tag, and
+`rw,size=16384k,uid=1000,gid=1000,inode64,huge=advise` superblock options.
+The kernel check admits only that closed option set (the four required VFS
+flags are mandatory), and verifies exactly 16 MiB independent of size unit
+spelling. Acceptance requires both the declaration and effective checks.
+
+These were prerequisite observations, not a successful no-game fixture run
+of a reviewed M2 driver. Such a fixture must also record the number of
+entries in `/tmp` at command start as an observation, without a new launch
+criterion based on that count. No real device provider or fixture entry point
+is wired into this code. `--launch` remains blocked.

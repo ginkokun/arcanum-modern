@@ -43,8 +43,7 @@ class Podman(unittest.TestCase):
         import copy
         for bad in ({}, {"/tmp":"rw,noexec,nosuid,nodev,size=32m"},
                     {"/tmp":"rw,noexec,nosuid,nodev,size=16m","/other":"rw"},
-                    {"/tmp":"rw,exec,nosuid,nodev,size=16m"},
-                    {"/tmp":"rw,noexec,nosuid,nodev,size=16m,rprivate,tmpcopyup"}):
+                    {"/tmp":"rw,exec,nosuid,nodev,size=16m"}):
             with self.subTest(bad=bad), self.assertRaises(Blocked):
                 d = copy.deepcopy(doc)
                 d["HostConfig"]["Tmpfs"] = bad
@@ -52,7 +51,6 @@ class Podman(unittest.TestCase):
         alt = copy.deepcopy(doc)
         alt["Mounts"].append(dict(Destination="/tmp",Type="tmpfs",
                                   Options=["rw","noexec","nosuid","nodev","size=16m"]))
-        del alt["HostConfig"]["Tmpfs"]
         verify_owned_mounts(alt,**kw)
         alt["Mounts"][-1]["Options"].remove("noexec")
         with self.assertRaises(Blocked):
@@ -64,6 +62,57 @@ class Podman(unittest.TestCase):
         doc["Mounts"].append(m("/private","/owned",True))
         with self.assertRaises(Blocked):
             verify_owned_mounts(doc,**kw)
+
+    def test_host_tmpfs_one_exact_destination_and_observed_defaults(self):
+        doc, kw, _, _ = self._declared_doc()
+        required = ["rw", "noexec", "nosuid", "nodev", "size=16m"]
+        for extras in ([], ["rprivate"], ["tmpcopyup"], ["rprivate", "tmpcopyup"]):
+            with self.subTest(extras=extras):
+                doc["HostConfig"]["Tmpfs"] = {"/tmp": ",".join(required + extras)}
+                verify_owned_mounts(doc, **kw)
+
+        for flag in ("rshared", "shared", "rslave", "slave", "private", "unbindable", "runbindable",
+                     "exec", "suid", "dev", "size=32m", "size=16m", "rw", "noexec", "unlisted"):
+            with self.subTest(flag=flag), self.assertRaises(Blocked):
+                doc["HostConfig"]["Tmpfs"] = {"/tmp": ",".join(required + [flag])}
+                verify_owned_mounts(doc, **kw)
+        for missing in required:
+            with self.subTest(missing=missing), self.assertRaises(Blocked):
+                doc["HostConfig"]["Tmpfs"] = {"/tmp": ",".join(opt for opt in required if opt != missing)}
+                verify_owned_mounts(doc, **kw)
+        for bad in (required[:-1] + ["size=32m"], required + ["rprivate", "rprivate"],
+                    required + ["tmpcopyup", "tmpcopyup"]):
+            with self.subTest(bad=bad), self.assertRaises(Blocked):
+                doc["HostConfig"]["Tmpfs"] = {"/tmp": ",".join(bad)}
+                verify_owned_mounts(doc, **kw)
+
+    def test_supplemental_tmpfs_must_be_exact_and_cannot_replace_host_declaration(self):
+        doc, kw, _, _ = self._declared_doc()
+        required = ["rw", "noexec", "nosuid", "nodev", "size=16m"]
+        entry = dict(Destination="/tmp", Type="tmpfs", Options=required)
+        doc["Mounts"].append(entry)
+        doc["HostConfig"]["Tmpfs"] = {"/tmp": ",".join(required + ["rprivate", "tmpcopyup"])}
+        verify_owned_mounts(doc, **kw)
+        for extra in ("rprivate", "tmpcopyup", "runbindable", "noexec", "size=16m"):
+            with self.subTest(extra=extra), self.assertRaises(Blocked):
+                entry["Options"] = required + [extra]
+                verify_owned_mounts(doc, **kw)
+        entry["Options"] = required
+        entry["Type"] = "bind"
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(doc, **kw)
+        entry["Type"] = "tmpfs"
+        doc["Mounts"].append(dict(entry))
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(doc, **kw)
+        doc["Mounts"].pop()
+        for bad in (None, {}, {"/elsewhere": ",".join(required)}):
+            with self.subTest(host=bad), self.assertRaises(Blocked):
+                doc["HostConfig"]["Tmpfs"] = bad
+                verify_owned_mounts(doc, **kw)
+        del doc["HostConfig"]["Tmpfs"]
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(doc, **kw)
 
     def test_game_source_is_bound_to_matching_initialized_container(self):
         doc, kw, mount, _ = self._declared_doc()

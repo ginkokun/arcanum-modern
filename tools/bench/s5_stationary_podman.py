@@ -83,17 +83,20 @@ def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenar
         "/run/host-xauth": (str(xauth), False),
     }
     tmpfs_opts = {"rw", "noexec", "nosuid", "nodev", "size=16m"}
-    def exact_tmpfs(value):
+
+    def exact_tmpfs(value, *, host_declaration=False):
         if type(value) is str:
             value = value.split(",")
-        require(type(value) is list and all(type(v) is str for v in value)
-                and len(value) == len(tmpfs_opts) and set(value) == tmpfs_opts)
-    host = doc["HostConfig"]
-    host_tmpfs = host.get("Tmpfs")
-    if host_tmpfs is not None:
-        require(type(host_tmpfs) is dict and set(host_tmpfs) <= {"/tmp"})
-        if "/tmp" in host_tmpfs:
-            exact_tmpfs(host_tmpfs["/tmp"])
+        require(type(value) is list and all(type(v) is str for v in value))
+        found = set(value)
+        # 6.0.2 reports these defaults in HostConfig.Tmpfs only. Keep the
+        # complete required set and reject duplicate or unfamiliar options.
+        allowed = tmpfs_opts | ({"rprivate", "tmpcopyup"} if host_declaration else set())
+        require(len(value) == len(found) and tmpfs_opts <= found <= allowed)
+
+    host_tmpfs = doc["HostConfig"].get("Tmpfs")
+    require(type(host_tmpfs) is dict and set(host_tmpfs) == {"/tmp"})
+    exact_tmpfs(host_tmpfs["/tmp"], host_declaration=True)
     mounts = doc.get("Mounts")
     require(type(mounts) is list)
     seen = set()
@@ -101,7 +104,7 @@ def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenar
         require(type(mount) is dict)
         dest = mount.get("Destination")
         if dest == "/tmp":
-            # Depending on Podman, tmpfs may appear here or only in HostConfig.
+            # HostConfig.Tmpfs is required; any supplemental row stays exact-five.
             require(dest not in seen and mount.get("Type") == "tmpfs")
             exact_tmpfs(mount.get("Options"))
             seen.add(dest)
@@ -113,7 +116,7 @@ def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenar
         else:
             require(mount.get("Source") == src and mount.get("RW") is rw)
         seen.add(dest)
-    require(set(declared) <= seen and ("/tmp" in seen or "/tmp" in (host_tmpfs or {})))
+    require(set(declared) <= seen)
 
 
 class PrivateLog:
