@@ -158,10 +158,13 @@ typedef struct { int64_t tile; int offset_x, offset_y; } FixtureState;
 typedef struct { int unused; } BenchPathTrace;
 typedef struct { FixtureState last; BenchPathTrace preview; bool saved, save_invoked; } FixtureBuild;
 typedef struct { int unused; } RouteProbe;
+typedef struct { int unused; } RouteControl;
 static BenchPathTrace path_bench_trace_latest(void) { return (BenchPathTrace){0}; }
 static void path_bench_trace_end(void) {}
 static void fixture_trace_json(const BenchPathTrace* trace) { (void)trace; }
 static bool route_probe_valid_stop(const char* reason) { (void)reason; return false; }
+static const char* route_control_step(RouteControl* control, const FixtureState* st, uint64_t now, uint64_t deadline, bool* done)
+{ (void)control;(void)st;(void)now;(void)deadline;(void)done;return "unexpected_control"; }
 static const char* route_probe_state_reason(const RouteProbe* probe, const FixtureState* st)
 { (void)probe; (void)st; return NULL; }
 typedef struct {

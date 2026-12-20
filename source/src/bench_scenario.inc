@@ -20,6 +20,7 @@ static uint64_t scenario_now(void);
 
 #include "bench_scenario_fixture.inc"
 #include "bench_scenario_route_probe.inc"
+#include "bench_scenario_route_control.inc"
 
 typedef struct {
     BenchScenarioCounts graphics;
@@ -31,7 +32,7 @@ typedef struct {
 
 static struct {
     ScenarioPlan plan;
-    bool enabled, load_started, started, completed, phase_active, fixture_build, route_probe;
+    bool enabled, load_started, started, completed, phase_active, fixture_build, route_probe, route_control;
     const char* error;
     char sha[65];
     uint64_t started_at, deadline, until, menu_generation;
@@ -40,6 +41,7 @@ static struct {
     ScenarioAlign align;
     FixtureBuild fixture;
     RouteProbe probe;
+    RouteControl control;
     char fixture_token[65];
     SDL_Window* window;
     SDL_DisplayID display;
@@ -79,6 +81,7 @@ static bool scenario_file(const char* path)
     if ((off_t)size != status.st_size) return false;
     bool parsed = scenario.fixture_build ? scenario_fixture_parse(bytes, size, &scenario.plan)
         : scenario.route_probe           ? scenario_route_probe_parse(bytes, size, &scenario.plan)
+        : scenario.route_control         ? scenario_route_control_parse(bytes, size, &scenario.plan, &scenario.control.hold_ns)
                                          : scenario_parse(bytes, size, &scenario.plan);
     if (!parsed) return false;
     rw_sha256(bytes, size, digest);
@@ -104,16 +107,24 @@ static bool scenario_begin(int argc, char** argv)
     const char* path = getenv("ARC_BENCH_SCENARIO");
     const char* fixture_mode = getenv("ARC_BENCH_FIXTURE_BUILD");
     const char* probe_mode = getenv("ARC_BENCH_ROUTE_PROBE");
-    const char* fixture_map = (fixture_mode || probe_mode) ? getenv("ARC_BENCH_FIXTURE_SEED_MAP") : NULL;
-    if (!path && !fixture_mode && !probe_mode) return true;
+    const char* control_mode = getenv("ARC_BENCH_ROUTE_CONTROL");
+    const char* fixture_map = (fixture_mode || probe_mode || control_mode) ? getenv("ARC_BENCH_FIXTURE_SEED_MAP") : NULL;
+    if (!path && !fixture_mode && !probe_mode && !control_mode) return true;
     scenario.enabled = true;
     scenario.fixture_build = fixture_mode != NULL;
     scenario.route_probe = probe_mode != NULL;
+    scenario.route_control = control_mode != NULL;
     uint64_t start = scenario_now();
     scenario.started_at = start;
     scenario.deadline = start + UINT64_C(120000000000);
     if (!start)
         scenario.error = "monotonic_clock_unavailable";
+    else if (scenario.route_control
+        && (scenario.route_probe || scenario.fixture_build || strcmp(control_mode, "1") || !path
+            || strcmp(path, "/run/bench-scenario") || getenv("ARC_BENCH_FIXTURE_TOKEN") || !fixture_map
+            || !scenario_number(&fixture_map, &scenario.probe.expected_map) || *fixture_map
+            || scenario.probe.expected_map <= 0))
+        scenario.error = "route_control_owned_entry_required";
     else if (scenario.route_probe
         && (scenario.fixture_build || strcmp(probe_mode, "1") || !path || strcmp(path, "/run/bench-scenario")
             || getenv("ARC_BENCH_FIXTURE_TOKEN") || !fixture_map
@@ -138,11 +149,11 @@ static bool scenario_begin(int argc, char** argv)
     else {
         if (scenario.fixture_build)
             memcpy(scenario.fixture_token, getenv("ARC_BENCH_FIXTURE_TOKEN"), sizeof(scenario.fixture_token));
-        if (scenario.route_probe && !scenario_crash_install()) {
-            scenario.error = "route_probe_crash_report_unavailable";
+        if ((scenario.route_probe || scenario.route_control) && !scenario_crash_install()) {
+            scenario.error = scenario.route_control ? "route_control_crash_report_unavailable" : "route_probe_crash_report_unavailable";
             return false;
         }
-        if (scenario.fixture_build || scenario.route_probe)
+        if (scenario.fixture_build || scenario.route_probe || scenario.route_control)
             modern_autosave_bench_fixture_arm();
         bench_scenario_arm(scenario_before_load);
     }
@@ -156,8 +167,9 @@ static bool scenario_ok(void)
         scenario.error = "own_window_lost_focus";
     else if (bench_scenario_interrupted())
         scenario.error = "unexpected_input_or_close";
-    else if ((scenario.fixture_build || scenario.route_probe) && modern_autosave_bench_fixture_requested() && !scenario.error)
-        scenario.error = scenario.route_probe ? "route_probe_autosave_requested" : "fixture_autosave_requested";
+    else if ((scenario.fixture_build || scenario.route_probe || scenario.route_control)
+        && modern_autosave_bench_fixture_requested() && !scenario.error)
+        scenario.error = scenario.fixture_build ? "fixture_autosave_requested" : "route_probe_autosave_requested";
     else if ((!now || now >= scenario.deadline) && !scenario.error)
         scenario.error = "time_limit";
     return !scenario.error;
@@ -206,8 +218,10 @@ static bool scenario_mode(void)
         scenario.hz = mode->refresh_rate;
         printf("%s {\"event\":\"identity\",\"build_sha\":\"%s\",\"scenario_sha256\":\"%s\","
                "\"driver\":\"x11\",\"mode\":[3440,1440,%.9g],\"window\":[3440,1440]}\n",
-            scenario.route_probe ? "ARC_ROUTE_PROBE" : scenario.fixture_build ? "ARC_FIXTURE"
-                                                                              : "ARC_SCENARIO",
+            scenario.route_control ? "ARC_ROUTE_CONTROL"
+            : scenario.route_probe ? "ARC_ROUTE_PROBE"
+            : scenario.fixture_build ? "ARC_FIXTURE"
+                                    : "ARC_SCENARIO",
             ARC_BENCH_SCENARIO_SHA, scenario.sha, (double)scenario.hz);
         fflush(stdout);
     }
@@ -229,27 +243,34 @@ static bool scenario_before_load(void)
     scenario.load_started = true;
     scenario_sample(&scenario.before);
     scenario.menu_generation = scenario.before.graphics.generation;
-    if (!scenario.fixture_build && !scenario.route_probe) scenario_emit_boundary("step_start", "load", &scenario.before);
+    if (!scenario.fixture_build && !scenario.route_probe && !scenario.route_control)
+        scenario_emit_boundary("step_start", "load", &scenario.before);
     return true;
 }
 
 void bench_scenario_dialog_started(int script, int64_t pc_obj, int64_t npc_obj)
 {
-    if (!scenario.route_probe || !scenario.load_started) return;
+    if ((!scenario.route_probe && !scenario.route_control) || !scenario.load_started) return;
+    if (scenario.route_control && !scenario.error)
+        scenario.error = "route_probe_dialog";
     const uint64_t now = scenario_now();
     const uint64_t elapsed_ms = now >= scenario.started_at
         ? (now - scenario.started_at) / UINT64_C(1000000)
         : 0;
-    route_probe_dialog_record(script, obj_field_int64_get(pc_obj, OBJ_F_LOCATION),
+    route_probe_dialog_record(scenario.route_control ? "ARC_ROUTE_CONTROL" : "ARC_ROUTE_PROBE",
+        script, obj_field_int64_get(pc_obj, OBJ_F_LOCATION),
         obj_field_int64_get(npc_obj, OBJ_F_LOCATION), elapsed_ms);
 }
 
 /* Not a terminal receipt: teardown may itself fail after this breadcrumb. */
 static void scenario_route_teardown(void)
 {
-    if (!scenario.route_probe) return;
-    printf("ARC_ROUTE_PROBE {\"event\":\"teardown\",\"completed\":%s,\"reason\":\"%s\"}\n",
-        scenario.completed ? "true" : "false",
+    if (!scenario.route_probe && !scenario.route_control) return;
+    if (scenario.route_control && scenario.completed && !scenario.error && scenario_ok() && !scenario_mode())
+        scenario.error = "window_mode_changed";
+    const bool complete = scenario.completed && (!scenario.route_control || !scenario.error);
+    printf("%s {\"event\":\"teardown\",\"completed\":%s,\"reason\":\"%s\"}\n",
+        scenario.route_control ? "ARC_ROUTE_CONTROL" : "ARC_ROUTE_PROBE", complete ? "true" : "false",
         scenario.error ? scenario.error : scenario.completed ? "end"
                                                              : "main_loop_exit");
     fflush(stdout);
@@ -261,6 +282,17 @@ static int scenario_exit(void)
     uint64_t keys, buttons;
     bench_scenario_inputs(&keys, &buttons);
     if (scenario.completed) scenario_ok();
+    if (scenario.route_control) {
+        const bool complete = scenario.completed && !scenario.error && !keys && !buttons;
+        printf("ARC_ROUTE_CONTROL {\"event\":\"exit\",\"outcome\":\"%s\",\"reason\":\"%s\","
+               "\"keyboard\":%" PRIu64 ",\"mouse_buttons\":%" PRIu64 ",\"save_invoked\":false}\n",
+            complete ? "route_control_idle" : "invalid",
+            complete ? "end" : scenario.error ? scenario.error
+                                              : "route_control_engine_exited_early",
+            keys, buttons);
+        fflush(stdout);
+        return complete ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (scenario.route_probe) {
         path_bench_trace_end();
         const bool complete = scenario.completed && !scenario.error && !keys && !buttons;
@@ -333,7 +365,7 @@ static bool scenario_tick(void)
     ScenarioSample now;
     scenario_sample(&now);
     FixtureState route_state;
-    if (scenario.route_probe) {
+    if (scenario.route_probe || scenario.route_control) {
         if (!fixture_state(&route_state)) {
             scenario.error = "route_probe_wrong_owner";
             return false;
@@ -353,7 +385,8 @@ static bool scenario_tick(void)
             return false;
         }
         scenario.base = now;
-        if (!scenario.fixture_build && !scenario.route_probe) scenario_emit_boundary("step_end", "load", &now);
+        if (!scenario.fixture_build && !scenario.route_probe && !scenario.route_control)
+            scenario_emit_boundary("step_end", "load", &now);
         scenario.index = 1;
         scenario.started = true;
     }
@@ -362,6 +395,10 @@ static bool scenario_tick(void)
         return false;
     }
 
+    if (scenario.route_control) {
+        scenario.error = route_control_step(&scenario.control, &route_state, scenario_now(), scenario.deadline, &scenario.completed);
+        return !scenario.error && !scenario.completed;
+    }
     if (scenario.route_probe) {
         const char* problem = route_probe_step(&scenario.probe, &route_state, &now.graphics, scenario_now(), scenario.deadline, &scenario.completed);
         if (!scenario.error) scenario.error = problem;

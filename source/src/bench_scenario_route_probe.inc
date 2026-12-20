@@ -93,12 +93,12 @@ static const char* route_probe_state_reason(const RouteProbe* probe, const Fixtu
     return NULL;
 }
 
-static void route_probe_dialog_record(int script, int64_t pc_tile, int64_t npc_tile, uint64_t elapsed_ms)
+static void route_probe_dialog_record(const char* prefix, int script, int64_t pc_tile, int64_t npc_tile, uint64_t elapsed_ms)
 {
-    printf("ARC_ROUTE_PROBE {\"event\":\"dialog_started\",\"script\":%d,"
+    printf("%s {\"event\":\"dialog_started\",\"script\":%d,"
            "\"pc_tile\":[%" PRId64 ",%" PRId64 "],\"npc_tile\":[%" PRId64 ",%" PRId64 "],"
            "\"elapsed_ms\":%" PRIu64 "}\n",
-        script, LOCATION_GET_X(pc_tile), LOCATION_GET_Y(pc_tile),
+        prefix, script, LOCATION_GET_X(pc_tile), LOCATION_GET_Y(pc_tile),
         LOCATION_GET_X(npc_tile), LOCATION_GET_Y(npc_tile), elapsed_ms);
     fflush(stdout);
 }

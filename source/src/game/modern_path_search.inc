@@ -61,7 +61,8 @@ static void path_trace_log(PathCreateInfo* info,int result,tig_duration_t elapse
 #ifdef ARC_BENCH_SCENARIO_LINUX
     const int saved_errno = errno;
     const char* route_log = getenv("ARC_BENCH_ROUTE_PROBE");
-    const bool private_log = route_log && !strcmp(route_log, "1");
+    const char* control_log = getenv("ARC_BENCH_ROUTE_CONTROL");
+    const bool private_log = (route_log && !strcmp(route_log, "1")) || (control_log && !strcmp(control_log, "1"));
     FILE* log = fopen(private_log ? "/private/route-diagnostics/pathfinding.log" : "ArcanumModern/pathfinding.log", "ab+");
 #else
     int saved_errno=errno;FILE* log=fopen("ArcanumModern/pathfinding.log","ab+");

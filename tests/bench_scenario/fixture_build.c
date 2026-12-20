@@ -230,6 +230,7 @@ static bool gamelib_save(const char* slot, const char* label)
 /* PARSER */
 /* BUILD */
 /* ROUTE */
+/* CONTROL */
 
 static const char* token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -300,7 +301,59 @@ static void readiness_cases(int64_t before, uint64_t sec)
     probe.expected_map = 15;
     assert(fixture_state(&snapshot));
     assert(!strcmp(route_probe_state_reason(&probe, &snapshot), "route_probe_wrong_map"));
-    route_probe_dialog_record(17, LOCATION_MAKE(61, 62), LOCATION_MAKE(71, 72), 1234);
+    route_probe_dialog_record("ARC_ROUTE_PROBE", 17, LOCATION_MAKE(61, 62), LOCATION_MAKE(71, 72), 1234);
+}
+
+static void control_cases(int64_t before, uint64_t sec)
+{
+    ScenarioPlan plan = { .count = 9 };
+    uint64_t hold = 0;
+    const char* good = "load\nstill 30\nstill 30\nend\n";
+    assert(scenario_route_control_parse((const unsigned char*)good, strlen(good), &plan, &hold));
+    assert(plan.count == 4 && hold == 60 * sec);
+    const char* wrong[] = {
+        ROUTE_PROBE_SCENARIO, FIXTURE_SCENARIO_TEXT,
+        "load\nstill 3\nalign 244272 -3487068\nend\n",
+        "load\nstill 3\npan 1 1\nend\n",
+        "load\nstill 30\nstill 31\nend\n",
+        "load\nstill 1\nstill 1\nstill 1\nend\n",
+        "load\nstill 0\nend\n", "load\nend\n",
+    };
+    for (size_t i = 0; i < SDL_arraysize(wrong); ++i) {
+        assert(!scenario_route_control_parse((const unsigned char*)wrong[i], strlen(wrong[i]), &plan, &hold));
+        assert(plan.count == 4 && hold == 60 * sec);
+    }
+    const int orders = walk_count, saves = save_count;
+    const int previews = preview_ordinal;
+    RouteControl control = { .hold_ns = hold };
+    FixtureState s;
+    bool complete = false;
+    state(before + 1, 242860, -3487680, false);
+    assert(fixture_state(&s));
+    assert(!strcmp(route_control_step(&control, &s, sec, 120 * sec, &complete), "route_control_wrong_seed"));
+    state(before, 242860, -3487680, false);
+    assert(fixture_state(&s));
+    assert(!route_control_step(&control, &s, sec, 120 * sec, &complete) && !complete);
+    assert(!route_control_step(&control, &s, 61 * sec - 1, 120 * sec, &complete) && !complete);
+    assert(!strcmp(route_control_step(&control, &s, 120 * sec, 120 * sec, &complete), "time_limit"));
+
+    s.tile++;
+    assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_tile_changed") && !complete);
+    s.tile--;
+    s.offset_x++;
+    assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_tile_changed") && !complete);
+    s.offset_x--;
+    s.origin_x++;
+    assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_origin_changed") && !complete);
+    s.origin_x--;
+    s.goal = true;
+    assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_active_goal") && !complete);
+    s.goal = false;
+    s.actor++;
+    assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_world_changed") && !complete);
+    s.actor--;
+    assert(!route_control_step(&control, &s, 61 * sec, 120 * sec, &complete) && complete);
+    assert(walk_count == orders && save_count == saves && preview_ordinal == previews);
 }
 
 int main(void)
@@ -341,6 +394,7 @@ int main(void)
     const int64_t before = LOCATION_MAKE(90226, 84176),
                   target = LOCATION_MAKE(90228, 84144);
     readiness_cases(before, sec);
+    control_cases(before, sec);
     FixtureBuild b = { .expected_map = 15 };
     bool completed = false;
     state(before, 242860, -3487680, false);
