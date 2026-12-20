@@ -353,6 +353,24 @@ def read_provenance(root, module, slot, backup, stamp, started, finished, ops):
 
 def verify(original, copied, install, archive, candidate_sha, started, finished, approved, *, historical=False):
     """No mutation or execution. Return only counts, verdicts and normalized hashes."""
+    def modules(original_manifest):
+        need(blob(lookup(copied, "SHA256SUMS"), 1024 * 1024) == original_manifest, "copied_manifest_changed")
+        return lookup(copied, "modules", want_directory=True)
+
+    return _verify(original, modules, install, archive, candidate_sha, started, finished, approved, historical)
+
+
+def classify_stationary_copy(original, copied_modules, install, archive, candidate_sha, started, finished, approved):
+    """Read-only classification of a retained modules tree, not stationary acceptance.
+
+    Only the approved original supplies SHA256SUMS. The caller supplies the
+    already identified retained modules root and the exact candidate inputs.
+    """
+    return _verify(original, lambda _manifest: copied_modules,
+                   install, archive, candidate_sha, started, finished, approved, False)
+
+
+def _verify(original, modules, install, archive, candidate_sha, started, finished, approved, historical):
     result = {"valid": False, "original_verified": False, "pinned_copied": 0}
     try:
         need(type(started) is int and type(finished) is int and 0 < started <= finished
@@ -360,49 +378,54 @@ def verify(original, copied, install, archive, candidate_sha, started, finished,
         overlays = check_overlay(install, archive, candidate_sha) if historical else None
         original_manifest, original_paths, module, slot, slot_files = fixture(original, approved)
         result["original_verified"] = True
-        need(blob(lookup(copied, "SHA256SUMS"), 1024 * 1024) == original_manifest, "copied_manifest_changed")
-        copied_modules = lookup(copied, "modules", want_directory=True)
-        files, folders = tree(copied_modules)
-        files = {"modules/" + item for item in files}
-        for path, want in original_paths.items():
-            need(path in files and sha(lookup(copied, path), MAX_SAVE) == want, "copied_slot_missing_or_changed")
-            result["pinned_copied"] += 1
-        extra = files - original_paths.keys()
-        result["generated_files"] = len(extra)
-        world_path = f"modules/{module}/WorldUpdates"
-        if not extra:
-            need(folders == {module}, "unexpected_copy_directory")
-            need(not historical, "historical_backup_missing")
-            result.update(valid=True, backup=False, normalized=normalized(["unchanged"]))
-            return result
-        prefix = world_path + "/"
-        need(all(p.startswith(prefix) for p in extra), "unexpected_copy_file")
-        world = lookup(copied, world_path, want_directory=True)
-        children = {name[len(prefix):] for name in extra}
-        roots = {item.split("/")[0] for item in children} - {"updates.log"}
-        need(len(roots) == 1, "expected_one_worldupdates_backup")
-        backup = roots.pop()
-        match = re.fullmatch(f"before-{re.escape(slot)}-([0-9]{{1,12}})-([1-9][0-9]{{0,9}})", backup)
-        need(match is not None and int(match.group(2)) <= 2**32 - 1, "wrong_backup_slot_or_name")
-        stamp = clock(match.group(1), started, finished)
-        need("updates.log" in children, "worldupdates_backup_log_missing")
-        if overlays is None:
-            overlays = check_overlay(install, archive, candidate_sha)
-        expected, ops, active = approved_sources(install, module)
-        need(active > 0, "no_trusted_active_packages")
-        comparable = slot_files | expected
-        expected_members = {backup + "/" + name for name in comparable} | {backup + "/README.txt", "updates.log"}
-        need(children == expected_members, "unexpected_or_missing_backup_members")
-        all_dirs = parents(files)
-        need({"modules/" + name for name in folders} == all_dirs - {"modules"}, "unexpected_copy_directory")
-        for path, want in comparable.items():
-            need(sha(lookup(world, backup + "/" + path), MAX_SAVE) == want, "backup_content_digest_mismatch")
-        outcomes = read_provenance(world, module, slot, backup, stamp, started, finished, ops)
-        result.update(valid=True, backup=True, log_present=True, active_packages=active,
-                      matched_overlay_members=overlays, recorded_operations=len(outcomes),
-                      normalized=normalized({"members": comparable, "operations": outcomes, "log_present": True}))
+        _verify_modules(result, modules(original_manifest), original_paths, module, slot, slot_files,
+                        install, archive, candidate_sha, started, finished, historical, overlays)
     except CopyError as error:
         result["reason"] = str(error)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RuntimeError, BadZipFile, EOFError, OverflowError):
         result["reason"] = "unreadable_or_invalid_copy_evidence"
     return result
+
+
+def _verify_modules(result, copied_modules, original_paths, module, slot, slot_files,
+                    install, archive, candidate_sha, started, finished, historical, overlays):
+    files, folders = tree(copied_modules)
+    files = {"modules/" + item for item in files}
+    for path, want in original_paths.items():
+        need(path in files and sha(lookup(copied_modules, path.removeprefix("modules/")), MAX_SAVE) == want,
+             "copied_slot_missing_or_changed")
+        result["pinned_copied"] += 1
+    extra = files - original_paths.keys()
+    result["generated_files"] = len(extra)
+    world_path = f"modules/{module}/WorldUpdates"
+    if not extra:
+        need(folders == {module}, "unexpected_copy_directory")
+        need(not historical, "historical_backup_missing")
+        result.update(valid=True, backup=False, normalized=normalized(["unchanged"]))
+        return
+    prefix = world_path + "/"
+    need(all(p.startswith(prefix) for p in extra), "unexpected_copy_file")
+    world = lookup(copied_modules, f"{module}/WorldUpdates", want_directory=True)
+    children = {name[len(prefix):] for name in extra}
+    roots = {item.split("/")[0] for item in children} - {"updates.log"}
+    need(len(roots) == 1, "expected_one_worldupdates_backup")
+    backup = roots.pop()
+    match = re.fullmatch(f"before-{re.escape(slot)}-([0-9]{{1,12}})-([1-9][0-9]{{0,9}})", backup)
+    need(match is not None and int(match.group(2)) <= 2**32 - 1, "wrong_backup_slot_or_name")
+    stamp = clock(match.group(1), started, finished)
+    need("updates.log" in children, "worldupdates_backup_log_missing")
+    if overlays is None:
+        overlays = check_overlay(install, archive, candidate_sha)
+    expected, ops, active = approved_sources(install, module)
+    need(active > 0, "no_trusted_active_packages")
+    comparable = slot_files | expected
+    expected_members = {backup + "/" + name for name in comparable} | {backup + "/README.txt", "updates.log"}
+    need(children == expected_members, "unexpected_or_missing_backup_members")
+    all_dirs = parents(files)
+    need({"modules/" + name for name in folders} == all_dirs - {"modules"}, "unexpected_copy_directory")
+    for path, want in comparable.items():
+        need(sha(lookup(world, backup + "/" + path), MAX_SAVE) == want, "backup_content_digest_mismatch")
+    outcomes = read_provenance(world, module, slot, backup, stamp, started, finished, ops)
+    result.update(valid=True, backup=True, log_present=True, active_packages=active,
+                  matched_overlay_members=overlays, recorded_operations=len(outcomes),
+                  normalized=normalized({"members": comparable, "operations": outcomes, "log_present": True}))
