@@ -34,21 +34,23 @@ static RouteControlGoals route_control_goals(int64_t actor)
         }
         const AnimRunInfo* run = &anim_run_info[slot];
         const int root = run->goals[0].type;
-        // The M5 diagnostic's fidget query tests the first root against
-        // AG_ANIM_FIDGET, whose goal node has no aliases.
-        if (previous == -1) sample.fidget = root == AG_ANIM_FIDGET;
         previous = slot;
         if (root < 0 || root >= ANIM_GOAL_MAX || !anim_goal_nodes[root]) {
             sample.blocked = true;
             break;
         }
         if (anim_goal_nodes[root]->field_8) continue;
-        sample.counted = true;
+        // Preserve the first counted goal as the diagnostic even if a
+        // later slot is what stops the hold. The exemption still scans all.
+        if (!sample.counted) {
+            sample.goal_type = root;
+            sample.fidget = root == AG_ANIM_FIDGET;
+            sample.counted = true;
+        }
         const int step = run->current_goal;
         if (root != AG_ANIM_FIDGET || run->anim_obj != actor || run->id.slot_num != slot
             || step < 0 || (size_t)step >= SDL_arraysize(run->goals)
             || run->cur_stack_data != &run->goals[step] || run->goals[step].type != AG_ANIM_FIDGET) {
-            sample.goal_type = root;
             sample.blocked = true;
             break;
         }
