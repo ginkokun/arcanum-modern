@@ -13,6 +13,10 @@ from s5_stationary import Blocked, Result
 _ESCAPE = re.compile(r"\\([0-3][0-7]{2})")
 
 
+class OverlayUpperMismatch(Blocked):
+    """The otherwise valid mount table names a different explicit upperdir."""
+
+
 def require(ok):
     if not ok:
         raise Blocked(Result.PREFLIGHT)
@@ -158,8 +162,8 @@ def verify_mountinfo(table: str, *, run: Path, install: Path,
     lower = game.superblock.get("lowerdir")
     require(lower == str(install) and ":" not in lower
             and not {"lowerdir+", "datadir", "datadir+"} & game.superblock.keys())
-    require(all(game.superblock.get(key) == str(path) for key, path in (
-        ("upperdir", upper), ("workdir", work))))
+    observed_upper = game.superblock.get("upperdir")
+    require(observed_upper and game.superblock.get("workdir") == str(work))
     require(modules.writable)
     _verify_kernel_tmpfs(tmp)
     for row in rows:
@@ -167,3 +171,5 @@ def verify_mountinfo(table: str, *, run: Path, install: Path,
             continue
         require(len(by_target[row.target]) == 1)
         require(runtime_writable.get(row.target) == (row.fs, row.source, row.root))
+    if observed_upper != str(upper):
+        raise OverlayUpperMismatch(Result.PREFLIGHT)

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from s5_stationary import Blocked, Result
-from s5_stationary_mountinfo import verify_mountinfo
+from s5_stationary_mountinfo import OverlayUpperMismatch, verify_mountinfo
 
 
 def escape(path):
@@ -81,6 +81,18 @@ class MountinfoTests(unittest.TestCase):
     def test_overlay_exposes_root_not_subtree(self):
         self.rows[1] = self.rows[1].replace("0:43 / /game", "0:43 /subdir /game")
         self.refused()
+
+    def test_wrong_upper_reason_requires_every_other_kernel_check(self):
+        self.rows[1] = self.rows[1].replace(escape(self.run / "game-upper"),
+                                           escape(self.run / "wrong-upper"))
+        with self.assertRaises(OverlayUpperMismatch) as wrong:
+            self.check()
+        self.assertEqual(wrong.exception.result, Result.PREFLIGHT)
+        self.assertEqual(wrong.exception.args, (Result.PREFLIGHT,))
+        self.rows[-1] = self.rows[-1].replace("ro,relatime", "rw,relatime")
+        with self.assertRaises(Blocked) as unrelated:
+            self.check()
+        self.assertIs(type(unrelated.exception), Blocked)
 
     def test_duplicate_game_mount(self):
         self.rows.append(self.rows[1].replace("20 ", "26 ", 1))

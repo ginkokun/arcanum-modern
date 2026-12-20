@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import s5_stationary_mount_fixture as fixture
 from s5_stationary import Blocked, Result
+from s5_stationary_mountinfo import OverlayUpperMismatch
 
 
 class Child:
@@ -17,10 +18,11 @@ class Child:
 
 class FakeTransport:
     def __init__(self, guard, *, read_process, early=False, skip_negative_gate=False,
-                 lower_write=False, cleanup_fail=False):
+                 lower_write=False, cleanup_fail=False, unrelated_refusal=False):
         self.guard, self.read = guard, read_process
         self.early, self.skip = early, skip_negative_gate
         self.lower_write, self.cleanup_fail = lower_write, cleanup_fail
+        self.unrelated_refusal = unrelated_refusal
 
     def launch(self, argv, *, log, deadline, verify, install, run):
         if self.early:
@@ -28,7 +30,9 @@ class FakeTransport:
         self.read(99, with_mounts=True)
         wrong = f"upperdir={run/'wrong-upper'}" in ",".join(argv)
         if wrong and not self.skip:
-            raise Blocked(Result.PREFLIGHT)
+            if self.unrelated_refusal:
+                raise Blocked(Result.PREFLIGHT)
+            raise OverlayUpperMismatch(Result.PREFLIGHT)
         child = self.guard.attach_podman("owned", log)
         (run / "game-upper/authored-canary.txt").write_bytes(fixture.CANARY)
         if self.lower_write:
@@ -83,6 +87,19 @@ class FixtureTests(unittest.TestCase):
     def test_early_failure_does_not_count_as_negative_pass(self):
         with self.assertRaises(Blocked):
             self.simulate(wrong=True, early=True)
+
+    def test_unrelated_preflight_after_wrong_upper_observation_is_not_a_pass(self):
+        with patch.object(fixture.guard, "attach_podman") as attach:
+            def snapshot(_pid, *, with_mounts):
+                self.assertTrue(with_mounts)
+                upper = self.run / "wrong-upper"
+                return 1, (f"20 19 0:43 / /game rw - overlay overlay rw,upperdir={upper}"), (1, 2)
+
+            with self.assertRaises(Blocked):
+                fixture.fixture_case(self.run, wrong=True, snapshot=snapshot,
+                                     transport_factory=lambda g, **kwargs: FakeTransport(
+                                         g, **kwargs, unrelated_refusal=True))
+            attach.assert_not_called()
 
     def test_refused_fixture_fails_if_gate_attempts_attach(self):
         with self.assertRaises(Blocked):

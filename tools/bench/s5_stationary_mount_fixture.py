@@ -18,7 +18,7 @@ from s5_stationary import Blocked, Result
 from s5_stationary_boundary import (
     approved_build, checked_container_options, locked_state, prepare_overlay, strict_manifest,
 )
-from s5_stationary_mountinfo import mount_rows
+from s5_stationary_mountinfo import OverlayUpperMismatch, mount_rows
 from s5_stationary_podman import RootlessOwnedTransport, process_snapshot, require, verify_owned_mounts
 
 
@@ -124,7 +124,7 @@ def fixture_case(run, *, wrong, transport_factory=RootlessOwnedTransport,
                 child = transport.launch(argv, log=stream, deadline=deadline, verify=verify,
                                          install=run / "lower", run=run)
             except Blocked as error:
-                require(wrong and error.result == Result.PREFLIGHT and not attached
+                require(wrong and type(error) is OverlayUpperMismatch and not attached
                         and observed_upper == str(run / "wrong-upper"))
             else:
                 require(not wrong and attached and observed_upper == str(upper))
