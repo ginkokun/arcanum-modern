@@ -10,9 +10,11 @@ ROOT = Path(__file__).resolve().parents[2]
 HARNESS = r"""
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "bench_scenario_route_survey.inc"
 #include "bench_scenario_route_window.inc"
+#include "bench_scenario_route_gate.inc"
 
 typedef struct {
     RouteSurveyTile start;
@@ -118,10 +120,121 @@ static void test_camera(void)
     assert(x == 244220 && y == -3487080);
 }
 
+
+typedef struct {
+    unsigned reads, scripted, unknown;
+    unsigned previews, door_checks, camera_checks, replans;
+    bool initial_unresident, late_unresident, bad_camera, initial_door, late_door;
+    bool timing, mismatch, invalid_replan;
+} GateFixture;
+
+static bool fixture_attachment(unsigned i, bool* attached, void* opaque)
+{
+    GateFixture* fixture = opaque;
+    assert(i == fixture->reads++);
+    if (i == fixture->unknown) return false;
+    *attached = i == fixture->scripted;
+    return true;
+}
+
+static bool gate_resident(int64_t x, int64_t y, void* opaque)
+{
+    GateFixture* f = opaque;
+    (void)y;
+    return !f->initial_unresident && (!f->late_unresident || x != 3);
+}
+static bool gate_doors(RouteSurveyBox box, void* opaque)
+{
+    GateFixture* f = opaque;
+    ++f->door_checks;
+    return !f->initial_door && (!f->late_door || box.right < 192);
+}
+static bool gate_camera(RouteSurveyTile t, void* opaque)
+{
+    GateFixture* f = opaque;
+    assert(t.x == 127 && t.y == 120);
+    ++f->camera_checks;
+    return !f->bad_camera;
+}
+static RouteSurveyPreview gate_preview(RouteSurveyTile target, RouteSurveyTile steps[ROUTE_SURVEY_PATH_LIMIT],
+    unsigned* count, int* width, int* height, void* opaque)
+{
+    GateFixture* f = opaque;
+    ++f->previews;
+    *width = f->mismatch ? 9 : 10;
+    *height = 10;
+    if (f->timing) return ROUTE_SURVEY_TIME_BUDGET;
+    *count = 1;
+    steps[0] = target;
+    return ROUTE_SURVEY_COMPLETE_PATH;
+}
+static bool gate_replan(RouteSurveyTile at, RouteSurveyBox* box, void* opaque)
+{
+    GateFixture* f = opaque;
+    ++f->replans;
+    if (f->invalid_replan) return false;
+    /* This is an authored later window, not a claim about a stock width. */
+    *box = (RouteSurveyBox){at.x - 1, at.y, at.x == 127 ? 192 : at.x + 1, at.y};
+    return true;
+}
+
+static void test_gates(void)
+{
+    GateFixture f = {.scripted = ROUTE_SURVEY_ATTACHMENTS, .unknown = ROUTE_SURVEY_ATTACHMENTS};
+    assert(route_survey_portal_proof(ROUTE_PORTAL_OPEN, fixture_attachment, &f) == ROUTE_PORTAL_PROVED_OPEN);
+    assert(route_survey_portal_proof(ROUTE_PORTAL_UNKNOWN, fixture_attachment, &f) == ROUTE_PORTAL_METADATA_UNKNOWN);
+    assert(f.reads == 0);
+    assert(route_survey_portal_proof(ROUTE_PORTAL_CLOSED, fixture_attachment, &f)
+        == ROUTE_PORTAL_CLOSED_NO_ATTACHMENT_UNPROVEN);
+    assert(f.reads == ROUTE_SURVEY_ATTACHMENTS);
+    f.reads = 0;
+    f.scripted = ROUTE_SURVEY_ATTACHMENTS - 1; /* Last valid attachment. */
+    assert(route_survey_portal_proof(ROUTE_PORTAL_CLOSED, fixture_attachment, &f) == ROUTE_PORTAL_HAS_ATTACHMENT);
+    assert(f.reads == ROUTE_SURVEY_ATTACHMENTS);
+    f.reads = 0;
+    f.unknown = f.scripted;
+    assert(route_survey_portal_proof(ROUTE_PORTAL_CLOSED, fixture_attachment, &f) == ROUTE_PORTAL_METADATA_UNKNOWN);
+    assert(f.reads == ROUTE_SURVEY_ATTACHMENTS);
+
+    RouteSurveyWindow window;
+    RouteSurveyTile start = {126, 120}, target = {127, 120};
+    assert(route_survey_window(start, target, 200, &window));
+    RouteSurveyCallbacks callbacks = {gate_resident, gate_doors, gate_camera, gate_preview, gate_replan, &f};
+    RouteSurveyReasons reasons = {0};
+    unsigned steps = 123;
+#define PROVE() route_survey_candidate_proof(start, target, window, NULL, 0, &callbacks, &reasons, &steps)
+    f = (GateFixture){.initial_unresident = true};
+    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 0 && f.door_checks == 0);
+    f = (GateFixture){.initial_door = true};
+    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 0 && f.camera_checks == 0);
+    f = (GateFixture){.bad_camera = true};
+    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 0 && f.door_checks == 1);
+    f = (GateFixture){.timing = true};
+    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 1 && f.replans == 0);
+    f = (GateFixture){.mismatch = true};
+    assert(PROVE() == ROUTE_GATE_WINDOW_MISMATCH && f.previews == 1 && f.replans == 0);
+    f = (GateFixture){.late_door = true};
+    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 1 && f.replans == 2 && steps == 0);
+    f = (GateFixture){.late_unresident = true};
+    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 1 && f.replans == 2 && f.door_checks == 2);
+    f = (GateFixture){.invalid_replan = true};
+    assert(PROVE() == ROUTE_GATE_INVALID && f.previews == 1 && f.replans == 1 && steps == 0);
+    f = (GateFixture){0};
+    RouteSurveyTile doorless_creature = {136, 120};
+    assert(route_survey_candidate_proof(start, target, window, &doorless_creature, 1, &callbacks,
+        &reasons, &steps) == ROUTE_GATE_EXCLUDED && f.previews == 1 && f.replans == 0);
+    f = (GateFixture){0};
+    assert(PROVE() == ROUTE_GATE_ADMITTED && steps == 1 && f.replans == 2 && f.door_checks == 3);
+#undef PROVE
+    assert(reasons.not_resident == 2 && reasons.door_script_possible == 2
+        && reasons.camera_unproven == 1 && reasons.time_budget == 1 && reasons.clearance == 1);
+}
+
 int main(void)
 {
     test_window();
     test_camera();
+    test_gates();
     AuthoredSurvey s = {.start = {90210, 84144}};
     RouteSurveyResult r = route_survey_select(s.start, 0, 0, check, preview, &s);
     assert(r.status == ROUTE_SURVEY_SELECTED && r.steps == 13 && r.target.x == 90223 && r.target.y == 84143);
