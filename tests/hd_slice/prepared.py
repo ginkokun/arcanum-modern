@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import struct
 import subprocess
 import sys
@@ -15,7 +16,8 @@ PALETTES = (0, 2)  # Deliberately nonconsecutive native slots.
 ART = 'art/unit.art'
 
 
-def png(palette, rotation, frame, *, wrong_size=False, bad_filter=False, edited=False, metadata=False):
+def png(palette, rotation, frame, *, wrong_size=False, bad_filter=False, edited=False, metadata=False,
+        compression=-1):
     w, h = 2 * (3 + rotation % 2) + 2 * wrong_size, 2 * (2 + frame)
 
     def chunk(tag, data):
@@ -30,7 +32,7 @@ def png(palette, rotation, frame, *, wrong_size=False, bad_filter=False, edited=
             rows.extend((n - (row[x - 4] if x >= 4 else 0)) % 256 for x, n in enumerate(row))
         else:
             rows.extend(b'\0' + row)
-    body = zlib.compress(rows)
+    body = zlib.compress(rows, compression)
     mid = len(body) // 2
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', w, h, 8, 6, 0, 0, 0))
             + (chunk(b'sRGB', b'\0') if palette == 0 else b'')  # Also accepts untagged sRGB.
@@ -191,7 +193,134 @@ def smoke(root, builder, probe):
     print('PASS: prepared build, byte-identical repeat, verify, activation, incomplete/duplicate/invalid refusal')
 
 
+def stored_blocks(builder):
+    ns = runpy.run_path(builder)
+    png, match, signature, chunk, header = (ns[n] for n in ('png', 'matches_prepared', 'PNG_SIGNATURE',
+                                                            'png_chunk', 'png_header'))
+    w = h = 128
+    rows = (b'\0' + bytes([17, 40, 73, 255])*w)*h
+    assert len(rows) > 65535
+    exact = png(w, h, rows)
+    assert match(w, h, rows, exact)
+    assert not match(w, h, rows[:-1]+b'\0', exact)
+    # Valid pixels and CRCs alone do not prove canonical pack octets.
+    alternate = (signature + chunk(b'IHDR', header(w, h)) + chunk(b'sRGB', b'\0')
+                 + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+    assert alternate != exact and not match(w, h, rows, alternate)
+
+
+def traced_build(builder, inject, *argv):
+    # The sealed CLI builder runs normally; observe encoder and atomic writes.
+    run = runpy.run_path(builder)['run']
+    original_png, original_stage = (run.__globals__[key] for key in ('png', 'stage'))
+    store = Path(argv[1])
+    counts = dict(encoded=0, writes=[])
+
+    def png_call(*args):
+        counts['encoded'] += 1
+        return original_png(*args)
+
+    def stage_call(tmp, dest, data):
+        counts['writes'].append(dest.relative_to(store).as_posix())
+        if ((inject == 'before-manifest' and dest.name == 'manifest.json')
+                or (inject == 'during-images' and counts['encoded'] == 3 and dest.suffix == '.png')):
+            raise OSError('authored interruption')
+        return original_stage(tmp, dest, data)
+
+    run.__globals__.update(png=png_call, stage=stage_call)
+    try:
+        run(*argv)
+    finally:
+        print('trace:', json.dumps(counts), file=sys.stderr)
+
+
+def resume(root, builder):
+    install, spec, frames, _ = fixture(root)
+    store, interrupted, partial = (root / s for s in ('clean', 'interrupted', 'partial'))
+    sample = frames / ART / 'rgba/p2/r7/0001.png'
+    valid = sample.read_bytes()
+
+    def run(op='build', target=store, *, encode=0, writes=None, fail=None, inject=''):
+        p = subprocess.run([sys.executable, '-I', '-B', __file__, '--trace', builder, inject,
+                            op, target, install, 'Arcanum', 'prepared', spec, frames, '--owned-local'],
+                           capture_output=True, text=True, timeout=30)
+        if fail:
+            assert p.returncode != 0 and not p.stdout and fail in p.stderr, (op, p.stdout, p.stderr)
+        else:
+            assert p.returncode == 0 and re.fullmatch('[a-f0-9]{64}\n', p.stdout), (op, p.stdout, p.stderr)
+        trace, = [json.loads(line[7:]) for line in p.stderr.splitlines() if line.startswith('trace: ')]
+        assert trace['encoded'] == encode, (op, inject, trace)
+        if writes is not None:
+            assert trace['writes'] == writes, (op, inject, trace)
+        return p.stdout.strip()
+
+    version = run(encode=32)
+    assert not (store/'active').exists()
+    before = tree_bytes(store)
+    assert run(writes=[]) == version  # A complete inactive pack is verified, not rewritten.
+    sample.write_bytes(png(2, 7, 1, compression=0))
+    assert sample.read_bytes() != valid
+    assert run(writes=[]) == version  # Equivalent complete scanlines, different PNG encoding.
+    sample.write_bytes(valid)
+
+    run(target=interrupted, encode=32, fail='authored interruption', inject='before-manifest')
+    assert not (interrupted/version/'manifest.json').exists()
+    assert run(target=interrupted, writes=[version+'/manifest.json']) == version
+    run(target=partial, encode=3, fail='authored interruption', inject='during-images')
+    assert len(list((partial/version/'images').iterdir())) == 2
+    assert run(target=partial, encode=32) == version
+    assert before == tree_bytes(store) == tree_bytes(interrupted) == tree_bytes(partial)
+
+    sample.write_bytes(png(2, 7, 1, edited=True))
+    revised = run(encode=32)
+    assert revised != version and run('verify', writes=[]) == revised
+    sample.write_bytes(valid)
+    manifest_path = store/version/'manifest.json'
+    manifest = json.loads(manifest_path.read_bytes())
+    original_frame = manifest['resources'][0]['frames'][-1]
+    revised_frame = json.loads((store/revised/'manifest.json').read_bytes())['resources'][0]['frames'][-1]
+    old = store/version/original_frame['image']
+    wrong = (store/revised/revised_frame['image']).read_bytes()
+    assert wrong != old.read_bytes()
+    old.write_bytes(wrong)  # Consistent stored hashes alone are insufficient.
+    original_frame['image_sha256'] = hashlib.sha256(wrong).hexdigest()
+    receipt_path = store/(version+'.json')
+    receipt = json.loads(receipt_path.read_bytes())
+    group, = receipt['hashes'].values()
+    group[-1] = original_frame['image_sha256']
+    manifest_path.write_text(json.dumps(manifest))
+    receipt_path.write_text(json.dumps(receipt))
+    assert run(encode=32) == version
+    assert all((store/path).read_bytes() == data for path, data in before.items())
+
+    assert run('activate', writes=['active']) == version
+    sample.write_bytes(png(2, 7, 1, edited=True))
+    assert run('activate', writes=['active']) == revised
+    active = store/'active'
+    assert json.loads(active.read_bytes()) == [revised, version]
+    # The same repair request on either live slot must fail and write nothing.
+    for target, frame, prepared in ((version, original_frame, valid),
+                                    (revised, revised_frame, png(2, 7, 1, edited=True))):
+        sample.write_bytes(prepared)
+        packed = store/target/frame['image']
+        kept = packed.read_bytes()
+        packed.write_bytes(b'authored damaged cache')
+        damaged = tree_bytes(store)
+        run(writes=[], fail='prepared')
+        assert tree_bytes(store) == damaged
+        packed.write_bytes(kept)
+    sample.write_bytes(valid)
+    assert run('rollback', writes=['active']) == version
+    assert json.loads(active.read_bytes()) == [version, revised]
+    print('PASS: prepared zero-encode repeat/resume, invalid cache rebuild, and live/rollback guard')
+
+
 if __name__ == '__main__':
-    builder, probe = [Path(s).resolve(strict=True) for s in sys.argv[1:]]
-    with tempfile.TemporaryDirectory() as tmp:
-        smoke(Path(tmp), builder, probe)
+    if len(sys.argv) > 1 and sys.argv[1] == '--trace':
+        traced_build(*sys.argv[2:])
+    else:
+        builder, probe = [Path(s).resolve(strict=True) for s in sys.argv[1:]]
+        stored_blocks(builder)
+        with tempfile.TemporaryDirectory() as tmp:
+            smoke(Path(tmp)/'smoke', builder, probe)
+            resume(Path(tmp)/'resume', builder)
