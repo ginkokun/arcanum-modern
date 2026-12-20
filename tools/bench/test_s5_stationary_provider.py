@@ -1,6 +1,7 @@
 """Authored-only M12 entry point, reservation, and content binding tests."""
 from contextlib import contextmanager, redirect_stdout
 from hashlib import sha256
+import errno
 import io
 import json
 import os
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from s5_mount_fixture_cleanup import cleanup_owned_fixture
+from s5_mount_fixture_cleanup import CleanupFailure, cleanup_owned_fixture
 from s5_stationary import Blocked, Result
 from s5_stationary_backend import Snapshot
 from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity, claim_in_state, strict_manifest
@@ -691,7 +692,14 @@ class ProviderCopyTests(unittest.TestCase):
         p.reserved = True
         with patch("s5_stationary_provider.cleanup_owned_fixture", wraps=cleanup_owned_fixture) as cleanup:
             self.assertTrue(p.remove_owned_copy())
-        self.assertIs(cleanup.call_args.kwargs["allow_kernel_whiteout"], True)
+        options = cleanup.call_args.kwargs
+        self.assertIs(options["allow_kernel_whiteout"], True)
+        self.assertEqual(options["record_permission_event"], p._record_permission_event)
+        self.assertNotIn("approved_fixture_modules_fd", options)
+        self.assertNotIn("approved_fixture_modules_identity", options)
+        plan = self.state / PRIVATE_EVIDENCE / "cleanup-permission-plan.json"
+        self.assertEqual(json.loads(plan.read_bytes()), {"work_0000": 0, "fixture_copy_0500": 0})
+        self.assertEqual(plan.stat().st_mode & 0o777, 0o600)
         count = self.state / PRIVATE_EVIDENCE / "cleanup-spaces.json"
         self.assertEqual(json.loads(count.read_bytes()), {"space_entries": 2})
         self.assertEqual(count.stat().st_mode & 0o777, 0o600)
@@ -699,8 +707,6 @@ class ProviderCopyTests(unittest.TestCase):
         self.assertEqual(lower.read_bytes(), b"authored lower")
 
     def test_live_cleanup_durably_keeps_separate_work_events_after_failure(self):
-        import errno
-        from s5_mount_fixture_cleanup import CleanupFailure
         p = self.p
         install = p.args.install
         install_id = install.lstat()
@@ -712,7 +718,8 @@ class ProviderCopyTests(unittest.TestCase):
         pinned = work.lstat()
         identity = {"device": pinned.st_dev, "inode": pinned.st_ino}
 
-        def stopped_cleanup(*args, record_work_event, **kwargs):
+        def stopped_cleanup(*args, record_work_event, record_permission_event, **kwargs):
+            record_permission_event("permission_plan", {"work_0000": 1, "fixture_copy_0500": 0})
             record_work_event("work_before_chmod", identity)
             record_work_event("chmod_applied", {"applied": True})
             record_work_event("work_after_chmod", identity)
@@ -723,6 +730,7 @@ class ProviderCopyTests(unittest.TestCase):
                 p.remove_owned_copy()
         private = self.state / PRIVATE_EVIDENCE
         for filename, contents in (
+            ("cleanup-permission-plan.json", {"work_0000": 1, "fixture_copy_0500": 0}),
             ("cleanup-work-before-chmod.json", identity),
             ("cleanup-chmod-applied.json", {"applied": True}),
             ("cleanup-work-after-chmod.json", identity),
@@ -732,6 +740,68 @@ class ProviderCopyTests(unittest.TestCase):
             self.assertEqual(record.stat().st_mode & 0o777, 0o600)
         self.assertTrue((private / "cleanup-failure.json").is_file())
         self.assertTrue(p.case.is_dir())
+
+    def test_live_cleanup_stops_before_chmod_or_unlink_if_plan_cannot_be_recorded(self):
+        p = self.p
+        install = p.args.install
+        original_install = install.parent / "authored-plan-protected"
+        original_install.mkdir()
+        (install / ".ard-test-install").write_text(
+            f"source={original_install}\ncreated=authored\nsource_fingerprint={'0' * 64}\n")
+        p.args.protected = [original_install]
+        installed = install.lstat()
+        p.install_identity = installed.st_dev, installed.st_ino
+        p.reserved = True
+        work = p.case / "game-work/work"
+        work.mkdir(parents=True)
+        work.chmod(0)
+        retained = p.case / "retained"
+        retained.write_bytes(b"untouched authored file")
+        real_write = p._write_private_attempt_record
+
+        def write(filename, data):
+            if filename == "cleanup-permission-plan.json":
+                self.assertEqual(data, {"work_0000": 1, "fixture_copy_0500": 0})
+                raise OSError(errno.ENOSPC, "authored audit write failure")
+            real_write(filename, data)
+
+        try:
+            with patch.object(p, "_write_private_attempt_record", side_effect=write), \
+                    patch("s5_mount_fixture_cleanup._reopen_work") as repair, \
+                    patch("s5_mount_fixture_cleanup._remove") as remove:
+                with self.assertRaises(OSError) as exc:
+                    p.remove_owned_copy()
+            self.assertEqual(exc.exception.errno, errno.ENOSPC)
+            repair.assert_not_called()
+            remove.assert_not_called()
+            self.assertEqual(stat.S_IMODE(work.lstat().st_mode), 0)
+            self.assertEqual(retained.read_bytes(), b"untouched authored file")
+            private = self.state / PRIVATE_EVIDENCE
+            self.assertEqual({name.name for name in private.iterdir()}, {"cleanup-failure.json"})
+        finally:
+            work.chmod(0o700)  # Test fixture teardown only.
+
+    def test_permission_plan_rejects_noncount_fields_and_unreserved_writes(self):
+        p = self.p
+        valid = {"work_0000": 0, "fixture_copy_0500": 0}
+        with self.assertRaises(Blocked):
+            p._record_permission_event("permission_plan", valid)
+        p.reserved = True
+        for event, row in (
+            ("directory_chmod_applied", valid), ("permission_plan", valid | {"path": "/ignored"}),
+            ("permission_plan", valid | {"work_0000": True}),
+            ("permission_plan", valid | {"fixture_copy_0500": 1}),
+        ):
+            with self.subTest(event=event, row=row), self.assertRaises(Blocked):
+                p._record_permission_event(event, row)
+        self.assertFalse((self.state / PRIVATE_EVIDENCE).exists())
+
+    def test_unreserved_preparation_cleanup_has_no_live_audit_callbacks(self):
+        p = self.p
+        with patch("s5_stationary_provider.cleanup_owned_fixture", wraps=cleanup_owned_fixture) as cleanup:
+            self.assertTrue(p.remove_owned_copy())
+        self.assertEqual(set(cleanup.call_args.kwargs), {"removal"})
+        self.assertFalse((self.state / PRIVATE_EVIDENCE).exists())
 
     def test_reserved_cleanup_refuses_without_verified_install_identity(self):
         p = self.p

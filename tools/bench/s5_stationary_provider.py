@@ -618,6 +618,16 @@ class DeckStationaryProvider:
         }[event]
         self._write_private_attempt_record(filename, evidence)
 
+    def _record_permission_event(self, event, evidence):
+        # The reserved live attempt never opts into fixture-directory repair.
+        # Only the two count fields, with the fixture count exactly zero, may
+        # enter its private pre-mutation plan.
+        require(self.reserved and event == "permission_plan"
+                and type(evidence) is dict and evidence.keys() == {"work_0000", "fixture_copy_0500"}
+                and type(evidence["work_0000"]) is int and evidence["work_0000"] in (0, 1)
+                and type(evidence["fixture_copy_0500"]) is int and evidence["fixture_copy_0500"] == 0)
+        self._write_private_attempt_record("cleanup-permission-plan.json", evidence)
+
     def remove_owned_copy(self):
         try:
             removal = self._removal_receipt()
@@ -634,6 +644,7 @@ class DeckStationaryProvider:
                     protected=self.args.protected, verified_current_module=current_module,
                     allow_kernel_whiteout=True,
                     record_work_event=self._record_work_event,
+                    record_permission_event=self._record_permission_event,
                     record_space_count=lambda count: self._write_private_attempt_record(
                         "cleanup-spaces.json", {"space_entries": count}),
                 )
