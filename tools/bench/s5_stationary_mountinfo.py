@@ -51,6 +51,7 @@ class Mount:
     fs: str
     source: str
     superblock: dict
+    optional: tuple[str, ...]
 
     @property
     def writable(self):
@@ -76,7 +77,8 @@ def mount_rows(table):
         vfs = options(a[5])
         require(("ro" in vfs) != ("rw" in vfs)
                 and all(vfs.get(flag) is None for flag in ("ro", "rw")))
-        rows.append(Mount(a[0], root, target, vfs, b[0], decode(b[1]), options(b[2])))
+        rows.append(Mount(a[0], root, target, vfs, b[0], decode(b[1]), options(b[2]),
+                          tuple(a[6:])))
     return rows
 
 
@@ -89,6 +91,33 @@ def owned_directory(path, uid):
         return entry
     except (OSError, RuntimeError) as err:
         raise Blocked(Result.PREFLIGHT) from err
+
+
+def _exact_tmpfs_size(value):
+    """mountinfo's size is bytes or an integer binary unit, not rounded text."""
+    if type(value) is not str:
+        return False
+    match = re.fullmatch(r"(0|[1-9][0-9]{0,15})([kKmMgG]?)", value)
+    if not match:
+        return False
+    factors = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
+    return int(match[1]) * factors[match[2].lower()] == 16777216
+
+
+def _verify_kernel_tmpfs(tmp):
+    # Closed runtime contract for the effective /tmp mount. In particular
+    # private propagation has no optional mountinfo tag.
+    ordinary = {"rw", "nosuid", "nodev", "noexec"}
+    require((tmp.fs, tmp.source, tmp.root) == ("tmpfs", "tmpfs", "/") and not tmp.optional)
+    require(ordinary <= tmp.vfs.keys() <= ordinary | {"relatime"}
+            and all(value is None for value in tmp.vfs.values()))
+    superblock = tmp.superblock
+    # Pins values seen on the owned Deck fixture; no configurable allowlist.
+    observed = {"uid": "1000", "gid": "1000", "inode64": None, "huge": "advise"}
+    require({"rw", "size"} <= superblock.keys() <= {"rw", "size"} | observed.keys()
+            and superblock["rw"] is None
+            and all(key not in superblock or superblock[key] == value for key, value in observed.items()))
+    require(_exact_tmpfs_size(tmp.superblock.get("size")))
 
 
 def verify_mountinfo(table: str, *, run: Path, install: Path,
@@ -132,11 +161,7 @@ def verify_mountinfo(table: str, *, run: Path, install: Path,
     require(all(game.superblock.get(key) == str(path) for key, path in (
         ("upperdir", upper), ("workdir", work))))
     require(modules.writable)
-    require(tmp.writable and (tmp.fs, tmp.source, tmp.root) == ("tmpfs", "tmpfs", "/"))
-    require(all(flag in tmp.vfs and tmp.vfs[flag] is None
-                for flag in ("noexec", "nosuid", "nodev")))
-    # Kernel mountinfo reports the 16 MiB request in KiB.
-    require(tmp.superblock.get("size") == "16384k")
+    _verify_kernel_tmpfs(tmp)
     for row in rows:
         if not row.writable or row.target in {"/game", "/private/modules", "/tmp"}:
             continue

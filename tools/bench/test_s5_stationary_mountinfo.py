@@ -137,6 +137,41 @@ class MountinfoTests(unittest.TestCase):
                 self.rows[3] = original.replace(old, new)
                 self.refused()
 
+    def test_tmpfs_exact_size_units(self):
+        normal = self.rows[3]
+        for size in ("16777216", "16384k", "16384K", "16m", "16M"):
+            with self.subTest(size=size):
+                self.rows[3] = normal.replace("16384k", size)
+                self.check()
+        for size in ("16777215", "16777217", "16385k", "32m", "16.0m", "16mb", ""):
+            with self.subTest(size=size):
+                self.rows[3] = normal.replace("16384k", size)
+                self.refused()
+
+    def test_tmpfs_kernel_option_allowlist_and_propagation(self):
+        normal = self.rows[3]
+        for option in ("exec", "suid", "dev", "rprivate", "tmpcopyup", "unlisted"):
+            with self.subTest(vfs=option):
+                self.rows[3] = normal.replace("relatime - ", f"relatime,{option} - ")
+                self.refused()
+        for option in ("shared:1", "master:2", "propagate_from:3", "unbindable", "unlisted"):
+            with self.subTest(propagation=option):
+                self.rows[3] = normal.replace("relatime - ", f"relatime {option} - ")
+                self.refused()
+        for allowed in ("uid=1000", "gid=1000", "inode64", "huge=advise",
+                        "uid=1000,gid=1000,inode64,huge=advise"):
+            with self.subTest(observed=allowed):
+                self.rows[3] = normal + f",{allowed}"
+                self.check()
+        for option in ("size=16384k", "exec", "tmpcopyup", "unlisted=1", "uid=0", "gid=0",
+                       "inode64=1", "huge=always"):
+            with self.subTest(superblock=option):
+                self.rows[3] = normal + f",{option}"
+                self.refused()
+        self.rows[3] = normal
+        self.rows.append(normal.replace("22 ", "26 ", 1))
+        self.refused()
+
     def test_missing_or_malformed_table_and_option(self):
         for table in ("", "19 11 0:42 / / ro", "\n".join(self.rows)+"\n ",
                       "\n".join(self.rows).replace("16384k", r"\junk"),
