@@ -33,16 +33,19 @@ class Child:
 
 class FakeTransport:
     def __init__(self, guard, *, read_process, early=False, skip_negative_gate=False,
-                 lower_write=False, cleanup_fail=False, unrelated_refusal=False):
+                 lower_write=False, cleanup_fail=False, unrelated_refusal=False,
+                 replace_case=False):
         self.guard, self.read = guard, read_process
         self.early, self.skip = early, skip_negative_gate
         self.lower_write, self.cleanup_fail = lower_write, cleanup_fail
         self.unrelated_refusal = unrelated_refusal
+        self.replace_case = replace_case
         self.owned = fixture.SimpleNamespace(id="1"*64, token="2"*32)
 
     def launch(self, argv, *, log, deadline, verify, install, run):
         if self.early:
             raise Blocked(Result.PREFLIGHT)
+        self.run = run
         verify({}, self.owned.id, self.owned.token)
         self.read(99, with_mounts=True)
         wrong = f"upperdir={run/'wrong-upper'}" in ",".join(argv)
@@ -60,6 +63,9 @@ class FakeTransport:
     def stop(self):
         if self.cleanup_fail:
             raise Blocked(Result.CLEANUP)
+        if self.replace_case:
+            self.run.rename(self.run.with_name("displaced-original"))
+            self.run.mkdir(mode=0o700)
 
 
 class FixtureTests(unittest.TestCase):
@@ -67,8 +73,16 @@ class FixtureTests(unittest.TestCase):
         context = TemporaryDirectory()
         self.addCleanup(context.cleanup)
         self.base = Path(context.name).resolve()
-        self.run = self.base / "case"
+        self.generation = self.base / "S5-mount-fixture-unit"
+        self.generation.mkdir(mode=0o700)
+        self.run = self.generation / "positive"
         self.run.mkdir(mode=0o700)
+
+    def staged(self, state=None):
+        state = fixture.FixtureState() if state is None else state
+        state.generation_identity, state.case_identity = fixture.capture_fixture_identity(
+            self.base, self.generation, self.run)
+        return state
 
     def simulate(self, *, wrong, state=None, **failure):
         def snapshot(_pid, *, with_mounts):
@@ -76,9 +90,11 @@ class FixtureTests(unittest.TestCase):
             upper = self.run / ("wrong-upper" if wrong else "game-upper")
             return 1, f"20 19 0:43 / /game rw - overlay overlay rw,upperdir={upper}", (1, 2)
 
-        with (patch.object(fixture, "verify_owned_mounts"),
+        with (patch.object(fixture, "DECK_TEST_ROOT", self.base),
+              patch.object(fixture, "verify_owned_mounts"),
               patch.object(fixture.guard, "attach_podman", return_value=Child()) as attach):
-            result = fixture.fixture_case(self.run, wrong=wrong, snapshot=snapshot, state=state,
+            result = fixture.fixture_case(self.run, wrong=wrong, snapshot=snapshot,
+                                          state=self.staged(state),
                                           transport_factory=lambda g, **kwargs:
                                               FakeTransport(g, **kwargs, **failure))
             self.assertEqual(attach.call_count, int(not wrong))
@@ -107,7 +123,8 @@ class FixtureTests(unittest.TestCase):
             self.simulate(wrong=True, early=True)
 
     def test_unrelated_preflight_after_wrong_upper_observation_is_not_a_pass(self):
-        with (patch.object(fixture, "verify_owned_mounts"),
+        with (patch.object(fixture, "DECK_TEST_ROOT", self.base),
+              patch.object(fixture, "verify_owned_mounts"),
               patch.object(fixture.guard, "attach_podman") as attach):
             def snapshot(_pid, *, with_mounts):
                 self.assertTrue(with_mounts)
@@ -115,7 +132,7 @@ class FixtureTests(unittest.TestCase):
                 return 1, (f"20 19 0:43 / /game rw - overlay overlay rw,upperdir={upper}"), (1, 2)
 
             with self.assertRaises(Blocked):
-                fixture.fixture_case(self.run, wrong=True, snapshot=snapshot,
+                fixture.fixture_case(self.run, wrong=True, snapshot=snapshot, state=self.staged(),
                                      transport_factory=lambda g, **kwargs: FakeTransport(
                                          g, **kwargs, unrelated_refusal=True))
             attach.assert_not_called()
@@ -135,6 +152,29 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(caught.exception.result, Result.CLEANUP)
         self.assertEqual((state.status, state.tmp_entries, state.stop_error), ("pass", 7, errno.EIO))
         self.assertIsNone(state.removal)
+
+    def test_case_replaced_during_container_stop_never_yields_removal_receipt(self):
+        state = fixture.FixtureState()
+        with self.assertRaises(fixture.CleanupFailure) as caught:
+            self.simulate(wrong=False, state=state, replace_case=True)
+        self.assertEqual(caught.exception.errno, errno.ESTALE)
+        self.assertEqual((state.status, state.tmp_entries, state.stop_error), ("pass", 7, errno.ESTALE))
+        self.assertIsNone(state.removal)
+        self.assertEqual(list(self.run.iterdir()), [])
+        self.assertTrue((self.generation / "displaced-original/lower/authored-lower.txt").is_file())
+
+    def test_wrong_staged_identity_refused_before_any_fixture_files_or_attach(self):
+        state = self.staged()
+        dev, ino = state.case_identity
+        state.case_identity = dev, ino + 1
+        with (patch.object(fixture, "DECK_TEST_ROOT", self.base),
+              patch.object(fixture, "fixture_inputs") as write_inputs,
+              patch.object(fixture.guard, "attach_podman") as attach,
+              self.assertRaises(fixture.CleanupFailure) as caught):
+            fixture.fixture_case(self.run, wrong=False, state=state)
+        self.assertEqual(caught.exception.errno, errno.ESTALE)
+        write_inputs.assert_not_called()
+        attach.assert_not_called()
 
     def test_canonical_owned_external_test_root_accepted(self):
         with (patch.object(fixture, "DECK_TEST_ROOT", self.base),
@@ -202,7 +242,8 @@ class FixtureTests(unittest.TestCase):
             if stop_failure and not wrong:
                 state.stop_error = errno.EIO
                 raise Blocked(Result.CLEANUP)
-            state.removal = fixture.RemovalReceipt("1"*64, "2"*32, True, True)
+            state.removal = fixture.RemovalReceipt("1"*64, "2"*32, True, True,
+                                                  state.generation_identity, state.case_identity)
             return state.tmp_entries
 
         stdout = FlushBuffer()
@@ -211,6 +252,8 @@ class FixtureTests(unittest.TestCase):
             self.assertTrue(running)
             self.assertEqual(child.parent, parent)
             self.assertTrue(removal.ownership_verified and removal.absent_after_removal)
+            self.assertEqual((removal.generation_identity, removal.case_identity),
+                             fixture.capture_fixture_identity(self.base, parent, child))
             self.assertEqual(stdout.flush_count, 1)
             outcomes, = stdout.records()
             self.assertEqual((outcomes["positive"], outcomes["negative"],
@@ -240,7 +283,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual((code, first["record"], second["record"], second["status"], calls),
                          (0, "scenarios", "cleanup", "done", 2))
         self.assertEqual(second["work_entries"], {"positive": 0, "negative": 0})
-        self.assertEqual(list(self.base.iterdir()), [self.run])
+        self.assertEqual(list(self.base.iterdir()), [self.generation])
 
     def test_failed_chmod_preserves_flushed_scenarios_and_refuses_overall_pass(self):
         failed = fixture.CleanupFailure(errno.EACCES, "game-work/work")
@@ -258,6 +301,15 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual((code, calls, second["status"], second["errno"], second["relative_path"]),
                          (1, 1, "failed", errno.EBUSY, "positive"))
         self.assertNotIn("untrusted path", json.dumps(second))
+
+    def test_replaced_case_cleanup_refusal_preserves_first_record(self):
+        failed = fixture.CleanupFailure(errno.ESTALE, ".")
+        code, (first, second), calls = self.run_main(failure=failed)
+        self.assertEqual((first["positive"], first["negative"], first["tmp_direct_entries"]),
+                         ("pass", "pass", 7))
+        self.assertEqual((code, calls, second["status"], second["errno"], second["relative_path"]),
+                         (1, 1, "failed", errno.ESTALE, "positive"))
+        self.assertTrue(second["private_fixture_retained"])
 
     def test_failed_container_cleanup_is_separate_and_never_touches_backing(self):
         code, (first, second), calls = self.run_main(stop_failure=True)

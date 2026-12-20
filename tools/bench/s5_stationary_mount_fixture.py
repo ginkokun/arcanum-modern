@@ -15,7 +15,10 @@ from types import SimpleNamespace
 
 import deck_check as deck
 import deck_guard as guard
-from s5_mount_fixture_cleanup import CleanupFailure, RemovalReceipt, cleanup_owned_fixture
+from s5_mount_fixture_cleanup import (
+    CleanupFailure, RemovalReceipt, capture_fixture_identity, cleanup_owned_fixture,
+    remove_empty_generation,
+)
 from s5_stationary import Blocked, Result
 from s5_stationary_boundary import (
     approved_build, checked_container_options, locked_state, prepare_overlay, strict_manifest,
@@ -41,7 +44,7 @@ sleep 3
 
 
 FAILURES = (Blocked, guard.Blocked, OSError, ValueError, subprocess.SubprocessError,
-            KeyboardInterrupt)
+            CleanupFailure, KeyboardInterrupt)
 
 
 @dataclass
@@ -50,6 +53,8 @@ class FixtureState:
     tmp_entries: int | None = None
     removal: RemovalReceipt | None = None
     stop_error: int | None = None
+    generation_identity: tuple[int, int] | None = None
+    case_identity: tuple[int, int] | None = None
 
 
 def error_number(error):
@@ -70,6 +75,41 @@ def private_parent(parent):
     target_type = deck.output("findmnt", "-rn", "-o", "TARGET,FSTYPE",
                               "--target", str(parent)).split()
     require(target_type == [str(DECK_TEST_ROOT.parent), "ext4"])
+
+
+def directory_identity(fd):
+    entry = os.fstat(fd)
+    require(stat.S_ISDIR(entry.st_mode) and entry.st_uid == os.getuid()
+            and entry.st_mode & 0o077 == 0)
+    return entry.st_dev, entry.st_ino
+
+
+def check_staged_case(run, state):
+    observed = capture_fixture_identity(DECK_TEST_ROOT, run.parent, run)
+    if observed != (state.generation_identity, state.case_identity):
+        raise CleanupFailure(errno.ESTALE, ".")
+
+
+def run_staged_cases(run, cases):
+    # Pin the new generation and mkdir/open each case through that descriptor.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with deck.copies.directory_fd(DECK_TEST_ROOT) as base_fd:
+        generation_fd = os.open(run.name, flags, dir_fd=base_fd)
+        try:
+            generation_identity = directory_identity(generation_fd)
+            for name, state in cases.items():
+                state.status = "failed"
+                state.generation_identity = generation_identity
+                os.mkdir(name, mode=0o700, dir_fd=generation_fd)
+                case_fd = os.open(name, flags, dir_fd=generation_fd)
+                try:
+                    state.case_identity = directory_identity(case_fd)
+                    require(state.case_identity[0] == generation_identity[0])
+                    fixture_case(run / name, wrong=name == "negative", state=state)
+                finally:
+                    os.close(case_fd)
+        finally:
+            os.close(generation_fd)
 
 
 def fixture_inputs(run):
@@ -108,9 +148,9 @@ def fixture_options(run, *, wrong):
 
 
 def fixture_case(run, *, wrong, transport_factory=RootlessOwnedTransport,
-                 snapshot=process_snapshot, state=None):
-    state = FixtureState() if state is None else state
+                 snapshot=process_snapshot, state):
     state.status = "failed"
+    check_staged_case(run, state)
     upper = fixture_inputs(run)
     argv, verify = fixture_options(run, wrong=wrong)
     verified_identity = None
@@ -179,13 +219,15 @@ def fixture_case(run, *, wrong, transport_factory=RootlessOwnedTransport,
         # backing-file removal is performed after the flushed scenario record.
         try:
             transport.stop()
+            if verified_identity is not None:
+                ident, token = verified_identity
+                require((transport.owned.id, transport.owned.token) == verified_identity)
+                check_staged_case(run, state)
+                state.removal = RemovalReceipt(ident, token, True, True,
+                                               state.generation_identity, state.case_identity)
         except FAILURES as error:
             state.stop_error = error_number(error)
             raise
-        if verified_identity is not None:
-            ident, token = verified_identity
-            require((transport.owned.id, transport.owned.token) == verified_identity)
-            state.removal = RemovalReceipt(ident, token, True, True)
 
 
 def bound_checkout(sha, reviewed_tree):
@@ -215,6 +257,10 @@ def backing_cleanup(run, cases, work_entries):
         if state.removal is None:
             # Unknown or unverified ownership never authorizes touching backing files.
             return errno.EPERM, name
+    generation_identity = cases["positive"].generation_identity
+    for name, state in cases.items():
+        if state.generation_identity != generation_identity:
+            return errno.ESTALE, name
     for name, state in cases.items():
         try:
             work_entries[name] = cleanup_owned_fixture(run, run / name, removal=state.removal)
@@ -225,9 +271,9 @@ def backing_cleanup(run, cases, work_entries):
         except FAILURES as error:
             return error_number(error), name
     try:
-        # Only the empty freshly-created common root, never recursive fallback.
-        run.rmdir()
-    except OSError as error:
+        # Same staged device/inode and still empty, with an anchored parent fd.
+        remove_empty_generation(DECK_TEST_ROOT, run, generation_identity=generation_identity)
+    except FAILURES as error:
         return error_number(error), "."
     return None, None
 
@@ -264,11 +310,7 @@ def main(argv=None):
                 guard.check_containers(deck.IMAGE)
                 private_parent(DECK_TEST_ROOT)
                 run = Path(tempfile.mkdtemp(prefix="S5-mount-fixture-", dir=DECK_TEST_ROOT))
-                for name, state in cases.items():
-                    child = run / name
-                    state.status = "failed"
-                    child.mkdir(mode=0o700)
-                    fixture_case(child, wrong=name == "negative", state=state)
+                run_staged_cases(run, cases)
             except FAILURES:
                 # The other scenario is explicitly reported not_run; do not
                 # continue after an uncertain observation or container stop.
