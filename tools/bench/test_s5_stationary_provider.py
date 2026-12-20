@@ -11,12 +11,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 
 from s5_mount_fixture_cleanup import CleanupFailure, cleanup_owned_fixture
 from s5_stationary import Blocked, Result
 from s5_stationary_backend import Snapshot
-from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity, claim_in_state, strict_manifest
+from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity, claim_in_state, prepare_overlay, strict_manifest
 from s5_stationary_cli import main
 from s5_stationary_provider import (
     ADMISSION, DEPS, FLAGS, DeckStationaryProvider, M12_BASE, PRIVATE_EVIDENCE,
@@ -455,6 +455,58 @@ class ProviderTests(unittest.TestCase):
         query.assert_called_once()
         staging.assert_not_called()
         self.assertFalse(p.reserved or (path / CONTROL_RECEIPT).exists())
+
+    def test_preflight_refuses_copy_changed_after_stage_before_accepting_snapshot(self):
+        path = self.setup_path()
+        p = DeckStationaryProvider(path)
+        fixture = path / "fixture"
+        source = fixture / "modules"
+        source.mkdir(parents=True)
+        (source / "file").write_bytes(b"approved")
+        (path / "install").mkdir()
+        (path / "store").mkdir()
+        live = path / "live"
+        live.mkdir()
+        (live / "save").write_bytes(b"authored live")
+        test_root = path / "device-scratch"
+        test_root.mkdir(mode=0o700)
+        p.approval = self.admission()
+        p.approval.update({key: str(path / key) for key in ("fixture", "install", "store", "live")})
+        p.approval["protected"] = [str(live)]
+        p.state = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, p.state)
+        self.addCleanup(p._close_logs)
+        p.raw = b"receipt"
+        p.compiler_pin = path / "synthetic-compiler", "a" * 64
+
+        def paths(*, staged):
+            return None, {key: getattr(p.args, key) for key in ("fixture", "install", "store")}, p.lock
+
+        def changed_copy(case):
+            prepare_overlay(case)
+            (case / "modules/file").write_bytes(b"changed after staging")
+
+        with patch.object(p, "_receipt", return_value=p.raw), \
+                patch.object(p, "_validate_generation_paths", side_effect=paths), \
+                patch.multiple(p, _verify_revision=DEFAULT, _verify_display=DEFAULT, _idle=DEFAULT,
+                               _image=DEFAULT, _build=DEFAULT, _store=DEFAULT), \
+                patch.multiple("s5_stationary_provider.deck", require_ac=DEFAULT, fixture_valid=DEFAULT,
+                               check_install_receipt=DEFAULT, tree_fingerprint=DEFAULT), \
+                patch.multiple("s5_stationary_provider.deck.copies", check_overlay=DEFAULT,
+                               approved_sources=DEFAULT), \
+                patch("s5_stationary_provider.deck.copies.fixture", return_value=(None, None, "A", None, None)), \
+                patch("s5_stationary_provider.deck.connection", return_value=CONNECTION), \
+                patch("s5_stationary_provider.DECK_TEST_ROOT", test_root), \
+                patch("s5_stationary_provider.private_parent"), \
+                patch("s5_stationary_provider.shutil.disk_usage", return_value=SimpleNamespace(free=6 * 1024**3)), \
+                patch("s5_stationary_provider.prepare_overlay", side_effect=changed_copy):
+            with self.assertRaises(Blocked) as failure:
+                p.verify_locked(b"load")
+        self.assertEqual(failure.exception.result, Result.PREFLIGHT)
+        self.assertEqual(p.first.source, strict_manifest(copies, source))
+        self.assertEqual(p.first.live, strict_manifest(copies, live))
+        self.assertNotEqual(p.first.copy, p.first.source)
+        self.assertFalse(p.safe_facts or p.reserved or (path / CONTROL_RECEIPT).exists())
 
     def test_display_rechecked_after_reservation_and_before_attach(self):
         for fault in ("wrong_display", "changed_shared_marker", None):
