@@ -158,13 +158,21 @@ class OwnedStationary:
                 if self.abort_requested:
                     # Preserve a crash receipt that was present in the owned log
                     # even if a previous violation caused polling to stop early.
-                    from itertools import chain
-                    for chunk in chain((b"",), self.io.remaining_chunks(self.process)):
+                    def consume(chunk):
                         try:
                             for _ in self.observation.feed(chunk):
                                 pass
                         except Blocked:
                             self.trailing_protocol_error = True
+
+                    consume(b"")
+                    try:
+                        for chunk in self.io.remaining_chunks(self.process):
+                            consume(chunk)
+                    except (Blocked, OSError):
+                        # A bounded source (or file reading) failure must not
+                        # erase process status and already captured log facts.
+                        self.trailing_protocol_error = True
                     try:
                         self.observation.finish()
                     except Blocked:

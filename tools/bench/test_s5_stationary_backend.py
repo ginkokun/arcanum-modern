@@ -5,7 +5,7 @@ import json
 from types import SimpleNamespace
 import unittest
 
-from s5_stationary import Result, Term, native_plan, run
+from s5_stationary import Blocked, Result, Term, native_plan, run
 from s5_stationary_backend import OwnedStationary, Snapshot
 from s5_stationary_cli import main
 
@@ -133,6 +133,27 @@ class Backend(unittest.TestCase):
         self.assertEqual((r["first_term"],r["signal"],r["exit_code"]),(Term.DIALOG,11,139))
         self.assertTrue(r["native_teardown_observed"])
         self.assertTrue(r["trailing_protocol_error"])
+
+    def test_trailing_iterator_failure_keeps_observed_facts(self):
+        for on_create in (False, True):
+            with self.subTest(on_create=on_create):
+                class BoundedTrailing(Transport):
+                    def remaining_chunks(self, process):
+                        def at_limit():
+                            yield b""
+                            raise Blocked(Result.PROTOCOL)
+                        if on_create:
+                            raise Blocked(Result.PROTOCOL)
+                        return at_limit()
+                rows = [line("identity"), line("load"),
+                        line("dialog_started", script=2, pc_tile=[1, 2],
+                             npc_tile=[3, 4], elapsed_ms=400) +
+                        line("teardown", completed=False, reason="route_probe_dialog") + FATAL]
+                r = execute(BoundedTrailing(chunks=rows,end=(139,False)))
+                self.assertEqual((r["first_stop"],r["first_term"],r["exit_code"],r["signal"]),
+                                 (Result.UNSAFE,Term.DIALOG,139,11))
+                self.assertTrue(r["native_teardown_observed"])
+                self.assertTrue(r["trailing_protocol_error"])
 
     def test_fatal_after_clean_teardown_not_pass(self):
         fake=Transport(chunks=[line(k) for k in NATIVE if k!="exit"]+[FATAL],end=(139,False))
