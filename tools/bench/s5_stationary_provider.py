@@ -32,10 +32,10 @@ from s5_stationary_podman import (
 from s5_stationary_wire import pairs
 from s5_stationary_cleanup_diagnostics import _approved_fixture_module, owned_failure_record
 
-M11_BASE = "404797dccc0f55385c8be9a4359add3f9516929b"
+M12_BASE = "ff836de0b817cddb3260fcd64b94faaf12b8ac41"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
-ADMISSION = ".s5-stationary-m11-approval.json"
-PRIVATE_EVIDENCE = ".s5-stationary-m11-private"
+ADMISSION = ".s5-stationary-m12-approval.json"
+PRIVATE_EVIDENCE = ".s5-stationary-m12-private"
 REQUIRED_CHECKS = {"linux", "hd-sanitizers", "changed-format"}
 BLOB = re.compile(r"[a-f0-9]{64}")
 COMMIT = re.compile(r"[a-f0-9]{40}")
@@ -63,12 +63,12 @@ def _path(value):
 def parse_admission(raw):
     row = json.loads(raw, object_pairs_hook=pairs)
     require(type(row) is dict and set(row) == {
-        "m11", "reviewed_head", "tree", "checks", "review", "review_model", "fixture", "install", "store",
+        "m12", "reviewed_head", "tree", "checks", "review", "review_model", "fixture", "install", "store",
         "live", "protected", "prior_elapsed_ms", "seed_map", "tile", "origin", "refresh",
         "image_id", "compiler", "cache_sha256", "binary_sha256", "zip_sha256",
         "store_sha256", "pack_manifest_sha256", "local_dependencies", "default_cache_absent", "no_game",
     })
-    for name in ("m11", "reviewed_head", "tree"):
+    for name in ("m12", "reviewed_head", "tree"):
         require(_hex(row[name], COMMIT))
     for name in ("cache_sha256", "binary_sha256", "zip_sha256", "store_sha256", "pack_manifest_sha256"):
         require(_hex(row[name], BLOB))
@@ -87,13 +87,107 @@ def parse_admission(raw):
     require(type(row["refresh"]) in (int, float) and math.isfinite(row["refresh"])
             and 0 < row["refresh"] < 1000)
     require(type(row["no_game"]) is dict and set(row["no_game"]) == {"sha", "positive", "negative", "cleanup", "tmp_entries"}
-            and row["no_game"]["sha"] == row["m11"]
+            and row["no_game"]["sha"] == row["m12"]
             and all(row["no_game"][name] is True for name in ("positive", "negative", "cleanup"))
             and type(row["no_game"]["tmp_entries"]) is int and row["no_game"]["tmp_entries"] >= 0)
     require(type(row["local_dependencies"]) is dict and not row["local_dependencies"]
             and row["default_cache_absent"] is True)
     require(type(row["protected"]) is list and 0 < len(row["protected"]) < 20)
     return row
+
+
+def _mode_identity(entry):
+    return entry.st_dev, entry.st_ino, entry.st_uid, entry.st_mode
+
+
+@contextmanager
+def _modules_directory(parent, name, expected):
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        require(_mode_identity(os.fstat(fd)) == expected)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _modules_modes(fd, manifest, *, owned_device=None, before=None):
+    """Read anchored mode identities, or normalize only previously pinned copy dirs."""
+    files, folders = manifest
+    require(before is None or owned_device is not None)
+    root_uid = os.getuid()
+    modes = {}
+
+    def record(relative, identity):
+        if owned_device is not None:
+            require(identity[0] == owned_device and identity[2] == root_uid)
+        if before is not None:
+            require(identity == before.get(relative))
+        modes[relative] = identity
+
+    def walk(directory, relative):
+        entry = _mode_identity(os.fstat(directory))
+        require(stat.S_ISDIR(entry[3]))
+        record(relative, entry)
+        if before is not None and stat.S_IMODE(entry[3]) != 0o700:
+            os.fchmod(directory, 0o700)
+            modes[relative] = _mode_identity(os.fstat(directory))
+            require(modes[relative] == (*entry[:3], stat.S_IFDIR | 0o700))
+        with os.scandir(directory) as scan:
+            for child in scan:
+                name = f"{relative}/{child.name}" if relative != "." else child.name
+                meta = child.stat(follow_symlinks=False)
+                identity = _mode_identity(meta)
+                if name in folders:
+                    require(stat.S_ISDIR(meta.st_mode))
+                    with _modules_directory(directory, child.name, identity) as sub:
+                        walk(sub, name)
+                else:
+                    require(name in files and stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1)
+                    record(name, identity)
+
+    walk(fd, ".")
+    require(modes.keys() == files.keys() | folders | {"."})
+    return modes
+
+
+def _stage_modules(source, case, case_identity, original):
+    """Copy the approved modules, then change modes only on this new copy's dirs."""
+    destination = case / "modules"
+    with deck.copies.directory_fd(source) as source_fd, deck.copies.directory_fd(case) as case_fd:
+        case_stat = os.fstat(case_fd)
+        require((case_stat.st_dev, case_stat.st_ino) == case_identity
+                and case_stat.st_uid == os.getuid() and case_stat.st_mode == stat.S_IFDIR | 0o700)
+        pristine = _modules_modes(source_fd, original)
+        shutil.copytree(source, destination, symlinks=True)
+        require(strict_manifest(deck.copies, destination) == original)
+        copied = _mode_identity(os.stat("modules", dir_fd=case_fd, follow_symlinks=False))
+        with _modules_directory(case_fd, "modules", copied) as copy_fd:
+            modes = _modules_modes(copy_fd, original, owned_device=case_stat.st_dev)
+            # Copy-created identities must not alias the approved fixture.
+            require(not ({value[:2] for value in modes.values()} &
+                         {value[:2] for value in pristine.values()}))
+            files, folders = original
+            require(all(modes[name][3] == pristine[name][3] for name in files))
+            normalized = _modules_modes(copy_fd, original, owned_device=case_stat.st_dev, before=modes)
+            require(all(normalized[name] == (*modes[name][:3], stat.S_IFDIR | 0o700)
+                        for name in folders | {"."}))
+            require(all(normalized[name] == modes[name] for name in files))
+            require(_modules_modes(copy_fd, original, owned_device=case_stat.st_dev) == normalized)
+        require(_modules_modes(source_fd, original) == pristine)
+    # strict_manifest compares file paths, sizes and digests, and directory
+    # paths, not modes. The only intentional mode difference is the separately
+    # verified 0700 on the newly owned directory tree.
+    require(original == strict_manifest(deck.copies, source)
+            == strict_manifest(deck.copies, destination))
+    return normalized
+
+
+def _recheck_staged_modules(case, case_identity, manifest, modes):
+    with deck.copies.directory_fd(case) as case_fd:
+        entry = os.fstat(case_fd)
+        require((entry.st_dev, entry.st_ino) == case_identity)
+        with _modules_directory(case_fd, "modules", modes["."]) as copy_fd:
+            require(_modules_modes(copy_fd, manifest, owned_device=entry.st_dev) == modes)
 
 
 class DeckStationaryProvider:
@@ -186,7 +280,7 @@ class DeckStationaryProvider:
 
     def _build(self, *, full):
         a = self.approval
-        deck.checked_sha(self.engine, a["m11"])
+        deck.checked_sha(self.engine, a["m12"])
         for path, digest in ((self.package, a["zip_sha256"]), (self.binary, a["binary_sha256"]),
                              (self.cache, a["cache_sha256"])):
             require(path.resolve(strict=True) == path and path.is_file() and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
@@ -194,7 +288,7 @@ class DeckStationaryProvider:
             path, digest = self.compiler_pin
             require(path.resolve(strict=True) == path and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
             return
-        require(deck.verify_zip(self.package, self.binary, a["m11"]) == a["binary_sha256"])
+        require(deck.verify_zip(self.package, self.binary, a["m12"]) == a["binary_sha256"])
         data = deck.copies.blob(self.cache, 1024 * 1024).decode("utf-8")
         wanted = set(FLAGS) | {f"FETCHCONTENT_SOURCE_DIR_{name}" for name in DEPS}
         config = {}
@@ -219,15 +313,15 @@ class DeckStationaryProvider:
     def _verify_revision(self):
         # The final merge SHA cannot be embedded in the code it identifies.
         # The separately reviewed local approval pins that SHA and the PR
-        # head/tree; tracked code pins the first parent to the exact #118 merge.
+        # head/tree; tracked code pins the first parent to the exact #119 merge.
         a = self.approval
-        approved_build(deck, self.engine, a["m11"], a["m11"], a["tree"], a["tree"], ancestry=M11_BASE)
+        approved_build(deck, self.engine, a["m12"], a["m12"], a["tree"], a["tree"], ancestry=M12_BASE)
         git = ("git", "--no-replace-objects", "-C", str(self.engine))
         require(deck.output(*git, "rev-parse", a["reviewed_head"] + "^{tree}") == a["tree"])
-        require(deck.output(*git, "rev-parse", a["m11"] + "^1") == M11_BASE)
-        require(deck.output(*git, "rev-parse", a["m11"] + "^2") == a["reviewed_head"])
-        deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m11"])
-        changed = deck.output(*git, "diff", "--name-only", M11_BASE, a["m11"]).splitlines()
+        require(deck.output(*git, "rev-parse", a["m12"] + "^1") == M12_BASE)
+        require(deck.output(*git, "rev-parse", a["m12"] + "^2") == a["reviewed_head"])
+        deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m12"])
+        changed = deck.output(*git, "diff", "--name-only", M12_BASE, a["m12"]).splitlines()
         require(changed and all(path.startswith("tools/bench/") for path in changed))
         files = ("s5_stationary_cli.py", "s5_stationary_provider.py", "s5_stationary_backend.py",
                  "s5_stationary_wire.py", "s5_stationary_mountinfo.py", "s5_stationary_podman.py",
@@ -235,7 +329,7 @@ class DeckStationaryProvider:
                  "s5_stationary_mount_fixture.py", "deck_copy_tree.py",
                  "s5_stationary_cleanup_diagnostics.py", "s5_stationary_display.py", "deck_guard.py")
         codec = "tools/world-updates/package.py"
-        deck.driver_receipt(self.engine, a["m11"], self.engine / deck.ARD_PATH,
+        deck.driver_receipt(self.engine, a["m12"], self.engine / deck.ARD_PATH,
                             {SCRIPT: self.engine / SCRIPT, codec: self.engine / codec} |
                             {f"tools/bench/{name}": self.engine / "tools/bench" / name for name in files})
 
@@ -246,7 +340,7 @@ class DeckStationaryProvider:
         self._verify_revision()
         private_parent(DECK_TEST_ROOT)
         require(shutil.disk_usage(DECK_TEST_ROOT).free >= 5 * 1024**3)
-        self.args = SimpleNamespace(engine=self.engine, sha=a["m11"], lock=self.lock,
+        self.args = SimpleNamespace(engine=self.engine, sha=a["m12"], lock=self.lock,
                                     **{key: _path(a[key]) for key in ("fixture", "install", "store")})
         self.live = _path(a["live"])
         self.args.protected = [_path(path) for path in a["protected"]]
@@ -260,7 +354,7 @@ class DeckStationaryProvider:
         self._image()
         build = self.engine / "build/linux-x64-bench"
         self.cache, self.binary = build / "CMakeCache.txt", build / "arcanum-ce"
-        self.package = self.engine / "dist/bench" / a["m11"] / "ArcanumModern-linux-x64.zip"
+        self.package = self.engine / "dist/bench" / a["m12"] / "ArcanumModern-linux-x64.zip"
         self._build(full=True)
         self._store()
         with deck.copies.directory_fd(self.args.install) as install_fd:
@@ -283,9 +377,8 @@ class DeckStationaryProvider:
         source = self.args.fixture / "modules"
         original = strict_manifest(deck.copies, source)
         self.live_before = strict_manifest(deck.copies, self.live)
-        shutil.copytree(source, self.case / "modules", symlinks=True)
-        require(original == strict_manifest(deck.copies, source)
-                == strict_manifest(deck.copies, self.case / "modules"))
+        self.staged_module_modes = _stage_modules(source, self.case, self.ids[1], original)
+        require(capture_fixture_identity(DECK_TEST_ROOT, self.generation, self.case) == self.ids)
         (self.case / "scenario.txt").write_bytes(plan)
         prepare_overlay(self.case)
         fd = os.open(self.case / "engine.private.log", os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
@@ -293,14 +386,14 @@ class DeckStationaryProvider:
         self.reader = PrivateLog(self.case / "engine.private.log", self.max_log, clock=self.clock)
         self.first = self.manifests()
         require(self.first.source == original and self.first.live == self.live_before)
-        self.safe_facts = {"m11": a["m11"], "tree": a["tree"], "sdk_image_id": a["image_id"],
+        self.safe_facts = {"m12": a["m12"], "tree": a["tree"], "sdk_image_id": a["image_id"],
                            "binary_sha256": a["binary_sha256"], "zip_sha256": a["zip_sha256"],
                            "store_sha256": a["store_sha256"],
                            "pack_manifest_sha256": a["pack_manifest_sha256"],
                            "bench": True, "hd": True,
                            "dependency_sources": DEPS.copy(),
                            "compiler": a["compiler"], "compiler_record_sha256": self.compiler_pin[1]}
-        return SimpleNamespace(sha=a["m11"], mode=(3440, 1440, a["refresh"]),
+        return SimpleNamespace(sha=a["m12"], mode=(3440, 1440, a["refresh"]),
                                tile=tuple(a["tile"]), origin=tuple(a["origin"]))
 
     def _validate_generation_paths(self, *, staged):
@@ -378,6 +471,7 @@ class DeckStationaryProvider:
         require(self.manifests() == self.first
                 and deck.tree_fingerprint(self.args.install, require_content=True) == self.install_manifest
                 and deck.copies.blob(self.case / "scenario.txt", 1024) == plan)
+        _recheck_staged_modules(self.case, self.ids[1], self.first.copy, self.staged_module_modes)
         self._build(full=False)
 
     def claim(self, plan_hash):
@@ -391,7 +485,7 @@ class DeckStationaryProvider:
     def start_verified_owned(self, plan, deadline):
         require(self.reserved)
         def before_attach():
-            verify_claim(self.state, self.reservation_identity, self.approval["m11"], sha256(plan).hexdigest())
+            verify_claim(self.state, self.reservation_identity, self.approval["m12"], sha256(plan).hexdigest())
             self._verify_display(timeout=min(3, deadline - self.clock()))
             self.started = self.wall_clock() // 10**9
 
@@ -433,7 +527,7 @@ class DeckStationaryProvider:
 
     def _write_private_copy_manifest(self, snapshot):
         files, dirs = snapshot.copy
-        evidence = {"m11": self.approval["m11"], "started": self.started, "finished": self.finished,
+        evidence = {"m12": self.approval["m12"], "started": self.started, "finished": self.finished,
                     "files": [{"path": p, "size": size, "sha256": sha}
                               for p, (size, sha) in sorted(files.items())],
                     "directories": sorted(dirs)}

@@ -1,10 +1,11 @@
-"""Authored-only M11 entry point, reservation, and content binding tests."""
+"""Authored-only M12 entry point, reservation, and content binding tests."""
 from contextlib import contextmanager, redirect_stdout
 from hashlib import sha256
 import io
 import json
 import os
 import shutil
+import stat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -14,12 +15,14 @@ from unittest.mock import patch
 from s5_mount_fixture_cleanup import cleanup_owned_fixture
 from s5_stationary import Blocked, Result
 from s5_stationary_backend import Snapshot
-from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity, claim_in_state
+from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity, claim_in_state, strict_manifest
 from s5_stationary_cli import main
 from s5_stationary_provider import (
-    ADMISSION, DEPS, FLAGS, DeckStationaryProvider, M11_BASE, PRIVATE_EVIDENCE, parse_admission,
+    ADMISSION, DEPS, FLAGS, DeckStationaryProvider, M12_BASE, PRIVATE_EVIDENCE,
+    _recheck_staged_modules, _stage_modules, parse_admission,
 )
 from s5_stationary_mount_fixture import capture_fixture_identity
+import deck_copy_tree as copies
 import test_s5_stationary_copy_classification as authored_copy
 from test_s5_stationary_backend import Transport, execute
 from test_s5_stationary_display import CONNECTION, GOOD, TWO_OUTPUTS
@@ -55,7 +58,7 @@ class Authored(Transport):
         if (self.path / CONTROL_RECEIPT).exists():
             raise Blocked(Result.PREFLIGHT)
         verified = super().verify_locked(plan)
-        self.safe_facts = {"m11": verified.sha}
+        self.safe_facts = {"m12": verified.sha}
         return verified
 
     def prepare_owned(self, plan, deadline):
@@ -191,7 +194,7 @@ class ProviderTests(unittest.TestCase):
             (path / field).write_bytes(values[field])
         p.package, p.binary, p.cache = (path / name for name in ("package", "binary", "cache"))
         p.compiler_pin = path / "compiler", sha256(values["compiler"]).hexdigest()
-        p.approval = {"m11": "a"*40, **{key+"_sha256": sha256(values[field]).hexdigest()
+        p.approval = {"m12": "a"*40, **{key+"_sha256": sha256(values[field]).hexdigest()
                       for key, field in (("zip","package"),("binary","binary"),("cache","cache"))}}
         with patch("s5_stationary_provider.deck.checked_sha"):
             p._build(full=False)
@@ -202,7 +205,7 @@ class ProviderTests(unittest.TestCase):
                         p._build(full=False)
                     (path / name).write_bytes(values[name])
 
-    def test_m11_full_cache_check_disallows_any_local_dependency_override(self):
+    def test_m12_full_cache_check_disallows_any_local_dependency_override(self):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         p.package, p.binary, p.cache = (path / name for name in ("package", "binary", "CMakeCache.txt"))
@@ -222,25 +225,144 @@ class ProviderTests(unittest.TestCase):
                 patch("s5_stationary_provider.deck.verify_zip", return_value=p.approval["binary_sha256"]) as zip_check:
             cache("")
             p._build(full=True)
-            zip_check.assert_called_once_with(p.package, p.binary, p.approval["m11"])
+            zip_check.assert_called_once_with(p.package, p.binary, p.approval["m12"])
             for name in DEPS:
                 with self.subTest(name=name), self.assertRaises(Blocked):
                     cache(f"FETCHCONTENT_SOURCE_DIR_{name}:PATH=/tmp/authored-override\n")
                     p._build(full=True)
 
+    def test_fresh_staging_only_normalizes_new_modules_directories(self):
+        path = self.setup_path()
+        case = path / "case"
+        case.mkdir(mode=0o700)
+        source = path / "fixture/modules"
+        nested = source / "Arcanum/Slot0001"
+        nested.mkdir(parents=True)
+        for directory in (source, nested.parent, nested):
+            directory.chmod(0o500)
+        file_rows = {nested / "slot.gsi": (0o400, b"authored save"),
+                     nested / "slot.sav": (0o440, b"authored member")}
+        # Create data before fixing the source directory to owner-read/search.
+        nested.chmod(0o700)
+        for file, (mode, content) in file_rows.items():
+            file.write_bytes(content)
+            file.chmod(mode)
+        nested.chmod(0o500)
+        store = path / "store"
+        store.mkdir()
+        tracked = store / "approved"
+        tracked.write_bytes(b"untouched store bytes")
+        tracked.chmod(0o400)
+        store.chmod(0o500)
+        peer = case / "peer"
+        peer.mkdir(mode=0o500)
+
+        original = strict_manifest(copies, source)
+        filesystem_chmod = os.fchmod
+        changed = []
+
+        def observed_chmod(fd, mode):
+            entry = os.fstat(fd)
+            self.assertTrue(stat.S_ISDIR(entry.st_mode))
+            changed.append((entry.st_dev, entry.st_ino, mode))
+            filesystem_chmod(fd, mode)
+
+        case_stat = case.lstat()
+        with patch("s5_stationary_provider.os.fchmod", side_effect=observed_chmod):
+            pinned = _stage_modules(source, case, (case_stat.st_dev, case_stat.st_ino), original)
+        staged = case / "modules"
+        expected = set()
+        for directory in (source, nested.parent, nested):
+            original_dir = directory.lstat()
+            copied_dir = (staged / directory.relative_to(source)).lstat()
+            self.assertEqual(stat.S_IMODE(original_dir.st_mode), 0o500)
+            self.assertEqual(stat.S_IMODE(copied_dir.st_mode), 0o700)
+            self.assertEqual(copied_dir.st_uid, os.getuid())
+            expected.add((copied_dir.st_dev, copied_dir.st_ino, 0o700))
+        self.assertEqual(set(changed), expected)
+        self.assertEqual(len(changed), len(expected))
+        self.assertEqual(strict_manifest(copies, source), original)
+        self.assertEqual(strict_manifest(copies, staged), original)
+        for file, (mode, content) in file_rows.items():
+            copied = staged / file.relative_to(source)
+            self.assertEqual((stat.S_IMODE(file.lstat().st_mode), file.read_bytes()), (mode, content))
+            self.assertEqual((stat.S_IMODE(copied.lstat().st_mode), copied.read_bytes()), (mode, content))
+        self.assertEqual(stat.S_IMODE(store.lstat().st_mode), 0o500)
+        self.assertEqual(stat.S_IMODE(peer.lstat().st_mode), 0o500)
+        self.assertEqual((stat.S_IMODE(tracked.lstat().st_mode), tracked.read_bytes()),
+                         (0o400, b"untouched store bytes"))
+
+        with patch("s5_stationary_provider.os.fchmod") as changing:
+            identity = (case_stat.st_dev, case_stat.st_ino)
+            _recheck_staged_modules(case, identity, original, pinned)
+            for changed_path, mode in ((staged, 0o500), (staged / "Arcanum", 0o500),
+                                       (staged / "Arcanum/Slot0001/slot.gsi", 0o600)):
+                with self.subTest(mode=mode):
+                    prior = stat.S_IMODE(changed_path.lstat().st_mode)
+                    changed_path.chmod(mode)
+                    self.assertEqual(strict_manifest(copies, staged), original)
+                    with self.assertRaises(Blocked):
+                        _recheck_staged_modules(case, identity, original, pinned)
+                    changed_path.chmod(prior)
+            changing.assert_not_called()
+
+    def test_staging_refuses_substituted_case_copy_symlink_and_file_mode_drift(self):
+        path = self.setup_path()
+        source = path / "fixture/modules"
+        source.mkdir(parents=True)
+        (source / "file").write_bytes(b"authored")
+        (source / "file").chmod(0o400)
+        original = strict_manifest(copies, source)
+        store = path / "store"
+        store.mkdir(mode=0o700)
+        case = path / "case"
+        case.mkdir(mode=0o700)
+        entry = case.lstat()
+        pin = (entry.st_dev, entry.st_ino)
+        with patch("s5_stationary_provider.shutil.copytree") as copying, \
+                patch("s5_stationary_provider.os.fchmod") as changing:
+            with self.assertRaises(Blocked):
+                _stage_modules(source, case, (entry.st_dev, entry.st_ino + 1), original)
+        copying.assert_not_called()
+        changing.assert_not_called()
+        copied = case / "modules"
+
+        with patch("s5_stationary_provider.shutil.copytree",
+                   side_effect=lambda *a, **k: copied.symlink_to(store)), \
+                patch("s5_stationary_provider.os.fchmod") as changing:
+            with self.assertRaises((Blocked, copies.CopyError, OSError)):
+                _stage_modules(source, case, pin, original)
+        changing.assert_not_called()
+        self.assertTrue(copied.is_symlink())
+        copied.unlink()
+
+        real_copy = shutil.copytree
+
+        def copy_with_drift(*args, **kwargs):
+            real_copy(*args, **kwargs)
+            (copied / "file").chmod(0o600)
+
+        with patch("s5_stationary_provider.shutil.copytree", side_effect=copy_with_drift), \
+                patch("s5_stationary_provider.os.fchmod") as changing:
+            with self.assertRaises(Blocked):
+                _stage_modules(source, case, pin, original)
+        changing.assert_not_called()
+        self.assertEqual(stat.S_IMODE((source / "file").lstat().st_mode), 0o400)
+        self.assertEqual(list(store.iterdir()), [])
+
     def test_exact_merge_required_and_driver_binds_classifier_and_compiler(self):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         p.approval = self.admission()
-        actual, reviewed, tree = (p.approval[key] for key in ("m11", "reviewed_head", "tree"))
-        self.assertEqual(M11_BASE, "404797dccc0f55385c8be9a4359add3f9516929b")
+        actual, reviewed, tree = (p.approval[key] for key in ("m12", "reviewed_head", "tree"))
+        self.assertEqual(M12_BASE, "ff836de0b817cddb3260fcd64b94faaf12b8ac41")
         rows = {
-            ("rev-list", "--parents", "-n", "1", actual): f"{actual} {M11_BASE} {reviewed}",
+            ("rev-list", "--parents", "-n", "1", actual): f"{actual} {M12_BASE} {reviewed}",
             ("rev-parse", actual + "^{tree}"): tree,
-            ("rev-parse", actual + "^1"): M11_BASE,
+            ("rev-parse", actual + "^1"): M12_BASE,
             ("rev-parse", actual + "^2"): reviewed,
             ("rev-parse", reviewed + "^{tree}"): tree,
-            ("diff", "--name-only", M11_BASE, actual): "tools/bench/s5_stationary_provider.py\ntools/bench/s5_stationary_display.py",
+            ("diff", "--name-only", M12_BASE, actual): "tools/bench/s5_stationary_provider.py\ntools/bench/s5_stationary_display.py",
         }
         def git(*args):
             key = args[4:]
@@ -256,12 +378,12 @@ class ProviderTests(unittest.TestCase):
             self.assertIn("tools/bench/deck_copy_tree.py", bound.call_args.args[3])
             self.assertIn("tools/world-updates/package.py", bound.call_args.args[3])
             self.assertIn("tools/bench/s5_stationary_display.py", bound.call_args.args[3])
-            bad_rows = [(("rev-parse", actual + "^1"), "0bd16fb26576594193addbfab027bb6f6fb2f4af"),
+            bad_rows = [(("rev-parse", actual + "^1"), "404797dccc0f55385c8be9a4359add3f9516929b"),
                         (("rev-parse", actual + "^1"), "4574909d64be0a5d4db964b5837a6662ddad60e6"),
                         (("rev-parse", actual + "^2"), "9" * 40),
                         (("rev-parse", reviewed + "^{tree}"), "9" * 40),
                         (("rev-parse", actual + "^{tree}"), "9" * 40),
-                        (("diff", "--name-only", M11_BASE, actual), "source/src/main.c")]
+                        (("diff", "--name-only", M12_BASE, actual), "source/src/main.c")]
             for key, wrong in bad_rows:
                 old = rows[key]
                 rows[key] = wrong
@@ -269,7 +391,7 @@ class ProviderTests(unittest.TestCase):
                     p._verify_revision()
                 rows[key] = old
 
-    def test_m11_ledger_never_rearms_or_touches_m4_or_m7_markers(self):
+    def test_m12_ledger_never_rearms_or_touches_m4_or_m7_markers(self):
         path = self.setup_path()
         old = path / ".s5-stationary-after-92.once"
         old.write_bytes(b"old spent receipt")
@@ -282,7 +404,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(previous.read_bytes(), b"spent M7 receipt")
         self.assertFalse(self.cli(Authored(path))["reserved"])
 
-    def test_m8_marker_of_any_kind_blocks_m11_without_touching_it(self):
+    def test_m8_marker_of_any_kind_blocks_m12_without_touching_it(self):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         p.state = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
@@ -290,7 +412,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(CONTROL_RECEIPT, ".s5-stationary-m8.once")
         previous = path / ".s5-stationary-m8.once"
         p._unspent()
-        for kind in ("empty", "malformed", "m10-spent", "dangling"):
+        for kind in ("empty", "malformed", "m10-spent", "m11-spent", "dangling"):
             with self.subTest(kind=kind):
                 if kind == "dangling":
                     previous.symlink_to(path / "nonexistent")
@@ -299,6 +421,7 @@ class ProviderTests(unittest.TestCase):
                         "empty": b"",
                         "malformed": b"garbage",
                         "m10-spent": b"0bd16fb26576594193addbfab027bb6f6fb2f4af " + b"a"*64 + b"\n",
+                        "m11-spent": b"ff836de0b817cddb3260fcd64b94faaf12b8ac41 " + b"a"*64 + b"\n",
                     }
                     previous.write_bytes(content[kind])
                 before = previous.lstat()
@@ -345,7 +468,7 @@ class ProviderTests(unittest.TestCase):
                 p.conn = CONNECTION
                 p.reserved = True
                 marker = path / CONTROL_RECEIPT
-                content = f"{p.approval['m11']} {sha256(b'load').hexdigest()}\n"
+                content = f"{p.approval['m12']} {sha256(b'load').hexdigest()}\n"
                 marker.write_text(content)
                 marker.chmod(0o600)
                 p.reservation_identity = claim_identity(marker.lstat())
@@ -405,7 +528,7 @@ class ProviderTests(unittest.TestCase):
 
     @staticmethod
     def admission():
-        return dict(m11="a"*40, reviewed_head="b"*40, tree="c"*40,
+        return dict(m12="a"*40, reviewed_head="b"*40, tree="c"*40,
                     checks={key: 1 for key in ("linux","hd-sanitizers","changed-format")},
                     review="review-id", review_model="Astra 6.2 High",
                     fixture="/fixture", install="/install", store="/store", live="/live",
@@ -416,13 +539,13 @@ class ProviderTests(unittest.TestCase):
                     local_dependencies={}, default_cache_absent=True,
                     no_game=dict(sha="a"*40, positive=True, negative=True, cleanup=True, tmp_entries=0))
 
-    def test_admission_strict_and_fixture_exact_m11(self):
+    def test_admission_strict_and_fixture_exact_m12(self):
         original = self.admission()
         self.assertEqual(parse_admission(json.dumps(original).encode()), original)
-        historical = {key: value for key, value in original.items() if key != "m11"}
-        for key in ("m4", "m7", "m8", "m9", "m10"):
+        historical = {key: value for key, value in original.items() if key != "m12"}
+        for key in ("m4", "m7", "m8", "m9", "m10", "m11"):
             with self.subTest(key=key), self.assertRaises(Blocked):
-                parse_admission(json.dumps(historical | {key: original["m11"]}).encode())
+                parse_admission(json.dumps(historical | {key: original["m12"]}).encode())
         variants = [dict(unexpected=True), dict(review_model="other"), dict(checks={}),
                     dict(default_cache_absent=False), dict(default_cache_absent=1),
                     dict(local_dependencies={"SDL3": {"path": "/tmp/authored", "sha": "1"*40}}),
@@ -435,25 +558,25 @@ class ProviderTests(unittest.TestCase):
             with self.subTest(update=update), self.assertRaises(Blocked):
                 parse_admission(json.dumps(original | update).encode())
         with self.assertRaises(Blocked):
-            parse_admission(b'{"m11":"a","m11":"b"}')
+            parse_admission(b'{"m12":"a","m12":"b"}')
 
 
     def test_prior_reads_only_the_new_admission_and_preserves_old_private_evidence(self):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         original = self.admission()
-        historical = {key: value for key, value in original.items() if key != "m11"}
+        historical = {key: value for key, value in original.items() if key != "m12"}
         previous_files = {}
-        for era in ("m9", "m10"):
+        for era in ("m9", "m10", "m11"):
             previous = path / f".s5-stationary-{era}-approval.json"
-            previous.write_text(json.dumps(historical | {era: original["m11"]}))
+            previous.write_text(json.dumps(historical | {era: original["m12"]}))
             previous.chmod(0o400)
             retained = path / f".s5-stationary-{era}-private" / "copy-manifest.json"
             retained.parent.mkdir(mode=0o700)
             retained.write_bytes(f"{era} historical evidence".encode("ascii"))
             previous_files[previous] = previous.read_bytes()
             previous_files[retained] = retained.read_bytes()
-        before = previous_files[path / ".s5-stationary-m10-approval.json"]
+        before = previous_files[path / ".s5-stationary-m11-approval.json"]
 
         @contextmanager
         def authored_state():
@@ -463,8 +586,8 @@ class ProviderTests(unittest.TestCase):
             finally:
                 os.close(p.state)
 
-        self.assertEqual(ADMISSION, ".s5-stationary-m11-approval.json")
-        self.assertEqual(PRIVATE_EVIDENCE, ".s5-stationary-m11-private")
+        self.assertEqual(ADMISSION, ".s5-stationary-m12-approval.json")
+        self.assertEqual(PRIVATE_EVIDENCE, ".s5-stationary-m12-private")
         with patch.object(p, "locked", authored_state):
             with self.assertRaises(FileNotFoundError):
                 p.prior()
@@ -517,7 +640,7 @@ class ProviderCopyTests(unittest.TestCase):
         p.live = root / "real-save-control"
         shutil.copytree(fixture.original / "modules", p.live)
         p.package = fixture.archive
-        p.approval = {"m11": "a" * 40, "zip_sha256": fixture.candidate_sha}
+        p.approval = {"m12": "a" * 40, "zip_sha256": fixture.candidate_sha}
         p.started, p.finished = fixture.stamp - 1, fixture.stamp + 1
         p.verified_container = ("1" * 64, "2" * 32)
         p.transport = SimpleNamespace(owned=SimpleNamespace(id="1" * 64, token="2" * 32),
@@ -540,8 +663,8 @@ class ProviderCopyTests(unittest.TestCase):
         self.assertEqual(evidence.parent.stat().st_mode & 0o777, 0o700)
         self.assertEqual(evidence.stat().st_mode & 0o777, 0o600)
         row = json.loads(evidence.read_bytes())
-        self.assertEqual(row["m11"], p.approval["m11"])
-        self.assertFalse(row.keys() & {"m9", "m10"})
+        self.assertEqual(row["m12"], p.approval["m12"])
+        self.assertFalse(row.keys() & {"m9", "m10", "m11"})
         self.assertEqual({f["path"]: (f["size"], f["sha256"]) for f in row["files"]}, snapshot.copy[0])
         self.assertTrue(p.remove_owned_copy())
         self.assertFalse(p.generation.exists())
