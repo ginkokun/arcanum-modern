@@ -130,6 +130,19 @@ class ApprovedCurrentSurvey(unittest.TestCase):
                 self.assertEqual(result["current_space_files"], 0)
                 path.unlink()
 
+    def test_spaced_symlink_below_admitted_directory_keeps_fixed_refusal_metadata(self):
+        parent = self.put(self.current / "Map Room" / "Lower Room", directory=True)
+        leaf = parent / "Secret save link"
+        leaf.symlink_to(self.protected)
+        report = self.cli(expected=1)
+        self.assertEqual(report["refusal"], {
+            "errno": errno.EINVAL, "scope": "game-upper", "kind": "symlink", "owner_matches": True,
+        })
+        self.assertEqual(report["current_space_directories"], 2)
+        self.assertTrue(leaf.is_symlink())
+        self.assertFalse(diag._relative("game-upper/modules/Other/Save/Current/Map Room/link", "AuthoredModule"))
+        self.assertFalse(diag._relative("game-upper/modules/AuthoredModule/Save/current/Map Room/link", "AuthoredModule"))
+
     def test_symlink_current_anchor_is_never_followed(self):
         self.put(self.current.parent, directory=True)
         self.put(self.protected / "Secret save.dat")
