@@ -61,6 +61,27 @@ class MountinfoTests(unittest.TestCase):
                                             if value or not entry.startswith(key+"="))
                     self.refused()
 
+    def test_overlay_cannot_stack_additional_lower_directories(self):
+        valid = self.rows[1]
+        lower = f"lowerdir={escape(self.install)}"
+        for option in (lower+":/second", lower+r"\072/second",
+                       lower+",lowerdir=/second", lower+",lowerdir+=/second",
+                       lower+",datadir+=/second"):
+            with self.subTest(option=option):
+                self.rows[1] = valid.replace(lower, option)
+                self.refused()
+
+    def test_install_path_cannot_be_a_symlink(self):
+        real = self.install
+        self.install = real.parent / "alias"
+        self.install.symlink_to(real, target_is_directory=True)
+        self.rows[1] = self.rows[1].replace(escape(real), escape(self.install))
+        self.refused()
+
+    def test_overlay_exposes_root_not_subtree(self):
+        self.rows[1] = self.rows[1].replace("0:43 / /game", "0:43 /subdir /game")
+        self.refused()
+
     def test_duplicate_game_mount(self):
         self.rows.append(self.rows[1].replace("20 ", "26 ", 1))
         self.refused()

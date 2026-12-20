@@ -107,7 +107,12 @@ def verify_mountinfo(table: str, *, run: Path, install: Path,
     require(type(modules_identity) is tuple and len(modules_identity) == 2
             and all(type(part) is int for part in modules_identity)
             and modules_identity == (modules_entry.st_dev, modules_entry.st_ino))
-    require(install.is_absolute())
+    try:
+        # Match the named kernel lowerdir to one canonical existing install.
+        require(install.is_absolute() and install.resolve(strict=True) == install
+                and install.is_dir())
+    except (OSError, RuntimeError) as err:
+        raise Blocked(Result.PREFLIGHT) from err
 
     by_target = {}
     for row in rows:
@@ -121,8 +126,11 @@ def verify_mountinfo(table: str, *, run: Path, install: Path,
     root, game, modules, tmp = map(one, ("/", "/game", "/private/modules", "/tmp"))
     require(not root.writable)
     require(game.writable and game.fs == "overlay" and game.root == "/")
+    lower = game.superblock.get("lowerdir")
+    require(lower == str(install) and ":" not in lower
+            and not {"lowerdir+", "datadir", "datadir+"} & game.superblock.keys())
     require(all(game.superblock.get(key) == str(path) for key, path in (
-        ("lowerdir", install), ("upperdir", upper), ("workdir", work))))
+        ("upperdir", upper), ("workdir", work))))
     require(modules.writable)
     require(tmp.writable and (tmp.fs, tmp.source, tmp.root) == ("tmpfs", "tmpfs", "/"))
     require(all(flag in tmp.vfs and tmp.vfs[flag] is None
