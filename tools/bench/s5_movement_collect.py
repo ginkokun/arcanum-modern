@@ -195,7 +195,8 @@ def collect(admission, reservation, records, closure):
                 else:
                     phase, stop = "stopped", Stop.REFUSED_ORDER
             elif step is Step.PROGRESS and phase == "walk":
-                _check(_tile(data) and data != tile and last - order_ms < _WALK_DEADLINE_MS)
+                # The native timeout step may first report the current tile at equality.
+                _check(_tile(data) and data != tile and last - order_ms <= _WALK_DEADLINE_MS)
                 tile = data
             elif step is Step.ARRIVAL and phase == "walk":
                 _check(type(data) is Arrival and _tile(data.tile) and _tile(data.offsets)

@@ -398,6 +398,18 @@ class CollectorTests(ProviderFixture):
             self.assertEqual(collect(provider, ticket, refused, self.closure(ticket)).outcome, "E")
         self.refuse()
 
+    def test_deadline_progress_before_explicit_native_timeout_remains_e(self):
+        order_ms = moving()[-1].elapsed_ms
+        at_limit = order_ms + 60000
+        events = moving() + (Event(Step.PROGRESS, at_limit, (3, 3)),
+                             Event(Step.STOP, at_limit, Stop.WALK_TIMEOUT),
+                             Event(Step.END, at_limit + 1, OBSERVER_STOP))
+        with self.reserved() as (provider, ticket):
+            proof = self.closure(ticket, end_ms=events[-1].elapsed_ms)
+            result = collect(provider, ticket, events, proof)
+            self.assertEqual((result.outcome, result.reason), ("E", Stop.WALK_TIMEOUT))
+            self.assertFalse(fixture_admissible(result.final))
+
     def test_unknown_sequence_timing_or_bad_wire_fails_closed(self):
         valid = completed()
         zero = packet(observed())
