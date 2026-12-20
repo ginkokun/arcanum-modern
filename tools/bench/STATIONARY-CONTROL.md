@@ -358,3 +358,34 @@ Only the reserved M10 provider may use the same direct-file exception for
 its own fresh run, after verifying the pinned fixture manifest, exact
 install receipt and live container removal receipt. Leave M4 and M7
 quarantined pending a separate historical removal verdict.
+
+### Historical M4/M7 cleanup preflight
+
+The historical driver is separate from the M10 stationary attempt. Its CLI
+currently **preflights only**: original runtime-identity records were not
+emitted by M4 or M7, so accepting reconstructed local journal evidence and
+the level of manifest comparison both require a separate verdict. Do not
+substitute receipts, run the internal adapter directly or change either
+quarantine. The held M10 launch binding is unchanged.
+
+Provide both explicitly recorded positive paths in M4-then-M7 order, the
+mode-0400 same-owner witness, and the exact reviewed historical driver's
+merge SHA and tree. The witness contains the M10 SHA and exactly two case
+records with generation/case identity, visible counts and depth, admitted
+space counts, and inode plus SHA-256 pins for each retained manifest and
+lifecycle receipt. The lifecycle receipt, not command-line container
+arguments, supplies the original run settings, full container ID and owner
+label token, and the exact lifecycle window. The driver checks the live
+local journal, container and label absence, canonical heavy lock, rootless
+mode and no SDK image container. It correlates the original journal create
+with generation ctime and the M7 manifest's period independently.
+
+Preflight surveys both copies without opening game payload. The current
+manifest comparator checks the precise retained modules paths, kinds and
+sizes, not their payload hashes. It also checks the retained original
+receipt's identity and digest. A successful report is not permission to
+delete. The unexposed cleanup adapter, exercised by authored tests, would
+write exactly one private attempt report by exclusive creation, use the
+unchanged M10 cleanup on M4, then do M7 only upon clean M4 completion. It
+does not remove original receipts or retry. A failure reports only its
+fixed scope and errno.
