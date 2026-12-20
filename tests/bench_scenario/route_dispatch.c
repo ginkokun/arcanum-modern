@@ -45,6 +45,9 @@ typedef struct { int expected_map; FixtureState last; BenchPathTrace preview; bo
 
 static SDL_Window window;
 static bool selected, focus_lost, input_seen, auto_requested, graphics_invalid;
+typedef enum { INTERRUPT_NONE, INTERRUPT_TIME_LIMIT, INTERRUPT_FOCUS, INTERRUPT_INPUT,
+    INTERRUPT_AUTOSAVE } SurveyInterruption;
+static SurveyInterruption interruption;
 static bool markers_present, crash_available;
 static const char* save_root;
 static const char* plan_file;
@@ -189,6 +192,17 @@ static void scroll_stop(void) { NEVER(); }
 #undef close
 #undef clock_gettime
 
+static void interrupt_survey(void)
+{
+    switch (interruption) {
+    case INTERRUPT_NONE: break;
+    case INTERRUPT_TIME_LIMIT: clock_value = scenario.deadline; break;
+    case INTERRUPT_FOCUS: focus_lost = true; break;
+    case INTERRUPT_INPUT: input_seen = true; break;
+    case INTERRUPT_AUTOSAVE: auto_requested = true; break;
+    }
+}
+
 static char* argv[] = {"test", "--renaissance-launcher"};
 static void prepare(void)
 {
@@ -197,6 +211,7 @@ static void prepare(void)
     selected = markers_present = crash_available = true;
     focus_lost = input_seen = auto_requested = graphics_invalid = false;
     coexisting = NULL;
+    interruption = INTERRUPT_NONE;
     override_path = "/run/bench-scenario";
     save_root = "/private/modules";
     plan_file = ROUTE_SURVEY_TEXT;
@@ -303,6 +318,20 @@ int main(void)
         if (i < 5) assert(!scenario_tick() && !scenario.completed && finishes == 1);
         end(false);
         assert(finishes == 1 && orders == 1);
+    }
+    const char* midstep[] = {"survey_time_limit", "survey_focus", "survey_input", "survey_autosave"};
+    const char* authoritative[] = {"time_limit", "own_window_lost_focus", "unexpected_input_or_close",
+        "route_probe_autosave_requested"};
+    for (unsigned i = 0; i < sizeof(midstep) / sizeof(*midstep); ++i) {
+        printf("TEST %s\n", midstep[i]);
+        prepare();
+        start();
+        interruption = (SurveyInterruption)(INTERRUPT_TIME_LIMIT + i);
+        clock_value += FIXTURE_STILL_NS;
+        assert(!scenario_tick() && !scenario.completed && surveys == 1 && !orders);
+        assert(!strcmp(scenario.error, authoritative[i]));
+        assert(!scenario.route.order_issued && !scenario.route.observation_present);
+        end(false);
     }
     return EXIT_SUCCESS;
 }

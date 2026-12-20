@@ -478,8 +478,10 @@ static bool scenario_tick(void)
             scenario.base = sample;
             scenario.started = true;
         }
-        scenario.error = route_survey_entry_tick(&scenario.route, &state, NULL, scenario.probe.expected_map,
+        const char* problem = route_survey_entry_tick(&scenario.route, &state, NULL, scenario.probe.expected_map,
             scenario_now(), scenario.deadline, &scenario.completed);
+        // Keep the first authoritative outer stop if a synchronous entry check set it.
+        if (!scenario.error) scenario.error = problem;
         route_survey_entry_emit_walk_observed(&scenario.route);
         return !scenario.error && !scenario.completed;
     route_harness_stop:

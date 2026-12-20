@@ -17,6 +17,8 @@ for exact, replacement in (
     ("static uint64_t scenario_now(void) { return clock_value; }", "static uint64_t scenario_now(void);"),
     ("static bool scenario_ok(void) { return inputs_ok; }", "static bool scenario_ok(void);"),
     ("static bool scenario_mode(void) { return display_ok; }", "static bool scenario_mode(void);"),
+    ("static RouteSurveyGuardResult route_survey_run_once(RouteSurveyRun* run)\n{",
+     "static void interrupt_survey(void);\nstatic RouteSurveyGuardResult route_survey_run_once(RouteSurveyRun* run)\n{\n    interrupt_survey();"),
 ):
     assert doubles.count(exact) == 1
     doubles = doubles.replace(exact, replacement)
@@ -52,6 +54,10 @@ for label, events in runs.items():
         "input": ("unexpected_input_or_close", False, ["identity", "walk_observed", "teardown", "exit"]),
         "autosave": ("route_probe_autosave_requested", False, ["identity", "walk_observed", "teardown", "exit"]),
         "graphics": ("gameplay_generation_zoom_or_hd_changed", False, ["identity", "walk_observed", "teardown", "exit"]),
+        "survey_time_limit": ("time_limit", False, ["identity", "teardown", "exit"]),
+        "survey_focus": ("own_window_lost_focus", False, ["identity", "teardown", "exit"]),
+        "survey_input": ("unexpected_input_or_close", False, ["identity", "teardown", "exit"]),
+        "survey_autosave": ("route_probe_autosave_requested", False, ["identity", "teardown", "exit"]),
         "shutdown": ("main_loop_exit", False, ["identity", "walk_observed", "teardown", "exit"]),
     }[label]
     reason, completed, names = expected
@@ -60,5 +66,5 @@ for label, events in runs.items():
         assert events[-2]["reason"] == reason and events[-2]["completed"] is completed
     assert events[-1]["reason"] == reason and events[-1]["completed"] is completed
     assert events[-1]["save_invoked"] is False
-assert len(runs) == 10
+assert len(runs) == 14
 print("test-only real dispatcher: native route entry plus owned lifecycle, outer stops and ordered teardown")
