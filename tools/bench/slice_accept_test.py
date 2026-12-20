@@ -73,6 +73,7 @@ if __name__ == "__main__":
     subprocess.run(
         [sys.executable, "-B", "-m", "unittest",
          "test_s5_stationary_mountinfo", "test_s5_stationary_podman",
-         "test_s5_stationary_mount_fixture"],
+         "test_s5_stationary_mount_fixture", "test_s5_mount_fixture_cleanup",
+         "test_s5_mount_fixture_history"],
         cwd=Path(__file__).resolve().parent, check=True,
     )
