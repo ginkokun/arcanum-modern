@@ -431,7 +431,7 @@ static void control_goal_cases(int64_t before, uint64_t sec)
         case 2: // Move only.
             mock_goal(1, AG_MOVE_TO_TILE, AG_MOVE_TO_TILE, 101);
             break;
-        case 3: // Root and current stack step disagree.
+        case 3: // Uncounted first root, then fidget root/current step mismatch.
             mock_goal(1, AG_ANIM_FIDGET, AG_MOVE_TO_TILE, 101);
             break;
         case 4: // Two fidgets in different simultaneously active slots.

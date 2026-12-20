@@ -46,8 +46,7 @@ with tempfile.TemporaryDirectory(prefix="s5-fixture-no-assets-") as directory:
                               "fidget_onsets": 0, "first_fidget_elapsed_ms": None}]
     assert control == [*passed(60_000), *passed(30_000, 1),
                        *stopped(goal_type=2, fidget=True), *stopped(goal_type=3),
-                       *stopped(goal_type=2, fidget=True), *passed(30_000, 2),
-                       *stopped(goal_type=2, fidget=True),
+                       *stopped(goal_type=2), *passed(30_000, 2), *stopped(goal_type=2),
                        *stopped(goal_type=-1), *stopped("route_control_tile_changed"),
                        *passed(30_000, 2)]
     progress = [row for row in rows if row["event"] == "progress"]

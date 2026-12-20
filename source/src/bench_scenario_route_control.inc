@@ -34,17 +34,19 @@ static RouteControlGoals route_control_goals(int64_t actor)
         }
         const AnimRunInfo* run = &anim_run_info[slot];
         const int root = run->goals[0].type;
-        previous = slot;
         if (root < 0 || root >= ANIM_GOAL_MAX || !anim_goal_nodes[root]) {
             sample.blocked = true;
             break;
         }
+        // The M5/M7 fidget query uses the first active slot, not the
+        // first counted slot. AG_ANIM_FIDGET has no goal aliases.
+        if (previous == -1) sample.fidget = root == AG_ANIM_FIDGET;
+        previous = slot;
         if (anim_goal_nodes[root]->field_8) continue;
         // Preserve the first counted goal as the diagnostic even if a
         // later slot is what stops the hold. The exemption still scans all.
         if (!sample.counted) {
             sample.goal_type = root;
-            sample.fidget = root == AG_ANIM_FIDGET;
             sample.counted = true;
         }
         const int step = run->current_goal;
