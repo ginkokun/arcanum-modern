@@ -1,4 +1,6 @@
 """Asset-free historical driver tests; mutations stay in each authored fixture."""
+from contextlib import contextmanager
+import ctypes
 import errno
 import hashlib
 import json
@@ -12,7 +14,8 @@ from unittest.mock import patch
 import s5_mount_fixture_cleanup as cleanup
 import s5_stationary_history as history
 
-REAL_CREATION_NS = history.creation_ns
+REAL_STATX = history.statx_birth_ns
+
 
 
 class StationaryHistory(unittest.TestCase):
@@ -42,6 +45,8 @@ class StationaryHistory(unittest.TestCase):
         self.addCleanup(approved.stop)
         self.paths = tuple(self.root / f"S5-mount-fixture-{tag}copy00" / "positive" for tag in ("m4", "m7"))
         self.rows, self.lives, self.records = [], [], []
+        self.birth = {}
+        self.work_descriptors = {}
         for attempt, path in zip(history.SOURCES, self.paths):
             path.parent.mkdir(mode=0o700)
             path.mkdir(mode=0o700)
@@ -49,16 +54,20 @@ class StationaryHistory(unittest.TestCase):
             blob = b"authored only"
             (path / "modules/Authored/canary").write_bytes(blob)
             (path / "game-work/work").mkdir(parents=True)
-            (path / "lower").mkdir()
             current = path / "game-upper/modules/Authored/Save/Current"
             current.mkdir(parents=True)
             (current / "a space").write_bytes(blob)
             group = len(self.rows)
-            created = path.parent.stat().st_ctime_ns + group * 2 * history.NS
+            created = (path.parent.stat().st_ctime_ns // history.NS + 2 + group * 2) * history.NS + 100_000_000
             begin = path.parent.stat().st_ctime_ns // history.NS - 1
             event_times = [created + step * 1_000_000 for step in range(7)]
-            os.utime(path / "lower", ns=(created - 1_000_000, created - 1_000_000))
-            os.utime(path / "game-work/work", ns=(created + 500_000, created + 500_000))
+            work = path / "game-work/work"
+            for target, stamp in ((path, created - 2_000_000), (path / "game-upper", created - 1_000_000),
+                                  (work, created + 500_000)):
+                self.birth[tuple(self.pin(target))] = stamp
+            descriptor = os.open(work, os.O_RDONLY | os.O_DIRECTORY)
+            self.work_descriptors[tuple(self.pin(work))] = descriptor
+            self.addCleanup(os.close, descriptor)
             life = {"version": 1, "attempt": attempt, "case": str(path),
                     "source_merge": history.SOURCES[attempt], "container_id": str(group + 1) * 64,
                     "label_token": str(group + 1) * 32, "container_name": f"authored-{group}",
@@ -67,22 +76,32 @@ class StationaryHistory(unittest.TestCase):
                     "install_root": str(self.install), "install_identity": self.pin(self.install),
                     "protected_roots": [str(self.protected)]}
             payload = {"size": len(blob), "sha256": hashlib.sha256(blob).hexdigest()}
+            world = "Authored/WorldUpdates"
+            backup = f"{world}/before-00000001-{created // history.NS}-1"
+            (path / "modules" / backup).mkdir(parents=True)
+            files = ("Authored/canary", world + "/updates.log", backup + "/README.txt")
+            directories = ("Authored", world, backup)
+            for leaf in files[1:]:
+                (path / "modules" / leaf).write_bytes(blob)
             if attempt == "M4":
                 manifest = {"case": str(path), "source_merge": history.SOURCES[attempt], "entries": [
-                    {"kind": "directory", "path": "modules/Authored"},
-                    {"kind": "file", "path": "modules/Authored/canary", **payload}]}
+                    {"kind": "directory", "path": "modules/" + leaf} for leaf in directories] + [
+                    {"kind": "file", "path": "modules/" + leaf, **payload} for leaf in files]}
             else:
                 manifest = {"m7": history.SOURCES[attempt], "started": created // history.NS,
-                            "finished": created // history.NS, "directories": ["Authored"],
-                            "files": [{"path": "Authored/canary", **payload}]}
+                            "finished": created // history.NS, "directories": list(directories),
+                            "files": [{"path": leaf, **payload} for leaf in files]}
             private = self.state_root / f"private-{group}"
+            if attempt == "M7":
+                private = self.state_root / ".s5-stationary-m7-private/copy-manifest.json"
+                private.parent.mkdir(mode=0o700)
             receipt = self.state_root / f"lifecycle-{group}"
             private_sha = self.write(private, manifest)
             lifecycle_sha = self.write(receipt, life)
             self.records.extend((private, receipt))
             self.lives.append(life)
             row = {"attempt": attempt, "case": str(path), "generation_identity": self.pin(path.parent),
-                   "case_identity": self.pin(path), "visible_entries": 12, "visible_depth": 6,
+                   "case_identity": self.pin(path), "visible_entries": 15, "visible_depth": 6,
                    "space_entries": 1, "current_space_files": 1,
                    "private_manifest": str(private), "private_manifest_identity": self.pin(private),
                    "private_manifest_sha256": private_sha,
@@ -102,18 +121,39 @@ class StationaryHistory(unittest.TestCase):
         self.labelled = ""
         self.image_containers = ""
         self.invalid_event = None
-        # The authored timestamps represent the expected birth times only in
-        # this fixture. The installed driver never substitutes mtime.
-        stamps = patch.object(history, "creation_ns", side_effect=lambda stat: stat.st_mtime_ns)
-        stamps.start()
-        self.addCleanup(stamps.stop)
+        # Authored inode/clock adapter. Production uses a real Linux statx
+        # and a real O_PATH descriptor, neither available on the test Mac.
+        statx = patch.object(history, "statx_birth_ns",
+                             side_effect=lambda fd, expected: self.birth[(expected.st_dev, expected.st_ino)])
+        statx.start()
+        self.addCleanup(statx.stop)
+        limits = patch.object(history, "SURVEY_COUNTS", (15, 6, 1))
+        limits.start()
+        self.addCleanup(limits.stop)
+        flag = patch.object(os, "O_PATH", getattr(os, "O_PATH", 0x200000), create=True)
+        flag.start()
+        self.addCleanup(flag.stop)
+        original_directory = history._directory
+
+        @contextmanager
+        def authored_work(parent, name, relative, *, expected=None, flags=None):
+            if flags is not None:
+                self.assertEqual(name, "work")
+                yield self.work_descriptors[(expected.st_dev, expected.st_ino)]
+            else:
+                with original_directory(parent, name, relative, expected=expected) as child:
+                    yield child
+
+        descriptors = patch.object(history, "_directory", side_effect=authored_work)
+        descriptors.start()
+        self.addCleanup(descriptors.stop)
 
     def write(self, file, value):
         raw = json.dumps(value).encode("ascii")
         if file.exists():
             file.chmod(0o600)
         file.write_bytes(raw)
-        file.chmod(0o400)
+        file.chmod(0o600 if file.name == "copy-manifest.json" else 0o400)
         return hashlib.sha256(raw).hexdigest()
 
     def save_witness(self):
@@ -210,26 +250,68 @@ class StationaryHistory(unittest.TestCase):
                 self.invalid_event = fault
                 self.rejected()
 
-    def test_missing_lower_work_out_of_window_and_old_lower_are_refused(self):
+    def test_upper_late_or_more_than_thirty_seconds_and_work_outside_window(self):
         path = self.paths[0]
-        lower, work = path / "lower", path / "game-work/work"
+        upper, work = tuple(self.pin(path / "game-upper")), tuple(self.pin(path / "game-work/work"))
+        case = tuple(self.pin(path))
         created, initialized = self.lives[0]["events_ns"][:2]
-        lower.rmdir()
-        self.rejected()
-        lower.mkdir()
-        os.utime(lower, ns=(created - history.NS, created - history.NS))
-        for stamp in (created - 1_000_000, initialized + 1_000_000):
-            os.utime(work, ns=(stamp, stamp))
+        for stamp in (created + 1_000_000, created - 31 * history.NS):
+            self.birth[case] = min(self.birth[case], stamp)
+            self.birth[upper] = stamp
             self.rejected()
-        os.utime(work, ns=(created + 500_000, created + 500_000))
-        os.utime(lower, ns=(created - 4 * history.NS, created - 4 * history.NS))
+        self.birth[upper] = created - 1_000_000
+        for stamp in (created - 1_000_000, initialized + 1_000_000):
+            self.birth[work] = stamp
+            self.rejected()
+
+    def test_missing_birth_time_and_late_visible_mtime_refused(self):
+        with patch.object(history, "statx_birth_ns", side_effect=history.TimingFailure(0)):
+            self.rejected()
+        died = self.lives[0]["events_ns"][4]
+        stamp = died + history.NS + 1_000_000
+        os.utime(self.paths[0] / "modules/Authored/canary", ns=(stamp, stamp))
         self.rejected()
 
-    def test_birth_time_unavailable_does_not_substitute_mtime(self):
-        with self.assertRaises(history.Blocked):
-            REAL_CREATION_NS(SimpleNamespace(st_mtime_ns=1, st_ctime_ns=2))
-        self.assertEqual(REAL_CREATION_NS(SimpleNamespace(st_birthtime_ns=7)), 7)
+    def test_statx_exact_inode_and_btime_mask_no_fallback(self):
+        target = self.paths[0].lstat()
 
+        class FakeStatx:
+            missing = False
+            foreign = False
+
+            def __call__(caller, fd, path, flags, mask, pointer):
+                self.assertEqual((fd, path, flags), (17, b"", 0x1100))
+                row = ctypes.cast(pointer, ctypes.POINTER(history._Statx)).contents
+                row.mask = mask & ~0x800 if caller.missing else mask
+                row.ino = target.st_ino + int(caller.foreign)
+                row.uid, row.mode = target.st_uid, target.st_mode
+                row.dev_major, row.dev_minor = os.major(target.st_dev), os.minor(target.st_dev)
+                row.btime.seconds, row.btime.nano = 77, 123
+                return 0
+
+        fn = FakeStatx()
+        with patch.object(history.sys, "platform", "linux"), patch.object(
+                history.ctypes, "CDLL", return_value=SimpleNamespace(statx=fn)):
+            self.assertEqual(REAL_STATX(17, target), 77 * history.NS + 123)
+            fn.missing = True
+            with self.assertRaises(history.Blocked):
+                REAL_STATX(17, target)
+            fn.missing, fn.foreign = False, True
+            with self.assertRaises(history.Blocked):
+                REAL_STATX(17, target)
+
+    def test_backup_epoch_outside_start_to_died_refused(self):
+        for delta in (-10, 10):
+            with self.subTest(delta=delta):
+                file = self.records[2]
+                source = json.loads(file.read_text())
+                valid = self.lives[1]["events_ns"][2] // history.NS
+                text = json.dumps(source).replace(f"before-00000001-{valid}-1", f"before-00000001-{valid + delta}-1")
+                self.rows[1]["private_manifest_sha256"] = self.write(file, json.loads(text))
+                self.save_witness()
+                self.event_index = 0
+                self.rejected()
+                self.write(file, source)
     def test_immutable_receipts_or_path_mismatch_refused(self):
         self.rows[0]["private_manifest_sha256"] = "0" * 64
         self.save_witness()

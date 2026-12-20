@@ -362,11 +362,9 @@ quarantined pending a separate historical removal verdict.
 ### Historical M4/M7 cleanup preflight
 
 The historical driver is separate from the M10 stationary attempt. Its CLI
-currently **preflights only**: original runtime-identity records were not
-emitted by M4 or M7, so accepting reconstructed local journal evidence and
-the level of manifest comparison both require a separate verdict. Do not
-substitute receipts, run the internal adapter directly or change either
-quarantine. The held M10 launch binding is unchanged.
+currently **preflights only**. It implements the §11.2 journal and disk
+evidence checks without enabling mutation. Do not substitute receipts,
+run the internal adapter directly or change either quarantine. The held M10 launch binding is unchanged.
 
 Provide both explicitly recorded positive paths in M4-then-M7 order, the
 mode-0400 same-owner witness, and the exact reviewed historical driver's
@@ -377,14 +375,20 @@ lifecycle receipt. The lifecycle receipt, not command-line container
 arguments, supplies the original run settings, full container ID and owner
 label token, and the exact lifecycle window. The driver checks the live
 local journal, container and label absence, canonical heavy lock, rootless
-mode and no SDK image container. It correlates the original journal create
-with generation ctime and the M7 manifest's period independently.
-§11.1 also requires birth timestamps for the copy's own `lower` and
-`game-work/work` directories, bracketing the exact create/init journal
-times. Neither absent directories, absent birth timestamps nor failed
-chronology permit the action. The prior fixture's mtime precedent is not
-a substitute for a birth timestamp. The original stationary staging code
-writes no separate label-token file; no arbitrary staged file is searched.
+mode and no SDK image container. The M7 original provider only wrote its
+mode-0600 manifest in the canonical mode-0700 state subdirectory after
+verifying the backup and stable copy state. This receipt is checked
+independently against its saved M7 run window.
+
+The §11.2 time binding requires statx birth time of the exact case,
+`game-upper` and `game-work/work` inodes. The first two precede create,
+with upper-to-create at most 30 seconds; the kernel work inode is created
+between create and init. Birth time has no mtime or ctime fallback. The
+verified original private manifest binds the unique backup's epoch seconds,
+which must fall within start–died. All surveyed visible entries outside the
+hidden work subtree have mtime no later than died + 1 second. The approved
+survey is 635 visible entries, depth 8, three admitted space names. The
+numeric upper-to-create gaps are included in the preflight report.
 
 Preflight surveys both copies without opening game payload. The current
 manifest comparator checks the precise retained modules paths, kinds and

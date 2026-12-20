@@ -1,5 +1,6 @@
 """One ordered historical cleanup of the two witnessed M4/M7 stationary copies."""
 import argparse
+import ctypes
 from datetime import datetime, timezone
 import errno
 import hashlib
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -33,6 +35,7 @@ NS = 10**9
 LIMIT = 1024**2
 REPORT = ".s5-stationary-m4-m7-cleanup.jsonl"
 EVENTS = ("create", "init", "start", "attach", "died", "cleanup", "remove")
+SURVEY_COUNTS = (635, 8, 3)  # Approved visible entries, depth, admitted spaces.
 
 
 def explicit_paths(root, names):
@@ -78,11 +81,12 @@ def fullhex(value, size):
     return value
 
 
-def private_record(path, modes, *, expected=None, digest=None):
+def private_record(path, modes, *, expected=None, digest=None, parent_mode=None):
     """Read bounded single-link private JSON and recheck descriptor and entry."""
     with _absolute_directory(path.parent) as parent:
         directory = os.fstat(parent)
-        require(directory.st_uid == os.getuid() and directory.st_mode & 0o022 == 0)
+        require(directory.st_uid == os.getuid() and directory.st_mode & 0o022 == 0
+                and (parent_mode is None or stat.S_IMODE(directory.st_mode) == parent_mode))
         before = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
         require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
                 and stat.S_IMODE(before.st_mode) in modes and before.st_uid == os.getuid()
@@ -227,7 +231,7 @@ def outside(path, paths):
     return path
 
 
-def evidence_paths(paths, witness_path):
+def evidence_paths(paths, witness_path, state):
     witness_path = outside(canonical(witness_path), paths)
     witness, sealed = private_record(witness_path, (0o400,))
     fields(witness, "m10 cases")
@@ -247,15 +251,25 @@ def evidence_paths(paths, witness_path):
                                               digest=fullhex(row["lifecycle_receipt_sha256"], 64))
         manifest_digest = fullhex(row["private_manifest_sha256"], 64)
         require(attempt != "M4" or manifest_digest == M4_MANIFEST)
-        manifest, manifest_seal = private_record(manifest_file, (0o400, 0o600),
-                                                  expected=pin(row["private_manifest_identity"]),
-                                                  digest=manifest_digest)
+        if attempt == "M7":
+            # The original M7 provider only published this one private file
+            # after positive backup classification and stable copy checks.
+            require(manifest_file.name == "copy-manifest.json"
+                    and manifest_file.parent.name == ".s5-stationary-m7-private")
+            with _absolute_directory(manifest_file.parent.parent) as canonical_state:
+                require(identity(os.fstat(canonical_state)) == identity(os.fstat(state)))
+        manifest, manifest_seal = private_record(
+            manifest_file, (0o600,) if attempt == "M7" else (0o400, 0o600),
+            expected=pin(row["private_manifest_identity"]), digest=manifest_digest,
+            parent_mode=0o700 if attempt == "M7" else None,
+        )
         install, install_pin, protected, original = lifecycle(life, attempt, path)
         for anchor in (install, original, *protected):
             outside(anchor, paths)
         cleanup_pin = pin(row["generation_identity"]), pin(row["case_identity"])
         counts = tuple(number(row[name], 0, 4096) for name in
                        ("visible_entries", "visible_depth", "space_entries", "current_space_files"))
+        require(counts[:3] == SURVEY_COUNTS)
         result.append(SimpleNamespace(
             path=path, attempt=attempt, life=life, manifest=manifest_inventory(manifest, attempt, path, life),
             install=install, install_pin=install_pin, protected=protected, original=original,
@@ -283,45 +297,108 @@ def owned_directory(fd, leaf, device, uid):
     return entry
 
 
-def creation_ns(entry):
-    # st_mtime_ns and st_ctime_ns are not birth times on Linux. An
-    # unavailable exact birth timestamp cannot attest the original launch.
-    return number(getattr(entry, "st_birthtime_ns", None), 1, 2**63 - 1)
+
+class _StatxTimestamp(ctypes.Structure):
+    _fields_ = [("seconds", ctypes.c_int64), ("nano", ctypes.c_uint32), ("reserved", ctypes.c_int32)]
 
 
-def verify_disk_order(fd, owning, life):
-    """The original on-disk timing anchors are mandatory, not inferred."""
-    lower = owned_directory(fd, "lower", owning.st_dev, owning.st_uid)
+class _Statx(ctypes.Structure):
+    # Fixed Linux UAPI 256-byte record. Remaining fields are unused.
+    _fields_ = [("mask", ctypes.c_uint32), ("block_size", ctypes.c_uint32), ("attributes", ctypes.c_uint64),
+                ("links", ctypes.c_uint32), ("uid", ctypes.c_uint32), ("gid", ctypes.c_uint32),
+                ("mode", ctypes.c_uint16), ("spare", ctypes.c_uint16), ("ino", ctypes.c_uint64),
+                ("size", ctypes.c_uint64), ("blocks", ctypes.c_uint64), ("attributes_mask", ctypes.c_uint64),
+                ("atime", _StatxTimestamp), ("btime", _StatxTimestamp), ("ctime", _StatxTimestamp),
+                ("mtime", _StatxTimestamp), ("rdev_major", ctypes.c_uint32), ("rdev_minor", ctypes.c_uint32),
+                ("dev_major", ctypes.c_uint32), ("dev_minor", ctypes.c_uint32),
+                ("unused", ctypes.c_uint8 * 112)]
+
+
+def statx_birth_ns(fd, expected):
+    require(sys.platform.startswith("linux") and ctypes.sizeof(_Statx) == 256 and _Statx.btime.offset == 80)
+    libc = ctypes.CDLL(None, use_errno=True)
+    statx = getattr(libc, "statx", None)
+    require(statx is not None)
+    statx.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.POINTER(_Statx)]
+    statx.restype = ctypes.c_int
+    timestamp = _Statx()
+    want = 0x800 | 0x100 | 0x8 | 0x2 | 0x1  # STATX_BTIME, INO, UID, MODE, TYPE
+    flags = 0x1000 | 0x100  # AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW
+    require(statx(fd, b"", flags, want, ctypes.byref(timestamp)) == 0 and timestamp.mask & want == want)
+    require((os.makedev(timestamp.dev_major, timestamp.dev_minor), timestamp.ino, timestamp.uid,
+             timestamp.mode) == (expected.st_dev, expected.st_ino, expected.st_uid, expected.st_mode))
+    sec = number(timestamp.btime.seconds, 1, (2**63 - 1) // NS)
+    nano = number(timestamp.btime.nano, 0, NS - 1)
+    return number(sec * NS + nano, 1, 2**63 - 1)
+
+
+class TimingFailure(CleanupFailure):
+    def __init__(self, gap_ns):
+        self.gap_ns = gap_ns
+        super().__init__(errno.EINVAL, "game-upper")
+
+
+def verify_disk_order(fd, owning, case, life, *, birth=None):
+    """Use only Linux statx birth time of the three exact pinned inodes."""
+    birth = statx_birth_ns if birth is None else birth
+    case_birth = birth(fd, case)
+    upper = owned_directory(fd, "game-upper", owning.st_dev, owning.st_uid)
+    with _directory(fd, "game-upper", ".", expected=upper) as upper_fd:
+        upper_birth = birth(upper_fd, upper)
+    create, init = life["events_ns"][:2]
+    gap = create - upper_birth
+    if not (case_birth <= upper_birth <= create and gap <= 30 * NS):
+        raise TimingFailure(gap)
     parent = owned_directory(fd, "game-work", owning.st_dev, owning.st_uid)
     with _directory(fd, "game-work", ".", expected=parent) as work_fd:
         work = owned_directory(work_fd, "work", owning.st_dev, owning.st_uid)
-    create, init = life["events_ns"][:2]
-    lower_ns, work_ns = creation_ns(lower), creation_ns(work)
-    require(lower_ns <= create <= work_ns <= init and init - lower_ns <= 3 * NS)
+        require(hasattr(os, "O_PATH"))
+        with _directory(work_fd, "work", ".", expected=work,
+                        flags=os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW) as pinned:
+            work_birth = birth(pinned, work)
+    if not create <= work_birth <= init:
+        raise TimingFailure(gap)
+    return gap
+
+
+def backup_epoch(inventory, module, slot):
+    """Read the unique backup timestamp from the pinned private inventory only."""
+    prefix = f"modules/{module}/WorldUpdates/"
+    require(inventory.get(prefix + "updates.log", (None,))[0] == "file")
+    folders = {relative[len(prefix):].split("/", 1)[0] for relative in inventory
+               if relative.startswith(prefix) and relative != prefix + "updates.log"}
+    require(len(folders) == 1)
+    folder = folders.pop()
+    name = re.fullmatch(rf"before-{re.escape(slot)}-([0-9]{{1,12}})-([1-9][0-9]{{0,9}})", folder)
+    require(name is not None and inventory.get(prefix + folder, (None,))[0] == "directory"
+            and int(name[2]) <= 2**32 - 1)
+    return int(name[1])
 
 
 def verify_case(root, item):
     generation_id, case_id = item.cleanup_pin
     run = item.path
     proof = copies.fixture_manifest(item.original, guard.APPROVED_FIXTURE)
-    module = proof[2]
+    module, slot = proof[2:4]
+    epoch = backup_epoch(item.manifest, module, slot)
+    start, died = (item.life["events_ns"][index] // NS for index in (2, 4))
+    require(start <= epoch <= died)
     with _generation(root, run.parent, generation_id) as (_, directory, owning), \
             _space_install(str(item.install), item.protected, run.parent, item.install_pin) as install:
         require(install is not None and os.listdir(directory) == [run.name])
-        stamp = owning.st_ctime_ns
-        first = item.life["events_ns"][0]
-        require(item.life["query_begin_epoch"] == stamp // NS - 1
-                and stamp <= first <= stamp + 15 * NS)
         case = _case(run.parent, run, directory, owning, case_id)
         with _directory(directory, run.name, ".", expected=case) as fd:
-            verify_disk_order(fd, owning, item.life)
+            gap = verify_disk_order(fd, owning, case, item.life)
             evidence = SurveyEvidence()
             snapshot = _survey(fd, owning.st_dev, owning.st_uid, special_hidden=True, space_install=install,
                                evidence=evidence, survey_current_module=module)
             visible_depth = max((path.count("/") + 1 for path in snapshot), default=0)
             require((len(snapshot), visible_depth, evidence.spaces, evidence.current_space_files) == item.counts)
+            visible_mtimes = (entry.st_mtime_ns for path, entry in snapshot.items()
+                              if path != "game-work/work" and not path.startswith("game-work/work/"))
+            require(all(stamp <= item.life["events_ns"][4] + NS for stamp in visible_mtimes))
             compare_manifest(item, snapshot)
-    return module
+    return module, gap
 
 
 def record(fd, payload):
@@ -333,15 +410,15 @@ def record(fd, payload):
 def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_fixture,
                  remove_generation=remove_empty_generation, execute=False):
     """Prevalidate both before any mutation; record once, then M4 and M7 in order."""
-    initial, items = evidence_paths(paths, witness)
-    modules = []
+    initial, items = evidence_paths(paths, witness, state)
+    verified = []
     idle(podman)
     for item in items:
-        modules.append(verify_case(root, item))
+        verified.append(verify_case(root, item))
         journal(item.life, podman)
         absence(item.life, podman)
     if not execute:
-        return
+        return [gap for _, gap in verified]
 
     # The canonical private report is the only durable attempt record. Its
     # exclusive creation also refuses any repeat after a failed cleanup.
@@ -349,12 +426,12 @@ def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_f
     try:
         record(fd, {"record": "historical_cleanup_selected", "count": 2})
         os.fsync(state)
-        for item, module in zip(items, modules):
+        for item, (module, gap) in zip(items, verified):
             name = item.attempt
             count = work = None
             try:
-                require(evidence_paths(paths, witness)[0] == initial)
-                require(verify_case(root, item) == module)
+                require(evidence_paths(paths, witness, state)[0] == initial)
+                require(verify_case(root, item) == (module, gap))
                 idle(podman)
                 absence(item.life, podman)
 
@@ -382,7 +459,7 @@ def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_f
                 raise
             record(fd, {"record": "historical_case_cleanup", "attempt": name, "removed": True,
                         "visible_entries": item.counts[0], "space_entries": count, "work_entries": work,
-                        "errno": None, "scope": None})
+                        "errno": None, "scope": None, "upper_to_create_ns": gap})
     finally:
         os.close(fd)
 
@@ -408,12 +485,14 @@ def main(argv=None):
             # Original provider did not persist a runtime-identity receipt.
             # The journal reconstruction and exact manifest comparison still
             # require a verdict; do not enable physical deletion from the CLI.
-            cleanup_pair(root, paths, args.witness, state, podman=guard.run_podman, execute=False)
+            gaps = cleanup_pair(root, paths, args.witness, state, podman=guard.run_podman, execute=False)
     except (Blocked, CleanupFailure, guard.Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
-        print(json.dumps({"preflight": False, "removed": False, "errno": getattr(error, "errno", None)
-                          or errno.EINVAL}), flush=True)
+        result = {"preflight": False, "removed": False, "errno": getattr(error, "errno", None) or errno.EINVAL}
+        if isinstance(error, TimingFailure):
+            result["upper_to_create_ns"] = error.gap_ns
+        print(json.dumps(result), flush=True)
         return 1
-    print(json.dumps({"preflight": True, "removed": False, "awaiting_history_verdict": True}), flush=True)
+    print(json.dumps({"preflight": True, "removed": False, "upper_to_create_ns": gaps}), flush=True)
     return 0
 
 
