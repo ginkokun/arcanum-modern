@@ -3,7 +3,7 @@
 The stationary game command remains blocked; this is not S5. The separate
 asset-free fixture validates isolation without a game, saves, input or replay.
 
-- Build identity must be the final actual M2 merge descended from #92, including #93
+- Build identity must be the final actual M3 merge descended from M2 and #92, including #93
   1aa0eb12ee3fff633dab828b7ce6b41288c3d11d ancestry, with tree byte-identical to
   the reviewed-and-green head. Commit these helpers into that tree before its
   final review/merge, because the existing engine driver's driver_receipt()
@@ -83,7 +83,8 @@ Tests from `tools/bench` (authored fixtures, no Podman or game):
 ```sh
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire \
   test_s5_stationary_boundary test_s5_stationary_backend test_s5_stationary_podman \
-  test_s5_stationary_mountinfo test_s5_stationary_mount_fixture
+  test_s5_stationary_mountinfo test_s5_stationary_mount_fixture \
+  test_s5_mount_fixture_cleanup test_s5_mount_fixture_history
 ```
 
 Deck Linux CI also runs the isolation and fixture mocks through its existing
@@ -109,12 +110,12 @@ spelling. Acceptance requires both the declaration and effective checks.
 These were prerequisite observations, not a successful no-game fixture run
 of a reviewed M2 driver. Such a fixture must also record the number of
 entries in `/tmp` at command start as an observation, without a new launch
-criterion based on that count. From the clean M2 checkout after independent
+criterion based on that count. From the clean M3 checkout after independent
 review and green checks, the tracked no-game verification entry point is:
 
 ```sh
 python3 -B tools/bench/s5_stationary_mount_fixture.py \
-  --scratch-parent <owned-Deck-test-directory> --sha <M2> --reviewed-tree <tree>
+  --scratch-parent <owned-Deck-test-directory> --sha <M3> --reviewed-tree <tree>
 ```
 
 The scratch parent must be the pinned, owned Deck test directory on the
@@ -125,3 +126,34 @@ a verified overlay, an upper-only write with the synthetic lower unchanged, and
 refusal of the wrong-upper case before attach. It does not reserve a game
 attempt or prove a real game launch is available. The tracked game provider is
 still unwired and `--launch` remains blocked.
+
+## Fixture evidence and cleanup
+
+The M2 Deck fixture stopped in backing cleanup: the kernel had left an owned
+`game-work/work` directory with mode `000` in each synthetic case. M2 did not
+produce a complete fixture receipt. M3 flushes the two scenario outcomes and
+the `/tmp` entry count before backing removal, then reports cleanup separately.
+Only passing scenarios together with completed cleanup give exit status zero.
+
+After exact owned-container removal is confirmed, the cleanup may restore
+owner read, write and search only for that one non-symlink directory, on the
+same device and under verified directory handles. Other mode-zero entries,
+ownership or device mismatches, and uncertain container removal fail closed.
+It records the direct work entry count after opening the restored directory;
+a cleanup error records numeric errno and the affected relative path. The
+cleanup does not use a user namespace or affect an installation or saves.
+
+For the two explicitly approved M2 fixture leftovers only, the cleanup entry
+point is separate and requires the bounded local event history:
+
+```sh
+python3 -B tools/bench/s5_mount_fixture_history.py \
+  --positive <exact-positive-case> --negative <exact-negative-case> \
+  --event-end-epoch <exclusive-local-event-window-end> \
+  --sha <M3> --reviewed-tree <tree>
+```
+
+This checks the two authored case layouts, chronology, full IDs and labels,
+removal records, current absence and exact tracked driver on the approved
+external test disk before using the same scoped cleanup. It does not create
+a container, start a scenario, or replace a fresh M3 fixture run.
