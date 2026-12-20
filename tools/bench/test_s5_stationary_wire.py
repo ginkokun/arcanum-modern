@@ -11,6 +11,8 @@ class Wire(unittest.TestCase):
                          driver="x11", mode=[3440,1440,60.0], window=[3440,1440])
 
     def send(self, **d):
+        if d["event"] == "teardown":
+            d = {"fidget_onsets": 0, "first_fidget_elapsed_ms": None} | d
         return self.p.accept(PREFIX+json.dumps(d))
 
     def test_exact_identity_quiet_and_exit(self):
@@ -101,6 +103,30 @@ class Wire(unittest.TestCase):
             self.send(event="exit", outcome="invalid", reason="route_control_active_goal",
                       keyboard=0, mouse_buttons=0, save_invoked=False)
         self.assertEqual(error.exception.result, Result.PROTOCOL)
+
+    def test_fidget_summary_strict(self):
+        self._loaded()
+        self.send(event="hold_end", tile=[1, 2], origin=[3, 4], elapsed_ms=60_000)
+        record = dict(event="teardown", reason="end", completed=True)
+        for count, first in ((True, 1), (-1, 0), (0, 0), (1, None), (1, True),
+                             (1, 60_001), (1, -1), (2**32, 0)):
+            with self.subTest(count=count, first=first), self.assertRaises(Blocked):
+                self.send(**record, fidget_onsets=count, first_fidget_elapsed_ms=first)
+        with self.assertRaises(Blocked):
+            self.p.accept(PREFIX+json.dumps(record))
+        self.send(**record, fidget_onsets=2, first_fidget_elapsed_ms=123)
+        self.assertEqual(self.p.fidget_summary, (2, 123))
+
+    def test_fidget_summary_does_not_claim_onset_before_load_or_after_goal_stop(self):
+        self.send(**self.base)
+        with self.assertRaises(Blocked):
+            self.send(event="teardown", reason="route_control_wrong_seed", completed=False,
+                      fidget_onsets=1, first_fidget_elapsed_ms=0)
+        self.send(event="load", tile=[1, 2], origin=[3, 4], elapsed_ms=0)
+        self.send(event="active_goal", goal_type=3, fidget=False, elapsed_ms=15)
+        with self.assertRaises(Blocked):
+            self.send(event="teardown", reason="route_control_active_goal", completed=False,
+                      fidget_onsets=1, first_fidget_elapsed_ms=16)
 
     def test_shutdown_input_not_silent(self):
         self.send(**self.base)

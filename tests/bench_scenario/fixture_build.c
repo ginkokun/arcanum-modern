@@ -159,25 +159,52 @@ static bool modern_tutorial_active(void) { return tutorial; }
 static bool modern_autosave_bench_busy(void) { return autosave; }
 static int64_t modern_party_selected(void) { return selected; }
 typedef struct {
-    int slot_num;
+    int slot_num, unique_id;
 } AnimID;
-// The first goal is the counted base goal; goals further up the stack differ.
-static struct {
-    struct {
-        int type;
-    } goals[2];
-} anim_run_info[3];
-static bool fidgeting;
+enum { AG_ANIMATE = 0,
+    AG_ANIM_FIDGET = 2,
+    AG_MOVE_TO_TILE = 3,
+    ANIM_GOAL_MAX = 4 };
+typedef struct {
+    int field_8;
+} AnimGoalNode;
+static AnimGoalNode counted, uncounted = { .field_8 = 1 };
+static AnimGoalNode* anim_goal_nodes[ANIM_GOAL_MAX] = {
+    &uncounted, NULL, &counted, &counted
+};
+typedef struct {
+    int type;
+} AnimGoalData;
+typedef struct {
+    AnimID id;
+    int64_t anim_obj;
+    int current_goal;
+    AnimGoalData goals[2];
+    AnimGoalData* cur_stack_data;
+} AnimRunInfo;
+static AnimRunInfo anim_run_info[3];
+static bool invalid_anim_slot;
 static bool sub_423300(int64_t obj, AnimID* id)
 {
-    assert(obj == 1);
-    if (id) id->slot_num = 2;
+    assert(obj == 1 && id == NULL);
     return walk_goal;
 }
-static bool anim_is_fidgeting(int64_t obj)
+static int anim_find_next(int prev, int64_t obj)
 {
-    assert(obj == 1);
-    return fidgeting;
+    for (size_t slot = prev + 1; slot < SDL_arraysize(anim_run_info); ++slot) {
+        if (anim_run_info[slot].anim_obj == obj) return (int)slot;
+    }
+    return -1;
+}
+static int anim_find_first(int64_t obj)
+{
+    return invalid_anim_slot ? (int)SDL_arraysize(anim_run_info) : anim_find_next(-1, obj);
+}
+static void mock_goal(int slot, int root, int current, int identity)
+{
+    AnimRunInfo* run = &anim_run_info[slot];
+    *run = (AnimRunInfo) { .id = { slot, identity }, .anim_obj = 1, .current_goal = 1, .goals = { { root }, { current } } };
+    run->cur_stack_data = &run->goals[1];
 }
 static bool mainmenu_ui_is_active(void) { return menu; }
 static bool wmap_ui_is_created(void) { return world_map; }
@@ -364,19 +391,84 @@ static void control_cases(int64_t before, uint64_t sec)
     s.origin_x++;
     assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_origin_changed") && !complete);
     s.origin_x--;
-    s.goal = true;
-    walk_goal = 1;
-    anim_run_info[2].goals[0].type = 2; // Fidget must still stop.
-    anim_run_info[2].goals[1].type = 4;
-    fidgeting = true;
-    assert(!strcmp(route_control_step(&control, &s, 5 * sec, 120 * sec, &complete), "route_control_active_goal") && !complete);
-    fidgeting = false;
-    walk_goal = 0;
-    s.goal = false;
     s.actor++;
     assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_world_changed") && !complete);
     s.actor--;
     assert(!route_control_step(&control, &s, 61 * sec, 120 * sec, &complete) && complete);
+    route_control_teardown(&control, complete, "end");
+    assert(walk_count == orders && save_count == saves && preview_ordinal == previews);
+}
+
+static void control_goal_cases(int64_t before, uint64_t sec)
+{
+    const int orders = walk_count, saves = save_count;
+    const int previews = preview_ordinal;
+    for (int which = 0; which < 9; ++which) {
+        memset(anim_run_info, 0, sizeof(anim_run_info));
+        invalid_anim_slot = false;
+        RouteControl control = { .hold_ns = 30 * sec };
+        FixtureState s;
+        bool complete = false;
+        state(before, 242860, -3487680, false);
+        assert(fixture_state_read(&s, false));
+        // Even a fidget at load is not an allowed seed.
+        mock_goal(0, AG_ANIM_FIDGET, AG_ANIM_FIDGET, 1);
+        assert(!strcmp(route_control_step(&control, &s, sec, 120 * sec, &complete), "route_control_wrong_seed"));
+        memset(anim_run_info, 0, sizeof(anim_run_info));
+        assert(!route_control_step(&control, &s, sec, 120 * sec, &complete));
+        mock_goal(0, AG_ANIMATE, AG_ANIMATE, 100); // Uncounted, like sub_423300.
+        mock_goal(1, AG_ANIM_FIDGET, AG_ANIM_FIDGET, 101);
+        const char* expected = "route_control_active_goal";
+        switch (which) {
+        case 0: // Fidget only.
+        case 8: // A new run identity reuses one still-occupied slot.
+            expected = NULL;
+            break;
+        case 1: // Fidget plus move; first counted slot cannot hide the second.
+            mock_goal(0, AG_ANIM_FIDGET, AG_ANIM_FIDGET, 100);
+            mock_goal(2, AG_MOVE_TO_TILE, AG_MOVE_TO_TILE, 102);
+            break;
+        case 2: // Move only.
+            mock_goal(1, AG_MOVE_TO_TILE, AG_MOVE_TO_TILE, 101);
+            break;
+        case 3: // Root and current stack step disagree.
+            mock_goal(1, AG_ANIM_FIDGET, AG_MOVE_TO_TILE, 101);
+            break;
+        case 4: // Two fidgets in different simultaneously active slots.
+            mock_goal(2, AG_ANIM_FIDGET, AG_ANIM_FIDGET, 102);
+            expected = NULL;
+            break;
+        case 5: // Stack data unreadable for the alleged fidget.
+            anim_run_info[1].cur_stack_data = NULL;
+            break;
+        case 6: // Index out of range and no dereference.
+            invalid_anim_slot = true;
+            break;
+        case 7: // Offset drift has priority over the allowed fidget.
+            s.offset_x = 1;
+            expected = "route_control_tile_changed";
+            break;
+        }
+        const char* reason = route_control_step(&control, &s, 5 * sec, 120 * sec, &complete);
+        if (!expected) {
+            assert(!reason && !complete);
+            const uint64_t expected_onsets = which == 4 ? 2 : 1;
+            assert(control.fidget_onsets == expected_onsets && control.first_fidget_ns == 4 * sec);
+            assert(!route_control_step(&control, &s, 6 * sec, 120 * sec, &complete));
+            assert(control.fidget_onsets == expected_onsets); // Same slots and identities.
+            if (which == 8) {
+                anim_run_info[1].id.unique_id = 103;
+                assert(!route_control_step(&control, &s, 7 * sec, 120 * sec, &complete));
+                assert(control.fidget_onsets == 2);
+            }
+            assert(!route_control_step(&control, &s, 31 * sec, 120 * sec, &complete) && complete);
+        } else {
+            assert(reason && !strcmp(reason, expected) && !complete);
+            assert(control.fidget_onsets == 0);
+        }
+        route_control_teardown(&control, complete, reason ? reason : "end");
+    }
+    memset(anim_run_info, 0, sizeof(anim_run_info));
     assert(walk_count == orders && save_count == saves && preview_ordinal == previews);
 }
 
@@ -419,6 +511,7 @@ int main(void)
                   target = LOCATION_MAKE(90228, 84144);
     readiness_cases(before, sec);
     control_cases(before, sec);
+    control_goal_cases(before, sec);
     FixtureBuild b = { .expected_map = 15 };
     bool completed = false;
     state(before, 242860, -3487680, false);

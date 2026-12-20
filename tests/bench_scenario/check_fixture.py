@@ -34,9 +34,21 @@ with tempfile.TemporaryDirectory(prefix="s5-fixture-no-assets-") as directory:
     control = [json.loads(line.removeprefix(control_prefix)) for line in native.stdout.splitlines()
                if line.startswith(control_prefix)]
     same = {"tile": [90226, 84176], "origin": [242860, -3487680]}
-    assert control == [{"event": "load", **same, "elapsed_ms": 0},
-                       {"event": "active_goal", "goal_type": 2, "fidget": True, "elapsed_ms": 4_000},
-                       {"event": "hold_end", **same, "elapsed_ms": 60_000}]
+    load = {"event": "load", **same, "elapsed_ms": 0}
+    def passed(elapsed, count=0):
+        return [load, {"event": "hold_end", **same, "elapsed_ms": elapsed},
+                {"event": "teardown", "completed": True, "reason": "end",
+                 "fidget_onsets": count, "first_fidget_elapsed_ms": 4_000 if count else None}]
+    def stopped(reason="route_control_active_goal", goal_type=None, fidget=False):
+        goal = [{"event": "active_goal", "goal_type": goal_type,
+                 "fidget": fidget, "elapsed_ms": 4_000}] if goal_type is not None else []
+        return [load, *goal, {"event": "teardown", "completed": False, "reason": reason,
+                              "fidget_onsets": 0, "first_fidget_elapsed_ms": None}]
+    assert control == [*passed(60_000), *passed(30_000, 1),
+                       *stopped(goal_type=3, fidget=True), *stopped(goal_type=3),
+                       *stopped(goal_type=2), *passed(30_000, 2), *stopped(goal_type=2),
+                       *stopped(goal_type=-1), *stopped("route_control_tile_changed"),
+                       *passed(30_000, 2)]
     progress = [row for row in rows if row["event"] == "progress"]
     assert len(progress) == 64 * 4
     assert all(row["hd"] == [1, 1, 0, 0, 0, 0, 0, 0] for row in progress)

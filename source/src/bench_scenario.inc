@@ -269,10 +269,14 @@ static void scenario_route_teardown(void)
     if (scenario.route_control && scenario.completed && !scenario.error && scenario_ok() && !scenario_mode())
         scenario.error = "window_mode_changed";
     const bool complete = scenario.completed && (!scenario.route_control || !scenario.error);
-    printf("%s {\"event\":\"teardown\",\"completed\":%s,\"reason\":\"%s\"}\n",
-        scenario.route_control ? "ARC_ROUTE_CONTROL" : "ARC_ROUTE_PROBE", complete ? "true" : "false",
-        scenario.error ? scenario.error : scenario.completed ? "end"
-                                                             : "main_loop_exit");
+    const char* reason = scenario.error ? scenario.error : scenario.completed ? "end"
+                                                                              : "main_loop_exit";
+    if (scenario.route_control) {
+        route_control_teardown(&scenario.control, complete, reason);
+        return;
+    }
+    printf("ARC_ROUTE_PROBE {\"event\":\"teardown\",\"completed\":%s,\"reason\":\"%s\"}\n",
+        complete ? "true" : "false", reason);
     fflush(stdout);
 }
 
@@ -366,7 +370,9 @@ static bool scenario_tick(void)
     scenario_sample(&now);
     FixtureState route_state;
     if (scenario.route_probe || scenario.route_control) {
-        if (!fixture_state(&route_state)) {
+        // The stationary hold uses its own checked goal scan; do not perform
+        // the general fixture goal read before its other stop checks.
+        if (!fixture_state_read(&route_state, !scenario.route_control)) {
             scenario.error = "route_probe_wrong_owner";
             return false;
         }

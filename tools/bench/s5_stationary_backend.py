@@ -8,7 +8,7 @@ import re
 import time
 
 from s5_stationary import BackupProof, Blocked, Cleanup, Event, Notice, Result, Term, Terminal, native_plan
-from s5_stationary_wire import NativeProtocol, pairs
+from s5_stationary_wire import NativeProtocol, pairs, valid_teardown
 
 FATAL = re.compile(rb"ARC_CRASH signal=0x([0-9a-f]{8,16}) fault=0x[0-9a-f]{8,16} "
                    rb"ip=0x[0-9a-f]{8,16} sp=0x[0-9a-f]{8,16} fp=0x[0-9a-f]{8,16}")
@@ -50,9 +50,7 @@ class Observation:
                     row = json.loads(line[len(b"ARC_ROUTE_CONTROL "):], object_pairs_hook=pairs)
                 except (ValueError, Blocked):
                     continue
-                if (type(row) is dict and set(row) == {"event","reason","completed"}
-                        and row["event"] == "teardown" and type(row["completed"]) is bool
-                        and isinstance(row["reason"], str) and row["reason"]):
+                if valid_teardown(row):
                     self.teardown_seen = True
         self.pending.extend(lines)
         while self.pending:
@@ -201,8 +199,9 @@ class OwnedStationary:
                         self.trailing_protocol_error = True
         finally:
             self.native_teardown_observed = bool(self.observation and self.observation.teardown_seen)
+        summary = self.observation.protocol.fidget_summary if self.observation else (None, None)
         return Terminal(self.status, self.observation.signal if self.observation else None,
-                        self.timed_out, self.native_teardown_observed, self.trailing_protocol_error)
+                        self.timed_out, self.native_teardown_observed, self.trailing_protocol_error, *summary)
 
     def cleanup(self):
         try:

@@ -7,7 +7,7 @@ import re
 import stat
 
 from s5_stationary import Blocked, Result
-CONTROL_RECEIPT = ".s5-stationary-m7.once"
+CONTROL_RECEIPT = ".s5-stationary-m8.once"
 
 
 def require(ok):

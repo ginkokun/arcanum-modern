@@ -29,9 +29,9 @@ from s5_stationary_podman import (
 )
 from s5_stationary_wire import pairs
 
-M6 = "549c1f78ad663eccbcf9f9d4a675208df8ffb71d"
+M7 = "92a34d4d2b8d2eb696e23f4ea9dbda628fa88ab7"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
-ADMISSION = ".s5-stationary-m7-approval.json"
+ADMISSION = ".s5-stationary-m8-approval.json"
 PRIVATE_EVIDENCE = ".s5-stationary-m7-private"
 REQUIRED_CHECKS = {"linux", "hd-sanitizers", "changed-format"}
 BLOB = re.compile(r"[a-f0-9]{64}")
@@ -60,12 +60,12 @@ def _path(value):
 def parse_admission(raw):
     row = json.loads(raw, object_pairs_hook=pairs)
     require(type(row) is dict and set(row) == {
-        "m7", "reviewed_head", "tree", "checks", "review", "review_model", "fixture", "install", "store",
+        "m8", "reviewed_head", "tree", "checks", "review", "review_model", "fixture", "install", "store",
         "live", "protected", "prior_elapsed_ms", "seed_map", "tile", "origin", "refresh",
         "image_id", "compiler", "cache_sha256", "binary_sha256", "zip_sha256",
         "store_sha256", "pack_manifest_sha256", "local_dependencies", "default_cache_absent", "no_game",
     })
-    for name in ("m7", "reviewed_head", "tree"):
+    for name in ("m8", "reviewed_head", "tree"):
         require(_hex(row[name], COMMIT))
     for name in ("cache_sha256", "binary_sha256", "zip_sha256", "store_sha256", "pack_manifest_sha256"):
         require(_hex(row[name], BLOB))
@@ -84,7 +84,7 @@ def parse_admission(raw):
     require(type(row["refresh"]) in (int, float) and math.isfinite(row["refresh"])
             and 0 < row["refresh"] < 1000)
     require(type(row["no_game"]) is dict and set(row["no_game"]) == {"sha", "positive", "negative", "cleanup", "tmp_entries"}
-            and row["no_game"]["sha"] == row["m7"]
+            and row["no_game"]["sha"] == row["m8"]
             and all(row["no_game"][name] is True for name in ("positive", "negative", "cleanup"))
             and type(row["no_game"]["tmp_entries"]) is int and row["no_game"]["tmp_entries"] >= 0)
     require(type(row["local_dependencies"]) is dict and not row["local_dependencies"]
@@ -169,7 +169,7 @@ class DeckStationaryProvider:
 
     def _build(self, *, full):
         a = self.approval
-        deck.checked_sha(self.engine, a["m7"])
+        deck.checked_sha(self.engine, a["m8"])
         for path, digest in ((self.package, a["zip_sha256"]), (self.binary, a["binary_sha256"]),
                              (self.cache, a["cache_sha256"])):
             require(path.resolve(strict=True) == path and path.is_file() and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
@@ -177,7 +177,7 @@ class DeckStationaryProvider:
             path, digest = self.compiler_pin
             require(path.resolve(strict=True) == path and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
             return
-        require(deck.verify_zip(self.package, self.binary, a["m7"]) == a["binary_sha256"])
+        require(deck.verify_zip(self.package, self.binary, a["m8"]) == a["binary_sha256"])
         data = deck.copies.blob(self.cache, 1024 * 1024).decode("utf-8")
         wanted = set(FLAGS) | {f"FETCHCONTENT_SOURCE_DIR_{name}" for name in DEPS}
         config = {}
@@ -202,22 +202,23 @@ class DeckStationaryProvider:
     def _verify_revision(self):
         # The final merge SHA cannot be embedded in the code it identifies.
         # The separately reviewed local approval pins that SHA and the PR
-        # head/tree; tracked code independently pins the exact M6 first parent.
+        # head/tree; tracked code independently pins the exact M7 first parent.
         a = self.approval
-        approved_build(deck, self.engine, a["m7"], a["m7"], a["tree"], a["tree"], ancestry=M6)
+        approved_build(deck, self.engine, a["m8"], a["m8"], a["tree"], a["tree"], ancestry=M7)
         git = ("git", "--no-replace-objects", "-C", str(self.engine))
         require(deck.output(*git, "rev-parse", a["reviewed_head"] + "^{tree}") == a["tree"])
-        require(deck.output(*git, "rev-parse", a["m7"] + "^1") == M6)
-        require(deck.output(*git, "rev-parse", a["m7"] + "^2") == a["reviewed_head"])
-        deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m7"])
-        changed = deck.output(*git, "diff", "--name-only", M6, a["m7"]).splitlines()
-        require(changed and all(path.startswith("tools/bench/") for path in changed))
+        require(deck.output(*git, "rev-parse", a["m8"] + "^1") == M7)
+        require(deck.output(*git, "rev-parse", a["m8"] + "^2") == a["reviewed_head"])
+        deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m8"])
+        changed = deck.output(*git, "diff", "--name-only", M7, a["m8"]).splitlines()
+        require(changed and all(path.startswith(("tools/bench/", "tests/bench_scenario/"))
+                                or re.fullmatch(r"source/src/bench_scenario[^/]*[.]inc", path) for path in changed))
         files = ("s5_stationary_cli.py", "s5_stationary_provider.py", "s5_stationary_backend.py",
                  "s5_stationary_wire.py", "s5_stationary_mountinfo.py", "s5_stationary_podman.py",
                  "s5_stationary_boundary.py", "s5_stationary.py", "s5_mount_fixture_cleanup.py",
                  "s5_stationary_mount_fixture.py", "deck_copy_tree.py")
         codec = "tools/world-updates/package.py"
-        deck.driver_receipt(self.engine, a["m7"], self.engine / deck.ARD_PATH,
+        deck.driver_receipt(self.engine, a["m8"], self.engine / deck.ARD_PATH,
                             {SCRIPT: self.engine / SCRIPT, codec: self.engine / codec} |
                             {f"tools/bench/{name}": self.engine / "tools/bench" / name for name in files})
 
@@ -228,7 +229,7 @@ class DeckStationaryProvider:
         self._verify_revision()
         private_parent(DECK_TEST_ROOT)
         require(shutil.disk_usage(DECK_TEST_ROOT).free >= 5 * 1024**3)
-        self.args = SimpleNamespace(engine=self.engine, sha=a["m7"], lock=self.lock,
+        self.args = SimpleNamespace(engine=self.engine, sha=a["m8"], lock=self.lock,
                                     **{key: _path(a[key]) for key in ("fixture", "install", "store")})
         self.live = _path(a["live"])
         self.args.protected = [_path(path) for path in a["protected"]]
@@ -241,7 +242,7 @@ class DeckStationaryProvider:
         self._image()
         build = self.engine / "build/linux-x64-bench"
         self.cache, self.binary = build / "CMakeCache.txt", build / "arcanum-ce"
-        self.package = self.engine / "dist/bench" / a["m7"] / "ArcanumModern-linux-x64.zip"
+        self.package = self.engine / "dist/bench" / a["m8"] / "ArcanumModern-linux-x64.zip"
         self._build(full=True)
         self._store()
         deck.check_install_receipt(self.args.install, self.args.protected)
@@ -271,14 +272,14 @@ class DeckStationaryProvider:
         self.reader = PrivateLog(self.case / "engine.private.log", self.max_log, clock=self.clock)
         self.first = self.manifests()
         require(self.first.source == original and self.first.live == self.live_before)
-        self.safe_facts = {"m7": a["m7"], "tree": a["tree"], "sdk_image_id": a["image_id"],
+        self.safe_facts = {"m8": a["m8"], "tree": a["tree"], "sdk_image_id": a["image_id"],
                            "binary_sha256": a["binary_sha256"], "zip_sha256": a["zip_sha256"],
                            "store_sha256": a["store_sha256"],
                            "pack_manifest_sha256": a["pack_manifest_sha256"],
                            "bench": True, "hd": True,
                            "dependency_sources": DEPS.copy(),
                            "compiler": a["compiler"], "compiler_record_sha256": self.compiler_pin[1]}
-        return SimpleNamespace(sha=a["m7"], mode=(3440, 1440, a["refresh"]),
+        return SimpleNamespace(sha=a["m8"], mode=(3440, 1440, a["refresh"]),
                                tile=tuple(a["tile"]), origin=tuple(a["origin"]))
 
     def _validate_generation_paths(self, *, staged):

@@ -61,6 +61,12 @@ class Result(IntEnum):
     DRIVER_ERROR = 11
 
 
+def valid_fidget_summary(count, first):
+    return (type(count) is int and 0 <= count <= 2**32 - 1
+            and (first is None if count == 0 else
+                 type(first) is int and 0 <= first < NATIVE_DEADLINE_MS))
+
+
 @dataclass(frozen=True)
 class Notice:
     event: Event
@@ -79,6 +85,8 @@ class Terminal:
     timed_out: bool = False
     teardown_observed: bool | None = None
     trailing_protocol_error: bool = False
+    fidget_onsets: int | None = None
+    first_fidget_elapsed_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -157,6 +165,7 @@ def run(backend: ControlBackend, prior_elapsed_ms: int | None) -> dict:
     """One bounded attempt; report first stop without hiding exit or cleanup facts."""
     r = dict(result=int(Result.PREFLIGHT), first_stop=None, first_term=None,
              goal_type=None, fidget=None, stop_elapsed_ms=None, reserved=False,
+             fidget_onsets=None, first_fidget_elapsed_ms=None,
              requested_ms=None, elapsed_ms=None, teardown=False, native_teardown_observed=None,
              exit_code=None, signal=None, trailing_protocol_error=False,
              timed_out=False, copy_same=None, copy_outcome=None, copy_backup=None,
@@ -248,11 +257,14 @@ def run(backend: ControlBackend, prior_elapsed_ms: int | None) -> dict:
                         or type(state.trailing_protocol_error) is not bool
                         or state.teardown_observed is not None and type(state.teardown_observed) is not bool
                         or state.exit_code is not None and type(state.exit_code) is not int
-                        or state.signal is not None and (type(state.signal) is not int or state.signal <= 0)):
+                        or state.signal is not None and (type(state.signal) is not int or state.signal <= 0)
+                        or (state.fidget_onsets is not None or state.first_fidget_elapsed_ms is not None)
+                        and not valid_fidget_summary(state.fidget_onsets, state.first_fidget_elapsed_ms)):
                     raise Blocked(Result.PROTOCOL)
                 r.update(exit_code=state.exit_code, signal=state.signal, timed_out=state.timed_out,
                          native_teardown_observed=state.teardown_observed,
-                         trailing_protocol_error=state.trailing_protocol_error)
+                         trailing_protocol_error=state.trailing_protocol_error, fidget_onsets=state.fidget_onsets,
+                         first_fidget_elapsed_ms=state.first_fidget_elapsed_ms)
                 if state.trailing_protocol_error and r["first_stop"] is None:
                     failed(Result.PROTOCOL)
                 if state.signal is not None:

@@ -15,7 +15,7 @@ NATIVE = {
                     driver="x11",mode=[3440,1440,60],window=[3440,1440]),
     "load": dict(elapsed_ms=0, **POS),
     "hold_end": dict(elapsed_ms=1000, **POS),
-    "teardown":dict(completed=True,reason="end"),
+    "teardown":dict(completed=True,reason="end",fidget_onsets=0,first_fidget_elapsed_ms=None),
     "exit": dict(outcome="route_control_idle",reason="end",keyboard=0,mouse_buttons=0,save_invoked=False),
 }
 FATAL=b"ARC_CRASH signal=0x0000000b fault=0x0000dead ip=0x00000001 sp=0x00000002 fp=0x00000003\n"
@@ -111,7 +111,7 @@ class Backend(unittest.TestCase):
     def test_first_violation_then_native_fatal_keeps_both_without_addresses(self):
         fake=Transport(chunks=[line("identity"),line("load"),
             line("dialog_started",script=2,pc_tile=[1,2],npc_tile=[3,4],elapsed_ms=400)
-            + b'ARC_ROUTE_CONTROL {"event":"teardown","completed":false,"reason":"route_probe_dialog"}\n'
+            + line("teardown", completed=False, reason="route_probe_dialog")
             + FATAL],end=(139,False))
         r=execute(fake)
         self.assertEqual((r["first_term"],r["signal"],r["exit_code"]),(Term.DIALOG,11,139))
@@ -185,6 +185,22 @@ class Backend(unittest.TestCase):
         self.assertFalse(r["copy_removed"])
         self.assertEqual((r["copy_outcome"], r["result"]), ("changed", Result.COPY_CHANGED))
         self.assertNotIn("remove", fake.calls)
+
+    def test_teardown_fidget_metrics_flow_to_final_report(self):
+        rows = [line(k) if k != "teardown" else line(k, fidget_onsets=2, first_fidget_elapsed_ms=333)
+                for k in NATIVE]
+        r = execute(Transport(chunks=rows))
+        self.assertEqual((r["result"], r["fidget_onsets"], r["first_fidget_elapsed_ms"]),
+                         (Result.PASS, 2, 333))
+        rows = [line("identity"), line("load"),
+                line("active_goal", goal_type=3, fidget=True, elapsed_ms=432),
+                line("teardown", completed=False, reason="route_control_active_goal",
+                     fidget_onsets=1, first_fidget_elapsed_ms=300),
+                line("exit", outcome="invalid", reason="route_control_active_goal")]
+        r = execute(Transport(chunks=rows, end=(1, False)))
+        self.assertEqual((r["first_term"], r["goal_type"], r["fidget"], r["stop_elapsed_ms"],
+                          r["fidget_onsets"], r["first_fidget_elapsed_ms"]),
+                         (Term.ACTIVE_GOAL, 3, True, 432, 1, 300))
 
     def test_goal_type_bool_and_elapsed_reach_final_report(self):
         for kind, fidget in ((2, True), (3, False)):
