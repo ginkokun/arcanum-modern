@@ -68,10 +68,10 @@ class ApprovedCurrentSurvey(unittest.TestCase):
             self.assertNotIn(private, raw)
         return json.loads(raw)
 
-    def test_exact_current_anchored_file_and_directories_and_old_install_rule(self):
+    def test_exact_current_anchored_file_and_old_install_rule(self):
         self.put(self.current / "Secret save.dat")
-        self.put(self.current / "Map Room" / "Lower Room", directory=True)
-        self.put(self.current / "Map Room" / "Lower Room" / "Secret save copy.dat")
+        self.put(self.current / "MapRoom" / "LowerRoom", directory=True)
+        self.put(self.current / "MapRoom" / "LowerRoom" / "ordinary.dat")
         self.put(self.upper / "before" / "stock space")
         self.put(self.install / "before" / "stock space")
         actual_open = os.open
@@ -85,10 +85,9 @@ class ApprovedCurrentSurvey(unittest.TestCase):
         with patch.object(os, "open", side_effect=verify_open):
             result = self.cli()
         self.assertTrue(result["counts_complete"])
-        self.assertEqual((result["space_entries"], result["current_space_files"],
-                          result["current_space_directories"]), (5, 2, 2))
+        self.assertEqual((result["space_entries"], result["current_space_files"]), (2, 1))
         self.assertTrue(result["current_rule_active"])
-        self.assertTrue((self.current / "Map Room/Lower Room/Secret save copy.dat").exists())
+        self.assertTrue((self.current / "MapRoom/LowerRoom/ordinary.dat").exists())
 
     def test_old_survey_still_refuses_current_only_space(self):
         self.put(self.current / "Secret save.dat")
@@ -119,7 +118,7 @@ class ApprovedCurrentSurvey(unittest.TestCase):
     def test_name_outside_space_class_and_spaced_symlink_refused(self):
         for name in ("bad\t name", "bad ~ name", "Пробний файл", " link spare"):
             with self.subTest(name=name):
-                path = self.current / "Map Room" / name
+                path = self.current / name
                 if name == " link spare":
                     self.put(path.parent, directory=True)
                     path.symlink_to(self.protected)
@@ -130,18 +129,25 @@ class ApprovedCurrentSurvey(unittest.TestCase):
                 self.assertEqual(result["current_space_files"], 0)
                 path.unlink()
 
-    def test_spaced_symlink_below_admitted_directory_keeps_fixed_refusal_metadata(self):
-        parent = self.put(self.current / "Map Room" / "Lower Room", directory=True)
-        leaf = parent / "Secret save link"
-        leaf.symlink_to(self.protected)
+    def test_spaced_directory_current_refused_with_fixed_metadata(self):
+        leaf = self.put(self.current / "Map Room", directory=True)
         report = self.cli(expected=1)
         self.assertEqual(report["refusal"], {
-            "errno": errno.EINVAL, "scope": "game-upper", "kind": "symlink", "owner_matches": True,
+            "errno": errno.EINVAL, "scope": "game-upper", "kind": "directory", "owner_matches": True,
         })
-        self.assertEqual(report["current_space_directories"], 2)
-        self.assertTrue(leaf.is_symlink())
-        self.assertFalse(diag._relative("game-upper/modules/Other/Save/Current/Map Room/link", "AuthoredModule"))
-        self.assertFalse(diag._relative("game-upper/modules/AuthoredModule/Save/current/Map Room/link", "AuthoredModule"))
+        self.assertEqual(report["current_space_files"], 0)
+        self.assertTrue(leaf.is_dir())
+
+    def test_deep_spaces_refused_without_independent_install_rule(self):
+        relative = Path("modules/AuthoredModule/Save/Current/MapRoom/Secret save link")
+        leaf = self.put(self.upper / relative)
+        report = self.cli(expected=1)
+        self.assertEqual(report["refusal"]["errno"], errno.EINVAL)
+        self.assertEqual(report["current_space_files"], 0)
+        self.assertTrue(leaf.is_file())
+        self.put(self.install / relative)
+        report = self.cli()
+        self.assertEqual((report["space_entries"], report["current_space_files"]), (1, 0))
 
     def test_symlink_current_anchor_is_never_followed(self):
         self.put(self.current.parent, directory=True)

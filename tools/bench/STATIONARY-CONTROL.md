@@ -328,7 +328,7 @@ quarantined.
 
 ### Survey the approved fixture's Current scratch directory
 
-For §10, use only the two explicitly recorded M4 and M7 positive cases, one
+For §10.1, use only the two explicitly recorded M4 and M7 positive cases, one
 at a time. Take the approved fixture root and lower-install details from the
 verified private admission for that exact run:
 
@@ -342,15 +342,15 @@ python3 -B tools/bench/s5_stationary_cleanup_diagnostics.py GENERATION/positive 
 This mode requires the existing lower-install receipt and the digest-pinned
 original `SHA256SUMS`. It reads only those receipts, not any fixture member,
 and takes the module from the authenticated manifest. Normal §7.1 matching
-still applies. Additionally, an entry strictly below the case-exact
-`game-upper/modules/<approved module>/Save/Current/` boundary may contain
-ASCII spaces in the existing space-name class, if it is a regular file or
-real directory. Directory descent is unchanged: no link following, device,
-owner, mode, depth or entry-limit relaxation. This includes nested map
-directories but does not include similarly named paths or other modules.
+still applies independently. The new exception applies only to a regular
+file directly inside the case-exact
+`game-upper/modules/<approved module>/Save/Current/` directory, with a leaf
+in the existing ASCII space-name class. It does not admit any directory
+with a space or any deeper file with a space. Existing no-follow, device,
+owner, mode, depth and entry limits are unchanged.
 
-The report adds the number of admitted Current files and directories with
-spaces, never a module, path or file name. A hidden work subtree still leaves
+The report adds the number of admitted direct Current files with spaces,
+never a module, path or file name. A hidden work subtree still leaves
 counts incomplete. This option is only a survey; neither the ordinary
 surveyor, current launch binding, nor removal admits names under the new
 exception. Leave both copies quarantined pending a separate removal verdict.

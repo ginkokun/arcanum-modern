@@ -90,15 +90,21 @@ def _space_leaf(name, relative):
             and " " in name and _SPACE_COMPONENT.fullmatch(name) is not None)
 
 
-def _below_current(relative, module):
-    return module is not None and tuple(relative.split("/")[:5]) == (
+def _is_current_parent(relative, module):
+    return module is not None and tuple(relative.split("/")) == (
         "game-upper", "modules", module, "Save", "Current")
+
+
+def _current_space_match(module, relative, entry):
+    parent, _, name = relative.rpartition("/")
+    return (_is_current_parent(parent, module) and _space_leaf(name, parent)
+            and stat.S_ISREG(entry.st_mode))
 
 
 def _names(fd, relative, *, space_install=None, survey_current_module=None):
     names = _call(relative, os.listdir, fd)
     _require(all(name not in {".", ".."} and (_COMPONENT.fullmatch(name)
-                 or (space_install is not None or _below_current(relative, survey_current_module))
+                 or (space_install is not None or _is_current_parent(relative, survey_current_module))
                  and _space_leaf(name, relative)) for name in names),
              relative, err.EINVAL)
     return tuple(sorted(names))
@@ -230,7 +236,6 @@ class SurveyEvidence:
     observed: set[str] = field(default_factory=set)
     spaces: int = 0
     current_space_files: int = 0
-    current_space_directories: int = 0
     work_state: str = "not_observed"
 
 
@@ -254,8 +259,7 @@ def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=Non
             if child in {"game-work", _SPECIAL}:
                 _require(kind == stat.S_IFDIR, child, err.ENOTDIR)
             has_space = " " in name
-            current_space = (has_space and _below_current(relative, survey_current_module)
-                             and kind in (stat.S_IFREG, stat.S_IFDIR))
+            current_space = _current_space_match(survey_current_module, child, entry)
             if has_space and not current_space:
                 _require(_space_match(space_install, child, entry), child, err.EINVAL)
             snapshot[child] = entry
@@ -270,10 +274,7 @@ def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=Non
             if has_space and evidence is not None:
                 evidence.spaces += 1
                 if current_space:
-                    if kind == stat.S_IFDIR:
-                        evidence.current_space_directories += 1
-                    else:
-                        evidence.current_space_files += 1
+                    evidence.current_space_files += 1
             if kind == stat.S_IFDIR:
                 with _directory(directory, name, child, expected=entry) as sub:
                     walk(sub, child, depth + 1)

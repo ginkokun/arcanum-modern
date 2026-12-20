@@ -16,7 +16,7 @@ import deck_copy_tree as copies
 import deck_guard as guard
 
 from s5_mount_fixture_cleanup import (
-    CleanupFailure, SurveyEvidence, _absolute_directory, _below_current, _case, _COMPONENT, _directory, _generation,
+    CleanupFailure, SurveyEvidence, _absolute_directory, _case, _COMPONENT, _directory, _generation,
     _GENERATION, _identity, _lstat, _space_install, _space_leaf, _space_match, _survey, _valid_pair,
 )
 from s5_stationary_mount_fixture import DECK_TEST_ROOT, private_parent
@@ -29,17 +29,14 @@ _KINDS = {
 }
 
 
-def _relative(value, survey_current_module=None):
+def _relative(value):
     if value == ".":
         return True
     if type(value) is not str or not 0 < len(value) <= 33 * 256:
         return False
     parts = value.split("/")
     return (len(parts) <= 33 and not set(parts) & {".", ".."}
-            and all(_COMPONENT.fullmatch(part)
-                    or (_below_current("/".join(parts[:index]), survey_current_module)
-                        and _space_leaf(part, "/".join(parts[:index])))
-                    for index, part in enumerate(parts[:-1]))
+            and all(_COMPONENT.fullmatch(part) for part in parts[:-1])
             and (_COMPONENT.fullmatch(parts[-1]) is not None or _space_leaf(parts[-1], "/".join(parts[:-1]))))
 
 
@@ -60,10 +57,10 @@ def _entry_at(fd, relative, device):
     return visit(fd, relative.split("/"))
 
 
-def failure_record(error, fd=None, device=None, *, survey_current_module=None):
+def failure_record(error, fd=None, device=None):
     """Fixed fields only; never use exception text, filename, or raw owner ID."""
     relative = getattr(error, "relative_path", None) if isinstance(error, CleanupFailure) else None
-    if not _relative(relative, survey_current_module):
+    if not _relative(relative):
         relative = None
     entry = None
     if relative is not None and fd is not None:
@@ -151,7 +148,7 @@ def inspect_named_case(root, case_name, *, approved_install=None, protected=(), 
                             space_install=space_install, evidence=evidence,
                             survey_current_module=current_module)
                 except (CleanupFailure, OSError) as error:
-                    failure = failure_record(error, fd, owning.st_dev, survey_current_module=current_module)
+                    failure = failure_record(error, fd, owning.st_dev)
     except (CleanupFailure, OSError) as error:
         failure = failure_record(error)
     work_state = evidence.work_state
@@ -163,8 +160,7 @@ def inspect_named_case(root, case_name, *, approved_install=None, protected=(), 
               "work_state": work_state, "space_entries": evidence.spaces, "space_rule_active": allowance}
     if approved_fixture_root is not None:
         report.update(current_rule_active=current_module is not None,
-                      current_space_files=evidence.current_space_files,
-                      current_space_directories=evidence.current_space_directories)
+                      current_space_files=evidence.current_space_files)
     return report
 
 
