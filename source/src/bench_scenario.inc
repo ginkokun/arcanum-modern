@@ -19,8 +19,8 @@ static bool scenario_mode(void);
 static uint64_t scenario_now(void);
 
 #include "bench_scenario_fixture.inc"
-#include "bench_scenario_route_probe.inc"
 #include "bench_scenario_route_control.inc"
+#include "bench_scenario_route_probe.inc"
 
 typedef struct {
     BenchScenarioCounts graphics;
@@ -218,10 +218,10 @@ static bool scenario_mode(void)
         scenario.hz = mode->refresh_rate;
         printf("%s {\"event\":\"identity\",\"build_sha\":\"%s\",\"scenario_sha256\":\"%s\","
                "\"driver\":\"x11\",\"mode\":[3440,1440,%.9g],\"window\":[3440,1440]}\n",
-            scenario.route_control ? "ARC_ROUTE_CONTROL"
-            : scenario.route_probe ? "ARC_ROUTE_PROBE"
-            : scenario.fixture_build ? "ARC_FIXTURE"
-                                    : "ARC_SCENARIO",
+            scenario.route_control       ? "ARC_ROUTE_CONTROL"
+                : scenario.route_probe   ? "ARC_ROUTE_PROBE"
+                : scenario.fixture_build ? "ARC_FIXTURE"
+                                         : "ARC_SCENARIO",
             ARC_BENCH_SCENARIO_SHA, scenario.sha, (double)scenario.hz);
         fflush(stdout);
     }

@@ -312,12 +312,14 @@ static void control_cases(int64_t before, uint64_t sec)
     assert(scenario_route_control_parse((const unsigned char*)good, strlen(good), &plan, &hold));
     assert(plan.count == 4 && hold == 60 * sec);
     const char* wrong[] = {
-        ROUTE_PROBE_SCENARIO, FIXTURE_SCENARIO_TEXT,
+        ROUTE_PROBE_SCENARIO,
+        FIXTURE_SCENARIO_TEXT,
         "load\nstill 3\nalign 244272 -3487068\nend\n",
         "load\nstill 3\npan 1 1\nend\n",
         "load\nstill 30\nstill 31\nend\n",
         "load\nstill 1\nstill 1\nstill 1\nend\n",
-        "load\nstill 0\nend\n", "load\nend\n",
+        "load\nstill 0\nend\n",
+        "load\nend\n",
     };
     for (size_t i = 0; i < SDL_arraysize(wrong); ++i) {
         assert(!scenario_route_control_parse((const unsigned char*)wrong[i], strlen(wrong[i]), &plan, &hold));
