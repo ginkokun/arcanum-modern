@@ -140,6 +140,14 @@ pub fn parse(data: &[u8]) -> Result<Catalogue> {
     Ok(c)
 }
 
+#[derive(Debug, Eq, PartialEq)]
+pub enum Installed<'a> {
+    NotRecognized,
+    Active(&'a Release),
+    Withdrawn(&'a Release),
+    Unsupported(&'a Release),
+}
+
 impl Catalogue {
     pub fn bundled() -> Result<Self> {
         parse(BUNDLED)
@@ -171,12 +179,40 @@ impl Catalogue {
         Ok(Some(next))
     }
 
+    /// Classify existing bytes without changing them. The caller decides how
+    /// to label an installed release; only Active qualifies for new readiness.
+    pub fn installed_marker(&self, marker: &[u8], language: &str) -> Installed<'_> {
+        if marker.len() > 32 || !matches!(language, "en" | "fr") {
+            return Installed::NotRecognized;
+        }
+        let suffix = format!("-{language}-1\n");
+        let Some(version) = std::str::from_utf8(marker)
+            .ok()
+            .and_then(|value| value.strip_suffix(&suffix))
+        else {
+            return Installed::NotRecognized;
+        };
+        let Some(release) = self.release(version) else {
+            return Installed::NotRecognized;
+        };
+        if release.withdrawn {
+            Installed::Withdrawn(release)
+        } else if release.require_installable().is_err() {
+            Installed::Unsupported(release)
+        } else {
+            Installed::Active(release)
+        }
+    }
+
     pub fn candidate<'c, 'p>(
         &'c self,
         installed: Option<&str>,
         packs: impl IntoIterator<Item = (&'p str, &'p str)>,
     ) -> Option<&'c Release> {
-        let installed = installed.and_then(version);
+        let installed = match installed {
+            Some(installed) => Some(version(installed)?),
+            None => None,
+        };
         let packs: Vec<_> = packs.into_iter().collect();
         self.releases
             .iter()
@@ -371,6 +407,40 @@ mod tests {
         // A corrupt cache is not permission to fall back and forget withdrawal.
         fs::write(cache.path(), b"{")?;
         assert!(cache.load().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn exact_current_markers_are_classified_without_authorizing_withdrawn_or_unknown() -> Result<()> {
+        let start = Catalogue::bundled()?;
+        let known = start.release(BASE_VERSION).unwrap();
+        assert_eq!(start.installed_marker(b"2.0.2-en-1\n", "en"), Installed::Active(known));
+        for marker in [
+            &b"2.0.2-fr-1\n"[..],
+            b"2.0.2-en-1",
+            b"2.0.2-en-1\r\n",
+            b"2.0.2-en-1\n\n",
+            b"02.0.2-en-1\n",
+            b"2.1.0-en-1\n",
+        ] {
+            assert_eq!(start.installed_marker(marker, "en"), Installed::NotRecognized);
+        }
+        assert!(start.candidate(Some("unrecognized-installed"), []).is_none());
+
+        let mut retired = base();
+        retired["revision"] = json!(2);
+        retired["releases"][0]["withdrawn"] = json!(true);
+        let retired = advance(&start, &retired)?;
+        assert_eq!(
+            retired.installed_marker(b"2.0.2-en-1\n", "en"),
+            Installed::Withdrawn(retired.release(BASE_VERSION).unwrap())
+        );
+
+        let unknown_layout = advance(&start, &next("new-extractor"))?;
+        assert_eq!(
+            unknown_layout.installed_marker(b"2.1.0-en-1\n", "en"),
+            Installed::Unsupported(unknown_layout.release("2.1.0").unwrap())
+        );
         Ok(())
     }
 
