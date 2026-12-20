@@ -73,6 +73,7 @@ class Terminal:
     exit_code: int | None
     signal: int | None = None
     timed_out: bool = False
+    teardown_observed: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -132,7 +133,8 @@ def _coords(p):
 def run(backend: ControlBackend, prior_elapsed_ms: int | None) -> dict:
     """One bounded attempt; report first stop without hiding exit or cleanup facts."""
     r = dict(result=int(Result.PREFLIGHT), first_stop=None, first_term=None, reserved=False,
-             requested_ms=None, elapsed_ms=None, teardown=False, exit_code=None, signal=None,
+             requested_ms=None, elapsed_ms=None, teardown=False, native_teardown_observed=None,
+             exit_code=None, signal=None,
              timed_out=False, copy_same=None, source_same=None, live_same=None,
              copy_removed=None, owned_process_removed=None)
     def failed(code, term=None):
@@ -207,10 +209,12 @@ def run(backend: ControlBackend, prior_elapsed_ms: int | None) -> dict:
             try:
                 state = backend.terminal()
                 if (not isinstance(state, Terminal) or type(state.timed_out) is not bool
+                        or state.teardown_observed is not None and type(state.teardown_observed) is not bool
                         or state.exit_code is not None and type(state.exit_code) is not int
                         or state.signal is not None and (type(state.signal) is not int or state.signal <= 0)):
                     raise Blocked(Result.PROTOCOL)
-                r.update(exit_code=state.exit_code, signal=state.signal, timed_out=state.timed_out)
+                r.update(exit_code=state.exit_code, signal=state.signal, timed_out=state.timed_out,
+                         native_teardown_observed=state.teardown_observed)
                 if state.signal is not None:
                     failed(Result.SIGNAL)
                 elif state.timed_out:

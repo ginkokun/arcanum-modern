@@ -51,3 +51,27 @@ this artifact is against authored mocks.
 
 Tests: from repo tools/bench, run
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary
+
+## Source integration and hard stop
+
+The lifecycle now has a transport-independent owned backend, a bounded private
+byte-stream decoder, and an existing OwnedContainer adapter. All are exercised
+with authored fakes, not by opening a game or invoking Podman. The staging
+command can report the numeric plan and hash, but --launch deliberately returns
+blocked. Enabling it requires connecting an independently validated local
+provider to the existing runner, not removing that block.
+
+In particular, after separate authorization and before any game or attempt
+consumption, use one disposable, authored no-game rootless overlay fixture on
+the actual Deck to prove that Podman can positively report the exact owned
+game-upper and game-work, image root is read-only, extra mounts are absent,
+base read-only content remains unchanged, and the sole writable save bind is the
+owned copy. If the local Podman inspect contract omits those semantics, a future
+provider must verify them through a supported connection before attach; no
+generic :O or old route fallback. Also pin the local source seed/live-save root
+manifests, current-signed scope and exact merged binary and CI receipt, and
+validate the owned cleanup path before enabling. No code here signs off any
+physical result or consumes the one-time launch.
+
+Tests from tools/bench:
+python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary test_s5_stationary_backend test_s5_stationary_podman
