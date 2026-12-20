@@ -32,7 +32,7 @@ enum {
 };
 typedef struct ObjectNode { int64_t obj; struct ObjectNode* next; } ObjectNode;
 typedef struct { struct { ObjectNode* heads[4096]; } objects; } Sector;
-typedef struct { ObjectNode* head; } ObjectList;
+typedef struct { int num_sectors; int64_t sectors[9]; ObjectNode* head; } ObjectList;
 typedef struct { int flags; int64_t to; } PathCreateInfo;
 typedef struct { int type; unsigned flags; int64_t at; bool dead, scripted; } Actor;
 static Actor actors[160];
@@ -40,6 +40,7 @@ static Sector hero_sector, reference_sector;
 static bool sector_absent, terrain_blocked, time_available = true;
 static unsigned sector_reads, tile_reads, attachment_reads, unrelated_reads, list_reads, list_releases;
 static unsigned visibility_mask = OF_DESTROYED | OF_OFF;
+static bool list_lock_fails, list_returns_wrong_sector;
 static int hero_offset_x, hero_offset_y;
 static int follower_total = 1;
 
@@ -98,8 +99,14 @@ static void object_list_location(int64_t tile, unsigned flags, ObjectList* list)
     unsigned count = 0;
     ++list_reads;
     list->head = NULL;
+    list->num_sectors = 0;
+    if (list_lock_fails) return;
+    const int64_t id = sector_id_from_loc(tile);
+    list->num_sectors = 1;
+    list->sectors[0] = id + list_returns_wrong_sector;
+    if (list_returns_wrong_sector) return;
     ObjectNode** tail = &list->head;
-    const Sector* sector = sector_bench_resident(sector_id_from_loc(tile));
+    const Sector* sector = sector_bench_resident(id);
     assert(sector);
     for (const ObjectNode* p = sector->objects.heads[tile_id_from_loc(tile)]; p; p = p->next) {
         const Actor actor = actors[p->obj];
@@ -176,7 +183,7 @@ int main(void)
     RouteSurveySnapshot snapshot = {.count = 3, .ids = {0, ref, 4}};
     RouteSurveyNativeCensus result;
     RouteSurveyTile hero = {30, 30};
-    ObjectNode nodes[] = {{.obj = 1}, {.obj = 2}, {.obj = 3}, {.obj = 4}, {.obj = 5}, {.obj = 6}, {.obj = 7}};
+    ObjectNode nodes[] = {{.obj = 1}, {.obj = 2}, {.obj = 3}, {.obj = 4}, {.obj = 5}, {.obj = 6}, {.obj = 7}, {.obj = 8}};
     place(&hero_sector, &nodes[0], OBJ_TYPE_PC, 30, 30, false, true);
     place(&hero_sector, &nodes[1], OBJ_TYPE_NPC, 31, 31, false, true);
     place(&hero_sector, &nodes[2], OBJ_TYPE_NPC, 29, 29, false, true);
@@ -184,9 +191,11 @@ int main(void)
     place(&hero_sector, &nodes[4], OBJ_TYPE_SCENERY, 31, 30, false, false);
     place(&hero_sector, &nodes[5], OBJ_TYPE_NPC, 63, 63, false, true);
     place(&reference_sector, &nodes[6], OBJ_TYPE_NPC, 90228, 84144, false, true);
+    place(&hero_sector, &nodes[7], OBJ_TYPE_NPC, 32, 30, false, true);
+    actors[8].flags = OF_OFF;
     assert(route_survey_native_census(&native, hero, &snapshot, &result) == SURVEY_NATIVE_CHECK_SAFE);
-    assert(result.census.observed == 5 && result.census.clearance_count == 2);
-    assert(attachment_reads == 72 && unrelated_reads == 0); /* 2 exact full script-array scans. */
+    assert(result.census.observed == 6 && result.census.clearance_count == 3);
+    assert(attachment_reads == 108 && unrelated_reads == 0); /* 3 exact full script-array scans. */
     follower_total = 129;
     assert(route_survey_native_census(&native, hero, &snapshot, &result) == SURVEY_NATIVE_CHECK_INVALID);
     follower_total = 1;
@@ -195,6 +204,16 @@ int main(void)
     sector_absent = false;
 
     RouteSurveyWindow window = {.search = {27, 27, 35, 35}, .clearance = {17, 17, 45, 45}};
+    /* All three native calls return an empty head. Only one provides proof. */
+    assert(route_survey_native_occupancy(&native, window, (RouteSurveyTile){33, 33}) == SURVEY_NATIVE_CHECK_SAFE);
+    list_lock_fails = true;
+    assert(route_survey_native_occupancy(&native, window, (RouteSurveyTile){33, 33}) == SURVEY_NATIVE_CHECK_INVALID);
+    assert(list_reads == list_releases);
+    list_lock_fails = false;
+    list_returns_wrong_sector = true;
+    assert(route_survey_native_occupancy(&native, window, (RouteSurveyTile){33, 33}) == SURVEY_NATIVE_CHECK_INVALID);
+    assert(list_reads == list_releases);
+    list_returns_wrong_sector = false;
     assert(compare_endpoint(&native, window, (RouteSurveyTile){31, 31}, 0) == SURVEY_NATIVE_CHECK_EXCLUDED);
     actors[2].flags = OF_NO_BLOCK;
     assert(compare_endpoint(&native, window, (RouteSurveyTile){31, 31}, 0x0002 | 0x0004 | 0x0010 | 0x0400) == SURVEY_NATIVE_CHECK_SAFE);

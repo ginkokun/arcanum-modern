@@ -78,7 +78,8 @@ static RouteSurveyNativeCheck route_survey_native_census(RouteSurveyNative* nati
                     }
                     result->creatures[i] = object;
                     const unsigned flags = obj_field_int32_get(object, OBJ_F_FLAGS);
-                    bool living = (flags & (OF_DESTROYED | OF_OFF | OF_EXTINCT)) == 0 && !critter_is_dead(object);
+                    /* OFF hides an object from some stock lists; it does not kill it. */
+                    bool living = (flags & (OF_DESTROYED | OF_EXTINCT)) == 0 && !critter_is_dead(object);
                     bool follower = object == native->actor || route_survey_native_is_follower(result, object);
                     bool scripted = living && !follower && route_survey_native_scripted(object);
                     if (!route_survey_census_add(&result->census, hero, tile, living, follower, scripted))
@@ -99,10 +100,11 @@ static RouteSurveyNativeCheck route_survey_native_occupancy(RouteSurveyNative* n
         || !route_survey_window_resident(window, route_survey_native_resident, NULL))
         return SURVEY_NATIVE_CHECK_INVALID;
     const int64_t tile = LOCATION_MAKE((int64_t)target.x, (int64_t)target.y);
+    const int64_t sector = sector_id_from_loc(tile);
     if (!native->actor || !obj_handle_is_valid(native->actor)
         || obj_field_int32_get(native->actor, OBJ_F_OFFSET_X) != 0
         || obj_field_int32_get(native->actor, OBJ_F_OFFSET_Y) != 0
-        || !sector_bench_resident(sector_id_from_loc(tile))) return SURVEY_NATIVE_CHECK_INVALID;
+        || !sector_bench_resident(sector)) return SURVEY_NATIVE_CHECK_INVALID;
 
     /* Native preview is exact tile / zero actor offsets. It has neither
      * those flags that skip endpoint testing nor the loose-tile flag. Use
@@ -110,8 +112,11 @@ static RouteSurveyNativeCheck route_survey_native_occupancy(RouteSurveyNative* n
     if (tile_is_blocking(tile, false)) return SURVEY_NATIVE_CHECK_EXCLUDED;
     ObjectList objects;
     object_list_location(tile, OBJ_TM_CRITTER | OBJ_TM_SCENERY | OBJ_TM_CONTAINER, &objects);
-    RouteSurveyNativeCheck result = SURVEY_NATIVE_CHECK_SAFE;
-    for (const ObjectNode* node = objects.head; node; node = node->next) {
+    /* A failed native sector lock also returns an empty list. Only a
+     * receipt for the exact target sector can attest genuine emptiness. */
+    RouteSurveyNativeCheck result = objects.num_sectors == 1 && objects.sectors[0] == sector
+        ? SURVEY_NATIVE_CHECK_SAFE : SURVEY_NATIVE_CHECK_INVALID;
+    for (const ObjectNode* node = objects.head; result == SURVEY_NATIVE_CHECK_SAFE && node; node = node->next) {
         const int64_t object = node->obj;
         if (!route_survey_native_in_time(native) || !object || !obj_handle_is_valid(object)) {
             result = SURVEY_NATIVE_CHECK_INVALID;
