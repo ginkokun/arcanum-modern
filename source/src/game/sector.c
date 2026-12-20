@@ -892,6 +892,35 @@ bool sector_loaded(int64_t id)
     return true;
 }
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+static uint64_t sector_bench_load_attempts, sector_bench_evictions, sector_bench_write_attempts;
+
+const Sector* sector_bench_resident(int64_t id)
+{
+    int index;
+    if (!sector_cache_find_by_id(id, &index)) return NULL;
+    const SectorCacheEntry* entry = &sector_cache_entries[sector_cache_indexes[index]];
+    return entry->used && (entry->sector.flags & SECTOR_IS_NEW) == 0 ? &entry->sector : NULL;
+}
+
+bool sector_bench_snapshot(int64_t* ids, size_t capacity, size_t* count, uint64_t counters[3])
+{
+    if (!count || !counters || (!ids && capacity)) return false;
+    size_t used = 0;
+    for (unsigned int index = 0; index < sector_cache_size; ++index) {
+        const SectorCacheEntry* entry = &sector_cache_entries[sector_cache_indexes[index]];
+        if (!entry->used || (entry->sector.flags & SECTOR_IS_NEW) != 0) continue;
+        if (used == capacity) return false;
+        ids[used++] = entry->sector.id;
+    }
+    *count = used;
+    counters[0] = sector_bench_load_attempts;
+    counters[1] = sector_bench_evictions;
+    counters[2] = sector_bench_write_attempts;
+    return true;
+}
+#endif
+
 // 0x4D0540
 bool sector_lock(int64_t id, Sector** sector_ptr)
 {
@@ -953,6 +982,9 @@ bool sector_lock(int64_t id, Sector** sector_ptr)
                 sector_cache_entries[sector_cache_indexes[oldest]].sector.id);
 
             modern_world_updates_capture_sector(&(sector_cache_entries[sector_cache_indexes[oldest]].sector));
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            ++sector_bench_write_attempts;
+#endif
             if (!sector_save_func(&(sector_cache_entries[sector_cache_indexes[oldest]].sector))) {
                 sector_save_log("Sector cache write failed: map=%s sector=%llu; dirty sector retained",
                     sector_save_path, (unsigned long long)sector_cache_entries[sector_cache_indexes[oldest]].sector.id);
@@ -960,6 +992,9 @@ bool sector_lock(int64_t id, Sector** sector_ptr)
                 in_sector_lock = false;
                 return false;
             }
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            ++sector_bench_evictions;
+#endif
             sector_cache_evict(&(sector_cache_entries[sector_cache_indexes[oldest]].sector));
             sector_cache_entries[sector_cache_indexes[oldest]].used = false;
 
@@ -992,6 +1027,9 @@ bool sector_lock(int64_t id, Sector** sector_ptr)
         cache_entry = &(sector_cache_entries[index]);
         cache_entry->sector.datetime = datetime;
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        ++sector_bench_load_attempts;
+#endif
         if (!sector_load_func(id, &(cache_entry->sector))) {
             tig_debug_printf("Error: attempt to lock sector %I64u in cache failed due to error in load.  This is bad.  Help.\n", id);
             in_sector_lock = false;
@@ -1041,6 +1079,9 @@ void sector_cache_reset(void)
     unsigned int index;
 
     for (index = 0; index < sector_cache_size; index++) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        ++sector_bench_evictions;
+#endif
         sector_cache_evict(&(sector_cache_entries[sector_cache_indexes[index]].sector));
         sector_cache_entries[sector_cache_indexes[index]].used = false;
     }
@@ -1061,6 +1102,9 @@ bool sector_flush(unsigned int flags)
             success = false; continue;
         }
         modern_world_updates_capture_sector(&(entry->sector));
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        ++sector_bench_write_attempts;
+#endif
         if (!sector_save_func(&(entry->sector))) {
             sector_save_log("Sector write failed: map=%s sector=%llu; dirty sector retained",
                 sector_save_path, (unsigned long long)entry->sector.id);
@@ -1068,6 +1112,9 @@ bool sector_flush(unsigned int flags)
             continue; /* Dirty sector remains available for a retry. */
         }
         if ((flags & 1) == 0) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            ++sector_bench_evictions;
+#endif
             sector_cache_evict(&(entry->sector));
             entry->used = false;
             memmove(&(sector_cache_indexes[index]), &(sector_cache_indexes[index + 1]),
@@ -2321,6 +2368,9 @@ bool sector_block_save_internal(void)
     TigFile* stream;
 
     if (sector_blocked_sectors_changed) {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        ++sector_bench_write_attempts;
+#endif
         if (sector_blocked_sectors_cnt != 0) {
             snprintf(path, sizeof(path), "%s\\map.sbf", sector_save_path);
 

@@ -12,6 +12,7 @@ HARNESS = r"""
 #include <stdbool.h>
 #include <stdint.h>
 #include "bench_scenario_route_survey.inc"
+#include "bench_scenario_route_window.inc"
 
 typedef struct {
     RouteSurveyTile start;
@@ -48,8 +49,79 @@ static RouteSurveyPreview preview(RouteSurveyTile t, RouteSurveyTile path[ROUTE_
     return ROUTE_SURVEY_COMPLETE_PATH;
 }
 
+typedef struct {
+    int64_t missing_x, missing_y;
+    unsigned queries;
+} AuthoredResidency;
+
+static bool resident(int64_t x, int64_t y, void* context)
+{
+    AuthoredResidency* snapshot = context;
+    ++snapshot->queries;
+    return x != snapshot->missing_x || y != snapshot->missing_y;
+}
+
+static void test_window(void)
+{
+    RouteSurveyWindow window;
+    const RouteSurveyTile start = {127, 122}, target = {128, 120};
+    assert(route_survey_window(start, target, 200, &window));
+    assert(window.search.left == 121 && window.search.right == 134
+        && window.search.top == 115 && window.search.bottom == 128);
+    assert(window.clearance.left == 117 && window.clearance.right == 138
+        && window.clearance.top == 110 && window.clearance.bottom == 132);
+    assert(window.width == 14 && window.height == 14);
+    assert(route_survey_window_matches(window, 14, 14));
+    assert(route_survey_window_matches(window, 0, 0));
+    assert(!route_survey_window_matches(window, 14, 13));
+    assert(!route_survey_window_matches(window, 0, 14));
+    assert(route_survey_window(target, start, 200, &window));
+    assert(window.search.left == 121 && window.search.bottom == 128);
+    assert(!route_survey_window(start, start, 200, &window));
+
+    AuthoredResidency ready = {-1, -1, 0};
+    assert(route_survey_window_resident(window, resident, &ready));
+    assert(ready.queries == 8);  /* Both rectangles overlap four sectors. */
+    AuthoredResidency missing = {2, 2, 0};
+    assert(!route_survey_window_resident(window, resident, &missing));
+    assert(missing.queries == 4); /* The search rectangle alone refuses. */
+
+    assert(route_survey_window((RouteSurveyTile){60, 120}, (RouteSurveyTile){61, 120}, 200, &window));
+    assert(window.search.bottom == 125 && window.clearance.bottom == 130);
+    missing = (AuthoredResidency){1, 2, 0};
+    assert(!route_survey_box_resident(window.clearance, resident, &missing));
+    assert(route_survey_box_resident(window.search, resident, &missing));
+    assert(!route_survey_window_resident(window, resident, &missing));
+    assert(route_survey_window((RouteSurveyTile){1, 10}, (RouteSurveyTile){2, 10}, 200, &window));
+    assert(!route_survey_window_resident(window, resident, &ready));
+
+    const int64_t ids[] = {101, 105}, different[] = {101, 106};
+    const uint64_t before[] = {5, 6, 8}, loaded[] = {6, 6, 8}, evicted[] = {5, 7, 8}, wrote[] = {5, 6, 9};
+    assert(route_survey_cache_unchanged(ids, 2, before, ids, 2, before));
+    assert(!route_survey_cache_unchanged(ids, 2, before, different, 2, before));
+    assert(!route_survey_cache_unchanged(ids, 2, before, ids, 1, before));
+    assert(!route_survey_cache_unchanged(ids, 2, before, ids, 2, loaded));
+    assert(!route_survey_cache_unchanged(ids, 2, before, ids, 2, evicted));
+    assert(!route_survey_cache_unchanged(ids, 2, before, ids, 2, wrote));
+}
+
+static void test_camera(void)
+{
+    const RouteSurveyTile seed = {90226, 84176};
+    assert(route_survey_camera_selfcheck(seed, 1720, 720, 242860, -3487680));
+    assert(!route_survey_camera_selfcheck(seed, 1720, 720, 242861, -3487680));
+    assert(!route_survey_camera_selfcheck(seed, 1720, 720, 242860, -3487681));
+    assert(!route_survey_camera_selfcheck(seed, 1718, 720, 242860, -3487680));
+    assert(!route_survey_camera_selfcheck(seed, 0, 720, 242860, -3487680));
+    int64_t x, y;
+    route_survey_centered_origin((RouteSurveyTile){90228, 84144}, 1720, 720, &x, &y);
+    assert(x == 244220 && y == -3487080);
+}
+
 int main(void)
 {
+    test_window();
+    test_camera();
     AuthoredSurvey s = {.start = {90210, 84144}};
     RouteSurveyResult r = route_survey_select(s.start, 0, 0, check, preview, &s);
     assert(r.status == ROUTE_SURVEY_SELECTED && r.steps == 13 && r.target.x == 90223 && r.target.y == 84143);
@@ -112,13 +184,66 @@ int main(void)
 }
 """
 
+sector_source = (ROOT / "source/src/game/sector.c").read_text(encoding="utf-8")
+# Compile the actual bench accessor with an authored cache, no sector IO.
+sector_accessor = sector_source.split(
+    "#ifdef ARC_BENCH_SCENARIO_LINUX\nstatic uint64_t sector_bench_load_attempts", 1
+)[1].split("#endif", 1)[0]
+sector_accessor = "static uint64_t sector_bench_load_attempts" + sector_accessor
+SECTOR_FIXTURE = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+enum { SECTOR_IS_NEW = 1 };
+typedef struct { int64_t id; unsigned flags; } Sector;
+typedef struct { bool used; Sector sector; } SectorCacheEntry;
+
+static SectorCacheEntry sector_cache_entries[] = {
+    {true, {9, 0}}, {true, {3, 0}}, {true, {5, SECTOR_IS_NEW}}, {false, {7, 0}},
+};
+static unsigned sector_cache_indexes[] = {1, 2, 3, 0};
+static unsigned sector_cache_size = 4;
+static bool sector_cache_find_by_id(int64_t id, int* index)
+{
+    for (unsigned i = 0; i < sector_cache_size; ++i) {
+        if (sector_cache_entries[sector_cache_indexes[i]].sector.id == id) {
+            *index = (int)i;
+            return true;
+        }
+    }
+    return false;
+}
+""" + sector_accessor + r"""
+int main(void)
+{
+    assert(sector_bench_resident(3) == &sector_cache_entries[1].sector);
+    assert(!sector_bench_resident(5) && !sector_bench_resident(7) && !sector_bench_resident(10));
+    assert(sector_bench_resident(9) == &sector_cache_entries[0].sector);
+    int64_t ids[2] = {0, 0};
+    uint64_t counters[3] = {0, 0, 0};
+    size_t count = 0;
+    assert(!sector_bench_snapshot(ids, 1, &count, counters) && count == 0);
+    sector_bench_load_attempts = 3;
+    sector_bench_evictions = 2;
+    sector_bench_write_attempts = 1;
+    assert(sector_bench_snapshot(ids, 2, &count, counters));
+    assert(count == 2 && ids[0] == 3 && ids[1] == 9);
+    assert(counters[0] == 3 && counters[1] == 2 && counters[2] == 1);
+    sector_cache_size = 0;
+    assert(sector_bench_snapshot(NULL, 0, &count, counters) && count == 0);
+    return 0;
+}
+"""
+
 with tempfile.TemporaryDirectory() as work:
-    src = Path(work) / "route_survey.c"
-    exe = Path(work) / "route_survey"
-    src.write_text(HARNESS, encoding="ascii")
-    subprocess.run(
-        [*shlex.split(os.environ.get("CC", "cc")), "-std=c11", "-Wall", "-Wextra", "-Werror",
-         "-I", ROOT / "source/src", src, "-o", exe], check=True,
-    )
-    subprocess.run([exe], check=True)
-print("route survey policy passed")
+    for name, authored in (("route_survey", HARNESS), ("sector_accessor", SECTOR_FIXTURE)):
+        src = Path(work) / (name + ".c")
+        exe = Path(work) / name
+        src.write_text(authored, encoding="ascii")
+        subprocess.run(
+            [*shlex.split(os.environ.get("CC", "cc")), "-std=c11", "-Wall", "-Wextra", "-Werror",
+             "-I", ROOT / "source/src", src, "-o", exe], check=True,
+        )
+        subprocess.run([exe], check=True)
+print("route survey policy, window, camera projection and sector accessor passed")
