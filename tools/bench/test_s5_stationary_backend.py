@@ -5,7 +5,7 @@ import json
 from types import SimpleNamespace
 import unittest
 
-from s5_stationary import Blocked, Result, Term, native_plan, run
+from s5_stationary import BackupProof, Blocked, M4_NORMALIZED_WORLDUPDATES, Result, Term, native_plan, run
 from s5_stationary_backend import OwnedStationary, Snapshot
 from s5_stationary_cli import main
 
@@ -52,7 +52,14 @@ class Transport:
     def manifests(self):
         self.reads+=1
         self.calls.append("manifest")
-        return self.last if self.last is not None and self.reads == 2 else Snapshot("same","same","live")
+        return self.last if self.last is not None and self.reads >= 2 else Snapshot("same","same","live")
+
+    def post_manifests(self):
+        return self.manifests()
+
+    def classify_owned_copy(self, snapshot):
+        self.calls.append("classify")
+        return None
 
     def reverify_locked(self, plan):
         self.calls.append("reverify")
@@ -176,7 +183,64 @@ class Backend(unittest.TestCase):
         r=execute(fake)
         self.assertFalse(r["copy_same"])
         self.assertFalse(r["copy_removed"])
-        self.assertNotIn("remove",fake.calls)
+        self.assertEqual((r["copy_outcome"], r["result"]), ("changed", Result.COPY_CHANGED))
+        self.assertNotIn("remove", fake.calls)
+
+    def test_goal_type_bool_and_elapsed_reach_final_report(self):
+        for kind, fidget in ((2, True), (3, False)):
+            with self.subTest(kind=kind):
+                fake = Transport(chunks=[line("identity"), line("load"),
+                    line("active_goal", goal_type=kind, fidget=fidget, elapsed_ms=432),
+                    line("teardown", completed=False, reason="route_control_active_goal"),
+                    line("exit", outcome="invalid", reason="route_control_active_goal")], end=(1, False))
+                r = execute(fake)
+                self.assertEqual((r["first_stop"], r["first_term"], r["goal_type"], r["fidget"],
+                                  r["stop_elapsed_ms"], r["elapsed_ms"]),
+                                 (Result.UNSAFE, Term.ACTIVE_GOAL, kind, fidget, 432, None))
+                self.assertTrue(r["native_teardown_observed"])
+                self.assertFalse(r["trailing_protocol_error"])
+
+    def test_missing_or_invalid_goal_diagnostic_is_protocol_failure(self):
+        for record in (b"", line("active_goal", goal_type=True, fidget=True, elapsed_ms=321)):
+            fake = Transport(chunks=[line("identity"), line("load"), record,
+                line("teardown", completed=False, reason="route_control_active_goal"),
+                line("exit", outcome="invalid", reason="route_control_active_goal")], end=(1, False))
+            r = execute(fake)
+            self.assertEqual((r["first_stop"], r["first_term"], r["goal_type"], r["stop_elapsed_ms"]),
+                             (Result.PROTOCOL, None, None, None))
+
+    def test_verified_backup_is_not_equal_and_matching_m4_is_not_a_gate(self):
+        for normalized in (M4_NORMALIZED_WORLDUPDATES, "1" * 64):
+            fake = Transport(last=Snapshot("same", "backup", "live"))
+            def classify(_):
+                fake.calls.append("classify")
+                return BackupProof(4, 9, 2, 4, 0, normalized)
+            fake.classify_owned_copy = classify
+            r = execute(fake)
+            self.assertEqual((r["result"], r["copy_outcome"]), (Result.PASS, "verified_worldupdates_backup"))
+            self.assertFalse(r["copy_same"])
+            self.assertTrue(r["copy_removed"])
+            self.assertEqual(r["copy_backup"]["normalized"], normalized)
+            self.assertEqual(r["copy_backup"]["matches_m4"], normalized == M4_NORMALIZED_WORLDUPDATES)
+            self.assertLess(fake.calls.index(("stop", "only-owned fake")), fake.calls.index("classify"))
+            self.assertLess(fake.calls.index("classify"), fake.calls.index("remove"))
+
+    def test_classifier_error_and_protected_changes_do_not_remove_changed_copy(self):
+        fake = Transport(last=Snapshot("same", "changed", "live"))
+        def unavailable(_):
+            raise OSError("private path")
+        fake.classify_owned_copy = unavailable
+        r = execute(fake)
+        self.assertEqual((r["result"], r["copy_outcome"]), (Result.COPY_CHANGED, "changed"))
+        self.assertNotIn("private path", json.dumps(r))
+        self.assertNotIn("remove", fake.calls)
+        for last, result in [(Snapshot("same", "changed", "written"), Result.LIVE_SAVE_CHANGED),
+                             (Snapshot("written", "changed", "live"), Result.SOURCE_CHANGED)]:
+            fake = Transport(last=last)
+            r = execute(fake)
+            self.assertEqual(r["result"], result)
+            self.assertNotIn("classify", fake.calls)
+            self.assertNotIn("remove", fake.calls)
 
     def test_native_end_without_final_record_fails(self):
         fake=Transport(chunks=[line(k) for k in NATIVE if k!="exit"])

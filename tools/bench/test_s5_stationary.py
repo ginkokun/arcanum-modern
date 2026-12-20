@@ -83,10 +83,12 @@ class Stationary(unittest.TestCase):
         for term in Term:
             with self.subTest(term=term):
                 for prefix in ([], [READY]):
-                    a = Stub(prefix + [Notice(Event.VIOLATION, 100, term), at(Event.HELD, 1000)])
+                    details = dict(goal_type=2, fidget=True) if term is Term.ACTIVE_GOAL else {}
+                    a = Stub(prefix + [Notice(Event.VIOLATION, 100, term, **details), at(Event.HELD, 1000)])
                     r = run(a, 1000)
-                    self.assertEqual(r["first_stop"], Result.UNSAFE)
-                    self.assertEqual(r["first_term"], term)
+                    invalid = term is Term.ACTIVE_GOAL and not prefix
+                    self.assertEqual(r["first_stop"], Result.PROTOCOL if invalid else Result.UNSAFE)
+                    self.assertEqual(r["first_term"], None if invalid else term)
                     self.assertFalse(r["teardown"])
                     self.assertEqual(a.calls[-3:], ["abort_owned", "terminal", "cleanup"])
 

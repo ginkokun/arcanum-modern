@@ -3,7 +3,7 @@
 The stationary game command remains blocked; this is not S5. The separate
 asset-free fixture validates isolation without a game, saves, input or replay.
 
-- Build identity must be the final actual M3 merge descended from M2 and #92, including #93
+- Build identity must be the final actual M7 merge of the exact reviewed head into M6, including #93
   1aa0eb12ee3fff633dab828b7ce6b41288c3d11d ancestry, with tree byte-identical to
   the reviewed-and-green head. Commit these helpers into that tree before its
   final review/merge, because the existing engine driver's driver_receipt()
@@ -24,9 +24,10 @@ asset-free fixture validates isolation without a game, saves, input or replay.
 - Strict path/size/hash comparisons, before and after, for the verified
   stationary seed, private copy and approved live-save roots. Never reuse
   deck_copy_tree.verify() as the stationary equality check: it intentionally
-  permits valid WorldUpdates generated backups/logs for other runs. Device-local
-  path/size differences can be retained as permitted. Only numbers, fixed
-  identifiers and outcomes leave device.
+  permits valid WorldUpdates generated backups/logs for other runs. Only
+  after the strict comparison finds a change may the standalone classifier
+  distinguish a verified backup from an unverified change. Only numbers,
+  fixed identifiers and outcomes leave the device.
 - Bind runner opts to established deck_check.container_options(); only add the
   distinct stationary mode and positive approved seed map. At actual wiring,
   insist on exact build/package rehash immediately before launch, identical
@@ -37,7 +38,7 @@ asset-free fixture validates isolation without a game, saves, input or replay.
   stop codes fail closed numerically. A fatal signal and failed cleanup
   are separate facts. On an unexpected or unsafe transition ask only
   ownership-scoped abort; never ask for normal quit through key injection.
-- M4 connects the reviewed bounded private log reader, ownership-checked stop,
+- The provider uses the reviewed bounded private log reader, ownership-checked stop,
   durable canonical ledger, tracked bundle provenance, exact approved scope,
   and strict pre/post manifests. The argv pins owned upper/work directories,
   read-only rootfs and bounded tmpfs. The tracked no-game verification must
@@ -47,9 +48,9 @@ asset-free fixture validates isolation without a game, saves, input or replay.
 Tests: from repo tools/bench, run
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary
 
-## M4 local admission and one attempt
+## M7 local admission and one attempt
 
-The tracked launch command runs only from the exact clean merged M4 checkout
+The tracked launch command runs only from the exact clean merged M7 checkout
 on the Deck. It takes no scope, path, SHA, approval, timing, or force switch:
 
 ```sh
@@ -60,7 +61,7 @@ Without a complete, verified local provider it prints a numeric refusal. The
 read-only `--show-plan` is separate and is not an approval or a test result.
 
 The independent operator writes a **private** mode-0400, single-link JSON
-`.s5-stationary-m4-approval.json` in the canonical state directory next to
+`.s5-stationary-m7-approval.json` in the canonical state directory next to
 `heavy.lock`, only after personally checking every fact. Do not copy it to Git
 or chat. This uses the existing same-UID local operator trust boundary: the
 receipt is not a signature, and cannot prove review independence to another
@@ -70,9 +71,9 @@ Required exact JSON keys:
 
 | Fields | Evidence recorded privately |
 | --- | --- |
-| `m4`, `reviewed_head`, `tree` | Full Git SHA, full independently approved PR head, exact reviewed tree. Head must be the second parent of the two-parent M4 merge. |
+| `m7`, `reviewed_head`, `tree` | Full Git SHA, full independently approved PR head, exact reviewed tree. The first parent must be exact M6; the approved head and its reviewed tree must match the second parent and merge tree. M6-to-M7 changes are confined to tools/bench. |
 | `checks`, `review`, `review_model` | Object with exactly `linux`, `hd-sanitizers`, `changed-format` keys, each a positive verified CI run ID. Review is the independent receipt identifier (ASCII alphanumeric, hyphen or underscore). Model is `Astra 6.3 High` or permitted fallback `Astra 6.2 High`. |
-| `no_game` | Verified tracked fixture on the Deck with exact `sha` = M4, `positive`, `negative`, `cleanup` all true, and nonnegative numeric `tmp_entries`. Confirm both flushed stdout records, exact SHA, exit zero and no retained fixture. |
+| `no_game` | Verified tracked fixture on the Deck with exact `sha` = M7, `positive`, `negative`, `cleanup` all true, and nonnegative numeric `tmp_entries`. Confirm both flushed stdout records, exact SHA, exit zero and no retained fixture. |
 | `fixture`, `install`, `store`, `live`, `protected` | Canonical device-only absolute paths. `protected` must include the approved live save directory and protected original installation source. |
 | `prior_elapsed_ms`, `seed_map`, `tile`, `origin`, `refresh` | Approved private spent-run elapsed value or null only if unavailable (existing 60-second phase limit); exact approved seed map, two integer coordinates each, and approved refresh for 3440×1440. |
 | `image_id`, `compiler`, `cache_sha256`, `binary_sha256`, `zip_sha256` | SDK image ID including `sha256:`, CMake C compiler ID and version (e.g. `GNU 11.4.0`), and SHA-256 of CMakeCache.txt, the exact executable, and exact bench ZIP. |
@@ -91,14 +92,29 @@ Under the existing exclusive lock the command verifies receipt and true
 checkout, approved inputs, path separation, local AC/display/idle state,
 stages the exact copy, and proves same-owner kernel mount isolation on the
 fully initialized (not running) owned container. Only then it reserves via
-an exclusive durable marker. After reservation it performs only checks:
+its exclusive durable marker `.s5-stationary-m7.once`. It never reuses or modifies the spent M4 marker. After reservation it performs only checks:
 no restaging, rebuilding or replacement. The same full ID/label, PID and
 start time, mounts, effective ZIP/plan bind identities, binary and ZIP
 hashes, prior inputs and settings must still match. Any post-reservation
 failure consumes the attempt without permitting a retry, even if the game
 never started. A refusal with uncertain ownership retains private scratch;
 never repair permissions or delete such a directory by hand based on absence
-alone. A changed copy also remains local and quarantined. The numeric result
+alone. Only after confirmed owned-container removal does strict copy comparison
+run. An unchanged copy follows the existing removal path. A changed copy is
+quarantined unless the tracked standalone classifier verifies the exact
+WorldUpdates backup using the approved original, pinned install/package, and
+that attempt’s recorded time window. A verified backup is not equality:
+`copy_same` is false and `copy_outcome` names the classification. Preserve
+the local mode-0600 manifest (paths, sizes, SHA-256) under the separately
+created private state directory `.s5-stationary-m7-private` before using the
+existing removal path. A classifier, local evidence write or recheck failure
+does not permit removal. Only counts, a normalized digest and its comparison
+with M4 may leave the device; comparison is not a gate. Source/live-save
+checks still apply independently.
+
+A stop for active goal requires the typed diagnostic and records
+`goal_type`, `fidget` and `stop_elapsed_ms`; a missing record is a protocol
+failure. Fidget still causes a stop. The numeric result
 and first stop remain separate from process evidence: `attach_attempted` says
 the attach subprocess was attempted; `launch` is true only after verified
 running, false when no attach was attempted, or null when attach was attempted
@@ -156,7 +172,7 @@ before staging. It uses only freshly authored data and a fixed harmless command.
 Success requires
 a verified overlay, an upper-only write with the synthetic lower unchanged, and
 refusal of the wrong-upper case before attach. It does not reserve a game
-attempt or prove a real game launch is available. The game command stays blocked without the independent local M4 admission and all live checks.
+attempt or prove a real game launch is available. The game command stays blocked without the independent local M7 admission and all live checks.
 
 ## Fixture evidence and cleanup
 

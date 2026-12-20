@@ -7,7 +7,7 @@ import json
 import re
 import time
 
-from s5_stationary import Blocked, Cleanup, Event, Notice, Result, Term, Terminal, native_plan
+from s5_stationary import BackupProof, Blocked, Cleanup, Event, Notice, Result, Term, Terminal, native_plan
 from s5_stationary_wire import NativeProtocol, pairs
 
 FATAL = re.compile(rb"ARC_CRASH signal=0x([0-9a-f]{8,16}) fault=0x[0-9a-f]{8,16} "
@@ -209,15 +209,36 @@ class OwnedStationary:
             if not self.owned_gone:
                 self.io.stop_owned(self.process)
                 self.owned_gone = True
-            self.post = self.io.manifests()
+            self.post = self.io.post_manifests()
             if type(self.post) is not Snapshot or self.baseline is None:
                 raise Blocked(Result.CLEANUP)
             valid_copy = self.post.copy == self.baseline.copy
             valid_source = self.post.source == self.baseline.source
             valid_live = self.post.live == self.baseline.live
-            # A changed copy stays quarantined for local-only path/size evidence.
-            removed = valid_copy and self.io.remove_owned_copy()
-            return Cleanup(valid_copy, valid_source, valid_live, removed, self.owned_gone)
+            backup = None
+            if not valid_copy and valid_source and valid_live:
+                try:
+                    proof = self.io.classify_owned_copy(self.post)
+                    if type(proof) is BackupProof and proof.valid():
+                        backup = proof
+                except (Exception, KeyboardInterrupt):
+                    # An unverifiable copy remains local. Never substitute a
+                    # positive result or remove it after a classification failure.
+                    pass
+                latest = self.io.post_manifests()
+                if type(latest) is not Snapshot:
+                    raise Blocked(Result.CLEANUP)
+                valid_source = latest.source == self.baseline.source
+                valid_live = latest.live == self.baseline.live
+                if latest != self.post:
+                    backup = None
+            removed = False
+            if valid_copy or backup is not None:
+                try:
+                    removed = self.io.remove_owned_copy()
+                except (Exception, KeyboardInterrupt):
+                    pass
+            return Cleanup(valid_copy, valid_source, valid_live, removed, self.owned_gone, backup)
         finally:
             self.release()
 

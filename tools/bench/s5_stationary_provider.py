@@ -17,7 +17,7 @@ import deck_guard as guard
 from s5_mount_fixture_cleanup import (
     RemovalReceipt, capture_fixture_identity, cleanup_owned_fixture, remove_empty_generation,
 )
-from s5_stationary import Blocked, Result
+from s5_stationary import BackupProof, Blocked, Result
 from s5_stationary_backend import Snapshot
 from s5_stationary_boundary import (
     CONTROL_RECEIPT, approved_build, checked_container_options, claim_in_state, locked_state,
@@ -29,10 +29,10 @@ from s5_stationary_podman import (
 )
 from s5_stationary_wire import pairs
 
-M3 = "f41c2d21bd134c8de976974141b9ac6b6ef39565"
-M1 = "1c23abe170a1936137de151ba1fc99518ea766e3"
+M6 = "549c1f78ad663eccbcf9f9d4a675208df8ffb71d"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
-ADMISSION = ".s5-stationary-m4-approval.json"
+ADMISSION = ".s5-stationary-m7-approval.json"
+PRIVATE_EVIDENCE = ".s5-stationary-m7-private"
 REQUIRED_CHECKS = {"linux", "hd-sanitizers", "changed-format"}
 BLOB = re.compile(r"[a-f0-9]{64}")
 COMMIT = re.compile(r"[a-f0-9]{40}")
@@ -60,12 +60,12 @@ def _path(value):
 def parse_admission(raw):
     row = json.loads(raw, object_pairs_hook=pairs)
     require(type(row) is dict and set(row) == {
-        "m4", "reviewed_head", "tree", "checks", "review", "review_model", "fixture", "install", "store",
+        "m7", "reviewed_head", "tree", "checks", "review", "review_model", "fixture", "install", "store",
         "live", "protected", "prior_elapsed_ms", "seed_map", "tile", "origin", "refresh",
         "image_id", "compiler", "cache_sha256", "binary_sha256", "zip_sha256",
         "store_sha256", "pack_manifest_sha256", "local_dependencies", "default_cache_absent", "no_game",
     })
-    for name in ("m4", "reviewed_head", "tree"):
+    for name in ("m7", "reviewed_head", "tree"):
         require(_hex(row[name], COMMIT))
     for name in ("cache_sha256", "binary_sha256", "zip_sha256", "store_sha256", "pack_manifest_sha256"):
         require(_hex(row[name], BLOB))
@@ -84,7 +84,7 @@ def parse_admission(raw):
     require(type(row["refresh"]) in (int, float) and math.isfinite(row["refresh"])
             and 0 < row["refresh"] < 1000)
     require(type(row["no_game"]) is dict and set(row["no_game"]) == {"sha", "positive", "negative", "cleanup", "tmp_entries"}
-            and row["no_game"]["sha"] == row["m4"]
+            and row["no_game"]["sha"] == row["m7"]
             and all(row["no_game"][name] is True for name in ("positive", "negative", "cleanup"))
             and type(row["no_game"]["tmp_entries"]) is int and row["no_game"]["tmp_entries"] >= 0)
     deps = row["local_dependencies"]
@@ -101,8 +101,8 @@ class DeckStationaryProvider:
     max_log = deck.scenario.MAX_LOG
     max_line = deck.scenario.MAX_LINE
 
-    def __init__(self, engine, *, clock=time.monotonic):
-        self.engine, self.clock = engine, clock
+    def __init__(self, engine, *, clock=time.monotonic, wall_clock=time.time_ns):
+        self.engine, self.clock, self.wall_clock = engine, clock, wall_clock
         self.lock = deck.alignment_home() / "Games/Arcanum-dev/state/heavy.lock"
         self.reserved = False
         self.generation = self.case = self.ids = self.raw = None
@@ -111,6 +111,7 @@ class DeckStationaryProvider:
         self.prepared_proven = False
         self.transport = RootlessOwnedTransport(guard, clock=clock)
         self.safe_facts = {}
+        self.started = self.finished = None
 
     @contextmanager
     def locked(self):
@@ -172,7 +173,7 @@ class DeckStationaryProvider:
 
     def _build(self, *, full):
         a = self.approval
-        deck.checked_sha(self.engine, a["m4"])
+        deck.checked_sha(self.engine, a["m7"])
         for path, digest in ((self.package, a["zip_sha256"]), (self.binary, a["binary_sha256"]),
                              (self.cache, a["cache_sha256"])):
             require(path.resolve(strict=True) == path and path.is_file() and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
@@ -180,7 +181,7 @@ class DeckStationaryProvider:
             path, digest = self.compiler_pin
             require(path.resolve(strict=True) == path and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
             return
-        require(deck.verify_zip(self.package, self.binary, a["m4"]) == a["binary_sha256"])
+        require(deck.verify_zip(self.package, self.binary, a["m7"]) == a["binary_sha256"])
         data = deck.copies.blob(self.cache, 1024 * 1024).decode("utf-8")
         wanted = set(FLAGS) | {f"FETCHCONTENT_SOURCE_DIR_{name}" for name in DEPS}
         config = {}
@@ -215,27 +216,36 @@ class DeckStationaryProvider:
             else:
                 require(not declared)
 
-    def verify_locked(self, plan):
-        self._unspent()
-        require(self.raw == self._receipt())
+    def _verify_revision(self):
+        # The final merge SHA cannot be embedded in the code it identifies.
+        # The separately reviewed local approval pins that SHA and the PR
+        # head/tree; tracked code independently pins the exact M6 first parent.
         a = self.approval
-        approved_build(deck, self.engine, a["m4"], a["m4"], a["tree"], a["tree"], ancestry=M3)
+        approved_build(deck, self.engine, a["m7"], a["m7"], a["tree"], a["tree"], ancestry=M6)
         git = ("git", "--no-replace-objects", "-C", str(self.engine))
         require(deck.output(*git, "rev-parse", a["reviewed_head"] + "^{tree}") == a["tree"])
-        require(deck.output(*git, "rev-parse", a["m4"] + "^2") == a["reviewed_head"])
-        deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m4"])
-        changed = deck.output(*git, "diff", "--name-only", M1, a["m4"]).splitlines()
+        require(deck.output(*git, "rev-parse", a["m7"] + "^1") == M6)
+        require(deck.output(*git, "rev-parse", a["m7"] + "^2") == a["reviewed_head"])
+        deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m7"])
+        changed = deck.output(*git, "diff", "--name-only", M6, a["m7"]).splitlines()
         require(changed and all(path.startswith("tools/bench/") for path in changed))
         files = ("s5_stationary_cli.py", "s5_stationary_provider.py", "s5_stationary_backend.py",
                  "s5_stationary_wire.py", "s5_stationary_mountinfo.py", "s5_stationary_podman.py",
                  "s5_stationary_boundary.py", "s5_stationary.py", "s5_mount_fixture_cleanup.py",
-                 "s5_stationary_mount_fixture.py")
-        deck.driver_receipt(self.engine, a["m4"], self.engine / deck.ARD_PATH,
-                            {SCRIPT: self.engine / SCRIPT} |
+                 "s5_stationary_mount_fixture.py", "deck_copy_tree.py")
+        codec = "tools/world-updates/package.py"
+        deck.driver_receipt(self.engine, a["m7"], self.engine / deck.ARD_PATH,
+                            {SCRIPT: self.engine / SCRIPT, codec: self.engine / codec} |
                             {f"tools/bench/{name}": self.engine / "tools/bench" / name for name in files})
+
+    def verify_locked(self, plan):
+        self._unspent()
+        require(self.raw == self._receipt())
+        a = self.approval
+        self._verify_revision()
         private_parent(DECK_TEST_ROOT)
         require(shutil.disk_usage(DECK_TEST_ROOT).free >= 5 * 1024**3)
-        self.args = SimpleNamespace(engine=self.engine, sha=a["m4"], lock=self.lock,
+        self.args = SimpleNamespace(engine=self.engine, sha=a["m7"], lock=self.lock,
                                     **{key: _path(a[key]) for key in ("fixture", "install", "store")})
         self.live = _path(a["live"])
         self.args.protected = [_path(path) for path in a["protected"]]
@@ -248,7 +258,7 @@ class DeckStationaryProvider:
         self._image()
         build = self.engine / "build/linux-x64-bench"
         self.cache, self.binary = build / "CMakeCache.txt", build / "arcanum-ce"
-        self.package = self.engine / "dist/bench" / a["m4"] / "ArcanumModern-linux-x64.zip"
+        self.package = self.engine / "dist/bench" / a["m7"] / "ArcanumModern-linux-x64.zip"
         self._build(full=True)
         self._store()
         deck.check_install_receipt(self.args.install, self.args.protected)
@@ -278,7 +288,7 @@ class DeckStationaryProvider:
         self.reader = PrivateLog(self.case / "engine.private.log", self.max_log, clock=self.clock)
         self.first = self.manifests()
         require(self.first.source == original and self.first.live == self.live_before)
-        self.safe_facts = {"m4": a["m4"], "tree": a["tree"], "sdk_image_id": a["image_id"],
+        self.safe_facts = {"m7": a["m7"], "tree": a["tree"], "sdk_image_id": a["image_id"],
                            "binary_sha256": a["binary_sha256"], "zip_sha256": a["zip_sha256"],
                            "store_sha256": a["store_sha256"],
                            "pack_manifest_sha256": a["pack_manifest_sha256"],
@@ -286,7 +296,7 @@ class DeckStationaryProvider:
                            "dependency_sources": {name: a["local_dependencies"].get(name, {}).get("sha", tag)
                                                   for name, tag in DEPS.items()},
                            "compiler": a["compiler"], "compiler_record_sha256": self.compiler_pin[1]}
-        return SimpleNamespace(sha=a["m4"], mode=(3440, 1440, a["refresh"]),
+        return SimpleNamespace(sha=a["m7"], mode=(3440, 1440, a["refresh"]),
                                tile=tuple(a["tile"]), origin=tuple(a["origin"]))
 
     def _validate_generation_paths(self, *, staged):
@@ -307,6 +317,18 @@ class DeckStationaryProvider:
         return Snapshot(strict_manifest(deck.copies, self.args.fixture / "modules"),
                         strict_manifest(deck.copies, self.case / "modules"),
                         strict_manifest(deck.copies, self.live))
+
+    def post_manifests(self):
+        def read(root):
+            try:
+                return strict_manifest(deck.copies, root)
+            except (Exception, KeyboardInterrupt):
+                return None
+
+        # A bad copied file must not erase the two independent protected-tree
+        # checks. Unavailable evidence cannot compare equal to preflight.
+        return Snapshot(read(self.args.fixture / "modules"),
+                        read(self.case / "modules"), read(self.live))
 
     def prepare_owned(self, plan, deadline):
         self.deadline = deadline
@@ -364,6 +386,7 @@ class DeckStationaryProvider:
 
     def start_verified_owned(self, plan, deadline):
         require(self.reserved)
+        self.started = self.wall_clock() // 10**9
         return self.transport.attach_prepared(log=self.writer, deadline=deadline)
 
     @property
@@ -390,12 +413,92 @@ class DeckStationaryProvider:
 
     def stop_owned(self, process):
         self.transport.stop()
+        if self.started is not None and self.finished is None:
+            self.finished = self.wall_clock() // 10**9
 
-    def remove_owned_copy(self):
+    def _removal_receipt(self):
         require(self.verified_container == (self.transport.owned.id, self.transport.owned.token))
         require(self.transport.cleanup_attempted and not self.transport.cleanup_failed)
         removal = RemovalReceipt(*self.verified_container, True, True, *self.ids)
         recheck_container_absence(removal)
+        return removal
+
+    def _write_private_copy_manifest(self, snapshot):
+        files, dirs = snapshot.copy
+        evidence = {"m7": self.approval["m7"], "started": self.started, "finished": self.finished,
+                    "files": [{"path": p, "size": size, "sha256": sha}
+                              for p, (size, sha) in sorted(files.items())],
+                    "directories": sorted(dirs)}
+        encoded = (json.dumps(evidence, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+        # No caller-selected destination. Use the already locked canonical state
+        # dir with a new private attempt subdirectory, not the copy being removed.
+        os.mkdir(PRIVATE_EVIDENCE, 0o700, dir_fd=self.state)
+        directory = os.open(PRIVATE_EVIDENCE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.state)
+        try:
+            st = os.fstat(directory)
+            require(st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o700
+                    and st.st_dev == os.fstat(self.state).st_dev)
+            filename = "copy-manifest.json"
+            fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=directory)
+            with os.fdopen(fd, "wb") as stream:
+                require(stream.write(encoded) == len(encoded))
+                stream.flush()
+                os.fsync(stream.fileno())
+                written = os.fstat(stream.fileno())
+                require(written.st_uid == os.getuid() and stat.S_ISREG(written.st_mode)
+                        and stat.S_IMODE(written.st_mode) == 0o600 and written.st_size == len(encoded)
+                        and written.st_nlink == 1)
+            current_file = os.stat(filename, dir_fd=directory, follow_symlinks=False)
+            require((current_file.st_dev, current_file.st_ino, current_file.st_size, current_file.st_mode,
+                     current_file.st_ctime_ns, current_file.st_mtime_ns) ==
+                    (written.st_dev, written.st_ino, written.st_size, written.st_mode,
+                     written.st_ctime_ns, written.st_mtime_ns))
+            os.fsync(directory)
+            current = os.stat(PRIVATE_EVIDENCE, dir_fd=self.state, follow_symlinks=False)
+            require((current.st_dev, current.st_ino) == (st.st_dev, st.st_ino))
+            os.fsync(self.state)
+        finally:
+            os.close(directory)
+
+    def _record_copy_refusal(self, reason):
+        # Fixed, local-only diagnostic, outside the retained modules tree.
+        try:
+            with deck.copies.directory_fd(self.case) as directory:
+                current = os.fstat(directory)
+                require((current.st_dev, current.st_ino) == self.ids[1])
+                fd = os.open("copy-classification.private.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=directory)
+                with os.fdopen(fd, "w", encoding="ascii") as stream:
+                    json.dump({"reason": reason}, stream)
+        except (Exception, KeyboardInterrupt):
+            pass
+
+    def classify_owned_copy(self, snapshot):
+        try:
+            self._removal_receipt()
+            require(snapshot.copy is not None and self.transport.running_confirmed
+                    and capture_fixture_identity(DECK_TEST_ROOT, self.generation, self.case) == self.ids)
+            result = deck.copies.classify_stationary_copy(
+                self.args.fixture, self.case / "modules", self.args.install, self.package,
+                self.approval["zip_sha256"], self.started, self.finished, guard.APPROVED_FIXTURE)
+            if result.get("valid") is not True or result.get("backup") is not True:
+                reason = result.get("reason")
+                self._record_copy_refusal(reason if type(reason) is str and re.fullmatch(r"[a-z0-9_]{1,100}", reason)
+                                          else "not_verified_worldupdates_backup")
+                return None
+            proof = BackupProof(**{field: result[field] for field in BackupProof.__dataclass_fields__})
+            require(proof.valid() and self.manifests() == snapshot)
+            self._write_private_copy_manifest(snapshot)
+            require(self.manifests() == snapshot
+                    and capture_fixture_identity(DECK_TEST_ROOT, self.generation, self.case) == self.ids)
+            return proof
+        except (Exception, KeyboardInterrupt):
+            self._record_copy_refusal("copy_classification_or_private_manifest_failed")
+            return None
+
+    def remove_owned_copy(self):
+        removal = self._removal_receipt()
         self._close_logs()
         cleanup_owned_fixture(self.generation, self.case, removal=removal)
         remove_empty_generation(DECK_TEST_ROOT, self.generation, generation_identity=self.ids[0])
