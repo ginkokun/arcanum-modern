@@ -113,6 +113,88 @@ class PermissionPlan(unittest.TestCase):
         self.assertFalse(self.case.exists())
         self.assertEqual([(self.source / "authored" / f"dir{n}").lstat().st_mode for n in range(3)], source_modes)
 
+    def test_nested_repairs_follow_direct_child_removal_bottom_up(self):
+        nested = self.protected_dir("modules/authored/a_nested")
+        empty = self.protected_dir("modules/authored/b_empty", mode=0o700)
+        (empty / "canary").unlink()
+        empty.chmod(0o500)
+        file = nested / "second"
+        nested.chmod(0o700)
+        file.write_text("authored second file")
+        nested.chmod(0o500)
+        module = nested.parent
+        modules = module.parent
+        for directory in (module, modules, self.source / "authored", self.source):
+            directory.chmod(0o500)
+            self.addCleanup(lambda d=directory: d.chmod(0o700) if d.exists() else None)
+        nested_id, empty_id, module_id, modules_id = [
+            cleanup._pair(path.lstat()) for path in (nested, empty, module, modules)]
+        original_dirs = (self.source, self.source / "authored",
+                         self.source / "authored/a_nested", self.source / "authored/b_empty")
+        original_metadata = [cleanup._entry_signature(path.lstat()) for path in original_dirs]
+        real_rmdir = os.rmdir
+
+        def observe_unlink(name, *, dir_fd):
+            directory = os.fstat(dir_fd)
+            self.events.append(("unlink", cleanup._pair(directory)))
+            self.assertEqual(directory.st_mode & 0o777, 0o700)
+            self.assertEqual(module.lstat().st_mode & 0o777, 0o500)
+            self.assertEqual(modules.lstat().st_mode & 0o777, 0o500)
+            return self.real_unlink(name, dir_fd=dir_fd)
+
+        def observe_rmdir(name, *, dir_fd=None):
+            directory = os.fstat(dir_fd)
+            self.assertEqual(directory.st_mode & 0o777, 0o700)
+            child = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+            self.events.append(("rmdir", cleanup._pair(child)))
+            if name in {"a_nested", "b_empty"}:
+                self.assertEqual(modules.lstat().st_mode & 0o777, 0o500)
+            if name == "b_empty":
+                self.assertEqual(child.st_mode & 0o777, 0o500)
+            return real_rmdir(name, dir_fd=dir_fd)
+
+        def events_for_grant(pair):
+            device, inode = pair
+            return [
+                ("directory_before_chmod", {"class": "fixture_copy_0500", "device": device,
+                                            "inode": inode, "mode": 0o500}),
+                ("directory_chmod_applied", {"class": "fixture_copy_0500", "applied": True}),
+                ("directory_after_chmod", {"class": "fixture_copy_0500", "device": device,
+                                           "inode": inode, "mode": 0o700}),
+            ]
+
+        with self.authored_proc(), patch.object(os, "unlink", side_effect=observe_unlink), \
+                patch.object(os, "rmdir", side_effect=observe_rmdir):
+            self.assertIsNone(self.execute())
+        self.assertEqual(self.events, [
+            ("permission_plan", {"work_0000": 0, "fixture_copy_0500": 4}),
+            *events_for_grant(nested_id), ("unlink", nested_id), ("unlink", nested_id),
+            *events_for_grant(module_id), ("rmdir", nested_id), ("rmdir", empty_id),
+            *events_for_grant(modules_id), ("rmdir", module_id), ("rmdir", modules_id),
+            ("rmdir", self.receipt.case_identity),
+        ])
+        self.assertEqual(self.changed_inodes, [nested_id, module_id, modules_id])
+        self.assertFalse(self.case.exists())
+        self.assertEqual([cleanup._entry_signature(path.lstat()) for path in original_dirs], original_metadata)
+
+    def test_direct_child_rechecked_after_permission_audit(self):
+        target = self.protected_dir("modules/authored/target")
+        canary = target / "canary"
+
+        def change_before_removal(event, data):
+            self.events.append((event, data))
+            if event == "directory_after_chmod":
+                self.real_chmod(canary, 0o400)
+
+        with self.authored_proc(), patch.object(os, "unlink") as unlink, patch.object(os, "rmdir") as rmdir:
+            with self.assertRaises(cleanup.CleanupFailure) as failure:
+                self.execute(callback=change_before_removal)
+        self.assertEqual(failure.exception.errno, errno.ESTALE)
+        unlink.assert_not_called()
+        rmdir.assert_not_called()
+        self.assertEqual(self.changed_inodes, [cleanup._pair(target.lstat())])
+        self.assertTrue(canary.is_file())
+
     def test_later_unknown_directory_is_refused_before_any_mutation_or_plan_output(self):
         work = self.case / "game-work/work"
         work.mkdir(parents=True)

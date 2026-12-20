@@ -496,7 +496,9 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
         parent, _, name = relative.rpartition("/")
         children.setdefault(parent, []).append(name)
 
-    def walk(directory, relative):
+    def walk(directory, relative, parent_fd=None, entry_name=None):
+        directory_entry = snapshot.get(relative)
+        pending_grant = planned_dirs is not None and relative in planned_dirs
         expected = tuple(sorted(children.get(relative, ())))
         if allow_kernel_whiteout and relative == _SPECIAL:
             work = snapshot[_SPECIAL]
@@ -518,7 +520,24 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
                     _call(_SPECIAL, os.unlink, name, dir_fd=directory)
                 except CleanupFailure as error:
                     raise WorkEntryFailure(error.errno, 1, entry, work) from None
-            return
+            return work
+
+        def grant_before_removal():
+            nonlocal directory_entry, pending_grant
+            if not pending_grant:
+                return False
+            # 0500 is enough to open, inspect and descend. Only deleting a
+            # direct child needs write permission on this pinned directory.
+            _require(_entry_signature(_call(relative, os.fstat, directory))
+                     == _entry_signature(directory_entry), relative, err.ESTALE)
+            directory_entry = _repair_fixture_directory(
+                parent_fd, entry_name, relative, directory_entry,
+                lambda: fixture_source(relative) == planned_dirs[relative], record_permission_event)
+            _require(_entry_signature(_call(relative, os.fstat, directory))
+                     == _entry_signature(directory_entry), relative, err.ESTALE)
+            pending_grant = False
+            return True
+
         _require(_names(directory, relative or ".", space_install=space_install,
                         survey_current_module=current_module) == expected,
                  relative or ".", err.ESTALE)
@@ -531,24 +550,32 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
                 _require(_allowed_space(space_install, current_module, child, entry),
                          child, err.EINVAL)
             if stat.S_ISDIR(entry.st_mode):
-                if planned_dirs is not None and child in planned_dirs:
-                    entry = _repair_fixture_directory(
-                        directory, name, child, entry,
-                        lambda: fixture_source(child) == planned_dirs[child], record_permission_event)
-                else:
-                    _require(stat.S_IMODE(entry.st_mode) & 0o300 == 0o300, child, err.ESTALE)
+                _require(stat.S_IMODE(entry.st_mode) & 0o300 == 0o300
+                         or (planned_dirs is not None and child in planned_dirs
+                             and stat.S_IMODE(entry.st_mode) == 0o500), child, err.ESTALE)
                 with _directory(directory, name, child, expected=entry) as sub:
-                    walk(sub, child)
-                    _require(not _names(sub, child), child, err.ESTALE)
-                _require(_identity(_lstat(directory, name, child)) == _identity(entry),
-                         child, err.ESTALE)
-                _call(child, os.rmdir, name, dir_fd=directory)
+                    final_entry = walk(sub, child, directory, name)
+
+                    def verify_empty_child():
+                        _require(not _names(sub, child), child, err.ESTALE)
+                        _require(_identity(_lstat(directory, name, child)) == _identity(final_entry),
+                                 child, err.ESTALE)
+
+                    verify_empty_child()
+                    if grant_before_removal():
+                        verify_empty_child()
+                    _call(child, os.rmdir, name, dir_fd=directory)
             else:
                 # unlink() removes a symlink entry itself, never its target.
                 if verify_metadata:
                     _require(_entry_signature(_lstat(directory, name, child)) == _entry_signature(entry),
                              child, err.ESTALE)
+                if grant_before_removal():
+                    check = _entry_signature if verify_metadata else _identity
+                    _require(check(_lstat(directory, name, child)) == check(entry),
+                             child, err.ESTALE)
                 _call(child, os.unlink, name, dir_fd=directory)
+        return directory_entry
 
     walk(case_fd, "")
 
@@ -575,6 +602,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
     Optional 0500 repair uses a caller-authenticated original modules fd and
     its exact identity; mode is obtained from a corresponding inode, never
     from a save manifest. A synchronous private recorder is required.
+    Each approved repair is applied only before that directory's first
+    direct-child removal; an empty directory needs no repair of its own.
     """
     _require(_receipt_ok(removal))  # Nothing on disk is touched without proof.
     _require(record_work_event is None or callable(record_work_event), _SPECIAL, err.EINVAL)
