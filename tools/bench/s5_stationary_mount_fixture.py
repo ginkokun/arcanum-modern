@@ -248,6 +248,21 @@ def scenarios(sha, cases):
                       "tmp_direct_entries": cases["positive"].tmp_entries}), flush=True)
 
 
+def recheck_container_absence(receipt):
+    ident, token = receipt.container_id, receipt.label_token
+    if not (re.fullmatch(r"[a-f0-9]{64}", ident) and re.fullmatch(r"[a-f0-9]{32}", token)):
+        raise CleanupFailure(errno.EPERM, ".")
+    exists = guard.run_podman("container", "exists", ident, timeout=5)
+    if exists.returncode != 1:
+        raise CleanupFailure(errno.EBUSY if exists.returncode == 0 else errno.EIO, ".")
+    found = guard.run_podman("ps", "--all", "--no-trunc", "--quiet",
+                             "--filter", f"label={guard.LABEL}={token}", timeout=5)
+    if found.returncode != 0 or type(found.stdout) is not str:
+        raise CleanupFailure(errno.EIO, ".")
+    if found.stdout.strip():
+        raise CleanupFailure(errno.EBUSY, ".")
+
+
 def backing_cleanup(run, cases, work_entries):
     if run is None:
         return None, None
@@ -261,8 +276,14 @@ def backing_cleanup(run, cases, work_entries):
     for name, state in cases.items():
         if state.generation_identity != generation_identity:
             return errno.ESTALE, name
+        try:
+            # No backing mutation at all unless both previous containers are gone.
+            recheck_container_absence(state.removal)
+        except FAILURES as error:
+            return error_number(error), name
     for name, state in cases.items():
         try:
+            recheck_container_absence(state.removal)
             work_entries[name] = cleanup_owned_fixture(run, run / name, removal=state.removal)
         except CleanupFailure as error:
             work_entries[name] = error.work_entries

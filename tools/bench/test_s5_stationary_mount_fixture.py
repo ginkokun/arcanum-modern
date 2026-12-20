@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -222,7 +223,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual([r["record"] for r in records], ["scenarios", "cleanup"])
         self.assertFalse(records[1]["private_fixture_retained"])
 
-    def run_main(self, *, failure=None, stop_failure=False):
+    def run_main(self, *, failure=None, stop_failure=False, absence_failures=None):
         running = False
 
         @contextmanager
@@ -269,6 +270,7 @@ class FixtureTests(unittest.TestCase):
               patch.object(fixture, "locked_state", side_effect=lock),
               patch.object(fixture.guard, "check_containers"),
               patch.object(fixture, "fixture_case", side_effect=case),
+              patch.object(fixture, "recheck_container_absence", side_effect=absence_failures),
               patch.object(fixture, "cleanup_owned_fixture", side_effect=cleanup) as cleanup_call,
               redirect_stdout(stdout)):
             args = ["--scratch-parent", str(self.base), "--sha", "1"*40,
@@ -310,6 +312,41 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual((code, calls, second["status"], second["errno"], second["relative_path"]),
                          (1, 1, "failed", errno.ESTALE, "positive"))
         self.assertTrue(second["private_fixture_retained"])
+
+    def test_unknown_second_container_absence_preserves_record_without_any_cleanup(self):
+        failed = fixture.CleanupFailure(errno.EIO, ".")
+        code, (first, second), calls = self.run_main(absence_failures=[None, failed])
+        self.assertEqual((first["positive"], first["negative"], first["tmp_direct_entries"]),
+                         ("pass", "pass", 7))
+        self.assertEqual((code, calls, second["status"], second["errno"], second["relative_path"]),
+                         (1, 0, "failed", errno.EIO, "negative"))
+
+    def test_live_absence_recheck_refuses_existing_or_unknown_container_or_token(self):
+        receipt = fixture.RemovalReceipt("1"*64, "2"*32, True, True, (3, 4), (3, 5))
+        for codes, expected in (
+            ([(0, "")], errno.EBUSY), ([(125, "")], errno.EIO),
+            ([(1, ""), (0, "3"*64)], errno.EBUSY), ([(1, ""), (1, "")], errno.EIO),
+        ):
+            with (self.subTest(codes=codes),
+                  patch.object(fixture.guard, "run_podman", side_effect=[
+                      SimpleNamespace(returncode=code, stdout=out) for code, out in codes
+                  ]) as command,
+                  self.assertRaises(fixture.CleanupFailure) as caught):
+                fixture.recheck_container_absence(receipt)
+            self.assertEqual(caught.exception.errno, expected)
+            self.assertEqual(command.call_args_list[0].args, ("container", "exists", "1"*64))
+            if len(codes) == 2:
+                self.assertEqual(command.call_args_list[1].args,
+                                 ("ps", "--all", "--no-trunc", "--quiet", "--filter",
+                                  f"label={fixture.guard.LABEL}={'2'*32}"))
+
+    def test_live_absence_recheck_accepts_both_exact_empty_queries(self):
+        receipt = fixture.RemovalReceipt("1"*64, "2"*32, True, True, (3, 4), (3, 5))
+        with patch.object(fixture.guard, "run_podman", side_effect=[
+            SimpleNamespace(returncode=1, stdout=""), SimpleNamespace(returncode=0, stdout="\n"),
+        ]) as command:
+            fixture.recheck_container_absence(receipt)
+        self.assertEqual(command.call_count, 2)
 
     def test_failed_container_cleanup_is_separate_and_never_touches_backing(self):
         code, (first, second), calls = self.run_main(stop_failure=True)
