@@ -58,12 +58,13 @@ static bool route_survey_window_resident(RouteSurveyWindow window,
         && route_survey_box_resident(window.clearance, resident, context);
 }
 
-static bool route_survey_window_matches(RouteSurveyWindow window, int observed_x, int observed_y)
+static bool route_survey_window_matches(RouteSurveyWindow window, RouteSurveyPreview kind,
+    int observed_x, int observed_y)
 {
-    /* Zero dimensions on both axes mean no modern search rectangle was
-     * used. The caller must separately distinguish direct success/precheck. */
-    return (observed_x == 0 && observed_y == 0)
-        || (observed_x == window.width && observed_y == window.height);
+    /* Only the explicitly attested native direct path can be gridless. */
+    if (kind == ROUTE_SURVEY_DIRECT_PATH) return observed_x == 0 && observed_y == 0;
+    return observed_x > 0 && observed_y > 0
+        && observed_x == window.width && observed_y == window.height;
 }
 
 static void route_survey_centered_origin(RouteSurveyTile tile, int logical_w, int logical_h,

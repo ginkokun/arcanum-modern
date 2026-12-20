@@ -73,10 +73,12 @@ static void test_window(void)
     assert(window.clearance.left == 117 && window.clearance.right == 138
         && window.clearance.top == 110 && window.clearance.bottom == 132);
     assert(window.width == 14 && window.height == 14);
-    assert(route_survey_window_matches(window, 14, 14));
-    assert(route_survey_window_matches(window, 0, 0));
-    assert(!route_survey_window_matches(window, 14, 13));
-    assert(!route_survey_window_matches(window, 0, 14));
+    assert(route_survey_window_matches(window, ROUTE_SURVEY_COMPLETE_PATH, 14, 14));
+    assert(route_survey_window_matches(window, ROUTE_SURVEY_DIRECT_PATH, 0, 0));
+    assert(!route_survey_window_matches(window, ROUTE_SURVEY_COMPLETE_PATH, 0, 0));
+    assert(!route_survey_window_matches(window, ROUTE_SURVEY_UNREACHABLE, 0, 0));
+    assert(!route_survey_window_matches(window, ROUTE_SURVEY_COMPLETE_PATH, 14, 13));
+    assert(!route_survey_window_matches(window, ROUTE_SURVEY_COMPLETE_PATH, 0, 14));
     assert(route_survey_window(target, start, 200, &window));
     assert(window.search.left == 121 && window.search.bottom == 128);
     assert(!route_survey_window(start, start, 200, &window));
@@ -124,7 +126,7 @@ typedef struct {
     unsigned reads, scripted, unknown;
     unsigned previews, door_checks, camera_checks;
     bool initial_unresident, bad_camera, initial_door;
-    bool timing, mismatch;
+    bool timing, mismatch, bad_preview, gridless, direct;
 } GateFixture;
 
 static bool fixture_attachment(unsigned i, bool* attached, void* opaque)
@@ -162,12 +164,13 @@ static RouteSurveyPreview gate_preview(RouteSurveyTile target, RouteSurveyTile s
 {
     GateFixture* f = opaque;
     ++f->previews;
-    *width = f->mismatch ? 9 : 10;
-    *height = 10;
+    *width = f->gridless ? 0 : f->mismatch ? 9 : 10;
+    *height = f->gridless ? 0 : 10;
+    if (f->bad_preview) return ROUTE_SURVEY_PREVIEW_FAILED;
     if (f->timing) return ROUTE_SURVEY_TIME_BUDGET;
     *count = 1;
     steps[0] = target;
-    return ROUTE_SURVEY_COMPLETE_PATH;
+    return f->direct ? ROUTE_SURVEY_DIRECT_PATH : ROUTE_SURVEY_COMPLETE_PATH;
 }
 static void test_gates(void)
 {
@@ -204,6 +207,12 @@ static void test_gates(void)
     assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 1);
     f = (GateFixture){.mismatch = true};
     assert(PROVE() == ROUTE_GATE_WINDOW_MISMATCH && f.previews == 1);
+    f = (GateFixture){.gridless = true};
+    assert(PROVE() == ROUTE_GATE_WINDOW_MISMATCH && steps == 0);
+    f = (GateFixture){.bad_preview = true, .gridless = true};
+    assert(PROVE() == ROUTE_GATE_INVALID && steps == 0);
+    f = (GateFixture){.direct = true, .gridless = true};
+    assert(PROVE() == ROUTE_GATE_ADMITTED && steps == 1);
     f = (GateFixture){0};
     RouteSurveyTile doorless_creature = {136, 120};
     assert(route_survey_candidate_proof(start, target, window, &doorless_creature, 1, &callbacks,

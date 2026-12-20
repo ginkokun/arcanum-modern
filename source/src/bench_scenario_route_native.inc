@@ -97,10 +97,17 @@ static RouteSurveyPreview route_survey_native_preview(RouteSurveyTile target,
     const bool found = fixture_preview(actor, destination, &path, &trace);
     *width = trace.width;
     *height = trace.height;
-    if (!route_survey_native_in_time(native)) return ROUTE_SURVEY_PREVIEW_FAILED;
-    if (trace.reason && !strcmp(trace.reason, "time_budget")) return ROUTE_SURVEY_TIME_BUDGET;
-    if (!found) return ROUTE_SURVEY_UNREACHABLE;
-    if (trace.searches != 1 || trace.unclamped_steps <= 0
+    if (!route_survey_native_in_time(native) || !trace.reason || trace.searches != 1)
+        return ROUTE_SURVEY_PREVIEW_FAILED;
+    bool grid = trace.width > 0 && trace.height > 0;
+    if (!found) {
+        if (!grid || trace.unclamped_steps != -1) return ROUTE_SURVEY_PREVIEW_FAILED;
+        if (!strcmp(trace.reason, "time_budget")) return ROUTE_SURVEY_TIME_BUDGET;
+        if (!strcmp(trace.reason, "unreachable")) return ROUTE_SURVEY_UNREACHABLE;
+        return ROUTE_SURVEY_PREVIEW_FAILED;
+    }
+    const bool direct = trace.width == 0 && trace.height == 0 && !strcmp(trace.reason, "direct_or_blocked");
+    if ((!direct && (!grid || strcmp(trace.reason, "found"))) || trace.unclamped_steps <= 0
         || (size_t)trace.unclamped_steps > sizeof(path.rotations)
         || trace.unclamped_steps > ROUTE_SURVEY_PATH_LIMIT || path.field_E8 != start
         || path.field_F0 != destination
@@ -115,5 +122,5 @@ static RouteSurveyPreview route_survey_native_preview(RouteSurveyTile target,
     }
     if (at != destination) return ROUTE_SURVEY_PREVIEW_FAILED;
     *count = (unsigned)trace.unclamped_steps;
-    return ROUTE_SURVEY_COMPLETE_PATH;
+    return direct ? ROUTE_SURVEY_DIRECT_PATH : ROUTE_SURVEY_COMPLETE_PATH;
 }

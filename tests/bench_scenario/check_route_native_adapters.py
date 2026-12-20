@@ -32,6 +32,8 @@ typedef struct {
 
 static unsigned reads, attachments, previews, elapsed;
 static bool open_door = true, unknown_door, missing_sector, bad_path, time_budget, shifted, wrong_max;
+static const char* forced_reason;
+static bool forced_failure, gridless;
 static Sector owned_sector;
 static bool script_active;
 
@@ -95,11 +97,12 @@ static bool fixture_preview(int64_t actor, int64_t target, AnimPath* path, Bench
     ++previews;
     *path = (AnimPath){.max = wrong_max ? 11 : 8, .field_E8 = LOCATION_MAKE(INT64_C(1), INT64_C(1)),
         .field_F0 = target};
-    *trace = (BenchPathTrace){.reason = time_budget ? "time_budget" : "found",
-        .width = 50, .height = 50, .unclamped_steps = 11, .searches = 1};
+    *trace = (BenchPathTrace){.reason = forced_reason ? forced_reason : time_budget ? "time_budget" : "found",
+        .width = gridless ? 0 : 50, .height = gridless ? 0 : 50,
+        .unclamped_steps = time_budget || forced_failure ? -1 : 11, .searches = 1};
     for (int i = 0; i < 11; ++i) path->rotations[i] = 5;
     if (bad_path) path->rotations[10] = 7; /* Wrong endpoint is not complete. */
-    return !time_budget;
+    return !time_budget && !forced_failure;
 }
 static bool location_in_dir(int64_t at, int direction, int64_t* out)
 {
@@ -180,6 +183,19 @@ int main(void)
     wrong_max = false;
     time_budget = true;
     assert(route_survey_native_preview(target, steps, &count, &width, &height, &native) == ROUTE_SURVEY_TIME_BUDGET);
+    time_budget = false;
+    forced_failure = true;
+    forced_reason = "allocation";
+    assert(route_survey_native_preview(target, steps, &count, &width, &height, &native) == ROUTE_SURVEY_PREVIEW_FAILED);
+    forced_reason = "unreachable";
+    assert(route_survey_native_preview(target, steps, &count, &width, &height, &native) == ROUTE_SURVEY_UNREACHABLE);
+    gridless = true;
+    assert(route_survey_native_preview(target, steps, &count, &width, &height, &native) == ROUTE_SURVEY_PREVIEW_FAILED);
+    forced_failure = false;
+    forced_reason = "found";
+    assert(route_survey_native_preview(target, steps, &count, &width, &height, &native) == ROUTE_SURVEY_PREVIEW_FAILED);
+    forced_reason = "direct_or_blocked";
+    assert(route_survey_native_preview(target, steps, &count, &width, &height, &native) == ROUTE_SURVEY_DIRECT_PATH);
     shifted = true;
     const unsigned before = previews;
     assert(route_survey_native_preview(target, steps, &count, &width, &height, &native) == ROUTE_SURVEY_PREVIEW_FAILED);

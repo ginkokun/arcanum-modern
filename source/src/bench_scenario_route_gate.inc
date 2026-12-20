@@ -93,13 +93,14 @@ static RouteSurveyProof route_survey_candidate_proof(RouteSurveyTile start, Rout
     unsigned count = 0;
     int width = 0, height = 0;
     RouteSurveyPreview preview = callbacks->preview(target, steps, &count, &width, &height, context);
-    if (!route_survey_window_matches(window, width, height)) return ROUTE_GATE_WINDOW_MISMATCH;
+    if (preview == ROUTE_SURVEY_PREVIEW_FAILED) return ROUTE_GATE_INVALID;
+    if (!route_survey_window_matches(window, preview, width, height)) return ROUTE_GATE_WINDOW_MISMATCH;
     if (preview == ROUTE_SURVEY_TIME_BUDGET) {
         ++reasons->time_budget;
         return ROUTE_GATE_EXCLUDED;
     }
     if (preview == ROUTE_SURVEY_UNREACHABLE) return ROUTE_GATE_EXCLUDED;
-    if (preview != ROUTE_SURVEY_COMPLETE_PATH || !count || count > ROUTE_SURVEY_PATH_LIMIT
+    if ((preview != ROUTE_SURVEY_COMPLETE_PATH && preview != ROUTE_SURVEY_DIRECT_PATH) || !count || count > ROUTE_SURVEY_PATH_LIMIT
         || route_survey_distance(steps[count - 1], target) != 0) return ROUTE_GATE_INVALID;
 
     bool clear = route_survey_clear(start, creatures, creature_count);

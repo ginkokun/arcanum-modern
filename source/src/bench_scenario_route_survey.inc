@@ -24,6 +24,7 @@ typedef enum {
     ROUTE_SURVEY_UNREACHABLE,
     ROUTE_SURVEY_TIME_BUDGET,
     ROUTE_SURVEY_COMPLETE_PATH,
+    ROUTE_SURVEY_DIRECT_PATH,
     ROUTE_SURVEY_PREVIEW_FAILED,
 } RouteSurveyPreview;
 
@@ -132,7 +133,7 @@ static RouteSurveyResult route_survey_select(RouteSurveyTile start, const RouteS
                 continue;
             }
             if (outcome == ROUTE_SURVEY_UNREACHABLE) continue;
-            if (outcome != ROUTE_SURVEY_COMPLETE_PATH || count == 0 || count > ROUTE_SURVEY_PATH_LIMIT)
+            if ((outcome != ROUTE_SURVEY_COMPLETE_PATH && outcome != ROUTE_SURVEY_DIRECT_PATH) || count == 0 || count > ROUTE_SURVEY_PATH_LIMIT)
                 goto invalid;
             if (route_survey_distance(steps[count - 1], candidate) != 0) goto invalid;
             RouteSurveyTile previous = start;

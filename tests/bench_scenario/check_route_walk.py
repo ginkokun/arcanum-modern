@@ -42,17 +42,18 @@ int main(void)
     Authored a = {.accepts = true, .observer = true};
     const SurveyWalkActions actions = {begin, order, finish, &a};
     SurveyWalk walk = {0};
-    survey_walk_begin(&walk, &actions, ready, 10);
+    const SurveyWalkSample seed = {.now = 10, .origin_x = 3, .origin_y = 5};
+    survey_walk_begin(&walk, &actions, ready, seed);
     assert(walk.phase == SURVEY_WALK_ACTIVE && a.begin == 1 && a.orders == 1 && a.end == 0);
-    survey_walk_begin(&walk, &actions, ready, 10);
+    survey_walk_begin(&walk, &actions, ready, seed);
     assert(a.orders == 1);
     survey_walk_tick(&walk, &actions, (SurveyWalkSample){.now = 11, .goal = true});
     assert(walk.phase == SURVEY_WALK_ACTIVE);
     survey_walk_tick(&walk, &actions, (SurveyWalkSample){.now = 12, .tile = {4, 8}});
     assert(walk.phase == SURVEY_WALK_FINAL_STILL && a.end == 1 && !strcmp(walk.outcome, "route_survey_arrived"));
-    survey_walk_tick(&walk, &actions, (SurveyWalkSample){.now = 11 + FIXTURE_STILL_NS});
+    survey_walk_tick(&walk, &actions, (SurveyWalkSample){.now = 11 + FIXTURE_STILL_NS, .tile = {4, 8}});
     assert(walk.phase == SURVEY_WALK_FINAL_STILL);
-    survey_walk_tick(&walk, &actions, (SurveyWalkSample){.now = 12 + FIXTURE_STILL_NS});
+    survey_walk_tick(&walk, &actions, (SurveyWalkSample){.now = 12 + FIXTURE_STILL_NS, .tile = {4, 8}});
     assert(walk.phase == SURVEY_WALK_ENDED && a.orders == 1 && a.end == 1);
 
     const RouteSurveyStatus absent[] = {ROUTE_SURVEY_NONE, ROUTE_SURVEY_HERO_CONCEALED};
@@ -60,23 +61,40 @@ int main(void)
     for (unsigned i = 0; i < 2; ++i) {
         walk = (SurveyWalk){0};
         a = (Authored){0};
-        survey_walk_begin(&walk, &actions, (RouteSurveyGuardResult){.survey = {.status = absent[i]}}, 10);
+        survey_walk_begin(&walk, &actions, (RouteSurveyGuardResult){.survey = {.status = absent[i]}}, seed);
         assert(walk.phase == SURVEY_WALK_FINAL_STILL && !strcmp(walk.outcome, reasons[i]));
-        survey_walk_tick(&walk, &actions, (SurveyWalkSample){.now = 10 + FIXTURE_STILL_NS});
+        survey_walk_tick(&walk, &actions, (SurveyWalkSample){.now = 10 + FIXTURE_STILL_NS, .origin_x = 3, .origin_y = 5});
         assert(walk.phase == SURVEY_WALK_ENDED && !a.orders && !a.begin && !a.end);
     }
     walk = (SurveyWalk){0};
-    survey_walk_begin(&walk, &actions, (RouteSurveyGuardResult){.stop = "route_survey_not_read_only"}, 10);
+    survey_walk_begin(&walk, &actions, (RouteSurveyGuardResult){.stop = "route_survey_not_read_only"}, seed);
     assert(walk.phase == SURVEY_WALK_STOPPED && !a.orders);
     walk = (SurveyWalk){0};
-    survey_walk_begin(&walk, &actions, ready, 10);
+    survey_walk_begin(&walk, &actions, ready, seed);
     assert(walk.phase == SURVEY_WALK_STOPPED && !a.orders && !a.end);
 
     walk = (SurveyWalk){0};
     a = (Authored){.observer = true};
-    survey_walk_begin(&walk, &actions, ready, 10);
+    survey_walk_begin(&walk, &actions, ready, seed);
     assert(walk.phase == SURVEY_WALK_STOPPED && a.orders == 1 && a.end == 1);
     assert(!strcmp(walk.outcome, "route_survey_order_refused"));
+
+    const SurveyWalkSample final_drifts[] = {
+        {.now = 12 + FIXTURE_STILL_NS, .tile = {4, 7}},
+        {.now = 12 + FIXTURE_STILL_NS, .tile = {4, 8}, .offset_y = 1},
+        {.now = 12 + FIXTURE_STILL_NS, .tile = {4, 8}, .goal = true},
+        {.now = 12 + FIXTURE_STILL_NS, .tile = {4, 8}, .origin_x = 1},
+    };
+    for (unsigned i = 0; i < sizeof(final_drifts) / sizeof(*final_drifts); ++i) {
+        walk = (SurveyWalk){0};
+        a = (Authored){.accepts = true, .observer = true};
+        survey_walk_begin(&walk, &actions, ready, seed);
+        survey_walk_tick(&walk, &actions, (SurveyWalkSample){.now = 12, .tile = {4, 8}});
+        assert(walk.phase == SURVEY_WALK_FINAL_STILL);
+        survey_walk_tick(&walk, &actions, final_drifts[i]);
+        assert(walk.phase == SURVEY_WALK_STOPPED && a.orders == 1 && a.end == 1);
+        assert(!strcmp(walk.outcome, "route_survey_final_still_drift"));
+    }
 
     const SurveyWalkSample stopped[] = {
         {.now = 10 + FIXTURE_WALK_NS, .goal = true},
@@ -97,7 +115,7 @@ int main(void)
     for (unsigned i = 0; i < sizeof(stopped) / sizeof(*stopped); ++i) {
         walk = (SurveyWalk){0};
         a = (Authored){.accepts = true, .observer = true};
-        survey_walk_begin(&walk, &actions, ready, 10);
+        survey_walk_begin(&walk, &actions, ready, seed);
         survey_walk_tick(&walk, &actions, stopped[i]);
         assert(walk.phase == SURVEY_WALK_STOPPED && a.orders == 1 && a.end == 1);
         assert(!strcmp(walk.outcome, stop_reasons[i]));

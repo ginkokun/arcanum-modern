@@ -13,6 +13,8 @@ typedef struct {
     SurveyWalkPhase phase;
     RouteSurveyTile target;
     uint64_t phase_at;
+    RouteSurveyTile still_tile;
+    int64_t still_origin_x, still_origin_y;
     bool observation_active;
     const char* outcome;
 } SurveyWalk;
@@ -28,6 +30,7 @@ typedef struct {
     uint64_t now;
     RouteSurveyTile tile;
     int offset_x, offset_y;
+    int64_t origin_x, origin_y;
     bool goal; /* The native adapter excludes only the specified hero fidget. */
     const char* first_stop; /* Existing focus/input/ready/fatal priority. */
 } SurveyWalkSample;
@@ -47,19 +50,33 @@ static void survey_walk_stop(SurveyWalk* walk, const SurveyWalkActions* actions,
     walk->outcome = reason;
 }
 
+static void survey_walk_final_still(SurveyWalk* walk, SurveyWalkSample now, const char* outcome)
+{
+    walk->phase_at = now.now;
+    walk->still_tile = now.tile;
+    walk->still_origin_x = now.origin_x;
+    walk->still_origin_y = now.origin_y;
+    walk->phase = SURVEY_WALK_FINAL_STILL;
+    walk->outcome = outcome;
+}
+
 static void survey_walk_begin(SurveyWalk* walk, const SurveyWalkActions* actions,
-    RouteSurveyGuardResult proof, uint64_t now)
+    RouteSurveyGuardResult proof, SurveyWalkSample now)
 {
     if (walk->phase != SURVEY_WALK_READY) return;
-    if (proof.stop || !now) {
-        survey_walk_stop(walk, actions, proof.stop ? proof.stop : "monotonic_clock_unavailable");
+    if (proof.stop || now.first_stop || !now.now) {
+        survey_walk_stop(walk, actions, proof.stop ? proof.stop
+            : now.first_stop ? now.first_stop : "monotonic_clock_unavailable");
         return;
     }
-    walk->phase_at = now;
+    if (now.offset_x || now.offset_y || now.goal) {
+        survey_walk_stop(walk, actions, "route_survey_not_stationary");
+        return;
+    }
+    walk->phase_at = now.now;
     if (proof.survey.status == ROUTE_SURVEY_HERO_CONCEALED || proof.survey.status == ROUTE_SURVEY_NONE) {
-        walk->phase = SURVEY_WALK_FINAL_STILL;
-        walk->outcome = proof.survey.status == ROUTE_SURVEY_HERO_CONCEALED
-            ? ROUTE_SURVEY_HERO_CONCEALED_REASON : "route_survey_no_candidate";
+        survey_walk_final_still(walk, now, proof.survey.status == ROUTE_SURVEY_HERO_CONCEALED
+            ? ROUTE_SURVEY_HERO_CONCEALED_REASON : "route_survey_no_candidate");
         return;
     }
     if (proof.survey.status != ROUTE_SURVEY_SELECTED || !proof.survey.steps || !actions
@@ -91,6 +108,12 @@ static void survey_walk_tick(SurveyWalk* walk, const SurveyWalkActions* actions,
     }
     uint64_t elapsed = now.now - walk->phase_at;
     if (walk->phase == SURVEY_WALK_FINAL_STILL) {
+        if (now.goal || now.offset_x || now.offset_y
+            || route_survey_distance(walk->still_tile, now.tile) != 0
+            || now.origin_x != walk->still_origin_x || now.origin_y != walk->still_origin_y) {
+            survey_walk_stop(walk, actions, "route_survey_final_still_drift");
+            return;
+        }
         if (elapsed >= FIXTURE_STILL_NS) walk->phase = SURVEY_WALK_ENDED;
         return;
     }
@@ -104,7 +127,5 @@ static void survey_walk_tick(SurveyWalk* walk, const SurveyWalkActions* actions,
         return;
     }
     survey_walk_close(walk, actions);
-    walk->phase_at = now.now;
-    walk->phase = SURVEY_WALK_FINAL_STILL;
-    walk->outcome = "route_survey_arrived";
+    survey_walk_final_still(walk, now, "route_survey_arrived");
 }
