@@ -1,18 +1,24 @@
-use crate::{backup::Fingerprint, Work};
+use crate::{backup::Fingerprint, uap_catalogue::Asset, Work};
 use anyhow::{ensure, Context, Result};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub const INSTALLER: &str = "UAP2.0.2.exe";
-const INSTALLER_URL: &str =
-    "https://github.com/ginkokun/arcanum-uap-mirror/releases/download/uap-2.0.2/UAP2.0.2.exe";
-
-pub fn fingerprint() -> Fingerprint {
+pub fn fingerprint(asset: &Asset) -> Fingerprint {
     Fingerprint {
-        size: 508_253_841,
-        sha256: "8cc3e89859a0d669910483622741180c1f60a605bbb924f65c60df18ddd8dc1c".to_owned(),
+        size: asset.size,
+        sha256: asset.sha256.clone(),
     }
+}
+
+pub fn stage_local(path: &Path, source: &Path, asset: &Asset) -> Result<()> {
+    ensure!(std::fs::metadata(source)?.is_file(), "local UAP installer is not a regular file");
+    let source = std::fs::File::open(source)?;
+    let want = fingerprint(asset);
+    let meta = source.metadata()?;
+    ensure!(meta.is_file() && meta.len() == want.size, "unexpected local UAP installer size");
+    verified_download(path, &want, source, |_| {}).context("local UAP installer verification failed")
 }
 
 fn client(seconds: u64) -> ureq::Agent {
@@ -60,12 +66,12 @@ pub fn fetch_hotfix(path: &Path, url: &str, want: &Fingerprint) -> Result<()> {
     verified_download(path, want, response.into_reader(), |_| {})
 }
 
-pub fn download_installer(path: &Path, work: &Work) -> Result<()> {
-    let want = fingerprint();
+pub fn download_installer(path: &Path, work: &Work, asset: &Asset) -> Result<()> {
+    let want = fingerprint(asset);
     if want.verify(path).is_ok() {
         return Ok(());
     }
-    let response = client(7200).get(INSTALLER_URL).call()?;
+    let response = client(7200).get(&asset.url).call()?;
     ensure!(
         response.status() == 200,
         "UAP download: HTTP {}",
@@ -120,6 +126,23 @@ mod tests {
     }
 
     #[test]
+    fn local_asset_is_verified_in_the_stage_before_use() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("chosen.exe");
+        let stage = directory.path().join(INSTALLER);
+        let want = Fingerprint::from_reader(&b"good"[..])?;
+        let asset = Asset { url: String::new(), size: want.size, sha256: want.sha256.clone() };
+        std::fs::write(&source, b"fake")?;
+        assert!(stage_local(&stage, &source, &asset).is_err());
+        assert!(!stage.exists());
+        std::fs::write(&source, b"good")?;
+        stage_local(&stage, &source, &asset)?;
+        std::fs::write(&source, b"fake")?;
+        assert_eq!(std::fs::read(&stage)?, b"good");
+        want.verify(&stage)
+    }
+
+    #[test]
     fn official_download() -> Result<()> {
         let Some(dir) = std::env::var_os("UAP_TEST_DOWNLOAD").filter(|p| !p.is_empty()) else {
             return Ok(());
@@ -127,6 +150,8 @@ mod tests {
         let path = Path::new(&dir);
         crate::mkdir(path)?;
         let progress = tempfile::tempdir()?;
-        download_installer(&path.join(INSTALLER), &Work(progress.path().to_owned()))
+        let c = crate::uap_catalogue::Catalogue::bundled()?;
+        let release = c.require_admission(&c.native_admission()?)?;
+        download_installer(&path.join(INSTALLER), &Work(progress.path().to_owned()), &release.installer)
     }
 }

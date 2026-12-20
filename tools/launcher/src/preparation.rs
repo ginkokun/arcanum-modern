@@ -1,5 +1,6 @@
 use crate::*;
 use std::process::Command;
+use uap_catalogue::{Admission, Cache, Catalogue, Installed, WithdrawalReason};
 
 const HELPER: &str = if cfg!(windows) {
     "ArcanumModern/uap/uap-helper.exe"
@@ -63,6 +64,28 @@ impl View {
         s
     }
     pub fn notes(&self, language: &str) -> String {
+        let mut notes = self.phase_notes(language);
+        if let Some(reason) = self.uap_withdrawn {
+            let message = localized(language,
+                "Cette version de l’UAP a été retirée. Le jeu et les sauvegardes fonctionnent toujours.",
+                "This UAP version has been withdrawn; the game and saves still work.");
+            let reason = match reason {
+                WithdrawalReason::Rights => localized(language, "Motif : droits de redistribution.", "Reason: redistribution rights."),
+                WithdrawalReason::Defect => localized(language, "Motif : défaut de la version.", "Reason: a release defect."),
+                WithdrawalReason::Superseded => localized(language, "Motif : version remplacée.", "Reason: the release was superseded."),
+            };
+            notes = format!("{message}\r\n{reason}\r\n\r\n{notes}");
+            if self.phase.offer().is_some_and(|offer| !offer.hotfix()) {
+                let warning = localized(language,
+                    "Une autre version de l’UAP peut rendre certaines sauvegardes impossibles à charger.",
+                    "Another UAP version may make some saves unloadable.");
+                notes = format!("{warning}\r\n\r\n{notes}");
+            }
+        }
+        notes
+    }
+
+    fn phase_notes(&self, language: &str) -> String {
         match self.phase {
             Phase::OfferFrenchPack => return "Votre jeu est en anglais. Voulez-vous installer les textes et les voix de la campagne en français ?\r\n\r\nLe téléchargement fait environ 256 Mo. Vous pourrez revenir à l’anglais dans le menu Langue du jeu.\r\n\r\nSi vous continuez sans installer, le lanceur retiendra votre choix.".into(),
             Phase::FrenchPackChoice(true) => return "Téléchargement et vérification du pack français…".into(),
@@ -151,6 +174,56 @@ impl App {
         }
     }
 
+    fn uap_catalogue(&self) -> Result<Catalogue> {
+        let cache = Cache::new(&self.root);
+        // A test that did not install a transport fixture uses the same offline
+        // cache path and never contacts the network.
+        #[cfg(test)]
+        if self.responses.is_empty() {
+            return Ok(cache.load()?);
+        }
+        match self.fetch(
+            uap_catalogue::URL,
+            uap_catalogue::MAX_BYTES as u64,
+            Duration::from_secs(6),
+        ) {
+            Ok(raw) => match cache.accept_remote(&raw) {
+                Ok(updated) => return Ok(updated),
+                Err(error) => self.record(error),
+            },
+            Err(error) => self.record(error),
+        }
+        Ok(cache.load()?)
+    }
+
+    fn installed_withdrawal(&self, catalogue: &Catalogue) -> Option<WithdrawalReason> {
+        if self.root.read_dir().is_ok_and(|mut entries| entries.any(|entry| {
+            entry.is_ok_and(|entry| entry.file_name().eq_ignore_ascii_case("arcanum5.dat"))
+        })) {
+            return None; // Native/manual UAP takes precedence over managed receipts.
+        }
+        for language in ["fr", "en"] {
+            let path = self.root.join(format!("modern-ui/uap-{language}/active/ready"));
+            let marker = fs::symlink_metadata(&path).ok().filter(|m| m.is_file() && m.len() <= 32)
+                .and_then(|_| {
+                    let mut data = Vec::new();
+                    use std::io::Read;
+                    fs::File::open(&path).ok()?.take(33).read_to_end(&mut data).ok()?;
+                    (data.len() <= 32).then_some(data)
+                });
+            match marker.as_deref().map(|m| catalogue.installed_marker(m, language)) {
+                Some(Installed::Withdrawn(release)) if release.version == uap_catalogue::NATIVE_VERSION => {
+                    return release.withdrawal_reason;
+                }
+                Some(Installed::Active(release)) if release.version == uap_catalogue::NATIVE_VERSION => {
+                    return None;
+                }
+                _ => continue,
+            }
+        }
+        None
+    }
+
     pub fn prepare_uap(&self) -> Result<()> {
         if !supported() {
             return Ok(());
@@ -161,7 +234,12 @@ impl App {
         );
         let previous = self.phase();
         self.set_phase(Phase::Probing);
-        let probe = self.helper(Mode::Probe, "auto", None)?;
+        let catalogue = self.uap_catalogue().map_err(|error| self.record(error)).ok();
+        self.set(|v| {
+            v.uap_withdrawn = catalogue.as_ref().and_then(|c| self.installed_withdrawal(c));
+        });
+        let admission = catalogue.as_ref().and_then(|c| c.native_admission().ok());
+        let probe = self.helper(Mode::Probe, "auto", None, admission.as_ref())?;
         if self.stopped() {
             return Ok(());
         }
@@ -171,6 +249,26 @@ impl App {
         }
         let offer = Offer::try_from(probe)
             .map_err(|code| anyhow::anyhow!("UAP probe exited with {code}"))?;
+        let admission = if offer.hotfix() {
+            None
+        } else {
+            let Some(admission) = admission.as_ref() else {
+                self.set_phase(previous);
+                return Ok(());
+            };
+            let release = catalogue
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("UAP catalogue approval is missing"))?
+                .require_admission(admission)?;
+            match self.uap_packs_compatible(release) {
+                Ok(true) => Some(admission),
+                _ => {
+                    self.record("UAP not offered: incompatible or unknown language-pack requirements");
+                    self.set_phase(previous);
+                    return Ok(());
+                }
+            }
+        };
         let Some(mode) = self.wait_for_choice(offer) else {
             self.set_phase(previous);
             return Ok(());
@@ -181,13 +279,35 @@ impl App {
         } else {
             self.root.join(format!("modern-ui/uap-{lang}"))
         };
-        let exit = self.helper(mode, lang, Some(&work))?;
+        if mode == Mode::Install {
+            let admission = admission.ok_or_else(|| anyhow::anyhow!("UAP installation has no catalogue admission"))?;
+            let catalogue = Cache::new(&self.root).load()?;
+            let release = catalogue.require_admission(admission)?;
+            ensure!(
+                self.uap_packs_compatible(release)?,
+                "Language pack requirements changed; select compatible packs before installing UAP"
+            );
+        }
+        let exit = self.helper(mode, lang, Some(&work), admission)?;
         ensure!(exit == 0, "UAP {}: exit {exit}", mode.as_str());
         self.set_phase(previous);
         Ok(())
     }
 
-    fn helper(&self, mode: Mode, lang: &str, work: Option<&Path>) -> Result<i32> {
+    fn uap_packs_compatible(&self, release: &uap_catalogue::Release) -> Result<bool> {
+        let engine = self.snapshot().installed;
+        let packs = packs::uap_requirements(&self.root, &engine)?;
+        Ok(release.eligibility(packs.iter().map(|(u, h)| (u.as_str(), h.as_str())))
+            == uap_catalogue::Eligibility::Eligible)
+    }
+
+    fn helper(
+        &self,
+        mode: Mode,
+        lang: &str,
+        work: Option<&Path>,
+        admission: Option<&Admission>,
+    ) -> Result<i32> {
         let log = work
             .map(|p| p.join("preparation.log"))
             .unwrap_or_else(|| self.root.join("modern-ui/uap-probe.log"));
@@ -205,14 +325,14 @@ impl App {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        let mut child = cmd
-            .current_dir(&self.root)
+        cmd.current_dir(&self.root)
             .arg("--game")
             .arg(&self.root)
-            .args(["--mode", mode.as_str(), "--language", lang])
-            .stdout(file.try_clone()?)
-            .stderr(file)
-            .spawn()?;
+            .args(["--mode", mode.as_str(), "--language", lang]);
+        if let Some(admission) = admission {
+            cmd.args(["--catalogue-admission", &admission.encode()]);
+        }
+        let mut child = cmd.stdout(file.try_clone()?).stderr(file).spawn()?;
         loop {
             if let Some(status) = child.try_wait()? {
                 return Ok(status.code().unwrap_or(-1));
@@ -320,6 +440,90 @@ echo 'fixture helper log'
             )?;
             fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
         }
+        Ok(())
+    }
+
+    fn catalogue_revision(revision: u64, withdrawn: bool) -> Result<Vec<u8>> {
+        let mut data: serde_json::Value = serde_json::from_slice(include_bytes!("../uap-catalogue.json"))?;
+        data["revision"] = serde_json::json!(revision);
+        if withdrawn {
+            data["releases"][0]["withdrawn"] = serde_json::json!(true);
+            data["releases"][0]["withdrawal_reason"] = serde_json::json!("defect");
+        }
+        Ok(serde_json::to_vec(&data)?)
+    }
+
+    #[test]
+    fn learned_withdrawal_warns_without_disabling_play_or_changing_installed_bytes() -> Result<()> {
+        if !supported() {
+            return Ok(());
+        }
+        let tmp = tempdir()?;
+        let root = tmp.path();
+        fixture_helper(root, 0, false)?;
+        let active = root.join("modern-ui/uap-en/active");
+        mkdir(&active)?;
+        fs::write(active.join("ready"), b"2.0.2-en-1\n")?;
+        fs::write(active.join("sentinel"), b"preserve overlay")?;
+        fs::write(root.join("authored-save"), b"preserve save")?;
+
+        let offline = App::new(root.into(), vec![], false);
+        offline.set(|v| { v.phase = Phase::Current; v.ready = true; });
+        offline.prepare_uap()?;
+        assert_eq!(offline.snapshot().uap_withdrawn, None);
+
+        let mut online = App::new(root.into(), vec![], false);
+        Arc::get_mut(&mut online).unwrap().responses.insert(
+            uap_catalogue::URL.to_owned(), catalogue_revision(2, true)?,
+        );
+        online.set(|v| { v.phase = Phase::Current; v.ready = true; });
+        online.prepare_uap()?;
+        let view = online.snapshot();
+        assert_eq!(view.uap_withdrawn, Some(WithdrawalReason::Defect));
+        assert_eq!(view.phase, Phase::Current);
+        assert!(!view.busy() && !view.phase.fatal() && view.auto_start());
+        assert_eq!(view.play_label("en"), "Play");
+        assert!(view.notes("en").contains("the game and saves still work"));
+        assert!(view.notes("fr").contains("défaut"));
+        assert!(view.notes("es").contains("siguen funcionando"));
+        assert_eq!(fs::read(active.join("ready"))?, b"2.0.2-en-1\n");
+        assert_eq!(fs::read(active.join("sentinel"))?, b"preserve overlay");
+        assert_eq!(fs::read(root.join("authored-save"))?, b"preserve save");
+        assert_eq!(Cache::new(root).load()?.revision, 2);
+        let offline_again = App::new(root.into(), vec![], false);
+        offline_again.prepare_uap()?;
+        assert_eq!(offline_again.snapshot().uap_withdrawn, Some(WithdrawalReason::Defect));
+
+        // If a future native replacement is ever available, the existing
+        // normal consent panel shows the explicit existing-save warning.
+        let mut replacement = view.clone();
+        replacement.phase = Phase::Awaiting(Offer::English);
+        assert!(replacement.notes("en").contains("may make some saves unloadable"));
+        assert_eq!(replacement.secondary_label("en"), "Install");
+        Ok(())
+    }
+
+    #[test]
+    fn changing_approved_revision_while_confirming_does_not_launch_install_helper() -> Result<()> {
+        if !supported() {
+            return Ok(());
+        }
+        let tmp = tempdir()?;
+        let root = tmp.path();
+        fixture_helper(root, i32::from(Offer::English.code()), false)?;
+        let app = App::new(root.into(), vec![], false);
+        let worker = app.clone();
+        let done = thread::spawn(move || worker.prepare_uap());
+        let start = Instant::now();
+        while app.phase().offer().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(8) && !done.is_finished());
+            thread::sleep(Duration::from_millis(10));
+        }
+        Cache::new(root).accept_remote(&catalogue_revision(2, true)?)?;
+        app.respond(true);
+        assert!(done.join().unwrap().is_err());
+        assert_eq!(fs::read_to_string(root.join("uap-calls"))?, "probe auto\n");
+        assert!(!root.join("modern-ui/uap-en/active").exists());
         Ok(())
     }
 

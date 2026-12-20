@@ -114,6 +114,13 @@ fn spanish(en: &str) -> &str {
             "Aquí aparecerán las notas de la última versión."
         }
         "Checking UAP and Hotfixes…" => "Comprobando el UAP y sus correcciones…",
+        "This UAP version has been withdrawn; the game and saves still work." =>
+            "Esta versión del UAP se ha retirado. El juego y las partidas guardadas siguen funcionando.",
+        "Reason: redistribution rights." => "Motivo: derechos de redistribución.",
+        "Reason: a release defect." => "Motivo: un defecto en esta versión.",
+        "Reason: the release was superseded." => "Motivo: esta versión ha sido sustituida.",
+        "Another UAP version may make some saves unloadable." =>
+            "Otra versión del UAP puede impedir que se carguen algunas partidas guardadas.",
         "Optional installation: choose an option." => "Instalación opcional. Elige una opción.",
         "Preparation incomplete. Please check the log." => {
             "Preparación incompleta. Consulta el registro."

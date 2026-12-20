@@ -3,7 +3,6 @@ mod backup;
 mod download;
 mod hotfix;
 mod localize;
-#[cfg(test)]
 #[path = "../../launcher/src/uap_catalogue.rs"]
 mod uap_catalogue;
 #[cfg(test)]
@@ -19,6 +18,7 @@ use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use uap_catalogue::{Admission, Cache};
 
 struct Work(PathBuf);
 impl Work {
@@ -126,7 +126,22 @@ fn overlay_ready(game: &Path, language: &str) -> bool {
         .is_ok_and(|s| s == overlay_version(language) + "\n")
 }
 
+fn recheck_admission(cache: &Cache, admission: &Admission, release: &uap_catalogue::Release) -> Result<()> {
+    ensure!(
+        cache.load()?.require_admission(admission)? == release,
+        "The UAP installer approval changed; reopen the launcher and confirm again"
+    );
+    Ok(())
+}
+
 fn prepare(game: &Path, work: &Work, c: &Catalog, language: &str, args: &Args) -> Result<()> {
+    let cache = Cache::new(game);
+    let approved = cache.load()?;
+    let admission = match &args.admission {
+        Some(admission) => admission.clone(),
+        None => approved.native_admission()?,
+    };
+    let release = approved.require_admission(&admission)?;
     let edition = c.edition(game)?;
     ensure!(edition == language, "game language changed: {edition}");
     let active = work.0.join("active");
@@ -137,16 +152,18 @@ fn prepare(game: &Path, work: &Work, c: &Catalog, language: &str, args: &Args) -
     let stage = tempfile::Builder::new()
         .prefix("stage-")
         .tempdir_in(&work.0)?;
-    let installer = if let Some(path) = &args.installer {
-        path.clone()
+    let installer = stage.path().join(download::INSTALLER);
+    if let Some(path) = &args.installer {
+        work.progress("verify", 0);
+        download::stage_local(&installer, path, &release.installer)?;
     } else {
-        let path = stage.path().join(download::INSTALLER);
         work.progress("download", 0);
-        download::download_installer(&path, work)?;
-        path
-    };
+        download::download_installer(&installer, work, &release.installer)?;
+    }
     work.progress("verify", 0);
-    download::fingerprint().verify(&installer)?;
+    download::fingerprint(&release.installer).verify(&installer)?;
+    // A changed revision or withdrawal while downloading invalidates consent.
+    recheck_admission(&cache, &admission, release)?;
     work.progress("extract", 0);
     let unpack = stage.path().join("unpacked");
     let seven =
@@ -218,6 +235,7 @@ struct Args {
     language: String,
     downloads: Option<PathBuf>,
     installer: Option<PathBuf>,
+    admission: Option<Admission>,
     extracted: PathBuf,
     output: PathBuf,
 }
@@ -254,6 +272,7 @@ impl Args {
             language: "auto".into(),
             downloads: None,
             installer: None,
+            admission: None,
             extracted: PathBuf::new(),
             output: PathBuf::new(),
         };
@@ -281,6 +300,10 @@ impl Args {
                 "language" => result.language = next()?,
                 "hotfix-downloads" => result.downloads = optional_path(next()?),
                 "installer" => result.installer = optional_path(next()?),
+                "catalogue-admission" => {
+                    ensure!(result.admission.is_none(), "duplicate UAP admission");
+                    result.admission = Some(Admission::parse(&next()?)?);
+                }
                 "extracted" => result.extracted = next()?.into(),
                 "output" => result.output = next()?.into(),
                 _ => bail!("flag provided but not defined: -{flag}"),
@@ -340,6 +363,21 @@ fn run(args: Args) -> Result<u8> {
     mkdir(&work.0)?;
     let result = match mode {
         Some(Mode::Probe) => {
+            let lookup = match Cache::new(&game).load() {
+                Ok(accepted) => accepted,
+                Err(error) => {
+                    println!("UAP not offered: {error:#}");
+                    return Ok(0);
+                }
+            };
+            let allowed = match &args.admission {
+                Some(admission) => lookup.require_admission(admission).map(|_| ()),
+                None => lookup.native_admission().map(|_| ()),
+            };
+            if let Err(error) = allowed {
+                println!("UAP not offered: {error:#}");
+                return Ok(0);
+            }
             if requested != "auto" && c.edition(&game).ok() != Some(language) {
                 return Ok(0);
             }

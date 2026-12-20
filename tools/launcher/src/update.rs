@@ -346,7 +346,7 @@ impl App {
         stream(url, limit, timeout, || self.cancelled(), consume)
     }
 
-    fn fetch(&self, url: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>> {
+    pub(crate) fn fetch(&self, url: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         self.request(url, limit, timeout, |chunk| {
             bytes.extend_from_slice(chunk);

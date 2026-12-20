@@ -9,13 +9,16 @@ use std::path::{Path, PathBuf};
 pub const URL: &str =
     "https://raw.githubusercontent.com/adraenor/arcanum-modern/main/tools/launcher/uap-catalogue.json";
 pub const MAX_BYTES: usize = 64 * 1024;
+// The current engine recognizes only the existing 2.0.2 overlay receipt.
+// Future metadata can be validated without authorizing an unsupported runtime.
+pub const NATIVE_VERSION: &str = "2.0.2";
 const BUNDLED: &[u8] = include_bytes!("../uap-catalogue.json");
 const INSTALLERS: &str =
     "https://github.com/ginkokun/arcanum-uap-mirror/releases/download";
 const HOTFIX_URL: &str = "https://github.com/Dergash/arcanum-uap-hotfixes/releases/download/1.2.0/uap-hotfixes-ce.zip";
 const HOTFIX_SIZE: u64 = 1146317;
 const HOTFIX_SHA256: &str = "4961d713f04ffb23b49ea9447f93c21e02ca5f32f40f183102f4c10ca866ff55";
-const BASE_VERSION: &str = "2.0.2";
+const BASE_VERSION: &str = NATIVE_VERSION;
 const BASE_SIZE: u64 = 508_253_841;
 const BASE_SHA256: &str = "8cc3e89859a0d669910483622741180c1f60a605bbb924f65c60df18ddd8dc1c";
 
@@ -62,12 +65,22 @@ pub struct Hotfix {
     pub archive: Asset,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum WithdrawalReason {
+    Rights,
+    Defect,
+    Superseded,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Release {
     pub version: String,
     pub layout: String,
     pub withdrawn: bool,
+    #[serde(default)]
+    pub withdrawal_reason: Option<WithdrawalReason>,
     pub installer: Asset,
     pub hotfix: Hotfix,
 }
@@ -154,6 +167,10 @@ fn digest(value: &str) -> bool {
 
 fn validate_release(r: &Release) -> Result<()> {
     ensure!(
+        r.withdrawn == r.withdrawal_reason.is_some(),
+        "withdrawn UAP releases require a recognized reason"
+    );
+    ensure!(
         version(&r.version).is_some()
             && matches!(r.layout.len(), 1..=32)
             && r.layout
@@ -221,6 +238,23 @@ impl Catalogue {
 
     pub fn release(&self, version: &str) -> Option<&Release> {
         self.releases.iter().find(|r| r.version == version)
+    }
+
+    pub fn native_admission(&self) -> Result<Admission> {
+        let release = self.release(NATIVE_VERSION).context("No supported UAP version")?;
+        release.require_installable()?;
+        Ok(Admission {
+            revision: self.revision,
+            version: release.version.clone(),
+        })
+    }
+
+    pub fn require_admission(&self, admission: &Admission) -> Result<&Release> {
+        ensure!(
+            &self.native_admission()? == admission,
+            "The UAP catalogue changed; reopen the launcher and confirm again"
+        );
+        self.release(&admission.version).context("No supported UAP version")
     }
 
     /// Versions already admitted are immutable; withdrawals remain recorded.
@@ -300,6 +334,33 @@ impl Catalogue {
         candidates
             .max_by_key(|(r, e)| (*e == Eligibility::Eligible, version(&r.version)))
             .map_or(Candidate::None, |(r, e)| Candidate::Release(r, e))
+    }
+}
+
+/// Internal consent context. It must match current independently loaded
+/// catalogue metadata, and does not by itself authorize an installer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Admission {
+    revision: u64,
+    version: String,
+}
+
+impl Admission {
+    pub fn encode(&self) -> String {
+        format!("{}:{}", self.revision, self.version)
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        let (revision_text, release) = value.split_once(':').context("invalid UAP admission")?;
+        let revision: u64 = revision_text.parse().context("invalid UAP catalogue revision")?;
+        ensure!(
+            revision > 0 && revision.to_string() == revision_text && version(release).is_some(),
+            "invalid UAP admission"
+        );
+        Ok(Self {
+            revision,
+            version: release.to_owned(),
+        })
     }
 }
 
@@ -459,6 +520,7 @@ mod tests {
         let mut remote = base();
         remote["revision"] = json!(2);
         remote["releases"][0]["withdrawn"] = json!(true);
+        remote["releases"][0]["withdrawal_reason"] = json!("defect");
         let current = advance(&seed, &remote)?;
         let installed = current.release(BASE_VERSION).unwrap();
         assert!(installed.withdrawn);
@@ -467,6 +529,7 @@ mod tests {
         assert!(current.accept(BUNDLED).is_err());
         remote["revision"] = json!(3);
         remote["releases"][0]["withdrawn"] = json!(false);
+        remote["releases"][0].as_object_mut().unwrap().remove("withdrawal_reason");
         assert!(advance(&current, &remote).is_err());
         Ok(())
     }
@@ -483,6 +546,7 @@ mod tests {
         let mut remote = base();
         remote["revision"] = json!(2);
         remote["releases"][0]["withdrawn"] = json!(true);
+        remote["releases"][0]["withdrawal_reason"] = json!("defect");
         let bytes = serde_json::to_vec(&remote)?;
         let accepted = cache.accept_remote(&bytes)?;
         assert_eq!(Cache::new(game.path()).load()?, accepted);
@@ -516,6 +580,7 @@ mod tests {
         let mut retired = base();
         retired["revision"] = json!(2);
         retired["releases"][0]["withdrawn"] = json!(true);
+        retired["releases"][0]["withdrawal_reason"] = json!("defect");
         let retired = advance(&start, &retired)?;
         assert_eq!(
             retired.installed_marker(b"2.0.2-en-1\n", "en"),
@@ -536,10 +601,15 @@ mod tests {
         let cache = Cache::new(game.path());
         let seed = Catalogue::bundled()?;
         assert!(matches!(seed.accept(b"{"), Err(CatalogueError::Malformed(_))));
+        let admission = seed.native_admission()?;
+        assert_eq!(Admission::parse(&admission.encode())?, admission);
+        assert!(Admission::parse("+1:2.0.2").is_err());
+        assert!(Admission::parse("01:2.0.2").is_err());
 
         let mut retired = base();
         retired["revision"] = json!(2);
         retired["releases"][0]["withdrawn"] = json!(true);
+        retired["releases"][0]["withdrawal_reason"] = json!("defect");
         let higher = advance(&seed, &retired)?;
         assert!(matches!(higher.accept(BUNDLED), Err(CatalogueError::Stale)));
         let mut different = base();

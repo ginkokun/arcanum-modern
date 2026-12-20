@@ -362,3 +362,52 @@ fn french_overlay_parity(game: &Path, base: &Base, catalog: &Catalog) -> Result<
     }
     Ok(())
 }
+
+#[test]
+fn withdrawal_refuses_the_existing_local_path_before_staging_or_layout_checks() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let game = dir.path();
+    let cache = crate::uap_catalogue::Cache::new(game);
+    let initial = cache.load()?;
+    let consent = initial.native_admission()?;
+    let release = initial.require_admission(&consent)?;
+    let mut withdrawn: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../launcher/uap-catalogue.json"))?;
+    withdrawn["revision"] = serde_json::json!(2);
+    withdrawn["releases"][0]["withdrawn"] = serde_json::json!(true);
+    withdrawn["releases"][0]["withdrawal_reason"] = serde_json::json!("rights");
+    cache.accept_remote(&serde_json::to_vec(&withdrawn)?)?;
+    assert!(recheck_admission(&cache, &consent, release).is_err());
+
+    let source = game.join("existing-local.exe");
+    fs::write(&source, b"authored placeholder")?;
+    let work = Work(game.join("modern-ui/uap-en"));
+    mkdir(&work.0)?;
+    for admission in [None, Some(consent)] {
+        let mut args = Args::parse(std::iter::empty())?.unwrap();
+        args.installer = Some(source.clone());
+        args.admission = admission;
+        let error = prepare(game, &work, &Catalog::default(), "en", &args).unwrap_err();
+        assert!(error.to_string().contains("withdrawn"));
+        assert_eq!(fs::read_dir(&work.0)?.count(), 0);
+        assert_eq!(fs::read(&source)?, b"authored placeholder");
+    }
+    Ok(())
+}
+
+#[test]
+fn accepted_consent_refuses_a_later_revision_before_extraction() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cache = crate::uap_catalogue::Cache::new(dir.path());
+    let accepted = cache.load()?;
+    let consent = accepted.native_admission()?;
+    let release = accepted.require_admission(&consent)?;
+    assert_eq!(Admission::parse(&consent.encode())?, consent);
+    recheck_admission(&cache, &consent, release)?;
+    let mut next: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../launcher/uap-catalogue.json"))?;
+    next["revision"] = serde_json::json!(2);
+    cache.accept_remote(&serde_json::to_vec(&next)?)?;
+    assert!(recheck_admission(&cache, &consent, release).is_err());
+    Ok(())
+}

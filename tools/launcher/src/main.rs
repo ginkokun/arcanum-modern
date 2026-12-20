@@ -12,6 +12,7 @@ mod platform;
 mod preparation;
 mod process_log;
 mod text;
+mod uap_catalogue;
 mod ui;
 mod update;
 
@@ -169,6 +170,7 @@ struct View {
     installed: String,
     ready: bool,
     stage: String,
+    uap_withdrawn: Option<uap_catalogue::WithdrawalReason>,
 }
 
 struct App {

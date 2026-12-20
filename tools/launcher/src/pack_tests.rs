@@ -772,6 +772,32 @@ fn published_french_pack() -> Result<()> {
 }
 
 #[test]
+fn uap_offer_checks_all_installed_and_selected_pack_requirements_without_writes() -> Result<()> {
+    let (root, store) = fixture("en", false);
+    let mut installed = store.release("ru").unwrap().meta.clone();
+    installed.uap = "2.1.0".into();
+    let pack = store.dir.join("ru");
+    fs::create_dir_all(&pack)?;
+    extract(&archive(&installed, &[("interface.tsv", "Level\tУровень")]), &pack)?;
+    put(&store.dir, "selected", b"uk\n");
+    let before = fs::read(pack.join("pack.json"))?;
+    let requirements = uap_requirements(root.path(), "2.6.1")?;
+    for version in ["2.0.2", "2.1.0"] {
+        assert!(requirements.contains(&(version.to_owned(), "1.2.0".to_owned())));
+    }
+    let catalogue = crate::uap_catalogue::Catalogue::bundled()?;
+    let release = catalogue.release("2.0.2").unwrap();
+    assert_eq!(
+        release.eligibility(requirements.iter().map(|(u, h)| (u.as_str(), h.as_str()))),
+        crate::uap_catalogue::Eligibility::Incompatible
+    );
+    assert_eq!(fs::read(store.dir.join("selected"))?, b"uk\n");
+    assert_eq!(fs::read(pack.join("pack.json"))?, before);
+    assert!(!store.dir.join("uk").exists());
+    Ok(())
+}
+
+#[test]
 fn cyrillic_pack_requirements() -> Result<()> {
     let (_en, mut en) = fixture("en", false);
     let (_fr, mut fr) = fixture("fr", false);
