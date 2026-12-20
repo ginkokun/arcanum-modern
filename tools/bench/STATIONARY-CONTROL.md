@@ -292,3 +292,36 @@ admitted count, work directory state, and fixed metadata for the next refusal,
 if any; no leaf names are printed. It leaves hidden mode-zero work untouched
 and never attempts removal. A passing result does not authorize removal of
 a kept copy.
+
+### Classify only the first refused file and its immediate parent
+
+Use this read-only diagnostic only for the two explicitly recorded M4 and M7
+positive cases, one case per invocation. Use the same approved lower install
+receipt and identity as the full survey. Take both UTC Unix-nanosecond bounds
+from the verified original container start/stop record for that exact case,
+not from the time of this inspection or from file times:
+
+```sh
+python3 -B tools/bench/s5_stationary_cleanup_diagnostics.py GENERATION/positive \
+  --classify-first-refused-file --approved-install-root APPROVED_LOWER_INSTALL \
+  --install-identity DEV:INO --protected-source-root APPROVED_PROTECTED_SOURCE \
+  --container-start-ns VERIFIED_START_NS --container-stop-ns VERIFIED_STOP_NS
+```
+
+The existing ordered survey must still refuse an owned, same-device regular
+file under `game-upper` with `EINVAL`. The classifier does not skip an earlier
+refusal of a different kind. It adds metadata for that one file and counts
+only the entries of its immediate parent, without recursion. Install matching
+requires exact spelling and never follows symlinks. The first install bit
+means an exact-relative directory entry exists (possibly a link); the second
+means an identical regular filename exists in the immediate `proto` directory
+of another revision of the same installed package. The time comparison is
+inclusive and the size buckets are zero, 1–1,024, 1,025–16,384, 16,385–65,536,
+and greater than 65,536 bytes.
+
+Apart from the existing lower-install receipt, only directory and no-follow
+stat operations are used. The output is limited to fixed fields, numeric
+counts, booleans and size buckets; failures give only a fixed status and errno.
+It never opens the file, changes permissions, removes or launches anything,
+or decides which names a future cleanup may accept. Keep both cases
+quarantined.
