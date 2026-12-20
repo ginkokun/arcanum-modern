@@ -99,6 +99,24 @@ class Podman(unittest.TestCase):
         with self.assertRaises(Blocked):
             verify_owned_mounts(doc, **kw)
 
+    def test_game_source_rejects_missing_static_dir_and_short_matching_id(self):
+        doc, kw, mount, _ = self._declared_doc()
+        anchor = doc.pop("StaticDir")
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(doc, **kw)
+
+        ident = kw["ident"]
+        short = ident[:12]
+        # All three shapes agree and directories exist; a short ID is still
+        # rejected rather than being accepted as an owned path component.
+        static_dir = Path(anchor)
+        static_dir.parent.rename(static_dir.parent.with_name(short))
+        doc["StaticDir"] = anchor.replace(ident, short)
+        mount["Source"] = mount["Source"].replace(ident, short)
+        doc["Id"] = kw["ident"] = short
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(doc, **kw)
+
     def test_game_source_rejects_symlink_components_even_if_spelling_matches(self):
         doc, kw, mount, _ = self._declared_doc()
         source = Path(mount["Source"])
