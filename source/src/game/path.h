@@ -45,6 +45,7 @@ int path_make(PathCreateInfo* path_create_info);
 typedef struct {
     const char* reason;
     int unclamped_steps, expanded, width, height, elapsed_ms;
+    unsigned searches;
 } BenchPathTrace;
 
 void path_bench_trace_begin(int64_t actor);

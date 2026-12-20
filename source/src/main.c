@@ -1,3 +1,8 @@
+#ifdef ARC_BENCH_SCENARIO_LINUX
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#endif
 #include "game/modern_autosave.h"
 #include <stdio.h>
 
@@ -432,6 +437,9 @@ int main(int argc, char** argv)
     tig_debug_printf("%s\n", msg);
 
     main_loop();
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    scenario_route_teardown();
+#endif
     bench_leave_loop();
 
     modern_ui_exit();

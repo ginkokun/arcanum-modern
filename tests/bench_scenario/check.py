@@ -158,12 +158,20 @@ typedef struct { int64_t tile; int offset_x, offset_y; } FixtureState;
 typedef struct { int unused; } BenchPathTrace;
 typedef struct { FixtureState last; BenchPathTrace preview; bool saved, save_invoked; } FixtureBuild;
 typedef struct { int unused; } RouteProbe;
+typedef struct { int unused; } RouteControl;
 static BenchPathTrace path_bench_trace_latest(void) { return (BenchPathTrace){0}; }
 static void path_bench_trace_end(void) {}
 static void fixture_trace_json(const BenchPathTrace* trace) { (void)trace; }
 static bool route_probe_valid_stop(const char* reason) { (void)reason; return false; }
-static const char* route_probe_step(RouteProbe* probe, const FixtureState* st, uint64_t now, uint64_t deadline, bool* done)
-{ (void)probe;(void)st;(void)now;(void)deadline;(void)done;return "unexpected_probe"; }
+static const char* route_control_step(RouteControl* control, const FixtureState* st, uint64_t now, uint64_t deadline, bool* done)
+{ (void)control;(void)st;(void)now;(void)deadline;(void)done;return "unexpected_control"; }
+static const char* route_probe_state_reason(const RouteProbe* probe, const FixtureState* st)
+{ (void)probe; (void)st; return NULL; }
+typedef struct {
+    uint64_t generation, requested, shown, incomplete, rejected, output, texture, pack, memory;
+} BenchScenarioCounts;
+static const char* route_probe_step(RouteProbe* probe, const FixtureState* st, const BenchScenarioCounts* w, uint64_t now, uint64_t deadline, bool* done)
+{ (void)probe;(void)st;(void)w;(void)now;(void)deadline;(void)done;return "unexpected_probe"; }
 static bool fixture_valid_stop(const char* reason) { (void)reason; return false; }
 static bool modern_autosave_bench_fixture_requested(void) { return false; }
 static bool fixture_state(FixtureState* s) { (void)s; return false; }
@@ -173,7 +181,7 @@ static const char* fixture_build_step(FixtureBuild* b, const FixtureState* s,
 }
 '''
                        + align_case.replace("/* PLAN */", ALIGN.read_text())
-                         .replace("/* STATE */", structures).replace("/* ENGINE GUARD */", guards)
+                         .replace('typedef struct {\n    uint64_t generation, requested, shown, incomplete, rejected, output, texture, pack, memory;\n} BenchScenarioCounts;', "").replace("/* STATE */", structures).replace("/* ENGINE GUARD */", guards)
                          .replace("/* ENGINE TICK */", body))
     subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(SCROLL.parent), str(fixture), "-o", str(run)], check=True)

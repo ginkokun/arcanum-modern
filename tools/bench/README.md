@@ -247,6 +247,14 @@ comparisons and any permanent fixture pin are separately reviewed gates.
 
 ### Local S5 route probe (one observation, no save, not S5)
 
+Diagnostic stop reasons name the first blocked ready term (for example
+`route_probe_dialog` or `route_probe_follow_camera`) rather than combining
+them as an unsafe stop. A locally started dialog emits one `dialog_started`
+record: numeric script number, PC tile, NPC tile and elapsed milliseconds
+since scenario start. Dialogue text, object handles and script paths are
+never included in that record. A `teardown` record precedes cleanup; it
+does not by itself prove a clean exit.
+
 The corrected native ARC_BENCH probe runs only the fixed `load / still 3 /
 probe / end` plan in the owned fixture copy. It records four read-only
 ordinary previews in the declared order: `90228 84144`, `90228 84141`,
@@ -296,3 +304,35 @@ copy-tree, install, store and owned cleanup; the first blocker is preserved
 and later cleanup and provenance failures remain separate. Reports and raw
 materials stay on the Deck. Neither a verified preview nor probe arrival is
 an S5, F1 or S6 acceptance result, or a new fixture pin.
+
+### Route probe: crash evidence (not a launch authorization)
+
+The spent route-probe marker is unchanged. This diagnostic instrumentation
+does not authorize a retry, a fixture build, or a measured S5. Do not edit or
+remove the marker. It still takes a separate verdict to admit another,
+reviewed instrumented run.
+
+The private engine log retains a flushed pre-teardown breadcrumb if the game
+leaves its main loop; it is not a terminal record and cannot prove arrival,
+a safe exit, or final input counters. The first 64 tile changes after the
+one Move can emit a flushed progress row: tile, offsets, elapsed time,
+subsequent path-search count, last trace and cumulative HD counters in this
+order: requested, shown, incomplete, rejected, output, texture, pack, memory.
+No progress record is a movement order. Logs written by the path search (at
+most the active and rotated file) use a dedicated writable directory in the
+private attempt; the game install and HD store bindings are unchanged.
+
+The Linux bench route replaces default fatal-signal handling only for this
+validated bench scenario. SIGSEGV, SIGBUS, SIGILL and SIGFPE emit one raw
+signal/address/IP/SP/FP line, then preserve the native signal exit. The
+alternate stack is installed for the route's main thread. This is a safe
+single-frame observation, not an unwinder or a conclusive call stack. Raw
+addresses and path logs stay local and are not in the JSON receipt. The
+driver classifies a naturally observed attach status of 128 plus a signal
+as `native_crash` (exit 16, never acceptance), independently of any failure
+to discard the copy. A matching raw signal line strengthens identification;
+without it the status remains an attach observation. The report includes host
+start-request/order-seen/exit-seen wall times and, when available, Podman's
+container start/finish times. A discard failure includes errno and a relative
+path when available. Only the verified, isolated attempt copy is eligible for
+discard; no originals, retained historical copy or device settings are touched.
