@@ -72,8 +72,10 @@ class NativeProtocol:
 
     def _violation(self, term):
         elapsed_ms = self.last.elapsed_ms if self.last else 0
-        if term is Term.ACTIVE_GOAL and self.active_goal is not None:
-            elapsed_ms = self.active_goal.elapsed_ms
+        if term is Term.ACTIVE_GOAL:
+            require(self.active_goal is not None)
+            return Notice(Event.VIOLATION, self.active_goal.elapsed_ms, term=term,
+                          goal_type=self.active_goal.goal_type, fidget=self.active_goal.fidget)
         return Notice(Event.VIOLATION, elapsed_ms, term=term)
 
     def accept(self, line):

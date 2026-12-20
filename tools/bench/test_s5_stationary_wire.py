@@ -94,8 +94,13 @@ class Wire(unittest.TestCase):
 
     def test_missing_diagnostic_cannot_make_active_goal_pass(self):
         self._loaded()
-        stop = self.send(event="teardown", reason="route_control_active_goal", completed=False)
-        self.assertEqual((stop.term, stop.elapsed_ms), (Term.ACTIVE_GOAL, 0))
+        with self.assertRaises(Blocked) as error:
+            self.send(event="teardown", reason="route_control_active_goal", completed=False)
+        self.assertEqual(error.exception.result, Result.PROTOCOL)
+        with self.assertRaises(Blocked) as error:
+            self.send(event="exit", outcome="invalid", reason="route_control_active_goal",
+                      keyboard=0, mouse_buttons=0, save_invoked=False)
+        self.assertEqual(error.exception.result, Result.PROTOCOL)
 
     def test_shutdown_input_not_silent(self):
         self.send(**self.base)
