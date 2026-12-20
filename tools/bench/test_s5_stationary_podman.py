@@ -12,18 +12,33 @@ from s5_stationary_podman import PrivateLog, RootlessOwnedTransport, process_sna
 
 
 class Podman(unittest.TestCase):
-    def test_require_actual_named_mounts_and_no_broad_writable_bind(self):
+    def _declared_doc(self):
         def m(dest, src, rw, opts=None):
             return dict(Destination=dest,Source=src,RW=rw,Options=opts)
-        mount=m("/game","/test",True,["upperdir=/owned/game-upper","workdir=/owned/game-work"])
-        doc=dict(Id="a"*64,Config={"Labels":{"label":"secret"}},HostConfig={"ReadonlyRootfs":True,"Tmpfs":{"/tmp":"rw,noexec,nosuid,nodev,size=16m"}},
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        home = Path(holder.name).resolve()
+        ident = "a" * 64
+        anchor = home / ident / "userdata"
+        source = anchor / "overlay" / "1160549960" / "merge"
+        anchor.mkdir(parents=True, exist_ok=True)
+        source.mkdir(parents=True)
+        mount=m("/game",str(source),True,["upperdir=/owned/game-upper","workdir=/owned/game-work"])
+        mount["Type"] = "bind"
+        doc=dict(Id=ident,Config={"Labels":{"label":"secret"}},StaticDir=str(anchor),
+                 State={"Status":"initialized","Running":False,"Pid":234},
+                 HostConfig={"ReadonlyRootfs":True,"Tmpfs":{"/tmp":"rw,noexec,nosuid,nodev,size=16m"}},
                  Mounts=[mount,m("/private/modules","/owned/modules",True),m("/run/candidate.zip","/artifact",False),
                          m("/run/bench-scenario","/owned/scenario.txt",False),m("/store","/read/store",False),
                          m("/tmp/X","/tmp/X",False),m("/run/host-xauth","/local/xauth",False)])
         args=SimpleNamespace(install=Path("/test"),store=Path("/read/store"))
-        kw=dict(ident="a"*64,token="secret",label="label",args=args,run=Path("/owned"),
+        kw=dict(ident=ident,token="secret",label="label",args=args,run=Path("/owned"),
                 snapshot=Path("/artifact"),scenario_path="/run/bench-scenario",
                 socket=Path("/tmp/X"),xauth=Path("/local/xauth"))
+        return doc, kw, mount, m
+
+    def test_require_actual_named_mounts_and_no_broad_writable_bind(self):
+        doc, kw, mount, m = self._declared_doc()
         verify_owned_mounts(doc,**kw)
         import copy
         for bad in ({}, {"/tmp":"rw,noexec,nosuid,nodev,size=32m"},
@@ -49,6 +64,57 @@ class Podman(unittest.TestCase):
         doc["Mounts"].append(m("/private","/owned",True))
         with self.assertRaises(Blocked):
             verify_owned_mounts(doc,**kw)
+
+    def test_game_source_is_bound_to_matching_initialized_container(self):
+        doc, kw, mount, _ = self._declared_doc()
+        source, anchor = mount["Source"], doc["StaticDir"]
+        verify_owned_mounts(doc, **kw)
+        bad_sources = [
+            "/test", source.replace("a" * 64, "b" * 64), source + "/",
+            source.replace("/merge", "//merge"), source.replace("/merge", "/./merge"),
+            source.replace("/merge", "/../merge"), source + "-other",
+            source.replace("1160549960", "notdecimal"), source.replace("1160549960", "١٢"),
+            source.replace("1160549960", "12345678901"),
+        ]
+        for bad in bad_sources:
+            with self.subTest(bad=bad), self.assertRaises(Blocked):
+                mount["Source"] = bad
+                verify_owned_mounts(doc, **kw)
+        mount["Source"] = source
+        for stamp in ("b" * 64, "A" * 64):
+            with self.subTest(stamp=stamp), self.assertRaises(Blocked):
+                doc["StaticDir"] = anchor.replace("a" * 64, stamp)
+                verify_owned_mounts(doc, **kw)
+        doc["StaticDir"] = anchor
+        for raw in (0, True, None, "234"):
+            with self.subTest(pid=raw), self.assertRaises(Blocked):
+                doc["State"]["Pid"] = raw
+                verify_owned_mounts(doc, **kw)
+        doc["State"]["Pid"] = 234
+        doc["State"]["Status"] = "running"
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(doc, **kw)
+        doc["State"]["Status"] = "initialized"
+        mount["RW"] = False
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(doc, **kw)
+
+    def test_game_source_rejects_symlink_components_even_if_spelling_matches(self):
+        doc, kw, mount, _ = self._declared_doc()
+        source = Path(mount["Source"])
+        redirected = source.with_name("redirected")
+        source.rename(redirected)
+        source.symlink_to(redirected, target_is_directory=True)
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(doc, **kw)
+        source.unlink()
+        redirected.rename(source)
+        base = Path(doc["StaticDir"]).parent
+        moved = base.with_name("moved")
+        base.rename(moved)
+        base.symlink_to(moved, target_is_directory=True)
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(doc, **kw)
 
     def _transport(self, reports=None, readings=None, *, init_status=0, owned_changes=None):
         seen = []

@@ -5,6 +5,8 @@ import re
 import stat
 import subprocess
 import time
+from contextlib import ExitStack
+from pathlib import Path
 
 from s5_stationary import Blocked, Result
 from s5_stationary_mountinfo import verify_mountinfo
@@ -25,13 +27,54 @@ def require(value):
         raise Blocked(Result.PREFLIGHT)
 
 
+def _exact_absolute_path(value):
+    """Reject alternate spellings before Path can normalize them."""
+    require(type(value) is str and value.startswith("/") and "\0" not in value)
+    require(all(component not in {"", ".", ".."} for component in value[1:].split("/")))
+    return Path(value)
+
+
+def _require_real_directory(path):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        with ExitStack() as stack:
+            fd = os.open("/", flags)
+            stack.callback(os.close, fd)
+            # Each child is opened from the already-bound parent fd. Do not
+            # follow a symlink or re-resolve an earlier verified component.
+            for component in path.parts[1:]:
+                fd = os.open(component, flags, dir_fd=fd)
+                stack.callback(os.close, fd)
+    except OSError:
+        raise Blocked(Result.PREFLIGHT) from None
+
+
+def _verify_declared_game_source(doc, ident, mount):
+    """Bind Podman's synthetic merge directory to this initialized container."""
+    state = doc.get("State")
+    require(type(ident) is str and re.fullmatch(r"[a-f0-9]{64}", ident)
+            and doc.get("Id") == ident and type(state) is dict
+            and state.get("Status") == "initialized" and state.get("Running") is False
+            and type(state.get("Pid")) is int and state["Pid"] > 0)
+    anchor = _exact_absolute_path(doc.get("StaticDir"))
+    source = _exact_absolute_path(mount.get("Source"))
+    require(anchor.parts[-2:] == (ident, "userdata")
+            and mount.get("Type") == "bind" and mount.get("RW") is True)
+    prefix = len(anchor.parts)
+    relative = source.parts[prefix:]
+    require(source.parts[:prefix] == anchor.parts and len(relative) == 3
+            and relative[0] == "overlay" and relative[2] == "merge"
+            and re.fullmatch(r"0|[1-9][0-9]{0,9}", relative[1]))
+    _require_real_directory(source)
+
+
 def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenario_path, socket, xauth):
     """Check declared mounts only; kernel evidence separately checks overlay dirs."""
     require(type(doc) is dict and doc.get("Id") == ident and
             doc.get("Config", {}).get("Labels", {}).get(label) == token and
             doc.get("HostConfig", {}).get("ReadonlyRootfs") is True)
     declared = {
-        "/game": (str(args.install), True),
+        "/game": (None, True),  # Synthetic Source is verified against StaticDir.
         "/private/modules": (str(run/"modules"), True),
         "/run/candidate.zip": (str(snapshot), False),
         scenario_path: (str(run/"scenario.txt"), False),
@@ -65,7 +108,10 @@ def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenar
             continue
         require(type(dest) is str and dest in declared and dest not in seen)
         src, rw = declared[dest]
-        require(mount.get("Source") == src and mount.get("RW") is rw)
+        if dest == "/game":
+            _verify_declared_game_source(doc, ident, mount)
+        else:
+            require(mount.get("Source") == src and mount.get("RW") is rw)
         seen.add(dest)
     require(set(declared) <= seen and ("/tmp" in seen or "/tmp" in (host_tmpfs or {})))
 
