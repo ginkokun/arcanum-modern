@@ -473,7 +473,7 @@ clean M4 and records its own work inode before/after the one repair, and
 whether that repair succeeded. An error stops without a retry. There is
 no effect on the game launch or the shared game reservation.
 
-### Finish only the witnessed residual M4 and defer M7 (§11.6)
+### Finish only the witnessed residual M4 and defer M7 (§§11.6–11.7)
 
 On the exact reviewed M12 merge, run the historical entry with the two
 original paths and witness, and select `--resume-leftovers`. The default
@@ -496,6 +496,14 @@ residual report is exclusively created. M4 is fully verified and cleaned
 with the exact owned permission plan. Only after clean M4 does M7 receive
 its original §11.2 journal and complete survey checks, its independent
 scenario proof and exact plan of two approved copied directories plus the
-pinned zero-mode work directory. An unapproved extra case entry blocks M7
-without opening it or changing permissions. No game reservation, source
-fixture, historical receipt or older report is changed; refusals stop.
+pinned zero-mode work directory. The sole additional staged entry is the
+direct `engine.private.log`: owned regular same-device mode 0600, one link,
+at most 64 MiB, case birth ≤ log birth ≤ verified container create and
+mtime ≤ verified container death plus one second. Its birth is checked by
+no-follow metadata descriptor only; no payload is opened. Its private plan
+records only class and size before changes; stdout reports neither. The
+anchored cleanup rechecks the log metadata at unlink. An unapproved entry
+or failed proof blocks M7 before any of its permission changes or unlinks.
+M4 must not contain a log; its disappearance is recorded as “reason not
+recorded”. No game reservation, source fixture, historical receipt or older
+report is changed; refusals stop.

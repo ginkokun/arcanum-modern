@@ -3,11 +3,13 @@
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
+import ctypes
 import errno as err
 import os
 from pathlib import Path
 import re
 import stat
+import sys
 
 import deck_guard
 
@@ -17,6 +19,11 @@ _GENERATION = re.compile(r"S5-mount-fixture-[A-Za-z0-9_-]{1,32}")
 _COMPONENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
 _SPACE_COMPONENT = re.compile(r"[A-Za-z0-9._ -]{1,255}")
 _DIR = os.O_DIRECTORY | os.O_NOFOLLOW
+_NS = 10**9
+_ENGINE_LOG = "engine.private.log"
+_ENGINE_LOG_CLASS = "engine_private_log"
+ENGINE_LOG_CASE_ENTRIES = frozenset({"modules", "scenario.txt", "game-upper", "game-work", _ENGINE_LOG})
+_ENGINE_LOG_LIMIT = 64 * 1024**2  # Exact historical M7 MAX_LOG.
 _SPECIAL = "game-work/work"
 _WHITEOUT = re.compile(r"#[0-9a-f]{1,8}", re.ASCII)
 
@@ -490,7 +497,7 @@ def _repair_fixture_directory(parent, name, relative, original, source, record):
 
 def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verify_metadata=False,
             allow_kernel_whiteout=False, verify_work_metadata=False,
-            planned_dirs=None, fixture_source=None, record_permission_event=None):
+            planned_dirs=None, fixture_source=None, record_permission_event=None, verify_engine_log=False):
     children = {}
     for relative in snapshot:
         parent, _, name = relative.rpartition("/")
@@ -567,7 +574,7 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
                     _call(child, os.rmdir, name, dir_fd=directory)
             else:
                 # unlink() removes a symlink entry itself, never its target.
-                if verify_metadata:
+                if verify_metadata or (verify_engine_log and child == _ENGINE_LOG):
                     _require(_entry_signature(_lstat(directory, name, child)) == _entry_signature(entry),
                              child, err.ESTALE)
                 if grant_before_removal():
@@ -580,13 +587,78 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
     walk(case_fd, "")
 
 
+class _StatxTimestamp(ctypes.Structure):
+    _fields_ = [("seconds", ctypes.c_int64), ("nano", ctypes.c_uint32), ("reserved", ctypes.c_int32)]
+
+
+class _Statx(ctypes.Structure):
+    # Fixed Linux UAPI 256-byte record. Remaining fields are unused.
+    _fields_ = [("mask", ctypes.c_uint32), ("block_size", ctypes.c_uint32), ("attributes", ctypes.c_uint64),
+                ("links", ctypes.c_uint32), ("uid", ctypes.c_uint32), ("gid", ctypes.c_uint32),
+                ("mode", ctypes.c_uint16), ("spare", ctypes.c_uint16), ("ino", ctypes.c_uint64),
+                ("size", ctypes.c_uint64), ("blocks", ctypes.c_uint64), ("attributes_mask", ctypes.c_uint64),
+                ("atime", _StatxTimestamp), ("btime", _StatxTimestamp), ("ctime", _StatxTimestamp),
+                ("mtime", _StatxTimestamp), ("rdev_major", ctypes.c_uint32), ("rdev_minor", ctypes.c_uint32),
+                ("dev_major", ctypes.c_uint32), ("dev_minor", ctypes.c_uint32),
+                ("unused", ctypes.c_uint8 * 112)]
+
+
+def statx_birth_ns(fd, expected):
+    _require(sys.platform.startswith("linux") and ctypes.sizeof(_Statx) == 256 and _Statx.btime.offset == 80)
+    libc = ctypes.CDLL(None, use_errno=True)
+    statx = getattr(libc, "statx", None)
+    _require(statx is not None)
+    statx.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.POINTER(_Statx)]
+    statx.restype = ctypes.c_int
+    timestamp = _Statx()
+    want = 0x800 | 0x100 | 0x8 | 0x2 | 0x1  # STATX_BTIME, INO, UID, MODE, TYPE
+    flags = 0x1000 | 0x100  # AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW
+    _require(statx(fd, b"", flags, want, ctypes.byref(timestamp)) == 0 and timestamp.mask & want == want)
+    _require((os.makedev(timestamp.dev_major, timestamp.dev_minor), timestamp.ino, timestamp.uid,
+             timestamp.mode) == (expected.st_dev, expected.st_ino, expected.st_uid, expected.st_mode))
+    sec, nano = timestamp.btime.seconds, timestamp.btime.nano
+    value = sec * _NS + nano
+    _require(sec >= 1 and 0 <= nano < _NS and 1 <= value <= 2**63 - 1)
+    return value
+
+
+def validate_staged_engine_log(case_fd, case, lifecycle, *, birth=None):
+    """Prove the exact staged direct-child log without opening its payload."""
+    scope = _ENGINE_LOG_CLASS
+    _require(type(lifecycle) is tuple and len(lifecycle) == 2
+             and all(type(value) is int and 0 < value <= 2**63 - 1 for value in lifecycle)
+             and lifecycle[0] <= lifecycle[1] and hasattr(os, "O_PATH"), scope, err.EINVAL)
+    create, died = lifecycle
+    birth = statx_birth_ns if birth is None else birth
+    entry = _lstat(case_fd, _ENGINE_LOG, scope)
+    _require(stat.S_ISREG(entry.st_mode) and stat.S_IMODE(entry.st_mode) == 0o600
+             and (entry.st_dev, entry.st_uid) == (case.st_dev, case.st_uid)
+             and entry.st_nlink == 1 and 0 <= entry.st_size <= _ENGINE_LOG_LIMIT
+             and entry.st_mtime_ns <= died + _NS, scope, err.EINVAL)
+    signature = _entry_signature(entry)
+    log_fd = _call(scope, os.open, _ENGINE_LOG, os.O_PATH | os.O_NOFOLLOW, dir_fd=case_fd)
+    try:
+        _require(_entry_signature(_call(scope, os.fstat, log_fd)) == signature, scope, err.ESTALE)
+        try:
+            case_birth, log_birth = birth(case_fd, case), birth(log_fd, entry)
+        except CleanupFailure as error:
+            raise CleanupFailure(error.errno, scope) from None
+        _require(case_birth <= log_birth <= create, scope, err.EINVAL)
+        _require(_entry_signature(_call(scope, os.fstat, log_fd)) == signature
+                 and _entry_signature(_lstat(case_fd, _ENGINE_LOG, scope)) == signature,
+                 scope, err.ESTALE)
+    finally:
+        os.close(log_fd)
+    return signature, entry.st_size
+
+
 def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                           approved_install=None, install_identity=None, protected=(),
                           record_space_count=None, verified_current_module=None,
                           verified_visible_snapshot=None, allow_kernel_whiteout=False,
                           verified_work_continuation=None, record_work_event=None,
                           approved_fixture_modules_fd=None, approved_fixture_modules_identity=None,
-                          record_permission_event=None) -> int | None:
+                          record_permission_event=None, engine_log_lifecycle=None, engine_log_identity=None) -> int | None:
     """Remove one exact case only after validating its authorized receipt.
 
     Return the count in game-work/work after its one allowed permission repair
@@ -604,6 +676,9 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
     from a save manifest. A synchronous private recorder is required.
     Each approved repair is applied only before that directory's first
     direct-child removal; an empty directory needs no repair of its own.
+    An attested engine-log lifetime requires the sole exact staged log and
+    records only its class and size to the private callback before mutation.
+    Live callers can also bind it to the original O_EXCL writer's inode.
     """
     _require(_receipt_ok(removal))  # Nothing on disk is touched without proof.
     _require(record_work_event is None or callable(record_work_event), _SPECIAL, err.EINVAL)
@@ -612,6 +687,9 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
              or (type(approved_fixture_modules_fd) is int and approved_fixture_modules_fd >= 0
                  and _valid_pair(approved_fixture_modules_identity) and callable(record_permission_event)),
              ".", err.EINVAL)
+    _require(engine_log_lifecycle is None or callable(record_permission_event), _ENGINE_LOG_CLASS, err.EINVAL)
+    _require(engine_log_identity is None or (engine_log_lifecycle is not None and _valid_pair(engine_log_identity)),
+             _ENGINE_LOG_CLASS, err.EINVAL)
     continuing = verified_work_continuation is not None
     _require(not continuing or (_valid_pair(verified_work_continuation)
                                 and allow_kernel_whiteout is True
@@ -647,6 +725,14 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                                    allow_kernel_whiteout=allow_kernel_whiteout)
                 if verified_visible_snapshot is not None:
                     _require(survey_signature(snapshot) == verified_visible_snapshot, ".", err.ESTALE)
+                if engine_log_lifecycle is not None:
+                    _require({path for path in snapshot if "/" not in path} == ENGINE_LOG_CASE_ENTRIES
+                             and {path for path in snapshot if path.rsplit("/", 1)[-1] == _ENGINE_LOG} == {_ENGINE_LOG},
+                             _ENGINE_LOG_CLASS, err.EINVAL)
+                    _require(engine_log_identity is None or _identity(snapshot[_ENGINE_LOG])[:2] == engine_log_identity,
+                             _ENGINE_LOG_CLASS, err.ESTALE)
+                    log_signature, log_size = validate_staged_engine_log(case_fd, case, engine_log_lifecycle)
+                    _require(_entry_signature(snapshot[_ENGINE_LOG]) == log_signature, _ENGINE_LOG_CLASS, err.ESTALE)
                 proof = {"approved_fixture_modules_fd": approved_fixture_modules_fd,
                          "approved_fixture_modules_identity": approved_fixture_modules_identity}
                 planned = _permission_plan(snapshot, may_repair_work=not continuing, **proof)
@@ -656,6 +742,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                         "work_0000": int(work_entry is not None and stat.S_IMODE(work_entry.st_mode) == 0),
                         "fixture_copy_0500": len(planned),
                     })
+                if engine_log_lifecycle is not None:
+                    record_permission_event("engine_log_validated", {"class": _ENGINE_LOG_CLASS, "size": log_size})
                 if continuing:
                     pins.enter_context(_pin_continued_work(case_fd, snapshot, verified_work_continuation))
                 if record_space_count is not None:
@@ -706,6 +794,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                     extra = dict(planned_dirs=planned, record_permission_event=record_permission_event,
                                  fixture_source=lambda path: _fixture_directory_signature(
                                      approved_fixture_modules_fd, approved_fixture_modules_identity, path))
+                if engine_log_lifecycle is not None:
+                    extra["verify_engine_log"] = True
                 if not allow_kernel_whiteout and verified_visible_snapshot is None:
                     _remove(case_fd, snapshot, space_install=space_install,
                             current_module=verified_current_module, **extra)

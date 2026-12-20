@@ -1,6 +1,5 @@
 """One ordered historical cleanup of the two witnessed M4/M7 stationary copies."""
 import argparse
-import ctypes
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import errno
@@ -20,9 +19,9 @@ import deck_copy_tree as copies
 import deck_guard as guard
 import s5_stationary_mount_fixture as fixture
 from s5_mount_fixture_cleanup import (
-    CleanupFailure, RemovalReceipt, SurveyEvidence, _absolute_directory, _case,
+    ENGINE_LOG_CASE_ENTRIES, CleanupFailure, RemovalReceipt, SurveyEvidence, _absolute_directory, _case,
     _directory, _generation, _lstat, _permission_plan, _space_install, _survey, cleanup_owned_fixture,
-    remove_empty_generation, survey_signature,
+    remove_empty_generation, statx_birth_ns, survey_signature, validate_staged_engine_log,
 )
 from s5_stationary import Blocked
 from s5_stationary_boundary import approved_build, claim_identity, locked_state
@@ -322,40 +321,6 @@ def owned_directory(fd, leaf, device, uid):
     require(stat.S_ISDIR(entry.st_mode) and identity(entry)[0] == device and entry.st_uid == uid)
     return entry
 
-
-
-class _StatxTimestamp(ctypes.Structure):
-    _fields_ = [("seconds", ctypes.c_int64), ("nano", ctypes.c_uint32), ("reserved", ctypes.c_int32)]
-
-
-class _Statx(ctypes.Structure):
-    # Fixed Linux UAPI 256-byte record. Remaining fields are unused.
-    _fields_ = [("mask", ctypes.c_uint32), ("block_size", ctypes.c_uint32), ("attributes", ctypes.c_uint64),
-                ("links", ctypes.c_uint32), ("uid", ctypes.c_uint32), ("gid", ctypes.c_uint32),
-                ("mode", ctypes.c_uint16), ("spare", ctypes.c_uint16), ("ino", ctypes.c_uint64),
-                ("size", ctypes.c_uint64), ("blocks", ctypes.c_uint64), ("attributes_mask", ctypes.c_uint64),
-                ("atime", _StatxTimestamp), ("btime", _StatxTimestamp), ("ctime", _StatxTimestamp),
-                ("mtime", _StatxTimestamp), ("rdev_major", ctypes.c_uint32), ("rdev_minor", ctypes.c_uint32),
-                ("dev_major", ctypes.c_uint32), ("dev_minor", ctypes.c_uint32),
-                ("unused", ctypes.c_uint8 * 112)]
-
-
-def statx_birth_ns(fd, expected):
-    require(sys.platform.startswith("linux") and ctypes.sizeof(_Statx) == 256 and _Statx.btime.offset == 80)
-    libc = ctypes.CDLL(None, use_errno=True)
-    statx = getattr(libc, "statx", None)
-    require(statx is not None)
-    statx.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.POINTER(_Statx)]
-    statx.restype = ctypes.c_int
-    timestamp = _Statx()
-    want = 0x800 | 0x100 | 0x8 | 0x2 | 0x1  # STATX_BTIME, INO, UID, MODE, TYPE
-    flags = 0x1000 | 0x100  # AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW
-    require(statx(fd, b"", flags, want, ctypes.byref(timestamp)) == 0 and timestamp.mask & want == want)
-    require((os.makedev(timestamp.dev_major, timestamp.dev_minor), timestamp.ino, timestamp.uid,
-             timestamp.mode) == (expected.st_dev, expected.st_ino, expected.st_uid, expected.st_mode))
-    sec = number(timestamp.btime.seconds, 1, (2**63 - 1) // NS)
-    nano = number(timestamp.btime.nano, 0, NS - 1)
-    return number(sec * NS + nano, 1, 2**63 - 1)
 
 
 class TimingFailure(CleanupFailure):
@@ -692,20 +657,22 @@ def verify_residual_m4(root, item, permissions, ledger):
 
 
 def verify_deferred_m7(root, item, permissions, ledger):
-    # No read/stat payload access and no implicit admission of log files.
+    # Prove this one staged class by pinned metadata, never by opening a payload.
     with _generation(root, item.path.parent, item.cleanup_pin[0]) as (_, directory, owning):
         case = _case(item.path.parent, item.path, directory, owning, item.cleanup_pin[1])
         with _directory(directory, item.path.name, ".", expected=case) as fd:
             entries = set(os.listdir(fd))
-            allowed = {"modules", "scenario.txt", "game-upper", "game-work"}
+            allowed = ENGINE_LOG_CASE_ENTRIES
             if entries != allowed:
                 raise CleanupFailure(errno.EINVAL, "unapproved_case_entry")
             scenario = verify_scenario(fd, owning, case, item, ledger)
+            log, _ = validate_staged_engine_log(fd, case, (item.life["events_ns"][0], item.life["events_ns"][4]),
+                                                birth=statx_birth_ns)
     verified = verify_case(root, item, fixture_permissions=permissions)
     signature = verified[2]
     if {path.split("/", 1)[0] for path in signature} != allowed:
         raise CleanupFailure(errno.ESTALE, "unapproved_case_entry")
-    require(signature["scenario.txt"] == scenario)
+    require(signature["scenario.txt"] == scenario and signature["engine.private.log"] == log)
     return verified
 
 
@@ -750,6 +717,7 @@ def cleanup_leftovers(root, paths, witness, state, *, podman, cleanup=cleanup_ow
             record(report, {"record": "historical_leftovers_selected", "count": 2,
                             "exact_118_and_m11_records": True,
                             "m4_case_and_generation_unchanged": True,
+                            "m4_log_disappearance": "reason not recorded",
                             "m4_scenario_content_compared": ledgers["M4"] is not None, "m7_full_evidence_deferred": True})
             os.fsync(state)
             for item in (first, second):
@@ -797,7 +765,8 @@ def cleanup_leftovers(root, paths, witness, state, *, podman, cleanup=cleanup_ow
                             verified_current_module=module, verified_visible_snapshot=signature,
                             allow_kernel_whiteout=item is second, record_work_event=work_event,
                             approved_fixture_modules_fd=permission[0], approved_fixture_modules_identity=permission[1],
-                            record_permission_event=permission_event)
+                            engine_log_lifecycle=(item.life["events_ns"][0], item.life["events_ns"][4])
+                            if item is second else None, record_permission_event=permission_event)
                         remove_generation(root, item.path.parent, generation_identity=item.cleanup_pin[0])
                         removed = True
                     recheck_evidence()
@@ -806,7 +775,7 @@ def cleanup_leftovers(root, paths, witness, state, *, podman, cleanup=cleanup_ow
                     failure = {"record": "historical_leftovers_case", "attempt": attempt, "removed": removed,
                                "visible_entries": surveyed_entries, "errno": getattr(error, "errno", None) or errno.EINVAL,
                                "scope": scope if scope in {".", "modules", "game-work", "game-upper",
-                                                           "unapproved_case_entry"} else "other"}
+                                                           "unapproved_case_entry", "engine_private_log"} else "other"}
                     outcomes.append(failure)
                     record(report, failure)
                     raise

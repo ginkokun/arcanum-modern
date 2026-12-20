@@ -15,7 +15,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import s5_mount_fixture_cleanup as cleanup
 import s5_stationary_history as history
@@ -491,17 +491,101 @@ class StationaryHistory(unittest.TestCase):
         os.utime(scenario, ns=(late, late))
         self.assertEqual(self.cli(leftovers=True)[0], 1)
 
-    def test_m7_log_is_deferred_and_refused_after_clean_m4_without_reading_log(self):
+    def test_staged_log_denies_invalid_metadata_before_open(self):
+        case = self.paths[1]
+        log = case / "engine.private.log"
+        log.touch(mode=0o600)
+        phase = self.lives[1]["events_ns"]
+        lifecycle = phase[0], phase[4]
+        fd = os.open(case, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        owner = os.fstat(fd)
+        expired = phase[4] + history.NS + 1
+        future = (expired, expired)
+        good = (phase[0], phase[0])
+        alternate = case / "another"
+        for variant in ("mode", "linked", "large", "late_mtime", "symlink", "not_same_device", "not_owner"):
+            with self.subTest(variant=variant):
+                if log.is_symlink():
+                    log.unlink()
+                if alternate.exists():
+                    alternate.unlink()
+                log.touch(mode=0o600)
+                log.chmod(0o600)
+                with log.open("wb") as stream:
+                    stream.truncate(cleanup._ENGINE_LOG_LIMIT + 1 if variant == "large" else 0)
+                os.utime(log, ns=future if variant == "late_mtime" else good)
+                if variant == "mode":
+                    log.chmod(0o644)
+                if variant == "linked":
+                    os.link(log, alternate)
+                if variant == "symlink":
+                    log.unlink()
+                    log.symlink_to(case / "modules")
+                if variant in ("not_same_device", "not_owner"):
+                    facts = SimpleNamespace(st_dev=owner.st_dev + (variant == "not_same_device"),
+                                            st_uid=owner.st_uid + (variant == "not_owner"))
+                else:
+                    facts = owner
+                with patch.object(os, "open") as opened, self.assertRaises(cleanup.CleanupFailure):
+                    cleanup.validate_staged_engine_log(fd, facts, lifecycle)
+                opened.assert_not_called()
+
+    def test_staged_log_birth_must_exist_and_be_inside_exact_case_window(self):
+        case = self.paths[1]
+        log = case / "engine.private.log"
+        log.touch(mode=0o600)
+        phase = self.lives[1]["events_ns"]
+        lifecycle = phase[0], phase[4]
+        real_open = os.open
+        fd = real_open(case, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        owner = os.fstat(fd)
+
+        def metadata_only(name, flags, **kwargs):
+            self.assertEqual((name, flags, kwargs), ("engine.private.log", os.O_PATH | os.O_NOFOLLOW, {"dir_fd": fd}))
+            return real_open(name, getattr(os, "O_EVTONLY", os.O_PATH) | os.O_NOFOLLOW, **kwargs)
+
+        for birth in (phase[0] - 3_000_000, phase[0] + 1, cleanup.CleanupFailure(1, ".")):
+            with self.subTest(birth=birth), patch.object(os, "open", side_effect=metadata_only):
+                with self.assertRaises(cleanup.CleanupFailure):
+                    cleanup.validate_staged_engine_log(fd, owner, lifecycle, birth=Mock(side_effect=[phase[0] - 2_000_000, birth]))
+
+    def test_m7_extra_is_deferred_and_refused_after_clean_m4_without_opening_log(self):
+        self.exercise_m7_staged_log(admitted=False)
+
+    def test_m7_staged_log_is_removed_with_private_plan_after_clean_m4(self):
+        self.exercise_m7_staged_log(admitted=True)
+
+    def exercise_m7_staged_log(self, *, admitted):
         stop = self.stage_residual()
         m4, m7 = self.paths
         original = stop.read_bytes()
-        m7_before = history.claim_identity(m7.lstat())
         before_work = history.claim_identity((m7 / "game-work/work").lstat())
+        staged_log = m7 / "engine.private.log"
+        staged_log.chmod(0o600)
+        stamp = self.lives[1]["events_ns"][0] - 1
+        self.birth[tuple(self.pin(staged_log))] = stamp
+        os.utime(staged_log, ns=(stamp, stamp))
+        if not admitted:
+            (m7 / "unapproved-sibling").touch()
+        else:
+            for directory in (m7 / "modules/Authored", m7 / "modules"):
+                directory.chmod(0o500)
+            self.rows[0]["visible_entries"] = self.rows[1]["visible_entries"] = 17
+            self.save_witness()
+        m7_before = history.claim_identity(m7.lstat())
         raw_open = os.open
 
-        def no_log(path, *args, **kwargs):
-            self.assertNotEqual(path, "engine.private.log")
-            return raw_open(path, *args, **kwargs)
+        log_opens = []
+        def no_log(path, flags, *args, **kwargs):
+            if path == "engine.private.log":
+                self.assertTrue(admitted)
+                self.assertEqual(flags, os.O_PATH | os.O_NOFOLLOW)
+                log_opens.append(flags)
+                # O_EVTONLY models a metadata-only descriptor on Mac.
+                flags = getattr(os, "O_EVTONLY", os.O_PATH) | os.O_NOFOLLOW
+            return raw_open(path, flags, *args, **kwargs)
 
         def authored_repair(parent, name, relative, entry, source, recorder):
             self.assertTrue(source())
@@ -516,27 +600,44 @@ class StationaryHistory(unittest.TestCase):
                 return os.fstat(opened)
 
         with patch.object(os, "open", side_effect=no_log), \
+                patch.object(cleanup, "statx_birth_ns", side_effect=history.statx_birth_ns), \
+                patch.object(history, "SURVEY_COUNTS", (17, 6, 1, 1) if admitted else (15, 6, 1, 1)), \
                 patch.object(cleanup, "_repair_fixture_directory", side_effect=authored_repair) as repair, \
-                patch.object(cleanup, "_reopen_work") as work_repair:
+                patch.object(cleanup, "_reopen_work", wraps=cleanup._reopen_work) as work_repair:
             code, result = self.cli(execute=True, leftovers=True)
+        self.assertFalse(m4.exists())
+        self.assertEqual(stop.read_bytes(), original)
+        self.assertEqual(result["cases"][0]["visible_entries"], history.M4_MANIFEST_MEMBERS + 2)
+        sealed = (self.state_root / history.LEFTOVERS_REPORT).read_text().splitlines()
+        self.assertEqual(json.loads(sealed[-1]), result["cases"][1])
+        self.assertEqual(self.cli(execute=True, leftovers=True)[0], 1)
+        if admitted:
+            self.assertEqual((code, result["ok"], result["removed_all"]), (0, True, True))
+            self.assertEqual(result["cases"][1]["visible_entries"], 17)
+            self.assertFalse(m7.exists())
+            self.assertEqual((len(log_opens), work_repair.call_count, repair.call_count), (2, 1, 4))
+            entries = [json.loads(row) for row in sealed]
+            log, = [row for row in entries if row.get("event") == "engine_log_validated"]
+            self.assertEqual(log, {"record": "historical_permission_event", "attempt": "M7",
+                                   "event": "engine_log_validated", "class": "engine_private_log",
+                                   "size": len(b"authored private log, never open")})
+            self.assertLess(entries.index(log), next(i for i, row in enumerate(entries)
+                                                    if row["record"] == "historical_work_event"))
+            self.assertNotIn("engine_private_log", json.dumps(result))
+            return
         self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
         self.assertEqual([(row["attempt"], row["removed"]) for row in result["cases"]],
                          [("M4", True), ("M7", False)])
         self.assertEqual(result["cases"][1]["scope"], "unapproved_case_entry")
-        self.assertEqual(result["cases"][0]["visible_entries"], history.M4_MANIFEST_MEMBERS + 2)
         self.assertIsNone(result["cases"][1]["visible_entries"])
         for field in ("visible_depth", "space_entries", "space_current", "space_install_exact"):
             self.assertNotIn(field, result["cases"][1])
-        sealed = (self.state_root / history.LEFTOVERS_REPORT).read_text().splitlines()
-        self.assertEqual(json.loads(sealed[-1]), result["cases"][1])
         self.assertEqual(repair.call_count, 2)
         work_repair.assert_not_called()
         self.assertFalse(m4.exists())
         self.assertEqual(history.claim_identity(m7.lstat()), m7_before)
         self.assertEqual(history.claim_identity((m7 / "game-work/work").lstat()), before_work)
-        self.assertEqual(stop.read_bytes(), original)
         self.assertEqual(self.event_index, 2)  # No M7 journal query after refusing the entry.
-        self.assertEqual(self.cli(execute=True, leftovers=True)[0], 1)
 
     def test_leftovers_refuses_added_m4_member_before_reservation(self):
         self.stage_residual()
@@ -685,7 +786,7 @@ class StationaryHistory(unittest.TestCase):
 
             def __call__(caller, fd, path, flags, mask, pointer):
                 self.assertEqual((fd, path, flags), (17, b"", 0x1100))
-                row = ctypes.cast(pointer, ctypes.POINTER(history._Statx)).contents
+                row = ctypes.cast(pointer, ctypes.POINTER(cleanup._Statx)).contents
                 row.mask = mask & ~0x800 if caller.missing else mask
                 row.ino = target.st_ino + int(caller.foreign)
                 row.uid, row.mode = target.st_uid, target.st_mode
@@ -695,13 +796,13 @@ class StationaryHistory(unittest.TestCase):
 
         fn = FakeStatx()
         with patch.object(history.sys, "platform", "linux"), patch.object(
-                history.ctypes, "CDLL", return_value=SimpleNamespace(statx=fn)):
+                cleanup.ctypes, "CDLL", return_value=SimpleNamespace(statx=fn)):
             self.assertEqual(REAL_STATX(17, target), 77 * history.NS + 123)
             fn.missing = True
-            with self.assertRaises(history.Blocked):
+            with self.assertRaises(cleanup.CleanupFailure):
                 REAL_STATX(17, target)
             fn.missing, fn.foreign = False, True
-            with self.assertRaises(history.Blocked):
+            with self.assertRaises(cleanup.CleanupFailure):
                 REAL_STATX(17, target)
 
     def test_mode_zero_work_inode_mtime_is_visible_and_checked(self):
