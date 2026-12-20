@@ -73,5 +73,11 @@ manifests, current-signed scope and exact merged binary and CI receipt, and
 validate the owned cleanup path before enabling. No code here signs off any
 physical result or consumes the one-time launch.
 
+No pathfinding log is available or expected in this no-order control:
+the read-only root intentionally has no writable `/private/route-diagnostics`
+mount. The ordinary route probe and its diagnostics keep their existing mounts.
+The authored launcher tests inspect exact declared tmpfs options; this is not
+proof of effective runtime mounts.
+
 Tests from tools/bench:
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary test_s5_stationary_backend test_s5_stationary_podman

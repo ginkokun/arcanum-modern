@@ -59,6 +59,7 @@ class NativeProtocol:
         self.scenario_sha = sha256(native_plan(prior_elapsed_ms)).hexdigest()
         self.identity = self.loaded = self.held = self.teardown = self.exit = False
         self.last = None
+        self.dialog = False
 
     def accept(self, line):
         if not line.startswith(PREFIX):
@@ -89,10 +90,12 @@ class NativeProtocol:
             self.last = Notice(kind, d["elapsed_ms"], tile=coords(d["tile"]), origin=coords(d["origin"]))
             return self.last
         if event == "dialog_started":
-            require(not self.teardown and set(d) == {"event", "script", "pc_tile", "npc_tile", "elapsed_ms"}
+            require(not self.dialog and (not self.teardown or self.clean_teardown)
+                    and set(d) == {"event", "script", "pc_tile", "npc_tile", "elapsed_ms"}
                     and type(d["script"]) is int and type(d["elapsed_ms"]) is int)
             coords(d["pc_tile"])
             coords(d["npc_tile"])
+            self.dialog = True
             return Notice(Event.VIOLATION, d["elapsed_ms"], term=Term.DIALOG)
         if event == "teardown":
             require(not self.teardown and set(d) == {"event", "completed", "reason"}
@@ -107,12 +110,20 @@ class NativeProtocol:
             require(self.held)
             return None
         if event == "exit":
-            require(self.teardown and self.clean_teardown and set(d) == {
+            require(self.teardown and set(d) == {
                     "event", "outcome", "reason", "keyboard", "mouse_buttons", "save_invoked"}
-                    and d["outcome"] == "route_control_idle" and d["reason"] == "end"
-                    and type(d["keyboard"]) is int and d["keyboard"] == 0
-                    and type(d["mouse_buttons"]) is int and d["mouse_buttons"] == 0
+                    and type(d["reason"]) is str and d["reason"]
+                    and all(type(d[k]) is int and d[k] >= 0 for k in ("keyboard", "mouse_buttons"))
                     and d["save_invoked"] is False)
+            if d["outcome"] == "invalid":
+                require(d["reason"] != "end")
+                self.exit = True
+                term = REASONS.get(d["reason"])
+                if term is not None:
+                    return Notice(Event.VIOLATION, self.last.elapsed_ms if self.last else 0, term=term)
+                raise Blocked(Result.TIMEOUT if d["reason"] == "time_limit" else Result.UNSAFE)
+            require(self.clean_teardown and not self.dialog and d["outcome"] == "route_control_idle"
+                    and d["reason"] == "end" and d["keyboard"] == d["mouse_buttons"] == 0)
             self.exit = True
             return Notice(Event.TEARDOWN, self.last.elapsed_ms, tile=self.last.tile, origin=self.last.origin)
         raise Blocked(Result.PROTOCOL)

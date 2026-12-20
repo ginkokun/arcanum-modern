@@ -12,7 +12,7 @@ class Podman(unittest.TestCase):
         def m(dest, src, rw, opts=None):
             return dict(Destination=dest,Source=src,RW=rw,Options=opts)
         mount=m("/game","/test",True,["upperdir=/owned/game-upper","workdir=/owned/game-work"])
-        doc=dict(Id="a"*64,Config={"Labels":{"label":"secret"}},HostConfig={"ReadonlyRootfs":True},
+        doc=dict(Id="a"*64,Config={"Labels":{"label":"secret"}},HostConfig={"ReadonlyRootfs":True,"Tmpfs":{"/tmp":"rw,noexec,nosuid,nodev,size=16m"}},
                  Mounts=[mount,m("/private/modules","/owned/modules",True),m("/run/candidate.zip","/artifact",False),
                          m("/run/bench-scenario","/owned/scenario.txt",False),m("/store","/read/store",False),
                          m("/tmp/X","/tmp/X",False),m("/run/host-xauth","/local/xauth",False)])
@@ -21,6 +21,22 @@ class Podman(unittest.TestCase):
                 snapshot=Path("/artifact"),scenario_path="/run/bench-scenario",
                 socket=Path("/tmp/X"),xauth=Path("/local/xauth"))
         verify_owned_mounts(doc,**kw)
+        import copy
+        for bad in ({}, {"/tmp":"rw,noexec,nosuid,nodev,size=32m"},
+                    {"/tmp":"rw,noexec,nosuid,nodev,size=16m","/other":"rw"},
+                    {"/tmp":"rw,exec,nosuid,nodev,size=16m"}):
+            with self.subTest(bad=bad), self.assertRaises(Blocked):
+                d = copy.deepcopy(doc)
+                d["HostConfig"]["Tmpfs"] = bad
+                verify_owned_mounts(d,**kw)
+        alt = copy.deepcopy(doc)
+        alt["Mounts"].append(dict(Destination="/tmp",Type="tmpfs",
+                                  Options=["rw","noexec","nosuid","nodev","size=16m"]))
+        del alt["HostConfig"]["Tmpfs"]
+        verify_owned_mounts(alt,**kw)
+        alt["Mounts"][-1]["Options"].remove("noexec")
+        with self.assertRaises(Blocked):
+            verify_owned_mounts(alt,**kw)
         mount["Options"]=["O"]
         with self.assertRaises(Blocked):
             verify_owned_mounts(doc,**kw)

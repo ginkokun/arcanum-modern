@@ -1,4 +1,5 @@
 """Owned stationary transport lifecycle. This module has no physical launch entry point."""
+from collections import deque
 from contextlib import ExitStack
 from dataclasses import dataclass
 from hashlib import sha256
@@ -19,6 +20,7 @@ class Observation:
         self.protocol = protocol
         self.max_log, self.max_line = max_log, max_line
         self.tail = b""
+        self.pending = deque()
         self.total = 0
         self.signal = None
         self.fatal_invalid = False
@@ -52,7 +54,9 @@ class Observation:
                         and row["event"] == "teardown" and type(row["completed"]) is bool
                         and isinstance(row["reason"], str) and row["reason"]):
                     self.teardown_seen = True
-        for line in lines:
+        self.pending.extend(lines)
+        while self.pending:
+            line = self.pending.popleft()
             if len(line) > self.max_line or line.startswith(FOREIGN_PREFIXES):
                 raise Blocked(Result.PROTOCOL)
             if line.startswith(b"ARC_CRASH "):
@@ -99,6 +103,7 @@ class OwnedStationary:
         self.post = None
         self.abort_requested = False
         self.native_teardown_observed = False
+        self.trailing_protocol_error = False
 
     def _time(self):
         if self.clock() >= self.deadline:
@@ -153,14 +158,21 @@ class OwnedStationary:
                 if self.abort_requested:
                     # Preserve a crash receipt that was present in the owned log
                     # even if a previous violation caused polling to stop early.
-                    for chunk in self.io.remaining_chunks(self.process):
-                        for _ in self.observation.feed(chunk):
-                            pass
-                    self.observation.finish()
+                    from itertools import chain
+                    for chunk in chain((b"",), self.io.remaining_chunks(self.process)):
+                        try:
+                            for _ in self.observation.feed(chunk):
+                                pass
+                        except Blocked:
+                            self.trailing_protocol_error = True
+                    try:
+                        self.observation.finish()
+                    except Blocked:
+                        self.trailing_protocol_error = True
         finally:
             self.native_teardown_observed = bool(self.observation and self.observation.teardown_seen)
         return Terminal(self.status, self.observation.signal if self.observation else None,
-                        self.timed_out, self.native_teardown_observed)
+                        self.timed_out, self.native_teardown_observed, self.trailing_protocol_error)
 
     def cleanup(self):
         try:

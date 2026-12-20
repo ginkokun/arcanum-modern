@@ -22,7 +22,7 @@ FATAL=b"ARC_CRASH signal=0x0000000b fault=0x0000dead ip=0x00000001 sp=0x00000002
 
 
 def line(kind, **updates):
-    return ("ARC_ROUTE_CONTROL "+json.dumps(dict(NATIVE.get(kind,{}),event=kind,**updates))+"\n").encode()
+    return ("ARC_ROUTE_CONTROL "+json.dumps({**NATIVE.get(kind, {}), "event": kind, **updates})+"\n").encode()
 
 
 class Transport:
@@ -104,6 +104,35 @@ class Backend(unittest.TestCase):
         self.assertNotIn("dead",json.dumps(r))
         self.assertTrue(r["native_teardown_observed"])
         self.assertEqual(fake.calls.count(("stop","only-owned fake")),1)
+
+    def test_real_early_and_late_dialog_split_wire_keeps_process_facts(self):
+        for late in (False, True):
+            with self.subTest(late=late):
+                rows = [line("identity"), line("load")]
+                if late:
+                    rows.extend((line("hold_end"), line("teardown")))
+                rows.append(line("dialog_started", script=2, pc_tile=[1, 2],
+                                 npc_tile=[3, 4], elapsed_ms=1100 if late else 400))
+                if not late:
+                    rows.append(line("teardown", completed=False, reason="route_probe_dialog"))
+                rows.append(line("exit", outcome="invalid", reason="route_probe_dialog"))
+                r = execute(Transport(chunks=rows,end=(1,False)))
+                self.assertEqual((r["first_stop"],r["first_term"],r["exit_code"]),
+                                 (Result.UNSAFE,Term.DIALOG,1))
+                self.assertTrue(r["native_teardown_observed"])
+                self.assertFalse(r["teardown"])
+                self.assertFalse(r["trailing_protocol_error"])
+
+    def test_bad_tail_after_violation_keeps_fatal_and_process_facts(self):
+        rows = [line("identity"), line("load"),
+                line("dialog_started", script=2, pc_tile=[1, 2], npc_tile=[3, 4], elapsed_ms=400),
+                b"ARC_ROUTE_CONTROL invalid\n",
+                line("teardown", completed=False, reason="route_probe_dialog"),
+                FATAL]
+        r = execute(Transport(chunks=rows,end=(139,False)))
+        self.assertEqual((r["first_term"],r["signal"],r["exit_code"]),(Term.DIALOG,11,139))
+        self.assertTrue(r["native_teardown_observed"])
+        self.assertTrue(r["trailing_protocol_error"])
 
     def test_fatal_after_clean_teardown_not_pass(self):
         fake=Transport(chunks=[line(k) for k in NATIVE if k!="exit"]+[FATAL],end=(139,False))

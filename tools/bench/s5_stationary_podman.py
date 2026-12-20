@@ -31,6 +31,18 @@ def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenar
         str(socket): (str(socket), False),
         "/run/host-xauth": (str(xauth), False),
     }
+    tmpfs_opts = {"rw", "noexec", "nosuid", "nodev", "size=16m"}
+    def exact_tmpfs(value):
+        if type(value) is str:
+            value = value.split(",")
+        require(type(value) is list and all(type(v) is str for v in value)
+                and len(value) == len(tmpfs_opts) and set(value) == tmpfs_opts)
+    host = doc["HostConfig"]
+    host_tmpfs = host.get("Tmpfs")
+    if host_tmpfs is not None:
+        require(type(host_tmpfs) is dict and set(host_tmpfs) <= {"/tmp"})
+        if "/tmp" in host_tmpfs:
+            exact_tmpfs(host_tmpfs["/tmp"])
     mounts = doc.get("Mounts")
     require(type(mounts) is list)
     seen = set()
@@ -40,6 +52,7 @@ def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenar
         if dest == "/tmp":
             # Depending on Podman, tmpfs may appear here or only in HostConfig.
             require(dest not in seen and mount.get("Type") == "tmpfs")
+            exact_tmpfs(mount.get("Options"))
             seen.add(dest)
             continue
         require(type(dest) is str and dest in declared and dest not in seen)
@@ -50,7 +63,7 @@ def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenar
             require(type(opts) is list and f"upperdir={run/'game-upper'}" in opts and
                     f"workdir={run/'game-work'}" in opts)
         seen.add(dest)
-    require(set(declared) <= seen)
+    require(set(declared) <= seen and ("/tmp" in seen or "/tmp" in (host_tmpfs or {})))
 
 
 class PrivateLog:
