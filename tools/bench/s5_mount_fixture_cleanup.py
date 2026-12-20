@@ -90,10 +90,16 @@ def _space_leaf(name, relative):
             and " " in name and _SPACE_COMPONENT.fullmatch(name) is not None)
 
 
-def _names(fd, relative, *, space_install=None):
+def _below_current(relative, module):
+    return module is not None and tuple(relative.split("/")[:5]) == (
+        "game-upper", "modules", module, "Save", "Current")
+
+
+def _names(fd, relative, *, space_install=None, survey_current_module=None):
     names = _call(relative, os.listdir, fd)
     _require(all(name not in {".", ".."} and (_COMPONENT.fullmatch(name)
-                 or space_install is not None and _space_leaf(name, relative)) for name in names),
+                 or (space_install is not None or _below_current(relative, survey_current_module))
+                 and _space_leaf(name, relative)) for name in names),
              relative, err.EINVAL)
     return tuple(sorted(names))
 
@@ -223,15 +229,19 @@ def _space_match(install, relative, upper):
 class SurveyEvidence:
     observed: set[str] = field(default_factory=set)
     spaces: int = 0
+    current_space_files: int = 0
+    current_space_directories: int = 0
     work_state: str = "not_observed"
 
 
-def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=None):
+def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=None, survey_current_module=None):
+    """Optional Current exception is diagnostic only; live removal does not use it."""
     snapshot = {}
 
     def walk(directory, relative, depth):
         _require(depth <= 32, relative, err.EOVERFLOW)
-        for name in _names(directory, relative or ".", space_install=space_install):
+        for name in _names(directory, relative or ".", space_install=space_install,
+                           survey_current_module=survey_current_module):
             child = f"{relative}/{name}" if relative else name
             if evidence is not None:
                 evidence.observed.add(child)
@@ -244,7 +254,9 @@ def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=Non
             if child in {"game-work", _SPECIAL}:
                 _require(kind == stat.S_IFDIR, child, err.ENOTDIR)
             has_space = " " in name
-            if has_space:
+            current_space = (has_space and _below_current(relative, survey_current_module)
+                             and kind in (stat.S_IFREG, stat.S_IFDIR))
+            if has_space and not current_space:
                 _require(_space_match(space_install, child, entry), child, err.EINVAL)
             snapshot[child] = entry
             if child == _SPECIAL and evidence is not None:
@@ -257,6 +269,11 @@ def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=Non
                 continue
             if has_space and evidence is not None:
                 evidence.spaces += 1
+                if current_space:
+                    if kind == stat.S_IFDIR:
+                        evidence.current_space_directories += 1
+                    else:
+                        evidence.current_space_files += 1
             if kind == stat.S_IFDIR:
                 with _directory(directory, name, child, expected=entry) as sub:
                     walk(sub, child, depth + 1)
