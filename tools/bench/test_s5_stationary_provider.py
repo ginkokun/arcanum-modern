@@ -340,7 +340,7 @@ class ProviderCopyTests(unittest.TestCase):
         p.live = root / "real-save-control"
         shutil.copytree(fixture.original / "modules", p.live)
         p.package = fixture.archive
-        p.approval = {"m7": "a" * 40, "zip_sha256": fixture.candidate_sha}
+        p.approval = {"m8": "a" * 40, "zip_sha256": fixture.candidate_sha}
         p.started, p.finished = fixture.stamp - 1, fixture.stamp + 1
         p.verified_container = ("1" * 64, "2" * 32)
         p.transport = SimpleNamespace(owned=SimpleNamespace(id="1" * 64, token="2" * 32),

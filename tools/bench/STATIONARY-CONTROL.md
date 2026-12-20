@@ -112,7 +112,7 @@ WorldUpdates backup using the approved original, pinned install/package, and
 that attempt’s recorded time window. A verified backup is not equality:
 `copy_same` is false and `copy_outcome` names the classification. Preserve
 the local mode-0600 manifest (paths, sizes, SHA-256) under the separately
-created private state directory `.s5-stationary-m7-private` before using the
+created private state directory `.s5-stationary-m8-private` before using the
 existing removal path. A classifier, local evidence write or recheck failure
 does not permit removal. Only counts, a normalized digest and its comparison
 with M4 may leave the device; comparison is not a gate. Source/live-save

@@ -33,7 +33,7 @@ from s5_stationary_cleanup_diagnostics import owned_failure_record
 M7 = "92a34d4d2b8d2eb696e23f4ea9dbda628fa88ab7"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
 ADMISSION = ".s5-stationary-m8-approval.json"
-PRIVATE_EVIDENCE = ".s5-stationary-m7-private"
+PRIVATE_EVIDENCE = ".s5-stationary-m8-private"
 REQUIRED_CHECKS = {"linux", "hd-sanitizers", "changed-format"}
 BLOB = re.compile(r"[a-f0-9]{64}")
 COMMIT = re.compile(r"[a-f0-9]{40}")
@@ -411,7 +411,7 @@ class DeckStationaryProvider:
 
     def _write_private_copy_manifest(self, snapshot):
         files, dirs = snapshot.copy
-        evidence = {"m7": self.approval["m7"], "started": self.started, "finished": self.finished,
+        evidence = {"m8": self.approval["m8"], "started": self.started, "finished": self.finished,
                     "files": [{"path": p, "size": size, "sha256": sha}
                               for p, (size, sha) in sorted(files.items())],
                     "directories": sorted(dirs)}
