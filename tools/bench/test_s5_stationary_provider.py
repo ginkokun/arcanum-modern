@@ -12,12 +12,13 @@ import unittest
 from unittest.mock import patch
 
 from s5_stationary import Blocked, Result
+from s5_stationary_backend import Snapshot
 from s5_stationary_boundary import CONTROL_RECEIPT, claim_in_state
 from s5_stationary_cli import main
-from s5_stationary_provider import DeckStationaryProvider, M6, PRIVATE_EVIDENCE, parse_admission
+from s5_stationary_provider import DEPS, FLAGS, DeckStationaryProvider, M6, PRIVATE_EVIDENCE, parse_admission
 from s5_stationary_mount_fixture import capture_fixture_identity
 import test_s5_stationary_copy_classification as authored_copy
-from test_s5_stationary_backend import Transport
+from test_s5_stationary_backend import Transport, execute
 
 
 class Authored(Transport):
@@ -197,6 +198,31 @@ class ProviderTests(unittest.TestCase):
                         p._build(full=False)
                     (path / name).write_bytes(values[name])
 
+    def test_m7_full_cache_check_disallows_any_local_dependency_override(self):
+        path = self.setup_path()
+        p = DeckStationaryProvider(path)
+        p.package, p.binary, p.cache = (path / name for name in ("package", "binary", "CMakeCache.txt"))
+        p.package.write_bytes(b"synthetic package")
+        p.binary.write_bytes(b"synthetic binary")
+        compiler = path / "CMakeFiles" / "1" / "CMakeCCompiler.cmake"
+        compiler.parent.mkdir(parents=True)
+        compiler.write_text('set(CMAKE_C_COMPILER_ID "GNU")\nset(CMAKE_C_COMPILER_VERSION "11.4.0")\n')
+        p.approval = self.admission()
+        p.approval["zip_sha256"] = sha256(p.package.read_bytes()).hexdigest()
+        p.approval["binary_sha256"] = sha256(p.binary.read_bytes()).hexdigest()
+        base = "".join(f"{key}:STRING={value}\n" for key, value in FLAGS.items())
+        def cache(extra):
+            p.cache.write_text(base + extra)
+            p.approval["cache_sha256"] = sha256(p.cache.read_bytes()).hexdigest()
+        with patch("s5_stationary_provider.deck.checked_sha"), \
+                patch("s5_stationary_provider.deck.verify_zip", return_value=p.approval["binary_sha256"]):
+            cache("")
+            p._build(full=True)
+            for name in DEPS:
+                with self.subTest(name=name), self.assertRaises(Blocked):
+                    cache(f"FETCHCONTENT_SOURCE_DIR_{name}:PATH=/tmp/authored-override\n")
+                    p._build(full=True)
+
     def test_exact_merge_required_and_driver_binds_classifier_and_compiler(self):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
@@ -266,7 +292,9 @@ class ProviderTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             parse_admission(json.dumps(historical).encode())
         variants = [dict(unexpected=True), dict(review_model="other"), dict(checks={}),
-                    dict(default_cache_absent=False),
+                    dict(default_cache_absent=False), dict(default_cache_absent=1),
+                    dict(local_dependencies={"SDL3": {"path": "/tmp/authored", "sha": "1"*40}}),
+                    dict(local_dependencies=[]),
                     dict(no_game={**original["no_game"], "sha": "2"*40}),
                     dict(no_game={**original["no_game"], "cleanup": False})]
         for update in variants:
@@ -363,6 +391,43 @@ class ProviderCopyTests(unittest.TestCase):
                 bad.unlink(missing_ok=True)
                 p.approval["zip_sha256"] = sha
                 p.started = start
+
+    def test_retained_outside_worldupdates_or_wrong_backup_member_digest_reports_copy_changed(self):
+        p = self.p
+        case_modules = p.case / "modules/Arcanum"
+        outsiders = case_modules / "unapproved-outside-worldupdates"
+        backup_member = next((case_modules / "WorldUpdates").glob("before-*/example.pack-2/runtime.rwp"))
+        wanted = backup_member.read_bytes()
+        for fault, reason in (("outside", "unexpected_copy_file"),
+                              ("member_digest", "backup_content_digest_mismatch")):
+            with self.subTest(fault=fault):
+                if fault == "outside":
+                    outsiders.write_bytes(b"not an approved WorldUpdates derivative")
+                else:
+                    backup_member.write_bytes(b"wrong member bytes; package and admission pins unchanged")
+                scratch = TemporaryDirectory()
+                self.addCleanup(scratch.cleanup)
+                fake = Authored(Path(scratch.name).resolve())
+                source = p.post_manifests()
+                self.assertIsNotNone(source.source)
+                self.assertIsNotNone(source.live)
+                fake.manifests = lambda: Snapshot(source.source, source.source, source.live)
+                fake.post_manifests = p.post_manifests
+                fake.classify_owned_copy = p.classify_owned_copy
+                row = execute(fake)
+                self.assertEqual((row["result"], row["copy_outcome"]),
+                                 (Result.COPY_CHANGED, "changed"))
+                self.assertFalse(row["copy_same"] or row["copy_removed"])
+                self.assertIsNone(row["copy_backup"])
+                self.assertNotIn("remove", fake.calls)
+                self.assertTrue(p.case.exists())
+                self.assertFalse((self.state / PRIVATE_EVIDENCE).exists())
+                refusal = p.case / "copy-classification.private.json"
+                self.assertEqual(json.loads(refusal.read_bytes()), {"reason": reason})
+                self.assertNotIn(reason, json.dumps(row))
+                refusal.unlink()
+                outsiders.unlink(missing_ok=True)
+                backup_member.write_bytes(wanted)
 
     def test_existing_directory_or_symlink_never_used_for_evidence(self):
         p = self.p

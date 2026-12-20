@@ -87,12 +87,8 @@ def parse_admission(raw):
             and row["no_game"]["sha"] == row["m7"]
             and all(row["no_game"][name] is True for name in ("positive", "negative", "cleanup"))
             and type(row["no_game"]["tmp_entries"]) is int and row["no_game"]["tmp_entries"] >= 0)
-    deps = row["local_dependencies"]
-    require(type(deps) is dict and set(deps) <= set(DEPS)
-            and type(row["default_cache_absent"]) is bool
-            and (bool(deps) or row["default_cache_absent"]))
-    for entry in deps.values():
-        require(type(entry) is dict and set(entry) == {"path", "sha"} and _hex(entry["sha"], COMMIT))
+    require(type(row["local_dependencies"]) is dict and not row["local_dependencies"]
+            and row["default_cache_absent"] is True)
     require(type(row["protected"]) is list and 0 < len(row["protected"]) < 20)
     return row
 
@@ -201,20 +197,7 @@ class DeckStationaryProvider:
         require(all(len(value) == 1 for value in cv)
                 and " ".join(value[0] for value in cv) == a["compiler"])
         self.compiler_pin = compiler_file, deck.digest(compiler_file)
-        deps = a["local_dependencies"]
-
-        for name in DEPS:
-            declared = config.get(f"FETCHCONTENT_SOURCE_DIR_{name}", "")
-            if name in deps:
-                require(declared == deps[name]["path"])
-                source = _path(declared)
-                sha = deps[name]["sha"]
-                deck.checked_sha(source, sha)
-                git = ("git", "--no-replace-objects", "-C", str(source))
-                require(deck.output(*git, "rev-parse", "refs/tags/" + DEPS[name] + "^{commit}") == sha)
-                require(not deck.output(*git, "status", "--porcelain", "--untracked-files=all"))
-            else:
-                require(not declared)
+        require(all(not config.get(f"FETCHCONTENT_SOURCE_DIR_{name}") for name in DEPS))
 
     def _verify_revision(self):
         # The final merge SHA cannot be embedded in the code it identifies.
@@ -293,8 +276,7 @@ class DeckStationaryProvider:
                            "store_sha256": a["store_sha256"],
                            "pack_manifest_sha256": a["pack_manifest_sha256"],
                            "bench": True, "hd": True,
-                           "dependency_sources": {name: a["local_dependencies"].get(name, {}).get("sha", tag)
-                                                  for name, tag in DEPS.items()},
+                           "dependency_sources": DEPS.copy(),
                            "compiler": a["compiler"], "compiler_record_sha256": self.compiler_pin[1]}
         return SimpleNamespace(sha=a["m7"], mode=(3440, 1440, a["refresh"]),
                                tile=tuple(a["tile"]), origin=tuple(a["origin"]))

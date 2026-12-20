@@ -77,16 +77,22 @@ Required exact JSON keys:
 | `fixture`, `install`, `store`, `live`, `protected` | Canonical device-only absolute paths. `protected` must include the approved live save directory and protected original installation source. |
 | `prior_elapsed_ms`, `seed_map`, `tile`, `origin`, `refresh` | Approved private spent-run elapsed value or null only if unavailable (existing 60-second phase limit); exact approved seed map, two integer coordinates each, and approved refresh for 3440×1440. |
 | `image_id`, `compiler`, `cache_sha256`, `binary_sha256`, `zip_sha256` | SDK image ID including `sha256:`, CMake C compiler ID and version (e.g. `GNU 11.4.0`), and SHA-256 of CMakeCache.txt, the exact executable, and exact bench ZIP. |
-| `local_dependencies`, `default_cache_absent` | With unset override and absent default SDK cache, record empty object and true. Otherwise record each used local override as `FPATTERN`, `SDL3`, `SDL3_MIXER`, or `ZLIB` → object with canonical `path` and approved pinned `sha`. Checkout must match pinned tag and be clean. The boolean records the actual observed SDK default-cache state. |
+| `local_dependencies`, `default_cache_absent` | For M7 this must be the empty object and `true`. No local overrides or default dependency cache. Any nonempty `FETCHCONTENT_SOURCE_DIR_*` value for the four pinned dependencies in the CMake cache refuses admission. |
 | `store_sha256`, `pack_manifest_sha256` | Existing Deck store metadata fingerprint and the SHA-256 of the approved active HD manifest. |
 
-Exact build: use `tools/deck/bench-package.sh` in the existing Deck SDK, not a
-kept CI artifact. Check default dependency-cache absence in the build
-container, or verify each used local pin there. Capture the compiler, flags,
-and both SHA-256 digests. The driver validates CMake Bench and HD both ON,
-fixed configuration, packaged file inventory and executable, and exact
-SDK image; the operator remains responsible for confirming the build took
-place in that SDK and that CI on the exact head passed.
+Exact build: from a fresh clean M7 checkout on the Deck, use the unmodified
+`tools/deck/bench-package.sh` in the approved pinned Deck SDK, not a kept CI
+artifact. Verify the default dependency cache is absent inside the SDK and no
+dependency source override is set. Use only the approved Rust/Cargo/std 1.85.1
+build toolchain, mounted read-only from its separate pinned location, with
+build-local `CARGO_HOME`; record the exact SDK command and image ID, compiler
+and build flags, toolchain versions and pinned archive hashes, configure
+encoder on Deck and exact-head CI (same encoder family), and `verify_zip`
+success and binary/ZIP hashes in private evidence. The driver validates CMake
+Bench and HD both ON, fixed configuration, no dependency source overrides,
+packaged inventory and executable, and exact SDK image. Missing private
+evidence, wrong encoder or missing exact-head CI is not admission. The
+operator still verifies these gates before writing the private receipt.
 
 Under the existing exclusive lock the command verifies receipt and true
 checkout, approved inputs, path separation, local AC/display/idle state,
