@@ -13,11 +13,13 @@ typedef bool (*RouteSurveySnapshotRead)(RouteSurveySnapshot* snapshot, void* con
 typedef bool (*RouteSurveyScriptBegin)(void* context);
 typedef bool (*RouteSurveyScriptEnd)(uint64_t* calls, void* context);
 typedef RouteSurveyResult (*RouteSurveySynchronous)(void* context);
+typedef bool (*RouteSurveyHeroConcealed)(void* context);
 
 typedef struct {
     RouteSurveySnapshotRead snapshot;
     RouteSurveyScriptBegin script_begin;
     RouteSurveyScriptEnd script_end;
+    RouteSurveyHeroConcealed hero_concealed;
     RouteSurveySynchronous survey;
     void* context;
 } RouteSurveyGuard;
@@ -65,13 +67,18 @@ static RouteSurveyGuardResult route_survey_guard_step(const RouteSurveyGuard* gu
         .survey = {.status = ROUTE_SURVEY_INVALID}};
     RouteSurveySnapshot before = {0}, after = {0};
     uint64_t scripts = 0;
-    if (!guard || !guard->snapshot || !guard->script_begin || !guard->script_end || !guard->survey
+    if (!guard || !guard->snapshot || !guard->script_begin || !guard->script_end || !guard->hero_concealed || !guard->survey
         || !guard->script_begin(guard->context)) return stopped;
 
     RouteSurveyResult result = {.status = ROUTE_SURVEY_INVALID};
     bool valid = guard->snapshot(&before, guard->context) && route_survey_snapshot_valid(&before);
     if (valid) {
-        result = guard->survey(guard->context);
+        /* This is outcome C, not a stop: the caller keeps the final still/end.
+         * The exact fixed hero is checked before any candidate or native path. */
+        if (guard->hero_concealed(guard->context))
+            result = (RouteSurveyResult){.status = ROUTE_SURVEY_HERO_CONCEALED};
+        else
+            result = guard->survey(guard->context);
         valid = guard->snapshot(&after, guard->context) && route_survey_snapshot_same(&before, &after);
     }
     /* Always end a successfully opened script observation, even on failure. */

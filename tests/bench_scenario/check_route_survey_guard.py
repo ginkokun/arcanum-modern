@@ -23,9 +23,27 @@ SETUP = r"""
 #include <stdint.h>
 #include <string.h>
 /* Minimal numeric output contract; the full pure selector has its own fixture. */
-typedef enum { ROUTE_SURVEY_NONE, ROUTE_SURVEY_SELECTED, ROUTE_SURVEY_INVALID } RouteSurveyStatus;
+typedef enum { ROUTE_SURVEY_NONE, ROUTE_SURVEY_HERO_CONCEALED, ROUTE_SURVEY_SELECTED,
+    ROUTE_SURVEY_INVALID } RouteSurveyStatus;
 typedef struct { RouteSurveyStatus status; unsigned steps; } RouteSurveyResult;
 #include "bench_scenario_route_guard.inc"
+enum { BASIC_SKILL_PROWLING = 12 };
+static bool concealed;
+static int training;
+static unsigned concealment_reads, training_reads;
+static bool critter_is_concealed(int64_t hero)
+{
+    assert(hero == 11);
+    ++concealment_reads;
+    return concealed;
+}
+static int basic_skill_training_get(int64_t hero, int skill)
+{
+    assert(hero == 11 && skill == BASIC_SKILL_PROWLING);
+    ++training_reads;
+    return training;
+}
+#include "bench_scenario_route_hero.inc"
 """
 TEST = r"""
 typedef struct {
@@ -71,9 +89,14 @@ static RouteSurveyResult survey(void* context)
     }
     return (RouteSurveyResult){.status = ROUTE_SURVEY_SELECTED, .steps = 1};
 }
+static bool hero_concealed(void* context)
+{
+    (void)context;
+    return route_survey_hero_concealed(11);
+}
 static RouteSurveyGuardResult run(Authored* authored)
 {
-    RouteSurveyGuard guard = {snapshot, begin, finish, survey, authored};
+    RouteSurveyGuard guard = {snapshot, begin, finish, hero_concealed, survey, authored};
     const RouteSurveyGuardResult result = route_survey_guard_step(&guard);
     if (!result.stop && result.survey.status == ROUTE_SURVEY_SELECTED) ++authored->orders_after_guard;
     return result;
@@ -104,6 +127,21 @@ int main(void)
     assert(!run(&authored).stop && authored.orders_after_guard == 1 && authored.surveys == 1);
     assert(authored.snapshots == 2 && authored.cache_updates == 1 && authored.logs == 1);
     assert(!object_bench_survey_active);
+    assert(training_reads == 0 && concealment_reads > 0);
+
+    concealed = true;
+    training = 0;
+    authored = (Authored){.now = good};
+    RouteSurveyGuardResult no_order = run(&authored);
+    assert(!no_order.stop && no_order.survey.status == ROUTE_SURVEY_HERO_CONCEALED);
+    assert(!strcmp(ROUTE_SURVEY_HERO_CONCEALED_REASON, "route_survey_hero_concealed"));
+    assert(authored.surveys == 0 && authored.orders_after_guard == 0 && training_reads == 1);
+    assert(authored.snapshots == 2 && !object_bench_survey_active);
+    training = 1;
+    authored = (Authored){.now = good};
+    assert(!run(&authored).stop && authored.surveys == 1 && authored.orders_after_guard == 1);
+    assert(training_reads == 2);
+    concealed = false;
 
     uint64_t calls = 0;
     object_bench_survey_observe();
