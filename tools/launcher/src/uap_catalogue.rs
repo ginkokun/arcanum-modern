@@ -19,6 +19,34 @@ const BASE_VERSION: &str = "2.0.2";
 const BASE_SIZE: u64 = 508_253_841;
 const BASE_SHA256: &str = "8cc3e89859a0d669910483622741180c1f60a605bbb924f65c60df18ddd8dc1c";
 
+type CatalogueResult<T> = std::result::Result<T, CatalogueError>;
+
+#[derive(Debug)]
+pub enum CatalogueError {
+    Malformed(anyhow::Error),
+    Stale,
+    Conflict(&'static str),
+    Io(anyhow::Error),
+}
+
+impl std::fmt::Display for CatalogueError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Malformed(error) | Self::Io(error) => write!(out, "{error:#}"),
+            Self::Stale => out.write_str("stale UAP catalogue revision"),
+            Self::Conflict(reason) => out.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for CatalogueError {}
+
+impl From<io::Error> for CatalogueError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.into())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Asset {
@@ -44,18 +72,52 @@ pub struct Release {
     pub hotfix: Hotfix,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Eligibility {
+    Eligible,
+    Withdrawn,
+    Unsupported,
+    Incompatible,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum Candidate<'a> {
+    None,
+    Release(&'a Release, Eligibility),
+}
+
 impl Release {
-    pub fn require_installable(&self) -> Result<()> {
-        ensure!(!self.withdrawn, "UAP {} was withdrawn", self.version);
-        ensure!(
-            self.layout == "uap-2.0.2",
-            "Unsupported UAP {} installer layout; update the launcher before installing",
-            self.version
-        );
-        Ok(())
+    pub fn eligibility<'p>(
+        &self,
+        packs: impl IntoIterator<Item = (&'p str, &'p str)>,
+    ) -> Eligibility {
+        if self.withdrawn {
+            Eligibility::Withdrawn
+        } else if self.layout != "uap-2.0.2" {
+            Eligibility::Unsupported
+        } else if !packs
+            .into_iter()
+            .all(|(uap, hotfix)| self.supports_pack(uap, hotfix))
+        {
+            Eligibility::Incompatible
+        } else {
+            Eligibility::Eligible
+        }
     }
 
-    pub fn supports_pack(&self, uap: &str, hotfix: &str) -> bool {
+    pub fn require_installable(&self) -> Result<()> {
+        match self.eligibility([]) {
+            Eligibility::Eligible => Ok(()),
+            Eligibility::Withdrawn => anyhow::bail!("UAP {} was withdrawn", self.version),
+            Eligibility::Unsupported => anyhow::bail!(
+                "Unsupported UAP {} installer layout; update the launcher before installing",
+                self.version
+            ),
+            Eligibility::Incompatible => anyhow::bail!("UAP {} is incompatible", self.version),
+        }
+    }
+
+    fn supports_pack(&self, uap: &str, hotfix: &str) -> bool {
         (uap.is_empty() || uap == self.version)
             && (hotfix.is_empty() || hotfix == self.hotfix.version)
     }
@@ -125,7 +187,11 @@ fn validate_release(r: &Release) -> Result<()> {
     Ok(())
 }
 
-pub fn parse(data: &[u8]) -> Result<Catalogue> {
+pub fn parse(data: &[u8]) -> CatalogueResult<Catalogue> {
+    parse_inner(data).map_err(CatalogueError::Malformed)
+}
+
+fn parse_inner(data: &[u8]) -> Result<Catalogue> {
     ensure!(data.len() <= MAX_BYTES, "UAP catalogue is too large");
     let c: Catalogue = serde_json::from_slice(data).context("invalid UAP catalogue")?;
     ensure!(
@@ -149,7 +215,7 @@ pub enum Installed<'a> {
 }
 
 impl Catalogue {
-    pub fn bundled() -> Result<Self> {
+    pub fn bundled() -> CatalogueResult<Self> {
         parse(BUNDLED)
     }
 
@@ -158,23 +224,30 @@ impl Catalogue {
     }
 
     /// Versions already admitted are immutable; withdrawals remain recorded.
-    pub fn accept(&self, bytes: &[u8]) -> Result<Option<Self>> {
+    pub fn accept(&self, bytes: &[u8]) -> CatalogueResult<Option<Self>> {
         let next = parse(bytes)?;
         if next == *self {
             return Ok(None);
         }
-        ensure!(next.revision > self.revision, "stale UAP catalogue revision");
+        if next.revision < self.revision {
+            return Err(CatalogueError::Stale);
+        }
+        if next.revision == self.revision {
+            return Err(CatalogueError::Conflict("UAP catalogue changed without a newer revision"));
+        }
         for old in &self.releases {
-            let new = next
-                .release(&old.version)
-                .context("UAP catalogue removed an existing release instead of withdrawing it")?;
-            ensure!(
-                new.installer == old.installer
-                    && new.layout == old.layout
-                    && new.hotfix == old.hotfix
-                    && (!old.withdrawn || new.withdrawn),
-                "UAP catalogue changed an existing release or reversed its withdrawal"
-            );
+            let new = next.release(&old.version).ok_or(CatalogueError::Conflict(
+                "UAP catalogue removed an existing release instead of withdrawing it",
+            ))?;
+            if new.installer != old.installer
+                || new.layout != old.layout
+                || new.hotfix != old.hotfix
+                || (old.withdrawn && !new.withdrawn)
+            {
+                return Err(CatalogueError::Conflict(
+                    "UAP catalogue changed an existing release or reversed its withdrawal",
+                ));
+            }
         }
         Ok(Some(next))
     }
@@ -204,24 +277,29 @@ impl Catalogue {
         }
     }
 
+    /// Select the newest eligible update; if none can be offered, expose the
+    /// status of the newest candidate so the caller can explain why.
     pub fn candidate<'c, 'p>(
         &'c self,
         installed: Option<&str>,
         packs: impl IntoIterator<Item = (&'p str, &'p str)>,
-    ) -> Option<&'c Release> {
+    ) -> Candidate<'c> {
         let installed = match installed {
-            Some(installed) => Some(version(installed)?),
+            Some(installed) => match version(installed) {
+                Some(installed) => Some(installed),
+                None => return Candidate::None,
+            },
             None => None,
         };
         let packs: Vec<_> = packs.into_iter().collect();
-        self.releases
+        let candidates = self
+            .releases
             .iter()
-            .filter(|r| {
-                r.require_installable().is_ok()
-                    && installed.is_none_or(|v| version(&r.version).is_some_and(|next| next > v))
-                    && packs.iter().all(|(u, h)| r.supports_pack(u, h))
-            })
-            .max_by_key(|r| version(&r.version))
+            .filter(|r| installed.is_none_or(|v| version(&r.version).is_some_and(|next| next > v)))
+            .map(|r| (r, r.eligibility(packs.iter().copied())));
+        candidates
+            .max_by_key(|(r, e)| (*e == Eligibility::Eligible, version(&r.version)))
+            .map_or(Candidate::None, |(r, e)| Candidate::Release(r, e))
     }
 }
 
@@ -242,45 +320,53 @@ impl Cache {
         self.dir.join("uap-catalogue.json")
     }
 
-    fn check_dir(&self) -> Result<()> {
+    fn check_dir(&self) -> CatalogueResult<()> {
         match self.dir.symlink_metadata() {
-            Ok(meta) => ensure!(meta.is_dir(), "unsafe UAP catalogue directory"),
+            Ok(meta) if !meta.is_dir() => {
+                return Err(CatalogueError::Io(anyhow::anyhow!("unsafe UAP catalogue directory")))
+            }
+            Ok(_) => (),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e.into()),
         }
         Ok(())
     }
 
-    pub fn load(&self) -> Result<Catalogue> {
+    pub fn load(&self) -> CatalogueResult<Catalogue> {
+        self.load_with_seed(Catalogue::bundled()?)
+    }
+
+    fn load_with_seed(&self, seed: Catalogue) -> CatalogueResult<Catalogue> {
         self.check_dir()?;
-        let seed = Catalogue::bundled()?;
         let path = self.path();
         let meta = match path.symlink_metadata() {
             Ok(meta) => meta,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(seed),
             Err(e) => return Err(e.into()),
         };
-        ensure!(
-            meta.is_file() && meta.len() <= MAX_BYTES as u64,
-            "unsafe cached UAP catalogue"
-        );
+        if !meta.is_file() {
+            return Err(CatalogueError::Io(anyhow::anyhow!("unsafe cached UAP catalogue")));
+        }
+        if meta.len() > MAX_BYTES as u64 {
+            return Err(CatalogueError::Malformed(anyhow::anyhow!("UAP catalogue is too large")));
+        }
         let mut bytes = Vec::new();
         File::open(path)?
             .take(MAX_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
-        let cached = parse(&bytes).context("invalid cached UAP catalogue")?;
+        let cached = parse(&bytes)?;
         if cached.revision < seed.revision || cached == seed {
             return Ok(seed);
         }
-        seed.accept(&bytes)?.context("missing accepted UAP catalogue")
+        seed.accept(&bytes)?.ok_or(CatalogueError::Conflict("missing accepted UAP catalogue"))
     }
 
-    pub fn accept_remote(&self, bytes: &[u8]) -> Result<Catalogue> {
+    pub fn accept_remote(&self, bytes: &[u8]) -> CatalogueResult<Catalogue> {
         let current = self.load()?;
         let Some(next) = current.accept(bytes)? else {
             return Ok(current);
         };
-        renaissance_desktop::desktop_fs::mkdir(&self.dir)?;
+        renaissance_desktop::desktop_fs::mkdir(&self.dir).map_err(CatalogueError::Io)?;
         self.check_dir()?;
         let mut staged = tempfile::Builder::new()
             .prefix(".uap-catalogue-")
@@ -377,7 +463,7 @@ mod tests {
         let installed = current.release(BASE_VERSION).unwrap();
         assert!(installed.withdrawn);
         assert!(installed.require_installable().is_err());
-        assert!(current.candidate(None, []).is_none());
+        assert_eq!(current.candidate(None, []), Candidate::Release(installed, Eligibility::Withdrawn));
         assert!(current.accept(BUNDLED).is_err());
         remote["revision"] = json!(3);
         remote["releases"][0]["withdrawn"] = json!(false);
@@ -425,7 +511,7 @@ mod tests {
         ] {
             assert_eq!(start.installed_marker(marker, "en"), Installed::NotRecognized);
         }
-        assert!(start.candidate(Some("unrecognized-installed"), []).is_none());
+        assert_eq!(start.candidate(Some("unrecognized-installed"), []), Candidate::None);
 
         let mut retired = base();
         retired["revision"] = json!(2);
@@ -445,18 +531,60 @@ mod tests {
     }
 
     #[test]
+    fn refresh_categories_and_higher_bundle_floor_are_deterministic() -> Result<()> {
+        let game = tempfile::tempdir()?;
+        let cache = Cache::new(game.path());
+        let seed = Catalogue::bundled()?;
+        assert!(matches!(seed.accept(b"{"), Err(CatalogueError::Malformed(_))));
+
+        let mut retired = base();
+        retired["revision"] = json!(2);
+        retired["releases"][0]["withdrawn"] = json!(true);
+        let higher = advance(&seed, &retired)?;
+        assert!(matches!(higher.accept(BUNDLED), Err(CatalogueError::Stale)));
+        let mut different = base();
+        different["revision"] = json!(2);
+        assert!(matches!(
+            higher.accept(&serde_json::to_vec(&different)?),
+            Err(CatalogueError::Conflict(_))
+        ));
+        different["revision"] = json!(3);
+        assert!(matches!(
+            higher.accept(&serde_json::to_vec(&different)?),
+            Err(CatalogueError::Conflict(_))
+        ));
+
+        fs::create_dir(&cache.dir)?;
+        fs::write(cache.path(), BUNDLED)?;
+        assert_eq!(cache.load_with_seed(higher.clone())?, higher);
+        assert_eq!(fs::read(cache.path())?, BUNDLED);
+        fs::write(cache.path(), b"{")?;
+        assert!(matches!(cache.load(), Err(CatalogueError::Malformed(_))));
+        fs::remove_file(cache.path())?;
+        fs::create_dir(cache.path())?;
+        assert!(matches!(cache.load(), Err(CatalogueError::Io(_))));
+        Ok(())
+    }
+
+    #[test]
     fn synthetic_future_entry_obeys_all_pack_requirements_and_layout_gate() -> Result<()> {
         let seed = Catalogue::bundled()?;
         let current = advance(&seed, &next("uap-2.0.2"))?;
-        let candidate = current
-            .candidate(Some(BASE_VERSION), [("2.1.0", "1.2.0"), ("", "1.2.0")])
-            .unwrap();
-        assert_eq!(candidate.version, "2.1.0");
-        assert!(current
-            .candidate(Some(BASE_VERSION), [("2.1.0", "1.2.0"), (BASE_VERSION, "")])
-            .is_none());
+        let future = current.release("2.1.0").unwrap();
+        assert_eq!(
+            current.candidate(Some(BASE_VERSION), [("2.1.0", "1.2.0"), ("", "1.2.0")]),
+            Candidate::Release(future, Eligibility::Eligible)
+        );
+        assert_eq!(
+            current.candidate(Some(BASE_VERSION), [("2.1.0", "1.2.0"), (BASE_VERSION, "")]),
+            Candidate::Release(future, Eligibility::Incompatible)
+        );
+        assert_eq!(current.candidate(Some("2.1.0"), []), Candidate::None);
         let next = advance(&seed, &next("new-extractor"))?;
-        assert!(next.candidate(Some(BASE_VERSION), []).is_none());
+        assert_eq!(
+            next.candidate(Some(BASE_VERSION), []),
+            Candidate::Release(next.release("2.1.0").unwrap(), Eligibility::Unsupported)
+        );
         assert!(next
             .release("2.1.0")
             .unwrap()
