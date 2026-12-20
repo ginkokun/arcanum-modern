@@ -26,7 +26,7 @@ def locked_state(deck, args):
         yield state
 
 
-def claim_in_state(state, args, expected_hash, deck):
+def claim_in_state(state, args, expected_hash, deck, *, created=lambda: None):
     """Reserve after locked preflight and final package/store check. Never reset."""
     marker = args.lock.with_name(CONTROL_RECEIPT)
     roots = (args.engine, args.install, args.fixture, args.store, args.out,
@@ -43,6 +43,7 @@ def claim_in_state(state, args, expected_hash, deck):
         fd = os.open(CONTROL_RECEIPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=state)
         with os.fdopen(fd, "wb") as stream:
+            created()
             stream.write(f"{args.sha} {expected_hash}\n".encode("ascii"))
             stream.flush()
             os.fsync(stream.fileno())

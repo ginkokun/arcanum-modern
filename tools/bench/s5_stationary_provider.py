@@ -1,0 +1,418 @@
+"""Tracked, private Deck provider for the single stationary diagnostic only."""
+from contextlib import contextmanager
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+from types import SimpleNamespace
+
+import deck_check as deck
+import deck_guard as guard
+from s5_mount_fixture_cleanup import (
+    RemovalReceipt, capture_fixture_identity, cleanup_owned_fixture, remove_empty_generation,
+)
+from s5_stationary import Blocked, Result
+from s5_stationary_backend import Snapshot
+from s5_stationary_boundary import (
+    CONTROL_RECEIPT, approved_build, checked_container_options, claim_in_state, locked_state,
+    prepare_overlay, require, strict_manifest,
+)
+from s5_stationary_mount_fixture import DECK_TEST_ROOT, private_parent, recheck_container_absence
+from s5_stationary_podman import (
+    PrivateLog, RootlessOwnedTransport, process_readonly_file_identities, verify_owned_mounts,
+)
+from s5_stationary_wire import pairs
+
+M3 = "f41c2d21bd134c8de976974141b9ac6b6ef39565"
+M1 = "1c23abe170a1936137de151ba1fc99518ea766e3"
+SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
+ADMISSION = ".s5-stationary-m4-approval.json"
+REQUIRED_CHECKS = {"linux", "hd-sanitizers", "changed-format"}
+BLOB = re.compile(r"[a-f0-9]{64}")
+COMMIT = re.compile(r"[a-f0-9]{40}")
+FLAGS = {
+    "ARC_BENCH": "ON", "ARC_HD_SLICE": "ON", "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+    "SDL_WAYLAND": "OFF", "SDL_OPENGL": "OFF", "CMAKE_C_FLAGS": "-ftls-model=initial-exec",
+}
+DEPS = {"FPATTERN": "v1.9.1", "SDL3": "release-3.4.8",
+        "SDL3_MIXER": "release-3.2.2", "ZLIB": "v1.3.2"}
+SCRIPT = "tools/deck/bench-package.sh"
+
+
+def _hex(value, pattern):
+    return type(value) is str and pattern.fullmatch(value) is not None
+
+
+def _path(value):
+    require(type(value) is str and value.startswith("/") and not guard.UNSAFE.search(value)
+            and all(part not in ("", ".", "..") for part in value[1:].split("/")))
+    path = Path(value)
+    require(path.resolve(strict=True) == path)
+    return path
+
+
+def parse_admission(raw):
+    row = json.loads(raw, object_pairs_hook=pairs)
+    require(type(row) is dict and set(row) == {
+        "m4", "reviewed_head", "tree", "checks", "review", "review_model", "fixture", "install", "store",
+        "live", "protected", "prior_elapsed_ms", "seed_map", "tile", "origin", "refresh",
+        "image_id", "compiler", "cache_sha256", "binary_sha256", "zip_sha256",
+        "store_sha256", "pack_manifest_sha256", "local_dependencies", "default_cache_absent", "no_game",
+    })
+    for name in ("m4", "reviewed_head", "tree"):
+        require(_hex(row[name], COMMIT))
+    for name in ("cache_sha256", "binary_sha256", "zip_sha256", "store_sha256", "pack_manifest_sha256"):
+        require(_hex(row[name], BLOB))
+    require(type(row["image_id"]) is str and row["image_id"].startswith("sha256:")
+            and _hex(row["image_id"][7:], BLOB))
+    require(type(row["compiler"]) is str and re.fullmatch(r"[A-Za-z0-9_.+-]+ [0-9][A-Za-z0-9_.+-]*",
+                                                          row["compiler"]))
+    require(type(row["checks"]) is dict and set(row["checks"]) == REQUIRED_CHECKS
+            and all(type(run) is int and run > 0 for run in row["checks"].values()))
+    require(row["review_model"] in {"Astra 6.3 High", "Astra 6.2 High"})
+    require(type(row["review"]) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", row["review"]))
+    require(type(row["seed_map"]) is int and 0 < row["seed_map"] < 2**31)
+    for name in ("tile", "origin"):
+        require(type(row[name]) is list and len(row[name]) == 2
+                and all(type(value) is int and -(2**31) <= value < 2**31 for value in row[name]))
+    require(type(row["refresh"]) in (int, float) and math.isfinite(row["refresh"])
+            and 0 < row["refresh"] < 1000)
+    require(type(row["no_game"]) is dict and set(row["no_game"]) == {"sha", "positive", "negative", "cleanup", "tmp_entries"}
+            and row["no_game"]["sha"] == row["m4"]
+            and all(row["no_game"][name] is True for name in ("positive", "negative", "cleanup"))
+            and type(row["no_game"]["tmp_entries"]) is int and row["no_game"]["tmp_entries"] >= 0)
+    deps = row["local_dependencies"]
+    require(type(deps) is dict and set(deps) <= set(DEPS)
+            and type(row["default_cache_absent"]) is bool
+            and (bool(deps) or row["default_cache_absent"]))
+    for entry in deps.values():
+        require(type(entry) is dict and set(entry) == {"path", "sha"} and _hex(entry["sha"], COMMIT))
+    require(type(row["protected"]) is list and 0 < len(row["protected"]) < 20)
+    return row
+
+
+class DeckStationaryProvider:
+    max_log = deck.scenario.MAX_LOG
+    max_line = deck.scenario.MAX_LINE
+
+    def __init__(self, engine, *, clock=time.monotonic):
+        self.engine, self.clock = engine, clock
+        self.lock = deck.alignment_home() / "Games/Arcanum-dev/state/heavy.lock"
+        self.reserved = False
+        self.generation = self.case = self.ids = self.raw = None
+        self.reader = self.writer = None
+        self.verified_container = None
+        self.prepared_proven = False
+        self.transport = RootlessOwnedTransport(guard, clock=clock)
+        self.safe_facts = {}
+
+    @contextmanager
+    def locked(self):
+        with locked_state(deck, SimpleNamespace(lock=self.lock)) as self.state:
+            yield
+
+    def _receipt(self):
+        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+        with os.fdopen(os.open(ADMISSION, flags, dir_fd=self.state), "rb") as stream:
+            before = os.fstat(stream.fileno())
+            require(stat.S_ISREG(before.st_mode) and before.st_uid == os.getuid()
+                    and before.st_nlink == 1 and stat.S_IMODE(before.st_mode) == 0o400
+                    and 0 < before.st_size <= 16_384)
+            raw = stream.read(16_385)
+            after = os.fstat(stream.fileno())
+            require(len(raw) == before.st_size and before.st_ino == after.st_ino
+                    and before.st_mtime_ns == after.st_mtime_ns and before.st_ctime_ns == after.st_ctime_ns)
+        return raw, (before.st_dev, before.st_ino)
+
+    def prior(self):
+        # Admission is opened only under the canonical lock. The CLI starts the
+        # exact known plan from this receipt, not from caller-provided timing.
+        with self.locked():
+            self.raw = self._receipt()
+            self.approval = parse_admission(self.raw[0])
+        return self.approval["prior_elapsed_ms"]
+
+    def _unspent(self):
+        try:
+            os.stat(CONTROL_RECEIPT, dir_fd=self.state, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        raise Blocked(Result.PREFLIGHT)
+
+    def _idle(self):
+        guard.check_containers(deck.IMAGE)
+        for name in ("arcanum-ce", "arcanum-modern", "Arcanum.exe"):
+            seen = subprocess.run(("pgrep", "-x", name), stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=5)
+            require(seen.returncode == 1)
+
+    def _image(self):
+        image = guard.run_podman("image", "inspect", "--format", "{{.Id}}", deck.IMAGE, timeout=5)
+        require(image.returncode == 0 and image.stdout.strip().removeprefix("sha256:") == self.approval["image_id"][7:])
+
+    def _store(self):
+        store = self.args.store
+        deck.require_same_pack_store(store, self.approval["store_sha256"])
+        active = json.loads(deck.copies.blob(store / "active", 256))
+        require(type(active) is list and len(active) in (1, 2)
+                and all(_hex(value, BLOB) for value in active))
+        manifest = store / active[0] / "manifest.json"
+        digest = deck.copies.sha(manifest, 8 * 1024**2)
+        require(digest == self.approval["pack_manifest_sha256"])
+        if hasattr(self, "active_pack"):
+            require(active[0] == self.active_pack)
+        else:
+            self.active_pack = active[0]
+
+    def _build(self, *, full):
+        a = self.approval
+        deck.checked_sha(self.engine, a["m4"])
+        for path, digest in ((self.package, a["zip_sha256"]), (self.binary, a["binary_sha256"]),
+                             (self.cache, a["cache_sha256"])):
+            require(path.resolve(strict=True) == path and path.is_file() and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
+        if not full:
+            path, digest = self.compiler_pin
+            require(path.resolve(strict=True) == path and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
+            return
+        require(deck.verify_zip(self.package, self.binary, a["m4"]) == a["binary_sha256"])
+        data = deck.copies.blob(self.cache, 1024 * 1024).decode("utf-8")
+        wanted = set(FLAGS) | {f"FETCHCONTENT_SOURCE_DIR_{name}" for name in DEPS}
+        config = {}
+        for line in data.splitlines():
+            match = re.fullmatch(r"([A-Z0-9_]+):[^=]+=(.*)", line)
+            if match and match[1] in wanted:
+                require(match[1] not in config)
+                config[match[1]] = match[2]
+        require(all(config.get(name) == value for name, value in FLAGS.items()))
+        compiler_rows = list(self.cache.parent.glob("CMakeFiles/*/CMakeCCompiler.cmake"))
+        require(len(compiler_rows) == 1)
+        compiler_file = compiler_rows[0]
+        require(compiler_file.resolve(strict=True) == compiler_file)
+        compiler_data = deck.copies.blob(compiler_file, 1024 * 1024).decode("utf-8")
+        cv = [re.findall(r'^set\(CMAKE_C_COMPILER_' + key + r' "([^"]+)"\)$',
+                         compiler_data, re.MULTILINE) for key in ("ID", "VERSION")]
+        require(all(len(value) == 1 for value in cv)
+                and " ".join(value[0] for value in cv) == a["compiler"])
+        self.compiler_pin = compiler_file, deck.digest(compiler_file)
+        deps = a["local_dependencies"]
+
+        for name in DEPS:
+            declared = config.get(f"FETCHCONTENT_SOURCE_DIR_{name}", "")
+            if name in deps:
+                require(declared == deps[name]["path"])
+                source = _path(declared)
+                sha = deps[name]["sha"]
+                deck.checked_sha(source, sha)
+                git = ("git", "--no-replace-objects", "-C", str(source))
+                require(deck.output(*git, "rev-parse", "refs/tags/" + DEPS[name] + "^{commit}") == sha)
+                require(not deck.output(*git, "status", "--porcelain", "--untracked-files=all"))
+            else:
+                require(not declared)
+
+    def verify_locked(self, plan):
+        self._unspent()
+        require(self.raw == self._receipt())
+        a = self.approval
+        approved_build(deck, self.engine, a["m4"], a["m4"], a["tree"], a["tree"], ancestry=M3)
+        git = ("git", "--no-replace-objects", "-C", str(self.engine))
+        require(deck.output(*git, "rev-parse", a["reviewed_head"] + "^{tree}") == a["tree"])
+        require(deck.output(*git, "rev-parse", a["m4"] + "^2") == a["reviewed_head"])
+        deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m4"])
+        changed = deck.output(*git, "diff", "--name-only", M1, a["m4"]).splitlines()
+        require(changed and all(path.startswith("tools/bench/") for path in changed))
+        files = ("s5_stationary_cli.py", "s5_stationary_provider.py", "s5_stationary_backend.py",
+                 "s5_stationary_wire.py", "s5_stationary_mountinfo.py", "s5_stationary_podman.py",
+                 "s5_stationary_boundary.py", "s5_stationary.py", "s5_mount_fixture_cleanup.py",
+                 "s5_stationary_mount_fixture.py")
+        deck.driver_receipt(self.engine, a["m4"], self.engine / deck.ARD_PATH,
+                            {SCRIPT: self.engine / SCRIPT} |
+                            {f"tools/bench/{name}": self.engine / "tools/bench" / name for name in files})
+        private_parent(DECK_TEST_ROOT)
+        require(shutil.disk_usage(DECK_TEST_ROOT).free >= 5 * 1024**3)
+        self.args = SimpleNamespace(engine=self.engine, sha=a["m4"], lock=self.lock,
+                                    **{key: _path(a[key]) for key in ("fixture", "install", "store")})
+        self.live = _path(a["live"])
+        self.args.protected = [_path(path) for path in a["protected"]]
+        self.args.out = DECK_TEST_ROOT / ".s5-preflight-uncreated"
+        self._validate_existing_generation_paths()
+        require(self.live in self.args.protected)
+        self.conn = deck.connection()
+        deck.require_ac()
+        self._idle()
+        self._image()
+        build = self.engine / "build/linux-x64-bench"
+        self.cache, self.binary = build / "CMakeCache.txt", build / "arcanum-ce"
+        self.package = self.engine / "dist/bench" / a["m4"] / "ArcanumModern-linux-x64.zip"
+        self._build(full=True)
+        self._store()
+        deck.check_install_receipt(self.args.install, self.args.protected)
+        self.install_manifest = deck.tree_fingerprint(self.args.install, require_content=True)
+        deck.fixture_valid(self.args.fixture)
+        _, _, module, _, _ = deck.copies.fixture(self.args.fixture, guard.APPROVED_FIXTURE)
+        deck.copies.check_overlay(self.args.install, self.package, a["zip_sha256"])
+        deck.copies.approved_sources(self.args.install, module)
+
+        self.generation = Path(tempfile.mkdtemp(prefix="S5-mount-fixture-", dir=DECK_TEST_ROOT))
+        self.args.out = self.generation
+        _, paths, lock = self._validate_existing_generation_paths()
+        require(lock == self.lock and all(paths[key] == getattr(self.args, key) for key in paths))
+        self.case = self.generation / "positive"
+        self.case.mkdir(mode=0o700)
+        self.ids = capture_fixture_identity(DECK_TEST_ROOT, self.generation, self.case)
+        source = self.args.fixture / "modules"
+        original = strict_manifest(deck.copies, source)
+        self.live_before = strict_manifest(deck.copies, self.live)
+        shutil.copytree(source, self.case / "modules", symlinks=True)
+        require(original == strict_manifest(deck.copies, source)
+                == strict_manifest(deck.copies, self.case / "modules"))
+        (self.case / "scenario.txt").write_bytes(plan)
+        prepare_overlay(self.case)
+        fd = os.open(self.case / "engine.private.log", os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
+        self.writer = os.fdopen(fd, "wb")
+        self.reader = PrivateLog(self.case / "engine.private.log", self.max_log, clock=self.clock)
+        self.first = self.manifests()
+        require(self.first.source == original and self.first.live == self.live_before)
+        self.safe_facts = {"m4": a["m4"], "tree": a["tree"], "sdk_image_id": a["image_id"],
+                           "binary_sha256": a["binary_sha256"], "zip_sha256": a["zip_sha256"],
+                           "store_sha256": a["store_sha256"],
+                           "pack_manifest_sha256": a["pack_manifest_sha256"],
+                           "bench": True, "hd": True,
+                           "dependency_sources": {name: a["local_dependencies"].get(name, {}).get("sha", tag)
+                                                  for name, tag in DEPS.items()},
+                           "compiler": a["compiler"], "compiler_record_sha256": self.compiler_pin[1]}
+        return SimpleNamespace(sha=a["m4"], mode=(3440, 1440, a["refresh"]),
+                               tile=tuple(a["tile"]), origin=tuple(a["origin"]))
+
+    def _validate_existing_generation_paths(self):
+        # The existing guard expects a nonexistent output. Use a reserved,
+        # nonexistent child name as a path-check probe; also check disjointness
+        # of its actual parent generation against all roots.
+        args = self.args
+        inputs = {key: getattr(args, key) for key in ("engine", "fixture", "install", "store")}
+        all_inputs = tuple(inputs.values())
+        require(all(not guard.overlaps(left, right) for i, left in enumerate(all_inputs)
+                    for right in all_inputs[i + 1:]))
+        require(all(not guard.overlaps(args.out, path)
+                    for path in (*inputs.values(), args.lock, *args.protected)))
+        return guard.check_paths(args.out / ".uncreated", inputs, args.lock, args.protected)
+
+    def manifests(self):
+        return Snapshot(strict_manifest(deck.copies, self.args.fixture / "modules"),
+                        strict_manifest(deck.copies, self.case / "modules"),
+                        strict_manifest(deck.copies, self.live))
+
+    def prepare_owned(self, plan, deadline):
+        self.deadline = deadline
+        args = self.args
+        socket, auth = self.conn[1:3]
+        opts = checked_container_options(deck, args, self.case, self.package, self.conn,
+                                         self.approval["seed_map"])
+
+        def verify(doc, ident, token):
+            # The transport's exact ID/label/PID inspection precedes this callback.
+            # Capture only the ownership facts for later cleanup, even if a
+            # separate option or kernel mount check refuses the launch.
+            self.verified_container = ident, token
+            verify_owned_mounts(doc, ident=ident, token=token, label=guard.LABEL, args=args,
+                                run=self.case, snapshot=self.package, scenario_path=deck.SCENARIO_PATH,
+                                socket=socket, xauth=auth)
+            image = doc.get("Image")
+            require(type(image) is str and image.removeprefix("sha256:") == self.approval["image_id"][7:])
+
+        def bound_files(pid):
+            expected = []
+            for path in (self.package, self.case / "scenario.txt"):
+                with deck.copies.directory_fd(path.parent) as fd:
+                    info = os.stat(path.name, follow_symlinks=False, dir_fd=fd)
+                    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+                    expected.append((info.st_dev, info.st_ino))
+            require(process_readonly_file_identities(pid) == tuple(expected))
+
+        self.transport.prepare(opts, deadline=deadline, verify=verify, install=args.install, run=self.case,
+                               bound_files=bound_files)
+        self.transport.reverify_prepared(deadline)
+        self.prepared_proven = True
+
+    def reverify_locked(self, plan):
+        require(self.raw == self._receipt() and capture_fixture_identity(
+            DECK_TEST_ROOT, self.generation, self.case) == self.ids)
+        private_parent(DECK_TEST_ROOT)
+        deck.require_ac()
+        require(deck.connection() == self.conn)
+        self._idle()
+        self._image()
+        self._store()
+        require(self.manifests() == self.first
+                and deck.tree_fingerprint(self.args.install, require_content=True) == self.install_manifest
+                and deck.copies.blob(self.case / "scenario.txt", 1024) == plan)
+        self._build(full=False)
+
+    def claim(self, plan_hash):
+        self._unspent()
+        self.transport.reverify_prepared(self.deadline)
+        claim_in_state(self.state, self.args, plan_hash, deck, created=self._reserved)
+
+    def _reserved(self):
+        self.reserved = True
+
+    def start_verified_owned(self, plan, deadline):
+        require(self.reserved)
+        return self.transport.attach_prepared(log=self.writer, deadline=deadline)
+
+    @property
+    def preparation_retained(self):
+        return self.generation is not None and os.path.lexists(self.generation)
+
+    @property
+    def attached_child(self):
+        return self.transport.child
+
+    def wait_chunks(self, process, deadline):
+        yield from self.reader.until_exit(process, deadline)
+
+    def remaining_chunks(self, process):
+        yield from self.reader.trailing()
+
+    def terminal(self, process, deadline):
+        if process.poll() is not None:
+            return process.returncode, False
+        try:
+            return process.wait(timeout=max(0, deadline - self.clock())), False
+        except subprocess.TimeoutExpired:
+            return None, True
+
+    def stop_owned(self, process):
+        self.transport.stop()
+
+    def remove_owned_copy(self):
+        require(self.verified_container == (self.transport.owned.id, self.transport.owned.token))
+        require(self.transport.cleanup_attempted and not self.transport.cleanup_failed)
+        removal = RemovalReceipt(*self.verified_container, True, True, *self.ids)
+        recheck_container_absence(removal)
+        self._close_logs()
+        cleanup_owned_fixture(self.generation, self.case, removal=removal)
+        remove_empty_generation(DECK_TEST_ROOT, self.generation, generation_identity=self.ids[0])
+        return True
+
+    def _close_logs(self):
+        if self.reader is not None:
+            self.reader.close()
+        if self.writer is not None:
+            self.writer.close()
+
+    def discard_preparation(self):
+        try:
+            self.transport.stop()
+            # On uncertain or partial creation, keep the owned scratch private
+            # rather than invent a removal receipt and repair permissions.
+            if self.verified_container is not None:
+                require(self.first == self.manifests())
+                self.remove_owned_copy()
+        finally:
+            self._close_logs()

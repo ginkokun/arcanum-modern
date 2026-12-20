@@ -201,6 +201,8 @@ def run(backend: ControlBackend, prior_elapsed_ms: int | None) -> dict:
     except (Exception, KeyboardInterrupt):
         failed(Result.DRIVER_ERROR)
     finally:
+        if not attempted and getattr(backend, "reserved", False) is True:
+            r["reserved"] = attempted = True
         if attempted:
             if r["first_stop"] is not None:
                 try:
@@ -224,7 +226,7 @@ def run(backend: ControlBackend, prior_elapsed_ms: int | None) -> dict:
                     failed(Result.SIGNAL)
                 elif state.timed_out:
                     failed(Result.TIMEOUT)
-                elif state.exit_code != 0:
+                elif state.exit_code != 0 and (state.exit_code is not None or r["first_stop"] is None):
                     failed(Result.EXIT)
                 elif not r["teardown"] and r["first_stop"] is None:
                     failed(Result.PROTOCOL)
