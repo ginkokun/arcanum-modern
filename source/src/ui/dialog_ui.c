@@ -24,6 +24,9 @@
 #include "ui/tb_ui.h"
 #include "ui/wmap_ui.h"
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+void bench_scenario_dialog_started(int script, int64_t pc_obj, int64_t npc_obj);
+#endif
 #define MAX_ENTRIES 8
 
 typedef struct DialogUiEntry {
@@ -222,6 +225,9 @@ void dialog_ui_start_dialog(int64_t pc_obj, int64_t npc_obj, int script_num, int
             }
 
             dialog_ui_local_pc_dialog_active = true;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            bench_scenario_dialog_started(script_num, pc_obj, npc_obj);
+#endif
 
             if (!intgame_is_compact_interface()) {
                 sub_57CD60(pc_obj, npc_obj, str);

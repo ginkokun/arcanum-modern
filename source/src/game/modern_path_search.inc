@@ -59,29 +59,29 @@ static void path_trace_log(PathCreateInfo* info,int result,tig_duration_t elapse
     static Uint64 window;static int count;Uint64 now=SDL_GetTicks();
     if(now-window>=1000){window=now;count=0;}if(count++>=20)return;
 #ifdef ARC_BENCH_SCENARIO_LINUX
-    const char* current_log = "ArcanumModern/pathfinding.log";
-    const char* previous_log = "ArcanumModern/pathfinding.previous.log";
+    const int saved_errno = errno;
     const char* route_log = getenv("ARC_BENCH_ROUTE_PROBE");
-    if (route_log && !strcmp(route_log, "1")) {
-        current_log = "/private/route-diagnostics/pathfinding.log";
-        previous_log = "/private/route-diagnostics/pathfinding.previous.log";
-    }
+    const bool private_log = route_log && !strcmp(route_log, "1");
+    FILE* log = fopen(private_log ? "/private/route-diagnostics/pathfinding.log" : "ArcanumModern/pathfinding.log", "ab+");
 #else
-#define current_log "ArcanumModern/pathfinding.log"
-#define previous_log "ArcanumModern/pathfinding.previous.log"
+    int saved_errno=errno;FILE* log=fopen("ArcanumModern/pathfinding.log","ab+");
 #endif
-    int saved_errno = errno;
-    FILE* log = fopen(current_log, "ab+");
     if(log){
         fseek(log,0,SEEK_END);
         if(ftell(log)>=1024*1024){
             fclose(log);log=NULL;
-            if (remove(previous_log) == 0 || errno == ENOENT)
-                if (rename(current_log, previous_log) == 0)
-                    log = fopen(current_log, "ab");
-#ifndef ARC_BENCH_SCENARIO_LINUX
-#undef current_log
-#undef previous_log
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            if (private_log) {
+                if (remove("/private/route-diagnostics/pathfinding.previous.log") == 0 || errno == ENOENT)
+                    if (rename("/private/route-diagnostics/pathfinding.log", "/private/route-diagnostics/pathfinding.previous.log") == 0)
+                        log = fopen("/private/route-diagnostics/pathfinding.log", "ab");
+            } else {
+#endif
+            if(remove("ArcanumModern/pathfinding.previous.log")==0 || errno==ENOENT)
+                if(rename("ArcanumModern/pathfinding.log","ArcanumModern/pathfinding.previous.log")==0)
+                    log=fopen("ArcanumModern/pathfinding.log","ab");
+#ifdef ARC_BENCH_SCENARIO_LINUX
+            }
 #endif
         }
         if(log){

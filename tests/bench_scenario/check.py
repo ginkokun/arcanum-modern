@@ -162,6 +162,8 @@ static BenchPathTrace path_bench_trace_latest(void) { return (BenchPathTrace){0}
 static void path_bench_trace_end(void) {}
 static void fixture_trace_json(const BenchPathTrace* trace) { (void)trace; }
 static bool route_probe_valid_stop(const char* reason) { (void)reason; return false; }
+static const char* route_probe_state_reason(const RouteProbe* probe, const FixtureState* st)
+{ (void)probe; (void)st; return NULL; }
 typedef struct {
     uint64_t generation, requested, shown, incomplete, rejected, output, texture, pack, memory;
 } BenchScenarioCounts;

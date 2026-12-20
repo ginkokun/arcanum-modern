@@ -34,7 +34,7 @@ static struct {
     bool enabled, load_started, started, completed, phase_active, fixture_build, route_probe;
     const char* error;
     char sha[65];
-    uint64_t deadline, until, menu_generation;
+    uint64_t started_at, deadline, until, menu_generation;
     unsigned index;
     ScenarioSample before, base;
     ScenarioAlign align;
@@ -110,6 +110,7 @@ static bool scenario_begin(int argc, char** argv)
     scenario.fixture_build = fixture_mode != NULL;
     scenario.route_probe = probe_mode != NULL;
     uint64_t start = scenario_now();
+    scenario.started_at = start;
     scenario.deadline = start + UINT64_C(120000000000);
     if (!start)
         scenario.error = "monotonic_clock_unavailable";
@@ -156,7 +157,7 @@ static bool scenario_ok(void)
     else if (bench_scenario_interrupted())
         scenario.error = "unexpected_input_or_close";
     else if ((scenario.fixture_build || scenario.route_probe) && modern_autosave_bench_fixture_requested() && !scenario.error)
-        scenario.error = "fixture_autosave_requested";
+        scenario.error = scenario.route_probe ? "route_probe_autosave_requested" : "fixture_autosave_requested";
     else if ((!now || now >= scenario.deadline) && !scenario.error)
         scenario.error = "time_limit";
     return !scenario.error;
@@ -230,6 +231,17 @@ static bool scenario_before_load(void)
     scenario.menu_generation = scenario.before.graphics.generation;
     if (!scenario.fixture_build && !scenario.route_probe) scenario_emit_boundary("step_start", "load", &scenario.before);
     return true;
+}
+
+void bench_scenario_dialog_started(int script, int64_t pc_obj, int64_t npc_obj)
+{
+    if (!scenario.route_probe || !scenario.load_started) return;
+    const uint64_t now = scenario_now();
+    const uint64_t elapsed_ms = now >= scenario.started_at
+        ? (now - scenario.started_at) / UINT64_C(1000000)
+        : 0;
+    route_probe_dialog_record(script, obj_field_int64_get(pc_obj, OBJ_F_LOCATION),
+        obj_field_int64_get(npc_obj, OBJ_F_LOCATION), elapsed_ms);
 }
 
 /* Not a terminal receipt: teardown may itself fail after this breadcrumb. */
@@ -320,6 +332,21 @@ static bool scenario_tick(void)
     }
     ScenarioSample now;
     scenario_sample(&now);
+    FixtureState route_state;
+    if (scenario.route_probe) {
+        if (!fixture_state(&route_state)) {
+            scenario.error = "route_probe_wrong_owner";
+            return false;
+        }
+        // A ready term may also affect the graphics receipt; report the
+        // actual state blocker rather than its secondary graphics symptom.
+        scenario.error = route_probe_state_reason(&scenario.probe, &route_state);
+        if (scenario.error) return false;
+        if (now.scrolling) {
+            scenario.error = "route_probe_scrolling";
+            return false;
+        }
+    }
     if (!scenario.started) {
         if (!scenario_world_ok(&now)) {
             scenario.error = "invalid_gameplay_generation_zoom_or_hd";
@@ -335,16 +362,16 @@ static bool scenario_tick(void)
         return false;
     }
 
-    if (scenario.fixture_build || scenario.route_probe) {
+    if (scenario.route_probe) {
+        const char* problem = route_probe_step(&scenario.probe, &route_state, &now.graphics, scenario_now(), scenario.deadline, &scenario.completed);
+        if (!scenario.error) scenario.error = problem;
+        return !scenario.error && !scenario.completed;
+    }
+    if (scenario.fixture_build) {
         FixtureState state;
         if (!fixture_state(&state) || now.scrolling) {
             scenario.error = "fixture_wrong_owner_or_scrolling";
             return false;
-        }
-        if (scenario.route_probe) {
-            const char* problem = route_probe_step(&scenario.probe, &state, &now.graphics, scenario_now(), scenario.deadline, &scenario.completed);
-            if (!scenario.error) scenario.error = problem;
-            return !scenario.error && !scenario.completed;
         }
         const char* problem = fixture_build_step(&scenario.fixture, &state, scenario_now(), scenario.fixture_token,
             &scenario.completed);

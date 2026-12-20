@@ -247,6 +247,14 @@ comparisons and any permanent fixture pin are separately reviewed gates.
 
 ### Local S5 route probe (one observation, no save, not S5)
 
+Diagnostic stop reasons name the first blocked ready term (for example
+`route_probe_dialog` or `route_probe_follow_camera`) rather than combining
+them as an unsafe stop. A locally started dialog emits one `dialog_started`
+record: numeric script number, PC tile, NPC tile and elapsed milliseconds
+since scenario start. Dialogue text, object handles and script paths are
+never included in that record. A `teardown` record precedes cleanup; it
+does not by itself prove a clean exit.
+
 The corrected native ARC_BENCH probe runs only the fixed `load / still 3 /
 probe / end` plan in the owned fixture copy. It records four read-only
 ordinary previews in the declared order: `90228 84144`, `90228 84141`,

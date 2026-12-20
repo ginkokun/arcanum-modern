@@ -3,7 +3,6 @@
 #define _GNU_SOURCE
 #endif
 #endif
-
 #include "game/modern_autosave.h"
 #include <stdio.h>
 

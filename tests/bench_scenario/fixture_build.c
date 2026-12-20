@@ -40,6 +40,7 @@ typedef struct {
 static int scenario_condition, walk_goal, preview_ok = 1, save_ok = 1,
                                           save_count, walk_count, existing;
 static bool in_dialog, autosave, active_combat, selected, dead, blocked, autosave_request, input;
+static bool turn_based, tutorial, menu, world_map, teleport, in_reset, in_load, in_save, follow_camera, bad_updates;
 static int64_t actor_tile, origin_x, origin_y;
 static int actor_offset_x, order_effect;
 static bool invalid_view;
@@ -152,9 +153,9 @@ static bool combat_critter_is_combat_mode_active(int64_t obj)
     assert(obj == 1);
     return active_combat;
 }
-static bool combat_turn_based_is_active(void) { return false; }
+static bool combat_turn_based_is_active(void) { return turn_based; }
 static bool dialog_ui_is_local_pc_in_dialog(void) { return in_dialog; }
-static bool modern_tutorial_active(void) { return false; }
+static bool modern_tutorial_active(void) { return tutorial; }
 static bool modern_autosave_bench_busy(void) { return autosave; }
 static int64_t modern_party_selected(void) { return selected; }
 static bool sub_423300(int64_t obj, void* id)
@@ -162,18 +163,18 @@ static bool sub_423300(int64_t obj, void* id)
     assert(obj == 1 && id == NULL);
     return walk_goal;
 }
-static bool mainmenu_ui_is_active(void) { return false; }
-static bool wmap_ui_is_created(void) { return false; }
-static bool teleport_is_teleporting(void) { return false; }
-static bool gamelib_in_reset(void) { return false; }
-static bool gamelib_in_load(void) { return false; }
-static bool gamelib_in_save(void) { return false; }
-static bool modern_follow_camera_active(void) { return false; }
+static bool mainmenu_ui_is_active(void) { return menu; }
+static bool wmap_ui_is_created(void) { return world_map; }
+static bool teleport_is_teleporting(void) { return teleport; }
+static bool gamelib_in_reset(void) { return in_reset; }
+static bool gamelib_in_load(void) { return in_load; }
+static bool gamelib_in_save(void) { return in_save; }
+static bool modern_follow_camera_active(void) { return follow_camera; }
 static bool modern_combat_input_blocked(void) { return blocked; }
 static bool modern_autosave_bench_fixture_requested(void) { return autosave_request; }
 static bool bench_scenario_focus_lost(void) { return false; }
 static bool bench_scenario_interrupted(void) { return input; }
-static const char* modern_world_updates_error(void) { return ""; }
+static const char* modern_world_updates_error(void) { return bad_updates ? "test message (not logged)" : ""; }
 static void location_origin_get(int64_t* x, int64_t* y)
 {
     *x = origin_x;
@@ -247,6 +248,61 @@ static const char* tick(FixtureBuild* b, uint64_t ns, bool* completed)
     return fixture_build_step(b, &s, ns, token, completed);
 }
 
+static void readiness_cases(int64_t before, uint64_t sec)
+{
+    struct {
+        bool* blocker;
+        const char* reason;
+    } cases[] = {
+        { &in_dialog, "route_probe_dialog" },
+        { &active_combat, "route_probe_combat" },
+        { &turn_based, "route_probe_turn_based" },
+        { &tutorial, "route_probe_tutorial" },
+        { &autosave, "route_probe_autosave" },
+        { &selected, "route_probe_companion" },
+        { &menu, "route_probe_menu" },
+        { &world_map, "route_probe_world_map" },
+        { &teleport, "route_probe_teleport" },
+        { &in_reset, "route_probe_reset" },
+        { &in_load, "route_probe_load" },
+        { &in_save, "route_probe_save" },
+        { &follow_camera, "route_probe_follow_camera" },
+        { &blocked, "route_probe_combat_input" },
+        { &bad_updates, "route_probe_world_updates" },
+        { &dead, "route_probe_actor_unavailable" },
+        { &autosave_request, "route_probe_autosave_requested" },
+    };
+    state(before, 242860, -3487680, false);
+    RouteProbe probe = { .expected_map = 16 };
+    FixtureState snapshot;
+    bool complete = false;
+    const int orders = walk_count, saves = save_count;
+    for (size_t i = 0; i < SDL_arraysize(cases); ++i) {
+        *cases[i].blocker = true;
+        assert(fixture_state(&snapshot));
+        const char* reason = route_probe_step(&probe, &snapshot, &route_hd, sec, 120 * sec, &complete);
+        assert(reason && !strcmp(reason, cases[i].reason) && !route_probe_valid_stop(reason));
+        assert(!complete && !probe.phase && walk_count == orders && save_count == saves);
+        *cases[i].blocker = false;
+    }
+
+    scenario_condition = 1;
+    active_combat = true;
+    in_dialog = true;
+    assert(fixture_state(&snapshot));
+    assert(!strcmp(route_probe_state_reason(&probe, &snapshot), "route_probe_dialog"));
+    in_dialog = false;
+    assert(fixture_state(&snapshot));
+    assert(!strcmp(route_probe_state_reason(&probe, &snapshot), "route_probe_interface_mode"));
+    scenario_condition = 0;
+    active_combat = false;
+
+    probe.expected_map = 15;
+    assert(fixture_state(&snapshot));
+    assert(!strcmp(route_probe_state_reason(&probe, &snapshot), "route_probe_wrong_map"));
+    route_probe_dialog_record(17, LOCATION_MAKE(61, 62), LOCATION_MAKE(71, 72), 1234);
+}
+
 int main(void)
 {
     assert(!route_probe_occupied(route_probe_tiles[0]));
@@ -284,6 +340,7 @@ int main(void)
     const uint64_t sec = UINT64_C(1000000000);
     const int64_t before = LOCATION_MAKE(90226, 84176),
                   target = LOCATION_MAKE(90228, 84144);
+    readiness_cases(before, sec);
     FixtureBuild b = { .expected_map = 15 };
     bool completed = false;
     state(before, 242860, -3487680, false);
@@ -359,7 +416,7 @@ int main(void)
     assert(!scenario_fixture_parse((const unsigned char*)ROUTE_PROBE_SCENARIO, strlen(ROUTE_PROBE_SCENARIO), &plan));
     assert(!scenario_parse((const unsigned char*)ROUTE_PROBE_SCENARIO, strlen(ROUTE_PROBE_SCENARIO), &plan));
     scan_tiles = true;
-    assert(route_probe_valid_stop("route_probe_no_preview") && !route_probe_valid_stop("route_probe_unsafe"));
+    assert(route_probe_valid_stop("route_probe_no_preview") && !route_probe_valid_stop("route_probe_dialog"));
     const int previous_saves = save_count;
     for (refusals = 0; refusals <= 4; ++refusals) {
         RouteProbe probe = { .expected_map = 16 };
@@ -414,7 +471,7 @@ int main(void)
         autosave_request = true;
         assert(!strcmp(route_probe_step(&probe, &st, &route_hd, 6 * sec,
                            120 * sec, &completed),
-            "route_probe_unsafe"));
+            "route_probe_autosave_requested"));
         autosave_request = false;
         assert(!route_probe_step(&probe, &st, &route_hd, 6 * sec, 120 * sec,
                    &completed)

@@ -24,6 +24,9 @@ with tempfile.TemporaryDirectory(prefix="s5-fixture-no-assets-") as directory:
     print(native.stdout, end="")
     prefix = "ARC_ROUTE_PROBE "
     rows = [json.loads(line.removeprefix(prefix)) for line in native.stdout.splitlines() if line.startswith(prefix)]
+    start = [row for row in rows if row["event"] == "dialog_started"]
+    assert start == [{"event": "dialog_started", "script": 17, "pc_tile": [61, 62],
+                      "npc_tile": [71, 72], "elapsed_ms": 1234}]
     progress = [row for row in rows if row["event"] == "progress"]
     assert len(progress) == 64 * 4
     assert all(row["hd"] == [1, 1, 0, 0, 0, 0, 0, 0] for row in progress)
@@ -40,18 +43,21 @@ with tempfile.TemporaryDirectory(prefix="s5-fixture-no-assets-") as directory:
 """ + (SRC / "bench_scenario_crash.inc").read_text() + r"""
 int main(int argc, char **argv) {
     const struct rlimit disabled = {0, 0};
-    if (argc != 2 || setrlimit(RLIMIT_CORE, &disabled) != 0 || !scenario_crash_install()) return 2;
+    if ((argc != 2 && argc != 3) || setrlimit(RLIMIT_CORE, &disabled) != 0 || !scenario_crash_install()) return 2;
+    if (argc == 3 && close(STDERR_FILENO) != 0) return 2;
     (void)raise(atoi(argv[1]));
     return 3;
 }
 """)
-        subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror",
+        subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-O2", "-D_FORTIFY_SOURCE=2", "-Wall", "-Wextra", "-Werror",
                         str(source), "-o", str(binary)], check=True)
         for sig in (signal.SIGSEGV, signal.SIGBUS, signal.SIGILL, signal.SIGFPE):
             died = subprocess.run([binary, str(int(sig))], capture_output=True, text=True)
             assert died.returncode == -sig, died
             assert re.fullmatch(r"ARC_CRASH signal=0x[0-9a-f]+ fault=0x0+ ip=0x[0-9a-f]+ "
                                 r"sp=0x[0-9a-f]+ fp=0x[0-9a-f]+\n", died.stderr), died.stderr
+        no_stderr = subprocess.run([binary, str(int(signal.SIGSEGV)), "closed"], capture_output=True, text=True)
+        assert no_stderr.returncode == -signal.SIGSEGV and not no_stderr.stderr, no_stderr
 
     declined = [row for row in rows if row.get("result") == "refused"]
     assert len(declined) == 1

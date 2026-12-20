@@ -85,13 +85,31 @@ static void route_probe_progress(RouteProbe* probe, const FixtureState* s,
     fflush(stdout);
 }
 
+static const char* route_probe_state_reason(const RouteProbe* probe, const FixtureState* s)
+{
+    if (modern_autosave_bench_fixture_requested()) return "route_probe_autosave_requested";
+    if (s->not_ready) return s->not_ready;
+    if (s->map != probe->expected_map) return "route_probe_wrong_map";
+    return NULL;
+}
+
+static void route_probe_dialog_record(int script, int64_t pc_tile, int64_t npc_tile, uint64_t elapsed_ms)
+{
+    printf("ARC_ROUTE_PROBE {\"event\":\"dialog_started\",\"script\":%d,"
+           "\"pc_tile\":[%" PRId64 ",%" PRId64 "],\"npc_tile\":[%" PRId64 ",%" PRId64 "],"
+           "\"elapsed_ms\":%" PRIu64 "}\n",
+        script, LOCATION_GET_X(pc_tile), LOCATION_GET_Y(pc_tile),
+        LOCATION_GET_X(npc_tile), LOCATION_GET_Y(npc_tile), elapsed_ms);
+    fflush(stdout);
+}
+
 static const char* route_probe_step(RouteProbe* probe, const FixtureState* s,
     const BenchScenarioCounts* w, uint64_t now, uint64_t deadline,
     bool* completed)
 {
     if (!now || now >= deadline || now < probe->phase_at) return "route_probe_time_limit";
-    if (modern_autosave_bench_fixture_requested() || !s->ready || s->map != probe->expected_map)
-        return "route_probe_unsafe";
+    const char* reason = route_probe_state_reason(probe, s);
+    if (reason) return reason;
     if (probe->phase && !fixture_same_world(&probe->initial, s)) return "route_probe_world_drift";
     if (probe->phase == 0) {
         if (!fixture_stationary(s, s) || s->tile != LOCATION_MAKE((int64_t)FIXTURE_SEED_X, (int64_t)FIXTURE_SEED_Y)
@@ -122,9 +140,14 @@ static const char* route_probe_step(RouteProbe* probe, const FixtureState* s,
             fflush(stdout);
         }
         FixtureState rechecked;
-        if (!scenario_ok() || !scenario_mode() || !fixture_state(&rechecked) || !rechecked.ready || scroll_bench_active()
-            || !fixture_same_world(s, &rechecked) || !fixture_stationary(&probe->initial, &rechecked))
-            return "route_probe_unsafe_before_order";
+        if (!scenario_ok()) return "route_probe_interrupted";
+        if (!scenario_mode()) return "route_probe_display_changed";
+        if (!fixture_state(&rechecked)) return "route_probe_wrong_owner";
+        reason = route_probe_state_reason(probe, &rechecked);
+        if (reason) return reason;
+        if (scroll_bench_active()) return "route_probe_scrolling";
+        if (!fixture_same_world(s, &rechecked)) return "route_probe_world_drift";
+        if (!fixture_stationary(&probe->initial, &rechecked)) return "route_probe_start_drift";
         if (!probe->target) return "route_probe_no_preview";
         const uint64_t ordered_at = scenario_now();
         if (ordered_at < now || ordered_at >= deadline) return "route_probe_time_limit";

@@ -55,7 +55,31 @@ typedef struct {
     DateTime time;
     int map, mode, story, followers, offset_x, offset_y;
     bool alive, combat, turn_based, dialog, tutorial, autosave, companion, goal, ready;
+    const char* not_ready;
 } FixtureState;
+
+static const char* fixture_not_ready(const FixtureState* s)
+{
+    if (s->dialog) return "route_probe_dialog";
+    if (s->mode != INTGAME_MODE_MAIN) return "route_probe_interface_mode";
+    if (s->combat) return "route_probe_combat";
+    if (s->turn_based) return "route_probe_turn_based";
+    if (s->tutorial) return "route_probe_tutorial";
+    if (s->autosave) return "route_probe_autosave";
+    if (s->companion) return "route_probe_companion";
+    if (mainmenu_ui_is_active()) return "route_probe_menu";
+    if (wmap_ui_is_created()) return "route_probe_world_map";
+    if (teleport_is_teleporting()) return "route_probe_teleport";
+    if (gamelib_in_reset()) return "route_probe_reset";
+    if (gamelib_in_load()) return "route_probe_load";
+    if (gamelib_in_save()) return "route_probe_save";
+    if (modern_follow_camera_active()) return "route_probe_follow_camera";
+    if (modern_combat_input_blocked()) return "route_probe_combat_input";
+    if (*modern_world_updates_error()) return "route_probe_world_updates";
+    if (!s->alive) return "route_probe_actor_unavailable";
+    if (s->map <= 0) return "route_probe_wrong_map";
+    return NULL;
+}
 
 static bool fixture_state(FixtureState* s)
 {
@@ -82,12 +106,8 @@ static bool fixture_state(FixtureState* s)
     s->autosave = modern_autosave_bench_busy();
     s->companion = modern_party_selected() != OBJ_HANDLE_NULL;
     s->goal = sub_423300(s->actor, NULL);
-    s->ready = s->alive && s->map > 0 && s->mode == INTGAME_MODE_MAIN
-        && !s->combat && !s->turn_based && !s->dialog && !s->tutorial && !s->autosave && !s->companion
-        && !mainmenu_ui_is_active() && !wmap_ui_is_created() && !teleport_is_teleporting()
-        && !gamelib_in_reset() && !gamelib_in_load() && !gamelib_in_save()
-        && !modern_follow_camera_active() && !modern_combat_input_blocked()
-        && !*modern_world_updates_error();
+    s->not_ready = fixture_not_ready(s);
+    s->ready = s->not_ready == NULL;
     location_origin_get(&s->origin_x, &s->origin_y);
     return true;
 }

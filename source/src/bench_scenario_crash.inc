@@ -51,7 +51,9 @@ static void scenario_crash_report(int signum, siginfo_t* info, void* context)
     end = scenario_crash_text(end, " fp=");
     end = scenario_crash_hex(end, fp);
     *end++ = '\n';
-    (void)write(STDERR_FILENO, line, (size_t)(end - line));
+    const ssize_t written = write(STDERR_FILENO, line, (size_t)(end - line));
+    // Best effort: a short write or error does not delay the fatal signal.
+    (void)written;
     /* SA_RESETHAND has restored the default for this signal. The current
      * signal is deferred until returning; raise preserves its signal exit. */
     if (raise(signum) != 0) _exit(128 + signum);
