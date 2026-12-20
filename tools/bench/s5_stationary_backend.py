@@ -7,7 +7,7 @@ import json
 import re
 import time
 
-from s5_stationary import Blocked, Cleanup, Result, Terminal, native_plan
+from s5_stationary import Blocked, Cleanup, Event, Notice, Result, Term, Terminal, native_plan
 from s5_stationary_wire import NativeProtocol, pairs
 
 FATAL = re.compile(rb"ARC_CRASH signal=0x([0-9a-f]{8,16}) fault=0x[0-9a-f]{8,16} "
@@ -104,6 +104,9 @@ class OwnedStationary:
         self.abort_requested = False
         self.native_teardown_observed = False
         self.trailing_protocol_error = False
+        self.preparation_started = False
+        self.expected_position = None
+        self.reserved = False
 
     def _time(self):
         if self.clock() >= self.deadline:
@@ -113,6 +116,7 @@ class OwnedStationary:
     def preflight(self):
         self._time()
         self.stack.enter_context(self.io.locked())
+        self.preparation_started = True
         verified = self.io.verify_locked(self.plan)
         self.baseline = self.io.manifests()
         if (type(self.baseline) is not Snapshot or self.baseline.source != self.baseline.copy
@@ -120,11 +124,19 @@ class OwnedStationary:
             raise Blocked(Result.PREFLIGHT)
         self.observation = Observation(NativeProtocol(verified.sha, self.prior, verified.mode),
                                        max_log=self.io.max_log, max_line=self.io.max_line)
+        if hasattr(verified, "tile") and hasattr(verified, "origin"):
+            self.expected_position = (verified.tile, verified.origin)
+        self.io.prepare_owned(self.plan, self.deadline)
 
     def claim(self):
         self._time()
         self.io.reverify_locked(self.plan)
-        self.io.claim(sha256(self.plan).hexdigest())
+        try:
+            self.io.claim(sha256(self.plan).hexdigest())
+            self.reserved = True
+        except BaseException:
+            self.reserved = self.io.reserved
+            raise
 
     def launch_stationary(self, slices_ms):
         if self.plan != ("load\n"+"".join(f"still {n//1000}\n" for n in slices_ms)+"end\n").encode("ascii"):
@@ -132,13 +144,23 @@ class OwnedStationary:
         self._time()
         # Last byte and settings verification before the one launch.
         self.io.reverify_locked(self.plan)
-        self.process = self.io.start_verified_owned(self.plan, self.deadline)
+        try:
+            self.process = self.io.start_verified_owned(self.plan, self.deadline)
+        except BaseException:
+            self.process = getattr(self.io, "attached_child", None)
+            raise
 
     def notices(self):
         try:
             for chunk in self.io.wait_chunks(self.process, self.deadline):
                 self._time()
-                yield from self.observation.feed(chunk)
+                for notice in self.observation.feed(chunk):
+                    if (self.expected_position is not None and notice.event is Event.READY
+                            and (notice.tile, notice.origin) != self.expected_position):
+                        yield Notice(Event.VIOLATION, notice.elapsed_ms,
+                                     Term.TILE if notice.tile != self.expected_position[0] else Term.ORIGIN)
+                        return
+                    yield notice
             self.observation.finish()
         except TimeoutError:
             self.timed_out = True
@@ -200,4 +222,8 @@ class OwnedStationary:
             self.release()
 
     def release(self):
-        self.stack.close()
+        try:
+            if self.preparation_started and not self.reserved:
+                self.io.discard_preparation()
+        finally:
+            self.stack.close()

@@ -28,6 +28,7 @@ def line(kind, **updates):
 class Transport:
     max_log=64*1024*1024
     max_line=16*1024
+    reserved=False
 
     def __init__(self, chunks=None, last=None, end=(0,False)):
         self.calls=[]
@@ -55,6 +56,12 @@ class Transport:
 
     def reverify_locked(self, plan):
         self.calls.append("reverify")
+
+    def prepare_owned(self, plan, deadline):
+        self.calls.append("prepare")
+
+    def discard_preparation(self):
+        self.calls.append("discard")
 
     def claim(self, plan_hash):
         self.calls.append("claim")
@@ -91,7 +98,7 @@ class Backend(unittest.TestCase):
         data=b"".join(line(k) for k in NATIVE)
         fake=Transport(chunks=[data[:70],data[70:195],data[195:]])
         self.assertEqual(execute(fake)["result"], Result.PASS)
-        self.assertEqual(fake.calls,["lock","verify","manifest","reverify","claim","reverify","start",
+        self.assertEqual(fake.calls,["lock","verify","manifest","prepare","reverify","claim","reverify","start",
                          "terminal",("stop","only-owned fake"),"manifest","remove","release"])
 
     def test_first_violation_then_native_fatal_keeps_both_without_addresses(self):

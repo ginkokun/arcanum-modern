@@ -233,7 +233,7 @@ class Podman(unittest.TestCase):
             seen.append("declared")
 
         default_reports = [doc(), doc(), doc(active=True)]
-        default_readings = [(50, "mountinfo", (4, 12)), (50, None, None), (50, None, None)]
+        default_readings = [(50, "mountinfo", (4, 12))] * 2 + [(50, None, None)] * 2
         owned_rows = iter([(4, 12)] * 2 if owned_changes is None else owned_changes)
         report_rows = iter(default_reports if reports is None else reports(doc))
         process_rows = iter(default_readings if readings is None else readings)
@@ -248,17 +248,33 @@ class Podman(unittest.TestCase):
         t, kw, child, seen = self._transport()
         with patch("s5_stationary_podman.verify_mountinfo") as kernel:
             self.assertIs(t.launch([], **kw), child)
-        kernel.assert_called_once()
+        self.assertEqual(kernel.call_count, 2)
         self.assertEqual(kernel.call_args.args, ("mountinfo",))
         self.assertEqual(kernel.call_args.kwargs["run"], Path("/owned"))
         self.assertEqual(kernel.call_args.kwargs["install"], Path("/test"))
         self.assertEqual(seen, ["create", "init", "inspect", "declared", "table", "inspect",
-                                "stat", "attach", "inspect", "stat"])
+                                "declared", "table", "stat", "attach", "inspect", "stat"])
+
+    def test_initialized_pid_or_mount_changed_after_external_reservation_never_attaches(self):
+        for kind, build in {
+            "pid": dict(reports=lambda row: [row(), row(pid=235)]),
+            "start": dict(readings=[(50, "mountinfo", (4, 12)), (51, "mountinfo", (4, 12))]),
+            "mount": dict(readings=[(50, "mountinfo", (4, 12)), (50, "changed", (4, 12))]),
+        }.items():
+            with self.subTest(kind=kind), patch("s5_stationary_podman.verify_mountinfo"):
+                t, kw, _, seen = self._transport(**build)
+                log = kw.pop("log")
+                t.prepare([], **kw)
+                seen.append("reservation")
+                with self.assertRaises(Blocked):
+                    t.attach_prepared(log=log, deadline=kw["deadline"])
+                self.assertNotIn("attach", seen)
+                self.assertLess(seen.index("reservation"), seen.index("cleanup"))
 
     def test_wait_for_owned_attach_to_start(self):
         t, kw, child, seen = self._transport(
             reports=lambda row: [row(), row(), row(), row(active=True)],
-            readings=[(50, "mountinfo", (4, 12)), (50, None, None), (50, None, None), (50, None, None)])
+            readings=[(50, "mountinfo", (4, 12))]*2 + [(50, None, None)]*3)
         with patch("s5_stationary_podman.verify_mountinfo"):
             self.assertIs(t.launch([], **kw), child)
         self.assertEqual(seen[-5:], ["attach", "inspect", "stat", "inspect", "stat"])
@@ -300,7 +316,7 @@ class Podman(unittest.TestCase):
     def test_stop_if_running_process_identity_changes(self):
         cases = {
             "pid_changed": dict(reports=lambda row: [row(), row(), row(pid=235, active=True)]),
-            "pid_reused": dict(readings=[(50, "mountinfo", (4, 12)), (50, None, None), (51, None, None)]),
+            "pid_reused": dict(readings=[(50, "mountinfo", (4, 12))]*2 + [(50, None, None), (51, None, None)]),
             "owned_id_no_longer_valid": dict(reports=lambda row: [row(), row(), row(active=True, token="else")]),
         }
         for kind, build in cases.items():

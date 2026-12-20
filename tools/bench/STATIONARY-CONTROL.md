@@ -37,40 +37,72 @@ asset-free fixture validates isolation without a game, saves, input or replay.
   stop codes fail closed numerically. A fatal signal and failed cleanup
   are separate facts. On an unexpected or unsafe transition ask only
   ownership-scoped abort; never ask for normal quit through key injection.
-- Actual backend still required: reviewed, bounded line streaming, native
-  timeout/fatal parser, ownership-checked stop only, durable canonical-ledger
-  integration, bundle provenance including tool receipt, approved exact
-  fixture/report targets and live-save roots, full pre-/post-manifests and
-  verified copy cleanup. The stationary-only argv pins :O upper/work below
-  the owned run, read-only rootfs and bounded tmpfs. Real Deck support and
-  write topology have not yet been validated. No future approval or gates are inferred here.
-  PoC has no backend that can open a game. Validate write isolation under the
-  chosen Podman overlay storage as a prerequisite; the old :O alone does not
-  prove copied game writes stay in the owned host run directory.
+- M4 connects the reviewed bounded private log reader, ownership-checked stop,
+  durable canonical ledger, tracked bundle provenance, exact approved scope,
+  and strict pre/post manifests. The argv pins owned upper/work directories,
+  read-only rootfs and bounded tmpfs. The tracked no-game verification must
+  demonstrate this topology on the actual device before admission. Generic
+  `:O` alone does not establish copy isolation.
 
 Tests: from repo tools/bench, run
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary
 
-## Source integration and hard stop
+## M4 local admission and one attempt
 
-The lifecycle now has a transport-independent owned backend, a bounded private
-byte-stream decoder, and an existing OwnedContainer adapter. All are exercised
-with authored fakes, not by opening a game or invoking Podman. The staging
-command can report the numeric plan and hash, but --launch deliberately returns
-blocked. Enabling it requires connecting an independently validated local
-provider to the existing runner, not removing that block.
+The tracked launch command runs only from the exact clean merged M4 checkout
+on the Deck. It takes no scope, path, SHA, approval, timing, or force switch:
 
-In particular, after separate authorization and before any game or attempt
-consumption, use one disposable, authored no-game rootless overlay fixture on
-the actual Deck to prove that Podman can positively report the exact owned
-game-upper and game-work, image root is read-only, extra mounts are absent,
-base read-only content remains unchanged, and the sole writable save bind is the
-owned copy. If the local Podman inspect contract omits those semantics, a future
-provider must verify them through a supported connection before attach; no
-generic :O or old route fallback. Also pin the local source seed/live-save root
-manifests, current-signed scope and exact merged binary and CI receipt, and
-validate the owned cleanup path before enabling. No code here signs off any
-physical result or consumes the one-time launch.
+```sh
+python3 -B tools/bench/s5_stationary_cli.py --launch
+```
+
+Without a complete, verified local provider it prints a numeric refusal. The
+read-only `--show-plan` is separate and is not an approval or a test result.
+
+The independent operator writes a **private** mode-0400, single-link JSON
+`.s5-stationary-m4-approval.json` in the canonical state directory next to
+`heavy.lock`, only after personally checking every fact. Do not copy it to Git
+or chat. This uses the existing same-UID local operator trust boundary: the
+receipt is not a signature, and cannot prove review independence to another
+party. Do not generate it from the launch command or from user-supplied flags.
+
+Required exact JSON keys:
+
+| Fields | Evidence recorded privately |
+| --- | --- |
+| `m4`, `reviewed_head`, `tree` | Full Git SHA, full independently approved PR head, exact reviewed tree. Head must be the second parent of the two-parent M4 merge. |
+| `checks`, `review`, `review_model` | Object with exactly `linux`, `hd-sanitizers`, `changed-format` keys, each a positive verified CI run ID. Review is the independent receipt identifier (ASCII alphanumeric, hyphen or underscore). Model is `Astra 6.3 High` or permitted fallback `Astra 6.2 High`. |
+| `no_game` | Verified tracked fixture on the Deck with exact `sha` = M4, `positive`, `negative`, `cleanup` all true, and nonnegative numeric `tmp_entries`. Confirm both flushed stdout records, exact SHA, exit zero and no retained fixture. |
+| `fixture`, `install`, `store`, `live`, `protected` | Canonical device-only absolute paths. `protected` must include the approved live save directory and protected original installation source. |
+| `prior_elapsed_ms`, `seed_map`, `tile`, `origin`, `refresh` | Approved private spent-run elapsed value or null only if unavailable (existing 60-second phase limit); exact approved seed map, two integer coordinates each, and approved refresh for 3440×1440. |
+| `image_id`, `compiler`, `cache_sha256`, `binary_sha256`, `zip_sha256` | SDK image ID including `sha256:`, CMake C compiler ID and version (e.g. `GNU 11.4.0`), and SHA-256 of CMakeCache.txt, the exact executable, and exact bench ZIP. |
+| `local_dependencies`, `default_cache_absent` | With unset override and absent default SDK cache, record empty object and true. Otherwise record each used local override as `FPATTERN`, `SDL3`, `SDL3_MIXER`, or `ZLIB` → object with canonical `path` and approved pinned `sha`. Checkout must match pinned tag and be clean. The boolean records the actual observed SDK default-cache state. |
+| `store_sha256`, `pack_manifest_sha256` | Existing Deck store metadata fingerprint and the SHA-256 of the approved active HD manifest. |
+
+Exact build: use `tools/deck/bench-package.sh` in the existing Deck SDK, not a
+kept CI artifact. Check default dependency-cache absence in the build
+container, or verify each used local pin there. Capture the compiler, flags,
+and both SHA-256 digests. The driver validates CMake Bench and HD both ON,
+fixed configuration, packaged file inventory and executable, and exact
+SDK image; the operator remains responsible for confirming the build took
+place in that SDK and that CI on the exact head passed.
+
+Under the existing exclusive lock the command verifies receipt and true
+checkout, approved inputs, path separation, local AC/display/idle state,
+stages the exact copy, and proves same-owner kernel mount isolation on the
+fully initialized (not running) owned container. Only then it reserves via
+an exclusive durable marker. After reservation it performs only checks:
+no restaging, rebuilding or replacement. The same full ID/label, PID and
+start time, mounts, effective ZIP/plan bind identities, binary and ZIP
+hashes, prior inputs and settings must still match. Any post-reservation
+failure consumes the attempt without permitting a retry, even if the game
+never started. A refusal with uncertain ownership retains private scratch;
+never repair permissions or delete such a directory by hand based on absence
+alone. A changed copy also remains local and quarantined. The numeric result
+and first stop remain separate from process evidence: `attach_attempted` says
+the attach subprocess was attempted; `launch` is true only after verified
+running, false when no attach was attempted, or null when attach was attempted
+but the same owned running process could not be confirmed.
 
 No pathfinding log is available or expected in this no-order control:
 the read-only root intentionally has no writable `/private/route-diagnostics`
@@ -84,7 +116,7 @@ Tests from `tools/bench` (authored fixtures, no Podman or game):
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire \
   test_s5_stationary_boundary test_s5_stationary_backend test_s5_stationary_podman \
   test_s5_stationary_mountinfo test_s5_stationary_mount_fixture \
-  test_s5_mount_fixture_cleanup test_s5_mount_fixture_history
+  test_s5_mount_fixture_cleanup test_s5_mount_fixture_history test_s5_stationary_provider
 ```
 
 Deck Linux CI also runs the isolation and fixture mocks through its existing
@@ -110,12 +142,12 @@ spelling. Acceptance requires both the declaration and effective checks.
 These were prerequisite observations, not a successful no-game fixture run
 of a reviewed M2 driver. Such a fixture must also record the number of
 entries in `/tmp` at command start as an observation, without a new launch
-criterion based on that count. From the clean M3 checkout after independent
+criterion based on that count. From the clean M4 checkout after independent
 review and green checks, the tracked no-game verification entry point is:
 
 ```sh
 python3 -B tools/bench/s5_stationary_mount_fixture.py \
-  --scratch-parent <owned-Deck-test-directory> --sha <M3> --reviewed-tree <tree>
+  --scratch-parent <owned-Deck-test-directory> --sha <M4> --reviewed-tree <tree>
 ```
 
 The scratch parent must be the pinned, owned Deck test directory on the
@@ -124,8 +156,7 @@ before staging. It uses only freshly authored data and a fixed harmless command.
 Success requires
 a verified overlay, an upper-only write with the synthetic lower unchanged, and
 refusal of the wrong-upper case before attach. It does not reserve a game
-attempt or prove a real game launch is available. The tracked game provider is
-still unwired and `--launch` remains blocked.
+attempt or prove a real game launch is available. The game command stays blocked without the independent local M4 admission and all live checks.
 
 ## Fixture evidence and cleanup
 

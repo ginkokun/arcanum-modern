@@ -26,7 +26,7 @@ def locked_state(deck, args):
         yield state
 
 
-def claim_in_state(state, args, expected_hash, deck):
+def claim_in_state(state, args, expected_hash, deck, *, created=lambda: None):
     """Reserve after locked preflight and final package/store check. Never reset."""
     marker = args.lock.with_name(CONTROL_RECEIPT)
     roots = (args.engine, args.install, args.fixture, args.store, args.out,
@@ -37,18 +37,45 @@ def claim_in_state(state, args, expected_hash, deck):
     require(re.fullmatch(r"[a-f0-9]{64}", expected_hash) and re.fullmatch(r"[a-f0-9]{40}", args.sha))
     st = os.fstat(state)
     require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and st.st_mode & 0o022 == 0)
+    id_pin = (args.lock.parent.stat().st_dev, args.lock.parent.stat().st_ino)
+    require(id_pin == (st.st_dev, st.st_ino))
+    # A previous marker is not a reservation made by this run.
     try:
-        id_pin = (args.lock.parent.stat().st_dev, args.lock.parent.stat().st_ino)
-        require(id_pin == (st.st_dev, st.st_ino))
+        os.stat(CONTROL_RECEIPT, dir_fd=state, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        raise Blocked(Result.PREFLIGHT)
+    fd = None
+    try:
         fd = os.open(CONTROL_RECEIPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=state)
-        with os.fdopen(fd, "wb") as stream:
+        created()  # Mark spent before fdopen, writing, or either fsync.
+        with os.fdopen(fd, "wb", closefd=False) as stream:
             stream.write(f"{args.sha} {expected_hash}\n".encode("ascii"))
             stream.flush()
             os.fsync(stream.fileno())
         os.fsync(state)
-    except OSError:
+    except FileExistsError:
         raise Blocked(Result.PREFLIGHT) from None
+    except BaseException as error:
+        # Even if an asynchronous exception came after the kernel created
+        # the file but before Python stored the fd, account for the marker.
+        # This runs under the same canonical lock and never unlinks it.
+        try:
+            os.stat(CONTROL_RECEIPT, dir_fd=state, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            created()  # Unknown marker state after a failed exclusive create: fail closed.
+        else:
+            created()
+        if isinstance(error, OSError):
+            raise Blocked(Result.PREFLIGHT) from None
+        raise
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def strict_manifest(copies, root):

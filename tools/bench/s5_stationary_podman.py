@@ -240,6 +240,28 @@ def process_snapshot(pid, *, with_mounts):
         raise Blocked(Result.PREFLIGHT) from None
 
 
+def process_readonly_file_identities(pid):
+    """Report only the two fixed, no-follow staged file bindings."""
+    try:
+        with ExitStack() as stack:
+            proc = os.open(f"/proc/{pid}", DIR_FLAGS)
+            stack.callback(os.close, proc)
+            root = os.open("root", os.O_RDONLY | os.O_DIRECTORY, dir_fd=proc)
+            stack.callback(os.close, root)
+            run = os.open("run", DIR_FLAGS, dir_fd=root)
+            stack.callback(os.close, run)
+            entries = []
+            for name in ("candidate.zip", "bench-scenario"):
+                fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=run)
+                stack.callback(os.close, fd)
+                st = os.fstat(fd)
+                require(stat.S_ISREG(st.st_mode))
+                entries.append((st.st_dev, st.st_ino))
+            return tuple(entries)
+    except OSError:
+        raise Blocked(Result.PREFLIGHT) from None
+
+
 class RootlessOwnedTransport:
     """Initialise and verify a single owned process before attaching to it."""
 
@@ -250,6 +272,9 @@ class RootlessOwnedTransport:
         self.read_owned_modules = read_owned_modules
         self.owned = guard.OwnedContainer()
         self.child = None
+        self.attach_attempted = False
+        self.running_confirmed = False
+        self.prepared = None
         self.cleanup_attempted = False
         self.cleanup_failed = False
 
@@ -278,7 +303,7 @@ class RootlessOwnedTransport:
                 and type(pid) is int and pid > 0)
         return doc, state, pid
 
-    def launch(self, argv, *, log, deadline, verify, install, run):
+    def prepare(self, argv, *, deadline, verify, install, run, bound_files=None):
         require(self.child is None and not self.owned.attempted and not self.cleanup_attempted
                 and self.clock() < deadline)
         try:
@@ -295,16 +320,43 @@ class RootlessOwnedTransport:
                     and type(modules) is tuple and len(modules) == 2 and modules == owned_modules)
             verify_mountinfo(table, run=run, install=install, runtime_writable=DECK_RUNTIME_WRITABLE,
                              modules_identity=modules)
-            _, state, ready_pid = self._inspect(deadline, ident)
-            require(ready_pid == pid and state.get("Status") == "initialized"
-                    and state.get("Running") is False)
-            require(self.read_process(pid, with_mounts=False) == (start, None, None)
-                    and self.read_owned_modules(run) == owned_modules and self.clock() < deadline)
+            self.prepared = (ident, pid, start, owned_modules, table, verify, install, run, bound_files)
+        except (Exception, KeyboardInterrupt):
+            try:
+                self.stop()
+            except (Exception, KeyboardInterrupt):
+                # Cleanup status is latched separately; preserve the first failure.
+                pass
+            raise
+
+    def reverify_prepared(self, deadline):
+        require(self.prepared is not None and not self.attach_attempted and not self.cleanup_attempted)
+        ident, pid, start, owned_modules, table, verify, install, run, bound_files = self.prepared
+        doc, state, ready_pid = self._inspect(deadline, ident)
+        require(ident == self.owned.id and ready_pid == pid
+                and state.get("Status") == "initialized" and state.get("Running") is False)
+        verify(doc, ident, self.owned.token)
+        current_start, current_table, modules = self.read_process(pid, with_mounts=True)
+        require((current_start, current_table, modules) == (start, table, owned_modules))
+        require(self.read_owned_modules(run) == owned_modules)
+        verify_mountinfo(current_table, run=run, install=install,
+                         runtime_writable=DECK_RUNTIME_WRITABLE, modules_identity=modules)
+        if bound_files is not None:
+            bound_files(pid)
+        require(self.read_process(pid, with_mounts=False) == (start, None, None)
+                and self.clock() < deadline)
+
+    def attach_prepared(self, *, log, deadline):
+        try:
+            self.reverify_prepared(deadline)
+            ident, pid, start, *_ = self.prepared
+            self.attach_attempted = True
             self.child = self.guard.attach_podman(ident, log)
             while True:
                 _, state, active_pid = self._inspect(deadline, ident)
                 require(active_pid == pid and self.read_process(pid, with_mounts=False) == (start, None, None))
                 if state.get("Status") == "running" and state.get("Running") is True:
+                    self.running_confirmed = True
                     return self.child
                 require(state.get("Status") == "initialized" and state.get("Running") is False
                         and self.child.poll() is None)
@@ -316,6 +368,11 @@ class RootlessOwnedTransport:
                 # Cleanup status is latched separately; preserve the first failure.
                 pass
             raise
+
+    def launch(self, argv, *, log, deadline, verify, install, run):
+        """Existing no-game fixture convenience; gameplay reserves between stages."""
+        self.prepare(argv, deadline=deadline, verify=verify, install=install, run=run)
+        return self.attach_prepared(log=log, deadline=deadline)
 
     def stop(self):
         if self.cleanup_failed:
