@@ -400,15 +400,28 @@ class CollectorTests(ProviderFixture):
 
     def test_deadline_progress_before_explicit_native_timeout_remains_e(self):
         order_ms = moving()[-1].elapsed_ms
-        at_limit = order_ms + 60000
-        events = moving() + (Event(Step.PROGRESS, at_limit, (3, 3)),
-                             Event(Step.STOP, at_limit, Stop.WALK_TIMEOUT),
-                             Event(Step.END, at_limit + 1, OBSERVER_STOP))
         with self.reserved() as (provider, ticket):
-            proof = self.closure(ticket, end_ms=events[-1].elapsed_ms)
-            result = collect(provider, ticket, events, proof)
-            self.assertEqual((result.outcome, result.reason), ("E", Stop.WALK_TIMEOUT))
-            self.assertFalse(fixture_admissible(result.final))
+            for elapsed in (60000, 60001, 61000):
+                with self.subTest(walk_ms=elapsed):
+                    late = order_ms + elapsed
+                    events = moving() + (Event(Step.PROGRESS, late, END_TILE),
+                                         Event(Step.STOP, late, Stop.WALK_TIMEOUT),
+                                         Event(Step.END, late + 1, OBSERVER_STOP))
+                    proof = self.closure(ticket, end_ms=events[-1].elapsed_ms)
+                    result = collect(provider, ticket, events, proof)
+                    self.assertEqual((result.outcome, result.reason), ("E", Stop.WALK_TIMEOUT))
+                    self.assertFalse(fixture_admissible(result.final))
+                    # An apparent in-time arrival after a later observation
+                    # has a backwards clock; a late arrival itself is also not A.
+                    for arrival in (order_ms + 59999, late):
+                        false_a = events[:-2] + (
+                            Event(Step.ARRIVAL, arrival, Arrival(END_TILE, (0, 0), False)),
+                            packet(observed()), Event(Step.STILL, late + 3000, 3),
+                            Event(Step.END, late + 3001, OBSERVER_END))
+                        own = self.closure(ticket, end_ms=false_a[-1].elapsed_ms)
+                        row = collect(provider, ticket, false_a, own)
+                        self.assertEqual(row.outcome, "F")
+                        self.assertFalse(fixture_admissible(row.final))
 
     def test_unknown_sequence_timing_or_bad_wire_fails_closed(self):
         valid = completed()
