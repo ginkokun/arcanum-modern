@@ -74,7 +74,7 @@ if __name__ == "__main__":
         [sys.executable, "-B", "-m", "unittest",
          "test_s5_stationary_mountinfo", "test_s5_stationary_podman",
          "test_s5_stationary_mount_fixture", "test_s5_mount_fixture_cleanup",
-         "test_s5_mount_fixture_history", "test_s5_stationary_backend",
+         "test_s5_mount_fixture_history", "test_s5_stationary_history", "test_s5_stationary_backend",
          "test_s5_stationary_provider", "test_s5_stationary_kernel_whiteout"],
         cwd=Path(__file__).resolve().parent, check=True,
     )
