@@ -117,7 +117,10 @@ python3 -B tools/bench/s5_stationary_mount_fixture.py \
   --scratch-parent <owned-Deck-test-directory> --sha <M2> --reviewed-tree <tree>
 ```
 
-It uses only freshly authored data and a fixed harmless command. Success requires
+The scratch parent must be the pinned, owned Deck test directory on the
+expected external ext4 mount. Other directories and SD/MMC storage are refused
+before staging. It uses only freshly authored data and a fixed harmless command.
+Success requires
 a verified overlay, an upper-only write with the synthetic lower unchanged, and
 refusal of the wrong-upper case before attach. It does not reserve a game
 attempt or prove a real game launch is available. The tracked game provider is
