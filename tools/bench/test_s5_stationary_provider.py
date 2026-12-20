@@ -1,4 +1,4 @@
-"""Authored-only M10 entry point, reservation, and content binding tests."""
+"""Authored-only M11 entry point, reservation, and content binding tests."""
 from contextlib import contextmanager, redirect_stdout
 from hashlib import sha256
 import io
@@ -11,12 +11,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from s5_mount_fixture_cleanup import cleanup_owned_fixture
 from s5_stationary import Blocked, Result
 from s5_stationary_backend import Snapshot
 from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity, claim_in_state
 from s5_stationary_cli import main
 from s5_stationary_provider import (
-    ADMISSION, DEPS, FLAGS, DeckStationaryProvider, M10_BASE, PRIVATE_EVIDENCE, parse_admission,
+    ADMISSION, DEPS, FLAGS, DeckStationaryProvider, M11_BASE, PRIVATE_EVIDENCE, parse_admission,
 )
 from s5_stationary_mount_fixture import capture_fixture_identity
 import test_s5_stationary_copy_classification as authored_copy
@@ -54,7 +55,7 @@ class Authored(Transport):
         if (self.path / CONTROL_RECEIPT).exists():
             raise Blocked(Result.PREFLIGHT)
         verified = super().verify_locked(plan)
-        self.safe_facts = {"m10": verified.sha}
+        self.safe_facts = {"m11": verified.sha}
         return verified
 
     def prepare_owned(self, plan, deadline):
@@ -190,7 +191,7 @@ class ProviderTests(unittest.TestCase):
             (path / field).write_bytes(values[field])
         p.package, p.binary, p.cache = (path / name for name in ("package", "binary", "cache"))
         p.compiler_pin = path / "compiler", sha256(values["compiler"]).hexdigest()
-        p.approval = {"m10": "a"*40, **{key+"_sha256": sha256(values[field]).hexdigest()
+        p.approval = {"m11": "a"*40, **{key+"_sha256": sha256(values[field]).hexdigest()
                       for key, field in (("zip","package"),("binary","binary"),("cache","cache"))}}
         with patch("s5_stationary_provider.deck.checked_sha"):
             p._build(full=False)
@@ -201,7 +202,7 @@ class ProviderTests(unittest.TestCase):
                         p._build(full=False)
                     (path / name).write_bytes(values[name])
 
-    def test_m10_full_cache_check_disallows_any_local_dependency_override(self):
+    def test_m11_full_cache_check_disallows_any_local_dependency_override(self):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         p.package, p.binary, p.cache = (path / name for name in ("package", "binary", "CMakeCache.txt"))
@@ -221,7 +222,7 @@ class ProviderTests(unittest.TestCase):
                 patch("s5_stationary_provider.deck.verify_zip", return_value=p.approval["binary_sha256"]) as zip_check:
             cache("")
             p._build(full=True)
-            zip_check.assert_called_once_with(p.package, p.binary, p.approval["m10"])
+            zip_check.assert_called_once_with(p.package, p.binary, p.approval["m11"])
             for name in DEPS:
                 with self.subTest(name=name), self.assertRaises(Blocked):
                     cache(f"FETCHCONTENT_SOURCE_DIR_{name}:PATH=/tmp/authored-override\n")
@@ -231,15 +232,15 @@ class ProviderTests(unittest.TestCase):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         p.approval = self.admission()
-        actual, reviewed, tree = (p.approval[key] for key in ("m10", "reviewed_head", "tree"))
-        self.assertEqual(M10_BASE, "4574909d64be0a5d4db964b5837a6662ddad60e6")
+        actual, reviewed, tree = (p.approval[key] for key in ("m11", "reviewed_head", "tree"))
+        self.assertEqual(M11_BASE, "404797dccc0f55385c8be9a4359add3f9516929b")
         rows = {
-            ("rev-list", "--parents", "-n", "1", actual): f"{actual} {M10_BASE} {reviewed}",
+            ("rev-list", "--parents", "-n", "1", actual): f"{actual} {M11_BASE} {reviewed}",
             ("rev-parse", actual + "^{tree}"): tree,
-            ("rev-parse", actual + "^1"): M10_BASE,
+            ("rev-parse", actual + "^1"): M11_BASE,
             ("rev-parse", actual + "^2"): reviewed,
             ("rev-parse", reviewed + "^{tree}"): tree,
-            ("diff", "--name-only", M10_BASE, actual): "tools/bench/s5_stationary_provider.py\ntools/bench/s5_stationary_display.py",
+            ("diff", "--name-only", M11_BASE, actual): "tools/bench/s5_stationary_provider.py\ntools/bench/s5_stationary_display.py",
         }
         def git(*args):
             key = args[4:]
@@ -255,11 +256,12 @@ class ProviderTests(unittest.TestCase):
             self.assertIn("tools/bench/deck_copy_tree.py", bound.call_args.args[3])
             self.assertIn("tools/world-updates/package.py", bound.call_args.args[3])
             self.assertIn("tools/bench/s5_stationary_display.py", bound.call_args.args[3])
-            bad_rows = [(("rev-parse", actual + "^1"), "334063b4eba4168e0f37d64eb98de68ffe91e201"),
+            bad_rows = [(("rev-parse", actual + "^1"), "0bd16fb26576594193addbfab027bb6f6fb2f4af"),
+                        (("rev-parse", actual + "^1"), "4574909d64be0a5d4db964b5837a6662ddad60e6"),
                         (("rev-parse", actual + "^2"), "9" * 40),
                         (("rev-parse", reviewed + "^{tree}"), "9" * 40),
                         (("rev-parse", actual + "^{tree}"), "9" * 40),
-                        (("diff", "--name-only", M10_BASE, actual), "source/src/main.c")]
+                        (("diff", "--name-only", M11_BASE, actual), "source/src/main.c")]
             for key, wrong in bad_rows:
                 old = rows[key]
                 rows[key] = wrong
@@ -267,7 +269,7 @@ class ProviderTests(unittest.TestCase):
                     p._verify_revision()
                 rows[key] = old
 
-    def test_m10_ledger_never_rearms_or_touches_m4_or_m7_markers(self):
+    def test_m11_ledger_never_rearms_or_touches_m4_or_m7_markers(self):
         path = self.setup_path()
         old = path / ".s5-stationary-after-92.once"
         old.write_bytes(b"old spent receipt")
@@ -280,7 +282,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(previous.read_bytes(), b"spent M7 receipt")
         self.assertFalse(self.cli(Authored(path))["reserved"])
 
-    def test_m8_marker_of_any_kind_blocks_m10_without_touching_it(self):
+    def test_m8_marker_of_any_kind_blocks_m11_without_touching_it(self):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         p.state = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
@@ -288,12 +290,17 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(CONTROL_RECEIPT, ".s5-stationary-m8.once")
         previous = path / ".s5-stationary-m8.once"
         p._unspent()
-        for kind in ("empty", "malformed", "dangling"):
+        for kind in ("empty", "malformed", "m10-spent", "dangling"):
             with self.subTest(kind=kind):
                 if kind == "dangling":
                     previous.symlink_to(path / "nonexistent")
                 else:
-                    previous.write_bytes(b"garbage" if kind == "malformed" else b"")
+                    content = {
+                        "empty": b"",
+                        "malformed": b"garbage",
+                        "m10-spent": b"0bd16fb26576594193addbfab027bb6f6fb2f4af " + b"a"*64 + b"\n",
+                    }
+                    previous.write_bytes(content[kind])
                 before = previous.lstat()
                 with self.assertRaises(Blocked) as failure:
                     p._unspent()
@@ -338,7 +345,7 @@ class ProviderTests(unittest.TestCase):
                 p.conn = CONNECTION
                 p.reserved = True
                 marker = path / CONTROL_RECEIPT
-                content = f"{p.approval['m10']} {sha256(b'load').hexdigest()}\n"
+                content = f"{p.approval['m11']} {sha256(b'load').hexdigest()}\n"
                 marker.write_text(content)
                 marker.chmod(0o600)
                 p.reservation_identity = claim_identity(marker.lstat())
@@ -398,7 +405,7 @@ class ProviderTests(unittest.TestCase):
 
     @staticmethod
     def admission():
-        return dict(m10="a"*40, reviewed_head="b"*40, tree="c"*40,
+        return dict(m11="a"*40, reviewed_head="b"*40, tree="c"*40,
                     checks={key: 1 for key in ("linux","hd-sanitizers","changed-format")},
                     review="review-id", review_model="Astra 6.2 High",
                     fixture="/fixture", install="/install", store="/store", live="/live",
@@ -409,13 +416,13 @@ class ProviderTests(unittest.TestCase):
                     local_dependencies={}, default_cache_absent=True,
                     no_game=dict(sha="a"*40, positive=True, negative=True, cleanup=True, tmp_entries=0))
 
-    def test_admission_strict_and_fixture_exact_m10(self):
+    def test_admission_strict_and_fixture_exact_m11(self):
         original = self.admission()
         self.assertEqual(parse_admission(json.dumps(original).encode()), original)
-        historical = {key: value for key, value in original.items() if key != "m10"}
-        for key in ("m4", "m7", "m8", "m9"):
+        historical = {key: value for key, value in original.items() if key != "m11"}
+        for key in ("m4", "m7", "m8", "m9", "m10"):
             with self.subTest(key=key), self.assertRaises(Blocked):
-                parse_admission(json.dumps(historical | {key: original["m10"]}).encode())
+                parse_admission(json.dumps(historical | {key: original["m11"]}).encode())
         variants = [dict(unexpected=True), dict(review_model="other"), dict(checks={}),
                     dict(default_cache_absent=False), dict(default_cache_absent=1),
                     dict(local_dependencies={"SDL3": {"path": "/tmp/authored", "sha": "1"*40}}),
@@ -428,21 +435,25 @@ class ProviderTests(unittest.TestCase):
             with self.subTest(update=update), self.assertRaises(Blocked):
                 parse_admission(json.dumps(original | update).encode())
         with self.assertRaises(Blocked):
-            parse_admission(b'{"m10":"a","m10":"b"}')
+            parse_admission(b'{"m11":"a","m11":"b"}')
 
 
     def test_prior_reads_only_the_new_admission_and_preserves_old_private_evidence(self):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         original = self.admission()
-        historical = {key: value for key, value in original.items() if key != "m10"}
-        previous = path / ".s5-stationary-m9-approval.json"
-        previous.write_text(json.dumps(historical | {"m9": original["m10"]}))
-        previous.chmod(0o400)
-        retained = path / ".s5-stationary-m9-private" / "copy-manifest.json"
-        retained.parent.mkdir(mode=0o700)
-        retained.write_bytes(b"historical evidence")
-        before = previous.read_bytes()
+        historical = {key: value for key, value in original.items() if key != "m11"}
+        previous_files = {}
+        for era in ("m9", "m10"):
+            previous = path / f".s5-stationary-{era}-approval.json"
+            previous.write_text(json.dumps(historical | {era: original["m11"]}))
+            previous.chmod(0o400)
+            retained = path / f".s5-stationary-{era}-private" / "copy-manifest.json"
+            retained.parent.mkdir(mode=0o700)
+            retained.write_bytes(f"{era} historical evidence".encode("ascii"))
+            previous_files[previous] = previous.read_bytes()
+            previous_files[retained] = retained.read_bytes()
+        before = previous_files[path / ".s5-stationary-m10-approval.json"]
 
         @contextmanager
         def authored_state():
@@ -452,8 +463,8 @@ class ProviderTests(unittest.TestCase):
             finally:
                 os.close(p.state)
 
-        self.assertEqual(ADMISSION, ".s5-stationary-m10-approval.json")
-        self.assertEqual(PRIVATE_EVIDENCE, ".s5-stationary-m10-private")
+        self.assertEqual(ADMISSION, ".s5-stationary-m11-approval.json")
+        self.assertEqual(PRIVATE_EVIDENCE, ".s5-stationary-m11-private")
         with patch.object(p, "locked", authored_state):
             with self.assertRaises(FileNotFoundError):
                 p.prior()
@@ -467,8 +478,8 @@ class ProviderTests(unittest.TestCase):
             receipt.chmod(0o400)
             self.assertEqual(p.prior(), original["prior_elapsed_ms"])
 
-        self.assertEqual(previous.read_bytes(), before)
-        self.assertEqual(retained.read_bytes(), b"historical evidence")
+        for previous, contents in previous_files.items():
+            self.assertEqual(previous.read_bytes(), contents)
         self.assertFalse((path / CONTROL_RECEIPT).exists())
         self.assertFalse((path / PRIVATE_EVIDENCE).exists())
 
@@ -506,7 +517,7 @@ class ProviderCopyTests(unittest.TestCase):
         p.live = root / "real-save-control"
         shutil.copytree(fixture.original / "modules", p.live)
         p.package = fixture.archive
-        p.approval = {"m10": "a" * 40, "zip_sha256": fixture.candidate_sha}
+        p.approval = {"m11": "a" * 40, "zip_sha256": fixture.candidate_sha}
         p.started, p.finished = fixture.stamp - 1, fixture.stamp + 1
         p.verified_container = ("1" * 64, "2" * 32)
         p.transport = SimpleNamespace(owned=SimpleNamespace(id="1" * 64, token="2" * 32),
@@ -529,8 +540,8 @@ class ProviderCopyTests(unittest.TestCase):
         self.assertEqual(evidence.parent.stat().st_mode & 0o777, 0o700)
         self.assertEqual(evidence.stat().st_mode & 0o777, 0o600)
         row = json.loads(evidence.read_bytes())
-        self.assertEqual(row["m10"], p.approval["m10"])
-        self.assertNotIn("m9", row)
+        self.assertEqual(row["m11"], p.approval["m11"])
+        self.assertFalse(row.keys() & {"m9", "m10"})
         self.assertEqual({f["path"]: (f["size"], f["sha256"]) for f in row["files"]}, snapshot.copy[0])
         self.assertTrue(p.remove_owned_copy())
         self.assertFalse(p.generation.exists())
@@ -555,12 +566,49 @@ class ProviderCopyTests(unittest.TestCase):
         st = install.lstat()
         p.install_identity = st.st_dev, st.st_ino
         p.reserved = True
-        self.assertTrue(p.remove_owned_copy())
+        with patch("s5_stationary_provider.cleanup_owned_fixture", wraps=cleanup_owned_fixture) as cleanup:
+            self.assertTrue(p.remove_owned_copy())
+        self.assertIs(cleanup.call_args.kwargs["allow_kernel_whiteout"], True)
         count = self.state / PRIVATE_EVIDENCE / "cleanup-spaces.json"
         self.assertEqual(json.loads(count.read_bytes()), {"space_entries": 2})
         self.assertEqual(count.stat().st_mode & 0o777, 0o600)
         self.assertFalse(p.generation.exists())
         self.assertEqual(lower.read_bytes(), b"authored lower")
+
+    def test_live_cleanup_durably_keeps_separate_work_events_after_failure(self):
+        import errno
+        from s5_mount_fixture_cleanup import CleanupFailure
+        p = self.p
+        install = p.args.install
+        install_id = install.lstat()
+        p.args.protected = [p.live]
+        p.install_identity = install_id.st_dev, install_id.st_ino
+        p.reserved = True
+        work = p.case / "game-work/work"
+        work.mkdir(parents=True)
+        pinned = work.lstat()
+        identity = {"device": pinned.st_dev, "inode": pinned.st_ino}
+
+        def stopped_cleanup(*args, record_work_event, **kwargs):
+            record_work_event("work_before_chmod", identity)
+            record_work_event("chmod_applied", {"applied": True})
+            record_work_event("work_after_chmod", identity)
+            raise CleanupFailure(errno.EINVAL, "game-work/work")
+
+        with patch("s5_stationary_provider.cleanup_owned_fixture", side_effect=stopped_cleanup):
+            with self.assertRaises(CleanupFailure):
+                p.remove_owned_copy()
+        private = self.state / PRIVATE_EVIDENCE
+        for filename, contents in (
+            ("cleanup-work-before-chmod.json", identity),
+            ("cleanup-chmod-applied.json", {"applied": True}),
+            ("cleanup-work-after-chmod.json", identity),
+        ):
+            record = private / filename
+            self.assertEqual(json.loads(record.read_bytes()), contents)
+            self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+        self.assertTrue((private / "cleanup-failure.json").is_file())
+        self.assertTrue(p.case.is_dir())
 
     def test_reserved_cleanup_refuses_without_verified_install_identity(self):
         p = self.p
