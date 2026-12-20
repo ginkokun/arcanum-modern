@@ -3,7 +3,7 @@
 The stationary game command remains blocked; this is not S5. The separate
 asset-free fixture validates isolation without a game, saves, input or replay.
 
-- Build identity must be the final actual M9 merge of the exact reviewed head into M8, including #93
+- Build identity must be the final actual M9 merge of the exact reviewed head into the M8 retention follow-up #114, including #93
   1aa0eb12ee3fff633dab828b7ce6b41288c3d11d ancestry, with tree byte-identical to
   the reviewed-and-green head. Commit these helpers into that tree before its
   final review/merge, because the existing engine driver's driver_receipt()

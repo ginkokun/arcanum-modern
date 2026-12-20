@@ -31,7 +31,7 @@ from s5_stationary_podman import (
 from s5_stationary_wire import pairs
 from s5_stationary_cleanup_diagnostics import owned_failure_record
 
-M8 = "334063b4eba4168e0f37d64eb98de68ffe91e201"
+M9_BASE = "334063b4eba4168e0f37d64eb98de68ffe91e201"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
 ADMISSION = ".s5-stationary-m9-approval.json"
 PRIVATE_EVIDENCE = ".s5-stationary-m9-private"
@@ -112,6 +112,7 @@ class DeckStationaryProvider:
         self.safe_facts = {}
         self.started = self.finished = None
         self.private_evidence_id = None
+        self.install_identity = None
 
     @contextmanager
     def locked(self):
@@ -218,21 +219,21 @@ class DeckStationaryProvider:
     def _verify_revision(self):
         # The final merge SHA cannot be embedded in the code it identifies.
         # The separately reviewed local approval pins that SHA and the PR
-        # head/tree; tracked code independently pins the exact M8 first parent.
+        # head/tree; tracked code independently pins the exact retention follow-up #114 first parent.
         a = self.approval
-        approved_build(deck, self.engine, a["m9"], a["m9"], a["tree"], a["tree"], ancestry=M8)
+        approved_build(deck, self.engine, a["m9"], a["m9"], a["tree"], a["tree"], ancestry=M9_BASE)
         git = ("git", "--no-replace-objects", "-C", str(self.engine))
         require(deck.output(*git, "rev-parse", a["reviewed_head"] + "^{tree}") == a["tree"])
-        require(deck.output(*git, "rev-parse", a["m9"] + "^1") == M8)
+        require(deck.output(*git, "rev-parse", a["m9"] + "^1") == M9_BASE)
         require(deck.output(*git, "rev-parse", a["m9"] + "^2") == a["reviewed_head"])
         deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m9"])
-        changed = deck.output(*git, "diff", "--name-only", M8, a["m9"]).splitlines()
+        changed = deck.output(*git, "diff", "--name-only", M9_BASE, a["m9"]).splitlines()
         require(changed and all(path.startswith("tools/bench/") for path in changed))
         files = ("s5_stationary_cli.py", "s5_stationary_provider.py", "s5_stationary_backend.py",
                  "s5_stationary_wire.py", "s5_stationary_mountinfo.py", "s5_stationary_podman.py",
                  "s5_stationary_boundary.py", "s5_stationary.py", "s5_mount_fixture_cleanup.py",
                  "s5_stationary_mount_fixture.py", "deck_copy_tree.py",
-                 "s5_stationary_cleanup_diagnostics.py", "s5_stationary_display.py")
+                 "s5_stationary_cleanup_diagnostics.py", "s5_stationary_display.py", "deck_guard.py")
         codec = "tools/world-updates/package.py"
         deck.driver_receipt(self.engine, a["m9"], self.engine / deck.ARD_PATH,
                             {SCRIPT: self.engine / SCRIPT, codec: self.engine / codec} |
@@ -262,7 +263,10 @@ class DeckStationaryProvider:
         self.package = self.engine / "dist/bench" / a["m9"] / "ArcanumModern-linux-x64.zip"
         self._build(full=True)
         self._store()
-        deck.check_install_receipt(self.args.install, self.args.protected)
+        with deck.copies.directory_fd(self.args.install) as install_fd:
+            deck.check_install_receipt(self.args.install, self.args.protected, install_fd=install_fd)
+            install_st = os.fstat(install_fd)
+            self.install_identity = install_st.st_dev, install_st.st_ino
         self.install_manifest = deck.tree_fingerprint(self.args.install, require_content=True)
         deck.fixture_valid(self.args.fixture)
         _, _, module, _, _ = deck.copies.fixture(self.args.fixture, guard.APPROVED_FIXTURE)
@@ -516,7 +520,19 @@ class DeckStationaryProvider:
         try:
             removal = self._removal_receipt()
             self._close_logs()
-            cleanup_owned_fixture(self.generation, self.case, removal=removal)
+            if self.reserved and self.install_identity is not None:
+                # The matched-space allowance is live M9 only. Record its count
+                # durably before any backing removal; a failed write retains the copy.
+                cleanup_owned_fixture(
+                    self.generation, self.case, removal=removal,
+                    approved_install=self.args.install, install_identity=self.install_identity,
+                    protected=self.args.protected,
+                    record_space_count=lambda count: self._write_private_attempt_record(
+                        "cleanup-spaces.json", {"space_entries": count}),
+                )
+            else:
+                # Preparation cleanup must not create live attempt evidence.
+                cleanup_owned_fixture(self.generation, self.case, removal=removal)
             remove_empty_generation(DECK_TEST_ROOT, self.generation, generation_identity=self.ids[0])
         except (Exception, KeyboardInterrupt) as error:
             if self.reserved:

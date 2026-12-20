@@ -15,7 +15,7 @@ from s5_stationary import Blocked, Result
 from s5_stationary_backend import Snapshot
 from s5_stationary_boundary import CONTROL_RECEIPT, claim_in_state
 from s5_stationary_cli import main
-from s5_stationary_provider import DEPS, FLAGS, DeckStationaryProvider, M8, M8_RESERVATION, PRIVATE_EVIDENCE, parse_admission
+from s5_stationary_provider import DEPS, FLAGS, DeckStationaryProvider, M9_BASE, M8_RESERVATION, PRIVATE_EVIDENCE, parse_admission
 from s5_stationary_mount_fixture import capture_fixture_identity
 import test_s5_stationary_copy_classification as authored_copy
 from test_s5_stationary_backend import Transport, execute
@@ -230,12 +230,12 @@ class ProviderTests(unittest.TestCase):
         p.approval = self.admission()
         actual, reviewed, tree = (p.approval[key] for key in ("m9", "reviewed_head", "tree"))
         rows = {
-            ("rev-list", "--parents", "-n", "1", actual): f"{actual} {M8} {reviewed}",
+            ("rev-list", "--parents", "-n", "1", actual): f"{actual} {M9_BASE} {reviewed}",
             ("rev-parse", actual + "^{tree}"): tree,
-            ("rev-parse", actual + "^1"): M8,
+            ("rev-parse", actual + "^1"): M9_BASE,
             ("rev-parse", actual + "^2"): reviewed,
             ("rev-parse", reviewed + "^{tree}"): tree,
-            ("diff", "--name-only", M8, actual): "tools/bench/s5_stationary_provider.py\ntools/bench/s5_stationary_display.py",
+            ("diff", "--name-only", M9_BASE, actual): "tools/bench/s5_stationary_provider.py\ntools/bench/s5_stationary_display.py",
         }
         def git(*args):
             key = args[4:]
@@ -255,7 +255,7 @@ class ProviderTests(unittest.TestCase):
                         (("rev-parse", actual + "^2"), "9" * 40),
                         (("rev-parse", reviewed + "^{tree}"), "9" * 40),
                         (("rev-parse", actual + "^{tree}"), "9" * 40),
-                        (("diff", "--name-only", M8, actual), "source/src/main.c")]
+                        (("diff", "--name-only", M9_BASE, actual), "source/src/main.c")]
             for key, wrong in bad_rows:
                 old = rows[key]
                 rows[key] = wrong
@@ -478,6 +478,29 @@ class ProviderCopyTests(unittest.TestCase):
         self.assertTrue(p.remove_owned_copy())
         self.assertFalse(p.generation.exists())
         self.assertEqual(json.loads(evidence.read_bytes()), row)
+
+    def test_live_cleanup_records_matched_spaces_privately(self):
+        p = self.p
+        install = p.args.install
+        original_install = install.parent / "authored-protected-install"
+        original_install.mkdir()
+        (install / ".ard-test-install").write_text(
+            f"source={original_install}\ncreated=authored\nsource_fingerprint={'0' * 64}\n")
+        p.args.protected = [original_install]
+        lower = install / "authored spaced file"
+        lower.write_bytes(b"authored lower")
+        upper_root = p.case / "game-upper"
+        upper_root.mkdir()
+        (upper_root / lower.name).write_bytes(b"authored upper")
+        st = install.lstat()
+        p.install_identity = st.st_dev, st.st_ino
+        p.reserved = True
+        self.assertTrue(p.remove_owned_copy())
+        count = self.state / PRIVATE_EVIDENCE / "cleanup-spaces.json"
+        self.assertEqual(json.loads(count.read_bytes()), {"space_entries": 1})
+        self.assertEqual(count.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(p.generation.exists())
+        self.assertEqual(lower.read_bytes(), b"authored lower")
 
     def test_added_outsider_wrong_package_time_failed_conflict_keep_evidence(self):
         p = self.p
