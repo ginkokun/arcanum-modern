@@ -12,6 +12,9 @@ import stat
 import string
 import unicodedata
 
+import deck_copy_tree as copies
+import deck_guard as guard
+
 from s5_mount_fixture_cleanup import (
     CleanupFailure, SurveyEvidence, _absolute_directory, _case, _COMPONENT, _directory, _generation,
     _GENERATION, _identity, _lstat, _space_install, _space_leaf, _space_match, _survey, _valid_pair,
@@ -102,10 +105,27 @@ def _counts(paths):
     }
 
 
-def inspect_named_case(root, case_name, *, approved_install=None, protected=(), install_identity=None):
+def _approved_fixture_module(root, value):
+    if type(value) is not str or "\0" in value:
+        raise CleanupFailure(errno.EINVAL, ".")
+    fixture = Path(value)
+    if (fixture.anchor != "/" or fixture == Path("/") or str(fixture) != value
+            or ".." in fixture.parts or root == fixture or root in fixture.parents or fixture in root.parents):
+        raise CleanupFailure(errno.EINVAL, ".")
+    try:
+        # The exact fixture root is obtained from the historical admission, and
+        # only SHA256SUMS is opened. Its digest is pinned in the tracked guard.
+        return copies.fixture_manifest(fixture, guard.APPROVED_FIXTURE)[2]
+    except (OSError, ValueError):
+        raise CleanupFailure(errno.EPERM, ".") from None
+
+
+def inspect_named_case(root, case_name, *, approved_install=None, protected=(), install_identity=None,
+                       approved_fixture_root=None):
     """Inspect one explicitly named owned case. Raw refusal paths stay local."""
     evidence, failure = SurveyEvidence(), None
     allowance = False
+    current_module = None
     try:
         if type(case_name) is not str:
             raise CleanupFailure(errno.EINVAL, ".")
@@ -117,11 +137,16 @@ def inspect_named_case(root, case_name, *, approved_install=None, protected=(), 
         with _generation(root, generation) as (_, directory, owning), \
                 _space_install(approved_install, protected, generation, install_identity) as space_install:
             allowance = space_install is not None
+            if approved_fixture_root is not None:
+                if not allowance:
+                    raise CleanupFailure(errno.EPERM, ".")
+                current_module = _approved_fixture_module(root, approved_fixture_root)
             case = _case(generation, run, directory, owning)
             with _directory(directory, run.name, ".", expected=case) as fd:
                 try:
                     _survey(fd, owning.st_dev, os.getuid(), special_hidden=True,
-                            space_install=space_install, evidence=evidence)
+                            space_install=space_install, evidence=evidence,
+                            survey_current_module=current_module)
                 except (CleanupFailure, OSError) as error:
                     failure = failure_record(error, fd, owning.st_dev)
     except (CleanupFailure, OSError) as error:
@@ -130,9 +155,13 @@ def inspect_named_case(root, case_name, *, approved_install=None, protected=(), 
     if failure is None and work_state == "not_observed":
         work_state = "absent"
     hidden = work_state == "mode_zero"
-    return {"ok": failure is None, "refusal": failure, **_counts(evidence.observed),
-            "counts_complete": failure is None and not hidden, "hidden_work": hidden,
-            "work_state": work_state, "space_entries": evidence.spaces, "space_rule_active": allowance}
+    report = {"ok": failure is None, "refusal": failure, **_counts(evidence.observed),
+              "counts_complete": failure is None and not hidden, "hidden_work": hidden,
+              "work_state": work_state, "space_entries": evidence.spaces, "space_rule_active": allowance}
+    if approved_fixture_root is not None:
+        report.update(current_rule_active=current_module is not None,
+                      current_space_files=evidence.current_space_files)
+    return report
 
 
 def _shareable_survey(report):
@@ -427,8 +456,10 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--classify-game-upper", action="store_true")
     mode.add_argument("--survey-approved-spaces", action="store_true")
+    mode.add_argument("--survey-approved-current", action="store_true")
     mode.add_argument("--classify-first-refused-file", action="store_true")
     parser.add_argument("--approved-install-root")
+    parser.add_argument("--approved-fixture-root")
     parser.add_argument("--install-identity", metavar="DEV:INO")
     parser.add_argument("--protected-source-root", action="append", default=[])
     parser.add_argument("--container-start-ns", metavar="UNIX_NS")
@@ -437,14 +468,17 @@ def main(argv=None):
     times = (args.container_start_ns, args.container_stop_ns)
     if not args.classify_first_refused_file and any(value is not None for value in times):
         parser.error("time bounds are only accepted for first-refusal classification")
-    if args.classify_game_upper or args.survey_approved_spaces or args.classify_first_refused_file:
+    if not args.survey_approved_current and args.approved_fixture_root is not None:
+        parser.error("fixture root is only accepted for approved Current survey")
+    if (args.classify_game_upper or args.survey_approved_spaces or args.classify_first_refused_file
+            or args.survey_approved_current):
         try:
             raw = args.install_identity
             if type(raw) is not str or not re.fullmatch(r"[0-9]{1,20}:[1-9][0-9]{0,19}", raw):
                 raise CleanupFailure(errno.EINVAL, ".")
             pin = tuple(map(int, raw.split(":")))
             private_parent(DECK_TEST_ROOT)
-            if args.survey_approved_spaces or args.classify_first_refused_file:
+            if args.survey_approved_spaces or args.classify_first_refused_file or args.survey_approved_current:
                 if args.approved_install_root is None or not args.protected_source_root or any(
                         Path(path).anchor != "/" or Path(path) == Path("/") or ".." in Path(path).parts
                         or str(Path(path)) != path or "\0" in path for path in args.protected_source_root):
@@ -458,6 +492,10 @@ def main(argv=None):
                     report = classify_first_refused_file(
                         DECK_TEST_ROOT, args.case, **inputs, container_start_ns=start, container_stop_ns=stop)
                 else:
+                    if args.survey_approved_current:
+                        if args.approved_fixture_root is None:
+                            raise CleanupFailure(errno.EINVAL, ".")
+                        inputs["approved_fixture_root"] = args.approved_fixture_root
                     report = _shareable_survey(inspect_named_case(DECK_TEST_ROOT, args.case, **inputs))
             else:
                 if args.protected_source_root:

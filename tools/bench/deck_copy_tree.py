@@ -156,7 +156,8 @@ def normalized(value):
                           .encode("ascii")).hexdigest()
 
 
-def fixture(root, approved):
+def fixture_manifest(root, approved):
+    """Read only the bounded, pinned original manifest (not any listed payload)."""
     manifest = blob(lookup(root, "SHA256SUMS"), 1024 * 1024)
     need(hashlib.sha256(manifest).hexdigest() == approved, "unapproved_fixture_manifest")
     inventory = {}
@@ -177,6 +178,11 @@ def fixture(root, approved):
     slot = names[".tfai"][:-5]
     need(len(slot) == 8 and IDENT.fullmatch(slot) and names[".tfaf"] == slot + ".tfaf"
          and names[".bmp"] == slot + ".bmp" and names[".gsi"].startswith(slot), "invalid_fixture_slot")
+    return manifest, inventory, module, slot, slot_files
+
+
+def fixture(root, approved):
+    manifest, inventory, module, slot, slot_files = fixture_manifest(root, approved)
     observed, folders = tree(lookup(root, "modules", want_directory=True))
     need({"modules/" + item for item in observed} == inventory.keys()
          and folders == {module}, "unexpected_original_fixture_members")

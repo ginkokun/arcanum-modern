@@ -90,10 +90,32 @@ def _space_leaf(name, relative):
             and " " in name and _SPACE_COMPONENT.fullmatch(name) is not None)
 
 
-def _names(fd, relative, *, space_install=None):
+def _is_current_parent(relative, module):
+    return module is not None and tuple(relative.split("/")) == (
+        "game-upper", "modules", module, "Save", "Current")
+
+
+def _current_space_match(module, relative, entry):
+    parent, _, name = relative.rpartition("/")
+    return (_is_current_parent(parent, module) and _space_leaf(name, parent)
+            and stat.S_ISREG(entry.st_mode))
+
+
+def _allowed_space(space_install, current_module, relative, entry):
+    # Current is positively identified from the pinned fixture manifest. The
+    # new rule never grants a deeper entry, even an exact lower copy-up.
+    parts = relative.split("/")
+    if current_module is not None and tuple(parts[:5]) == (
+            "game-upper", "modules", current_module, "Save", "Current"):
+        return _current_space_match(current_module, relative, entry)
+    return _space_match(space_install, relative, entry)
+
+
+def _names(fd, relative, *, space_install=None, survey_current_module=None):
     names = _call(relative, os.listdir, fd)
     _require(all(name not in {".", ".."} and (_COMPONENT.fullmatch(name)
-                 or space_install is not None and _space_leaf(name, relative)) for name in names),
+                 or (space_install is not None or _is_current_parent(relative, survey_current_module))
+                 and _space_leaf(name, relative)) for name in names),
              relative, err.EINVAL)
     return tuple(sorted(names))
 
@@ -223,15 +245,18 @@ def _space_match(install, relative, upper):
 class SurveyEvidence:
     observed: set[str] = field(default_factory=set)
     spaces: int = 0
+    current_space_files: int = 0
     work_state: str = "not_observed"
 
 
-def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=None):
+def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=None, survey_current_module=None):
+    """Survey with a Current module derived by the owned caller from its pinned manifest."""
     snapshot = {}
 
     def walk(directory, relative, depth):
         _require(depth <= 32, relative, err.EOVERFLOW)
-        for name in _names(directory, relative or ".", space_install=space_install):
+        for name in _names(directory, relative or ".", space_install=space_install,
+                           survey_current_module=survey_current_module):
             child = f"{relative}/{name}" if relative else name
             if evidence is not None:
                 evidence.observed.add(child)
@@ -244,8 +269,10 @@ def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=Non
             if child in {"game-work", _SPECIAL}:
                 _require(kind == stat.S_IFDIR, child, err.ENOTDIR)
             has_space = " " in name
+            current_space = _current_space_match(survey_current_module, child, entry)
             if has_space:
-                _require(_space_match(space_install, child, entry), child, err.EINVAL)
+                _require(_allowed_space(space_install, survey_current_module, child, entry),
+                         child, err.EINVAL)
             snapshot[child] = entry
             if child == _SPECIAL and evidence is not None:
                 evidence.work_state = "mode_zero" if stat.S_IMODE(entry.st_mode) == 0 else "present_nonzero_mode"
@@ -257,6 +284,8 @@ def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=Non
                 continue
             if has_space and evidence is not None:
                 evidence.spaces += 1
+                if current_space:
+                    evidence.current_space_files += 1
             if kind == stat.S_IFDIR:
                 with _directory(directory, name, child, expected=entry) as sub:
                     walk(sub, child, depth + 1)
@@ -288,7 +317,7 @@ def _reopen_work(case_fd, snapshot):
                 return healed, len(_names(reopened, _SPECIAL))
 
 
-def _remove(case_fd, snapshot, *, space_install=None):
+def _remove(case_fd, snapshot, *, space_install=None, current_module=None):
     children = {}
     for relative in snapshot:
         parent, _, name = relative.rpartition("/")
@@ -296,7 +325,8 @@ def _remove(case_fd, snapshot, *, space_install=None):
 
     def walk(directory, relative):
         expected = tuple(sorted(children.get(relative, ())))
-        _require(_names(directory, relative or ".", space_install=space_install) == expected,
+        _require(_names(directory, relative or ".", space_install=space_install,
+                        survey_current_module=current_module) == expected,
                  relative or ".", err.ESTALE)
         for name in expected:
             child = f"{relative}/{name}" if relative else name
@@ -304,7 +334,8 @@ def _remove(case_fd, snapshot, *, space_install=None):
             _require(_identity(_lstat(directory, name, child)) == _identity(entry),
                      child, err.ESTALE)
             if " " in name:
-                _require(_space_match(space_install, child, entry), child, err.EINVAL)
+                _require(_allowed_space(space_install, current_module, child, entry),
+                         child, err.EINVAL)
             if stat.S_ISDIR(entry.st_mode):
                 with _directory(directory, name, child, expected=entry) as sub:
                     walk(sub, child)
@@ -321,7 +352,7 @@ def _remove(case_fd, snapshot, *, space_install=None):
 
 def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                           approved_install=None, install_identity=None, protected=(),
-                          record_space_count=None) -> int | None:
+                          record_space_count=None, verified_current_module=None) -> int | None:
     """Remove only one live tracked synthetic case; no historical admission.
 
     Return the count in game-work/work after its one allowed permission repair
@@ -330,6 +361,10 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
     """
     _require(_receipt_ok(removal))  # Nothing on disk is touched without proof.
     _require(approved_install is None or callable(record_space_count), ".", err.EINVAL)
+    _require(verified_current_module is None or (
+        type(verified_current_module) is str and _COMPONENT.fullmatch(verified_current_module)
+        and verified_current_module not in {".", ".."} and approved_install is not None
+        and run.name == "positive"), ".", err.EINVAL)
     _require(parent.anchor == "/" and ".." not in parent.parts
              and _GENERATION.fullmatch(parent.name)
              and run.parent == parent and run.name in _CASES, ".", err.EINVAL)
@@ -338,6 +373,7 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
     try:
         with _generation(parent.parent, parent, removal.generation_identity) as (root, parent_fd, owning), \
                 _space_install(approved_install, protected, parent, install_identity) as space_install:
+            _require(verified_current_module is None or space_install is not None, ".", err.EPERM)
             uid = os.getuid()
             case = _case(parent, run, parent_fd, owning, removal.case_identity)
 
@@ -349,7 +385,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
 
             with _directory(parent_fd, run.name, ".", expected=case) as case_fd:
                 snapshot = _survey(case_fd, owning.st_dev, uid, special_hidden=True,
-                                   space_install=space_install, evidence=evidence)
+                                   space_install=space_install, evidence=evidence,
+                                   survey_current_module=verified_current_module)
                 if record_space_count is not None:
                     record_space_count(evidence.spaces)
                 work = snapshot.get(_SPECIAL)
@@ -358,7 +395,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                     healed, count = _reopen_work(case_fd, snapshot)
                     snapshot[_SPECIAL] = healed
                     current = _survey(case_fd, owning.st_dev, uid, special_hidden=False,
-                                      space_install=space_install)
+                                      space_install=space_install,
+                                      survey_current_module=verified_current_module)
                     _require(set(snapshot) <= current.keys(), ".", err.ESTALE)
                     for path, observed in current.items():
                         if path in snapshot:
@@ -367,7 +405,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                             _require(path.startswith(_SPECIAL + "/"), path, err.ESTALE)
                     snapshot = current
                 verify_names()
-                _remove(case_fd, snapshot, space_install=space_install)
+                _remove(case_fd, snapshot, space_install=space_install,
+                        current_module=verified_current_module)
                 _require(not _names(case_fd, "."), ".", err.ESTALE)
             verify_names()
             _call(".", os.rmdir, run.name, dir_fd=parent_fd)

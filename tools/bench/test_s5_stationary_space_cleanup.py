@@ -66,6 +66,37 @@ class SpaceCleanup(unittest.TestCase):
                                              approved_install=self.install, protected=[self.protected],
                                              install_identity=self.pin, record_space_count=record_space_count)
 
+    def live_current_cleanup(self):
+        return cleanup.cleanup_owned_fixture(
+            self.case.parent, self.case, removal=self.removal, approved_install=self.install,
+            protected=[self.protected], install_identity=self.pin, record_space_count=lambda n: None,
+            verified_current_module="AuthoredModule",
+        )
+
+    def test_live_direct_current_space_and_existing_copy_up(self):
+        self.put(self.upper, "modules/AuthoredModule/Save/Current/Session Map.dat")
+        self.put(self.upper, "read me.txt")
+        marker = self.put(self.install, "read me.txt")
+        self.live_current_cleanup()
+        self.assertFalse(self.case.exists())
+        self.assertTrue(marker.exists())
+
+    def test_live_deeper_current_refusal_never_mutates_even_with_exact_lower(self):
+        path = "modules/AuthoredModule/Save/Current/MapRoom/Session Map.dat"
+        upper = self.put(self.upper, path)
+        self.put(self.install, path)
+        with self.assertRaises(cleanup.CleanupFailure) as refused:
+            self.live_current_cleanup()
+        self.assertEqual(refused.exception.errno, errno.EINVAL)
+        self.assertTrue(upper.is_file())
+
+    def test_live_current_requires_verified_install_before_mutation(self):
+        upper = self.put(self.upper, "modules/AuthoredModule/Save/Current/Session Map.dat")
+        self.receipt.unlink()
+        with self.assertRaises(cleanup.CleanupFailure):
+            self.live_current_cleanup()
+        self.assertTrue(upper.is_file())
+
     def refuse(self, expected=errno.EINVAL, *, allowance=True):
         report = self.inspect()
         self.assertFalse(report["ok"], report)
