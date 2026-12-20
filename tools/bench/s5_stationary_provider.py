@@ -530,6 +530,7 @@ class DeckStationaryProvider:
                     self.generation, self.case, removal=removal,
                     approved_install=self.args.install, install_identity=self.install_identity,
                     protected=self.args.protected, verified_current_module=current_module,
+                    allow_kernel_whiteout=True,
                     record_space_count=lambda count: self._write_private_attempt_record(
                         "cleanup-spaces.json", {"space_entries": count}),
                 )

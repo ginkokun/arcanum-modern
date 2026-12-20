@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from s5_mount_fixture_cleanup import cleanup_owned_fixture
 from s5_stationary import Blocked, Result
 from s5_stationary_backend import Snapshot
 from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity, claim_in_state
@@ -565,7 +566,9 @@ class ProviderCopyTests(unittest.TestCase):
         st = install.lstat()
         p.install_identity = st.st_dev, st.st_ino
         p.reserved = True
-        self.assertTrue(p.remove_owned_copy())
+        with patch("s5_stationary_provider.cleanup_owned_fixture", wraps=cleanup_owned_fixture) as cleanup:
+            self.assertTrue(p.remove_owned_copy())
+        self.assertIs(cleanup.call_args.kwargs["allow_kernel_whiteout"], True)
         count = self.state / PRIVATE_EVIDENCE / "cleanup-spaces.json"
         self.assertEqual(json.loads(count.read_bytes()), {"space_entries": 2})
         self.assertEqual(count.stat().st_mode & 0o777, 0o600)
