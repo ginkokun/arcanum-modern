@@ -73,8 +73,29 @@ def tree_bytes(directory):
     return {p.relative_to(directory): p.read_bytes() for p in directory.rglob('*') if p.is_file()}
 
 
+def kit_preflight(root, builder, install, spec):
+    # Exercise the production consumer's imported plan contract via its normal CLI.
+    tool = Path(__file__).resolve().parents[2] / 'tools/hd-production-kit/assemble.py'
+    kit, work = root / 'kit', root / 'kit-work'
+    assembled = subprocess.check_output([sys.executable, '-I', '-B', tool, builder.parent, kit],
+                                        text=True, timeout=30)
+    pin = json.loads(assembled)['lock_sha256']
+    result = subprocess.run([sys.executable, '-I', '-B', kit / 'kit.py', 'preflight',
+                             '--lock-sha256', pin, '--owned-local',
+                             '--input', install, '--spec', spec, '--work', work],
+                            capture_output=True, text=True, timeout=30)
+    assert not work.exists(), 'preflight must not create a work root'
+    assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
+    planned, ok = [json.loads(line) for line in result.stdout.splitlines()]
+    assert ok == dict(event='ok', command='preflight')
+    assert planned['event'] == 'planned' and planned['recipe'] == 'nearest' and planned['images'] == 32
+    assert planned['required_bytes'] > 0 and planned['weights'] == []
+    print('PASS: production kit preflight uses the live nearest plan contract')
+
+
 def smoke(root, builder, probe):
     install, spec, frames, digest = fixture(root)
+    kit_preflight(root, builder, install, spec)
     store, second, refused = (root / s for s in ('store', 'second', 'refused'))
 
     def run(op, target=store, *, error=None):

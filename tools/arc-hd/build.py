@@ -193,7 +193,12 @@ def folder(path, create):
     if create: path.mkdir(mode=0o700, exist_ok=True)
     check(not path.is_symlink() and path.is_dir(), path)
 
-def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None, frames_root=None):
+def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None):
+    """Compatibility entry point used by the production kit."""
+    return _plan(root, module, recipe, spec, editor, scanner_stderr=scanner_stderr)[:3]
+
+
+def _plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None, frames_root=None):
     check(recipe in ('nearest', 'corners', 'chart', 'editor', 'prepared'), 'unknown recipe')
     groups, seen, size, count, prepared = {}, set(), 0, 0, None
     picks = json.loads(read(Path(spec), 1<<20))
@@ -261,7 +266,7 @@ def run(command, store, *args):
             check(not recipe_args, 'unexpected recipe arguments')
         # The editor checks the PNG against the witnessed ART before sending straight RGBA8.
         editor = sys.stdin.buffer.read((16<<20)+1) if recipe == 'editor' else None
-        target, groups, required, prepared = plan(root, module, recipe, spec, editor, frames_root=frames_root)
+        target, groups, required, prepared = _plan(root, module, recipe, spec, editor, frames_root=frames_root)
         version = sha(encode(target))
     folder(store, command=='build')
     if os.name != 'nt':
@@ -348,7 +353,7 @@ def run(command, store, *args):
             check(n<=65536 and (p.name in expected or p.name.casefold() not in expected),p)
     if command in ('activate','rollback') and live[:1]!=[version]:
         check(command!='rollback' or live[1:]==[version], 'not previous version')
-        fresh = plan(root, module, recipe, spec, editor, frames_root=frames_root)
+        fresh = _plan(root, module, recipe, spec, editor, frames_root=frames_root)
         check((target, groups) == fresh[:2], 'source or prepared PNG changed during verification'
               if frames_root else 'source changed during verification')
         write(active,encode([version]+live[:1]))
