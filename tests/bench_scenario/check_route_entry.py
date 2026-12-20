@@ -75,6 +75,7 @@ static FixtureState state;
 static RouteSurveyStatus surveyed;
 static const char* survey_fault;
 static uint64_t clock_value;
+static bool clock_expires_during_observer;
 static bool display_ok, inputs_ok, scrolling, observer_active, reject_order, mutate_after_survey;
 static unsigned surveys, orders, finishes;
 static uint64_t sectors;
@@ -112,6 +113,7 @@ static bool script_bench_route_begin(int64_t actor)
 {
     assert(actor == 11 && !observer_active);
     observer_active = true;
+    if (clock_expires_during_observer) clock_value = 2 * FIXTURE_WALK_NS;
     return true;
 }
 static bool script_bench_route_finish(uint32_t counts[36][3])
@@ -147,6 +149,7 @@ static void seed(void)
     display_ok = inputs_ok = true;
     scrolling = observer_active = reject_order = mutate_after_survey = has_goal = false;
     survey_fault = NULL;
+    clock_expires_during_observer = false;
     clock_value = 10;
     surveys = orders = finishes = 0;
     sectors = 5;
@@ -267,6 +270,30 @@ int main(void)
     anim_run_info[0].goals[0].params[0].loc = 0;
     assert(!strcmp(tick(&entry, after_hold + 1, &done), "route_survey_active_goal"));
     assert(orders == 1 && finishes == 1 && !observer_active);
+
+    /* The observer can finish preparing between the last gate and the
+     * order deadline. No native order may run at equality. */
+    entry = (RouteSurveyEntry){0};
+    seed();
+    assert(!tick(&entry, 10, &done));
+    clock_expires_during_observer = true;
+    assert(!strcmp(tick(&entry, after_hold, &done), "time_limit"));
+    assert(!done && !entry.order_issued && !orders && finishes == 1 && !observer_active);
+    assert(!route_survey_entry_emit_walk_observed(&entry));
+
+    /* The owning tick may hold a still-valid snapshot clock at arrival;
+     * a fresh check, at the exact global deadline, refuses completion. */
+    entry = (RouteSurveyEntry){0};
+    seed();
+    const uint64_t deadline = 2 * FIXTURE_WALK_NS;
+    const uint64_t late_load = deadline - FIXTURE_STILL_NS - 2;
+    assert(!tick(&entry, late_load, &done));
+    assert(!tick(&entry, late_load + FIXTURE_STILL_NS, &done) && orders == 1);
+    state.tile = LOCATION_MAKE(INT64_C(90229), INT64_C(84143));
+    clock_value = deadline;
+    assert(!strcmp(route_survey_entry_tick(&entry, &state, NULL, 13, deadline-1, deadline, &done),
+        "time_limit"));
+    assert(!done && entry.walk.phase == SURVEY_WALK_STOPPED && finishes == 1);
 
     entry = (RouteSurveyEntry){0};
     seed();

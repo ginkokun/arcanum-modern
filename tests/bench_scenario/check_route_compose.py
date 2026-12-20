@@ -36,7 +36,8 @@ typedef struct {
 } RouteSurveyCameraFacts;
 enum { OBJ_F_LOCATION = 15 };
 static bool script_active, concealed, occupied, script_called, changed_sectors, all_camera;
-static bool nonresident, bad_doors;
+static bool nonresident, bad_doors, post_preview_nonresident;
+static int32_t detour_x;
 static unsigned precedence, previews;
 static int64_t start = LOCATION_MAKE(INT64_C(90226), INT64_C(84176));
 
@@ -87,7 +88,7 @@ static bool route_survey_native_resident(int64_t x, int64_t y, void* context)
     (void)context;
     assert(script_active);
     precedence = 1;
-    return !nonresident;
+    return !nonresident && !(post_preview_nonresident && previews);
 }
 static bool route_survey_native_doors(RouteSurveyBox box, void* context)
 {
@@ -129,16 +130,32 @@ static RouteSurveyPreview route_survey_native_preview(RouteSurveyTile tile,
         assert(*count < 200);
         steps[(*count)++] = here;
     }
+    if (detour_x) {
+        while (here.x < detour_x) {
+            assert(*count < 200);
+            ++here.x;
+            steps[(*count)++] = here;
+        }
+        while (here.x > tile.x) {
+            assert(*count < 200);
+            --here.x;
+            steps[(*count)++] = here;
+        }
+    }
     return ROUTE_SURVEY_COMPLETE_PATH;
 }
 #include "bench_scenario_route_compose.inc"
+
+static RouteSurveyReasons reasons;
 
 static RouteSurveyGuardResult run(void)
 {
     previews = 0;
     RouteSurveyRun run = {.native = {.actor = 11, .deadline = 1000},
         .camera = {.width = 1720, .height = 720, .loaded_x = 242860, .loaded_y = -3487680}};
-    return route_survey_run_once(&run);
+    RouteSurveyGuardResult result = route_survey_run_once(&run);
+    reasons = run.reasons;
+    return result;
 }
 
 int main(void)
@@ -147,6 +164,21 @@ int main(void)
     assert(!result.stop && result.survey.status == ROUTE_SURVEY_SELECTED && result.survey.previews == 1);
     assert(result.survey.target.x == 90229 && result.survey.target.y == 84143 && result.survey.steps == 33);
     assert(!script_active);
+
+    /* A valid endpoint and full trace do not cover a detour's clearance
+     * halo. Exactly x+10 = reference.x+24 is allowed; one farther is not. */
+    detour_x = 90242;
+    result = run();
+    assert(!result.stop && result.survey.status == ROUTE_SURVEY_SELECTED && result.survey.steps == 59);
+    detour_x++;
+    result = run();
+    assert(!result.stop && result.survey.status == ROUTE_SURVEY_NONE && !result.survey.steps);
+    assert(result.survey.previews == 1 && reasons.clearance == 1 && reasons.clearance_unproven == 1);
+    detour_x = 0;
+    post_preview_nonresident = true;
+    result = run();
+    assert(!result.stop && result.survey.status == ROUTE_SURVEY_NONE && reasons.not_resident >= 1);
+    post_preview_nonresident = false;
 
     concealed = true;
     result = run();

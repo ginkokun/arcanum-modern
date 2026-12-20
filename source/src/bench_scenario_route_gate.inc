@@ -40,7 +40,7 @@ static RouteSurveyPortalProof route_survey_portal_proof(RouteSurveyPortal portal
 }
 
 typedef struct {
-    unsigned not_resident, door_script_possible, camera_unproven, time_budget, clearance;
+    unsigned not_resident, door_script_possible, camera_unproven, time_budget, clearance, clearance_unproven;
 } RouteSurveyReasons;
 
 typedef enum {
@@ -64,6 +64,38 @@ typedef struct {
     void* context;
     RouteSurveyCheck occupancy; /* If present, checked after doors/camera. */
 } RouteSurveyCallbacks;
+
+/* Each halo row must be covered by the union of the two inclusive
+ * Chebyshev census squares, not merely by their bounding rectangle. */
+static bool route_survey_census_covers(RouteSurveyBox halo, RouteSurveyTile start)
+{
+    RouteSurveyTile left = start, right = {ROUTE_SURVEY_X, ROUTE_SURVEY_Y};
+    if (left.x > right.x) {
+        RouteSurveyTile swap = left;
+        left = right;
+        right = swap;
+    }
+    const int64_t lo = (int64_t)left.x - ROUTE_SURVEY_NEAR;
+    const int64_t hi = (int64_t)left.x + ROUTE_SURVEY_NEAR;
+    const int64_t rlo = (int64_t)right.x - ROUTE_SURVEY_NEAR;
+    const int64_t rhi = (int64_t)right.x + ROUTE_SURVEY_NEAR;
+    for (int64_t y = halo.top; y <= halo.bottom; ++y) {
+        bool a = y >= (int64_t)left.y - ROUTE_SURVEY_NEAR && y <= (int64_t)left.y + ROUTE_SURVEY_NEAR;
+        bool b = y >= (int64_t)right.y - ROUTE_SURVEY_NEAR && y <= (int64_t)right.y + ROUTE_SURVEY_NEAR;
+        if ((a && halo.left >= lo && halo.right <= hi)
+            || (b && halo.left >= rlo && halo.right <= rhi)
+            || (a && b && rlo <= hi + 1 && halo.left >= lo && halo.right <= rhi)) continue;
+        return false;
+    }
+    return true;
+}
+
+static RouteSurveyBox route_survey_tile_halo(RouteSurveyTile tile)
+{
+    return (RouteSurveyBox){(int64_t)tile.x - ROUTE_SURVEY_CLEARANCE,
+        (int64_t)tile.y - ROUTE_SURVEY_CLEARANCE, (int64_t)tile.x + ROUTE_SURVEY_CLEARANCE,
+        (int64_t)tile.y + ROUTE_SURVEY_CLEARANCE};
+}
 
 static RouteSurveyProof route_survey_candidate_proof(RouteSurveyTile start, RouteSurveyTile target,
     RouteSurveyWindow window, const RouteSurveyTile* creatures, unsigned creature_count,
@@ -110,16 +142,25 @@ static RouteSurveyProof route_survey_candidate_proof(RouteSurveyTile start, Rout
         || route_survey_distance(steps[count - 1], target) != 0) return ROUTE_GATE_INVALID;
 
     bool clear = route_survey_clear(start, creatures, creature_count);
+    bool resident = true, census_coverage = true;
     RouteSurveyTile previous = start;
     for (unsigned i = 0; i < count; ++i) {
         if (route_survey_distance(previous, steps[i]) != 1
             || steps[i].x < window.search.left || steps[i].x > window.search.right
             || steps[i].y < window.search.top || steps[i].y > window.search.bottom) return ROUTE_GATE_INVALID;
+        RouteSurveyBox halo = route_survey_tile_halo(steps[i]);
+        if (!route_survey_census_covers(halo, start)) census_coverage = false;
         if (!route_survey_clear(steps[i], creatures, creature_count)) clear = false;
+        if (!route_survey_box_resident(halo, callbacks->resident, context)) resident = false;
         previous = steps[i];
     }
-    if (!clear) {
+    if (!resident) {
+        ++reasons->not_resident;
+        return ROUTE_GATE_EXCLUDED;
+    }
+    if (!clear || !census_coverage) {
         ++reasons->clearance;
+        if (!census_coverage) ++reasons->clearance_unproven;
         return ROUTE_GATE_EXCLUDED;
     }
 

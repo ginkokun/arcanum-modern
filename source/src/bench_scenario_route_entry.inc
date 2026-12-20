@@ -10,6 +10,7 @@ typedef struct {
     uint32_t scripts[36][3];
     uint64_t sector_delta[3];
     uint64_t loaded_at;
+    bool deadline_at_order;
     bool observation_present, observation_complete, observation_reported, order_issued;
     RouteSurveyRun run;
 } RouteSurveyEntry;
@@ -63,6 +64,12 @@ static bool route_survey_entry_order(RouteSurveyTile target, void* context)
 {
     RouteSurveyEntry* entry = context;
     if (entry->order_issued || !scenario_ok() || !scenario_mode() || scroll_bench_active()) return false;
+    const uint64_t now = scenario_now();
+    if (!now || now < entry->walk.phase_at || now >= entry->run.native.deadline) {
+        entry->deadline_at_order = true;
+        return false;
+    }
+    entry->walk.phase_at = now;
     entry->order_issued = true;
     return anim_goal_move_to_tile(entry->run.native.actor, LOCATION_MAKE((int64_t)target.x, (int64_t)target.y));
 }
@@ -190,8 +197,11 @@ static const char* route_survey_entry_tick(RouteSurveyEntry* entry, const Fixtur
         const uint64_t checked = scenario_now();
         if (!checked || checked < now || checked >= deadline) return route_survey_entry_close(entry, "time_limit");
         survey_walk_begin(&entry->walk, &actions, proof, route_survey_entry_sample(&after, checked, active));
+        if (entry->deadline_at_order) entry->walk.outcome = "time_limit";
     } else {
-        survey_walk_tick(&entry->walk, &actions, route_survey_entry_sample(state, now, active));
+        const uint64_t checked = scenario_now();
+        if (!checked || checked < now || checked >= deadline) return route_survey_entry_close(entry, "time_limit");
+        survey_walk_tick(&entry->walk, &actions, route_survey_entry_sample(state, checked, active));
     }
     if (entry->walk.phase == SURVEY_WALK_STOPPED) return entry->walk.outcome;
     *completed = entry->walk.phase == SURVEY_WALK_ENDED;
