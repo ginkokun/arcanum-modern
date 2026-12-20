@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from contextlib import ExitStack, contextmanager
 import errno
 import json
 import os
@@ -13,7 +14,7 @@ import unicodedata
 
 from s5_mount_fixture_cleanup import (
     CleanupFailure, SurveyEvidence, _absolute_directory, _case, _COMPONENT, _directory, _generation,
-    _GENERATION, _identity, _lstat, _space_install, _space_leaf, _survey, _valid_pair,
+    _GENERATION, _identity, _lstat, _space_install, _space_leaf, _space_match, _survey, _valid_pair,
 )
 from s5_stationary_mount_fixture import DECK_TEST_ROOT, private_parent
 
@@ -257,6 +258,164 @@ def classify_named_game_upper(root, case_name, approved_install, install_identit
     return {"ok": True, **counts}
 
 
+_WORLD_TAIL = ("ArcanumModern", "world-updates")
+_PROTOTYPE = re.compile(r"[0-9]{6} - .+\.pro")
+_REVISION = re.compile(r"[1-9][0-9]{0,9}")
+_LIST_LIMIT = 4096
+
+
+def _snapshot(info):
+    return _identity(info), info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _bounded_names(fd):
+    names = os.listdir(fd)
+    if len(names) > _LIST_LIMIT or not all(_safe_leaf(name) for name in names):
+        raise CleanupFailure(errno.EOVERFLOW, ".")
+    return names
+
+
+def _literal_entry(fd, name):
+    """Match exact directory spelling; never resolve a case alias or symlink."""
+    return _lstat(fd, name, ".") if name in _bounded_names(fd) else None
+
+
+@contextmanager
+def _metadata_dir(fd, parts, *, owned=None):
+    """Open only descriptor-relative directories; pin and recheck all ancestors."""
+    with ExitStack() as stack:
+        trail = []
+        for name in parts:
+            before = _literal_entry(fd, name)
+            if (before is None or not stat.S_ISDIR(before.st_mode)
+                    or owned is not None and (before.st_dev, before.st_uid) != owned):
+                fd = None
+                break
+            parent = fd
+            fd = stack.enter_context(_directory(parent, name, ".", expected=before))
+            trail.append((parent, name, fd, before))
+        yield fd
+        for parent, name, child, before in reversed(trail):
+            if (any(_snapshot(info) != _snapshot(before)
+                    for info in (os.fstat(child), _lstat(parent, name, ".")))):
+                raise CleanupFailure(errno.ESTALE, ".")
+
+
+def _other_revision(install, identifier, revision, leaf):
+    with _metadata_dir(install, (*_WORLD_TAIL, identifier)) as package:
+        if package is None:
+            return False
+        for entry in sorted(_bounded_names(package)):
+            if entry == revision or not _REVISION.fullmatch(entry) or int(entry) > 2**32 - 1:
+                continue
+            with _metadata_dir(package, (entry, "proto")) as proto:
+                match = None if proto is None else _literal_entry(proto, leaf)
+                if match is not None and stat.S_ISREG(match.st_mode):
+                    return True
+    return False
+
+
+def _bucket(size):
+    return ("zero" if size == 0 else "1_to_1024" if size <= 1024 else
+            "1025_to_16384" if size <= 16384 else "16385_to_65536" if size <= 65536 else "over_65536")
+
+
+def _proto_leaf(leaf):
+    return _PROTOTYPE.fullmatch(leaf) is not None
+
+
+def _first_refusal_metadata(fd, owning, install, start_ns, stop_ns):
+    evidence = SurveyEvidence()
+    try:
+        _survey(fd, owning.st_dev, owning.st_uid, special_hidden=True, space_install=install, evidence=evidence)
+    except CleanupFailure as refusal:
+        relative = refusal.relative_path
+        if refusal.errno != errno.EINVAL or not _relative(relative) or relative not in evidence.observed:
+            raise CleanupFailure(errno.EINVAL, ".") from None
+        parts = relative.split("/")
+        if len(parts) < 2 or parts[0] != "game-upper":
+            raise CleanupFailure(errno.EINVAL, ".") from None
+    else:
+        raise CleanupFailure(errno.ENOENT, ".")
+    leaf = parts[-1]
+    with _metadata_dir(fd, parts[:-1], owned=(owning.st_dev, owning.st_uid)) as parent:
+        if parent is None:
+            raise CleanupFailure(errno.EINVAL, ".")
+        first = _literal_entry(parent, leaf)
+        if (first is None or not stat.S_ISREG(first.st_mode)
+                or (first.st_dev, first.st_uid) != (owning.st_dev, owning.st_uid)):
+            raise CleanupFailure(errno.EINVAL, ".")
+        # A change in the refused leaf since the survey must not yield an apparent match.
+        if not _space_leaf(leaf, "/".join(parts[:-1])) or _space_match(install, relative, first):
+            raise CleanupFailure(errno.ESTALE, ".")
+        parent_before = os.fstat(parent)
+        kinds = dict.fromkeys((*_KINDS.values(), "other"), 0)
+        prototype = spaces = 0
+        names = _bounded_names(parent)
+        for name in names:
+            info = _lstat(parent, name, ".")
+            kinds[_KINDS.get(stat.S_IFMT(info.st_mode), "other")] += 1
+            prototype += int(_proto_leaf(name))
+            spaces += int(" " in name)
+        in_revision = (len(parts) >= 6 and tuple(parts[1:3]) == _WORLD_TAIL
+                       and _REVISION.fullmatch(parts[4]) is not None and int(parts[4]) <= 2**32 - 1)
+        below_revision = in_revision and len(parts) >= 7
+        with _metadata_dir(install, parts[1:-1]) as lower_parent:
+            same = lower_parent is not None and _literal_entry(lower_parent, leaf) is not None
+        another = in_revision and _other_revision(install, parts[3], parts[4], leaf)
+        if (_snapshot(_lstat(parent, leaf, ".")) != _snapshot(first)
+                or _snapshot(os.fstat(parent)) != _snapshot(parent_before)):
+            raise CleanupFailure(errno.ESTALE, ".")
+    return {
+        "prototype_name": _proto_leaf(leaf),
+        "spaces": leaf.count(" "),
+        "leading_space": leaf.startswith(" "),
+        "trailing_space": leaf.endswith(" "),
+        "double_space": "  " in leaf,
+        "parent_named_proto": parts[-2] == "proto",
+        "parent_below_world_update_revision": below_revision,
+        "depth": len(parts),
+        "same_relative_entry_in_install": same,
+        "same_file_in_other_install_revision_proto": another,
+        "mtime_in_container_window": start_ns <= first.st_mtime_ns <= stop_ns,
+        "owner_matches_copy": first.st_uid == owning.st_uid,
+        "device_matches_copy": first.st_dev == owning.st_dev,
+        "size_bucket_bytes": _bucket(first.st_size),
+        "parent_counts": {"entries": len(names), "prototype_names": prototype,
+                          "names_with_space": spaces, "kinds": kinds},
+    }
+
+
+def classify_first_refused_file(root, case_name, *, approved_install, protected, install_identity,
+                                container_start_ns, container_stop_ns):
+    """Only call with the original start/stop timestamps from a verified run record."""
+    times = (container_start_ns, container_stop_ns)
+    if (type(case_name) is not str or not approved_install or not protected
+            or not _valid_pair(install_identity)
+            or not all(type(value) is int and 0 < value < 2**63 for value in times)
+            or container_start_ns >= container_stop_ns):
+        raise CleanupFailure(errno.EINVAL, ".")
+    names = case_name.split("/")
+    if len(names) != 2 or not _GENERATION.fullmatch(names[0]) or names[1] != "positive":
+        raise CleanupFailure(errno.EINVAL, ".")
+    generation = root / names[0]
+    run = generation / names[1]
+    with _generation(root, generation) as (root_fd, directory, owning), \
+            _space_install(approved_install, protected, generation, install_identity) as install:
+        if install is None:
+            raise CleanupFailure(errno.EPERM, ".")
+        install_before = os.fstat(install)
+        case = _case(generation, run, directory, owning)
+        with _directory(directory, run.name, ".", expected=case) as fd:
+            result = _first_refusal_metadata(fd, owning, install, *times)
+            if (_snapshot(os.fstat(fd)) != _snapshot(case)
+                    or _snapshot(os.fstat(install)) != _snapshot(install_before)
+                    or _snapshot(_lstat(directory, run.name, ".")) != _snapshot(case)
+                    or _snapshot(_lstat(root_fd, generation.name, ".")) != _snapshot(owning)):
+                raise CleanupFailure(errno.ESTALE, ".")
+    return {"ok": True, **result}
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         super().error("invalid arguments")
@@ -268,25 +427,38 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--classify-game-upper", action="store_true")
     mode.add_argument("--survey-approved-spaces", action="store_true")
+    mode.add_argument("--classify-first-refused-file", action="store_true")
     parser.add_argument("--approved-install-root")
     parser.add_argument("--install-identity", metavar="DEV:INO")
     parser.add_argument("--protected-source-root", action="append", default=[])
+    parser.add_argument("--container-start-ns", metavar="UNIX_NS")
+    parser.add_argument("--container-stop-ns", metavar="UNIX_NS")
     args = parser.parse_args(argv)
-    if args.classify_game_upper or args.survey_approved_spaces:
+    times = (args.container_start_ns, args.container_stop_ns)
+    if not args.classify_first_refused_file and any(value is not None for value in times):
+        parser.error("time bounds are only accepted for first-refusal classification")
+    if args.classify_game_upper or args.survey_approved_spaces or args.classify_first_refused_file:
         try:
             raw = args.install_identity
             if type(raw) is not str or not re.fullmatch(r"[0-9]{1,20}:[1-9][0-9]{0,19}", raw):
                 raise CleanupFailure(errno.EINVAL, ".")
             pin = tuple(map(int, raw.split(":")))
             private_parent(DECK_TEST_ROOT)
-            if args.survey_approved_spaces:
+            if args.survey_approved_spaces or args.classify_first_refused_file:
                 if args.approved_install_root is None or not args.protected_source_root or any(
                         Path(path).anchor != "/" or Path(path) == Path("/") or ".." in Path(path).parts
                         or str(Path(path)) != path or "\0" in path for path in args.protected_source_root):
                     raise CleanupFailure(errno.EINVAL, ".")
-                report = _shareable_survey(inspect_named_case(
-                    DECK_TEST_ROOT, args.case, approved_install=args.approved_install_root,
-                    protected=args.protected_source_root, install_identity=pin))
+                inputs = dict(approved_install=args.approved_install_root,
+                              protected=args.protected_source_root, install_identity=pin)
+                if args.classify_first_refused_file:
+                    if not all(type(value) is str and re.fullmatch(r"[1-9][0-9]{0,18}", value) for value in times):
+                        raise CleanupFailure(errno.EINVAL, ".")
+                    start, stop = map(int, times)
+                    report = classify_first_refused_file(
+                        DECK_TEST_ROOT, args.case, **inputs, container_start_ns=start, container_stop_ns=stop)
+                else:
+                    report = _shareable_survey(inspect_named_case(DECK_TEST_ROOT, args.case, **inputs))
             else:
                 if args.protected_source_root:
                     raise CleanupFailure(errno.EINVAL, ".")
