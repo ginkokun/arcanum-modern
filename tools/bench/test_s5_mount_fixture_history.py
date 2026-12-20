@@ -88,8 +88,64 @@ class HistoricalCleanupProof(unittest.TestCase):
                     history.remove_prior(
                         parent, END, podman=event_runner(authored_events()),
                         cleanup=lambda *a, **k: self.fail("cleanup attempted"),
-                        make_receipt=lambda **k: self.fail("unverified receipt"))
+                        make_receipt=lambda **k: self.fail("unverified receipt"),
+                        remove_generation=lambda *a, **k: self.fail("unexpected removal"))
             self.assertEqual({q.name for q in parent.iterdir()}, set(history.CASE_NAMES))
+
+    def test_historical_receipts_pin_verified_inodes_and_remove_generation(self):
+        for swap in (False, True):
+            with self.subTest(swap=swap), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                parent = root / ROOT.name
+                parent.mkdir(mode=0o700)
+                case_ids = {}
+                for name in history.CASE_NAMES:
+                    case = parent / name
+                    case.mkdir(mode=0o700)
+                    case_ids[name] = history.identity(case.lstat())
+                evidence = {name: (case_ids[name], *timestamps[1:])
+                            for name, timestamps in zip(history.CASE_NAMES, EVIDENCE)}
+                generation_id = history.identity(parent.lstat())
+                calls = []
+                absences = []
+
+                def check_absence(groups, _):
+                    absences.append(groups)
+                    if swap and len(absences) == 2:
+                        (parent / "positive").rename(root / "retained-original")
+                        (parent / "positive").mkdir(mode=0o700)
+
+                def scenario_cleanup(p, case, *, removal):
+                    self.assertFalse(swap, "cleanup attempted on substituted inode")
+                    self.assertEqual(p, parent)
+                    self.assertEqual(removal.case_identity, case_ids[case.name])
+                    self.assertEqual(removal.generation_identity, generation_id)
+                    calls.append(case.name)
+
+                def generation_cleanup(test_root, p, *, generation_identity):
+                    self.assertFalse(swap, "generation removal attempted")
+                    self.assertEqual((test_root, p, generation_identity),
+                                     (root, parent, generation_id))
+                    calls.append("generation")
+
+                with (patch.object(history.fixture, "DECK_TEST_ROOT", root),
+                      patch.object(history.fixture, "private_parent"),
+                      patch.object(history, "case_evidence", side_effect=lambda _, name, __: evidence[name]),
+                      patch.object(history, "owned_events", return_value=(("a" * 64, "c" * 32),
+                                                                           ("b" * 64, "d" * 32))),
+                      patch.object(history, "remove_absent", side_effect=check_absence),
+                      patch.object(history, "emit")):
+                    def invoke():
+                        history.remove_prior(parent, END, podman=None, cleanup=scenario_cleanup,
+                                             make_receipt=SimpleNamespace,
+                                             remove_generation=generation_cleanup)
+                    if swap:
+                        with self.assertRaises(Blocked):
+                            invoke()
+                        self.assertEqual(calls, [])
+                    else:
+                        invoke()
+                        self.assertEqual(calls, ["positive", "negative", "generation"])
 
     def test_matching_history_does_not_replace_live_absence(self):
         group = [("a" * 64, "c" * 32)]

@@ -158,36 +158,39 @@ def bound_checkout(sha, tree):
                         {f"tools/bench/{name}": entry.parent / name for name in names})
 
 
-def remove_prior(parent, end, *, podman, cleanup, make_receipt):
+def remove_prior(parent, end, *, podman, cleanup, make_receipt, remove_generation):
     fixture.private_parent(fixture.DECK_TEST_ROOT)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     root = os.open(fixture.DECK_TEST_ROOT, flags)
     try:
         device = os.fstat(root).st_dev
         with directory(root, parent.name, device) as run:
+            generation_id = identity(os.fstat(run))
             require(set(os.listdir(run)) == set(CASE_NAMES))
             evidence = [case_evidence(run, name, device) for name in CASE_NAMES]
             groups = owned_events(evidence, end, podman)
             remove_absent(groups, podman)
-            require(identity(parent.lstat()) == identity(os.fstat(run))
+            require(identity(parent.lstat()) == generation_id
                     and evidence == [case_evidence(run, name, device) for name in CASE_NAMES])
             for name, expected, (ident, token) in zip(CASE_NAMES, evidence, groups):
-                require(identity(parent.lstat()) == identity(os.fstat(run))
-                        and case_evidence(run, name, device) == expected)
                 remove_absent([(ident, token)], podman)
+                require(identity(parent.lstat()) == generation_id
+                        and case_evidence(run, name, device) == expected
+                        and identity(os.stat(name, dir_fd=run, follow_symlinks=False)) == expected[0])
                 count = cleanup(parent, parent / name, removal=make_receipt(
                     container_id=ident, label_token=token, ownership_verified=True,
-                    absent_after_removal=True))
+                    absent_after_removal=True, generation_identity=generation_id,
+                    case_identity=expected[0]))
                 emit(record="historical_case_cleanup", case=name, work_entries=count, result=0)
-            require(not os.listdir(run) and identity(os.stat(parent.name, dir_fd=root,
-                    follow_symlinks=False)) == identity(os.fstat(run)))
-            os.rmdir(parent.name, dir_fd=root)
+            remove_generation(fixture.DECK_TEST_ROOT, parent, generation_identity=generation_id)
     finally:
         os.close(root)
 
 
 def main(argv=None):
-    from s5_mount_fixture_cleanup import cleanup_owned_fixture, CleanupFailure, RemovalReceipt
+    from s5_mount_fixture_cleanup import (
+        cleanup_owned_fixture, CleanupFailure, RemovalReceipt, remove_empty_generation,
+    )
 
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--positive", required=True)
@@ -204,7 +207,8 @@ def main(argv=None):
             guard.require_rootless(timeout=5)
             guard.check_containers(deck.IMAGE)
             remove_prior(parent, args.event_end_epoch, podman=guard.run_podman,
-                         cleanup=cleanup_owned_fixture, make_receipt=RemovalReceipt)
+                         cleanup=cleanup_owned_fixture, make_receipt=RemovalReceipt,
+                         remove_generation=remove_empty_generation)
     except CleanupFailure as e:
         emit(record="historical_cleanup", cleanup="failed", errno=e.errno,
              relative_path=e.relative_path, result=1)
