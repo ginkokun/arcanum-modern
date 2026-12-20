@@ -46,6 +46,15 @@ class CleanupFailure(RuntimeError):
         super().__init__(number, relative_path)
 
 
+class WorkEntryFailure(CleanupFailure):
+    """Fixed-scope failure after a completed listing of the pinned work inode."""
+
+    def __init__(self, number, count, entry=None, expected_work=None):
+        super().__init__(number, _SPECIAL, work_entries=count)
+        self.entry_kind = stat.S_IFMT(entry.st_mode) if entry is not None else None
+        self.entry_owner_matches = entry.st_uid == expected_work.st_uid if entry is not None else None
+
+
 def _require(ok, relative=".", number=err.EPERM):
     if not ok:
         raise CleanupFailure(number, relative)
@@ -265,12 +274,14 @@ def _whiteout_entry(fd, name, expected_work):
              and _identity(_call(_SPECIAL, os.fstat, fd)) == _identity(expected_work)
              and stat.S_ISDIR(expected_work.st_mode), _SPECIAL, err.ESTALE)
     _require(_WHITEOUT.fullmatch(name) is not None, _SPECIAL, err.EINVAL)
-    relative = f"{_SPECIAL}/{name}"
-    entry = _lstat(fd, name, relative)
-    _require(stat.S_ISCHR(entry.st_mode) and stat.S_IMODE(entry.st_mode) == 0
-             and entry.st_uid == expected_work.st_uid and entry.st_dev == expected_work.st_dev
-             and entry.st_nlink == 1 and (os.major(entry.st_rdev), os.minor(entry.st_rdev)) == (0, 0),
-             relative, err.EINVAL)
+    try:
+        entry = _lstat(fd, name, _SPECIAL)
+    except CleanupFailure as error:
+        raise WorkEntryFailure(error.errno, 1) from None
+    if not (stat.S_ISCHR(entry.st_mode) and stat.S_IMODE(entry.st_mode) == 0
+            and entry.st_uid == expected_work.st_uid and entry.st_dev == expected_work.st_dev
+            and entry.st_nlink == 1 and (os.major(entry.st_rdev), os.minor(entry.st_rdev)) == (0, 0)):
+        raise WorkEntryFailure(err.EINVAL, 1, entry, expected_work)
     return entry
 
 
@@ -279,9 +290,8 @@ def _work_names(fd, expected_work):
              and _identity(_call(_SPECIAL, os.fstat, fd)) == _identity(expected_work),
              _SPECIAL, err.ESTALE)
     names = _call(_SPECIAL, os.listdir, fd)
-    _require(len(names) <= 1, _SPECIAL, err.EINVAL)
-    if names:
-        _require(_WHITEOUT.fullmatch(names[0]) is not None, _SPECIAL, err.EINVAL)
+    if len(names) > 1 or names and _WHITEOUT.fullmatch(names[0]) is None:
+        raise WorkEntryFailure(err.EINVAL, len(names))
     return tuple(names)
 
 
@@ -300,10 +310,12 @@ def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=Non
             child = f"{relative}/{name}" if relative else name
             if evidence is not None:
                 evidence.observed.add(child)
-            _require(len(snapshot) < 4096, child, err.EOVERFLOW)
             if whiteout_scope:
+                if len(snapshot) >= 4096:
+                    raise WorkEntryFailure(err.EOVERFLOW, len(names))
                 snapshot[child] = _whiteout_entry(directory, name, expected_directory)
                 continue
+            _require(len(snapshot) < 4096, child, err.EOVERFLOW)
             entry = _lstat(directory, name, child)
             kind = stat.S_IFMT(entry.st_mode)
             _require(entry.st_dev == device, child, err.EXDEV)
@@ -372,16 +384,21 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
         expected = tuple(sorted(children.get(relative, ())))
         if allow_kernel_whiteout and relative == _SPECIAL:
             work = snapshot[_SPECIAL]
-            _require(_work_names(directory, work) == expected, _SPECIAL, err.ESTALE)
+            listed = _work_names(directory, work)
+            if listed != expected:
+                raise WorkEntryFailure(err.ESTALE, len(listed))
             if expected:
                 name, = expected
                 child = f"{relative}/{name}"
                 entry = _whiteout_entry(directory, name, work)
                 prior = snapshot[child]
-                _require(_entry_signature(entry) == _entry_signature(prior) and entry.st_rdev == prior.st_rdev,
-                         child, err.ESTALE)
+                if _entry_signature(entry) != _entry_signature(prior) or entry.st_rdev != prior.st_rdev:
+                    raise WorkEntryFailure(err.ESTALE, 1, entry, work)
                 # The sole entry, not opened or chmod'ed. Its work rmdir follows.
-                _call(child, os.unlink, name, dir_fd=directory)
+                try:
+                    _call(_SPECIAL, os.unlink, name, dir_fd=directory)
+                except CleanupFailure as error:
+                    raise WorkEntryFailure(error.errno, 1, entry, work) from None
             return
         _require(_names(directory, relative or ".", space_install=space_install,
                         survey_current_module=current_module) == expected,
@@ -493,7 +510,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
             verify_names()
             _call(".", os.rmdir, run.name, dir_fd=parent_fd)
     except CleanupFailure as failure:
-        failure.work_entries = count
+        if failure.work_entries is None:
+            failure.work_entries = count
         if approved_install is not None:
             failure.space_entries = evidence.spaces
         raise

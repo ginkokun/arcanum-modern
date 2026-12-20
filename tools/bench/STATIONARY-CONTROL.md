@@ -359,12 +359,12 @@ its own fresh run, after verifying the pinned fixture manifest, exact
 install receipt and live container removal receipt. Leave M4 and M7
 quarantined pending a separate historical removal verdict.
 
-### Historical M4/M7 cleanup (§11.2)
-
 The reserved M11 control also permits exactly one same-owner, same-device
 OverlayFS whiteout of the approved shape directly inside the pinned
 `game-work/work` directory. A missing entry is ordinary empty-work cleanup;
 any other nonempty shape refuses. The whiteout is never opened or chmodded.
+
+### Historical M4/M7 cleanup (§11.2)
 
 The historical driver is separate from the M10 stationary attempt. Its CLI
 defaults to a read-only preflight. Run the exact reviewed historical merge,

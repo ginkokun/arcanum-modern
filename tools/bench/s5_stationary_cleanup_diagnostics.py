@@ -16,7 +16,7 @@ import deck_copy_tree as copies
 import deck_guard as guard
 
 from s5_mount_fixture_cleanup import (
-    CleanupFailure, SurveyEvidence, _absolute_directory, _case, _COMPONENT, _directory, _generation,
+    CleanupFailure, SurveyEvidence, WorkEntryFailure, _absolute_directory, _case, _COMPONENT, _directory, _generation,
     _GENERATION, _identity, _lstat, _space_install, _space_leaf, _space_match, _survey, _valid_pair,
 )
 from s5_stationary_mount_fixture import DECK_TEST_ROOT, private_parent
@@ -79,6 +79,11 @@ def failure_record(error, fd=None, device=None):
         "owner_matches": entry.st_uid == os.getuid() if entry is not None else None,
         "work_entries": work if type(work) is int and work >= 0 else None,
     }
+    if isinstance(error, WorkEntryFailure):
+        # The path identifies the pinned scope, not the refused leaf. Only
+        # fixed metadata obtained from the no-follow stat may describe it.
+        record["kind"] = _KINDS.get(error.entry_kind, "other") if error.entry_kind is not None else None
+        record["owner_matches"] = error.entry_owner_matches
     admitted = getattr(error, "space_entries", None) if isinstance(error, CleanupFailure) else None
     if type(admitted) is int and admitted >= 0:
         record["space_entries"] = admitted

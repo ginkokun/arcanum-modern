@@ -1,6 +1,7 @@
 """Asset-free tests of the exact opt-in kernel work whiteout rule."""
 from contextlib import contextmanager
 import errno
+import json
 import os
 from pathlib import Path
 import stat
@@ -10,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import s5_mount_fixture_cleanup as cleanup
+import s5_stationary_cleanup_diagnostics as diag
 
 
 class KernelWhiteout(unittest.TestCase):
@@ -168,6 +170,48 @@ class KernelWhiteout(unittest.TestCase):
         with self.standins(), patch.object(cleanup, "_remove", side_effect=changed_before_removal):
             self.rejected()
         self.assertTrue(leaf.is_file())
+
+    def test_failed_after_repair_preserves_known_count_and_fixed_safe_metadata(self):
+        for names, metadata, want_kind in (
+            (("#a", "#b"), {}, None),
+            (("#BAD",), {}, None),
+            (("#a",), {"st_rdev": os.makedev(0, 1)}, "character_device"),
+            (("#a",), {"st_mode": stat.S_IFREG}, "file"),
+        ):
+            with self.subTest(names=names, metadata=metadata):
+                leaves = [self.add(name) for name in names]
+                if metadata:
+                    self.pretend[leaves[0].lstat().st_ino].update(metadata)
+                self.work.chmod(0)
+
+                def authored_work(case_fd, snapshot, *, allow_kernel_whiteout):
+                    self.assertTrue(allow_kernel_whiteout)
+                    self.work.chmod(0o700)
+                    healed = self.work.lstat()
+                    with cleanup._directory(case_fd, "game-work", "game-work") as parent:
+                        with cleanup._directory(parent, "work", "game-work/work", expected=healed) as work:
+                            return healed, len(cleanup._work_names(work, healed))
+
+                with self.standins(), patch.object(cleanup, "_reopen_work", side_effect=authored_work), \
+                        patch.object(os, "unlink") as unlink:
+                    with self.assertRaises(cleanup.CleanupFailure) as error:
+                        self.remove_case()
+                unlink.assert_not_called()
+                self.assertEqual(error.exception.work_entries, len(names))
+                self.assertEqual(error.exception.relative_path, "game-work/work")
+                fd = os.open(self.case, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    record = diag.failure_record(error.exception, fd, self.case.lstat().st_dev)
+                finally:
+                    os.close(fd)
+                self.assertEqual((record["work_entries"], record["relative_path"], record["kind"]),
+                                 (len(names), "game-work/work", want_kind))
+                self.assertIs(record["owner_matches"], True if want_kind else None)
+                for leaf in leaves:
+                    self.assertTrue(leaf.is_file())
+                    self.assertNotIn(leaf.name, json.dumps(record))
+                    leaf.unlink()
+                self.pretend.clear()
 
     def test_mode_zero_work_whiteout_below_repair_only(self):
         self.add()
