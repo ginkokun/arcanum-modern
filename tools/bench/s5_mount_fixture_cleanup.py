@@ -411,8 +411,84 @@ def _pin_continued_work(case_fd, snapshot, expected_identity):
         yield
 
 
+def _fixture_directory_signature(fd, identity, relative):
+    """Prove the corresponding mode on an already authenticated fixture fd."""
+    _require(_valid_pair(identity) and type(fd) is int and fd >= 0, ".", err.EINVAL)
+    root = _call(".", os.fstat, fd)
+    _require(_pair(root) == identity and stat.S_ISDIR(root.st_mode) and root.st_uid == os.getuid(),
+             ".", err.ESTALE)
+    parts = relative.split("/")
+    _require(parts[0] == "modules" and len(parts) <= 33
+             and all(_COMPONENT.fullmatch(part) and part not in {".", ".."} for part in parts[1:]),
+             relative, err.EPERM)
+    before = root
+    with ExitStack() as stack:
+        current = fd
+        for part in parts[1:]:
+            _require(part in _names(current, "."), relative, err.EPERM)
+            before = _lstat(current, part, relative)
+            _require(stat.S_ISDIR(before.st_mode) and before.st_dev == root.st_dev
+                     and before.st_uid == root.st_uid, relative, err.EPERM)
+            current = stack.enter_context(_directory(current, part, relative, expected=before))
+        pinned = _call(relative, os.fstat, current)
+        _require(_entry_signature(pinned) == _entry_signature(before) and stat.S_IMODE(pinned.st_mode) == 0o500,
+                 relative, err.EPERM)
+        return _entry_signature(pinned)
+
+
+def _permission_plan(snapshot, *, approved_fixture_modules_fd=None, approved_fixture_modules_identity=None,
+                     may_repair_work):
+    """Inventory all directories before modifying any of them or their children."""
+    planned, repair_inodes = {}, set()
+    for relative, entry in sorted(snapshot.items()):
+        if not stat.S_ISDIR(entry.st_mode):
+            continue
+        mode = stat.S_IMODE(entry.st_mode)
+        if mode & 0o300 == 0o300:
+            continue
+        if relative == _SPECIAL and mode == 0 and may_repair_work:
+            continue
+        _require(mode == 0o500 and relative.split("/", 1)[0] == "modules"
+                 and approved_fixture_modules_fd is not None, relative, err.EACCES)
+        _require(hasattr(os, "O_PATH"), relative, err.ENOTSUP)
+        source = _fixture_directory_signature(
+            approved_fixture_modules_fd, approved_fixture_modules_identity, relative)
+        copied = _pair(entry)
+        _require(source[:2] != copied and copied not in repair_inodes, relative, err.EPERM)
+        repair_inodes.add(copied)
+        planned[relative] = source
+    return planned
+
+
+def _repair_fixture_directory(parent, name, relative, original, source, record):
+    """The one permission repair for one preplanned exact 0500 copy directory."""
+    _require(stat.S_IMODE(original.st_mode) == 0o500 and source(), relative, err.ESTALE)
+    with _directory(parent, name, relative, expected=original, flags=_DIR | os.O_PATH) as pinned:
+        proc_fd = f"/proc/self/fd/{pinned}"
+        before = _call(relative, os.stat, proc_fd)
+        _require(_entry_signature(before) == _entry_signature(original), relative, err.ESTALE)
+        record("directory_before_chmod", {"class": "fixture_copy_0500", "device": before.st_dev,
+                                          "inode": before.st_ino, "mode": 0o500})
+        _require(_entry_signature(_call(relative, os.fstat, pinned)) == _entry_signature(before)
+                 and _entry_signature(_lstat(parent, name, relative)) == _entry_signature(before)
+                 and source(), relative, err.ESTALE)
+        _call(relative, os.chmod, proc_fd, 0o700)
+        record("directory_chmod_applied", {"class": "fixture_copy_0500", "applied": True})
+        healed = _call(relative, os.fstat, pinned)
+        _require(_identity(healed) == (
+            before.st_dev, before.st_ino, before.st_uid, stat.S_IFDIR | 0o700)
+            and _entry_signature(_lstat(parent, name, relative)) == _entry_signature(healed),
+            relative, err.ESTALE)
+        record("directory_after_chmod", {"class": "fixture_copy_0500", "device": healed.st_dev,
+                                         "inode": healed.st_ino, "mode": 0o700})
+        _require(_entry_signature(_lstat(parent, name, relative)) == _entry_signature(healed),
+                 relative, err.ESTALE)
+        return healed
+
+
 def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verify_metadata=False,
-            allow_kernel_whiteout=False, verify_work_metadata=False):
+            allow_kernel_whiteout=False, verify_work_metadata=False,
+            planned_dirs=None, fixture_source=None, record_permission_event=None):
     children = {}
     for relative in snapshot:
         parent, _, name = relative.rpartition("/")
@@ -453,6 +529,12 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
                 _require(_allowed_space(space_install, current_module, child, entry),
                          child, err.EINVAL)
             if stat.S_ISDIR(entry.st_mode):
+                if planned_dirs is not None and child in planned_dirs:
+                    entry = _repair_fixture_directory(
+                        directory, name, child, entry,
+                        lambda: fixture_source(child) == planned_dirs[child], record_permission_event)
+                else:
+                    _require(stat.S_IMODE(entry.st_mode) & 0o300 == 0o300, child, err.ESTALE)
                 with _directory(directory, name, child, expected=entry) as sub:
                     walk(sub, child)
                     _require(not _names(sub, child), child, err.ESTALE)
@@ -473,7 +555,9 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                           approved_install=None, install_identity=None, protected=(),
                           record_space_count=None, verified_current_module=None,
                           verified_visible_snapshot=None, allow_kernel_whiteout=False,
-                          verified_work_continuation=None, record_work_event=None) -> int | None:
+                          verified_work_continuation=None, record_work_event=None,
+                          approved_fixture_modules_fd=None, approved_fixture_modules_identity=None,
+                          record_permission_event=None) -> int | None:
     """Remove one exact case only after validating its authorized receipt.
 
     Return the count in game-work/work after its one allowed permission repair
@@ -486,9 +570,17 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
     and inode and full visible survey, with exactly one whiteout and no chmod.
     Optional synchronous private work events surround each actual chmod; an
     exception from the recorder stops further mutation and never retries.
+    Optional 0500 repair uses a caller-authenticated original modules fd and
+    its exact identity; mode is obtained from a corresponding inode, never
+    from a save manifest. A synchronous private recorder is required.
     """
     _require(_receipt_ok(removal))  # Nothing on disk is touched without proof.
     _require(record_work_event is None or callable(record_work_event), _SPECIAL, err.EINVAL)
+    _require(record_permission_event is None or callable(record_permission_event), ".", err.EINVAL)
+    _require((approved_fixture_modules_fd is None and approved_fixture_modules_identity is None)
+             or (type(approved_fixture_modules_fd) is int and approved_fixture_modules_fd >= 0
+                 and _valid_pair(approved_fixture_modules_identity) and callable(record_permission_event)),
+             ".", err.EINVAL)
     continuing = verified_work_continuation is not None
     _require(not continuing or (_valid_pair(verified_work_continuation)
                                 and allow_kernel_whiteout is True
@@ -524,10 +616,28 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                                    allow_kernel_whiteout=allow_kernel_whiteout)
                 if verified_visible_snapshot is not None:
                     _require(survey_signature(snapshot) == verified_visible_snapshot, ".", err.ESTALE)
+                proof = {"approved_fixture_modules_fd": approved_fixture_modules_fd,
+                         "approved_fixture_modules_identity": approved_fixture_modules_identity}
+                planned = _permission_plan(snapshot, may_repair_work=not continuing, **proof)
+                if record_permission_event is not None:
+                    work_entry = snapshot.get(_SPECIAL)
+                    record_permission_event("permission_plan", {
+                        "work_0000": int(work_entry is not None and stat.S_IMODE(work_entry.st_mode) == 0),
+                        "fixture_copy_0500": len(planned),
+                    })
                 if continuing:
                     pins.enter_context(_pin_continued_work(case_fd, snapshot, verified_work_continuation))
                 if record_space_count is not None:
                     record_space_count(evidence.spaces)
+                if record_permission_event is not None:
+                    # Audit callbacks may be slow. Recheck the whole plan before
+                    # the first permission repair or unlink.
+                    current = _survey(case_fd, owning.st_dev, uid, special_hidden=not continuing,
+                                      space_install=space_install, survey_current_module=verified_current_module,
+                                      allow_kernel_whiteout=allow_kernel_whiteout)
+                    _require(survey_signature(current) == survey_signature(snapshot)
+                             and _permission_plan(current, may_repair_work=not continuing, **proof) == planned,
+                             ".", err.ESTALE)
                 work = snapshot.get(_SPECIAL)
                 if not continuing and work is not None and stat.S_IMODE(work.st_mode) == 0:
                     verify_names()
@@ -550,6 +660,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                                 _require(_entry_signature(observed) == expected, path, err.ESTALE)
                         else:
                             _require(path.startswith(_SPECIAL + "/"), path, err.ESTALE)
+                    _require(_permission_plan(current, may_repair_work=False, **proof) == planned,
+                             ".", err.ESTALE)
                     snapshot = current
                 verify_names()
                 if continuing:
@@ -558,15 +670,20 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                                       survey_current_module=verified_current_module,
                                       allow_kernel_whiteout=True)
                     _require(survey_signature(current) == verified_visible_snapshot, ".", err.ESTALE)
+                extra = {}
+                if planned:
+                    extra = dict(planned_dirs=planned, record_permission_event=record_permission_event,
+                                 fixture_source=lambda path: _fixture_directory_signature(
+                                     approved_fixture_modules_fd, approved_fixture_modules_identity, path))
                 if not allow_kernel_whiteout and verified_visible_snapshot is None:
                     _remove(case_fd, snapshot, space_install=space_install,
-                            current_module=verified_current_module)
+                            current_module=verified_current_module, **extra)
                 else:
                     _remove(case_fd, snapshot, space_install=space_install,
                             current_module=verified_current_module,
                             verify_metadata=verified_visible_snapshot is not None,
                             allow_kernel_whiteout=allow_kernel_whiteout,
-                            verify_work_metadata=continuing)
+                            verify_work_metadata=continuing, **extra)
                 _require(not _names(case_fd, "."), ".", err.ESTALE)
             verify_names()
             _call(".", os.rmdir, run.name, dir_fd=parent_fd)
