@@ -51,6 +51,52 @@ class Wire(unittest.TestCase):
             self.send(event="dialog_started",script="dialog content",pc_tile=[1,2],
                       npc_tile=[3,4],elapsed_ms=15)
 
+    def _loaded(self):
+        self.send(**self.base)
+        self.send(event="load", tile=[1, 2], origin=[3, 4], elapsed_ms=0)
+
+    def test_active_goal_is_observation_only(self):
+        self._loaded()
+        self.assertIsNone(self.send(event="active_goal", goal_type=2, fidget=True, elapsed_ms=4000))
+        self.assertEqual(self.p.active_goal.goal_type, 2)
+        self.assertIs(self.p.active_goal.fidget, True)
+        stop = self.send(event="teardown", reason="route_control_active_goal", completed=False)
+        self.assertEqual((stop.event, stop.term, stop.elapsed_ms), (Event.VIOLATION, Term.ACTIVE_GOAL, 4000))
+        stop = self.send(event="exit", outcome="invalid", reason="route_control_active_goal",
+                         keyboard=0, mouse_buttons=0, save_invoked=False)
+        self.assertEqual((stop.event, stop.term, stop.elapsed_ms), (Event.VIOLATION, Term.ACTIVE_GOAL, 4000))
+
+    def test_active_goal_diagnostic_is_typed_bounded_and_unique(self):
+        record = dict(event="active_goal", goal_type=3, fidget=False, elapsed_ms=2250)
+        self.send(**self.base)
+        with self.assertRaises(Blocked):
+            self.send(**record)
+        self.send(event="load", tile=[1, 2], origin=[3, 4], elapsed_ms=0)
+        for extra in (dict(goal_type=True), dict(goal_type=-2), dict(goal_type=2**31),
+                      dict(fidget=1), dict(elapsed_ms=False), dict(elapsed_ms=-1),
+                      dict(elapsed_ms=10**10), dict(unknown=0)):
+            with self.subTest(extra=extra), self.assertRaises(Blocked):
+                self.send(**(record | extra))
+        self.assertIsNone(self.send(**record))
+        with self.assertRaises(Blocked):
+            self.send(**record)
+        with self.assertRaises(Blocked):
+            self.send(event="hold_end", tile=[1, 2], origin=[3, 4], elapsed_ms=60000)
+        stop = self.send(event="teardown", reason="route_control_active_goal", completed=False)
+        self.assertFalse(self.p.active_goal.fidget)
+        self.assertIs(stop.term, Term.ACTIVE_GOAL)
+
+    def test_diagnostic_never_overrides_another_stop(self):
+        self._loaded()
+        self.send(event="active_goal", goal_type=-1, fidget=False, elapsed_ms=15)
+        stop = self.send(event="teardown", reason="own_window_lost_focus", completed=False)
+        self.assertEqual((stop.term, stop.elapsed_ms), (Term.FOCUS, 0))
+
+    def test_missing_diagnostic_cannot_make_active_goal_pass(self):
+        self._loaded()
+        stop = self.send(event="teardown", reason="route_control_active_goal", completed=False)
+        self.assertEqual((stop.term, stop.elapsed_ms), (Term.ACTIVE_GOAL, 0))
+
     def test_shutdown_input_not_silent(self):
         self.send(**self.base)
         self.send(event="load",tile=[1,2],origin=[3,4],elapsed_ms=0)

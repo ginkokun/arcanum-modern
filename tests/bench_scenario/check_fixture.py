@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory(prefix="s5-fixture-no-assets-") as directory:
                if line.startswith(control_prefix)]
     same = {"tile": [90226, 84176], "origin": [242860, -3487680]}
     assert control == [{"event": "load", **same, "elapsed_ms": 0},
+                       {"event": "active_goal", "goal_type": 2, "fidget": True, "elapsed_ms": 4_000},
                        {"event": "hold_end", **same, "elapsed_ms": 60_000}]
     progress = [row for row in rows if row["event"] == "progress"]
     assert len(progress) == 64 * 4

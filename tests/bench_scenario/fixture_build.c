@@ -158,10 +158,26 @@ static bool dialog_ui_is_local_pc_in_dialog(void) { return in_dialog; }
 static bool modern_tutorial_active(void) { return tutorial; }
 static bool modern_autosave_bench_busy(void) { return autosave; }
 static int64_t modern_party_selected(void) { return selected; }
-static bool sub_423300(int64_t obj, void* id)
+typedef struct {
+    int slot_num;
+} AnimID;
+// The first goal is the counted base goal; goals further up the stack differ.
+static struct {
+    struct {
+        int type;
+    } goals[2];
+} anim_run_info[3];
+static bool fidgeting;
+static bool sub_423300(int64_t obj, AnimID* id)
 {
-    assert(obj == 1 && id == NULL);
+    assert(obj == 1);
+    if (id) id->slot_num = 2;
     return walk_goal;
+}
+static bool anim_is_fidgeting(int64_t obj)
+{
+    assert(obj == 1);
+    return fidgeting;
 }
 static bool mainmenu_ui_is_active(void) { return menu; }
 static bool wmap_ui_is_created(void) { return world_map; }
@@ -349,7 +365,13 @@ static void control_cases(int64_t before, uint64_t sec)
     assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_origin_changed") && !complete);
     s.origin_x--;
     s.goal = true;
-    assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_active_goal") && !complete);
+    walk_goal = 1;
+    anim_run_info[2].goals[0].type = 2; // Fidget must still stop.
+    anim_run_info[2].goals[1].type = 4;
+    fidgeting = true;
+    assert(!strcmp(route_control_step(&control, &s, 5 * sec, 120 * sec, &complete), "route_control_active_goal") && !complete);
+    fidgeting = false;
+    walk_goal = 0;
     s.goal = false;
     s.actor++;
     assert(!strcmp(route_control_step(&control, &s, 61 * sec, 120 * sec, &complete), "route_control_world_changed") && !complete);

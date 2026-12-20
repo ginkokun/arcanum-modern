@@ -2,9 +2,10 @@
 import json
 import math
 import re
+from dataclasses import dataclass
 from hashlib import sha256
 
-from s5_stationary import Blocked, Event, Notice, Result, Term, native_plan
+from s5_stationary import Blocked, Event, NATIVE_DEADLINE_MS, Notice, Result, Term, native_plan
 
 PREFIX = "ARC_ROUTE_CONTROL "
 REASONS = {
@@ -43,6 +44,13 @@ def pairs(values):
     return out
 
 
+@dataclass(frozen=True)
+class ActiveGoal:
+    goal_type: int
+    fidget: bool
+    elapsed_ms: int
+
+
 class NativeProtocol:
     """Track records in order; expose lifecycle and fatal/process separately.
 
@@ -60,6 +68,13 @@ class NativeProtocol:
         self.identity = self.loaded = self.held = self.teardown = self.exit = False
         self.last = None
         self.dialog = False
+        self.active_goal = None
+
+    def _violation(self, term):
+        elapsed_ms = self.last.elapsed_ms if self.last else 0
+        if term is Term.ACTIVE_GOAL and self.active_goal is not None:
+            elapsed_ms = self.active_goal.elapsed_ms
+        return Notice(Event.VIOLATION, elapsed_ms, term=term)
 
     def accept(self, line):
         if not line.startswith(PREFIX):
@@ -81,7 +96,8 @@ class NativeProtocol:
             return None
         require(self.identity)
         if event in ("load", "hold_end"):
-            require(set(d) == {"event", "tile", "origin", "elapsed_ms"} and not self.teardown)
+            require(set(d) == {"event", "tile", "origin", "elapsed_ms"}
+                    and not self.teardown and self.active_goal is None)
             require(type(d["elapsed_ms"]) is int and (not self.loaded if event == "load" else
                     self.loaded and not self.held))
             kind = Event.READY if event == "load" else Event.HELD
@@ -89,6 +105,14 @@ class NativeProtocol:
             self.held = event == "hold_end"
             self.last = Notice(kind, d["elapsed_ms"], tile=coords(d["tile"]), origin=coords(d["origin"]))
             return self.last
+        if event == "active_goal":
+            require(self.loaded and not self.held and not self.teardown and self.active_goal is None
+                    and set(d) == {"event", "goal_type", "fidget", "elapsed_ms"}
+                    and type(d["goal_type"]) is int and -1 <= d["goal_type"] <= 2**31 - 1
+                    and type(d["fidget"]) is bool and type(d["elapsed_ms"]) is int
+                    and 0 <= self.last.elapsed_ms <= d["elapsed_ms"] < NATIVE_DEADLINE_MS)
+            self.active_goal = ActiveGoal(d["goal_type"], d["fidget"], d["elapsed_ms"])
+            return None
         if event == "dialog_started":
             require(not self.dialog and (not self.teardown or self.clean_teardown)
                     and set(d) == {"event", "script", "pc_tile", "npc_tile", "elapsed_ms"}
@@ -105,7 +129,7 @@ class NativeProtocol:
             if not self.clean_teardown:
                 term = REASONS.get(d["reason"])
                 if term is not None:
-                    return Notice(Event.VIOLATION, self.last.elapsed_ms if self.last else 0, term=term)
+                    return self._violation(term)
                 raise Blocked(Result.TIMEOUT if d["reason"] == "time_limit" else Result.UNSAFE)
             require(self.held)
             return None
@@ -120,7 +144,7 @@ class NativeProtocol:
                 self.exit = True
                 term = REASONS.get(d["reason"])
                 if term is not None:
-                    return Notice(Event.VIOLATION, self.last.elapsed_ms if self.last else 0, term=term)
+                    return self._violation(term)
                 raise Blocked(Result.TIMEOUT if d["reason"] == "time_limit" else Result.UNSAFE)
             require(self.clean_teardown and not self.dialog and d["outcome"] == "route_control_idle"
                     and d["reason"] == "end" and d["keyboard"] == d["mouse_buttons"] == 0)
