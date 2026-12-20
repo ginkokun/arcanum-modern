@@ -416,8 +416,11 @@ paths, kinds and sizes against the original sealed receipt; game payloads
 are not reopened or hashed. These are all preconditions, not substitutes for
 one another.
 
-Only use `--execute` after confirming the read-only result and exact merge.
-Under the same lock it repeats all preconditions for both cases before any
+In the combined M11 driver, mutation requires both explicit
+`--continue-m4` and `--execute` after confirming the read-only result and
+exact merge. `--execute` alone is rejected before resolving paths or taking
+the lock; the old #118 mutation mode is not exposed. The continuation
+repeats all preconditions for both cases under the same lock before any
 mutation and exclusively creates one durable mode-0600 private report.
 Before each case it rechecks the full journal group, inodes and survey,
 container absence and preserved receipts. The anchored cleanup compares

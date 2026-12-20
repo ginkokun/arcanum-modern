@@ -580,8 +580,12 @@ def main(argv=None):
     for argument in ("m4-case", "m7-case", "witness", "sha", "reviewed-tree"):
         cli.add_argument("--" + argument, required=True)
     cli.add_argument("--continue-m4", action="store_true", help="use the exact #118 stopped-cleanup evidence")
-    cli.add_argument("--execute", action="store_true", help="perform the witnessed one-shot cleanup")
+    cli.add_argument("--execute", action="store_true", help="perform the witnessed one-shot continuation (requires --continue-m4)")
     args = cli.parse_args(argv)
+    if args.execute and not args.continue_m4:
+        print(json.dumps({"ok": False, "mode": "execute", "removed_all": False, "cases": [],
+                          "errno": errno.EINVAL, "reason": "explicit_continuation_required"}), flush=True)
+        return 1
     outcomes = []
     try:
         root = fixture.DECK_TEST_ROOT

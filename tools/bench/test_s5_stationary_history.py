@@ -358,28 +358,58 @@ class StationaryHistory(unittest.TestCase):
                          [("M7", "work_before_chmod"), ("M7", "chmod_applied"), ("M7", "work_after_chmod")])
         self.assertEqual(self.cli(execute=True, continuation=True)[0], 1)
 
-    def test_cli_default_preflight_and_explicit_execute(self):
+    def legacy_execution(self):
+        # The superseded #118 algorithm remains an authored internal test
+        # fixture, not a mutable mode of the combined M11 entry point.
+        cases = []
+        try:
+            self.run_pair(execute=True, outcomes=cases)
+        except (history.Blocked, history.guard.Blocked, cleanup.CleanupFailure, OSError, ValueError):
+            return 1, {"ok": False, "mode": "execute", "removed_all": False, "cases": cases}
+        return 0, {"ok": True, "mode": "execute", "removed_all": True, "cases": cases}
+
+    def test_cli_execute_without_continuation_has_no_side_effects(self):
+        args = ["--m4-case", str(self.paths[0]), "--m7-case", str(self.paths[1]),
+                "--witness", str(self.witness), "--sha", "f" * 40, "--reviewed-tree", "1" * 40, "--execute"]
+        before = [history.claim_identity(path.lstat()) for path in self.paths]
+        with contextlib.ExitStack() as stack:
+            forbidden = [stack.enter_context(patch.object(owner, method)) for owner, method in (
+                (history, "explicit_paths"), (history, "bound_checkout"), (history.deck, "alignment_home"),
+                (history, "locked_state"), (history.guard, "require_rootless"),
+                (history.fixture, "private_parent"), (history, "cleanup_pair"))]
+            text = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(history.main(args), 1)
+        for method in forbidden:
+            method.assert_not_called()
+        self.assertEqual(json.loads(text.getvalue()), {
+            "ok": False, "mode": "execute", "removed_all": False, "cases": [],
+            "errno": errno.EINVAL, "reason": "explicit_continuation_required"})
+        self.assertEqual([history.claim_identity(path.lstat()) for path in self.paths], before)
+        self.assertFalse((self.state_root / history.REPORT).exists())
+        self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
+
+    def test_cli_default_preflight_and_legacy_internal_execution(self):
         code, result = self.cli()
         self.assertEqual((code, result["ok"], result["mode"], result["removed_all"], result["cases"]),
                          (0, True, "preflight", False, []))
         self.assertTrue(all(path.is_dir() for path in self.paths))
         self.assertFalse((self.state_root / history.REPORT).exists())
-        code, result = self.cli(execute=True)
+        code, result = self.legacy_execution()
         self.assertEqual((code, result["ok"], result["mode"], result["removed_all"]), (0, True, "execute", True))
         self.assertTrue(all(not path.parent.exists() for path in self.paths))
         self.assertEqual([(case["attempt"], case["space_install_exact"], case["space_current"])
                           for case in result["cases"]], [("M4", 0, 1), ("M7", 0, 1)])
         self.assertEqual(self.event_index, 6)
 
-    def test_cli_refusal_and_journal_recheck_after_prevalidation(self):
+    def test_legacy_internal_refusal_and_journal_recheck_after_prevalidation(self):
         self.exists = 0
-        code, result = self.cli(execute=True)
+        code, result = self.legacy_execution()
         self.assertEqual((code, result["ok"], result["cases"]), (1, False, []))
         self.assertFalse((self.state_root / history.REPORT).exists())
         self.exists = 1
         self.event_index = 0
         self.invalid_event = "after_preflight"
-        code, result = self.cli(execute=True)
+        code, result = self.legacy_execution()
         self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
         self.assertEqual([(case["attempt"], case["removed"]) for case in result["cases"]], [("M4", False)])
         self.assertTrue(all(path.is_dir() for path in self.paths))
@@ -415,7 +445,7 @@ class StationaryHistory(unittest.TestCase):
 
         with patch.object(self, "podman", side_effect=inject), \
                 patch.object(cleanup, "_reopen_work") as heal, patch.object(cleanup, "_remove") as remove:
-            code, result = self.cli(execute=True)
+            code, result = self.legacy_execution()
         self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
         self.assertEqual([(case["attempt"], case["errno"]) for case in result["cases"]], [("M4", errno.ESTALE)])
         heal.assert_not_called()
@@ -559,7 +589,7 @@ class StationaryHistory(unittest.TestCase):
 
         with patch.object(cleanup, "_reopen_work", side_effect=change_during_heal), \
                 patch.object(cleanup, "_remove") as remove:
-            code, result = self.cli(execute=True)
+            code, result = self.legacy_execution()
         self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
         self.assertEqual([(case["attempt"], case["errno"], case["scope"]) for case in result["cases"]],
                          [("M4", errno.ESTALE, "modules")])
@@ -587,7 +617,7 @@ class StationaryHistory(unittest.TestCase):
                 return remove(*args, **kwargs)
 
         with patch.object(cleanup, "_remove", side_effect=remove_with_change):
-            code, result = self.cli(execute=True)
+            code, result = self.legacy_execution()
         self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
         self.assertEqual([(case["attempt"], case["errno"], case["scope"]) for case in result["cases"]],
                          [("M4", errno.ESTALE, "game-upper")])
