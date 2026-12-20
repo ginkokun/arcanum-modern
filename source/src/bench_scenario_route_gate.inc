@@ -62,6 +62,7 @@ typedef struct {
     RouteSurveyCamera camera;
     RouteSurveyWindowPreview preview;
     void* context;
+    RouteSurveyCheck occupancy; /* If present, checked after doors/camera. */
 } RouteSurveyCallbacks;
 
 static RouteSurveyProof route_survey_candidate_proof(RouteSurveyTile start, RouteSurveyTile target,
@@ -85,6 +86,11 @@ static RouteSurveyProof route_survey_candidate_proof(RouteSurveyTile start, Rout
     if (!callbacks->camera(target, context)) {
         ++reasons->camera_unproven;
         return ROUTE_GATE_EXCLUDED;
+    }
+    if (callbacks->occupancy) {
+        const RouteSurveyPrecheck occupancy = callbacks->occupancy(target, context);
+        if (occupancy == ROUTE_SURVEY_EXCLUDED) return ROUTE_GATE_EXCLUDED;
+        if (occupancy != ROUTE_SURVEY_ELIGIBLE) return ROUTE_GATE_INVALID;
     }
 
     /* §12 confines this proof to the survey. Native walk/replans are

@@ -193,7 +193,10 @@ static void test_gates(void)
     RouteSurveyWindow window;
     RouteSurveyTile start = {126, 120}, target = {127, 120};
     assert(route_survey_window(start, target, 200, &window));
-    RouteSurveyCallbacks callbacks = {gate_resident, gate_doors, gate_camera, gate_preview, &f};
+    RouteSurveyCallbacks callbacks = {
+        .resident = gate_resident, .doors = gate_doors, .camera = gate_camera,
+        .preview = gate_preview, .context = &f,
+    };
     RouteSurveyReasons reasons = {0};
     unsigned steps = 123;
 #define PROVE() route_survey_candidate_proof(start, target, window, NULL, 0, &callbacks, &reasons, &steps)
