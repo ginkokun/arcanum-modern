@@ -257,6 +257,13 @@ class Podman(unittest.TestCase):
             self.assertEqual(after_first, seen)  # No second cleanup attempt.
         return [argv[0] for argv in seen]
 
+    def test_stopped_transport_cannot_be_reused(self):
+        t, kw, _, seen = self._transport()
+        t.stop()
+        with self.assertRaises(Blocked):
+            t.launch([], **kw)
+        self.assertEqual(seen, ["cleanup"])
+
     def test_partial_create_recovers_only_exact_verified_label(self):
         self.assertEqual(self._partial_create(False),
                          ["create", "ps", "container", "inspect", "stop", "rm", "container"])

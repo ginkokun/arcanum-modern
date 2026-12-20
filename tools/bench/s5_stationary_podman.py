@@ -230,7 +230,8 @@ class RootlessOwnedTransport:
         return doc, state, pid
 
     def launch(self, argv, *, log, deadline, verify, install, run):
-        require(self.child is None and not self.owned.attempted and self.clock() < deadline)
+        require(self.child is None and not self.owned.attempted and not self.cleanup_attempted
+                and self.clock() < deadline)
         try:
             ident = self.owned.create(argv, deadline)
             require(isinstance(ident, str) and re.fullmatch(r"[a-f0-9]{64}", ident)
