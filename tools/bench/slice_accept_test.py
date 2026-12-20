@@ -1,5 +1,7 @@
 """Synthetic gate tests; aa_compare.py exercises the trace reader separately."""
 import json
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -65,3 +67,12 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(s.bench, "run", sample):
     assert s.pacing([0, 2]*5 + [0, 2]*5, True) == "gap"
     assert s.pacing([0, 0]*5 + [0, 1.01]*5, True) == "fail"
     assert s.pacing([None]*20, True) == "gap"
+
+if __name__ == "__main__":
+    # CI runs only the authored mount/transport/fixture mocks, never Podman.
+    subprocess.run(
+        [sys.executable, "-B", "-m", "unittest",
+         "test_s5_stationary_mountinfo", "test_s5_stationary_podman",
+         "test_s5_stationary_mount_fixture"],
+        cwd=Path(__file__).resolve().parent, check=True,
+    )
