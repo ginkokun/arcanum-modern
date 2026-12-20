@@ -7,7 +7,7 @@ import re
 import stat
 
 from s5_stationary import Blocked, Result
-# The exact M8 provider already honors this name. M8 through M11 share one attempt.
+# The exact M8 provider already honors this name. M8 through M12 share one attempt.
 CONTROL_RECEIPT = ".s5-stationary-m8.once"
 
 
