@@ -1,11 +1,13 @@
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from s5_stationary import Blocked
+import deck_guard
+from s5_stationary import Blocked, Result
 from s5_stationary_podman import PrivateLog, RootlessOwnedTransport, process_snapshot, verify_owned_mounts
 
 
@@ -48,7 +50,7 @@ class Podman(unittest.TestCase):
         with self.assertRaises(Blocked):
             verify_owned_mounts(doc,**kw)
 
-    def _transport(self, reports=None, readings=None, *, init_status=0):
+    def _transport(self, reports=None, readings=None, *, init_status=0, owned_changes=None):
         seen = []
         ident = "a" * 64
         owner = "own"
@@ -98,12 +100,14 @@ class Podman(unittest.TestCase):
             seen.append("declared")
 
         default_reports = [doc(), doc(), doc(active=True)]
-        default_readings = [(50, "mountinfo"), (50, None), (50, None)]
+        default_readings = [(50, "mountinfo", (4, 12)), (50, None, None), (50, None, None)]
+        owned_rows = iter([(4, 12)] * 2 if owned_changes is None else owned_changes)
         report_rows = iter(default_reports if reports is None else reports(doc))
         process_rows = iter(default_readings if readings is None else readings)
         guard = SimpleNamespace(OwnedContainer=Owned, LABEL="label",
                                 run_podman=run, attach_podman=attach)
-        t = RootlessOwnedTransport(guard, clock=lambda: 1, sleep=lambda _: None, read_process=proc)
+        t = RootlessOwnedTransport(guard, clock=lambda: 1, sleep=lambda _: None, read_process=proc,
+                                   read_owned_modules=lambda _: next(owned_rows))
         kw = dict(log=None, deadline=9, verify=verify, install=Path("/test"), run=Path("/owned"))
         return t, kw, child, seen
 
@@ -121,7 +125,7 @@ class Podman(unittest.TestCase):
     def test_wait_for_owned_attach_to_start(self):
         t, kw, child, seen = self._transport(
             reports=lambda row: [row(), row(), row(), row(active=True)],
-            readings=[(50, "mountinfo"), (50, None), (50, None), (50, None)])
+            readings=[(50, "mountinfo", (4, 12)), (50, None, None), (50, None, None), (50, None, None)])
         with patch("s5_stationary_podman.verify_mountinfo"):
             self.assertIs(t.launch([], **kw), child)
         self.assertEqual(seen[-5:], ["attach", "inspect", "stat", "inspect", "stat"])
@@ -140,7 +144,9 @@ class Podman(unittest.TestCase):
             "gone_before_mount_read": dict(readings=[FileNotFoundError()]),
             "unreadable_mountinfo": dict(readings=[PermissionError()]),
             "pid_changed_after_mount_check": dict(reports=lambda row: [row(), row(pid=235)]),
-            "start_time_changed_before_attach": dict(readings=[(50, "mountinfo"), (51, None)]),
+            "start_time_changed_before_attach": dict(readings=[(50, "mountinfo", (4, 12)), (51, None, None)]),
+            "effective_modules_mismatch": dict(readings=[(50, "mountinfo", (4, 99))]),
+            "owned_modules_replaced_before_attach": dict(owned_changes=[(4, 12), (4, 99)]),
         }
         for kind, build in cases.items():
             with self.subTest(kind=kind), patch("s5_stationary_podman.verify_mountinfo"):
@@ -161,7 +167,7 @@ class Podman(unittest.TestCase):
     def test_stop_if_running_process_identity_changes(self):
         cases = {
             "pid_changed": dict(reports=lambda row: [row(), row(), row(pid=235, active=True)]),
-            "pid_reused": dict(readings=[(50, "mountinfo"), (50, None), (51, None)]),
+            "pid_reused": dict(readings=[(50, "mountinfo", (4, 12)), (50, None, None), (51, None, None)]),
             "owned_id_no_longer_valid": dict(reports=lambda row: [row(), row(), row(active=True, token="else")]),
         }
         for kind, build in cases.items():
@@ -180,6 +186,9 @@ class Podman(unittest.TestCase):
             stat_path = proc / "stat"
             stat_path.write_text(original)
             (proc / "mountinfo").write_text("authored rows\n")
+            modules = proc / "root" / "private" / "modules"
+            modules.mkdir(parents=True)
+            st = modules.stat()
             real_open = os.open
 
             def redirect(path, flags, **kw):
@@ -188,7 +197,14 @@ class Podman(unittest.TestCase):
                 return real_open(path, flags, **kw)
 
             with patch("s5_stationary_podman.os.open", side_effect=redirect):
-                self.assertEqual(process_snapshot(234, with_mounts=True), (12400, "authored rows\n"))
+                self.assertEqual(process_snapshot(234, with_mounts=True),
+                                 (12400, "authored rows\n", (st.st_dev, st.st_ino)))
+                modules.rmdir()
+                modules.symlink_to(proc)
+                with self.assertRaises(Blocked):
+                    process_snapshot(234, with_mounts=True)
+                modules.unlink()
+                modules.mkdir()
 
             def changed(path, flags, **kw):
                 if path == "mountinfo":
@@ -198,6 +214,55 @@ class Podman(unittest.TestCase):
             with patch("s5_stationary_podman.os.open", side_effect=changed):
                 with self.assertRaises(Blocked):
                     process_snapshot(234, with_mounts=True)
+
+    def _partial_create(self, mismatch):
+        t = RootlessOwnedTransport(deck_guard)
+        ident = "a" * 64
+        token = t.owned.token
+        first = subprocess.TimeoutExpired("authored create", 1)
+        seen = []
+
+        def run(*argv, **_kw):
+            seen.append(argv)
+            if argv[0] == "create":
+                raise first
+            if argv[0] == "ps":
+                self.assertEqual(argv[-1], f"label={deck_guard.LABEL}={token}")
+                output = ident + "\n"
+            elif argv[:2] == ("container", "exists"):
+                self.assertEqual(argv[-1], ident)
+                return SimpleNamespace(returncode=int(any(a[0] == "rm" for a in seen)), stdout="")
+            elif argv[0] == "inspect":
+                self.assertEqual(argv[-1], ident)
+                output = f"{ident} {'foreign' if mismatch else token}\n"
+            else:
+                self.assertIn(argv[0], ("stop", "rm"))
+                self.assertEqual(argv[-1], ident)
+                output = ""
+            return SimpleNamespace(returncode=0, stdout=output)
+
+        with patch("deck_guard.require_rootless"), patch("deck_guard.run_podman", side_effect=run):
+            with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                t.launch([], log=None, deadline=float("inf"), verify=None, install=None, run=None)
+            self.assertIs(caught.exception, first)
+            after_first = list(seen)
+            if mismatch:
+                self.assertTrue(t.cleanup_failed)
+                with self.assertRaises(Blocked) as cleanup:
+                    t.stop()
+                self.assertIs(cleanup.exception.result, Result.CLEANUP)
+            else:
+                self.assertFalse(t.cleanup_failed)
+                t.stop()
+            self.assertEqual(after_first, seen)  # No second cleanup attempt.
+        return [argv[0] for argv in seen]
+
+    def test_partial_create_recovers_only_exact_verified_label(self):
+        self.assertEqual(self._partial_create(False),
+                         ["create", "ps", "container", "inspect", "stop", "rm", "container"])
+
+    def test_partial_create_label_mismatch_preserves_first_failure(self):
+        self.assertEqual(self._partial_create(True), ["create", "ps", "container", "inspect"])
 
     def test_private_stream_bounded_and_no_link(self):
         with tempfile.TemporaryDirectory() as d:

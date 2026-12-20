@@ -12,10 +12,10 @@ from s5_stationary_mountinfo import verify_mountinfo
 # Exact writable mounts observed for the pinned rootless Deck SDK on Podman
 # 6.0.2. This is a closed contract, not a discovery step during startup.
 DECK_RUNTIME_WRITABLE = {
-    "/proc": ("proc", "proc"),
-    "/dev/pts": ("devpts", "devpts"),
-    "/dev/mqueue": ("mqueue", "mqueue"),
-    **{f"/dev/{dev}": ("devtmpfs", "dev")
+    "/proc": ("proc", "proc", "/"),
+    "/dev/pts": ("devpts", "devpts", "/"),
+    "/dev/mqueue": ("mqueue", "mqueue", "/"),
+    **{f"/dev/{dev}": ("devtmpfs", "dev", f"/{dev}")
        for dev in ("null", "zero", "full", "tty", "random", "urandom")},
 }
 
@@ -113,6 +113,51 @@ class PrivateLog:
             yield b
 
 
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _fd_identity(fd):
+    observed = os.fstat(fd)
+    require(stat.S_ISDIR(observed.st_mode))
+    return observed.st_dev, observed.st_ino
+
+
+def _owned_modules_identity(run):
+    """Use actual directory handles; refuse symlinks or foreign ownership."""
+    try:
+        run_fd = os.open(run, DIR_FLAGS)
+        try:
+            require(os.fstat(run_fd).st_uid == os.getuid())
+            modules_fd = os.open("modules", DIR_FLAGS, dir_fd=run_fd)
+            try:
+                require(os.fstat(modules_fd).st_uid == os.getuid())
+                return _fd_identity(modules_fd)
+            finally:
+                os.close(modules_fd)
+        finally:
+            os.close(run_fd)
+    except OSError:
+        raise Blocked(Result.PREFLIGHT) from None
+
+
+def _process_modules_identity(pid_fd):
+    # The kernel's /proc/PID/root magic link is intentional. All user-controlled
+    # descendants are opened without following symlinks from that bound root fd.
+    root_fd = os.open("root", os.O_RDONLY | os.O_DIRECTORY, dir_fd=pid_fd)
+    try:
+        private_fd = os.open("private", DIR_FLAGS, dir_fd=root_fd)
+        try:
+            modules_fd = os.open("modules", DIR_FLAGS, dir_fd=private_fd)
+            try:
+                return _fd_identity(modules_fd)
+            finally:
+                os.close(modules_fd)
+        finally:
+            os.close(private_fd)
+    finally:
+        os.close(root_fd)
+
+
 def process_snapshot(pid, *, with_mounts):
     """Read stat and optionally mountinfo through the same /proc directory fd."""
     def read_at(fd, name, maximum):
@@ -135,10 +180,11 @@ def process_snapshot(pid, *, with_mounts):
         try:
             first = start_time(fd)
             if not with_mounts:
-                return first, None
+                return first, None, None
             table = read_at(fd, "mountinfo", 1024 * 1024).decode("utf-8")
+            modules = _process_modules_identity(fd)
             require(start_time(fd) == first)
-            return first, table
+            return first, table, modules
         finally:
             os.close(fd)
     except (OSError, UnicodeError):
@@ -149,11 +195,14 @@ class RootlessOwnedTransport:
     """Initialise and verify a single owned process before attaching to it."""
 
     def __init__(self, guard, *, clock=time.monotonic, sleep=time.sleep,
-                 read_process=process_snapshot):
+                 read_process=process_snapshot, read_owned_modules=_owned_modules_identity):
         self.guard, self.clock, self.sleep = guard, clock, sleep
         self.read_process = read_process
+        self.read_owned_modules = read_owned_modules
         self.owned = guard.OwnedContainer()
         self.child = None
+        self.cleanup_attempted = False
+        self.cleanup_failed = False
 
     def _podman(self, deadline, *argv):
         remaining = deadline - self.clock()
@@ -182,34 +231,55 @@ class RootlessOwnedTransport:
 
     def launch(self, argv, *, log, deadline, verify, install, run):
         require(self.child is None and not self.owned.attempted and self.clock() < deadline)
-        ident = self.owned.create(argv, deadline)
-        require(isinstance(ident, str) and re.fullmatch(r"[a-f0-9]{64}", ident)
-                and ident == self.owned.id)
         try:
+            ident = self.owned.create(argv, deadline)
+            require(isinstance(ident, str) and re.fullmatch(r"[a-f0-9]{64}", ident)
+                    and ident == self.owned.id)
             self._podman(deadline, "init", ident)
             doc, state, pid = self._inspect(deadline, ident)
             require(state.get("Status") == "initialized" and state.get("Running") is False)
             verify(doc, ident, self.owned.token)
-            start, table = self.read_process(pid, with_mounts=True)
-            require(type(start) is int and start > 0 and type(table) is str)
-            verify_mountinfo(table, run=run, install=install, runtime_writable=DECK_RUNTIME_WRITABLE)
+            owned_modules = self.read_owned_modules(run)
+            start, table, modules = self.read_process(pid, with_mounts=True)
+            require(type(start) is int and start > 0 and type(table) is str
+                    and type(modules) is tuple and len(modules) == 2 and modules == owned_modules)
+            verify_mountinfo(table, run=run, install=install, runtime_writable=DECK_RUNTIME_WRITABLE,
+                             modules_identity=modules)
             _, state, ready_pid = self._inspect(deadline, ident)
             require(ready_pid == pid and state.get("Status") == "initialized"
                     and state.get("Running") is False)
-            require(self.read_process(pid, with_mounts=False) == (start, None)
-                    and self.clock() < deadline)
+            require(self.read_process(pid, with_mounts=False) == (start, None, None)
+                    and self.read_owned_modules(run) == owned_modules and self.clock() < deadline)
             self.child = self.guard.attach_podman(ident, log)
             while True:
                 _, state, active_pid = self._inspect(deadline, ident)
-                require(active_pid == pid and self.read_process(pid, with_mounts=False) == (start, None))
+                require(active_pid == pid and self.read_process(pid, with_mounts=False) == (start, None, None))
                 if state.get("Status") == "running" and state.get("Running") is True:
                     return self.child
                 require(state.get("Status") == "initialized" and state.get("Running") is False
                         and self.child.poll() is None)
                 self.sleep(.05)
-        except (Blocked, OSError):
-            self.stop()
+        except (Exception, KeyboardInterrupt):
+            try:
+                self.stop()
+            except (Exception, KeyboardInterrupt):
+                # Cleanup status is latched separately; preserve the first failure.
+                pass
             raise
 
     def stop(self):
-        self.owned.cleanup()  # Existing exact full ID + label ownership verification.
+        if self.cleanup_failed:
+            raise Blocked(Result.CLEANUP)
+        if self.cleanup_attempted:
+            return
+        self.cleanup_attempted = True
+        try:
+            # An interrupted create with no usable ID is discoverable by its
+            # random label, and cleanup verifies the full ID + label before stop.
+            ident = self.owned.id
+            if ident is not None and not (isinstance(ident, str) and re.fullmatch(r"[a-f0-9]{64}", ident)):
+                self.owned.id = None
+            self.owned.cleanup()
+        except (Exception, KeyboardInterrupt):
+            self.cleanup_failed = True
+            raise Blocked(Result.CLEANUP) from None
