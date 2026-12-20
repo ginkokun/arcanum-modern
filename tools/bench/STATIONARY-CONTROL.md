@@ -1,10 +1,9 @@
 # S5 stationary diagnostic boundary
 
-Source-only design, not an available Deck command and not S5. This branch adds no
-CLI, auto-start, replay, game-input or save command. The only approved test of
-this artifact is against authored mocks.
+The stationary game command remains blocked; this is not S5. The separate
+asset-free fixture validates isolation without a game, saves, input or replay.
 
-- Build identity must be the final actual merge of #92, including #93
+- Build identity must be the final actual M2 merge descended from #92, including #93
   1aa0eb12ee3fff633dab828b7ce6b41288c3d11d ancestry, with tree byte-identical to
   the reviewed-and-green head. Commit these helpers into that tree before its
   final review/merge, because the existing engine driver's driver_receipt()
@@ -79,8 +78,16 @@ mount. The ordinary route probe and its diagnostics keep their existing mounts.
 The authored launcher tests inspect exact declared tmpfs options; this is not
 proof of effective runtime mounts.
 
-Tests from tools/bench:
-python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary test_s5_stationary_backend test_s5_stationary_podman
+Tests from `tools/bench` (authored fixtures, no Podman or game):
+
+```sh
+python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire \
+  test_s5_stationary_boundary test_s5_stationary_backend test_s5_stationary_podman \
+  test_s5_stationary_mountinfo test_s5_stationary_mount_fixture
+```
+
+Deck Linux CI also runs the isolation and fixture mocks through its existing
+bench verification entry point.
 
 ## Declared and effective tmpfs evidence
 
@@ -102,5 +109,16 @@ spelling. Acceptance requires both the declaration and effective checks.
 These were prerequisite observations, not a successful no-game fixture run
 of a reviewed M2 driver. Such a fixture must also record the number of
 entries in `/tmp` at command start as an observation, without a new launch
-criterion based on that count. No real device provider or fixture entry point
-is wired into this code. `--launch` remains blocked.
+criterion based on that count. From the clean M2 checkout after independent
+review and green checks, the tracked no-game verification entry point is:
+
+```sh
+python3 -B tools/bench/s5_stationary_mount_fixture.py \
+  --scratch-parent <owned-Deck-test-directory> --sha <M2> --reviewed-tree <tree>
+```
+
+It uses only freshly authored data and a fixed harmless command. Success requires
+a verified overlay, an upper-only write with the synthetic lower unchanged, and
+refusal of the wrong-upper case before attach. It does not reserve a game
+attempt or prove a real game launch is available. The tracked game provider is
+still unwired and `--launch` remains blocked.
