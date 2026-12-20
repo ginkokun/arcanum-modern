@@ -92,11 +92,14 @@ def reserved_in_owned_state(deck, args, *, m13_report, read_review_pins):
         verify_m13_report(m13_report, pins)
         provider = MovementAdmission(state, m13_plan_sha256=pins.m13_plan_sha256,
                                      probe_build_sha=pins.probe_build_sha, probe_plan_sha256=pins.probe_plan_sha256)
-        reservation = provider.reserve_probe()
-        confirmed = read_review_pins(state)
-        _require(type(confirmed) is ReviewPins and confirmed == pins)
-        provider._verify_probe(reservation)
-        yield provider, reservation
+        try:
+            reservation = provider.reserve_probe()
+            confirmed = read_review_pins(state)
+            _require(type(confirmed) is ReviewPins and confirmed == pins)
+            provider._verify_probe(reservation)
+            yield provider, reservation
+        finally:
+            provider._invalidate()  # Even if the same fd number later names the same state inode.
 
 
 def _path(raw):

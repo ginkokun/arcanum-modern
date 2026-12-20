@@ -1,5 +1,6 @@
 """Asset-free provider and transcript doubles; no container or game is started."""
 import copy
+import errno
 import fcntl
 import json
 import os
@@ -13,13 +14,14 @@ from unittest.mock import patch
 
 import deck_check
 from s5_movement_admission import FIXTURE_RECEIPT, M13, PROBE_RECEIPT, fixture_admissible
-from s5_movement_collect import Arrival, Event, NativeEnd, OwnedClosure, Step, Stop, Survey, collect
+from s5_movement_collect import Arrival, Event, NativeEnd, OwnedClosure, ScenarioClock, Step, Stop, Survey, collect
 from s5_movement_provider_proof import (COPY_DIRECTORY, LOG_DIRECTORY, LOG_SELECTORS, M13_TREE, ReviewPins,
                                         reserved_in_owned_state, verify_m13_report, verify_stock_log_mapping)
 from s5_stationary import M4_NORMALIZED_WORLDUPDATES, PHASE_LIMIT_MS, Blocked, Cleanup, Result, Terminal, native_plan
 from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity
 from test_s5_movement_admission import observed, packet
 
+SCENARIO_BEGIN_NS = 432_109_876_543
 START = (2, 3)
 END_TILE = (4, 3)
 CLEAN = Cleanup(True, True, True, True, True)
@@ -182,10 +184,13 @@ class M13AndLockTests(ProviderFixture):
 
 class CollectorTests(ProviderFixture):
     @staticmethod
-    def closure(ticket, **changes):
+    def closure(ticket, *, end_ms=6092, **changes):
         return OwnedClosure(**(dict(reservation=ticket, verified_report_sha256="b" * 64,
                                     isolated=True, complete_stream=True, ready_terms_verified=True,
-                                    terminal=Terminal(0, teardown_observed=True), cleanup=CLEAN) | changes))
+                                    terminal=Terminal(0, teardown_observed=True), cleanup=CLEAN,
+                                    scenario_clock=ScenarioClock(SCENARIO_BEGIN_NS,
+                                                                 SCENARIO_BEGIN_NS + end_ms * 1_000_000))
+                               | changes))
 
     def test_a_needs_a_full_route_and_two_distinct_proofs(self):
         with self.reserved() as (provider, ticket):
@@ -252,17 +257,110 @@ class CollectorTests(ProviderFixture):
         with self.reserved() as (provider, ticket):
             for reason, previews in (("route_survey_no_candidate", 3), ("route_survey_hero_concealed", 0)):
                 events = no_order(reason, previews)
-                outcome = collect(provider, ticket, events, self.closure(ticket))
+                outcome = collect(provider, ticket, events, self.closure(ticket, end_ms=events[-1].elapsed_ms))
                 self.assertEqual((outcome.outcome, outcome.reason), ("C", reason))
                 self.assertIsNone(outcome.observation)
                 self.assertIsNone(outcome.final)
                 for bad in (events[:-1], events[:-2] + events[-1:],
                             events[:3] + (Event(Step.ORDER, 3007, (END_TILE, True)),) + events[3:],
                             events[:3] + (packet(observed()),) + events[3:]):
-                    self.assertEqual(collect(provider, ticket, bad, self.closure(ticket)).outcome, "F")
+                    proof = self.closure(ticket, end_ms=events[-1].elapsed_ms)
+                    self.assertEqual(collect(provider, ticket, bad, proof).outcome, "F")
             self.assertEqual(collect(provider, ticket, no_order("route_survey_hero_concealed", 1),
-                                     self.closure(ticket)).outcome, "F")
+                                     self.closure(ticket, end_ms=6007)).outcome, "F")
         self.refuse()
+
+    def test_native_overall_clock_uses_exclusive_end_and_requires_final_c_hold(self):
+        cases = (("A", completed(packet(observed()))),
+                 ("C", no_order("route_survey_no_candidate", 3)),
+                 ("C", no_order("route_survey_hero_concealed")))
+        with self.reserved() as (provider, ticket):
+            for expected, events in cases:
+                for ms, fraction_ns in ((119999, 999999), (120000, 0), (130000, 0)):
+                    with self.subTest(expected=expected, elapsed_ms=ms):
+                        proof = self.closure(ticket, scenario_clock=ScenarioClock(
+                            SCENARIO_BEGIN_NS, SCENARIO_BEGIN_NS + ms * 1_000_000 + fraction_ns))
+                        late_events = events[:-2] + (replace(events[-2], elapsed_ms=ms - 1),
+                                                     replace(events[-1], elapsed_ms=ms))
+                        row = collect(provider, ticket, late_events, proof)
+                        self.assertEqual(row.outcome, expected if ms < 120000 else "F")
+                        self.assertEqual(fixture_admissible(row.final), expected == "A" and ms < 120000)
+                        if row.final is not None:
+                            self.assertEqual(row.final.scenario_elapsed_ms, 119999)
+                if expected == "C":
+                    # Near-deadline clean proof cannot replace the last full hold.
+                    late = tuple(replace(event, elapsed_ms=event.elapsed_ms + 90000) for event in events)
+                    early_hold = late[:-2] + (replace(late[-2], elapsed_ms=late[-2].elapsed_ms - 1), late[-1])
+                    proof = self.closure(ticket, end_ms=late[-1].elapsed_ms)
+                    self.assertEqual(collect(provider, ticket, late, proof).outcome, "C")
+                    self.assertEqual(collect(provider, ticket, early_hold, proof).outcome, "F")
+
+    def test_host_exit_does_not_prove_native_clock_or_rebase_to_load(self):
+        cases = (completed(packet(observed())), no_order("route_survey_hero_concealed"))
+        with self.reserved() as (provider, ticket):
+            for events in cases:
+                ms = events[-1].elapsed_ms
+                valid = ScenarioClock(SCENARIO_BEGIN_NS, SCENARIO_BEGIN_NS + ms * 1_000_000)
+                bad_clocks = (
+                    None, {"scenario_begin_ns": valid.scenario_begin_ns, "script_end_ns": valid.script_end_ns},
+                    replace(valid, scenario_begin_ns=0), replace(valid, scenario_begin_ns=True),
+                    replace(valid, script_end_ns=valid.scenario_begin_ns - 1),
+                    replace(valid, script_end_ns=float(valid.script_end_ns)),
+                    replace(valid, script_end_ns=valid.script_end_ns + 1_000_000),  # typed END disagrees
+                    # An apparent small age since LOAD cannot hide a late native END.
+                    replace(valid, script_end_ns=valid.script_end_ns + 120_000_000_000),
+                )
+                for clock in bad_clocks:
+                    with self.subTest(clock=clock, expected=ms):
+                        proof = self.closure(ticket, scenario_clock=clock)
+                        row = collect(provider, ticket, events, proof)
+                        self.assertEqual(row.outcome, "F")
+                        self.assertFalse(fixture_admissible(row.final))
+                delayed_load = tuple(replace(event, elapsed_ms=event.elapsed_ms + 40000)
+                                     if type(event) is Event else event for event in events)
+                proof = self.closure(ticket, end_ms=ms + 40000)
+                self.assertEqual(collect(provider, ticket, delayed_load, proof).outcome,
+                                 "A" if ms == 6092 else "C")
+
+    def test_borrowed_provider_stays_closed_after_same_fd_and_inode_are_reopened(self):
+        seen = []
+
+        def authority(fd):
+            seen.append((fd, os.fstat(fd)))
+            return self.authority(fd)
+
+        # The allocation is owned by this single-threaded test only. On
+        # exceptions the provider must still revoke its handle before unlock.
+        with self.assertRaisesRegex(RuntimeError, "authored context abort"):
+            with self.reserved(authority=authority) as (provider, ticket):
+                valid = self.closure(ticket)
+                events = completed(packet(observed()))
+                final = collect(provider, ticket, events, valid).final
+                self.assertTrue(fixture_admissible(final))
+                raise RuntimeError("authored context abort")
+        self.assertEqual(len(seen), 2)
+        borrowed, before = seen[-1]
+        with self.assertRaises(OSError) as closed:
+            os.fstat(borrowed)
+        self.assertEqual(closed.exception.errno, errno.EBADF)
+        fd = os.open(self.state, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            if fd != borrowed:
+                os.dup2(fd, borrowed, inheritable=False)
+            try:
+                reopened = os.fstat(borrowed)
+                self.assertEqual((reopened.st_dev, reopened.st_ino), (before.st_dev, before.st_ino))
+                self.assertEqual(collect(provider, ticket, events, valid).outcome, "F")
+                with self.assertRaises(Blocked) as blocked:
+                    provider.reserve_fixture(ticket, final)
+                self.assertIs(blocked.exception.result, Result.PREFLIGHT)
+                self.assertFalse((self.state / FIXTURE_RECEIPT).exists())
+                self.assertTrue(self.probe.is_file())  # lifetime revocation never clears a spent slot
+            finally:
+                if fd != borrowed:
+                    os.close(borrowed)
+        finally:
+            os.close(fd)
 
     def test_b_d_e_and_survey_stop_have_no_final_a(self):
         with self.reserved() as (provider, ticket):

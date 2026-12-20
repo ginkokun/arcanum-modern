@@ -7,11 +7,13 @@ not from any receipt being verified. No process, CLI, result writer or reset.
 import os
 import re
 import stat
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
+from threading import RLock
 
 from s5_movement_wire import WalkObservation
-from s5_stationary import Blocked, Cleanup, Result, Terminal
+from s5_stationary import NATIVE_DEADLINE_MS, Blocked, Cleanup, Result, Terminal
 from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity
 
 M13 = "515ef022a34db4a329e48c50a86be0fe0bbd22ed"
@@ -50,7 +52,7 @@ class FinalizedProbe:
     """Internal handoff from a future verified terminal/result collector; never decoded from wire.
 
     A collector must bind its completed evidence to this reservation and verify
-    §5's survey, chosen tile, arrival, progress and ready terms independently.
+    §5's survey, chosen tile, arrival, progress, ready terms and clock independently.
     A raw observation cannot declare a result A or attest to a clean teardown.
     """
     reservation: ProbeReservation
@@ -64,6 +66,7 @@ class FinalizedProbe:
     mouse_events: int
     save_invoked: bool
     observation: WalkObservation | None
+    scenario_elapsed_ms: int | None = None
 
 
 def fixture_admissible(final):
@@ -73,7 +76,9 @@ def fixture_admissible(final):
             or not _hex(final.verified_report_sha256, 64)
             or final.route_and_survey_verified is not True or final.native_clean_end is not True
             or not all(type(count) is int and count == 0 for count in (final.keyboard_events, final.mouse_events))
-            or final.save_invoked is not False):
+            or final.save_invoked is not False
+            or type(final.scenario_elapsed_ms) is not int
+            or not 0 <= final.scenario_elapsed_ms < NATIVE_DEADLINE_MS):
         return False
     terminal, cleanup = final.terminal, final.cleanup
     return (type(terminal) is Terminal and type(terminal.exit_code) is int and terminal.exit_code == 0
@@ -91,52 +96,66 @@ class MovementAdmission:
     def __init__(self, state, *, m13_plan_sha256, probe_build_sha, probe_plan_sha256):
         _require(type(state) is int and state >= 0)
         _require(_hex(m13_plan_sha256, 64) and _hex(probe_build_sha, 40) and _hex(probe_plan_sha256, 64))
-        self.state = state
+        self._state = state
+        self._lifetime = RLock()
         self.directory = _directory(state)
         self._control = f"{M13} {m13_plan_sha256}\n".encode("ascii")
         control_digest = sha256(self._control).hexdigest()
         self._probe = f"probe-v1 {probe_build_sha} {probe_plan_sha256} {control_digest}\n".encode("ascii")
 
+    def _invalidate(self):
+        # Never close the borrowed descriptor ourselves; the lock owner does so.
+        # Wait for any in-flight use to finish before that owner releases it.
+        with self._lifetime:
+            self._state = None
+
+    @contextmanager
+    def _live_state(self):
+        with self._lifetime:
+            state = self._state
+            _require(state is not None and _directory(state) == self.directory)
+            yield state
+
     def _read(self, name, content, expected=None):
-        _require(_directory(self.state) == self.directory)
-        try:
-            fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=self.state)
+        with self._live_state() as state:
             try:
-                st = os.fstat(fd)
-                identity = claim_identity(st)
-                _require(stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600
-                         and st.st_dev == self.directory[0] and st.st_uid == self.directory[2]
-                         and st.st_nlink == 1 and st.st_size == len(content)
-                         and (expected is None or identity == expected))
-                with os.fdopen(fd, "rb", closefd=False) as stream:
-                    _require(stream.read(len(content) + 1) == content)
-                _require(claim_identity(os.fstat(fd)) == identity)
-                _require(claim_identity(os.stat(name, dir_fd=self.state, follow_symlinks=False)) == identity)
-            finally:
-                os.close(fd)
-        except OSError:
-            raise Blocked(Result.PREFLIGHT) from None
-        return identity
+                fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=state)
+                try:
+                    st = os.fstat(fd)
+                    identity = claim_identity(st)
+                    _require(stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600
+                             and st.st_dev == self.directory[0] and st.st_uid == self.directory[2]
+                             and st.st_nlink == 1 and st.st_size == len(content)
+                             and (expected is None or identity == expected))
+                    with os.fdopen(fd, "rb", closefd=False) as stream:
+                        _require(stream.read(len(content) + 1) == content)
+                    _require(claim_identity(os.fstat(fd)) == identity)
+                    _require(claim_identity(os.stat(name, dir_fd=state, follow_symlinks=False)) == identity)
+                finally:
+                    os.close(fd)
+            except OSError:
+                raise Blocked(Result.PREFLIGHT) from None
+            return identity
 
     def _claim(self, name, content):
-        _require(_directory(self.state) == self.directory)
-        fd = None
-        try:
-            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                         0o600, dir_fd=self.state)
-            # O_EXCL already spent the slot. There is deliberately no removal,
-            # even if the write, fsync, identity check or a future launch fails.
-            with os.fdopen(fd, "wb", closefd=False) as stream:
-                _require(stream.write(content) == len(content))
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.fsync(self.state)
-            return self._read(name, content, claim_identity(os.fstat(fd)))
-        except OSError:
-            raise Blocked(Result.PREFLIGHT) from None
-        finally:
-            if fd is not None:
-                os.close(fd)
+        with self._live_state() as state:
+            fd = None
+            try:
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=state)
+                # O_EXCL already spent the slot. There is deliberately no removal,
+                # even if the write, fsync, identity check or a future launch fails.
+                with os.fdopen(fd, "wb", closefd=False) as stream:
+                    _require(stream.write(content) == len(content))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.fsync(state)
+                return self._read(name, content, claim_identity(os.fstat(fd)))
+            except OSError:
+                raise Blocked(Result.PREFLIGHT) from None
+            finally:
+                if fd is not None:
+                    os.close(fd)
 
     def reserve_probe(self):
         # This is the already-spent M13 receipt, never an unspent approval.

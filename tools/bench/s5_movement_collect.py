@@ -4,7 +4,12 @@ from enum import Enum, auto
 
 from s5_movement_admission import FinalizedProbe, MovementAdmission, ProbeReservation, _hex
 from s5_movement_wire import WalkObservation, parse_walk_observed
-from s5_stationary import Blocked, Cleanup, Terminal
+from s5_stationary import NATIVE_DEADLINE_MS, Blocked, Cleanup, Terminal
+
+
+_NS_PER_MS = 1_000_000
+_NATIVE_DEADLINE_NS = NATIVE_DEADLINE_MS * _NS_PER_MS
+_UINT64_MAX = (1 << 64) - 1
 
 
 class Step(Enum):
@@ -31,6 +36,7 @@ class Stop(Enum):
 @dataclass(frozen=True)
 class Event:
     step: Step
+    # Floor elapsed ns since native scenario_begin, including load/bootstrap.
     elapsed_ms: int
     data: object = None
 
@@ -62,6 +68,13 @@ class NativeEnd:
 
 
 @dataclass(frozen=True)
+class ScenarioClock:
+    """Trusted native monotonic samples, not log receipt time or process shutdown."""
+    scenario_begin_ns: int
+    script_end_ns: int
+
+
+@dataclass(frozen=True)
 class OwnedClosure:
     """Independent process/transport closure, never synthesized by a wire parser."""
     reservation: ProbeReservation
@@ -71,6 +84,7 @@ class OwnedClosure:
     ready_terms_verified: bool
     terminal: Terminal
     cleanup: Cleanup
+    scenario_clock: ScenarioClock | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +127,17 @@ def _closed(closure, reservation):
                                                 cleanup.tree_removed, cleanup.owned_process_removed)))
 
 
+def _within_native_clock(clock, typed_end_ms):
+    if (type(clock) is not ScenarioClock or not _int(clock.scenario_begin_ns, 1)
+            or clock.scenario_begin_ns > _UINT64_MAX - _NATIVE_DEADLINE_NS
+            or not _int(clock.script_end_ns, clock.scenario_begin_ns)):
+        return False
+    # Native bench_scenario.inc rejects now >= deadline. The script's deadline
+    # is distinct from the host process/teardown budget.
+    elapsed_ns = clock.script_end_ns - clock.scenario_begin_ns
+    return elapsed_ns < _NATIVE_DEADLINE_NS and elapsed_ns // _NS_PER_MS == typed_end_ms
+
+
 def _native_end(value):
     return (type(value) is NativeEnd and type(value.completed) is bool and type(value.reason_end) is bool
             and _int(value.keyboard_events) and _int(value.mouse_events)
@@ -143,7 +168,7 @@ def collect(admission, reservation, records, closure):
                 continue
 
             _check(type(record) is Event and type(record.step) is Step and _int(record.elapsed_ms)
-                   and record.elapsed_ms >= last)
+                   and last <= record.elapsed_ms < NATIVE_DEADLINE_MS)
             last, step, data = record.elapsed_ms, record.step, record.data
             if step is Step.LOAD and phase == "load":
                 _check(_tile(data))
@@ -200,13 +225,14 @@ def collect(admission, reservation, records, closure):
             code = ("B" if stop is Stop.DIALOG else "D" if stop is Stop.READY_TERM else
                     "E" if stop in (Stop.WALK_TIMEOUT, Stop.WRONG_ARRIVAL, Stop.REFUSED_ORDER) else "F")
             return Collected(code, stop, observation)
-        _check(closure.terminal.exit_code == 0 and closure.ready_terms_verified is True)
+        _check(closure.terminal.exit_code == 0 and closure.ready_terms_verified is True
+               and _within_native_clock(closure.scenario_clock, last))
         if refusal is not None:
             return Collected("C", refusal)
         _check(order_ms is not None)
         final = FinalizedProbe(reservation, "A", closure.verified_report_sha256, True, True,
                                closure.terminal, closure.cleanup, end.keyboard_events,
-                               end.mouse_events, end.save_invoked, observation)
+                               end.mouse_events, end.save_invoked, observation, scenario_elapsed_ms=last)
         return Collected("A", None, observation, final)
     except (Invalid, Blocked):
         return Collected("F", Stop.INVALID, observation)

@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from s5_movement_admission import FIXTURE_RECEIPT, M13, PROBE_RECEIPT, FinalizedProbe, MovementAdmission, fixture_admissible
 from s5_movement_wire import ATTACHMENTS, MAX_COUNTER, PREFIX, parse_walk_observed
-from s5_stationary import Blocked, Cleanup, Result, Terminal
+from s5_stationary import NATIVE_DEADLINE_MS, Blocked, Cleanup, Result, Terminal
 from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity
 
 CONTROL_PLAN = sha256(b"authored M13 plan pin").hexdigest()
@@ -123,7 +123,7 @@ class AdmissionTests(unittest.TestCase):
                       route_and_survey_verified=True, native_clean_end=True,
                       terminal=Terminal(0, teardown_observed=True),
                       cleanup=Cleanup(True, True, True, True, True), keyboard_events=0, mouse_events=0,
-                      save_invoked=False, observation=observation())
+                      save_invoked=False, observation=observation(), scenario_elapsed_ms=6000)
         return FinalizedProbe(**(values | changes))
 
     def test_requires_exact_spent_m13_with_independent_plan_pin(self):
@@ -335,6 +335,7 @@ class AdmissionTests(unittest.TestCase):
                         dict(cleanup=Cleanup(True, True, True, False, True)),
                         dict(cleanup=Cleanup(True, True, True, True, False)),
                         dict(keyboard_events=1), dict(mouse_events=False), dict(save_invoked=True),
+                        *(dict(scenario_elapsed_ms=ms) for ms in (None, True, 6000.0, -1, NATIVE_DEADLINE_MS)),
                         dict(observation=None), dict(observation=observation(walk_observation_complete=False)),
                         dict(observation=replace(observation(), script_counts=((0, 0, 0),)))):
             with self.subTest(changes=changes):
