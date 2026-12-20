@@ -1,8 +1,11 @@
 """Asset-free historical driver tests; mutations stay in each authored fixture."""
+import contextlib
 from contextlib import contextmanager
 import ctypes
+from datetime import datetime, timezone
 import errno
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -68,6 +71,7 @@ class StationaryHistory(unittest.TestCase):
             descriptor = os.open(work, os.O_RDONLY | os.O_DIRECTORY)
             self.work_descriptors[tuple(self.pin(work))] = descriptor
             self.addCleanup(os.close, descriptor)
+            work.chmod(0)
             life = {"version": 1, "attempt": attempt, "case": str(path),
                     "source_merge": history.SOURCES[attempt], "container_id": str(group + 1) * 64,
                     "label_token": str(group + 1) * 32, "container_name": f"authored-{group}",
@@ -148,6 +152,17 @@ class StationaryHistory(unittest.TestCase):
         descriptors.start()
         self.addCleanup(descriptors.stop)
 
+        def authored_recovery(case_fd, snapshot):
+            entry = snapshot["game-work/work"]
+            descriptor = self.work_descriptors[(entry.st_dev, entry.st_ino)]
+            self.assertEqual(os.fstat(descriptor).st_mode & 0o777, 0)
+            os.fchmod(descriptor, 0o700)
+            return os.fstat(descriptor), len(os.listdir(descriptor))
+
+        recovery = patch.object(cleanup, "_reopen_work", side_effect=authored_recovery)
+        recovery.start()
+        self.addCleanup(recovery.stop)
+
     def write(self, file, value):
         raw = json.dumps(value).encode("ascii")
         if file.exists():
@@ -171,14 +186,16 @@ class StationaryHistory(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout=self.image_containers if args[-1].startswith("ancestor=")
                                    else self.labelled)
         self.assertEqual(args[0], "events")
-        life = self.lives[self.event_index % 2]
+        end = args[args.index("--until") + 1]
+        life, = [item for item in self.lives
+                 if datetime.fromtimestamp(item["query_end_epoch"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") == end]
         self.event_index += 1
         events = []
         for status, ns in zip(history.EVENTS, life["events_ns"]):
             events.append(json.dumps(dict(Type="container", Status=status, timeNano=ns, Image=life["image"],
                                           ID=life["container_id"], Name=life["container_name"],
                                           Attributes={history.guard.LABEL: life["label_token"]})))
-        if self.invalid_event == "order":
+        if self.invalid_event == "order" or self.invalid_event == "after_preflight" and self.event_index > 2:
             events.reverse()
         elif self.invalid_event == "extra":
             events += events
@@ -201,6 +218,62 @@ class StationaryHistory(unittest.TestCase):
             self.run_pair(execute=True)
         self.assertTrue(all(path.is_dir() for path in self.paths))
         self.assertFalse((self.state_root / history.REPORT).exists())
+
+    def cli(self, *, execute=False):
+        actual = self.paths
+        args = ["--m4-case", str(actual[0]), "--m7-case", str(actual[1]), "--witness", str(self.witness),
+                "--sha", "f" * 40, "--reviewed-tree", "1" * 40]
+        if execute:
+            args.append("--execute")
+
+        @contextmanager
+        def lock(_deck, opts):
+            self.assertTrue(str(opts.lock).endswith("/Games/Arcanum-dev/state/heavy.lock"))
+            yield self.state
+
+        with patch.object(history, "bound_checkout") as bound, patch.object(history, "locked_state", lock), \
+                patch.object(history.fixture, "DECK_TEST_ROOT", self.root), \
+                patch.object(history.fixture, "private_parent") as root, \
+                patch.object(history.guard, "require_rootless") as rootless, \
+                patch.object(history.guard, "run_podman", side_effect=self.podman), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = history.main(args)
+        bound.assert_called_once_with("f" * 40, "1" * 40)
+        root.assert_called_once_with(self.root)
+        rootless.assert_called_once_with(timeout=5)
+        text = out.getvalue()
+        self.assertNotIn(str(actual[0]), text)
+        self.assertNotIn("authored-0", text)
+        self.assertNotIn("1" * 64, text)
+        self.assertNotIn("1" * 32, text)
+        return code, json.loads(text)
+
+    def test_cli_default_preflight_and_explicit_execute(self):
+        code, result = self.cli()
+        self.assertEqual((code, result["ok"], result["mode"], result["removed_all"], result["cases"]),
+                         (0, True, "preflight", False, []))
+        self.assertTrue(all(path.is_dir() for path in self.paths))
+        self.assertFalse((self.state_root / history.REPORT).exists())
+        code, result = self.cli(execute=True)
+        self.assertEqual((code, result["ok"], result["mode"], result["removed_all"]), (0, True, "execute", True))
+        self.assertTrue(all(not path.parent.exists() for path in self.paths))
+        self.assertEqual([(case["attempt"], case["space_install_exact"], case["space_current"])
+                          for case in result["cases"]], [("M4", 0, 1), ("M7", 0, 1)])
+        self.assertEqual(self.event_index, 6)
+
+    def test_cli_refusal_and_journal_recheck_after_prevalidation(self):
+        self.exists = 0
+        code, result = self.cli(execute=True)
+        self.assertEqual((code, result["ok"], result["cases"]), (1, False, []))
+        self.assertFalse((self.state_root / history.REPORT).exists())
+        self.exists = 1
+        self.event_index = 0
+        self.invalid_event = "after_preflight"
+        code, result = self.cli(execute=True)
+        self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
+        self.assertEqual([(case["attempt"], case["removed"]) for case in result["cases"]], [("M4", False)])
+        self.assertTrue(all(path.is_dir() for path in self.paths))
+        self.assertTrue((self.state_root / history.REPORT).exists())
 
     def test_clean_m4_then_m7_keep_all_receipts(self):
         self.run_pair(execute=False)
@@ -263,6 +336,13 @@ class StationaryHistory(unittest.TestCase):
         for stamp in (created - 1_000_000, initialized + 1_000_000):
             self.birth[work] = stamp
             self.rejected()
+
+    def test_work_not_still_mode_zero_refused_before_any_mutation(self):
+        work = self.paths[1] / "game-work/work"
+        work.chmod(0o700)
+        self.rejected()
+        self.assertEqual((self.paths[0] / "game-work/work").lstat().st_mode & 0o777, 0)
+        self.assertEqual(work.lstat().st_mode & 0o777, 0o700)
 
     def test_missing_birth_time_and_late_visible_mtime_refused(self):
         with patch.object(history, "statx_birth_ns", side_effect=history.TimingFailure(0)):

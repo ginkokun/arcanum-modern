@@ -359,43 +359,66 @@ its own fresh run, after verifying the pinned fixture manifest, exact
 install receipt and live container removal receipt. Leave M4 and M7
 quarantined pending a separate historical removal verdict.
 
-### Historical M4/M7 cleanup preflight
+### Historical M4/M7 cleanup (§11.2)
 
 The historical driver is separate from the M10 stationary attempt. Its CLI
-currently **preflights only**. It implements the §11.2 journal and disk
-evidence checks without enabling mutation. Do not substitute receipts,
-run the internal adapter directly or change either quarantine. The held M10 launch binding is unchanged.
+defaults to a read-only preflight. Run the exact reviewed historical merge,
+with the M10 first parent, after its required checks succeed:
 
-Provide both explicitly recorded positive paths in M4-then-M7 order, the
-mode-0400 same-owner witness, and the exact reviewed historical driver's
-merge SHA and tree. The witness contains the M10 SHA and exactly two case
-records with generation/case identity, visible counts and depth, admitted
-space counts, and inode plus SHA-256 pins for each retained manifest and
-lifecycle receipt. The lifecycle receipt, not command-line container
-arguments, supplies the original run settings, full container ID and owner
-label token, and the exact lifecycle window. The driver checks the live
-local journal, container and label absence, canonical heavy lock, rootless
-mode and no SDK image container. The M7 original provider only wrote its
-mode-0600 manifest in the canonical mode-0700 state subdirectory after
-verifying the backup and stable copy state. This receipt is checked
-independently against its saved M7 run window.
+```sh
+python3 -B tools/bench/s5_stationary_history.py   --m4-case M4_POSITIVE --m7-case M7_POSITIVE --witness PRIVATE_WITNESS   --sha REVIEWED_MERGE --reviewed-tree REVIEWED_TREE
+```
 
-The §11.2 time binding requires statx birth time of the exact case,
-`game-upper` and `game-work/work` inodes. The first two precede create,
-with upper-to-create at most 30 seconds; the kernel work inode is created
-between create and init. Birth time has no mtime or ctime fallback. The
-verified original private manifest binds the unique backup's epoch seconds,
-which must fall within start–died. All surveyed visible entries outside the
-hidden work subtree have mtime no later than died + 1 second. The approved
-survey is 635 visible entries, depth 8, three admitted space names. The
-numeric upper-to-create gaps are included in the preflight report.
+Name both original positives exactly, in M4 then M7 roles. Do not copy
+runtime payloads or export private evidence. Prepare the input files locally
+under the canonical state boundary from the verified original admissions,
+historical manifests and a read-only query of each known original journal
+window. Never infer a container identity from its spelling. The driver
+expects these private JSON objects (no extra keys):
 
-Preflight surveys both copies without opening game payload. The current
-manifest comparator checks the precise retained modules paths, kinds and
-sizes, not their payload hashes. It also checks the retained original
-receipt's identity and digest. A successful report is not permission to
-delete. The unexposed cleanup adapter, exercised by authored tests, would
-write exactly one private attempt report by exclusive creation, use the
-unchanged M10 cleanup on M4, then do M7 only upon clean M4 completion. It
-does not remove original receipts or retry. A failure reports only its
-fixed scope and errno.
+- Witness, same-owner mode 0400: `m10` and `cases` with M4 then M7.
+  Each case contains `attempt`, `case`, `generation_identity`,
+  `case_identity`, `visible_entries`, `visible_depth`, `space_entries`,
+  `current_space_files`; and `private_manifest`,
+  `private_manifest_identity`, `private_manifest_sha256`,
+  `lifecycle_receipt`, `lifecycle_receipt_identity`,
+  `lifecycle_receipt_sha256`. Identities are `[device, inode]` from no-follow
+  metadata. Paths are absolute and canonical. Witness only the exact current
+  M10 survey; use the original manifest as-is.
+- Lifecycle receipt, same-owner mode 0400: `version` (1), `attempt`,
+  `case`, `source_merge`, `container_id`, `label_token`, `container_name`,
+  `image`, `events_ns`, `query_begin_epoch`, `query_end_epoch`,
+  `fixture_root`, `install_root`, `install_identity`, `protected_roots`.
+  Collect the ordered create/init/start/attach/died/cleanup/remove timestamps
+  (UTC Unix nanoseconds) from that one exact same-image, same-name, same-ID,
+  same-owner-label journal group; query bounds are UTC Unix seconds. Take the
+  roots and install pin from the corresponding original local admission.
+  No individual identity or label is passed as a CLI assertion or exported.
+
+The driver checks the live local journal, container and label absence,
+canonical heavy lock, rootless Podman and no SDK image container. The M7
+original provider wrote its mode-0600 manifest in the canonical mode-0700
+state subdirectory only after verifying the backup and stable copy state.
+The receipt's saved time window is checked independently. The unique backup
+epoch from the pinned original private manifest must fall within start–died
+in whole seconds. The exact case, upper and kernel work inodes must satisfy
+the approved statx birth-time ordering, with upper-to-create at most 30 s
+and no fallback. All inspected mtimes outside hidden work are no later than
+died + 1 s. The approved survey is 635 visible entries, depth 8, three
+admitted space names. The manifest comparison checks exact retained modules
+paths, kinds and sizes against the original sealed receipt; game payloads
+are not reopened or hashed. These are all preconditions, not substitutes for
+one another.
+
+Only use `--execute` after confirming the read-only result and exact merge.
+Under the same lock it repeats all preconditions for both cases before any
+mutation and exclusively creates one durable mode-0600 private report.
+Before each case it rechecks the full journal group, inodes and survey,
+container absence and preserved receipts. M7 begins only after M4 and its
+empty generation have been removed cleanly. The unchanged M10 cleanup is
+the only writer to the copy and may adjust only the verified owned
+`game-work/work` permissions. The report records fixed status, visible and
+per-rule space counts, work count and errno/scope; it never includes paths,
+container IDs or tokens. The existing report forbids another attempt.
+A refusal or partial result stops immediately. The M10 game binding,
+provider and one-shot launch reservation are unchanged.

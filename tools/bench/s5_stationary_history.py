@@ -269,7 +269,7 @@ def evidence_paths(paths, witness_path, state):
         cleanup_pin = pin(row["generation_identity"]), pin(row["case_identity"])
         counts = tuple(number(row[name], 0, 4096) for name in
                        ("visible_entries", "visible_depth", "space_entries", "current_space_files"))
-        require(counts[:3] == SURVEY_COUNTS)
+        require(counts[:3] == SURVEY_COUNTS and counts[3] <= counts[2])
         result.append(SimpleNamespace(
             path=path, attempt=attempt, life=life, manifest=manifest_inventory(manifest, attempt, path, life),
             install=install, install_pin=install_pin, protected=protected, original=original,
@@ -352,7 +352,7 @@ def verify_disk_order(fd, owning, case, life, *, birth=None):
     parent = owned_directory(fd, "game-work", owning.st_dev, owning.st_uid)
     with _directory(fd, "game-work", ".", expected=parent) as work_fd:
         work = owned_directory(work_fd, "work", owning.st_dev, owning.st_uid)
-        require(hasattr(os, "O_PATH"))
+        require(stat.S_IMODE(work.st_mode) == 0 and hasattr(os, "O_PATH"))
         with _directory(work_fd, "work", ".", expected=work,
                         flags=os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW) as pinned:
             work_birth = birth(pinned, work)
@@ -398,7 +398,8 @@ def verify_case(root, item):
                               if path != "game-work/work" and not path.startswith("game-work/work/"))
             require(all(stamp <= item.life["events_ns"][4] + NS for stamp in visible_mtimes))
             compare_manifest(item, snapshot)
-    return module, gap
+    identities = {name: claim_identity(entry) for name, entry in snapshot.items()}
+    return module, gap, identities
 
 
 def record(fd, payload):
@@ -408,9 +409,23 @@ def record(fd, payload):
 
 
 def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_fixture,
-                 remove_generation=remove_empty_generation, execute=False):
+                 remove_generation=remove_empty_generation, execute=False, outcomes=None):
     """Prevalidate both before any mutation; record once, then M4 and M7 in order."""
+    if execute:
+        try:
+            os.stat(REPORT, dir_fd=state, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise FileExistsError(errno.EEXIST, "historical cleanup report already exists")
     initial, items = evidence_paths(paths, witness, state)
+    original_seals = [item.seals for item in items]
+    outcomes = [] if outcomes is None else outcomes
+
+    def recheck_evidence():
+        witness_seal, current = evidence_paths(paths, witness, state)
+        require(witness_seal == initial and [item.seals for item in current] == original_seals)
+
     verified = []
     idle(podman)
     for item in items:
@@ -418,7 +433,7 @@ def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_f
         journal(item.life, podman)
         absence(item.life, podman)
     if not execute:
-        return [gap for _, gap in verified]
+        return [gap for _, gap, _ in verified]
 
     # The canonical private report is the only durable attempt record. Its
     # exclusive creation also refuses any repeat after a failed cleanup.
@@ -426,13 +441,15 @@ def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_f
     try:
         record(fd, {"record": "historical_cleanup_selected", "count": 2})
         os.fsync(state)
-        for item, (module, gap) in zip(items, verified):
+        for item, (module, gap, identities) in zip(items, verified):
             name = item.attempt
             count = work = None
+            removed = False
             try:
-                require(evidence_paths(paths, witness, state)[0] == initial)
-                require(verify_case(root, item) == (module, gap))
+                recheck_evidence()
+                require(verify_case(root, item) == (module, gap, identities))
                 idle(podman)
+                journal(item.life, podman)
                 absence(item.life, podman)
 
                 def space_count(value):
@@ -447,21 +464,33 @@ def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_f
                     install_identity=item.install_pin, record_space_count=space_count,
                     verified_current_module=module)
                 remove_generation(root, item.path.parent, generation_identity=item.cleanup_pin[0])
+                removed = True
+                recheck_evidence()
             except (Blocked, CleanupFailure, guard.Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
                 if isinstance(error, CleanupFailure) and error.work_entries is not None:
                     work = error.work_entries
                 relative = error.relative_path if isinstance(error, CleanupFailure) else ""
                 scope = relative.split("/", 1)[0]
-                record(fd, {"record": "historical_case_cleanup", "attempt": name, "removed": False,
-                            "visible_entries": item.counts[0], "space_entries": count, "work_entries": work,
-                            "errno": getattr(error, "errno", None) or errno.EINVAL,
-                            "scope": scope if scope in {".", "game-work", "game-upper", "modules"} else "other"})
+                outcome = cleanup_outcome(item, removed, count, work, gap,
+                                          getattr(error, "errno", None) or errno.EINVAL,
+                                          scope if scope in {".", "game-work", "game-upper", "modules"} else "other")
+                outcomes.append(outcome)
+                record(fd, outcome)
                 raise
-            record(fd, {"record": "historical_case_cleanup", "attempt": name, "removed": True,
-                        "visible_entries": item.counts[0], "space_entries": count, "work_entries": work,
-                        "errno": None, "scope": None, "upper_to_create_ns": gap})
+            outcome = cleanup_outcome(item, removed, count, work, gap, None, None)
+            outcomes.append(outcome)
+            record(fd, outcome)
+        return [gap for _, gap, _ in verified]
     finally:
         os.close(fd)
+
+
+def cleanup_outcome(item, removed, count, work, gap, error, scope):
+    return {"record": "historical_case_cleanup", "attempt": item.attempt, "removed": removed,
+            "visible_entries": item.counts[0], "visible_depth": item.counts[1],
+            "space_entries": count, "space_current": item.counts[3],
+            "space_install_exact": item.counts[2] - item.counts[3],
+            "work_entries": work, "upper_to_create_ns": gap, "errno": error, "scope": scope}
 
 
 class Parser(argparse.ArgumentParser):
@@ -473,7 +502,9 @@ def main(argv=None):
     cli = Parser(description=__doc__, allow_abbrev=False)
     for argument in ("m4-case", "m7-case", "witness", "sha", "reviewed-tree"):
         cli.add_argument("--" + argument, required=True)
+    cli.add_argument("--execute", action="store_true", help="perform the witnessed one-shot cleanup")
     args = cli.parse_args(argv)
+    outcomes = []
     try:
         root = fixture.DECK_TEST_ROOT
         paths = explicit_paths(root, (args.m4_case, args.m7_case))
@@ -482,17 +513,17 @@ def main(argv=None):
         with locked_state(deck, SimpleNamespace(lock=lock)) as state:
             guard.require_rootless(timeout=5)
             fixture.private_parent(root)
-            # Original provider did not persist a runtime-identity receipt.
-            # The journal reconstruction and exact manifest comparison still
-            # require a verdict; do not enable physical deletion from the CLI.
-            gaps = cleanup_pair(root, paths, args.witness, state, podman=guard.run_podman, execute=False)
+            gaps = cleanup_pair(root, paths, args.witness, state, podman=guard.run_podman,
+                                execute=args.execute, outcomes=outcomes)
     except (Blocked, CleanupFailure, guard.Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
-        result = {"preflight": False, "removed": False, "errno": getattr(error, "errno", None) or errno.EINVAL}
+        result = {"ok": False, "mode": "execute" if args.execute else "preflight", "removed_all": False,
+                  "cases": outcomes, "errno": getattr(error, "errno", None) or errno.EINVAL}
         if isinstance(error, TimingFailure):
             result["upper_to_create_ns"] = error.gap_ns
         print(json.dumps(result), flush=True)
         return 1
-    print(json.dumps({"preflight": True, "removed": False, "upper_to_create_ns": gaps}), flush=True)
+    print(json.dumps({"ok": True, "mode": "execute" if args.execute else "preflight",
+                      "removed_all": args.execute, "cases": outcomes, "upper_to_create_ns": gaps}), flush=True)
     return 0
 
 
