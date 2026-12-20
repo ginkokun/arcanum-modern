@@ -516,6 +516,14 @@ class DeckStationaryProvider:
             self._record_copy_refusal("copy_classification_or_private_manifest_failed")
             return None
 
+    def _record_work_event(self, event, evidence):
+        filename = {
+            "work_before_chmod": "cleanup-work-before-chmod.json",
+            "chmod_applied": "cleanup-chmod-applied.json",
+            "work_after_chmod": "cleanup-work-after-chmod.json",
+        }[event]
+        self._write_private_attempt_record(filename, evidence)
+
     def remove_owned_copy(self):
         try:
             removal = self._removal_receipt()
@@ -531,6 +539,7 @@ class DeckStationaryProvider:
                     approved_install=self.args.install, install_identity=self.install_identity,
                     protected=self.args.protected, verified_current_module=current_module,
                     allow_kernel_whiteout=True,
+                    record_work_event=self._record_work_event,
                     record_space_count=lambda count: self._write_private_attempt_record(
                         "cleanup-spaces.json", {"space_entries": count}),
                 )

@@ -575,6 +575,41 @@ class ProviderCopyTests(unittest.TestCase):
         self.assertFalse(p.generation.exists())
         self.assertEqual(lower.read_bytes(), b"authored lower")
 
+    def test_live_cleanup_durably_keeps_separate_work_events_after_failure(self):
+        import errno
+        from s5_mount_fixture_cleanup import CleanupFailure
+        p = self.p
+        install = p.args.install
+        install_id = install.lstat()
+        p.args.protected = [p.live]
+        p.install_identity = install_id.st_dev, install_id.st_ino
+        p.reserved = True
+        work = p.case / "game-work/work"
+        work.mkdir(parents=True)
+        pinned = work.lstat()
+        identity = {"device": pinned.st_dev, "inode": pinned.st_ino}
+
+        def stopped_cleanup(*args, record_work_event, **kwargs):
+            record_work_event("work_before_chmod", identity)
+            record_work_event("chmod_applied", {"applied": True})
+            record_work_event("work_after_chmod", identity)
+            raise CleanupFailure(errno.EINVAL, "game-work/work")
+
+        with patch("s5_stationary_provider.cleanup_owned_fixture", side_effect=stopped_cleanup):
+            with self.assertRaises(CleanupFailure):
+                p.remove_owned_copy()
+        private = self.state / PRIVATE_EVIDENCE
+        for filename, contents in (
+            ("cleanup-work-before-chmod.json", identity),
+            ("cleanup-chmod-applied.json", {"applied": True}),
+            ("cleanup-work-after-chmod.json", identity),
+        ):
+            record = private / filename
+            self.assertEqual(json.loads(record.read_bytes()), contents)
+            self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+        self.assertTrue((private / "cleanup-failure.json").is_file())
+        self.assertTrue(p.case.is_dir())
+
     def test_reserved_cleanup_refuses_without_verified_install_identity(self):
         p = self.p
         p.reserved = True

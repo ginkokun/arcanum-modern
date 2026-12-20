@@ -349,7 +349,12 @@ def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=Non
     return snapshot
 
 
-def _reopen_work(case_fd, snapshot, *, allow_kernel_whiteout=False):
+def _record_work_identity(record, name, entry):
+    if record is not None:
+        record(name, {"device": entry.st_dev, "inode": entry.st_ino})
+
+
+def _reopen_work(case_fd, snapshot, *, allow_kernel_whiteout=False, record_work_event=None):
     expected = snapshot[_SPECIAL]
     _require(hasattr(os, "O_PATH"), _SPECIAL, err.ENOTSUP)
     with _directory(case_fd, "game-work", "game-work", expected=snapshot["game-work"]) as parent:
@@ -361,10 +366,20 @@ def _reopen_work(case_fd, snapshot, *, allow_kernel_whiteout=False):
             # without changing it. The kernel's self/fd link identifies only
             # that already validated inode, not a writable fixture path.
             proc_fd = f"/proc/self/fd/{pinned}"
-            _require(_identity(_call(_SPECIAL, os.stat, proc_fd)) == _identity(expected),
-                     _SPECIAL, err.ESTALE)
+            before = _call(_SPECIAL, os.stat, proc_fd)
+            _require(_identity(before) == _identity(expected), _SPECIAL, err.ESTALE)
+            _record_work_identity(record_work_event, "work_before_chmod", before)
+            # Writing the private pre-record is allowed to be slow; recheck
+            # the already-pinned inode immediately before the single chmod.
+            if record_work_event is not None:
+                _require(_entry_signature(_call(_SPECIAL, os.fstat, pinned)) == _entry_signature(before)
+                         and _entry_signature(_lstat(parent, "work", _SPECIAL)) == _entry_signature(before),
+                         _SPECIAL, err.ESTALE)
             _call(_SPECIAL, os.chmod, proc_fd, 0o700)
+            if record_work_event is not None:
+                record_work_event("chmod_applied", {"applied": True})
             healed = _call(_SPECIAL, os.fstat, pinned)
+            _record_work_identity(record_work_event, "work_after_chmod", healed)
             _require(_identity(healed) == (
                 expected.st_dev, expected.st_ino, expected.st_uid, stat.S_IFDIR | 0o700),
                 _SPECIAL, err.ESTALE)
@@ -373,8 +388,31 @@ def _reopen_work(case_fd, snapshot, *, allow_kernel_whiteout=False):
                 return healed, len(names)
 
 
+@contextmanager
+def _pin_continued_work(case_fd, snapshot, expected_identity):
+    """Keep the externally verified work inode pinned; never repair it."""
+    work = snapshot.get(_SPECIAL)
+    _require(work is not None and _pair(work) == expected_identity
+             and work.st_uid == os.getuid() and work.st_mode == stat.S_IFDIR | 0o700,
+             _SPECIAL, err.ESTALE)
+    with _directory(case_fd, "game-work", "game-work", expected=snapshot["game-work"]) as parent, \
+            _directory(parent, "work", _SPECIAL, expected=work) as directory:
+        _require(_entry_signature(_call(_SPECIAL, os.fstat, directory)) == _entry_signature(work),
+                 _SPECIAL, err.ESTALE)
+        names = _work_names(directory, work)
+        if len(names) != 1:
+            raise WorkEntryFailure(err.EINVAL, len(names))
+        name, = names
+        entry = _whiteout_entry(directory, name, work)
+        prior = snapshot.get(f"{_SPECIAL}/{name}")
+        if (prior is None or _entry_signature(entry) != _entry_signature(prior)
+                or entry.st_rdev != prior.st_rdev):
+            raise WorkEntryFailure(err.ESTALE, 1, entry, work)
+        yield
+
+
 def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verify_metadata=False,
-            allow_kernel_whiteout=False):
+            allow_kernel_whiteout=False, verify_work_metadata=False):
     children = {}
     for relative in snapshot:
         parent, _, name = relative.rpartition("/")
@@ -384,6 +422,9 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
         expected = tuple(sorted(children.get(relative, ())))
         if allow_kernel_whiteout and relative == _SPECIAL:
             work = snapshot[_SPECIAL]
+            if verify_work_metadata:
+                _require(_entry_signature(_call(_SPECIAL, os.fstat, directory)) == _entry_signature(work),
+                         _SPECIAL, err.ESTALE)
             listed = _work_names(directory, work)
             if listed != expected:
                 raise WorkEntryFailure(err.ESTALE, len(listed))
@@ -431,7 +472,8 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
 def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                           approved_install=None, install_identity=None, protected=(),
                           record_space_count=None, verified_current_module=None,
-                          verified_visible_snapshot=None, allow_kernel_whiteout=False) -> int | None:
+                          verified_visible_snapshot=None, allow_kernel_whiteout=False,
+                          verified_work_continuation=None, record_work_event=None) -> int | None:
     """Remove one exact case only after validating its authorized receipt.
 
     Return the count in game-work/work after its one allowed permission repair
@@ -439,9 +481,19 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
     record callback receives the count of verified space names before mutation.
     An independent preflight may require an exact match of the first visible
     anchored survey before any repair or unlink. Only an exact opt-in caller
-    may admit the direct kernel whiteout under its owned work inode.
+    may admit the direct kernel whiteout under its owned work inode. For a
+    separately verified historical continuation require the supplied device
+    and inode and full visible survey, with exactly one whiteout and no chmod.
+    Optional synchronous private work events surround each actual chmod; an
+    exception from the recorder stops further mutation and never retries.
     """
     _require(_receipt_ok(removal))  # Nothing on disk is touched without proof.
+    _require(record_work_event is None or callable(record_work_event), _SPECIAL, err.EINVAL)
+    continuing = verified_work_continuation is not None
+    _require(not continuing or (_valid_pair(verified_work_continuation)
+                                and allow_kernel_whiteout is True
+                                and type(verified_visible_snapshot) is dict),
+             _SPECIAL, err.EINVAL)
     _require(approved_install is None or callable(record_space_count), ".", err.EINVAL)
     _require(verified_current_module is None or (
         type(verified_current_module) is str and _COMPONENT.fullmatch(verified_current_module)
@@ -465,22 +517,24 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                 _require(_identity(_lstat(parent_fd, run.name, ".")) == _identity(case),
                          ".", err.ESTALE)
 
-            with _directory(parent_fd, run.name, ".", expected=case) as case_fd:
-                snapshot = _survey(case_fd, owning.st_dev, uid, special_hidden=True,
+            with _directory(parent_fd, run.name, ".", expected=case) as case_fd, ExitStack() as pins:
+                snapshot = _survey(case_fd, owning.st_dev, uid, special_hidden=not continuing,
                                    space_install=space_install, evidence=evidence,
                                    survey_current_module=verified_current_module,
                                    allow_kernel_whiteout=allow_kernel_whiteout)
                 if verified_visible_snapshot is not None:
                     _require(survey_signature(snapshot) == verified_visible_snapshot, ".", err.ESTALE)
+                if continuing:
+                    pins.enter_context(_pin_continued_work(case_fd, snapshot, verified_work_continuation))
                 if record_space_count is not None:
                     record_space_count(evidence.spaces)
                 work = snapshot.get(_SPECIAL)
-                if work is not None and stat.S_IMODE(work.st_mode) == 0:
+                if not continuing and work is not None and stat.S_IMODE(work.st_mode) == 0:
                     verify_names()
-                    if allow_kernel_whiteout:
-                        healed, count = _reopen_work(case_fd, snapshot, allow_kernel_whiteout=True)
-                    else:
-                        healed, count = _reopen_work(case_fd, snapshot)
+                    repair = {"allow_kernel_whiteout": True} if allow_kernel_whiteout else {}
+                    if record_work_event is not None:
+                        repair["record_work_event"] = record_work_event
+                    healed, count = _reopen_work(case_fd, snapshot, **repair)
                     snapshot[_SPECIAL] = healed
                     current = _survey(case_fd, owning.st_dev, uid, special_hidden=False,
                                       space_install=space_install,
@@ -498,6 +552,12 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                             _require(path.startswith(_SPECIAL + "/"), path, err.ESTALE)
                     snapshot = current
                 verify_names()
+                if continuing:
+                    current = _survey(case_fd, owning.st_dev, uid, special_hidden=False,
+                                      space_install=space_install,
+                                      survey_current_module=verified_current_module,
+                                      allow_kernel_whiteout=True)
+                    _require(survey_signature(current) == verified_visible_snapshot, ".", err.ESTALE)
                 if not allow_kernel_whiteout and verified_visible_snapshot is None:
                     _remove(case_fd, snapshot, space_install=space_install,
                             current_module=verified_current_module)
@@ -505,7 +565,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                     _remove(case_fd, snapshot, space_install=space_install,
                             current_module=verified_current_module,
                             verify_metadata=verified_visible_snapshot is not None,
-                            allow_kernel_whiteout=allow_kernel_whiteout)
+                            allow_kernel_whiteout=allow_kernel_whiteout,
+                            verify_work_metadata=continuing)
                 _require(not _names(case_fd, "."), ".", err.ESTALE)
             verify_names()
             _call(".", os.rmdir, run.name, dir_fd=parent_fd)
