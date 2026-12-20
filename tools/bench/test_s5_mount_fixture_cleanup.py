@@ -87,7 +87,8 @@ class FixtureCleanupTests(unittest.TestCase):
         if not changes:
             return actual
         return SimpleNamespace(**({
-            name: getattr(actual, name) for name in ("st_dev", "st_ino", "st_uid", "st_mode")
+            name: getattr(actual, name) for name in (
+                "st_dev", "st_ino", "st_uid", "st_mode", "st_nlink", "st_size", "st_ctime_ns", "st_mtime_ns")
         } | changes))
 
     def _execute(self, *, chmod_error=None, remove_error=None, swap_after_chmod=False,

@@ -3,7 +3,7 @@
 The stationary game command remains blocked; this is not S5. The separate
 asset-free fixture validates isolation without a game, saves, input or replay.
 
-- Build identity must be the final actual M11 merge of the exact reviewed head onto the merged historical cleanup #118, including #93
+- Build identity must be the final actual M12 merge of the exact reviewed head onto the merged M11 cleanup #119, including #93
   1aa0eb12ee3fff633dab828b7ce6b41288c3d11d ancestry, with tree byte-identical to
   the reviewed-and-green head. Commit these helpers into that tree before its
   final review/merge, because the existing engine driver's driver_receipt()
@@ -48,11 +48,11 @@ asset-free fixture validates isolation without a game, saves, input or replay.
 Tests: from repo tools/bench, run
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary
 
-## M11 local admission and one attempt
+## M12 local admission and one attempt
 
 Report the full read-only M4/M7 survey to the architect before the
 single attempt. The tracked launch command runs only from the exact clean
-merged M11 checkout on the Deck. It takes no scope, path, SHA, approval, timing, or force switch:
+merged M12 checkout on the Deck. It takes no scope, path, SHA, approval, timing, or force switch:
 
 ```sh
 python3 -B tools/bench/s5_stationary_cli.py --launch
@@ -62,7 +62,7 @@ Without a complete, verified local provider it prints a numeric refusal. The
 read-only `--show-plan` is separate and is not an approval or a test result.
 
 The independent operator writes a **private** mode-0400, single-link JSON
-`.s5-stationary-m11-approval.json` in the canonical state directory next to
+`.s5-stationary-m12-approval.json` in the canonical state directory next to
 `heavy.lock`, only after personally checking every fact. Do not copy it to Git
 or chat. This uses the existing same-UID local operator trust boundary: the
 receipt is not a signature, and cannot prove review independence to another
@@ -72,16 +72,16 @@ Required exact JSON keys:
 
 | Fields | Evidence recorded privately |
 | --- | --- |
-| `m11`, `reviewed_head`, `tree` | Full Git SHA, full independently approved PR head, exact reviewed tree. The first parent must be exact merged historical cleanup #118 (`404797dccc0f55385c8be9a4359add3f9516929b`); the approved head and its reviewed tree must match the second parent and merge tree. The #118-to-M11 changes are confined to tools/bench. |
+| `m12`, `reviewed_head`, `tree` | Full Git SHA, full independently approved PR head, exact reviewed tree. The first parent must be exact merged M11 cleanup #119 (`ff836de0b817cddb3260fcd64b94faaf12b8ac41`); the approved head and its reviewed tree must match the second parent and merge tree. The #119-to-M12 changes are confined to tools/bench. |
 | `checks`, `review`, `review_model` | Object with exactly `linux`, `hd-sanitizers`, `changed-format` keys, each a positive verified CI run ID. Review is the independent receipt identifier (ASCII alphanumeric, hyphen or underscore). Model is `Astra 6.3 High` or permitted fallback `Astra 6.2 High`. |
-| `no_game` | Verified tracked fixture on the Deck with exact `sha` = M11, `positive`, `negative`, `cleanup` all true, and nonnegative numeric `tmp_entries`. Confirm both flushed stdout records, exact SHA, exit zero and no retained fixture. |
+| `no_game` | Verified tracked fixture on the Deck with exact `sha` = M12, `positive`, `negative`, `cleanup` all true, and nonnegative numeric `tmp_entries`. Confirm both flushed stdout records, exact SHA, exit zero and no retained fixture. |
 | `fixture`, `install`, `store`, `live`, `protected` | Canonical device-only absolute paths. `protected` must include the approved live save directory and protected original installation source. |
 | `prior_elapsed_ms`, `seed_map`, `tile`, `origin`, `refresh` | Approved private spent-run elapsed value or null only if unavailable (existing 60-second phase limit); exact approved seed map, two integer coordinates each, and approved refresh for 3440×1440. |
 | `image_id`, `compiler`, `cache_sha256`, `binary_sha256`, `zip_sha256` | SDK image ID including `sha256:`, CMake C compiler ID and version (e.g. `GNU 11.4.0`), and SHA-256 of CMakeCache.txt, the exact executable, and exact bench ZIP. |
-| `local_dependencies`, `default_cache_absent` | For M11 this must be the empty object and `true`. No local overrides or default dependency cache. Any nonempty `FETCHCONTENT_SOURCE_DIR_*` value for the four pinned dependencies in the CMake cache refuses admission. |
+| `local_dependencies`, `default_cache_absent` | For M12 this must be the empty object and `true`. No local overrides or default dependency cache. Any nonempty `FETCHCONTENT_SOURCE_DIR_*` value for the four pinned dependencies in the CMake cache refuses admission. |
 | `store_sha256`, `pack_manifest_sha256` | Existing Deck store metadata fingerprint and the SHA-256 of the approved active HD manifest. |
 
-Exact build: from a fresh clean M11 checkout on the Deck, use the unmodified
+Exact build: from a fresh clean M12 checkout on the Deck, use the unmodified
 `tools/deck/bench-package.sh` in the approved pinned Deck SDK, not a kept CI
 artifact. Verify the default dependency cache is absent inside the SDK and no
 dependency source override is set. Use only the approved Rust/Cargo/std 1.85.1
@@ -99,10 +99,10 @@ Under the existing exclusive lock the command verifies receipt and true
 checkout, approved inputs, path separation, local AC/display/idle state,
 stages the exact copy, and proves same-owner kernel mount isolation on the
 fully initialized (not running) owned container. Only then it reserves via
-the exclusive durable marker `.s5-stationary-m8.once` shared by M8, M9, M10 and M11.
-An existing entry of any kind forbids M11 before staging and reservation.
+the exclusive durable marker `.s5-stationary-m8.once` shared by M8, M9, M10, M11 and M12.
+An existing entry of any kind forbids M12 before staging and reservation.
 M9 or M10 admission and private evidence are not reused.
-M11 creates the shared marker once, with its own exact SHA and plan hash; the
+M12 creates the shared marker once, with its own exact SHA and plan hash; the
 unchanged M8, M9 and M10 providers also refuse an existing marker. It does not modify
 any existing marker. After reservation it checks the exact new marker again
 before attach, and performs only checks:
@@ -125,7 +125,7 @@ WorldUpdates backup using the approved original, pinned install/package, and
 that attempt’s recorded time window. A verified backup is not equality:
 `copy_same` is false and `copy_outcome` names the classification. Preserve
 the local mode-0600 manifest (paths, sizes, SHA-256) under the separately
-created private state directory `.s5-stationary-m11-private` before using the
+created private state directory `.s5-stationary-m12-private` before using the
 existing removal path. A classifier, local evidence write or recheck failure
 does not permit removal. Only counts, a normalized digest and its comparison
 with M4 may leave the device; comparison is not a gate. Source/live-save
@@ -198,7 +198,7 @@ before staging. It uses only freshly authored data and a fixed harmless command.
 Success requires
 a verified overlay, an upper-only write with the synthetic lower unchanged, and
 refusal of the wrong-upper case before attach. It does not reserve a game
-attempt or prove a real game launch is available. The game command stays blocked without the independent local M11 admission and all live checks.
+attempt or prove a real game launch is available. The game command stays blocked without the independent local M12 admission and all live checks.
 
 ## Fixture evidence and cleanup
 
@@ -354,15 +354,22 @@ owner, mode, depth and entry limits are unchanged.
 The report adds the number of admitted direct Current files with spaces,
 never a module, path or file name. A hidden work subtree still leaves
 counts incomplete. This mode is read-only and never authorizes removal.
-Only the reserved M11 provider may use the same direct-file exception for
+Only the reserved M12 provider may use the same direct-file exception for
 its own fresh run, after verifying the pinned fixture manifest, exact
 install receipt and live container removal receipt. Leave M4 and M7
 quarantined pending a separate historical removal verdict.
 
-The reserved M11 control also permits exactly one same-owner, same-device
+The reserved M12 control also permits exactly one same-owner, same-device
 OverlayFS whiteout of the approved shape directly inside the pinned
 `game-work/work` directory. A missing entry is ordinary empty-work cleanup;
 any other nonempty shape refuses. The whiteout is never opened or chmodded.
+
+Before launch, the provider sets only the fresh copied `modules` directory and its
+descendant directories to `0700` using owned, same-device, no-follow descriptors.
+It does not change file modes or the approved source. The existing manifest
+compares directory names and file paths, sizes and digests, not directory modes;
+a separate metadata check verifies the intended mode difference and unchanged
+file modes. Cleanup plans all required permission changes before the first unlink.
 
 ### Historical M4/M7 cleanup (§11.2)
 
@@ -465,3 +472,38 @@ its already repaired work inode and does not chmod. M7 follows only a
 clean M4 and records its own work inode before/after the one repair, and
 whether that repair succeeded. An error stops without a retry. There is
 no effect on the game launch or the shared game reservation.
+
+### Finish only the witnessed residual M4 and defer M7 (§§11.6–11.7)
+
+On the exact reviewed M12 merge, run the historical entry with the two
+original paths and witness, and select `--resume-leftovers`. The default
+with this flag is still read-only; it checks both identities and the M4
+remainder but does not inspect M7's full contents. Only this residual lane
+accepts `--execute` in M12. The earlier `--continue-m4` lane is read-only.
+
+The adapter requires the untouched exact #118 and M11 stopped records and
+the original manifest, case and generation identities. M4 must contain
+exactly the old manifest's modules plus their root and the original staged
+scenario. Both copy directories permitted for repair must still be mode
+0500, with same-mode proof from pinned original fixture directories and
+the approved ctime limit. The only other entry is the bounded original
+scenario. When present, its exact historical reservation ledger binds the
+plan hash; an invalid ledger is not treated as absent. An absent ledger
+uses only the explicitly approved case-birth to container-create time test.
+
+Both case identities and receipts are pinned before the one-shot private
+residual report is exclusively created. M4 is fully verified and cleaned
+with the exact owned permission plan. Only after clean M4 does M7 receive
+its original §11.2 journal and complete survey checks, its independent
+scenario proof and exact plan of two approved copied directories plus the
+pinned zero-mode work directory. The sole additional staged entry is the
+direct `engine.private.log`: owned regular same-device mode 0600, one link,
+at most 64 MiB, case birth ≤ log birth ≤ verified container create and
+mtime ≤ verified container death plus one second. Its birth is checked by
+no-follow metadata descriptor only; no payload is opened. Its private plan
+records only class and size before changes; stdout reports neither. The
+anchored cleanup rechecks the log metadata at unlink. An unapproved entry
+or failed proof blocks M7 before any of its permission changes or unlinks.
+M4 must not contain a log; its disappearance is recorded as “reason not
+recorded”. No game reservation, source fixture, historical receipt or older
+report is changed; refusals stop.

@@ -1,6 +1,6 @@
 """One ordered historical cleanup of the two witnessed M4/M7 stationary copies."""
 import argparse
-import ctypes
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import errno
 import hashlib
@@ -19,9 +19,9 @@ import deck_copy_tree as copies
 import deck_guard as guard
 import s5_stationary_mount_fixture as fixture
 from s5_mount_fixture_cleanup import (
-    CleanupFailure, RemovalReceipt, SurveyEvidence, _absolute_directory, _case,
-    _directory, _generation, _lstat, _space_install, _survey, cleanup_owned_fixture,
-    remove_empty_generation, survey_signature,
+    ENGINE_LOG_CASE_ENTRIES, CleanupFailure, RemovalReceipt, SurveyEvidence, _absolute_directory, _case,
+    _directory, _generation, _lstat, _permission_plan, _space_install, _survey, cleanup_owned_fixture,
+    remove_empty_generation, statx_birth_ns, survey_signature, validate_staged_engine_log,
 )
 from s5_stationary import Blocked
 from s5_stationary_boundary import approved_build, claim_identity, locked_state
@@ -35,12 +35,21 @@ HISTORY_118_FILES = {
     "s5_mount_fixture_cleanup.py": "9ee9cb3468c437d37acaa6bda61b3c04805a33e838c6516188cfcecc831255ee",
 }
 M4_MANIFEST = "98e52b812c2d83d81f0d2108ec06c6d1b697d1b83a507d960dbe149693a87c87"
+HISTORY_M11 = "ff836de0b817cddb3260fcd64b94faaf12b8ac41"
+HISTORY_M11_TREE = "bde59999db107dbd98f73cb94b7769c21c326140"
+HISTORY_M11_FILES = {
+    "s5_stationary_history.py": "5a04d674debe4bc7d0029dc98b0563448b20bbb3ce35f46eaff0aa0ceaf3f99b",
+    "s5_mount_fixture_cleanup.py": "fdb412ddb33a42dabec02db58b878b241dc6b0ff7743d6c5a259761e6bcb1298",
+}
 SOURCES = {"M4": "9711cb12e3fed6cd1c2594cb5f3b73523ce722ce",
            "M7": "92a34d4d2b8d2eb696e23f4ea9dbda628fa88ab7"}
 NS = 10**9
 LIMIT = 1024**2
 REPORT = ".s5-stationary-m4-m7-cleanup.jsonl"
 CONTINUATION_REPORT = ".s5-stationary-m4-m7-continuation.jsonl"
+LEFTOVERS_REPORT = ".s5-stationary-m4-m7-leftovers.jsonl"
+M4_MANIFEST_MEMBERS = 131
+SCENARIO_LEDGERS = {"M4": ".s5-stationary-after-92.once", "M7": ".s5-stationary-m7.once"}
 EVENTS = ("create", "init", "start", "attach", "died", "cleanup", "remove")
 SURVEY_COUNTS = (635, 8, 3, 2)  # Visible entries, depth, admitted spaces, direct Current names.
 
@@ -169,17 +178,21 @@ def absence(data, podman):
 def bound_checkout(sha, tree):
     entry = Path(__file__).absolute()
     engine = entry.parents[2]
-    approved_build(deck, engine, sha, sha, tree, tree, ancestry=HISTORY_118)
+    parent = HISTORY_M11
+    approved_build(deck, engine, sha, sha, tree, tree, ancestry=parent)
     git = ("git", "--no-replace-objects", "-C", str(engine))
-    require(deck.output(*git, "rev-parse", sha + "^1") == HISTORY_118)
-    require(deck.output(*git, "rev-parse", HISTORY_118 + "^{tree}") == HISTORY_118_TREE)
-    for name, digest in HISTORY_118_FILES.items():
-        raw = subprocess.check_output((*git, "cat-file", "blob", f"{HISTORY_118}:tools/bench/{name}"),
-                                      stderr=subprocess.DEVNULL, timeout=5)
-        require(len(raw) <= LIMIT and hashlib.sha256(raw).hexdigest() == digest)
+    require(deck.output(*git, "rev-parse", sha + "^1") == parent)
+    known = ((HISTORY_118, HISTORY_118_TREE, HISTORY_118_FILES),
+             (HISTORY_M11, HISTORY_M11_TREE, HISTORY_M11_FILES))
+    for merge, old_tree, files in known:
+        require(deck.output(*git, "rev-parse", merge + "^{tree}") == old_tree)
+        for name, digest in files.items():
+            raw = subprocess.check_output((*git, "cat-file", "blob", f"{merge}:tools/bench/{name}"),
+                                          stderr=subprocess.DEVNULL, timeout=5)
+            require(len(raw) <= LIMIT and hashlib.sha256(raw).hexdigest() == digest)
     right = deck.output(*git, "rev-parse", sha + "^2")
     require(deck.output(*git, "rev-parse", right + "^{tree}") == tree)
-    touched = deck.output(*git, "diff", "--name-only", HISTORY_118, sha).splitlines()
+    touched = deck.output(*git, "diff", "--name-only", parent, sha).splitlines()
     require(touched and all(path.startswith("tools/bench/") for path in touched))
     entries = (entry.name, "s5_mount_fixture_cleanup.py", "s5_stationary_mount_fixture.py",
                "s5_stationary_boundary.py", "s5_stationary_cleanup_diagnostics.py",
@@ -310,40 +323,6 @@ def owned_directory(fd, leaf, device, uid):
 
 
 
-class _StatxTimestamp(ctypes.Structure):
-    _fields_ = [("seconds", ctypes.c_int64), ("nano", ctypes.c_uint32), ("reserved", ctypes.c_int32)]
-
-
-class _Statx(ctypes.Structure):
-    # Fixed Linux UAPI 256-byte record. Remaining fields are unused.
-    _fields_ = [("mask", ctypes.c_uint32), ("block_size", ctypes.c_uint32), ("attributes", ctypes.c_uint64),
-                ("links", ctypes.c_uint32), ("uid", ctypes.c_uint32), ("gid", ctypes.c_uint32),
-                ("mode", ctypes.c_uint16), ("spare", ctypes.c_uint16), ("ino", ctypes.c_uint64),
-                ("size", ctypes.c_uint64), ("blocks", ctypes.c_uint64), ("attributes_mask", ctypes.c_uint64),
-                ("atime", _StatxTimestamp), ("btime", _StatxTimestamp), ("ctime", _StatxTimestamp),
-                ("mtime", _StatxTimestamp), ("rdev_major", ctypes.c_uint32), ("rdev_minor", ctypes.c_uint32),
-                ("dev_major", ctypes.c_uint32), ("dev_minor", ctypes.c_uint32),
-                ("unused", ctypes.c_uint8 * 112)]
-
-
-def statx_birth_ns(fd, expected):
-    require(sys.platform.startswith("linux") and ctypes.sizeof(_Statx) == 256 and _Statx.btime.offset == 80)
-    libc = ctypes.CDLL(None, use_errno=True)
-    statx = getattr(libc, "statx", None)
-    require(statx is not None)
-    statx.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.POINTER(_Statx)]
-    statx.restype = ctypes.c_int
-    timestamp = _Statx()
-    want = 0x800 | 0x100 | 0x8 | 0x2 | 0x1  # STATX_BTIME, INO, UID, MODE, TYPE
-    flags = 0x1000 | 0x100  # AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW
-    require(statx(fd, b"", flags, want, ctypes.byref(timestamp)) == 0 and timestamp.mask & want == want)
-    require((os.makedev(timestamp.dev_major, timestamp.dev_minor), timestamp.ino, timestamp.uid,
-             timestamp.mode) == (expected.st_dev, expected.st_ino, expected.st_uid, expected.st_mode))
-    sec = number(timestamp.btime.seconds, 1, (2**63 - 1) // NS)
-    nano = number(timestamp.btime.nano, 0, NS - 1)
-    return number(sec * NS + nano, 1, 2**63 - 1)
-
-
 class TimingFailure(CleanupFailure):
     def __init__(self, gap_ns):
         self.gap_ns = gap_ns
@@ -423,7 +402,7 @@ def backup_epoch(inventory, module, slot):
     return int(name[1])
 
 
-def verify_case(root, item, *, prior_stop=None):
+def verify_case(root, item, *, prior_stop=None, fixture_permissions=None):
     generation_id, case_id = item.cleanup_pin
     run = item.path
     proof = copies.fixture_manifest(item.original, guard.APPROVED_FIXTURE)
@@ -449,6 +428,8 @@ def verify_case(root, item, *, prior_stop=None):
             visible_mtimes = (entry.st_mtime_ns for entry in old_visible.values())
             require(all(stamp <= item.life["events_ns"][4] + NS for stamp in visible_mtimes))
             compare_manifest(item, snapshot)
+            if fixture_permissions is not None:
+                expected_fixture_plan(snapshot, module, fixture_permissions, may_repair_work=True)
     return module, gap, survey_signature(snapshot), work_identity
 
 
@@ -570,6 +551,242 @@ def cleanup_outcome(item, removed, count, work, gap, error, scope):
             "work_entries": work, "upper_to_create_ns": gap, "errno": error, "scope": scope}
 
 
+def read_m11_stop(state):
+    """The canonical M11 report has exactly one stopped M4 outcome."""
+    before = os.stat(CONTINUATION_REPORT, dir_fd=state, follow_symlinks=False)
+    require(stat.S_ISREG(before.st_mode) and stat.S_IMODE(before.st_mode) == 0o600
+            and before.st_nlink == 1 and before.st_uid == os.getuid()
+            and before.st_dev == os.fstat(state).st_dev and 0 < before.st_size <= 4096)
+    seal = claim_identity(before)
+    fd = os.open(CONTINUATION_REPORT, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=state)
+    with os.fdopen(fd, "rb") as stream:
+        require(claim_identity(os.fstat(stream.fileno())) == seal)
+        raw = stream.read(4097)
+        require(len(raw) == before.st_size and claim_identity(os.fstat(stream.fileno())) == seal)
+    require(claim_identity(os.stat(CONTINUATION_REPORT, dir_fd=state, follow_symlinks=False)) == seal)
+    selected = {"record": "historical_cleanup_selected", "count": 2, "accepted_substitute_evidence": {
+        "exact_118_stopped_refusal": True, "generation_and_case_identity_unchanged": True,
+        "work_birth_in_create_init_window": True, "work_ctime_after_preflight_before_stop": True,
+        "owned_mode_0700_work_and_only_approved_whiteout": True, "m7_work_still_mode_0000": True,
+    }}
+    stopped = {"record": "historical_case_cleanup", "attempt": "M4", "removed": False,
+               "errno": errno.EACCES, "scope": "modules", "visible_entries": 635, "visible_depth": 8,
+               "space_entries": 3, "space_current": 2, "space_install_exact": 1,
+               "work_entries": None, "upper_to_create_ns": 446165490}
+    expected = "".join(json.dumps(row, sort_keys=True) + "\n" for row in (selected, stopped)).encode("ascii")
+    require(raw == expected)
+    return seal
+
+
+def verify_case_identity(root, item):
+    with _generation(root, item.path.parent, item.cleanup_pin[0]) as (_, directory, owning):
+        _case(item.path.parent, item.path, directory, owning, item.cleanup_pin[1])
+        require(os.listdir(directory) == [item.path.name])
+
+
+def expected_fixture_plan(snapshot, module, permissions, *, may_repair_work):
+    fd, pin = permissions
+    planned = _permission_plan(snapshot, approved_fixture_modules_fd=fd,
+                               approved_fixture_modules_identity=pin, may_repair_work=may_repair_work)
+    require(planned.keys() == {"modules", f"modules/{module}"})
+    return planned
+
+
+def scenario_ledger(state, item):
+    name = SCENARIO_LEDGERS[item.attempt]
+    try:
+        before = os.stat(name, dir_fd=state, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    require(stat.S_ISREG(before.st_mode) and stat.S_IMODE(before.st_mode) == 0o600
+            and before.st_nlink == 1 and before.st_uid == os.getuid()
+            and before.st_dev == os.fstat(state).st_dev and before.st_size == 106
+            and item.life["events_ns"][1] <= before.st_mtime_ns <= item.life["events_ns"][4])
+    seal = claim_identity(before)
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=state)
+    with os.fdopen(fd, "rb") as stream:
+        require(claim_identity(os.fstat(stream.fileno())) == seal)
+        raw = stream.read(107)
+        require(claim_identity(os.fstat(stream.fileno())) == seal)
+    require(claim_identity(os.stat(name, dir_fd=state, follow_symlinks=False)) == seal)
+    row = re.fullmatch(rb"([a-f0-9]{40}) ([a-f0-9]{64})\n", raw)
+    require(row is not None and row[1].decode("ascii") == SOURCES[item.attempt])
+    return row[2].decode("ascii"), seal
+
+
+def verify_scenario(fd, owning, case, item, ledger, scenario=None):
+    entry = _lstat(fd, "scenario.txt", "scenario.txt")
+    require(scenario is None or claim_identity(entry) == claim_identity(scenario))
+    require(stat.S_ISREG(entry.st_mode) and entry.st_uid == owning.st_uid
+            and entry.st_dev == owning.st_dev and entry.st_nlink == 1 and 0 < entry.st_size <= 1024)
+    if ledger is None:
+        require(statx_birth_ns(fd, case) <= entry.st_mtime_ns <= item.life["events_ns"][0])
+        return survey_signature({"scenario.txt": entry})["scenario.txt"]
+    opened = os.open("scenario.txt", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)
+    with os.fdopen(opened, "rb") as stream:
+        seal = claim_identity(entry)
+        require(claim_identity(os.fstat(stream.fileno())) == seal)
+        raw = stream.read(1025)
+        require(len(raw) == entry.st_size and hashlib.sha256(raw).hexdigest() == ledger[0]
+                and claim_identity(os.fstat(stream.fileno())) == seal)
+    require(claim_identity(_lstat(fd, "scenario.txt", "scenario.txt")) == seal)
+    return survey_signature({"scenario.txt": entry})["scenario.txt"]
+
+
+def verify_residual_m4(root, item, permissions, ledger):
+    """Exact manifest-derived modules inventory plus original staged scenario."""
+    _, _, module, _, _ = copies.fixture_manifest(item.original, guard.APPROVED_FIXTURE)
+    require(len(item.manifest) == M4_MANIFEST_MEMBERS)
+    run = item.path
+    with _generation(root, run.parent, item.cleanup_pin[0]) as (_, directory, owning), \
+            _space_install(str(item.install), item.protected, run.parent, item.install_pin) as install:
+        require(install is not None and os.listdir(directory) == [run.name])
+        case = _case(run.parent, run, directory, owning, item.cleanup_pin[1])
+        with _directory(directory, run.name, ".", expected=case) as fd:
+            require(set(os.listdir(fd)) == {"modules", "scenario.txt"})
+            snapshot = _survey(fd, owning.st_dev, owning.st_uid, special_hidden=False)
+            require(snapshot.keys() == item.manifest.keys() | {"modules", "scenario.txt"})
+            compare_manifest(item, snapshot)
+            expected_fixture_plan(snapshot, module, permissions, may_repair_work=False)
+            for relative in ("modules", f"modules/{module}"):
+                entry = snapshot[relative]
+                require(stat.S_IMODE(entry.st_mode) == 0o500
+                        and entry.st_ctime_ns <= item.life["events_ns"][4] + NS)
+            verify_scenario(fd, owning, case, item, ledger, snapshot["scenario.txt"])
+    return module, survey_signature(snapshot)
+
+
+def verify_deferred_m7(root, item, permissions, ledger):
+    # Prove this one staged class by pinned metadata, never by opening a payload.
+    with _generation(root, item.path.parent, item.cleanup_pin[0]) as (_, directory, owning):
+        case = _case(item.path.parent, item.path, directory, owning, item.cleanup_pin[1])
+        with _directory(directory, item.path.name, ".", expected=case) as fd:
+            entries = set(os.listdir(fd))
+            allowed = ENGINE_LOG_CASE_ENTRIES
+            if entries != allowed:
+                raise CleanupFailure(errno.EINVAL, "unapproved_case_entry")
+            scenario = verify_scenario(fd, owning, case, item, ledger)
+            log, _ = validate_staged_engine_log(fd, case, (item.life["events_ns"][0], item.life["events_ns"][4]),
+                                                birth=statx_birth_ns)
+    verified = verify_case(root, item, fixture_permissions=permissions)
+    signature = verified[2]
+    if {path.split("/", 1)[0] for path in signature} != allowed:
+        raise CleanupFailure(errno.ESTALE, "unapproved_case_entry")
+    require(signature["scenario.txt"] == scenario and signature["engine.private.log"] == log)
+    return verified
+
+
+def cleanup_leftovers(root, paths, witness, state, *, podman, cleanup=cleanup_owned_fixture,
+                      remove_generation=remove_empty_generation, execute=False, outcomes=None):
+    """One M12 historical recovery, with M7 deferred entirely until M4 succeeds."""
+    if execute:
+        try:
+            os.stat(LEFTOVERS_REPORT, dir_fd=state, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise FileExistsError(errno.EEXIST, "leftover cleanup report already exists")
+    prior = read_prior_stop(state)
+    m11 = read_m11_stop(state)
+    initial, items = evidence_paths(paths, witness, state)
+    seals = [item.seals for item in items]
+    ledgers = {"M4": scenario_ledger(state, items[0])}
+    outcomes = [] if outcomes is None else outcomes
+
+    def recheck_evidence():
+        witness_seal, current = evidence_paths(paths, witness, state)
+        require(witness_seal == initial and [item.seals for item in current] == seals
+                and read_prior_stop(state) == prior and read_m11_stop(state) == m11
+                and all(scenario_ledger(state, item) == ledgers[item.attempt]
+                        for item in items if item.attempt in ledgers))
+
+    for item in items:
+        verify_case_identity(root, item)
+    idle(podman)
+    first, second = items
+    with _absolute_directory(first.original / "modules") as source:
+        permissions = source, identity(os.fstat(source))
+        initial_m4 = verify_residual_m4(root, first, permissions, ledgers["M4"])
+        journal(first.life, podman)
+        absence(first.life, podman)
+        if not execute:
+            return
+
+        report = os.open(LEFTOVERS_REPORT, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600, dir_fd=state)
+        try:
+            record(report, {"record": "historical_leftovers_selected", "count": 2,
+                            "exact_118_and_m11_records": True,
+                            "m4_case_and_generation_unchanged": True,
+                            "m4_log_disappearance": "reason not recorded",
+                            "m4_scenario_content_compared": ledgers["M4"] is not None, "m7_full_evidence_deferred": True})
+            os.fsync(state)
+            for item in (first, second):
+                removed = False
+                attempt = item.attempt
+                # Only report a count from a freshly validated survey, not the sealed expectation.
+                surveyed_entries = None
+                try:
+                    recheck_evidence()
+                    opened_proof = nullcontext(source) if item is first else _absolute_directory(item.original / "modules")
+                    with opened_proof as proof:
+                        permission = proof, identity(os.fstat(proof))
+                        if item is first:
+                            module, signature = verify_residual_m4(root, item, permission, ledgers["M4"])
+                            require((module, signature) == initial_m4)
+                        else:
+                            ledgers["M7"] = scenario_ledger(state, item)
+                            module, _, signature, _ = verify_deferred_m7(root, item, permission, ledgers["M7"])
+                            record(report, {"record": "historical_scenario_proof", "attempt": "M7",
+                                            "content_compared": ledgers["M7"] is not None})
+                        surveyed_entries = len(signature)
+                        idle(podman)
+                        journal(item.life, podman)
+                        absence(item.life, podman)
+
+                        def permission_event(event, metadata):
+                            if event == "permission_plan":
+                                require(metadata == {
+                                    "work_0000": int(item is second), "fixture_copy_0500": 2})
+                            record(report, {"record": "historical_permission_event", "attempt": attempt,
+                                            "event": event, **metadata})
+
+                        def work_event(event, metadata):
+                            record(report, {"record": "historical_work_event", "attempt": attempt,
+                                            "event": event, **metadata})
+
+                        def space_count(count):
+                            require(count == (0 if item is first else item.counts[2]))
+
+                        token, ident = item.life["label_token"], item.life["container_id"]
+                        cleanup(item.path.parent, item.path, removal=RemovalReceipt(
+                            ident, token, True, True, *item.cleanup_pin,
+                        ), approved_install=item.install, protected=item.protected,
+                            install_identity=item.install_pin, record_space_count=space_count,
+                            verified_current_module=module, verified_visible_snapshot=signature,
+                            allow_kernel_whiteout=item is second, record_work_event=work_event,
+                            approved_fixture_modules_fd=permission[0], approved_fixture_modules_identity=permission[1],
+                            engine_log_lifecycle=(item.life["events_ns"][0], item.life["events_ns"][4])
+                            if item is second else None, record_permission_event=permission_event)
+                        remove_generation(root, item.path.parent, generation_identity=item.cleanup_pin[0])
+                        removed = True
+                    recheck_evidence()
+                except (Blocked, CleanupFailure, guard.Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
+                    scope = getattr(error, "relative_path", "").split("/", 1)[0]
+                    failure = {"record": "historical_leftovers_case", "attempt": attempt, "removed": removed,
+                               "visible_entries": surveyed_entries, "errno": getattr(error, "errno", None) or errno.EINVAL,
+                               "scope": scope if scope in {".", "modules", "game-work", "game-upper",
+                                                           "unapproved_case_entry", "engine_private_log"} else "other"}
+                    outcomes.append(failure)
+                    record(report, failure)
+                    raise
+                done = {"record": "historical_leftovers_case", "attempt": attempt, "removed": True,
+                        "visible_entries": surveyed_entries, "errno": None, "scope": None}
+                outcomes.append(done)
+                record(report, done)
+        finally:
+            os.close(report)
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         super().error("invalid arguments")
@@ -579,10 +796,12 @@ def main(argv=None):
     cli = Parser(description=__doc__, allow_abbrev=False)
     for argument in ("m4-case", "m7-case", "witness", "sha", "reviewed-tree"):
         cli.add_argument("--" + argument, required=True)
-    cli.add_argument("--continue-m4", action="store_true", help="use the exact #118 stopped-cleanup evidence")
-    cli.add_argument("--execute", action="store_true", help="perform the witnessed one-shot continuation (requires --continue-m4)")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--continue-m4", action="store_true", help="check the original §11.4 historical evidence")
+    mode.add_argument("--resume-leftovers", action="store_true", help="use the exact §11.6 stopped-cleanup evidence")
+    cli.add_argument("--execute", action="store_true", help="perform the witnessed one-shot residual cleanup (requires --resume-leftovers)")
     args = cli.parse_args(argv)
-    if args.execute and not args.continue_m4:
+    if args.execute and not args.resume_leftovers:
         print(json.dumps({"ok": False, "mode": "execute", "removed_all": False, "cases": [],
                           "errno": errno.EINVAL, "reason": "explicit_continuation_required"}), flush=True)
         return 1
@@ -595,8 +814,13 @@ def main(argv=None):
         with locked_state(deck, SimpleNamespace(lock=lock)) as state:
             guard.require_rootless(timeout=5)
             fixture.private_parent(root)
-            gaps = cleanup_pair(root, paths, args.witness, state, podman=guard.run_podman,
-                                execute=args.execute, outcomes=outcomes, continuation=args.continue_m4)
+            if args.resume_leftovers:
+                cleanup_leftovers(root, paths, args.witness, state, podman=guard.run_podman,
+                                  execute=args.execute, outcomes=outcomes)
+                gaps = None
+            else:
+                gaps = cleanup_pair(root, paths, args.witness, state, podman=guard.run_podman,
+                                    execute=False, outcomes=outcomes, continuation=args.continue_m4)
     except (Blocked, CleanupFailure, guard.Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
         result = {"ok": False, "mode": "execute" if args.execute else "preflight", "removed_all": False,
                   "cases": outcomes, "errno": getattr(error, "errno", None) or errno.EINVAL}
