@@ -9,6 +9,7 @@ import io
 import json
 import os
 import stat
+import shutil
 from pathlib import Path
 import tempfile
 import time
@@ -227,7 +228,7 @@ class StationaryHistory(unittest.TestCase):
         self.assertTrue(all(path.is_dir() for path in self.paths))
         self.assertFalse((self.state_root / history.REPORT).exists())
 
-    def cli(self, *, execute=False, continuation=False):
+    def cli(self, *, execute=False, continuation=False, leftovers=False):
         actual = self.paths
         args = ["--m4-case", str(actual[0]), "--m7-case", str(actual[1]), "--witness", str(self.witness),
                 "--sha", "f" * 40, "--reviewed-tree", "1" * 40]
@@ -235,6 +236,8 @@ class StationaryHistory(unittest.TestCase):
             args.append("--execute")
         if continuation:
             args.append("--continue-m4")
+        if leftovers:
+            args.append("--resume-leftovers")
 
         @contextmanager
         def lock(_deck, opts):
@@ -310,14 +313,14 @@ class StationaryHistory(unittest.TestCase):
 
     def test_continuation_rejects_generic_old_scope_without_exact_stop_row(self):
         stop, whiteout = self.stage_continuation(alter=lambda rows: rows[1].update(errno=5))
-        code, result = self.cli(execute=True, continuation=True)
+        code, result = self.legacy_continuation_execution()
         self.assertEqual((code, result["ok"]), (1, False))
         self.assertTrue(stop.is_file() and whiteout.is_file())
         self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
 
     def test_continuation_rejects_work_ctime_outside_old_report_window(self):
         stop, whiteout = self.stage_continuation(correct_chronology=False)
-        code, result = self.cli(execute=True, continuation=True)
+        code, result = self.legacy_continuation_execution()
         self.assertEqual((code, result["ok"]), (1, False))
         self.assertTrue(stop.is_file() and whiteout.is_file())
         self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
@@ -325,7 +328,7 @@ class StationaryHistory(unittest.TestCase):
     def test_continuation_keeps_m7_mode_zero_guard(self):
         stop, whiteout = self.stage_continuation()
         (self.paths[1] / "game-work/work").chmod(0o700)
-        code, result = self.cli(execute=True, continuation=True)
+        code, result = self.legacy_continuation_execution()
         self.assertEqual((code, result["ok"]), (1, False))
         self.assertTrue(stop.is_file() and whiteout.is_file())
         self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
@@ -337,7 +340,7 @@ class StationaryHistory(unittest.TestCase):
         self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
         self.assertTrue(stop.is_file() and whiteout.is_file())
         (whiteout.parent / "#b").write_bytes(b"synthetic extra")
-        code, result = self.cli(execute=True, continuation=True)
+        code, result = self.legacy_continuation_execution()
         self.assertEqual((code, result["ok"]), (1, False))
         self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
 
@@ -345,7 +348,7 @@ class StationaryHistory(unittest.TestCase):
         stop, whiteout = self.stage_continuation()
         initial = stop.read_bytes()
         before = stop.lstat()
-        code, result = self.cli(execute=True, continuation=True)
+        code, result = self.legacy_continuation_execution()
         self.assertEqual((code, result["ok"], result["removed_all"]), (0, True, True))
         self.assertFalse(whiteout.exists())
         self.assertTrue(all(not path.parent.exists() for path in self.paths))
@@ -356,7 +359,15 @@ class StationaryHistory(unittest.TestCase):
         self.assertTrue(all(records[0]["accepted_substitute_evidence"].values()))
         self.assertEqual([(r["attempt"], r["event"]) for r in records if r["record"] == "historical_work_event"],
                          [("M7", "work_before_chmod"), ("M7", "chmod_applied"), ("M7", "work_after_chmod")])
-        self.assertEqual(self.cli(execute=True, continuation=True)[0], 1)
+        self.assertEqual(self.legacy_continuation_execution()[0], 1)
+
+    def legacy_continuation_execution(self):
+        cases = []
+        try:
+            self.run_pair(execute=True, outcomes=cases, continuation=True)
+        except (history.Blocked, history.guard.Blocked, cleanup.CleanupFailure, OSError, ValueError):
+            return 1, {"ok": False, "removed_all": False, "cases": cases}
+        return 0, {"ok": True, "removed_all": True, "cases": cases}
 
     def legacy_execution(self):
         # The superseded #118 algorithm remains an authored internal test
@@ -387,6 +398,145 @@ class StationaryHistory(unittest.TestCase):
         self.assertEqual([history.claim_identity(path.lstat()) for path in self.paths], before)
         self.assertFalse((self.state_root / history.REPORT).exists())
         self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
+
+    def stage_residual(self, *, ledger=True, extra_m7=True):
+        self.stage_continuation()
+        m4, m7 = self.paths
+        shutil.rmtree(m4 / "game-upper")
+        shutil.rmtree(m4 / "game-work")
+        byte_plan = b"authored scenario plan"
+        for attempt, path, life in zip(history.SOURCES, self.paths, self.lives):
+            scenario = path / "scenario.txt"
+            scenario.write_bytes(byte_plan)
+            before_create = life["events_ns"][0] - 1
+            os.utime(scenario, ns=(before_create, before_create))
+            if ledger:
+                marker = self.state_root / history.SCENARIO_LEDGERS[attempt]
+                marker.write_text(f"{history.SOURCES[attempt]} {hashlib.sha256(byte_plan).hexdigest()}\n")
+                marker.chmod(0o600)
+                tick = life["events_ns"][2]
+                os.utime(marker, ns=(tick, tick))
+        if extra_m7:
+            (m7 / "engine.private.log").write_text("authored private log, never open")
+        source = self.original / "modules/Authored"
+        source.mkdir(parents=True)
+        for directory in (source, source.parent, m4 / "modules/Authored", m4 / "modules"):
+            directory.chmod(0o500)
+            self.addCleanup(lambda d=directory: d.chmod(0o700) if d.exists() else None)
+        stop = self.state_root / history.CONTINUATION_REPORT
+        stop.write_bytes(b"synthetic immutable old M11 bytes")
+        stop.chmod(0o600)
+        # Exact byte validation is separately exercised by read_m11_stop.
+        sealed = patch.object(history, "read_m11_stop", return_value=history.claim_identity(stop.lstat()))
+        sealed.start()
+        self.addCleanup(sealed.stop)
+        members = patch.object(history, "M4_MANIFEST_MEMBERS", 6)
+        members.start()
+        self.addCleanup(members.stop)
+        return stop
+
+    def test_m11_immutable_stop_requires_both_exact_original_rows(self):
+        stop = self.state_root / history.CONTINUATION_REPORT
+        selected = {"record": "historical_cleanup_selected", "count": 2, "accepted_substitute_evidence": {
+            "exact_118_stopped_refusal": True, "generation_and_case_identity_unchanged": True,
+            "m7_work_still_mode_0000": True, "owned_mode_0700_work_and_only_approved_whiteout": True,
+            "work_birth_in_create_init_window": True, "work_ctime_after_preflight_before_stop": True,
+        }}
+        failed = {"attempt": "M4", "errno": 13, "record": "historical_case_cleanup", "removed": False,
+                  "scope": "modules", "space_current": 2, "space_entries": 3, "space_install_exact": 1,
+                  "upper_to_create_ns": 446165490, "visible_depth": 8, "visible_entries": 635, "work_entries": None}
+        canonical = "".join(json.dumps(row, sort_keys=True) + "\n" for row in (selected, failed)).encode("ascii")
+        stop.write_bytes(canonical)
+        stop.chmod(0o600)
+        self.assertEqual(history.read_m11_stop(self.state), history.claim_identity(stop.lstat()))
+        stop.write_bytes(canonical + b"{}\n")
+        with self.assertRaises(history.Blocked):
+            history.read_m11_stop(self.state)
+        stop.write_bytes(canonical.replace(b'"errno": 13', b'"errno": 22'))
+        with self.assertRaises(history.Blocked):
+            history.read_m11_stop(self.state)
+
+    def test_leftovers_readonly_holds_m7_and_only_checks_original_m4(self):
+        self.stage_residual()
+        with patch.object(history, "verify_deferred_m7") as cannot_check:
+            code, result = self.cli(leftovers=True)
+        cannot_check.assert_not_called()
+        self.assertEqual((code, result["ok"], result["removed_all"]), (0, True, False))
+        self.assertEqual(self.event_index, 1)
+        self.assertTrue(all(path.is_dir() for path in self.paths))
+        self.assertFalse((self.state_root / history.LEFTOVERS_REPORT).exists())
+
+    def test_leftovers_rejects_malformed_or_corrupt_present_original_plan_ledger(self):
+        self.stage_residual()
+        ledger = self.state_root / history.SCENARIO_LEDGERS["M4"]
+        original_tick = ledger.lstat().st_mtime_ns
+        ledger.write_text(f"{history.SOURCES['M4']} {'0' * 64}\n")
+        os.utime(ledger, ns=(original_tick, original_tick))
+        code, result = self.cli(execute=True, leftovers=True)
+        self.assertEqual((code, result["ok"]), (1, False))
+        self.assertFalse((self.state_root / history.LEFTOVERS_REPORT).exists())
+
+    def test_leftovers_absent_original_ledger_uses_only_bound_time(self):
+        self.stage_residual(ledger=False)
+        raw_open = os.open
+
+        def no_scenario_payload(path, *args, **kwargs):
+            self.assertNotEqual(path, "scenario.txt")
+            return raw_open(path, *args, **kwargs)
+
+        with patch.object(os, "open", side_effect=no_scenario_payload):
+            self.assertEqual(self.cli(leftovers=True)[0], 0)
+        scenario = self.paths[0] / "scenario.txt"
+        late = self.lives[0]["events_ns"][0] + history.NS
+        os.utime(scenario, ns=(late, late))
+        self.assertEqual(self.cli(leftovers=True)[0], 1)
+
+    def test_m7_log_is_deferred_and_refused_after_clean_m4_without_reading_log(self):
+        stop = self.stage_residual()
+        m4, m7 = self.paths
+        original = stop.read_bytes()
+        m7_before = history.claim_identity(m7.lstat())
+        before_work = history.claim_identity((m7 / "game-work/work").lstat())
+        raw_open = os.open
+
+        def no_log(path, *args, **kwargs):
+            self.assertNotEqual(path, "engine.private.log")
+            return raw_open(path, *args, **kwargs)
+
+        def authored_repair(parent, name, relative, entry, source, recorder):
+            self.assertTrue(source())
+            with history._directory(parent, name, relative, expected=entry) as opened:
+                pinned = os.fstat(opened)
+                self.assertEqual(pinned.st_mode & 0o777, 0o500)
+                metadata = {"device": pinned.st_dev, "inode": pinned.st_ino, "class": "fixture_copy_0500"}
+                recorder("directory_before_chmod", {**metadata, "mode": 0o500})
+                os.fchmod(opened, 0o700)
+                recorder("directory_chmod_applied", {"class": "fixture_copy_0500", "applied": True})
+                recorder("directory_after_chmod", {**metadata, "mode": 0o700})
+                return os.fstat(opened)
+
+        with patch.object(os, "open", side_effect=no_log), \
+                patch.object(cleanup, "_repair_fixture_directory", side_effect=authored_repair) as repair, \
+                patch.object(cleanup, "_reopen_work") as work_repair:
+            code, result = self.cli(execute=True, leftovers=True)
+        self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
+        self.assertEqual([(row["attempt"], row["removed"]) for row in result["cases"]],
+                         [("M4", True), ("M7", False)])
+        self.assertEqual(result["cases"][1]["scope"], "unapproved_case_entry")
+        self.assertEqual(repair.call_count, 2)
+        work_repair.assert_not_called()
+        self.assertFalse(m4.exists())
+        self.assertEqual(history.claim_identity(m7.lstat()), m7_before)
+        self.assertEqual(history.claim_identity((m7 / "game-work/work").lstat()), before_work)
+        self.assertEqual(stop.read_bytes(), original)
+        self.assertEqual(self.event_index, 2)  # No M7 journal query after refusing the entry.
+        self.assertEqual(self.cli(execute=True, leftovers=True)[0], 1)
+
+    def test_leftovers_refuses_added_m4_member_before_reservation(self):
+        self.stage_residual()
+        (self.paths[0] / "unexpected").write_text("authored extra")
+        self.assertEqual(self.cli(execute=True, leftovers=True)[0], 1)
+        self.assertFalse((self.state_root / history.LEFTOVERS_REPORT).exists())
 
     def test_cli_default_preflight_and_legacy_internal_execution(self):
         code, result = self.cli()

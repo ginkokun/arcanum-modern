@@ -472,3 +472,30 @@ its already repaired work inode and does not chmod. M7 follows only a
 clean M4 and records its own work inode before/after the one repair, and
 whether that repair succeeded. An error stops without a retry. There is
 no effect on the game launch or the shared game reservation.
+
+### Finish only the witnessed residual M4 and defer M7 (§11.6)
+
+On the exact reviewed M12 merge, run the historical entry with the two
+original paths and witness, and select `--resume-leftovers`. The default
+with this flag is still read-only; it checks both identities and the M4
+remainder but does not inspect M7's full contents. Only this residual lane
+accepts `--execute` in M12. The earlier `--continue-m4` lane is read-only.
+
+The adapter requires the untouched exact #118 and M11 stopped records and
+the original manifest, case and generation identities. M4 must contain
+exactly the old manifest's modules plus their root and the original staged
+scenario. Both copy directories permitted for repair must still be mode
+0500, with same-mode proof from pinned original fixture directories and
+the approved ctime limit. The only other entry is the bounded original
+scenario. When present, its exact historical reservation ledger binds the
+plan hash; an invalid ledger is not treated as absent. An absent ledger
+uses only the explicitly approved case-birth to container-create time test.
+
+Both case identities and receipts are pinned before the one-shot private
+residual report is exclusively created. M4 is fully verified and cleaned
+with the exact owned permission plan. Only after clean M4 does M7 receive
+its original §11.2 journal and complete survey checks, its independent
+scenario proof and exact plan of two approved copied directories plus the
+pinned zero-mode work directory. An unapproved extra case entry blocks M7
+without opening it or changing permissions. No game reservation, source
+fixture, historical receipt or older report is changed; refusals stop.
