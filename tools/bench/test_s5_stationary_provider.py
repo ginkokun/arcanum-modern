@@ -27,7 +27,7 @@ from s5_stationary_mount_fixture import capture_fixture_identity
 import deck_copy_tree as copies
 import test_s5_stationary_copy_classification as authored_copy
 from test_s5_stationary_backend import Transport, execute
-from test_s5_stationary_display import CONNECTION, GOOD, TWO_OUTPUTS
+from test_s5_stationary_display import CONNECTION, GOOD, TWO_OUTPUTS, WARNING
 
 
 class Authored(Transport):
@@ -567,6 +567,41 @@ class ProviderTests(unittest.TestCase):
                 # even if display verification/attach did not start the game.
                 self.assertTrue((path / ".s5-stationary-m8.once").is_file())
 
+    def test_xwayland_warning_reaches_identity_from_accepted_checks_only(self):
+        for stderrs, expected in (
+            ((b"", b""), False), ((WARNING, b""), True), ((b"", WARNING), True),
+            ((WARNING + b"unexpected\n",), None),
+        ):
+            with self.subTest(stderrs=stderrs):
+                p = DeckStationaryProvider(self.setup_path())
+                p.conn = CONNECTION
+                p.approval = {"refresh": 59.94}
+
+                def checks(*_):
+                    try:
+                        for _ in stderrs:
+                            p._verify_display()
+                    except Blocked as failure:
+                        return {"result": int(failure.result)}
+                    return {"result": 0}
+
+                replies = [SimpleNamespace(returncode=0, stderr=stderr, stdout=GOOD) for stderr in stderrs]
+                with patch.object(p, "prior", return_value=1000), \
+                        patch("s5_stationary_cli.run", side_effect=checks), \
+                        patch("s5_stationary_provider.deck.connection", return_value=CONNECTION), \
+                        patch("s5_stationary_display.subprocess.run", side_effect=replies) as query:
+                    row = self.cli(p)
+                self.assertEqual(query.call_count, len(stderrs))
+                self.assertIs(row["launch"], False)
+                if expected is None:
+                    self.assertEqual(row["result"], Result.PREFLIGHT)
+                    self.assertIsNone(row["identity"])
+                    self.assertNotIn("xwayland_warning", p.safe_facts)
+                else:
+                    self.assertEqual(row["result"], 0)
+                    self.assertEqual(row["identity"], {"xwayland_warning": expected})
+                    self.assertIs(row["identity"]["xwayland_warning"], expected)
+
     def test_changed_session_refuses_without_trying_another_display(self):
         p = DeckStationaryProvider(self.setup_path())
         p.approval = self.admission()
@@ -581,6 +616,7 @@ class ProviderTests(unittest.TestCase):
                 with self.assertRaises(Blocked):
                     p._verify_display()
                 self.assertEqual(query.call_count, calls)
+                self.assertNotIn("xwayland_warning", p.safe_facts)
 
     @staticmethod
     def admission():

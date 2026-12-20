@@ -310,8 +310,9 @@ class DeckStationaryProvider:
 
     def _verify_display(self, timeout=3):
         require(timeout > 0 and deck.connection() == self.conn)
-        require_display(self.conn, self.approval["refresh"], timeout=timeout)
+        warning = require_display(self.conn, self.approval["refresh"], timeout=timeout)
         require(deck.connection() == self.conn)
+        self.safe_facts["xwayland_warning"] = self.safe_facts.get("xwayland_warning", False) or warning
 
     def _idle(self):
         guard.check_containers(deck.IMAGE)
@@ -449,7 +450,7 @@ class DeckStationaryProvider:
         self.first = self.manifests()
         require(self.first.source == self.first.copy == original
                 and self.first.live == self.live_before)
-        self.safe_facts = {"m12": a["m12"], "tree": a["tree"], "sdk_image_id": a["image_id"],
+        self.safe_facts |= {"m12": a["m12"], "tree": a["tree"], "sdk_image_id": a["image_id"],
                            "binary_sha256": a["binary_sha256"], "zip_sha256": a["zip_sha256"],
                            "store_sha256": a["store_sha256"],
                            "pack_manifest_sha256": a["pack_manifest_sha256"],
