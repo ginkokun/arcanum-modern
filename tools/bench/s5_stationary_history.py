@@ -277,6 +277,29 @@ def compare_manifest(item, snapshot):
                 else stat.S_ISREG(entry.st_mode) and size == entry.st_size)
 
 
+def owned_directory(fd, leaf, device, uid):
+    entry = _lstat(fd, leaf, ".")
+    require(stat.S_ISDIR(entry.st_mode) and identity(entry)[0] == device and entry.st_uid == uid)
+    return entry
+
+
+def creation_ns(entry):
+    # st_mtime_ns and st_ctime_ns are not birth times on Linux. An
+    # unavailable exact birth timestamp cannot attest the original launch.
+    return number(getattr(entry, "st_birthtime_ns", None), 1, 2**63 - 1)
+
+
+def verify_disk_order(fd, owning, life):
+    """The original on-disk timing anchors are mandatory, not inferred."""
+    lower = owned_directory(fd, "lower", owning.st_dev, owning.st_uid)
+    parent = owned_directory(fd, "game-work", owning.st_dev, owning.st_uid)
+    with _directory(fd, "game-work", ".", expected=parent) as work_fd:
+        work = owned_directory(work_fd, "work", owning.st_dev, owning.st_uid)
+    create, init = life["events_ns"][:2]
+    lower_ns, work_ns = creation_ns(lower), creation_ns(work)
+    require(lower_ns <= create <= work_ns <= init and init - lower_ns <= 3 * NS)
+
+
 def verify_case(root, item):
     generation_id, case_id = item.cleanup_pin
     run = item.path
@@ -291,6 +314,7 @@ def verify_case(root, item):
                 and stamp <= first <= stamp + 15 * NS)
         case = _case(run.parent, run, directory, owning, case_id)
         with _directory(directory, run.name, ".", expected=case) as fd:
+            verify_disk_order(fd, owning, item.life)
             evidence = SurveyEvidence()
             snapshot = _survey(fd, owning.st_dev, owning.st_uid, special_hidden=True, space_install=install,
                                evidence=evidence, survey_current_module=module)

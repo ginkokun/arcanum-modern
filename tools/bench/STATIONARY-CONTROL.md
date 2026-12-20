@@ -379,6 +379,12 @@ label token, and the exact lifecycle window. The driver checks the live
 local journal, container and label absence, canonical heavy lock, rootless
 mode and no SDK image container. It correlates the original journal create
 with generation ctime and the M7 manifest's period independently.
+§11.1 also requires birth timestamps for the copy's own `lower` and
+`game-work/work` directories, bracketing the exact create/init journal
+times. Neither absent directories, absent birth timestamps nor failed
+chronology permit the action. The prior fixture's mtime precedent is not
+a substitute for a birth timestamp. The original stationary staging code
+writes no separate label-token file; no arbitrary staged file is searched.
 
 Preflight surveys both copies without opening game payload. The current
 manifest comparator checks the precise retained modules paths, kinds and

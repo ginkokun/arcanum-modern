@@ -12,6 +12,8 @@ from unittest.mock import patch
 import s5_mount_fixture_cleanup as cleanup
 import s5_stationary_history as history
 
+REAL_CREATION_NS = history.creation_ns
+
 
 class StationaryHistory(unittest.TestCase):
     def setUp(self):
@@ -47,13 +49,16 @@ class StationaryHistory(unittest.TestCase):
             blob = b"authored only"
             (path / "modules/Authored/canary").write_bytes(blob)
             (path / "game-work/work").mkdir(parents=True)
+            (path / "lower").mkdir()
             current = path / "game-upper/modules/Authored/Save/Current"
             current.mkdir(parents=True)
             (current / "a space").write_bytes(blob)
             group = len(self.rows)
             created = path.parent.stat().st_ctime_ns + group * 2 * history.NS
             begin = path.parent.stat().st_ctime_ns // history.NS - 1
-            event_times = [created + step for step in range(7)]
+            event_times = [created + step * 1_000_000 for step in range(7)]
+            os.utime(path / "lower", ns=(created - 1_000_000, created - 1_000_000))
+            os.utime(path / "game-work/work", ns=(created + 500_000, created + 500_000))
             life = {"version": 1, "attempt": attempt, "case": str(path),
                     "source_merge": history.SOURCES[attempt], "container_id": str(group + 1) * 64,
                     "label_token": str(group + 1) * 32, "container_name": f"authored-{group}",
@@ -77,7 +82,7 @@ class StationaryHistory(unittest.TestCase):
             self.records.extend((private, receipt))
             self.lives.append(life)
             row = {"attempt": attempt, "case": str(path), "generation_identity": self.pin(path.parent),
-                   "case_identity": self.pin(path), "visible_entries": 11, "visible_depth": 6,
+                   "case_identity": self.pin(path), "visible_entries": 12, "visible_depth": 6,
                    "space_entries": 1, "current_space_files": 1,
                    "private_manifest": str(private), "private_manifest_identity": self.pin(private),
                    "private_manifest_sha256": private_sha,
@@ -96,7 +101,12 @@ class StationaryHistory(unittest.TestCase):
         self.exists = 1
         self.labelled = ""
         self.image_containers = ""
-        self.invalid_event = False
+        self.invalid_event = None
+        # The authored timestamps represent the expected birth times only in
+        # this fixture. The installed driver never substitutes mtime.
+        stamps = patch.object(history, "creation_ns", side_effect=lambda stat: stat.st_mtime_ns)
+        stamps.start()
+        self.addCleanup(stamps.stop)
 
     def write(self, file, value):
         raw = json.dumps(value).encode("ascii")
@@ -128,8 +138,19 @@ class StationaryHistory(unittest.TestCase):
             events.append(json.dumps(dict(Type="container", Status=status, timeNano=ns, Image=life["image"],
                                           ID=life["container_id"], Name=life["container_name"],
                                           Attributes={history.guard.LABEL: life["label_token"]})))
-        if self.invalid_event:
+        if self.invalid_event == "order":
             events.reverse()
+        elif self.invalid_event == "extra":
+            events += events
+        elif self.invalid_event == "remove":
+            events.pop()
+        elif self.invalid_event in ("image", "id", "token"):
+            row = json.loads(events[2])
+            if self.invalid_event == "token":
+                row["Attributes"][history.guard.LABEL] = "0" * 32
+            else:
+                row["Image" if self.invalid_event == "image" else "ID"] = "0" * 64
+            events[2] = json.dumps(row)
         return SimpleNamespace(returncode=0, stdout="\n".join(events))
 
     def run_pair(self, **kw):
@@ -179,8 +200,35 @@ class StationaryHistory(unittest.TestCase):
         path.rename(renamed)
         self.rejected()
         renamed.rename(path)
-        self.invalid_event = True
+        self.invalid_event = "order"
         self.rejected()
+
+    def test_events_require_one_complete_exact_identity_group(self):
+        for fault in ("extra", "remove", "image", "id", "token"):
+            with self.subTest(fault=fault):
+                self.event_index = 0
+                self.invalid_event = fault
+                self.rejected()
+
+    def test_missing_lower_work_out_of_window_and_old_lower_are_refused(self):
+        path = self.paths[0]
+        lower, work = path / "lower", path / "game-work/work"
+        created, initialized = self.lives[0]["events_ns"][:2]
+        lower.rmdir()
+        self.rejected()
+        lower.mkdir()
+        os.utime(lower, ns=(created - history.NS, created - history.NS))
+        for stamp in (created - 1_000_000, initialized + 1_000_000):
+            os.utime(work, ns=(stamp, stamp))
+            self.rejected()
+        os.utime(work, ns=(created + 500_000, created + 500_000))
+        os.utime(lower, ns=(created - 4 * history.NS, created - 4 * history.NS))
+        self.rejected()
+
+    def test_birth_time_unavailable_does_not_substitute_mtime(self):
+        with self.assertRaises(history.Blocked):
+            REAL_CREATION_NS(SimpleNamespace(st_mtime_ns=1, st_ctime_ns=2))
+        self.assertEqual(REAL_CREATION_NS(SimpleNamespace(st_birthtime_ns=7)), 7)
 
     def test_immutable_receipts_or_path_mismatch_refused(self):
         self.rows[0]["private_manifest_sha256"] = "0" * 64
