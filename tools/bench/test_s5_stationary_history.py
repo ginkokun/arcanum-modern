@@ -261,7 +261,7 @@ class StationaryHistory(unittest.TestCase):
         self.assertNotIn("1" * 32, text)
         return code, json.loads(text)
 
-    def stage_continuation(self, *, alter=None, correct_chronology=True):
+    def stage_continuation(self, *, alter=None, correct_chronology=True, mock_whiteout=True):
         m4 = self.paths[0]
         work = m4 / "game-work/work"
         work_pin = tuple(self.pin(work))
@@ -283,9 +283,10 @@ class StationaryHistory(unittest.TestCase):
             values = {key: getattr(info, key) for key in dir(info) if key.startswith("st_")}
             return SimpleNamespace(**(values | {"st_mode": stat.S_IFCHR, "st_rdev": os.makedev(0, 0)}))
 
-        whiteout = patch.object(cleanup, "_lstat", side_effect=whiteout_lstat)
-        whiteout.start()
-        self.addCleanup(whiteout.stop)
+        if mock_whiteout:
+            whiteout = patch.object(cleanup, "_lstat", side_effect=whiteout_lstat)
+            whiteout.start()
+            self.addCleanup(whiteout.stop)
         created = self.lives[0]["events_ns"][0]
         self.birth[tuple(self.pin(m4))] = created - history.NS
         self.birth[tuple(self.pin(m4 / "game-upper"))] = created - 446165490
@@ -400,7 +401,9 @@ class StationaryHistory(unittest.TestCase):
         self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
 
     def stage_residual(self, *, ledger=True, extra_m7=True):
-        self.stage_continuation()
+        # The old work leaf is removed below. A fake stat keyed to its
+        # inode would misclassify unrelated entries if the inode is reused.
+        self.stage_continuation(mock_whiteout=False)
         m4, m7 = self.paths
         shutil.rmtree(m4 / "game-upper")
         shutil.rmtree(m4 / "game-work")
@@ -457,7 +460,9 @@ class StationaryHistory(unittest.TestCase):
             history.read_m11_stop(self.state)
 
     def test_leftovers_readonly_holds_m7_and_only_checks_original_m4(self):
+        original_lstat = cleanup._lstat
         self.stage_residual()
+        self.assertIs(cleanup._lstat, original_lstat)
         with patch.object(history, "verify_deferred_m7") as cannot_check:
             code, result = self.cli(leftovers=True)
         cannot_check.assert_not_called()
