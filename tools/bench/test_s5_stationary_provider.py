@@ -357,7 +357,7 @@ class ProviderTests(unittest.TestCase):
         p = DeckStationaryProvider(path)
         p.approval = self.admission()
         actual, reviewed, tree = (p.approval[key] for key in ("m12", "reviewed_head", "tree"))
-        self.assertEqual(M12_BASE, "ff836de0b817cddb3260fcd64b94faaf12b8ac41")
+        self.assertEqual(M12_BASE, "f34cb5fca428e286877afdfe62f65c544ec6b06e")
         rows = {
             ("rev-list", "--parents", "-n", "1", actual): f"{actual} {M12_BASE} {reviewed}",
             ("rev-parse", actual + "^{tree}"): tree,
@@ -380,7 +380,8 @@ class ProviderTests(unittest.TestCase):
             self.assertIn("tools/bench/deck_copy_tree.py", bound.call_args.args[3])
             self.assertIn("tools/world-updates/package.py", bound.call_args.args[3])
             self.assertIn("tools/bench/s5_stationary_display.py", bound.call_args.args[3])
-            bad_rows = [(("rev-parse", actual + "^1"), "404797dccc0f55385c8be9a4359add3f9516929b"),
+            bad_rows = [(("rev-parse", actual + "^1"), "ff836de0b817cddb3260fcd64b94faaf12b8ac41"),
+                        (("rev-parse", actual + "^1"), "404797dccc0f55385c8be9a4359add3f9516929b"),
                         (("rev-parse", actual + "^1"), "4574909d64be0a5d4db964b5837a6662ddad60e6"),
                         (("rev-parse", actual + "^2"), "9" * 40),
                         (("rev-parse", reviewed + "^{tree}"), "9" * 40),
