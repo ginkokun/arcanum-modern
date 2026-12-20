@@ -1,10 +1,12 @@
+import json
 import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from s5_stationary import Blocked
-from s5_stationary_podman import PrivateLog, RootlessOwnedTransport, verify_owned_mounts
+from s5_stationary_podman import PrivateLog, RootlessOwnedTransport, process_snapshot, verify_owned_mounts
 
 
 class Podman(unittest.TestCase):
@@ -24,7 +26,8 @@ class Podman(unittest.TestCase):
         import copy
         for bad in ({}, {"/tmp":"rw,noexec,nosuid,nodev,size=32m"},
                     {"/tmp":"rw,noexec,nosuid,nodev,size=16m","/other":"rw"},
-                    {"/tmp":"rw,exec,nosuid,nodev,size=16m"}):
+                    {"/tmp":"rw,exec,nosuid,nodev,size=16m"},
+                    {"/tmp":"rw,noexec,nosuid,nodev,size=16m,rprivate,tmpcopyup"}):
             with self.subTest(bad=bad), self.assertRaises(Blocked):
                 d = copy.deepcopy(doc)
                 d["HostConfig"]["Tmpfs"] = bad
@@ -37,37 +40,164 @@ class Podman(unittest.TestCase):
         alt["Mounts"][-1]["Options"].remove("noexec")
         with self.assertRaises(Blocked):
             verify_owned_mounts(alt,**kw)
+        # Inspect is only the declaration; actual upper/work proof is mandatory
+        # through the live table inside the transport.
         mount["Options"]=["O"]
-        with self.assertRaises(Blocked):
-            verify_owned_mounts(doc,**kw)
-        mount["Options"]=["upperdir=/owned/game-upper","workdir=/owned/game-work"]
+        verify_owned_mounts(doc,**kw)
         doc["Mounts"].append(m("/private","/owned",True))
         with self.assertRaises(Blocked):
             verify_owned_mounts(doc,**kw)
 
-    def test_does_not_attach_after_inspection_failure(self):
-        seen=[]
-        ident="a"*64
+    def _transport(self, reports=None, readings=None, *, init_status=0):
+        seen = []
+        ident = "a" * 64
+        owner = "own"
+        child = SimpleNamespace(poll=lambda: None)
+
         class Owned:
-            attempted=False
-            id=ident
-            token="own"
-            def create(self,argv,deadline):
-                self.attempted=True
+            attempted = False
+            id = ident
+            token = owner
+
+            def create(self, argv, deadline):
+                self.attempted = True
                 seen.append("create")
                 return self.id
+
             def cleanup(self):
                 seen.append("cleanup")
-        guard=SimpleNamespace(OwnedContainer=Owned,run_podman=lambda *_a,**_k:
-                              SimpleNamespace(returncode=0,stdout='[{}]'),
-                              attach_podman=lambda *_:seen.append("attach"))
-        t=RootlessOwnedTransport(guard,clock=lambda:1)
-        def blocked(*_):
-            raise Blocked(1)
+
+        def doc(pid=234, active=False, token=owner):
+            return json.dumps([{"Id": ident, "Config": {"Labels": {"label": token}},
+                                "State": {"Status": "running" if active else "initialized",
+                                          "Running": active, "Pid": pid}}])
+
+        def run(action, *args, timeout):
+            self.assertEqual(args[-1], ident)
+            self.assertLessEqual(timeout, 5)
+            seen.append(action)
+            if action == "init":
+                return SimpleNamespace(returncode=init_status, stdout="")
+            return SimpleNamespace(returncode=0, stdout=next(report_rows))
+
+        def proc(pid, *, with_mounts):
+            self.assertEqual(pid, 234)
+            seen.append("table" if with_mounts else "stat")
+            row = next(process_rows)
+            if isinstance(row, Exception):
+                raise row
+            return row
+
+        def attach(container, log):
+            self.assertEqual(container, ident)
+            seen.append("attach")
+            return child
+
+        def verify(declared, container, token):
+            self.assertEqual((declared["Id"], container, token), (ident, ident, owner))
+            seen.append("declared")
+
+        default_reports = [doc(), doc(), doc(active=True)]
+        default_readings = [(50, "mountinfo"), (50, None), (50, None)]
+        report_rows = iter(default_reports if reports is None else reports(doc))
+        process_rows = iter(default_readings if readings is None else readings)
+        guard = SimpleNamespace(OwnedContainer=Owned, LABEL="label",
+                                run_podman=run, attach_podman=attach)
+        t = RootlessOwnedTransport(guard, clock=lambda: 1, sleep=lambda _: None, read_process=proc)
+        kw = dict(log=None, deadline=9, verify=verify, install=Path("/test"), run=Path("/owned"))
+        return t, kw, child, seen
+
+    def test_init_verify_then_attach_same_process(self):
+        t, kw, child, seen = self._transport()
+        with patch("s5_stationary_podman.verify_mountinfo") as kernel:
+            self.assertIs(t.launch([], **kw), child)
+        kernel.assert_called_once()
+        self.assertEqual(kernel.call_args.args, ("mountinfo",))
+        self.assertEqual(kernel.call_args.kwargs["run"], Path("/owned"))
+        self.assertEqual(kernel.call_args.kwargs["install"], Path("/test"))
+        self.assertEqual(seen, ["create", "init", "inspect", "declared", "table", "inspect",
+                                "stat", "attach", "inspect", "stat"])
+
+    def test_wait_for_owned_attach_to_start(self):
+        t, kw, child, seen = self._transport(
+            reports=lambda row: [row(), row(), row(), row(active=True)],
+            readings=[(50, "mountinfo"), (50, None), (50, None), (50, None)])
+        with patch("s5_stationary_podman.verify_mountinfo"):
+            self.assertIs(t.launch([], **kw), child)
+        self.assertEqual(seen[-5:], ["attach", "inspect", "stat", "inspect", "stat"])
+
+    def test_does_not_attach_after_inspection_failure(self):
+        t, kw, _, seen = self._transport(reports=lambda row: [row(token="not ours")])
         with self.assertRaises(Blocked):
-            t.launch([],log=None,deadline=9,verify=blocked)
-        t.stop()
-        self.assertEqual(seen,["create","cleanup"])
+            t.launch([], **kw)
+        self.assertEqual(seen, ["create", "init", "inspect", "cleanup"])
+
+    def test_prestart_failures_never_attach(self):
+        cases = {
+            "init_unavailable": dict(init_status=125),
+            "no_pid": dict(reports=lambda row: [row(pid=0)]),
+            "already_running": dict(reports=lambda row: [row(active=True)]),
+            "gone_before_mount_read": dict(readings=[FileNotFoundError()]),
+            "unreadable_mountinfo": dict(readings=[PermissionError()]),
+            "pid_changed_after_mount_check": dict(reports=lambda row: [row(), row(pid=235)]),
+            "start_time_changed_before_attach": dict(readings=[(50, "mountinfo"), (51, None)]),
+        }
+        for kind, build in cases.items():
+            with self.subTest(kind=kind), patch("s5_stationary_podman.verify_mountinfo"):
+                t, kw, _, seen = self._transport(**build)
+                with self.assertRaises((Blocked, OSError)):
+                    t.launch([], **kw)
+                self.assertNotIn("attach", seen)
+                self.assertEqual(seen[-1], "cleanup")
+
+    def test_mount_proof_failure_never_attaches(self):
+        t, kw, _, seen = self._transport()
+        with patch("s5_stationary_podman.verify_mountinfo", side_effect=Blocked(1)):
+            with self.assertRaises(Blocked):
+                t.launch([], **kw)
+        self.assertNotIn("attach", seen)
+        self.assertEqual(seen[-1], "cleanup")
+
+    def test_stop_if_running_process_identity_changes(self):
+        cases = {
+            "pid_changed": dict(reports=lambda row: [row(), row(), row(pid=235, active=True)]),
+            "pid_reused": dict(readings=[(50, "mountinfo"), (50, None), (51, None)]),
+            "owned_id_no_longer_valid": dict(reports=lambda row: [row(), row(), row(active=True, token="else")]),
+        }
+        for kind, build in cases.items():
+            with self.subTest(kind=kind), patch("s5_stationary_podman.verify_mountinfo"):
+                t, kw, _, seen = self._transport(**build)
+                with self.assertRaises(Blocked):
+                    t.launch([], **kw)
+                self.assertIn("attach", seen)
+                self.assertEqual(seen[-1], "cleanup")
+
+    def test_proc_snapshot_is_bound_to_pid_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            proc = Path(d)
+            fields = ["S", *(["1"] * 18), "12400", "0"]
+            original = "234 (proc ) comp) " + " ".join(fields) + "\n"
+            stat_path = proc / "stat"
+            stat_path.write_text(original)
+            (proc / "mountinfo").write_text("authored rows\n")
+            real_open = os.open
+
+            def redirect(path, flags, **kw):
+                if path == "/proc/234":
+                    path = d
+                return real_open(path, flags, **kw)
+
+            with patch("s5_stationary_podman.os.open", side_effect=redirect):
+                self.assertEqual(process_snapshot(234, with_mounts=True), (12400, "authored rows\n"))
+
+            def changed(path, flags, **kw):
+                if path == "mountinfo":
+                    stat_path.write_text(original.replace("12400", "12401"))
+                return redirect(path, flags, **kw)
+
+            with patch("s5_stationary_podman.os.open", side_effect=changed):
+                with self.assertRaises(Blocked):
+                    process_snapshot(234, with_mounts=True)
 
     def test_private_stream_bounded_and_no_link(self):
         with tempfile.TemporaryDirectory() as d:

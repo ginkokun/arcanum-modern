@@ -3,9 +3,21 @@ import json
 import os
 import re
 import stat
+import subprocess
 import time
 
 from s5_stationary import Blocked, Result
+from s5_stationary_mountinfo import verify_mountinfo
+
+# Exact writable mounts observed for the pinned rootless Deck SDK on Podman
+# 6.0.2. This is a closed contract, not a discovery step during startup.
+DECK_RUNTIME_WRITABLE = {
+    "/proc": ("proc", "proc"),
+    "/dev/pts": ("devpts", "devpts"),
+    "/dev/mqueue": ("mqueue", "mqueue"),
+    **{f"/dev/{dev}": ("devtmpfs", "dev")
+       for dev in ("null", "zero", "full", "tty", "random", "urandom")},
+}
 
 
 def require(value):
@@ -14,11 +26,7 @@ def require(value):
 
 
 def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenario_path, socket, xauth):
-    """Positive evidence only: if Podman omits the private upper/work, refuse.
-
-    No inferred fallback from :O, shortest path, or general mount listing.
-    The exact live Podman inspect contract must be validated independently.
-    """
+    """Check declared mounts only; kernel evidence separately checks overlay dirs."""
     require(type(doc) is dict and doc.get("Id") == ident and
             doc.get("Config", {}).get("Labels", {}).get(label) == token and
             doc.get("HostConfig", {}).get("ReadonlyRootfs") is True)
@@ -58,10 +66,6 @@ def verify_owned_mounts(doc, *, ident, token, label, args, run, snapshot, scenar
         require(type(dest) is str and dest in declared and dest not in seen)
         src, rw = declared[dest]
         require(mount.get("Source") == src and mount.get("RW") is rw)
-        if dest == "/game":
-            opts = mount.get("Options")
-            require(type(opts) is list and f"upperdir={run/'game-upper'}" in opts and
-                    f"workdir={run/'game-work'}" in opts)
         seen.add(dest)
     require(set(declared) <= seen and ("/tmp" in seen or "/tmp" in (host_tmpfs or {})))
 
@@ -109,30 +113,103 @@ class PrivateLog:
             yield b
 
 
-class RootlessOwnedTransport:
-    """Uses the existing owned container and attach functions, never a global process action."""
+def process_snapshot(pid, *, with_mounts):
+    """Read stat and optionally mountinfo through the same /proc directory fd."""
+    def read_at(fd, name, maximum):
+        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb") as f:
+            data = f.read(maximum + 1)
+        require(0 < len(data) <= maximum)
+        return data
 
-    def __init__(self, guard, *, clock=time.monotonic):
-        self.guard, self.clock = guard, clock
+    def start_time(fd):
+        raw = read_at(fd, "stat", 65536)
+        prefix, sep, fields = raw.rpartition(b") ")
+        require(sep and prefix.startswith(f"{pid} (".encode()))
+        words = fields.split()
+        require(len(words) > 19 and re.fullmatch(rb"[0-9]{1,20}", words[19]))
+        return int(words[19])
+
+    require(type(pid) is int and pid > 0)
+    try:
+        fd = os.open(f"/proc/{pid}", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            first = start_time(fd)
+            if not with_mounts:
+                return first, None
+            table = read_at(fd, "mountinfo", 1024 * 1024).decode("utf-8")
+            require(start_time(fd) == first)
+            return first, table
+        finally:
+            os.close(fd)
+    except (OSError, UnicodeError):
+        raise Blocked(Result.PREFLIGHT) from None
+
+
+class RootlessOwnedTransport:
+    """Initialise and verify a single owned process before attaching to it."""
+
+    def __init__(self, guard, *, clock=time.monotonic, sleep=time.sleep,
+                 read_process=process_snapshot):
+        self.guard, self.clock, self.sleep = guard, clock, sleep
+        self.read_process = read_process
         self.owned = guard.OwnedContainer()
         self.child = None
 
-    def launch(self, argv, *, log, deadline, verify):
-        require(self.child is None and not self.owned.attempted and self.clock() < deadline)
-        ident = self.owned.create(argv, deadline)
-        require(re.fullmatch(r"[a-f0-9]{64}", ident) and ident == self.owned.id)
-        info = self.guard.run_podman("inspect", "--type", "container", ident,
-                                     timeout=min(5, max(0, deadline - self.clock())))
-        require(info.returncode == 0)
+    def _podman(self, deadline, *argv):
+        remaining = deadline - self.clock()
+        require(remaining > 0)
         try:
-            docs = json.loads(info.stdout)
+            result = self.guard.run_podman(*argv, timeout=min(5, remaining))
+        except (OSError, subprocess.SubprocessError):
+            raise Blocked(Result.PREFLIGHT) from None
+        require(result.returncode == 0)
+        return result.stdout
+
+    def _inspect(self, deadline, ident):
+        raw = self._podman(deadline, "inspect", "--type", "container", ident)
+        try:
+            docs = json.loads(raw)
         except (TypeError, ValueError):
             raise Blocked(Result.PREFLIGHT) from None
-        require(type(docs) is list and len(docs) == 1)
-        verify(docs[0], ident, self.owned.token)
-        require(self.clock() < deadline)
-        self.child = self.guard.attach_podman(ident, log)
-        return self.child
+        require(type(docs) is list and len(docs) == 1 and type(docs[0]) is dict)
+        doc = docs[0]
+        config, state = doc.get("Config"), doc.get("State")
+        require(doc.get("Id") == ident and type(config) is dict and type(state) is dict)
+        labels, pid = config.get("Labels"), state.get("Pid")
+        require(type(labels) is dict and labels.get(self.guard.LABEL) == self.owned.token
+                and type(pid) is int and pid > 0)
+        return doc, state, pid
+
+    def launch(self, argv, *, log, deadline, verify, install, run):
+        require(self.child is None and not self.owned.attempted and self.clock() < deadline)
+        ident = self.owned.create(argv, deadline)
+        require(isinstance(ident, str) and re.fullmatch(r"[a-f0-9]{64}", ident)
+                and ident == self.owned.id)
+        try:
+            self._podman(deadline, "init", ident)
+            doc, state, pid = self._inspect(deadline, ident)
+            require(state.get("Status") == "initialized" and state.get("Running") is False)
+            verify(doc, ident, self.owned.token)
+            start, table = self.read_process(pid, with_mounts=True)
+            require(type(start) is int and start > 0 and type(table) is str)
+            verify_mountinfo(table, run=run, install=install, runtime_writable=DECK_RUNTIME_WRITABLE)
+            _, state, ready_pid = self._inspect(deadline, ident)
+            require(ready_pid == pid and state.get("Status") == "initialized"
+                    and state.get("Running") is False)
+            require(self.read_process(pid, with_mounts=False) == (start, None)
+                    and self.clock() < deadline)
+            self.child = self.guard.attach_podman(ident, log)
+            while True:
+                _, state, active_pid = self._inspect(deadline, ident)
+                require(active_pid == pid and self.read_process(pid, with_mounts=False) == (start, None))
+                if state.get("Status") == "running" and state.get("Running") is True:
+                    return self.child
+                require(state.get("Status") == "initialized" and state.get("Running") is False
+                        and self.child.poll() is None)
+                self.sleep(.05)
+        except (Blocked, OSError):
+            self.stop()
+            raise
 
     def stop(self):
         self.owned.cleanup()  # Existing exact full ID + label ownership verification.
