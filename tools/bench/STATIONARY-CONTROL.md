@@ -217,3 +217,22 @@ This checks the two authored case layouts, chronology, full IDs and labels,
 removal records, current absence and exact tracked driver on the approved
 external test disk before using the same scoped cleanup. It does not create
 a container, start a scenario, or replace a fresh M3 fixture run.
+
+### Private cleanup failure and retained-case inspection
+
+A live removal failure still gives result 9. The provider attempts one
+mode-0600 `cleanup-failure.json` in the existing private attempt state, beside
+the copy manifest if present. It records only the exception class, errno,
+case-relative path, entry kind, whether the owner matches, and the work count.
+Unavailable facts are null. A failed record write does not trigger a retry or
+replace the original failure. The ordinary driver report contains no path.
+
+On the Deck only, name one actual quarantined case explicitly (the previously
+recorded M4 or M7 generation and its `positive` case):
+`python3 -B tools/bench/s5_stationary_cleanup_diagnostics.py GENERATION/positive`.
+The command uses the fixed Deck test root and existing strict survey without
+repairing mode bits, reading file contents, or deleting anything. It reports the
+first refusal. Counts are only a bounded observed prefix on refusal and exclude
+children of any mode-000 work directory. Its stdout is private; report only
+numeric counts, fixed kinds, owner match and verdict outside the device. This
+command is not a removal entry or evidence of game/route acceptance.

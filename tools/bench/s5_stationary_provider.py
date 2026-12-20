@@ -28,6 +28,7 @@ from s5_stationary_podman import (
     PrivateLog, RootlessOwnedTransport, process_readonly_file_identities, verify_owned_mounts,
 )
 from s5_stationary_wire import pairs
+from s5_stationary_cleanup_diagnostics import owned_failure_record
 
 M7 = "92a34d4d2b8d2eb696e23f4ea9dbda628fa88ab7"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
@@ -108,6 +109,7 @@ class DeckStationaryProvider:
         self.transport = RootlessOwnedTransport(guard, clock=clock)
         self.safe_facts = {}
         self.started = self.finished = None
+        self.private_evidence_id = None
 
     @contextmanager
     def locked(self):
@@ -216,7 +218,8 @@ class DeckStationaryProvider:
         files = ("s5_stationary_cli.py", "s5_stationary_provider.py", "s5_stationary_backend.py",
                  "s5_stationary_wire.py", "s5_stationary_mountinfo.py", "s5_stationary_podman.py",
                  "s5_stationary_boundary.py", "s5_stationary.py", "s5_mount_fixture_cleanup.py",
-                 "s5_stationary_mount_fixture.py", "deck_copy_tree.py")
+                 "s5_stationary_mount_fixture.py", "deck_copy_tree.py",
+                 "s5_stationary_cleanup_diagnostics.py")
         codec = "tools/world-updates/package.py"
         deck.driver_receipt(self.engine, a["m8"], self.engine / deck.ARD_PATH,
                             {SCRIPT: self.engine / SCRIPT, codec: self.engine / codec} |
@@ -412,16 +415,26 @@ class DeckStationaryProvider:
                     "files": [{"path": p, "size": size, "sha256": sha}
                               for p, (size, sha) in sorted(files.items())],
                     "directories": sorted(dirs)}
+        self._write_private_attempt_record("copy-manifest.json", evidence)
+
+    def _write_private_attempt_record(self, filename, evidence):
         encoded = (json.dumps(evidence, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
         # No caller-selected destination. Use the already locked canonical state
         # dir with a new private attempt subdirectory, not the copy being removed.
-        os.mkdir(PRIVATE_EVIDENCE, 0o700, dir_fd=self.state)
+        create = self.private_evidence_id is None
+        if create:
+            os.mkdir(PRIVATE_EVIDENCE, 0o700, dir_fd=self.state)
+            created = os.stat(PRIVATE_EVIDENCE, dir_fd=self.state, follow_symlinks=False)
+            expected = (created.st_dev, created.st_ino)
+        else:
+            expected = self.private_evidence_id
         directory = os.open(PRIVATE_EVIDENCE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.state)
         try:
             st = os.fstat(directory)
             require(st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o700
                     and st.st_dev == os.fstat(self.state).st_dev)
-            filename = "copy-manifest.json"
+            identity = (st.st_dev, st.st_ino)
+            require(identity == expected)
             fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                          0o600, dir_fd=directory)
             with os.fdopen(fd, "wb") as stream:
@@ -439,8 +452,9 @@ class DeckStationaryProvider:
                      written.st_ctime_ns, written.st_mtime_ns))
             os.fsync(directory)
             current = os.stat(PRIVATE_EVIDENCE, dir_fd=self.state, follow_symlinks=False)
-            require((current.st_dev, current.st_ino) == (st.st_dev, st.st_ino))
+            require((current.st_dev, current.st_ino) == identity)
             os.fsync(self.state)
+            self.private_evidence_id = identity
         finally:
             os.close(directory)
 
@@ -481,10 +495,21 @@ class DeckStationaryProvider:
             return None
 
     def remove_owned_copy(self):
-        removal = self._removal_receipt()
-        self._close_logs()
-        cleanup_owned_fixture(self.generation, self.case, removal=removal)
-        remove_empty_generation(DECK_TEST_ROOT, self.generation, generation_identity=self.ids[0])
+        try:
+            removal = self._removal_receipt()
+            self._close_logs()
+            cleanup_owned_fixture(self.generation, self.case, removal=removal)
+            remove_empty_generation(DECK_TEST_ROOT, self.generation, generation_identity=self.ids[0])
+        except (Exception, KeyboardInterrupt) as error:
+            if self.reserved:
+                # The public driver still reports only CLEANUP (9). Preserve
+                # the original failure even if inspection or recording fails.
+                try:
+                    record = owned_failure_record(error, DECK_TEST_ROOT, self.generation, self.case, self.ids)
+                    self._write_private_attempt_record("cleanup-failure.json", record)
+                except (Exception, KeyboardInterrupt):
+                    pass
+            raise
         return True
 
     def _close_logs(self):
