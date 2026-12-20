@@ -161,7 +161,6 @@ fn prepare(game: &Path, work: &Work, c: &Catalog, language: &str, args: &Args) -
         download::download_installer(&installer, work, &release.installer)?;
     }
     work.progress("verify", 0);
-    download::fingerprint(&release.installer).verify(&installer)?;
     // A changed revision or withdrawal while downloading invalidates consent.
     recheck_admission(&cache, &admission, release)?;
     work.progress("extract", 0);
@@ -253,7 +252,7 @@ fn usage() {
   -hotfix-downloads string
     \tDirectory with the CE hotfix ZIP or both extracted archives (offline installation)
   -installer string
-    \tOptional local UAP installer
+    \tOptional local UAP installer (UAP 2.0.2 needs about 485 MiB extra for a verified temporary copy)
   -language string
     \tauto, fr or en (default \"auto\")
   -mode string

@@ -224,9 +224,20 @@ impl App {
         None
     }
 
-    pub fn prepare_uap(&self) -> Result<()> {
+    fn update_uap_notice(&self, catalogue: Option<&Catalogue>) {
+        let reason = catalogue.and_then(|c| self.installed_withdrawal(c));
+        self.set(|view| view.uap_withdrawn = reason);
+    }
+
+    pub(crate) fn refresh_uap_notice(&self) {
+        if let Ok(catalogue) = self.uap_catalogue() {
+            self.update_uap_notice(Some(&catalogue));
+        }
+    }
+
+    pub fn prepare_uap(&self) -> Result<bool> {
         if !supported() {
-            return Ok(());
+            return Ok(false);
         }
         ensure!(
             self.root.join(HELPER).exists(),
@@ -234,27 +245,38 @@ impl App {
         );
         let previous = self.phase();
         self.set_phase(Phase::Probing);
-        let catalogue = self.uap_catalogue().map_err(|error| self.record(error)).ok();
-        self.set(|v| {
-            v.uap_withdrawn = catalogue.as_ref().and_then(|c| self.installed_withdrawal(c));
-        });
-        let admission = catalogue.as_ref().and_then(|c| c.native_admission().ok());
-        let probe = self.helper(Mode::Probe, "auto", None, admission.as_ref())?;
+        let local = Cache::new(&self.root).load().map_err(|error| self.record(error)).ok();
+        self.update_uap_notice(local.as_ref());
+        let local_admission = local.as_ref().and_then(|c| c.native_admission().ok());
+        let probe = self.helper(Mode::Probe, "auto", None, local_admission.as_ref())?;
         if self.stopped() {
-            return Ok(());
+            return Ok(false);
         }
         if probe == 0 {
             self.set_phase(previous);
-            return Ok(());
+            return Ok(true); // Refresh metadata only, after Play becomes available.
         }
         let offer = Offer::try_from(probe)
             .map_err(|code| anyhow::anyhow!("UAP probe exited with {code}"))?;
+        let refresh_after_play = offer.hotfix();
+        let catalogue = if refresh_after_play {
+            local
+        } else {
+            let current = self.uap_catalogue().map_err(|error| self.record(error)).ok();
+            if self.stopped() {
+                self.set_phase(previous);
+                return Ok(false);
+            }
+            self.update_uap_notice(current.as_ref());
+            current
+        };
+        let admission = catalogue.as_ref().and_then(|c| c.native_admission().ok());
         let admission = if offer.hotfix() {
             None
         } else {
             let Some(admission) = admission.as_ref() else {
                 self.set_phase(previous);
-                return Ok(());
+                return Ok(false);
             };
             let release = catalogue
                 .as_ref()
@@ -265,13 +287,13 @@ impl App {
                 _ => {
                     self.record("UAP not offered: incompatible or unknown language-pack requirements");
                     self.set_phase(previous);
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         };
         let Some(mode) = self.wait_for_choice(offer) else {
             self.set_phase(previous);
-            return Ok(());
+            return Ok(refresh_after_play);
         };
         let lang = offer.language();
         let work = if offer.hotfix() {
@@ -291,7 +313,7 @@ impl App {
         let exit = self.helper(mode, lang, Some(&work), admission)?;
         ensure!(exit == 0, "UAP {}: exit {exit}", mode.as_str());
         self.set_phase(previous);
-        Ok(())
+        Ok(refresh_after_play)
     }
 
     fn uap_packs_compatible(&self, release: &uap_catalogue::Release) -> Result<bool> {
@@ -477,7 +499,8 @@ echo 'fixture helper log'
             uap_catalogue::URL.to_owned(), catalogue_revision(2, true)?,
         );
         online.set(|v| { v.phase = Phase::Current; v.ready = true; });
-        online.prepare_uap()?;
+        assert!(online.prepare_uap()?);
+        online.refresh_uap_notice();
         let view = online.snapshot();
         assert_eq!(view.uap_withdrawn, Some(WithdrawalReason::Defect));
         assert_eq!(view.phase, Phase::Current);
@@ -500,6 +523,67 @@ echo 'fixture helper log'
         replacement.phase = Phase::Awaiting(Offer::English);
         assert!(replacement.notes("en").contains("may make some saves unloadable"));
         assert_eq!(replacement.secondary_label("en"), "Install");
+        Ok(())
+    }
+
+    #[test]
+    fn blocked_catalogue_metadata_leaves_installed_and_manual_play_available() -> Result<()> {
+        let _labels = TEST_LABELS.lock().unwrap();
+        if !supported() {
+            return Ok(());
+        }
+        for manual in [false, true] {
+            let tmp = tempdir()?;
+            let root = tmp.path();
+            fixture_helper(root, 0, false)?;
+            let active = root.join("modern-ui/uap-en/active");
+            mkdir(&active)?;
+            fs::write(active.join("ready"), b"2.0.2-en-1\n")?;
+            if manual {
+                fs::write(root.join("Arcanum5.dat"), b"manual fixture")?;
+            }
+            Cache::new(root).accept_remote(&catalogue_revision(2, true)?)?;
+            let app = App::new(root.into(), vec![], false);
+            app.cancel(); // Engine update offline, independent from the injected UAP fetch.
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let worker = app.clone();
+            let done = thread::spawn(move || {
+                worker.run_with_uap_notice(|_| {
+                    started_tx.send(()).unwrap();
+                    let _ = release_rx.recv();
+                });
+            });
+            started_rx.recv_timeout(Duration::from_secs(8))?;
+            let view = app.snapshot();
+            assert!(view.ready && view.auto_start() && !view.busy());
+            assert_eq!(view.uap_withdrawn, (!manual).then_some(WithdrawalReason::Defect));
+            assert_eq!(view.play_label("en"), "Play");
+            assert!(!done.is_finished());
+            release_tx.send(())?;
+            done.join().unwrap();
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_offer_checks_refreshed_catalogue_before_consent() -> Result<()> {
+        if !supported() {
+            return Ok(());
+        }
+        let tmp = tempdir()?;
+        fixture_helper(tmp.path(), 21, false)?;
+        let mut app = App::new(tmp.path().into(), vec![], false);
+        Arc::get_mut(&mut app).unwrap().responses.insert(
+            uap_catalogue::URL.to_owned(), catalogue_revision(2, true)?,
+        );
+        app.set_phase(Phase::Current);
+        assert!(!app.prepare_uap()?);
+        assert_eq!(app.phase(), Phase::Current);
+        let accepted = Cache::new(tmp.path()).load()?;
+        assert_eq!(accepted.revision, 2);
+        assert!(accepted.native_admission().is_err());
+        assert!(!tmp.path().join("modern-ui/uap-en/preparation.log").exists());
         Ok(())
     }
 

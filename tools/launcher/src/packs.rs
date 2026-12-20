@@ -554,36 +554,43 @@ impl Store {
 pub fn uap_requirements(root: &Path, engine: &str) -> Result<Vec<(String, String)>> {
     let store = Store::open(root, engine)?;
     let mut requirements = HashMap::new();
+    let mut locales = std::collections::BTreeSet::new();
     let entries = match fs::read_dir(&store.dir) {
         Ok(entries) => Some(entries),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
     };
     for entry in entries.into_iter().flatten() {
-        let entry = entry?;
-        let name = entry.file_name();
-        let Some(locale) = name.to_str().filter(|name| valid_locale(name)) else {
-            continue;
+        let name = entry?.file_name();
+        if let Some(name) = name.to_str() {
+            let locale = name.strip_suffix(".previous").unwrap_or(name);
+            if valid_locale(locale) {
+                locales.insert(locale.to_owned());
+            }
+        }
+    }
+    for locale in locales {
+        let active = store.dir.join(&locale);
+        let path = match active.symlink_metadata() {
+            Ok(_) => active,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // Match Store::local recovery precedence, without renaming.
+                store.dir.join(format!("{locale}.previous"))
+            }
+            Err(error) => return Err(error.into()),
         };
-        let pack = validate(&entry.path()).context("cannot verify installed pack for UAP offer")?;
+        let pack = validate(&path).context("cannot verify installed or recoverable pack for UAP offer")?;
         ensure!(pack.meta.locale == locale, "installed pack locale mismatch");
-        requirements.insert(locale.to_owned(), (pack.meta.uap, pack.meta.hotfix));
+        requirements.insert(locale, (pack.meta.uap, pack.meta.hotfix));
     }
     let choice = store.choice();
     for locale in std::iter::once(choice.as_str()).chain(store.language_override.as_deref()) {
         if valid_locale(locale) && !requirements.contains_key(locale) {
-            let previous = store.dir.join(format!("{locale}.previous"));
-            if previous.try_exists()? {
-                let pack = validate(&previous).context("cannot verify selected pack for UAP offer")?;
-                ensure!(pack.meta.locale == locale, "selected pack locale mismatch");
-                requirements.insert(locale.to_owned(), (pack.meta.uap, pack.meta.hotfix));
-            } else {
-                let release = store.release(locale).context("selected pack unavailable")?;
-                requirements.insert(
-                    locale.to_owned(),
-                    (release.meta.uap.clone(), release.meta.hotfix.clone()),
-                );
-            }
+            let release = store.release(locale).context("selected pack unavailable")?;
+            requirements.insert(
+                locale.to_owned(),
+                (release.meta.uap.clone(), release.meta.hotfix.clone()),
+            );
         }
     }
     Ok(requirements.into_values().collect())

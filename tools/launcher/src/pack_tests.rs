@@ -794,6 +794,19 @@ fn uap_offer_checks_all_installed_and_selected_pack_requirements_without_writes(
     assert_eq!(fs::read(store.dir.join("selected"))?, b"uk\n");
     assert_eq!(fs::read(pack.join("pack.json"))?, before);
     assert!(!store.dir.join("uk").exists());
+    let orphan = store.dir.join("ru.previous");
+    fs::rename(&pack, &orphan)?;
+    assert!(uap_requirements(root.path(), "2.6.1")?.contains(&("2.1.0".into(), "1.2.0".into())));
+    assert!(!pack.exists());
+    assert_eq!(fs::read(orphan.join("pack.json"))?, before);
+    fs::create_dir(&pack)?;
+    assert!(uap_requirements(root.path(), "2.6.1").is_err()); // Never substitute for a broken active.
+    let canonical = store.release("ru").unwrap().meta.clone();
+    extract(&archive(&canonical, &[("interface.tsv", "Level\tУровень")]), &pack)?;
+    assert!(!uap_requirements(root.path(), "2.6.1")?.contains(&("2.1.0".into(), "1.2.0".into())));
+    fs::create_dir(store.dir.join("es.previous"))?;
+    assert!(uap_requirements(root.path(), "2.6.1").is_err());
+    assert!(orphan.is_dir() && !store.dir.join("es").exists());
     Ok(())
 }
 

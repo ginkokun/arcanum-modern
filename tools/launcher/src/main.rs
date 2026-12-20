@@ -283,14 +283,22 @@ impl App {
     }
 
     fn run(self: &Arc<Self>) {
+        self.run_with_uap_notice(App::refresh_uap_notice);
+    }
+
+    fn run_with_uap_notice(self: &Arc<Self>, refresh: impl FnOnce(&Self)) {
         self.update();
         if self.phase() == Phase::RestartPending {
             return;
         }
+        let mut refresh_after_play = false;
         if !self.phase().fatal() && !self.stopped() {
-            if let Err(e) = self.prepare_uap() {
-                self.record(e);
-                self.set_phase(Phase::PreparationFailed);
+            match self.prepare_uap() {
+                Ok(refresh) => refresh_after_play = refresh,
+                Err(e) => {
+                    self.record(e);
+                    self.set_phase(Phase::PreparationFailed);
+                }
             }
             if !self.stopped() {
                 self.prepare_packs();
@@ -299,6 +307,9 @@ impl App {
         self.set(|v| v.ready = true);
         if self.snapshot().pack.open {
             self.pack_command("open");
+        }
+        if refresh_after_play && !self.stopped() {
+            refresh(self);
         }
     }
 

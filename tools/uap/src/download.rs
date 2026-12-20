@@ -18,7 +18,12 @@ pub fn stage_local(path: &Path, source: &Path, asset: &Asset) -> Result<()> {
     let want = fingerprint(asset);
     let meta = source.metadata()?;
     ensure!(meta.is_file() && meta.len() == want.size, "unexpected local UAP installer size");
-    verified_download(path, &want, source, |_| {}).context("local UAP installer verification failed")
+    verified_download(path, &want, source, |_| {}).with_context(|| {
+        format!(
+            "Could not stage and verify the local UAP installer. Check the file and ensure the game drive is writable and has {} MiB free for a temporary installer copy, in addition to extraction space",
+            want.size.div_ceil(1024 * 1024),
+        )
+    })
 }
 
 fn client(seconds: u64) -> ureq::Agent {
