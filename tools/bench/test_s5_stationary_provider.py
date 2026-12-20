@@ -717,6 +717,7 @@ class ProviderCopyTests(unittest.TestCase):
         p.wall_clock = lambda: self.create + 8 * self.ns + 1
         os.utime(self.log, ns=(self.create, self.died))
         self.events = self.lifecycle("create", "init", "start", "attach", "died", "cleanup", "remove")
+        self.journal_stderr = ""
         journal = patch("s5_stationary_provider.guard.run_podman", side_effect=self.podman_journal)
         self.journal = journal.start()
         self.addCleanup(journal.stop)
@@ -751,7 +752,8 @@ class ProviderCopyTests(unittest.TestCase):
                                 "--filter", "type=container", "--filter", f"container={self.p.transport.owned.id}",
                                 "--filter", f"label={guard.LABEL}={self.p.transport.owned.token}", "--format", "json"))
         self.assertEqual(timeout, 8)
-        return SimpleNamespace(returncode=0, stdout="".join(json.dumps(row) + "\n" for row in self.events))
+        return SimpleNamespace(returncode=0, stderr=self.journal_stderr,
+                               stdout="".join(json.dumps(row) + "\n" for row in self.events))
 
     def reserve_cleanup(self):
         p = self.p
@@ -1006,8 +1008,13 @@ class ProviderCopyTests(unittest.TestCase):
             with self.assertRaises(CleanupFailure) as failure:
                 p.remove_owned_copy()
             self.assertEqual(failure.exception.errno, errno.EIO)
+            self.journal.side_effect = self.podman_journal
+            self.journal_stderr = "authored event read error despite complete JSON lines and return code zero"
+            with self.assertRaises(CleanupFailure) as failure:
+                p.remove_owned_copy()
+            self.assertEqual(failure.exception.errno, errno.EINVAL)
             cleanup.assert_not_called()
-            self.journal.assert_called_once()
+            self.assertEqual(self.journal.call_count, 2)
         self.assertTrue(self.log.is_file())
 
     def test_live_cleanup_requires_staged_inode_even_with_exact_journal(self):

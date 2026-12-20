@@ -85,7 +85,8 @@ def _engine_log_lifecycle(removal, begin, end, attach_attempted, podman):
                         "--stream=false", "--filter", "type=container", "--filter",
                         f"container={removal.container_id}", "--filter",
                         f"label={guard.LABEL}={removal.label_token}", "--format", "json", timeout=8)
-        check(result.returncode == 0 and type(result.stdout) is str
+        # Podman can print a journal read error and still exit successfully.
+        check(result.returncode == 0 and result.stderr == "" and type(result.stdout) is str
               and len(result.stdout) <= 32 * 1024 and len(result.stdout.encode("utf-8")) <= 32 * 1024)
         statuses = _AFTER_ATTACH if attach_attempted else _BEFORE_ATTACH
         rows = result.stdout.splitlines()
