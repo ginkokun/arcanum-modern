@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "revision": 1,
+  "releases": [
+    {
+      "version": "2.0.2",
+      "layout": "uap-2.0.2",
+      "withdrawn": false,
+      "installer": {
+        "url": "https://github.com/ginkokun/arcanum-uap-mirror/releases/download/uap-2.0.2/UAP2.0.2.exe",
+        "size": 508253841,
+        "sha256": "8cc3e89859a0d669910483622741180c1f60a605bbb924f65c60df18ddd8dc1c"
+      },
+      "hotfix": {
+        "version": "1.2.0",
+        "archive": {
+          "url": "https://github.com/Dergash/arcanum-uap-hotfixes/releases/download/1.2.0/uap-hotfixes-ce.zip",
+          "size": 1146317,
+          "sha256": "4961d713f04ffb23b49ea9447f93c21e02ca5f32f40f183102f4c10ca866ff55"
+        }
+      }
+    }
+  ]
+}

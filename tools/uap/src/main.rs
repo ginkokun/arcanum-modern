@@ -4,6 +4,9 @@ mod download;
 mod hotfix;
 mod localize;
 #[cfg(test)]
+#[path = "../../launcher/src/uap_catalogue.rs"]
+mod uap_catalogue;
+#[cfg(test)]
 mod tests;
 
 use anyhow::{bail, ensure, Context, Result};

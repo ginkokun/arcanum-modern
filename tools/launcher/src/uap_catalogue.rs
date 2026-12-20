@@ -1,0 +1,399 @@
+//! Strict metadata for separately approved UAP installer releases.
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+pub const URL: &str =
+    "https://raw.githubusercontent.com/adraenor/arcanum-modern/main/tools/launcher/uap-catalogue.json";
+pub const MAX_BYTES: usize = 64 * 1024;
+const BUNDLED: &[u8] = include_bytes!("../uap-catalogue.json");
+const INSTALLERS: &str =
+    "https://github.com/ginkokun/arcanum-uap-mirror/releases/download";
+const HOTFIX_URL: &str = "https://github.com/Dergash/arcanum-uap-hotfixes/releases/download/1.2.0/uap-hotfixes-ce.zip";
+const HOTFIX_SIZE: u64 = 1146317;
+const HOTFIX_SHA256: &str = "4961d713f04ffb23b49ea9447f93c21e02ca5f32f40f183102f4c10ca866ff55";
+const BASE_VERSION: &str = "2.0.2";
+const BASE_SIZE: u64 = 508_253_841;
+const BASE_SHA256: &str = "8cc3e89859a0d669910483622741180c1f60a605bbb924f65c60df18ddd8dc1c";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Asset {
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Hotfix {
+    pub version: String,
+    pub archive: Asset,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Release {
+    pub version: String,
+    pub layout: String,
+    pub withdrawn: bool,
+    pub installer: Asset,
+    pub hotfix: Hotfix,
+}
+
+impl Release {
+    pub fn require_installable(&self) -> Result<()> {
+        ensure!(!self.withdrawn, "UAP {} was withdrawn", self.version);
+        ensure!(
+            self.layout == "uap-2.0.2",
+            "Unsupported UAP {} installer layout; update the launcher before installing",
+            self.version
+        );
+        Ok(())
+    }
+
+    pub fn supports_pack(&self, uap: &str, hotfix: &str) -> bool {
+        (uap.is_empty() || uap == self.version)
+            && (hotfix.is_empty() || hotfix == self.hotfix.version)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Catalogue {
+    format: u32,
+    pub revision: u64,
+    pub releases: Vec<Release>,
+}
+
+fn version(value: &str) -> Option<[u16; 3]> {
+    let mut parts = value.split('.');
+    let mut result = [0; 3];
+    for n in &mut result {
+        let p = parts.next()?;
+        if p.is_empty()
+            || p.len() > 5
+            || (p.len() > 1 && p.starts_with('0'))
+            || !p.bytes().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        *n = p.parse().ok()?;
+    }
+    parts.next().is_none().then_some(result)
+}
+
+fn digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn validate_release(r: &Release) -> Result<()> {
+    ensure!(
+        version(&r.version).is_some()
+            && matches!(r.layout.len(), 1..=32)
+            && r.layout
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-')),
+        "invalid UAP version or layout"
+    );
+    // Equality to a constructed URL disallows alternate schemes, hosts, ports,
+    // paths, credentials, query strings, and mutable release aliases.
+    ensure!(
+        r.installer.url == format!("{INSTALLERS}/uap-{0}/UAP{0}.exe", r.version)
+            && (1..=2 << 30).contains(&r.installer.size)
+            && digest(&r.installer.sha256),
+        "invalid UAP installer asset"
+    );
+    ensure!(
+        r.hotfix.version == "1.2.0"
+            && r.hotfix.archive.url == HOTFIX_URL
+            && r.hotfix.archive.size == HOTFIX_SIZE
+            && r.hotfix.archive.sha256 == HOTFIX_SHA256,
+        "unsupported UAP Hotfix asset"
+    );
+    if r.version == BASE_VERSION {
+        ensure!(
+            r.installer.size == BASE_SIZE
+                && r.installer.sha256 == BASE_SHA256
+                && r.layout == "uap-2.0.2",
+            "UAP 2.0.2 installer identity changed"
+        );
+    }
+    Ok(())
+}
+
+pub fn parse(data: &[u8]) -> Result<Catalogue> {
+    ensure!(data.len() <= MAX_BYTES, "UAP catalogue is too large");
+    let c: Catalogue = serde_json::from_slice(data).context("invalid UAP catalogue")?;
+    ensure!(
+        c.format == 1 && c.revision >= 1 && (1..=32).contains(&c.releases.len()),
+        "unsupported UAP catalogue format, revision or release count"
+    );
+    let mut versions = BTreeSet::new();
+    for r in &c.releases {
+        validate_release(r)?;
+        ensure!(versions.insert(&r.version), "duplicate UAP release");
+    }
+    Ok(c)
+}
+
+impl Catalogue {
+    pub fn bundled() -> Result<Self> {
+        parse(BUNDLED)
+    }
+
+    pub fn release(&self, version: &str) -> Option<&Release> {
+        self.releases.iter().find(|r| r.version == version)
+    }
+
+    /// Versions already admitted are immutable; withdrawals remain recorded.
+    pub fn accept(&self, bytes: &[u8]) -> Result<Option<Self>> {
+        let next = parse(bytes)?;
+        if next == *self {
+            return Ok(None);
+        }
+        ensure!(next.revision > self.revision, "stale UAP catalogue revision");
+        for old in &self.releases {
+            let new = next
+                .release(&old.version)
+                .context("UAP catalogue removed an existing release instead of withdrawing it")?;
+            ensure!(
+                new.installer == old.installer
+                    && new.layout == old.layout
+                    && new.hotfix == old.hotfix
+                    && (!old.withdrawn || new.withdrawn),
+                "UAP catalogue changed an existing release or reversed its withdrawal"
+            );
+        }
+        Ok(Some(next))
+    }
+
+    pub fn candidate<'c, 'p>(
+        &'c self,
+        installed: Option<&str>,
+        packs: impl IntoIterator<Item = (&'p str, &'p str)>,
+    ) -> Option<&'c Release> {
+        let installed = installed.and_then(version);
+        let packs: Vec<_> = packs.into_iter().collect();
+        self.releases
+            .iter()
+            .filter(|r| {
+                r.require_installable().is_ok()
+                    && installed.is_none_or(|v| version(&r.version).is_some_and(|next| next > v))
+                    && packs.iter().all(|(u, h)| r.supports_pack(u, h))
+            })
+            .max_by_key(|r| version(&r.version))
+    }
+}
+
+/// The launcher holds its existing per-installation single-instance lock when
+/// refreshing. The helper is read-only and independently loads this same cache.
+pub struct Cache {
+    dir: PathBuf,
+}
+
+impl Cache {
+    pub fn new(game: &Path) -> Self {
+        Self {
+            dir: game.join("modern-ui"),
+        }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.join("uap-catalogue.json")
+    }
+
+    fn check_dir(&self) -> Result<()> {
+        match self.dir.symlink_metadata() {
+            Ok(meta) => ensure!(meta.is_dir(), "unsafe UAP catalogue directory"),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+        Ok(())
+    }
+
+    pub fn load(&self) -> Result<Catalogue> {
+        self.check_dir()?;
+        let seed = Catalogue::bundled()?;
+        let path = self.path();
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(seed),
+            Err(e) => return Err(e.into()),
+        };
+        ensure!(
+            meta.is_file() && meta.len() <= MAX_BYTES as u64,
+            "unsafe cached UAP catalogue"
+        );
+        let mut bytes = Vec::new();
+        File::open(path)?
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        let cached = parse(&bytes).context("invalid cached UAP catalogue")?;
+        if cached.revision < seed.revision || cached == seed {
+            return Ok(seed);
+        }
+        seed.accept(&bytes)?.context("missing accepted UAP catalogue")
+    }
+
+    pub fn accept_remote(&self, bytes: &[u8]) -> Result<Catalogue> {
+        let current = self.load()?;
+        let Some(next) = current.accept(bytes)? else {
+            return Ok(current);
+        };
+        renaissance_desktop::desktop_fs::mkdir(&self.dir)?;
+        self.check_dir()?;
+        let mut staged = tempfile::Builder::new()
+            .prefix(".uap-catalogue-")
+            .tempfile_in(&self.dir)?;
+        staged.write_all(bytes)?;
+        staged.as_file().sync_all()?;
+        staged.persist(self.path()).map_err(|e| e.error)?;
+        Ok(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn base() -> Value {
+        serde_json::from_slice(BUNDLED).unwrap()
+    }
+
+    fn next(layout: &str) -> Value {
+        let mut data = base();
+        let mut r = data["releases"][0].clone();
+        r["version"] = json!("2.1.0");
+        r["layout"] = json!(layout);
+        r["installer"]["url"] = json!(format!("{INSTALLERS}/uap-2.1.0/UAP2.1.0.exe"));
+        r["installer"]["sha256"] = json!("a".repeat(64));
+        data["revision"] = json!(2);
+        data["releases"].as_array_mut().unwrap().push(r);
+        data
+    }
+
+    fn advance(from: &Catalogue, data: &Value) -> Result<Catalogue> {
+        from.accept(&serde_json::to_vec(data)?)?.context("no change")
+    }
+
+    #[test]
+    fn bundle_matches_published_pin_and_keeps_language_schema_separate() -> Result<()> {
+        let c = Catalogue::bundled()?;
+        assert_eq!(c.revision, 1);
+        assert_eq!(c.releases.len(), 1);
+        let installer = &c.release(BASE_VERSION).unwrap().installer;
+        assert_eq!(installer.size, BASE_SIZE);
+        assert_eq!(installer.sha256, BASE_SHA256);
+        assert!(URL.ends_with("/main/tools/launcher/uap-catalogue.json"));
+        assert!(parse(include_bytes!("../language-packs.json")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unknown_duplicate_or_wrong_format() -> Result<()> {
+        let original = std::str::from_utf8(BUNDLED)?;
+        for change in [
+            original.replace("\"format\": 1", "\"format\": 2"),
+            original.replace("\"revision\": 1", "\"revision\": 1, \"revision\": 2"),
+            original.replace("\"withdrawn\": false", "\"withdrawn\": false, \"future\": false"),
+            original.replace("\"size\": 508253841", "\"size\": 508253841, \"size\": 1"),
+        ] {
+            assert!(parse(change.as_bytes()).is_err());
+        }
+        let mut duplicate = base();
+        let row = duplicate["releases"][0].clone();
+        duplicate["releases"].as_array_mut().unwrap().push(row);
+        assert!(parse(&serde_json::to_vec(&duplicate)?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unversioned_or_unapproved_urls_and_existing_pin_replacement() -> Result<()> {
+        for url in [
+            "https://github.com/ginkokun/arcanum-uap-mirror/releases/latest/download/UAP2.0.2.exe",
+            "http://github.com/ginkokun/arcanum-uap-mirror/releases/download/uap-2.0.2/UAP2.0.2.exe",
+            "https://example.com/ginkokun/arcanum-uap-mirror/releases/download/uap-2.0.2/UAP2.0.2.exe",
+            "https://github.com/ginkokun/arcanum-uap-mirror/releases/download/uap-2.0.2/UAP2.0.2.exe?x=1",
+        ] {
+            let mut data = base();
+            data["releases"][0]["installer"]["url"] = json!(url);
+            assert!(parse(&serde_json::to_vec(&data)?).is_err());
+        }
+        let mut data = base();
+        data["releases"][0]["installer"]["size"] = json!(1);
+        assert!(parse(&serde_json::to_vec(&data)?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn monotonic_cache_withdrawal_and_unchanged_bundle() -> Result<()> {
+        let seed = Catalogue::bundled()?;
+        assert_eq!(seed.accept(BUNDLED)?, None);
+        let mut remote = base();
+        remote["revision"] = json!(2);
+        remote["releases"][0]["withdrawn"] = json!(true);
+        let current = advance(&seed, &remote)?;
+        let installed = current.release(BASE_VERSION).unwrap();
+        assert!(installed.withdrawn);
+        assert!(installed.require_installable().is_err());
+        assert!(current.candidate(None, []).is_none());
+        assert!(current.accept(BUNDLED).is_err());
+        remote["revision"] = json!(3);
+        remote["releases"][0]["withdrawn"] = json!(false);
+        assert!(advance(&current, &remote).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn disk_cache_persists_only_new_valid_metadata_and_does_not_forget_withdrawal() -> Result<()> {
+        let game = tempfile::tempdir()?;
+        let cache = Cache::new(game.path());
+        assert_eq!(cache.load()?, Catalogue::bundled()?);
+        assert!(!cache.path().exists());
+        assert!(cache.accept_remote(b"{").is_err());
+        assert!(!cache.path().exists());
+
+        let mut remote = base();
+        remote["revision"] = json!(2);
+        remote["releases"][0]["withdrawn"] = json!(true);
+        let bytes = serde_json::to_vec(&remote)?;
+        let accepted = cache.accept_remote(&bytes)?;
+        assert_eq!(Cache::new(game.path()).load()?, accepted);
+        assert!(cache.accept_remote(BUNDLED).is_err());
+        assert_eq!(fs::read(cache.path())?, bytes);
+        assert_eq!(cache.load()?, accepted);
+
+        // A corrupt cache is not permission to fall back and forget withdrawal.
+        fs::write(cache.path(), b"{")?;
+        assert!(cache.load().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn synthetic_future_entry_obeys_all_pack_requirements_and_layout_gate() -> Result<()> {
+        let seed = Catalogue::bundled()?;
+        let current = advance(&seed, &next("uap-2.0.2"))?;
+        let candidate = current
+            .candidate(Some(BASE_VERSION), [("2.1.0", "1.2.0"), ("", "1.2.0")])
+            .unwrap();
+        assert_eq!(candidate.version, "2.1.0");
+        assert!(current
+            .candidate(Some(BASE_VERSION), [("2.1.0", "1.2.0"), (BASE_VERSION, "")])
+            .is_none());
+        let next = advance(&seed, &next("new-extractor"))?;
+        assert!(next.candidate(Some(BASE_VERSION), []).is_none());
+        assert!(next
+            .release("2.1.0")
+            .unwrap()
+            .require_installable()
+            .unwrap_err()
+            .to_string()
+            .contains("update the launcher"));
+        Ok(())
+    }
+}
