@@ -109,11 +109,34 @@ def check_paths(out, inputs, lock, protected):
     return out, inputs, lock
 
 
-def check_install_receipt(install, protected):
-    """The marker written by `ard test-install` must name a protected source copy."""
-    marker = install / ".ard-test-install"
-    need(marker.is_file() and not marker.is_symlink(), "the test install has no receipt")
-    fields = dict(line.split("=", 1) for line in marker.read_text().splitlines() if "=" in line)
+def check_install_receipt(install, protected, *, install_fd=None):
+    """The marker written by `ard test-install` must name a protected source copy.
+
+    An already pinned root may supply its descriptor; in that case we never
+    re-resolve the install pathname or follow a replaced receipt marker.
+    """
+    if install_fd is None:
+        marker = install / ".ard-test-install"
+        need(marker.is_file() and not marker.is_symlink(), "the test install has no receipt")
+        text = marker.read_text()
+    else:
+        def identity(info):
+            return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+        marker = ".ard-test-install"
+        before = os.stat(marker, dir_fd=install_fd, follow_symlinks=False)
+        need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+             and 0 < before.st_size <= 16_384, "the test install has no receipt")
+        fd = os.open(marker, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=install_fd)
+        with os.fdopen(fd, "rb") as stream:
+            need(identity(os.fstat(stream.fileno())) == identity(before), "the test install receipt changed")
+            raw = stream.read(16_385)
+            need(len(raw) == before.st_size and identity(os.fstat(stream.fileno())) == identity(before),
+                 "the test install receipt changed")
+        need(identity(os.stat(marker, dir_fd=install_fd, follow_symlinks=False)) == identity(before),
+             "the test install receipt changed")
+        text = raw.decode("utf-8")
+    fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
     need(fields.get("source", "").startswith("/") and fields.get("created")
          and re.fullmatch(r"[0-9a-f]{64}", fields.get("source_fingerprint", "")),
          "the test install receipt is invalid")

@@ -7,6 +7,7 @@ import re
 import stat
 
 from s5_stationary import Blocked, Result
+# The exact M8 provider already honors this name. M8 and M9 share one attempt.
 CONTROL_RECEIPT = ".s5-stationary-m8.once"
 
 
@@ -56,6 +57,7 @@ def claim_in_state(state, args, expected_hash, deck, *, created=lambda: None):
             stream.flush()
             os.fsync(stream.fileno())
         os.fsync(state)
+        return claim_identity(os.fstat(fd))
     except FileExistsError:
         raise Blocked(Result.PREFLIGHT) from None
     except BaseException as error:
@@ -76,6 +78,27 @@ def claim_in_state(state, args, expected_hash, deck, *, created=lambda: None):
     finally:
         if fd is not None:
             os.close(fd)
+
+
+def claim_identity(st):
+    return st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_nlink, st.st_size, st.st_ctime_ns, st.st_mtime_ns
+
+
+def verify_claim(state, expected, sha, plan_hash):
+    """Check only the marker this run atomically claimed; never repair or replace it."""
+    content = f"{sha} {plan_hash}\n".encode("ascii")
+    try:
+        fd = os.open(CONTROL_RECEIPT, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=state)
+        with os.fdopen(fd, "rb") as stream:
+            st = os.fstat(stream.fileno())
+            require(stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600
+                    and st.st_uid == os.getuid() and st.st_nlink == 1
+                    and st.st_size == len(content) and claim_identity(st) == expected
+                    and stream.read(len(content) + 1) == content
+                    and claim_identity(os.fstat(stream.fileno())) == expected)
+        require(claim_identity(os.stat(CONTROL_RECEIPT, dir_fd=state, follow_symlinks=False)) == expected)
+    except OSError:
+        raise Blocked(Result.PREFLIGHT) from None
 
 
 def strict_manifest(copies, root):

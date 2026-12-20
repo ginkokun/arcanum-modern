@@ -1,4 +1,4 @@
-"""Authored-only M8 entry point, reservation, and content binding tests."""
+"""Authored-only M9 entry point, reservation, and content binding tests."""
 from contextlib import contextmanager, redirect_stdout
 from hashlib import sha256
 import io
@@ -13,12 +13,13 @@ from unittest.mock import patch
 
 from s5_stationary import Blocked, Result
 from s5_stationary_backend import Snapshot
-from s5_stationary_boundary import CONTROL_RECEIPT, claim_in_state
+from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity, claim_in_state
 from s5_stationary_cli import main
-from s5_stationary_provider import DEPS, FLAGS, DeckStationaryProvider, M7, PRIVATE_EVIDENCE, parse_admission
+from s5_stationary_provider import DEPS, FLAGS, DeckStationaryProvider, M9_BASE, PRIVATE_EVIDENCE, parse_admission
 from s5_stationary_mount_fixture import capture_fixture_identity
 import test_s5_stationary_copy_classification as authored_copy
 from test_s5_stationary_backend import Transport, execute
+from test_s5_stationary_display import CONNECTION, GOOD, TWO_OUTPUTS
 
 
 class Authored(Transport):
@@ -51,7 +52,7 @@ class Authored(Transport):
         if (self.path / CONTROL_RECEIPT).exists():
             raise Blocked(Result.PREFLIGHT)
         verified = super().verify_locked(plan)
-        self.safe_facts = {"m8": verified.sha}
+        self.safe_facts = {"m9": verified.sha}
         return verified
 
     def prepare_owned(self, plan, deadline):
@@ -187,7 +188,7 @@ class ProviderTests(unittest.TestCase):
             (path / field).write_bytes(values[field])
         p.package, p.binary, p.cache = (path / name for name in ("package", "binary", "cache"))
         p.compiler_pin = path / "compiler", sha256(values["compiler"]).hexdigest()
-        p.approval = {"m8": "a"*40, **{key+"_sha256": sha256(values[field]).hexdigest()
+        p.approval = {"m9": "a"*40, **{key+"_sha256": sha256(values[field]).hexdigest()
                       for key, field in (("zip","package"),("binary","binary"),("cache","cache"))}}
         with patch("s5_stationary_provider.deck.checked_sha"):
             p._build(full=False)
@@ -198,7 +199,7 @@ class ProviderTests(unittest.TestCase):
                         p._build(full=False)
                     (path / name).write_bytes(values[name])
 
-    def test_m8_full_cache_check_disallows_any_local_dependency_override(self):
+    def test_m9_full_cache_check_disallows_any_local_dependency_override(self):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         p.package, p.binary, p.cache = (path / name for name in ("package", "binary", "CMakeCache.txt"))
@@ -227,14 +228,14 @@ class ProviderTests(unittest.TestCase):
         path = self.setup_path()
         p = DeckStationaryProvider(path)
         p.approval = self.admission()
-        actual, reviewed, tree = (p.approval[key] for key in ("m8", "reviewed_head", "tree"))
+        actual, reviewed, tree = (p.approval[key] for key in ("m9", "reviewed_head", "tree"))
         rows = {
-            ("rev-list", "--parents", "-n", "1", actual): f"{actual} {M7} {reviewed}",
+            ("rev-list", "--parents", "-n", "1", actual): f"{actual} {M9_BASE} {reviewed}",
             ("rev-parse", actual + "^{tree}"): tree,
-            ("rev-parse", actual + "^1"): M7,
+            ("rev-parse", actual + "^1"): M9_BASE,
             ("rev-parse", actual + "^2"): reviewed,
             ("rev-parse", reviewed + "^{tree}"): tree,
-            ("diff", "--name-only", M7, actual): "tools/bench/s5_stationary_provider.py\nsource/src/bench_scenario_route_control.inc\ntests/bench_scenario/fixture_build.c",
+            ("diff", "--name-only", M9_BASE, actual): "tools/bench/s5_stationary_provider.py\ntools/bench/s5_stationary_display.py",
         }
         def git(*args):
             key = args[4:]
@@ -249,11 +250,12 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(bound.call_args.args[1], actual)
             self.assertIn("tools/bench/deck_copy_tree.py", bound.call_args.args[3])
             self.assertIn("tools/world-updates/package.py", bound.call_args.args[3])
+            self.assertIn("tools/bench/s5_stationary_display.py", bound.call_args.args[3])
             bad_rows = [(("rev-parse", actual + "^1"), "9" * 40),
                         (("rev-parse", actual + "^2"), "9" * 40),
                         (("rev-parse", reviewed + "^{tree}"), "9" * 40),
                         (("rev-parse", actual + "^{tree}"), "9" * 40),
-                        (("diff", "--name-only", M7, actual), "source/src/main.c")]
+                        (("diff", "--name-only", M9_BASE, actual), "source/src/main.c")]
             for key, wrong in bad_rows:
                 old = rows[key]
                 rows[key] = wrong
@@ -261,7 +263,7 @@ class ProviderTests(unittest.TestCase):
                     p._verify_revision()
                 rows[key] = old
 
-    def test_m8_ledger_never_rearms_or_touches_m4_or_m7_markers(self):
+    def test_m9_ledger_never_rearms_or_touches_m4_or_m7_markers(self):
         path = self.setup_path()
         old = path / ".s5-stationary-after-92.once"
         old.write_bytes(b"old spent receipt")
@@ -274,9 +276,125 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(previous.read_bytes(), b"spent M7 receipt")
         self.assertFalse(self.cli(Authored(path))["reserved"])
 
+    def test_m8_marker_of_any_kind_blocks_m9_without_touching_it(self):
+        path = self.setup_path()
+        p = DeckStationaryProvider(path)
+        p.state = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, p.state)
+        self.assertEqual(CONTROL_RECEIPT, ".s5-stationary-m8.once")
+        previous = path / ".s5-stationary-m8.once"
+        p._unspent()
+        for kind in ("empty", "malformed", "dangling"):
+            with self.subTest(kind=kind):
+                if kind == "dangling":
+                    previous.symlink_to(path / "nonexistent")
+                else:
+                    previous.write_bytes(b"garbage" if kind == "malformed" else b"")
+                before = previous.lstat()
+                with self.assertRaises(Blocked) as failure:
+                    p._unspent()
+                self.assertEqual(failure.exception.result, Result.PREFLIGHT)
+                self.assertEqual(previous.lstat(), before)
+                previous.unlink()
+
+    def test_wrong_preflight_display_refuses_before_staging_or_reservation(self):
+        path = self.setup_path()
+        p = DeckStationaryProvider(path)
+        p.approval = self.admission()
+        p.approval.update({key: str(path) for key in ("fixture", "install", "store", "live")})
+        p.approval["protected"] = [str(path)]
+        p.approval["refresh"] = 59.94
+        p.state = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, p.state)
+        p.raw = b"receipt"
+        with patch.object(p, "_receipt", return_value=p.raw), patch.object(p, "_verify_revision"), \
+                patch.object(p, "_validate_generation_paths"), patch("s5_stationary_provider.private_parent"), \
+                patch("s5_stationary_provider.shutil.disk_usage", return_value=SimpleNamespace(free=6 * 1024**3)), \
+                patch("s5_stationary_provider.deck.connection", return_value=CONNECTION), \
+                patch("s5_stationary_display.subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stderr=b"", stdout=TWO_OUTPUTS)) as query, \
+                patch("s5_stationary_provider.tempfile.mkdtemp") as staging:
+            with self.assertRaises(Blocked) as failure:
+                p.verify_locked(b"load")
+        self.assertEqual(failure.exception.result, Result.PREFLIGHT)
+        query.assert_called_once()
+        staging.assert_not_called()
+        self.assertFalse(p.reserved or (path / CONTROL_RECEIPT).exists())
+
+    def test_display_rechecked_after_reservation_and_before_attach(self):
+        for fault in ("wrong_display", "changed_shared_marker", None):
+            with self.subTest(fault=fault):
+                path = self.setup_path()
+                p = DeckStationaryProvider(path, clock=lambda: 1, wall_clock=lambda: 4 * 10**9)
+                p.approval = self.admission()
+                p.approval["refresh"] = 59.94
+                p.state = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+                self.addCleanup(os.close, p.state)
+                p.writer = object()
+                p.conn = CONNECTION
+                p.reserved = True
+                marker = path / CONTROL_RECEIPT
+                content = f"{p.approval['m9']} {sha256(b'load').hexdigest()}\n"
+                marker.write_text(content)
+                marker.chmod(0o600)
+                p.reservation_identity = claim_identity(marker.lstat())
+                if fault == "changed_shared_marker":
+                    marker.write_text("changed receipt")
+                transport = p.transport
+                transport.prepared = ("a" * 64, 42, 17)
+                calls = []
+                child = object()
+                def mount_check(_):
+                    calls.append("mount")
+                def query(*args, **kw):
+                    calls.append("query")
+                    return SimpleNamespace(returncode=0, stderr=b"",
+                                           stdout=TWO_OUTPUTS if fault == "wrong_display" else GOOD)
+                def attach(*args):
+                    calls.append("attach")
+                    return child
+                with patch.object(transport, "reverify_prepared", side_effect=mount_check), \
+                        patch.object(transport, "read_process", return_value=(17, None, None)), \
+                        patch.object(transport, "_inspect", return_value=({}, {"Status": "running", "Running": True}, 42)), \
+                        patch.object(transport.guard, "attach_podman", side_effect=attach), \
+                        patch.object(transport, "stop") as stop, \
+                        patch("s5_stationary_provider.deck.connection", return_value=CONNECTION), \
+                        patch("s5_stationary_display.subprocess.run", side_effect=query):
+                    if fault:
+                        with self.assertRaises(Blocked):
+                            p.start_verified_owned(b"load", deadline=100)
+                        self.assertEqual(calls, ["mount", "query"] if fault == "wrong_display" else ["mount"])
+                        self.assertFalse(transport.attach_attempted)
+                        self.assertIsNone(p.started)
+                        stop.assert_called_once()
+                    else:
+                        self.assertIs(p.start_verified_owned(b"load", deadline=100), child)
+                        self.assertEqual(calls, ["mount", "query", "attach"])
+                        self.assertEqual(p.started, 4)
+                        stop.assert_not_called()
+                self.assertEqual(marker.read_text(), "changed receipt" if fault == "changed_shared_marker" else content)
+                # The older M8 provider's own exact one-shot path is now spent
+                # even if display verification/attach did not start the game.
+                self.assertTrue((path / ".s5-stationary-m8.once").is_file())
+
+    def test_changed_session_refuses_without_trying_another_display(self):
+        p = DeckStationaryProvider(self.setup_path())
+        p.approval = self.admission()
+        p.conn = CONNECTION
+        p.approval["refresh"] = 59.94
+        different = (":2", *CONNECTION[1:])
+        reply = SimpleNamespace(returncode=0, stderr=b"", stdout=GOOD)
+        for paths, calls in (([different], 0), ([CONNECTION, different], 1)):
+            with self.subTest(paths=paths), \
+                    patch("s5_stationary_provider.deck.connection", side_effect=paths), \
+                    patch("s5_stationary_display.subprocess.run", return_value=reply) as query:
+                with self.assertRaises(Blocked):
+                    p._verify_display()
+                self.assertEqual(query.call_count, calls)
+
     @staticmethod
     def admission():
-        return dict(m8="a"*40, reviewed_head="b"*40, tree="c"*40,
+        return dict(m9="a"*40, reviewed_head="b"*40, tree="c"*40,
                     checks={key: 1 for key in ("linux","hd-sanitizers","changed-format")},
                     review="review-id", review_model="Astra 6.2 High",
                     fixture="/fixture", install="/install", store="/store", live="/live",
@@ -287,13 +405,13 @@ class ProviderTests(unittest.TestCase):
                     local_dependencies={}, default_cache_absent=True,
                     no_game=dict(sha="a"*40, positive=True, negative=True, cleanup=True, tmp_entries=0))
 
-    def test_admission_strict_and_fixture_exact_m8(self):
+    def test_admission_strict_and_fixture_exact_m9(self):
         original = self.admission()
         self.assertEqual(parse_admission(json.dumps(original).encode()), original)
-        historical = {key: value for key, value in original.items() if key != "m8"}
-        for key in ("m4", "m7"):
+        historical = {key: value for key, value in original.items() if key != "m9"}
+        for key in ("m4", "m7", "m8"):
             with self.subTest(key=key), self.assertRaises(Blocked):
-                parse_admission(json.dumps(historical | {key: original["m8"]}).encode())
+                parse_admission(json.dumps(historical | {key: original["m9"]}).encode())
         variants = [dict(unexpected=True), dict(review_model="other"), dict(checks={}),
                     dict(default_cache_absent=False), dict(default_cache_absent=1),
                     dict(local_dependencies={"SDL3": {"path": "/tmp/authored", "sha": "1"*40}}),
@@ -304,7 +422,7 @@ class ProviderTests(unittest.TestCase):
             with self.subTest(update=update), self.assertRaises(Blocked):
                 parse_admission(json.dumps(original | update).encode())
         with self.assertRaises(Blocked):
-            parse_admission(b'{"m8":"a","m8":"b"}')
+            parse_admission(b'{"m9":"a","m9":"b"}')
 
 
 class ProviderCopyTests(unittest.TestCase):
@@ -340,7 +458,7 @@ class ProviderCopyTests(unittest.TestCase):
         p.live = root / "real-save-control"
         shutil.copytree(fixture.original / "modules", p.live)
         p.package = fixture.archive
-        p.approval = {"m8": "a" * 40, "zip_sha256": fixture.candidate_sha}
+        p.approval = {"m9": "a" * 40, "zip_sha256": fixture.candidate_sha}
         p.started, p.finished = fixture.stamp - 1, fixture.stamp + 1
         p.verified_container = ("1" * 64, "2" * 32)
         p.transport = SimpleNamespace(owned=SimpleNamespace(id="1" * 64, token="2" * 32),
@@ -367,6 +485,29 @@ class ProviderCopyTests(unittest.TestCase):
         self.assertTrue(p.remove_owned_copy())
         self.assertFalse(p.generation.exists())
         self.assertEqual(json.loads(evidence.read_bytes()), row)
+
+    def test_live_cleanup_records_matched_spaces_privately(self):
+        p = self.p
+        install = p.args.install
+        original_install = install.parent / "authored-protected-install"
+        original_install.mkdir()
+        (install / ".ard-test-install").write_text(
+            f"source={original_install}\ncreated=authored\nsource_fingerprint={'0' * 64}\n")
+        p.args.protected = [original_install]
+        lower = install / "authored spaced file"
+        lower.write_bytes(b"authored lower")
+        upper_root = p.case / "game-upper"
+        upper_root.mkdir()
+        (upper_root / lower.name).write_bytes(b"authored upper")
+        st = install.lstat()
+        p.install_identity = st.st_dev, st.st_ino
+        p.reserved = True
+        self.assertTrue(p.remove_owned_copy())
+        count = self.state / PRIVATE_EVIDENCE / "cleanup-spaces.json"
+        self.assertEqual(json.loads(count.read_bytes()), {"space_entries": 1})
+        self.assertEqual(count.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(p.generation.exists())
+        self.assertEqual(lower.read_bytes(), b"authored lower")
 
     def test_added_outsider_wrong_package_time_failed_conflict_keep_evidence(self):
         p = self.p

@@ -1,18 +1,21 @@
 """FD-anchored cleanup for one active, asset-free stationary fixture case."""
 
 from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
 import errno as err
 import os
 from pathlib import Path
 import re
 import stat
 
+import deck_guard
+
 
 _CASES = {"positive", "negative"}
 _GENERATION = re.compile(r"S5-mount-fixture-[A-Za-z0-9_-]{1,32}")
 _COMPONENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
+_SPACE_COMPONENT = re.compile(r"[A-Za-z0-9._ -]{1,255}")
 _DIR = os.O_DIRECTORY | os.O_NOFOLLOW
 _SPECIAL = "game-work/work"
 
@@ -38,6 +41,7 @@ class CleanupFailure(RuntimeError):
         self.errno = number
         self.relative_path = relative_path
         self.work_entries = work_entries
+        self.space_entries = None
         super().__init__(number, relative_path)
 
 
@@ -81,9 +85,15 @@ def _identity(st):
     return st.st_dev, st.st_ino, st.st_uid, st.st_mode
 
 
-def _names(fd, relative):
+def _space_leaf(name, relative):
+    return ((relative == "game-upper" or relative.startswith("game-upper/"))
+            and " " in name and _SPACE_COMPONENT.fullmatch(name) is not None)
+
+
+def _names(fd, relative, *, space_install=None):
     names = _call(relative, os.listdir, fd)
-    _require(all(name not in {".", ".."} and _COMPONENT.fullmatch(name) for name in names),
+    _require(all(name not in {".", ".."} and (_COMPONENT.fullmatch(name)
+                 or space_install is not None and _space_leaf(name, relative)) for name in names),
              relative, err.EINVAL)
     return tuple(sorted(names))
 
@@ -161,13 +171,70 @@ def remove_empty_generation(test_root: Path, generation: Path, *, generation_ide
         _call(".", os.rmdir, generation.name, dir_fd=root)
 
 
-def _survey(fd, device, uid, *, special_hidden):
+@contextmanager
+def _space_install(install, protected, generation, expected):
+    """Yield the exact approved lower root, or keep the old strict rule."""
+    with ExitStack() as stack:
+        fd = None
+        try:
+            if install is not None and _valid_pair(expected):
+                root = Path(install)
+                _require(root.anchor == "/" and root != Path("/") and str(root) == str(install)
+                         and ".." not in root.parts and not deck_guard.overlaps(root, generation),
+                         ".", err.EINVAL)
+                pinned = stack.enter_context(_absolute_directory(root))
+                _require(_pair(os.fstat(pinned)) == expected, ".", err.ESTALE)
+                deck_guard.check_install_receipt(root, protected, install_fd=pinned)
+                fd = pinned
+        except (CleanupFailure, OSError, TypeError, ValueError, deck_guard.Blocked):
+            # An invalid receipt or root gives no additional name allowance.
+            pass
+        yield fd
+
+
+def _space_match(install, relative, upper):
+    if install is None or not stat.S_ISREG(upper.st_mode):
+        return False
+    parts = relative.split("/")
+    if (len(parts) < 2 or parts[0] != "game-upper"
+            or any(part in {"", ".", ".."} or not _COMPONENT.fullmatch(part) for part in parts[1:-1])
+            or not _space_leaf(parts[-1], "/".join(parts[:-1]))):
+        return False
+    try:
+        # Exact directory membership also refuses case aliases on a filesystem
+        # where spelling variants could otherwise resolve to the same entry.
+        with ExitStack() as stack:
+            directory = install
+            for index, name in enumerate(parts[1:]):
+                if name not in os.listdir(directory):
+                    return False
+                entry = _lstat(directory, name, relative)
+                if index == len(parts) - 2:
+                    return stat.S_ISREG(entry.st_mode)
+                if not stat.S_ISDIR(entry.st_mode):
+                    return False
+                directory = stack.enter_context(_directory(directory, name, relative, expected=entry))
+    except (CleanupFailure, OSError):
+        return False
+    return False
+
+
+@dataclass
+class SurveyEvidence:
+    observed: set[str] = field(default_factory=set)
+    spaces: int = 0
+    work_state: str = "not_observed"
+
+
+def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=None):
     snapshot = {}
 
     def walk(directory, relative, depth):
         _require(depth <= 32, relative, err.EOVERFLOW)
-        for name in _names(directory, relative or "."):
+        for name in _names(directory, relative or ".", space_install=space_install):
             child = f"{relative}/{name}" if relative else name
+            if evidence is not None:
+                evidence.observed.add(child)
             _require(len(snapshot) < 4096, child, err.EOVERFLOW)
             entry = _lstat(directory, name, child)
             kind = stat.S_IFMT(entry.st_mode)
@@ -176,13 +243,20 @@ def _survey(fd, device, uid, *, special_hidden):
             _require(kind in {stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK}, child, err.EINVAL)
             if child in {"game-work", _SPECIAL}:
                 _require(kind == stat.S_IFDIR, child, err.ENOTDIR)
+            has_space = " " in name
+            if has_space:
+                _require(_space_match(space_install, child, entry), child, err.EINVAL)
             snapshot[child] = entry
+            if child == _SPECIAL and evidence is not None:
+                evidence.work_state = "mode_zero" if stat.S_IMODE(entry.st_mode) == 0 else "present_nonzero_mode"
             if stat.S_IMODE(entry.st_mode) == 0:
                 _require(special_hidden and child == _SPECIAL and kind == stat.S_IFDIR,
                          child, err.EACCES)
                 # Its descendants cannot be read with mode 000. Scan all
                 # visible siblings first, then scan this subtree after recovery.
                 continue
+            if has_space and evidence is not None:
+                evidence.spaces += 1
             if kind == stat.S_IFDIR:
                 with _directory(directory, name, child, expected=entry) as sub:
                     walk(sub, child, depth + 1)
@@ -214,7 +288,7 @@ def _reopen_work(case_fd, snapshot):
                 return healed, len(_names(reopened, _SPECIAL))
 
 
-def _remove(case_fd, snapshot):
+def _remove(case_fd, snapshot, *, space_install=None):
     children = {}
     for relative in snapshot:
         parent, _, name = relative.rpartition("/")
@@ -222,13 +296,15 @@ def _remove(case_fd, snapshot):
 
     def walk(directory, relative):
         expected = tuple(sorted(children.get(relative, ())))
-        _require(_names(directory, relative or ".") == expected,
+        _require(_names(directory, relative or ".", space_install=space_install) == expected,
                  relative or ".", err.ESTALE)
         for name in expected:
             child = f"{relative}/{name}" if relative else name
             entry = snapshot[child]
             _require(_identity(_lstat(directory, name, child)) == _identity(entry),
                      child, err.ESTALE)
+            if " " in name:
+                _require(_space_match(space_install, child, entry), child, err.EINVAL)
             if stat.S_ISDIR(entry.st_mode):
                 with _directory(directory, name, child, expected=entry) as sub:
                     walk(sub, child)
@@ -243,19 +319,25 @@ def _remove(case_fd, snapshot):
     walk(case_fd, "")
 
 
-def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt) -> int | None:
+def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
+                          approved_install=None, install_identity=None, protected=(),
+                          record_space_count=None) -> int | None:
     """Remove only one live tracked synthetic case; no historical admission.
 
     Return the count in game-work/work after its one allowed permission repair
-    and reopen, or None if no permission change was made.
+    and reopen, or None if no permission change was made. An optional private
+    record callback receives the count of verified space names before mutation.
     """
     _require(_receipt_ok(removal))  # Nothing on disk is touched without proof.
+    _require(approved_install is None or callable(record_space_count), ".", err.EINVAL)
     _require(parent.anchor == "/" and ".." not in parent.parts
              and _GENERATION.fullmatch(parent.name)
              and run.parent == parent and run.name in _CASES, ".", err.EINVAL)
     count = None
+    evidence = SurveyEvidence()
     try:
-        with _generation(parent.parent, parent, removal.generation_identity) as (root, parent_fd, owning):
+        with _generation(parent.parent, parent, removal.generation_identity) as (root, parent_fd, owning), \
+                _space_install(approved_install, protected, parent, install_identity) as space_install:
             uid = os.getuid()
             case = _case(parent, run, parent_fd, owning, removal.case_identity)
 
@@ -266,13 +348,17 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt) -
                          ".", err.ESTALE)
 
             with _directory(parent_fd, run.name, ".", expected=case) as case_fd:
-                snapshot = _survey(case_fd, owning.st_dev, uid, special_hidden=True)
+                snapshot = _survey(case_fd, owning.st_dev, uid, special_hidden=True,
+                                   space_install=space_install, evidence=evidence)
+                if record_space_count is not None:
+                    record_space_count(evidence.spaces)
                 work = snapshot.get(_SPECIAL)
                 if work is not None and stat.S_IMODE(work.st_mode) == 0:
                     verify_names()
                     healed, count = _reopen_work(case_fd, snapshot)
                     snapshot[_SPECIAL] = healed
-                    current = _survey(case_fd, owning.st_dev, uid, special_hidden=False)
+                    current = _survey(case_fd, owning.st_dev, uid, special_hidden=False,
+                                      space_install=space_install)
                     _require(set(snapshot) <= current.keys(), ".", err.ESTALE)
                     for path, observed in current.items():
                         if path in snapshot:
@@ -281,11 +367,13 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt) -
                             _require(path.startswith(_SPECIAL + "/"), path, err.ESTALE)
                     snapshot = current
                 verify_names()
-                _remove(case_fd, snapshot)
+                _remove(case_fd, snapshot, space_install=space_install)
                 _require(not _names(case_fd, "."), ".", err.ESTALE)
             verify_names()
             _call(".", os.rmdir, run.name, dir_fd=parent_fd)
     except CleanupFailure as failure:
         failure.work_entries = count
+        if approved_install is not None:
+            failure.space_entries = evidence.spaces
         raise
     return count

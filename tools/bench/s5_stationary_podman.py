@@ -346,10 +346,14 @@ class RootlessOwnedTransport:
         require(self.read_process(pid, with_mounts=False) == (start, None, None)
                 and self.clock() < deadline)
 
-    def attach_prepared(self, *, log, deadline):
+    def attach_prepared(self, *, log, deadline, before_attach=None):
         try:
             self.reverify_prepared(deadline)
             ident, pid, start, *_ = self.prepared
+            if before_attach is not None:
+                before_attach()
+                require(self.read_process(pid, with_mounts=False) == (start, None, None)
+                        and self.clock() < deadline)
             self.attach_attempted = True
             self.child = self.guard.attach_podman(ident, log)
             while True:

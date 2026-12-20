@@ -1,5 +1,6 @@
 """Tracked, private Deck provider for the single stationary diagnostic only."""
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import math
 import os
@@ -20,9 +21,10 @@ from s5_mount_fixture_cleanup import (
 from s5_stationary import BackupProof, Blocked, Result
 from s5_stationary_backend import Snapshot
 from s5_stationary_boundary import (
-    CONTROL_RECEIPT, approved_build, checked_container_options, claim_in_state, locked_state,
+    CONTROL_RECEIPT, approved_build, checked_container_options, claim_in_state, locked_state, verify_claim,
     prepare_overlay, require, strict_manifest,
 )
+from s5_stationary_display import require_display
 from s5_stationary_mount_fixture import DECK_TEST_ROOT, private_parent, recheck_container_absence
 from s5_stationary_podman import (
     PrivateLog, RootlessOwnedTransport, process_readonly_file_identities, verify_owned_mounts,
@@ -30,10 +32,10 @@ from s5_stationary_podman import (
 from s5_stationary_wire import pairs
 from s5_stationary_cleanup_diagnostics import owned_failure_record
 
-M7 = "92a34d4d2b8d2eb696e23f4ea9dbda628fa88ab7"
+M9_BASE = "334063b4eba4168e0f37d64eb98de68ffe91e201"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
-ADMISSION = ".s5-stationary-m8-approval.json"
-PRIVATE_EVIDENCE = ".s5-stationary-m8-private"
+ADMISSION = ".s5-stationary-m9-approval.json"
+PRIVATE_EVIDENCE = ".s5-stationary-m9-private"
 REQUIRED_CHECKS = {"linux", "hd-sanitizers", "changed-format"}
 BLOB = re.compile(r"[a-f0-9]{64}")
 COMMIT = re.compile(r"[a-f0-9]{40}")
@@ -61,12 +63,12 @@ def _path(value):
 def parse_admission(raw):
     row = json.loads(raw, object_pairs_hook=pairs)
     require(type(row) is dict and set(row) == {
-        "m8", "reviewed_head", "tree", "checks", "review", "review_model", "fixture", "install", "store",
+        "m9", "reviewed_head", "tree", "checks", "review", "review_model", "fixture", "install", "store",
         "live", "protected", "prior_elapsed_ms", "seed_map", "tile", "origin", "refresh",
         "image_id", "compiler", "cache_sha256", "binary_sha256", "zip_sha256",
         "store_sha256", "pack_manifest_sha256", "local_dependencies", "default_cache_absent", "no_game",
     })
-    for name in ("m8", "reviewed_head", "tree"):
+    for name in ("m9", "reviewed_head", "tree"):
         require(_hex(row[name], COMMIT))
     for name in ("cache_sha256", "binary_sha256", "zip_sha256", "store_sha256", "pack_manifest_sha256"):
         require(_hex(row[name], BLOB))
@@ -85,7 +87,7 @@ def parse_admission(raw):
     require(type(row["refresh"]) in (int, float) and math.isfinite(row["refresh"])
             and 0 < row["refresh"] < 1000)
     require(type(row["no_game"]) is dict and set(row["no_game"]) == {"sha", "positive", "negative", "cleanup", "tmp_entries"}
-            and row["no_game"]["sha"] == row["m8"]
+            and row["no_game"]["sha"] == row["m9"]
             and all(row["no_game"][name] is True for name in ("positive", "negative", "cleanup"))
             and type(row["no_game"]["tmp_entries"]) is int and row["no_game"]["tmp_entries"] >= 0)
     require(type(row["local_dependencies"]) is dict and not row["local_dependencies"]
@@ -110,6 +112,8 @@ class DeckStationaryProvider:
         self.safe_facts = {}
         self.started = self.finished = None
         self.private_evidence_id = None
+        self.install_identity = None
+        self.reservation_identity = None
 
     @contextmanager
     def locked(self):
@@ -137,12 +141,23 @@ class DeckStationaryProvider:
             self.approval = parse_admission(self.raw[0])
         return self.approval["prior_elapsed_ms"]
 
-    def _unspent(self):
+    def _marker_absent(self, marker):
         try:
-            os.stat(CONTROL_RECEIPT, dir_fd=self.state, follow_symlinks=False)
+            os.stat(marker, dir_fd=self.state, follow_symlinks=False)
         except FileNotFoundError:
             return
+        except OSError:
+            raise Blocked(Result.PREFLIGHT) from None
+        # Do not parse it. Even an empty, malformed or linked entry is spent.
         raise Blocked(Result.PREFLIGHT)
+
+    def _unspent(self):
+        self._marker_absent(CONTROL_RECEIPT)
+
+    def _verify_display(self, timeout=3):
+        require(timeout > 0 and deck.connection() == self.conn)
+        require_display(self.conn, self.approval["refresh"], timeout=timeout)
+        require(deck.connection() == self.conn)
 
     def _idle(self):
         guard.check_containers(deck.IMAGE)
@@ -171,7 +186,7 @@ class DeckStationaryProvider:
 
     def _build(self, *, full):
         a = self.approval
-        deck.checked_sha(self.engine, a["m8"])
+        deck.checked_sha(self.engine, a["m9"])
         for path, digest in ((self.package, a["zip_sha256"]), (self.binary, a["binary_sha256"]),
                              (self.cache, a["cache_sha256"])):
             require(path.resolve(strict=True) == path and path.is_file() and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
@@ -179,7 +194,7 @@ class DeckStationaryProvider:
             path, digest = self.compiler_pin
             require(path.resolve(strict=True) == path and deck.copies.bounded_file(path, 2 * 1024**3, deck.stream_digest) == digest)
             return
-        require(deck.verify_zip(self.package, self.binary, a["m8"]) == a["binary_sha256"])
+        require(deck.verify_zip(self.package, self.binary, a["m9"]) == a["binary_sha256"])
         data = deck.copies.blob(self.cache, 1024 * 1024).decode("utf-8")
         wanted = set(FLAGS) | {f"FETCHCONTENT_SOURCE_DIR_{name}" for name in DEPS}
         config = {}
@@ -204,24 +219,23 @@ class DeckStationaryProvider:
     def _verify_revision(self):
         # The final merge SHA cannot be embedded in the code it identifies.
         # The separately reviewed local approval pins that SHA and the PR
-        # head/tree; tracked code independently pins the exact M7 first parent.
+        # head/tree; tracked code independently pins the exact retention follow-up #114 first parent.
         a = self.approval
-        approved_build(deck, self.engine, a["m8"], a["m8"], a["tree"], a["tree"], ancestry=M7)
+        approved_build(deck, self.engine, a["m9"], a["m9"], a["tree"], a["tree"], ancestry=M9_BASE)
         git = ("git", "--no-replace-objects", "-C", str(self.engine))
         require(deck.output(*git, "rev-parse", a["reviewed_head"] + "^{tree}") == a["tree"])
-        require(deck.output(*git, "rev-parse", a["m8"] + "^1") == M7)
-        require(deck.output(*git, "rev-parse", a["m8"] + "^2") == a["reviewed_head"])
-        deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m8"])
-        changed = deck.output(*git, "diff", "--name-only", M7, a["m8"]).splitlines()
-        require(changed and all(path.startswith(("tools/bench/", "tests/bench_scenario/"))
-                                or re.fullmatch(r"source/src/bench_scenario[^/]*[.]inc", path) for path in changed))
+        require(deck.output(*git, "rev-parse", a["m9"] + "^1") == M9_BASE)
+        require(deck.output(*git, "rev-parse", a["m9"] + "^2") == a["reviewed_head"])
+        deck.output(*git, "merge-base", "--is-ancestor", SHUTDOWN, a["m9"])
+        changed = deck.output(*git, "diff", "--name-only", M9_BASE, a["m9"]).splitlines()
+        require(changed and all(path.startswith("tools/bench/") for path in changed))
         files = ("s5_stationary_cli.py", "s5_stationary_provider.py", "s5_stationary_backend.py",
                  "s5_stationary_wire.py", "s5_stationary_mountinfo.py", "s5_stationary_podman.py",
                  "s5_stationary_boundary.py", "s5_stationary.py", "s5_mount_fixture_cleanup.py",
                  "s5_stationary_mount_fixture.py", "deck_copy_tree.py",
-                 "s5_stationary_cleanup_diagnostics.py")
+                 "s5_stationary_cleanup_diagnostics.py", "s5_stationary_display.py", "deck_guard.py")
         codec = "tools/world-updates/package.py"
-        deck.driver_receipt(self.engine, a["m8"], self.engine / deck.ARD_PATH,
+        deck.driver_receipt(self.engine, a["m9"], self.engine / deck.ARD_PATH,
                             {SCRIPT: self.engine / SCRIPT, codec: self.engine / codec} |
                             {f"tools/bench/{name}": self.engine / "tools/bench" / name for name in files})
 
@@ -232,7 +246,7 @@ class DeckStationaryProvider:
         self._verify_revision()
         private_parent(DECK_TEST_ROOT)
         require(shutil.disk_usage(DECK_TEST_ROOT).free >= 5 * 1024**3)
-        self.args = SimpleNamespace(engine=self.engine, sha=a["m8"], lock=self.lock,
+        self.args = SimpleNamespace(engine=self.engine, sha=a["m9"], lock=self.lock,
                                     **{key: _path(a[key]) for key in ("fixture", "install", "store")})
         self.live = _path(a["live"])
         self.args.protected = [_path(path) for path in a["protected"]]
@@ -240,15 +254,19 @@ class DeckStationaryProvider:
         self._validate_generation_paths(staged=False)
         require(self.live in self.args.protected)
         self.conn = deck.connection()
+        self._verify_display()
         deck.require_ac()
         self._idle()
         self._image()
         build = self.engine / "build/linux-x64-bench"
         self.cache, self.binary = build / "CMakeCache.txt", build / "arcanum-ce"
-        self.package = self.engine / "dist/bench" / a["m8"] / "ArcanumModern-linux-x64.zip"
+        self.package = self.engine / "dist/bench" / a["m9"] / "ArcanumModern-linux-x64.zip"
         self._build(full=True)
         self._store()
-        deck.check_install_receipt(self.args.install, self.args.protected)
+        with deck.copies.directory_fd(self.args.install) as install_fd:
+            deck.check_install_receipt(self.args.install, self.args.protected, install_fd=install_fd)
+            install_st = os.fstat(install_fd)
+            self.install_identity = install_st.st_dev, install_st.st_ino
         self.install_manifest = deck.tree_fingerprint(self.args.install, require_content=True)
         deck.fixture_valid(self.args.fixture)
         _, _, module, _, _ = deck.copies.fixture(self.args.fixture, guard.APPROVED_FIXTURE)
@@ -275,14 +293,14 @@ class DeckStationaryProvider:
         self.reader = PrivateLog(self.case / "engine.private.log", self.max_log, clock=self.clock)
         self.first = self.manifests()
         require(self.first.source == original and self.first.live == self.live_before)
-        self.safe_facts = {"m8": a["m8"], "tree": a["tree"], "sdk_image_id": a["image_id"],
+        self.safe_facts = {"m9": a["m9"], "tree": a["tree"], "sdk_image_id": a["image_id"],
                            "binary_sha256": a["binary_sha256"], "zip_sha256": a["zip_sha256"],
                            "store_sha256": a["store_sha256"],
                            "pack_manifest_sha256": a["pack_manifest_sha256"],
                            "bench": True, "hd": True,
                            "dependency_sources": DEPS.copy(),
                            "compiler": a["compiler"], "compiler_record_sha256": self.compiler_pin[1]}
-        return SimpleNamespace(sha=a["m8"], mode=(3440, 1440, a["refresh"]),
+        return SimpleNamespace(sha=a["m9"], mode=(3440, 1440, a["refresh"]),
                                tile=tuple(a["tile"]), origin=tuple(a["origin"]))
 
     def _validate_generation_paths(self, *, staged):
@@ -365,15 +383,19 @@ class DeckStationaryProvider:
     def claim(self, plan_hash):
         self._unspent()
         self.transport.reverify_prepared(self.deadline)
-        claim_in_state(self.state, self.args, plan_hash, deck, created=self._reserved)
+        self.reservation_identity = claim_in_state(self.state, self.args, plan_hash, deck, created=self._reserved)
 
     def _reserved(self):
         self.reserved = True
 
     def start_verified_owned(self, plan, deadline):
         require(self.reserved)
-        self.started = self.wall_clock() // 10**9
-        return self.transport.attach_prepared(log=self.writer, deadline=deadline)
+        def before_attach():
+            verify_claim(self.state, self.reservation_identity, self.approval["m9"], sha256(plan).hexdigest())
+            self._verify_display(timeout=min(3, deadline - self.clock()))
+            self.started = self.wall_clock() // 10**9
+
+        return self.transport.attach_prepared(log=self.writer, deadline=deadline, before_attach=before_attach)
 
     @property
     def preparation_retained(self):
@@ -411,7 +433,7 @@ class DeckStationaryProvider:
 
     def _write_private_copy_manifest(self, snapshot):
         files, dirs = snapshot.copy
-        evidence = {"m8": self.approval["m8"], "started": self.started, "finished": self.finished,
+        evidence = {"m9": self.approval["m9"], "started": self.started, "finished": self.finished,
                     "files": [{"path": p, "size": size, "sha256": sha}
                               for p, (size, sha) in sorted(files.items())],
                     "directories": sorted(dirs)}
@@ -498,7 +520,19 @@ class DeckStationaryProvider:
         try:
             removal = self._removal_receipt()
             self._close_logs()
-            cleanup_owned_fixture(self.generation, self.case, removal=removal)
+            if self.reserved and self.install_identity is not None:
+                # The matched-space allowance is live M9 only. Record its count
+                # durably before any backing removal; a failed write retains the copy.
+                cleanup_owned_fixture(
+                    self.generation, self.case, removal=removal,
+                    approved_install=self.args.install, install_identity=self.install_identity,
+                    protected=self.args.protected,
+                    record_space_count=lambda count: self._write_private_attempt_record(
+                        "cleanup-spaces.json", {"space_entries": count}),
+                )
+            else:
+                # Preparation cleanup must not create live attempt evidence.
+                cleanup_owned_fixture(self.generation, self.case, removal=removal)
             remove_empty_generation(DECK_TEST_ROOT, self.generation, generation_identity=self.ids[0])
         except (Exception, KeyboardInterrupt) as error:
             if self.reserved:

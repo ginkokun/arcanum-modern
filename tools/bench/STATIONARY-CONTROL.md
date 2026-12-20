@@ -3,7 +3,7 @@
 The stationary game command remains blocked; this is not S5. The separate
 asset-free fixture validates isolation without a game, saves, input or replay.
 
-- Build identity must be the final actual M8 merge of the exact reviewed head into M7, including #93
+- Build identity must be the final actual M9 merge of the exact reviewed head into the M8 retention follow-up #114, including #93
   1aa0eb12ee3fff633dab828b7ce6b41288c3d11d ancestry, with tree byte-identical to
   the reviewed-and-green head. Commit these helpers into that tree before its
   final review/merge, because the existing engine driver's driver_receipt()
@@ -48,9 +48,9 @@ asset-free fixture validates isolation without a game, saves, input or replay.
 Tests: from repo tools/bench, run
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary
 
-## M8 local admission and one attempt
+## M9 local admission and one attempt
 
-The tracked launch command runs only from the exact clean merged M8 checkout
+The tracked launch command runs only from the exact clean merged M9 checkout
 on the Deck. It takes no scope, path, SHA, approval, timing, or force switch:
 
 ```sh
@@ -61,7 +61,7 @@ Without a complete, verified local provider it prints a numeric refusal. The
 read-only `--show-plan` is separate and is not an approval or a test result.
 
 The independent operator writes a **private** mode-0400, single-link JSON
-`.s5-stationary-m8-approval.json` in the canonical state directory next to
+`.s5-stationary-m9-approval.json` in the canonical state directory next to
 `heavy.lock`, only after personally checking every fact. Do not copy it to Git
 or chat. This uses the existing same-UID local operator trust boundary: the
 receipt is not a signature, and cannot prove review independence to another
@@ -71,16 +71,16 @@ Required exact JSON keys:
 
 | Fields | Evidence recorded privately |
 | --- | --- |
-| `m8`, `reviewed_head`, `tree` | Full Git SHA, full independently approved PR head, exact reviewed tree. The first parent must be exact M7; the approved head and its reviewed tree must match the second parent and merge tree. M7-to-M8 changes are confined to bench scenario includes, their tests, and tools/bench. |
+| `m9`, `reviewed_head`, `tree` | Full Git SHA, full independently approved PR head, exact reviewed tree. The first parent must be exact merged M8 retention follow-up #114; the approved head and its reviewed tree must match the second parent and merge tree. M8-to-M9 changes are confined to tools/bench. |
 | `checks`, `review`, `review_model` | Object with exactly `linux`, `hd-sanitizers`, `changed-format` keys, each a positive verified CI run ID. Review is the independent receipt identifier (ASCII alphanumeric, hyphen or underscore). Model is `Astra 6.3 High` or permitted fallback `Astra 6.2 High`. |
-| `no_game` | Verified tracked fixture on the Deck with exact `sha` = M8, `positive`, `negative`, `cleanup` all true, and nonnegative numeric `tmp_entries`. Confirm both flushed stdout records, exact SHA, exit zero and no retained fixture. |
+| `no_game` | Verified tracked fixture on the Deck with exact `sha` = M9, `positive`, `negative`, `cleanup` all true, and nonnegative numeric `tmp_entries`. Confirm both flushed stdout records, exact SHA, exit zero and no retained fixture. |
 | `fixture`, `install`, `store`, `live`, `protected` | Canonical device-only absolute paths. `protected` must include the approved live save directory and protected original installation source. |
 | `prior_elapsed_ms`, `seed_map`, `tile`, `origin`, `refresh` | Approved private spent-run elapsed value or null only if unavailable (existing 60-second phase limit); exact approved seed map, two integer coordinates each, and approved refresh for 3440×1440. |
 | `image_id`, `compiler`, `cache_sha256`, `binary_sha256`, `zip_sha256` | SDK image ID including `sha256:`, CMake C compiler ID and version (e.g. `GNU 11.4.0`), and SHA-256 of CMakeCache.txt, the exact executable, and exact bench ZIP. |
-| `local_dependencies`, `default_cache_absent` | For M8 this must be the empty object and `true`. No local overrides or default dependency cache. Any nonempty `FETCHCONTENT_SOURCE_DIR_*` value for the four pinned dependencies in the CMake cache refuses admission. |
+| `local_dependencies`, `default_cache_absent` | For M9 this must be the empty object and `true`. No local overrides or default dependency cache. Any nonempty `FETCHCONTENT_SOURCE_DIR_*` value for the four pinned dependencies in the CMake cache refuses admission. |
 | `store_sha256`, `pack_manifest_sha256` | Existing Deck store metadata fingerprint and the SHA-256 of the approved active HD manifest. |
 
-Exact build: from a fresh clean M8 checkout on the Deck, use the unmodified
+Exact build: from a fresh clean M9 checkout on the Deck, use the unmodified
 `tools/deck/bench-package.sh` in the approved pinned Deck SDK, not a kept CI
 artifact. Verify the default dependency cache is absent inside the SDK and no
 dependency source override is set. Use only the approved Rust/Cargo/std 1.85.1
@@ -98,12 +98,23 @@ Under the existing exclusive lock the command verifies receipt and true
 checkout, approved inputs, path separation, local AC/display/idle state,
 stages the exact copy, and proves same-owner kernel mount isolation on the
 fully initialized (not running) owned container. Only then it reserves via
-its exclusive durable marker `.s5-stationary-m8.once`. It never reuses or modifies the spent M4 or M7 markers. After reservation it performs only checks:
+the exclusive durable marker `.s5-stationary-m8.once` shared by M8 and M9.
+An existing entry of any kind forbids M9 before staging and reservation.
+M9 creates the shared marker once, with its own exact SHA and plan hash; the
+unchanged M8 provider also refuses an existing marker. It does not modify
+any existing marker. After reservation it checks the exact new marker again
+before attach, and performs only checks:
 no restaging, rebuilding or replacement. The same full ID/label, PID and
 start time, mounts, effective ZIP/plan bind identities, binary and ZIP
 hashes, prior inputs and settings must still match. Any post-reservation
 failure consumes the attempt without permitting a retry, even if the game
-never started. A refusal with uncertain ownership retains private scratch;
+never started. Before staging and again after the owned transport checks
+immediately before attach, the provider checks the already verified local
+X11 session with read-only `/usr/bin/xrandr --query --current`. The current
+X screen and its sole active output must be 3440×1440, with exactly one
+current mode at the approved refresh as displayed to 0.01 Hz. The native
+SDL receipt still checks the full approved value. An absent, changed or
+ambiguous display is a hard refusal, not a settings change. A refusal with uncertain ownership retains private scratch;
 never repair permissions or delete such a directory by hand based on absence
 alone. Only after confirmed owned-container removal does strict copy comparison
 run. An unchanged copy follows the existing removal path. A changed copy is
@@ -112,7 +123,7 @@ WorldUpdates backup using the approved original, pinned install/package, and
 that attempt’s recorded time window. A verified backup is not equality:
 `copy_same` is false and `copy_outcome` names the classification. Preserve
 the local mode-0600 manifest (paths, sizes, SHA-256) under the separately
-created private state directory `.s5-stationary-m8-private` before using the
+created private state directory `.s5-stationary-m9-private` before using the
 existing removal path. A classifier, local evidence write or recheck failure
 does not permit removal. Only counts, a normalized digest and its comparison
 with M4 may leave the device; comparison is not a gate. Source/live-save
@@ -185,7 +196,7 @@ before staging. It uses only freshly authored data and a fixed harmless command.
 Success requires
 a verified overlay, an upper-only write with the synthetic lower unchanged, and
 refusal of the wrong-upper case before attach. It does not reserve a game
-attempt or prove a real game launch is available. The game command stays blocked without the independent local M8 admission and all live checks.
+attempt or prove a real game launch is available. The game command stays blocked without the independent local M9 admission and all live checks.
 
 ## Fixture evidence and cleanup
 
@@ -259,3 +270,25 @@ The JSON contains counts, fixed classes, and a set of individual ASCII
 punctuation characters from the fixed rejected class. A name can contribute to
 multiple character classes. It contains no names, name fragments, hashes,
 individual sizes, or numeric owners. No cleanup or launch is performed.
+
+### Full read-only survey with the narrow approved copy-up rule
+
+For the explicitly recorded M4 and M7 cases, use the same pinned lower
+install as before and the approved protected source root from that run:
+
+```sh
+python3 -B tools/bench/s5_stationary_cleanup_diagnostics.py GENERATION/positive \
+  --survey-approved-spaces --approved-install-root APPROVED_LOWER_INSTALL \
+  --install-identity DEV:INO --protected-source-root APPROVED_PROTECTED_SOURCE
+```
+
+The full survey shares the live cleanup rule. Only a space-containing ASCII
+name of a regular file below `game-upper` can be admitted, and only if a
+regular file exists at the identical case-sensitive relative path under
+the no-follow lower install descriptor. No game files are opened: only the
+existing install receipt is read. An invalid receipt or install identity
+leaves the strict name rule in place. The report carries the observed counts,
+admitted count, work directory state, and fixed metadata for the next refusal,
+if any; no leaf names are printed. It leaves hidden mode-zero work untouched
+and never attempts removal. A passing result does not authorize removal of
+a kept copy.
