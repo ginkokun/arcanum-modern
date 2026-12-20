@@ -26,17 +26,17 @@ player installation. The existing per-platform CI jobs remain independent.
 
 | Label | Inputs (override paths at configure time with `-DNAME=/absolute/path`) |
 | --- | --- |
-| engine | `ENGINE_DIR` (build/linux-x64): check-gamepad, check-save-directory, check-name-input, check-classic-ref and renaissance-launcher-ui |
-| hd | `HD_DIR` (build/hd, ARC_HD_SLICE=ON): check-classic-ref, check-hd-source, check-hd-manifest, check-hd-provenance, check-hd-group; `PLAN_DIR` (build/source-plan): WorldED arc-hd target including arc-hd.py and arc-hd-export.py. The synthetic visual-panel check builds its probes. |
+| engine | `ENGINE_DIR` (build/linux-x64): check-gamepad, check-save-directory, check-name-input, check-classic-ref, check-ui-icon-cache (pinned SDL3) and renaissance-launcher-ui |
+| hd | `HD_DIR` (build/hd, ARC_HD_SLICE=ON): check-classic-ref, check-hd-source, check-hd-manifest, check-hd-provenance, check-hd-group, check-ui-icon-cache (ASan/UBSan in `sanitize.sh`); `PLAN_DIR` (build/source-plan): WorldED arc-hd target including arc-hd.py and arc-hd-export.py. The synthetic visual-panel check builds its probes. |
 | bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref, check-bench-trace and first_party/tig/check-bench-x11 |
 | worlded | `WORLDED_DIR` (build/worlded): WorldED with GUI and BUILD_TESTING enabled. Use its build directory containing the CLI and Qt test executables and arc-hd.py (HD case on Unix). |
 | package | `LINUX_ZIP` (dist/ArcanumModern-linux-x64.zip) with `LAUNCHER_TESTS` (build/launcher/launcher-tests-linux) and matching `LINUX_SOURCES_ZIP` (dist/ArcanumModern-dependency-sources-linux-x64.zip); `WINDOWS_ZIP` (dist/ArcanumModern-windows-x64.zip): portable package without game data, not the installer |
-| go | Local Go 1.24+; optional real installation and download inputs unset |
+| rust | Local Cargo and the locked workspace; optional real installation and download inputs unset |
 
-`ctest --test-dir build/ctest -V -R '^linux_launcher_archive$'` runs both Go
+`ctest --test-dir build/ctest -V -R '^linux_launcher_archive$'` runs both Rust
 archive checks against the existing trusted Linux ZIP, not a local launcher.
 Missing inputs, skipped checks and stale runners missing either test fail.
-The ordinary `go` label still runs without an archive.
+The ordinary `rust` label still runs without an archive. The legacy updater integration instead requires `UPDATE_DIST` (defaults to `dist`) with the release-validation archives and index, the pinned old revisions, and Go and Cargo.
 
 Use the [Deck CI](../.github/workflows/deck-ci.yml) build recipes with separate
 output directories for the three engine configurations. The Windows installer
@@ -143,7 +143,7 @@ The ordinary build and packaging are not reused. This is not a Deck run.
 ## CI coverage
 
 At `3e22e4b`, 63 of 145 top-level test files had no workflow invocation.
-Deck CI runs 49 of those via the additive `deck-extra` label. It also runs
+Deck CI runs 50 of those via the additive `deck-extra` label. It also runs
 the offline community-service handler under that label, both native
 world-update checks and the synthetic visual-panel probe (in the HD build).
 Use `ctest --test-dir build/ctest -N -L '^deck-extra$'` to list the selection;

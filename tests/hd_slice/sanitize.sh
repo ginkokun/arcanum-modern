@@ -18,7 +18,7 @@ gcc $flags -no-pie $(python3-config --includes) tests/hd_slice/sanitize_python.c
 cmake -S tests -B "$out/tests" -DHD_DIR="$out/hd" -DPLAN_DIR="$out/plan" \
     -DPython3_EXECUTABLE="$out/bin/python3"
 cmake --build "$out/hd" --target check-hd-manifest check-hd-provenance check-hd-group \
-    check-hd-source check-classic-ref panel-stock-probe panel-theme-probe
+    check-hd-source check-classic-ref panel-stock-probe panel-theme-probe check-ui-icon-cache
 cmake --build "$out/plan" --target arc-hd
 
 # Fixtures capture child stderr and deliberately exercise failure paths.

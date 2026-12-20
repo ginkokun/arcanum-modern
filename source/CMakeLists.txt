@@ -20,12 +20,32 @@ add_subdirectory("first_party/tig" EXCLUDE_FROM_ALL)
 include("../tools/cmake/ffmpeg.cmake")
 find_package(Threads REQUIRED)
 
+option(ARC_MOVIE_REPLACEMENT_LAYER "Build the fork replacement-movie layer and movie present accounting" ON)
+if(ARC_MOVIE_REPLACEMENT_LAYER)
+    add_compile_definitions(ARC_MOVIE_REPLACEMENT_LAYER)
+endif()
+
 # ------------------------------------------------------------------------------
 # ARCANUM
 # ------------------------------------------------------------------------------
 
+set(ui_images
+    "${CMAKE_CURRENT_SOURCE_DIR}/../game/modern-ui/confirmation.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../game/modern-ui/gamepad-wheel.png")
+set(ui_data "${CMAKE_CURRENT_BINARY_DIR}/modern_ui_images.c")
+add_custom_command(OUTPUT "${ui_data}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/embed-ui.py" "${ui_data}" ${ui_images}
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/embed-ui.py" ${ui_images}
+    VERBATIM)
+add_library(modern-ui-images OBJECT "${ui_data}")
+set_target_properties(modern-ui-images PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(check-ui-images EXCLUDE_FROM_ALL "../tests/test_ui_images.c" $<TARGET_OBJECTS:modern-ui-images>)
+target_include_directories(check-ui-images PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(check-ui-images PRIVATE SDL3::SDL3)
+
 # Keep alphabetically sorted.
 set(SRCS
+    $<TARGET_OBJECTS:modern-ui-images>
     "../shared/world_updates_codec.c"
     "src/game/modern_world_updates.c"
     "src/game/modern_world_state.c"
@@ -382,6 +402,7 @@ target_link_libraries(arcanum-ce PUBLIC
     ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads
 )
 add_dependencies(arcanum-ce arcanum-ffmpeg)
+include("../tools/cmake/map-tiles.cmake")
 if(APPLE)
     set_target_properties(arcanum-ce PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
     set(movie_library_directory "$<TARGET_FILE_DIR:arcanum-ce>/../Frameworks")
@@ -399,7 +420,7 @@ add_custom_command(TARGET arcanum-ce POST_BUILD
 add_executable(check-utf8-files EXCLUDE_FROM_ALL "../tools/check-utf8-files.c")
 target_link_libraries(check-utf8-files PRIVATE ${TIG_LIBRARY})
 find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
+if(Python3_Interpreter_FOUND AND ARC_MOVIE_REPLACEMENT_LAYER)
     set(media_includes "${CMAKE_CURRENT_BINARY_DIR}/replacement_paths.inc")
     set(movie_request "${CMAKE_CURRENT_BINARY_DIR}/replacement_movie_request.inc")
     add_custom_command(OUTPUT "${media_includes}" "${movie_request}"
@@ -420,6 +441,21 @@ if(Python3_Interpreter_FOUND)
     endif()
     if(UNIX)
         target_link_libraries(check-replacement-media PRIVATE m)
+    endif()
+endif()
+
+if(Python3_Interpreter_FOUND)
+    # Production icon cache and top-bar clock on the pinned SDL3 (MRV-848).
+    set(icon_cache_include "${CMAKE_CURRENT_BINARY_DIR}/ui_icon_cache.inc")
+    add_custom_command(OUTPUT "${icon_cache_include}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tests/ui_icon_cache/extract.py" "${icon_cache_include}"
+        DEPENDS "../tests/ui_icon_cache/extract.py" "src/ui/modern_ui.c" "src/ui/modern_top_bar.inc"
+        VERBATIM)
+    add_executable(check-ui-icon-cache EXCLUDE_FROM_ALL "../tests/ui_icon_cache/probe.c" "${icon_cache_include}")
+    target_include_directories(check-ui-icon-cache PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(check-ui-icon-cache PRIVATE SDL3::SDL3)
+    if(UNIX)
+        target_link_libraries(check-ui-icon-cache PRIVATE m)
     endif()
 endif()
 

@@ -4,7 +4,9 @@
 
 #include "game/gsound.h"
 #include "game/mes.h"
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
 #include "ui/modern_media.h"
+#endif
 
 /**
  * "movies.mes"
@@ -78,6 +80,7 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
     char temp_path[TIG_MAX_PATH];
     unsigned int movie_flags;
 
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
     // Presentation-only replacements live outside the campaign data and map cache.
     char replacement[TIG_MAX_PATH];
     bool replaced = SDL_strncasecmp(path, "movies\\", 7) == 0
@@ -85,6 +88,9 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
 
     // The movie player needs a physical path, including for archived movies.
     if (!replaced && !tig_file_extract(path, temp_path)) return;
+#else
+    if (!tig_file_extract(path, temp_path)) return;
+#endif
 
     // Lock game sound system to ensure exclusive audio access during movie
     // playback.
@@ -111,12 +117,16 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
 
     // Play the movie. This is a blocking call, which will return when movie
     // playback ends.
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
     if (!replaced) {
         tig_movie_play(temp_path, movie_flags, sound_track);
     } else if (tig_movie_play(replacement, movie_flags, sound_track) != TIG_OK
         && tig_file_extract(path, temp_path)) {
         tig_movie_play(temp_path, movie_flags, sound_track);
     }
+#else
+    tig_movie_play(temp_path, movie_flags, sound_track);
+#endif
 
     // Resume sound system.
     gsound_unlock();

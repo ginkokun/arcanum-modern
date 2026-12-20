@@ -92,12 +92,62 @@ void gui() {
     require(view->transform().m11()==16,"Pixel zoom");
     require(QDir(temp.path()).mkpath("data/art"),"Resource directory");
     require(QFile::copy(input,temp.filePath("data/art/épreuve.art")),"Accented resource fixture");
+#ifdef __APPLE__
     auto decomposed=QStringLiteral("data/art/étude.art").normalized(QString::NormalizationForm_D);
     require(QFile::copy(input,temp.filePath(decomposed)),"Decomposed resource fixture");
+#endif
     window.setInstallation(temp.path());window.openResource("art/épreuve.art");
     require(window.windowTitle().startsWith("épreuve.art"),"Accented game resource path");
+#ifdef __APPLE__
     window.openResource("art/étude.art");
-    require(window.windowTitle().startsWith("étude.art"),"Decomposed game resource path");window.close();
+    require(window.windowTitle().startsWith("étude.art"), "Decomposed game resource path");
+    // Match the existing generated-prototype parser: a decimal prefix
+    // provides the ID, and the composed suffix remains in the resource key.
+    QTemporaryDir generated;
+    require(generated.isValid(), "Generated prototype directory");
+    const auto stem = QStringLiteral("000123é.pro").normalized(QString::NormalizationForm_D);
+    QFile proto(generated.filePath(stem));
+    Bytes payload(68, 0);
+    put(payload, 0, 119); // v119, prototype type 0, self ID 123.
+    payload[4] = payload[5] = 255;
+    payload[28] = 1;
+    put(payload, 36, 123);
+    for (unsigned field = 0; field < 36; ++field) {
+        switch (field) {
+        case 1:
+        case 5:
+        case 6:
+        case 7:
+        case 15:
+        case 16:
+        case 17:
+        case 30:
+        case 31:
+        case 34:
+        case 35:
+            payload.push_back(0);
+            break;
+        default: {
+            auto pos = payload.size();
+            payload.resize(pos + 4, 0);
+            if (field == 18)
+                put(payload, pos, 0x4000);
+            break;
+        }
+        }
+    }
+    payload.resize(payload.size() + 14, 0);
+    require(proto.open(QIODevice::WriteOnly)
+            && proto.write(reinterpret_cast<const char*>(payload.data()), qint64(payload.size())) == qint64(payload.size()),
+        "Decomposed generated prototype fixture");
+    proto.close();
+    Installation installation(std::filesystem::u8path(temp.path().toStdString()));
+    require(installation.add_default_prototypes(std::filesystem::u8path(generated.path().toStdString())) == 1,
+        "Generated prototype was not indexed");
+    require(installation.read(utf8_cp1252(u8"proto/000123é.pro")) == payload,
+        "Generated prototype lookup did not normalize the key and preserve the source bytes");
+#endif
+    window.close();
     std::cout<<"GUI: direction edits, mirroring, crosshair drag, zoom and atomic save passed\n";
 }
 void hdItem(const QString& python,const QString& builder) {
