@@ -259,3 +259,25 @@ The JSON contains counts, fixed classes, and a set of individual ASCII
 punctuation characters from the fixed rejected class. A name can contribute to
 multiple character classes. It contains no names, name fragments, hashes,
 individual sizes, or numeric owners. No cleanup or launch is performed.
+
+### Full read-only survey with the narrow approved copy-up rule
+
+For the explicitly recorded M4 and M7 cases, use the same pinned lower
+install as before and the approved protected source root from that run:
+
+```sh
+python3 -B tools/bench/s5_stationary_cleanup_diagnostics.py GENERATION/positive \
+  --survey-approved-spaces --approved-install-root APPROVED_LOWER_INSTALL \
+  --install-identity DEV:INO --protected-source-root APPROVED_PROTECTED_SOURCE
+```
+
+The full survey shares the live cleanup rule. Only a space-containing ASCII
+name of a regular file below `game-upper` can be admitted, and only if a
+regular file exists at the identical case-sensitive relative path under
+the no-follow lower install descriptor. No game files are opened: only the
+existing install receipt is read. An invalid receipt or install identity
+leaves the strict name rule in place. The report carries the observed counts,
+admitted count, work directory state, and fixed metadata for the next refusal,
+if any; no leaf names are printed. It leaves hidden mode-zero work untouched
+and never attempts removal. A passing result does not authorize removal of
+a kept copy.

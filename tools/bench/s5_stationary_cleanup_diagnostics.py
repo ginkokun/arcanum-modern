@@ -12,8 +12,8 @@ import string
 import unicodedata
 
 from s5_mount_fixture_cleanup import (
-    CleanupFailure, _absolute_directory, _case, _COMPONENT, _directory, _generation, _GENERATION,
-    _identity, _lstat, _names, _SPECIAL, _survey, _valid_pair,
+    CleanupFailure, SurveyEvidence, _absolute_directory, _case, _COMPONENT, _directory, _generation,
+    _GENERATION, _identity, _lstat, _space_install, _space_leaf, _survey, _valid_pair,
 )
 from s5_stationary_mount_fixture import DECK_TEST_ROOT, private_parent
 
@@ -26,10 +26,14 @@ _KINDS = {
 
 
 def _relative(value):
-    return (value == "." or type(value) is str and
-            0 < len(value) <= 33 * 256 and len(value.split("/")) <= 33 and
-            all(part not in {".", ".."} and _COMPONENT.fullmatch(part)
-                for part in value.split("/")))
+    if value == ".":
+        return True
+    if type(value) is not str or not 0 < len(value) <= 33 * 256:
+        return False
+    parts = value.split("/")
+    return (len(parts) <= 33 and not set(parts) & {".", ".."}
+            and all(_COMPONENT.fullmatch(part) for part in parts[:-1])
+            and (_COMPONENT.fullmatch(parts[-1]) is not None or _space_leaf(parts[-1], "/".join(parts[:-1]))))
 
 
 def _entry_at(fd, relative, device):
@@ -63,7 +67,7 @@ def failure_record(error, fd=None, device=None):
     number = getattr(error, "errno", None)
     work = getattr(error, "work_entries", None) if isinstance(error, CleanupFailure) else None
     kind = type(error).__name__
-    return {
+    record = {
         "exception": kind if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,80}", kind) else "unknown",
         "errno": number if type(number) is int and number > 0 else None,
         "relative_path": relative,
@@ -71,6 +75,10 @@ def failure_record(error, fd=None, device=None):
         "owner_matches": entry.st_uid == os.getuid() if entry is not None else None,
         "work_entries": work if type(work) is int and work >= 0 else None,
     }
+    admitted = getattr(error, "space_entries", None) if isinstance(error, CleanupFailure) else None
+    if type(admitted) is int and admitted >= 0:
+        record["space_entries"] = admitted
+    return record
 
 
 def owned_failure_record(error, root, generation, run, ids):
@@ -93,50 +101,10 @@ def _counts(paths):
     }
 
 
-def _partial_paths(fd, device, refusal):
-    """Best-effort prefix counters, never a second survey or an approval.
-
-    The first strict refusal remains authoritative. This metadata-only walk
-    stops at its path (inclusive), the first unavailable/unsafe entry, or a
-    fixed cap. It never descends into a denied or hidden subtree.
-    """
-    paths = []
-
-    def walk(directory, relative, depth):
-        if depth >= 33 or relative == refusal:
-            return False
-        for name in _names(directory, relative or "."):
-            path = f"{relative}/{name}" if relative else name
-            paths.append(path)
-            if path == refusal or len(paths) >= 4097:
-                return False
-            info = _lstat(directory, name, path)
-            mode = info.st_mode
-            if (info.st_uid != os.getuid() or info.st_dev != device
-                    or stat.S_IFMT(mode) not in {stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK}
-                    or path in {"game-work", _SPECIAL} and not stat.S_ISDIR(mode)):
-                return False
-            if stat.S_IMODE(mode) == 0:
-                if path == _SPECIAL:
-                    continue
-                return False
-            if stat.S_ISDIR(mode):
-                with _directory(directory, name, path, expected=info) as child:
-                    if not walk(child, path, depth + 1):
-                        return False
-        return True
-
-    if refusal is not None and refusal != ".":
-        try:
-            walk(fd, "", 0)
-        except (CleanupFailure, OSError):
-            pass
-    return paths
-
-
-def inspect_named_case(root, case_name):
-    """Inspect one explicitly named owned case. Result paths stay device-local."""
-    paths, hidden, failure = (), False, None
+def inspect_named_case(root, case_name, *, approved_install=None, protected=(), install_identity=None):
+    """Inspect one explicitly named owned case. Raw refusal paths stay local."""
+    evidence, failure = SurveyEvidence(), None
+    allowance = False
     try:
         if type(case_name) is not str:
             raise CleanupFailure(errno.EINVAL, ".")
@@ -145,21 +113,39 @@ def inspect_named_case(root, case_name):
             raise CleanupFailure(errno.EINVAL, ".")
         generation = root / names[0]
         run = generation / names[1]
-        with _generation(root, generation) as (_, directory, owning):
+        with _generation(root, generation) as (_, directory, owning), \
+                _space_install(approved_install, protected, generation, install_identity) as space_install:
+            allowance = space_install is not None
             case = _case(generation, run, directory, owning)
             with _directory(directory, run.name, ".", expected=case) as fd:
                 try:
-                    snapshot = _survey(fd, owning.st_dev, os.getuid(), special_hidden=True)
-                    paths = tuple(snapshot)
-                    work = snapshot.get(_SPECIAL)
-                    hidden = work is not None and stat.S_IMODE(work.st_mode) == 0
+                    _survey(fd, owning.st_dev, os.getuid(), special_hidden=True,
+                            space_install=space_install, evidence=evidence)
                 except (CleanupFailure, OSError) as error:
                     failure = failure_record(error, fd, owning.st_dev)
-                    paths = _partial_paths(fd, owning.st_dev, failure["relative_path"])
     except (CleanupFailure, OSError) as error:
         failure = failure_record(error)
-    return {"ok": failure is None, "refusal": failure, **_counts(paths),
-            "counts_complete": failure is None and not hidden, "hidden_work": hidden}
+    work_state = evidence.work_state
+    if failure is None and work_state == "not_observed":
+        work_state = "absent"
+    hidden = work_state == "mode_zero"
+    return {"ok": failure is None, "refusal": failure, **_counts(evidence.observed),
+            "counts_complete": failure is None and not hidden, "hidden_work": hidden,
+            "work_state": work_state, "space_entries": evidence.spaces, "space_rule_active": allowance}
+
+
+def _shareable_survey(report):
+    """Only fixed scopes, metadata classes and counts; do not emit any leaf name."""
+    refusal = report["refusal"]
+    if refusal is not None:
+        relative = refusal["relative_path"]
+        scope = relative.split("/", 1)[0] if relative is not None else None
+        scope = scope if scope in {".", "game-upper", "game-work", "modules"} else "other"
+        refusal = {key: refusal[key] for key in ("errno", "kind", "owner_matches")} | {"scope": scope}
+    counts = dict.fromkeys(("game-upper", "game-work", "modules", "other"), 0)
+    for name, count in report["per_top_level"].items():
+        counts[name if name in counts else "other"] += count
+    return report | {"refusal": refusal, "per_top_level": counts}
 
 
 _ASCII_PUNCTUATION = frozenset(string.punctuation) - frozenset("._-")
@@ -279,23 +265,37 @@ class _Parser(argparse.ArgumentParser):
 def main(argv=None):
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("case", metavar="GENERATION/positive")
-    parser.add_argument("--classify-game-upper", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--classify-game-upper", action="store_true")
+    mode.add_argument("--survey-approved-spaces", action="store_true")
     parser.add_argument("--approved-install-root")
     parser.add_argument("--install-identity", metavar="DEV:INO")
+    parser.add_argument("--protected-source-root", action="append", default=[])
     args = parser.parse_args(argv)
-    if args.classify_game_upper:
+    if args.classify_game_upper or args.survey_approved_spaces:
         try:
             raw = args.install_identity
             if type(raw) is not str or not re.fullmatch(r"[0-9]{1,20}:[1-9][0-9]{0,19}", raw):
                 raise CleanupFailure(errno.EINVAL, ".")
+            pin = tuple(map(int, raw.split(":")))
             private_parent(DECK_TEST_ROOT)
-            report = classify_named_game_upper(DECK_TEST_ROOT, args.case, args.approved_install_root,
-                                               tuple(map(int, raw.split(":"))))
+            if args.survey_approved_spaces:
+                if args.approved_install_root is None or not args.protected_source_root or any(
+                        Path(path).anchor != "/" or Path(path) == Path("/") or ".." in Path(path).parts
+                        or str(Path(path)) != path or "\0" in path for path in args.protected_source_root):
+                    raise CleanupFailure(errno.EINVAL, ".")
+                report = _shareable_survey(inspect_named_case(
+                    DECK_TEST_ROOT, args.case, approved_install=args.approved_install_root,
+                    protected=args.protected_source_root, install_identity=pin))
+            else:
+                if args.protected_source_root:
+                    raise CleanupFailure(errno.EINVAL, ".")
+                report = classify_named_game_upper(DECK_TEST_ROOT, args.case, args.approved_install_root, pin)
         except (Exception, KeyboardInterrupt) as error:
             report = {"ok": False, "errno": failure_record(error)["errno"]}
     else:
-        if args.approved_install_root is not None or args.install_identity is not None:
-            parser.error("install pin is only accepted for classification")
+        if args.approved_install_root is not None or args.install_identity is not None or args.protected_source_root:
+            parser.error("install pin is only accepted for the explicit inspection modes")
         try:
             private_parent(DECK_TEST_ROOT)
         except (Exception, KeyboardInterrupt) as error:
