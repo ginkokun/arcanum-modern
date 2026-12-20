@@ -28,12 +28,19 @@ from s5_stationary_boundary import approved_build, claim_identity, locked_state
 from s5_stationary_podman import require
 
 M10 = "0bd16fb26576594193addbfab027bb6f6fb2f4af"
+HISTORY_118 = "404797dccc0f55385c8be9a4359add3f9516929b"
+HISTORY_118_TREE = "c7e9e86dca66306be22c9786d058e7587c501475"
+HISTORY_118_FILES = {
+    "s5_stationary_history.py": "d72f7286b760637c5ba317cd8e67eca6bd47775a001343cea9b6871bf9a6ca90",
+    "s5_mount_fixture_cleanup.py": "9ee9cb3468c437d37acaa6bda61b3c04805a33e838c6516188cfcecc831255ee",
+}
 M4_MANIFEST = "98e52b812c2d83d81f0d2108ec06c6d1b697d1b83a507d960dbe149693a87c87"
 SOURCES = {"M4": "9711cb12e3fed6cd1c2594cb5f3b73523ce722ce",
            "M7": "92a34d4d2b8d2eb696e23f4ea9dbda628fa88ab7"}
 NS = 10**9
 LIMIT = 1024**2
 REPORT = ".s5-stationary-m4-m7-cleanup.jsonl"
+CONTINUATION_REPORT = ".s5-stationary-m4-m7-continuation.jsonl"
 EVENTS = ("create", "init", "start", "attach", "died", "cleanup", "remove")
 SURVEY_COUNTS = (635, 8, 3, 2)  # Visible entries, depth, admitted spaces, direct Current names.
 
@@ -162,12 +169,17 @@ def absence(data, podman):
 def bound_checkout(sha, tree):
     entry = Path(__file__).absolute()
     engine = entry.parents[2]
-    approved_build(deck, engine, sha, sha, tree, tree, ancestry=M10)
+    approved_build(deck, engine, sha, sha, tree, tree, ancestry=HISTORY_118)
     git = ("git", "--no-replace-objects", "-C", str(engine))
-    require(deck.output(*git, "rev-parse", sha + "^1") == M10)
+    require(deck.output(*git, "rev-parse", sha + "^1") == HISTORY_118)
+    require(deck.output(*git, "rev-parse", HISTORY_118 + "^{tree}") == HISTORY_118_TREE)
+    for name, digest in HISTORY_118_FILES.items():
+        raw = subprocess.check_output((*git, "cat-file", "blob", f"{HISTORY_118}:tools/bench/{name}"),
+                                      stderr=subprocess.DEVNULL, timeout=5)
+        require(len(raw) <= LIMIT and hashlib.sha256(raw).hexdigest() == digest)
     right = deck.output(*git, "rev-parse", sha + "^2")
     require(deck.output(*git, "rev-parse", right + "^{tree}") == tree)
-    touched = deck.output(*git, "diff", "--name-only", M10, sha).splitlines()
+    touched = deck.output(*git, "diff", "--name-only", HISTORY_118, sha).splitlines()
     require(touched and all(path.startswith("tools/bench/") for path in touched))
     entries = (entry.name, "s5_mount_fixture_cleanup.py", "s5_stationary_mount_fixture.py",
                "s5_stationary_boundary.py", "s5_stationary_cleanup_diagnostics.py",
@@ -338,7 +350,7 @@ class TimingFailure(CleanupFailure):
         super().__init__(errno.EINVAL, "game-upper")
 
 
-def verify_disk_order(fd, owning, case, life, *, birth=None):
+def verify_disk_order(fd, owning, case, life, *, birth=None, prior_stop=None):
     """Use only Linux statx birth time of the three exact pinned inodes."""
     birth = statx_birth_ns if birth is None else birth
     case_birth = birth(fd, case)
@@ -352,13 +364,49 @@ def verify_disk_order(fd, owning, case, life, *, birth=None):
     parent = owned_directory(fd, "game-work", owning.st_dev, owning.st_uid)
     with _directory(fd, "game-work", ".", expected=parent) as work_fd:
         work = owned_directory(work_fd, "work", owning.st_dev, owning.st_uid)
-        require(stat.S_IMODE(work.st_mode) == 0 and hasattr(os, "O_PATH"))
+        require(stat.S_IMODE(work.st_mode) == (0o700 if prior_stop is not None else 0)
+                and hasattr(os, "O_PATH"))
         with _directory(work_fd, "work", ".", expected=work,
                         flags=os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW) as pinned:
             work_birth = birth(pinned, work)
     if not create <= work_birth <= init:
         raise TimingFailure(gap)
-    return gap
+    if prior_stop is not None:
+        # The old exclusive report was created only after both preflights,
+        # and its stopped M4 row was fsynced after the refusal.
+        require(prior_stop.born < work.st_ctime_ns < prior_stop.written and gap == prior_stop.gap)
+    return gap, identity(work), survey_signature({"game-work/work": work})
+
+
+def read_prior_stop(state):
+    """The canonical, exact #118 failure and its original statx write interval."""
+    before = os.stat(REPORT, dir_fd=state, follow_symlinks=False)
+    require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+            and stat.S_IMODE(before.st_mode) == 0o600 and before.st_uid == os.getuid()
+            and before.st_dev == os.fstat(state).st_dev and 0 < before.st_size <= 4096
+            and before.st_mtime_ns == before.st_ctime_ns)
+    fd = os.open(REPORT, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=state)
+    with os.fdopen(fd, "rb") as stream:
+        seal = claim_identity(before)
+        require(claim_identity(os.fstat(stream.fileno())) == seal)
+        opened = statx_birth_ns(stream.fileno(), before)
+        raw = stream.read(4097)
+        require(len(raw) == before.st_size and claim_identity(os.fstat(stream.fileno())) == seal)
+    require(claim_identity(os.stat(REPORT, dir_fd=state, follow_symlinks=False)) == seal)
+    require(opened < before.st_mtime_ns and raw.endswith(b"\n"))
+    rows = [json.loads(row, object_pairs_hook=copies.unique_pairs) for row in raw.splitlines()]
+    require(len(rows) == 2 and rows[0] == {"record": "historical_cleanup_selected", "count": 2})
+    expected = {"record": "historical_case_cleanup", "attempt": "M4", "removed": False,
+                "errno": errno.EINVAL, "scope": "game-work", "visible_entries": 635,
+                "visible_depth": 8, "space_entries": 3, "space_current": 2,
+                "space_install_exact": 1, "work_entries": None, "upper_to_create_ns": 446165490}
+    fields(rows[1], " ".join(expected))
+    require(all(type(rows[1][name]) is type(value) and rows[1][name] == value for name, value in expected.items()))
+    expected_bytes = "".join(json.dumps(row, sort_keys=True) + "\n" for row in
+                             ({"record": "historical_cleanup_selected", "count": 2}, expected)).encode("ascii")
+    require(raw == expected_bytes)
+    return SimpleNamespace(seal=seal, born=opened, written=before.st_mtime_ns, gap=expected["upper_to_create_ns"])
+
 
 
 def backup_epoch(inventory, module, slot):
@@ -375,7 +423,7 @@ def backup_epoch(inventory, module, slot):
     return int(name[1])
 
 
-def verify_case(root, item):
+def verify_case(root, item, *, prior_stop=None):
     generation_id, case_id = item.cleanup_pin
     run = item.path
     proof = copies.fixture_manifest(item.original, guard.APPROVED_FIXTURE)
@@ -388,17 +436,20 @@ def verify_case(root, item):
         require(install is not None and os.listdir(directory) == [run.name])
         case = _case(run.parent, run, directory, owning, case_id)
         with _directory(directory, run.name, ".", expected=case) as fd:
-            gap = verify_disk_order(fd, owning, case, item.life)
+            gap, work_identity, work_signature = verify_disk_order(fd, owning, case, item.life, prior_stop=prior_stop)
             evidence = SurveyEvidence()
             snapshot = _survey(fd, owning.st_dev, owning.st_uid, special_hidden=True, space_install=install,
-                               evidence=evidence, survey_current_module=module)
-            visible_depth = max((path.count("/") + 1 for path in snapshot), default=0)
-            require((len(snapshot), visible_depth, evidence.spaces, evidence.current_space_files) == item.counts)
-            visible_mtimes = (entry.st_mtime_ns for path, entry in snapshot.items()
-                              if not path.startswith("game-work/work/"))
+                               evidence=evidence, survey_current_module=module,
+                               allow_kernel_whiteout=prior_stop is not None)
+            old_visible = {path: entry for path, entry in snapshot.items() if not path.startswith("game-work/work/")}
+            require(len(snapshot) - len(old_visible) == (1 if prior_stop is not None else 0)
+                    and survey_signature({"game-work/work": snapshot["game-work/work"]}) == work_signature)
+            visible_depth = max((path.count("/") + 1 for path in old_visible), default=0)
+            require((len(old_visible), visible_depth, evidence.spaces, evidence.current_space_files) == item.counts)
+            visible_mtimes = (entry.st_mtime_ns for entry in old_visible.values())
             require(all(stamp <= item.life["events_ns"][4] + NS for stamp in visible_mtimes))
             compare_manifest(item, snapshot)
-    return module, gap, survey_signature(snapshot)
+    return module, gap, survey_signature(snapshot), work_identity
 
 
 def record(fd, payload):
@@ -408,15 +459,17 @@ def record(fd, payload):
 
 
 def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_fixture,
-                 remove_generation=remove_empty_generation, execute=False, outcomes=None):
+                 remove_generation=remove_empty_generation, execute=False, outcomes=None, continuation=False):
     """Prevalidate both before any mutation; record once, then M4 and M7 in order."""
+    attempt_report = CONTINUATION_REPORT if continuation else REPORT
     if execute:
         try:
-            os.stat(REPORT, dir_fd=state, follow_symlinks=False)
+            os.stat(attempt_report, dir_fd=state, follow_symlinks=False)
         except FileNotFoundError:
             pass
         else:
             raise FileExistsError(errno.EEXIST, "historical cleanup report already exists")
+    prior = read_prior_stop(state) if continuation else None
     initial, items = evidence_paths(paths, witness, state)
     original_seals = [item.seals for item in items]
     outcomes = [] if outcomes is None else outcomes
@@ -424,29 +477,42 @@ def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_f
     def recheck_evidence():
         witness_seal, current = evidence_paths(paths, witness, state)
         require(witness_seal == initial and [item.seals for item in current] == original_seals)
+        if continuation:
+            require(read_prior_stop(state) == prior)
 
     verified = []
     idle(podman)
     for item in items:
-        verified.append(verify_case(root, item))
+        verified.append(verify_case(root, item, prior_stop=prior if item.attempt == "M4" else None))
         journal(item.life, podman)
         absence(item.life, podman)
     if not execute:
-        return [gap for _, gap, _ in verified]
+        return [gap for _, gap, _, _ in verified]
 
     # The canonical private report is the only durable attempt record. Its
     # exclusive creation also refuses any repeat after a failed cleanup.
-    fd = os.open(REPORT, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600, dir_fd=state)
+    fd = os.open(attempt_report, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600, dir_fd=state)
     try:
-        record(fd, {"record": "historical_cleanup_selected", "count": 2})
+        selected = {"record": "historical_cleanup_selected", "count": 2}
+        if continuation:
+            selected["accepted_substitute_evidence"] = {
+                "exact_118_stopped_refusal": True,
+                "generation_and_case_identity_unchanged": True,
+                "work_birth_in_create_init_window": True,
+                "work_ctime_after_preflight_before_stop": True,
+                "owned_mode_0700_work_and_only_approved_whiteout": True,
+                "m7_work_still_mode_0000": True,
+            }
+        record(fd, selected)
         os.fsync(state)
-        for item, (module, gap, identities) in zip(items, verified):
+        for item, (module, gap, identities, work_identity) in zip(items, verified):
             name = item.attempt
             count = work = None
             removed = False
             try:
                 recheck_evidence()
-                require(verify_case(root, item) == (module, gap, identities))
+                stopped_m4 = prior if name == "M4" else None
+                require(verify_case(root, item, prior_stop=stopped_m4) == (module, gap, identities, work_identity))
                 idle(podman)
                 journal(item.life, podman)
                 absence(item.life, podman)
@@ -456,12 +522,24 @@ def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_f
                     count = value
                     require(count == item.counts[2])
 
+                def work_event(event, metadata):
+                    record(fd, {"record": "historical_work_event", "attempt": name, "event": event, **metadata})
+
+                extra = {}
+                if continuation:
+                    extra["allow_kernel_whiteout"] = True
+                    extra["record_work_event"] = work_event
+                    if stopped_m4 is not None:
+                        extra["verified_work_continuation"] = work_identity
                 ident, token = item.life["container_id"], item.life["label_token"]
                 work = cleanup(item.path.parent, item.path, removal=RemovalReceipt(
                     ident, token, True, True, *item.cleanup_pin,
                 ), approved_install=item.install, protected=item.protected,
                     install_identity=item.install_pin, record_space_count=space_count,
-                    verified_current_module=module, verified_visible_snapshot=identities)
+                    verified_current_module=module, verified_visible_snapshot=identities, **extra)
+                if stopped_m4 is not None:
+                    require(work is None)  # This is a continuation, never a second chmod.
+                    work = 1  # Sole whiteout proven by the anchored continuation survey.
                 remove_generation(root, item.path.parent, generation_identity=item.cleanup_pin[0])
                 removed = True
                 recheck_evidence()
@@ -479,7 +557,7 @@ def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_f
             outcome = cleanup_outcome(item, removed, count, work, gap, None, None)
             outcomes.append(outcome)
             record(fd, outcome)
-        return [gap for _, gap, _ in verified]
+        return [gap for _, gap, _, _ in verified]
     finally:
         os.close(fd)
 
@@ -501,6 +579,7 @@ def main(argv=None):
     cli = Parser(description=__doc__, allow_abbrev=False)
     for argument in ("m4-case", "m7-case", "witness", "sha", "reviewed-tree"):
         cli.add_argument("--" + argument, required=True)
+    cli.add_argument("--continue-m4", action="store_true", help="use the exact #118 stopped-cleanup evidence")
     cli.add_argument("--execute", action="store_true", help="perform the witnessed one-shot cleanup")
     args = cli.parse_args(argv)
     outcomes = []
@@ -513,7 +592,7 @@ def main(argv=None):
             guard.require_rootless(timeout=5)
             fixture.private_parent(root)
             gaps = cleanup_pair(root, paths, args.witness, state, podman=guard.run_podman,
-                                execute=args.execute, outcomes=outcomes)
+                                execute=args.execute, outcomes=outcomes, continuation=args.continue_m4)
     except (Blocked, CleanupFailure, guard.Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
         result = {"ok": False, "mode": "execute" if args.execute else "preflight", "removed_all": False,
                   "cases": outcomes, "errno": getattr(error, "errno", None) or errno.EINVAL}

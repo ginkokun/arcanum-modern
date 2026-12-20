@@ -367,8 +367,9 @@ any other nonempty shape refuses. The whiteout is never opened or chmodded.
 ### Historical M4/M7 cleanup (§11.2)
 
 The historical driver is separate from the M10 stationary attempt. Its CLI
-defaults to a read-only preflight. Run the exact reviewed historical merge,
-with the M10 first parent, after its required checks succeed:
+defaults to a read-only preflight. The original #118 executed the §11.2
+driver on the M10 first parent. The reviewed continuation uses the #118
+first parent and the original witness, never a new game attempt:
 
 ```sh
 python3 -B tools/bench/s5_stationary_history.py   --m4-case M4_POSITIVE --m7-case M7_POSITIVE --witness PRIVATE_WITNESS   --sha REVIEWED_MERGE --reviewed-tree REVIEWED_TREE
@@ -433,3 +434,31 @@ per-rule space counts, work count and errno/scope; it never includes paths,
 container IDs or tokens. The existing report forbids another attempt.
 A refusal or partial result stops immediately. The M10 game binding,
 provider and one-shot launch reservation are unchanged.
+
+### Continue the exact stopped #118 cleanup (§11.4)
+
+Use the same historical entry, exact original paths and v1 witness, with
+`--continue-m4`. Start in preflight mode; add `--execute` only after review,
+CI and the physical preflight succeed. The exact combined reviewed merge
+must have #118 as first parent. The original #118 driver and cleanup blobs
+are pinned separately and the original report is opened no-follow from the
+locked canonical state, mode 0600, same owner/device and one link.
+
+Continuation accepts the byte-exact two-line #118 stop with M4 only,
+EINVAL, the recorded work scope and null work count. Scope alone is not
+proof. The #118 code completed both preflights before exclusively creating
+its report; the pinned M4 work inode's ctime must be strictly after the old
+report's statx birth time and strictly before its final write time. M4 has
+its original generation/case identity, birth-time interval and upper gap,
+exact owned mode-0700 work and the single verified whiteout. M7 must still
+have mode-0000 work. These six checks are emitted as accepted substitute
+evidence, not as historical fields the original driver did not save.
+
+The original report, manifests, witness and lifecycle receipts are retained
+unchanged. A distinct private continuation report is exclusively created
+only after prevalidating both cases. The full current anchored snapshot,
+including M4's admitted work whiteout, must agree before cleanup. M4 pins
+its already repaired work inode and does not chmod. M7 follows only a
+clean M4 and records its own work inode before/after the one repair, and
+whether that repair succeeded. An error stops without a retry. There is
+no effect on the game launch or the shared game reservation.

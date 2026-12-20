@@ -8,8 +8,10 @@ import hashlib
 import io
 import json
 import os
+import stat
 from pathlib import Path
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -152,11 +154,17 @@ class StationaryHistory(unittest.TestCase):
         descriptors.start()
         self.addCleanup(descriptors.stop)
 
-        def authored_recovery(case_fd, snapshot):
+        def authored_recovery(case_fd, snapshot, *, allow_kernel_whiteout=False, record_work_event=None):
             entry = snapshot["game-work/work"]
             descriptor = self.work_descriptors[(entry.st_dev, entry.st_ino)]
             self.assertEqual(os.fstat(descriptor).st_mode & 0o777, 0)
+            identity = {"device": entry.st_dev, "inode": entry.st_ino}
+            if record_work_event:
+                record_work_event("work_before_chmod", identity)
             os.fchmod(descriptor, 0o700)
+            if record_work_event:
+                record_work_event("chmod_applied", {"applied": True})
+                record_work_event("work_after_chmod", identity)
             return os.fstat(descriptor), len(os.listdir(descriptor))
 
         recovery = patch.object(cleanup, "_reopen_work", side_effect=authored_recovery)
@@ -219,12 +227,14 @@ class StationaryHistory(unittest.TestCase):
         self.assertTrue(all(path.is_dir() for path in self.paths))
         self.assertFalse((self.state_root / history.REPORT).exists())
 
-    def cli(self, *, execute=False):
+    def cli(self, *, execute=False, continuation=False):
         actual = self.paths
         args = ["--m4-case", str(actual[0]), "--m7-case", str(actual[1]), "--witness", str(self.witness),
                 "--sha", "f" * 40, "--reviewed-tree", "1" * 40]
         if execute:
             args.append("--execute")
+        if continuation:
+            args.append("--continue-m4")
 
         @contextmanager
         def lock(_deck, opts):
@@ -247,6 +257,106 @@ class StationaryHistory(unittest.TestCase):
         self.assertNotIn("1" * 64, text)
         self.assertNotIn("1" * 32, text)
         return code, json.loads(text)
+
+    def stage_continuation(self, *, alter=None, correct_chronology=True):
+        m4 = self.paths[0]
+        work = m4 / "game-work/work"
+        work_pin = tuple(self.pin(work))
+        descriptor = self.work_descriptors[work_pin]
+        os.fchmod(descriptor, 0o700)
+        leaf = work / "#a"
+        leaf.write_bytes(b"synthetic stand-in, not a device")
+        # Child creation changes work mtime, unlike chmod. Put the authored
+        # fixture's work mtime back in its original container window.
+        born = self.birth[work_pin]
+        os.utime(work, ns=(born, born))
+        original_lstat = cleanup._lstat
+        leaf_inode = leaf.lstat().st_ino
+
+        def whiteout_lstat(fd, name, relative):
+            info = original_lstat(fd, name, relative)
+            if info.st_ino != leaf_inode:
+                return info
+            values = {key: getattr(info, key) for key in dir(info) if key.startswith("st_")}
+            return SimpleNamespace(**(values | {"st_mode": stat.S_IFCHR, "st_rdev": os.makedev(0, 0)}))
+
+        whiteout = patch.object(cleanup, "_lstat", side_effect=whiteout_lstat)
+        whiteout.start()
+        self.addCleanup(whiteout.stop)
+        created = self.lives[0]["events_ns"][0]
+        self.birth[tuple(self.pin(m4))] = created - history.NS
+        self.birth[tuple(self.pin(m4 / "game-upper"))] = created - 446165490
+
+        report = self.state_root / history.REPORT
+        fd = os.open(report, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            self.birth[tuple(self.pin(report))] = report.lstat().st_ctime_ns
+            if correct_chronology:
+                time.sleep(0.002)
+                os.fchmod(descriptor, 0o700)
+                time.sleep(0.002)
+            rows = [{"record": "historical_cleanup_selected", "count": 2},
+                    {"record": "historical_case_cleanup", "attempt": "M4", "removed": False,
+                     "errno": 22, "scope": "game-work", "visible_entries": 635, "visible_depth": 8,
+                     "space_entries": 3, "space_current": 2, "space_install_exact": 1,
+                     "work_entries": None, "upper_to_create_ns": 446165490}]
+            if alter:
+                alter(rows)
+            for row in rows:
+                history.record(fd, row)
+        finally:
+            os.close(fd)
+        return report, leaf
+
+    def test_continuation_rejects_generic_old_scope_without_exact_stop_row(self):
+        stop, whiteout = self.stage_continuation(alter=lambda rows: rows[1].update(errno=5))
+        code, result = self.cli(execute=True, continuation=True)
+        self.assertEqual((code, result["ok"]), (1, False))
+        self.assertTrue(stop.is_file() and whiteout.is_file())
+        self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
+
+    def test_continuation_rejects_work_ctime_outside_old_report_window(self):
+        stop, whiteout = self.stage_continuation(correct_chronology=False)
+        code, result = self.cli(execute=True, continuation=True)
+        self.assertEqual((code, result["ok"]), (1, False))
+        self.assertTrue(stop.is_file() and whiteout.is_file())
+        self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
+
+    def test_continuation_keeps_m7_mode_zero_guard(self):
+        stop, whiteout = self.stage_continuation()
+        (self.paths[1] / "game-work/work").chmod(0o700)
+        code, result = self.cli(execute=True, continuation=True)
+        self.assertEqual((code, result["ok"]), (1, False))
+        self.assertTrue(stop.is_file() and whiteout.is_file())
+        self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
+
+    def test_continuation_preflight_requires_exact_one_whiteout(self):
+        stop, whiteout = self.stage_continuation()
+        code, result = self.cli(continuation=True)
+        self.assertEqual((code, result["ok"], result["removed_all"]), (0, True, False))
+        self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
+        self.assertTrue(stop.is_file() and whiteout.is_file())
+        (whiteout.parent / "#b").write_bytes(b"synthetic extra")
+        code, result = self.cli(execute=True, continuation=True)
+        self.assertEqual((code, result["ok"]), (1, False))
+        self.assertFalse((self.state_root / history.CONTINUATION_REPORT).exists())
+
+    def test_continuation_success_preserves_old_stop_and_only_repairs_m7(self):
+        stop, whiteout = self.stage_continuation()
+        initial = stop.read_bytes()
+        before = stop.lstat()
+        code, result = self.cli(execute=True, continuation=True)
+        self.assertEqual((code, result["ok"], result["removed_all"]), (0, True, True))
+        self.assertFalse(whiteout.exists())
+        self.assertTrue(all(not path.parent.exists() for path in self.paths))
+        self.assertEqual(history.claim_identity(stop.lstat()), history.claim_identity(before))
+        self.assertEqual(stop.read_bytes(), initial)
+        records = [json.loads(row) for row in (self.state_root / history.CONTINUATION_REPORT).read_text().splitlines()]
+        self.assertEqual(len(records[0]["accepted_substitute_evidence"]), 6)
+        self.assertTrue(all(records[0]["accepted_substitute_evidence"].values()))
+        self.assertEqual([(r["attempt"], r["event"]) for r in records if r["record"] == "historical_work_event"],
+                         [("M7", "work_before_chmod"), ("M7", "chmod_applied"), ("M7", "work_after_chmod")])
+        self.assertEqual(self.cli(execute=True, continuation=True)[0], 1)
 
     def test_cli_default_preflight_and_explicit_execute(self):
         code, result = self.cli()
