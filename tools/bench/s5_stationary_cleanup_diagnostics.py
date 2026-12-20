@@ -259,7 +259,7 @@ def classify_named_game_upper(root, case_name, approved_install, install_identit
 
 
 _WORLD_TAIL = ("ArcanumModern", "world-updates")
-_PROTOTYPE = re.compile(r"[0-9]{6} - .+\.pro", re.DOTALL)
+_PROTOTYPE = re.compile(r"[0-9]{6} - .+\.pro")
 _REVISION = re.compile(r"[1-9][0-9]{0,9}")
 _LIST_LIMIT = 4096
 
@@ -357,11 +357,12 @@ def _first_refusal_metadata(fd, owning, install, start_ns, stop_ns):
             kinds[_KINDS.get(stat.S_IFMT(info.st_mode), "other")] += 1
             prototype += int(_proto_leaf(name))
             spaces += int(" " in name)
-        below_revision = (len(parts) >= 7 and tuple(parts[1:3]) == _WORLD_TAIL
-                          and _REVISION.fullmatch(parts[4]) is not None and int(parts[4]) <= 2**32 - 1)
+        in_revision = (len(parts) >= 6 and tuple(parts[1:3]) == _WORLD_TAIL
+                       and _REVISION.fullmatch(parts[4]) is not None and int(parts[4]) <= 2**32 - 1)
+        below_revision = in_revision and len(parts) >= 7
         with _metadata_dir(install, parts[1:-1]) as lower_parent:
             same = lower_parent is not None and _literal_entry(lower_parent, leaf) is not None
-        another = below_revision and _other_revision(install, parts[3], parts[4], leaf)
+        another = in_revision and _other_revision(install, parts[3], parts[4], leaf)
         if (_snapshot(_lstat(parent, leaf, ".")) != _snapshot(first)
                 or _snapshot(os.fstat(parent)) != _snapshot(parent_before)):
             raise CleanupFailure(errno.ESTALE, ".")

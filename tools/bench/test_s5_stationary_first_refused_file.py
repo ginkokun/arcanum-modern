@@ -151,6 +151,16 @@ class FirstRefusedFile(unittest.TestCase):
         (self.install / self.world / "2").symlink_to(self.protected)
         self.assertFalse(self.cli()["same_relative_entry_in_install"])
 
+    def test_revision_root_refusal_still_checks_other_revision_proto(self):
+        self.regular(self.parent.parent / self.leaf)
+        self.regular(self.install / self.world / "1/proto" / self.leaf)
+        report = self.cli()
+        self.assertFalse(report["parent_below_world_update_revision"])
+        self.assertFalse(report["parent_named_proto"])
+        self.assertTrue(report["same_file_in_other_install_revision_proto"])
+        self.assertEqual(report["depth"], 6)
+        self.assertFalse(diag._proto_leaf("123456 - One\nTwo.pro"))
+
     def test_parent_under_revision_and_mode_scope_independent(self):
         self.regular(self.parent.parent / "layer" / "proto" / self.leaf)
         report = self.cli()
