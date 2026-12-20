@@ -138,7 +138,7 @@ class ApprovedCurrentSurvey(unittest.TestCase):
         self.assertEqual(report["current_space_files"], 0)
         self.assertTrue(leaf.is_dir())
 
-    def test_deep_spaces_refused_without_independent_install_rule(self):
+    def test_deep_spaces_refused_even_with_install_match(self):
         relative = Path("modules/AuthoredModule/Save/Current/MapRoom/Secret save link")
         leaf = self.put(self.upper / relative)
         report = self.cli(expected=1)
@@ -146,8 +146,9 @@ class ApprovedCurrentSurvey(unittest.TestCase):
         self.assertEqual(report["current_space_files"], 0)
         self.assertTrue(leaf.is_file())
         self.put(self.install / relative)
-        report = self.cli()
-        self.assertEqual((report["space_entries"], report["current_space_files"]), (1, 0))
+        report = self.cli(expected=1)
+        self.assertEqual(report["refusal"]["errno"], errno.EINVAL)
+        self.assertEqual((report["space_entries"], report["current_space_files"]), (0, 0))
 
     def test_symlink_current_anchor_is_never_followed(self):
         self.put(self.current.parent, directory=True)

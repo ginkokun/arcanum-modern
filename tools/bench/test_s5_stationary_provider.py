@@ -499,12 +499,15 @@ class ProviderCopyTests(unittest.TestCase):
         upper_root = p.case / "game-upper"
         upper_root.mkdir()
         (upper_root / lower.name).write_bytes(b"authored upper")
+        current = upper_root / "modules/Arcanum/Save/Current"
+        current.mkdir(parents=True)
+        (current / "authored scratch file").write_bytes(b"authored upper scratch")
         st = install.lstat()
         p.install_identity = st.st_dev, st.st_ino
         p.reserved = True
         self.assertTrue(p.remove_owned_copy())
         count = self.state / PRIVATE_EVIDENCE / "cleanup-spaces.json"
-        self.assertEqual(json.loads(count.read_bytes()), {"space_entries": 1})
+        self.assertEqual(json.loads(count.read_bytes()), {"space_entries": 2})
         self.assertEqual(count.stat().st_mode & 0o777, 0o600)
         self.assertFalse(p.generation.exists())
         self.assertEqual(lower.read_bytes(), b"authored lower")

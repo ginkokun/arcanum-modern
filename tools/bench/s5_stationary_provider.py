@@ -30,7 +30,7 @@ from s5_stationary_podman import (
     PrivateLog, RootlessOwnedTransport, process_readonly_file_identities, verify_owned_mounts,
 )
 from s5_stationary_wire import pairs
-from s5_stationary_cleanup_diagnostics import owned_failure_record
+from s5_stationary_cleanup_diagnostics import _approved_fixture_module, owned_failure_record
 
 M9_BASE = "334063b4eba4168e0f37d64eb98de68ffe91e201"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
@@ -521,12 +521,14 @@ class DeckStationaryProvider:
             removal = self._removal_receipt()
             self._close_logs()
             if self.reserved and self.install_identity is not None:
-                # The matched-space allowance is live M9 only. Record its count
-                # durably before any backing removal; a failed write retains the copy.
+                # The reserved control can only admit direct Current scratch
+                # files in the exact manifest-pinned module. The install receipt
+                # and the owned live removal receipt are still required.
+                current_module = _approved_fixture_module(DECK_TEST_ROOT, str(self.args.fixture))
                 cleanup_owned_fixture(
                     self.generation, self.case, removal=removal,
                     approved_install=self.args.install, install_identity=self.install_identity,
-                    protected=self.args.protected,
+                    protected=self.args.protected, verified_current_module=current_module,
                     record_space_count=lambda count: self._write_private_attempt_record(
                         "cleanup-spaces.json", {"space_entries": count}),
                 )
