@@ -43,6 +43,13 @@ static unsigned visibility_mask = OF_DESTROYED | OF_OFF;
 static bool list_lock_fails, list_returns_wrong_sector;
 static int hero_offset_x, hero_offset_y;
 static int follower_total = 1;
+static int64_t sector_limit_x = 2000, sector_limit_y = 2000;
+static void sector_limits_get(int64_t* x, int64_t* y)
+{
+    *x = sector_limit_x;
+    *y = sector_limit_y;
+}
+
 
 static int64_t sector_id_from_loc(int64_t at)
 {
@@ -229,7 +236,15 @@ int main(void)
     assert(compare_endpoint(&native, window, (RouteSurveyTile){30, 31}, 0) == SURVEY_NATIVE_CHECK_EXCLUDED);
     terrain_blocked = false;
     tile_reads = 0;
-    const unsigned lists = list_reads;
+    const unsigned lists = list_reads, released = list_releases;
+    sector_limit_x = 0; /* Target sector still exists in the authored cache. */
+    assert(route_survey_native_occupancy(&native, window, (RouteSurveyTile){30, 31}) == SURVEY_NATIVE_CHECK_INVALID);
+    assert(tile_reads == 0 && list_reads == lists && list_releases == released);
+    sector_limit_x = 2000;
+    sector_limit_y = 0;
+    assert(route_survey_native_occupancy(&native, window, (RouteSurveyTile){30, 31}) == SURVEY_NATIVE_CHECK_INVALID);
+    assert(tile_reads == 0 && list_reads == lists && list_releases == released);
+    sector_limit_y = 2000;
     hero_offset_x = 1;
     assert(route_survey_native_occupancy(&native, window, (RouteSurveyTile){30, 31}) == SURVEY_NATIVE_CHECK_INVALID);
     assert(tile_reads == 0 && list_reads == lists);

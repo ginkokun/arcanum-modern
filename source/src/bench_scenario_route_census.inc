@@ -101,6 +101,12 @@ static RouteSurveyNativeCheck route_survey_native_occupancy(RouteSurveyNative* n
         return SURVEY_NATIVE_CHECK_INVALID;
     const int64_t tile = LOCATION_MAKE((int64_t)target.x, (int64_t)target.y);
     const int64_t sector = sector_id_from_loc(tile);
+    int64_t limit_x, limit_y;
+    sector_limits_get(&limit_x, &limit_y);
+    /* Cache residency alone is not the native object-list range gate.
+     * Its early out-of-range return precedes list accounting. */
+    if (SECTOR_X(sector) >= limit_x || SECTOR_Y(sector) >= limit_y)
+        return SURVEY_NATIVE_CHECK_INVALID;
     if (!native->actor || !obj_handle_is_valid(native->actor)
         || obj_field_int32_get(native->actor, OBJ_F_OFFSET_X) != 0
         || obj_field_int32_get(native->actor, OBJ_F_OFFSET_Y) != 0
