@@ -165,6 +165,7 @@ jobs:
           python3 tests/hd_slice/build.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-manifest
           python3 tests/hd_slice/export.py build/source-plan/arc-hd-export.py build/source-plan/arc-hd
           python3 -B tests/hd_slice/store_smoke.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/prepared.py build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-group
       - name: Check Classic parity and opt-in work counters without game assets
         run: |
           cmake -S source -B build/linux-x64 -DARC_HD_SLICE=OFF -DARC_BENCH=OFF

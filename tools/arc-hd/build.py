@@ -16,17 +16,102 @@ name = lambda key, n: f'images/{key}_{n}.png'
 def check(ok, reason):
     if not ok: raise ValueError(reason)
 
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+
+
+def png_header(w, h):
+    return struct.pack('>2I5B', w, h, 8, 6, 0, 0, 0)
+
+
 def png(w, h, raw):
     def chunk(tag, b):
         return struct.pack('>I', len(b)) + tag + b + struct.pack('>I', zlib.crc32(tag+b))
-    # Fixed filter 0, stored DEFLATE blocks; no host encoder heuristics or metadata.
+
+    # Stored DEFLATE blocks and fixed tags. The caller supplies scanlines with filter bytes.
     body = bytearray(b'\x78\x01')
     for i in range(0, len(raw), 65535):
         block = raw[i:i+65535]
         body += struct.pack('<BHH', i+65535 >= len(raw), len(block), 65535-len(block)) + block
     body += struct.pack('>I', zlib.adler32(raw))
-    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>2I5B', w,h,8,6,0,0,0))
-            + chunk(b'sRGB', b'\0') + chunk(b'IDAT', body) + chunk(b'IEND', b''))
+    return (PNG_SIGNATURE + chunk(b'IHDR', png_header(w, h)) + chunk(b'sRGB', b'\0')
+            + chunk(b'IDAT', body) + chunk(b'IEND', b''))
+
+
+def prepared_png(path, w, h):
+    def require(ok, reason):
+        check(ok, f'{path}: {reason}')
+
+    require(not path.is_symlink() and path.is_file(), 'missing or non-regular prepared PNG')
+    with path.open('rb') as f:
+        data = f.read((17 << 20) + 1)
+    require(len(data) <= 17 << 20, 'prepared PNG exceeds 17 MiB')
+    require(data.startswith(PNG_SIGNATURE), 'expected a PNG')
+    header, body = png_header(w, h), bytearray()
+    position, phase, tagged = len(PNG_SIGNATURE), 'header', False
+    while position < len(data):
+        require(len(data) - position >= 12, 'truncated PNG chunk')
+        n, tag = struct.unpack_from('>I4s', data, position)
+        end = position + 8 + n
+        require(end + 4 <= len(data), 'truncated PNG chunk')
+        payload = data[position + 8:end]
+        crc, = struct.unpack_from('>I', data, end)
+        require(crc == zlib.crc32(tag + payload), 'PNG checksum mismatch')
+        position = end + 4
+        if phase == 'header':
+            require(tag == b'IHDR' and payload == header,
+                    f'expected {w}×{h} non-interlaced RGBA8 PNG (exact 2×)')
+            phase = 'metadata'
+        elif tag == b'sRGB':
+            require(phase == 'metadata' and not tagged and payload in (b'\0', b'\1', b'\2', b'\3'),
+                    'invalid or duplicate sRGB chunk')
+            tagged = True
+        elif tag == b'IDAT':
+            phase = 'pixels'
+            body.extend(payload)
+        elif tag == b'IEND':
+            require(phase == 'pixels' and not payload and position == len(data), 'invalid PNG end')
+            break
+        else:
+            raise ValueError(f'{path}: unsupported PNG chunk {tag!r}; use only core PNG chunks and optional sRGB')
+    else:
+        require(False, 'missing PNG end')
+
+    # Validate the complete filtered raster without converting or resampling the pixels.
+    stride = w * 4 + 1
+    inflater = zlib.decompressobj()
+    try:
+        rows = inflater.decompress(body, stride * h + 1)
+    except zlib.error as exc:
+        raise ValueError(f'{path}: invalid PNG pixel stream') from exc
+    require(len(rows) == stride * h and inflater.eof and not inflater.unused_data
+            and not inflater.unconsumed_tail and all(f <= 4 for f in rows[::stride]),
+            'invalid PNG scanlines')
+    # The v1 loader requires an explicit sRGB tag. Untagged prepared inputs are declared sRGB.
+    return png(w, h, rows)
+
+
+def frame_entries(resource):
+    return [dict(f, palette=p) for p in resource['palettes'] for f in resource['frames']]
+
+
+def prepared_group(root, group):
+    images, directories = {}, {}
+    for resource in group:
+        for f in frame_entries(resource):
+            path = (Path(resource['art_path']) / 'rgba' / f"p{f['palette']}"
+                    / f"r{f['rotation']}" / f"{f['frame']:04d}.png")
+            check(path not in images, f'{path}: duplicate prepared tuple')
+            images[path] = [2 * n for n in f['logical_size']]
+            for item in (path, *path.parents):
+                if item.name:
+                    directories.setdefault(item.parent, set()).add(item.name)
+    # Check parents first so a redirected directory is never used to find images.
+    for rel in sorted(directories, key=lambda p: p.parts):
+        directory = root / rel
+        check(not directory.is_symlink() and directory.is_dir(), f'{directory}: missing or linked prepared directory')
+        for child in directory.iterdir():
+            check(child.name in directories[rel], f'{child}: unexpected or duplicate prepared entry')
+    return [prepared_png(root / path, *size) for path, size in images.items()]
 
 def samples(root, module, r):
     sizes = [w*h for w,h in (f['logical_size'] for f in r['frames'])]
@@ -108,9 +193,9 @@ def folder(path, create):
     if create: path.mkdir(mode=0o700, exist_ok=True)
     check(not path.is_symlink() and path.is_dir(), path)
 
-def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None):
-    check(recipe in ('nearest', 'corners', 'chart', 'editor'), 'unknown recipe')
-    groups, seen, size, count = {}, set(), 0, 0
+def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None, frames_root=None):
+    check(recipe in ('nearest', 'corners', 'chart', 'editor', 'prepared'), 'unknown recipe')
+    groups, seen, size, count, prepared = {}, set(), 0, 0, None
     picks = json.loads(read(Path(spec), 1<<20))
     check(isinstance(picks,list) and 1 <= len(picks) <= 8, 'expected 1..8 families')
     tool = dict(backend='cpu-stored-png-1', recipe=recipe, toolchain=sha(here.read_bytes()),
@@ -118,6 +203,9 @@ def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None):
     if recipe == 'editor':
         check(len(picks) == 1, 'expected one editor item')
         tool['rgba_sha256'] = sha(editor)
+    if recipe == 'prepared':
+        check(len(picks) == 1 and frames_root is not None, 'expected one prepared family and FRAMES directory')
+        tool['backend'] = 'prepared-png-1'
     for family, members in picks:
         check(isinstance(members,list) and 1 <= len(members) <= 64
               and all(isinstance(m,list) and len(m)==2 for m in members), 'bad group')
@@ -139,11 +227,15 @@ def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None):
                 size += w*h*16*len(r['palettes'])
                 count += len(r['palettes'])
         check(size <= 64<<20 and count <= 4096, 'pilot pack budget')
+        if recipe == 'prepared':
+            # Snapshot the complete validated family before touching the store.
+            prepared = prepared_group(frames_root, group)
+            tool['prepared_sha256'] = sha(encode([sha(image) for image in prepared]))
         # Storage is a local witness, not a render input. Keep full records for the final recheck.
         content = [{k:v for k,v in r.items() if k not in ('source_kind','source_location')} for r in group]
         groups[sha(encode([tool, family, content]))] = group
     counts = [[k,sum(len(r['frames'])*len(r['palettes']) for r in g)] for k,g in groups.items()]
-    return dict(tool, groups=counts), groups, size+count*16384+(16<<20)
+    return dict(tool, groups=counts), groups, size+count*16384+(16<<20), prepared
 
 def run(command, store, *args):
     store = Path(store).absolute()
@@ -151,13 +243,25 @@ def run(command, store, *args):
         version, = args
         check(re.fullmatch('[a-f0-9]{64}',version), 'bad version')
     else:
-        root, module, recipe, spec, rights = args
+        root, module, recipe, spec, *recipe_args, rights = args
         check(rights=='--owned-local' and command in ('build','verify','activate','rollback'), 'usage')
         root = Path(root).resolve()
-        check(not store.resolve().is_relative_to(root), 'store inside installation')
+        store_path = store.resolve()
+        check(not store_path.is_relative_to(root), 'store inside installation')
+        frames_root = None
+        if recipe == 'prepared':
+            check(len(recipe_args) == 1, 'expected SPEC FRAMES --owned-local for prepared recipe')
+            check(not root.is_relative_to(store_path), 'ROOT must be outside STORE')
+            frames_root = Path(recipe_args[0]).absolute()
+            real_frames = frames_root.resolve()
+            for other in (root, store_path):
+                check(not real_frames.is_relative_to(other) and not other.is_relative_to(real_frames),
+                      'FRAMES, ROOT and STORE must be separate')
+        else:
+            check(not recipe_args, 'unexpected recipe arguments')
         # The editor checks the PNG against the witnessed ART before sending straight RGBA8.
         editor = sys.stdin.buffer.read((16<<20)+1) if recipe == 'editor' else None
-        target, groups, required = plan(root, module, recipe, spec, editor)
+        target, groups, required, prepared = plan(root, module, recipe, spec, editor, frames_root=frames_root)
         version = sha(encode(target))
     folder(store, command=='build')
     if os.name != 'nt':
@@ -201,13 +305,13 @@ def run(command, store, *args):
     for key, group in groups.items():
         frames = []
         for r in group:
-            entries = [dict(f,palette=p) for p in r['palettes'] for f in r['frames']]
+            entries = frame_entries(r)
             resources.append(dict({k:r[k] for k in ('art_path','source_sha256','rotations',
                 'frames_per_rotation','fps','action_frame')}, scale=2, frames=entries))
             frames.extend(entries)
         cached = None
-        # Never substitute a cached image for actual editor input.
-        if writing and recipe != 'editor':
+        # Never substitute a cached image for actual editor or prepared input.
+        if writing and recipe not in ('editor', 'prepared'):
             for v in [version]+live:
                 previous = json.loads(read(store/(v+'.json')))
                 check(sha(encode(previous['target']))==v, 'cache receipt mismatch')
@@ -221,7 +325,7 @@ def run(command, store, *args):
                     cached = (read(path,17<<20) for path in paths)
                     print('reuse',key,file=sys.stderr)
                     break
-        images = cached or render(root,module,group,recipe,editor)
+        images = prepared if prepared is not None else (cached or render(root,module,group,recipe,editor))
         for i,(frame,data) in enumerate(zip(frames,images,strict=True)):
             image = name(key,i)
             if writing and (cached is None or v!=version):
@@ -244,9 +348,19 @@ def run(command, store, *args):
             check(n<=65536 and (p.name in expected or p.name.casefold() not in expected),p)
     if command in ('activate','rollback') and live[:1]!=[version]:
         check(command!='rollback' or live[1:]==[version], 'not previous version')
-        check((target,groups)==plan(root,module,recipe,spec,editor)[:2], 'source changed during verification')
+        fresh = plan(root, module, recipe, spec, editor, frames_root=frames_root)
+        check((target, groups) == fresh[:2], 'source or prepared PNG changed during verification'
+              if frames_root else 'source changed during verification')
         write(active,encode([version]+live[:1]))
     print(version)
 
 if __name__ == '__main__':
-    run(*sys.argv[1:])
+    argv = sys.argv[1:]
+    if len(argv) > 4 and argv[4] == 'prepared':
+        try:
+            run(*argv)
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            print(f'arc-hd prepared: {exc}', file=sys.stderr)
+            sys.exit(1)
+    else:
+        run(*argv)

@@ -28,7 +28,12 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 #include "sequence_probe.inc"
 
 #include "budget_probe.inc"
+
+/* The prepared pack also uses CHECK from static_probe.inc. */
+#include "prepared_probe.inc"
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "prepared"))
+        return prepared_probe();
     if (argc == 2) return family(argv[1]);
     if (argc == 3 && !strcmp(argv[1],"store")) return store_smoke(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "sequence")) {
