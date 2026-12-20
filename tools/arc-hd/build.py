@@ -346,6 +346,9 @@ def run(command, store, *args):
         write(receipt,encode(dict(target=target, hashes={})))
     journal = json.loads(read(receipt))
     check(sha(encode(journal['target']))==version, 'receipt mismatch')
+    if command != 'uninstall' and prepared is not None:
+        check(type(journal.get('hashes')) is dict and len(groups) == 1
+              and len(prepared) == target['groups'][0][1], 'prepared receipt or group mismatch')
     folder(pack,writing)
     folder(pack/'images',writing)
     if command=='uninstall':
@@ -371,8 +374,6 @@ def run(command, store, *args):
                 'frames_per_rotation','fps','action_frame')}, scale=2, frames=entries))
             frames.extend(entries)
         if prepared is not None:
-            check(len(prepared) == len(frames) and type(journal.get('hashes')) is dict,
-                  'prepared receipt or group mismatch')
             digests = reuse_prepared(pack, key, prepared, journal['hashes'].get(key))
             if digests is None:
                 # The active pointer contains both protected versions. Never

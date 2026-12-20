@@ -257,6 +257,18 @@ def resume(root, builder):
     version = run(encode=32)
     assert not (store/'active').exists()
     before = tree_bytes(store)
+    malformed = root/'malformed-receipt'
+    malformed.mkdir()
+    (malformed/'.arc-hd-store').touch()
+    receipt_name = version + '.json'
+    for malformed_hashes in ([], None, 'not a mapping'):
+        bad_receipt = json.loads(before[Path(receipt_name)])
+        bad_receipt['hashes'] = malformed_hashes
+        (malformed/receipt_name).write_text(json.dumps(bad_receipt))
+        unchanged = tree_bytes(malformed)
+        run(target=malformed, writes=[], fail='prepared receipt')
+        assert not (malformed/version).exists(), 'invalid receipt created an unmanaged version folder'
+        assert tree_bytes(malformed) == unchanged
     assert run(writes=[]) == version  # A complete inactive pack is verified, not rewritten.
     sample.write_bytes(png(2, 7, 1, compression=0))
     assert sample.read_bytes() != valid
