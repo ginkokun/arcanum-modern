@@ -172,6 +172,10 @@ void object_list_copy(ObjectList* dst, ObjectList* src);
 void object_drop(int64_t obj, int64_t loc);
 void object_pickup(int64_t item_obj, int64_t parent_obj);
 bool object_script_execute(int64_t triggerer_obj, int64_t attachee_obj, int64_t extra_obj, int a4, int a5);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool object_bench_survey_begin(void);
+bool object_bench_survey_end(uint64_t* calls);
+#endif
 int64_t object_dist(int64_t a, int64_t b);
 int object_rot(int64_t a, int64_t b);
 void object_examine(int64_t obj, int64_t pc_obj, char* buffer);

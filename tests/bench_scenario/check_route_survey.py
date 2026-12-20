@@ -97,14 +97,7 @@ static void test_window(void)
     assert(route_survey_window((RouteSurveyTile){1, 10}, (RouteSurveyTile){2, 10}, 200, &window));
     assert(!route_survey_window_resident(window, resident, &ready));
 
-    const int64_t ids[] = {101, 105}, different[] = {101, 106};
-    const uint64_t before[] = {5, 6, 8}, loaded[] = {6, 6, 8}, evicted[] = {5, 7, 8}, wrote[] = {5, 6, 9};
-    assert(route_survey_cache_unchanged(ids, 2, before, ids, 2, before));
-    assert(!route_survey_cache_unchanged(ids, 2, before, different, 2, before));
-    assert(!route_survey_cache_unchanged(ids, 2, before, ids, 1, before));
-    assert(!route_survey_cache_unchanged(ids, 2, before, ids, 2, loaded));
-    assert(!route_survey_cache_unchanged(ids, 2, before, ids, 2, evicted));
-    assert(!route_survey_cache_unchanged(ids, 2, before, ids, 2, wrote));
+    const uint64_t before[] = {5, 6, 8};
     uint64_t delta[3] = {13, 14, 15};
     const uint64_t later[] = {7, 6, 9}, regressed[] = {7, 5, 9};
     assert(!route_walk_sector_delta(before, regressed, delta));

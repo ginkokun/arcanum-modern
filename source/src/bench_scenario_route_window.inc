@@ -66,20 +66,6 @@ static bool route_survey_window_matches(RouteSurveyWindow window, int observed_x
         || (observed_x == window.width && observed_y == window.height);
 }
 
-static bool route_survey_cache_unchanged(const int64_t* before, unsigned before_count,
-    const uint64_t before_counters[3], const int64_t* after, unsigned after_count,
-    const uint64_t after_counters[3])
-{
-    if (before_count != after_count) return false;
-    for (unsigned i = 0; i < 3; ++i) {
-        if (before_counters[i] != after_counters[i]) return false;
-    }
-    for (unsigned i = 0; i < before_count; ++i) {
-        if (before[i] != after[i]) return false;
-    }
-    return true;
-}
-
 static void route_survey_centered_origin(RouteSurveyTile tile, int logical_w, int logical_h,
     int64_t* x, int64_t* y)
 {

@@ -3918,9 +3918,40 @@ void object_pickup(int64_t item_obj, int64_t parent_obj)
     object_iso_invalidate_rect(&rect);
 }
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+static _Thread_local bool object_bench_survey_active;
+static _Thread_local uint64_t object_bench_survey_calls;
+
+bool object_bench_survey_begin(void)
+{
+    if (object_bench_survey_active) return false;
+    object_bench_survey_calls = 0;
+    object_bench_survey_active = true;
+    return true;
+}
+
+bool object_bench_survey_end(uint64_t* calls)
+{
+    if (!object_bench_survey_active) return false;
+    object_bench_survey_active = false;
+    if (!calls) return false;
+    *calls = object_bench_survey_calls;
+    return true;
+}
+
+static void object_bench_survey_observe(void)
+{
+    if (object_bench_survey_active && object_bench_survey_calls != UINT64_MAX)
+        ++object_bench_survey_calls;
+}
+#endif
+
 // 0x441980
 bool object_script_execute(int64_t triggerer_obj, int64_t attachee_obj, int64_t extra_obj, int attachment_point, int line)
 {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    object_bench_survey_observe();
+#endif
     Script scr;
     Script scr_before;
     ScriptInvocation invocation;
