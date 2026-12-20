@@ -562,6 +562,18 @@ class ProviderCopyTests(unittest.TestCase):
         self.assertFalse(p.generation.exists())
         self.assertEqual(lower.read_bytes(), b"authored lower")
 
+    def test_reserved_cleanup_refuses_without_verified_install_identity(self):
+        p = self.p
+        p.reserved = True
+        self.assertIsNone(p.install_identity)
+        with patch("s5_stationary_provider.cleanup_owned_fixture") as cleanup:
+            with self.assertRaises(Blocked):
+                p.remove_owned_copy()
+            cleanup.assert_not_called()
+        self.assertTrue(p.case.is_dir())
+        evidence = self.state / PRIVATE_EVIDENCE / "cleanup-failure.json"
+        self.assertTrue(evidence.is_file())
+
     def test_added_outsider_wrong_package_time_failed_conflict_keep_evidence(self):
         p = self.p
         world = p.case / "modules/Arcanum/WorldUpdates"

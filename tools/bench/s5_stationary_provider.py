@@ -520,7 +520,8 @@ class DeckStationaryProvider:
         try:
             removal = self._removal_receipt()
             self._close_logs()
-            if self.reserved and self.install_identity is not None:
+            if self.reserved:
+                require(self.install_identity is not None)
                 # The reserved control can only admit direct Current scratch
                 # files in the exact manifest-pinned module. The install receipt
                 # and the owned live removal receipt are still required.
