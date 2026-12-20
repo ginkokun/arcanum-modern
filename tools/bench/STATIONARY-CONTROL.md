@@ -236,3 +236,26 @@ first refusal. Counts are only a bounded observed prefix on refusal and exclude
 children of any mode-000 work directory. Its stdout is private; report only
 numeric counts, fixed kinds, owner match and verdict outside the device. This
 command is not a removal entry or evidence of game/route acceptance.
+
+### Classify names immediately under a retained game-upper
+
+This separate diagnostics checkout does not rebind the stationary launch.
+Use one explicitly recorded M4, M7, or retained M8 case and the exact approved
+overlay lower install from that run's private admission. Independently confirm
+its device and inode locally; do not substitute the protected player install
+or a different copy. Supply its canonical, no-symlink path and identity:
+
+```sh
+python3 -B tools/bench/s5_stationary_cleanup_diagnostics.py GENERATION/positive \
+  --classify-game-upper --approved-install-root APPROVED_LOWER_INSTALL \
+  --install-identity DEV:INO
+```
+
+The classifier opens only directories, lists `game-upper` once without
+descent, and reads no-follow metadata for each immediate entry. For a rejected
+name only, it also checks the identical immediate name under the pinned lower
+install (a symlink there counts as present; its target is not followed).
+The JSON contains counts, fixed classes, and a set of individual ASCII
+punctuation characters from the fixed rejected class. A name can contribute to
+multiple character classes. It contains no names, name fragments, hashes,
+individual sizes, or numeric owners. No cleanup or launch is performed.
