@@ -137,6 +137,14 @@ class MountinfoTests(unittest.TestCase):
                 self.rows[3] = original.replace(old, new)
                 self.refused()
 
+    def test_tmpfs_requires_kernel_filesystem_type(self):
+        self.rows[3] = self.rows[3].replace("- tmpfs tmpfs ", "- ramfs tmpfs ")
+        self.refused()
+
+    def test_tmpfs_requires_reported_kernel_size(self):
+        self.rows[3] = self.rows[3].replace(",size=16384k", "")
+        self.refused()
+
     def test_tmpfs_exact_size_units(self):
         normal = self.rows[3]
         for size in ("16777216", "16384k", "16384K", "16m", "16M"):
