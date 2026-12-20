@@ -19,9 +19,10 @@ class MountinfoTests(unittest.TestCase):
         self.run.mkdir()
         (self.run / "game-upper").mkdir()
         (self.run / "game-work").mkdir()
+        (self.run / "modules").mkdir()
         self.install = self.run.parent / "install with space"
         self.install.mkdir()
-        self.runtime = {"/proc": ("proc", "proc"), "/dev/zero": ("devtmpfs", "dev")}
+        self.runtime = {"/proc": ("proc", "proc", "/"), "/dev/zero": ("devtmpfs", "dev", "/zero")}
         self.rows = [
             "19 11 0:42 / / ro,relatime - overlay overlay rw",
             ("20 19 0:43 / /game rw,relatime - overlay overlay "
@@ -35,6 +36,8 @@ class MountinfoTests(unittest.TestCase):
         ]
 
     def check(self, table=None, **options):
+        own = (self.run / "modules").lstat()
+        options.setdefault("modules_identity", (own.st_dev, own.st_ino))
         verify_mountinfo("\n".join(self.rows) if table is None else table,
                          run=self.run, install=self.install,
                          runtime_writable=self.runtime, **options)
@@ -69,6 +72,23 @@ class MountinfoTests(unittest.TestCase):
     def test_runtime_identity_must_match(self):
         self.rows[-2] = self.rows[-2].replace("devtmpfs dev", "devtmpfs other")
         self.refused()
+
+    def test_runtime_root_must_match(self):
+        self.rows[-2] = self.rows[-2].replace("/zero /dev/zero", "/different /dev/zero")
+        self.refused()
+
+    def test_modules_mount_identity_must_match(self):
+        own = (self.run / "modules").lstat()
+        self.refused(modules_identity=(own.st_dev + 1, own.st_ino))
+        self.refused(modules_identity=(own.st_dev, own.st_ino + 1))
+
+    def test_modules_root_cannot_be_a_symlink(self):
+        other = self.run.parent / "other-modules"
+        other.mkdir()
+        (self.run / "modules").rmdir()
+        (self.run / "modules").symlink_to(other, target_is_directory=True)
+        same = other.stat()
+        self.refused(modules_identity=(same.st_dev, same.st_ino))
 
     def test_userspace_overlay(self):
         self.rows[1] = self.rows[1].replace("- overlay overlay", "- fuse-overlayfs overlay")

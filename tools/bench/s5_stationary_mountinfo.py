@@ -86,19 +86,27 @@ def owned_directory(path, uid):
         require(path.is_absolute() and path.resolve(strict=True) == path)
         entry = path.lstat()
         require(stat.S_ISDIR(entry.st_mode) and entry.st_uid == uid)
+        return entry
     except (OSError, RuntimeError) as err:
         raise Blocked(Result.PREFLIGHT) from err
 
 
 def verify_mountinfo(table: str, *, run: Path, install: Path,
-                     runtime_writable: Mapping[str, tuple[str, str]],
-                     uid: int | None = None) -> None:
-    """Reject without positive kernel evidence; never infer backing from :O."""
+                     runtime_writable: Mapping[str, tuple[str, str, str]],
+                     modules_identity: tuple[int, int], uid: int | None = None) -> None:
+    """Require kernel evidence and the bound PID's no-symlink modules identity.
+
+    The transport supplies the container-side device and inode separately.
+    """
     rows = mount_rows(table)
     uid = os.getuid() if uid is None else uid
     upper, work = run / "game-upper", run / "game-work"
     for path in (run, upper, work):
         owned_directory(path, uid)
+    modules_entry = owned_directory(run / "modules", uid)
+    require(type(modules_identity) is tuple and len(modules_identity) == 2
+            and all(type(part) is int for part in modules_identity)
+            and modules_identity == (modules_entry.st_dev, modules_entry.st_ino))
     require(install.is_absolute())
 
     by_target = {}
@@ -125,4 +133,4 @@ def verify_mountinfo(table: str, *, run: Path, install: Path,
         if not row.writable or row.target in {"/game", "/private/modules", "/tmp"}:
             continue
         require(len(by_target[row.target]) == 1)
-        require(runtime_writable.get(row.target) == (row.fs, row.source))
+        require(runtime_writable.get(row.target) == (row.fs, row.source, row.root))
