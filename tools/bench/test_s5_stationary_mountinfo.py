@@ -1,0 +1,108 @@
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from s5_stationary import Blocked, Result
+from s5_stationary_mountinfo import verify_mountinfo
+
+
+def escape(path):
+    return str(path).replace("\\", r"\134").replace(" ", r"\040")
+
+
+class MountinfoTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.run = Path(self.temp.name).resolve() / "with space"
+        self.run.mkdir()
+        (self.run / "game-upper").mkdir()
+        (self.run / "game-work").mkdir()
+        self.install = self.run.parent / "install with space"
+        self.install.mkdir()
+        self.runtime = {"/proc": ("proc", "proc"), "/dev/zero": ("devtmpfs", "dev")}
+        self.rows = [
+            "19 11 0:42 / / ro,relatime - overlay overlay rw",
+            ("20 19 0:43 / /game rw,relatime - overlay overlay "
+             f"rw,lowerdir={escape(self.install)},upperdir={escape(self.run/'game-upper')},"
+             f"workdir={escape(self.run/'game-work')}"),
+            "21 19 8:1 /scratch/modules /private/modules rw,relatime - ext4 /dev/sda1 rw",
+            "22 19 0:45 / /tmp rw,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw,size=16384k",
+            "23 19 0:46 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw",
+            "24 19 0:47 /zero /dev/zero rw,nosuid - devtmpfs dev rw",
+            "25 19 8:1 /scratch/store /store ro,relatime - ext4 /dev/sda1 rw",
+        ]
+
+    def check(self, table=None, **options):
+        verify_mountinfo("\n".join(self.rows) if table is None else table,
+                         run=self.run, install=self.install,
+                         runtime_writable=self.runtime, **options)
+
+    def refused(self, table=None, **options):
+        with self.assertRaises(Blocked) as blocked:
+            self.check(table, **options)
+        self.assertEqual(blocked.exception.args, (Result.PREFLIGHT,))
+
+    def test_correct_table_and_escaped_spaces(self):
+        self.check()
+
+    def test_overlay_paths_are_exact_options(self):
+        valid = self.rows[1]
+        for key in ("lowerdir", "upperdir", "workdir"):
+            for value in ("", f"{key}=/elsewhere"):
+                with self.subTest(key=key, value=value):
+                    parts = valid.split(",")
+                    self.rows[1] = ",".join(value if entry.startswith(key+"=") else entry
+                                            for entry in parts
+                                            if value or not entry.startswith(key+"="))
+                    self.refused()
+
+    def test_duplicate_game_mount(self):
+        self.rows.append(self.rows[1].replace("20 ", "26 ", 1))
+        self.refused()
+
+    def test_extra_writable_bind(self):
+        self.rows[-1] = self.rows[-1].replace("ro,relatime", "rw,relatime")
+        self.refused()
+
+    def test_runtime_identity_must_match(self):
+        self.rows[-2] = self.rows[-2].replace("devtmpfs dev", "devtmpfs other")
+        self.refused()
+
+    def test_userspace_overlay(self):
+        self.rows[1] = self.rows[1].replace("- overlay overlay", "- fuse-overlayfs overlay")
+        self.refused()
+
+    def test_root_must_be_readonly(self):
+        self.rows[0] = self.rows[0].replace("ro,relatime", "rw,relatime")
+        self.refused()
+
+    def test_owned_directory_not_symlink(self):
+        replacement = self.run.parent / "elsewhere"
+        replacement.mkdir()
+        (self.run / "game-upper").rmdir()
+        (self.run / "game-upper").symlink_to(replacement, target_is_directory=True)
+        self.refused()
+
+    def test_owned_directory_owner_must_match(self):
+        self.refused(uid=os.getuid()+1)
+
+    def test_tmpfs_protection_and_size(self):
+        original = self.rows[3]
+        for old, new in ((",noexec", ""), (",nosuid", ""), (",nodev", ""),
+                         ("16384k", "32768k"), ("tmpfs tmpfs", "tmpfs unknown")):
+            with self.subTest(old=old):
+                self.rows[3] = original.replace(old, new)
+                self.refused()
+
+    def test_missing_or_malformed_table_and_option(self):
+        for table in ("", "19 11 0:42 / / ro", "\n".join(self.rows)+"\n ",
+                      "\n".join(self.rows).replace("16384k", r"\junk"),
+                      "\n".join(self.rows).replace("16384k", "16384k,size=16384k")):
+            with self.subTest(table=table):
+                self.refused(table)
+
+
+if __name__ == "__main__":
+    unittest.main()
