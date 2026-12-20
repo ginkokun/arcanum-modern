@@ -52,7 +52,6 @@ typedef enum {
 
 typedef bool (*RouteSurveyDoors)(RouteSurveyBox box, void* context);
 typedef bool (*RouteSurveyCamera)(RouteSurveyTile target, void* context);
-typedef bool (*RouteSurveyReplan)(RouteSurveyTile tile, RouteSurveyBox* box, void* context);
 typedef RouteSurveyPreview (*RouteSurveyWindowPreview)(RouteSurveyTile target,
     RouteSurveyTile steps[ROUTE_SURVEY_PATH_LIMIT], unsigned* count, int* observed_width,
     int* observed_height, void* context);
@@ -62,7 +61,6 @@ typedef struct {
     RouteSurveyDoors doors;
     RouteSurveyCamera camera;
     RouteSurveyWindowPreview preview;
-    RouteSurveyReplan replan;
     void* context;
 } RouteSurveyCallbacks;
 
@@ -73,8 +71,7 @@ static RouteSurveyProof route_survey_candidate_proof(RouteSurveyTile start, Rout
     if (!callbacks || !reasons || !steps_count) return ROUTE_GATE_INVALID;
     *steps_count = 0;
     if (creature_count > ROUTE_SURVEY_CREATURE_LIMIT || (creature_count && !creatures)
-        || !callbacks->resident || !callbacks->doors || !callbacks->camera || !callbacks->preview
-        || !callbacks->replan) return ROUTE_GATE_INVALID;
+        || !callbacks->resident || !callbacks->doors || !callbacks->camera || !callbacks->preview) return ROUTE_GATE_INVALID;
 
     void* context = callbacks->context;
     if (!route_survey_window_resident(window, callbacks->resident, context)) {
@@ -90,8 +87,8 @@ static RouteSurveyProof route_survey_candidate_proof(RouteSurveyTile start, Rout
         return ROUTE_GATE_EXCLUDED;
     }
 
-    /* Later replans are not yet knowable. This first proof covers only the
-     * initial preview, never authorization to move on a best-so-far result. */
+    /* §12 confines this proof to the survey. Native walk/replans are
+     * separately observed, not pre-authorized by a guessed future grid. */
     RouteSurveyTile steps[ROUTE_SURVEY_PATH_LIMIT];
     unsigned count = 0;
     int width = 0, height = 0;
@@ -119,26 +116,6 @@ static RouteSurveyProof route_survey_candidate_proof(RouteSurveyTile start, Rout
         return ROUTE_GATE_EXCLUDED;
     }
 
-    /* Complete union with the initial window, checking each sub-box before
-     * any contents are inspected. Repeated overlaps are harmless. */
-    for (unsigned i = 0; i <= count; ++i) {
-        RouteSurveyTile at = i ? steps[i - 1] : start;
-        RouteSurveyBox box;
-        if (!callbacks->replan(at, &box, context) || box.left > at.x || box.right < at.x
-            || box.top > at.y || box.bottom < at.y
-            || box.left < (int64_t)at.x - ROUTE_SURVEY_PATH_LIMIT
-            || box.right > (int64_t)at.x + ROUTE_SURVEY_PATH_LIMIT
-            || box.top < (int64_t)at.y - ROUTE_SURVEY_PATH_LIMIT
-            || box.bottom > (int64_t)at.y + ROUTE_SURVEY_PATH_LIMIT) return ROUTE_GATE_INVALID;
-        if (!route_survey_box_resident(box, callbacks->resident, context)) {
-            ++reasons->not_resident;
-            return ROUTE_GATE_EXCLUDED;
-        }
-        if (!callbacks->doors(box, context)) {
-            ++reasons->door_script_possible;
-            return ROUTE_GATE_EXCLUDED;
-        }
-    }
     *steps_count = count;
     return ROUTE_GATE_ADMITTED;
 }

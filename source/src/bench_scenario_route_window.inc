@@ -97,3 +97,12 @@ static bool route_survey_camera_selfcheck(RouteSurveyTile seed, int logical_w, i
     route_survey_centered_origin(seed, logical_w, logical_h, &x, &y);
     return x == loaded_x && y == loaded_y;
 }
+
+static bool route_walk_sector_delta(const uint64_t before[3], const uint64_t after[3], uint64_t delta[3])
+{
+    for (unsigned i = 0; i < 3; ++i) {
+        if (after[i] < before[i]) return false;
+    }
+    for (unsigned i = 0; i < 3; ++i) delta[i] = after[i] - before[i];
+    return true;
+}

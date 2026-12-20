@@ -105,6 +105,12 @@ static void test_window(void)
     assert(!route_survey_cache_unchanged(ids, 2, before, ids, 2, loaded));
     assert(!route_survey_cache_unchanged(ids, 2, before, ids, 2, evicted));
     assert(!route_survey_cache_unchanged(ids, 2, before, ids, 2, wrote));
+    uint64_t delta[3] = {13, 14, 15};
+    const uint64_t later[] = {7, 6, 9}, regressed[] = {7, 5, 9};
+    assert(!route_walk_sector_delta(before, regressed, delta));
+    assert(delta[0] == 13 && delta[1] == 14 && delta[2] == 15);
+    assert(route_walk_sector_delta(before, later, delta));
+    assert(delta[0] == 2 && delta[1] == 0 && delta[2] == 1);
 }
 
 static void test_camera(void)
@@ -123,9 +129,9 @@ static void test_camera(void)
 
 typedef struct {
     unsigned reads, scripted, unknown;
-    unsigned previews, door_checks, camera_checks, replans;
-    bool initial_unresident, late_unresident, bad_camera, initial_door, late_door;
-    bool timing, mismatch, invalid_replan;
+    unsigned previews, door_checks, camera_checks;
+    bool initial_unresident, bad_camera, initial_door;
+    bool timing, mismatch;
 } GateFixture;
 
 static bool fixture_attachment(unsigned i, bool* attached, void* opaque)
@@ -140,14 +146,16 @@ static bool fixture_attachment(unsigned i, bool* attached, void* opaque)
 static bool gate_resident(int64_t x, int64_t y, void* opaque)
 {
     GateFixture* f = opaque;
+    (void)x;
     (void)y;
-    return !f->initial_unresident && (!f->late_unresident || x != 3);
+    return !f->initial_unresident;
 }
 static bool gate_doors(RouteSurveyBox box, void* opaque)
 {
     GateFixture* f = opaque;
     ++f->door_checks;
-    return !f->initial_door && (!f->late_door || box.right < 192);
+    (void)box;
+    return !f->initial_door;
 }
 static bool gate_camera(RouteSurveyTile t, void* opaque)
 {
@@ -168,16 +176,6 @@ static RouteSurveyPreview gate_preview(RouteSurveyTile target, RouteSurveyTile s
     steps[0] = target;
     return ROUTE_SURVEY_COMPLETE_PATH;
 }
-static bool gate_replan(RouteSurveyTile at, RouteSurveyBox* box, void* opaque)
-{
-    GateFixture* f = opaque;
-    ++f->replans;
-    if (f->invalid_replan) return false;
-    /* This is an authored later window, not a claim about a stock width. */
-    *box = (RouteSurveyBox){at.x - 1, at.y, at.x == 127 ? 192 : at.x + 1, at.y};
-    return true;
-}
-
 static void test_gates(void)
 {
     GateFixture f = {.scripted = ROUTE_SURVEY_ATTACHMENTS, .unknown = ROUTE_SURVEY_ATTACHMENTS};
@@ -199,7 +197,7 @@ static void test_gates(void)
     RouteSurveyWindow window;
     RouteSurveyTile start = {126, 120}, target = {127, 120};
     assert(route_survey_window(start, target, 200, &window));
-    RouteSurveyCallbacks callbacks = {gate_resident, gate_doors, gate_camera, gate_preview, gate_replan, &f};
+    RouteSurveyCallbacks callbacks = {gate_resident, gate_doors, gate_camera, gate_preview, &f};
     RouteSurveyReasons reasons = {0};
     unsigned steps = 123;
 #define PROVE() route_survey_candidate_proof(start, target, window, NULL, 0, &callbacks, &reasons, &steps)
@@ -210,23 +208,17 @@ static void test_gates(void)
     f = (GateFixture){.bad_camera = true};
     assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 0 && f.door_checks == 1);
     f = (GateFixture){.timing = true};
-    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 1 && f.replans == 0);
+    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 1);
     f = (GateFixture){.mismatch = true};
-    assert(PROVE() == ROUTE_GATE_WINDOW_MISMATCH && f.previews == 1 && f.replans == 0);
-    f = (GateFixture){.late_door = true};
-    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 1 && f.replans == 2 && steps == 0);
-    f = (GateFixture){.late_unresident = true};
-    assert(PROVE() == ROUTE_GATE_EXCLUDED && f.previews == 1 && f.replans == 2 && f.door_checks == 2);
-    f = (GateFixture){.invalid_replan = true};
-    assert(PROVE() == ROUTE_GATE_INVALID && f.previews == 1 && f.replans == 1 && steps == 0);
+    assert(PROVE() == ROUTE_GATE_WINDOW_MISMATCH && f.previews == 1);
     f = (GateFixture){0};
     RouteSurveyTile doorless_creature = {136, 120};
     assert(route_survey_candidate_proof(start, target, window, &doorless_creature, 1, &callbacks,
-        &reasons, &steps) == ROUTE_GATE_EXCLUDED && f.previews == 1 && f.replans == 0);
+        &reasons, &steps) == ROUTE_GATE_EXCLUDED && f.previews == 1);
     f = (GateFixture){0};
-    assert(PROVE() == ROUTE_GATE_ADMITTED && steps == 1 && f.replans == 2 && f.door_checks == 3);
+    assert(PROVE() == ROUTE_GATE_ADMITTED && steps == 1 && f.door_checks == 1);
 #undef PROVE
-    assert(reasons.not_resident == 2 && reasons.door_script_possible == 2
+    assert(reasons.not_resident == 1 && reasons.door_script_possible == 1
         && reasons.camera_unproven == 1 && reasons.time_budget == 1 && reasons.clearance == 1);
 }
 
@@ -349,8 +341,76 @@ int main(void)
 }
 """
 
+script_source = (ROOT / "source/src/game/script.c").read_text(encoding="utf-8")
+script_observer = script_source.split(
+    '#ifdef ARC_BENCH_SCENARIO_LINUX\n#include "bench_scenario_route_observe.inc"', 1
+)[1].split("#endif", 1)[0]
+SCRIPT_FIXTURE = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "bench_scenario_route_observe.inc"
+
+enum { SAP_CRITICAL_MISS = 35, OBJ_HANDLE_NULL = 0, OBJ_F_TYPE = 1,
+    OBJ_TYPE_PORTAL = 5, OBJ_TYPE_NPC = 6, OBJ_TYPE_PC = 7 };
+typedef struct { int attachment_point; int64_t triggerer_obj, attachee_obj; } ScriptInvocation;
+
+static unsigned lookups;
+static bool obj_handle_is_valid(int64_t obj) { return obj >= 1 && obj <= 9; }
+static int obj_field_int32_get(int64_t obj, int field)
+{
+    assert(field == OBJ_F_TYPE);
+    ++lookups;
+    return (int)obj;
+}
+static bool obj_type_is_critter(int type) { return type == OBJ_TYPE_PC || type == OBJ_TYPE_NPC; }
+""" + script_observer + r"""
+static void call(int attachment, int64_t triggerer, int64_t attachee)
+{
+    ScriptInvocation invocation = {attachment, triggerer, attachee};
+    script_bench_route_observe(&invocation);
+}
+
+int main(void)
+{
+    uint32_t rows[36][3] = {0};
+    call(3, 7, 5); /* Outside the walk. */
+    assert(lookups == 0);
+    assert(!script_bench_route_begin(0));
+    assert(script_bench_route_begin(7));
+    assert(!script_bench_route_begin(8));
+    call(3, 6, 5); /* Non-hero trigger. */
+    call(3, 7, 7); /* Hero talking to itself. */
+    assert(lookups == 0);
+    call(3, 7, 5); /* Portal. */
+    call(9, 7, 6); /* Critter. */
+    call(1, 7, 0); /* Tile, no object attachee: not included. */
+    call(1, 7, 8); /* Other object. */
+    assert(lookups == 3);
+    assert(script_bench_route_finish(rows));
+    assert(rows[3][0] == 1 && rows[9][1] == 1 && rows[1][2] == 1);
+    assert(!script_bench_route_finish(rows));
+    call(3, 7, 5);
+    assert(lookups == 3);
+
+    assert(script_bench_route_begin(7));
+    call(1, 7, 99); /* Stale handle: no unsafe field read, incomplete evidence. */
+    assert(!script_bench_route_finish(rows) && lookups == 3);
+    assert(script_bench_route_begin(7));
+    call(36, 7, 8);
+    assert(!script_bench_route_finish(rows));
+    assert(script_bench_route_begin(7));
+    script_route_observer.scripts[35][ROUTE_WALK_OTHER] = UINT32_MAX;
+    call(35, 7, 8);
+    assert(!script_bench_route_finish(rows) && rows[35][ROUTE_WALK_OTHER] == UINT32_MAX);
+    return 0;
+}
+"""
+
 with tempfile.TemporaryDirectory() as work:
-    for name, authored in (("route_survey", HARNESS), ("sector_accessor", SECTOR_FIXTURE)):
+    for name, authored in (("route_survey", HARNESS), ("sector_accessor", SECTOR_FIXTURE),
+                           ("script_observer", SCRIPT_FIXTURE)):
         src = Path(work) / (name + ".c")
         exe = Path(work) / name
         src.write_text(authored, encoding="ascii")
@@ -359,4 +419,4 @@ with tempfile.TemporaryDirectory() as work:
              "-I", ROOT / "source/src", src, "-o", exe], check=True,
         )
         subprocess.run([exe], check=True)
-print("route survey policy, window, camera projection and sector accessor passed")
+print("route survey policy, window, camera projection, sector accessor and passive walk observer passed")
