@@ -34,7 +34,7 @@ from s5_stationary_podman import (
 from s5_stationary_wire import pairs
 from s5_stationary_cleanup_diagnostics import _approved_fixture_module, owned_failure_record
 
-M12_BASE = "ff836de0b817cddb3260fcd64b94faaf12b8ac41"
+M12_BASE = "f34cb5fca428e286877afdfe62f65c544ec6b06e"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
 ADMISSION = ".s5-stationary-m12-approval.json"
 PRIVATE_EVIDENCE = ".s5-stationary-m12-private"
@@ -310,8 +310,9 @@ class DeckStationaryProvider:
 
     def _verify_display(self, timeout=3):
         require(timeout > 0 and deck.connection() == self.conn)
-        require_display(self.conn, self.approval["refresh"], timeout=timeout)
+        warning = require_display(self.conn, self.approval["refresh"], timeout=timeout)
         require(deck.connection() == self.conn)
+        self.safe_facts["xwayland_warning"] = self.safe_facts.get("xwayland_warning", False) or warning
 
     def _idle(self):
         guard.check_containers(deck.IMAGE)
@@ -373,7 +374,7 @@ class DeckStationaryProvider:
     def _verify_revision(self):
         # The final merge SHA cannot be embedded in the code it identifies.
         # The separately reviewed local approval pins that SHA and the PR
-        # head/tree; tracked code pins the first parent to the exact #119 merge.
+        # head/tree; tracked code pins the first parent to the exact #120 merge.
         a = self.approval
         approved_build(deck, self.engine, a["m12"], a["m12"], a["tree"], a["tree"], ancestry=M12_BASE)
         git = ("git", "--no-replace-objects", "-C", str(self.engine))
@@ -449,7 +450,7 @@ class DeckStationaryProvider:
         self.first = self.manifests()
         require(self.first.source == self.first.copy == original
                 and self.first.live == self.live_before)
-        self.safe_facts = {"m12": a["m12"], "tree": a["tree"], "sdk_image_id": a["image_id"],
+        self.safe_facts |= {"m12": a["m12"], "tree": a["tree"], "sdk_image_id": a["image_id"],
                            "binary_sha256": a["binary_sha256"], "zip_sha256": a["zip_sha256"],
                            "store_sha256": a["store_sha256"],
                            "pack_manifest_sha256": a["pack_manifest_sha256"],

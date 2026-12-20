@@ -21,6 +21,7 @@ GOOD = HEAD + (
 TWO_OUTPUTS = GOOD.replace(b"eDP-1 connected (", b"eDP-1 connected 1280x800+0+0 (").replace(
     b"60.00+   40.00", b"60.00*+  40.00")
 CONNECTION = (":1.0", "/tmp/.X11-unix/X1", "/approved/Xauthority", (1, 2, 3))
+WARNING = b"WARNING: running xrandr against an Xwayland server. See the xrandr man page for details.\n"
 
 
 class DisplayTests(unittest.TestCase):
@@ -65,6 +66,32 @@ class DisplayTests(unittest.TestCase):
                                            env={"LC_ALL": "C", "DISPLAY": ":1.0",
                                                 "XAUTHORITY": "/approved/Xauthority"}, timeout=1.5)
         self.assertEqual(QUERY, ("/usr/bin/xrandr", "--query", "--current"))
+
+    def test_records_warning_only_for_the_exact_line(self):
+        for stderr, xwayland_warning in ((b"", False), (WARNING, True)):
+            result = SimpleNamespace(returncode=0, stdout=GOOD, stderr=stderr)
+            with self.subTest(stderr=stderr), patch("s5_stationary_display.subprocess.run", return_value=result):
+                self.assertIs(require_display(CONNECTION, APPROVED, timeout=1), xwayland_warning)
+
+    def test_warning_does_not_mask_command_failure_or_other_stderr(self):
+        for status, stderr in (
+            (1, WARNING),
+            (0, WARNING + b"unexpected\n"), (0, b"unexpected\n" + WARNING),
+            (0, WARNING * 2), (0, WARNING.replace(b"details.", b"details!")),
+            (0, WARNING[:-1]), (0, WARNING + b"\n"), (0, WARNING[:-1] + b"\r\n"),
+        ):
+            result = SimpleNamespace(returncode=status, stdout=GOOD, stderr=stderr)
+            with self.subTest(status=status, stderr=stderr), patch(
+                "s5_stationary_display.subprocess.run", return_value=result
+            ):
+                self.assert_rejected(require_display, CONNECTION, APPROVED, timeout=1)
+
+    def test_warning_does_not_mask_invalid_geometry(self):
+        combined_screen = GOOD.replace(b"current 3440 x 1440", b"current 3440 x 2240")
+        for stdout in (TWO_OUTPUTS, combined_screen):
+            result = SimpleNamespace(returncode=0, stdout=stdout, stderr=WARNING)
+            with self.subTest(stdout=stdout), patch("s5_stationary_display.subprocess.run", return_value=result):
+                self.assert_rejected(require_display, CONNECTION, APPROVED, timeout=1)
 
     def test_query_command_failure_never_admits(self):
         for error in (FileNotFoundError(), subprocess.TimeoutExpired(QUERY, 1)):

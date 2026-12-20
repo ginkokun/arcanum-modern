@@ -7,6 +7,7 @@ import subprocess
 from s5_stationary import Blocked, Result
 
 QUERY = ("/usr/bin/xrandr", "--query", "--current")
+XWAYLAND_WARNING = b"WARNING: running xrandr against an Xwayland server. See the xrandr man page for details.\n"
 SCREEN = re.compile(r"Screen 0: minimum [0-9]+ x [0-9]+, current 3440 x 1440, maximum [0-9]+ x [0-9]+")
 OUTPUT = re.compile(
     r"(?P<name>[A-Za-z0-9_.-]+) (?P<status>connected|disconnected)"
@@ -66,5 +67,7 @@ def require_display(connection, approved_refresh, *, timeout):
                                timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         raise Blocked(Result.PREFLIGHT) from None
-    require(query.returncode == 0 and not query.stderr)
+    xwayland_warning = query.stderr == XWAYLAND_WARNING
+    require(query.returncode == 0 and (query.stderr == b"" or xwayland_warning))
     verify_display_query(query.stdout, approved_refresh)
+    return xwayland_warning
