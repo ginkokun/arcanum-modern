@@ -51,6 +51,44 @@ refuses before the first change. It then removes only those images, the pending 
 the receipt and the marker; any other entry stays and `clean` exits nonzero. Synthetic check:
 `python3 tests/hd_slice/export.py build/source-plan/arc-hd-export.py build/source-plan/arc-hd`.
 
+### Pack one complete group of prepared 2× images
+
+Use the separate `prepared` recipe when the 2× images already exist. SPEC has the
+same witness syntax as above, but must describe **one family**. For each canonical
+ART path in SPEC, place only that ART's prepared `rgba` tree below the same path
+in FRAMES. For example, rotation 7, frame 1, palette slot 2 of `art/walk.art` is
+`FRAMES/art/walk.art/rgba/p2/r7/0001.png`. Rotation, frame and palette numbers
+are zero-based; use the actual native palette slots and four-digit frame names.
+Use the working-file export/model layout for the `rgba` tree, but leave index
+images, reports and other files outside FRAMES. ROOT, FRAMES and STORE must be
+separate. No source or prepared working file is modified.
+
+```sh
+python3 build/source-plan/arc-hd.py build    "$STORE" "$ROOT" Arcanum prepared "$SPEC" "$FRAMES" --owned-local
+python3 build/source-plan/arc-hd.py verify   "$STORE" "$ROOT" Arcanum prepared "$SPEC" "$FRAMES" --owned-local
+python3 build/source-plan/arc-hd.py activate "$STORE" "$ROOT" Arcanum prepared "$SPEC" "$FRAMES" --owned-local
+```
+
+Every witnessed rotation × frame × palette must exist exactly once. Use single
+non-interlaced RGBA8 PNGs, straight alpha, exactly twice each original frame's
+width and height. Supply sRGB or untagged sRGB pixels in the simple PNG layout
+of the working-file tools: IHDR, optional sRGB, IDAT and IEND only. Export
+a copy without metadata if your encoder adds other chunks. The builder
+validates the full raster, preserves pixel values, writes the normal
+sRGB pack PNG, and copies
+the sizes, anchors, offsets and timing from the witnessed ART. Missing,
+unexpected, duplicated or invalid input exits nonzero with a diagnostic on
+stderr **before** creating a version or changing the active pointer.
+Pilot limits remain (4,096 images and 64 MiB total decoded RGBA); this does
+not build the catalogue. V1 pack format, loader and `editor` are unchanged.
+
+Each successful command prints the same version hash for the same inputs;
+`build` and `verify` do not activate anything. `activate` rechecks inputs
+and the stored bytes before switching; `rollback` takes the same arguments
+for the previous version. To test with **authored synthetic inputs only**,
+run `python3 -B tests/hd_slice/prepared.py build/source-plan/arc-hd.py
+build/linux-x64/first_party/tig/check-hd-group`.
+
 ### ART Editor bridge (build tree only)
 
 For one witnessed, locally owned static item (one stored rotation, one frame,
