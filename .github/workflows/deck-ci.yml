@@ -181,6 +181,11 @@ jobs:
           python3 -B tests/bench_scenario/check.py build/linux-x64/arcanum-ce
           python3 -B tests/bench_scenario/check_fixture.py build/linux-x64/arcanum-ce
           python3 -B tests/test_deck_fixture_build.py
+      - name: Check asset-free route harnesses
+        run: |
+          for test in tests/bench_scenario/check_route_*.py; do
+            python3 -B "$test"
+          done
       - name: Check passive Escape observation on private Xvfb
         run: |
           cmake --build build/linux-x64 --target check-bench-x11
@@ -223,6 +228,14 @@ jobs:
             libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
       - name: Check synthetic HD fixtures with ASan and UBSan
         run: bash tests/hd_slice/sanitize.sh
+
+      - name: Check asset-free route harnesses with ASan and UBSan
+        env:
+          CC: gcc -g1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -no-pie
+        run: |
+          for test in tests/bench_scenario/check_route_*.py; do
+            python3 -B "$test"
+          done
 
   changed-format:
     runs-on: ubuntu-22.04
