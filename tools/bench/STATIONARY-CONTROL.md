@@ -403,9 +403,9 @@ The receipt's saved time window is checked independently. The unique backup
 epoch from the pinned original private manifest must fall within start–died
 in whole seconds. The exact case, upper and kernel work inodes must satisfy
 the approved statx birth-time ordering, with upper-to-create at most 30 s
-and no fallback. All inspected mtimes outside hidden work are no later than
-died + 1 s. The approved survey is 635 visible entries, depth 8, three
-admitted space names. The manifest comparison checks exact retained modules
+and no fallback. Every visible entry, including the mode-zero work inode but not its
+unreadable descendants, has mtime no later than died + 1 s. The approved survey is 635 visible entries, depth 8, three admitted space names (two direct
+Current, one exact lower match). The manifest comparison checks exact retained modules
 paths, kinds and sizes against the original sealed receipt; game payloads
 are not reopened or hashed. These are all preconditions, not substitutes for
 one another.
@@ -414,7 +414,10 @@ Only use `--execute` after confirming the read-only result and exact merge.
 Under the same lock it repeats all preconditions for both cases before any
 mutation and exclusively creates one durable mode-0600 private report.
 Before each case it rechecks the full journal group, inodes and survey,
-container absence and preserved receipts. M7 begins only after M4 and its
+container absence and preserved receipts. The anchored cleanup compares
+its own initial visible-entry metadata snapshot to the verified snapshot
+before any permission repair or unlink; a new name or changed entry
+fails closed. M7 begins only after M4 and its
 empty generation have been removed cleanly. The unchanged M10 cleanup is
 the only writer to the copy and may adjust only the verified owned
 `game-work/work` permissions. The report records fixed status, visible and

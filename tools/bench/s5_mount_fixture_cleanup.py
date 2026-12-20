@@ -1,4 +1,4 @@
-"""FD-anchored cleanup for one active, asset-free stationary fixture case."""
+"""FD-anchored cleanup for one authorized owned stationary fixture case."""
 
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -83,6 +83,12 @@ def _receipt_ok(receipt):
 
 def _identity(st):
     return st.st_dev, st.st_ino, st.st_uid, st.st_mode
+
+
+def survey_signature(snapshot):
+    """Visible entry names and exact metadata, never entry payloads."""
+    return {path: (*_identity(entry), entry.st_nlink, entry.st_size, entry.st_ctime_ns, entry.st_mtime_ns)
+            for path, entry in snapshot.items()}
 
 
 def _space_leaf(name, relative):
@@ -352,12 +358,15 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None):
 
 def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                           approved_install=None, install_identity=None, protected=(),
-                          record_space_count=None, verified_current_module=None) -> int | None:
-    """Remove only one live tracked synthetic case; no historical admission.
+                          record_space_count=None, verified_current_module=None,
+                          verified_visible_snapshot=None) -> int | None:
+    """Remove one exact case only after validating its authorized receipt.
 
     Return the count in game-work/work after its one allowed permission repair
     and reopen, or None if no permission change was made. An optional private
     record callback receives the count of verified space names before mutation.
+    An independent preflight may require an exact match of the first visible
+    anchored survey before any repair or unlink.
     """
     _require(_receipt_ok(removal))  # Nothing on disk is touched without proof.
     _require(approved_install is None or callable(record_space_count), ".", err.EINVAL)
@@ -387,6 +396,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                 snapshot = _survey(case_fd, owning.st_dev, uid, special_hidden=True,
                                    space_install=space_install, evidence=evidence,
                                    survey_current_module=verified_current_module)
+                if verified_visible_snapshot is not None:
+                    _require(survey_signature(snapshot) == verified_visible_snapshot, ".", err.ESTALE)
                 if record_space_count is not None:
                     record_space_count(evidence.spaces)
                 work = snapshot.get(_SPECIAL)

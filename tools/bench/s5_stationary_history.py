@@ -21,7 +21,7 @@ import s5_stationary_mount_fixture as fixture
 from s5_mount_fixture_cleanup import (
     CleanupFailure, RemovalReceipt, SurveyEvidence, _absolute_directory, _case,
     _directory, _generation, _lstat, _space_install, _survey, cleanup_owned_fixture,
-    remove_empty_generation,
+    remove_empty_generation, survey_signature,
 )
 from s5_stationary import Blocked
 from s5_stationary_boundary import approved_build, claim_identity, locked_state
@@ -35,7 +35,7 @@ NS = 10**9
 LIMIT = 1024**2
 REPORT = ".s5-stationary-m4-m7-cleanup.jsonl"
 EVENTS = ("create", "init", "start", "attach", "died", "cleanup", "remove")
-SURVEY_COUNTS = (635, 8, 3)  # Approved visible entries, depth, admitted spaces.
+SURVEY_COUNTS = (635, 8, 3, 2)  # Visible entries, depth, admitted spaces, direct Current names.
 
 
 def explicit_paths(root, names):
@@ -269,7 +269,7 @@ def evidence_paths(paths, witness_path, state):
         cleanup_pin = pin(row["generation_identity"]), pin(row["case_identity"])
         counts = tuple(number(row[name], 0, 4096) for name in
                        ("visible_entries", "visible_depth", "space_entries", "current_space_files"))
-        require(counts[:3] == SURVEY_COUNTS and counts[3] <= counts[2])
+        require(counts == SURVEY_COUNTS)
         result.append(SimpleNamespace(
             path=path, attempt=attempt, life=life, manifest=manifest_inventory(manifest, attempt, path, life),
             install=install, install_pin=install_pin, protected=protected, original=original,
@@ -395,11 +395,10 @@ def verify_case(root, item):
             visible_depth = max((path.count("/") + 1 for path in snapshot), default=0)
             require((len(snapshot), visible_depth, evidence.spaces, evidence.current_space_files) == item.counts)
             visible_mtimes = (entry.st_mtime_ns for path, entry in snapshot.items()
-                              if path != "game-work/work" and not path.startswith("game-work/work/"))
+                              if not path.startswith("game-work/work/"))
             require(all(stamp <= item.life["events_ns"][4] + NS for stamp in visible_mtimes))
             compare_manifest(item, snapshot)
-    identities = {name: claim_identity(entry) for name, entry in snapshot.items()}
-    return module, gap, identities
+    return module, gap, survey_signature(snapshot)
 
 
 def record(fd, payload):
@@ -462,7 +461,7 @@ def cleanup_pair(root, paths, witness, state, *, podman, cleanup=cleanup_owned_f
                     ident, token, True, True, *item.cleanup_pin,
                 ), approved_install=item.install, protected=item.protected,
                     install_identity=item.install_pin, record_space_count=space_count,
-                    verified_current_module=module)
+                    verified_current_module=module, verified_visible_snapshot=identities)
                 remove_generation(root, item.path.parent, generation_identity=item.cleanup_pin[0])
                 removed = True
                 recheck_evidence()

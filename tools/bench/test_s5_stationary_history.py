@@ -131,7 +131,7 @@ class StationaryHistory(unittest.TestCase):
                              side_effect=lambda fd, expected: self.birth[(expected.st_dev, expected.st_ino)])
         statx.start()
         self.addCleanup(statx.stop)
-        limits = patch.object(history, "SURVEY_COUNTS", (15, 6, 1))
+        limits = patch.object(history, "SURVEY_COUNTS", (15, 6, 1, 1))
         limits.start()
         self.addCleanup(limits.stop)
         flag = patch.object(os, "O_PATH", getattr(os, "O_PATH", 0x200000), create=True)
@@ -286,6 +286,34 @@ class StationaryHistory(unittest.TestCase):
         self.assertEqual([(r["attempt"], r["removed"], r["space_entries"]) for r in report[1:]],
                          [("M4", True, 1), ("M7", True, 1)])
 
+    def test_space_rule_split_cannot_be_substituted_in_witness(self):
+        self.rows[1]["current_space_files"] = 0
+        self.save_witness()
+        self.rejected()
+
+    def test_strict_name_added_at_last_absence_refused_before_repair_or_unlink(self):
+        m4, m7 = self.paths
+        injected = m4 / "unwitnessed.txt"
+        before_m7 = history.claim_identity(m7.lstat())
+        podman = self.podman
+
+        def inject(*args, **kwargs):
+            result = podman(*args, **kwargs)
+            if args[0] == "ps" and args[-1].endswith(self.lives[0]["label_token"]) and self.event_index >= 3:
+                injected.write_text("authored unexpected entry")
+            return result
+
+        with patch.object(self, "podman", side_effect=inject), \
+                patch.object(cleanup, "_reopen_work") as heal, patch.object(cleanup, "_remove") as remove:
+            code, result = self.cli(execute=True)
+        self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
+        self.assertEqual([(case["attempt"], case["errno"]) for case in result["cases"]], [("M4", errno.ESTALE)])
+        heal.assert_not_called()
+        remove.assert_not_called()
+        self.assertTrue(injected.is_file())
+        self.assertEqual((m4 / "game-work/work").lstat().st_mode & 0o777, 0)
+        self.assertEqual(history.claim_identity(m7.lstat()), before_m7)
+
     def test_active_container_label_and_sdk_container_refused(self):
         self.exists = 0
         self.rejected()
@@ -379,6 +407,14 @@ class StationaryHistory(unittest.TestCase):
             fn.missing, fn.foreign = False, True
             with self.assertRaises(history.Blocked):
                 REAL_STATX(17, target)
+
+    def test_mode_zero_work_inode_mtime_is_visible_and_checked(self):
+        work = self.paths[0] / "game-work/work"
+        died = self.lives[0]["events_ns"][4]
+        stamp = died + 2 * history.NS
+        os.utime(work, ns=(stamp, stamp))
+        self.rejected()
+        self.assertEqual(work.lstat().st_mode & 0o777, 0)
 
     def test_backup_epoch_outside_start_to_died_refused(self):
         for delta in (-10, 10):
