@@ -1,0 +1,230 @@
+"""FD-anchored cleanup for one active, asset-free stationary fixture case."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+import errno as err
+import os
+from pathlib import Path
+import re
+import stat
+
+
+_CASES = {"positive", "negative"}
+_GENERATION = re.compile(r"S5-mount-fixture-[A-Za-z0-9_-]{1,32}")
+_COMPONENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
+_DIR = os.O_DIRECTORY | os.O_NOFOLLOW
+_SPECIAL = "game-work/work"
+
+
+@dataclass(frozen=True)
+class RemovalReceipt:
+    """Live fixture only: caller verified exact full ID and owner label before removal.
+
+    These facts come from the tracked owned-container adapter, not command-line
+    data or a generic check that an old container is absent.
+    """
+
+    container_id: str
+    label_token: str
+    ownership_verified: bool
+    absent_after_removal: bool
+
+
+class CleanupFailure(RuntimeError):
+    def __init__(self, number, relative_path, work_entries=None):
+        self.errno = number
+        self.relative_path = relative_path
+        self.work_entries = work_entries
+        super().__init__(number, relative_path)
+
+
+def _require(ok, relative=".", number=err.EPERM):
+    if not ok:
+        raise CleanupFailure(number, relative)
+
+
+def _call(relative, function, *args, **kwargs):
+    try:
+        return function(*args, **kwargs)
+    except OSError as failure:
+        raise CleanupFailure(failure.errno or err.EIO, relative) from None
+
+
+def _receipt_ok(receipt):
+    return (
+        type(receipt) is RemovalReceipt
+        and type(receipt.container_id) is str
+        and re.fullmatch(r"[a-f0-9]{64}", receipt.container_id)
+        and type(receipt.label_token) is str
+        and re.fullmatch(r"[a-f0-9]{32}", receipt.label_token)
+        and receipt.ownership_verified is True
+        and receipt.absent_after_removal is True
+    )
+
+
+def _identity(st):
+    return st.st_dev, st.st_ino, st.st_uid, st.st_mode
+
+
+def _names(fd, relative):
+    names = _call(relative, os.listdir, fd)
+    _require(all(name not in {".", ".."} and _COMPONENT.fullmatch(name) for name in names),
+             relative, err.EINVAL)
+    return tuple(sorted(names))
+
+
+def _lstat(fd, name, relative):
+    return _call(relative, os.stat, name, dir_fd=fd, follow_symlinks=False)
+
+
+@contextmanager
+def _directory(parent_fd, name, relative, *, expected=None, flags=None) -> Iterator[int]:
+    fd = _call(relative, os.open, name, (_DIR | os.O_RDONLY) if flags is None else flags,
+               dir_fd=parent_fd)
+    try:
+        if expected is not None:
+            _require(_identity(_call(relative, os.fstat, fd)) == _identity(expected),
+                     relative, err.ESTALE)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _absolute_directory(path) -> Iterator[int]:
+    fd = _call(".", os.open, "/", _DIR | os.O_RDONLY)
+    try:
+        for component in path.parts[1:]:
+            next_fd = _call(".", os.open, component, _DIR | os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _survey(fd, device, uid, *, special_hidden):
+    snapshot = {}
+
+    def walk(directory, relative, depth):
+        _require(depth <= 32, relative, err.EOVERFLOW)
+        for name in _names(directory, relative or "."):
+            child = f"{relative}/{name}" if relative else name
+            _require(len(snapshot) < 4096, child, err.EOVERFLOW)
+            entry = _lstat(directory, name, child)
+            kind = stat.S_IFMT(entry.st_mode)
+            _require(entry.st_dev == device, child, err.EXDEV)
+            _require(entry.st_uid == uid, child)
+            _require(kind in {stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK}, child, err.EINVAL)
+            if child in {"game-work", _SPECIAL}:
+                _require(kind == stat.S_IFDIR, child, err.ENOTDIR)
+            snapshot[child] = entry
+            if stat.S_IMODE(entry.st_mode) == 0:
+                _require(special_hidden and child == _SPECIAL and kind == stat.S_IFDIR,
+                         child, err.EACCES)
+                # Its descendants cannot be read with mode 000. Scan all
+                # visible siblings first, then scan this subtree after recovery.
+                continue
+            if kind == stat.S_IFDIR:
+                with _directory(directory, name, child, expected=entry) as sub:
+                    walk(sub, child, depth + 1)
+
+    walk(fd, "", 0)
+    return snapshot
+
+
+def _reopen_work(case_fd, snapshot):
+    expected = snapshot[_SPECIAL]
+    _require(hasattr(os, "O_PATH"), _SPECIAL, err.ENOTSUP)
+    with _directory(case_fd, "game-work", "game-work", expected=snapshot["game-work"]) as parent:
+        _require(_identity(_lstat(parent, "work", _SPECIAL)) == _identity(expected),
+                 _SPECIAL, err.ESTALE)
+        with _directory(parent, "work", _SPECIAL, expected=expected,
+                        flags=_DIR | os.O_PATH) as pinned:
+            # O_RDONLY cannot open mode 000. O_PATH binds the no-follow inode
+            # without changing it. The kernel's self/fd link identifies only
+            # that already validated inode, not a writable fixture path.
+            proc_fd = f"/proc/self/fd/{pinned}"
+            _require(_identity(_call(_SPECIAL, os.stat, proc_fd)) == _identity(expected),
+                     _SPECIAL, err.ESTALE)
+            _call(_SPECIAL, os.chmod, proc_fd, 0o700)
+            healed = _call(_SPECIAL, os.fstat, pinned)
+            _require(_identity(healed) == (
+                expected.st_dev, expected.st_ino, expected.st_uid, stat.S_IFDIR | 0o700),
+                _SPECIAL, err.ESTALE)
+            with _directory(parent, "work", _SPECIAL, expected=healed) as reopened:
+                return healed, len(_names(reopened, _SPECIAL))
+
+
+def _remove(case_fd, snapshot):
+    children = {}
+    for relative in snapshot:
+        parent, _, name = relative.rpartition("/")
+        children.setdefault(parent, []).append(name)
+
+    def walk(directory, relative):
+        expected = tuple(sorted(children.get(relative, ())))
+        _require(_names(directory, relative or ".") == expected,
+                 relative or ".", err.ESTALE)
+        for name in expected:
+            child = f"{relative}/{name}" if relative else name
+            entry = snapshot[child]
+            _require(_identity(_lstat(directory, name, child)) == _identity(entry),
+                     child, err.ESTALE)
+            if stat.S_ISDIR(entry.st_mode):
+                with _directory(directory, name, child, expected=entry) as sub:
+                    walk(sub, child)
+                    _require(not _names(sub, child), child, err.ESTALE)
+                _require(_identity(_lstat(directory, name, child)) == _identity(entry),
+                         child, err.ESTALE)
+                _call(child, os.rmdir, name, dir_fd=directory)
+            else:
+                # unlink() removes a symlink entry itself, never its target.
+                _call(child, os.unlink, name, dir_fd=directory)
+
+    walk(case_fd, "")
+
+
+def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt) -> int | None:
+    """Remove only one live tracked synthetic case; no historical admission.
+
+    Return the count in game-work/work after its one allowed permission repair
+    and reopen, or None if no permission change was made.
+    """
+    _require(_receipt_ok(removal))  # Nothing on disk is touched without proof.
+    _require(parent.anchor == "/" and ".." not in parent.parts
+             and _GENERATION.fullmatch(parent.name)
+             and run.parent == parent and run.name in _CASES, ".", err.EINVAL)
+    count = None
+    try:
+        with _absolute_directory(parent) as parent_fd:
+            owning = _call(".", os.fstat, parent_fd)
+            uid = os.getuid()
+            _require(owning.st_uid == uid and stat.S_IMODE(owning.st_mode) == 0o700)
+            case = _lstat(parent_fd, run.name, ".")
+            _require(case.st_dev == owning.st_dev, ".", err.EXDEV)
+            _require(case.st_uid == uid and case.st_mode == stat.S_IFDIR | 0o700)
+            with _directory(parent_fd, run.name, ".", expected=case) as case_fd:
+                snapshot = _survey(case_fd, owning.st_dev, uid, special_hidden=True)
+                work = snapshot.get(_SPECIAL)
+                if work is not None and stat.S_IMODE(work.st_mode) == 0:
+                    healed, count = _reopen_work(case_fd, snapshot)
+                    snapshot[_SPECIAL] = healed
+                    current = _survey(case_fd, owning.st_dev, uid, special_hidden=False)
+                    _require(set(snapshot) <= current.keys(), ".", err.ESTALE)
+                    for path, observed in current.items():
+                        if path in snapshot:
+                            _require(_identity(observed) == _identity(snapshot[path]), path, err.ESTALE)
+                        else:
+                            _require(path.startswith(_SPECIAL + "/"), path, err.ESTALE)
+                    snapshot = current
+                _remove(case_fd, snapshot)
+                _require(not _names(case_fd, "."), ".", err.ESTALE)
+            _require(_identity(_lstat(parent_fd, run.name, ".")) == _identity(case),
+                     ".", err.ESTALE)
+            _call(".", os.rmdir, run.name, dir_fd=parent_fd)
+    except CleanupFailure as failure:
+        failure.work_entries = count
+        raise
+    return count
