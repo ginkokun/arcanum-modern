@@ -18,6 +18,7 @@ _COMPONENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
 _SPACE_COMPONENT = re.compile(r"[A-Za-z0-9._ -]{1,255}")
 _DIR = os.O_DIRECTORY | os.O_NOFOLLOW
 _SPECIAL = "game-work/work"
+_WHITEOUT = re.compile(r"#[0-9a-f]{1,8}", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -258,18 +259,51 @@ class SurveyEvidence:
     work_state: str = "not_observed"
 
 
-def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=None, survey_current_module=None):
+def _whiteout_entry(fd, name, expected_work):
+    """Only the one exact whiteout under the already-pinned work descriptor."""
+    _require(expected_work is not None
+             and _identity(_call(_SPECIAL, os.fstat, fd)) == _identity(expected_work)
+             and stat.S_ISDIR(expected_work.st_mode), _SPECIAL, err.ESTALE)
+    _require(_WHITEOUT.fullmatch(name) is not None, _SPECIAL, err.EINVAL)
+    relative = f"{_SPECIAL}/{name}"
+    entry = _lstat(fd, name, relative)
+    _require(stat.S_ISCHR(entry.st_mode) and stat.S_IMODE(entry.st_mode) == 0
+             and entry.st_uid == expected_work.st_uid and entry.st_dev == expected_work.st_dev
+             and entry.st_nlink == 1 and (os.major(entry.st_rdev), os.minor(entry.st_rdev)) == (0, 0),
+             relative, err.EINVAL)
+    return entry
+
+
+def _work_names(fd, expected_work):
+    _require(expected_work is not None
+             and _identity(_call(_SPECIAL, os.fstat, fd)) == _identity(expected_work),
+             _SPECIAL, err.ESTALE)
+    names = _call(_SPECIAL, os.listdir, fd)
+    _require(len(names) <= 1, _SPECIAL, err.EINVAL)
+    if names:
+        _require(_WHITEOUT.fullmatch(names[0]) is not None, _SPECIAL, err.EINVAL)
+    return tuple(names)
+
+
+def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=None, survey_current_module=None,
+            allow_kernel_whiteout=False):
     """Survey with a Current module derived by the owned caller from its pinned manifest."""
     snapshot = {}
 
-    def walk(directory, relative, depth):
+    def walk(directory, relative, depth, expected_directory=None):
         _require(depth <= 32, relative, err.EOVERFLOW)
-        for name in _names(directory, relative or ".", space_install=space_install,
-                           survey_current_module=survey_current_module):
+        whiteout_scope = allow_kernel_whiteout and relative == _SPECIAL
+        names = (_work_names(directory, expected_directory) if whiteout_scope
+                 else _names(directory, relative or ".", space_install=space_install,
+                             survey_current_module=survey_current_module))
+        for name in names:
             child = f"{relative}/{name}" if relative else name
             if evidence is not None:
                 evidence.observed.add(child)
             _require(len(snapshot) < 4096, child, err.EOVERFLOW)
+            if whiteout_scope:
+                snapshot[child] = _whiteout_entry(directory, name, expected_directory)
+                continue
             entry = _lstat(directory, name, child)
             kind = stat.S_IFMT(entry.st_mode)
             _require(entry.st_dev == device, child, err.EXDEV)
@@ -297,13 +331,13 @@ def _survey(fd, device, uid, *, special_hidden, space_install=None, evidence=Non
                     evidence.current_space_files += 1
             if kind == stat.S_IFDIR:
                 with _directory(directory, name, child, expected=entry) as sub:
-                    walk(sub, child, depth + 1)
+                    walk(sub, child, depth + 1, entry)
 
     walk(fd, "", 0)
     return snapshot
 
 
-def _reopen_work(case_fd, snapshot):
+def _reopen_work(case_fd, snapshot, *, allow_kernel_whiteout=False):
     expected = snapshot[_SPECIAL]
     _require(hasattr(os, "O_PATH"), _SPECIAL, err.ENOTSUP)
     with _directory(case_fd, "game-work", "game-work", expected=snapshot["game-work"]) as parent:
@@ -323,10 +357,12 @@ def _reopen_work(case_fd, snapshot):
                 expected.st_dev, expected.st_ino, expected.st_uid, stat.S_IFDIR | 0o700),
                 _SPECIAL, err.ESTALE)
             with _directory(parent, "work", _SPECIAL, expected=healed) as reopened:
-                return healed, len(_names(reopened, _SPECIAL))
+                names = (_work_names(reopened, healed) if allow_kernel_whiteout else _names(reopened, _SPECIAL))
+                return healed, len(names)
 
 
-def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verify_metadata=False):
+def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verify_metadata=False,
+            allow_kernel_whiteout=False):
     children = {}
     for relative in snapshot:
         parent, _, name = relative.rpartition("/")
@@ -334,6 +370,19 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
 
     def walk(directory, relative):
         expected = tuple(sorted(children.get(relative, ())))
+        if allow_kernel_whiteout and relative == _SPECIAL:
+            work = snapshot[_SPECIAL]
+            _require(_work_names(directory, work) == expected, _SPECIAL, err.ESTALE)
+            if expected:
+                name, = expected
+                child = f"{relative}/{name}"
+                entry = _whiteout_entry(directory, name, work)
+                prior = snapshot[child]
+                _require(_entry_signature(entry) == _entry_signature(prior) and entry.st_rdev == prior.st_rdev,
+                         child, err.ESTALE)
+                # The sole entry, not opened or chmod'ed. Its work rmdir follows.
+                _call(child, os.unlink, name, dir_fd=directory)
+            return
         _require(_names(directory, relative or ".", space_install=space_install,
                         survey_current_module=current_module) == expected,
                  relative or ".", err.ESTALE)
@@ -365,14 +414,15 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verif
 def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                           approved_install=None, install_identity=None, protected=(),
                           record_space_count=None, verified_current_module=None,
-                          verified_visible_snapshot=None) -> int | None:
+                          verified_visible_snapshot=None, allow_kernel_whiteout=False) -> int | None:
     """Remove one exact case only after validating its authorized receipt.
 
     Return the count in game-work/work after its one allowed permission repair
     and reopen, or None if no permission change was made. An optional private
     record callback receives the count of verified space names before mutation.
     An independent preflight may require an exact match of the first visible
-    anchored survey before any repair or unlink.
+    anchored survey before any repair or unlink. Only an exact opt-in caller
+    may admit the direct kernel whiteout under its owned work inode.
     """
     _require(_receipt_ok(removal))  # Nothing on disk is touched without proof.
     _require(approved_install is None or callable(record_space_count), ".", err.EINVAL)
@@ -401,7 +451,8 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
             with _directory(parent_fd, run.name, ".", expected=case) as case_fd:
                 snapshot = _survey(case_fd, owning.st_dev, uid, special_hidden=True,
                                    space_install=space_install, evidence=evidence,
-                                   survey_current_module=verified_current_module)
+                                   survey_current_module=verified_current_module,
+                                   allow_kernel_whiteout=allow_kernel_whiteout)
                 if verified_visible_snapshot is not None:
                     _require(survey_signature(snapshot) == verified_visible_snapshot, ".", err.ESTALE)
                 if record_space_count is not None:
@@ -409,11 +460,15 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                 work = snapshot.get(_SPECIAL)
                 if work is not None and stat.S_IMODE(work.st_mode) == 0:
                     verify_names()
-                    healed, count = _reopen_work(case_fd, snapshot)
+                    if allow_kernel_whiteout:
+                        healed, count = _reopen_work(case_fd, snapshot, allow_kernel_whiteout=True)
+                    else:
+                        healed, count = _reopen_work(case_fd, snapshot)
                     snapshot[_SPECIAL] = healed
                     current = _survey(case_fd, owning.st_dev, uid, special_hidden=False,
                                       space_install=space_install,
-                                      survey_current_module=verified_current_module)
+                                      survey_current_module=verified_current_module,
+                                      allow_kernel_whiteout=allow_kernel_whiteout)
                     _require(set(snapshot) <= current.keys(), ".", err.ESTALE)
                     for path, observed in current.items():
                         if path in snapshot:
@@ -426,12 +481,14 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                             _require(path.startswith(_SPECIAL + "/"), path, err.ESTALE)
                     snapshot = current
                 verify_names()
-                if verified_visible_snapshot is None:
+                if not allow_kernel_whiteout and verified_visible_snapshot is None:
                     _remove(case_fd, snapshot, space_install=space_install,
                             current_module=verified_current_module)
                 else:
                     _remove(case_fd, snapshot, space_install=space_install,
-                            current_module=verified_current_module, verify_metadata=True)
+                            current_module=verified_current_module,
+                            verify_metadata=verified_visible_snapshot is not None,
+                            allow_kernel_whiteout=allow_kernel_whiteout)
                 _require(not _names(case_fd, "."), ".", err.ESTALE)
             verify_names()
             _call(".", os.rmdir, run.name, dir_fd=parent_fd)
