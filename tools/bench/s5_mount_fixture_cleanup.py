@@ -29,6 +29,8 @@ class RemovalReceipt:
     label_token: str
     ownership_verified: bool
     absent_after_removal: bool
+    generation_identity: tuple[int, int]
+    case_identity: tuple[int, int]
 
 
 class CleanupFailure(RuntimeError):
@@ -51,6 +53,16 @@ def _call(relative, function, *args, **kwargs):
         raise CleanupFailure(failure.errno or err.EIO, relative) from None
 
 
+def _valid_pair(value):
+    return (type(value) is tuple and len(value) == 2
+            and all(type(part) is int and part >= 0 for part in value)
+            and value[1] > 0)
+
+
+def _pair(st):
+    return st.st_dev, st.st_ino
+
+
 def _receipt_ok(receipt):
     return (
         type(receipt) is RemovalReceipt
@@ -60,6 +72,8 @@ def _receipt_ok(receipt):
         and re.fullmatch(r"[a-f0-9]{32}", receipt.label_token)
         and receipt.ownership_verified is True
         and receipt.absent_after_removal is True
+        and _valid_pair(receipt.generation_identity)
+        and _valid_pair(receipt.case_identity)
     )
 
 
@@ -102,6 +116,49 @@ def _absolute_directory(path) -> Iterator[int]:
         yield fd
     finally:
         os.close(fd)
+
+
+@contextmanager
+def _generation(test_root, generation, expected=None):
+    _require(test_root.anchor == "/" and ".." not in test_root.parts
+             and generation.parent == test_root
+             and _GENERATION.fullmatch(generation.name), ".", err.EINVAL)
+    with _absolute_directory(test_root) as root_fd:
+        entry = _lstat(root_fd, generation.name, ".")
+        _require(entry.st_uid == os.getuid() and entry.st_mode == stat.S_IFDIR | 0o700)
+        _require(entry.st_dev == _call(".", os.fstat, root_fd).st_dev, ".", err.EXDEV)
+        if expected is not None:
+            _require(_valid_pair(expected) and _pair(entry) == expected, ".", err.ESTALE)
+        with _directory(root_fd, generation.name, ".", expected=entry) as generation_fd:
+            yield root_fd, generation_fd, entry
+
+
+def _case(generation, run, fd, owning, expected=None):
+    _require(run.parent == generation and run.name in _CASES, ".", err.EINVAL)
+    entry = _lstat(fd, run.name, ".")
+    _require(entry.st_dev == owning.st_dev, ".", err.EXDEV)
+    _require(entry.st_uid == owning.st_uid and entry.st_mode == stat.S_IFDIR | 0o700)
+    if expected is not None:
+        _require(_pair(entry) == expected, ".", err.ESTALE)
+    return entry
+
+
+def capture_fixture_identity(test_root: Path, generation: Path, case: Path):
+    """Read both identities from the staged/verified rooted path without mutation."""
+    with _generation(test_root, generation) as (_, fd, owning):
+        entry = _case(generation, case, fd, owning)
+        with _directory(fd, case.name, ".", expected=entry):
+            return _pair(owning), _pair(entry)
+
+
+def remove_empty_generation(test_root: Path, generation: Path, *, generation_identity):
+    """Remove only the captured generation, and only if empty."""
+    _require(_valid_pair(generation_identity), ".", err.EINVAL)
+    with _generation(test_root, generation, generation_identity) as (root, fd, entry):
+        _require(not _names(fd, "."), ".", err.ENOTEMPTY)
+        _require(_identity(_lstat(root, generation.name, ".")) == _identity(entry),
+                 ".", err.ESTALE)
+        _call(".", os.rmdir, generation.name, dir_fd=root)
 
 
 def _survey(fd, device, uid, *, special_hidden):
@@ -198,17 +255,21 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt) -
              and run.parent == parent and run.name in _CASES, ".", err.EINVAL)
     count = None
     try:
-        with _absolute_directory(parent) as parent_fd:
-            owning = _call(".", os.fstat, parent_fd)
+        with _generation(parent.parent, parent, removal.generation_identity) as (root, parent_fd, owning):
             uid = os.getuid()
-            _require(owning.st_uid == uid and stat.S_IMODE(owning.st_mode) == 0o700)
-            case = _lstat(parent_fd, run.name, ".")
-            _require(case.st_dev == owning.st_dev, ".", err.EXDEV)
-            _require(case.st_uid == uid and case.st_mode == stat.S_IFDIR | 0o700)
+            case = _case(parent, run, parent_fd, owning, removal.case_identity)
+
+            def verify_names():
+                _require(_identity(_lstat(root, parent.name, ".")) == _identity(owning),
+                         ".", err.ESTALE)
+                _require(_identity(_lstat(parent_fd, run.name, ".")) == _identity(case),
+                         ".", err.ESTALE)
+
             with _directory(parent_fd, run.name, ".", expected=case) as case_fd:
                 snapshot = _survey(case_fd, owning.st_dev, uid, special_hidden=True)
                 work = snapshot.get(_SPECIAL)
                 if work is not None and stat.S_IMODE(work.st_mode) == 0:
+                    verify_names()
                     healed, count = _reopen_work(case_fd, snapshot)
                     snapshot[_SPECIAL] = healed
                     current = _survey(case_fd, owning.st_dev, uid, special_hidden=False)
@@ -219,10 +280,10 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt) -
                         else:
                             _require(path.startswith(_SPECIAL + "/"), path, err.ESTALE)
                     snapshot = current
+                verify_names()
                 _remove(case_fd, snapshot)
                 _require(not _names(case_fd, "."), ".", err.ESTALE)
-            _require(_identity(_lstat(parent_fd, run.name, ".")) == _identity(case),
-                     ".", err.ESTALE)
+            verify_names()
             _call(".", os.rmdir, run.name, dir_fd=parent_fd)
     except CleanupFailure as failure:
         failure.work_entries = count

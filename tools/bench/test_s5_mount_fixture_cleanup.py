@@ -7,7 +7,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from s5_mount_fixture_cleanup import CleanupFailure, RemovalReceipt, cleanup_owned_fixture
+from dataclasses import replace
+
+from s5_mount_fixture_cleanup import (
+    CleanupFailure, RemovalReceipt, capture_fixture_identity, cleanup_owned_fixture,
+    remove_empty_generation,
+)
 
 
 class FixtureCleanupTests(unittest.TestCase):
@@ -23,11 +28,53 @@ class FixtureCleanupTests(unittest.TestCase):
         self.work.mkdir(mode=0o700, parents=True)
         self.sentinel = home / "untouched"
         self.sentinel.write_text("external sentinel")
-        self.removal = RemovalReceipt("a" * 64, "b" * 32, True, True)
+        self.removal = self._receipt()
         self.projections = {}
         self.real_stat, self.real_fstat = os.stat, os.fstat
         self.chmod_calls = []
         self.saved_work = self.work.lstat()
+
+    def _receipt(self):
+        identities = capture_fixture_identity(self.parent.parent, self.parent, self.run)
+        return RemovalReceipt("a" * 64, "b" * 32, True, True, *identities)
+
+    def test_swapped_case_refuses_before_mutation(self):
+        self.run.rename(self.parent / "original")
+        self.run.mkdir(mode=0o700)
+        with patch("os.chmod") as chmod, patch("os.rmdir") as rmdir:
+            with self.assertRaises(CleanupFailure) as outcome:
+                cleanup_owned_fixture(self.parent, self.run, removal=self.removal)
+        self.assertEqual(outcome.exception.errno, errno.ESTALE)
+        chmod.assert_not_called()
+        rmdir.assert_not_called()
+
+    def test_swapped_generation_refuses_cleanup_and_final_removal(self):
+        self.parent.rename(self.parent.with_name(self.parent.name + "-original"))
+        self.parent.mkdir(mode=0o700)
+        self.run.mkdir(mode=0o700)
+        with patch("os.chmod") as chmod, patch("os.rmdir") as rmdir:
+            with self.assertRaises(CleanupFailure) as outcome:
+                cleanup_owned_fixture(self.parent, self.run, removal=self.removal)
+            self.assertEqual(outcome.exception.errno, errno.ESTALE)
+            with self.assertRaises(CleanupFailure) as outcome:
+                remove_empty_generation(self.parent.parent, self.parent,
+                                        generation_identity=self.removal.generation_identity)
+            self.assertEqual(outcome.exception.errno, errno.ESTALE)
+        chmod.assert_not_called()
+        rmdir.assert_not_called()
+
+    def test_final_removal_binds_root_and_requires_empty_generation(self):
+        identity = self.removal.generation_identity
+        with self.assertRaises(CleanupFailure):
+            remove_empty_generation(self.parent.parent.parent, self.parent,
+                                    generation_identity=identity)
+        with self.assertRaises(CleanupFailure) as outcome:
+            remove_empty_generation(self.parent.parent, self.parent,
+                                    generation_identity=identity)
+        self.assertEqual(outcome.exception.errno, errno.ENOTEMPTY)
+        self.assertIsNone(self._execute())
+        remove_empty_generation(self.parent.parent, self.parent, generation_identity=identity)
+        self.assertFalse(self.parent.exists())
 
     def _mode(self, path, mode=0, **extra):
         st = path.lstat()
@@ -107,6 +154,7 @@ class FixtureCleanupTests(unittest.TestCase):
                 if not self.run.exists():
                     self.run.mkdir(mode=0o700)
                     self.work.parent.mkdir(mode=0o700)
+                    self.removal = self._receipt()
                 if exists and not self.work.exists():
                     self.work.mkdir(mode=0o700)
                 if not exists and self.work.exists():
@@ -172,10 +220,12 @@ class FixtureCleanupTests(unittest.TestCase):
 
     def test_unverified_removal_does_not_open_or_chmod(self):
         invalid = (
-            RemovalReceipt("a" * 64, "b" * 32, True, False),
-            RemovalReceipt("a" * 64, "b" * 32, False, True),
-            RemovalReceipt("a" * 12, "b" * 32, True, True),
-            RemovalReceipt("a" * 64, "b" * 12, True, True),
+            replace(self.removal, absent_after_removal=False),
+            replace(self.removal, ownership_verified=False),
+            replace(self.removal, container_id="a" * 12),
+            replace(self.removal, label_token="b" * 12),
+            replace(self.removal, case_identity=(0, 0)),
+            replace(self.removal, generation_identity=(0, True)),
         )
         with patch("s5_mount_fixture_cleanup._absolute_directory",
                    side_effect=AssertionError("touched filesystem before verified removal")):
