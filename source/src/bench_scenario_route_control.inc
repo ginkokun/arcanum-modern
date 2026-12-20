@@ -31,6 +31,20 @@ static void route_control_sample(const char* event, const FixtureState* s, uint6
     fflush(stdout);
 }
 
+static void route_control_active_goal(int64_t actor, uint64_t elapsed_ns)
+{
+    AnimID id;
+    int type = -1; // Unavailable; never replace the original stop reason.
+    if (sub_423300(actor, &id) && id.slot_num >= 0
+        && (size_t)id.slot_num < sizeof(anim_run_info) / sizeof(anim_run_info[0])) {
+        type = (int)anim_run_info[id.slot_num].goals[0].type;
+    }
+    printf("ARC_ROUTE_CONTROL {\"event\":\"active_goal\",\"goal_type\":%d,"
+           "\"fidget\":%s,\"elapsed_ms\":%" PRIu64 "}\n",
+        type, anim_is_fidgeting(actor) ? "true" : "false", elapsed_ns / UINT64_C(1000000));
+    fflush(stdout);
+}
+
 static const char* route_control_step(RouteControl* control, const FixtureState* s,
     uint64_t now, uint64_t deadline, bool* completed)
 {
@@ -49,7 +63,10 @@ static const char* route_control_step(RouteControl* control, const FixtureState*
         return "route_control_tile_changed";
     if (s->origin_x != control->initial.origin_x || s->origin_y != control->initial.origin_y)
         return "route_control_origin_changed";
-    if (s->goal) return "route_control_active_goal";
+    if (s->goal) {
+        route_control_active_goal(s->actor, now - control->phase_at);
+        return "route_control_active_goal";
+    }
     if (!fixture_same_world(&control->initial, s)) return "route_control_world_changed";
     const uint64_t elapsed = now - control->phase_at;
     if (elapsed < control->hold_ns) return NULL;
