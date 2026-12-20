@@ -13,9 +13,9 @@ from unittest.mock import patch
 
 from s5_stationary import Blocked, Result
 from s5_stationary_backend import Snapshot
-from s5_stationary_boundary import CONTROL_RECEIPT, claim_in_state
+from s5_stationary_boundary import CONTROL_RECEIPT, claim_identity, claim_in_state
 from s5_stationary_cli import main
-from s5_stationary_provider import DEPS, FLAGS, DeckStationaryProvider, M9_BASE, M8_RESERVATION, PRIVATE_EVIDENCE, parse_admission
+from s5_stationary_provider import DEPS, FLAGS, DeckStationaryProvider, M9_BASE, PRIVATE_EVIDENCE, parse_admission
 from s5_stationary_mount_fixture import capture_fixture_identity
 import test_s5_stationary_copy_classification as authored_copy
 from test_s5_stationary_backend import Transport, execute
@@ -281,7 +281,8 @@ class ProviderTests(unittest.TestCase):
         p = DeckStationaryProvider(path)
         p.state = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, p.state)
-        previous = path / M8_RESERVATION
+        self.assertEqual(CONTROL_RECEIPT, ".s5-stationary-m8.once")
+        previous = path / ".s5-stationary-m8.once"
         p._unspent()
         for kind in ("empty", "malformed", "dangling"):
             with self.subTest(kind=kind):
@@ -294,7 +295,6 @@ class ProviderTests(unittest.TestCase):
                     p._unspent()
                 self.assertEqual(failure.exception.result, Result.PREFLIGHT)
                 self.assertEqual(previous.lstat(), before)
-                self.assertFalse((path / CONTROL_RECEIPT).exists())
                 previous.unlink()
 
     def test_wrong_preflight_display_refuses_before_staging_or_reservation(self):
@@ -322,7 +322,7 @@ class ProviderTests(unittest.TestCase):
         self.assertFalse(p.reserved or (path / CONTROL_RECEIPT).exists())
 
     def test_display_rechecked_after_reservation_and_before_attach(self):
-        for fault in ("wrong_display", "m8_marker", None):
+        for fault in ("wrong_display", "changed_shared_marker", None):
             with self.subTest(fault=fault):
                 path = self.setup_path()
                 p = DeckStationaryProvider(path, clock=lambda: 1, wall_clock=lambda: 4 * 10**9)
@@ -333,9 +333,13 @@ class ProviderTests(unittest.TestCase):
                 p.writer = object()
                 p.conn = CONNECTION
                 p.reserved = True
-                (path / CONTROL_RECEIPT).write_text("authored spent M9")
-                if fault == "m8_marker":
-                    (path / M8_RESERVATION).touch()
+                marker = path / CONTROL_RECEIPT
+                content = f"{p.approval['m9']} {sha256(b'load').hexdigest()}\n"
+                marker.write_text(content)
+                marker.chmod(0o600)
+                p.reservation_identity = claim_identity(marker.lstat())
+                if fault == "changed_shared_marker":
+                    marker.write_text("changed receipt")
                 transport = p.transport
                 transport.prepared = ("a" * 64, 42, 17)
                 calls = []
@@ -368,7 +372,10 @@ class ProviderTests(unittest.TestCase):
                         self.assertEqual(calls, ["mount", "query", "attach"])
                         self.assertEqual(p.started, 4)
                         stop.assert_not_called()
-                self.assertEqual((path / CONTROL_RECEIPT).read_text(), "authored spent M9")
+                self.assertEqual(marker.read_text(), "changed receipt" if fault == "changed_shared_marker" else content)
+                # The older M8 provider's own exact one-shot path is now spent
+                # even if display verification/attach did not start the game.
+                self.assertTrue((path / ".s5-stationary-m8.once").is_file())
 
     def test_changed_session_refuses_without_trying_another_display(self):
         p = DeckStationaryProvider(self.setup_path())

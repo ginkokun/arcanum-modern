@@ -98,9 +98,12 @@ Under the existing exclusive lock the command verifies receipt and true
 checkout, approved inputs, path separation, local AC/display/idle state,
 stages the exact copy, and proves same-owner kernel mount isolation on the
 fully initialized (not running) owned container. Only then it reserves via
-its exclusive durable marker `.s5-stationary-m9.once`. It never reuses or
-modifies the M4, M7 or M8 markers. An M8 marker of any kind means M8 might
-already have run and forbids M9 before staging, reservation and attach. After reservation it performs only checks:
+the exclusive durable marker `.s5-stationary-m8.once` shared by M8 and M9.
+An existing entry of any kind forbids M9 before staging and reservation.
+M9 creates the shared marker once, with its own exact SHA and plan hash; the
+unchanged M8 provider also refuses an existing marker. It does not modify
+any existing marker. After reservation it checks the exact new marker again
+before attach, and performs only checks:
 no restaging, rebuilding or replacement. The same full ID/label, PID and
 start time, mounts, effective ZIP/plan bind identities, binary and ZIP
 hashes, prior inputs and settings must still match. Any post-reservation

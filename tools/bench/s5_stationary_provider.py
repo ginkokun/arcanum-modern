@@ -1,5 +1,6 @@
 """Tracked, private Deck provider for the single stationary diagnostic only."""
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 import math
 import os
@@ -20,7 +21,7 @@ from s5_mount_fixture_cleanup import (
 from s5_stationary import BackupProof, Blocked, Result
 from s5_stationary_backend import Snapshot
 from s5_stationary_boundary import (
-    CONTROL_RECEIPT, approved_build, checked_container_options, claim_in_state, locked_state,
+    CONTROL_RECEIPT, approved_build, checked_container_options, claim_in_state, locked_state, verify_claim,
     prepare_overlay, require, strict_manifest,
 )
 from s5_stationary_display import require_display
@@ -35,7 +36,6 @@ M9_BASE = "334063b4eba4168e0f37d64eb98de68ffe91e201"
 SHUTDOWN = "1aa0eb12ee3fff633dab828b7ce6b41288c3d11d"
 ADMISSION = ".s5-stationary-m9-approval.json"
 PRIVATE_EVIDENCE = ".s5-stationary-m9-private"
-M8_RESERVATION = ".s5-stationary-m8.once"
 REQUIRED_CHECKS = {"linux", "hd-sanitizers", "changed-format"}
 BLOB = re.compile(r"[a-f0-9]{64}")
 COMMIT = re.compile(r"[a-f0-9]{40}")
@@ -113,6 +113,7 @@ class DeckStationaryProvider:
         self.started = self.finished = None
         self.private_evidence_id = None
         self.install_identity = None
+        self.reservation_identity = None
 
     @contextmanager
     def locked(self):
@@ -151,7 +152,6 @@ class DeckStationaryProvider:
         raise Blocked(Result.PREFLIGHT)
 
     def _unspent(self):
-        self._marker_absent(M8_RESERVATION)
         self._marker_absent(CONTROL_RECEIPT)
 
     def _verify_display(self, timeout=3):
@@ -383,7 +383,7 @@ class DeckStationaryProvider:
     def claim(self, plan_hash):
         self._unspent()
         self.transport.reverify_prepared(self.deadline)
-        claim_in_state(self.state, self.args, plan_hash, deck, created=self._reserved)
+        self.reservation_identity = claim_in_state(self.state, self.args, plan_hash, deck, created=self._reserved)
 
     def _reserved(self):
         self.reserved = True
@@ -391,7 +391,7 @@ class DeckStationaryProvider:
     def start_verified_owned(self, plan, deadline):
         require(self.reserved)
         def before_attach():
-            self._marker_absent(M8_RESERVATION)
+            verify_claim(self.state, self.reservation_identity, self.approval["m9"], sha256(plan).hexdigest())
             self._verify_display(timeout=min(3, deadline - self.clock()))
             self.started = self.wall_clock() // 10**9
 
