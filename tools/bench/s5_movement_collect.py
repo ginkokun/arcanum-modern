@@ -7,6 +7,7 @@ from s5_movement_wire import WalkObservation, parse_walk_observed
 from s5_stationary import NATIVE_DEADLINE_MS, Blocked, Cleanup, Terminal
 
 
+_WALK_DEADLINE_MS = 60_000
 _NS_PER_MS = 1_000_000
 _NATIVE_DEADLINE_NS = NATIVE_DEADLINE_MS * _NS_PER_MS
 _UINT64_MAX = (1 << 64) - 1
@@ -194,12 +195,14 @@ def collect(admission, reservation, records, closure):
                 else:
                     phase, stop = "stopped", Stop.REFUSED_ORDER
             elif step is Step.PROGRESS and phase == "walk":
-                _check(_tile(data) and data != tile and last - order_ms <= 60000)
+                _check(_tile(data) and data != tile and last - order_ms < _WALK_DEADLINE_MS)
                 tile = data
             elif step is Step.ARRIVAL and phase == "walk":
                 _check(type(data) is Arrival and _tile(data.tile) and _tile(data.offsets)
                        and type(data.active_goal) is bool)
-                if last - order_ms > 60000:
+                # The native walk times out at equality; rounded event timestamps
+                # alone cannot prove arrival below an apparent 60s boundary.
+                if last - order_ms >= _WALK_DEADLINE_MS:
                     phase, stop = "stopped", Stop.WALK_TIMEOUT
                 elif data.tile != target or tile != target or data.offsets != (0, 0) or data.active_goal:
                     phase, stop = "stopped", Stop.WRONG_ARRIVAL
@@ -211,7 +214,7 @@ def collect(admission, reservation, records, closure):
                        and (data is not Stop.SURVEY_GUARD or phase == "survey")
                        and (data not in (Stop.DIALOG, Stop.WALK_TIMEOUT, Stop.WRONG_ARRIVAL) or phase == "walk"))
                 if data is Stop.WALK_TIMEOUT:
-                    _check(last - order_ms >= 60000)
+                    _check(last - order_ms >= _WALK_DEADLINE_MS)
                 stop, phase = data, "stopped"
             elif step is Step.END and phase in ("end", "stopped"):
                 _check(_native_end(data))

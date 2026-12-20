@@ -270,6 +270,23 @@ class CollectorTests(ProviderFixture):
                                      self.closure(ticket, end_ms=6007)).outcome, "F")
         self.refuse()
 
+    def test_native_walk_deadline_is_exclusive_before_a_fixture_can_be_admitted(self):
+        order_ms = moving()[-1].elapsed_ms
+        with self.reserved() as (provider, ticket):
+            for duration, expected in ((59999, "A"), (60000, "F"), (60001, "F")):
+                with self.subTest(walk_ms=duration):
+                    end_of_walk = order_ms + duration
+                    route = moving() + (Event(Step.PROGRESS, order_ms + 4000, (3, 3)),
+                                        Event(Step.PROGRESS, order_ms + 59998, END_TILE),
+                                        Event(Step.ARRIVAL, end_of_walk, Arrival(END_TILE, (0, 0), False)),
+                                        packet(observed()),
+                                        Event(Step.STILL, end_of_walk + 3000, 3),
+                                        Event(Step.END, end_of_walk + 3001, OBSERVER_END))
+                    proof = self.closure(ticket, end_ms=route[-1].elapsed_ms)
+                    row = collect(provider, ticket, route, proof)
+                    self.assertEqual(row.outcome, expected)
+                    self.assertEqual(fixture_admissible(row.final), expected == "A")
+
     def test_native_overall_clock_uses_exclusive_end_and_requires_final_c_hold(self):
         cases = (("A", completed(packet(observed()))),
                  ("C", no_order("route_survey_no_candidate", 3)),
