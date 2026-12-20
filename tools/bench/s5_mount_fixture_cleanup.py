@@ -425,7 +425,9 @@ def _fixture_directory_signature(fd, identity, relative):
     with ExitStack() as stack:
         current = fd
         for part in parts[1:]:
-            _require(part in _names(current, "."), relative, err.EPERM)
+            # Compare the selected safe component exactly; unrelated fixture
+            # sibling names are not part of this metadata proof.
+            _require(part in _call(relative, os.listdir, current), relative, err.EPERM)
             before = _lstat(current, part, relative)
             _require(stat.S_ISDIR(before.st_mode) and before.st_dev == root.st_dev
                      and before.st_uid == root.st_uid, relative, err.EPERM)
@@ -654,10 +656,10 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                     for path, observed in current.items():
                         if path in snapshot:
                             _require(_identity(observed) == _identity(snapshot[path]), path, err.ESTALE)
-                            if verified_visible_snapshot is not None:
-                                expected = (_entry_signature(healed) if path == _SPECIAL
-                                            else verified_visible_snapshot[path])
-                                _require(_entry_signature(observed) == expected, path, err.ESTALE)
+                            expected = (_entry_signature(snapshot[path])
+                                        if path == _SPECIAL or verified_visible_snapshot is None
+                                        else verified_visible_snapshot[path])
+                            _require(_entry_signature(observed) == expected, path, err.ESTALE)
                         else:
                             _require(path.startswith(_SPECIAL + "/"), path, err.ESTALE)
                     _require(_permission_plan(current, may_repair_work=False, **proof) == planned,

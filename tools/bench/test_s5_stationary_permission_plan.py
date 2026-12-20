@@ -132,6 +132,17 @@ class PermissionPlan(unittest.TestCase):
         with self.authored_proc():
             self.assertEqual(self.no_mutation().errno, errno.EACCES)
 
+    def test_exact_proof_ignores_unrelated_source_siblings_with_spaces(self):
+        self.protected_dir("modules/authored/target")
+        unrelated = self.source / "authored/unrelated space"
+        unrelated.write_text("authored unrelated original; never read by proof")
+        (self.source / "other module").mkdir()
+        with self.authored_proc():
+            self.assertIsNone(self.execute())
+        self.assertFalse(self.case.exists())
+        self.assertTrue(unrelated.is_file())
+        self.assertEqual(len(self.changed_inodes), 1)
+
     def test_missing_proof_nonmatching_mode_and_source_symlink_refused(self):
         self.protected_dir("modules/authored/target", source_mode=0o700)
         original = self.source / "authored/target"
@@ -180,6 +191,30 @@ class PermissionPlan(unittest.TestCase):
         self.assertTrue(bad.is_dir())
         self.assertEqual(outside.lstat().st_mode & 0o777, 0o500)
         self.assertEqual(self.changed_inodes, [])
+
+    def test_live_without_external_snapshot_rechecks_visible_metadata_after_work_repair(self):
+        work = self.case / "game-work/work"
+        work.mkdir(parents=True)
+        work.chmod(0)
+        self.addCleanup(lambda: work.chmod(0o700) if work.exists() else None)
+        leaf = self.case / "ordinary"
+        leaf.write_text("authored canary")
+        original = leaf.lstat()
+
+        def recover(case_fd, snapshot):
+            self.assertEqual(cleanup._pair(snapshot["game-work/work"]), cleanup._pair(work.lstat()))
+            work.chmod(0o700)
+            os.utime(leaf, ns=(original.st_atime_ns, original.st_mtime_ns + 1_000_000_000))
+            return work.lstat(), 0
+
+        with patch.object(cleanup, "_reopen_work", side_effect=recover), \
+                patch.object(cleanup, "_remove") as remove, patch.object(os, "unlink") as unlink:
+            with self.assertRaises(cleanup.CleanupFailure) as failure:
+                cleanup.cleanup_owned_fixture(self.generation, self.case, removal=self.receipt)
+        self.assertEqual(failure.exception.errno, errno.ESTALE)
+        remove.assert_not_called()
+        unlink.assert_not_called()
+        self.assertTrue(leaf.is_file())
 
     def test_unrelated_root_changes_during_plan_recording_are_rejected(self):
         dest = self.protected_dir("modules/authored/target")
