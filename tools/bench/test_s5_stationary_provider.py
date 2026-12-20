@@ -23,7 +23,7 @@ class Authored(Transport):
         self.path, self.fault = path, fault
         self.safe_facts = {}
         self.prepared_proven = self.preparation_retained = False
-        self.transport = SimpleNamespace(child=None)
+        self.transport = SimpleNamespace(child=None, attach_attempted=False, running_confirmed=False)
         self.args = SimpleNamespace(lock=path / "heavy.lock", engine=path / "engine",
                                     install=path / "install", fixture=path / "fixture",
                                     store=path / "store", out=path / "output",
@@ -70,7 +70,11 @@ class Authored(Transport):
             raise Blocked(Result.PREFLIGHT)
 
     def start_verified_owned(self, plan, deadline):
+        self.transport.attach_attempted = True
         self.transport.child = super().start_verified_owned(plan, deadline)
+        if self.fault == "confirm":
+            raise Blocked(Result.PREFLIGHT)
+        self.transport.running_confirmed = True
         return self.transport.child
 
 
@@ -110,6 +114,29 @@ class ProviderTests(unittest.TestCase):
                 self.assertFalse(second["launch"] or second["reserved"])
                 self.assertEqual(second["first_stop"], Result.PREFLIGHT)
 
+    def test_fdopen_and_fsync_failure_after_exclusive_create_are_spent(self):
+        for which in ("fdopen", "fsync"):
+            with self.subTest(which=which):
+                path = self.setup_path()
+                real = getattr(os, which)
+
+                def fail(*args, **kwargs):
+                    if (path / CONTROL_RECEIPT).is_file():
+                        raise OSError("authored disk failure")
+                    return real(*args, **kwargs)
+
+                p = Authored(path)
+                with patch("s5_stationary_boundary.os." + which, side_effect=fail):
+                    row = self.cli(p)
+                self.assertTrue(row["reserved"] and (path / CONTROL_RECEIPT).is_file())
+                self.assertFalse(row["launch"] or row["attach_attempted"])
+                self.assertFalse(self.cli(Authored(path))["reserved"])
+
+    def test_unconfirmed_attach_is_unknown_not_a_proven_launch(self):
+        out = self.cli(Authored(self.setup_path(), fault="confirm"))
+        self.assertTrue(out["reserved"] and out["attach_attempted"])
+        self.assertIsNone(out["launch"])
+
     def test_authored_success_prepares_before_claim_and_attaches_only_once(self):
         path = self.setup_path()
         p = Authored(path)
@@ -127,6 +154,26 @@ class ProviderTests(unittest.TestCase):
         p.prior = lambda: (_ for _ in ()).throw(FileNotFoundError())
         row = self.cli(p)
         self.assertFalse(row["local_provider_verified"] or row["launch"] or row["reserved"])
+
+    def test_actual_path_guard_accepts_only_existing_parent_in_each_phase(self):
+        path = self.setup_path()
+        p = DeckStationaryProvider(path / "engine")
+        for name in ("engine", "fixture", "install", "store", "protected", "test-root"):
+            (path / name).mkdir()
+        lock = path / "heavy.lock"
+        lock.touch()
+        out = path / "test-root" / ".s5-preflight-uncreated"
+        p.args = SimpleNamespace(engine=path / "engine", fixture=path / "fixture",
+                                 install=path / "install", store=path / "store",
+                                 protected=[path / "protected"], lock=lock, out=out)
+        with patch("s5_stationary_provider.guard.mount_source", return_value="/dev/sda1"):
+            self.assertEqual(p._validate_generation_paths(staged=False)[0], out)
+            with self.assertRaises(RuntimeError):
+                p._validate_generation_paths(staged=True)
+            out.mkdir()
+            self.assertEqual(p._validate_generation_paths(staged=True)[0], out / ".uncreated")
+            with self.assertRaises(RuntimeError):
+                p._validate_generation_paths(staged=False)
 
     def test_final_check_rehashes_real_authored_binary_and_zip_bytes(self):
         path = self.setup_path()

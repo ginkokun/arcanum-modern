@@ -37,16 +37,12 @@ asset-free fixture validates isolation without a game, saves, input or replay.
   stop codes fail closed numerically. A fatal signal and failed cleanup
   are separate facts. On an unexpected or unsafe transition ask only
   ownership-scoped abort; never ask for normal quit through key injection.
-- Actual backend still required: reviewed, bounded line streaming, native
-  timeout/fatal parser, ownership-checked stop only, durable canonical-ledger
-  integration, bundle provenance including tool receipt, approved exact
-  fixture/report targets and live-save roots, full pre-/post-manifests and
-  verified copy cleanup. The stationary-only argv pins :O upper/work below
-  the owned run, read-only rootfs and bounded tmpfs. Real Deck support and
-  write topology have not yet been validated. No future approval or gates are inferred here.
-  PoC has no backend that can open a game. Validate write isolation under the
-  chosen Podman overlay storage as a prerequisite; the old :O alone does not
-  prove copied game writes stay in the owned host run directory.
+- M4 connects the reviewed bounded private log reader, ownership-checked stop,
+  durable canonical ledger, tracked bundle provenance, exact approved scope,
+  and strict pre/post manifests. The argv pins owned upper/work directories,
+  read-only rootfs and bounded tmpfs. The tracked no-game verification must
+  demonstrate this topology on the actual device before admission. Generic
+  `:O` alone does not establish copy isolation.
 
 Tests: from repo tools/bench, run
 python3 -B -m unittest -v test_s5_stationary test_s5_stationary_wire test_s5_stationary_boundary
@@ -102,7 +98,11 @@ hashes, prior inputs and settings must still match. Any post-reservation
 failure consumes the attempt without permitting a retry, even if the game
 never started. A refusal with uncertain ownership retains private scratch;
 never repair permissions or delete such a directory by hand based on absence
-alone. A changed copy also remains local and quarantined.
+alone. A changed copy also remains local and quarantined. The numeric result
+and first stop remain separate from process evidence: `attach_attempted` says
+the attach subprocess was attempted; `launch` is true only after verified
+running, false when no attach was attempted, or null when attach was attempted
+but the same owned running process could not be confirmed.
 
 No pathfinding log is available or expected in this no-order control:
 the read-only root intentionally has no writable `/private/route-diagnostics`

@@ -21,16 +21,20 @@ def verified_launch(forced_elapsed):
     if forced_elapsed is not None:
         raise Blocked(Result.PREFLIGHT)
     provider = DeckStationaryProvider(Path(__file__).absolute().parents[2])
-    os.umask(0o077)
+    old_mask = os.umask(0o077)
     previous = {sig: signal.signal(sig, deck.stop_signal) for sig in (signal.SIGTERM, signal.SIGHUP)}
     try:
         prior = provider.prior()
         report = run(OwnedStationary(provider, prior, deadline=time.monotonic() + deck.BUDGET), prior)
-        return report | {"launch": provider.transport.child is not None,
+        attached = provider.transport.attach_attempted
+        confirmed = provider.transport.running_confirmed
+        return report | {"launch": True if confirmed else None if attached else False,
+                         "attach_attempted": attached,
                          "local_provider_verified": bool(provider.prepared_proven),
                          "private_preparation_retained": provider.preparation_retained,
                          "identity": provider.safe_facts or None}
     finally:
+        os.umask(old_mask)
         for sig, handler in previous.items():
             signal.signal(sig, handler)
 
@@ -53,7 +57,7 @@ def main(argv=None):
             result = verified_launch(args.prior_elapsed_ms)
         except (Exception, KeyboardInterrupt):
             result = {"result": int(Result.PREFLIGHT), "launch": False,
-                      "reserved": False, "local_provider_verified": False}
+                      "reserved": False, "attach_attempted": False, "local_provider_verified": False}
         print(json.dumps(result), flush=True)
         return int(result["result"])
     print(json.dumps({"result": 0, "launch": False, "hold_ms": sum(slices),

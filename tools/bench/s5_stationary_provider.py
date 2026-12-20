@@ -240,7 +240,7 @@ class DeckStationaryProvider:
         self.live = _path(a["live"])
         self.args.protected = [_path(path) for path in a["protected"]]
         self.args.out = DECK_TEST_ROOT / ".s5-preflight-uncreated"
-        self._validate_existing_generation_paths()
+        self._validate_generation_paths(staged=False)
         require(self.live in self.args.protected)
         self.conn = deck.connection()
         deck.require_ac()
@@ -260,7 +260,7 @@ class DeckStationaryProvider:
 
         self.generation = Path(tempfile.mkdtemp(prefix="S5-mount-fixture-", dir=DECK_TEST_ROOT))
         self.args.out = self.generation
-        _, paths, lock = self._validate_existing_generation_paths()
+        _, paths, lock = self._validate_generation_paths(staged=True)
         require(lock == self.lock and all(paths[key] == getattr(self.args, key) for key in paths))
         self.case = self.generation / "positive"
         self.case.mkdir(mode=0o700)
@@ -289,10 +289,10 @@ class DeckStationaryProvider:
         return SimpleNamespace(sha=a["m4"], mode=(3440, 1440, a["refresh"]),
                                tile=tuple(a["tile"]), origin=tuple(a["origin"]))
 
-    def _validate_existing_generation_paths(self):
-        # The existing guard expects a nonexistent output. Use a reserved,
-        # nonexistent child name as a path-check probe; also check disjointness
-        # of its actual parent generation against all roots.
+    def _validate_generation_paths(self, *, staged):
+        # Before staging, the probe itself is a nonexistent child of the
+        # real test root. After staging, use a nonexistent child of the actual
+        # generation; the existing guard always requires an existing parent.
         args = self.args
         inputs = {key: getattr(args, key) for key in ("engine", "fixture", "install", "store")}
         all_inputs = tuple(inputs.values())
@@ -300,7 +300,8 @@ class DeckStationaryProvider:
                     for right in all_inputs[i + 1:]))
         require(all(not guard.overlaps(args.out, path)
                     for path in (*inputs.values(), args.lock, *args.protected)))
-        return guard.check_paths(args.out / ".uncreated", inputs, args.lock, args.protected)
+        probe = args.out / ".uncreated" if staged else args.out
+        return guard.check_paths(probe, inputs, args.lock, args.protected)
 
     def manifests(self):
         return Snapshot(strict_manifest(deck.copies, self.args.fixture / "modules"),

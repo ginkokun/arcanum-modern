@@ -272,6 +272,8 @@ class RootlessOwnedTransport:
         self.read_owned_modules = read_owned_modules
         self.owned = guard.OwnedContainer()
         self.child = None
+        self.attach_attempted = False
+        self.running_confirmed = False
         self.prepared = None
         self.cleanup_attempted = False
         self.cleanup_failed = False
@@ -328,7 +330,7 @@ class RootlessOwnedTransport:
             raise
 
     def reverify_prepared(self, deadline):
-        require(self.prepared is not None and self.child is None and not self.cleanup_attempted)
+        require(self.prepared is not None and not self.attach_attempted and not self.cleanup_attempted)
         ident, pid, start, owned_modules, table, verify, install, run, bound_files = self.prepared
         doc, state, ready_pid = self._inspect(deadline, ident)
         require(ident == self.owned.id and ready_pid == pid
@@ -348,11 +350,13 @@ class RootlessOwnedTransport:
         try:
             self.reverify_prepared(deadline)
             ident, pid, start, *_ = self.prepared
+            self.attach_attempted = True
             self.child = self.guard.attach_podman(ident, log)
             while True:
                 _, state, active_pid = self._inspect(deadline, ident)
                 require(active_pid == pid and self.read_process(pid, with_mounts=False) == (start, None, None))
                 if state.get("Status") == "running" and state.get("Running") is True:
+                    self.running_confirmed = True
                     return self.child
                 require(state.get("Status") == "initialized" and state.get("Running") is False
                         and self.child.poll() is None)
