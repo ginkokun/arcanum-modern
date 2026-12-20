@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -506,6 +507,8 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(p.first.source, strict_manifest(copies, source))
         self.assertEqual(p.first.live, strict_manifest(copies, live))
         self.assertNotEqual(p.first.copy, p.first.source)
+        log = (p.case / "engine.private.log").lstat()
+        self.assertEqual(p.engine_log_identity, (log.st_dev, log.st_ino))
         self.assertFalse(p.safe_facts or p.reserved or (path / CONTROL_RECEIPT).exists())
 
     def test_display_rechecked_after_reservation_and_before_attach(self):
@@ -688,6 +691,13 @@ class ProviderCopyTests(unittest.TestCase):
         p.case = p.generation / "positive"
         p.case.mkdir(mode=0o700)
         fixture.retained.rename(p.case / "modules")
+        prepare_overlay(p.case)
+        (p.case / "scenario.txt").write_bytes(b"load\nstill 3\nend\n")
+        self.log = p.case / "engine.private.log"
+        self.log.write_bytes(b"local only authored output")
+        self.log.chmod(0o600)
+        log = self.log.lstat()
+        p.engine_log_identity = log.st_dev, log.st_ino
         p.ids = capture_fixture_identity(self.test_root, p.generation, p.case)
         p.args = SimpleNamespace(fixture=fixture.original, install=fixture.install)
         p.live = root / "real-save-control"
@@ -697,13 +707,62 @@ class ProviderCopyTests(unittest.TestCase):
         p.started, p.finished = fixture.stamp - 1, fixture.stamp + 1
         p.verified_container = ("1" * 64, "2" * 32)
         p.transport = SimpleNamespace(owned=SimpleNamespace(id="1" * 64, token="2" * 32),
-                                      running_confirmed=True, cleanup_attempted=True, cleanup_failed=False)
+                                      attach_attempted=True, running_confirmed=True,
+                                      cleanup_attempted=True, cleanup_failed=False)
         self.p = p
+        self.ns = 10**9
+        self.create = 2 * self.ns + 123456789
+        self.died = self.create + 4 * self.ns
+        p.engine_log_query_begin = self.ns + 1
+        p.wall_clock = lambda: self.create + 8 * self.ns + 1
+        os.utime(self.log, ns=(self.create, self.died))
+        self.events = self.lifecycle("create", "init", "start", "attach", "died", "cleanup", "remove")
+        journal = patch("s5_stationary_provider.guard.run_podman", side_effect=self.podman_journal)
+        self.journal = journal.start()
+        self.addCleanup(journal.stop)
+        for fake in (patch.object(os, "O_PATH", getattr(os, "O_PATH", os.O_NONBLOCK), create=True),
+                     patch("s5_mount_fixture_cleanup.statx_birth_ns", side_effect=self.birth)):
+            fake.start()
+            self.addCleanup(fake.stop)
         for scope, value in (("DECK_TEST_ROOT", self.test_root), ("guard.APPROVED_FIXTURE", approved),
                              ("recheck_container_absence", lambda _: None)):
             fake = patch("s5_stationary_provider." + scope, value)
             fake.start()
             self.addCleanup(fake.stop)
+
+    def lifecycle(self, *statuses):
+        from s5_stationary_provider import deck, guard
+        return [{"ID": self.p.transport.owned.id, "Image": deck.IMAGE, "Name": "authored",
+                 "Type": "container", "Status": status, "Attributes": {guard.LABEL: self.p.transport.owned.token},
+                 "timeNano": ({"create": self.create, "init": self.create + self.ns,
+                               "start": self.create + 2 * self.ns, "attach": self.create + 3 * self.ns,
+                               "died": self.died, "cleanup": self.died + self.ns,
+                               "remove": self.died + 2 * self.ns}[status])} for status in statuses]
+
+    def birth(self, fd, expected):
+        self.assertEqual((os.fstat(fd).st_dev, os.fstat(fd).st_ino), (expected.st_dev, expected.st_ino))
+        self.assertIn(expected.st_ino, (self.p.engine_log_identity[1], self.p.ids[1][1]))
+        return self.create - (1 if stat.S_ISREG(expected.st_mode) else 2)
+
+    def podman_journal(self, *args, timeout):
+        from s5_stationary_provider import guard
+        self.assertEqual(args, ("events", "--since", "1970-01-01T00:00:01.000000001Z",
+                                "--until", "1970-01-01T00:00:10.123456790Z", "--stream=false",
+                                "--filter", "type=container", "--filter", f"container={self.p.transport.owned.id}",
+                                "--filter", f"label={guard.LABEL}={self.p.transport.owned.token}", "--format", "json"))
+        self.assertEqual(timeout, 8)
+        return SimpleNamespace(returncode=0, stdout="".join(json.dumps(row) + "\n" for row in self.events))
+
+    def reserve_cleanup(self):
+        p = self.p
+        install = p.args.install
+        install_id = install.lstat()
+        p.args.protected = [p.live]
+        (install / ".ard-test-install").write_text(
+            f"source={p.live}\ncreated=authored\nsource_fingerprint={'0' * 64}\n")
+        p.install_identity = install_id.st_dev, install_id.st_ino
+        p.reserved = True
+        return p
 
     def test_real_classifier_and_owned_cleanup_keep_private_manifest(self):
         p = self.p
@@ -734,7 +793,6 @@ class ProviderCopyTests(unittest.TestCase):
         lower = install / "authored spaced file"
         lower.write_bytes(b"authored lower")
         upper_root = p.case / "game-upper"
-        upper_root.mkdir()
         (upper_root / lower.name).write_bytes(b"authored upper")
         current = upper_root / "modules/Arcanum/Save/Current"
         current.mkdir(parents=True)
@@ -742,16 +800,34 @@ class ProviderCopyTests(unittest.TestCase):
         st = install.lstat()
         p.install_identity = st.st_dev, st.st_ino
         p.reserved = True
-        with patch("s5_stationary_provider.cleanup_owned_fixture", wraps=cleanup_owned_fixture) as cleanup:
+        open_real = os.open
+        log_opens = []
+
+        def observe_open(path, flags, *args, **kwargs):
+            if path == self.log.name:
+                self.assertEqual(flags, os.O_PATH | os.O_NOFOLLOW)
+                self.assertIsNotNone(kwargs.get("dir_fd"))
+                log_opens.append(path)
+            return open_real(path, flags, *args, **kwargs)
+
+        with patch("s5_stationary_provider.cleanup_owned_fixture", wraps=cleanup_owned_fixture) as cleanup, \
+                patch.object(os, "open", side_effect=observe_open):
             self.assertTrue(p.remove_owned_copy())
+        self.assertEqual(log_opens, [self.log.name])
         options = cleanup.call_args.kwargs
         self.assertIs(options["allow_kernel_whiteout"], True)
         self.assertEqual(options["record_permission_event"], p._record_permission_event)
+        self.assertEqual(options["engine_log_lifecycle"], (self.create, self.died))
+        self.assertEqual(options["engine_log_identity"], p.engine_log_identity)
+        self.journal.assert_called_once()
         self.assertNotIn("approved_fixture_modules_fd", options)
         self.assertNotIn("approved_fixture_modules_identity", options)
         plan = self.state / PRIVATE_EVIDENCE / "cleanup-permission-plan.json"
         self.assertEqual(json.loads(plan.read_bytes()), {"work_0000": 0, "fixture_copy_0500": 0})
         self.assertEqual(plan.stat().st_mode & 0o777, 0o600)
+        log = self.state / PRIVATE_EVIDENCE / "cleanup-engine-log.json"
+        self.assertEqual(json.loads(log.read_bytes()), {"class": "engine_private_log", "size": 26})
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
         count = self.state / PRIVATE_EVIDENCE / "cleanup-spaces.json"
         self.assertEqual(json.loads(count.read_bytes()), {"space_entries": 2})
         self.assertEqual(count.stat().st_mode & 0o777, 0o600)
@@ -807,7 +883,7 @@ class ProviderCopyTests(unittest.TestCase):
         work = p.case / "game-work/work"
         work.mkdir(parents=True)
         work.chmod(0)
-        retained = p.case / "retained"
+        retained = p.case / "game-upper/retained"
         retained.write_bytes(b"untouched authored file")
         real_write = p._write_private_attempt_record
 
@@ -846,6 +922,13 @@ class ProviderCopyTests(unittest.TestCase):
         ):
             with self.subTest(event=event, row=row), self.assertRaises(Blocked):
                 p._record_permission_event(event, row)
+        for row in ({"class": "engine_private_log", "size": -1},
+                    {"class": "engine_private_log", "size": True},
+                    {"class": "engine_private_log", "size": p.max_log + 1},
+                    {"class": "engine_private_log", "size": 0, "contents": "not metadata"},
+                    {"class": "different", "size": 0}):
+            with self.subTest(row=row), self.assertRaises(Blocked):
+                p._record_permission_event("engine_log_validated", row)
         self.assertFalse((self.state / PRIVATE_EVIDENCE).exists())
 
     def test_unreserved_preparation_cleanup_has_no_live_audit_callbacks(self):
@@ -853,6 +936,7 @@ class ProviderCopyTests(unittest.TestCase):
         with patch("s5_stationary_provider.cleanup_owned_fixture", wraps=cleanup_owned_fixture) as cleanup:
             self.assertTrue(p.remove_owned_copy())
         self.assertEqual(set(cleanup.call_args.kwargs), {"removal"})
+        self.journal.assert_not_called()
         self.assertFalse((self.state / PRIVATE_EVIDENCE).exists())
 
     def test_reserved_cleanup_refuses_without_verified_install_identity(self):
@@ -866,6 +950,109 @@ class ProviderCopyTests(unittest.TestCase):
         self.assertTrue(p.case.is_dir())
         evidence = self.state / PRIVATE_EVIDENCE / "cleanup-failure.json"
         self.assertTrue(evidence.is_file())
+
+    def test_reserved_unattached_cleanup_demands_real_died_record(self):
+        p = self.reserve_cleanup()
+        p.transport.attach_attempted = False
+        p.transport.running_confirmed = False
+        self.events = self.lifecycle("create", "init", "died", "cleanup", "remove")
+        self.assertTrue(p.remove_owned_copy())
+        self.journal.assert_called_once()
+        self.assertFalse(self.log.exists())
+
+    def test_missing_ambiguous_or_unowned_lifecycle_never_calls_cleanup(self):
+        p = self.reserve_cleanup()
+        authored = self.events.copy()
+        from s5_stationary_provider import guard
+        refused = (
+            authored[:4] + authored[5:],
+            authored + [authored[-1]],
+            authored[:2] + [authored[3], authored[2]] + authored[4:],
+            authored[:4] + [authored[4] | {"ID": "3" * 64}] + authored[5:],
+            authored[:4] + [authored[4] | {"Attributes": {guard.LABEL: "3" * 32}}] + authored[5:],
+            authored[:4] + [authored[4] | {"Image": "not the SDK"}] + authored[5:],
+            authored[:4] + [authored[4] | {"Name": "different"}] + authored[5:],
+            authored[:4] + [authored[4] | {"timeNano": True}] + authored[5:],
+            authored[:4] + [authored[4] | {"timeNano": p.wall_clock() + self.ns}] + authored[5:],
+        )
+        with patch("s5_stationary_provider.cleanup_owned_fixture") as cleanup, \
+                patch.object(p, "_write_private_attempt_record") as record:
+            for index, rows in enumerate(refused):
+                with self.subTest(index=index):
+                    self.events = rows
+                    with self.assertRaises(CleanupFailure) as failure:
+                        p.remove_owned_copy()
+                    self.assertEqual(failure.exception.errno, errno.EINVAL)
+                    self.assertEqual(failure.exception.relative_path, "engine_private_log")
+            cleanup.assert_not_called()
+            self.assertEqual(record.call_count, len(refused))
+            self.assertTrue(all(call.args[0] == "cleanup-failure.json" for call in record.call_args_list))
+        self.assertTrue(self.log.is_file())
+
+    def test_no_journal_or_window_does_not_substitute_wrapper_times(self):
+        p = self.reserve_cleanup()
+        self.assertIsNotNone(p.started)
+        self.assertIsNotNone(p.finished)
+        with patch("s5_stationary_provider.cleanup_owned_fixture") as cleanup, \
+                patch.object(p, "_write_private_attempt_record"):
+            original = p.engine_log_query_begin
+            p.engine_log_query_begin = None
+            with self.assertRaises(CleanupFailure) as failure:
+                p.remove_owned_copy()
+            self.assertEqual(failure.exception.errno, errno.EINVAL)
+            self.journal.assert_not_called()
+            p.engine_log_query_begin = original
+            self.journal.side_effect = subprocess.TimeoutExpired(["authored journal"], 8)
+            with self.assertRaises(CleanupFailure) as failure:
+                p.remove_owned_copy()
+            self.assertEqual(failure.exception.errno, errno.EIO)
+            cleanup.assert_not_called()
+            self.journal.assert_called_once()
+        self.assertTrue(self.log.is_file())
+
+    def test_live_cleanup_requires_staged_inode_even_with_exact_journal(self):
+        p = self.reserve_cleanup()
+        original = self.log.with_name("old-engine-log")
+        self.log.rename(original)
+        self.log.write_bytes(b"authored replacement")
+        self.log.chmod(0o600)
+        original.unlink()
+        with patch("s5_mount_fixture_cleanup._reopen_work") as repair, \
+                patch("s5_mount_fixture_cleanup._remove") as remove:
+            with self.assertRaises(CleanupFailure) as failure:
+                p.remove_owned_copy()
+        self.journal.assert_called_once()
+        self.assertEqual(failure.exception.errno, errno.ESTALE)
+        repair.assert_not_called()
+        remove.assert_not_called()
+        self.assertTrue(self.log.is_file())
+        self.assertFalse((self.state / PRIVATE_EVIDENCE / "cleanup-engine-log.json").exists())
+
+    def test_log_audit_failure_preserves_case_before_any_mutation(self):
+        p = self.reserve_cleanup()
+        work = p.case / "game-work/work"
+        work.mkdir(mode=0o700)
+        work.chmod(0)
+        self.addCleanup(work.chmod, 0o700)
+        writer = p._write_private_attempt_record
+
+        def write(filename, data):
+            if filename == "cleanup-engine-log.json":
+                raise OSError(errno.ENOSPC, "authored log audit write failure")
+            writer(filename, data)
+
+        with patch.object(p, "_write_private_attempt_record", side_effect=write), \
+                patch("s5_mount_fixture_cleanup._reopen_work") as repair, \
+                patch("s5_mount_fixture_cleanup._remove") as remove:
+            with self.assertRaises(OSError) as failure:
+                p.remove_owned_copy()
+        self.assertEqual(failure.exception.errno, errno.ENOSPC)
+        repair.assert_not_called()
+        remove.assert_not_called()
+        self.assertTrue(self.log.is_file())
+        self.assertEqual(stat.S_IMODE(work.lstat().st_mode), 0)
+        self.assertTrue((self.state / PRIVATE_EVIDENCE / "cleanup-permission-plan.json").is_file())
+        self.assertFalse((self.state / PRIVATE_EVIDENCE / "cleanup-engine-log.json").exists())
 
     def test_added_outsider_wrong_package_time_failed_conflict_keep_evidence(self):
         p = self.p

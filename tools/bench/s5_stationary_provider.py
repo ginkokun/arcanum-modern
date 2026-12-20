@@ -1,5 +1,7 @@
 """Tracked, private Deck provider for the single stationary diagnostic only."""
 from contextlib import contextmanager
+from datetime import datetime, timezone
+import errno
 from hashlib import sha256
 import json
 import math
@@ -16,7 +18,7 @@ from types import SimpleNamespace
 import deck_check as deck
 import deck_guard as guard
 from s5_mount_fixture_cleanup import (
-    RemovalReceipt, capture_fixture_identity, cleanup_owned_fixture, remove_empty_generation,
+    CleanupFailure, RemovalReceipt, capture_fixture_identity, cleanup_owned_fixture, remove_empty_generation,
 )
 from s5_stationary import BackupProof, Blocked, Result
 from s5_stationary_backend import Snapshot
@@ -46,10 +48,66 @@ FLAGS = {
 DEPS = {"FPATTERN": "v1.9.1", "SDL3": "release-3.4.8",
         "SDL3_MIXER": "release-3.2.2", "ZLIB": "v1.3.2"}
 SCRIPT = "tools/deck/bench-package.sh"
+_ENGINE_LOG = "engine.private.log"
+_ENGINE_LOG_CLASS = "engine_private_log"
+_NS = 10**9
+# Bound the journal read to one run, plus the already bounded Podman teardown.
+_MAX_LIFECYCLE_WINDOW = (deck.BUDGET + 180) * _NS
+_AFTER_ATTACH = ("create", "init", "start", "attach", "died", "cleanup", "remove")
+_BEFORE_ATTACH = ("create", "init", "died", "cleanup", "remove")
 
 
 def _hex(value, pattern):
     return type(value) is str and pattern.fullmatch(value) is not None
+
+
+def _event_stamp(nanoseconds):
+    seconds, fraction = divmod(nanoseconds, _NS)
+    prefix = datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    return f"{prefix}.{fraction:09d}Z"
+
+
+def _engine_log_lifecycle(removal, begin, end, attach_attempted, podman):
+    """Use owned journal event times only; the host clock bounds the query."""
+    def check(condition):
+        if not condition:
+            raise CleanupFailure(errno.EINVAL, _ENGINE_LOG_CLASS)
+
+    check(_hex(removal.container_id, BLOB) and type(removal.label_token) is str
+          and re.fullmatch(r"[a-f0-9]{32}", removal.label_token)
+          and removal.ownership_verified is True and removal.absent_after_removal is True
+          and type(begin) is int and type(end) is int and 0 < begin < end < 2**63
+          and end - begin <= _MAX_LIFECYCLE_WINDOW and type(attach_attempted) is bool)
+    try:
+        # Podman supports these exact filters even after the container is
+        # gone. Recheck every row instead of trusting filtering alone.
+        result = podman("events", "--since", _event_stamp(begin), "--until", _event_stamp(end),
+                        "--stream=false", "--filter", "type=container", "--filter",
+                        f"container={removal.container_id}", "--filter",
+                        f"label={guard.LABEL}={removal.label_token}", "--format", "json", timeout=8)
+        check(result.returncode == 0 and type(result.stdout) is str
+              and len(result.stdout) <= 32 * 1024 and len(result.stdout.encode("utf-8")) <= 32 * 1024)
+        statuses = _AFTER_ATTACH if attach_attempted else _BEFORE_ATTACH
+        rows = result.stdout.splitlines()
+        check(len(rows) == len(statuses))
+        times = {}
+        last, name = begin, None
+        for line, status in zip(rows, statuses):
+            row = json.loads(line, object_pairs_hook=pairs)
+            check(type(row) is dict and row.get("Type") == "container" and row.get("Status") == status
+                  and row.get("ID") == removal.container_id and row.get("Image") == deck.IMAGE)
+            attributes, stamp, row_name = row.get("Attributes"), row.get("timeNano"), row.get("Name")
+            check(type(attributes) is dict and attributes.get(guard.LABEL) == removal.label_token
+                  and type(stamp) is int and last < stamp < end
+                  and type(row_name) is str and re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", row_name)
+                  and (name is None or row_name == name))
+            last, name = stamp, row_name
+            times[status] = stamp
+    except (ValueError, Blocked, RecursionError, OverflowError):
+        raise CleanupFailure(errno.EINVAL, _ENGINE_LOG_CLASS) from None
+    except (OSError, subprocess.SubprocessError):
+        raise CleanupFailure(errno.EIO, _ENGINE_LOG_CLASS) from None
+    return times["create"], times["died"]
 
 
 def _path(value):
@@ -200,6 +258,7 @@ class DeckStationaryProvider:
         self.reserved = False
         self.generation = self.case = self.ids = self.raw = None
         self.reader = self.writer = None
+        self.engine_log_identity = self.engine_log_query_begin = None
         self.verified_container = None
         self.prepared_proven = False
         self.transport = RootlessOwnedTransport(guard, clock=clock)
@@ -381,9 +440,11 @@ class DeckStationaryProvider:
         require(capture_fixture_identity(DECK_TEST_ROOT, self.generation, self.case) == self.ids)
         (self.case / "scenario.txt").write_bytes(plan)
         prepare_overlay(self.case)
-        fd = os.open(self.case / "engine.private.log", os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
+        fd = os.open(self.case / _ENGINE_LOG, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
         self.writer = os.fdopen(fd, "wb")
-        self.reader = PrivateLog(self.case / "engine.private.log", self.max_log, clock=self.clock)
+        log = os.fstat(self.writer.fileno())
+        self.engine_log_identity = (log.st_dev, log.st_ino)
+        self.reader = PrivateLog(self.case / _ENGINE_LOG, self.max_log, clock=self.clock)
         self.first = self.manifests()
         require(self.first.source == self.first.copy == original
                 and self.first.live == self.live_before)
@@ -455,6 +516,7 @@ class DeckStationaryProvider:
                     expected.append((info.st_dev, info.st_ino))
             require(process_readonly_file_identities(pid) == tuple(expected))
 
+        self.engine_log_query_begin = self.wall_clock()
         self.transport.prepare(opts, deadline=deadline, verify=verify, install=args.install, run=self.case,
                                bound_files=bound_files)
         self.transport.reverify_prepared(deadline)
@@ -623,7 +685,14 @@ class DeckStationaryProvider:
         # The reserved live attempt never opts into fixture-directory repair.
         # Only the two count fields, with the fixture count exactly zero, may
         # enter its private pre-mutation plan.
-        require(self.reserved and event == "permission_plan"
+        require(self.reserved)
+        if event == "engine_log_validated":
+            require(type(evidence) is dict and evidence.keys() == {"class", "size"}
+                    and evidence["class"] == _ENGINE_LOG_CLASS
+                    and type(evidence["size"]) is int and 0 <= evidence["size"] <= self.max_log)
+            self._write_private_attempt_record("cleanup-engine-log.json", evidence)
+            return
+        require(event == "permission_plan"
                 and type(evidence) is dict and evidence.keys() == {"work_0000", "fixture_copy_0500"}
                 and type(evidence["work_0000"]) is int and evidence["work_0000"] in (0, 1)
                 and type(evidence["fixture_copy_0500"]) is int and evidence["fixture_copy_0500"] == 0)
@@ -634,7 +703,9 @@ class DeckStationaryProvider:
             removal = self._removal_receipt()
             self._close_logs()
             if self.reserved:
-                require(self.install_identity is not None)
+                require(self.install_identity is not None and self.engine_log_identity is not None)
+                log_lifecycle = _engine_log_lifecycle(removal, self.engine_log_query_begin, self.wall_clock(),
+                                                      self.transport.attach_attempted, guard.run_podman)
                 # The reserved control can only admit direct Current scratch
                 # files in the exact manifest-pinned module. The install receipt
                 # and the owned live removal receipt are still required.
@@ -646,6 +717,7 @@ class DeckStationaryProvider:
                     allow_kernel_whiteout=True,
                     record_work_event=self._record_work_event,
                     record_permission_event=self._record_permission_event,
+                    engine_log_lifecycle=log_lifecycle, engine_log_identity=self.engine_log_identity,
                     record_space_count=lambda count: self._write_private_attempt_record(
                         "cleanup-spaces.json", {"space_entries": count}),
                 )
