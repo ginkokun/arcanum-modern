@@ -811,6 +811,33 @@ fn uap_offer_checks_all_installed_and_selected_pack_requirements_without_writes(
 }
 
 #[test]
+fn uap_offer_refuses_case_variant_pack_paths_but_ignores_noise() -> Result<()> {
+    for name in ["RU", "ru.PREVIOUS", "RU.Previous"] {
+        let (root, store) = fixture("en", false);
+        fs::create_dir_all(store.dir.join("README"))?;
+        fs::create_dir_all(store.dir.join("RU.previous.tmp"))?;
+        fs::create_dir_all(store.dir.join("STAGE-123"))?;
+        assert!(uap_requirements(root.path(), "2.6.1")?.is_empty());
+        let meta = store.release("ru").unwrap().meta.clone();
+        let path = store.dir.join(name);
+        fs::create_dir_all(&path)?;
+        extract(&archive(&meta, &[("interface.tsv", "Level\tУровень")]), &path)?;
+        let before = fs::read(path.join("pack.json"))?;
+        assert!(uap_requirements(root.path(), "2.6.1")
+            .unwrap_err()
+            .to_string()
+            .contains("noncanonical installed pack path"));
+        let names = fs::read_dir(&store.dir)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        assert!(names.iter().any(|entry| entry == name));
+        assert!(!names.iter().any(|entry| entry == "ru" || entry == "ru.previous"));
+        assert_eq!(fs::read(path.join("pack.json"))?, before);
+    }
+    Ok(())
+}
+
+#[test]
 fn cyrillic_pack_requirements() -> Result<()> {
     let (_en, mut en) = fixture("en", false);
     let (_fr, mut fr) = fixture("fr", false);

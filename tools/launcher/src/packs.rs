@@ -555,6 +555,7 @@ pub fn uap_requirements(root: &Path, engine: &str) -> Result<Vec<(String, String
     let store = Store::open(root, engine)?;
     let mut requirements = HashMap::new();
     let mut locales = std::collections::BTreeSet::new();
+    let mut pack_names = std::collections::BTreeSet::new();
     let entries = match fs::read_dir(&store.dir) {
         Ok(entries) => Some(entries),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -563,8 +564,13 @@ pub fn uap_requirements(root: &Path, engine: &str) -> Result<Vec<(String, String
     for entry in entries.into_iter().flatten() {
         let name = entry?.file_name();
         if let Some(name) = name.to_str() {
-            let locale = name.strip_suffix(".previous").unwrap_or(name);
+            let canonical = name.to_ascii_lowercase();
+            let locale = canonical.strip_suffix(".previous").unwrap_or(&canonical);
             if valid_locale(locale) {
+                // A casing alias can resolve through Store::local on a
+                // case-insensitive filesystem, but is not written by Store.
+                ensure!(name == canonical, "noncanonical installed pack path");
+                ensure!(pack_names.insert(name.to_owned()), "ambiguous installed pack path");
                 locales.insert(locale.to_owned());
             }
         }
