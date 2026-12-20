@@ -417,7 +417,10 @@ Before each case it rechecks the full journal group, inodes and survey,
 container absence and preserved receipts. The anchored cleanup compares
 its own initial visible-entry metadata snapshot to the verified snapshot
 before any permission repair or unlink; a new name or changed entry
-fails closed. M7 begins only after M4 and its
+fails closed. It compares all previously visible entries again after
+repair (substituting only the verified healed work inode), and rechecks
+each file or link immediately before its descriptor-relative unlink.
+These checks do not make stat and unlink one atomic operation. M7 begins only after M4 and its
 empty generation have been removed cleanly. The unchanged M10 cleanup is
 the only writer to the copy and may adjust only the verified owned
 `game-work/work` permissions. The report records fixed status, visible and

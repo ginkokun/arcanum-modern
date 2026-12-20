@@ -85,10 +85,13 @@ def _identity(st):
     return st.st_dev, st.st_ino, st.st_uid, st.st_mode
 
 
+def _entry_signature(entry):
+    return (*_identity(entry), entry.st_nlink, entry.st_size, entry.st_ctime_ns, entry.st_mtime_ns)
+
+
 def survey_signature(snapshot):
     """Visible entry names and exact metadata, never entry payloads."""
-    return {path: (*_identity(entry), entry.st_nlink, entry.st_size, entry.st_ctime_ns, entry.st_mtime_ns)
-            for path, entry in snapshot.items()}
+    return {path: _entry_signature(entry) for path, entry in snapshot.items()}
 
 
 def _space_leaf(name, relative):
@@ -323,7 +326,7 @@ def _reopen_work(case_fd, snapshot):
                 return healed, len(_names(reopened, _SPECIAL))
 
 
-def _remove(case_fd, snapshot, *, space_install=None, current_module=None):
+def _remove(case_fd, snapshot, *, space_install=None, current_module=None, verify_metadata=False):
     children = {}
     for relative in snapshot:
         parent, _, name = relative.rpartition("/")
@@ -351,6 +354,9 @@ def _remove(case_fd, snapshot, *, space_install=None, current_module=None):
                 _call(child, os.rmdir, name, dir_fd=directory)
             else:
                 # unlink() removes a symlink entry itself, never its target.
+                if verify_metadata:
+                    _require(_entry_signature(_lstat(directory, name, child)) == _entry_signature(entry),
+                             child, err.ESTALE)
                 _call(child, os.unlink, name, dir_fd=directory)
 
     walk(case_fd, "")
@@ -412,12 +418,20 @@ def cleanup_owned_fixture(parent: Path, run: Path, *, removal: RemovalReceipt,
                     for path, observed in current.items():
                         if path in snapshot:
                             _require(_identity(observed) == _identity(snapshot[path]), path, err.ESTALE)
+                            if verified_visible_snapshot is not None:
+                                expected = (_entry_signature(healed) if path == _SPECIAL
+                                            else verified_visible_snapshot[path])
+                                _require(_entry_signature(observed) == expected, path, err.ESTALE)
                         else:
                             _require(path.startswith(_SPECIAL + "/"), path, err.ESTALE)
                     snapshot = current
                 verify_names()
-                _remove(case_fd, snapshot, space_install=space_install,
-                        current_module=verified_current_module)
+                if verified_visible_snapshot is None:
+                    _remove(case_fd, snapshot, space_install=space_install,
+                            current_module=verified_current_module)
+                else:
+                    _remove(case_fd, snapshot, space_install=space_install,
+                            current_module=verified_current_module, verify_metadata=True)
                 _require(not _names(case_fd, "."), ".", err.ESTALE)
             verify_names()
             _call(".", os.rmdir, run.name, dir_fd=parent_fd)

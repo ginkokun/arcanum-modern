@@ -435,6 +435,56 @@ class StationaryHistory(unittest.TestCase):
         with self.assertRaises(history.Blocked):
             history.explicit_paths(self.root, (str(self.paths[0]), str(self.paths[0])))
 
+    def test_same_inode_same_size_file_changed_during_work_repair_is_not_removed(self):
+        m4, m7 = self.paths
+        leaf = m4 / "modules/Authored/canary"
+        original, m7_before = leaf.lstat(), history.claim_identity(m7.lstat())
+        heal = cleanup._reopen_work
+
+        def change_during_heal(fd, snapshot):
+            result = heal(fd, snapshot)
+            after_ns = original.st_mtime_ns + history.NS
+            os.utime(leaf, ns=(original.st_atime_ns, after_ns))
+            return result
+
+        with patch.object(cleanup, "_reopen_work", side_effect=change_during_heal), \
+                patch.object(cleanup, "_remove") as remove:
+            code, result = self.cli(execute=True)
+        self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
+        self.assertEqual([(case["attempt"], case["errno"], case["scope"]) for case in result["cases"]],
+                         [("M4", errno.ESTALE, "modules")])
+        remove.assert_not_called()
+        after = leaf.lstat()
+        self.assertEqual((after.st_ino, after.st_size), (original.st_ino, original.st_size))
+        self.assertNotEqual(after.st_mtime_ns, original.st_mtime_ns)
+        self.assertEqual((m4 / "game-work/work").lstat().st_mode & 0o777, 0o700)
+        self.assertEqual(history.claim_identity(m7.lstat()), m7_before)
+
+    def test_historical_leaf_rechecked_after_space_lookup_before_unlink(self):
+        leaf = self.paths[0] / "game-upper/modules/Authored/Save/Current/a space"
+        original, m7_before = leaf.lstat(), history.claim_identity(self.paths[1].lstat())
+        remove = cleanup._remove
+        prove_space = cleanup._allowed_space
+
+        def modify_leaf(install, module, relative, entry):
+            answer = prove_space(install, module, relative, entry)
+            stamp = original.st_mtime_ns + history.NS
+            os.utime(leaf, ns=(original.st_atime_ns, stamp))
+            return answer
+
+        def remove_with_change(*args, **kwargs):
+            with patch.object(cleanup, "_allowed_space", side_effect=modify_leaf):
+                return remove(*args, **kwargs)
+
+        with patch.object(cleanup, "_remove", side_effect=remove_with_change):
+            code, result = self.cli(execute=True)
+        self.assertEqual((code, result["ok"], result["removed_all"]), (1, False, False))
+        self.assertEqual([(case["attempt"], case["errno"], case["scope"]) for case in result["cases"]],
+                         [("M4", errno.ESTALE, "game-upper")])
+        self.assertTrue(leaf.is_file())
+        self.assertNotEqual(leaf.lstat().st_mtime_ns, original.st_mtime_ns)
+        self.assertEqual(history.claim_identity(self.paths[1].lstat()), m7_before)
+
     def test_m4_work_failure_after_one_scoped_mode_change_never_touches_m7(self):
         work = self.paths[0] / "game-work/work"
         work.chmod(0)
