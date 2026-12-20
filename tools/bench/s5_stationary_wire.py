@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from hashlib import sha256
 
-from s5_stationary import Blocked, Event, NATIVE_DEADLINE_MS, Notice, Result, Term, native_plan
+from s5_stationary import Blocked, Event, NATIVE_DEADLINE_MS, Notice, Result, Term, native_plan, valid_fidget_summary
 
 PREFIX = "ARC_ROUTE_CONTROL "
 REASONS = {
@@ -44,6 +44,14 @@ def pairs(values):
     return out
 
 
+def valid_teardown(row):
+    return (type(row) is dict and set(row) == {
+                "event", "reason", "completed", "fidget_onsets", "first_fidget_elapsed_ms"}
+            and row["event"] == "teardown" and type(row["completed"]) is bool
+            and type(row["reason"]) is str and bool(row["reason"])
+            and valid_fidget_summary(row["fidget_onsets"], row["first_fidget_elapsed_ms"]))
+
+
 @dataclass(frozen=True)
 class ActiveGoal:
     goal_type: int
@@ -69,6 +77,7 @@ class NativeProtocol:
         self.last = None
         self.dialog = False
         self.active_goal = None
+        self.fidget_summary = (None, None)
 
     def _violation(self, term):
         elapsed_ms = self.last.elapsed_ms if self.last else 0
@@ -124,8 +133,15 @@ class NativeProtocol:
             self.dialog = True
             return Notice(Event.VIOLATION, d["elapsed_ms"], term=Term.DIALOG)
         if event == "teardown":
-            require(not self.teardown and set(d) == {"event", "completed", "reason"}
-                    and type(d["completed"]) is bool and type(d["reason"]) is str and d["reason"])
+            require(not self.teardown and valid_teardown(d))
+            count, first = d["fidget_onsets"], d["first_fidget_elapsed_ms"]
+            require(not count or self.loaded)
+            if first is not None:
+                if self.held:
+                    require(first <= self.last.elapsed_ms)
+                if self.active_goal is not None:
+                    require(first <= self.active_goal.elapsed_ms)
+            self.fidget_summary = count, first
             self.teardown = True
             self.clean_teardown = d["completed"] and d["reason"] == "end"
             if not self.clean_teardown:

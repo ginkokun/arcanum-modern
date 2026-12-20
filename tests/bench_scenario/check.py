@@ -174,7 +174,8 @@ static const char* route_probe_step(RouteProbe* probe, const FixtureState* st, c
 { (void)probe;(void)st;(void)w;(void)now;(void)deadline;(void)done;return "unexpected_probe"; }
 static bool fixture_valid_stop(const char* reason) { (void)reason; return false; }
 static bool modern_autosave_bench_fixture_requested(void) { return false; }
-static bool fixture_state(FixtureState* s) { (void)s; return false; }
+static bool fixture_state_read(FixtureState* s, bool read_goal) { (void)s; (void)read_goal; return false; }
+static bool fixture_state(FixtureState* s) { return fixture_state_read(s, true); }
 static const char* fixture_build_step(FixtureBuild* b, const FixtureState* s,
     uint64_t n, const char* t, bool* c) {
     (void)b; (void)s; (void)n; (void)t; (void)c; return "unexpected_fixture_mode";

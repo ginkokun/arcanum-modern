@@ -81,7 +81,7 @@ static const char* fixture_not_ready(const FixtureState* s)
     return NULL;
 }
 
-static bool fixture_state(FixtureState* s)
+static bool fixture_state_read(FixtureState* s, bool read_goal)
 {
     *s = (FixtureState) { 0 };
     s->actor = player_get_local_pc_obj();
@@ -105,11 +105,16 @@ static bool fixture_state(FixtureState* s)
     s->tutorial = modern_tutorial_active();
     s->autosave = modern_autosave_bench_busy();
     s->companion = modern_party_selected() != OBJ_HANDLE_NULL;
-    s->goal = sub_423300(s->actor, NULL);
+    if (read_goal) s->goal = sub_423300(s->actor, NULL);
     s->not_ready = fixture_not_ready(s);
     s->ready = s->not_ready == NULL;
     location_origin_get(&s->origin_x, &s->origin_y);
     return true;
+}
+
+static bool fixture_state(FixtureState* s)
+{
+    return fixture_state_read(s, true);
 }
 
 static bool fixture_same_world(const FixtureState* a, const FixtureState* b)
