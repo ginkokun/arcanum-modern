@@ -147,6 +147,14 @@ class LivePrivateDiagnostics(unittest.TestCase):
         self.fixture = fixture
         self.p = fixture.p
         self.p.reserved = True
+        install = self.p.args.install
+        original_install = install.parent / "authored-protected-install"
+        original_install.mkdir()
+        (install / ".ard-test-install").write_text(
+            f"source={original_install}\ncreated=authored\nsource_fingerprint={'0' * 64}\n")
+        self.p.args.protected = [original_install]
+        info = install.lstat()
+        self.p.install_identity = info.st_dev, info.st_ino
         self.fifo = self.p.case / "authored-fifo"
         os.mkfifo(self.fifo)
 
@@ -174,7 +182,7 @@ class LivePrivateDiagnostics(unittest.TestCase):
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
         self.assertEqual(json.loads(record.read_bytes()), {
             "exception": "CleanupFailure", "errno": errno.EINVAL, "relative_path": self.fifo.name,
-            "kind": "fifo", "owner_matches": True, "work_entries": None,
+            "kind": "fifo", "owner_matches": True, "work_entries": None, "space_entries": 0,
         })
 
     def test_diagnostic_write_refusal_does_not_replace_error_or_retry(self):
