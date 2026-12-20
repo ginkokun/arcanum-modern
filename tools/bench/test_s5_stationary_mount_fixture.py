@@ -70,6 +70,9 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("--network=none", argv)
         self.assertIn("--pull=never", argv)
         self.assertNotIn("/tmp/.X11-unix", " ".join(argv))
+        for flag in ("-i", "--interactive", "-t", "--tty"):
+            self.assertNotIn(flag, argv)
+        self.assertNotIn(".s5-stationary-after-92.once", " ".join(argv))
 
     def test_positive_canary_and_observation(self):
         self.assertEqual(self.simulate(wrong=False), 7)
@@ -94,6 +97,50 @@ class FixtureTests(unittest.TestCase):
             self.simulate(wrong=False, cleanup_fail=True)
         self.assertEqual(caught.exception.result, Result.CLEANUP)
 
+    def test_canonical_owned_external_test_root_accepted(self):
+        with (patch.object(fixture, "DECK_TEST_ROOT", self.base),
+              patch.object(fixture.guard, "mount_source", return_value="/dev/sdb2"),
+              patch.object(fixture.deck, "output", return_value=f"{self.base.parent} ext4")):
+            fixture.private_parent(self.base)
+
+    def test_unrelated_same_uid_path_and_symlink_refused_before_mount_query(self):
+        candidate = self.run / "alias"
+        candidate.symlink_to(self.base, target_is_directory=True)
+        for pinned, requested in ((self.base, self.run), (candidate, candidate)):
+            with (patch.object(fixture, "DECK_TEST_ROOT", pinned),
+                  patch.object(fixture.guard, "mount_source") as mount,
+                  self.assertRaises(Blocked)):
+                fixture.private_parent(requested)
+            mount.assert_not_called()
+
+    def test_wrong_media_or_unmounted_root_refused(self):
+        for source, target in (
+            ("/dev/mmcblk0p1", f"{self.base.parent} ext4"),
+            ("/dev/nvme0n1p2", f"{self.base.parent} ext4"),
+            ("/dev/sdb2[/elsewhere]", f"{self.base.parent} ext4"),
+            ("/dev/sdb2", f"{self.base.parent} btrfs"),
+            ("/dev/sdb2", "/ ext4"),
+        ):
+            with (self.subTest(source=source, target=target),
+                  patch.object(fixture, "DECK_TEST_ROOT", self.base),
+                  patch.object(fixture.guard, "mount_source", return_value=source),
+                  patch.object(fixture.deck, "output", return_value=target),
+                  self.assertRaises(Blocked)):
+                fixture.private_parent(self.base)
+
+    def test_cli_rejects_literal_alias_before_checkout_or_scratch_access(self):
+        stdout = io.StringIO()
+        with (patch.object(fixture, "DECK_TEST_ROOT", self.base),
+              patch.object(fixture, "bound_checkout") as checkout,
+              patch.object(fixture, "private_parent") as parent,
+              redirect_stdout(stdout)):
+            args = ["--scratch-parent", str(self.base)+"/.", "--sha", "1"*40,
+                    "--reviewed-tree", "2"*40]
+            self.assertEqual(fixture.main(args), 1)
+        checkout.assert_not_called()
+        parent.assert_not_called()
+        self.assertFalse(json.loads(stdout.getvalue())["private_fixture_retained"])
+
     def test_writes_only_private_scratch_under_lock(self):
         running = False
 
@@ -112,7 +159,9 @@ class FixtureTests(unittest.TestCase):
             return None if wrong else 0
 
         stdout = io.StringIO()
-        with (patch.object(fixture, "bound_checkout") as checkout,
+        with (patch.object(fixture, "DECK_TEST_ROOT", self.base),
+              patch.object(fixture, "bound_checkout") as checkout,
+              patch.object(fixture, "private_parent"),
               patch.object(fixture, "locked_state", side_effect=lock),
               patch.object(fixture.guard, "check_containers"),
               patch.object(fixture, "fixture_case", side_effect=case),

@@ -23,6 +23,7 @@ from s5_stationary_podman import RootlessOwnedTransport, process_snapshot, requi
 
 
 ANCESTRY = "1c23abe170a1936137de151ba1fc99518ea766e3"
+DECK_TEST_ROOT = Path("/run/media/deck/ST1000LM035-1RK1/Arcanum-dev-test")
 CANARY = b"stationary-mount-fixture\n"
 PROBE = r"""set -eu
 test "$(cat /game/authored-lower.txt)" = authored-lower
@@ -38,11 +39,18 @@ sleep 3
 
 
 def private_parent(parent):
-    require(parent.is_absolute() and parent.resolve(strict=True) == parent
+    require(parent == DECK_TEST_ROOT and parent.is_absolute()
+            and parent.resolve(strict=True) == parent
             and not guard.UNSAFE.search(str(parent)))
     info = parent.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
             and info.st_mode & 0o022 == 0)
+    # Pin the mounted volume, not an arbitrary owned directory, bind subpath,
+    # system drive, or the bare mountpoint left behind by a detached disk.
+    require(re.fullmatch(r"/dev/sd[a-z]+[1-9][0-9]*", guard.mount_source(parent)))
+    target_type = deck.output("findmnt", "-rn", "-o", "TARGET,FSTYPE",
+                              "--target", str(parent)).split()
+    require(target_type == [str(DECK_TEST_ROOT.parent), "ext4"])
 
 
 def fixture_inputs(run):
@@ -149,18 +157,21 @@ def bound_checkout(sha, reviewed_tree):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    cli.add_argument("--scratch-parent", required=True, type=Path)
+    cli.add_argument("--scratch-parent", required=True)
     cli.add_argument("--sha", required=True)
     cli.add_argument("--reviewed-tree", required=True)
     args = cli.parse_args(argv)
     run = None
     try:
+        # Check the literal before Path normalizes any path alias.
+        require(args.scratch_parent == str(DECK_TEST_ROOT))
         bound_checkout(args.sha, args.reviewed_tree)
-        private_parent(args.scratch_parent)
         lock = deck.alignment_home() / "Games/Arcanum-dev/state/heavy.lock"
         with locked_state(deck, SimpleNamespace(lock=lock)):
+            private_parent(DECK_TEST_ROOT)
             guard.check_containers(deck.IMAGE)
-            run = Path(tempfile.mkdtemp(prefix="S5-mount-fixture-", dir=args.scratch_parent))
+            private_parent(DECK_TEST_ROOT)
+            run = Path(tempfile.mkdtemp(prefix="S5-mount-fixture-", dir=DECK_TEST_ROOT))
             for name in ("positive", "negative"):
                 (run / name).mkdir(mode=0o700)
             tmp_entries = fixture_case(run / "positive", wrong=False)
