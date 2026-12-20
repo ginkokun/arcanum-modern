@@ -523,6 +523,12 @@ class StationaryHistory(unittest.TestCase):
         self.assertEqual([(row["attempt"], row["removed"]) for row in result["cases"]],
                          [("M4", True), ("M7", False)])
         self.assertEqual(result["cases"][1]["scope"], "unapproved_case_entry")
+        self.assertEqual(result["cases"][0]["visible_entries"], history.M4_MANIFEST_MEMBERS + 2)
+        self.assertIsNone(result["cases"][1]["visible_entries"])
+        for field in ("visible_depth", "space_entries", "space_current", "space_install_exact"):
+            self.assertNotIn(field, result["cases"][1])
+        sealed = (self.state_root / history.LEFTOVERS_REPORT).read_text().splitlines()
+        self.assertEqual(json.loads(sealed[-1]), result["cases"][1])
         self.assertEqual(repair.call_count, 2)
         work_repair.assert_not_called()
         self.assertFalse(m4.exists())

@@ -755,7 +755,8 @@ def cleanup_leftovers(root, paths, witness, state, *, podman, cleanup=cleanup_ow
             for item in (first, second):
                 removed = False
                 attempt = item.attempt
-                remaining = M4_MANIFEST_MEMBERS + 2 if item is first else item.counts[0]
+                # Only report a count from a freshly validated survey, not the sealed expectation.
+                surveyed_entries = None
                 try:
                     recheck_evidence()
                     opened_proof = nullcontext(source) if item is first else _absolute_directory(item.original / "modules")
@@ -769,6 +770,7 @@ def cleanup_leftovers(root, paths, witness, state, *, podman, cleanup=cleanup_ow
                             module, _, signature, _ = verify_deferred_m7(root, item, permission, ledgers["M7"])
                             record(report, {"record": "historical_scenario_proof", "attempt": "M7",
                                             "content_compared": ledgers["M7"] is not None})
+                        surveyed_entries = len(signature)
                         idle(podman)
                         journal(item.life, podman)
                         absence(item.life, podman)
@@ -802,14 +804,14 @@ def cleanup_leftovers(root, paths, witness, state, *, podman, cleanup=cleanup_ow
                 except (Blocked, CleanupFailure, guard.Blocked, OSError, ValueError, subprocess.SubprocessError) as error:
                     scope = getattr(error, "relative_path", "").split("/", 1)[0]
                     failure = {"record": "historical_leftovers_case", "attempt": attempt, "removed": removed,
-                               "visible_entries": remaining, "errno": getattr(error, "errno", None) or errno.EINVAL,
+                               "visible_entries": surveyed_entries, "errno": getattr(error, "errno", None) or errno.EINVAL,
                                "scope": scope if scope in {".", "modules", "game-work", "game-upper",
                                                            "unapproved_case_entry"} else "other"}
                     outcomes.append(failure)
                     record(report, failure)
                     raise
                 done = {"record": "historical_leftovers_case", "attempt": attempt, "removed": True,
-                        "visible_entries": remaining, "errno": None, "scope": None}
+                        "visible_entries": surveyed_entries, "errno": None, "scope": None}
                 outcomes.append(done)
                 record(report, done)
         finally:
