@@ -2,6 +2,7 @@
 #ifdef ARC_HD_SLICE
 #include "hd_group.h"
 #include "hd_target.h"
+#include "art_palette_guard.h"
 #endif
 
 #include <limits.h>
@@ -372,6 +373,31 @@ static art_size_t tig_art_available_video_memory;
 
 // 0x604744
 static TigArtBlitPaletteAdjustCallback dword_604744;
+#ifdef ARC_HD_SLICE
+// This boundary guards the synchronous palette call chain. It does not
+// add a thread policy or synchronize the existing serialized art cache.
+static _Thread_local ArtPaletteGuard art_palette_guard;
+
+static void art_palette_cache_write(void)
+{
+    art_palette_guard_mutate(&art_palette_guard);
+}
+
+/* A single callback invocation, also used by the Classic palette path in
+ * an HD slice. Never continue to the old palette/entry handles on failure. */
+static bool art_palette_call(tig_art_id_t id, TigPaletteModifyInfo* modify_info)
+{
+    if (art_palette_guard.active) {
+        art_palette_stop(ART_PALETTE_EXIT_GUARD);
+    }
+    TigArtBlitPaletteAdjustCallback callback = dword_604744;
+    if (callback == NULL) return false;
+    const uint64_t epoch = art_palette_guard_enter(&art_palette_guard);
+    bool adjusted = callback(id, modify_info);
+    art_palette_guard_finish(&art_palette_guard, epoch);
+    return adjusted;
+}
+#endif
 
 // 0x604738
 static int tig_art_bytes_per_pixel;
@@ -397,6 +423,9 @@ static int dword_604754;
 // 0x500590
 int tig_art_init(TigInitInfo* init_info)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     size_t total_memory;
     size_t available_memory;
 
@@ -438,6 +467,9 @@ int tig_art_init(TigInitInfo* init_info)
 void tig_art_exit(void)
 {
 #ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
+#ifdef ARC_HD_SLICE
     hd_static_cancel();
     hd_action_clear();
 #endif
@@ -477,6 +509,9 @@ int tig_art_misc_id_create(unsigned int num, unsigned int palette, tig_art_id_t*
 
 void tig_art_mirroring_set(bool enabled)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     if (tig_art_mirroring_enabled != enabled) {
         tig_art_flush();
         tig_art_mirroring_enabled = enabled;
@@ -486,6 +521,9 @@ void tig_art_mirroring_set(bool enabled)
 // 0x5021E0
 void tig_art_flush(void)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     int index;
 
     if (!tig_art_initialized) {
@@ -530,6 +568,9 @@ int tig_art_touch(tig_art_id_t art_id)
 // 0x5022B0
 void sub_5022B0(TigArtBlitPaletteAdjustCallback callback)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     dword_604744 = callback;
 #ifdef ARC_HD_SLICE
     outdoor_hook = NULL;
@@ -546,15 +587,18 @@ void tig_art_register_outdoor(TigArtBlitPaletteAdjustCallback callback)
 
 static void hd_adjust_palette(tig_art_id_t id, TigArtHeader* hdr, int p, TigPalette* dst)
 {
+    art_palette_cache_write();
     if (!hd_ambient_enabled()) {
         sub_505000(id, hdr->palette_tbl[p], dst);
         return;
     }
     TigPaletteModifyInfo m = { 0 };
-    HdAmbient* a = &hdr->ambient[p];
-    *a = (HdAmbient) { ambient_generation, 0xffffff, tig_art_type(id), HD_UNLIT };
-    if (!dword_604744 || !dword_604744(id, &m)) {
+    hdr->ambient[p] = (HdAmbient) { ambient_generation, 0xffffff, tig_art_type(id), HD_UNKNOWN };
+    const bool adjusted = art_palette_call(id, &m);
+    HdAmbient* a = &hdr->ambient[p]; // Only reacquired after a successful boundary check.
+    if (!adjusted) {
         tig_palette_copy(dst, hdr->palette_tbl[p]);
+        a->kind = HD_UNLIT;
         return;
     }
     m.src_palette = hdr->palette_tbl[p];
@@ -578,6 +622,9 @@ TigArtBlitPaletteAdjustCallback sub_5022C0(void)
 // 0x5022D0
 void sub_5022D0(void)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     int index;
     unsigned int palette;
 
@@ -602,6 +649,9 @@ void sub_5022D0(void)
 /* Batch preflights hold verified groups through dispatch; other callers use the cache only. */
 void tig_art_prepare_static(const TigArtBlitInfo *b)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     if (!hd_static_enabled() || tig_art_type(b->art_id) != TIG_ART_TYPE_SCENERY
         || (b->flags & ~(TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL))) return;
     int i = sub_51AA90(b->art_id);
@@ -614,6 +664,9 @@ void tig_art_prepare_static(const TigArtBlitInfo *b)
 // 0x502360
 int tig_art_blit(TigArtBlitInfo* blit_info)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     TigArtBlitInfo mut_art_blit_info;
     TigVideoBuffer* video_buffer;
     TigVideoBufferData video_buffer_data;
@@ -2744,9 +2797,16 @@ int tig_art_id_flags_get(tig_art_id_t art_id)
 // 0x505000
 void sub_505000(tig_art_id_t art_id, TigPalette* src_palette, TigPalette* dst_palette)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     TigPaletteModifyInfo modify_info;
 
+#ifdef ARC_HD_SLICE
+    if (art_palette_call(art_id, &modify_info)) {
+#else
     if (dword_604744 != NULL && dword_604744(art_id, &modify_info)) {
+#endif
         modify_info.src_palette = src_palette;
         modify_info.dst_palette = dst_palette;
         tig_palette_modify(&modify_info);
@@ -2758,6 +2818,9 @@ void sub_505000(tig_art_id_t art_id, TigPalette* src_palette, TigPalette* dst_pa
 // 0x505060
 int art_get_video_buffer(int cache_entry_index, tig_art_id_t art_id, TigVideoBuffer** video_buffer_ptr)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     TigVideoBufferCreateInfo vb_create_info;
     TigArtBlitInfo art_blit_info;
     TigRect rect;
@@ -5394,6 +5457,9 @@ int art_blit(int cache_entry_index, TigArtBlitInfo* blit_info)
 // 0x51AA90
 int sub_51AA90(tig_art_id_t art_id)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     char path[TIG_MAX_PATH];
     int cache_entry_index;
 
@@ -5441,12 +5507,18 @@ int sub_51AA90(tig_art_id_t art_id)
 // 0x51AC00
 void tig_art_cache_set_video_memory_fullness(int fullness)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     tig_art_cache_video_memory_fullness = (float)fullness / 100.0f;
 }
 
 // 0x51AC20
 void tig_art_cache_check_fullness(void)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     // Flag that denotes if we should check video memory (true) or system memory
     // (false). This flag alternates on every call.
     //
@@ -5652,6 +5724,9 @@ bool tig_art_cache_find(const char* path, int* index)
 // 0x51B170
 bool tig_art_cache_entry_load(tig_art_id_t art_id, const char* path, int cache_entry_index)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     TigArtCacheEntry* art;
     int rc;
     art_size_t size;
@@ -5768,6 +5843,9 @@ HdGroup* tig_art_hd_begin(tig_art_id_t id, int palette)
 
 void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo *b)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     if (!owner || !hd_actor_enabled()) return;
     if (!b) {
         hd_action_release(owner);
@@ -5790,6 +5868,9 @@ void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo *b)
 // 0x51B490
 void tig_art_cache_entry_unload(int cache_entry_index)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     TigArtCacheEntry* cache_entry;
     int type;
     int rotation_start;
@@ -5845,6 +5926,9 @@ void tig_art_cache_entry_unload(int cache_entry_index)
 // 0x51B610
 void art_invalidate(int cache_entry_index)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     int palette;
     int rotation;
 
@@ -5860,6 +5944,9 @@ void art_invalidate(int cache_entry_index)
 // 0x51B650
 void sub_51B650(int cache_entry_index)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     TigArtCacheEntry* art;
     int num_frames;
     int palette;
@@ -5891,6 +5978,9 @@ void sub_51B650(int cache_entry_index)
 // 0x51B710
 int sub_51B710(tig_art_id_t art_id, const char* filename, TigArtHeader* hdr, TigPalette** palette_tbl, int a5, art_size_t* size_ptr)
 {
+#ifdef ARC_HD_SLICE
+    art_palette_cache_write();
+#endif
     TigFile* stream;
     int rotation;
     int palette;
