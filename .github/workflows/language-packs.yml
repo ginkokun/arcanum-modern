@@ -22,6 +22,10 @@ on:
       - 'source/src/ui/map_tiles.rs'
       - 'tools/language-packs/**'
       - 'tests/test_language_pack_export.py'
+      - 'tests/dialog_raw_handle/**'
+      - 'source/src/game/dialog.c'
+      - 'source/src/game/dialog_utf8_gate.h'
+      - 'source/src/game/mes.h'
   pull_request:
     paths:
       - '.github/workflows/language-packs.yml'
@@ -42,6 +46,10 @@ on:
       - 'source/src/ui/map_tiles.rs'
       - 'tools/language-packs/**'
       - 'tests/test_language_pack_export.py'
+      - 'tests/dialog_raw_handle/**'
+      - 'source/src/game/dialog.c'
+      - 'source/src/game/dialog_utf8_gate.h'
+      - 'source/src/game/mes.h'
 
 permissions:
   contents: read
@@ -62,6 +70,17 @@ jobs:
           python3 tools/language-packs/pack.py --export english.tsv
           python3 tests/test_language_pack_export.py
           python3 tools/language-packs/pack.py tools/language-packs/sample
+      - name: Prove same-handle DLG reads on native Windows
+        if: matrix.os == 'windows-2022'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or -not $install) { throw 'Native MSVC x64 toolchain not found' }
+          $env:ARCANUM_VSDEVCMD = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          if (-not (Test-Path -LiteralPath $env:ARCANUM_VSDEVCMD -PathType Leaf)) { throw 'VsDevCmd.bat not found' }
+          cmd.exe /d /s /c 'call "%ARCANUM_VSDEVCMD%" -arch=x64 -host_arch=x64 && python tests\dialog_raw_handle\run.py --require-windows'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test feedback relay offline
         run: python3 tools/community-service/test_handler.py
       - name: Test launcher, UAP and HD map encoder
