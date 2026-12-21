@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <string.h>
 #ifdef _WIN32
-#include <fcntl.h>
 #include <io.h>
 #include <windows.h>
 #endif
@@ -20,7 +19,7 @@ typedef FILE TigFile;
 
 typedef enum RawFailure {
     RAW_OK,
-    RAW_MODE,
+    RAW_SOURCE,
     RAW_SEEK,
     RAW_READ,
 } RawFailure;
@@ -43,7 +42,7 @@ static FILE* open_text(void)
 
 static bool check_raw(FILE* text, const uint8_t* expected, size_t length, RawFailure failure)
 {
-    if (ferror(text) || failure == RAW_MODE) {
+    if (ferror(text) || failure == RAW_SOURCE) {
         return false;
     }
 #ifdef _WIN32
@@ -54,10 +53,12 @@ static bool check_raw(FILE* text, const uint8_t* expected, size_t length, RawFai
     HANDLE handle = (HANDLE)os_handle;
     BY_HANDLE_FILE_INFORMATION before, after;
     assert(GetFileInformationByHandle(handle, &before));
-    if (_setmode(fd, _O_BINARY) == -1) {
-        return false;
-    }
-    if (failure == RAW_SEEK || _lseeki64(fd, 0, SEEK_SET) != 0) {
+    /* Borrow the synchronous disk handle only after the last parser read.
+     * This FILE is exclusively owned here. Do not mix subsequent CRT I/O,
+     * duplicate/reopen the source, or close the borrowed OS handle. */
+    LARGE_INTEGER zero = { 0 };
+    if (GetFileType(handle) != FILE_TYPE_DISK
+        || failure == RAW_SEEK || !SetFilePointerEx(handle, zero, NULL, FILE_BEGIN)) {
         return false;
     }
 #else
@@ -76,8 +77,8 @@ static bool check_raw(FILE* text, const uint8_t* expected, size_t length, RawFai
             return false;
         }
 #ifdef _WIN32
-        int result = _read(fd, bytes, (unsigned int)sizeof(bytes));
-        if (result < 0) {
+        DWORD result = 0;
+        if (!ReadFile(handle, bytes, (DWORD)sizeof(bytes), &result, NULL)) {
             return false;
         }
         size_t count = (size_t)result;
@@ -171,7 +172,7 @@ int main(void)
 #endif
     assert(fclose(stock) == 0);
     assert(remove("authored.dlg") == 0);
-    trial(valid, sizeof(valid) - 1, field, NULL, false, RAW_MODE);
+    trial(valid, sizeof(valid) - 1, field, NULL, false, RAW_SOURCE);
     trial(valid, sizeof(valid) - 1, field, NULL, false, RAW_SEEK);
     trial(valid, sizeof(valid) - 1, field, NULL, false, RAW_READ);
     return 0;
