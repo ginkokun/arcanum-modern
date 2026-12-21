@@ -16,7 +16,11 @@ enum {
     MEDIA_PORTRAITS = 1 << 0,
     MEDIA_ICONS = 1 << 1,
     MEDIA_MOVIES = 1 << 2,
-    MEDIA_ALL = MEDIA_PORTRAITS | MEDIA_ICONS | MEDIA_MOVIES,
+    MEDIA_MASTER = 1 << 3,
+    MEDIA_MAPS = 1 << 4,
+    MEDIA_LEGACY = MEDIA_PORTRAITS | MEDIA_ICONS | MEDIA_MOVIES,
+    MEDIA_ALL = MEDIA_LEGACY | MEDIA_MASTER | MEDIA_MAPS,
+    MEDIA_PREFERENCE_CAPACITY = 144,
 };
 
 #ifndef ARC_MEDIA_RELEASE_DEFAULTS
@@ -27,6 +31,8 @@ static const char* const preference_keys[] = {
     "CharacterPortraits=",
     "ItemIcons=",
     "HDVideos=",
+    "ImprovedGraphics=",
+    "DetailedMaps=",
 };
 
 typedef struct MediaPreferences {
@@ -116,7 +122,7 @@ static void load_preferences(void)
         return;
     }
     loaded = true;
-    char bytes[96];
+    char bytes[MEDIA_PREFERENCE_CAPACITY];
     size_t length;
     if (read_preference(MEDIA_V2_PREF, bytes, sizeof(bytes), &length)
         && decode_preferences(bytes, length, &preferences)) {
@@ -132,7 +138,7 @@ static void load_preferences(void)
             bool valid_ending = length == 0 || (length == 1 && cursor[0] == '\n')
                 || (length == 2 && memcmp(cursor, "\r\n", 2) == 0);
             if (valid_value && valid_ending) {
-                preferences = (MediaPreferences) { MEDIA_ALL, enabled ? MEDIA_ALL : 0 };
+                preferences = (MediaPreferences) { MEDIA_LEGACY, enabled ? MEDIA_LEGACY : 0 };
             }
         }
     }
@@ -143,6 +149,21 @@ static bool media_enabled(unsigned bit)
     load_preferences();
     unsigned enabled = (preferences.specified & bit) != 0 ? preferences.enabled : ARC_MEDIA_RELEASE_DEFAULTS;
     return (enabled & bit) != 0;
+}
+
+bool modern_visual_improvements_enabled(void)
+{
+    return media_enabled(MEDIA_MASTER);
+}
+
+bool modern_visual_maps_enabled(void)
+{
+    return media_enabled(MEDIA_MAPS);
+}
+
+bool modern_visual_maps_active(void)
+{
+    return modern_visual_improvements_enabled() && modern_visual_maps_enabled();
 }
 
 bool modern_media_enabled(void)
@@ -175,7 +196,7 @@ static bool save_preferences(MediaPreferences next)
     if (file == NULL) {
         return false;
     }
-    char bytes[96];
+    char bytes[MEDIA_PREFERENCE_CAPACITY];
     size_t length = encode_preferences(bytes, sizeof(bytes), next);
     bool ok = length != 0 && fwrite(bytes, 1, length, file) == length;
     ok = fclose(file) == 0 && ok;
@@ -199,6 +220,16 @@ static bool media_set(unsigned bit, bool active)
     return save_preferences(next);
 }
 
+bool modern_visual_improvements_set(bool active)
+{
+    return media_set(MEDIA_MASTER, active);
+}
+
+bool modern_visual_maps_set(bool active)
+{
+    return media_set(MEDIA_MAPS, active);
+}
+
 bool modern_media_set(bool active)
 {
     return media_set(MEDIA_ICONS, active);
@@ -220,7 +251,7 @@ bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     bool active = kind == MODERN_MEDIA_MOVIE ? modern_media_movies_enabled()
         : kind == MODERN_MEDIA_PORTRAIT      ? modern_media_portraits_enabled()
                                              : modern_media_enabled();
-    if (!active || !filename || SDL_strchr(filename, '/')
+    if (!modern_visual_improvements_enabled() || !active || !filename || SDL_strchr(filename, '/')
         || SDL_strchr(filename, '\\'))
         return false;
     size_t length = SDL_strlen(filename);

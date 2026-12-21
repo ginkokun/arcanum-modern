@@ -44,7 +44,7 @@ static bool prepare_maps(const char* executable, bool manual)
 {
     if (!enabled || (!manual && skip_map_generation)) return true;
     if (modern_maps_cached_ready() || modern_maps_ready()) {
-        if (manual) SDL_strlcpy(modern_graphics.status, tr("Les cartes HD sont déjà prêtes.", "HD maps are already ready."), sizeof(modern_graphics.status));
+        if (manual) SDL_strlcpy(graphics_map_status, tr("Les cartes HD sont déjà prêtes.", "HD maps are already ready."), sizeof(graphics_map_status));
         return true;
     }
     SDL_Scancode closing_key = SDL_SCANCODE_UNKNOWN;
@@ -171,9 +171,7 @@ static bool prepare_maps(const char* executable, bool manual)
     modern_pad_barrier(&gamepad);
     if (manual) {
         map_cache_clear();
-        SDL_strlcpy(modern_graphics.status, !failed && !running
-            ? tr("Les cartes HD sont prêtes.", "HD maps are ready.")
-            : tr("Génération interrompue ; reprise possible ici.", "Generation stopped; you can resume here."), sizeof(modern_graphics.status));
+        SDL_strlcpy(graphics_map_status, !failed && !running ? tr("Les cartes HD sont prêtes.", "HD maps are ready.") : tr("Génération interrompue ; reprise possible ici.", "Generation stopped; you can resume here."), sizeof(graphics_map_status));
     }
     if (!cursor_visible) SDL_HideCursor();
     SDL_SetRenderDrawBlendMode(renderer, old_blend);
@@ -185,5 +183,5 @@ static bool prepare_maps(const char* executable, bool manual)
 bool modern_ui_prepare_maps(const char* executable)
 {
     modern_maps_cleanup();
-    return prepare_maps(executable, false);
+    return !modern_visual_maps_active() || prepare_maps(executable, false);
 }

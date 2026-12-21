@@ -77,6 +77,7 @@ static SDL_Texture* portrait_texture;
 static int portrait_number = -1;
 static int portrait_width, portrait_height;
 static unsigned red;
+static Uint32 last_rgba, media_rgba[4];
 static int movie_original, movie_replacement, sound_locks;
 
 static int name_resolve_path(tig_art_id_t id, char* path, size_t size)
@@ -164,6 +165,7 @@ static unsigned texture_red(SDL_Texture* texture)
     Uint8 r, g, b, a;
     assert(SDL_ReadSurfacePixel(readback, 0, 0, &r, &g, &b, &a));
     SDL_DestroySurface(readback);
+    last_rgba = ((Uint32)r << 24) | ((Uint32)g << 16) | ((Uint32)b << 8) | a;
     return r;
 }
 static void fitted_texture(SDL_Texture* texture, int w, int h, SDL_FRect rect)
@@ -217,11 +219,15 @@ static void check_movie(bool replacement)
 static void check_media(bool icons, bool portraits, bool movies)
 {
     assert(texture_red(art_get(1)->texture) == (icons ? 0x42 : 0xA3));
+    media_rgba[0] = last_rgba;
     assert(texture_red(art_get(2)->texture) == 0xA3);
+    media_rgba[1] = last_rgba;
     draw_portrait(1, (SDL_FRect) { 0, 0, 64, 64 });
     assert(red == (portraits ? 0x55 : 0xA3));
+    media_rgba[2] = last_rgba;
     draw_portrait(2, (SDL_FRect) { 0, 0, 64, 64 });
     assert(red == 0xA3);
+    media_rgba[3] = last_rgba;
     check_movie(movies);
 }
 
@@ -239,6 +245,12 @@ int main(int argc, char** argv)
         check_movie(false);
         assert(!modern_media_enabled() && !modern_media_movies_enabled() && modern_media_portraits_enabled());
         puts("{\"startup_movie\":\"original\",\"ui_initialized\":false}");
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "startup-master-off") == 0) {
+        assert(!modern_visual_improvements_enabled() && modern_media_movies_enabled());
+        check_movie(false);
+        puts("{\"startup_movie\":\"original\",\"master_off\":true,\"ui_initialized\":false}");
         return 0;
     }
     SDL_Surface* surface = SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_RGBA32);
@@ -262,6 +274,8 @@ int main(int argc, char** argv)
     check_media(false, false, true);
     assert(modern_media_movies_set(false));
     check_media(false, false, false);
+    Uint32 all_rows_off[SDL_arraysize(media_rgba)];
+    memcpy(all_rows_off, media_rgba, sizeof(all_rows_off));
     assert(modern_media_set(true));
     refresh_media_art();
     check_media(true, false, false);
@@ -274,6 +288,19 @@ int main(int argc, char** argv)
     check_media(true, true, true);
     assert(art_get(1)->texture == retained_icon);
     assert(art_get(3)->texture == untouched);
+
+    // The master must select the very same asset/renderer fallbacks as all rows off.
+    assert(modern_visual_improvements_set(false));
+    refresh_media_art();
+    refresh_media_portraits();
+    assert(modern_media_enabled() && modern_media_portraits_enabled() && modern_media_movies_enabled());
+    check_media(false, false, false);
+    assert(memcmp(all_rows_off, media_rgba, sizeof(all_rows_off)) == 0);
+    assert(art_get(3)->texture == untouched);
+    assert(modern_visual_improvements_set(true));
+    refresh_media_art();
+    refresh_media_portraits();
+    check_media(true, true, true);
 
     assert(modern_media_set(true));
     install("broken-icon.png", "broken-portrait.png", "broken-movie.bik");
@@ -295,6 +322,6 @@ int main(int argc, char** argv)
     SDL_DestroySurface(surface);
     puts("{\"no_files\":\"original\",\"off\":\"original\",\"on\":\"replacement_where_available\","
          "\"off_again\":\"original\",\"broken\":\"original\",\"oversized\":\"original\","
-         "\"movie_backend\":\"test_double\",\"pixel_renderer\":\"SDL software\"}");
+         "\"movie_backend\":\"test_double\",\"pixel_renderer\":\"SDL software\",\"master_off_rgba_identical\":true}");
     return 0;
 }

@@ -52,9 +52,10 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     assert receipt["no_files"] == receipt["off"] == receipt["off_again"] == "original"
     assert receipt["on"] == "replacement_where_available"
     assert receipt["broken"] == receipt["oversized"] == "original"
+    assert receipt["master_off_rgba_identical"] is True
     assert not (ui / "media.ini").exists()
     assert (ui / "media-v2.ini").read_bytes() == (
-        b"ReplacementPreferences=2\nCharacterPortraits=on\nItemIcons=off\nHDVideos=off\n"
+        b"ReplacementPreferences=2\nCharacterPortraits=on\nItemIcons=off\nHDVideos=off\nImprovedGraphics=on\n"
     )
     assert all(p.read_bytes() == saved for p, saved in original_settings.items())
     print(json.dumps(receipt))
@@ -65,6 +66,11 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     startup = json.loads(subprocess.check_output([probe, "startup-off"], cwd=fixture))
     assert startup == {"startup_movie": "original", "ui_initialized": False}
     print(json.dumps(startup))
+
+    (ui / "media-v2.ini").write_bytes(b"ReplacementPreferences=2\nHDVideos=on\nImprovedGraphics=off\n")
+    startup_master_off = json.loads(subprocess.check_output([probe, "startup-master-off"], cwd=fixture))
+    assert startup_master_off == {"startup_movie": "original", "master_off": True, "ui_initialized": False}
+    print(json.dumps(startup_master_off))
 
     (ui / "hd-icons/not-a-file").mkdir()
     (ui / "hd-portraits/second.png").write_bytes(png(1, 1, 0x55))

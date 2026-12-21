@@ -22,24 +22,22 @@ for path, entries in {
 ui = (root / "ui/modern_ui.c").read_text()
 for label in ("Character portraits", "Item icons", "Videos"):
     assert ui.count(f'", "{label}")') == 1
-# Restrict the check to one switch case; a refresh in another case or
-# unconditionally after a failed write must not satisfy the invariant.
-case = re.search(r"^\s*case 425:(.*?)(?=^\s*case \d+:)", ui, re.M | re.S)
-assert case is not None
-assert re.match(
-    r"\s*if\s*\(type\s*==\s*MM_WINDOW_OPTIONS\s*&&\s*options_tab\s*<\s*0"
-    r"\s*&&\s*!modern_graphics\.deadline\)\s*\{\s*if\s*"
-    r"\(modern_media_set\(!modern_media_enabled\(\)\)\)\s*\{\s*refresh_media_art\(\);",
-    case[1],
-)
+# Restrict the check to the production dispatch: the common guard must use
+# live prefs, and a refresh in another case must not satisfy the invariant.
+dispatch = re.search(r"^static bool menu_media_action\([^;{}]*\)\n\{.*?^\}", ui, re.M | re.S)
+assert dispatch
+source = dispatch[0]
+assert "type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline" in source
+assert "bool editable = graphics && modern_visual_improvements_enabled();" in source
 for action, setter, refresher in (
+    (425, "modern_media_set", "refresh_media_art"),
     (458, "modern_media_portraits_set", "refresh_media_portraits"),
     (459, "modern_media_movies_set", None),
 ):
-    branch = re.search(rf"^\s*case {action}:(.*?)(?=^\s*case \d+:)", ui, re.M | re.S)
-    assert branch and setter in branch[1] and "!modern_graphics.deadline" in branch[1]
+    branch = re.search(rf"^\s*case {action}:(.*?)(?=^\s*(?:case \d+|default):)", source, re.M | re.S)
+    assert branch and setter in branch[1] and "if (editable" in branch[1]
     if refresher:
-        assert refresher in branch[1] and "refresh_media_art" not in branch[1]
+        assert re.search(rf"if\s*\({setter}\([^{{]+\)\s*\{{\s*{refresher}\(\);", branch[1])
     else:
         assert "refresh_media_" not in branch[1]
 Path(sys.argv[1]).write_text("\n\n".join(blocks) + "\n")
