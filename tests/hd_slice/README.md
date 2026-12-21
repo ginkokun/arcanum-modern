@@ -210,3 +210,52 @@ no replacement was sampled. The fixture injects the flags, not a game scene.
 To settle the real-scene fork, correlate a sampled replacement, a subsequent
 override on that target and the present reason within one frame. Do not infer
 their order or change the plan from these aggregate counts.
+
+### F1 / MRV-778: independently switched outdoor tint (Linux HD slice)
+
+Use the regular HD slice, not a special PoC or route build. No game files or GPU
+are needed for the synthetic test:
+
+```sh
+cmake -S source -B build/ambient -DARC_HD_SLICE=ON -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
+cmake --build build/ambient --target arcanum-ce check-hd-group
+python3 -B tests/hd_slice/ambient.py build/ambient/first_party/tig/check-hd-group
+```
+
+Exit 0 and `ambient_synthetic_pass` mean the temporary v1 store was exercised
+through TIG, a window and software presentation. A test callback replaces the
+game hook. The fixture checks masked animation and scenery, changing light,
+ORIGINAL, white, early and late overrides, blend, damaged/stale/untrusted
+palettes and recovery. With HD enabled, absent, off, off again and malformed
+settings must match byte for byte; the on result differs only inside the two
+sprites. A Classic round trip bypasses the setting without losing it.
+
+The mixed-cache case fills the actor slots with one verified synthetic action
+and latches another owner to Original. After the outdoor tint changes and a
+slot is freed, a fresh owner can sample while the latched owner remains
+Original. Compare actual presented pixels, preserve alpha and steady source
+hash counts and residency, and require the repeated OFF frame to match
+byte for byte. This is still a dummy/software-renderer fixture, not a
+lit scene or a Vulkan check.
+
+Only `ARC_HD_AMBIENT=1` opts in at a full HD mode boundary. The existing active
+store, static/actor switches, verified source and sequence pins still apply.
+The outdoor callback stamps the effective palette at creation/refresh;
+generation and all 256 entries are checked before pinning and drawing. Apply
+Classic's integer `floor(channel * tint / 255)` to straight sRGB samples before
+compositing. Never tint alpha, ORIGINAL or adjusted indexed foreground twice.
+No inferred light, palette-override support, remaps or new pack fields.
+
+#### Physical F1 evidence is separately gated
+
+The old multi-launch Deck development recipe is retired. See the current
+[offline F1 evidence contract](../../tools/bench/F1-EVIDENCE.md). The physical
+check, if separately authorized, is one bounded stationary M13 OFF→ON
+comparison in an isolated F1 slot, with no movement, input, saves, or display
+changes. It requires a separately reviewed wrapper and evidence that all
+architect admission gates are met. This port and its synthetic CI provide
+neither admission nor runtime authorization, and do not advance S5.
+
+The optional ambient diagnostics describe tint sampling, rejection reasons,
+and frame publication. A sample is not proof of an HD frame reaching the
+display; the physical evidence gate is separate.
