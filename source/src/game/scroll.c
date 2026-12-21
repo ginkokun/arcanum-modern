@@ -218,8 +218,51 @@ ScrollSpeed scroll_speed_get(void)
     return scroll_speed;
 }
 
+/**
+ * Checks that a step along one axis ends inside the limit, or at least does not
+ * move further out of it.
+ */
+static bool scroll_axis_allows(int offset, int step, int limit)
+{
+    int next = abs(offset - step);
+    return next < limit || next <= abs(offset);
+}
+
+/**
+ * Scrolls by a native step enlarged to `percent`.
+ *
+ * Falls back to the native step where the larger one would cross the perception
+ * limit or the map edge, so the camera can still reach exactly as far.
+ * `offset_x` and `offset_y` are the distance (in pixels) from the scroll center,
+ * `distance` is the effective scroll distance, `0` if there is no limit.
+ */
+static void scroll_by_scaled(int dx, int dy, int percent, int offset_x, int offset_y, int distance)
+{
+    int fast_dx = dx * percent / 100;
+    int fast_dy = dy * percent / 100;
+
+    if ((fast_dx != dx || fast_dy != dy)
+        && (distance == 0
+            || (scroll_axis_allows(offset_x, fast_dx, 80 * distance)
+                && scroll_axis_allows(offset_y, fast_dy, 40 * distance)))) {
+        int64_t old_x;
+        int64_t old_y;
+        int64_t new_x;
+        int64_t new_y;
+
+        location_origin_get(&old_x, &old_y);
+        scroll_by(fast_dx, fast_dy);
+        location_origin_get(&new_x, &new_y);
+        if (new_x != old_x || new_y != old_y) {
+            return;
+        }
+    }
+
+    scroll_by(dx, dy);
+}
+
 // 0x40E0A0
-void scroll_start(int direction)
+static void scroll_start_scaled(int direction, int percent)
 {
     // 0x5D117C
     static unsigned int scroll_ping_time;
@@ -285,7 +328,7 @@ void scroll_start(int direction)
 #ifdef ARC_BENCH_SCENARIO_LINUX
         scroll_bench_record(SCROLL_BENCH_NATIVE_UNLIMITED, dx, dy);
 #endif
-        scroll_by(dx, dy);
+        scroll_by_scaled(dx, dy, percent, 0, 0, 0);
         return;
     }
 
@@ -318,7 +361,7 @@ void scroll_start(int direction)
 #ifdef ARC_BENCH_SCENARIO_LINUX
         scroll_bench_record(SCROLL_BENCH_NATIVE_INSIDE_PERCEPTION, dx, dy);
 #endif
-        scroll_by(dx, dy);
+        scroll_by_scaled(dx, dy, percent, viewport_center_x - (int)center_x, viewport_center_y - (int)center_y, distance);
         return;
     }
 
@@ -333,7 +376,7 @@ void scroll_start(int direction)
 #ifdef ARC_BENCH_SCENARIO_LINUX
         scroll_bench_record(SCROLL_BENCH_NATIVE_TOWARD_ANCHOR, dx, dy);
 #endif
-        scroll_by(dx, dy);
+        scroll_by_scaled(dx, dy, percent, viewport_center_x - (int)center_x, viewport_center_y - (int)center_y, distance);
         return;
     }
 
@@ -398,7 +441,7 @@ void scroll_start(int direction)
 #ifdef ARC_BENCH_SCENARIO_LINUX
         scroll_bench_record(SCROLL_BENCH_NATIVE_BOUNDARY, dx, dy);
 #endif
-        scroll_by(dx, dy);
+        scroll_by_scaled(dx, dy, percent, viewport_center_x - (int)center_x, viewport_center_y - (int)center_y, distance);
         return;
     }
 
@@ -437,6 +480,36 @@ void scroll_start(int direction)
             break;
         }
     }
+}
+
+void scroll_start(int direction)
+{
+    scroll_start_scaled(direction, 100);
+}
+
+/**
+ * Starts scrolling because the mouse pointer is at a screen edge.
+ *
+ * Same as `scroll_start`, but honours the player's edge scrolling speed.
+ */
+void scroll_start_edge(int direction)
+{
+    scroll_start_scaled(direction, scroll_edge_speed_get());
+}
+
+/**
+ * Retrieves the edge scrolling speed (in percent of the native speed).
+ *
+ * The setting is deliberately not registered: registration would write the
+ * default to disk as if the player had chosen it.
+ */
+int scroll_edge_speed_get(void)
+{
+    int value = settings_get_value(&settings, SCROLL_EDGE_SPEED_KEY);
+    if (value == 0) {
+        return SCROLL_EDGE_SPEED_DEFAULT;
+    }
+    return SDL_clamp(value, SCROLL_EDGE_SPEED_MIN, SCROLL_EDGE_SPEED_MAX);
 }
 
 #ifdef ARC_BENCH_SCENARIO_LINUX

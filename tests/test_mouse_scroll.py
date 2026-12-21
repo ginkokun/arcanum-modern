@@ -38,7 +38,7 @@ static bool tig_get_active(void){return mouse==&game;}
 static void tig_mouse_get_state(TigMouseState* s){*s=last;}
 static int hrp_iso_window_width_get(void){return 800;}
 static int hrp_iso_window_height_get(void){return 500;}
-static void scroll_start(int d){direction=d;}
+static void scroll_start_edge(int d){direction=d;}
 static void scroll_stop(void){direction=-1;}
 static int tig_video_window_get(SDL_Window** w){*w=&game;return TIG_OK;}
 static int tig_video_renderer_get(SDL_Renderer** r){*r=&renderer;return TIG_OK;}

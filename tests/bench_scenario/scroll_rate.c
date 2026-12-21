@@ -67,6 +67,11 @@ static bool location_at(int cx, int cy, int64_t* loc)
     *loc = 3;
     return true;
 }
+static void location_origin_get(int64_t* ox, int64_t* oy)
+{
+    *ox = x;
+    *oy = y;
+}
 static void scroll_by(int dx, int dy)
 {
     ++native_calls;
