@@ -5,9 +5,7 @@
 #include "ui/mainmenu_ui.h"
 #include "ui/modern_ui.h"
 
-#ifdef ARC_BENCH_SCENARIO_LINUX
 #include "tig/bench_trace.h"
-#endif
 
 #include <stdio.h>
 #include <time.h>
@@ -3976,7 +3974,7 @@ static bool mainmenu_present_loading_label(const char* text)
         && SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255)
         && SDL_RenderClear(renderer)
         && SDL_RenderTexture(renderer, label, NULL, &destination)
-        && SDL_RenderPresent(renderer);
+        && BENCH_F1_ALTERNATE(SDL_RenderPresent(renderer));
     SDL_SetRenderDrawColor(renderer, r, g, b, a);
     SDL_SetRenderLogicalPresentation(renderer, logical_width, logical_height, presentation);
     SDL_DestroyTexture(label);

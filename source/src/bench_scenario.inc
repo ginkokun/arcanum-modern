@@ -41,6 +41,11 @@ static struct {
     uint64_t started_at, deadline, until, menu_generation;
     unsigned index;
     ScenarioSample before, base;
+#ifdef ARC_HD_SLICE
+    bool f1, f1_off;
+    BenchF1Snapshot f1_hold_start;
+    FixtureState f1_stationary;
+#endif
     ScenarioAlign align;
     FixtureBuild fixture;
     RouteProbe probe;
@@ -121,13 +126,20 @@ static bool scenario_begin(int argc, char** argv)
     const char* fixture_mode = getenv("ARC_BENCH_FIXTURE_BUILD");
     const char* probe_mode = getenv("ARC_BENCH_ROUTE_PROBE");
     const char* control_mode = getenv("ARC_BENCH_ROUTE_CONTROL");
+#ifdef ARC_HD_SLICE
+    const char* f1_mode = getenv("ARC_BENCH_F1");
+    scenario.f1 = f1_mode != NULL;
+#endif
     const char* fixture_map = (fixture_mode || probe_mode || control_mode) ? getenv("ARC_BENCH_FIXTURE_SEED_MAP") : NULL;
 #ifdef ARC_BENCH_SCENARIO_ROUTE_HARNESS
     scenario.route_harness = scenario_test_route_select();
     if (scenario.route_harness) fixture_map = getenv("ARC_BENCH_FIXTURE_SEED_MAP");
     if (!scenario.route_harness)
 #endif
-    if (!path && !fixture_mode && !probe_mode && !control_mode) return true;
+#ifdef ARC_HD_SLICE
+        if (!scenario.f1)
+#endif
+            if (!path && !fixture_mode && !probe_mode && !control_mode) return true;
     scenario.enabled = true;
     scenario.fixture_build = fixture_mode != NULL;
     scenario.route_probe = probe_mode != NULL;
@@ -144,6 +156,14 @@ static bool scenario_begin(int argc, char** argv)
             || !scenario_number(&fixture_map, &scenario.probe.expected_map) || *fixture_map
             || scenario.probe.expected_map <= 0))
         scenario.error = "route_harness_owned_entry_required";
+#endif
+#ifdef ARC_HD_SLICE
+    else if (scenario.f1 && (strcmp(f1_mode, "1") || fixture_mode || probe_mode || control_mode
+#ifdef ARC_BENCH_SCENARIO_ROUTE_HARNESS
+                 || scenario.route_harness
+#endif
+                 || !path || strcmp(path, "/run/bench-scenario")))
+        scenario.error = "f1_requires_separate_stationary_entry";
 #endif
     else if (scenario.route_control
         && (scenario.route_probe || scenario.fixture_build || strcmp(control_mode, "1") || !path
@@ -165,6 +185,10 @@ static bool scenario_begin(int argc, char** argv)
         scenario.error = "fixture_owned_entry_required";
     else if (!scenario_file(path))
         scenario.error = "invalid_scenario_file";
+#ifdef ARC_HD_SLICE
+    else if (scenario.f1 && (scenario.plan.count != 3 || scenario.plan.steps[0].op != SC_LOAD || scenario.plan.steps[1].op != SC_STILL || scenario.plan.steps[2].op != SC_END))
+        scenario.error = "f1_requires_load_still_end";
+#endif
     else if (argc != 2 || strcmp(argv[1], "--renaissance-launcher") != 0)
         scenario.error = "scenario_requires_only_launcher_flag";
     else if (getenv("ARC_BENCH_X11_ESCAPE")
@@ -190,6 +214,18 @@ static bool scenario_begin(int argc, char** argv)
         }
         if (scenario.fixture_build || scenario.route_probe || scenario.route_control)
             modern_autosave_bench_fixture_arm();
+#ifdef ARC_HD_SLICE
+        if (scenario.f1) {
+            modern_autosave_bench_fixture_arm();
+            const char* ambient = getenv("ARC_HD_AMBIENT");
+            if (ambient && strcmp(ambient, "0") && strcmp(ambient, "1")) {
+                scenario.error = "f1_ambient_setting_invalid";
+                return false;
+            }
+            scenario.f1_off = !ambient || strcmp(ambient, "1");
+            bench_f1_enable();
+        }
+#endif
         bench_scenario_arm(scenario_before_load);
     }
     return !scenario.error;
@@ -208,6 +244,10 @@ static bool scenario_ok(void)
 #ifdef ARC_BENCH_SCENARIO_ROUTE_HARNESS
     else if (scenario.route_harness && !scenario.error && modern_autosave_bench_fixture_requested())
         scenario.error = "route_probe_autosave_requested";
+#endif
+#ifdef ARC_HD_SLICE
+    else if (scenario.f1 && !scenario.error && modern_autosave_bench_fixture_requested())
+        scenario.error = "f1_autosave_requested";
 #endif
     else if ((!now || now >= scenario.deadline) && !scenario.error)
         scenario.error = "time_limit";
@@ -228,6 +268,20 @@ static void scenario_emit_boundary(const char* phase, const char* step, const Sc
         w->incomplete, w->rejected, w->output, w->texture, w->pack, w->memory);
     fflush(stdout);
 }
+
+#ifdef ARC_HD_SLICE
+static void scenario_f1_snapshot(const char* marker, const BenchF1Snapshot* s)
+{
+    static const char* const names[] = { "presents", "requested", "shown", "incomplete", "rejected",
+        "output", "texture", "pack", "memory", "palette", "sampled", "tinted" };
+    _Static_assert(sizeof(names) / sizeof(*names) == F1_COUNTER_COUNT, "F1 snapshot fields");
+    printf("ARC_F1_SNAPSHOT {\"event\":\"%s\",\"scene\":%" PRIu64, marker, s->scene);
+    for (unsigned i = 0; i < F1_COUNTER_COUNT; ++i)
+        printf(",\"%s\":%" PRIu64, names[i], s->count[i]);
+    printf("}\n");
+    fflush(stdout);
+}
+#endif
 
 static void scenario_sample(ScenarioSample* s)
 {
@@ -515,8 +569,23 @@ static bool scenario_tick(void)
             return false;
         }
     }
+    bool world_ok = scenario_world_ok(&now);
+#ifdef ARC_HD_SLICE
+    BenchF1Snapshot f1_now = { 0 };
+    if (scenario.f1) {
+        FixtureState state;
+        f1_now = bench_f1_snapshot();
+        world_ok = scenario.load_started && f1_now.scene && !f1_now.invalid
+            && fixture_state_read(&state, false) && state.ready
+            && fixture_stationary(&state, &state)
+            && (!scenario.started || (fixture_same_world(&scenario.f1_stationary, &state) && fixture_stationary(&scenario.f1_stationary, &state)))
+            && now.width == 1720 && now.height == 720 && now.zoom == 2.0f
+            && now.x == 242860 && now.y == -3487680 && !now.scrolling;
+        if (world_ok && !scenario.started) scenario.f1_stationary = state;
+    }
+#endif
     if (!scenario.started) {
-        if (!scenario_world_ok(&now)) {
+        if (!world_ok) {
             scenario.error = "invalid_gameplay_generation_zoom_or_hd";
             return false;
         }
@@ -526,7 +595,7 @@ static bool scenario_tick(void)
         scenario.index = 1;
         scenario.started = true;
     }
-    if (!scenario_world_ok(&now) || now.graphics.generation != scenario.base.graphics.generation) {
+    if (!world_ok || now.graphics.generation != scenario.base.graphics.generation) {
         scenario.error = "gameplay_generation_zoom_or_hd_changed";
         return false;
     }
@@ -566,6 +635,12 @@ static bool scenario_tick(void)
         scenario.phase_active = true;
         scenario.until = scenario_now() + (step->op == SC_STILL ? (uint64_t)step->x : 5) * UINT64_C(1000000000);
         scenario_emit_boundary("step_start", name, &now);
+#ifdef ARC_HD_SLICE
+        if (scenario.f1 && step->op == SC_STILL) {
+            scenario.f1_hold_start = f1_now;
+            scenario_f1_snapshot("hold_start", &f1_now);
+        }
+#endif
         if (step->op == SC_ALIGN) {
             scenario.error = now.scrolling ? "align_camera_drift"
                                            : scenario_align_prepare(&scenario.align, now.x, now.y, step->x, step->y, scenario_now(), scenario.deadline);
@@ -648,11 +723,26 @@ static bool scenario_tick(void)
         scenario_sample(&now);
     }
 
+#ifdef ARC_HD_SLICE
+    const bool require_hd = !scenario.f1 || !scenario.f1_off || step->op != SC_STILL;
+    if (!bench_f1_still_growth(require_hd, scenario.before.graphics.requested, scenario.before.graphics.shown,
+            now.graphics.requested, now.graphics.shown)) {
+#else
     if (now.graphics.requested <= scenario.before.graphics.requested
         || now.graphics.shown <= scenario.before.graphics.shown) {
+#endif
         scenario.error = "no_hd_present_in_step";
         return false;
     }
+#ifdef ARC_HD_SLICE
+    if (scenario.f1 && step->op == SC_STILL) {
+        if (!bench_f1_delta_valid(&scenario.f1_hold_start, &f1_now)) {
+            scenario.error = "f1_hold_coverage_invalid";
+            return false;
+        }
+        scenario_f1_snapshot("hold_end", &f1_now);
+    }
+#endif
     scenario_emit_boundary("step_end", name, &now);
     ++scenario.index;
     scenario.phase_active = false;

@@ -276,6 +276,48 @@ void tig_video_set_overlay(void (*draw)(SDL_Renderer*))
 }
 
 #include "hd_publish.inc"
+#if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
+static void bench_f1_publication(bool success, bool requested, bool shown, int reason)
+{
+    enum F1Counter fallback = F1_COUNTER_COUNT;
+    switch (reason) {
+    case HD_INCOMPLETE:
+        fallback = F1_INCOMPLETE;
+        break;
+    case HD_REJECTED:
+        fallback = F1_REJECTED;
+        break;
+    case HD_OUTPUT:
+        fallback = F1_OUTPUT;
+        break;
+    case HD_TEXTURE:
+        fallback = F1_TEXTURE;
+        break;
+    case HD_PACK:
+        fallback = F1_PACK;
+        break;
+    case HD_MEMORY:
+        fallback = F1_MEMORY;
+        break;
+    default:
+        break;
+    }
+    /* An unsuccessful or unclassified flip invalidates the interval. */
+    if (!success || (!requested && reason != HD_CLASSIC)
+        || (shown && (!requested || reason != HD_READY))
+        || (requested && !shown && fallback == F1_COUNTER_COUNT)) {
+        (void)bench_f1_alternate(success);
+        return;
+    }
+    bench_f1_count(F1_PRESENTS);
+    if (!requested) return;
+    bench_f1_count(F1_REQUESTED);
+    if (shown)
+        bench_f1_count(F1_SHOWN);
+    else
+        bench_f1_count(fallback);
+}
+#endif
 #ifndef ARC_HD_SLICE
 #include "world_copy.inc"
 #endif
@@ -300,6 +342,9 @@ int tig_video_flip(void)
     if (!hd_publish_frame(&next)) {
         BENCH_END(parent);
         published.reason = SDL_GetAtomicInt(&device_lost) ? HD_RESET : HD_HELD;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        bench_f1_publication(false, live.attempted, false, published.reason);
+#endif
         hd_ambient_present(0, published.reason, live.attempted, false);
         return TIG_ERR_GENERIC;
     }
@@ -352,12 +397,18 @@ int tig_video_flip(void)
 #ifdef ARC_HD_SLICE
     if (!hd_current(&next) || !BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer))) {
         published.reason = SDL_GetAtomicInt(&device_lost) ? HD_RESET : HD_HELD;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        bench_f1_publication(false, live.attempted, false, published.reason);
+#endif
         hd_ambient_present(0, published.reason, live.attempted, false);
         return TIG_ERR_GENERIC;
     }
     hd_recovery_presented(&next);
     if (!next.hd) hd_targets_classic_presented();
     published = next;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    bench_f1_publication(true, live.attempted, published.hd, published.reason);
+#endif
     hd_ambient_present(published.serial, published.reason, live.attempted, published.hd);
     if (!published.hd) hd_release_texture();
     hd_switched();

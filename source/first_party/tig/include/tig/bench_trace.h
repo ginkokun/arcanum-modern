@@ -52,5 +52,17 @@ bool bench_scenario_event(uint32_t type, bool owned_window);
 void bench_scenario_inputs(uint64_t* keys, uint64_t* buttons);
 void bench_scenario_graphics(BenchScenarioCounts* counts);
 #endif
+#if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
+#include "tig/bench_f1_snapshot.h"
+void bench_f1_enable(void);
+void bench_f1_loaded(void);
+void bench_f1_scene_lost(void);
+BenchF1Snapshot bench_f1_snapshot(void);
+void bench_f1_count(enum F1Counter counter);
+bool bench_f1_alternate(bool result);
+#define BENCH_F1_ALTERNATE(call) bench_f1_alternate((call))
+#else
+#define BENCH_F1_ALTERNATE(call) (call)
+#endif
 #define BENCH_DO(stage, call) do { BENCH_BEGIN(parent_stage, stage); call; BENCH_END(parent_stage); } while (0)
 #endif

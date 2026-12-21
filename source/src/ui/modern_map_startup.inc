@@ -91,7 +91,7 @@ static bool prepare_maps(const char* executable, bool manual)
         else SDL_strlcpy(status, tr("Vérification et préparation…", "Checking and preparing…"), sizeof(status));
         SDL_FRect choices[MAP_CHOICES];
         draw_map_dialog(asking, manual, failed, status, fraction, !progress.total, selection, clicked, choices);
-        BENCH_PRESENT(BENCH_PATH_MAP, SDL_RenderPresent(renderer));
+        BENCH_PRESENT(BENCH_PATH_MAP, BENCH_F1_ALTERNATE(SDL_RenderPresent(renderer)));
         int count = asking ? MAP_CHOICES : 1;
         SDL_Event event;
         int choice = -1;
