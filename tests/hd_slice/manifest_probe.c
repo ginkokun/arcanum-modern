@@ -1,7 +1,108 @@
-#include "hd_manifest.h"
+#include "../../shared/world_updates_codec.h"
+#include "hd_group.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define MIB ((size_t)1024 * 1024)
+
+static void hex_digest(char hex[65], const void* bytes, size_t size)
+{
+    uint8_t digest[32];
+    rw_sha256(bytes, size, digest);
+    for (size_t i = 0; i < sizeof(digest); ++i) {
+        snprintf(hex + 2 * i, 3, "%02x", (unsigned)digest[i]);
+    }
+}
+
+static const char* verify_part_image(const HdManifest* pack, json_t* frame, size_t* total, char rgba_sha256[65])
+{
+    json_t* size = json_object_get(frame, "logical_size");
+    int w = (int)json_number_value(json_array_get(size, 0));
+    int h = (int)json_number_value(json_array_get(size, 1));
+    if (w < 1 || h < 1 || w > 8192 || h > 8192 || (size_t)w * h > MIB) return "invalid part image geometry";
+    size_t decoded = (size_t)w * h * 16;
+    if (decoded > 64 * MIB - *total) return "part decoded byte budget exceeded";
+
+    FILE* fp = hd_manifest_open_image(pack, json_string_value(json_object_get(frame, "image")));
+    if (!fp) return "part image unavailable";
+    long n = fseek(fp, 0, SEEK_END) ? -1 : ftell(fp);
+    unsigned char* bytes = n > 0 && (size_t)n <= 17 * MIB && !fseek(fp, 0, SEEK_SET) ? malloc((size_t)n) : NULL;
+    bool read_ok = bytes && fread(bytes, 1, (size_t)n, fp) == (size_t)n && fgetc(fp) == EOF && !ferror(fp);
+    fclose(fp);
+    const char* error = "part image read failed";
+    if (read_ok) {
+        char hex[65];
+        hex_digest(hex, bytes, (size_t)n);
+        error = "part image digest mismatch";
+        if (!strcmp(hex, json_string_value(json_object_get(frame, "image_sha256")))) {
+            HdImage image = { .w = 2 * w, .h = 2 * h, .rgba = malloc(decoded) };
+            error = "part image allocation failed";
+            if (image.rgba) {
+                error = "part image decode failed";
+                if (hd_decode_rgba(&image, bytes, (size_t)n, 17 * MIB, 16384)) {
+                    hex_digest(rgba_sha256, image.rgba, decoded);
+                    *total += decoded;
+                    error = NULL;
+                }
+            }
+            free(image.rgba);
+        }
+    }
+    free(bytes);
+    return error;
+}
+
+/* Explicit root, no live configuration: uses only the existing manifest and raster readers. */
+static int verify_part(const char* root)
+{
+    HdManifest pack;
+    if (hd_manifests_load(&pack, &root, 1) != 1) return 1;
+    json_t* resources = json_object_get(pack.document, "resources");
+    json_t* rgba = json_array();
+    size_t count = json_array_size(resources), images = 0, decoded = 0, i, j;
+    json_t* resource;
+    json_t* frame;
+    const char* error = rgba ? NULL : "part report allocation failed";
+    if (count > 64) error = "part resource budget exceeded";
+    json_array_foreach(resources, i, resource) {
+        if (error) break;
+        if (json_number_value(json_object_get(resource, "scale")) != 2) {
+            error = "invalid part scale";
+            break;
+        }
+        json_array_foreach(json_object_get(resource, "frames"), j, frame) {
+            if (images >= 4096) {
+                error = "part image budget exceeded";
+                break;
+            }
+            char digest[65];
+            error = verify_part_image(&pack, frame, &decoded, digest);
+            if (error) break;
+            if (json_array_append_new(rgba, json_string(digest))) {
+                error = "part report allocation failed";
+                break;
+            }
+            ++images;
+        }
+    }
+    hd_manifest_close(&pack);
+    char* digests = error ? NULL : json_dumps(rgba, JSON_COMPACT);
+    json_decref(rgba);
+    if (!error && !digests) error = "part report allocation failed";
+    if (error) {
+        fprintf(stderr, "%s\n", error);
+        return 1;
+    }
+    printf("{\"event\":\"verified_v1_part\",\"resources\":%zu,\"images\":%zu,\"decoded_bytes\":%zu,\"rgba_sha256\":%s}\n",
+        count, images, decoded, digests);
+    free(digests);
+    return 0;
+}
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--verify-part")) return verify_part(argv[2]);
     HdManifest packs[2]; /* the fixture configures up to two roots */
     if (argc > 3) return 1;
     size_t n = hd_manifests_load(packs, (const char *const *)(argv + 1), argc - 1);
