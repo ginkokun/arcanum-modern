@@ -59,6 +59,7 @@ foreach(name IN ITEMS
     world_bubbles world_copy world_route world_update_gui world_updates world_zoom
     worlded_windows_package written_books
     background_names
+    background_audio gamepad_inventory startup_dialogs
     classic_utf8
     combat_click
     diagnostic_log_rotation
