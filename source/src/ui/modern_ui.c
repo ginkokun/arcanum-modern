@@ -1969,6 +1969,10 @@ static void refresh_media_art(void)
     }
     art_count = keep;
     art_png_bytes = 0;
+}
+
+static void refresh_media_portraits(void)
+{
     for (size_t i = 0; i < SDL_arraysize(hd_portraits); i++) {
         SDL_DestroyTexture(hd_portraits[i].texture);
         hd_portraits[i] = (HdPortrait) { 0 };
@@ -1978,7 +1982,7 @@ static void refresh_media_art(void)
 
 static void draw_portrait(int number,SDL_FRect rect)
 {
-    HdPortrait* hd = modern_media_enabled() ? hd_portrait(number) : NULL;
+    HdPortrait* hd = modern_media_portraits_enabled() ? hd_portrait(number) : NULL;
     if ((!hd || !hd->texture) && number != portrait_number) {
         SDL_DestroyTexture(portrait_texture);portrait_texture=NULL;portrait_number=number;
         char path[260];portrait_path(number,path,sizeof(path),128);
@@ -2373,6 +2377,35 @@ static void draw_autopick_help(const char* help, float x, float row, float width
 }
 
 // clang-format off
+static int draw_media_options(float x, float y, float width, bool pending)
+{
+    const char* labels[] = {
+        tr("Portraits des personnages", "Character portraits"),
+        tr("Icônes des objets", "Item icons"),
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        tr("Vidéos", "Videos"),
+#endif
+    };
+    const int actions[] = { 458, 425,
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        459,
+#endif
+    };
+    const bool active[] = { modern_media_portraits_enabled(), modern_media_enabled(),
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        modern_media_movies_enabled(),
+#endif
+    };
+    const char* available = tr("Utiliser les remplacements si disponibles", "Use replacements when available");
+    const char* originals = tr("Originaux uniquement", "Originals only");
+    for (unsigned i = 0; i < SDL_arraysize(labels); ++i) {
+        char label[512];
+        snprintf(label, sizeof(label), "%s: %s", labels[i], active[i] ? available : originals);
+        option_button((SDL_FRect) { x, y + i * 55, width, 52 }, actions[i], label, false, !pending);
+    }
+    return (int)SDL_arraysize(labels) * 55;
+}
+
 static void draw_menu(void)
 {
     MainMenuWindowType type=mainmenu_ui_window_type_get();
@@ -2393,7 +2426,7 @@ static void draw_menu(void)
     if(type==MM_WINDOW_NEW_CHAR || type==MM_WINDOW_PREGEN_CHAR) {draw_character_menu();return;}
     if(type==MM_WINDOW_LOAD_GAME || type==MM_WINDOW_SAVE_GAME) {draw_load_menu();return;}
     if(type==MM_WINDOW_CHAREDIT) {draw_character_sheet();return;}
-    float w = options ? fminf(1010, canvas_w - 32) : 610, h = options ? (options_tab < 0 ? 874 : 830) : 660;
+    float w = options ? fminf(1010, canvas_w - 32) : 610, h = options ? (options_tab < 0 ? 900 : 830) : 660;
     float x = (canvas_w-w)/2, y = (canvas_h-h)/2;
     float frame_h = h;
     if (options && options_tab == 0) {
@@ -2537,27 +2570,28 @@ static void draw_menu(void)
         button_label(0, graphics_status(), (SDL_FRect) { gx + 118, y + 357, ox + ow - gx - 118, 42 }, false, MUTED);
         y += 43;
 #endif
-        option_row(ox, y + 357, ow, tr("Médias de remplacement", "Replacement media"), true);
-        option_button((SDL_FRect) { ox + option_label_width(ow), y + 360, ow - option_label_width(ow), 36 }, 425,
-            modern_media_enabled() ? tr("Si disponibles", "When available") : tr("Originaux uniquement", "Originals only"),
-            false, !pending);
-        y += 44;
-        option_section(ox,y+365,ow,tr("Déplacements","Movement"));
-        option_row(ox,y+405,ow,tr("Mode de caméra","Camera mode"),true);
-        option_button((SDL_FRect){ox+option_label_width(ow),y+408,206,36},429,follow_camera?tr("Vue suivie","Follow Camera"):tr("Libre","Free"),false,!pending);
-        text_draw(0,follow_camera?tr("Les touches de direction configurées déplacent le personnage.","Your movement keys move the character."):
-            tr("Les touches de direction configurées déplacent la caméra.","Your movement keys pan the camera."),ox,y+448,MUTED);
-        option_section(ox,y+490,ow,tr("Lisibilité","Readability"));
+        int media_height = draw_media_options(ox, y + 357, ow, pending);
+        y += media_height;
+        float column = (ow - 24) / 2, read_x = ox + column + 24;
+        float camera_label = option_label_width(column), read_label = option_label_width(column);
+        option_section(ox,y+365,column,tr("Déplacements","Movement"));
+        option_row(ox,y+405,column,tr("Mode de caméra","Camera mode"),true);
+        option_button((SDL_FRect){ox+camera_label,y+408,column-camera_label,36},429,
+            follow_camera?tr("Vue suivie","Follow Camera"):tr("Libre","Free"),false,!pending);
+        button_label(0,follow_camera?tr("Les touches de direction configurées déplacent le personnage.","Your movement keys move the character."):
+            tr("Les touches de direction configurées déplacent la caméra.","Your movement keys pan the camera."),
+            (SDL_FRect){ox,y+451,column,56},false,MUTED);
+        option_section(read_x,y+365,column,tr("Lisibilité","Readability"));
         char scale[32];snprintf(scale,sizeof(scale),"%d %%",text_scale);
-        option_choice(ox,y+530,ow,tr("Taille du texte","Text size"),scale,426,427,!pending && text_scale>75,!pending && text_scale<150,true);
+        option_choice(read_x,y+405,column,tr("Taille du texte","Text size"),scale,426,427,!pending && text_scale>75,!pending && text_scale<150,true);
         snprintf(scale,sizeof(scale),"%d %%",button_scale);
-        option_choice(ox,y+578,ow,tr("Texte des boutons","Button text"),scale,474,475,!pending && button_scale>75,!pending && button_scale<150,true);
-        button_label(MENU_BUTTON_FONT, tr("Aperçu du texte", "Text preview"), (SDL_FRect) { ox, y + 628, option_label_width(ow) - 12, 42 }, false, GOLD);
-        option_button((SDL_FRect){ox+option_label_width(ow),y+631,206,36},428,tr("Par défaut","Defaults"),false,!pending && (text_scale!=100 || button_scale!=100));
+        option_choice(read_x,y+452,column,tr("Texte des boutons","Button text"),scale,474,475,!pending && button_scale>75,!pending && button_scale<150,true);
+        button_label(MENU_BUTTON_FONT, tr("Aperçu du texte", "Text preview"), (SDL_FRect) { read_x, y + 504, read_label - 12, 42 }, false, GOLD);
+        option_button((SDL_FRect){read_x+read_label,y+507,column-read_label,36},428,tr("Par défaut","Defaults"),false,!pending && (text_scale!=100 || button_scale!=100));
 #ifdef ARC_HD_SLICE
         y -= 43;
 #endif
-        y -= 44;
+        y -= media_height;
     }
     if(options_tab!=0)rule(ox,y+h-116,ow,(SDL_Color){151,114,65,210});
     if(pending){
@@ -2686,6 +2720,40 @@ static bool creation_menu_action(int action)
 
 /* Zoom affects the world raster only; native fonts and controls retain their density. */
 static bool hud_region(float x,float y);
+static bool menu_media_action(int type, int action)
+{
+    switch (action) {
+    case 425:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
+            if (modern_media_set(!modern_media_enabled())) {
+                refresh_media_art();
+            } else {
+                SDL_Log("Could not save the item icons preference in modern-ui/media-v2.ini");
+            }
+        }
+        return true;
+    case 458:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
+            if (modern_media_portraits_set(!modern_media_portraits_enabled())) {
+                refresh_media_portraits();
+            } else {
+                SDL_Log("Could not save the character portraits preference in modern-ui/media-v2.ini");
+            }
+        }
+        return true;
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    case 459:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline
+            && !modern_media_movies_set(!modern_media_movies_enabled())) {
+            SDL_Log("Could not save the HD videos preference in modern-ui/media-v2.ini");
+        }
+        return true;
+#endif
+    default:
+        return false;
+    }
+}
+
 static int zoom_base_width,zoom_base_height;
 static float world_zoom = 1, zoom_factor = 1, zoom_anchor_x = .5f, zoom_anchor_y = .5f;
 static int zoom_failed_width, zoom_failed_height;
@@ -3006,7 +3074,6 @@ static bool world_zoom_event(SDL_Event* event)
     return true;
 }
 
-
 void modern_ui_menu_tick(void)
 {
     world_zoom_sync();
@@ -3067,6 +3134,7 @@ void modern_ui_menu_tick(void)
         if(options_tab>=0 && !modern_graphics.deadline)modern_options_adjust((action-430)/2,action%2?1:-1);
         return;
     }
+    if (menu_media_action(type, action)) return;
     if(type==MM_WINDOW_OPTIONS && key_options_action(action))return;
     if(creation_menu_action(action))return;
     bool locked=type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
@@ -3101,15 +3169,6 @@ void modern_ui_menu_tick(void)
     case 414: modern_graphics_apply(); break;
     case 415: modern_graphics_confirm(); break;
     case 416: modern_graphics_cancel(); break;
-    case 425:
-        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
-            if (modern_media_set(!modern_media_enabled())) {
-                refresh_media_art();
-            } else {
-                SDL_Log("Could not save the replacement media preference in modern-ui/media.ini");
-            }
-        }
-        break;
     case 429:
         if(type==MM_WINDOW_OPTIONS && options_tab<0 && !modern_graphics.deadline) {
             follow_camera=!follow_camera;

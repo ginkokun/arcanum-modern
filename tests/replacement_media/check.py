@@ -52,7 +52,10 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     assert receipt["no_files"] == receipt["off"] == receipt["off_again"] == "original"
     assert receipt["on"] == "replacement_where_available"
     assert receipt["broken"] == receipt["oversized"] == "original"
-    assert (ui / "media.ini").read_bytes() == b"ReplacementMedia=off\n"
+    assert not (ui / "media.ini").exists()
+    assert (ui / "media-v2.ini").read_bytes() == (
+        b"ReplacementPreferences=2\nCharacterPortraits=on\nItemIcons=off\nHDVideos=off\n"
+    )
     assert all(p.read_bytes() == saved for p, saved in original_settings.items())
     print(json.dumps(receipt))
 

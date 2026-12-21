@@ -286,13 +286,12 @@ In **Options → Graphics**, set **Camera mode** to **Follow Camera** to keep
 your character centered or **Free** to pan manually. In turn-based combat,
 the camera follows the active character.
 
-Set **Replacement media** to **Originals only** to use the game's original
-portraits, inventory icons and cinematics. **When available** uses installed
-replacements by default.
-
-In **Options → Graphics**, [**Replacement media**](docs/replacement-media.md)
-controls installed portraits, inventory icons and movies independently of
-the Classic/HD world setting.
+In **Options → Graphics**, set **Character portraits**, **Item icons**, and
+**Videos** individually. **Use replacements when available** (the default)
+uses installed replacements when usable and falls back to the original.
+**Originals only** always uses the original for that type. These [media
+settings](docs/replacement-media.md) are separate from the Classic/HD world
+setting.
 
 **Text size** adjusts the HUD, dialogues, descriptions and journal.
 **Button text** scales labels separately. Both range from 75% to 150%
@@ -315,7 +314,8 @@ are stored with your next save. Older saves start uncapped at 100% XP gain.
 | --- | --- |
 | `modern-ui/settings.ini` | Interface and gameplay preferences |
 | `modern-ui/graphics.ini` | Display mode and resolution |
-| `modern-ui/media.ini` | Replacement media preference |
+| `modern-ui/media-v2.ini` | Independent portrait, icon, and video preferences |
+| `modern-ui/media.ini` | Legacy shared media preference, kept for migration and rollback |
 | `modern-ui/keys.ini` | Keyboard and inventory sorting bindings |
 | `modern-ui/gamepad.ini` | Controller settings |
 | `modern-ui/notebook-*.txt` | Favorites, tracked quests and map notes per character |
