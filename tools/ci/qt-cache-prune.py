@@ -28,14 +28,38 @@ def cache_rows(call, ref=None):
     rows = {}
     if not isinstance(pages, list) or not pages:
         raise ValueError("unexpected cache pagination")
+    total = None
     for page in pages:
-        for row in page["actions_caches"]:
-            cache_id = row["id"]
+        if not isinstance(page, dict):
+            raise ValueError("invalid cache page")
+        count = page.get("total_count")
+        if type(count) is not int or count < 0:
+            raise ValueError("invalid cache total_count")
+        if total is not None and count != total:
+            raise ValueError("cache total_count changed during pagination")
+        total = count
+        page_rows = page.get("actions_caches")
+        if not isinstance(page_rows, list):
+            raise ValueError("invalid actions_caches array")
+        for row in page_rows:
+            if not isinstance(row, dict):
+                raise ValueError("invalid cache row")
+            cache_id = row.get("id")
             if type(cache_id) is not int or cache_id < 1:
                 raise ValueError("invalid cache ID")
-            if cache_id in rows and row != rows[cache_id]:
-                raise ValueError(f"cache {cache_id} changed during pagination")
+            if cache_id in rows:
+                raise ValueError(f"duplicate cache ID {cache_id} during pagination")
+            for field in ("ref", "key"):
+                if not isinstance(row.get(field), str) or not row[field]:
+                    raise ValueError(f"invalid cache {field}")
+            size = row.get("size_in_bytes")
+            if type(size) is not int or size < 0:
+                raise ValueError("invalid cache size")
+            if ref is not None and row["ref"] != ref:
+                raise ValueError("cache listing returned a different ref")
             rows[cache_id] = row
+    if len(rows) != total:
+        raise ValueError(f"incomplete cache pagination: expected {total} rows, got {len(rows)}")
     return rows
 
 
@@ -46,14 +70,13 @@ def candidate(row):
     match = MERGE_REF.fullmatch(ref)
     if not match or not key.startswith(QT_PREFIX):
         return None
-    if type(size) is not int or size < 0:
-        raise ValueError("invalid cache size")
     return dict(id=row["id"], ref=ref, key=key, size_in_bytes=size, pr=int(match[1]))
 
 
 def pr_state(call, number):
     data = json.loads(call(f"{ROOT}/pulls/{number}"))
-    if (data["number"] != number or data["base"]["repo"]["full_name"] != REPO
+    if (type(data["number"]) is not int or data["number"] != number
+            or data["base"]["repo"]["full_name"] != REPO
             or data["state"] not in ("open", "closed")):
         raise ValueError(f"cannot verify PR #{number} in {REPO}")
     return data["state"]

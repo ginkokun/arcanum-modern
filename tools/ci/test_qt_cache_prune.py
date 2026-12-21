@@ -18,7 +18,7 @@ def row(cache_id, ref="refs/pull/42/merge", key="install-qt-action-test"):
 
 
 def pages(*rows):
-    return json.dumps([{"actions_caches": page} for page in rows])
+    return json.dumps([{"actions_caches": page, "total_count": sum(map(len, rows))} for page in rows])
 
 
 def pr(state="closed", number=42, repo=cli.REPO):
@@ -65,7 +65,7 @@ class QtCachePrune(unittest.TestCase):
         self.assertEqual(result["skipped"], [{"id": 1, "reason": "pr_reopened"}])
 
     def test_disappearing_or_changed_cache_is_skipped(self):
-        for changed in ([], [row(1, "refs/heads/main")], [row(1, key="other")]):
+        for changed in ([], [row(1, key="other")]):
             with self.subTest(changed=changed):
                 rc, result, calls = self.invoke(["--apply-id", "1"], [pages([row(1)]), pr(), pages(changed)])
                 self.assertEqual((rc, result["deleted"], len(calls)), (0, [], 3))
@@ -87,6 +87,38 @@ class QtCachePrune(unittest.TestCase):
     def test_conflicting_duplicate_cache_id_fails(self):
         rc, result, calls = self.invoke([], [pages([row(1)], [row(1, "refs/pull/43/merge")])])
         self.assertEqual((rc, result["deleted"], len(calls)), (1, [], 1))
+
+    def test_truncated_initial_plan_fails_before_write(self):
+        bad = json.dumps([{"actions_caches": [row(1)], "total_count": 2}])
+        rc, result, calls = self.invoke(["--apply-id", "1"], [bad])
+        self.assertEqual((rc, result["status"], result["deleted"], len(calls)), (1, "error", [], 1))
+
+    def test_truncated_recheck_stops_batch_before_delete(self):
+        bad = json.dumps([{"actions_caches": [row(1)], "total_count": 2}])
+        rc, result, calls = self.invoke(["--apply-id", "1", "--apply-id", "2"], [
+            pages([row(1), row(2)]), pr(), bad,
+        ])
+        self.assertEqual((rc, result["status"], result["deleted"], len(calls)), (1, "error", [], 3))
+
+    def test_malformed_pagination_or_row_fails_with_json_receipt(self):
+        valid = {"actions_caches": [row(1)], "total_count": 1}
+        for payload in (
+            [{}], [None], [dict(valid, total_count=True)], [dict(valid, total_count=-1)],
+            [dict(valid, total_count="1")], [dict(valid, actions_caches=None)],
+            [dict(valid, actions_caches=[None])], [dict(valid, actions_caches=[dict(row(1), key=42)])],
+            [dict(valid, actions_caches=[dict(row(1), ref=[])])],
+            [dict(valid, actions_caches=[dict(row(1), size_in_bytes=True)])],
+            [valid, dict(valid, actions_caches=[row(2)], total_count=2)],
+        ):
+            with self.subTest(payload=payload):
+                rc, result, calls = self.invoke(["--apply-id", "1"], [json.dumps(payload)])
+                self.assertEqual((rc, result["status"], result["deleted"], len(calls)), (1, "error", [], 1))
+
+    def test_identical_duplicate_and_wrong_exact_ref_fail_closed(self):
+        for bad in (pages([row(1)], [row(1)]), pages([row(1, "refs/heads/main")])):
+            with self.subTest(bad=bad):
+                rc, result, calls = self.invoke(["--apply-id", "1"], [pages([row(1)]), pr(), bad])
+                self.assertEqual((rc, result["status"], result["deleted"], len(calls)), (1, "error", [], 3))
 
 
 if __name__ == "__main__":

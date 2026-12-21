@@ -25,7 +25,9 @@ and size again and confirms the PR is still closed. Writes use the exact
 cache ID, never a branch, key prefix, or all-ref delete. GitHub does not offer
 an atomic check-and-delete across PR and cache APIs, so recheck immediately
 before each DELETE. Reopened or changed entries are skipped; API errors stop
-further deletions, and the JSON identifies the IDs already deleted. A cache
+further deletions, and the JSON identifies the IDs already deleted. Each
+listing must have a stable total across pages and match its distinct row
+count; truncated, duplicate, or malformed responses also stop deletions. A cache
 that a still-finishing workflow creates later is handled on a subsequent
 maintenance pass.
 
