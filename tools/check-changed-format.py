@@ -24,7 +24,7 @@ def commit(ref):
     return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
 
 
-def upstream_base(head, ref):
+def upstream_base(base, head, ref):
     if not ref:
         return None
     result = subprocess.run(["git", "merge-base", "--all", head, commit(ref)], stdout=subprocess.PIPE)
@@ -33,6 +33,10 @@ def upstream_base(head, ref):
     result.check_returncode()
     bases = result.stdout.decode().split()
     if len(bases) != 1:
+        # If all maximal common ancestors are in base, no common history
+        # is introduced by this change. Check with zero exemptions.
+        if len(bases) > 1 and all(is_ancestor(candidate, base) for candidate in bases):
+            return None
         raise ValueError(f"Expected a unique upstream merge base, got {bases}")
     return bases[0]
 
@@ -213,7 +217,7 @@ def main():
     parser.add_argument("--upstream", help="trusted, freshly fetched upstream main ref")
     args = parser.parse_args()
     base, head = commit(args.base), commit(args.head)
-    upstream = upstream_base(head, args.upstream)
+    upstream = upstream_base(base, head, args.upstream)
     sync = upstream and not is_ancestor(upstream, base)
     failures = {}
     exempt = 0
