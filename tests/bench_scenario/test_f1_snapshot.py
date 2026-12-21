@@ -30,10 +30,13 @@ class F1SnapshotTests(unittest.TestCase):
             "source/src/ui/modern_map_startup.inc": [
                 "BENCH_PRESENT(BENCH_PATH_MAP, BENCH_F1_ALTERNATE(SDL_RenderPresent(renderer)));"],
             "source/src/ui/modern_movie.c": [
-                "|| !MOVIE_PRESENT(BENCH_PATH_MOVIE, BENCH_F1_ALTERNATE(SDL_RenderPresent(movie->renderer)))) return false;",
-                "MOVIE_PRESENT(BENCH_PATH_MOVIE_END, BENCH_F1_ALTERNATE(SDL_RenderPresent(movie.renderer)));",
+                "|| !MOVIE_PRESENT(BENCH_PATH_MOVIE, SDL_RenderPresent(movie->renderer))) return false;",
+                "MOVIE_PRESENT(BENCH_PATH_MOVIE_END, SDL_RenderPresent(movie.renderer));",
             ],
         })
+        movie = (ROOT / "source/src/ui/modern_movie.c").read_text()
+        self.assertIn("#define MOVIE_PRESENT(path, call) BENCH_PRESENT(path, BENCH_F1_ALTERNATE(call))", movie)
+        self.assertIn("#define MOVIE_PRESENT(path, call) BENCH_F1_ALTERNATE(call)", movie)
         video = (TIG / "src/video.c").read_text()
         self.assertEqual(video.count("bench_f1_publication(false,"), 2)
         self.assertEqual(video.count("bench_f1_publication(true,"), 1)
