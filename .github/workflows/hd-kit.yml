@@ -28,6 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -B tools/hd-production-kit/test_cuda.py
+          python3 -I -B tools/hd-production-kit/test_fetch_windows_inputs.py
           cmake -S tools/worlded -B native -DBUILD_TESTING=OFF
           cmake --build native --target arc-hd --parallel 2
           python3 tools/hd-production-kit/assemble.py native kit
@@ -49,14 +50,11 @@ jobs:
           STOCK_VERSION: ${{ needs.stock-linux.outputs.version }}
           STOCK_CACHE: ${{ needs.stock-linux.outputs.cache }}
         run: |
-          function Fetch($url, $out) {
-            curl.exe -fsS --proto '=https' --max-time 90 --retry 2 --retry-max-time 180 --remove-on-error $url -o $out
-            if ($LASTEXITCODE -ne 0) { throw 'Dependency download failed' }
-          }
-          $py = "$env:RUNNER_TEMP/python.zip"
-          $z = "$env:RUNNER_TEMP/zlib.tar.gz"
-          Fetch 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip' $py
-          Fetch 'https://zlib.net/fossils/zlib-1.3.1.tar.gz' $z
+          $inputs = "$env:RUNNER_TEMP/hd-inputs"
+          python -I -B tools/hd-production-kit/fetch-windows-inputs.py $inputs
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned dependency download failed' }
+          $py = "$inputs/python.zip"
+          $z = "$inputs/zlib.tar.gz"
           $results = ./tools/hd-production-kit/build-windows.ps1 -PythonZip $py -ZlibSource $z -Scratch "$env:RUNNER_TEMP/hd"
           $results
           $smoke = $results[-1] | ConvertFrom-Json
