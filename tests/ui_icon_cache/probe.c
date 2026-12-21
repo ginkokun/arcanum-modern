@@ -117,6 +117,11 @@ static int name_resolve_path(tig_art_id_t id, char* out, size_t size)
     SDL_snprintf(out, size, "art\\item\\icon%05d.art", tig_art_num_get(id));
     return TIG_OK;
 }
+static bool modern_media_enabled(void)
+{
+    return true;
+}
+
 static bool modern_media_path(ModernMediaKind kind, const char* name, int palette, char* path, size_t size)
 {
     (void)palette;

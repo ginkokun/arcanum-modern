@@ -2016,7 +2016,8 @@ static void modern_mainmenu_copy_path_safe(char* dst, size_t max_bytes, const ch
         }
     }
     if (collapse_spaces) {
-        while (out > 0 && dst[out - 1] == ' ') out--;
+        while (out > 0 && dst[out - 1] == ' ')
+            out--;
     }
     dst[out] = '\0';
 }
@@ -2290,7 +2291,9 @@ bool sub_541830(char* dst, size_t size, const char* src)
         }
         if (lead > start) {
             c = (unsigned char)lead[-1];
-            length = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+            length = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3
+                : (c & 0xF8) == 0xF0                             ? 4
+                                                                 : 1;
             if (length > 1 && dst - (lead - 1) < length) {
                 dst = lead - 1;
             }

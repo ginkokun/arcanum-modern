@@ -108,13 +108,16 @@ def check(tmp, use_sdl):
     dialog = (ROOT / 'source/src/game/dialog.c').read_text()
     entry_type = re.search(r'^typedef struct DialogFileEntry \{.*?^\} DialogFileEntry;',
                            dialog, re.M | re.S).group()
-    capacity = re.search(r'^#define MES_BOOK_CAPACITY .+$',
-                         (ROOT / 'source/src/game/mes.c').read_text(), re.M).group()
-    (tmp / 'engine.inc').write_text(capacity + '\n' + entry_type + '\n' +
+    mes = (ROOT / 'source/src/game/mes.c').read_text()
+    view = re.search(r'^typedef enum MesTextView \{.*?^\} MesTextView;', mes, re.M | re.S).group()
+    encoding = (ROOT / 'source/src/game/text_encoding_selection.h').read_text()
+    capacity = re.search(r'^#define GAME_TEXT_PRESENTATION_CAPACITY .+$', encoding, re.M).group()
+    (tmp / 'engine.inc').write_text(capacity + '\n' + view + '\n' + entry_type + '\n' +
                                    '\n'.join(definition(*f) for f in functions) + '\n' + catalogue)
     exe = tmp / 'probe'
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
                     '-I', str(tmp), '-I', str(ROOT / 'source/src'),
+                    '-I', str(ROOT / 'source/src/ui'),
                     str(ROOT / 'tests/localization_baseline_probe.c'), '-o', str(exe)], check=True)
     for locale, chosen in [('en', 'EN'), ('fr', 'FR'), ('unknown', 'EN')]:
         subprocess.run([exe, 'ui', tree / locale / 'mes/intgame.mes', chosen], check=True)

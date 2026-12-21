@@ -46,7 +46,7 @@ static void text_draw(int font,const char* text,float x,float y,SDL_Color color)
 }
 '''
 code += '\n' + function('text_measure') + '\n' + function('text_paragraph')
-code += '\n' + re.search(r'^enum \{ OPTIONS_GAME_HELP_FOOTER.*$', source, re.M).group()
+code += '\n' + re.search(r'^enum\s*\{\s*OPTIONS_GAME_HELP_FOOTER[^}]*\};', source, re.M).group()
 code += r"""
 static int text_scale;
 static float text_size(void) {return 20*text_scale/100.f;}

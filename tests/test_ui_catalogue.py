@@ -41,6 +41,13 @@ class Catalogue(unittest.TestCase):
         self.assertNotIn('Ёж'.encode(), result.stdout)
         return json.loads(result.stdout)
 
+    def test_numeric_percent_sentence_boundary(self):
+        self.assertEqual(ui.signature("XP gain to 100%. Change it in Options."), ["%"])
+        self.assertEqual(ui.signature("Value %.2f, %08X, %%."), ["%.2f", "%08X", "%%"])
+        for invalid in ("100%.2q", "number %. then", "100%.Unknown", "%n", "5% remaining"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "unsupported-format"):
+                ui.signature(invalid)
+
     def test_scoped_catalogues(self):
         result = self.run_check(0)
         self.assertEqual(result, self.run_check(0))

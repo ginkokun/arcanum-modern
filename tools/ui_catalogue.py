@@ -17,8 +17,10 @@ TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|' + LITERAL + r"|'(?:[^'\\]|\\.)*'"
 PAIR = re.compile(r'\s*(?:' + LITERAL + r'|game_text\(modern_map_text\(\d+\)\))\s*,\s*'
                   r'(' + LITERAL + r')\s*\)')
 # #24 matches the exact directive, not just the number or type of arguments.
-# A standalone % in the background editor's operator list is literal punctuation.
-FORMAT = re.compile(r"%%|%[-+ #0']*(?:\*|\d+)?(?:\.(?:\*|\d+))?(?:hh?|ll?|[jztL])?[diuoxXfFeEgGaAcsp]|%(?=,)")
+# In translated plain text, %, in the operator list and a digit followed by
+# %. at a sentence boundary are literal punctuation. Precision such as %.2f
+# remains a printf directive, and unknown sequences still fail closed.
+FORMAT = re.compile(r"%%|%[-+ #0']*(?:\*|\d+)?(?:\.(?:\*|\d+))?(?:hh?|ll?|[jztL])?[diuoxXfFeEgGaAcsp]|%(?=,)|(?<=[0-9])%(?=\.\s)")
 
 
 def signature(text):

@@ -31,9 +31,9 @@ character = function(menu, 'bool modern_mainmenu_character(')
 assert 'character->background_text = background_description_get_text(background);' in character
 assert 'background_description_get_name(' not in character
 assert 'sub_542DF0(background_description_get_name(background),' in menu
-assert re.search(r'background_shortened=text_in_button\([^;]+modern_background_name\(c.background_text\)', ui)
-assert 'modern_background_description(&c,background_shortened,full_description,' in ui
-assert 'description_panel(detail,' in ui
+assert re.search(r'background_shortened\s*=\s*text_in_button\([^;]+modern_background_name\(c.background_text\)', ui)
+assert re.search(r'modern_background_description\(&c,\s*background_shortened,\s*full_description,', ui)
+assert re.search(r'description_panel\(detail,', ui)
 
 code = r'''
 #include <assert.h>
