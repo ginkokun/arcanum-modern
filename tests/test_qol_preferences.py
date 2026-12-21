@@ -4,6 +4,7 @@ from pathlib import Path
 import os, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]/'source/src/ui'
 keys=(root/'modern_keys.inc').read_text()
+ui=(root/'modern_ui.c').read_text()
 notes=(root/'modern_notebook.inc').read_text()
 def function(source,name):
     start=source.index('static ',source.rfind('\n',0,source.index(name+'('))+1)
@@ -51,7 +52,8 @@ static SDL_Keycode SDL_GetKeyFromScancode(int key,int mods,bool event){(void)mod
 """
 code=prelude+keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
 code+='\n'.join(function(keys,n) for n in ['key_default','key_reset_defaults','key_save','key_allowed','key_binding_allowed'])
-code+='\n#ifdef ARC_HD_SLICE\n'+'\n'.join(function(keys,n) for n in ['key_read_graphics','key_graphics_without_conflict'])+'\n#endif\n'
+code+='\n#ifdef ARC_HD_SLICE\n'+function(ui,'read_hd_ini_line')+'\n'
+code+='\n'.join(function(keys,n) for n in ['key_read_graphics','key_graphics_without_conflict'])+'\n#endif\n'
 code+='\n'.join(function(keys,n) for n in ['key_load','key_assign'])
 code+=notes[notes.index('typedef struct JournalMark'):notes.index('static void notebook_action')]
 code+=r'''
@@ -137,6 +139,21 @@ int main(void){
         int expected=!strcmp(named_bad_map[j][1],"default")?CLASSIC_HD_DEFAULT:
             !strcmp(named_bad_map[j][1],"custom")?SDL_SCANCODE_X:0;
         assert(key_binding[KB_GRAPHICS]==expected);
+    }
+    /* The named slot is parsed only at the start of a complete physical line. */
+    f=fopen("modern-ui/keys.ini","wb");assert(f);
+    for(int j=0;j<127;j++)fputc('x',f);
+    fputs("classic_hd=0\n",f);fclose(f);
+    key_load();assert(key_binding[KB_GRAPHICS]==CLASSIC_HD_DEFAULT);
+    f=fopen("modern-ui/keys.ini","wb");assert(f);
+    const char embedded_nul[]="classic_hd=0\0junk\n";
+    assert(fwrite(embedded_nul,1,sizeof(embedded_nul)-1,f)==sizeof(embedded_nul)-1);
+    fclose(f);key_load();assert(key_binding[KB_GRAPHICS]==CLASSIC_HD_DEFAULT);
+    const char* named_endings[]={"classic_hd=0\r\n","classic_hd=0\n","classic_hd=0"};
+    for (size_t j=0;j<sizeof(named_endings)/sizeof(*named_endings);++j) {
+        f=fopen("modern-ui/keys.ini","wb");assert(f);
+        fputs(named_endings[j],f);fclose(f);
+        key_load();assert(!key_binding[KB_GRAPHICS]);
     }
     assert(key_default(KB_GRAPHICS)==(SDL_SCANCODE_F5|KEY_SHIFT));
     assert(!key_assign(KB_MODE,SDL_SCANCODE_F5|KEY_SHIFT));

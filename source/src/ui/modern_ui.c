@@ -2102,6 +2102,31 @@ static void option_section(float x,float y,float w,const char* title)
     rule(x,y+31,w,(SDL_Color){151,114,65,210});
 }
 
+#ifdef ARC_HD_SLICE
+static bool read_hd_ini_line(FILE* file, char* line, size_t capacity)
+{
+    size_t length = 0;
+    bool valid = true;
+    int byte;
+    while ((byte = fgetc(file)) != EOF && byte != '\n') {
+        if (byte == '\0' || length == capacity - 1) {
+            /* Consume the rest; neither a NUL nor an overflow starts a new line. */
+            valid = false;
+        } else if (valid) {
+            line[length++] = (char)byte;
+        }
+    }
+    if (byte == EOF && (ferror(file) || (valid && length == 0))) {
+        return false;
+    }
+    if (valid && byte == '\n' && length != 0 && line[length - 1] == '\r') {
+        --length;
+    }
+    line[valid ? length : 0] = '\0';
+    return true;
+}
+#endif
+
 #include "modern_keys.inc"
 #ifdef ARC_HD_SLICE
 #ifndef ARC_GRAPHICS_MODE_DEFAULT_HD
@@ -3545,31 +3570,6 @@ static void save_settings(void)
     }
 }
 
-#ifdef ARC_HD_SLICE
-static bool read_graphics_settings_line(FILE* file, char* line, size_t capacity)
-{
-    size_t length = 0;
-    bool valid = true;
-    int byte;
-    while ((byte = fgetc(file)) != EOF && byte != '\n') {
-        if (byte == '\0' || length == capacity - 1) {
-            /* Consume the rest; neither a NUL nor an overflow starts a new line. */
-            valid = false;
-        } else if (valid) {
-            line[length++] = (char)byte;
-        }
-    }
-    if (byte == EOF && (ferror(file) || (valid && length == 0))) {
-        return false;
-    }
-    if (valid && byte == '\n' && length != 0 && line[length - 1] == '\r') {
-        --length;
-    }
-    line[valid ? length : 0] = '\0';
-    return true;
-}
-#endif
-
 static void load_settings(void)
 {
     ProgressionRules defaults={50,100};
@@ -3586,7 +3586,7 @@ static void load_settings(void)
     int value, legacy_book = 0;
     bool explicit_scale = false;
 #ifdef ARC_HD_SLICE
-    while (file && read_graphics_settings_line(file, line, sizeof(line))) {
+    while (file && read_hd_ini_line(file, line, sizeof(line))) {
 #else
     while(file && fgets(line,sizeof(line),file)) {
 #endif

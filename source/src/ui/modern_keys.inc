@@ -146,8 +146,7 @@ static bool key_read_graphics(const char* line, int* key)
     char* end;
     errno = 0;
     long parsed = strtol(number, &end, 10);
-    if (errno == ERANGE || number == end || parsed < 0 || parsed > INT_MAX
-        || (*end != '\0' && strcmp(end, "\n") != 0 && strcmp(end, "\r\n") != 0)) {
+    if (errno == ERANGE || number == end || parsed < 0 || parsed > INT_MAX || *end != '\0') {
         return false;
     }
     *key = (int)parsed;
@@ -167,11 +166,20 @@ static int key_graphics_without_conflict(int key, const int* numbered)
 static void key_load(void)
 {
     key_reset_defaults(key_binding);
-    FILE* f=fopen("modern-ui/keys.ini","r");if(!f)return;
+#ifdef ARC_HD_SLICE
+    FILE* f=fopen("modern-ui/keys.ini","rb");
+#else
+    FILE* f=fopen("modern-ui/keys.ini","r");
+#endif
+    if(!f)return;
     int next[KB_COUNT];memcpy(next,key_binding,sizeof(next));int i,k,version=0;bool sort_loaded=false;int legacy_sort=1;
     bool loaded[KB_COUNT]={0};
     char line[128];
+#ifdef ARC_HD_SLICE
+    while(read_hd_ini_line(f,line,sizeof(line))) {
+#else
     while(fgets(line,sizeof(line),f)) {
+#endif
         if(sscanf(line,"version=%d",&k)==1)version=k;
         else if(sscanf(line,"inventory_middle_sort=%d",&k)==1) {
             if(k==0 || k==1)legacy_sort=k;
