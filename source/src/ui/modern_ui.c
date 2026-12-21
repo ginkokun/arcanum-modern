@@ -249,6 +249,57 @@ static bool play_sheet(void);
 static const char* game_text(const char* source);
 static const char* tr(const char* fr,const char* en);
 
+#ifdef ARC_HD_SLICE
+static bool graphics_key_context(void)
+{
+    return in_game && !mainmenu_ui_is_active() && !native_panel() && !journal
+        && !save_directory_open && !portrait_editor.active && !album.pages
+        && !slide_ui_is_active() && !tig_movie_is_playing()
+        && SDL_GetKeyboardFocus() == window && !SDL_TextInputActive(window)
+        && intgame_mode_get() != INTGAME_MODE_DIALOG;
+}
+
+static bool handle_graphics_key_event(const SDL_Event* event)
+{
+    static bool captured[SDL_SCANCODE_COUNT];
+
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        graphics_key = false;
+        return false;
+    }
+    if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP) {
+        return false;
+    }
+    SDL_Scancode key = event->key.scancode;
+    if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT) {
+        return false;
+    }
+
+    /* The physical key release belongs to the accepted press even if Shift
+     * is already up, the UI changed, or a movie started in the meantime. */
+    if (event->type == SDL_EVENT_KEY_UP) {
+        bool consume = captured[key];
+        captured[key] = false;
+        return consume;
+    }
+    if (event->key.repeat) {
+        return captured[key];
+    }
+    /* A fresh press after a lost release must be classified again. */
+    captured[key] = false;
+
+    if ((event->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))
+        || !key_is(KB_GRAPHICS, key, event->key.mod) || !graphics_key_context()) {
+        return false;
+    }
+    captured[key] = true;
+    if (modern_graphics_safe()) {
+        graphics_key = !graphics_key;
+    }
+    return true;
+}
+#endif
+
 static bool handle_event(SDL_Event* event);
 static bool handle_ui_event(SDL_Event* event);
 static void rebuild_book(void);
@@ -3679,6 +3730,11 @@ static bool handle_event(SDL_Event* event)
 {
     if(modern_pad_event(&gamepad,event))return true;
     hotbar_event(event);
+#ifdef ARC_HD_SLICE
+    if (handle_graphics_key_event(event)) {
+        return true;
+    }
+#endif
     static bool captured_keys[SDL_SCANCODE_COUNT];
     bool keyboard = event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP;
     SDL_Scancode key = keyboard ? event->key.scancode : SDL_SCANCODE_UNKNOWN;
@@ -3748,11 +3804,7 @@ static bool handle_binding_event(SDL_Event* event)
     int binding=-1;
     for(int i=0;i<KB_COUNT;i++)if(key_is(i,key,mods)){binding=i;break;}
 #ifdef ARC_HD_SLICE
-    if(binding==KB_GRAPHICS) {
-        if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat && !native_panel()
-            && intgame_mode_get()!=INTGAME_MODE_DIALOG && modern_graphics_safe())graphics_key=!graphics_key;
-        return true;
-    }
+    if(binding==KB_GRAPHICS)return false;
 #endif
     if(binding==KB_SORT)return true; /* Active only inside the inventory. */
     if(binding>=0) {
@@ -4471,7 +4523,7 @@ void modern_ui_tick(void)
     tactical_tick();
     follow_walk_tick();
 #ifdef ARC_HD_SLICE
-    if(graphics_key && !mainmenu_ui_is_active() && !native_panel() && intgame_mode_get()!=INTGAME_MODE_DIALOG)toggle_graphics();
+    if(graphics_key && graphics_key_context())toggle_graphics();
     graphics_key=false;
 #endif
     if(pending_action==999 && tactical_active())pending_action=-1;

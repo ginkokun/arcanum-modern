@@ -36,7 +36,7 @@ static bool obj_handle_is_valid(int64_t o){return o>0;}
 static int64_t obj_get_id(int64_t o){return o;}
 static void objid_id_to_str(char* s,int64_t id){sprintf(s,"PC:%ld",(long)id);}
 '''
-prelude+='enum {'+','.join('SDL_SCANCODE_'+chr(65+i)+'='+str(i+4) for i in range(26))+',SDL_SCANCODE_SPACE=44,SDL_SCANCODE_RIGHT=79,SDL_SCANCODE_LEFT=80,SDL_SCANCODE_DOWN=81,SDL_SCANCODE_UP=82};\n'
+prelude+='enum {'+','.join('SDL_SCANCODE_'+chr(65+i)+'='+str(i+4) for i in range(26))+',SDL_SCANCODE_SPACE=44,SDL_SCANCODE_F5=62,SDL_SCANCODE_RIGHT=79,SDL_SCANCODE_LEFT=80,SDL_SCANCODE_DOWN=81,SDL_SCANCODE_UP=82};\n'
 prelude+=r"""
 typedef int SDL_Keycode;
 enum {SDL_KMOD_NONE=0,SDLK_A=97,SDLK_Z=122};
@@ -49,7 +49,7 @@ static int SDL_GetScancodeFromKey(int key,void* mods){
 static SDL_Keycode SDL_GetKeyFromScancode(int key,int mods,bool event){(void)mods;(void)event;return azerty&&key==51?'m':key>=4&&key<=29?key-4+'a':0;}
 """
 code=prelude+keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
-code+='\n'.join(function(keys,n) for n in ['key_default','key_reset_defaults','key_save','key_allowed','key_load','key_assign'])
+code+='\n'.join(function(keys,n) for n in ['key_default','key_reset_defaults','key_save','key_allowed','key_binding_allowed','key_load','key_assign'])
 code+=notes[notes.index('typedef struct JournalMark'):notes.index('static void notebook_action')]
 code+=r'''
 int main(void){
@@ -115,10 +115,21 @@ int main(void){
 #ifdef ARC_HD_SLICE
     /* Slot 18 keeps upstream's meaning; the HD toggle has its own named entry. */
     assert(KB_MODE==18 && KB_GRAPHICS==19 && KB_COUNT==20);
+    assert(key_default(KB_GRAPHICS)==(SDL_SCANCODE_F5|KEY_SHIFT));
+    assert(!key_assign(KB_MODE,SDL_SCANCODE_F5|KEY_SHIFT));
+    assert(!key_assign(KB_GRAPHICS,SDL_SCANCODE_F5));
+    assert(key_assign(KB_GRAPHICS,SDL_SCANCODE_F5|KEY_SHIFT));
+    key_load();assert(key_binding[KB_GRAPHICS]==(SDL_SCANCODE_F5|KEY_SHIFT));
+    assert(key_assign(KB_GRAPHICS,0));
+    key_load();assert(!key_binding[KB_GRAPHICS]); /* Explicit off must win. */
+    f=fopen("modern-ui/keys.ini","w");assert(f);
+    for(int i=0;i<KB_SORT;i++)fprintf(f,"%d=%d\n",i,key_legacy_defaults[i]);
+    fputs("classic_hd=0\n",f);fclose(f);
+    key_load();assert(!key_binding[KB_GRAPHICS]); /* Even during numbered legacy migration. */
     f=fopen("modern-ui/keys.ini","w");assert(f);fprintf(f,"version=2\n18=%d\n",SDL_SCANCODE_V);fclose(f);
-    key_load();assert(key_binding[KB_MODE]==SDL_SCANCODE_V && !key_binding[KB_GRAPHICS]);
+    key_load();assert(key_binding[KB_MODE]==SDL_SCANCODE_V && key_binding[KB_GRAPHICS]==CLASSIC_HD_DEFAULT);
     f=fopen("modern-ui/keys.ini","w");assert(f);fprintf(f,"version=2\n19=%d\n",SDL_SCANCODE_Y);fclose(f);
-    key_load();assert(!key_binding[KB_GRAPHICS] && key_binding[KB_MODE]==SDL_SCANCODE_SPACE);
+    key_load();assert(key_binding[KB_GRAPHICS]==CLASSIC_HD_DEFAULT && key_binding[KB_MODE]==SDL_SCANCODE_SPACE);
     assert(key_assign(KB_GRAPHICS,SDL_SCANCODE_X));
     f=fopen("modern-ui/keys.ini","r");assert(f);bool named=false;
     while(fgets(line,sizeof(line),f)){assert(strncmp(line,"19=",3));named|=atoi(line+11)==SDL_SCANCODE_X && !strncmp(line,"classic_hd=",11);}

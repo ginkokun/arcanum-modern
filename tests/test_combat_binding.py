@@ -19,9 +19,9 @@ code = r'''
 #include <string.h>
 typedef int SDL_Scancode;
 enum {SDL_BUTTON_MIDDLE=2};
-enum {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_SPACE=44, SDL_SCANCODE_COMMA=54, SDL_SCANCODE_PERIOD=55, SDL_SCANCODE_SLASH=56, SDL_SCANCODE_COUNT=512};
+enum {SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_SPACE=44, SDL_SCANCODE_COMMA=54, SDL_SCANCODE_PERIOD=55, SDL_SCANCODE_SLASH=56, SDL_SCANCODE_F5=62, SDL_SCANCODE_COUNT=512};
 enum {SDL_KMOD_SHIFT=3, SDL_KMOD_CTRL=192, SDL_KMOD_ALT=768, SDL_KMOD_GUI=3072};
-enum {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, INTGAME_MODE_DIALOG=10};
+enum {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_WINDOW_FOCUS_LOST, INTGAME_MODE_DIALOG=10};
 typedef struct {int type; struct {int scancode,mod; bool repeat;} key;} SDL_Event;
 // SDL controller behavior is covered by check-gamepad; model event ownership here.
 static int gamepad;
@@ -38,10 +38,24 @@ static bool modern_follow_camera_active(void){return follow_camera && !active &&
 static bool native_panel(void){return panel;}
 static int intgame_mode_get(void){return mode;}
 static bool tactical_active(void){return active;}
-static bool graphics_key;
+#ifdef ARC_HD_SLICE
+static bool graphics_key, in_game=true, menu, journal, save_directory_open;
+static bool focused=true, movie, slide;
+static struct { bool active; } portrait_editor;
+static struct { bool pages; } album;
+static bool mainmenu_ui_is_active(void){return menu;}
+static bool slide_ui_is_active(void){return slide;}
+static void* SDL_GetKeyboardFocus(void){return focused ? window : (void*)1;}
+#endif
 static bool modern_graphics_safe(void){return !active && !typing;}
 static int combat_input_actor(void){return 42;}
-static bool tig_movie_is_playing(void){return false;}
+static bool tig_movie_is_playing(void){
+#ifdef ARC_HD_SLICE
+    return movie;
+#else
+    return false;
+#endif
+}
 static bool tactical_camera_event(SDL_Event* e){(void)e;return false;}
 static void hotbar_event(SDL_Event* e){(void)e;}
 '''
@@ -52,7 +66,9 @@ code += keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
 code += keys[keys.index('static int key_chord'):keys.index('static const char* key_name')]
 code += function(keys, 'static int key_default(int i)')
 code += function(ui, 'static bool handle_binding_event(SDL_Event* event)')
-code += '\nstatic bool handle_ui_event(SDL_Event* e){return handle_binding_event(e);}\n'
+code += '\nstatic bool modern_hud = true;\nstatic bool handle_ui_event(SDL_Event* e){return modern_hud && handle_binding_event(e);}\n'
+code += '\n#ifdef ARC_HD_SLICE\n' + function(ui, 'static bool graphics_key_context(void)') + '\n'
+code += function(ui, 'static bool handle_graphics_key_event(const SDL_Event* event)') + '\n#endif\n'
 code += function(ui, 'static bool handle_event(SDL_Event* event)')
 code += r'''
 static bool press(int key,int mods){
@@ -65,12 +81,53 @@ static bool press(int key,int mods){
 int main(void){
     memcpy(key_binding,key_defaults,sizeof(key_binding));
 #ifdef ARC_HD_SLICE
-    assert(!key_binding[KB_GRAPHICS]);
+    key_binding[KB_GRAPHICS]=key_default(KB_GRAPHICS);
+    SDL_Event f5={.type=SDL_EVENT_KEY_DOWN,.key={SDL_SCANCODE_F5,0,false}};
+    assert(!handle_event(&f5) && !graphics_key); /* Plain F5 down reaches stock. */
+    f5.key.repeat=true;f5.key.mod=SDL_KMOD_SHIFT;
+    assert(!handle_event(&f5) && !graphics_key); /* Adding Shift mid-hold cannot steal UP. */
+    f5.type=SDL_EVENT_KEY_UP;
+    assert(!handle_event(&f5) && !graphics_key);
+    f5.type=SDL_EVENT_KEY_DOWN;f5.key.repeat=false;
+    assert(handle_event(&f5) && graphics_key);
+    f5.key.repeat=true;
+    assert(handle_event(&f5) && graphics_key);
+    f5.type=SDL_EVENT_KEY_UP;f5.key.mod=0;
+    movie=true;
+    assert(handle_event(&f5) && graphics_key); /* F5 UP is held even after Shift goes up. */
+    movie=false;graphics_key=false;
+    f5.type=SDL_EVENT_KEY_DOWN;f5.key.repeat=false;f5.key.mod=SDL_KMOD_SHIFT;
+    assert(handle_event(&f5) && graphics_key);
+    SDL_Event lose_focus={.type=SDL_EVENT_WINDOW_FOCUS_LOST};
+    assert(!handle_event(&lose_focus) && !graphics_key);
+    f5.key.mod=0;
+    assert(!handle_event(&f5) && !graphics_key); /* A fresh press after a lost release. */
+    f5.type=SDL_EVENT_KEY_UP;
+    assert(!handle_event(&f5) && !graphics_key);
+    assert(!press(SDL_SCANCODE_F5,SDL_KMOD_CTRL|SDL_KMOD_SHIFT));
+    assert(!press(SDL_SCANCODE_F5,SDL_KMOD_ALT|SDL_KMOD_SHIFT));
+    assert(!press(SDL_SCANCODE_F5,SDL_KMOD_GUI|SDL_KMOD_SHIFT));
+    modern_hud=false; /* F9 Classic HUD leaves the shared native event filter active. */
+    f5.type=SDL_EVENT_KEY_DOWN;f5.key.mod=0;
+    assert(!handle_event(&f5));
+    f5.type=SDL_EVENT_KEY_UP;
+    assert(!handle_event(&f5) && !graphics_key);
+    assert(press(SDL_SCANCODE_F5,SDL_KMOD_SHIFT) && graphics_key);
+    modern_hud=true;graphics_key=false;
+    key_binding[KB_GRAPHICS]=0;
+    assert(!press(SDL_SCANCODE_F5,SDL_KMOD_SHIFT) && !graphics_key);
     key_binding[KB_GRAPHICS]=SDL_SCANCODE_B;
+    assert(!press(SDL_SCANCODE_F5,SDL_KMOD_SHIFT) && !graphics_key);
     active=true;assert(press(SDL_SCANCODE_B,0) && !graphics_key);active=false;
     typing=true;assert(!press(SDL_SCANCODE_B,0) && !graphics_key);typing=false;
     assert(press(SDL_SCANCODE_B,0) && graphics_key && pending_action==-1);
     assert(press(SDL_SCANCODE_B,0) && !graphics_key && pending_action==-1);
+#else
+    assert(!press(SDL_SCANCODE_F5,0));
+    SDL_Event f5={.type=SDL_EVENT_KEY_DOWN,.key={SDL_SCANCODE_F5,SDL_KMOD_SHIFT,false}};
+    assert(!handle_event(&f5));
+    f5.type=SDL_EVENT_KEY_UP;f5.key.mod=0;
+    assert(!handle_event(&f5));
 #endif
     gamepad_consumed=true;
     assert(press(SDL_SCANCODE_R,0) && pending_action==-1);
