@@ -10,7 +10,8 @@ typedef enum ModernMediaKind {
     MODERN_MEDIA_MOVIE,
 } ModernMediaKind;
 
-/* Safe before UI initialization, including the first startup logo. */
+/* Applies only to optional replacement portraits, inventory icons and movies.
+ * Safe before UI initialization, including the first startup logo. */
 bool modern_media_enabled(void);
 bool modern_media_set(bool enabled);
 /* Movie lookup maps the selected name only; the player's timed preflight does all movie I/O. */

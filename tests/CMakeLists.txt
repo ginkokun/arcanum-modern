@@ -58,6 +58,27 @@ foreach(name IN ITEMS
     uap_overlays uap_startup ui_catalogue ui_localization wall_union windows_full_package windows_setup
     world_bubbles world_copy world_route world_update_gui world_updates world_zoom
     worlded_windows_package written_books
+    background_names
+    background_audio gamepad_inventory startup_dialogs
+    classic_utf8
+    combat_click
+    diagnostic_log_rotation
+    dialogue_pages
+    expert_ai
+    floating_text_utf8
+    gamepad_target
+    inventory_icon_fallback
+    item_direct_use
+    journal_empty_text
+    mainmenu_text_copy
+    missing_art_cache
+    modern_paragraph
+    mouse_scroll
+    pregen_names
+    replacement_media
+    sector_rect_bounds
+    utf8_gamebook
+    wmap_encounter_save
 )
     python_test(standalone "tests/test_${name}.py")
 endforeach()

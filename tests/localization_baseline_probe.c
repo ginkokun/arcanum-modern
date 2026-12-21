@@ -12,7 +12,7 @@ typedef FILE TigFile;
 #define dialog_file_fgetc fgetc
 #define SDL_isdigit(c) isdigit((unsigned char)(c))
 #define SDL_isspace(c) isspace((unsigned char)(c))
-#define tig_debug_printf(...) ((void)0)
+#define tig_debug_printf(...) ((void)sizeof(printf(__VA_ARGS__)))
 #define SDL_strcasecmp strcasecmp
 #define SDL_arraysize(a) (sizeof(a) / sizeof((a)[0]))
 #define SDL_strcmp strcmp
@@ -69,7 +69,7 @@ int main(int argc, char** argv)
         char text[MAX_STRING];
         if (!strcmp(argv[1], "mes-text")) {
             MesFileEntry e = { .str = text };
-            assert(parse_entry(file, &e) && e.num == 401);
+            assert(parse_entry(file, &e, sizeof(text), MES_TEXT_DEFAULT) && e.num == 401);
         } else {
             char alternate[1000], conditions[1000], actions[1000];
             DialogFileEntry e = { .str = text, .data.female_str = alternate,
@@ -94,15 +94,15 @@ int main(int argc, char** argv)
     } else {
         char text[MAX_STRING];
         MesFileEntry e = { .str = text };
-        assert(argc == 4 && parse_entry(file, &e));
+        assert(argc == 4 && parse_entry(file, &e, sizeof(text), MES_TEXT_DEFAULT));
         if (strcmp(argv[1], "ui") == 0) {
-            assert(e.num == 7 && parse_entry(file, &e) && e.num == 0);
+            assert(e.num == 7 && parse_entry(file, &e, sizeof(text), MES_TEXT_DEFAULT) && e.num == 0);
             strcpy(level, e.str);
             assert(!strcmp(modern_ui_translate("FR", "EN"), argv[3]));
         } else {
             assert(!strcmp(argv[1], "mes") && e.num == 401 && !strcmp(e.str, argv[3]));
         }
-        assert(!parse_entry(file, &e));
+        assert(!parse_entry(file, &e, sizeof(text), MES_TEXT_DEFAULT));
     }
     assert(fclose(file) == 0);
     return 0;

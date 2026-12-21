@@ -1,6 +1,7 @@
 #include "game/modern_compat.h"
 #include "game/modern_autosave.h"
 #include "game/modern_world_updates.h"
+#include "game/text_encoding_selection.h"
 #include "ui/mainmenu_ui.h"
 #include "ui/modern_ui.h"
 
@@ -9,6 +10,7 @@
 #endif
 
 #include <stdio.h>
+#include <time.h>
 
 #include "game/area.h"
 #include "game/background.h"
@@ -69,7 +71,7 @@ typedef struct S64B870 {
 
 static void sub_5412E0(bool a1);
 static TigWindowModalDialogChoice mainmenu_ui_confirm(int num);
-static void sub_541830(char* dst, const char* src);
+static bool sub_541830(char* dst, size_t size, const char* src);
 static void sub_5418A0(char* str, TigRect* rect, tig_font_handle_t font, unsigned int flags);
 static void mainmenu_ui_create_mainmenu(void);
 static void mainmenu_ui_draw_version(void);
@@ -1286,7 +1288,9 @@ static tig_font_handle_t dword_64BC04[3];
 static tig_font_handle_t dword_64BC10[3];
 
 // 0x64BC1C
-static char byte_64BC1C[1000];
+// NOTE: Enlarged from 1000 bytes: UTF-8 translations (e.g. Cyrillic)
+// need about twice as many bytes as the original Windows-1252 text.
+static char byte_64BC1C[4000];
 
 // 0x64C004
 static MainMenuWindowType mainmenu_ui_window_stack[50];
@@ -1681,6 +1685,8 @@ void sub_5412E0(bool a1)
                     exit(EXIT_FAILURE);
                 }
 
+                gamelib_begin_new_campaign();
+
                 fade_data.flags = 0;
                 fade_data.color = 0;
                 fade_data.steps = 64;
@@ -1883,7 +1889,7 @@ bool modern_mainmenu_character(ModernCharacter* character, int description)
     entry.num = 720 + race; mes_get_msg(mainmenu_ui_mainmenu_mes_file, &entry);
     character->race = entry.str;
     int background = background_text_get(obj);
-    character->background = background_description_get_name(background);
+    character->background_text = background_description_get_text(background);
     character->description_kind = description == 2 && background <= 1000 ? 1 : description;
     if (description == 2 && background > 1000) {
         character->description = background_description_get_body(background);
@@ -1910,10 +1916,144 @@ void modern_mainmenu_name(const char* name)
         SDL_strlcpy(mainmenu_ui_textedit_buffer, name, 24);
 }
 
+static bool mainmenu_ui_text_is_utf8(void)
+{
+    const char* env = SDL_getenv(GAME_TEXT_ENCODING_ENV);
+    char configured[GAME_TEXT_ENCODING_NAME_CAPACITY] = "";
+    if (!env || !*env) {
+        game_text_read_configured_encoding(configured);
+    }
+    return game_text_encoding_is_utf8(game_text_select_encoding(env, configured));
+}
+
+static const char* modern_mainmenu_current_area_name(void)
+{
+    int64_t pc = player_get_local_pc_obj();
+    if (pc == OBJ_HANDLE_NULL) return "";
+    int area = area_of_object(pc);
+    if (area <= 0) {
+        int map = map_current_map();
+        if (map == map_by_type(MAP_TYPE_START_MAP)) {
+            area = area_get_nearest_area_in_range(obj_field_int64_get(pc, OBJ_F_LOCATION), true);
+        } else if (map >= 0) {
+            map_get_area(map, &area);
+        }
+    }
+    if (area > 0) {
+        const char* name = area_get_name(area);
+        if (name && name[0]) return name;
+    }
+    return "";
+}
+
 static bool modern_mainmenu_save_screen(void)
 {
     return mainmenu_ui_window_type == MM_WINDOW_LOAD_GAME
         || mainmenu_ui_window_type == MM_WINDOW_SAVE_GAME;
+}
+
+static bool mainmenu_ui_save_name_manual;
+
+static void modern_mainmenu_save_session_reset(void)
+{
+    mainmenu_ui_textedit_buffer[0] = '\0';
+    mainmenu_ui_save_name_manual = false;
+}
+
+static size_t modern_mainmenu_utf8_char_len(const unsigned char* p)
+{
+    unsigned char b0 = p[0];
+    if (b0 < 0x80) return 1;
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+        return (p[1] & 0xC0) == 0x80 ? 2 : 0;
+    }
+    if (b0 >= 0xE0 && b0 <= 0xEF) {
+        unsigned char b1 = p[1];
+        if ((b1 & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80) return 0;
+        if (b0 == 0xE0 && b1 < 0xA0) return 0;
+        if (b0 == 0xED && b1 >= 0xA0) return 0;
+        return 3;
+    }
+    if (b0 >= 0xF0 && b0 <= 0xF4) {
+        unsigned char b1 = p[1];
+        if ((b1 & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80 || (p[3] & 0xC0) != 0x80) return 0;
+        if (b0 == 0xF0 && b1 < 0x90) return 0;
+        if (b0 == 0xF4 && b1 >= 0x90) return 0;
+        return 4;
+    }
+    return 0;
+}
+
+static void modern_mainmenu_copy_path_safe(char* dst, size_t max_bytes, const char* src, bool utf8, bool collapse_spaces)
+{
+    size_t out = 0;
+    const unsigned char* p = (const unsigned char*)src;
+    if (utf8 && p && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) p += 3;
+    while (p && *p) {
+        if (*p < 0x80) {
+            unsigned char ch = *p++;
+            if (ch < 32 || ch == 127 || strchr("\"'*/:<>?\\|", ch)) continue;
+            if (collapse_spaces && ch == ' ' && (out == 0 || dst[out - 1] == ' ')) continue;
+            if (out + 1 > max_bytes) break;
+            dst[out++] = (char)ch;
+        } else if (utf8) {
+            size_t len = modern_mainmenu_utf8_char_len(p);
+            if (len == 0) {
+                p++;
+                continue;
+            }
+            if (len == 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) {
+                p += 3;
+                continue;
+            }
+            if (out + len > max_bytes) break;
+            memcpy(dst + out, p, len);
+            out += len;
+            p += len;
+        } else {
+            if (out + 1 > max_bytes) break;
+            dst[out++] = (char)*p++;
+        }
+    }
+    if (collapse_spaces) {
+        while (out > 0 && dst[out - 1] == ' ')
+            out--;
+    }
+    dst[out] = '\0';
+}
+
+static void modern_mainmenu_fill_default_save_name(void)
+{
+    time_t now = time(NULL);
+    struct tm local_tm;
+    memset(&local_tm, 0, sizeof(local_tm));
+#if defined(_WIN32)
+    localtime_s(&local_tm, &now);
+#elif defined(_POSIX_C_SOURCE) || defined(_GNU_SOURCE) || defined(__APPLE__)
+    localtime_r(&now, &local_tm);
+#else
+    struct tm* tmp = localtime(&now);
+    if (tmp) local_tm = *tmp;
+#endif
+    bool utf8 = mainmenu_ui_text_is_utf8();
+    char area_clean[16];
+    modern_mainmenu_copy_path_safe(area_clean, 11, modern_mainmenu_current_area_name(), utf8, true);
+
+    char combined[96];
+    if (area_clean[0] != '\0') {
+        char stamp[64];
+        int year2 = (local_tm.tm_year + 1900) % 100;
+        if (year2 < 0) year2 = 0;
+        snprintf(stamp, sizeof(stamp), "%02d%02d%02d-%02d%02d",
+            year2, local_tm.tm_mon + 1, local_tm.tm_mday,
+            local_tm.tm_hour, local_tm.tm_min);
+        snprintf(combined, sizeof(combined), "%s %s", area_clean, stamp);
+    } else {
+        snprintf(combined, sizeof(combined), "%04d-%02d-%02d %02d-%02d-%02d",
+            local_tm.tm_year + 1900, local_tm.tm_mon + 1, local_tm.tm_mday,
+            local_tm.tm_hour, local_tm.tm_min, local_tm.tm_sec);
+    }
+    modern_mainmenu_copy_path_safe(mainmenu_ui_textedit_buffer, 23, combined, utf8, false);
 }
 
 const char* modern_mainmenu_save_name(int index)
@@ -1936,7 +2076,12 @@ void modern_mainmenu_save_select(int index)
     if (!modern_mainmenu_save_screen()) return;
     bool saving = mainmenu_ui_window_type == MM_WINDOW_SAVE_GAME;
     if (index < 0 || index >= (int)mainmenu_ui_gsl.count + saving) return;
+    int previous_selected = main_menu_window_info[mainmenu_ui_window_type]->selected_index;
     main_menu_window_info[mainmenu_ui_window_type]->selected_index = index;
+    if (saving && index == 0 && !mainmenu_ui_save_name_manual
+        && (previous_selected != 0 || mainmenu_ui_textedit_buffer[0] == '\0')) {
+        modern_mainmenu_fill_default_save_name();
+    }
     if (mainmenu_ui_gsi_loaded) gamelib_saveinfo_exit(&mainmenu_ui_gsi);
     mainmenu_ui_gsi_loaded = false;
     int slot = index - saving;
@@ -1951,16 +2096,18 @@ const char* modern_mainmenu_save_description(void)
     return mainmenu_ui_textedit_buffer;
 }
 
+bool modern_mainmenu_save_name_is_manual(void)
+{
+    return mainmenu_ui_save_name_manual;
+}
+
 void modern_mainmenu_save_description_set(const char* name)
 {
     if (mainmenu_ui_window_type != MM_WINDOW_SAVE_GAME
         || main_menu_window_info[mainmenu_ui_window_type]->selected_index != 0) return;
     /* Match the original save-name limit and TEXTEDIT_PATH_SAFE validation. */
-    int n = 0;
-    for (const unsigned char* p = (const unsigned char*)name; *p && n < 23; p++)
-        if (*p >= 32 && *p != 127 && !strchr("\"'*/:<>?\\|", *p))
-            mainmenu_ui_textedit_buffer[n++] = *p;
-    mainmenu_ui_textedit_buffer[n] = 0;
+    modern_mainmenu_copy_path_safe(mainmenu_ui_textedit_buffer, 23, name, mainmenu_ui_text_is_utf8(), false);
+    mainmenu_ui_save_name_manual = true;
 }
 
 const GameSaveInfo* modern_mainmenu_save_info(void)
@@ -2106,11 +2253,25 @@ void mainmenu_ui_push_window_stack(MainMenuWindowType window_type)
 }
 
 // 0x541830
-void sub_541830(char* dst, const char* src)
+bool sub_541830(char* dst, size_t size, const char* src)
 {
-    while (*src != '\0') {
+    char* start = dst;
+    char* end;
+    bool truncated;
+
+    if (size == 0) {
+        return *src != '\0';
+    }
+
+    end = dst + size - 1;
+    while (*src != '\0' && dst < end) {
         if (src[0] == '\\' && src[1] == 't') {
-            strcpy(dst, "    ");
+            // Keep the original behavior: four spaces followed by a
+            // terminator, so the drawn text ends at the "\t" escape.
+            if (end - dst < 5) {
+                break;
+            }
+            memcpy(dst, "    ", 5);
             dst += 5;
             src += 2;
         } else {
@@ -2118,7 +2279,30 @@ void sub_541830(char* dst, const char* src)
         }
     }
 
+    // Do not leave a truncated UTF-8 sequence at the end.
+    truncated = *src != '\0';
+    if (truncated) {
+        char* lead = dst;
+        unsigned char c;
+        int length;
+
+        while (lead > start && ((unsigned char)lead[-1] & 0xC0) == 0x80) {
+            lead--;
+        }
+        if (lead > start) {
+            c = (unsigned char)lead[-1];
+            length = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3
+                : (c & 0xF8) == 0xF0                             ? 4
+                                                                 : 1;
+            if (length > 1 && dst - (lead - 1) < length) {
+                dst = lead - 1;
+            }
+        }
+    }
+
     *dst = '\0';
+
+    return truncated;
 }
 
 // 0x5418A0
@@ -2144,7 +2328,16 @@ void sub_5418A0(char* str, TigRect* rect, tig_font_handle_t font, unsigned int f
             *newline = '\0';
         }
 
-        sub_541830(byte_64BC1C, str);
+        if (sub_541830(byte_64BC1C, sizeof(byte_64BC1C), str)) {
+            static bool truncation_logged;
+
+            if (!truncation_logged) {
+                truncation_logged = true;
+                tig_debug_printf("MainMenu-UI: mmUITextWrite_func: text truncated to %zu bytes (source %zu bytes).\n",
+                    strlen(byte_64BC1C),
+                    strlen(str));
+            }
+        }
 
         chunk = byte_64BC1C;
         if ((flags & 0x1) != 0) {
@@ -2155,7 +2348,7 @@ void sub_5418A0(char* str, TigRect* rect, tig_font_handle_t font, unsigned int f
             tig_font_measure(&font_desc);
 
             if (font_desc.width > rect->width) {
-                pos = strlen(str);
+                pos = strlen(chunk);
                 while (pos > 0 && font_desc.width > rect->width) {
                     chunk[pos--] = '\0';
                     font_desc.width = 0;
@@ -2173,7 +2366,7 @@ void sub_5418A0(char* str, TigRect* rect, tig_font_handle_t font, unsigned int f
             tig_font_measure(&font_desc);
 
             if (font_desc.width > rect->width) {
-                pos = strlen(str);
+                pos = strlen(chunk);
                 while (pos > 0 && font_desc.width > rect->width) {
                     chunk++;
                     pos--;
@@ -3096,6 +3289,8 @@ bool sub_543220(void)
         return false;
     }
     mainmenu_ui_gsi_loaded = true;
+    // Nothing to load leaves no "Loading..." without an outcome.
+    mainmenu_ui_feedback_loading();
 
     strncpy(name, path, 8);
     name[8] = '\0';
@@ -3124,12 +3319,14 @@ bool sub_5432B0(const char* name)
         if (gamelib_load(name)) {
             gamelib_current_mode_name_set(mainmenu_ui_gsi.module_name);
 
-            mes_file_entry.num = 5000; // "Game Loaded Successfully."
-            mes_get_msg(mainmenu_ui_mainmenu_mes_file, &mes_file_entry);
-
-            ui_message.type = UI_MSG_TYPE_EXCLAMATION;
-            ui_message.str = mes_file_entry.str;
-            ui_display_msg(&ui_message);
+            // The core load has already displayed the more specific warning.
+            if (!gamelib_last_load_recovered_progression()) {
+                mes_file_entry.num = 5000; // "Game Loaded Successfully."
+                mes_get_msg(mainmenu_ui_mainmenu_mes_file, &mes_file_entry);
+                ui_message.type = UI_MSG_TYPE_EXCLAMATION;
+                ui_message.str = mes_file_entry.str;
+                ui_display_msg(&ui_message);
+            }
 
             mainmenu_ui_start_new_game = false;
             sub_5412D0();
@@ -3166,7 +3363,7 @@ void mainmenu_ui_save_game_create(void)
     sub_542200();
     gamelib_savelist_create(&mainmenu_ui_gsl);
     gamelib_savelist_sort(&mainmenu_ui_gsl, GAME_SAVE_LIST_ORDER_DATE, false);
-    mainmenu_ui_textedit_buffer[0] = '\0';
+    modern_mainmenu_save_session_reset();
     window->cnt = mainmenu_ui_gsl.count + 1;
     if (mainmenu_ui_gsl.count != 0) {
         window->selected_index = 1;
@@ -3238,6 +3435,7 @@ void mainmenu_ui_save_game_destroy(void)
     }
 
     gamelib_savelist_destroy(&mainmenu_ui_gsl);
+    modern_mainmenu_save_session_reset();
     intgame_pc_lens_do(PC_LENS_MODE_NONE, NULL);
 }
 
@@ -3264,9 +3462,9 @@ bool mainmenu_ui_save_game_execute(int btn)
     }
     if (v1 > 0) {
         name = strcpy(fname, mainmenu_ui_gsl.names[v1 - 1]);
-        strcpy(mainmenu_ui_textedit_buffer, mainmenu_ui_gsl.names[v1 - 1] + 8);
         fname[8] = '\0';
         if (mainmenu_ui_confirm(5064)) return false;
+        strcpy(mainmenu_ui_textedit_buffer, mainmenu_ui_gsl.names[v1 - 1] + 8);
     } else {
         num = 0;
         for (unsigned int index = 0; index < mainmenu_ui_gsl.count; index++) {
@@ -3300,7 +3498,10 @@ bool mainmenu_ui_save_game_execute(int btn)
     }
 
     if (mainmenu_ui_textedit_buffer[0] == '\0') {
-        strcpy(mainmenu_ui_textedit_buffer, name);
+        modern_mainmenu_fill_default_save_name();
+        if (mainmenu_ui_textedit_buffer[0] == '\0') {
+            strcpy(mainmenu_ui_textedit_buffer, name);
+        }
     }
 
     if (!gamelib_save(name, mainmenu_ui_textedit_buffer)) {
@@ -4723,6 +4924,7 @@ void mainmenu_ui_shop_refresh(TigRect* rect)
         return;
     }
     if (map_by_type(MAP_TYPE_SHOPPING_MAP) == 0) {
+        gamelib_begin_new_campaign();
         sub_5412D0();
         return;
     }
@@ -6116,6 +6318,10 @@ void mainmenu_ui_textedit_on_change(TextEdit* textedit)
     MainMenuWindowInfo* curr_window_info;
 
     (void)textedit;
+
+    if (mainmenu_ui_window_type == MM_WINDOW_SAVE_GAME) {
+        mainmenu_ui_save_name_manual = true;
+    }
 
     curr_window_info = main_menu_window_info[mainmenu_ui_window_type];
     curr_window_info->refresh_func(&(curr_window_info->content_rect));

@@ -13,8 +13,10 @@
 
 enum { MM_WINDOW_MAINMENU = 1 };
 static bool tutorial_invite = true;
+static bool expert_invite, confirming_menu, tutorial_choosing;
+static int startup_key_choice = -1;
 static int pending_action = -1;
-static void tutorial_begin(void) { abort(); }
+static void tutorial_choose_controls(void) { abort(); }
 static bool tutorial_save_marker(const char* marker)
 {
     (void)marker;
@@ -24,6 +26,27 @@ static bool tutorial_save_marker(const char* marker)
 
 static void unit(void)
 {
+    SDL_Event key = { .key = { .type = SDL_EVENT_KEY_DOWN, .scancode = SDL_SCANCODE_ESCAPE } };
+    confirming_menu = true;
+    CHECK(!welcome_key(MM_WINDOW_MAINMENU, &key) && pending_action == -1);
+    confirming_menu = false;
+    tutorial_choosing = true;
+    CHECK(!welcome_key(MM_WINDOW_MAINMENU, &key) && pending_action == -1);
+    tutorial_choosing = false;
+    CHECK(!welcome_key(0, &key) && pending_action == -1);
+    tutorial_invite = false;
+    CHECK(!welcome_key(MM_WINDOW_MAINMENU, &key) && pending_action == -1);
+    expert_invite = true;
+    CHECK(welcome_key(MM_WINDOW_MAINMENU, &key) && pending_action == 683);
+    expert_invite = false;
+    tutorial_invite = true;
+    pending_action = -1;
+    key.key.repeat = true;
+    CHECK(welcome_key(MM_WINDOW_MAINMENU, &key) && pending_action == -1);
+    key.key.repeat = false;
+    CHECK(welcome_key(MM_WINDOW_MAINMENU, &key) && pending_action == 681);
+    CHECK(welcome_tick(MM_WINDOW_MAINMENU) && !tutorial_invite);
+
     // Exercise the production callback without any X server.
     int first, second;
     bench_x11_window = 10;

@@ -12,6 +12,7 @@
 #define SDL_getenv getenv
 #define SDL_strcasecmp strcasecmp
 #define SDL_RenamePath rename
+#include "game/text_encoding_selection.h"
 
 static int text_scale, button_scale, game_encoding;
 static bool follow_camera, skip_map_generation, settings_loaded;

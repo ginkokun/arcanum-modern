@@ -1,6 +1,7 @@
 #include "ui/inven_ui.h"
 
 #include "ui/modern_ui.h"
+#include "ui/modern_gamepad.h"
 
 #include <stdio.h>
 
@@ -240,6 +241,8 @@ static mes_file_handle_t inven_ui_mes_file;
 
 // 0x6810FC
 static bool dword_6810FC;
+static bool filter_sales;
+static void inventory_refresh_sales(void);
 
 // 0x681100
 static tig_button_handle_t inven_ui_cycle_left_btn;
@@ -1119,6 +1122,7 @@ void inven_ui_destroy(void)
     }
 
     inven_ui_created = false;
+    filter_sales = false;
     sub_4A53B0(inven_ui_pc_obj, 0);
 
     if ((inven_ui_mode == INVEN_UI_MODE_LOOT
@@ -1833,27 +1837,28 @@ static inline bool inven_ui_message_filter_handle_mouse_lbutton_up(int x, int y,
         switch (inven_ui_mode) {
         case INVEN_UI_MODE_NPC_IDENTIFY:
             sub_5786C0(v1);
-            if (dword_681440 > 0
-                && item_gold_get(inven_ui_pc_obj) >= dword_681440) {
-                item_perform_identify_service(v1, qword_682C78, inven_ui_pc_obj, dword_681440);
-            } else {
-                dialog_copy_npc_not_enough_money_msg(qword_682C78, inven_ui_pc_obj, byte_68241C);
-            }
             break;
         case INVEN_UI_MODE_NPC_REPAIR:
             sub_578760(v1);
-            if (dword_681440 > 0
-                && item_gold_get(inven_ui_pc_obj) >= dword_681440) {
-                skill_perform_repair_service(v1, qword_682C78, inven_ui_pc_obj, dword_681440);
-            } else {
-                dialog_copy_npc_not_enough_money_msg(qword_682C78, inven_ui_pc_obj, byte_68241C);
-            }
             break;
         default:
             return false;
         }
 
-        byte_68241C[0] = '\0';
+        /* A declined service already has an explanation from the NPC. */
+        if (dword_681440 <= 0) {
+            return false;
+        }
+        if (item_gold_get(inven_ui_pc_obj) < dword_681440) {
+            dialog_copy_npc_not_enough_money_msg(qword_682C78, inven_ui_pc_obj, byte_68241C);
+        } else {
+            if (inven_ui_mode == INVEN_UI_MODE_NPC_IDENTIFY) {
+                item_perform_identify_service(v1, qword_682C78, inven_ui_pc_obj, dword_681440);
+            } else {
+                skill_perform_repair_service(v1, qword_682C78, inven_ui_pc_obj, dword_681440);
+            }
+            byte_68241C[0] = '\0';
+        }
         dword_681440 = -1;
         redraw_inven(false);
 
@@ -3892,6 +3897,7 @@ void sub_578330(int64_t a1, int64_t a2)
 // 0x5786C0
 void sub_5786C0(int64_t obj)
 {
+    dword_681440 = -1;
     if (item_is_identified(obj)) {
         dialog_copy_npc_wont_identify_already_msg(qword_682C78, inven_ui_pc_obj, byte_68241C);
     } else {
@@ -3909,6 +3915,7 @@ void sub_578760(int64_t obj)
     int hp_dam;
     tig_art_id_t art_id;
 
+    dword_681440 = -1;
     hp_max = object_hp_max(obj);
     art_id = obj_field_int32_get(obj, OBJ_F_CURRENT_AID);
     if (tig_art_item_id_destroyed_get(art_id) != 0) {
@@ -4356,6 +4363,9 @@ bool sub_578EA0(Packet81* pkt)
         if (v5 != OBJ_HANDLE_NULL) {
             item_inventory_slots_get(v5, dword_681518);
         }
+        if (!error && filter_sales && v3 != v1) {
+            inventory_refresh_sales();
+        }
     }
 
     if (v6 != OBJ_HANDLE_NULL
@@ -4619,11 +4629,13 @@ void sub_579E30(TigRect* rect)
 
 
 #include "modern_inventory_transfer.inc"
+#include "modern_inventory_sales.inc"
 
 bool modern_inventory_state(ModernInventory* state)
 {
     if (!inven_ui_created) return false;
     *state=(ModernInventory){.mode=inven_ui_mode,.scroll=dword_681508,
+        .merchant=inventory_has_merchant(),.sellable=filter_sales,
         .rows=inven_ui_mode==INVEN_UI_MODE_BARTER?7:8,
         .pc=inven_ui_pc_obj,.target=qword_682C78,.owner=qword_6813A8,
         .paperdoll=inven_ui_panel==INVEN_UI_PANEL_PAPERDOLL,
@@ -4645,6 +4657,60 @@ void modern_inventory_mouse(int x,int y,int event)
     inven_ui_message_filter(&message);
     if(event==TIG_MESSAGE_MOUSE_MOVE && inven_ui_created)inven_ui_message_filter_handle_mouse_idle(x,y);
 }
+/* The classic right click only uses consumables in personal inventory.
+ * Use the engine's equipment swap so a displaced item returns to the pack. */
+bool modern_inventory_gamepad_equip(int64_t item)
+{
+    int64_t owner;
+    if (!inven_ui_created || inven_ui_mode != INVEN_UI_MODE_INVENTORY
+        || intgame_mode_get() != INTGAME_MODE_INVEN || item == OBJ_HANDLE_NULL
+        || !item_parent(item, &owner) || owner != inven_ui_pc_obj) {
+        return false;
+    }
+
+    int slot = item_location_get(item);
+    int from = item_inventory_location_get(item);
+    if (!IS_WEAR_INV_LOC(slot) || from < 0 || IS_HOTKEY_INV_LOC(from)) {
+        return false;
+    }
+
+    bool carried = inven_ui_drag_item_obj == item;
+    bool worn = IS_WEAR_INV_LOC(from);
+    if (carried) {
+        dword_68346C = false;
+        sub_575770();
+        intgame_refresh_cursor();
+    }
+
+    if (slot == ITEM_INV_LOC_RING1 && item_wield_get(owner, slot) != OBJ_HANDLE_NULL
+        && item_wield_get(owner, ITEM_INV_LOC_RING2) == OBJ_HANDLE_NULL) {
+        slot = ITEM_INV_LOC_RING2;
+    }
+    int reason = item_check_remove(item);
+    if (!worn && reason == ITEM_CANNOT_OK) {
+        reason = sub_464D20(item, slot, owner);
+        int64_t previous = item_wield_get(owner, slot);
+        if (reason == ITEM_CANNOT_OK && previous != OBJ_HANDLE_NULL) {
+            reason = item_check_remove(previous);
+        }
+    }
+    if (reason == ITEM_CANNOT_OK && !(worn ? sub_464C80(item) : item_wield_set(item, slot))) {
+        reason = ITEM_CANNOT_NO_ROOM;
+    }
+    modern_pad_log(worn ? "inventory-unequip" : carried ? "inventory-equip-held" : "inventory-equip",
+        worn ? from : slot, reason);
+    if (reason != ITEM_CANNOT_OK) {
+        item_error_msg(owner, reason);
+    } else if (!carried) {
+        gsound_play_sfx(sfx_item_sound(item, owner, OBJ_HANDLE_NULL, ITEM_SOUND_DROP), 1);
+    }
+    if (inven_ui_created) {
+        item_inventory_slots_get(inven_ui_pc_obj, dword_68111C);
+        redraw_inven(false);
+    }
+    return true;
+}
+
 /* One controller press picks up; the next places. The legacy drag flag must
  * not remain held when switching back to a physical mouse. */
 void modern_inventory_gamepad_activate(int x,int y,bool secondary)
@@ -4652,8 +4718,16 @@ void modern_inventory_gamepad_activate(int x,int y,bool secondary)
     if(!inven_ui_created)return;
     dword_68346C=false;
     modern_inventory_mouse(x,y,TIG_MESSAGE_MOUSE_MOVE);
-    int event=secondary?TIG_MESSAGE_MOUSE_RIGHT_BUTTON_UP:
-        inven_ui_drag_item_obj==OBJ_HANDLE_NULL?TIG_MESSAGE_MOUSE_LEFT_BUTTON_DOWN:TIG_MESSAGE_MOUSE_LEFT_BUTTON_UP;
+    int event;
+    if(secondary) {
+        event=TIG_MESSAGE_MOUSE_RIGHT_BUTTON_UP;
+    } else if(inven_ui_mode==INVEN_UI_MODE_NPC_IDENTIFY || inven_ui_mode==INVEN_UI_MODE_NPC_REPAIR) {
+        /* NPC services ignore button down and act on release without a drag. */
+        event=TIG_MESSAGE_MOUSE_LEFT_BUTTON_UP;
+        modern_pad_log("inventory-service",inven_ui_mode,event);
+    } else {
+        event=inven_ui_drag_item_obj==OBJ_HANDLE_NULL?TIG_MESSAGE_MOUSE_LEFT_BUTTON_DOWN:TIG_MESSAGE_MOUSE_LEFT_BUTTON_UP;
+    }
     modern_inventory_mouse(x,y,event);
     dword_68346C=false;
 }

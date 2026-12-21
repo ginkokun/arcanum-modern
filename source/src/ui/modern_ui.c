@@ -6,12 +6,13 @@
 /* Arcanum Renaissance: native-resolution presentation, independent of world pixels.
  * Original artwork is read from the user's DAT files; gameplay remains upstream.
  */
-#include "ui/modern_ui.h"
-#include "ui/modern_graphics.h"
-#include "ui/modern_gamepad.h"
 #include "game/modern_save_directory.h"
-#include "ui/modern_version.h"
+#include "ui/modern_gamepad.h"
+#include "ui/modern_graphics.h"
+#include "ui/modern_media.h"
+#include "ui/modern_ui.h"
 #include "ui/modern_ui_images.h"
+#include "ui/modern_version.h"
 
 #include <math.h>
 #include <limits.h>
@@ -20,63 +21,67 @@
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL.h>
+
+#include "game/modern_diagnostic_log.h"
+#include "game/text_encoding_selection.h"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../../third_party/stb/stb_truetype.h"
 #include "modern_portrait_image.inc"
 
 #include "game/anim.h"
 #include "game/background.h"
-#include "game/critter.h"
 #include "game/combat.h"
-#include "game/location.h"
-#include "game/name.h"
-#include "game/roof.h"
-#include "game/tile_block.h"
-#include "game/gsound.h"
-#include "game/scroll.h"
-#include "game/snd.h"
-#include "ui/iso.h"
-#include "game/dialog.h"
+#include "game/critter.h"
 #include "game/description.h"
-#include "game/hrp.h"
-#include "ui/charedit_ui.h"
-#include "ui/inven_ui.h"
-#include "ui/follower_ui.h"
-#include "ui/dialog_ui.h"
-#include "ui/wmap_ui.h"
-#include "ui/tb_ui.h"
-#include "ui/spell_ui.h"
-#include "ui/skill_ui.h"
-#include "game/gamelib.h"
-#include "game/modern_autosave.h"
-#include "game/object.h"
-#include "game/obj_pool.h"
-#include "game/item.h"
-#include "game/mt_item.h"
-#include "game/stat.h"
+#include "game/dialog.h"
 #include "game/effect.h"
+#include "game/gamelib.h"
+#include "game/gsound.h"
+#include "game/hrp.h"
+#include "game/item.h"
+#include "game/level.h"
+#include "game/location.h"
+#include "game/mes.h"
+#include "game/modern_autosave.h"
 #include "game/modern_background_effects.h"
 #include "game/modern_background_rules.h"
-#include "game/level.h"
 #include "game/modern_compat.h"
-#include "game/resistance.h"
+#include "game/mt_item.h"
+#include "game/name.h"
+#include "game/obj_pool.h"
+#include "game/object.h"
 #include "game/player.h"
-#include "game/quest.h"
 #include "game/portrait.h"
 #include "game/proto.h"
+#include "game/quest.h"
+#include "game/resistance.h"
+#include "game/roof.h"
+#include "game/scroll.h"
 #include "game/skill.h"
+#include "game/snd.h"
 #include "game/spell.h"
+#include "game/stat.h"
 #include "game/tech.h"
+#include "game/tile_block.h"
 #include "game/timeevent.h"
 #include "game/townmap.h"
+#include "ui/charedit_ui.h"
+#include "ui/dialog_ui.h"
+#include "ui/follower_ui.h"
 #include "ui/hotkey_ui.h"
 #include "ui/intgame.h"
+#include "ui/inven_ui.h"
+#include "ui/iso.h"
 #include "ui/item_ui.h"
 #include "ui/logbook_ui.h"
 #include "ui/mainmenu_ui.h"
-#include "ui/slide_ui.h"
-#include "ui/written_ui.h"
 #include "ui/schematic_ui.h"
+#include "ui/skill_ui.h"
+#include "ui/slide_ui.h"
+#include "ui/spell_ui.h"
+#include "ui/tb_ui.h"
+#include "ui/wmap_ui.h"
+#include "ui/written_ui.h"
 #include <tig/tig.h>
 
 #include "ui/modern_media.h"
@@ -118,6 +123,7 @@ typedef struct BookLine {
 } BookLine;
 
 static const SDL_Color GOLD = {210, 178, 105, 255};
+static const SDL_Color MENU_IVORY = {236, 216, 177, 255};
 static const SDL_Color INK = {47, 35, 25, 255};
 static const SDL_Color MUTED = {163, 145, 111, 255};
 static const SDL_Color UI_RED = {240, 55, 40, 255};
@@ -159,6 +165,7 @@ static size_t line_count, line_capacity;
 static bool enabled, in_game, hud, journal, searching, dirty;
 static bool click_captured;
 static bool menu_suspended;
+static const int options_actions[]={407,406,408,409,418};
 static int options_tab=-1;
 static mes_file_handle_t option_boolean_file=MES_FILE_HANDLE_INVALID;
 static mes_file_handle_t combat_mode_file=MES_FILE_HANDLE_INVALID;
@@ -196,6 +203,7 @@ static void quickslot_hint(int slot,char* hint,size_t capacity,bool show_key);
 static void draw_pad_options(float x,float y,float w);
 static bool pad_options_action(int action);
 static bool pad_world_ready(void);
+static bool pad_target_locked(void);
 static bool pad_combat_preview(ModernCombatPreview* preview);
 /* The selected page is transient; deferred actions carry an absolute slot. */
 static SDL_Keymod hotbar_mods;
@@ -217,7 +225,7 @@ static bool prepare_maps(const char* executable, bool manual);
 static void save_settings(void);
 static void load_settings(void);
 static bool settings_loaded;
-static char configured_encoding[32];
+static char configured_encoding[GAME_TEXT_ENCODING_NAME_CAPACITY];
 static const char* encoding_source;
 static char search[128];
 static char message_text[1024];
@@ -289,6 +297,43 @@ static bool ui_translation_format_matches(const char* english, const char* local
     return SDL_strchr(localized, '%') == NULL;
 }
 
+static bool ui_aid_literal_key(const char* english)
+{
+    static const char* const keys[] = {
+#define AID_LITERAL(key) key,
+#include "modern_aid_literal_keys.inc"
+#undef AID_LITERAL
+    };
+    for (size_t i = 0; i < SDL_arraysize(keys); i++) {
+        if (SDL_strcmp(english, keys[i]) == 0) return true;
+    }
+    return false;
+}
+
+static bool ui_aid_literal_matches(const char* english, const char* localized)
+{
+    size_t english_percents = 0, localized_percents = 0;
+    for (const char* p = english; *p; p++) {
+        if (*p == '%') english_percents++;
+    }
+    for (const char* p = localized; *p; p++) {
+        if (*p == '%') localized_percents++;
+    }
+    if (english_percents != localized_percents) return false;
+
+    // AID text expands the original ordered @ tokens, never printf arguments.
+    while ((english = SDL_strchr(english, '@')) != NULL) {
+        localized = SDL_strchr(localized, '@');
+        const char* end = SDL_strchr(english + 1, '@');
+        if (!localized || !end) return false;
+        size_t length = (size_t)(end - english + 1);
+        if (SDL_strncmp(english, localized, length) != 0) return false;
+        english += length;
+        localized += length;
+    }
+    return SDL_strchr(localized, '@') == NULL;
+}
+
 static void ui_translation_load(void)
 {
     ui_translation_loaded = true;
@@ -330,7 +375,12 @@ static void ui_translation_load(void)
         char* value = SDL_strchr(line, '\t');
         if (!value || value == line) continue;
         *value++ = '\0';
-        if (!*value || SDL_strchr(value, '\t') || !ui_translation_format_matches(line, value)) continue;
+        if (!*value || SDL_strchr(value, '\t')) continue;
+        if (ui_aid_literal_key(line)) {
+            if (!ui_aid_literal_matches(line, value)) continue;
+        } else if (!ui_translation_format_matches(line, value)) {
+            continue;
+        }
 
         ui_translations[ui_translation_count++] = (UiTranslation){line, value};
     }
@@ -340,17 +390,36 @@ static void ui_translation_load(void)
         (int)ui_translation_count, path);
 }
 
-const char* modern_ui_translate(const char* fr, const char* en)
+static const char* ui_translation_for(const char* fr, const char* en, bool aid_literal)
 {
     if (!ui_translation_loaded) ui_translation_load();
     UiTranslation key = {en, NULL};
     const UiTranslation* match = SDL_bsearch(&key, ui_translations, ui_translation_count,
         sizeof(ui_translations[0]), ui_translation_compare);
-    if (match) return match->localized;
+    if (match && (aid_literal || !ui_aid_literal_key(en))) return match->localized;
     return strcmp(modern_intgame_text(0),"Niveau")==0?fr:en;
 }
 
+const char* modern_ui_translate(const char* fr, const char* en)
+{
+    return ui_translation_for(fr, en, false);
+}
+
 #include "modern_encoding.h"
+#include "modern_floating_text.inc"
+#include "modern_classic_text.inc"
+
+/* The engine's message line carries text in the game's encoding; Modern
+ * decodes it again for the HUD. Classic shows it too, so like floating text
+ * this reads only the encoding and never reloads the other settings. */
+const char* modern_ui_progression_recovered_notice(char* buffer, size_t capacity)
+{
+    const char* text = modern_ui_translate(
+        "Sauvegarde chargée. Niveau sans limite, gains d'XP à 100 %. Réglages : Options > Jeu.",
+        "Save loaded. Level cap reset to uncapped and XP gain to 100%. Change them in Options > Game.");
+    to_encoding(floating_text_encoding(), text, buffer, capacity);
+    return buffer;
+}
 
 static SDL_Texture* rgba_texture(int w, int h, Uint32* pixels)
 {
@@ -613,7 +682,7 @@ static SDL_Color menu_control_color(SDL_FRect rect,bool selected,bool available)
 {
     if(!available)return MUTED;
     if(selected || inside(rect,mouse_x,mouse_y))return UI_RED;
-    if(drawing_play_panel || drawing_hud || ornate_menu_style())return (SDL_Color){236,216,177,255};
+    if(drawing_play_panel || drawing_hud || ornate_menu_style())return MENU_IVORY;
     return GOLD;
 }
 
@@ -684,6 +753,13 @@ static void hud_button_surface(SDL_FRect rect,bool selected,bool available,bool 
         outline((SDL_FRect){rect.x+3,rect.y+3,rect.w-6,rect.h-6},UI_RED_BORDER);
 }
 
+static bool art_can_use_inventory_png(tig_art_id_t id)
+{
+    return tig_art_type(id) == TIG_ART_TYPE_ITEM
+        && tig_art_item_id_disposition_get(id) == TIG_ART_ITEM_DISPOSITION_INVENTORY
+        && tig_art_id_frame_get(id) == 0 && tig_art_id_rotation_get(id) == 0;
+}
+
 /* Entries looked up since this call may be in the pending render batch. */
 static void art_frame_begin(void)
 {
@@ -738,9 +814,7 @@ static bool art_png_room(size_t bytes)
  * Returns decoded RGBA pixels for an icon whose charge can be admitted. */
 static unsigned char* art_inventory_png(tig_art_id_t id, int* width, int* height, size_t* deferred)
 {
-    if (tig_art_type(id) != TIG_ART_TYPE_ITEM
-        || tig_art_item_id_disposition_get(id) != TIG_ART_ITEM_DISPOSITION_INVENTORY
-        || tig_art_id_frame_get(id) != 0 || tig_art_id_rotation_get(id) != 0) {
+    if (!art_can_use_inventory_png(id) || !modern_media_enabled()) {
         return NULL;
     }
 
@@ -847,7 +921,13 @@ static ArtTexture* art_get(tig_art_id_t id)
     return art;
 }
 
-static void draw_art_id(tig_art_id_t id, SDL_FRect rect, bool fit)
+typedef enum {
+    ART_DRAW_SUBMITTED,
+    ART_DRAW_ARTWORK_UNAVAILABLE,
+    ART_DRAW_SUBMISSION_REFUSED,
+} ArtDrawResult;
+
+static ArtDrawResult draw_art_id(tig_art_id_t id, SDL_FRect rect, bool fit)
 {
     if(skill_icons_texture && tig_art_type(id)==TIG_ART_TYPE_INTERFACE) {
         const int icons[]={279,280,282,278};
@@ -856,17 +936,21 @@ static void draw_art_id(tig_art_id_t id, SDL_FRect rect, bool fit)
         for(int i=0;i<4;i++)if(tig_art_num_get(id)==icons[i]) {
             SDL_FRect src=cells[i];
             if(fit){float scale=fminf(rect.w/src.w,rect.h/src.h);rect.x+=(rect.w-src.w*scale)/2;rect.y+=(rect.h-src.h*scale)/2;rect.w=src.w*scale;rect.h=src.h*scale;}
-            SDL_RenderTexture(renderer,skill_icons_texture,&src,&rect);return;
+            return SDL_RenderTexture(renderer, skill_icons_texture, &src, &rect)
+                ? ART_DRAW_SUBMITTED
+                : ART_DRAW_SUBMISSION_REFUSED;
         }
     }
     ArtTexture* art=art_get(id);
-    if (!art || !art->texture) return;
+    if (!art || !art->texture) return ART_DRAW_ARTWORK_UNAVAILABLE;
     if (fit) {
         float s=fminf(rect.w/art->width,rect.h/art->height);
         rect.x+=(rect.w-art->width*s)/2;rect.y+=(rect.h-art->height*s)/2;
         rect.w=art->width*s;rect.h=art->height*s;
     }
-    SDL_RenderTexture(renderer,art->texture,NULL,&rect);
+    return SDL_RenderTexture(renderer, art->texture, NULL, &rect)
+        ? ART_DRAW_SUBMITTED
+        : ART_DRAW_SUBMISSION_REFUSED;
 }
 
 static void draw_art(int number, SDL_FRect rect, bool fit)
@@ -919,14 +1003,19 @@ static bool control_symbol(SDL_FRect rect,const char* label,bool available,bool 
     return true;
 }
 
+static void menu_button_surface(SDL_FRect rect, bool available, bool pressed, bool highlighted)
+{
+    menu_plaque(rect, available, pressed);
+    if (highlighted) outline((SDL_FRect) { rect.x + 3, rect.y + 3, rect.w - 6, rect.h - 6 }, UI_RED_BORDER);
+}
+
 static void button(SDL_FRect rect, int action, const char* label, int icon, bool active, bool available)
 {
     bool hover=available && inside(rect,mouse_x,mouse_y);
     if((drawing_hud || drawing_play_panel) && hud_atlas) {
         hud_button_surface(rect,active,available,hover && pressed_action==action);
     } else if(ornate_menu_style()) {
-        menu_plaque(rect,available,hover && pressed_action==action);
-        if(active || hover)outline((SDL_FRect){rect.x+3,rect.y+3,rect.w-6,rect.h-6},UI_RED_BORDER);
+        menu_button_surface(rect, available, hover && pressed_action == action, active || hover);
     } else {
         fill(rect,(SDL_Color){35,25,18,245});
         if(active || hover)fill(rect,UI_RED_WASH);
@@ -961,10 +1050,10 @@ static void add_line(const char* text,int style,bool heading)
     lines[line_count].entry=current_entry;lines[line_count].entry_start=false;line_count++;
 }
 
-static void wrap_text(const char* input,int style)
+static void wrap_text(const char* input, int style, bool is_entry)
 {
     const char *p=input;
-    bool first=true;
+    bool first = is_entry;
     while(*p) {
         while(*p==' ' || *p=='\r' || *p=='\t') p++;
         if(*p=='\n') {p++;first=false;continue;}
@@ -992,7 +1081,7 @@ static void wrap_text(const char* input,int style)
         while(*p==' ' || *p=='\t') p++;
         if(*p=='\n' || *p=='\r') {p++;first=false;}
     }
-    add_line("",style,false);
+    if (is_entry) add_line("", style, false);
 }
 
 static void fold(const char* src,char* dst,size_t size)
@@ -1069,11 +1158,17 @@ static void rebuild_book(void)
         if(*needle && !strstr(haystack,needle)) continue;
         if(!*utf8) continue;
         matched_count++;
-        size_t first=line_count;wrap_text(utf8,style);
+        size_t first = line_count;
+        wrap_text(utf8, style, true);
         if(line_count>first){lines[first].entry_start=true;if(chapter==7)lines[first].heading=true;}
     }
     current_entry=-1;
-    if(line_count==0) add_line(*search?tr("Aucune entrée ne correspond à la recherche.","No entries match your search."):tr("Aucune entrée dans cette rubrique.","No entries in this section."),0,false);
+    if (line_count == 0) {
+        const char* empty = *search
+            ? tr("Aucune entrée ne correspond à la recherche.", "No entries match your search.")
+            : tr("Aucune entrée dans cette rubrique.", "No entries in this section.");
+        wrap_text(empty, 0, false);
+    }
     /* Keep a date heading with its following line, including on narrow screens. */
     BookLine* unpaged=lines;
     size_t unpaged_count=line_count;
@@ -1617,11 +1712,39 @@ static void draw_menu_background(void)
 /* Localized engine strings are converted only at the presentation boundary. */
 static const char* game_text(const char* source)
 {
-    static char buffers[16][8192];
+    static char buffers[16][GAME_TEXT_PRESENTATION_CAPACITY];
     static unsigned next;
     char* result=buffers[next++%16];
     result[0]=0;from_game(source,result,8192);
     return result;
+}
+
+/* Keep the original text alive for the body. The ordinary MES reader already
+ * caps the whole record at MAX_STRING, not the Classic name buffer size. */
+static const char* modern_background_name(const char* record)
+{
+    if (!record) return "";
+    const char* separator = strchr(record, '\n');
+    size_t length = separator ? (size_t)(separator - record) : strlen(record);
+    if (separator && length && record[length - 1] == '\r') length--;
+    char name[MAX_STRING];
+    length = SDL_min(length, sizeof(name) - 1);
+    memcpy(name, record, length);
+    name[length] = 0;
+    return game_text(name);
+}
+
+static const char* modern_background_description(const ModernCharacter* character,
+    bool name_shortened, char* full_text, size_t capacity)
+{
+    const char* body = game_text(character->description);
+    if (!name_shortened || character->description_kind != 2) return body;
+
+    // The full label is also available without hovering with a pointer.
+    const char* name = modern_background_name(character->background_text);
+    if (character->description == character->background_text || !*body) return name;
+    snprintf(full_text, capacity, "%s\n%s", name, body);
+    return full_text;
 }
 
 #include "modern_aid.inc"
@@ -1838,9 +1961,7 @@ static void refresh_media_art(void)
     int keep = 0;
     for (int i = 0; i < art_count; i++) {
         tig_art_id_t id = arts[i].id;
-        if (tig_art_type(id) == TIG_ART_TYPE_ITEM
-            && tig_art_item_id_disposition_get(id) == TIG_ART_ITEM_DISPOSITION_INVENTORY
-            && tig_art_id_frame_get(id) == 0 && tig_art_id_rotation_get(id) == 0) {
+        if (art_can_use_inventory_png(id)) {
             SDL_DestroyTexture(arts[i].texture);
         } else {
             arts[keep++] = arts[i];
@@ -1889,7 +2010,8 @@ static int text_paragraph(int font,float line_height,const char* text,SDL_FRect 
         if(!*text) break;
         const char *start=text,*scan=text,*space=NULL;
         float width=0;char line[1024];
-        while(*scan && *scan!='\n') {
+        // A CRLF is one line ending, not a glyph to measure or draw.
+        while (*scan && *scan != '\n' && !(*scan == '\r' && scan[1] == '\n')) {
             const char* before=scan;int c=codepoint(&scan);
             float next=fonts[font].glyphs[glyph_index(c)].xadvance/fonts[font].density;
             if((width+next>rect.w || scan-start>1000) && before>start) {scan=space && space>start ? space : before;break;}
@@ -1903,7 +2025,10 @@ static int text_paragraph(int font,float line_height,const char* text,SDL_FRect 
             text_draw(font,line,x,rect.y+(row-offset)*line_height,color);
         }
         row++;text=scan;
-        if(*text=='\n') text++;
+        if (*text == '\r' && text[1] == '\n')
+            text += 2;
+        else if (*text == '\n')
+            text++;
     }
     return row;
 }
@@ -1925,10 +2050,10 @@ static void description_panel(const char* text,SDL_FRect rect)
     menu_button((SDL_FRect){rect.x+rect.w-49,rect.y+rect.h-58,36,46},541,"v",description_scroll<description_max);
 }
 
-static void text_in_button(SDL_FRect rect,int action,const char* label,bool selected,bool available)
+static bool text_in_button(SDL_FRect rect, int action, const char* label, bool selected, bool available)
 {
     button(rect,action,"",-1,selected,available);
-    button_label(MENU_BUTTON_FONT,label,(SDL_FRect){rect.x+12,rect.y+3,rect.w-24,rect.h-6},true,
+    return button_label(MENU_BUTTON_FONT, label, (SDL_FRect) { rect.x + 12, rect.y + 3, rect.w - 24, rect.h - 6 }, true,
         menu_control_color(rect,selected,available));
 }
 
@@ -1948,9 +2073,9 @@ static float option_label_width(float w)
 // clang-format off
 static void option_row(float x,float y,float w,const char* label,bool enabled)
 {
-    float height=options_tab==0?38:options_tab==3?40:42;
+    float height=options_tab==0?32:options_tab==3?40:42;
     button_label(1,label,(SDL_FRect){x,y,option_label_width(w)-12,height},false,enabled?GOLD:MUTED);
-    rule(x,y+(options_tab==0?38:options_tab==3?40:44),w,(SDL_Color){104,78,48,110});
+    rule(x,y+(options_tab==0?32:options_tab==3?40:44),w,(SDL_Color){104,78,48,110});
 }
 // clang-format on
 
@@ -1960,8 +2085,8 @@ static void option_choice(float x,float y,float w,const char* label,const char* 
     option_row(x,y,w,label,enabled);
     float label_width=option_label_width(w);
     float cx=x+label_width,cw=fminf(355,w-label_width);
-    float height=options_tab==0?38:42;
-    float size=options_tab==0?34:36;
+    float height = options_tab == 0 ? 32 : 42;
+    float size = options_tab == 0 ? 30 : 36;
     button((SDL_FRect){cx,y+(height-size)/2,36,size},left,"<",-1,false,less);
     button_label(1,value,(SDL_FRect){cx+40,y,cw-80,height},true,enabled?(SDL_Color){240,224,191,255}:MUTED);
     button((SDL_FRect){cx+cw-36,y+(height-size)/2,36,size},right,">",-1,false,more);
@@ -2059,7 +2184,8 @@ static void draw_character_menu(void)
     text_draw(0,menu_text(800),left,y+570,MUTED);
     char personal_title[96],personal_story[1024];
     bool personal=background_profile_read(c.object,personal_title,sizeof(personal_title),personal_story,sizeof(personal_story));
-    text_in_button((SDL_FRect){left+48,y+596,lw-96,72},532,personal?personal_title:game_text(c.background),description_tab==2,true);
+    bool background_shortened = text_in_button((SDL_FRect) { left + 48, y + 596, lw - 96, 72 }, 532,
+        personal ? personal_title : modern_background_name(c.background_text), description_tab == 2, true);
     if(c.editable) {
         menu_button((SDL_FRect){left,y+606,42,52},506,"<",true);
         menu_button((SDL_FRect){left+lw-42,y+606,42,52},507,">",true);
@@ -2078,9 +2204,15 @@ static void draw_character_menu(void)
     }
     const char* heading=personal && description_tab==2?menu_text(800):c.description_kind==0?character_text(5):c.description_kind==1?menu_text(745):menu_text(800);
     text_draw(2,heading,right,y+325,GOLD);
-    char personal_description[8192];
-    if(personal && description_tab==2)snprintf(personal_description,sizeof(personal_description),"%s\n%s",personal_title,personal_story);
-    description_panel(personal && description_tab==2?personal_description:game_text(c.description),(SDL_FRect){right,y+368,rw,300});
+    char full_description[GAME_TEXT_PRESENTATION_CAPACITY];
+    const char* detail;
+    if (personal && description_tab == 2) {
+        snprintf(full_description, sizeof(full_description), "%s\n%s", personal_title, personal_story);
+        detail = full_description;
+    } else {
+        detail = modern_background_description(&c, background_shortened, full_description, sizeof(full_description));
+    }
+    description_panel(detail, (SDL_FRect) { right, y + 368, rw, 300 });
     if(background_pending_profile.active && background_pending_profile.object==c.object)
         text_draw(0,tr("Texte non enregistré : vérifiez le dossier modern-ui et réessayez.",
             "Text not saved: check the modern-ui folder and try again."),right,y+683,GOLD);
@@ -2215,7 +2347,30 @@ bool modern_ui_confirm(const char* message)
     return confirmation_choice==1;
 }
 
+#include "modern_startup.inc"
 #include "modern_tutorial.inc"
+
+#include "modern_expert_prompt.inc"
+
+enum { OPTIONS_GAME_HELP_FOOTER = 27,
+    OPTIONS_BACK_WIDTH = 144 };
+
+static float options_game_frame_height(float height, float top, float canvas_height)
+{
+    return fmaxf(height, fminf(height + OPTIONS_GAME_HELP_FOOTER, canvas_height - top - 8));
+}
+
+static void draw_autopick_help(const char* help, float x, float row, float width, float bottom)
+{
+    // Autopick is the last row: let its reading text use the empty footer
+    // beside Back without covering a control or requiring hover/focus.
+    const float top = row + 36;
+    const float inset = OPTIONS_BACK_WIDTH + 16;
+    SDL_FRect area = { x + inset, top, width - inset, bottom - top - 8 };
+    if (area.w > 0 && area.h > 0) {
+        text_paragraph(0, text_size() + 3, help, area, 0, MUTED, false);
+    }
+}
 
 // clang-format off
 static void draw_menu(void)
@@ -2227,6 +2382,7 @@ static void draw_menu(void)
             tr("Clavier / souris","Keyboard / mouse"),tr("Manette","Gamepad"));
         return;
     }
+    if(type==MM_WINDOW_MAINMENU && !confirming_menu && expert_invite){expert_prompt_draw();return;}
     if(type==MM_WINDOW_MAINMENU && !confirming_menu && tutorial_invite){tutorial_draw_invite();return;}
     if(type==MM_WINDOW_MAINMENU && !confirming_menu && draw_main_menu())return;
     bool options = type == MM_WINDOW_OPTIONS;
@@ -2239,7 +2395,11 @@ static void draw_menu(void)
     if(type==MM_WINDOW_CHAREDIT) {draw_character_sheet();return;}
     float w = options ? fminf(1010, canvas_w - 32) : 610, h = options ? (options_tab < 0 ? 874 : 830) : 660;
     float x = (canvas_w-w)/2, y = (canvas_h-h)/2;
-    frame((SDL_FRect){x,y,w,h});
+    float frame_h = h;
+    if (options && options_tab == 0) {
+        frame_h = options_game_frame_height(h, y, canvas_h);
+    }
+    frame((SDL_FRect){x,y,w,frame_h});
     centered(3, options ? menu_text(12) : "Arcanum Renaissance", canvas_w/2, y+33, GOLD);
     const char* subtitle=pause ? menu_text(4000) :
         type==MM_WINDOW_SINGLE_PLAYER ? menu_text(10) : type==MM_WINDOW_PICK_NEW_OR_PREGEN ? menu_text(50) : "";
@@ -2271,13 +2431,12 @@ static void draw_menu(void)
     ModernGraphics* g=&modern_graphics;
     bool pending=g->deadline!=0;
     float ox=x+64,ow=w-128;
-    const int actions[]={407,406,408,409,418};
     const char* tabs[]={tr("Graphismes","Graphics"),menu_text(4000),menu_text(4001),menu_text(4002),tr("Raccourcis","Key bindings")};
     float tab_width=(ow-24)/5;
     for(int i=0;i<5;i++){
         SDL_FRect tab={ox+i*(tab_width+6),y+83,tab_width,44};
         bool active=options_tab==i-1;
-        option_button(tab,actions[i],tabs[i],active,!pending);
+        option_button(tab,options_actions[i],tabs[i],active,!pending);
         if(active)rule(tab.x+6,tab.y+tab.h-2,tab.w-12,GOLD);
     }
     if(options_tab==3)draw_key_options(ox,y,ow);
@@ -2301,18 +2460,25 @@ static void draw_menu(void)
                 fill((SDL_FRect){bx,row+39,bw,3},(SDL_Color){76,57,37,255});
                 fill((SDL_FRect){bx,row+39,bw*option.value/option.maximum,3},GOLD);
             }
-            row+=options_tab==0?39:62;
+            row+=options_tab==0?33:62;
             if(options_tab==0 && i==1) {
                 bool enabled=!tig_net_is_active();
+                for (int camp=0;camp<2;camp++) {
+                    bool expert=settings_get_value(&settings,camp?MODERN_ALLY_AI_KEY:MODERN_ENEMY_AI_KEY)==1;
+                    option_choice(ox,row,ow,camp?tr("IA des alliés","Ally AI"):tr("IA des ennemis","Enemy AI"),
+                        expert?tr("Expert","Expert"):tr("Classique","Classic"),684+camp*2,685+camp*2,
+                        enabled && expert,enabled && !expert,enabled);
+                    row+=33;
+                }
                 ProgressionRules rules=modern_progression_rules(!modern_options_in_play());
                 const char* cap=rules.cap==50?"50":rules.cap==100?"100":tr("Sans limite","Uncapped");
                 option_choice(ox,row,ow,tr("Niveau maximum","Level cap"),cap,476,477,
                     enabled && rules.cap!=50,enabled && rules.cap!=0,enabled);
-                row+=39;
+                row+=33;
                 snprintf(value,sizeof(value),"%d %%",rules.rate);
                 option_choice(ox,row,ow,tr("Gains d’expérience","XP gain"),value,478,479,
                     enabled && rules.rate>25,enabled && rules.rate<100,enabled);
-                row+=39;
+                row+=33;
             }
         }
         if(options_tab==0){
@@ -2321,16 +2487,16 @@ static void draw_menu(void)
             const char* value=autosave?tr("Oui","Yes"):tr("Non","No");
             if(option_boolean_file!=MES_FILE_HANDLE_INVALID && mes_search(option_boolean_file,&entry))value=game_text(entry.str);
             option_row(ox,row,ow,tr("Sauvegardes automatiques","Automatic saves"),true);
-            option_button((SDL_FRect){ox+option_label_width(ow),row+2,155,34},447,value,false,true);
+            option_button((SDL_FRect){ox+option_label_width(ow),row+1,155,30},447,value,false,true);
             float hx=ox+option_label_width(ow)+172;
             button_label(0,tr("Avant et après les combats, et avant les changements de zone.",
-                "Before and after combat, and before changing areas."),(SDL_FRect){hx,row,ox+ow-hx,38},false,MUTED);
-            row+=39;
+                "Before and after combat, and before changing areas."),(SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
+            row+=33;
             option_row(ox,row,ow,tr("Dossier des sauvegardes","Save directory"),true);
-            option_button((SDL_FRect){ox+option_label_width(ow),row+2,155,34},448,tr("Modifier…","Change…"),false,!tig_net_is_active());
+            option_button((SDL_FRect){ox+option_label_width(ow),row+1,155,30},448,tr("Modifier…","Change…"),false,!tig_net_is_active());
             button_label(0,*modern_save_directory_get()?tr("Personnalisé","Custom"):tr("Dossier du jeu","Game folder"),
-                (SDL_FRect){hx,row,ox+ow-hx,38},false,MUTED);
-            row+=39;
+                (SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
+            row+=33;
             option_section(ox,row+4,ow,tr("Compagnons","Companions"));
             row+=40;
             for(int i=0;i<2;i++){
@@ -2339,12 +2505,16 @@ static void draw_menu(void)
                 const char* value=on?tr("Oui","Yes"):tr("Non","No");
                 if(option_boolean_file!=MES_FILE_HANDLE_INVALID && mes_search(option_boolean_file,&entry))value=game_text(entry.str);
                 option_row(ox,row,ow,i?tr("Ramassage automatique","Automatic pickup"):tr("Compagnons illimités","Unlimited companions"),true);
-                option_button((SDL_FRect){ox+option_label_width(ow),row+2,155,34},i?419:417,value,false,!tig_net_is_active());
+                option_button((SDL_FRect){ox+option_label_width(ow),row+1,155,30},i?419:417,value,false,!tig_net_is_active());
                 const char* help=i?tr("Les compagnons ramassent les objets au sol. Oui par défaut dans le jeu original.","Companions collect items from the ground. Yes is the original game’s default."):
                     tr("Ignore la limite de Charisme du groupe.","Ignores the party’s Charisma limit.");
                 float hx=ox+option_label_width(ow)+172;
-                button_label(0,help,(SDL_FRect){hx,row,ox+ow-hx,38},false,MUTED);
-                row+=39;
+                if (i == 1) {
+                    draw_autopick_help(help, ox, row, ow, y + frame_h);
+                } else {
+                    button_label(0,help,(SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
+                }
+                row+=33;
             }
         }
     } else {
@@ -2358,7 +2528,7 @@ static void draw_menu(void)
 
         option_row(ox,y+310,ow,tr("Cartes HD","HD maps"),true);
         option_button((SDL_FRect){ox+option_label_width(ow),y+313,ow-option_label_width(ow),36},446,
-            tr("Lancer la génération…","Start generation…"),false,!pending);
+            tr("Générer (environ 8 Go)","Generate (about 8 GB)"),false,!pending);
 #ifdef ARC_HD_SLICE
         option_row(ox, y + 357, ow, key_label(KB_GRAPHICS), true);
         float gx=ox+option_label_width(ow);
@@ -2368,10 +2538,10 @@ static void draw_menu(void)
         y += 43;
 #endif
         option_row(ox, y + 357, ow, tr("Médias de remplacement", "Replacement media"), true);
-        option_button((SDL_FRect) { ox + option_label_width(ow), y + 360, 248, 36 }, 424,
+        option_button((SDL_FRect) { ox + option_label_width(ow), y + 360, ow - option_label_width(ow), 36 }, 425,
             modern_media_enabled() ? tr("Si disponibles", "When available") : tr("Originaux uniquement", "Originals only"),
             false, !pending);
-        y += 43;
+        y += 44;
         option_section(ox,y+365,ow,tr("Déplacements","Movement"));
         option_row(ox,y+405,ow,tr("Mode de caméra","Camera mode"),true);
         option_button((SDL_FRect){ox+option_label_width(ow),y+408,206,36},429,follow_camera?tr("Vue suivie","Follow Camera"):tr("Libre","Free"),false,!pending);
@@ -2387,7 +2557,7 @@ static void draw_menu(void)
 #ifdef ARC_HD_SLICE
         y -= 43;
 #endif
-        y -= 43;
+        y -= 44;
     }
     if(options_tab!=0)rule(ox,y+h-116,ow,(SDL_Color){151,114,65,210});
     if(pending){
@@ -2398,7 +2568,7 @@ static void draw_menu(void)
         option_button((SDL_FRect){ox,y+h-68,160,44},416,tr("Rétablir","Revert"),false,true);
         option_button((SDL_FRect){ox+ow-160,y+h-68,160,44},415,tr("Conserver","Keep"),false,true);
     }else{
-        option_button((SDL_FRect){ox,y+h-72,144,44},405,menu_text(4003),false,true);
+        option_button((SDL_FRect){ox,y+h-72,OPTIONS_BACK_WIDTH,44},405,menu_text(4003),false,true);
         if(options_tab<0){
             if(*g->status)button_label(0,g->status,(SDL_FRect){ox+156,y+h-108,ow-312,36},true,GOLD);
             option_button((SDL_FRect){ox+ow-310,y+h-72,310,44},414,tr("Appliquer l’affichage","Apply display settings"),false,g->count>0);
@@ -2411,6 +2581,11 @@ static void menu_name_focus(bool focus)
 {
     name_focused=focus;name_replace=focus;
     if(focus)SDL_StartTextInput(window);else SDL_StopTextInput(window);
+}
+static void menu_save_name_focus(void)
+{
+    menu_name_focus(true);
+    if (modern_mainmenu_save_name_is_manual()) name_replace = false;
 }
 
 #include "modern_name_input.inc"
@@ -2437,7 +2612,10 @@ static bool creation_menu_action(int action)
         modern_mainmenu_activate(action-500);button_count=0;return true;
     }
     if(action==522) {
-        if(type==MM_WINDOW_NEW_CHAR || (type==MM_WINDOW_SAVE_GAME && sub_5496C0(type)->selected_index==0))menu_name_focus(!name_focused);
+        if (type == MM_WINDOW_NEW_CHAR)
+            menu_name_focus(!name_focused);
+        else if (type == MM_WINDOW_SAVE_GAME && sub_5496C0(type)->selected_index == 0)
+            menu_save_name_focus();
         return true;
     }
     if(action==520 || action==521) {
@@ -2453,7 +2631,9 @@ static bool creation_menu_action(int action)
     }
     if(type==MM_WINDOW_LOAD_GAME || type==MM_WINDOW_SAVE_GAME) {
         if(action>=550 && action<558) {modern_mainmenu_save_select(save_page*8+action-550);thumbnail_index=-2;
-            if(type==MM_WINDOW_SAVE_GAME && sub_5496C0(type)->selected_index==0)menu_name_focus(true);return true;}
+            if (type == MM_WINDOW_SAVE_GAME && sub_5496C0(type)->selected_index == 0) menu_save_name_focus();
+            return true;
+        }
         if(action==560 || action==561) {
             int pages=(sub_5496C0(type)->cnt+7)/8;
             save_page+=action==560?-1:1;
@@ -2530,7 +2710,7 @@ static bool world_zoom_allowed(void)
 }
 bool modern_follow_camera_active(void)
 {
-    return (follow_camera || (gamepad.enabled && gamepad.active)) && world_zoom_allowed() && !menu_suspended
+    return follow_camera && world_zoom_allowed() && !menu_suspended
         && !slide_ui_is_active() && !tactical_active();
 }
 
@@ -2542,11 +2722,6 @@ static int64_t follow_control_actor(void)
 }
 
 #include "modern_free_camera.inc"
-
-typedef struct CameraAxis {
-    double fraction;
-    double velocity;
-} CameraAxis;
 
 typedef struct CameraMotion {
     Uint64 sample_time;
@@ -2573,44 +2748,91 @@ static void follow_camera_target(CameraMotion* motion, Uint64 now, int64_t x, in
     *motion=(CameraMotion){now,x,y,*target_x,*target_y,duration};
 }
 
-static const double follow_camera_frequency=52.0;
+static int64_t follow_render_actor;
+static int follow_render_dx, follow_render_dy;
+static TigRect follow_last_drawn_rect;
 
-static int64_t follow_camera_step(CameraAxis* axis, double distance, double seconds, double decay)
+void modern_follow_actor_render_offset(int64_t obj, int* dx, int* dy)
 {
-    // Exact critically damped motion. A new animation pose changes the target
-    // without abruptly changing camera velocity between rendered frames.
-    const double frequency=follow_camera_frequency;
-    double error=distance-axis->fraction;
-    double slope=axis->velocity-frequency*error;
-    double next=distance+(-error+slope*seconds)*decay;
-    axis->velocity=(axis->velocity-frequency*slope*seconds)*decay;
-    int64_t pixels=llround(next);
-    axis->fraction=next-pixels;
-    return pixels;
+    if (obj && obj == follow_render_actor) {
+        *dx = follow_render_dx;
+        *dy = follow_render_dy;
+    } else {
+        *dx = 0;
+        *dy = 0;
+    }
+}
+
+static TigRect follow_rect_expand(TigRect r, int pad)
+{
+    r.x -= pad;
+    r.y -= pad;
+    r.width += pad * 2;
+    r.height += pad * 2;
+    return r;
+}
+
+static void follow_invalidate_actor(int64_t obj, int shift_x, int shift_y)
+{
+    if (!obj || !obj_handle_is_valid(obj)) return;
+    TigRect r = { 0 };
+    object_get_rect(obj, 0x7, &r);
+    if (r.width > 0 && r.height > 0) {
+        r.x += shift_x;
+        r.y += shift_y;
+        r = follow_rect_expand(r, 56);
+        iso_invalidate_rect(&r);
+    }
+}
+
+static void follow_render_clear(void)
+{
+    if (follow_last_drawn_rect.width > 0 && follow_last_drawn_rect.height > 0) {
+        iso_invalidate_rect(&follow_last_drawn_rect);
+    }
+    follow_last_drawn_rect = (TigRect) { 0 };
+    if (follow_render_actor && (follow_render_dx || follow_render_dy)) {
+        int64_t old_actor = follow_render_actor;
+        follow_invalidate_actor(old_actor, 0, 0);
+        follow_render_actor = 0;
+        follow_render_dx = 0;
+        follow_render_dy = 0;
+        follow_invalidate_actor(old_actor, 0, 0);
+    } else {
+        follow_render_actor = 0;
+        follow_render_dx = 0;
+        follow_render_dy = 0;
+    }
 }
 
 void modern_follow_camera_tick(void)
 {
-    static Uint64 last;
-    static CameraAxis horizontal, vertical;
     static CameraMotion motion;
     if (!modern_follow_camera_active()) {
-        last=0;
+        follow_render_clear();
         motion=(CameraMotion){0};
-        horizontal=(CameraAxis){0};
-        vertical=(CameraAxis){0};
         return;
     }
     int64_t pc=follow_control_actor();
-    if (!pc)return;
+    if (!pc) {
+        follow_render_clear();
+        motion = (CameraMotion) { 0 };
+        return;
+    }
+    if (follow_render_actor && follow_render_actor != pc) {
+        follow_render_clear();
+    }
+    TigRect pre_rect = { 0 };
+    object_get_rect(pc, 0x7, &pre_rect);
+    if (pre_rect.width > 0 && pre_rect.height > 0) {
+        pre_rect = follow_rect_expand(pre_rect, 56);
+    }
     int64_t dx,dy;
     location_calc_dist_from_screen_center(obj_field_int64_get(pc,OBJ_F_LOCATION),&dx,&dy);
     dx-=obj_field_int32_get(pc,OBJ_F_OFFSET_X);
     dy-=obj_field_int32_get(pc,OBJ_F_OFFSET_Y);
 
     Uint64 now=SDL_GetTicksNS();
-    double seconds=last ? (now-last)*1e-9 : 1.0/60.0;
-    last=now;
     int64_t origin_x,origin_y;
     location_origin_get(&origin_x,&origin_y);
     double target_x,target_y;
@@ -2626,18 +2848,57 @@ void modern_follow_camera_tick(void)
             zoom_log_time=SDL_GetTicks();modern_pad_log("zoom-follow-error",(int)dx,(int)dy);
         }
     }
-    follow_camera_target(&motion,now,dx+origin_x-center_x,dy+origin_y-center_y,&target_x,&target_y);
-    double decay=exp(-follow_camera_frequency*seconds);
-    int64_t step_x=follow_camera_step(&horizontal,target_x+center_x-origin_x,seconds,decay);
-    int64_t step_y=follow_camera_step(&vertical,target_y+center_y-origin_y,seconds,decay);
-    if (step_x || step_y) {
-        if (llabs(step_x)<hrp_iso_window_width_get() && llabs(step_y)<hrp_iso_window_height_get()) {
-            scroll_by(step_x,step_y);
-        } else {
-            location_origin_scroll(step_x,step_y);
-            iso_invalidate_rect(NULL);
+    int64_t raw_x = dx + origin_x - center_x;
+    int64_t raw_y = dy + origin_y - center_y;
+    follow_camera_target(&motion, now, raw_x, raw_y, &target_x, &target_y);
+    int64_t cam_x = llround(target_x);
+    int64_t cam_y = llround(target_y);
+    int64_t step_x = cam_x + center_x - origin_x;
+    int64_t step_y = cam_y + center_y - origin_y;
+    bool large_jump = llabs(step_x) >= hrp_iso_window_width_get() || llabs(step_y) >= hrp_iso_window_height_get();
+    if (!large_jump && (step_x || step_y)) {
+        if (follow_last_drawn_rect.width > 0 && follow_last_drawn_rect.height > 0) {
+            iso_invalidate_rect(&follow_last_drawn_rect);
+        }
+        scroll_by(step_x, step_y);
+    } else if (large_jump) {
+        location_origin_scroll(step_x, step_y);
+        iso_invalidate_rect(NULL);
+    }
+    int64_t after_x, after_y;
+    location_origin_get(&after_x, &after_y);
+    int64_t actual_dx = after_x - origin_x;
+    int64_t actual_dy = after_y - origin_y;
+    int new_dx = (large_jump || (step_x && !actual_dx)) ? 0 : (int)SDL_clamp(raw_x - cam_x, -48, 48);
+    int new_dy = (large_jump || (step_y && !actual_dy)) ? 0 : (int)SDL_clamp(raw_y - cam_y, -48, 48);
+    int prev_dx = follow_render_dx;
+    int prev_dy = follow_render_dy;
+    int64_t prev_actor = follow_render_actor;
+    follow_render_actor = pc;
+    follow_render_dx = new_dx;
+    follow_render_dy = new_dy;
+    TigRect post_rect = { 0 };
+    object_get_rect(pc, 0x7, &post_rect);
+    if (post_rect.width > 0 && post_rect.height > 0) {
+        post_rect = follow_rect_expand(post_rect, 56);
+    }
+    if (!large_jump && (follow_render_dx != prev_dx || follow_render_dy != prev_dy || follow_render_actor != prev_actor || actual_dx != 0 || actual_dy != 0 || follow_render_dx != 0 || follow_render_dy != 0)) {
+        if (follow_last_drawn_rect.width > 0 && follow_last_drawn_rect.height > 0) {
+            TigRect shifted_last = follow_last_drawn_rect;
+            shifted_last.x += (int)actual_dx;
+            shifted_last.y += (int)actual_dy;
+            iso_invalidate_rect(&shifted_last);
+        }
+        if (pre_rect.width > 0 && pre_rect.height > 0) {
+            pre_rect.x += (int)actual_dx;
+            pre_rect.y += (int)actual_dy;
+            iso_invalidate_rect(&pre_rect);
+        }
+        if (post_rect.width > 0 && post_rect.height > 0) {
+            iso_invalidate_rect(&post_rect);
         }
     }
+    follow_last_drawn_rect = post_rect;
 }
 
 // clang-format off
@@ -2774,7 +3035,7 @@ void modern_ui_menu_tick(void)
             if(type==MM_WINDOW_SAVE_GAME) {
                 if(selected<0)selected=0;
                 modern_mainmenu_save_select(selected);
-                if(selected==0)menu_name_focus(true);
+                if (selected == 0) menu_save_name_focus();
             }
             save_page=selected>=0?selected/8:0;
         }
@@ -2786,9 +3047,18 @@ void modern_ui_menu_tick(void)
         pressed_action=-1;click_captured=false;
     }
     modern_graphics_tick();
+    if (native_menu() && !confirming_menu && type == MM_WINDOW_MAINMENU && expert_prompt_tick()) return;
     if (native_menu() && !confirming_menu && tutorial_menu_tick(type)) return;
     if (!native_menu() || pending_action<400 || pending_action>699) return;
     int action=pending_action;pending_action=-1;
+    if (type == MM_WINDOW_OPTIONS && options_tab == 0 && action >= 684 && action <= 687) {
+        if (!tig_net_is_active() && !modern_graphics.deadline) {
+            settings_set_value(&settings, action < 686 ? MODERN_ENEMY_AI_KEY : MODERN_ALLY_AI_KEY, action & 1);
+            settings_set_value(&settings, MODERN_AI_PROMPT_KEY, 1);
+            settings_save(&settings);
+        }
+        return;
+    }
     if(type==MM_WINDOW_OPTIONS && action==448) {
         save_directory_open=true;save_directory_phase=0;button_count=0;
         pressed_action=-1;click_captured=false;modern_pad_barrier(&gamepad);return;
@@ -2831,12 +3101,13 @@ void modern_ui_menu_tick(void)
     case 414: modern_graphics_apply(); break;
     case 415: modern_graphics_confirm(); break;
     case 416: modern_graphics_cancel(); break;
-    case 424:
+    case 425:
         if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
-            if (modern_media_set(!modern_media_enabled()))
+            if (modern_media_set(!modern_media_enabled())) {
                 refresh_media_art();
-            else
+            } else {
                 SDL_Log("Could not save the replacement media preference in modern-ui/media.ini");
+            }
         }
         break;
     case 429:
@@ -3212,11 +3483,13 @@ static void load_settings(void)
 #ifdef ARC_HD_SLICE
     tig_video_hd_request(false);
 #endif
-    FILE* file=fopen("modern-ui/settings.ini","r");
+    FILE* file = fopen(GAME_TEXT_SETTINGS_PATH, "r");
     configured_encoding[0] = 0;
-    char line[128];int value,legacy_book=0;bool explicit_scale=false;
+    char line[GAME_TEXT_SETTINGS_LINE_CAPACITY];
+    int value, legacy_book = 0;
+    bool explicit_scale = false;
     while(file && fgets(line,sizeof(line),file)) {
-        if(sscanf(line," GameEncoding = %31s",configured_encoding)==1)continue;
+        if (game_text_read_encoding_line(line, configured_encoding)) continue;
         if(sscanf(line,"TextScale=%d",&value)==1 && value>=75 && value<=150 && value%25==0){text_scale=value;explicit_scale=true;}
         else if(sscanf(line,"TextSize=%d",&value)==1 && value>=16 && value<=26)legacy_book=25*((value+2)/5);
         else if(sscanf(line,"ButtonTextScale=%d",&value)==1 && value>=75 && value<=150 && value%25==0)button_scale=value;
@@ -3230,8 +3503,8 @@ static void load_settings(void)
 #endif
     }
     if (file) fclose(file);
-    const char* env = SDL_getenv("ARCANUM_GAME_ENCODING");
-    const char* selection = env && *env ? env : configured_encoding;
+    const char* env = SDL_getenv(GAME_TEXT_ENCODING_ENV);
+    const char* selection = game_text_select_encoding(env, configured_encoding);
     encoding_source = env && *env ? "environment" : *configured_encoding ? "settings" : "default";
     game_encoding = parse_game_encoding(selection);
     if (*selection && game_encoding == GAME_TEXT_CP1252
@@ -3428,6 +3701,10 @@ static bool handle_ui_event(SDL_Event* event)
     if(!menu && (!visible() || (!hud && !journal))) return false;
     int ww,wh;SDL_GetWindowSize(window,&ww,&wh);
     if(ww<=0 || wh<=0) return false;
+    if(menu && (event->type==SDL_EVENT_MOUSE_MOTION || event->type==SDL_EVENT_MOUSE_BUTTON_DOWN)) {
+        startup_key_choice=-1;
+        if(tutorial_choosing)tutorial_key_choice=-1;
+    }
     if(event->type==SDL_EVENT_MOUSE_MOTION) {
         mouse_x=event->motion.x*canvas_w/ww;mouse_y=event->motion.y*canvas_h/wh;
         if(menu)menu_hover_sound(hit(mouse_x,mouse_y));
@@ -3461,8 +3738,9 @@ static bool handle_ui_event(SDL_Event* event)
     }
     if(menu) {
         MainMenuWindowType type=mainmenu_ui_window_type_get();
+        if(type==MM_WINDOW_MAINMENU && !confirming_menu && !tutorial_choosing
+            && (expert_invite || tutorial_invite) && startup_key_event(event,expert_invite))return true;
         if(tutorial_choosing && !confirming_menu){
-            if(event->type==SDL_EVENT_MOUSE_MOTION)tutorial_key_choice=-1;
             if(event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP){
                 if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat){
                     switch(event->key.scancode){
@@ -3476,13 +3754,6 @@ static bool handle_ui_event(SDL_Event* event)
                 }
                 return true;
             }
-        }
-        if(type==MM_WINDOW_MAINMENU && tutorial_invite && (event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP)) {
-            if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat) {
-                if(event->key.scancode==SDL_SCANCODE_ESCAPE)pending_action=681;
-                if(event->key.scancode==SDL_SCANCODE_RETURN)pending_action=680;
-            }
-            return true;
         }
         if(background_editor && event->type==SDL_EVENT_TEXT_INPUT) {background_editor_text(event->text.text,false);return true;}
         if(background_editor && (event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP)) {
@@ -3542,6 +3813,7 @@ static bool handle_ui_event(SDL_Event* event)
                     int selected=sub_5496C0(type)->selected_index;
                     if(event->key.scancode==SDL_SCANCODE_UP && selected>0) {
                         modern_mainmenu_save_select(selected-1);save_page=(selected-1)/8;thumbnail_index=-2;
+                        if(type==MM_WINDOW_SAVE_GAME && selected-1==0)menu_save_name_focus();
                     } else if(event->key.scancode==SDL_SCANCODE_DOWN && selected+1<sub_5496C0(type)->cnt) {
                         modern_mainmenu_save_select(selected+1);save_page=(selected+1)/8;thumbnail_index=-2;
                     } else if(event->key.scancode==SDL_SCANCODE_RETURN
@@ -3705,6 +3977,7 @@ bool modern_ui_init(void)
     tig_video_set_cursor_overlay(render_cursor);
     tig_message_set_native_filter(handle_event);
     tig_debug_printf("Arcanum Modern: native interface initialized.\n");
+    tig_font_set_text_backend(&classic_text_backend);
     return true;
 }
 // clang-format on
@@ -3714,8 +3987,9 @@ bool modern_ui_take_pause_request(void) {bool requested=pad_pause_request;pad_pa
 void modern_ui_gamepad_barrier(void) {modern_pad_barrier(&gamepad);}
 
 typedef struct FollowWalk {
-    int64_t pc, destination;
+    int64_t pc, destination, start_tile;
     int direction;
+    bool tapped;
     AnimID id;
 } FollowWalk;
 
@@ -3745,6 +4019,21 @@ static void follow_walk_log(const char* event,int64_t actor,int direction,unsign
 
 static FollowWalk follow_walk;
 
+static bool follow_walk_find_id(int64_t obj, AnimID* out)
+{
+    int prev = -1;
+    for (int slot = anim_find_first(obj); slot != -1 && slot != prev; slot = anim_find_next(slot, obj)) {
+        prev = slot;
+        AnimRunInfo* run = &anim_run_info[slot];
+        if ((run->flags & 0x01) != 0 && run->anim_obj == obj
+            && (run->goals[0].type == AG_MOVE_TO_TILE || run->goals[0].type == AG_RUN_TO_TILE)) {
+            *out = run->id;
+            return true;
+        }
+    }
+    return false;
+}
+
 static AnimRunInfo* follow_walk_animation(void)
 {
     AnimRunInfo* run;
@@ -3757,76 +4046,256 @@ static AnimRunInfo* follow_walk_animation(void)
 
 static void follow_walk_stop(void)
 {
-    AnimRunInfo* run=follow_walk_animation();
+    AnimRunInfo* run = follow_walk_animation();
     if (run && obj_handle_is_valid(follow_walk.pc)) {
-        // Finish the step already in progress. Keep its animation and offsets.
-        AnimPath* path=&run->path;
-        int64_t stop=path->field_E8;
-        if (stop && path->curr>=0 && path->curr<path->max && path->max<=sizeof(path->rotations)) {
-            for (int i=0;i<=path->curr;i++) location_in_dir(stop,path->rotations[i],&stop);
-            if (!tig_net_is_active())path->max=path->curr+1;
+        AnimPath* path = &run->path;
+        if (!tig_net_is_active()) {
+            int64_t loc = obj_field_int64_get(follow_walk.pc, OBJ_F_LOCATION);
+            int offset_x = obj_field_int32_get(follow_walk.pc, OBJ_F_OFFSET_X);
+            int offset_y = obj_field_int32_get(follow_walk.pc, OBJ_F_OFFSET_Y);
+            bool in_step = run->current_goal >= 0
+                && run->goals[run->current_goal].type == AG_ATTEMPT_MOVE
+                && (run->flags & 0x10) != 0
+                && (path->flags & 0x01) == 0
+                && path->curr >= 0 && path->curr < path->max
+                && path->max <= (int)sizeof(path->rotations);
+            bool near_center = abs(offset_x) <= 12 && abs(offset_y) <= 12
+                && ((path->flags & 0x02) == 0 || run->extra_target_tile == 0 || loc == run->extra_target_tile);
+            bool moved = follow_walk.start_tile != 0 && loc != follow_walk.start_tile;
+            if (!follow_walk.tapped && moved && (!in_step || near_center)) {
+                follow_walk_log("stop-cancel", follow_walk.pc, follow_walk.direction,
+                    (unsigned)path->curr, (unsigned)path->max, in_step ? 1 : 0);
+                anim_interrupt(&run->id, PRIORITY_3);
+            } else if (in_step) {
+                int64_t stop = loc;
+                if (run->extra_target_tile != 0) {
+                    stop = run->extra_target_tile;
+                } else if ((path->flags & 0x02) == 0) {
+                    if (!location_in_dir(loc, path->rotations[path->curr], &stop)) stop = loc;
+                }
+                path->max = path->curr + 1;
+                path->flags &= ~0x04;
+                path->field_F0 = stop;
+                for (int g = 0; g <= run->current_goal; g++) {
+                    run->goals[g].params[AGDATA_TARGET_TILE].loc = stop;
+                }
+                follow_walk_log("stop-trunc", follow_walk.pc, follow_walk.direction,
+                    (unsigned)path->curr, (unsigned)path->max, (int)location_dist(loc, stop));
+            } else {
+                int64_t stop = loc;
+                if (!location_in_dir(loc, follow_walk.direction, &stop)) stop = loc;
+                if (stop != follow_walk.destination) anim_goal_move_to_tile(follow_walk.pc, stop);
+            }
         } else {
-            int64_t tile=obj_field_int64_get(follow_walk.pc,OBJ_F_LOCATION);
-            if (!location_in_dir(tile,follow_walk.direction,&stop))stop=tile;
+            int64_t stop = path->field_E8;
+            if (stop && path->curr >= 0 && path->curr < path->max && path->max <= (int)sizeof(path->rotations)) {
+                for (int i = 0; i <= path->curr; i++)
+                    location_in_dir(stop, path->rotations[i], &stop);
+            } else {
+                int64_t tile = obj_field_int64_get(follow_walk.pc, OBJ_F_LOCATION);
+                if (!location_in_dir(tile, follow_walk.direction, &stop)) stop = tile;
+            }
+            if (stop != follow_walk.destination) anim_goal_move_to_tile(follow_walk.pc, stop);
         }
-        if (stop!=follow_walk.destination)anim_goal_move_to_tile(follow_walk.pc,stop);
     }
-    follow_walk.pc=0;
+    follow_walk.pc = 0;
+    follow_walk.tapped = false;
+    follow_walk.start_tile = 0;
 }
 
-/* The native pathfinder accepts arbitrary tile destinations. Keep the complete
- * stick vector rather than quantizing it to the eight keyboard directions. */
+static float pad_stick_angle(ModernPadVector stick)
+{
+    const float two_pi = 6.28318530718f;
+    float angle = atan2f(stick.x, -stick.y);
+    if (angle < 0.0f) angle += two_pi;
+    return angle;
+}
+
+/* Even headings follow one native direction. Odd headings aim between two
+ * neighbours. Keep a wider band around the eight straight runs. */
+static int pad_heading(float angle, int previous)
+{
+    const float step = 0.3926990817f; /* 22.5 degrees */
+    /* Enter a native heading within 13.5 degrees. Stay in it to 16.6
+     * degrees, or within 12 degrees of an intermediate heading. */
+    if (previous >= 0) {
+        float diff = remainderf(angle - previous * step, 16 * step);
+        if (fabsf(diff) <= ((previous & 1) ? 0.21f : 0.29f)) return previous;
+    }
+    int nearest = (int)floorf(angle / (2 * step) + 0.5f);
+    float diff = angle - nearest * (2 * step);
+    return (2 * nearest + (diff > 0.235f) - (diff < -0.235f) + 16) % 16;
+}
+
+static int64_t pad_stride_end(AnimRunInfo* run, int64_t tile)
+{
+    if (!run || run->current_goal < 0 || run->goals[run->current_goal].type != AG_ATTEMPT_MOVE
+        || !(run->flags & 0x10) || (run->path.flags & 1) || run->path.curr < 0
+        || run->path.curr >= run->path.max || run->path.max > (int)sizeof(run->path.rotations)) return tile;
+    if (run->extra_target_tile) return run->extra_target_tile;
+    int64_t next;
+    if (!(run->path.flags & 2) && location_in_dir(tile, run->path.rotations[run->path.curr], &next)) return next;
+    return tile;
+}
+
+/* Reject detours. An intermediate target combines equal
+ * numbers of steps in the two bordering directions. */
+static bool pad_preview(int64_t actor, int64_t from, int heading, int steps, int64_t* dest, int* first)
+{
+    int a = heading / 2, b = ((heading + 1) / 2) & 7;
+    int split = a == b ? 0 : steps / 2;
+    int64_t mid;
+    AnimPath path;
+    if (!location_in_range(from, a, steps - split, &mid)
+        || !location_in_range(mid, b, split, dest)
+        || !anim_preview_from_tile(actor, from, *dest, &path) || path.max != steps) return false;
+    for (int i = 0; i < steps; i++) {
+        if (path.rotations[i] != a && path.rotations[i] != b) return false;
+    }
+    *first = path.rotations[0];
+    return true;
+}
+
 static bool pad_walk_tick(void)
 {
     static bool walking,running;
-    static ModernPadVector previous;
+    static int active_heading = -1, routed_heading = -1;
+    static int64_t active_actor;
+    static float angle;
+    static Uint64 sample_time;
     static Uint64 retry_at;
+    static Uint64 slow_since;
+    static float prev_stick_len;
     ModernPadVector stick=gamepad.left;
     bool allowed=gamepad.enabled && gamepad.active && gamepad.focused && pad_world_ready()
         && !pad_radial && !tactical_active() && (intgame_mode_get()==INTGAME_MODE_MAIN || pad_aiming());
     int64_t actor=follow_control_actor();
+    if (walking && actor != active_actor) {
+        follow_walk_stop();
+        walking = false;
+        running = false;
+        slow_since = 0;
+        retry_at = 0;
+    }
+    active_actor = actor;
     if(!allowed || !stick.length || !actor || !critter_is_active(actor)) {
         if(walking){follow_walk_log("pad-stop",actor,-1,0,0,allowed);follow_walk_stop();}
-        walking=false;return false;
+        walking = false;
+        running = false;
+        slow_since = 0;
+        retry_at = 0;
+        prev_stick_len = 0.0f;
+        return false;
     }
-    bool run=stick.length>=0.65f && critter_encumbrance_level_get(actor)<4;
-    if(!walking || follow_walk.pc!=actor || running!=run) {
-        if(!walking || running!=run)follow_walk_log("pad-route",actor,-1,0,0,run);
-        follow_walk_stop();retry_at=0;
-    }
-    walking=true;running=run;
-    Uint64 now=SDL_GetTicks();
-    if(now<retry_at)return true;
-    retry_at=now+100;
-    int64_t tile=obj_field_int64_get(actor,OBJ_F_LOCATION);
-    if(follow_walk_animation() && location_dist(tile,follow_walk.destination)>2
-        && fabsf(stick.x-previous.x)+fabsf(stick.y-previous.y)<0.12f)return true;
-    previous=stick;
-    int64_t sx,sy;location_xy(tile,&sx,&sy);
-    float dx=stick.x/stick.length,dy=stick.y/stick.length;
-    for(float distance=100+220*stick.length;distance>=40;distance-=40) {
-        int64_t destination;
-        if(!location_at(sx+40+(int)(dx*distance),sy+20+(int)(dy*distance),&destination) || destination==tile)continue;
-        AnimPath path;
-        if(!anim_preview_path(actor,destination,false,&path) || path.max>location_dist(tile,destination)+1)continue;
-        bool moved=run?anim_goal_run_to_tile(actor,destination):anim_goal_walk_to_tile(actor,destination);
-        follow_walk_log("pad-path",actor,location_rot(tile,destination),0,0,moved);
-        if(moved && sub_423300(actor,&follow_walk.id)) {
-            follow_walk.pc=actor;follow_walk.destination=destination;follow_walk.direction=location_rot(tile,destination);
-            modern_map_route_cancel_tracking();
-        }
+    Uint64 now = SDL_GetTicks();
+    bool snapping_back = walking && (prev_stick_len - stick.length > 0.15f) && stick.length < 0.70f;
+    prev_stick_len = stick.length;
+    if (snapping_back) {
+        if (running && stick.length <= 0.48f && !slow_since) slow_since = now;
         return true;
     }
-    follow_walk_log("pad-blocked",actor,-1,0,0,0);
+    bool can_run = critter_encumbrance_level_get(actor) < 4;
+    bool run;
+    if (!can_run) {
+        run = false;
+        slow_since = 0;
+    } else if (walking && running) {
+        if (stick.length > 0.48f) {
+            run = true;
+            slow_since = 0;
+        } else {
+            if (!slow_since) slow_since = now;
+            if (now - slow_since < 160) {
+                /* Hold current run while stick may be springing back to center;
+                 * do not switch to walk or extend the path. */
+                return true;
+            }
+            run = false;
+            slow_since = 0;
+        }
+    } else if (walking) {
+        run = stick.length >= 0.72f;
+        slow_since = 0;
+    } else {
+        run = stick.length >= 0.65f;
+        slow_since = 0;
+    }
+    const float sector = 0.7853981634f;
+    float raw = pad_stick_angle(stick);
+    float delta = remainderf(raw - angle, 8 * sector);
+    /* Smooth small running corrections in time, not frames. Large intentional
+     * turns, releases and the first input on another actor respond immediately. */
+    if (walking && running && run && fabsf(delta) < 0.65f) {
+        angle += delta * (1.0f - expf(-(float)(now - sample_time) / 42.0f));
+        if (angle < 0) angle += 8 * sector;
+        if (angle >= 8 * sector) angle -= 8 * sector;
+    } else {
+        angle = raw;
+    }
+    sample_time = now;
+    int heading = pad_heading(angle, walking ? active_heading : -1);
+    int dir = ((int)floorf(angle / sector + 0.5f)) & 7;
+    int64_t prev_start = (walking && follow_walk.pc == actor) ? follow_walk.start_tile : 0;
+    if (walking && running != run) {
+        modern_pad_log("stick-motion", modern_follow_camera_active(), run);
+        follow_walk_log("pad-route", actor, dir, 0, 0, run);
+        follow_walk_stop();retry_at=0;
+    }
+    if (!walking || heading != active_heading) {
+        if (walking) modern_pad_log("stick-turn", active_heading, heading);
+        retry_at = 0;
+    }
+    walking = true;
+    running = run;
+    active_heading = heading;
+    if(now<retry_at)return true;
+    int64_t tile=obj_field_int64_get(actor,OBJ_F_LOCATION);
+    AnimRunInfo* motion = follow_walk.pc == actor ? follow_walk_animation() : NULL;
+    int64_t from = pad_stride_end(motion, tile);
+    /* Renew a four-step mixed route after a pair. Renewing after three
+     * repeatedly drops its last step and biases long runs towards an axis. */
+    if (motion && routed_heading == heading && location_dist(from, follow_walk.destination) > 2) return true;
+    retry_at = now + 80;
+    int side = remainderf(angle - dir * sector, 8 * sector) >= 0 ? 1 : -1;
+    const int candidates[] = { heading, 2 * dir, 2 * ((dir + side + 8) & 7), 2 * ((dir - side + 8) & 7) };
+    for (int c = (heading & 1) ? 0 : 1; c < 4; c++) {
+        int route = candidates[c];
+        int max_steps = c == 0 ? 4 : (route == heading ? 6 : 3);
+        for (int steps = max_steps; steps > 0; steps -= c == 0 ? 2 : 1) {
+            int64_t destination;
+            int try_dir;
+            if (!pad_preview(actor, from, route, steps, &destination, &try_dir)) continue;
+            if (destination == follow_walk.destination && follow_walk_animation()) return true;
+            bool moved = run ? anim_goal_run_to_tile(actor, destination) : anim_goal_walk_to_tile(actor, destination);
+            follow_walk_log("pad-path", actor, try_dir, 0, 0, moved);
+            if (moved && (follow_walk_find_id(actor, &follow_walk.id) || sub_423300(actor, &follow_walk.id))) {
+                routed_heading = route;
+                follow_walk.start_tile = prev_start ? prev_start : tile;
+                follow_walk.pc = actor;
+                follow_walk.destination = destination;
+                follow_walk.direction = try_dir;
+                follow_walk.tapped = false;
+                modern_map_route_cancel_tracking();
+            }
+            return true;
+        }
+    }
+    follow_walk_log("pad-blocked", actor, dir, 0, 0, 0);
     follow_walk_stop();return true;
 }
 
 static void follow_walk_tick(void)
 {
-    if(pad_walk_tick()){follow_walk_taps=0;return;}
     static Uint64 retry_at;
     static int previous_direction=-1;
     static int64_t previous_actor;
+    if (pad_walk_tick()) {
+        follow_walk_taps = 0;
+        previous_direction = -1;
+        previous_actor = 0;
+        retry_at = 0;
+        return;
+    }
     int64_t pc=follow_control_actor();
     unsigned held=0,taps=follow_walk_taps;
     follow_walk_taps=0;
@@ -3865,12 +4334,15 @@ static void follow_walk_tick(void)
         for (int i=0;i<path.max;i++)if(path.rotations[i]!=direction)straight=false;
         if (!straight)continue;
         if (destination==follow_walk.destination && follow_walk_animation())return;
-        bool moved=anim_goal_move_to_tile(pc,destination) && sub_423300(pc,&follow_walk.id);
+        bool moved = anim_goal_move_to_tile(pc, destination)
+            && (follow_walk_find_id(pc, &follow_walk.id) || sub_423300(pc, &follow_walk.id));
         follow_walk_log("path",pc,direction,held,taps,moved);
         if (moved) {
+            if (follow_walk.pc != pc) follow_walk.start_tile = tile;
             follow_walk.pc=pc;
             follow_walk.direction=direction;
             follow_walk.destination=destination;
+            follow_walk.tapped = (held == 0);
         }
         return;
     }
@@ -3946,6 +4418,7 @@ void modern_ui_message(const char* text)
 // clang-format off
 void modern_ui_exit(void)
 {
+    classic_text_exit();
     save_directory_shutdown();
     modern_pad_exit(&gamepad);
     modern_health_reset();
@@ -3980,6 +4453,8 @@ void modern_ui_exit(void)
     for(int i=0;i<2;i++){SDL_DestroyTexture(bottom_bar_liquid[i]);bottom_bar_liquid[i]=NULL;}
     SDL_DestroyTexture(confirmation_texture);confirmation_texture=NULL;
     SDL_DestroyTexture(pad_wheel_texture);pad_wheel_texture=NULL;
+    pad_silhouette_reset();
+    follow_render_clear();
     SDL_DestroyTexture(hud_atlas);hud_atlas=NULL;drawing_hud=false;
     SDL_DestroyTexture(play_panel_texture);play_panel_texture=NULL;drawing_play_panel=false;
     SDL_DestroyTexture(skill_icons_texture);skill_icons_texture=NULL;
@@ -3997,6 +4472,7 @@ void modern_ui_exit(void)
     wood_texture=paper_texture=NULL;
     SDL_free(book_font_data);
     book_font_data=NULL;
+    floating_font_source=NULL;
     free(lines);lines=NULL;line_count=line_capacity=0;
     enabled=false;
 }
@@ -4073,7 +4549,7 @@ static void verify_text_layout(void)
     float saved_width=text_width;
     const float widths[]={180,260,360,480};
     for(int w=0;w<4;w++) {
-        text_width=widths[w];line_count=0;wrap_text(sample,0);k=0;
+        text_width=widths[w];line_count=0;wrap_text(sample,0,true);k=0;
         for(size_t i=0;i<line_count;i++) {
             if(text_measure(lines[i].heading?0:1,lines[i].text)>text_width+.01f) {
                 tig_debug_printf("MODERN UI TEST FAILED: line overflow\n");exit(EXIT_FAILURE);
