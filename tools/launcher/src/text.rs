@@ -20,6 +20,13 @@ pub fn set_labels(locale: &str, base: &str, entries: HashMap<String, String>) {
     });
 }
 
+#[cfg(not(windows))]
+pub(crate) fn pack_labels<const N: usize>(language: &str, keys: [&str; N]) -> [Option<String>; N] {
+    let labels = LABELS.read().unwrap();
+    let pack = labels.as_ref().filter(|l| l.locale == language);
+    keys.map(|key| pack.and_then(|l| l.entries.get(key).cloned()))
+}
+
 pub fn localized(language: &str, fr: &str, en: &str) -> String {
     let labels = LABELS.read().unwrap();
     let mut lang = language;
@@ -27,7 +34,7 @@ pub fn localized(language: &str, fr: &str, en: &str) -> String {
         if let Some(translated) = labels.entries.get(en) {
             return translated.clone();
         }
-        if lang != "es" && !labels.base.is_empty() {
+        if !matches!(lang, "es" | "fr") && !labels.base.is_empty() {
             lang = &labels.base;
         }
     }
@@ -54,6 +61,19 @@ pub fn ui_language(locale: &str) -> String {
 fn spanish(en: &str) -> &str {
     match en {
         "Languages" => "Idiomas",
+        "Game language" => "Idioma del juego",
+        "fallback" => "alternativo",
+        "Saved language unavailable" => "El idioma guardado no está disponible",
+        "Environment override" => "Configurado por el entorno",
+        "ARCANUM_UI_LANGUAGE controls the language." => "ARCANUM_UI_LANGUAGE controla el idioma.",
+        "Download & select" => "Descargar y elegir",
+        "Manage languages…" => "Gestionar idiomas…",
+        "Downloading language…" => "Descargando el idioma…",
+        "Cancelling language change…" => "Cancelando el cambio de idioma…",
+        "Language selected" => "Idioma seleccionado",
+        "Language change cancelled" => "Cambio de idioma cancelado",
+        "Language change failed" => "Error al cambiar el idioma",
+        "Cancel" => "Cancelar",
         "Select" => "Elegir",
         "Automatic" => "Automático",
         "Disabled" => "Desactivado",
@@ -130,6 +150,18 @@ fn spanish(en: &str) -> &str {
         "News" => "Noticias",
         "Feedbacks" => "Opiniones",
         "Send" => "Enviar",
+        "Email for replies (optional)" => {
+            "Correo para respuestas (opcional)"
+        }
+        "Enter a valid email address or leave it blank." => {
+            "Escribe un correo válido o deja el campo vacío."
+        }
+        "Clicking Send emails your message and launcher version to the Arcanum Renaissance developer through Amazon Web Services. If you enter an email address, the developer can reply to it. Your message and any address you provide are kept only in the developer’s mailbox." => {
+            "Al pulsar Enviar, se envían tu mensaje y la versión del lanzador al desarrollador de Arcanum Renaissance a través de Amazon Web Services. Si indicas tu correo, el desarrollador podrá responderte. El mensaje y la dirección que facilites se conservan solo en su buzón."
+        }
+        "Keep personal information out of the message. No logs, saves or computer identifiers are attached. The connection requires your IP address, but the feedback service does not record it in application logs." => {
+            "No incluyas datos personales en el mensaje. No se adjuntan registros, partidas ni identificadores del equipo. La conexión requiere tu dirección IP, pero el servicio no la guarda en sus registros de aplicación."
+        }
         "Privacy" => "Privacidad",
         "You like it? Star it on GitHub!" => "¿Te gusta? ¡Dale una estrella en GitHub!",
         "Older releases on GitHub" => "Versiones anteriores en GitHub",
@@ -159,7 +191,10 @@ pub fn status_text(v: &View, language: &str) -> String {
             "Vérification de l'UAP et des Hotfixes…",
             "Checking UAP and Hotfixes…",
         ),
-        Phase::Awaiting(_) => tr(
+        Phase::FrenchPackChoice(true) => "Installation du pack français…".into(),
+        Phase::FrenchPackChoice(false) => "Enregistrement du choix…".into(),
+        Phase::FrenchPackFailed => "Le jeu reste en anglais.".into(),
+        Phase::OfferFrenchPack | Phase::Awaiting(_) => tr(
             "Installation facultative : choisissez une option.",
             "Optional installation: choose an option.",
         ),
@@ -263,6 +298,11 @@ mod tests {
             ("en_ES", "en"),
             ("et", "en"),
             ("fr_CA", "fr"),
+            ("fr-BE", "fr"),
+            ("fr_CH.UTF-8", "fr"),
+            ("fr-FR", "fr"),
+            ("fr-SN", "fr"),
+            ("en-FR", "en"),
             ("C", "en"),
         ] {
             assert_eq!(ui_language(locale), want, "{locale}");

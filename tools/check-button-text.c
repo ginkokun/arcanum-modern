@@ -16,6 +16,11 @@
 #endif
 #include <tig/tig.h>
 #include "game/descriptions.h"
+#include "game/ai.h"
+#include "game/tile.h"
+#include "game/trap.h"
+#include "game/obj_pool.h"
+#include "game/spell.h"
 #include "game/gamelib.h"
 #include "game/gsound.h"
 #include "game/highres_config.h"
@@ -135,7 +140,7 @@ static void check_party_hints(void)
         text_scale=scales[s];capture_frame(NULL);assert(party_count>0);
         assert(control_symbol((SDL_FRect){0,0,22,22},"=",true,false));
         assert(control_symbol((SDL_FRect){0,0,22,22},"/",true,false));
-        SDL_FRect card=party_rect(0);
+        SDL_FRect card=party_rect(1);
         SDL_WarpMouseInWindow(window,sizes[size][0]/2,sizes[size][1]/2);
         char name[80];snprintf(name,sizeof(name),"party-idle-%dx%d-%d",sizes[size][0],sizes[size][1],scales[s]);
         capture_frame(name);
@@ -150,9 +155,9 @@ static void check_party_hints(void)
         capture_frame(name);assert(!*button_overflow_hint);
         click_action(2600);assert(!modern_party_detached(party_members[0]));
         /* A truncated name already has the complete party tooltip. */
-        for(int row=0;row<party_rows() && row<party_count;row++) {
+        for(int row=0;row<party_companion_rows() && row<party_count;row++) {
             char label[1024];object_examine(party_members[row],player_get_local_pc_obj(),label);
-            if(text_measure(0,game_text(label))>party_rect(row).w-14){card=party_rect(row);break;}
+            if(text_measure(0,game_text(label))>party_rect(row+1).w-14){card=party_rect(row+1);break;}
         }
         SDL_WarpMouseInWindow(window,(card.x+card.w/2)*sizes[size][0]/canvas_w,
             (card.y+56+text_line_height()/2)*sizes[size][1]/canvas_h);
@@ -263,8 +268,15 @@ static void check_stat_colors(void)
     puts("PASS: external bonuses/penalties, innate effects excluded, cancellation/removal, companion sheet, 75-150%");
 }
 
+#include "check-expert-ai.inc"
+#include "check-barter.inc"
+
 static void create_party_fixture(void)
 {
+    if(SDL_getenv("ARCANUM_CHECK_EXPERT_COMBAT")) {
+        create_expert_fixture();
+        return;
+    }
     /* English installations need their own objects, not a French UAP save. */
     assert(map_preprocess_mobile("ShopMap"));
     assert(map_open("maps\\ShopMap","party-hint-fixture",false));
@@ -356,6 +368,7 @@ static void check_confirmation(void)
     assert(SDL_SetWindowSize(window,1600,900));
     button_scale=text_scale=100;
     capture_frame("confirmation-world");
+    expert_checked=true;expert_invite=false;
     tutorial_checked=true;tutorial_invite=false;
     mainmenu_ui_start(MM_TYPE_IN_PLAY);
     capture_frame("confirmation-pause");
@@ -465,6 +478,10 @@ int main(int argc,char** argv)
     int64_t pc=player_get_local_pc_obj();object_flags_unset(pc,OF_OFF);
     location_origin_set(obj_field_int64_get(pc,OBJ_F_LOCATION));iso_interface_refresh();
 
+    if(SDL_getenv("ARCANUM_CHECK_EXPERT_COMBAT")){check_expert_combat(pc);return 0;}
+    if(SDL_getenv("ARCANUM_CHECK_EXPERT")){check_expert_invitation();return 0;}
+    expert_checked=true;expert_invite=false;
+    if(SDL_getenv("ARCANUM_CHECK_BARTER")){check_barter(pc);return 0;}
     if(SDL_getenv("ARCANUM_CHECK_TUTORIAL_GAMEPAD")){check_tutorial_gamepad();return 0;}
     if(SDL_getenv("ARCANUM_CHECK_WORLD_EDGES")){check_world_edges();return 0;}
     if(SDL_getenv("ARCANUM_CHECK_CONFIRMATION")){check_confirmation();return 0;}
@@ -477,7 +494,7 @@ int main(int argc,char** argv)
     if(SDL_getenv("ARCANUM_CHECK_COMBAT_HINTS")){check_combat_hints();return 0;}
     if(SDL_getenv("ARCANUM_CHECK_STAT_COLORS")){check_stat_colors();return 0;}
     if(SDL_getenv("ARCANUM_CHECK_PROGRESSION")){check_progression();return 0;}
-    if(SDL_getenv("ARCANUM_CHECK_TUTORIAL_PORTRAIT")){check_tutorial_portrait(pc);return 0;}
+    if(SDL_getenv("ARCANUM_CHECK_TUTORIAL_PORTRAIT")){check_tutorial_portrait(pc,argc==4 && !strcmp(argv[3],"--party-fixture"));return 0;}
     if(SDL_getenv("ARCANUM_CHECK_MAINTAINED_SCROLL")){check_maintained_scroll(pc);return 0;}
 
 
@@ -579,7 +596,8 @@ int main(int argc,char** argv)
     logbook_ui_open(pc);capture_frame("journal-800x600-150");logbook_ui_close();
     assert(inven_ui_create(pc,OBJ_HANDLE_NULL,INVEN_UI_MODE_INVENTORY));
     capture_frame("inventory-800x600-150");inven_ui_destroy();
-    /* Skip the optional first-run invitation in the disposable fixture. */
+    /* Skip the optional first-run invitations in the disposable fixture. */
+    expert_checked=true;expert_invite=false;
     tutorial_checked=true;tutorial_invite=false;
     mainmenu_ui_start(MM_TYPE_DEFAULT);
     mainmenu_ui_close(false);

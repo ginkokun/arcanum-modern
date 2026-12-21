@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 
@@ -82,7 +83,7 @@ static bool obj_handle_is_valid(int64_t o){assert(o);return valid;}
 static bool item_is_identified(int64_t o){assert(o);return identified;}
 static bool modern_ui_enabled(void){return enabled;}
 static const char* gamelib_current_module_name_get(void){return module;}
-static const char* tr(const char* fr,const char* en){return french?fr:en;}
+static const char* ui_translation_for(const char* fr,const char* en,bool aid){(void)aid;return french?fr:en;}
 static const char* label(int n){assert(n>=0);return missing_label?NULL:"Libell\xe9";}
 #define stat_name label
 #define basic_skill_name label
@@ -107,7 +108,7 @@ int main(void){
         assert(aid_entry(e->id)==e);
         for(int lang=0;lang<2;lang++){
             french=lang==1;
-            assert(aid_expand(tr(e->fr,e->en),utf8,sizeof(utf8)));
+            assert(aid_expand(aid_translation(e),utf8,sizeof(utf8)));
             assert(!strchr(utf8,'@'));
             to_game(utf8,out,sizeof(out));from_game(out,roundtrip,sizeof(roundtrip));
             assert(!strcmp(utf8,roundtrip)); /* accents, apostrophes, multiplication */
@@ -158,6 +159,6 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='arcanum-aid-test-') as directory:
     p = Path(directory)
     (p/'test.c').write_text(code)
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
-                    '-I'+str(UI), str(p/'test.c'), '-o', str(p/'test')], check=True)
+    subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c17', '-Wall', '-Wextra', '-Werror',
+                    '-I'+str(UI), '-I'+str(ROOT/'source/src'), str(p/'test.c'), '-o', str(p/'test')], check=True)
     subprocess.run([str(p/'test')], check=True)

@@ -1,6 +1,7 @@
 """Exercise the real SDL launcher renderer without a desktop session."""
 import argparse
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,6 +9,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('renderer', type=Path)
+parser.add_argument('--font', type=Path, default=ROOT/'game/modern-ui/Book.ttf')
+parser.add_argument('--background', type=Path, default=ROOT/'tools/launcher/assets/background.png')
 args = parser.parse_args()
 with tempfile.TemporaryDirectory(prefix='renaissance-ui-test-') as directory:
     state = Path(directory)/'state.txt'
@@ -21,21 +24,194 @@ with tempfile.TemporaryDirectory(prefix='renaissance-ui-test-') as directory:
         locale = {'en': 0, 'fr': 1, 'es': 2}[language]
         state.write_text(f'64 true true true {offer} 0 0 0 {locale}\n'+status+'\nVersion: 2.0.1\nRELEASE NOTES · v2.0.2\n'+play+'\n'+auto+'\n'
                          + ('Portraits personnalisés, compétences et antécédents. A long release note wraps across the panel.\n'*25), encoding='utf-8')
-        subprocess.run([str(args.renderer.resolve()), str(state), str(ROOT/'tools/launcher/assets/background.png'),
-                        str(ROOT/'game/modern-ui/Book.ttf'), '--check-render'], check=True,
+        subprocess.run([str(args.renderer.resolve()), str(state), str(args.background.resolve()),
+                        str(args.font.resolve()), '--check-render'], check=True,
                        env=dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'))
         print('PASS:', language, 'launcher rendering')
     for language, action in enumerate(("Install", "Installer", "Actualizar")):
         state.write_text(f'100 false true true 0 2 0 0 {language}\nReady\nVersion 2.5.0\n{action}\nPlay\nLaunch automatically\n'
                          '3 / 3    Español    ·    Activo: es (auto)\nInstalado 1.0.0 · Disponible 1.1.0\n'
                          'Para importar, coloca el ZIP en modern-ui/language-packs/', encoding='utf-8')
-        subprocess.run([str(args.renderer.resolve()), str(state), str(ROOT/'tools/launcher/assets/background.png'),
-                        str(ROOT/'game/modern-ui/Book.ttf'), '--check-render'], check=True,
+        subprocess.run([str(args.renderer.resolve()), str(state), str(args.background.resolve()),
+                        str(args.font.resolve()), '--check-render'], check=True,
                        env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'))
-    for french in (0, 1):
-        state.write_text(f'100 false true true 0 1 1 0 {french}\nReady\nVersion: 2.2.0\nFeedbacks\nPlay\nLaunch automatically\n'
-                         + ('10–2000 caractères. Message et version envoyés au développeur.' if french else '10–2000 characters. Message and version sent to the developer.'), encoding='utf-8')
-        subprocess.run([str(args.renderer.resolve()), str(state), str(ROOT/'tools/launcher/assets/background.png'),
-                        str(ROOT/'game/modern-ui/Book.ttf'), '--check-render'], check=True,
-                       env=dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'))
-        print('PASS: feedback tab', 'fr' if french else 'en')
+    for language, label, status in (
+        (0, 'Email for replies (optional)', '10–2000 characters. Message and version sent to the developer.'),
+        (1, 'E-mail pour la réponse (facultatif)', '10–2000 caractères. Message et version envoyés au développeur.'),
+        (2, 'Correo para respuestas (opcional)', 'De 10 a 2000 caracteres. Se enviarán el mensaje y la versión al desarrollador.'),
+        (0, 'Пошта для відповіді (необов’язково)', 'Введіть дійсну адресу електронної пошти або залиште поле порожнім.'),
+    ):
+        state.write_text(f'100 false true true 0 1 1 0 {language}\nReady\nVersion: 2.2.0\nFeedbacks\nPlay\nLaunch automatically\n'
+                         f'{status}\n{label}', encoding='utf-8')
+        output = subprocess.check_output(
+            [str(args.renderer.resolve()), str(state), str(args.background.resolve()),
+             str(args.font.resolve()), '--check-feedback'],
+            env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+            text=True,
+        )
+        message = 'feedback:' + 'Test: café\nLine two'.encode().hex()
+        assert output.splitlines()[:-1] == [message, message + ':' + b'me+test@example.org'.hex()], output
+        print('PASS: optional email, keyboard and pointer input, held submit', label)
+    def glyph_frame(label):
+        # Exercise button centering, status centering and word wrapping in notes.
+        state.write_text(f'100 false true true 0 0 0 0 0\n{label}\nVersion 2.5.0\nNotes\n{label}\nAutomatic\n{label} {label}\n', encoding='utf-8')
+        output = subprocess.check_output(
+            [str(args.renderer.resolve()), str(state), str(args.background.resolve()),
+             str(args.font.resolve()), '--check-render'],
+            env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+            text=True,
+        )
+        pixels, advance = output.strip().rsplit(', status width ', 1)
+        return pixels, float(advance)
+
+    fallback = glyph_frame('?')
+    for letter in 'ČčĎďĚěŇňŘřŠšŤťŮůŽžĄąĆćĘęŁłŃńŚśŹźŻżſ':
+        assert glyph_frame(letter)[0] != fallback[0], f'{letter} rendered as the fallback glyph'
+    assert glyph_frame('ƀ') == fallback  # The first code point beyond Latin Extended-A.
+    for word, missing in (('Čeština', '?e?tina'), ('Łódź', '?ód?')):
+        frame, width = glyph_frame(word)
+        missing_frame, missing_width = glyph_frame(missing)
+        assert frame != missing_frame, (word, 'paint')
+        assert width != missing_width, (word, 'measure')
+
+    picker_state = state.with_suffix('.txt.language')
+
+    def language_caption_frame(label):
+        state.write_text('100 false true true 0 0 0 0 0\nReady\nVersion 2.6.2\nNews\nPlay\nAutomatic\nNotes',
+                         encoding='utf-8')
+        picker_state.write_text(f'1 0\nGame language: {label}\n\nCancel', encoding='utf-8')
+        return subprocess.check_output(
+            [str(args.renderer.resolve()), str(state), str(args.background.resolve()),
+             str(args.font.resolve()), '--check-render'],
+            env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+        )
+
+    for label, missing in (('Čeština', '?e?tina'), ('Łódź', '?ód?')):
+        assert language_caption_frame(label) != language_caption_frame(missing), label
+    picker_state.unlink()
+    print('PASS: Czech/Polish Latin Extended-A measures and paints in the Game language caption')
+
+    for letter in 'ЯяЁёҐґЄєІіЇї':
+        assert glyph_frame(letter)[0] != fallback[0], f'{letter} rendered as the fallback glyph'
+    assert glyph_frame('🐈') == fallback
+    for word in ('Русский', 'Українська'):
+        frame, width = glyph_frame(word)
+        missing_frame, missing_width = glyph_frame('?' * len(word))
+        assert frame != missing_frame, (word, 'paint')
+        assert width != missing_width, (word, 'measure')
+    print('PASS: Russian and Ukrainian glyphs measure and paint, and unsupported text falls back')
+    state.write_text(
+        '100 false true true 0 3 0 0 0\nReady\nVersion 2.5.2\nChoose game language\nPlay\nLaunch automatically\n'
+        'pick:local:auto\tAutomatic\npick:local:off\tDisabled\npick:download:ru\tРусский · Download & select\n'
+        'pick:local:uk\t* Українська\nlanguage\tManage languages…',
+        encoding='utf-8',
+    )
+    state.with_suffix('.txt.language').write_text(
+        '1 0\nGame language: Українська\n\nCancel', encoding='utf-8',
+    )
+    output = subprocess.check_output(
+        [str(args.renderer.resolve()), str(state), str(args.background.resolve()),
+         str(args.font.resolve()), '--check-picker'],
+        env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+        text=True,
+    )
+    assert output.splitlines()[1:] == ['game-language', 'pick:local:uk', 'pick:download:ru', 'close-picker', 'cancel-picker'], output
+    print('PASS: game language dropdown keyboard choice, pointer choice, dismissal and held activation')
+
+    # Captions and the dynamic action/status lines are sent in one generation.
+    # Keep the latter byte-identical across RU/UK to test label-only switches.
+    fixed_labels = ['News', 'Feedbacks', 'Remove', 'Refresh',
+                    'Older releases on GitHub', 'Send', 'Privacy', 'You like it? Star it on GitHub!']
+    labels = {
+        'ru': ['Новости', 'Отклики', 'Удалить', 'Обновить список',
+               'Прежние выпуски', 'Отправить', 'Личные данные', 'Поставить звезду'],
+        'uk': ['Новини', 'Відгуки', 'Видалити', 'Оновити список',
+               'Попередні випуски', 'Надіслати', 'Особисті дані', 'Поставити зірку'],
+    }
+    realizations = {}
+
+    def scene(mode, code=0, suffix=''):
+        return (f'100 false true true 0 {mode} 1 0 {code}{suffix}\nГотово\nVersion 2.5.2\n'
+                'Вибрати\nГрати\nAutomatic\nAn ordinary line\nAnd its continuation.')
+
+    def extension(captions):
+        return '\tlabels-v1\t' + '\t'.join(captions)
+
+    def store_scene(name, data):
+        file = Path(directory)/(name + '.txt')
+        file.write_text(data, encoding='utf-8')
+        realizations[name] = file
+
+    shown = {0: [0, 1, 4], 1: [0, 1, 5, 6, 7], 2: [0, 1, 2, 3]}
+    for mode, visible in shown.items():
+        store_scene(f'legacy-{mode}', scene(mode))
+        store_scene(f'en-{mode}', scene(mode, suffix=extension(fixed_labels)))
+        for locale, captions in labels.items():
+            store_scene(f'{locale}-{mode}', scene(mode, suffix=extension(captions)))
+            for index in visible:
+                alternatives = captions.copy()
+                alternatives[index] = fixed_labels[index]
+                store_scene(f'{locale}-{mode}-{index}', scene(mode, suffix=extension(alternatives)))
+
+    store_scene('empty-uk', scene(2, suffix=extension([''] + labels['uk'][1:])))
+    store_scene('expected-empty-uk', scene(2, suffix=extension([fixed_labels[0]] + labels['uk'][1:])))
+    store_scene('future', scene(2, suffix=extension(labels['uk']).replace('labels-v1', 'labels-v2')))
+    store_scene('partial', scene(2, suffix=extension(labels['uk'][:-1])))
+    store_scene('excess', scene(2, suffix=extension(labels['uk'] + ['Extra'])))
+    store_scene('legacy-es', scene(2, code=2))
+    store_scene('partial-es', scene(2, code=2, suffix=extension(labels['uk'][:-1])))
+    store_scene('truncated-state', '100 false true true 0 2 1 0 0\tlabels-v1\tOnly one line')
+
+    def check_frames_sequence(names):
+        files = [str(realizations[n]) for n in names]
+        output = subprocess.check_output(
+            [str(args.renderer.resolve()), files[0], str(args.background.resolve()), str(args.font.resolve()),
+             '--check-label-states', *files[1:]], text=True,
+            env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+        )
+        lines = output.splitlines()
+        assert len(lines) == len(files), output
+        return lines
+
+    order = list(realizations)
+    # Reject invalid whole state without using pointers into the discarded buffer.
+    order.remove('truncated-state')
+    order.insert(order.index('uk-2') + 1, 'truncated-state')
+    pixels = dict(zip(order, check_frames_sequence(order)))
+    for mode, visible in shown.items():
+        assert pixels[f'en-{mode}'] == pixels[f'legacy-{mode}']
+        assert pixels[f'ru-{mode}'] != pixels[f'uk-{mode}']
+        for locale in labels:
+            assert pixels[f'{locale}-{mode}'] != pixels[f'legacy-{mode}']
+            for index in visible:
+                assert pixels[f'{locale}-{mode}-{index}'] != pixels[f'{locale}-{mode}'], (locale, mode, index)
+
+    assert pixels['truncated-state'] == pixels['uk-2']
+    assert pixels['empty-uk'] == pixels['expected-empty-uk']
+    assert pixels['legacy-es'] == pixels['partial-es'] != pixels['legacy-2']
+    for fallback in ('future', 'partial', 'excess'):
+        assert pixels[fallback] == pixels['legacy-2']
+    switched = check_frames_sequence(['legacy-2', 'ru-2', 'uk-2', 'legacy-2', 'ru-2', 'future'])
+    assert switched == [pixels[n] for n in ('legacy-2', 'ru-2', 'uk-2', 'legacy-2', 'ru-2', 'legacy-2')]
+    print('PASS: all stock captions paint in RU/UK; one-process switches, legacy and incomplete metadata')
+
+    # This regular translation measures 152.89 logical pixels in the shipped
+    # font, just over the 150 px Privacy control. No characters may be clipped.
+    long_labels = fixed_labels.copy()
+    long_labels[6] = 'Условия приватности'
+    store_scene('long-privacy', scene(1, suffix=extension(long_labels)))
+    files = [str(realizations[n]) for n in ('legacy-1', 'long-privacy')]
+    output = subprocess.check_output(
+        [str(args.renderer.resolve()), files[0], str(args.background.resolve()), str(args.font.resolve()),
+         '--check-label-fit', files[1]], text=True,
+        env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+    ).splitlines()
+    assert len(output) == 2, output
+    pattern = r'privacy ([\d.]+) fitted ([\d.]+) guard ([a-f0-9]+)$'
+    stock, translated = (re.search(pattern, line).groups() for line in output)
+    assert stock[0] == stock[1], stock
+    assert 150 < float(translated[0]) < 160, translated
+    assert 130 < float(translated[1]) <= 138, translated
+    assert stock[2] == translated[2], output  # real readbacks: borders and neighbors are unchanged
+    assert output[0].split('),')[0] != output[1].split('),')[0], output
+    print('PASS: long Cyrillic Privacy caption fits; button border, neighbors and click target stay intact')

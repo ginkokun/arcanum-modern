@@ -76,6 +76,8 @@ set(SRCS
     "src/game/a_name.c"
     "src/game/a_name.h"
     "src/game/ai.c"
+    "src/game/modern_combat_ai.c"
+    "src/game/modern_combat_ai.h"
     "src/game/ai.h"
     "src/game/anim_private.c"
     "src/game/anim_private.h"
@@ -460,6 +462,7 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 add_executable(check-name-input EXCLUDE_FROM_ALL "../tools/check-name-input.c")
+target_include_directories(check-name-input PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(check-name-input PRIVATE ${TIG_LIBRARY})
 # Native housing checks operate only on a marked disposable game copy.
 set(HOUSE_CHECK_SRCS ${SRCS})

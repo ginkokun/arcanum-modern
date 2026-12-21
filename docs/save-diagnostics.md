@@ -75,6 +75,36 @@ but its old entries have no timestamps. File modification time only dates the
 last write; it cannot timestamp every entry. Prefer the new event journal for
 correlation. Ordinary SDL/TIG debug output is not automatically a persistent log.
 
+The legacy sector log and `ArcanumModern/world-updates/errors.log` each
+keep an active segment of at most 1 MiB and one `.previous.log` segment.
+They rotate before appending a line that would cross the limit. A pre-existing
+oversized log is retained as the first previous segment after upgrade. If the
+diagnostic cannot be written or rotated, normal game logic continues. A
+failed rotation keeps both segments and skips that disk entry. The existing
+debug messages are unchanged. Paths remain relative to the game working
+directory, including on iOS. `Save/WorldUpdates/updates.log` is
+not affected.
+
+## Reasons for refusing a load
+
+`load_refused` records a reader's existing decision to refuse a load. Its
+`detail` contains a fixed `<file name>:<code>`, never an absolute path,
+slot, save title, or saved value. For example:
+`event=load_refused detail=modern-party.dat:truncated phase=extra_load sector_failed=0`.
+
+| Code | Evidence at the reader |
+| --- | --- |
+| `unreadable` | A required read was short and the open stream reports an I/O error. |
+| `truncated` | A required read was short and the open stream reports EOF without an I/O error. |
+| `version` | The version was read in full but is unsupported. |
+| `content` | An existing semantic check refused the data. |
+
+This covers the hotkey, party, and required shared-turn sidecar data in
+`modern-hotkeys.dat`, `modern-party.dat`, and `modern-turns.dat`. An
+unsuccessful optional open or a short read without either stream flag does
+not identify a cause. Ordinary absence of an optional file or field stays
+silent.
+
 ## Crash reports are separate
 
 On Windows, `ArcanumModern/game-process.log` records the engine executable's
@@ -126,3 +156,23 @@ For companion-menu animation stops, see [follower diagnostics](follower-diagnost
 For hit outcomes, critical misses, protective shields and measured HP changes,
 see [combat diagnostics](combat-diagnostics.md). These use a separate bounded
 journal; older save/crash reports do not contain per-hit evidence.
+
+## XPR1 settings recovery
+
+`load_finalize_recovery` with detail `progression_xpr1` means the native
+progression prefix and awards loaded and the complete 16-byte XPR1 block
+had the right tag but invalid cap, XP rate or fractional XP. The load
+keeps the awards and encounter grace and resets all three values together
+to uncapped, 100%, and zero fractional XP. The player is warned after
+successful load, in the game's text encoding, instead of the usual load
+confirmation, and can adjust their campaign in Options > Game. The warning
+belongs to that load only: loading a healthy campaign or starting a new game
+clears it, while a failed load leaves it as it was.
+
+This is not archive repair. A partial/extra/mistagged tail, rejected award
+or I/O error remains a failed load with the progression diagnostic.
+Existing optional-member absence still uses the legacy lookup/defaults and
+is not recorded as recovery. The recovery itself does not rewrite the
+archive or the restored working sidecar; a later deliberate or automatic
+save writes the same valid v1 layout. As before, quick-save or autosave
+rotation may replace its own slot when it publishes a later save.

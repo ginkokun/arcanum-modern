@@ -33,6 +33,7 @@ bool modern_spell_stop(int64_t actor, int id);
 /* Runtime HP changes only; presentation never modifies health. */
 void modern_health_change(int64_t actor,int old_damage,int new_damage);
 void modern_health_reset(void);
+size_t modern_ui_classic_trim_offset(const char* text, size_t length);
 bool modern_ui_init(void);
 bool modern_ui_prepare_maps(const char* executable);
 #ifdef ARC_BENCH_SCENARIO_LINUX
@@ -57,6 +58,9 @@ bool modern_ui_open_selector(bool spells);
 const char* modern_written_text(void);
 void modern_written_sync(bool enabled);
 bool modern_written_is_book(void);
+bool modern_written_has_long_text(void);
+enum { MODERN_WRITTEN_TELEGRAM_BODY = 11 };
+const char* modern_written_body_fragment(int index);
 int modern_written_kind(void);
 int modern_written_paragraph_count(void);
 const char* modern_written_heading(int index);
@@ -64,6 +68,7 @@ const char* modern_written_book_paragraph(int index,bool* centered,int* font);
 bool modern_camera_key(int scancode);
 bool modern_follow_camera_active(void);
 void modern_follow_camera_tick(void);
+void modern_follow_actor_render_offset(int64_t obj, int* dx, int* dy);
 void modern_free_camera_keep_visible(int64_t actor);
 void modern_item_spell_activate(int64_t actor,int64_t item,int spell);
 bool modern_hotkey_assign(int index,int type,int data,int64_t item_obj);
@@ -79,7 +84,8 @@ typedef struct ModernCharacter {
     int portrait, index, count, description_kind;
     bool editable, gender_editable;
     char name[64];
-    const char *gender, *race, *background, *description;
+    const char *gender, *race, *description;
+    const char* background_text; // Loaded MES record: name, newline, body.
 } ModernCharacter;
 bool modern_mainmenu_character(ModernCharacter* character, int description);
 void modern_mainmenu_gender(int direction);
@@ -97,6 +103,7 @@ const char* modern_mainmenu_save_name(int index);
 void modern_mainmenu_save_select(int index);
 const char* modern_mainmenu_save_description(void);
 void modern_mainmenu_save_description_set(const char* name);
+bool modern_mainmenu_save_name_is_manual(void);
 struct GameSaveInfo;
 const struct GameSaveInfo* modern_mainmenu_save_info(void);
 const char* modern_mainmenu_save_location(void);
@@ -113,7 +120,15 @@ int modern_logbook_entry(int index, char* text, size_t capacity);
 const char* modern_logbook_state_label(int state);
 const char* modern_logbook_tab_label(int tab);
 const char* modern_ui_translate(const char* fr,const char* en);
+/* Warning after a load restored default progression rules, in the game's encoding. */
+const char* modern_ui_progression_recovered_notice(char* buffer,size_t capacity);
 bool modern_ui_item_description(int64_t object,char* result,size_t capacity);
+/* Floating text: the classic font selects a glyph per byte. Returns the text
+ * to give it, or NULL when only the native face can show this UTF-8 line. */
+const char* modern_ui_bitmap_text(const char* text,char* buffer,size_t capacity);
+struct TigVideoBuffer;
+int modern_ui_floating_text(struct TigVideoBuffer* video_buffer,const char* text,
+    int x,int y,int width,int glyph_height,uint32_t color,int* drawn_width);
 void modern_intgame_hud_hide(bool hide);
 void modern_intgame_action(int action);
 void modern_intgame_gamepad_point(int x,int y);
@@ -174,13 +189,19 @@ void modern_charedit_scheme_select(int index);
 typedef struct ModernInventory {
     int mode, scroll, rows;
     int64_t pc, target, owner;
-    bool paperdoll, target_paperdoll, drop, use, gamble, transfer_all;
+    bool paperdoll, target_paperdoll, drop, use, gamble, transfer_all, merchant, sellable;
     int drop_x, drop_y, use_x, use_y, gamble_x, gamble_y;
     const char* feedback;
 } ModernInventory;
 bool modern_inventory_state(ModernInventory* state);
+typedef enum ModernSaleStatus {
+    SALE_UNFILTERED, SALE_REFUSED, SALE_ACCEPTED, SALE_SHORT_ON_GOLD
+} ModernSaleStatus;
+ModernSaleStatus modern_inventory_sale_status(int64_t item);
+void modern_inventory_toggle_sales(void);
 int64_t modern_inventory_at(int x,int y);
 void modern_inventory_mouse(int x,int y,int event);
+bool modern_inventory_gamepad_equip(int64_t item);
 void modern_inventory_gamepad_activate(int x,int y,bool secondary);
 void modern_inventory_action(int action);
 void modern_inventory_scroll(int direction);

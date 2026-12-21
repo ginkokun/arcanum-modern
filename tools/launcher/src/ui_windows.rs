@@ -15,7 +15,7 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{DRAWITEMSTRUCT, EM_SETLIMITTEXT, EM_SETMARGINS},
-        Input::KeyboardAndMouse::EnableWindow,
+        Input::KeyboardAndMouse::{EnableWindow, VK_RETURN},
         Shell::ShellExecuteW,
         WindowsAndMessaging::*,
     },
@@ -30,11 +30,13 @@ const NEWS: i32 = 106;
 const FEEDBACK: i32 = 107;
 const EDIT: i32 = 108;
 const SEND: i32 = 109;
+const EMAIL: i32 = 110;
 const PRIVACY: i32 = 111;
 const STATUS: i32 = 112;
 const GITHUB: i32 = 113;
 const RELEASES: i32 = 114;
 const PACK: i32 = 115;
+const EMAIL_LABEL: i32 = 120;
 const PACK_ACTIONS: [&str; 5] = ["previous", "next", "apply", "remove", "refresh"];
 const GOLD: u32 = 0x9fcef1;
 const MUTED: u32 = 0x83999e;
@@ -79,6 +81,7 @@ struct Window {
     ui: RefCell<Controls>,
     labels: RefCell<HashMap<i32, String>>,
     launch: Cell<bool>,
+    picker_in_progress: Cell<bool>,
 }
 
 // A Win32 call can synchronously re-enter the window procedure. Keep the
@@ -139,9 +142,14 @@ impl Window {
         button(RELEASES, 82, 489, 736, 26)?;
         button(NEWS, 82, 303, 130, 30)?;
         button(FEEDBACK, 222, 303, 140, 30)?;
-        let feedback = create(EDIT, "EDIT", edit | ES_WANTRETURN as u32, 82, 343, 736, 102)?;
+        let feedback = create(EDIT, "EDIT", edit | ES_WANTRETURN as u32, 82, 343, 736, 78)?;
         SendMessageW(feedback, EM_SETLIMITTEXT, 4000, 0);
-        create(STATUS, "STATIC", 0, 82, 449, 736, 38)?;
+        create(EMAIL_LABEL, "STATIC", 0, 82, 430, 310, 24)?;
+        let email = create(
+            EMAIL, "EDIT", WS_TABSTOP | ES_AUTOHSCROLL as u32, 400, 427, 418, 26,
+        )?;
+        SendMessageW(email, EM_SETLIMITTEXT, 1024, 0);
+        create(STATUS, "STATIC", 0, 82, 458, 736, 28)?;
         button(PRIVACY, 82, 489, 150, 26)?;
         button(GITHUB, 244, 489, 350, 26)?;
         button(SEND, 608, 489, 210, 26)?;
@@ -164,7 +172,7 @@ impl Window {
             self.ui.borrow().prefs.auto_play as usize,
             0,
         );
-        button(LANGUAGE, 669, 33, 148, 28)?;
+        button(LANGUAGE, 486, 33, 331, 28)?;
         for (i, (x, w)) in [(82, 61), (151, 61), (220, 202), (430, 162), (600, 218)]
             .into_iter()
             .enumerate()
@@ -183,12 +191,15 @@ impl Window {
                 "Lancer le jeu automatiquement",
                 "Launch the game automatically",
             ),
-            LANGUAGE => ui.tr("Langues", "Languages"),
+            LANGUAGE if v.pack.picker_pending => ui.tr("Annuler", "Cancel"),
+            LANGUAGE if !v.pack.picker_title.is_empty() => v.pack.picker_title.clone(),
+            LANGUAGE => ui.tr("Langue du jeu", "Game language"),
             NOTES if v.pack.open => v.pack.text.clone(),
             NOTES => v.notes(lang),
             INSTALL => v.secondary_label(lang),
             NEWS => ui.tr("Actualités", "News"),
             FEEDBACK => ui.tr("Feedbacks", "Feedbacks"),
+            EMAIL_LABEL => ui.email_label(),
             SEND => ui.tr("Envoyer", "Send"),
             PRIVACY => ui.tr("Confidentialité", "Privacy"),
             STATUS => ui.feedback_label(),
@@ -220,8 +231,8 @@ impl Window {
         let ui = self.ui.borrow();
         let v = &ui.view;
         // Don't reset the scroll position or replace the player's draft.
-        for id in PLAY..=119 {
-            if id == EDIT || id == 110 {
+        for id in PLAY..=EMAIL_LABEL {
+            if id == EDIT || id == EMAIL {
                 continue;
             }
             let label = Self::label(&ui, id);
@@ -240,17 +251,56 @@ impl Window {
         };
         visible(NOTES, !ui.feedback);
         visible(RELEASES, !ui.feedback && !v.pack.open);
-        for id in [EDIT, SEND, PRIVACY, GITHUB, STATUS] {
+        for id in [EDIT, EMAIL_LABEL, EMAIL, SEND, PRIVACY, GITHUB, STATUS] {
             visible(id, ui.feedback);
         }
         for id in PACK..=119 {
             visible(id, v.pack.open);
         }
-        visible(AUTO, v.phase.offer().is_none());
-        visible(INSTALL, v.phase.offer().is_some());
+        visible(AUTO, !v.phase.has_offer());
+        visible(INSTALL, v.phase.has_offer());
         EnableWindow(self.control(PLAY), (!v.busy() && !v.phase.fatal()) as i32);
         EnableWindow(self.control(SEND), ui.can_send() as i32);
+        EnableWindow(self.control(LANGUAGE), (v.pack.picker_pending
+            || (v.ready && !v.busy() && !v.phase.has_offer() && !v.phase.fatal() && !ui.app.preview)) as i32);
         InvalidateRect(self.hwnd, null(), 0);
+        let popup = (v.pack.picker_open && !v.pack.working && !self.picker_in_progress.get())
+            .then(|| (v.pack.picker_choices.clone(), v.pack.picker_selected.clone()));
+        drop(ui);
+        if let Some((choices, selected)) = popup {
+            self.language_popup(&choices, &selected);
+        }
+    }
+
+    unsafe fn language_popup(&self, choices: &[crate::packs::LanguageChoice], selected: &str) {
+        self.picker_in_progress.set(true);
+        let menu = CreatePopupMenu();
+        let mut action = "close-picker".to_owned();
+        if !menu.is_null() {
+            for (index, choice) in choices.iter().enumerate() {
+                let flag = if !choice.id.is_empty() && choice.id == selected {
+                    MF_CHECKED
+                } else {
+                    0
+                };
+                let title = wide(&choice.title.replace('&', "&&"));
+                AppendMenuW(menu, MF_STRING | flag, index + 1, title.as_ptr());
+            }
+            let mut r: RECT = zeroed();
+            if GetWindowRect(self.control(LANGUAGE), &mut r) != 0 {
+                let index = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN, r.right, r.bottom, 0,
+                    self.hwnd, null());
+                if index > 0 {
+                    if let Some(choice) = choices.get(index as usize - 1) {
+                        action = choice.command();
+                    }
+                }
+            }
+            DestroyMenu(menu);
+        }
+        // Native menus dispatch messages. Do not retain a RefCell borrow.
+        self.ui.borrow_mut().action(&action);
+        self.picker_in_progress.set(false);
     }
 
     unsafe fn command(&self, id: i32) {
@@ -264,14 +314,17 @@ impl Window {
             INSTALL => "install",
             NEWS => "news",
             FEEDBACK => "feedback",
-            LANGUAGE => "language",
+            LANGUAGE if self.ui.borrow().view.pack.picker_pending => "cancel-picker",
+            LANGUAGE => "game-language",
             115..=119 => PACK_ACTIONS[(id - PACK) as usize],
             SEND => {
-                let mut buf = [0u16; 4097];
-                let n = GetWindowTextW(self.control(EDIT), buf.as_mut_ptr(), buf.len() as i32);
-                self.ui
-                    .borrow_mut()
-                    .send(String::from_utf16_lossy(&buf[..n as usize]));
+                let draft = |id| {
+                    let mut buf = [0u16; 4097];
+                    let n = GetWindowTextW(self.control(id), buf.as_mut_ptr(), buf.len() as i32);
+                    String::from_utf16_lossy(&buf[..n as usize])
+                };
+                let (body, email) = (draft(EDIT), draft(EMAIL));
+                self.ui.borrow_mut().send(body, email);
                 self.refresh();
                 return;
             }
@@ -374,6 +427,16 @@ impl Window {
         let ui = self.ui.borrow();
         let v = &ui.view;
         let lang = &ui.prefs.language;
+        if !v.pack.picker_status.is_empty() {
+            Self::text(
+                memory,
+                &v.pack.picker_status,
+                self.rect(82, 208, 818, 236),
+                self.font,
+                MUTED,
+                DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+            );
+        }
         Self::text(
             memory,
             &status_text(v, lang),
@@ -554,6 +617,7 @@ unsafe fn create_window(app: &Arc<App>, prefs: Preferences) -> Result<Rc<Window>
         ui: RefCell::new(Controls::new(app, prefs)),
         labels: RefCell::new(HashMap::new()),
         launch: Cell::new(false),
+        picker_in_progress: Cell::new(false),
     }))
 }
 
@@ -570,6 +634,12 @@ unsafe fn message_loop(window: &Window) -> Result<()> {
             0 => return Ok(()),
             -1 => return Err(io::Error::last_os_error().into()),
             _ => {}
+        }
+        // Enter in the single-line field must not trigger the default Play command.
+        if msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN as usize
+            && msg.hwnd == window.control(EMAIL)
+        {
+            continue;
         }
         if IsDialogMessageW(window.hwnd, &msg) == 0 {
             TranslateMessage(&msg);
