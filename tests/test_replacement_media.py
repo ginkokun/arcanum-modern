@@ -115,6 +115,9 @@ int main(int argc,char** argv)
     case 'v':
         assert(modern_media_movies_set((mask & 4) == 0));
         break;
+    case '=':
+        assert(modern_media_set((mask & 2) != 0));
+        break;
     case 'x':
         refuse_rename=true;
         assert(!modern_media_portraits_set((mask & 1) == 0));
@@ -311,6 +314,9 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     ]
     sources = [str(SRC / "ui/modern_media.c"), str(SRC / "game/gmovie.c"), str(tmp / "probe.c")]
     subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER"] + sources + ["-o", str(binary)], check=True)
+    flipped_defaults = tmp / "probe-flipped-defaults"
+    subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER", "-DARC_MEDIA_RELEASE_DEFAULTS=0"]
+                   + sources + ["-o", str(flipped_defaults)], check=True)
     without_layer = tmp / "probe-without-layer"
     subprocess.run(cc + sources + ["-o", str(without_layer)], check=True)
     for folder, name in (("hd-portraits", "face.png"), ("hd-icons", "item.png")):
@@ -323,33 +329,65 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     v2_temporary = stale.parent / "media-v2.ini.tmp.1234.0"
     v2_temporary.write_bytes(b"another writer")
 
-    def encoded(mask):
+    def encoded(mask, specified=7):
         keys = ("CharacterPortraits", "ItemIcons", "HDVideos")
         return ("ReplacementPreferences=2\n" + "".join(
             f"{key}={'on' if mask & (1 << bit) else 'off'}\n"
-            for bit, key in enumerate(keys)
+            for bit, key in enumerate(keys) if specified & (1 << bit)
         )).encode()
 
     def run(mask, action="n", executable=binary):
         subprocess.run([str(executable), str(mask), action], cwd=tmp, check=True)
 
     run(7, executable=without_layer)
-    for old, seed in (
-        (None, 7), (b"ReplacementMedia=off\n", 0), (b"ReplacementMedia=off\r\n", 0),
-        (b"ReplacementMedia=off\0garbage\n", 7), (b"ReplacementMedia=on\n", 7),
+    for old, explicit in (
+        (None, None), (b"ReplacementMedia=off", 0), (b"ReplacementMedia=off\n", 0),
+        (b"ReplacementMedia=off\r\n", 0), (b"ReplacementMedia=off\0garbage\n", None),
+        (b"ReplacementMedia=off\n\r\n", None), (b"ReplacementMedia=on\n", 7),
     ):
         if old is None:
             legacy.unlink(missing_ok=True)
         else:
             legacy.write_bytes(old)
+        seed = 7 if explicit is None else explicit
         for action, bit in (("p", 1), ("i", 2), ("v", 4)):
             current.unlink(missing_ok=True)
             run(seed, "x")
             assert not current.exists()
+            run(0 if explicit is None else explicit, executable=flipped_defaults)
+            assert not current.exists()
             run(seed, action)
-            assert current.read_bytes() == encoded(seed ^ bit)
+            specified = bit if explicit is None else 7
+            assert current.read_bytes() == encoded(seed ^ bit, specified)
             run(seed ^ bit)
+            run((seed ^ bit) & specified, executable=flipped_defaults)
             assert legacy.read_bytes() == old if old is not None else not legacy.exists()
+
+    legacy.unlink()
+    current.unlink()
+    run(7, "=")
+    assert current.read_bytes() == encoded(2, 2)
+    run(2, executable=flipped_defaults)
+
+    # Every explicit-on, explicit-off and absent combination across releases.
+    for specified in range(8):
+        for enabled in range(8):
+            if enabled & ~specified:
+                continue
+            current.write_bytes(encoded(enabled, specified))
+            run(enabled | (7 & ~specified))
+            run(enabled, executable=flipped_defaults)
+            assert current.read_bytes() == encoded(enabled, specified)
+
+    # A valid independent file supersedes the shared setting, even with an absent row.
+    legacy.write_bytes(b"ReplacementMedia=off\n")
+    current.write_bytes(encoded(1, 3))
+    run(5)
+    run(1, executable=flipped_defaults)
+    run(5, "v")
+    assert current.read_bytes() == encoded(1)
+    assert legacy.read_bytes() == b"ReplacementMedia=off\n"
+    legacy.unlink()
 
     for mask in range(8):
         current.write_bytes(encoded(mask))
@@ -362,8 +400,18 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
             current.write_bytes(encoded(mask))
     current.write_bytes(encoded(7))
     run(7, "f")
-    current.write_bytes(encoded(0) + b"bad")
-    run(7)
+    for broken in (
+        encoded(0) + b"bad",
+        encoded(0) + b"HDVideos=on\n",
+        encoded(0, 4) + b"ItemIcons=off\n",
+        b"ReplacementPreferences=2\nCharacterPortraits=on\0\n",
+        b"ReplacementPreferences=2\nCharacterPortraits=off",
+        b"ReplacementPreferences=3\nCharacterPortraits=on\n",
+    ):
+        current.write_bytes(broken)
+        run(7)
+        run(0, executable=flipped_defaults)
+        assert current.read_bytes() == broken
     assert stale.read_bytes() == b"ReplacementMedia=off\n"
     assert set(stale.parent.glob("media-v2.ini.tmp.*")) == {v2_temporary}
     assert v2_temporary.read_bytes() == b"another writer"
@@ -381,4 +429,4 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     for key in ("Character portraits", "Item icons", "Videos", "Use replacements when available", "Originals only"):
         assert keys.count(key) == 1, key
 
-print("PASS: default, restart, stale-file recovery, atomic failure, gamepad, movie fallback, and translation keys")
+print("PASS: per-release sparse defaults, legacy migration, restart, stale-file recovery, atomic failure, gamepad, movie fallback, and translation keys")

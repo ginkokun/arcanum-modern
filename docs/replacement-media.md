@@ -21,11 +21,13 @@ If preflight times out, the original starts without waiting for the worker;
 while the one timed-out operation drains, other requests also use the original.
 If reading or decoding fails later, including a short packet count at end of
 stream, the original starts from the beginning. Skipping is not a failure.
-A valid legacy `modern-ui/media.ini` seeds all three choices until the first
-independent change. The new choices are saved together atomically in
-`modern-ui/media-v2.ini`. The legacy file remains untouched: an older build
-reads the previous shared choice rather than the three new ones. Existing
-graphics, save and gameplay settings are not rewritten.
+Only player choices are saved, atomically, in `modern-ui/media-v2.ini`.
+A row the player has not changed is absent and follows the release's default.
+An existing valid choice in the shared `modern-ui/media.ini` counts as a
+player choice for all three rows and is copied into the new file on the first
+independent change. The legacy file remains untouched: an older build reads
+the previous shared choice rather than the three new ones. Existing graphics,
+save and gameplay settings are not rewritten.
 
 This does not download, ship, or grant permission to redistribute any art,
 video, or game asset.

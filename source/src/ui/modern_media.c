@@ -8,22 +8,34 @@
 
 #define MEDIA_PREF "modern-ui/media.ini"
 #define MEDIA_V2_PREF "modern-ui/media-v2.ini"
-#define MEDIA_OFF "ReplacementMedia=off"
 #define MEDIA_V2_VERSION "ReplacementPreferences=2\n"
-#define MEDIA_V2_PORTRAITS "CharacterPortraits="
-#define MEDIA_V2_ICONS "ItemIcons="
-#define MEDIA_V2_MOVIE "HDVideos="
 #define MEDIA_MOVIE_DIR "modern-ui/hd-movies/"
 #define MEDIA_MIB (1024ULL * 1024)
 
+enum {
+    MEDIA_PORTRAITS = 1 << 0,
+    MEDIA_ICONS = 1 << 1,
+    MEDIA_MOVIES = 1 << 2,
+    MEDIA_ALL = MEDIA_PORTRAITS | MEDIA_ICONS | MEDIA_MOVIES,
+};
+
+#ifndef ARC_MEDIA_RELEASE_DEFAULTS
+#define ARC_MEDIA_RELEASE_DEFAULTS MEDIA_ALL
+#endif
+
+static const char* const preference_keys[] = {
+    "CharacterPortraits=",
+    "ItemIcons=",
+    "HDVideos=",
+};
+
 typedef struct MediaPreferences {
-    bool portraits;
-    bool icons;
-    bool movies;
+    unsigned specified;
+    unsigned enabled;
 } MediaPreferences;
 
 static bool loaded;
-static MediaPreferences preferences = { true, true, true };
+static MediaPreferences preferences;
 
 static bool read_preference(const char* path, char* bytes, size_t capacity, size_t* length)
 {
@@ -41,11 +53,61 @@ static bool read_preference(const char* path, char* bytes, size_t capacity, size
     return ok;
 }
 
+static bool consume(const char** bytes, size_t* length, const char* field)
+{
+    size_t size = strlen(field);
+    if (*length < size || memcmp(*bytes, field, size) != 0) {
+        return false;
+    }
+    *bytes += size;
+    *length -= size;
+    return true;
+}
+
+static bool decode_preferences(const char* bytes, size_t length, MediaPreferences* result)
+{
+    if (!consume(&bytes, &length, MEDIA_V2_VERSION)) {
+        return false;
+    }
+    MediaPreferences next = { 0 };
+    for (unsigned i = 0; i < sizeof(preference_keys) / sizeof(*preference_keys); ++i) {
+        unsigned bit = 1u << i;
+        if (!consume(&bytes, &length, preference_keys[i])) {
+            continue;
+        }
+        next.specified |= bit;
+        if (consume(&bytes, &length, "on\n")) {
+            next.enabled |= bit;
+        } else if (!consume(&bytes, &length, "off\n")) {
+            return false;
+        }
+    }
+    if (length != 0) {
+        return false;
+    }
+    *result = next;
+    return true;
+}
+
 static size_t encode_preferences(char* bytes, size_t capacity, MediaPreferences prefs)
 {
-    return (size_t)snprintf(bytes, capacity,
-        MEDIA_V2_VERSION MEDIA_V2_PORTRAITS "%s\n" MEDIA_V2_ICONS "%s\n" MEDIA_V2_MOVIE "%s\n",
-        prefs.portraits ? "on" : "off", prefs.icons ? "on" : "off", prefs.movies ? "on" : "off");
+    int header = snprintf(bytes, capacity, "%s", MEDIA_V2_VERSION);
+    if (header < 0 || (size_t)header >= capacity) {
+        return 0;
+    }
+    size_t length = (size_t)header;
+    for (unsigned i = 0; i < sizeof(preference_keys) / sizeof(*preference_keys); ++i) {
+        unsigned bit = 1u << i;
+        if ((prefs.specified & bit) != 0) {
+            int field = snprintf(bytes + length, capacity - length, "%s%s\n",
+                preference_keys[i], (prefs.enabled & bit) != 0 ? "on" : "off");
+            if (field < 0 || (size_t)field >= capacity - length) {
+                return 0;
+            }
+            length += (size_t)field;
+        }
+    }
+    return length;
 }
 
 static void load_preferences(void)
@@ -56,48 +118,51 @@ static void load_preferences(void)
     loaded = true;
     char bytes[96];
     size_t length;
-    if (read_preference(MEDIA_V2_PREF, bytes, sizeof(bytes), &length)) {
-        for (unsigned option = 0; option < 8; ++option) {
-            MediaPreferences candidate = { (option & 1) != 0, (option & 2) != 0, (option & 4) != 0 };
-            char canonical[96];
-            size_t size = encode_preferences(canonical, sizeof(canonical), candidate);
-            if (size == length && memcmp(bytes, canonical, size) == 0) {
-                preferences = candidate;
-                return;
+    if (read_preference(MEDIA_V2_PREF, bytes, sizeof(bytes), &length)
+        && decode_preferences(bytes, length, &preferences)) {
+        return;
+    }
+
+    /* A legacy player choice applies to every row. Do not rewrite that file. */
+    if (read_preference(MEDIA_PREF, bytes, 64, &length)) {
+        const char* cursor = bytes;
+        if (consume(&cursor, &length, "ReplacementMedia=")) {
+            bool enabled = consume(&cursor, &length, "on");
+            bool valid_value = enabled || consume(&cursor, &length, "off");
+            bool valid_ending = length == 0 || (length == 1 && cursor[0] == '\n')
+                || (length == 2 && memcmp(cursor, "\r\n", 2) == 0);
+            if (valid_value && valid_ending) {
+                preferences = (MediaPreferences) { MEDIA_ALL, enabled ? MEDIA_ALL : 0 };
             }
         }
     }
+}
 
-    /* Old versions still read exactly this file. Never rewrite it. */
-    if (read_preference(MEDIA_PREF, bytes, 64, &length)) {
-        bool legacy = !((length == sizeof(MEDIA_OFF) - 1 && memcmp(bytes, MEDIA_OFF, length) == 0)
-            || (length == sizeof(MEDIA_OFF "\n") - 1 && memcmp(bytes, MEDIA_OFF "\n", length) == 0)
-            || (length == sizeof(MEDIA_OFF "\r\n") - 1 && memcmp(bytes, MEDIA_OFF "\r\n", length) == 0));
-        preferences = (MediaPreferences) { legacy, legacy, legacy };
-    }
+static bool media_enabled(unsigned bit)
+{
+    load_preferences();
+    unsigned enabled = (preferences.specified & bit) != 0 ? preferences.enabled : ARC_MEDIA_RELEASE_DEFAULTS;
+    return (enabled & bit) != 0;
 }
 
 bool modern_media_enabled(void)
 {
-    load_preferences();
-    return preferences.icons;
+    return media_enabled(MEDIA_ICONS);
 }
 
 bool modern_media_portraits_enabled(void)
 {
-    load_preferences();
-    return preferences.portraits;
+    return media_enabled(MEDIA_PORTRAITS);
 }
 
 bool modern_media_movies_enabled(void)
 {
-    load_preferences();
-    return preferences.movies;
+    return media_enabled(MEDIA_MOVIES);
 }
 
 static bool save_preferences(MediaPreferences next)
 {
-    /* A failed write cannot change either value; both use one atomic rename. */
+    /* Publish all explicit choices with one atomic rename, or leave them unchanged. */
     char temporary[sizeof(MEDIA_V2_PREF) + 32];
     unsigned long long stamp = (unsigned long long)SDL_GetPerformanceCounter();
     FILE* file = NULL;
@@ -112,7 +177,7 @@ static bool save_preferences(MediaPreferences next)
     }
     char bytes[96];
     size_t length = encode_preferences(bytes, sizeof(bytes), next);
-    bool ok = fwrite(bytes, 1, length, file) == length;
+    bool ok = length != 0 && fwrite(bytes, 1, length, file) == length;
     ok = fclose(file) == 0 && ok;
     if (!ok || !SDL_RenamePath(temporary, MEDIA_V2_PREF)) {
         remove(temporary);
@@ -122,22 +187,31 @@ static bool save_preferences(MediaPreferences next)
     return true;
 }
 
+static bool media_set(unsigned bit, bool active)
+{
+    load_preferences();
+    if ((preferences.specified & bit) != 0 && ((preferences.enabled & bit) != 0) == active) {
+        return true;
+    }
+    MediaPreferences next = preferences;
+    next.specified |= bit;
+    next.enabled = active ? next.enabled | bit : next.enabled & ~bit;
+    return save_preferences(next);
+}
+
 bool modern_media_set(bool active)
 {
-    return modern_media_enabled() == active
-        || save_preferences((MediaPreferences) { preferences.portraits, active, preferences.movies });
+    return media_set(MEDIA_ICONS, active);
 }
 
 bool modern_media_portraits_set(bool active)
 {
-    return modern_media_portraits_enabled() == active
-        || save_preferences((MediaPreferences) { active, preferences.icons, preferences.movies });
+    return media_set(MEDIA_PORTRAITS, active);
 }
 
 bool modern_media_movies_set(bool active)
 {
-    return modern_media_movies_enabled() == active
-        || save_preferences((MediaPreferences) { preferences.portraits, preferences.icons, active });
+    return media_set(MEDIA_MOVIES, active);
 }
 
 bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
