@@ -8385,6 +8385,13 @@ bool intgame_big_window_lock(TigWindowMessageFilterFunc func, tig_window_handle_
     return true;
 }
 
+#ifdef ARC_HD_SLICE
+bool intgame_big_window_is_locked(void)
+{
+    return intgame_big_window_locked;
+}
+#endif
+
 // 0x557330
 void intgame_big_window_unlock(void)
 {

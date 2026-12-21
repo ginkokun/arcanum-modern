@@ -75,12 +75,10 @@ def check_settings_sync(tmp):
     state = ui[ui.index('#ifndef ARC_GRAPHICS_MODE_DEFAULT_HD'):ui.index('bool modern_graphics_recovery_safe')]
     menu = re.search(r'^    case 449:.*$', ui, re.M).group()
     tick = re.search(r'^    if\(graphics_key .*?^    graphics_key=false;', ui, re.M | re.S).group()
-    key = re.search(r'^    if\(binding==KB_GRAPHICS\) \{.*?^    \}', ui, re.M | re.S).group()
     switch = '\n'.join(definition('ui/modern_ui.c', f) for f in (
-        'read_graphics_settings_line', 'load_settings', 'save_settings', 'toggle_graphics'))
+        'read_hd_ini_line', 'load_settings', 'save_settings', 'toggle_graphics', 'handle_graphics_key_event'))
     (tmp / 'settings_sync.inc').write_text(state + switch + '\n'
         + 'static void menu_dispatch(int type, int action) { switch (action) {\n' + menu + '\n}}\n'
-        + 'static bool key_dispatch(int binding, const Event* event) {\n' + key + '\nreturn false; }\n'
         + 'static void key_tick(void) {\n' + tick + '\n}\n')
     env = {k: v for k, v in os.environ.items() if k != 'ARCANUM_GAME_ENCODING'}
 

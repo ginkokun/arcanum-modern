@@ -2102,6 +2102,31 @@ static void option_section(float x,float y,float w,const char* title)
     rule(x,y+31,w,(SDL_Color){151,114,65,210});
 }
 
+#ifdef ARC_HD_SLICE
+static bool read_hd_ini_line(FILE* file, char* line, size_t capacity)
+{
+    size_t length = 0;
+    bool valid = true;
+    int byte;
+    while ((byte = fgetc(file)) != EOF && byte != '\n') {
+        if (byte == '\0' || length == capacity - 1) {
+            /* Consume the rest; neither a NUL nor an overflow starts a new line. */
+            valid = false;
+        } else if (valid) {
+            line[length++] = (char)byte;
+        }
+    }
+    if (byte == EOF && (ferror(file) || (valid && length == 0))) {
+        return false;
+    }
+    if (valid && byte == '\n' && length != 0 && line[length - 1] == '\r') {
+        --length;
+    }
+    line[valid ? length : 0] = '\0';
+    return true;
+}
+#endif
+
 #include "modern_keys.inc"
 #ifdef ARC_HD_SLICE
 #ifndef ARC_GRAPHICS_MODE_DEFAULT_HD
@@ -3545,31 +3570,6 @@ static void save_settings(void)
     }
 }
 
-#ifdef ARC_HD_SLICE
-static bool read_graphics_settings_line(FILE* file, char* line, size_t capacity)
-{
-    size_t length = 0;
-    bool valid = true;
-    int byte;
-    while ((byte = fgetc(file)) != EOF && byte != '\n') {
-        if (byte == '\0' || length == capacity - 1) {
-            /* Consume the rest; neither a NUL nor an overflow starts a new line. */
-            valid = false;
-        } else if (valid) {
-            line[length++] = (char)byte;
-        }
-    }
-    if (byte == EOF && (ferror(file) || (valid && length == 0))) {
-        return false;
-    }
-    if (valid && byte == '\n' && length != 0 && line[length - 1] == '\r') {
-        --length;
-    }
-    line[valid ? length : 0] = '\0';
-    return true;
-}
-#endif
-
 static void load_settings(void)
 {
     ProgressionRules defaults={50,100};
@@ -3586,7 +3586,7 @@ static void load_settings(void)
     int value, legacy_book = 0;
     bool explicit_scale = false;
 #ifdef ARC_HD_SLICE
-    while (file && read_graphics_settings_line(file, line, sizeof(line))) {
+    while (file && read_hd_ini_line(file, line, sizeof(line))) {
 #else
     while(file && fgets(line,sizeof(line),file)) {
 #endif
@@ -3675,10 +3675,69 @@ static void activate(int action)
 }
 // clang-format on
 
+#ifdef ARC_HD_SLICE
+static bool graphics_key_context(void)
+{
+    int mode = intgame_mode_get();
+    // Stock panels take the big-window lock even when F9 hides the Modern HUD.
+    return in_game && !mainmenu_ui_is_active() && !intgame_big_window_is_locked()
+        && !native_panel() && !journal && !save_directory_open && !portrait_editor.active && !album.pages
+        && !slide_ui_is_active() && !tig_movie_is_playing()
+        && SDL_GetKeyboardFocus() == window && !SDL_TextInputActive(window)
+        && (mode == INTGAME_MODE_MAIN || mode == INTGAME_MODE_SPELL
+            || mode == INTGAME_MODE_SKILL || mode == INTGAME_MODE_ITEM);
+}
+
+static bool handle_graphics_key_event(const SDL_Event* event)
+{
+    static bool captured[SDL_SCANCODE_COUNT];
+
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        graphics_key = false;
+        return false;
+    }
+    if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP) {
+        return false;
+    }
+    SDL_Scancode key = event->key.scancode;
+    if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT) {
+        return false;
+    }
+
+    /* The physical key release belongs to the accepted press even if Shift
+     * is already up, the UI changed, or a movie started in the meantime. */
+    if (event->type == SDL_EVENT_KEY_UP) {
+        bool consume = captured[key];
+        captured[key] = false;
+        return consume;
+    }
+    if (event->key.repeat) {
+        return captured[key];
+    }
+    /* A fresh press after a lost release must be classified again. */
+    captured[key] = false;
+
+    if ((event->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))
+        || !key_is(KB_GRAPHICS, key, event->key.mod) || !graphics_key_context()) {
+        return false;
+    }
+    captured[key] = true;
+    if (modern_graphics_safe()) {
+        graphics_key = !graphics_key;
+    }
+    return true;
+}
+#endif
+
 static bool handle_event(SDL_Event* event)
 {
     if(modern_pad_event(&gamepad,event))return true;
     hotbar_event(event);
+#ifdef ARC_HD_SLICE
+    if (handle_graphics_key_event(event)) {
+        return true;
+    }
+#endif
     static bool captured_keys[SDL_SCANCODE_COUNT];
     bool keyboard = event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP;
     SDL_Scancode key = keyboard ? event->key.scancode : SDL_SCANCODE_UNKNOWN;
@@ -3748,11 +3807,7 @@ static bool handle_binding_event(SDL_Event* event)
     int binding=-1;
     for(int i=0;i<KB_COUNT;i++)if(key_is(i,key,mods)){binding=i;break;}
 #ifdef ARC_HD_SLICE
-    if(binding==KB_GRAPHICS) {
-        if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat && !native_panel()
-            && intgame_mode_get()!=INTGAME_MODE_DIALOG && modern_graphics_safe())graphics_key=!graphics_key;
-        return true;
-    }
+    if(binding==KB_GRAPHICS)return false;
 #endif
     if(binding==KB_SORT)return true; /* Active only inside the inventory. */
     if(binding>=0) {
@@ -4471,7 +4526,7 @@ void modern_ui_tick(void)
     tactical_tick();
     follow_walk_tick();
 #ifdef ARC_HD_SLICE
-    if(graphics_key && !mainmenu_ui_is_active() && !native_panel() && intgame_mode_get()!=INTGAME_MODE_DIALOG)toggle_graphics();
+    if(graphics_key && graphics_key_context())toggle_graphics();
     graphics_key=false;
 #endif
     if(pending_action==999 && tactical_active())pending_action=-1;

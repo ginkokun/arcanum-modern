@@ -46,21 +46,33 @@ static bool tig_video_hd_desired(void) { return hd; }
 enum { MM_WINDOW_OPTIONS = 1,
     SDL_EVENT_KEY_DOWN,
     SDL_EVENT_KEY_UP,
+    SDL_EVENT_WINDOW_FOCUS_LOST,
     KB_GRAPHICS,
-    INTGAME_MODE_DIALOG };
-typedef struct Event {
+    SDL_SCANCODE_UNKNOWN = 0,
+    SDL_SCANCODE_F5 = 62,
+    SDL_SCANCODE_COUNT = 512,
+    SDL_KMOD_SHIFT = 1,
+    SDL_KMOD_CTRL = 2,
+    SDL_KMOD_ALT = 4,
+    SDL_KMOD_GUI = 8 };
+typedef int SDL_Scancode;
+typedef struct SDL_Event {
     int type;
     struct {
+        SDL_Scancode scancode;
+        int mod;
         bool repeat;
     } key;
-} Event;
+} SDL_Event;
 
 static int options_tab = -1;
 static bool safe = true, panel, dialog, menu;
 static bool modern_graphics_safe(void) { return safe; }
-static bool native_panel(void) { return panel; }
-static bool mainmenu_ui_is_active(void) { return menu; }
-static int intgame_mode_get(void) { return dialog ? INTGAME_MODE_DIALOG : 0; }
+static bool graphics_key_context(void) { return !panel && !dialog && !menu; }
+static bool key_is(int binding, SDL_Scancode key, int mods)
+{
+    return binding == KB_GRAPHICS && key == SDL_SCANCODE_F5 && mods == SDL_KMOD_SHIFT;
+}
 
 #include "settings_sync.inc"
 
@@ -79,11 +91,16 @@ int main(int argc, char** argv)
         panel = strcmp(flow, "key-panel") == 0;
         dialog = strcmp(flow, "key-dialog") == 0;
         menu = strcmp(flow, "key-menu") == 0;
-        Event event = {
+        SDL_Event event = {
             .type = strcmp(flow, "key-up") == 0 ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN,
-            .key = { .repeat = strcmp(flow, "key-repeat") == 0 },
+            .key = {
+                .scancode = SDL_SCANCODE_F5,
+                .mod = SDL_KMOD_SHIFT,
+                .repeat = strcmp(flow, "key-repeat") == 0,
+            },
         };
-        assert(key_dispatch(KB_GRAPHICS, &event));
+        bool accepted = event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && graphics_key_context();
+        assert(handle_graphics_key_event(&event) == accepted);
         key_tick();
         assert(!graphics_key);
     } else {
