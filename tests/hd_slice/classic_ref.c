@@ -10,6 +10,7 @@ static bool have_pack, bad_group;
 static unsigned pack_changes;
 static HdImage *prop;
 bool hd_static_enabled(void) { return prop != NULL; }
+bool hd_ambient_enabled(void) { return false; }
 static HdImage *actor_sample;
 bool hd_actor_enabled(void) { return actor_sample != NULL; }
 const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int d, int f) { return actor_sample; }
