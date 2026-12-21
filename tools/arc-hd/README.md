@@ -82,10 +82,16 @@ stderr **before** creating a version or changing the active pointer.
 Pilot limits remain (4,096 images and 64 MiB total decoded RGBA); this does
 not build the catalogue. V1 pack format, loader and `editor` are unchanged.
 
-Each successful command prints the same version hash for the same inputs;
-`build` and `verify` do not activate anything. `activate` rechecks inputs
-and the stored bytes before switching; `rollback` takes the same arguments
-for the previous version. To test with **authored synthetic inputs only**,
+A successful `build` verifies the version it prints without activating it.
+An unchanged, complete group is checked against the current ordered scanlines,
+the journal and the exact stored PNG bytes without encoding or writing it again.
+An interrupted or corrupt **inactive** group is rebuilt as a whole; the active
+and previous versions are never repaired in place. Equivalent input compression
+doesn't change the prepared build key; the builder revision remains part of it.
+
+`verify` checks the same inputs and stored bytes without writing.
+`activate` rechecks inputs and the stored bytes before switching; `rollback`
+takes the same arguments for the previous version. To test with **authored synthetic inputs only**,
 run `python3 -B tests/hd_slice/prepared.py build/source-plan/arc-hd.py
 build/linux-x64/first_party/tig/check-hd-group`.
 
