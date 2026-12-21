@@ -3545,6 +3545,31 @@ static void save_settings(void)
     }
 }
 
+#ifdef ARC_HD_SLICE
+static bool read_graphics_settings_line(FILE* file, char* line, size_t capacity)
+{
+    size_t length = 0;
+    bool valid = true;
+    int byte;
+    while ((byte = fgetc(file)) != EOF && byte != '\n') {
+        if (byte == '\0' || length == capacity - 1) {
+            /* Consume the rest; neither a NUL nor an overflow starts a new line. */
+            valid = false;
+        } else if (valid) {
+            line[length++] = (char)byte;
+        }
+    }
+    if (byte == EOF && (ferror(file) || (valid && length == 0))) {
+        return false;
+    }
+    if (valid && byte == '\n' && length != 0 && line[length - 1] == '\r') {
+        --length;
+    }
+    line[valid ? length : 0] = '\0';
+    return true;
+}
+#endif
+
 static void load_settings(void)
 {
     ProgressionRules defaults={50,100};
@@ -3552,13 +3577,19 @@ static void load_settings(void)
 #ifdef ARC_HD_SLICE
     bool graphics_hd = ARC_GRAPHICS_MODE_DEFAULT_HD != 0;
     graphics_mode_explicit = false;
-#endif
+    FILE* file = fopen(GAME_TEXT_SETTINGS_PATH, "rb");
+#else
     FILE* file = fopen(GAME_TEXT_SETTINGS_PATH, "r");
+#endif
     configured_encoding[0] = 0;
     char line[GAME_TEXT_SETTINGS_LINE_CAPACITY];
     int value, legacy_book = 0;
     bool explicit_scale = false;
+#ifdef ARC_HD_SLICE
+    while (file && read_graphics_settings_line(file, line, sizeof(line))) {
+#else
     while(file && fgets(line,sizeof(line),file)) {
+#endif
         if (game_text_read_encoding_line(line, configured_encoding)) continue;
         if(sscanf(line,"TextScale=%d",&value)==1 && value>=75 && value<=150 && value%25==0){text_scale=value;explicit_scale=true;}
         else if(sscanf(line,"TextSize=%d",&value)==1 && value>=16 && value<=26)legacy_book=25*((value+2)/5);
@@ -3568,14 +3599,12 @@ static void load_settings(void)
         else if(sscanf(line,"SkipMapGeneration=%d",&value)==1)skip_map_generation=value==1;
         else if(sscanf(line,"FollowCamera=%d",&value)==1)follow_camera=value==1;
 #ifdef ARC_HD_SLICE
-        else if (strncmp(line, "graphics.mode=", 14) == 0) {
-            const char* mode = line + 14;
-            size_t length = strcspn(mode, "\r\n");
-            if ((length == 2 && memcmp(mode, "hd", 2) == 0)
-                || (length == 7 && memcmp(mode, "classic", 7) == 0)) {
-                graphics_hd = length == 2;
-                graphics_mode_explicit = true;
-            }
+        else if (strcmp(line, "graphics.mode=hd") == 0) {
+            graphics_hd = true;
+            graphics_mode_explicit = true;
+        } else if (strcmp(line, "graphics.mode=classic") == 0) {
+            graphics_hd = false;
+            graphics_mode_explicit = true;
         }
 #endif
     }

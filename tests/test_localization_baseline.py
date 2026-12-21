@@ -76,7 +76,8 @@ def check_settings_sync(tmp):
     menu = re.search(r'^    case 449:.*$', ui, re.M).group()
     tick = re.search(r'^    if\(graphics_key .*?^    graphics_key=false;', ui, re.M | re.S).group()
     key = re.search(r'^    if\(binding==KB_GRAPHICS\) \{.*?^    \}', ui, re.M | re.S).group()
-    switch = '\n'.join(definition('ui/modern_ui.c', f) for f in ('load_settings', 'save_settings', 'toggle_graphics'))
+    switch = '\n'.join(definition('ui/modern_ui.c', f) for f in (
+        'read_graphics_settings_line', 'load_settings', 'save_settings', 'toggle_graphics'))
     (tmp / 'settings_sync.inc').write_text(state + switch + '\n'
         + 'static void menu_dispatch(int type, int action) { switch (action) {\n' + menu + '\n}}\n'
         + 'static bool key_dispatch(int binding, const Event* event) {\n' + key + '\nreturn false; }\n'
@@ -113,9 +114,26 @@ def check_settings_sync(tmp):
             assert run(default_hd) == expected, label
             assert ini.read_text() == saved, label
 
-        for original in ('', 'graphics.mode=garbage\n', 'graphics.mode=hd-experimental\n'):
-            ini.write_text(original)
-            assert run(default_hd).split()[6] == str(default_hd)
+        for mode, value, ending in (('hd', 1, b'\r\n'), ('classic', 0, b'\r\n'),
+                                    ('hd', 1, b''), ('classic', 0, b'\n')):
+            ini.write_bytes(f'graphics.mode={mode}'.encode() + ending)
+            assert run(default_hd).split()[6] == str(value)
+            assert f'graphics.mode={mode}' in ini.read_text()
+            assert run(1 - default_hd).split()[6] == str(value)
+
+        malformed = (
+            b'', b'graphics.mode=garbage\n', b'graphics.mode=hd-experimental\n',
+            b'graphics.mode=hd\rtrailing\n', b'graphics.mode=hd\r',
+            b'graphics.mode=hd\0trailing\n', b'graphics.mode=hd\0',
+            b'unknown=' + b'x' * 119 + b'graphics.mode=hd\n',
+            b'graphics.mode=hd\r' + b'x' * 200 + b'\n',
+        )
+        for original in malformed:
+            ini.write_bytes(original + (b'TextScale=125\r\n' if original.endswith(b'\n') else b''))
+            state = run(default_hd).split()
+            if original.endswith(b'\n'):
+                assert state[0] == '125'
+            assert state[6] == str(default_hd), original
             assert 'graphics.mode=' not in ini.read_text()
             assert run(1 - default_hd).split()[6] == str(1 - default_hd)
 
