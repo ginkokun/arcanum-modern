@@ -361,6 +361,10 @@ bool script_load(GameLoadInfo* load_info);
 bool script_save(TigFile* stream);
 void script_set_callbacks(ScriptStartDialogFunc start_dialog_func, ScriptFloatLineFunc float_line_func);
 bool script_execute(ScriptInvocation* invocation);
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool script_bench_route_begin(int64_t hero);
+bool script_bench_route_finish(uint32_t counts[SAP_CRITICAL_MISS + 1][3]);
+#endif
 int script_global_var_get(int index);
 void script_global_var_set(int index, int value);
 int script_global_flag_get(int index);

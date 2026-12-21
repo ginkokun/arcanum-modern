@@ -76,6 +76,6 @@ if __name__ == "__main__":
          "test_s5_stationary_mount_fixture", "test_s5_mount_fixture_cleanup",
          "test_s5_mount_fixture_history", "test_s5_stationary_history", "test_s5_stationary_backend",
          "test_s5_stationary_provider", "test_s5_stationary_kernel_whiteout",
-         "test_s5_stationary_permission_plan"],
+         "test_s5_stationary_permission_plan", "test_s5_movement_admission", "test_s5_movement_integration"],
         cwd=Path(__file__).resolve().parent, check=True,
     )

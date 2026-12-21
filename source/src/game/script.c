@@ -25,6 +25,9 @@
 #include "game/multiplayer.h"
 #include "game/newspaper.h"
 #include "game/object.h"
+#ifdef ARC_BENCH_SCENARIO_LINUX
+#include "game/obj_pool.h"
+#endif
 #include "game/player.h"
 #include "game/portal.h"
 #include "game/quest.h"
@@ -277,9 +280,46 @@ void script_set_callbacks(ScriptStartDialogFunc start_dialog_func, ScriptFloatLi
     script_float_line_func = float_line_func;
 }
 
+#ifdef ARC_BENCH_SCENARIO_LINUX
+#include "bench_scenario_route_observe.inc"
+
+_Static_assert(ROUTE_WALK_ATTACHMENTS == SAP_CRITICAL_MISS + 1, "walk attachment bins need updating");
+static RouteWalkObserver script_route_observer;
+
+bool script_bench_route_begin(int64_t hero)
+{
+    return route_walk_begin(&script_route_observer, hero);
+}
+
+bool script_bench_route_finish(uint32_t counts[SAP_CRITICAL_MISS + 1][3])
+{
+    return route_walk_finish(&script_route_observer, counts);
+}
+
+static void script_bench_route_observe(const ScriptInvocation* invocation)
+{
+    if (!invocation || !route_walk_interested(&script_route_observer, invocation->triggerer_obj, invocation->attachee_obj)) return;
+    if (!obj_handle_is_valid(invocation->attachee_obj)) {
+        script_route_observer.complete = false;
+        return;
+    }
+    /* OBJ_F_TYPE is the object's own scalar type, not a prototype lookup. */
+    const int type = obj_field_int32_get(invocation->attachee_obj, OBJ_F_TYPE);
+    int kind = ROUTE_WALK_OTHER;
+    if (type == OBJ_TYPE_PORTAL)
+        kind = ROUTE_WALK_PORTAL;
+    else if (obj_type_is_critter(type))
+        kind = ROUTE_WALK_CRITTER;
+    route_walk_count(&script_route_observer, invocation->attachment_point, kind);
+}
+#endif
+
 // 0x4449B0
 bool script_execute(ScriptInvocation* invocation)
 {
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    script_bench_route_observe(invocation);
+#endif
     bool house_result;
     if (modern_house_script(invocation, &house_result)) return house_result;
     ScriptFlags flags;
