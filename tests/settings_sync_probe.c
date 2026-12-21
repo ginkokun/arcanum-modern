@@ -43,15 +43,54 @@ void modern_progression_set_rules(ProgressionRules settings, bool defaults)
 static void tig_video_hd_request(bool requested) { hd = requested; }
 static bool tig_video_hd_desired(void) { return hd; }
 
+enum { MM_WINDOW_OPTIONS = 1,
+    SDL_EVENT_KEY_DOWN,
+    SDL_EVENT_KEY_UP,
+    KB_GRAPHICS,
+    INTGAME_MODE_DIALOG };
+typedef struct Event {
+    int type;
+    struct {
+        bool repeat;
+    } key;
+} Event;
+
+static int options_tab = -1;
+static bool safe = true, panel, dialog, menu;
+static bool modern_graphics_safe(void) { return safe; }
+static bool native_panel(void) { return panel; }
+static bool mainmenu_ui_is_active(void) { return menu; }
+static int intgame_mode_get(void) { return dialog ? INTGAME_MODE_DIALOG : 0; }
+
 #include "settings_sync.inc"
 
-int main(void)
+int main(int argc, char** argv)
 {
-    hd = true; /* Missing/invalid mode must reset the previous session to Classic. */
+    assert(argc == 2);
+    const char* flow = argv[1];
+    hd = true; /* Loading resets any previous live mode to the stored or default value. */
     load_settings();
     assert(settings_loaded);
+    if (strncmp(flow, "menu", 4) == 0) {
+        safe = strcmp(flow, "menu-blocked") != 0;
+        options_tab = strcmp(flow, "menu-wrong-tab") == 0 ? 0 : -1;
+        menu_dispatch(MM_WINDOW_OPTIONS, 449);
+    } else if (strncmp(flow, "key", 3) == 0) {
+        panel = strcmp(flow, "key-panel") == 0;
+        dialog = strcmp(flow, "key-dialog") == 0;
+        menu = strcmp(flow, "key-menu") == 0;
+        Event event = {
+            .type = strcmp(flow, "key-up") == 0 ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN,
+            .key = { .repeat = strcmp(flow, "key-repeat") == 0 },
+        };
+        assert(key_dispatch(KB_GRAPHICS, &event));
+        key_tick();
+        assert(!graphics_key);
+    } else {
+        assert(strcmp(flow, "save") == 0);
+        save_settings();
+    }
     printf("%d %d %d %d %d %d %d %s %d\n", text_scale, button_scale, follow_camera,
         skip_map_generation, config.cap, config.rate, hd, encoding_source, game_encoding);
-    save_settings();
     return 0;
 }

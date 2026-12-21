@@ -68,32 +68,71 @@ def sdl_probe(tmp):
 
 
 def check_settings_sync(tmp):
-    """E2: assert state, the rewritten keys and reload on three synthetic INIs."""
+    """Run the exact settings routines and the mode switch entry points."""
     ini = tmp / 'modern-ui/settings.ini'
     ini.parent.mkdir(exist_ok=True)
-    (tmp / 'settings_sync.inc').write_text('\n'.join(
-        definition('ui/modern_ui.c', f) for f in ('load_settings', 'save_settings')))
-    exe = tmp / 'settings_sync'
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
-                    '-DARC_HD_SLICE', '-I', str(tmp), '-I', str(ROOT / 'source/src'),
-                    str(ROOT / 'tests/settings_sync_probe.c'), '-o', str(exe)], check=True)
+    ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
+    state = ui[ui.index('#ifndef ARC_GRAPHICS_MODE_DEFAULT_HD'):ui.index('bool modern_graphics_recovery_safe')]
+    menu = re.search(r'^    case 449:.*$', ui, re.M).group()
+    tick = re.search(r'^    if\(graphics_key .*?^    graphics_key=false;', ui, re.M | re.S).group()
+    key = re.search(r'^    if\(binding==KB_GRAPHICS\) \{.*?^    \}', ui, re.M | re.S).group()
+    switch = '\n'.join(definition('ui/modern_ui.c', f) for f in ('load_settings', 'save_settings', 'toggle_graphics'))
+    (tmp / 'settings_sync.inc').write_text(state + switch + '\n'
+        + 'static void menu_dispatch(int type, int action) { switch (action) {\n' + menu + '\n}}\n'
+        + 'static bool key_dispatch(int binding, const Event* event) {\n' + key + '\nreturn false; }\n'
+        + 'static void key_tick(void) {\n' + tick + '\n}\n')
     env = {k: v for k, v in os.environ.items() if k != 'ARCANUM_GAME_ENCODING'}
-    cases = {
-        'pre-sync': ('TextScale=125\nFollowCamera=1\nSkipMapGeneration=1\nGameEncoding=windows-1251\n',
-                     '125 125 1 1 50 100 0 settings 1', 'classic'),
-        'hd': ('graphics.mode=hd\n', '100 100 0 0 50 100 1 default 0', 'hd'),
-        'upstream': ('TextScale=75\nButtonTextScale=150\nLevelCap=100\nXPGain=50\n',
-                     '75 150 0 0 100 50 0 default 0', 'classic'),
-    }
-    for label, (original, state, mode) in cases.items():
-        ini.write_text(original)
-        assert subprocess.check_output([exe], cwd=tmp, env=env, text=True).strip() == state, label
-        saved = ini.read_text()
-        assert set(original.splitlines()) <= set(saved.splitlines()), label
-        assert f'graphics.mode={mode}' in saved.splitlines(), label
-        assert subprocess.check_output([exe], cwd=tmp, env=env, text=True).strip() == state, label
-        assert ini.read_text() == saved, label
-    print('PASS: E2 Classic default, HD and upstream options survive settings read/write/reload')
+
+    for default_hd in (0, 1):
+        exe = tmp / f'settings_sync_{default_hd}'
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
+                        '-DARC_HD_SLICE', f'-DARC_GRAPHICS_MODE_DEFAULT_HD={default_hd}',
+                        '-I', str(tmp), '-I', str(ROOT / 'source/src'),
+                        str(ROOT / 'tests/settings_sync_probe.c'), '-o', str(exe)], check=True)
+
+    def run(default_hd, flow='save'):
+        exe = tmp / f'settings_sync_{default_hd}'
+        return subprocess.check_output([exe, flow], cwd=tmp, env=env, text=True).strip()
+
+    for default_hd in (0, 1):
+        cases = {
+            'pre-sync': ('TextScale=125\nFollowCamera=1\nSkipMapGeneration=1\nGameEncoding=windows-1251\n',
+                         f'125 125 1 1 50 100 {default_hd} settings 1', None),
+            'hd': ('graphics.mode=hd\n', '100 100 0 0 50 100 1 default 0', 'hd'),
+            'classic': ('graphics.mode=classic', '100 100 0 0 50 100 0 default 0', 'classic'),
+            'upstream': ('TextScale=75\nButtonTextScale=150\nLevelCap=100\nXPGain=50\n',
+                         f'75 150 0 0 100 50 {default_hd} default 0', None),
+        }
+        for label, (original, expected, mode) in cases.items():
+            ini.write_text(original)
+            assert run(default_hd) == expected, label
+            saved = ini.read_text()
+            assert set(original.splitlines()) <= set(saved.splitlines()), label
+            assert [line for line in saved.splitlines() if line.startswith('graphics.mode=')] == (
+                [] if mode is None else [f'graphics.mode={mode}']), label
+            assert run(default_hd) == expected, label
+            assert ini.read_text() == saved, label
+
+        for original in ('', 'graphics.mode=garbage\n', 'graphics.mode=hd-experimental\n'):
+            ini.write_text(original)
+            assert run(default_hd).split()[6] == str(default_hd)
+            assert 'graphics.mode=' not in ini.read_text()
+            assert run(1 - default_hd).split()[6] == str(1 - default_hd)
+
+        for step in ('menu-blocked', 'menu-wrong-tab', 'key-repeat', 'key-up', 'key-panel', 'key-dialog', 'key-menu'):
+            ini.unlink(missing_ok=True)
+            assert run(default_hd, step).split()[6] == str(default_hd), step
+            assert not ini.exists(), step
+
+        for flow in ('menu', 'key'):
+            ini.unlink(missing_ok=True)
+            assert run(default_hd, flow).split()[6] == str(1 - default_hd)
+            assert run(default_hd, flow).split()[6] == str(default_hd)
+            assert f'graphics.mode={"hd" if default_hd else "classic"}' in ini.read_text()
+            assert run(1 - default_hd).split()[6] == str(default_hd)
+
+    print('PASS: unrelated saves keep graphics mode unset; menu and shortcut persist explicit choices across release defaults')
+
 
 
 def check(tmp, use_sdl):
