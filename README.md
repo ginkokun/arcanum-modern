@@ -9,6 +9,8 @@ An unofficial interface and gameplay mod for **Arcanum: Of Steamworks and
 Magick Obscura**, based on
 [Arcanum Community Edition](https://github.com/alexbatalov/arcanum-ce).
 
+[Discord](https://discord.gg/QNAjr6fHVf)
+
 ## Windows Quick start
 
 Download the [installer](https://github.com/adraenor/arcanum-modern/releases/latest/download/ArcanumModern-windows-x64-setup.exe), select your Arcanum folder, and launch the game from the "Arcanum Renaissance" desktop shortcut. Check the Installation guide for more details and operating systems. Windows SmartScreen may warn that Arcanum Renaissance is from an unknown publisher because its executables are not yet digitally signed
@@ -270,6 +272,9 @@ In combat, a red outline marks your selected target.
 | LB / RB (L1 / R1) in other panels | Cycle menu choices, tabs, journal chapters, character sheet sections or schematic disciplines. Turn pages in key bindings. |
 | Start / Options | Pause menu |
 | Back / View | Open the journal or skip an optional gamepad tutorial lesson |
+
+When an NPC opens your inventory for identification or repair, highlight an item
+to see the price. Press **Confirm** on the item to pay for the service.
 
 Use either stick to select a wheel option, then release the shoulder button to confirm.
 On Steam Deck, choose a **Gamepad** layout in Steam Input and press **Steam + X**

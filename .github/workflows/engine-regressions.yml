@@ -25,6 +25,9 @@ jobs:
             /source/src/
             /source/first_party/tig/src/file.c
             /source/first_party/tig/src/font.c
+            /source/first_party/tig/src/core.c
+            /source/first_party/tig/src/message.c
+            /source/first_party/mss_compat/src/mss_compat.c
             /source/first_party/tig/include/tig/font.h
             /source/first_party/tig/include/tig/color.h
             /source/third_party/stb/
@@ -105,12 +108,18 @@ jobs:
       - name: Check bounded main menu text copies
         if: ${{ !cancelled() }}
         run: python3 tests/test_mainmenu_text_copy.py
+      - name: Check that sound follows application focus
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_background_audio.py
       - name: Check that cached pregen names follow the current language
         if: ${{ !cancelled() }}
         run: python3 tests/test_pregen_names.py
       - name: Check that zoomed-out views stay inside sector rectangle limits
         if: ${{ !cancelled() }}
         run: python3 tests/test_sector_rect_bounds.py
+      - name: Check startup dialog layout and keyboard choices
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_startup_dialogs.py
       - name: Check party and shared-turn saves
         if: ${{ !cancelled() }}
         run: |
@@ -128,9 +137,10 @@ jobs:
           python3 tests/test_party_hotkeys.py
           python3 tests/test_binding_drag.py
           python3 tests/test_quickslot_hints.py
-      - name: Check inventory filters, merchant offers and unavailable icons
+      - name: Check inventory controls, filters, merchant offers and unavailable icons
         if: ${{ !cancelled() }}
         run: |
+          python3 tests/test_gamepad_inventory.py
           python3 tests/test_inventory_filters.py
           python3 tests/test_inventory_icon_fallback.py
       - name: Check item targeting and consumable scrolls
