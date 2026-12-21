@@ -5,6 +5,10 @@
 #include "hd_target.h"
 #endif
 
+#if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
+#include "tig/bench_trace.h"
+#endif
+
 #include <limits.h>
 #include <stdio.h>
 

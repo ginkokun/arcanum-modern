@@ -439,6 +439,13 @@ int main(int argc, char** argv)
         (int)LOCATION_GET_Y(pc_starting_location));
     tig_debug_printf("%s\n", msg);
 
+#if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
+    if (scenario.f1 && scenario.load_started && !worlded_test) {
+        bench_f1_loaded();
+        const BenchF1Snapshot snapshot = bench_f1_snapshot();
+        scenario_f1_snapshot("confirmed_load", &snapshot);
+    }
+#endif
     main_loop();
 #ifdef ARC_BENCH_SCENARIO_LINUX
     scenario_route_teardown();

@@ -1,4 +1,8 @@
 #include "game/modern_companions.h"
+#if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
+#include "tig/bench_trace.h"
+#endif
+
 #include "game/map.h"
 
 #include <stdio.h>
@@ -1131,6 +1135,10 @@ bool map_preprocess_mobile(const char* name)
 void map_close(void)
 {
     int index;
+
+#if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
+    bench_f1_scene_lost();
+#endif
 
     if (!dword_5D11E8) {
         dword_5D11E8 = true;

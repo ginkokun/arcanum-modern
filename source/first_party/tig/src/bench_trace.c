@@ -238,6 +238,53 @@ void bench_stop(void)
     s.writer = NULL;
 }
 
+#if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
+static BenchF1Snapshot f1_snapshot;
+static bool f1_enabled;
+
+void bench_f1_enable(void) { f1_enabled = true; }
+
+bool bench_f1_trace_active(void) { return f1_enabled && active(); }
+
+bool bench_f1_tig_in_gameplay(void)
+{
+    /* Before confirmed load these are pregame, not attributed to the hold.
+     * Only the normal main-loop display owns BS_MAIN. This is the existing
+     * phase saved at the actual SDL present, not the current caller phase. */
+    return !f1_snapshot.scene || (bench_f1_trace_active() && s.before_present == BS_MAIN);
+}
+
+void bench_f1_loaded(void)
+{
+    /* One verified save-load per fallback process. A second load voids that scene. */
+    if (!f1_enabled) return;
+    if (f1_snapshot.scene)
+        f1_snapshot.invalid = true;
+    else
+        f1_snapshot.scene = 1;
+}
+
+void bench_f1_scene_lost(void)
+{
+    if (f1_snapshot.scene) f1_snapshot.invalid = true;
+}
+
+BenchF1Snapshot bench_f1_snapshot(void) { return f1_snapshot; }
+
+void bench_f1_count(enum F1Counter counter)
+{
+    if (f1_enabled && (counter == F1_PRESENTS || f1_snapshot.scene)) bench_f1_increment(&f1_snapshot, counter);
+}
+
+bool bench_f1_alternate(bool result)
+{
+    if (result) bench_f1_count(F1_PRESENTS);
+    /* These are not authorized draws of the admitted gameplay scene. */
+    bench_f1_scene_lost();
+    return result;
+}
+#endif
+
 #ifdef ARC_BENCH_SCENARIO_LINUX
 static bool (*scenario_before_load)(void);
 static bool scenario_interrupted, scenario_focus_lost;

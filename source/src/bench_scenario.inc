@@ -41,6 +41,11 @@ static struct {
     uint64_t started_at, deadline, until, menu_generation;
     unsigned index;
     ScenarioSample before, base;
+#ifdef ARC_HD_SLICE
+    bool f1, f1_off;
+    BenchF1Snapshot f1_hold_start;
+    FixtureState f1_stationary;
+#endif
     ScenarioAlign align;
     FixtureBuild fixture;
     RouteProbe probe;
@@ -121,13 +126,21 @@ static bool scenario_begin(int argc, char** argv)
     const char* fixture_mode = getenv("ARC_BENCH_FIXTURE_BUILD");
     const char* probe_mode = getenv("ARC_BENCH_ROUTE_PROBE");
     const char* control_mode = getenv("ARC_BENCH_ROUTE_CONTROL");
+#ifdef ARC_HD_SLICE
+    const char* f1_mode = getenv("ARC_BENCH_F1");
+    const char* f1_bench = f1_mode ? getenv("ARC_BENCH") : NULL;
+    scenario.f1 = f1_mode != NULL;
+#endif
     const char* fixture_map = (fixture_mode || probe_mode || control_mode) ? getenv("ARC_BENCH_FIXTURE_SEED_MAP") : NULL;
 #ifdef ARC_BENCH_SCENARIO_ROUTE_HARNESS
     scenario.route_harness = scenario_test_route_select();
     if (scenario.route_harness) fixture_map = getenv("ARC_BENCH_FIXTURE_SEED_MAP");
     if (!scenario.route_harness)
 #endif
-    if (!path && !fixture_mode && !probe_mode && !control_mode) return true;
+#ifdef ARC_HD_SLICE
+        if (!scenario.f1)
+#endif
+            if (!path && !fixture_mode && !probe_mode && !control_mode) return true;
     scenario.enabled = true;
     scenario.fixture_build = fixture_mode != NULL;
     scenario.route_probe = probe_mode != NULL;
@@ -144,6 +157,14 @@ static bool scenario_begin(int argc, char** argv)
             || !scenario_number(&fixture_map, &scenario.probe.expected_map) || *fixture_map
             || scenario.probe.expected_map <= 0))
         scenario.error = "route_harness_owned_entry_required";
+#endif
+#ifdef ARC_HD_SLICE
+    else if (scenario.f1 && (strcmp(f1_mode, "1") || !f1_bench || strcmp(f1_bench, "1") || fixture_mode || probe_mode || control_mode
+#ifdef ARC_BENCH_SCENARIO_ROUTE_HARNESS
+                 || scenario.route_harness
+#endif
+                 || !path || strcmp(path, "/run/bench-scenario")))
+        scenario.error = "f1_requires_separate_stationary_entry";
 #endif
     else if (scenario.route_control
         && (scenario.route_probe || scenario.fixture_build || strcmp(control_mode, "1") || !path
@@ -165,6 +186,10 @@ static bool scenario_begin(int argc, char** argv)
         scenario.error = "fixture_owned_entry_required";
     else if (!scenario_file(path))
         scenario.error = "invalid_scenario_file";
+#ifdef ARC_HD_SLICE
+    else if (scenario.f1 && (scenario.plan.count != 3 || scenario.plan.steps[0].op != SC_LOAD || scenario.plan.steps[1].op != SC_STILL || scenario.plan.steps[2].op != SC_END))
+        scenario.error = "f1_requires_load_still_end";
+#endif
     else if (argc != 2 || strcmp(argv[1], "--renaissance-launcher") != 0)
         scenario.error = "scenario_requires_only_launcher_flag";
     else if (getenv("ARC_BENCH_X11_ESCAPE")
@@ -190,6 +215,18 @@ static bool scenario_begin(int argc, char** argv)
         }
         if (scenario.fixture_build || scenario.route_probe || scenario.route_control)
             modern_autosave_bench_fixture_arm();
+#ifdef ARC_HD_SLICE
+        if (scenario.f1) {
+            modern_autosave_bench_fixture_arm();
+            const char* ambient = getenv("ARC_HD_AMBIENT");
+            if (ambient && strcmp(ambient, "0") && strcmp(ambient, "1")) {
+                scenario.error = "f1_ambient_setting_invalid";
+                return false;
+            }
+            scenario.f1_off = !ambient || strcmp(ambient, "1");
+            bench_f1_enable();
+        }
+#endif
         bench_scenario_arm(scenario_before_load);
     }
     return !scenario.error;
@@ -208,6 +245,10 @@ static bool scenario_ok(void)
 #ifdef ARC_BENCH_SCENARIO_ROUTE_HARNESS
     else if (scenario.route_harness && !scenario.error && modern_autosave_bench_fixture_requested())
         scenario.error = "route_probe_autosave_requested";
+#endif
+#ifdef ARC_HD_SLICE
+    else if (scenario.f1 && !scenario.error && modern_autosave_bench_fixture_requested())
+        scenario.error = "f1_autosave_requested";
 #endif
     else if ((!now || now >= scenario.deadline) && !scenario.error)
         scenario.error = "time_limit";
@@ -228,6 +269,31 @@ static void scenario_emit_boundary(const char* phase, const char* step, const Sc
         w->incomplete, w->rejected, w->output, w->texture, w->pack, w->memory);
     fflush(stdout);
 }
+
+#ifdef ARC_HD_SLICE
+static void scenario_f1_snapshot(const char* marker, const BenchF1Snapshot* s)
+{
+    static const char* const names[] = { "presents", "requested", "shown", "incomplete", "rejected",
+        "output", "texture", "pack", "memory", "palette", "sampled", "tinted" };
+    _Static_assert(sizeof(names) / sizeof(*names) == F1_COUNTER_COUNT, "F1 snapshot fields");
+    printf("ARC_F1_SNAPSHOT {\"event\":\"%s\",\"scene\":%" PRIu64, marker, s->scene);
+    for (unsigned i = 0; i < F1_COUNTER_COUNT; ++i)
+        printf(",\"%s\":%" PRIu64, names[i], s->count[i]);
+    printf("}\n");
+    fflush(stdout);
+}
+
+static const char* scenario_f1_complete_hold(const BenchF1Snapshot* before, const BenchF1Snapshot* after,
+    bool world_ok, bool hd_growth_ok)
+{
+    if (!bench_f1_delta_valid(before, after)) return "f1_hold_coverage_invalid";
+    /* Only called after the normal deadline and continuous guards. A known
+     * HD outcome failure is not a missing/truncated snapshot. */
+    scenario_f1_snapshot("hold_end", after);
+    return world_ok && hd_growth_ok ? NULL : "no_hd_present_in_step";
+}
+
+#endif
 
 static void scenario_sample(ScenarioSample* s)
 {
@@ -273,6 +339,12 @@ static bool scenario_mode(void)
 static bool scenario_before_load(void)
 {
     if (!scenario_ok()) return false;
+#ifdef ARC_HD_SLICE
+    if (scenario.f1 && !bench_f1_trace_active()) {
+        scenario.error = "f1_bench_trace_required";
+        return false;
+    }
+#endif
     if (!scenario_mode()) {
         scenario.error = "invalid_display_mode";
         return false;
@@ -295,6 +367,13 @@ static bool scenario_before_load(void)
 
 void bench_scenario_dialog_started(int script, int64_t pc_obj, int64_t npc_obj)
 {
+#ifdef ARC_HD_SLICE
+    if (scenario.f1 && scenario.load_started && !scenario.completed) {
+        bench_f1_scene_lost();
+        if (!scenario.error) scenario.error = "f1_unexpected_dialog";
+        return;
+    }
+#endif
 #ifdef ARC_BENCH_SCENARIO_ROUTE_HARNESS
     if (scenario.route_harness) {
         if (scenario.load_started && !scenario.error && !scenario.completed) {
@@ -515,8 +594,29 @@ static bool scenario_tick(void)
             return false;
         }
     }
+    bool world_ok = scenario_world_ok(&now);
+#ifdef ARC_HD_SLICE
+    BenchF1Snapshot f1_now = { 0 };
+    bool f1_on_world_ok = true;
+    if (scenario.f1) {
+        FixtureState state;
+        f1_now = bench_f1_snapshot();
+        f1_on_world_ok = scenario.f1_off || world_ok;
+        world_ok = bench_f1_trace_active() && scenario.load_started && f1_now.scene && !f1_now.invalid
+            && fixture_state_read(&state, false) && state.ready
+            && fixture_stationary(&state, &state)
+            && (!scenario.started || (fixture_same_world(&scenario.f1_stationary, &state) && fixture_stationary(&scenario.f1_stationary, &state)))
+            && now.width == 1720 && now.height == 720 && now.zoom == 2.0f
+            && now.x == 242860 && now.y == -3487680 && !now.scrolling;
+        if (world_ok && !scenario.started) scenario.f1_stationary = state;
+    }
+#endif
     if (!scenario.started) {
-        if (!scenario_world_ok(&now)) {
+        if (!world_ok
+#ifdef ARC_HD_SLICE
+            || !f1_on_world_ok
+#endif
+        ) {
             scenario.error = "invalid_gameplay_generation_zoom_or_hd";
             return false;
         }
@@ -526,7 +626,7 @@ static bool scenario_tick(void)
         scenario.index = 1;
         scenario.started = true;
     }
-    if (!scenario_world_ok(&now) || now.graphics.generation != scenario.base.graphics.generation) {
+    if (!world_ok || now.graphics.generation != scenario.base.graphics.generation) {
         scenario.error = "gameplay_generation_zoom_or_hd_changed";
         return false;
     }
@@ -556,6 +656,12 @@ static bool scenario_tick(void)
         : step->op == SC_ALIGN              ? "align"
         : step->op == SC_PAN                ? "pan"
                                             : "end";
+#ifdef ARC_HD_SLICE
+    if (!f1_on_world_ok && (!scenario.phase_active || step->op != SC_STILL)) {
+        scenario.error = "gameplay_generation_zoom_or_hd_changed";
+        return false;
+    }
+#endif
     if (!scenario.phase_active && scenario.plan.steps[scenario.index - 1].op == SC_ALIGN
         && (now.x != scenario.base.x || now.y != scenario.base.y || now.scrolling)) {
         scenario.error = "align_camera_drift";
@@ -564,8 +670,22 @@ static bool scenario_tick(void)
     if (!scenario.phase_active) {
         scenario.before = now;
         scenario.phase_active = true;
-        scenario.until = scenario_now() + (step->op == SC_STILL ? (uint64_t)step->x : 5) * UINT64_C(1000000000);
+        const uint64_t phase_start = scenario_now();
+        const uint64_t duration = (step->op == SC_STILL ? (uint64_t)step->x : 5) * UINT64_C(1000000000);
+#ifdef ARC_HD_SLICE
+        if (scenario.f1 && (!phase_start || UINT64_MAX - phase_start < duration)) {
+            scenario.error = "f1_hold_clock_unavailable";
+            return false;
+        }
+#endif
+        scenario.until = phase_start + duration;
         scenario_emit_boundary("step_start", name, &now);
+#ifdef ARC_HD_SLICE
+        if (scenario.f1 && step->op == SC_STILL) {
+            scenario.f1_hold_start = f1_now;
+            scenario_f1_snapshot("hold_start", &f1_now);
+        }
+#endif
         if (step->op == SC_ALIGN) {
             scenario.error = now.scrolling ? "align_camera_drift"
                                            : scenario_align_prepare(&scenario.align, now.x, now.y, step->x, step->y, scenario_now(), scenario.deadline);
@@ -613,7 +733,22 @@ static bool scenario_tick(void)
             scenario.error = "still_camera_moved";
             return false;
         }
-        if (scenario_now() < scenario.until) return true;
+        const uint64_t checked_at = scenario_now();
+#ifdef ARC_HD_SLICE
+        if (scenario.f1 && !checked_at) {
+            scenario.error = "f1_hold_clock_unavailable";
+            return false;
+        }
+#endif
+        if (checked_at < scenario.until) {
+#ifdef ARC_HD_SLICE
+            if (!f1_on_world_ok) {
+                scenario.error = "gameplay_generation_zoom_or_hd_changed";
+                return false;
+            }
+#endif
+            return true;
+        }
     } else {
         // Origin values should be game-map offsets, never extreme integers.
         if (scenario.base.x < INT32_MIN || scenario.base.x > INT32_MAX
@@ -648,8 +783,18 @@ static bool scenario_tick(void)
         scenario_sample(&now);
     }
 
+#ifdef ARC_HD_SLICE
+    const bool require_hd = !scenario.f1 || !scenario.f1_off || step->op != SC_STILL;
+    const bool hd_growth = bench_f1_still_growth(require_hd, scenario.before.graphics.requested, scenario.before.graphics.shown,
+        now.graphics.requested, now.graphics.shown);
+    if (scenario.f1 && step->op == SC_STILL) {
+        scenario.error = scenario_f1_complete_hold(&scenario.f1_hold_start, &f1_now, f1_on_world_ok, hd_growth);
+        if (scenario.error) return false;
+    } else if (!hd_growth) {
+#else
     if (now.graphics.requested <= scenario.before.graphics.requested
         || now.graphics.shown <= scenario.before.graphics.shown) {
+#endif
         scenario.error = "no_hd_present_in_step";
         return false;
     }

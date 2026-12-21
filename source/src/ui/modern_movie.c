@@ -16,10 +16,18 @@
 #include <time.h>
 #endif
 #include <tig/bench_trace.h>
+#elif defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
+#include <tig/bench_trace.h>
 #endif
 #include <tig/tig.h>
 
+#if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
+#define MOVIE_PRESENT(path, call) BENCH_PRESENT(path, BENCH_F1_ALTERNATE(call))
+#else
+#define MOVIE_PRESENT(path, call) BENCH_F1_ALTERNATE(call)
+#endif
+#elif defined(ARC_MOVIE_REPLACEMENT_LAYER)
 #define MOVIE_PRESENT(path, call) BENCH_PRESENT(path, call)
 #else
 #define MOVIE_PRESENT(path, call) (call)

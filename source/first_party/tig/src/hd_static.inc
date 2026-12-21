@@ -110,6 +110,9 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     if (!hd_palette_tint(e, p, type, &tint)) {
         /* Returning false alone can still copy cached Classic over prior HD. */
         if (count) ++ambient_counts.palette;
+#ifdef ARC_BENCH_SCENARIO_LINUX
+        if (eligible) bench_f1_count(F1_PALETTE);
+#endif
         if (eligible && hd_ambient_enabled()) hd_targets_reject();
         return false;
     }
@@ -193,6 +196,12 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
             }
         }
     }
+#ifdef ARC_BENCH_SCENARIO_LINUX
+    if (eligible && sampled) {
+        bench_f1_count(F1_SAMPLED);
+        if (tint != 0xffffff) bench_f1_count(F1_TINTED);
+    }
+#endif
     if (count) {
         if (!sampled)
             ++ambient_counts.masked;

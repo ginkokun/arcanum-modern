@@ -1416,6 +1416,9 @@ static bool gamelib_load_internal(const char* name, bool* recovered_progression)
 
 bool gamelib_load(const char* name)
 {
+#if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
+    bench_f1_scene_lost();
+#endif
     const char* previous_phase = save_diagnostic_phase;
     save_diagnostic_phase = "begin";
     gamelib_save_log("load_begin", "");
