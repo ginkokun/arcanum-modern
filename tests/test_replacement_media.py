@@ -240,6 +240,7 @@ def layout_test(tmp):
         source, re.M | re.S,
     ).group() for name in ("world_texture_label", "graphics_status"))
     functions = '#ifdef ARC_HD_SLICE\n' + status + '\n#endif\n' + functions
+    fit = (SRC / "ui/modern_button_text.inc").read_text().split("static bool button_label(", 1)[0]
     assert "fminf(1010, canvas_w - 32)" in source
     assert "options_tab < 0 ? 900 : 830" in source
     code = r'''
@@ -252,6 +253,29 @@ def layout_test(tmp):
 #define MENU_BUTTON_FONT 0
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {int color;} SDL_Color;
+#include <stdlib.h>
+#include "modern_glyphs.h"
+#include "stb_truetype.h"
+typedef struct {stbtt_packedchar glyphs[GLYPH_COUNT];float size,density;} NativeFont;
+static NativeFont fonts[2];
+static size_t test_strlcpy(char* dst,const char* src,size_t cap)
+{
+    size_t len=strlen(src);
+    if(cap) {
+        size_t used=len<cap?len:cap-1;
+        memcpy(dst,src,used);
+        dst[used]=0;
+    }
+    return len;
+}
+static size_t test_strlcat(char* dst,const char* src,size_t cap)
+{
+    size_t len=strlen(dst);
+    return len+test_strlcpy(dst+len,src,cap-len);
+}
+#define SDL_strlcpy test_strlcpy
+#define SDL_strlcat test_strlcat
+''' + fit.replace("static char button_overflow_hint[1024];", "") + r'''
 typedef struct {
     struct {int mode,width,height;} selected;
     char status[160];
@@ -268,7 +292,9 @@ static bool graphics_hd_preference=true;
 static SDL_Color GOLD,MUTED;
 static struct { int action; SDL_FRect rect; bool available,selected; const char* label; } buttons[40];
 static unsigned count;
-static const char* tr(const char* fr,const char* en){(void)fr;return en;}
+static bool french;
+static int fitted_help;
+static const char* tr(const char* fr,const char* en){return french?fr:en;}
 static bool modern_media_portraits_enabled(void){return true;}
 static bool modern_media_enabled(void){return false;}
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
@@ -285,8 +311,21 @@ static const char* world_notice;
 static bool tig_video_hd_pending(void){return world_pending;}
 static HdPublication tig_video_publication(void){return (HdPublication){HD_PACK,world_hd};}
 #endif
+static const char* last_help;
+static SDL_FRect last_help_rect;
+static bool measure_help;
 static void option_button(SDL_FRect r,int action,const char* label,bool selected,bool available)
 {
+    if(measure_help && (action==425 || action==429)) {
+        assert(last_help && last_help_rect.y==r.y+18);
+        ButtonTextLayout layout=button_text_layout(0,last_help,last_help_rect.w,last_help_rect.h);
+        if(layout.shortened || layout.height>last_help_rect.h) {
+            fprintf(stderr,"does not fit: %s (%g x %g, font %g, density %g)\n",
+                last_help,last_help_rect.w,last_help_rect.h,fonts[0].size,fonts[0].density);
+            abort();
+        }
+        fitted_help++;
+    }
     assert(count<SDL_arraysize(buttons) && *label);
     buttons[count].action=action;
     buttons[count].rect=r;
@@ -297,7 +336,11 @@ static void option_button(SDL_FRect r,int action,const char* label,bool selected
 static void option_section(float x,float y,float w,const char* label){(void)x;(void)y;(void)w;(void)label;}
 static void button_label(int font,const char* text,SDL_FRect rect,bool center,SDL_Color color)
 {
-    (void)font;(void)rect;(void)center;(void)color;
+    (void)center;(void)color;
+    if(font==0) {
+        last_help=text;
+        last_help_rect=rect;
+    }
 #ifdef ARC_HD_SLICE
     if(strstr(text,"Using original textures while"))world_notice=text;
 #else
@@ -316,14 +359,56 @@ static int find(int action)
     for(unsigned i=0;i<count;i++)if(buttons[i].action==action)return (int)i;
     return -1;
 }
-int main(void)
+static void pack_help_font(unsigned char* bytes,float density,int scale)
 {
+    const int side=2048;
+    unsigned char* pixels=calloc(side*side,1);
+    int points[GLYPH_COUNT];
+    stbtt_pack_context pack;
+    assert(pixels && stbtt_PackBegin(&pack,pixels,side,side,0,1,NULL));
+    fonts[0].size=20*scale/100.0f;
+    fonts[0].density=density;
+    for(int i=0;i<GLYPH_COUNT;i++)
+        points[i]=i<LATIN_COUNT?i+GLYPH_FIRST:
+            i<LATIN_COUNT+CYRILLIC_COUNT?i-LATIN_COUNT+CYRILLIC_FIRST:0x2116;
+    stbtt_pack_range range={0};
+    range.font_size=fonts[0].size*density;
+    range.array_of_unicode_codepoints=points;
+    range.num_chars=GLYPH_COUNT;
+    range.chardata_for_range=fonts[0].glyphs;
+    assert(stbtt_PackFontRanges(&pack,bytes,0,&range,1));
+    stbtt_PackEnd(&pack);
+    free(pixels);
+}
+int main(int argc,char** argv)
+{
+    assert(argc==2);
+    FILE* file=fopen(argv[1],"rb");
+    assert(file && fseek(file,0,SEEK_END)==0);
+    long size=ftell(file);
+    assert(size>0 && fseek(file,0,SEEK_SET)==0);
+    unsigned char* bytes=malloc(size);
+    assert(bytes && fread(bytes,1,size,file)==(size_t)size);
+    fclose(file);
     const int sizes[][2]={{1280,720},{1280,800},{1920,1080},{3440,1440}};
     for (unsigned i=0;i<SDL_arraysize(sizes);++i) {
         float density=fmaxf(sizes[i][1]/900.0f,0.5f);
         float canvas_w=sizes[i][0]/density;
         float panel_w=fminf(1010,canvas_w-32);
         float x=(canvas_w-panel_w)/2+64, w=panel_w-128;
+        for(int scale=100;scale<=150;scale+=50) {
+            pack_help_font(bytes,density,scale);
+            measure_help=true;
+            for(int locale=0;locale<2;locale++)
+                for(int camera=0;camera<2;camera++) {
+                    french=locale!=0;follow_camera=camera!=0;
+                    count=0;fitted_help=0;
+                    draw_graphics_options(x,0,w,false);
+                    assert(fitted_help==2);
+                }
+        }
+        measure_help=false;
+        french=false;follow_camera=false;
         for(int variant=0;variant<3;variant++){
             count=0;improved=variant!=1;
 #ifdef ARC_HD_SLICE
@@ -364,15 +449,21 @@ int main(void)
             }
         }
     }
+    free(bytes);
 }
 '''
     (tmp / "layout.c").write_text(code)
+    (tmp / "layout_stb.c").write_text('#define STB_TRUETYPE_IMPLEMENTATION\n#include "stb_truetype.h"\n')
+    compiler = shlex.split(os.environ.get("CC", "cc"))
+    include = ["-I" + str(SRC / "ui"), "-I" + str(ROOT / "source/third_party/stb")]
+    stb = tmp / "layout_stb.o"
+    subprocess.run(compiler + include + ["-w", "-c", str(tmp / "layout_stb.c"), "-o", str(stb)], check=True)
     for flags in ([], ["-DARC_HD_SLICE", "-DARC_MOVIE_REPLACEMENT_LAYER"]):
         binary = tmp / "layout"
-        subprocess.run(shlex.split(os.environ.get("CC", "cc")) + flags + [
-            "-std=c11", "-Wall", "-Wextra", "-Werror", str(tmp / "layout.c"), "-lm", "-o", str(binary),
+        subprocess.run(compiler + flags + include + [
+            "-std=c11", "-Wall", "-Wextra", "-Werror", str(tmp / "layout.c"), str(stb), "-lm", "-o", str(binary),
         ], check=True)
-        subprocess.run([str(binary)], cwd=tmp, check=True)
+        subprocess.run([str(binary), str(ROOT / "game/modern-ui/Book.ttf")], cwd=tmp, check=True)
 
 
 with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:

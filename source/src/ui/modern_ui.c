@@ -2496,7 +2496,7 @@ static void draw_media_options(float x, float y, float width, bool unavailable)
     };
     const char* help[] = {
         tr("Utiliser des portraits plus détaillés s’ils sont installés.", "Use clearer portraits when installed."),
-        tr("Utiliser des icônes d’objets plus détaillées si elles sont installées.", "Use clearer inventory icons when installed."),
+        tr("Icônes plus nettes si installées.", "Use clearer inventory icons when installed."),
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
         tr("Lire les vidéos améliorées si elles sont installées.", "Play improved videos when installed."),
 #endif
@@ -2602,8 +2602,8 @@ static void draw_graphics_options(float x, float y, float width, bool pending)
     float camera_w = width - OPTIONS_BACK_WIDTH - 18 - 210;
     draw_visual_setting(camera_x, y + 819, camera_w, 429,
         tr("Mode de caméra", "Camera mode"),
-        follow_camera ? tr("Les touches de direction déplacent le personnage.", "Movement keys move your character.")
-                      : tr("Les touches de direction déplacent la caméra.", "Movement keys pan the camera."),
+        follow_camera ? tr("Les touches vous déplacent.", "Movement keys move you.")
+                      : tr("Les touches déplacent la vue.", "Movement keys pan the view."),
         follow_camera ? tr("Vue suivie", "Follow Camera") : tr("Libre", "Free"), !pending);
     option_button((SDL_FRect) { x + width - 194, y + 828, 194, 44 }, 428,
         tr("Par défaut", "Defaults"), false, !pending && (text_scale != 100 || button_scale != 100));
