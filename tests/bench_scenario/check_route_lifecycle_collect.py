@@ -33,6 +33,10 @@ COLLECTOR_FILES = {
 MS = 1_000_000
 SEED = (90226, 84176)
 TARGET = (90229, 84143)
+TEST_BUILD = "900f573c0f94d3994d87338350b27ffb63f8636b"
+TEST_PLAN = b"load\nstill 3\nsurvey\nstill 3\nend\n"
+TEST_PLAN_SHA = sha256(TEST_PLAN).hexdigest()
+
 
 
 def native_records(work):
@@ -53,16 +57,45 @@ def native_records(work):
     start = doubles.index("static bool route_walk_sector_delta(")
     end = doubles.index("\n}", start) + len("\n}")
     doubles = doubles[:start] + '#include "bench_scenario_route_window.inc"' + doubles[end:]
+    # Bind the authored dispatcher build and exact plan bytes. The engine's
+    # hash function is a test double; the independent digest is precomputed
+    # only for this exact fixture and is never a runtime build attestation.
+    build_define = '#define ARC_BENCH_SCENARIO_SHA "0000000000000000000000000000000000000000"'
+    assert harness.count(build_define) == 1
+    harness = harness.replace(build_define, f'#define ARC_BENCH_SCENARIO_SHA "{TEST_BUILD}"')
+    digest_stub = "memset(digest, 77, 32);"
+    assert harness.count(digest_stub) == 1
+    payload = ", ".join(str(byte) for byte in TEST_PLAN)
+    digest = ", ".join(str(byte) for byte in bytes.fromhex(TEST_PLAN_SHA))
+    harness = harness.replace(digest_stub,
+        f"const unsigned char expected[] = {{ {payload} }};\n"
+        f"    const unsigned char expected_sha[] = {{ {digest} }};\n"
+        "    assert(n == sizeof(expected) && !memcmp(text, expected, n));\n"
+        "    memcpy(digest, expected_sha, sizeof(expected_sha));")
     extras = Path(__file__).with_name("route_lifecycle_callbacks.c").read_text()
     src, exe = work / "lifecycle.c", work / "lifecycle"
     src.write_text(doubles + harness.replace("/* REAL DISPATCHER */", scope["body"]) + extras)
     sp.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c17", "-Wall", "-Wextra", "-Werror",
             "-Wno-unused-function", "-I", ROOT / "source/src", src, "-o", exe], check=True)
 
+    transcript = sp.check_output([exe])
+    runs = decode_transcript(transcript)
+    for malformed in (transcript[:-1], transcript + b"\xff\n"):
+        try:
+            decode_transcript(malformed)
+        except (AssertionError, UnicodeDecodeError):
+            pass
+        else:
+            raise AssertionError("invalid fixture transcript framing accepted")
+    return runs
+
+
+def decode_transcript(transcript):
+    assert isinstance(transcript, bytes) and transcript.endswith(b"\n")
     result = {}
     guards_passed = False
-    for line in sp.check_output([exe], text=True).splitlines():
-        prefix, payload = line.split(" ", 1)
+    for line in transcript[:-1].split(b"\n"):
+        prefix, payload = line.decode("ascii").split(" ", 1)
         if prefix == "GUARD":
             assert not guards_passed and payload == "six blocked selections"
             guards_passed = True
@@ -95,7 +128,7 @@ def import_independent_collector(work):
     sys.path.insert(0, str(dependencies))
 
 
-def adapt(rows, wire):
+def adapt(rows, wire, *, expected_build, expected_plan):
     """Authored callback boundary. No raw proof, phase or timestamp accepted
     from the production wire. Survey DTO is derived from these fixed doubles;
     this says nothing about runtime survey eligibility or completeness."""
@@ -103,7 +136,7 @@ def adapt(rows, wire):
     init = last = phase_ns = order_ns = None
     packet = teardown = exit_record = None
     seen = []
-    end_ns = status = expected_reason = None
+    end_ns = status = expected_reason = identity = None
     phase = "init"
     for prefix, payload in rows:
         assert status is None, "record after native status"
@@ -129,7 +162,10 @@ def adapt(rows, wire):
         if prefix == "ARC_TEST_ROUTE_DISPATCH":
             msg = json.loads(payload)
             if msg["event"] == "identity":
-                assert phase == "init"
+                assert phase == "init" and identity is None
+                assert msg["build_sha"] == expected_build and msg["scenario_sha256"] == expected_plan
+                assert msg["driver"] == "x11" and msg["window"] == [3440, 1440]
+                identity = (msg["build_sha"], msg["scenario_sha256"])
             elif msg["event"] == "teardown":
                 assert phase == "end" and teardown is None
                 teardown = msg
@@ -142,7 +178,7 @@ def adapt(rows, wire):
         assert last is None or stamp >= last
         last = stamp
         if label == "init":
-            assert phase == "init" and stamp > 0
+            assert phase == "init" and stamp > 0 and identity is not None
             phase, init = "load", stamp
             continue
         assert init is not None
@@ -199,10 +235,39 @@ def adapt(rows, wire):
     seen.append(Event(Step.END, (end_ns - init) // MS, wire.NativeEnd(
         exit_record["completed"], exit_record["reason"] == "end", exit_record["keyboard"],
         exit_record["mouse_buttons"], exit_record["save_invoked"])))
-    return tuple(seen), wire.ScenarioClock(init, end_ns), status
+    return tuple(seen), wire.ScenarioClock(init, end_ns), status, identity
 
 
 def verify(runs, wire, fixture_module):
+    def fixture_adapt(rows):
+        return adapt(rows, wire, expected_build=TEST_BUILD, expected_plan=TEST_PLAN_SHA)
+
+    def bound_collect(provider, ticket, adapted, closure, *, closure_identity):
+        # The closure fixture supplies an independent expected identity.
+        # This wrapper is a negative-test seam, not a production binding.
+        events, clock, status, native_identity = adapted
+        if closure_identity != native_identity or closure.scenario_clock != clock or closure.terminal.exit_code != status:
+            return wire.Collected("F", wire.Stop.INVALID)
+        return wire.collect(provider, ticket, events, closure)
+
+    ready_identity = (TEST_BUILD, TEST_PLAN_SHA)
+    for label in ("A", "none", "concealed"):
+        rows = runs[label]
+        prefix, identity_line = rows[0]
+        identity = json.loads(identity_line)
+        for malformed in (
+            rows[1:],
+            [rows[0], *rows],
+            [(prefix, json.dumps(identity | {"build_sha": "e" * 40})), *rows[1:]],
+            [(prefix, json.dumps(identity | {"scenario_sha256": "f" * 64})), *rows[1:]],
+        ):
+            try:
+                fixture_adapt(malformed)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError(f"{label}: bad native identity accepted")
+
     ready_rows = runs["ready"]
     packet_index = next(i for i, row in enumerate(ready_rows) if row[0] == "ARC_ROUTE_SURVEY")
     packet = ready_rows[packet_index]
@@ -215,7 +280,7 @@ def verify(runs, wire, fixture_module):
         runs["concealed"][:-2] + [packet] + runs["concealed"][-2:],
     ):
         try:
-            adapt(malformed, wire)
+            fixture_adapt(malformed)
         except AssertionError:
             pass
         else:
@@ -235,7 +300,7 @@ def verify(runs, wire, fixture_module):
                                 ("concealed", "own_window_lost_focus"), ("timeout", "own_window_lost_focus"),
                                 ("ready", "route_survey_walk_timeout")):
         try:
-            adapt(wrong_receipts(runs[label], wrong_reason), wire)
+            fixture_adapt(wrong_receipts(runs[label], wrong_reason))
         except AssertionError:
             pass
         else:
@@ -247,16 +312,28 @@ def verify(runs, wire, fixture_module):
         with fixture.reserved() as (provider, ticket):
             expected = {"A": "A", "none": "C", "concealed": "C", "timeout": "E", "ready": "D"}
             for label, code in expected.items():
-                events, clock, status = adapt(runs[label], wire)
+                adapted = fixture_adapt(runs[label])
+                events, clock, status, _ = adapted
                 closure = fixture.closure(ticket, scenario_clock=clock,
                                           terminal=wire.Terminal(status, teardown_observed=True))
                 assert (status == 0) == (code in {"A", "C"})
-                result = wire.collect(provider, ticket, events, closure)
+                result = bound_collect(provider, ticket, adapted, closure, closure_identity=ready_identity)
                 assert result.outcome == code, (label, result)
                 assert (result.final is not None) == (code == "A")
                 if label == "ready":
                     assert result.reason is wire.Stop.READY_TERM
                 if label == "A":
+                    for wrong_identity in (("e" * 40, TEST_PLAN_SHA), (TEST_BUILD, "f" * 64)):
+                        assert bound_collect(provider, ticket, adapted, closure,
+                                             closure_identity=wrong_identity).outcome == "F"
+                    for wrong_closure in (
+                        replace(closure, scenario_clock=replace(clock, scenario_begin_ns=clock.scenario_begin_ns-1)),
+                        replace(closure, scenario_clock=replace(clock, script_end_ns=clock.script_end_ns+1)),
+                        replace(closure, terminal=replace(closure.terminal, exit_code=1)),
+                        replace(closure, cleanup=replace(closure.cleanup, copy_same=False)),
+                    ):
+                        assert bound_collect(provider, ticket, adapted, wrong_closure,
+                                             closure_identity=ready_identity).outcome == "F"
                     for wrong in (events[:3] + events[4:], events[:4] + (events[3],) + events[4:],
                                   events[:4] + (events[6],) + events[4:]):
                         assert wire.collect(provider, ticket, wrong, closure).outcome == "F"
@@ -266,7 +343,7 @@ def verify(runs, wire, fixture_module):
                         replace(closure, cleanup=replace(closure.cleanup, copy_same=False)),
                     ):
                         assert wire.collect(provider, ticket, events, contradiction).outcome == "F"
-            assert adapt(runs["deadline"], wire) is None
+            assert fixture_adapt(runs["deadline"]) is None
     finally:
         fixture.doCleanups()
 
