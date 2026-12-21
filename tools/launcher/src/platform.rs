@@ -17,6 +17,10 @@ use std::{
 mod native;
 pub use native::{game_running, instance, restart_launcher, system_language};
 
+#[cfg(any(target_os = "linux", all(unix, test)))]
+#[path = "hd_environment.rs"]
+mod hd_environment;
+
 pub fn run() -> Result<()> {
     let result = entry();
     #[cfg(windows)]
@@ -86,6 +90,8 @@ fn game_command(root: &Path, args: &[String]) -> Command {
     let mut command = Command::new(root.join(GAME));
     command.current_dir(root).args(args);
     pack_environment(root, &mut command);
+    #[cfg(target_os = "linux")]
+    hd_environment::configure_game(&mut command, root);
     if args.iter().any(|arg| arg == "-window") {
         command.env("ARCANUM_IGNORE_DISPLAY_SETTINGS", "1");
     }

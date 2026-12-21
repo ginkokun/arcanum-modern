@@ -123,3 +123,20 @@ platforms, validate archive contents and permissions, and retain the installer
 tests for shortcuts and uninstall behavior. macOS packaging signs the launcher,
 renderer, engine and application bundle with ad-hoc signatures, then verifies
 the bundle before creating the ZIP.
+
+### Optional HD assets on Linux
+
+For a Linux build with HD support, the launcher uses an existing local HD store at
+`$XDG_DATA_HOME/ArcanumRenaissance/hd-store`, or
+`$HOME/.local/share/ArcanumRenaissance/hd-store` when the XDG value is unset,
+empty, or relative. The launcher does not create or populate the store and does
+not accept linked or writable-by-other-users store paths. The selected location
+must be outside the game installation. Existing Classic installations do not
+need a store or any setup.
+
+Once a compatible active pack is present, use the existing **Graphics:
+Classic/HD** choice. Classic remains the default. The engine, not the launcher,
+validates the active pack; a missing or invalid pack retains the existing
+Classic fallback. No shell exports are needed for a normal launch. Explicit
+developer settings continue to take precedence; ambient HD is not enabled by
+this default.
