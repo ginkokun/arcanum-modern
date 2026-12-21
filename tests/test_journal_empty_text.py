@@ -137,7 +137,7 @@ static SDL_Color menu_control_color(SDL_FRect r,bool a,bool b)
 enum {QUEST_STATE_COMPLETED, QUEST_STATE_BOTCHED, QUEST_STATE_MENTIONED};
 static const char* modern_logbook_state_label(int s){(void)s;return "";}
 '''
-for name in ('make_font', 'text_measure', 'text_draw', 'add_line', 'wrap_text',
+for name in ('glyph_points', 'make_font', 'text_measure', 'text_draw', 'add_line', 'wrap_text',
              'fold', 'rebuild_book', 'update_geometry', 'draw_journal'):
     code += '\n' + function(name)
 
