@@ -214,15 +214,15 @@ static void check_movie(bool replacement)
     assert(movie_original == !replacement + 1 && movie_replacement == replacement);
 }
 
-static void check_media(bool replacement)
+static void check_media(bool icons, bool portraits, bool movies)
 {
-    assert(texture_red(art_get(1)->texture) == (replacement ? 0x42 : 0xA3));
+    assert(texture_red(art_get(1)->texture) == (icons ? 0x42 : 0xA3));
     assert(texture_red(art_get(2)->texture) == 0xA3);
     draw_portrait(1, (SDL_FRect) { 0, 0, 64, 64 });
-    assert(red == (replacement ? 0x55 : 0xA3));
+    assert(red == (portraits ? 0x55 : 0xA3));
     draw_portrait(2, (SDL_FRect) { 0, 0, 64, 64 });
     assert(red == 0xA3);
-    check_movie(replacement);
+    check_movie(movies);
 }
 
 static void install(const char* icon, const char* portrait, const char* movie)
@@ -237,41 +237,60 @@ int main(int argc, char** argv)
     if (argc == 2 && strcmp(argv[1], "startup-off") == 0) {
         // This exercises the very first movie request, without creating SDL/UI.
         check_movie(false);
-        assert(!modern_media_enabled());
+        assert(!modern_media_enabled() && !modern_media_movies_enabled() && modern_media_portraits_enabled());
         puts("{\"startup_movie\":\"original\",\"ui_initialized\":false}");
         return 0;
     }
     SDL_Surface* surface = SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_RGBA32);
     renderer = SDL_CreateSoftwareRenderer(surface);
     assert(renderer && modern_media_enabled());
-    check_media(false);
+    refresh_media_portraits();
+    check_media(false, false, false);
     assert(art_get(3) != NULL); // A non-media cache entry must survive toggles.
     SDL_Texture* untouched = art_get(3)->texture;
 
     install("ok-icon.png", "ok-portrait.png", "ok-movie.bik");
+    refresh_media_portraits(); // New synthetic file replaces the cached miss.
+    check_media(false, true, true);
+    SDL_Texture* retained_portrait = hd_portrait(1)->texture;
     assert(modern_media_set(false));
     refresh_media_art();
-    check_media(false);
+    check_media(false, true, true);
+    assert(hd_portrait(1)->texture == retained_portrait);
+    assert(modern_media_portraits_set(false));
+    refresh_media_portraits();
+    check_media(false, false, true);
+    assert(modern_media_movies_set(false));
+    check_media(false, false, false);
     assert(modern_media_set(true));
     refresh_media_art();
-    check_media(true);
-    assert(modern_media_set(false));
-    refresh_media_art();
-    check_media(false);
+    check_media(true, false, false);
+    SDL_Texture* retained_icon = art_get(1)->texture;
+    assert(modern_media_portraits_set(true));
+    refresh_media_portraits();
+    check_media(true, true, false);
+    assert(art_get(1)->texture == retained_icon);
+    assert(modern_media_movies_set(true));
+    check_media(true, true, true);
+    assert(art_get(1)->texture == retained_icon);
     assert(art_get(3)->texture == untouched);
 
     assert(modern_media_set(true));
     install("broken-icon.png", "broken-portrait.png", "broken-movie.bik");
     refresh_media_art();
-    check_media(false);
+    refresh_media_portraits();
+    check_media(false, false, false);
     install("large-icon.png", "large-portrait.png", "large-movie.bik");
     refresh_media_art();
-    check_media(false);
+    refresh_media_portraits();
+    check_media(false, false, false);
     assert(modern_media_movie_size(3840, 2160) && !modern_media_movie_size(4096, 4096));
     assert(!modern_media_movie_size(0, 100));
 
     assert(modern_media_set(false));
+    assert(modern_media_movies_set(false));
     refresh_media_art();
+    refresh_media_portraits();
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
     puts("{\"no_files\":\"original\",\"off\":\"original\",\"on\":\"replacement_where_available\","

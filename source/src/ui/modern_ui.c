@@ -1969,6 +1969,10 @@ static void refresh_media_art(void)
     }
     art_count = keep;
     art_png_bytes = 0;
+}
+
+static void refresh_media_portraits(void)
+{
     for (size_t i = 0; i < SDL_arraysize(hd_portraits); i++) {
         SDL_DestroyTexture(hd_portraits[i].texture);
         hd_portraits[i] = (HdPortrait) { 0 };
@@ -1978,7 +1982,7 @@ static void refresh_media_art(void)
 
 static void draw_portrait(int number,SDL_FRect rect)
 {
-    HdPortrait* hd = modern_media_enabled() ? hd_portrait(number) : NULL;
+    HdPortrait* hd = modern_media_portraits_enabled() ? hd_portrait(number) : NULL;
     if ((!hd || !hd->texture) && number != portrait_number) {
         SDL_DestroyTexture(portrait_texture);portrait_texture=NULL;portrait_number=number;
         char path[260];portrait_path(number,path,sizeof(path),128);
@@ -2373,6 +2377,36 @@ static void draw_autopick_help(const char* help, float x, float row, float width
 }
 
 // clang-format off
+static void draw_media_options(float x, float y, float width, bool pending)
+{
+    const char* labels[] = {
+        tr("Portraits des personnages", "Character portraits"),
+        tr("Icônes des objets", "Item icons"),
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        tr("Vidéos", "Videos"),
+#endif
+    };
+    const int actions[] = { 438, 425,
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        435,
+#endif
+    };
+    const bool active[] = { modern_media_portraits_enabled(), modern_media_enabled(),
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        modern_media_movies_enabled(),
+#endif
+    };
+    const char* available = tr("Si disponibles", "When available");
+    const char* originals = tr("Originaux uniquement", "Originals only");
+    float column = (width - (SDL_arraysize(labels) - 1) * 12) / SDL_arraysize(labels);
+    for (unsigned i = 0; i < SDL_arraysize(labels); ++i) {
+        float left = x + i * (column + 12);
+        button_label(1, labels[i], (SDL_FRect) { left, y, column, 28 }, false, GOLD);
+        option_button((SDL_FRect) { left, y + 30, column, 36 }, actions[i], active[i] ? available : originals,
+            false, !pending);
+    }
+}
+
 static void draw_menu(void)
 {
     MainMenuWindowType type=mainmenu_ui_window_type_get();
@@ -2393,7 +2427,7 @@ static void draw_menu(void)
     if(type==MM_WINDOW_NEW_CHAR || type==MM_WINDOW_PREGEN_CHAR) {draw_character_menu();return;}
     if(type==MM_WINDOW_LOAD_GAME || type==MM_WINDOW_SAVE_GAME) {draw_load_menu();return;}
     if(type==MM_WINDOW_CHAREDIT) {draw_character_sheet();return;}
-    float w = options ? fminf(1010, canvas_w - 32) : 610, h = options ? (options_tab < 0 ? 874 : 830) : 660;
+    float w = options ? fminf(1010, canvas_w - 32) : 610, h = options ? (options_tab < 0 ? 900 : 830) : 660;
     float x = (canvas_w-w)/2, y = (canvas_h-h)/2;
     float frame_h = h;
     if (options && options_tab == 0) {
@@ -2537,11 +2571,8 @@ static void draw_menu(void)
         button_label(0, graphics_status(), (SDL_FRect) { gx + 118, y + 357, ox + ow - gx - 118, 42 }, false, MUTED);
         y += 43;
 #endif
-        option_row(ox, y + 357, ow, tr("Médias de remplacement", "Replacement media"), true);
-        option_button((SDL_FRect) { ox + option_label_width(ow), y + 360, ow - option_label_width(ow), 36 }, 425,
-            modern_media_enabled() ? tr("Si disponibles", "When available") : tr("Originaux uniquement", "Originals only"),
-            false, !pending);
-        y += 44;
+        draw_media_options(ox, y + 357, ow, pending);
+        y += 70;
         option_section(ox,y+365,ow,tr("Déplacements","Movement"));
         option_row(ox,y+405,ow,tr("Mode de caméra","Camera mode"),true);
         option_button((SDL_FRect){ox+option_label_width(ow),y+408,206,36},429,follow_camera?tr("Vue suivie","Follow Camera"):tr("Libre","Free"),false,!pending);
@@ -2557,7 +2588,7 @@ static void draw_menu(void)
 #ifdef ARC_HD_SLICE
         y -= 43;
 #endif
-        y -= 44;
+        y -= 70;
     }
     if(options_tab!=0)rule(ox,y+h-116,ow,(SDL_Color){151,114,65,210});
     if(pending){
@@ -3106,10 +3137,27 @@ void modern_ui_menu_tick(void)
             if (modern_media_set(!modern_media_enabled())) {
                 refresh_media_art();
             } else {
-                SDL_Log("Could not save the replacement media preference in modern-ui/media.ini");
+                SDL_Log("Could not save the item icons preference in modern-ui/media-v2.ini");
             }
         }
         break;
+    case 438:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
+            if (modern_media_portraits_set(!modern_media_portraits_enabled())) {
+                refresh_media_portraits();
+            } else {
+                SDL_Log("Could not save the character portraits preference in modern-ui/media-v2.ini");
+            }
+        }
+        break;
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    case 435:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline
+            && !modern_media_movies_set(!modern_media_movies_enabled())) {
+            SDL_Log("Could not save the HD videos preference in modern-ui/media-v2.ini");
+        }
+        break;
+#endif
     case 429:
         if(type==MM_WINDOW_OPTIONS && options_tab<0 && !modern_graphics.deadline) {
             follow_camera=!follow_camera;

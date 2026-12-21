@@ -81,44 +81,59 @@ int tig_movie_play(const char* path,unsigned flags,int track){
     return TIG_OK;
 }
 static void play(void){gmovie_play_path("movies\\test.bik",GAME_MOVIE_FADE_IN|GAME_MOVIE_NO_FINAL_FLIP,3);assert(!locks);}
-int main(int argc,char** argv){
-    assert(argc==2);
-    /* The fork build gate must leave original playback in place even when
-     * media.ini enables replacements and a replacement file is present. */
-    if (strcmp(argv[1], "feature-disabled") == 0) {
-        assert(modern_media_enabled());
-        play(); assert(!replacements && originals == 1 && extracted == 1);
-        assert(modern_media_set(false));
-        play(); assert(!replacements && originals == 2 && extracted == 2);
-        return 0;
+static void expect(int mask)
+{
+    char path[260];
+    assert(modern_media_portraits_enabled() == ((mask & 1) != 0));
+    assert(modern_media_enabled() == ((mask & 2) != 0));
+    assert(modern_media_movies_enabled() == ((mask & 4) != 0));
+    assert(modern_media_path(MODERN_MEDIA_PORTRAIT,"face.bmp",0,path,sizeof(path)) == ((mask & 1) != 0));
+    assert(modern_media_path(MODERN_MEDIA_ICON,"item.art",0,path,sizeof(path)) == ((mask & 2) != 0));
+    assert(!modern_media_path(MODERN_MEDIA_PORTRAIT,"missing.bmp",0,path,sizeof(path)));
+    assert(!modern_media_path(MODERN_MEDIA_ICON,"missing.art",0,path,sizeof(path)));
+    play();
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    assert(replacements == ((mask & 4) != 0));
+    assert(originals == ((mask & 4) == 0) && extracted == originals);
+#else
+    assert(!replacements && originals == 1 && extracted == 1);
+#endif
+}
+int main(int argc,char** argv)
+{
+    assert(argc==3);
+    int mask=argv[1][0]-'0';
+    assert(mask>=0 && mask<=7);
+    expect(mask);
+    switch (argv[2][0]) {
+    case 'p':
+        assert(modern_media_portraits_set((mask & 1) == 0));
+        break;
+    case 'i':
+        assert(modern_media_set((mask & 2) == 0));
+        break;
+    case 'v':
+        assert(modern_media_movies_set((mask & 4) == 0));
+        break;
+    case 'x':
+        refuse_rename=true;
+        assert(!modern_media_portraits_set((mask & 1) == 0));
+        assert(!modern_media_set((mask & 2) == 0));
+        assert(!modern_media_movies_set((mask & 4) == 0));
+        assert(modern_media_portraits_enabled() == ((mask & 1) != 0));
+        assert(modern_media_enabled() == ((mask & 2) != 0));
+        assert(modern_media_movies_enabled() == ((mask & 4) != 0));
+        break;
+    case 'f':
+        refuse_movie=true;
+        play();
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+        assert(replacements==2 && originals==1 && extracted==1);
+#endif
+        break;
+    default:
+        break;
     }
-    bool stale=strcmp(argv[1],"stale")==0;
-    if(strcmp(argv[1],"off")==0){
-        assert(!modern_media_enabled());
-        play();assert(!replacements && originals==1 && extracted==1);
-        assert(modern_media_set(true));
-        play();assert(replacements==1 && originals==1 && extracted==1);
-        return 0;
-    }
-    assert(modern_media_enabled());
-    play();assert(replacements==1 && !originals && !extracted);
-    refuse_movie=true;
-    play();assert(replacements==2 && originals==1 && extracted==1);
-    refuse_movie=false;
-    refuse_rename=true;
-    assert(!modern_media_set(false));
-    assert(modern_media_enabled());
-    struct stat s;
-    assert((stat("modern-ui/media.ini.tmp",&s)==0)==stale);
-    if(stale){
-        FILE* file=fopen("modern-ui/media.ini","rb");
-        char value[32]={0};
-        assert(file && fgets(value,sizeof(value),file));
-        assert(fclose(file)==0 && !strcmp(value,"ReplacementMedia=on\n"));
-    }
-    refuse_rename=false;
-    assert(modern_media_set(false));
-    play();assert(replacements==2 && originals==2 && extracted==2);
     return 0;
 }
 '''
@@ -137,9 +152,11 @@ def pad_test(tmp):
 #include <math.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {SDL_FRect rect;int action,x,y;} PadFocus;
-enum {PAD_FOCUS_CAPACITY=2,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
-static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY]={{{0,0,10,10},425,0,0},{{10,20,10,10},424,0,0}};
-static int pad_focus_count=2,pad_focus_index,options_tab=-1,pending_action=-1;
+enum {PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
+#define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
+#define ARC_MOVIE_REPLACEMENT_LAYER
+static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY]={{{0,0,10,10},425,0,0},{{10,20,10,10},424,0,0},{{-20,0,10,10},438,0,0},{{20,0,10,10},435,0,0}};
+static int pad_focus_count=4,pad_focus_index,options_tab=-1,pending_action=-1;
 static int sheet_category,sheet_selected,sheet_page,gamepad;
 static bool save_directory_open,key_gamepad,journal,pad_cursor_mode;
 static bool menu_active=true,option_available=true;
@@ -170,8 +187,8 @@ static void check(int action,int dx,int dy,int tab,bool active,bool available,in
 }
 int main(void)
 {
-    check(425,-1,0,-1,true,true,425,0);
-    check(425,1,0,-1,true,true,425,0);
+    check(425,-1,0,-1,true,true,-1,2);
+    check(425,1,0,-1,true,true,-1,3);
     check(425,1,0,-1,true,false,-1,0);
     check(425,0,1,-1,true,true,-1,1);
     check(425,1,0,0,true,true,-1,1);
@@ -187,6 +204,94 @@ int main(void)
         "-std=c11", "-Wall", "-Wextra", "-Werror", str(tmp / "pad_probe.c"), "-o", str(binary),
     ], check=True)
     subprocess.run([str(binary)], cwd=tmp, check=True)
+
+
+
+def layout_test(tmp):
+    source = (SRC / "ui/modern_ui.c").read_text()
+    draw = re.search(
+        r"^static void draw_media_options\([^\n]*\)\n\{.*?^\}", source, re.M | re.S,
+    ).group()
+    # These are the surrounding production panel dimensions and placement.
+    assert "fminf(1010, canvas_w - 32)" in source
+    assert "options_tab < 0 ? 900 : 830" in source
+    assert "draw_media_options(ox, y + 357, ow, pending);\n        y += 70;" in source
+    code = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <math.h>
+#include <string.h>
+#define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
+typedef struct {float x,y,w,h;} SDL_FRect;
+static int GOLD;
+static const char* tr(const char* fr,const char* en){(void)fr;return en;}
+static bool modern_media_portraits_enabled(void){return true;}
+static bool modern_media_enabled(void){return false;}
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+static bool modern_media_movies_enabled(void){return true;}
+#endif
+static SDL_FRect headers[3], hit[3];
+static int header_count, button_count;
+static bool clickable[3];
+static bool button_label(int font,const char* text,SDL_FRect r,bool center,int color)
+{
+    (void)font;(void)center;(void)color;
+    static const char* names[] = {"Character portraits","Item icons","Videos"};
+    assert(header_count<3 && !strcmp(text,names[header_count]));
+    headers[header_count++]=r;
+    return false;
+}
+static void option_button(SDL_FRect r,int action,const char* label,bool selected,bool available)
+{
+    (void)selected;
+    static const int actions[]={438,425,435};
+    assert(button_count<3 && action==actions[button_count]);
+    assert(!strcmp(label,action==425?"Originals only":"When available"));
+    clickable[button_count]=available;
+    hit[button_count++]=r;
+}
+''' + draw + r'''
+int main(void)
+{
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    const int count=3;
+#else
+    const int count=2;
+#endif
+    const int sizes[][2]={{1280,720},{1280,800},{1920,1080},{3440,1440}};
+    for (unsigned i=0;i<SDL_arraysize(sizes);++i) {
+        float density=fmaxf(sizes[i][1]/900.0f,0.5f);
+        float canvas_w=sizes[i][0]/density, canvas_h=sizes[i][1]/density;
+        float panel_w=fminf(1010,canvas_w-32);
+        float x=(canvas_w-panel_w)/2+64, w=panel_w-128;
+        float top=(canvas_h-900)/2, footer=top+900-116;
+        for (int hd=0;hd<=1;++hd) {
+            float y=top+357+(hd?43:0);
+            for (int pending=0;pending<=1;++pending) {
+                header_count=button_count=0;
+                draw_media_options(x,y,w,pending);
+                assert(header_count==count && button_count==count);
+                for (int j=0;j<count;++j) {
+                    assert(clickable[j]==!pending);
+                    assert(hit[j].x>=x && hit[j].x+hit[j].w<=x+w+0.01f);
+                    assert(headers[j].y+headers[j].h<=hit[j].y);
+                    assert(hit[j].y+hit[j].h<=y+70);
+                    if (j) assert(hit[j-1].x+hit[j-1].w+10<=hit[j].x);
+                }
+                /* Production Readability preview and display footer do not overlap. */
+                assert(top+(hd?43:0)+70+628+42<=footer);
+            }
+        }
+    }
+}
+'''
+    (tmp / "layout.c").write_text(code)
+    for flags in ([], ["-DARC_MOVIE_REPLACEMENT_LAYER"]):
+        binary = tmp / "layout"
+        subprocess.run(shlex.split(os.environ.get("CC", "cc")) + flags + [
+            "-std=c11", "-Wall", "-Wextra", "-Werror", str(tmp / "layout.c"), "-lm", "-o", str(binary),
+        ], check=True)
+        subprocess.run([str(binary)], cwd=tmp, check=True)
 
 
 with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
@@ -212,33 +317,62 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER"] + sources + ["-o", str(binary)], check=True)
     without_layer = tmp / "probe-without-layer"
     subprocess.run(cc + sources + ["-o", str(without_layer)], check=True)
-    subprocess.run([str(without_layer), "feature-disabled"], cwd=tmp, check=True)
-    for mode, preference in [
-        ("on", None), ("off", b"ReplacementMedia=off\n"),
-        ("on", b"ReplacementMedia=off\0garbage\n"),
-        ("off", b"ReplacementMedia=off\r\n"), ("on", b"ReplacementMedia=on\n"),
-    ]:
-        path = tmp / "modern-ui/media.ini"
-        if preference is None:
-            path.unlink(missing_ok=True)
-        else:
-            path.write_bytes(preference)
-        subprocess.run([str(binary), mode], cwd=tmp, check=True)
-        assert path.read_bytes() == (b"ReplacementMedia=on\n" if mode == "off" else b"ReplacementMedia=off\n")
-
-    # A legitimate app-owned scratch file from an interrupted older write.
-    final_pref = tmp / "modern-ui/media.ini"
+    for folder, name in (("hd-portraits", "face.png"), ("hd-icons", "item.png")):
+        (tmp / "modern-ui" / folder).mkdir()
+        (tmp / "modern-ui" / folder / name).write_bytes(b"synthetic")
+    legacy = tmp / "modern-ui/media.ini"
+    current = tmp / "modern-ui/media-v2.ini"
     stale = tmp / "modern-ui/media.ini.tmp"
-    final_pref.write_bytes(b"ReplacementMedia=on\n")
     stale.write_bytes(b"ReplacementMedia=off\n")
-    subprocess.run([str(binary), "stale"], cwd=tmp, check=True)
-    assert final_pref.read_bytes() == b"ReplacementMedia=off\n"
+    v2_temporary = stale.parent / "media-v2.ini.tmp.1234.0"
+    v2_temporary.write_bytes(b"another writer")
+
+    def encoded(mask):
+        keys = ("CharacterPortraits", "ItemIcons", "HDVideos")
+        return ("ReplacementPreferences=2\n" + "".join(
+            f"{key}={'on' if mask & (1 << bit) else 'off'}\n"
+            for bit, key in enumerate(keys)
+        )).encode()
+
+    def run(mask, action="n", executable=binary):
+        subprocess.run([str(executable), str(mask), action], cwd=tmp, check=True)
+
+    run(7, executable=without_layer)
+    for old, seed in (
+        (None, 7), (b"ReplacementMedia=off\n", 0), (b"ReplacementMedia=off\r\n", 0),
+        (b"ReplacementMedia=off\0garbage\n", 7), (b"ReplacementMedia=on\n", 7),
+    ):
+        if old is None:
+            legacy.unlink(missing_ok=True)
+        else:
+            legacy.write_bytes(old)
+        for action, bit in (("p", 1), ("i", 2), ("v", 4)):
+            current.unlink(missing_ok=True)
+            run(seed, "x")
+            assert not current.exists()
+            run(seed, action)
+            assert current.read_bytes() == encoded(seed ^ bit)
+            run(seed ^ bit)
+            assert legacy.read_bytes() == old if old is not None else not legacy.exists()
+
+    for mask in range(8):
+        current.write_bytes(encoded(mask))
+        run(mask, "x")
+        assert current.read_bytes() == encoded(mask)
+        for action, bit in (("p", 1), ("i", 2), ("v", 4)):
+            run(mask, action)
+            run(mask ^ bit)
+            assert current.read_bytes() == encoded(mask ^ bit)
+            current.write_bytes(encoded(mask))
+    current.write_bytes(encoded(7))
+    run(7, "f")
+    current.write_bytes(encoded(0) + b"bad")
+    run(7)
     assert stale.read_bytes() == b"ReplacementMedia=off\n"
-    assert set(stale.parent.glob("media.ini.tmp*")) == {stale}
-    subprocess.run([str(binary), "off"], cwd=tmp, check=True)
-    assert final_pref.read_bytes() == b"ReplacementMedia=on\n"
-    assert stale.read_bytes() == b"ReplacementMedia=off\n"
+    assert set(stale.parent.glob("media-v2.ini.tmp.*")) == {v2_temporary}
+    assert v2_temporary.read_bytes() == b"another writer"
     pad_test(tmp)
+    layout_test(tmp)
 
     catalogue = tmp / "english.tsv"
     subprocess.run(
@@ -246,7 +380,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         cwd=ROOT, check=True,
     )
     keys = [line.split("\t")[0] for line in catalogue.read_text(encoding="utf-8").splitlines()]
-    for key in ("Replacement media", "When available", "Originals only"):
+    for key in ("Character portraits", "Item icons", "Videos", "When available", "Originals only"):
         assert keys.count(key) == 1, key
 
 print("PASS: default, restart, stale-file recovery, atomic failure, gamepad, movie fallback, and translation keys")

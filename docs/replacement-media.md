@@ -1,10 +1,10 @@
 # Optional replacement media
 
-In **Options → Graphics**, **Replacement media** controls portraits, inventory
-icons and movies together. **When available** is the default, including for
-older installations that have no preference file. **Originals only** skips all
-three folders immediately and on the next launch, including the startup logos.
-The Classic/HD setting affects the world only and does not change this choice.
+In **Options → Graphics**, **Character portraits**, **Item icons**, and
+**Videos** have independent choices. **When available** is the default:
+use a replacement for that type when one is usable. **Originals only**
+keeps that type of media original, including startup logos for Videos.
+The Classic/HD setting affects the world only and does not change these choices.
 
 | Replacement | Existing folder | Filename and limits |
 | --- | --- | --- |
@@ -21,8 +21,11 @@ If preflight times out, the original starts without waiting for the worker;
 while the one timed-out operation drains, other requests also use the original.
 If reading or decoding fails later, including a short packet count at end of
 stream, the original starts from the beginning. Skipping is not a failure.
-The setting is stored separately in `modern-ui/media.ini`; existing graphics,
-save and gameplay settings are not rewritten when it changes.
+A valid legacy `modern-ui/media.ini` seeds all three choices until the first
+independent change. The new choices are saved together atomically in
+`modern-ui/media-v2.ini`. The legacy file remains untouched: an older build
+reads the previous shared choice rather than the three new ones. Existing
+graphics, save and gameplay settings are not rewritten.
 
 This does not download, ship, or grant permission to redistribute any art,
 video, or game asset.

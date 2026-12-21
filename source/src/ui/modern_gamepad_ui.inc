@@ -290,9 +290,7 @@ static void pad_move_focus(int dx,int dy)
     int action=pad_focus_index>=0?pad_focus_nodes[pad_focus_index].action:-1,desired=-1;
     int before=pad_focus_index;
     int pair=pad_sheet()?-1:pad_value_pair(action);
-    bool toggle=pad_options() && ((pad_graphics() && (action==425 || action==429))
-        || (options_tab==0 && (action==447 || action==417 || action==419))
-        || (options_tab==3 && key_gamepad && (action==463 || action==464 || action==472)));
+    bool toggle = pad_options() && ((pad_graphics() && action == 429) || (options_tab == 0 && (action == 447 || action == 417 || action == 419)) || (options_tab == 3 && key_gamepad && (action == 463 || action == 464 || action == 472)));
     if(dx && (pair>=0 || toggle)) {
         int adjust=pair>=0?pair+(dx>0):action;
         if(pad_action_available(adjust)) {
@@ -304,6 +302,22 @@ static void pad_move_focus(int dx,int dy)
     bool rows=pad_options() || pad_sheet() || native_menu() || journal
         || (panel>=5 && panel<=9) || intgame_mode_get()==INTGAME_MODE_QUANTITY;
     if(rows && pad_focus_index>=0) {
+        if (pad_graphics() && dx && (action == 438 || action == 425 || action == 435)) {
+            const int media[] = {
+                438,
+                425,
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+                435,
+#endif
+            };
+            for (int i = 0; i < (int)SDL_arraysize(media); ++i) {
+                if (action != media[i]) continue;
+                int next = i + (dx > 0 ? 1 : -1);
+                if (next < 0 || next >= (int)SDL_arraysize(media) || !pad_action_available(media[next])) return;
+                desired = media[next];
+                break;
+            }
+        }
         if(pad_options() && dx && (action==446 || action==428 || action==471))return;
         if(dy) {
             /* All rows have one vertical stop, independent of column widths.

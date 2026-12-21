@@ -7,52 +7,102 @@
 #include <SDL3/SDL.h>
 
 #define MEDIA_PREF "modern-ui/media.ini"
-#define MEDIA_TEMP MEDIA_PREF ".tmp"
+#define MEDIA_V2_PREF "modern-ui/media-v2.ini"
 #define MEDIA_OFF "ReplacementMedia=off"
-#define MEDIA_ON "ReplacementMedia=on"
+#define MEDIA_V2_VERSION "ReplacementPreferences=2\n"
+#define MEDIA_V2_PORTRAITS "CharacterPortraits="
+#define MEDIA_V2_ICONS "ItemIcons="
+#define MEDIA_V2_MOVIE "HDVideos="
 #define MEDIA_MOVIE_DIR "modern-ui/hd-movies/"
 #define MEDIA_MIB (1024ULL * 1024)
 
+typedef struct MediaPreferences {
+    bool portraits;
+    bool icons;
+    bool movies;
+} MediaPreferences;
+
 static bool loaded;
-static bool enabled = true;
+static MediaPreferences preferences = { true, true, true };
+
+static bool read_preference(const char* path, char* bytes, size_t capacity, size_t* length)
+{
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || info.size >= capacity) {
+        return false;
+    }
+    FILE* file = fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    *length = fread(bytes, 1, capacity, file);
+    bool ok = !ferror(file) && feof(file);
+    fclose(file);
+    return ok;
+}
+
+static size_t encode_preferences(char* bytes, size_t capacity, MediaPreferences prefs)
+{
+    return (size_t)snprintf(bytes, capacity,
+        MEDIA_V2_VERSION MEDIA_V2_PORTRAITS "%s\n" MEDIA_V2_ICONS "%s\n" MEDIA_V2_MOVIE "%s\n",
+        prefs.portraits ? "on" : "off", prefs.icons ? "on" : "off", prefs.movies ? "on" : "off");
+}
+
+static void load_preferences(void)
+{
+    if (loaded) {
+        return;
+    }
+    loaded = true;
+    char bytes[96];
+    size_t length;
+    if (read_preference(MEDIA_V2_PREF, bytes, sizeof(bytes), &length)) {
+        for (unsigned option = 0; option < 8; ++option) {
+            MediaPreferences candidate = { (option & 1) != 0, (option & 2) != 0, (option & 4) != 0 };
+            char canonical[96];
+            size_t size = encode_preferences(canonical, sizeof(canonical), candidate);
+            if (size == length && memcmp(bytes, canonical, size) == 0) {
+                preferences = candidate;
+                return;
+            }
+        }
+    }
+
+    /* Old versions still read exactly this file. Never rewrite it. */
+    if (read_preference(MEDIA_PREF, bytes, 64, &length)) {
+        bool legacy = !((length == sizeof(MEDIA_OFF) - 1 && memcmp(bytes, MEDIA_OFF, length) == 0)
+            || (length == sizeof(MEDIA_OFF "\n") - 1 && memcmp(bytes, MEDIA_OFF "\n", length) == 0)
+            || (length == sizeof(MEDIA_OFF "\r\n") - 1 && memcmp(bytes, MEDIA_OFF "\r\n", length) == 0));
+        preferences = (MediaPreferences) { legacy, legacy, legacy };
+    }
+}
 
 bool modern_media_enabled(void)
 {
-    if (!loaded) {
-        loaded = true;
-        SDL_PathInfo info;
-        if (!SDL_GetPathInfo(MEDIA_PREF, &info) || info.type != SDL_PATHTYPE_FILE || info.size > 64) {
-            return enabled;
-        }
-
-        FILE* file = fopen(MEDIA_PREF, "rb");
-        if (file != NULL) {
-            char value[64];
-            size_t length = fread(value, 1, sizeof(value), file);
-            if (!ferror(file) && feof(file)) {
-                enabled = !((length == sizeof(MEDIA_OFF) - 1 && memcmp(value, MEDIA_OFF, length) == 0)
-                    || (length == sizeof(MEDIA_OFF "\n") - 1 && memcmp(value, MEDIA_OFF "\n", length) == 0)
-                    || (length == sizeof(MEDIA_OFF "\r\n") - 1 && memcmp(value, MEDIA_OFF "\r\n", length) == 0));
-            }
-            fclose(file);
-        }
-    }
-    return enabled;
+    load_preferences();
+    return preferences.icons;
 }
 
-bool modern_media_set(bool active)
+bool modern_media_portraits_enabled(void)
 {
-    if (modern_media_enabled() == active) {
-        return true;
-    }
+    load_preferences();
+    return preferences.portraits;
+}
 
-    /* Do not reuse or remove a previous writer's temporary file. Keep the
-     * new file in the preference directory so the rename can stay atomic. */
-    char temporary[sizeof(MEDIA_TEMP) + 32];
+bool modern_media_movies_enabled(void)
+{
+    load_preferences();
+    return preferences.movies;
+}
+
+static bool save_preferences(MediaPreferences next)
+{
+    /* A failed write cannot change either value; both use one atomic rename. */
+    char temporary[sizeof(MEDIA_V2_PREF) + 32];
     unsigned long long stamp = (unsigned long long)SDL_GetPerformanceCounter();
     FILE* file = NULL;
     for (unsigned attempt = 0; attempt < 8; attempt++) {
-        snprintf(temporary, sizeof(temporary), MEDIA_TEMP ".%llu.%u", stamp, attempt);
+        snprintf(temporary, sizeof(temporary), MEDIA_V2_PREF ".tmp.%llu.%u", stamp, attempt);
         file = fopen(temporary, "wbx");
         if (file != NULL) break;
         if (errno != EEXIST) return false;
@@ -60,20 +110,43 @@ bool modern_media_set(bool active)
     if (file == NULL) {
         return false;
     }
-    bool ok = fputs(active ? MEDIA_ON "\n" : MEDIA_OFF "\n", file) >= 0;
+    char bytes[96];
+    size_t length = encode_preferences(bytes, sizeof(bytes), next);
+    bool ok = fwrite(bytes, 1, length, file) == length;
     ok = fclose(file) == 0 && ok;
-    if (!ok || !SDL_RenamePath(temporary, MEDIA_PREF)) {
+    if (!ok || !SDL_RenamePath(temporary, MEDIA_V2_PREF)) {
         remove(temporary);
         return false;
     }
-    enabled = active;
+    preferences = next;
     return true;
+}
+
+bool modern_media_set(bool active)
+{
+    return modern_media_enabled() == active
+        || save_preferences((MediaPreferences) { preferences.portraits, active, preferences.movies });
+}
+
+bool modern_media_portraits_set(bool active)
+{
+    return modern_media_portraits_enabled() == active
+        || save_preferences((MediaPreferences) { active, preferences.icons, preferences.movies });
+}
+
+bool modern_media_movies_set(bool active)
+{
+    return modern_media_movies_enabled() == active
+        || save_preferences((MediaPreferences) { preferences.portraits, preferences.icons, active });
 }
 
 bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     char* path, size_t capacity)
 {
-    if (!modern_media_enabled() || !filename || SDL_strchr(filename, '/')
+    bool active = kind == MODERN_MEDIA_MOVIE ? modern_media_movies_enabled()
+        : kind == MODERN_MEDIA_PORTRAIT      ? modern_media_portraits_enabled()
+                                             : modern_media_enabled();
+    if (!active || !filename || SDL_strchr(filename, '/')
         || SDL_strchr(filename, '\\'))
         return false;
     size_t length = SDL_strlen(filename);
