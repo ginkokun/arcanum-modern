@@ -1,11 +1,11 @@
 # F1 §8 bench snapshots (telemetry; no runner)
 
 The separately owned F1 scenario uses its existing stationary grammar:
-exactly load, one still phase, end. An isolated future runner would opt in
-to the same bench mode on both launches; the existing ambient setting alone
-selects OFF/ON. Without the new opt-in the existing scenario and output
-remain unchanged. The still default requires HD growth; only F1 OFF
-skips it. The native F1 scenario establishes its own scene at the normal
+exactly load, one 1–30 second still phase, end. A future isolated runner
+must enable ARC_BENCH=1 with the dedicated F1 opt-in on both launches;
+the existing ambient setting alone selects OFF/ON. Without the new opt-in
+the existing scenario and output remain unchanged. The old HD admission
+and still growth requirements apply to F1 ON; only F1 OFF skips them. The native F1 scenario establishes its own scene at the normal
 confirmed load (after the existing successful menu flow, before the game
 loop); a subsequent map close or load attempt voids that scene, even when
 the map would be restored by a later event.
@@ -22,7 +22,10 @@ snapshots alone do not attest external output selection or isolation.
 
 The presentation counter includes every existing successful render present;
 the checked TIG flip records actual requested/shown/fallback values.
-Loading label, map progress and both movie sites count their successful
+It is gameplay only in the existing BS_MAIN context captured by the
+active bench tracer immediately at present, and not if slide, fade, or
+an unrecognized overlay is present. The existing dialog-start callback
+also latches failure in this separate F1 scenario. Loading label, map progress and both movie sites count their successful
 display attempts but invalidate an active gameplay scene; a rejected/failed
 or unclassifiable gameplay result also invalidates it. The draw counters
 use the same existing rejection/sample branches, not stderr arrival or
@@ -33,9 +36,10 @@ scene, component-wise nondecreasing values and an increasing successful
 present counter below the 8,192 hold limit. The native code refuses
 invalid/overflowed/mixed intervals. Use hold-end minus hold-start for
 every metric; require the current brief's success conditions, including
-shown == presents and zero fallbacks for ON PASS. A confirmed sampled-ON
-failure and placement of the parent-owned early-stop receipt still belong
-to the separate runner/classifier contract. No engine build, Deck
+shown == presents and zero fallbacks for ON PASS. An early failure cannot emit a complete hold-end. After the deadline and
+verified coverage the native hold-end precedes the remaining HD outcome
+guard, preserving complete evidence even on failure. Interpretation by a
+parent-owned failure receipt still belongs to the runner/classifier contract. No engine build, Deck
 acceptance, protected fixture or package operation is implied.
 
 The authored tests inventory all source submission sites and compile

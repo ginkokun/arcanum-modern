@@ -37,7 +37,11 @@ class F1SnapshotTests(unittest.TestCase):
         video = (TIG / "src/video.c").read_text()
         self.assertEqual(video.count("bench_f1_publication(false,"), 2)
         self.assertEqual(video.count("bench_f1_publication(true,"), 1)
-        self.assertIn("published = next;\n#ifdef ARC_BENCH_SCENARIO_LINUX\n    bench_f1_publication(true,", video)
+        flip = video.split("published = next;", 1)[1]
+        self.assertIn("bench_f1_publication(true,", flip)
+        self.assertIn("slide_overlay || tig_fade_state.enabled", flip)
+        self.assertEqual(sum(p.read_text(errors="replace").count("BENCH_DO(BS_MAIN,")
+                             for p in (ROOT / "source/src").rglob("*.c")), 1)
 
     def test_actual_counter_code_with_authored_results(self):
         trace = (TIG / "src/bench_trace.c").read_text()
@@ -49,8 +53,15 @@ class F1SnapshotTests(unittest.TestCase):
         test = '''
 int main(void) {
     bench_f1_publication(true, false, false, HD_CLASSIC);
-    assert(!bench_f1_snapshot().count[F1_PRESENTS]);
+    bench_f1_loaded();
+    assert(bench_f1_alternate(true));
+    assert(!bench_f1_snapshot().scene && !bench_f1_snapshot().count[F1_PRESENTS]
+        && !bench_f1_snapshot().invalid);
     bench_f1_enable();
+    assert(!bench_f1_trace_active());
+    trace_live = true;
+    s.before_present = BS_MAIN;
+    assert(bench_f1_trace_active());
     assert(bench_f1_alternate(true));
     bench_f1_publication(true, true, true, HD_READY);
     assert(!bench_f1_snapshot().scene && bench_f1_snapshot().count[F1_PRESENTS] == 2);
@@ -92,12 +103,23 @@ int main(void) {
     bench_f1_publication(true, false, false, HD_MEMORY);
     assert(bench_f1_snapshot().invalid);
     f1_snapshot = end;
+    s.before_present = BS_WINDOW;
+    bench_f1_publication(true, true, true, HD_READY);
+    assert(bench_f1_snapshot().invalid && bench_f1_snapshot().count[F1_PRESENTS] == 6);
+    f1_snapshot = end;
+    s.before_present = BS_MAIN;
+    trace_live = false;
+    bench_f1_publication(true, true, true, HD_READY);
+    assert(bench_f1_snapshot().invalid);
+    f1_snapshot = end;
     bench_f1_scene_lost();
     assert(bench_f1_snapshot().invalid);
 }
 '''
         source = ('#include <assert.h>\n#include "tig/bench_trace.h"\n' + reasons
-                  + "\nstatic BenchF1Snapshot f1_snapshot;\n" + center
+                  + "\nstatic bool trace_live; static bool active(void) { return trace_live; }\n"
+                  + "static struct { int before_present; } s;\n"
+                  + "static BenchF1Snapshot f1_snapshot;\n" + center
                   + "static void bench_f1_publication" + hook + test)
         with tempfile.TemporaryDirectory() as td:
             out = str(Path(td) / "snapshot")
@@ -115,9 +137,39 @@ int main(void) {
             "pack", "memory", "palette", "sampled", "tinted",
         ])
         self.assertIn("scenario_f1_snapshot(\"hold_start\", &f1_now);", scenario)
-        self.assertIn("scenario_f1_snapshot(\"hold_end\", &f1_now);", scenario)
+        self.assertIn("scenario_f1_snapshot(\"hold_end\", after);", scenario)
         main = (ROOT / "source/src/main.c").read_text()
         self.assertIn("scenario_f1_snapshot(\"confirmed_load\", &snapshot);", main)
+
+    def test_actual_complete_hold_emits_failure_evidence_but_not_partial(self):
+        import json
+        scenario = (ROOT / "source/src/bench_scenario.inc").read_text()
+        emit = scenario.split("static void scenario_f1_snapshot", 1)[1].split("#endif", 1)[0]
+        driver = r'''
+int main(void) {
+    BenchF1Snapshot start = { .scene = 1 };
+    BenchF1Snapshot end = { .scene = 1 };
+    assert(!strcmp(scenario_f1_complete_hold(&start, &end, true, false), "f1_hold_coverage_invalid"));
+    end.count[F1_PRESENTS] = 4;
+    end.count[F1_REQUESTED] = 4;
+    end.count[F1_REJECTED] = 4;
+    end.count[F1_SAMPLED] = 2;
+    assert(!strcmp(scenario_f1_complete_hold(&start, &end, true, false), "no_hd_present_in_step"));
+    end.scene = 2;
+    assert(!strcmp(scenario_f1_complete_hold(&start, &end, true, true), "f1_hold_coverage_invalid"));
+}
+'''
+        source = ('#include <inttypes.h>\n#include <assert.h>\n#include <stdio.h>\n#include <string.h>\n'
+                  '#include "tig/bench_f1_snapshot.h"\nstatic void scenario_f1_snapshot' + emit + driver)
+        with tempfile.TemporaryDirectory() as td:
+            out = str(Path(td) / "hold")
+            subprocess.run([CC, "-std=c17", "-Wall", "-Wextra", "-Werror", "-I", str(TIG / "include"),
+                            "-x", "c", "-", "-o", out], input=source, text=True, check=True)
+            rows = subprocess.check_output([out], text=True).splitlines()
+        self.assertEqual(len(rows), 1)
+        row = json.loads(rows[0].removeprefix("ARC_F1_SNAPSHOT "))
+        self.assertEqual((row["event"], row["scene"], row["presents"], row["shown"], row["rejected"]),
+                         ("hold_end", 1, 4, 0, 4))
 
     def test_non_bench_present_preprocesses_as_original_call(self):
         source = '#include "tig/bench_trace.h"\nbool draw(void) { return BENCH_F1_ALTERNATE(existing_call()); }\n'

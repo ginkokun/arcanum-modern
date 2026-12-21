@@ -303,7 +303,7 @@ static void bench_f1_publication(bool success, bool requested, bool shown, int r
         break;
     }
     /* An unsuccessful or unclassified flip invalidates the interval. */
-    if (!success || (!requested && reason != HD_CLASSIC)
+    if (!success || !bench_f1_tig_in_gameplay() || (!requested && reason != HD_CLASSIC)
         || (shown && (!requested || reason != HD_READY))
         || (requested && !shown && fallback == F1_COUNTER_COUNT)) {
         (void)bench_f1_alternate(success);
@@ -407,7 +407,11 @@ int tig_video_flip(void)
     if (!next.hd) hd_targets_classic_presented();
     published = next;
 #ifdef ARC_BENCH_SCENARIO_LINUX
-    bench_f1_publication(true, live.attempted, published.hd, published.reason);
+    if (slide_overlay || tig_fade_state.enabled || (native_overlay && native_overlay != world_ui)
+        || (cursor_overlay && cursor_overlay != world_cursor))
+        (void)bench_f1_alternate(true);
+    else
+        bench_f1_publication(true, live.attempted, published.hd, published.reason);
 #endif
     hd_ambient_present(published.serial, published.reason, live.attempted, published.hd);
     if (!published.hd) hd_release_texture();

@@ -244,6 +244,16 @@ static bool f1_enabled;
 
 void bench_f1_enable(void) { f1_enabled = true; }
 
+bool bench_f1_trace_active(void) { return f1_enabled && active(); }
+
+bool bench_f1_tig_in_gameplay(void)
+{
+    /* Before confirmed load these are pregame, not attributed to the hold.
+     * Only the normal main-loop display owns BS_MAIN. This is the existing
+     * phase saved at the actual SDL present, not the current caller phase. */
+    return !f1_snapshot.scene || (bench_f1_trace_active() && s.before_present == BS_MAIN);
+}
+
 void bench_f1_loaded(void)
 {
     /* One verified save-load per fallback process. A second load voids that scene. */

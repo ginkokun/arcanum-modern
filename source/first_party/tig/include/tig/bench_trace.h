@@ -55,6 +55,8 @@ void bench_scenario_graphics(BenchScenarioCounts* counts);
 #if defined(ARC_BENCH_SCENARIO_LINUX) && defined(ARC_HD_SLICE)
 #include "tig/bench_f1_snapshot.h"
 void bench_f1_enable(void);
+bool bench_f1_trace_active(void);
+bool bench_f1_tig_in_gameplay(void);
 void bench_f1_loaded(void);
 void bench_f1_scene_lost(void);
 BenchF1Snapshot bench_f1_snapshot(void);
