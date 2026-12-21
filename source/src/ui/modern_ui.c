@@ -249,57 +249,6 @@ static bool play_sheet(void);
 static const char* game_text(const char* source);
 static const char* tr(const char* fr,const char* en);
 
-#ifdef ARC_HD_SLICE
-static bool graphics_key_context(void)
-{
-    return in_game && !mainmenu_ui_is_active() && !native_panel() && !journal
-        && !save_directory_open && !portrait_editor.active && !album.pages
-        && !slide_ui_is_active() && !tig_movie_is_playing()
-        && SDL_GetKeyboardFocus() == window && !SDL_TextInputActive(window)
-        && intgame_mode_get() != INTGAME_MODE_DIALOG;
-}
-
-static bool handle_graphics_key_event(const SDL_Event* event)
-{
-    static bool captured[SDL_SCANCODE_COUNT];
-
-    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-        graphics_key = false;
-        return false;
-    }
-    if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP) {
-        return false;
-    }
-    SDL_Scancode key = event->key.scancode;
-    if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT) {
-        return false;
-    }
-
-    /* The physical key release belongs to the accepted press even if Shift
-     * is already up, the UI changed, or a movie started in the meantime. */
-    if (event->type == SDL_EVENT_KEY_UP) {
-        bool consume = captured[key];
-        captured[key] = false;
-        return consume;
-    }
-    if (event->key.repeat) {
-        return captured[key];
-    }
-    /* A fresh press after a lost release must be classified again. */
-    captured[key] = false;
-
-    if ((event->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))
-        || !key_is(KB_GRAPHICS, key, event->key.mod) || !graphics_key_context()) {
-        return false;
-    }
-    captured[key] = true;
-    if (modern_graphics_safe()) {
-        graphics_key = !graphics_key;
-    }
-    return true;
-}
-#endif
-
 static bool handle_event(SDL_Event* event);
 static bool handle_ui_event(SDL_Event* event);
 static void rebuild_book(void);
@@ -3725,6 +3674,57 @@ static void activate(int action)
     }
 }
 // clang-format on
+
+#ifdef ARC_HD_SLICE
+static bool graphics_key_context(void)
+{
+    return in_game && !mainmenu_ui_is_active() && !native_panel() && !journal
+        && !save_directory_open && !portrait_editor.active && !album.pages
+        && !slide_ui_is_active() && !tig_movie_is_playing()
+        && SDL_GetKeyboardFocus() == window && !SDL_TextInputActive(window)
+        && intgame_mode_get() != INTGAME_MODE_DIALOG;
+}
+
+static bool handle_graphics_key_event(const SDL_Event* event)
+{
+    static bool captured[SDL_SCANCODE_COUNT];
+
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        graphics_key = false;
+        return false;
+    }
+    if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP) {
+        return false;
+    }
+    SDL_Scancode key = event->key.scancode;
+    if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT) {
+        return false;
+    }
+
+    /* The physical key release belongs to the accepted press even if Shift
+     * is already up, the UI changed, or a movie started in the meantime. */
+    if (event->type == SDL_EVENT_KEY_UP) {
+        bool consume = captured[key];
+        captured[key] = false;
+        return consume;
+    }
+    if (event->key.repeat) {
+        return captured[key];
+    }
+    /* A fresh press after a lost release must be classified again. */
+    captured[key] = false;
+
+    if ((event->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))
+        || !key_is(KB_GRAPHICS, key, event->key.mod) || !graphics_key_context()) {
+        return false;
+    }
+    captured[key] = true;
+    if (modern_graphics_safe()) {
+        graphics_key = !graphics_key;
+    }
+    return true;
+}
+#endif
 
 static bool handle_event(SDL_Event* event)
 {
