@@ -57,6 +57,8 @@ bool MIX_SetTrackAudio(MIX_Track* track, MIX_Audio* audio);
 bool MIX_PlayTrack(MIX_Track* track, SDL_PropertiesID options);
 bool MIX_TrackPlaying(MIX_Track* track);
 int64_t MIX_GetTrackRemaining(MIX_Track* track);
+bool MIX_SetMixerGain(MIX_Mixer* mixer, float gain);
+float MIX_GetMixerGain(MIX_Mixer* mixer);
 bool MIX_SetTrackGain(MIX_Track* track, float gain);
 bool MIX_SetTrackStereo(MIX_Track* track, const MIX_StereoGains* gains);
 '''
@@ -64,7 +66,7 @@ bool MIX_SetTrackStereo(MIX_Track* track, const MIX_StereoGains* gains);
 stub_c = r'''
 #include <stdlib.h>
 #include <SDL3_mixer/SDL_mixer.h>
-struct MIX_Mixer { int unused; };
+struct MIX_Mixer { float gain; };
 struct MIX_Audio { int unused; };
 struct MIX_Track { float gain; bool stereo; float left, right; };
 static struct MIX_Mixer the_mixer;
@@ -75,7 +77,7 @@ void SDL_DestroyProperties(SDL_PropertiesID p){(void)p;}
 SDL_IOStream* SDL_IOFromConstMem(const void* m,size_t s){(void)m;(void)s;return NULL;}
 bool MIX_Init(void){return true;}
 void MIX_Quit(void){}
-MIX_Mixer* MIX_CreateMixerDevice(uint32_t d,const void* s){(void)d;(void)s;return &the_mixer;}
+MIX_Mixer* MIX_CreateMixerDevice(uint32_t d,const void* s){(void)d;(void)s;the_mixer.gain=1.0f;return &the_mixer;}
 void MIX_DestroyMixer(MIX_Mixer* m){(void)m;}
 MIX_Track* MIX_CreateTrack(MIX_Mixer* m){(void)m;MIX_Track* t=calloc(1,sizeof(*t));t->gain=1.0f;return t;}
 void MIX_DestroyTrack(MIX_Track* t){free(t);}
@@ -86,6 +88,10 @@ bool MIX_SetTrackAudio(MIX_Track* t,MIX_Audio* a){(void)t;(void)a;return true;}
 bool MIX_PlayTrack(MIX_Track* t,SDL_PropertiesID o){(void)t;(void)o;return true;}
 bool MIX_TrackPlaying(MIX_Track* t){(void)t;return false;}
 int64_t MIX_GetTrackRemaining(MIX_Track* t){(void)t;return 0;}
+/* release-3.2.2: master gain starts at unity; invalid/negative gain is rejected. */
+bool MIX_SetMixerGain(MIX_Mixer* m,float g){if(!m||g<0.0f)return false;m->gain=g;return true;}
+float MIX_GetMixerGain(MIX_Mixer* m){return m?m->gain:1.0f;}
+void stub_set_master_gain(float g){MIX_SetMixerGain(&the_mixer,g);}
 MIX_Track* stub_last;
 int stub_stereo_calls;
 bool MIX_SetTrackGain(MIX_Track* t,float g){stub_last=t;t->gain=g<0?0:g;return true;}
@@ -100,7 +106,7 @@ bool MIX_SetTrackStereo(MIX_Track* t,const MIX_StereoGains* g){
  * the way SDL_mixer does. */
 void stub_render(float sample,float* gain,bool* stereo,float* l,float* r){
     MIX_Track* t=stub_last;
-    float s=sample*t->gain;
+    float s=sample*t->gain*the_mixer.gain;
     *gain=t->gain;*stereo=t->stereo;
     *l=t->stereo?s*t->left:s;
     *r=t->stereo?s*t->right:s;
@@ -120,6 +126,7 @@ test_c = r'''
 #define OBJ_HANDLE_NULL 0
 typedef int TigSoundPositionalSize;
 extern int stub_stereo_calls;
+void stub_set_master_gain(float g);
 void stub_render(float sample,float* gain,bool* stereo,float* l,float* r);
 static int64_t gsound_listener_x=1000,gsound_listener_y=500;
 static int sound_minimum_radius[4]={0,0,0,0};
@@ -179,6 +186,13 @@ int main(void){
     HSTREAM s=AIL_open_stream(NULL,"music.mp3",0);
     AIL_set_stream_volume(s,90);RENDER();
     CHECK(stub_stereo_calls==before&&!ST&&EQ(G,90/128.0f),"streams (music) keep gain and receive no pan");
+    stub_set_master_gain(0.75f);RENDER();
+    CHECK(EQ(L,0.5f*0.75f*G)&&EQ(R,L),"master gain scales the mix independently of track gain");
+    AIL_digital_handle_release(NULL);
+    AIL_digital_handle_release(NULL);RENDER();
+    CHECK(EQ(L,0.0f)&&EQ(R,0.0f)&&EQ(G,90/128.0f),"release mutes without changing stream gain");
+    AIL_digital_handle_reacquire(NULL);RENDER();
+    CHECK(EQ(L,0.5f*0.75f*G)&&EQ(R,L),"reacquire restores the original non-unity master gain");
     AIL_close_stream(s);
     AIL_quick_unload(h);AIL_quick_shutdown();mss_compat_exit();
     return failures?1:0;
@@ -203,4 +217,4 @@ with tempfile.TemporaryDirectory(prefix='arcanum-sound-pan-') as directory:
     print(result.stdout, end='')
     if result.returncode != 0:
         raise SystemExit('FAIL: positional pan does not reach SDL_mixer')
-print('PASS: hard left/right, partial pan, neutral centre, centre after pan, clamping, music untouched')
+print('PASS: hard left/right, partial pan, neutral centre, centre after pan, clamping, music untouched, master gain restored')
