@@ -64,6 +64,7 @@ foreach(name IN ITEMS
     combat_click
     diagnostic_log_rotation
     dialogue_pages
+    edge_scroll_speed
     expert_ai
     floating_text_utf8
     gamepad_target
