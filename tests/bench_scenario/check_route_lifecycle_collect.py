@@ -36,6 +36,9 @@ TARGET = (90229, 84143)
 TEST_BUILD = "900f573c0f94d3994d87338350b27ffb63f8636b"
 TEST_PLAN = b"load\nstill 3\nsurvey\nstill 3\nend\n"
 TEST_PLAN_SHA = sha256(TEST_PLAN).hexdigest()
+# scenario_mode prints the fixture SDL 59.94f as a promoted float with %.9g.
+TEST_MODE = [3440, 1440, 59.9399986]
+
 
 
 
@@ -80,7 +83,7 @@ def native_records(work):
 
     transcript = sp.check_output([exe])
     runs = decode_transcript(transcript)
-    for malformed in (transcript[:-1], transcript + b"\xff\n"):
+    for malformed in (transcript[:-1], transcript + b"\xff\n", transcript.replace(b"\n", b"\r\n", 1)):
         try:
             decode_transcript(malformed)
         except (AssertionError, UnicodeDecodeError):
@@ -91,7 +94,7 @@ def native_records(work):
 
 
 def decode_transcript(transcript):
-    assert isinstance(transcript, bytes) and transcript.endswith(b"\n")
+    assert isinstance(transcript, bytes) and transcript.endswith(b"\n") and b"\r" not in transcript
     result = {}
     guards_passed = False
     for line in transcript[:-1].split(b"\n"):
@@ -128,6 +131,14 @@ def import_independent_collector(work):
     sys.path.insert(0, str(dependencies))
 
 
+def receipt_pairs(values):
+    result = {}
+    for key, value in values:
+        assert key not in result, "duplicate fixture receipt field"
+        result[key] = value
+    return result
+
+
 def adapt(rows, wire, *, expected_build, expected_plan):
     """Authored callback boundary. No raw proof, phase or timestamp accepted
     from the production wire. Survey DTO is derived from these fixed doubles;
@@ -160,11 +171,12 @@ def adapt(rows, wire, *, expected_build, expected_plan):
                 assert phase == "walk"
             continue
         if prefix == "ARC_TEST_ROUTE_DISPATCH":
-            msg = json.loads(payload)
+            msg = json.loads(payload, object_pairs_hook=receipt_pairs)
             if msg["event"] == "identity":
                 assert phase == "init" and identity is None
                 assert msg["build_sha"] == expected_build and msg["scenario_sha256"] == expected_plan
-                assert msg["driver"] == "x11" and msg["window"] == [3440, 1440]
+                assert msg["driver"] == "x11" and msg["window"] == TEST_MODE[:2]
+                assert msg["mode"] == TEST_MODE and all(type(v) is int for v in msg["mode"][:2])
                 identity = (msg["build_sha"], msg["scenario_sha256"])
             elif msg["event"] == "teardown":
                 assert phase == "end" and teardown is None
@@ -260,6 +272,9 @@ def verify(runs, wire, fixture_module):
             [rows[0], *rows],
             [(prefix, json.dumps(identity | {"build_sha": "e" * 40})), *rows[1:]],
             [(prefix, json.dumps(identity | {"scenario_sha256": "f" * 64})), *rows[1:]],
+            [(prefix, '{"build_sha":"' + "e" * 40 + '",' + identity_line[1:]), *rows[1:]],
+            [(prefix, '{"scenario_sha256":"' + "f" * 64 + '",' + identity_line[1:]), *rows[1:]],
+            [(prefix, json.dumps(identity | {"mode": [1280, 720, 30]})), *rows[1:]],
         ):
             try:
                 fixture_adapt(malformed)
