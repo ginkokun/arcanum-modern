@@ -128,6 +128,13 @@ int main(int argc,char** argv)
     case '=':
         assert(modern_media_set((mask & 2) != 0));
         break;
+    case 'y':
+        refuse_rename=true;
+        assert(!modern_visual_improvements_set(!modern_visual_improvements_enabled()));
+        assert(!modern_visual_maps_set(!modern_visual_maps_enabled()));
+        assert(modern_visual_improvements_enabled() == (argv[3][0] == '1'));
+        assert(modern_visual_maps_enabled() == (argv[4][0] == '1'));
+        break;
     case 'x':
         refuse_rename=true;
         assert(!modern_media_portraits_set((mask & 1) == 0));
@@ -228,6 +235,11 @@ def layout_test(tmp):
         rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
         source, re.M | re.S,
     ).group() for name in ("draw_visual_setting", "draw_media_options", "draw_graphics_options"))
+    status = '\n'.join(re.search(
+        rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
+        source, re.M | re.S,
+    ).group() for name in ("world_texture_label", "graphics_status"))
+    functions = '#ifdef ARC_HD_SLICE\n' + status + '\n#endif\n' + functions
     assert "fminf(1010, canvas_w - 32)" in source
     assert "options_tab < 0 ? 900 : 830" in source
     code = r'''
@@ -254,7 +266,7 @@ static bool follow_camera,improved=true;
 static bool graphics_hd_preference=true;
 #endif
 static SDL_Color GOLD,MUTED;
-static struct { int action; SDL_FRect rect; bool available,selected; } buttons[40];
+static struct { int action; SDL_FRect rect; bool available,selected; const char* label; } buttons[40];
 static unsigned count;
 static const char* tr(const char* fr,const char* en){(void)fr;return en;}
 static bool modern_media_portraits_enabled(void){return true;}
@@ -266,7 +278,12 @@ static bool modern_visual_improvements_enabled(void){return improved;}
 static bool modern_visual_maps_enabled(void){return true;}
 #ifdef ARC_HD_SLICE
 static bool modern_graphics_safe(void){return true;}
-static const char* graphics_status(void){return improved?"Install a compatible pack.":"";}
+enum {HD_PACK,HD_OUTPUT,HD_REJECTED,HD_MEMORY,HD_INCOMPLETE,HD_TEXTURE,HD_RESET,HD_HELD};
+typedef struct { int reason; bool hd; } HdPublication;
+static bool world_pending,world_hd;
+static const char* world_notice;
+static bool tig_video_hd_pending(void){return world_pending;}
+static HdPublication tig_video_publication(void){return (HdPublication){HD_PACK,world_hd};}
 #endif
 static void option_button(SDL_FRect r,int action,const char* label,bool selected,bool available)
 {
@@ -274,11 +291,19 @@ static void option_button(SDL_FRect r,int action,const char* label,bool selected
     buttons[count].action=action;
     buttons[count].rect=r;
     buttons[count].available=available;
+    buttons[count].label=label;
     buttons[count++].selected=selected;
 }
 static void option_section(float x,float y,float w,const char* label){(void)x;(void)y;(void)w;(void)label;}
 static void button_label(int font,const char* text,SDL_FRect rect,bool center,SDL_Color color)
-{(void)font;(void)text;(void)rect;(void)center;(void)color;}
+{
+    (void)font;(void)rect;(void)center;(void)color;
+#ifdef ARC_HD_SLICE
+    if(strstr(text,"Using original textures while"))world_notice=text;
+#else
+    (void)text;
+#endif
+}
 static void option_choice(float x,float y,float width,const char* label,const char* value,int l,int r,bool left,bool right,bool enabled)
 {
     (void)value;
@@ -301,6 +326,9 @@ int main(void)
         float x=(canvas_w-panel_w)/2+64, w=panel_w-128;
         for(int variant=0;variant<3;variant++){
             count=0;improved=variant!=1;
+#ifdef ARC_HD_SLICE
+            world_hd=improved;world_pending=false;world_notice=NULL;
+#endif
             draw_graphics_options(x,0,w,variant==2);
             if(variant==2){
                 assert(find(414)<0 && find(VISUAL_MASTER_ACTION)<0 && count==4);
@@ -315,6 +343,16 @@ int main(void)
             assert(find(VISUAL_WORLD_ORIGINAL_ACTION)>=0 && find(VISUAL_WORLD_HD_ACTION)>=0);
             assert(!buttons[find(VISUAL_WORLD_ORIGINAL_ACTION)].selected && buttons[find(VISUAL_WORLD_HD_ACTION)].selected);
             assert(buttons[find(VISUAL_WORLD_ORIGINAL_ACTION)].available==improved);
+            assert(buttons[find(VISUAL_WORLD_HD_ACTION)].available==improved);
+            assert(!strcmp(buttons[find(VISUAL_WORLD_HD_ACTION)].label,improved?"HD (selected)":"HD (saved)"));
+            assert(graphics_hd_preference);
+            if(improved) {
+                assert(!world_notice && !*graphics_status());
+            } else {
+                assert(world_notice && !strcmp(world_notice,"Using original textures while Improved graphics is off."));
+                world_hd=true;world_pending=true;
+                assert(!strcmp(graphics_status(),"Applying original textures…"));
+            }
 #endif
             for(unsigned j=0;j<count;j++){
                 SDL_FRect a=buttons[j].rect;
@@ -371,10 +409,14 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         (tmp / "modern-ui" / folder / name).write_bytes(b"synthetic")
     legacy = tmp / "modern-ui/media.ini"
     current = tmp / "modern-ui/media-v2.ini"
+    visual = tmp / "modern-ui/visual.ini"
     stale = tmp / "modern-ui/media.ini.tmp"
     stale.write_bytes(b"ReplacementMedia=off\n")
     v2_temporary = stale.parent / "media-v2.ini.tmp.1234.0"
     v2_temporary.write_bytes(b"another writer")
+    visual_temporary = stale.parent / "visual.ini.tmp.1234.0"
+    visual_temporary.write_bytes(b"another visual writer")
+    visual_header = b"VisualPreferences=1\n"
 
     def encoded(mask, specified=7):
         keys = ("CharacterPortraits", "ItemIcons", "HDVideos")
@@ -387,16 +429,27 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         subprocess.run([str(executable), str(mask), action, str(master), str(maps)], cwd=tmp, check=True)
 
     run(0, executable=all_defaults_off, master=0, maps=0)
-    assert not current.exists()
+    assert not current.exists() and not visual.exists()
+    run(7, "y")
+    assert not current.exists() and not visual.exists()
     run(7, "d")
-    assert current.read_bytes() == encoded(0, 0) + b"DetailedMaps=off\n"
+    assert not current.exists() and visual.read_bytes() == visual_header + b"DetailedMaps=off\n"
     run(7, "m", maps=0)
-    assert current.read_bytes() == encoded(0, 0) + b"ImprovedGraphics=off\nDetailedMaps=off\n"
+    assert visual.read_bytes() == visual_header + b"ImprovedGraphics=off\nDetailedMaps=off\n"
     run(0, executable=all_defaults_off, master=0, maps=0)
     run(0, "m", executable=all_defaults_off, master=0, maps=0)
     run(0, executable=all_defaults_off, master=1, maps=0)
-    assert current.read_bytes() == encoded(0, 0) + b"ImprovedGraphics=on\nDetailedMaps=off\n"
-    current.unlink()
+    assert not current.exists() and visual.read_bytes() == visual_header + b"ImprovedGraphics=on\nDetailedMaps=off\n"
+    visual.unlink()
+
+    # With a legacy shared choice but no v2 file, a visual change does not
+    # force migration or persist any unrelated media values.
+    legacy.write_bytes(b"ReplacementMedia=off\n")
+    run(0, "m")
+    assert not current.exists() and legacy.read_bytes() == b"ReplacementMedia=off\n"
+    assert visual.read_bytes() == visual_header + b"ImprovedGraphics=off\n"
+    legacy.unlink()
+    visual.unlink()
 
     run(7, executable=without_layer)
     for old, explicit in (
@@ -471,18 +524,48 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         run(7)
         run(0, executable=flipped_defaults)
         assert current.read_bytes() == broken
-    current.write_bytes(encoded(5, 5))
-    run(7, "m")
-    assert current.read_bytes() == encoded(5, 5) + b"ImprovedGraphics=off\n"
+    # Mixed explicit values remain readable by the previously shipped strict
+    # receiver. Keep the fixture version and grammar frozen independently of the writer.
+    old_v2 = re.compile(rb"ReplacementPreferences=2\n(?:CharacterPortraits=(on|off)\n)?"
+                        rb"(?:ItemIcons=(on|off)\n)?(?:HDVideos=(on|off)\n)?")
+
+    def rollback_values():
+        match = old_v2.fullmatch(current.read_bytes())
+        assert match is not None, "A prior V2 reader rejects unknown keys; all choices would revert."
+        return match.groups()
+
+    mixed = encoded(5)
+    current.write_bytes(mixed)
+    for action, master, maps, expected in (
+        ("m", 1, 1, b"ImprovedGraphics=off\n"),
+        ("d", 0, 1, b"ImprovedGraphics=off\nDetailedMaps=off\n"),
+        ("m", 0, 0, b"ImprovedGraphics=on\nDetailedMaps=off\n"),
+        ("d", 1, 0, b"ImprovedGraphics=on\nDetailedMaps=on\n"),
+    ):
+        run(5, action, master=master, maps=maps)
+        assert rollback_values() == (b"on", b"off", b"on")
+        assert current.read_bytes() == mixed and visual.read_bytes() == visual_header + expected
+
+    before = visual.read_bytes()
+    run(5, "y")
+    assert current.read_bytes() == mixed and visual.read_bytes() == before
+    run(5, "i")
+    assert rollback_values() == (b"on", b"on", b"on") and visual.read_bytes() == before
+    run(7, executable=all_defaults_off)
+    # A foreign key in one preference domain does not corrupt the other.
+    visual.write_bytes(visual_header + b"ImprovedGraphics=off\nHDVideos=off\n")
+    run(7)
+    assert rollback_values() == (b"on", b"on", b"on")
+    visual.write_bytes(visual_header + b"ImprovedGraphics=off\n")
+    current.write_bytes(mixed + b"DetailedMaps=off\n")
     run(7, master=0)
-    run(5, executable=flipped_defaults, master=0)
-    run(7, "m", master=0)
-    assert current.read_bytes() == encoded(5, 5) + b"ImprovedGraphics=on\n"
-    run(5, executable=flipped_defaults)
+    assert visual.read_bytes() == visual_header + b"ImprovedGraphics=off\n"
 
     assert stale.read_bytes() == b"ReplacementMedia=off\n"
     assert set(stale.parent.glob("media-v2.ini.tmp.*")) == {v2_temporary}
     assert v2_temporary.read_bytes() == b"another writer"
+    assert set(stale.parent.glob("visual.ini.tmp.*")) == {visual_temporary}
+    assert visual_temporary.read_bytes() == b"another visual writer"
     pad_test(tmp)
     layout_test(tmp)
     subprocess.run([sys.executable, str(ROOT / "tests/replacement_media/menu_dispatch.py")], check=True)
@@ -495,7 +578,8 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     )
     keys = [line.split("\t")[0] for line in catalogue.read_text(encoding="utf-8").splitlines()]
     for key in ("Character portraits", "Item icons", "Videos", "Improved graphics", "Visual enhancements",
-                "World textures", "Original (selected)", "HD (selected)", "Detailed local maps"):
+                "World textures", "Original (selected)", "HD (selected)", "HD (saved)", "Detailed local maps",
+                "Using original textures while Improved graphics is off."):
         assert keys.count(key) == 1, key
 
-print("PASS: per-release sparse defaults, legacy migration, restart, stale-file recovery, atomic failure, gamepad, movie fallback, and translation keys")
+print("PASS: per-release sparse defaults, legacy migration, restart, stale-file recovery, rollback grammar, independent atomic failure, gamepad, movie fallback, and translation keys")

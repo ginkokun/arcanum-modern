@@ -36,7 +36,9 @@ back on restores the selected replacements; it does not install a missing
 pack or prepare local maps. **World textures: Original / HD** affects only
 the world. The world shortcut displays a notice instead of changing the
 remembered selection while the master is off. **Apply display settings**
-only applies the window mode and resolution.
+only applies the window mode and resolution. The master and detailed-map
+choices are saved separately in `modern-ui/visual.ini`, so older builds
+can still read the compatible three media rows without resetting them.
 
 This does not download, ship, or grant permission to redistribute any art,
 video, or game asset.

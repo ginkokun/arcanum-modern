@@ -2176,9 +2176,26 @@ static void toggle_graphics(void)
     choose_graphics(!graphics_hd_preference);
 }
 
+static const char* world_texture_label(bool hd, bool improved)
+{
+    if (hd != graphics_hd_preference) {
+        return hd ? tr("HD", "HD") : tr("Original", "Original");
+    }
+    if (!improved) {
+        return hd ? tr("HD (mémorisé)", "HD (saved)") : tr("Original (mémorisé)", "Original (saved)");
+    }
+    return hd ? tr("HD (choisi)", "HD (selected)") : tr("Original (choisi)", "Original (selected)");
+}
+
 static const char* graphics_status(void)
 {
-    if (!modern_visual_improvements_enabled()) return "";
+    if (!modern_visual_improvements_enabled()) {
+        if (tig_video_hd_pending() && tig_video_publication().hd) {
+            return tr("Application des textures originales…", "Applying original textures…");
+        }
+        return tr("Textures originales utilisées : graphismes améliorés désactivés.",
+            "Using original textures while Improved graphics is off.");
+    }
     if (tig_video_hd_pending()) {
         return graphics_hd_preference ? tr("Application des textures HD…", "Applying HD textures…")
                                       : tr("Application des textures originales…", "Applying original textures…");
@@ -2544,11 +2561,9 @@ static void draw_graphics_options(float x, float y, float width, bool pending)
     button_label(0, tr("Remplace les textures du décor lorsque le pack est installé.", "Use sharper world textures when the pack is installed."),
         (SDL_FRect) { x, row + 24, width - right - 12, 36 }, false, MUTED);
     option_button((SDL_FRect) { choices, row + 3, half, 48 }, VISUAL_WORLD_ORIGINAL_ACTION,
-        graphics_hd_preference ? tr("Original", "Original") : tr("Original (choisi)", "Original (selected)"),
-        !graphics_hd_preference, can_choose);
+        world_texture_label(false, improved), !graphics_hd_preference, can_choose);
     option_button((SDL_FRect) { choices + half + 8, row + 3, half, 48 }, VISUAL_WORLD_HD_ACTION,
-        graphics_hd_preference ? tr("HD (choisi)", "HD (selected)") : tr("HD", "HD"),
-        graphics_hd_preference, can_choose);
+        world_texture_label(true, improved), graphics_hd_preference, can_choose);
     const char* status = graphics_status();
     if (*status)
         button_label(0, status, (SDL_FRect) { x, row + 59, width, 27 }, false, GOLD);
@@ -2894,13 +2909,13 @@ static bool menu_media_action(int type, int action)
                 refresh_media_art();
                 refresh_media_portraits();
             } else {
-                SDL_Log("Could not save Improved graphics preference in modern-ui/media-v2.ini");
+                SDL_Log("Could not save Improved graphics preference in modern-ui/visual.ini");
             }
         }
         return true;
     case VISUAL_MAPS_ACTION:
         if (editable && !modern_visual_maps_set(!modern_visual_maps_enabled())) {
-            SDL_Log("Could not save Detailed local maps preference in modern-ui/media-v2.ini");
+            SDL_Log("Could not save Detailed local maps preference in modern-ui/visual.ini");
         }
         return true;
     case 425:

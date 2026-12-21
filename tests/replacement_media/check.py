@@ -55,8 +55,9 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     assert receipt["master_off_rgba_identical"] is True
     assert not (ui / "media.ini").exists()
     assert (ui / "media-v2.ini").read_bytes() == (
-        b"ReplacementPreferences=2\nCharacterPortraits=on\nItemIcons=off\nHDVideos=off\nImprovedGraphics=on\n"
+        b"ReplacementPreferences=2\nCharacterPortraits=on\nItemIcons=off\nHDVideos=off\n"
     )
+    assert (ui / "visual.ini").read_bytes() == b"VisualPreferences=1\nImprovedGraphics=on\n"
     assert all(p.read_bytes() == saved for p, saved in original_settings.items())
     print(json.dumps(receipt))
 
@@ -67,7 +68,8 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     assert startup == {"startup_movie": "original", "ui_initialized": False}
     print(json.dumps(startup))
 
-    (ui / "media-v2.ini").write_bytes(b"ReplacementPreferences=2\nHDVideos=on\nImprovedGraphics=off\n")
+    (ui / "media-v2.ini").write_bytes(b"ReplacementPreferences=2\nHDVideos=on\n")
+    (ui / "visual.ini").write_bytes(b"VisualPreferences=1\nImprovedGraphics=off\n")
     startup_master_off = json.loads(subprocess.check_output([probe, "startup-master-off"], cwd=fixture))
     assert startup_master_off == {"startup_movie": "original", "master_off": True, "ui_initialized": False}
     print(json.dumps(startup_master_off))
