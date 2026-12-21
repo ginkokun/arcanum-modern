@@ -40,7 +40,7 @@ static void outline(SDL_FRect r,SDL_Color c) {
 }
 static bool hud=true,journal,menu,click_captured,in_game=true;
 /* Selection state from modern_startup.inc and modern_tutorial.inc. */
-static int startup_key_choice=-1, tutorial_key_choice;
+static int startup_key_choice = -1, tutorial_key_choice;
 static bool tutorial_choosing;
 static struct { int texture; } fonts[]={{1}};
 static int tactical_pressed_actor,maintained_pressed_id,maintained_page,maintained_count;
@@ -113,16 +113,19 @@ int main(int argc,char **argv) {
 #endif
     fprintf(stderr,"reason:%s\n",reason);
     SDL_DestroySurface(stock);
-    SDL_Event motion={0};
-    motion.type=SDL_EVENT_MOUSE_MOTION;
-    startup_key_choice=688;tutorial_key_choice=450;
-    if (dispatch(&motion) || startup_key_choice!=688 || tutorial_key_choice!=450) return 1;
-    menu=true;
-    if (!dispatch(&motion) || startup_key_choice!=-1 || tutorial_key_choice!=450) return 1;
-    tutorial_choosing=true;
-    startup_key_choice=688;tutorial_key_choice=451;
-    if (!dispatch(&motion) || startup_key_choice!=-1 || tutorial_key_choice!=-1) return 1;
-    menu=false;tutorial_choosing=false;
+    SDL_Event motion = { 0 };
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    startup_key_choice = 688;
+    tutorial_key_choice = 450;
+    if (dispatch(&motion) || startup_key_choice != 688 || tutorial_key_choice != 450) return 1;
+    menu = true;
+    if (!dispatch(&motion) || startup_key_choice != -1 || tutorial_key_choice != 450) return 1;
+    tutorial_choosing = true;
+    startup_key_choice = 688;
+    tutorial_key_choice = 451;
+    if (!dispatch(&motion) || startup_key_choice != -1 || tutorial_key_choice != -1) return 1;
+    menu = false;
+    tutorial_choosing = false;
     for (int enabled=1; enabled>=0; --enabled) {
         SDL_SetRenderDrawColor(renderer,33,45,57,255);
         SDL_RenderClear(renderer);
