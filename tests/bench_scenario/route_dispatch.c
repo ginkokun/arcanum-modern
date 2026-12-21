@@ -1,10 +1,10 @@
 /* Included by check_route_dispatch.py after the private entry doubles.
  * The harness intercepts all file access and time while retaining the actual
  * start, fixture/save checks, mode, tick, dialog, teardown and exit functions. */
-#include <stdlib.h>
-#include <limits.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -29,29 +29,54 @@ typedef struct {
     uint64_t generation, requested, shown, incomplete, rejected, output, texture, pack, memory;
 } BenchScenarioCounts;
 typedef int SDL_Window, SDL_DisplayID;
-typedef struct { int w, h; float refresh_rate; } SDL_DisplayMode;
-enum { TIG_OK, SDL_WINDOW_INPUT_FOCUS = 1, OBJ_F_LOCATION,
+typedef struct {
+    int w, h;
+    float refresh_rate;
+} SDL_DisplayMode;
+enum { TIG_OK,
+    SDL_WINDOW_INPUT_FOCUS = 1,
+    OBJ_F_LOCATION,
     SC_ALIGN_MISMATCH_RECEIPT_BYTES = 16,
-    SCROLL_DIRECTION_RIGHT, SCROLL_DIRECTION_LEFT, SCROLL_DIRECTION_DOWN, SCROLL_DIRECTION_UP };
+    SCROLL_DIRECTION_RIGHT,
+    SCROLL_DIRECTION_LEFT,
+    SCROLL_DIRECTION_DOWN,
+    SCROLL_DIRECTION_UP };
 typedef struct {
     void* route;
     unsigned next, count;
     uint64_t progress;
-    struct { unsigned route_step; } mismatch;
+    struct {
+        unsigned route_step;
+    } mismatch;
 } ScenarioAlign;
-typedef struct { int unused; } BenchPathTrace; typedef struct { uint64_t hold_ns; } RouteControl;
-typedef struct { int expected_map; } RouteProbe;
-typedef struct { int expected_map; FixtureState last; BenchPathTrace preview; bool saved, save_invoked; } FixtureBuild;
+typedef struct {
+    int unused;
+} BenchPathTrace;
+typedef struct {
+    uint64_t hold_ns;
+} RouteControl;
+typedef struct {
+    int expected_map;
+} RouteProbe;
+typedef struct {
+    int expected_map;
+    FixtureState last;
+    BenchPathTrace preview;
+    bool saved, save_invoked;
+} FixtureBuild;
 
 static SDL_Window window;
 static bool selected, focus_lost, input_seen, auto_requested, graphics_invalid;
-typedef enum { INTERRUPT_NONE, INTERRUPT_TIME_LIMIT, INTERRUPT_FOCUS, INTERRUPT_INPUT,
+typedef enum { INTERRUPT_NONE,
+    INTERRUPT_TIME_LIMIT,
+    INTERRUPT_FOCUS,
+    INTERRUPT_INPUT,
     INTERRUPT_AUTOSAVE } SurveyInterruption;
 static SurveyInterruption interruption;
 static bool markers_present, crash_available;
 static const char* save_root;
 static const char* plan_file;
-static const char* coexisting, *override_path;
+static const char *coexisting, *override_path;
 static unsigned open_calls, crash_calls, arm_calls, old_dispatch;
 static bool (*arm_callback)(void);
 static bool scenario_test_route_select(void) { return selected; }
@@ -74,7 +99,7 @@ static int fake_open(const char* path, int flags)
 static int fake_fstat(int fd, struct stat* st)
 {
     assert(fd == 17);
-    *st = (struct stat){.st_mode = S_IFREG | 0400, .st_size = (off_t)strlen(plan_file)};
+    *st = (struct stat) { .st_mode = S_IFREG | 0400, .st_size = (off_t)strlen(plan_file) };
     return 0;
 }
 static ssize_t fake_read(int fd, void* dest, size_t max)
@@ -86,12 +111,16 @@ static ssize_t fake_read(int fd, void* dest, size_t max)
     read_at += bytes;
     return (ssize_t)bytes;
 }
-static int fake_close(int fd) { assert(fd == 17); return 0; }
+static int fake_close(int fd)
+{
+    assert(fd == 17);
+    return 0;
+}
 static int fake_lstat(const char* path, struct stat* st)
 {
     const bool copy = !strcmp(path, "/private/modules");
     assert(copy || !strcmp(path, ".ard-test-install") || !strcmp(path, "modern-ui/tutorial/dismissed-v1"));
-    *st = (struct stat){.st_mode = copy ? S_IFDIR | 0700 : S_IFREG | 0400, .st_size = 1};
+    *st = (struct stat) { .st_mode = copy ? S_IFDIR | 0700 : S_IFREG | 0400, .st_size = 1 };
     return markers_present ? 0 : -1;
 }
 static int fake_clock(int id, struct timespec* ts)
@@ -101,7 +130,11 @@ static int fake_clock(int id, struct timespec* ts)
     ts->tv_nsec = (long)(clock_value % UINT64_C(1000000000));
     return 0;
 }
-static bool scenario_crash_install(void) { ++crash_calls; return crash_available; }
+static bool scenario_crash_install(void)
+{
+    ++crash_calls;
+    return crash_available;
+}
 static bool bench_scenario_focus_lost(void) { return focus_lost; }
 static bool bench_scenario_interrupted(void) { return input_seen || !inputs_ok; }
 static void bench_scenario_arm(bool (*callback)(void)) { arm_callback = callback; }
@@ -113,67 +146,236 @@ static void rw_sha256(const unsigned char* text, size_t n, unsigned char digest[
     assert(!memcmp(text, plan_file, n));
     memset(digest, 77, 32);
 }
-static int tig_video_window_get(SDL_Window** win) { *win = &window; return TIG_OK; }
+static int tig_video_window_get(SDL_Window** win)
+{
+    *win = &window;
+    return TIG_OK;
+}
 static bool SDL_GetWindowSizeInPixels(SDL_Window* win, int* w, int* h)
-{ assert(win == &window); *w = 3440; *h = 1440; return display_ok; }
+{
+    assert(win == &window);
+    *w = 3440;
+    *h = 1440;
+    return display_ok;
+}
 static const char* SDL_GetCurrentVideoDriver(void) { return "x11"; }
-static SDL_DisplayID SDL_GetDisplayForWindow(SDL_Window* win) { assert(win == &window); return 5; }
+static SDL_DisplayID SDL_GetDisplayForWindow(SDL_Window* win)
+{
+    assert(win == &window);
+    return 5;
+}
 static const SDL_DisplayMode* SDL_GetCurrentDisplayMode(SDL_DisplayID id)
-{ static const SDL_DisplayMode mode = {3440, 1440, 59.94f}; assert(id == 5); return &mode; }
-static unsigned SDL_GetWindowFlags(SDL_Window* win) { assert(win == &window); return SDL_WINDOW_INPUT_FOCUS; }
+{
+    static const SDL_DisplayMode mode = { 3440, 1440, 59.94f };
+    assert(id == 5);
+    return &mode;
+}
+static unsigned SDL_GetWindowFlags(SDL_Window* win)
+{
+    assert(win == &window);
+    return SDL_WINDOW_INPUT_FOCUS;
+}
 static void bench_scenario_graphics(BenchScenarioCounts* counts)
-{ *counts = (BenchScenarioCounts){.generation = clock_value == 10 ? 1 : 2, .requested = 1, .shown = !graphics_invalid}; }
-static void location_origin_get(int64_t* x, int64_t* y) { *x = state.origin_x; *y = state.origin_y; }
+{
+    *counts = (BenchScenarioCounts) { .generation = clock_value == 10 ? 1 : 2, .requested = 1, .shown = !graphics_invalid };
+}
+static void location_origin_get(int64_t* x, int64_t* y)
+{
+    *x = state.origin_x;
+    *y = state.origin_y;
+}
 static float modern_ui_bench_zoom(void) { return 2.0f; }
 static int64_t obj_field_int64_get(int64_t object, int field)
-{ assert((object == 11 || object == 12) && field == OBJ_F_LOCATION); return state.tile; }
+{
+    assert((object == 11 || object == 12) && field == OBJ_F_LOCATION);
+    return state.tile;
+}
 static void route_probe_dialog_record(const char* mode, int script, int64_t pc, int64_t npc, uint64_t ms)
 {
     assert(!strcmp(mode, "ARC_TEST_ROUTE_DISPATCH") && script == 30 && pc == npc && ms >= 3000);
     printf("%s {\"event\":\"dialog_started\",\"elapsed_ms\":%" PRIu64 "}\n", mode, ms);
 }
 static void bench_scenario_inputs(uint64_t* keys, uint64_t* buttons)
-{ *keys = input_seen; *buttons = 0; }
+{
+    *keys = input_seen;
+    *buttons = 0;
+}
 
 /* Any actual old walking, fixture, scrolling or path trace call is a test
  * failure; these compile-only doubles are not allowed to perform an action. */
-#define NEVER() do { ++old_dispatch; assert(!"legacy dispatch called"); } while (0)
+#define NEVER()                            \
+    do {                                   \
+        ++old_dispatch;                    \
+        assert(!"legacy dispatch called"); \
+    } while (0)
 static bool scenario_fixture_parse(const unsigned char* s, size_t n, ScenarioPlan* p)
-{ (void)s; (void)n; (void)p; NEVER(); return false; }
+{
+    (void)s;
+    (void)n;
+    (void)p;
+    NEVER();
+    return false;
+}
 static bool scenario_route_probe_parse(const unsigned char* s, size_t n, ScenarioPlan* p)
-{ (void)s; (void)n; (void)p; NEVER(); return false; }
+{
+    (void)s;
+    (void)n;
+    (void)p;
+    NEVER();
+    return false;
+}
 static bool scenario_route_control_parse(const unsigned char* s, size_t n, ScenarioPlan* p, uint64_t* hold)
-{ (void)s; (void)n; (void)p; (void)hold; NEVER(); return false; }
-static bool fixture_parse_token(const char* token) { (void)token; NEVER(); return false; }
+{
+    (void)s;
+    (void)n;
+    (void)p;
+    (void)hold;
+    NEVER();
+    return false;
+}
+static bool fixture_parse_token(const char* token)
+{
+    (void)token;
+    NEVER();
+    return false;
+}
 static void route_control_teardown(RouteControl* ctl, bool b, const char* r)
-{ (void)ctl; (void)b; (void)r; NEVER(); }
-static BenchPathTrace path_bench_trace_latest(void) { NEVER(); return (BenchPathTrace){0}; }
+{
+    (void)ctl;
+    (void)b;
+    (void)r;
+    NEVER();
+}
+static BenchPathTrace path_bench_trace_latest(void)
+{
+    NEVER();
+    return (BenchPathTrace) { 0 };
+}
 static void path_bench_trace_end(void) { NEVER(); }
-static void fixture_trace_json(const BenchPathTrace* t) { (void)t; NEVER(); }
-static bool route_probe_valid_stop(const char* stop) { (void)stop; NEVER(); return false; }
-static bool fixture_valid_stop(const char* stop) { (void)stop; NEVER(); return false; }
-static bool fixture_state(FixtureState* s) { (void)s; NEVER(); return false; }
+static void fixture_trace_json(const BenchPathTrace* t)
+{
+    (void)t;
+    NEVER();
+}
+static bool route_probe_valid_stop(const char* stop)
+{
+    (void)stop;
+    NEVER();
+    return false;
+}
+static bool fixture_valid_stop(const char* stop)
+{
+    (void)stop;
+    NEVER();
+    return false;
+}
+static bool fixture_state(FixtureState* s)
+{
+    (void)s;
+    NEVER();
+    return false;
+}
 static const char* fixture_build_step(FixtureBuild* b, const FixtureState* s, uint64_t n, const char* t, bool* c)
-{ (void)b; (void)s; (void)n; (void)t; (void)c; NEVER(); return NULL; }
+{
+    (void)b;
+    (void)s;
+    (void)n;
+    (void)t;
+    (void)c;
+    NEVER();
+    return NULL;
+}
 static const char* route_probe_state_reason(const RouteProbe* p, const FixtureState* s)
-{ (void)p; (void)s; NEVER(); return NULL; }
+{
+    (void)p;
+    (void)s;
+    NEVER();
+    return NULL;
+}
 static const char* route_probe_step(RouteProbe* p, const FixtureState* s, const BenchScenarioCounts* g,
     uint64_t t, uint64_t l, bool* c)
-{ (void)p; (void)s; (void)g; (void)t; (void)l; (void)c; NEVER(); return NULL; }
+{
+    (void)p;
+    (void)s;
+    (void)g;
+    (void)t;
+    (void)l;
+    (void)c;
+    NEVER();
+    return NULL;
+}
 static const char* route_control_step(RouteControl* c, const FixtureState* s, uint64_t t, uint64_t l, bool* done)
-{ (void)c; (void)s; (void)t; (void)l; (void)done; NEVER(); return NULL; }
-static void scenario_align_format_mismatch(const ScenarioAlign* a, char* s) { (void)a; (void)s; NEVER(); }
+{
+    (void)c;
+    (void)s;
+    (void)t;
+    (void)l;
+    (void)done;
+    NEVER();
+    return NULL;
+}
+static void scenario_align_format_mismatch(const ScenarioAlign* a, char* s)
+{
+    (void)a;
+    (void)s;
+    NEVER();
+}
 static const char* scenario_align_prepare(ScenarioAlign* a, int64_t x, int64_t y, int64_t u, int64_t v,
     uint64_t t, uint64_t l)
-{ (void)a; (void)x; (void)y; (void)u; (void)v; (void)t; (void)l; NEVER(); return NULL; }
+{
+    (void)a;
+    (void)x;
+    (void)y;
+    (void)u;
+    (void)v;
+    (void)t;
+    (void)l;
+    NEVER();
+    return NULL;
+}
 static const char* scenario_align_tick(ScenarioAlign* a, int64_t x, int64_t y, uint64_t t, bool* d)
-{ (void)a; (void)x; (void)y; (void)t; (void)d; NEVER(); return NULL; }
-static const char* scenario_align_timeout(const ScenarioAlign* a, uint64_t t) { (void)a; (void)t; NEVER(); return NULL; }
-static bool intgame_mode_supports_scrolling(int mode) { (void)mode; NEVER(); return false; }
-static int intgame_mode_get(void) { NEVER(); return 0; }
-static bool modern_combat_input_blocked(void) { NEVER(); return false; }
-static bool modern_follow_camera_active(void) { NEVER(); return false; }
-static void scroll_start(int dir) { (void)dir; NEVER(); }
+{
+    (void)a;
+    (void)x;
+    (void)y;
+    (void)t;
+    (void)d;
+    NEVER();
+    return NULL;
+}
+static const char* scenario_align_timeout(const ScenarioAlign* a, uint64_t t)
+{
+    (void)a;
+    (void)t;
+    NEVER();
+    return NULL;
+}
+static bool intgame_mode_supports_scrolling(int mode)
+{
+    (void)mode;
+    NEVER();
+    return false;
+}
+static int intgame_mode_get(void)
+{
+    NEVER();
+    return 0;
+}
+static bool modern_combat_input_blocked(void)
+{
+    NEVER();
+    return false;
+}
+static bool modern_follow_camera_active(void)
+{
+    NEVER();
+    return false;
+}
+static void scroll_start(int dir)
+{
+    (void)dir;
+    NEVER();
+}
 static void scroll_stop(void) { NEVER(); }
 
 #define getenv fake_env
@@ -195,15 +397,24 @@ static void scroll_stop(void) { NEVER(); }
 static void interrupt_survey(void)
 {
     switch (interruption) {
-    case INTERRUPT_NONE: break;
-    case INTERRUPT_TIME_LIMIT: clock_value = scenario.deadline; break;
-    case INTERRUPT_FOCUS: focus_lost = true; break;
-    case INTERRUPT_INPUT: input_seen = true; break;
-    case INTERRUPT_AUTOSAVE: auto_requested = true; break;
+    case INTERRUPT_NONE:
+        break;
+    case INTERRUPT_TIME_LIMIT:
+        clock_value = scenario.deadline;
+        break;
+    case INTERRUPT_FOCUS:
+        focus_lost = true;
+        break;
+    case INTERRUPT_INPUT:
+        input_seen = true;
+        break;
+    case INTERRUPT_AUTOSAVE:
+        auto_requested = true;
+        break;
     }
 }
 
-static char* argv[] = {"test", "--renaissance-launcher"};
+static char* argv[] = { "test", "--renaissance-launcher" };
 static void prepare(void)
 {
     memset(&scenario, 0, sizeof(scenario));
@@ -242,8 +453,8 @@ static void end(bool expected_success)
 }
 int main(void)
 {
-    const char* conflict[] = {"ARC_BENCH_ROUTE_PROBE", "ARC_BENCH_ROUTE_CONTROL", "ARC_BENCH_FIXTURE_BUILD",
-        "ARC_BENCH_FIXTURE_TOKEN"};
+    const char* conflict[] = { "ARC_BENCH_ROUTE_PROBE", "ARC_BENCH_ROUTE_CONTROL", "ARC_BENCH_FIXTURE_BUILD",
+        "ARC_BENCH_FIXTURE_TOKEN" };
     for (unsigned i = 0; i < sizeof(conflict) / sizeof(*conflict); ++i) {
         prepare();
         coexisting = conflict[i];
@@ -304,7 +515,7 @@ int main(void)
     assert(!scenario_tick() && scenario.completed);
     end(true);
 
-    const char* cases[] = {"dialog", "focus", "input", "autosave", "graphics", "shutdown"};
+    const char* cases[] = { "dialog", "focus", "input", "autosave", "graphics", "shutdown" };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         printf("TEST %s\n", cases[i]);
         prepare();
@@ -319,9 +530,9 @@ int main(void)
         end(false);
         assert(finishes == 1 && orders == 1);
     }
-    const char* midstep[] = {"survey_time_limit", "survey_focus", "survey_input", "survey_autosave"};
-    const char* authoritative[] = {"time_limit", "own_window_lost_focus", "unexpected_input_or_close",
-        "route_probe_autosave_requested"};
+    const char* midstep[] = { "survey_time_limit", "survey_focus", "survey_input", "survey_autosave" };
+    const char* authoritative[] = { "time_limit", "own_window_lost_focus", "unexpected_input_or_close",
+        "route_probe_autosave_requested" };
     for (unsigned i = 0; i < sizeof(midstep) / sizeof(*midstep); ++i) {
         printf("TEST %s\n", midstep[i]);
         prepare();

@@ -63,25 +63,25 @@ static bool route_survey_snapshot_same(const RouteSurveySnapshot* first, const R
 
 static RouteSurveyGuardResult route_survey_guard_step(const RouteSurveyGuard* guard)
 {
-    const RouteSurveyGuardResult stopped = {.stop = "route_survey_not_read_only",
-        .survey = {.status = ROUTE_SURVEY_INVALID}};
-    RouteSurveySnapshot before = {0}, after = {0};
+    const RouteSurveyGuardResult stopped = { .stop = "route_survey_not_read_only",
+        .survey = { .status = ROUTE_SURVEY_INVALID } };
+    RouteSurveySnapshot before = { 0 }, after = { 0 };
     uint64_t scripts = 0;
     if (!guard || !guard->snapshot || !guard->script_begin || !guard->script_end || !guard->hero_concealed || !guard->survey
         || !guard->script_begin(guard->context)) return stopped;
 
-    RouteSurveyResult result = {.status = ROUTE_SURVEY_INVALID};
+    RouteSurveyResult result = { .status = ROUTE_SURVEY_INVALID };
     bool valid = guard->snapshot(&before, guard->context) && route_survey_snapshot_valid(&before);
     if (valid) {
         /* This is outcome C, not a stop: the caller keeps the final still/end.
          * The exact fixed hero is checked before any candidate or native path. */
         if (guard->hero_concealed(guard->context))
-            result = (RouteSurveyResult){.status = ROUTE_SURVEY_HERO_CONCEALED};
+            result = (RouteSurveyResult) { .status = ROUTE_SURVEY_HERO_CONCEALED };
         else
             result = guard->survey(guard->context);
         valid = guard->snapshot(&after, guard->context) && route_survey_snapshot_same(&before, &after);
     }
     /* Always end a successfully opened script observation, even on failure. */
     if (!guard->script_end(&scripts, guard->context) || scripts != 0 || !valid) return stopped;
-    return (RouteSurveyGuardResult){.survey = result};
+    return (RouteSurveyGuardResult) { .survey = result };
 }

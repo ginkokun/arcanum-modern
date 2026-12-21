@@ -17,7 +17,7 @@ typedef struct {
 static bool route_walk_begin(RouteWalkObserver* observer, int64_t hero)
 {
     if (!hero || observer->hero) return false;
-    *observer = (RouteWalkObserver){.hero = hero, .complete = true};
+    *observer = (RouteWalkObserver) { .hero = hero, .complete = true };
     return true;
 }
 

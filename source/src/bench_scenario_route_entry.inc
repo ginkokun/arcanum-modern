@@ -19,8 +19,8 @@ static bool route_survey_entry_parse(const unsigned char* text, size_t size, Sce
 {
     static const unsigned char expected[] = ROUTE_SURVEY_TEXT;
     if (size != sizeof(expected) - 1 || memcmp(text, expected, size) != 0) return false;
-    *plan = (ScenarioPlan){
-        .steps = {{SC_LOAD, 0, 0}, {SC_STILL, 3, 0}, {SC_SURVEY, 0, 0}, {SC_STILL, 3, 0}, {SC_END, 0, 0}},
+    *plan = (ScenarioPlan) {
+        .steps = { { SC_LOAD, 0, 0 }, { SC_STILL, 3, 0 }, { SC_SURVEY, 0, 0 }, { SC_STILL, 3, 0 }, { SC_END, 0, 0 } },
         .count = 5,
     };
     return true;
@@ -77,7 +77,7 @@ static bool route_survey_entry_order(RouteSurveyTile target, void* context)
 static void route_survey_entry_end_observation(void* context)
 {
     RouteSurveyEntry* entry = context;
-    RouteSurveySnapshot after = {0};
+    RouteSurveySnapshot after = { 0 };
     const bool scripts = script_bench_route_finish(entry->scripts);
     const bool counters = route_survey_native_snapshot(&after, &entry->run.native)
         && route_walk_sector_delta(entry->walk_before.counters, after.counters, entry->sector_delta);
@@ -93,16 +93,19 @@ static void route_survey_entry_end_observation(void* context)
 
 static SurveyWalkActions route_survey_entry_actions(RouteSurveyEntry* entry)
 {
-    return (SurveyWalkActions){
-        route_survey_entry_begin_observation, route_survey_entry_order, route_survey_entry_end_observation, entry,
+    return (SurveyWalkActions) {
+        route_survey_entry_begin_observation,
+        route_survey_entry_order,
+        route_survey_entry_end_observation,
+        entry,
     };
 }
 
 static SurveyWalkSample route_survey_entry_sample(const FixtureState* state, uint64_t now, bool goal)
 {
-    return (SurveyWalkSample){
+    return (SurveyWalkSample) {
         .now = now,
-        .tile = {(int32_t)LOCATION_GET_X(state->tile), (int32_t)LOCATION_GET_Y(state->tile)},
+        .tile = { (int32_t)LOCATION_GET_X(state->tile), (int32_t)LOCATION_GET_Y(state->tile) },
         .offset_x = state->offset_x,
         .offset_y = state->offset_y,
         .origin_x = state->origin_x,
@@ -182,17 +185,19 @@ static const char* route_survey_entry_tick(RouteSurveyEntry* entry, const Fixtur
             || state->origin_x != entry->initial.origin_x || state->origin_y != entry->initial.origin_y)
             return route_survey_entry_close(entry, "route_survey_initial_still_drift");
         if (now - entry->loaded_at < FIXTURE_STILL_NS) return NULL;
-        entry->run.native = (RouteSurveyNative){state->actor, deadline};
-        entry->run.camera = (RouteSurveyCameraFacts){.width = hrp_iso_window_width_get(),
-            .height = hrp_iso_window_height_get(), .loaded_x = state->origin_x, .loaded_y = state->origin_y,
-            .seed = {(int32_t)LOCATION_GET_X(state->tile), (int32_t)LOCATION_GET_Y(state->tile)}};
+        entry->run.native = (RouteSurveyNative) { state->actor, deadline };
+        entry->run.camera = (RouteSurveyCameraFacts) { .width = hrp_iso_window_width_get(),
+            .height = hrp_iso_window_height_get(),
+            .loaded_x = state->origin_x,
+            .loaded_y = state->origin_y,
+            .seed = { (int32_t)LOCATION_GET_X(state->tile), (int32_t)LOCATION_GET_Y(state->tile) } };
         const RouteSurveyGuardResult proof = route_survey_run_once(&entry->run);
         if (proof.stop) return route_survey_entry_close(entry, proof.stop);
         FixtureState after;
         if (!scenario_ok() || !scenario_mode() || scroll_bench_active()
             || !fixture_state_read(&after, false) || !after.ready
             || !route_survey_entry_same(state, &after)
-            || !route_survey_entry_goals(after.actor, false, (RouteSurveyTile){0}, &active))
+            || !route_survey_entry_goals(after.actor, false, (RouteSurveyTile) { 0 }, &active))
             return route_survey_entry_close(entry, "route_survey_postcheck_changed");
         const uint64_t checked = scenario_now();
         if (!checked || checked < now || checked >= deadline) return route_survey_entry_close(entry, "time_limit");

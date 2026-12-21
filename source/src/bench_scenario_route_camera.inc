@@ -53,13 +53,19 @@ static bool route_survey_camera_prove(const RouteSurveyCameraFacts* facts, Route
     route_survey_centered_origin(future, facts->width, facts->height, &future_x, &future_y);
     /* Future centering is only the approved hypothesis, not a claim that
      * ordinary movement actually changes the camera origin. */
-    ScenarioAlign plan = {0};
+    ScenarioAlign plan = { 0 };
     const char* error = scenario_align_prepare(&plan, future_x, future_y,
         ROUTE_SURVEY_REFERENCE_X, ROUTE_SURVEY_REFERENCE_Y, now, deadline);
     if (error) return false;
     static const ScrollBenchStep expected[SCROLL_BENCH_DIRECTIONS] = {
-        {0, 10}, {-24, 12}, {-20, 0}, {-24, -12},
-        {0, -10}, {24, -12}, {20, 0}, {24, 12},
+        { 0, 10 },
+        { -24, 12 },
+        { -20, 0 },
+        { -24, -12 },
+        { 0, -10 },
+        { 24, -12 },
+        { 20, 0 },
+        { 24, 12 },
     };
     bool valid = route_survey_camera_edges(facts, future_x, future_y);
     int64_t x = future_x, y = future_y;

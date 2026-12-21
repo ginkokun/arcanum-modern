@@ -36,13 +36,13 @@ static RouteSurveyNativeCheck route_survey_native_census(RouteSurveyNative* nati
 {
     if (!native || !snapshot || !result || !route_survey_snapshot_valid(snapshot))
         return SURVEY_NATIVE_CHECK_INVALID;
-    *result = (RouteSurveyNativeCensus){0};
+    *result = (RouteSurveyNativeCensus) { 0 };
     const int amount = modern_followers_get(result->followers, ROUTE_SURVEY_CREATURE_LIMIT + 1);
     /* Native getter returns a truncated count. One extra slot distinguishes
      * an exactly full verified list from an unknown/incomplete list. */
     if (amount < 0 || amount > ROUTE_SURVEY_CREATURE_LIMIT) return SURVEY_NATIVE_CHECK_INVALID;
     result->follower_count = (unsigned)amount;
-    const RouteSurveyTile reference = {ROUTE_SURVEY_X, ROUTE_SURVEY_Y};
+    const RouteSurveyTile reference = { ROUTE_SURVEY_X, ROUTE_SURVEY_Y };
     for (size_t s = 0; s < snapshot->count; ++s) {
         int64_t id = snapshot->ids[s];
         const int64_t x0 = (int64_t)SECTOR_X(id) * 64;
@@ -58,7 +58,7 @@ static RouteSurveyNativeCheck route_survey_native_census(RouteSurveyNative* nati
         for (int32_t dx = 0; dx < 64; ++dx) {
             if (!route_survey_native_in_time(native)) return SURVEY_NATIVE_CHECK_INVALID;
             for (int32_t dy = 0; dy < 64; ++dy) {
-                RouteSurveyTile tile = {(int32_t)x0 + dx, (int32_t)y0 + dy};
+                RouteSurveyTile tile = { (int32_t)x0 + dx, (int32_t)y0 + dy };
                 if (route_survey_distance(tile, hero) > ROUTE_SURVEY_NEAR
                     && route_survey_distance(tile, reference) > ROUTE_SURVEY_NEAR) continue;
                 const int64_t at = LOCATION_MAKE((int64_t)tile.x, (int64_t)tile.y);
@@ -70,7 +70,8 @@ static RouteSurveyNativeCheck route_survey_native_census(RouteSurveyNative* nati
                     if (!obj_type_is_critter(type)) continue;
                     if (obj_field_int64_get(object, OBJ_F_LOCATION) != at) return SURVEY_NATIVE_CHECK_INVALID;
                     unsigned i = 0;
-                    while (i < result->census.observed && result->creatures[i] != object) ++i;
+                    while (i < result->census.observed && result->creatures[i] != object)
+                        ++i;
                     if (i < result->census.observed) continue;
                     if (i == ROUTE_SURVEY_CREATURE_LIMIT) {
                         result->census.overflow = true;
@@ -121,7 +122,8 @@ static RouteSurveyNativeCheck route_survey_native_occupancy(RouteSurveyNative* n
     /* A failed native sector lock also returns an empty list. Only a
      * receipt for the exact target sector can attest genuine emptiness. */
     RouteSurveyNativeCheck result = objects.num_sectors == 1 && objects.sectors[0] == sector
-        ? SURVEY_NATIVE_CHECK_SAFE : SURVEY_NATIVE_CHECK_INVALID;
+        ? SURVEY_NATIVE_CHECK_SAFE
+        : SURVEY_NATIVE_CHECK_INVALID;
     for (const ObjectNode* node = objects.head; result == SURVEY_NATIVE_CHECK_SAFE && node; node = node->next) {
         const int64_t object = node->obj;
         if (!route_survey_native_in_time(native) || !object || !obj_handle_is_valid(object)) {

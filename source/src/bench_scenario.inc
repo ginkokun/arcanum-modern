@@ -92,7 +92,7 @@ static bool scenario_file(const char* path)
 #else
     bool parsed =
 #endif
-        scenario.fixture_build ? scenario_fixture_parse(bytes, size, &scenario.plan)
+        scenario.fixture_build   ? scenario_fixture_parse(bytes, size, &scenario.plan)
         : scenario.route_probe           ? scenario_route_probe_parse(bytes, size, &scenario.plan)
         : scenario.route_control         ? scenario_route_control_parse(bytes, size, &scenario.plan, &scenario.control.hold_ns)
                                          : scenario_parse(bytes, size, &scenario.plan);
@@ -301,7 +301,8 @@ void bench_scenario_dialog_started(int script, int64_t pc_obj, int64_t npc_obj)
             scenario.error = "route_probe_dialog";
             const uint64_t now = scenario_now();
             const uint64_t elapsed_ms = now >= scenario.started_at
-                ? (now - scenario.started_at) / UINT64_C(1000000) : 0;
+                ? (now - scenario.started_at) / UINT64_C(1000000)
+                : 0;
             route_probe_dialog_record("ARC_TEST_ROUTE_DISPATCH", script, obj_field_int64_get(pc_obj, OBJ_F_LOCATION),
                 obj_field_int64_get(npc_obj, OBJ_F_LOCATION), elapsed_ms);
             route_survey_entry_close(&scenario.route, scenario.error);
@@ -366,7 +367,8 @@ static int scenario_exit(void)
             && !scenario.error && !keys && !buttons;
         printf("ARC_TEST_ROUTE_DISPATCH {\"event\":\"exit\",\"completed\":%s,\"reason\":\"%s\","
                "\"keyboard\":%" PRIu64 ",\"mouse_buttons\":%" PRIu64 ",\"save_invoked\":false}\n",
-            complete ? "true" : "false", scenario.error ? scenario.error : complete ? "end" : "engine_exited_early",
+            complete ? "true" : "false", scenario.error ? scenario.error : complete ? "end"
+                                                                                    : "engine_exited_early",
             keys, buttons);
         fflush(stdout);
         return complete ? EXIT_SUCCESS : EXIT_FAILURE;

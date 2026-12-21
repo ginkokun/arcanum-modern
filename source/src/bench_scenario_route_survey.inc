@@ -12,7 +12,9 @@ enum {
     ROUTE_SURVEY_Y = 84144,
 };
 
-typedef struct { int32_t x, y; } RouteSurveyTile;
+typedef struct {
+    int32_t x, y;
+} RouteSurveyTile;
 
 typedef enum {
     ROUTE_SURVEY_EXCLUDED,
@@ -66,7 +68,7 @@ static bool route_survey_census_add(RouteSurveyCensus* census, RouteSurveyTile s
     RouteSurveyTile tile, bool living, bool follower, bool scripted)
 {
     if (census->overflow) return false;
-    const RouteSurveyTile reference = {ROUTE_SURVEY_X, ROUTE_SURVEY_Y};
+    const RouteSurveyTile reference = { ROUTE_SURVEY_X, ROUTE_SURVEY_Y };
     if (route_survey_distance(start, tile) > ROUTE_SURVEY_NEAR
         && route_survey_distance(reference, tile) > ROUTE_SURVEY_NEAR)
         return true;
@@ -97,7 +99,7 @@ static bool route_survey_clear(RouteSurveyTile tile, const RouteSurveyTile* crea
 static RouteSurveyResult route_survey_select(RouteSurveyTile start, const RouteSurveyTile* creatures,
     unsigned creature_count, RouteSurveyCheck precheck, RouteSurveyPath preview, void* context)
 {
-    RouteSurveyResult result = {0};
+    RouteSurveyResult result = { 0 };
     if (creature_count > ROUTE_SURVEY_CREATURE_LIMIT) {
         result.status = ROUTE_SURVEY_LIMIT;
         return result;
@@ -111,7 +113,7 @@ static RouteSurveyResult route_survey_select(RouteSurveyTile start, const RouteS
 
     for (int32_t x = ROUTE_SURVEY_X - ROUTE_SURVEY_RADIUS; x <= ROUTE_SURVEY_X + ROUTE_SURVEY_RADIUS; ++x) {
         for (int32_t y = ROUTE_SURVEY_Y - ROUTE_SURVEY_RADIUS; y <= ROUTE_SURVEY_Y + ROUTE_SURVEY_RADIUS; ++y) {
-            RouteSurveyTile candidate = {x, y};
+            RouteSurveyTile candidate = { x, y };
             if (route_survey_old_target(candidate) || route_survey_distance(start, candidate) == 0)
                 continue;
             const RouteSurveyPrecheck check = precheck(candidate, context);
@@ -119,8 +121,7 @@ static RouteSurveyResult route_survey_select(RouteSurveyTile start, const RouteS
             if (check != ROUTE_SURVEY_ELIGIBLE) goto invalid;
             if (result.previews == ROUTE_SURVEY_PREVIEW_LIMIT) {
                 /* A best-so-far result is not a proven global minimum. */
-                result = (RouteSurveyResult){.status = ROUTE_SURVEY_LIMIT, .previews = result.previews,
-                    .time_budgets = result.time_budgets, .clearance_excluded = result.clearance_excluded};
+                result = (RouteSurveyResult) { .status = ROUTE_SURVEY_LIMIT, .previews = result.previews, .time_budgets = result.time_budgets, .clearance_excluded = result.clearance_excluded };
                 return result;
             }
 
@@ -158,6 +159,5 @@ static RouteSurveyResult route_survey_select(RouteSurveyTile start, const RouteS
     return result;
 
 invalid:
-    return (RouteSurveyResult){.status = ROUTE_SURVEY_INVALID, .previews = result.previews,
-        .time_budgets = result.time_budgets, .clearance_excluded = result.clearance_excluded};
+    return (RouteSurveyResult) { .status = ROUTE_SURVEY_INVALID, .previews = result.previews, .time_budgets = result.time_budgets, .clearance_excluded = result.clearance_excluded };
 }

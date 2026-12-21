@@ -69,7 +69,7 @@ typedef struct {
  * Chebyshev census squares, not merely by their bounding rectangle. */
 static bool route_survey_census_covers(RouteSurveyBox halo, RouteSurveyTile start)
 {
-    RouteSurveyTile left = start, right = {ROUTE_SURVEY_X, ROUTE_SURVEY_Y};
+    RouteSurveyTile left = start, right = { ROUTE_SURVEY_X, ROUTE_SURVEY_Y };
     if (left.x > right.x) {
         RouteSurveyTile swap = left;
         left = right;
@@ -92,9 +92,9 @@ static bool route_survey_census_covers(RouteSurveyBox halo, RouteSurveyTile star
 
 static RouteSurveyBox route_survey_tile_halo(RouteSurveyTile tile)
 {
-    return (RouteSurveyBox){(int64_t)tile.x - ROUTE_SURVEY_CLEARANCE,
+    return (RouteSurveyBox) { (int64_t)tile.x - ROUTE_SURVEY_CLEARANCE,
         (int64_t)tile.y - ROUTE_SURVEY_CLEARANCE, (int64_t)tile.x + ROUTE_SURVEY_CLEARANCE,
-        (int64_t)tile.y + ROUTE_SURVEY_CLEARANCE};
+        (int64_t)tile.y + ROUTE_SURVEY_CLEARANCE };
 }
 
 static RouteSurveyProof route_survey_candidate_proof(RouteSurveyTile start, RouteSurveyTile target,

@@ -65,10 +65,10 @@ static bool route_survey_run_hero_concealed(void* context)
 static RouteSurveyResult route_survey_run_collect(void* context)
 {
     RouteSurveyRun* run = context;
-    const RouteSurveyResult failed = {.status = ROUTE_SURVEY_INVALID};
+    const RouteSurveyResult failed = { .status = ROUTE_SURVEY_INVALID };
     const int64_t hero = run->native.actor;
     const int64_t loc = obj_field_int64_get(hero, OBJ_F_LOCATION);
-    const RouteSurveyTile start = {(int32_t)LOCATION_GET_X(loc), (int32_t)LOCATION_GET_Y(loc)};
+    const RouteSurveyTile start = { (int32_t)LOCATION_GET_X(loc), (int32_t)LOCATION_GET_Y(loc) };
     if (!route_survey_camera_selfcheck(start, run->camera.width, run->camera.height,
             run->camera.loaded_x, run->camera.loaded_y)) {
         run->invalid = "camera_formula_mismatch";
@@ -81,7 +81,7 @@ static RouteSurveyResult route_survey_run_collect(void* context)
     run->camera.distance = scroll_distance_get(); /* Effective native limit, not a settings write. */
     sector_limits_get(&run->sectors_x, &run->sectors_y);
 
-    RouteSurveySnapshot snapshot = {0};
+    RouteSurveySnapshot snapshot = { 0 };
     RouteSurveyNativeCensus census;
     if (!route_survey_native_snapshot(&snapshot, &run->native) || !route_survey_snapshot_valid(&snapshot)) {
         run->invalid = "route_survey_census_unproven";
@@ -105,14 +105,14 @@ static RouteSurveyResult route_survey_run_collect(void* context)
         .context = run,
         .occupancy = route_survey_run_occupancy,
     };
-    RouteSurveyResult best = {.status = ROUTE_SURVEY_NONE};
+    RouteSurveyResult best = { .status = ROUTE_SURVEY_NONE };
     for (int32_t x = ROUTE_SURVEY_X - ROUTE_SURVEY_RADIUS; x <= ROUTE_SURVEY_X + ROUTE_SURVEY_RADIUS; ++x) {
         for (int32_t y = ROUTE_SURVEY_Y - ROUTE_SURVEY_RADIUS; y <= ROUTE_SURVEY_Y + ROUTE_SURVEY_RADIUS; ++y) {
             if (!route_survey_native_in_time(&run->native)) {
                 run->invalid = "route_survey_deadline";
                 return failed;
             }
-            RouteSurveyTile tile = {x, y};
+            RouteSurveyTile tile = { x, y };
             if (route_survey_old_target(tile) || route_survey_distance(start, tile) == 0) continue;
             RouteSurveyWindow window;
             if (!route_survey_window(start, tile, PATH_ROUTE_MAX_STEPS, &window)) continue;

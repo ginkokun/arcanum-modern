@@ -26,13 +26,15 @@ static bool route_survey_window(RouteSurveyTile start, RouteSurveyTile goal,
     int64_t spare_x = limit - (right - left);
     int64_t spare_y = limit - (bottom - top);
     RouteSurveyBox search = {
-        left - spare_x / 2, top - spare_y / 2,
-        right + (spare_x + 1) / 2, bottom + (spare_y + 1) / 2,
+        left - spare_x / 2,
+        top - spare_y / 2,
+        right + (spare_x + 1) / 2,
+        bottom + (spare_y + 1) / 2,
     };
-    RouteSurveyBox clearance = {left - ROUTE_SURVEY_CLEARANCE, top - ROUTE_SURVEY_CLEARANCE,
-        right + ROUTE_SURVEY_CLEARANCE, bottom + ROUTE_SURVEY_CLEARANCE};
-    *window = (RouteSurveyWindow){search, clearance, (int)(search.right - search.left + 1),
-        (int)(search.bottom - search.top + 1)};
+    RouteSurveyBox clearance = { left - ROUTE_SURVEY_CLEARANCE, top - ROUTE_SURVEY_CLEARANCE,
+        right + ROUTE_SURVEY_CLEARANCE, bottom + ROUTE_SURVEY_CLEARANCE };
+    *window = (RouteSurveyWindow) { search, clearance, (int)(search.right - search.left + 1),
+        (int)(search.bottom - search.top + 1) };
     return true;
 }
 
@@ -90,6 +92,7 @@ static bool route_walk_sector_delta(const uint64_t before[3], const uint64_t aft
     for (unsigned i = 0; i < 3; ++i) {
         if (after[i] < before[i]) return false;
     }
-    for (unsigned i = 0; i < 3; ++i) delta[i] = after[i] - before[i];
+    for (unsigned i = 0; i < 3; ++i)
+        delta[i] = after[i] - before[i];
     return true;
 }

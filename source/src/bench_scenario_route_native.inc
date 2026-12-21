@@ -42,7 +42,7 @@ static bool route_survey_native_attachment(unsigned index, bool* attached, void*
 {
     const int64_t object = *(const int64_t*)context;
     if (index > SAP_CRITICAL_MISS || !object || !obj_handle_is_valid(object)) return false;
-    Script script = {0};
+    Script script = { 0 };
     /* Normal object script lookup intentionally includes prototype defaults.
      * This is a field read only; never invoke object_script_execute here. */
     obj_arrayfield_script_get(object, OBJ_F_SCRIPTS_IDX, (int)index, &script);
@@ -68,7 +68,8 @@ static bool route_survey_native_doors(RouteSurveyBox box, void* context)
                 if (obj_field_int32_get(object, OBJ_F_TYPE) != OBJ_TYPE_PORTAL) continue;
                 tig_art_id_t aid = obj_field_int32_get(object, OBJ_F_CURRENT_AID);
                 RouteSurveyPortal portal = aid == TIG_ART_ID_INVALID ? ROUTE_PORTAL_UNKNOWN
-                    : tig_art_id_frame_get(aid) != 0 ? ROUTE_PORTAL_OPEN : ROUTE_PORTAL_CLOSED;
+                    : tig_art_id_frame_get(aid) != 0                 ? ROUTE_PORTAL_OPEN
+                                                                     : ROUTE_PORTAL_CLOSED;
                 if (route_survey_portal_proof(portal, route_survey_native_attachment, &object)
                     != ROUTE_PORTAL_PROVED_OPEN) return false;
             }
@@ -118,7 +119,7 @@ static RouteSurveyPreview route_survey_native_preview(RouteSurveyTile target,
         const int rot = path.rotations[i];
         if (rot < 0 || rot >= 8 || !location_in_dir(at, rot, &at))
             return ROUTE_SURVEY_PREVIEW_FAILED;
-        steps[i] = (RouteSurveyTile){(int32_t)LOCATION_GET_X(at), (int32_t)LOCATION_GET_Y(at)};
+        steps[i] = (RouteSurveyTile) { (int32_t)LOCATION_GET_X(at), (int32_t)LOCATION_GET_Y(at) };
     }
     if (at != destination) return ROUTE_SURVEY_PREVIEW_FAILED;
     *count = (unsigned)trace.unclamped_steps;

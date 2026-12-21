@@ -65,8 +65,8 @@ static void survey_walk_begin(SurveyWalk* walk, const SurveyWalkActions* actions
 {
     if (walk->phase != SURVEY_WALK_READY) return;
     if (proof.stop || now.first_stop || !now.now) {
-        survey_walk_stop(walk, actions, proof.stop ? proof.stop
-            : now.first_stop ? now.first_stop : "monotonic_clock_unavailable");
+        survey_walk_stop(walk, actions, proof.stop ? proof.stop : now.first_stop ? now.first_stop
+                                                                                 : "monotonic_clock_unavailable");
         return;
     }
     if (now.offset_x || now.offset_y || now.goal) {
@@ -75,8 +75,7 @@ static void survey_walk_begin(SurveyWalk* walk, const SurveyWalkActions* actions
     }
     walk->phase_at = now.now;
     if (proof.survey.status == ROUTE_SURVEY_HERO_CONCEALED || proof.survey.status == ROUTE_SURVEY_NONE) {
-        survey_walk_final_still(walk, now, proof.survey.status == ROUTE_SURVEY_HERO_CONCEALED
-            ? ROUTE_SURVEY_HERO_CONCEALED_REASON : "route_survey_no_candidate");
+        survey_walk_final_still(walk, now, proof.survey.status == ROUTE_SURVEY_HERO_CONCEALED ? ROUTE_SURVEY_HERO_CONCEALED_REASON : "route_survey_no_candidate");
         return;
     }
     if (proof.survey.status != ROUTE_SURVEY_SELECTED || !proof.survey.steps || !actions

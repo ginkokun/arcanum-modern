@@ -298,8 +298,7 @@ bool script_bench_route_finish(uint32_t counts[SAP_CRITICAL_MISS + 1][3])
 
 static void script_bench_route_observe(const ScriptInvocation* invocation)
 {
-    if (!invocation || !route_walk_interested(&script_route_observer, invocation->triggerer_obj,
-            invocation->attachee_obj)) return;
+    if (!invocation || !route_walk_interested(&script_route_observer, invocation->triggerer_obj, invocation->attachee_obj)) return;
     if (!obj_handle_is_valid(invocation->attachee_obj)) {
         script_route_observer.complete = false;
         return;
@@ -307,8 +306,10 @@ static void script_bench_route_observe(const ScriptInvocation* invocation)
     /* OBJ_F_TYPE is the object's own scalar type, not a prototype lookup. */
     const int type = obj_field_int32_get(invocation->attachee_obj, OBJ_F_TYPE);
     int kind = ROUTE_WALK_OTHER;
-    if (type == OBJ_TYPE_PORTAL) kind = ROUTE_WALK_PORTAL;
-    else if (obj_type_is_critter(type)) kind = ROUTE_WALK_CRITTER;
+    if (type == OBJ_TYPE_PORTAL)
+        kind = ROUTE_WALK_PORTAL;
+    else if (obj_type_is_critter(type))
+        kind = ROUTE_WALK_CRITTER;
     route_walk_count(&script_route_observer, invocation->attachment_point, kind);
 }
 #endif
