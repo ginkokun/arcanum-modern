@@ -65,13 +65,15 @@ static int verify_part(const char* root)
     json_t* frame;
     const char* error = rgba ? NULL : "part report allocation failed";
     if (count > 64) error = "part resource budget exceeded";
-    json_array_foreach(resources, i, resource) {
+    json_array_foreach(resources, i, resource)
+    {
         if (error) break;
         if (json_number_value(json_object_get(resource, "scale")) != 2) {
             error = "invalid part scale";
             break;
         }
-        json_array_foreach(json_object_get(resource, "frames"), j, frame) {
+        json_array_foreach(json_object_get(resource, "frames"), j, frame)
+        {
             if (images >= 4096) {
                 error = "part image budget exceeded";
                 break;
