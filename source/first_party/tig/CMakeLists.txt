@@ -118,6 +118,7 @@ if(ARC_BENCH)
         add_custom_command(OUTPUT welcome.inc
             COMMAND python3 "${escape_tests}/extract.py" welcome.inc
             DEPENDS "${escape_tests}/extract.py" "${escape_ui}/modern_ui.c" "${escape_ui}/modern_tutorial.inc"
+                "${escape_ui}/modern_startup.inc"
             VERBATIM)
         add_executable(check-bench-x11 EXCLUDE_FROM_ALL "${escape_tests}/probe.c" welcome.inc)
         target_include_directories(check-bench-x11 PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
