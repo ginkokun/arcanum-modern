@@ -30,7 +30,8 @@ pub use menu::LanguageChoice;
 #[path = "pack_tests.rs"]
 mod tests;
 
-const BUNDLED: &[u8] = include_bytes!("../language-packs.json");
+const BUNDLED: &[u8] = include_bytes!("../language-packs-2.json");
+const CATALOGUE_CACHE: &str = "catalogue-2.json";
 const LEGACY: &str = "modern-ui/uap-en/active/hotfix/spanish";
 const LANGUAGE: &str = "ARCANUM_UI_LANGUAGE";
 const ENCODING: &str = "ARCANUM_GAME_ENCODING";
@@ -81,7 +82,7 @@ fn directory(root: &Path, relative: &str) -> Result<PathBuf> {
 
 fn catalogue_url() -> String {
     format!(
-        "https://raw.githubusercontent.com/{REPOSITORY}/main/tools/launcher/language-packs.json"
+        "https://raw.githubusercontent.com/{REPOSITORY}/main/tools/launcher/language-packs-2.json"
     )
 }
 
@@ -89,7 +90,7 @@ impl Store {
     fn open(root: &Path, engine: &str) -> Result<Self> {
         let dir = directory(root, "modern-ui/language-packs")?;
         let bundled = catalogue(BUNDLED)?;
-        let catalogue = regular(&dir.join("catalogue.json"), 1 << 20)
+        let catalogue = regular(&dir.join(CATALOGUE_CACHE), 1 << 20)
             .and_then(|b| catalogue(&b))
             .ok()
             .filter(|c| c.revision > bundled.revision)
@@ -206,7 +207,7 @@ impl Store {
             return Ok(());
         }
         ensure!(next.revision > self.catalogue.revision, "stale catalogue");
-        self.write("catalogue.json", &data)?;
+        self.write(CATALOGUE_CACHE, &data)?;
         self.catalogue = next;
         Ok(())
     }
@@ -320,11 +321,32 @@ impl Store {
         Ok(())
     }
 
+    fn releases<'a>(&'a self, locale: &'a str) -> impl Iterator<Item = &'a Release> {
+        self.catalogue.packs.iter().filter(move |p| p.meta.locale == locale)
+    }
+
+    // One choice for every launcher path: highest compatible version, or
+    // highest version for display only if none is compatible.
     fn release(&self, locale: &str) -> Option<&Release> {
-        self.catalogue
-            .packs
-            .iter()
-            .find(|p| p.meta.locale == locale)
+        let releases = self.catalogue.packs.iter().filter(|p| p.meta.locale == locale);
+        let release_version = |p: &&Release| version(&p.meta.version);
+        releases.clone()
+            .filter(|p| self.compatible(&p.meta).is_ok())
+            .max_by_key(release_version)
+            .or_else(|| releases.max_by_key(release_version))
+    }
+
+    fn release_requirements(&self, p: &Release) -> Result<()> {
+        if let Some(minimum) = self.releases(&p.meta.locale)
+            .min_by_key(|r| version(&r.meta.minimum))
+        {
+            ensure!(
+                !newer(&self.engine, &minimum.meta.minimum),
+                "minimum Renaissance build for this language: {}",
+                minimum.meta.minimum
+            );
+        }
+        self.compatible(&p.meta)
     }
 
     fn stage_download(
@@ -333,7 +355,7 @@ impl Store {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(tempfile::TempDir, Meta)> {
         let p = self.release(locale).context("not in catalogue")?;
-        self.compatible(&p.meta)?;
+        self.release_requirements(p)?;
         let url = format!(
             "https://github.com/{}/releases/download/v{}/{}",
             p.repo, p.meta.version, p.asset
@@ -373,8 +395,13 @@ impl Store {
         let pack = validate(stage.path())?;
         let m = pack.meta;
         self.compatible(&m)?;
-        if let Some(p) = expected.or_else(|| self.release(&m.locale)) {
+        if let Some(p) = expected {
             ensure!(hash == p.sha256 && m == p.meta, "catalogue mismatch");
+        } else if self.releases(&m.locale).next().is_some() {
+            ensure!(
+                self.releases(&m.locale).any(|p| m == p.meta && hash == p.sha256),
+                "catalogue mismatch"
+            );
         }
         Ok((stage, m))
     }
@@ -440,7 +467,7 @@ impl Store {
         fresh.cache();
         let pack = fresh.local("es")?;
         fresh.compatible(&pack.meta)?;
-        let recognised = fresh.release("es").is_some_and(|p| {
+        let recognised = fresh.releases("es").any(|p| {
             let mut expected = p.meta.clone();
             expected.version = pack.meta.version.clone();
             expected == pack.meta

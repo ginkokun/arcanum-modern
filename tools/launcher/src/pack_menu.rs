@@ -44,9 +44,9 @@ pub struct PackPage {
 
 #[derive(Clone, Default)]
 pub(super) struct Entry {
-    id: String,
+    pub(super) id: String,
     title: String,
-    detail: String,
+    pub(super) detail: String,
     action: String,
     pub command: &'static str,
 }
@@ -79,7 +79,9 @@ impl Store {
             },
         ];
         let files = names(&self.dir);
-        let published = self.catalogue.packs.iter().map(|p| &p.meta.locale);
+        let mut seen = std::collections::HashSet::new();
+        let published = self.catalogue.packs.iter().map(|p| &p.meta.locale)
+            .filter(move |id| seen.insert(*id));
         let local = files
             .iter()
             .filter(|id| valid_locale(id) && self.release(id).is_none());
@@ -115,7 +117,7 @@ impl Store {
                     item.detail += " · ";
                 }
                 item.detail += &format!("{} {}", tr("Disponible", "Available"), p.meta.version);
-                if let Err(e) = self.compatible(&p.meta) {
+                if let Err(e) = self.release_requirements(p) {
                     item.detail += &format!(" · {e}");
                 } else if let Ok(pack) = installed {
                     if newer(&pack.meta.version, &p.meta.version) {

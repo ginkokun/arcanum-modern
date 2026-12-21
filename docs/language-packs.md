@@ -1,6 +1,6 @@
 # Publish a language pack for Arcanum Renaissance
 
-A language pack lives in its own public GitHub repository. The launcher reads a curated list of releases from [language-packs.json](../tools/launcher/language-packs.json). Each entry pins the repository, version, compatible installations and SHA-256 of a ZIP. Translators can ship corrections without rebuilding the game.
+A language pack lives in its own public GitHub repository. New launchers read the curated [v2 catalogue](../tools/launcher/language-packs-2.json); already shipped v1-only launchers keep reading [the original catalogue](../tools/launcher/language-packs.json). Each entry pins the repository, version, compatible installations and SHA-256 of a ZIP. Translators can ship corrections without rebuilding the game.
 
 The [Spanish repository](https://github.com/adraenor/arcanum-renaissance-spanish-pack) shows a combined pack. The [German sample](../tools/language-packs/sample) translates three labels and contains no game data.
 
@@ -109,7 +109,7 @@ git fetch https://github.com/adraenor/arcanum-modern.git main
 git switch -c add-german-pack FETCH_HEAD
 ~~~
 
-In `tools/launcher/language-packs.json`, increment `revision` by one and add a single object to `packs`. Copy the fields from your source manifest and add these three fields.
+For a new-launcher release, edit `tools/launcher/language-packs-2.json`. Increment its own `revision` by one and add an object to `packs`. The top-level format is `2`; the pack entry still has format `1`. Copy the fields from your source manifest and add these three fields.
 
 ```json
 {
@@ -119,11 +119,19 @@ In `tools/launcher/language-packs.json`, increment `revision` by one and add a s
 }
 ```
 
-Keep one entry per locale. From the Renaissance checkout run
+Keep one entry for each pair of locale and version in v2. Keep the v1 file at its original path and format with at most one entry per locale and its own revision counter. Update v1 only when a release is meant for those older launchers, and carry every resulting v1 entry into v2 byte-for-byte. The modern launcher uses only v2 (bundle, remote file and `catalogue-2.json` cache); it never updates the old `catalogue.json` cache. A release for a higher minimum build must not replace the legacy v1 entry.
+
+The v2 launcher offers the highest version compatible with the installed engine, edition, UAP and hotfixes. If none qualifies, advanced management shows the highest version without a download action and explains that entry's incompatibility. If the engine is older than every entry's minimum, it instead reports the lowest required build for the locale; edition and patch requirements still apply.
+
+Routing does not downgrade an installed pack. If reverting to a shipped older launcher/engine makes the installed pack incompatible, it falls back to the base language (or an existing legacy overlay). Remove the incompatible pack through language management before installing its compatible legacy release. The v1 catalogue remaining available does not make an already-installed newer pack compatible.
+
+From the Renaissance checkout run
 
 ```sh
+python3 tests/test_language_pack_catalogues.py
 (cd tools/launcher && cargo test --locked)
-git add tools/launcher/language-packs.json
+git add tools/launcher/language-packs-2.json
+# Also stage language-packs.json if this release deliberately updates v1.
 git diff --cached
 git commit -m "List German 1.0.0 in the launcher"
 git push https://github.com/YOUR-LOGIN/arcanum-modern.git HEAD:refs/heads/add-german-pack
