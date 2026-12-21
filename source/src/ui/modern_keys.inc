@@ -135,6 +135,35 @@ static bool key_binding_allowed(int i, int key)
 #endif
     return key_allowed(key) && (!(key & KEY_MOUSE) || i == KB_SORT);
 }
+#ifdef ARC_HD_SLICE
+static bool key_read_graphics(const char* line, int* key)
+{
+    const char prefix[] = CLASSIC_HD_KEY "=";
+    if (strncmp(line, prefix, sizeof(prefix) - 1) != 0) {
+        return false;
+    }
+    const char* number = line + sizeof(prefix) - 1;
+    char* end;
+    errno = 0;
+    long parsed = strtol(number, &end, 10);
+    if (errno == ERANGE || number == end || parsed < 0 || parsed > INT_MAX
+        || (*end != '\0' && strcmp(end, "\n") != 0 && strcmp(end, "\r\n") != 0)) {
+        return false;
+    }
+    *key = (int)parsed;
+    return !*key || key_binding_allowed(KB_GRAPHICS, *key);
+}
+
+static int key_graphics_without_conflict(int key, const int* numbered)
+{
+    for (int i = 0; i < KB_GRAPHICS; ++i) {
+        if (key == numbered[i]) {
+            return 0;
+        }
+    }
+    return key;
+}
+#endif
 static void key_load(void)
 {
     key_reset_defaults(key_binding);
@@ -147,8 +176,8 @@ static void key_load(void)
         else if(sscanf(line,"inventory_middle_sort=%d",&k)==1) {
             if(k==0 || k==1)legacy_sort=k;
 #ifdef ARC_HD_SLICE
-        } else if(sscanf(line,CLASSIC_HD_KEY "=%d",&k)==1) {
-            if(!k || key_binding_allowed(KB_GRAPHICS,k)){next[KB_GRAPHICS]=k;loaded[KB_GRAPHICS]=true;}
+        } else if(key_read_graphics(line,&k)) {
+            next[KB_GRAPHICS]=k;loaded[KB_GRAPHICS]=true;
 #endif
         } else if(sscanf(line,"%d=%d",&i,&k)==2 && i>=0 && i<=KB_MODE && (!k || key_allowed(k))
             && (!(k&KEY_MOUSE) || i==KB_SORT)) {next[i]=k;loaded[i]=true;if(i==KB_SORT)sort_loaded=true;}
@@ -172,11 +201,18 @@ static void key_load(void)
     }
     for(int id=KB_LAST;id<KB_COUNT;id++)if(!loaded[id])
         for(i=0;i<id;i++)if(next[i]==next[id])next[id]=0;
+    for(i=0;i<=KB_MODE;i++)for(int j=0;j<i;j++)if(next[i] && next[i]==next[j]) {
+#ifdef ARC_HD_SLICE
+        // Reject the numbered map, not a separately valid named choice.
+        if(loaded[KB_GRAPHICS])
+            key_binding[KB_GRAPHICS]=key_graphics_without_conflict(next[KB_GRAPHICS],key_binding);
+#endif
+        return;
+    }
 #ifdef ARC_HD_SLICE
     // A conflicting HD toggle loses its key; numbered bindings stay as saved.
-    if(next[KB_GRAPHICS])for(i=0;i<KB_GRAPHICS;i++)if(next[i]==next[KB_GRAPHICS]){next[KB_GRAPHICS]=0;break;}
+    next[KB_GRAPHICS]=key_graphics_without_conflict(next[KB_GRAPHICS],next);
 #endif
-    for(i=0;i<KB_COUNT;i++)for(int j=0;j<i;j++)if(next[i] && next[i]==next[j])return;
     memcpy(key_binding,next,sizeof(next));
     if(legacy)key_save();
 }

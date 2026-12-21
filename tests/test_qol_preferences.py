@@ -18,6 +18,7 @@ prelude=r'''
 #include <string.h>
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <sys/stat.h>
 #define OID_STR_LEN 100
 enum {SDL_BUTTON_MIDDLE=2,SDL_BUTTON_X1=4,SDL_BUTTON_X2=5};
@@ -49,7 +50,9 @@ static int SDL_GetScancodeFromKey(int key,void* mods){
 static SDL_Keycode SDL_GetKeyFromScancode(int key,int mods,bool event){(void)mods;(void)event;return azerty&&key==51?'m':key>=4&&key<=29?key-4+'a':0;}
 """
 code=prelude+keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
-code+='\n'.join(function(keys,n) for n in ['key_default','key_reset_defaults','key_save','key_allowed','key_binding_allowed','key_load','key_assign'])
+code+='\n'.join(function(keys,n) for n in ['key_default','key_reset_defaults','key_save','key_allowed','key_binding_allowed'])
+code+='\n#ifdef ARC_HD_SLICE\n'+'\n'.join(function(keys,n) for n in ['key_read_graphics','key_graphics_without_conflict'])+'\n#endif\n'
+code+='\n'.join(function(keys,n) for n in ['key_load','key_assign'])
 code+=notes[notes.index('typedef struct JournalMark'):notes.index('static void notebook_action')]
 code+=r'''
 int main(void){
@@ -115,6 +118,26 @@ int main(void){
 #ifdef ARC_HD_SLICE
     /* Slot 18 keeps upstream's meaning; the HD toggle has its own named entry. */
     assert(KB_MODE==18 && KB_GRAPHICS==19 && KB_COUNT==20);
+    /* The named choice survives rejection of duplicate numbered slots. */
+    const char* named_bad_map[][2] = {
+        { "classic_hd=0\n", "off" },
+        { "classic_hd=27\n", "custom" }, /* X */
+        { "classic_hd=12\n", "collision" }, /* Default I */
+        { "classic_hd=garbage\n", "default" },
+        { "classic_hd=0junk\n", "default" },
+        { "classic_hd=999999999999999999999999\n", "default" },
+        { "unknown_classic_hd=0\n", "default" },
+        { "", "default" },
+    };
+    for (size_t j=0;j<sizeof(named_bad_map)/sizeof(*named_bad_map);++j) {
+        f=fopen("modern-ui/keys.ini","w");assert(f);
+        fputs("version=2\n0=5\n1=5\n",f);fputs(named_bad_map[j][0],f);fclose(f);
+        key_load();
+        assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_JOURNAL]==SDL_SCANCODE_L);
+        int expected=!strcmp(named_bad_map[j][1],"default")?CLASSIC_HD_DEFAULT:
+            !strcmp(named_bad_map[j][1],"custom")?SDL_SCANCODE_X:0;
+        assert(key_binding[KB_GRAPHICS]==expected);
+    }
     assert(key_default(KB_GRAPHICS)==(SDL_SCANCODE_F5|KEY_SHIFT));
     assert(!key_assign(KB_MODE,SDL_SCANCODE_F5|KEY_SHIFT));
     assert(!key_assign(KB_GRAPHICS,SDL_SCANCODE_F5));

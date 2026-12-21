@@ -3678,11 +3678,14 @@ static void activate(int action)
 #ifdef ARC_HD_SLICE
 static bool graphics_key_context(void)
 {
-    return in_game && !mainmenu_ui_is_active() && !native_panel() && !journal
-        && !save_directory_open && !portrait_editor.active && !album.pages
+    int mode = intgame_mode_get();
+    // Stock panels take the big-window lock even when F9 hides the Modern HUD.
+    return in_game && !mainmenu_ui_is_active() && !intgame_big_window_is_locked()
+        && !native_panel() && !journal && !save_directory_open && !portrait_editor.active && !album.pages
         && !slide_ui_is_active() && !tig_movie_is_playing()
         && SDL_GetKeyboardFocus() == window && !SDL_TextInputActive(window)
-        && intgame_mode_get() != INTGAME_MODE_DIALOG;
+        && (mode == INTGAME_MODE_MAIN || mode == INTGAME_MODE_SPELL
+            || mode == INTGAME_MODE_SKILL || mode == INTGAME_MODE_ITEM);
 }
 
 static bool handle_graphics_key_event(const SDL_Event* event)
