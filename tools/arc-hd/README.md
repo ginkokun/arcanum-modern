@@ -53,6 +53,9 @@ the receipt and the marker; any other entry stays and `clean` exits nonzero. Syn
 
 ### Pack one complete group of prepared 2× images
 
+For bounded catalogue planning without building or activation, see
+[prepared shard planning](PREPARED-SHARDS.md).
+
 Use the separate `prepared` recipe when the 2× images already exist. SPEC has the
 same witness syntax as above, but must describe **one family**. For each canonical
 ART path in SPEC, place only that ART's prepared `rgba` tree below the same path
