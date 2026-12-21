@@ -68,7 +68,8 @@ static const char* tr(const char* fr,const char* en)
     if(!strcmp(en,"Character portraits"))return "Портреты спутников, героев и других персонажей мира";
     if(!strcmp(en,"Item icons"))return "Иллюстрации предметов в инвентаре и экипировке";
     if(!strcmp(en,"Videos"))return "Видеоролики в начале игры и в ходе приключения";
-    if(!strcmp(en,"When available"))return "Использовать улучшенные варианты, когда они доступны";
+    if(!strcmp(en,"Use replacements when available"))return "Использовать улучшенные варианты, когда они доступны";
+    assert(!strcmp(en, "Originals only"));
     return "Показывать только оригинальные варианты";
 }
 ''' + labels + "\n" + definition("option_button") + "\n" + definition("draw_media_options") + r'''

@@ -1,7 +1,7 @@
 # Optional replacement media
 
 In **Options → Graphics**, **Character portraits**, **Item icons**, and
-**Videos** have independent choices. **When available** is the default:
+**Videos** have independent choices. **Use replacements when available** is the default:
 use a replacement for that type when one is usable. **Originals only**
 keeps that type of media original, including startup logos for Videos.
 The Classic/HD setting affects the world only and does not change these choices.

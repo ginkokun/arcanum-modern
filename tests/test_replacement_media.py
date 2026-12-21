@@ -239,7 +239,7 @@ static void option_button(SDL_FRect r,int action,const char* label,bool selected
 {
     (void)selected;
     static const int actions[]={458,425,459};
-    static const char* labels[]={"Character portraits: When available","Item icons: Originals only","Videos: When available"};
+    static const char* labels[]={"Character portraits: Use replacements when available","Item icons: Originals only","Videos: Use replacements when available"};
     assert(button_count<3 && action==actions[button_count]);
     assert(!strcmp(label,labels[button_count]));
     clickable[button_count]=available;
@@ -378,7 +378,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         cwd=ROOT, check=True,
     )
     keys = [line.split("\t")[0] for line in catalogue.read_text(encoding="utf-8").splitlines()]
-    for key in ("Character portraits", "Item icons", "Videos", "When available", "Originals only"):
+    for key in ("Character portraits", "Item icons", "Videos", "Use replacements when available", "Originals only"):
         assert keys.count(key) == 1, key
 
 print("PASS: default, restart, stale-file recovery, atomic failure, gamepad, movie fallback, and translation keys")

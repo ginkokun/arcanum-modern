@@ -2396,7 +2396,7 @@ static int draw_media_options(float x, float y, float width, bool pending)
         modern_media_movies_enabled(),
 #endif
     };
-    const char* available = tr("Si disponibles", "When available");
+    const char* available = tr("Utiliser les remplacements si disponibles", "Use replacements when available");
     const char* originals = tr("Originaux uniquement", "Originals only");
     for (unsigned i = 0; i < SDL_arraysize(labels); ++i) {
         char label[512];
@@ -2720,6 +2720,40 @@ static bool creation_menu_action(int action)
 
 /* Zoom affects the world raster only; native fonts and controls retain their density. */
 static bool hud_region(float x,float y);
+static bool menu_media_action(int type, int action)
+{
+    switch (action) {
+    case 425:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
+            if (modern_media_set(!modern_media_enabled())) {
+                refresh_media_art();
+            } else {
+                SDL_Log("Could not save the item icons preference in modern-ui/media-v2.ini");
+            }
+        }
+        return true;
+    case 458:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
+            if (modern_media_portraits_set(!modern_media_portraits_enabled())) {
+                refresh_media_portraits();
+            } else {
+                SDL_Log("Could not save the character portraits preference in modern-ui/media-v2.ini");
+            }
+        }
+        return true;
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    case 459:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline
+            && !modern_media_movies_set(!modern_media_movies_enabled())) {
+            SDL_Log("Could not save the HD videos preference in modern-ui/media-v2.ini");
+        }
+        return true;
+#endif
+    default:
+        return false;
+    }
+}
+
 static int zoom_base_width,zoom_base_height;
 static float world_zoom = 1, zoom_factor = 1, zoom_anchor_x = .5f, zoom_anchor_y = .5f;
 static int zoom_failed_width, zoom_failed_height;
@@ -3038,40 +3072,6 @@ static bool world_zoom_event(SDL_Event* event)
     zoom_failed_width = zoom_failed_height = 0;
     zoom_anchor_x=fmaxf(0,fminf(1,x));zoom_anchor_y=fmaxf(0,fminf(1,y));zoom_pending=true;
     return true;
-}
-
-static bool menu_media_action(int type, int action)
-{
-    switch (action) {
-    case 425:
-        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
-            if (modern_media_set(!modern_media_enabled())) {
-                refresh_media_art();
-            } else {
-                SDL_Log("Could not save the item icons preference in modern-ui/media-v2.ini");
-            }
-        }
-        return true;
-    case 458:
-        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
-            if (modern_media_portraits_set(!modern_media_portraits_enabled())) {
-                refresh_media_portraits();
-            } else {
-                SDL_Log("Could not save the character portraits preference in modern-ui/media-v2.ini");
-            }
-        }
-        return true;
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-    case 459:
-        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline
-            && !modern_media_movies_set(!modern_media_movies_enabled())) {
-            SDL_Log("Could not save the HD videos preference in modern-ui/media-v2.ini");
-        }
-        return true;
-#endif
-    default:
-        return false;
-    }
 }
 
 void modern_ui_menu_tick(void)

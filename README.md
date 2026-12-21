@@ -287,7 +287,7 @@ your character centered or **Free** to pan manually. In turn-based combat,
 the camera follows the active character.
 
 Set **Replacement media** to **Originals only** to use the game's original
-portraits, inventory icons and cinematics. **When available** uses installed
+portraits, inventory icons and cinematics. **Use replacements when available** uses installed
 replacements by default.
 
 In **Options → Graphics**, [**Replacement media**](docs/replacement-media.md)
