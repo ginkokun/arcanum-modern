@@ -124,6 +124,20 @@ int main(int argc,char **argv) {
     startup_key_choice = 688;
     tutorial_key_choice = 451;
     if (!dispatch(&motion) || startup_key_choice != -1 || tutorial_key_choice != -1) return 1;
+    /* Mouse takeover must clear keyboard focus without changing a selection. */
+    SDL_Event button = { 0 };
+    button.button.button = SDL_BUTTON_LEFT;
+    pending_action = -1;
+    button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    button.button.down = true;
+    graphics_keyboard_focus = 425;
+    if (!dispatch(&button) || graphics_keyboard_focus != -1 || pending_action != -1)
+        return 1;
+    button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    button.button.down = false;
+    graphics_keyboard_focus = 425;
+    if (!dispatch(&button) || graphics_keyboard_focus != -1 || pending_action != -1)
+        return 1;
     menu = false;
     tutorial_choosing = false;
     for (int enabled=1; enabled>=0; --enabled) {
