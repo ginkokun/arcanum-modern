@@ -246,41 +246,16 @@ Classic's integer `floor(channel * tint / 255)` to straight sRGB samples before
 compositing. Never tint alpha, ORIGINAL or adjusted indexed foreground twice.
 No inferred light, palette-override support, remaps or new pack fields.
 
-#### Short Deck development check (not acceptance or a benchmark)
+#### Physical F1 evidence is separately gated
 
-Use only the authorized isolated Deck SDK/test installation and separate fresh
-offline layers. Record the exact unmerged PR head (`git rev-parse HEAD`), clean
-checkout, binary SHA-256, display, zoom, renderer, lighting and save/pack
-identities. Build via `tools/deck/bench-package.sh` in the prepared SDK; verify
-the HD slice, executable and local corners pack before launch. Preflight
-the isolated driver's reference directory and required images on the host
-and in its intended mount before scheduling the scene. Do not mix in
-route4, use a stale pinned binary or install into the player's game.
+The old multi-launch Deck development recipe is retired. See the current
+[offline F1 evidence contract](../../tools/bench/F1-EVIDENCE.md). The physical
+check, if separately authorized, is one bounded stationary M13 OFF→ON
+comparison in an isolated F1 slot, with no movement, input, saves, or display
+changes. It requires a separately reviewed wrapper and evidence that all
+architect admission gates are met. This port and its synthetic CI provide
+neither admission nor runtime authorization, and do not advance S5.
 
-Set `graphics.mode=hd` only in the layer's modern-ui/settings.ini, point
-`ARC_HD_STORE` at the verified temporary active store and set
-`ARC_HD_STATIC=1 ARC_HD_ACTOR=1 ARC_HD_AMBIENT_STATS=1`. Reproduce the same
-lit outdoor view (save 317, object at 1:east, matching calibrated geometry)
-with `ARC_HD_AMBIENT` unset, then explicitly `0`, then `1`. Record the
-inclusive serial range of the actual scene, not menu/loading. Compare absent
-and off only at matched simulation state, camera, lighting, overlays and
-cursor, with identical build, store, renderer, zoom, logical/output geometry
-and capture point. Report differing pixels as N/A (not zero) if either
-capture or comparability is missing. Keep all private data local.
-
-Each successful TIG present emits one stderr JSON line with
-`event=ambient_world`. In the fixed interval, sum attempts, rejections by
-first failed check, sampled draws (replacement contributed nonzero alpha)
-and tinted subset. Count presents by requested/hd/reason (HdPublication:
-0 Classic, 1 HD, 2 incomplete, 3 rejected, 4 output, 5 texture, 6 reset,
-7 held, 8 pack, 9 memory). Failed flips (6/7) are not presents. Take the
-maximum peak_backing_bytes (process pool peak, not transition peak). Compare
-requested-HD receipts with S1 world counter deltas for the same interval;
-never add per-present receipts to cumulative world counts. Co-occurrence of
-a sample and override does not establish F5 order or a common destination.
-No receipts, gaps, ambiguous interval or `ambient_invalid` (failed flip or
-8192-record cap) invalidate the check. Success needs actual tinted draws
-and uninterrupted HD in the lit interval. An override can still reject the
-entire frame after sampling: report this, never relax the guard. Do not
-infer performance or visual acceptance. Ingest the sanitized report through
-a research PR before any cleanup; verify isolation hashes afterwards.
+The optional ambient diagnostics describe tint sampling, rejection reasons,
+and frame publication. A sample is not proof of an HD frame reaching the
+display; the physical evidence gate is separate.
