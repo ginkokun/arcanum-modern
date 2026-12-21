@@ -219,7 +219,19 @@ with tempfile.TemporaryDirectory() as tmp:
     git("update-ref", ref, revision(body=bad + anchors, setting="unrelated"))
     out = check(1, {source: [1]}, base, clean, "--upstream", ref)
     assert out["mode"] == "ordinary" and out["upstream_base"] is None, out
-    # Cross merges: neither maximal common ancestor can be preferred.
+    # Crisscross common history already in the target: check every changed
+    # line, even when it is identical to an upstream blob.
+    left = revision(start, setting="left")
+    right = revision(start, setting="right")
+    target = revision(left, right, setting="target")
+    git("update-ref", ref, revision(right, left, body=bad + anchors))
+    clean_feature = revision(target, setting="target", copy="int n = 2;\n")
+    bad_feature = revision(target, setting="target", body=bad + anchors)
+    for code, lines, head in [(0, {}, clean_feature), (1, {source: [1]}, bad_feature)]:
+        out = check(code, lines, target, head, "--upstream", ref)
+        assert out["mode"] == "ordinary" and out["upstream_base"] is None, out
+        assert out["checked_lines"] == 1 and out["exempt_lines"] == 0, out
+    # Cross merges introducing new common history: fail closed on ambiguity.
     git("update-ref", ref, revision(divergent, base))
     err = check(2, None, base, resolved, "--upstream", ref)
     assert "unique upstream merge base" in err["error"], err
