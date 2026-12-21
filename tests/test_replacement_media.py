@@ -150,12 +150,13 @@ def pad_test(tmp):
 #include <stdbool.h>
 #include <float.h>
 #include <math.h>
+#include <stdio.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {SDL_FRect rect;int action,x,y;} PadFocus;
 enum {PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
 #define ARC_MOVIE_REPLACEMENT_LAYER
-static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY]={{{0,0,10,10},425,0,0},{{10,20,10,10},424,0,0},{{-20,0,10,10},438,0,0},{{20,0,10,10},435,0,0}};
+static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY]={{{0,0,10,10},425,0,0},{{0,20,10,10},459,0,0},{{0,-20,10,10},458,0,0},{{0,40,10,10},429,0,0}};
 static int pad_focus_count=4,pad_focus_index,options_tab=-1,pending_action=-1;
 static int sheet_category,sheet_selected,sheet_page,gamepad;
 static bool save_directory_open,key_gamepad,journal,pad_cursor_mode;
@@ -187,10 +188,11 @@ static void check(int action,int dx,int dy,int tab,bool active,bool available,in
 }
 int main(void)
 {
-    check(425,-1,0,-1,true,true,-1,2);
-    check(425,1,0,-1,true,true,-1,3);
+    check(425,-1,0,-1,true,true,-1,0);
+    check(425,1,0,-1,true,true,-1,0);
     check(425,1,0,-1,true,false,-1,0);
     check(425,0,1,-1,true,true,-1,1);
+    check(425,0,-1,-1,true,true,-1,2);
     check(425,1,0,0,true,true,-1,1);
     check(425,1,0,-1,false,true,-1,1);
     check(429,1,0,-1,true,true,429,0);
@@ -210,43 +212,36 @@ int main(void)
 def layout_test(tmp):
     source = (SRC / "ui/modern_ui.c").read_text()
     draw = re.search(
-        r"^static void draw_media_options\([^\n]*\)\n\{.*?^\}", source, re.M | re.S,
+        r"^static int draw_media_options\([^\n]*\)\n\{.*?^\}", source, re.M | re.S,
     ).group()
     # These are the surrounding production panel dimensions and placement.
     assert "fminf(1010, canvas_w - 32)" in source
     assert "options_tab < 0 ? 900 : 830" in source
-    assert "draw_media_options(ox, y + 357, ow, pending);\n        y += 70;" in source
+    assert "int media_height = draw_media_options(ox, y + 357, ow, pending);\n        y += media_height;" in source
     code = r'''
 #include <assert.h>
 #include <stdbool.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
 typedef struct {float x,y,w,h;} SDL_FRect;
-static int GOLD;
 static const char* tr(const char* fr,const char* en){(void)fr;return en;}
 static bool modern_media_portraits_enabled(void){return true;}
 static bool modern_media_enabled(void){return false;}
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
 static bool modern_media_movies_enabled(void){return true;}
 #endif
-static SDL_FRect headers[3], hit[3];
-static int header_count, button_count;
+static SDL_FRect hit[3];
+static int button_count;
 static bool clickable[3];
-static bool button_label(int font,const char* text,SDL_FRect r,bool center,int color)
-{
-    (void)font;(void)center;(void)color;
-    static const char* names[] = {"Character portraits","Item icons","Videos"};
-    assert(header_count<3 && !strcmp(text,names[header_count]));
-    headers[header_count++]=r;
-    return false;
-}
 static void option_button(SDL_FRect r,int action,const char* label,bool selected,bool available)
 {
     (void)selected;
-    static const int actions[]={438,425,435};
+    static const int actions[]={458,425,459};
+    static const char* labels[]={"Character portraits: When available","Item icons: Originals only","Videos: When available"};
     assert(button_count<3 && action==actions[button_count]);
-    assert(!strcmp(label,action==425?"Originals only":"When available"));
+    assert(!strcmp(label,labels[button_count]));
     clickable[button_count]=available;
     hit[button_count++]=r;
 }
@@ -268,18 +263,19 @@ int main(void)
         for (int hd=0;hd<=1;++hd) {
             float y=top+357+(hd?43:0);
             for (int pending=0;pending<=1;++pending) {
-                header_count=button_count=0;
-                draw_media_options(x,y,w,pending);
-                assert(header_count==count && button_count==count);
+                button_count=0;
+                int height=draw_media_options(x,y,w,pending);
+                assert(height==55*count);
+                assert(button_count==count);
                 for (int j=0;j<count;++j) {
                     assert(clickable[j]==!pending);
                     assert(hit[j].x>=x && hit[j].x+hit[j].w<=x+w+0.01f);
-                    assert(headers[j].y+headers[j].h<=hit[j].y);
-                    assert(hit[j].y+hit[j].h<=y+70);
-                    if (j) assert(hit[j-1].x+hit[j-1].w+10<=hit[j].x);
+                    assert(hit[j].x==x && hit[j].w==w);
+                    assert(hit[j].y+hit[j].h<=y+height);
+                    if (j) assert(hit[j-1].y+hit[j-1].h<hit[j].y);
                 }
                 /* Production Readability preview and display footer do not overlap. */
-                assert(top+(hd?43:0)+70+628+42<=footer);
+                assert(top+(hd?43:0)+height+504+42<=footer);
             }
         }
     }
@@ -373,6 +369,8 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     assert v2_temporary.read_bytes() == b"another writer"
     pad_test(tmp)
     layout_test(tmp)
+    subprocess.run([sys.executable, str(ROOT / "tests/replacement_media/menu_dispatch.py")], check=True)
+    subprocess.run([sys.executable, str(ROOT / "tests/replacement_media/menu_labels.py")], check=True)
 
     catalogue = tmp / "english.tsv"
     subprocess.run(

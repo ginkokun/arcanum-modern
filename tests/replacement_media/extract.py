@@ -33,8 +33,8 @@ assert re.match(
     case[1],
 )
 for action, setter, refresher in (
-    (438, "modern_media_portraits_set", "refresh_media_portraits"),
-    (435, "modern_media_movies_set", None),
+    (458, "modern_media_portraits_set", "refresh_media_portraits"),
+    (459, "modern_media_movies_set", None),
 ):
     branch = re.search(rf"^\s*case {action}:(.*?)(?=^\s*case \d+:)", ui, re.M | re.S)
     assert branch and setter in branch[1] and "!modern_graphics.deadline" in branch[1]

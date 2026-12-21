@@ -302,22 +302,7 @@ static void pad_move_focus(int dx,int dy)
     bool rows=pad_options() || pad_sheet() || native_menu() || journal
         || (panel>=5 && panel<=9) || intgame_mode_get()==INTGAME_MODE_QUANTITY;
     if(rows && pad_focus_index>=0) {
-        if (pad_graphics() && dx && (action == 438 || action == 425 || action == 435)) {
-            const int media[] = {
-                438,
-                425,
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-                435,
-#endif
-            };
-            for (int i = 0; i < (int)SDL_arraysize(media); ++i) {
-                if (action != media[i]) continue;
-                int next = i + (dx > 0 ? 1 : -1);
-                if (next < 0 || next >= (int)SDL_arraysize(media) || !pad_action_available(media[next])) return;
-                desired = media[next];
-                break;
-            }
-        }
+        if (pad_graphics() && dx && (action == 458 || action == 425 || action == 459)) return;
         if(pad_options() && dx && (action==446 || action==428 || action==471))return;
         if(dy) {
             /* All rows have one vertical stop, independent of column widths.
