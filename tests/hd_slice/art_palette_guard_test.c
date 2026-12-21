@@ -1,7 +1,7 @@
 /* Standalone authored guard-state canary. No engine/cache linkage or calls. */
 #include "art_palette_guard.h"
-#include <string.h>
 #include <pthread.h>
+#include <string.h>
 
 static int dummy_callback(unsigned char* bytes)
 {
@@ -36,7 +36,9 @@ int main(int argc, char** argv)
         art_palette_guard_finish(&guard, epoch);
         art_palette_guard_mutate(&guard);
         return (guard.active || guard.epoch != 2 || call_count != 1
-            || no_guard_result != guard_result || memcmp(expected, observed, sizeof(expected))) ? 1 : 0;
+                   || no_guard_result != guard_result || memcmp(expected, observed, sizeof(expected)))
+            ? 1
+            : 0;
     }
     if (strcmp(argv[1], "independent") == 0) {
         pthread_t thread;

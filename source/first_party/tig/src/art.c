@@ -1,8 +1,8 @@
 #include "tig/art.h"
 #ifdef ARC_HD_SLICE
+#include "art_palette_guard.h"
 #include "hd_group.h"
 #include "hd_target.h"
-#include "art_palette_guard.h"
 #endif
 
 #include <limits.h>
@@ -664,9 +664,6 @@ void tig_art_prepare_static(const TigArtBlitInfo *b)
 // 0x502360
 int tig_art_blit(TigArtBlitInfo* blit_info)
 {
-#ifdef ARC_HD_SLICE
-    art_palette_cache_write();
-#endif
     TigArtBlitInfo mut_art_blit_info;
     TigVideoBuffer* video_buffer;
     TigVideoBufferData video_buffer_data;
