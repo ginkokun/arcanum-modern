@@ -188,6 +188,7 @@ static int pad_value_pair(int action)
             if(action==412 || action==413)return 412;
             if(action==426 || action==427)return 426;
             if(action==474 || action==475)return 474;
+            if(action==EDGE_SCROLL_LESS_ACTION || action==EDGE_SCROLL_MORE_ACTION)return EDGE_SCROLL_LESS_ACTION;
         } else if(options_tab==0 && action>=684 && action<=687)return action&~1;
         else if(options_tab==0 && action>=476 && action<=479) {
             return action<=477?476:478;

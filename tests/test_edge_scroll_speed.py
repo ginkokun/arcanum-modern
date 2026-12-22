@@ -23,6 +23,10 @@ for name in ("bool location_at(", "void location_origin_scroll("):
     start = location.index(name + "int64_t")
     bounds += location[start:location.index("\n}\n", start) + 3]
 
+menu_source = (ROOT / "source/src/ui/modern_ui.c").read_text()
+edge_action_start = menu_source.index("    case EDGE_SCROLL_LESS_ACTION:")
+edge_actions = menu_source[edge_action_start:menu_source.index("    case 429:", edge_action_start)]
+
 STUB = r'''
 #pragma once
 #include <assert.h>
@@ -220,6 +224,19 @@ static void run(int fps, int frames)
 __attribute__((unused)) static int64_t moved_x(void) { return llabs(location_origin_x - start_x); }
 __attribute__((unused)) static int64_t moved_y(void) { return llabs(location_origin_y - start_y); }
 
+#ifndef BASE
+enum { EDGE_SCROLL_LESS_ACTION = 647, EDGE_SCROLL_MORE_ACTION, MM_WINDOW_OPTIONS };
+static int options_tab;
+static struct { int deadline; } modern_graphics;
+static void select_edge_speed(int action, int type)
+{
+    switch (action) {
+''' + edge_actions + r'''
+    default: assert(false);
+    }
+}
+#endif
+
 int main(void)
 {
     GameInitInfo init = { .iso_window_handle = 1, .invalidate_rect_func = invalidate, .draw_func = draw };
@@ -338,8 +355,20 @@ int main(void)
     FILE* f = fopen("arcanum.cfg", "r");
     assert(f && fread(text, 1, sizeof(text) - 1, f)); fclose(f);
     assert(!strstr(text, "edge scroll")); /* An unset speed is not written as a choice. */
-    settings_set_value(&settings, SCROLL_EDGE_SPEED_KEY, 200);
-    settings_save(&settings);
+    options_tab = -1;
+    select_edge_speed(EDGE_SCROLL_LESS_ACTION, MM_WINDOW_OPTIONS);
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, -1);
+    options_tab = 0;
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, MM_WINDOW_OPTIONS);
+    options_tab = -1;
+    modern_graphics.deadline = 1;
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, MM_WINDOW_OPTIONS);
+    modern_graphics.deadline = 0;
+    assert(scroll_edge_speed_get() == 100);
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, MM_WINDOW_OPTIONS);
+    assert(scroll_edge_speed_get() == 150);
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, MM_WINDOW_OPTIONS);
+    assert(scroll_edge_speed_get() == 200);
     percent(NULL);
     settings_load(&settings);
     assert(scroll_edge_speed_get() == 200 && settings_get_value(&settings, "difficulty") == 2);

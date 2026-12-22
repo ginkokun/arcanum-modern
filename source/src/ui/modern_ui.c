@@ -2449,6 +2449,8 @@ enum {
     VISUAL_MASTER_ACTION = 644,
     VISUAL_WORLD_HD_ACTION = 645,
     VISUAL_MAPS_ACTION = 646,
+    EDGE_SCROLL_LESS_ACTION = 647,
+    EDGE_SCROLL_MORE_ACTION = 648,
     VISUAL_WORLD_ORIGINAL_ACTION = 449,
 };
 
@@ -2600,7 +2602,14 @@ static void draw_graphics_options(float x, float y, float width, bool pending)
     /* Keep the tutorial's camera choice on its existing tab, independent of graphics. */
     float camera_x = x + OPTIONS_BACK_WIDTH + 18;
     float camera_w = width - OPTIONS_BACK_WIDTH - 18 - 210;
-    draw_visual_setting(camera_x, y + 819, camera_w, 429,
+    int edge_speed = scroll_edge_speed_get();
+    char edge_value[16];
+    snprintf(edge_value, sizeof(edge_value), "%d %%", edge_speed);
+    option_choice(camera_x, y + 799, camera_w,
+        tr("Vitesse au bord de l’écran", "Mouse edge-scroll speed"), edge_value,
+        EDGE_SCROLL_LESS_ACTION, EDGE_SCROLL_MORE_ACTION,
+        edge_speed > SCROLL_EDGE_SPEED_MIN, edge_speed < SCROLL_EDGE_SPEED_MAX, true);
+    draw_visual_setting(camera_x, y + 842, camera_w, 429,
         tr("Mode de caméra", "Camera mode"),
         follow_camera ? tr("Les touches vous déplacent.", "Movement keys move you.")
                       : tr("Les touches déplacent la vue.", "Movement keys pan the view."),
@@ -3375,6 +3384,18 @@ void modern_ui_menu_tick(void)
         break;
     case 415: modern_graphics_confirm(); break;
     case 416: modern_graphics_cancel(); break;
+    case EDGE_SCROLL_LESS_ACTION:
+    case EDGE_SCROLL_MORE_ACTION:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
+            int speed = scroll_edge_speed_get();
+            int next = SDL_clamp(speed + (action == EDGE_SCROLL_MORE_ACTION ? 50 : -50),
+                SCROLL_EDGE_SPEED_MIN, SCROLL_EDGE_SPEED_MAX);
+            if (next != speed) {
+                settings_set_value(&settings, SCROLL_EDGE_SPEED_KEY, next);
+                settings_save(&settings);
+            }
+        }
+        break;
     case 429:
         if(type==MM_WINDOW_OPTIONS && options_tab<0 && !modern_graphics.deadline) {
             follow_camera=!follow_camera;

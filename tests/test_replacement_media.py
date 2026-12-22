@@ -173,7 +173,7 @@ def pad_test(tmp):
 #include <stdio.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {SDL_FRect rect;int action,x,y;} PadFocus;
-enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646,PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
+enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646,EDGE_SCROLL_LESS_ACTION=647,EDGE_SCROLL_MORE_ACTION=648,PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
 #define ARC_MOVIE_REPLACEMENT_LAYER
 static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY]={{{0,0,10,10},425,0,0},{{0,20,10,10},459,0,0},{{0,-20,10,10},458,0,0},{{0,40,10,10},429,0,0}};
@@ -216,6 +216,9 @@ int main(void)
     check(425,1,0,0,true,true,-1,1);
     check(425,1,0,-1,false,true,-1,1);
     check(429,1,0,-1,true,true,429,0);
+    check(EDGE_SCROLL_MORE_ACTION,-1,0,-1,true,true,EDGE_SCROLL_LESS_ACTION,0);
+    check(EDGE_SCROLL_MORE_ACTION,1,0,-1,true,true,EDGE_SCROLL_MORE_ACTION,0);
+    check(EDGE_SCROLL_MORE_ACTION,1,0,-1,true,false,-1,0);
     check(426,1,0,-1,true,true,427,0);
     check(424,1,0,-1,true,true,-1,1);
 }
@@ -281,7 +284,10 @@ typedef struct {
     char status[160];
     int count;
 } ModernGraphics;
-enum { OPTIONS_BACK_WIDTH=144, VISUAL_MASTER_ACTION=644, VISUAL_WORLD_HD_ACTION=645, VISUAL_MAPS_ACTION=646, VISUAL_WORLD_ORIGINAL_ACTION=449 };
+enum { OPTIONS_BACK_WIDTH=144, VISUAL_MASTER_ACTION=644, VISUAL_WORLD_HD_ACTION=645, VISUAL_MAPS_ACTION=646, EDGE_SCROLL_LESS_ACTION=647, EDGE_SCROLL_MORE_ACTION=648, VISUAL_WORLD_ORIGINAL_ACTION=449 };
+enum { SCROLL_EDGE_SPEED_MIN=100, SCROLL_EDGE_SPEED_MAX=300 };
+static int edge_speed=100;
+static int scroll_edge_speed_get(void){return edge_speed;}
 static ModernGraphics modern_graphics={.selected={1,1280,800},.count=2};
 static char graphics_map_status[160];
 static int text_scale=150,button_scale=150;
@@ -423,6 +429,8 @@ int main(int argc,char** argv)
             assert(find(VISUAL_MASTER_ACTION)>=0 && buttons[find(VISUAL_MASTER_ACTION)].available);
             assert(buttons[find(458)].available==improved && buttons[find(VISUAL_MAPS_ACTION)].available==improved);
             assert(buttons[find(429)].available);
+            assert(find(EDGE_SCROLL_LESS_ACTION)>=0 && find(EDGE_SCROLL_MORE_ACTION)>=0);
+            assert(!buttons[find(EDGE_SCROLL_LESS_ACTION)].available && buttons[find(EDGE_SCROLL_MORE_ACTION)].available);
             assert(buttons[find(446)].available==improved);
 #ifdef ARC_HD_SLICE
             assert(find(VISUAL_WORLD_ORIGINAL_ACTION)>=0 && find(VISUAL_WORLD_HD_ACTION)>=0);
