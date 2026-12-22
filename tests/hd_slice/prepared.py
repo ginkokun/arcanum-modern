@@ -327,6 +327,93 @@ def resume(root, builder):
     print('PASS: prepared zero-encode repeat/resume, invalid cache rebuild, and live/rollback guard')
 
 
+def deflate(root, builder, probe=None):
+    """The opt-in recipe keeps validated input streams; pixels, metadata and the stored recipe do not change."""
+    install, spec, frames, _ = fixture(root)
+    store = root / 'store'
+    sample = frames / ART / 'rgba/p2/r7/0001.png'
+    valid = sample.read_bytes()
+
+    def run(op, recipe='prepared-deflate', *, error=None):
+        p = subprocess.run([sys.executable, '-I', '-B', builder, op, store, install, 'Arcanum', recipe,
+                            spec, frames, '--owned-local'], capture_output=True, text=True, timeout=30)
+        if error is not None:
+            assert p.returncode == 1 and not p.stdout and error in p.stderr, (op, p.stdout, p.stderr)
+            return
+        assert p.returncode == 0 and re.fullmatch('[a-f0-9]{64}\n', p.stdout), (op, p.stdout, p.stderr)
+        return p.stdout.strip()
+
+    def chunks(data):
+        assert data[:8] == b'\x89PNG\r\n\x1a\n'
+        at, found = 8, []
+        while at < len(data):
+            n, tag = struct.unpack_from('>I4s', data, at)
+            found.append((tag, data[at+8:at+8+n]))
+            at += n + 12
+        return found
+
+    def native(version):
+        assert json.loads((store/'active').read_bytes())[0] == version
+        if probe is None:
+            return
+        env = dict(os.environ, ARC_HD_STORE=str(store), ARC_HD_STATIC='0', ARC_HD_ACTOR='1', ARC_BENCH='0')
+        loaded = subprocess.run([probe, 'prepared'], cwd=install/'data', env=env,
+                                capture_output=True, text=True, timeout=30)
+        assert loaded.returncode == 0 and loaded.stdout.strip() == 'prepared: native 32/32 RGBA frames', (
+            loaded.stdout, loaded.stderr)
+
+    stored, packed = run('build', 'prepared'), run('build')
+    assert stored != packed and run('verify', 'prepared') == stored and run('verify') == packed
+    documents = [json.loads((store/v/'manifest.json').read_bytes()) for v in (stored, packed)]
+    images = [[f.pop('image') for r in d['resources'] for f in r['frames']] for d in documents]
+    digests = [[f.pop('image_sha256') for r in d['resources'] for f in r['frames']] for d in documents]
+    assert documents[0] == documents[1]
+    order = [(p, r, f) for p in PALETTES for r in range(8) for f in range(2)]
+    for a, b, digest, (p, r, f) in zip(*images, digests[1], order, strict=True):
+        old, new = (store/stored/a).read_bytes(), (store/packed/b).read_bytes()
+        source = chunks((frames/ART/f'rgba/p{p}/r{r}/{f:04d}.png').read_bytes())
+        assert hashlib.sha256(new).hexdigest() == digest
+        assert [t for t, _ in chunks(new)] == [b'IHDR', b'sRGB', b'IDAT', b'IEND']
+        assert chunks(new)[2][1] == b''.join(d for t, d in source if t == b'IDAT')
+        assert chunks(new)[0] == chunks(old)[0]
+        assert zlib.decompress(chunks(new)[2][1]) == zlib.decompress(chunks(old)[2][1])
+
+    before = tree_bytes(store)
+    assert run('build') == packed and tree_bytes(store) == before
+    image = store/packed/images[1][0]
+    kept = image.read_bytes()
+    # The same pixels in another encoding, and the same length with one changed byte, are both refused.
+    for data in ((store/stored/images[0][0]).read_bytes(), kept[:-20] + bytes([kept[-20] ^ 1]) + kept[-19:]):
+        image.write_bytes(data)
+        run('verify', error='incomplete or changed')
+        assert run('build') == packed and tree_bytes(store) == before
+
+    # A valid stream padded with empty blocks could defeat the space budget.
+    source = chunks(valid)
+    pack = zlib.compressobj(0)
+    body = pack.compress(zlib.decompress(b''.join(d for t, d in source if t == b'IDAT')))
+    body += pack.flush(zlib.Z_FULL_FLUSH)  # byte-aligned, so empty stored blocks can follow
+    body += b'\0\0\0\xff\xff'*1000 + pack.flush()
+    ihdr = source[0][1]
+    chunk = runpy.run_path(builder)['png_chunk']
+    sample.write_bytes(valid[:8] + chunk(b'IHDR', ihdr) + chunk(b'IDAT', body) + chunk(b'IEND', b''))
+    run('build', error='padded beyond its stored form')
+    assert run('build', 'prepared') == stored and tree_bytes(store) == before
+    sample.write_bytes(png(2, 7, 1, compression=0))
+    other = run('build')  # A different valid stream is different output, so it gets its own version.
+    assert other not in (packed, stored)
+    sample.write_bytes(valid)
+
+    assert run('activate', 'prepared') == stored
+    native(stored)
+    assert run('activate') == packed
+    native(packed)
+    assert run('rollback', 'prepared') == stored
+    native(stored)
+    print('PASS: prepared-deflate keeps pixels, metadata and stored packs; exact verify, refusal, switch and rollback'
+          + ('' if probe else ' (native load not checked)'))
+
+
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == '--trace':
         traced_build(*sys.argv[2:])
@@ -336,3 +423,4 @@ if __name__ == '__main__':
         with tempfile.TemporaryDirectory() as tmp:
             smoke(Path(tmp)/'smoke', builder, probe)
             resume(Path(tmp)/'resume', builder)
+            deflate(Path(tmp)/'deflate', builder, probe)
