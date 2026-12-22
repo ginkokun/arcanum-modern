@@ -98,6 +98,21 @@ takes the same arguments for the previous version. To test with **authored synth
 run `python3 -B tests/hd_slice/prepared.py build/source-plan/arc-hd.py
 build/linux-x64/first_party/tig/check-hd-group`.
 
+#### Smaller store with the same pixels (opt-in)
+
+`prepared-deflate` takes the same arguments and applies the same checks as
+`prepared`. It keeps each input's validated DEFLATE stream instead of writing
+uncompressed blocks. The result is still an ordinary v1 pack for the unchanged
+loader. A stream padded beyond its uncompressed form is refused. Because the
+stream is kept byte for byte, `verify` is exact and the output does not depend
+on the local zlib version, but re-encoding an input does create a new version.
+Images are written to `images/u<unit>/`, one folder per ART and palette. The
+v1 loader lists an image's folder on every open, so short folders load faster.
+The default `prepared` recipe still writes the same PNG bytes. Its version ID,
+image names and manifest change with every builder revision, as before, so a
+rebuild with a new revision is a new version. Loading trades extra decode time
+for less reading and hashing; measure it on the Deck before choosing it.
+
 ### ART Editor bridge (build tree only)
 
 For one witnessed, locally owned static item (one stored rotation, one frame,

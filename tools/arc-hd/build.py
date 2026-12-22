@@ -1,5 +1,5 @@
 """Offline pilot only. Python 3.10+ on Linux/macOS or the Windows kit, beside the built arc-hd and reader."""
-import ctypes, functools, hashlib, json, os, re, shutil, struct, subprocess, sys, zlib
+import ctypes, functools, hashlib, json, os, re, shutil, stat, struct, subprocess, sys, zlib
 from pathlib import Path
 
 if os.name == 'nt':
@@ -13,10 +13,23 @@ reader.native_id.restype = ctypes.c_char_p
 sha = lambda b: hashlib.sha256(b).hexdigest()
 encode = lambda obj: json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()
 name = lambda key, n: f'images/{key}_{n}.png'
+
+
+def image_names(key, count, units=None):
+    # The loader lists an image's whole folder on every open. One folder per ART and
+    # palette, the set it loads together, keeps that list short.
+    if units is None:
+        return [name(key, i) for i in range(count)]
+    return [f'images/u{u}/{i}.png' for u, i in
+            zip((u for u, n in enumerate(units) for _ in range(n)), range(count), strict=True)]
+
+
 def check(ok, reason):
     if not ok: raise ValueError(reason)
 
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+# Both write plain v1 PNGs. The second keeps each validated input's own DEFLATE stream.
+PREPARED = {'prepared': 'prepared-png-1', 'prepared-deflate': 'prepared-deflate-1'}
 
 
 def png_header(w, h):
@@ -27,18 +40,26 @@ def png_chunk(tag, body):
     return struct.pack('>I', len(body)) + tag + body + struct.pack('>I', zlib.crc32(tag+body))
 
 
-def png(w, h, raw):
-    # Stored DEFLATE blocks and fixed tags. The caller supplies scanlines with filter bytes.
-    body = bytearray(b'\x78\x01')
-    for i in range(0, len(raw), 65535):
-        block = raw[i:i+65535]
-        body += struct.pack('<BHH', i+65535 >= len(raw), len(block), 65535-len(block)) + block
-    body += struct.pack('>I', zlib.adler32(raw))
+def stored_size(n):
+    return 2 + n + 5 * ((n + 65534) // 65535) + 4
+
+
+def png(w, h, raw, packed=False):
+    # Stored DEFLATE blocks and fixed tags. The caller supplies scanlines with filter bytes,
+    # or a complete stream already validated by prepared_rows when packed.
+    if packed:
+        body = raw
+    else:
+        body = bytearray(b'\x78\x01')
+        for i in range(0, len(raw), 65535):
+            block = raw[i:i+65535]
+            body += struct.pack('<BHH', i+65535 >= len(raw), len(block), 65535-len(block)) + block
+        body += struct.pack('>I', zlib.adler32(raw))
     return (PNG_SIGNATURE + png_chunk(b'IHDR', png_header(w, h)) + png_chunk(b'sRGB', b'\0')
             + png_chunk(b'IDAT', body) + png_chunk(b'IEND', b''))
 
 
-def prepared_rows(path, w, h):
+def prepared_rows(path, w, h, packed=False):
     def require(ok, reason):
         check(ok, f'{path}: {reason}')
 
@@ -87,17 +108,22 @@ def prepared_rows(path, w, h):
     require(len(rows) == stride * h and inflater.eof and not inflater.unused_data
             and not inflater.unconsumed_tail and all(f <= 4 for f in rows[::stride]),
             'invalid PNG scanlines')
+    if packed:
+        # Incompressible pixels can grow slightly. The space budget allows 16 KiB of overhead per image.
+        require(len(body) <= stored_size(len(rows)) + 4096, 'PNG pixel stream is padded beyond its stored form')
+        return bytes(body)
     # Untagged inputs are sRGB; the v1 output always carries the fixed sRGB tag.
     return rows
 
 
-def matches_prepared(w, h, rows, data):
+def matches_prepared(w, h, rows, data, packed=False):
     """Compare witnessed scanlines to an exact v1 PNG without encoding a new frame."""
+    if packed:
+        return data == png(w, h, rows, True)
     prefix = PNG_SIGNATURE + png_chunk(b'IHDR', png_header(w, h)) + png_chunk(b'sRGB', b'\0')
     tail = png_chunk(b'IEND', b'')
     # Deterministic stored DEFLATE: no copy of either full pixel buffer.
-    blocks = (len(rows) + 65534) // 65535
-    size = 2 + len(rows) + 5 * blocks + 4
+    size = stored_size(len(rows))
     start = len(prefix)
     if (len(data) != start + size + 12 + len(tail) or not data.startswith(prefix)
             or not data.endswith(tail)
@@ -121,7 +147,7 @@ def frame_entries(resource):
     return [dict(f, palette=p) for p in resource['palettes'] for f in resource['frames']]
 
 
-def prepared_group(root, group):
+def prepared_group(root, group, packed=False):
     images, directories = {}, {}
     for resource in group:
         for f in frame_entries(resource):
@@ -138,7 +164,7 @@ def prepared_group(root, group):
         check(not directory.is_symlink() and directory.is_dir(), f'{directory}: missing or linked prepared directory')
         for child in directory.iterdir():
             check(child.name in directories[rel], f'{child}: unexpected or duplicate prepared entry')
-    return [(w, h, prepared_rows(root / path, w, h)) for path, (w, h) in images.items()]
+    return [(w, h, prepared_rows(root / path, w, h, packed)) for path, (w, h) in images.items()]
 
 def samples(root, module, r):
     sizes = [w*h for w,h in (f['logical_size'] for f in r['frames'])]
@@ -214,16 +240,16 @@ def read(path, limit=16<<20):
     return data
 
 
-def reuse_prepared(pack, key, prepared, old):
+def reuse_prepared(pack, names, prepared, old, packed=False):
     if (type(old) is not list or len(old) != len(prepared)
             or not all(type(digest) is str and re.fullmatch('[a-f0-9]{64}', digest) for digest in old)):
         return None
-    for i, ((w, h, rows), digest) in enumerate(zip(prepared, old, strict=True)):
+    for image, (w, h, rows), digest in zip(names, prepared, old, strict=True):
         try:
-            data = read(pack/name(key,i), 17<<20)
+            data = read(pack/image, 17<<20)
         except (OSError, ValueError):
             return None
-        if sha(data) != digest or not matches_prepared(w, h, rows, data):
+        if sha(data) != digest or not matches_prepared(w, h, rows, data, packed):
             return None
         del data  # Keep at most one stored output along with the already planned rows.
     return old
@@ -247,13 +273,51 @@ def folder(path, create):
     if create: path.mkdir(mode=0o700, exist_ok=True)
     check(not path.is_symlink() and path.is_dir(), path)
 
+def preflight(store, version, target, loader=True):
+    """Refuse a reserved path with another spelling or type before anything is written or removed.
+
+    Absent paths are fine: an interrupted build leaves them. Unrelated names are ignored.
+    Reserved names are lowercase ASCII, so a case variant is refused on every file system.
+    """
+    pack = store/version
+    reserved = {store: {version: True, **dict.fromkeys(
+                    ('active', '.arc-hd-store', '.arc-hd-txn', version+'.json'), False)},
+                pack: {'images': True, 'manifest.json': False}, pack/'images': {}}
+    for key, n in target['groups']:
+        for image in image_names(key, n, target.get('units')):
+            path = pack/image
+            if path.parent not in reserved:
+                reserved[path.parent] = {}
+                reserved[path.parent.parent][path.parent.name] = True
+            reserved[path.parent][path.name] = False
+    present = {store}
+    for directory, names in reserved.items():  # parents come before their children
+        if directory not in present:
+            continue
+        found = set()
+        for n, path in enumerate(directory.iterdir(), 3):  # include . and .. as TIG does
+            check(not loader or directory == store or n <= 65536, path)
+            if path.name.casefold() not in names:
+                continue
+            check(path.name in names, f'{path}: conflicting spelling')
+            info = path.lstat()
+            expected = stat.S_ISDIR if names[path.name] else stat.S_ISREG
+            # Windows reparse points include junctions, which are not symlinks.
+            check(expected(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400,
+                  f'{path}: unexpected type')
+            found.add(path.name)
+            present.add(path)
+        for missing in names.keys() - found:
+            check(not os.path.lexists(directory/missing), f'{directory/missing}: conflicting spelling')
+
+
 def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None):
     """Compatibility entry point used by the production kit."""
     return _plan(root, module, recipe, spec, editor, scanner_stderr=scanner_stderr)[:3]
 
 
 def _plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None, frames_root=None):
-    check(recipe in ('nearest', 'corners', 'chart', 'editor', 'prepared'), 'unknown recipe')
+    check(recipe in ('nearest', 'corners', 'chart', 'editor', *PREPARED), 'unknown recipe')
     groups, seen, size, count, prepared = {}, set(), 0, 0, None
     picks = json.loads(read(Path(spec), 1<<20))
     check(isinstance(picks,list) and 1 <= len(picks) <= 8, 'expected 1..8 families')
@@ -262,9 +326,9 @@ def _plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None, frame
     if recipe == 'editor':
         check(len(picks) == 1, 'expected one editor item')
         tool['rgba_sha256'] = sha(editor)
-    if recipe == 'prepared':
+    if recipe in PREPARED:
         check(len(picks) == 1 and frames_root is not None, 'expected one prepared family and FRAMES directory')
-        tool['backend'] = 'prepared-png-1'
+        tool['backend'] = PREPARED[recipe]
     for family, members in picks:
         check(isinstance(members,list) and 1 <= len(members) <= 64
               and all(isinstance(m,list) and len(m)==2 for m in members), 'bad group')
@@ -286,12 +350,15 @@ def _plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None, frame
                 size += w*h*16*len(r['palettes'])
                 count += len(r['palettes'])
         check(size <= 64<<20 and count <= 4096, 'pilot pack budget')
-        if recipe == 'prepared':
+        if recipe in PREPARED:
             # Snapshot the complete validated family before touching the store.
-            # The fixed encoder maps these ordered sizes/scanlines to unique PNG
-            # bytes; the private build key does not require encoding them first.
-            prepared = prepared_group(frames_root, group)
+            # The fixed encoder maps these ordered sizes and scanlines (streams for
+            # prepared-deflate) to unique PNG bytes; the private build key does
+            # not require encoding them first.
+            prepared = prepared_group(frames_root, group, recipe == 'prepared-deflate')
             tool['prepared_sha256'] = sha(encode([[w, h, sha(rows)] for w, h, rows in prepared]))
+            if recipe == 'prepared-deflate':
+                tool['units'] = [len(r['frames']) for r in group for _ in r['palettes']]
         # Storage is a local witness, not a render input. Keep full records for the final recheck.
         content = [{k:v for k,v in r.items() if k not in ('source_kind','source_location')} for r in group]
         groups[sha(encode([tool, family, content]))] = group
@@ -310,7 +377,7 @@ def run(command, store, *args):
         store_path = store.resolve()
         check(not store_path.is_relative_to(root), 'store inside installation')
         frames_root = None
-        if recipe == 'prepared':
+        if recipe in PREPARED:
             check(len(recipe_args) == 1, 'expected SPEC FRAMES --owned-local for prepared recipe')
             check(not root.is_relative_to(store_path), 'ROOT must be outside STORE')
             frames_root = Path(recipe_args[0]).absolute()
@@ -339,6 +406,8 @@ def run(command, store, *args):
     live = json.loads(read(active,256)) if active.exists() or active.is_symlink() else []
     check(isinstance(live,list) and len(live)<=2 and all(re.fullmatch('[a-f0-9]{64}',v) for v in live), active)
     writing = command=='build' and version not in live
+    if command != 'uninstall':
+        preflight(store, version, target)
     # Live and rollback bytes are already charged; budget a stage plus replacement.
     check(not writing or shutil.disk_usage(store).free >= required+(17<<20), 'insufficient space')
     if writing and not receipt.exists():
@@ -349,22 +418,31 @@ def run(command, store, *args):
     if command != 'uninstall' and prepared is not None:
         check(type(journal.get('hashes')) is dict and len(groups) == 1
               and len(prepared) == target['groups'][0][1], 'prepared receipt or group mismatch')
-    folder(pack,writing)
-    folder(pack/'images',writing)
     if command=='uninstall':
         counts = journal['target']['groups']
         check(1<=len(counts)<=8 and all(re.fullmatch('[a-f0-9]{64}',k)
               and type(n) is int and 0<n<=4096 for k,n in counts),receipt)
+        units = journal['target'].get('units')
+        check(units is None or (type(units) is list and len(counts)==1 and len(units)<=256
+              and all(type(n) is int and n>0 for n in units) and sum(units)==counts[0][1]),receipt)
+        preflight(store, version, journal['target'], loader=False)
+        subfolders = [pack/'images'/f'u{u}' for u in range(len(units or ()))]
         write(active,encode([] if live[:1]==[version] else [v for v in live if v!=version]))
         for key,n in counts:
-            for i in range(n):
-                (pack/name(key,i)).unlink(missing_ok=True)
+            for image in image_names(key,n,units):
+                (pack/image).unlink(missing_ok=True)
         for path in (pack/'manifest.json',receipt):
             path.unlink(missing_ok=True)
-        for path in (pack/'images', pack):
-            if not any(path.iterdir()):
+        for path in (*subfolders, pack/'images', pack):
+            if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
         return
+    folder(pack,writing)
+    folder(pack/'images',writing)
+    packed = recipe == 'prepared-deflate'
+    units = target.get('units')
+    for u in range(len(units or ())):
+        folder(pack/'images'/f'u{u}', writing)
     resources = []
     for key, group in groups.items():
         frames = []
@@ -374,15 +452,16 @@ def run(command, store, *args):
                 'frames_per_rotation','fps','action_frame')}, scale=2, frames=entries))
             frames.extend(entries)
         if prepared is not None:
-            digests = reuse_prepared(pack, key, prepared, journal['hashes'].get(key))
+            names = image_names(key, len(prepared), units)
+            digests = reuse_prepared(pack, names, prepared, journal['hashes'].get(key), packed)
             if digests is None:
                 # The active pointer contains both protected versions. Never
                 # reconstruct either one, even if its prepared inputs still match.
                 check(writing, 'prepared group is incomplete or changed; only inactive builds can repair it')
                 digests = []
-                for i, prepared_frame in enumerate(prepared):
-                    data = png(*prepared_frame)
-                    image = pack/name(key,i)
+                for relative, prepared_frame in zip(names, prepared, strict=True):
+                    data = png(*prepared_frame, packed)
+                    image = pack/relative
                     write(image,data)
                     check(read(image,17<<20)==data,image)
                     digests.append(sha(data))
@@ -391,8 +470,8 @@ def run(command, store, *args):
                 write(receipt,encode(journal))
             elif writing:
                 print('reuse',key,file=sys.stderr)
-            for i, (frame, digest) in enumerate(zip(frames, digests, strict=True)):
-                frame.update(image=name(key,i), image_sha256=digest)
+            for frame, image, digest in zip(frames, names, digests, strict=True):
+                frame.update(image=image, image_sha256=digest)
             continue
         cached = None
         # Never substitute a cached image for actual editor input.
@@ -428,10 +507,7 @@ def run(command, store, *args):
     if writing and (prepared is None or not same_file(manifest_path, manifest)):
         write(manifest_path,manifest)
     check(read(manifest_path)==manifest,'manifest mismatch')
-    names = {Path(f['image']).name for r in resources for f in r['frames']}
-    for directory, expected in ((pack,{'manifest.json','images'}),(pack/'images',names)):
-        for n,p in enumerate(directory.iterdir(),3):  # include . and .. as TIG does
-            check(n<=65536 and (p.name in expected or p.name.casefold() not in expected),p)
+    preflight(store, version, target)  # again over the finished pack
     if command in ('activate','rollback') and live[:1]!=[version]:
         check(command!='rollback' or live[1:]==[version], 'not previous version')
         fresh = _plan(root, module, recipe, spec, editor, frames_root=frames_root)
@@ -442,7 +518,7 @@ def run(command, store, *args):
 
 if __name__ == '__main__':
     argv = sys.argv[1:]
-    if len(argv) > 4 and argv[4] == 'prepared':
+    if len(argv) > 4 and argv[4] in PREPARED:
         try:
             run(*argv)
         except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError) as exc:

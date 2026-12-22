@@ -60,6 +60,8 @@ foreach(name IN ITEMS
     worlded_windows_package written_books
     background_names
     background_audio gamepad_inventory startup_dialogs
+    backstab ce_combat_parity ce_gameplay_parity dodge
+    journal_search_utf8 party_reaction tactical_log_label textedit_utf8
     classic_utf8
     combat_click
     diagnostic_log_rotation

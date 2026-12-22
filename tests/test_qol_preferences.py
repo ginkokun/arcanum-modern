@@ -55,10 +55,30 @@ code+='\n'.join(function(keys,n) for n in ['key_default','key_reset_defaults','k
 code+='\n#ifdef ARC_HD_SLICE\n'+function(ui,'read_hd_ini_line')+'\n'
 code+='\n'.join(function(keys,n) for n in ['key_read_graphics','key_graphics_without_conflict'])+'\n#endif\n'
 code+='\n'.join(function(keys,n) for n in ['key_load','key_assign'])
+code+=r'''
+static int options_tab;
+static bool key_gamepad;
+static bool pad_options_action(int action){(void)action;return false;}
+'''
+code+='\n'+'\n'.join(function(keys,n) for n in ['key_binding_action','key_action_binding','key_options_action'])+'\n'
 code+=notes[notes.index('typedef struct JournalMark'):notes.index('static void notebook_action')]
 code+=r'''
 int main(void){
     assert(mkdir("modern-ui",0700)==0);
+    options_tab=3;
+    assert(!key_options_action(500));  /* Reserved for a native menu button. */
+    for(int i=0;i<KB_COUNT;i++) {
+        int action=key_binding_action(i);
+        assert(action<500);
+        assert(key_options_action(action) && key_edit==i);
+    }
+    assert(key_binding_action(KB_HUD)==499);
+#ifdef ARC_HD_SLICE
+    assert(key_binding_action(KB_GRAPHICS)==462);
+#else
+    assert(!key_options_action(462));
+#endif
+    key_edit=-1;
     key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_SORT]==(KEY_MOUSE|SDL_BUTTON_MIDDLE));
     assert(KB_COMBAT==15 && key_binding[KB_COMBAT]==SDL_SCANCODE_R);
     assert(!key_assign(KB_INVENTORY,SDL_SCANCODE_L));
@@ -109,17 +129,24 @@ int main(void){
     f=fopen("modern-ui/keys.ini","w");assert(f);
     fprintf(f,"version=2\n%d=%d\n",KB_END,SDL_SCANCODE_SPACE);fclose(f);
     key_load();assert(key_binding[KB_END]==SDL_SCANCODE_SPACE && !key_binding[KB_MODE]);
+    assert(key_binding[KB_HUD]==SDL_SCANCODE_U);
+    f=fopen("modern-ui/keys.ini","w");assert(f);
+    fprintf(f,"version=2\n%d=%d\n",KB_INVENTORY,SDL_SCANCODE_U);fclose(f);
+    key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_U && !key_binding[KB_HUD]);
+    assert(key_assign(KB_HUD,SDL_SCANCODE_U|KEY_SHIFT));
+    key_load();assert(key_binding[KB_HUD]==(SDL_SCANCODE_U|KEY_SHIFT));
     /* Logical menu letters follow AZERTY; camera directions retain physical WASD. */
     assert(remove("modern-ui/keys.ini")==0);azerty=true;key_load();
     assert(key_binding[KB_LAST]==(SDL_SCANCODE_Q|KEY_SHIFT));
+    assert(key_binding[KB_HUD]==SDL_SCANCODE_U);
     assert(key_binding[KB_UP]==SDL_SCANCODE_W && key_binding[KB_LEFT]==SDL_SCANCODE_A);
     for(int i=0;i<KB_COUNT;i++)for(int j=0;j<i;j++)assert(!key_binding[i] || key_binding[i]!=key_binding[j]);
     assert(key_binding[KB_SPELLS]==51);
     assert(key_assign(KB_SPELLS,51));key_load();assert(key_binding[KB_SPELLS]==51);
     azerty=false;
 #ifdef ARC_HD_SLICE
-    /* Slot 18 keeps upstream's meaning; the HD toggle has its own named entry. */
-    assert(KB_MODE==18 && KB_GRAPHICS==19 && KB_COUNT==20);
+    /* Slots 18 and 19 keep their upstream meaning; HD is a separate named entry. */
+    assert(KB_MODE==18 && KB_HUD==19 && KB_GRAPHICS==20 && KB_COUNT==21);
     /* The named choice survives rejection of duplicate numbered slots. */
     const char* named_bad_map[][2] = {
         { "classic_hd=0\n", "off" },
@@ -155,6 +182,12 @@ int main(void){
         fputs(named_endings[j],f);fclose(f);
         key_load();assert(!key_binding[KB_GRAPHICS]);
     }
+    /* Rejecting duplicate numbered slots also must not steal an old explicit HD key. */
+    f=fopen("modern-ui/keys.ini","w");assert(f);
+    fprintf(f,"version=2\n0=%d\n1=%d\nclassic_hd=%d\n",SDL_SCANCODE_J,SDL_SCANCODE_J,SDL_SCANCODE_U);fclose(f);
+    key_load();
+    assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_JOURNAL]==SDL_SCANCODE_L);
+    assert(key_binding[KB_GRAPHICS]==SDL_SCANCODE_U && !key_binding[KB_HUD]);
     assert(key_default(KB_GRAPHICS)==(SDL_SCANCODE_F5|KEY_SHIFT));
     assert(!key_assign(KB_MODE,SDL_SCANCODE_F5|KEY_SHIFT));
     assert(!key_assign(KB_GRAPHICS,SDL_SCANCODE_F5));
@@ -170,11 +203,25 @@ int main(void){
     key_load();assert(key_binding[KB_MODE]==SDL_SCANCODE_V && key_binding[KB_GRAPHICS]==CLASSIC_HD_DEFAULT);
     f=fopen("modern-ui/keys.ini","w");assert(f);fprintf(f,"version=2\n19=%d\n",SDL_SCANCODE_Y);fclose(f);
     key_load();assert(key_binding[KB_GRAPHICS]==CLASSIC_HD_DEFAULT && key_binding[KB_MODE]==SDL_SCANCODE_SPACE);
+    assert(key_binding[KB_HUD]==SDL_SCANCODE_Y);
     assert(key_assign(KB_GRAPHICS,SDL_SCANCODE_X));
-    f=fopen("modern-ui/keys.ini","r");assert(f);bool named=false;
-    while(fgets(line,sizeof(line),f)){assert(strncmp(line,"19=",3));named|=atoi(line+11)==SDL_SCANCODE_X && !strncmp(line,"classic_hd=",11);}
-    fclose(f);assert(named);
-    memset(key_binding,0,sizeof(key_binding));key_load();assert(key_binding[KB_GRAPHICS]==SDL_SCANCODE_X && key_binding[KB_MODE]==SDL_SCANCODE_SPACE);
+    f=fopen("modern-ui/keys.ini","r");assert(f);bool named=false,hud_slot=false;
+    while(fgets(line,sizeof(line),f)){
+        assert(strncmp(line,"20=",3));
+        if(!strncmp(line,"19=",3))hud_slot=atoi(line+3)==SDL_SCANCODE_Y;
+        if(!strncmp(line,"classic_hd=",11))named=atoi(line+11)==SDL_SCANCODE_X;
+    }
+    fclose(f);assert(named && hud_slot);
+    memset(key_binding,0,sizeof(key_binding));key_load();
+    assert(key_binding[KB_GRAPHICS]==SDL_SCANCODE_X && key_binding[KB_MODE]==SDL_SCANCODE_SPACE);
+    assert(key_binding[KB_HUD]==SDL_SCANCODE_Y);
+    /* Preserve an explicit pre-sync HD key; an explicitly saved HUD key wins a collision. */
+    f=fopen("modern-ui/keys.ini","w");assert(f);
+    fprintf(f,"version=2\nclassic_hd=%d\n",SDL_SCANCODE_U);fclose(f);
+    key_load();assert(key_binding[KB_GRAPHICS]==SDL_SCANCODE_U && !key_binding[KB_HUD]);
+    f=fopen("modern-ui/keys.ini","w");assert(f);
+    fprintf(f,"version=2\n19=%d\nclassic_hd=%d\n",SDL_SCANCODE_U,SDL_SCANCODE_U);fclose(f);
+    key_load();assert(!key_binding[KB_GRAPHICS] && key_binding[KB_HUD]==SDL_SCANCODE_U);
     assert(!key_assign(KB_GRAPHICS,SDL_SCANCODE_SPACE)); /* Already the combat mode switch. */
     /* classic_hd= colliding with a saved slot drops only the HD toggle. */
     f=fopen("modern-ui/keys.ini","w");assert(f);
@@ -184,11 +231,11 @@ int main(void){
     fprintf(f,"version=2\n5=%d\nclassic_hd=%d\n",SDL_SCANCODE_Z,SDL_SCANCODE_I);fclose(f); /* Default inventory key. */
     key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_SKILLS]==SDL_SCANCODE_Z && !key_binding[KB_GRAPHICS]);
 #else
-    /* Without HD the file is upstream's: version plus slots 0..18 only. */
-    assert(KB_COUNT==19 && remove("modern-ui/keys.ini")==0);key_load();key_save();
+    /* Without HD the file is upstream's: version plus slots 0..19 only. */
+    assert(KB_HUD==19 && KB_COUNT==20 && remove("modern-ui/keys.ini")==0);key_load();key_save();
     f=fopen("modern-ui/keys.ini","r");assert(f);int rows=0;
     while(fgets(line,sizeof(line),f)){assert(!strstr(line,"classic_hd"));rows++;}
-    fclose(f);assert(rows==1+19);
+    fclose(f);assert(rows==1+20);
 #endif
     notebook_sync();assert(tracked_quest==-1 && !map_memo_count);
     tracked_quest=1024;journal_marks[journal_mark_count++]=(JournalMark){1,1024};
