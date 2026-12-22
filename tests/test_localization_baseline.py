@@ -52,7 +52,9 @@ def sdl_probe(tmp):
     """Compile the UI boundary with real SDL, using no window or installed font."""
     ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
     font = re.search(r'^typedef struct NativeFont \{.*?^\} NativeFont;', ui, re.M | re.S).group()
-    functions = ('load_settings', 'save_settings', 'game_text', 'fold', 'glyph_points', 'text_draw')
+    # Follow the Modern journal path, whose UTF-8 search is separate from atlas fallback.
+    functions = ('load_settings', 'save_settings', 'game_text', 'fold_search',
+                 'fold_journal', 'glyph_points', 'text_draw')
     (tmp / 'display.inc').write_text(font + '\nstatic NativeFont fonts[1];\n' +
                                      '\n'.join(definition('ui/modern_ui.c', f) for f in functions))
     flags = os.getenv('L1_SDL_FLAGS')
