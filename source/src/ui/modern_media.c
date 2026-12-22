@@ -338,3 +338,25 @@ bool modern_media_movie_size(int width, int height)
     return width > 0 && height > 0
         && width <= MODERN_MEDIA_MOVIE_MAX_WIDTH && height <= MODERN_MEDIA_MOVIE_MAX_HEIGHT;
 }
+
+static const char* const movie_presets[MODERN_MEDIA_MOVIE_PRESETS] = { "800", "1080", "1440" };
+
+const char* modern_media_movie_preset(unsigned preset)
+{
+    return preset < MODERN_MEDIA_MOVIE_PRESETS ? movie_presets[preset] : "loose";
+}
+
+bool modern_media_movie_preset_path(const char* movie, unsigned preset, char* path, size_t capacity)
+{
+    if (preset >= MODERN_MEDIA_MOVIE_PRESETS || !modern_media_movie_path(movie))
+        return false;
+    int written = SDL_snprintf(path, capacity, MEDIA_MOVIE_DIR "%s/%s",
+        movie_presets[preset], movie + sizeof(MEDIA_MOVIE_DIR) - 1);
+    return written >= 0 && (size_t)written < capacity;
+}
+
+bool modern_media_movie_covers(int width, int height, int output_width, int output_height)
+{
+    /* Letterboxing scales by the smaller of the two ratios. */
+    return width >= output_width || height >= output_height;
+}

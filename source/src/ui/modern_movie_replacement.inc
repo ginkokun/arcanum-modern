@@ -21,13 +21,20 @@ enum {
     MOVIE_EXPIRED,
 };
 
+enum { MOVIE_LOOSE = MODERN_MEDIA_MOVIE_PRESETS };
+
 struct MovieRequest {
     SDL_AtomicInt state;
     SDL_AtomicInt refs;
     Uint64 deadline;
     int sound_track;
     Sint64 renderer_limit;
+    int output_width, output_height;
+    char movie[TIG_MAX_PATH];
+    // The file being checked: a preset index, or MOVIE_LOOSE.
     char path[TIG_MAX_PATH];
+    unsigned variant;
+    const char* refused[MODERN_MEDIA_MOVIE_PRESETS + 1];
     // Owned by the worker until publication. No renderer or game state crosses
     // this boundary. The request remains alive as long as AVIO can call it.
     AVFormatContext* format;
@@ -147,7 +154,7 @@ static bool movie_replacement_structure(MovieRequest* request, AVStream* video)
     return true;
 }
 
-static bool movie_read_first(MovieRequest* request)
+static bool movie_open_replacement(MovieRequest* request)
 {
     int64_t size;
     if (!movie_file_size(request->path, &size))
@@ -177,10 +184,12 @@ static bool movie_read_first(MovieRequest* request)
     if (request->video_index < 0)
         return false;
 
-    AVStream* video = request->format->streams[request->video_index];
-    if (!movie_replacement_structure(request, video))
-        return false;
+    return movie_replacement_structure(request, request->format->streams[request->video_index]);
+}
 
+static bool movie_read_first(MovieRequest* request)
+{
+    AVStream* video = request->format->streams[request->video_index];
     request->error = "first_frame";
     request->video = movie_replacement_decoder(video);
     if (request->audio_index >= 0) {
@@ -232,6 +241,52 @@ static bool movie_read_first(MovieRequest* request)
     return ok;
 }
 
+// Leaves an accepted file open for playback. A file that is sound but too small
+// for the output is only noted in `small` when the caller asks for that.
+static bool movie_try_variant(MovieRequest* request, unsigned variant, unsigned* small)
+{
+    movie_request_clear(request);
+    request->video_index = request->audio_index = -1;
+    request->variant = variant;
+    request->error = NULL;
+    bool named = variant == MOVIE_LOOSE
+        ? SDL_strlcpy(request->path, request->movie, sizeof(request->path)) < sizeof(request->path)
+        : modern_media_movie_preset_path(request->movie, variant, request->path, sizeof(request->path));
+    if (!named || movie_replacement_interrupted(request))
+        return false;
+    if (movie_open_replacement(request)) {
+        const AVCodecParameters* video = request->format->streams[request->video_index]->codecpar;
+        if (small && !modern_media_movie_covers(video->width, video->height,
+                request->output_width, request->output_height)) {
+            *small |= 1u << variant;
+            return false;
+        }
+        if (movie_read_first(request))
+            return true;
+    }
+    request->refused[variant] = request->error;
+    return false;
+}
+
+// Presets are ordered by size, so the first one that covers the output is the
+// smallest and larger files stay unopened. Every attempt shares one deadline.
+static bool movie_select_variant(MovieRequest* request)
+{
+    unsigned small = 0;
+    for (unsigned i = 0; i < MODERN_MEDIA_MOVIE_PRESETS; i++)
+        if (movie_try_variant(request, i, &small))
+            return true;
+    for (unsigned i = MODERN_MEDIA_MOVIE_PRESETS; i-- > 0;)
+        if ((small & (1u << i)) && movie_try_variant(request, i, NULL))
+            return true;
+    if (movie_try_variant(request, MOVIE_LOOSE, NULL))
+        return true;
+    // A missing loose file must not hide why a preset was refused.
+    for (unsigned i = 0; !request->error && i < MODERN_MEDIA_MOVIE_PRESETS; i++)
+        request->error = request->refused[i];
+    return false;
+}
+
 #ifdef _WIN32
 static unsigned __stdcall movie_preflight_worker(void* context)
 #else
@@ -240,7 +295,7 @@ static void* movie_preflight_worker(void* context)
 {
     MovieRequest* request = context;
     if (!movie_replacement_interrupted(request))
-        request->ok = movie_read_first(request);
+        request->ok = movie_select_variant(request);
     if (movie_preflight_now() >= request->deadline) {
         request->error = "timeout";
         request->ok = false;
@@ -303,7 +358,7 @@ static bool movie_preflight(Movie* movie, const char* path, int sound_track)
         SDL_SetAtomicInt(&movie_worker_busy, 0);
         return false;
     }
-    if (SDL_strlcpy(request->path, path, sizeof(request->path)) >= sizeof(request->path)) {
+    if (SDL_strlcpy(request->movie, path, sizeof(request->movie)) >= sizeof(request->movie)) {
         av_free(request);
         SDL_SetAtomicInt(&movie_worker_busy, 0);
         return false;
@@ -311,7 +366,11 @@ static bool movie_preflight(Movie* movie, const char* path, int sound_track)
     request->deadline = now + 2 * SDL_NS_PER_SECOND;
     request->renderer_limit = movie->renderer_limit;
     request->sound_track = sound_track;
-    request->video_index = request->audio_index = -1;
+    // Window size changes, such as a new monitor, reach SDL through its events.
+    // An unknown size counts as covered and selects the smallest file.
+    SDL_PumpEvents();
+    if (!SDL_GetRenderOutputSize(movie->renderer, &request->output_width, &request->output_height))
+        request->output_width = request->output_height = 0;
     SDL_SetAtomicInt(&request->refs, 2);
     if (!movie_start_worker(request)) {
         movie_request_release(request);
@@ -337,6 +396,9 @@ static bool movie_preflight(Movie* movie, const char* path, int sound_track)
         return false;
     }
     movie->replacement_error = request->error;
+    for (unsigned i = 0; i <= MOVIE_LOOSE; i++)
+        if (request->refused[i])
+            SDL_Log("Replacement movie variant refused: preset=%s reason=%s", modern_media_movie_preset(i), request->refused[i]);
     if (!request->ok) {
         SDL_CompareAndSwapAtomicInt(&request->state, MOVIE_READY, MOVIE_EXPIRED);
         return false;
@@ -369,6 +431,8 @@ static bool movie_preflight(Movie* movie, const char* path, int sound_track)
     }
     av_frame_free(&request->first_audio);
     movie->replacement_error = NULL;
+    SDL_Log("Replacement movie: preset=%s size=%dx%d output=%dx%d", modern_media_movie_preset(request->variant),
+        movie->frame->width, movie->frame->height, request->output_width, request->output_height);
     return true;
 }
 // clang-format on

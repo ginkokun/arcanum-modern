@@ -40,6 +40,16 @@ static bool callback_cancelled;
 static Uint64 timeout_us;
 enum { BUSY_ATTEMPTS = 12 };
 
+// "select": one line of the receipt per showing on a resizable dummy window.
+static bool select_mode;
+static SDL_Window* window;
+static char opened_paths[8][TIG_MAX_PATH];
+static char variant_logs[4][80];
+static unsigned opened_count, variant_log_count;
+static int shown_width, shown_height;
+static const char* slow_folder;
+static unsigned slow_ms;
+
 static Uint64 probe_clock(void)
 {
     simulated_time += SDL_NS_PER_MS;
@@ -85,6 +95,12 @@ static int probe_open(AVFormatContext** format, const char* path,
     replacement_opens++;
     opened_at = SDL_GetPerformanceCounter();
     assert(input && *format && (*format)->interrupt_callback.callback);
+    if (select_mode) {
+        assert(opened_count < SDL_arraysize(opened_paths));
+        SDL_strlcpy(opened_paths[opened_count++], path, TIG_MAX_PATH);
+        if (slow_ms && strstr(path, slow_folder))
+            nanosleep(&(const struct timespec) { slow_ms / 1000, slow_ms % 1000 * 1000000L }, NULL);
+    }
     while (!strcmp(mode, "late_observation") && !SDL_GetAtomicInt(&observation_delayed))
         SDL_DelayNS(SDL_NS_PER_MS);
     if (block_once("blocked_open")) {
@@ -299,6 +315,12 @@ static bool probe_upload(SDL_Texture* texture, const SDL_Rect* rectangle,
     const Uint8* v, int vpitch)
 {
     assert(SDL_GetCurrentThreadID() == main_thread);
+    if (select_mode) {
+        float width, height;
+        assert(SDL_GetTextureSize(texture, &width, &height));
+        shown_width = (int)width;
+        shown_height = (int)height;
+    }
     if (!frames && !stock_opens) {
         assert(!fades && SDL_GetAtomicInt(&first_reads) >= 1);
         first_uploads++;
@@ -317,7 +339,7 @@ static bool probe_present(SDL_Renderer* target)
     assert(fades && target == renderer);
     if (present_path == BENCH_PATH_MOVIE_END)
         return SDL_RenderPresent(target);
-    if (!frames && !stock_opens) {
+    if (!select_mode && !frames && !stock_opens) {
         // No second packet fetch between upload and the first visible frame.
         assert(first_uploads == 1);
         assert(SDL_GetAtomicInt(&first_reads) == 1 + (!strcmp(mode, "blocked_read") || !strcmp(mode, "late_ready") || !strcmp(mode, "late_observation")) + lead_audio_reads);
@@ -531,6 +553,11 @@ static void log_message(void* data, int category, SDL_LogPriority priority, cons
     (void)priority;
     const char prefix[] = "Replacement movie refused: reason=";
     const char tail_prefix[] = "Movie audio tail: ";
+    const char variant_prefix[] = "Replacement movie variant refused: ";
+    if (!strncmp(message, variant_prefix, sizeof(variant_prefix) - 1)) {
+        assert(variant_log_count < SDL_arraysize(variant_logs));
+        SDL_strlcpy(variant_logs[variant_log_count++], message + sizeof(variant_prefix) - 1, sizeof(variant_logs[0]));
+    }
     sync_resync_logs += !strncmp(message, "Movie audio resync: lag_ms=", 27);
     if (!strncmp(message, tail_prefix, sizeof(tail_prefix) - 1))
         SDL_strlcpy(sync_tail_reason, message + sizeof(tail_prefix) - 1, sizeof(sync_tail_reason));
@@ -542,11 +569,61 @@ static void log_message(void* data, int category, SDL_LogPriority priority, cons
     }
 }
 
+// Plays the same movie once per "WIDTHxHEIGHT" argument. The window and its
+// renderer survive a resize, as they do when a monitor is connected.
+static int run_select(int argc, char** argv)
+{
+    select_mode = true;
+    slow_folder = argv[2];
+    slow_ms = (unsigned)SDL_atoi(argv[3]);
+    assert(SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy"));
+    assert(SDL_Init(SDL_INIT_VIDEO));
+    window = SDL_CreateWindow("synthetic", 64, 64, 0);
+    renderer = SDL_CreateRenderer(window, "software");
+    assert(window && renderer);
+    modern_movie_init();
+    for (int i = 4; i < argc; i++) {
+        int width, height;
+        assert(sscanf(argv[i], "%dx%d", &width, &height) == 2);
+        assert(SDL_SetWindowSize(window, width, height) && SDL_SyncWindow(window));
+        opened_count = variant_log_count = frames = fades = original_starts = refusals = first_uploads = 0;
+        shown_width = shown_height = 0;
+        reason[0] = 0;
+        SDL_SetAtomicInt(&first_reads, 0);
+        Uint64 start = movie_preflight_now();
+        gmovie_play_path("movies\\Logo.bik", GAME_MOVIE_NO_FINAL_FLIP, 0);
+        Uint64 elapsed = (movie_preflight_now() - start) / 1000;
+        // Let an expired worker finish before reading what it opened.
+        while (SDL_GetAtomicInt(&movie_worker_busy))
+            nanosleep(&(const struct timespec) { .tv_nsec = SDL_NS_PER_MS }, NULL);
+        printf("{\"screen\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%u,\"original_starts\":%u,"
+               "\"reason\":\"%s\",\"elapsed_us\":%llu,\"opened\":[",
+            argv[i], shown_width, shown_height, frames, original_starts, reason, (unsigned long long)elapsed);
+        for (unsigned n = 0; n < opened_count; n++)
+            printf("%s\"%s\"", n ? "," : "", opened_paths[n]);
+        printf("],\"refused\":[");
+        for (unsigned n = 0; n < variant_log_count; n++)
+            printf("%s\"%s\"", n ? "," : "", variant_logs[n]);
+        printf("]}\n");
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
-    assert(argc == 2);
+    assert(argc >= 2);
     mode = argv[1];
     main_thread = SDL_GetCurrentThreadID();
+    if (!strcmp(mode, "select")) {
+        assert(argc > 4);
+        av_log_set_level(AV_LOG_QUIET);
+        SDL_SetLogOutputFunction(log_message, NULL);
+        return run_select(argc, argv);
+    }
+    assert(argc == 2);
     bool shutdown = !strcmp(mode, "blocked_shutdown");
     bool blocked = !strncmp(mode, "blocked_", 8) || !strcmp(mode, "late_ready") || !strcmp(mode, "late_observation");
     if (blocked)
@@ -587,11 +664,12 @@ int main(int argc, char** argv)
         assert(timeout_us >= 2000000 && timeout_us < 2750000);
         assert(original_starts == 1 && timeouts == 1 && !frames && !fades && !first_uploads);
         unsigned opened = replacement_opens;
+        int looked_up = SDL_GetAtomicInt(&checked);
         Uint64 busy_start = movie_preflight_now();
         for (int i = 0; i < BUSY_ATTEMPTS; i++)
             gmovie_play_path("movies\\Logo.bik", GAME_MOVIE_NO_FINAL_FLIP, 0);
         assert(movie_preflight_now() - busy_start < 200 * SDL_NS_PER_MS);
-        assert(original_starts == 1 + BUSY_ATTEMPTS && busy_fallbacks == BUSY_ATTEMPTS && replacement_opens == opened && SDL_GetAtomicInt(&checked) == 1);
+        assert(original_starts == 1 + BUSY_ATTEMPTS && busy_fallbacks == BUSY_ATTEMPTS && replacement_opens == opened && SDL_GetAtomicInt(&checked) == looked_up);
         assert(SDL_GetAtomicInt(&movie_worker_busy));
         if (shutdown) {
             SDL_DestroyRenderer(renderer);

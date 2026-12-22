@@ -30,7 +30,8 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     def bench():
         return json.loads(subprocess.check_output([sys.executable, "-B", root / "tools/bench/media_report.py", fixture]))
 
-    assert bench() == {"replacement_files": {"icons": 0, "portraits": 0, "movies": 0}}
+    assert bench() == {"replacement_files": {"icons": 0, "portraits": 0, "movies": 0,
+                                              "movie_presets": {"800": 0, "1080": 0, "1440": 0}}}
     for folder in ("hd-icons", "hd-portraits", "hd-movies"):
         (ui / folder).mkdir()
     (ui / "settings.ini").write_bytes(b"TextScale=125\nButtonTextScale=75\nGameEncoding=utf-8\n")
@@ -76,5 +77,8 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
 
     (ui / "hd-icons/not-a-file").mkdir()
     (ui / "hd-portraits/second.png").write_bytes(png(1, 1, 0x55))
-    assert bench() == {"replacement_files": {"icons": 1, "portraits": 2, "movies": 1}}
+    (ui / "hd-movies/1080").mkdir()
+    (ui / "hd-movies/1080/Logo.bik").write_bytes(b"synthetic")
+    assert bench() == {"replacement_files": {"icons": 1, "portraits": 2, "movies": 1,
+                                              "movie_presets": {"800": 0, "1080": 1, "1440": 0}}}
     print(json.dumps(bench()))
