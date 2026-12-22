@@ -79,11 +79,15 @@ int main(int argc, char** argv)
     assert(!strcmp(label, argv[3]));
     check_display(label, argv[3]);
     char haystack[64], needle[64], name[24];
-    fold(label, haystack, sizeof(haystack));
-    fold(argv[4], needle, sizeof(needle));
+    fold_journal(label, haystack, sizeof(haystack));
+    fold_journal(argv[4], needle, sizeof(needle));
     assert(!strcmp(haystack, argv[4]) && *needle && strstr(haystack, needle));
-    fold("Ъ", needle, sizeof(needle));
+    fold_journal("Ъ", needle, sizeof(needle));
     assert(!strstr(haystack, needle));
+    /* Journal matching preserves Unicode letters even if the atlas cannot draw them. */
+    fold_journal("Ё中", haystack, sizeof(haystack));
+    fold_journal("?", needle, sizeof(needle));
+    assert(!strcmp(haystack, "ё中") && !strstr(haystack, needle));
     to_game(label, name, sizeof(name));
     assert(!strcmp(name, argv[5]) && !strcmp(game_text(name), argv[3]));
     assert(!remove(ini));
