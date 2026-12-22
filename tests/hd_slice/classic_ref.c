@@ -46,8 +46,14 @@ static TigArtCacheEntry tig_art_cache_entries[3];
 static int sub_51AA90(tig_art_id_t id) { /* in-memory synthetic cache */
     return tig_art_type(id)==TIG_ART_TYPE_CRITTER ? 0 : 1+(int)((id >> TILE_ID_NUM1_SHIFT)&1u);
 }
+static TigVideoBuffer lit_ground_cache[2]; /* cached plain ground, only for lit_ground.inc */
 static int art_get_video_buffer(int ix,tig_art_id_t id,TigVideoBuffer** out) {
-    (void)ix; (void)id; (void)out; abort(); /* original-palette draws use the indexed path */
+    (void)id;
+    if (ix > 0 && lit_ground_cache[ix - 1].surface) {
+        *out = &lit_ground_cache[ix - 1];
+        return TIG_OK;
+    }
+    abort(); /* original-palette draws use the indexed path */
 }
 static int frame;
 static tig_art_id_t actor_id(void) { return tig_art_id_frame_set((unsigned)TIG_ART_TYPE_CRITTER << ART_ID_TYPE_SHIFT, frame); }
@@ -172,7 +178,30 @@ void sub_4B2210(int64_t a,int64_t b,CombatContext* c) { abort(); }
 void combat_dmg(CombatContext* c) { abort(); }
 void modern_combat_rejected(int64_t a,int64_t b,int r,int n) { abort(); }
 void combat_turn_based_next_subturn(void) { abort(); }
+#ifdef ARC_HD_SLICE
+/* Names the extracted engine function behind each legacy write and counts what
+ * that one call rejected. The engine text itself is unchanged. */
+static struct {
+    const char* from;
+    uint64_t rejected;
+} legacy_calls[8];
+static unsigned legacy_count;
+static bool legacy_watch;
+static void legacy_call(const char* from, SDL_Surface* src, SDL_Surface* dst, const TigRect* rect)
+{
+    uint64_t before = hd_targets_rejections();
+    hd_target_legacy(src, dst, rect);
+    if (!legacy_watch) return;
+    CHECK(legacy_count < SDL_arraysize(legacy_calls));
+    legacy_calls[legacy_count].from = from;
+    legacy_calls[legacy_count++].rejected = hd_targets_rejections() - before;
+}
+#define hd_target_legacy(src, dst, rect) legacy_call(__func__, src, dst, rect)
+#endif
 #include "classic_steps.inc"
+#ifdef ARC_HD_SLICE
+#undef hd_target_legacy
+#endif
 #undef SDL_RenderPresent
 #undef SDL_UpdateTexture
 #ifdef ARC_HD_SLICE
