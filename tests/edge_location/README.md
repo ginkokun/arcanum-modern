@@ -36,13 +36,16 @@ The second command needs KWin, Xwayland, SDL3, SDL3_ttf, xdotool, ffmpeg and Tes
 
 ## Limits
 
-- Tested at 1280x800 on synthetic screens, in English. Other languages stop at the first menu.
+- Tested at 1280x800 on synthetic screens, in English. Below 900 pixels of height the outline
+  is thinner than a pixel, so at some other small sizes play may never be recognised. Other languages stop at the first menu.
 - The menu words come from the game's message files. The synthetic ones are stand-ins; a
   different real wording stops the walk without a click.
 - With the chosen settings, OCR read 11 of 12 level and clock values and misread none as
   another value. The twelfth was refused; the walk looks again as the clock moves.
 - The real desktop session and the real game are untested. The synthetic pointer is a
   stand-in arrow of the engine's size, not the game's art.
-- An item worn in quick slot 8 or 10, or an active gamepad, hides the outline signal: the
-  walk then stops instead of reporting play.
+- An active gamepad or a filled quick slot 8 or 10 (worn item, or a long name hint) can hide
+  the signal: the walk then stops instead of reporting play.
+- Play is true only at the last look. An opening scene can start a dialogue right after it,
+  so a check that acts later must look again.
 - Films after choosing a character are not skipped. Loading and films together may take 240 s.

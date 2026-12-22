@@ -1,8 +1,12 @@
 """Offline: no window, OCR, image or game data. Labels are placed where the engine draws them."""
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import screens
@@ -129,6 +133,7 @@ class Play(unittest.TestCase):
     def test_pointer_rests_away_from_text(self):
         s = [v / G.density for v in G.rest()]
         self.assertLess(s[0] + 28, (G.w - 1360) / 2)
+        self.assertGreaterEqual(G.rest()[0], 8)  # handle_mouse_scroll in main.c
         for i in screens.PROBES:
             tip = [v / G.density for v in G.on_slot(i)]
             self.assertLess(tip[1] + 35, G.status_rect()[1])
@@ -240,22 +245,36 @@ ANCHORS = {
 
 
 class Tools(unittest.TestCase):
-    def outlined(self, inset=2, sides="ltr", color=window.GOLD, at=9):
+    def outlined(self, inset=2, sides="ltr", color=window.GOLD, at=9, drawn=1):
         r, d = G.quick_slot(9), G.density
         left, top, right, bottom = (int(v * d) for v in (r[0] + inset, r[1] + inset, r[0] + r[2] - inset, r[1] + r[3] - inset))
         data = bytearray(W * H * 3)
         for y in range(top, bottom + 1):
             for x in range(left, right + 1):
+                if y > top + (bottom - top) * drawn:
+                    continue
                 if ("l" in sides and x == left) or ("r" in sides and x == right) or ("t" in sides and y == top):
                     data[(y * W + x) * 3:(y * W + x) * 3 + 3] = bytes(color)
         fake = window.Reader.__new__(window.Reader)
         fake.width, fake.height, fake.density, fake.data = W, H, d, bytes(data)
         return fake.outlined(G.quick_slot(at))
 
+    def test_isolated_check_reports_tool_errors_on_stderr(self):
+        import check_isolated
+        failure = window.ToolError(["xdotool"], 1, b"broken")
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(check_isolated.subprocess, "Popen", return_value=mock.Mock(pid=937)), \
+                mock.patch.object(check_isolated.window, "run", return_value="937"), mock.patch.object(check_isolated.time, "sleep"), \
+                mock.patch.object(check_isolated.screens, "walk", side_effect=failure), redirect_stdout(out), redirect_stderr(err):
+            self.assertFalse(check_isolated.check("full", ".", Path(tmp)))
+        self.assertNotIn("broken", out.getvalue())
+        self.assertIn("broken", err.getvalue())
+
     def test_outline_pixels(self):
         self.assertTrue(self.outlined())
         for bad in (dict(sides="lt"), dict(sides="tr"), dict(sides="lr"), dict(sides=""), dict(color=(180, 40, 29)),
-                    dict(color=(132, 112, 66)), dict(inset=8), dict(at=7)):
+                    dict(color=(132, 112, 66)), dict(color=(170, 138, 65)),
+                    dict(inset=4.5), dict(inset=8), dict(at=7), dict(drawn=.6)):  # 4.5: about where a worn item is outlined
             self.assertFalse(self.outlined(**bad), bad)
 
     def test_error_keeps_stderr_never_stdout(self):

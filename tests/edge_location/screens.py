@@ -79,8 +79,8 @@ class Screen:
 
     # The engine draws its own 28x35 pointer into the picture and turns a pointed label red.
     def rest(self):
-        """Left margin: no control and no text on any menu."""
-        return self.pixel((8, self.h / 2, 0, 0))
+        """Left margin: no control and no text on any menu, and outside the 8-pixel edge-scroll zone."""
+        return self.pixel((10, self.h / 2, 0, 0))
 
     def on_slot(self, i):
         """Near the corner, so that the pointer leaves three sides of the outline visible."""
