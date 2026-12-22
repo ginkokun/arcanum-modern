@@ -16,6 +16,7 @@
 
 static int text_scale, button_scale, game_encoding;
 static bool follow_camera, skip_map_generation, settings_loaded;
+static bool inventory_compare, memos_visible, journal_favorites_default;
 static char configured_encoding[32];
 static const char* encoding_source;
 enum { GAME_TEXT_CP1252,

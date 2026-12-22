@@ -98,6 +98,8 @@ def check_settings_sync(tmp):
         cases = {
             'pre-sync': ('TextScale=125\nFollowCamera=1\nSkipMapGeneration=1\nGameEncoding=windows-1251\n',
                          f'125 125 1 1 50 100 {default_hd} settings 1', None),
+            'mixed-panel-hd': ('CompareEquipment=0\nShowMapNotes=0\ngraphics.mode=hd\nJournalFavoritesOnly=1\n',
+                               '100 100 0 0 50 100 1 default 0', 'hd'),
             'hd': ('graphics.mode=hd\n', '100 100 0 0 50 100 1 default 0', 'hd'),
             'classic': ('graphics.mode=classic', '100 100 0 0 50 100 0 default 0', 'classic'),
             'upstream': ('TextScale=75\nButtonTextScale=150\nLevelCap=100\nXPGain=50\n',
