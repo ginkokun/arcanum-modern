@@ -17,8 +17,15 @@ def mid(rect, text):
     return text, rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
 
 
-def reader(labels):
-    return lambda r, mode: [z for z in labels if r[0] <= z[1] <= r[0] + r[2] and r[1] <= z[2] <= r[1] + r[3]]
+class reader:
+    def __init__(self, labels, slots=()):
+        self.labels, self.slots = labels, [G.quick_slot(i) for i in slots]
+
+    def __call__(self, r, mode):
+        return [z for z in self.labels if r[0] <= z[1] <= r[0] + r[2] and r[1] <= z[2] <= r[1] + r[3]]
+
+    def outlined(self, rect):
+        return rect in self.slots
 
 
 def main_menu(words=("Single Player", "Options", "Credits", "Exit Game")):
@@ -52,8 +59,8 @@ TUTORIAL = prompt("Welcome to the island", "Start tutorial", "Later", "Don’t a
 MENUS = [main_menu(), navigation("Single Player", SINGLE), navigation("New Game", ["Choose Character", "New Character", "Back"]), character()]
 
 
-def state(labels):
-    return screens.classify(reader(labels), W, H)
+def state(labels, slot=9, outlined=(9,)):
+    return screens.classify(reader(labels, outlined), W, H, slot)
 
 
 class Classify(unittest.TestCase):
@@ -77,6 +84,9 @@ class Classify(unittest.TestCase):
         self.assertEqual(state(navigation("Single Player", ["New Game", "New Game", "Last Save", "View Intro", "Back"])), (None, None))
         self.assertEqual(state(MENUS[0] + [MENUS[0][0]]), (None, None))
         self.assertEqual(state(AI + [("Keep Classic", G.w / 2, 700)]), (None, None))
+        for screen in (MAPS, AI, TUTORIAL):
+            for i in range(len(screen)):
+                self.assertEqual(state(screen[:i] + screen[i + 1:]), (None, None), screen[i])
 
     def test_foreign_words_and_empty_ocr(self):
         self.assertEqual(state(main_menu(("Un joueur", "Options", "Crédits", "Quitter"))), (None, None))
@@ -110,6 +120,20 @@ class Play(unittest.TestCase):
         for other in (("Real time", x + w * .57, y + h - 15), ("A wooden crate", x + 80, y + 12)):
             self.assertEqual(state(status() + [other]), (None, None))
 
+    def test_play_needs_the_outline_to_follow_the_pointer(self):
+        self.assertEqual(state(status(), 7, (7,))[0], "play")
+        # Dialogue whose replies OCR missed; an item worn in either slot; pointer not on a slot.
+        for slot, outlined in ((9, ()), (9, (7,)), (9, (7, 9)), (7, (9,)), (7, (7, 9)), (None, (9,)), (None, ())):
+            self.assertEqual(state(status(), slot, outlined), (None, None), (slot, outlined))
+
+    def test_pointer_rests_away_from_text(self):
+        s = [v / G.density for v in G.rest()]
+        self.assertLess(s[0] + 28, (G.w - 1360) / 2)
+        for i in screens.PROBES:
+            tip = [v / G.density for v in G.on_slot(i)]
+            self.assertLess(tip[1] + 35, G.status_rect()[1])
+            self.assertLess(tip[0] + 28, sum(G.quick_slot(i)[::2]) - 3)
+
     def test_dialogue_keeps_the_status_line(self):
         top = G.bar(0, 0, 0, 0)[1]
         for reply_y in (top - 30, top - 112, top - 230):
@@ -123,7 +147,7 @@ class Play(unittest.TestCase):
 
 
 class Walk(unittest.TestCase):
-    def walk(self, frames, advance=True):
+    def walk(self, frames, advance=True, dialogue=False):
         """Shows frames[i]; a click moves on. A number after a frame moves on after that many looks."""
         self.clicks, self.parks, self.notes, box = [], [], [], {"i": 0, "looks": 0, "t": 0}
 
@@ -134,7 +158,8 @@ class Walk(unittest.TestCase):
                 frame, limit = frame
                 if box["looks"] >= limit:
                     box.update(i=box["i"] + 1, looks=0)
-            return reader(frame), W, H
+            under = [i for i in screens.PROBES if self.parks and self.parks[-1] == G.on_slot(i)]
+            return reader(frame, () if dialogue else under), W, H
 
         def click(*at):
             self.clicks.append(at)
@@ -151,7 +176,9 @@ class Walk(unittest.TestCase):
     def test_whole_way(self):
         self.walk([([], 5), MAPS, AI, TUTORIAL, *MENUS, ([], 9), (status() + [("Hello there", 380, 600)], 4), status()])
         self.assertEqual(self.notes, [n for n, _ in screens.ORDER])
-        self.assertEqual((len(self.clicks), len(self.parks)), (7, 1))
+        self.assertEqual(len(self.clicks), 7)
+        self.assertEqual(self.parks[:7], [G.rest()] * 7)
+        self.assertEqual(set(self.parks[7:]), {G.on_slot(i) for i in screens.PROBES})
         self.walk([*MENUS, status()])
         self.assertEqual(len(self.clicks), 4)
 
@@ -160,9 +187,10 @@ class Walk(unittest.TestCase):
         self.stops("no_known_screen_after_main_menu", [MENUS[0]], 1, advance=False)
         self.stops("no_known_screen_after_ready_character", [*MENUS, []], 4)
         self.stops("no_known_screen_after_ready_character", [*MENUS, status() + [("Hello there", 380, 600)]], 4)
+        self.stops("no_known_screen_after_ready_character", [*MENUS, status()], 4, dialogue=True)
         self.stops("went_back_to_main_menu", [MENUS[0], MENUS[1], MENUS[0]], 2)
         self.stops("skipped_single_player", [MENUS[0], MENUS[2]], 1)
-        self.stops("skipped_main_menu", [status()], 0)
+        self.stops("no_known_screen_after_launch", [status()], 0)
 
     def test_slow_reading_still_gets_enough_looks_and_ends(self):
         time = iter(range(0, 10**6, 40))  # every reading of the clock is 40 s later
@@ -172,11 +200,11 @@ class Walk(unittest.TestCase):
             looks.append(1)
             return reader([]), W, H
         with self.assertRaisesRegex(screens.Stop, "after_launch"):
-            screens.walk(look, None, None, lambda s: None, lambda: next(time))
-        self.assertEqual(len(looks), screens.MIN_LOOKS)
+            screens.walk(look, None, lambda *at: None, lambda s: None, lambda: next(time))
+        self.assertEqual(len(looks), screens.MIN_LOOKS + 1)  # the first only measures the window
 
     def test_one_look_is_not_enough(self):
-        self.stops("no_known_screen_after_launch", [(MENUS[0], 1), []], 0)
+        self.stops("no_known_screen_after_launch", [(MENUS[0], 2), []], 0)
 
 
 class Source(unittest.TestCase):
@@ -192,12 +220,17 @@ class Source(unittest.TestCase):
 
 
 ANCHORS = {
-    "modern_ui.c": ["fminf(canvas_w/1672.0f,canvas_h/941.0f)", "rows[]={333,432,530,628}", "bounds.x+662*scale", "348*scale,83*scale",
+    "modern_ui.c": ["controls_enabled=intgame_mode_get()!=INTGAME_MODE_DIALOG", "draw_bottom_bar(pc,controls_enabled,false)",
+                    "GOLD = {210, 178, 105, 255}", "(SDL_FRect){x, y, 28, 35}",
+                    "fminf(canvas_w/1672.0f,canvas_h/941.0f)", "rows[]={333,432,530,628}", "bounds.x+662*scale", "348*scale,83*scale",
                     "bounds.x+640*scale,bounds.y+162*scale,392*scale,83*scale", "type==MM_WINDOW_SINGLE_PLAYER?10:50", "first=296+(5-info->num_buttons-(int)replay)*42",
                     "bounds.x+645*scale,bounds.y+first*scale,382*scale,72*scale", 'tr("Tutoriel","Tutorial")', "first+=84",
                     'if(!c.editable) { char count[32];snprintf(count,sizeof(count),"%d / %d",c.index,c.count); centered(0,count,left+lw/2,y+269,MUTED);',
                     "{left,y+716,280,54},501,menu_text(7002)", "{x+w-310,y+716,280,54},500,menu_text(7003)"],
-    "modern_bottom_bar.inc": ["bottom_bar_rect(558,174,963,229)", "r.x+=8;r.y+=4;r.w-=16;r.h-=8", "BOTTOM_BAR_SOURCE_WIDTH 2080.0f"],
+    "modern_top_bar.inc": ["if(!available)fill(r,(SDL_Color){0,0,0,95});", "outline((SDL_FRect){r.x+2,r.y+2,r.w-4,r.h-4},GOLD);"],
+    "modern_bottom_bar.inc": ["slots[]={536,641,746,850,951,1048,1146,1248,1354,1458}", "widths[]={94,94,94,93,91,91,91,94,94,93}",
+                              "bottom_bar_rect(slots[i],11,widths[i],94)", "top_bar_control(r,300+hotbar_offset()+i,available)",
+                              "bottom_bar_rect(558,174,963,229)", "r.x+=8;r.y+=4;r.w-=16;r.h-=8", "BOTTOM_BAR_SOURCE_WIDTH 2080.0f"],
     "modern_panels.inc": ["fminf(1000,canvas_w-140)", "footer_top-view_height-32", "fminf(195,choices_height)"],
     "modern_combat.inc": ['"End turn"', '"Auto allies"', '"Manual allies"'],
     "modern_map_startup.inc": ['"Generate HD maps?"', '"Play now"'],
@@ -207,6 +240,24 @@ ANCHORS = {
 
 
 class Tools(unittest.TestCase):
+    def outlined(self, inset=2, sides="ltr", color=window.GOLD, at=9):
+        r, d = G.quick_slot(9), G.density
+        left, top, right, bottom = (int(v * d) for v in (r[0] + inset, r[1] + inset, r[0] + r[2] - inset, r[1] + r[3] - inset))
+        data = bytearray(W * H * 3)
+        for y in range(top, bottom + 1):
+            for x in range(left, right + 1):
+                if ("l" in sides and x == left) or ("r" in sides and x == right) or ("t" in sides and y == top):
+                    data[(y * W + x) * 3:(y * W + x) * 3 + 3] = bytes(color)
+        fake = window.Reader.__new__(window.Reader)
+        fake.width, fake.height, fake.density, fake.data = W, H, d, bytes(data)
+        return fake.outlined(G.quick_slot(at))
+
+    def test_outline_pixels(self):
+        self.assertTrue(self.outlined())
+        for bad in (dict(sides="lt"), dict(sides="tr"), dict(sides="lr"), dict(sides=""), dict(color=(180, 40, 29)),
+                    dict(color=(132, 112, 66)), dict(inset=8), dict(at=7)):
+            self.assertFalse(self.outlined(**bad), bad)
+
     def test_error_keeps_stderr_never_stdout(self):
         with self.assertRaises(window.ToolError) as caught:
             window.run(["sh", "-c", "echo SECRET; echo broken >&2; exit 3"])

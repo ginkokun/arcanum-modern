@@ -10,7 +10,7 @@ places where `source/src/ui` draws it, and stops with a named reason when unsure
 | `window.py` | Capture, OCR and mouse for one X11 window. Errors keep the tool, exit code and stderr, never stdout. |
 | `test_screens.py` | Offline tests, and a check that the copied positions still match the engine source. |
 | `synthetic_ui.py` | Imitates the screens with the repository's own plates and font. |
-| `check_isolated.py`, `run_isolated.sh` | Eleven walks with real capture, OCR and clicks in invisible displays. |
+| `check_isolated.py`, `run_isolated.sh` | Twelve walks with real capture, OCR and clicks in invisible displays. |
 
 ```
 python3 -B tests/edge_location/test_screens.py
@@ -26,9 +26,13 @@ The second command needs KWin, Xwayland, SDL3, SDL3_ttf, xdotool, ffmpeg and Tes
   so a label counts only in its own slot, and every slot of a screen must be filled.
 - A screen must be seen twice in a row before its one click. Moving back, skipping a menu or
   matching two screens stops the walk.
-- Ordinary play is the level and clock line alone in the bottom bar. The engine shows the
-  same line during dialogue, so any text where the replies appear refuses it. Combat stops
-  the walk. Messages and hover text replace the line, so the walk waits. Play is never clicked.
+- The engine draws its own pointer into the picture and turns a pointed label red. After
+  each click the pointer moves to the empty left margin, away from everything that is read.
+- Ordinary play is the level and clock line alone in the bottom bar, with controls enabled.
+  The engine shows the same line during dialogue, but outlines the pointed quick slot in gold
+  only outside it. The pointer alternates between two empty quick slots and the outline must
+  follow it. Unread text is therefore never taken as proof that no dialogue is open; any text
+  read where the replies appear also refuses play. Combat stops the walk. Messages and hover text replace the line, so the walk waits. Play is never clicked.
 
 ## Limits
 
@@ -37,4 +41,8 @@ The second command needs KWin, Xwayland, SDL3, SDL3_ttf, xdotool, ffmpeg and Tes
   different real wording stops the walk without a click.
 - With the chosen settings, OCR read 11 of 12 level and clock values and misread none as
   another value. The twelfth was refused; the walk looks again as the clock moves.
-- A dialogue that shows no replies cannot be told apart from ordinary play.
+- The real desktop session and the real game are untested. The synthetic pointer is a
+  stand-in arrow of the engine's size, not the game's art.
+- An item worn in quick slot 8 or 10, or an active gamepad, hides the outline signal: the
+  walk then stops instead of reporting play.
+- Films after choosing a character are not skipped. Loading and films together may take 240 s.

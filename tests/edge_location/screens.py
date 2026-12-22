@@ -14,7 +14,8 @@ ORDER = (("maps_prompt", True), ("ai_prompt", True), ("tutorial_prompt", True), 
 RANK = {name: i for i, (name, _) in enumerate(ORDER)}
 STATUS = re.compile(r"^[^\W\d]{2,}( [^\W\d]+)* ?\d{1,3} ([01]\d|2[0-3]):[0-5]\d$")
 COUNT = re.compile(r"^(\d{1,3}) ?/ ?(\d{1,3})$")
-LIMITS = (90, 120, 25)  # seconds: startup films, world load, one menu step
+LIMITS = (90, 240, 25)  # seconds: startup films, world load with its films, one menu step
+PROBES = (9, 7)  # quick slots the pointer rests on, in turn, while waiting for play
 MIN_LOOKS = 4  # a slow computer still gets this many looks at a step before the walk gives up
 
 
@@ -32,16 +33,21 @@ def clean(text):
 
 
 class Screen:
-    """`read(rect, mode)` returns [(text, centre x, centre y)] inside a rectangle, in canvas units."""
+    """`read(rect, mode)` returns [(text, centre x, centre y)] inside a rectangle, in canvas units.
 
-    def __init__(self, read, width, height):
+    `read.outlined(rect)` tells whether the engine's gold hover outline is there. `slot` is
+    the quick slot under the pointer, if any.
+    """
+
+    def __init__(self, read, width, height, slot=None):
+        self.slot = slot
         self.density = density(height)
         self.w, self.h = width / self.density, height / self.density
         self.read = read
         self.menu_scale = min(self.w / 1672, self.h / 941)
 
-    def lines(self, rect):
-        return [(t, x, y) for raw, x, y in self.read(rect, "block") if (t := clean(raw))]
+    def lines(self, rect, mode="block"):
+        return [(t, x, y) for raw, x, y in self.read(rect, mode) if (t := clean(raw))]
 
     def one(self, rect, mode="slot"):
         """The single line in a slot, else None. OCR may return one line as several pieces."""
@@ -68,6 +74,26 @@ class Screen:
         s = min(980, self.w - 16) / 2080
         return (self.w - 2080 * s) / 2 + x * s, self.h - 10 - 436 * s + y * s, w * s, h * s
 
+    def quick_slot(self, i):
+        return self.bar((536, 641, 746, 850, 951, 1048, 1146, 1248, 1354, 1458)[i], 11, (94, 94, 94, 93, 91, 91, 91, 94, 94, 93)[i], 94)
+
+    # The engine draws its own 28x35 pointer into the picture and turns a pointed label red.
+    def rest(self):
+        """Left margin: no control and no text on any menu."""
+        return self.pixel((8, self.h / 2, 0, 0))
+
+    def on_slot(self, i):
+        """Near the corner, so that the pointer leaves three sides of the outline visible."""
+        x, y, _, _ = self.quick_slot(i)
+        return self.pixel((x + 8, y + 8, 0, 0))
+
+    def controls_enabled(self):
+        """top_bar_control outlines the pointed quick slot in gold, but not during dialogue.
+
+        A worn item has a similar outline without the pointer, so the other slot must have none.
+        """
+        return self.slot is not None and all(self.read.outlined(self.quick_slot(i)) == (i == self.slot) for i in PROBES)
+
     def status_rect(self):
         x, y, w, h = self.bar(558, 174, 963, 229)
         return x + 8, y + 4, w - 16, h - 8
@@ -77,23 +103,23 @@ class Screen:
 
     # Each matcher returns the pixel to click, or None.
     def prompt(self, title, wanted, others):
-        column = self.lines(self.column())
+        column = self.lines(self.column(), "prompt")
 
         def centred(text):
             return [(cx, cy) for t, cx, cy in column if t == text and abs(cx - self.w / 2) < 24]
-        if len(centred(title)) != 1 or any(len(centred(o)) != 1 for o in others):
+        if len(centred(title)) != 1 or any(sum(o in t for t, _, _ in column) != 1 for o in others):
             return None
         hit = centred(wanted)
         return self.pixel((*hit[0], 0, 0)) if len(hit) == 1 else None
 
     def maps_prompt(self):
-        return self.prompt("generate hd maps?", "play now", [])
+        return self.prompt("generate hd maps?", "play now", ["start generation", "ask again"])
 
     def ai_prompt(self):
         return self.prompt("new combat ai", "keep classic", ["enable expert"])
 
     def tutorial_prompt(self):
-        return self.prompt("welcome to the island", "later", ["start tutorial"])
+        return self.prompt("welcome to the island", "later", ["start tutorial", "ask again"])
 
     def main_menu(self):
         rows = [self.menu(662, y, 348, 83) for y in (333, 432, 530, 628)]
@@ -134,7 +160,13 @@ class Screen:
         return self.pixel(accept)
 
     def play(self):
-        """Ordinary play only: the level and clock line, alone in its HUD slot, with no dialogue above."""
+        """Ordinary play only: controls enabled, and the level and clock line alone in its HUD slot.
+
+        Missing text never counts as proof here: dialogue is ruled out by the outline. Reading
+        its replies is a second check.
+        """
+        if not self.controls_enabled():
+            return None
         x, y, w, h = self.status_rect()
         text = self.one((x, y + h / 2 - 17, w, 34), "dim")
         if not text or not STATUS.match(text) or self.dialogue():
@@ -155,12 +187,12 @@ class Screen:
         return any(word in t for t, _, _ in self.lines(self.status_rect()) for word in ("end turn", "manual allies", "auto allies"))
 
 
-def classify(read, width, height):
+def classify(read, width, height, slot=None):
     """(state, click pixel), or (None, None) when nothing matches completely."""
-    screen = Screen(read, width, height)
+    screen = Screen(read, width, height, slot)
     if screen.combat():
         raise Stop("combat_not_expected")
-    screen.lines(screen.column())  # read once, for all three prompts
+    screen.lines(screen.column(), "prompt")  # read once, for all three prompts
     names = [name for name, _ in ORDER]
     with ThreadPoolExecutor(len(names)) as pool:  # each reads its slots with separate OCR processes
         places = list(pool.map(lambda name: getattr(screen, name)(), names))
@@ -174,16 +206,24 @@ def walk(look, click, park, sleep, clock, note=lambda state: None, limits=LIMITS
     """Click through to ordinary play. `look` returns (read, width, height).
 
     A screen must be recognised twice in a row, at the same place, before any click.
-    Each screen is clicked once. The play screen is never clicked.
+    Each screen is clicked once. The play screen is never clicked. The pointer rests away from
+    text before every look; for play it alternates between two quick slots, so two looks in a
+    row also prove that the outline follows the pointer.
     """
     done, since, previous, looks = -1, clock(), (None, None), 0
+    _, width, height = look()
+    park(*Screen(None, width, height).rest())
     while True:
         limit = limits[0 if done < 0 else 1 if done == RANK["ready_character"] else 2]
         if clock() - since > limit and looks >= MIN_LOOKS:
             raise Stop("no_known_screen_after_" + (ORDER[done][0] if done >= 0 else "launch"))
         looks += 1
+        slot = None
+        if done == RANK["ready_character"]:
+            slot = PROBES[looks % len(PROBES)]
+            park(*Screen(None, width, height).on_slot(slot))
         read, width, height = look()
-        current = classify(read, width, height)
+        current = classify(read, width, height, slot)
         state, at = current
         if state is None or current != previous:
             previous = current
@@ -202,8 +242,6 @@ def walk(look, click, park, sleep, clock, note=lambda state: None, limits=LIMITS
         if state == "play":
             return
         click(*at)
-        if state == "ready_character":
-            # Over the HUD the engine shows no hover text, so the status line stays visible.
-            screen = Screen(None, width, height)
-            park(*screen.pixel(screen.status_rect()))
+        if state != "ready_character":
+            park(*Screen(None, width, height).rest())
         done, since, previous, looks = rank, clock(), (None, None), 0

@@ -19,6 +19,7 @@ EXPECTED = {
     "always_blank": ("no_known_screen_after_launch", 0), "foreign": ("no_known_screen_after_launch", 0),
     "frozen": ("no_known_screen_after_main_menu", 1), "back": ("went_back_to_main_menu", 2), "skipped": ("skipped_single_player", 1),
     "wrong_character_screen": ("no_known_screen_after_new_or_ready", 3),
+    "only_silent_dialogue": ("no_known_screen_after_ready_character", 4),
     "only_dialogue": ("no_known_screen_after_ready_character", 4), "only_combat": ("combat_not_expected", 4),
     "only_no_hud": ("no_known_screen_after_ready_character", 4),
 }
@@ -55,7 +56,7 @@ def check(scenario, assets, folder):
             outcome = str(stop)
     except Exception as error:
         outcome = "error:" + str(error)
-        states.append(getattr(error, "detail", None))
+        print(json.dumps({"scenario": scenario, "error": getattr(error, "detail", None)}), file=sys.stderr, flush=True)
     finally:
         child.terminate()
         child.wait(5)

@@ -7,9 +7,11 @@ import time
 
 LANGUAGE = "afr"  # Latin-script data present on the Deck; Tesseract's default "eng" is not installed there
 # mode: (zoom, darkest ink level, gain, confidence). "dim" is for grey text on a plain dark plate.
+# "prompt" goes lower because one startup button is always red, which is darker than ivory.
 # Measured on synthetic screens; see README.md.
-MODES = {"slot": (3, 80, 4, 60), "plate": (2, 50, 4, 30), "dim": (3, 20, 3, 30), "block": (3, 80, 4, 60)}
+MODES = {"slot": (3, 80, 4, 60), "plate": (2, 50, 4, 30), "dim": (3, 20, 3, 30), "block": (3, 80, 4, 60), "prompt": (3, 60, 4, 60)}
 LAYOUT = {"slot": 7}  # one line; every other mode reads sparse text, which ignores button corners
+GOLD = (210, 178, 105)  # modern_ui.c; drawn opaque
 TOOLS = ("xdotool", "xprop", "xwininfo", "ffmpeg", "tesseract", "fc-match")
 private_path = None  # replaced in kept stderr
 
@@ -81,7 +83,7 @@ class Reader:
     def __init__(self, path, density, env=None):
         self.path, self.density = str(path), density
         self.env = dict(os.environ if env is None else env, OMP_THREAD_LIMIT="1")
-        self.width, self.height, _ = read_ppm(path)
+        self.width, self.height, self.data = read_ppm(path)
         self.seen = {}
 
     def __call__(self, rect, mode="slot"):
@@ -98,6 +100,23 @@ class Reader:
             found = boxes(run(tesseract("stdin", LAYOUT.get(mode, 11)), 20, self.env, image), confidence)
             self.seen[key] = [(t, (left + ((b[0] + b[2]) / 2 - 20) / zoom) / d, (top + ((b[1] + b[3]) / 2 - 20) / zoom) / d) for t, b in found]
         return self.seen[key]
+
+
+    def outlined(self, rect):
+        """The engine's gold outline, 2 units inside `rect`: left, top and right sides, each nearly whole."""
+        d = self.density
+        left, top = round((rect[0] + 2) * d), round((rect[1] + 2) * d)
+        right, bottom = round((rect[0] + rect[2] - 2) * d), round((rect[1] + rect[3] - 2) * d)
+        if left < 2 or top < 2 or right + 2 >= self.width or bottom >= self.height:
+            return False
+
+        def gold(x, y):
+            at = (y * self.width + x) * 3
+            return all(abs(a - b) <= 24 for a, b in zip(self.data[at:at + 3], GOLD))
+        near = (-1, 0, 1)
+        ys, xs = range(top + 3, bottom - 2), range(left + 3, right - 2)
+        sides = [[any(gold(x + n, y) for n in near) for y in ys] for x in (left, right)] + [[any(gold(x, top + n) for n in near) for x in xs]]
+        return all(sum(side) >= .9 * len(side) for side in sides)
 
 
 def size(window, env=None):

@@ -22,7 +22,7 @@ if [ -n "${SCENARIOS:-}" ]; then one $SCENARIOS; exit; fi
 one full & a=$!
 one returning always_blank foreign frozen & b=$!
 one back skipped only_combat only_no_hud & c=$!
-one wrong_character_screen only_dialogue & d=$!
+one wrong_character_screen only_dialogue only_silent_dialogue & d=$!
 status=0
 for p in $a $b $c $d; do wait "$p" || status=1; done
 [ $status = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
