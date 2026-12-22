@@ -1,6 +1,7 @@
 """Programmatically generate tiny, constant-plane Bink 1 fixtures, no game data."""
 
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -9,6 +10,7 @@ import tempfile
 
 
 probe = Path(sys.argv[1]).resolve()
+measure = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 frames = 120
 start = 48 + 4 * frames
 
@@ -340,3 +342,20 @@ assert 900_000 <= r["elapsed_us"] < 2_000_000, r
 # An unselected slow file is never touched.
 r = select(wide, ("1280x800",), slow=("/1440/", 2500))[0]
 shows(r, sizes["800"])
+
+# The device measurement tool runs the same player on real SDL time and sound.
+if measure:
+    with tempfile.TemporaryDirectory(prefix="arcanum-movie-") as directory:
+        folder = Path(directory) / "modern-ui/hd-movies/800"
+        folder.mkdir(parents=True)
+        command = [measure, "Logo.bik", "0", "320x200"]
+        environment = {**os.environ, "SDL_VIDEO_DRIVER": "dummy", "SDL_AUDIO_DRIVER": "dummy",
+                       "SDL_RENDER_DRIVER": "software"}
+        missing = subprocess.run(command, cwd=directory, env=environment, capture_output=True, timeout=20)
+        assert missing.returncode == 1 and json.loads(missing.stdout)["completed"] is False, missing
+        (folder / "Logo.bik").write_bytes(bink(320, 160, lead_audio=struct.pack("<I", 1920) + bytes(72),
+                                               audio_rate=14400, every_frame=True, count=60))
+        r = json.loads(subprocess.check_output(command, cwd=directory, env=environment, timeout=20))
+        assert r["completed"] and r["frames"] == 60 and r["output"] == "320x200" and r["sound"], r
+        assert r["elapsed_ms"] >= 59 * frame_ms - 5, r
+        print(json.dumps({"case": "measure", **r}))

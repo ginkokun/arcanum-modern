@@ -78,9 +78,9 @@ video, or game asset.
 ## Asset-free verification
 
 ```sh
-cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie
+cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie measure-movie
 python3 -B tests/replacement_media/check.py build/linux-x64/check-replacement-media
-python3 -B tests/replacement_media/check_movie.py build/linux-x64/check-replacement-movie
+python3 -B tests/replacement_media/check_movie.py build/linux-x64/check-replacement-movie build/linux-x64/measure-movie
 python3 -B tools/bench/media_report.py /path/to/isolated-test-installation
 ```
 
@@ -95,6 +95,20 @@ case. It also shows generated 2:1 and 4:3 pictures in the real preset
 dimensions on a resizable dummy window, and checks the size chosen for each
 screen, set of presets, damaged file and slow file. The timing is Linux test evidence, not a Steam Deck measurement or
 a hard guarantee about OS scheduling, renderer calls or original playback.
+
+To measure real playback on a device, put the movie under
+`modern-ui/hd-movies/` in an empty directory and run from there, with no game
+data and no game running:
+
+```sh
+/path/to/measure-movie NAME.bik [DISPLAY] [WIDTHxHEIGHT]
+```
+
+It plays the file once through the production player, full screen unless a size
+is given, with vertical sync and the real sound device at zero volume. It
+assumes 30 frames per second. The JSON line reports late pictures, missed slots,
+time spent per picture and picture time minus sound time; exit status 0 means
+the replacement played to its end.
 
 The count command prints one JSON record with top-level regular-file counts in
 the three folders and, as `movie_presets`, in each preset folder. It does not
