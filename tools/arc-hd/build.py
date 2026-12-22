@@ -311,6 +311,28 @@ def preflight(store, version, target, loader=True):
             check(not os.path.lexists(directory/missing), f'{directory/missing}: conflicting spelling')
 
 
+def singleton_resident(resource):
+    # The scanner supplies the authoritative wire geometry, not the SPEC or the
+    # incoming PNG. A prepared singleton keeps every native palette in one ART
+    # resource. Charge both the source and one complete palette as hd_group.c
+    # does: 440 + 80 fixed bytes, 28 + 16 metadata bytes per stored frame and
+    # four RGBA bytes at 2x scale. These are conservative on smaller ABIs.
+    rotations, frames, palettes = (resource[k] for k in ('rotations', 'frames', 'palettes'))
+    count = resource['frames_per_rotation']
+    check(type(rotations) is int and rotations in (1, 8) and type(count) is int
+          and 1 <= count <= 4096 and len(frames) == rotations * count,
+          'incomplete prepared singleton')
+    check(isinstance(palettes, list) and 1 <= len(palettes) <= 4
+          and all(type(p) is int and 0 <= p < 4 for p in palettes)
+          and palettes == sorted(set(palettes)) and palettes[0] == 0,
+          'invalid prepared singleton palettes')
+    for i, frame in enumerate(frames):
+        check((frame['rotation'], frame['frame']) == divmod(i, count),
+              'incomplete prepared singleton')
+    bytes_per_palette = sum(16*w*h for w,h in (f['logical_size'] for f in frames))
+    return 520 + 44*len(frames) + bytes_per_palette
+
+
 def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None):
     """Compatibility entry point used by the production kit."""
     return _plan(root, module, recipe, spec, editor, scanner_stderr=scanner_stderr)[:3]
@@ -349,7 +371,15 @@ def _plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None, frame
                 check(max(w,h) <= 8192 and w*h <= 1<<20, 'pilot image budget')
                 size += w*h*16*len(r['palettes'])
                 count += len(r['palettes'])
-        check(size <= 64<<20 and count <= 4096, 'pilot pack budget')
+        check(count <= 4096, 'pilot pack budget')
+        if size > 64<<20:
+            # Never weaken the ordinary pilot or multi-ART budget. P2's sole
+            # exception is a complete prepared ART in its own part, with all
+            # its persistent palettes, each independently <= half the live
+            # cache. The builder rechecks this from freshly scanned geometry.
+            check(recipe in PREPARED and family == 'prepared-shard' and len(picks) == 1
+                  and len(members) == len(group) == len(by_path) == 1, 'pilot pack budget')
+            check(singleton_resident(group[0]) <= 64<<20, 'unit-over-resident-share')
         if recipe in PREPARED:
             # Snapshot the complete validated family before touching the store.
             # The fixed encoder maps these ordered sizes and scanlines (streams for

@@ -94,6 +94,15 @@ struct HdSource {
     HdGeometry geometry[];
 };
 
+/* P2/H8 use the conservative resident admission charge for an oversized
+ * singleton. Pin every component to the offline formula on 64-bit targets;
+ * on smaller ABIs that formula remains an upper bound. No runtime cap or
+ * allocation changes here. */
+_Static_assert(sizeof(HdSource) <= 440 && (sizeof(void*) != 8 || sizeof(HdSource) == 440), "HD source charge");
+_Static_assert(sizeof(HdGroup) <= 80 && (sizeof(void*) != 8 || sizeof(HdGroup) == 80), "HD group charge");
+_Static_assert(sizeof(HdGeometry) == 28, "HD geometry charge");
+_Static_assert(sizeof(HdImage) <= 16 && (sizeof(void*) != 8 || sizeof(HdImage) == 16), "HD image charge");
+
 /* A v1 sequence is a resolved ART path + SHA and effective palette in one
  * generation. Hold the verified source (which owns its complete groups)
  * outside the evictable ART cache. Never steal another actor's live pin. */
@@ -725,7 +734,9 @@ HdGroup *hd_group_pin(HdSource *s, int p) {
             s->groups[p] = load(&cfg.roots[i], s, p, &retryable);
         }
         if (s->groups[p] || !retryable) s->tried |= 1 << p;
-        if (!s->groups[p]) sequence_original(s->path, p, "no complete sequence");
+        /* retryable is set only when room_for/reserve refuses the candidate;
+         * actual data/geometry refusals remain the ordinary sequence miss. */
+        if (!s->groups[p]) sequence_original(s->path, p, retryable ? "sequence resident budget" : "no complete sequence");
     }
     HdGroup* group = s->groups[p];
     if (group) {

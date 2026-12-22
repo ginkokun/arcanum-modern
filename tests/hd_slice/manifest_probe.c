@@ -15,14 +15,14 @@ static void hex_digest(char hex[65], const void* bytes, size_t size)
     }
 }
 
-static const char* verify_part_image(const HdManifest* pack, json_t* frame, size_t* total, char rgba_sha256[65])
+static const char* verify_part_image(const HdManifest* pack, json_t* frame, size_t* total, size_t limit, char rgba_sha256[65])
 {
     json_t* size = json_object_get(frame, "logical_size");
     int w = (int)json_number_value(json_array_get(size, 0));
     int h = (int)json_number_value(json_array_get(size, 1));
     if (w < 1 || h < 1 || w > 8192 || h > 8192 || (size_t)w * h > MIB) return "invalid part image geometry";
     size_t decoded = (size_t)w * h * 16;
-    if (decoded > 64 * MIB - *total) return "part decoded byte budget exceeded";
+    if (*total > limit || decoded > limit - *total) return "part decoded byte budget exceeded";
 
     FILE* fp = hd_manifest_open_image(pack, json_string_value(json_object_get(frame, "image")));
     if (!fp) return "part image unavailable";
@@ -53,6 +53,53 @@ static const char* verify_part_image(const HdManifest* pack, json_t* frame, size
     return error;
 }
 
+/* Mirror the offline singleton admission as an independent test-side
+ * check. The runtime validates these tuples against the actual source ART
+ * again; this probe also bounds the total and detects partial palettes. */
+static bool singleton_limit(json_t* resources, size_t* limit)
+{
+    if (json_array_size(resources) != 1) return false;
+    json_t* resource = json_array_get(resources, 0);
+    size_t n = (size_t)json_integer_value(json_object_get(resource, "rotations"))
+        * (size_t)json_integer_value(json_object_get(resource, "frames_per_rotation"));
+    size_t frames_per_rotation = (size_t)json_integer_value(json_object_get(resource, "frames_per_rotation"));
+    json_t* frames = json_object_get(resource, "frames");
+    if (!n || n > 4096 || json_array_size(frames) > 4096) return false;
+    size_t total = 0, counts[4] = { 0 }, bytes[4] = { 0 };
+    json_t* geometry[4096] = { NULL };
+    size_t i;
+    json_t* frame;
+    json_array_foreach(frames, i, frame)
+    {
+        json_t* size = json_object_get(frame, "logical_size");
+        int w = (int)json_number_value(json_array_get(size, 0));
+        int h = (int)json_number_value(json_array_get(size, 1));
+        if (w < 1 || h < 1 || w > 8192 || h > 8192 || (size_t)w * h > MIB) return false;
+        size_t decoded = (size_t)w * h * 16;
+        size_t p = (size_t)json_number_value(json_object_get(frame, "palette"));
+        size_t k = (size_t)json_number_value(json_object_get(frame, "rotation")) * frames_per_rotation
+            + (size_t)json_number_value(json_object_get(frame, "frame"));
+        if (p >= 4 || k >= n || decoded > 256 * MIB - total) return false;
+        if (geometry[k]) {
+            bool logical = json_equal(size, json_object_get(geometry[k], "logical_size"));
+            bool anchor = json_equal(json_object_get(frame, "anchor"), json_object_get(geometry[k], "anchor"));
+            bool offset = json_equal(json_object_get(frame, "offset"), json_object_get(geometry[k], "offset"));
+            if (!logical || !anchor || !offset) return false;
+        }
+        geometry[k] = frame;
+        total += decoded;
+        bytes[p] += decoded;
+        ++counts[p]; /* the manifest loader already checked tuple uniqueness */
+    }
+    if (total <= 64 * MIB) return false; /* ordinary rule unchanged */
+    if (counts[0] != n) return false;
+    for (size_t p = 0; p < 4; ++p) {
+        if (counts[p] && (counts[p] != n || bytes[p] > 64 * MIB - 520 - 44 * n)) return false;
+    }
+    *limit = total;
+    return true;
+}
+
 /* Explicit root, no live configuration: uses only the existing manifest and raster readers. */
 static int verify_part(const char* root)
 {
@@ -61,6 +108,8 @@ static int verify_part(const char* root)
     json_t* resources = json_object_get(pack.document, "resources");
     json_t* rgba = json_array();
     size_t count = json_array_size(resources), images = 0, decoded = 0, i, j;
+    size_t decoded_limit = 64 * MIB;
+    singleton_limit(resources, &decoded_limit);
     json_t* resource;
     json_t* frame;
     const char* error = rgba ? NULL : "part report allocation failed";
@@ -79,7 +128,7 @@ static int verify_part(const char* root)
                 break;
             }
             char digest[65];
-            error = verify_part_image(&pack, frame, &decoded, digest);
+            error = verify_part_image(&pack, frame, &decoded, decoded_limit, digest);
             if (error) break;
             if (json_array_append_new(rgba, json_string(digest))) {
                 error = "part report allocation failed";

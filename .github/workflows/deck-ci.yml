@@ -179,6 +179,12 @@ jobs:
           python3 -B tests/hd_slice/a3a.py build/source-plan/arc-hd.py \
             build/linux-x64/first_party/tig/check-hd-group \
             build/linux-x64/first_party/tig/check-hd-manifest tools/arc-hd/plan_prepared_shards.py
+      - name: Verify authored oversized prepared singleton and resident pressure
+        run: |
+          python3 -B tests/hd_slice/prepared_shards.py
+          python3 -B tests/hd_slice/oversize_admission.py \
+            build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-manifest \
+            build/linux-x64/first_party/tig/check-hd-group tools/arc-hd/plan_prepared_shards.py
       - name: Check Classic parity and opt-in work counters without game assets
         run: |
           cmake -S source -B build/linux-x64 -DARC_HD_SLICE=OFF -DARC_BENCH=OFF
