@@ -49,6 +49,9 @@ static unsigned opened_count, variant_log_count;
 static int shown_width, shown_height;
 static const char* slow_folder;
 static unsigned slow_ms;
+static SDL_AtomicInt open_inputs;
+// A new size waits here until the player pumps events, like a monitor change.
+static int pending_width, pending_height, density = 1;
 
 static Uint64 probe_clock(void)
 {
@@ -110,7 +113,26 @@ static int probe_open(AVFormatContext** format, const char* path,
         *format = NULL;
         return AVERROR_EXIT;
     }
-    return avformat_open_input(format, path, input, options);
+    int status = avformat_open_input(format, path, input, options);
+    if (status >= 0)
+        SDL_AddAtomicInt(&open_inputs, 1);
+    return status;
+}
+
+static void probe_pump_events(void)
+{
+    if (pending_width)
+        assert(SDL_SetWindowSize(window, pending_width, pending_height) && SDL_SyncWindow(window));
+    pending_width = 0;
+    SDL_PumpEvents();
+}
+
+static bool probe_output_size(SDL_Renderer* target, int* width, int* height)
+{
+    bool ok = SDL_GetRenderOutputSize(target, width, height);
+    *width *= density;
+    *height *= density;
+    return ok;
 }
 
 static void probe_close(AVFormatContext** format)
@@ -121,6 +143,8 @@ static void probe_close(AVFormatContext** format)
         assert(SDL_GetCurrentThreadID() != main_thread);
         block_once("late_observation");
     }
+    if (*format)
+        SDL_AddAtomicInt(&open_inputs, -1);
     avformat_close_input(format);
 }
 
@@ -408,6 +432,8 @@ static bool probe_counted_present(unsigned path, bool success)
 #define avformat_close_input probe_close
 #define SDL_RenderPresent probe_present
 #define avformat_open_input probe_open
+#define SDL_PumpEvents probe_pump_events
+#define SDL_GetRenderOutputSize probe_output_size
 #define av_read_frame probe_read_frame
 #define SDL_UpdateYUVTexture probe_upload
 #define stat(path, info) probe_stat(path, info)
@@ -418,6 +444,8 @@ static bool probe_counted_present(unsigned path, bool success)
 #undef SDL_UpdateYUVTexture
 #undef av_read_frame
 #undef avformat_open_input
+#undef SDL_PumpEvents
+#undef SDL_GetRenderOutputSize
 #undef SDL_RenderPresent
 #undef SDL_Delay
 #undef SDL_DelayNS
@@ -569,7 +597,7 @@ static void log_message(void* data, int category, SDL_LogPriority priority, cons
     }
 }
 
-// Plays the same movie once per "WIDTHxHEIGHT" argument. The window and its
+// Plays the same movie once per "WIDTHxHEIGHT[@DENSITY]" argument. The window and its
 // renderer survive a resize, as they do when a monitor is connected.
 static int run_select(int argc, char** argv)
 {
@@ -584,8 +612,10 @@ static int run_select(int argc, char** argv)
     modern_movie_init();
     for (int i = 4; i < argc; i++) {
         int width, height;
-        assert(sscanf(argv[i], "%dx%d", &width, &height) == 2);
-        assert(SDL_SetWindowSize(window, width, height) && SDL_SyncWindow(window));
+        density = 1;
+        assert(sscanf(argv[i], "%dx%d@%d", &width, &height, &density) >= 2);
+        pending_width = width;
+        pending_height = height;
         opened_count = variant_log_count = frames = fades = original_starts = refusals = first_uploads = 0;
         shown_width = shown_height = 0;
         reason[0] = 0;
@@ -596,6 +626,7 @@ static int run_select(int argc, char** argv)
         // Let an expired worker finish before reading what it opened.
         while (SDL_GetAtomicInt(&movie_worker_busy))
             nanosleep(&(const struct timespec) { .tv_nsec = SDL_NS_PER_MS }, NULL);
+        assert(SDL_GetAtomicInt(&open_inputs) == 0);
         printf("{\"screen\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%u,\"original_starts\":%u,"
                "\"reason\":\"%s\",\"elapsed_us\":%llu,\"opened\":[",
             argv[i], shown_width, shown_height, frames, original_starts, reason, (unsigned long long)elapsed);

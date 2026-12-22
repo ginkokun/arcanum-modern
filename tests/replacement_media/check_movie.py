@@ -301,6 +301,9 @@ for screen, preset in (("1600x900", "800"), ("1601x801", "1080"), ("1601x800", "
                        ("2160x1350", "1080"), ("2161x1081", "1440")):
     shows(select(wide, (screen,))[0], sizes[preset])
 
+# The output's pixels count, not the window's points.
+shows(select(wide, ("1280x720@2",))[0], sizes["1440"])
+
 # Loose files keep working, and only stand in when no preset is usable.
 loose = clip((320, 160))
 for r in select({"loose": loose}, SCREENS):
@@ -336,6 +339,7 @@ r = select({"800": b"broken", "1080": b"broken", "1440": b"broken", "loose": loo
            slow=("hd-movies", 900))[0]
 shows_original(r, "timeout")
 assert 2_000_000 <= r["elapsed_us"] < 2_750_000 and opened(r) == ["800", "1080", "1440"], r
+assert r["refused"] == ["preset=800 reason=open_or_format", "preset=1080 reason=open_or_format"], r
 r = select({**wide, "800": b"broken"}, ("1280x800",), slow=("/800/", 900))[0]
 shows(r, sizes["1080"])
 assert 900_000 <= r["elapsed_us"] < 2_000_000, r

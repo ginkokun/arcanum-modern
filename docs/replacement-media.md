@@ -63,7 +63,8 @@ dimensions, then plays the first usable file in this order:
 
 A damaged, oversized or unreadable file gives way to the next one in this order.
 All attempts share the two-second limit; when it runs out, as with a slow file,
-the original starts. Presets are tried from the smallest folder up, so a preset
+the original starts. It also starts if the renderer rejects the chosen picture.
+Presets are tried from the smallest folder up, so a preset
 folder must not hold a larger picture than the next one. A failure after the
 picture has appeared restarts with the original, not with another size.
 
@@ -107,7 +108,8 @@ data and no game running:
 It plays the file once through the production player, full screen unless a size
 is given, with vertical sync and the real sound device at zero volume. It
 assumes 30 frames per second. The JSON line reports late pictures, missed slots,
-time spent per picture and picture time minus sound time; exit status 0 means
+work per picture without waiting for its time or the display, and picture time
+minus sound time; input is ignored, so exit status 0 means
 the replacement played to its end.
 
 The count command prints one JSON record with top-level regular-file counts in

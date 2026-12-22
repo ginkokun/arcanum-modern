@@ -34,7 +34,8 @@ struct MovieRequest {
     // The file being checked: a preset index, or MOVIE_LOOSE.
     char path[TIG_MAX_PATH];
     unsigned variant;
-    const char* refused[MODERN_MEDIA_MOVIE_PRESETS + 1];
+    // Static strings, readable by the caller while the worker still runs.
+    void* refused[MODERN_MEDIA_MOVIE_PRESETS + 1];
     // Owned by the worker until publication. No renderer or game state crosses
     // this boundary. The request remains alive as long as AVIO can call it.
     AVFormatContext* format;
@@ -264,7 +265,9 @@ static bool movie_try_variant(MovieRequest* request, unsigned variant, unsigned*
         if (movie_read_first(request))
             return true;
     }
-    request->refused[variant] = request->error;
+    // A file cut short by the deadline is slow, not damaged.
+    if (!movie_replacement_interrupted(request))
+        SDL_SetAtomicPointer(&request->refused[variant], (void*)request->error);
     return false;
 }
 
@@ -283,7 +286,7 @@ static bool movie_select_variant(MovieRequest* request)
         return true;
     // A missing loose file must not hide why a preset was refused.
     for (unsigned i = 0; !request->error && i < MODERN_MEDIA_MOVIE_PRESETS; i++)
-        request->error = request->refused[i];
+        request->error = SDL_GetAtomicPointer(&request->refused[i]);
     return false;
 }
 
@@ -387,6 +390,11 @@ static bool movie_preflight(Movie* movie, const char* path, int sound_track)
         Uint64 remaining = request->deadline - now;
         SDL_DelayNS(SDL_min(remaining, SDL_NS_PER_MS));
     }
+    for (unsigned i = 0; i <= MOVIE_LOOSE; i++) {
+        const char* refused = SDL_GetAtomicPointer(&request->refused[i]);
+        if (refused)
+            SDL_Log("Replacement movie variant refused: preset=%s reason=%s", modern_media_movie_preset(i), refused);
+    }
     if (state != MOVIE_READY || movie_preflight_now() >= request->deadline) {
         if (!SDL_CompareAndSwapAtomicInt(&request->state, MOVIE_PENDING, MOVIE_EXPIRED))
             SDL_CompareAndSwapAtomicInt(&request->state, MOVIE_READY, MOVIE_EXPIRED);
@@ -396,9 +404,6 @@ static bool movie_preflight(Movie* movie, const char* path, int sound_track)
         return false;
     }
     movie->replacement_error = request->error;
-    for (unsigned i = 0; i <= MOVIE_LOOSE; i++)
-        if (request->refused[i])
-            SDL_Log("Replacement movie variant refused: preset=%s reason=%s", modern_media_movie_preset(i), request->refused[i]);
     if (!request->ok) {
         SDL_CompareAndSwapAtomicInt(&request->state, MOVIE_READY, MOVIE_EXPIRED);
         return false;

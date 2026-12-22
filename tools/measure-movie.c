@@ -31,7 +31,7 @@ static SDL_AudioStream* stream;
 /* All prepared movies run at 30 frames per second. */
 static const double nominal_frame = 1.0 / 30;
 static double byte_rate, put_bytes, first_sound;
-static Uint64 idle;
+static Uint64 idle, present_started;
 
 static double seconds(void)
 {
@@ -58,7 +58,8 @@ static bool measured_put(SDL_AudioStream* target, const void* data, int bytes)
     return SDL_PutAudioStreamData(target, data, bytes);
 }
 
-/* The player waits in SDL_Delay; everything else between two pictures is work. */
+/* Work is the time between two pictures less the player's waits in SDL_Delay and
+ * the present call, which blocks for the display. */
 static void measured_delay(Uint32 ms)
 {
     Uint64 start = SDL_GetTicksNS();
@@ -69,6 +70,7 @@ static void measured_delay(Uint32 ms)
 static bool measured_present(bool ok)
 {
     assert(frame_count < FRAME_CAPACITY);
+    idle += SDL_GetTicksNS() - present_started;
     presented[frame_count] = seconds();
     idles[frame_count] = idle / 1e9;
     idle = 0;
@@ -89,7 +91,7 @@ static void measure_skew(void)
 
 #undef BENCH_PRESENT
 #define BENCH_PRESENT(path, call) \
-    ((path) == BENCH_PATH_MOVIE ? (measure_skew(), measured_present(call)) : (call))
+    ((path) == BENCH_PATH_MOVIE ? (measure_skew(), present_started = SDL_GetTicksNS(), measured_present(call)) : (call))
 #define SDL_OpenAudioDeviceStream measured_open
 #define SDL_PutAudioStreamData measured_put
 #define SDL_Delay measured_delay
@@ -105,6 +107,22 @@ bool modern_tutorial_skip_movie(const char* path)
 }
 
 void modern_ui_gamepad_barrier(void) { }
+void modern_pad_init(ModernPadState* pad) { (void)pad; }
+void modern_pad_exit(ModernPadState* pad) { (void)pad; }
+
+bool modern_pad_movie_skip(ModernPadState* pad, bool focus)
+{
+    (void)pad;
+    (void)focus;
+    return false;
+}
+
+void modern_pad_log(const char* event, int context, int action)
+{
+    (void)event;
+    (void)context;
+    (void)action;
+}
 
 /* Only what the player asks of the game library. Input is ignored. */
 static int (*player)(const char*, TigMovieFlags, int);
