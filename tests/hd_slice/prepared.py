@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
@@ -327,6 +328,238 @@ def resume(root, builder):
     print('PASS: prepared zero-encode repeat/resume, invalid cache rebuild, and live/rollback guard')
 
 
+def deflate(root, builder, probe=None):
+    """The opt-in recipe keeps validated input streams; pixels, metadata and the stored recipe do not change."""
+    install, spec, frames, _ = fixture(root)
+    store = root / 'store'
+    sample = frames / ART / 'rgba/p2/r7/0001.png'
+    valid = sample.read_bytes()
+
+    def run(op, recipe='prepared-deflate', *, error=None):
+        p = subprocess.run([sys.executable, '-I', '-B', builder, op, store, install, 'Arcanum', recipe,
+                            spec, frames, '--owned-local'], capture_output=True, text=True, timeout=30)
+        if error is not None:
+            assert p.returncode == 1 and not p.stdout and error in p.stderr, (op, p.stdout, p.stderr)
+            return
+        assert p.returncode == 0 and re.fullmatch('[a-f0-9]{64}\n', p.stdout), (op, p.stdout, p.stderr)
+        return p.stdout.strip()
+
+    def chunks(data):
+        assert data[:8] == b'\x89PNG\r\n\x1a\n'
+        at, found = 8, []
+        while at < len(data):
+            n, tag = struct.unpack_from('>I4s', data, at)
+            found.append((tag, data[at+8:at+8+n]))
+            at += n + 12
+        return found
+
+    def native(version):
+        assert json.loads((store/'active').read_bytes())[0] == version
+        if probe is None:
+            return
+        env = dict(os.environ, ARC_HD_STORE=str(store), ARC_HD_STATIC='0', ARC_HD_ACTOR='1', ARC_BENCH='0')
+        loaded = subprocess.run([probe, 'prepared'], cwd=install/'data', env=env,
+                                capture_output=True, text=True, timeout=30)
+        assert loaded.returncode == 0 and loaded.stdout.strip() == 'prepared: native 32/32 RGBA frames', (
+            loaded.stdout, loaded.stderr)
+
+    stored, packed = run('build', 'prepared'), run('build')
+    assert stored != packed and run('verify', 'prepared') == stored and run('verify') == packed
+    documents = [json.loads((store/v/'manifest.json').read_bytes()) for v in (stored, packed)]
+    images = [[f.pop('image') for r in d['resources'] for f in r['frames']] for d in documents]
+    digests = [[f.pop('image_sha256') for r in d['resources'] for f in r['frames']] for d in documents]
+    assert documents[0] == documents[1]
+    order = [(p, r, f) for p in PALETTES for r in range(8) for f in range(2)]
+    # One folder per ART and palette, never one flat folder that every open has to list.
+    assert images[1] == [f'images/u{i // 16}/{i}.png' for i in range(32)]
+    assert all(re.fullmatch(r'images/[a-f0-9]{64}_\d+[.]png', image) for image in images[0])
+    for a, b, digest, (p, r, f) in zip(*images, digests[1], order, strict=True):
+        old, new = (store/stored/a).read_bytes(), (store/packed/b).read_bytes()
+        source = chunks((frames/ART/f'rgba/p{p}/r{r}/{f:04d}.png').read_bytes())
+        assert hashlib.sha256(new).hexdigest() == digest
+        assert [t for t, _ in chunks(new)] == [b'IHDR', b'sRGB', b'IDAT', b'IEND']
+        assert chunks(new)[2][1] == b''.join(d for t, d in source if t == b'IDAT')
+        assert chunks(new)[0] == chunks(old)[0]
+        assert zlib.decompress(chunks(new)[2][1]) == zlib.decompress(chunks(old)[2][1])
+
+    before = tree_bytes(store)
+    assert run('build') == packed and tree_bytes(store) == before
+    image = store/packed/images[1][0]
+    kept = image.read_bytes()
+    # The same pixels in another encoding, and the same length with one changed byte, are both refused.
+    for data in ((store/stored/images[0][0]).read_bytes(), kept[:-20] + bytes([kept[-20] ^ 1]) + kept[-19:]):
+        image.write_bytes(data)
+        run('verify', error='incomplete or changed')
+        assert run('build') == packed and tree_bytes(store) == before
+
+    # A missing unit folder is repaired only by an inactive build; a linked one is never followed.
+    unit, aside = store/packed/'images/u1', root/'aside'
+    unit.rename(aside)
+    run('verify', error='images/u1')
+    unit.symlink_to(aside, target_is_directory=True)
+    for op in ('build', 'verify'):
+        run(op, error='images/u1')
+    unit.unlink()
+    assert run('build') == packed and tree_bytes(store) == before
+
+    # A valid stream padded with empty blocks could defeat the space budget.
+    source = chunks(valid)
+    pack = zlib.compressobj(0)
+    body = pack.compress(zlib.decompress(b''.join(d for t, d in source if t == b'IDAT')))
+    body += pack.flush(zlib.Z_FULL_FLUSH)  # byte-aligned, so empty stored blocks can follow
+    body += b'\0\0\0\xff\xff'*1000 + pack.flush()
+    ihdr = source[0][1]
+    chunk = runpy.run_path(builder)['png_chunk']
+    sample.write_bytes(valid[:8] + chunk(b'IHDR', ihdr) + chunk(b'IDAT', body) + chunk(b'IEND', b''))
+    run('build', error='padded beyond its stored form')
+    assert run('build', 'prepared') == stored and tree_bytes(store) == before
+    sample.write_bytes(png(2, 7, 1, compression=0))
+    other = run('build')  # A different valid stream is different output, so it gets its own version.
+    assert other not in (packed, stored)
+    sample.write_bytes(valid)
+
+    assert run('activate', 'prepared') == stored
+    native(stored)
+    assert run('activate') == packed
+    native(packed)
+    assert run('rollback', 'prepared') == stored
+    native(stored)
+
+    # Uninstall removes exactly its own files and folders, also from an interrupted version.
+    def uninstall(version):
+        p = subprocess.run([sys.executable, '-I', '-B', builder, 'uninstall', store, version],
+                           capture_output=True, text=True, timeout=30)
+        assert p.returncode == 0, p.stderr
+    keep = store/other/'images/u0/user.png'
+    keep.write_bytes(b'mine')
+    uninstall(other)
+    assert [p for p in (store/other).rglob('*') if p.is_file()] == [keep]
+    (store/packed/'images/u1/16.png').unlink()
+    uninstall(packed)
+    assert not (store/packed).exists() and not (store/(packed+'.json')).exists()
+    assert json.loads((store/'active').read_bytes()) == [stored] and run('verify', 'prepared') == stored
+    print('PASS: prepared-deflate keeps pixels, metadata and stored packs; exact verify, refusal, switch, rollback and uninstall'
+          + ('' if probe else ' (native load not checked)'))
+
+
+def conflicts(root, builder):
+    """A reserved path with another spelling or type stops build and uninstall before any change."""
+    install, spec, frames, _ = fixture(root)
+    clean = root / 'store'
+
+    def run(op, store, *args):
+        return subprocess.run([sys.executable, '-I', '-B', builder, op, store, *args],
+                              capture_output=True, text=True, timeout=30)
+
+    def make(op, store, recipe='prepared-deflate'):
+        p = run(op, store, install, 'Arcanum', recipe, spec, frames, '--owned-local')
+        assert p.returncode == 0, p.stderr
+        return p.stdout.strip()
+
+    def snapshot(directory):
+        found = {}
+        for base, folders, files in os.walk(directory):
+            for name in folders + files:
+                path = Path(base) / name
+                found[str(path.relative_to(directory))] = (
+                    ('link', os.readlink(path)) if path.is_symlink() else
+                    'folder' if path.is_dir() else path.read_bytes())
+        return found
+
+    def respell(path):
+        path.rename(path.with_name('respell'))
+        path.with_name('respell').rename(path.with_name(path.name.upper()))
+        return path.with_name(path.name.upper())
+
+    def folder_at(path):
+        path.unlink(missing_ok=True)
+        path.mkdir()
+        (path/'user.txt').write_bytes(b'mine')
+
+    def link(path):
+        moved = root / f'aside-{len(list(root.iterdir()))}'
+        path.rename(moved)
+        path.symlink_to(moved, target_is_directory=moved.is_dir())
+
+    version = make('build', clean)
+    probe = root / 'case'
+    probe.touch()
+    sensitive = not (root / 'CASE').exists()
+    cases = {
+        'unit spelling': lambda s, p: (respell(p/'images/u1')/'16.png').write_bytes(b'sentinel'),
+        'image spelling': lambda s, p: respell(p/'images/u1/16.png').write_bytes(b'sentinel'),
+        'images spelling': lambda s, p: respell(p/'images'),
+        'manifest spelling': lambda s, p: respell(p/'manifest.json'),
+        'version spelling': lambda s, p: respell(p),
+        'image folder': lambda s, p: folder_at(p/'images/u1/16.png'),
+        'manifest folder': lambda s, p: folder_at(p/'manifest.json'),
+        'scratch folder': lambda s, p: folder_at(s/'.arc-hd-txn'),
+        'image link': lambda s, p: link(p/'images/u1/16.png'),
+        'unit link': lambda s, p: link(p/'images/u1'),
+        'images link': lambda s, p: link(p/'images'),
+        'manifest link': lambda s, p: link(p/'manifest.json'),
+        'version link': lambda s, p: link(p),
+        'unit file': lambda s, p: (link(p/'images/u1'), (p/'images/u1').unlink(),
+                                   (p/'images/u1').write_bytes(b'mine')),
+    }
+    if sensitive:
+        cases['second unit spelling'] = lambda s, p: folder_at(p/'images/U1')
+    for number, (label, damage) in enumerate(cases.items()):
+        for selected in (False, True):
+            store = root / f'conflict-{number}-{selected}'
+            shutil.copytree(clean, store)
+            if selected:
+                assert make('activate', store) == version
+            # Repairable damage in the first group folder must stay as it is too.
+            (store/version/'images/u0/0.png').write_bytes(b'corrupt')
+            damage(store, store/version)
+            before = snapshot(store)
+            outside = snapshot(root/'frames')
+            for op, args in (('build', (install, 'Arcanum', 'prepared-deflate', spec, frames, '--owned-local')),
+                             ('uninstall', (version,))):
+                p = run(op, store, *args)
+                assert snapshot(store) == before, (label, op, 'changed the store')
+                assert p.returncode == 1 and ('conflicting spelling' in p.stderr or 'unexpected type' in p.stderr), (
+                    label, op, p.stderr)
+            assert snapshot(root/'frames') == outside
+            shutil.rmtree(store)
+
+    # Unrelated names stay; absent files, folders or the whole version are what an interrupted build leaves.
+    pack = clean/version
+    (pack/'images/u1/16.png').unlink()
+    (pack/'manifest.json').unlink()
+    (pack/'images/u9').mkdir()
+    (pack/'images/u9/user.png').write_bytes(b'mine')
+    (pack/'notes.txt').write_bytes(b'mine')
+    assert run('uninstall', clean, version).returncode == 0
+    assert snapshot(pack) == {'images': 'folder', 'images/u9': 'folder',
+                              'images/u9/user.png': b'mine', 'notes.txt': b'mine'}
+    bare = root / 'bare'
+    assert make('build', bare) == version
+    shutil.rmtree(bare/version)
+    assert run('uninstall', bare, version).returncode == 0
+    assert snapshot(bare) == {'.arc-hd-store': b'', 'active': b'[]'}
+
+    # A flat prepared-deflate pack from before the unit folders has no units in its receipt.
+    make('build', bare)
+    target = json.loads((bare/(version+'.json')).read_bytes())['target']
+    del target['units']
+    encoded = lambda value: json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+    flat = hashlib.sha256(encoded(target)).hexdigest()
+    (bare/flat/'images').mkdir(parents=True)
+    (bare/(flat+'.json')).write_bytes(encoded(dict(target=target, hashes={})))
+    (bare/'active').write_bytes(encoded([flat, version]))
+    (key, count), = target['groups']
+    for i in range(count):
+        (bare/flat/f'images/{key}_{i}.png').write_bytes(b'old')
+    (bare/flat/'images/user.png').write_bytes(b'mine')
+    assert run('uninstall', bare, flat).returncode == 0
+    assert snapshot(bare/flat) == {'images': 'folder', 'images/user.png': b'mine'}
+    assert json.loads((bare/'active').read_bytes()) == [] and make('verify', bare) == version
+    print(f'PASS: {len(cases)} conflicting paths refused without a change; interrupted and flat packs uninstall '
+          f'(case-{"" if sensitive else "in"}sensitive file system)')
+
+
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == '--trace':
         traced_build(*sys.argv[2:])
@@ -336,3 +569,5 @@ if __name__ == '__main__':
         with tempfile.TemporaryDirectory() as tmp:
             smoke(Path(tmp)/'smoke', builder, probe)
             resume(Path(tmp)/'resume', builder)
+            deflate(Path(tmp)/'deflate', builder, probe)
+            conflicts(Path(tmp)/'conflicts', builder)
