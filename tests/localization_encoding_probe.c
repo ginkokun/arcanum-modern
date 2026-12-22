@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 static bool follow_camera, skip_map_generation, settings_loaded;
+static bool inventory_compare, memos_visible, journal_favorites_default;
 static int text_scale, button_scale;
 static ProgressionRules config;
 ProgressionRules modern_progression_rules(bool defaults)
