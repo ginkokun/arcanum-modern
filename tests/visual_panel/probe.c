@@ -39,6 +39,7 @@ static void outline(SDL_FRect r,SDL_Color c) {
     SDL_SetRenderDrawColor(renderer,c.r,c.g,c.b,c.a); SDL_RenderRect(renderer,&r);
 }
 static bool hud=true,journal,menu,click_captured,in_game=true;
+static bool hud_hidden;
 /* Selection state from modern_startup.inc and modern_tutorial.inc. */
 static int startup_key_choice = -1, tutorial_key_choice;
 static bool tutorial_choosing;
@@ -55,7 +56,12 @@ static int maintained_ids[3],maintained_pressed_actor,maintained_actor;
 #define panels_event(e) false
 #define party_event(e) false
 #define native_panel() false
-#define tactical_log_event(e) false
+static int tactical_log_calls;
+static bool tactical_log_event(SDL_Event *event) {
+    if (event->type != SDL_EVENT_MOUSE_WHEEL) return false;
+    ++tactical_log_calls;
+    return true;
+}
 #define world_zoom_event(e) false
 #define visible() true
 #define hud_region(x,y) inside(top_bar_rect(0,0,1370,92),x,y)
@@ -113,6 +119,13 @@ int main(int argc,char **argv) {
 #endif
     fprintf(stderr,"reason:%s\n",reason);
     SDL_DestroySurface(stock);
+    /* The extracted dispatcher must not route input to a hidden tactical log. */
+    SDL_Event wheel = { .type = SDL_EVENT_MOUSE_WHEEL };
+    if (!dispatch(&wheel) || tactical_log_calls != 1) return 1;
+    hud_hidden = true;
+    if (dispatch(&wheel) || tactical_log_calls != 1) return 1;
+    hud_hidden = false;
+    if (!dispatch(&wheel) || tactical_log_calls != 2) return 1;
     SDL_Event motion = { 0 };
     motion.type = SDL_EVENT_MOUSE_MOTION;
     startup_key_choice = 688;
