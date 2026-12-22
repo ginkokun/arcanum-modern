@@ -11,6 +11,10 @@ from pathlib import Path
 # Match the pinned prepared builder and v1 reader, not the editor-only limits.
 MAX_MEMBERS, MAX_IMAGES = 64, 4096
 MAX_DECODED, MAX_MANIFEST, MAX_SPEC = 64 << 20, 16 << 20, 1 << 20
+# One half of the 128 MiB live resident budget. The exact x86_64 charge
+# for one HdSource plus one HdGroup is verified by hd_group.c; smaller
+# supported ABIs are conservatively charged the same ceiling here.
+MAX_RESIDENT_SHARE = 64 << 20
 MAX_RECORD, MAX_CATALOGUE = 16 << 20, 100000
 MAX_SCAN_ART, MAX_ART_KEY, MAX_ART_COMPONENT = 512, 259, 255
 FAMILY = 'prepared-shard'
@@ -83,11 +87,33 @@ class Group:
     decoded_bytes: int
     manifest_fixed: int
     spec_fixed: int
+    resident_max: int
+
+
+def creature_family(path):
+    # name_resolve_path in source/src/game/name.c: all equipment and animation
+    # variants of one body/species/unique NPC share the containing directory.
+    # Do not infer identity from display text, a partial filename or a donor ID.
+    if not isinstance(path, str):
+        return None
+    segments = path.split('/')
+    if len(segments) < 2 or segments[0] != 'art' or segments[1] not in (
+            'critter', 'monster', 'unique_npc'):
+        return None
+    suffix = 3 if segments[1] == 'unique_npc' else 5
+    require(len(segments) == 4 and bounded_token(path, ART, MAX_SCAN_ART),
+            'ambiguous-creature-family')
+    directory, filename = segments[2:]
+    require(re.fullmatch(r'[a-z0-9_]+', directory) and re.fullmatch(
+        re.escape(directory) + rf'[a-z0-9]{{{suffix}}}[.]art', filename),
+        'ambiguous-creature-family')
+    return '/'.join(segments[:3])
 
 
 def describe(label, resources):
     members, raw_bytes, image_count, manifest_bytes = [], 0, 0, 0
     fingerprint = hashlib.sha256()
+    resident_max = 0
     for resource in resources:
         require(isinstance(resource, dict), 'invalid-resource')
         path, digest, origin = (resource.get(k) for k in ('art_path', 'source_sha256',
@@ -121,6 +147,11 @@ def describe(label, resources):
                       scale=2, frames=[])
         fingerprint.update(encode([header, origin, palettes]) + b'\n')
         frame_bytes = 0
+        # hd_source_prepare + group_charge at the live v1 reader. Its largest
+        # supported layout is 440-byte HdSource, 80-byte HdGroup and 28/16
+        # bytes of geometry/image metadata per stored frame. One complete
+        # palette is charged, not all palettes and not just the pixels.
+        resident = 520 + 44 * len(frames)
         for index, frame in enumerate(frames):
             require(isinstance(frame, dict) and frame.keys() == FRAME_FIELDS,
                     'invalid-frame-metadata')
@@ -131,19 +162,22 @@ def describe(label, resources):
                     'image-shape-limit')
             require(pair(anchor, -(1 << 31), (1 << 31) - 1)
                     and pair(offset, -(1 << 31), (1 << 31) - 1), 'invalid-frame-geometry')
-            raw_bytes += 16 * size[0] * size[1] * len(palettes)
+            rgba_bytes = 16 * size[0] * size[1]
+            raw_bytes += rgba_bytes * len(palettes)
+            resident += rgba_bytes
             # Rotation and palette are single digits. Charge decimal image ordinals
             # after placement, since H8 numbers them across all members of the family.
             frame_bytes += (EMPTY_FRAME + FRAME_FILE_BYTES + len(str(f)) - 1
                             + sum(len(str(a)) + len(str(b)) + 1
                                   for a, b in (size, anchor, offset)))
             fingerprint.update(encode([r, f, size, anchor, offset]) + b'\n')
+        resident_max = max(resident_max, resident)
         images = len(frames) * len(palettes)
         image_count += images
         manifest_bytes += len(encode(header)) + frame_bytes * len(palettes) + images - 1
         members.append([path, digest + '@' + origin])
     return Group(label, members, fingerprint.hexdigest(), image_count, raw_bytes,
-                 manifest_bytes + len(members) - 1, len(encode(members)) - 2)
+                 manifest_bytes + len(members) - 1, len(encode(members)) - 2, resident_max)
 
 
 @dataclass
@@ -224,7 +258,11 @@ def catalogue(stream):
 
 def plan(stream, limits):
     result, exclusions, seen_groups, seen_paths = [], [], set(), set()
-    part, total_resources = Part(), 0
+    # Keep compact validated summaries for the family exclusion prepass. Raw
+    # JSON frame arrays are discarded immediately; stdin still needs one pass.
+    candidates, blocked_families = [], set()
+    ambiguous_family = False
+    total_resources = 0
 
     def exceeded(sizes):
         return [name for name, maximum in limits.items() if sizes[name] > maximum]
@@ -237,7 +275,7 @@ def plan(stream, limits):
         if 'exclude' in row:
             if not bounded_token(row['exclude'], REASON, 64):
                 raise CatalogueError(f'line {line}: invalid-exclusion-reason')
-            exclusions.append(dict(group=label, reason=row['exclude']))
+            candidates.append((label, None, set(), False, dict(group=label, reason=row['exclude'])))
             continue
         resources = row['resources']
         if not isinstance(resources, list) or not resources:
@@ -245,24 +283,81 @@ def plan(stream, limits):
         total_resources += len(resources)
         if total_resources > MAX_CATALOGUE:
             raise CatalogueError(f'line {line}: catalogue-member-limit')
+        families = set()
         for resource in resources:
             path = resource.get('art_path') if isinstance(resource, dict) else None
             if bounded_token(path, ART, MAX_SCAN_ART):
                 if path in seen_paths:
                     raise CatalogueError(f'line {line}: duplicate-canonical-art')
                 seen_paths.add(path)
+            try:
+                family = creature_family(path)
+                if family:
+                    families.add(family)
+            except GroupError:
+                # Ambiguous actor metadata must not allow a half-HD creature.
+                # Preserve legacy behavior if no resident-share exclusion
+                # requires a family policy in this catalogue.
+                ambiguous_family = True
         if len(resources) > limits['members']:
-            exclusions.append(dict(group=label, reason='group-over-limit',
-                                   limits_exceeded=['members']))
+            candidates.append((label, None, families, False, dict(group=label, reason='group-over-limit',
+                                                                  limits_exceeded=['members'])))
             continue
         try:
             group = describe(label, resources)
         except GroupError as error:
-            exclusions.append(dict(group=label, reason=str(error)))
+            candidates.append((label, None, families, False, dict(group=label, reason=str(error))))
             continue
         over = exceeded(Part().append_sizes(group))
         if over:
-            exclusions.append(dict(group=label, reason='group-over-limit', limits_exceeded=over))
+            # Classify resident overflow independently of other exceeded caps.
+            # A high image count can never hide a creature's budget refusal
+            # and accidentally admit its sibling animations. Tightened
+            # aggregate policies retain their legacy behavior.
+            singleton_candidate = (limits['decoded_bytes'] == MAX_DECODED
+                                   and group.decoded_bytes > MAX_DECODED and len(group.members) == 1)
+            if singleton_candidate and group.resident_max > MAX_RESIDENT_SHARE:
+                blocked_families.update(families)
+                # If the rejected singleton itself has an ambiguous actor
+                # path we cannot determine the family to hold Classic.
+                path = group.members[0][0]
+                try:
+                    creature_family(path)
+                except GroupError:
+                    raise CatalogueError('ambiguous-creature-family') from None
+                candidates.append((label, None, families, False,
+                                   dict(group=label, reason='unit-over-resident-share')))
+            elif singleton_candidate and over == ['decoded_bytes']:
+                candidates.append((label, group, families, True, None))
+            else:
+                candidates.append((label, None, families, False, dict(group=label, reason='group-over-limit',
+                                                                      limits_exceeded=over)))
+            continue
+        candidates.append((label, group, families, False, None))
+    if not seen_groups:
+        raise CatalogueError('empty-catalogue')
+    if blocked_families and ambiguous_family:
+        raise CatalogueError('ambiguous-creature-family')
+
+    part = Part()
+    for label, group, families, solo, exclusion in candidates:
+        if exclusion:
+            exclusions.append(exclusion)
+            continue
+        if families & blocked_families:
+            exclusions.append(dict(group=label, reason='creature-family-over-resident-share'))
+            continue
+        if solo:
+            # Emit at the original position, never coalesce or split this ART
+            # (including all of its native palettes) with another group.
+            if part.members:
+                result.append(part.as_record())
+                part = Part()
+            part.append(group, part.append_sizes(group))
+            record = part.as_record()
+            record['resident_share_bytes'] = group.resident_max
+            result.append(record)
+            part = Part()
             continue
         sizes = part.append_sizes(group)
         if exceeded(sizes):
@@ -270,8 +365,6 @@ def plan(stream, limits):
             part = Part()
             sizes = part.append_sizes(group)
         part.append(group, sizes)
-    if not seen_groups:
-        raise CatalogueError('empty-catalogue')
     if part.members:
         result.append(part.as_record())
     return dict(schema_version=1, status='planned', limits=limits, parts=result,

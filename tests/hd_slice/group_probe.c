@@ -28,19 +28,29 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 #include "sequence_probe.inc"
 
 #include "budget_probe.inc"
+#include "resident_share_probe.inc"
 
 /* The prepared pack also uses CHECK from static_probe.inc. */
 #include "prepared_probe.inc"
+
+/* A3a reuses the prepared pixel oracle. */
+#include "a3a_probe.inc"
 #ifdef ARC_HD_SLICE
 #include "ambient_probe.inc"
 #endif
-int main(int argc, char **argv) {
+int main(int argc, char** argv)
+{
+    if (argc == 4 && !strcmp(argv[1], "a3a-roots"))
+        return a3a_roots(argv[2], argv[3]);
+    if (argc == 5 && !strcmp(argv[1], "a3a-active"))
+        return a3a_active(argv[2], argv[3], argv[4]);
     if (argc == 2 && !strcmp(argv[1], "prepared"))
         return prepared_probe();
 #ifdef ARC_HD_SLICE
     if (argc == 2 && !strcmp(argv[1], "ambient")) return ambient_test();
 #endif
     if (argc == 2) return family(argv[1]);
+    if (argc == 3 && !strcmp(argv[1], "resident-share")) return resident_share_probe(argv[2]);
     if (argc == 3 && !strcmp(argv[1],"store")) return store_smoke(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "sequence")) {
         if (!strcmp(argv[2], "budget-live")) return sequence_live_budget();

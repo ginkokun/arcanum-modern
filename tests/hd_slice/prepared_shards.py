@@ -1,5 +1,7 @@
 """Metadata-only CLI tests for the bounded prepared-shard planner."""
 import hashlib
+import io
+import runpy
 import json
 from pathlib import Path
 import resource
@@ -80,6 +82,16 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(plan['exclusions'], [dict(group='too-many-members', reason='group-over-limit',
                                                   limits_exceeded=['members'])])
 
+    def test_ordinary_plan_is_byte_identical_to_pinned_old_planner(self):
+        rows = [group('before', art('one', frames=3), art('two', 8, 3, (0, 3))),
+                group('boundary', art('max-decoded', frames=4, size=(1024, 1024))),
+                group('after', art('three', frames=2)), dict(group='known-exclusion', exclude='unsupported-timing')]
+        raw = b''.join(encoded(row) + b'\n' for row in rows)
+        result = subprocess.run([sys.executable, '-B', PLANNER, '-'], input=raw, capture_output=True, check=True)
+        # Deterministic output SHA256 recorded by bb32ea4d for this exact input.
+        self.assertEqual(hashlib.sha256(result.stdout).hexdigest(),
+                         'b1c21ea926416f97d11e1f97e479abeaf69d51ccd8985ad4c6a61e4ba62c5d65')
+
     def test_exact_metadata_and_order(self):
         rows = [group('pair', art('still'), art('walk', 8, 8, (0, 3))),
                 group('single', art('other', 1, 23))]
@@ -140,9 +152,117 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual([e['reason'] for e in plan['exclusions']],
                          ['incomplete-frames', 'invalid-frame-order', 'invalid-source-origin',
                           'outside-v1-path', 'image-shape-limit', 'group-over-limit',
-                          'group-over-limit', 'unsupported-timing'])
+                          'unit-over-resident-share', 'unsupported-timing'])
         self.assertEqual(plan['exclusions'][-3]['limits_exceeded'], ['images'])
-        self.assertEqual(plan['exclusions'][-2]['limits_exceeded'], ['decoded_bytes'])
+        self.assertNotIn('limits_exceeded', plan['exclusions'][-2])
+
+    def test_oversized_singleton_resident_share_and_order(self):
+        # For N=6, 520 + 44*N = 784; the remaining charge is exactly
+        # 16*4,194,255. Three legal 1024² frames plus these three complete
+        # geometries make one palette exactly 64 MiB resident.
+        edge = art('edge', frames=6, palettes=(0, 2, 3))
+        for frame, size in zip(edge['frames'], ((1024, 1024),)*3 +
+                               ((1024, 1023), (487, 2), (1, 1)), strict=True):
+            frame['logical_size'] = list(size)
+        above = art('above', frames=6, palettes=(0, 2, 3))
+        for target, original in zip(above['frames'], edge['frames'], strict=True):
+            target['logical_size'] = original['logical_size'].copy()
+        above['frames'][-1]['logical_size'][0] += 1  # +16 RGBA bytes, smallest step for this geometry
+        below = art('below', frames=6, palettes=(0, 2))
+        for target, original in zip(below['frames'], edge['frames'], strict=True):
+            target['logical_size'] = original['logical_size'].copy()
+        below['frames'][4]['logical_size'][0] -= 1
+        rows = [group('first', art('ordinary1')), group('edge', edge),
+                group('above', above), group('below', below),
+                group('end', art('ordinary2'))]
+        plan = self.invoke(rows)
+        self.assertEqual(plan, self.invoke(rows))
+        self.assertEqual([p['groups'] for p in plan['parts']], [['first'], ['edge'], ['below'], ['end']])
+        normal, edge_part, below_part, last = plan['parts']
+        self.assertEqual(edge_part['resident_share_bytes'], 64 << 20)
+        self.assertEqual(below_part['resident_share_bytes'], (64 << 20) - 32)
+        self.assertEqual(edge_part['images'], 18)
+        self.assertEqual(edge_part['members'], 1)
+        self.assertEqual(edge_part['manifest_bytes'], len(reference_manifest(rows[1:2])))
+        self.assertEqual(edge_part['decoded_bytes'], ((64 << 20) - 784)*3)
+        self.assertEqual(plan['exclusions'], [dict(group='above', reason='unit-over-resident-share')])
+        # Geometry advances in multiples of four / sixteen bytes. Lower only
+        # the test-time resident threshold by one byte to exercise exact +1.
+        planner = runpy.run_path(PLANNER)
+        policy = planner['plan']
+        policy.__globals__['MAX_RESIDENT_SHARE'] = (64 << 20) - 1
+        self.assertEqual(policy(io.BytesIO(encoded(rows[1])+b'\n'), plan['limits'])['exclusions'],
+                         [dict(group='edge', reason='unit-over-resident-share')])
+        self.assertNotIn('resident_share_bytes', normal)
+        self.assertNotIn('resident_share_bytes', last)
+        tighter = self.invoke(rows, '--max-decoded-bytes', str((64 << 20)-1))
+        self.assertEqual([p['groups'] for p in tighter['parts']], [['first', 'end']])
+        self.assertTrue(all(x['reason'] == 'group-over-limit' for x in tighter['exclusions']))
+        multi = self.invoke([group('multi', edge, art('second-art'))])
+        self.assertEqual(multi['exclusions'], [dict(group='multi', reason='group-over-limit',
+                                                   limits_exceeded=['decoded_bytes'])])
+        # Missing/duplicated palette/frame never receives the exception.
+        partial = json.loads(json.dumps(edge))
+        partial['frames'].pop()
+        self.assertEqual(self.invoke([group('partial', partial)])['exclusions'][0]['reason'], 'incomplete-frames')
+        palette = json.loads(json.dumps(edge)); palette['palettes'] = [0, 2, 2]
+        self.assertEqual(self.invoke([group('duplicate-palette', palette)])['exclusions'][0]['reason'], 'invalid-palette-slots')
+
+    def test_family_consistency_prepass_includes_all_equipment_and_animations(self):
+        def actor(label, directory, suffix, **kw):
+            record = art(label, **kw)
+            record['art_path'] = f'art/unique_npc/{directory}/{directory}{suffix}.art'
+            record['path_sha256'] = hashlib.sha256(record['art_path'].encode()).hexdigest()
+            return record
+        blocked = actor('bad', 'synthetic', 'xaa', frames=5, size=(1024, 1024))
+        first = actor('first', 'synthetic', 'sbb')
+        second = actor('second', 'synthetic', 'xcc', frames=2)
+        unaffected = actor('other', 'different', 'xaa')
+        rows = [group('before', first), group('different', unaffected), group('blocked', blocked),
+                group('after', second)]
+        plan = self.invoke(rows)
+        self.assertEqual([p['groups'] for p in plan['parts']], [['different']])
+        self.assertEqual(plan['exclusions'], [dict(group='before', reason='creature-family-over-resident-share'),
+                                             dict(group='blocked', reason='unit-over-resident-share'),
+                                             dict(group='after', reason='creature-family-over-resident-share')])
+        # Same folder name in a different ART category is not the same model.
+        other_category = json.loads(json.dumps(unaffected))
+        other_category['art_path'] = 'art/monster/synthetic/syntheticxxxxx.art'
+        other_category['path_sha256'] = hashlib.sha256(other_category['art_path'].encode()).hexdigest()
+        self.assertEqual(self.invoke(rows+[group('other-category', other_category)])['totals']['admitted'], 2)
+        # The classifier never guesses an identity from a malformed actor path.
+        malformed = actor('malformed', 'synthetic', 'xx')
+        self.assertEqual(self.invoke(rows+[group('ambiguous', malformed)], status=2)['reason'],
+                         'ambiguous-creature-family')
+
+        # Combined overflow: 1,025 native frames × four palettes exceeds the
+        # image cap as well as decoded bytes. The share refusal must still
+        # block sibling animations; a resident-valid multi-cap row remains
+        # excluded, but does not claim that budget reason.
+        many = actor('many', 'synthetic', 'xaa', frames=1025, palettes=(0, 1, 2, 3), size=(1, 1))
+        for f in many['frames'][:5]:
+            f['logical_size'] = [1024, 1024]
+        combined = [group('earlier', first), group('multi-cap', many), group('later', second)]
+        rejected = self.invoke(combined)
+        self.assertEqual(rejected['parts'], [])
+        self.assertEqual(rejected['exclusions'], [dict(group='earlier', reason='creature-family-over-resident-share'),
+                                                 dict(group='multi-cap', reason='unit-over-resident-share'),
+                                                 dict(group='later', reason='creature-family-over-resident-share')])
+        many['frames'][4]['logical_size'] = [1, 1]
+        many['frames'][3]['logical_size'] = [1, 1]
+        many['frames'][2]['logical_size'] = [1, 1]
+        both = self.invoke(combined)
+        self.assertEqual([p['groups'] for p in both['parts']], [['earlier', 'later']])
+        self.assertEqual(both['exclusions'], [dict(group='multi-cap', reason='group-over-limit',
+                                                 limits_exceeded=['images', 'decoded_bytes'])])
+        # The stricter caller-specified aggregate cap remains a cap and does
+        # not invoke the default singleton or family-consistency exception.
+        many['frames'][2]['logical_size'] = [1024, 1024]
+        many['frames'][3]['logical_size'] = [1024, 1024]
+        many['frames'][4]['logical_size'] = [1024, 1024]
+        tight = self.invoke(combined, '--max-decoded-bytes', str((64 << 20)-1))
+        self.assertEqual([p['groups'] for p in tight['parts']], [['earlier', 'later']])
+        self.assertEqual(tight['exclusions'][0]['reason'], 'group-over-limit')
 
     def test_default_palette_is_required_without_synthesis(self):
         admitted = [group('default', art('default')), group('sparse', art('sparse', palettes=(0, 2)))]

@@ -25,7 +25,7 @@ STATIC = 'art/catalogue-static.art'
 HEX64 = re.compile(r'[a-f0-9]{64}')
 
 
-def write_static(install, root):
+def write_static(install, root, color=(31, 64, 201, 255)):
     source = install/'data'/STATIC
     pixels = bytes((0, 1, 2, 2, 1, 0, 0, 2, 1))
     header = [1, 12, 8, 1, 0, 0, 0, 0, 1] + [0]*8 + [9]*8 + [0]*8
@@ -38,7 +38,7 @@ def write_static(install, root):
 
     img = root/STATIC/'rgba/p0/r0/0000.png'
     img.parent.mkdir(parents=True)
-    pixels = b''.join(b'\0' + bytes((31, 64, 201, 255))*6 for _ in range(6))
+    pixels = b''.join(b'\0' + bytes(color)*6 for _ in range(6))
     img.write_bytes(b'\x89PNG\r\n\x1a\n' +
                     chunk(b'IHDR', struct.pack('>2I5B', 6, 6, 8, 6, 0, 0, 0)) +
                     chunk(b'IDAT', zlib.compress(pixels)) + chunk(b'IEND', b''))
