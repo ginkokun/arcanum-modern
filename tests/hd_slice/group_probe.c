@@ -31,10 +31,18 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 
 /* The prepared pack also uses CHECK from static_probe.inc. */
 #include "prepared_probe.inc"
+
+/* A3a reuses the prepared pixel oracle. */
+#include "a3a_probe.inc"
 #ifdef ARC_HD_SLICE
 #include "ambient_probe.inc"
 #endif
-int main(int argc, char **argv) {
+int main(int argc, char** argv)
+{
+    if (argc == 4 && !strcmp(argv[1], "a3a-roots"))
+        return a3a_roots(argv[2], argv[3]);
+    if (argc == 5 && !strcmp(argv[1], "a3a-active"))
+        return a3a_active(argv[2], argv[3], argv[4]);
     if (argc == 2 && !strcmp(argv[1], "prepared"))
         return prepared_probe();
 #ifdef ARC_HD_SLICE

@@ -1,3 +1,24 @@
+/* Verify pixels sampled from the native group, rather than a manifest declaration. */
+static unsigned prepared_animation_pixels(HdGroup* group, int p)
+{
+    unsigned sampled = 0;
+    for (int d = 0; d < 8; ++d) {
+        for (int f = 0; f < 2; ++f) {
+            const HdImage* image = hd_group_frame(group, d, f);
+            CHECK(image && image->w == 2 * (3 + d % 2) && image->h == 2 * (2 + f));
+            for (int y = 0; y < image->h; ++y) {
+                for (int x = 0; x < image->w; ++x) {
+                    const unsigned char* rgba = image->rgba + 4 * (y * image->w + x);
+                    CHECK(rgba[0] == 1 + 16 * p + 2 * d + f && rgba[1] == x + 1
+                        && rgba[2] == y + 3 && rgba[3] == (x + y == 0 ? 0 : 128 + x + y));
+                }
+            }
+            ++sampled;
+        }
+    }
+    return sampled;
+}
+
 /* Only the disposable authored source and private store made by prepared.py. */
 static int prepared_probe(void)
 {
@@ -13,19 +34,7 @@ static int prepared_probe(void)
         CHECK(!tig_art_anim_data(id, &anim) && anim.num_frames == 2 && anim.fps == 13 && anim.action_frame == 2);
         HdGroup* group = tig_art_hd_begin(id, p);
         CHECK(group);
-        for (int d = 0; d < 8; ++d) {
-            for (int f = 0; f < 2; ++f) {
-                const HdImage* image = hd_group_frame(group, d, f);
-                CHECK(image && image->w == 2 * (3 + d % 2) && image->h == 2 * (2 + f));
-                for (int y = 0; y < image->h; ++y) {
-                    for (int x = 0; x < image->w; ++x) {
-                        const unsigned char* rgba = image->rgba + 4 * (y * image->w + x);
-                        CHECK(rgba[0] == 1 + 16 * p + 2 * d + f && rgba[1] == x + 1
-                            && rgba[2] == y + 3 && rgba[3] == (x + y == 0 ? 0 : 128 + x + y));
-                    }
-                }
-            }
-        }
+        CHECK(prepared_animation_pixels(group, p) == 16);
         hd_group_release(group);
     }
     CHECK(!hd_live_failed());
