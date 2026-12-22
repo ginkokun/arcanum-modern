@@ -2,9 +2,9 @@
 // clang-format off
 enum {KB_INVENTORY,KB_JOURNAL,KB_CHARACTER,KB_MAP,KB_SPELLS,KB_SKILLS,
     KB_SCHEMATICS,KB_REST,KB_STEALTH,KB_STEAL,KB_END,
-    KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,KB_COMBAT,KB_SORT,KB_LAST,KB_MODE,
+    KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,KB_COMBAT,KB_SORT,KB_LAST,KB_MODE,KB_HUD,
 #ifdef ARC_HD_SLICE
-    /* Not a numbered slot: keys.ini stores it as classic_hd=. Slot 18 is KB_MODE. */
+    /* Not a numbered slot: keys.ini stores it as classic_hd=. Slots 18 and 19 are KB_MODE and KB_HUD. */
     KB_GRAPHICS,
 #endif
     KB_COUNT};
@@ -18,23 +18,36 @@ static int key_binding[KB_COUNT];
 /* Original shortcuts, with A/S/W moved to leave physical WASD available. */
 static const int key_defaults[KB_COUNT]={SDL_SCANCODE_I,SDL_SCANCODE_L,SDL_SCANCODE_C,SDL_SCANCODE_G,
     SDL_SCANCODE_M,SDL_SCANCODE_K,SDL_SCANCODE_T,SDL_SCANCODE_H,SDL_SCANCODE_H|KEY_SHIFT,SDL_SCANCODE_P,
-    SDL_SCANCODE_E,SDL_SCANCODE_W,SDL_SCANCODE_A,SDL_SCANCODE_S,SDL_SCANCODE_D,SDL_SCANCODE_R,KEY_MOUSE|SDL_BUTTON_MIDDLE,SDL_SCANCODE_A|KEY_SHIFT,SDL_SCANCODE_SPACE};
+    SDL_SCANCODE_E,SDL_SCANCODE_W,SDL_SCANCODE_A,SDL_SCANCODE_S,SDL_SCANCODE_D,SDL_SCANCODE_R,KEY_MOUSE|SDL_BUTTON_MIDDLE,SDL_SCANCODE_A|KEY_SHIFT,SDL_SCANCODE_SPACE,
+    SDL_SCANCODE_U};
 static const int key_legacy_defaults[]={SDL_SCANCODE_I,SDL_SCANCODE_J,SDL_SCANCODE_C,SDL_SCANCODE_G,
     SDL_SCANCODE_M,SDL_SCANCODE_K,SDL_SCANCODE_T,SDL_SCANCODE_R,SDL_SCANCODE_H,SDL_SCANCODE_P,
     SDL_SCANCODE_E,SDL_SCANCODE_W,SDL_SCANCODE_A,SDL_SCANCODE_S,SDL_SCANCODE_D,SDL_SCANCODE_SPACE|KEY_SHIFT,KEY_MOUSE|SDL_BUTTON_MIDDLE};
 /* Display order is independent of the persisted binding IDs. */
-enum {KEY_ROWS_PER_PAGE=10};
+enum {
+    KEY_ROWS_PER_PAGE = 10,
+    KEY_BINDING_ACTION_BASE = 480,
+    KEY_NATIVE_MENU_ACTION_BASE = 500,
+#ifdef ARC_HD_SLICE
+    KEY_NUMBERED_COUNT = KB_GRAPHICS,
+    // Use the free action between the keyboard/gamepad tabs and pad options.
+    KEY_GRAPHICS_BINDING_ACTION = 462,
+#else
+    KEY_NUMBERED_COUNT = KB_COUNT,
+#endif
+};
+_Static_assert(KEY_BINDING_ACTION_BASE + KEY_NUMBERED_COUNT <= KEY_NATIVE_MENU_ACTION_BASE,
+    "Keyboard binding actions must not overlap native menu buttons");
 // clang-format off
 static const int key_display_order[KB_COUNT]={KB_INVENTORY,KB_SORT,KB_JOURNAL,KB_CHARACTER,
     KB_MAP,KB_SPELLS,KB_SKILLS,KB_SCHEMATICS,KB_REST,KB_STEALTH,KB_STEAL,KB_END,
-    KB_COMBAT,KB_MODE,KB_LAST,KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,
+    KB_COMBAT,KB_MODE,KB_LAST,KB_HUD,KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,
 #ifdef ARC_HD_SLICE
     KB_GRAPHICS,
 #endif
 };
 // clang-format on
 static int key_edit=-1,key_page,key_mouse_capture;
-static bool key_gamepad;
 static char key_status[256];
 static const char* tr(const char* fr,const char* en)
 {return modern_ui_translate(fr,en);}
@@ -56,6 +69,7 @@ static const char* key_label(int i)
         return modes;
     }
     if(i==KB_LAST)return tr("Dernier raccourci actif","Last active shortcut");
+    if(i==KB_HUD)return tr("Afficher / masquer l’interface","Show / hide HUD");
     if(i==KB_SORT)return tr("Trier l’inventaire","Sort inventory");
     if(i==KB_COMBAT)return game_text(modern_intgame_text(1002));
     if(i<8)return game_text(modern_intgame_text(labels[i]));
@@ -109,7 +123,7 @@ static void key_save(void)
 {
     FILE* f=fopen("modern-ui/keys.ini.tmp","w");if(!f)return;
     fprintf(f,"version=2\n");
-    for(int i=0;i<=KB_MODE;i++)fprintf(f,"%d=%d\n",i,key_binding[i]);
+    for(int i=0;i<=KB_HUD;i++)fprintf(f,"%d=%d\n",i,key_binding[i]);
 #ifdef ARC_HD_SLICE
     fprintf(f,CLASSIC_HD_KEY "=%d\n",key_binding[KB_GRAPHICS]);
 #endif
@@ -187,7 +201,7 @@ static void key_load(void)
         } else if(key_read_graphics(line,&k)) {
             next[KB_GRAPHICS]=k;loaded[KB_GRAPHICS]=true;
 #endif
-        } else if(sscanf(line,"%d=%d",&i,&k)==2 && i>=0 && i<=KB_MODE && (!k || key_allowed(k))
+        } else if(sscanf(line,"%d=%d",&i,&k)==2 && i>=0 && i<=KB_HUD && (!k || key_allowed(k))
             && (!(k&KEY_MOUSE) || i==KB_SORT)) {next[i]=k;loaded[i]=true;if(i==KB_SORT)sort_loaded=true;}
     }
     fclose(f);
@@ -209,11 +223,18 @@ static void key_load(void)
     }
     for(int id=KB_LAST;id<KB_COUNT;id++)if(!loaded[id])
         for(i=0;i<id;i++)if(next[i]==next[id])next[id]=0;
-    for(i=0;i<=KB_MODE;i++)for(int j=0;j<i;j++)if(next[i] && next[i]==next[j]) {
+#ifdef ARC_HD_SLICE
+    // A new HUD default cannot take over an already configured HD shortcut.
+    if(!loaded[KB_HUD] && loaded[KB_GRAPHICS] && next[KB_HUD]==next[KB_GRAPHICS])
+        next[KB_HUD]=0;
+#endif
+    for(i=0;i<=KB_HUD;i++)for(int j=0;j<i;j++)if(next[i] && next[i]==next[j]) {
 #ifdef ARC_HD_SLICE
         // Reject the numbered map, not a separately valid named choice.
-        if(loaded[KB_GRAPHICS])
+        if(loaded[KB_GRAPHICS]) {
+            if(!loaded[KB_HUD] && key_binding[KB_HUD]==next[KB_GRAPHICS])key_binding[KB_HUD]=0;
             key_binding[KB_GRAPHICS]=key_graphics_without_conflict(next[KB_GRAPHICS],key_binding);
+        }
 #endif
         return;
     }
@@ -259,6 +280,24 @@ static bool key_options_event(SDL_Event* event)
     }
     return event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP || event->type==SDL_EVENT_TEXT_INPUT;
 }
+static int key_binding_action(int binding)
+{
+#ifdef ARC_HD_SLICE
+    if (binding == KB_GRAPHICS) return KEY_GRAPHICS_BINDING_ACTION;
+#endif
+    return KEY_BINDING_ACTION_BASE + binding;
+}
+
+static int key_action_binding(int action)
+{
+#ifdef ARC_HD_SLICE
+    if (action == KEY_GRAPHICS_BINDING_ACTION) return KB_GRAPHICS;
+#endif
+    if (action >= KEY_BINDING_ACTION_BASE && action < KEY_BINDING_ACTION_BASE + KEY_NUMBERED_COUNT)
+        return action - KEY_BINDING_ACTION_BASE;
+    return -1;
+}
+
 static void draw_key_options(float x,float y,float w)
 {
     int pages=(KB_COUNT+KEY_ROWS_PER_PAGE-1)/KEY_ROWS_PER_PAGE;
@@ -271,8 +310,8 @@ static void draw_key_options(float x,float y,float w)
         int i=key_display_order[index];
         float yy=y+190+row*40;
         option_row(x,yy,w,key_label(i),true);
-        option_button((SDL_FRect){x+option_label_width(w),yy+2,228,36},480+i,
-            key_edit==i?tr("Appuyez sur une touche","Press a key"):key_name(i),key_edit==i,true);
+        option_button((SDL_FRect) { x + option_label_width(w), yy + 2, 228, 36 }, key_binding_action(i),
+            key_edit == i ? tr("Appuyez sur une touche", "Press a key") : key_name(i), key_edit == i, true);
     }
     const char* hint=key_edit>=0?tr("Échap annule. Retour arrière efface le raccourci.","Escape cancels. Backspace clears the binding."):
         tr("Sélectionnez une touche pour modifier son affectation.","Select a key to change its binding.");
@@ -292,7 +331,12 @@ static bool key_options_action(int action)
     if(options_tab!=3)return false;
     if(action==460 || action==461){key_gamepad=action==461;key_edit=-1;return true;}
     if(key_gamepad && pad_options_action(action))return true;
-    if(action>=480 && action<480+KB_COUNT){key_edit=action-480;key_status[0]=0;return true;}
+    int binding = key_action_binding(action);
+    if (binding >= 0) {
+        key_edit = binding;
+        key_status[0] = 0;
+        return true;
+    }
     if(action==419 || action==420){
         int next=key_page+(action==419?-1:1);
         if(next>=0 && next*KEY_ROWS_PER_PAGE<KB_COUNT)key_page=next;
