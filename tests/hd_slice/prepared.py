@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import struct
 import subprocess
 import sys
@@ -441,6 +442,124 @@ def deflate(root, builder, probe=None):
           + ('' if probe else ' (native load not checked)'))
 
 
+def conflicts(root, builder):
+    """A reserved path with another spelling or type stops build and uninstall before any change."""
+    install, spec, frames, _ = fixture(root)
+    clean = root / 'store'
+
+    def run(op, store, *args):
+        return subprocess.run([sys.executable, '-I', '-B', builder, op, store, *args],
+                              capture_output=True, text=True, timeout=30)
+
+    def make(op, store, recipe='prepared-deflate'):
+        p = run(op, store, install, 'Arcanum', recipe, spec, frames, '--owned-local')
+        assert p.returncode == 0, p.stderr
+        return p.stdout.strip()
+
+    def snapshot(directory):
+        found = {}
+        for base, folders, files in os.walk(directory):
+            for name in folders + files:
+                path = Path(base) / name
+                found[str(path.relative_to(directory))] = (
+                    ('link', os.readlink(path)) if path.is_symlink() else
+                    'folder' if path.is_dir() else path.read_bytes())
+        return found
+
+    def respell(path):
+        path.rename(path.with_name('respell'))
+        path.with_name('respell').rename(path.with_name(path.name.upper()))
+        return path.with_name(path.name.upper())
+
+    def folder_at(path):
+        path.unlink(missing_ok=True)
+        path.mkdir()
+        (path/'user.txt').write_bytes(b'mine')
+
+    def link(path):
+        moved = root / f'aside-{len(list(root.iterdir()))}'
+        path.rename(moved)
+        path.symlink_to(moved, target_is_directory=moved.is_dir())
+
+    version = make('build', clean)
+    probe = root / 'case'
+    probe.touch()
+    sensitive = not (root / 'CASE').exists()
+    cases = {
+        'unit spelling': lambda s, p: (respell(p/'images/u1')/'16.png').write_bytes(b'sentinel'),
+        'image spelling': lambda s, p: respell(p/'images/u1/16.png').write_bytes(b'sentinel'),
+        'images spelling': lambda s, p: respell(p/'images'),
+        'manifest spelling': lambda s, p: respell(p/'manifest.json'),
+        'version spelling': lambda s, p: respell(p),
+        'image folder': lambda s, p: folder_at(p/'images/u1/16.png'),
+        'manifest folder': lambda s, p: folder_at(p/'manifest.json'),
+        'scratch folder': lambda s, p: folder_at(s/'.arc-hd-txn'),
+        'image link': lambda s, p: link(p/'images/u1/16.png'),
+        'unit link': lambda s, p: link(p/'images/u1'),
+        'images link': lambda s, p: link(p/'images'),
+        'manifest link': lambda s, p: link(p/'manifest.json'),
+        'version link': lambda s, p: link(p),
+        'unit file': lambda s, p: (link(p/'images/u1'), (p/'images/u1').unlink(),
+                                   (p/'images/u1').write_bytes(b'mine')),
+    }
+    if sensitive:
+        cases['second unit spelling'] = lambda s, p: folder_at(p/'images/U1')
+    for number, (label, damage) in enumerate(cases.items()):
+        for selected in (False, True):
+            store = root / f'conflict-{number}-{selected}'
+            shutil.copytree(clean, store)
+            if selected:
+                assert make('activate', store) == version
+            # Repairable damage in the first group folder must stay as it is too.
+            (store/version/'images/u0/0.png').write_bytes(b'corrupt')
+            damage(store, store/version)
+            before = snapshot(store)
+            outside = snapshot(root/'frames')
+            for op, args in (('build', (install, 'Arcanum', 'prepared-deflate', spec, frames, '--owned-local')),
+                             ('uninstall', (version,))):
+                p = run(op, store, *args)
+                assert snapshot(store) == before, (label, op, 'changed the store')
+                assert p.returncode == 1 and ('conflicting spelling' in p.stderr or 'unexpected type' in p.stderr), (
+                    label, op, p.stderr)
+            assert snapshot(root/'frames') == outside
+            shutil.rmtree(store)
+
+    # Unrelated names stay; absent files, folders or the whole version are what an interrupted build leaves.
+    pack = clean/version
+    (pack/'images/u1/16.png').unlink()
+    (pack/'manifest.json').unlink()
+    (pack/'images/u9').mkdir()
+    (pack/'images/u9/user.png').write_bytes(b'mine')
+    (pack/'notes.txt').write_bytes(b'mine')
+    assert run('uninstall', clean, version).returncode == 0
+    assert snapshot(pack) == {'images': 'folder', 'images/u9': 'folder',
+                              'images/u9/user.png': b'mine', 'notes.txt': b'mine'}
+    bare = root / 'bare'
+    assert make('build', bare) == version
+    shutil.rmtree(bare/version)
+    assert run('uninstall', bare, version).returncode == 0
+    assert snapshot(bare) == {'.arc-hd-store': b'', 'active': b'[]'}
+
+    # A flat prepared-deflate pack from before the unit folders has no units in its receipt.
+    make('build', bare)
+    target = json.loads((bare/(version+'.json')).read_bytes())['target']
+    del target['units']
+    encoded = lambda value: json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+    flat = hashlib.sha256(encoded(target)).hexdigest()
+    (bare/flat/'images').mkdir(parents=True)
+    (bare/(flat+'.json')).write_bytes(encoded(dict(target=target, hashes={})))
+    (bare/'active').write_bytes(encoded([flat, version]))
+    (key, count), = target['groups']
+    for i in range(count):
+        (bare/flat/f'images/{key}_{i}.png').write_bytes(b'old')
+    (bare/flat/'images/user.png').write_bytes(b'mine')
+    assert run('uninstall', bare, flat).returncode == 0
+    assert snapshot(bare/flat) == {'images': 'folder', 'images/user.png': b'mine'}
+    assert json.loads((bare/'active').read_bytes()) == [] and make('verify', bare) == version
+    print(f'PASS: {len(cases)} conflicting paths refused without a change; interrupted and flat packs uninstall '
+          f'(case-{"" if sensitive else "in"}sensitive file system)')
+
+
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == '--trace':
         traced_build(*sys.argv[2:])
@@ -451,3 +570,4 @@ if __name__ == '__main__':
             smoke(Path(tmp)/'smoke', builder, probe)
             resume(Path(tmp)/'resume', builder)
             deflate(Path(tmp)/'deflate', builder, probe)
+            conflicts(Path(tmp)/'conflicts', builder)

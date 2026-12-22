@@ -1,5 +1,5 @@
 """Offline pilot only. Python 3.10+ on Linux/macOS or the Windows kit, beside the built arc-hd and reader."""
-import ctypes, functools, hashlib, json, os, re, shutil, struct, subprocess, sys, zlib
+import ctypes, functools, hashlib, json, os, re, shutil, stat, struct, subprocess, sys, zlib
 from pathlib import Path
 
 if os.name == 'nt':
@@ -273,6 +273,44 @@ def folder(path, create):
     if create: path.mkdir(mode=0o700, exist_ok=True)
     check(not path.is_symlink() and path.is_dir(), path)
 
+def preflight(store, version, target, loader=True):
+    """Refuse a reserved path with another spelling or type before anything is written or removed.
+
+    Absent paths are fine: an interrupted build leaves them. Unrelated names are ignored.
+    Reserved names are lowercase ASCII, so a case variant is refused on every file system.
+    """
+    pack = store/version
+    reserved = {store: {version: True, **dict.fromkeys(
+                    ('active', '.arc-hd-store', '.arc-hd-txn', version+'.json'), False)},
+                pack: {'images': True, 'manifest.json': False}, pack/'images': {}}
+    for key, n in target['groups']:
+        for image in image_names(key, n, target.get('units')):
+            path = pack/image
+            if path.parent not in reserved:
+                reserved[path.parent] = {}
+                reserved[path.parent.parent][path.parent.name] = True
+            reserved[path.parent][path.name] = False
+    present = {store}
+    for directory, names in reserved.items():  # parents come before their children
+        if directory not in present:
+            continue
+        found = set()
+        for n, path in enumerate(directory.iterdir(), 3):  # include . and .. as TIG does
+            check(not loader or directory == store or n <= 65536, path)
+            if path.name.casefold() not in names:
+                continue
+            check(path.name in names, f'{path}: conflicting spelling')
+            info = path.lstat()
+            expected = stat.S_ISDIR if names[path.name] else stat.S_ISREG
+            # Windows reparse points include junctions, which are not symlinks.
+            check(expected(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400,
+                  f'{path}: unexpected type')
+            found.add(path.name)
+            present.add(path)
+        for missing in names.keys() - found:
+            check(not os.path.lexists(directory/missing), f'{directory/missing}: conflicting spelling')
+
+
 def plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None):
     """Compatibility entry point used by the production kit."""
     return _plan(root, module, recipe, spec, editor, scanner_stderr=scanner_stderr)[:3]
@@ -368,6 +406,8 @@ def run(command, store, *args):
     live = json.loads(read(active,256)) if active.exists() or active.is_symlink() else []
     check(isinstance(live,list) and len(live)<=2 and all(re.fullmatch('[a-f0-9]{64}',v) for v in live), active)
     writing = command=='build' and version not in live
+    if command != 'uninstall':
+        preflight(store, version, target)
     # Live and rollback bytes are already charged; budget a stage plus replacement.
     check(not writing or shutil.disk_usage(store).free >= required+(17<<20), 'insufficient space')
     if writing and not receipt.exists():
@@ -378,8 +418,6 @@ def run(command, store, *args):
     if command != 'uninstall' and prepared is not None:
         check(type(journal.get('hashes')) is dict and len(groups) == 1
               and len(prepared) == target['groups'][0][1], 'prepared receipt or group mismatch')
-    folder(pack,writing)
-    folder(pack/'images',writing)
     if command=='uninstall':
         counts = journal['target']['groups']
         check(1<=len(counts)<=8 and all(re.fullmatch('[a-f0-9]{64}',k)
@@ -387,8 +425,8 @@ def run(command, store, *args):
         units = journal['target'].get('units')
         check(units is None or (type(units) is list and len(counts)==1 and len(units)<=256
               and all(type(n) is int and n>0 for n in units) and sum(units)==counts[0][1]),receipt)
+        preflight(store, version, journal['target'], loader=False)
         subfolders = [pack/'images'/f'u{u}' for u in range(len(units or ()))]
-        check(not any(path.is_symlink() for path in subfolders), pack)
         write(active,encode([] if live[:1]==[version] else [v for v in live if v!=version]))
         for key,n in counts:
             for image in image_names(key,n,units):
@@ -399,6 +437,8 @@ def run(command, store, *args):
             if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
         return
+    folder(pack,writing)
+    folder(pack/'images',writing)
     packed = recipe == 'prepared-deflate'
     units = target.get('units')
     for u in range(len(units or ())):
@@ -467,16 +507,7 @@ def run(command, store, *args):
     if writing and (prepared is None or not same_file(manifest_path, manifest)):
         write(manifest_path,manifest)
     check(read(manifest_path)==manifest,'manifest mismatch')
-    listing = {pack: {'manifest.json','images'}}
-    for r in resources:
-        for f in r['frames']:
-            path = pack/f['image']
-            listing.setdefault(path.parent, set()).add(path.name)
-            if path.parent.parent != pack:
-                listing.setdefault(path.parent.parent, set()).add(path.parent.name)
-    for directory, expected in listing.items():
-        for n,p in enumerate(directory.iterdir(),3):  # include . and .. as TIG does
-            check(n<=65536 and (p.name in expected or p.name.casefold() not in expected),p)
+    preflight(store, version, target)  # again over the finished pack
     if command in ('activate','rollback') and live[:1]!=[version]:
         check(command!='rollback' or live[1:]==[version], 'not previous version')
         fresh = _plan(root, module, recipe, spec, editor, frames_root=frames_root)
