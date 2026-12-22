@@ -259,3 +259,19 @@ neither admission nor runtime authorization, and do not advance S5.
 The optional ambient diagnostics describe tint sampling, rejection reasons,
 and frame publication. A sample is not proof of an HD frame reaching the
 display; the physical evidence gate is separate.
+
+### A3a: two prepared roots and private-store recovery (Linux, no game)
+
+Deck CI runs this after building `arc-hd`, `check-hd-group`, and `check-hd-manifest`:
+
+```sh
+python3 -B tests/hd_slice/a3a.py build/source-plan/arc-hd.py \
+  build/linux-x64/first_party/tig/check-hd-group \
+  build/linux-x64/first_party/tig/check-hd-manifest tools/arc-hd/plan_prepared_shards.py
+```
+
+The test builds two independently planned `prepared-deflate` parts from generated ART and PNG data. An explicit two-root configuration of the real native loader samples both parts in one generation, in both root orders. The test refuses duplicate ART before a build and verifies that replacing either root with a second copy of the other cannot satisfy sampling.
+
+A separate disposable store starts with a valid active version. The test stops its own worker after verifying the first part, then stops the second build after two images. Hashes, modification times, and inode identities prove the active version and the verified part were not rewritten; the resumed bytes match a clean build. Activating an incomplete candidate is refused; successful activation and rollback change only the pointer. The native store reader must open the expected version directory (device and inode), not merely find the same ART key.
+
+The explicit roots are a **test interface**, not a production multi-part index. This small fixture does not test the near-limit 64 MiB resident case or admit any real assets.
