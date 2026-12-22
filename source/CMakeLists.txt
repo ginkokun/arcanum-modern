@@ -61,6 +61,7 @@ set(SRCS
     "src/game/modern_autosave.h"
     "src/game/modern_save_directory.c"
     "src/game/modern_save_directory.h"
+    "src/ui/modern_hd_files.c"
     "src/ui/modern_media.c"
     "src/ui/modern_media.h"
     "src/ui/modern_movie.c"
@@ -444,6 +445,20 @@ if(Python3_Interpreter_FOUND AND ARC_MOVIE_REPLACEMENT_LAYER)
     if(UNIX)
         target_link_libraries(check-replacement-media PRIVATE m)
     endif()
+endif()
+
+if(UNIX AND ARC_MOVIE_REPLACEMENT_LAYER)
+    # The start-up HD dialog without game data. Unreachable engine code is discarded.
+    add_executable(check-hd-files EXCLUDE_FROM_ALL "../tests/hd_files/probe.c"
+        "src/ui/modern_hd_files.c" "src/ui/modern_gamepad.c" "src/ui/modern_media.c" $<TARGET_OBJECTS:modern-ui-images>)
+    target_include_directories(check-hd-files PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(check-hd-files PRIVATE -ffunction-sections -fdata-sections)
+    if(APPLE)
+        target_link_options(check-hd-files PRIVATE -Wl,-dead_strip)
+    else()
+        target_link_options(check-hd-files PRIVATE -Wl,--gc-sections)
+    endif()
+    target_link_libraries(check-hd-files PRIVATE ${TIG_LIBRARY} SDL3::SDL3 m)
 endif()
 
 if(Python3_Interpreter_FOUND)

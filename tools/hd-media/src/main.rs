@@ -1,0 +1,252 @@
+//! Downloads, checks, installs and removes HD movie presets. The game starts it
+//! and reads its output; docs/hd-media.md describes the same commands for people.
+// The game has no console on Windows; without this each start would flash one.
+// Redirected output still works.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod manifest;
+mod platform;
+mod source;
+mod store;
+#[cfg(test)]
+mod tests;
+
+use anyhow::{bail, ensure, Context, Result};
+use manifest::Manifest;
+use source::Source;
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+use store::{Stop, Store};
+
+pub const FAILED: u8 = 1;
+const USAGE: u8 = 2;
+pub const BUSY: u8 = 3;
+pub const NO_SPACE: u8 = 4;
+pub const UNAVAILABLE: u8 = 5;
+pub const CHECKSUM: u8 = 6;
+const STOPPED: i32 = 7;
+
+const HELP: &str = "Usage: hd-media-helper COMMAND --game DIR [options]
+
+Commands:
+  status             report the source, free space and each preset
+  install            download, verify and enable presets; without --preset,
+                     continue the ones already agreed to
+  remove             delete the files this helper installed for a preset
+
+Options:
+  --preset NAME      800, 1080 or 1440; repeat for several
+  --source PLACE     absolute folder or localhost address
+                     (default: ARCANUM_HD_MEDIA_SOURCE, then the project list)
+  --refresh          status: read the file list from the source again
+  --json             status: print JSON
+  --watch-stdin      stop when standard input closes; progress is kept
+  --assume-free N    treat the disk as having N free bytes (for trials)
+
+Exit codes: 0 done, 1 failed, 2 usage, 3 already running, 4 disk full,
+5 source unavailable, 6 checksum mismatch, 7 stopped
+";
+
+#[derive(Default)]
+pub struct Args {
+    command: String,
+    game: Option<PathBuf>,
+    presets: Vec<&'static str>,
+    source: Option<String>,
+    refresh: bool,
+    json: bool,
+    watch: bool,
+    assume_free: Option<u64>,
+}
+
+impl Args {
+    pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Self>> {
+        let mut result = Self {
+            command: args.next().unwrap_or_default(),
+            ..Self::default()
+        };
+        if matches!(result.command.as_str(), "-h" | "--help" | "help") {
+            return Ok(None);
+        }
+        ensure!(
+            matches!(result.command.as_str(), "status" | "install" | "remove"),
+            "unknown command: {:?}",
+            result.command
+        );
+        while let Some(flag) = args.next() {
+            let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
+            match flag.as_str() {
+                "--game" => result.game = Some(value()?.into()),
+                "--preset" => {
+                    let preset = manifest::preset(&value()?)?;
+                    if !result.presets.contains(&preset) {
+                        result.presets.push(preset);
+                    }
+                }
+                "--source" => result.source = Some(value()?),
+                "--assume-free" => result.assume_free = Some(value()?.parse()?),
+                "--refresh" => result.refresh = true,
+                "--json" => result.json = true,
+                "--watch-stdin" => result.watch = true,
+                "-h" | "--help" => return Ok(None),
+                _ => bail!("unknown option: {flag}"),
+            }
+        }
+        ensure!(result.game.is_some(), "--game is required");
+        ensure!(
+            result.command != "remove" || !result.presets.is_empty(),
+            "remove needs --preset"
+        );
+        Ok(Some(result))
+    }
+}
+
+fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64) -> Option<Manifest> {
+    for source in sources {
+        match source.manifest(Duration::from_secs(timeout)) {
+            Ok((data, manifest)) => {
+                if let Err(e) = store.cache(&data) {
+                    store.log(format!("manifest cache: {e:#}"));
+                }
+                return Some(manifest);
+            }
+            Err(e) => store.log(format!("source: {e:#}")),
+        }
+    }
+    None
+}
+
+fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
+    let fresh = args
+        .refresh
+        .then(|| fetch_manifest(store, sources, 4))
+        .flatten();
+    let source = match (&fresh, sources.is_empty(), args.refresh) {
+        (_, true, _) => "none",
+        (Some(_), ..) => "ready",
+        (None, _, true) => "offline",
+        _ => "cached",
+    };
+    let manifest = fresh.or_else(|| store.cached());
+    let presets = store.presets(manifest.as_ref());
+    let (free, maps, wanted) = (store.free()?, store.map_bytes(), store.wanted());
+    if args.json {
+        let presets: Vec<_> = presets
+            .iter()
+            .map(|p| {
+                serde_json::json!({"preset": p.name, "files": p.files, "bytes": p.bytes,
+                    "needed": p.needed, "removable": p.removable})
+            })
+            .collect();
+        let value = serde_json::json!({"source": source, "free": free, "maps": maps,
+            "wanted": wanted, "presets": presets});
+        return Ok(serde_json::to_string_pretty(&value)? + "\n");
+    }
+    let mut text = format!("source {source}\nfree {free}\nmaps {maps}\n");
+    for name in wanted {
+        text += &format!("wanted {name}\n");
+    }
+    for p in presets {
+        text += &format!(
+            "preset {} {} {} {} {}\n",
+            p.name, p.files, p.bytes, p.needed, p.removable
+        );
+    }
+    Ok(text)
+}
+
+fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
+    let mut wanted = store.wanted();
+    // The newest request goes first; it is the one for the current screen.
+    wanted.retain(|p| !args.presets.contains(p));
+    wanted.splice(0..0, args.presets.iter().copied());
+    if wanted.is_empty() {
+        return Ok(0);
+    }
+    if sources.is_empty() {
+        store.log("no source is configured");
+        return Ok(UNAVAILABLE);
+    }
+    store.want(&wanted)?;
+    store.progress("check", "-", 0, 0);
+    let Some(manifest) = fetch_manifest(store, sources, 15) else {
+        return Ok(UNAVAILABLE);
+    };
+    store.tidy(&manifest);
+    while let Some(preset) = wanted.first().copied() {
+        store.install(sources, &manifest, preset)?;
+        wanted.remove(0);
+        store.want(&wanted)?;
+        store.log(format!("installed {preset}"));
+        println!("installed {preset}");
+    }
+    Ok(0)
+}
+
+pub fn run(args: &Args) -> Result<u8> {
+    let mut store = store::context(args.game.as_deref().context("--game is required")?)?;
+    store.assume_free = args.assume_free;
+    let chosen = args
+        .source
+        .clone()
+        .or_else(|| std::env::var(source::OVERRIDE).ok());
+    let sources = source::configured(chosen.as_deref())?;
+    if args.command == "status" {
+        print!("{}", status(&store, &sources, args)?);
+        return Ok(0);
+    }
+    let Some(_lock) = store.lock()? else {
+        eprintln!("another download is running");
+        return Ok(BUSY);
+    };
+    if args.command == "remove" {
+        for preset in &args.presets {
+            let freed = store.remove(preset)?;
+            store.log(format!("removed {preset} {freed}"));
+            println!("removed {preset} {freed}");
+        }
+        return Ok(0);
+    }
+    let code = install(&store, &sources, args).unwrap_or_else(|e| {
+        store.log(format!("install: {e:#}"));
+        match e.downcast_ref::<Stop>() {
+            Some(Stop::NoSpace { .. }) => NO_SPACE,
+            Some(Stop::Checksum(_)) => CHECKSUM,
+            Some(Stop::Network(_)) => UNAVAILABLE,
+            None => FAILED,
+        }
+    });
+    store.progress(if code == 0 { "done" } else { "failed" }, "-", 0, 0);
+    Ok(code)
+}
+
+fn main() -> ExitCode {
+    let args = match Args::parse(std::env::args().skip(1)) {
+        Ok(Some(args)) => args,
+        Ok(None) => {
+            print!("{HELP}");
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            eprintln!("{e:#}\n\n{HELP}");
+            return ExitCode::from(USAGE);
+        }
+    };
+    if args.watch {
+        // The game holds the other end, so a closed or crashed game stops us.
+        // Every byte already written stays usable for the next start.
+        std::thread::spawn(|| {
+            let mut byte = [0];
+            while matches!(std::io::stdin().read(&mut byte), Ok(n) if n > 0) {}
+            std::process::exit(STOPPED);
+        });
+    }
+    match run(&args) {
+        Ok(code) => ExitCode::from(code),
+        Err(e) => {
+            eprintln!("{e:#}");
+            ExitCode::from(FAILED)
+        }
+    }
+}

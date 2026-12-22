@@ -1,0 +1,400 @@
+//! Synthetic files and a loopback server only. Nothing here uses the network.
+use crate::manifest::{Item, Manifest};
+use crate::{run, Args, BUSY, CHECKSUM, NO_SPACE, UNAVAILABLE};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+fn movie(seed: u8, size: usize) -> Vec<u8> {
+    (0..size)
+        .map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed) ^ (i >> 8) as u8)
+        .collect()
+}
+
+fn sha(data: &[u8]) -> String {
+    hex::encode(Sha256::digest(data))
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    game: PathBuf,
+    source: PathBuf,
+}
+
+const SIZES: [(&str, &str, u8, usize); 4] = [
+    ("800", "50000.bik", 1, 700_000),
+    ("800", "Logo.bik", 2, 40_000),
+    ("1080", "50000.bik", 3, 900_000),
+    ("1440", "50000.bik", 4, 1_200_000),
+];
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = Self {
+            game: dir.path().join("game"),
+            source: dir.path().join("source"),
+            _dir: dir,
+        };
+        fs::create_dir_all(fixture.game.join("modern-ui/hd-movies")).unwrap();
+        for (preset, name, seed, size) in SIZES {
+            fixture.publish(preset, name, &movie(seed, size));
+        }
+        fixture.manifest();
+        fixture
+    }
+    fn publish(&self, preset: &str, name: &str, data: &[u8]) {
+        let folder = self.source.join(preset);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(name), data).unwrap();
+    }
+    fn manifest(&self) {
+        let files = SIZES
+            .iter()
+            .map(|(preset, name, ..)| {
+                let data = fs::read(self.source.join(preset).join(name)).unwrap();
+                Item {
+                    preset: preset.to_string(),
+                    name: name.to_string(),
+                    bytes: data.len() as u64,
+                    sha256: sha(&data),
+                }
+            })
+            .collect();
+        let manifest = Manifest { format: 1, files };
+        fs::write(
+            self.source.join("manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+    }
+    fn at(&self, path: &str) -> PathBuf {
+        self.game.join("modern-ui").join(path)
+    }
+    fn run_from(&self, source: &str, args: &[&str]) -> u8 {
+        let game = self.game.to_str().unwrap();
+        let all = args
+            .iter()
+            .copied()
+            .chain(["--game", game, "--source", source])
+            .map(String::from);
+        run(&Args::parse(all).unwrap().unwrap()).unwrap()
+    }
+    fn run(&self, args: &[&str]) -> u8 {
+        self.run_from(self.source.to_str().unwrap(), args)
+    }
+    fn needed(&self, preset: &str) -> u64 {
+        let store = crate::store::Store::new(&self.game).unwrap();
+        let manifest = store.cached();
+        let list = store.presets(manifest.as_ref());
+        list.iter().find(|p| p.name == preset).unwrap().needed
+    }
+    fn parts(&self) -> usize {
+        fs::read_dir(self.at("hd-media"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "part"))
+            .count()
+    }
+    fn assert_installed(&self, preset: &str) {
+        for (p, name, seed, size) in SIZES {
+            if p == preset {
+                let data = fs::read(self.at("hd-movies").join(p).join(name)).unwrap();
+                assert!(data == movie(seed, size), "{p}/{name}");
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Behaviour {
+    /// Close after this many body bytes, once per entry.
+    cuts: Vec<usize>,
+    ignore_range: bool,
+    status: Option<u16>,
+    requests: Vec<(String, Option<usize>)>,
+}
+
+fn serve(root: &Path, behaviour: Behaviour) -> (String, Arc<Mutex<Behaviour>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let shared = Arc::new(Mutex::new(behaviour));
+    let (root, state) = (root.to_owned(), shared.clone());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let first = lines.next().unwrap().unwrap();
+            let path = first.split(' ').nth(1).unwrap()[1..].to_owned();
+            let headers: HashMap<_, _> = lines
+                .map_while(|l| l.ok().filter(|l| !l.is_empty()))
+                .filter_map(|l| {
+                    l.split_once(": ")
+                        .map(|(k, v)| (k.to_lowercase(), v.to_owned()))
+                })
+                .collect();
+            let range = headers
+                .get("range")
+                .map(|r| r[6..].trim_end_matches('-').parse::<usize>().unwrap());
+            let mut state = state.lock().unwrap();
+            state.requests.push((path.clone(), range));
+            let is_movie = path.ends_with(".bik");
+            if let Some(code) = state.status.filter(|_| is_movie) {
+                write!(
+                    stream,
+                    "HTTP/1.1 {code} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                continue;
+            }
+            let data = fs::read(root.join(&path)).unwrap();
+            let start = range.filter(|_| !state.ignore_range).unwrap_or(0);
+            let body = &data[start..];
+            let head = if start > 0 {
+                format!(
+                    "206 Partial Content\r\nContent-Range: bytes {start}-{}/{}",
+                    data.len() - 1,
+                    data.len()
+                )
+            } else {
+                "200 OK".into()
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            let end = if is_movie && !state.cuts.is_empty() {
+                state.cuts.remove(0).min(body.len())
+            } else {
+                body.len()
+            };
+            let _ = stream.write_all(&body[..end]);
+        }
+    });
+    (address, shared)
+}
+
+#[test]
+fn installs_changes_and_removes_presets_beside_the_players_files() {
+    let f = Fixture::new();
+    fs::write(f.at("hd-movies/50000.bik"), b"loose player file").unwrap();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    f.assert_installed("800");
+    assert!(!f.at("hd-movies/1080").exists() && f.needed("800") == 0 && f.needed("1080") > 0);
+    assert_eq!(f.run(&["install", "--preset", "1440"]), 0);
+    f.assert_installed("800");
+    f.assert_installed("1440");
+    // A file the player adds or edits inside a preset survives its removal.
+    fs::write(f.at("hd-movies/800/Mine.bik"), b"mine").unwrap();
+    fs::write(f.at("hd-movies/800/Logo.bik"), b"edited").unwrap();
+    assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+    assert!(!f.at("hd-movies/800/50000.bik").exists());
+    assert_eq!(fs::read(f.at("hd-movies/800/Mine.bik")).unwrap(), b"mine");
+    assert_eq!(fs::read(f.at("hd-movies/800/Logo.bik")).unwrap(), b"edited");
+    f.assert_installed("1440");
+    assert_eq!(f.run(&["remove", "--preset", "1440"]), 0);
+    assert!(!f.at("hd-movies/1440").exists());
+    assert_eq!(
+        fs::read(f.at("hd-movies/50000.bik")).unwrap(),
+        b"loose player file"
+    );
+}
+
+#[test]
+fn a_players_file_in_a_preset_folder_is_never_replaced() {
+    let f = Fixture::new();
+    fs::create_dir(f.at("hd-movies/800")).unwrap();
+    fs::write(f.at("hd-movies/800/Logo.bik"), b"mine").unwrap();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    assert_eq!(fs::read(f.at("hd-movies/800/Logo.bik")).unwrap(), b"mine");
+    assert_eq!(f.needed("800"), 0);
+}
+
+#[test]
+fn resumes_from_the_byte_where_the_connection_broke() {
+    let f = Fixture::new();
+    let (url, state) = serve(
+        &f.source,
+        Behaviour {
+            cuts: vec![300_000],
+            ..Default::default()
+        },
+    );
+    assert_eq!(f.run_from(&url, &["install", "--preset", "1440"]), 0);
+    f.assert_installed("1440");
+    let requests = &state.lock().unwrap().requests;
+    assert_eq!(requests[1], ("1440/50000.bik".into(), None));
+    let resumed = requests[2].1.unwrap();
+    assert!(resumed > 0 && resumed <= 300_000, "{resumed}");
+    assert_eq!(f.parts(), 0);
+}
+
+#[test]
+fn resumes_in_a_later_run_and_restarts_when_ranges_are_ignored() {
+    for ignore_range in [false, true] {
+        let f = Fixture::new();
+        let data = movie(4, 1_200_000);
+        fs::create_dir_all(f.at("hd-media")).unwrap();
+        let part = f.at(&format!("hd-media/{}.part", sha(&data)));
+        fs::write(&part, &data[..500_000]).unwrap();
+        fs::write(f.at("hd-media/wanted"), "1440\n").unwrap();
+        let (url, state) = serve(
+            &f.source,
+            Behaviour {
+                ignore_range,
+                ..Default::default()
+            },
+        );
+        // No preset on the command line: continue what was agreed to.
+        assert_eq!(f.run_from(&url, &["install"]), 0);
+        f.assert_installed("1440");
+        assert_eq!(state.lock().unwrap().requests[1].1, Some(500_000));
+        assert_eq!(
+            fs::read_to_string(f.at("hd-media/wanted")).unwrap().trim(),
+            ""
+        );
+    }
+}
+
+#[test]
+fn a_bad_partial_is_downloaded_again_but_a_bad_source_is_refused() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.at("hd-media")).unwrap();
+    let good = movie(4, 1_200_000);
+    let part = f.at(&format!("hd-media/{}.part", sha(&good)));
+    fs::write(&part, vec![0; 1000]).unwrap();
+    assert_eq!(f.run(&["install", "--preset", "1440"]), 0);
+    f.assert_installed("1440");
+
+    let mut bad = movie(3, 900_000);
+    bad[450_000] ^= 1;
+    f.publish("1080", "50000.bik", &bad);
+    assert_eq!(f.run(&["install", "--preset", "1080"]), CHECKSUM);
+    assert!(!f.at("hd-movies/1080/50000.bik").exists());
+    assert_eq!(f.parts(), 0);
+    f.assert_installed("1440");
+    // The agreement stands, so a repaired source completes it.
+    f.publish("1080", "50000.bik", &movie(3, 900_000));
+    assert_eq!(f.run(&["install"]), 0);
+    f.assert_installed("1080");
+}
+
+#[test]
+fn a_full_disk_stops_before_downloading() {
+    let f = Fixture::new();
+    let args = ["install", "--preset", "800", "--assume-free", "1000000"];
+    assert_eq!(f.run(&args), NO_SPACE);
+    assert!(!f.at("hd-movies/800/50000.bik").exists() && f.parts() == 0);
+    assert_eq!(f.run(&["install"]), 0);
+    f.assert_installed("800");
+    // A finished preset needs no space at all.
+    assert_eq!(
+        f.run(&["install", "--preset", "800", "--assume-free", "0"]),
+        0
+    );
+}
+
+#[test]
+fn an_unreachable_source_changes_nothing() {
+    let f = Fixture::new();
+    let gone = f.source.join("gone");
+    assert_eq!(
+        f.run_from(gone.to_str().unwrap(), &["install", "--preset", "800"]),
+        UNAVAILABLE
+    );
+    assert_eq!(f.run_from("", &["install", "--preset", "800"]), UNAVAILABLE);
+    assert!(!f.at("hd-movies/800").exists());
+}
+
+#[test]
+fn only_one_helper_works_at_a_time() {
+    let f = Fixture::new();
+    let store = crate::store::Store::new(&f.game).unwrap();
+    let held = store.lock().unwrap().unwrap();
+    assert_eq!(f.run(&["install", "--preset", "800"]), BUSY);
+    assert_eq!(f.run(&["remove", "--preset", "800"]), BUSY);
+    drop(held);
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+}
+
+#[test]
+fn a_new_version_replaces_our_file_and_removal_cancels_an_agreement() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    let newer = movie(9, 650_000);
+    f.publish("800", "50000.bik", &newer);
+    f.manifest();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    assert!(fs::read(f.at("hd-movies/800/50000.bik")).unwrap() == newer);
+
+    let store = crate::store::Store::new(&f.game).unwrap();
+    store.want(&["1080"]).unwrap();
+    fs::write(
+        f.at(&format!("hd-media/{}.part", sha(&movie(3, 900_000)))),
+        b"x",
+    )
+    .unwrap();
+    assert_eq!(f.run(&["remove", "--preset", "1080"]), 0);
+    assert!(store.wanted().is_empty() && f.parts() == 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_folders_are_refused() {
+    let f = Fixture::new();
+    let outside = f.source.join("outside");
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, f.at("hd-movies/800")).unwrap();
+    assert_ne!(f.run(&["install", "--preset", "800"]), 0);
+    assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+}
+
+#[test]
+fn manifests_with_unsafe_entries_are_rejected() {
+    let good = r#"{"format":1,"files":[{"preset":"800","name":"A.bik","bytes":5,"sha256":"HASH"}]}"#
+        .replace("HASH", &"a".repeat(64));
+    assert!(Manifest::parse(good.as_bytes()).is_ok());
+    for (from, to) in [
+        ("A.bik", "../A.bik"),
+        ("A.bik", "con.bik"),
+        ("A.bik", "A.exe"),
+        ("A.bik", "a/b.bik"),
+        ("\"800\"", "\"..\""),
+        (":5", ":0"),
+        ("aaaa", "zzzz"),
+        ("\"format\":1", "\"format\":2"),
+    ] {
+        let bad = good.replacen(from, to, 1);
+        assert!(bad != good && Manifest::parse(bad.as_bytes()).is_err(), "{to}");
+    }
+}
+
+#[test]
+fn a_failing_server_is_retried_and_then_reported() {
+    let f = Fixture::new();
+    let behaviour = Behaviour {
+        status: Some(503),
+        ..Default::default()
+    };
+    let (url, state) = serve(&f.source, behaviour);
+    let mut store = crate::store::Store::new(&f.game).unwrap();
+    store.retry = std::time::Duration::from_millis(1);
+    let sources = crate::source::configured(Some(&url)).unwrap();
+    let manifest = Manifest::parse(&fs::read(f.source.join("manifest.json")).unwrap()).unwrap();
+    let error = store.install(&sources, &manifest, "1440").unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<crate::store::Stop>(),
+        Some(crate::store::Stop::Network(_))
+    ));
+    assert_eq!(state.lock().unwrap().requests.len(), 5);
+    state.lock().unwrap().status = None;
+    store.install(&sources, &manifest, "1440").unwrap();
+    f.assert_installed("1440");
+}

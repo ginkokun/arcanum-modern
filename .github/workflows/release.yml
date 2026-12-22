@@ -395,6 +395,8 @@ jobs:
           ArcanumModern/uap/uap-helper -h
           codesign --verify --strict ArcanumModern/uap/7zz
           codesign --verify --strict ArcanumModern/uap/uap-helper
+          codesign --verify --strict ArcanumModern/hd/hd-media-helper
+          ArcanumModern/hd/hd-media-helper status --game .
       - name: Check Intel installation notice and archive extraction
         if: matrix.arch == 'x86_64'
         run: |

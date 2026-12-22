@@ -40,7 +40,10 @@ only applies the window mode and resolution. The master and detailed-map
 choices are saved separately in `modern-ui/visual.ini`, so older builds
 can still read the compatible three media rows without resetting them.
 
-This does not download, ship, or grant permission to redistribute any art,
+[HD files](hd-media.md) describes the movie presets that can be installed in
+`modern-ui/hd-movies/800/`, `1080/` and `1440/`.
+
+This does not ship or grant permission to redistribute any art,
 video, or game asset.
 
 ## Asset-free verification

@@ -1,5 +1,5 @@
 [workspace]
-members = ["source", "shared", "tools/launcher", "tools/uap"]
+members = ["source", "shared", "tools/launcher", "tools/uap", "tools/hd-media"]
 resolver = "3"
 
 [workspace.package]

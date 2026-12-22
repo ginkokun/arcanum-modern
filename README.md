@@ -158,12 +158,12 @@ may leave no report.
 
 ### Local maps
 
-When HD maps are missing, Renaissance asks whether to generate them from your
+When HD maps are missing, Renaissance offers to generate them from your
 game files. Allow about **8 GB** for Arcanum and Vormantown, plus temporary
 working space. Choose **Play now** to use the original maps or **Skip and don’t
 ask again** to hide the prompt.
 
-Start or resume generation from **Options → Graphics → HD maps**. Completed
+Start or resume generation from **Options → Graphics → Manage files**. Completed
 tiles are reused. If preparation fails, check `modern-ui/.map-work/generation.log`
 in the game folder.
 

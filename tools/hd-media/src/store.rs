@@ -1,0 +1,451 @@
+//! Installed presets, resumable partial files and the record of what is ours.
+use crate::manifest::{Item, Manifest, PRESETS};
+use crate::platform;
+use crate::source::Source;
+use anyhow::{bail, ensure, Context, Result};
+use renaissance_desktop::desktop_fs::{mkdir, write_private};
+use sha2::{Digest, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const MOVIES: &str = "modern-ui/hd-movies";
+const STATE: &str = "modern-ui/hd-media";
+const MAPS: &str = "modern-ui/local-maps";
+const MARGIN: u64 = 64 << 20;
+const ATTEMPTS: u32 = 5;
+const LOG_LIMIT: u64 = 64 << 10;
+
+#[derive(Debug, PartialEq)]
+pub enum Stop {
+    NoSpace { missing: u64 },
+    Checksum(String),
+    Network(String),
+}
+
+impl std::fmt::Display for Stop {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Stop::NoSpace { missing } => write!(f, "not enough disk space: {missing} bytes short"),
+            Stop::Checksum(name) => write!(f, "checksum mismatch: {name}"),
+            Stop::Network(why) => write!(f, "download failed: {why}"),
+        }
+    }
+}
+impl std::error::Error for Stop {}
+
+pub struct Store {
+    movies: PathBuf,
+    state: PathBuf,
+    maps: PathBuf,
+    root: PathBuf,
+    /// Replaces the disk's answer in tests and trials of a full disk.
+    pub assume_free: Option<u64>,
+    pub retry: Duration,
+}
+
+pub struct Preset {
+    pub name: &'static str,
+    pub files: usize,
+    pub bytes: u64,
+    /// Still to download, after installed files and partial ones.
+    pub needed: u64,
+    /// Bytes this helper installed and may delete.
+    pub removable: u64,
+}
+
+fn hash_file(path: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    io::copy(&mut File::open(path)?, &mut hash)?;
+    Ok(hex::encode(hash.finalize()))
+}
+
+fn tree_bytes(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => tree_bytes(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
+fn disk_full(error: io::Error) -> anyhow::Error {
+    if error.kind() == io::ErrorKind::StorageFull {
+        Stop::NoSpace { missing: 0 }.into()
+    } else {
+        error.into()
+    }
+}
+
+impl Store {
+    pub fn new(game: &Path) -> Result<Self> {
+        let root = std::path::absolute(game)?;
+        ensure!(
+            root.join("modern-ui").is_dir(),
+            "not a game folder: {}",
+            root.display()
+        );
+        Ok(Self {
+            movies: root.join(MOVIES),
+            state: root.join(STATE),
+            maps: root.join(MAPS),
+            root,
+            assume_free: None,
+            retry: Duration::from_secs(1),
+        })
+    }
+
+    /// Creates a folder we write into, refusing a link that leads elsewhere.
+    fn folder(&self, path: &Path) -> Result<()> {
+        mkdir(path)?;
+        ensure!(
+            fs::symlink_metadata(path)?.is_dir(),
+            "linked folder: {}",
+            path.display()
+        );
+        Ok(())
+    }
+
+    pub fn lock(&self) -> Result<Option<File>> {
+        self.folder(&self.state)?;
+        platform::lock(&self.state.join("lock"))
+    }
+
+    fn write(&self, name: &str, data: impl AsRef<[u8]>) -> Result<()> {
+        self.folder(&self.state)?;
+        let temporary = self.state.join(format!("{name}.new"));
+        write_private(&temporary, data)?;
+        fs::rename(temporary, self.state.join(name))?;
+        Ok(())
+    }
+
+    pub fn progress(&self, stage: &str, preset: &str, done: u64, total: u64) {
+        // The reader keeps its previous value if this one is missed.
+        let _ = self.write("progress", format!("{stage} {preset} {done} {total}\n"));
+    }
+
+    /// Outcomes and failures for support, bounded to the last run or so.
+    pub fn log(&self, message: impl std::fmt::Display) {
+        eprintln!("{message}");
+        let path = self.state.join("helper.log");
+        if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
+            let _ = fs::rename(&path, self.state.join("helper.previous.log"));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |t| t.as_secs());
+        if self.folder(&self.state).is_ok() {
+            if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(file, "{now} {message}");
+            }
+        }
+    }
+
+    pub fn free(&self) -> Result<u64> {
+        self.assume_free
+            .map_or_else(|| platform::free_space(&self.root), Ok)
+    }
+
+    pub fn map_bytes(&self) -> u64 {
+        tree_bytes(&self.maps)
+    }
+
+    pub fn cached(&self) -> Option<Manifest> {
+        Manifest::parse(&fs::read(self.state.join("manifest.json")).ok()?).ok()
+    }
+
+    pub fn cache(&self, data: &[u8]) -> Result<()> {
+        self.write("manifest.json", data)
+    }
+
+    /// Files this helper installed. An unreadable record owns nothing.
+    fn installed(&self) -> Manifest {
+        let empty = Manifest {
+            format: 1,
+            files: Vec::new(),
+        };
+        fs::read(self.state.join("installed.json"))
+            .ok()
+            .and_then(|data| serde_json::from_slice::<Manifest>(&data).ok())
+            .filter(|m| m.format == 1 && m.check().is_ok())
+            .unwrap_or(empty)
+    }
+
+    fn record(&self, manifest: &Manifest) -> Result<()> {
+        self.write("installed.json", serde_json::to_vec_pretty(manifest)?)
+    }
+
+    fn target(&self, item: &Item) -> PathBuf {
+        self.movies.join(&item.preset).join(&item.name)
+    }
+
+    fn partial(&self, item: &Item) -> PathBuf {
+        self.state.join(format!("{}.part", item.sha256))
+    }
+
+    /// Presets the player agreed to that are not complete yet.
+    pub fn wanted(&self) -> Vec<&'static str> {
+        let text = fs::read_to_string(self.state.join("wanted")).unwrap_or_default();
+        PRESETS
+            .into_iter()
+            .filter(|p| text.split_whitespace().any(|w| w == *p))
+            .collect()
+    }
+
+    pub fn want(&self, presets: &[&str]) -> Result<()> {
+        self.write("wanted", presets.join(" ") + "\n")
+    }
+
+    /// The file is in place, either ours at this version or the player's own.
+    fn settled(&self, item: &Item, installed: &Manifest) -> bool {
+        let Ok(meta) = fs::symlink_metadata(self.target(item)) else {
+            return false;
+        };
+        match installed
+            .of(&item.preset)
+            .find(|old| old.name.eq_ignore_ascii_case(&item.name))
+        {
+            Some(old) => meta.len() == old.bytes && old.sha256 == item.sha256,
+            None => true,
+        }
+    }
+
+    fn needed(&self, item: &Item, installed: &Manifest) -> u64 {
+        if self.settled(item, installed) {
+            return 0;
+        }
+        let have = fs::metadata(self.partial(item)).map_or(0, |m| m.len());
+        // A complete partial still has to be checked and moved.
+        item.bytes.saturating_sub(have).max(1)
+    }
+
+    pub fn presets(&self, manifest: Option<&Manifest>) -> Vec<Preset> {
+        let installed = self.installed();
+        PRESETS
+            .into_iter()
+            .map(|name| {
+                let list = manifest.unwrap_or(&installed);
+                Preset {
+                    name,
+                    files: list.of(name).count(),
+                    bytes: list.of(name).map(|i| i.bytes).sum(),
+                    needed: list.of(name).map(|i| self.needed(i, &installed)).sum(),
+                    removable: installed
+                        .of(name)
+                        .filter(|i| self.target(i).is_file())
+                        .map(|i| i.bytes)
+                        .sum(),
+                }
+            })
+            .collect()
+    }
+
+    pub fn install(&self, sources: &[Source], manifest: &Manifest, preset: &str) -> Result<()> {
+        let items: Vec<_> = manifest.of(preset).collect();
+        ensure!(!items.is_empty(), "preset {preset} is not available");
+        self.folder(&self.state)?;
+        self.folder(&self.movies)?;
+        self.folder(&self.movies.join(preset))?;
+        let mut installed = self.installed();
+        let total: u64 = items.iter().map(|i| i.bytes).sum();
+        let needed: u64 = items.iter().map(|i| self.needed(i, &installed)).sum();
+        let free = self.free()?;
+        if needed > 0 && needed + MARGIN > free {
+            bail!(Stop::NoSpace {
+                missing: needed + MARGIN - free
+            });
+        }
+        let mut before = 0;
+        for item in items {
+            if !self.settled(item, &installed) {
+                self.fetch(sources, item, before, total)?;
+                self.place(item, &mut installed)?;
+            }
+            before += item.bytes;
+            self.progress("download", preset, before, total);
+        }
+        Ok(())
+    }
+
+    fn fetch(&self, sources: &[Source], item: &Item, before: u64, total: u64) -> Result<()> {
+        let mut last = Stop::Network("no source".into());
+        for source in sources {
+            let mut failures = 0;
+            let mut clean = self.partial(item).symlink_metadata().is_err();
+            loop {
+                let had = fs::metadata(self.partial(item)).map_or(0, |m| m.len());
+                match self.attempt(source, item, before, total) {
+                    Ok(true) => return Ok(()),
+                    Ok(false) => {
+                        // Bytes kept from an earlier run may be the bad ones.
+                        fs::remove_file(self.partial(item))?;
+                        last = Stop::Checksum(item.name.clone());
+                        if clean {
+                            break;
+                        }
+                        clean = true;
+                    }
+                    Err(e) => {
+                        if e.downcast_ref::<Stop>().is_some() {
+                            return Err(e);
+                        }
+                        self.log(format!("{}: {e:#}", item.name));
+                        last = Stop::Network(format!("{e:#}"));
+                        let now = fs::metadata(self.partial(item)).map_or(0, |m| m.len());
+                        failures = if now > had { 1 } else { failures + 1 };
+                        if failures >= ATTEMPTS {
+                            break;
+                        }
+                        thread::sleep(self.retry * (1 << (failures - 1)));
+                    }
+                }
+            }
+        }
+        bail!(last)
+    }
+
+    /// One request. True means the partial file is complete and matches.
+    fn attempt(&self, source: &Source, item: &Item, before: u64, total: u64) -> Result<bool> {
+        let path = self.partial(item);
+        let mut options = OpenOptions::new();
+        options.read(true).append(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut file = options.open(&path)?;
+        let mut hash = Sha256::new();
+        let mut done = io::copy(&mut file, &mut hash)?;
+        if done > item.bytes {
+            return Ok(false);
+        }
+        if done < item.bytes {
+            let mut body = match source.open(item, done) {
+                Ok(body) => body,
+                Err(e)
+                    if matches!(
+                        e.downcast_ref::<ureq::Error>(),
+                        Some(ureq::Error::Status(416, _))
+                    ) =>
+                {
+                    return Ok(false)
+                }
+                Err(e) => return Err(e),
+            };
+            if body.start != done {
+                file.set_len(0)?;
+                hash = Sha256::new();
+                done = 0;
+            }
+            let mut buffer = vec![0; 256 << 10];
+            let mut shown: Option<Instant> = None;
+            loop {
+                let n = body.reader.read(&mut buffer)?;
+                if n == 0 {
+                    break;
+                }
+                done += n as u64;
+                if done > item.bytes {
+                    file.set_len(0)?;
+                    return Ok(false);
+                }
+                file.write_all(&buffer[..n]).map_err(disk_full)?;
+                hash.update(&buffer[..n]);
+                if shown.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) {
+                    self.progress("download", &item.preset, before + done, total);
+                    shown = Some(Instant::now());
+                }
+            }
+            ensure!(done == item.bytes, "connection closed early");
+        }
+        file.sync_all().map_err(disk_full)?;
+        Ok(hex::encode(hash.finalize()) == item.sha256)
+    }
+
+    /// Publishes a checked file. Only an unchanged file of ours is replaced.
+    fn place(&self, item: &Item, installed: &mut Manifest) -> Result<()> {
+        let target = self.target(item);
+        let old = installed
+            .files
+            .iter()
+            .position(|i| i.preset == item.preset && i.name.eq_ignore_ascii_case(&item.name));
+        if target.symlink_metadata().is_ok() {
+            let ours = match old {
+                Some(at) => {
+                    target.symlink_metadata()?.is_file()
+                        && hash_file(&target)? == installed.files[at].sha256
+                }
+                None => false,
+            };
+            if !ours {
+                // The player changed it. Keep their file and forget ours.
+                if let Some(at) = old {
+                    installed.files.remove(at);
+                    self.record(installed)?;
+                }
+                fs::remove_file(self.partial(item))?;
+                return Ok(());
+            }
+        }
+        // Record first: a crash in between leaves an entry without a file,
+        // which the next run repairs, never a file without an owner.
+        match old {
+            Some(at) => installed.files[at] = item.clone(),
+            None => installed.files.push(item.clone()),
+        }
+        self.record(installed)?;
+        fs::rename(self.partial(item), target)?;
+        Ok(())
+    }
+
+    /// Deletes our unchanged files of a preset and returns the bytes freed.
+    pub fn remove(&self, preset: &str) -> Result<u64> {
+        let mut installed = self.installed();
+        let mut freed = 0;
+        let wanted: Vec<_> = self.wanted().into_iter().filter(|p| *p != preset).collect();
+        self.want(&wanted)?;
+        let items: Vec<_> = installed.of(preset).cloned().collect();
+        for item in items {
+            let target = self.target(&item);
+            let ours = target.symlink_metadata().is_ok_and(|m| m.is_file())
+                && hash_file(&target)? == item.sha256;
+            if ours {
+                fs::remove_file(&target)?;
+                freed += item.bytes;
+            }
+            installed.files.retain(|i| *i != item);
+            self.record(&installed)?;
+        }
+        if let Some(manifest) = self.cached() {
+            for item in manifest.of(preset) {
+                let _ = fs::remove_file(self.partial(item));
+            }
+        }
+        // Succeeds only when nothing of the player's is left inside.
+        let _ = fs::remove_dir(self.movies.join(preset));
+        Ok(freed)
+    }
+
+    /// Drops partial files that no listed movie refers to any more.
+    pub fn tidy(&self, manifest: &Manifest) {
+        let known: Vec<_> = manifest.files.iter().map(|i| self.partial(i)).collect();
+        for entry in fs::read_dir(&self.state).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "part") && !known.contains(&path) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
+pub fn context(game: &Path) -> Result<Store> {
+    Store::new(game).context("game folder")
+}

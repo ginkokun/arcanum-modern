@@ -15,29 +15,14 @@
 #define modern_maps_cached_ready test_maps_ready
 #include "../source/src/ui/modern_ui.c"
 static int starts, polls, choice;
-static bool ready;
+static bool ready, manual;
 
-static void click_map_choice(bool asking, int index)
+/* The offer starts on Play now; the layout itself is checked by tests/hd_files. */
+static void press(SDL_Scancode code)
 {
-    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
-    SDL_FRect buttons[MAP_CHOICES];
-    draw_map_dialog(asking,false,false,"42%  —  42 / 100",.42f,false,asking?MAP_PLAY:0,-1,buttons);
-    for(int i=0;i<(asking?MAP_CHOICES:1);i++) {
-        SDL_FRect r=buttons[i];
-        assert(r.x>0 && r.x+r.w<canvas_w && r.y>0 && r.y+r.h<canvas_h);
-        if(i)assert(buttons[i-1].y+buttons[i-1].h<r.y);
-    }
-    SDL_Surface* surface=SDL_RenderReadPixels(renderer,NULL);
-    char file[128];
-    snprintf(file,sizeof(file),"/tmp/maps-%s-%d.png",asking?"prompt":"progress",text_scale);
-    assert(surface && SDL_SavePNG(surface,file));
-    SDL_DestroySurface(surface);
-    SDL_FRect r=buttons[index];
-    float x,y;
-    SDL_RenderCoordinatesToWindow(renderer,r.x+r.w/2,r.y+r.h/2,&x,&y);
-    SDL_Event e={0};e.button.button=SDL_BUTTON_LEFT;e.button.x=x;e.button.y=y;
-    e.type=SDL_EVENT_MOUSE_BUTTON_DOWN;assert(SDL_PushEvent(&e));
-    e.type=SDL_EVENT_MOUSE_BUTTON_UP;assert(SDL_PushEvent(&e));
+    SDL_Event e={0};e.key.scancode=code;
+    e.type=SDL_EVENT_KEY_DOWN;assert(SDL_PushEvent(&e));
+    e.type=SDL_EVENT_KEY_UP;assert(SDL_PushEvent(&e));
 }
 bool test_maps_ready(void){return ready;}
 SDL_Process* test_maps_start(const char* executable)
@@ -54,9 +39,21 @@ void test_maps_progress(ModernMapProgress* progress)
         if(polls!=2 && polls!=3 && polls!=7)return;
         SDL_Event key={0};key.type=polls==7?SDL_EVENT_KEY_UP:SDL_EVENT_KEY_DOWN;
         key.key.scancode=SDL_SCANCODE_ESCAPE;key.key.repeat=polls==3;
-        assert(SDL_PushEvent(&key));return;
+        assert(SDL_PushEvent(&key));
+        if(polls==7)press(SDL_SCANCODE_ESCAPE);
+        return;
     }
-    if(polls==2)click_map_choice(false,0);
+    /* Stop, then leave the file list when it was opened from the options. */
+    if(polls==2) {press(SDL_SCANCODE_ESCAPE);if(manual)press(SDL_SCANCODE_ESCAPE);}
+}
+
+static bool manage(bool start)
+{
+    manual=true;
+    press(start?SDL_SCANCODE_RETURN:SDL_SCANCODE_ESCAPE);
+    bool proceed=prepare_maps("unused",true);
+    manual=false;
+    return proceed;
 }
 
 void sub_549A70(void);
@@ -85,16 +82,16 @@ int main(int argc,char** argv)
     assert(confirmation_texture);
     skip_map_generation=false;save_settings();
     text_scale=button_scale=100;update_geometry();
-    click_map_choice(true,MAP_PLAY);assert(modern_ui_prepare_maps("unused"));assert(!starts && !skip_map_generation);
-    click_map_choice(true,MAP_SKIP);assert(modern_ui_prepare_maps("unused"));assert(!starts && skip_map_generation);
+    press(SDL_SCANCODE_RETURN);assert(modern_ui_prepare_maps("unused"));assert(!starts && !skip_map_generation);
+    press(SDL_SCANCODE_DOWN);press(SDL_SCANCODE_RETURN);assert(modern_ui_prepare_maps("unused"));assert(!starts && skip_map_generation);
     skip_map_generation=false;load_settings();assert(skip_map_generation);
     assert(modern_ui_prepare_maps("unused"));assert(!starts);
-    assert(prepare_maps("unused",true));assert(starts==1 && skip_map_generation);
+    assert(manage(true));assert(starts==1 && skip_map_generation);
     skip_map_generation=false;save_settings();
     text_scale=button_scale=150;update_geometry();
-    click_map_choice(true,MAP_START);assert(modern_ui_prepare_maps("unused"));assert(starts==2 && !skip_map_generation);
+    press(SDL_SCANCODE_UP);press(SDL_SCANCODE_RETURN);assert(modern_ui_prepare_maps("unused"));assert(starts==2 && !skip_map_generation);
     ready=true;assert(modern_ui_prepare_maps("unused"));assert(starts==2);
-    assert(prepare_maps("unused",true));assert(starts==2);
+    assert(manage(false));assert(starts==2);
     mainmenu_ui_window_type_set(MM_WINDOW_OPTIONS);mainmenu_ui_open();modern_ui_menu_tick();
     for(int scale=100;scale<=150;scale+=50){
         button_scale=text_scale=scale;update_geometry();button_count=0;draw_menu();
@@ -103,8 +100,8 @@ int main(int argc,char** argv)
         char path[128];snprintf(path,sizeof(path),"/tmp/maps-options-%d.png",scale);
         SDL_Surface* surface=SDL_RenderReadPixels(renderer,NULL);assert(surface&&SDL_SavePNG(surface,path));SDL_DestroySurface(surface);
     }
-    ready=false;pending_action=446;modern_ui_menu_tick();assert(starts==3);
-    choice=2;map_cache_id=42;assert(prepare_maps("unused",true));assert(starts==4 && polls==7 && map_cache_id==-1);
+    ready=false;manual=true;press(SDL_SCANCODE_RETURN);pending_action=446;modern_ui_menu_tick();assert(starts==3);
+    choice=2;map_cache_id=42;assert(manage(true));assert(starts==4 && polls==7 && map_cache_id==-1);
     puts("PASS: explicit startup choice, skip, persistent opt-out, manual HD map preparation, cache reuse, options dispatch and delayed Escape release");
     return 0;
 }

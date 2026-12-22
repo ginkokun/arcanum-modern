@@ -1,0 +1,292 @@
+/* The production start-up dialog on a dummy display, driven by a script.
+ * Only the map worker is replaced; movies go through the real helper process.
+ *
+ * probe WIDTH HEIGHT TEXT_SCALE offer|manage STEP...
+ *   key:NAME pad:BUTTON click:ACTION   input (keys: up down left right enter esc)
+ *   wait:CONDITION                     task idle | screen=NAME | movies=STATE | maps=STATE |
+ *                                      ready=PRESET | bytes=AT_LEAST
+ *   maps:STATE                         finish the map worker with this outcome
+ *   shot:FILE                          save the frame
+ *   expect:NAME=VALUE                  compare the dialog state
+ *   close                              close the window
+ */
+#undef NDEBUG
+#include <SDL3/SDL.h>
+static void probe_step(void);
+static SDL_Window* probe_focus(void);
+#define SDL_Delay(ms) probe_step()
+#define SDL_GetKeyboardFocus probe_focus
+#define modern_maps_start probe_maps_start
+#define modern_maps_progress probe_maps_progress
+#define modern_maps_ready probe_maps_ready
+#define modern_maps_cached_ready probe_maps_ready
+#define modern_maps_cleanup probe_maps_cleanup
+#include "../../source/src/ui/modern_ui.c"
+#undef SDL_Delay
+#undef SDL_GetKeyboardFocus
+
+/* The only engine calls the dialog can reach; everything else is discarded by
+ * the linker, so a new dependency shows up as a link error. */
+bool mainmenu_ui_is_active(void) { return false; }
+MainMenuWindowType mainmenu_ui_window_type_get(void) { return MM_WINDOW_MAINMENU; }
+bool slide_ui_is_active(void) { return false; }
+const char* modern_intgame_text(int id) { (void)id; return ""; }
+ProgressionRules modern_progression_rules(bool defaults) { (void)defaults; return (ProgressionRules) { 0 }; }
+void modern_progression_set_rules(ProgressionRules rules, bool defaults) { (void)rules; (void)defaults; }
+void tig_debug_printf(const char* format, ...) { (void)format; }
+
+static char** steps;
+static int step_count, step, maps_total = 100;
+static Uint64 step_started;
+static bool maps_present;
+static SDL_Joystick* joystick;
+static int joystick_held = -1;
+
+static SDL_Window* probe_focus(void)
+{
+    return window;
+}
+
+bool probe_maps_ready(void)
+{
+    return maps_present;
+}
+
+void probe_maps_cleanup(void)
+{
+}
+
+SDL_Process* probe_maps_start(const char* executable)
+{
+    /* Waits on its input, so closing or killing it ends it at once. */
+    const char* args[] = { executable, "--map-worker", NULL };
+    return SDL_CreateProcess(args, true);
+}
+
+void probe_maps_progress(ModernMapProgress* progress)
+{
+    if (!progress->total) *progress = (ModernMapProgress) { 42, maps_total, 1 };
+}
+
+static void probe_fail(const char* why)
+{
+    fprintf(stderr, "step %d (%s): %s\n", step, step < step_count ? steps[step] : "end", why);
+    for (int i = 0; i < hd_dialog_state.item_count; i++) {
+        HdItem* item = &hd_dialog_state.items[i];
+        fprintf(stderr, "  item %d available %d at %.0f,%.0f %.0fx%.0f\n", item->action, item->available,
+            item->rect.x, item->rect.y, item->rect.w, item->rect.h);
+    }
+    exit(1);
+}
+
+static int probe_name(const char* text, const char* const* names, int count)
+{
+    for (int i = 0; i < count; i++) if (SDL_strcmp(text, names[i]) == 0) return i;
+    probe_fail("unknown name");
+    return -1;
+}
+
+static const char* const states[] = { "off", "running", "done", "failed" };
+static const char* const screens[] = { "offer", "progress", "manage" };
+
+static int probe_action(const char* text)
+{
+    static const char* const names[] = { "none", "maps", "movies", "800", "1080", "1440", "end", "start", "retry", "play", "skip", "less", "more" };
+    return probe_name(text, names, SDL_arraysize(names));
+}
+
+/* Every item is on screen, and only the arrows overlap a row. */
+static void probe_layout(void)
+{
+    const HdDialog* d = &hd_dialog_state;
+    float bottom = 0;
+    for (int i = 0; i < d->item_count; i++) {
+        SDL_FRect r = d->items[i].rect;
+        if (d->items[i].action == HD_LESS || d->items[i].action == HD_MORE) continue;
+        if (r.x < 0 || r.y < bottom || r.x + r.w > canvas_w || r.y + r.h > canvas_h) probe_fail("item is off the screen or overlaps");
+        bottom = r.y + r.h;
+    }
+    if (hd_available(d, d->selected) == false && d->item_count) probe_fail("focus is on nothing");
+}
+
+static bool probe_condition(const char* text)
+{
+    char kind[16], value[16];
+    const HdDialog* d = &hd_dialog_state;
+    if (SDL_strcmp(text, "idle") == 0) return !d->task;
+    if (SDL_sscanf(text, "%15[a-z]=%15s", kind, value) != 2) probe_fail("bad condition");
+    if (SDL_strcmp(kind, "screen") == 0) return (int)d->screen == probe_name(value, screens, 3);
+    if (SDL_strcmp(kind, "ready") == 0) return !d->task && modern_hd_preset_ready(&d->files.presets[probe_action(value) - HD_PRESET]);
+    if (SDL_strcmp(kind, "movies") == 0) return (int)modern_hd_download_poll()->state == probe_name(value, states, 4);
+    if (SDL_strcmp(kind, "bytes") == 0) return modern_hd_download_poll()->done >= SDL_strtoull(value, NULL, 10);
+    if (SDL_strcmp(kind, "maps") == 0) return (int)d->maps == probe_name(value, states, 4);
+    probe_fail("unknown condition");
+    return false;
+}
+
+static void probe_expect(const char* text)
+{
+    char name[16], value[16];
+    const HdDialog* d = &hd_dialog_state;
+    if (SDL_sscanf(text, "%15[a-z_]=%15s", name, value) != 2) probe_fail("bad expectation");
+    bool ok = false;
+    if (SDL_strcmp(name, "preset") == 0) ok = d->preset == probe_action(value) - HD_PRESET;
+    else if (SDL_strcmp(name, "suggested") == 0) ok = d->suggested == probe_action(value) - HD_PRESET;
+    else if (SDL_strcmp(name, "selected") == 0) ok = (int)d->selected == probe_action(value);
+    else if (SDL_strcmp(name, "maps") == 0) ok = d->take_maps == (*value == '1');
+    else if (SDL_strcmp(name, "movies") == 0) ok = d->take_movies == (*value == '1');
+    else if (SDL_strcmp(name, "maps_row") == 0) ok = hd_available(d, HD_MAPS) == (*value == '1');
+    else if (SDL_strcmp(name, "movies_row") == 0) ok = hd_available(d, HD_MOVIES) == (*value == '1');
+    else if (SDL_strcmp(name, "start") == 0) ok = hd_available(d, HD_START) == (*value == '1');
+    else if (SDL_strcmp(name, "retry") == 0) ok = hd_available(d, HD_RETRY) == (*value == '1');
+    else if (SDL_strcmp(name, "confirm") == 0) ok = d->confirm == (*value == '-' ? -1 : probe_action(value) - HD_PRESET);
+    else if (SDL_strcmp(name, "code") == 0) ok = modern_hd_download_poll()->code == SDL_atoi(value);
+    else probe_fail("unknown field");
+    if (!ok) probe_fail("not as expected");
+}
+
+static void probe_click(const char* text)
+{
+    HdDialog* d = &hd_dialog_state;
+    int action = probe_action(text);
+    for (int i = 0; i < d->item_count; i++) {
+        if ((int)d->items[i].action != action) continue;
+        SDL_FRect r = d->items[i].rect;
+        SDL_Event event = { 0 };
+        /* The left part of a movie row is clear of its arrows. */
+        float x = r.x + SDL_min(r.w / 2, 60), y = r.y + r.h / 2;
+        SDL_RenderCoordinatesToWindow(renderer, x, y, &event.button.x, &event.button.y);
+        event.button.button = SDL_BUTTON_LEFT;
+        event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        SDL_PushEvent(&event);
+        event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        SDL_PushEvent(&event);
+        return;
+    }
+    probe_fail("no such item");
+}
+
+static void probe_key(const char* text)
+{
+    static const char* const names[] = { "up", "down", "left", "right", "enter", "esc", "tab" };
+    static const SDL_Scancode codes[] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
+        SDL_SCANCODE_RETURN, SDL_SCANCODE_ESCAPE, SDL_SCANCODE_TAB };
+    SDL_Event event = { 0 };
+    event.key.scancode = codes[probe_name(text, names, SDL_arraysize(names))];
+    event.type = SDL_EVENT_KEY_DOWN;
+    SDL_PushEvent(&event);
+    event.type = SDL_EVENT_KEY_UP;
+    SDL_PushEvent(&event);
+}
+
+static void probe_shot(const char* file)
+{
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    hd_draw(&hd_dialog_state);
+    SDL_Surface* surface = SDL_RenderReadPixels(renderer, NULL);
+    if (!surface || !SDL_SavePNG(surface, file)) probe_fail(SDL_GetError());
+    SDL_DestroySurface(surface);
+}
+
+static void probe_step(void)
+{
+    Uint64 now = SDL_GetTicks();
+    if (!hd_dialog_state.item_count) { /* still asking the helper what to offer */
+        SDL_DelayNS(2000000);
+        return;
+    }
+    if (!step_started) step_started = now;
+    SDL_DelayNS(2000000);
+    if (now - step_started > 8000) probe_fail(step < step_count ? "timed out" : "the dialog is still open");
+    probe_layout();
+    if (joystick_held >= 0) {
+        SDL_SetJoystickVirtualButton(joystick, joystick_held, false);
+        joystick_held = -1;
+        return;
+    }
+    if (step >= step_count) return; /* it should close by itself now */
+    const char* text = steps[step];
+    const char* value = SDL_strchr(text, ':');
+    value = value ? value + 1 : "";
+    if (SDL_strncmp(text, "wait:", 5) == 0) {
+        if (!probe_condition(value)) return;
+    } else if (SDL_strncmp(text, "key:", 4) == 0) probe_key(value);
+    else if (SDL_strncmp(text, "pad:", 4) == 0) {
+        static const char* const names[] = { "a", "b", "x", "y" };
+        joystick_held = SDL_strlen(value) == 1 ? probe_name(value, names, 4) : (int)SDL_GetGamepadButtonFromString(value);
+        SDL_SetJoystickVirtualButton(joystick, joystick_held, true);
+    } else if (SDL_strncmp(text, "click:", 6) == 0) probe_click(value);
+    else if (SDL_strncmp(text, "shot:", 5) == 0) probe_shot(value);
+    else if (SDL_strncmp(text, "expect:", 7) == 0) probe_expect(value);
+    else if (SDL_strncmp(text, "maps:", 5) == 0) {
+        bool ok = SDL_strcmp(value, "done") == 0;
+        hd_dialog_state.map_progress = (ModernMapProgress) { maps_total, maps_total, ok ? 2 : 1 };
+        SDL_IOStream* input = SDL_GetProcessInput(hd_dialog_state.map_process);
+        if (!input) probe_fail("the map worker is not running");
+        SDL_WriteIO(input, ok ? "0" : "3", 1);
+        SDL_FlushIO(input);
+    } else if (SDL_strcmp(text, "close") == 0) {
+        SDL_Event event = { .type = SDL_EVENT_QUIT };
+        SDL_PushEvent(&event);
+    } else probe_fail("unknown step");
+    step++;
+    step_started = now;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && SDL_strcmp(argv[1], "--map-worker") == 0) return getchar() - '0';
+    if (argc < 5) return 2;
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)
+        || !SDL_CreateWindowAndRenderer("hd files", SDL_atoi(argv[1]), SDL_atoi(argv[2]), 0, &window, &renderer)) {
+        fprintf(stderr, "%s\n", SDL_GetError());
+        return 1;
+    }
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    desc.name = "probe gamepad";
+    joystick = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&desc));
+    if (!joystick) return 1;
+    /* The parts of modern_ui_init that need no game data. */
+    book_font_data = SDL_LoadFile("modern-ui/Book.ttf", &book_font_size);
+    if (!book_font_data) return 1;
+    load_settings();
+    text_scale = button_scale = SDL_atoi(argv[3]);
+    modern_pad_init(&gamepad);
+    gamepad.enabled = true;
+    update_geometry();
+    SDL_Surface* image = SDL_LoadPNG("modern-ui/menu-background.png");
+    menu_background_width = (float)image->w;
+    menu_background_height = (float)image->h;
+    menu_background = SDL_CreateTextureFromSurface(renderer, image);
+    SDL_DestroySurface(image);
+    image = SDL_LoadPNG("modern-ui/main-menu.png");
+    main_menu_width = (float)image->w;
+    main_menu_height = (float)image->h;
+    main_menu_texture = SDL_CreateTextureFromSurface(renderer, image);
+    SDL_DestroySurface(image);
+    confirmation_load();
+    enabled = true;
+    maps_present = SDL_getenv("PROBE_MAPS_READY") != NULL;
+    steps = argv + 5;
+    step_count = argc - 5;
+    bool manual = SDL_strcmp(argv[4], "manage") == 0;
+    bool proceed = manual ? prepare_maps(argv[0], true) : modern_ui_prepare_maps(argv[0]);
+    if (step < step_count) probe_fail("the dialog closed early or never opened");
+    /* The download goes on behind the game. */
+    if (SDL_getenv("PROBE_FINISH")) {
+        Uint64 deadline = SDL_GetTicks() + 20000;
+        while (modern_hd_download_poll()->state == MODERN_HD_JOB_RUNNING && SDL_GetTicks() < deadline) SDL_Delay(5);
+    }
+    printf("{\"proceed\": %s, \"skip_maps\": %d, \"skip_offer\": %d, \"offered\": %d, \"download\": \"%s\"}\n",
+        proceed ? "true" : "false", skip_map_generation, skip_hd_offer, hd_presets_offered,
+        states[modern_hd_download_poll()->state]);
+    modern_hd_download_stop();
+    return 0;
+}
