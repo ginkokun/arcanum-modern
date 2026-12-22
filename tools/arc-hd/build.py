@@ -13,6 +13,17 @@ reader.native_id.restype = ctypes.c_char_p
 sha = lambda b: hashlib.sha256(b).hexdigest()
 encode = lambda obj: json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()
 name = lambda key, n: f'images/{key}_{n}.png'
+
+
+def image_names(key, count, units=None):
+    # The loader lists an image's whole folder on every open. One folder per ART and
+    # palette, the set it loads together, keeps that list short.
+    if units is None:
+        return [name(key, i) for i in range(count)]
+    return [f'images/u{u}/{i}.png' for u, i in
+            zip((u for u, n in enumerate(units) for _ in range(n)), range(count), strict=True)]
+
+
 def check(ok, reason):
     if not ok: raise ValueError(reason)
 
@@ -229,13 +240,13 @@ def read(path, limit=16<<20):
     return data
 
 
-def reuse_prepared(pack, key, prepared, old, packed=False):
+def reuse_prepared(pack, names, prepared, old, packed=False):
     if (type(old) is not list or len(old) != len(prepared)
             or not all(type(digest) is str and re.fullmatch('[a-f0-9]{64}', digest) for digest in old)):
         return None
-    for i, ((w, h, rows), digest) in enumerate(zip(prepared, old, strict=True)):
+    for image, (w, h, rows), digest in zip(names, prepared, old, strict=True):
         try:
-            data = read(pack/name(key,i), 17<<20)
+            data = read(pack/image, 17<<20)
         except (OSError, ValueError):
             return None
         if sha(data) != digest or not matches_prepared(w, h, rows, data, packed):
@@ -308,6 +319,8 @@ def _plan(root, module, recipe, spec, editor=None, *, scanner_stderr=None, frame
             # not require encoding them first.
             prepared = prepared_group(frames_root, group, recipe == 'prepared-deflate')
             tool['prepared_sha256'] = sha(encode([[w, h, sha(rows)] for w, h, rows in prepared]))
+            if recipe == 'prepared-deflate':
+                tool['units'] = [len(r['frames']) for r in group for _ in r['palettes']]
         # Storage is a local witness, not a render input. Keep full records for the final recheck.
         content = [{k:v for k,v in r.items() if k not in ('source_kind','source_location')} for r in group]
         groups[sha(encode([tool, family, content]))] = group
@@ -371,17 +384,25 @@ def run(command, store, *args):
         counts = journal['target']['groups']
         check(1<=len(counts)<=8 and all(re.fullmatch('[a-f0-9]{64}',k)
               and type(n) is int and 0<n<=4096 for k,n in counts),receipt)
+        units = journal['target'].get('units')
+        check(units is None or (type(units) is list and len(counts)==1 and len(units)<=256
+              and all(type(n) is int and n>0 for n in units) and sum(units)==counts[0][1]),receipt)
+        subfolders = [pack/'images'/f'u{u}' for u in range(len(units or ()))]
+        check(not any(path.is_symlink() for path in subfolders), pack)
         write(active,encode([] if live[:1]==[version] else [v for v in live if v!=version]))
         for key,n in counts:
-            for i in range(n):
-                (pack/name(key,i)).unlink(missing_ok=True)
+            for image in image_names(key,n,units):
+                (pack/image).unlink(missing_ok=True)
         for path in (pack/'manifest.json',receipt):
             path.unlink(missing_ok=True)
-        for path in (pack/'images', pack):
-            if not any(path.iterdir()):
+        for path in (*subfolders, pack/'images', pack):
+            if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
         return
     packed = recipe == 'prepared-deflate'
+    units = target.get('units')
+    for u in range(len(units or ())):
+        folder(pack/'images'/f'u{u}', writing)
     resources = []
     for key, group in groups.items():
         frames = []
@@ -391,15 +412,16 @@ def run(command, store, *args):
                 'frames_per_rotation','fps','action_frame')}, scale=2, frames=entries))
             frames.extend(entries)
         if prepared is not None:
-            digests = reuse_prepared(pack, key, prepared, journal['hashes'].get(key), packed)
+            names = image_names(key, len(prepared), units)
+            digests = reuse_prepared(pack, names, prepared, journal['hashes'].get(key), packed)
             if digests is None:
                 # The active pointer contains both protected versions. Never
                 # reconstruct either one, even if its prepared inputs still match.
                 check(writing, 'prepared group is incomplete or changed; only inactive builds can repair it')
                 digests = []
-                for i, prepared_frame in enumerate(prepared):
+                for relative, prepared_frame in zip(names, prepared, strict=True):
                     data = png(*prepared_frame, packed)
-                    image = pack/name(key,i)
+                    image = pack/relative
                     write(image,data)
                     check(read(image,17<<20)==data,image)
                     digests.append(sha(data))
@@ -408,8 +430,8 @@ def run(command, store, *args):
                 write(receipt,encode(journal))
             elif writing:
                 print('reuse',key,file=sys.stderr)
-            for i, (frame, digest) in enumerate(zip(frames, digests, strict=True)):
-                frame.update(image=name(key,i), image_sha256=digest)
+            for frame, image, digest in zip(frames, names, digests, strict=True):
+                frame.update(image=image, image_sha256=digest)
             continue
         cached = None
         # Never substitute a cached image for actual editor input.
@@ -445,8 +467,14 @@ def run(command, store, *args):
     if writing and (prepared is None or not same_file(manifest_path, manifest)):
         write(manifest_path,manifest)
     check(read(manifest_path)==manifest,'manifest mismatch')
-    names = {Path(f['image']).name for r in resources for f in r['frames']}
-    for directory, expected in ((pack,{'manifest.json','images'}),(pack/'images',names)):
+    listing = {pack: {'manifest.json','images'}}
+    for r in resources:
+        for f in r['frames']:
+            path = pack/f['image']
+            listing.setdefault(path.parent, set()).add(path.name)
+            if path.parent.parent != pack:
+                listing.setdefault(path.parent.parent, set()).add(path.parent.name)
+    for directory, expected in listing.items():
         for n,p in enumerate(directory.iterdir(),3):  # include . and .. as TIG does
             check(n<=65536 and (p.name in expected or p.name.casefold() not in expected),p)
     if command in ('activate','rollback') and live[:1]!=[version]:

@@ -369,6 +369,9 @@ def deflate(root, builder, probe=None):
     digests = [[f.pop('image_sha256') for r in d['resources'] for f in r['frames']] for d in documents]
     assert documents[0] == documents[1]
     order = [(p, r, f) for p in PALETTES for r in range(8) for f in range(2)]
+    # One folder per ART and palette, never one flat folder that every open has to list.
+    assert images[1] == [f'images/u{i // 16}/{i}.png' for i in range(32)]
+    assert all(re.fullmatch(r'images/[a-f0-9]{64}_\d+[.]png', image) for image in images[0])
     for a, b, digest, (p, r, f) in zip(*images, digests[1], order, strict=True):
         old, new = (store/stored/a).read_bytes(), (store/packed/b).read_bytes()
         source = chunks((frames/ART/f'rgba/p{p}/r{r}/{f:04d}.png').read_bytes())
@@ -387,6 +390,16 @@ def deflate(root, builder, probe=None):
         image.write_bytes(data)
         run('verify', error='incomplete or changed')
         assert run('build') == packed and tree_bytes(store) == before
+
+    # A missing unit folder is repaired only by an inactive build; a linked one is never followed.
+    unit, aside = store/packed/'images/u1', root/'aside'
+    unit.rename(aside)
+    run('verify', error='images/u1')
+    unit.symlink_to(aside, target_is_directory=True)
+    for op in ('build', 'verify'):
+        run(op, error='images/u1')
+    unit.unlink()
+    assert run('build') == packed and tree_bytes(store) == before
 
     # A valid stream padded with empty blocks could defeat the space budget.
     source = chunks(valid)
@@ -410,7 +423,21 @@ def deflate(root, builder, probe=None):
     native(packed)
     assert run('rollback', 'prepared') == stored
     native(stored)
-    print('PASS: prepared-deflate keeps pixels, metadata and stored packs; exact verify, refusal, switch and rollback'
+
+    # Uninstall removes exactly its own files and folders, also from an interrupted version.
+    def uninstall(version):
+        p = subprocess.run([sys.executable, '-I', '-B', builder, 'uninstall', store, version],
+                           capture_output=True, text=True, timeout=30)
+        assert p.returncode == 0, p.stderr
+    keep = store/other/'images/u0/user.png'
+    keep.write_bytes(b'mine')
+    uninstall(other)
+    assert [p for p in (store/other).rglob('*') if p.is_file()] == [keep]
+    (store/packed/'images/u1/16.png').unlink()
+    uninstall(packed)
+    assert not (store/packed).exists() and not (store/(packed+'.json')).exists()
+    assert json.loads((store/'active').read_bytes()) == [stored] and run('verify', 'prepared') == stored
+    print('PASS: prepared-deflate keeps pixels, metadata and stored packs; exact verify, refusal, switch, rollback and uninstall'
           + ('' if probe else ' (native load not checked)'))
 
 
