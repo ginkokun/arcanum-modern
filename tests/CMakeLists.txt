@@ -48,7 +48,7 @@ foreach(name IN ITEMS
     map_archive map_cache_residency map_camera map_coordinates map_fog map_lighting map_local_input
     map_native_notes map_notes map_route map_travel menu_feedback mes_bounds modern_progression_file
     module_repositories movie_audio_sync native_layout nested_followers notebook_map_scope
-    object_combat_exit options_controls party_combat party_distance party_grouping
+    object_combat_exit options_controls panel_preferences party_combat party_distance party_grouping
     party_hotkeys party_transitions path_capacity pathfinding play_qol portrait_catalogue
     portrait_image positional_sound_pan positional_sound_range qol_preferences quest_filters
     quickslot_hints
