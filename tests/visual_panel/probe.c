@@ -57,7 +57,8 @@ static int maintained_ids[3],maintained_pressed_actor,maintained_actor;
 #define party_event(e) false
 #define native_panel() false
 static int tactical_log_calls;
-static bool tactical_log_event(SDL_Event *event) {
+static bool tactical_log_event(SDL_Event* event)
+{
     if (event->type != SDL_EVENT_MOUSE_WHEEL) return false;
     ++tactical_log_calls;
     return true;
