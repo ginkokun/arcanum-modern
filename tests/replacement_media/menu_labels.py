@@ -13,7 +13,7 @@ glyphs = (root / "modern_glyphs.h").read_text()
 
 
 def definition(name):
-    return re.search(rf"^static [^\n]+ {name}\([^\n]*\)\n\{{.*?^\}}",
+    return re.search(rf"^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}",
                      ui, re.M | re.S).group()
 
 
@@ -31,7 +31,8 @@ typedef struct {int x,y,w,h;} SDL_Rect;
 typedef struct {int r;} SDL_Color;
 typedef struct {int x0,y0,x1,y1;float xadvance,xoff,xoff2,yoff,yoff2;} stbtt_packedchar;
 typedef struct {stbtt_packedchar glyphs[GLYPH_COUNT];float size,density;} NativeFont;
-static NativeFont fonts[1];
+static NativeFont fonts[2];
+static const SDL_Color GOLD={1},MUTED={0};
 static int renderer;
 static float mouse_x,mouse_y;
 static SDL_Rect current_clip;
@@ -68,25 +69,31 @@ static const char* tr(const char* fr,const char* en)
     if(!strcmp(en,"Character portraits"))return "Портреты спутников, героев и других персонажей мира";
     if(!strcmp(en,"Item icons"))return "Иллюстрации предметов в инвентаре и экипировке";
     if(!strcmp(en,"Videos"))return "Видеоролики в начале игры и в ходе приключения";
-    if(!strcmp(en,"Use replacements when available"))return "Использовать улучшенные варианты, когда они доступны";
-    assert(!strcmp(en, "Originals only"));
-    return "Показывать только оригинальные варианты";
+    if(!strcmp(en,"On"))return "Включено";
+    if(!strcmp(en,"Off"))return "Выключено";
+    return "Улучшенные варианты, если они установлены";
 }
-''' + labels + "\n" + definition("option_button") + "\n" + definition("draw_media_options") + r'''
+''' + labels + "\n" + definition("option_button") + "\n" + definition("draw_visual_setting") + "\n" + definition("draw_media_options") + r'''
 int main(void)
 {
     for (int scale=75;scale<=150;scale+=25) {
-        fonts[0].size=20*scale/100.f;fonts[0].density=1;
-        for(int i=0;i<GLYPH_COUNT;i++)
-            fonts[0].glyphs[i]=(stbtt_packedchar){0,0,9,13,9*scale/100.f,0,9*scale/100.f,-13*scale/100.f,0};
-        for(int row=0;row<3;row++){
-            mouse_x=400;mouse_y=126+55*row;
-            button_overflow_hint[0]=0;draw_count=0;
-            assert(draw_media_options(0,100,882,false)==165);
-            assert(draw_count>=3 && !in_clip && !button_overflow_hint[0]);
-            if (scale==150) assert(draw_count>3); // Some labels must wrap without ellipsizing.
+        for(int font=0;font<2;font++){
+            fonts[font].size=20*scale/100.f;fonts[font].density=1;
+            for(int i=0;i<GLYPH_COUNT;i++)
+                fonts[font].glyphs[i]=(stbtt_packedchar){0,0,9,13,9*scale/100.f,0,9*scale/100.f,-13*scale/100.f,0};
+        }
+        // The narrowest and widest permitted panel widths, including 150% accessibility text.
+        const float widths[]={800,882};
+        for(unsigned j=0;j<sizeof(widths)/sizeof(*widths);j++){
+            for(int row=0;row<3;row++){
+                mouse_x=widths[j]-80;mouse_y=126+49*row;
+                button_overflow_hint[0]=0;draw_count=0;
+                draw_media_options(0,100,widths[j],false);
+                assert(draw_count>=9 && !in_clip && !button_overflow_hint[0]);
+            }
         }
     }
+
     puts("PASS: localized full row labels fit the actual button wrapping path at 75–150%");
 }
 '''

@@ -41,13 +41,14 @@ void modern_progression_set_rules(ProgressionRules settings, bool defaults)
 }
 
 static void tig_video_hd_request(bool requested) { hd = requested; }
-static bool tig_video_hd_desired(void) { return hd; }
 
 enum { MM_WINDOW_OPTIONS = 1,
     SDL_EVENT_KEY_DOWN,
     SDL_EVENT_KEY_UP,
     SDL_EVENT_WINDOW_FOCUS_LOST,
     KB_GRAPHICS,
+    VISUAL_WORLD_ORIGINAL_ACTION = 449,
+    VISUAL_WORLD_HD_ACTION = 645,
     SDL_SCANCODE_UNKNOWN = 0,
     SDL_SCANCODE_F5 = 62,
     SDL_SCANCODE_COUNT = 512,
@@ -66,7 +67,20 @@ typedef struct SDL_Event {
 } SDL_Event;
 
 static int options_tab = -1;
-static bool safe = true, panel, dialog, menu;
+static bool safe = true, panel, dialog, menu, improved = true;
+static int notices;
+static bool modern_visual_improvements_enabled(void) { return improved; }
+static const char* tr(const char* fr, const char* en)
+{
+    (void)fr;
+    return en;
+}
+static void to_game(const char* src, char* dst, size_t capacity) { snprintf(dst, capacity, "%s", src); }
+static void intgame_message_window_display_str(int target, char* msg)
+{
+    assert(target == -1 && strstr(msg, "Improved graphics"));
+    ++notices;
+}
 static bool modern_graphics_safe(void) { return safe; }
 static bool graphics_key_context(void) { return !panel && !dialog && !menu; }
 static bool key_is(int binding, SDL_Scancode key, int mods)
@@ -80,13 +94,14 @@ int main(int argc, char** argv)
 {
     assert(argc == 2);
     const char* flow = argv[1];
+    improved = strstr(flow, "master-off") == NULL;
     hd = true; /* Loading resets any previous live mode to the stored or default value. */
     load_settings();
     assert(settings_loaded);
     if (strncmp(flow, "menu", 4) == 0) {
         safe = strcmp(flow, "menu-blocked") != 0;
         options_tab = strcmp(flow, "menu-wrong-tab") == 0 ? 0 : -1;
-        menu_dispatch(MM_WINDOW_OPTIONS, 449);
+        menu_dispatch(MM_WINDOW_OPTIONS, strcmp(flow, "menu-original") == 0 ? VISUAL_WORLD_ORIGINAL_ACTION : VISUAL_WORLD_HD_ACTION);
     } else if (strncmp(flow, "key", 3) == 0) {
         panel = strcmp(flow, "key-panel") == 0;
         dialog = strcmp(flow, "key-dialog") == 0;
@@ -103,6 +118,7 @@ int main(int argc, char** argv)
         assert(handle_graphics_key_event(&event) == accepted);
         key_tick();
         assert(!graphics_key);
+        assert(notices == (!improved && accepted));
     } else {
         assert(strcmp(flow, "save") == 0);
         save_settings();

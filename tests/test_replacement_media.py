@@ -87,25 +87,35 @@ static void expect(int mask)
     assert(modern_media_portraits_enabled() == ((mask & 1) != 0));
     assert(modern_media_enabled() == ((mask & 2) != 0));
     assert(modern_media_movies_enabled() == ((mask & 4) != 0));
-    assert(modern_media_path(MODERN_MEDIA_PORTRAIT,"face.bmp",0,path,sizeof(path)) == ((mask & 1) != 0));
-    assert(modern_media_path(MODERN_MEDIA_ICON,"item.art",0,path,sizeof(path)) == ((mask & 2) != 0));
+    bool master = modern_visual_improvements_enabled();
+    assert(modern_media_path(MODERN_MEDIA_PORTRAIT,"face.bmp",0,path,sizeof(path)) == (master && (mask & 1) != 0));
+    assert(modern_media_path(MODERN_MEDIA_ICON,"item.art",0,path,sizeof(path)) == (master && (mask & 2) != 0));
     assert(!modern_media_path(MODERN_MEDIA_PORTRAIT,"missing.bmp",0,path,sizeof(path)));
     assert(!modern_media_path(MODERN_MEDIA_ICON,"missing.art",0,path,sizeof(path)));
     play();
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
-    assert(replacements == ((mask & 4) != 0));
-    assert(originals == ((mask & 4) == 0) && extracted == originals);
+    assert(replacements == (master && (mask & 4) != 0));
+    assert(originals == (!master || (mask & 4) == 0) && extracted == originals);
 #else
     assert(!replacements && originals == 1 && extracted == 1);
 #endif
 }
 int main(int argc,char** argv)
 {
-    assert(argc==3);
+    assert(argc==5);
     int mask=argv[1][0]-'0';
     assert(mask>=0 && mask<=7);
     expect(mask);
+    assert(modern_visual_improvements_enabled() == (argv[3][0] == '1'));
+    assert(modern_visual_maps_enabled() == (argv[4][0] == '1'));
+    assert(modern_visual_maps_active() == (argv[3][0] == '1' && argv[4][0] == '1'));
     switch (argv[2][0]) {
+    case 'm':
+        assert(modern_visual_improvements_set(!modern_visual_improvements_enabled()));
+        break;
+    case 'd':
+        assert(modern_visual_maps_set(!modern_visual_maps_enabled()));
+        break;
     case 'p':
         assert(modern_media_portraits_set((mask & 1) == 0));
         break;
@@ -117,6 +127,13 @@ int main(int argc,char** argv)
         break;
     case '=':
         assert(modern_media_set((mask & 2) != 0));
+        break;
+    case 'y':
+        refuse_rename=true;
+        assert(!modern_visual_improvements_set(!modern_visual_improvements_enabled()));
+        assert(!modern_visual_maps_set(!modern_visual_maps_enabled()));
+        assert(modern_visual_improvements_enabled() == (argv[3][0] == '1'));
+        assert(modern_visual_maps_enabled() == (argv[4][0] == '1'));
         break;
     case 'x':
         refuse_rename=true;
@@ -145,7 +162,7 @@ int main(int argc,char** argv)
 def pad_test(tmp):
     source = (SRC / "ui/modern_gamepad_ui.inc").read_text()
     functions = '\n'.join(re.search(
-        rf'^static [^\n]+ {name}\([^\n]*\)\n\{{.*?^\}}',
+        rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
         source, re.M | re.S,
     ).group() for name in ("pad_graphics", "pad_options", "pad_value_pair", "pad_move_focus"))
     code = r'''
@@ -156,7 +173,7 @@ def pad_test(tmp):
 #include <stdio.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {SDL_FRect rect;int action,x,y;} PadFocus;
-enum {PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
+enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646,PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
 #define ARC_MOVIE_REPLACEMENT_LAYER
 static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY]={{{0,0,10,10},425,0,0},{{0,20,10,10},459,0,0},{{0,-20,10,10},458,0,0},{{0,40,10,10},429,0,0}};
@@ -214,13 +231,18 @@ int main(void)
 
 def layout_test(tmp):
     source = (SRC / "ui/modern_ui.c").read_text()
-    draw = re.search(
-        r"^static int draw_media_options\([^\n]*\)\n\{.*?^\}", source, re.M | re.S,
-    ).group()
-    # These are the surrounding production panel dimensions and placement.
+    functions = '\n'.join(re.search(
+        rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
+        source, re.M | re.S,
+    ).group() for name in ("draw_visual_setting", "draw_media_options", "draw_graphics_options"))
+    status = '\n'.join(re.search(
+        rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
+        source, re.M | re.S,
+    ).group() for name in ("world_texture_label", "graphics_status"))
+    functions = '#ifdef ARC_HD_SLICE\n' + status + '\n#endif\n' + functions
+    fit = (SRC / "ui/modern_button_text.inc").read_text().split("static bool button_label(", 1)[0]
     assert "fminf(1010, canvas_w - 32)" in source
     assert "options_tab < 0 ? 900 : 830" in source
-    assert "int media_height = draw_media_options(ox, y + 357, ow, pending);\n        y += media_height;" in source
     code = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -228,69 +250,220 @@ def layout_test(tmp):
 #include <stdio.h>
 #include <string.h>
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
+#define MENU_BUTTON_FONT 0
 typedef struct {float x,y,w,h;} SDL_FRect;
-static const char* tr(const char* fr,const char* en){(void)fr;return en;}
+typedef struct {int color;} SDL_Color;
+#include <stdlib.h>
+#include "modern_glyphs.h"
+#include "stb_truetype.h"
+typedef struct {stbtt_packedchar glyphs[GLYPH_COUNT];float size,density;} NativeFont;
+static NativeFont fonts[2];
+static size_t test_strlcpy(char* dst,const char* src,size_t cap)
+{
+    size_t len=strlen(src);
+    if(cap) {
+        size_t used=len<cap?len:cap-1;
+        memcpy(dst,src,used);
+        dst[used]=0;
+    }
+    return len;
+}
+static size_t test_strlcat(char* dst,const char* src,size_t cap)
+{
+    size_t len=strlen(dst);
+    return len+test_strlcpy(dst+len,src,cap-len);
+}
+#define SDL_strlcpy test_strlcpy
+#define SDL_strlcat test_strlcat
+''' + fit.replace("static char button_overflow_hint[1024];", "") + r'''
+typedef struct {
+    struct {int mode,width,height;} selected;
+    char status[160];
+    int count;
+} ModernGraphics;
+enum { OPTIONS_BACK_WIDTH=144, VISUAL_MASTER_ACTION=644, VISUAL_WORLD_HD_ACTION=645, VISUAL_MAPS_ACTION=646, VISUAL_WORLD_ORIGINAL_ACTION=449 };
+static ModernGraphics modern_graphics={.selected={1,1280,800},.count=2};
+static char graphics_map_status[160];
+static int text_scale=150,button_scale=150;
+static bool follow_camera,improved=true;
+#ifdef ARC_HD_SLICE
+static bool graphics_hd_preference=true;
+#endif
+static SDL_Color GOLD,MUTED;
+static struct { int action; SDL_FRect rect; bool available,selected; const char* label; } buttons[40];
+static unsigned count;
+static bool french;
+static int fitted_help;
+static const char* tr(const char* fr,const char* en){return french?fr:en;}
 static bool modern_media_portraits_enabled(void){return true;}
 static bool modern_media_enabled(void){return false;}
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
 static bool modern_media_movies_enabled(void){return true;}
 #endif
-static SDL_FRect hit[3];
-static int button_count;
-static bool clickable[3];
+static bool modern_visual_improvements_enabled(void){return improved;}
+static bool modern_visual_maps_enabled(void){return true;}
+#ifdef ARC_HD_SLICE
+static bool modern_graphics_safe(void){return true;}
+enum {HD_PACK,HD_OUTPUT,HD_REJECTED,HD_MEMORY,HD_INCOMPLETE,HD_TEXTURE,HD_RESET,HD_HELD};
+typedef struct { int reason; bool hd; } HdPublication;
+static bool world_pending,world_hd;
+static const char* world_notice;
+static bool tig_video_hd_pending(void){return world_pending;}
+static HdPublication tig_video_publication(void){return (HdPublication){HD_PACK,world_hd};}
+#endif
+static const char* last_help;
+static SDL_FRect last_help_rect;
+static bool measure_help;
 static void option_button(SDL_FRect r,int action,const char* label,bool selected,bool available)
 {
-    (void)selected;
-    static const int actions[]={458,425,459};
-    static const char* labels[]={"Character portraits: Use replacements when available","Item icons: Originals only","Videos: Use replacements when available"};
-    assert(button_count<3 && action==actions[button_count]);
-    assert(!strcmp(label,labels[button_count]));
-    clickable[button_count]=available;
-    hit[button_count++]=r;
+    if(measure_help && (action==425 || action==429)) {
+        assert(last_help && last_help_rect.y==r.y+18);
+        ButtonTextLayout layout=button_text_layout(0,last_help,last_help_rect.w,last_help_rect.h);
+        if(layout.shortened || layout.height>last_help_rect.h) {
+            fprintf(stderr,"does not fit: %s (%g x %g, font %g, density %g)\n",
+                last_help,last_help_rect.w,last_help_rect.h,fonts[0].size,fonts[0].density);
+            abort();
+        }
+        fitted_help++;
+    }
+    assert(count<SDL_arraysize(buttons) && *label);
+    buttons[count].action=action;
+    buttons[count].rect=r;
+    buttons[count].available=available;
+    buttons[count].label=label;
+    buttons[count++].selected=selected;
 }
-''' + draw + r'''
-int main(void)
+static void option_section(float x,float y,float w,const char* label){(void)x;(void)y;(void)w;(void)label;}
+static void button_label(int font,const char* text,SDL_FRect rect,bool center,SDL_Color color)
 {
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-    const int count=3;
+    (void)center;(void)color;
+    if(font==0) {
+        last_help=text;
+        last_help_rect=rect;
+    }
+#ifdef ARC_HD_SLICE
+    if(strstr(text,"Using original textures while"))world_notice=text;
 #else
-    const int count=2;
+    (void)text;
 #endif
+}
+static void option_choice(float x,float y,float width,const char* label,const char* value,int l,int r,bool left,bool right,bool enabled)
+{
+    (void)value;
+    option_button((SDL_FRect){x+width/2,y,36,38},l,label,false,left&&enabled);
+    option_button((SDL_FRect){x+width-36,y,36,38},r,label,false,right&&enabled);
+}
+''' + functions + r'''
+static int find(int action)
+{
+    for(unsigned i=0;i<count;i++)if(buttons[i].action==action)return (int)i;
+    return -1;
+}
+static void pack_help_font(unsigned char* bytes,float density,int scale)
+{
+    const int side=2048;
+    unsigned char* pixels=calloc(side*side,1);
+    int points[GLYPH_COUNT];
+    stbtt_pack_context pack;
+    assert(pixels && stbtt_PackBegin(&pack,pixels,side,side,0,1,NULL));
+    fonts[0].size=20*scale/100.0f;
+    fonts[0].density=density;
+    for(int i=0;i<GLYPH_COUNT;i++)
+        points[i]=i<LATIN_COUNT?i+GLYPH_FIRST:
+            i<LATIN_COUNT+CYRILLIC_COUNT?i-LATIN_COUNT+CYRILLIC_FIRST:0x2116;
+    stbtt_pack_range range={0};
+    range.font_size=fonts[0].size*density;
+    range.array_of_unicode_codepoints=points;
+    range.num_chars=GLYPH_COUNT;
+    range.chardata_for_range=fonts[0].glyphs;
+    assert(stbtt_PackFontRanges(&pack,bytes,0,&range,1));
+    stbtt_PackEnd(&pack);
+    free(pixels);
+}
+int main(int argc,char** argv)
+{
+    assert(argc==2);
+    FILE* file=fopen(argv[1],"rb");
+    assert(file && fseek(file,0,SEEK_END)==0);
+    long size=ftell(file);
+    assert(size>0 && fseek(file,0,SEEK_SET)==0);
+    unsigned char* bytes=malloc(size);
+    assert(bytes && fread(bytes,1,size,file)==(size_t)size);
+    fclose(file);
     const int sizes[][2]={{1280,720},{1280,800},{1920,1080},{3440,1440}};
     for (unsigned i=0;i<SDL_arraysize(sizes);++i) {
         float density=fmaxf(sizes[i][1]/900.0f,0.5f);
-        float canvas_w=sizes[i][0]/density, canvas_h=sizes[i][1]/density;
+        float canvas_w=sizes[i][0]/density;
         float panel_w=fminf(1010,canvas_w-32);
         float x=(canvas_w-panel_w)/2+64, w=panel_w-128;
-        float top=(canvas_h-900)/2, footer=top+900-116;
-        for (int hd=0;hd<=1;++hd) {
-            float y=top+357+(hd?43:0);
-            for (int pending=0;pending<=1;++pending) {
-                button_count=0;
-                int height=draw_media_options(x,y,w,pending);
-                assert(height==55*count);
-                assert(button_count==count);
-                for (int j=0;j<count;++j) {
-                    assert(clickable[j]==!pending);
-                    assert(hit[j].x>=x && hit[j].x+hit[j].w<=x+w+0.01f);
-                    assert(hit[j].x==x && hit[j].w==w);
-                    assert(hit[j].y+hit[j].h<=y+height);
-                    if (j) assert(hit[j-1].y+hit[j-1].h<hit[j].y);
+        for(int scale=100;scale<=150;scale+=50) {
+            pack_help_font(bytes,density,scale);
+            measure_help=true;
+            for(int locale=0;locale<2;locale++)
+                for(int camera=0;camera<2;camera++) {
+                    french=locale!=0;follow_camera=camera!=0;
+                    count=0;fitted_help=0;
+                    draw_graphics_options(x,0,w,false);
+                    assert(fitted_help==2);
                 }
-                /* Production Readability preview and display footer do not overlap. */
-                assert(top+(hd?43:0)+height+504+42<=footer);
+        }
+        measure_help=false;
+        french=false;follow_camera=false;
+        for(int variant=0;variant<3;variant++){
+            count=0;improved=variant!=1;
+#ifdef ARC_HD_SLICE
+            world_hd=improved;world_pending=false;world_notice=NULL;
+#endif
+            draw_graphics_options(x,0,w,variant==2);
+            if(variant==2){
+                assert(find(414)<0 && find(VISUAL_MASTER_ACTION)<0 && count==4);
+                continue;
+            }
+            assert(find(414)>=0 && buttons[find(414)].rect.y<310);
+            assert(find(VISUAL_MASTER_ACTION)>=0 && buttons[find(VISUAL_MASTER_ACTION)].available);
+            assert(buttons[find(458)].available==improved && buttons[find(VISUAL_MAPS_ACTION)].available==improved);
+            assert(buttons[find(429)].available);
+            assert(buttons[find(446)].available==improved);
+#ifdef ARC_HD_SLICE
+            assert(find(VISUAL_WORLD_ORIGINAL_ACTION)>=0 && find(VISUAL_WORLD_HD_ACTION)>=0);
+            assert(!buttons[find(VISUAL_WORLD_ORIGINAL_ACTION)].selected && buttons[find(VISUAL_WORLD_HD_ACTION)].selected);
+            assert(buttons[find(VISUAL_WORLD_ORIGINAL_ACTION)].available==improved);
+            assert(buttons[find(VISUAL_WORLD_HD_ACTION)].available==improved);
+            assert(!strcmp(buttons[find(VISUAL_WORLD_HD_ACTION)].label,improved?"HD (selected)":"HD (saved)"));
+            assert(graphics_hd_preference);
+            if(improved) {
+                assert(!world_notice && !*graphics_status());
+            } else {
+                assert(world_notice && !strcmp(world_notice,"Using original textures while Improved graphics is off."));
+                world_hd=true;world_pending=true;
+                assert(!strcmp(graphics_status(),"Applying original textures…"));
+            }
+#endif
+            for(unsigned j=0;j<count;j++){
+                SDL_FRect a=buttons[j].rect;
+                assert(a.x>=x && a.y>=130 && a.x+a.w<=x+w+.01f && a.y+a.h<=885);
+                for(unsigned k=0;k<j;k++){
+                    SDL_FRect b=buttons[k].rect;
+                    assert(a.x+a.w<=b.x+.01f || b.x+b.w<=a.x+.01f || a.y+a.h<=b.y+.01f || b.y+b.h<=a.y+.01f);
+                }
             }
         }
     }
+    free(bytes);
 }
 '''
     (tmp / "layout.c").write_text(code)
-    for flags in ([], ["-DARC_MOVIE_REPLACEMENT_LAYER"]):
+    (tmp / "layout_stb.c").write_text('#define STB_TRUETYPE_IMPLEMENTATION\n#include "stb_truetype.h"\n')
+    compiler = shlex.split(os.environ.get("CC", "cc"))
+    include = ["-I" + str(SRC / "ui"), "-I" + str(ROOT / "source/third_party/stb")]
+    stb = tmp / "layout_stb.o"
+    subprocess.run(compiler + include + ["-w", "-c", str(tmp / "layout_stb.c"), "-o", str(stb)], check=True)
+    for flags in ([], ["-DARC_HD_SLICE", "-DARC_MOVIE_REPLACEMENT_LAYER"]):
         binary = tmp / "layout"
-        subprocess.run(shlex.split(os.environ.get("CC", "cc")) + flags + [
-            "-std=c11", "-Wall", "-Wextra", "-Werror", str(tmp / "layout.c"), "-lm", "-o", str(binary),
+        subprocess.run(compiler + flags + include + [
+            "-std=c11", "-Wall", "-Wextra", "-Werror", str(tmp / "layout.c"), str(stb), "-lm", "-o", str(binary),
         ], check=True)
-        subprocess.run([str(binary)], cwd=tmp, check=True)
+        subprocess.run([str(binary), str(ROOT / "game/modern-ui/Book.ttf")], cwd=tmp, check=True)
 
 
 with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
@@ -315,8 +488,11 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     sources = [str(SRC / "ui/modern_media.c"), str(SRC / "game/gmovie.c"), str(tmp / "probe.c")]
     subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER"] + sources + ["-o", str(binary)], check=True)
     flipped_defaults = tmp / "probe-flipped-defaults"
-    subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER", "-DARC_MEDIA_RELEASE_DEFAULTS=0"]
+    subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER", "-DARC_MEDIA_RELEASE_DEFAULTS=24"]
                    + sources + ["-o", str(flipped_defaults)], check=True)
+    all_defaults_off = tmp / "probe-all-defaults-off"
+    subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER", "-DARC_MEDIA_RELEASE_DEFAULTS=0"]
+                   + sources + ["-o", str(all_defaults_off)], check=True)
     without_layer = tmp / "probe-without-layer"
     subprocess.run(cc + sources + ["-o", str(without_layer)], check=True)
     for folder, name in (("hd-portraits", "face.png"), ("hd-icons", "item.png")):
@@ -324,10 +500,14 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         (tmp / "modern-ui" / folder / name).write_bytes(b"synthetic")
     legacy = tmp / "modern-ui/media.ini"
     current = tmp / "modern-ui/media-v2.ini"
+    visual = tmp / "modern-ui/visual.ini"
     stale = tmp / "modern-ui/media.ini.tmp"
     stale.write_bytes(b"ReplacementMedia=off\n")
     v2_temporary = stale.parent / "media-v2.ini.tmp.1234.0"
     v2_temporary.write_bytes(b"another writer")
+    visual_temporary = stale.parent / "visual.ini.tmp.1234.0"
+    visual_temporary.write_bytes(b"another visual writer")
+    visual_header = b"VisualPreferences=1\n"
 
     def encoded(mask, specified=7):
         keys = ("CharacterPortraits", "ItemIcons", "HDVideos")
@@ -336,8 +516,31 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
             for bit, key in enumerate(keys) if specified & (1 << bit)
         )).encode()
 
-    def run(mask, action="n", executable=binary):
-        subprocess.run([str(executable), str(mask), action], cwd=tmp, check=True)
+    def run(mask, action="n", executable=binary, master=1, maps=1):
+        subprocess.run([str(executable), str(mask), action, str(master), str(maps)], cwd=tmp, check=True)
+
+    run(0, executable=all_defaults_off, master=0, maps=0)
+    assert not current.exists() and not visual.exists()
+    run(7, "y")
+    assert not current.exists() and not visual.exists()
+    run(7, "d")
+    assert not current.exists() and visual.read_bytes() == visual_header + b"DetailedMaps=off\n"
+    run(7, "m", maps=0)
+    assert visual.read_bytes() == visual_header + b"ImprovedGraphics=off\nDetailedMaps=off\n"
+    run(0, executable=all_defaults_off, master=0, maps=0)
+    run(0, "m", executable=all_defaults_off, master=0, maps=0)
+    run(0, executable=all_defaults_off, master=1, maps=0)
+    assert not current.exists() and visual.read_bytes() == visual_header + b"ImprovedGraphics=on\nDetailedMaps=off\n"
+    visual.unlink()
+
+    # With a legacy shared choice but no v2 file, a visual change does not
+    # force migration or persist any unrelated media values.
+    legacy.write_bytes(b"ReplacementMedia=off\n")
+    run(0, "m")
+    assert not current.exists() and legacy.read_bytes() == b"ReplacementMedia=off\n"
+    assert visual.read_bytes() == visual_header + b"ImprovedGraphics=off\n"
+    legacy.unlink()
+    visual.unlink()
 
     run(7, executable=without_layer)
     for old, explicit in (
@@ -412,9 +615,48 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         run(7)
         run(0, executable=flipped_defaults)
         assert current.read_bytes() == broken
+    # Mixed explicit values remain readable by the previously shipped strict
+    # receiver. Keep the fixture version and grammar frozen independently of the writer.
+    old_v2 = re.compile(rb"ReplacementPreferences=2\n(?:CharacterPortraits=(on|off)\n)?"
+                        rb"(?:ItemIcons=(on|off)\n)?(?:HDVideos=(on|off)\n)?")
+
+    def rollback_values():
+        match = old_v2.fullmatch(current.read_bytes())
+        assert match is not None, "A prior V2 reader rejects unknown keys; all choices would revert."
+        return match.groups()
+
+    mixed = encoded(5)
+    current.write_bytes(mixed)
+    for action, master, maps, expected in (
+        ("m", 1, 1, b"ImprovedGraphics=off\n"),
+        ("d", 0, 1, b"ImprovedGraphics=off\nDetailedMaps=off\n"),
+        ("m", 0, 0, b"ImprovedGraphics=on\nDetailedMaps=off\n"),
+        ("d", 1, 0, b"ImprovedGraphics=on\nDetailedMaps=on\n"),
+    ):
+        run(5, action, master=master, maps=maps)
+        assert rollback_values() == (b"on", b"off", b"on")
+        assert current.read_bytes() == mixed and visual.read_bytes() == visual_header + expected
+
+    before = visual.read_bytes()
+    run(5, "y")
+    assert current.read_bytes() == mixed and visual.read_bytes() == before
+    run(5, "i")
+    assert rollback_values() == (b"on", b"on", b"on") and visual.read_bytes() == before
+    run(7, executable=all_defaults_off)
+    # A foreign key in one preference domain does not corrupt the other.
+    visual.write_bytes(visual_header + b"ImprovedGraphics=off\nHDVideos=off\n")
+    run(7)
+    assert rollback_values() == (b"on", b"on", b"on")
+    visual.write_bytes(visual_header + b"ImprovedGraphics=off\n")
+    current.write_bytes(mixed + b"DetailedMaps=off\n")
+    run(7, master=0)
+    assert visual.read_bytes() == visual_header + b"ImprovedGraphics=off\n"
+
     assert stale.read_bytes() == b"ReplacementMedia=off\n"
     assert set(stale.parent.glob("media-v2.ini.tmp.*")) == {v2_temporary}
     assert v2_temporary.read_bytes() == b"another writer"
+    assert set(stale.parent.glob("visual.ini.tmp.*")) == {visual_temporary}
+    assert visual_temporary.read_bytes() == b"another visual writer"
     pad_test(tmp)
     layout_test(tmp)
     subprocess.run([sys.executable, str(ROOT / "tests/replacement_media/menu_dispatch.py")], check=True)
@@ -426,7 +668,9 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         cwd=ROOT, check=True,
     )
     keys = [line.split("\t")[0] for line in catalogue.read_text(encoding="utf-8").splitlines()]
-    for key in ("Character portraits", "Item icons", "Videos", "Use replacements when available", "Originals only"):
+    for key in ("Character portraits", "Item icons", "Videos", "Improved graphics", "Visual enhancements",
+                "World textures", "Original (selected)", "HD (selected)", "HD (saved)", "Detailed local maps",
+                "Using original textures while Improved graphics is off."):
         assert keys.count(key) == 1, key
 
-print("PASS: per-release sparse defaults, legacy migration, restart, stale-file recovery, atomic failure, gamepad, movie fallback, and translation keys")
+print("PASS: per-release sparse defaults, legacy migration, restart, stale-file recovery, rollback grammar, independent atomic failure, gamepad, movie fallback, and translation keys")

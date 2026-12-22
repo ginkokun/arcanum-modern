@@ -29,6 +29,17 @@ independent change. The legacy file remains untouched: an older build reads
 the previous shared choice rather than the three new ones. Existing graphics,
 save and gameplay settings are not rewritten.
 
+The **Improved graphics** master remembers these choices and, while off, uses
+the original world, portrait, item icon, video, and local-map artwork. It
+does not reset camera, readability, gameplay or display settings. Turning it
+back on restores the selected replacements; it does not install a missing
+pack or prepare local maps. **World textures: Original / HD** affects only
+the world. The world shortcut displays a notice instead of changing the
+remembered selection while the master is off. **Apply display settings**
+only applies the window mode and resolution. The master and detailed-map
+choices are saved separately in `modern-ui/visual.ini`, so older builds
+can still read the compatible three media rows without resetting them.
+
 This does not download, ship, or grant permission to redistribute any art,
 video, or game asset.
 

@@ -43,7 +43,8 @@ static int intgame_mode_get(void){return mode;}
 static bool tactical_active(void){return active;}
 #ifdef ARC_HD_SLICE
 static bool graphics_key, in_game=true, enabled=true, menu, journal, save_directory_open;
-static bool focused=true, movie, slide, intgame_big_window_locked, menu_suspended;
+static bool focused=true, movie, slide, intgame_big_window_locked, menu_suspended, improved=true;
+static bool modern_visual_improvements_enabled(void){return improved;}
 static int selector;
 enum { MM_WINDOW_SHOP = 42 };
 typedef struct { int unused; } ModernSchematic;
@@ -146,7 +147,9 @@ int main(void){
     assert(!press(SDL_SCANCODE_F5,SDL_KMOD_SHIFT) && !graphics_key);
     key_binding[KB_GRAPHICS]=SDL_SCANCODE_B;
     assert(!press(SDL_SCANCODE_F5,SDL_KMOD_SHIFT) && !graphics_key);
-    active=true;assert(press(SDL_SCANCODE_B,0) && !graphics_key);active=false;
+    active=true;assert(press(SDL_SCANCODE_B,0) && !graphics_key);
+    improved=false;assert(press(SDL_SCANCODE_B,0) && graphics_key); /* Notice can queue safely. */
+    improved=true;graphics_key=false;active=false;
     typing=true;assert(!press(SDL_SCANCODE_B,0) && !graphics_key);typing=false;
     assert(press(SDL_SCANCODE_B,0) && graphics_key && pending_action==-1);
     assert(press(SDL_SCANCODE_B,0) && !graphics_key && pending_action==-1);

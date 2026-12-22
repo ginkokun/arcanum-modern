@@ -73,11 +73,12 @@ def check_settings_sync(tmp):
     ini.parent.mkdir(exist_ok=True)
     ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
     state = ui[ui.index('#ifndef ARC_GRAPHICS_MODE_DEFAULT_HD'):ui.index('bool modern_graphics_recovery_safe')]
-    menu = re.search(r'^    case 449:.*$', ui, re.M).group()
+    menu = re.search(r'^    case VISUAL_WORLD_ORIGINAL_ACTION:.*?^        break;', ui, re.M | re.S).group()
     tick = re.search(r'^    if\(graphics_key .*?^    graphics_key=false;', ui, re.M | re.S).group()
     switch = '\n'.join(definition('ui/modern_ui.c', f) for f in (
-        'read_hd_ini_line', 'load_settings', 'save_settings', 'toggle_graphics', 'handle_graphics_key_event'))
-    (tmp / 'settings_sync.inc').write_text(state + switch + '\n'
+        'read_hd_ini_line', 'load_settings', 'save_settings', 'apply_world_graphics', 'choose_graphics',
+        'toggle_graphics', 'handle_graphics_key_event'))
+    (tmp / 'settings_sync.inc').write_text(state + 'static void apply_world_graphics(void);\n' + switch + '\n'
         + 'static void menu_dispatch(int type, int action) { switch (action) {\n' + menu + '\n}}\n'
         + 'static void key_tick(void) {\n' + tick + '\n}\n')
     env = {k: v for k, v in os.environ.items() if k != 'ARCANUM_GAME_ENCODING'}
@@ -142,10 +143,20 @@ def check_settings_sync(tmp):
 
         for flow in ('menu', 'key'):
             ini.unlink(missing_ok=True)
-            assert run(default_hd, flow).split()[6] == str(1 - default_hd)
-            assert run(default_hd, flow).split()[6] == str(default_hd)
+            first = 'menu-original' if default_hd else 'menu-hd'
+            second = 'menu-hd' if default_hd else 'menu-original'
+            assert run(default_hd, first if flow == 'menu' else flow).split()[6] == str(1 - default_hd)
+            assert run(default_hd, second if flow == 'menu' else flow).split()[6] == str(default_hd)
             assert f'graphics.mode={"hd" if default_hd else "classic"}' in ini.read_text()
             assert run(1 - default_hd).split()[6] == str(default_hd)
+
+        ini.write_text('graphics.mode=hd\n')
+        original = ini.read_bytes()
+        assert run(default_hd, 'key-master-off').split()[6] == '0'
+        assert ini.read_bytes() == original
+        assert run(default_hd, 'menu-master-off').split()[6] == '0'
+        assert ini.read_bytes() == original
+        assert run(default_hd).split()[6] == '1'
 
     print('PASS: unrelated saves keep graphics mode unset; menu and shortcut persist explicit choices across release defaults')
 

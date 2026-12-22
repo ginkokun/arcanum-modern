@@ -928,7 +928,7 @@ static void draw_map(void)
     bool local=modern_map_local_state(&map_local);
     ModernTravelMap travel_state;
     bool travel=modern_map_travel_state(&travel_state);
-    bool hd=map_cache_prepare(&map);
+    bool hd = modern_visual_maps_active() && map_cache_prepare(&map);
     modern_map_hd_enable(local);
     panel_backdrop();float w=fminf(1440,canvas_w-40),x=(canvas_w-w)/2,y=(canvas_h-820)/2;
     frame((SDL_FRect){x,y,w,820});

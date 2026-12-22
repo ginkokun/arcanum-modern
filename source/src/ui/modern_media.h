@@ -10,6 +10,13 @@ typedef enum ModernMediaKind {
     MODERN_MEDIA_MOVIE,
 } ModernMediaKind;
 
+/* Remembered choices are distinct from the master-gated asset lookup. */
+bool modern_visual_improvements_enabled(void);
+bool modern_visual_improvements_set(bool enabled);
+bool modern_visual_maps_enabled(void);
+bool modern_visual_maps_set(bool enabled);
+bool modern_visual_maps_active(void);
+
 /* Controls optional replacement inventory icons.
  * Safe before UI initialization, including the first startup logo. */
 bool modern_media_enabled(void);
