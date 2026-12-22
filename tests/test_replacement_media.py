@@ -243,6 +243,9 @@ def layout_test(tmp):
         source, re.M | re.S,
     ).group() for name in ("world_texture_label", "graphics_status"))
     functions = '#ifdef ARC_HD_SLICE\n' + status + '\n#endif\n' + functions
+    label_width = re.search(r'^static float option_label_width\([^)]*\)\n\{.*?^\}', source, re.M | re.S).group()
+    row = re.search(r'^static void option_row\([^)]*\)\n\{.*?^\}', source, re.M | re.S).group()
+    assert "option_label_width(w)-12,height" in row and ":42;" in row
     fit = (SRC / "ui/modern_button_text.inc").read_text().split("static bool button_label(", 1)[0]
     assert "fminf(1010, canvas_w - 32)" in source
     assert "options_tab < 0 ? 900 : 830" in source
@@ -299,7 +302,7 @@ static SDL_Color GOLD,MUTED;
 static struct { int action; SDL_FRect rect; bool available,selected; const char* label; } buttons[40];
 static unsigned count;
 static bool french;
-static int fitted_help;
+static int fitted_help,fitted_edge_label;
 static const char* tr(const char* fr,const char* en){return french?fr:en;}
 static bool modern_media_portraits_enabled(void){return true;}
 static bool modern_media_enabled(void){return false;}
@@ -353,9 +356,24 @@ static void button_label(int font,const char* text,SDL_FRect rect,bool center,SD
     (void)text;
 #endif
 }
+/* Graphics is the tab below zero in option_label_width(). */
+enum { options_tab=-1, key_gamepad=0 };
+static float text_size(void){return fonts[0].size;}
+''' + label_width + r'''
 static void option_choice(float x,float y,float width,const char* label,const char* value,int l,int r,bool left,bool right,bool enabled)
 {
     (void)value;
+    if(measure_help && l==EDGE_SCROLL_LESS_ACTION) {
+        /* option_row() draws the label in font 1, which shares font 0's size. */
+        float room=option_label_width(width)-12;
+        ButtonTextLayout layout=button_text_layout(0,label,room,42);
+        if(layout.shortened || layout.height>42) {
+            fprintf(stderr,"label does not fit: %s (%g x 42, font %g, density %g)\n",
+                label,room,fonts[0].size,fonts[0].density);
+            abort();
+        }
+        fitted_edge_label++;
+    }
     option_button((SDL_FRect){x+width/2,y,36,38},l,label,false,left&&enabled);
     option_button((SDL_FRect){x+width-36,y,36,38},r,label,false,right&&enabled);
 }
@@ -402,15 +420,15 @@ int main(int argc,char** argv)
         float canvas_w=sizes[i][0]/density;
         float panel_w=fminf(1010,canvas_w-32);
         float x=(canvas_w-panel_w)/2+64, w=panel_w-128;
-        for(int scale=100;scale<=150;scale+=50) {
+        for(int scale=100;scale<=150;scale+=25) {
             pack_help_font(bytes,density,scale);
             measure_help=true;
             for(int locale=0;locale<2;locale++)
                 for(int camera=0;camera<2;camera++) {
                     french=locale!=0;follow_camera=camera!=0;
-                    count=0;fitted_help=0;
+                    count=0;fitted_help=0;fitted_edge_label=0;
                     draw_graphics_options(x,0,w,false);
-                    assert(fitted_help==2);
+                    assert(fitted_help==2 && fitted_edge_label==1);
                 }
         }
         measure_help=false;

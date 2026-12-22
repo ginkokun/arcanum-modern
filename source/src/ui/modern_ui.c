@@ -2688,7 +2688,7 @@ static void draw_graphics_options(float x, float y, float width, bool pending)
     char edge_value[16];
     snprintf(edge_value, sizeof(edge_value), "%d %%", edge_speed);
     option_choice(camera_x, y + 799, camera_w,
-        tr("Vitesse au bord de l’écran", "Mouse edge-scroll speed"), edge_value,
+        tr("Vitesse au bord de l’écran", "Edge scroll speed"), edge_value,
         EDGE_SCROLL_LESS_ACTION, EDGE_SCROLL_MORE_ACTION,
         edge_speed > SCROLL_EDGE_SPEED_MIN, edge_speed < SCROLL_EDGE_SPEED_MAX, true);
     draw_visual_setting(camera_x, y + 842, camera_w, 429,
