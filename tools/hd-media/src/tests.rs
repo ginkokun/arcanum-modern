@@ -463,3 +463,16 @@ fn an_edited_file_is_kept_without_downloading_it_again() {
     assert_eq!(fs::read(f.at("hd-movies/1440/50000.bik")).unwrap(), b"edited");
     assert_eq!(f.needed("1440"), 0);
 }
+
+#[test]
+fn removal_frees_space_before_it_needs_any() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    // Folders in the way of the temporary files stand in for a full disk.
+    for name in ["wanted.new", "installed.json.new"] {
+        fs::create_dir(f.at("hd-media").join(name)).unwrap();
+    }
+    let store = crate::store::Store::new(&f.game).unwrap();
+    assert!(store.remove("800").is_err());
+    assert!(!f.at("hd-movies/800").exists());
+}

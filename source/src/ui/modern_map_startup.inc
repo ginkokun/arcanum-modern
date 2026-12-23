@@ -46,7 +46,7 @@ typedef struct HdDialog {
     int map_code;
     char map_error[160];
     SDL_Process* task; /* a status or removal request in flight */
-    bool task_removes;
+    bool task_removes, remove_failed;
     ModernHdJobState seen_download;
     HdAction selected, pressed;
     HdItem items[12];
@@ -89,6 +89,22 @@ static Uint64 hd_map_need(const HdDialog* d)
 static Uint64 hd_offer_need(const HdDialog* d)
 {
     return (d->take_maps ? hd_map_need(d) : 0) + (d->take_movies ? d->files.presets[d->preset].needed : 0);
+}
+
+/* What a running download will still take, apart from the preset in question. */
+static Uint64 hd_reserved(const HdDialog* d, int except)
+{
+    Uint64 bytes = 0;
+    if (modern_hd_download_poll()->state != MODERN_HD_JOB_RUNNING) return 0;
+    for (int i = 0; i < MODERN_HD_PRESETS; i++) {
+        if (i != except && d->files.presets[i].wanted) bytes += d->files.presets[i].needed;
+    }
+    return bytes;
+}
+
+static Uint64 hd_need_missing(const HdDialog* d, Uint64 need, int except)
+{
+    return need ? modern_hd_space_missing(&d->files, need + hd_reserved(d, except)) : 0;
 }
 
 static const char* hd_failure(int code)
@@ -219,7 +235,7 @@ static const char* hd_missing(char* text, size_t capacity, Uint64 missing)
 static float hd_draw_offer(HdDialog* d, float x, float y, float w)
 {
     char size[32], other[32], text[256];
-    Uint64 need = hd_offer_need(d), missing = modern_hd_space_missing(&d->files, need);
+    Uint64 need = hd_offer_need(d), missing = hd_need_missing(d, need, -1);
     if (missing) {
         SDL_snprintf(text, sizeof(text), tr("Il manque %s. Décochez un élément ou libérez de l’espace.", "%s more space is needed. Clear a box or free some space."), hd_size(size, sizeof(size), missing));
         y = hd_text(x, y, w, 0, text_line_height(), text, UI_RED) + 12;
@@ -342,7 +358,7 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
 {
     char text[256], name[64], size[32], label[96];
     const ModernHdDownload* download = modern_hd_download_poll();
-    Uint64 missing = d->maps_ready ? 0 : modern_hd_space_missing(&d->files, hd_map_need(d));
+    Uint64 missing = d->maps_ready ? 0 : hd_need_missing(d, hd_map_need(d), -1);
     bool busy = d->task != NULL, maps = !d->maps_ready && modern_visual_maps_active() && !missing;
     y += 12;
     if (d->maps_ready)
@@ -384,7 +400,7 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
             else if (d->files.source == MODERN_HD_SOURCE_OFFLINE) {
                 state = tr("Pas de connexion", "No connection");
                 available = false;
-            } else if ((missing = modern_hd_space_missing(&d->files, preset->needed)) != 0) {
+            } else if ((missing = hd_need_missing(d, preset->needed, i)) != 0) {
                 state = hd_missing(space, sizeof(space), missing);
                 available = false;
             } else if (download->state == MODERN_HD_JOB_FAILED && preset->wanted)
@@ -399,7 +415,9 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
                                                                             : GOLD);
         y += hd_row_height() + 8;
     }
-    if (busy)
+    if (d->remove_failed)
+        SDL_strlcpy(text, tr("La suppression n’a pas pu se terminer.", "The files could not be deleted."), sizeof(text));
+    else if (busy)
         SDL_strlcpy(text, d->task_removes ? tr("Suppression…", "Deleting…") : tr("Vérification…", "Checking…"), sizeof(text));
     else if (d->movies_supported && !listed && d->files.known)
         SDL_strlcpy(text, d->files.source == MODERN_HD_SOURCE_NONE ? tr("Les vidéos améliorées ne sont pas encore proposées au téléchargement.", "Improved movies are not available for download yet.") : tr("Pas de connexion", "No connection"), sizeof(text));
@@ -536,8 +554,10 @@ static void hd_poll(HdDialog* d)
             d->maps_ready = ok;
         }
     }
-    if (d->task && SDL_WaitProcess(d->task, false, NULL)) {
+    int task_code = 0;
+    if (d->task && SDL_WaitProcess(d->task, false, &task_code)) {
         if (d->task_removes) {
+            d->remove_failed = task_code != 0;
             SDL_DestroyProcess(d->task);
             d->task = NULL;
             hd_resume_others(d);
@@ -559,6 +579,7 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
 {
     int confirm = d->confirm;
     d->confirm = -1;
+    d->remove_failed = false;
     if (action != HD_PLAY && !hd_available(d, action)) return false;
     switch (action) {
     case HD_LESS:
@@ -584,7 +605,10 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
         d->screen = HD_PROGRESS;
         d->selected = HD_PLAY;
         d->movie_job = d->take_movies;
-        if (d->take_movies) modern_hd_download_start(d->preset);
+        if (d->take_movies) {
+            modern_hd_disagree(); /* this choice replaces one that stopped fitting */
+            modern_hd_download_start(d->preset);
+        }
         if (d->take_maps) hd_maps_start(d, executable);
         return false;
     case HD_RETRY:
@@ -880,6 +904,11 @@ static bool hd_offer_movies(HdDialog* d)
     if (skip_hd_offer || modern_hd_screen_covered(files, screen)) return false;
     if (modern_hd_any_installed(files) && (hd_presets_offered & (1 << screen))) return false;
     if (!hd_status_wait(true, 6000, files) || files->source != MODERN_HD_SOURCE_READY) return false;
+    /* Each screen size is asked about once, even when there is nothing to offer. */
+    if (!(hd_presets_offered & (1 << screen))) {
+        hd_presets_offered |= 1 << screen;
+        save_settings();
+    }
     if (modern_hd_screen_covered(files, screen)) return false;
     /* If this size is not published, the next larger one suits best. */
     d->preset = screen;
@@ -892,10 +921,6 @@ static bool hd_offer_movies(HdDialog* d)
         return false;
     }
     d->suggested = d->preset;
-    if (!(hd_presets_offered & (1 << screen))) {
-        hd_presets_offered |= 1 << screen;
-        save_settings();
-    }
     return true;
 }
 

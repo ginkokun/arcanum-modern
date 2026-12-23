@@ -159,6 +159,8 @@ static void probe_expect(const char* text)
         ok = hd_available(d, HD_MOVIES) == (*value == '1');
     else if (SDL_strcmp(name, "start") == 0)
         ok = hd_available(d, HD_START) == (*value == '1');
+    else if (SDL_strcmp(name, "remove_failed") == 0)
+        ok = d->remove_failed == (*value == '1');
     else if (SDL_strcmp(name, "retry") == 0)
         ok = hd_available(d, HD_RETRY) == (*value == '1');
     else if (SDL_strcmp(name, "confirm") == 0)

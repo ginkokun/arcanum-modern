@@ -433,7 +433,8 @@ impl Store {
         let mut installed = self.installed();
         let mut freed = 0;
         let wanted: Vec<_> = self.wanted().into_iter().filter(|p| *p != preset).collect();
-        self.want(&wanted)?;
+        // Deleting is what frees a full disk, so notes that do not fit wait for it.
+        let unwanted = self.want(&wanted);
         let listed = self.cached();
         let items: Vec<_> = installed.of(preset).cloned().collect();
         for item in items {
@@ -449,7 +450,7 @@ impl Store {
                 freed += item.bytes;
             }
             installed.files.retain(|i| *i != item);
-            self.record(&installed)?;
+            let _ = self.record(&installed);
         }
         if let Some(manifest) = listed {
             for item in manifest.of(preset) {
@@ -458,6 +459,10 @@ impl Store {
         }
         // Succeeds only when nothing of the player's is left inside.
         let _ = fs::remove_dir(self.movies.join(preset));
+        self.record(&installed)?;
+        if unwanted.is_err() {
+            self.want(&wanted)?;
+        }
         Ok(freed)
     }
 

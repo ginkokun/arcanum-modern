@@ -24,8 +24,8 @@ maps. Listing one requires established distribution rights.
 
 An agreed download that was interrupted continues at the next start without
 asking. If it no longer fits on the disk, the offer returns with the missing
-amount. A movie that is damaged at its source ends the agreement, so it is
-offered again instead of being downloaded at every start. A failed part shows
+amount. A movie that is damaged at its source ends the agreement, so it is not
+downloaded again at every start; ask for it again here or in the options. A failed part shows
 its reason and **Try again**.
 
 Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,

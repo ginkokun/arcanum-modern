@@ -250,6 +250,45 @@ class HdFiles(unittest.TestCase):
         self.assertIn('never opened', self.run_dialog('key:esc', ok=False, PROBE_MAPS_READY=1))
         self.assertEqual(self.installed(), set())
 
+    def test_a_smaller_choice_replaces_one_that_no_longer_fits(self):
+        need = {p: sum(len(movie(p, n)) for n in MOVIES) for p in PRESETS}
+        self.agree_to('1080')
+        self.set_free((64 << 20)+need['800'])
+        self.run_dialog('expect:preset=1080', 'expect:start=0', 'click:less', 'expect:start=1', 'click:start', PROBE_MAPS_READY=1)
+        self.assert_installed('800')
+        self.assertIn('never opened', self.run_dialog('key:esc', ok=False, PROBE_MAPS_READY=1))
+        shutil.rmtree(self.game/'modern-ui/hd-movies')
+        shutil.rmtree(self.game/'modern-ui/hd-media')
+        self.agree_to('800', '1080')
+        self.run_dialog('expect:preset=800', 'expect:start=1', 'click:start', PROBE_MAPS_READY=1)
+        self.assert_installed('800')
+
+    def test_maps_leave_room_for_a_resumed_download(self):
+        self.agree_to('1440')
+        self.set_free((64 << 20)+8_000_000_000)
+        with Server(self.source) as server:
+            server.stall_after = 60000
+            self.run_dialog('expect:movies_row=0', 'expect:maps=1', 'expect:start=0', 'key:esc', source=server.url)
+
+    def test_a_size_that_is_not_published_is_looked_up_once(self):
+        shutil.rmtree(self.source/'1440')
+        self.list_movies()
+        self.run_dialog('click:start', size=(1920, 1080), PROBE_MAPS_READY=1)
+        for _ in range(2):
+            self.assertIn('never opened', self.run_dialog('key:esc', ok=False, size=(2560, 1440), PROBE_MAPS_READY=1))
+            (self.game/'modern-ui/hd-media/manifest.json').unlink(missing_ok=True)
+        # The second start did not ask the source, which would store the list again.
+        self.run_dialog('key:esc', ok=False, size=(2560, 1440), PROBE_MAPS_READY=1)
+        self.assertFalse((self.game/'modern-ui/hd-media/manifest.json').exists())
+
+    def test_a_failed_removal_is_reported(self):
+        self.run_dialog('click:maps', 'click:start')
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(helper.read_text().replace('exec', '[ "$1" = remove ] && exit 1\nexec', 1))
+        self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:idle', 'expect:remove_failed=1',
+                        self.shot('14-remove-failed'), 'key:esc', manage=True)
+        self.assert_installed('800')
+
     def test_a_disk_that_fills_during_the_download(self):
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
         # Space disappears between the offer and the download.
