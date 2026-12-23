@@ -75,14 +75,26 @@ static bool probe_set_vsync(SDL_Renderer* renderer, int vsync)
     return !measure_fault("vsync_request") && SDL_SetRenderVSync(renderer, vsync);
 }
 
-static bool probe_get_vsync(SDL_Renderer* renderer, int* vsync)
+/* The dummy devices have no driver to ask, so stand in for an OpenGL one. */
+static const char* probe_renderer_name(SDL_Renderer* renderer)
 {
-    if (measure_fault("vsync_unknown"))
-        return false;
-    bool ok = SDL_GetRenderVSync(renderer, vsync);
-    if (measure_fault("vsync_off"))
-        *vsync = 0;
-    return ok;
+    return measure_fault("vsync_unverified") ? SDL_GetRendererName(renderer) : "opengles2";
+}
+
+static bool probe_swap_interval(int* interval)
+{
+    *interval = !measure_fault("vsync_off");
+    return !measure_fault("vsync_unknown");
+}
+
+static bool probe_bounds(SDL_DisplayID display, SDL_Rect* bounds)
+{
+    return !measure_fault("display_size_unknown") && SDL_GetDisplayBounds(display, bounds);
+}
+
+static bool probe_pixels(SDL_Window* window, int* width, int* height)
+{
+    return !measure_fault("window_size_unknown") && SDL_GetWindowSizeInPixels(window, width, height);
 }
 
 #define SDL_SetWindowPosition probe_position
@@ -93,7 +105,10 @@ static bool probe_get_vsync(SDL_Renderer* renderer, int* vsync)
 #define SDL_GetCurrentDisplayMode probe_mode
 #define SDL_GetRenderOutputSize probe_output
 #define SDL_SetRenderVSync probe_set_vsync
-#define SDL_GetRenderVSync probe_get_vsync
+#define SDL_GetRendererName probe_renderer_name
+#define SDL_GL_GetSwapInterval probe_swap_interval
+#define SDL_GetDisplayBounds probe_bounds
+#define SDL_GetWindowSizeInPixels probe_pixels
 #include "../../tools/measure-movie.c"
 
 static bool played(void)

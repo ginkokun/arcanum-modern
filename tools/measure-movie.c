@@ -13,7 +13,8 @@
  * requested size, with vertical sync, all read back before and after playback.
  * Exit 1, "failed": no window, or the replacement was not played to its end.
  * Exit 2: wrong arguments. Exit 3, "inconclusive": the screen was not as
- * requested or could not be read; "reason" says why and no timing is given. */
+ * requested or could not be read; "reason" says why and no timing is given.
+ * Native Wayland refuses to place a window, so use X11 or Xwayland. */
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
@@ -207,6 +208,23 @@ typedef struct Screen {
     float refresh;
 } Screen;
 
+/* SDL accepts a vertical sync request that the driver refuses, paces pictures
+ * with a timer instead and still reports it as on. Ask the driver itself. */
+static const char* read_vsync(int* vsync)
+{
+    const char* name = SDL_GetRendererName(renderer);
+    if (!SDL_GetRenderVSync(renderer, vsync) || !name)
+        return "vsync_unknown";
+    if (!strncmp(name, "opengl", 6)) {
+        if (!SDL_GL_GetSwapInterval(vsync))
+            return "vsync_unknown";
+    } else if (strcmp(name, "vulkan") != 0) {
+        /* Only the Vulkan renderer never needs the timer for an interval of 1. */
+        return "vsync_unverified";
+    }
+    return *vsync == 1 ? NULL : "vsync_off";
+}
+
 /* Reads what the window really got. Returns NULL, or why it is not usable. */
 static const char* read_screen(Screen* screen, SDL_DisplayID wanted, int width, int height)
 {
@@ -239,9 +257,7 @@ static const char* read_screen(Screen* screen, SDL_DisplayID wanted, int width, 
         return "output_size_unknown";
     if (screen->width != pixels_width || screen->height != pixels_height)
         return "output_size";
-    if (!SDL_GetRenderVSync(renderer, &screen->vsync))
-        return "vsync_unknown";
-    return screen->vsync == 1 ? NULL : "vsync_off";
+    return read_vsync(&screen->vsync);
 }
 
 static int inconclusive(const char* when, const char* reason, int wanted)

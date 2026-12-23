@@ -39,15 +39,18 @@ def measured(result, output, refresh=None):
 
 
 with tempfile.TemporaryDirectory(prefix="arcanum-movie-") as directory:
-    code, r = measure(directory)
+    code, r = measure(directory, faulty)
     assert code == 1 and r["result"] == "failed" and r["completed"] is False, r
     folder = Path(directory) / "modern-ui/hd-movies/800"
     folder.mkdir(parents=True)
     (folder / "Logo.bik").write_bytes(bink(320, 160, lead_audio=struct.pack("<I", 1920) + bytes(72),
                                            audio_rate=14400, every_frame=True, count=60))
-    for program in (tool, faulty):
-        measured(measure(directory, program), "320x200")
-        measured(measure(directory, program, size=()), "1024x768")
+    # The real tool must not call the dummy device's timer vertical sync,
+    # although SDL itself reports it as on.
+    code, r = measure(directory)
+    assert (code, r["reason"]) == (3, "vsync_unverified") and not TIMING & r.keys(), r
+    measured(measure(directory, faulty), "320x200")
+    measured(measure(directory, faulty, size=()), "1024x768")
     measured(measure(directory, faulty, "known_refresh"), "320x200", 59.94)
     # A window manager that needs several waits is not a failure.
     measured(measure(directory, faulty, "slow_window_manager"), "320x200")
@@ -56,9 +59,9 @@ with tempfile.TemporaryDirectory(prefix="arcanum-movie-") as directory:
     # Whatever the screen did not grant or does not say, no timing comes out.
     before = ("vsync_request", "position_request", "size_request", "window_not_settled", "display_unknown",
               "wrong_display", "mode_unknown", "window_size", "output_size_unknown", "output_size",
-              "vsync_unknown", "vsync_off")
+              "window_size_unknown", "vsync_unknown", "vsync_off", "vsync_unverified")
     cases = [(fault, ("320x200",), "before", fault) for fault in before]
-    cases += [(fault, (), "before", fault) for fault in ("fullscreen_request", "window_mode")]
+    cases += [(fault, (), "before", fault) for fault in ("fullscreen_request", "window_mode", "display_size_unknown")]
     cases += [("moved_while_playing", ("320x200",), "after", "wrong_display"),
               ("mode_changed", ("320x200",), "after", "mode_changed")]
     with ThreadPoolExecutor(4) as pool:

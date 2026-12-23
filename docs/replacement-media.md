@@ -120,8 +120,12 @@ lateness but not towards work. Input is ignored.
 | 2 | none | Wrong arguments or no such display. |
 | 3 | `inconclusive` | The display, size or vertical sync was not granted, changed, or could not be read. `reason` says which; there are no timing figures. |
 
-`refresh_hz` belongs to the display the window is on, and is `null` when that
-display does not state it.
+Vertical sync is read from the graphics driver, because SDL reports it as on
+even when the driver refuses and a timer takes its place. It can be confirmed
+with the OpenGL, OpenGL ES and Vulkan renderers only. This shows that the driver
+accepted it, not when the monitor lit up. `refresh_hz` belongs to the display the
+window is on, and is `null` when that display does not state it. Native Wayland
+does not let a window be placed; use X11 or Xwayland.
 
 The count command prints one JSON record with top-level regular-file counts in
 the three folders and, as `movie_presets`, in each preset folder. It does not
