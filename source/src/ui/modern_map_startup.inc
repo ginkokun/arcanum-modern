@@ -746,6 +746,12 @@ static void hd_canvas_clear(void)
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 }
 
+/* The only place these windows show a frame, so each one is counted once. */
+static void hd_present(void)
+{
+    BENCH_PRESENT(BENCH_PATH_MAP, BENCH_F1_ALTERNATE(SDL_RenderPresent(renderer)));
+}
+
 static void hd_canvas_close(const HdCanvas* old)
 {
     SDL_SetRenderDrawBlendMode(renderer, old->blend);
@@ -767,7 +773,7 @@ static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text)
         hd_canvas_clear();
         draw_menu_background();
         button_label(2, text, (SDL_FRect) { 0, canvas_h / 2 - 40, canvas_w, 80 }, true, MENU_IVORY);
-        BENCH_PRESENT(BENCH_PATH_MAP, BENCH_F1_ALTERNATE(SDL_RenderPresent(renderer)));
+        hd_present();
         hd_canvas_close(&canvas);
     }
     return true;
@@ -798,7 +804,7 @@ static bool hd_dialog(HdDialog* d, const char* executable)
         hd_canvas_clear();
         hd_draw(d);
         if (!hd_available(d, d->selected)) hd_move(d, 1);
-        BENCH_PRESENT(BENCH_PATH_MAP, BENCH_F1_ALTERNATE(SDL_RenderPresent(renderer)));
+        hd_present();
         SDL_Event event;
         HdAction choice = HD_NONE;
         modern_pad_sample(&gamepad, SDL_GetKeyboardFocus() == window);
