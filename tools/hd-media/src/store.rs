@@ -1,6 +1,6 @@
 //! Installed presets, resumable partial files and the record of what is ours.
 use crate::folder::Folder;
-use crate::manifest::{Item, Manifest, PRESETS};
+use crate::manifest::{self, Item, Manifest, PRESETS};
 use crate::platform;
 use crate::source::Source;
 use anyhow::{bail, ensure, Context, Result};
@@ -117,7 +117,6 @@ thread_local! {
 }
 
 pub struct Store {
-    movies: PathBuf,
     state: PathBuf,
     maps: PathBuf,
     root: PathBuf,
@@ -193,7 +192,6 @@ impl Store {
             root.display()
         );
         Ok(Self {
-            movies: root.join(MOVIES),
             state: root.join(STATE),
             maps: root.join(MAPS),
             root,
@@ -346,7 +344,7 @@ impl Store {
     }
 
     fn target(&self, item: &Item) -> PathBuf {
-        self.movies.join(&item.preset).join(&item.name)
+        self.root.join(manifest::folder(&item.preset)).join(&item.name)
     }
 
     fn partial(&self, item: &Item) -> PathBuf {
@@ -585,8 +583,7 @@ impl Store {
         let items: Vec<_> = manifest.of(preset).collect();
         ensure!(!items.is_empty(), "preset {preset} is not available");
         self.folder(&self.state)?;
-        self.folder(&self.movies)?;
-        self.folder(&self.movies.join(preset))?;
+        self.folder(&self.root.join(manifest::folder(preset)))?;
         let mut installed = self.installed();
         // Settle whose files these are before asking for space or a download.
         for item in &items {
@@ -745,7 +742,7 @@ impl Store {
         }
         // Held open from here on, so the file cannot land outside the game.
         let state = Folder::open(&self.root, STATE)?.context("state folder")?;
-        let folder = Folder::open(&self.root, &format!("{MOVIES}/{}", item.preset))?
+        let folder = Folder::open(&self.root, &manifest::folder(&item.preset))?
             .context("preset folder")?;
         let mut older = installed.index(item).map(|at| installed.files[at].clone());
         if older.is_some() && !folder.used(&item.name)? {
@@ -816,7 +813,7 @@ impl Store {
         if pending.is_some() || self.installed().of(preset).any(waits) {
             self.check_drive()?;
         }
-        let folder = Folder::open(&self.root, &format!("{MOVIES}/{preset}"))?;
+        let folder = Folder::open(&self.root, &manifest::folder(preset))?;
         // First what the note describes, since the steps below write new ones
         // and it can be all that leads to a file of ours.
         if let Some(pending) = pending {
@@ -959,8 +956,13 @@ impl Store {
     /// to fit on a full disk before the deletion has freed it.
     pub fn remove(&self, preset: &str) -> Result<u64> {
         // A linked folder stops everything here, before the first deletion.
-        let movies = Folder::open(&self.root, MOVIES)?;
-        let folder = Folder::open(&self.root, &format!("{MOVIES}/{preset}"))?;
+        // The player's own pictures share a folder with ours, so that one stays.
+        let movies = if manifest::movies(preset) {
+            Folder::open(&self.root, MOVIES)?
+        } else {
+            None
+        };
+        let folder = Folder::open(&self.root, &manifest::folder(preset))?;
         let state = Folder::open(&self.root, STATE)?.context("state folder")?;
         self.settle(preset)?;
         let mut installed = self.installed();

@@ -358,6 +358,7 @@ static bool modern_map_hd;
 static tig_window_handle_t modern_travel_window = TIG_WINDOW_HANDLE_INVALID;
 static int modern_travel_width, modern_travel_height;
 static int modern_map_render_pass;
+static bool modern_map_terrain_hidden;
 static void modern_continent_marks(WmapInfo* info, TigRect* rect);
 static void modern_travel_buffer_clear(void);
 
@@ -4385,7 +4386,8 @@ void wmap_world_refresh_rect(TigRect* rect)
 
     tmp_rect = *rect;
 
-    tig_window_fill(wmap_ui_window, &tmp_rect, tig_color_make(0, 0, 0));
+    bool terrain = modern_map_render_pass == 0 || !modern_map_terrain_hidden;
+    tig_window_fill(wmap_ui_window, &tmp_rect, terrain ? tig_color_make(0, 0, 0) : tig_color_make(255, 0, 255));
 
     if (wmap_info->field_68[0] == '\0') {
         return;
@@ -4432,7 +4434,7 @@ void wmap_world_refresh_rect(TigRect* rect)
         max_y = wmap_info->num_vert_tiles;
     }
 
-    for (y = min_y; y < max_y; y++) {
+    for (y = min_y; terrain && y < max_y; y++) {
         for (x = min_x; x < max_x; x++) {
             idx = y * wmap_info->num_hor_tiles + x;
             v2 = &(wmap_info->tiles[idx]);
@@ -5271,6 +5273,19 @@ bool modern_map_travel_state(ModernTravelMap* state)
     WmapInfo* info = &wmap_ui_mode_info[WMAP_UI_MODE_WORLD];
     *state = (ModernTravelMap){info->map_width, info->map_height, info->field_3C.x, info->field_3C.y};
     return state->width > 0 && state->height > 0;
+}
+
+const char* modern_map_world_name(ModernTravelMap* state)
+{
+    if (!wmap_ui_created || (wmap_ui_mode != WMAP_UI_MODE_WORLD && wmap_ui_mode != WMAP_UI_MODE_CONTINENT)) return NULL;
+    WmapInfo* world = &wmap_ui_mode_info[WMAP_UI_MODE_WORLD];
+    *state = (ModernTravelMap){world->map_width, world->map_height, world->field_3C.x, world->field_3C.y};
+    return *world->field_68 ? world->field_68 : NULL;
+}
+
+void modern_map_world_terrain(bool draw)
+{
+    modern_map_terrain_hidden = !draw;
 }
 
 /* Reuse the native map renderer for terrain, localized labels, destinations and

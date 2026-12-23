@@ -2,10 +2,17 @@
 import hashlib
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+
+
+
+def png(width, height):
+    return b'\x89PNG\r\n\x1a\n'+struct.pack('>I4sIIBBBBB', 13, b'IHDR', width, height, 8, 2, 0, 0, 0)+b'crc.'
+
 
 TOOL = Path(__file__).resolve().parents[1]/'tools/build-hd-media-manifest.py'
 
@@ -48,6 +55,25 @@ class Manifest(unittest.TestCase):
                 self.assertEqual((code, report['ok']), (1, False))
                 self.assertIn(name.split('/')[1], report['error'])
                 self.assertFalse((self.folder/'manifest.json').exists())
+                (self.folder/name).unlink()
+
+    def test_pictures(self):
+        self.add('portraits/DWM1.png', png(2048, 2048))
+        self.add('slides/arcanum-one.png', png(4096, 3072))
+        self.add('worldmap/arcanum-map.png', png(4096, 4096))
+        self.add('portraits/movie.bik')
+        code, report = self.build()
+        self.assertEqual((code, [report['presets'][name]['files'] for name in ('portraits', 'slides', 'worldmap')]), (0, [1, 1, 1]))
+        (self.folder/'manifest.json').unlink()
+        for name, data in (('portraits/DWM1_b.png', png(512, 512)), ('portraits/ELF1.PNG', png(256, 256)),
+                           ('portraits/ELF1.png', b'not a picture'), ('portraits/ELF1.png', png(2049, 1)),
+                           ('portraits/ELF1.png', png(0, 1)), ('slides/Arcanum-two.png', png(8, 6)),
+                           ('slides/two.png', png(8, 6)), ('worldmap/arcanum-big.png', png(4097, 4097))):
+            with self.subTest(name=name, data=data):
+                self.add(name, data)
+                code, report = self.build()
+                self.assertEqual(code, 1)
+                self.assertIn(name, report['error'])
                 (self.folder/name).unlink()
 
 

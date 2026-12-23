@@ -52,6 +52,9 @@ stay.
 | Path under `modern-ui/` | Content |
 | --- | --- |
 | `hd-movies/<preset>/<original name>.bik` | Installed movies; `<preset>` is `800`, `1080` or `1440` |
+| `hd-portraits/<original name>.png` | Installed portraits, preset `portraits` |
+| `hd-slides/<module>-<original name>.png` | Installed story slides, preset `slides` |
+| `hd-worldmap/<module>-<tile prefix>.png` | Installed world map, preset `worldmap` |
 | `hd-movies/*.bik` | The player's own replacements; never changed or removed |
 | `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 |
 | `hd-media/pending-<preset>.json` | The change in progress; not yet proof that a movie is the helper's |
@@ -66,6 +69,10 @@ stay.
 A file is enabled only after its size and SHA-256 match. Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
+
+The picture folders have no preset subfolder and also hold the player's own
+files. Removing a preset deletes only what the helper installed and leaves the
+folder. Every preset is installed, updated and removed by itself.
 
 Removal and updates stop without touching movies if `modern-ui`, `hd-movies` or
 the preset folder is a link or junction. A file is deleted only while it is
@@ -118,7 +125,8 @@ ArcanumModern/hd/hd-media-helper cancel --game "$PWD"
 `--help` lists every option. On Windows, redirect or pipe the output to read it.
 
 `install --instead` cancels the other unfinished presets once the new one is
-known to be listed and to fit. If that cannot be checked, for example without a
+known to be listed and to fit. It concerns the three movie sizes only: pictures
+neither cancel movies nor are cancelled by them. If that cannot be checked, for example without a
 connection, both stay agreed to and continue later.
 
 | Exit code | Meaning |
@@ -145,9 +153,20 @@ manifest.json
 800/50000.bik
 1080/50000.bik
 1440/50000.bik
+portraits/NAME.png
+slides/arcanum-NAME.png
+worldmap/arcanum-PREFIX.png
 ```
 
-Build `manifest.json` from finished Bink 1 files:
+Slides and world maps carry the module name because modules reuse file names for
+different pictures. Both are lower case. A portrait is named after the 64-pixel
+original, with its exact case, also when it was made from the 128-pixel `_b`
+file: the game never asks for `_b.png`.
+
+A helper refuses a list with a preset it does not know. Once a build without the
+picture presets is released, serve pictures from a source of their own list.
+
+Build `manifest.json` from finished Bink 1 and PNG files:
 
 ```sh
 python3 tools/build-hd-media-manifest.py /path/to/folder
@@ -190,6 +209,9 @@ The last command drives the production window with a mouse, a keyboard and a
 virtual gamepad against the real helper, and saves its screens at 1280 × 800.
 
 ## Adding another part
+
+The helper installs `portraits`, `slides` and `worldmap`, but the window has no
+rows for them yet; use the helper's commands until then.
 
 A part is a row in `source/src/ui/modern_map_startup.inc` with a job state and a
 size. A texture pack also needs its own files in the helper's list; no download

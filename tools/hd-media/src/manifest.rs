@@ -3,7 +3,9 @@ use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const PRESETS: [&str; 3] = ["800", "1080", "1440"];
+/// Three sizes of the same movies, then the pictures: each kind has a switch
+/// of its own in the game and is installed and removed by itself.
+pub const PRESETS: [&str; 6] = ["800", "1080", "1440", "portraits", "slides", "worldmap"];
 pub const MANIFEST: &str = "manifest.json";
 pub const MANIFEST_LIMIT: u64 = 1 << 20;
 const FILE_LIMIT: u64 = 8 << 30;
@@ -37,6 +39,17 @@ pub fn preset(name: &str) -> Result<&'static str> {
         .ok_or_else(|| anyhow::anyhow!("unknown preset: {name}"))
 }
 
+/// A size of the movies, as opposed to a kind of picture.
+pub fn movies(preset: &str) -> bool {
+    preset.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Where the game reads the files of this preset.
+pub fn folder(preset: &str) -> String {
+    let movies = if movies(preset) { "movies/" } else { "" };
+    format!("modern-ui/hd-{movies}{preset}")
+}
+
 pub fn digest(value: &str) -> bool {
     value.len() == 64
         && value
@@ -44,14 +57,16 @@ pub fn digest(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn movie_name(name: &str) -> bool {
+fn file_name(preset: &str, name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
     let upper = stem.to_ascii_uppercase();
     let device = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || (upper.len() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")));
-    extension.eq_ignore_ascii_case("bik")
+    // The game adds the ending of a picture itself.
+    ((movies(preset) && extension.eq_ignore_ascii_case("bik"))
+        || (!movies(preset) && extension == "png"))
         && (1..=64).contains(&stem.len())
         && !device
         && stem
@@ -72,7 +87,7 @@ impl Manifest {
         let mut seen = BTreeSet::new();
         for item in &self.files {
             preset(&item.preset)?;
-            ensure!(movie_name(&item.name), "invalid file name: {:?}", item.name);
+            ensure!(file_name(&item.preset, &item.name), "invalid file name: {:?}", item.name);
             ensure!(
                 (1..=FILE_LIMIT).contains(&item.bytes),
                 "invalid size: {}",

@@ -1,4 +1,4 @@
-//! Downloads, checks, installs and removes HD movie presets. The game starts it
+//! Downloads, checks, installs and removes HD movies and pictures. The game starts it
 //! and reads its output; docs/hd-media.md describes the same commands for people.
 // The game has no console on Windows; without this each start would flash one.
 // Redirected output still works.
@@ -42,8 +42,9 @@ Commands:
   remove             delete the files this helper installed for a preset
 
 Options:
-  --preset NAME      800, 1080 or 1440; repeat for several
-  --instead          install: then cancel the other unfinished presets
+  --preset NAME      movies: 800, 1080 or 1440; pictures: portraits, slides
+                     or worldmap; repeat for several
+  --instead          install: then cancel the other unfinished movie sizes
   --source PLACE     absolute folder or localhost address
                      (default: ARCANUM_HD_MEDIA_SOURCE, then the project list)
   --refresh          status: read the file list from the source again
@@ -197,12 +198,14 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
         return Ok(UNAVAILABLE);
     };
     let listed = |p: &&str| manifest.of(p).next().is_some();
-    if args.instead && args.presets.iter().all(listed) {
+    // Pictures are no other size of the movies, so neither replaces the other.
+    let size = |p: &&str| manifest::movies(p);
+    if args.instead && args.presets.iter().any(size) && args.presets.iter().all(listed) {
         // Only now is the new choice known to be possible.
         let old: Vec<_> = wanted
             .iter()
             .copied()
-            .filter(|p| !args.presets.contains(p))
+            .filter(|p| size(p) && !args.presets.contains(p))
             .collect();
         for preset in &args.presets {
             store.check_replacement(&manifest, preset, &old)?;
@@ -211,7 +214,7 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
             let freed = store.cancel(preset)?;
             store.log(format!("cancel {preset} {freed}"));
         }
-        wanted.retain(|p| args.presets.contains(p));
+        wanted.retain(|p| !size(p) || args.presets.contains(p));
     }
     store.tidy(&manifest);
     let mut code = 0;

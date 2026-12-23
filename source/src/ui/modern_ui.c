@@ -2534,6 +2534,8 @@ enum {
     VISUAL_WORLD_HD_ACTION = 645,
     VISUAL_MAPS_ACTION = 646,
     VISUAL_WORLD_ORIGINAL_ACTION = 449,
+    VISUAL_SLIDES_ACTION = 647,
+    VISUAL_WORLD_MAP_ACTION = 648,
 };
 
 static int graphics_keyboard_focus = -1;
@@ -2598,7 +2600,8 @@ static void draw_media_options(float x, float y, float width, bool unavailable)
     const char* available = tr("Activé", "On");
     const char* originals = tr("Désactivé", "Off");
     for (unsigned i = 0; i < SDL_arraysize(labels); ++i) {
-        draw_visual_setting(x, y + i * 49, width, actions[i], labels[i], help[i],
+        /* Videos share their row with the story slides. */
+        draw_visual_setting(x, y + i * 49, i < 2 ? width : (width - 18) / 2, actions[i], labels[i], help[i],
             active[i] ? available : originals, !unavailable);
     }
 }
@@ -2653,12 +2656,20 @@ static void draw_graphics_options(float x, float y, float width, bool pending)
         button_label(0, status, (SDL_FRect) { x, row + 59, width, 27 }, false, GOLD);
     row += 87;
 #endif
+    /* The page is full: two related settings share each of these rows. */
+    float pair = (width - 18) / 2;
     draw_media_options(x, row, width, pending || !improved);
     row += 98;
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    draw_visual_setting(x + pair + 18, row, pair, VISUAL_SLIDES_ACTION,
+        tr("Images du récit", "Story slides"),
+        tr("Utiliser des images plus nettes.", "Use sharper pictures."),
+        modern_media_slides_enabled() ? on : off, improved && !pending);
     row += 49;
-#endif
-    draw_visual_setting(x, row, width, VISUAL_MAPS_ACTION,
+    draw_visual_setting(x + pair + 18, row, pair, VISUAL_WORLD_MAP_ACTION,
+        tr("Carte du monde", "World map"),
+        tr("Utiliser une carte plus nette.", "Use a sharper map."),
+        modern_media_world_map_enabled() ? on : off, improved && !pending);
+    draw_visual_setting(x, row, pair, VISUAL_MAPS_ACTION,
         tr("Cartes locales détaillées", "Detailed local maps"),
         tr("Affiche les détails des cartes déjà préparées.", "Show extra detail on prepared local maps."),
         modern_visual_maps_enabled() ? on : off, improved && !pending);
@@ -2975,6 +2986,7 @@ static bool creation_menu_action(int action)
 
 /* Zoom affects the world raster only; native fonts and controls retain their density. */
 static bool hud_region(float x,float y);
+static void world_map_clear(void);
 static bool menu_media_action(int type, int action)
 {
     bool graphics = type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline;
@@ -2991,6 +3003,7 @@ static bool menu_media_action(int type, int action)
 #endif
                 refresh_media_art();
                 refresh_media_portraits();
+                world_map_clear();
             } else {
                 SDL_Log("Could not save Improved graphics preference in modern-ui/visual.ini");
             }
@@ -2999,6 +3012,20 @@ static bool menu_media_action(int type, int action)
     case VISUAL_MAPS_ACTION:
         if (editable && !modern_visual_maps_set(!modern_visual_maps_enabled())) {
             SDL_Log("Could not save Detailed local maps preference in modern-ui/visual.ini");
+        }
+        return true;
+    case VISUAL_SLIDES_ACTION:
+        if (editable && !modern_media_slides_set(!modern_media_slides_enabled())) {
+            SDL_Log("Could not save the story slides preference in modern-ui/stills.ini");
+        }
+        return true;
+    case VISUAL_WORLD_MAP_ACTION:
+        if (editable) {
+            if (modern_media_world_map_set(!modern_media_world_map_enabled())) {
+                world_map_clear();
+            } else {
+                SDL_Log("Could not save the world map preference in modern-ui/stills.ini");
+            }
         }
         return true;
     case 425:
@@ -4969,7 +4996,7 @@ void modern_ui_exit(void)
     SDL_DestroyTexture(skill_icons_texture);skill_icons_texture=NULL;
     SDL_DestroyTexture(control_icons_texture);control_icons_texture=NULL;
     SDL_DestroyTexture(map_texture);map_texture=NULL;
-    map_cache_clear();
+    map_cache_clear();world_map_clear();
     SDL_DestroyTexture(inventory_actions_texture);inventory_actions_texture=NULL;
     SDL_DestroyTexture(portrait_texture);portrait_texture=NULL;portrait_number=-1;
     for (size_t i = 0; i < SDL_arraysize(hd_portraits); i++) {

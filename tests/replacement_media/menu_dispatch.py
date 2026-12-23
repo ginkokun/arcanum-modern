@@ -38,8 +38,14 @@ static bool hud,journal,click_captured,pad_cursor_mode;
 static int tactical_pressed_actor,pressed_action=-1,pending_action=-1,pad_focus_count=1,pad_focus_index,pad_draw_context;
 static int maintained_pressed_id,maintained_page,maintained_count,maintained_ids[20],maintained_pressed_actor,maintained_actor;
 static int options_tab=-1, target, cyclic, changes[3], refresh_art, refresh_portraits, graphics_keyboard_focus;
-enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646};
-static bool improved=true,detailed=true;
+enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646,VISUAL_SLIDES_ACTION=647,VISUAL_WORLD_MAP_ACTION=648};
+static bool improved=true,detailed=true,slides=true,world_map=true;
+static int world_map_clears;
+static void world_map_clear(void){++world_map_clears;}
+static bool modern_media_slides_enabled(void){return slides;}
+static bool modern_media_slides_set(bool active){slides=active;return true;}
+static bool modern_media_world_map_enabled(void){return world_map;}
+static bool modern_media_world_map_set(bool active){world_map=active;return true;}
 static bool modern_visual_improvements_enabled(void){return improved;}
 static bool modern_visual_maps_enabled(void){return detailed;}
 static bool modern_visual_improvements_set(bool active){improved=active;return true;}
@@ -149,15 +155,20 @@ int main(void)
     assert(refresh_art==2 && refresh_portraits==2);
     pending_action=VISUAL_MASTER_ACTION;dispatch(MM_WINDOW_OPTIONS);
     assert(!improved && refresh_art==3 && refresh_portraits==3);
-    const int blocked[]={425,458,459,VISUAL_MAPS_ACTION};
+    const int blocked[]={425,458,459,VISUAL_MAPS_ACTION,VISUAL_SLIDES_ACTION,VISUAL_WORLD_MAP_ACTION};
     for(size_t i=0;i<sizeof(blocked)/sizeof(*blocked);i++){
         pending_action=blocked[i];dispatch(MM_WINDOW_OPTIONS);
     }
-    assert(changes[0]==2 && changes[1]==2 && changes[2]==2 && detailed);
+    assert(changes[0]==2 && changes[1]==2 && changes[2]==2 && detailed && slides && world_map);
     pending_action=VISUAL_MASTER_ACTION;dispatch(MM_WINDOW_OPTIONS);
     assert(improved && refresh_art==4 && refresh_portraits==4);
     pending_action=VISUAL_MAPS_ACTION;dispatch(MM_WINDOW_OPTIONS);
-    assert(!detailed);
+    assert(!detailed && slides && world_map && world_map_clears==2);
+    pending_action=VISUAL_SLIDES_ACTION;dispatch(MM_WINDOW_OPTIONS);
+    assert(!detailed && !slides && world_map && world_map_clears==2);
+    pending_action=VISUAL_WORLD_MAP_ACTION;dispatch(MM_WINDOW_OPTIONS);
+    assert(!detailed && !slides && !world_map && world_map_clears==3);
+    assert(changes[0]==2 && changes[1]==2 && changes[2]==2 && improved);
     pending_action=430;options_tab=1;dispatch(MM_WINDOW_OPTIONS);
     assert(cyclic==1);
 }

@@ -1,0 +1,28 @@
+"""Extract the production slide and world map paths for the synthetic probe."""
+
+import re
+from pathlib import Path
+import sys
+
+
+root = Path(__file__).resolve().parents[2] / "source/src/ui"
+blocks = []
+
+
+def function(path, name, end=r"^\}"):
+    match = re.search(rf"^\w[\w *]*?\b{name}\([^;{{}}]*\)\n\{{.*?{end}", (root / path).read_text(), re.M | re.S)
+    if match is None:
+        raise ValueError(f"{path}: missing definition {name}")
+    return match[0]
+
+
+slide = (root / "slide_ui.c").read_text()
+blocks.append(slide[slide.index("static SDL_Texture* slide_ui_native_texture;"):
+                    slide.index("/**\n * Called when a module is being loaded.")])
+blocks.append(function("modern_ui.c", "rgba_texture"))
+blocks.append(function("modern_map_cache.inc", "map_overlay_texture"))
+blocks.append((root / "modern_world_map.inc").read_text())
+# Terrain and continent marks; the rest of the travel map needs game art.
+overview = r"    if \(modern_map_render_pass == 2\) \{.*?^    \}\n"
+blocks.append(function("wmap_ui.c", "wmap_world_refresh_rect", overview) + "}")
+Path(sys.argv[1]).write_text("\n\n".join(blocks) + "\n")

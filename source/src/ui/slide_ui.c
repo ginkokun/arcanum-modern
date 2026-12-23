@@ -1,4 +1,5 @@
 #include "ui/slide_ui.h"
+#include "ui/modern_media.h"
 #include "ui/modern_ui.h"
 
 #include <stdio.h>
@@ -50,10 +51,10 @@ static int slide_ui_queue[MAX_QUEUE_SIZE];
  */
 static bool slide_ui_active;
 static int slide_ui_type;
-static SDL_Texture* slide_ui_death_texture;
-static int slide_ui_death_width, slide_ui_death_height;
+static SDL_Texture* slide_ui_native_texture;
+static int slide_ui_native_width, slide_ui_native_height;
 
-static void slide_ui_draw_death(SDL_Renderer* renderer)
+static void slide_ui_draw_native(SDL_Renderer* renderer)
 {
     int width, height, old_width, old_height;
     SDL_RendererLogicalPresentation old_mode;
@@ -62,30 +63,49 @@ static void slide_ui_draw_death(SDL_Renderer* renderer)
     SDL_SetRenderLogicalPresentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_DISABLED);
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderFillRect(renderer, NULL);
-    float scale = (float)width / slide_ui_death_width;
-    if (scale * slide_ui_death_height > height) scale = (float)height / slide_ui_death_height;
-    SDL_FRect rect = { (width - slide_ui_death_width * scale) / 2,
-        (height - slide_ui_death_height * scale) / 2,
-        slide_ui_death_width * scale, slide_ui_death_height * scale };
-    SDL_RenderTexture(renderer, slide_ui_death_texture, NULL, &rect);
+    float scale = (float)width / slide_ui_native_width;
+    if (scale * slide_ui_native_height > height) scale = (float)height / slide_ui_native_height;
+    SDL_FRect rect = { (width - slide_ui_native_width * scale) / 2,
+        (height - slide_ui_native_height * scale) / 2,
+        slide_ui_native_width * scale, slide_ui_native_height * scale };
+    SDL_RenderTexture(renderer, slide_ui_native_texture, NULL, &rect);
     SDL_SetRenderLogicalPresentation(renderer, old_width, old_height, old_mode);
 }
 
-static bool slide_ui_load_death(int slide)
+SDL_Surface* slide_ui_hd_image(const char* bmp_path)
+{
+    /* Modules reuse slide names for different pictures. */
+    char name[TIG_MAX_PATH], path[TIG_MAX_PATH];
+    const char* file = SDL_strrchr(bmp_path, '\\');
+    int length = snprintf(name, sizeof(name), "%s-%s", gamelib_current_module_name_get(), file ? file + 1 : bmp_path);
+    if (length < 0 || length >= (int)sizeof(name)
+        || !modern_media_path(MODERN_MEDIA_SLIDE, name, 0, path, sizeof(path))) return NULL;
+    SDL_Surface* image = SDL_LoadPNG(path);
+    if (image && (image->w > 4096 || image->h > 4096)) {
+        SDL_DestroySurface(image);
+        image = NULL;
+    }
+    if (!image) SDL_Log("HD slide: %s is not usable; showing the original", path);
+    return image;
+}
+
+/* An image drawn at output resolution in place of the original slide. */
+static bool slide_ui_load_native(int slide, const char* bmp_path)
 {
     /* Only replace the default grave slide; retain story-specific slides. */
-    if (slide_ui_type != SLIDE_UI_TYPE_DEATH || slide != 0) return false;
+    bool grave = slide_ui_type == SLIDE_UI_TYPE_DEATH && slide == 0;
     SDL_Renderer* renderer;
     if (tig_video_renderer_get(&renderer) != TIG_OK) return false;
-    SDL_Surface* image = SDL_LoadPNG("modern-ui/death-background.png");
+    SDL_Surface* image = grave ? SDL_LoadPNG("modern-ui/death-background.png") : NULL;
+    if (!image) image = slide_ui_hd_image(bmp_path);
     if (!image) return false;
-    slide_ui_death_width = image->w;
-    slide_ui_death_height = image->h;
-    slide_ui_death_texture = SDL_CreateTextureFromSurface(renderer, image);
+    slide_ui_native_width = image->w;
+    slide_ui_native_height = image->h;
+    slide_ui_native_texture = SDL_CreateTextureFromSurface(renderer, image);
     SDL_DestroySurface(image);
-    if (!slide_ui_death_texture) return false;
-    SDL_SetTextureScaleMode(slide_ui_death_texture, SDL_SCALEMODE_LINEAR);
-    tig_video_set_slide_overlay(slide_ui_draw_death);
+    if (!slide_ui_native_texture) return false;
+    SDL_SetTextureScaleMode(slide_ui_native_texture, SDL_SCALEMODE_LINEAR);
+    tig_video_set_slide_overlay(slide_ui_draw_native);
     return true;
 }
 
@@ -258,10 +278,10 @@ bool slide_ui_do_slide(tig_window_handle_t window_handle, int slide)
     rect.height = 600;
 
     if (slide_ui_get_assets(slide, bmp_path, sizeof(bmp_path), speech_path, sizeof(speech_path))) {
-        // The supplied widescreen asset falls back to the installed BMP if missing.
-        bool modern_death = slide_ui_load_death(slide);
-        if (modern_death || tig_video_buffer_load_from_bmp(bmp_path, &video_buffer, 0x01) == TIG_OK) {
-            if (!modern_death) {
+        // A replacement falls back to the installed BMP if missing.
+        bool native = slide_ui_load_native(slide, bmp_path);
+        if (native || tig_video_buffer_load_from_bmp(bmp_path, &video_buffer, 0x01) == TIG_OK) {
+            if (!native) {
                 // Put image into window.
                 blit_info.type = TIG_WINDOW_BLIT_VIDEO_BUFFER_TO_WINDOW;
                 blit_info.vb_blit_flags = 0;
@@ -357,10 +377,10 @@ bool slide_ui_do_slide(tig_window_handle_t window_handle, int slide)
 
         // Keep the native image attached until the fade has fully covered it.
         slide_ui_fade_out();
-        if (modern_death) {
+        if (native) {
             tig_video_set_slide_overlay(NULL);
-            SDL_DestroyTexture(slide_ui_death_texture);
-            slide_ui_death_texture = NULL;
+            SDL_DestroyTexture(slide_ui_native_texture);
+            slide_ui_native_texture = NULL;
         }
     }
 
