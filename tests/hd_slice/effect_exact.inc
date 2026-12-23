@@ -249,6 +249,13 @@ static void test_effect_exact(void)
     b.art_id = ids[3];
     b.flags = TIG_ART_BLT_FLIP_X;
     effect_refused(&b, true, NULL);
+    /* And only with no other flag. */
+    b.art_id = tile;
+    const unsigned beside_flip[] = { TIG_ART_BLT_FLIP_Y, TIG_ART_BLT_PALETTE_ORIGINAL, TIG_ART_BLT_BLEND_ADD };
+    for (size_t i = 0; i < SDL_arraysize(beside_flip); ++i) {
+        b.flags = TIG_ART_BLT_FLIP_X | beside_flip[i];
+        effect_refused(&b, true, NULL);
+    }
     b.flags = supported;
 
     /* Unsafe surfaces, a nested draw and other depths are declined untouched. */
@@ -279,7 +286,7 @@ static void test_effect_exact(void)
 
     fprintf(stderr,
         "PASS: effect draws: %u single draws (%u outside) and 200 "
-        "overlapping ones reach HD as exact 2x2 blocks; 13 unsupported cases "
+        "overlapping ones reach HD as exact 2x2 blocks; 16 unsupported cases "
         "and a failed draw reject HD\n",
         draws, empty);
     hd_target_release(effect_vb.surface);
