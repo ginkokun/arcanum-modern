@@ -912,18 +912,17 @@ mod tests {
             fs::write(&part, b"ours").unwrap();
             let moved = bring(&folder, &keep, &|| (), &|file| {
                 let ours = is_ours(file);
-                // Some drives keep the time of a change only to a few milliseconds.
-                std::thread::sleep(std::time::Duration::from_millis(30));
+                // Of another size: FAT keeps the time of a change only to two seconds.
                 if replaced {
-                    fs::write(game.join("mine"), b"mine").unwrap();
+                    fs::write(game.join("mine"), b"the player's").unwrap();
                     fs::rename(game.join("mine"), &place).unwrap();
                 } else {
-                    fs::write(&place, b"mine").unwrap();
+                    fs::write(&place, b"the player's").unwrap();
                 }
                 ours
             });
             assert!(moved.is_err() && !part.exists());
-            assert_eq!(fs::read(&place).unwrap(), b"mine");
+            assert_eq!(fs::read(&place).unwrap(), b"the player's");
             fs::remove_file(&place).unwrap();
         }
     }
