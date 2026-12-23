@@ -663,6 +663,9 @@ void tig_art_prepare_static(const TigArtBlitInfo *b)
         hd_static_hold(tig_art_hd_begin(b->art_id, tig_art_id_palette_get(b->art_id)));
 }
 #include "hd_static.inc"
+
+/* Uses hd_art_complete from hd_static.inc. */
+#include "hd_effect.inc"
 #endif
 
 // 0x502360
@@ -768,6 +771,7 @@ int tig_art_blit(TigArtBlitInfo* blit_info)
 
 #ifdef ARC_HD_SLICE
     if (paired) return hd_art_complete(art_blit(cache_entry_index, &mut_art_blit_info));
+    if (hd_effect_art(cache_entry_index, &mut_art_blit_info, &rc)) return rc;
 #endif
     if ((mut_art_blit_info.flags & TIG_ART_BLT_BLEND_ANY) != 0) {
         tig_video_buffer_data(mut_art_blit_info.dst_video_buffer, &video_buffer_data);

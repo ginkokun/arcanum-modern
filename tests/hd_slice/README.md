@@ -301,12 +301,14 @@ not real-art, Deck or measured installation evidence.
 #### Ground near a local light (MRV-942)
 
 `lit_ground.inc` draws ground with the flags `tile_draw_iso` uses near a local
-light (`COLOR_CONST` or `COLOR_LERP`, plus `PALETTE_ORIGINAL`). It records
-current behaviour, not the wanted one: the first full HD frame is shown, the
-first redraw of lit ground is rejected, and every recovery is rejected again
-until the light leaves the redrawn area. Classic pixels stay correct. Only
-published frames count: each must advance the publication serial by one. The
-test also measures, inside the real blit, that the lock and the unlock of the
-world surface each reject HD once. If a later change keeps HD here, update
-steps 4 to 6 on purpose. The fixture is
-synthetic and does not show how often this happens in the game.
+light (`COLOR_CONST` or `COLOR_LERP`, plus `PALETTE_ORIGINAL`). It checks
+that the redraw stays HD for 601 published frames, that the lock and the unlock
+of the world surface reject nothing, that plain ground is HD at once after the
+light leaves, and that recovery over lit ground works after an unsupported
+effect. Only published frames count: each must advance the publication serial by
+one. `effect_exact.inc` draws one synthetic tile at every kind of clip, flip and
+quadrant, and requires the texels that the stock blitter wrote, found by drawing
+over two backgrounds, as exact 2x2 blocks in the HD copy with every other pixel
+untouched. Unsupported flags, art types, stretching, a clip rectangle, an
+unfinished copy and a failed draw must still reject HD. The fixtures are
+synthetic and do not measure speed or show how the game looks.
