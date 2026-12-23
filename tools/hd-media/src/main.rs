@@ -3,6 +3,7 @@
 // The game has no console on Windows; without this each start would flash one.
 // Redirected output still works.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod folder;
 mod manifest;
 mod platform;
 mod source;

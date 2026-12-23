@@ -15,7 +15,9 @@ maps. Listing one requires established distribution rights.
 - The suggested movie size follows the current screen: the smallest preset
   whose 2:1 picture fills it without enlargement. Left and right change it.
 - A full disk does not hide the offer. It shows how much space is missing, and
-  the start button works once the ticked parts fit.
+  the start button works once the ticked parts fit. Nothing can be started while
+  the free space is unknown, also with movies switched off; the window keeps
+  asking for it.
 - **Play now** starts the game. Movies keep downloading in the background and
   stop with the game; maps continue when they are next prepared.
 - An unanswered or declined offer returns at the next start. **Skip and don’t
@@ -44,12 +46,17 @@ Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 | `hd-media/wanted` | Presets agreed to and not finished |
 | `hd-media/complete` | Presets that were complete once; `cancel` keeps their movies |
 | `hd-media/<sha256>.part` | Partial downloads |
+| `hd-media/partials` | Partial downloads the helper started; others are never touched |
 | `hd-media/progress` | `stage preset done total` in bytes |
 | `hd-media/helper.log` | Outcomes and errors, limited to two 64 KiB files |
 
 A file is enabled only after its size and SHA-256 match. Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
+
+Removal stops without deleting movies if `modern-ui`, `hd-movies` or the preset
+folder is a link or junction. A file is deleted only while it is still the one
+that was checked.
 
 ## Helper
 

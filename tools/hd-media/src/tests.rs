@@ -101,6 +101,16 @@ impl Fixture {
             .filter(|e| e.path().extension().is_some_and(|x| x == "part"))
             .count()
     }
+    /// Leaves a partial file as an interrupted download of ours would.
+    fn start(&self, movie: &[u8], received: &[u8]) -> PathBuf {
+        fs::create_dir_all(self.at("hd-media")).unwrap();
+        let list = self.at("hd-media/partials");
+        let started = fs::read_to_string(&list).unwrap_or_default();
+        fs::write(list, started + &sha(movie) + "\n").unwrap();
+        let part = self.at(&format!("hd-media/{}.part", sha(movie)));
+        fs::write(&part, received).unwrap();
+        part
+    }
     fn assert_installed(&self, preset: &str) {
         for (p, name, seed, size) in SIZES {
             if p == preset {
@@ -241,9 +251,7 @@ fn resumes_in_a_later_run_and_restarts_when_ranges_are_ignored() {
     for ignore_range in [false, true] {
         let f = Fixture::new();
         let data = movie(4, 1_200_000);
-        fs::create_dir_all(f.at("hd-media")).unwrap();
-        let part = f.at(&format!("hd-media/{}.part", sha(&data)));
-        fs::write(&part, &data[..500_000]).unwrap();
+        f.start(&data, &data[..500_000]);
         fs::write(f.at("hd-media/wanted"), "1440\n").unwrap();
         let (url, state) = serve(
             &f.source,
@@ -266,10 +274,7 @@ fn resumes_in_a_later_run_and_restarts_when_ranges_are_ignored() {
 #[test]
 fn a_bad_partial_is_downloaded_again_but_a_bad_source_is_refused() {
     let f = Fixture::new();
-    fs::create_dir_all(f.at("hd-media")).unwrap();
-    let good = movie(4, 1_200_000);
-    let part = f.at(&format!("hd-media/{}.part", sha(&good)));
-    fs::write(&part, vec![0; 1000]).unwrap();
+    f.start(&movie(4, 1_200_000), &[0; 1000]);
     assert_eq!(f.run(&["install", "--preset", "1440"]), 0);
     f.assert_installed("1440");
 
@@ -341,24 +346,91 @@ fn a_new_version_replaces_our_file_and_removal_cancels_an_agreement() {
 
     let store = crate::store::Store::new(&f.game).unwrap();
     store.want(&["1080"]).unwrap();
-    fs::write(
-        f.at(&format!("hd-media/{}.part", sha(&movie(3, 900_000)))),
-        b"x",
-    )
-    .unwrap();
+    f.start(&movie(3, 900_000), b"x");
     assert_eq!(f.run(&["remove", "--preset", "1080"]), 0);
     assert!(store.wanted().is_empty() && f.parts() == 0);
 }
 
-#[cfg(unix)]
+/// A link that leads to another folder, as a player might make one.
+fn link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        // Junctions need no special rights, unlike symbolic links.
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([link, target].map(|p| p.to_str().unwrap().replace('/', "\\")))
+            .output();
+        assert!(made.unwrap().status.success());
+    }
+}
+
 #[test]
 fn linked_folders_are_refused() {
     let f = Fixture::new();
     let outside = f.source.join("outside");
     fs::create_dir(&outside).unwrap();
-    std::os::unix::fs::symlink(&outside, f.at("hd-movies/800")).unwrap();
+    link(&outside, &f.at("hd-movies/800"));
     assert_ne!(f.run(&["install", "--preset", "800"]), 0);
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+}
+
+#[test]
+fn removal_never_follows_a_folder_that_was_moved_and_linked() {
+    for part in ["modern-ui/hd-movies/800", "modern-ui/hd-movies", "modern-ui"] {
+        let f = Fixture::new();
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        let (inside, outside) = (f.game.join(part), f.source.join("moved"));
+        fs::rename(&inside, &outside).unwrap();
+        link(&outside, &inside);
+        let game = f.game.to_str().unwrap();
+        for command in ["remove", "cancel"] {
+            let store = crate::store::Store::new(&f.game).unwrap();
+            if command == "cancel" {
+                // Never complete, so giving it up would delete its files.
+                fs::write(f.at("hd-media/complete"), "").unwrap();
+            }
+            let words = [command, "--preset", "800", "--game", game].map(String::from);
+            let args = Args::parse(words.into_iter()).unwrap().unwrap();
+            assert!(run(&args).is_err(), "{command} {part}");
+            f.assert_installed("800");
+            assert!(store.presets(None)[0].removable > 0);
+        }
+        // Back in its place, the same files can be deleted.
+        #[cfg(unix)]
+        fs::remove_file(&inside).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(&inside).unwrap();
+        fs::rename(&outside, &inside).unwrap();
+        assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+        assert!(!f.at("hd-movies/800").exists());
+    }
+}
+
+#[test]
+fn partial_files_of_others_are_left_alone() {
+    let f = Fixture::new();
+    let ours = f.start(&movie(7, 10), b"x");
+    let theirs = ["notes.part".into(), format!("{}.part", sha(b"other"))];
+    let theirs = theirs.map(|name| f.at("hd-media").join(name));
+    for path in &theirs {
+        fs::write(path, b"mine").unwrap();
+    }
+    // It even has the name that a listed movie would use.
+    let taken = f.at(&format!("hd-media/{}.part", sha(&movie(3, 900_000))));
+    fs::write(&taken, b"mine").unwrap();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    assert!(!ours.exists(), "no listed movie needs it");
+    assert_eq!(f.run(&["install", "--preset", "1080"]), FAILED);
+    assert_eq!(f.needed("1080"), 900_000);
+    for command in ["cancel", "remove"] {
+        assert_eq!(f.run(&[command, "--preset", "1080"]), 0);
+    }
+    assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+    for path in theirs.iter().chain([&taken]) {
+        assert_eq!(fs::read(path).unwrap(), b"mine");
+    }
 }
 
 #[test]
@@ -485,8 +557,7 @@ fn an_unfinished_preset_can_be_replaced_or_dropped_with_its_files() {
         assert_eq!(f.run(&["install", "--preset", "800"]), 0);
         fs::remove_file(f.at("hd-movies/800/50000.bik")).unwrap();
         fs::remove_file(f.at("hd-media/complete")).unwrap();
-        let part = format!("hd-media/{}.part", sha(&movie(1, 700_000)));
-        fs::write(f.at(&part), [0; 1000]).unwrap();
+        f.start(&movie(1, 700_000), &[0; 1000]);
         let store = crate::store::Store::new(&f.game).unwrap();
         store.want(&["800"]).unwrap();
         let list = store.presets(store.cached().as_ref());
@@ -516,8 +587,7 @@ fn giving_up_an_update_keeps_the_complete_older_preset() {
         assert_eq!(f.run(&["status", "--refresh"]), 0);
         let store = crate::store::Store::new(&f.game).unwrap();
         store.want(&["800"]).unwrap();
-        let part = f.at(&format!("hd-media/{}.part", sha(&newer)));
-        fs::write(&part, [0; 1000]).unwrap();
+        let part = f.start(&newer, &[0; 1000]);
         assert_eq!(store.presets(store.cached().as_ref())[0].received, 1000);
         assert_eq!(f.run(args), 0);
         f.assert_installed("800");
@@ -531,8 +601,7 @@ fn a_replacement_deletes_nothing_until_it_can_start() {
     assert_eq!(f.run(&["status", "--refresh"]), 0);
     let store = crate::store::Store::new(&f.game).unwrap();
     store.want(&["1440"]).unwrap();
-    let part = f.at(&format!("hd-media/{}.part", sha(&movie(4, 1_200_000))));
-    fs::write(&part, vec![0; 500_000]).unwrap();
+    let part = f.start(&movie(4, 1_200_000), &vec![0; 500_000]);
     let args = ["install", "--preset", "800", "--instead"];
     let gone = f.source.join("gone");
     assert_eq!(f.run_from(gone.to_str().unwrap(), &args), UNAVAILABLE);

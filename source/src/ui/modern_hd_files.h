@@ -60,7 +60,8 @@ bool modern_hd_preset_ready(const ModernHdPreset* preset);
 /* A ready preset already suits the screen, so nothing needs to be offered. */
 bool modern_hd_screen_covered(const ModernHdFiles* files, int preset);
 bool modern_hd_any_installed(const ModernHdFiles* files);
-/* Bytes missing on the disk for this choice, or 0 when it fits. */
+/* Bytes missing on the disk for this choice, or 0 when it fits. While the files
+ * are not known it is 0 too, so nothing may start before `known` is set. */
 Uint64 modern_hd_space_missing(const ModernHdFiles* files, Uint64 needed);
 
 SDL_Process* modern_hd_status_start(bool refresh);

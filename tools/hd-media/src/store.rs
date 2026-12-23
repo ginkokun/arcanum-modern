@@ -1,4 +1,5 @@
 //! Installed presets, resumable partial files and the record of what is ours.
+use crate::folder::Folder;
 use crate::manifest::{Item, Manifest, PRESETS};
 use crate::platform;
 use crate::source::Source;
@@ -58,9 +59,9 @@ pub struct Preset {
     pub received: u64,
 }
 
-fn hash_file(path: &Path) -> Result<String> {
+fn hash(file: &mut File) -> Result<String> {
     let mut hash = Sha256::new();
-    io::copy(&mut File::open(path)?, &mut hash)?;
+    io::copy(file, &mut hash)?;
     Ok(hex::encode(hash.finalize()))
 }
 
@@ -116,11 +117,15 @@ impl Store {
     /// Creates a folder we write into, refusing a link that leads elsewhere.
     fn folder(&self, path: &Path) -> Result<()> {
         mkdir(path)?;
-        ensure!(
-            fs::symlink_metadata(path)?.is_dir(),
-            "linked folder: {}",
-            path.display()
-        );
+        let mut at = self.root.clone();
+        for part in path.strip_prefix(&self.root)? {
+            at.push(part);
+            ensure!(
+                fs::symlink_metadata(&at)?.is_dir(),
+                "linked folder: {}",
+                at.display()
+            );
+        }
         Ok(())
     }
 
@@ -201,6 +206,45 @@ impl Store {
         self.state.join(format!("{}.part", item.sha256))
     }
 
+    /// SHA-256 names of the partial files this helper started. Any other file
+    /// beside them belongs to somebody else.
+    fn started(&self) -> Vec<String> {
+        fs::read_to_string(self.state.join("partials"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// Records a partial file as ours before it exists.
+    fn claim(&self, item: &Item) -> Result<()> {
+        let mut started = self.started();
+        if started.contains(&item.sha256) {
+            return Ok(());
+        }
+        ensure!(
+            self.partial(item).symlink_metadata().is_err(),
+            "not started by this helper: {}.part",
+            item.sha256
+        );
+        started.push(item.sha256.clone());
+        self.write("partials", started.join("\n") + "\n")
+    }
+
+    /// Deletes partial files we started and forgets them.
+    fn drop_partials(&self, unwanted: impl Fn(&str) -> bool) -> Result<()> {
+        let (gone, left): (Vec<_>, Vec<_>) = self.started().into_iter().partition(|s| unwanted(s));
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let state = Folder::open(&self.root, STATE)?.context("state folder")?;
+        for sha in gone {
+            let aside = format!("{sha}.removing");
+            state.remove_file(&format!("{sha}.part"), &state, &aside, &|_| Ok(true))?;
+        }
+        self.write("partials", left.join("\n") + "\n")
+    }
+
     /// Presets the player agreed to that are not complete yet, next one first.
     pub fn wanted(&self) -> Vec<&'static str> {
         let text = fs::read_to_string(self.state.join("wanted")).unwrap_or_default();
@@ -260,7 +304,10 @@ impl Store {
     }
 
     fn partial_bytes(&self, item: &Item) -> u64 {
-        fs::metadata(self.partial(item)).map_or(0, |m| m.len())
+        if !self.started().contains(&item.sha256) {
+            return 0;
+        }
+        fs::symlink_metadata(self.partial(item)).map_or(0, |m| if m.is_file() { m.len() } else { 0 })
     }
 
     pub fn presets(&self, manifest: Option<&Manifest>) -> Vec<Preset> {
@@ -325,12 +372,13 @@ impl Store {
             let mut failures = 0;
             let mut clean = self.partial(item).symlink_metadata().is_err();
             loop {
+                self.claim(item)?;
                 let had = fs::metadata(self.partial(item)).map_or(0, |m| m.len());
                 match self.attempt(source, item, before, total) {
                     Ok(true) => return Ok(()),
                     Ok(false) => {
                         // Bytes kept from an earlier run may be the bad ones.
-                        fs::remove_file(self.partial(item))?;
+                        self.drop_partials(|sha| sha == item.sha256)?;
                         last = Stop::Checksum(item.name.clone());
                         if clean {
                             break;
@@ -428,7 +476,7 @@ impl Store {
             return Ok(false);
         };
         let hash = if meta.is_file() {
-            hash_file(&target)?
+            hash(&mut File::open(&target)?)?
         } else {
             String::new()
         };
@@ -447,8 +495,7 @@ impl Store {
     /// Publishes a checked file. Only an unchanged file of ours is replaced.
     fn place(&self, item: &Item, installed: &mut Manifest) -> Result<()> {
         if !self.replaceable(item, installed)? {
-            fs::remove_file(self.partial(item))?;
-            return Ok(());
+            return self.drop_partials(|sha| sha == item.sha256);
         }
         // A new file is recorded first, so it never lacks an owner. An update
         // is recorded last; `replaceable` recognizes either version until then.
@@ -462,7 +509,7 @@ impl Store {
             installed.files[at] = item.clone();
             self.record(installed)?;
         }
-        Ok(())
+        self.drop_partials(|sha| sha == item.sha256)
     }
 
     /// Stops before anything is given up if `preset` would still not fit.
@@ -485,7 +532,7 @@ impl Store {
         let mut freed = 0;
         for item in self.cached().iter().flat_map(|m| m.of(preset)) {
             freed += self.partial_bytes(item);
-            let _ = fs::remove_file(self.partial(item));
+            self.drop_partials(|sha| sha == item.sha256)?;
         }
         let mut wanted = self.wanted();
         wanted.retain(|p| *p != preset);
@@ -501,29 +548,36 @@ impl Store {
         // Deleting is what frees a full disk, so notes that do not fit wait for it.
         let unwanted = self.want(&wanted);
         let listed = self.cached();
+        // A linked folder stops everything here, before the first deletion.
+        let movies = Folder::open(&self.root, MOVIES)?;
+        let folder = Folder::open(&self.root, &format!("{MOVIES}/{preset}"))?;
+        let state = Folder::open(&self.root, STATE)?.context("state folder")?;
         let items: Vec<_> = installed.of(preset).cloned().collect();
         for item in items {
-            let target = self.target(&item);
             // Either version is ours if an update stopped before its record.
             let newer = listed.as_ref().and_then(|m| Some(&m.files[m.index(&item)?]));
-            let ours = target.symlink_metadata().is_ok_and(|m| m.is_file()) && {
-                let hash = hash_file(&target)?;
-                hash == item.sha256 || newer.is_some_and(|i| i.sha256 == hash)
+            let ours = |file: &mut File| {
+                let hash = hash(file)?;
+                Ok(hash == item.sha256 || newer.is_some_and(|i| i.sha256 == hash))
             };
-            if ours {
-                fs::remove_file(&target)?;
-                freed += item.bytes;
+            let aside = format!("{}.removing", item.sha256);
+            if let Some(folder) = &folder {
+                if folder.remove_file(&item.name, &state, &aside, &ours)? {
+                    freed += item.bytes;
+                }
             }
             installed.files.retain(|i| *i != item);
             let _ = self.record(&installed);
         }
         if let Some(manifest) = listed {
-            for item in manifest.of(preset) {
-                let _ = fs::remove_file(self.partial(item));
-            }
+            let of_preset = |sha: &str| manifest.of(preset).any(|i| i.sha256 == sha);
+            self.drop_partials(of_preset)?;
         }
+        drop(folder);
         // Succeeds only when nothing of the player's is left inside.
-        let _ = fs::remove_dir(self.movies.join(preset));
+        if let Some(movies) = movies {
+            let _ = movies.remove_empty(preset);
+        }
         self.record(&installed)?;
         self.complete(preset, false)?;
         if unwanted.is_err() {
@@ -532,14 +586,11 @@ impl Store {
         Ok(freed)
     }
 
-    /// Drops partial files that no listed movie refers to any more.
+    /// Drops our partial files that no listed movie refers to any more.
     pub fn tidy(&self, manifest: &Manifest) {
-        let known: Vec<_> = manifest.files.iter().map(|i| self.partial(i)).collect();
-        for entry in fs::read_dir(&self.state).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "part") && !known.contains(&path) {
-                let _ = fs::remove_file(path);
-            }
+        let unlisted = |sha: &str| !manifest.files.iter().any(|i| i.sha256 == sha);
+        if let Err(e) = self.drop_partials(unlisted) {
+            self.log(format!("tidy: {e:#}"));
         }
     }
 }

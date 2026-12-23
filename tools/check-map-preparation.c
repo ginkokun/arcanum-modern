@@ -32,7 +32,8 @@ static void press(SDL_Scancode code)
 /* The window drops input from before it opened, so send presses once it is drawn. */
 static void test_delay(Uint32 ms)
 {
-    for (int i = 0; hd_dialog_state.item_count && i < press_count; i++) {
+    bool open = hd_dialog_state.item_count && hd_dialog_state.files.known;
+    for (int i = 0; open && i < press_count; i++) {
         SDL_Event e = { 0 };
         e.key.scancode = presses[i];
         e.type = SDL_EVENT_KEY_DOWN;
@@ -40,7 +41,7 @@ static void test_delay(Uint32 ms)
         e.type = SDL_EVENT_KEY_UP;
         assert(SDL_PushEvent(&e));
     }
-    if (hd_dialog_state.item_count) press_count = 0;
+    if (open) press_count = 0;
     SDL_Delay(ms);
 }
 bool test_maps_ready(void){return ready;}

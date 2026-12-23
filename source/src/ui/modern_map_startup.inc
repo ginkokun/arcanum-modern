@@ -47,6 +47,7 @@ typedef struct HdDialog {
     char map_error[160];
     SDL_Process* task; /* a status or removal request in flight */
     bool task_removes, remove_failed;
+    Uint64 retry_at; /* when to ask again while the free space is unknown */
     ModernHdJobState seen_download;
     HdAction selected, pressed;
     HdItem items[12];
@@ -267,11 +268,18 @@ static const char* hd_missing(char* text, size_t capacity, Uint64 missing)
     return text;
 }
 
+static const char* hd_space_unknown(void)
+{
+    return tr("L’espace libre n’a pas pu être vérifié. Nouvel essai…", "Free space could not be checked. Trying again…");
+}
+
 static float hd_draw_offer(HdDialog* d, float x, float y, float w)
 {
     char size[32], other[32], text[256];
     Uint64 need = hd_offer_need(d), missing = hd_offer_missing(d, need);
-    if (missing) {
+    if (!d->files.known) {
+        y = hd_text(x, y, w, 0, text_line_height(), hd_space_unknown(), UI_RED) + 12;
+    } else if (missing) {
         SDL_snprintf(text, sizeof(text), tr("Il manque %s. Décochez un élément ou libérez de l’espace.", "%s more space is needed. Clear a box or free some space."), hd_size(size, sizeof(size), missing));
         y = hd_text(x, y, w, 0, text_line_height(), text, UI_RED) + 12;
     } else {
@@ -313,7 +321,7 @@ static float hd_draw_offer(HdDialog* d, float x, float y, float w)
     }
     y += 10;
     bool work = d->take_maps || (d->take_movies && d->files.presets[d->preset].needed > 0);
-    y = hd_button(d, y, HD_START, d->take_movies ? tr("Télécharger et préparer", "Download and prepare") : tr("Lancer la génération…", "Start generation…"), work && !missing);
+    y = hd_button(d, y, HD_START, d->take_movies ? tr("Télécharger et préparer", "Download and prepare") : tr("Lancer la génération…", "Start generation…"), work && d->files.known && !missing);
     y = hd_button(d, y, HD_PLAY, tr("Jouer maintenant", "Play now"), true);
     y = hd_button(d, y, HD_SKIP, tr("Passer et ne plus demander", "Skip and don’t ask again"), true);
     if (gamepad.active && gamepad.device) {
@@ -394,7 +402,8 @@ static float hd_draw_progress(HdDialog* d, float x, float y, float w)
         note = tr("Si vous arrêtez, les cartes déjà prêtes sont conservées.", "If you stop, the maps already made are kept.");
     if (note) y = hd_text(x, y, w, 0, text_line_height(), note, MUTED);
     y += 14;
-    if (hd_failed(d)) y = hd_button(d, y, HD_RETRY, tr("Réessayer", "Try again"), true);
+    bool space = d->files.known || d->maps != MODERN_HD_JOB_FAILED;
+    if (hd_failed(d)) y = hd_button(d, y, HD_RETRY, tr("Réessayer", "Try again"), space);
     return hd_button(d, y, HD_PLAY, d->manual ? tr("Retour", "Back") : tr("Jouer maintenant", "Play now"), true);
 }
 
@@ -403,7 +412,7 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
     char text[256], name[64], size[32], label[96];
     const ModernHdDownload* download = modern_hd_download_poll();
     Uint64 missing = d->maps_ready ? 0 : hd_need_missing(d, hd_map_need(d), -1);
-    bool busy = d->task != NULL, maps = !d->maps_ready && modern_visual_maps_active() && !missing;
+    bool busy = d->task != NULL, maps = !d->maps_ready && modern_visual_maps_active() && d->files.known && !missing;
     y += 12;
     if (d->maps_ready)
         SDL_strlcpy(label, d->files.known ? hd_size(size, sizeof(size), d->files.map_bytes) : "", sizeof(label));
@@ -411,8 +420,9 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
         SDL_snprintf(label, sizeof(label), tr("Préparer : %s", "Prepare %s"), hd_size(size, sizeof(size), hd_map_need(d)));
     float value = fminf(w / 2, text_measure(2, label));
     SDL_FRect row = hd_row(d, x, y, w, HD_MAPS, maps, tr("Cartes locales", "Local maps"),
-        d->maps_ready ? tr("Prêtes", "Ready") : missing ? hd_missing(text, sizeof(text), missing)
-                                                        : tr("Créées sur cet ordinateur, 5 à 10 min", "Created on this computer, 5 to 10 min"),
+        d->maps_ready ? tr("Prêtes", "Ready") : !d->files.known ? hd_space_unknown()
+            : missing                                           ? hd_missing(text, sizeof(text), missing)
+                                                                : tr("Créées sur cet ordinateur, 5 à 10 min", "Created on this computer, 5 to 10 min"),
         value);
     hd_value(row, y, value, label, maps ? GOLD : MUTED);
     y += hd_row_height() + 8;
@@ -548,7 +558,8 @@ static void hd_refresh(HdDialog* d)
     if (d->task) return;
     d->task_removes = false;
     /* After a failure only the disk matters, not the source. */
-    d->task = d->movies_supported ? modern_hd_status_start(d->screen == HD_MANAGE) : NULL;
+    d->task = modern_hd_status_start(d->movies_supported && d->screen == HD_MANAGE);
+    d->retry_at = SDL_GetTicks() + 3000;
 }
 
 /* Another preset may still be on its way when one is removed. */
@@ -618,6 +629,7 @@ static void hd_poll(HdDialog* d)
         d->seen_download = state;
         if (d->screen != HD_PROGRESS || (d->movie_job && state == MODERN_HD_JOB_FAILED)) hd_refresh(d);
     }
+    if (!d->files.known && !d->task && SDL_GetTicks() >= d->retry_at) hd_refresh(d);
 }
 
 static void hd_abandon_status(HdDialog* d)
@@ -1000,7 +1012,10 @@ static bool prepare_maps(const char* executable, bool manual)
         d->movies_supported = hd_movies_supported();
         d->seen_download = modern_hd_download_poll()->state;
         d->selected = HD_MAPS;
-        hd_refresh(d);
+        /* The disk first, without a source; the file list may take longer. */
+        hd_status_wait(false, 3000, &d->files);
+        d->retry_at = SDL_GetTicks() + 3000;
+        if (d->movies_supported) hd_refresh(d);
         return hd_dialog(d, executable);
     }
     d->movies_supported = hd_movies_supported();
@@ -1011,6 +1026,7 @@ static bool prepare_maps(const char* executable, bool manual)
     d->take_maps = d->maps_offered && maps_wanted;
     if (!d->maps_offered && !d->movies_offered) return true;
     if (d->maps_offered && !d->files.known) hd_status_wait(false, 3000, &d->files);
+    d->retry_at = SDL_GetTicks() + 3000;
     d->selected = HD_PLAY;
     return hd_dialog(d, executable);
 }

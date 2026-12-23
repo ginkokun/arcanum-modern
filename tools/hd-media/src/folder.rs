@@ -1,0 +1,442 @@
+//! Deleting inside the game folder without ever following a link out of it, or
+//! deleting something other than what was checked.
+use anyhow::{bail, Context, Result};
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// An open folder inside the game. No part of the way from the game folder is
+/// a link (or, on Windows, any reparse point).
+#[cfg_attr(windows, allow(dead_code))] // Only Unix has to walk the way again.
+pub struct Folder {
+    root: PathBuf,
+    parts: Vec<String>,
+    open: Open,
+}
+
+/// Decides by content whether an open file is ours.
+pub type Ours<'a> = &'a dyn Fn(&mut File) -> Result<bool>;
+
+impl Folder {
+    /// None when the folder does not exist.
+    pub fn open(root: &Path, inside: &str) -> Result<Option<Self>> {
+        let parts: Vec<_> = inside.split('/').map(String::from).collect();
+        let Some(open) = walk(root, &parts)? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            root: root.to_owned(),
+            parts,
+            open,
+        }))
+    }
+}
+
+#[cfg(unix)]
+type Open = File;
+
+#[cfg(unix)]
+fn name(text: &str) -> Result<std::ffi::CString> {
+    anyhow::ensure!(
+        !text.is_empty() && text != "." && text != ".." && !text.contains('/'),
+        "not a plain name: {text:?}"
+    );
+    Ok(std::ffi::CString::new(text)?)
+}
+
+#[cfg(unix)]
+fn open_at(folder: &File, text: &str, flags: i32) -> Result<io::Result<File>> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let name = name(text)?;
+    let flags = flags | libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    // SAFETY: `folder` is open, `name` is NUL-terminated, and a returned
+    // descriptor is owned by nobody else.
+    Ok(unsafe {
+        match libc::openat(folder.as_raw_fd(), name.as_ptr(), flags) {
+            -1 => Err(io::Error::last_os_error()),
+            fd => Ok(File::from_raw_fd(fd)),
+        }
+    })
+}
+
+#[cfg(unix)]
+fn walk(root: &Path, parts: &[String]) -> Result<Option<File>> {
+    // The game folder itself may be a link; the player chose it.
+    let mut at = File::open(root).with_context(|| root.display().to_string())?;
+    for part in parts {
+        at = match open_at(&at, part, libc::O_DIRECTORY)? {
+            Ok(next) => next,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => bail!("linked or unreadable folder: {part}: {e}"),
+        };
+    }
+    Ok(Some(at))
+}
+
+/// Tells one version of a file from any other, also after a rename.
+#[cfg(unix)]
+fn identity(folder: &File, text: &str) -> Result<Option<[i64; 5]>> {
+    use std::os::fd::AsRawFd;
+    let name = name(text)?;
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `name` is NUL-terminated and `stat` is written before it is read.
+    let stat = unsafe {
+        let flags = libc::AT_SYMLINK_NOFOLLOW;
+        if libc::fstatat(folder.as_raw_fd(), name.as_ptr(), stat.as_mut_ptr(), flags) != 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+            return Err(error.into());
+        }
+        stat.assume_init()
+    };
+    #[allow(clippy::unnecessary_cast)] // Field widths differ between systems.
+    Ok(Some([
+        stat.st_dev as i64,
+        stat.st_ino as i64,
+        stat.st_size as i64,
+        stat.st_mtime as i64,
+        stat.st_mtime_nsec as i64,
+    ]))
+}
+
+/// Moves a file without ever replacing one.
+#[cfg(unix)]
+fn move_new(from: &File, old: &str, to: &File, new: &str) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    let (from_name, to_name) = (name(old)?, name(new)?);
+    let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
+    // SAFETY: both folders are open and both names are NUL-terminated.
+    let done = unsafe {
+        #[cfg(target_os = "macos")]
+        let result = libc::renameatx_np(
+            from,
+            from_name.as_ptr(),
+            to,
+            to_name.as_ptr(),
+            libc::RENAME_EXCL,
+        );
+        #[cfg(target_os = "linux")]
+        let result = libc::syscall(
+            libc::SYS_renameat2,
+            from,
+            from_name.as_ptr(),
+            to,
+            to_name.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        );
+        result == 0
+    };
+    if done {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    // Not every file system offers this; a second name never replaces either.
+    if matches!(
+        error.raw_os_error(),
+        Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)
+    ) {
+        // SAFETY: as above.
+        unsafe {
+            if libc::linkat(from, from_name.as_ptr(), to, to_name.as_ptr(), 0) == 0 {
+                if libc::unlinkat(from, from_name.as_ptr(), 0) == 0 {
+                    return Ok(());
+                }
+                let error = io::Error::last_os_error();
+                libc::unlinkat(to, to_name.as_ptr(), 0);
+                return Err(error).context(old.to_owned());
+            }
+        }
+        return Err(io::Error::last_os_error()).context(old.to_owned());
+    }
+    Err(error).context(old.to_owned())
+}
+
+#[cfg(unix)]
+fn unlink(folder: &File, text: &str, flags: i32) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    let name = name(text)?;
+    // SAFETY: `folder` is open and `name` is NUL-terminated.
+    if unsafe { libc::unlinkat(folder.as_raw_fd(), name.as_ptr(), flags) } != 0 {
+        return Err(io::Error::last_os_error()).context(text.to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+impl Folder {
+    /// The game still leads to the folder that was opened.
+    fn in_place(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let id = |folder: &File| folder.metadata().ok().map(|m| (m.dev(), m.ino()));
+        let now = walk(&self.root, &self.parts).ok().flatten();
+        now.is_some_and(|now| id(&now).is_some() && id(&now) == id(&self.open))
+    }
+
+    /// Deletes a file whose content is ours. False when there is none.
+    ///
+    /// The checked file is first moved into `keep`, our own folder, as `aside`.
+    /// If what arrives there is not what was checked, or the folder has been
+    /// moved out of the game meanwhile, it goes back.
+    pub fn remove_file(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<bool> {
+        // Left by an interruption right here; the same check decides again.
+        if let Ok(mut left) = open_at(&keep.open, aside, 0)? {
+            anyhow::ensure!(
+                left.metadata()?.is_file() && ours(&mut left)?,
+                "not ours: {aside}"
+            );
+            unlink(&keep.open, aside, 0)?;
+        }
+        let mut open = match open_at(&self.open, file, 0)? {
+            Ok(open) => open,
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) =>
+            {
+                return Ok(false)
+            }
+            Err(e) => return Err(e).context(file.to_owned()),
+        };
+        let checked = identity(&self.open, file)?;
+        if !open.metadata()?.is_file() || !ours(&mut open)? {
+            return Ok(false);
+        }
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = open.metadata()?;
+            let read = [
+                meta.dev() as i64,
+                meta.ino() as i64,
+                meta.size() as i64,
+                meta.mtime(),
+                meta.mtime_nsec(),
+            ];
+            anyhow::ensure!(checked == Some(read), "changed while it was read: {file}");
+        }
+        move_new(&self.open, file, &keep.open, aside)?;
+        if identity(&keep.open, aside)? == checked && self.in_place() {
+            unlink(&keep.open, aside, 0)?;
+            return Ok(true);
+        }
+        move_new(&keep.open, aside, &self.open, file)
+            .with_context(|| format!("kept as {aside}"))?;
+        bail!("changed while it was being deleted: {file}")
+    }
+
+    /// Deletes a folder inside this one if it is empty.
+    pub fn remove_empty(&self, folder: &str) -> Result<()> {
+        anyhow::ensure!(self.in_place(), "moved while it was in use");
+        unlink(&self.open, folder, libc::AT_REMOVEDIR)
+    }
+}
+
+/// Held handles do not share deletion, so Windows refuses to move or replace
+/// any of these folders, or one above them, until they are closed.
+#[cfg(windows)]
+type Open = (PathBuf, Vec<File>);
+
+#[cfg(windows)]
+const DELETE: u32 = 0x0001_0000;
+
+#[cfg(windows)]
+fn open_plain(path: &Path, access: u32, share: u32) -> io::Result<Option<File>> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    let file = std::fs::OpenOptions::new()
+        .access_mode(access)
+        .share_mode(share)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let linked = file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    Ok((!linked).then_some(file))
+}
+
+#[cfg(windows)]
+fn walk(root: &Path, parts: &[String]) -> Result<Option<Open>> {
+    use windows_sys::Win32::Foundation::GENERIC_READ;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let (mut path, mut held) = (root.to_owned(), Vec::new());
+    for part in parts {
+        path.push(part);
+        match open_plain(&path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE) {
+            Ok(Some(folder)) if folder.metadata()?.is_dir() => held.push(folder),
+            Ok(_) => bail!("linked folder: {part}"),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => bail!("unreadable folder: {part}: {e}"),
+        }
+    }
+    Ok(Some((path, held)))
+}
+
+/// Deletes exactly the file or empty folder that is open.
+#[cfg(windows)]
+fn delete_open(file: &File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileDispositionInfo, SetFileInformationByHandle,
+    };
+    // FILE_DISPOSITION_INFO is this single BOOLEAN.
+    let delete = 1u8;
+    // SAFETY: the handle is open and the size matches the value.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            std::ptr::from_ref(&delete).cast(),
+            1,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+impl Folder {
+    /// Deletes a file whose content is ours. False when there is none.
+    ///
+    /// Nobody can write, move or replace the file while it is checked, and the
+    /// same open file is then deleted, so nothing has to be moved aside.
+    pub fn remove_file(
+        &self,
+        file: &str,
+        _keep: &Folder,
+        _aside: &str,
+        ours: Ours,
+    ) -> Result<bool> {
+        use windows_sys::Win32::Foundation::GENERIC_READ;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let path = self.open.0.join(file);
+        let mut open = match open_plain(&path, GENERIC_READ | DELETE, FILE_SHARE_READ) {
+            Ok(Some(open)) => open,
+            Ok(None) => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e).context(file.to_owned()),
+        };
+        if !open.metadata()?.is_file() || !ours(&mut open)? {
+            return Ok(false);
+        }
+        delete_open(&open).with_context(|| file.to_owned())?;
+        Ok(true)
+    }
+
+    /// Deletes a folder inside this one if it is empty.
+    pub fn remove_empty(&self, folder: &str) -> Result<()> {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let path = self.open.0.join(folder);
+        let open = open_plain(&path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE)?;
+        delete_open(&open.context("linked folder")?).with_context(|| folder.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::io::Read;
+
+    fn game() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        fs::create_dir_all(game.join("a/b")).unwrap();
+        fs::create_dir_all(game.join("keep")).unwrap();
+        fs::write(game.join("a/b/movie"), b"ours").unwrap();
+        (dir, game)
+    }
+
+    fn is_ours(file: &mut File) -> Result<bool> {
+        let mut text = String::new();
+        file.read_to_string(&mut text)?;
+        Ok(text == "ours")
+    }
+
+    /// Runs `meddle` between the check and the deletion.
+    fn remove(game: &Path, meddle: impl Fn()) -> Result<bool> {
+        let folder = Folder::open(game, "a/b")?.unwrap();
+        let keep = Folder::open(game, "keep")?.unwrap();
+        folder.remove_file("movie", &keep, "aside", &|file| {
+            let ours = is_ours(file)?;
+            meddle();
+            Ok(ours)
+        })
+    }
+
+    fn kept(game: &Path) -> usize {
+        fs::read_dir(game.join("keep")).unwrap().count()
+    }
+
+    #[test]
+    fn deletes_only_a_file_that_is_ours() {
+        let (_dir, game) = game();
+        assert!(remove(&game, || ()).unwrap());
+        assert!(!game.join("a/b/movie").exists() && kept(&game) == 0);
+        assert!(!remove(&game, || ()).unwrap());
+        fs::write(game.join("a/b/movie"), b"mine").unwrap();
+        assert!(!remove(&game, || ()).unwrap());
+        assert_eq!(fs::read(game.join("a/b/movie")).unwrap(), b"mine");
+        assert!(Folder::open(&game, "a/none").unwrap().is_none());
+        let folder = Folder::open(&game, "a").unwrap().unwrap();
+        assert!(folder.remove_empty("b").is_err());
+        fs::remove_file(game.join("a/b/movie")).unwrap();
+        folder.remove_empty("b").unwrap();
+        assert!(!game.join("a/b").exists());
+    }
+
+    #[test]
+    fn a_file_exchanged_after_the_check_survives() {
+        let (_dir, game) = game();
+        let movie = game.join("a/b/movie");
+        fs::write(game.join("other"), b"mine").unwrap();
+        let exchanged = std::cell::Cell::new(false);
+        let result = remove(&game, || {
+            exchanged.set(fs::rename(game.join("other"), &movie).is_ok());
+        });
+        // Windows refuses the exchange, so there the checked file is deleted.
+        assert_eq!(exchanged.get(), cfg!(unix));
+        if exchanged.get() {
+            assert!(result.is_err());
+            assert_eq!(fs::read(&movie).unwrap(), b"mine");
+        } else {
+            assert!(result.unwrap() && game.join("other").exists());
+        }
+        assert_eq!(kept(&game), 0);
+    }
+
+    #[test]
+    fn a_folder_moved_out_after_the_check_keeps_its_files() {
+        for part in ["a/b", "a"] {
+            let (dir, game) = game();
+            let outside = dir.path().join("outside");
+            let moved = std::cell::Cell::new(false);
+            let result = remove(&game, || {
+                moved.set(fs::rename(game.join(part), &outside).is_ok());
+            });
+            assert_eq!(moved.get(), cfg!(unix), "{part}");
+            if moved.get() {
+                assert!(result.is_err());
+                let movie = outside.join(if part == "a" { "b/movie" } else { "movie" });
+                assert_eq!(fs::read(movie).unwrap(), b"ours");
+            } else {
+                assert!(result.unwrap());
+            }
+            assert_eq!(kept(&game), 0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_deletion_is_finished_and_a_foreign_file_is_not_touched() {
+        let (_dir, game) = game();
+        fs::rename(game.join("a/b/movie"), game.join("keep/aside")).unwrap();
+        assert!(!remove(&game, || ()).unwrap());
+        assert_eq!(kept(&game), 0);
+        fs::write(game.join("a/b/movie"), b"ours").unwrap();
+        fs::write(game.join("keep/aside"), b"mine").unwrap();
+        assert!(remove(&game, || ()).is_err());
+        assert_eq!(fs::read(game.join("keep/aside")).unwrap(), b"mine");
+        assert!(game.join("a/b/movie").exists());
+    }
+}

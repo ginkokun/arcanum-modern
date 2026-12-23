@@ -4,7 +4,7 @@
  * probe WIDTH HEIGHT TEXT_SCALE offer|manage STEP...
  *   key:NAME pad:BUTTON click:ACTION   input (keys: up down left right enter esc)
  *   wait:CONDITION                     task idle | screen=NAME | movies=STATE | maps=STATE |
- *                                      ready=PRESET | bytes=AT_LEAST
+ *                                      ready=PRESET | bytes=AT_LEAST | space=known|unknown
  *   maps:STATE                         finish the map worker with this outcome
  *   shot:FILE                          save the frame
  *   expect:NAME=VALUE                  compare the dialog state
@@ -131,6 +131,7 @@ static bool probe_condition(const char* text)
     if (SDL_strcmp(kind, "ready") == 0) return !d->task && modern_hd_preset_ready(&d->files.presets[probe_action(value) - HD_PRESET]);
     if (SDL_strcmp(kind, "movies") == 0) return (int)modern_hd_download_poll()->state == probe_name(value, states, 4);
     if (SDL_strcmp(kind, "bytes") == 0) return modern_hd_download_poll()->done >= SDL_strtoull(value, NULL, 10);
+    if (SDL_strcmp(kind, "space") == 0) return d->files.known == (*value == 'k');
     if (SDL_strcmp(kind, "maps") == 0) return (int)d->maps == probe_name(value, states, 4);
     probe_fail("unknown condition");
     return false;
@@ -158,6 +159,10 @@ static void probe_expect(const char* text)
         ok = hd_available(d, HD_MOVIES) == (*value == '1');
     else if (SDL_strcmp(name, "start") == 0)
         ok = hd_available(d, HD_START) == (*value == '1');
+    else if (SDL_strcmp(name, "mapjob") == 0)
+        ok = (int)d->maps == probe_name(value, states, 4);
+    else if (SDL_strcmp(name, "space") == 0)
+        ok = d->files.known == (*value == 'k');
     else if (SDL_strcmp(name, "remove_failed") == 0)
         ok = d->remove_failed == (*value == '1');
     else if (SDL_strcmp(name, "retry") == 0)

@@ -235,6 +235,56 @@ class HdFiles(unittest.TestCase):
         self.run_dialog('click:maps', 'expect:start=1', 'click:start')
         self.assert_installed('800')
 
+    def without_movies(self):
+        """Movies are switched off; maps still need to know the disk."""
+        (self.game/'modern-ui/media-v2.ini').write_text('ReplacementPreferences=2\nHDVideos=off\n')
+
+    def break_status(self, until=None):
+        """The helper cannot tell the free space, for good or until a file appears."""
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        test = f'[ ! -e {until} ] && ' if until else ''
+        helper.write_text(helper.read_text().replace('exec', f'[ "$1" = status ] && {test}exit 1\nexec', 1))
+
+    def test_maps_need_known_free_space(self):
+        for movies in (True, False):
+            for manage in (True, False):
+                with self.subTest(movies=movies, manage=manage):
+                    self.set_free(20_000_000_000)
+                    if not movies:
+                        self.without_movies()
+                    start = 'maps_row' if manage else 'start'
+                    click = 'click:maps' if manage else 'click:start'
+                    self.run_dialog('expect:space=known', f'expect:{start}=1', 'expect:movies_row=0' if not movies else 'wait:idle',
+                                    'key:esc', manage=manage)
+                    self.break_status()
+                    self.run_dialog('expect:space=unknown', f'expect:{start}=0', self.shot(f'17-unknown-{movies:d}{manage:d}'),
+                                    click, f'expect:{start}=0', 'wait:screen='+('manage' if manage else 'offer'),
+                                    'expect:mapjob=off', 'key:esc', manage=manage)
+                (self.game/'modern-ui/media-v2.ini').unlink(missing_ok=True)
+
+    def test_a_full_disk_stops_maps_when_movies_are_off(self):
+        self.without_movies()
+        self.set_free(1_000_000)
+        self.run_dialog('expect:space=known', 'expect:maps=1', 'expect:start=0', self.shot('18-full-maps-only'), 'click:start',
+                        'expect:mapjob=off', 'click:play')
+        self.run_dialog('expect:space=known', 'expect:maps_row=0', self.shot('19-manage-full-maps-only'), 'click:maps',
+                        'expect:mapjob=off', 'key:esc', manage=True)
+        self.set_free(20_000_000_000)
+        self.run_dialog('expect:start=1', 'click:start', 'wait:maps=running', 'maps:done')
+        self.run_dialog('expect:maps_row=1', 'click:maps', 'wait:maps=running', 'maps:done', 'wait:screen=manage', 'key:esc', manage=True)
+
+    def test_free_space_is_asked_for_until_it_is_known(self):
+        self.without_movies()
+        self.break_status(until='answer')
+        for manage in (False, True):
+            with self.subTest(manage=manage):
+                (self.game/'answer').unlink(missing_ok=True)
+                timer = threading.Timer(1.5, (self.game/'answer').touch)
+                timer.start()
+                row = 'maps_row' if manage else 'start'
+                self.run_dialog('expect:space=unknown', f'expect:{row}=0', 'wait:space=known', 'wait:idle', f'expect:{row}=1', 'key:esc', manage=manage)
+                timer.join()
+
     def agree_to(self, *presets):
         """Leaves an accepted download that has not received anything yet."""
         state = self.game/'modern-ui/hd-media'
@@ -271,7 +321,9 @@ class HdFiles(unittest.TestCase):
         state, name = self.game/'modern-ui/hd-media', MOVIES[1]
         (self.game/'modern-ui/hd-movies/1080'/name).unlink()
         data = movie('1080', name)
-        (state/f'{hashlib.sha256(data).hexdigest()}.part').write_bytes(data[:100_000])
+        sha = hashlib.sha256(data).hexdigest()
+        (state/f'{sha}.part').write_bytes(data[:100_000])
+        (state/'partials').write_text(sha+'\n')
         (state/'wanted').write_text('1080\n')
         (state/'complete').unlink()
         self.set_free(1_000_000)
