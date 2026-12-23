@@ -30,9 +30,21 @@ static SDL_Window* probe_focus(void);
 bool mainmenu_ui_is_active(void) { return false; }
 MainMenuWindowType mainmenu_ui_window_type_get(void) { return MM_WINDOW_MAINMENU; }
 bool slide_ui_is_active(void) { return false; }
-const char* modern_intgame_text(int id) { (void)id; return ""; }
-ProgressionRules modern_progression_rules(bool defaults) { (void)defaults; return (ProgressionRules) { 0 }; }
-void modern_progression_set_rules(ProgressionRules rules, bool defaults) { (void)rules; (void)defaults; }
+const char* modern_intgame_text(int id)
+{
+    (void)id;
+    return "";
+}
+ProgressionRules modern_progression_rules(bool defaults)
+{
+    (void)defaults;
+    return (ProgressionRules) { 0 };
+}
+void modern_progression_set_rules(ProgressionRules rules, bool defaults)
+{
+    (void)rules;
+    (void)defaults;
+}
 void tig_debug_printf(const char* format, ...) { (void)format; }
 
 static char** steps;
@@ -81,7 +93,8 @@ static void probe_fail(const char* why)
 
 static int probe_name(const char* text, const char* const* names, int count)
 {
-    for (int i = 0; i < count; i++) if (SDL_strcmp(text, names[i]) == 0) return i;
+    for (int i = 0; i < count; i++)
+        if (SDL_strcmp(text, names[i]) == 0) return i;
     probe_fail("unknown name");
     return -1;
 }
@@ -130,18 +143,30 @@ static void probe_expect(const char* text)
     const HdDialog* d = &hd_dialog_state;
     if (SDL_sscanf(text, "%15[a-z_]=%15s", name, value) != 2) probe_fail("bad expectation");
     bool ok = false;
-    if (SDL_strcmp(name, "preset") == 0) ok = d->preset == probe_action(value) - HD_PRESET;
-    else if (SDL_strcmp(name, "suggested") == 0) ok = d->suggested == probe_action(value) - HD_PRESET;
-    else if (SDL_strcmp(name, "selected") == 0) ok = (int)d->selected == probe_action(value);
-    else if (SDL_strcmp(name, "maps") == 0) ok = d->take_maps == (*value == '1');
-    else if (SDL_strcmp(name, "movies") == 0) ok = d->take_movies == (*value == '1');
-    else if (SDL_strcmp(name, "maps_row") == 0) ok = hd_available(d, HD_MAPS) == (*value == '1');
-    else if (SDL_strcmp(name, "movies_row") == 0) ok = hd_available(d, HD_MOVIES) == (*value == '1');
-    else if (SDL_strcmp(name, "start") == 0) ok = hd_available(d, HD_START) == (*value == '1');
-    else if (SDL_strcmp(name, "retry") == 0) ok = hd_available(d, HD_RETRY) == (*value == '1');
-    else if (SDL_strcmp(name, "confirm") == 0) ok = d->confirm == (*value == '-' ? -1 : probe_action(value) - HD_PRESET);
-    else if (SDL_strcmp(name, "code") == 0) ok = modern_hd_download_poll()->code == SDL_atoi(value);
-    else probe_fail("unknown field");
+    if (SDL_strcmp(name, "preset") == 0)
+        ok = d->preset == probe_action(value) - HD_PRESET;
+    else if (SDL_strcmp(name, "suggested") == 0)
+        ok = d->suggested == probe_action(value) - HD_PRESET;
+    else if (SDL_strcmp(name, "selected") == 0)
+        ok = (int)d->selected == probe_action(value);
+    else if (SDL_strcmp(name, "maps") == 0)
+        ok = d->take_maps == (*value == '1');
+    else if (SDL_strcmp(name, "movies") == 0)
+        ok = d->take_movies == (*value == '1');
+    else if (SDL_strcmp(name, "maps_row") == 0)
+        ok = hd_available(d, HD_MAPS) == (*value == '1');
+    else if (SDL_strcmp(name, "movies_row") == 0)
+        ok = hd_available(d, HD_MOVIES) == (*value == '1');
+    else if (SDL_strcmp(name, "start") == 0)
+        ok = hd_available(d, HD_START) == (*value == '1');
+    else if (SDL_strcmp(name, "retry") == 0)
+        ok = hd_available(d, HD_RETRY) == (*value == '1');
+    else if (SDL_strcmp(name, "confirm") == 0)
+        ok = d->confirm == (*value == '-' ? -1 : probe_action(value) - HD_PRESET);
+    else if (SDL_strcmp(name, "code") == 0)
+        ok = modern_hd_download_poll()->code == SDL_atoi(value);
+    else
+        probe_fail("unknown field");
     if (!ok) probe_fail("not as expected");
 }
 
@@ -210,14 +235,18 @@ static void probe_step(void)
     value = value ? value + 1 : "";
     if (SDL_strncmp(text, "wait:", 5) == 0) {
         if (!probe_condition(value)) return;
-    } else if (SDL_strncmp(text, "key:", 4) == 0) probe_key(value);
+    } else if (SDL_strncmp(text, "key:", 4) == 0)
+        probe_key(value);
     else if (SDL_strncmp(text, "pad:", 4) == 0) {
         static const char* const names[] = { "a", "b", "x", "y" };
         joystick_held = SDL_strlen(value) == 1 ? probe_name(value, names, 4) : (int)SDL_GetGamepadButtonFromString(value);
         SDL_SetJoystickVirtualButton(joystick, joystick_held, true);
-    } else if (SDL_strncmp(text, "click:", 6) == 0) probe_click(value);
-    else if (SDL_strncmp(text, "shot:", 5) == 0) probe_shot(value);
-    else if (SDL_strncmp(text, "expect:", 7) == 0) probe_expect(value);
+    } else if (SDL_strncmp(text, "click:", 6) == 0)
+        probe_click(value);
+    else if (SDL_strncmp(text, "shot:", 5) == 0)
+        probe_shot(value);
+    else if (SDL_strncmp(text, "expect:", 7) == 0)
+        probe_expect(value);
     else if (SDL_strncmp(text, "maps:", 5) == 0) {
         bool ok = SDL_strcmp(value, "done") == 0;
         hd_dialog_state.map_progress = (ModernMapProgress) { maps_total, maps_total, ok ? 2 : 1 };
@@ -228,7 +257,8 @@ static void probe_step(void)
     } else if (SDL_strcmp(text, "close") == 0) {
         SDL_Event event = { .type = SDL_EVENT_QUIT };
         SDL_PushEvent(&event);
-    } else probe_fail("unknown step");
+    } else
+        probe_fail("unknown step");
     step++;
     step_started = now;
 }
@@ -282,7 +312,8 @@ int main(int argc, char** argv)
     /* The download goes on behind the game. */
     if (SDL_getenv("PROBE_FINISH")) {
         Uint64 deadline = SDL_GetTicks() + 20000;
-        while (modern_hd_download_poll()->state == MODERN_HD_JOB_RUNNING && SDL_GetTicks() < deadline) SDL_Delay(5);
+        while (modern_hd_download_poll()->state == MODERN_HD_JOB_RUNNING && SDL_GetTicks() < deadline)
+            SDL_Delay(5);
     }
     printf("{\"proceed\": %s, \"skip_maps\": %d, \"skip_offer\": %d, \"offered\": %d, \"download\": \"%s\"}\n",
         proceed ? "true" : "false", skip_map_generation, skip_hd_offer, hd_presets_offered,

@@ -3875,7 +3875,8 @@ static void load_settings(void)
         else if(sscanf(line,"LevelCap=%d",&value)==1 && (value==0 || value==50 || value==100))defaults.cap=value;
         else if(sscanf(line,"XPGain=%d",&value)==1 && value>=25 && value<=100 && value%25==0)defaults.rate=value;
         else if(sscanf(line,"SkipMapGeneration=%d",&value)==1)skip_map_generation=value==1;
-        else if (sscanf(line, "SkipHdOffer=%d", &value) == 1) skip_hd_offer = value == 1;
+        else if (sscanf(line, "SkipHdOffer=%d", &value) == 1)
+            skip_hd_offer = value == 1;
         else if (sscanf(line, "HdMoviesOffered=%d", &value) == 1 && value >= 0 && value < 1 << MODERN_HD_PRESETS)
             hd_presets_offered = value;
         else if(sscanf(line,"FollowCamera=%d",&value)==1)follow_camera=value==1;

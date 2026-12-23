@@ -33,7 +33,9 @@ static ProgressionRules rules;
 #define modern_progression_rules(defaults) rules
 #define modern_progression_set_rules(value,defaults) (rules=(value))
 static int text_scale, button_scale, game_encoding, inventory_compare_scroll, inventory_filter;
-static bool follow_camera, skip_map_generation, settings_loaded;
+static bool follow_camera, skip_map_generation, skip_hd_offer, settings_loaded;
+static int hd_presets_offered;
+enum { MODERN_HD_PRESETS = 3 };
 static bool inventory_searching, inventory_compare=true, memos_visible=true;
 static bool journal, dirty, journal_favorites, journal_favorites_default;
 static int spread, chapter, quest_filter, journal_jump=-1, tracked_quest=42;

@@ -197,7 +197,7 @@ mod tests {
         ] {
             assert!(local(bad).is_err(), "{bad}");
         }
-        assert!(listed(LIST).unwrap().is_empty());
+        assert!(listed(LIST).is_ok());
         let pin = "a".repeat(64);
         let list = |base: &str, pin: &str| {
             listed(

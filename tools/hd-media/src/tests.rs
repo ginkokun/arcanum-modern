@@ -1,6 +1,6 @@
 //! Synthetic files and a loopback server only. Nothing here uses the network.
 use crate::manifest::{Item, Manifest};
-use crate::{run, Args, BUSY, CHECKSUM, NO_SPACE, UNAVAILABLE};
+use crate::{run, Args, BUSY, CHECKSUM, FAILED, NO_SPACE, UNAVAILABLE};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
@@ -280,9 +280,14 @@ fn a_bad_partial_is_downloaded_again_but_a_bad_source_is_refused() {
     assert!(!f.at("hd-movies/1080/50000.bik").exists());
     assert_eq!(f.parts(), 0);
     f.assert_installed("1440");
-    // The agreement stands, so a repaired source completes it.
+    // It is not downloaded again until asked for, and does not hold up others.
+    let store = crate::store::Store::new(&f.game).unwrap();
+    assert!(store.wanted().is_empty());
+    store.want(&["1080", "800"]).unwrap();
+    assert_eq!(f.run(&["install"]), CHECKSUM);
+    f.assert_installed("800");
     f.publish("1080", "50000.bik", &movie(3, 900_000));
-    assert_eq!(f.run(&["install"]), 0);
+    assert_eq!(f.run(&["install", "--preset", "1080"]), 0);
     f.assert_installed("1080");
 }
 
@@ -397,4 +402,64 @@ fn a_failing_server_is_retried_and_then_reported() {
     state.lock().unwrap().status = None;
     store.install(&sources, &manifest, "1440").unwrap();
     f.assert_installed("1440");
+}
+
+#[test]
+fn a_preset_dropped_from_the_list_does_not_hold_up_the_others() {
+    let f = Fixture::new();
+    let path = f.source.join("manifest.json");
+    let mut manifest = Manifest::parse(&fs::read(&path).unwrap()).unwrap();
+    manifest.files.retain(|i| i.preset != "800");
+    fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let store = crate::store::Store::new(&f.game).unwrap();
+    // The order of the requests is kept as well.
+    store.want(&["800", "1440", "1080"]).unwrap();
+    assert_eq!(store.wanted(), ["800", "1440", "1080"]);
+    assert_eq!(f.run(&["install"]), 0);
+    f.assert_installed("1080");
+    f.assert_installed("1440");
+    assert!(store.wanted().is_empty());
+    assert_eq!(f.run(&["install", "--preset", "800"]), FAILED);
+    assert!(store.wanted().is_empty());
+}
+
+#[test]
+fn an_update_stopped_at_any_point_keeps_the_file_ours() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    let record = f.at("hd-media/installed.json");
+    let before = fs::read(&record).unwrap();
+    let newer = movie(9, 650_000);
+    f.publish("800", "50000.bik", &newer);
+    f.manifest();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    let after = fs::read(&record).unwrap();
+    for finish in [true, false] {
+        // The new file is in place, but its record was never written.
+        fs::write(&record, &before).unwrap();
+        fs::create_dir_all(f.at("hd-movies/800")).unwrap();
+        fs::write(f.at("hd-movies/800/50000.bik"), &newer).unwrap();
+        if finish {
+            // Recognized without a download: the source has no movie to give.
+            fs::rename(f.source.join("800"), f.source.join("away")).unwrap();
+            assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+            assert_eq!(fs::read(&record).unwrap(), after);
+            assert_eq!(f.needed("800"), 0);
+        } else {
+            assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+            assert!(!f.at("hd-movies/800/50000.bik").exists());
+        }
+    }
+}
+
+#[test]
+fn an_edited_file_is_kept_without_downloading_it_again() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "1440"]), 0);
+    fs::write(f.at("hd-movies/1440/50000.bik"), b"edited").unwrap();
+    let (url, state) = serve(&f.source, Behaviour::default());
+    assert_eq!(f.run_from(&url, &["install", "--preset", "1440"]), 0);
+    assert_eq!(state.lock().unwrap().requests.len(), 1);
+    assert_eq!(fs::read(f.at("hd-movies/1440/50000.bik")).unwrap(), b"edited");
+    assert_eq!(f.needed("1440"), 0);
 }

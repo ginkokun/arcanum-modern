@@ -174,14 +174,52 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
         return Ok(UNAVAILABLE);
     };
     store.tidy(&manifest);
+    let mut code = 0;
+    // A preset the list no longer has must not hold up the others.
+    wanted.retain(|p| {
+        let listed = manifest.of(p).next().is_some();
+        if !listed {
+            store.log(format!("preset {p} is not available"));
+            if args.presets.contains(p) {
+                code = FAILED;
+            }
+        }
+        listed
+    });
+    store.want(&wanted)?;
     while let Some(preset) = wanted.first().copied() {
-        store.install(sources, &manifest, preset)?;
+        let result = store.install(sources, &manifest, preset);
+        // Damaged at the source: asking again is the player's choice, or every
+        // start would download it once more.
+        let damaged = match result {
+            Err(e) if exit_code(&e) == CHECKSUM => Some(e),
+            other => {
+                other?;
+                None
+            }
+        };
         wanted.remove(0);
         store.want(&wanted)?;
-        store.log(format!("installed {preset}"));
-        println!("installed {preset}");
+        if let Some(e) = damaged {
+            store.log(format!("install {preset}: {e:#}"));
+            code = CHECKSUM;
+        } else {
+            store.log(format!("installed {preset}"));
+            println!("installed {preset}");
+        }
     }
-    Ok(0)
+    Ok(code)
+}
+
+fn exit_code(error: &anyhow::Error) -> u8 {
+    let full = |e: &std::io::Error| e.kind() == std::io::ErrorKind::StorageFull;
+    match error.downcast_ref::<Stop>() {
+        Some(Stop::NoSpace { .. }) => NO_SPACE,
+        Some(Stop::Checksum(_)) => CHECKSUM,
+        Some(Stop::Network(_)) => UNAVAILABLE,
+        None if error.chain().any(|e| e.downcast_ref().is_some_and(full)) => NO_SPACE,
+        None => FAILED,
+    }
 }
 
 pub fn run(args: &Args) -> Result<u8> {
@@ -210,12 +248,7 @@ pub fn run(args: &Args) -> Result<u8> {
     }
     let code = install(&store, &sources, args).unwrap_or_else(|e| {
         store.log(format!("install: {e:#}"));
-        match e.downcast_ref::<Stop>() {
-            Some(Stop::NoSpace { .. }) => NO_SPACE,
-            Some(Stop::Checksum(_)) => CHECKSUM,
-            Some(Stop::Network(_)) => UNAVAILABLE,
-            None => FAILED,
-        }
+        exit_code(&e)
     });
     store.progress(if code == 0 { "done" } else { "failed" }, "-", 0, 0);
     Ok(code)
@@ -246,7 +279,7 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("{e:#}");
-            ExitCode::from(FAILED)
+            ExitCode::from(exit_code(&e))
         }
     }
 }

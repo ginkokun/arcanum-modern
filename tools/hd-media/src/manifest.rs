@@ -83,6 +83,13 @@ impl Manifest {
         Ok(())
     }
 
+    /// Where the file with this item's preset and name is listed.
+    pub fn index(&self, item: &Item) -> Option<usize> {
+        self.files
+            .iter()
+            .position(|i| i.preset == item.preset && i.name.eq_ignore_ascii_case(&item.name))
+    }
+
     pub fn of<'a>(&'a self, preset: &'a str) -> impl Iterator<Item = &'a Item> {
         self.files.iter().filter(move |item| item.preset == preset)
     }

@@ -8,6 +8,7 @@
 #define HD_HELPER "ArcanumModern/hd/hd-media-helper"
 #endif
 #define HD_PROGRESS "modern-ui/hd-media/progress"
+#define HD_WANTED "modern-ui/hd-media/wanted"
 /* The helper keeps the same reserve, so both reach the same verdict. */
 #define HD_SPACE_MARGIN (64ULL << 20)
 
@@ -162,6 +163,17 @@ bool modern_hd_status_finish(SDL_Process* process, ModernHdFiles* files)
 SDL_Process* modern_hd_remove_start(int preset)
 {
     return hd_helper("remove", "--preset", modern_hd_preset_name(preset), false, false);
+}
+
+bool modern_hd_agreed(void)
+{
+    SDL_PathInfo info;
+    return SDL_GetPathInfo(HD_WANTED, &info) && info.size > 1; /* more than its newline */
+}
+
+void modern_hd_disagree(void)
+{
+    SDL_RemovePath(HD_WANTED);
 }
 
 void modern_hd_download_stop(void)

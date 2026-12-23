@@ -6,7 +6,7 @@ use anyhow::{bail, ensure, Context, Result};
 use renaissance_desktop::desktop_fs::{mkdir, write_private};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -190,13 +190,18 @@ impl Store {
         self.state.join(format!("{}.part", item.sha256))
     }
 
-    /// Presets the player agreed to that are not complete yet.
+    /// Presets the player agreed to that are not complete yet, next one first.
     pub fn wanted(&self) -> Vec<&'static str> {
         let text = fs::read_to_string(self.state.join("wanted")).unwrap_or_default();
-        PRESETS
-            .into_iter()
-            .filter(|p| text.split_whitespace().any(|w| w == *p))
-            .collect()
+        let mut wanted = Vec::new();
+        for word in text.split_whitespace() {
+            if let Some(preset) = PRESETS.into_iter().find(|p| *p == word) {
+                if !wanted.contains(&preset) {
+                    wanted.push(preset);
+                }
+            }
+        }
+        wanted
     }
 
     pub fn want(&self, presets: &[&str]) -> Result<()> {
@@ -208,10 +213,7 @@ impl Store {
         let Ok(meta) = fs::symlink_metadata(self.target(item)) else {
             return false;
         };
-        match installed
-            .of(&item.preset)
-            .find(|old| old.name.eq_ignore_ascii_case(&item.name))
-        {
+        match installed.index(item).map(|at| &installed.files[at]) {
             Some(old) => meta.len() == old.bytes && old.sha256 == item.sha256,
             None => true,
         }
@@ -254,6 +256,12 @@ impl Store {
         self.folder(&self.movies)?;
         self.folder(&self.movies.join(preset))?;
         let mut installed = self.installed();
+        // Settle whose files these are before asking for space or a download.
+        for item in &items {
+            if !self.settled(item, &installed) {
+                self.replaceable(item, &mut installed)?;
+            }
+        }
         let total: u64 = items.iter().map(|i| i.bytes).sum();
         let needed: u64 = items.iter().map(|i| self.needed(i, &installed)).sum();
         let free = self.free()?;
@@ -315,7 +323,7 @@ impl Store {
     fn attempt(&self, source: &Source, item: &Item, before: u64, total: u64) -> Result<bool> {
         let path = self.partial(item);
         let mut options = OpenOptions::new();
-        options.read(true).append(true).create(true);
+        options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -323,6 +331,7 @@ impl Store {
         }
         let mut file = options.open(&path)?;
         let mut hash = Sha256::new();
+        // Reading everything also leaves the position where writing continues.
         let mut done = io::copy(&mut file, &mut hash)?;
         if done > item.bytes {
             return Ok(false);
@@ -342,6 +351,7 @@ impl Store {
             };
             if body.start != done {
                 file.set_len(0)?;
+                file.rewind()?;
                 hash = Sha256::new();
                 done = 0;
             }
@@ -370,39 +380,51 @@ impl Store {
         Ok(hex::encode(hash.finalize()) == item.sha256)
     }
 
-    /// Publishes a checked file. Only an unchanged file of ours is replaced.
-    fn place(&self, item: &Item, installed: &mut Manifest) -> Result<()> {
+    /// True when the target is free or holds our own unchanged older file. A
+    /// file the player changed is theirs from here on.
+    fn replaceable(&self, item: &Item, installed: &mut Manifest) -> Result<bool> {
         let target = self.target(item);
-        let old = installed
-            .files
-            .iter()
-            .position(|i| i.preset == item.preset && i.name.eq_ignore_ascii_case(&item.name));
-        if target.symlink_metadata().is_ok() {
-            let ours = match old {
-                Some(at) => {
-                    target.symlink_metadata()?.is_file()
-                        && hash_file(&target)? == installed.files[at].sha256
-                }
-                None => false,
-            };
-            if !ours {
-                // The player changed it. Keep their file and forget ours.
-                if let Some(at) = old {
-                    installed.files.remove(at);
-                    self.record(installed)?;
-                }
-                fs::remove_file(self.partial(item))?;
-                return Ok(());
-            }
-        }
-        // Record first: a crash in between leaves an entry without a file,
-        // which the next run repairs, never a file without an owner.
-        match old {
-            Some(at) => installed.files[at] = item.clone(),
-            None => installed.files.push(item.clone()),
+        let Ok(meta) = target.symlink_metadata() else {
+            return Ok(true);
+        };
+        let Some(at) = installed.index(item) else {
+            return Ok(false);
+        };
+        let hash = if meta.is_file() {
+            hash_file(&target)?
+        } else {
+            String::new()
+        };
+        if hash == item.sha256 {
+            // An update stopped between the rename and its record.
+            installed.files[at] = item.clone();
+        } else if hash == installed.files[at].sha256 {
+            return Ok(true);
+        } else {
+            installed.files.remove(at);
         }
         self.record(installed)?;
-        fs::rename(self.partial(item), target)?;
+        Ok(false)
+    }
+
+    /// Publishes a checked file. Only an unchanged file of ours is replaced.
+    fn place(&self, item: &Item, installed: &mut Manifest) -> Result<()> {
+        if !self.replaceable(item, installed)? {
+            fs::remove_file(self.partial(item))?;
+            return Ok(());
+        }
+        // A new file is recorded first, so it never lacks an owner. An update
+        // is recorded last; `replaceable` recognizes either version until then.
+        let old = installed.index(item);
+        if old.is_none() {
+            installed.files.push(item.clone());
+            self.record(installed)?;
+        }
+        fs::rename(self.partial(item), self.target(item))?;
+        if let Some(at) = old {
+            installed.files[at] = item.clone();
+            self.record(installed)?;
+        }
         Ok(())
     }
 
@@ -412,11 +434,16 @@ impl Store {
         let mut freed = 0;
         let wanted: Vec<_> = self.wanted().into_iter().filter(|p| *p != preset).collect();
         self.want(&wanted)?;
+        let listed = self.cached();
         let items: Vec<_> = installed.of(preset).cloned().collect();
         for item in items {
             let target = self.target(&item);
-            let ours = target.symlink_metadata().is_ok_and(|m| m.is_file())
-                && hash_file(&target)? == item.sha256;
+            // Either version is ours if an update stopped before its record.
+            let newer = listed.as_ref().and_then(|m| Some(&m.files[m.index(&item)?]));
+            let ours = target.symlink_metadata().is_ok_and(|m| m.is_file()) && {
+                let hash = hash_file(&target)?;
+                hash == item.sha256 || newer.is_some_and(|i| i.sha256 == hash)
+            };
             if ours {
                 fs::remove_file(&target)?;
                 freed += item.bytes;
@@ -424,7 +451,7 @@ impl Store {
             installed.files.retain(|i| *i != item);
             self.record(&installed)?;
         }
-        if let Some(manifest) = self.cached() {
+        if let Some(manifest) = listed {
             for item in manifest.of(preset) {
                 let _ = fs::remove_file(self.partial(item));
             }

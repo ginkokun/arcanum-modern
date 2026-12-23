@@ -19,11 +19,14 @@ maps. Listing one requires established distribution rights.
 - **Play now** starts the game. Movies keep downloading in the background and
   stop with the game; maps continue when they are next prepared.
 - An unanswered or declined offer returns at the next start. **Skip and don’t
-  ask again** ends it.
+  ask again** ends it for the parts shown in that window.
 - After a preset is installed, a larger screen is offered its own preset once.
 
 An agreed download that was interrupted continues at the next start without
-asking. A failed part shows its reason and **Try again**.
+asking. If it no longer fits on the disk, the offer returns with the missing
+amount. A movie that is damaged at its source ends the agreement, so it is
+offered again instead of being downloaded at every start. A failed part shows
+its reason and **Try again**.
 
 Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 `SkipHdOffer`, and `HdMoviesOffered`, a bit mask of presets already suggested.
@@ -41,7 +44,8 @@ Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 | `hd-media/helper.log` | Outcomes and errors, limited to two 64 KiB files |
 
 A file is enabled only after its size and SHA-256 match. Files in a preset
-folder that the helper did not install, or that were edited later, are kept.
+folder that the helper did not install, or that were edited later, are kept and
+count as installed; delete such a file to download the original again.
 
 ## Helper
 
@@ -96,7 +100,7 @@ order. Each needs an HTTPS address and the SHA-256 of its list, so a changed
 list requires a new build:
 
 ```json
-{"format": 1, "sources": [{"url": "https://example.org/movies/", "manifest_sha256": "…"}]}
+{"format": 1, "sources": [{"base": "https://example.org/movies/", "manifest_sha256": "…"}]}
 ```
 
 For trials, replace the list with an absolute folder or a localhost server:

@@ -171,6 +171,12 @@ class HdFiles(unittest.TestCase):
         self.assertIn('the dialog closed early', self.run_dialog('key:esc', ok=False))
         self.assertEqual(self.installed(), set())
 
+    def test_refusing_maps_does_not_refuse_movies_never_shown(self):
+        result = self.run_dialog('expect:movies_row=0', 'click:skip', source='none')
+        self.assertEqual((result['skip_maps'], result['skip_offer']), (1, 0))
+        self.run_dialog('expect:movies_row=1', 'expect:maps=0', 'click:start')
+        self.assert_installed('800')
+
     def test_an_old_refusal_of_maps_still_allows_movies(self):
         (self.game/'modern-ui/settings.ini').write_text('SkipMapGeneration=1\n')
         self.run_dialog('expect:maps_row=1', 'expect:maps=0', 'expect:movies=1', 'click:start')
@@ -216,7 +222,8 @@ class HdFiles(unittest.TestCase):
                         self.shot('5-damaged'), 'click:retry', 'wait:movies=failed', 'click:play')
         self.assertNotIn('800/'+MOVIES[0], self.installed())
         bad.write_bytes(movie('800', MOVIES[0]))
-        self.run_dialog('key:esc', PROBE_FINISH=1)
+        # The failed agreement has ended, so the next start asks again.
+        self.run_dialog('click:maps', 'expect:movies=1', 'click:start')
         self.assert_installed('800')
 
     def test_a_full_disk_still_shows_the_offer(self):
@@ -226,6 +233,51 @@ class HdFiles(unittest.TestCase):
         self.set_free(20_000_000_000)
         self.run_dialog('click:maps', 'expect:start=1', 'click:start')
         self.assert_installed('800')
+
+    def agree_to(self, *presets):
+        """Leaves an accepted download that has not received anything yet."""
+        state = self.game/'modern-ui/hd-media'
+        state.mkdir(exist_ok=True)
+        shutil.copy(self.source/'manifest.json', state)
+        (state/'wanted').write_text(' '.join(presets)+'\n')
+
+    def test_an_agreed_download_that_no_longer_fits_is_offered_again(self):
+        self.agree_to('1080')
+        self.set_free(1_000_000)
+        self.run_dialog('expect:movies=1', 'expect:preset=1080', 'expect:start=0', 'click:play', PROBE_MAPS_READY=1)
+        self.run_dialog('click:skip', PROBE_MAPS_READY=1)
+        self.set_free(20_000_000_000)
+        self.assertIn('never opened', self.run_dialog('key:esc', ok=False, PROBE_MAPS_READY=1))
+        self.assertEqual(self.installed(), set())
+
+    def test_a_disk_that_fills_during_the_download(self):
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        # Space disappears between the offer and the download.
+        helper.write_text(f'#!/bin/sh\n[ "$1" = install ] && touch full\n[ -e full ] && free=1000000 || free=20000000000\n'
+                          f'exec "{options.helper}" "$@" --assume-free $free\n')
+        helper.chmod(0o755)
+        self.run_dialog('click:maps', 'click:start', 'wait:movies=failed', 'expect:code=4', 'wait:idle',
+                        self.shot('12-disk-filled'), 'expect:retry=1', 'click:play')
+        self.run_dialog('wait:idle', 'expect:maps_row=0', self.shot('13-manage-full'), 'key:esc', manage=True)
+
+    def test_unpublished_sizes_are_passed_over(self):
+        shutil.rmtree(self.source/'1080')
+        self.list_movies()
+        self.run_dialog('expect:suggested=1440', 'key:up', 'key:up', 'expect:selected=movies', 'key:left',
+                        'expect:preset=800', 'key:right', 'expect:preset=1440', 'key:right', 'expect:preset=1440',
+                        'key:esc', size=(1920, 1080))
+
+    def test_closing_during_a_removal_finishes_it(self):
+        self.run_dialog('click:maps', 'click:start')
+        self.agree_to('1080')
+        result = self.run_dialog('wait:idle', 'click:800', 'expect:confirm=800', 'click:800', 'key:esc', manage=True, PROBE_FINISH=1)
+        self.assertEqual(result['download'], 'done')
+        self.assert_installed('1080')
+
+    def test_a_slow_source_does_not_hide_the_offer(self):
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(helper.read_text().replace('exec', 'sleep .7\nexec', 1))
+        self.run_dialog('expect:movies=1', 'key:esc')
 
     def test_map_failure_and_retry(self):
         self.run_dialog('click:movies', 'click:start', 'wait:maps=running', 'maps:failed', 'wait:maps=failed',
