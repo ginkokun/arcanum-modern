@@ -170,15 +170,32 @@ static float hd_row_height(void)
     return fmaxf(70, text_line_height() * 2.6f);
 }
 
+static SDL_FRect hd_snap(SDL_FRect r)
+{
+    float left = roundf(r.x * density), top = roundf(r.y * density);
+    return (SDL_FRect) { left / density, top / density, (roundf((r.x + r.w) * density) - left) / density,
+        (roundf((r.y + r.h) * density) - top) / density };
+}
+
+/* One output pixel on each side of a snapped rectangle. Drawn lines lose a
+ * side on some renderers when the interface is scaled. */
+static void hd_frame(SDL_FRect r, SDL_Color color)
+{
+    float line = 1 / density;
+    fill((SDL_FRect) { r.x, r.y, r.w, line }, color);
+    fill((SDL_FRect) { r.x, r.y + r.h - line, r.w, line }, color);
+    fill((SDL_FRect) { r.x, r.y, line, r.h }, color);
+    fill((SDL_FRect) { r.x + r.w - line, r.y, line, r.h }, color);
+}
+
 /* Returns the row's interior, right of any box. */
 static SDL_FRect hd_row(HdDialog* d, float x, float y, float w, HdAction action, bool available, const char* name,
     const char* detail, float right_width)
 {
-    /* Whole output pixels, or a thin border can fall between two. */
-    SDL_FRect r = { (roundf(x * density) + 0.5f) / density, (roundf(y * density) + 0.5f) / density, w, roundf(hd_row_height() * density) / density };
+    SDL_FRect r = hd_snap((SDL_FRect) { x, y, w, hd_row_height() });
     bool hot = d->selected == action;
     fill(r, hot ? (SDL_Color) { 92, 62, 30, 200 } : (SDL_Color) { 0, 0, 0, 70 });
-    outline(r, hot ? GOLD : (SDL_Color) { 94, 71, 40, 255 });
+    hd_frame(r, hot ? GOLD : (SDL_Color) { 94, 71, 40, 255 });
     hd_item(d, r, action, available);
     SDL_FRect text = { x + 18, y, w - 36, r.h };
     if (d->screen == HD_OFFER) {
@@ -764,11 +781,11 @@ static bool hd_dialog(HdDialog* d, const char* executable)
     HdCanvas canvas = hd_canvas_open();
     bool cursor_visible = SDL_CursorVisible();
     SDL_ShowCursor();
-    modern_pad_barrier(&gamepad);
     /* Presses meant for the movies before it must not answer the question. */
     SDL_PumpEvents();
     SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_WHEEL);
     SDL_FlushEvents(SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_UP);
+    modern_pad_barrier(&gamepad);
     d->confirm = -1;
     while (!finished) {
         hd_poll(d);

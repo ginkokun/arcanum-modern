@@ -13,19 +13,35 @@
 #define modern_maps_start test_maps_start
 #define modern_maps_progress test_maps_progress
 #define modern_maps_cached_ready test_maps_ready
+static void test_delay(Uint32 ms);
+#define SDL_Delay test_delay
 #include "../source/src/ui/modern_ui.c"
+#undef SDL_Delay
 static int starts, polls, choice;
 static bool ready, manual;
+static SDL_Scancode presses[4];
+static int press_count;
 
 /* The offer starts on Play now; the layout itself is checked by tests/hd_files. */
 static void press(SDL_Scancode code)
 {
-    SDL_Event e = { 0 };
-    e.key.scancode = code;
-    e.type = SDL_EVENT_KEY_DOWN;
-    assert(SDL_PushEvent(&e));
-    e.type = SDL_EVENT_KEY_UP;
-    assert(SDL_PushEvent(&e));
+    assert(press_count < 4);
+    presses[press_count++] = code;
+}
+
+/* The window drops input from before it opened, so send presses once it is drawn. */
+static void test_delay(Uint32 ms)
+{
+    for (int i = 0; hd_dialog_state.item_count && i < press_count; i++) {
+        SDL_Event e = { 0 };
+        e.key.scancode = presses[i];
+        e.type = SDL_EVENT_KEY_DOWN;
+        assert(SDL_PushEvent(&e));
+        e.type = SDL_EVENT_KEY_UP;
+        assert(SDL_PushEvent(&e));
+    }
+    if (hd_dialog_state.item_count) press_count = 0;
+    SDL_Delay(ms);
 }
 bool test_maps_ready(void){return ready;}
 SDL_Process* test_maps_start(const char* executable)
