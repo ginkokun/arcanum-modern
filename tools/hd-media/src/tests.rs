@@ -105,6 +105,24 @@ impl Fixture {
             .filter(|e| e.path().extension().is_some_and(|x| x == extension))
             .count()
     }
+    /// Every movie, note and partial file with its bytes. Not the log or
+    /// the progress shown to the game.
+    fn tree(&self) -> HashMap<PathBuf, Vec<u8>> {
+        let mut folders = vec![self.at("hd-movies"), self.at("hd-media")];
+        let mut files = HashMap::new();
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap().flatten() {
+                let (path, name) = (entry.path(), entry.file_name());
+                let name = name.to_string_lossy();
+                if entry.file_type().unwrap().is_dir() {
+                    folders.push(path);
+                } else if !name.starts_with("._") && !["helper.log", "lock", "progress"].contains(&&*name) {
+                    files.insert(path.clone(), fs::read(path).unwrap());
+                }
+            }
+        }
+        files
+    }
     /// Leaves a partial file as an interrupted download of ours would.
     fn start(&self, movie: &[u8], received: &[u8]) -> PathBuf {
         fs::create_dir_all(self.at("hd-media")).unwrap();
@@ -745,6 +763,49 @@ fn refused_and_left_alone(f: &Fixture) {
     assert!(fs::read(&ours).unwrap() == movie(1, 700_000));
     assert_eq!(fs::read(&theirs).unwrap(), b"mine");
     assert_eq!(fs::read(f.at("hd-media/installed.json")).unwrap(), record);
+}
+
+/// Without room for files of its own the helper cannot find out what the drive
+/// does. Its notes must not stand in: a drive that replaces files would eat one.
+#[test]
+fn a_full_disk_never_risks_the_notes_to_test_the_drive() {
+    #[cfg(unix)]
+    let drives = [true, false];
+    #[cfg(not(unix))]
+    let drives = [false];
+    for replaces in drives {
+        for fits in 0..2 {
+            #[cfg(unix)]
+            crate::folder::IGNORES_NAMES.set(false);
+            let f = Fixture::new();
+            assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+            f.start(&movie(3, 900_000), b"received");
+            let store = crate::store::Store::new(&f.game).unwrap();
+            store.want(&["1080", "800"]).unwrap();
+            let before = f.tree();
+            for note in ["installed.json", "manifest.json", "partials", "wanted"] {
+                assert!(before.keys().any(|path| path.ends_with(note)), "{note}");
+            }
+            #[cfg(unix)]
+            crate::folder::IGNORES_NAMES.set(replaces);
+            for words in [["remove", "--preset", "800"], ["install", "--preset", "1440"]] {
+                crate::store::FAIL_CHECK_FILE.set(Some((fits, true)));
+                let mut args = words.map(String::from).to_vec();
+                args.extend(["--game", f.game.to_str().unwrap()].map(String::from));
+                args.extend(["--source", f.source.to_str().unwrap()].map(String::from));
+                let result = run(&Args::parse(args.into_iter()).unwrap().unwrap());
+                crate::store::FAIL_CHECK_FILE.set(None);
+                assert!(f.tree() == before, "{words:?} replaces {replaces} fits {fits}");
+                assert_eq!(result.unwrap_or_else(|e| crate::exit_code(&e)), NO_SPACE);
+            }
+            #[cfg(unix)]
+            crate::folder::IGNORES_NAMES.set(false);
+            // With some room again, the same request works.
+            assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+            assert!(!f.at("hd-movies/800").exists());
+            assert_eq!(store.wanted(), ["1080"]);
+        }
+    }
 }
 
 #[test]

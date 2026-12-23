@@ -51,8 +51,9 @@ impl Folder {
         anyhow::bail!("too many files beside {aside}")
     }
 
-    /// Fails unless a move onto a taken name is seen to be refused. Both files
-    /// are our own. That a move onto a free name works proves nothing.
+    /// Fails unless a move onto a taken name is seen to be refused. That a move
+    /// onto a free name works proves nothing. One of the files may be lost, so
+    /// both must be made for this and hold nothing else.
     pub fn check_refusal(&self, file: &str, taken: &str) -> Result<()> {
         let read = |name| -> Result<Vec<u8>> {
             let mut data = Vec::new();
@@ -62,11 +63,7 @@ impl Folder {
         };
         let before = (read(file)?, read(taken)?);
         match self.receive(self, file, taken) {
-            Ok(()) => {
-                // Only our own file was replaced, and this one goes back.
-                self.receive(self, taken, file)?;
-                return Err(Stop::UnsafeDrive.into());
-            }
+            Ok(()) => return Err(Stop::UnsafeDrive.into()),
             Err(e) => {
                 let taken = |e: &io::Error| e.kind() == io::ErrorKind::AlreadyExists;
                 if !e.downcast_ref().is_some_and(taken) {

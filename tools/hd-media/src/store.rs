@@ -32,6 +32,7 @@ pub enum Stop {
 impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
+            Stop::NoSpace { missing: 0 } => write!(f, "the disk is full; free some space and try again"),
             Stop::NoSpace { missing } => write!(f, "not enough disk space: {missing} bytes short"),
             Stop::Checksum(name) => write!(f, "checksum mismatch: {name}"),
             Stop::Network(why) => write!(f, "download failed: {why}"),
@@ -111,6 +112,8 @@ thread_local! {
     pub static STOP_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Lets this many more notes be written, then fails one or all of the rest.
     pub static FAIL_NOTE: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
+    /// The same for the files that test the drive.
+    pub static FAIL_CHECK_FILE: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
 }
 
 pub struct Store {
@@ -169,8 +172,12 @@ fn fits(needed: u64, free: u64) -> Result<()> {
     Ok(())
 }
 
+pub fn is_full(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
+}
+
 fn disk_full(error: io::Error) -> anyhow::Error {
-    if error.kind() == io::ErrorKind::StorageFull {
+    if is_full(&error) {
         Stop::NoSpace { missing: 0 }.into()
     } else {
         error.into()
@@ -894,37 +901,27 @@ impl Store {
         let name = format!("drive-check-{}-{time}", std::process::id());
         let (taken, moved) = (format!("{name}.taken"), format!("{name}.moved"));
         let create = |name: &str| -> Result<()> {
+            #[cfg(test)]
+            crate::folder::countdown(&FAIL_CHECK_FILE)?;
             Ok(private_file(&self.state.join(name), true)?.write_all(name.as_bytes())?)
         };
-        let full = |e: &io::Error| {
-            matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
+        // Without room for them nothing is moved: a note in their place could be
+        // the one that the drive replaces.
+        let full = |e: anyhow::Error| match e.downcast_ref().is_some_and(is_full) {
+            true => Stop::NoSpace { missing: 0 }.into(),
+            false => e,
         };
-        let result = match create(&name).and_then(|_| create(&taken)) {
+        let result = create(&name)
+            .and_then(|_| create(&taken))
+            .map_err(full)
+            .and_then(|_| state.check_refusal(&name, &taken))
             // Some drives refuse a taken name, but cannot move to a free one.
-            Ok(()) => state
-                .check_refusal(&name, &taken)
-                .and_then(|_| state.receive(&state, &name, &moved)),
-            Err(e) if e.downcast_ref().is_some_and(full) => self.check_full_drive(&state),
-            Err(e) => Err(e),
-        };
+            .and_then(|_| state.receive(&state, &name, &moved));
         let clean = [&name, &taken, &moved].map(|name| state.forget(name));
         result?;
         clean.into_iter().collect::<Result<()>>()?;
         self.moves_are_safe.set(true);
         Ok(())
-    }
-
-    /// A removal must also work without room for new files. Two notes of ours
-    /// serve instead; if the drive replaces one, it is made anew. If the drive
-    /// cannot move to a free name, the first real move says so.
-    fn check_full_drive(&self, state: &Folder) -> Result<()> {
-        for taken in ["manifest.json", "partials"] {
-            let there = |name| fs::symlink_metadata(self.state.join(name)).is_ok_and(|m| m.is_file());
-            if there("installed.json") && there(taken) {
-                return state.check_refusal("installed.json", taken);
-            }
-        }
-        bail!(Stop::NoSpace { missing: 0 })
     }
 
     /// Ends an agreement and deletes what was received for it. A preset that

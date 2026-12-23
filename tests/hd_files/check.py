@@ -415,6 +415,48 @@ class HdFiles(unittest.TestCase):
                         self.shot('14-remove-failed'), 'key:esc', manage=True)
         self.assert_installed('800')
 
+    def test_a_removal_on_a_full_disk_says_so(self):
+        self.run_dialog('click:maps', 'click:start')
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(helper.read_text().replace('exec', '[ "$1" = remove ] && exit 4\nexec', 1))
+        self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:idle', 'expect:remove_failed=1',
+                        self.shot('21-remove-full-disk'), 'key:esc', manage=True)
+        self.assert_installed('800')
+
+    def switches(self, world, master='on', movies='on'):
+        """Everything that is not about movies is off."""
+        folder = self.game/'modern-ui'
+        (folder/'settings.ini').write_text(f'graphics.mode={world}\n')
+        (folder/'media-v2.ini').write_text(f'ReplacementPreferences=2\nCharacterPortraits=off\nItemIcons=off\nHDVideos={movies}\n')
+        (folder/'visual.ini').write_text(f'VisualPreferences=1\nImprovedGraphics={master}\nDetailedMaps=off\n')
+        return lambda: [(folder/name).read_bytes() for name in ('media-v2.ini', 'visual.ini')]
+
+    def test_switches_movies_need_no_other_part(self):
+        """Not world textures, portraits, icons or detailed maps."""
+        for world in ('classic', 'hd'):
+            with self.subTest(world=world):
+                choices = self.switches(world)
+                before = choices()
+                result = self.run_dialog('expect:movies_row=1', 'expect:maps_row=0', 'click:start')
+                self.assertIn(result['world'], (world, 'none'))
+                self.assertFalse(options.world and result['world'] == 'none', 'built without the world switch')
+                self.assert_installed('800')
+                result = self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:idle', 'expect:remove_failed=0',
+                                         'key:esc', manage=True)
+                self.assertIn(result['world'], (world, 'none'))
+                self.assertFalse(self.installed())
+                self.assertEqual(choices(), before)
+
+    def test_switches_movies_off_or_master_off_offer_nothing(self):
+        for world in ('classic', 'hd'):
+            for off in ('master', 'movies'):
+                with self.subTest(world=world, off=off):
+                    choices = self.switches(world, **{off: 'off'})
+                    before = choices()
+                    self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
+                    self.assertEqual(choices(), before)
+        self.assertFalse(self.installed())
+
     def test_a_disk_that_fills_during_the_download(self):
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
         # Space disappears between the offer and the download.
@@ -491,6 +533,7 @@ if __name__ == '__main__':
     parser.add_argument('helper', type=lambda p: Path(p).resolve())
     parser.add_argument('--captures', type=lambda p: Path(p).resolve())
     parser.add_argument('--interface', type=Path, help='draw the captures in this translation')
+    parser.add_argument('--world', action='store_true', help='the probe must have the world texture switch')
     options, rest = parser.parse_known_args()
     if options.captures:
         options.captures.mkdir(parents=True, exist_ok=True)

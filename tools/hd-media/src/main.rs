@@ -252,13 +252,12 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
 }
 
 fn exit_code(error: &anyhow::Error) -> u8 {
-    let full = |e: &std::io::Error| e.kind() == std::io::ErrorKind::StorageFull;
     match error.downcast_ref::<Stop>() {
         Some(Stop::NoSpace { .. }) => NO_SPACE,
         Some(Stop::Checksum(_)) => CHECKSUM,
         Some(Stop::Network(_)) => UNAVAILABLE,
         Some(Stop::UnsafeDrive) => UNSAFE_DRIVE,
-        None if error.chain().any(|e| e.downcast_ref().is_some_and(full)) => NO_SPACE,
+        None if error.chain().any(|e| e.downcast_ref().is_some_and(store::is_full)) => NO_SPACE,
         None => FAILED,
     }
 }

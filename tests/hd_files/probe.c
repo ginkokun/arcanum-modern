@@ -164,7 +164,7 @@ static void probe_expect(const char* text)
     else if (SDL_strcmp(name, "space") == 0)
         ok = d->files.known == (*value == 'k');
     else if (SDL_strcmp(name, "remove_failed") == 0)
-        ok = d->remove_failed == (*value == '1');
+        ok = (d->remove_code != 0) == (*value == '1');
     else if (SDL_strcmp(name, "retry") == 0)
         ok = hd_available(d, HD_RETRY) == (*value == '1');
     else if (SDL_strcmp(name, "confirm") == 0)
@@ -323,9 +323,13 @@ int main(int argc, char** argv)
         while (modern_hd_download_poll()->state == MODERN_HD_JOB_RUNNING && SDL_GetTicks() < deadline)
             SDL_Delay(5);
     }
-    printf("{\"proceed\": %s, \"skip_maps\": %d, \"skip_offer\": %d, \"offered\": %d, \"download\": \"%s\"}\n",
+    const char* world = "none"; /* this build has no world switch */
+#ifdef ARC_HD_SLICE
+    world = graphics_hd_preference ? "hd" : "classic";
+#endif
+    printf("{\"proceed\": %s, \"skip_maps\": %d, \"skip_offer\": %d, \"offered\": %d, \"download\": \"%s\", \"world\": \"%s\"}\n",
         proceed ? "true" : "false", skip_map_generation, skip_hd_offer, hd_presets_offered,
-        states[modern_hd_download_poll()->state]);
+        states[modern_hd_download_poll()->state], world);
     modern_hd_download_stop();
     return 0;
 }

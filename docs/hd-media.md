@@ -36,6 +36,17 @@ again**.
 Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 `SkipHdOffer`, and `HdMoviesOffered`, a bit mask of presets already suggested.
 
+## Switches
+
+Movies need **Improved graphics** and **Videos** (*Use replacements when
+available*), nothing else. They are offered, downloaded, managed and played the
+same with **World textures: Original** or **HD**, and with portraits, icons or
+detailed maps off. Each part can be added without the others.
+
+While **Improved graphics** is off, the game uses only original artwork, offers
+nothing, and **Manage files** is unavailable. Installed files and all choices
+stay.
+
 ## Files
 
 | Path under `modern-ui/` | Content |
@@ -86,9 +97,11 @@ move, the helper tests this on the drive with two files of its own: a move onto 
 taken name must be refused and leave both unchanged, and a move onto a free name
 must work. Otherwise it stops with exit code 8, before anything is downloaded or
 changed. The result depends on the drive's format and on the driver of the system
-version, mostly for FAT, exFAT, network drives and `ntfs-3g`. On a full disk,
-where a removal has to work too, two existing notes serve as the taken name's
-test, and the first real move shows whether a free name works.
+version, mostly for FAT, exFAT, network drives and `ntfs-3g`.
+
+The test may cost one of its two files, so nothing else ever takes their place.
+If the disk is too full even for these few bytes, installing or removing movies
+stops with exit code 4 and changes nothing; free some space and repeat.
 
 ## Helper
 

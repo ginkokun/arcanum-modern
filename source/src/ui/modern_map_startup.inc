@@ -46,7 +46,8 @@ typedef struct HdDialog {
     int map_code;
     char map_error[160];
     SDL_Process* task; /* a status or removal request in flight */
-    bool task_removes, remove_failed;
+    bool task_removes;
+    int remove_code; /* why the last removal failed, or 0 */
     Uint64 retry_at; /* when to ask again while the free space is unknown */
     ModernHdJobState seen_download;
     HdAction selected, pressed;
@@ -473,8 +474,9 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
                                                                             : GOLD);
         y += hd_row_height() + 8;
     }
-    if (d->remove_failed)
-        SDL_strlcpy(text, tr("La suppression n’a pas pu se terminer.", "The files could not be deleted."), sizeof(text));
+    if (d->remove_code)
+        SDL_snprintf(text, sizeof(text), "%s%s%s", tr("La suppression n’a pas pu se terminer.", "The files could not be deleted."),
+            d->remove_code == MODERN_HD_DISK_FULL ? " " : "", d->remove_code == MODERN_HD_DISK_FULL ? hd_failure(d->remove_code) : "");
     else if (busy)
         SDL_strlcpy(text, d->task_removes ? tr("Suppression…", "Deleting…") : tr("Vérification…", "Checking…"), sizeof(text));
     else if (d->movies_supported && !listed && d->files.known)
@@ -616,7 +618,7 @@ static void hd_poll(HdDialog* d)
     int task_code = 0;
     if (d->task && SDL_WaitProcess(d->task, false, &task_code)) {
         if (d->task_removes) {
-            d->remove_failed = task_code != 0;
+            d->remove_code = task_code;
             SDL_DestroyProcess(d->task);
             d->task = NULL;
             hd_resume_others(d);
@@ -648,7 +650,7 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
 {
     int confirm = d->confirm;
     d->confirm = -1;
-    d->remove_failed = false;
+    d->remove_code = 0;
     if (action != HD_PLAY && !hd_available(d, action)) return false;
     switch (action) {
     case HD_LESS:

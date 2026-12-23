@@ -152,6 +152,12 @@ jobs:
       - name: Check optional HD v1 manifest reader
         run: |
           cmake -S source -B build/linux-x64 -DARC_HD_SLICE=ON
+          # Movies must not depend on the world texture switch, which only this build has.
+          cmake --build build/linux-x64 --target check-hd-files
+          python3 -B tests/hd_files/check.py build/linux-x64/check-hd-files \
+            "$RUNNER_TEMP/linux-package/ArcanumModern/hd/hd-media-helper" --world \
+            HdFiles.test_switches_movies_need_no_other_part \
+            HdFiles.test_switches_movies_off_or_master_off_offer_nothing
           ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/visual_panel/probe[.]c$'
           cmake --build build/linux-x64 --target check-hd-manifest
           python3 tests/hd_slice/manifest.py build/linux-x64/first_party/tig/check-hd-manifest
