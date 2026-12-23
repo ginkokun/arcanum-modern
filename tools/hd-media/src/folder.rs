@@ -3,7 +3,7 @@
 use crate::store::Stop;
 use anyhow::{bail, Context, Result};
 use std::fs::File;
-use std::io;
+use std::io::{self, Seek};
 use std::path::{Path, PathBuf};
 
 /// An open folder inside the game. No part of the way from the game folder is
@@ -13,6 +13,15 @@ pub struct Folder {
     root: PathBuf,
     parts: Vec<String>,
     open: Open,
+}
+
+/// A received file that stays open from its check until it is recorded, so
+/// that the very file that was read is the one that is moved. On Windows nobody
+/// can write, move or delete it in the meantime.
+pub struct Incoming {
+    open: File,
+    pub proof: String,
+    changed: Changed,
 }
 
 /// Decides by content whether an open file is ours.
@@ -135,16 +144,16 @@ impl Folder {
         self.read(file)?.map_or(Ok(String::new()), |open| proof(&open))
     }
 
-    /// The proof of a file whose content is ours and stayed the same while it
-    /// was read. None for any other file.
-    pub fn checked(&self, file: &str, ours: Ours) -> Result<Option<String>> {
+    /// Opens a file whose content is ours and stayed the same while it was read.
+    /// None for any other file.
+    pub fn incoming(&self, file: &str, ours: Ours) -> Result<Option<Incoming>> {
         let Some(mut open) = self.read(file)? else {
             return Ok(None);
         };
-        let state = |open: &File| -> Result<_> { Ok((proof(open)?, changed(open)?)) };
-        let before = state(&open)?;
-        let same = ours(&mut open)? && state(&open)? == before && self.proof(file)? == before.0;
-        Ok(same.then_some(before.0))
+        let (proof, changed) = (proof(&open)?, changed(&open)?);
+        let ours = ours(&mut open)?;
+        let incoming = Incoming { open, proof, changed };
+        Ok((ours && incoming.unchanged()?).then_some(incoming))
     }
 
     /// Takes the file that `described` proves out of here, back to its old name
@@ -167,6 +176,22 @@ impl Folder {
             return Ok(false);
         };
         Ok(!described.is_empty() && proof(&open)? == described && ours(&mut open)?)
+    }
+}
+
+impl Incoming {
+    fn unchanged(&self) -> Result<bool> {
+        Ok(proof(&self.open)? == self.proof && changed(&self.open)? == self.changed)
+    }
+
+    /// Reads the file once more where it is now. Its times may have changed
+    /// with the move, but not while it is read.
+    fn read_again(&mut self, ours: Ours) -> Result<bool> {
+        (self.proof, self.changed) = (proof(&self.open)?, changed(&self.open)?);
+        self.open.rewind()?;
+        let ours = ours(&mut self.open);
+        anyhow::ensure!(self.unchanged()?, "changed while it was checked");
+        ours
     }
 }
 
@@ -213,7 +238,12 @@ fn proof(file: &File) -> Result<String> {
 /// Moves with every change of the file and cannot be set back. It is no part of
 /// the proof, since a move may change it as well.
 #[cfg(unix)]
-fn changed(file: &File) -> Result<(i64, i64)> {
+type Changed = (i64, i64);
+#[cfg(windows)]
+type Changed = ();
+
+#[cfg(unix)]
+fn changed(file: &File) -> Result<Changed> {
     use std::os::unix::fs::MetadataExt;
     let meta = file.metadata()?;
     Ok((meta.ctime(), meta.ctime_nsec()))
@@ -221,7 +251,7 @@ fn changed(file: &File) -> Result<(i64, i64)> {
 
 /// Nobody can write to a held file.
 #[cfg(windows)]
-fn changed(_: &File) -> Result<()> {
+fn changed(_: &File) -> Result<Changed> {
     Ok(())
 }
 
@@ -499,20 +529,35 @@ impl Folder {
         bail!("the folder was moved: {name}")
     }
 
-    /// Like `receive`, but false when what has arrived is not ours. It is then
-    /// out of here again: anybody could have changed or replaced the file
-    /// since it was downloaded, so only the one in its new place decides. A
-    /// file that somebody puts or changes here after that is theirs and stays.
-    pub fn receive_ours(&self, from: &Folder, file: &str, name: &str, ours: Ours) -> Result<bool> {
+    /// Moves a checked file in here and reads it once more in its new place.
+    /// False when its content is wrong by then; it is back in `from` again.
+    ///
+    /// The move goes by name. If another file came along, nobody knows whose it
+    /// is: it leaves this folder, too, but under a name that is never deleted.
+    /// A file that is put or changed here after that stays.
+    pub fn receive_ours(&self, from: &Folder, file: &str, name: &str, incoming: &mut Incoming, moved: &dyn Fn(), ours: Ours) -> Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        let same = |now: &File| -> Result<bool> {
+            let (now, open) = (now.metadata()?, incoming.open.metadata()?);
+            Ok((now.dev(), now.ino()) == (open.dev(), open.ino()))
+        };
+        let there = from.read(file)?.map_or(Ok(false), |now| same(&now))?;
+        anyhow::ensure!(there && incoming.unchanged()?, "changed since its check: {name}");
         self.receive(from, file, name)?;
-        let mut open = self.read(name)?.with_context(|| format!("taken away: {name}"))?;
-        let arrived = proof(&open)?;
-        let checked = ours(&mut open);
-        anyhow::ensure!(self.proof(name)? == arrived, "changed while it was checked: {name}");
-        if !matches!(checked, Ok(true)) {
-            self.send_back(name, &arrived, from, file)?;
+        moved();
+        if !self.read(name)?.map_or(Ok(false), |now| same(&now))? {
+            anyhow::ensure!(self.used(name)?, "taken away: {name}");
+            let (_, kept) = from.aside(&format!("{file}.unknown"), &|_| Ok(false))?;
+            from.receive(self, name, &kept)?;
+            bail!("another file came in place of {name}; it is kept as {kept}");
         }
-        checked
+        let checked = incoming.read_again(ours)?;
+        let there = self.read(name)?.is_some_and(|now| proof(&now).is_ok_and(|now| now == incoming.proof));
+        anyhow::ensure!(there, "replaced while it was checked: {name}");
+        if !checked {
+            self.send_back(name, &incoming.proof, from, file)?;
+        }
+        Ok(checked)
     }
 
     /// Moves a file whose content is ours into `keep`, our own folder, and
@@ -725,16 +770,17 @@ impl Folder {
         move_open(&open, self, name).with_context(|| name.to_owned())
     }
 
-    /// Like `receive`, but false, and nothing is moved, when the file is not
-    /// ours. The same open file is checked and moved, and nobody can write or
-    /// replace it in between.
-    pub fn receive_ours(&self, from: &Folder, file: &str, name: &str, ours: Ours) -> Result<bool> {
-        let mut open = from.held(file)?.with_context(|| format!("no file {file}"))?;
-        if !ours(&mut open)? {
-            return Ok(false);
+    /// Moves a checked file in here and reads it once more in its new place.
+    /// The same open file is checked, moved and read again.
+    pub fn receive_ours(&self, from: &Folder, file: &str, name: &str, incoming: &mut Incoming, moved: &dyn Fn(), ours: Ours) -> Result<bool> {
+        move_open(&incoming.open, self, name).with_context(|| name.to_owned())?;
+        moved();
+        let checked = incoming.read_again(ours)?;
+        if !checked {
+            let (_, back) = from.aside(file, &|_| Ok(false))?;
+            move_open(&incoming.open, from, &back).with_context(|| format!("not ours: {name}"))?;
         }
-        move_open(&open, self, name).with_context(|| name.to_owned())?;
-        Ok(true)
+        Ok(checked)
     }
 
     /// Moves a file whose content is ours into `keep`, our own folder, and
@@ -809,6 +855,11 @@ mod tests {
         own.count()
     }
 
+    fn bring(folder: &Folder, keep: &Folder, moved: &dyn Fn(), ours: Ours) -> Result<bool> {
+        let mut incoming = keep.incoming("part", &is_ours)?.context("wrong before the move")?;
+        folder.receive_ours(keep, "part", "new", &mut incoming, moved, ours)
+    }
+
     #[test]
     fn only_a_checked_file_of_ours_stays_where_it_arrives() {
         let (_dir, game) = game();
@@ -816,25 +867,78 @@ mod tests {
         let keep = Folder::open(&game, "keep").unwrap().unwrap();
         let (part, place) = (game.join("keep/part"), game.join("a/b/new"));
         fs::write(&part, b"else").unwrap();
-        assert!(!folder.receive_ours(&keep, "part", "new", &is_ours).unwrap());
+        assert!(bring(&folder, &keep, &|| (), &is_ours).is_err());
         assert!(!place.exists() && fs::read(&part).unwrap() == b"else");
         fs::write(&part, b"ours").unwrap();
-        assert!(folder.receive_ours(&keep, "part", "new", &is_ours).unwrap());
+        assert!(bring(&folder, &keep, &|| (), &is_ours).unwrap());
         assert!(fs::read(&place).unwrap() == b"ours" && !part.exists());
-        // Somebody's own file, put there during the check, is not carried off.
-        #[cfg(unix)]
-        for content in [b"ours", b"else"] {
-            fs::remove_file(&place).unwrap();
-            fs::write(&part, content).unwrap();
-            let moved = folder.receive_ours(&keep, "part", "new", &|file| {
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_changed_around_its_move_is_noticed() {
+        let (_dir, game) = game();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        let (part, place) = (game.join("keep/part"), game.join("a/b/new"));
+        // Changed in place after the move: it goes back.
+        fs::write(&part, b"ours").unwrap();
+        assert!(!bring(&folder, &keep, &|| fs::write(&place, b"else").unwrap(), &is_ours).unwrap());
+        assert!(!place.exists() && fs::read(&part).unwrap() == b"else");
+        // Swapped by the time of the move: kept under a name of its own.
+        for number in ["", ".1"] {
+            fs::write(&part, b"ours").unwrap();
+            let (from, to) = (game.join("mine"), part.clone());
+            fs::write(&from, b"mine").unwrap();
+            BEFORE_MOVE.set(Some(Box::new(move || fs::rename(from, to).unwrap())));
+            assert!(bring(&folder, &keep, &|| (), &is_ours).is_err());
+            assert!(!place.exists() && !part.exists());
+            assert_eq!(fs::read(game.join(format!("keep/part.unknown{number}"))).unwrap(), b"mine");
+        }
+        // Changed or replaced while it is read there: that one stays.
+        for replaced in [false, true] {
+            fs::write(&part, b"ours").unwrap();
+            let moved = bring(&folder, &keep, &|| (), &|file| {
                 let ours = is_ours(file);
-                fs::write(game.join("mine"), b"players").unwrap();
-                fs::rename(game.join("mine"), &place).unwrap();
+                // Some drives keep the time of a change only to a few milliseconds.
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                if replaced {
+                    fs::write(game.join("mine"), b"mine").unwrap();
+                    fs::rename(game.join("mine"), &place).unwrap();
+                } else {
+                    fs::write(&place, b"mine").unwrap();
+                }
                 ours
             });
-            assert!(moved.is_err());
-            assert!(fs::read(&place).unwrap() == b"players" && !part.exists());
+            assert!(moved.is_err() && !part.exists());
+            assert_eq!(fs::read(&place).unwrap(), b"mine");
+            fs::remove_file(&place).unwrap();
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn nobody_can_touch_a_file_between_its_check_and_its_record() {
+        let (_dir, game) = game();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        let (part, place, mine) = (game.join("keep/part"), game.join("a/b/new"), game.join("mine"));
+        let denied = |path: &Path| {
+            fs::write(&mine, b"mine").unwrap();
+            assert!(fs::OpenOptions::new().write(true).open(path).is_err());
+            assert!(fs::rename(path, game.join("other")).is_err());
+            assert!(fs::rename(&mine, path).is_err());
+            assert!(fs::remove_file(path).is_err());
+            assert_eq!(fs::read(path).unwrap(), b"ours");
+        };
+        fs::write(&part, b"ours").unwrap();
+        let mut incoming = keep.incoming("part", &is_ours).unwrap().unwrap();
+        denied(&part);
+        let done = folder.receive_ours(&keep, "part", "new", &mut incoming, &|| denied(&place), &is_ours);
+        assert!(done.unwrap() && !part.exists());
+        denied(&place);
+        drop(incoming);
+        fs::remove_file(&place).unwrap();
     }
 
     #[test]

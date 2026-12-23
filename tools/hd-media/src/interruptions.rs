@@ -4,9 +4,8 @@
 //!
 //! What must hold afterwards:
 //! - a file the player put there stays, whatever it contains;
-//! - where nobody can tell whether that file is the player's or arrived wrong,
-//!   nothing is deleted, the preset is not ready, and only its removal by the
-//!   player lets the helper go on;
+//! - while an update waits for such a file to go, the older movie stays, the
+//!   other movies arrive and the preset is not ready;
 //! - an update never leaves the player without the movie;
 //! - a command that failed leaves the agreement as it was;
 //! - deleting the preset in the end leaves nothing of ours behind.
@@ -183,36 +182,18 @@ impl Game {
         }
     }
 
-    /// The newer movie has left the state folder, was never recorded, and an
-    /// unknown file is in its place.
-    fn undecided(&self) -> bool {
-        let text = |name| fs::read_to_string(self.state(name)).unwrap_or_default();
-        let note = text("pending-800.json");
-        let Some((newer, older)) = note.split_once("\"older\"") else {
-            return false;
-        };
-        let (name, now) = (sha(NEWER), fs::read(self.movie()).map(|data| sha(&data)));
-        newer.contains(&name)
-            && !text("installed.json").contains(&name)
-            && !self.state(&format!("{name}.part")).exists()
-            && now.is_ok_and(|now| now != name && !older.contains(&now))
-    }
-
     /// Deletes the preset and finds nothing of ours afterwards.
-    fn check_end(&self, mut theirs: Option<&[u8]>, case: &str) {
+    fn check_end(&self, theirs: Option<&[u8]>, case: &str) {
         self.check_kept(theirs, case);
-        if self.undecided() {
-            let updates = fs::read_to_string(self.state("pending-800.json")).unwrap().contains(&sha(OLDER));
-            for command in ["remove", "cancel", "install"] {
-                assert_eq!(self.run(command), Some(crate::FAILED), "{command}: {case}");
-                self.check_kept(Some(theirs.expect(case)), case);
-                let aside = fs::read(self.state("800-a.bik.updating")).ok();
-                assert_eq!(aside.as_deref(), updates.then_some(OLDER), "{command}: {case}");
-                let store = self.store();
-                assert!(store.presets(store.cached().as_ref())[0].needed > 0, "ready: {case}");
-            }
-            fs::remove_file(self.movie()).unwrap();
-            theirs = None;
+        if let Ok(note) = fs::read_to_string(self.state("unresolved-800-a.bik.json")) {
+            assert!(theirs.is_some(), "{case}");
+            let store = self.store();
+            assert!(store.presets(store.cached().as_ref())[0].needed > 0, "ready: {case}");
+            let aside = fs::read(self.state("800-a.bik.updating")).ok();
+            let had = note.split_once("\"older\"").unwrap().1.contains(&sha(OLDER));
+            // Only a removal, here a stopped one, may have deleted it.
+            let removing = had && aside.is_none() && case.contains("remove");
+            assert!(removing || aside.as_deref() == had.then_some(OLDER), "{case}");
         }
         assert_eq!(self.run("remove"), Some(0), "{case}");
         self.check_kept(theirs, case);
@@ -225,7 +206,7 @@ impl Game {
         assert!(!installed.contains("800"), "{case}: {installed}");
         for entry in fs::read_dir(self.state("")).unwrap().flatten() {
             let name = entry.file_name().into_string().unwrap();
-            let left = [".part", ".updating", ".removing", ".removed", "pending"];
+            let left = [".part", ".updating", ".removing", ".removed", "pending", "unresolved"];
             assert!(!left.iter().any(|x| name.contains(x)), "{case}: {name}");
         }
     }

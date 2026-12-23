@@ -58,6 +58,7 @@ stay.
 | `hd-movies/*.bik` | The player's own replacements; never changed or removed |
 | `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 (legacy state) |
 | `hd-media/pending-<preset>.json` | The change in progress; not yet proof that a movie is the helper's |
+| `hd-media/unresolved-<preset>-<name>.json` | A change that waits until the player has moved an unknown file out of the movie's place |
 | `hd-media/<preset>-<name>.<sha256>.removed` | Says that this movie of the helper is given up; empty or with the movie's content |
 | `hd-media/wanted` | Presets agreed to and not finished |
 | `hd-media/complete` | Presets that were complete once; `cancel` keeps their movies |
@@ -74,12 +75,14 @@ list such a preset; the helper refuses it.
 
 A file is enabled only after its size and SHA-256 match. They are checked once
 more right before the move, under the private `.part` name that the game does not
-read; the file must stay the same while it is read. A file that is wrong then
-never gets a movie's name. The file that has arrived is checked as well (on
-Windows, the held open file that is moved) before it is recorded as installed. A
-file changed or replaced in that last moment leaves again and the earlier one
-returns. Either way the run ends with exit 1, and the next one downloads the file
-anew. This does not guard a recorded movie against later changes by its owner.
+read, and again after the move, before the movie is recorded as installed. The
+file stays open in between: Windows moves that very file, and nobody can write,
+move or delete it until it is recorded. macOS and Linux move it by name and then
+compare the file that arrived with the open one. If it was changed, it goes back;
+if another file came along, that one is kept as `<sha256>.part.unknown`. The
+earlier movie returns, the run ends with exit 1, and the next one goes on. This is
+for accidents, not against a program of the same user that wants to interfere, and
+it does not guard a recorded movie against later changes by its owner.
 Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
@@ -117,16 +120,22 @@ move, `pending-<preset>.json` notes the identity of the file itself, not only it
 content. After an interruption the movie is accepted only if it is that very
 file with the listed content. That very file with other content was changed on the
 way: it goes back to the state folder and the earlier movie returns. An identical
-copy of either movie, or any file that was there while the new one still waited as
-`.part`, is the player's and is kept.
+copy of the new movie, or any file that came while the helper's own were still in
+their places, is the player's and is kept.
 
-If the new movie had left the state folder but was not recorded, and an unknown
-file is in its place, nobody can tell whose it is. The helper then changes nothing:
-the file, the earlier movie in `.updating` and the note stay, the preset does not
-count as ready, and `install`, `cancel` and `remove` fail with exit 1 and name the
-file in `helper.log` or on the error output. Move that file away to go on; the
-earlier movie then returns. This also applies to a drive that gives a moved file a
-new identity, if its content is not the listed one.
+If an update has taken the earlier movie aside, or the new movie has left the state
+folder without being recorded, and an unknown file is in the place, nobody can tell
+whose it is. The helper then leaves that file and the earlier movie alone and notes
+it in `unresolved-<preset>-<name>.json`. Only this movie waits: the others and other
+presets are installed, and `cancel` works. The preset is not ready, `install` ends
+with exit 1, and `helper.log` and `status` (`unresolved` in JSON) name the file. The
+game may play that file. Move it away, and the next `install` brings the earlier or
+the new movie; or `remove` the preset, which deletes the earlier movie and leaves
+the unknown file. This also applies to a drive that gives a moved file a new
+identity, if its content is not the listed one.
+
+While any such note exists, the preset is not ready, even if the present list no
+longer has that movie. `removable` includes earlier movies that lie aside.
 
 After that a movie is recognized by its content, so that the game folder can be
 moved or copied. A movie the helper installed, deleted by the player and copied

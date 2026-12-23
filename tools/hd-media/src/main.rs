@@ -175,6 +175,7 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
     };
     let manifest = fresh.map(|(_, manifest)| manifest).or_else(|| store.cached());
     let presets = store.presets(manifest.as_ref());
+    let problems: Vec<_> = args.component.presets().iter().flat_map(|p| store.problems(p)).collect();
     let (free, maps, wanted) = (store.free()?, store.map_bytes(), store.wanted());
     if args.json {
         let presets: Vec<_> = presets
@@ -185,10 +186,15 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
                     "received": p.received})
             })
             .collect();
-        let value = serde_json::json!({"source": source, "free": free, "maps": maps,
+        let mut value = serde_json::json!({"source": source, "free": free, "maps": maps,
             "wanted": wanted, "presets": presets});
+        if !problems.is_empty() {
+            value["unresolved"] = problems.into();
+        }
         return Ok(serde_json::to_string_pretty(&value)? + "\n");
     }
+    // The game reads the other output line by line.
+    problems.iter().for_each(|p| eprintln!("{p}"));
     let mut text = format!("source {source}\nfree {free}\nmaps {maps}\n");
     for name in wanted {
         text += &format!("wanted {name}\n");
@@ -225,6 +231,7 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
             }
             store.log(format!("settle {preset}: {e:#}"));
         }
+        store.problems(preset).into_iter().for_each(|p| store.log(p));
     }
     store.progress("check", "-", 0, 0);
     let Some((manifest_bytes, manifest)) = fetch_manifest(store, sources, 15, args.component, true)? else {
@@ -266,6 +273,8 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     });
     store.verify_cached_bytes(&manifest_bytes)?;
     store.want(&wanted)?;
+    // Agreed to, but only the player can let them go on.
+    let mut held = Vec::new();
     while let Some(preset) = wanted.first().copied() {
         store.verify_cached_bytes(&manifest_bytes)?;
         let result = store.install(sources, &manifest, preset);
@@ -273,14 +282,21 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
         // start would download it once more.
         let damaged = match result {
             Err(e) if exit_code(&e) == CHECKSUM => Some(e),
+            Err(e) if matches!(e.downcast_ref(), Some(Stop::Unresolved(_))) => {
+                store.log(format!("install {preset}: {e:#}"));
+                held.push(preset);
+                Some(e)
+            }
             other => {
                 other?;
                 None
             }
         };
         wanted.retain(|p| *p != preset);
-        store.want(&wanted)?;
-        if let Some(e) = damaged {
+        store.want(&[&wanted[..], &held].concat())?;
+        if held.contains(&preset) {
+            code = FAILED;
+        } else if let Some(e) = damaged {
             store.log(format!("install {preset}: {e:#}"));
             code = CHECKSUM;
         } else {
@@ -297,6 +313,7 @@ fn exit_code(error: &anyhow::Error) -> u8 {
         Some(Stop::Checksum(_)) => CHECKSUM,
         Some(Stop::Network(_)) => UNAVAILABLE,
         Some(Stop::UnsafeDrive) => UNSAFE_DRIVE,
+        Some(Stop::Unresolved(_)) => FAILED,
         None if error.chain().any(|e| e.downcast_ref().is_some_and(store::is_full)) => NO_SPACE,
         None => FAILED,
     }
@@ -336,6 +353,7 @@ pub fn run(args: &Args) -> Result<u8> {
             };
             store.log(format!("{} {preset} {freed}", args.command));
             println!("{} {preset} {freed}", args.command);
+            store.problems(preset).into_iter().for_each(|p| store.log(p));
         }
         return Ok(0);
     }
