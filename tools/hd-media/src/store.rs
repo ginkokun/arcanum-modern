@@ -7,6 +7,7 @@ use anyhow::{bail, ensure, Context, Result};
 use renaissance_desktop::desktop_fs::{private_dir_builder, private_file};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -143,6 +144,8 @@ pub struct Preset {
     pub removable: u64,
     /// The part of it that cancelling an unfinished download gives back.
     pub received: u64,
+    /// The part of `received` that is in place as movies.
+    movies: u64,
 }
 
 fn hash(file: &mut File) -> Result<String> {
@@ -691,12 +694,28 @@ impl Store {
         }
     }
 
-    fn needed(&self, item: &Item, installed: &Manifest) -> u64 {
-        if self.settled(item, installed) {
-            return 0;
-        }
-        // A complete partial still has to be checked and moved.
-        item.bytes.saturating_sub(self.partial_bytes(item)).max(1)
+    /// Bytes still to receive. A partial file serves one movie only, and none
+    /// if it is in `gone`.
+    fn needed<'a>(
+        &self,
+        items: impl Iterator<Item = &'a Item>,
+        installed: &Manifest,
+        gone: &BTreeSet<&str>,
+    ) -> u64 {
+        let mut used = gone.clone();
+        let open = items.filter(|i| !self.settled(i, installed));
+        open.map(|item| {
+            let had = if used.insert(&item.sha256) { self.partial_bytes(item) } else { 0 };
+            // A complete partial still has to be checked and moved.
+            item.bytes.saturating_sub(had).max(1)
+        })
+        .sum()
+    }
+
+    /// Size of the partial files of these movies, each file once.
+    fn partials<'a>(&self, items: impl Iterator<Item = &'a Item>) -> u64 {
+        let mut seen = BTreeSet::new();
+        items.filter(|i| seen.insert(&i.sha256)).map(|i| self.partial_bytes(i)).sum()
     }
 
     fn partial_bytes(&self, item: &Item) -> u64 {
@@ -713,7 +732,7 @@ impl Store {
             .iter().copied()
             .map(|name| {
                 let list = manifest.unwrap_or(&installed);
-                let partial: u64 = list.of(name).map(|i| self.partial_bytes(i)).sum();
+                let partial = self.partials(list.of(name));
                 // An edited file is the player's; its size usually tells.
                 let ours: u64 = installed
                     .of(name)
@@ -727,13 +746,19 @@ impl Store {
                     .map(|i| i.bytes)
                     .sum();
                 let kept = completed.iter().any(|p| p == name);
+                let movies = if kept { 0 } else { ours };
+                // Already taken off what another preset needs, so giving this
+                // one up for that one gains nothing.
+                let elsewhere = |i: &&Item| list.files.iter().any(|o| o.preset != name && o.sha256 == i.sha256);
+                let shared = self.partials(list.of(name).filter(elsewhere));
                 Preset {
                     name,
                     files: list.of(name).count(),
                     bytes: list.of(name).map(|i| i.bytes).sum(),
-                    needed: list.of(name).map(|i| self.needed(i, &installed)).sum(),
+                    needed: self.needed(list.of(name), &installed, &BTreeSet::new()),
                     removable: ours + partial,
-                    received: partial + if kept { 0 } else { ours },
+                    received: partial - shared + movies,
+                    movies,
                 }
             })
             .collect()
@@ -757,28 +782,51 @@ impl Store {
             }
         }
         let total: u64 = items.iter().map(|i| i.bytes).sum();
-        let needed: u64 = items.iter().map(|i| self.needed(i, &installed)).sum();
+        let needed = self.needed(items.iter().copied(), &installed, &BTreeSet::new());
         let free = self.free()?;
         fits(needed, free)?;
-        let mut before = 0;
-        for item in items {
+        // Receive the whole preset before any of it replaces a movie. Each round
+        // checks every file again, as it or the player's movies may have changed
+        // during the downloads, until one round has nothing left to receive.
+        let mut ready: Vec<&Item> = Vec::new();
+        for round in 0.. {
+            let (mut before, mut received) = (0, false);
+            ready.clear();
+            for item in &items {
+                if !self.settled(item, &installed) {
+                    received |= self.fetch(sources, item, before, total)?;
+                    ready.push(item);
+                }
+                before += item.bytes;
+                if round == 0 {
+                    self.progress("download", preset, before, total);
+                }
+            }
+            if !received {
+                break;
+            }
+        }
+        for item in ready {
             if !self.settled(item, &installed) {
-                self.fetch(sources, item, before, total)?;
+                self.fetch(sources, item, total - item.bytes, total)?;
                 #[cfg(test)]
                 if let Some(change) = self.after_fetch.take() {
                     change();
                 }
                 self.place(item, &mut installed)?;
             }
-            before += item.bytes;
-            self.progress("download", preset, before, total);
         }
         // Also of a movie whose place the player has filled meanwhile.
         self.drop_partials(|sha| manifest.of(preset).any(|i| i.sha256 == sha))?;
+        // Removed while the others were put in place: the next run gets it.
+        let gone = items.iter().find(|i| !self.settled(i, &installed));
+        ensure!(gone.is_none(), "removed during the installation: {gone:?}");
         self.complete(preset, true)
     }
 
-    fn fetch(&self, sources: &[Source], item: &Item, before: u64, total: u64) -> Result<()> {
+    /// True when something had to be received, false when the partial file was
+    /// already complete and good.
+    fn fetch(&self, sources: &[Source], item: &Item, before: u64, total: u64) -> Result<bool> {
         let mut last = Stop::Network("no source".into());
         for source in sources {
             let mut failures = 0;
@@ -787,7 +835,7 @@ impl Store {
                 self.claim(item)?;
                 let had = fs::metadata(self.partial(item)).map_or(0, |m| m.len());
                 match self.attempt(source, item, before, total) {
-                    Ok(true) => return Ok(()),
+                    Ok(true) => return Ok(had < item.bytes),
                     Ok(false) => {
                         // Bytes kept from an earlier run may be the bad ones.
                         self.drop_partials(|sha| sha == item.sha256)?;
@@ -1054,12 +1102,13 @@ impl Store {
     /// Stops before anything is given up if `preset` would still not fit.
     pub fn check_replacement(&self, manifest: &Manifest, preset: &str, old: &[&str]) -> Result<()> {
         let presets = self.presets(Some(manifest));
-        let needed = presets.iter().filter(|p| p.name == preset);
-        let freed = presets.iter().filter(|p| old.contains(&p.name));
-        fits(
-            needed.map(|p| p.needed).sum(),
-            self.free()? + freed.map(|p| p.received).sum::<u64>(),
-        )
+        // Giving up the old presets deletes their partial files, also one that
+        // the new preset could have used.
+        let given_up = || manifest.files.iter().filter(|i| old.contains(&i.preset.as_str()));
+        let gone = given_up().map(|i| i.sha256.as_str()).collect();
+        let needed = self.needed(manifest.of(preset), &self.installed(), &gone);
+        let movies: u64 = presets.iter().filter(|p| old.contains(&p.name)).map(|p| p.movies).sum();
+        fits(needed, self.free()? + movies + self.partials(given_up()))
     }
 
     /// Refuses a drive where installing could replace somebody's file.

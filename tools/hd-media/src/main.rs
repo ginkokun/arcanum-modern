@@ -128,7 +128,9 @@ impl Args {
 
 fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Component, cache_required: bool) -> Result<Option<(Vec<u8>, Manifest)>> {
     for source in sources {
-        match source.manifest(Duration::from_secs(timeout), component) {
+        // Movies are asked from every source, so the list must suit them all.
+        let list = source.manifest(Duration::from_secs(timeout), component);
+        match list.and_then(|l| sources.iter().try_for_each(|s| s.suits(&l.1)).map(|()| l)) {
             Ok((data, manifest)) => {
                 if let Err(e) = store.cache(&data) {
                     store.log(format!("manifest cache: {e:#}"));
@@ -140,7 +142,12 @@ fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Co
                 }
                 return Ok(Some((data, manifest)));
             }
-            Err(e) => store.log(format!("source: {e:#}")),
+            Err(e) => {
+                store.log(format!("source: {e:#}"));
+                if e.is::<Stop>() {
+                    return Ok(None);
+                }
+            }
         }
     }
     Ok(None)

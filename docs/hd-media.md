@@ -67,6 +67,11 @@ stay.
 | `hd-media/helper.log` | Outcomes and errors, limited to two 64 KiB files |
 | `hd-media/{portraits,slides,worldmap}/` | Independently owned state for each picture component: the same manifest, installed, wanted, complete, partials, pending notes, part and removal files, never movie state |
 
+A preset is received and checked completely before any of its movies is put in
+place. The one exception is a preset that holds the same movie under two names:
+the second is received after the first is in place. The session service must not
+list such a preset; the helper refuses it.
+
 A file is enabled only after its size and SHA-256 match. Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
@@ -219,6 +224,16 @@ Changing a list requires a new immutable base/pin and build. Keep the existing
 movie base and pin for the legacy helper; do not put picture presets in it.
 No list or media is published by this code change. The future signed catalogue
 is a separate change.
+
+A source with `"access": "session"` is the project's delivery service. Its base
+ends in the version, `https://example.org/v1/packs/VERSION/`. The helper asks
+`session` once with an empty `POST`, then gets the list as `parts/manifest.json`
+and a movie as `parts/800-a0021.bik`, the preset and the name in lower case, with
+the session in the `Authorization` header. It renews a session only when the
+service answers `session_expired`. An install waits up to a minute when the
+answer is `rate_limited`; `status` does not. Any other refusal ends this run
+without another source, and the next start asks again. It follows no redirects.
+For trials: `session+http://127.0.0.1:8000/v1/packs/1/`.
 
 For a disposable local trial, pass an absolute component base or localhost URL
 using `--source`. The existing movie-only environment override also works:

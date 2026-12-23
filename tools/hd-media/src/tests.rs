@@ -1665,3 +1665,183 @@ fn new_cache_uses_its_own_temp_and_detects_a_different_legacy_refresh() {
     fs::write(fixture.at("hd-media/manifest.json"), serde_json::to_vec(&other).unwrap()).unwrap();
     assert_eq!(crate::exit_code(&store.verify_cached_bytes(&data).unwrap_err()), UNAVAILABLE);
 }
+
+/// Lists the same preset again with these movies.
+fn relist(f: &Fixture, movies: &[(&str, &[u8])]) {
+    let files = movies
+        .iter()
+        .map(|(name, data)| {
+            f.publish("800", name, data);
+            Item { preset: "800".into(), name: name.to_string(), bytes: data.len() as u64, sha256: sha(data) }
+        })
+        .collect();
+    let list = serde_json::to_vec(&Manifest { format: 1, files }).unwrap();
+    fs::write(f.source.join("manifest.json"), list).unwrap();
+}
+
+#[test]
+fn the_service_may_not_list_the_same_movie_twice_in_a_preset() {
+    for (second, code) in [(movie(9, 50_000), UNAVAILABLE), (movie(8, 50_000), 0)] {
+        let f = Fixture::new();
+        relist(&f, &[("a.bik", &movie(9, 50_000)), ("b.bik", &second)]);
+        // The service's names for the same files.
+        let parts = f.source.join("v1/packs/1/parts");
+        fs::create_dir_all(&parts).unwrap();
+        fs::copy(f.source.join("manifest.json"), parts.join("manifest.json")).unwrap();
+        for name in ["a.bik", "b.bik"] {
+            fs::copy(f.source.join("800").join(name), parts.join(format!("800-{name}"))).unwrap();
+        }
+        let session = r#"{"version":"1","expiresAt":4102444800,"token":"t"}"#;
+        fs::write(f.source.join("v1/packs/1/session"), session).unwrap();
+        let address = serve_with(&f.source, |_| ());
+        // A list that came from elsewhere must suit the service as well.
+        let plain = crate::source::local(&address).unwrap();
+        let (_, list) = plain.manifest(std::time::Duration::from_secs(5), Component::Movies).unwrap();
+        let address = format!("session+{address}/v1/packs/1/");
+        let service = crate::source::local(&address).unwrap();
+        assert_eq!((plain.suits(&list).is_ok(), service.suits(&list).is_ok()), (true, code == 0));
+        assert_eq!(f.run_from(&address, &["install", "--preset", "800"]), code);
+        assert_eq!(f.at("hd-movies/800/b.bik").exists(), code == 0);
+    }
+}
+
+#[test]
+fn nothing_is_put_in_place_before_the_whole_preset_is_good() {
+    let f = Fixture::new();
+    // The second movie of the list is damaged at its source.
+    fs::write(f.source.join("800/Logo.bik"), movie(7, 40_000)).unwrap();
+    assert_eq!(f.run(&["install", "--preset", "800"]), CHECKSUM);
+    assert_eq!(fs::read_dir(f.at("hd-movies/800")).unwrap().count(), 0);
+}
+
+/// Serves the files and lets the test act when a movie is asked for.
+fn serve_with(root: &Path, mut asked: impl FnMut(&str) + Send + 'static) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let root = root.to_path_buf();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let first = lines.next().unwrap().unwrap();
+            lines.map_while(|l| l.ok().filter(|l| !l.is_empty())).for_each(drop);
+            let path = first.split(' ').nth(1).unwrap()[1..].to_owned();
+            asked(path.rsplit('/').next().unwrap());
+            let data = fs::read(root.join(path)).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", data.len()).unwrap();
+            let _ = stream.write_all(&data);
+        }
+    });
+    address
+}
+
+#[test]
+fn a_received_movie_is_checked_again_before_it_is_put_in_place() {
+    // Another program changes the first movie while the second is received.
+    let f = Fixture::new();
+    let part = f.at(&format!("hd-media/{}.part", sha(&movie(1, 700_000))));
+    let mut changed = false;
+    let address = serve_with(&f.source, move |name| {
+        if name == "Logo.bik" && !changed {
+            changed = true;
+            fs::write(&part, movie(66, 700_000)).unwrap();
+        }
+    });
+    assert_eq!(f.run_from(&address, &["install", "--preset", "800"]), 0);
+    f.assert_installed("800");
+}
+
+#[test]
+fn a_changed_movie_that_cannot_be_received_again_puts_nothing_in_place() {
+    // The second movie is changed while the third is received, and its source is bad by then.
+    let f = Fixture::new();
+    let (a, b, c) = (movie(5, 50_000), movie(6, 50_000), movie(7, 50_000));
+    relist(&f, &[("a.bik", &a), ("b.bik", &b), ("c.bik", &c)]);
+    let part = f.at(&format!("hd-media/{}.part", sha(&b)));
+    let source = f.source.join("800/b.bik");
+    let address = serve_with(&f.source, move |name| {
+        if name == "c.bik" {
+            fs::write(&part, movie(66, 50_000)).unwrap();
+            fs::write(&source, movie(67, 50_000)).unwrap();
+        }
+    });
+    assert_eq!(f.run_from(&address, &["install", "--preset", "800"]), CHECKSUM);
+    assert_eq!(fs::read_dir(f.at("hd-movies/800")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_movie_the_player_removes_meanwhile_is_received_before_any_is_put_in_place() {
+    for good in [false, true] {
+        let f = Fixture::new();
+        let (a, b, c) = (movie(5, 50_000), movie(6, 50_000), movie(7, 50_000));
+        relist(&f, &[("a.bik", &a), ("b.bik", &b), ("c.bik", &c)]);
+        if !good {
+            fs::write(f.source.join("800/b.bik"), movie(67, 50_000)).unwrap();
+        }
+        let own = f.at("hd-movies/800/b.bik");
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, b"the player's").unwrap();
+        let address = serve_with(&f.source, move |name| {
+            if name == "c.bik" {
+                let _ = fs::remove_file(&own);
+            }
+        });
+        let code = f.run_from(&address, &["install", "--preset", "800"]);
+        assert_eq!(code, if good { 0 } else { CHECKSUM });
+        let count = fs::read_dir(f.at("hd-movies/800")).unwrap().count();
+        assert_eq!(count, if good { 3 } else { 0 });
+    }
+}
+
+#[test]
+fn a_movie_the_player_edits_during_an_update_keeps_the_others_complete() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    let (new, logo) = (movie(11, 700_000), movie(12, 40_000));
+    relist(&f, &[("50000.bik", &new), ("Logo.bik", &logo)]);
+    let own = f.at("hd-movies/800/50000.bik");
+    let address = serve_with(&f.source, move |name| {
+        if name == "Logo.bik" {
+            fs::write(&own, b"the player's").unwrap();
+        }
+    });
+    assert_eq!(f.run_from(&address, &["install", "--preset", "800"]), 0);
+    assert_eq!(fs::read(f.at("hd-movies/800/50000.bik")).unwrap(), b"the player's");
+    assert!(fs::read(f.at("hd-movies/800/Logo.bik")).unwrap() == logo);
+    assert_eq!(f.parts(), 0);
+}
+
+#[test]
+fn a_shared_partial_file_is_counted_once_before_anything_is_given_up() {
+    const MIB: usize = 1 << 20;
+    let shared = movie(5, 4 * MIB);
+    // Shared inside the preset that is given up, or with the new preset.
+    for within in [true, false] {
+        let f = Fixture::new();
+        let item = |preset: &str, name: &str, data: &[u8]| {
+            f.publish(preset, name, data);
+            Item { preset: preset.into(), name: name.into(), bytes: data.len() as u64, sha256: sha(data) }
+        };
+        let mut files = vec![item("800", "a.bik", &shared), item("1080", "b.bik", &movie(6, 6 * MIB))];
+        files.push(if within { item("800", "c.bik", &shared) } else { item("1080", "a.bik", &shared) });
+        let list = serde_json::to_vec(&Manifest { format: 1, files }).unwrap();
+        fs::write(f.source.join("manifest.json"), list).unwrap();
+        assert_eq!(f.run(&["status", "--refresh"]), 0);
+        let store = crate::store::Store::new(&f.game).unwrap();
+        store.want(&["800"]).unwrap();
+        let part = f.start(&shared, &shared);
+        let list = store.presets(store.cached().as_ref());
+        assert_eq!(list[0].received, if within { 4 << 20 } else { 0 });
+        // The offer in the game allows exactly what the helper then accepts. A
+        // complete partial file counts as one byte, since it has to be moved.
+        assert_eq!(list[1].needed - list[0].received, if within { 2 << 20 } else { (6 << 20) + 1 });
+        // The new preset needs 6 or 10 MiB and gets the 4 of the partial file.
+        let needed = if within { 6 } else { 10 };
+        let run = |free: usize| {
+            let free = ((64 + free) * MIB).to_string();
+            f.run(&["install", "--preset", "1080", "--instead", "--assume-free", &free])
+        };
+        assert_eq!(run(needed - 4 - 1), NO_SPACE);
+        assert!(part.exists() && store.wanted() == ["1080", "800"], "{within}");
+    }
+}

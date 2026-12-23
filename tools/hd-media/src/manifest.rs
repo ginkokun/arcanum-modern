@@ -145,6 +145,22 @@ impl Manifest {
         Ok(())
     }
 
+    /// Partial files are named by content, so two equal movies of a preset take
+    /// it from each other and the second is received again. Our releases have
+    /// none, so the delivery service must not list any.
+    pub fn distinct(&self) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        for item in &self.files {
+            ensure!(
+                seen.insert((&item.preset, &item.sha256)),
+                "the same movie twice: {}/{}",
+                item.preset,
+                item.name
+            );
+        }
+        Ok(())
+    }
+
     /// Where the file with this item's preset and name is listed.
     pub fn index(&self, item: &Item) -> Option<usize> {
         self.files.iter().position(|i| i.same_place(item))

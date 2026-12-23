@@ -1,12 +1,14 @@
 //! Where files come from: a local folder, a loopback server, or a pinned HTTPS
 //! base from the project's list. The manifest checks every byte in all cases.
 use crate::manifest::{digest, Component, Item, Manifest, MANIFEST, MANIFEST_LIMIT};
+use crate::store::Stop;
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 use url::{Host, Url};
 
@@ -18,6 +20,9 @@ pub const OVERRIDE: &str = "ARCANUM_HD_MEDIA_SOURCE";
 struct Entry {
     base: String,
     manifest_sha256: String,
+    /// "session" for the project's delivery service; absent for plain files.
+    #[serde(default)]
+    access: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +48,40 @@ struct Components {
 pub enum Source {
     Folder(PathBuf),
     Server { base: Url, pin: Option<String> },
+    /// The project's delivery service: one short session, then parts by name.
+    Service { base: Url, pin: Option<String>, token: Mutex<Option<String>> },
+}
+
+const SERVICE: &str = "session+";
+
+#[derive(Deserialize)]
+struct Session {
+    version: String,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    error: String,
+}
+
+/// The service's own reason. A page from anything in front of it has none.
+fn reason(response: ureq::Response) -> String {
+    let mut body = Vec::new();
+    let _ = response.into_reader().take(1024).read_to_end(&mut body);
+    serde_json::from_slice::<Refusal>(&body).map_or_else(|_| "no reason given".into(), |r| r.error)
+}
+
+/// The service has decided. Asking again at once, renewing the session or going
+/// to another source would work around it, so the next start asks again.
+fn stopped(code: u16, response: ureq::Response) -> anyhow::Error {
+    Stop::Network(format!("HTTP {code}: {}", reason(response))).into()
+}
+
+/// `800/A0021.bik` is the part `800-a0021.bik`; a list never has both cases.
+/// The service knows names of up to 64 characters.
+fn part(name: &str) -> String {
+    name.replace('/', "-").to_ascii_lowercase()
 }
 
 /// The body and the offset it starts at. A server may ignore a range request.
@@ -75,6 +114,12 @@ fn base_url(text: &str) -> Result<Url> {
 /// A source chosen on this computer. Remote addresses need a pinned manifest,
 /// so they can only come from the project's list.
 pub fn local(text: &str) -> Result<Source> {
+    if let Some(address) = text.strip_prefix(SERVICE) {
+        return match local(address)? {
+            Source::Server { base, pin } => Ok(Source::Service { base, pin, token: Mutex::default() }),
+            _ => bail!("a session needs a localhost address"),
+        };
+    }
     if text.starts_with("http://") || text.starts_with("https://") {
         let base = base_url(text)?;
         ensure!(
@@ -95,7 +140,12 @@ fn mirrors(entries: Vec<Entry>) -> Result<Vec<Source>> {
         ensure!(base.scheme() == "https", "listed sources use HTTPS");
         ensure!(digest(&entry.manifest_sha256), "listed sources pin a manifest");
         ensure!(Some(&entry.manifest_sha256) == pin.as_ref(), "component mirrors must pin the same manifest");
-        Ok(Source::Server {base, pin: Some(entry.manifest_sha256)})
+        let pin = Some(entry.manifest_sha256);
+        match entry.access.as_deref() {
+            None => Ok(Source::Server { base, pin }),
+            Some("session") => Ok(Source::Service { base, pin, token: Mutex::default() }),
+            Some(other) => bail!("unknown access: {other:?}"),
+        }
     }).collect()
 }
 
@@ -121,8 +171,145 @@ pub fn configured(chosen: Option<&str>, component: Component) -> Result<Vec<Sour
     }
 }
 
+fn agent(base: &Url, redirects: u32, timeout: Duration) -> ureq::Agent {
+    let local = loopback(base);
+    let mut builder = ureq::AgentBuilder::new()
+        .https_only(!local)
+        .redirects(if local { 0 } else { redirects })
+        .timeout_connect(timeout)
+        .timeout_read(timeout)
+        .user_agent("Arcanum-Renaissance-HD");
+    if !local {
+        builder = builder.try_proxy_from_env(true);
+    }
+    builder.build()
+}
+
+fn body(response: ureq::Response, offset: u64) -> Result<Body> {
+    let start = match response.status() {
+        200 => 0,
+        206 => {
+            let range = response.header("Content-Range").unwrap_or_default();
+            let start = range
+                .strip_prefix("bytes ")
+                .and_then(|r| r.split('-').next()?.parse().ok());
+            ensure!(start == Some(offset), "unexpected range: {range:?}");
+            offset
+        }
+        status => bail!("HTTP {status}"),
+    };
+    Ok(Body {
+        start,
+        reader: Box::new(response.into_reader()),
+    })
+}
+
+/// Sends a request to the service. When it says that this client is too fast,
+/// waits as long as it asks. Only a status question, which has a short timeout
+/// because a window waits for it, does not wait.
+fn patient(timeout: Duration, send: impl Fn() -> Result<ureq::Response, ureq::Error>) -> Result<ureq::Response> {
+    let mut waits = 0;
+    loop {
+        let refused = match send() {
+            Err(ureq::Error::Status(429, refused)) => refused,
+            other => return Ok(other?),
+        };
+        let pause = refused.header("Retry-After").and_then(|s| s.parse().ok()).map(Duration::from_secs);
+        let longest = Duration::from_secs(if timeout < Duration::from_secs(15) { 0 } else { 60 });
+        // Only the service's own answer passes soon; a daily limit does not.
+        let why = reason(refused);
+        match pause.filter(|p| why == "rate_limited" && *p <= longest && waits < 2) {
+            Some(pause) => std::thread::sleep(pause),
+            None => bail!(Stop::Network(format!("HTTP 429: {why}"))),
+        }
+        waits += 1;
+    }
+}
+
+fn session(base: &Url, agent: &ureq::Agent, timeout: Duration) -> Result<String> {
+    let address = base.join("session")?;
+    let response = patient(timeout, || agent.post(address.as_str()).call()).map_err(|e| match e.downcast() {
+        Ok(ureq::Error::Status(code, refused)) => stopped(code, refused),
+        Ok(other) => other.into(),
+        Err(e) => e,
+    })?;
+    let mut data = Vec::new();
+    response.into_reader().take(4096).read_to_end(&mut data)?;
+    let session: Session = serde_json::from_slice(&data).context("session")?;
+    let version = base.path().trim_end_matches('/').rsplit('/').next();
+    ensure!(version == Some(session.version.as_str()), "a session for another version");
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+    ensure!(session.token.len() <= 512 && session.token.bytes().all(plain), "unusable session");
+    Ok(session.token)
+}
+
+/// One part. An expired session is renewed once; no other refusal renews it.
+fn service(
+    base: &Url,
+    token: &Mutex<Option<String>>,
+    name: &str,
+    offset: u64,
+    item: Option<&Item>,
+    timeout: Duration,
+) -> Result<Body> {
+    // The session must not follow a redirect to another place.
+    let agent = agent(base, 0, timeout);
+    let address = base.join("parts/")?.join(&part(name))?;
+    let etag = item.map(|item| format!("\"sha256-{}\"", item.sha256));
+    let mut token = token.lock().unwrap_or_else(|e| e.into_inner());
+    let mut renewed = false;
+    loop {
+        let bearer = match &*token {
+            Some(token) => token.clone(),
+            None => token.insert(session(base, &agent, timeout)?).clone(),
+        };
+        let sent = patient(timeout, || {
+            let mut request = agent
+                .get(address.as_str())
+                .set("Authorization", &format!("Bearer {bearer}"));
+            if offset > 0 {
+                request = request.set("Range", &format!("bytes={offset}-"));
+                if let Some(etag) = &etag {
+                    request = request.set("If-Range", etag);
+                }
+            }
+            request.call()
+        });
+        let response = match sent {
+            Ok(response) => response,
+            Err(e) => match e.downcast::<ureq::Error>()? {
+                ureq::Error::Status(401, refused) => {
+                    *token = None;
+                    let why = reason(refused);
+                    if why != "session_expired" || renewed {
+                        bail!(Stop::Network(format!("HTTP 401: {why}")));
+                    }
+                    renewed = true;
+                    continue;
+                }
+                // The caller starts this movie again.
+                error @ ureq::Error::Status(416, _) => return Err(error.into()),
+                ureq::Error::Status(code, refused) => return Err(stopped(code, refused)),
+                other => return Err(other.into()),
+            },
+        };
+        if response.status() == 206 {
+            ensure!(etag.as_deref() == response.header("ETag"), "the rest is of another file");
+            let whole = item.map(|i| format!("bytes {offset}-{}/{}", i.bytes - 1, i.bytes));
+            ensure!(whole.as_deref() == response.header("Content-Range"), "unexpected range");
+        }
+        // Known before a byte is kept, so a wrong answer cannot spoil a partial file.
+        if let Some(item) = item {
+            let rest = item.bytes - if response.status() == 206 { offset } else { 0 };
+            let length = response.header("Content-Length").and_then(|n| n.parse().ok());
+            ensure!(length == Some(rest), "unexpected length: {length:?}");
+        }
+        return body(response, offset);
+    }
+}
+
 impl Source {
-    fn get(&self, name: &str, offset: u64, timeout: Duration) -> Result<Body> {
+    fn get(&self, name: &str, offset: u64, item: Option<&Item>, timeout: Duration) -> Result<Body> {
         match self {
             Source::Folder(root) => {
                 let mut file = File::open(root.join(name)).with_context(|| name.to_owned())?;
@@ -133,49 +320,24 @@ impl Source {
                 })
             }
             Source::Server { base, .. } => {
-                let local = loopback(base);
-                let mut builder = ureq::AgentBuilder::new()
-                    .https_only(!local)
-                    .redirects(if local { 0 } else { 5 })
-                    .timeout_connect(timeout)
-                    .timeout_read(timeout)
-                    .user_agent("Arcanum-Renaissance-HD");
-                if !local {
-                    builder = builder.try_proxy_from_env(true);
-                }
-                let mut request = builder.build().get(base.join(name)?.as_str());
+                let mut request = agent(base, 5, timeout).get(base.join(name)?.as_str());
                 if offset > 0 {
                     request = request.set("Range", &format!("bytes={offset}-"));
                 }
-                let response = request.call()?;
-                let start = match response.status() {
-                    200 => 0,
-                    206 => {
-                        let range = response.header("Content-Range").unwrap_or_default();
-                        let start = range
-                            .strip_prefix("bytes ")
-                            .and_then(|r| r.split('-').next()?.parse().ok());
-                        ensure!(start == Some(offset), "unexpected range: {range:?}");
-                        offset
-                    }
-                    status => bail!("HTTP {status}"),
-                };
-                Ok(Body {
-                    start,
-                    reader: Box::new(response.into_reader()),
-                })
+                body(request.call()?, offset)
             }
+            Source::Service { base, token, .. } => service(base, token, name, offset, item, timeout),
         }
     }
 
     pub fn manifest(&self, timeout: Duration, component: Component) -> Result<(Vec<u8>, Manifest)> {
         let mut data = Vec::new();
-        self.get(MANIFEST, 0, timeout)?
+        self.get(MANIFEST, 0, None, timeout)?
             .reader
             .take(MANIFEST_LIMIT + 1)
             .read_to_end(&mut data)?;
         ensure!(data.len() as u64 <= MANIFEST_LIMIT, "manifest too large");
-        if let Source::Server { pin: Some(pin), .. } = self {
+        if let Source::Server { pin: Some(pin), .. } | Source::Service { pin: Some(pin), .. } = self {
             ensure!(
                 hex::encode(Sha256::digest(&data)) == *pin,
                 "manifest checksum mismatch"
@@ -186,10 +348,21 @@ impl Source {
         Ok((data, manifest))
     }
 
+    /// Whether this source can deliver such a list, whoever sent the list.
+    pub fn suits(&self, manifest: &Manifest) -> Result<()> {
+        if let Source::Service { .. } = self {
+            manifest.distinct()?;
+            let long = manifest.files.iter().find(|i| part(&format!("{}/{}", i.preset, i.name)).len() > 64);
+            ensure!(long.is_none(), "the service has no such long name: {long:?}");
+        }
+        Ok(())
+    }
+
     pub fn open(&self, item: &Item, offset: u64) -> Result<Body> {
         self.get(
             &format!("{}/{}", item.preset, item.name),
             offset,
+            Some(item),
             Duration::from_secs(30),
         )
     }
@@ -248,6 +421,17 @@ mod tests {
         assert!(list("https://example.com/movies", &pin).is_ok());
         assert!(list("http://example.com/movies", &pin).is_err());
         assert!(list("https://example.com/movies", "").is_err());
+        assert!(local("session+http://127.0.0.1:9/v1/packs/1/").is_ok());
+        assert!(local("session+https://example.com/v1/packs/1/").is_err());
+        assert!(local("session+/absolute/folder").is_err());
+        let access = |access: &str| {
+            let entry = format!(
+                r#"{{"format":2,"components":{{"movies":[{{"base":"https://example.com/v1/packs/1/","access":"{access}","manifest_sha256":"{pin}"}}]}}}}"#
+            );
+            listed(entry.as_bytes(), Component::Movies)
+        };
+        assert!(matches!(access("session").unwrap()[..], [Source::Service { pin: Some(_), .. }]));
+        assert!(access("open").is_err());
     }
 
     #[test]
