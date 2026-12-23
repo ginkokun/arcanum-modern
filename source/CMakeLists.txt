@@ -446,7 +446,7 @@ if(Python3_Interpreter_FOUND AND ARC_MOVIE_REPLACEMENT_LAYER)
     add_custom_command(OUTPUT "${stills_include}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tests/replacement_media/stills_extract.py" "${stills_include}"
         DEPENDS "../tests/replacement_media/stills_extract.py" "src/ui/slide_ui.c" "src/ui/modern_ui.c"
-            "src/ui/modern_map_cache.inc" "src/ui/modern_world_map.inc" "src/ui/wmap_ui.c"
+            "src/ui/modern_map_cache.inc" "src/ui/modern_world_map.inc" "src/ui/modern_credits.inc" "src/ui/wmap_ui.c"
         VERBATIM)
     add_executable(check-replacement-stills EXCLUDE_FROM_ALL
         "../tests/replacement_media/stills_probe.c" "src/ui/modern_media.c" "${stills_include}")

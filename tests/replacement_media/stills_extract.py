@@ -19,6 +19,9 @@ def function(path, name, end=r"^\}"):
 slide = (root / "slide_ui.c").read_text()
 blocks.append(slide[slide.index("static SDL_Texture* slide_ui_native_texture;"):
                     slide.index("/**\n * Called when a module is being loaded.")])
+credits = (root / "modern_credits.inc").read_text()
+blocks.append(credits[:credits.index("/* Compare a coarse grid")])
+blocks.append(function("modern_credits.inc", "credit_load_page_image"))
 blocks.append(function("modern_ui.c", "rgba_texture"))
 blocks.append(function("modern_map_cache.inc", "map_overlay_texture"))
 blocks.append((root / "modern_world_map.inc").read_text())

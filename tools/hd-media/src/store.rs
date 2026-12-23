@@ -296,6 +296,36 @@ impl Store {
         Manifest::parse(&fs::read(self.state.join("manifest.json")).ok()?).ok()
     }
 
+    /// Refuse switching to a list for a different part while a queued part or
+    /// its tracked partial would be lost. In particular, a status refresh is
+    /// not permission to change the source of a picture download.
+    pub fn compatible_manifest(&self, next: &Manifest, movies_only: bool) -> bool {
+        let next_has_movies = next.files.iter().any(|i| manifest::movies(&i.preset));
+        if self.wanted().iter().any(|p| {
+            if manifest::movies(p) {
+                !next_has_movies
+            } else {
+                next.of(p).next().is_none()
+            }
+        }) {
+            return false;
+        }
+        let cached = self.cached();
+        self.started().iter().all(|sha| {
+            next.files.iter().any(|i| i.sha256 == *sha)
+                || cached.as_ref().is_none_or(|old| {
+                    let owners: Vec<_> = old.files.iter().filter(|i| i.sha256 == *sha).collect();
+                    owners.iter().all(|i| {
+                        if manifest::movies(&i.preset) {
+                            next_has_movies
+                        } else {
+                            !movies_only && next.of(&i.preset).next().is_some()
+                        }
+                    })
+                })
+        })
+    }
+
     pub fn cache(&self, data: &[u8]) -> Result<()> {
         self.write("manifest.json", data)
     }
@@ -930,7 +960,7 @@ impl Store {
             return self.remove(preset);
         }
         self.settle(preset)?;
-        for other in PRESETS.into_iter().filter(|p| *p != preset) {
+        for other in PRESETS.into_iter().filter(|p| *p != preset && manifest::movies(p) == manifest::movies(preset)) {
             if let Err(e) = self.settle(other) {
                 self.log(format!("settle {other}: {e:#}"));
             }
@@ -1005,8 +1035,16 @@ impl Store {
     }
 
     /// Drops our partial files that no listed movie refers to any more.
-    pub fn tidy(&self, manifest: &Manifest) {
-        let unlisted = |sha: &str| !manifest.files.iter().any(|i| i.sha256 == sha);
+    pub fn tidy(&self, manifest: &Manifest, previous: Option<&Manifest>, movies_only: bool) {
+        let pictures = self.wanted().iter().any(|p| !manifest::movies(p))
+            || self.installed().files.iter().any(|i| !manifest::movies(&i.preset))
+            || previous.is_some_and(|m| m.files.iter().any(|i| !manifest::movies(&i.preset)));
+        let movie_owned = |sha: &str| previous.is_some_and(|m| {
+            m.files.iter().any(|i| i.sha256 == sha && manifest::movies(&i.preset))
+                && !m.files.iter().any(|i| i.sha256 == sha && !manifest::movies(&i.preset))
+        });
+        let unlisted = |sha: &str| !manifest.files.iter().any(|i| i.sha256 == sha)
+            && (!movies_only || !pictures || movie_owned(sha));
         if let Err(e) = self.drop_partials(unlisted) {
             self.log(format!("tidy: {e:#}"));
         }

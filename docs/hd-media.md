@@ -41,7 +41,7 @@ Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 Movies need **Improved graphics** and **Videos** (*Use replacements when
 available*), nothing else. They are offered, downloaded, managed and played the
 same with **World textures: Original** or **HD**, and with portraits, icons or
-detailed maps off. Each part can be added without the others.
+detailed maps off. Movie delivery is independent from map generation and the other graphics choices.
 
 While **Improved graphics** is off, the game uses only original artwork, offers
 nothing, and **Manage files** is unavailable. Installed files and all choices
@@ -163,8 +163,15 @@ different pictures. Both are lower case. A portrait is named after the 64-pixel
 original, with its exact case, also when it was made from the 128-pixel `_b`
 file: the game never asks for `_b.png`.
 
-A helper refuses a list with a preset it does not know. Once a build without the
-picture presets is released, serve pictures from a source of their own list.
+The first public manifest is movie-only (800, 1080, 1440). Pinned project sources reject
+picture presets; a helper predating picture support rejects a mixed list, and its
+shared ownership state also cannot be downgraded safely. Multiple sources are
+mirrors of one list, not independent part lists. Production picture distribution
+is gated on an approved, compatible routing and ownership-state design; do not
+publish a second picture list or install it in a real player folder yet. The local
+folder/loopback mixed-list tests use disposable game roots only. A list switch
+that omits another pending part is refused rather than dropping its consent or
+tracked partials.
 
 Build `manifest.json` from finished Bink 1 and PNG files:
 
@@ -210,8 +217,10 @@ virtual gamepad against the real helper, and saves its screens at 1280 × 800.
 
 ## Adding another part
 
-The helper installs `portraits`, `slides` and `worldmap`, but the window has no
-rows for them yet; use the helper's commands until then.
+The helper supports `portraits`, `slides` and `worldmap` in disposable local mixed-list
+fixtures, but neither a supported public delivery path nor window rows exist yet.
+The movie window leaves other queued parts alone, including Skip and automatic
+resume.
 
 A part is a row in `source/src/ui/modern_map_startup.inc` with a job state and a
 size. A texture pack also needs its own files in the helper's list; no download

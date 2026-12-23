@@ -26,6 +26,12 @@ with tempfile.TemporaryDirectory(prefix="arcanum-stills-") as directory:
     # 8 x 8 for a map of 4 x 4 pixels; the "town" covers map pixel 2,1.
     (fixture / "map.png").write_bytes(png(8, 8, lambda x, y: b"\xff\0\0" if x // 2 == 2 and y // 2 == 1 else b"\0\0\xff"))
     (fixture / "wide.png").write_bytes(png(4097, 1, lambda x, y: b"\0\0\0"))
+    # Tiny encoded header declaring a huge image. The native probe checks the
+    # decoder is never entered, so this cannot allocate from the header.
+    giant = bytearray(png(16, 12, lambda x, y: b"\0\0\0"))
+    giant[16:24] = struct.pack(">II", 30000, 22500)
+    giant[29:33] = struct.pack(">I", zlib.crc32(giant[12:29]))
+    (fixture / "giant.png").write_bytes(giant)
     (fixture / "broken.png").write_bytes(b"broken")
     print(subprocess.check_output([probe], cwd=fixture, text=True), end="")
     saved = (fixture / "modern-ui/stills.ini").read_bytes()

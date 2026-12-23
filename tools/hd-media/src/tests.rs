@@ -1353,3 +1353,36 @@ fn a_full_disk_changes_no_picture_and_no_note() {
     assert_eq!(fixture.run(&["remove", "--preset", "slides"]), 0);
     assert_eq!(fs::read_dir(fixture.at("hd-slides")).unwrap().count(), 0);
 }
+
+
+#[test]
+fn separate_lists_cannot_discard_other_pending_parts() {
+    let fixture = with_pictures();
+    assert_eq!(fixture.run(&["status", "--refresh"]), 0);
+    let list = fixture.source.join("manifest.json");
+    let full = fs::read(&list).unwrap();
+    let mut movie_only = Manifest::parse(&full).unwrap();
+    movie_only.files.retain(|i| crate::manifest::movies(&i.preset));
+    let mut pictures_only = Manifest::parse(&full).unwrap();
+    pictures_only.files.retain(|i| !crate::manifest::movies(&i.preset));
+    let store = crate::store::Store::new(&fixture.game).unwrap();
+    store.want(&["slides", "800"]).unwrap();
+    let slide = picture("arcanum-one.png");
+    let movie = movie(1, 700_000);
+    let partial = fixture.start(&slide, &slide[..8]);
+    let other = fixture.start(&movie, &movie[..8]);
+    let before = fixture.tree();
+    let held = store.lock().unwrap().unwrap();
+    fs::write(&list, serde_json::to_vec(&movie_only).unwrap()).unwrap();
+    assert_eq!(fixture.run(&["status", "--refresh"]), 0);
+    assert_eq!(fixture.tree(), before);
+    drop(held);
+    for manifest in [movie_only, pictures_only] {
+        fs::write(&list, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert_eq!(fixture.run(&["status", "--refresh"]), 0);
+        assert_eq!(fixture.tree(), before);
+        assert_eq!(fixture.run(&["install"]), UNAVAILABLE);
+        assert_eq!(fixture.tree(), before);
+    }
+    assert!(partial.exists() && other.exists());
+}

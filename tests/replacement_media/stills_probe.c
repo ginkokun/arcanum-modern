@@ -128,7 +128,16 @@ static void modern_continent_marks(WmapInfo* info, TigRect* rect)
 }
 #define tig_debug_printf(...) ((void)0)
 
+/* Count decoder entries, not just eventual failures after allocation. */
+static int png_decodes;
+static SDL_Surface* tracked_png_decode(SDL_IOStream* input, bool close)
+{
+    png_decodes++;
+    return SDL_LoadPNG_IO(input, close);
+}
+#define SDL_LoadPNG_IO tracked_png_decode
 #include "replacement_stills.inc"
+#undef SDL_LoadPNG_IO
 
 static Uint32 pixel(int x, int y)
 {
@@ -142,7 +151,7 @@ static Uint32 pixel(int x, int y)
 static bool slide_shown(void)
 {
     overlay = NULL;
-    if (!slide_ui_load_native(7, "slide\\Tale.BMP")) {
+    if (!slide_ui_load_native(7, "slide\\Tale.BMP", 8, 6)) {
         assert(!overlay && !slide_ui_native_texture);
         return false;
     }
@@ -258,8 +267,33 @@ int main(void)
     replace("broken.png", slide);
     expect(false, true, true);
     replace("wide.png", slide);
+    int decoded = png_decodes;
     expect(false, true, true);
+    assert(png_decodes == decoded); /* oversized dimension never enters decoder */
+    replace("giant.png", slide);
+    expect(false, true, true);
+    assert(png_decodes == decoded);
+    replace("map.png", slide);
+    expect(false, true, true);
+    assert(png_decodes == decoded);
+    SDL_Surface* original = SDL_CreateSurface(8, 6, SDL_PIXELFORMAT_RGBA32);
+    assert(original);
+    size_t budget = 16 * 12 * 4;
+    CreditPage wrong = { 0 }, hd = { 0 }, fallback = { 0 };
+    credit_load_page_image(&wrong, "slide\\Tale.BMP", original, &budget);
+    assert(wrong.image && wrong.scale_x == 1 && wrong.scale_y == 1);
+    assert(png_decodes == decoded && budget == 16 * 12 * 4);
     replace("slide.png", slide);
+    credit_load_page_image(&hd, "slide\\Tale.BMP", original, &budget);
+    assert(hd.image && hd.scale_x == 2 && hd.scale_y == 2);
+    assert(png_decodes == decoded + 1 && budget == 0);
+    credit_load_page_image(&fallback, "slide\\Tale.BMP", original, &budget);
+    assert(fallback.image && fallback.scale_x == 1 && fallback.scale_y == 1);
+    assert(png_decodes == decoded + 1 && budget == 0);
+    SDL_DestroyTexture(wrong.image);
+    SDL_DestroyTexture(hd.image);
+    SDL_DestroyTexture(fallback.image);
+    SDL_DestroySurface(original);
     replace("broken.png", map);
     expect(true, false, true);
     replace("wide.png", map);

@@ -72,7 +72,54 @@ static void slide_ui_draw_native(SDL_Renderer* renderer)
     SDL_SetRenderLogicalPresentation(renderer, old_width, old_height, old_mode);
 }
 
-SDL_Surface* slide_ui_hd_image(const char* bmp_path)
+/* Read the encoded bytes once. Inspect the PNG's IHDR before giving the
+ * same immutable bytes to the decoder, which may allocate for the full image.
+ * The RGBA budget is also used by credits to limit all retained HD pages. */
+static SDL_Surface* slide_ui_bounded_png(const char* path, int original_width, int original_height, size_t budget)
+{
+    if (original_width <= 0 || original_height <= 0 || budget < 4) return NULL;
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info) || info.type != SDL_PATHTYPE_FILE || info.size > (64 << 20)) return NULL;
+    SDL_IOStream* input = SDL_IOFromFile(path, "rb");
+    if (!input) return NULL;
+    Sint64 length = SDL_GetIOSize(input);
+    unsigned char header[24];
+    unsigned char signature[] = { 137, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R' };
+    SDL_Surface* image = NULL;
+    if (length < (Sint64)sizeof(header) || length > (64 << 20)
+        || SDL_ReadIO(input, header, sizeof(header)) != sizeof(header)
+        || SDL_memcmp(header, signature, sizeof(signature)) != 0) goto done;
+    Uint32 width = 0, height = 0;
+    for (int i = 0; i < 4; i++) {
+        width = (width << 8) | header[16 + i];
+        height = (height << 8) | header[20 + i];
+    }
+    if (!width || !height || width > 4096 || height > 4096
+        || (Uint64)width * height * 4 > budget
+        || (Uint64)width * original_height != (Uint64)height * original_width) goto done;
+    unsigned char* bytes = SDL_malloc((size_t)length);
+    if (!bytes) goto done;
+    SDL_memcpy(bytes, header, sizeof(header));
+    if (SDL_ReadIO(input, bytes + sizeof(header), (size_t)length - sizeof(header)) == (size_t)length - sizeof(header)) {
+        SDL_IOStream* encoded = SDL_IOFromConstMem(bytes, (size_t)length);
+        if (encoded) image = SDL_LoadPNG_IO(encoded, true);
+    }
+    SDL_free(bytes);
+    if (image && (image->w != (int)width || image->h != (int)height)) {
+        SDL_DestroySurface(image);
+        image = NULL;
+    }
+    if (image && image->format != SDL_PIXELFORMAT_RGBA32) {
+        SDL_Surface* rgba = SDL_ConvertSurface(image, SDL_PIXELFORMAT_RGBA32);
+        SDL_DestroySurface(image);
+        image = rgba;
+    }
+done:
+    SDL_CloseIO(input);
+    return image;
+}
+
+SDL_Surface* slide_ui_hd_image(const char* bmp_path, int original_width, int original_height, size_t budget)
 {
     /* Modules reuse slide names for different pictures. */
     char name[TIG_MAX_PATH], path[TIG_MAX_PATH];
@@ -80,24 +127,20 @@ SDL_Surface* slide_ui_hd_image(const char* bmp_path)
     int length = snprintf(name, sizeof(name), "%s-%s", gamelib_current_module_name_get(), file ? file + 1 : bmp_path);
     if (length < 0 || length >= (int)sizeof(name)
         || !modern_media_path(MODERN_MEDIA_SLIDE, name, 0, path, sizeof(path))) return NULL;
-    SDL_Surface* image = SDL_LoadPNG(path);
-    if (image && (image->w > 4096 || image->h > 4096)) {
-        SDL_DestroySurface(image);
-        image = NULL;
-    }
+    SDL_Surface* image = slide_ui_bounded_png(path, original_width, original_height, budget);
     if (!image) SDL_Log("HD slide: %s is not usable; showing the original", path);
     return image;
 }
 
 /* An image drawn at output resolution in place of the original slide. */
-static bool slide_ui_load_native(int slide, const char* bmp_path)
+static bool slide_ui_load_native(int slide, const char* bmp_path, int original_width, int original_height)
 {
     /* Only replace the default grave slide; retain story-specific slides. */
     bool grave = slide_ui_type == SLIDE_UI_TYPE_DEATH && slide == 0;
     SDL_Renderer* renderer;
     if (tig_video_renderer_get(&renderer) != TIG_OK) return false;
     SDL_Surface* image = grave ? SDL_LoadPNG("modern-ui/death-background.png") : NULL;
-    if (!image) image = slide_ui_hd_image(bmp_path);
+    if (!image) image = slide_ui_hd_image(bmp_path, original_width, original_height, 64 << 20);
     if (!image) return false;
     slide_ui_native_width = image->w;
     slide_ui_native_height = image->h;
@@ -279,8 +322,11 @@ bool slide_ui_do_slide(tig_window_handle_t window_handle, int slide)
 
     if (slide_ui_get_assets(slide, bmp_path, sizeof(bmp_path), speech_path, sizeof(speech_path))) {
         // A replacement falls back to the installed BMP if missing.
-        bool native = slide_ui_load_native(slide, bmp_path);
-        if (native || tig_video_buffer_load_from_bmp(bmp_path, &video_buffer, 0x01) == TIG_OK) {
+        bool original = tig_video_buffer_load_from_bmp(bmp_path, &video_buffer, 0x01) == TIG_OK;
+        TigVideoBufferData data = { 0 };
+        if (original) tig_video_buffer_data(video_buffer, &data);
+        bool native = slide_ui_load_native(slide, bmp_path, data.width, data.height);
+        if (native || original) {
             if (!native) {
                 // Put image into window.
                 blit_info.type = TIG_WINDOW_BLIT_VIDEO_BUFFER_TO_WINDOW;
@@ -290,8 +336,8 @@ bool slide_ui_do_slide(tig_window_handle_t window_handle, int slide)
                 blit_info.dst_rect = &rect;
                 blit_info.dst_window_handle = window_handle;
                 tig_window_blit(&blit_info);
-                tig_video_buffer_destroy(video_buffer);
             }
+            if (original) tig_video_buffer_destroy(video_buffer);
 
             // Refresh screen.
             sub_51E850(window_handle);

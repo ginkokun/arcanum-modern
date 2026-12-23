@@ -105,7 +105,12 @@ blocking movie backend. It verifies fallback, toggling, and the persisted
 decision before the movie's first request. The stills check runs the production
 slide and world map paths the same way: each switch by itself, the master,
 another module, damaged, oversized and wrongly shaped files, and the position of
-a map point under its marker. The movie check runs the production
+a map point under its marker. Slide and credit replacements must match the original
+aspect exactly. A bounded PNG header check precedes decoding (4096 pixels per
+axis, at most 64 MiB encoded); credits retain at most 64 MiB of logical RGBA
+replacement pixels across all pages, falling back page by page once the budget
+is exhausted. This excludes original pages, temporary decode data, allocator
+and GPU overhead; it is not a measured Deck memory bound. The movie check runs the production
 movie path, pinned FFmpeg and software SDL on generated Bink. Its deadline
 tests hold real blocking I/O in a synthetic worker and verify that the
 original starts before that I/O resumes, including a late-result cleanup
