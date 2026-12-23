@@ -208,8 +208,7 @@ static int avcodec_receive_frame(AVCodecContext* c,AVFrame* f){
   return 0;
 }
 typedef struct {int n;} MovieFile;
-static bool movie_file_is_replacement(const char* path){return false;}
-static MovieFile* movie_file_open(const char* path,int track,SDL_Renderer* r){return NULL;}
+static MovieFile* movie_file_take(void){return NULL;}
 static AVFormatContext* movie_file_format(MovieFile* f){return NULL;}
 static int movie_file_read(MovieFile* f,AVPacket* p){return AVERROR(EIO);}
 static void movie_file_close(MovieFile* f){}

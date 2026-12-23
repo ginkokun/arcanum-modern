@@ -58,7 +58,8 @@ static const char* hang_lookup;
 static const char* slow_open;
 static Uint32 slow_ms;
 static Sint64 texture_limit;
-static int shown_width, shown_height, pictures, sounds, extractions, gsound_locks;
+static bool original_missing, skip_movie;
+static int shown_width, shown_height, pictures, sounds, extractions, gsound_locks, silences;
 
 static bool in(const char* path, const char* part)
 {
@@ -67,7 +68,7 @@ static bool in(const char* path, const char* part)
 
 static int test_open(AVFormatContext** format, const char* path, const AVInputFormat* input, AVDictionary** options)
 {
-    if (movie_file_is_replacement(path)) {
+    if (in(path, MODERN_MOVIE_DIR)) {
         assert(SDL_GetCurrentThreadID() != main_thread);
         SDL_AddAtomicInt(&replacement_opens, 1);
         if (in(path, hang_open)) {
@@ -127,7 +128,7 @@ static bool test_extract(const char* path, char* physical)
     assert(strcmp(path, "movies\\test.bik") == 0);
     strcpy(physical, "original.bik");
     extractions++;
-    return true;
+    return !original_missing;
 }
 
 void tig_movie_set_player(int (*function)(const char*, TigMovieFlags, int)) { player = function; }
@@ -179,12 +180,16 @@ bool mes_search(mes_file_handle_t handle, MesFileEntry* entry)
     (void)entry;
     return false;
 }
-void gsound_lock(void) { assert(gsound_locks++ == 0); }
+void gsound_lock(void)
+{
+    assert(gsound_locks++ == 0);
+    silences++;
+}
 void gsound_unlock(void) { assert(--gsound_locks == 0); }
 bool modern_tutorial_skip_movie(const char* path)
 {
     (void)path;
-    return false;
+    return skip_movie;
 }
 void modern_ui_gamepad_barrier(void) { }
 
@@ -292,7 +297,7 @@ static void screen(int width, int height)
 /* Shows the movie once and returns how long it took, in milliseconds. */
 static Uint64 play(void)
 {
-    shown_width = shown_height = pictures = sounds = extractions = 0;
+    shown_width = shown_height = pictures = sounds = extractions = silences = 0;
     SDL_SetAtomicInt(&replacement_opens, 0);
     Uint64 start = SDL_GetTicks();
     gmovie_play_path("movies\\test.bik", GAME_MOVIE_NO_FINAL_FLIP, 0);
@@ -325,6 +330,22 @@ static void check_choice(void)
     assert(modern_media_set(false));
     EXPECT_ORIGINAL(0);
     assert(modern_media_set(true));
+    reset();
+
+    /* A missing original leaves the game's sound alone; a replacement plays. */
+    original_missing = true;
+    play();
+    assert(pictures == 0 && silences == 0);
+    add(v800, false, SOUND);
+    play();
+    assert(pictures == 2 && silences == 1 && extractions == 0);
+    original_missing = false;
+
+    /* A replacement prepared for a skipped movie is closed. */
+    skip_movie = true;
+    play();
+    assert(pictures == 0 && SDL_GetAtomicInt(&still_open) == 0);
+    skip_movie = false;
 
     /* The smallest file that fills the screen, following a resized window. */
     add(v1080, false, SOUND);
@@ -416,10 +437,13 @@ static void expect_timeout(void)
 static void check_time_limit(void)
 {
     screen(1280, 800);
-    for (int lookup = 0; lookup < 2; lookup++) {
+    for (int lookup = 0; lookup < 3; lookup++) {
         reset();
-        add(v800, false, SOUND);
-        add(loose, false, SOUND);
+        /* The last round has no replacement at all. */
+        if (lookup < 2) {
+            add(v800, false, SOUND);
+            add(loose, false, SOUND);
+        }
         if (lookup) {
             hang_lookup = "/800/";
         } else {
@@ -431,7 +455,11 @@ static void check_time_limit(void)
         SDL_SignalSemaphore(release);
         wait_for_worker();
         hang_lookup = hang_open = NULL;
-        EXPECT(v800, 1);
+        if (lookup < 2) {
+            EXPECT(v800, 1);
+        } else {
+            EXPECT_ORIGINAL(0);
+        }
     }
 
     /* All files share the limit: neither of these is too slow by itself. */
@@ -444,6 +472,29 @@ static void check_time_limit(void)
     wait_for_worker();
     slow_ms = 300;
     EXPECT(v1080, 2);
+}
+
+/* The worker ends at once when there are no files. */
+static void check_short_workers(void)
+{
+    reset();
+    for (int i = 0; i < 20000; i++) {
+        assert(!movie_file_prepare(MODERN_MOVIE_DIR "test.bik", 0));
+    }
+}
+
+/* The player quits while a file still hangs, and the disk answers later. */
+static void check_quit(void)
+{
+    reset();
+    add(v800, false, SOUND);
+    hang_open = "/800/";
+    expect_timeout();
+    SDL_DestroyRenderer(window_renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    SDL_SignalSemaphore(release);
+    wait_for_worker();
 }
 
 int main(void)
@@ -473,12 +524,11 @@ int main(void)
     check_choice();
     check_damage();
     check_time_limit();
+    check_short_workers();
+    check_quit();
 
     reset();
     SDL_DestroySemaphore(release);
-    SDL_DestroyRenderer(window_renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
     puts("PASS: movie size choice, damaged files, shared time limit and fallback");
     return 0;
 }

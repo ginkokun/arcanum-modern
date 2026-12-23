@@ -80,7 +80,6 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
     unsigned int movie_flags;
 
     // Presentation-only replacements live outside the campaign data and map cache.
-    // The movie player looks for the file, so a slow disk cannot hold up the game.
     char replacement[TIG_MAX_PATH] = {0};
     if (modern_media_enabled() && SDL_strncasecmp(path, "movies\\", 7) == 0) {
         const char* filename = path + 7;
@@ -88,7 +87,8 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
         if (length > 4 && SDL_strcasecmp(filename + length - 4, ".bik") == 0
             && !SDL_strchr(filename, '/') && !SDL_strchr(filename, '\\')) {
             int written = SDL_snprintf(replacement, sizeof(replacement), MODERN_MOVIE_DIR "%s", filename);
-            if (written < 0 || (size_t)written >= sizeof(replacement)) {
+            if (written < 0 || (size_t)written >= sizeof(replacement)
+                || !movie_file_prepare(replacement, sound_track)) {
                 replacement[0] = '\0';
             }
         }

@@ -304,7 +304,8 @@ replacements by default.
 Replacement cinematics keep their original `.bik` filename in
 `modern-ui/hd-movies/`. To offer several sizes, use its `800`, `1080` and `1440`
 folders: the game plays the smallest one that fills the screen, or the largest
-available. A damaged file, or one not ready within two seconds, is skipped.
+available. If none can start, it uses the file directly in `hd-movies`, then the
+original. The original also plays if no replacement is ready within two seconds.
 
 **Text size** adjusts the HUD, dialogues, descriptions and journal.
 **Button text** scales labels separately. Both range from 75% to 150%

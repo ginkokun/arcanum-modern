@@ -251,17 +251,23 @@ static int movie_read(Movie* movie)
 
 static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
 {
-    if (modern_tutorial_skip_movie(path)) return TIG_OK;
+    MovieFile* file = movie_file_take();
+    if (modern_tutorial_skip_movie(path)) {
+        movie_file_close(file);
+        return TIG_OK;
+    }
     movie_quit = false;
     Movie movie = {0};
     movie.video_index = movie.audio_index = -1;
     movie.ignore_keys = (flags & TIG_MOVIE_IGNORE_KEYBOARD) != 0;
-    if (!path || tig_video_renderer_get(&movie.renderer) != TIG_OK) return TIG_ERR_INVALID_PARAM;
+    if (!path || tig_video_renderer_get(&movie.renderer) != TIG_OK) {
+        movie_file_close(file);
+        return TIG_ERR_INVALID_PARAM;
+    }
     int result = TIG_ERR_IO;
-    if (movie_file_is_replacement(path)) {
-        movie.file = movie_file_open(path, sound_track, movie.renderer);
-        if (!movie.file) return TIG_ERR_IO;
-        movie.format = movie_file_format(movie.file);
+    if (file) {
+        movie.file = file;
+        movie.format = movie_file_format(file);
     } else {
         if (avformat_open_input(&movie.format, path, NULL, NULL) < 0) goto cleanup;
         if (avformat_find_stream_info(movie.format, NULL) < 0) goto cleanup;

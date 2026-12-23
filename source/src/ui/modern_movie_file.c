@@ -35,12 +35,10 @@ struct MovieFile {
 // A system call that hangs cannot be cancelled. Keep one worker at most, so a
 // dead disk costs the wait once and later movies go straight to the original.
 static SDL_AtomicInt movie_file_busy;
+static MovieFile* movie_file_prepared;
 
-bool movie_file_is_replacement(const char* path)
-{
-    return SDL_strncmp(path, MODERN_MOVIE_DIR, sizeof(MODERN_MOVIE_DIR) - 1) == 0;
-}
-
+// An abandoned worker may outlive SDL_Quit, so it must not reach the SDL clock
+// or log: check `abandoned` first, and log only when not interrupted.
 static int movie_file_interrupted(void* context)
 {
     MovieFile* file = context;
@@ -59,22 +57,27 @@ static void movie_file_clear(MovieFile* file)
 
 void movie_file_close(MovieFile* file)
 {
+    if (file == NULL) {
+        return;
+    }
     movie_file_clear(file);
     SDL_DestroyCondition(file->signal);
     SDL_DestroyMutex(file->lock);
     SDL_free(file);
 }
 
+// The first picture stream and the last matching sound stream, as in the player.
 static AVStream* movie_file_stream(MovieFile* file, enum AVMediaType type)
 {
+    AVStream* found = NULL;
     for (unsigned i = 0; i < file->format->nb_streams; i++) {
         AVStream* stream = file->format->streams[i];
         if (stream->codecpar->codec_type == type
-            && (type == AVMEDIA_TYPE_VIDEO || stream->id == file->sound_track)) {
-            return stream;
+            && (type == AVMEDIA_TYPE_VIDEO ? found == NULL : stream->id == file->sound_track)) {
+            found = stream;
         }
     }
-    return NULL;
+    return found;
 }
 
 // Opens the file and checks its header. Returns why it is unusable, or NULL.
@@ -239,12 +242,16 @@ static int SDLCALL movie_file_worker(void* context)
     return 0;
 }
 
-MovieFile* movie_file_open(const char* path, int sound_track, SDL_Renderer* renderer)
+bool movie_file_prepare(const char* path, int sound_track)
 {
+    SDL_Renderer* renderer;
+    if (tig_video_renderer_get(&renderer) != TIG_OK) {
+        return false;
+    }
     Uint64 deadline = SDL_GetTicksNS() + 2 * SDL_NS_PER_SECOND;
     if (!SDL_CompareAndSwapAtomicInt(&movie_file_busy, 0, 1)) {
         SDL_Log("Replacement movie skipped: an earlier file is still blocked");
-        return NULL;
+        return false;
     }
 
     MovieFile* file = SDL_calloc(1, sizeof(*file));
@@ -264,19 +271,24 @@ MovieFile* movie_file_open(const char* path, int sound_track, SDL_Renderer* rend
         file->lock = SDL_CreateMutex();
         file->signal = SDL_CreateCondition();
         if (file->lock != NULL && file->signal != NULL) {
+            // Hold the lock until the wait below. SDL_DetachThread still uses
+            // the thread after marking it detached, and a worker that ended in
+            // between would have freed it. The worker needs the lock to end.
+            // SDL_CreateThread waits for the thread to start, not for files.
+            SDL_LockMutex(file->lock);
             thread = SDL_CreateThread(movie_file_worker, "movie-file", file);
+            if (thread == NULL) {
+                SDL_UnlockMutex(file->lock);
+            }
         }
     }
     if (thread == NULL) {
-        if (file != NULL) {
-            movie_file_close(file);
-        }
+        movie_file_close(file);
         SDL_SetAtomicInt(&movie_file_busy, 0);
-        return NULL;
+        return false;
     }
     SDL_DetachThread(thread);
 
-    SDL_LockMutex(file->lock);
     for (Uint64 now = SDL_GetTicksNS(); !file->finished && now < deadline; now = SDL_GetTicksNS()) {
         SDL_WaitConditionTimeout(file->signal, file->lock, (Sint32)SDL_NS_TO_MS(deadline - now) + 1);
     }
@@ -288,13 +300,22 @@ MovieFile* movie_file_open(const char* path, int sound_track, SDL_Renderer* rend
 
     if (!finished) {
         SDL_Log("Replacement movie skipped: not ready within two seconds");
-        return NULL;
+        return false;
     }
     if (!file->usable) {
         movie_file_close(file);
-        return NULL;
+        return false;
     }
     file->deadline = 0;
+    movie_file_close(movie_file_prepared);
+    movie_file_prepared = file;
+    return true;
+}
+
+MovieFile* movie_file_take(void)
+{
+    MovieFile* file = movie_file_prepared;
+    movie_file_prepared = NULL;
     return file;
 }
 

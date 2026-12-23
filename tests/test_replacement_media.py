@@ -48,6 +48,7 @@ PROBE = r'''
 #include "game/gmovie.h"
 #include "game/mes.h"
 #include "ui/modern_media.h"
+#include "ui/modern_movie_file.h"
 bool mes_load(const char* name, int* handle){(void)name;(void)handle;return false;}
 bool mes_search(int handle, MesFileEntry* entry){(void)handle;(void)entry;return false;}
 void mes_unload(int handle){(void)handle;}
@@ -61,6 +62,7 @@ bool SDL_GetPathInfo(const char* name, SDL_PathInfo* info){
 }
 bool SDL_RenamePath(const char* a,const char* b){return !refuse_rename && rename(a,b)==0;}
 uint64_t SDL_GetPerformanceCounter(void){return 1234;}
+bool movie_file_prepare(const char* path,int track){SDL_PathInfo info;assert(!locks && track==3);return SDL_GetPathInfo(path,&info);}
 void gsound_lock(void){assert(locks++==0);}
 void gsound_unlock(void){assert(--locks==0);}
 bool tig_file_extract(const char* name,char* path){
