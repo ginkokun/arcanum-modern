@@ -20,13 +20,15 @@ maps. Listing one requires established distribution rights.
   stop with the game; maps continue when they are next prepared.
 - An unanswered or declined offer returns at the next start. **Skip and don’t
   ask again** ends it for the parts shown in that window.
-- After a preset is installed, a larger screen is offered its own preset once.
+- After a preset is installed, a larger screen is offered its own preset once. A
+  size published after that is listed only in the options.
 
 An agreed download that was interrupted continues at the next start without
 asking. If it no longer fits on the disk, the offer returns with the missing
-amount. A movie that is damaged at its source ends the agreement, so it is not
-downloaded again at every start; ask for it again here or in the options. A failed part shows
-its reason and **Try again**.
+amount; choosing another size or refusing deletes what was received of it. A
+movie that is damaged at its source ends the agreement, so it is not downloaded
+again at every start; ask for it again here or in the options. A failed part
+shows its reason and **Try again**.
 
 Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 `SkipHdOffer`, and `HdMoviesOffered`, a bit mask of presets already suggested.
@@ -56,6 +58,7 @@ work. The game starts it and reads the files above.
 ArcanumModern/hd/hd-media-helper status --game "$PWD" --refresh --json
 ArcanumModern/hd/hd-media-helper install --game "$PWD" --preset 800
 ArcanumModern/hd/hd-media-helper remove --game "$PWD" --preset 800
+ArcanumModern/hd/hd-media-helper remove --game "$PWD" --unfinished
 ```
 
 `--help` lists every option. On Windows, redirect or pipe the output to read it.

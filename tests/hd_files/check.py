@@ -5,6 +5,7 @@ check.py PROBE HELPER [--captures DIR] [--interface TSV]. Nothing here needs gam
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import http.server
 import json
 import os
@@ -262,6 +263,45 @@ class HdFiles(unittest.TestCase):
         self.agree_to('800', '1080')
         self.run_dialog('expect:preset=800', 'expect:start=1', 'click:start', PROBE_MAPS_READY=1)
         self.assert_installed('800')
+
+    def half_finish_1080(self):
+        """One movie is installed, the other one has started, and the disk is now full."""
+        self.set_free(20_000_000_000)
+        self.run_dialog('click:maps', 'click:more', 'click:start')
+        state, name = self.game/'modern-ui/hd-media', MOVIES[1]
+        (self.game/'modern-ui/hd-movies/1080'/name).unlink()
+        data = movie('1080', name)
+        (state/f'{hashlib.sha256(data).hexdigest()}.part').write_bytes(data[:100_000])
+        (state/'wanted').write_text('1080\n')
+        self.set_free(1_000_000)
+
+    def test_giving_up_an_unfinished_size_frees_its_space(self):
+        self.half_finish_1080()
+        self.run_dialog('expect:preset=1080', 'click:skip', PROBE_MAPS_READY=1)
+        self.assertEqual(self.installed(), set())
+        self.assertFalse(list((self.game/'modern-ui/hd-media').glob('*.part')))
+
+    def test_replacing_an_unfinished_size_counts_the_space_it_frees(self):
+        self.half_finish_1080()
+        need = sum(len(movie('800', n)) for n in MOVIES)
+        freed = len(movie('1080', MOVIES[0]))+100_000
+        self.assertGreater(freed, need)
+        # Alone too little, but enough once the unfinished size is gone.
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        room = (64 << 20)+need
+        helper.write_text(f'#!/bin/sh\n[ -d modern-ui/hd-movies/1080 ] && [ "$1" = status ] && free={room-freed} || free={room}\n'
+                          f'exec "{options.helper}" "$@" --assume-free $free\n')
+        helper.chmod(0o755)
+        self.run_dialog('expect:start=0', 'click:less', 'expect:start=1', 'click:start', PROBE_MAPS_READY=1)
+        self.assert_installed('800')
+        self.assertFalse(list((self.game/'modern-ui/hd-media').glob('*.part')))
+
+    def test_an_unfinished_size_can_be_deleted_when_it_does_not_fit(self):
+        self.half_finish_1080()
+        self.run_dialog('wait:idle', self.shot('15-manage-unfinished'), 'click:1080', 'expect:confirm=1080', 'click:1080',
+                        'wait:idle', 'key:esc', manage=True)
+        self.assertEqual(self.installed(), set())
+        self.assertFalse(list((self.game/'modern-ui/hd-media').glob('*.part')))
 
     def test_maps_leave_room_for_a_resumed_download(self):
         self.agree_to('1440')

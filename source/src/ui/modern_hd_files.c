@@ -116,7 +116,7 @@ Uint64 modern_hd_space_missing(const ModernHdFiles* files, Uint64 needed)
     return needed > files->free_bytes ? needed - files->free_bytes : 0;
 }
 
-static SDL_Process* hd_helper(const char* command, const char* option, const char* value, bool output, bool input)
+static SDL_Process* hd_helper(const char* command, const char* option, const char* value, bool instead, bool output, bool input)
 {
     SDL_PathInfo info;
     if (!SDL_GetPathInfo(HD_HELPER, &info) || info.type != SDL_PATHTYPE_FILE) return NULL;
@@ -126,11 +126,12 @@ static SDL_Process* hd_helper(const char* command, const char* option, const cha
         SDL_free(game);
         return NULL;
     }
-    const char* args[8] = { path, command, "--game", game };
+    const char* args[9] = { path, command, "--game", game };
     int count = 4;
     if (input) args[count++] = "--watch-stdin";
     if (option) args[count++] = option;
     if (option && value) args[count++] = value;
+    if (instead) args[count++] = "--unfinished";
     SDL_PropertiesID properties = SDL_CreateProperties();
     SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
     SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, input ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
@@ -146,7 +147,7 @@ static SDL_Process* hd_helper(const char* command, const char* option, const cha
 
 SDL_Process* modern_hd_status_start(bool refresh)
 {
-    return hd_helper("status", refresh ? "--refresh" : NULL, NULL, true, false);
+    return hd_helper("status", refresh ? "--refresh" : NULL, NULL, false, true, false);
 }
 
 bool modern_hd_status_finish(SDL_Process* process, ModernHdFiles* files)
@@ -162,7 +163,7 @@ bool modern_hd_status_finish(SDL_Process* process, ModernHdFiles* files)
 
 SDL_Process* modern_hd_remove_start(int preset)
 {
-    return hd_helper("remove", "--preset", modern_hd_preset_name(preset), false, false);
+    return hd_helper("remove", "--preset", modern_hd_preset_name(preset), false, false, false);
 }
 
 bool modern_hd_agreed(void)
@@ -171,9 +172,9 @@ bool modern_hd_agreed(void)
     return SDL_GetPathInfo(HD_WANTED, &info) && info.size > 1; /* more than its newline */
 }
 
-void modern_hd_disagree(void)
+SDL_Process* modern_hd_disagree_start(void)
 {
-    SDL_RemovePath(HD_WANTED);
+    return hd_helper("remove", "--unfinished", NULL, false, false, false);
 }
 
 void modern_hd_download_stop(void)
@@ -187,16 +188,26 @@ void modern_hd_download_stop(void)
     SDL_zero(hd_download);
 }
 
-bool modern_hd_download_start(int preset)
+static bool hd_download_start(int preset, bool instead)
 {
     modern_hd_download_stop();
     SDL_RemovePath(HD_PROGRESS);
     hd_download.process = hd_helper("install", preset >= 0 ? "--preset" : NULL,
-        preset >= 0 ? modern_hd_preset_name(preset) : NULL, false, true);
+        preset >= 0 ? modern_hd_preset_name(preset) : NULL, instead, false, true);
     hd_download.shown.state = hd_download.process ? MODERN_HD_JOB_RUNNING : MODERN_HD_JOB_FAILED;
     hd_download.shown.code = hd_download.process ? 0 : -1;
     hd_download.shown.preset = hd_download.rate_preset = -1;
     return hd_download.process != NULL;
+}
+
+bool modern_hd_download_start(int preset)
+{
+    return hd_download_start(preset, false);
+}
+
+bool modern_hd_download_instead(int preset)
+{
+    return hd_download_start(preset, true);
 }
 
 static void hd_download_progress(void)

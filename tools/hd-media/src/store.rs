@@ -52,7 +52,7 @@ pub struct Preset {
     pub bytes: u64,
     /// Still to download, after installed files and partial ones.
     pub needed: u64,
-    /// Bytes this helper installed and may delete.
+    /// Bytes this helper installed or started, and may delete.
     pub removable: u64,
 }
 
@@ -223,9 +223,12 @@ impl Store {
         if self.settled(item, installed) {
             return 0;
         }
-        let have = fs::metadata(self.partial(item)).map_or(0, |m| m.len());
         // A complete partial still has to be checked and moved.
-        item.bytes.saturating_sub(have).max(1)
+        item.bytes.saturating_sub(self.partial_bytes(item)).max(1)
+    }
+
+    fn partial_bytes(&self, item: &Item) -> u64 {
+        fs::metadata(self.partial(item)).map_or(0, |m| m.len())
     }
 
     pub fn presets(&self, manifest: Option<&Manifest>) -> Vec<Preset> {
@@ -243,6 +246,7 @@ impl Store {
                         .of(name)
                         .filter(|i| self.target(i).is_file())
                         .map(|i| i.bytes)
+                        .chain(list.of(name).map(|i| self.partial_bytes(i)))
                         .sum(),
                 }
             })

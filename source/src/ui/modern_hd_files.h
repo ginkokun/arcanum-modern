@@ -69,10 +69,12 @@ SDL_Process* modern_hd_remove_start(int preset);
 
 /* True when presets the player agreed to may still be waiting. */
 bool modern_hd_agreed(void);
-/* Ends that agreement. Partial files stay until a preset is removed. */
-void modern_hd_disagree(void);
+/* Removes those presets with everything received for them. */
+SDL_Process* modern_hd_disagree_start(void);
 /* preset -1 continues everything the player already agreed to. */
 bool modern_hd_download_start(int preset);
+/* The same, but instead of what is unfinished: that is removed first. */
+bool modern_hd_download_instead(int preset);
 const ModernHdDownload* modern_hd_download_poll(void);
 void modern_hd_download_stop(void);
 

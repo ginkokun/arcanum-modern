@@ -107,6 +107,24 @@ static Uint64 hd_need_missing(const HdDialog* d, Uint64 need, int except)
     return need ? modern_hd_space_missing(&d->files, need + hd_reserved(d, except)) : 0;
 }
 
+/* The offer replaces an unfinished preset, which gives its space back. */
+static Uint64 hd_offer_missing(const HdDialog* d, Uint64 need)
+{
+    Uint64 missing = hd_need_missing(d, need, -1), freed = 0;
+    for (int i = 0; d->take_movies && i < MODERN_HD_PRESETS; i++) {
+        if (i != d->preset && d->files.presets[i].wanted) freed += d->files.presets[i].removable;
+    }
+    return missing > freed ? missing - freed : 0;
+}
+
+/* The row deletes what is complete, and what cannot be completed now. */
+static bool hd_row_deletes(const HdDialog* d, int i)
+{
+    const ModernHdPreset* preset = &d->files.presets[i];
+    return preset->removable
+        && (modern_hd_preset_ready(preset) || d->files.source != MODERN_HD_SOURCE_READY || hd_need_missing(d, preset->needed, i));
+}
+
 static const char* hd_failure(int code)
 {
     switch (code) {
@@ -235,7 +253,7 @@ static const char* hd_missing(char* text, size_t capacity, Uint64 missing)
 static float hd_draw_offer(HdDialog* d, float x, float y, float w)
 {
     char size[32], other[32], text[256];
-    Uint64 need = hd_offer_need(d), missing = hd_need_missing(d, need, -1);
+    Uint64 need = hd_offer_need(d), missing = hd_offer_missing(d, need);
     if (missing) {
         SDL_snprintf(text, sizeof(text), tr("Il manque %s. Décochez un élément ou libérez de l’espace.", "%s more space is needed. Clear a box or free some space."), hd_size(size, sizeof(size), missing));
         y = hd_text(x, y, w, 0, text_line_height(), text, UI_RED) + 12;
@@ -389,11 +407,8 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
             fits = "";
             SDL_snprintf(label, sizeof(label), tr("Annuler : %d %%", "Cancel %d%%"),
                 download->preset == i && download->total ? (int)((double)download->done * 100 / (double)download->total) : 0);
-        } else if (ready && preset->removable) {
-            SDL_snprintf(label, sizeof(label), d->confirm == i ? tr("Supprimer %s ?", "Delete %s?") : tr("Supprimer : %s", "Delete %s"),
-                hd_size(size, sizeof(size), preset->removable));
         } else if (ready) {
-            available = false; /* The player's own files are left alone. */
+            available = available && preset->removable; /* The player's own files are left alone. */
         } else {
             if (d->files.source == MODERN_HD_SOURCE_NONE)
                 available = false;
@@ -406,6 +421,11 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
             } else if (download->state == MODERN_HD_JOB_FAILED && preset->wanted)
                 state = hd_failure(download->code);
             SDL_snprintf(label, sizeof(label), tr("Télécharger : %s", "Download %s"), hd_size(size, sizeof(size), preset->needed));
+        }
+        if (!running && hd_row_deletes(d, i)) {
+            available = !busy;
+            SDL_snprintf(label, sizeof(label), d->confirm == i ? tr("Supprimer %s ?", "Delete %s?") : tr("Supprimer : %s", "Delete %s"),
+                hd_size(size, sizeof(size), preset->removable));
         }
         SDL_snprintf(name, sizeof(name), tr("Vidéos %s", "Movies %s"), modern_hd_preset_name(i));
         SDL_snprintf(text, sizeof(text), "%s%s%s", state, *fits ? "  ·  " : "", fits);
@@ -570,8 +590,17 @@ static void hd_poll(HdDialog* d)
     ModernHdJobState state = modern_hd_download_poll()->state;
     if (state != d->seen_download && !d->task) {
         d->seen_download = state;
-        if (d->screen == HD_MANAGE || (d->movie_job && state == MODERN_HD_JOB_FAILED)) hd_refresh(d);
+        if (d->screen != HD_PROGRESS || (d->movie_job && state == MODERN_HD_JOB_FAILED)) hd_refresh(d);
     }
+}
+
+static void hd_abandon_status(HdDialog* d)
+{
+    if (!d->task || d->task_removes) return;
+    SDL_KillProcess(d->task, true);
+    SDL_WaitProcess(d->task, true, NULL);
+    SDL_DestroyProcess(d->task);
+    d->task = NULL;
 }
 
 /* Returns true when the dialog is finished. */
@@ -605,10 +634,7 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
         d->screen = HD_PROGRESS;
         d->selected = HD_PLAY;
         d->movie_job = d->take_movies;
-        if (d->take_movies) {
-            modern_hd_disagree(); /* this choice replaces one that stopped fitting */
-            modern_hd_download_start(d->preset);
-        }
+        if (d->take_movies) modern_hd_download_instead(d->preset); /* of one that stopped fitting */
         if (d->take_maps) hd_maps_start(d, executable);
         return false;
     case HD_RETRY:
@@ -621,7 +647,13 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
         if (d->maps_offered) skip_map_generation = true;
         if (d->movies_offered) {
             skip_hd_offer = true;
-            modern_hd_disagree();
+            if (modern_hd_agreed()) {
+                hd_abandon_status(d);
+                for (int i = 0; i < MODERN_HD_PRESETS; i++)
+                    d->files.presets[i].wanted = false;
+                d->task = modern_hd_disagree_start();
+                d->task_removes = d->task != NULL;
+            }
         }
         save_settings();
         return true;
@@ -640,7 +672,7 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
     ModernHdPreset* row = &d->files.presets[preset];
     const ModernHdDownload* download = modern_hd_download_poll();
     bool running = download->state == MODERN_HD_JOB_RUNNING && (download->preset == preset || (download->preset < 0 && row->wanted));
-    if (!running && !modern_hd_preset_ready(row)) {
+    if (!running && !hd_row_deletes(d, preset)) {
         row->wanted = true;
         modern_hd_download_start(preset);
         d->seen_download = MODERN_HD_JOB_RUNNING;
@@ -822,14 +854,11 @@ static bool hd_dialog(HdDialog* d, const char* executable)
     }
     bool ran_maps = d->map_job;
     hd_maps_stop(d);
+    hd_abandon_status(d);
     if (d->task) {
-        /* A status request may be abandoned. A removal finishes by itself if
-         * the game is closing; otherwise the other downloads wait for it. */
-        if (!d->task_removes) {
-            SDL_KillProcess(d->task, true);
-            SDL_WaitProcess(d->task, true, NULL);
-        } else if (proceed && hd_wait(d->task, 60000, tr("Suppression…", "Deleting…")))
-            hd_resume_others(d);
+        /* A removal finishes by itself if the game is closing; otherwise the
+         * other downloads wait for it. */
+        if (proceed && hd_wait(d->task, 60000, tr("Suppression…", "Deleting…"))) hd_resume_others(d);
         SDL_DestroyProcess(d->task);
         d->task = NULL;
     }

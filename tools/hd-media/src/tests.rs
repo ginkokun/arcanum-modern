@@ -476,3 +476,27 @@ fn removal_frees_space_before_it_needs_any() {
     assert!(store.remove("800").is_err());
     assert!(!f.at("hd-movies/800").exists());
 }
+
+#[test]
+fn an_unfinished_preset_can_be_replaced_or_dropped_with_its_files() {
+    for replace in [true, false] {
+        let f = Fixture::new();
+        // One movie of 800 is installed and the other one has started.
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        fs::remove_file(f.at("hd-movies/800/50000.bik")).unwrap();
+        let part = format!("hd-media/{}.part", sha(&movie(1, 700_000)));
+        fs::write(f.at(&part), [0; 1000]).unwrap();
+        let store = crate::store::Store::new(&f.game).unwrap();
+        store.want(&["800"]).unwrap();
+        let list = store.presets(store.cached().as_ref());
+        assert_eq!((list[0].needed, list[0].removable), (699_000, 41_000));
+        if replace {
+            assert_eq!(f.run(&["install", "--preset", "1080", "--unfinished"]), 0);
+            f.assert_installed("1080");
+        } else {
+            assert_eq!(f.run(&["remove", "--unfinished"]), 0);
+        }
+        assert!(!f.at("hd-movies/800").exists() && f.parts() == 0);
+        assert!(store.wanted().is_empty());
+    }
+}

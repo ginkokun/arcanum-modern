@@ -37,6 +37,8 @@ Commands:
 
 Options:
   --preset NAME      800, 1080 or 1440; repeat for several
+  --unfinished       install: drop other presets agreed to and not finished,
+                     with their files; remove: all such presets
   --source PLACE     absolute folder or localhost address
                      (default: ARCANUM_HD_MEDIA_SOURCE, then the project list)
   --refresh          status: read the file list from the source again
@@ -54,6 +56,7 @@ pub struct Args {
     game: Option<PathBuf>,
     presets: Vec<&'static str>,
     source: Option<String>,
+    unfinished: bool,
     refresh: bool,
     json: bool,
     watch: bool,
@@ -86,6 +89,7 @@ impl Args {
                 }
                 "--source" => result.source = Some(value()?),
                 "--assume-free" => result.assume_free = Some(value()?.parse()?),
+                "--unfinished" => result.unfinished = true,
                 "--refresh" => result.refresh = true,
                 "--json" => result.json = true,
                 "--watch-stdin" => result.watch = true,
@@ -95,8 +99,8 @@ impl Args {
         }
         ensure!(result.game.is_some(), "--game is required");
         ensure!(
-            result.command != "remove" || !result.presets.is_empty(),
-            "remove needs --preset"
+            result.command != "remove" || result.unfinished || !result.presets.is_empty(),
+            "remove needs --preset or --unfinished"
         );
         Ok(Some(result))
     }
@@ -238,12 +242,18 @@ pub fn run(args: &Args) -> Result<u8> {
         eprintln!("another download is running");
         return Ok(BUSY);
     };
-    if args.command == "remove" {
-        for preset in &args.presets {
-            let freed = store.remove(preset)?;
-            store.log(format!("removed {preset} {freed}"));
-            println!("removed {preset} {freed}");
-        }
+    let removing = args.command == "remove";
+    let mut dropped = if removing { args.presets.clone() } else { Vec::new() };
+    if args.unfinished {
+        dropped.extend(store.wanted());
+        dropped.retain(|p| removing || !args.presets.contains(p));
+    }
+    for preset in dropped {
+        let freed = store.remove(preset)?;
+        store.log(format!("removed {preset} {freed}"));
+        println!("removed {preset} {freed}");
+    }
+    if removing {
         return Ok(0);
     }
     let code = install(&store, &sources, args).unwrap_or_else(|e| {
