@@ -39,7 +39,14 @@ bool modern_media_movie_path(const char* path);
 enum {
     MODERN_MEDIA_MOVIE_MAX_WIDTH = 3840,
     MODERN_MEDIA_MOVIE_MAX_HEIGHT = 2160,
+    MODERN_MEDIA_MOVIE_PRESETS = 3,
 };
 bool modern_media_movie_size(int width, int height);
+/* Height presets in ascending order, each a folder beside the loose movies.
+ * Names only: like the movie lookup above, these never touch the disk. */
+const char* modern_media_movie_preset(unsigned preset);
+bool modern_media_movie_preset_path(const char* movie, unsigned preset, char* path, size_t capacity);
+/* Whether letterboxing this picture into the output needs no enlargement. */
+bool modern_media_movie_covers(int width, int height, int output_width, int output_height);
 
 #endif /* ARCANUM_UI_MODERN_MEDIA_H_ */
