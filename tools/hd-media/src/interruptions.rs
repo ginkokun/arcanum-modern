@@ -292,6 +292,28 @@ fn stop_twice(command: Command, player: Player) {
     }
 }
 
+/// No note fits, as on a full disk, so that a `.removed` file has to serve. The
+/// next command then has room and is stopped before each of its changes.
+fn stop_after_full_disk(command: Command, player: Player) {
+    for next in ["remove", "cancel", "install"] {
+        count(|step| {
+            let case = format!("{command:?} on a full disk, {player:?}, {next} {step}");
+            let game = Game::new(command);
+            FAIL_NOTE.set(Some((0, true)));
+            assert_ne!(game.start(command), Some(0));
+            FAIL_NOTE.set(None);
+            let marks = fs::read_dir(game.state("")).unwrap().flatten();
+            assert!(marks.into_iter().any(|e| e.file_name().to_string_lossy().ends_with(".removed")));
+            let theirs = game.act(player);
+            STOP_AFTER.set(Some(step));
+            let second = game.run(next);
+            STOP_AFTER.set(None);
+            game.check_end(theirs, &case);
+            second.is_none()
+        });
+    }
+}
+
 type Failure = &'static std::thread::LocalKey<std::cell::Cell<Option<(usize, bool)>>>;
 
 fn fail_everywhere(command: Command, (failure, player): (Failure, Player)) {
@@ -366,6 +388,14 @@ fn race_everywhere(command: Command, (data, deleted): (&'static [u8], bool)) {
             });
             assert!(raced || deleted, "{command:?} left no empty place");
         }
+    }
+}
+
+#[test]
+fn stopped_after_a_full_disk() {
+    let player = [Player::Nothing, Player::Puts(NEWER), Player::Puts(OLDER)];
+    for command in [Command::Remove, Command::Cancel] {
+        each(&player, stop_after_full_disk, command);
     }
 }
 

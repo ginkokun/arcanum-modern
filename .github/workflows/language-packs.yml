@@ -74,7 +74,7 @@ jobs:
         run: cargo test --locked --workspace --release -- --skip interruptions
       - name: Test interrupted HD movie changes
         run: cargo test --locked --release -p hd-media-helper interruptions
-      - name: Test HD movie files on FAT32 (Linux) and their refusal on exFAT and FAT32 (macOS)
+      - name: Test HD movie files on FAT32 (Linux), and on exFAT and FAT32 or their refusal (macOS)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -87,8 +87,8 @@ jobs:
             for format in exFAT 'MS-DOS FAT32'; do
               hdiutil create -quiet -size 100m -fs "$format" -volname HDTEST -ov "$image"
               hdiutil attach -quiet -nobrowse -mountpoint "$volume" "$image"
-              # macOS cannot move files safely there.
-              HD_TEST_ONLY_REPLACES=1 check without_safe_moves
+              # Depends on the driver; the test proves either answer.
+              HD_TEST_VOLUME=1 check this_drive_moves --nocapture
               hdiutil detach -quiet "$volume"
             done
           else

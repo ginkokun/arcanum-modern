@@ -52,14 +52,31 @@ impl Folder {
         anyhow::bail!("too many files beside {aside}")
     }
 
-    /// Fails on a drive where a move could replace a file. `file` is our own
-    /// and goes in any case.
-    pub fn check_moves(&self, file: &str) -> Result<()> {
-        let moved = format!("{file}.moved");
-        match self.receive(self, file, &moved) {
-            Ok(()) => self.forget(&moved),
-            Err(e) => self.forget(file).and(Err(e)),
+    /// Fails unless a move onto a taken name is seen to be refused. Both files
+    /// are our own. That a move onto a free name works proves nothing.
+    pub fn check_refusal(&self, file: &str, taken: &str) -> Result<()> {
+        let read = |name| -> Result<Vec<u8>> {
+            let mut data = Vec::new();
+            let mut file = self.read(name)?.with_context(|| format!("no file {name}"))?;
+            io::Read::read_to_end(&mut file, &mut data)?;
+            Ok(data)
+        };
+        let before = (read(file)?, read(taken)?);
+        match self.receive(self, file, taken) {
+            Ok(()) => {
+                // Only our own file was replaced, and this one goes back.
+                self.receive(self, taken, file)?;
+                return Err(Stop::UnsafeDrive.into());
+            }
+            Err(e) => {
+                let taken = |e: &io::Error| e.kind() == io::ErrorKind::AlreadyExists;
+                if !e.downcast_ref().is_some_and(taken) {
+                    return Err(e);
+                }
+            }
         }
+        anyhow::ensure!((read(file)?, read(taken)?) == before, Stop::UnsafeDrive);
+        Ok(())
     }
 
     /// Deletes a file of ours that `take` left here.
@@ -259,6 +276,13 @@ fn move_new(from_folder: &File, old: &str, to_folder: &File, new: &str) -> Resul
     let (from, to) = (from_folder.as_raw_fd(), to_folder.as_raw_fd());
     #[cfg(test)]
     before_move()?;
+    #[cfg(test)]
+    if IGNORES_NAMES.get() {
+        // SAFETY: as below.
+        let done = unsafe { libc::renameat(from, from_name.as_ptr(), to, to_name.as_ptr()) };
+        anyhow::ensure!(done == 0, io::Error::last_os_error());
+        return Ok(());
+    }
     // SAFETY: both folders are open and both names are NUL-terminated.
     let done = unsafe {
         #[cfg(target_os = "macos")]
@@ -284,7 +308,7 @@ fn move_new(from_folder: &File, old: &str, to_folder: &File, new: &str) -> Resul
         return Ok(());
     }
     let error = io::Error::last_os_error();
-    // macOS cannot do this on FAT and exFAT, nor Linux on some network drives.
+    // Depends on the driver, for example for FAT on macOS or network drives.
     // A link and a deletion, or a check and a plain rename, could each destroy
     // a file that somebody puts there in between, so there is no other way.
     if [libc::EINVAL, libc::ENOTSUP, libc::ENOSYS]
@@ -337,6 +361,8 @@ pub fn countdown(count: &'static std::thread::LocalKey<std::cell::Cell<Option<(u
 thread_local! {
     /// Stands in for a drive that can only replace files.
     pub static ONLY_REPLACES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Stands in for a drive that accepts the call and replaces files anyway.
+    pub static IGNORES_NAMES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(unix)]

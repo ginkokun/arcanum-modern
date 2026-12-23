@@ -72,8 +72,11 @@ fn slot(item: &Item, stage: &str) -> String {
 const UPDATING: &str = "updating";
 const REMOVING: &str = "removing";
 /// Our movie under this name, later emptied, says that its place is no longer
-/// ours. This works on a full disk, where `installed.json` may not fit.
-const REMOVED: &str = "removed";
+/// ours. This works on a full disk, where `installed.json` may not fit. The
+/// name has the movie's SHA-256, so that no other file is taken for it.
+fn mark(item: &Item) -> String {
+    slot(item, &format!("{}.removed", item.sha256))
+}
 
 /// A move that has begun, one per preset. It is on the disk before the change
 /// it describes and goes when `installed.json` tells the truth again. While it exists, nothing in the
@@ -118,6 +121,8 @@ pub struct Store {
     /// Replaces the disk's answer in tests and trials of a full disk.
     pub assume_free: Option<u64>,
     pub retry: Duration,
+    /// Seen by this process; a game folder may be on another drive next time.
+    moves_are_safe: std::cell::Cell<bool>,
     /// Lets a test change the game folder between a download and its use.
     #[cfg(test)]
     pub after_fetch: std::cell::Cell<Option<Box<dyn FnOnce()>>>,
@@ -187,6 +192,7 @@ impl Store {
             root,
             assume_free: None,
             retry: Duration::from_secs(1),
+            moves_are_safe: Default::default(),
             #[cfg(test)]
             after_fetch: Default::default(),
         })
@@ -298,11 +304,11 @@ impl Store {
     }
 
     fn disowned(&self, item: &Item) -> bool {
-        let mark = self.state.join(slot(item, REMOVED));
-        mark.symlink_metadata().is_ok_and(|m| {
+        let path = self.state.join(mark(item));
+        path.symlink_metadata().is_ok_and(|m| {
             // Not emptied yet, or somebody else's file. If it cannot be read,
             // the place is not claimed either.
-            let ours = || File::open(&mark).map_or(true, |mut f| has(&item.sha256)(&mut f).unwrap_or(true));
+            let ours = || File::open(&path).map_or(true, |mut f| has(&item.sha256)(&mut f).unwrap_or(true));
             m.is_file() && (m.len() == 0 || (m.len() == item.bytes && ours()))
         })
     }
@@ -390,47 +396,51 @@ impl Store {
             self.finish(&item.preset)?;
             return Ok(gone);
         }
-        let mark = slot(item, REMOVED);
+        let name = mark(item);
         for stage in [UPDATING, REMOVING] {
             let aside = slot(item, stage);
             if state.has_aside(&aside, &has(&item.sha256))? {
                 self.step();
-                state.mark(&aside, &mark, &has(&item.sha256))?;
+                state.mark(&aside, &name, &has(&item.sha256))?;
                 state.sync();
                 self.step();
-                state.empty(&mark)?;
+                state.empty(&name)?;
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    /// Records what the files left by `disown` say, and deletes them.
+    /// Records what the files left by `disown` say, and deletes them. Only the
+    /// record or the pending note leads to such a file.
     fn settle_removed(&self, state: &Folder, preset: &str) -> Result<()> {
-        let removed: Vec<_> = self.recorded().of(preset).filter(|i| self.disowned(i)).cloned().collect();
-        for item in &removed {
-            self.step();
-            let mark = slot(item, REMOVED);
-            let mut file = File::open(self.state.join(&mark))?;
-            if file.metadata()?.len() > 0 {
-                ensure!(has(&item.sha256)(&mut file)?, "not ours: {mark}");
-                drop(file); // Windows empties only a file that nobody has open.
-                state.empty(&mark)?;
-            }
-        }
-        if !removed.is_empty() {
-            let mut left = self.recorded();
-            left.files.retain(|i| !removed.contains(i));
-            self.write_record(&left)?;
-        }
-        // Also one that was recorded, but not deleted.
-        for entry in fs::read_dir(&self.state)?.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let mark = name.starts_with(&format!("{preset}-")) && name.ends_with(".removed");
-            if mark && entry.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+        let recorded = self.recorded();
+        // Recorded already, but not deleted. The note is needed again below.
+        if let Some(older) = self.pending(preset).and_then(|p| p.older) {
+            if !recorded.files.contains(&older) && self.disowned(&older) {
                 self.step();
-                state.forget(&name)?;
+                state.forget(&mark(&older))?;
             }
+        }
+        for item in recorded.of(preset).filter(|i| self.disowned(i)) {
+            self.step();
+            let name = mark(item);
+            let mut file = File::open(self.state.join(&name))?;
+            if file.metadata()?.len() > 0 {
+                ensure!(has(&item.sha256)(&mut file)?, "not ours: {name}");
+                drop(file); // Windows empties only a file that nobody has open.
+                state.empty(&name)?;
+            }
+            // Leads to the file once the record no longer does.
+            let older = Some(item.clone());
+            if self.pending(preset).is_none_or(|p| p.older != older) {
+                self.begin(preset, &Pending { newer: None, older })?;
+            }
+            let mut left = self.recorded();
+            left.files.retain(|i| i != item);
+            self.write_record(&left)?;
+            self.step();
+            state.forget(&name)?;
         }
         Ok(())
     }
@@ -745,6 +755,7 @@ impl Store {
             installed.files.retain(|i| !i.same_place(item));
             self.record(installed)?;
         }
+        self.check_drive()?;
         let part = format!("{}.part", item.sha256);
         let pending = Pending {
             newer: Some((item.clone(), state.proof(&part)?)),
@@ -808,6 +819,7 @@ impl Store {
         if pending.is_none() && !installed.of(preset).any(waits) {
             return Ok(());
         }
+        self.check_drive()?;
         let older = pending.iter().find_map(|p| p.older.as_ref());
         let Some(folder) = Folder::open(&self.root, &format!("{MOVIES}/{preset}"))? else {
             // Nothing new is in place, and a movie of ours that lies aside
@@ -869,13 +881,45 @@ impl Store {
 
     /// Refuses a drive where installing could replace somebody's file.
     pub fn check_drive(&self) -> Result<()> {
+        if self.moves_are_safe.get() {
+            return Ok(());
+        }
         self.folder(&self.state)?;
         let state = Folder::open(&self.root, STATE)?.context("state folder")?;
-        // A name of its own, so it neither meets another file nor a leftover.
+        // Names of their own, so they meet neither another file nor a leftover.
         let time = std::time::UNIX_EPOCH.elapsed()?.as_nanos();
         let name = format!("drive-check-{}-{time}", std::process::id());
-        private_file(&self.state.join(&name), true)?;
-        state.check_moves(&name)
+        let (taken, moved) = (format!("{name}.taken"), format!("{name}.moved"));
+        let create = |name: &str| -> Result<()> {
+            Ok(private_file(&self.state.join(name), true)?.write_all(name.as_bytes())?)
+        };
+        let full = |e: &io::Error| e.kind() == io::ErrorKind::StorageFull;
+        let result = match create(&name).and_then(|_| create(&taken)) {
+            // Some drives refuse a taken name, but cannot move to a free one.
+            Ok(()) => state
+                .check_refusal(&name, &taken)
+                .and_then(|_| state.receive(&state, &name, &moved)),
+            Err(e) if e.downcast_ref().is_some_and(full) => self.check_full_drive(&state),
+            Err(e) => Err(e),
+        };
+        let clean = [&name, &taken, &moved].map(|name| state.forget(name));
+        result?;
+        clean.into_iter().collect::<Result<()>>()?;
+        self.moves_are_safe.set(true);
+        Ok(())
+    }
+
+    /// A removal must also work without room for new files. Two notes of ours
+    /// serve instead; if the drive replaces one, it is made anew. If the drive
+    /// cannot move to a free name, the first real move says so.
+    fn check_full_drive(&self, state: &Folder) -> Result<()> {
+        for taken in ["manifest.json", "partials"] {
+            let there = |name| fs::symlink_metadata(self.state.join(name)).is_ok_and(|m| m.is_file());
+            if there("installed.json") && there(taken) {
+                return state.check_refusal("installed.json", taken);
+            }
+        }
+        bail!(Stop::NoSpace { missing: 0 })
     }
 
     /// Ends an agreement and deletes what was received for it. A preset that
@@ -920,6 +964,9 @@ impl Store {
         let mut installed = self.installed();
         let mut freed = 0;
         let items: Vec<_> = installed.of(preset).cloned().collect();
+        if !items.is_empty() {
+            self.check_drive()?;
+        }
         for item in items {
             let taken = if let Some(folder) = &folder {
                 self.step();

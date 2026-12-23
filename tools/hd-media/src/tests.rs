@@ -488,6 +488,7 @@ fn an_update_stopped_between_two_versions_loses_neither() {
         assert_eq!(f.run(&["status", "--refresh"]), 0);
         let store = crate::store::Store::new(&f.game).unwrap();
         store.want(&["800"]).unwrap();
+        store.check_drive().unwrap();
         stop_between_moves();
         let sources = [crate::source::Source::Folder(f.source.clone())];
         let manifest = store.cached().unwrap();
@@ -546,6 +547,7 @@ fn movies_with_the_same_content_are_recovered_separately() {
             assert_eq!(f.run(&["status", "--refresh"]), 0);
             let store = crate::store::Store::new(&f.game).unwrap();
             store.want(&[preset]).unwrap();
+            store.check_drive().unwrap();
             stop_between_moves();
             let sources = [crate::source::Source::Folder(f.source.clone())];
             let manifest = store.cached().unwrap();
@@ -629,24 +631,85 @@ fn an_unfinished_move_survives_work_on_another_preset() {
     assert!(!ours.exists());
 }
 
-/// CI also runs this on real FAT and exFAT volumes, where nothing is simulated.
+/// What a drive can do is found out, not assumed: a move onto a taken name must
+/// leave both files alone, or nothing is changed at all. CI runs this on real
+/// FAT32 and exFAT volumes of macOS (HD_TEST_VOLUME).
+#[test]
+fn this_drive_moves_safely_or_is_refused() {
+    let f = Fixture::new();
+    let store = crate::store::Store::new(&f.game).unwrap();
+    match store.check_drive() {
+        Ok(()) => {
+            println!("CAPABILITY: exclusive moves work");
+            works_beside_the_players_files(&f);
+        }
+        Err(e) => {
+            assert_eq!(e.downcast_ref(), Some(&crate::store::Stop::UnsafeDrive), "{e:#}");
+            assert!(std::env::var_os("HD_TEST_VOLUME").is_some(), "an ordinary drive");
+            println!("CAPABILITY: refused");
+            refused_and_left_alone(&f);
+        }
+    }
+}
+
+fn works_beside_the_players_files(f: &Fixture) {
+    use crate::folder::Folder;
+    let state = Folder::open(&f.game, "modern-ui/hd-media").unwrap().unwrap();
+    let movies = Folder::open(&f.game, "modern-ui/hd-movies").unwrap().unwrap();
+    // A place taken by the player, also at the last moment before the move.
+    let (new, theirs) = (f.at("hd-media/new"), f.at("hd-movies/taken"));
+    for late in [false, true] {
+        fs::write(&new, b"ours").unwrap();
+        let put = {
+            let theirs = theirs.clone();
+            move || fs::write(theirs, b"the player's").unwrap()
+        };
+        if late {
+            crate::folder::BEFORE_MOVE.set(Some(Box::new(put)));
+        } else {
+            put();
+        }
+        assert!(movies.receive(&state, "new", "taken").is_err());
+        assert_eq!(fs::read(&new).unwrap(), b"ours");
+        assert_eq!(fs::read(&theirs).unwrap(), b"the player's");
+        fs::remove_file(&theirs).unwrap();
+    }
+    fs::remove_file(&new).unwrap();
+    // Install, update and remove beside a movie of the player.
+    let theirs = f.at("hd-movies/800/Logo.bik");
+    fs::create_dir_all(f.at("hd-movies/800")).unwrap();
+    fs::write(&theirs, b"mine").unwrap();
+    let ours = f.at("hd-movies/800/50000.bik");
+    for seed in [1, 9] {
+        f.publish("800", "50000.bik", &movie(seed, 650_000));
+        f.manifest();
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        assert!(fs::read(&ours).unwrap() == movie(seed, 650_000));
+    }
+    assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+    assert!(!ours.exists() && f.parts() == 0);
+    assert_eq!(fs::read(&theirs).unwrap(), b"mine");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_drive_without_safe_moves_is_refused_and_left_alone() {
-    let real = std::env::var_os("HD_TEST_ONLY_REPLACES").is_some();
-    let f = Fixture::new();
-    let store = crate::store::Store::new(&f.game).unwrap();
-    if real {
-        assert!(store.check_drive().is_err(), "this volume moves files safely");
-    } else {
-        assert_eq!(f.run(&["install", "--preset", "1080"]), 0);
-        store.check_drive().unwrap();
-        crate::folder::ONLY_REPLACES.set(true);
+    use crate::folder::{IGNORES_NAMES, ONLY_REPLACES};
+    for drive in [&ONLY_REPLACES, &IGNORES_NAMES] {
+        let f = Fixture::new();
+        drive.set(true);
+        refused_and_left_alone(&f);
+        drive.set(false);
     }
+}
+
+fn refused_and_left_alone(f: &Fixture) {
+    let store = || crate::store::Store::new(&f.game).unwrap();
     // A movie of ours, copied here with its record, and one of the player.
     let ours = f.at("hd-movies/800/50000.bik");
     let theirs = f.at("hd-movies/800/Logo.bik");
     fs::create_dir_all(f.at("hd-movies/800")).unwrap();
+    fs::create_dir_all(f.at("hd-media")).unwrap();
     fs::write(&ours, movie(1, 700_000)).unwrap();
     fs::write(&theirs, b"mine").unwrap();
     let list = fs::read(f.source.join("manifest.json")).unwrap();
@@ -658,17 +721,17 @@ fn a_drive_without_safe_moves_is_refused_and_left_alone() {
     f.manifest();
     for args in [&["install", "--preset", "800"][..], &["install", "--preset", "1440"]] {
         assert_eq!(f.run(args), crate::UNSAFE_DRIVE);
-        assert!(store.wanted().is_empty() && f.parts() == 0);
+        assert!(store().wanted().is_empty() && f.parts() == 0);
     }
     // Even past the first check, a finished download replaces nothing.
     let sources = [crate::source::Source::Folder(f.source.clone())];
     let list = fs::read(f.source.join("manifest.json")).unwrap();
     let manifest = Manifest::parse(&list).unwrap();
-    let error = store.install(&sources, &manifest, "800").unwrap_err();
+    let error = store().install(&sources, &manifest, "800").unwrap_err();
     assert_eq!(error.downcast_ref(), Some(&crate::store::Stop::UnsafeDrive));
     assert_eq!(f.parts(), 1);
     // "Nothing was changed" includes what the player agreed to.
-    store.want(&["1440", "800"]).unwrap();
+    store().want(&["1440", "800"]).unwrap();
     let agreed = fs::read(f.at("hd-media/wanted")).unwrap();
     for command in ["remove", "cancel"] {
         let words = [command, "--preset", "800", "--game", f.game.to_str().unwrap()];
@@ -824,6 +887,10 @@ fn removal_frees_space_before_it_needs_any() {
     assert_eq!(f.count("removed"), 0);
 }
 
+fn mark(movie: &[u8]) -> String {
+    format!("hd-media/800-50000.bik.{}.removed", sha(movie))
+}
+
 /// The name that ends our ownership is trusted only with our content.
 #[test]
 fn a_foreign_file_under_the_name_for_removed_movies_stays() {
@@ -831,7 +898,7 @@ fn a_foreign_file_under_the_name_for_removed_movies_stays() {
         for command in ["remove", "cancel", "install"] {
             let f = Fixture::new();
             assert_eq!(f.run(&["install", "--preset", "800"]), 0);
-            let theirs = f.at("hd-media/800-50000.bik.removed");
+            let theirs = f.at(&mark(&movie(1, 700_000)));
             fs::write(&theirs, movie(9, size)).unwrap();
             assert_eq!(f.run(&[command, "--preset", "800"]), 0);
             assert!(fs::read(&theirs).unwrap() == movie(9, size), "{command}");
@@ -839,6 +906,61 @@ fn a_foreign_file_under_the_name_for_removed_movies_stays() {
             // Giving up nothing keeps a complete preset.
             assert_eq!(ours.exists(), command != "remove");
         }
+    }
+}
+
+/// Empty files that nothing of ours refers to belong to somebody else.
+#[test]
+fn empty_foreign_files_with_similar_names_stay() {
+    let f = Fixture::new();
+    for preset in ["800", "1080"] {
+        assert_eq!(f.run(&["install", "--preset", preset]), 0);
+    }
+    let (ours, other) = (sha(&movie(1, 700_000)), sha(&movie(3, 900_000)));
+    let names = [
+        "800-.removed".into(),
+        "800-notes.removed".into(),
+        "800-50000.bik.removed".into(),
+        "800-other.bik.removed".into(),
+        // The content of another movie, and ours under another preset.
+        format!("800-50000.bik.{other}.removed"),
+        format!("1080-50000.bik.{ours}.removed"),
+        format!("1440-50000.bik.{ours}.removed"),
+    ];
+    let paths = names.map(|name: String| f.at("hd-media").join(name));
+    for path in &paths {
+        fs::write(path, b"").unwrap();
+    }
+    for command in ["install", "cancel", "remove", "remove"] {
+        for preset in ["800", "1080"] {
+            assert_eq!(f.run(&[command, "--preset", preset]), 0);
+            for path in &paths {
+                assert!(path.exists(), "{command} {preset} {}", path.display());
+            }
+        }
+    }
+    // They do not cost us the movies either.
+    assert!(!f.at("hd-movies/800").exists() && !f.at("hd-movies/1080").exists());
+}
+
+/// Links and folders are never marks of ours.
+#[cfg(unix)]
+#[test]
+fn a_linked_or_folder_mark_changes_nothing() {
+    for link in [true, false] {
+        let f = Fixture::new();
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        let mark = f.at(&mark(&movie(1, 700_000)));
+        let theirs = f.at("theirs");
+        fs::write(&theirs, b"").unwrap();
+        if link {
+            std::os::unix::fs::symlink(&theirs, &mark).unwrap();
+        } else {
+            fs::create_dir(&mark).unwrap();
+        }
+        assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+        assert!(!f.at("hd-movies/800").exists());
+        assert!(theirs.exists() && mark.symlink_metadata().is_ok());
     }
 }
 
@@ -850,7 +972,7 @@ fn an_unreadable_removed_movie_claims_nothing() {
     let f = Fixture::new();
     assert_eq!(f.run(&["install", "--preset", "800"]), 0);
     let theirs = f.at("hd-movies/800/50000.bik");
-    let mark = f.at("hd-media/800-50000.bik.removed");
+    let mark = f.at(&mark(&movie(1, 700_000)));
     fs::rename(&theirs, &mark).unwrap();
     fs::write(&theirs, movie(1, 700_000)).unwrap();
     let store = crate::store::Store::new(&f.game).unwrap();
@@ -873,7 +995,7 @@ fn a_removed_movie_is_not_forgotten_by_another_preset() {
             assert_eq!(f.run(&["install", "--preset", preset]), 0);
         }
         let ours = f.at("hd-movies/800/50000.bik");
-        let mark = f.at("hd-media/800-50000.bik.removed");
+        let mark = f.at(&mark(&movie(1, 700_000)));
         fs::rename(&ours, &mark).unwrap();
         let store = crate::store::Store::new(&f.game).unwrap();
         if other == "install" {

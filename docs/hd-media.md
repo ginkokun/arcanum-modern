@@ -44,7 +44,7 @@ Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 | `hd-movies/*.bik` | The player's own replacements; never changed or removed |
 | `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 |
 | `hd-media/pending-<preset>.json` | The change in progress; not yet proof that a movie is the helper's |
-| `hd-media/<preset>-<name>.removed` | Says that the movie in this place is no longer the helper's; counts if empty or with the movie's content |
+| `hd-media/<preset>-<name>.<sha256>.removed` | Says that this movie of the helper is given up; empty or with the movie's content |
 | `hd-media/wanted` | Presets agreed to and not finished |
 | `hd-media/complete` | Presets that were complete once; `cancel` keeps their movies |
 | `hd-media/<sha256>.part` | Partial downloads |
@@ -81,9 +81,12 @@ until the record fits.
 `remove` and `cancel` end the agreement in `wanted` last. If they fail, it is
 unchanged and they can be repeated.
 
-Files are moved only in a way that cannot replace another file. A drive without
-that is refused before anything is downloaded or changed. This applies to FAT
-and exFAT on macOS, and can apply to network drives and `ntfs-3g`.
+Files are moved only in a way that cannot replace another file. Before the first
+move, the helper tests this on the drive with two files of its own: a move onto a
+taken name must be refused and leave both unchanged, and a move onto a free name
+must work. Otherwise it stops with exit code 8, before anything is downloaded or
+changed. The result depends on the drive's format and on the driver of the system
+version, mostly for FAT, exFAT, network drives and `ntfs-3g`.
 
 ## Helper
 
@@ -113,7 +116,7 @@ connection, both stay agreed to and continue later.
 | 5 | Source unavailable; partial files are kept |
 | 6 | Size or SHA-256 mismatch at the source |
 | 7 | Stopped with the game |
-| 8 | The drive cannot move a file without the risk of replacing another one |
+| 8 | The drive did not prove that it moves a file without replacing another one |
 
 To verify an installation, run `status --json`: a complete preset has
 `"needed": 0`.
