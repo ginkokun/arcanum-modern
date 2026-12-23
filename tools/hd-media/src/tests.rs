@@ -842,6 +842,26 @@ fn a_foreign_file_under_the_name_for_removed_movies_stays() {
     }
 }
 
+/// A removed movie that cannot be read may be ours, so its place is not.
+#[test]
+#[cfg(unix)]
+fn an_unreadable_removed_movie_claims_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    let theirs = f.at("hd-movies/800/50000.bik");
+    let mark = f.at("hd-media/800-50000.bik.removed");
+    fs::rename(&theirs, &mark).unwrap();
+    fs::write(&theirs, movie(1, 700_000)).unwrap();
+    let store = crate::store::Store::new(&f.game).unwrap();
+    for mode in [0o000, 0o600] {
+        fs::set_permissions(&mark, fs::Permissions::from_mode(mode)).unwrap();
+        let _ = store.remove("800");
+        assert!(fs::read(&theirs).unwrap() == movie(1, 700_000));
+    }
+    assert!(!mark.exists());
+}
+
 /// Stopped on a full disk before the movie was emptied. Work on another preset
 /// must not forget it, or it would disown the movie when it is installed again.
 #[test]

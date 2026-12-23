@@ -44,7 +44,7 @@ Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 | `hd-movies/*.bik` | The player's own replacements; never changed or removed |
 | `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 |
 | `hd-media/pending-<preset>.json` | The change in progress; not yet proof that a movie is the helper's |
-| `hd-media/<preset>-<name>.removed` | Says that the movie in this place is no longer the helper's |
+| `hd-media/<preset>-<name>.removed` | Says that the movie in this place is no longer the helper's; counts if empty or with the movie's content |
 | `hd-media/wanted` | Presets agreed to and not finished |
 | `hd-media/complete` | Presets that were complete once; `cancel` keeps their movies |
 | `hd-media/<sha256>.part` | Partial downloads |

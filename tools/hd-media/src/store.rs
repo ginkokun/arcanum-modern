@@ -300,8 +300,9 @@ impl Store {
     fn disowned(&self, item: &Item) -> bool {
         let mark = self.state.join(slot(item, REMOVED));
         mark.symlink_metadata().is_ok_and(|m| {
-            // Not emptied yet, or somebody else's file.
-            let ours = || File::open(&mark).is_ok_and(|mut f| has(&item.sha256)(&mut f).unwrap_or(false));
+            // Not emptied yet, or somebody else's file. If it cannot be read,
+            // the place is not claimed either.
+            let ours = || File::open(&mark).map_or(true, |mut f| has(&item.sha256)(&mut f).unwrap_or(true));
             m.is_file() && (m.len() == 0 || (m.len() == item.bytes && ours()))
         })
     }
@@ -409,7 +410,13 @@ impl Store {
         let removed: Vec<_> = self.recorded().of(preset).filter(|i| self.disowned(i)).cloned().collect();
         for item in &removed {
             self.step();
-            state.empty(&slot(item, REMOVED))?;
+            let mark = slot(item, REMOVED);
+            let mut file = File::open(self.state.join(&mark))?;
+            if file.metadata()?.len() > 0 {
+                ensure!(has(&item.sha256)(&mut file)?, "not ours: {mark}");
+                drop(file); // Windows empties only a file that nobody has open.
+                state.empty(&mark)?;
+            }
         }
         if !removed.is_empty() {
             let mut left = self.recorded();

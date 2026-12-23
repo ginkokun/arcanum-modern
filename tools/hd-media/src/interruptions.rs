@@ -65,21 +65,26 @@ impl Game {
             source: dir.path().join("source"),
             _dir: dir,
         };
-        fs::create_dir_all(this.game.join("modern-ui")).unwrap();
+        // Written directly, since installing each time takes most of the test.
+        fs::create_dir_all(this.movie().parent().unwrap()).unwrap();
+        fs::create_dir_all(this.state("")).unwrap();
         fs::create_dir_all(this.source.join("800")).unwrap();
-        if command == Command::First {
+        if command != Command::First {
+            let list = this.publish(OLDER);
+            for name in ["A.bik", "B.bik"] {
+                let from = this.source.join("800").join(name);
+                fs::copy(from, this.movie().with_file_name(name)).unwrap();
+            }
+            fs::write(this.state("installed.json"), list).unwrap();
+            if command != Command::Cancel {
+                fs::write(this.state("complete"), "800\n").unwrap();
+            }
+        }
+        if matches!(command, Command::First | Command::Update) {
             this.publish(NEWER);
-        } else {
-            this.publish(OLDER);
-            assert_eq!(this.run("install"), Some(0));
         }
-        match command {
-            Command::Update => this.publish(NEWER),
-            Command::Cancel => fs::remove_file(this.state("complete")).unwrap(),
-            _ => {}
-        }
-        assert_eq!(this.run("status"), Some(0));
-        this.store().want(&["1440", "800"]).unwrap();
+        fs::copy(this.source.join("manifest.json"), this.state("manifest.json")).unwrap();
+        fs::write(this.state("wanted"), "1440 800\n").unwrap();
         this
     }
 
@@ -87,7 +92,7 @@ impl Game {
         Store::new(&self.game).unwrap()
     }
 
-    fn publish(&self, first: &[u8]) {
+    fn publish(&self, first: &[u8]) -> Vec<u8> {
         let files = [("A.bik", first), ("B.bik", OTHER)].map(|(name, data)| {
             fs::write(self.source.join("800").join(name), data).unwrap();
             Item {
@@ -102,7 +107,8 @@ impl Game {
             files: files.into(),
         };
         let list = serde_json::to_vec(&manifest).unwrap();
-        fs::write(self.source.join("manifest.json"), list).unwrap();
+        fs::write(self.source.join("manifest.json"), &list).unwrap();
+        list
     }
 
     fn state(&self, name: &str) -> PathBuf {
@@ -227,6 +233,22 @@ const NEXT: [&str; 4] = ["remove", "cancel", "offline", "install"];
 /// Calls `test` with 0, 1, 2 … until it reports that nothing was left to stop.
 fn count(mut test: impl FnMut(usize) -> bool) -> usize {
     (0..200).find(|n| !test(*n)).expect("too many steps")
+}
+
+/// The state that the cases start from is the one that an installation leaves.
+#[test]
+fn cases_start_from_a_real_installation() {
+    let game = Game::new(Command::First);
+    game.publish(OLDER);
+    assert_eq!(game.run("install"), Some(0));
+    let start = Game::new(Command::Remove);
+    let read = |game: &Game| {
+        let list = fs::read(game.state("installed.json")).unwrap();
+        let list: Manifest = serde_json::from_slice(&list).unwrap();
+        let complete = fs::read(game.state("complete")).unwrap();
+        (list.files, complete, fs::read(game.movie()).unwrap())
+    };
+    assert!(read(&game) == read(&start));
 }
 
 fn stop_everywhere(command: Command, player: Player) {
