@@ -477,6 +477,7 @@ add_executable(check-movie-replacement EXCLUDE_FROM_ALL "../tests/test_movie_rep
 target_include_directories(check-movie-replacement PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(check-movie-replacement PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
 add_dependencies(check-movie-replacement arcanum-ffmpeg)
+set_target_properties(check-movie-replacement PROPERTIES BUILD_RPATH "${ARCANUM_FFMPEG_ROOT}/lib")
 
 # SDL HID on Android requires C++ linker.
 if(ANDROID)
