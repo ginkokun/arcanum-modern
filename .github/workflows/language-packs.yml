@@ -72,7 +72,7 @@ jobs:
           RENAISSANCE_PACK_CANDIDATE: ../../dist/arcanum-de-1.0.0.zip
           RUST_TEST_THREADS: '1'
         run: cargo test --locked --workspace --release
-      - name: Test HD movie files on exFAT and FAT32 (macOS) and FAT32 (Linux)
+      - name: Test HD movie files on FAT32 (Linux) and their refusal on exFAT and FAT32 (macOS)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -85,7 +85,8 @@ jobs:
             for format in exFAT 'MS-DOS FAT32'; do
               hdiutil create -quiet -size 100m -fs "$format" -volname HDTEST -ov "$image"
               hdiutil attach -quiet -nobrowse -mountpoint "$volume" "$image"
-              check
+              # macOS cannot move files safely there.
+              HD_TEST_ONLY_REPLACES=1 check without_safe_moves
               hdiutil detach -quiet "$volume"
             done
           else

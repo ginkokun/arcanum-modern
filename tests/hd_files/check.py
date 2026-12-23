@@ -216,6 +216,14 @@ class HdFiles(unittest.TestCase):
         self.assertEqual(result['download'], 'done')
         self.assert_installed('800')
 
+    def test_an_unsafe_drive_is_named(self):
+        """The refusal itself is tested in the helper, on real FAT volumes."""
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(helper.read_text().replace('exec', '[ "$1" = install ] && exit 8\nexec', 1))
+        self.run_dialog('click:maps', 'click:start', 'wait:movies=failed', 'expect:code=8', 'expect:retry=1',
+                        self.shot('20-unsafe-drive'), 'click:play')
+        self.assertFalse(self.installed())
+
     def test_a_damaged_file_is_reported_and_can_be_retried(self):
         bad = self.source/'800'/MOVIES[0]
         bad.write_bytes(movie('800', MOVIES[0])[:-1]+b'!')

@@ -135,6 +135,8 @@ static const char* hd_failure(int code)
         return tr("Pas de connexion. La partie téléchargée est conservée.", "No connection. The downloaded part is kept.");
     case MODERN_HD_DAMAGED:
         return tr("Le fichier téléchargé est endommagé.", "The downloaded file is damaged.");
+    case MODERN_HD_UNSAFE_DRIVE:
+        return tr("Ce type de disque ne permet pas d’installer les vidéos sans risque.", "Movies cannot be installed safely on this type of drive.");
     default:
         return tr("La préparation n’a pas pu se terminer.", "Preparation could not be completed.");
     }

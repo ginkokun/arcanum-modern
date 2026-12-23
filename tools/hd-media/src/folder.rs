@@ -1,5 +1,7 @@
 //! Deleting inside the game folder without ever following a link out of it, or
 //! deleting something other than what was checked.
+#[cfg(unix)]
+use crate::store::Stop;
 use anyhow::{bail, Context, Result};
 use std::fs::File;
 use std::io;
@@ -48,6 +50,13 @@ impl Folder {
             }
         }
         anyhow::bail!("too many files beside {aside}")
+    }
+
+    /// Fails on a drive where a move could replace a file. `file` is our own.
+    pub fn check_moves(&self, file: &str) -> Result<()> {
+        let (_, name) = self.aside(&format!("{file}.moved"), &|_| Ok(false))?;
+        self.receive(self, file, &name)?;
+        self.forget(&name)
     }
 
     /// Deletes a file of ours that `take` left here.
@@ -147,12 +156,20 @@ fn identity(folder: &File, text: &str) -> Result<Option<[i64; 5]>> {
     ]))
 }
 
-/// Moves a file without replacing one.
+/// Moves a file in one step that fails if the new name is taken.
 #[cfg(unix)]
 fn move_new(from_folder: &File, old: &str, to_folder: &File, new: &str) -> Result<()> {
     use std::os::fd::AsRawFd;
+    #[cfg(test)]
+    if ONLY_REPLACES.get() {
+        return Err(Stop::UnsafeDrive.into());
+    }
     let (from_name, to_name) = (name(old)?, name(new)?);
     let (from, to) = (from_folder.as_raw_fd(), to_folder.as_raw_fd());
+    #[cfg(test)]
+    if let Some(run) = BEFORE_MOVE.take() {
+        run();
+    }
     // SAFETY: both folders are open and both names are NUL-terminated.
     let done = unsafe {
         #[cfg(target_os = "macos")]
@@ -178,45 +195,28 @@ fn move_new(from_folder: &File, old: &str, to_folder: &File, new: &str) -> Resul
         return Ok(());
     }
     let error = io::Error::last_os_error();
-    if !unsupported(&error) {
-        return Err(error).context(old.to_owned());
-    }
-    // Not every file system offers this; a second name never replaces either.
-    // SAFETY: as above.
-    if unsafe { libc::linkat(from, from_name.as_ptr(), to, to_name.as_ptr(), 0) } != 0 {
-        let error = io::Error::last_os_error();
-        if !unsupported(&error) {
-            return Err(error).context(old.to_owned());
-        }
-        return move_checked(from_folder, old, to_folder, new);
-    }
-    unlink(from_folder, old, 0).inspect_err(|_| {
-        let _ = unlink(to_folder, new, 0);
-    })
-}
-
-#[cfg(unix)]
-fn unsupported(error: &io::Error) -> bool {
-    let code = error.raw_os_error();
-    // EPERM is how Linux refuses hard links on FAT and exFAT.
-    [libc::EINVAL, libc::ENOTSUP, libc::ENOSYS, libc::EPERM]
+    // macOS cannot do this on FAT and exFAT, nor Linux on some network drives.
+    // A link and a deletion, or a check and a plain rename, could each destroy
+    // a file that somebody puts there in between, so there is no other way.
+    if [libc::EINVAL, libc::ENOTSUP, libc::ENOSYS]
         .iter()
-        .any(|c| code == Some(*c))
+        .any(|code| error.raw_os_error() == Some(*code))
+    {
+        return Err(Stop::UnsafeDrive.into());
+    }
+    Err(error).context(old.to_owned())
 }
 
-/// For FAT and exFAT, which can only replace. A file that appears under the new
-/// name between these two calls would be lost; nothing there can prevent it.
-#[cfg(unix)]
-fn move_checked(from: &File, old: &str, to: &File, new: &str) -> Result<()> {
-    use std::os::fd::AsRawFd;
-    anyhow::ensure!(identity(to, new)?.is_none(), "already there: {new}");
-    let (from_name, to_name) = (name(old)?, name(new)?);
-    let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
-    // SAFETY: both folders are open and both names are NUL-terminated.
-    if unsafe { libc::renameat(from, from_name.as_ptr(), to, to_name.as_ptr()) } != 0 {
-        return Err(io::Error::last_os_error()).context(old.to_owned());
-    }
-    Ok(())
+#[cfg(test)]
+thread_local! {
+    /// Runs once at the last moment before a file is moved.
+    static BEFORE_MOVE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
+    /// Stands in for a drive that can only replace files.
+    pub static ONLY_REPLACES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(unix)]
@@ -304,7 +304,7 @@ impl Folder {
         }
         let (_, aside) = keep.aside(aside, &|_| Ok(false))?;
         move_new(&self.open, file, &keep.open, &aside)?;
-        // FAT and exFAT may number a moved file anew; then its content decides.
+        // A drive may number a moved file anew; then its content decides.
         let same = identity(&keep.open, &aside)? == checked
             || match open_at(&keep.open, &aside, 0)? {
                 Ok(mut moved) => moved.metadata()?.is_file() && ours(&mut moved)?,
@@ -419,6 +419,10 @@ fn move_open(file: &File, folder: &Folder, name: &str) -> io::Result<()> {
         .chunks_exact(8)
         .map(|c| u64::from_ne_bytes(c.try_into().unwrap()))
         .collect();
+    #[cfg(test)]
+    if let Some(run) = BEFORE_MOVE.take() {
+        run();
+    }
     set_open(file, FileRenameInfo, &words, size)
 }
 
@@ -613,17 +617,49 @@ mod tests {
         assert_eq!(fs::read(game.join("keep/new")).unwrap(), b"new");
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_file_system_without_exclusive_moves_still_replaces_nothing() {
+    fn a_file_that_appears_right_before_a_move_is_never_replaced() {
         let (_dir, game) = game();
-        let from = File::open(game.join("a/b")).unwrap();
-        let to = File::open(game.join("keep")).unwrap();
-        fs::write(game.join("keep/taken"), b"mine").unwrap();
-        assert!(move_checked(&from, "movie", &to, "taken").is_err());
-        assert_eq!(fs::read(game.join("keep/taken")).unwrap(), b"mine");
-        move_checked(&from, "movie", &to, "free").unwrap();
-        assert_eq!(fs::read(game.join("keep/free")).unwrap(), b"ours");
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        fs::write(game.join("keep/new"), b"new").unwrap();
+        // Any check for a free name has passed by then.
+        let appear = |path: PathBuf| {
+            BEFORE_MOVE.set(Some(Box::new(move || fs::write(path, b"mine").unwrap())));
+        };
+        appear(game.join("a/b/place"));
+        assert!(folder.receive(&keep, "new", "place").is_err());
+        assert_eq!(fs::read(game.join("a/b/place")).unwrap(), b"mine");
+        assert_eq!(fs::read(game.join("keep/new")).unwrap(), b"new");
+        appear(game.join("keep/aside"));
+        assert!(folder.take("movie", &keep, "aside", &is_ours).is_err());
+        assert_eq!(fs::read(game.join("keep/aside")).unwrap(), b"mine");
+        assert_eq!(fs::read(game.join("a/b/movie")).unwrap(), b"ours");
+    }
+
+    #[test]
+    fn only_one_of_two_competing_files_gets_a_name() {
+        let (_dir, game) = game();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        let (from, to) = (game.join("keep/new"), game.join("a/b/place"));
+        for _ in 0..300 {
+            fs::write(&from, b"new").unwrap();
+            let start = std::sync::Barrier::new(2);
+            let (moved, created) = std::thread::scope(|threads| {
+                let other = threads.spawn(|| {
+                    start.wait();
+                    File::create_new(&to).is_ok()
+                });
+                start.wait();
+                let moved = folder.receive(&keep, "new", "place").is_ok();
+                (moved, other.join().unwrap())
+            });
+            assert!(moved != created);
+            assert_eq!(fs::read(&to).unwrap().is_empty(), created);
+            assert_eq!(from.exists(), created);
+            fs::remove_file(&to).unwrap();
+        }
     }
 
     #[test]

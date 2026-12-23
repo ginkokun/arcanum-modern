@@ -24,6 +24,8 @@ pub enum Stop {
     NoSpace { missing: u64 },
     Checksum(String),
     Network(String),
+    /// Files cannot be moved here without the risk of replacing another one.
+    UnsafeDrive,
 }
 
 impl std::fmt::Display for Stop {
@@ -32,10 +34,22 @@ impl std::fmt::Display for Stop {
             Stop::NoSpace { missing } => write!(f, "not enough disk space: {missing} bytes short"),
             Stop::Checksum(name) => write!(f, "checksum mismatch: {name}"),
             Stop::Network(why) => write!(f, "download failed: {why}"),
+            Stop::UnsafeDrive => write!(
+                f,
+                "this drive cannot move a file without the risk of replacing another one; nothing was changed"
+            ),
         }
     }
 }
 impl std::error::Error for Stop {}
+
+/// Where a movie waits in the state folder while it is replaced or deleted.
+/// Named after the movie, since two movies may have the same content.
+fn slot(item: &Item, stage: &str) -> String {
+    format!("{}-{}.{stage}", item.preset, item.name.to_ascii_lowercase())
+}
+const UPDATING: &str = "updating";
+const REMOVING: &str = "removing";
 
 pub struct Store {
     movies: PathBuf,
@@ -348,8 +362,8 @@ impl Store {
                     .of(name)
                     .filter(|i| {
                         // A deletion that was interrupted still has to finish.
-                        let aside = self.state.join(format!("{}.removing", i.sha256));
-                        [self.target(i), aside]
+                        let aside = |stage| self.state.join(slot(i, stage));
+                        [self.target(i), aside(UPDATING), aside(REMOVING)]
                             .iter()
                             .any(|p| fs::metadata(p).is_ok_and(|m| m.len() == i.bytes))
                     })
@@ -546,7 +560,7 @@ impl Store {
         // The older movie steps aside until the new one is in place. After an
         // interruption here, `restore` finds it.
         let sha = old.map(|at| installed.files[at].sha256.clone());
-        let aside = format!("{}.removing", sha.as_deref().unwrap_or_default());
+        let aside = slot(item, UPDATING);
         let older = |file: &mut File| Ok(Some(hash(file)?) == sha);
         if old.is_some() {
             folder.take(&item.name, &state, &aside, &older)?;
@@ -580,19 +594,33 @@ impl Store {
         )
     }
 
+    /// Refuses a drive where installing could replace somebody's file.
+    pub fn check_drive(&self) -> Result<()> {
+        self.folder(&self.state)?;
+        write_private(&self.state.join("drive-check"), "")?;
+        let state = Folder::open(&self.root, STATE)?.context("state folder")?;
+        let result = state.check_moves("drive-check");
+        if result.is_err() {
+            state.forget("drive-check")?;
+        }
+        result
+    }
+
     /// Puts back movies that an interrupted update or removal left aside.
     pub fn restore(&self) -> Result<()> {
         let Some(state) = Folder::open(&self.root, STATE)? else {
             return Ok(());
         };
         for item in self.installed().files {
-            let aside = format!("{}.removing", item.sha256);
-            if self.state.join(&aside).symlink_metadata().is_err() {
-                continue;
-            }
-            if let Some(folder) = Folder::open(&self.root, &format!("{MOVIES}/{}", item.preset))? {
-                let ours = |file: &mut File| Ok(hash(file)? == item.sha256);
-                folder.restore(&item.name, &state, &aside, &ours)?;
+            for aside in [UPDATING, REMOVING].map(|stage| slot(&item, stage)) {
+                if self.state.join(&aside).symlink_metadata().is_err() {
+                    continue;
+                }
+                let path = format!("{MOVIES}/{}", item.preset);
+                if let Some(folder) = Folder::open(&self.root, &path)? {
+                    let ours = |file: &mut File| Ok(hash(file)? == item.sha256);
+                    folder.restore(&item.name, &state, &aside, &ours)?;
+                }
             }
         }
         Ok(())
@@ -636,11 +664,12 @@ impl Store {
                 let hash = hash(file)?;
                 Ok(hash == item.sha256 || newer.is_some_and(|i| i.sha256 == hash))
             };
-            let aside = format!("{}.removing", item.sha256);
+            let mut gone = state.clear_aside(&slot(&item, UPDATING), &ours)?;
             if let Some(folder) = &folder {
-                if folder.remove_file(&item.name, &state, &aside, &ours)? {
-                    freed += item.bytes;
-                }
+                gone |= folder.remove_file(&item.name, &state, &slot(&item, REMOVING), &ours)?;
+            }
+            if gone {
+                freed += item.bytes;
             }
             installed.files.retain(|i| *i != item);
             let _ = self.record(&installed);

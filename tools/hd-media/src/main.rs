@@ -26,6 +26,7 @@ pub const BUSY: u8 = 3;
 pub const NO_SPACE: u8 = 4;
 pub const UNAVAILABLE: u8 = 5;
 pub const CHECKSUM: u8 = 6;
+pub const UNSAFE_DRIVE: u8 = 8;
 const STOPPED: i32 = 7;
 
 const HELP: &str = "Usage: hd-media-helper COMMAND --game DIR [options]
@@ -49,7 +50,8 @@ Options:
   --assume-free N    treat the disk as having N free bytes (for trials)
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 already running, 4 disk full,
-5 source unavailable, 6 checksum mismatch, 7 stopped
+5 source unavailable, 6 checksum mismatch, 7 stopped,
+8 the drive cannot move files safely
 ";
 
 #[derive(Default)]
@@ -179,6 +181,8 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
         store.log("no source is configured");
         return Ok(UNAVAILABLE);
     }
+    // Before anything is agreed to, given up or downloaded.
+    store.check_drive()?;
     store.want(&wanted)?;
     // Before the source is asked, so that the movie is back without one too.
     if let Err(e) = store.restore() {
@@ -249,6 +253,7 @@ fn exit_code(error: &anyhow::Error) -> u8 {
         Some(Stop::NoSpace { .. }) => NO_SPACE,
         Some(Stop::Checksum(_)) => CHECKSUM,
         Some(Stop::Network(_)) => UNAVAILABLE,
+        Some(Stop::UnsafeDrive) => UNSAFE_DRIVE,
         None if error.chain().any(|e| e.downcast_ref().is_some_and(full)) => NO_SPACE,
         None => FAILED,
     }

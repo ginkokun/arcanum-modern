@@ -57,10 +57,12 @@ count as installed; delete such a file to download the original again.
 Removal and updates stop without touching movies if `modern-ui`, `hd-movies` or
 the preset folder is a link or junction. A file is deleted only while it is
 still the one that was checked. A movie being updated, and on macOS and Linux
-one being deleted, is first moved to `hd-media/<sha256>.removing`. After an
-interruption the next `install` or `cancel` puts it back, and `remove` deletes it.
-FAT and exFAT cannot refuse to replace a file while moving, so there a file
-created under the same name in that instant could be lost.
+one being deleted, is first moved to `hd-media/<preset>-<name>.updating` or
+`.removing`. After an interruption the next `install` or `cancel` puts it back, and `remove` deletes it.
+
+Files are moved only in a way that cannot replace another file. A drive without
+that is refused before anything is downloaded or changed: FAT and exFAT on
+macOS, and some network drives on Linux.
 
 ## Helper
 
@@ -90,6 +92,7 @@ connection, both stay agreed to and continue later.
 | 5 | Source unavailable; partial files are kept |
 | 6 | Size or SHA-256 mismatch at the source |
 | 7 | Stopped with the game |
+| 8 | The drive cannot move a file without the risk of replacing another one |
 
 To verify an installation, run `status --json`: a complete preset has
 `"needed": 0`.

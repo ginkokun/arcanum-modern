@@ -34,6 +34,7 @@ enum {
     MODERN_HD_DISK_FULL = 4,
     MODERN_HD_UNAVAILABLE = 5,
     MODERN_HD_DAMAGED = 6,
+    MODERN_HD_UNSAFE_DRIVE = 8,
 };
 
 typedef enum ModernHdJobState {

@@ -436,7 +436,7 @@ fn an_update_never_reaches_a_folder_that_was_moved_and_linked() {
 fn an_interrupted_deletion_can_be_finished() {
     let f = Fixture::new();
     assert_eq!(f.run(&["install", "--preset", "1440"]), 0);
-    let aside = f.at(&format!("hd-media/{}.removing", sha(&movie(4, 1_200_000))));
+    let aside = f.at("hd-media/1440-50000.bik.removing");
     fs::rename(f.at("hd-movies/1440/50000.bik"), &aside).unwrap();
     let store = crate::store::Store::new(&f.game).unwrap();
     assert_eq!(store.presets(None)[2].removable, 1_200_000);
@@ -479,8 +479,96 @@ fn an_update_stopped_between_two_versions_loses_neither() {
         };
         assert!(fs::read(&movie_file).unwrap() == expected, "{next}");
         assert_eq!(f.parts(), usize::from(next == "offline"));
-        assert_eq!(f.count("removing"), 0);
+        assert_eq!(f.count("updating") + f.count("removing"), 0);
     }
+}
+
+#[test]
+fn movies_with_the_same_content_are_recovered_separately() {
+    let original = movie(1, 700_000);
+    let newer = movie(9, 650_000);
+    // The second movie is in the same preset or in another one.
+    for (preset, name) in [("800", "Logo.bik"), ("1080", "50000.bik")] {
+        for next in ["cancel", "offline"] {
+            let f = Fixture::new();
+            f.publish(preset, name, &original);
+            f.manifest();
+            for each in ["800", "1080"] {
+                assert_eq!(f.run(&["install", "--preset", each]), 0);
+            }
+            let first = f.at("hd-movies/800/50000.bik");
+            let second = f.at("hd-movies").join(preset).join(name);
+            f.publish(preset, name, &newer);
+            f.manifest();
+            assert_eq!(f.run(&["status", "--refresh"]), 0);
+            let store = crate::store::Store::new(&f.game).unwrap();
+            store.want(&[preset]).unwrap();
+            store.stop_update.set(true);
+            let sources = [crate::source::Source::Folder(f.source.clone())];
+            let manifest = store.cached().unwrap();
+            assert!(store.install(&sources, &manifest, preset).is_err());
+            assert!(first.exists() && !second.exists());
+            // The other one was being deleted when that stopped, too.
+            fs::rename(&first, f.at("hd-media/800-50000.bik.removing")).unwrap();
+            if next == "cancel" {
+                assert_eq!(f.run(&["cancel"]), 0);
+            } else {
+                let gone = f.source.join("gone");
+                assert_eq!(f.run_from(gone.to_str().unwrap(), &["install"]), UNAVAILABLE);
+            }
+            assert!(fs::read(&first).unwrap() == original, "{preset} {next}");
+            assert!(fs::read(&second).unwrap() == original, "{preset} {next}");
+            assert_eq!(f.count("updating") + f.count("removing"), 0);
+        }
+    }
+}
+
+/// CI also runs this on real FAT and exFAT volumes, where nothing is simulated.
+#[cfg(unix)]
+#[test]
+fn a_drive_without_safe_moves_is_refused_and_left_alone() {
+    let real = std::env::var_os("HD_TEST_ONLY_REPLACES").is_some();
+    let f = Fixture::new();
+    let store = crate::store::Store::new(&f.game).unwrap();
+    if real {
+        assert!(store.check_drive().is_err(), "this volume moves files safely");
+    } else {
+        assert_eq!(f.run(&["install", "--preset", "1080"]), 0);
+        store.check_drive().unwrap();
+        crate::folder::ONLY_REPLACES.set(true);
+    }
+    // A movie of ours, copied here with its record, and one of the player.
+    let ours = f.at("hd-movies/800/50000.bik");
+    let theirs = f.at("hd-movies/800/Logo.bik");
+    fs::create_dir_all(f.at("hd-movies/800")).unwrap();
+    fs::write(&ours, movie(1, 700_000)).unwrap();
+    fs::write(&theirs, b"mine").unwrap();
+    let list = fs::read(f.source.join("manifest.json")).unwrap();
+    let mut record = Manifest::parse(&list).unwrap();
+    record.files.retain(|i| i.preset == "800" && i.name == "50000.bik");
+    let record = serde_json::to_vec(&record).unwrap();
+    fs::write(f.at("hd-media/installed.json"), &record).unwrap();
+    f.publish("800", "50000.bik", &movie(9, 650_000));
+    f.manifest();
+    for args in [&["install", "--preset", "800"][..], &["install", "--preset", "1440"]] {
+        assert_eq!(f.run(args), crate::UNSAFE_DRIVE);
+        assert!(store.wanted().is_empty() && f.parts() == 0);
+    }
+    // Even past the first check, a finished download replaces nothing.
+    let sources = [crate::source::Source::Folder(f.source.clone())];
+    let list = fs::read(f.source.join("manifest.json")).unwrap();
+    let manifest = Manifest::parse(&list).unwrap();
+    let error = store.install(&sources, &manifest, "800").unwrap_err();
+    assert_eq!(error.downcast_ref(), Some(&crate::store::Stop::UnsafeDrive));
+    assert_eq!(f.parts(), 1);
+    let words = ["remove", "--preset", "800", "--game", f.game.to_str().unwrap()];
+    let args = Args::parse(words.map(String::from).into_iter()).unwrap().unwrap();
+    let error = run(&args).unwrap_err();
+    assert_eq!(crate::exit_code(&error), crate::UNSAFE_DRIVE);
+    assert!(error.to_string().contains("this drive cannot move a file"));
+    assert!(fs::read(&ours).unwrap() == movie(1, 700_000));
+    assert_eq!(fs::read(&theirs).unwrap(), b"mine");
+    assert_eq!(fs::read(f.at("hd-media/installed.json")).unwrap(), record);
 }
 
 #[test]
@@ -508,7 +596,7 @@ fn partial_files_of_others_are_left_alone() {
     for path in &odd {
         fs::write(path, b"mine").unwrap();
     }
-    let aside = f.at(&format!("hd-media/{}.removing", sha(&movie(1, 700_000))));
+    let aside = f.at("hd-media/800-50000.bik.removing");
     fs::write(&aside, b"mine").unwrap();
     for record in ["\n", "\n\nx\n../hd-media/x\n"] {
         fs::write(f.at("hd-media/partials"), record).unwrap();
