@@ -298,8 +298,12 @@ impl Store {
     }
 
     fn disowned(&self, item: &Item) -> bool {
-        let mark = self.state.join(slot(item, REMOVED)).symlink_metadata();
-        mark.is_ok_and(|m| m.is_file() && (m.len() == 0 || m.len() == item.bytes))
+        let mark = self.state.join(slot(item, REMOVED));
+        mark.symlink_metadata().is_ok_and(|m| {
+            // Not emptied yet, or somebody else's file.
+            let ours = || File::open(&mark).is_ok_and(|mut f| has(&item.sha256)(&mut f).unwrap_or(false));
+            m.is_file() && (m.len() == 0 || (m.len() == item.bytes && ours()))
+        })
     }
 
     fn recorded(&self) -> Manifest {
@@ -314,7 +318,16 @@ impl Store {
             .unwrap_or(empty)
     }
 
+    /// Keeps the movies that only a `.removed` file disowns, so that this file
+    /// is not forgotten. `settle_removed` drops both.
     fn record(&self, manifest: &Manifest) -> Result<()> {
+        let mut all = manifest.clone();
+        let removed = self.recorded().files.into_iter().filter(|i| self.disowned(i));
+        all.files.extend(removed.filter(|i| manifest.index(i).is_none()));
+        self.write_record(&all)
+    }
+
+    fn write_record(&self, manifest: &Manifest) -> Result<()> {
         self.write("installed.json", serde_json::to_vec_pretty(manifest)?)
     }
 
@@ -399,7 +412,9 @@ impl Store {
             state.empty(&slot(item, REMOVED))?;
         }
         if !removed.is_empty() {
-            self.record(&self.installed())?;
+            let mut left = self.recorded();
+            left.files.retain(|i| !removed.contains(i));
+            self.write_record(&left)?;
         }
         // Also one that was recorded, but not deleted.
         for entry in fs::read_dir(&self.state)?.flatten() {

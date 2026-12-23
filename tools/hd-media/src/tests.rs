@@ -824,6 +824,50 @@ fn removal_frees_space_before_it_needs_any() {
     assert_eq!(f.count("removed"), 0);
 }
 
+/// The name that ends our ownership is trusted only with our content.
+#[test]
+fn a_foreign_file_under_the_name_for_removed_movies_stays() {
+    for size in [700_000, 12] {
+        for command in ["remove", "cancel", "install"] {
+            let f = Fixture::new();
+            assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+            let theirs = f.at("hd-media/800-50000.bik.removed");
+            fs::write(&theirs, movie(9, size)).unwrap();
+            assert_eq!(f.run(&[command, "--preset", "800"]), 0);
+            assert!(fs::read(&theirs).unwrap() == movie(9, size), "{command}");
+            let ours = f.at("hd-movies/800/50000.bik");
+            // Giving up nothing keeps a complete preset.
+            assert_eq!(ours.exists(), command != "remove");
+        }
+    }
+}
+
+/// Stopped on a full disk before the movie was emptied. Work on another preset
+/// must not forget it, or it would disown the movie when it is installed again.
+#[test]
+fn a_removed_movie_is_not_forgotten_by_another_preset() {
+    for other in ["install", "remove"] {
+        let f = Fixture::new();
+        for preset in ["800", "1080"] {
+            assert_eq!(f.run(&["install", "--preset", preset]), 0);
+        }
+        let ours = f.at("hd-movies/800/50000.bik");
+        let mark = f.at("hd-media/800-50000.bik.removed");
+        fs::rename(&ours, &mark).unwrap();
+        let store = crate::store::Store::new(&f.game).unwrap();
+        if other == "install" {
+            let sources = [crate::source::Source::Folder(f.source.clone())];
+            store.install(&sources, &store.cached().unwrap(), "1440").unwrap();
+        } else {
+            store.remove("1080").unwrap();
+        }
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        assert!(ours.exists() && !mark.exists());
+        assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+        assert!(!ours.exists(), "{other}");
+    }
+}
+
 #[test]
 fn an_unfinished_preset_can_be_replaced_or_dropped_with_its_files() {
     for replace in [true, false] {
