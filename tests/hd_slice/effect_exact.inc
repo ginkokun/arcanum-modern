@@ -130,8 +130,9 @@ static void test_effect_exact(void)
     CHECK(tig_art_id_frame_get(ids[3]) == 0 && tig_art_id_frame_get(ids[4]) == 1);
     CHECK(tig_art_id_flags_get(ids[1]) == 1 && !tig_art_tile_id_flippable_get(ids[1]));
     CHECK(tig_art_id_flags_get(ids[2]) == 1 && tig_art_tile_id_flippable_get(ids[2]));
-    const unsigned modes[] = { TIG_ART_BLT_BLEND_COLOR_CONST,
-        TIG_ART_BLT_BLEND_COLOR_LERP };
+    /* The last one is a mirrored tile without a light. */
+    const unsigned modes[] = { TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_PALETTE_ORIGINAL,
+        TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL, 0 };
     /* The whole tile, its four quadrants as tile_draw_iso cuts them, a middle
      * part and an oversized request. */
     const TigRect parts[] = { { 0, 0, 8, 6 }, { 0, 0, 4, 3 }, { 4, 0, 4, 3 },
@@ -153,7 +154,9 @@ static void test_effect_exact(void)
     const TigRect frames[] = { effect_vb.frame, { 0, 0, EFFECT_W - 3, EFFECT_H - 3 } };
     for (size_t id = 0; id < SDL_arraysize(ids) * 2; ++id)
         for (size_t mode = 0; mode < SDL_arraysize(modes); ++mode)
-            for (unsigned flip = 0; flip < 2; ++flip)
+            for (unsigned flip = 0; flip < 2; ++flip) {
+                /* ids[2] is already mirrored; facades have no mirrored form. */
+                if (!modes[mode] && (id / 2 > 2 || flip == (id / 2 == 2))) continue;
                 for (size_t part = 0; part < SDL_arraysize(parts); ++part)
                     for (int y = -7; y <= EFFECT_H + 1; y += 2)
                         for (int x = -9; x <= EFFECT_W + 1; x += 2) {
@@ -161,13 +164,14 @@ static void test_effect_exact(void)
                             dst = (TigRect) { x + src.x, y + src.y, src.width, src.height };
                             b.art_id = ids[id / 2];
                             effect_vb.frame = frames[id % 2];
-                            b.flags = modes[mode] | TIG_ART_BLT_PALETTE_ORIGINAL | (flip ? TIG_ART_BLT_FLIP_X : 0);
+                            b.flags = modes[mode] | (flip ? TIG_ART_BLT_FLIP_X : 0);
                             unsigned written = effect_check(&b);
                             ++draws;
                             empty += !written;
                             full += id < 8 && part == 0 && written == filled;
                         }
-    CHECK(empty && full && draws == SDL_arraysize(ids) * 2 * 2 * 2 * SDL_arraysize(parts) * 11 * 14);
+            }
+    CHECK(empty && full && draws == (SDL_arraysize(ids) * 2 * 2 + 3) * 2 * SDL_arraysize(parts) * 11 * 14);
 
     effect_vb.frame = frames[0];
 
@@ -184,8 +188,12 @@ static void test_effect_exact(void)
         dst = (TigRect) { i * 7 % 21 - 5 + src.x, i * 5 % 15 - 3 + src.y, src.width,
             src.height };
         b.art_id = ids[i % 5];
-        b.flags = modes[i / 3 % 2] | TIG_ART_BLT_PALETTE_ORIGINAL | (i % 7 < 3 ? TIG_ART_BLT_FLIP_X : 0);
+        b.flags = modes[i / 3 % 2] | (i % 7 < 3 ? TIG_ART_BLT_FLIP_X : 0);
         b.color = 0x010203u * (unsigned)(i % 80 + 1);
+        if (i % 11 == 10) {
+            b.art_id = ids[2];
+            b.flags = 0;
+        }
         if (i % 7 == 6) {
             TigVideoBufferBlitInfo copy = { .src_video_buffer = &plain,
                 .src_rect = &src,
@@ -237,9 +245,9 @@ static void test_effect_exact(void)
     b.art_id = (tig_art_id_t)TIG_ART_TYPE_WALL << ART_ID_TYPE_SHIFT;
     effect_refused(&b, true, NULL);
 
-    /* Current limit: a mirrored tile without a light also takes the locked path. */
-    b.art_id = ids[2];
-    b.flags = 0;
+    /* Only a tile may be mirrored without a light. */
+    b.art_id = ids[3];
+    b.flags = TIG_ART_BLT_FLIP_X;
     effect_refused(&b, true, NULL);
     b.flags = supported;
 

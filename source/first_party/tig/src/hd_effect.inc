@@ -1,16 +1,18 @@
-/* Draws with an effect: the stock code computes and writes the pixels, then
+/* Draws that need the locked art path: the stock code computes and writes the pixels, then
  * only the texels it wrote are repeated 2x2 in the HD copy. No effect formula
  * lives here, so Classic and HD cannot disagree. */
 
-/* Ground near a local light, as tile_draw_iso draws it. A ground cell holds
- * either tile or facade art. Every other effect draw still rejects HD. */
+/* Ground as tile_draw_iso draws it: near a local light, or a mirrored tile
+ * without one, which tig_art_blit turns into FLIP_X alone. A ground cell holds
+ * either tile or facade art. Every other draw on this path still rejects HD. */
 static bool hd_effect_supported(const TigArtBlitInfo* b)
 {
     int type = tig_art_type(b->art_id);
     unsigned effect = b->flags & ~TIG_ART_BLT_FLIP_X;
     return (type == TIG_ART_TYPE_TILE || type == TIG_ART_TYPE_FACADE)
         && (effect == (TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_PALETTE_ORIGINAL)
-            || effect == (TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL))
+            || effect == (TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL)
+            || (type == TIG_ART_TYPE_TILE && b->flags == TIG_ART_BLT_FLIP_X))
         && b->src_rect->width == b->dst_rect->width && b->src_rect->height == b->dst_rect->height;
 }
 

@@ -5,6 +5,7 @@ enum {
     GROUND_PLAIN,
     GROUND_CONST,
     GROUND_LERP,
+    GROUND_MIRRORED, /* no light */
 };
 enum { LIT_PIXELS = (WIDTH * 2 + 2) * HEIGHT * 2 };
 static int lit_mode;
@@ -32,6 +33,7 @@ static void lit_draw(GameDrawInfo* draw)
             .dst_rect = &dst,
             .dst_video_buffer = &world,
         };
+        if (lit_mode == GROUND_MIRRORED) b.art_id = tig_art_id_flags_set(b.art_id | (1u << TILE_ID_FLIPPABLE1_SHIFT) | (1u << TILE_ID_FLIPPABLE2_SHIFT), 1);
         if (lit_mode == GROUND_CONST) {
             b.flags = TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_PALETTE_ORIGINAL;
             b.color = 0x808080;
@@ -105,16 +107,17 @@ static void test_lit_ground(SDL_Surface* box)
 
     /* Ground alone: each published HD frame is the Classic frame, byte for byte,
      * after a full and a partial redraw over the previous light. */
-    static uint32_t ground[3][LIT_PIXELS];
+    static uint32_t ground[4][LIT_PIXELS];
     lit_ground_only = true;
-    for (lit_mode = GROUND_PLAIN; lit_mode <= GROUND_LERP; ++lit_mode) {
+    for (lit_mode = GROUND_PLAIN; lit_mode <= GROUND_MIRRORED; ++lit_mode) {
         gamelib_invalidate_rect(NULL);
         lit_present(box, HD_CLASSIC, ground[lit_mode], false);
     }
     CHECK(memcmp(ground[GROUND_CONST], ground[GROUND_LERP], sizeof(ground[0])));
+    CHECK(memcmp(ground[GROUND_PLAIN], ground[GROUND_MIRRORED], sizeof(ground[0])));
     lit_start(box, GROUND_PLAIN, hd[GROUND_PLAIN]);
     CHECK(!memcmp(hd[GROUND_PLAIN], ground[GROUND_PLAIN], sizeof(ground[0])));
-    const int order[] = { GROUND_CONST, GROUND_LERP, GROUND_PLAIN, GROUND_LERP, GROUND_CONST, GROUND_PLAIN };
+    const int order[] = { GROUND_CONST, GROUND_MIRRORED, GROUND_LERP, GROUND_PLAIN, GROUND_MIRRORED, GROUND_LERP, GROUND_CONST, GROUND_PLAIN };
     for (size_t i = 0; i < SDL_arraysize(order); ++i) {
         lit_mode = order[i];
         gamelib_invalidate_rect(NULL);

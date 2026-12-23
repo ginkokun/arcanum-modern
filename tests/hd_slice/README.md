@@ -312,7 +312,5 @@ over two backgrounds, as exact 2x2 blocks in the HD copy with every other pixel
 untouched. Unsupported flags, art types, stretching, a clip rectangle, an
 unfinished copy and a failed draw must still reject HD. In a scene with
 ground alone, each published HD frame equals the Classic frame byte for byte.
-
-Known limit, recorded by the test: a mirrored ground tile without a light also
-takes the locked path and still rejects HD. The fixtures are
-synthetic and do not measure speed or show how the game looks.
+This includes a mirrored tile without a light, which takes the same locked path.
+The fixtures are synthetic and do not measure speed or show how the game looks.
