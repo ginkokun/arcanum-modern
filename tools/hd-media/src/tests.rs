@@ -855,7 +855,8 @@ fn an_unreadable_removed_movie_claims_nothing() {
     fs::write(&theirs, movie(1, 700_000)).unwrap();
     let store = crate::store::Store::new(&f.game).unwrap();
     for mode in [0o000, 0o600] {
-        fs::set_permissions(&mark, fs::Permissions::from_mode(mode)).unwrap();
+        // FAT has no permissions, so there the file is already gone.
+        let _ = fs::set_permissions(&mark, fs::Permissions::from_mode(mode));
         let _ = store.remove("800");
         assert!(fs::read(&theirs).unwrap() == movie(1, 700_000));
     }
