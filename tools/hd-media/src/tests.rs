@@ -1845,3 +1845,43 @@ fn a_shared_partial_file_is_counted_once_before_anything_is_given_up() {
         assert!(part.exists() && store.wanted() == ["1080", "800"], "{within}");
     }
 }
+
+#[test]
+fn going_back_to_a_list_without_a_movie_takes_that_movie_away() {
+    let (a, b, c) = (movie(5, 50_000), movie(6, 50_000), movie(7, 50_000));
+    for edited in [false, true] {
+        let f = Fixture::new();
+        relist(&f, &[("a.bik", &a), ("b.bik", &b), ("c.bik", &c)]);
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        fs::write(f.at("hd-movies/800/mine.bik"), b"mine").unwrap();
+        if edited {
+            fs::write(f.at("hd-movies/800/c.bik"), b"the player's").unwrap();
+        }
+        relist(&f, &[("a.bik", &a)]);
+        // The window must not take the longer version for the finished one.
+        assert_eq!(f.run(&["status", "--refresh"]), 0);
+        assert_eq!(f.needed("800"), 1, "{edited}");
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        assert_eq!(f.needed("800"), 0);
+        assert!(fs::read(f.at("hd-movies/800/a.bik")).unwrap() == a);
+        assert!(!f.at("hd-movies/800/b.bik").exists());
+        assert_eq!(fs::read(f.at("hd-movies/800/c.bik")).ok(), edited.then(|| b"the player's".to_vec()));
+        assert_eq!(fs::read(f.at("hd-movies/800/mine.bik")).unwrap(), b"mine");
+        // Nothing of it is still claimed.
+        assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+        assert_eq!(fs::read_dir(f.at("hd-movies/800")).unwrap().count(), 1 + usize::from(edited));
+    }
+}
+
+#[test]
+fn a_failed_step_back_keeps_every_movie() {
+    let (a, b, old) = (movie(5, 50_000), movie(6, 50_000), movie(8, 50_000));
+    let f = Fixture::new();
+    relist(&f, &[("a.bik", &a), ("b.bik", &b)]);
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    relist(&f, &[("a.bik", &old)]);
+    fs::write(f.source.join("800/a.bik"), movie(9, 50_000)).unwrap();
+    assert_eq!(f.run(&["install", "--preset", "800"]), CHECKSUM);
+    assert!(fs::read(f.at("hd-movies/800/a.bik")).unwrap() == a);
+    assert!(fs::read(f.at("hd-movies/800/b.bik")).unwrap() == b);
+}

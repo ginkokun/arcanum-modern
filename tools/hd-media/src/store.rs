@@ -751,11 +751,13 @@ impl Store {
                 // one up for that one gains nothing.
                 let elsewhere = |i: &&Item| list.files.iter().any(|o| o.preset != name && o.sha256 == i.sha256);
                 let shared = self.partials(list.of(name).filter(elsewhere));
+                // Nothing to receive, but not finished either.
+                let extra = list.of(name).next().is_some() && !self.unlisted(list, name, &installed).is_empty();
                 Preset {
                     name,
                     files: list.of(name).count(),
                     bytes: list.of(name).map(|i| i.bytes).sum(),
-                    needed: self.needed(list.of(name), &installed, &BTreeSet::new()),
+                    needed: self.needed(list.of(name), &installed, &BTreeSet::new()).max(u64::from(extra)),
                     removable: ours + partial,
                     received: partial - shared + movies,
                     movies,
@@ -821,6 +823,7 @@ impl Store {
         // Removed while the others were put in place: the next run gets it.
         let gone = items.iter().find(|i| !self.settled(i, &installed));
         ensure!(gone.is_none(), "removed during the installation: {gone:?}");
+        self.drop_unlisted(manifest, preset, &mut installed)?;
         self.complete(preset, true)
     }
 
@@ -1183,6 +1186,52 @@ impl Store {
         self.want(&wanted)
     }
 
+    /// Deletes these movies of ours where they are unchanged and gives them up.
+    fn take_out(&self, items: Vec<Item>, installed: &mut Manifest, folder: Option<&Folder>, state: &Folder) -> Result<u64> {
+        let mut freed = 0;
+        for item in items {
+            let taken = if let Some(folder) = folder {
+                self.step();
+                let aside = slot(&item, REMOVING);
+                let taken = folder.take(&item.name, state, &aside, &has(&item.sha256))?;
+                folder.sync();
+                taken.is_some()
+            } else {
+                // Left aside when the preset folder itself is gone.
+                true
+            };
+            if !taken {
+                installed.files.retain(|i| *i != item);
+            } else if self.disown(state, &item, installed)? {
+                freed += item.bytes;
+            }
+        }
+        Ok(freed)
+    }
+
+    /// Our movies of this preset that the list does not have.
+    fn unlisted(&self, manifest: &Manifest, preset: &str, installed: &Manifest) -> Vec<Item> {
+        installed.of(preset).filter(|i| manifest.index(i).is_none()).cloned().collect()
+    }
+
+    /// Going back to an earlier list must also undo what the later one added.
+    fn drop_unlisted(&self, manifest: &Manifest, preset: &str, installed: &mut Manifest) -> Result<()> {
+        if self.unlisted(manifest, preset, installed).is_empty() {
+            return Ok(());
+        }
+        self.settle(preset)?;
+        *installed = self.installed();
+        let folder = self.open_checked(&manifest::folder(preset))?.context("preset folder")?;
+        let state = self.open_checked(self.state_rel)?.context("state folder")?;
+        self.check_drive()?;
+        self.require_probed(&state)?;
+        self.require_probed(&folder)?;
+        let items = self.unlisted(manifest, preset, installed);
+        self.take_out(items, installed, Some(&folder), &state)?;
+        self.record(installed)?;
+        self.settle(preset)
+    }
+
     /// Deletes our unchanged files of a preset and returns the bytes freed.
     ///
     /// The agreement goes last: if this fails, it is still in force. No note has
@@ -1201,7 +1250,6 @@ impl Store {
         let state = self.open_checked(self.state_rel)?.context("state folder")?;
         self.settle(preset)?;
         let mut installed = self.installed();
-        let mut freed = 0;
         let items: Vec<_> = installed.of(preset).cloned().collect();
         if !items.is_empty() {
             self.check_drive()?;
@@ -1213,23 +1261,7 @@ impl Store {
                 self.require_probed(movies)?;
             }
         }
-        for item in items {
-            let taken = if let Some(folder) = &folder {
-                self.step();
-                let aside = slot(&item, REMOVING);
-                let taken = folder.take(&item.name, &state, &aside, &has(&item.sha256))?;
-                folder.sync();
-                taken.is_some()
-            } else {
-                // Left aside when the preset folder itself is gone.
-                true
-            };
-            if !taken {
-                installed.files.retain(|i| *i != item);
-            } else if self.disown(&state, &item, &mut installed)? {
-                freed += item.bytes;
-            }
-        }
+        let freed = self.take_out(items, &mut installed, folder.as_ref(), &state)?;
         if let Some(manifest) = self.cached() {
             let of_preset = |sha: &str| manifest.of(preset).any(|i| i.sha256 == sha);
             self.drop_partials(of_preset)?;

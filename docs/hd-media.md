@@ -76,6 +76,11 @@ A file is enabled only after its size and SHA-256 match. Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
 
+After an install a preset is exactly what its list says: a movie of the helper
+that the list no longer has is deleted once all listed ones are in place, so
+going back to an earlier list also undoes what the later one added. Until then
+`needed` is at least 1.
+
 The installed picture folders have no preset subfolder and also hold the
 player's own files. Removing a preset deletes only what the helper installed.
 Each picture component has its own separate store. Movie state remains exactly
