@@ -1,6 +1,5 @@
 //! Deleting inside the game folder without ever following a link out of it, or
 //! deleting something other than what was checked.
-#[cfg(unix)]
 use crate::store::Stop;
 use anyhow::{bail, Context, Result};
 use std::fs::File;
