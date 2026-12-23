@@ -587,6 +587,10 @@ impl Store {
         self.pending(preset).into_iter().chain(self.parked(preset)).collect()
     }
 
+    pub fn unfinished(&self, preset: &str) -> bool {
+        !self.notes(preset).is_empty()
+    }
+
     /// Older movies that wait for their deletion after an update is recorded.
     fn leftover(&self, preset: &str, installed: &Manifest) -> u64 {
         let older = self.notes(preset).into_iter().filter_map(|p| p.older);
@@ -829,7 +833,7 @@ impl Store {
                 // Nothing to receive, but not finished either.
                 let extra = manifest::movies(name) && !self.unlisted(list, name, &installed).is_empty();
                 // A move that has not ended may be of a movie the list has lost.
-                let extra = list.of(name).next().is_some() && (extra || !self.notes(name).is_empty());
+                let extra = (extra && list.of(name).next().is_some()) || self.unfinished(name);
                 Preset {
                     name,
                     files: list.of(name).count(),
@@ -854,7 +858,7 @@ impl Store {
         self.folder(&self.root.join(manifest::folder(preset)))?;
         self.validate_volumes()?;
         // The caller goes on after a failure, so that other presets are served.
-        if !self.notes(preset).is_empty() {
+        if self.unfinished(preset) {
             self.settle(preset)?;
         }
         items.retain(|i| !self.blocked(i));

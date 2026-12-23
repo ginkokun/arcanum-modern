@@ -2268,6 +2268,58 @@ fn a_note_counts_also_when_the_list_has_lost_its_movie() {
     }
 }
 
+/// The list has lost the whole preset while an unknown file holds up one of its
+/// movies. The agreement and the note stay until the player has moved it away.
+#[test]
+fn a_note_counts_also_when_the_list_has_lost_its_preset() {
+    let (older, newer) = (movie(5, 50_000), movie(6, 50_000));
+    for agreed in [true, false] {
+        let f = Fixture::new();
+        relist(&f, &[("a.bik", &older)]);
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        relist(&f, &[("a.bik", &newer)]);
+        let _ = install_with(&f, "a.bik", 1, Moment::Fills, false);
+        let place = f.at("hd-movies/800/a.bik");
+        let source = f.source.to_str().unwrap();
+        add(&f, "1080", "c.bik", &movie(3, 70_000));
+        let path = f.source.join("manifest.json");
+        let mut list = Manifest::parse(&fs::read(&path).unwrap()).unwrap();
+        list.files.retain(|i| i.preset == "1080");
+        fs::write(&path, serde_json::to_vec(&list).unwrap()).unwrap();
+        crate::store::Store::new(&f.game).unwrap().cache(&fs::read(&path).unwrap()).unwrap();
+        assert!(status_of(&f).needed > 0, "wrongly ready");
+        let wanted = || crate::store::Store::new(&f.game).unwrap().wanted();
+        if !agreed {
+            assert_eq!(code(&f, &["cancel", "--preset", "800"], source), 0);
+            assert!(wanted().is_empty());
+        }
+        let words = if agreed { &["install", "--preset", "1080"][..] } else { &["install"] };
+        for _ in 0..2 {
+            assert_eq!(code(&f, words, source), crate::FAILED, "{agreed}");
+            assert_eq!(f.at("hd-movies/1080/c.bik").exists(), agreed);
+            assert_eq!(fs::read(&place).unwrap(), b"the player's own movie");
+            assert_eq!(wanted(), if agreed { &["800"][..] } else { &[] }, "agreement");
+            let status = status_of(&f);
+            assert!(status.needed > 0, "wrongly ready: {agreed}, {} files", status.files);
+            assert!(status.removable >= older.len() as u64);
+            let args = ["status", "--json", "--game", f.game.to_str().unwrap()].map(String::from);
+            let args = Args::parse(args.into_iter()).unwrap().unwrap();
+            let store = crate::store::Store::new(&f.game).unwrap();
+            assert!(crate::status(&store, &[], &args).unwrap().contains("800/a.bik"));
+        }
+        // Once it is away, the older movie returns, also without a source.
+        fs::remove_file(&place).unwrap();
+        code(&f, &["install"], f.source.join("none").to_str().unwrap());
+        assert!(fs::read(&place).unwrap() == older, "{agreed}");
+        assert!(left_behind(&f).iter().all(|name| name.ends_with(".part")), "{:?}", left_behind(&f));
+        assert_eq!(status_of(&f).needed, 0);
+        // The list has the preset again: an agreement that was kept goes on.
+        relist(&f, &[("a.bik", &newer)]);
+        assert_eq!(code(&f, &["install"], source), 0);
+        assert!(fs::read(&place).unwrap() == *if agreed { &newer } else { &older }, "{agreed}");
+    }
+}
+
 /// Received in two parts, killed right after the move: it is recorded without
 /// a source, and nothing is moved again.
 #[test]

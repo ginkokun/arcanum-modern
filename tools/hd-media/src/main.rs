@@ -213,7 +213,9 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     // The newest request goes first; it is the one for the current screen.
     wanted.retain(|p| !args.presets.contains(p));
     wanted.splice(0..0, args.presets.iter().copied());
-    if wanted.is_empty() {
+    // What was begun is ended also without an agreement or a listed preset.
+    let unfinished = || args.component.presets().iter().any(|p| store.unfinished(p));
+    if wanted.is_empty() && !unfinished() {
         return Ok(0);
     }
     if sources.is_empty() {
@@ -232,6 +234,9 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
             store.log(format!("settle {preset}: {e:#}"));
         }
         store.problems(preset).into_iter().for_each(|p| store.log(p));
+    }
+    if wanted.is_empty() {
+        return Ok(if unfinished() { FAILED } else { 0 });
     }
     store.progress("check", "-", 0, 0);
     let Some((manifest_bytes, manifest)) = fetch_manifest(store, sources, 15, args.component, true)? else {
@@ -260,21 +265,24 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     store.verify_cached_bytes(&manifest_bytes)?;
     store.tidy(&manifest)?;
     let mut code = 0;
+    // Agreed to, but only the player can let them go on.
+    let mut held = Vec::new();
     // A preset the list no longer has must not hold up the others.
     wanted.retain(|p| {
         let listed = manifest.of(p).next().is_some();
         if !listed {
             store.log(format!("preset {p} is not available"));
-            if args.presets.contains(p) {
+            if store.unfinished(p) {
+                held.push(*p);
+            }
+            if args.presets.contains(p) || held.contains(p) {
                 code = FAILED;
             }
         }
         listed
     });
     store.verify_cached_bytes(&manifest_bytes)?;
-    store.want(&wanted)?;
-    // Agreed to, but only the player can let them go on.
-    let mut held = Vec::new();
+    store.want(&[&wanted[..], &held].concat())?;
     while let Some(preset) = wanted.first().copied() {
         store.verify_cached_bytes(&manifest_bytes)?;
         let result = store.install(sources, &manifest, preset);

@@ -161,9 +161,7 @@ impl Folder {
     pub fn send_back(&self, name: &str, described: &str, to: &Folder, file: &str) -> Result<()> {
         let (_, back) = to.aside(file, &|_| Ok(false))?;
         to.receive(self, name, &back).with_context(|| format!("not ours: {name}"))?;
-        // A drive may number a moved file anew; its size and times stay.
-        let rest = |proof: &str| proof.split_once(':').map(|(_, rest)| rest.to_owned());
-        if rest(&to.proof(&back)?) == rest(described) {
+        if lasting(&to.proof(&back)?) == lasting(described) {
             return Ok(());
         }
         self.receive(to, &back, name).with_context(|| format!("kept as {back}"))?;
@@ -177,6 +175,12 @@ impl Folder {
         };
         Ok(!described.is_empty() && proof(&open)? == described && ours(&mut open)?)
     }
+}
+
+/// The part of a proof that no move changes: a drive may number a moved file
+/// anew, but its size and times stay.
+fn lasting(proof: &str) -> &str {
+    proof.split_once(':').map_or(proof, |(_, lasting)| lasting)
 }
 
 impl Incoming {
@@ -551,6 +555,14 @@ impl Folder {
             from.receive(self, name, &kept)?;
             bail!("another file came in place of {name}; it is kept as {kept}");
         }
+        // The move itself sets only the change time, and a drive may number the
+        // file anew. Another size or time means other content, so there is no
+        // need to read it. The change time starts over in `read_again`.
+        let now = proof(&incoming.open)?;
+        if lasting(&now) != lasting(&incoming.proof) {
+            self.send_back(name, &now, from, file)?;
+            return Ok(false);
+        }
         let checked = incoming.read_again(ours)?;
         let there = self.read(name)?.is_some_and(|now| proof(&now).is_ok_and(|now| now == incoming.proof));
         anyhow::ensure!(there, "replaced while it was checked: {name}");
@@ -913,6 +925,32 @@ mod tests {
             assert!(moved.is_err() && !part.exists());
             assert_eq!(fs::read(&place).unwrap(), b"mine");
             fs::remove_file(&place).unwrap();
+        }
+    }
+
+    /// Reading a long movie again only to learn what its size tells is a waste.
+    #[cfg(unix)]
+    #[test]
+    fn another_size_after_the_move_is_noticed_without_reading_again() {
+        let (_dir, game) = game();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        let (part, place) = (game.join("keep/part"), game.join("a/b/new"));
+        for longer in [true, false] {
+            fs::write(&part, b"ours").unwrap();
+            let read = std::cell::Cell::new(0);
+            let ours = |file: &mut File| {
+                read.set(read.get() + 1);
+                is_ours(file)
+            };
+            if longer {
+                let part = part.clone();
+                BEFORE_MOVE.set(Some(Box::new(move || fs::write(part, b"ours and more").unwrap())));
+            }
+            assert_eq!(bring(&folder, &keep, &|| (), &ours).unwrap(), !longer);
+            assert_eq!(read.get(), usize::from(!longer));
+            assert_eq!(place.exists(), !longer);
+            assert_eq!(part.exists(), longer);
         }
     }
 

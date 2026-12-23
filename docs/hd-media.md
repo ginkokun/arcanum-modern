@@ -135,7 +135,7 @@ the unknown file. This also applies to a drive that gives a moved file a new
 identity, if its content is not the listed one.
 
 While any such note exists, the preset is not ready, even if the present list no
-longer has that movie. `removable` includes earlier movies that lie aside.
+longer has that movie or the whole preset, and an agreement to it stays. `removable` includes earlier movies that lie aside.
 
 After that a movie is recognized by its content, so that the game folder can be
 moved or copied. A movie the helper installed, deleted by the player and copied
