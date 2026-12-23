@@ -121,10 +121,11 @@ jobs:
           build/linux-x64/check-ui-images
           (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-save-directory")
           build/linux-x64/check-name-input
-          cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie check-ui-icon-cache
+          cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie measure-movie check-measure-movie check-ui-icon-cache
           python3 -B tests/replacement_media/check.py build/linux-x64/check-replacement-media
           python3 -B tests/test_ui_icon_cache.py build/linux-x64/check-ui-icon-cache
           python3 -B tests/replacement_media/check_movie.py build/linux-x64/check-replacement-movie
+          python3 -B tests/replacement_media/check_measure.py build/linux-x64/measure-movie build/linux-x64/check-measure-movie
           build/linux-x64/check-gamepad
           python3 tools/package-linux.py --exe build/linux-x64/arcanum-ce --build-dir build/linux-x64
           python3 tests/test_linux_package.py dist/ArcanumModern-linux-x64.zip
