@@ -79,9 +79,10 @@ video, or game asset.
 ## Asset-free verification
 
 ```sh
-cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie measure-movie
+cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie measure-movie check-measure-movie
 python3 -B tests/replacement_media/check.py build/linux-x64/check-replacement-media
-python3 -B tests/replacement_media/check_movie.py build/linux-x64/check-replacement-movie build/linux-x64/measure-movie
+python3 -B tests/replacement_media/check_movie.py build/linux-x64/check-replacement-movie
+python3 -B tests/replacement_media/check_measure.py build/linux-x64/measure-movie build/linux-x64/check-measure-movie
 python3 -B tools/bench/media_report.py /path/to/isolated-test-installation
 ```
 
@@ -109,8 +110,18 @@ It plays the file once through the production player, full screen unless a size
 is given, with vertical sync and the real sound device at zero volume. It
 assumes 30 frames per second. The JSON line reports late pictures, missed slots,
 work per picture without waiting for its time or the display, and picture time
-minus sound time; input is ignored, so exit status 0 means
-the replacement played to its end.
+minus sound time. Drawing happens while presenting, so it counts towards
+lateness but not towards work. Input is ignored.
+
+| Exit | `result` | Meaning |
+| ---: | --- | --- |
+| 0 | `measured` | Played to its end. The window's display, size and vertical sync were read back before and after playback and match the request. |
+| 1 | `failed` | No window, or the replacement was not played to its end. |
+| 2 | none | Wrong arguments or no such display. |
+| 3 | `inconclusive` | The display, size or vertical sync was not granted, changed, or could not be read. `reason` says which; there are no timing figures. |
+
+`refresh_hz` belongs to the display the window is on, and is `null` when that
+display does not state it.
 
 The count command prints one JSON record with top-level regular-file counts in
 the three folders and, as `movie_presets`, in each preset folder. It does not

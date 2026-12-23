@@ -1,42 +1,17 @@
 """Programmatically generate tiny, constant-plane Bink 1 fixtures, no game data."""
 
 import json
-import os
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
 
+from bink_fixture import bink, frames
+
 
 probe = Path(sys.argv[1]).resolve()
-measure = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
-frames = 120
 start = 48 + 4 * frames
-
-
-def bink(width=16, height=16, packet_size=16, lead_audio=None, audio_rate=8000, every_frame=False, audio_from=0,
-         count=frames, gap_start=0, gap_count=0):
-    packets = []
-    audio_header = b"" if lead_audio is None else struct.pack("<IHHI", 1920, audio_rate, 0, 0)
-    first_offset = 48 + 4 * count + len(audio_header)
-    offsets = []
-    length = first_offset
-    for frame in range(count):
-        # BIKk: three 32-bit aligned filled YUV420 planes.
-        planes = struct.pack("<4I", 0, 1 | ((40 + frame % 160) << 1), 257, 257)
-        has_audio = frame >= audio_from and not gap_start <= frame < gap_start + gap_count
-        audio = lead_audio if (has_audio if every_frame else not frame) else b""
-        audio_prefix = b"" if lead_audio is None else struct.pack("<I", len(audio)) + audio
-        packet = audio_prefix + planes + bytes(packet_size - len(planes))
-        offsets.append(length | 1)
-        packets.append(packet)
-        length += len(packet)
-    header = struct.pack("<4s11I", b"BIKk", length - 8, count, max(map(len, packets)), count,
-                         width, height, 30, 1, 0, int(lead_audio is not None), 0)
-    indexes = struct.pack(f"<{count}I", *offsets)
-    assert len(header) + len(audio_header) + len(indexes) == first_offset
-    return header + audio_header + indexes + b"".join(packets)
 
 
 def run(case, data, mode=None, off=False):
@@ -346,20 +321,3 @@ assert 900_000 <= r["elapsed_us"] < 2_000_000, r
 # An unselected slow file is never touched.
 r = select(wide, ("1280x800",), slow=("/1440/", 2500))[0]
 shows(r, sizes["800"])
-
-# The device measurement tool runs the same player on real SDL time and sound.
-if measure:
-    with tempfile.TemporaryDirectory(prefix="arcanum-movie-") as directory:
-        folder = Path(directory) / "modern-ui/hd-movies/800"
-        folder.mkdir(parents=True)
-        command = [measure, "Logo.bik", "0", "320x200"]
-        environment = {**os.environ, "SDL_VIDEO_DRIVER": "dummy", "SDL_AUDIO_DRIVER": "dummy",
-                       "SDL_RENDER_DRIVER": "software"}
-        missing = subprocess.run(command, cwd=directory, env=environment, capture_output=True, timeout=20)
-        assert missing.returncode == 1 and json.loads(missing.stdout)["completed"] is False, missing
-        (folder / "Logo.bik").write_bytes(bink(320, 160, lead_audio=struct.pack("<I", 1920) + bytes(72),
-                                               audio_rate=14400, every_frame=True, count=60))
-        r = json.loads(subprocess.check_output(command, cwd=directory, env=environment, timeout=20))
-        assert r["completed"] and r["frames"] == 60 and r["output"] == "320x200" and r["sound"], r
-        assert r["elapsed_ms"] >= 59 * frame_ms - 5, r
-        print(json.dumps({"case": "measure", **r}))

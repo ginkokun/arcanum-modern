@@ -7,8 +7,13 @@
  *
  * DISPLAY counts from 0. Without a size the window is full screen. Sound is
  * muted after the device queue, so timing is unchanged. One JSON line goes to
- * stdout, the player's own log to stderr. Exit 0: the replacement was played
- * to its end. It never falls back to an original movie. */
+ * stdout, the player's own log to stderr. It never falls back to an original.
+ *
+ * Exit 0, "measured": played to its end on the requested display, at the
+ * requested size, with vertical sync, all read back before and after playback.
+ * Exit 1, "failed": no window, or the replacement was not played to its end.
+ * Exit 2: wrong arguments. Exit 3, "inconclusive": the screen was not as
+ * requested or could not be read; "reason" says why and no timing is given. */
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
@@ -197,6 +202,57 @@ static double percentile(double* values, int count, double part)
     return count ? values[(int)((count - 1) * part + 0.5)] * 1e3 : 0.0;
 }
 
+typedef struct Screen {
+    int width, height, vsync;
+    float refresh;
+} Screen;
+
+/* Reads what the window really got. Returns NULL, or why it is not usable. */
+static const char* read_screen(Screen* screen, SDL_DisplayID wanted, int width, int height)
+{
+    SDL_DisplayID actual = SDL_GetDisplayForWindow(window);
+    if (!actual)
+        return "display_unknown";
+    if (actual != wanted)
+        return "wrong_display";
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(actual);
+    if (!mode)
+        return "mode_unknown";
+    screen->refresh = mode->refresh_rate;
+    bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (fullscreen != (width == 0))
+        return "window_mode";
+    if (!width) {
+        SDL_Rect bounds;
+        if (!SDL_GetDisplayBounds(actual, &bounds))
+            return "display_size_unknown";
+        width = bounds.w;
+        height = bounds.h;
+    }
+    int points_width, points_height, pixels_width, pixels_height;
+    if (!SDL_GetWindowSize(window, &points_width, &points_height)
+        || !SDL_GetWindowSizeInPixels(window, &pixels_width, &pixels_height))
+        return "window_size_unknown";
+    if (points_width != width || points_height != height)
+        return "window_size";
+    if (!SDL_GetRenderOutputSize(renderer, &screen->width, &screen->height))
+        return "output_size_unknown";
+    if (screen->width != pixels_width || screen->height != pixels_height)
+        return "output_size";
+    if (!SDL_GetRenderVSync(renderer, &screen->vsync))
+        return "vsync_unknown";
+    return screen->vsync == 1 ? NULL : "vsync_off";
+}
+
+static int inconclusive(const char* when, const char* reason, int wanted)
+{
+    fprintf(stderr, "Measurement inconclusive: %s playback: %s (%s)\n", when, reason, SDL_GetError());
+    printf("{\"result\":\"inconclusive\",\"when\":\"%s\",\"reason\":\"%s\",\"requested_display\":%d}\n",
+        when, reason, wanted);
+    SDL_Quit();
+    return 3;
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2 || argc > 4) {
@@ -213,8 +269,7 @@ int main(int argc, char** argv)
     SDL_SetLogOutputFunction(log_message, NULL);
     /* The same window and renderer flags as the game's, without its data. */
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)
-        || !SDL_CreateWindowAndRenderer("measure-movie", 800, 600, SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer)
-        || !SDL_SetRenderVSync(renderer, 1)) {
+        || !SDL_CreateWindowAndRenderer("measure-movie", 800, 600, SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer)) {
         fprintf(stderr, "no window: %s\n", SDL_GetError());
         return 1;
     }
@@ -226,24 +281,35 @@ int main(int argc, char** argv)
     }
     SDL_DisplayID display = displays[wanted];
     SDL_free(displays);
-    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-    if (width)
-        SDL_SetWindowSize(window, width, height);
-    else
-        SDL_SetWindowFullscreen(window, true);
-    SDL_SyncWindow(window);
-    /* Let the window manager finish before timing starts. */
-    for (int i = 0; i < 100; i++) {
+    if (!SDL_SetRenderVSync(renderer, 1))
+        return inconclusive("before", "vsync_request", wanted);
+    if (!SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display)))
+        return inconclusive("before", "position_request", wanted);
+    if (width ? !SDL_SetWindowSize(window, width, height) : !SDL_SetWindowFullscreen(window, true))
+        return inconclusive("before", width ? "size_request" : "fullscreen_request", wanted);
+    /* Let the window manager finish before timing starts. One wait may time
+     * out while it is still working, so only the last one has to succeed. */
+    bool settled = false;
+    for (int i = 0; i < 20; i++) {
+        settled = SDL_SyncWindow(window);
         SDL_PumpEvents();
-        SDL_Delay(10);
+        SDL_Delay(50);
     }
-    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display);
-    int output_width = 0, output_height = 0, vsync = 0;
-    SDL_GetRenderOutputSize(renderer, &output_width, &output_height);
-    SDL_GetRenderVSync(renderer, &vsync);
+    if (!settled)
+        return inconclusive("before", "window_not_settled", wanted);
+    Screen screen, after;
+    const char* problem = read_screen(&screen, display, width, height);
+    if (problem)
+        return inconclusive("before", problem, wanted);
 
     modern_movie_init();
     int result = player(path, TIG_MOVIE_NO_FINAL_FLIP, 0);
+    SDL_PumpEvents();
+    problem = read_screen(&after, display, width, height);
+    if (!problem && (after.refresh != screen.refresh || after.width != screen.width || after.height != screen.height))
+        problem = "mode_changed";
+    if (problem)
+        return inconclusive("after", problem, wanted);
 
     int late = 0, missed = 0;
     double worst = 0, gap = 0;
@@ -266,15 +332,20 @@ int main(int argc, char** argv)
         skew_min = i ? SDL_min(skew_min, skews[i]) : skews[i];
         skew_max = i ? SDL_max(skew_max, skews[i]) : skews[i];
     }
-    printf("{\"completed\":%s,\"frames\":%d,\"elapsed_ms\":%.1f,\"output\":\"%dx%d\",\"refresh_hz\":%.2f,"
+    /* SDL gives 0 when the display does not state its rate. */
+    char refresh[32] = "null";
+    if (screen.refresh > 0)
+        SDL_snprintf(refresh, sizeof(refresh), "%.2f", screen.refresh);
+    printf("{\"result\":\"%s\",\"completed\":%s,\"frames\":%d,\"elapsed_ms\":%.1f,"
+           "\"display\":%d,\"output\":\"%dx%d\",\"refresh_hz\":%s,"
            "\"renderer\":\"%s\",\"vsync\":%d,\"video_driver\":\"%s\",\"audio_driver\":\"%s\","
            "\"late_over_one_frame\":%d,\"missed_slots\":%d,\"worst_late_ms\":%.1f,\"longest_interval_ms\":%.1f,"
            "\"late_p50_ms\":%.1f,\"late_p99_ms\":%.1f,\"work_p50_ms\":%.1f,\"work_p99_ms\":%.1f,\"work_max_ms\":%.1f,"
            "\"sound\":%s,\"picture_minus_sound_min_ms\":%.1f,\"picture_minus_sound_max_ms\":%.1f,"
            "\"sound_underruns\":%d,\"resyncs\":%d}\n",
-        result == TIG_OK ? "true" : "false", frame_count,
-        frame_count ? (presented[frame_count - 1] - presented[0]) * 1e3 : 0.0, output_width, output_height,
-        mode ? mode->refresh_rate : 0.0f, SDL_GetRendererName(renderer), vsync,
+        result == TIG_OK ? "measured" : "failed", result == TIG_OK ? "true" : "false", frame_count,
+        frame_count ? (presented[frame_count - 1] - presented[0]) * 1e3 : 0.0, wanted, screen.width, screen.height,
+        refresh, SDL_GetRendererName(renderer), screen.vsync,
         SDL_GetCurrentVideoDriver(), SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none",
         late, missed, worst * 1e3, gap * 1e3, percentile(lateness, count, 0.5), percentile(lateness, count, 0.99),
         percentile(work, count, 0.5), percentile(work, count, 0.99), percentile(work, count, 1.0),
