@@ -45,6 +45,9 @@ pub struct Store {
     /// Replaces the disk's answer in tests and trials of a full disk.
     pub assume_free: Option<u64>,
     pub retry: Duration,
+    /// Lets a test change the game folder between a download and its use.
+    #[cfg(test)]
+    pub after_fetch: std::cell::Cell<Option<Box<dyn FnOnce()>>>,
 }
 
 pub struct Preset {
@@ -111,6 +114,8 @@ impl Store {
             root,
             assume_free: None,
             retry: Duration::from_secs(1),
+            #[cfg(test)]
+            after_fetch: Default::default(),
         })
     }
 
@@ -212,8 +217,23 @@ impl Store {
         fs::read_to_string(self.state.join("partials"))
             .unwrap_or_default()
             .lines()
+            .filter(|l| l.len() == 64 && l.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
             .map(String::from)
             .collect()
+    }
+
+    /// Reaches the disk before any partial file does, so that a power cut
+    /// cannot leave one of ours without its record.
+    fn record_started(&self, started: &[String]) -> Result<()> {
+        let text: String = started.iter().map(|s| format!("{s}\n")).collect();
+        self.folder(&self.state)?;
+        let temporary = self.state.join("partials.new");
+        write_private(&temporary, text)?;
+        OpenOptions::new().write(true).open(&temporary)?.sync_all()?;
+        fs::rename(temporary, self.state.join("partials"))?;
+        #[cfg(unix)]
+        File::open(&self.state)?.sync_all()?;
+        Ok(())
     }
 
     /// Records a partial file as ours before it exists.
@@ -228,7 +248,7 @@ impl Store {
             item.sha256
         );
         started.push(item.sha256.clone());
-        self.write("partials", started.join("\n") + "\n")
+        self.record_started(&started)
     }
 
     /// Deletes partial files we started and forgets them.
@@ -239,10 +259,9 @@ impl Store {
         }
         let state = Folder::open(&self.root, STATE)?.context("state folder")?;
         for sha in gone {
-            let aside = format!("{sha}.removing");
-            state.remove_file(&format!("{sha}.part"), &state, &aside, &|_| Ok(true))?;
+            state.forget(&format!("{sha}.part"))?;
         }
-        self.write("partials", left.join("\n") + "\n")
+        self.record_started(&left)
     }
 
     /// Presets the player agreed to that are not complete yet, next one first.
@@ -321,7 +340,13 @@ impl Store {
                 // An edited file is the player's; its size usually tells.
                 let ours: u64 = installed
                     .of(name)
-                    .filter(|i| fs::metadata(self.target(i)).is_ok_and(|m| m.len() == i.bytes))
+                    .filter(|i| {
+                        // A deletion that was interrupted still has to finish.
+                        let aside = self.state.join(format!("{}.removing", i.sha256));
+                        [self.target(i), aside]
+                            .iter()
+                            .any(|p| fs::metadata(p).is_ok_and(|m| m.len() == i.bytes))
+                    })
                     .map(|i| i.bytes)
                     .sum();
                 let kept = completed.iter().any(|p| p == name);
@@ -358,6 +383,10 @@ impl Store {
         for item in items {
             if !self.settled(item, &installed) {
                 self.fetch(sources, item, before, total)?;
+                #[cfg(test)]
+                if let Some(change) = self.after_fetch.take() {
+                    change();
+                }
                 self.place(item, &mut installed)?;
             }
             before += item.bytes;
@@ -497,6 +526,10 @@ impl Store {
         if !self.replaceable(item, installed)? {
             return self.drop_partials(|sha| sha == item.sha256);
         }
+        // Held open from here on, so the file cannot land outside the game.
+        let state = Folder::open(&self.root, STATE)?.context("state folder")?;
+        let folder = Folder::open(&self.root, &format!("{MOVIES}/{}", item.preset))?
+            .context("preset folder")?;
         // A new file is recorded first, so it never lacks an owner. An update
         // is recorded last; `replaceable` recognizes either version until then.
         let old = installed.index(item);
@@ -504,7 +537,12 @@ impl Store {
             installed.files.push(item.clone());
             self.record(installed)?;
         }
-        fs::rename(self.partial(item), self.target(item))?;
+        if let Some(at) = old {
+            let sha = installed.files[at].sha256.clone();
+            let aside = format!("{sha}.removing");
+            folder.remove_file(&item.name, &state, &aside, &|file| Ok(hash(file)? == sha))?;
+        }
+        folder.receive(&state, &format!("{}.part", item.sha256), &item.name)?;
         if let Some(at) = old {
             installed.files[at] = item.clone();
             self.record(installed)?;

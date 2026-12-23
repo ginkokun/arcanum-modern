@@ -72,6 +72,29 @@ jobs:
           RENAISSANCE_PACK_CANDIDATE: ../../dist/arcanum-de-1.0.0.zip
           RUST_TEST_THREADS: '1'
         run: cargo test --locked --workspace --release
+      - name: Test HD movie files on exFAT and FAT32 (macOS) and FAT32 (Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          volume="$RUNNER_TEMP/volume"
+          image="$RUNNER_TEMP/volume.dmg"
+          mkdir "$volume"
+          check() { TMPDIR="$volume" cargo test --locked --release -p hd-media-helper -- "$@"; }
+          if [ "$RUNNER_OS" = macOS ]; then
+            for format in exFAT 'MS-DOS FAT32'; do
+              hdiutil create -quiet -size 100m -fs "$format" -volname HDTEST -ov "$image"
+              hdiutil attach -quiet -nobrowse -mountpoint "$volume" "$image"
+              check
+              hdiutil detach -quiet "$volume"
+            done
+          else
+            truncate -s 100M "$image"
+            mkfs.vfat -F 32 "$image"
+            sudo mount -o "loop,uid=$(id -u),gid=$(id -g)" "$image" "$volume"
+            check --skip linked # Linux has no links on FAT.
+            sudo umount "$volume"
+          fi
       - name: Install published Spanish release and migrate legacy Spanish
         if: github.event_name != 'pull_request'
         env:

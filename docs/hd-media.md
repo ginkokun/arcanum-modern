@@ -54,9 +54,12 @@ A file is enabled only after its size and SHA-256 match. Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
 
-Removal stops without deleting movies if `modern-ui`, `hd-movies` or the preset
-folder is a link or junction. A file is deleted only while it is still the one
-that was checked.
+Removal and updates stop without touching movies if `modern-ui`, `hd-movies` or
+the preset folder is a link or junction. A file is deleted only while it is
+still the one that was checked. On macOS and Linux it is first moved to
+`hd-media/<sha256>.removing`; the next removal finishes an interrupted one.
+FAT and exFAT cannot refuse to replace a file while moving, so there a file
+created under the same name in that instant could be lost.
 
 ## Helper
 

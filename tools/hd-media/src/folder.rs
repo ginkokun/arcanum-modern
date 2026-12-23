@@ -101,12 +101,12 @@ fn identity(folder: &File, text: &str) -> Result<Option<[i64; 5]>> {
     ]))
 }
 
-/// Moves a file without ever replacing one.
+/// Moves a file without replacing one.
 #[cfg(unix)]
-fn move_new(from: &File, old: &str, to: &File, new: &str) -> Result<()> {
+fn move_new(from_folder: &File, old: &str, to_folder: &File, new: &str) -> Result<()> {
     use std::os::fd::AsRawFd;
     let (from_name, to_name) = (name(old)?, name(new)?);
-    let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
+    let (from, to) = (from_folder.as_raw_fd(), to_folder.as_raw_fd());
     // SAFETY: both folders are open and both names are NUL-terminated.
     let done = unsafe {
         #[cfg(target_os = "macos")]
@@ -132,25 +132,45 @@ fn move_new(from: &File, old: &str, to: &File, new: &str) -> Result<()> {
         return Ok(());
     }
     let error = io::Error::last_os_error();
+    if !unsupported(&error) {
+        return Err(error).context(old.to_owned());
+    }
     // Not every file system offers this; a second name never replaces either.
-    if matches!(
-        error.raw_os_error(),
-        Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)
-    ) {
-        // SAFETY: as above.
-        unsafe {
-            if libc::linkat(from, from_name.as_ptr(), to, to_name.as_ptr(), 0) == 0 {
-                if libc::unlinkat(from, from_name.as_ptr(), 0) == 0 {
-                    return Ok(());
-                }
-                let error = io::Error::last_os_error();
-                libc::unlinkat(to, to_name.as_ptr(), 0);
-                return Err(error).context(old.to_owned());
-            }
+    // SAFETY: as above.
+    if unsafe { libc::linkat(from, from_name.as_ptr(), to, to_name.as_ptr(), 0) } != 0 {
+        let error = io::Error::last_os_error();
+        if !unsupported(&error) {
+            return Err(error).context(old.to_owned());
         }
+        return move_checked(from_folder, old, to_folder, new);
+    }
+    unlink(from_folder, old, 0).inspect_err(|_| {
+        let _ = unlink(to_folder, new, 0);
+    })
+}
+
+#[cfg(unix)]
+fn unsupported(error: &io::Error) -> bool {
+    let code = error.raw_os_error();
+    // EPERM is how Linux refuses hard links on FAT and exFAT.
+    [libc::EINVAL, libc::ENOTSUP, libc::ENOSYS, libc::EPERM]
+        .iter()
+        .any(|c| code == Some(*c))
+}
+
+/// For FAT and exFAT, which can only replace. A file that appears under the new
+/// name between these two calls would be lost; nothing there can prevent it.
+#[cfg(unix)]
+fn move_checked(from: &File, old: &str, to: &File, new: &str) -> Result<()> {
+    use std::os::fd::AsRawFd;
+    anyhow::ensure!(identity(to, new)?.is_none(), "already there: {new}");
+    let (from_name, to_name) = (name(old)?, name(new)?);
+    let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
+    // SAFETY: both folders are open and both names are NUL-terminated.
+    if unsafe { libc::renameat(from, from_name.as_ptr(), to, to_name.as_ptr()) } != 0 {
         return Err(io::Error::last_os_error()).context(old.to_owned());
     }
-    Err(error).context(old.to_owned())
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -174,20 +194,53 @@ impl Folder {
         now.is_some_and(|now| id(&now).is_some() && id(&now) == id(&self.open))
     }
 
+    /// A name nobody uses. An interrupted deletion leaves a file that still is
+    /// ours and goes now; anything else there is somebody's and stays.
+    fn free_aside(&self, aside: &str, ours: Ours) -> Result<String> {
+        for number in 0..100 {
+            let name = match number {
+                0 => aside.to_owned(),
+                n => format!("{aside}.{n}"),
+            };
+            if identity(&self.open, &name)?.is_none() {
+                return Ok(name);
+            }
+            if let Ok(mut left) = open_at(&self.open, &name, 0)? {
+                if left.metadata()?.is_file() && ours(&mut left)? {
+                    unlink(&self.open, &name, 0)?;
+                    return Ok(name);
+                }
+            }
+        }
+        bail!("too many files beside {aside}")
+    }
+
+    /// Deletes a file of ours that is known by its name alone.
+    pub fn forget(&self, file: &str) -> Result<()> {
+        match open_at(&self.open, file, 0)? {
+            Ok(open) if open.metadata()?.is_file() => unlink(&self.open, file, 0),
+            _ => Ok(()), // gone, or a link or folder that we never made
+        }
+    }
+
+    /// Moves a finished file from `from` in here. It never replaces a file, and
+    /// goes back if this folder has been moved out of the game meanwhile.
+    pub fn receive(&self, from: &Folder, file: &str, name: &str) -> Result<()> {
+        move_new(&from.open, file, &self.open, name)?;
+        if self.in_place() {
+            return Ok(());
+        }
+        move_new(&self.open, name, &from.open, file)?;
+        bail!("the folder was moved: {name}")
+    }
+
     /// Deletes a file whose content is ours. False when there is none.
     ///
     /// The checked file is first moved into `keep`, our own folder, as `aside`.
     /// If what arrives there is not what was checked, or the folder has been
     /// moved out of the game meanwhile, it goes back.
     pub fn remove_file(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<bool> {
-        // Left by an interruption right here; the same check decides again.
-        if let Ok(mut left) = open_at(&keep.open, aside, 0)? {
-            anyhow::ensure!(
-                left.metadata()?.is_file() && ours(&mut left)?,
-                "not ours: {aside}"
-            );
-            unlink(&keep.open, aside, 0)?;
-        }
+        let aside = &keep.free_aside(aside, ours)?;
         let mut open = match open_at(&self.open, file, 0)? {
             Ok(open) => open,
             Err(e)
@@ -214,7 +267,13 @@ impl Folder {
             anyhow::ensure!(checked == Some(read), "changed while it was read: {file}");
         }
         move_new(&self.open, file, &keep.open, aside)?;
-        if identity(&keep.open, aside)? == checked && self.in_place() {
+        // FAT and exFAT may number a moved file anew; then its content decides.
+        let same = identity(&keep.open, aside)? == checked
+            || match open_at(&keep.open, aside, 0)? {
+                Ok(mut moved) => moved.metadata()?.is_file() && ours(&mut moved)?,
+                Err(_) => false,
+            };
+        if same && self.in_place() {
             unlink(&keep.open, aside, 0)?;
             return Ok(true);
         }
@@ -323,6 +382,28 @@ impl Folder {
         Ok(true)
     }
 
+    /// Deletes a file of ours that is known by its name alone.
+    pub fn forget(&self, file: &str) -> Result<()> {
+        self.remove_file(file, self, "", &|_| Ok(true)).map(|_| ())
+    }
+
+    /// Moves a finished file from `from` in here. It never replaces a file, and
+    /// the held handles keep both folders where they are.
+    pub fn receive(&self, from: &Folder, file: &str, name: &str) -> Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+        let wide = |folder: &Folder, name: &str| -> Vec<u16> {
+            let path = folder.open.0.join(name);
+            path.as_os_str().encode_wide().chain([0]).collect()
+        };
+        let (old, new) = (wide(from, file), wide(self, name));
+        // SAFETY: both names are NUL-terminated.
+        if unsafe { MoveFileExW(old.as_ptr(), new.as_ptr(), 0) } == 0 {
+            return Err(io::Error::last_os_error()).context(name.to_owned());
+        }
+        Ok(())
+    }
+
     /// Deletes a folder inside this one if it is empty.
     pub fn remove_empty(&self, folder: &str) -> Result<()> {
         use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
@@ -365,7 +446,10 @@ mod tests {
     }
 
     fn kept(game: &Path) -> usize {
-        fs::read_dir(game.join("keep")).unwrap().count()
+        let names = fs::read_dir(game.join("keep")).unwrap().flatten();
+        // macOS keeps attributes in "._" files on FAT and exFAT.
+        let own = names.filter(|e| !e.file_name().to_string_lossy().starts_with("._"));
+        own.count()
     }
 
     #[test]
@@ -392,7 +476,8 @@ mod tests {
         fs::write(game.join("other"), b"mine").unwrap();
         let exchanged = std::cell::Cell::new(false);
         let result = remove(&game, || {
-            exchanged.set(fs::rename(game.join("other"), &movie).is_ok());
+            let now = fs::rename(game.join("other"), &movie).is_ok();
+            exchanged.set(exchanged.get() || now);
         });
         // Windows refuses the exchange, so there the checked file is deleted.
         assert_eq!(exchanged.get(), cfg!(unix));
@@ -426,6 +511,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_received_file_replaces_nothing() {
+        let (_dir, game) = game();
+        fs::write(game.join("keep/new"), b"new").unwrap();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        assert!(folder.receive(&keep, "new", "movie").is_err());
+        assert_eq!(fs::read(game.join("a/b/movie")).unwrap(), b"ours");
+        folder.receive(&keep, "new", "other").unwrap();
+        assert_eq!(fs::read(game.join("a/b/other")).unwrap(), b"new");
+        assert_eq!(kept(&game), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_not_received_into_a_folder_that_was_moved_out() {
+        let (dir, game) = game();
+        fs::write(game.join("keep/new"), b"new").unwrap();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        fs::rename(game.join("a/b"), dir.path().join("outside")).unwrap();
+        assert!(folder.receive(&keep, "new", "other").is_err());
+        assert!(!dir.path().join("outside/other").exists());
+        assert_eq!(fs::read(game.join("keep/new")).unwrap(), b"new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_system_without_exclusive_moves_still_replaces_nothing() {
+        let (_dir, game) = game();
+        let from = File::open(game.join("a/b")).unwrap();
+        let to = File::open(game.join("keep")).unwrap();
+        fs::write(game.join("keep/taken"), b"mine").unwrap();
+        assert!(move_checked(&from, "movie", &to, "taken").is_err());
+        assert_eq!(fs::read(game.join("keep/taken")).unwrap(), b"mine");
+        move_checked(&from, "movie", &to, "free").unwrap();
+        assert_eq!(fs::read(game.join("keep/free")).unwrap(), b"ours");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_stopped_deletion_is_finished_and_a_foreign_file_is_not_touched() {
@@ -435,8 +559,8 @@ mod tests {
         assert_eq!(kept(&game), 0);
         fs::write(game.join("a/b/movie"), b"ours").unwrap();
         fs::write(game.join("keep/aside"), b"mine").unwrap();
-        assert!(remove(&game, || ()).is_err());
+        assert!(remove(&game, || ()).unwrap());
         assert_eq!(fs::read(game.join("keep/aside")).unwrap(), b"mine");
-        assert!(game.join("a/b/movie").exists());
+        assert!(!game.join("a/b/movie").exists() && kept(&game) == 1);
     }
 }

@@ -42,6 +42,15 @@ static void test_delay(Uint32 ms)
         assert(SDL_PushEvent(&e));
     }
     if (open) press_count = 0;
+    static Uint64 unknown_since;
+    if (!hd_dialog_state.item_count || open)
+        unknown_since = 0;
+    else if (!unknown_since)
+        unknown_since = SDL_GetTicks();
+    else if (SDL_GetTicks() - unknown_since > 15000) {
+        fprintf(stderr, "Free space stays unknown: the copy needs a working ArcanumModern/hd/hd-media-helper\n");
+        exit(3);
+    }
     SDL_Delay(ms);
 }
 bool test_maps_ready(void){return ready;}

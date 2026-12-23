@@ -409,6 +409,38 @@ fn removal_never_follows_a_folder_that_was_moved_and_linked() {
 }
 
 #[test]
+fn an_update_never_reaches_a_folder_that_was_moved_and_linked() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    f.publish("800", "50000.bik", &movie(9, 650_000));
+    f.manifest();
+    let (inside, outside) = (f.at("hd-movies/800"), f.source.join("moved"));
+    let sources = [crate::source::Source::Folder(f.source.clone())];
+    let store = crate::store::Store::new(&f.game).unwrap();
+    let list = fs::read(f.source.join("manifest.json")).unwrap();
+    let manifest = Manifest::parse(&list).unwrap();
+    // The update has arrived when the folder is moved out and linked back.
+    store.after_fetch.set(Some(Box::new(move || {
+        fs::rename(&inside, &outside).unwrap();
+        link(&outside, &inside);
+    })));
+    assert!(store.install(&sources, &manifest, "800").is_err());
+    f.assert_installed("800");
+}
+
+#[test]
+fn an_interrupted_deletion_can_be_finished() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "1440"]), 0);
+    let aside = f.at(&format!("hd-media/{}.removing", sha(&movie(4, 1_200_000))));
+    fs::rename(f.at("hd-movies/1440/50000.bik"), &aside).unwrap();
+    let store = crate::store::Store::new(&f.game).unwrap();
+    assert_eq!(store.presets(None)[2].removable, 1_200_000);
+    assert_eq!(f.run(&["remove", "--preset", "1440"]), 0);
+    assert_eq!(aside.exists(), cfg!(windows)); // where nothing is moved aside
+}
+
+#[test]
 fn partial_files_of_others_are_left_alone() {
     let f = Fixture::new();
     let ours = f.start(&movie(7, 10), b"x");
@@ -428,7 +460,20 @@ fn partial_files_of_others_are_left_alone() {
         assert_eq!(f.run(&[command, "--preset", "1080"]), 0);
     }
     assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
-    for path in theirs.iter().chain([&taken]) {
+    // An empty or damaged record owns nothing, whatever it spells.
+    let odd = [".part", ".removing", "x.part"].map(|name| f.at("hd-media").join(name));
+    for path in &odd {
+        fs::write(path, b"mine").unwrap();
+    }
+    let aside = f.at(&format!("hd-media/{}.removing", sha(&movie(1, 700_000))));
+    fs::write(&aside, b"mine").unwrap();
+    for record in ["\n", "\n\nx\n../hd-media/x\n"] {
+        fs::write(f.at("hd-media/partials"), record).unwrap();
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+        assert!(!f.at("hd-movies/800").exists());
+    }
+    for path in theirs.iter().chain([&taken, &aside]).chain(&odd) {
         assert_eq!(fs::read(path).unwrap(), b"mine");
     }
 }
