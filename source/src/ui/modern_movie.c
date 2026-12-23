@@ -1,4 +1,5 @@
 #include "ui/modern_movie.h"
+#include "ui/modern_movie_file.h"
 #include "ui/modern_ui.h"
 #include "ui/modern_gamepad.h"
 #include <string.h>
@@ -8,6 +9,7 @@
 #include <libavutil/samplefmt.h>
 
 typedef struct Movie {
+    MovieFile* file; // Set for a replacement movie, and owns its format.
     AVFormatContext* format;
     AVCodecContext* video;
     AVCodecContext* audio;
@@ -241,6 +243,12 @@ static bool movie_decode(Movie* movie, AVCodecContext* decoder, const AVPacket* 
     return result == AVERROR(EAGAIN) || result == AVERROR_EOF;
 }
 
+static int movie_read(Movie* movie)
+{
+    return movie->file ? movie_file_read(movie->file, movie->packet)
+        : av_read_frame(movie->format, movie->packet);
+}
+
 static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
 {
     if (modern_tutorial_skip_movie(path)) return TIG_OK;
@@ -250,8 +258,14 @@ static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
     movie.ignore_keys = (flags & TIG_MOVIE_IGNORE_KEYBOARD) != 0;
     if (!path || tig_video_renderer_get(&movie.renderer) != TIG_OK) return TIG_ERR_INVALID_PARAM;
     int result = TIG_ERR_IO;
-    if (avformat_open_input(&movie.format, path, NULL, NULL) < 0) goto cleanup;
-    if (avformat_find_stream_info(movie.format, NULL) < 0) goto cleanup;
+    if (movie_file_is_replacement(path)) {
+        movie.file = movie_file_open(path, sound_track, movie.renderer);
+        if (!movie.file) return TIG_ERR_IO;
+        movie.format = movie_file_format(movie.file);
+    } else {
+        if (avformat_open_input(&movie.format, path, NULL, NULL) < 0) goto cleanup;
+        if (avformat_find_stream_info(movie.format, NULL) < 0) goto cleanup;
+    }
     for (unsigned i = 0; i < movie.format->nb_streams; i++) {
         AVStream* stream = movie.format->streams[i];
         if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && movie.video_index < 0) movie.video_index = i;
@@ -281,7 +295,7 @@ static int movie_play(const char* path, TigMovieFlags flags, int sound_track)
         if (message.type == TIG_MESSAGE_QUIT) movie_quit = movie.stopped = true;
     int read_result = 0;
     bool ok = true;
-    while (!movie.stopped && (read_result = av_read_frame(movie.format, movie.packet)) >= 0) {
+    while (!movie.stopped && (read_result = movie_read(&movie)) >= 0) {
         movie_events(&movie);
         if (!movie.stopped && movie.packet->stream_index == movie.video_index)
             ok = movie_decode(&movie, movie.video, movie.packet, true);
@@ -325,7 +339,8 @@ cleanup:
     SDL_DestroyTexture(movie.texture);
     av_packet_free(&movie.packet); av_frame_free(&movie.frame);
     avcodec_free_context(&movie.video); avcodec_free_context(&movie.audio);
-    avformat_close_input(&movie.format);
+    if (movie.file) movie_file_close(movie.file);
+    else avformat_close_input(&movie.format);
     return result;
 }
 

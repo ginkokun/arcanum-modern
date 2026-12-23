@@ -123,9 +123,10 @@ jobs:
           python3 tests/test_house_catalog.py
           ./build.sh
           test -s build/linux-x64/libmap_tiles.a
-          cmake --build build/linux-x64 --target check-name-input check-gamepad check-save-directory check-ui-images
+          cmake --build build/linux-x64 --target check-name-input check-gamepad check-save-directory check-ui-images check-movie-replacement
           build/linux-x64/check-ui-images
           (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-save-directory")
+          (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-movie-replacement")
           build/linux-x64/check-name-input
           build/linux-x64/check-gamepad
           python3 tools/package-linux.py --exe build/linux-x64/arcanum-ce --build-dir build/linux-x64
@@ -207,7 +208,7 @@ jobs:
           export PATH="$RUNNER_TEMP/rust-windows/bin:$PATH"
           bash ./build-windows.sh
           test -s build/windows-x64/libmap_tiles.a
-          cmake --build build/windows-x64 --target check-utf8-files check-name-input check-gamepad check-save-directory worlded-native-inventory
+          cmake --build build/windows-x64 --target check-utf8-files check-name-input check-gamepad check-save-directory check-movie-replacement worlded-native-inventory
       - run: ccache -s
       - name: Build setup and verify ZIP
         run: |
@@ -226,6 +227,7 @@ jobs:
             build/windows-x64/check-utf8-files.exe
             build/windows-x64/check-name-input.exe
             build/windows-x64/check-save-directory.exe
+            build/windows-x64/check-movie-replacement.exe
             build/windows-x64/check-gamepad.exe
             build/launcher/launcher-tests.exe
           if-no-files-found: error
@@ -371,6 +373,17 @@ jobs:
           Expand-Archive ./dist/ArcanumModern-windows-x64.zip "$env:RUNNER_TEMP/movie-runtime"
           $process = Start-Process "$env:RUNNER_TEMP/movie-runtime/arcanum-modern.exe" -ArgumentList '--check-movies' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Movie decoder runtime failed: $($process.ExitCode)" }
+      - name: Test replacement movies on Windows
+        shell: pwsh
+        run: |
+          $check = (Resolve-Path ./checks/windows-x64/check-movie-replacement.exe).Path
+          $env:PATH = "$env:RUNNER_TEMP/movie-runtime;$env:PATH"
+          $fixture = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/movie-replacement"
+          Push-Location $fixture
+          try {
+            & $check
+            if ($LASTEXITCODE) { throw "Replacement movie test failed: $LASTEXITCODE" }
+          } finally { Pop-Location }
       - name: Test packaged SDL launcher on Windows
         shell: pwsh
         run: |
@@ -423,8 +436,9 @@ jobs:
       - run: ccache -s
       - name: Test character and save names
         run: |
-          cmake --build "$MAC_BUILD" --target check-name-input check-gamepad check-save-directory
+          cmake --build "$MAC_BUILD" --target check-name-input check-gamepad check-save-directory check-movie-replacement
           (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/$MAC_BUILD/check-save-directory")
+          (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/$MAC_BUILD/check-movie-replacement")
           "$MAC_BUILD/check-name-input"
           "$MAC_BUILD/check-gamepad"
       - name: Check native map preparation

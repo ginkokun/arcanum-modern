@@ -207,6 +207,12 @@ static int avcodec_receive_frame(AVCodecContext* c,AVFrame* f){
     f->data[0]=f->data[1]=f->data[2]=pixel;f->linesize[0]=f->linesize[1]=f->linesize[2]=2;}
   return 0;
 }
+typedef struct {int n;} MovieFile;
+static bool movie_file_is_replacement(const char* path){return false;}
+static MovieFile* movie_file_open(const char* path,int track,SDL_Renderer* r){return NULL;}
+static AVFormatContext* movie_file_format(MovieFile* f){return NULL;}
+static int movie_file_read(MovieFile* f,AVPacket* p){return AVERROR(EIO);}
+static void movie_file_close(MovieFile* f){}
 #include MOVIE_PLAYER_SOURCE
 int main(int argc,char** argv){
   assert(argc==7 || argc==9 || argc==10);

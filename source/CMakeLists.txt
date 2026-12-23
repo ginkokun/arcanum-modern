@@ -61,6 +61,8 @@ set(SRCS
     "src/ui/modern_media.h"
     "src/ui/modern_movie.c"
     "src/ui/modern_movie.h"
+    "src/ui/modern_movie_file.c"
+    "src/ui/modern_movie_file.h"
     "src/ui/modern_graphics.c"
     "src/ui/modern_graphics.h"
     "src/ui/modern_map_generator.c"
@@ -466,10 +468,15 @@ if(NOT MSVC)
     target_link_libraries(check-gamepad PRIVATE m)
 endif()
 
-add_executable(check-movie EXCLUDE_FROM_ALL "../tools/check-movie.c" "src/ui/modern_gamepad.c")
+add_executable(check-movie EXCLUDE_FROM_ALL "../tools/check-movie.c" "src/ui/modern_gamepad.c" "src/ui/modern_movie_file.c")
 target_include_directories(check-movie PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(check-movie PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
 add_dependencies(check-movie arcanum-ffmpeg)
+
+add_executable(check-movie-replacement EXCLUDE_FROM_ALL "../tests/test_movie_replacement.c" "src/ui/modern_gamepad.c" "src/ui/modern_media.c")
+target_include_directories(check-movie-replacement PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(check-movie-replacement PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil)
+add_dependencies(check-movie-replacement arcanum-ffmpeg)
 
 # SDL HID on Android requires C++ linker.
 if(ANDROID)
