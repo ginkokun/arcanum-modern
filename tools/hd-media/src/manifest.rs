@@ -1,0 +1,100 @@
+//! The published file list. Names become paths, so nothing here is trusted.
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+pub const PRESETS: [&str; 3] = ["800", "1080", "1440"];
+pub const MANIFEST: &str = "manifest.json";
+pub const MANIFEST_LIMIT: u64 = 1 << 20;
+const FILE_LIMIT: u64 = 8 << 30;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    pub preset: String,
+    pub name: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+impl Item {
+    pub fn same_place(&self, other: &Item) -> bool {
+        self.preset == other.preset && self.name.eq_ignore_ascii_case(&other.name)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub format: u32,
+    pub files: Vec<Item>,
+}
+
+pub fn preset(name: &str) -> Result<&'static str> {
+    PRESETS
+        .into_iter()
+        .find(|p| *p == name)
+        .ok_or_else(|| anyhow::anyhow!("unknown preset: {name}"))
+}
+
+pub fn digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn movie_name(name: &str) -> bool {
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let upper = stem.to_ascii_uppercase();
+    let device = matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")));
+    extension.eq_ignore_ascii_case("bik")
+        && (1..=64).contains(&stem.len())
+        && !device
+        && stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+impl Manifest {
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        let manifest: Self = serde_json::from_slice(data)?;
+        ensure!(manifest.format == 1, "unsupported manifest format");
+        ensure!(!manifest.files.is_empty(), "the manifest lists no files");
+        manifest.check()?;
+        Ok(manifest)
+    }
+
+    pub fn check(&self) -> Result<()> {
+        let mut seen = BTreeSet::new();
+        for item in &self.files {
+            preset(&item.preset)?;
+            ensure!(movie_name(&item.name), "invalid file name: {:?}", item.name);
+            ensure!(
+                (1..=FILE_LIMIT).contains(&item.bytes),
+                "invalid size: {}",
+                item.name
+            );
+            ensure!(digest(&item.sha256), "invalid SHA-256: {}", item.name);
+            ensure!(
+                seen.insert((item.preset.as_str(), item.name.to_ascii_lowercase())),
+                "duplicate file: {}/{}",
+                item.preset,
+                item.name
+            );
+        }
+        Ok(())
+    }
+
+    /// Where the file with this item's preset and name is listed.
+    pub fn index(&self, item: &Item) -> Option<usize> {
+        self.files.iter().position(|i| i.same_place(item))
+    }
+
+    pub fn of<'a>(&'a self, preset: &'a str) -> impl Iterator<Item = &'a Item> {
+        self.files.iter().filter(move |item| item.preset == preset)
+    }
+}

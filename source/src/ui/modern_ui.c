@@ -9,6 +9,7 @@
 #include "game/modern_save_directory.h"
 #include "ui/modern_gamepad.h"
 #include "ui/modern_graphics.h"
+#include "ui/modern_hd_files.h"
 #include "ui/modern_media.h"
 #include "ui/modern_ui.h"
 #include "ui/modern_ui_images.h"
@@ -223,7 +224,8 @@ static void hotbar_event(const SDL_Event* event)
     }
 }
 
-static bool skip_map_generation;
+static bool skip_map_generation, skip_hd_offer;
+static int hd_presets_offered;
 static char graphics_map_status[160];
 static bool prepare_maps(const char* executable, bool manual);
 static void save_settings(void);
@@ -2662,10 +2664,9 @@ static void draw_graphics_options(float x, float y, float width, bool pending)
         modern_visual_maps_enabled() ? on : off, improved && !pending);
     row += 49;
     option_button((SDL_FRect) { x + width - 306, row + 1, 306, 38 }, 446,
-        tr("Préparer les cartes", "Prepare maps"),
-        false, improved && modern_visual_maps_enabled() && !pending);
+        tr("Gérer les fichiers…", "Manage files…"), false, improved && !pending);
     const char* map_help = *graphics_map_status ? graphics_map_status
-        : tr("Crée les cartes détaillées (environ 8 Go).", "Build detailed map files (about 8 GB).");
+        : tr("Préparez les cartes, ajoutez ou supprimez des vidéos.", "Prepare maps, add or delete movies.");
     button_label(0, map_help, (SDL_FRect) { x, row, width - 318, 40 }, false, *graphics_map_status ? GOLD : MUTED);
 
     option_section(x, y + 722, width, tr("Lisibilité", "Readability"));
@@ -3435,7 +3436,7 @@ void modern_ui_menu_tick(void)
     case 409: if(!modern_graphics.deadline && modern_options_select(2))options_tab=2;break;
     case 446:
         if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline
-            && modern_visual_maps_active()) {
+            && modern_visual_improvements_enabled()) {
             char* executable=modern_maps_executable(NULL);
             bool proceed=prepare_maps(executable,true);
             SDL_free(executable);
@@ -3828,6 +3829,7 @@ static void save_settings(void)
         fprintf(f,"TextScale=%d\nButtonTextScale=%d\nLevelCap=%d\nXPGain=%d\n",
             text_scale,button_scale,defaults.cap,defaults.rate);
         fprintf(f,"FollowCamera=%d\nSkipMapGeneration=%d\n",(int)follow_camera,(int)skip_map_generation);
+        fprintf(f, "SkipHdOffer=%d\nHdMoviesOffered=%d\n", (int)skip_hd_offer, hd_presets_offered);
         fprintf(f, "CompareEquipment=%d\nShowMapNotes=%d\nJournalFavoritesOnly=%d\n",
             (int)inventory_compare, (int)memos_visible, (int)journal_favorites_default);
         if (*configured_encoding) fprintf(f, "GameEncoding=%s\n", configured_encoding);
@@ -3844,6 +3846,8 @@ static void load_settings(void)
 {
     ProgressionRules defaults={50,100};
     text_scale=100;button_scale=0;follow_camera=false;skip_map_generation=false;
+    skip_hd_offer = false;
+    hd_presets_offered = 0;
     inventory_compare = true;
     memos_visible = true;
     journal_favorites_default = false;
@@ -3871,6 +3875,10 @@ static void load_settings(void)
         else if(sscanf(line,"LevelCap=%d",&value)==1 && (value==0 || value==50 || value==100))defaults.cap=value;
         else if(sscanf(line,"XPGain=%d",&value)==1 && value>=25 && value<=100 && value%25==0)defaults.rate=value;
         else if(sscanf(line,"SkipMapGeneration=%d",&value)==1)skip_map_generation=value==1;
+        else if (sscanf(line, "SkipHdOffer=%d", &value) == 1)
+            skip_hd_offer = value == 1;
+        else if (sscanf(line, "HdMoviesOffered=%d", &value) == 1 && value >= 0 && value < 1 << MODERN_HD_PRESETS)
+            hd_presets_offered = value;
         else if(sscanf(line,"FollowCamera=%d",&value)==1)follow_camera=value==1;
         else if (sscanf(line, "CompareEquipment=%1d %c", &value, &trailing) == 1 && (value == 0 || value == 1))
             inventory_compare = value == 1;
@@ -4918,6 +4926,7 @@ void modern_ui_message(const char* text)
 // clang-format off
 void modern_ui_exit(void)
 {
+    modern_hd_download_stop();
     classic_text_exit();
     save_directory_shutdown();
     modern_pad_exit(&gamepad);

@@ -40,6 +40,9 @@ only applies the window mode and resolution. The master and detailed-map
 choices are saved separately in `modern-ui/visual.ini`, so older builds
 can still read the compatible three media rows without resetting them.
 
+[HD files](hd-media.md) describes the movie presets that can be installed in
+`modern-ui/hd-movies/800/`, `1080/` and `1440/`.
+
 ## Movie sizes
 
 One movie can be installed in several sizes. `<preset>` is a picture height:
@@ -73,7 +76,7 @@ changes the next choice without rewriting a setting. The game does not download
 or ask at this point. The log names the preset, picture and output sizes of each
 replacement shown, and every file that was refused with its reason.
 
-This does not download, ship, or grant permission to redistribute any art,
+This does not ship or grant permission to redistribute any art,
 video, or game asset.
 
 ## Asset-free verification

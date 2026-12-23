@@ -140,11 +140,11 @@ def package(app, build_dir, output, *, arch='arm64'):
             destination = stage/name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
-            if name in ('renaissance-launcher', 'Play Arcanum Renaissance.command', 'ArcanumModern/launcher/renaissance-launcher-ui', 'ArcanumModern/uap/uap-helper', 'ArcanumModern/uap/7zz'):
+            if name in ('renaissance-launcher', 'Play Arcanum Renaissance.command', 'ArcanumModern/launcher/renaissance-launcher-ui', 'ArcanumModern/uap/uap-helper', 'ArcanumModern/uap/7zz', 'ArcanumModern/hd/hd-media-helper'):
                 destination.chmod(0o755)
         if arch == 'x86_64':
             for name in ('renaissance-launcher', 'ArcanumModern/launcher/renaissance-launcher-ui',
-                         'ArcanumModern/uap/uap-helper'):
+                         'ArcanumModern/uap/uap-helper', 'ArcanumModern/hd/hd-media-helper'):
                 validate_intel_deployment((stage/name).read_bytes())
                 validate_dependencies(subprocess.check_output(['otool', '-L', str(stage/name)], text=True))
             vendor = stage/'ArcanumModern/uap/7zz'

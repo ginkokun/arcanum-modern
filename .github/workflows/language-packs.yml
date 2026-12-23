@@ -10,6 +10,7 @@ on:
       - 'shared/*.rs'
       - 'shared/Cargo.toml'
       - 'tools/uap/**'
+      - 'tools/hd-media/**'
       - 'tools/launcher/**'
       - 'tools/community-service/**'
       - 'tools/build-rust.py'
@@ -30,6 +31,7 @@ on:
       - 'shared/*.rs'
       - 'shared/Cargo.toml'
       - 'tools/uap/**'
+      - 'tools/hd-media/**'
       - 'tools/launcher/**'
       - 'tools/community-service/**'
       - 'tools/build-rust.py'
@@ -53,7 +55,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Build sample and export catalogue
@@ -69,7 +71,33 @@ jobs:
         env:
           RENAISSANCE_PACK_CANDIDATE: ../../dist/arcanum-de-1.0.0.zip
           RUST_TEST_THREADS: '1'
-        run: cargo test --locked --workspace --release
+        run: cargo test --locked --workspace --release -- --skip interruptions
+      - name: Test interrupted HD movie changes
+        run: cargo test --locked --release -p hd-media-helper interruptions
+      - name: Test HD movie files on FAT32 (Linux), and on exFAT and FAT32 or their refusal (macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          volume="$RUNNER_TEMP/volume"
+          image="$RUNNER_TEMP/volume.dmg"
+          mkdir "$volume"
+          check() { TMPDIR="$volume" cargo test --locked --release -p hd-media-helper -- "$@"; }
+          if [ "$RUNNER_OS" = macOS ]; then
+            for format in exFAT 'MS-DOS FAT32'; do
+              hdiutil create -quiet -size 100m -fs "$format" -volname HDTEST -ov "$image"
+              hdiutil attach -quiet -nobrowse -mountpoint "$volume" "$image"
+              # Depends on the driver; the test proves either answer.
+              HD_TEST_VOLUME=1 check this_drive_moves --nocapture
+              hdiutil detach -quiet "$volume"
+            done
+          else
+            truncate -s 100M "$image"
+            mkfs.vfat -F 32 "$image"
+            sudo mount -o "loop,uid=$(id -u),gid=$(id -g)" "$image" "$volume"
+            check --skip linked # Linux has no links on FAT.
+            sudo umount "$volume"
+          fi
       - name: Install published Spanish release and migrate legacy Spanish
         if: github.event_name != 'pull_request'
         env:

@@ -46,6 +46,67 @@ class F1SnapshotTests(unittest.TestCase):
         self.assertEqual(sum(p.read_text(errors="replace").count("BENCH_DO(BS_MAIN,")
                              for p in (ROOT / "source/src").rglob("*.c")), 1)
 
+    def test_hd_window_frames_are_counted_once(self):
+        window = (ROOT / "source/src/ui/modern_map_startup.inc").read_text()
+
+        def body(signature):
+            return window.split(signature + "\n{\n", 1)[1].split("\n}\n", 1)[0]
+
+        # Exact lines, with the indentation of a loop body: no condition, repeat or new caller.
+        uses = {}
+        for path in (ROOT / "source").rglob("*"):
+            if path.suffix in {".c", ".cpp", ".inc", ".h", ".hpp", ".m", ".mm"}:
+                hits = [line for line in path.read_text(errors="replace").splitlines()
+                        if re.search(r"\bhd_present\b", line)]
+                if hits:
+                    uses[str(path.relative_to(ROOT))] = hits
+        self.assertEqual(uses, {"source/src/ui/modern_map_startup.inc": [
+            "static void hd_present(void)", "        hd_present();", "        hd_present();"]})
+        for loop, drawn in (("static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text)", "button_label("),
+                            ("static bool hd_dialog(HdDialog* d, const char* executable)", "hd_draw(d);")):
+            before, after = body(loop).split("hd_present();")
+            self.assertIn(drawn, before)
+            self.assertNotIn(drawn, after)
+        source = '''
+#include <assert.h>
+#include "tig/bench_trace.h"
+static int renderer, calls, entered, recorded, counted, lost;
+static bool shown;
+static bool SDL_RenderPresent(int target) { assert(target == renderer); ++calls; return shown; }
+#ifdef ARC_BENCH
+void bench_present_enter(void) { assert(entered == calls); ++entered; }
+bool bench_present(unsigned path, bool success)
+{
+    assert(path == BENCH_PATH_MAP && success == shown && calls == entered && lost == (F1 ? calls : 0));
+    ++recorded;
+    return success;
+}
+#endif
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool bench_f1_alternate(bool result) { assert(result == shown); counted += result; ++lost; return result; }
+#endif
+static void hd_present(void)
+{
+''' + body("static void hd_present(void)") + '''
+}
+int main(void)
+{
+    hd_present();
+    shown = true;
+    hd_present();
+    assert(calls == 2 && entered == TRACED && recorded == TRACED && lost == F1 && counted == F1 / 2);
+}
+'''
+        with tempfile.TemporaryDirectory() as td:
+            trace = ["-DARC_BENCH"]
+            f1 = ["-DARC_BENCH_SCENARIO_LINUX", "-DARC_HD_SLICE"]
+            for flags in (["-DTRACED=0", "-DF1=0"], ["-DTRACED=2", "-DF1=0", *trace],
+                          ["-DTRACED=0", "-DF1=2", *f1], ["-DTRACED=2", "-DF1=2", *trace, *f1]):
+                out = str(Path(td) / "present")
+                subprocess.run([CC, "-std=c17", "-Wall", "-Wextra", "-Werror", *flags, "-I", str(TIG / "include"),
+                                "-x", "c", "-", "-o", out], input=source, text=True, check=True)
+                subprocess.run([out], check=True)
+
     def test_actual_counter_code_with_authored_results(self):
         trace = (TIG / "src/bench_trace.c").read_text()
         center = trace.split("static BenchF1Snapshot f1_snapshot;\n", 1)[1].split("#endif", 1)[0]

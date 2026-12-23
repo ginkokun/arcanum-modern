@@ -26,7 +26,7 @@ player installation. The existing per-platform CI jobs remain independent.
 
 | Label | Inputs (override paths at configure time with `-DNAME=/absolute/path`) |
 | --- | --- |
-| engine | `ENGINE_DIR` (build/linux-x64): check-gamepad, check-save-directory, check-name-input, check-classic-ref, check-ui-icon-cache (pinned SDL3) and renaissance-launcher-ui |
+| engine | `ENGINE_DIR` (build/linux-x64): check-gamepad, check-save-directory, check-name-input, check-classic-ref, check-ui-icon-cache (pinned SDL3), check-hd-files and renaissance-launcher-ui; `HD_MEDIA_HELPER` (target/release/hd-media-helper) |
 | hd | `HD_DIR` (build/hd, ARC_HD_SLICE=ON): check-classic-ref, check-hd-source, check-hd-manifest, check-hd-provenance, check-hd-group, check-ui-icon-cache (ASan/UBSan in `sanitize.sh`); `PLAN_DIR` (build/source-plan): WorldED arc-hd target including arc-hd.py and arc-hd-export.py. The synthetic visual-panel check builds its probes. |
 | bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref, check-bench-trace and first_party/tig/check-bench-x11 |
 | worlded | `WORLDED_DIR` (build/worlded): WorldED with GUI and BUILD_TESTING enabled. Use its build directory containing the CLI and Qt test executables and arc-hd.py (HD case on Unix). |

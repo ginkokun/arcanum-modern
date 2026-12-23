@@ -438,7 +438,7 @@ game/modern-ui/local-maps/
 ```
 
 The game offers to prepare missing maps at startup. Generation starts when
-the player accepts or selects **Options → Graphics → HD maps**. The worker
+the player accepts or uses **Options → Graphics → Manage files**. The worker
 runs in an isolated folder under `modern-ui/.map-work/`, leaving saves
 out of the rendering process. It repairs missing or damaged tiles and rebuilds
 maps when source assets change. Finished maps become usable individually.
