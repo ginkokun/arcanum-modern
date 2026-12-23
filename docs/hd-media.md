@@ -67,8 +67,8 @@ stay.
 | `hd-media/helper.log` | Outcomes and errors, limited to two 64 KiB files |
 | `hd-media/{portraits,slides,worldmap}/` | Independently owned state for each picture component: the same manifest, installed, wanted, complete, partials, pending notes, part and removal files, never movie state |
 
-A preset is received and checked completely before any of its movies is put in
-place. The one exception is a preset that holds the same movie under two names:
+A movie preset is received and checked completely before any of its movies is put
+in place; pictures are enabled one by one. The one exception is a preset that holds the same movie under two names:
 the second is received after the first is in place. The session service must not
 list such a preset; the helper refuses it.
 
@@ -76,7 +76,7 @@ A file is enabled only after its size and SHA-256 match. Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
 
-After an install a preset is exactly what its list says: a movie of the helper
+After an install a movie preset is exactly what its list says: a movie of the helper
 that the list no longer has is deleted once all listed ones are in place, so
 going back to an earlier list also undoes what the later one added. Until then
 `needed` is at least 1.

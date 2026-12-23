@@ -752,7 +752,7 @@ impl Store {
                 let elsewhere = |i: &&Item| list.files.iter().any(|o| o.preset != name && o.sha256 == i.sha256);
                 let shared = self.partials(list.of(name).filter(elsewhere));
                 // Nothing to receive, but not finished either.
-                let extra = list.of(name).next().is_some() && !self.unlisted(list, name, &installed).is_empty();
+                let extra = manifest::movies(name) && list.of(name).next().is_some() && !self.unlisted(list, name, &installed).is_empty();
                 Preset {
                     name,
                     files: list.of(name).count(),
@@ -787,11 +787,16 @@ impl Store {
         let needed = self.needed(items.iter().copied(), &installed, &BTreeSet::new());
         let free = self.free()?;
         fits(needed, free)?;
+        // Pictures are put in place one by one, each as soon as it is good.
+        let whole = manifest::movies(preset);
         // Receive the whole preset before any of it replaces a movie. Each round
         // checks every file again, as it or the player's movies may have changed
         // during the downloads, until one round has nothing left to receive.
-        let mut ready: Vec<&Item> = Vec::new();
+        let mut ready = items.clone();
         for round in 0.. {
+            if !whole {
+                break;
+            }
             let (mut before, mut received) = (0, false);
             ready.clear();
             for item in &items {
@@ -808,22 +813,29 @@ impl Store {
                 break;
             }
         }
+        let mut before = 0;
         for item in ready {
             if !self.settled(item, &installed) {
-                self.fetch(sources, item, total - item.bytes, total)?;
+                self.fetch(sources, item, if whole { total - item.bytes } else { before }, total)?;
                 #[cfg(test)]
                 if let Some(change) = self.after_fetch.take() {
                     change();
                 }
                 self.place(item, &mut installed)?;
             }
+            before += item.bytes;
+            if !whole {
+                self.progress("download", preset, before, total);
+            }
         }
         // Also of a movie whose place the player has filled meanwhile.
         self.drop_partials(|sha| manifest.of(preset).any(|i| i.sha256 == sha))?;
-        // Removed while the others were put in place: the next run gets it.
-        let gone = items.iter().find(|i| !self.settled(i, &installed));
-        ensure!(gone.is_none(), "removed during the installation: {gone:?}");
-        self.drop_unlisted(manifest, preset, &mut installed)?;
+        if whole {
+            // Removed while the others were put in place: the next run gets it.
+            let gone = items.iter().find(|i| !self.settled(i, &installed));
+            ensure!(gone.is_none(), "removed during the installation: {gone:?}");
+            self.drop_unlisted(manifest, preset, &mut installed)?;
+        }
         self.complete(preset, true)
     }
 
