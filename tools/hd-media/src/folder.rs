@@ -52,11 +52,14 @@ impl Folder {
         anyhow::bail!("too many files beside {aside}")
     }
 
-    /// Fails on a drive where a move could replace a file. `file` is our own.
+    /// Fails on a drive where a move could replace a file. `file` is our own
+    /// and goes in any case.
     pub fn check_moves(&self, file: &str) -> Result<()> {
-        let (_, name) = self.aside(&format!("{file}.moved"), &|_| Ok(false))?;
-        self.receive(self, file, &name)?;
-        self.forget(&name)
+        let moved = format!("{file}.moved");
+        match self.receive(self, file, &moved) {
+            Ok(()) => self.forget(&moved),
+            Err(e) => self.forget(file).and(Err(e)),
+        }
     }
 
     /// Deletes a file of ours that `take` left here.

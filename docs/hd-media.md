@@ -61,8 +61,8 @@ one being deleted, is first moved to `hd-media/<preset>-<name>.updating` or
 `.removing`. After an interruption the next `install` or `cancel` puts it back, and `remove` deletes it.
 
 Files are moved only in a way that cannot replace another file. A drive without
-that is refused before anything is downloaded or changed: FAT and exFAT on
-macOS, and some network drives on Linux.
+that is refused before anything is downloaded or changed. This applies to FAT
+and exFAT on macOS, and can apply to network drives and `ntfs-3g`.
 
 ## Helper
 

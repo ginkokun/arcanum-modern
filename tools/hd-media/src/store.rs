@@ -4,7 +4,7 @@ use crate::manifest::{Item, Manifest, PRESETS};
 use crate::platform;
 use crate::source::Source;
 use anyhow::{bail, ensure, Context, Result};
-use renaissance_desktop::desktop_fs::{mkdir, write_private};
+use renaissance_desktop::desktop_fs::{mkdir, private_file};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
@@ -42,6 +42,12 @@ impl std::fmt::Display for Stop {
     }
 }
 impl std::error::Error for Stop {}
+
+/// Starts one of our notes anew. A link under its name goes, not its target.
+fn fresh(path: &Path) -> Result<File> {
+    let _ = fs::remove_file(path);
+    private_file(path, true)
+}
 
 /// Where a movie waits in the state folder while it is replaced or deleted.
 /// Named after the movie, since two movies may have the same content.
@@ -161,7 +167,7 @@ impl Store {
     fn write(&self, name: &str, data: impl AsRef<[u8]>) -> Result<()> {
         self.folder(&self.state)?;
         let temporary = self.state.join(format!("{name}.new"));
-        write_private(&temporary, data)?;
+        fresh(&temporary)?.write_all(data.as_ref())?;
         fs::rename(temporary, self.state.join(name))?;
         Ok(())
     }
@@ -247,8 +253,10 @@ impl Store {
         let text: String = started.iter().map(|s| format!("{s}\n")).collect();
         self.folder(&self.state)?;
         let temporary = self.state.join("partials.new");
-        write_private(&temporary, text)?;
-        OpenOptions::new().write(true).open(&temporary)?.sync_all()?;
+        let mut file = fresh(&temporary)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
         fs::rename(temporary, self.state.join("partials"))?;
         // Some network drives cannot do this for a folder.
         #[cfg(unix)]
@@ -597,13 +605,12 @@ impl Store {
     /// Refuses a drive where installing could replace somebody's file.
     pub fn check_drive(&self) -> Result<()> {
         self.folder(&self.state)?;
-        write_private(&self.state.join("drive-check"), "")?;
         let state = Folder::open(&self.root, STATE)?.context("state folder")?;
-        let result = state.check_moves("drive-check");
-        if result.is_err() {
-            state.forget("drive-check")?;
-        }
-        result
+        // A name of its own, so it neither meets another file nor a leftover.
+        let time = std::time::UNIX_EPOCH.elapsed()?.as_nanos();
+        let name = format!("drive-check-{}-{time}", std::process::id());
+        private_file(&self.state.join(&name), true)?;
+        state.check_moves(&name)
     }
 
     /// Puts back movies that an interrupted update or removal left aside.
@@ -664,7 +671,9 @@ impl Store {
                 let hash = hash(file)?;
                 Ok(hash == item.sha256 || newer.is_some_and(|i| i.sha256 == hash))
             };
+            // Also when the preset folder itself is gone.
             let mut gone = state.clear_aside(&slot(&item, UPDATING), &ours)?;
+            gone |= state.clear_aside(&slot(&item, REMOVING), &ours)?;
             if let Some(folder) = &folder {
                 gone |= folder.remove_file(&item.name, &state, &slot(&item, REMOVING), &ours)?;
             }

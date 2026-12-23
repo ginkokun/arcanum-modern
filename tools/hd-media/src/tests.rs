@@ -442,6 +442,37 @@ fn an_interrupted_deletion_can_be_finished() {
     assert_eq!(store.presets(None)[2].removable, 1_200_000);
     assert_eq!(f.run(&["remove", "--preset", "1440"]), 0);
     assert!(!aside.exists());
+    // The same without the preset folder, which was empty by then.
+    assert_eq!(f.run(&["install", "--preset", "1440"]), 0);
+    fs::rename(f.at("hd-movies/1440/50000.bik"), &aside).unwrap();
+    fs::remove_dir_all(f.at("hd-movies/1440")).unwrap();
+    assert_eq!(f.run(&["remove", "--preset", "1440"]), 0);
+    assert!(!aside.exists());
+}
+
+#[test]
+fn notes_and_checks_overwrite_no_other_or_linked_file() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.at("hd-media")).unwrap();
+    let theirs = ["drive-check", "drive-check.moved"].map(|name| f.at("hd-media").join(name));
+    for path in &theirs {
+        fs::write(path, b"mine").unwrap();
+    }
+    let outside = f.source.join("outside");
+    fs::write(&outside, b"mine").unwrap();
+    #[cfg(unix)]
+    for name in ["wanted", "partials", "installed.json", "complete", "manifest.json", "progress"] {
+        let note = f.at(&format!("hd-media/{name}.new"));
+        std::os::unix::fs::symlink(&outside, note).unwrap();
+    }
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    f.assert_installed("800");
+    for path in theirs.iter().chain([&outside]) {
+        assert_eq!(fs::read(path).unwrap(), b"mine");
+    }
+    let names = fs::read_dir(f.at("hd-media")).unwrap().flatten();
+    let checks = names.filter(|e| e.file_name().to_string_lossy().starts_with("drive-check"));
+    assert_eq!(checks.count(), 2);
 }
 
 #[test]
