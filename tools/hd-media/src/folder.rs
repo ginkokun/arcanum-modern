@@ -83,6 +83,24 @@ impl Folder {
         }
     }
 
+    /// Renames a file of ours that `take` moved here. Needs no disk space.
+    pub fn mark(&self, aside: &str, mark: &str, ours: Ours) -> Result<()> {
+        let name = self.aside(aside, ours)?.0;
+        let name = name.with_context(|| format!("no file {aside}"))?;
+        let open = self.read(&name)?.context("moved away")?;
+        // `empty` would reach the player's other name for it.
+        anyhow::ensure!(links(&open)? == 1, "also linked elsewhere: {name}");
+        drop(open);
+        self.receive(self, &name, mark)
+    }
+
+    /// Gives back the space of a file of ours and leaves its name.
+    pub fn empty(&self, file: &str) -> Result<()> {
+        let open = self.open_to_write(file)?;
+        anyhow::ensure!(links(&open)? == 1, "also linked elsewhere: {file}");
+        open.set_len(0).with_context(|| file.to_owned())
+    }
+
     /// Tells this very file from any other, also from a copy of it, and stays
     /// the same when the file is moved. Empty when there is no such file.
     pub fn proof(&self, file: &str) -> Result<String> {
@@ -116,22 +134,22 @@ fn proof(file: &File) -> Result<String> {
     ))
 }
 
+#[cfg(unix)]
+fn links(file: &File) -> Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(file.metadata()?.nlink())
+}
+
+#[cfg(windows)]
+fn links(file: &File) -> Result<u64> {
+    Ok(information(file)?.nNumberOfLinks.into())
+}
+
 /// Creation time is left out: Windows may copy it from a file that had the
 /// same name shortly before.
 #[cfg(windows)]
 fn proof(file: &File) -> Result<String> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-    };
-    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
-    // SAFETY: the handle is open, and `info` is plain data of the right size.
-    let info = unsafe {
-        if GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        info.assume_init()
-    };
+    let info = information(file)?;
     Ok(format!(
         "{}:{}.{}:{}.{}:{}.{}",
         info.dwVolumeSerialNumber,
@@ -142,6 +160,22 @@ fn proof(file: &File) -> Result<String> {
         info.ftLastWriteTime.dwHighDateTime,
         info.ftLastWriteTime.dwLowDateTime
     ))
+}
+
+#[cfg(windows)]
+fn information(
+    file: &File,
+) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+    let mut info = std::mem::MaybeUninit::zeroed();
+    // SAFETY: the handle is open, and `info` is plain data of the right size.
+    unsafe {
+        if GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        Ok(info.assume_init())
+    }
 }
 
 #[cfg(unix)]
@@ -272,6 +306,8 @@ thread_local! {
 thread_local! {
     /// Lets this many more moves succeed, then fails one or all of the rest.
     pub static FAIL_MOVE: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
+    /// The same for deletions.
+    pub static FAIL_DELETE: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -336,8 +372,16 @@ impl Folder {
         }
     }
 
+    fn open_to_write(&self, name: &str) -> Result<File> {
+        let file = open_at(&self.open, name, libc::O_WRONLY)?.with_context(|| name.to_owned())?;
+        anyhow::ensure!(file.metadata()?.is_file(), "not a file: {name}");
+        Ok(file)
+    }
+
     /// Deletes a file of ours that is known by its name alone.
     pub fn forget(&self, file: &str) -> Result<()> {
+        #[cfg(test)]
+        countdown(&FAIL_DELETE)?;
         match open_at(&self.open, file, 0)? {
             Ok(open) if open.metadata()?.is_file() => unlink(&self.open, file, 0),
             _ => Ok(()), // gone, or a link or folder that we never made
@@ -540,8 +584,18 @@ impl Folder {
         self.held(name)
     }
 
+    fn open_to_write(&self, name: &str) -> Result<File> {
+        use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
+        let file = open_plain(&self.open.0.join(name), GENERIC_READ | GENERIC_WRITE, 0)
+            .with_context(|| name.to_owned())?
+            .filter(|f| f.metadata().is_ok_and(|m| m.is_file()));
+        file.with_context(|| format!("not a file: {name}"))
+    }
+
     /// Deletes a file of ours that is known by its name alone.
     pub fn forget(&self, file: &str) -> Result<()> {
+        #[cfg(test)]
+        countdown(&FAIL_DELETE)?;
         match self.held(file)? {
             Some(open) => delete_open(&open).with_context(|| file.to_owned()),
             None => Ok(()),
@@ -788,6 +842,20 @@ mod tests {
         assert_eq!(fs::read(game.join("a/b/movie")).unwrap(), b"newer");
         assert_eq!(fs::read(game.join("keep/aside")).unwrap(), b"mine");
         assert_eq!(fs::read(game.join("keep/aside.1")).unwrap(), b"ours");
+    }
+
+    #[test]
+    fn a_file_linked_under_another_name_is_not_emptied() {
+        let (_dir, game) = game();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        fs::hard_link(game.join("a/b/movie"), game.join("keep/other")).unwrap();
+        assert!(folder.mark("movie", "marked", &is_ours).is_err());
+        assert!(folder.empty("movie").is_err());
+        assert_eq!(fs::read(game.join("keep/other")).unwrap(), b"ours");
+        fs::remove_file(game.join("keep/other")).unwrap();
+        folder.mark("movie", "marked", &is_ours).unwrap();
+        folder.empty("marked").unwrap();
+        assert_eq!(fs::read(game.join("a/b/marked")).unwrap(), b"");
     }
 
     #[test]

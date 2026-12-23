@@ -801,12 +801,27 @@ fn removal_frees_space_before_it_needs_any() {
     let f = Fixture::new();
     assert_eq!(f.run(&["install", "--preset", "800"]), 0);
     // Folders in the way of the temporary files stand in for a full disk.
-    for name in ["wanted.new", "installed.json.new"] {
+    let full = ["wanted.new", "installed.json.new", "pending-800.json.new"];
+    for name in full {
         fs::create_dir(f.at("hd-media").join(name)).unwrap();
     }
     let store = crate::store::Store::new(&f.game).unwrap();
     assert!(store.remove("800").is_err());
     assert!(!f.at("hd-movies/800").exists());
+    assert_eq!(f.count("removing"), 0);
+    // What the player puts there now is not ours, even after a restart.
+    let theirs = f.at("hd-movies/800/50000.bik");
+    fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    fs::write(&theirs, movie(1, 700_000)).unwrap();
+    assert!(store.remove("800").is_err());
+    for name in full {
+        fs::remove_dir(f.at("hd-media").join(name)).unwrap();
+    }
+    for command in ["remove", "cancel"] {
+        assert_eq!(f.run(&[command, "--preset", "800"]), 0);
+        assert!(fs::read(&theirs).unwrap() == movie(1, 700_000));
+    }
+    assert_eq!(f.count("removed"), 0);
 }
 
 #[test]

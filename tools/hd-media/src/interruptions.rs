@@ -1,5 +1,5 @@
-//! Every command is stopped before each change it makes, and each of its moves
-//! and notes fails, while the player may do something to the movie before the
+//! Every command is stopped before each change it makes, and each of its moves,
+//! notes and deletions fails, while the player may do something to the movie before the
 //! next start or right before a move.
 //!
 //! What must hold afterwards:
@@ -7,7 +7,7 @@
 //! - an update never leaves the player without the movie;
 //! - a command that failed leaves the agreement as it was;
 //! - deleting the preset in the end leaves nothing of ours behind.
-use crate::folder::{BEFORE_MOVE, FAIL_MOVE};
+use crate::folder::{BEFORE_MOVE, FAIL_DELETE, FAIL_MOVE};
 use crate::manifest::{Item, Manifest};
 use crate::store::{Store, FAIL_NOTE, STOP_AFTER};
 use crate::{run, Args};
@@ -144,7 +144,7 @@ impl Game {
 
     /// Returns the file that must survive from now on.
     fn act(&self, player: Player) -> Option<&'static [u8]> {
-        let ours = matches!(player, Player::Puts(data) if ours_by_content(&self.game, data));
+        let ours = matches!(player, Player::Puts(data) if ours_by_content(&self.game, data, self.movie().exists()));
         if let Player::Puts(data) = player {
             put(&self.movie(), data);
             return (!ours).then_some(data);
@@ -176,7 +176,7 @@ impl Game {
         assert!(!installed.contains("800"), "{case}: {installed}");
         for entry in fs::read_dir(self.state("")).unwrap().flatten() {
             let name = entry.file_name().into_string().unwrap();
-            let left = [".part", ".updating", ".removing", "pending"];
+            let left = [".part", ".updating", ".removing", ".removed", "pending"];
             assert!(!left.iter().any(|x| name.contains(x)), "{case}: {name}");
         }
     }
@@ -190,14 +190,15 @@ impl Game {
     }
 }
 
-/// The helper has put this very content here before. If the player deletes that
-/// movie and copies it back unchanged, it still counts as the helper's.
-fn ours_by_content(game: &Path, data: &[u8]) -> bool {
+/// If the player deletes a movie of the helper and copies it back unchanged, it
+/// still counts as the helper's. Not so after the helper itself deleted it.
+fn ours_by_content(game: &Path, data: &[u8], player_deleted: bool) -> bool {
     let state = game.join("modern-ui/hd-media");
     let text = |name| fs::read_to_string(state.join(name)).unwrap_or_default();
     let aside = ["800-a.bik.updating", "800-a.bik.removing"];
-    let newer = text("pending.json").split("older").next().unwrap().contains(&sha(data));
-    text("installed.json").contains(&sha(data))
+    let newer = text("pending-800.json").split("older").next().unwrap().contains(&sha(data));
+    player_deleted
+        && text("installed.json").contains(&sha(data))
         && !newer
         && !aside.iter().any(|name| state.join(name).exists())
 }
@@ -322,12 +323,9 @@ fn race_everywhere(command: Command, (data, deleted): (&'static [u8], bool)) {
                 before_move(
                     number,
                     Box::new(move || {
-                        if !movie.exists() {
-                            let ours = ours_by_content(&folder, data);
+                        if !movie.exists() && !ours_by_content(&folder, data, deleted) {
                             put(&movie, data);
-                            if !ours {
-                                fs::write(movie.with_file_name("raced"), "").unwrap();
-                            }
+                            fs::write(movie.with_file_name("raced"), "").unwrap();
                         }
                         if crash {
                             std::panic::resume_unwind(Box::new("stopped"));
@@ -344,7 +342,7 @@ fn race_everywhere(command: Command, (data, deleted): (&'static [u8], bool)) {
                 game.check_end(theirs, &case);
                 reached
             });
-            assert!(raced, "{command:?} left no empty place");
+            assert!(raced || deleted, "{command:?} left no empty place");
         }
     }
 }
@@ -369,6 +367,10 @@ macro_rules! interruptions {
             #[test]
             fn with_every_note_failing() {
                 each(&PLAYER.map(|p| (&FAIL_NOTE as Failure, p)), fail_everywhere, $command);
+            }
+            #[test]
+            fn with_every_deletion_failing() {
+                each(&PLAYER.map(|p| (&FAIL_DELETE as Failure, p)), fail_everywhere, $command);
             }
             #[test]
             fn raced_before_every_move() {

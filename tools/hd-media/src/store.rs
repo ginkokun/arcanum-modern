@@ -71,9 +71,12 @@ fn slot(item: &Item, stage: &str) -> String {
 }
 const UPDATING: &str = "updating";
 const REMOVING: &str = "removing";
+/// Our movie under this name, later emptied, says that its place is no longer
+/// ours. This works on a full disk, where `installed.json` may not fit.
+const REMOVED: &str = "removed";
 
-/// A move that has begun. It is on the disk before anything moves and goes
-/// when `installed.json` tells the truth again. While it exists, nothing in the
+/// A move that has begun, one per preset. It is on the disk before the change
+/// it describes and goes when `installed.json` tells the truth again. While it exists, nothing in the
 /// movie's place is ours unless it is proven here or in `installed.json`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -97,9 +100,6 @@ impl Pending {
         all.iter().all(sound).then_some(first)
     }
 
-    fn of(&self, preset: &str) -> bool {
-        self.place().is_some_and(|item| item.preset == preset)
-    }
 }
 
 #[cfg(test)]
@@ -292,6 +292,17 @@ impl Store {
     /// Files this helper has put in their place. An unreadable record owns
     /// nothing.
     fn installed(&self) -> Manifest {
+        let mut installed = self.recorded();
+        installed.files.retain(|i| !self.disowned(i));
+        installed
+    }
+
+    fn disowned(&self, item: &Item) -> bool {
+        let mark = self.state.join(slot(item, REMOVED)).symlink_metadata();
+        mark.is_ok_and(|m| m.is_file() && (m.len() == 0 || m.len() == item.bytes))
+    }
+
+    fn recorded(&self) -> Manifest {
         let empty = Manifest {
             format: 1,
             files: Vec::new(),
@@ -331,20 +342,75 @@ impl Store {
         self.write("partials", text)
     }
 
-    fn pending(&self) -> Option<Pending> {
-        serde_json::from_slice(&fs::read(self.state.join("pending.json")).ok()?).ok()
+    fn pending(&self, preset: &str) -> Option<Pending> {
+        let data = fs::read(self.state.join(format!("pending-{preset}.json"))).ok()?;
+        let pending: Pending = serde_json::from_slice(&data).ok()?;
+        let sound = pending.place().is_some_and(|item| item.preset == preset);
+        sound.then_some(pending)
     }
 
-    fn begin(&self, pending: &Pending) -> Result<()> {
-        self.write("pending.json", serde_json::to_vec_pretty(pending)?)
+    fn begin(&self, preset: &str, pending: &Pending) -> Result<()> {
+        let name = format!("pending-{preset}.json");
+        self.write(&name, serde_json::to_vec_pretty(pending)?)
     }
 
-    fn finish(&self) -> Result<()> {
+    fn finish(&self, preset: &str) -> Result<()> {
         self.step();
-        match fs::remove_file(self.state.join("pending.json")) {
+        match fs::remove_file(self.state.join(format!("pending-{preset}.json"))) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
+    }
+
+    /// Gives up a movie of ours that lies aside: its place is no longer ours
+    /// before the movie is deleted. Without room for the record, the movie is
+    /// emptied first and its new name says so until the record fits.
+    fn disown(&self, state: &Folder, item: &Item, installed: &mut Manifest) -> Result<bool> {
+        let older = Some(item.clone());
+        installed.files.retain(|i| i != item);
+        let known = self.pending(&item.preset);
+        let known = known.is_some_and(|p| p.older.as_ref() == Some(item));
+        let noted = known || self.begin(&item.preset, &Pending { newer: None, older }).is_ok();
+        if noted && self.record(installed).is_ok() {
+            let gone = self.clear_slots(state, item)?;
+            self.finish(&item.preset)?;
+            return Ok(gone);
+        }
+        let mark = slot(item, REMOVED);
+        for stage in [UPDATING, REMOVING] {
+            let aside = slot(item, stage);
+            if state.has_aside(&aside, &has(&item.sha256))? {
+                self.step();
+                state.mark(&aside, &mark, &has(&item.sha256))?;
+                state.sync();
+                self.step();
+                state.empty(&mark)?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Records what the files left by `disown` say, and deletes them.
+    fn settle_removed(&self, state: &Folder, preset: &str) -> Result<()> {
+        let removed: Vec<_> = self.recorded().of(preset).filter(|i| self.disowned(i)).cloned().collect();
+        for item in &removed {
+            self.step();
+            state.empty(&slot(item, REMOVED))?;
+        }
+        if !removed.is_empty() {
+            self.record(&self.installed())?;
+        }
+        // Also one that was recorded, but not deleted.
+        for entry in fs::read_dir(&self.state)?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let mark = name.starts_with(&format!("{preset}-")) && name.ends_with(".removed");
+            if mark && entry.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+                self.step();
+                state.forget(&name)?;
+            }
+        }
+        Ok(())
     }
 
     /// Deletes our file that waits aside for this movie.
@@ -639,7 +705,7 @@ impl Store {
     /// Publishes a checked file. Only an unchanged file of ours is replaced.
     ///
     /// The movie counts as ours only once it is in place. If this stops before
-    /// that is recorded, `settle` decides by the proof in `pending.json`.
+    /// that is recorded, `settle` decides by the proof in its pending note.
     fn place(&self, item: &Item, installed: &mut Manifest) -> Result<()> {
         self.settle(&item.preset)?;
         *installed = self.installed();
@@ -658,10 +724,11 @@ impl Store {
             self.record(installed)?;
         }
         let part = format!("{}.part", item.sha256);
-        self.begin(&Pending {
+        let pending = Pending {
             newer: Some((item.clone(), state.proof(&part)?)),
             older: older.clone(),
-        })?;
+        };
+        self.begin(&item.preset, &pending)?;
         let moved = self.exchange(item, older.as_ref(), &state, &folder, &part);
         if let Err(e) = moved {
             // Puts the older movie back, or leaves the place to who took it.
@@ -678,7 +745,7 @@ impl Store {
         if let Some(older) = &older {
             self.clear_slots(&state, older)?;
         }
-        self.finish()?;
+        self.finish(&item.preset)?;
         self.drop_partials(|sha| sha == item.sha256)
     }
 
@@ -706,15 +773,11 @@ impl Store {
     /// and makes `installed.json` tell the truth. Only a proven file becomes
     /// ours; whatever else is in the place of a movie belongs to the player.
     pub fn settle(&self, preset: &str) -> Result<()> {
-        let mut pending = self.pending();
-        // There is room for one unfinished move, so another one ends first.
-        if let Some(other) = pending.as_ref().and_then(Pending::place) {
-            if other.preset != preset {
-                self.settle(&other.preset)?;
-                pending = None;
-            }
-        }
-        let pending = pending.filter(|p| p.of(preset));
+        let Some(state) = Folder::open(&self.root, STATE)? else {
+            return Ok(());
+        };
+        self.settle_removed(&state, preset)?;
+        let pending = self.pending(preset);
         let mut installed = self.installed();
         let waits = |item: &Item| {
             let paths = [UPDATING, REMOVING].map(|stage| self.state.join(slot(item, stage)));
@@ -723,7 +786,6 @@ impl Store {
         if pending.is_none() && !installed.of(preset).any(waits) {
             return Ok(());
         }
-        let state = Folder::open(&self.root, STATE)?.context("state folder")?;
         let older = pending.iter().find_map(|p| p.older.as_ref());
         let Some(folder) = Folder::open(&self.root, &format!("{MOVIES}/{preset}"))? else {
             // Nothing new is in place, and a movie of ours that lies aside
@@ -731,7 +793,7 @@ impl Store {
             if let Some(older) = older.filter(|i| !installed.files.contains(i)) {
                 self.clear_slots(&state, older)?;
             }
-            return self.finish();
+            return self.finish(preset);
         };
         if let Some(Pending { newer: Some((item, proof)), .. }) = &pending {
             let ours = folder.is(&item.name, proof, &has(&item.sha256))?;
@@ -764,19 +826,12 @@ impl Store {
                     continue;
                 }
                 // Ours lies aside, so the file in its place is not ours.
-                if pending.is_none() {
-                    self.begin(&Pending {
-                        newer: None,
-                        older: Some(item.clone()),
-                    })?;
-                }
-                installed.files.retain(|i| *i != item);
-                self.record(&installed)?;
-                self.clear_slots(&state, &item)?;
+                self.disown(&state, &item, &mut installed)?;
+                break;
             }
         }
         state.sync();
-        self.finish()
+        self.finish(preset)
     }
 
     /// Stops before anything is given up if `preset` would still not fit.
@@ -809,8 +864,11 @@ impl Store {
         if !self.completed().iter().any(|p| p == preset) {
             return self.remove(preset);
         }
-        for preset in PRESETS {
-            self.settle(preset)?;
+        self.settle(preset)?;
+        for other in PRESETS.into_iter().filter(|p| *p != preset) {
+            if let Err(e) = self.settle(other) {
+                self.log(format!("settle {other}: {e:#}"));
+            }
         }
         let mut freed = 0;
         for item in self.cached().iter().flat_map(|m| m.of(preset)) {
@@ -829,8 +887,8 @@ impl Store {
 
     /// Deletes our unchanged files of a preset and returns the bytes freed.
     ///
-    /// The agreement goes last: if this fails, it is still in force. That also
-    /// lets the deletion free a full disk before any note has to fit.
+    /// The agreement goes last: if this fails, it is still in force. No note has
+    /// to fit on a full disk before the deletion has freed it.
     pub fn remove(&self, preset: &str) -> Result<u64> {
         // A linked folder stops everything here, before the first deletion.
         let movies = Folder::open(&self.root, MOVIES)?;
@@ -841,23 +899,21 @@ impl Store {
         let mut freed = 0;
         let items: Vec<_> = installed.of(preset).cloned().collect();
         for item in items {
-            let gone = if let Some(folder) = &folder {
+            let taken = if let Some(folder) = &folder {
                 self.step();
                 let aside = slot(&item, REMOVING);
                 let taken = folder.take(&item.name, &state, &aside, &has(&item.sha256))?;
-                if let Some(name) = &taken {
-                    self.step();
-                    state.forget(name)?;
-                }
+                folder.sync();
                 taken.is_some()
             } else {
-                self.clear_slots(&state, &item)?
+                // Left aside when the preset folder itself is gone.
+                true
             };
-            if gone {
+            if !taken {
+                installed.files.retain(|i| *i != item);
+            } else if self.disown(&state, &item, &mut installed)? {
                 freed += item.bytes;
             }
-            installed.files.retain(|i| *i != item);
-            let _ = self.record(&installed);
         }
         if let Some(manifest) = self.cached() {
             let of_preset = |sha: &str| manifest.of(preset).any(|i| i.sha256 == sha);
@@ -869,6 +925,7 @@ impl Store {
             let _ = movies.remove_empty(preset);
         }
         self.record(&installed)?;
+        self.settle(preset)?;
         self.complete(preset, false)?;
         self.unwant(preset)?;
         Ok(freed)
