@@ -1885,3 +1885,162 @@ fn a_failed_step_back_keeps_every_movie() {
     assert!(fs::read(f.at("hd-movies/800/a.bik")).unwrap() == a);
     assert!(fs::read(f.at("hd-movies/800/b.bik")).unwrap() == b);
 }
+
+/// Something changes the received movie at the last moment. Nothing but the
+/// listed movie may be recorded, and an older one must be back in its place.
+fn meddled(update: bool, replace: bool, late: bool) {
+    let case = format!("update {update}, replace {replace}, late {late}");
+    let f = Fixture::new();
+    let (older, newer, wrong) = (movie(5, 50_000), movie(6, 50_000), movie(9, 50_000));
+    if update {
+        relist(&f, &[("a.bik", &older)]);
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    }
+    relist(&f, &[("a.bik", &newer)]);
+    let (part, spare) = (f.at(&format!("hd-media/{}.part", sha(&newer))), f.at("spare"));
+    let data = wrong.clone();
+    let meddle = move || {
+        // The same size and time, so that only the content tells.
+        let time = fs::metadata(&part).unwrap().modified().unwrap();
+        let path = if replace { &spare } else { &part };
+        fs::write(path, &data).unwrap();
+        fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+        if replace {
+            fs::rename(&spare, &part).unwrap();
+        }
+    };
+    let store = crate::store::Store::new(&f.game).unwrap();
+    let sources = [crate::source::Source::Folder(f.source.clone())];
+    let list = Manifest::parse(&fs::read(f.source.join("manifest.json")).unwrap()).unwrap();
+    store.check_drive().unwrap();
+    store.after_fetch.set(Some(if late {
+        // Right before the move that brings the movie in: an older one steps aside first.
+        Box::new(move || {
+            let last: Box<dyn FnOnce()> = Box::new(meddle);
+            crate::folder::BEFORE_MOVE.set(Some(match update {
+                true => Box::new(move || crate::folder::BEFORE_MOVE.set(Some(last))),
+                false => last,
+            }));
+        })
+    } else {
+        Box::new(meddle)
+    }));
+    let result = store.install(&sources, &list, "800");
+    assert!(crate::folder::BEFORE_MOVE.take().is_none(), "never reached: {case}");
+    assert!(result.is_err(), "{case}");
+    let place = f.at("hd-movies/800/a.bik");
+    assert!(fs::read(&place).ok() == update.then(|| older.clone()), "{case}");
+    let record = fs::read_to_string(f.at("hd-media/installed.json")).unwrap_or_default();
+    assert!(!record.contains(&sha(&newer)), "{case}");
+    assert_eq!(record.contains(&sha(&older)), update, "{case}");
+    // The next start receives it anew.
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0, "{case}");
+    assert!(fs::read(&place).unwrap() == newer, "{case}");
+}
+
+#[test]
+fn a_movie_changed_after_its_check_is_never_installed() {
+    for update in [false, true] {
+        for replace in [false, true] {
+            meddled(update, replace, false);
+        }
+    }
+}
+
+#[cfg(unix)] // Windows moves the very file that it holds open and has checked.
+#[test]
+fn a_movie_changed_right_before_its_move_is_taken_out_again() {
+    for update in [false, true] {
+        for replace in [false, true] {
+            meddled(update, replace, true);
+        }
+    }
+}
+
+/// Answers every request to the service with what `answer` says for its path.
+fn service(answer: impl Fn(&str, usize) -> String + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("session+http://{}/v1/packs/1/", listener.local_addr().unwrap());
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let first = lines.next().unwrap().unwrap();
+            lines.map_while(|l| l.ok().filter(|l| !l.is_empty())).for_each(drop);
+            let path = first.split(' ').nth(1).unwrap().to_owned();
+            let mut seen = seen.lock().unwrap();
+            let earlier = seen.iter().filter(|p| **p == path).count();
+            let _ = stream.write_all(answer(&path, earlier).as_bytes());
+            seen.push(path);
+        }
+    });
+    (address, asked)
+}
+
+fn reply(status: &str, more: &str, body: &str) -> String {
+    format!("HTTP/1.1 {status}\r\n{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+}
+
+const SESSION: &str = r#"{"version":"1","expiresAt":4102444800,"token":"t"}"#;
+
+/// Whatever is not a session or a part ends the run: one request, no mirror.
+#[test]
+fn no_refusal_of_the_service_is_retried_or_taken_to_a_mirror() {
+    let moved = "Location: http://127.0.0.1:9/elsewhere\r\n";
+    let refusals = [
+        reply("302 Found", moved, ""),
+        reply("304 Not Modified", "", ""),
+        reply("307 Temporary Redirect", moved, "<html>"),
+        reply("403 Forbidden", "", "<html>not json"),
+        reply("503 Service Unavailable", "", "{\"error\":"),
+        reply("204 No Content", "", ""),
+    ];
+    let of_session = [
+        reply("200 OK", "", "<html>sign in"),
+        reply("200 OK", "", r#"{"version":"2","token":"t"}"#),
+        reply("200 OK", "", r#"{"version":"1","token":"a b"}"#),
+    ];
+    let of_part = [reply("416 Range Not Satisfiable", "", "")];
+    let cases = refusals.iter().chain(&of_session).map(|r| ("session", r));
+    let cases = cases.chain(refusals.iter().chain(&of_part).map(|r| ("a.bik", r)));
+    for (at, refusal) in cases {
+        let f = Fixture::new();
+        relist(&f, &[("a.bik", &movie(5, 50_000))]);
+        let answer = refusal.clone();
+        let (address, asked) = service(move |path, _| match path.ends_with(at) {
+            true => answer.clone(),
+            false => reply("201 Created", "", SESSION),
+        });
+        let sources = [crate::source::local(&address).unwrap(), crate::source::Source::Folder(f.source.clone())];
+        let list = Manifest::parse(&fs::read(f.source.join("manifest.json")).unwrap()).unwrap();
+        let mut store = crate::store::Store::new(&f.game).unwrap();
+        store.retry = std::time::Duration::ZERO;
+        let error = store.install(&sources, &list, "800").expect_err(refusal);
+        assert_eq!(crate::exit_code(&error), UNAVAILABLE, "{at}: {refusal}");
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.iter().filter(|p| p.ends_with(at)).count(), 1, "{at}: {refusal}");
+        assert!(!f.at("hd-movies/800/a.bik").exists(), "{at}: {refusal}");
+    }
+}
+
+/// 416 answers a partial file that the service cannot continue: start it again.
+#[test]
+fn a_part_that_cannot_be_resumed_is_received_again() {
+    let f = Fixture::new();
+    let data = vec![b'x'; 50_000];
+    relist(&f, &[("a.bik", &data)]);
+    f.start(&data, &data[..1000]);
+    let whole = String::from_utf8(data.clone()).unwrap();
+    let (address, asked) = service(move |path, earlier| match (path.ends_with("session"), earlier) {
+        (true, _) => reply("201 Created", "", SESSION),
+        (_, 0) => reply("416 Range Not Satisfiable", "", ""),
+        _ => reply("200 OK", "", &whole),
+    });
+    let list = Manifest::parse(&fs::read(f.source.join("manifest.json")).unwrap()).unwrap();
+    let store = crate::store::Store::new(&f.game).unwrap();
+    store.install(&[crate::source::local(&address).unwrap()], &list, "800").unwrap();
+    assert!(fs::read(f.at("hd-movies/800/a.bik")).unwrap() == data);
+    assert_eq!(asked.lock().unwrap().len(), 3);
+}

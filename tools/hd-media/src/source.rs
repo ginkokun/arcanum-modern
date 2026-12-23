@@ -205,25 +205,42 @@ fn body(response: ureq::Response, offset: u64) -> Result<Body> {
 }
 
 /// Sends a request to the service. When it says that this client is too fast,
-/// waits as long as it asks. Only a status question, which has a short timeout
-/// because a window waits for it, does not wait.
+/// waits as long as it asks, twice at most and no more than a minute in all.
+/// Only a status question, which has a short timeout because a window waits for
+/// it, does not wait.
 fn patient(timeout: Duration, send: impl Fn() -> Result<ureq::Response, ureq::Error>) -> Result<ureq::Response> {
     let mut waits = 0;
+    let mut left = Duration::from_secs(if timeout < Duration::from_secs(15) { 0 } else { 60 });
     loop {
         let refused = match send() {
             Err(ureq::Error::Status(429, refused)) => refused,
             other => return Ok(other?),
         };
         let pause = refused.header("Retry-After").and_then(|s| s.parse().ok()).map(Duration::from_secs);
-        let longest = Duration::from_secs(if timeout < Duration::from_secs(15) { 0 } else { 60 });
         // Only the service's own answer passes soon; a daily limit does not.
         let why = reason(refused);
-        match pause.filter(|p| why == "rate_limited" && *p <= longest && waits < 2) {
-            Some(pause) => std::thread::sleep(pause),
+        match pause.filter(|p| why == "rate_limited" && *p <= left && waits < 2) {
+            Some(pause) => {
+                left -= pause;
+                wait(pause);
+            }
             None => bail!(Stop::Network(format!("HTTP 429: {why}"))),
         }
         waits += 1;
     }
+}
+
+fn wait(pause: Duration) {
+    #[cfg(test)]
+    return WAITED.with_borrow_mut(|waited| waited.push(pause.as_secs()));
+    #[cfg(not(test))]
+    std::thread::sleep(pause);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The seconds that would have been waited.
+    pub static WAITED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn session(base: &Url, agent: &ureq::Agent, timeout: Duration) -> Result<String> {
@@ -233,13 +250,21 @@ fn session(base: &Url, agent: &ureq::Agent, timeout: Duration) -> Result<String>
         Ok(other) => other.into(),
         Err(e) => e,
     })?;
+    // Neither a redirect nor an empty answer is an error to the HTTP library.
+    if !matches!(response.status(), 200 | 201) {
+        return Err(stopped(response.status(), response));
+    }
     let mut data = Vec::new();
     response.into_reader().take(4096).read_to_end(&mut data)?;
-    let session: Session = serde_json::from_slice(&data).context("session")?;
+    usable(base, &data).map_err(|e| Stop::Network(format!("{e:#}")).into())
+}
+
+fn usable(base: &Url, data: &[u8]) -> Result<String> {
+    let session: Session = serde_json::from_slice(data).context("session")?;
     let version = base.path().trim_end_matches('/').rsplit('/').next();
     ensure!(version == Some(session.version.as_str()), "a session for another version");
     let plain = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
-    ensure!(session.token.len() <= 512 && session.token.bytes().all(plain), "unusable session");
+    ensure!((1..=512).contains(&session.token.len()) && session.token.bytes().all(plain), "unusable session");
     Ok(session.token)
 }
 
@@ -288,11 +313,14 @@ fn service(
                     continue;
                 }
                 // The caller starts this movie again.
-                error @ ureq::Error::Status(416, _) => return Err(error.into()),
+                error @ ureq::Error::Status(416, _) if offset > 0 => return Err(error.into()),
                 ureq::Error::Status(code, refused) => return Err(stopped(code, refused)),
                 other => return Err(other.into()),
             },
         };
+        if response.status() != 200 && (response.status() != 206 || offset == 0) {
+            return Err(stopped(response.status(), response));
+        }
         if response.status() == 206 {
             ensure!(etag.as_deref() == response.header("ETag"), "the rest is of another file");
             let whole = item.map(|i| format!("bytes {offset}-{}/{}", i.bytes - 1, i.bytes));
@@ -371,6 +399,33 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_waits_for_one_request_fit_into_a_minute() {
+        let ask = |pauses: &[u64], timeout: u64| {
+            WAITED.take();
+            let sent = std::cell::Cell::new(0);
+            let answer = patient(Duration::from_secs(timeout), || {
+                let at = sent.replace(sent.get() + 1);
+                let Some(pause) = pauses.get(at) else {
+                    return Ok(ureq::Response::new(200, "OK", "").unwrap());
+                };
+                let text = format!("HTTP/1.1 429 Slow\r\nRetry-After: {pause}\r\n\r\n{{\"error\":\"rate_limited\"}}");
+                Err(ureq::Error::Status(429, text.parse().unwrap()))
+            });
+            if let Err(e) = &answer {
+                assert!(matches!(e.downcast_ref(), Some(Stop::Network(_))));
+            }
+            (answer.is_ok(), WAITED.take())
+        };
+        assert_eq!(ask(&[60], 30), (true, vec![60]));
+        assert_eq!(ask(&[20, 40], 30), (true, vec![20, 40]));
+        assert_eq!(ask(&[60, 60], 30), (false, vec![60]));
+        assert_eq!(ask(&[31, 30], 30), (false, vec![31]));
+        assert_eq!(ask(&[61], 30), (false, vec![]));
+        assert_eq!(ask(&[1, 1, 1], 30), (false, vec![1, 1]));
+        assert_eq!(ask(&[1], 5), (false, vec![]));
+    }
 
     #[test]
     fn each_component_accepts_only_its_own_list() {

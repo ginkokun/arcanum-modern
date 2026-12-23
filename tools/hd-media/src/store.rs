@@ -997,8 +997,8 @@ impl Store {
             }
             return Err(e);
         }
-        // Published by this very move, so no proof is needed: some drives
-        // number a moved file anew.
+        // Checked in its place by this very move, so no proof is needed: some
+        // drives number a moved file anew.
         installed.files.retain(|i| !i.same_place(item));
         installed.files.push(item.clone());
         self.record(installed)?;
@@ -1023,7 +1023,9 @@ impl Store {
             folder.take(&item.name, state, &slot(item, UPDATING), &has(&older.sha256))?;
         }
         self.step();
-        folder.receive(state, part, &item.name)?;
+        // Checked once more: the partial file was closed since its download.
+        let ours = folder.receive_ours(state, part, &item.name, &has(&item.sha256))?;
+        ensure!(ours, Stop::Checksum(item.name.clone()));
         folder.sync();
         state.sync();
         Ok(())

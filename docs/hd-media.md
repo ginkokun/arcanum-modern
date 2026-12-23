@@ -72,7 +72,11 @@ in place; pictures are enabled one by one. The one exception is a preset that ho
 the second is received after the first is in place. The session service must not
 list such a preset; the helper refuses it.
 
-A file is enabled only after its size and SHA-256 match. Files in a preset
+A file is enabled only after its size and SHA-256 match. They are checked again
+on the file that has been moved into place (on Windows, on the held open file
+that is moved), before it is recorded as installed. If it was changed or replaced
+since its download, it leaves again, the earlier file returns, and the run ends
+with exit 6; the next one downloads it anew. Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
 
@@ -170,7 +174,7 @@ connection, both stay agreed to and continue later.
 | 3 | Another helper is working |
 | 4 | Not enough disk space; 64 MiB stays free |
 | 5 | Source unavailable; partial files are kept |
-| 6 | Size or SHA-256 mismatch at the source |
+| 6 | Size or SHA-256 mismatch at the source, or a received file was changed before its use |
 | 7 | Stopped with the game |
 | 8 | The drive did not prove that it moves a file without replacing another one |
 
@@ -235,9 +239,16 @@ ends in the version, `https://example.org/v1/packs/VERSION/`. The helper asks
 `session` once with an empty `POST`, then gets the list as `parts/manifest.json`
 and a movie as `parts/800-a0021.bik`, the preset and the name in lower case, with
 the session in the `Authorization` header. It renews a session only when the
-service answers `session_expired`. An install waits up to a minute when the
-answer is `rate_limited`; `status` does not. Any other refusal ends this run
-without another source, and the next start asks again. It follows no redirects.
+service answers `session_expired`. When the answer is `rate_limited`, an install
+waits as long as `Retry-After` says, at most twice and at most 60 seconds in all
+for one request (the session, the list or one part); a longer wait ends the run,
+and `status` never waits. There is no common limit for a whole install: each later
+request has its own minute. Any other refusal ends this run without another
+source, and the next start asks again. That includes redirects, which are not
+followed, every other status that is not a session or a part, with or without a
+readable reason, and an unusable session. The one exception is 416 for the rest
+of a partial file, which is then received from the start. A broken connection, or
+a part with the wrong length or range, is retried as with any other source.
 For trials: `session+http://127.0.0.1:8000/v1/packs/1/`.
 
 For a disposable local trial, pass an absolute component base or localhost URL

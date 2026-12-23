@@ -458,6 +458,24 @@ impl Folder {
         bail!("the folder was moved: {name}")
     }
 
+    /// Like `receive`, but false when what has arrived is not ours. It is then
+    /// out of here again: anybody could have changed or replaced the file
+    /// since it was downloaded, so only the one in its new place decides. A
+    /// file that somebody puts or changes here after that is theirs and stays.
+    pub fn receive_ours(&self, from: &Folder, file: &str, name: &str, ours: Ours) -> Result<bool> {
+        self.receive(from, file, name)?;
+        let mut open = self.read(name)?.with_context(|| format!("taken away: {name}"))?;
+        let arrived = proof(&open)?;
+        let checked = ours(&mut open);
+        anyhow::ensure!(self.proof(name)? == arrived, "changed while it was checked: {name}");
+        if !matches!(checked, Ok(true)) {
+            // Its old name may have been used again meanwhile.
+            let (_, back) = from.aside(file, &|_| Ok(false))?;
+            move_new(&self.open, name, &from.open, &back).with_context(|| format!("not ours: {name}"))?;
+        }
+        checked
+    }
+
     /// Moves a file whose content is ours into `keep`, our own folder, and
     /// returns its name there. None when there is no such file.
     ///
@@ -668,6 +686,18 @@ impl Folder {
         move_open(&open, self, name).with_context(|| name.to_owned())
     }
 
+    /// Like `receive`, but false, and nothing is moved, when the file is not
+    /// ours. The same open file is checked and moved, and nobody can write or
+    /// replace it in between.
+    pub fn receive_ours(&self, from: &Folder, file: &str, name: &str, ours: Ours) -> Result<bool> {
+        let mut open = from.held(file)?.with_context(|| format!("no file {file}"))?;
+        if !ours(&mut open)? {
+            return Ok(false);
+        }
+        move_open(&open, self, name).with_context(|| name.to_owned())?;
+        Ok(true)
+    }
+
     /// Moves a file whose content is ours into `keep`, our own folder, and
     /// returns its name there. None when there is no such file.
     ///
@@ -738,6 +768,34 @@ mod tests {
         // macOS keeps attributes in "._" files on FAT and exFAT.
         let own = names.filter(|e| !e.file_name().to_string_lossy().starts_with("._"));
         own.count()
+    }
+
+    #[test]
+    fn only_a_checked_file_of_ours_stays_where_it_arrives() {
+        let (_dir, game) = game();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        let (part, place) = (game.join("keep/part"), game.join("a/b/new"));
+        fs::write(&part, b"else").unwrap();
+        assert!(!folder.receive_ours(&keep, "part", "new", &is_ours).unwrap());
+        assert!(!place.exists() && fs::read(&part).unwrap() == b"else");
+        fs::write(&part, b"ours").unwrap();
+        assert!(folder.receive_ours(&keep, "part", "new", &is_ours).unwrap());
+        assert!(fs::read(&place).unwrap() == b"ours" && !part.exists());
+        // Somebody's own file, put there during the check, is not carried off.
+        #[cfg(unix)]
+        for content in [b"ours", b"else"] {
+            fs::remove_file(&place).unwrap();
+            fs::write(&part, content).unwrap();
+            let moved = folder.receive_ours(&keep, "part", "new", &|file| {
+                let ours = is_ours(file);
+                fs::write(game.join("mine"), b"players").unwrap();
+                fs::rename(game.join("mine"), &place).unwrap();
+                ours
+            });
+            assert!(moved.is_err());
+            assert!(fs::read(&place).unwrap() == b"players" && !part.exists());
+        }
     }
 
     #[test]
