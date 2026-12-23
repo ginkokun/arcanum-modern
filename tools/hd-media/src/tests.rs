@@ -1923,10 +1923,14 @@ fn meddled(update: bool, replace: bool, late: bool) {
             }));
         })
     } else {
-        Box::new(meddle)
+        Box::new(move || {
+            meddle();
+            crate::folder::BEFORE_MOVE.set(Some(Box::new(|| ())));
+        })
     }));
     let result = store.install(&sources, &list, "800");
-    assert!(crate::folder::BEFORE_MOVE.take().is_none(), "never reached: {case}");
+    // Late: reached. Early: the wrong movie was noticed before any move.
+    assert_eq!(crate::folder::BEFORE_MOVE.take().is_some(), !late, "{case}");
     assert!(result.is_err(), "{case}");
     let place = f.at("hd-movies/800/a.bik");
     assert!(fs::read(&place).ok() == update.then(|| older.clone()), "{case}");
@@ -2043,4 +2047,102 @@ fn a_part_that_cannot_be_resumed_is_received_again() {
     store.install(&[crate::source::local(&address).unwrap()], &list, "800").unwrap();
     assert!(fs::read(f.at("hd-movies/800/a.bik")).unwrap() == data);
     assert_eq!(asked.lock().unwrap().len(), 3);
+}
+
+/// The received movie is changed or replaced right before the move that brings
+/// it in, and the helper is killed right after that move, before it can look.
+#[cfg(unix)] // Windows moves the very file that it holds open and has checked.
+fn killed_with_a_wrong_movie(update: bool, replace: bool) -> (Fixture, [Vec<u8>; 3]) {
+    let f = Fixture::new();
+    let (older, newer, wrong) = (movie(5, 50_000), movie(6, 50_000), movie(9, 50_000));
+    if update {
+        relist(&f, &[("a.bik", &older)]);
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    }
+    relist(&f, &[("a.bik", &newer)]);
+    let (part, spare) = (f.at(&format!("hd-media/{}.part", sha(&newer))), f.at("spare"));
+    let data = wrong.clone();
+    let last: Box<dyn FnOnce()> = Box::new(move || {
+        let time = fs::metadata(&part).unwrap().modified().unwrap();
+        let path = if replace { &spare } else { &part };
+        fs::write(path, &data).unwrap();
+        fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+        if replace {
+            fs::rename(&spare, &part).unwrap();
+        }
+        crate::store::STOP_AFTER.set(Some(0));
+    });
+    let store = crate::store::Store::new(&f.game).unwrap();
+    store.check_drive().unwrap();
+    store.want(&["800"]).unwrap();
+    store.after_fetch.set(Some(Box::new(move || {
+        crate::folder::BEFORE_MOVE.set(Some(match update {
+            true => Box::new(move || crate::folder::BEFORE_MOVE.set(Some(last))),
+            false => last,
+        }));
+    })));
+    let sources = [crate::source::Source::Folder(f.source.clone())];
+    let list = Manifest::parse(&fs::read(f.source.join("manifest.json")).unwrap()).unwrap();
+    store.cache(&fs::read(f.source.join("manifest.json")).unwrap()).unwrap();
+    let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.install(&sources, &list, "800")));
+    crate::store::STOP_AFTER.set(None);
+    assert!(killed.is_err() && crate::folder::BEFORE_MOVE.take().is_none());
+    assert!(fs::read(f.at("hd-movies/800/a.bik")).unwrap() == wrong, "killed too early");
+    (f, [older, newer, wrong])
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrong_movie_of_a_killed_helper_goes_and_the_older_one_returns() {
+    for update in [false, true] {
+        let (f, [older, newer, _]) = killed_with_a_wrong_movie(update, false);
+        let place = f.at("hd-movies/800/a.bik");
+        assert!(f.needed("800") > 0, "wrongly ready: {update}");
+        // No source is needed to get the older movie back.
+        let nowhere = f.source.join("none");
+        assert_eq!(f.run_from(nowhere.to_str().unwrap(), &["install"]), UNAVAILABLE);
+        assert!(fs::read(&place).ok() == update.then(|| older.clone()), "{update}");
+        assert!(f.needed("800") > 0, "{update}");
+        // The agreement is still there, so the next start receives it anew.
+        assert_eq!(f.run(&["install"]), 0, "{update}");
+        assert!(fs::read(&place).unwrap() == newer, "{update}");
+        assert_eq!(f.needed("800"), 0);
+        assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+        assert!(!place.exists());
+    }
+}
+
+/// Another file than the received one is in the place, and nothing tells
+/// whether the helper or the player brought it there.
+#[cfg(unix)]
+#[test]
+fn an_unknown_file_after_a_kill_costs_neither_itself_nor_the_older_movie() {
+    for update in [false, true] {
+        for players in [false, true] {
+            let case = format!("update {update}, player's {players}");
+            let (f, [older, newer, mut there]) = killed_with_a_wrong_movie(update, !players);
+            let place = f.at("hd-movies/800/a.bik");
+            if players {
+                there = b"the player's own movie".to_vec();
+                fs::write(f.at("mine"), &there).unwrap();
+                fs::rename(f.at("mine"), &place).unwrap();
+            }
+            for words in [&["install"][..], &["install"], &["remove", "--preset", "800"], &["cancel", "--preset", "800"]] {
+                let args = words.iter().copied().chain(["--game", f.game.to_str().unwrap(), "--source", f.source.to_str().unwrap()]);
+                let args = Args::parse(args.map(String::from)).unwrap().unwrap();
+                assert!(!matches!(run(&args), Ok(0)), "{case} {words:?}");
+                assert!(fs::read(&place).unwrap() == there, "{case} {words:?}");
+                assert!(f.needed("800") > 0, "wrongly ready: {case} {words:?}");
+                assert!(f.at("hd-media/pending-800.json").exists(), "{case} {words:?}");
+                let aside = fs::read(f.at("hd-media/800-a.bik.updating")).ok();
+                assert!(aside == update.then(|| older.clone()), "{case} {words:?}");
+            }
+            // Once the player has moved it away, everything goes on.
+            fs::rename(&place, f.at("theirs")).unwrap();
+            assert_eq!(f.run_from(f.source.join("none").to_str().unwrap(), &["install"]), UNAVAILABLE);
+            assert!(fs::read(&place).ok() == update.then(|| older.clone()), "{case}");
+            assert_eq!(f.run(&["install"]), 0, "{case}");
+            assert!(fs::read(&place).unwrap() == newer && f.needed("800") == 0, "{case}");
+        }
+    }
 }

@@ -135,6 +135,32 @@ impl Folder {
         self.read(file)?.map_or(Ok(String::new()), |open| proof(&open))
     }
 
+    /// The proof of a file whose content is ours and stayed the same while it
+    /// was read. None for any other file.
+    pub fn checked(&self, file: &str, ours: Ours) -> Result<Option<String>> {
+        let Some(mut open) = self.read(file)? else {
+            return Ok(None);
+        };
+        let state = |open: &File| -> Result<_> { Ok((proof(open)?, changed(open)?)) };
+        let before = state(&open)?;
+        let same = ours(&mut open)? && state(&open)? == before && self.proof(file)? == before.0;
+        Ok(same.then_some(before.0))
+    }
+
+    /// Takes the file that `described` proves out of here, back to its old name
+    /// in `to` or a numbered one. Any other file stays or returns.
+    pub fn send_back(&self, name: &str, described: &str, to: &Folder, file: &str) -> Result<()> {
+        let (_, back) = to.aside(file, &|_| Ok(false))?;
+        to.receive(self, name, &back).with_context(|| format!("not ours: {name}"))?;
+        // A drive may number a moved file anew; its size and times stay.
+        let rest = |proof: &str| proof.split_once(':').map(|(_, rest)| rest.to_owned());
+        if rest(&to.proof(&back)?) == rest(described) {
+            return Ok(());
+        }
+        self.receive(to, &back, name).with_context(|| format!("kept as {back}"))?;
+        bail!("changed while it was being moved: {name}")
+    }
+
     /// True when the file is the one that `proof` described and still ours.
     pub fn is(&self, file: &str, described: &str, ours: Ours) -> Result<bool> {
         let Some(mut open) = self.read(file)? else {
@@ -182,6 +208,21 @@ fn proof(file: &File) -> Result<String> {
         meta.mtime_nsec(),
         created.map_or(0, |t| t.as_nanos())
     ))
+}
+
+/// Moves with every change of the file and cannot be set back. It is no part of
+/// the proof, since a move may change it as well.
+#[cfg(unix)]
+fn changed(file: &File) -> Result<(i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    Ok((meta.ctime(), meta.ctime_nsec()))
+}
+
+/// Nobody can write to a held file.
+#[cfg(windows)]
+fn changed(_: &File) -> Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -469,9 +510,7 @@ impl Folder {
         let checked = ours(&mut open);
         anyhow::ensure!(self.proof(name)? == arrived, "changed while it was checked: {name}");
         if !matches!(checked, Ok(true)) {
-            // Its old name may have been used again meanwhile.
-            let (_, back) = from.aside(file, &|_| Ok(false))?;
-            move_new(&self.open, name, &from.open, &back).with_context(|| format!("not ours: {name}"))?;
+            self.send_back(name, &arrived, from, file)?;
         }
         checked
     }

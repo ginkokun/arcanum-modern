@@ -72,11 +72,15 @@ in place; pictures are enabled one by one. The one exception is a preset that ho
 the second is received after the first is in place. The session service must not
 list such a preset; the helper refuses it.
 
-A file is enabled only after its size and SHA-256 match. They are checked again
-on the file that has been moved into place (on Windows, on the held open file
-that is moved), before it is recorded as installed. If it was changed or replaced
-since its download, it leaves again, the earlier file returns, and the run ends
-with exit 6; the next one downloads it anew. Files in a preset
+A file is enabled only after its size and SHA-256 match. They are checked once
+more right before the move, under the private `.part` name that the game does not
+read; the file must stay the same while it is read. A file that is wrong then
+never gets a movie's name. The file that has arrived is checked as well (on
+Windows, the held open file that is moved) before it is recorded as installed. A
+file changed or replaced in that last moment leaves again and the earlier one
+returns. Either way the run ends with exit 1, and the next one downloads the file
+anew. This does not guard a recorded movie against later changes by its owner.
+Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
 
@@ -111,9 +115,18 @@ and `remove` deletes it.
 A movie belongs to the helper only after it was moved into place. Before the
 move, `pending-<preset>.json` notes the identity of the file itself, not only its
 content. After an interruption the movie is accepted only if it is that very
-file. Anything else in its place, also an identical copy, is the player's and is
-kept. If a drive gives a moved file a new identity, a movie interrupted at that
-moment is kept as well and has to be deleted by hand.
+file with the listed content. That very file with other content was changed on the
+way: it goes back to the state folder and the earlier movie returns. An identical
+copy of either movie, or any file that was there while the new one still waited as
+`.part`, is the player's and is kept.
+
+If the new movie had left the state folder but was not recorded, and an unknown
+file is in its place, nobody can tell whose it is. The helper then changes nothing:
+the file, the earlier movie in `.updating` and the note stay, the preset does not
+count as ready, and `install`, `cancel` and `remove` fail with exit 1 and name the
+file in `helper.log` or on the error output. Move that file away to go on; the
+earlier movie then returns. This also applies to a drive that gives a moved file a
+new identity, if its content is not the listed one.
 
 After that a movie is recognized by its content, so that the game folder can be
 moved or copied. A movie the helper installed, deleted by the player and copied
@@ -174,7 +187,7 @@ connection, both stay agreed to and continue later.
 | 3 | Another helper is working |
 | 4 | Not enough disk space; 64 MiB stays free |
 | 5 | Source unavailable; partial files are kept |
-| 6 | Size or SHA-256 mismatch at the source, or a received file was changed before its use |
+| 6 | Size or SHA-256 mismatch at the source |
 | 7 | Stopped with the game |
 | 8 | The drive did not prove that it moves a file without replacing another one |
 

@@ -683,8 +683,18 @@ impl Store {
         self.write("wanted", presets.join(" ") + "\n")
     }
 
+    /// A move of ours into this place was interrupted before it was recorded.
+    /// Whatever is there now has not been checked.
+    fn unsettled(&self, item: &Item, installed: &Manifest) -> bool {
+        let newer = self.pending(&item.preset).and_then(|p| p.newer);
+        newer.is_some_and(|(newer, _)| newer.same_place(item) && !installed.files.contains(&newer))
+    }
+
     /// The file is in place, either ours at this version or the player's own.
     fn settled(&self, item: &Item, installed: &Manifest) -> bool {
+        if self.unsettled(item, installed) {
+            return false;
+        }
         let Ok(meta) = fs::symlink_metadata(self.target(item)) else {
             return false;
         };
@@ -705,6 +715,9 @@ impl Store {
         let mut used = gone.clone();
         let open = items.filter(|i| !self.settled(i, installed));
         open.map(|item| {
+            if self.unsettled(item, installed) && fs::symlink_metadata(self.target(item)).is_ok() {
+                return 1; // Probably here already; the next start decides.
+            }
             let had = if used.insert(&item.sha256) { self.partial_bytes(item) } else { 0 };
             // A complete partial still has to be checked and moved.
             item.bytes.saturating_sub(had).max(1)
@@ -776,6 +789,10 @@ impl Store {
         self.folder(&self.state)?;
         self.folder(&self.root.join(manifest::folder(preset)))?;
         self.validate_volumes()?;
+        // The caller goes on after a failure, so that other presets are served.
+        if self.pending(preset).is_some_and(|p| p.newer.is_some()) {
+            self.settle(preset)?;
+        }
         let mut installed = self.installed();
         // Settle whose files these are before asking for space or a download.
         for item in &items {
@@ -983,9 +1000,14 @@ impl Store {
             installed.files.retain(|i| !i.same_place(item));
             self.record(installed)?;
         }
+        // The download was closed since its check. Under this name the game
+        // does not see it, so nothing has moved yet if it is wrong now. That is
+        // no fault of the source, so the agreement stays.
         let part = format!("{}.part", item.sha256);
+        let proof = state.checked(&part, &has(&item.sha256))?;
+        let proof = proof.with_context(|| format!("changed since its download: {}", item.name))?;
         let pending = Pending {
-            newer: Some((item.clone(), state.proof(&part)?)),
+            newer: Some((item.clone(), proof)),
             older: older.clone(),
         };
         self.begin(&item.preset, &pending)?;
@@ -1023,9 +1045,12 @@ impl Store {
             folder.take(&item.name, state, &slot(item, UPDATING), &has(&older.sha256))?;
         }
         self.step();
-        // Checked once more: the partial file was closed since its download.
-        let ours = folder.receive_ours(state, part, &item.name, &has(&item.sha256))?;
-        ensure!(ours, Stop::Checksum(item.name.clone()));
+        // The last look at it was by name, so the one that arrived decides.
+        let ours = folder.receive_ours(state, part, &item.name, &|file| {
+            self.step();
+            has(&item.sha256)(file)
+        })?;
+        ensure!(ours, "changed while it was being moved: {}", item.name);
         folder.sync();
         state.sync();
         Ok(())
@@ -1100,6 +1125,8 @@ impl Store {
             } else if !ours && recorded && folder.used(&item.name)? {
                 installed.files.retain(|i| i != item);
                 self.record(&installed)?;
+            } else if !ours && !recorded && folder.used(&item.name)? {
+                self.settle_arrival(state, folder, pending, item, proof)?;
             }
         }
         let Some(older) = &pending.older else {
@@ -1113,6 +1140,35 @@ impl Store {
             self.step();
             state.forget(&mark(older))?;
         }
+        Ok(())
+    }
+
+    /// Something is in the place that a movie was moving to, and it is not that
+    /// movie. If it is the very file we moved, it was changed on the way and
+    /// goes, so that the older movie can return. If it cannot be ours, or is a
+    /// good copy, it is the player's. Otherwise nobody can tell: everything
+    /// stays as it is, and only the player can take the file away.
+    fn settle_arrival(&self, state: &Folder, folder: &Folder, pending: &Pending, item: &Item, proof: &str) -> Result<()> {
+        let part = format!("{}.part", item.sha256);
+        let any = |_: &mut File| Ok(true);
+        if folder.is(&item.name, proof, &any)? {
+            self.step();
+            folder.send_back(&item.name, proof, state, &part)?;
+            folder.sync();
+            state.sync();
+            return Ok(());
+        }
+        let never_moved = state.is(&part, proof, &any)?;
+        let good = |file: &mut File| {
+            let sha = hash(file)?;
+            Ok(sha == item.sha256 || pending.older.as_ref().is_some_and(|older| sha == older.sha256))
+        };
+        ensure!(
+            never_moved || folder.checked(&item.name, &good)?.is_some(),
+            "an update of {0} was interrupted, and another file has its place; move that file away to go on: {1}",
+            item.name,
+            self.target(item).display()
+        );
         Ok(())
     }
 
