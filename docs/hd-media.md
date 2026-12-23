@@ -42,7 +42,8 @@ Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 | --- | --- |
 | `hd-movies/<preset>/<original name>.bik` | Installed movies; `<preset>` is `800`, `1080` or `1440` |
 | `hd-movies/*.bik` | The player's own replacements; never changed or removed |
-| `hd-media/installed.json` | What the helper installed, with size and SHA-256 |
+| `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 |
+| `hd-media/pending.json` | The move in progress; not yet proof that a movie is the helper's |
 | `hd-media/wanted` | Presets agreed to and not finished |
 | `hd-media/complete` | Presets that were complete once; `cancel` keeps their movies |
 | `hd-media/<sha256>.part` | Partial downloads |
@@ -58,7 +59,22 @@ Removal and updates stop without touching movies if `modern-ui`, `hd-movies` or
 the preset folder is a link or junction. A file is deleted only while it is
 still the one that was checked. A movie being updated, and on macOS and Linux
 one being deleted, is first moved to `hd-media/<preset>-<name>.updating` or
-`.removing`. After an interruption the next `install` or `cancel` puts it back, and `remove` deletes it.
+`.removing`. After an interruption the next `install` or `cancel` puts it back,
+and `remove` deletes it.
+
+A movie belongs to the helper only after it was moved into place. Before the
+move, `pending.json` notes the identity of the file itself, not only its
+content. After an interruption the movie is accepted only if it is that very
+file. Anything else in its place, also an identical copy, is the player's and is
+kept. If a drive gives a moved file a new identity, a movie interrupted at that
+moment is kept as well and has to be deleted by hand.
+
+After that a movie is recognized by its content, so that the game folder can be
+moved or copied. A movie the helper installed, deleted by the player and copied
+back unchanged therefore still counts as the helper's.
+
+`remove` and `cancel` end the agreement in `wanted` last. If they fail, it is
+unchanged and they can be repeated.
 
 Files are moved only in a way that cannot replace another file. A drive without
 that is refused before anything is downloaded or changed. This applies to FAT

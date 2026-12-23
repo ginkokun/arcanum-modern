@@ -488,10 +488,10 @@ fn an_update_stopped_between_two_versions_loses_neither() {
         assert_eq!(f.run(&["status", "--refresh"]), 0);
         let store = crate::store::Store::new(&f.game).unwrap();
         store.want(&["800"]).unwrap();
-        store.stop_update.set(true);
+        stop_between_moves();
         let sources = [crate::source::Source::Folder(f.source.clone())];
         let manifest = store.cached().unwrap();
-        assert!(store.install(&sources, &manifest, "800").is_err());
+        assert!(stopped(|| store.install(&sources, &manifest, "800")).is_none());
         assert!(!movie_file.exists());
         let expected = match next {
             "cancel" => {
@@ -514,6 +514,18 @@ fn an_update_stopped_between_two_versions_loses_neither() {
     }
 }
 
+/// The result, or None if the helper was stopped on the way.
+fn stopped<T>(run: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).ok()
+}
+
+/// Stops the next update while the older movie is aside.
+fn stop_between_moves() {
+    use crate::folder::BEFORE_MOVE;
+    let second = || std::panic::resume_unwind(Box::new("stopped"));
+    BEFORE_MOVE.set(Some(Box::new(move || BEFORE_MOVE.set(Some(Box::new(second))))));
+}
+
 #[test]
 fn movies_with_the_same_content_are_recovered_separately() {
     let original = movie(1, 700_000);
@@ -534,10 +546,10 @@ fn movies_with_the_same_content_are_recovered_separately() {
             assert_eq!(f.run(&["status", "--refresh"]), 0);
             let store = crate::store::Store::new(&f.game).unwrap();
             store.want(&[preset]).unwrap();
-            store.stop_update.set(true);
+            stop_between_moves();
             let sources = [crate::source::Source::Folder(f.source.clone())];
             let manifest = store.cached().unwrap();
-            assert!(store.install(&sources, &manifest, preset).is_err());
+            assert!(stopped(|| store.install(&sources, &manifest, preset)).is_none());
             assert!(first.exists() && !second.exists());
             // The other one was being deleted when that stopped, too.
             fs::rename(&first, f.at("hd-media/800-50000.bik.removing")).unwrap();
@@ -552,6 +564,69 @@ fn movies_with_the_same_content_are_recovered_separately() {
             assert_eq!(f.count("updating") + f.count("removing"), 0);
         }
     }
+}
+
+/// A player's file that appears before ours is published is never ours, even
+/// with the same content, whether we lose the race or stop right there.
+#[test]
+fn a_copy_that_was_never_published_by_us_is_never_deleted() {
+    let same = movie(3, 900_000);
+    for crash in [false, true] {
+        for command in ["remove", "cancel"] {
+            let f = Fixture::new();
+            assert_eq!(f.run(&["status", "--refresh"]), 0);
+            let theirs = f.at("hd-movies/1080/50000.bik");
+            let sources = [crate::source::Source::Folder(f.source.clone())];
+            let store = crate::store::Store::new(&f.game).unwrap();
+            store.want(&["1080"]).unwrap();
+            let manifest = store.cached().unwrap();
+            let (path, data) = (theirs.clone(), same.clone());
+            crate::folder::BEFORE_MOVE.set(Some(Box::new(move || {
+                fs::write(path, data).unwrap();
+                if crash {
+                    std::panic::resume_unwind(Box::new("stopped"));
+                }
+            })));
+            match stopped(|| store.install(&sources, &manifest, "1080")) {
+                Some(result) => assert!(!crash && result.is_err()),
+                None => assert!(crash),
+            }
+            // A new process, perhaps after a restart that continues the download.
+            for restart in [&["install"][..], &[command, "--preset", "1080"]] {
+                assert_eq!(f.run(restart), 0);
+                assert!(fs::read(&theirs).unwrap() == same, "{command} {crash}");
+            }
+            assert_eq!(f.parts(), 0);
+        }
+    }
+}
+
+/// Another preset's unfinished move ends before its note is written over.
+#[test]
+fn an_unfinished_move_survives_work_on_another_preset() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "1080"]), 0);
+    let ours = f.at("hd-movies/800/50000.bik");
+    let sources = [crate::source::Source::Folder(f.source.clone())];
+    let store = crate::store::Store::new(&f.game).unwrap();
+    let manifest = store.cached().unwrap();
+    // Stopped after the movie arrived and before that was recorded.
+    let note = f.at("hd-media/installed.json");
+    for step in 0.. {
+        crate::store::STOP_AFTER.set(Some(step));
+        assert!(stopped(|| store.install(&sources, &manifest, "800")).is_none());
+        if ours.exists() {
+            break;
+        }
+    }
+    assert!(!fs::read_to_string(&note).unwrap().contains("\"800\""));
+    let theirs = f.at("hd-movies/1080/50000.bik");
+    fs::rename(&theirs, f.at("hd-media/1080-50000.bik.removing")).unwrap();
+    fs::write(&theirs, b"the player's").unwrap();
+    assert_eq!(f.run(&["remove", "--preset", "1080"]), 0);
+    assert_eq!(fs::read(&theirs).unwrap(), b"the player's");
+    assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+    assert!(!ours.exists());
 }
 
 /// CI also runs this on real FAT and exFAT volumes, where nothing is simulated.
@@ -592,11 +667,18 @@ fn a_drive_without_safe_moves_is_refused_and_left_alone() {
     let error = store.install(&sources, &manifest, "800").unwrap_err();
     assert_eq!(error.downcast_ref(), Some(&crate::store::Stop::UnsafeDrive));
     assert_eq!(f.parts(), 1);
-    let words = ["remove", "--preset", "800", "--game", f.game.to_str().unwrap()];
-    let args = Args::parse(words.map(String::from).into_iter()).unwrap().unwrap();
-    let error = run(&args).unwrap_err();
-    assert_eq!(crate::exit_code(&error), crate::UNSAFE_DRIVE);
-    assert!(error.to_string().contains("this drive cannot move a file"));
+    // "Nothing was changed" includes what the player agreed to.
+    store.want(&["1440", "800"]).unwrap();
+    let agreed = fs::read(f.at("hd-media/wanted")).unwrap();
+    for command in ["remove", "cancel"] {
+        let words = [command, "--preset", "800", "--game", f.game.to_str().unwrap()];
+        let args = Args::parse(words.map(String::from).into_iter()).unwrap().unwrap();
+        let error = run(&args).unwrap_err();
+        assert_eq!(crate::exit_code(&error), crate::UNSAFE_DRIVE);
+        assert!(error.to_string().contains("this drive cannot move a file"));
+        assert_eq!(fs::read(f.at("hd-media/wanted")).unwrap(), agreed, "{command}");
+        assert_eq!(f.parts(), 1);
+    }
     assert!(fs::read(&ours).unwrap() == movie(1, 700_000));
     assert_eq!(fs::read(&theirs).unwrap(), b"mine");
     assert_eq!(fs::read(f.at("hd-media/installed.json")).unwrap(), record);
@@ -700,35 +782,6 @@ fn a_preset_dropped_from_the_list_does_not_hold_up_the_others() {
     assert!(store.wanted().is_empty());
     assert_eq!(f.run(&["install", "--preset", "800"]), FAILED);
     assert!(store.wanted().is_empty());
-}
-
-#[test]
-fn an_update_stopped_at_any_point_keeps_the_file_ours() {
-    let f = Fixture::new();
-    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
-    let record = f.at("hd-media/installed.json");
-    let before = fs::read(&record).unwrap();
-    let newer = movie(9, 650_000);
-    f.publish("800", "50000.bik", &newer);
-    f.manifest();
-    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
-    let after = fs::read(&record).unwrap();
-    for finish in [true, false] {
-        // The new file is in place, but its record was never written.
-        fs::write(&record, &before).unwrap();
-        fs::create_dir_all(f.at("hd-movies/800")).unwrap();
-        fs::write(f.at("hd-movies/800/50000.bik"), &newer).unwrap();
-        if finish {
-            // Recognized without a download: the source has no movie to give.
-            fs::rename(f.source.join("800"), f.source.join("away")).unwrap();
-            assert_eq!(f.run(&["install", "--preset", "800"]), 0);
-            assert_eq!(fs::read(&record).unwrap(), after);
-            assert_eq!(f.needed("800"), 0);
-        } else {
-            assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
-            assert!(!f.at("hd-movies/800/50000.bik").exists());
-        }
-    }
 }
 
 #[test]

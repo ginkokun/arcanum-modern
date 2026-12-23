@@ -70,24 +70,78 @@ impl Folder {
         }
     }
 
-    /// Puts a file that `take` left in `keep` back in its place, if that is
-    /// empty. Otherwise a newer one arrived, and the old one is deleted.
-    pub fn restore(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<()> {
+    /// True when a file of ours that `take` moved lies here.
+    pub fn has_aside(&self, aside: &str, ours: Ours) -> Result<bool> {
+        Ok(self.aside(aside, ours)?.0.is_some())
+    }
+
+    /// Puts a file that `take` left in `keep` back in its empty place.
+    pub fn put_back(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<()> {
         match keep.aside(aside, ours)?.0 {
-            Some(name) if self.used(file)? => keep.forget(&name),
             Some(name) => self.receive(keep, &name, file),
             None => Ok(()),
         }
     }
 
-    /// Deletes a file whose content is ours. False when there is none.
-    pub fn remove_file(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<bool> {
-        let left = keep.clear_aside(aside, ours)?;
-        match self.take(file, keep, aside, ours)? {
-            Some(name) => keep.forget(&name).map(|_| true),
-            None => Ok(left),
-        }
+    /// Tells this very file from any other, also from a copy of it, and stays
+    /// the same when the file is moved. Empty when there is no such file.
+    pub fn proof(&self, file: &str) -> Result<String> {
+        self.read(file)?.map_or(Ok(String::new()), |open| proof(&open))
     }
+
+    /// True when the file is the one that `proof` described and still ours.
+    pub fn is(&self, file: &str, described: &str, ours: Ours) -> Result<bool> {
+        let Some(mut open) = self.read(file)? else {
+            return Ok(false);
+        };
+        Ok(!described.is_empty() && proof(&open)? == described && ours(&mut open)?)
+    }
+}
+
+/// Creation time is zero where a drive does not report it. The device number is
+/// left out, since it may change with a restart, just when this is needed.
+#[cfg(unix)]
+fn proof(file: &File) -> Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    let created = meta.created().ok();
+    let created = created.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    Ok(format!(
+        "{}:{}:{}.{:09}:{}",
+        meta.ino(),
+        meta.size(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        created.map_or(0, |t| t.as_nanos())
+    ))
+}
+
+/// Creation time is left out: Windows may copy it from a file that had the
+/// same name shortly before.
+#[cfg(windows)]
+fn proof(file: &File) -> Result<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+    // SAFETY: the handle is open, and `info` is plain data of the right size.
+    let info = unsafe {
+        if GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        info.assume_init()
+    };
+    Ok(format!(
+        "{}:{}.{}:{}.{}:{}.{}",
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+        info.nFileSizeHigh,
+        info.nFileSizeLow,
+        info.ftLastWriteTime.dwHighDateTime,
+        info.ftLastWriteTime.dwLowDateTime
+    ))
 }
 
 #[cfg(unix)]
@@ -170,9 +224,7 @@ fn move_new(from_folder: &File, old: &str, to_folder: &File, new: &str) -> Resul
     let (from_name, to_name) = (name(old)?, name(new)?);
     let (from, to) = (from_folder.as_raw_fd(), to_folder.as_raw_fd());
     #[cfg(test)]
-    if let Some(run) = BEFORE_MOVE.take() {
-        run();
-    }
+    before_move()?;
     // SAFETY: both folders are open and both names are NUL-terminated.
     let done = unsafe {
         #[cfg(target_os = "macos")]
@@ -213,7 +265,36 @@ fn move_new(from_folder: &File, old: &str, to_folder: &File, new: &str) -> Resul
 #[cfg(test)]
 thread_local! {
     /// Runs once at the last moment before a file is moved.
-    static BEFORE_MOVE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    pub static BEFORE_MOVE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Lets this many more moves succeed, then fails one or all of the rest.
+    pub static FAIL_MOVE: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn before_move() -> io::Result<()> {
+    if let Some(run) = BEFORE_MOVE.take() {
+        run();
+    }
+    countdown(&FAIL_MOVE)
+}
+
+/// Fails when the count has run out, once or from then on.
+#[cfg(test)]
+pub fn countdown(count: &'static std::thread::LocalKey<std::cell::Cell<Option<(usize, bool)>>>) -> io::Result<()> {
+    if let Some((left, all)) = count.get() {
+        count.set(match left {
+            0 => all.then_some((0, all)),
+            _ => Some((left - 1, all)),
+        });
+        if left == 0 {
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -243,7 +324,7 @@ impl Folder {
         now.is_some_and(|now| id(&now).is_some() && id(&now) == id(&self.open))
     }
 
-    fn used(&self, name: &str) -> Result<bool> {
+    pub fn used(&self, name: &str) -> Result<bool> {
         Ok(identity(&self.open, name)?.is_some())
     }
 
@@ -319,6 +400,11 @@ impl Folder {
         move_new(&keep.open, &aside, &self.open, file)
             .with_context(|| format!("kept as {aside}"))?;
         bail!("changed while it was being moved: {file}")
+    }
+
+    /// Lets moves reach the disk. Some network drives cannot do this.
+    pub fn sync(&self) {
+        let _ = crate::store::flush(&self.open);
     }
 
     /// Deletes a folder inside this one if it is empty.
@@ -423,9 +509,7 @@ fn move_open(file: &File, folder: &Folder, name: &str) -> io::Result<()> {
         .map(|c| u64::from_ne_bytes(c.try_into().unwrap()))
         .collect();
     #[cfg(test)]
-    if let Some(run) = BEFORE_MOVE.take() {
-        run();
-    }
+    before_move()?;
     set_open(file, FileRenameInfo, &words, size)
 }
 
@@ -444,7 +528,7 @@ impl Folder {
         }
     }
 
-    fn used(&self, name: &str) -> Result<bool> {
+    pub fn used(&self, name: &str) -> Result<bool> {
         match self.open.0.join(name).symlink_metadata() {
             Ok(_) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -487,6 +571,9 @@ impl Folder {
         Ok(Some(aside))
     }
 
+    /// Windows records moves in order by itself.
+    pub fn sync(&self) {}
+
     /// Deletes a folder inside this one if it is empty.
     pub fn remove_empty(&self, folder: &str) -> Result<()> {
         use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
@@ -521,11 +608,16 @@ mod tests {
     fn remove(game: &Path, meddle: impl Fn()) -> Result<bool> {
         let folder = Folder::open(game, "a/b")?.unwrap();
         let keep = Folder::open(game, "keep")?.unwrap();
-        folder.remove_file("movie", &keep, "aside", &|file| {
+        let left = keep.clear_aside("aside", &is_ours)?;
+        let taken = folder.take("movie", &keep, "aside", &|file| {
             let ours = is_ours(file)?;
             meddle();
             Ok(ours)
-        })
+        })?;
+        match taken {
+            Some(name) => keep.forget(&name).map(|_| true),
+            None => Ok(left),
+        }
     }
 
     fn kept(game: &Path) -> usize {
@@ -679,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_put_aside_returns_unless_another_took_its_place() {
+    fn a_file_put_aside_returns_and_replaces_nothing() {
         let (_dir, game) = game();
         let folder = Folder::open(&game, "a/b").unwrap().unwrap();
         let keep = Folder::open(&game, "keep").unwrap().unwrap();
@@ -687,15 +779,36 @@ mod tests {
         fs::write(game.join("keep/aside"), b"mine").unwrap();
         let take = || folder.take("movie", &keep, "aside", &is_ours).unwrap();
         assert_eq!(take().as_deref(), Some("aside.1"));
-        assert!(!game.join("a/b/movie").exists());
-        folder.restore("movie", &keep, "aside", &is_ours).unwrap();
+        assert!(!game.join("a/b/movie").exists() && keep.has_aside("aside", &is_ours).unwrap());
+        folder.put_back("movie", &keep, "aside", &is_ours).unwrap();
         assert_eq!(fs::read(game.join("a/b/movie")).unwrap(), b"ours");
         take();
         fs::write(game.join("a/b/movie"), b"newer").unwrap();
-        folder.restore("movie", &keep, "aside", &is_ours).unwrap();
+        assert!(folder.put_back("movie", &keep, "aside", &is_ours).is_err());
         assert_eq!(fs::read(game.join("a/b/movie")).unwrap(), b"newer");
         assert_eq!(fs::read(game.join("keep/aside")).unwrap(), b"mine");
-        assert_eq!(kept(&game), 1);
+        assert_eq!(fs::read(game.join("keep/aside.1")).unwrap(), b"ours");
+    }
+
+    #[test]
+    fn a_proof_follows_the_file_and_not_its_content() {
+        let (_dir, game) = game();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        let proof = folder.proof("movie").unwrap();
+        keep.receive(&folder, "movie", "moved").unwrap();
+        assert!(keep.is("moved", &proof, &is_ours).unwrap());
+        // A copy, even one that keeps the times, is another file.
+        fs::copy(game.join("keep/moved"), game.join("a/b/movie")).unwrap();
+        let time = fs::metadata(game.join("keep/moved")).unwrap().modified().unwrap();
+        let copy = File::options().write(true).open(game.join("a/b/movie")).unwrap();
+        copy.set_modified(time).unwrap();
+        drop(copy);
+        assert!(!folder.is("movie", &proof, &is_ours).unwrap());
+        assert_eq!(folder.proof("none").unwrap(), "");
+        assert!(!folder.is("none", "", &is_ours).unwrap());
+        fs::write(game.join("keep/moved"), b"mine").unwrap();
+        assert!(!keep.is("moved", &proof, &is_ours).unwrap());
     }
 
     #[test]

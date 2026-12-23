@@ -10,6 +10,8 @@ mod source;
 mod store;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod interruptions;
 
 use anyhow::{bail, ensure, Context, Result};
 use manifest::Manifest;
@@ -185,8 +187,10 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     store.check_drive()?;
     store.want(&wanted)?;
     // Before the source is asked, so that the movie is back without one too.
-    if let Err(e) = store.restore() {
-        store.log(format!("restore: {e:#}"));
+    for preset in manifest::PRESETS {
+        if let Err(e) = store.settle(preset) {
+            store.log(format!("settle {preset}: {e:#}"));
+        }
     }
     store.progress("check", "-", 0, 0);
     let Some(manifest) = fetch_manifest(store, sources, 15) else {
