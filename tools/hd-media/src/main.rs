@@ -126,7 +126,7 @@ impl Args {
     }
 }
 
-fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Component, cache_required: bool) -> Result<Option<Manifest>> {
+fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Component, cache_required: bool) -> Result<Option<(Vec<u8>, Manifest)>> {
     for source in sources {
         match source.manifest(Duration::from_secs(timeout), component) {
             Ok((data, manifest)) => {
@@ -138,7 +138,7 @@ fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Co
                         return Err(e);
                     }
                 }
-                return Ok(Some(manifest));
+                return Ok(Some((data, manifest)));
             }
             Err(e) => store.log(format!("source: {e:#}")),
         }
@@ -152,6 +152,7 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
     let fresh = if args.refresh {
         if let Some(_lock) = store.lock()? {
             store.validate_namespace()?;
+            store.validate_volumes()?;
             fetch_manifest(store, sources, 4, args.component, false)?
         } else {
             None
@@ -165,7 +166,7 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
         (None, _, true) => "offline",
         _ => "cached",
     };
-    let manifest = fresh.or_else(|| store.cached());
+    let manifest = fresh.map(|(_, manifest)| manifest).or_else(|| store.cached());
     let presets = store.presets(manifest.as_ref());
     let (free, maps, wanted) = (store.free()?, store.map_bytes(), store.wanted());
     if args.json {
@@ -212,11 +213,14 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     // Before the source is asked, so that the movie is back without one too.
     for preset in args.component.presets().iter().copied() {
         if let Err(e) = store.settle(preset) {
+            if matches!(e.downcast_ref::<Stop>(), Some(Stop::UnsafeDrive)) {
+                return Err(e);
+            }
             store.log(format!("settle {preset}: {e:#}"));
         }
     }
     store.progress("check", "-", 0, 0);
-    let Some(manifest) = fetch_manifest(store, sources, 15, args.component, true)? else {
+    let Some((manifest_bytes, manifest)) = fetch_manifest(store, sources, 15, args.component, true)? else {
         return Ok(UNAVAILABLE);
     };
     let listed = |p: &&str| manifest.of(p).next().is_some();
@@ -232,13 +236,15 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
             store.check_replacement(&manifest, preset, &old)?;
         }
         for preset in old {
+            store.verify_cached_bytes(&manifest_bytes)?;
             let freed = store.cancel(preset)?;
             store.log(format!("cancel {preset} {freed}"));
         }
         wanted.retain(|p| args.presets.contains(p));
     }
     // A component only owns the partials in its private state.
-    store.tidy(&manifest);
+    store.verify_cached_bytes(&manifest_bytes)?;
+    store.tidy(&manifest)?;
     let mut code = 0;
     // A preset the list no longer has must not hold up the others.
     wanted.retain(|p| {
@@ -251,8 +257,10 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
         }
         listed
     });
+    store.verify_cached_bytes(&manifest_bytes)?;
     store.want(&wanted)?;
     while let Some(preset) = wanted.first().copied() {
+        store.verify_cached_bytes(&manifest_bytes)?;
         let result = store.install(sources, &manifest, preset);
         // Damaged at the source: asking again is the player's choice, or every
         // start would download it once more.
@@ -306,6 +314,7 @@ pub fn run(args: &Args) -> Result<u8> {
     };
     store.validate_namespace()?;
     if matches!(args.command.as_str(), "cancel" | "remove") {
+        store.validate_volumes()?;
         let mut presets = args.presets.clone();
         if presets.is_empty() {
             presets = store.wanted();

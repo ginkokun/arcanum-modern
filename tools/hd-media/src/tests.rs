@@ -1600,3 +1600,68 @@ fn status_shows_fresh_list_but_install_cannot_discard_partial_without_caching_it
     assert!(result.is_err());
     assert_eq!(component_tree(&state), before);
 }
+
+#[test]
+fn different_state_or_target_volume_refuses_before_changing_consent_or_files() {
+    for path in ["modern-ui/hd-media/slides", "modern-ui/hd-slides"] {
+        let fixture = with_pictures();
+        assert_eq!(fixture.run(&["install", "--preset", "slides"]), 0);
+        let state = fixture.at("hd-media/slides");
+        let target = fixture.at("hd-slides");
+        let source = fixture.component_source(Component::Slides);
+        fs::write(state.join("wanted"), "slides\n").unwrap();
+        let data = picture("arcanum-one.png");
+        let digest = sha(&data);
+        fs::write(state.join("partials"), format!("{digest}\n")).unwrap();
+        fs::write(state.join(format!("{digest}.part")), &data[..8]).unwrap();
+        let before = (component_tree(&state), component_tree(&target));
+        for command in ["status", "install", "cancel", "remove"] {
+            let mut args = vec![command, "--component", "slides", "--game", fixture.game.to_str().unwrap(), "--source", source.to_str().unwrap()];
+            if command == "status" {
+                args.push("--refresh");
+            } else if command == "remove" {
+                args.extend(["--preset", "slides"]);
+            }
+            crate::folder::DIFFERENT_VOLUME.set(Some(path));
+            let result = run(&Args::parse(args.into_iter().map(String::from)).unwrap().unwrap());
+            crate::folder::DIFFERENT_VOLUME.set(None);
+            assert_eq!(result.unwrap_or_else(|e| crate::exit_code(&e)), crate::UNSAFE_DRIVE, "{path}: {command}");
+            assert_eq!((component_tree(&state), component_tree(&target)), before);
+        }
+        assert_eq!(fixture.run(&["remove", "--preset", "slides"]), 0);
+    }
+}
+
+#[test]
+fn changed_volume_after_download_cannot_inherit_earlier_drive_proof() {
+    let fixture = with_pictures();
+    let component = Component::Slides;
+    let source = fixture.component_source(component);
+    let store = crate::store::Store::for_component(&fixture.game, component).unwrap();
+    let _lock = store.lock().unwrap().unwrap();
+    let args = ["install", "--component", "slides", "--preset", "slides", "--game", fixture.game.to_str().unwrap()];
+    store.after_fetch.set(Some(Box::new(|| crate::folder::DIFFERENT_VOLUME.set(Some("modern-ui/hd-slides")))));
+    let result = crate::install(&store, &[crate::source::Source::Folder(source)], &Args::parse(args.map(String::from).into_iter()).unwrap().unwrap());
+    crate::folder::DIFFERENT_VOLUME.set(None);
+    assert_eq!(crate::exit_code(&result.unwrap_err()), crate::UNSAFE_DRIVE);
+    assert!(!fixture.at("hd-slides/arcanum-one.png").exists());
+    let bytes = picture("arcanum-one.png");
+    assert_eq!(fs::read(fixture.at(&format!("hd-media/slides/{}.part", sha(&bytes)))).unwrap(), bytes);
+}
+
+#[test]
+fn new_cache_uses_its_own_temp_and_detects_a_different_legacy_refresh() {
+    let fixture = Fixture::new();
+    let store = crate::store::Store::new(&fixture.game).unwrap();
+    let _lock = store.lock().unwrap().unwrap();
+    let data = fs::read(fixture.source.join("manifest.json")).unwrap();
+    let legacy_temp = fixture.at("hd-media/manifest.json.new");
+    fs::write(&legacy_temp, b"legacy refresh in progress").unwrap();
+    store.cache(&data).unwrap();
+    assert_eq!(fs::read(&legacy_temp).unwrap(), b"legacy refresh in progress");
+    assert!(store.verify_cached_bytes(&data).is_ok());
+    let mut other = Manifest::parse(&data).unwrap();
+    other.files.retain(|i| i.preset != "1440");
+    fs::write(fixture.at("hd-media/manifest.json"), serde_json::to_vec(&other).unwrap()).unwrap();
+    assert_eq!(crate::exit_code(&store.verify_cached_bytes(&data).unwrap_err()), UNAVAILABLE);
+}

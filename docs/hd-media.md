@@ -76,9 +76,15 @@ player's own files. Removing a preset deletes only what the helper installed.
 Each picture component has its own separate store. Movie state remains exactly
 where prior movie-only helpers expect it; no picture ownership or agreement is
 written there. Only lock, progress, helper log and drive-test files are shared
-at top level, and the same lock admits one helper. An older movie-only helper
-can keep operating on the legacy movie store without reading or changing the
-picture stores. No migration from the earlier disposable mixed-list trial is
+at top level, and the same lock admits one mutating helper at a time. The
+new helper also locks status refresh. An older movie-only helper can keep
+operating on the legacy movie store without reading or changing the picture
+stores; its old status refresh predates locking. New cache writes use an
+exclusive separate temporary file. Simultaneous legacy/new refreshes are
+supported only for the same pinned movie list; stop the old helper before
+switching movie lists or downgrading across different pins. The new helper
+checks the recorded bytes before applying the list but cannot lock an old
+status refresh that uses a different pin. No migration from the earlier disposable mixed-list trial is
 provided; a recognizable mixed store is refused.
 
 Removal and updates stop without touching movies if `modern-ui`, `hd-movies` or
@@ -111,7 +117,13 @@ move, the helper tests this on the drive with two files of its own: a move onto 
 taken name must be refused and leave both unchanged, and a move onto a free name
 must work. Otherwise it stops with exit code 8, before anything is downloaded or
 changed. The result depends on the drive's format and on the driver of the system
-version, mostly for FAT, exFAT, network drives and `ntfs-3g`.
+version, mostly for FAT, exFAT, network drives and `ntfs-3g`. All component
+state and installed preset folders must be on the very filesystem of the
+shared drive-test folder; the helper compares open-directory filesystem
+identities before caching or modifying the component, and checks handles
+again before moves. A separately mounted state or target filesystem is
+refused (exit 8); its ability to perform a non-clobbering move is not inferred
+from the shared drive test.
 
 The test may cost one of its two files, so nothing else ever takes their place.
 If the disk is too full even for these few bytes, installing or removing movies
@@ -249,6 +261,8 @@ helper binaries compiled from identified commits:
 
 ```sh
 python3 -B tests/hd_files/component_compat.py NEW_HELPER LEGACY_HELPER
+# macOS: actual disposable separate-volume refusal, no administrator access
+python3 -B tests/hd_files/component_volume.py NEW_HELPER
 ```
 
 No real game, assets, remote sources, signing or release is needed.

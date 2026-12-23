@@ -32,6 +32,20 @@ impl Folder {
         }))
     }
 
+    /// Identify the filesystem of the actual open directory, not of a path
+    /// that might be a separate mount or have changed since it was checked.
+    pub fn volume(&self) -> Result<u64> {
+        #[cfg(unix)]
+        let device = volume_of_file(&self.open)?;
+        #[cfg(windows)]
+        let device = volume_of_file(self.open.1.last().context("directory handle")?)?;
+        #[cfg(test)]
+        if DIFFERENT_VOLUME.get().is_some_and(|path| self.parts.join("/") == path) {
+            return Ok(device.wrapping_add(1));
+        }
+        Ok(device)
+    }
+
     /// Where a file of ours lies aside under this name or a numbered one, and
     /// the first name that nobody uses. Files of others in between stay.
     fn aside(&self, aside: &str, ours: Ours) -> Result<(Option<String>, String)> {
@@ -111,6 +125,7 @@ impl Folder {
     pub fn empty(&self, file: &str) -> Result<()> {
         let open = self.open_to_write(file)?;
         anyhow::ensure!(links(&open)? == 1, "also linked elsewhere: {file}");
+        anyhow::ensure!(volume_of_file(&open)? == self.volume()?, Stop::UnsafeDrive);
         open.set_len(0).with_context(|| file.to_owned())
     }
 
@@ -127,6 +142,28 @@ impl Folder {
         };
         Ok(!described.is_empty() && proof(&open)? == described && ours(&mut open)?)
     }
+}
+
+/// Filesystem identity from an open file/directory handle. A different
+/// filesystem cannot inherit the no-clobber rename capability of the probe.
+pub fn volume_of_file(file: &File) -> Result<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(file.metadata()?.dev())
+    }
+    #[cfg(windows)]
+    {
+        // Folder::walk already rejects junctions and mounted-volume reparse
+        // points; the volume serial is obtained from the held handle itself.
+        Ok(information(file)?.dwVolumeSerialNumber.into())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Simulate a distinct mounted volume at a real opened directory.
+    pub static DIFFERENT_VOLUME: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 /// Creation time is zero where a drive does not report it. The device number is

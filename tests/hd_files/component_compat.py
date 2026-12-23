@@ -5,6 +5,7 @@ The caller must build and identify the old binary from the legacy movie-only
 revision, not a substitute. No game files or public sources are involved.
 """
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import http.server
 import json
 from pathlib import Path
@@ -42,7 +43,7 @@ def invoke(binary, game, source, *args, expected=0):
     return result.stdout
 
 
-def pause(binary, game, source, state, preset, name, data, *extra):
+def pause(binary, game, source, state, preset, name, data, *extra, while_held=None):
     """Stop the actual helper mid-file using its watch-stdin contract."""
     release = threading.Event()
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -78,6 +79,8 @@ def pause(binary, game, source, state, preset, name, data, *extra):
                 assert p.poll() is None, (command, p.returncode)
                 assert time.monotonic() < deadline, 'partial did not arrive'
                 time.sleep(.025)
+            if while_held:
+                while_held()
             p.stdin.close()
             # communicate would flush the now-closed stdin.
             p.stdin = None
@@ -107,7 +110,16 @@ def main(new, old):
         make_source(portraits, [('portraits','FACE.png', face)])
         make_source(movies, [('800','50000.bik',movie800),('1080','50000.bik',movie1080)])
         invoke(new, game, portraits, 'install','--component','portraits','--preset','portraits')
-        pause(new, game, slides, shared/'slides', 'slides','arcanum-2.png',slide_two, '--component','slides')
+        def held():
+            before = snapshot(shared/'slides')
+            for args in [('install','--preset','800'),('cancel',),('remove','--preset','800')]:
+                invoke(old, game, movies, *args, expected=3)
+                assert snapshot(shared/'slides') == before
+            # Legacy status does not lock. Its refresh can replace only the
+            # movie list, not the active picture state.
+            ready = json.loads(invoke(old, game, movies, 'status','--refresh','--json'))
+            assert ready['source']=='ready' and snapshot(shared/'slides') == before
+        pause(new, game, slides, shared/'slides', 'slides','arcanum-2.png',slide_two, '--component','slides', while_held=held)
         pic_roots = [shared/'slides', shared/'portraits', ui/'hd-slides', ui/'hd-portraits']
         picture_bytes = [snapshot(p) for p in pic_roots]
         assert (ui/'hd-slides/arcanum-1.png').read_bytes() == slide_one
@@ -132,6 +144,15 @@ def main(new, old):
         ready = json.loads(invoke(old, game, movies, 'status','--refresh','--json'))
         assert ready['source'] == 'ready' and all(p['preset'] in ('800','1080','1440') for p in ready['presets'])
         unchanged()
+        # Same-pin legacy/new refresh can race at the final cache name, but
+        # both publish the same bytes from their separate temporary files.
+        with ThreadPoolExecutor(2) as pool:
+            for _ in range(10):
+                checks = [pool.submit(invoke, binary, game, movies, 'status','--refresh','--json')
+                          for binary in (old, new)]
+                assert all(json.loads(check.result())['source'] == 'ready' for check in checks)
+                assert (shared/'manifest.json').read_bytes() == (movies/'manifest.json').read_bytes()
+                unchanged()
         invoke(old, game, movies,'install','--preset','800'); unchanged()
         movie_part = pause(old, game, movies, shared,'1080','50000.bik',movie1080)
         unchanged()
@@ -153,7 +174,8 @@ def main(new, old):
         invoke(old, game, movies,'remove','--preset','800'); unchanged()
         assert not (ui/'hd-movies/800/50000.bik').exists()
         print(json.dumps({'old_over_picture_wip':'pass','new_over_old_partial':'pass',
-                          'component_offline_preserved':'pass','picture_namespaces_byte_identical':'pass'}))
+                          'component_offline_preserved':'pass','picture_namespaces_byte_identical':'pass',
+                          'shared_mutation_lock':'pass','same_pin_concurrent_refresh':'pass'}))
 
 
 if __name__ == '__main__':

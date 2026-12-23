@@ -1,5 +1,5 @@
 //! Installed presets, resumable partial files and the record of what is ours.
-use crate::folder::Folder;
+use crate::folder::{volume_of_file, Folder};
 use crate::manifest::{self, Component, Item, Manifest};
 use crate::platform;
 use crate::source::Source;
@@ -127,7 +127,7 @@ pub struct Store {
     pub assume_free: Option<u64>,
     pub retry: Duration,
     /// Seen by this process; a game folder may be on another drive next time.
-    moves_are_safe: std::cell::Cell<bool>,
+    moves_are_safe: std::cell::Cell<Option<u64>>,
     /// Lets a test change the game folder between a download and its use.
     #[cfg(test)]
     pub after_fetch: std::cell::Cell<Option<Box<dyn FnOnce()>>>,
@@ -277,6 +277,58 @@ impl Store {
         self.folder(&self.state)
     }
 
+    /// Compare actual held handles to the shared filesystem, not just paths
+    /// with a common parent. A nested mount is not covered by its drive test.
+    fn require_volume(folder: &Folder, expected: u64) -> Result<()> {
+        ensure!(folder.volume().context(Stop::UnsafeDrive)? == expected, Stop::UnsafeDrive);
+        Ok(())
+    }
+
+    fn shared_volume(&self) -> Result<u64> {
+        let shared = Folder::open(&self.root, STATE)?.context("shared state folder")?;
+        let volume = shared.volume().context(Stop::UnsafeDrive)?;
+        if let Some(probed) = self.moves_are_safe.get() {
+            ensure!(volume == probed, Stop::UnsafeDrive);
+        }
+        Ok(volume)
+    }
+
+    fn validate_layout(&self, volume: u64) -> Result<()> {
+        // modern-ui is the parent for a not-yet-created target directory.
+        let ui = Folder::open(&self.root, "modern-ui")?.context("modern-ui folder")?;
+        Self::require_volume(&ui, volume)?;
+        if let Some(state) = Folder::open(&self.root, self.state_rel)? {
+            Self::require_volume(&state, volume)?;
+        }
+        if self.component == Component::Movies {
+            if let Some(movies) = Folder::open(&self.root, MOVIES)? {
+                Self::require_volume(&movies, volume)?;
+            }
+        }
+        for preset in self.component.presets() {
+            if let Some(target) = Folder::open(&self.root, &manifest::folder(preset))? {
+                Self::require_volume(&target, volume)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn validate_volumes(&self) -> Result<()> {
+        self.validate_layout(self.shared_volume()?)
+    }
+
+    fn open_checked(&self, relative: &str) -> Result<Option<Folder>> {
+        let folder = Folder::open(&self.root, relative)?;
+        if let Some(folder) = &folder {
+            Self::require_volume(folder, self.shared_volume()?)?;
+        }
+        Ok(folder)
+    }
+
+    fn require_probed(&self, folder: &Folder) -> Result<()> {
+        Self::require_volume(folder, self.moves_are_safe.get().context(Stop::UnsafeDrive)?)
+    }
+
     /// A trial that used the earlier mixed state format is not a migration
     /// source. Refuse an identifiable foreign record, without rewriting it.
     pub fn validate_namespace(&self) -> Result<()> {
@@ -318,6 +370,9 @@ impl Store {
 
     fn replace(&self, folder: &Path, name: &str, data: &[u8], sync: bool) -> Result<()> {
         self.folder(folder)?;
+        if folder == self.state {
+            self.open_checked(self.state_rel)?.context("state folder")?;
+        }
         let temporary = folder.join(format!("{name}.new"));
         let mut file = fresh(&temporary)?;
         file.write_all(data)?;
@@ -354,7 +409,7 @@ impl Store {
 
     pub fn free(&self) -> Result<u64> {
         self.assume_free
-            .map_or_else(|| platform::free_space(&self.root), Ok)
+            .map_or_else(|| platform::free_space(&self.root.join("modern-ui")), Ok)
     }
 
     pub fn map_bytes(&self) -> u64 {
@@ -367,7 +422,39 @@ impl Store {
 
     pub fn cache(&self, data: &[u8]) -> Result<()> {
         self.component.check(&Manifest::parse(data)?)?;
-        self.write("manifest.json", data)
+        self.step();
+        #[cfg(test)]
+        crate::folder::countdown(&FAIL_NOTE)?;
+        self.folder(&self.state)?;
+        self.open_checked(self.state_rel)?.context("state folder")?;
+        // A legacy movie-only refresh does not take the lock and still writes
+        // manifest.json.new. Never use or unlink its temporary file.
+        let time = std::time::UNIX_EPOCH.elapsed()?.as_nanos();
+        let temporary = self.state.join(format!("manifest.json.{}-{time}.new", std::process::id()));
+        let mut file = private_file(&temporary, true)?;
+        let result = (|| -> Result<()> {
+            file.write_all(data)?;
+            flush(&file)?;
+            drop(file);
+            fs::rename(&temporary, self.state.join("manifest.json"))?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result?;
+        #[cfg(unix)]
+        let _ = File::open(&self.state).and_then(|folder| flush(&folder));
+        self.verify_cached_bytes(data)
+    }
+
+    /// Detect a competing refresh of a different list before applying it.
+    /// A legacy different-list refresh can still happen afterwards; running
+    /// that build concurrently is unsupported. Same-pin refreshes are identical.
+    pub fn verify_cached_bytes(&self, data: &[u8]) -> Result<()> {
+        ensure!(fs::read(self.state.join("manifest.json"))? == data,
+            Stop::Network("manifest cache changed; stop the old helper and retry".into()));
+        Ok(())
     }
 
     /// Files this helper has put in their place. An unreadable record owns
@@ -544,7 +631,8 @@ impl Store {
         if gone.is_empty() {
             return Ok(());
         }
-        let state = Folder::open(&self.root, self.state_rel)?.context("state folder")?;
+        self.validate_volumes()?;
+        let state = self.open_checked(self.state_rel)?.context("state folder")?;
         for sha in gone {
             self.step();
             state.forget(&format!("{sha}.part"))?;
@@ -656,8 +744,11 @@ impl Store {
         self.component.check(manifest)?;
         let items: Vec<_> = manifest.of(preset).collect();
         ensure!(!items.is_empty(), "preset {preset} is not available");
+        self.folder(&self.shared)?;
+        self.validate_volumes()?;
         self.folder(&self.state)?;
         self.folder(&self.root.join(manifest::folder(preset)))?;
+        self.validate_volumes()?;
         let mut installed = self.installed();
         // Settle whose files these are before asking for space or a download.
         for item in &items {
@@ -736,6 +827,7 @@ impl Store {
             options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
         }
         let mut file = options.open(&path)?;
+        ensure!(volume_of_file(&file).context(Stop::UnsafeDrive)? == self.shared_volume()?, Stop::UnsafeDrive);
         let mut hash = Sha256::new();
         // Reading everything also leaves the position where writing continues.
         let mut done = io::copy(&mut file, &mut hash)?;
@@ -815,9 +907,12 @@ impl Store {
             return self.drop_partials(|sha| sha == item.sha256);
         }
         // Held open from here on, so the file cannot land outside the game.
-        let state = Folder::open(&self.root, self.state_rel)?.context("state folder")?;
-        let folder = Folder::open(&self.root, &manifest::folder(&item.preset))?
+        let state = self.open_checked(self.state_rel)?.context("state folder")?;
+        let folder = self.open_checked(&manifest::folder(&item.preset))?
             .context("preset folder")?;
+        self.check_drive()?;
+        self.require_probed(&state)?;
+        self.require_probed(&folder)?;
         let mut older = installed.index(item).map(|at| installed.files[at].clone());
         if older.is_some() && !folder.used(&item.name)? {
             // Somebody deleted ours, so whatever comes here next is not ours.
@@ -825,7 +920,6 @@ impl Store {
             installed.files.retain(|i| !i.same_place(item));
             self.record(installed)?;
         }
-        self.check_drive()?;
         let part = format!("{}.part", item.sha256);
         let pending = Pending {
             newer: Some((item.clone(), state.proof(&part)?)),
@@ -876,7 +970,7 @@ impl Store {
     /// and makes `installed.json` tell the truth. Only a proven file becomes
     /// ours; whatever else is in the place of a movie belongs to the player.
     pub fn settle(&self, preset: &str) -> Result<()> {
-        let Some(state) = Folder::open(&self.root, self.state_rel)? else {
+        let Some(state) = self.open_checked(self.state_rel)? else {
             return Ok(());
         };
         let waits = |item: &Item| {
@@ -885,10 +979,17 @@ impl Store {
         };
         ensure!(self.component.includes(preset), "foreign pending preset");
         let pending = self.pending(preset);
-        if pending.is_some() || self.installed().of(preset).any(waits) {
+        let needs_moves = pending.is_some() || self.installed().of(preset).any(waits);
+        if needs_moves {
             self.check_drive()?;
+            self.require_probed(&state)?;
         }
-        let folder = Folder::open(&self.root, &manifest::folder(preset))?;
+        let folder = self.open_checked(&manifest::folder(preset))?;
+        if needs_moves {
+            if let Some(folder) = &folder {
+                self.require_probed(folder)?;
+            }
+        }
         // First what the note describes, since the steps below write new ones
         // and it can be all that leads to a file of ours.
         if let Some(pending) = pending {
@@ -963,11 +1064,14 @@ impl Store {
 
     /// Refuses a drive where installing could replace somebody's file.
     pub fn check_drive(&self) -> Result<()> {
-        if self.moves_are_safe.get() {
-            return Ok(());
-        }
         self.folder(&self.shared)?;
         let state = Folder::open(&self.root, STATE)?.context("state folder")?;
+        let volume = state.volume().context(Stop::UnsafeDrive)?;
+        self.validate_layout(volume)?;
+        if let Some(probed) = self.moves_are_safe.get() {
+            ensure!(volume == probed, Stop::UnsafeDrive);
+            return Ok(());
+        }
         // Names of their own, so they meet neither another file nor a leftover.
         let time = std::time::UNIX_EPOCH.elapsed()?.as_nanos();
         let name = format!("drive-check-{}-{time}", std::process::id());
@@ -992,7 +1096,7 @@ impl Store {
         let clean = [&name, &taken, &moved].map(|name| state.forget(name));
         result?;
         clean.into_iter().collect::<Result<()>>()?;
-        self.moves_are_safe.set(true);
+        self.moves_are_safe.set(Some(volume));
         Ok(())
     }
 
@@ -1002,12 +1106,16 @@ impl Store {
     /// The agreement goes last: if this fails, it is still in force.
     pub fn cancel(&self, preset: &str) -> Result<u64> {
         ensure!(self.component.includes(preset), "foreign cancel preset");
+        self.validate_volumes()?;
         if !self.completed().iter().any(|p| p == preset) {
             return self.remove(preset);
         }
         self.settle(preset)?;
         for other in self.component.presets().iter().copied().filter(|p| *p != preset) {
             if let Err(e) = self.settle(other) {
+                if matches!(e.downcast_ref::<Stop>(), Some(Stop::UnsafeDrive)) {
+                    return Err(e);
+                }
                 self.log(format!("settle {other}: {e:#}"));
             }
         }
@@ -1032,21 +1140,29 @@ impl Store {
     /// to fit on a full disk before the deletion has freed it.
     pub fn remove(&self, preset: &str) -> Result<u64> {
         ensure!(self.component.includes(preset), "foreign remove preset");
+        self.validate_volumes()?;
         // A linked folder stops everything here, before the first deletion.
         // The player's own pictures share a folder with ours, so that one stays.
         let movies = if manifest::movies(preset) {
-            Folder::open(&self.root, MOVIES)?
+            self.open_checked(MOVIES)?
         } else {
             None
         };
-        let folder = Folder::open(&self.root, &manifest::folder(preset))?;
-        let state = Folder::open(&self.root, self.state_rel)?.context("state folder")?;
+        let folder = self.open_checked(&manifest::folder(preset))?;
+        let state = self.open_checked(self.state_rel)?.context("state folder")?;
         self.settle(preset)?;
         let mut installed = self.installed();
         let mut freed = 0;
         let items: Vec<_> = installed.of(preset).cloned().collect();
         if !items.is_empty() {
             self.check_drive()?;
+            self.require_probed(&state)?;
+            if let Some(folder) = &folder {
+                self.require_probed(folder)?;
+            }
+            if let Some(movies) = &movies {
+                self.require_probed(movies)?;
+            }
         }
         for item in items {
             let taken = if let Some(folder) = &folder {
@@ -1082,11 +1198,15 @@ impl Store {
     }
 
     /// Drops our partial files that no listed movie refers to any more.
-    pub fn tidy(&self, manifest: &Manifest) {
+    pub fn tidy(&self, manifest: &Manifest) -> Result<()> {
         let unlisted = |sha: &str| !manifest.files.iter().any(|i| i.sha256 == sha);
         if let Err(e) = self.drop_partials(unlisted) {
+            if matches!(e.downcast_ref::<Stop>(), Some(Stop::UnsafeDrive)) {
+                return Err(e);
+            }
             self.log(format!("tidy: {e:#}"));
         }
+        Ok(())
     }
 }
 
