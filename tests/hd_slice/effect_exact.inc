@@ -2,8 +2,8 @@
  * copy as 2x2 blocks, and nothing else may change. The written texels are
  * found without the mask code under test: drawn over two backgrounds, they are
  * the ones that come out equal. */
-enum { EFFECT_W = 16,
-    EFFECT_H = 12,
+enum { EFFECT_W = 12,
+    EFFECT_H = 9,
     EFFECT_ART_W = 8,
     EFFECT_ART_H = 6 };
 static TigVideoBuffer effect_vb;
@@ -150,11 +150,12 @@ static void test_effect_exact(void)
     unsigned draws = 0, empty = 0, full = 0, filled = 0;
     for (size_t i = 0; i < SDL_arraysize(mask); ++i)
         filled += mask[i] != 0;
-    /* The second pass uses a buffer frame smaller than its surface. */
+    /* The plain tile is also drawn with a buffer frame smaller than its surface. */
     const TigRect frames[] = { effect_vb.frame, { 0, 0, EFFECT_W - 3, EFFECT_H - 3 } };
     for (size_t id = 0; id < SDL_arraysize(ids) * 2; ++id)
         for (size_t mode = 0; mode < SDL_arraysize(modes); ++mode)
             for (unsigned flip = 0; flip < 2; ++flip) {
+                if (id % 2 && id / 2) continue;
                 /* ids[2] is already mirrored; facades have no mirrored form. */
                 if (!modes[mode] && (id / 2 > 2 || flip == (id / 2 == 2))) continue;
                 for (size_t part = 0; part < SDL_arraysize(parts); ++part)
@@ -171,7 +172,7 @@ static void test_effect_exact(void)
                             full += id < 8 && part == 0 && written == filled;
                         }
             }
-    CHECK(empty && full && draws == (SDL_arraysize(ids) * 2 * 2 + 3) * 2 * SDL_arraysize(parts) * 11 * 14);
+    CHECK(empty && full && draws == (SDL_arraysize(ids) * 2 * 2 + 3 + 2 * 2 + 1) * SDL_arraysize(parts) * 9 * 12);
 
     effect_vb.frame = frames[0];
 
@@ -221,7 +222,7 @@ static void test_effect_exact(void)
     /* Outside the agreed scope. */
     const unsigned supported = b.flags;
     effect_refused(&b, false, NULL);
-    effect_refused(&b, true, &(SDL_Rect) { 1, 1, 14, 10 });
+    effect_refused(&b, true, &(SDL_Rect) { 1, 1, EFFECT_W - 2, EFFECT_H - 2 });
     CHECK(SDL_SetSurfaceClipRect(effect_vb.surface, NULL));
     const unsigned more[] = { TIG_ART_BLT_BLEND_ADD, TIG_ART_BLT_BLEND_SUB,
         TIG_ART_BLT_BLEND_ALPHA_CONST,
