@@ -52,8 +52,16 @@ class F1SnapshotTests(unittest.TestCase):
         def body(signature):
             return window.split(signature + "\n{\n", 1)[1].split("\n}\n", 1)[0]
 
-        # Both loops show frames; a new caller has to be added here on purpose.
-        self.assertEqual(len(re.findall(r"\bhd_present\b", window)), 3)
+        # Exact lines, with the indentation of a loop body: no condition, repeat or new caller.
+        uses = {}
+        for path in (ROOT / "source").rglob("*"):
+            if path.suffix in {".c", ".cpp", ".inc", ".h", ".hpp", ".m", ".mm"}:
+                hits = [line for line in path.read_text(errors="replace").splitlines()
+                        if re.search(r"\bhd_present\b", line)]
+                if hits:
+                    uses[str(path.relative_to(ROOT))] = hits
+        self.assertEqual(uses, {"source/src/ui/modern_map_startup.inc": [
+            "static void hd_present(void)", "        hd_present();", "        hd_present();"]})
         for loop, drawn in (("static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text)", "button_label("),
                             ("static bool hd_dialog(HdDialog* d, const char* executable)", "hd_draw(d);")):
             before, after = body(loop).split("hd_present();")
@@ -69,7 +77,7 @@ static bool SDL_RenderPresent(int target) { assert(target == renderer); ++calls;
 void bench_present_enter(void) { assert(entered == calls); ++entered; }
 bool bench_present(unsigned path, bool success)
 {
-    assert(path == BENCH_PATH_MAP && success == shown && calls == entered && lost == calls);
+    assert(path == BENCH_PATH_MAP && success == shown && calls == entered && lost == (F1 ? calls : 0));
     ++recorded;
     return success;
 }
@@ -86,11 +94,14 @@ int main(void)
     hd_present();
     shown = true;
     hd_present();
-    assert(calls == 2 && entered == PROBES && recorded == PROBES && lost == PROBES && counted == PROBES / 2);
+    assert(calls == 2 && entered == TRACED && recorded == TRACED && lost == F1 && counted == F1 / 2);
 }
 '''
         with tempfile.TemporaryDirectory() as td:
-            for flags in (["-DPROBES=0"], ["-DPROBES=2", "-DARC_BENCH", "-DARC_BENCH_SCENARIO_LINUX", "-DARC_HD_SLICE"]):
+            trace = ["-DARC_BENCH"]
+            f1 = ["-DARC_BENCH_SCENARIO_LINUX", "-DARC_HD_SLICE"]
+            for flags in (["-DTRACED=0", "-DF1=0"], ["-DTRACED=2", "-DF1=0", *trace],
+                          ["-DTRACED=0", "-DF1=2", *f1], ["-DTRACED=2", "-DF1=2", *trace, *f1]):
                 out = str(Path(td) / "present")
                 subprocess.run([CC, "-std=c17", "-Wall", "-Wextra", "-Werror", *flags, "-I", str(TIG / "include"),
                                 "-x", "c", "-", "-o", out], input=source, text=True, check=True)
