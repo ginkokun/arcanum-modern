@@ -314,6 +314,30 @@ fn stop_after_full_disk(command: Command, player: Player) {
     }
 }
 
+/// One note does not fit, and the command is stopped later on, when there is
+/// room again: a movie that is marked and one that is noted wait together.
+fn stop_after_one_failed_note(command: Command, player: Player) {
+    for next in ["remove", "cancel", "install"] {
+        count(|note| {
+            let mut reached = false;
+            count(|step| {
+                let case = format!("{command:?} without note {note}, stop {step}, {player:?}, {next}");
+                let game = Game::new(command);
+                FAIL_NOTE.set(Some((note, false)));
+                STOP_AFTER.set(Some(step));
+                let first = game.start(command);
+                STOP_AFTER.set(None);
+                reached |= FAIL_NOTE.take().is_none();
+                let theirs = game.act(player);
+                assert!(game.run(next).is_some());
+                game.check_end(theirs, &case);
+                first.is_none()
+            });
+            reached
+        });
+    }
+}
+
 type Failure = &'static std::thread::LocalKey<std::cell::Cell<Option<(usize, bool)>>>;
 
 fn fail_everywhere(command: Command, (failure, player): (Failure, Player)) {
@@ -388,6 +412,14 @@ fn race_everywhere(command: Command, (data, deleted): (&'static [u8], bool)) {
             });
             assert!(raced || deleted, "{command:?} left no empty place");
         }
+    }
+}
+
+#[test]
+fn stopped_after_one_failed_note() {
+    let player = [Player::Nothing, Player::Puts(NEWER), Player::Puts(OLDER)];
+    for command in [Command::First, Command::Update, Command::Remove, Command::Cancel] {
+        each(&player, stop_after_one_failed_note, command);
     }
 }
 

@@ -86,7 +86,9 @@ move, the helper tests this on the drive with two files of its own: a move onto 
 taken name must be refused and leave both unchanged, and a move onto a free name
 must work. Otherwise it stops with exit code 8, before anything is downloaded or
 changed. The result depends on the drive's format and on the driver of the system
-version, mostly for FAT, exFAT, network drives and `ntfs-3g`.
+version, mostly for FAT, exFAT, network drives and `ntfs-3g`. On a full disk,
+where a removal has to work too, two existing notes serve as the taken name's
+test, and the first real move shows whether a free name works.
 
 ## Helper
 

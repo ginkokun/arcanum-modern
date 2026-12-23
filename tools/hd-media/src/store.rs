@@ -415,13 +415,6 @@ impl Store {
     /// record or the pending note leads to such a file.
     fn settle_removed(&self, state: &Folder, preset: &str) -> Result<()> {
         let recorded = self.recorded();
-        // Recorded already, but not deleted. The note is needed again below.
-        if let Some(older) = self.pending(preset).and_then(|p| p.older) {
-            if !recorded.files.contains(&older) && self.disowned(&older) {
-                self.step();
-                state.forget(&mark(&older))?;
-            }
-        }
         for item in recorded.of(preset).filter(|i| self.disowned(i)) {
             self.step();
             let name = mark(item);
@@ -433,14 +426,13 @@ impl Store {
             }
             // Leads to the file once the record no longer does.
             let older = Some(item.clone());
-            if self.pending(preset).is_none_or(|p| p.older != older) {
-                self.begin(preset, &Pending { newer: None, older })?;
-            }
+            self.begin(preset, &Pending { newer: None, older })?;
             let mut left = self.recorded();
             left.files.retain(|i| i != item);
             self.write_record(&left)?;
             self.step();
             state.forget(&name)?;
+            self.finish(preset)?;
         }
         Ok(())
     }
@@ -809,44 +801,27 @@ impl Store {
         let Some(state) = Folder::open(&self.root, STATE)? else {
             return Ok(());
         };
-        self.settle_removed(&state, preset)?;
-        let pending = self.pending(preset);
-        let mut installed = self.installed();
         let waits = |item: &Item| {
             let paths = [UPDATING, REMOVING].map(|stage| self.state.join(slot(item, stage)));
             paths.iter().any(|p| p.symlink_metadata().is_ok())
         };
-        if pending.is_none() && !installed.of(preset).any(waits) {
+        let pending = self.pending(preset);
+        if pending.is_some() || self.installed().of(preset).any(waits) {
+            self.check_drive()?;
+        }
+        let folder = Folder::open(&self.root, &format!("{MOVIES}/{preset}"))?;
+        // First what the note describes, since the steps below write new ones
+        // and it can be all that leads to a file of ours.
+        if let Some(pending) = pending {
+            self.settle_pending(&state, folder.as_ref(), &pending)?;
+            self.finish(preset)?;
+        }
+        self.settle_removed(&state, preset)?;
+        // Without its folder, a movie that lies aside has to wait.
+        let Some(folder) = folder else {
             return Ok(());
-        }
-        self.check_drive()?;
-        let older = pending.iter().find_map(|p| p.older.as_ref());
-        let Some(folder) = Folder::open(&self.root, &format!("{MOVIES}/{preset}"))? else {
-            // Nothing new is in place, and a movie of ours that lies aside
-            // waits for its folder.
-            if let Some(older) = older.filter(|i| !installed.files.contains(i)) {
-                self.clear_slots(&state, older)?;
-            }
-            return self.finish(preset);
         };
-        if let Some(Pending { newer: Some((item, proof)), .. }) = &pending {
-            let ours = folder.is(&item.name, proof, &has(&item.sha256))?;
-            let recorded = installed.files.contains(item);
-            if ours && !recorded {
-                installed.files.retain(|i| !i.same_place(item));
-                installed.files.push(item.clone());
-                self.record(&installed)?;
-            } else if !ours && recorded && folder.used(&item.name)? {
-                installed.files.retain(|i| i != item);
-                self.record(&installed)?;
-            }
-        }
-        if let Some(older) = older {
-            // Replaced, deleted, or its place was taken: it is not needed.
-            if !installed.files.contains(older) {
-                self.clear_slots(&state, older)?;
-            }
-        }
+        let mut installed = self.installed();
         let items: Vec<_> = installed.of(preset).filter(|i| waits(i)).cloned().collect();
         for item in items {
             for aside in [UPDATING, REMOVING].map(|stage| slot(&item, stage)) {
@@ -865,7 +840,35 @@ impl Store {
             }
         }
         state.sync();
-        self.finish(preset)
+        Ok(())
+    }
+
+    fn settle_pending(&self, state: &Folder, folder: Option<&Folder>, pending: &Pending) -> Result<()> {
+        let mut installed = self.installed();
+        if let (Some(folder), Some((item, proof))) = (folder, &pending.newer) {
+            let ours = folder.is(&item.name, proof, &has(&item.sha256))?;
+            let recorded = installed.files.contains(item);
+            if ours && !recorded {
+                installed.files.retain(|i| !i.same_place(item));
+                installed.files.push(item.clone());
+                self.record(&installed)?;
+            } else if !ours && recorded && folder.used(&item.name)? {
+                installed.files.retain(|i| i != item);
+                self.record(&installed)?;
+            }
+        }
+        let Some(older) = &pending.older else {
+            return Ok(());
+        };
+        if !installed.files.contains(older) {
+            // Replaced, deleted, or its place was taken: it is not needed.
+            self.clear_slots(state, older)?;
+        }
+        if !self.recorded().files.contains(older) && self.disowned(older) {
+            self.step();
+            state.forget(&mark(older))?;
+        }
+        Ok(())
     }
 
     /// Stops before anything is given up if `preset` would still not fit.
@@ -893,7 +896,9 @@ impl Store {
         let create = |name: &str| -> Result<()> {
             Ok(private_file(&self.state.join(name), true)?.write_all(name.as_bytes())?)
         };
-        let full = |e: &io::Error| e.kind() == io::ErrorKind::StorageFull;
+        let full = |e: &io::Error| {
+            matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
+        };
         let result = match create(&name).and_then(|_| create(&taken)) {
             // Some drives refuse a taken name, but cannot move to a free one.
             Ok(()) => state
