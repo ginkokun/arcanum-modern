@@ -218,13 +218,11 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     if wanted.is_empty() && !unfinished() {
         return Ok(0);
     }
-    if sources.is_empty() {
-        store.log("no source is configured");
-        return Ok(UNAVAILABLE);
+    if !sources.is_empty() {
+        // Before anything is agreed to, given up or downloaded.
+        store.check_drive()?;
+        store.want(&wanted)?;
     }
-    // Before anything is agreed to, given up or downloaded.
-    store.check_drive()?;
-    store.want(&wanted)?;
     // Before the source is asked, so that the movie is back without one too.
     for preset in args.component.presets().iter().copied() {
         if let Err(e) = store.settle(preset) {
@@ -234,6 +232,10 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
             store.log(format!("settle {preset}: {e:#}"));
         }
         store.problems(preset).into_iter().for_each(|p| store.log(p));
+    }
+    if sources.is_empty() {
+        store.log("no source is configured");
+        return Ok(UNAVAILABLE);
     }
     if wanted.is_empty() {
         return Ok(if unfinished() { FAILED } else { 0 });

@@ -2320,6 +2320,40 @@ fn a_note_counts_also_when_the_list_has_lost_its_preset() {
     }
 }
 
+/// A build without any source still ends what was begun, but agrees to nothing.
+#[test]
+fn an_unfinished_move_ends_without_any_source() {
+    let (older, newer) = (movie(5, 50_000), movie(6, 50_000));
+    for queue in [&[][..], &["1440"]] {
+        for words in [&["install"][..], &["install", "--preset", "800"]] {
+            let case = format!("{queue:?} {words:?}");
+            let f = Fixture::new();
+            relist(&f, &[("a.bik", &older)]);
+            assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+            relist(&f, &[("a.bik", &newer)]);
+            let _ = install_with(&f, "a.bik", 1, Moment::Fills, false);
+            assert_eq!(f.run(&["cancel", "--preset", "800"]), 0);
+            let store = crate::store::Store::new(&f.game).unwrap();
+            store.want(queue).unwrap();
+            let args = words.iter().copied().chain(["--game", f.game.to_str().unwrap()]).map(String::from);
+            let args = Args::parse(args).unwrap().unwrap();
+            let place = f.at("hd-movies/800/a.bik");
+            let aside = f.at("hd-media/800-a.bik.updating");
+            // The unknown file is still there.
+            assert_eq!(crate::install(&store, &[], &args).unwrap(), UNAVAILABLE, "{case}");
+            assert_eq!(fs::read(&place).unwrap(), b"the player's own movie", "{case}");
+            assert!(fs::read(&aside).unwrap() == older && store.unfinished("800"), "{case}");
+            assert_eq!(store.wanted(), queue, "{case}");
+            fs::remove_file(&place).unwrap();
+            assert_eq!(crate::install(&store, &[], &args).unwrap(), UNAVAILABLE, "{case}");
+            assert!(fs::read(&place).ok().as_ref() == Some(&older), "not restored: {case}");
+            assert!(!aside.exists() && !store.unfinished("800"), "{case}");
+            assert_eq!(store.wanted(), queue, "{case}");
+            assert!(left_behind(&f).is_empty(), "{case}: {:?}", left_behind(&f));
+        }
+    }
+}
+
 /// Received in two parts, killed right after the move: it is recorded without
 /// a source, and nothing is moved again.
 #[test]
