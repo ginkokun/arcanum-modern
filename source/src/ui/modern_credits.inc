@@ -3,7 +3,7 @@ typedef struct CreditPage {
     SDL_Texture* image;
     SDL_Surface* pixels;
     SDL_FRect crop;
-    float scale_x,scale_y; /* image pixels per original pixel */
+    float scale_x, scale_y; /* image pixels per original pixel */
     char voice[TIG_MAX_PATH];
 } CreditPage;
 
@@ -188,9 +188,9 @@ static void draw_credits(SDL_Renderer* target)
     Uint64 age=SDL_GetTicks()-album.page_started;
     Uint8 light=age>=320?255:(Uint8)(255*age/320);
     SDL_SetTextureColorMod(current->image,light,light,light);
-    SDL_FRect source={current->crop.x*current->scale_x,current->crop.y*current->scale_y,
-        current->crop.w*current->scale_x,current->crop.h*current->scale_y};
-    SDL_RenderTexture(renderer,current->image,&source,&page);
+    SDL_FRect source = { current->crop.x * current->scale_x, current->crop.y * current->scale_y,
+        current->crop.w * current->scale_x, current->crop.h * current->scale_y };
+    SDL_RenderTexture(renderer, current->image, &source, &page);
 
     char number[32];
     snprintf(number,sizeof(number),"%d / %d",album.index+1,album.count);
@@ -227,16 +227,16 @@ bool modern_ui_credits(const int* slides,int count,
             || !tig_file_extract(bmp,path)) break;
         SDL_Surface* surface=SDL_LoadBMP(path);
         if(!surface) break;
-        SDL_Surface* hd=slide_ui_hd_image(bmp);
-        if(hd) {
-            pages[loaded].image=SDL_CreateTextureFromSurface(renderer,hd);
-            pages[loaded].scale_x=(float)hd->w/surface->w;
-            pages[loaded].scale_y=(float)hd->h/surface->h;
+        SDL_Surface* hd = slide_ui_hd_image(bmp);
+        if (hd) {
+            pages[loaded].image = SDL_CreateTextureFromSurface(renderer, hd);
+            pages[loaded].scale_x = (float)hd->w / surface->w;
+            pages[loaded].scale_y = (float)hd->h / surface->h;
             SDL_DestroySurface(hd);
         }
-        if(!pages[loaded].image) {
-            pages[loaded].image=SDL_CreateTextureFromSurface(renderer,surface);
-            pages[loaded].scale_x=pages[loaded].scale_y=1;
+        if (!pages[loaded].image) {
+            pages[loaded].image = SDL_CreateTextureFromSurface(renderer, surface);
+            pages[loaded].scale_x = pages[loaded].scale_y = 1;
         }
         pages[loaded].crop=(SDL_FRect){0,0,(float)surface->w,(float)surface->h};
         if(pages[loaded].image) pages[loaded].pixels=SDL_ConvertSurface(surface,SDL_PIXELFORMAT_RGBA32);

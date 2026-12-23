@@ -934,7 +934,7 @@ static void draw_map(void)
     ModernTravelMap travel_state;
     bool travel=modern_map_travel_state(&travel_state);
     bool hd = modern_visual_maps_active() && map_cache_prepare(&map);
-    bool world_hd=!local && world_map_ready();
+    bool world_hd = !local && world_map_ready();
     modern_map_world_terrain(!world_hd);
     modern_map_hd_enable(local);
     panel_backdrop();float w=fminf(1440,canvas_w-40),x=(canvas_w-w)/2,y=(canvas_h-820)/2;
@@ -952,9 +952,12 @@ static void draw_map(void)
         float ww,hh;SDL_DestroyTexture(map_texture);
         if(map.mode==1) {
             int width,height;TigVideoBuffer* buffer=modern_map_continent_buffer(&width,&height);
-            map_texture=!buffer?NULL:world_hd?map_overlay_texture(buffer):
-                texture_from_buffer(buffer,&map_continent_texture_width,&map_continent_texture_height);
-            if(world_hd){map_continent_texture_width=width;map_continent_texture_height=height;}
+            map_texture = !buffer ? NULL : world_hd ? map_overlay_texture(buffer)
+                                                    : texture_from_buffer(buffer, &map_continent_texture_width, &map_continent_texture_height);
+            if (world_hd) {
+                map_continent_texture_width = width;
+                map_continent_texture_height = height;
+            }
             if(!map_texture) {
                 map_texture=texture_from_buffer(map.buffer,&ww,&hh);
                 map_continent_texture_width=map_continent_texture_height=0;
@@ -1010,7 +1013,9 @@ static void draw_map(void)
         if(SDL_GetTicks()-map_texture_time>50 || map_texture_mode!=map.mode || !map_texture
             || memcmp(&view,&map_travel_texture_rect,sizeof(view))) {
             TigVideoBuffer* buffer=modern_map_travel_buffer(view.x,view.y,view.width,view.height);
-            float tw,th;SDL_Texture* texture=!buffer?NULL:world_hd?map_overlay_texture(buffer):texture_from_buffer(buffer,&tw,&th);
+            float tw, th;
+            SDL_Texture* texture = !buffer ? NULL : world_hd ? map_overlay_texture(buffer)
+                                                             : texture_from_buffer(buffer, &tw, &th);
             SDL_DestroyTexture(map_texture);map_texture=texture;
             map_texture_time=SDL_GetTicks();map_texture_mode=map.mode;map_texture_hd=false;
             map_travel_texture_rect=view;
@@ -1028,8 +1033,10 @@ static void draw_map(void)
         dest.x+(native.offset_x-native.origin_x-map.offset_x)*scale,
         dest.y+(native.offset_y-native.origin_y-map.offset_y)*scale,
         native.width*scale,native.height*scale};
-    if(world_hd && travel)world_map_draw((SDL_FRect){map.offset_x,map.offset_y,map.width,map.height},dest);
-    else if(world_hd && continent && map_continent_texture_width>0)world_map_draw(src,dest);
+    if (world_hd && travel)
+        world_map_draw((SDL_FRect) { map.offset_x, map.offset_y, map.width, map.height }, dest);
+    else if (world_hd && continent && map_continent_texture_width > 0)
+        world_map_draw(src, dest);
     if(map_texture)SDL_RenderTexture(renderer,map_texture,&src,&overlay);
     if(local) {
         float origin_x=map_camera_active?0:map.origin_x,origin_y=map_camera_active?0:map.origin_y;

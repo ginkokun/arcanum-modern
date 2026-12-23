@@ -12,7 +12,12 @@
 #include "ui/modern_media.h"
 #include "ui/modern_portrait_image.inc"
 
-enum { TIG_OK = 0, TIG_MAX_PATH = 260, SLIDE_UI_TYPE_DEATH = 1, WIDTH = 64, HEIGHT = 32, MAP = 4 };
+enum { TIG_OK = 0,
+    TIG_MAX_PATH = 260,
+    SLIDE_UI_TYPE_DEATH = 1,
+    WIDTH = 64,
+    HEIGHT = 32,
+    MAP = 4 };
 typedef struct TigRect {
     int x, y, width, height;
 } TigRect;
@@ -172,7 +177,8 @@ static void replace(const char* from, const char* to)
 static void check_terrain(void)
 {
     const Uint32 key = tig_color_make(255, 0, 255), mark = tig_color_make(0, 255, 0), land = 0x777777;
-    for (int i = 0; i < MAP * MAP; i++) tile.pixels[i] = land;
+    for (int i = 0; i < MAP * MAP; i++)
+        tile.pixels[i] = land;
     /* The classic map (pass 0) keeps its terrain whatever the modern view asked for. */
     const struct {
         int pass;

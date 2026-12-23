@@ -270,7 +270,9 @@ static bool media_set(unsigned bit, bool active)
     next.specified |= bit;
     next.enabled = active ? next.enabled | bit : next.enabled & ~bit;
     return save_preferences((bit & MEDIA_VISUAL) ? &visual_file
-        : (bit & MEDIA_STILLS) ? &stills_file : &replacement_file, next);
+            : (bit & MEDIA_STILLS)               ? &stills_file
+                                                 : &replacement_file,
+        next);
 }
 
 bool modern_visual_improvements_set(bool active)
@@ -333,7 +335,8 @@ bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
         if (SDL_strcasecmp(ext, ".bmp") != 0)
             return false;
         written = SDL_snprintf(path, capacity, "modern-ui/hd-%s/%.*s.png",
-            kind == MODERN_MEDIA_PORTRAIT ? "portraits" : kind == MODERN_MEDIA_SLIDE ? "slides" : "worldmap",
+            kind == MODERN_MEDIA_PORTRAIT ? "portraits" : kind == MODERN_MEDIA_SLIDE ? "slides"
+                                                                                     : "worldmap",
             (int)length - 4, filename);
         limit = 64 * MEDIA_MIB;
         break;

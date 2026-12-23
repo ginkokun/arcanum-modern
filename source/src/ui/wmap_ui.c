@@ -5279,7 +5279,7 @@ const char* modern_map_world_name(ModernTravelMap* state)
 {
     if (!wmap_ui_created || (wmap_ui_mode != WMAP_UI_MODE_WORLD && wmap_ui_mode != WMAP_UI_MODE_CONTINENT)) return NULL;
     WmapInfo* world = &wmap_ui_mode_info[WMAP_UI_MODE_WORLD];
-    *state = (ModernTravelMap){world->map_width, world->map_height, world->field_3C.x, world->field_3C.y};
+    *state = (ModernTravelMap) { world->map_width, world->map_height, world->field_3C.x, world->field_3C.y };
     return *world->field_68 ? world->field_68 : NULL;
 }
 
