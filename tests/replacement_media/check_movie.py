@@ -7,34 +7,11 @@ import subprocess
 import sys
 import tempfile
 
+from bink_fixture import bink, frames
+
 
 probe = Path(sys.argv[1]).resolve()
-frames = 120
 start = 48 + 4 * frames
-
-
-def bink(width=16, height=16, packet_size=16, lead_audio=None, audio_rate=8000, every_frame=False, audio_from=0,
-         count=frames, gap_start=0, gap_count=0):
-    packets = []
-    audio_header = b"" if lead_audio is None else struct.pack("<IHHI", 1920, audio_rate, 0, 0)
-    first_offset = 48 + 4 * count + len(audio_header)
-    offsets = []
-    length = first_offset
-    for frame in range(count):
-        # BIKk: three 32-bit aligned filled YUV420 planes.
-        planes = struct.pack("<4I", 0, 1 | ((40 + frame % 160) << 1), 257, 257)
-        has_audio = frame >= audio_from and not gap_start <= frame < gap_start + gap_count
-        audio = lead_audio if (has_audio if every_frame else not frame) else b""
-        audio_prefix = b"" if lead_audio is None else struct.pack("<I", len(audio)) + audio
-        packet = audio_prefix + planes + bytes(packet_size - len(planes))
-        offsets.append(length | 1)
-        packets.append(packet)
-        length += len(packet)
-    header = struct.pack("<4s11I", b"BIKk", length - 8, count, max(map(len, packets)), count,
-                         width, height, 30, 1, 0, int(lead_audio is not None), 0)
-    indexes = struct.pack(f"<{count}I", *offsets)
-    assert len(header) + len(audio_header) + len(indexes) == first_offset
-    return header + audio_header + indexes + b"".join(packets)
 
 
 def run(case, data, mode=None, off=False):
@@ -69,6 +46,7 @@ def fails_early(case, data, reason, mode=None, opens=1):
     assert r["refusals"] == 1 and r["reason"] in reason.split("|"), r
 
 
+LOOKUPS = 4  # Three presets, then the loose file.
 valid = bink()
 fails_early("cut_after_60", valid[:start + 60 * 16], "truncated")
 fails_early("cut_index", valid[:start - 41], "open_or_format|index")
@@ -98,7 +76,8 @@ for case in ("blocked_stat", "blocked_open", "blocked_read", "late_ready", "late
     r = run(case, valid)
     assert r["timeouts"] == r["first_uploads"] == 1 and r["busy_fallbacks"] == 12, r
     assert r["original_starts"] == r["refusals"] == 13 and r["replacement_frames"] == frames, r
-    assert 2_000_000 <= r["timeout_us"] < 2_750_000 and r["path_checks"] == 2, r
+    assert 2_000_000 <= r["timeout_us"] < 2_750_000, r
+    assert r["path_checks"] == LOOKUPS + (1 if case == "blocked_stat" else LOOKUPS), r
     assert r["callback_cancelled"] == (case in ("blocked_open", "blocked_read")), r
     assert not r["resync_logs"], r
 
@@ -114,7 +93,7 @@ assert r["replacement_frames"] == frames and not r["original_starts"], r
 fails_early("audio_first_bad", bink(lead_audio=struct.pack("<I", 1920)), "first_audio")
 
 r = run("no_file", None)
-assert r["path_checks"] == r["original_starts"] == 1, r
+assert r["path_checks"] == LOOKUPS and r["original_starts"] == 1, r
 assert r["replacement_opens"] == r["replacement_frames"] == r["refusals"] == r["fades"] == 0, r
 r = run("switch_off", valid, off=True)
 assert r["replacement_opens"] == r["replacement_frames"] == r["refusals"] == r["fades"] == 0, r
@@ -214,3 +193,131 @@ cut_audio = bink(packet_size=32768, lead_audio=struct.pack("<I", 1920) + bytes(7
 cut = run("sync_late_cut_audio_replacement", cut_audio)
 assert cut["late_cut"] and 0 < cut["replacement_frames"] < frames and not cut["flushes"], cut
 assert cut["original_starts"] == cut["refusals"] == 1 and cut["reason"] == "truncated", cut
+
+# MRV-946: the variant follows the real output size at each showing. Screens
+# are sizes of one dummy window, pictures are the presets' real dimensions.
+SCREENS = ("1280x800", "1920x1080", "2560x1440", "3440x1440", "3840x2160")
+SHAPES = {
+    "2:1": {"800": (1600, 800), "1080": (2160, 1080), "1440": (2880, 1440)},
+    "4:3": {"800": (1066, 800), "1080": (1440, 1080), "1440": (1920, 1440)},
+}
+LOOSE = "modern-ui/hd-movies/Logo.bik"
+
+
+def select(files, screens, slow=("none", 0)):
+    """Show Logo.bik once per screen; files maps a preset or "loose" to bytes."""
+    with tempfile.TemporaryDirectory(prefix="arcanum-movie-") as directory:
+        movies = Path(directory) / "modern-ui/hd-movies"
+        movies.mkdir(parents=True)
+        for preset, data in files.items():
+            folder = movies if preset == "loose" else movies / preset
+            folder.mkdir(exist_ok=True)
+            (folder / "Logo.bik").write_bytes(data)
+        before = sorted((str(path), path.stat().st_mtime_ns) for path in movies.parent.rglob("*") if path.is_file())
+        output = subprocess.check_output([probe, "select", slow[0], str(slow[1]), *screens], cwd=directory, timeout=30)
+        after = sorted((str(path), path.stat().st_mtime_ns) for path in movies.parent.rglob("*") if path.is_file())
+        assert before == after, "a showing must not write settings or media"
+    receipts = [json.loads(line) for line in output.splitlines()]
+    assert [r["screen"] for r in receipts] == list(screens), receipts
+    for r in receipts:
+        print(json.dumps({"case": "select", **r}))
+    return receipts
+
+
+def clip(size):
+    return bink(*size, count=3)
+
+
+def shows(receipt, size):
+    assert (receipt["width"], receipt["height"]) == size and receipt["frames"] == 3, receipt
+    assert not receipt["original_starts"] and not receipt["reason"], receipt
+
+
+def shows_original(receipt, reason=""):
+    assert receipt["original_starts"] == 1 and not receipt["frames"], receipt
+    assert receipt["reason"] == reason, receipt
+
+
+def opened(receipt):
+    return [path.split("/")[-2].replace("hd-movies", "loose") for path in receipt["opened"]]
+
+
+expected = {
+    # Every preset, then without one of them, then a single one.
+    ("800", "1080", "1440"): ("800", "1080", "1440", "1440", "1440"),
+    ("800", "1440"): ("800", "1440", "1440", "1440", "1440"),
+    ("800", "1080"): ("800", "1080", "1080", "1080", "1080"),
+    ("1080", "1440"): ("1080", "1080", "1440", "1440", "1440"),
+    ("800",): ("800",) * 5,
+    ("1080",): ("1080",) * 5,
+    ("1440",): ("1440",) * 5,
+}
+for shape, sizes in SHAPES.items():
+    for present, chosen in expected.items():
+        # The five showings share one process: each is decided afresh.
+        for r, preset in zip(select({p: clip(sizes[p]) for p in present}, SCREENS), chosen):
+            shows(r, sizes[preset])
+            assert not r["refused"], r
+    for r in select({}, SCREENS):
+        shows_original(r)
+        assert not r["opened"], r
+
+wide = {preset: clip(size) for preset, size in SHAPES["2:1"].items()}
+sizes = SHAPES["2:1"]
+
+# A monitor is connected and removed. Files above the chosen one stay closed.
+docked = select(wide, ("1280x800", "3440x1440", "1280x800"))
+for r, preset, files in zip(docked, ("800", "1440", "800"), (["800"], ["800", "1080", "1440"], ["800"])):
+    shows(r, sizes[preset])
+    assert opened(r) == files, r
+
+# One row or column short of the screen means enlargement; reaching either edge does not.
+for screen, preset in (("1600x900", "800"), ("1601x801", "1080"), ("1601x800", "800"), ("1920x1200", "1080"),
+                       ("2160x1350", "1080"), ("2161x1081", "1440")):
+    shows(select(wide, (screen,))[0], sizes[preset])
+
+# The output's pixels count, not the window's points.
+shows(select(wide, ("1280x720@2",))[0], sizes["1440"])
+
+# Loose files keep working, and only stand in when no preset is usable.
+loose = clip((320, 160))
+for r in select({"loose": loose}, SCREENS):
+    shows(r, (320, 160))
+    assert r["opened"] == [LOOSE] and not r["refused"], r
+for r in select({"loose": clip((3840, 1920)), "800": wide["800"]}, SCREENS):
+    shows(r, sizes["800"])
+    assert "loose" not in opened(r), r
+r = select({"loose": loose, "800": b"broken", "1440": b""}, ("1280x800",))[0]
+shows(r, (320, 160))
+assert r["refused"] == ["preset=800 reason=open_or_format", "preset=1440 reason=empty"], r
+
+# Damage moves on to the next best variant, and to the original when none is left.
+cut = wide["1080"][:-1]
+# Sound structure, but the first decode fails on a lead-in block with no data.
+no_decode = {preset: bink(*size, count=3, lead_audio=struct.pack("<I", 1920)) for preset, size in sizes.items()}
+for damaged, why in ((cut, "truncated"), (no_decode["1080"], "first_audio"), (clip((3841, 1080)), "dimensions")):
+    near, far = select({**wide, "1080": damaged}, ("1920x1080", "3840x2160"))
+    shows(near, sizes["1440"])
+    shows(far, sizes["1440"])
+    assert near["refused"] == [f"preset=1080 reason={why}"], near
+    r = select({"1080": damaged, "800": wide["800"]}, ("1920x1080",))[0]
+    shows(r, sizes["800"])
+    shows_original(select({"1080": damaged}, ("1920x1080",))[0], why)
+# The largest file is damaged on a screen that nothing covers.
+shows(select({**wide, "1440": no_decode["1440"]}, ("3840x2160",))[0], sizes["1080"])
+
+# All attempts share the two-second limit.
+r = select(wide, ("1280x800",), slow=("/800/", 2500))[0]
+shows_original(r, "timeout")
+assert 2_000_000 <= r["elapsed_us"] < 2_750_000 and opened(r) == ["800"], r
+r = select({"800": b"broken", "1080": b"broken", "1440": b"broken", "loose": loose}, ("1280x800",),
+           slow=("hd-movies", 900))[0]
+shows_original(r, "timeout")
+assert 2_000_000 <= r["elapsed_us"] < 2_750_000 and opened(r) == ["800", "1080", "1440"], r
+assert r["refused"] == ["preset=800 reason=open_or_format", "preset=1080 reason=open_or_format"], r
+r = select({**wide, "800": b"broken"}, ("1280x800",), slow=("/800/", 900))[0]
+shows(r, sizes["1080"])
+assert 900_000 <= r["elapsed_us"] < 2_000_000, r
+# An unselected slow file is never touched.
+r = select(wide, ("1280x800",), slow=("/1440/", 2500))[0]
+shows(r, sizes["800"])

@@ -585,6 +585,18 @@ target_include_directories(check-movie PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
 target_link_libraries(check-movie PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
 add_dependencies(check-movie arcanum-ffmpeg)
 
+# Device measurement of an installed replacement movie (MRV-946).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ARC_MOVIE_REPLACEMENT_LAYER)
+    add_executable(measure-movie EXCLUDE_FROM_ALL "../tools/measure-movie.c" "src/ui/modern_media.c")
+    add_executable(check-measure-movie EXCLUDE_FROM_ALL
+        "../tests/replacement_media/measure_probe.c" "src/ui/modern_media.c")
+    foreach(measure_target measure-movie check-measure-movie)
+        target_include_directories(${measure_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(${measure_target} PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
+        add_dependencies(${measure_target} arcanum-ffmpeg)
+    endforeach()
+endif()
+
 # SDL HID on Android requires C++ linker.
 if(ANDROID)
     enable_language(CXX)
