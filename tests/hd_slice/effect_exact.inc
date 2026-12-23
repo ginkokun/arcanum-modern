@@ -95,13 +95,20 @@ static void test_effect_exact(void)
         0, 0, 1, 2, 3, 0, 0, 0, 0, 4, 5, 6, 0, 1, 2, 0, 3, 4, 0, 5, 6, 1, 2, 3,
         4, 5, 6, 1, 0, 0, 3, 4, 0, 5, 6, 1, 2, 3, 0, 0, 0, 0, 0, 4, 5, 6, 0, 0
     };
-    static uint8_t* pixels[] = { mask };
-    static TigArtFileFrameData shape = { .width = EFFECT_ART_W,
-        .height = EFFECT_ART_H };
+    /* A second facade frame of another size and shape. */
+    static uint8_t second[5 * 7] = {
+        1, 0, 2, 3, 0, 0, 4, 5, 0, 6, 1, 2, 0, 0, 3, 0, 0, 4,
+        5, 6, 1, 2, 3, 0, 0, 0, 4, 0, 5, 6, 1, 0, 0, 2, 0
+    };
+    static uint8_t* pixels[] = { mask, second };
+    static TigArtFileFrameData shape[] = {
+        { .width = EFFECT_ART_W, .height = EFFECT_ART_H },
+        { .width = 5, .height = 7 },
+    };
     TigArtCacheEntry saved[2] = { tig_art_cache_entries[1],
         tig_art_cache_entries[2] };
     for (int i = 1; i < 3; ++i) {
-        tig_art_cache_entries[i].hdr.frames_tbl[0] = &shape;
+        tig_art_cache_entries[i].hdr.frames_tbl[0] = shape;
         tig_art_cache_entries[i].pixels_tbl[0] = pixels;
     }
     effect_vb = (TigVideoBuffer) { .surface = SDL_CreateSurface(EFFECT_W, EFFECT_H,
@@ -118,7 +125,9 @@ static void test_effect_exact(void)
         tig_art_id_flags_set(tile | (1u << TILE_ID_FLIPPABLE1_SHIFT) | (1u << TILE_ID_FLIPPABLE2_SHIFT),
             1),
         (tig_art_id_t)TIG_ART_TYPE_FACADE << ART_ID_TYPE_SHIFT,
+        ((tig_art_id_t)TIG_ART_TYPE_FACADE << ART_ID_TYPE_SHIFT) | (1u << FACADE_ID_FRAME_SHIFT),
     };
+    CHECK(tig_art_id_frame_get(ids[3]) == 0 && tig_art_id_frame_get(ids[4]) == 1);
     CHECK(tig_art_id_flags_get(ids[1]) == 1 && !tig_art_tile_id_flippable_get(ids[1]));
     CHECK(tig_art_id_flags_get(ids[2]) == 1 && tig_art_tile_id_flippable_get(ids[2]));
     const unsigned modes[] = { TIG_ART_BLT_BLEND_COLOR_CONST,
@@ -140,7 +149,9 @@ static void test_effect_exact(void)
     unsigned draws = 0, empty = 0, full = 0, filled = 0;
     for (size_t i = 0; i < SDL_arraysize(mask); ++i)
         filled += mask[i] != 0;
-    for (size_t id = 0; id < SDL_arraysize(ids); ++id)
+    /* The second pass uses a buffer frame smaller than its surface. */
+    const TigRect frames[] = { effect_vb.frame, { 0, 0, EFFECT_W - 3, EFFECT_H - 3 } };
+    for (size_t id = 0; id < SDL_arraysize(ids) * 2; ++id)
         for (size_t mode = 0; mode < SDL_arraysize(modes); ++mode)
             for (unsigned flip = 0; flip < 2; ++flip)
                 for (size_t part = 0; part < SDL_arraysize(parts); ++part)
@@ -148,14 +159,17 @@ static void test_effect_exact(void)
                         for (int x = -9; x <= EFFECT_W + 1; x += 2) {
                             src = area = parts[part];
                             dst = (TigRect) { x + src.x, y + src.y, src.width, src.height };
-                            b.art_id = ids[id];
+                            b.art_id = ids[id / 2];
+                            effect_vb.frame = frames[id % 2];
                             b.flags = modes[mode] | TIG_ART_BLT_PALETTE_ORIGINAL | (flip ? TIG_ART_BLT_FLIP_X : 0);
                             unsigned written = effect_check(&b);
                             ++draws;
                             empty += !written;
-                            full += part == 0 && written == filled;
+                            full += id < 8 && part == 0 && written == filled;
                         }
-    CHECK(empty && full && draws == SDL_arraysize(ids) * 2 * 2 * SDL_arraysize(parts) * 11 * 14);
+    CHECK(empty && full && draws == SDL_arraysize(ids) * 2 * 2 * 2 * SDL_arraysize(parts) * 11 * 14);
+
+    effect_vb.frame = frames[0];
 
     /* Repeated overlapping writes on one copy, with plain ground between them. */
     TigVideoBuffer plain = { .surface = SDL_CreateSurface(EFFECT_ART_W, EFFECT_ART_H,
@@ -169,10 +183,10 @@ static void test_effect_exact(void)
         src = area = parts[i % 6];
         dst = (TigRect) { i * 7 % 21 - 5 + src.x, i * 5 % 15 - 3 + src.y, src.width,
             src.height };
-        b.art_id = ids[i % 4];
+        b.art_id = ids[i % 5];
         b.flags = modes[i / 3 % 2] | TIG_ART_BLT_PALETTE_ORIGINAL | (i % 7 < 3 ? TIG_ART_BLT_FLIP_X : 0);
         b.color = 0x010203u * (unsigned)(i % 80 + 1);
-        if (i % 5 == 4) {
+        if (i % 7 == 6) {
             TigVideoBufferBlitInfo copy = { .src_video_buffer = &plain,
                 .src_rect = &src,
                 .dst_video_buffer = &effect_vb,
@@ -217,8 +231,34 @@ static void test_effect_exact(void)
     dst.width = 12;
     effect_refused(&b, true, NULL);
     dst.width = 8;
+    dst.height = 9;
+    effect_refused(&b, true, NULL);
+    dst.height = 6;
     b.art_id = (tig_art_id_t)TIG_ART_TYPE_WALL << ART_ID_TYPE_SHIFT;
     effect_refused(&b, true, NULL);
+
+    /* Current limit: a mirrored tile without a light also takes the locked path. */
+    b.art_id = ids[2];
+    b.flags = 0;
+    effect_refused(&b, true, NULL);
+    b.flags = supported;
+
+    /* Unsafe surfaces, a nested draw and other depths are declined untouched. */
+    b.art_id = tile;
+    t = effect_seed();
+    int rc = -1;
+    CHECK(SDL_LockSurface(effect_vb.surface) && !hd_effect_art(1, &b, &rc));
+    SDL_UnlockSurface(effect_vb.surface);
+    effect_vb.surface->flags |= SDL_SURFACE_LOCK_NEEDED;
+    CHECK(!hd_effect_art(1, &b, &rc));
+    effect_vb.surface->flags &= ~SDL_SURFACE_LOCK_NEEDED;
+    hd_art_destination = effect_vb.surface;
+    CHECK(!hd_effect_art(1, &b, &rc) && hd_art_destination == effect_vb.surface);
+    hd_art_destination = NULL;
+    tig_art_bits_per_pixel = 16;
+    CHECK(!hd_effect_art(1, &b, &rc));
+    tig_art_bits_per_pixel = 32;
+    CHECK(rc == -1 && t->valid && !hd_targets_pending());
 
     /* A failed draw rejects the frame and clears the marker. */
     b.art_id = tile;
@@ -231,7 +271,7 @@ static void test_effect_exact(void)
 
     fprintf(stderr,
         "PASS: effect draws: %u single draws (%u outside) and 200 "
-        "overlapping ones reach HD as exact 2x2 blocks; 11 unsupported cases "
+        "overlapping ones reach HD as exact 2x2 blocks; 13 unsupported cases "
         "and a failed draw reject HD\n",
         draws, empty);
     hd_target_release(effect_vb.surface);

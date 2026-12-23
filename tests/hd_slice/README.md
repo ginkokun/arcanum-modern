@@ -310,5 +310,9 @@ one. `effect_exact.inc` draws one synthetic tile at every kind of clip, flip and
 quadrant, and requires the texels that the stock blitter wrote, found by drawing
 over two backgrounds, as exact 2x2 blocks in the HD copy with every other pixel
 untouched. Unsupported flags, art types, stretching, a clip rectangle, an
-unfinished copy and a failed draw must still reject HD. The fixtures are
+unfinished copy and a failed draw must still reject HD. In a scene with
+ground alone, each published HD frame equals the Classic frame byte for byte.
+
+Known limit, recorded by the test: a mirrored ground tile without a light also
+takes the locked path and still rejects HD. The fixtures are
 synthetic and do not measure speed or show how the game looks.

@@ -10,7 +10,7 @@ enum { LIT_PIXELS = (WIDTH * 2 + 2) * HEIGHT * 2 };
 static int lit_mode;
 static unsigned lit_rebuilds;
 static uint64_t lit_blit_rejects;
-static bool lit_watch, lit_unsupported;
+static bool lit_watch, lit_unsupported, lit_ground_only;
 static TigRect lit_patch = { 0, 0, 2, 3 };
 
 static void lit_draw(GameDrawInfo* draw)
@@ -47,7 +47,7 @@ static void lit_draw(GameDrawInfo* draw)
         legacy_watch = false;
         lit_blit_rejects += hd_targets_rejections() - rejects;
     }
-    sprite(TIG_ART_TYPE_SCENERY << ART_ID_TYPE_SHIFT, 1, 0, 3, 4);
+    if (!lit_ground_only) sprite(TIG_ART_TYPE_SCENERY << ART_ID_TYPE_SHIFT, 1, 0, 3, 4);
 }
 
 /* One new frame must reach the renderer. A held, failed or skipped present keeps the serial. */
@@ -102,6 +102,30 @@ static void test_lit_ground(SDL_Surface* box)
         lit_present(box, HD_CLASSIC, classic[lit_mode], false);
         CHECK(!lit_mode || memcmp(classic[lit_mode], classic[GROUND_PLAIN], sizeof(classic[0])));
     }
+
+    /* Ground alone: each published HD frame is the Classic frame, byte for byte,
+     * after a full and a partial redraw over the previous light. */
+    static uint32_t ground[3][LIT_PIXELS];
+    lit_ground_only = true;
+    for (lit_mode = GROUND_PLAIN; lit_mode <= GROUND_LERP; ++lit_mode) {
+        gamelib_invalidate_rect(NULL);
+        lit_present(box, HD_CLASSIC, ground[lit_mode], false);
+    }
+    CHECK(memcmp(ground[GROUND_CONST], ground[GROUND_LERP], sizeof(ground[0])));
+    lit_start(box, GROUND_PLAIN, hd[GROUND_PLAIN]);
+    CHECK(!memcmp(hd[GROUND_PLAIN], ground[GROUND_PLAIN], sizeof(ground[0])));
+    const int order[] = { GROUND_CONST, GROUND_LERP, GROUND_PLAIN, GROUND_LERP, GROUND_CONST, GROUND_PLAIN };
+    for (size_t i = 0; i < SDL_arraysize(order); ++i) {
+        lit_mode = order[i];
+        gamelib_invalidate_rect(NULL);
+        lit_present(box, HD_READY, ground[lit_mode], true);
+        gamelib_invalidate_rect(&lit_patch);
+        lit_present(box, HD_READY, ground[lit_mode], true);
+    }
+    lit_ground_only = false;
+    lit_mode = GROUND_PLAIN;
+    tig_video_hd_request(false);
+    lit_present(box, HD_CLASSIC, classic[GROUND_PLAIN], true);
 
     Uint8 rgba[6 * 8 * 4];
     for (size_t i = 0; i < sizeof(rgba); i += sizeof(f7_rgba))
