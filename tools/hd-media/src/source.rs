@@ -1,6 +1,6 @@
 //! Where files come from: a local folder, a loopback server, or a pinned HTTPS
 //! base from the project's list. The manifest checks every byte in all cases.
-use crate::manifest::{digest, Item, Manifest, MANIFEST, MANIFEST_LIMIT};
+use crate::manifest::{digest, Component, Item, Manifest, MANIFEST, MANIFEST_LIMIT};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -24,7 +24,20 @@ struct Entry {
 #[serde(deny_unknown_fields)]
 struct List {
     format: u32,
-    sources: Vec<Entry>,
+    components: Components,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Components {
+    #[serde(default)]
+    movies: Vec<Entry>,
+    #[serde(default)]
+    portraits: Vec<Entry>,
+    #[serde(default)]
+    slides: Vec<Entry>,
+    #[serde(default)]
+    worldmap: Vec<Entry>,
 }
 
 pub enum Source {
@@ -75,30 +88,36 @@ pub fn local(text: &str) -> Result<Source> {
     Ok(Source::Folder(path))
 }
 
-fn listed(data: &[u8]) -> Result<Vec<Source>> {
-    let list: List = serde_json::from_slice(data)?;
-    ensure!(list.format == 1, "unsupported source list");
-    list.sources
-        .into_iter()
-        .map(|entry| {
-            let base = base_url(&entry.base)?;
-            ensure!(base.scheme() == "https", "listed sources use HTTPS");
-            ensure!(
-                digest(&entry.manifest_sha256),
-                "listed sources pin a manifest"
-            );
-            Ok(Source::Server {
-                base,
-                pin: Some(entry.manifest_sha256),
-            })
-        })
-        .collect()
+fn mirrors(entries: Vec<Entry>) -> Result<Vec<Source>> {
+    let pin = entries.first().map(|e| e.manifest_sha256.clone());
+    entries.into_iter().map(|entry| {
+        let base = base_url(&entry.base)?;
+        ensure!(base.scheme() == "https", "listed sources use HTTPS");
+        ensure!(digest(&entry.manifest_sha256), "listed sources pin a manifest");
+        ensure!(Some(&entry.manifest_sha256) == pin.as_ref(), "component mirrors must pin the same manifest");
+        Ok(Source::Server {base, pin: Some(entry.manifest_sha256)})
+    }).collect()
 }
 
-pub fn configured(chosen: Option<&str>) -> Result<Vec<Source>> {
+fn listed(data: &[u8], component: Component) -> Result<Vec<Source>> {
+    let list: List = serde_json::from_slice(data)?;
+    ensure!(list.format == 2, "unsupported source list");
+    let movies = mirrors(list.components.movies)?;
+    let portraits = mirrors(list.components.portraits)?;
+    let slides = mirrors(list.components.slides)?;
+    let worldmap = mirrors(list.components.worldmap)?;
+    Ok(match component {
+        Component::Movies => movies,
+        Component::Portraits => portraits,
+        Component::Slides => slides,
+        Component::Worldmap => worldmap,
+    })
+}
+
+pub fn configured(chosen: Option<&str>, component: Component) -> Result<Vec<Source>> {
     match chosen.filter(|s| !s.is_empty()) {
         Some(text) => Ok(vec![local(text)?]),
-        None => listed(LIST),
+        None => listed(LIST, component),
     }
 }
 
@@ -149,7 +168,7 @@ impl Source {
         }
     }
 
-    pub fn manifest(&self, timeout: Duration) -> Result<(Vec<u8>, Manifest)> {
+    pub fn manifest(&self, timeout: Duration, component: Component) -> Result<(Vec<u8>, Manifest)> {
         let mut data = Vec::new();
         self.get(MANIFEST, 0, timeout)?
             .reader
@@ -162,7 +181,8 @@ impl Source {
                 "manifest checksum mismatch"
             );
         }
-        let manifest = source_manifest(&data, matches!(self, Source::Server { pin: Some(_), .. }))?;
+        let manifest = Manifest::parse(&data)?;
+        component.check(&manifest)?;
         Ok((data, manifest))
     }
 
@@ -175,23 +195,12 @@ impl Source {
     }
 }
 
-fn source_manifest(data: &[u8], pinned: bool) -> Result<Manifest> {
-    let manifest = Manifest::parse(data)?;
-    if pinned {
-        ensure!(
-            manifest.files.iter().all(|i| crate::manifest::movies(&i.preset)),
-            "published manifests are movie-only until picture routing is approved"
-        );
-    }
-    Ok(manifest)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn published_lists_reject_pictures_but_local_fixtures_can_test_them() {
+    fn each_component_accepts_only_its_own_list() {
         let item = |preset: &str, name: &str| Item {
             preset: preset.into(),
             name: name.into(),
@@ -199,11 +208,13 @@ mod tests {
             sha256: "0".repeat(64),
         };
         let mut manifest = Manifest {format: 1, files: vec![item("800", "50000.bik")]};
-        assert!(source_manifest(&serde_json::to_vec(&manifest).unwrap(), true).is_ok());
+        assert!(Component::Movies.check(&manifest).is_ok());
+        assert!(Component::Slides.check(&manifest).is_err());
         manifest.files.push(item("slides", "arcanum-test.png"));
-        let mixed = serde_json::to_vec(&manifest).unwrap();
-        assert!(source_manifest(&mixed, false).is_ok());
-        assert!(source_manifest(&mixed, true).is_err());
+        assert!(Component::Movies.check(&manifest).is_err());
+        assert!(Component::Slides.check(&manifest).is_err());
+        manifest.files.remove(0);
+        assert!(Component::Slides.check(&manifest).is_ok());
     }
 
     #[test]
@@ -224,18 +235,36 @@ mod tests {
         ] {
             assert!(local(bad).is_err(), "{bad}");
         }
-        assert!(listed(LIST).is_ok());
+        assert!(listed(LIST, Component::Movies).is_ok());
         let pin = "a".repeat(64);
         let list = |base: &str, pin: &str| {
             listed(
                 format!(
-                    r#"{{"format":1,"sources":[{{"base":"{base}","manifest_sha256":"{pin}"}}]}}"#
+                    r#"{{"format":2,"components":{{"movies":[{{"base":"{base}","manifest_sha256":"{pin}"}}]}}}}"#
                 )
-                .as_bytes(),
+                .as_bytes(), Component::Movies,
             )
         };
         assert!(list("https://example.com/movies", &pin).is_ok());
         assert!(list("http://example.com/movies", &pin).is_err());
         assert!(list("https://example.com/movies", "").is_err());
     }
+
+    #[test]
+    fn independent_mirror_lists_pin_one_hash_per_component() {
+        let item = |base: &str, pin: &str| serde_json::json!({"base":base, "manifest_sha256":pin});
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let mut data = serde_json::json!({"format":2,"components":{
+            "movies":[item("https://example.com/movies-v1", &a),item("https://mirror.example.com/movies-v1", &a)],
+            "slides":[item("https://example.com/slides-v1", &b)]
+        }});
+        let bytes = serde_json::to_vec(&data).unwrap();
+        assert_eq!(listed(&bytes, Component::Movies).unwrap().len(), 2);
+        assert_eq!(listed(&bytes, Component::Slides).unwrap().len(), 1);
+        assert!(listed(&bytes, Component::Portraits).unwrap().is_empty());
+        data["components"]["movies"][1]["manifest_sha256"] = b.into();
+        assert!(listed(&serde_json::to_vec(&data).unwrap(), Component::Movies).is_err());
+    }
+
 }

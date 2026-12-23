@@ -56,7 +56,7 @@ stay.
 | `hd-slides/<module>-<original name>.png` | Installed story slides, preset `slides` |
 | `hd-worldmap/<module>-<tile prefix>.png` | Installed world map, preset `worldmap` |
 | `hd-movies/*.bik` | The player's own replacements; never changed or removed |
-| `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 |
+| `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 (legacy state) |
 | `hd-media/pending-<preset>.json` | The change in progress; not yet proof that a movie is the helper's |
 | `hd-media/<preset>-<name>.<sha256>.removed` | Says that this movie of the helper is given up; empty or with the movie's content |
 | `hd-media/wanted` | Presets agreed to and not finished |
@@ -65,14 +65,27 @@ stay.
 | `hd-media/partials` | Partial downloads the helper started; others are never touched |
 | `hd-media/progress` | `stage preset done total` in bytes |
 | `hd-media/helper.log` | Outcomes and errors, limited to two 64 KiB files |
+| `hd-media/{portraits,slides,worldmap}/` | Independently owned state for each picture component: the same manifest, installed, wanted, complete, partials, pending notes, part and removal files, never movie state |
 
 A file is enabled only after its size and SHA-256 match. Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
 
-The picture folders have no preset subfolder and also hold the player's own
-files. Removing a preset deletes only what the helper installed and leaves the
-folder. Every preset is installed, updated and removed by itself.
+The installed picture folders have no preset subfolder and also hold the
+player's own files. Removing a preset deletes only what the helper installed.
+Each picture component has its own separate store. Movie state remains exactly
+where prior movie-only helpers expect it; no picture ownership or agreement is
+written there. Only lock, progress, helper log and drive-test files are shared
+at top level, and the same lock admits one mutating helper at a time. The
+new helper also locks status refresh. An older movie-only helper can keep
+operating on the legacy movie store without reading or changing the picture
+stores; its old status refresh predates locking. New cache writes use an
+exclusive separate temporary file. Simultaneous legacy/new refreshes are
+supported only for the same pinned movie list; stop the old helper before
+switching movie lists or downgrading across different pins. The new helper
+checks the recorded bytes before applying the list but cannot lock an old
+status refresh that uses a different pin. No migration from the earlier disposable mixed-list trial is
+provided; a recognizable mixed store is refused.
 
 Removal and updates stop without touching movies if `modern-ui`, `hd-movies` or
 the preset folder is a link or junction. A file is deleted only while it is
@@ -104,7 +117,13 @@ move, the helper tests this on the drive with two files of its own: a move onto 
 taken name must be refused and leave both unchanged, and a move onto a free name
 must work. Otherwise it stops with exit code 8, before anything is downloaded or
 changed. The result depends on the drive's format and on the driver of the system
-version, mostly for FAT, exFAT, network drives and `ntfs-3g`.
+version, mostly for FAT, exFAT, network drives and `ntfs-3g`. All component
+state and installed preset folders must be on the very filesystem of the
+shared drive-test folder; the helper compares open-directory filesystem
+identities before caching or modifying the component, and checks handles
+again before moves. A separately mounted state or target filesystem is
+refused (exit 8); its ability to perform a non-clobbering move is not inferred
+from the shared drive test.
 
 The test may cost one of its two files, so nothing else ever takes their place.
 If the disk is too full even for these few bytes, installing or removing movies
@@ -120,6 +139,10 @@ ArcanumModern/hd/hd-media-helper status --game "$PWD" --refresh --json
 ArcanumModern/hd/hd-media-helper install --game "$PWD" --preset 800
 ArcanumModern/hd/hd-media-helper remove --game "$PWD" --preset 800
 ArcanumModern/hd/hd-media-helper cancel --game "$PWD"
+ArcanumModern/hd/hd-media-helper status --game "$PWD" --component slides --refresh --json
+ArcanumModern/hd/hd-media-helper install --game "$PWD" --component slides --preset slides
+ArcanumModern/hd/hd-media-helper cancel --game "$PWD" --component slides
+ArcanumModern/hd/hd-media-helper remove --game "$PWD" --component slides --preset slides
 ```
 
 `--help` lists every option. On Windows, redirect or pipe the output to read it.
@@ -141,64 +164,75 @@ connection, both stay agreed to and continue later.
 | 7 | Stopped with the game |
 | 8 | The drive did not prove that it moves a file without replacing another one |
 
-To verify an installation, run `status --json`: a complete preset has
-`"needed": 0`.
+All commands default to the legacy movie component. For pictures, use
+`--component portraits|slides|worldmap` and that component's preset (same name).
+`status --json` reports only the selected component; a listed complete preset
+has `"needed": 0`. A component without a configured source is not offered.
+If its source becomes unavailable, an already agreed install returns exit 5
+and keeps consent and tracked partials. Checksum failure and a movie size
+removed from a new movie list keep their existing meanings.
 
 ## Sources and the file list
 
-A source is a folder with this layout, on disk or behind HTTP:
+Each component has a separate immutable, versioned base and its own format-1
+`manifest.json`. Movie bases list any of the legacy 800/1080/1440 presets;
+picture bases list only their own preset. For example:
 
 ```text
-manifest.json
-800/50000.bik
-1080/50000.bik
-1440/50000.bik
-portraits/NAME.png
-slides/arcanum-NAME.png
-worldmap/arcanum-PREFIX.png
+movies-v1/manifest.json
+movies-v1/800/50000.bik
+movies-v1/1080/50000.bik
+slides-v1/manifest.json
+slides-v1/slides/arcanum-NAME.png
+portraits-v1/manifest.json
+portraits-v1/portraits/NAME.png
+worldmap-v1/manifest.json
+worldmap-v1/worldmap/arcanum-PREFIX.png
 ```
 
-Slides and world maps carry the module name because modules reuse file names for
-different pictures. Both are lower case. A portrait is named after the 64-pixel
-original, with its exact case, also when it was made from the 128-pixel `_b`
-file: the game never asks for `_b.png`.
+Slides and world maps carry the module name because modules reuse file names
+for different pictures. Both are lower case. A portrait is named after the
+64-pixel original, with its exact case, never the _b name.
 
-The first public manifest is movie-only (800, 1080, 1440). Pinned project sources reject
-picture presets; a helper predating picture support rejects a mixed list, and its
-shared ownership state also cannot be downgraded safely. Multiple sources are
-mirrors of one list, not independent part lists. Production picture distribution
-is gated on an approved, compatible routing and ownership-state design; do not
-publish a second picture list or install it in a real player folder yet. The local
-folder/loopback mixed-list tests use disposable game roots only. A list switch
-that omits another pending part is refused rather than dropping its consent or
-tracked partials.
-
-Build `manifest.json` from finished Bink 1 and PNG files:
+Build the manifest from one component base only:
 
 ```sh
-python3 tools/build-hd-media-manifest.py /path/to/folder
+python3 tools/build-hd-media-manifest.py /path/to/movies-v1
+python3 tools/build-hd-media-manifest.py /path/to/slides-v1 --component slides
 ```
 
-It prints the totals and the list's own SHA-256 as JSON, and exits with 1 and an
-`error` if a file is unusable. The list holds the preset, file name, byte count
-and SHA-256 of each file.
-
-`tools/hd-media/sources.json` lists the sources built into the helper, tried in
-order. Each needs an HTTPS address and the SHA-256 of its list, so a changed
-list requires a new build:
+It prints totals and SHA-256 as JSON and rejects a mixed base or unusable
+file. The manifest format stays 1 (preset, name, byte count and SHA-256).
+The compiled sources configuration is format 2, mapping component names
+to lists of HTTPS mirrors. All mirrors for a component must pin the same
+manifest hash. Missing component means not offered. Example structure
+(the placeholders are illustrative, not configured sources):
 
 ```json
-{"format": 1, "sources": [{"base": "https://example.org/movies/", "manifest_sha256": "…"}]}
+{"format": 2, "components": {
+  "movies": [{"base":"https://example.org/movies-v1/", "manifest_sha256":"…"}],
+  "slides": [{"base":"https://example.org/slides-v1/", "manifest_sha256":"…"}]
+}}
 ```
 
-For trials, replace the list with an absolute folder or a localhost server:
+Changing a list requires a new immutable base/pin and build. Keep the existing
+movie base and pin for the legacy helper; do not put picture presets in it.
+No list or media is published by this code change. The future signed catalogue
+is a separate change.
+
+For a disposable local trial, pass an absolute component base or localhost URL
+using `--source`. The existing movie-only environment override also works:
 
 ```sh
-ARCANUM_HD_MEDIA_SOURCE=/path/to/folder ./arcanum-modern
-ARCANUM_HD_MEDIA_SOURCE=http://127.0.0.1:8000/ ./arcanum-modern
+ARCANUM_HD_MEDIA_SOURCE=/path/to/movies-v1 ./arcanum-modern
+ArcanumModern/hd/hd-media-helper install --game "$PWD" --component slides --preset slides --source /path/to/slides-v1
 ```
 
-A server without range support works, but an interrupted file starts again.
+A server without Range support restarts the interrupted file. A mirror that
+supports Range resumes the same hash from accumulated bytes. A newer list for
+the same component preserves installed or partial file content when its
+preset/name/hash is unchanged. Other component files and state are never
+reconciled by this command.
 
 ## Verification
 
@@ -217,11 +251,18 @@ virtual gamepad against the real helper, and saves its screens at 1280 × 800.
 
 ## Adding another part
 
-The helper supports `portraits`, `slides` and `worldmap` in disposable local mixed-list
-fixtures, but neither a supported public delivery path nor window rows exist yet.
-The movie window leaves other queued parts alone, including Skip and automatic
-resume.
+Portraits, slides and world map have independent helper sources and stores.
+The startup/manage window still has no rows for these parts; verify the helper
+via its component commands, without claiming public picture delivery or
+physical device acceptance.
 
-A part is a row in `source/src/ui/modern_map_startup.inc` with a job state and a
-size. A texture pack also needs its own files in the helper's list; no download
-for one exists yet.
+The cross-version synthetic check takes actual new and legacy movie-only
+helper binaries compiled from identified commits:
+
+```sh
+python3 -B tests/hd_files/component_compat.py NEW_HELPER LEGACY_HELPER
+# macOS: actual disposable separate-volume refusal, no administrator access
+python3 -B tests/hd_files/component_volume.py NEW_HELPER
+```
+
+No real game, assets, remote sources, signing or release is needed.

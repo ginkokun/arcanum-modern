@@ -14,7 +14,7 @@ mod tests;
 mod interruptions;
 
 use anyhow::{bail, ensure, Context, Result};
-use manifest::Manifest;
+use manifest::{Component, Manifest};
 use source::Source;
 use std::io::Read;
 use std::path::PathBuf;
@@ -42,12 +42,12 @@ Commands:
   remove             delete the files this helper installed for a preset
 
 Options:
-  --preset NAME      movies: 800, 1080 or 1440; pictures: portraits, slides
-                     or worldmap; repeat for several
-  --movies-only      install/cancel: act only on movie sizes already requested
+  --component NAME   movies (default), portraits, slides, worldmap
+  --preset NAME      a preset of the selected component; repeat for several
+  --movies-only      legacy alias for default movie install/cancel
   --instead          install: then cancel the other unfinished movie sizes
   --source PLACE     absolute folder or localhost address
-                     (default: ARCANUM_HD_MEDIA_SOURCE, then the project list)
+                     (movie default: ARCANUM_HD_MEDIA_SOURCE, then project list)
   --refresh          status: read the file list from the source again
   --json             status: print JSON
   --watch-stdin      stop when standard input closes; progress is kept
@@ -63,6 +63,7 @@ pub struct Args {
     command: String,
     game: Option<PathBuf>,
     presets: Vec<&'static str>,
+    component: Component,
     source: Option<String>,
     instead: bool,
     movies_only: bool,
@@ -97,6 +98,7 @@ impl Args {
                     }
                 }
                 "--source" => result.source = Some(value()?),
+                "--component" => result.component = Component::parse(&value()?)?,
                 "--assume-free" => result.assume_free = Some(value()?.parse()?),
                 "--instead" => result.instead = true,
                 "--movies-only" => result.movies_only = true,
@@ -116,32 +118,32 @@ impl Args {
             !result.instead || !result.presets.is_empty(),
             "--instead needs --preset"
         );
-        ensure!(
-            !result.movies_only || (matches!(result.command.as_str(), "install" | "cancel")
-                && result.presets.iter().all(|p| manifest::movies(p))),
-            "--movies-only accepts install/cancel with movie presets only"
-        );
+        ensure!(result.presets.iter().all(|p| result.component.includes(p)), "preset is not in the selected component");
+        ensure!(!result.instead || result.component == Component::Movies, "--instead is for movies only");
+        ensure!(!result.movies_only || (result.component == Component::Movies
+            && matches!(result.command.as_str(), "install" | "cancel")), "--movies-only is for movie install/cancel");
         Ok(Some(result))
     }
 }
 
-fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, movies_only: bool) -> Option<Manifest> {
+fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Component, cache_required: bool) -> Result<Option<(Vec<u8>, Manifest)>> {
     for source in sources {
-        match source.manifest(Duration::from_secs(timeout)) {
+        match source.manifest(Duration::from_secs(timeout), component) {
             Ok((data, manifest)) => {
-                if !store.compatible_manifest(&manifest, movies_only) {
-                    store.log("manifest omits another pending part; use the previous complete list");
-                    continue;
-                }
                 if let Err(e) = store.cache(&data) {
                     store.log(format!("manifest cache: {e:#}"));
+                    // Status still shows a valid list on a full disk. Install
+                    // must not change partials under a list it could not record.
+                    if cache_required {
+                        return Err(e);
+                    }
                 }
-                return Some(manifest);
+                return Ok(Some((data, manifest)));
             }
             Err(e) => store.log(format!("source: {e:#}")),
         }
     }
-    None
+    Ok(None)
 }
 
 fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
@@ -149,7 +151,9 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
     // as install/cancel so the queue and cache cannot change under its check.
     let fresh = if args.refresh {
         if let Some(_lock) = store.lock()? {
-            fetch_manifest(store, sources, 4, true)
+            store.validate_namespace()?;
+            store.validate_volumes()?;
+            fetch_manifest(store, sources, 4, args.component, false)?
         } else {
             None
         }
@@ -162,7 +166,7 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
         (None, _, true) => "offline",
         _ => "cached",
     };
-    let manifest = fresh.or_else(|| store.cached());
+    let manifest = fresh.map(|(_, manifest)| manifest).or_else(|| store.cached());
     let presets = store.presets(manifest.as_ref());
     let (free, maps, wanted) = (store.free()?, store.map_bytes(), store.wanted());
     if args.json {
@@ -196,8 +200,7 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     // The newest request goes first; it is the one for the current screen.
     wanted.retain(|p| !args.presets.contains(p));
     wanted.splice(0..0, args.presets.iter().copied());
-    let selected = |p: &&str| !args.movies_only || manifest::movies(p);
-    if !wanted.iter().any(selected) {
+    if wanted.is_empty() {
         return Ok(0);
     }
     if sources.is_empty() {
@@ -208,43 +211,43 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     store.check_drive()?;
     store.want(&wanted)?;
     // Before the source is asked, so that the movie is back without one too.
-    for preset in manifest::PRESETS.into_iter().filter(selected) {
+    for preset in args.component.presets().iter().copied() {
         if let Err(e) = store.settle(preset) {
+            if matches!(e.downcast_ref::<Stop>(), Some(Stop::UnsafeDrive)) {
+                return Err(e);
+            }
             store.log(format!("settle {preset}: {e:#}"));
         }
     }
     store.progress("check", "-", 0, 0);
-    let previous = store.cached();
-    let Some(manifest) = fetch_manifest(store, sources, 15, args.movies_only) else {
+    let Some((manifest_bytes, manifest)) = fetch_manifest(store, sources, 15, args.component, true)? else {
         return Ok(UNAVAILABLE);
     };
     let listed = |p: &&str| manifest.of(p).next().is_some();
     // Pictures are no other size of the movies, so neither replaces the other.
-    let size = |p: &&str| manifest::movies(p);
-    if args.instead && args.presets.iter().any(size) && args.presets.iter().all(listed) {
+    if args.instead && args.presets.iter().all(listed) {
         // Only now is the new choice known to be possible.
         let old: Vec<_> = wanted
             .iter()
             .copied()
-            .filter(|p| size(p) && !args.presets.contains(p))
+            .filter(|p| !args.presets.contains(p))
             .collect();
         for preset in &args.presets {
             store.check_replacement(&manifest, preset, &old)?;
         }
         for preset in old {
+            store.verify_cached_bytes(&manifest_bytes)?;
             let freed = store.cancel(preset)?;
             store.log(format!("cancel {preset} {freed}"));
         }
-        wanted.retain(|p| !size(p) || args.presets.contains(p));
+        wanted.retain(|p| args.presets.contains(p));
     }
-    // A movie-only operation may not discard an unrelated partial.
-    store.tidy(&manifest, previous.as_ref(), args.movies_only);
+    // A component only owns the partials in its private state.
+    store.verify_cached_bytes(&manifest_bytes)?;
+    store.tidy(&manifest)?;
     let mut code = 0;
     // A preset the list no longer has must not hold up the others.
     wanted.retain(|p| {
-        if !selected(p) {
-            return true;
-        }
         let listed = manifest.of(p).next().is_some();
         if !listed {
             store.log(format!("preset {p} is not available"));
@@ -254,8 +257,10 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
         }
         listed
     });
+    store.verify_cached_bytes(&manifest_bytes)?;
     store.want(&wanted)?;
-    while let Some(preset) = wanted.iter().copied().find(selected) {
+    while let Some(preset) = wanted.first().copied() {
+        store.verify_cached_bytes(&manifest_bytes)?;
         let result = store.install(sources, &manifest, preset);
         // Damaged at the source: asking again is the player's choice, or every
         // start would download it once more.
@@ -291,14 +296,15 @@ fn exit_code(error: &anyhow::Error) -> u8 {
 }
 
 pub fn run(args: &Args) -> Result<u8> {
-    let mut store = store::context(args.game.as_deref().context("--game is required")?)?;
+    let mut store = store::context(args.game.as_deref().context("--game is required")?, args.component)?;
     store.assume_free = args.assume_free;
     let chosen = args
         .source
         .clone()
-        .or_else(|| std::env::var(source::OVERRIDE).ok());
-    let sources = source::configured(chosen.as_deref())?;
+        .or_else(|| (args.component == Component::Movies).then(|| std::env::var(source::OVERRIDE).ok()).flatten());
+    let sources = source::configured(chosen.as_deref(), args.component)?;
     if args.command == "status" {
+        store.validate_namespace()?;
         print!("{}", status(&store, &sources, args)?);
         return Ok(0);
     }
@@ -306,12 +312,17 @@ pub fn run(args: &Args) -> Result<u8> {
         eprintln!("another download is running");
         return Ok(BUSY);
     };
+    store.validate_namespace()?;
     if matches!(args.command.as_str(), "cancel" | "remove") {
+        store.validate_volumes()?;
         let mut presets = args.presets.clone();
         if presets.is_empty() {
             presets = store.wanted();
         }
-        for preset in presets.into_iter().filter(|p| !args.movies_only || manifest::movies(p)) {
+        if !presets.is_empty() {
+            store.prepare()?;
+        }
+        for preset in presets {
             let freed = match args.command.as_str() {
                 "cancel" => store.cancel(preset)?,
                 _ => store.remove(preset)?,

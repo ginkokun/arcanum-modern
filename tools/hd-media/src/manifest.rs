@@ -6,6 +6,47 @@ use std::collections::BTreeSet;
 /// Three sizes of the same movies, then the pictures: each kind has a switch
 /// of its own in the game and is installed and removed by itself.
 pub const PRESETS: [&str; 6] = ["800", "1080", "1440", "portraits", "slides", "worldmap"];
+/// The state and source namespace. Movies keep the legacy top-level format.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Component {
+    #[default]
+    Movies,
+    Portraits,
+    Slides,
+    Worldmap,
+}
+
+impl Component {
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "movies" => Ok(Self::Movies),
+            "portraits" => Ok(Self::Portraits),
+            "slides" => Ok(Self::Slides),
+            "worldmap" => Ok(Self::Worldmap),
+            _ => anyhow::bail!("unknown component: {name}"),
+        }
+    }
+
+    pub fn presets(self) -> &'static [&'static str] {
+        match self {
+            Self::Movies => &["800", "1080", "1440"],
+            Self::Portraits => &["portraits"],
+            Self::Slides => &["slides"],
+            Self::Worldmap => &["worldmap"],
+        }
+    }
+
+    pub fn includes(self, preset: &str) -> bool {
+        self.presets().contains(&preset)
+    }
+
+    pub fn check(self, manifest: &Manifest) -> Result<()> {
+        ensure!(manifest.files.iter().all(|i| self.includes(&i.preset)),
+            "manifest contains a preset outside {self:?}");
+        Ok(())
+    }
+}
+
 pub const MANIFEST: &str = "manifest.json";
 pub const MANIFEST_LIMIT: u64 = 1 << 20;
 const FILE_LIMIT: u64 = 8 << 30;
