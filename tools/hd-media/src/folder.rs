@@ -30,6 +30,52 @@ impl Folder {
             open,
         }))
     }
+
+    /// Where a file of ours lies aside under this name or a numbered one, and
+    /// the first name that nobody uses. Files of others in between stay.
+    fn aside(&self, aside: &str, ours: Ours) -> Result<(Option<String>, String)> {
+        let mut found = None;
+        for number in 0..100 {
+            let name = match number {
+                0 => aside.to_owned(),
+                n => format!("{aside}.{n}"),
+            };
+            if !self.used(&name)? {
+                return Ok((found, name));
+            }
+            if found.is_none() && self.read(&name)?.is_some_and(|mut f| ours(&mut f).unwrap_or(false)) {
+                found = Some(name);
+            }
+        }
+        anyhow::bail!("too many files beside {aside}")
+    }
+
+    /// Deletes a file of ours that `take` left here.
+    pub fn clear_aside(&self, aside: &str, ours: Ours) -> Result<bool> {
+        match self.aside(aside, ours)?.0 {
+            Some(name) => self.forget(&name).map(|_| true),
+            None => Ok(false),
+        }
+    }
+
+    /// Puts a file that `take` left in `keep` back in its place, if that is
+    /// empty. Otherwise a newer one arrived, and the old one is deleted.
+    pub fn restore(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<()> {
+        match keep.aside(aside, ours)?.0 {
+            Some(name) if self.used(file)? => keep.forget(&name),
+            Some(name) => self.receive(keep, &name, file),
+            None => Ok(()),
+        }
+    }
+
+    /// Deletes a file whose content is ours. False when there is none.
+    pub fn remove_file(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<bool> {
+        let left = keep.clear_aside(aside, ours)?;
+        match self.take(file, keep, aside, ours)? {
+            Some(name) => keep.forget(&name).map(|_| true),
+            None => Ok(left),
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -194,25 +240,16 @@ impl Folder {
         now.is_some_and(|now| id(&now).is_some() && id(&now) == id(&self.open))
     }
 
-    /// A name nobody uses. An interrupted deletion leaves a file that still is
-    /// ours and goes now; anything else there is somebody's and stays.
-    fn free_aside(&self, aside: &str, ours: Ours) -> Result<String> {
-        for number in 0..100 {
-            let name = match number {
-                0 => aside.to_owned(),
-                n => format!("{aside}.{n}"),
-            };
-            if identity(&self.open, &name)?.is_none() {
-                return Ok(name);
-            }
-            if let Ok(mut left) = open_at(&self.open, &name, 0)? {
-                if left.metadata()?.is_file() && ours(&mut left)? {
-                    unlink(&self.open, &name, 0)?;
-                    return Ok(name);
-                }
-            }
+    fn used(&self, name: &str) -> Result<bool> {
+        Ok(identity(&self.open, name)?.is_some())
+    }
+
+    /// An ordinary file, not a link.
+    fn read(&self, name: &str) -> Result<Option<File>> {
+        match open_at(&self.open, name, 0)? {
+            Ok(file) if file.metadata()?.is_file() => Ok(Some(file)),
+            _ => Ok(None),
         }
-        bail!("too many files beside {aside}")
     }
 
     /// Deletes a file of ours that is known by its name alone.
@@ -234,25 +271,24 @@ impl Folder {
         bail!("the folder was moved: {name}")
     }
 
-    /// Deletes a file whose content is ours. False when there is none.
+    /// Moves a file whose content is ours into `keep`, our own folder, and
+    /// returns its name there. None when there is no such file.
     ///
-    /// The checked file is first moved into `keep`, our own folder, as `aside`.
-    /// If what arrives there is not what was checked, or the folder has been
+    /// If what arrives there is not what was checked, or this folder has been
     /// moved out of the game meanwhile, it goes back.
-    pub fn remove_file(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<bool> {
-        let aside = &keep.free_aside(aside, ours)?;
+    pub fn take(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<Option<String>> {
         let mut open = match open_at(&self.open, file, 0)? {
             Ok(open) => open,
             Err(e)
                 if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) =>
             {
-                return Ok(false)
+                return Ok(None)
             }
             Err(e) => return Err(e).context(file.to_owned()),
         };
         let checked = identity(&self.open, file)?;
         if !open.metadata()?.is_file() || !ours(&mut open)? {
-            return Ok(false);
+            return Ok(None);
         }
         {
             use std::os::unix::fs::MetadataExt;
@@ -266,20 +302,20 @@ impl Folder {
             ];
             anyhow::ensure!(checked == Some(read), "changed while it was read: {file}");
         }
-        move_new(&self.open, file, &keep.open, aside)?;
+        let (_, aside) = keep.aside(aside, &|_| Ok(false))?;
+        move_new(&self.open, file, &keep.open, &aside)?;
         // FAT and exFAT may number a moved file anew; then its content decides.
-        let same = identity(&keep.open, aside)? == checked
-            || match open_at(&keep.open, aside, 0)? {
+        let same = identity(&keep.open, &aside)? == checked
+            || match open_at(&keep.open, &aside, 0)? {
                 Ok(mut moved) => moved.metadata()?.is_file() && ours(&mut moved)?,
                 Err(_) => false,
             };
         if same && self.in_place() {
-            unlink(&keep.open, aside, 0)?;
-            return Ok(true);
+            return Ok(Some(aside));
         }
-        move_new(&keep.open, aside, &self.open, file)
+        move_new(&keep.open, &aside, &self.open, file)
             .with_context(|| format!("kept as {aside}"))?;
-        bail!("changed while it was being deleted: {file}")
+        bail!("changed while it was being moved: {file}")
     }
 
     /// Deletes a folder inside this one if it is empty.
@@ -329,22 +365,18 @@ fn walk(root: &Path, parts: &[String]) -> Result<Option<Open>> {
     Ok(Some((path, held)))
 }
 
-/// Deletes exactly the file or empty folder that is open.
 #[cfg(windows)]
-fn delete_open(file: &File) -> io::Result<()> {
+fn set_open(file: &File, class: i32, value: &[u64], bytes: usize) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FileDispositionInfo, SetFileInformationByHandle,
-    };
-    // FILE_DISPOSITION_INFO is this single BOOLEAN.
-    let delete = 1u8;
-    // SAFETY: the handle is open and the size matches the value.
+    use windows_sys::Win32::Storage::FileSystem::SetFileInformationByHandle;
+    assert!(bytes <= std::mem::size_of_val(value));
+    // SAFETY: the handle is open, and `value` is aligned and long enough.
     let ok = unsafe {
         SetFileInformationByHandle(
             file.as_raw_handle(),
-            FileDispositionInfo,
-            std::ptr::from_ref(&delete).cast(),
-            1,
+            class,
+            value.as_ptr().cast(),
+            bytes as u32,
         )
     };
     if ok == 0 {
@@ -353,55 +385,99 @@ fn delete_open(file: &File) -> io::Result<()> {
     Ok(())
 }
 
+/// Deletes exactly the file or empty folder that is open.
+#[cfg(windows)]
+fn delete_open(file: &File) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::FileDispositionInfo;
+    // FILE_DISPOSITION_INFO is a single BOOLEAN.
+    set_open(file, FileDispositionInfo, &[u64::from_ne_bytes([1; 8])], 1)
+}
+
+/// Moves exactly the file that is open. It never replaces another one.
+#[cfg(windows)]
+fn move_open(file: &File, folder: &Folder, name: &str) -> io::Result<()> {
+    use std::mem::offset_of;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{FileRenameInfo, FILE_RENAME_INFO};
+    // The canonical form has no limit of 260 characters.
+    let path = std::fs::canonicalize(&folder.open.0)?.join(name);
+    let path: Vec<u8> = path
+        .as_os_str()
+        .encode_wide()
+        .flat_map(u16::to_ne_bytes)
+        .collect();
+    // Zero means: do not replace, and the name is a full path.
+    let (length, start) = (
+        offset_of!(FILE_RENAME_INFO, FileNameLength),
+        offset_of!(FILE_RENAME_INFO, FileName),
+    );
+    let size = (start + path.len() + 2).max(std::mem::size_of::<FILE_RENAME_INFO>());
+    let mut bytes = vec![0u8; size.next_multiple_of(8)];
+    bytes[length..length + 4].copy_from_slice(&(path.len() as u32).to_ne_bytes());
+    bytes[start..start + path.len()].copy_from_slice(&path);
+    let words: Vec<u64> = bytes
+        .chunks_exact(8)
+        .map(|c| u64::from_ne_bytes(c.try_into().unwrap()))
+        .collect();
+    set_open(file, FileRenameInfo, &words, size)
+}
+
 #[cfg(windows)]
 impl Folder {
-    /// Deletes a file whose content is ours. False when there is none.
-    ///
-    /// Nobody can write, move or replace the file while it is checked, and the
-    /// same open file is then deleted, so nothing has to be moved aside.
-    pub fn remove_file(
-        &self,
-        file: &str,
-        _keep: &Folder,
-        _aside: &str,
-        ours: Ours,
-    ) -> Result<bool> {
+    /// An ordinary file, not a link, that nobody can write, move or replace
+    /// until it is closed.
+    fn held(&self, name: &str) -> Result<Option<File>> {
         use windows_sys::Win32::Foundation::GENERIC_READ;
         use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-        let path = self.open.0.join(file);
-        let mut open = match open_plain(&path, GENERIC_READ | DELETE, FILE_SHARE_READ) {
-            Ok(Some(open)) => open,
-            Ok(None) => return Ok(false),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(e).context(file.to_owned()),
-        };
-        if !open.metadata()?.is_file() || !ours(&mut open)? {
-            return Ok(false);
+        match open_plain(&self.open.0.join(name), GENERIC_READ | DELETE, FILE_SHARE_READ) {
+            Ok(Some(file)) if file.metadata()?.is_file() => Ok(Some(file)),
+            Ok(_) => Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e).context(name.to_owned()),
         }
-        delete_open(&open).with_context(|| file.to_owned())?;
-        Ok(true)
+    }
+
+    fn used(&self, name: &str) -> Result<bool> {
+        match self.open.0.join(name).symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e).context(name.to_owned()),
+        }
+    }
+
+    fn read(&self, name: &str) -> Result<Option<File>> {
+        self.held(name)
     }
 
     /// Deletes a file of ours that is known by its name alone.
     pub fn forget(&self, file: &str) -> Result<()> {
-        self.remove_file(file, self, "", &|_| Ok(true)).map(|_| ())
+        match self.held(file)? {
+            Some(open) => delete_open(&open).with_context(|| file.to_owned()),
+            None => Ok(()),
+        }
     }
 
     /// Moves a finished file from `from` in here. It never replaces a file, and
     /// the held handles keep both folders where they are.
     pub fn receive(&self, from: &Folder, file: &str, name: &str) -> Result<()> {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-        let wide = |folder: &Folder, name: &str| -> Vec<u16> {
-            let path = folder.open.0.join(name);
-            path.as_os_str().encode_wide().chain([0]).collect()
+        let open = from.held(file)?.with_context(|| format!("no file {file}"))?;
+        move_open(&open, self, name).with_context(|| name.to_owned())
+    }
+
+    /// Moves a file whose content is ours into `keep`, our own folder, and
+    /// returns its name there. None when there is no such file.
+    ///
+    /// The same open file is checked and moved, so it cannot be another one.
+    pub fn take(&self, file: &str, keep: &Folder, aside: &str, ours: Ours) -> Result<Option<String>> {
+        let Some(mut open) = self.held(file)? else {
+            return Ok(None);
         };
-        let (old, new) = (wide(from, file), wide(self, name));
-        // SAFETY: both names are NUL-terminated.
-        if unsafe { MoveFileExW(old.as_ptr(), new.as_ptr(), 0) } == 0 {
-            return Err(io::Error::last_os_error()).context(name.to_owned());
+        if !ours(&mut open)? {
+            return Ok(None);
         }
-        Ok(())
+        let (_, aside) = keep.aside(aside, &|_| Ok(false))?;
+        move_open(&open, keep, &aside).with_context(|| file.to_owned())?;
+        Ok(Some(aside))
     }
 
     /// Deletes a folder inside this one if it is empty.
@@ -550,17 +626,53 @@ mod tests {
         assert_eq!(fs::read(game.join("keep/free")).unwrap(), b"ours");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_stopped_deletion_is_finished_and_a_foreign_file_is_not_touched() {
         let (_dir, game) = game();
         fs::rename(game.join("a/b/movie"), game.join("keep/aside")).unwrap();
-        assert!(!remove(&game, || ()).unwrap());
+        assert!(remove(&game, || ()).unwrap());
         assert_eq!(kept(&game), 0);
         fs::write(game.join("a/b/movie"), b"ours").unwrap();
         fs::write(game.join("keep/aside"), b"mine").unwrap();
         assert!(remove(&game, || ()).unwrap());
         assert_eq!(fs::read(game.join("keep/aside")).unwrap(), b"mine");
         assert!(!game.join("a/b/movie").exists() && kept(&game) == 1);
+    }
+
+    #[test]
+    fn a_file_put_aside_returns_unless_another_took_its_place() {
+        let (_dir, game) = game();
+        let folder = Folder::open(&game, "a/b").unwrap().unwrap();
+        let keep = Folder::open(&game, "keep").unwrap().unwrap();
+        // A file of somebody else does not hide ours behind it.
+        fs::write(game.join("keep/aside"), b"mine").unwrap();
+        let take = || folder.take("movie", &keep, "aside", &is_ours).unwrap();
+        assert_eq!(take().as_deref(), Some("aside.1"));
+        assert!(!game.join("a/b/movie").exists());
+        folder.restore("movie", &keep, "aside", &is_ours).unwrap();
+        assert_eq!(fs::read(game.join("a/b/movie")).unwrap(), b"ours");
+        take();
+        fs::write(game.join("a/b/movie"), b"newer").unwrap();
+        folder.restore("movie", &keep, "aside", &is_ours).unwrap();
+        assert_eq!(fs::read(game.join("a/b/movie")).unwrap(), b"newer");
+        assert_eq!(fs::read(game.join("keep/aside")).unwrap(), b"mine");
+        assert_eq!(kept(&game), 1);
+    }
+
+    #[test]
+    fn long_paths_can_be_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        // The canonical form lets the test itself make such a path on Windows.
+        let game = fs::canonicalize(dir.path()).unwrap().join("g".repeat(150));
+        let game = game.join("h".repeat(150));
+        fs::create_dir_all(game.join("a")).unwrap();
+        fs::create_dir_all(game.join("keep")).unwrap();
+        fs::write(game.join("a/movie"), b"ours").unwrap();
+        let plain = game.to_str().unwrap().trim_start_matches(r"\\?\");
+        let folder = Folder::open(Path::new(plain), "a").unwrap().unwrap();
+        let keep = Folder::open(Path::new(plain), "keep").unwrap().unwrap();
+        let name = folder.take("movie", &keep, "aside", &is_ours).unwrap();
+        folder.receive(&keep, &name.unwrap(), "back").unwrap();
+        assert_eq!(fs::read(game.join("a/back")).unwrap(), b"ours");
     }
 }

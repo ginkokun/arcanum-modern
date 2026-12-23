@@ -56,8 +56,9 @@ count as installed; delete such a file to download the original again.
 
 Removal and updates stop without touching movies if `modern-ui`, `hd-movies` or
 the preset folder is a link or junction. A file is deleted only while it is
-still the one that was checked. On macOS and Linux it is first moved to
-`hd-media/<sha256>.removing`; the next removal finishes an interrupted one.
+still the one that was checked. A movie being updated, and on macOS and Linux
+one being deleted, is first moved to `hd-media/<sha256>.removing`. After an
+interruption the next `install` or `cancel` puts it back, and `remove` deletes it.
 FAT and exFAT cannot refuse to replace a file while moving, so there a file
 created under the same name in that instant could be lost.
 

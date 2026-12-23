@@ -48,6 +48,9 @@ pub struct Store {
     /// Lets a test change the game folder between a download and its use.
     #[cfg(test)]
     pub after_fetch: std::cell::Cell<Option<Box<dyn FnOnce()>>>,
+    /// Ends an update while the older movie is aside.
+    #[cfg(test)]
+    pub stop_update: std::cell::Cell<bool>,
 }
 
 pub struct Preset {
@@ -116,6 +119,8 @@ impl Store {
             retry: Duration::from_secs(1),
             #[cfg(test)]
             after_fetch: Default::default(),
+            #[cfg(test)]
+            stop_update: Default::default(),
         })
     }
 
@@ -231,8 +236,9 @@ impl Store {
         write_private(&temporary, text)?;
         OpenOptions::new().write(true).open(&temporary)?.sync_all()?;
         fs::rename(temporary, self.state.join("partials"))?;
+        // Some network drives cannot do this for a folder.
         #[cfg(unix)]
-        File::open(&self.state)?.sync_all()?;
+        let _ = File::open(&self.state).and_then(|folder| folder.sync_all());
         Ok(())
     }
 
@@ -537,13 +543,26 @@ impl Store {
             installed.files.push(item.clone());
             self.record(installed)?;
         }
-        if let Some(at) = old {
-            let sha = installed.files[at].sha256.clone();
-            let aside = format!("{sha}.removing");
-            folder.remove_file(&item.name, &state, &aside, &|file| Ok(hash(file)? == sha))?;
+        // The older movie steps aside until the new one is in place. After an
+        // interruption here, `restore` finds it.
+        let sha = old.map(|at| installed.files[at].sha256.clone());
+        let aside = format!("{}.removing", sha.as_deref().unwrap_or_default());
+        let older = |file: &mut File| Ok(Some(hash(file)?) == sha);
+        if old.is_some() {
+            folder.take(&item.name, &state, &aside, &older)?;
         }
-        folder.receive(&state, &format!("{}.part", item.sha256), &item.name)?;
+        #[cfg(test)]
+        if self.stop_update.get() {
+            bail!("stopped");
+        }
+        if let Err(e) = folder.receive(&state, &format!("{}.part", item.sha256), &item.name) {
+            if old.is_some() {
+                folder.restore(&item.name, &state, &aside, &older)?;
+            }
+            return Err(e);
+        }
         if let Some(at) = old {
+            state.clear_aside(&aside, &older)?;
             installed.files[at] = item.clone();
             self.record(installed)?;
         }
@@ -561,12 +580,31 @@ impl Store {
         )
     }
 
+    /// Puts back movies that an interrupted update or removal left aside.
+    pub fn restore(&self) -> Result<()> {
+        let Some(state) = Folder::open(&self.root, STATE)? else {
+            return Ok(());
+        };
+        for item in self.installed().files {
+            let aside = format!("{}.removing", item.sha256);
+            if self.state.join(&aside).symlink_metadata().is_err() {
+                continue;
+            }
+            if let Some(folder) = Folder::open(&self.root, &format!("{MOVIES}/{}", item.preset))? {
+                let ours = |file: &mut File| Ok(hash(file)? == item.sha256);
+                folder.restore(&item.name, &state, &aside, &ours)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Ends an agreement and deletes what was received for it. A preset that
     /// was complete before only loses its unfinished update.
     pub fn cancel(&self, preset: &str) -> Result<u64> {
         if !self.completed().iter().any(|p| p == preset) {
             return self.remove(preset);
         }
+        self.restore()?;
         let mut freed = 0;
         for item in self.cached().iter().flat_map(|m| m.of(preset)) {
             freed += self.partial_bytes(item);

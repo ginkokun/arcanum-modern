@@ -95,10 +95,14 @@ impl Fixture {
         list.iter().find(|p| p.name == preset).unwrap().needed
     }
     fn parts(&self) -> usize {
-        fs::read_dir(self.at("hd-media"))
-            .unwrap()
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "part"))
+        self.count("part")
+    }
+    fn count(&self, extension: &str) -> usize {
+        let files = fs::read_dir(self.at("hd-media")).unwrap().flatten();
+        // macOS keeps attributes in "._" files on FAT and exFAT.
+        files
+            .filter(|e| !e.file_name().to_string_lossy().starts_with("._"))
+            .filter(|e| e.path().extension().is_some_and(|x| x == extension))
             .count()
     }
     /// Leaves a partial file as an interrupted download of ours would.
@@ -437,7 +441,46 @@ fn an_interrupted_deletion_can_be_finished() {
     let store = crate::store::Store::new(&f.game).unwrap();
     assert_eq!(store.presets(None)[2].removable, 1_200_000);
     assert_eq!(f.run(&["remove", "--preset", "1440"]), 0);
-    assert_eq!(aside.exists(), cfg!(windows)); // where nothing is moved aside
+    assert!(!aside.exists());
+}
+
+#[test]
+fn an_update_stopped_between_two_versions_loses_neither() {
+    for next in ["cancel", "offline", "resume"] {
+        let f = Fixture::new();
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        let movie_file = f.at("hd-movies/800/50000.bik");
+        let older = fs::read(&movie_file).unwrap();
+        let newer = movie(9, 650_000);
+        f.publish("800", "50000.bik", &newer);
+        f.manifest();
+        assert_eq!(f.run(&["status", "--refresh"]), 0);
+        let store = crate::store::Store::new(&f.game).unwrap();
+        store.want(&["800"]).unwrap();
+        store.stop_update.set(true);
+        let sources = [crate::source::Source::Folder(f.source.clone())];
+        let manifest = store.cached().unwrap();
+        assert!(store.install(&sources, &manifest, "800").is_err());
+        assert!(!movie_file.exists());
+        let expected = match next {
+            "cancel" => {
+                assert_eq!(f.run(&["cancel"]), 0);
+                older
+            }
+            "offline" => {
+                let gone = f.source.join("gone");
+                assert_eq!(f.run_from(gone.to_str().unwrap(), &["install"]), UNAVAILABLE);
+                older
+            }
+            _ => {
+                assert_eq!(f.run(&["install"]), 0);
+                newer
+            }
+        };
+        assert!(fs::read(&movie_file).unwrap() == expected, "{next}");
+        assert_eq!(f.parts(), usize::from(next == "offline"));
+        assert_eq!(f.count("removing"), 0);
+    }
 }
 
 #[test]

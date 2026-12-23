@@ -180,6 +180,10 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
         return Ok(UNAVAILABLE);
     }
     store.want(&wanted)?;
+    // Before the source is asked, so that the movie is back without one too.
+    if let Err(e) = store.restore() {
+        store.log(format!("restore: {e:#}"));
+    }
     store.progress("check", "-", 0, 0);
     let Some(manifest) = fetch_manifest(store, sources, 15) else {
         return Ok(UNAVAILABLE);
