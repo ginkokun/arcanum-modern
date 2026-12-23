@@ -33,12 +33,13 @@ Commands:
   status             report the source, free space and each preset
   install            download, verify and enable presets; without --preset,
                      continue the ones already agreed to
+  cancel             give up unfinished presets and delete what was received;
+                     a preset that was complete before the update stays
   remove             delete the files this helper installed for a preset
 
 Options:
   --preset NAME      800, 1080 or 1440; repeat for several
-  --unfinished       install: drop other presets agreed to and not finished,
-                     with their files; remove: all such presets
+  --instead          install: then cancel the other unfinished presets
   --source PLACE     absolute folder or localhost address
                      (default: ARCANUM_HD_MEDIA_SOURCE, then the project list)
   --refresh          status: read the file list from the source again
@@ -56,7 +57,7 @@ pub struct Args {
     game: Option<PathBuf>,
     presets: Vec<&'static str>,
     source: Option<String>,
-    unfinished: bool,
+    instead: bool,
     refresh: bool,
     json: bool,
     watch: bool,
@@ -73,7 +74,7 @@ impl Args {
             return Ok(None);
         }
         ensure!(
-            matches!(result.command.as_str(), "status" | "install" | "remove"),
+            matches!(result.command.as_str(), "status" | "install" | "cancel" | "remove"),
             "unknown command: {:?}",
             result.command
         );
@@ -89,7 +90,7 @@ impl Args {
                 }
                 "--source" => result.source = Some(value()?),
                 "--assume-free" => result.assume_free = Some(value()?.parse()?),
-                "--unfinished" => result.unfinished = true,
+                "--instead" => result.instead = true,
                 "--refresh" => result.refresh = true,
                 "--json" => result.json = true,
                 "--watch-stdin" => result.watch = true,
@@ -99,8 +100,8 @@ impl Args {
         }
         ensure!(result.game.is_some(), "--game is required");
         ensure!(
-            result.command != "remove" || result.unfinished || !result.presets.is_empty(),
-            "remove needs --preset or --unfinished"
+            result.command != "remove" || !result.presets.is_empty(),
+            "remove needs --preset"
         );
         Ok(Some(result))
     }
@@ -140,7 +141,8 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
             .iter()
             .map(|p| {
                 serde_json::json!({"preset": p.name, "files": p.files, "bytes": p.bytes,
-                    "needed": p.needed, "removable": p.removable})
+                    "needed": p.needed, "removable": p.removable,
+                    "received": p.received})
             })
             .collect();
         let value = serde_json::json!({"source": source, "free": free, "maps": maps,
@@ -153,8 +155,8 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
     }
     for p in presets {
         text += &format!(
-            "preset {} {} {} {} {}\n",
-            p.name, p.files, p.bytes, p.needed, p.removable
+            "preset {} {} {} {} {} {}\n",
+            p.name, p.files, p.bytes, p.needed, p.removable, p.received
         );
     }
     Ok(text)
@@ -177,6 +179,22 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     let Some(manifest) = fetch_manifest(store, sources, 15) else {
         return Ok(UNAVAILABLE);
     };
+    if args.instead {
+        // Only now is the new choice known to be possible.
+        let old: Vec<_> = wanted
+            .iter()
+            .copied()
+            .filter(|p| !args.presets.contains(p))
+            .collect();
+        for preset in &args.presets {
+            store.check_replacement(&manifest, preset, &old)?;
+        }
+        for preset in old {
+            let freed = store.cancel(preset)?;
+            store.log(format!("cancel {preset} {freed}"));
+        }
+        wanted.retain(|p| args.presets.contains(p));
+    }
     store.tidy(&manifest);
     let mut code = 0;
     // A preset the list no longer has must not hold up the others.
@@ -242,18 +260,19 @@ pub fn run(args: &Args) -> Result<u8> {
         eprintln!("another download is running");
         return Ok(BUSY);
     };
-    let removing = args.command == "remove";
-    let mut dropped = if removing { args.presets.clone() } else { Vec::new() };
-    if args.unfinished {
-        dropped.extend(store.wanted());
-        dropped.retain(|p| removing || !args.presets.contains(p));
-    }
-    for preset in dropped {
-        let freed = store.remove(preset)?;
-        store.log(format!("removed {preset} {freed}"));
-        println!("removed {preset} {freed}");
-    }
-    if removing {
+    if matches!(args.command.as_str(), "cancel" | "remove") {
+        let mut presets = args.presets.clone();
+        if presets.is_empty() {
+            presets = store.wanted();
+        }
+        for preset in presets {
+            let freed = match args.command.as_str() {
+                "cancel" => store.cancel(preset)?,
+                _ => store.remove(preset)?,
+            };
+            store.log(format!("{} {preset} {freed}", args.command));
+            println!("{} {preset} {freed}", args.command);
+        }
         return Ok(0);
     }
     let code = install(&store, &sources, args).unwrap_or_else(|e| {

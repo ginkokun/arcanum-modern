@@ -273,11 +273,12 @@ class HdFiles(unittest.TestCase):
         data = movie('1080', name)
         (state/f'{hashlib.sha256(data).hexdigest()}.part').write_bytes(data[:100_000])
         (state/'wanted').write_text('1080\n')
+        (state/'complete').unlink()
         self.set_free(1_000_000)
 
     def test_giving_up_an_unfinished_size_frees_its_space(self):
         self.half_finish_1080()
-        self.run_dialog('expect:preset=1080', 'click:skip', PROBE_MAPS_READY=1)
+        self.run_dialog('expect:preset=1080', self.shot('16-offer-again'), 'click:skip', scale=150)
         self.assertEqual(self.installed(), set())
         self.assertFalse(list((self.game/'modern-ui/hd-media').glob('*.part')))
 
@@ -302,6 +303,31 @@ class HdFiles(unittest.TestCase):
                         'wait:idle', 'key:esc', manage=True)
         self.assertEqual(self.installed(), set())
         self.assertFalse(list((self.game/'modern-ui/hd-media').glob('*.part')))
+
+    def test_giving_up_an_update_keeps_the_installed_movies(self):
+        self.run_dialog('click:maps', 'click:start')
+        for name in MOVIES:
+            (self.source/'800'/name).write_bytes(movie('800', name)[:-1]+b'2')
+        self.list_movies()
+        with Server(self.source) as server:
+            server.stall_after = 60000
+            self.run_dialog('wait:idle', 'click:800', 'wait:bytes=1', 'click:800', 'wait:movies=off', 'wait:idle', 'key:esc',
+                            manage=True, source=server.url)
+            server.stall_after = None
+        self.assert_installed('800')
+        self.agree_to('800')
+        self.set_free(1_000_000)
+        self.run_dialog('expect:movies=1', 'click:skip', PROBE_MAPS_READY=1)
+        self.assert_installed('800')
+        self.assertFalse(list((self.game/'modern-ui/hd-media').glob('*.part')))
+
+    def test_an_offline_source_costs_nothing_received(self):
+        self.half_finish_1080()
+        self.set_free((64 << 20)+100_000)
+        self.run_dialog('expect:preset=1080', 'click:less', 'expect:start=1', 'click:start', 'wait:movies=failed', 'expect:code=5',
+                        'click:play', PROBE_MAPS_READY=1, source='http://127.0.0.1:9/')
+        self.assertEqual(self.installed(), {'1080/'+MOVIES[0]})
+        self.assertTrue(list((self.game/'modern-ui/hd-media').glob('*.part')))
 
     def test_maps_leave_room_for_a_resumed_download(self):
         self.agree_to('1440')

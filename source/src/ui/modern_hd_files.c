@@ -57,7 +57,7 @@ bool modern_hd_parse_status(const char* text, ModernHdFiles* files)
     bool source = false, space = false;
     while (text && *text) {
         char word[16];
-        unsigned long long a, b, c;
+        unsigned long long a, b, c, d;
         int count;
         if (sscanf(text, "source %15s", word) == 1) {
             for (int i = 0; i < (int)SDL_arraysize(sources); i++) {
@@ -74,13 +74,14 @@ bool modern_hd_parse_status(const char* text, ModernHdFiles* files)
         } else if (sscanf(text, "wanted %15s", word) == 1) {
             int preset = hd_preset_index(word);
             if (preset >= 0) result.presets[preset].wanted = true;
-        } else if (sscanf(text, "preset %15s %d %llu %llu %llu", word, &count, &a, &b, &c) == 5) {
+        } else if (sscanf(text, "preset %15s %d %llu %llu %llu %llu", word, &count, &a, &b, &c, &d) == 6) {
             int preset = hd_preset_index(word);
             if (preset >= 0) {
                 result.presets[preset].files = count;
                 result.presets[preset].bytes = a;
                 result.presets[preset].needed = b;
                 result.presets[preset].removable = c;
+                result.presets[preset].received = d;
             }
         }
         text = SDL_strchr(text, '\n');
@@ -131,7 +132,7 @@ static SDL_Process* hd_helper(const char* command, const char* option, const cha
     if (input) args[count++] = "--watch-stdin";
     if (option) args[count++] = option;
     if (option && value) args[count++] = value;
-    if (instead) args[count++] = "--unfinished";
+    if (instead) args[count++] = "--instead";
     SDL_PropertiesID properties = SDL_CreateProperties();
     SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
     SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, input ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
@@ -172,9 +173,9 @@ bool modern_hd_agreed(void)
     return SDL_GetPathInfo(HD_WANTED, &info) && info.size > 1; /* more than its newline */
 }
 
-SDL_Process* modern_hd_disagree_start(void)
+SDL_Process* modern_hd_cancel_start(int preset)
 {
-    return hd_helper("remove", "--unfinished", NULL, false, false, false);
+    return hd_helper("cancel", preset >= 0 ? "--preset" : NULL, modern_hd_preset_name(preset), false, false, false);
 }
 
 void modern_hd_download_stop(void)

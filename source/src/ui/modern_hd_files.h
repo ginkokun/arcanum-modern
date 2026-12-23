@@ -18,6 +18,7 @@ typedef enum ModernHdSource {
 typedef struct ModernHdPreset {
     int files;
     Uint64 bytes, needed, removable;
+    Uint64 received; /* given back by cancelling an unfinished download */
     bool wanted;
 } ModernHdPreset;
 
@@ -69,11 +70,12 @@ SDL_Process* modern_hd_remove_start(int preset);
 
 /* True when presets the player agreed to may still be waiting. */
 bool modern_hd_agreed(void);
-/* Removes those presets with everything received for them. */
-SDL_Process* modern_hd_disagree_start(void);
+/* Gives up one such preset, or all with -1, and deletes what was received.
+ * A preset that was complete before its update stays. */
+SDL_Process* modern_hd_cancel_start(int preset);
 /* preset -1 continues everything the player already agreed to. */
 bool modern_hd_download_start(int preset);
-/* The same, but instead of what is unfinished: that is removed first. */
+/* The same, but instead of what is unfinished, which is then cancelled. */
 bool modern_hd_download_instead(int preset);
 const ModernHdDownload* modern_hd_download_poll(void);
 void modern_hd_download_stop(void);

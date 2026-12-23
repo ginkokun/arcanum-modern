@@ -112,7 +112,7 @@ static Uint64 hd_offer_missing(const HdDialog* d, Uint64 need)
 {
     Uint64 missing = hd_need_missing(d, need, -1), freed = 0;
     for (int i = 0; d->take_movies && i < MODERN_HD_PRESETS; i++) {
-        if (i != d->preset && d->files.presets[i].wanted) freed += d->files.presets[i].removable;
+        if (i != d->preset && d->files.presets[i].wanted) freed += d->files.presets[i].received;
     }
     return missing > freed ? missing - freed : 0;
 }
@@ -259,6 +259,15 @@ static float hd_draw_offer(HdDialog* d, float x, float y, float w)
         y = hd_text(x, y, w, 0, text_line_height(), text, UI_RED) + 12;
     } else {
         y = hd_text(x, y, w, 0, text_line_height(), tr("Vous pourrez changer d’avis dans Options > Graphismes.", "You can change this later in Options > Graphics."), MUTED) + 12;
+    }
+    Uint64 received = 0;
+    for (int i = 0; d->movies_offered && i < MODERN_HD_PRESETS; i++) {
+        if (d->files.presets[i].wanted) received += d->files.presets[i].received;
+    }
+    if (received) {
+        SDL_snprintf(text, sizeof(text), tr("Refuser ou changer de taille supprime %s déjà reçus.", "Refusing or changing the size deletes %s already received."),
+            hd_size(size, sizeof(size), received));
+        y = hd_text(x, y - 6, w, 0, text_line_height(), text, MUTED) + 12;
     }
     if (d->maps_offered) {
         SDL_FRect row = hd_row(d, x, y, w, HD_MAPS, true, tr("Cartes locales", "Local maps"),
@@ -638,7 +647,7 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
         if (d->take_maps) hd_maps_start(d, executable);
         return false;
     case HD_RETRY:
-        if (d->movie_job && modern_hd_download_poll()->state == MODERN_HD_JOB_FAILED) modern_hd_download_start(d->preset);
+        if (d->movie_job && modern_hd_download_poll()->state == MODERN_HD_JOB_FAILED) modern_hd_download_instead(d->preset);
         if (d->map_job && d->maps == MODERN_HD_JOB_FAILED) hd_maps_start(d, executable);
         d->selected = HD_PLAY;
         return false;
@@ -651,7 +660,7 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
                 hd_abandon_status(d);
                 for (int i = 0; i < MODERN_HD_PRESETS; i++)
                     d->files.presets[i].wanted = false;
-                d->task = modern_hd_disagree_start();
+                d->task = modern_hd_cancel_start(-1);
                 d->task_removes = d->task != NULL;
             }
         }
@@ -682,7 +691,7 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
         modern_hd_download_stop();
         row->wanted = false;
         d->seen_download = MODERN_HD_JOB_OFF;
-        d->task = modern_hd_remove_start(preset);
+        d->task = running ? modern_hd_cancel_start(preset) : modern_hd_remove_start(preset);
         d->task_removes = d->task != NULL;
     }
     return false;

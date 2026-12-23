@@ -25,10 +25,11 @@ maps. Listing one requires established distribution rights.
 
 An agreed download that was interrupted continues at the next start without
 asking. If it no longer fits on the disk, the offer returns with the missing
-amount; choosing another size or refusing deletes what was received of it. A
-movie that is damaged at its source ends the agreement, so it is not downloaded
-again at every start; ask for it again here or in the options. A failed part
-shows its reason and **Try again**.
+amount; choosing another size or refusing deletes what was received of it, but
+never a preset that was complete before an update. A movie that is damaged at
+its source ends the agreement, so it is not downloaded again at every start; ask
+for it again here or in the options. A failed part shows its reason and **Try
+again**.
 
 Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 `SkipHdOffer`, and `HdMoviesOffered`, a bit mask of presets already suggested.
@@ -41,6 +42,7 @@ Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 | `hd-movies/*.bik` | The player's own replacements; never changed or removed |
 | `hd-media/installed.json` | What the helper installed, with size and SHA-256 |
 | `hd-media/wanted` | Presets agreed to and not finished |
+| `hd-media/complete` | Presets that were complete once; `cancel` keeps their movies |
 | `hd-media/<sha256>.part` | Partial downloads |
 | `hd-media/progress` | `stage preset done total` in bytes |
 | `hd-media/helper.log` | Outcomes and errors, limited to two 64 KiB files |
@@ -58,7 +60,7 @@ work. The game starts it and reads the files above.
 ArcanumModern/hd/hd-media-helper status --game "$PWD" --refresh --json
 ArcanumModern/hd/hd-media-helper install --game "$PWD" --preset 800
 ArcanumModern/hd/hd-media-helper remove --game "$PWD" --preset 800
-ArcanumModern/hd/hd-media-helper remove --game "$PWD" --unfinished
+ArcanumModern/hd/hd-media-helper cancel --game "$PWD"
 ```
 
 `--help` lists every option. On Windows, redirect or pipe the output to read it.

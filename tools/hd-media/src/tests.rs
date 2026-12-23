@@ -484,19 +484,66 @@ fn an_unfinished_preset_can_be_replaced_or_dropped_with_its_files() {
         // One movie of 800 is installed and the other one has started.
         assert_eq!(f.run(&["install", "--preset", "800"]), 0);
         fs::remove_file(f.at("hd-movies/800/50000.bik")).unwrap();
+        fs::remove_file(f.at("hd-media/complete")).unwrap();
         let part = format!("hd-media/{}.part", sha(&movie(1, 700_000)));
         fs::write(f.at(&part), [0; 1000]).unwrap();
         let store = crate::store::Store::new(&f.game).unwrap();
         store.want(&["800"]).unwrap();
         let list = store.presets(store.cached().as_ref());
-        assert_eq!((list[0].needed, list[0].removable), (699_000, 41_000));
+        assert_eq!((list[0].needed, list[0].received), (699_000, 41_000));
         if replace {
-            assert_eq!(f.run(&["install", "--preset", "1080", "--unfinished"]), 0);
+            assert_eq!(f.run(&["install", "--preset", "1080", "--instead"]), 0);
             f.assert_installed("1080");
         } else {
-            assert_eq!(f.run(&["remove", "--unfinished"]), 0);
+            assert_eq!(f.run(&["cancel"]), 0);
         }
         assert!(!f.at("hd-movies/800").exists() && f.parts() == 0);
         assert!(store.wanted().is_empty());
     }
+}
+
+#[test]
+fn giving_up_an_update_keeps_the_complete_older_preset() {
+    let f = Fixture::new();
+    for args in [&["cancel"][..], &["install", "--preset", "1080", "--instead"]] {
+        f.publish("800", "50000.bik", &movie(1, 700_000));
+        f.manifest();
+        assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+        // A new list replaces one movie; its download has started.
+        let newer = movie(9, 650_000);
+        f.publish("800", "50000.bik", &newer);
+        f.manifest();
+        assert_eq!(f.run(&["status", "--refresh"]), 0);
+        let store = crate::store::Store::new(&f.game).unwrap();
+        store.want(&["800"]).unwrap();
+        let part = f.at(&format!("hd-media/{}.part", sha(&newer)));
+        fs::write(&part, [0; 1000]).unwrap();
+        assert_eq!(store.presets(store.cached().as_ref())[0].received, 1000);
+        assert_eq!(f.run(args), 0);
+        f.assert_installed("800");
+        assert!(!part.exists() && store.wanted().is_empty());
+    }
+}
+
+#[test]
+fn a_replacement_deletes_nothing_until_it_can_start() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["status", "--refresh"]), 0);
+    let store = crate::store::Store::new(&f.game).unwrap();
+    store.want(&["1440"]).unwrap();
+    let part = f.at(&format!("hd-media/{}.part", sha(&movie(4, 1_200_000))));
+    fs::write(&part, vec![0; 500_000]).unwrap();
+    let args = ["install", "--preset", "800", "--instead"];
+    let gone = f.source.join("gone");
+    assert_eq!(f.run_from(gone.to_str().unwrap(), &args), UNAVAILABLE);
+    assert!(part.exists());
+    // 740 000 bytes are needed and 500 000 of them come from the old choice.
+    let space = |free: u64| ((64 << 20) + free).to_string();
+    let little = space(239_999);
+    let short = [&args[..], &["--assume-free", &little]].concat();
+    assert_eq!(f.run(&short), NO_SPACE);
+    assert!(part.exists() && store.wanted() == ["800", "1440"]);
+    assert_eq!(f.run(&args), 0);
+    f.assert_installed("800");
+    assert!(!part.exists() && store.wanted().is_empty());
 }

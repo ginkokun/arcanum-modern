@@ -54,6 +54,8 @@ pub struct Preset {
     pub needed: u64,
     /// Bytes this helper installed or started, and may delete.
     pub removable: u64,
+    /// The part of it that cancelling an unfinished download gives back.
+    pub received: u64,
 }
 
 fn hash_file(path: &Path) -> Result<String> {
@@ -74,6 +76,15 @@ fn tree_bytes(path: &Path) -> u64 {
             _ => 0,
         })
         .sum()
+}
+
+fn fits(needed: u64, free: u64) -> Result<()> {
+    if needed > 0 && needed + MARGIN > free {
+        bail!(Stop::NoSpace {
+            missing: needed + MARGIN - free
+        });
+    }
+    Ok(())
 }
 
 fn disk_full(error: io::Error) -> anyhow::Error {
@@ -204,6 +215,27 @@ impl Store {
         wanted
     }
 
+    /// Presets that were complete once. Giving up an update must not cost them.
+    fn completed(&self) -> Vec<String> {
+        fs::read_to_string(self.state.join("complete"))
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(String::from)
+            .collect()
+    }
+
+    fn complete(&self, preset: &str, yes: bool) -> Result<()> {
+        let mut list = self.completed();
+        if list.iter().any(|p| p == preset) == yes {
+            return Ok(());
+        }
+        list.retain(|p| p != preset);
+        if yes {
+            list.push(preset.into());
+        }
+        self.write("complete", list.join(" ") + "\n")
+    }
+
     pub fn want(&self, presets: &[&str]) -> Result<()> {
         self.write("wanted", presets.join(" ") + "\n")
     }
@@ -233,21 +265,26 @@ impl Store {
 
     pub fn presets(&self, manifest: Option<&Manifest>) -> Vec<Preset> {
         let installed = self.installed();
+        let completed = self.completed();
         PRESETS
             .into_iter()
             .map(|name| {
                 let list = manifest.unwrap_or(&installed);
+                let partial: u64 = list.of(name).map(|i| self.partial_bytes(i)).sum();
+                // An edited file is the player's; its size usually tells.
+                let ours: u64 = installed
+                    .of(name)
+                    .filter(|i| fs::metadata(self.target(i)).is_ok_and(|m| m.len() == i.bytes))
+                    .map(|i| i.bytes)
+                    .sum();
+                let kept = completed.iter().any(|p| p == name);
                 Preset {
                     name,
                     files: list.of(name).count(),
                     bytes: list.of(name).map(|i| i.bytes).sum(),
                     needed: list.of(name).map(|i| self.needed(i, &installed)).sum(),
-                    removable: installed
-                        .of(name)
-                        .filter(|i| self.target(i).is_file())
-                        .map(|i| i.bytes)
-                        .chain(list.of(name).map(|i| self.partial_bytes(i)))
-                        .sum(),
+                    removable: ours + partial,
+                    received: partial + if kept { 0 } else { ours },
                 }
             })
             .collect()
@@ -269,11 +306,7 @@ impl Store {
         let total: u64 = items.iter().map(|i| i.bytes).sum();
         let needed: u64 = items.iter().map(|i| self.needed(i, &installed)).sum();
         let free = self.free()?;
-        if needed > 0 && needed + MARGIN > free {
-            bail!(Stop::NoSpace {
-                missing: needed + MARGIN - free
-            });
-        }
+        fits(needed, free)?;
         let mut before = 0;
         for item in items {
             if !self.settled(item, &installed) {
@@ -283,7 +316,7 @@ impl Store {
             before += item.bytes;
             self.progress("download", preset, before, total);
         }
-        Ok(())
+        self.complete(preset, true)
     }
 
     fn fetch(&self, sources: &[Source], item: &Item, before: u64, total: u64) -> Result<()> {
@@ -432,6 +465,34 @@ impl Store {
         Ok(())
     }
 
+    /// Stops before anything is given up if `preset` would still not fit.
+    pub fn check_replacement(&self, manifest: &Manifest, preset: &str, old: &[&str]) -> Result<()> {
+        let presets = self.presets(Some(manifest));
+        let needed = presets.iter().filter(|p| p.name == preset);
+        let freed = presets.iter().filter(|p| old.contains(&p.name));
+        fits(
+            needed.map(|p| p.needed).sum(),
+            self.free()? + freed.map(|p| p.received).sum::<u64>(),
+        )
+    }
+
+    /// Ends an agreement and deletes what was received for it. A preset that
+    /// was complete before only loses its unfinished update.
+    pub fn cancel(&self, preset: &str) -> Result<u64> {
+        if !self.completed().iter().any(|p| p == preset) {
+            return self.remove(preset);
+        }
+        let mut freed = 0;
+        for item in self.cached().iter().flat_map(|m| m.of(preset)) {
+            freed += self.partial_bytes(item);
+            let _ = fs::remove_file(self.partial(item));
+        }
+        let mut wanted = self.wanted();
+        wanted.retain(|p| *p != preset);
+        self.want(&wanted)?;
+        Ok(freed)
+    }
+
     /// Deletes our unchanged files of a preset and returns the bytes freed.
     pub fn remove(&self, preset: &str) -> Result<u64> {
         let mut installed = self.installed();
@@ -464,6 +525,7 @@ impl Store {
         // Succeeds only when nothing of the player's is left inside.
         let _ = fs::remove_dir(self.movies.join(preset));
         self.record(&installed)?;
+        self.complete(preset, false)?;
         if unwanted.is_err() {
             self.want(&wanted)?;
         }
