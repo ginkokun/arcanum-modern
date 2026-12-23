@@ -45,7 +45,6 @@ void modern_progression_set_rules(ProgressionRules rules, bool defaults)
     (void)rules;
     (void)defaults;
 }
-void tig_debug_printf(const char* format, ...) { (void)format; }
 
 static char** steps;
 static int step_count, step, maps_total = 100;
