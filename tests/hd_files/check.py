@@ -312,15 +312,13 @@ class HdFiles(unittest.TestCase):
     def queued_slide(self, *movies):
         data = b"synthetic picture" * 100
         sha = hashlib.sha256(data).hexdigest()
-        folder = self.source/'slides'
-        folder.mkdir(exist_ok=True)
-        (folder/'arcanum-test.png').write_bytes(data)
-        listing = self.source/'manifest.json'
-        manifest = json.loads(listing.read_text())
-        manifest['files'].append(dict(preset='slides', name='arcanum-test.png', bytes=len(data), sha256=sha))
-        listing.write_text(json.dumps(manifest))
-        self.agree_to('slides', *movies)
-        state = self.game/'modern-ui/hd-media'
+        self.agree_to(*movies)
+        state = self.game/'modern-ui/hd-media/slides'
+        state.mkdir()
+        (state/'manifest.json').write_text(json.dumps({'format':1, 'files':[
+            dict(preset='slides', name='arcanum-test.png', bytes=len(data), sha256=sha)
+        ]}))
+        (state/'wanted').write_text('slides\n')
         part = state/f'{sha}.part'
         part.write_bytes(data[:55])
         (state/'partials').write_text(sha+'\n')
@@ -336,9 +334,9 @@ class HdFiles(unittest.TestCase):
         state, part = self.queued_slide('1080')
         data = movie('1080', MOVIES[0])
         sha = hashlib.sha256(data).hexdigest()
-        movie_part = state/f'{sha}.part'
+        movie_part = state.parent/f'{sha}.part'
         movie_part.write_bytes(data[:100])
-        with (state/'partials').open('a') as f:
+        with (state.parent/'partials').open('a') as f:
             f.write(sha+'\n')
         self.set_free(1_000_000)
         self.run_dialog('expect:movies=1', 'click:skip', PROBE_MAPS_READY=1)
@@ -352,6 +350,17 @@ class HdFiles(unittest.TestCase):
         self.assert_installed('800')
         self.assertEqual((state/'wanted').read_text().split(), ['slides'])
         self.assertEqual(len(part.read_bytes()), 55)
+
+    def test_stale_picture_progress_does_not_block_movie_start(self):
+        state, part = self.queued_slide()
+        old_progress = 'download slides 1234 9999\n'
+        (state.parent/'progress').write_text(old_progress)
+        result = self.run_dialog('expect:movies=1', 'click:start', PROBE_MAPS_READY=1)
+        self.assertEqual(result['download'], 'done')
+        self.assert_installed('800')
+        self.assertEqual((state/'wanted').read_text().split(), ['slides'])
+        self.assertEqual(len(part.read_bytes()), 55)
+        self.assertNotEqual((state.parent/'progress').read_text(), old_progress)
 
     def test_a_smaller_choice_replaces_one_that_no_longer_fits(self):
         need = {p: sum(len(movie(p, n)) for n in MOVIES) for p in PRESETS}

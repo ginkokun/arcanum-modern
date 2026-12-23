@@ -127,13 +127,12 @@ static SDL_Process* hd_helper(const char* command, const char* option, const cha
         SDL_free(game);
         return NULL;
     }
-    const char* args[10] = { path, command, "--game", game };
+    const char* args[9] = { path, command, "--game", game };
     int count = 4;
     if (input) args[count++] = "--watch-stdin";
     if (option) args[count++] = option;
     if (option && value) args[count++] = value;
     if (instead) args[count++] = "--instead";
-    if (SDL_strcmp(command, "install") == 0 || SDL_strcmp(command, "cancel") == 0) args[count++] = "--movies-only";
     SDL_PropertiesID properties = SDL_CreateProperties();
     SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
     SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, input ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
@@ -231,7 +230,9 @@ static void hd_download_progress(void)
     int read = text ? sscanf(text, "%15s %15s %llu %llu", stage, name, &done, &total) : 0;
     SDL_free(text);
     if (read != 4 || SDL_strcmp(stage, "download") != 0) return;
-    shown->preset = hd_preset_index(name);
+    int preset = hd_preset_index(name);
+    if (preset < 0) return; /* shared progress may describe a picture */
+    shown->preset = preset;
     shown->done = done;
     shown->total = total;
     Uint64 now = SDL_GetTicks();
