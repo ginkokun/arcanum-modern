@@ -127,12 +127,13 @@ static SDL_Process* hd_helper(const char* command, const char* option, const cha
         SDL_free(game);
         return NULL;
     }
-    const char* args[9] = { path, command, "--game", game };
+    const char* args[10] = { path, command, "--game", game };
     int count = 4;
     if (input) args[count++] = "--watch-stdin";
     if (option) args[count++] = option;
     if (option && value) args[count++] = value;
     if (instead) args[count++] = "--instead";
+    if (SDL_strcmp(command, "install") == 0 || SDL_strcmp(command, "cancel") == 0) args[count++] = "--movies-only";
     SDL_PropertiesID properties = SDL_CreateProperties();
     SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
     SDL_SetNumberProperty(properties, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, input ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
@@ -169,8 +170,18 @@ SDL_Process* modern_hd_remove_start(int preset)
 
 bool modern_hd_agreed(void)
 {
-    SDL_PathInfo info;
-    return SDL_GetPathInfo(HD_WANTED, &info) && info.size > 1; /* more than its newline */
+    char* text = SDL_LoadFile(HD_WANTED, NULL);
+    if (!text) return false;
+    char* rest = NULL;
+    bool agreed = false;
+    for (char* word = SDL_strtok_r(text, " \t\r\n", &rest); word; word = SDL_strtok_r(NULL, " \t\r\n", &rest)) {
+        if (hd_preset_index(word) >= 0) {
+            agreed = true;
+            break;
+        }
+    }
+    SDL_free(text);
+    return agreed;
 }
 
 SDL_Process* modern_hd_cancel_start(int preset)

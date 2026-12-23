@@ -3,6 +3,7 @@ typedef struct CreditPage {
     SDL_Texture* image;
     SDL_Surface* pixels;
     SDL_FRect crop;
+    float scale_x, scale_y; /* image pixels per original pixel */
     char voice[TIG_MAX_PATH];
 } CreditPage;
 
@@ -187,7 +188,9 @@ static void draw_credits(SDL_Renderer* target)
     Uint64 age=SDL_GetTicks()-album.page_started;
     Uint8 light=age>=320?255:(Uint8)(255*age/320);
     SDL_SetTextureColorMod(current->image,light,light,light);
-    SDL_RenderTexture(renderer,current->image,&current->crop,&page);
+    SDL_FRect source = { current->crop.x * current->scale_x, current->crop.y * current->scale_y,
+        current->crop.w * current->scale_x, current->crop.h * current->scale_y };
+    SDL_RenderTexture(renderer, current->image, &source, &page);
 
     char number[32];
     snprintf(number,sizeof(number),"%d / %d",album.index+1,album.count);
@@ -211,6 +214,22 @@ static void draw_credits(SDL_Renderer* target)
     SDL_SetRenderLogicalPresentation(renderer,old_w,old_h,old_mode);
 }
 
+static void credit_load_page_image(CreditPage* page, const char* bmp, SDL_Surface* surface, size_t* budget)
+{
+    SDL_Surface* hd = slide_ui_hd_image(bmp, surface->w, surface->h, *budget);
+    if (hd) {
+        page->image = SDL_CreateTextureFromSurface(renderer, hd);
+        page->scale_x = (float)hd->w / surface->w;
+        page->scale_y = (float)hd->h / surface->h;
+        if (page->image) *budget -= (size_t)hd->w * hd->h * 4;
+        SDL_DestroySurface(hd);
+    }
+    if (!page->image) {
+        page->image = SDL_CreateTextureFromSurface(renderer, surface);
+        page->scale_x = page->scale_y = 1;
+    }
+}
+
 bool modern_ui_credits(const int* slides,int count,
     bool (*assets)(int,char*,size_t,char*,size_t))
 {
@@ -218,13 +237,15 @@ bool modern_ui_credits(const int* slides,int count,
     CreditPage* pages=calloc(count,sizeof(*pages));
     if(!pages) return false;
     int loaded=0;
+    /* At most 64 MiB of retained HD credit textures (RGBA), plus original pages. */
+    size_t hd_budget = 64 << 20;
     for(;loaded<count;loaded++) {
         char bmp[TIG_MAX_PATH],path[TIG_MAX_PATH];
         if(!assets(slides[loaded],bmp,sizeof(bmp),pages[loaded].voice,sizeof(pages[loaded].voice))
             || !tig_file_extract(bmp,path)) break;
         SDL_Surface* surface=SDL_LoadBMP(path);
         if(!surface) break;
-        pages[loaded].image=SDL_CreateTextureFromSurface(renderer,surface);
+        credit_load_page_image(&pages[loaded], bmp, surface, &hd_budget);
         pages[loaded].crop=(SDL_FRect){0,0,(float)surface->w,(float)surface->h};
         if(pages[loaded].image) pages[loaded].pixels=SDL_ConvertSurface(surface,SDL_PIXELFORMAT_RGBA32);
         SDL_DestroySurface(surface);

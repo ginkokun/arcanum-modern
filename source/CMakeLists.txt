@@ -442,8 +442,19 @@ if(Python3_Interpreter_FOUND AND ARC_MOVIE_REPLACEMENT_LAYER)
         target_link_libraries(check-replacement-movie PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
         add_dependencies(check-replacement-movie arcanum-ffmpeg)
     endif()
+    set(stills_include "${CMAKE_CURRENT_BINARY_DIR}/replacement_stills.inc")
+    add_custom_command(OUTPUT "${stills_include}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tests/replacement_media/stills_extract.py" "${stills_include}"
+        DEPENDS "../tests/replacement_media/stills_extract.py" "src/ui/slide_ui.c" "src/ui/modern_ui.c"
+            "src/ui/modern_map_cache.inc" "src/ui/modern_world_map.inc" "src/ui/modern_credits.inc" "src/ui/wmap_ui.c"
+        VERBATIM)
+    add_executable(check-replacement-stills EXCLUDE_FROM_ALL
+        "../tests/replacement_media/stills_probe.c" "src/ui/modern_media.c" "${stills_include}")
+    target_include_directories(check-replacement-stills PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(check-replacement-stills PRIVATE SDL3::SDL3)
     if(UNIX)
         target_link_libraries(check-replacement-media PRIVATE m)
+        target_link_libraries(check-replacement-stills PRIVATE m)
     endif()
 endif()
 

@@ -70,12 +70,12 @@ SDL_Process* modern_hd_status_start(bool refresh);
 bool modern_hd_status_finish(SDL_Process* process, ModernHdFiles* files);
 SDL_Process* modern_hd_remove_start(int preset);
 
-/* True when presets the player agreed to may still be waiting. */
+/* True when movie presets the player agreed to may still be waiting. */
 bool modern_hd_agreed(void);
-/* Gives up one such preset, or all with -1, and deletes what was received.
+/* Gives up one such preset, or all agreed movie presets with -1, and deletes what was received.
  * A preset that was complete before its update stays. */
 SDL_Process* modern_hd_cancel_start(int preset);
-/* preset -1 continues everything the player already agreed to. */
+/* preset -1 continues only movie presets the player already agreed to. */
 bool modern_hd_download_start(int preset);
 /* The same, but instead of what is unfinished, which is then cancelled. */
 bool modern_hd_download_instead(int preset);

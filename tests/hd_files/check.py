@@ -309,6 +309,50 @@ class HdFiles(unittest.TestCase):
         self.assertIn('never opened', self.run_dialog('key:esc', ok=False, PROBE_MAPS_READY=1))
         self.assertEqual(self.installed(), set())
 
+    def queued_slide(self, *movies):
+        data = b"synthetic picture" * 100
+        sha = hashlib.sha256(data).hexdigest()
+        folder = self.source/'slides'
+        folder.mkdir(exist_ok=True)
+        (folder/'arcanum-test.png').write_bytes(data)
+        listing = self.source/'manifest.json'
+        manifest = json.loads(listing.read_text())
+        manifest['files'].append(dict(preset='slides', name='arcanum-test.png', bytes=len(data), sha256=sha))
+        listing.write_text(json.dumps(manifest))
+        self.agree_to('slides', *movies)
+        state = self.game/'modern-ui/hd-media'
+        part = state/f'{sha}.part'
+        part.write_bytes(data[:55])
+        (state/'partials').write_text(sha+'\n')
+        return state, part
+
+    def test_skip_movies_leaves_picture_only_agreement(self):
+        state, part = self.queued_slide()
+        self.run_dialog('expect:movies=1', 'click:skip', PROBE_MAPS_READY=1)
+        self.assertEqual((state/'wanted').read_text().split(), ['slides'])
+        self.assertEqual(len(part.read_bytes()), 55)
+
+    def test_skip_movies_cancels_only_agreed_movie_sizes(self):
+        state, part = self.queued_slide('1080')
+        data = movie('1080', MOVIES[0])
+        sha = hashlib.sha256(data).hexdigest()
+        movie_part = state/f'{sha}.part'
+        movie_part.write_bytes(data[:100])
+        with (state/'partials').open('a') as f:
+            f.write(sha+'\n')
+        self.set_free(1_000_000)
+        self.run_dialog('expect:movies=1', 'click:skip', PROBE_MAPS_READY=1)
+        self.assertEqual((state/'wanted').read_text().split(), ['slides'])
+        self.assertEqual(len(part.read_bytes()), 55)
+        self.assertFalse(movie_part.exists())
+
+    def test_movie_auto_resume_does_not_download_agreed_picture(self):
+        state, part = self.queued_slide('800')
+        self.run_dialog('expect:movies_row=0', 'expect:maps_row=1', 'key:esc', PROBE_FINISH=1)
+        self.assert_installed('800')
+        self.assertEqual((state/'wanted').read_text().split(), ['slides'])
+        self.assertEqual(len(part.read_bytes()), 55)
+
     def test_a_smaller_choice_replaces_one_that_no_longer_fits(self):
         need = {p: sum(len(movie(p, n)) for n in MOVIES) for p in PRESETS}
         self.agree_to('1080')

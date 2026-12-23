@@ -162,7 +162,7 @@ impl Source {
                 "manifest checksum mismatch"
             );
         }
-        let manifest = Manifest::parse(&data)?;
+        let manifest = source_manifest(&data, matches!(self, Source::Server { pin: Some(_), .. }))?;
         Ok((data, manifest))
     }
 
@@ -175,9 +175,36 @@ impl Source {
     }
 }
 
+fn source_manifest(data: &[u8], pinned: bool) -> Result<Manifest> {
+    let manifest = Manifest::parse(data)?;
+    if pinned {
+        ensure!(
+            manifest.files.iter().all(|i| crate::manifest::movies(&i.preset)),
+            "published manifests are movie-only until picture routing is approved"
+        );
+    }
+    Ok(manifest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_lists_reject_pictures_but_local_fixtures_can_test_them() {
+        let item = |preset: &str, name: &str| Item {
+            preset: preset.into(),
+            name: name.into(),
+            bytes: 42,
+            sha256: "0".repeat(64),
+        };
+        let mut manifest = Manifest {format: 1, files: vec![item("800", "50000.bik")]};
+        assert!(source_manifest(&serde_json::to_vec(&manifest).unwrap(), true).is_ok());
+        manifest.files.push(item("slides", "arcanum-test.png"));
+        let mixed = serde_json::to_vec(&manifest).unwrap();
+        assert!(source_manifest(&mixed, false).is_ok());
+        assert!(source_manifest(&mixed, true).is_err());
+    }
 
     #[test]
     fn only_local_sources_can_be_chosen_and_listed_ones_are_pinned() {

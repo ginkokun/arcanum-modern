@@ -44,6 +44,10 @@ typedef struct ModernTravelMap {
     int width,height,x,y;
 } ModernTravelMap;
 bool modern_map_travel_state(ModernTravelMap* state);
+/* File prefix and size of the world map, or NULL without one. */
+const char* modern_map_world_name(ModernTravelMap* state);
+/* Off: the buffers below keep magenta where the terrain would be. */
+void modern_map_world_terrain(bool draw);
 void* modern_map_travel_buffer(int x,int y,int width,int height);
 void modern_map_travel_mouse(int x,int y,int event);
 void* modern_map_continent_buffer(int* width,int* height);

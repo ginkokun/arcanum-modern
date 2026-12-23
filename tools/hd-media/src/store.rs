@@ -1,6 +1,6 @@
 //! Installed presets, resumable partial files and the record of what is ours.
 use crate::folder::Folder;
-use crate::manifest::{Item, Manifest, PRESETS};
+use crate::manifest::{self, Item, Manifest, PRESETS};
 use crate::platform;
 use crate::source::Source;
 use anyhow::{bail, ensure, Context, Result};
@@ -117,7 +117,6 @@ thread_local! {
 }
 
 pub struct Store {
-    movies: PathBuf,
     state: PathBuf,
     maps: PathBuf,
     root: PathBuf,
@@ -193,7 +192,6 @@ impl Store {
             root.display()
         );
         Ok(Self {
-            movies: root.join(MOVIES),
             state: root.join(STATE),
             maps: root.join(MAPS),
             root,
@@ -298,6 +296,36 @@ impl Store {
         Manifest::parse(&fs::read(self.state.join("manifest.json")).ok()?).ok()
     }
 
+    /// Refuse switching to a list for a different part while a queued part or
+    /// its tracked partial would be lost. In particular, a status refresh is
+    /// not permission to change the source of a picture download.
+    pub fn compatible_manifest(&self, next: &Manifest, movies_only: bool) -> bool {
+        let next_has_movies = next.files.iter().any(|i| manifest::movies(&i.preset));
+        if self.wanted().iter().any(|p| {
+            if manifest::movies(p) {
+                !next_has_movies
+            } else {
+                next.of(p).next().is_none()
+            }
+        }) {
+            return false;
+        }
+        let cached = self.cached();
+        self.started().iter().all(|sha| {
+            next.files.iter().any(|i| i.sha256 == *sha)
+                || cached.as_ref().is_none_or(|old| {
+                    let owners: Vec<_> = old.files.iter().filter(|i| i.sha256 == *sha).collect();
+                    owners.iter().all(|i| {
+                        if manifest::movies(&i.preset) {
+                            next_has_movies
+                        } else {
+                            !movies_only && next.of(&i.preset).next().is_some()
+                        }
+                    })
+                })
+        })
+    }
+
     pub fn cache(&self, data: &[u8]) -> Result<()> {
         self.write("manifest.json", data)
     }
@@ -346,7 +374,7 @@ impl Store {
     }
 
     fn target(&self, item: &Item) -> PathBuf {
-        self.movies.join(&item.preset).join(&item.name)
+        self.root.join(manifest::folder(&item.preset)).join(&item.name)
     }
 
     fn partial(&self, item: &Item) -> PathBuf {
@@ -585,8 +613,7 @@ impl Store {
         let items: Vec<_> = manifest.of(preset).collect();
         ensure!(!items.is_empty(), "preset {preset} is not available");
         self.folder(&self.state)?;
-        self.folder(&self.movies)?;
-        self.folder(&self.movies.join(preset))?;
+        self.folder(&self.root.join(manifest::folder(preset)))?;
         let mut installed = self.installed();
         // Settle whose files these are before asking for space or a download.
         for item in &items {
@@ -745,7 +772,7 @@ impl Store {
         }
         // Held open from here on, so the file cannot land outside the game.
         let state = Folder::open(&self.root, STATE)?.context("state folder")?;
-        let folder = Folder::open(&self.root, &format!("{MOVIES}/{}", item.preset))?
+        let folder = Folder::open(&self.root, &manifest::folder(&item.preset))?
             .context("preset folder")?;
         let mut older = installed.index(item).map(|at| installed.files[at].clone());
         if older.is_some() && !folder.used(&item.name)? {
@@ -816,7 +843,7 @@ impl Store {
         if pending.is_some() || self.installed().of(preset).any(waits) {
             self.check_drive()?;
         }
-        let folder = Folder::open(&self.root, &format!("{MOVIES}/{preset}"))?;
+        let folder = Folder::open(&self.root, &manifest::folder(preset))?;
         // First what the note describes, since the steps below write new ones
         // and it can be all that leads to a file of ours.
         if let Some(pending) = pending {
@@ -933,7 +960,7 @@ impl Store {
             return self.remove(preset);
         }
         self.settle(preset)?;
-        for other in PRESETS.into_iter().filter(|p| *p != preset) {
+        for other in PRESETS.into_iter().filter(|p| *p != preset && manifest::movies(p) == manifest::movies(preset)) {
             if let Err(e) = self.settle(other) {
                 self.log(format!("settle {other}: {e:#}"));
             }
@@ -959,8 +986,13 @@ impl Store {
     /// to fit on a full disk before the deletion has freed it.
     pub fn remove(&self, preset: &str) -> Result<u64> {
         // A linked folder stops everything here, before the first deletion.
-        let movies = Folder::open(&self.root, MOVIES)?;
-        let folder = Folder::open(&self.root, &format!("{MOVIES}/{preset}"))?;
+        // The player's own pictures share a folder with ours, so that one stays.
+        let movies = if manifest::movies(preset) {
+            Folder::open(&self.root, MOVIES)?
+        } else {
+            None
+        };
+        let folder = Folder::open(&self.root, &manifest::folder(preset))?;
         let state = Folder::open(&self.root, STATE)?.context("state folder")?;
         self.settle(preset)?;
         let mut installed = self.installed();
@@ -1003,8 +1035,16 @@ impl Store {
     }
 
     /// Drops our partial files that no listed movie refers to any more.
-    pub fn tidy(&self, manifest: &Manifest) {
-        let unlisted = |sha: &str| !manifest.files.iter().any(|i| i.sha256 == sha);
+    pub fn tidy(&self, manifest: &Manifest, previous: Option<&Manifest>, movies_only: bool) {
+        let pictures = self.wanted().iter().any(|p| !manifest::movies(p))
+            || self.installed().files.iter().any(|i| !manifest::movies(&i.preset))
+            || previous.is_some_and(|m| m.files.iter().any(|i| !manifest::movies(&i.preset)));
+        let movie_owned = |sha: &str| previous.is_some_and(|m| {
+            m.files.iter().any(|i| i.sha256 == sha && manifest::movies(&i.preset))
+                && !m.files.iter().any(|i| i.sha256 == sha && !manifest::movies(&i.preset))
+        });
+        let unlisted = |sha: &str| !manifest.files.iter().any(|i| i.sha256 == sha)
+            && (!movies_only || !pictures || movie_owned(sha));
         if let Err(e) = self.drop_partials(unlisted) {
             self.log(format!("tidy: {e:#}"));
         }

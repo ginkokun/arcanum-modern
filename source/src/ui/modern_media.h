@@ -8,6 +8,8 @@ typedef enum ModernMediaKind {
     MODERN_MEDIA_PORTRAIT,
     MODERN_MEDIA_ICON,
     MODERN_MEDIA_MOVIE,
+    MODERN_MEDIA_SLIDE,
+    MODERN_MEDIA_WORLD_MAP,
 } ModernMediaKind;
 
 /* Remembered choices are distinct from the master-gated asset lookup. */
@@ -25,7 +27,12 @@ bool modern_media_portraits_enabled(void);
 bool modern_media_portraits_set(bool enabled);
 bool modern_media_movies_enabled(void);
 bool modern_media_movies_set(bool enabled);
-/* Movie lookup maps the selected name only; the player's timed preflight does all movie I/O. */
+bool modern_media_slides_enabled(void);
+bool modern_media_slides_set(bool enabled);
+bool modern_media_world_map_enabled(void);
+bool modern_media_world_map_set(bool enabled);
+/* Slides and world maps belong to one module: name them "<module>-<file>.bmp".
+ * Movie lookup maps the selected name only; the player's timed preflight does all movie I/O. */
 bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     char* path, size_t capacity);
 bool modern_media_movie_path(const char* path);

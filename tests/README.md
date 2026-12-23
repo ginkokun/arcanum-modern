@@ -217,8 +217,9 @@ CI does: all changed lines are checked even if a stale ref exists.
 Run the synthetic native Linux checks with the normal engine build:
 
 ```sh
-cmake --build build/linux-x64 --target check-replacement-media check-replacement-movie
+cmake --build build/linux-x64 --target check-replacement-media check-replacement-stills check-replacement-movie
 python3 -B tests/replacement_media/check.py build/linux-x64/check-replacement-media
+python3 -B tests/replacement_media/stills_check.py build/linux-x64/check-replacement-stills
 python3 -B tests/replacement_media/check_movie.py build/linux-x64/check-replacement-movie
 ```
 

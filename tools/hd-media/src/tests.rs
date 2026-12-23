@@ -1151,3 +1151,238 @@ fn a_replacement_deletes_nothing_until_it_can_start() {
     f.assert_installed("800");
     assert!(!part.exists() && store.wanted().is_empty());
 }
+
+const PICTURES: [(&str, [&str; 2]); 3] = [
+    ("portraits", ["DWM1.png", "NPCVirg.png"]),
+    ("slides", ["arcanum-one.png", "arcanum-two.png"]),
+    ("worldmap", ["arcanum-map.png", "other-map.png"]),
+];
+
+/// The movies of `Fixture::new` and two pictures of each kind.
+fn with_pictures() -> Fixture {
+    let fixture = Fixture::new();
+    let list = fixture.source.join("manifest.json");
+    let mut manifest: Manifest = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    for (preset, names) in PICTURES {
+        for name in names {
+            let data = picture(name);
+            fixture.publish(preset, name, &data);
+            manifest.files.push(Item {
+                preset: preset.into(),
+                name: name.into(),
+                bytes: data.len() as u64,
+                sha256: sha(&data),
+            });
+        }
+    }
+    fs::write(list, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fixture
+}
+
+fn picture(name: &str) -> Vec<u8> {
+    name.bytes().cycle().take(50_000).collect()
+}
+
+/// Every file under modern-ui that the game could show.
+fn shown(fixture: &Fixture) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut folders = vec![fixture.game.join("modern-ui")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.ends_with("hd-media") {
+                continue;
+            }
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.insert(path.clone(), fs::read(path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+#[test]
+fn each_kind_is_installed_and_removed_without_touching_the_others() {
+    let fixture = with_pictures();
+    let kinds = ["800", "portraits", "slides", "worldmap"];
+    for preset in kinds {
+        let before = shown(&fixture);
+        assert_eq!(fixture.run(&["install", "--preset", preset]), 0, "{preset}");
+        let after = shown(&fixture);
+        assert!(after.len() > before.len());
+        assert!(before.iter().all(|(path, data)| after.get(path) == Some(data)));
+    }
+    for (preset, names) in PICTURES {
+        for name in names {
+            let path = fixture.at(&format!("hd-{preset}/{name}"));
+            assert_eq!(fs::read(path).unwrap(), picture(name));
+        }
+    }
+    let full = shown(&fixture);
+    for preset in kinds {
+        assert_eq!(fixture.run(&["remove", "--preset", preset]), 0, "{preset}");
+        let ours = fixture.game.join(crate::manifest::folder(preset));
+        let left = shown(&fixture);
+        for (path, data) in &full {
+            assert_eq!(path.starts_with(&ours), left.get(path) != Some(data));
+        }
+        assert_eq!(fixture.run(&["install", "--preset", preset]), 0, "{preset}");
+        assert_eq!(shown(&fixture), full);
+    }
+}
+
+#[test]
+fn the_players_own_pictures_stay() {
+    let fixture = with_pictures();
+    for (preset, names) in PICTURES {
+        let folder = fixture.at(&format!("hd-{preset}"));
+        fs::create_dir_all(&folder).unwrap();
+        // One has a listed name, the other none of ours.
+        for name in [names[0], "mine.png"] {
+            fs::write(folder.join(name), b"mine").unwrap();
+        }
+        assert_eq!(fixture.run(&["install", "--preset", preset]), 0);
+        assert_eq!(fixture.needed(preset), 0);
+        assert!(folder.join(names[1]).exists());
+        assert_eq!(fixture.run(&["remove", "--preset", preset]), 0);
+        assert!(!folder.join(names[1]).exists());
+        for name in [names[0], "mine.png"] {
+            assert_eq!(fs::read(folder.join(name)).unwrap(), b"mine");
+        }
+    }
+}
+
+#[test]
+fn a_damaged_picture_is_never_shown() {
+    let fixture = with_pictures();
+    for (preset, names) in PICTURES {
+        let mut data = picture(names[0]);
+        data[40_000] ^= 1;
+        fixture.publish(preset, names[0], &data);
+        assert_ne!(fixture.run(&["install", "--preset", preset]), 0);
+        assert!(!fixture.at(&format!("hd-{preset}/{}", names[0])).exists());
+        assert!(fixture.needed(preset) > 0);
+    }
+}
+
+#[test]
+fn another_movie_size_does_not_cancel_the_pictures() {
+    let fixture = with_pictures();
+    fs::create_dir_all(fixture.at("hd-media")).unwrap();
+    let wanted = || fs::read_to_string(fixture.at("hd-media/wanted")).unwrap();
+    fs::write(fixture.at("hd-media/wanted"), "slides 800\n").unwrap();
+    assert_eq!(fixture.run(&["install", "--preset", "1080", "--instead"]), 0);
+    assert_eq!((fixture.needed("1080"), fixture.needed("slides")), (0, 0));
+    assert!(fixture.needed("800") > 0);
+    fs::write(fixture.at("hd-media/wanted"), "800\n").unwrap();
+    assert_eq!(fixture.run(&["install", "--preset", "worldmap", "--instead"]), 0);
+    assert_eq!((fixture.needed("800"), wanted().trim()), (0, ""));
+}
+
+#[test]
+fn a_preset_takes_only_its_own_kind_of_file() {
+    for (preset, name, valid) in [
+        ("portraits", "DWM1.png", true),
+        ("slides", "arcanum-one.png", true),
+        ("worldmap", "arcanum-map.png", true),
+        ("portraits", "DWM1.PNG", false),
+        ("slides", "50000.bik", false),
+        ("worldmap", "../map.png", false),
+        ("portraits", "con.png", false),
+        ("800", "DWM1.png", false),
+        ("pictures", "DWM1.png", false),
+    ] {
+        let item = Item {
+            preset: preset.into(),
+            name: name.into(),
+            bytes: 1,
+            sha256: "0".repeat(64),
+        };
+        let manifest = Manifest {
+            format: 1,
+            files: vec![item],
+        };
+        assert_eq!(manifest.check().is_ok(), valid, "{preset}/{name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_picture_folder_is_left_alone() {
+    let fixture = with_pictures();
+    let outside = fixture.source.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, fixture.at("hd-slides")).unwrap();
+    let game = fixture.game.to_str().unwrap();
+    let source = fixture.source.to_str().unwrap();
+    for command in ["install", "remove"] {
+        let args = [command, "--preset", "slides", "--game", game, "--source", source];
+        let args = Args::parse(args.map(String::from).into_iter()).unwrap().unwrap();
+        assert!(!matches!(run(&args), Ok(0)), "{command}");
+    }
+    assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+}
+
+#[test]
+fn a_full_disk_changes_no_picture_and_no_note() {
+    let fixture = with_pictures();
+    fs::create_dir_all(fixture.at("hd-movies")).unwrap();
+    assert_eq!(fixture.run(&["install", "--preset", "slides"]), 0);
+    let before = (shown(&fixture), fixture.tree());
+    for words in [
+        ["remove", "--preset", "slides"],
+        ["install", "--preset", "portraits"],
+        ["install", "--preset", "worldmap"],
+    ] {
+        crate::store::FAIL_CHECK_FILE.set(Some((0, true)));
+        let mut args = words.map(String::from).to_vec();
+        args.extend(["--game", fixture.game.to_str().unwrap()].map(String::from));
+        args.extend(["--source", fixture.source.to_str().unwrap()].map(String::from));
+        let result = run(&Args::parse(args.into_iter()).unwrap().unwrap());
+        crate::store::FAIL_CHECK_FILE.set(None);
+        assert_eq!(result.unwrap_or_else(|e| crate::exit_code(&e)), NO_SPACE);
+        let ours = (shown(&fixture), fixture.tree());
+        let wanted = |path: &PathBuf| path.ends_with("wanted");
+        assert_eq!(ours.0, before.0, "{words:?}");
+        for (path, data) in before.1.iter().filter(|(path, _)| !wanted(path)) {
+            assert_eq!(ours.1.get(path), Some(data), "{words:?}");
+        }
+    }
+    assert_eq!(fixture.run(&["remove", "--preset", "slides"]), 0);
+    assert_eq!(fs::read_dir(fixture.at("hd-slides")).unwrap().count(), 0);
+}
+
+
+#[test]
+fn separate_lists_cannot_discard_other_pending_parts() {
+    let fixture = with_pictures();
+    assert_eq!(fixture.run(&["status", "--refresh"]), 0);
+    let list = fixture.source.join("manifest.json");
+    let full = fs::read(&list).unwrap();
+    let mut movie_only = Manifest::parse(&full).unwrap();
+    movie_only.files.retain(|i| crate::manifest::movies(&i.preset));
+    let mut pictures_only = Manifest::parse(&full).unwrap();
+    pictures_only.files.retain(|i| !crate::manifest::movies(&i.preset));
+    let store = crate::store::Store::new(&fixture.game).unwrap();
+    store.want(&["slides", "800"]).unwrap();
+    let slide = picture("arcanum-one.png");
+    let movie = movie(1, 700_000);
+    let partial = fixture.start(&slide, &slide[..8]);
+    let other = fixture.start(&movie, &movie[..8]);
+    let before = fixture.tree();
+    let held = store.lock().unwrap().unwrap();
+    fs::write(&list, serde_json::to_vec(&movie_only).unwrap()).unwrap();
+    assert_eq!(fixture.run(&["status", "--refresh"]), 0);
+    assert_eq!(fixture.tree(), before);
+    drop(held);
+    for manifest in [movie_only, pictures_only] {
+        fs::write(&list, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert_eq!(fixture.run(&["status", "--refresh"]), 0);
+        assert_eq!(fixture.tree(), before);
+        assert_eq!(fixture.run(&["install"]), UNAVAILABLE);
+        assert_eq!(fixture.tree(), before);
+    }
+    assert!(partial.exists() && other.exists());
+}
