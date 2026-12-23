@@ -65,6 +65,10 @@ ArcanumModern/hd/hd-media-helper cancel --game "$PWD"
 
 `--help` lists every option. On Windows, redirect or pipe the output to read it.
 
+`install --instead` cancels the other unfinished presets once the new one is
+known to be listed and to fit. If that cannot be checked, for example without a
+connection, both stay agreed to and continue later.
+
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Done |

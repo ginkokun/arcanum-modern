@@ -103,6 +103,10 @@ impl Args {
             result.command != "remove" || !result.presets.is_empty(),
             "remove needs --preset"
         );
+        ensure!(
+            !result.instead || !result.presets.is_empty(),
+            "--instead needs --preset"
+        );
         Ok(Some(result))
     }
 }
@@ -179,7 +183,8 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     let Some(manifest) = fetch_manifest(store, sources, 15) else {
         return Ok(UNAVAILABLE);
     };
-    if args.instead {
+    let listed = |p: &&str| manifest.of(p).next().is_some();
+    if args.instead && args.presets.iter().all(listed) {
         // Only now is the new choice known to be possible.
         let old: Vec<_> = wanted
             .iter()

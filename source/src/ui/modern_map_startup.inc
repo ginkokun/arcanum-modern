@@ -765,6 +765,10 @@ static bool hd_dialog(HdDialog* d, const char* executable)
     bool cursor_visible = SDL_CursorVisible();
     SDL_ShowCursor();
     modern_pad_barrier(&gamepad);
+    /* Presses meant for the movies before it must not answer the question. */
+    SDL_PumpEvents();
+    SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_WHEEL);
+    SDL_FlushEvents(SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_UP);
     d->confirm = -1;
     while (!finished) {
         hd_poll(d);

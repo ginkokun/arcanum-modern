@@ -307,6 +307,8 @@ int main(int argc, char** argv)
     maps_present = SDL_getenv("PROBE_MAPS_READY") != NULL;
     steps = argv + 5;
     step_count = argc - 5;
+    /* Left over from skipping the logo movies. */
+    probe_key("esc");
     bool manual = SDL_strcmp(argv[4], "manage") == 0;
     bool proceed = manual ? prepare_maps(argv[0], true) : modern_ui_prepare_maps(argv[0]);
     if (step < step_count) probe_fail("the dialog closed early or never opened");

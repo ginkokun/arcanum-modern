@@ -537,6 +537,18 @@ fn a_replacement_deletes_nothing_until_it_can_start() {
     let gone = f.source.join("gone");
     assert_eq!(f.run_from(gone.to_str().unwrap(), &args), UNAVAILABLE);
     assert!(part.exists());
+    // A size the source no longer lists is no reason to give up the old one.
+    let list = f.source.join("manifest.json");
+    let full = fs::read(&list).unwrap();
+    let mut manifest = Manifest::parse(&full).unwrap();
+    manifest.files.retain(|i| i.preset != "800");
+    fs::write(&list, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let short_list = [&args[..], &["--assume-free", "0"]].concat();
+    assert_ne!(f.run(&short_list), 0);
+    assert!(part.exists() && store.wanted() == ["1440"]);
+    fs::write(&list, full).unwrap();
+    let words = ["install", "--instead", "--game", "x"].map(String::from);
+    assert!(Args::parse(words.into_iter()).is_err());
     // 740 000 bytes are needed and 500 000 of them come from the old choice.
     let space = |free: u64| ((64 << 20) + free).to_string();
     let little = space(239_999);
