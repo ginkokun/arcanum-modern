@@ -16,10 +16,9 @@ static bool whole(const json_t* v, json_int_t low, json_int_t high)
     return json_is_integer(v) && json_integer_value(v) >= low && json_integer_value(v) <= high;
 }
 
-static bool digest(const json_t* v, uint8_t out[32])
+static bool digest(const char* s, uint8_t out[32])
 {
     static const char digits[] = "0123456789abcdef";
-    const char* s = json_string_value(v);
     if (!s || strlen(s) != 64 || strspn(s, digits) != 64) return false;
     for (size_t i = 0; i < 32; ++i) {
         size_t high = (size_t)(strchr(digits, s[2 * i]) - digits);
@@ -32,7 +31,7 @@ static bool read_part(const json_t* row, HdSetPart* part)
 {
     const json_t* bytes = json_object_get(row, "manifest_bytes");
     const json_t* starter = json_object_get(row, "starter");
-    if (!digest(json_object_get(row, "id"), part->id) || !json_is_boolean(starter)
+    if (!digest(json_string_value(json_object_get(row, "id")), part->id) || !json_is_boolean(starter)
         || !whole(bytes, 1, HD_SET_MANIFEST_LIMIT)) return false;
     part->manifest_bytes = (uint32_t)json_integer_value(bytes);
     part->starter = json_is_true(starter);
@@ -44,8 +43,8 @@ static bool read_part(const json_t* row, HdSetPart* part)
 static const char* read_art(const json_t* row, uint8_t part[32], uint8_t source[32])
 {
     const char* path = json_string_value(json_object_get(row, "path"));
-    return path && hd_manifest_art_path(path) && digest(json_object_get(row, "part"), part)
-            && digest(json_object_get(row, "source_sha256"), source)
+    return path && hd_manifest_art_path(path) && digest(json_string_value(json_object_get(row, "part")), part)
+            && digest(json_string_value(json_object_get(row, "source_sha256")), source)
         ? path
         : NULL;
 }
@@ -177,6 +176,12 @@ HdSetResult hd_set_parse(HdSet** out, const char* json, size_t size, int level, 
 void hd_set_free(HdSet* set)
 {
     free(set);
+}
+
+uint32_t hd_set_part(const HdSet* set, const char* id)
+{
+    uint8_t raw[32];
+    return digest(id, raw) ? find_part(set->parts, set->part_count, raw) : set->part_count;
 }
 
 uint32_t hd_set_row(const HdSet* set, const char* path)
