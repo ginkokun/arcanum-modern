@@ -75,3 +75,19 @@ with tempfile.TemporaryDirectory() as tmp:
     manifest.unlink()
     manifest.symlink_to(other / "manifest.json")
     assert run(root).stdout == "ready\n\n"
+
+
+# Numeric bookkeeping identities keep declaration order, even when indexed in
+# path order. The fallback lookup (no optional index) must agree for every row.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    # The v1 manifest parser allows 512 bytes, not the native ART lookup's
+    # shorter buffer. The optional lookup must not narrow that existing rule.
+    long_path = "art/" + "a" * 504 + ".art"
+    paths = ["art/items/z.art", "art/items/a.art", long_path, "art/items/m.art"]
+    root.joinpath("manifest.json").write_text(json.dumps(dict(gold, resources=[
+        dict(resource, art_path=path) for path in paths])))
+    p = subprocess.run([probe, "--rows", root, paths[1], paths[0], paths[2],
+                        "art/items/missing.art", paths[3], "art/items/Z.art"],
+                       text=True, capture_output=True, check=True)
+    assert p.stdout == "4\n2 2\n1 1\n3 3\n0 0\n4 4\n0 0\n", p

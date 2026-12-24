@@ -114,6 +114,64 @@ static int index_resources(json_t *index, json_t *doc)
     return 1;
 }
 
+/* Keep the validated v1 JSON and its existing by_art index unchanged. This
+ * optional lookup accelerates numeric bookkeeping IDs without adding a new
+ * reason to reject the manifest if memory is short. */
+struct HdManifestRow {
+    const char* path;
+    uint32_t number;
+};
+
+uint32_t hd_manifest_row_count(const HdManifest* pack)
+{
+    /* index_resources has already bounded this at 100000. */
+    return (uint32_t)json_array_size(json_object_get(pack->document, "resources"));
+}
+
+static int row_order(const void* a, const void* b)
+{
+    return strcmp(((const HdManifestRow*)a)->path, ((const HdManifestRow*)b)->path);
+}
+
+static HdManifestRow* index_rows(const HdManifest* pack)
+{
+    uint32_t count = hd_manifest_row_count(pack);
+    HdManifestRow* rows = malloc(count * sizeof(*rows));
+    if (!rows) return NULL;
+    json_t* resources = json_object_get(pack->document, "resources");
+    for (uint32_t i = 0; i < count; ++i) {
+        rows[i] = (HdManifestRow) { str(json_array_get(resources, i), "art_path"), i + 1 };
+    }
+    qsort(rows, count, sizeof(*rows), row_order);
+    return rows;
+}
+
+uint32_t hd_manifest_row(const HdManifest* pack, const char* path)
+{
+    uint32_t count = hd_manifest_row_count(pack);
+    if (pack->rows) {
+        uint32_t low = 0, high = count;
+        while (low < high) {
+            uint32_t mid = low + (high - low) / 2;
+            int order = strcmp(path, pack->rows[mid].path);
+            if (!order) return pack->rows[mid].number;
+            if (order < 0)
+                high = mid;
+            else
+                low = mid + 1;
+        }
+    } else {
+        /* Allocation of the optional index must not change any decision.
+         * The existing index still proves which resource owns this path. */
+        json_t* resource = json_object_get(pack->by_art, path);
+        if (!resource) return 0;
+        json_t* resources = json_object_get(pack->document, "resources");
+        for (uint32_t i = 0; i < count; ++i)
+            if (json_array_get(resources, i) == resource) return i + 1;
+    }
+    return 0;
+}
+
 /* Case-insensitive hosts must not silently open a differently spelled component. */
 static int unique_spelling(int fd, const char *name)
 {
@@ -202,9 +260,11 @@ size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count
         if (fp) fclose(fp);
         json_t *index = json_object();
         if (doc && index && index_resources(index, doc)) {
-            out[used++] = (HdManifest){fd, doc, index};
+            HdManifest pack = { .root_fd = fd, .document = doc, .by_art = index };
+            pack.rows = index_rows(&pack);
+            out[used++] = pack;
         } else {
-            hd_manifest_close(&(HdManifest){fd, doc, index});
+            hd_manifest_close(&(HdManifest) { .root_fd = fd, .document = doc, .by_art = index });
             fprintf(stderr, "HD: disabled root %zu: unreadable or invalid v1 manifest\n", i);
         }
     }
@@ -236,6 +296,7 @@ bool hd_manifest_active(HdManifest *out, const char *store) {
 void hd_manifest_close(HdManifest *pack)
 {
     if (pack->root_fd >= 0) close(pack->root_fd);
+    free(pack->rows);
     json_decref(pack->by_art);
     json_decref(pack->document);
 }
