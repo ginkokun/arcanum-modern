@@ -195,6 +195,10 @@ static void test_live(SDL_Surface *box) {
 
 /* Uses helpers from recovery.inc. */
 #include "lit_ground.inc"
+
+/* Uses the synthetic art of lit_ground.inc. */
+#include "effect_exact.inc"
+
 #include "scale.inc"
 static void test_publish(SDL_Surface *front) {
     TigVideoState saved = tig_video_state;
@@ -322,6 +326,7 @@ static void test_publish(SDL_Surface *front) {
     hd_start_watch();
     test_hd_recovery(box);
     test_lit_ground(box);
+    test_effect_exact();
     fputs("PASS: world publication log, all fallback buckets, no held/reset or HD-off presents\n",stderr);
     hd_targets_configure(0,0); SDL_RemoveEventWatch(hd_reset_watch,NULL);
     hd_release_texture();

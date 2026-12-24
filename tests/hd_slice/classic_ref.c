@@ -155,6 +155,13 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #include "hd_publish.inc"
 #ifdef ARC_HD_SLICE
 #include "hd_static.inc"
+/* The real art_blit, or one injected failure. */
+static int art_blit(int index, TigArtBlitInfo* b);
+static bool effect_fail;
+static int effect_art_blit(int index, TigArtBlitInfo* b) { return effect_fail ? TIG_ERR_GENERIC : art_blit(index, b); }
+#define art_blit effect_art_blit
+#include "hd_effect.inc"
+#undef art_blit
 #else
 #include "world_copy_faults.inc"
 /* The fault macros apply to world_copy.inc only. */
