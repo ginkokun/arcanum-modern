@@ -71,7 +71,8 @@ void movie_file_close(MovieFile* file)
 {
     if (!file) return;
     movie_file_clear(file);
-    for (unsigned i = 0; i < MOVIE_CANDIDATE_COUNT; ++i) free(file->paths[i]);
+    for (unsigned i = 0; i < MOVIE_CANDIDATE_COUNT; ++i)
+        free(file->paths[i]);
     free(file);
 }
 
@@ -103,7 +104,7 @@ static const char* movie_file_header(MovieFile* file)
     }
     AVStream* video = movie_file_stream(file, AVMEDIA_TYPE_VIDEO);
     if (!video || video->codecpar->codec_id != AV_CODEC_ID_BINKVIDEO
-        || (video->codecpar->codec_tag & 0xFFFFFF) != MKTAG('B','I','K',0)) return "format";
+        || (video->codecpar->codec_tag & 0xFFFFFF) != MKTAG('B', 'I', 'K', 0)) return "format";
     int w = video->codecpar->width, h = video->codecpar->height;
     if (w <= 0 || h <= 0 || w > 3840 || h > 2160
         || (file->texture_limit > 0 && (w > file->texture_limit || h > file->texture_limit))) return "dimensions";
@@ -288,7 +289,8 @@ MovieFile* movie_file_start_candidates(const char* const paths[MOVIE_CANDIDATE_C
 {
     bool expected = false;
     if (!atomic_compare_exchange_strong(&movie_file_busy, &expected, true)) return NULL;
-    for (unsigned i = 0; i < MOVIE_CANDIDATE_COUNT; ++i) atomic_store(&movie_refusals[i], NULL);
+    for (unsigned i = 0; i < MOVIE_CANDIDATE_COUNT; ++i)
+        atomic_store(&movie_refusals[i], NULL);
     MovieFile* file = calloc(1, sizeof(*file));
     if (file != NULL) {
         atomic_init(&file->state, MOVIE_FILE_RUNNING);
@@ -330,7 +332,7 @@ failed:
 
 MovieFile* movie_file_start(const char* path, int sound_track, int64_t texture_limit)
 {
-    const char* paths[MOVIE_CANDIDATE_COUNT] = {NULL, NULL, NULL, path};
+    const char* paths[MOVIE_CANDIDATE_COUNT] = { NULL, NULL, NULL, path };
     return movie_file_start_candidates(paths, sound_track, texture_limit, 0, 0);
 }
 

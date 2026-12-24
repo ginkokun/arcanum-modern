@@ -35,34 +35,25 @@
 #include "game/combat.h"
 #include "game/critter.h"
 #include "game/description.h"
-#include "game/dialog.h"
 #include "game/descriptions.h"
-#include "game/hrp.h"
-#include "ui/charedit_ui.h"
-#include "ui/inven_ui.h"
-#include "ui/follower_ui.h"
-#include "ui/dialog_ui.h"
+#include "game/dialog.h"
 #include "game/dialog_presentation.h"
-#include "ui/wmap_ui.h"
-#include "ui/tb_ui.h"
-#include "ui/spell_ui.h"
-#include "ui/skill_ui.h"
-#include "game/gamelib.h"
-#include "game/modern_autosave.h"
-#include "game/object.h"
-#include "game/obj_pool.h"
-#include "game/item.h"
-#include "game/mes.h"
-#include "game/mt_item.h"
-#include "game/stat.h"
 #include "game/effect.h"
+#include "game/gamelib.h"
 #include "game/gsound.h"
+#include "game/hrp.h"
+#include "game/item.h"
 #include "game/level.h"
 #include "game/location.h"
+#include "game/mes.h"
+#include "game/modern_autosave.h"
 #include "game/modern_background_effects.h"
 #include "game/modern_background_rules.h"
 #include "game/modern_compat.h"
+#include "game/mt_item.h"
 #include "game/name.h"
+#include "game/obj_pool.h"
+#include "game/object.h"
 #include "game/player.h"
 #include "game/portrait.h"
 #include "game/proto.h"
@@ -73,21 +64,29 @@
 #include "game/skill.h"
 #include "game/snd.h"
 #include "game/spell.h"
+#include "game/stat.h"
 #include "game/tech.h"
 #include "game/tile_block.h"
 #include "game/timeevent.h"
 #include "game/townmap.h"
+#include "ui/charedit_ui.h"
+#include "ui/dialog_ui.h"
+#include "ui/follower_ui.h"
 #include "ui/hotkey_ui.h"
 #include "ui/intgame.h"
+#include "ui/inven_ui.h"
 #include "ui/iso.h"
 #include "ui/item_ui.h"
 #include "ui/logbook_ui.h"
 #include "ui/mainmenu_ui.h"
 #include "ui/schematic_ui.h"
+#include "ui/skill_ui.h"
 #include "ui/slide_ui.h"
+#include "ui/spell_ui.h"
+#include "ui/tb_ui.h"
+#include "ui/wmap_ui.h"
 #include "ui/written_ui.h"
 #include <tig/tig.h>
-
 
 #include "modern_glyphs.h"
 
@@ -1135,10 +1134,21 @@ static void fold_search(const char* src, char* dst, size_t size)
         // SDL replaces malformed UTF-8 with U+FFFD rather than a question mark.
         int c = (int)SDL_StepUTF8(&src, &remaining);
         switch (c) {
-        case 0x2018: case 0x2019: c = '\''; break;
-        case 0x201C: case 0x201D: c = '"'; break;
-        case 0x2013: case 0x2014: c = '-'; break;
-        case 0x2026: c = '.'; break;
+        case 0x2018:
+        case 0x2019:
+            c = '\'';
+            break;
+        case 0x201C:
+        case 0x201D:
+            c = '"';
+            break;
+        case 0x2013:
+        case 0x2014:
+            c = '-';
+            break;
+        case 0x2026:
+            c = '.';
+            break;
         }
         // Look ahead only for combining marks in U+0300..U+037F.
         if (remaining
@@ -1166,7 +1176,7 @@ static void fold_search(const char* src, char* dst, size_t size)
             }
         }
         if(c>='A' && c<='Z') c+=32;
-        if(c>=0xC0 && c<=0xDF && c!=0xD7) c+=32;
+        if (c >= 0xC0 && c <= 0xDF && c != 0xD7) c += 32;
         if(c>=0xE0 && c<=0xE5) c='a';
         if(c>=0xE8 && c<=0xEB) c='e';
         if(c>=0xEC && c<=0xEF) c='i';
@@ -1220,7 +1230,7 @@ static void rebuild_book(void)
     char profile_title[96],profile_story[1024];
     bool personal_background=chapter==5 && background_profile_read(player_get_local_pc_obj(),profile_title,sizeof(profile_title),profile_story,sizeof(profile_story));
     if(personal_background && entry_count==0)entry_count=1;
-    fold_search(search,needle,sizeof(needle));
+    fold_search(search, needle, sizeof(needle));
     for(int i=0;i<entry_count;i++) {
         int style=chapter==7?0:modern_logbook_entry(i,raw,sizeof(raw));
         current_entry=chapter==7?-1:modern_logbook_id(i);
@@ -1229,7 +1239,7 @@ static void rebuild_book(void)
         if(chapter==7)companion_journal_entry(i,utf8,sizeof(utf8));
         else from_game(raw,utf8,sizeof(utf8));
         if(personal_background)snprintf(utf8,sizeof(utf8),"%s\n%s",profile_title,profile_story);
-        fold_search(utf8,haystack,sizeof(haystack));
+        fold_search(utf8, haystack, sizeof(haystack));
         if(*needle && !strstr(haystack,needle)) continue;
         if(!*utf8) continue;
         matched_count++;
@@ -1599,7 +1609,7 @@ static void draw_experience_gauge(int64_t actor,SDL_FRect rect)
 static int menu_paragraph(const char* text,SDL_FRect rect,int offset,SDL_Color color);
 static int menu_paragraph_aligned(const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
 static int text_paragraph(int font,float line_height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
-static bool draw_portrait(int number,SDL_FRect rect);
+static bool draw_portrait(int number, SDL_FRect rect);
 static bool hud_region(float x,float y);
 static SDL_FRect bottom_bar_rect(float x,float y,float w,float h);
 static SDL_FRect bottom_bar_message_rect(void);
@@ -1799,7 +1809,7 @@ static const char* game_text(const char* source)
 static const char* player_name_text(const char* source)
 {
     char readable[PLAYER_NAME_TEXT_CAPACITY];
-    return game_text(modern_ui_player_text(source,PLAYER_NAME_LIMIT,readable,sizeof(readable)));
+    return game_text(modern_ui_player_text(source, PLAYER_NAME_LIMIT, readable, sizeof(readable)));
 }
 
 /* A save header field that fills its array may have been cut inside a UTF-8
@@ -1937,7 +1947,7 @@ static bool tutorial_available;
 static bool draw_navigation_menu(MainMenuWindowType type)
 {
     if(!ornate_menu_style())return false;
-    bool pause=type==MM_WINDOW_MAINMENU_IN_PLAY || type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
+    bool pause = type == MM_WINDOW_MAINMENU_IN_PLAY || type == MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
     MainMenuWindowInfo* info=sub_5496C0(type);
     SDL_FRect bounds=main_menu_bounds();float scale=bounds.w/1672;
     fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
@@ -1955,7 +1965,7 @@ static bool draw_navigation_menu(MainMenuWindowType type)
         int index=pause?(i==0?info->num_buttons-1:i-1):i;
         bool hidden=true;tig_button_is_hidden(info->buttons[index].button_handle,&hidden);
         SDL_FRect rect={bounds.x+645*scale,bounds.y+(first+i*84)*scale,382*scale,72*scale};
-        int label=pause && i==0?34:info->num+index;
+        int label = pause && i == 0 ? 34 : info->num + index;
         bool saving=info->buttons[index].field_10==MM_WINDOW_SAVE_GAME;
         menu_button(rect,500+index,menu_text(label),!hidden && !(saving && modern_tutorial_active()));
     }
@@ -2083,7 +2093,7 @@ static void refresh_media_portraits(void)
     hd_portrait_clock = 0;
 }
 
-static bool draw_portrait(int number,SDL_FRect rect)
+static bool draw_portrait(int number, SDL_FRect rect)
 {
     HdPortrait* hd = modern_media_portraits_enabled() ? hd_portrait(number) : NULL;
     if ((!hd || !hd->texture) && number != portrait_number) {
@@ -2362,12 +2372,12 @@ static void draw_character_menu(void)
         char count[32];snprintf(count,sizeof(count),"%d / %d",c.index,c.count);
         centered(0,count,left+lw/2,y+269,MUTED);
     }
-    const char* current_name=game_text(c.name);
-    bool valid=!c.editable || (*c.name && strcmp(current_name,menu_text(500))!=0);
+    const char* current_name = game_text(c.name);
+    bool valid = !c.editable || (*c.name && strcmp(current_name, menu_text(500)) != 0);
     char name[160];
-    SDL_strlcpy(name,name_focused && !valid ? "" : current_name,sizeof(name));
-    if(name_focused && (name_replace || !*name || (SDL_GetTicks()/500)%2==0))
-        SDL_strlcat(name,*name ? " |" : "|",sizeof(name));
+    SDL_strlcpy(name, name_focused && !valid ? "" : current_name, sizeof(name));
+    if (name_focused && (name_replace || !*name || (SDL_GetTicks() / 500) % 2 == 0))
+        SDL_strlcat(name, *name ? " |" : "|", sizeof(name));
     text_in_button((SDL_FRect){left,y+303,lw,58},522,name,name_focused,c.editable);
     if(c.editable) menu_button((SDL_FRect){left,y+267,lw,30},512,tr("Importer un portrait…","Import portrait…"),true);
     text_draw(0,character_text(5),left,y+386,MUTED);
@@ -2437,8 +2447,8 @@ static void draw_load_menu(void)
     if(save_page>=pages)save_page=pages-1;
     for(int row=0;row<8;row++) {
         int index=save_page*8+row;if(index>=info->cnt)break;
-        text_in_button((SDL_FRect){left,y+104+row*62,lw,54},550+row,
-            saving && index==0?game_text(modern_mainmenu_save_name(index)):player_name_text(modern_mainmenu_save_name(index)),info->selected_index==index,true);
+        text_in_button((SDL_FRect) { left, y + 104 + row * 62, lw, 54 }, 550 + row,
+            saving && index == 0 ? game_text(modern_mainmenu_save_name(index)) : player_name_text(modern_mainmenu_save_name(index)), info->selected_index == index, true);
     }
     if(!info->cnt) centered(1,menu_text(5005),left+lw/2,y+290,MUTED);
     menu_button((SDL_FRect){left,y+632,65,48},560,"<",save_page>0);
@@ -2455,7 +2465,8 @@ static void draw_load_menu(void)
         int64_t pc=player_get_local_pc_obj();
         if(pc) {
             draw_portrait(portrait_get(pc),(SDL_FRect){right+rw/2-100,y+110,200,200});
-            char name[2048];object_examine_display(pc,pc,name,sizeof(name));
+            char name[2048];
+            object_examine_display(pc, pc, name, sizeof(name));
             centered(2,game_text(name),right+rw/2,y+334,GOLD);
             char level[160];snprintf(level,sizeof(level),"%s : %d",game_text(stat_name(STAT_LEVEL)),stat_level_get(pc,STAT_LEVEL));
             centered(1,level,right+rw/2,y+374,MUTED);
@@ -2465,7 +2476,7 @@ static void draw_load_menu(void)
         fitted_texture(save_texture,thumbnail_width,thumbnail_height,preview);outline(preview,MUTED);
     }
     if(save) {
-        text_draw(2,save_header_text(save->pc_name,sizeof(save->pc_name)),right,y+422,GOLD);
+        text_draw(2, save_header_text(save->pc_name, sizeof(save->pc_name)), right, y + 422, GOLD);
         char level[160],date[80],time[80];
         snprintf(level,sizeof(level),"%s : %d",game_text(stat_name(STAT_LEVEL)),save->pc_level);
         text_draw(1,level,right,y+462,GOLD);
@@ -2474,7 +2485,7 @@ static void draw_load_menu(void)
         datetime_format_date(&saved_time,date,sizeof(date));datetime_format_time(&saved_time,time,sizeof(time));
         char when[180];snprintf(when,sizeof(when),"%s  %s",date,time);
         text_draw(0,game_text(when),right,y+535,MUTED);
-        menu_paragraph(save_header_text(save->description,sizeof(save->description)),(SDL_FRect){right,y+574,rw,81},0,GOLD);
+        menu_paragraph(save_header_text(save->description, sizeof(save->description)), (SDL_FRect) { right, y + 574, rw, 81 }, 0, GOLD);
         if(!saving && save->version!=25)text_draw(1,menu_text(5004),right,y+666,(SDL_Color){230,120,95,255});
     }
     if(saving && info->selected_index==0) {
@@ -2936,8 +2947,10 @@ static bool creation_menu_action(int action)
         modern_mainmenu_activate(action-500);button_count=0;return true;
     }
     if(action==522) {
-        if(type==MM_WINDOW_NEW_CHAR)menu_character_name_focus();
-        else if(type==MM_WINDOW_SAVE_GAME && sub_5496C0(type)->selected_index==0)menu_save_name_focus();
+        if (type == MM_WINDOW_NEW_CHAR)
+            menu_character_name_focus();
+        else if (type == MM_WINDOW_SAVE_GAME && sub_5496C0(type)->selected_index == 0)
+            menu_save_name_focus();
         return true;
     }
     if(action==520 || action==521) {
@@ -2966,8 +2979,8 @@ static bool creation_menu_action(int action)
     if(type==MM_WINDOW_CHAREDIT || play_sheet()) {
         if(action>=651 && action<=654) {
             sheet_category=action-650;sheet_page=sheet_selected=0;
-            sheet_select_detail(sheet_category,0);
-            if(sheet_category==4)sheet_scheme_focus();
+            sheet_select_detail(sheet_category, 0);
+            if (sheet_category == 4) sheet_scheme_focus();
             return true;
         }
         if(sheet_category==4 && (action==655 || action==656)) {
@@ -3903,10 +3916,17 @@ bool modern_ui_decode_legacy_resource_text(TigTextEncoding encoding, const char*
 {
     GameTextEncoding legacy;
     switch (encoding) {
-    case TIG_TEXT_WINDOWS_1250: legacy = GAME_TEXT_CP1250; break;
-    case TIG_TEXT_WINDOWS_1251: legacy = GAME_TEXT_CP1251; break;
-    case TIG_TEXT_WINDOWS_1252: legacy = GAME_TEXT_CP1252; break;
-    default: return false;
+    case TIG_TEXT_WINDOWS_1250:
+        legacy = GAME_TEXT_CP1250;
+        break;
+    case TIG_TEXT_WINDOWS_1251:
+        legacy = GAME_TEXT_CP1251;
+        break;
+    case TIG_TEXT_WINDOWS_1252:
+        legacy = GAME_TEXT_CP1252;
+        break;
+    default:
+        return false;
     }
     from_encoding(legacy, source, destination, capacity);
     return true;
@@ -4521,8 +4541,8 @@ static bool modern_ui_start(void)
     }
     bottom_bar_load();
     sheet_art_load();
-    inventory_rack=panel_texture_load("modern-ui/inventory-rack.png",1254,1254,
-        modern_inventory_rack_png,modern_inventory_rack_png_size);
+    inventory_rack = panel_texture_load("modern-ui/inventory-rack.png", 1254, 1254,
+        modern_inventory_rack_png, modern_inventory_rack_png_size);
     pad_wheel_load();
     confirmation_load();
     SDL_Surface* play_panel=SDL_LoadPNG("modern-ui/play-panel.png");
@@ -4531,8 +4551,8 @@ static bool modern_ui_start(void)
         SDL_DestroySurface(play_panel);
         if(play_panel_texture)SDL_SetTextureScaleMode(play_panel_texture,SDL_SCALEMODE_LINEAR);
     }
-    inventory_actions_texture=panel_texture_load("modern-ui/inventory-actions.png",0,0,
-        modern_inventory_actions_png,modern_inventory_actions_png_size);
+    inventory_actions_texture = panel_texture_load("modern-ui/inventory-actions.png", 0, 0,
+        modern_inventory_actions_png, modern_inventory_actions_png_size);
     SDL_Surface* controls=SDL_LoadPNG("modern-ui/control-icons.png");
     if(controls) {
         control_icons_texture=SDL_CreateTextureFromSurface(renderer,controls);
@@ -4568,7 +4588,7 @@ static bool modern_ui_start(void)
 
 bool modern_ui_init(void)
 {
-    if(modern_ui_start()) return true;
+    if (modern_ui_start()) return true;
     classic_text_start();
     return false;
 }

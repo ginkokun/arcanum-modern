@@ -115,8 +115,17 @@ bool modern_tutorial_skip_movie(const char* path)
 void modern_ui_gamepad_barrier(void) { }
 void modern_pad_init(ModernPadState* pad) { (void)pad; }
 void modern_pad_exit(ModernPadState* pad) { (void)pad; }
-bool modern_pad_event(ModernPadState* pad, const SDL_Event* event) { (void)pad; (void)event; return false; }
-void tig_message_set_movie_input(void (*observe)(void*, const SDL_Event*), void* context) { (void)observe; (void)context; }
+bool modern_pad_event(ModernPadState* pad, const SDL_Event* event)
+{
+    (void)pad;
+    (void)event;
+    return false;
+}
+void tig_message_set_movie_input(void (*observe)(void*, const SDL_Event*), void* context)
+{
+    (void)observe;
+    (void)context;
+}
 
 Uint32 modern_pad_movie_skip(ModernPadState* pad, bool focus)
 {

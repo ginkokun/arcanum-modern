@@ -1,7 +1,7 @@
+#include "ui/modern_media.h"
 #include "ui/modern_movie_worker.h"
 #include <SDL3/SDL.h>
 #include <tig/tig.h>
-#include "ui/modern_media.h"
 
 static MovieFile* movie_file_prepared;
 
@@ -16,7 +16,7 @@ bool movie_file_prepare(const char* path, int sound_track, uint64_t deadline)
         SDL_Log("Replacement movie refused: reason=preflight_busy");
         return false;
     }
-    const char* paths[MOVIE_CANDIDATE_COUNT] = {NULL, NULL, NULL, path};
+    const char* paths[MOVIE_CANDIDATE_COUNT] = { NULL, NULL, NULL, path };
     int width = 0, height = 0;
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
     _Static_assert(MOVIE_PRESET_COUNT == MODERN_MEDIA_MOVIE_PRESETS, "movie preset table mismatch");

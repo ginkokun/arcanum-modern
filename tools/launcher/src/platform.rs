@@ -102,7 +102,9 @@ pub fn run_game(root: &Path, args: &[String]) -> Result<()> {
     native::execute(root, game_command(root, args))
 }
 
-#[cfg(target_os = "linux")]
+// Linux uses this retry in production; the Unix-only HD environment unit
+// tests also exercise the pure command mutation on macOS, without spawning it.
+#[cfg(any(target_os = "linux", all(unix, test)))]
 pub(crate) use native::software;
 #[cfg(windows)]
 pub(crate) use native::open_url;

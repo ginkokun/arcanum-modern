@@ -37,7 +37,7 @@ modern = (ui / 'modern_ui.c').read_text(encoding='utf-8')
 shown = function('static bool classic_utf8_tail(const char* p)', classic) \
     + function('static const char* save_header_text(const char* field, size_t size)', modern)
 for field in ('pc_name', 'description'):
-    assert modern.count(f'save_header_text(save->{field},sizeof(save->{field}))') == 1
+    assert modern.count(f'save_header_text(save->{field}, sizeof(save->{field}))') == 1
     assert f'game_text(save->{field})' not in modern
 # The stored bytes choose the module, so reading them must not use the setting.
 assert 'encoding' not in reader.replace('another encoding', '').replace('whatever encoding', '')

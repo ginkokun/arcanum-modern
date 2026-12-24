@@ -350,7 +350,7 @@ static bool movie_decode(Movie* movie, AVCodecContext* decoder, const AVPacket* 
 static int movie_read(Movie* movie)
 {
     return movie->file ? movie_file_read(movie->file, movie->packet)
-        : av_read_frame(movie->format, movie->packet);
+                       : av_read_frame(movie->format, movie->packet);
 }
 
 // Sample held buttons before opening the file so a press during startup still counts.

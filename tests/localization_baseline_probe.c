@@ -1,6 +1,6 @@
 /* Standalone test: TIG file reads use stdio; no game, pack loader or VFS mount. */
-#include "game/mes.h"
 #include "game/dialog_presentation.h"
+#include "game/mes.h"
 #include <assert.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -51,7 +51,11 @@ static const char* current_mes_file_path = "mes\\probe.mes";
 static int mes_file_parse_line;
 static const mes_file_handle_t intgame_mes_file = 1;
 static char level[MAX_STRING];
-static const char* modern_ui_character_sheet_title(void) { assert(!"unused sheet title"); return ""; }
+static const char* modern_ui_character_sheet_title(void)
+{
+    assert(!"unused sheet title");
+    return "";
+}
 
 void mes_get_msg(mes_file_handle_t handle, MesFileEntry* entry)
 {

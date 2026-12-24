@@ -214,7 +214,7 @@ static int avcodec_receive_frame(AVCodecContext* c,AVFrame* f){
   return 0;
 }
 typedef struct {int n;} MovieFile;
-static bool movie_file_prepare(const char* path,int track,uint64_t deadline){return false;}
+static bool movie_file_prepare(const char* path, int track, uint64_t deadline) { return false; }
 static MovieFile* movie_file_take(void){return NULL;}
 static AVFormatContext* movie_file_format(MovieFile* f){return NULL;}
 static int movie_file_read(MovieFile* f,AVPacket* p){return AVERROR(EIO);}

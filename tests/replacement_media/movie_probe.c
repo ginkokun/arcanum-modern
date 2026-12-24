@@ -487,8 +487,17 @@ bool modern_tutorial_skip_movie(const char* path)
 }
 void modern_pad_init(ModernPadState* pad) { (void)pad; }
 void modern_pad_exit(ModernPadState* pad) { (void)pad; }
-bool modern_pad_event(ModernPadState* pad, const SDL_Event* event) { (void)pad; (void)event; return false; }
-void tig_message_set_movie_input(void (*observe)(void*, const SDL_Event*), void* context) { (void)observe; (void)context; }
+bool modern_pad_event(ModernPadState* pad, const SDL_Event* event)
+{
+    (void)pad;
+    (void)event;
+    return false;
+}
+void tig_message_set_movie_input(void (*observe)(void*, const SDL_Event*), void* context)
+{
+    (void)observe;
+    (void)context;
+}
 Uint32 modern_pad_movie_skip(ModernPadState* pad, bool focus)
 {
     (void)pad;
@@ -569,7 +578,10 @@ int tig_message_dequeue(TigMessage* message)
     return TIG_OK;
 }
 
-void gsound_lock(void) { if (!first_decision_us && decision_start) first_decision_us = (SDL_GetTicksNS() - decision_start) / 1000; }
+void gsound_lock(void)
+{
+    if (!first_decision_us && decision_start) first_decision_us = (SDL_GetTicksNS() - decision_start) / 1000;
+}
 void gsound_unlock(void) { }
 
 bool tig_file_extract(const char* filename, char* path)
@@ -607,7 +619,8 @@ static void log_message(void* data, int category, SDL_LogPriority priority, cons
     if (!strncmp(message, selection_prefix, sizeof(selection_prefix) - 1)) {
         int width, height, output_width, output_height;
         assert(SDL_sscanf(message, "Replacement movie: preset=%15s size=%dx%d output=%dx%d",
-            selected_preset, &width, &height, &output_width, &output_height) == 5);
+                   selected_preset, &width, &height, &output_width, &output_height)
+            == 5);
         assert(uploaded_width > 0 && uploaded_height > 0 && !fades);
         assert(width == uploaded_width && height == uploaded_height);
         assert(output_width == selected_output_width && output_height == selected_output_height);

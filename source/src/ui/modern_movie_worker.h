@@ -10,7 +10,8 @@ typedef enum MovieFileState {
 
 // Main thread only: start at most one worker. Poll until terminal; never touch
 // an abandoned file again. DONE transfers ownership even if unusable.
-enum { MOVIE_PRESET_COUNT = 3, MOVIE_CANDIDATE_COUNT = 4 };
+enum { MOVIE_PRESET_COUNT = 3,
+    MOVIE_CANDIDATE_COUNT = 4 };
 // Candidate names are in ascending preset order, then loose. NULL means absent.
 MovieFile* movie_file_start_candidates(const char* const paths[MOVIE_CANDIDATE_COUNT],
     int sound_track, int64_t texture_limit, int output_width, int output_height);
