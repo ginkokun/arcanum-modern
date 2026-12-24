@@ -1458,6 +1458,9 @@ bool tig_video_window_create(TigInitInfo* init_info)
         return false;
     }
 
+    const char* actual_renderer_name = SDL_GetRendererName(renderer);
+    fprintf(stderr, "ARC_RENDERER name=%s\n", actual_renderer_name != NULL ? actual_renderer_name : "unknown");
+
     SDL_PropertiesID renderer_props = SDL_GetRendererProperties(renderer);
     const char* driver_name = SDL_GetStringProperty(renderer_props, SDL_PROP_RENDERER_NAME_STRING, "");
     tig_debug_printf("TIG Video: Using '%s' driver\n", driver_name);
