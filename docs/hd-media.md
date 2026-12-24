@@ -64,6 +64,7 @@ stay.
 | `hd-media/complete` | Presets that were complete once; `cancel` keeps their movies |
 | `hd-media/<sha256>.part` | Partial downloads |
 | `hd-media/partials` | Partial downloads the helper started; others are never touched |
+| `hd-media/catalogue` | The signed source list that was accepted last, for all components |
 | `hd-media/progress` | `stage preset done total` in bytes |
 | `hd-media/helper.log` | Outcomes and errors, limited to two 64 KiB files |
 | `hd-media/{portraits,slides,worldmap}/` | Independently owned state for each picture component: the same manifest, installed, wanted, complete, partials, pending notes, part and removal files, never movie state |
@@ -251,10 +252,70 @@ manifest hash. Missing component means not offered. Example structure
 }}
 ```
 
-Changing a list requires a new immutable base/pin and build. Keep the existing
-movie base and pin for the legacy helper; do not put picture presets in it.
-No list or media is published by this code change. The future signed catalogue
-is a separate change.
+Changing the compiled list requires a new immutable base/pin and build. Keep the
+existing movie base and pin for the legacy helper; do not put picture presets in it.
+
+### The signed catalogue
+
+A signed catalogue takes the place of the compiled list, so that the project can
+change sources and versions, go back to an earlier version or stop a component
+without a new build. `tools/hd-media/catalogue.json` names whom a build trusts:
+the public keys, the addresses of the catalogue (copies at different providers)
+and the origins that a catalogue may name. **It is empty in this repository**, so
+an ordinary build asks nobody and uses the compiled list as before.
+
+The file is an Ed25519 signature in 128 hexadecimal digits, a line feed, and then
+the signed bytes, at most 64 KiB in all. Before them, the text
+`Arcanum Renaissance HD source catalogue` and a line feed are signed too, but not sent.
+
+```json
+{"format": 1, "revision": 3, "expires": 1830000000,
+ "sources": {"format": 2, "components": {"movies": ["…as in the compiled list…"]}}}
+```
+
+- **When:** `status --refresh` and `install` ask all addresses at once, without
+  following redirects, and take the highest revision. Nothing else asks.
+- **Refused as a whole:** a wrong signature, an unknown format or field, an expired
+  catalogue, an origin that is not approved, mirrors that pin different lists, a
+  lower revision than the one kept or compiled in, and other content under the same
+  revision. The one in force stays, and `helper.log` says why.
+- **Kept:** the accepted file replaces the earlier one under the lock, by a rename
+  after a flush. `install` stops if it cannot be kept, since an older one could
+  then be accepted later. It is checked again at each use.
+- **Going back** is a higher revision that points to the earlier, unchanged base and
+  pin. Like every other version it is only offered: the player starts the change.
+- **Stopping:** a component without a source in the catalogue is not downloaded from
+  anywhere, also not from the compiled list. Installed files, agreements and partial
+  files stay. `status --refresh` then reports `none`.
+- **Without a connection** the kept catalogue counts until it expires. After that, or
+  if the kept file is damaged, nothing is downloaded until a good one arrives; the
+  compiled list does not step in, because it may be what the project has stopped.
+  Installed files play in any case. A computer whose clock is far ahead has no downloads.
+- **The compiled list** counts while no catalogue has been kept, and in a build whose
+  `catalogue.json` has a higher `revision` than the kept one. Set that number to the
+  revision that the compiled list corresponds to.
+
+An unknown component or field refuses the whole catalogue, so a later format needs an
+address of its own; earlier builds keep the one they know. A trial source
+(`--source`, `ARCANUM_HD_MEDIA_SOURCE`) ignores the catalogue.
+
+Sign with OpenSSL 3, away from this repository. The private key belongs neither in
+Git nor in the Worker or launcher, and it is not the Worker's session key:
+
+```sh
+openssl genpkey -algorithm ed25519 -out /private/place/key.pem
+python3 tools/sign-hd-catalogue.py --key /private/place/key.pem --public
+python3 tools/sign-hd-catalogue.py --key /private/place/key.pem --revision 3 --days 90 \
+  --sources movies-v1.json --output catalogue
+```
+
+A private trial of the whole path needs a build of its own, which alone may use HTTP
+on localhost. It trusts the file named when it is built; there is no such choice when it
+runs. No release does this:
+
+```sh
+HD_MEDIA_STAGE_TRUST=/absolute/stage.json cargo build --locked --release -p hd-media-helper --features stage
+```
 
 A source with `"access": "session"` is the project's delivery service. Its base
 ends in the version, `https://example.org/v1/packs/VERSION/`. The helper asks
@@ -318,4 +379,4 @@ python3 -B tests/hd_files/component_compat.py NEW_HELPER LEGACY_HELPER
 python3 -B tests/hd_files/component_volume.py NEW_HELPER
 ```
 
-No real game, assets, remote sources, signing or release is needed.
+No real game, assets, remote sources or release is needed.

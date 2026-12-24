@@ -20,6 +20,11 @@ fn sha(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
 }
 
+/// These sources and no catalogue.
+fn fixed(sources: &[crate::source::Source]) -> crate::catalogue::Origin {
+    crate::catalogue::Origin::with(sources.to_vec(), Component::Movies, None)
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     game: PathBuf,
@@ -1498,7 +1503,7 @@ fn picture_download_resumes_mid_file_on_another_mirror() {
     store.retry = std::time::Duration::ZERO;
     let _lock = store.lock().unwrap().unwrap();
     let args = ["install", "--component", "slides", "--preset", "slides", "--game", fixture.game.to_str().unwrap()];
-    assert_eq!(crate::install(&store, &sources, &Args::parse(args.map(String::from).into_iter()).unwrap().unwrap()).unwrap(), 0);
+    assert_eq!(crate::install(&store, &fixed(&sources), &Args::parse(args.map(String::from).into_iter()).unwrap().unwrap()).unwrap(), 0);
     assert!(first.lock().unwrap().requests.iter().any(|(path, offset)| path == "slides/arcanum-one.png" && *offset == Some(3000)));
     assert!(second.lock().unwrap().requests.iter().any(|(path, offset)| path == "slides/arcanum-one.png" && *offset == Some(3000)));
     assert_eq!(fs::read(fixture.at("hd-slides/arcanum-one.png")).unwrap(), picture("arcanum-one.png"));
@@ -1589,13 +1594,13 @@ fn status_shows_fresh_list_but_install_cannot_discard_partial_without_caching_it
     let sources = [crate::source::Source::Folder(source)];
     let status_args = Args::parse(["status", "--refresh", "--component", "slides", "--game", fixture.game.to_str().unwrap()].map(String::from).into_iter()).unwrap().unwrap();
     crate::store::FAIL_NOTE.set(Some((0, true)));
-    let report = crate::status(&store, &sources, &status_args);
+    let report = crate::status(&store, &fixed(&sources), &status_args);
     crate::store::FAIL_NOTE.set(None);
     assert!(report.unwrap().starts_with("source ready"));
     assert_eq!(component_tree(&state), before);
     let install_args = Args::parse(["install", "--component", "slides", "--game", fixture.game.to_str().unwrap()].map(String::from).into_iter()).unwrap().unwrap();
     crate::store::FAIL_NOTE.set(Some((1, true))); // consent note succeeds, new list does not
-    let result = crate::install(&store, &sources, &install_args);
+    let result = crate::install(&store, &fixed(&sources), &install_args);
     crate::store::FAIL_NOTE.set(None);
     assert!(result.is_err());
     assert_eq!(component_tree(&state), before);
@@ -1641,7 +1646,7 @@ fn changed_volume_after_download_cannot_inherit_earlier_drive_proof() {
     let _lock = store.lock().unwrap().unwrap();
     let args = ["install", "--component", "slides", "--preset", "slides", "--game", fixture.game.to_str().unwrap()];
     store.after_fetch.set(Some(Box::new(|| crate::folder::DIFFERENT_VOLUME.set(Some("modern-ui/hd-slides")))));
-    let result = crate::install(&store, &[crate::source::Source::Folder(source)], &Args::parse(args.map(String::from).into_iter()).unwrap().unwrap());
+    let result = crate::install(&store, &fixed(&[crate::source::Source::Folder(source)]), &Args::parse(args.map(String::from).into_iter()).unwrap().unwrap());
     crate::folder::DIFFERENT_VOLUME.set(None);
     assert_eq!(crate::exit_code(&result.unwrap_err()), crate::UNSAFE_DRIVE);
     assert!(!fixture.at("hd-slides/arcanum-one.png").exists());
@@ -2208,7 +2213,7 @@ fn an_unknown_file_holds_up_one_movie_only() {
             let args = ["status", "--json", "--game", f.game.to_str().unwrap()].map(String::from);
             let args = Args::parse(args.into_iter()).unwrap().unwrap();
             let store = crate::store::Store::new(&f.game).unwrap();
-            assert!(crate::status(&store, &[], &args).unwrap().contains("800/a.bik"), "{case}");
+            assert!(crate::status(&store, &fixed(&[]), &args).unwrap().contains("800/a.bik"), "{case}");
             assert!(fs::read_to_string(f.at("hd-media/helper.log")).unwrap().contains("a.bik"), "{case}");
             if removes {
                 let ours = other.len() + if update { older.len() } else { 0 };
@@ -2305,7 +2310,7 @@ fn a_note_counts_also_when_the_list_has_lost_its_preset() {
             let args = ["status", "--json", "--game", f.game.to_str().unwrap()].map(String::from);
             let args = Args::parse(args.into_iter()).unwrap().unwrap();
             let store = crate::store::Store::new(&f.game).unwrap();
-            assert!(crate::status(&store, &[], &args).unwrap().contains("800/a.bik"));
+            assert!(crate::status(&store, &fixed(&[]), &args).unwrap().contains("800/a.bik"));
         }
         // Once it is away, the older movie returns, also without a source.
         fs::remove_file(&place).unwrap();
@@ -2340,12 +2345,12 @@ fn an_unfinished_move_ends_without_any_source() {
             let place = f.at("hd-movies/800/a.bik");
             let aside = f.at("hd-media/800-a.bik.updating");
             // The unknown file is still there.
-            assert_eq!(crate::install(&store, &[], &args).unwrap(), UNAVAILABLE, "{case}");
+            assert_eq!(crate::install(&store, &fixed(&[]), &args).unwrap(), UNAVAILABLE, "{case}");
             assert_eq!(fs::read(&place).unwrap(), b"the player's own movie", "{case}");
             assert!(fs::read(&aside).unwrap() == older && store.unfinished("800"), "{case}");
             assert_eq!(store.wanted(), queue, "{case}");
             fs::remove_file(&place).unwrap();
-            assert_eq!(crate::install(&store, &[], &args).unwrap(), UNAVAILABLE, "{case}");
+            assert_eq!(crate::install(&store, &fixed(&[]), &args).unwrap(), UNAVAILABLE, "{case}");
             assert!(fs::read(&place).ok().as_ref() == Some(&older), "not restored: {case}");
             assert!(!aside.exists() && !store.unfinished("800"), "{case}");
             assert_eq!(store.wanted(), queue, "{case}");

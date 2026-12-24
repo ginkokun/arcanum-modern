@@ -3,6 +3,7 @@
 // The game has no console on Windows; without this each start would flash one.
 // Redirected output still works.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+mod catalogue;
 mod folder;
 mod manifest;
 mod platform;
@@ -12,8 +13,11 @@ mod store;
 mod tests;
 #[cfg(test)]
 mod interruptions;
+#[cfg(test)]
+mod catalogues;
 
 use anyhow::{bail, ensure, Context, Result};
+use catalogue::Origin;
 use manifest::{Component, Manifest};
 use source::Source;
 use std::io::Read;
@@ -153,26 +157,36 @@ fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Co
     Ok(None)
 }
 
-fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
+fn status(store: &Store, origin: &Origin, args: &Args) -> Result<String> {
+    let mut source = match (origin.possible(), args.refresh) {
+        (false, _) => "none",
+        (_, true) => "offline",
+        _ => "cached",
+    };
     // A refresh may replace the cached list. Use the same nonblocking lock
     // as install/cancel so the queue and cache cannot change under its check.
     let fresh = if args.refresh {
         if let Some(_lock) = store.lock()? {
             store.validate_namespace()?;
             store.validate_volumes()?;
-            fetch_manifest(store, sources, 4, args.component, false)?
+            match origin.ask(store, Duration::from_secs(3), false)? {
+                // The project offers nothing now. The next refresh asks again.
+                Some(sources) if sources.is_empty() => {
+                    source = "none";
+                    None
+                }
+                Some(sources) => fetch_manifest(store, &sources, 4, args.component, false)?,
+                None => None,
+            }
         } else {
             None
         }
     } else {
         None
     };
-    let source = match (&fresh, sources.is_empty(), args.refresh) {
-        (_, true, _) => "none",
-        (Some(_), ..) => "ready",
-        (None, _, true) => "offline",
-        _ => "cached",
-    };
+    if fresh.is_some() {
+        source = "ready";
+    }
     let manifest = fresh.map(|(_, manifest)| manifest).or_else(|| store.cached());
     let presets = store.presets(manifest.as_ref());
     let problems: Vec<_> = args.component.presets().iter().flat_map(|p| store.problems(p)).collect();
@@ -208,7 +222,7 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
     Ok(text)
 }
 
-fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
+fn install(store: &Store, origin: &Origin, args: &Args) -> Result<u8> {
     let mut wanted = store.wanted();
     // The newest request goes first; it is the one for the current screen.
     wanted.retain(|p| !args.presets.contains(p));
@@ -218,10 +232,14 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     if wanted.is_empty() && !unfinished() {
         return Ok(0);
     }
-    if !sources.is_empty() {
+    let agree = || {
         // Before anything is agreed to, given up or downloaded.
         store.check_drive()?;
-        store.want(&wanted)?;
+        store.want(&wanted)
+    };
+    let known = origin.known(store)?.is_some_and(|s| !s.is_empty());
+    if known {
+        agree()?;
     }
     // Before the source is asked, so that the movie is back without one too.
     for preset in args.component.presets().iter().copied() {
@@ -233,15 +251,19 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
         }
         store.problems(preset).into_iter().for_each(|p| store.log(p));
     }
-    if sources.is_empty() {
-        store.log("no source is configured");
-        return Ok(UNAVAILABLE);
-    }
-    if wanted.is_empty() {
+    if wanted.is_empty() && origin.possible() {
         return Ok(if unfinished() { FAILED } else { 0 });
     }
+    let sources = origin.ask(store, Duration::from_secs(15), true)?.unwrap_or_default();
+    if sources.is_empty() {
+        store.log("no source is offered");
+        return Ok(UNAVAILABLE);
+    }
+    if !known {
+        agree()?;
+    }
     store.progress("check", "-", 0, 0);
-    let Some((manifest_bytes, manifest)) = fetch_manifest(store, sources, 15, args.component, true)? else {
+    let Some((manifest_bytes, manifest)) = fetch_manifest(store, &sources, 15, args.component, true)? else {
         return Ok(UNAVAILABLE);
     };
     let listed = |p: &&str| manifest.of(p).next().is_some();
@@ -287,7 +309,7 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     store.want(&[&wanted[..], &held].concat())?;
     while let Some(preset) = wanted.first().copied() {
         store.verify_cached_bytes(&manifest_bytes)?;
-        let result = store.install(sources, &manifest, preset);
+        let result = store.install(&sources, &manifest, preset);
         // Damaged at the source: asking again is the player's choice, or every
         // start would download it once more.
         let damaged = match result {
@@ -336,10 +358,13 @@ pub fn run(args: &Args) -> Result<u8> {
         .source
         .clone()
         .or_else(|| (args.component == Component::Movies).then(|| std::env::var(source::OVERRIDE).ok()).flatten());
-    let sources = source::configured(chosen.as_deref(), args.component)?;
+    run_with(args, &store, &Origin::new(chosen.as_deref(), args.component)?)
+}
+
+fn run_with(args: &Args, store: &Store, origin: &Origin) -> Result<u8> {
     if args.command == "status" {
         store.validate_namespace()?;
-        print!("{}", status(&store, &sources, args)?);
+        print!("{}", status(store, origin, args)?);
         return Ok(0);
     }
     let Some(_lock) = store.lock()? else {
@@ -367,7 +392,7 @@ pub fn run(args: &Args) -> Result<u8> {
         }
         return Ok(0);
     }
-    let code = install(&store, &sources, args).unwrap_or_else(|e| {
+    let code = install(store, origin, args).unwrap_or_else(|e| {
         store.log(format!("install: {e:#}"));
         exit_code(&e)
     });

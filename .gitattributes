@@ -2,6 +2,8 @@
 *.py text eol=lf
 *.rs text eol=lf
 Cargo.lock text eol=lf
+# Signed bytes.
+tools/hd-media/testdata/catalogue -text
 *.bat text eol=crlf
 # Housing templates verify these authoring files by their exact SHA-256 bytes.
 resources/house/scene/*.mes text eol=lf

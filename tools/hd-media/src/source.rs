@@ -1,5 +1,6 @@
 //! Where files come from: a local folder, a loopback server, or a pinned HTTPS
 //! base from the project's list. The manifest checks every byte in all cases.
+use crate::catalogue::Trust;
 use crate::manifest::{digest, Component, Item, Manifest, MANIFEST, MANIFEST_LIMIT};
 use crate::store::Stop;
 use anyhow::{bail, ensure, Context, Result};
@@ -8,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use url::{Host, Url};
 
@@ -27,7 +28,7 @@ struct Entry {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct List {
+pub struct List {
     format: u32,
     components: Components,
 }
@@ -45,11 +46,12 @@ struct Components {
     worldmap: Vec<Entry>,
 }
 
+#[derive(Clone)]
 pub enum Source {
     Folder(PathBuf),
-    Server { base: Url, pin: Option<String> },
+    Server { base: Url, pin: Option<String>, redirects: u32 },
     /// The project's delivery service: one short session, then parts by name.
-    Service { base: Url, pin: Option<String>, token: Mutex<Option<String>> },
+    Service { base: Url, pin: Option<String>, token: Arc<Mutex<Option<String>>> },
 }
 
 const SERVICE: &str = "session+";
@@ -90,7 +92,7 @@ pub struct Body {
     pub reader: Box<dyn Read>,
 }
 
-fn loopback(url: &Url) -> bool {
+pub fn loopback(url: &Url) -> bool {
     match url.host() {
         Some(Host::Domain(name)) => name == "localhost",
         Some(Host::Ipv4(ip)) => ip.is_loopback(),
@@ -116,7 +118,7 @@ fn base_url(text: &str) -> Result<Url> {
 pub fn local(text: &str) -> Result<Source> {
     if let Some(address) = text.strip_prefix(SERVICE) {
         return match local(address)? {
-            Source::Server { base, pin } => Ok(Source::Service { base, pin, token: Mutex::default() }),
+            Source::Server { base, pin, .. } => Ok(Source::Service { base, pin, token: Arc::default() }),
             _ => bail!("a session needs a localhost address"),
         };
     }
@@ -126,42 +128,57 @@ pub fn local(text: &str) -> Result<Source> {
             loopback(&base),
             "a local source is a folder or a localhost address"
         );
-        return Ok(Source::Server { base, pin: None });
+        return Ok(Source::Server { base, pin: None, redirects: 0 });
     }
     let path = PathBuf::from(text);
     ensure!(path.is_absolute(), "a source folder needs an absolute path");
     Ok(Source::Folder(path))
 }
 
-fn mirrors(entries: Vec<Entry>) -> Result<Vec<Source>> {
+/// A signed catalogue may name only the origins that this build approves, and is
+/// not led elsewhere by them.
+fn mirrors(entries: &[Entry], trust: Option<&Trust>) -> Result<Vec<Source>> {
     let pin = entries.first().map(|e| e.manifest_sha256.clone());
-    entries.into_iter().map(|entry| {
+    entries.iter().map(|entry| {
         let base = base_url(&entry.base)?;
-        ensure!(base.scheme() == "https", "listed sources use HTTPS");
+        match trust {
+            Some(trust) => trust.approve(&base)?,
+            None => ensure!(base.scheme() == "https", "listed sources use HTTPS"),
+        }
         ensure!(digest(&entry.manifest_sha256), "listed sources pin a manifest");
         ensure!(Some(&entry.manifest_sha256) == pin.as_ref(), "component mirrors must pin the same manifest");
-        let pin = Some(entry.manifest_sha256);
+        let pin = Some(entry.manifest_sha256.clone());
         match entry.access.as_deref() {
-            None => Ok(Source::Server { base, pin }),
-            Some("session") => Ok(Source::Service { base, pin, token: Mutex::default() }),
+            None => Ok(Source::Server { base, pin, redirects: if trust.is_some() { 0 } else { 5 } }),
+            Some("session") => Ok(Source::Service { base, pin, token: Arc::default() }),
             Some(other) => bail!("unknown access: {other:?}"),
         }
     }).collect()
 }
 
-fn listed(data: &[u8], component: Component) -> Result<Vec<Source>> {
+impl List {
+    pub fn of(&self, component: Component, trust: Option<&Trust>) -> Result<Vec<Source>> {
+        let entries = match component {
+            Component::Movies => &self.components.movies,
+            Component::Portraits => &self.components.portraits,
+            Component::Slides => &self.components.slides,
+            Component::Worldmap => &self.components.worldmap,
+        };
+        mirrors(entries, trust)
+    }
+
+    /// One bad entry refuses the whole list, whichever component it is for.
+    pub fn check(&self, trust: Option<&Trust>) -> Result<()> {
+        ensure!(self.format == 2, "unsupported source list");
+        let all = [Component::Movies, Component::Portraits, Component::Slides, Component::Worldmap];
+        all.into_iter().try_for_each(|c| self.of(c, trust).map(drop))
+    }
+}
+
+pub fn listed(data: &[u8], component: Component) -> Result<Vec<Source>> {
     let list: List = serde_json::from_slice(data)?;
-    ensure!(list.format == 2, "unsupported source list");
-    let movies = mirrors(list.components.movies)?;
-    let portraits = mirrors(list.components.portraits)?;
-    let slides = mirrors(list.components.slides)?;
-    let worldmap = mirrors(list.components.worldmap)?;
-    Ok(match component {
-        Component::Movies => movies,
-        Component::Portraits => portraits,
-        Component::Slides => slides,
-        Component::Worldmap => worldmap,
-    })
+    list.check(None)?;
+    list.of(component, None)
 }
 
 pub fn configured(chosen: Option<&str>, component: Component) -> Result<Vec<Source>> {
@@ -171,7 +188,7 @@ pub fn configured(chosen: Option<&str>, component: Component) -> Result<Vec<Sour
     }
 }
 
-fn agent(base: &Url, redirects: u32, timeout: Duration) -> ureq::Agent {
+pub fn agent(base: &Url, redirects: u32, timeout: Duration) -> ureq::Agent {
     let local = loopback(base);
     let mut builder = ureq::AgentBuilder::new()
         .https_only(!local)
@@ -347,8 +364,8 @@ impl Source {
                     reader: Box::new(file),
                 })
             }
-            Source::Server { base, .. } => {
-                let mut request = agent(base, 5, timeout).get(base.join(name)?.as_str());
+            Source::Server { base, redirects, .. } => {
+                let mut request = agent(base, *redirects, timeout).get(base.join(name)?.as_str());
                 if offset > 0 {
                     request = request.set("Range", &format!("bytes={offset}-"));
                 }

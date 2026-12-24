@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 const MOVIES: &str = "modern-ui/hd-movies";
 const STATE: &str = "modern-ui/hd-media";
 const MAPS: &str = "modern-ui/local-maps";
+const CATALOGUE: &str = "catalogue";
 const MARGIN: u64 = 64 << 20;
 const ATTEMPTS: u32 = 5;
 const LOG_LIMIT: u64 = 64 << 10;
@@ -433,6 +434,29 @@ impl Store {
 
     pub fn cached(&self) -> Option<Manifest> {
         Manifest::parse(&fs::read(self.state.join("manifest.json")).ok()?).ok().filter(|m| self.component.check(m).is_ok())
+    }
+
+    /// The signed source list that was accepted last. All components share it.
+    pub fn catalogue(&self) -> Result<Option<Vec<u8>>> {
+        let file = match File::open(self.shared.join(CATALOGUE)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            file => file?,
+        };
+        let mut data = Vec::new();
+        file.take(crate::catalogue::LIMIT + 1).read_to_end(&mut data)?;
+        Ok(Some(data))
+    }
+
+    /// Under the lock. The earlier one stays until the new one is complete.
+    pub fn keep_catalogue(&self, data: &[u8]) -> Result<()> {
+        self.step();
+        #[cfg(test)]
+        crate::folder::countdown(&FAIL_NOTE)?;
+        self.replace(&self.shared, CATALOGUE, data, true)?;
+        // Some network drives cannot do this for a folder.
+        #[cfg(unix)]
+        let _ = File::open(&self.shared).and_then(|folder| flush(&folder));
+        Ok(())
     }
 
     pub fn cache(&self, data: &[u8]) -> Result<()> {
