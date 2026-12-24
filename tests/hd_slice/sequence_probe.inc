@@ -53,10 +53,48 @@ static int sequence_budget(const char* mode)
         hd_groups_configure(&pack, 1, 1000000, 1000000, 1024);
         tig_art_id_t id;
         CHECK(!tig_art_scenery_id_create(0, 0, 0, 0, 0, &id));
-        HdGroup* good = tig_art_hd_begin(id, 0);
-        if (!strcmp(mode, "source-changed")) {
-            CHECK(!good && hd_live_failed()); /* not a sequence miss */
+        if (!strcmp(mode, "source-changed") || !strcmp(mode, "source-short")) {
+            /* The empty-file case reaches the verified source boundary
+             * directly; the ART loader may substitute a Classic placeholder. */
+            if (!strcmp(mode, "source-short")) {
+                TigFile* stream = tig_file_fopen("art\\part0.art", "rb");
+                HdStamp stamp;
+                CHECK(stream && hd_file_stamp(stream, stamp));
+                tig_file_fclose(stream);
+                size_t wait = 0;
+                unsigned before = hashes;
+                CHECK(!hd_source_prepare("art\\part0.art", stamp, 0, &wait) && !wait && !hd_live_failed() && hashes == before + 1);
+                CHECK(!hd_source_prepare("art\\part0.art", stamp, 1, &wait) && !wait && !hd_live_failed() && hashes == before + 1);
+                /* Restoring the matching synthetic source does not clear
+                 * its refusal until the next configuration/toggle. */
+                FILE* original = fopen("art/part1.art", "rb");
+                FILE* restored = fopen("art/part0.art", "wb");
+                unsigned char data[4096];
+                CHECK(original && restored);
+                size_t bytes = fread(data, 1, sizeof(data), original);
+                CHECK(bytes > 132 && feof(original) && !ferror(original));
+                CHECK(fwrite(data, 1, bytes, restored) == bytes && !fclose(restored) && !fclose(original));
+                stream = tig_file_fopen("art\\part0.art", "rb");
+                CHECK(stream && hd_file_stamp(stream, stamp));
+                tig_file_fclose(stream);
+                CHECK(!hd_source_prepare("art\\part0.art", stamp, 0, &wait) && !wait && !hd_live_failed() && hashes == before + 1);
+                hd_groups_configure(&pack, 1, 1000000, 1000000, 1024);
+                HdGroup* recovered = tig_art_hd_begin(id, 0);
+                CHECK(recovered && hd_group_frame(recovered, 0, 0) && !hd_live_failed());
+                hd_group_release(recovered);
+            } else {
+                CHECK(!tig_art_hd_begin(id, 0) && !hd_live_failed());
+                unsigned before = hashes;
+                CHECK(!tig_art_hd_begin(id, 1));
+                tig_art_flush(); /* a new ART cache entry must not re-hash */
+                CHECK(!tig_art_hd_begin(id, 0) && !hd_live_failed() && hashes == before);
+            }
+            CHECK(!tig_art_scenery_id_create(1, 0, 0, 0, 0, &id));
+            HdGroup* good = tig_art_hd_begin(id, 0);
+            CHECK(good && hd_group_frame(good, 0, 0) && !hd_live_failed());
+            hd_group_release(good);
         } else {
+            HdGroup* good = tig_art_hd_begin(id, 0);
             CHECK(good && hd_group_frame(good, 0, 0) && !hd_live_failed());
             hd_group_release(good);
             size_t one_sequence = hd_live_bytes();
@@ -85,7 +123,7 @@ static int sequence_budget(const char* mode)
 static int sequence_probe(const char* mode)
 {
     if (!strcmp(mode, "budget") || !strcmp(mode, "source-changed")
-        || !strcmp(mode, "pinned-oversize")) return sequence_budget(mode);
+        || !strcmp(mode, "source-short") || !strcmp(mode, "pinned-oversize")) return sequence_budget(mode);
     bool saturated = !strcmp(mode, "saturated");
     bool pins = !strcmp(mode, "pins") || saturated;
     bool full = !strcmp(mode, "both") || pins;

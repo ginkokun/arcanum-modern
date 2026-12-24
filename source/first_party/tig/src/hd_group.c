@@ -44,6 +44,24 @@ static uint32_t resource_id(const char* path)
     return 0;
 }
 
+/* One bit per validated v1 resource row (at most 64 * 100000).
+ * Only the active rows are cleared at a configuration boundary. This memo
+ * is not bounded by the diagnostic log or dependent on an allocation. */
+#define SOURCE_MISMATCH_ROWS (64u * 100000u)
+static uint8_t source_mismatches[(SOURCE_MISMATCH_ROWS + 7) / 8];
+
+static bool source_mismatched(uint32_t row)
+{
+    return row && (source_mismatches[(row - 1) / 8] & (1u << ((row - 1) % 8)));
+}
+
+static void remember_source_mismatch(uint32_t row, const char* path)
+{
+    if (!row || source_mismatched(row)) return;
+    source_mismatches[(row - 1) / 8] |= 1u << ((row - 1) % 8);
+    fprintf(stderr, "HD: original for %s (source_mismatch)\n", path);
+}
+
 static void sequence_original(const char* path, int palette, const char* reason)
 {
     if (palette < 0 || palette >= 4) return;
@@ -393,6 +411,10 @@ void hd_groups_configure(HdManifest* roots, size_t count, size_t resident, size_
     miss_log_full = false;
     tig_art_flush(); /* only the normal ART cache; action pins are independent */
     cfg.roots = roots; cfg.count = roots && count <= 64 ? count : 0; /* bounded, never truncate */
+    uint32_t rows = 0;
+    for (size_t i = 0; i < cfg.count; ++i)
+        rows += hd_manifest_row_count(&cfg.roots[i]);
+    memset(source_mismatches, 0, (rows + 7) / 8);
     const char *opt = SDL_getenv("ARC_HD_STATIC");
     scenery = cfg.count && opt && !strcmp(opt, "1");
     opt = SDL_getenv("ARC_HD_ACTOR");
@@ -450,7 +472,8 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
     *wait_bytes = 0;
     char path[TIG_MAX_PATH];
     if (!source_key(winner, path)) return NULL;
-    if (!declared_source(path, NULL)) return NULL;
+    uint32_t row = resource_id(path);
+    if (!row) return NULL;
     TigFile* stream = hd_verified_open(winner, stamp);
     if (!stream) {
         failed = true;
@@ -468,12 +491,18 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
         ++held->refs;
         return held;
     }
+    /* Do not hide an unverifiable open or changed live pin behind the memo.
+     * A previously mismatched, unpinned resource is not read again. */
+    if (source_mismatched(row)) {
+        tig_file_fclose(stream);
+        return NULL;
+    }
     HdStamp current;
     int n = tig_file_filelength(stream);
     uint8_t *bytes = NULL;
     HdSource *s = NULL;
-    if (n < 132) goto bad_source;
-    if ((size_t)n > cfg.stage || !(bytes = malloc(n))) {
+    if (n < 0) goto bad_source;
+    if ((size_t)n > cfg.stage || !(bytes = malloc(n ? (size_t)n : 1))) {
         sequence_original(path, palette, "source staging budget");
         goto done;
     }
@@ -482,7 +511,13 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
         || memcmp(stamp, current, sizeof(current))) goto bad_source;
     char sha[65];
     hash(sha, bytes, n);
-    if (!declared_source(path, sha)) goto bad_source;
+    if (!declared_source(path, sha)) {
+        remember_source_mismatch(row, path);
+        goto done;
+    }
+    /* A stable short file with a different digest is a mismatch too. A
+     * malformed file that actually matches the manifest remains invalid. */
+    if (n < 132) goto bad_source;
     /* Same LE32 wire fields as TIG art_read_header, before any mirror aliases. */
     int32_t h[9]; memcpy(h, bytes, sizeof(h));
     int rot=(h[0]&1)?1:8, count=h[8];
