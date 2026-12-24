@@ -1,4 +1,6 @@
 /* Fixture clock advances only at explicit steps. No game install, real window or system pointer. */
+#include "tig/bench_zoom.h"
+
 #include "game/anim_private.h"
 #include "game/sector.h"
 #include "tig/palette.h"

@@ -1,4 +1,5 @@
 #include "tig/art.h"
+#include "tig/bench_zoom.h"
 #ifdef ARC_HD_SLICE
 #include "art_palette_guard.h"
 #include "hd_group.h"
@@ -534,6 +535,7 @@ void tig_art_flush(void)
         return;
     }
 
+    bench_zoom_count(BZ_ART_FLUSHES, 1);
     for (index = 0; index < tig_art_cache_entries_length; index++) {
         tig_art_cache_entry_unload(index);
     }
@@ -5833,7 +5835,9 @@ static HdSource* art_hd_prepare(tig_art_id_t id, int* effective_palette, int* ow
     if (owner && hd_action_cached(owner, winner, hdr->hd_stamp, palette, &cached)) return cached;
     if (!hdr->hd_tried && (owner || !hdr->hd_wait_bytes[palette] || hd_source_room_ready(hdr->hd_wait_bytes[palette]))) {
         size_t wait_bytes = 0;
+        BENCH_ZOOM_CLOCK(check_start);
         hdr->hd = hd_source_prepare(winner, hdr->hd_stamp, palette, &wait_bytes);
+        bench_zoom_charge(BZ_LOAD, check_start);
         hdr->hd_wait_bytes[palette] = wait_bytes;
         hdr->hd_tried = !wait_bytes;
     }

@@ -212,6 +212,7 @@ jobs:
           python3 tools/bench/slice_accept_test.py
           python3 -B tests/bench_scenario/check.py build/linux-x64/arcanum-ce
           python3 -B tests/bench_scenario/test_f1_snapshot.py
+          python3 -B tests/test_bench_zoom.py
           python3 -B tests/bench_scenario/check_fixture.py build/linux-x64/arcanum-ce
           python3 -B tests/test_deck_fixture_build.py
       - name: Check asset-free route harnesses
@@ -231,6 +232,10 @@ jobs:
           sha256sum dist/ArcanumModern*.zip build/linux-x64/{CMakeCache.txt,arcanum-ce} > "$RUNNER_TEMP/regular.sha256"
           bash tools/deck/bench-package.sh
           sha256sum --check "$RUNNER_TEMP/regular.sha256"
+      - name: Pin the cost of one zoom step with a synthetic pack
+        run: |
+          cmake --build build/linux-x64-bench --target check-hd-group
+          python3 -B tests/hd_slice/zoom.py build/linux-x64-bench/first_party/tig/check-hd-group
       - name: Validate S5 bench package identity without a display
         run: |
           sha=$(git rev-parse HEAD)

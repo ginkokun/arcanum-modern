@@ -86,6 +86,7 @@
 #include "ui/tb_ui.h"
 #include "ui/wmap_ui.h"
 #include "ui/written_ui.h"
+#include <tig/bench_zoom.h>
 #include <tig/tig.h>
 
 #include "modern_glyphs.h"
@@ -3390,6 +3391,9 @@ static void world_zoom_sync(void)
         }
     }
     zoom_pending = false;
+#ifdef ARC_BENCH
+    bench_zoom_synced();
+#endif
 }
 static bool world_zoom_event(SDL_Event* event)
 {
@@ -3413,6 +3417,9 @@ static bool world_zoom_event(SDL_Event* event)
     world_zoom = next;
     zoom_failed_width = zoom_failed_height = 0;
     zoom_anchor_x=fmaxf(0,fminf(1,x));zoom_anchor_y=fmaxf(0,fminf(1,y));zoom_pending=true;
+#ifdef ARC_BENCH
+    bench_zoom_wheel(next);
+#endif
     return true;
 }
 

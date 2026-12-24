@@ -1,3 +1,5 @@
+#include <tig/bench_zoom.h>
+
 #include <tig/bench_trace.h>
 #include "game/modern_companions.h"
 #include "game/modern_background_rules.h"
@@ -935,6 +937,7 @@ bool gamelib_draw(void)
         draw_info.sectors = sectors;
         draw_info.rects = &gamelib_dirty_rects_head;
         bench_world(BW_DRAWN);
+        BENCH_ZOOM_CLOCK(redraw_start);
 #ifdef ARC_HD_SLICE
         if (switching) tig_video_hd_begin();
         else if (recovering)
@@ -944,6 +947,7 @@ bool gamelib_draw(void)
 #ifdef ARC_HD_SLICE
         if (redraw_world) tig_video_hd_redrawn();
 #endif
+        bench_zoom_redrawn(redraw_start);
         sector_list_destroy(sectors);
 
         node = gamelib_dirty_rects_head;

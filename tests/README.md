@@ -29,6 +29,7 @@ player installation. The existing per-platform CI jobs remain independent.
 | engine | `ENGINE_DIR` (build/linux-x64): check-gamepad, check-save-directory, check-name-input, check-classic-ref, check-ui-icon-cache (pinned SDL3), check-hd-files and renaissance-launcher-ui; `HD_MEDIA_HELPER` (target/release/hd-media-helper) |
 | hd | `HD_DIR` (build/hd, ARC_HD_SLICE=ON): check-classic-ref, check-hd-source, check-hd-manifest, check-hd-provenance, check-hd-group, check-ui-icon-cache (ASan/UBSan in `sanitize.sh`); `PLAN_DIR` (build/source-plan): WorldED arc-hd target including arc-hd.py and arc-hd-export.py. The synthetic visual-panel check builds its probes. |
 | bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref, check-bench-trace and first_party/tig/check-bench-x11 |
+| hd-bench | `HD_BENCH_DIR` (build/linux-x64-bench, both options ON): first_party/tig/check-hd-group |
 | worlded | `WORLDED_DIR` (build/worlded): WorldED with GUI and BUILD_TESTING enabled. Use its build directory containing the CLI and Qt test executables and arc-hd.py (HD case on Unix). |
 | package | `LINUX_ZIP` (dist/ArcanumModern-linux-x64.zip) with `LAUNCHER_TESTS` (build/launcher/launcher-tests-linux) and matching `LINUX_SOURCES_ZIP` (dist/ArcanumModern-dependency-sources-linux-x64.zip); `WINDOWS_ZIP` (dist/ArcanumModern-windows-x64.zip): portable package without game data, not the installer |
 | rust | Local Cargo and the locked workspace; optional real installation and download inputs unset |
@@ -42,6 +43,29 @@ Use the [Deck CI](../.github/workflows/deck-ci.yml) build recipes with separate
 output directories for the three engine configurations. The Windows installer
 test (`test-windows-setup.ps1`) is intentionally release-runner-only, never an
 installation step in this suite.
+
+## Zoom step attribution (MRV-928)
+
+In an `ARC_BENCH` build, `ARC_BENCH=1 ARC_BENCH_ZOOM=1` prints one line per
+logical world resize to stderr: `ARC_BENCH_ZOOM {json}`. Without the second
+variable nothing is printed and the frame trace is the same as before.
+
+- `end`: `presented` (the redrawn world was shown), `superseded` by the next
+  resize, `failed` (the size was refused) or `unfinished` at exit. Only
+  `presented` steps are for attribution. After 4096 steps one `suppressed`
+  line ends the output.
+- `wheels`: accepted wheel events of that frame; 0 means another cause, such
+  as the output size or a gamepad. `zoom_milli` is the zoom they asked for, times 1000.
+- `*_ns` positions use the clock of the frame trace. `window_ns`, `modules_ns`
+  and `redraw_ns` do not overlap. `pack_ns` (close and mount) and `load_ns`
+  (source checks and group loads) are inside them: do not add them.
+- `presents` counts the presents since the resize, `classic_presents` those
+  that showed Classic; `hd` and `reason` are the last publication.
+- `mounts`, `mount_failures`, `art_flushes`, `target_builds`, `source_checks`,
+  `group_loads` and `decoded_bytes` count the work since the resize.
+
+`tests/hd_slice/zoom.py` pins the counts with a synthetic pack. It does not
+measure a device, and its times are not evidence for one.
 
 ## In-engine S5 scenario (MRV-839)
 

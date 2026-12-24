@@ -12,6 +12,7 @@
 
 #include "tig/art.h"
 #include "tig/bench_trace.h"
+#include "tig/bench_zoom.h"
 #include "tig/color.h"
 #include "tig/core.h"
 #include "tig/debug.h"
@@ -406,6 +407,9 @@ int tig_video_flip(void)
     hd_recovery_presented(&next);
     if (!next.hd) hd_targets_classic_presented();
     published = next;
+    /* A deferred mount or a transient refusal still owes the step its HD frame. */
+    bench_zoom_present(published.hd, published.reason,
+        !tig_video_hd_resize_pending() && published.reason != HD_INCOMPLETE && published.reason != HD_REJECTED);
 #ifdef ARC_BENCH_SCENARIO_LINUX
     if (slide_overlay || tig_fade_state.enabled || (native_overlay && native_overlay != world_ui)
         || (cursor_overlay && cursor_overlay != world_cursor))
@@ -418,6 +422,8 @@ int tig_video_flip(void)
     hd_switched();
 #else
     BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer));
+    /* This build ignores a failed present; the frame trace row has its result. */
+    bench_zoom_present(false, 0, true);
 #endif
 
     return TIG_OK;

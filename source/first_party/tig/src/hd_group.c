@@ -1,5 +1,6 @@
 #include "hd_group.h"
 #include "tig/art.h"
+#include "tig/bench_zoom.h"
 #include "world_updates_codec.h"
 #include <png.h>
 #include <string.h>
@@ -56,13 +57,20 @@ static HdManifest active = {.root_fd=-1};
 bool hd_live_failed(void) { return failed; }
 size_t hd_live_bytes(void) { return cfg.used; }
 bool hd_live_pack(bool enable, int axis) {
+    BENCH_ZOOM_CLOCK(pack_start);
     ++epoch;
     failed = false;
     if (hd_groups_enabled()) hd_groups_configure(NULL,0,0,0,0);
     hd_manifest_close(&active);
     active = (HdManifest){.root_fd=-1};
-    if (!enable || !hd_manifest_active(&active, SDL_getenv("ARC_HD_STORE"))) return false;
+    if (!enable || !hd_manifest_active(&active, SDL_getenv("ARC_HD_STORE"))) {
+        bench_zoom_count(BZ_MOUNT_FAILURES, enable);
+        bench_zoom_charge(BZ_PACK, pack_start);
+        return false;
+    }
     hd_groups_configure(&active,1,128*MIB,64*MIB,axis);
+    bench_zoom_count(BZ_MOUNTS, 1);
+    bench_zoom_charge(BZ_PACK, pack_start);
     return true;
 }
 
@@ -467,6 +475,7 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
         || memcmp(stamp, current, sizeof(current))) goto bad_source;
     char sha[65];
     hash(sha, bytes, n);
+    bench_zoom_count(BZ_SOURCE_CHECKS, 1);
     if (!declared_source(path, sha)) goto bad_source;
     /* Same LE32 wire fields as TIG art_read_header, before any mirror aliases. */
     int32_t h[9]; memcpy(h, bytes, sizeof(h));
@@ -620,6 +629,7 @@ static bool image_ok(HdManifest *root, json_t *f, HdImage *out) {
     if (ok) hash(digest, bytes, n);
     ok = ok && !strcmp(digest, json_string_value(json_object_get(f, "image_sha256")))
         && decode_rgba(out, bytes, n, cfg.stage - n, cfg.axis, !out->rgba);
+    bench_zoom_count(BZ_DECODED_BYTES, ok ? (uint64_t)out->w * out->h * 4 : 0);
     free(bytes); fclose(fp);
     return ok;
 }
@@ -720,7 +730,10 @@ static HdGroup* load(HdManifest* root, HdSource* s, int palette, bool* retryable
         if (!image_ok(root, f, out)) goto miss;
         ++done;
     }
-    if (done == n) return g;
+    if (done == n) {
+        bench_zoom_count(BZ_GROUP_LOADS, 1);
+        return g;
+    }
 miss:
     hd_group_release(g);
     return NULL;
@@ -730,9 +743,11 @@ HdGroup *hd_group_pin(HdSource *s, int p) {
     if (!s || s->epoch != epoch || p < 0 || p >= 4) return NULL;
     if (!(s->tried & (1 << p))) {
         bool retryable = false;
+        BENCH_ZOOM_CLOCK(load_start);
         for (size_t i = 0; i < cfg.count && !s->groups[p]; ++i) {
             s->groups[p] = load(&cfg.roots[i], s, p, &retryable);
         }
+        bench_zoom_charge(BZ_LOAD, load_start);
         if (s->groups[p] || !retryable) s->tried |= 1 << p;
         /* retryable is set only when room_for/reserve refuses the candidate;
          * actual data/geometry refusals remain the ordinary sequence miss. */
