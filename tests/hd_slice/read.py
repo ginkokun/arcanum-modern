@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
         damaged("--manifest", bad[:60])
     write()
     for flaw, picture in {
-            "cut": good[:-20], "tail": good + b"\0", "CRC": good.replace(b"IDAT", b"IDAT", 1)[:-5] + b"\0" + good[-4:],
+            "cut": good[:-20], "tail": good + b"\0", "CRC": good[:-1] + bytes([good[-1] ^ 1]),
             "no sRGB": png(extra=()), "size": png(w=H, h=W), "not a PNG": b"x" * 200, "one byte": b"x",
             "pixels": good[:60] + bytes([good[60] ^ 255]) + good[61:]}.items():
         assert picture != good
@@ -90,10 +90,10 @@ with tempfile.TemporaryDirectory() as tmp:
     image.unlink()
     image.mkdir()
     damaged("--image", "folder")
-    assert run("--open", "images/a/unit.png") == "damage\n"  # refused by the open, before any read
+    assert run("--open", "images/a/unit.png") == "damage damage\n"  # refused by the open, before any read
     image.rmdir()
     os.mkfifo(image)
-    assert run("--open", "images/a/unit.png") == "damage\n"
+    assert run("--open", "images/a/unit.png") == "damage damage\n"
     image.unlink()
     write()
     twin = image.with_name("Unit.png")
@@ -105,9 +105,43 @@ with tempfile.TemporaryDirectory() as tmp:
     damaged("--manifest", "absent")
     (root / "kept").rename(document)
 
-    # The cap on libpng's memory belongs to the contract: never a shortage.
+    # A path no installer writes is not a shortage. The limit is 512 bytes.
+    assert run("--open") == run("--open", "images/A.png") == "damage damage\n"
+    assert run("--open", "manifest.json") == "ok damage\n"
+    longest = "images/" + "d" * 250 + "/" + "e" * 250 + ".png"
+    for path, wanted in ((longest, "ok ok\n"), (longest.replace("/d", "/dd"), "damage damage\n")):
+        assert len(path) == 512 + (path != longest)
+        root.joinpath(path).parent.mkdir()
+        root.joinpath(path).write_bytes(b"x")
+        assert run("--open", path) == wanted, len(path)
+
+    # A folder may hold 65536 names, "." and ".." included.
+    many = root / "many"
+    many.mkdir()
+    for n in range(65536 - 2):
+        many.joinpath(f"{n}").touch()
+    assert run("--open", "many/7") == "ok damage\n"
+    many.joinpath("one more").touch()
+    assert run("--open", "many/7") == "damage damage\n"
+
+    # The active file: 256 bytes, spaces included, and not one more.
+    slot = "c" * 64
+    root.joinpath(slot).mkdir()
+    root.joinpath(slot, "manifest.json").write_bytes(text)
+    for size, wanted in ((256, "active\n"), (257, "none\n")):
+        root.joinpath("active").write_text(json.dumps([slot]).ljust(size))
+        assert run("--active") == wanted, size
+
+    # The cap covers the file and libpng's memory together, and belongs to the
+    # contract: never a shortage. A chunk libpng skips costs only its own bytes.
     enough = int(run("--staging", 200000))
     assert len(good) < enough < 200000, enough
+    padded = png(extra=(chunk(b"sRGB", b"\0"), chunk(b"prVt", b"p" * 5000)))
+    write(padded)
+    cap = enough + len(padded) - len(good)
+    assert run("--image", cap).startswith("ok\n")
+    assert run("--image", cap - 1) == "damage\n\n"
+    write()
 
     # Every failing call under every errno, and every failed allocation, alone and from there on.
     # Each run also checks blocks and descriptors.

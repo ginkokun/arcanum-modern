@@ -1,7 +1,8 @@
 /* Runs the real store reads and says why one failed: ok, shortage or damage.
  *   --manifest ROOT         one v1 root
  *   --image ROOT [STAGING]  the first image of the first row, with its pixels
- *   --open ROOT PATH        only the open beneath the root
+ *   --open ROOT PATH        only the open: beneath the root, then as an image of a pack
+ *   --active STORE          the pack the store's active file names
  *   --staging ROOT BYTES    every staging cap up to BYTES: too small is damage
  *   --faults ROOT           fails every call with every errno, and every allocation
  *   --no-realloc ROOT       the installed JSON allocator has no realloc */
@@ -312,10 +313,20 @@ int main(int argc, char** argv)
     const char *mode = argv[1], *root = argv[2];
     if (!strcmp(mode, "--open")) {
         FILE* fp;
-        int fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        puts(name(hd_open_beneath_result(&fp, fd, argc == 4 ? argv[3] : "")));
+        HdManifest any = { .root_fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC) };
+        const char* path = argc == 4 ? argv[3] : "";
+        printf("%s ", name(hd_open_beneath_result(&fp, any.root_fd, path)));
         if (fp) fclose(fp);
-        close(fd);
+        puts(name(hd_manifest_open_image_result(&fp, &any, path)));
+        if (fp) fclose(fp);
+        close(any.root_fd);
+        return 0;
+    }
+    if (!strcmp(mode, "--active")) {
+        HdManifest any;
+        bool found = hd_manifest_active(&any, root);
+        puts(found ? "active" : "none");
+        if (found) hd_manifest_close(&any);
         return 0;
     }
     size_t staging = argc == 4 ? strtoull(argv[3], NULL, 10) : (size_t)1 << 20;

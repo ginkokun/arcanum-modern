@@ -15,8 +15,8 @@ typedef enum {
     HD_JSON_UNAVAILABLE, /* no guarded parse is possible until the process ends */
 } HdJsonResult;
 
-/* Call once, when the index is opened: records this thread as the owner. False
- * if the installed allocator cannot be guarded; that is final and logged once. */
+/* Call before a parse. The first call records this thread as the owner; the same
+ * thread may call again, and every reader of a document does. False if the installed allocator cannot be guarded; that is final and logged once. */
 bool hd_json_open(void);
 
 /* Parses exact bytes, refusing repeated members. *out is a document to release
