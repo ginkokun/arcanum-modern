@@ -1,6 +1,7 @@
 """Behavioral regressions for CE #128 and PRs #162/#163, using production C."""
 from pathlib import Path
 import os
+import shlex
 import subprocess
 import tempfile
 
@@ -43,9 +44,16 @@ static void tig_debug_printf(const char* text){(void)text;}
 static Cost* magictech_get_maintenance(int id){assert(id==1);return &maintenance[id];}
 static int stat_level_get(int64_t obj,int stat){(void)obj;(void)stat;return race;}
 static bool sub_450420(int64_t obj,int cost,int unused,int spell){assert(obj==7&&unused==0&&spell==1);charged=cost;return true;}
-''' + function('src/game/magictech.c','bool sub_450940(int mt_id)') + r'''
+#define MT_80 80
+#define obj_type_is_critter(t) ((t)==OBJ_TYPE_PC||(t)==OBJ_TYPE_NPC)
+#define COLLEGE_FROM_SPELL(s) ((s)/5)
+#define modern_campaign_combat() true
+static int mastery=-1;
+#define spell_mastery_get(a) mastery
+''' + function('src/game/magictech.c','int magictech_initial_cost(int64_t obj, int magictech, bool apply_mastery)') + function('src/game/magictech.c','bool magictech_can_charge_spell_fatigue(int64_t obj, int magictech)') + function('src/game/magictech.c','bool sub_450940(int mt_id)') + r'''
 int main(void){
  fields[OBJ_F_TYPE]=OBJ_TYPE_PC;assert(sub_450940(1000)&&charged==7);
+ mastery=0;assert(sub_450940(1000)&&charged==4);
  run.action=0;assert(sub_450940(1000)&&charged==3);
  race=RACE_DWARF;assert(sub_450940(1000)&&charged==6);
  magictech_cheat_mode=true;assert(sub_450940(1000)&&charged==2);
@@ -58,7 +66,7 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='ce-regression-') as folder:
     path=Path(folder)/'test'
     path.with_suffix('.c').write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra',
+    subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra',
         '-Wno-unused-function','-Wno-misleading-indentation','-fsanitize=undefined',
         '-fno-sanitize-recover=all',str(path.with_suffix('.c')),'-o',str(path)],check=True)
     subprocess.run([str(path)],check=True)

@@ -393,8 +393,8 @@ bool written_ui_mod_load(void)
     }
     written_ui_utf8 = game_text_encoding_is_utf8(game_text_select_encoding(env, configured));
 
-    // The existing book path retains its own load and encoding behavior.
-    mes_load(written_ui_mes_file_names[WRITTEN_MES_BOOK], &written_ui_mes_files[WRITTEN_MES_BOOK]);
+    // Book, note and other written UI handles are display-only views.
+    mes_load_display(written_ui_mes_file_names[WRITTEN_MES_BOOK], &written_ui_mes_files[WRITTEN_MES_BOOK]);
     modern_written_mes_files[WRITTEN_MES_BOOK] = MES_FILE_HANDLE_INVALID;
     for (index = WRITTEN_MES_NOTE; index < WRITTEN_MES_COUNT; index++) {
         mes_load_written_document(written_ui_mes_file_names[index], written_ui_utf8,

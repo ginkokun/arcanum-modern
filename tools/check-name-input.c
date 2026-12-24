@@ -7,7 +7,7 @@
 enum { MM_WINDOW_NEW_CHAR, MM_WINDOW_SAVE_GAME };
 typedef struct { bool editable; const char* name; } ModernCharacter;
 static int menu_type, description_tab;
-static bool name_replace, editable=true;
+static bool name_focused, name_replace, editable=true;
 static char character_name[24]="Adraenor", save_name[24]="Save";
 static int mainmenu_ui_window_type_get(void){return menu_type;}
 static bool modern_mainmenu_character(ModernCharacter* c,int tab)
@@ -16,23 +16,50 @@ static const char* modern_mainmenu_save_description(void){return save_name;}
 static void modern_mainmenu_name(const char* name){SDL_strlcpy(character_name,name,sizeof(character_name));}
 static void modern_mainmenu_save_description_set(const char* name){SDL_strlcpy(save_name,name,sizeof(save_name));}
 
+static SDL_Window* window;
+static bool input_active, start_allowed;
+static char last_event[128];
+static void modern_diagnostic_log_append(const char* path,const char* previous,const char* line)
+{
+    assert(!strcmp(path,"ArcanumModern/character-name.log"));
+    assert(!strcmp(previous,"ArcanumModern/character-name.previous.log"));
+    SDL_strlcpy(last_event,line,sizeof(last_event));
+}
+
 /* Text entry must work without an optional system encoding converter. */
+#define SDL_TextInputActive(w) (input_active)
+#define SDL_StartTextInput(w) (input_active=start_allowed)
 #define SDL_iconv_string(...) NULL
 #include "../source/src/ui/modern_name_input.inc"
 #undef SDL_iconv_string
+#undef SDL_StartTextInput
+#undef SDL_TextInputActive
 
 int main(void)
 {
     assert(game_encoding == GAME_TEXT_CP1252);
     assert(parse_game_encoding("unknown") == GAME_TEXT_CP1252);
-    name_replace=true;
-    menu_name_input("Alice",false);
+    menu_character_name_focus();
+    assert(!name_focused && strstr(last_event,"event=start_failed"));
+    start_allowed=true;
+    menu_character_name_focus();
+    assert(name_focused && input_active && name_replace && strstr(last_event,"event=focus"));
+    menu_character_name_focus();
+    assert(name_focused && input_active && name_replace && strstr(last_event,"event=refocus"));
+    menu_name_input("Ali",false);
+    assert(strstr(last_event,"event=text_accepted") && !strstr(last_event,"Ali"));
+    menu_character_name_focus();
+    assert(name_focused && input_active && !name_replace);
+    menu_name_input("ce",false);
     assert(strcmp(character_name,"Alice")==0);
     menu_name_input("a",false);
     assert(strcmp(character_name,"Alicea")==0);
     menu_name_input("",true);
     assert(strcmp(character_name,"Alice")==0);
-    name_replace=true;
+    name_focused=input_active=false;
+    menu_character_name_focus();
+    menu_name_input("😀",false);
+    assert(strstr(last_event,"event=text_rejected") && name_replace && !strcmp(character_name,"Alice"));
     menu_name_input("Éléonore",false);
     assert(strcmp(character_name,"\xc9l\xe9onore")==0);
     editable=false;
@@ -105,6 +132,6 @@ int main(void)
     assert(strcmp(save_name,"123456789012345678901")==0);
     from_game("čř",decoded,4);
     assert(strcmp(decoded,"č")==0);
-    puts("PASS: character/save names, CP1252, CP1250, CP1251 and UTF-8 round trips, replacement, deletion and byte limits without iconv");
+    puts("PASS: character name focus, repeated clicks, diagnostics, character/save names, CP1252, CP1250, CP1251 and UTF-8 round trips, replacement, deletion and byte limits without iconv");
     return 0;
 }

@@ -78,13 +78,17 @@ static const char* module="Arcanum";
 static char object_guid[OID_STR_LEN];
 static ObjectID obj_get_id(int64_t obj){(void)obj;return (ObjectID){*object_guid?OID_TYPE_GUID:0};}
 static void objid_id_to_str(char* dst,ObjectID oid){assert(oid.type==2);strcpy(dst,object_guid);}
-static int obj_field_int32_get(int64_t o,int f){assert(o);return fields[f];}
+static int obj_field_int32_get(int64_t o,int f){assert(o);return f==3?30:fields[f];}
 static bool obj_handle_is_valid(int64_t o){assert(o);return valid;}
 static bool item_is_identified(int64_t o){assert(o);return identified;}
 static bool modern_ui_enabled(void){return enabled;}
 static const char* gamelib_current_module_name_get(void){return module;}
 static const char* ui_translation_for(const char* fr,const char* en,bool aid){(void)aid;return french?fr:en;}
 static const char* label(int n){assert(n>=0);return missing_label?NULL:"Libell\xe9";}
+enum {OBJ_F_WEAPON_RANGE=3,OBJ_F_WEAPON_DAMAGE_LOWER_IDX,OBJ_F_WEAPON_DAMAGE_UPPER_IDX};
+static bool modern_weapon_known(int64_t o){return o && fields[1]==6106;}
+static void modern_weapon_damage(int64_t o,int* l,int* h){assert(o);*l=12;*h=32;}
+static int obj_arrayfield_int32_get(int64_t o,int field,int type){assert(o && (type==0||type==4));return field==OBJ_F_WEAPON_DAMAGE_LOWER_IDX?3:9;}
 #define stat_name label
 #define basic_skill_name label
 #define tech_skill_name label
@@ -100,6 +104,10 @@ code += r'''
 int main(void){
     game_encoding = parse_game_encoding("windows-1252");
     char out[2000],utf8[8192],roundtrip[8192];
+    fields[1]=fields[2]=6106;
+    assert(modern_ui_item_description(1,out,sizeof(out)));
+    assert(strstr(out,"12-32") && strstr(out,":30 ") && strstr(out,"[Fabrication]"));
+    fields[1]=fields[2]=6029;
     assert(modern_ui_item_description(1,out,sizeof(out)));
     assert(strstr(out,"Libell\xe9") && strstr(out,"3/3"));
     assert(!strchr(out,'@') && !strstr(out,"MSR"));
@@ -108,7 +116,7 @@ int main(void){
         assert(aid_entry(e->id)==e);
         for(int lang=0;lang<2;lang++){
             french=lang==1;
-            assert(aid_expand(aid_translation(e),utf8,sizeof(utf8)));
+            assert(aid_expand(aid_translation(e),utf8,sizeof(utf8),0));
             assert(!strchr(utf8,'@'));
             to_game(utf8,out,sizeof(out));from_game(out,roundtrip,sizeof(roundtrip));
             assert(!strcmp(utf8,roundtrip)); /* accents, apostrophes, multiplication */
@@ -148,11 +156,11 @@ int main(void){
     strcpy(out,"original");assert(!modern_ui_item_description(1,out,8));assert(!strcmp(out,"original"));
     assert(!modern_ui_item_description(1,out,0));
     missing_label=true;assert(!modern_ui_item_description(1,out,sizeof(out)));assert(!strcmp(out,"original"));
-    assert(!aid_expand("@z1@",utf8,sizeof(utf8)));
-    assert(!aid_expand("@",utf8,sizeof(utf8)));
-    assert(!aid_expand("@s",utf8,sizeof(utf8)));
-    assert(!aid_expand("@s999@",utf8,sizeof(utf8)));
-    assert(!aid_expand("éé",utf8,3));
+    assert(!aid_expand("@z1@",utf8,sizeof(utf8),0));
+    assert(!aid_expand("@",utf8,sizeof(utf8),0));
+    assert(!aid_expand("@s",utf8,sizeof(utf8),0));
+    assert(!aid_expand("@s999@",utf8,sizeof(utf8),0));
+    assert(!aid_expand("éé",utf8,3,0));
     puts("PASS: 854 bilingual descriptions, 201 unique variants, MES labels, CP1252 round trips, identification, module isolation and bounds");
 }
 '''

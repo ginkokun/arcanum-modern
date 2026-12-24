@@ -70,7 +70,7 @@ static void draw_party(void)
         SDL_FRect portrait={hr.x+27,hr.y+6,40,48};
         fill(portrait,(SDL_Color){12,9,6,255});outline(portrait,hero_selected?GOLD:MUTED);
         tactical_portrait(pc,(SDL_FRect){portrait.x+3,portrait.y+3,portrait.w-6,portrait.h-6});
-        char hname[1024];object_examine(pc,pc,hname);
+        char hname[1024];object_examine_display(pc,pc,hname,sizeof(hname));
         button_label(0,game_text(hname),(SDL_FRect){hr.x+7,hr.y+56,hr.w-14,text_line_height()},true,menu_control_color(hr,hero_selected,true));
         float bar_y=hr.y+58+text_line_height();
         int hp=object_hp_current(pc),max=object_hp_max(pc);
@@ -118,7 +118,7 @@ static void draw_party(void)
             fill((SDL_FRect){badge.x+8,badge.y+4,3,11},GOLD);
             fill((SDL_FRect){badge.x+4,badge.y+8,11,3},GOLD);
         }
-        char name[1024];object_examine(obj,player_get_local_pc_obj(),name);
+        char name[1024];object_examine_display(obj,player_get_local_pc_obj(),name,sizeof(name));
         button_label(0,game_text(name),(SDL_FRect){r.x+7,r.y+56,r.w-14,text_line_height()},true,menu_control_color(r,selected,true));
         float bar_y=r.y+58+text_line_height();
         int hp=object_hp_current(obj),max=object_hp_max(obj);

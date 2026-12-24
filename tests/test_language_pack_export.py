@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix='arcanum-export-') as directory:
     subprocess.run([sys.executable, root/'tools/language-packs/pack.py', '--export', output], check=True)
     keys = {line.split('\t', 1)[0] for line in output.read_text(encoding='utf-8').splitlines()}
 
-for key in ('Follow the plotted route', 'S', 'W',
+for key in ('Follow the plotted route', 'S', 'W', 'Character sheet', 'Equipment',
             'Show / hide HUD', 'End turn', 'Move up', 'Move down', 'Move left', 'Move right',
             'Combat log', 'After approach', 'Maintained spells',
             'Maximum health', 'Critical failure severity', 'unknown attribute',
@@ -44,8 +44,8 @@ assert {'Unavailable', 'Changes unavailable', 'List changed. Please select again
         'Already installed', 'Selected', 'Original edition', 'Download',
         'The installed pack is invalid or incompatible. See Manage languages.'} <= launcher
 # SDL-only static captions are looked up as a group rather than via tr().
-unix = (root/'tools/launcher/src/ui_unix.rs').read_text(encoding='utf-8')
-chrome = re.search(r'const CHROME_LABELS: \[&str; 8\] = \[(.*?)\];', unix, re.S)
+sdl = (root/'tools/launcher/src/ui_sdl.rs').read_text(encoding='utf-8')
+chrome = re.search(r'const CHROME_LABELS: \[&str; 8\] = \[(.*?)\];', sdl, re.S)
 assert chrome is not None
 chrome_keys = {json.loads(label) for label in re.findall(literal, chrome.group(1))}
 assert len(chrome_keys) == 8 and chrome_keys <= keys

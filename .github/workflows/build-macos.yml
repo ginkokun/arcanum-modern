@@ -9,6 +9,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/build-cache
+        with:
+          target: macos-arm64
       - name: Build and package arm64
         run: bash ./build-macos.sh
       - uses: actions/upload-artifact@v7.0.2

@@ -291,7 +291,8 @@ bool sub_57CD60(int64_t source_obj, int64_t target_obj, char* buffer)
         return false;
     }
 
-    object_examine(target_obj, source_obj, buffer);
+    // Every caller passes a buffer of MAX_STRING bytes.
+    object_examine_display(target_obj, source_obj, buffer, MAX_STRING);
 
     return true;
 }

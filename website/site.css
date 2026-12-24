@@ -94,14 +94,18 @@ kbd{font:inherit;border:1px solid #966d43;padding:0 .27em}
 .language-key{gap:24px;color:#dacbb6;font-size:16px}
 .formats{display:inline-flex;vertical-align:middle;gap:4px;margin-left:2px}
 .languages svg{width:18px;height:18px;color:var(--gold);filter:drop-shadow(0 1px 2px #000)}
-@media(max-width:640px){.formats{display:flex;margin:4px 0 0;gap:6px}}
-.languages ul{list-style:none;padding:0;display:grid;grid-template-columns:repeat(5,1fr);max-width:580px;margin:17px auto 10px;font-size:clamp(13px,3.8vw,18px)}
-.languages li:before{content:"";display:block;width:clamp(45px,11vw,66px);aspect-ratio:1;margin:0 auto 6px;background:url(/media/languages.webp) 0 center/505% auto no-repeat;filter:drop-shadow(0 3px 4px #000)}
+.languages ul{--flag-size:clamp(45px,11vw,66px);list-style:none;padding:0;display:grid;grid-template-columns:repeat(6,1fr);max-width:696px;margin:17px auto 10px;font-size:clamp(15px,3.8vw,18px)}
+@media(max-width:740px){.formats{display:flex;margin:4px 0 0;gap:6px}}
+@media(max-width:540px){.languages ul{grid-template-columns:repeat(3,1fr);row-gap:16px}}
+.languages li:before{content:"";display:block;width:var(--flag-size);aspect-ratio:1;margin:0 auto 6px;background:url(/media/languages.webp) 0 center/505% auto no-repeat;filter:drop-shadow(0 3px 4px #000)}
 .languages li:nth-child(2):before{background-position:25% center}
 .languages li:nth-child(3):before{background-position:50% center}
 .languages li:nth-child(4):before{background-position:75% center}
 .languages li:nth-child(5):before{background-position:100% center}
-.languages small{display:block;margin-top:5px;color:var(--gold);line-height:1.2;font-size:clamp(12px,3vw,15px);font-style:italic}
+/* Reuse the brass rim from the five-flag sprite. */
+.languages .russian{position:relative}
+.languages .russian:before{background-position:75% center}
+.languages .russian:after{content:"";position:absolute;top:calc(var(--flag-size)*.136);left:50%;transform:translateX(-50%);width:calc(var(--flag-size)*.715);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle closest-side,transparent 72%,#210f0055 96%,#1d0c00 100%),url(/media/grain.svg),linear-gradient(#eee5d3 33.333%,#063b85 33.333% 66.667%,#b51d10 66.667%)}
 .languages a{font-size:16px}
 .downloads,.questions{max-width:1040px;margin:auto}
 .downloads{margin-top:38px;border-bottom:1px solid var(--line)}

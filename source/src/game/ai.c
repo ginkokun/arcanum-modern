@@ -1,4 +1,5 @@
 #include "game/modern_companions.h"
+#include "game/modern_weapons.h"
 #include "ui/follower_ui.h"
 #include "game/ai.h"
 #include "game/modern_combat_ai.h"
@@ -452,6 +453,14 @@ bool sub_4A8570(Ai* ai)
         && ai_expert_enabled(ai)
         && !expert_ai_realtime_ready(ai->obj)) return false;
 
+    // A loaded NPC may already be holding a weapon it can no longer fire.
+    // Reuse ordinary combat equipment selection, never alter gear during load.
+    if (ai->danger_type == AI_DANGER_SOURCE_TYPE_COMBAT_FOCUS
+        && !combat_player_controls(ai->obj)
+        && !modern_weapon_usable(ai->obj, item_wield_get(ai->obj, ITEM_INV_LOC_WEAPON))) {
+        npc_flags |= ONF_CHECK_WEAPON;
+    }
+
     if ((npc_flags & (ONF_CHECK_WIELD | ONF_CHECK_WEAPON)) && ai_expert_enabled(ai)
         && (combat_turn_based_is_active() || ai->danger_type == AI_DANGER_SOURCE_TYPE_COMBAT_FOCUS)) {
         /* Preserve native armor selection. The planner handles weapons. */
@@ -781,6 +790,7 @@ bool ai_look_for_item_func(int64_t obj, unsigned int flags)
     while (node != NULL) {
         if ((obj_field_int32_get(node->obj, OBJ_F_ITEM_FLAGS) & (OIF_NO_DISPLAY | OIF_NO_NPC_PICKUP)) == 0
             && !sub_461F60(node->obj)
+            && (flags != OBJ_TM_WEAPON || modern_weapon_usable(obj, node->obj))
             && item_check_insert(node->obj, obj, NULL) == ITEM_CANNOT_OK) {
             dist = object_dist(obj, node->obj);
             if (nearest_obj == OBJ_HANDLE_NULL
@@ -852,6 +862,7 @@ bool ai_look_for_item_func(int64_t obj, unsigned int flags)
                 && (obj_field_int32_get(item_obj, OBJ_F_FLAGS) & OF_OFF) == 0
                 && (obj_field_int32_get(item_obj, OBJ_F_ITEM_FLAGS) & (OIF_NO_DISPLAY | OIF_NO_NPC_PICKUP)) == 0
                 && !sub_461F60(item_obj)
+                && (flags != OBJ_TM_WEAPON || modern_weapon_usable(obj, item_obj))
                 && item_check_insert(item_obj, obj, NULL) == ITEM_CANNOT_OK
                 && anim_goal_pickup_item(obj, item_obj)) {
                 found = true;
@@ -3833,7 +3844,13 @@ int sub_4AE720(int64_t attacker_obj, int64_t item_obj, int64_t target_obj, int s
             }
         }
 
-        if (spell_cast_cost(spell, attacker_obj) >= critter_fatigue_current(attacker_obj)) {
+        int cost;
+        if (modern_campaign_combat()) {
+            if (!modern_spell_resources(attacker_obj, spell, &cost)) return 2;
+        } else {
+            cost = spell_cast_cost(spell, attacker_obj);
+        }
+        if (cost >= critter_fatigue_current(attacker_obj)) {
             return 2;
         }
 

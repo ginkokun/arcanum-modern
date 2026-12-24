@@ -44,13 +44,15 @@ static struct { int cost; } magictech_spells[80];
 static bool magictech_cheat_mode;
 static int charged;
 #define MT_80 80
+#define obj_type_is_critter(type) ((type)==OBJ_TYPE_PC || (type)==OBJ_TYPE_NPC)
 #define spell_mastery_get(obj) 0
 #define COLLEGE_FROM_SPELL(id) 0
 #define sub_450420(obj,cost,flag,spell) (charged=(cost),true)
 """
 for file, name in [('critter','critter_adjust_xp_gain'), ('ai','ai_is_stronger'),
                    ('item','item_weight'), ('script','script_local_counter_get'),
-                   ('script','script_local_counter_set'), ('magictech','sub_4507D0')]:
+                   ('script','script_local_counter_set'), ('magictech','magictech_initial_cost'),
+                   ('magictech','sub_4507D0')]:
     code += '\n' + function('game/'+file+'.c', name)
 
 # Keep the real condition branches and supply only the state they read.
@@ -186,6 +188,8 @@ code += r"""
 #undef obj_field_int32_get
 #include <limits.h>
 static int weapons[2]={1,2};
+static int blocked_weapon;
+#define modern_weapon_usable(actor,item) ((item)!=blocked_weapon)
 static int equipped;
 typedef int DamageType;
 enum { ITEM_INV_LOC_WEAPON, ITEM_CANNOT_OK, BASIC_SKILL_MELEE, DAMAGE_TYPE_COUNT=5 };
@@ -202,9 +206,10 @@ enum { ITEM_INV_LOC_WEAPON, ITEM_CANNOT_OK, BASIC_SKILL_MELEE, DAMAGE_TYPE_COUNT
 #define IS_TECH_SKILL(skill) false
 #define GET_TECH_SKILL(skill) (skill)
 #define GET_BASIC_SKILL(skill) (skill)
-#define tech_skill_level(actor,skill) (skill)
+#define tech_skill_level_for_weapon(actor,skill,item) (skill)
+#define modern_npc_intrinsic_ammo(actor,item) false
 #define basic_skill_level(actor,skill) (skill)
-#define tech_skill_effectiveness(actor,skill,target) 100
+#define tech_skill_effectiveness_for_weapon(actor,skill,target,item) 100
 #define basic_skill_effectiveness(actor,skill,target) (100+0*(skill))
 #define item_weapon_range(item,actor) 6
 #define IS_WEAR_INV_LOC(slot) false
@@ -321,6 +326,9 @@ int main(void){
     weapons[1]=1;
     item_wield_best(10, ITEM_INV_LOC_WEAPON, 11);
     check("best weapon last", equipped, 1);
+    blocked_weapon=1;
+    item_wield_best(10, ITEM_INV_LOC_WEAPON, 11);
+    check("skip unusable top scorer", equipped, 2);
     return failures ? 1 : 0;
 }
 """

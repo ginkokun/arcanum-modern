@@ -8,6 +8,7 @@ static int pad_focus_count,pad_focus_index=-1,pad_context=-1,pad_draw_context=-1
 static int pad_repeat_direction=-1,pad_radial_slot=-1;
 static Uint64 pad_repeat_at,pad_tick_time;
 static bool pad_radial,pad_cursor_mode,pad_target_stick_blocked;
+static bool pad_owns_pointer; /* No mouse motion has reached the engine since the controller. */
 static bool pad_menu_radial;
 static int pad_radial_offset;
 static const int pad_menu_actions[]={1,0,3,2,5,6,8,9,4};
@@ -28,6 +29,20 @@ static bool pad_aiming(void)
 static bool pad_modal(void)
 {
     return native_menu() || journal || native_panel() || album.pages || portrait_editor.active;
+}
+
+/* The engine keeps the controller pointer's last world position, which may be at a
+ * screen edge. Ignore it while the pointer is hidden or on another screen, and after
+ * the controller is put down until the mouse moves. */
+bool modern_gamepad_pointer_parked(void)
+{
+    if (!enabled) {
+        return false;
+    }
+    if (gamepad.active) {
+        return !pad_cursor_mode || pad_radial || pad_modal();
+    }
+    return pad_owns_pointer;
 }
 
 static int pad_screen(void)
@@ -266,7 +281,20 @@ static void pad_collect_focus(void)
     if(pad_focus_index<0 && pad_focus_count)pad_focus_index=0;
 }
 
-static void pad_sheet_adjust(int dy)
+/* Resolve the same node that Confirm will use before painting the answers. */
+static int pad_dialogue_focus(bool new_page)
+{
+    if(pad_screen()!=4)return -1;
+    bool opening=pad_draw_context!=4;
+    if(new_page)pad_focus_index=-1;
+    pad_collect_focus();
+    if(!gamepad.active || !gamepad.enabled || !gamepad.device || pad_cursor_mode || pad_focus_index<0)return -1;
+    int action=pad_focus_nodes[pad_focus_index].action;
+    if(opening || new_page)modern_pad_log("dialogue-focus",pad_focus_count,action);
+    return action;
+}
+
+static void pad_sheet_adjust(int dx)
 {
     if(pad_cursor_mode || pad_draw_context!=pad_screen()
         || pad_focus_index<0 || pad_focus_index>=pad_focus_count)return;
@@ -276,7 +304,7 @@ static void pad_sheet_adjust(int dy)
     else if(sheet_category==1 && action>=660 && action<664)pair=600+(action-660)*2;
     else if(action==641)pair=640;
     else return;
-    int adjust=pair+(dy<0);
+    int adjust=pair+(dx>0);
     if(pad_action_available(adjust)){
         pending_action=adjust;
         modern_pad_log("sheet-adjust",action,adjust);
@@ -310,7 +338,12 @@ static void pad_move_focus(int dx,int dy)
             float y=rects[pad_focus_index].y+rects[pad_focus_index].h/2,best=FLT_MAX,across=FLT_MAX;
             for(int i=0;i<pad_focus_count;i++) {
                 int candidate=pad_focus_nodes[i].action;
-                if(pad_sheet() && action>=600 && action<690 && candidate>=690 && candidate<700)continue;
+                if(pad_sheet() && action>=600 && action<690) {
+                    if((candidate>=690 && candidate<700) || candidate==3000)continue;
+                    /* Small differences in bezel height do not create new rows. */
+                    if(action>=651 && action<=654 && candidate>=651 && candidate<=654)continue;
+                    if(action>=684 && action<=687 && candidate>=684 && candidate<=687)continue;
+                }
                 float step=(rects[i].y+rects[i].h/2-y)*dy;
                 float distance=fabsf(rects[i].x+rects[i].w/2-(rects[pad_focus_index].x+rects[pad_focus_index].w/2));
                 if(step>8 && (step<best-1 || (fabsf(step-best)<=1 && distance<across))) {
@@ -329,13 +362,15 @@ static void pad_move_focus(int dx,int dy)
     }
     int next=-1;
     if(desired>=0)for(int i=0;i<pad_focus_count;i++)if(pad_focus_nodes[i].action==desired)next=i;
-    pad_focus_index=next>=0?next:modern_pad_focus(rects,pad_focus_count,pad_focus_index,dx,dy);
+    bool scrolled=panel==2 && !dx && dy && before>=0 && action==-1 && pad_focus_nodes[before].y==-1
+        && inventory_stock_step(&pad_focus_nodes[before].x,dy);
+    if(!scrolled)pad_focus_index=next>=0?next:modern_pad_focus(rects,pad_focus_count,pad_focus_index,dx,dy);
     pad_cursor_mode=false;
     if(pad_focus_index>=0) {
         PadFocus* n=&pad_focus_nodes[pad_focus_index];
         mouse_x=n->rect.x+n->rect.w/2;mouse_y=n->rect.y+n->rect.h/2;
         if(n->action<0)panel_mouse_queue(2,n->x,n->y,TIG_MESSAGE_MOUSE_MOVE);
-        if(pad_focus_index!=before) {
+        if(scrolled || pad_focus_index!=before) {
             menu_hover_sound(n->action);
             if(!native_menu() || n->action<500 || n->action>=600)modern_pad_menu_pulse(&gamepad);
             if(pad_sheet() && n->action>=690 && n->action<700)sheet_select_detail(0,n->action-690);
@@ -594,7 +629,7 @@ static bool pad_cycle_menu(int step)
         return true;
     }
     if(type==MM_WINDOW_MAINMENU || type==MM_WINDOW_SINGLE_PLAYER || type==MM_WINDOW_PICK_NEW_OR_PREGEN
-        || type==MM_WINDOW_MAINMENU_IN_PLAY || type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED || type==MM_WINDOW_26) {
+        || type==MM_WINDOW_MAINMENU_IN_PLAY || type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED) {
         /* These menus have a vertical list. Never execute a choice on a shoulder press. */
         if(pad_focus_count>1) {
             pad_focus_index=(pad_focus_index+step+pad_focus_count)%pad_focus_count;
@@ -686,6 +721,7 @@ static void pad_ui_tick(void)
     Uint32 pressed=gamepad.pressed,released=gamepad.released;
     modern_pad_clear_edges(&gamepad);
     if(!gamepad.active){pad_radial=false;return;}
+    pad_owns_pointer = true;
     if(pressed&PAD_BUTTON(modern_pad_back(&gamepad))){pad_cancel();return;}
     if(tutorial_pad_visible && tutorial_next_rect.w>0 && !native_menu() && !pad_radial && !pad_binding.type
         && ((pressed&PAD_BUTTON(SDL_GAMEPAD_BUTTON_BACK)) ||
@@ -845,7 +881,7 @@ static void pad_ui_tick(void)
          * or releasing it before the direction must not trigger another action. */
         const int sheet_stroke=9; /* above the eight encoded directions */
         if(direction>=0 && pad_sheet() && (gamepad.left_trigger || pad_repeat_direction==sheet_stroke)){
-            if(pad_repeat_direction<0 && dy && !dx)pad_sheet_adjust(dy);
+            if(pad_repeat_direction<0 && dx && !dy)pad_sheet_adjust(dx);
             direction=sheet_stroke;
         }else if(direction>=0 && (direction!=pad_repeat_direction || now>=pad_repeat_at)) {
             pad_move_focus(dx,dy);pad_repeat_at=now+(direction!=pad_repeat_direction?350:110);
@@ -866,7 +902,7 @@ static void pad_ui_tick(void)
                     modern_pad_log("sheet-section",section,desired);break;
                 }
             } else if(native_panel()==2) {
-                if(!pad_inventory_switch_member(next))modern_inventory_scroll(next?1:-1);
+                if(!pad_inventory_switch_member(next))inventory_scroll(next?1:-1);
             }
             else handle_ui_event(&page);
         }
@@ -1107,7 +1143,7 @@ static void pad_draw_interaction(void)
     SDL_FRect bounds={rect.x*sx-3,rect.y*sy-3,rect.width*sx+6,rect.height*sy+6};
     pad_draw_silhouette(obj,rect,sx,sy,GOLD);
     char raw[MAX_STRING]="";
-    object_examine(obj,player_get_local_pc_obj(),raw);
+    object_examine_display(obj,player_get_local_pc_obj(),raw,sizeof(raw));
     const char* name=game_text(raw);
     float width=*name?fminf(420,text_measure(0,name)+54):38;
     float height=fmaxf(38,text_line_height()+6);
@@ -1125,7 +1161,7 @@ static void pad_draw_interaction(void)
 
 static void pad_draw(void)
 {
-    pad_collect_focus();
+    if(pad_screen()!=4)pad_collect_focus(); /* Dialogues collect before drawing the answers. */
     if(!gamepad.active || !gamepad.enabled || !gamepad.device)return;
     if(pad_radial || pad_binding.type){pad_draw_wheel();return;}
     bool modal=pad_modal();
@@ -1133,8 +1169,12 @@ static void pad_draw(void)
         || (tutorial_invite && pad_draw_context==312));
     if(modal && !plaque_focus && !pad_cursor_mode && pad_focus_index>=0) {
         SDL_FRect r=pad_focus_nodes[pad_focus_index].rect;
-        r.x-=3;r.y-=3;r.w+=6;r.h+=6;outline(r,(SDL_Color){255,227,151,255});
-        r.x-=1;r.y-=1;r.w+=2;r.h+=2;outline(r,GOLD);
+        if(pad_draw_context==4) {
+            if(pad_focus_nodes[pad_focus_index].action>=820)outline(r,UI_RED_BORDER);
+        } else {
+            r.x-=3;r.y-=3;r.w+=6;r.h+=6;outline(r,(SDL_Color){255,227,151,255});
+            r.x-=1;r.y-=1;r.w+=2;r.h+=2;outline(r,GOLD);
+        }
     }
     int64_t actor=modal?0:combat_input_actor();
     bool combat=!modal && (combat_turn_based_is_active() || combat_critter_is_combat_mode_active(player_get_local_pc_obj()));
@@ -1170,7 +1210,7 @@ static void pad_draw(void)
         button_label(0,tr("Cible suivante","Next target"),(SDL_FRect){first+686,y+2,286,36},true,GOLD);
     }
     if(pad_sheet()) {
-        button_label(0,tr("LT + haut/bas : régler les points · LB/RB : changer de zone","LT + up/down: adjust points · LB/RB: switch sections"),
+        button_label(0,tr("LT + gauche (-) / droite (+) · LB/RB (zone)","LT + left (-) / right (+) · LB/RB (section)"),
             (SDL_FRect){x+365,y+2,width-373,36},true,MUTED);
     } else if(pad_options()) {
         button_label(0,tr("Haut/bas : ligne · Gauche/droite : régler · LB/RB : onglets","Up/down: row · Left/right: adjust · LB/RB: tabs"),

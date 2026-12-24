@@ -47,6 +47,9 @@ static tig_timestamp_t dword_5DE5F8;
 static int64_t selected=2;
 static bool player_is_local_pc_obj(int64_t obj){return obj==1;}
 static int64_t modern_party_selected(void){return selected;}
+/* The party member whose turn the player is playing in turn-based combat. */
+static int64_t turn_actor;
+static int64_t combat_input_actor(void){return turn_actor;}
 static int obj_field_int32_get(int64_t obj,int field){return field==OBJ_F_TYPE?(obj==1?OBJ_TYPE_PC:OBJ_TYPE_NPC):0;}
 static bool obj_type_is_critter(int type){return type==OBJ_TYPE_PC || type==OBJ_TYPE_NPC;}
 static bool critter_is_dead(int64_t obj){(void)obj;return false;}
@@ -104,6 +107,12 @@ int main(void){
  p=query(1,180,100,200,buffer.route);occupied=1;assert(!path_make(&p));occupied=0;
  wall=1;p=query(1,130,100,200,buffer.route);gap=-1;assert(!path_make(&p));p.flags=PATH_FLAG_0x0001;n=full(&p);assert(n>0);at=p.from;for(int i=0;i<n;i++)location_in_dir(at,p.rotations[i],&at);assert(at!=p.to);wall=0;
  p=query(3,180,100,200,buffer.route);p.flags=PATH_FLAG_0x0200;dword_5DE5F8=clock_ms;dword_5DE5FC=100;assert(!full(&p));assert(!strcmp(path_trace.reason,"npc_quota"));p.obj=2;assert(full(&p)>0);
+ /* Turn-based combat clears the selection. The party member whose turn the
+  * player is playing must still bypass the shared NPC quota, others must not. */
+ selected=0;p.obj=3;dword_5DE5F8=clock_ms;dword_5DE5FC=100;assert(!full(&p));assert(!strcmp(path_trace.reason,"npc_quota"));
+ turn_actor=3;dword_5DE5F8=clock_ms;dword_5DE5FC=100;assert(full(&p)>0);
+ turn_actor=4;dword_5DE5F8=clock_ms;dword_5DE5FC=100;assert(!full(&p));assert(!strcmp(path_trace.reason,"npc_quota"));
+ turn_actor=0;selected=2;
  p=query(1,180,100,200,buffer.route);timer_step=2;path_trace=(PathTrace){0};assert(!modern_path_search(&p,1));assert(!strcmp(path_trace.reason,"time_budget"));timer_step=0;
  p=query(1,301,100,200,buffer.route);assert(!full(&p));assert(!strcmp(path_trace.reason,"range"));
  p=query(1,150,100,16,buffer.route);assert(!path_make(&p));assert(buffer.before==77&&buffer.after==88);
@@ -112,7 +121,7 @@ int main(void){
  FILE* f=fopen("ArcanumModern/pathfinding.log","wb");assert(f);fseek(f,1024*1024-1,SEEK_SET);fputc('x',f);fclose(f);clock_ms+=2000;
  p=query(1,301,100,200,buffer.route);errno=EDOM;assert(!path_make(&p));assert(errno==EDOM);
  for(int i=0;i<100;i++)assert(!path_make(&p));
- puts("PASS: 80-tile straight and detoured paths, eight-step replanning, walls/doors/windows/traps, adjacency, capacity, NPC quota, time budget, boundaries and log rotation");
+ puts("PASS: 80-tile straight and detoured paths, eight-step replanning, walls/doors/windows/traps, adjacency, capacity, NPC quota (incl. the party member playing its turn), time budget, boundaries and log rotation");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-pathfinding-') as folder:

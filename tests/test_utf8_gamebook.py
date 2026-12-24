@@ -7,6 +7,8 @@ import shlex
 import subprocess
 import tempfile
 
+from player_text_fixture import legacy_setting_source
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'source/src'
 
@@ -40,6 +42,7 @@ code = r'''
 #include <string.h>
 #include <strings.h>
 #include "game/mes.h"
+#include "tig/text_encoding.h"
 #define SDL_isdigit(c) isdigit((unsigned char)(c))
 #define SDL_isspace(c) isspace((unsigned char)(c))
 #define SDL_strcasecmp strcasecmp
@@ -64,6 +67,10 @@ static size_t SDL_strlcat(char* dst,const char* src,size_t cap) {
 }
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
 typedef FILE TigFile;
+typedef struct { TigTextEncoding encoding; } TigFileSource;
+static TigTextEncoding fixture_encoding;
+static TigFileSource tig_file_source(TigFile* file) { assert(file);return (TigFileSource){ fixture_encoding }; }
+static bool modern_ui_decode_legacy_resource_text(TigTextEncoding,const char*,char*,size_t);
 typedef uint32_t Uint32;
 typedef uint16_t Uint16;
 typedef struct {
@@ -72,13 +79,16 @@ typedef struct {
     MesFileEntry* entries;
     char* data;
     size_t size;
+    bool decoded_display;
 } MesFile;
 static MesFile* mes_files;
 static int mes_files_capacity,mes_files_length;
 static const char* document_fixture;
 static const char* document_resource;
+static bool rumor_fixture;
 static TigFile* tig_file_fopen(const char* path,const char* mode) {
     if (strncmp(path,"mes\\",4)==0) {
+        if (rumor_fixture && !strncmp(path,"mes\\game_rd_npc_",16)) return fopen(document_fixture,mode);
         return document_resource && !strcmp(path,document_resource)
             ? fopen(document_fixture,mode) : NULL;
     }
@@ -125,10 +135,10 @@ code += '\n' + mes[view_start:mes.index('} MesTextView;', view_start)+len('} Mes
 code += '\n' + '\n'.join(function(mes, name) for name in (
     'consume_next_char', 'parse_field', 'parse_entry', 'mes_file_open', 'mes_file_close',
     'compare_mes_file_entry', 'copy_mes_file_entry', 'mes_load_internal',
-    'find_mes_file', 'mes_load_view', 'mes_load_repository', 'mes_load',
+    'find_mes_file', 'mes_load_view', 'mes_load_repository', 'mes_load', 'mes_load_display', 'mes_display_decoded',
     'mes_search', 'mes_entries_count_in_range', 'mes_unload',
 ))
-code += '\n' + encoding + '\n' + function(modern, 'game_text')
+code += '\n' + encoding + '\n' + function(modern, 'game_text') + '\n' + function(modern, 'modern_ui_decode_legacy_resource_text')
 code += '\n' + function(written, 'written_ui_parse')
 code += r'''
 enum { WRITTEN_TYPE_BOOK, WRITTEN_TYPE_NOTE, WRITTEN_TYPE_NEWSPAPER, WRITTEN_TYPE_TELEGRAM,
@@ -211,6 +221,7 @@ static void menu_button(SDL_FRect r,int action,const char* label,bool enabled) {
 }
 static const char* menu_text(int n) {(void)n;return "Close";}
 '''
+code += '\n' + legacy_setting_source(SRC / 'ui')
 code += '\n' + '\n'.join(function(modern, name) for name in (
     'load_settings', 'menu_paragraph_aligned', 'menu_paragraph',
 ))
@@ -218,7 +229,53 @@ code += '\n' + '\n'.join(function(panels, name) for name in (
     'written_utf8_body', 'written_document_page', 'written_book_page', 'draw_written_book', 'draw_written_document', 'draw_written',
 ))
 
+rumor = source('game/rumor.c')
+rumor_enum = rumor[rumor.index('typedef enum RumorInteractionType'):rumor.index('static void rumor_set_known_internal')]
+rumor_files = rumor[rumor.index('static const char* rumor_mes_file_names'):rumor.index('/*', rumor.index('static mes_file_handle_t* rumor_mes_files;'))]
+code += '\n#include "game/dialog_presentation.h"\n' + rumor_enum + rumor_files + r'''
+enum { STAT_GENDER, GENDER_MALE=0, GENDER_FEMALE=1 };
+static int stat_level_get(int64_t obj,int stat) { assert(stat==STAT_GENDER);return (int)obj; }
+static int critter_social_class_get(int64_t obj) { (void)obj;return 3; }
+static void rumor_reset(void) {}
+static const char* modern_tutorial_rumor_text(int num) { (void)num;return NULL; }
+static void SDL_strlcpy(char* dst,const char* src,size_t cap) {
+    if (cap) {size_t n=strlen(src);if(n>=cap)n=cap-1;memcpy(dst,src,n);dst[n]=0;}
+}
+'''
+code += '\n' + '\n'.join(function(rumor, name) for name in (
+    'rumor_mod_load', 'rumor_mod_unload', 'rumor_copy_interaction_str',
+    'rumor_copy_logbook_normal_str', 'rumor_copy_logbook_dumb_str'))
 code += r'''
+static int rumor_test(int argc,char** argv)
+{
+    assert(argc==3);
+    rumor_fixture=true;
+    document_fixture=argv[2];
+    fixture_encoding=TIG_TEXT_WINDOWS_1252;
+    mes_file_handle_t handles[RUMOR_INTERACTION_TYPE_COUNT];
+    rumor_mes_files=handles;
+    assert(rumor_mod_load() && mes_files_length==5);
+    for (int i=0;i<RUMOR_INTERACTION_TYPE_COUNT;i++) assert(mes_display_decoded(handles[i]));
+    char buffer[100];
+    for(int pc=0;pc<2;pc++) for(int npc=0;npc<2;npc++) {
+        assert(rumor_copy_interaction_str(pc,npc,1000,buffer,sizeof(buffer)));
+        assert(!strcmp(buffer,"Français…"));
+        assert(rumor_copy_interaction_str(pc,npc,1000,buffer,6));
+        assert(!strcmp(buffer,"Fran"));
+    }
+    rumor_copy_logbook_normal_str(1000,buffer,sizeof(buffer));assert(!strcmp(buffer,"Français…"));
+    rumor_copy_logbook_dumb_str(1000,buffer,6);assert(!strcmp(buffer,"Fran"));
+    mes_file_handle_t raw;
+    assert(mes_load("mes\\game_rd_npc_m2m.mes",&raw));
+    MesFileEntry entry={.num=20001};
+    assert(mes_search(raw,&entry) && !strcmp(entry.str,"Fran\xE7" "ais\x85"));
+    rumor_mod_unload();
+    assert(mes_files_length==1 && mes_search(raw,&entry) && !strcmp(entry.str,"Fran\xE7" "ais\x85"));
+    assert(mes_unload(raw) && mes_files_length==0 && !mes_files);
+    puts("PASS: real rumor load, four gender cases, logbook normal/dumb, raw cache and bounded scalar copy");
+    return 0;
+}
+
 static int document_test(int argc,char** argv)
 {
     assert(argc==10);
@@ -297,33 +354,65 @@ static int ownership_test(int argc,char** argv)
     document_resource="mes\\gamenote.mes";
     document_fixture=argv[2];
     assert(written_ui_mod_load());
-    mes_file_handle_t held;
-    assert(mes_load(document_resource,&held));
+    mes_file_handle_t held, raw, extra_modern;
+    assert(mes_load(document_resource,&raw));
+    assert(mes_load_written_document(document_resource,true,&held,&extra_modern));
+    assert(mes_unload(extra_modern));
     assert(written_ui_mes_files[WRITTEN_MES_NOTE]==held);
-    assert(modern_written_mes_files[WRITTEN_MES_NOTE]!=held);
-    assert(mes_files[held].refcount==2 && mes_files_length==2);
+    assert(modern_written_mes_files[WRITTEN_MES_NOTE]!=held && raw!=held && raw!=extra_modern);
+    assert(mes_files[held].refcount==2 && mes_files[raw].refcount==1 && mes_files_length==3);
     MesFileEntry entry={.num=1};
     assert(mes_search(held,&entry) && strstr(entry.str,"MODULE_ONE"));
     assert(mes_search(modern_written_mes_files[WRITTEN_MES_NOTE],&entry) && strstr(entry.str,"MODULE_ONE"));
     written_ui_mod_unload();
-    assert(mes_files[held].refcount==1 && mes_files_length==1);
+    assert(mes_files[held].refcount==1 && mes_files[raw].refcount==1 && mes_files_length==2);
     document_fixture=argv[3];
     assert(written_ui_mod_load());
     assert(written_ui_mes_files[WRITTEN_MES_NOTE]==held);
     assert(mes_search(held,&entry) && strstr(entry.str,"MODULE_ONE"));
     assert(mes_search(modern_written_mes_files[WRITTEN_MES_NOTE],&entry) && strstr(entry.str,"MODULE_TWO"));
+    assert(mes_search(raw,&entry) && strstr(entry.str,"MODULE_ONE"));
     assert(mes_unload(held));
+    assert(mes_unload(raw));
     written_ui_mod_unload();
     assert(mes_files_length==0 && !mes_files);
     assert(written_ui_mod_load());
     assert(mes_search(written_ui_mes_files[WRITTEN_MES_NOTE],&entry) && strstr(entry.str,"MODULE_TWO"));
     written_ui_mod_unload();
     assert(mes_files_length==0 && !mes_files);
-    puts("PASS: held Classic ref and separate Modern view resolve across module replacement");
+    puts("PASS: independent raw ref, held Classic display ref and Modern view across module replacement");
+    return 0;
+}
+
+static int display_encoding_test(int argc,char** argv)
+{
+    assert(argc==5);
+    document_resource="mes\\gamebook.mes";
+    document_fixture=argv[2];
+    fixture_encoding=(TigTextEncoding)atoi(argv[3]);
+    bool decoded=!strcmp(argv[4],"decoded");
+    mes_file_handle_t raw, display;
+    assert(mes_load(document_resource,&raw));
+    assert(mes_load_display(document_resource,&display));
+    assert(raw!=display && mes_files_length==2);
+    assert(!mes_display_decoded(raw) && mes_display_decoded(display)==decoded);
+    MesFileEntry entry={.num=1};
+    assert(mes_search(raw,&entry));
+    for (const unsigned char* p=(const unsigned char*)entry.str;*p;++p) printf("%02x",*p);
+    puts("");
+    assert(mes_unload(raw));
+    assert(mes_search(display,&entry));
+    for (const unsigned char* p=(const unsigned char*)entry.str;*p;++p) printf("%02x",*p);
+    puts("");
+    entry.num=2;
+    assert(mes_search(display,&entry) && !strcmp(entry.str,"mes/path.dat"));
+    assert(mes_unload(display) && mes_files_length==0 && !mes_files);
     return 0;
 }
 
 int main(int argc,char** argv) {
+    if(argc>1 && !strcmp(argv[1],"display-encoding"))return display_encoding_test(argc,argv);
+    if(argc>1 && !strcmp(argv[1],"rumor"))return rumor_test(argc,argv);
     if(argc>1 && !strcmp(argv[1],"document"))return document_test(argc,argv);
     if(argc>1 && !strcmp(argv[1],"ownership"))return ownership_test(argc,argv);
     assert(argc==8);
@@ -400,7 +489,7 @@ with tempfile.TemporaryDirectory(prefix='arcanum-utf8-gamebook-') as tmp:
     (path/'test.c').write_text(code, encoding='utf-8')
     exe=path/'test'
     subprocess.run([*shlex.split(os.environ.get('CC','cc')), '-std=c17', '-Wall', '-Wextra',
-                    '-Werror', '-I'+str(SRC), str(path/'test.c'), '-o', str(exe), '-lm'],check=True)
+                    '-Werror', '-I'+str(SRC), '-I'+str(ROOT/'source/first_party/tig/include'), str(path/'test.c'), '-o', str(exe), '-lm'],check=True)
 
     (path/'modern-ui').mkdir()
     settings_file=path/'modern-ui/settings.ini'
@@ -506,4 +595,19 @@ with tempfile.TemporaryDirectory(prefix='arcanum-utf8-gamebook-') as tmp:
     one.write_text('{1}{Привіт: MODULE_ONE}',encoding='utf-8')
     two.write_text('{1}{Привіт: MODULE_TWO}',encoding='utf-8')
     subprocess.run([exe,'ownership',one,two],env=dict(os.environ,ARCANUM_GAME_ENCODING='utf-8'),check=True)
+    for encoding, mark, text in [('cp1250',2,'Łódź'), ('cp1251',3,'Привіт'),
+                                  ('cp1252',4,'Français…'), ('utf-8',1,'Új текст')]:
+        raw = text.encode(encoding)
+        one.write_bytes(b'{1}{' + raw + b'}\n{2}{mes/path.dat}\n')
+        for actual_mark, session, convert in ((mark, 'utf-8', mark != 1),
+                                               (0,'utf-8',False),
+                                               (mark, 'windows-1252',False)):
+            completed = subprocess.run([exe,'display-encoding',one,str(actual_mark),
+                                      'decoded' if convert else 'raw'],
+                env=dict(os.environ,ARCANUM_GAME_ENCODING=session), capture_output=True, check=True)
+            assert completed.stdout.splitlines() == [raw.hex().encode(),
+                (text.encode('utf-8') if convert else raw).hex().encode()], completed.stdout
+    print('PASS: display-only cache retains exact raw UTF8/legacy/unknown bytes independently; CP1250/1/2 decode only when declared and UTF8 active')
+    one.write_bytes(b'{20000}{Fran\xe7ais\x85}\n{20001}{Fran\xe7ais\x85}\n')
+    subprocess.run([exe,'rumor',one],env=dict(os.environ,ARCANUM_GAME_ENCODING='utf-8'),check=True)
     print('PASS: UTF-8 gamebook and ordinary MES controls; four Modern views, scroll tail, and short note/telegram row and separator parity')

@@ -25,6 +25,8 @@ enum { SDL_PATHTYPE_FILE=1 };
 bool SDL_GetPathInfo(const char*, SDL_PathInfo*);
 bool SDL_RenamePath(const char*, const char*);
 uint64_t SDL_GetPerformanceCounter(void);
+#define SDL_NS_PER_SECOND 1000000000ULL
+#define SDL_GetTicksNS SDL_GetPerformanceCounter
 #define SDL_strlen strlen
 #define SDL_strchr strchr
 #define SDL_strncmp strncmp
@@ -52,6 +54,7 @@ PROBE = r'''
 #include "game/gmovie.h"
 #include "game/mes.h"
 #include "ui/modern_media.h"
+#include "ui/modern_movie.h"
 bool mes_load(const char* name, int* handle){(void)name;(void)handle;return false;}
 bool mes_search(int handle, MesFileEntry* entry){(void)handle;(void)entry;return false;}
 void mes_unload(int handle){(void)handle;}
@@ -65,6 +68,8 @@ bool SDL_GetPathInfo(const char* name, SDL_PathInfo* info){
 }
 bool SDL_RenamePath(const char* a,const char* b){return !refuse_rename && rename(a,b)==0;}
 uint64_t SDL_GetPerformanceCounter(void){return 1234;}
+void modern_movie_cancel(void){}
+bool modern_movie_prepare_at(const char* path,int track,uint64_t deadline){(void)deadline;SDL_PathInfo info;assert(!locks && track==3);return SDL_GetPathInfo(path,&info);}
 void gsound_lock(void){assert(locks++==0);}
 void gsound_unlock(void){assert(--locks==0);}
 bool tig_file_extract(const char* name,char* path){
@@ -190,6 +195,7 @@ static bool pad_action_available(int action){(void)action;return option_availabl
 static int pad_screen(void){return 0;}
 static void modern_pad_log(const char* action,int a,int b){(void)action;(void)a;(void)b;}
 static int native_panel(void){return 0;}
+static bool inventory_stock_step(int* slot,int dy){(void)slot;(void)dy;assert(false);return false;}
 static bool native_menu(void){return menu_active;}
 static int modern_pad_focus(SDL_FRect* r,int count,int index,int x,int y)
 {(void)r;(void)count;(void)index;(void)x;(void)y;return 1;}

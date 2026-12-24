@@ -90,13 +90,13 @@ static bool append_utf8(char** dst, size_t* available, Uint32 codepoint)
 
 /* Game resources and save fields stay in their configured encoding. The
  * native renderer and SDL text input use UTF-8 at the UI boundary. */
-static void from_game(const char* src, char* dst, size_t capacity)
+static void from_encoding(GameTextEncoding encoding, const char* src, char* dst, size_t capacity)
 {
     if (!capacity) return;
-    const Uint16* table = game_text_table(game_encoding);
+    const Uint16* table = game_text_table(encoding);
     while (src && *src) {
         Uint32 codepoint;
-        if (game_encoding == GAME_TEXT_UTF8) {
+        if (encoding == GAME_TEXT_UTF8) {
             codepoint = SDL_StepUTF8(&src, NULL);
             if (codepoint == 0xFEFF) continue;
         } else {
@@ -114,6 +114,11 @@ static void from_game(const char* src, char* dst, size_t capacity)
         }
     }
     *dst = 0;
+}
+
+static void from_game(const char* src, char* dst, size_t capacity)
+{
+    from_encoding(game_encoding, src, dst, capacity);
 }
 
 static void to_encoding(GameTextEncoding encoding, const char* src, char* dst, size_t capacity)

@@ -55,7 +55,7 @@ static const char* aid_token(char kind,int number)
     return NULL;
 }
 
-static bool aid_expand(const char* text,char* result,size_t capacity)
+static bool aid_expand(const char* text,char* result,size_t capacity,int64_t weapon)
 {
     size_t used=0;
     if(!capacity)return false;
@@ -77,6 +77,24 @@ static bool aid_expand(const char* text,char* result,size_t capacity)
             const char* label=game_text(raw);size_t length=strlen(label);
             if(used+length>=capacity)return false;
             memcpy(result+used,label,length+1);used+=length;text=end+1;
+            // Keep the translated description and replace only the numeric
+            // values attached to damage, fatigue and range tokens.
+            if (weapon && kind=='i' && (number==43 || number==44 || number==46)
+                && *text==':' && text[1]>='0' && text[1]<='9') {
+                int written;
+                if (number==46) {
+                    written=snprintf(result+used,capacity-used,":%d",obj_field_int32_get(weapon,OBJ_F_WEAPON_RANGE));
+                } else {
+                    int type=number==43 ? 0 : 4;
+                    int low=obj_arrayfield_int32_get(weapon,OBJ_F_WEAPON_DAMAGE_LOWER_IDX,type);
+                    int high=obj_arrayfield_int32_get(weapon,OBJ_F_WEAPON_DAMAGE_UPPER_IDX,type);
+                    if (number==43) modern_weapon_damage(weapon,&low,&high);
+                    written=snprintf(result+used,capacity-used,":%d-%d",low,high);
+                }
+                if (written<0 || (size_t)written>=capacity-used) return false;
+                used+=(size_t)written;
+                text+=1+strspn(text+1,"0123456789-");
+            }
         }
     }
     return true;
@@ -98,7 +116,7 @@ bool modern_ui_item_description(int64_t object,char* result,size_t capacity)
     const ModernAidEntry* entry=aid_item_entry(object);
     if(!entry)return false;
     char utf8[8192],encoded[8192];
-    if(!aid_expand(aid_translation(entry),utf8,sizeof(utf8)))return false;
+    if(!aid_expand(aid_translation(entry),utf8,sizeof(utf8),modern_weapon_known(object)?object:0))return false;
     /* This API feeds the engine's encoded detail capture. Convert only here,
      * at the UI boundary, and never truncate an existing fallback description. */
     to_game(utf8,encoded,sizeof(encoded));

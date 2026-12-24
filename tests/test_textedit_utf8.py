@@ -44,7 +44,8 @@ typedef struct {
 
 checks = r'''
 /* The byte-wise editor this code replaces. ASCII and legacy text must still
- * behave exactly like it, including its size checks. */
+ * behave exactly like it, including its size checks. Reaching the size limit
+ * is the one exception: it now reports the change like every other input. */
 typedef struct { char buffer[256]; int size, pos, len, overwrite, changes; } Bytes;
 
 static void bytes_key(Bytes* b, int key)
@@ -75,7 +76,7 @@ static void bytes_type(Bytes* b, const char* text)
     for (; *text; text++) {
         if ((*text >= '\0' && *text < ' ') || b->pos >= b->size - 1) break;
         if (!b->overwrite) {
-            if (b->len > b->size - 1) return;
+            if (b->len > b->size - 1) break;
             b->len++;
             memmove(b->buffer + b->pos + 1, b->buffer + b->pos, b->len - b->pos);
         }
@@ -227,6 +228,22 @@ static void check_word(const char* word, const char* first, const char* last)
     expect("", 0);
 }
 
+/* Input that only partly fits is reported, so the visible text is redrawn. */
+static void check_limit_change(const char* letter)
+{
+    int width = (int)strlen(letter);
+    char text[16], pair[16];
+
+    snprintf(pair, sizeof(pair), "%s%s", letter, letter);
+    snprintf(text, sizeof(text), "%sabcdef", letter);
+    open_field(6 + width, "abcdef");
+    press(SDLK_HOME, 1);
+    changes = 0;
+    type(pair);
+    expect(text, width);
+    assert(changes == 1);
+}
+
 static void check_utf8(void)
 {
     static const char* const ascii[] = { "a", "Virgil", "save 1", "x\ny", "0123456789" };
@@ -269,6 +286,19 @@ static void check_utf8(void)
     expect("\u0436bcdefg", 2);
     type("\u0436");
     expect("\u0436bcdefg", 2);
+
+    check_limit_change("a");
+    check_limit_change("\u0436");
+    check_limit_change("\u20ac");
+
+    /* The same holds when the wider letter replaces a narrower one. */
+    open_field(8, "abcdefg");
+    press(SDLK_HOME, 1);
+    press(SDLK_INSERT, 1);
+    changes = 0;
+    type("\u0436\u0436");
+    expect("\u0436bcdefg", 2);
+    assert(changes == 1);
 
     /* Path checks still apply, and half a letter is never stored. */
     open_field(23, "");
@@ -455,6 +485,9 @@ static void check_legacy(void)
     static const char* const words[] = { "a", "save 1", "\xf1", "\xc9t\xe9", "\xc6\xf3\xea",
         "\xd0\xb6", "\xc3\xb1", "\xe2\x82\xac", "\xff" };
     compare_with_bytes(words, sizeof(words) / sizeof(words[0]));
+
+    check_limit_change("a");
+    check_limit_change("\xe6");
 
     /* Byte pairs that look like UTF-8 stay two characters. */
     open_field(50, "\xc3" "A" "\xa9");

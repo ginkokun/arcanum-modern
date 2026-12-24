@@ -25,6 +25,7 @@ set(HDRS
     "include/tig/rect.h"
     "include/tig/sound.h"
     "include/tig/str_parse.h"
+    "include/tig/text_encoding.h"
     "include/tig/tig.h"
     "include/tig/timer.h"
     "include/tig/video.h"

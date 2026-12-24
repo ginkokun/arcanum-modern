@@ -16,10 +16,14 @@ The Classic/HD setting affects the world only and does not change these choices.
 
 Missing or invalid replacements fall back to the original. Before displaying
 a replacement movie, the player checks its structure, dimensions and first
-decoded frame. The two-second monotonic limit covers the lookup, open, checks
-and first decode of every size tried for that showing. The player starts from the same open input and
-retains that first frame, uploading it before changing the screen or cursor.
-If preflight times out, the original starts without waiting for the worker;
+decoded frame. One two-second monotonic preparation budget covers worker start,
+lookup, open, checks and first decode of every size tried for that showing. On
+the first main-thread check at or after the deadline, a completed result still
+wins (even if main was descheduled); a still-running worker is abandoned.
+The player starts from the same open input, re-decodes the retained first-picture
+and selected audio packets from memory, and uploads the picture before changing
+the screen or cursor. This handover and upload are not a new bounded I/O budget.
+If the worker is abandoned, the original starts without waiting for it;
 while the one timed-out operation drains, other requests also use the original.
 If reading or decoding fails later, including a short packet count at end of
 stream, the original starts from the beginning. Skipping is not a failure.
@@ -74,8 +78,9 @@ dimensions, then plays the first usable file in this order:
 4. the original.
 
 A damaged, oversized or unreadable file gives way to the next one in this order.
-All attempts share the two-second limit; when it runs out, as with a slow file,
-the original starts. It also starts if the renderer rejects the chosen picture.
+All attempts share the same two-second preparation budget. If the worker is
+still running at the first main-thread check at or after the deadline, the
+original starts. It also starts if the renderer rejects the chosen picture.
 Presets are tried from the smallest folder up, so a preset
 folder must not hold a larger picture than the next one. A failure after the
 picture has appeared restarts with the original, not with another size.
@@ -113,8 +118,8 @@ is exhausted. This excludes original pages, temporary decode data, allocator
 and GPU overhead; it is not a measured Deck memory bound. The movie check runs the production
 movie path, pinned FFmpeg and software SDL on generated Bink. Its deadline
 tests hold real blocking I/O in a synthetic worker and verify that the
-original starts before that I/O resumes, including a late-result cleanup
-case. It also shows generated 2:1 and 4:3 pictures in the real preset
+original starts before that I/O resumes, including both terminal ownership orders and a completed result observed
+after a delayed main-thread check. It also shows generated 2:1 and 4:3 pictures in the real preset
 dimensions on a resizable dummy window, and checks the size chosen for each
 screen, set of presets, damaged file and slow file. The timing is Linux test evidence, not a Steam Deck measurement or
 a hard guarantee about OS scheduling, renderer calls or original playback.

@@ -1,4 +1,5 @@
 #include "game/magictech.h"
+#include "game/modern_weapons.h"
 #include "ui/modern_ui.h"
 
 #include <stdio.h>
@@ -1573,7 +1574,7 @@ bool sub_450420(int64_t obj, int cost, bool a3, int magictech)
         return true;
     }
 
-    dword_5E762C = cost;
+    if (a3 || !modern_campaign_combat()) dword_5E762C = cost;
 
     if (obj == OBJ_HANDLE_NULL) {
         return true;
@@ -1593,6 +1594,7 @@ bool sub_450420(int64_t obj, int cost, bool a3, int magictech)
             return false;
         }
 
+        if (!a3 && modern_campaign_combat()) return true;
         if (!item_ammo_transfer(parent_obj, OBJ_HANDLE_NULL, cost, TIG_ART_AMMO_TYPE_CHARGE, OBJ_HANDLE_NULL)) {
             return false;
         }
@@ -1674,6 +1676,7 @@ bool sub_450420(int64_t obj, int cost, bool a3, int magictech)
             return false;
         }
         if (mana_store > 0) {
+            if (!a3 && modern_campaign_combat()) return true;
             item_flags = obj_field_int32_get(obj, OBJ_F_ITEM_FLAGS);
             item_flags |= OIF_IS_MAGICAL;
             obj_field_int32_set(obj, OBJ_F_ITEM_FLAGS, item_flags);
@@ -1696,17 +1699,13 @@ void sub_4507B0(int64_t obj, int magictech)
     sub_4507D0(obj, magictech);
 }
 
-// 0x4507D0
-bool sub_4507D0(int64_t obj, int magictech)
+// The gate and debit share rounding before racial modifiers. Upkeep has its own cost.
+int magictech_initial_cost(int64_t obj, int magictech, bool apply_mastery)
 {
     int cost;
-
-    if (obj == OBJ_HANDLE_NULL) {
-        return true;
-    }
-
     cost = magictech_spells[magictech].cost;
-    if (magictech >= 0 && magictech < MT_80
+    if (apply_mastery && magictech >= 0 && magictech < MT_80
+        && obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE))
         && spell_mastery_get(obj) == COLLEGE_FROM_SPELL(magictech)) {
         cost = cost / 2 + (cost & 1);
     }
@@ -1721,6 +1720,20 @@ bool sub_4507D0(int64_t obj, int magictech)
         cost *= 2;
     }
 
+    return cost;
+}
+
+// 0x4507D0
+bool sub_4507D0(int64_t obj, int magictech)
+{
+    int cost;
+
+    if (obj == OBJ_HANDLE_NULL) {
+        return true;
+    }
+
+    cost = magictech_initial_cost(obj, magictech, true);
+
     return sub_450420(obj, cost, true, magictech);
 }
 
@@ -1734,17 +1747,7 @@ bool magictech_can_charge_spell_fatigue(int64_t obj, int magictech)
         return false;
     }
 
-    cost = magictech_spells[magictech].cost;
-
-    if (magictech_cheat_mode) {
-        cost = 1;
-    }
-
-    if ((obj_field_int32_get(obj, OBJ_F_TYPE) == OBJ_TYPE_PC
-            || obj_field_int32_get(obj, OBJ_F_TYPE) == OBJ_TYPE_NPC)
-        && stat_level_get(obj, STAT_RACE) == RACE_DWARF) {
-        cost *= 2;
-    }
+    cost = magictech_initial_cost(obj, magictech, modern_campaign_combat());
 
     return sub_450420(obj, cost, false, magictech);
 }
@@ -1766,7 +1769,7 @@ bool sub_450940(int mt_id)
     }
 
     if (run_info->action == MAGICTECH_ACTION_BEGIN) {
-        cost = magictech_spells[run_info->spell].cost;
+        return magictech_can_charge_spell_fatigue(run_info->source_obj.obj, run_info->spell);
     } else {
         cost = magictech_get_maintenance(run_info->spell)->cost;
     }
@@ -7140,13 +7143,11 @@ bool modern_spell_resources(int64_t actor, int spell, int* fatigue_cost)
 {
     *fatigue_cost = 0;
     if (!actor || spell < 0 || spell >= SPELL_COUNT || !spell_is_known(actor, spell)) return false;
-    int check = magictech_spells[spell].cost;
-    int charge = check;
-    if (spell_mastery_get(actor) == COLLEGE_FROM_SPELL(spell)) {
-        charge = charge / 2 + (charge & 1);
+    int charge = magictech_initial_cost(actor, spell, true);
+    int check = modern_campaign_combat() ? charge : magictech_initial_cost(actor, spell, false);
+    if (magictech_spells[spell].flags & 0x20) {
+        return check <= 0 || item_ammo_quantity_get(actor, TIG_ART_AMMO_TYPE_CHARGE) >= check;
     }
-    if (magictech_cheat_mode) check = charge = 1;
-    if (stat_level_get(actor, STAT_RACE) == RACE_DWARF) { check *= 2; charge *= 2; }
     if (obj_field_int32_get(actor, OBJ_F_CRITTER_FLAGS) & OCF_FATIGUE_LIMITING) {
         if (check > 0) {check /= 2; if (!check) check = 1;}
         if (charge > 0) {charge /= 2; if (!charge) charge = 1;}

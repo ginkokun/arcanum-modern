@@ -1,8 +1,8 @@
-//! Shared controls for the native Windows window and the SDL renderer.
+//! Shared controls for the SDL launcher.
 use crate::{
     community_notice, save_preferences, send_feedback,
     text::{localized, status_text},
-    App, Phase, Preferences, View, COMMUNITY_URL, RELEASES_URL, REPOSITORY_URL,
+    App, Phase, Preferences, View, COMMUNITY_URL,
 };
 use anyhow::Result;
 use std::{
@@ -11,8 +11,7 @@ use std::{
     time::Instant,
 };
 
-#[cfg_attr(windows, path = "ui_windows.rs")]
-#[cfg_attr(unix, path = "ui_unix.rs")]
+#[path = "ui_sdl.rs"]
 mod native;
 pub use native::show_launcher;
 
