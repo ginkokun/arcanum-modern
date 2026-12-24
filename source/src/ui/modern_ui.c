@@ -3179,8 +3179,7 @@ void modern_follow_actor_render_offset(int64_t obj, int* dx, int* dy)
 #ifdef ARC_WALK_SMOOTHING_TRIAL
 bool modern_follow_actor_compensated(int64_t obj)
 {
-    return obj && (obj == follow_render_actor
-        || (modern_follow_camera_active() && obj == follow_control_actor()));
+    return obj && (obj == follow_render_actor || (modern_follow_camera_active() && obj == follow_control_actor()));
 }
 
 bool modern_walk_smoothing_allowed(void)

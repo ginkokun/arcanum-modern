@@ -203,7 +203,7 @@ static bool sheet_draw_lens(int64_t obj,SDL_FRect board)
     panel_lens=sheet_centered(board,56,53,96,96);
     enum { diameter=178 };
     TigRect actor;
-    object_get_draw_rect(obj,0,&actor);
+    object_get_draw_rect(obj, 0, &actor);
     TigVideoBuffer* world=intgame_pc_lens_source();
     if(!world || actor.width<=0 || actor.height<=0)return false;
     if(!sheet_lens) {

@@ -35,7 +35,7 @@ assert 'if (!sub_443880(rect, object_hover_underlay_art_id))' in obj
 assert 'TigRect rect;object_get_rect(obj,0,&rect);' in pad
 health = (ROOT / 'source/src/ui/modern_floating_health.inc').read_text()
 assert 'object_get_rect(actor,0,rect);' in health
-assert 'object_get_draw_rect(f->actor,0,&rect);' in health
+assert 'object_get_draw_rect(f->actor, 0, &rect);' in health
 assert 'health_actor_visible(pad_target,&rect)' in pad
 assert 'health_actor_visible(obj,&rect)' in pad
 assert anim.count('{ WALK_TRIAL_MOVE, { AGDATA_SELF_OBJ, -1 }') == 3

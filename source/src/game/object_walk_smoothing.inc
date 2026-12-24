@@ -2,8 +2,14 @@
 #ifdef ARC_WALK_SMOOTHING_TRIAL
 enum { WALK_CAPACITY = 216 };
 enum {
-    WALK_CONTEXT, WALK_HIDDEN, WALK_FOLLOW, WALK_DISCONTINUITY,
-    WALK_OVERLAP, WALK_SKIPPED, WALK_CAPACITY_REFUSED, WALK_REASON_COUNT
+    WALK_CONTEXT,
+    WALK_HIDDEN,
+    WALK_FOLLOW,
+    WALK_DISCONTINUITY,
+    WALK_OVERLAP,
+    WALK_SKIPPED,
+    WALK_CAPACITY_REFUSED,
+    WALK_REASON_COUNT
 };
 
 typedef struct WalkDraw {
@@ -37,7 +43,7 @@ static WalkDraw* walk_allocate(int64_t obj)
     if (entry) return entry;
     for (int i = 0; i < WALK_CAPACITY; i++) {
         if (!walk_draws[i].obj) {
-            walk_draws[i] = (WalkDraw){ .obj = obj };
+            walk_draws[i] = (WalkDraw) { .obj = obj };
             return &walk_draws[i];
         }
     }
@@ -102,8 +108,10 @@ ObjectWalkSample object_walk_sample_begin(int64_t obj)
     }
     if (!sample.valid) {
         WalkDraw* e = walk_find(obj);
-        if (e && e->active) walk_cancel(e, reason);
-        else walk_exclusions[reason]++;
+        if (e && e->active)
+            walk_cancel(e, reason);
+        else
+            walk_exclusions[reason]++;
     }
     return sample;
 }
@@ -123,7 +131,10 @@ void object_walk_sample_end(ObjectWalkSample sample, int interval, bool continue
     reason = WALK_SKIPPED;
     if (!continued || !walk_anchor(sample.obj, &x, &y, &aid) || !walk_aid(aid)
         || aid != tig_art_id_frame_inc(sample.aid)) goto excluded;
-    if (modern_follow_actor_compensated(sample.obj)) { reason = WALK_FOLLOW; goto excluded; }
+    if (modern_follow_actor_compensated(sample.obj)) {
+        reason = WALK_FOLLOW;
+        goto excluded;
+    }
     reason = WALK_DISCONTINUITY;
     if ((entry && entry->active && (entry->x != sample.x || entry->y != sample.y || entry->aid != sample.aid))
         || interval < 30 || interval > 800 || llabs(x - sample.x) > 48 || llabs(y - sample.y) > 48) goto excluded;
@@ -131,8 +142,7 @@ void object_walk_sample_end(ObjectWalkSample sample, int interval, bool continue
     TigArtFrameData data;
     if (tig_art_frame_data(aid, &data) != TIG_OK || dx != data.offset_x || dy != data.offset_y) goto excluded;
     reason = WALK_OVERLAP;
-    if (entry && (entry->blocked || (entry->active && (walk_remaining(entry->displacement_x, sample.started - entry->started, entry->interval)
-        || walk_remaining(entry->displacement_y, sample.started - entry->started, entry->interval))))) goto excluded;
+    if (entry && (entry->blocked || (entry->active && (walk_remaining(entry->displacement_x, sample.started - entry->started, entry->interval) || walk_remaining(entry->displacement_y, sample.started - entry->started, entry->interval))))) goto excluded;
     if (!dx && !dy) {
         if (entry) entry->active = false;
         return;
@@ -152,7 +162,10 @@ void object_walk_sample_end(ObjectWalkSample sample, int interval, bool continue
 
 excluded:
     walk_exclusions[reason]++;
-    if (entry) { entry->active = false; entry->blocked = true; }
+    if (entry) {
+        entry->active = false;
+        entry->blocked = true;
+    }
 }
 
 static void walk_offset(int64_t obj, int* dx, int* dy)
@@ -167,8 +180,10 @@ static void walk_invalidate(TigRect r)
 {
     if (object_iso_invalidate_rect && r.width > 0 && r.height > 0) {
         /* Same conservative padding as Follow; test incremental vs full. */
-        r.x -= 56; r.y -= 56;
-        r.width += 112; r.height += 112;
+        r.x -= 56;
+        r.y -= 56;
+        r.width += 112;
+        r.height += 112;
         object_iso_invalidate_rect(&r);
     }
 }
@@ -185,10 +200,14 @@ void object_walk_tick(void)
         int64_t x, y;
         tig_art_id_t aid;
         bool valid = map_is_valid() && map_current_map() == e->map && walk_anchor(e->obj, &x, &y, &aid);
-        if (!context || sub_4B8040(e->obj) || map_current_map() != e->map) walk_cancel(e, WALK_CONTEXT);
-        else if (!valid) walk_cancel(e, WALK_HIDDEN);
-        else if (modern_follow_actor_compensated(e->obj)) walk_cancel(e, WALK_FOLLOW);
-        else if (x != e->x || y != e->y || aid != e->aid || !walk_aid(aid)) walk_cancel(e, WALK_SKIPPED);
+        if (!context || sub_4B8040(e->obj) || map_current_map() != e->map)
+            walk_cancel(e, WALK_CONTEXT);
+        else if (!valid)
+            walk_cancel(e, WALK_HIDDEN);
+        else if (modern_follow_actor_compensated(e->obj))
+            walk_cancel(e, WALK_FOLLOW);
+        else if (x != e->x || y != e->y || aid != e->aid || !walk_aid(aid))
+            walk_cancel(e, WALK_SKIPPED);
         int nx = e->active ? walk_remaining(e->displacement_x, now - e->started, e->interval) : 0;
         int ny = e->active ? walk_remaining(e->displacement_y, now - e->started, e->interval) : 0;
         if (e->dx || e->dy || nx || ny) {
@@ -215,7 +234,7 @@ void object_walk_tick(void)
         e->dy = ny;
         e->origin_x = ox;
         e->origin_y = oy;
-        if (!nx && !ny) *e = (WalkDraw){0};
+        if (!nx && !ny) *e = (WalkDraw) { 0 };
     }
 }
 
@@ -228,7 +247,7 @@ void object_walk_reset(void)
             walk_invalidate(e->last);
             if (e->active) walk_exclusions[WALK_CONTEXT]++;
         }
-        *e = (WalkDraw){0};
+        *e = (WalkDraw) { 0 };
     }
 }
 
@@ -251,7 +270,10 @@ static void walk_pick_log(int64_t obj, int x, int y, const TigRect* baseline)
     static uint64_t window;
     static int count;
     uint64_t now = SDL_GetTicks();
-    if (now - window >= 1000) { window = now; count = 0; }
+    if (now - window >= 1000) {
+        window = now;
+        count = 0;
+    }
     if (count++ < 20) fprintf(stderr, "ARC_WALK_PICK lag=%d,%d\n", dx, dy);
 }
 
