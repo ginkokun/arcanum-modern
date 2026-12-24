@@ -35,6 +35,7 @@ class Server(http.server.ThreadingHTTPServer):
 
     def __init__(self, folder):
         self.folder, self.stall_after = folder, None
+        self.asked = None  # called when the file list is asked for; False answers 404
         super().__init__(('127.0.0.1', 0), Handler)
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
@@ -57,6 +58,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.server.folder/self.path.lstrip('/')
         if not path.is_file():
+            return self.send_error(404)
+        if path.name == 'manifest.json' and self.server.asked and not self.server.asked():
             return self.send_error(404)
         data, start = path.read_bytes(), 0
         if wanted := self.headers.get('Range'):
@@ -531,8 +534,104 @@ class HdFiles(unittest.TestCase):
         self.run_dialog('click:maps', 'click:start')
         self.agree_to('1080')
         result = self.run_dialog('wait:idle', 'click:800', 'expect:confirm=800', 'click:800', 'key:esc', manage=True, PROBE_FINISH=1)
-        self.assertEqual(result['download'], 'done')
+        self.assertEqual((result['download'], result['code']), ('done', 0))
         self.assert_installed('1080')
+
+    def order_helpers(self, server, first, offline=False):
+        """Forces whether a status request ('status') or the download ('install') gets ahead.
+
+        Only markers decide, never timing. `armed` appears when the first refresh of the dialog has
+        ended. `go` lets the other side start: when the one ahead asks for the file list, which it does
+        only while it holds the movie lock, or when a status that takes no lock has ended.
+        """
+        helper, trace, armed, go = (self.game/n for n in ('ArcanumModern/hd/hd-media-helper', 'trace', 'armed', 'go'))
+        for marker in (trace, armed, go):
+            marker.unlink(missing_ok=True)
+        waits = 'install' if first == 'status' else 'status|refresh'
+        helper.write_text(f"""#!/bin/sh
+name=$1
+case "$*" in *--refresh*) name=refresh;; esac
+if [ -e armed ]; then
+    echo "launch $name" >> trace
+    case $name in {waits}) while [ -e armed ] && [ ! -e go ]; do sleep .01; done;; esac
+fi
+"{options.helper}" "$@" --assume-free 20000000000
+code=$?
+[ -e armed ] && echo "end $name $code" >> trace
+[ $name = refresh ] && touch armed
+[ -e armed ] && [ {first}:$name = status:status ] && touch go
+exit $code
+""")
+
+        def asked():
+            if not armed.exists():
+                return True
+            if not go.exists():
+                go.touch()
+                ended = ('end install',) if first == 'status' else ('end status', 'end refresh')
+                limit = time.monotonic()+3
+                while time.monotonic() < limit and not any(line.startswith(ended) for line in trace.read_text().splitlines()):
+                    time.sleep(.01)
+            return not offline
+        server.asked = asked
+
+    def assert_refreshed_only_after_the_download(self, code=0):
+        """No request for the movie lock while a download runs, and one after it."""
+        lines = (self.game/'trace').read_text().splitlines()
+        running, installs = set(), []
+        for line in lines:
+            word, name, *rest = line.split()
+            if word == 'launch':
+                running.add(name)
+                self.assertFalse({'install', 'refresh'} <= running, lines)
+            else:
+                running.discard(name)
+                installs += rest if name == 'install' else []
+        self.assertEqual(installs, [str(code)], lines)
+        self.assertIn('end refresh 0', lines[lines.index(f'end install {code}'):], lines)
+
+    def wanted(self):
+        return (self.game/'modern-ui/hd-media/wanted').read_text().split()
+
+    def resume_after_a_removal(self, first):
+        self.run_dialog('click:maps', 'click:start')
+        self.agree_to('1080')
+        with Server(self.source) as server:
+            self.order_helpers(server, first)
+            self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:movies=done', 'wait:idle', 'expect:source=ready',
+                            'wait:ready=1080', 'key:esc', manage=True, source=server.url)
+        self.assert_installed('1080')
+        self.assertEqual(self.wanted(), [])
+        self.assert_refreshed_only_after_the_download()
+
+    def test_a_status_ahead_of_a_resumed_download_leaves_it_the_lock(self):
+        self.resume_after_a_removal('status')
+
+    def test_a_resumed_download_ahead_of_a_status_keeps_the_lock(self):
+        self.resume_after_a_removal('install')
+
+    def test_a_failed_resumed_download_stays_agreed_and_can_be_retried(self):
+        self.run_dialog('click:maps', 'click:start')
+        self.agree_to('1080')
+        with Server(self.source) as server:
+            self.order_helpers(server, 'status', offline=True)
+            self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:movies=failed', 'expect:code=5', 'wait:idle',
+                            'expect:source=offline', 'key:esc', manage=True, source=server.url)
+            self.assertEqual((self.wanted(), self.installed()), (['1080'], set()))
+            self.assert_refreshed_only_after_the_download(5)
+            server.asked = None
+            self.set_free(20_000_000_000)
+            self.run_dialog('wait:idle', 'click:1080', 'wait:ready=1080', 'key:esc', manage=True, source=server.url)
+        self.assert_installed('1080')
+
+    def test_returning_from_maps_does_not_disturb_a_download(self):
+        with Server(self.source) as server:
+            self.order_helpers(server, 'status')
+            self.run_dialog('wait:idle', 'click:1080', 'wait:movies=running', 'click:maps', 'wait:maps=running', 'click:play',
+                            'wait:screen=manage', 'wait:movies=done', 'wait:idle', 'expect:source=ready', 'key:esc',
+                            manage=True, source=server.url)
+        self.assert_installed('1080')
+        self.assert_refreshed_only_after_the_download()
 
     def test_a_slow_source_does_not_hide_the_offer(self):
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
