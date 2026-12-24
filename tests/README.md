@@ -51,15 +51,17 @@ logical world resize to stderr: `ARC_BENCH_ZOOM {json}`. Without the second
 variable nothing is printed and the frame trace is the same as before.
 
 - `end`: `presented` (the redrawn world was shown), `superseded` by the next
-  resize, `failed` (the size was refused) or `unfinished` at exit. Only
-  `presented` steps are for attribution. After 4096 steps one `suppressed`
+  resize, `failed` (the size was refused) or `unfinished` at exit. A failed
+  present, or a Classic frame that the next presents retry in HD (deferred
+  mount, incomplete, rejected, output, texture), does not end a step; a missing
+  pack and a full HD memory budget do. Only `presented` steps are for attribution. After 4096 steps one `suppressed`
   line ends the output.
 - `wheels`: accepted wheel events of that frame; 0 means another cause, such
   as the output size or a gamepad. `zoom_milli` is the zoom they asked for, times 1000.
 - `*_ns` positions use the clock of the frame trace. `window_ns`, `modules_ns`
   and `redraw_ns` do not overlap. `pack_ns` (close and mount) and `load_ns`
   (source checks and group loads) are inside them: do not add them.
-- `presents` counts the presents since the resize, `classic_presents` those
+- `presents` counts the successful presents since the resize, `classic_presents` those
   that showed Classic; `hd` and `reason` are the last publication.
 - `mounts`, `mount_failures`, `art_flushes`, `target_builds`, `source_checks`,
   `group_loads` and `decoded_bytes` count the work since the resize.

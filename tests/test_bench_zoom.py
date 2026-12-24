@@ -182,6 +182,95 @@ int main(int argc, char** argv)
 }
 '''
 
+# The end of the real tig_video_flip, from the present on, with a scripted SDL and HD state.
+video = (tig / 'src/video.c').read_text()
+flip = video[video.index('int tig_video_flip(void)'):]
+flip = flip[flip.index('    BENCH_END(parent);\n#ifdef ARC_HD_SLICE\n    if (!hd_current(&next)'):flip.index('\n}\n') + 2]
+publication = re.search(r'typedef struct(?: \w+)? \{[^}]*\{[^}]*HD_TEXTURE[^}]*\}[^}]*\} HdPublication;',
+                        (tig / 'include/tig/video.h').read_text())[0]
+PRESENT = r'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <SDL3/SDL.h>
+#include "tig/bench_zoom.h"
+uint64_t ticks = 1000;
+enum { TIG_OK, TIG_ERR_GENERIC };
+@PUBLICATION@
+static struct { void* renderer; } tig_video_state;
+static bool present_ok, resize_pending;
+static bool SDL_RenderPresent(void* r) { (void)r; ticks += 5; return present_ok; }
+#define BENCH_END(name) ((void)0)
+#define BENCH_PRESENT(path, call) (call)
+#ifdef ARC_HD_SLICE
+static HdPublication published;
+static struct { bool attempted; } live = { true };
+static int device_lost;
+#define SDL_GetAtomicInt(a) (*(a))
+static bool hd_current(const HdPublication* next) { (void)next; return true; }
+static bool tig_video_hd_resize_pending(void) { return resize_pending; }
+static void hd_recovery_presented(const HdPublication* next) { (void)next; }
+static void hd_targets_classic_presented(void) { }
+static void hd_release_texture(void) { }
+static void hd_switched(void) { }
+#define hd_ambient_present(...) ((void)0)
+#endif
+static int flip(HdPublication next)
+{
+    (void)next;
+@FLIP@
+static int show(bool ok, int reason)
+{
+    present_ok = ok;
+    return flip((HdPublication) { .hd = reason == HD_READY, .reason = reason });
+}
+static void step(void)
+{
+    bench_zoom_resize(900, 700);
+    assert(bench_zoom_resized(true));
+    bench_zoom_modules();
+    ticks += 7;
+    bench_zoom_redrawn(bench_zoom_clock());
+}
+
+int main(void)
+{
+#ifdef ARC_HD_SLICE
+    /* What the next present retries, once and twice; a failed present counts for nothing. */
+    static const int retried[] = { HD_INCOMPLETE, HD_REJECTED, HD_OUTPUT, HD_TEXTURE };
+    for (int i = 0; i < 4; ++i) {
+        step();
+        assert(show(true, retried[i]) == TIG_OK && show(true, retried[i]) == TIG_OK);
+        assert(show(false, HD_READY) == TIG_ERR_GENERIC);
+        assert(show(true, HD_READY) == TIG_OK);
+    }
+    static const int lasting[] = { HD_CLASSIC, HD_PACK, HD_MEMORY };
+    for (int i = 0; i < 3; ++i) {
+        step();
+        assert(show(true, lasting[i]) == TIG_OK);
+        assert(show(true, HD_READY) == TIG_OK); /* after the step */
+    }
+    step();
+    resize_pending = true;
+    assert(show(true, HD_CLASSIC) == TIG_OK);
+    resize_pending = false;
+    assert(show(true, HD_READY) == TIG_OK);
+    step();
+    assert(show(true, HD_TEXTURE) == TIG_OK); /* never restored: the next size ends it */
+    step();
+    assert(show(true, HD_OUTPUT) == TIG_OK); /* never restored: the exit ends it */
+#else
+    step();
+    assert(show(false, HD_CLASSIC) == TIG_OK); /* the engine ignores it, as before */
+    assert(show(true, HD_CLASSIC) == TIG_OK);
+    step();
+    assert(show(false, HD_CLASSIC) == TIG_OK);
+#endif
+    puts("ok");
+    return 0;
+}
+'''
+
 
 def run(exe, mode, **switches):
     env = {k: v for k, v in os.environ.items() if not k.startswith('ARC_')} | switches
@@ -230,6 +319,26 @@ with tempfile.TemporaryDirectory() as tmp:
     for switches in ({}, dict(ARC_BENCH='1'), dict(ARC_BENCH_ZOOM='1'), ON | dict(ARC_BENCH_ZOOM='0'), ON | dict(ARC_BENCH='0')):
         assert run(tmp / 'zoom', 'engine', **switches) == []
 
+    (tmp / 'present.c').write_text(PRESENT.replace('@PUBLICATION@', publication).replace('@FLIP@', flip))
+    shown = ('end', 'presents', 'classic_presents', 'hd', 'reason')
+    HD_CLASSIC, HD_READY, HD_OUTPUT, HD_TEXTURE, HD_PACK, HD_MEMORY = 0, 1, 4, 5, 8, 9
+    for name, define, wanted in (
+            # A failed present shows nothing: it neither counts nor ends the step.
+            ('classic', [], [('presented', 1, 1, 0, HD_CLASSIC), ('unfinished', 0, 0, 0, -1)]),
+            ('hd', ['-DARC_HD_SLICE'],
+             [('presented', 3, 2, 1, HD_READY)]*4
+             + [('presented', 1, 1, 0, reason) for reason in (HD_CLASSIC, HD_PACK, HD_MEMORY)]
+             + [('presented', 2, 1, 1, HD_READY), ('superseded', 1, 1, 0, HD_TEXTURE), ('unfinished', 1, 1, 0, HD_OUTPUT)])):
+        subprocess.run([*flags, *define, '-DARC_BENCH', str(tmp / 'present.c'), str(tig / 'src/bench_zoom.c'),
+                        '-o', str(tmp / name)], check=True)
+        steps = run(tmp / name, name, **ON)
+        assert [tuple(s[k] for k in shown) for s in steps] == wanted, (name, steps)
+        assert run(tmp / name, name) == []
+        if name == 'classic':
+            assert steps[0]['end_ns'] - steps[0]['start_ns'] == 7 + 5 + 5  # up to the present that worked
+        # The ordinary flip builds with the hooks compiled out.
+        subprocess.run([*flags, *define, str(tmp / 'present.c'), '-c', '-o', str(tmp / 'plain-present.o')], check=True)
+
     # An ordinary build keeps no hook: every macro but the resize itself is empty.
     (tmp / 'plain.c').write_text('''#include "tig/bench_zoom.h"
 bool resize(void);
@@ -245,4 +354,4 @@ bool hooks(void)
     subprocess.run([*flags, '-c', str(tmp / 'plain.c'), '-o', str(tmp / 'plain.o')], check=True)
     symbols = subprocess.run(['nm', str(tmp / 'plain.o')], check=True, capture_output=True, text=True).stdout
     assert 'bench_zoom' not in symbols and 'resize' in symbols
-print('PASS: zoom step recorder, wheel/resize/redraw hooks, failed, superseded, unfinished and capped steps, switches off')
+print('PASS: zoom step recorder, wheel/resize/redraw/present hooks, failed and retried presents, failed, superseded, unfinished and capped steps, switches off')

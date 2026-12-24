@@ -155,7 +155,7 @@ void bench_zoom_redrawn(uint64_t start)
     step.redraw += spent;
 }
 
-/* A TIG present, successful in an HD build. The step ends with the first one that shows the
+/* A successful TIG present. The step ends with the first one that shows the
  * redrawn world, unless the caller still has HD to restore. */
 void bench_zoom_present(bool hd, int reason, bool settled)
 {

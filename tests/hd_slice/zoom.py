@@ -118,6 +118,11 @@ def main(exe):
     _, (step,) = probe(exe, 'deferred')
     expect(step, reload, end='presented', wheels=3, redraws=2, presents=2, classic_presents=1, hd=1, reason=HD_READY)
 
+    # The renderer refuses the HD frame once. The step ends with the HD frame, not with the Classic one.
+    for mode in ('texture', 'output'):
+        _, (step,) = probe(exe, mode)
+        expect(step, reload, end='presented', wheels=1, redraws=1, presents=2, classic_presents=1, hd=1, reason=HD_READY)
+
     # Two resizes before a draw: the first closes the pack, the second mounts it.
     _, (first, second) = probe(exe, 'coalesced')
     expect(first, [0, 0, 1, 0, 0, 0, 0], end='superseded', wheels=1, redraws=0, presents=0, hd=0, reason=-1)
@@ -136,7 +141,7 @@ def main(exe):
     _, (step,) = probe(exe, 'unfinished')
     expect(step, [0, 0, 2, 0, 0, 0, 0], end='unfinished', redraws=0, presents=0)
     print('PASS: zoom step baseline: 1 mount, 2 ART cache flushes, 2 target builds and a reload of all '
-          f'{len(DRAWN)} drawn groups; Classic, bare HD, missing store, deferred, coalesced, refused, '
+          f'{len(DRAWN)} drawn groups; Classic, bare HD, missing store, deferred, refused texture and output, coalesced, refused, '
           'over-budget and unfinished steps; recorder off changes no frame')
 
 

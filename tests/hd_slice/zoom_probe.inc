@@ -120,6 +120,24 @@ static int zoom_probe(const char* mode)
         CHECK(!zoom_resize(1, 799, 600) && !tig_video_hd_pending() && hd_groups_enabled());
         zoom_draw(false);
         zoom_show(HD_READY);
+    } else if (!strcmp(mode, "texture") || !strcmp(mode, "output")) {
+        /* One refusal by the renderer after a good redraw: the next present
+         * retries it, without a new draw, mount or load. */
+        bool texture = !strcmp(mode, "texture");
+        SDL_Renderer* renderer;
+        CHECK(!tig_video_renderer_get(&renderer));
+        SDL_PropertiesID props = SDL_GetRendererProperties(renderer);
+        Sint64 limit = SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
+        CHECK(zoom_resize(1, 816, 612));
+        zoom_draw(true);
+        unsigned loaded = hashes;
+        CHECK(texture ? SDL_SetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 1)
+                      : SDL_SetRenderScale(renderer, 2, 2));
+        zoom_show(texture ? HD_TEXTURE : HD_OUTPUT);
+        CHECK(texture ? SDL_SetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, limit)
+                      : SDL_SetRenderScale(renderer, 1, 1));
+        zoom_show(HD_READY);
+        CHECK(hashes == loaded);
     } else if (!strcmp(mode, "memory")) {
         CHECK(zoom_resize(1, 2048, 1200));
         zoom_draw(true);
