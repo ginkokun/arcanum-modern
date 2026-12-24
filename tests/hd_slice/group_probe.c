@@ -37,6 +37,7 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 #include "a3a_probe.inc"
 #ifdef ARC_HD_SLICE
 #include "ambient_probe.inc"
+#include "zoom_probe.inc"
 #endif
 int main(int argc, char** argv)
 {
@@ -48,6 +49,7 @@ int main(int argc, char** argv)
         return prepared_probe();
 #ifdef ARC_HD_SLICE
     if (argc == 2 && !strcmp(argv[1], "ambient")) return ambient_test();
+    if (argc == 3 && !strcmp(argv[1], "zoom")) return zoom_probe(argv[2]);
 #endif
     if (argc == 2) return family(argv[1]);
     if (argc == 3 && !strcmp(argv[1], "resident-share")) return resident_share_probe(argv[2]);

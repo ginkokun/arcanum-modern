@@ -1,3 +1,5 @@
+#include <tig/bench_zoom.h>
+
 #include "game/modern_compat.h"
 #include "game/modern_weapons.h"
 #include "ui/intgame.h"
@@ -9150,7 +9152,8 @@ bool modern_world_resize(int width, int height, float anchor_x, float anchor_y)
     if (tig_window_data(dword_64C52C, &data) != TIG_OK) return false;
     int old_width = data.rect.width, old_height = data.rect.height;
     if (width == old_width && height == old_height) return true;
-    if (tig_window_resize_world(dword_64C52C, width, height) != TIG_OK) return false;
+    bench_zoom_resize(width, height);
+    if (!bench_zoom_resized(tig_window_resize_world(dword_64C52C, width, height) == TIG_OK)) return false;
     GameResizeInfo resize = {0};
     resize.window_handle = dword_64C52C;
     resize.window_rect = resize.content_rect = (TigRect){0, 0, width, height};
@@ -9176,6 +9179,7 @@ bool modern_world_resize(int width, int height, float anchor_x, float anchor_y)
         float x,y,rx,ry; SDL_GetMouseState(&x,&y);
         if (SDL_RenderCoordinatesFromWindow(renderer,x,y,&rx,&ry)) tig_mouse_set_position((int)rx,(int)ry);
     }
+    bench_zoom_modules();
     return true;
 }
 

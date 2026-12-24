@@ -1,4 +1,5 @@
 #include "hd_target.h"
+#include "tig/bench_zoom.h"
 
 typedef struct {
     SDL_Surface *logical;
@@ -116,6 +117,7 @@ static Slot *acquire(SDL_Surface *s)
         slots[i].logical = s;
         slots[i].target = (HdTarget){.pixels=pixels, .w=2*s->w, .h=2*s->h,
             .pitch=pitch, .generation=serial};
+        bench_zoom_count(BZ_TARGET_BUILDS, 1);
         return &slots[i];
     }
     return NULL;

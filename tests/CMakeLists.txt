@@ -9,6 +9,7 @@ get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(ENGINE_DIR "${root}/build/linux-x64" CACHE PATH "Native engine checks and launcher")
 set(HD_DIR "${root}/build/hd" CACHE PATH "ARC_HD_SLICE=ON build")
 set(BENCH_DIR "${root}/build/bench" CACHE PATH "ARC_BENCH=ON build")
+set(HD_BENCH_DIR "${root}/build/linux-x64-bench" CACHE PATH "ARC_HD_SLICE=ON and ARC_BENCH=ON build")
 set(WORLDED_DIR "${root}/build/worlded" CACHE PATH "WorldED executables")
 set(PLAN_DIR "${root}/build/source-plan" CACHE PATH "arc-hd and arc-hd.py")
 set(LINUX_ZIP "${root}/dist/ArcanumModern-linux-x64.zip" CACHE FILEPATH "Linux package")
@@ -59,6 +60,7 @@ foreach(name IN ITEMS
     uap_overlays uap_startup ui_catalogue ui_localization wall_union windows_full_package windows_setup
     world_bubbles world_copy world_route world_update_gui world_updates world_zoom
     worlded_windows_package written_books
+    bench_zoom
     background_names
     background_audio gamepad_inventory startup_dialogs
     backstab ce_combat_parity ce_gameplay_parity dodge
@@ -174,6 +176,7 @@ foreach(mode ENGINE HD BENCH)
         -B tests/hd_slice/classic_ref.py "${${mode}_DIR}/check-classic-ref")
 endforeach()
 python_test(bench tests/hd_slice/work_trace.py "${BENCH_DIR}/check-classic-ref")
+python_test(hd-bench tests/hd_slice/zoom.py "${HD_BENCH_DIR}/first_party/tig/check-hd-group")
 python_test(standalone tests/hd_slice/aa_compare.py)
 python_test(standalone tools/bench/slice_accept_test.py)
 python_test(standalone tools/community-service/test_handler.py)
