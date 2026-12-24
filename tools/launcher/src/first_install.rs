@@ -7,14 +7,22 @@
 //! the times of a file that is rewritten at once, and a copy has the same bytes,
 //! so neither proof is enough alone. Whatever is not proved stays.
 use super::*;
+use anyhow::bail;
 use renaissance_desktop::file_identity::{proof, volume_of_file};
 use std::collections::BTreeSet;
 use std::time::SystemTime;
+
+#[path = "game_status.rs"]
+mod game_status;
+use game_status::{game_status, GameStatus};
 
 const DIR: &str = ".renaissance-install";
 const OWNER: &[u8] = b"Arcanum Renaissance first install v1\n";
 const UNSAFE_DRIVE: &str = "this drive cannot be installed to safely";
 const UNFINISHED: &str = "Installation did not finish. Run the installer again.";
+const RUNNING: &str = "Close Arcanum Renaissance first.";
+const CANNOT_TELL: &str =
+    "Cannot check whether Arcanum Renaissance is running. Nothing was installed.";
 const PRESENT: &str = "Renaissance is already here; start it to update.";
 /// FAT keeps the time of a change in steps of two seconds.
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
@@ -228,7 +236,8 @@ thread_local! {
     /// The folder whose sync reports an error.
     static SYNC_FAILS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     static BEFORE_MOVE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
-    static LIST_PROCESSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Listing all processes takes most of the time of a test on macOS.
+    static STATUS: std::cell::Cell<fn(&Path) -> GameStatus> = const { std::cell::Cell::new(|_| GameStatus::NotRunning) };
     /// The name of a target and the part of its proof that cannot be read.
     static UNREADABLE: std::cell::Cell<Option<(&'static str, &'static str)>> = const { std::cell::Cell::new(None) };
 }
@@ -844,13 +853,14 @@ pub fn run(root: &Path, source: &Path) -> Result<()> {
     install(root, source, &|_| ())
 }
 
-fn game_open(root: &Path) -> bool {
-    // Listing all processes takes most of the time of a test on macOS.
+fn require_closed(root: &Path) -> Result<()> {
     #[cfg(test)]
-    if !LIST_PROCESSES.get() {
-        return false;
+    let game_status = STATUS.get();
+    match game_status(root) {
+        GameStatus::NotRunning => Ok(()),
+        GameStatus::Running => bail!(RUNNING),
+        GameStatus::CannotTell => bail!(CANNOT_TELL),
     }
-    platform::install_game_running(root)
 }
 
 fn install(root: &Path, source: &Path, step: &dyn Fn(&str)) -> Result<()> {
@@ -858,7 +868,7 @@ fn install(root: &Path, source: &Path, step: &dyn Fn(&str)) -> Result<()> {
         directory(root)? && has_game_archive(root),
         "missing original arcanum1.dat"
     );
-    ensure!(!game_open(root), "Close Arcanum first.");
+    require_closed(root)?;
     ensure!(
         !source.starts_with(root) && !root.starts_with(source),
         "payload and game folder must be separate"
@@ -973,7 +983,7 @@ fn apply(
     step("journal");
     wait_for_later_times(&dir, &j)?;
     step("waited");
-    ensure!(!game_open(root), "Close Arcanum first.");
+    let mut moved = false;
     for f in j.files.iter().filter(|f| !f.proof.is_empty()) {
         let target = safe_path(root, &f.name)?;
         let staged = safe_path(&payload, &f.name)?;
@@ -990,6 +1000,11 @@ fn apply(
             require_volume(&folder, expected)?;
         }
         step("before-move");
+        if !moved {
+            // It may have been started since the first check.
+            require_closed(root)?;
+            moved = true;
+        }
         move_free(&staged, &target, expected)?;
         step("after-move");
     }

@@ -79,11 +79,7 @@ pub fn instance(root: &Path) -> Result<Instance> {
 }
 
 pub fn game_running(root: &Path) -> bool {
-    game_running_at(root, &[GAME])
-}
-
-pub(super) fn game_running_at(root: &Path, names: &[&str]) -> bool {
-    let targets: Vec<_> = names.iter().map(|name| root.join(name)).collect();
+    let target = root.join(GAME);
     if cfg!(target_os = "linux") {
         return fs::read_dir("/proc")
             .into_iter()
@@ -95,18 +91,15 @@ pub(super) fn game_running_at(root: &Path, names: &[&str]) -> bool {
                 }
                 fs::read_link(entry.path().join("exe")).is_ok_and(|exe| {
                     let name = exe.as_os_str().as_bytes();
-                    let name = name.strip_suffix(b" (deleted)").unwrap_or(name);
-                    targets.iter().any(|target| name == target.as_os_str().as_bytes())
+                    name.strip_suffix(b" (deleted)").unwrap_or(name)
+                        == target.as_os_str().as_bytes()
                 })
             });
     }
     match Command::new("/bin/ps").args(["-axo", "comm="]).output() {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
             .lines()
-            .any(|line| {
-                let name = line.trim();
-                targets.iter().any(|target| name == target.to_string_lossy())
-            }),
+            .any(|line| line.trim() == target.to_string_lossy()),
         _ => true,
     }
 }

@@ -85,6 +85,16 @@ def check_cli(work):
     assert failed.returncode != 0 and "existing files differ" in failed.stderr
     assert snapshot(game) == before
     (game / "arcanum-modern").unlink()
+    # An ordinary program in the place of the running game.
+    shutil.copy2(shutil.which("sleep"), game / "arcanum-modern")
+    before = snapshot(game)
+    with subprocess.Popen([str(game / "arcanum-modern"), "60"]) as running:
+        failed = subprocess.run(command, env=env, capture_output=True, text=True)
+        assert running.poll() is None
+        running.kill()
+    assert failed.returncode != 0 and "Close Arcanum Renaissance first." in failed.stderr
+    assert snapshot(game) == before
+    (game / "arcanum-modern").unlink()
     subprocess.run(command, env=env, check=True)
     before = snapshot(game)
     assert before["Arcanum1.dat"] == b"synthetic original"

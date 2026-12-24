@@ -36,12 +36,9 @@ pub fn install_to(path: &Path) -> Result<()> {
     crate::install::first_install::run(&root, source.as_ref())
 }
 
-pub(crate) fn install_game_running(root: &Path) -> bool {
-    #[cfg(windows)]
-    let normalized = native::normal_path(root);
-    #[cfg(windows)]
-    let root = normalized.as_path();
-    native::game_running_at(root, &[GAME, "Arcanum.exe", "arcanum.exe"])
+#[cfg(windows)]
+pub(crate) fn normal_path(path: &Path) -> PathBuf {
+    native::normal_path(path)
 }
 
 pub fn run() -> Result<()> {

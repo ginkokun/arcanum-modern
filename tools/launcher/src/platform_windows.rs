@@ -88,15 +88,8 @@ pub fn instance(root: &Path) -> Result<impl Drop> {
 }
 
 pub fn game_running(root: &Path) -> bool {
-    game_running_at(root, &[GAME])
-}
-
-pub(super) fn game_running_at(root: &Path, names: &[&str]) -> bool {
     // Match the executable path, so other installations stay independent.
-    let targets: Vec<_> = names
-        .iter()
-        .map(|name| root.join(name).to_string_lossy().to_lowercase())
-        .collect();
+    let target = root.join(GAME).to_string_lossy().to_lowercase();
     unsafe {
         let handle = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if handle == INVALID_HANDLE_VALUE {
@@ -112,8 +105,7 @@ pub(super) fn game_running_at(root: &Path, names: &[&str]) -> bool {
                 .iter()
                 .position(|c| *c == 0)
                 .unwrap_or(entry.szExeFile.len());
-            let running = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            if names.iter().any(|name| running.eq_ignore_ascii_case(name)) {
+            if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(GAME) {
                 let process =
                     OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
                 if process.is_null() {
@@ -123,7 +115,7 @@ pub(super) fn game_running_at(root: &Path, names: &[&str]) -> bool {
                 let mut buf = vec![0u16; 32768];
                 let mut size = buf.len() as u32;
                 if QueryFullProcessImageNameW(process.0, 0, buf.as_mut_ptr(), &mut size) == 0
-                    || targets.contains(&String::from_utf16_lossy(&buf[..size as usize]).to_lowercase())
+                    || String::from_utf16_lossy(&buf[..size as usize]).to_lowercase() == target
                 {
                     return true;
                 }

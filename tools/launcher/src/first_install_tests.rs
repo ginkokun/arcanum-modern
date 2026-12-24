@@ -846,47 +846,216 @@ fn rollback_does_not_follow_a_link_to_our_own_files() {
     f.original();
 }
 
-#[test] // [14] R7
-fn running_known_game_refused() {
-    LIST_PROCESSES.set(true);
-    Fixture::new().install().unwrap();
-    for executable in [GAME, "Arcanum.exe"] {
-        let f = Fixture::new();
-        fs::create_dir_all(f.at(executable).parent().unwrap()).unwrap();
-        // macOS does not start a copy of a program of its own, so a copy of
-        // this one stands for the game.
-        fs::copy(std::env::current_exe().unwrap(), f.at(executable)).unwrap();
-        let mut child = std::process::Command::new(f.at(executable))
+/// A copy of this program that stands for a game until it is dropped. macOS
+/// does not start a copy of a program of its own.
+struct StandIn(std::process::Child);
+
+impl StandIn {
+    fn start(path: &Path, role: &str) -> StandIn {
+        let mut command = std::process::Command::new(path);
+        command
             .args([
                 "--exact",
                 "install::first_install::tests::stands_for_a_game",
             ])
-            .env("FIRST_INSTALL_STANDS_FOR_A_GAME", "1")
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let started = Instant::now();
-        while !platform::install_game_running(&f.root) && started.elapsed().as_secs() < 20 {
-            std::thread::sleep(Duration::from_millis(10));
+            .env("FIRST_INSTALL_STANDS_FOR", role)
+            .stdout(std::process::Stdio::null());
+        // A child of another test may still hold the copy open for writing.
+        for _ in 0..500 {
+            match command.spawn() {
+                Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => pause(),
+                child => return StandIn(child.unwrap()),
+            }
         }
-        let before = snapshot(&f.root);
-        let result = f.install();
-        let alive = child.try_wait().unwrap().is_none();
-        let _ = child.kill();
-        let _ = child.wait();
-        assert!(alive, "{executable} ended early");
-        let error = result.expect_err(executable).to_string();
-        assert!(error.contains("Close Arcanum"), "{executable}: {error}");
-        assert_eq!(snapshot(&f.root), before);
+        panic!("cannot start {}", path.display());
     }
-    LIST_PROCESSES.set(false);
+
+    fn alive(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn pause() {
+    std::thread::sleep(Duration::from_millis(10));
+}
+
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed().as_secs() < 20, "{what}");
+        pause();
+    }
+}
+
+fn copy_program(to: &Path) {
+    fs::create_dir_all(to.parent().unwrap()).unwrap();
+    fs::copy(std::env::current_exe().unwrap(), to).unwrap();
 }
 
 #[test]
 fn stands_for_a_game() {
-    if std::env::var_os("FIRST_INSTALL_STANDS_FOR_A_GAME").is_some() {
-        std::thread::sleep(Duration::from_secs(60));
+    match std::env::var("FIRST_INSTALL_STANDS_FOR").as_deref() {
+        Ok("renaissance") => std::thread::sleep(Duration::from_secs(60)),
+        // Holds its files open and saves, as the original game does.
+        Ok("original") => {
+            let program = std::env::current_exe().unwrap();
+            let root = program.parent().unwrap();
+            let _open = (
+                File::open(&program).unwrap(),
+                File::open(root.join("Arcanum1.dat")).unwrap(),
+            );
+            for i in 0..6000 {
+                fs::write(root.join(STAND_IN_SAVE), format!("save {i}")).unwrap();
+                pause();
+            }
+        }
+        _ => (),
     }
+}
+
+const STAND_IN_SAVE: &str = "SAVE/stand-in.gsi";
+
+#[test]
+fn only_the_game_of_this_folder_is_running() {
+    // Other letters than ASCII, as in the name of a real folder.
+    let f = Fixture::new();
+    let base = f.root.parent().unwrap();
+    let (one, two) = (base.join("Игра один"), base.join("two"));
+    for root in [&one, &two] {
+        copy_program(&root.join(GAME));
+        assert_eq!(game_status(root), GameStatus::NotRunning);
+    }
+    let mut game = StandIn::start(&one.join(GAME), "renaissance");
+    wait_until("running", || game_status(&one) == GameStatus::Running);
+    assert_eq!(game_status(&two), GameStatus::NotRunning);
+    #[cfg(unix)]
+    {
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&one, &link).unwrap();
+        assert_eq!(game_status(&link), GameStatus::Running);
+        assert!(game.alive());
+        drop(game);
+        wait_until("ended", || game_status(&one) == GameStatus::NotRunning);
+        // Started through the link.
+        game = StandIn::start(&link.join(GAME), "renaissance");
+        wait_until("running", || game_status(&one) == GameStatus::Running);
+        assert_eq!(game_status(&two), GameStatus::NotRunning);
+    }
+    assert!(game.alive());
+    drop(game);
+    wait_until("ended", || game_status(&one) == GameStatus::NotRunning);
+}
+
+#[test]
+fn running_game_is_refused_before_staging() {
+    let f = Fixture::new();
+    copy_program(&f.at(GAME));
+    let mut game = StandIn::start(&f.at(GAME), "renaissance");
+    wait_until("running", || game_status(&f.root) == GameStatus::Running);
+    let before = snapshot(&f.root);
+    STATUS.set(game_status);
+    let result = install(&f.root, &f.source, &|label| panic!("reached {label}"));
+    STATUS.set(|_| GameStatus::NotRunning);
+    assert!(game.alive());
+    assert_eq!(result.unwrap_err().to_string(), RUNNING);
+    assert_eq!(snapshot(&f.root), before);
+}
+
+#[test]
+fn each_refusal_has_its_own_text() {
+    let refused = |f: &Fixture| {
+        let before = snapshot(&f.root);
+        let result = install(&f.root, &f.source, &|label| panic!("reached {label}"));
+        assert_eq!(snapshot(&f.root), before);
+        result.unwrap_err().to_string()
+    };
+    let f = Fixture::new();
+    STATUS.set(|_| GameStatus::Running);
+    assert_eq!(refused(&f), "Close Arcanum Renaissance first.");
+    STATUS.set(|_| GameStatus::CannotTell);
+    assert_eq!(
+        refused(&f),
+        "Cannot check whether Arcanum Renaissance is running. Nothing was installed."
+    );
+    // The folder is wrong whatever runs.
+    fs::remove_file(f.at("Arcanum1.dat")).unwrap();
+    assert_eq!(refused(&f), "missing original arcanum1.dat");
+    STATUS.set(|_| GameStatus::NotRunning);
+}
+
+#[test]
+fn second_check_refuses_right_before_the_first_move() {
+    for (status, text) in [
+        (GameStatus::Running, RUNNING),
+        (GameStatus::CannotTell, CANNOT_TELL),
+    ] {
+        let f = Fixture::new();
+        let before = snapshot(&f.root);
+        let times = PLAYER.map(|(name, _)| modified(&f.at(name)));
+        let result = install(&f.root, &f.source, &|label| match label {
+            "before-move" => STATUS.set(match status {
+                GameStatus::Running => |_| GameStatus::Running,
+                _ => |_| GameStatus::CannotTell,
+            }),
+            "after-move" => panic!("moved a file"),
+            _ => (),
+        });
+        STATUS.set(|_| GameStatus::NotRunning);
+        assert_eq!(result.unwrap_err().to_string(), text);
+        assert_eq!(snapshot(&f.root), before);
+        assert_eq!(PLAYER.map(|(name, _)| modified(&f.at(name))), times);
+        f.install().unwrap();
+        f.complete();
+    }
+}
+
+#[test]
+fn original_game_may_run_and_keeps_its_files() {
+    let f = Fixture::new();
+    copy_program(&f.at("Arcanum.exe"));
+    let mut before = snapshot(&f.root);
+    let old: Vec<_> = before
+        .keys()
+        .filter(|name| f.root.join(name).is_file())
+        .map(|name| (name.clone(), modified(&f.root.join(name))))
+        .collect();
+    let mut game = StandIn::start(&f.at("Arcanum.exe"), "original");
+    let save = || fs::read(f.at(STAND_IN_SAVE)).unwrap_or_default();
+    wait_until("first save", || !save().is_empty());
+    STATUS.set(game_status);
+    let result = install(&f.root, &f.source, &|label| {
+        if label == "before-move" {
+            // It goes on saving between the moves.
+            let last = save();
+            wait_until("next save", || !save().is_empty() && save() != last);
+        }
+    });
+    STATUS.set(|_| GameStatus::NotRunning);
+    result.unwrap();
+    assert!(game.alive());
+    drop(game);
+    for (name, time) in old {
+        assert_eq!(modified(&f.root.join(&name)), time, "{}", name.display());
+    }
+    // Only the package and the save of the game itself are new.
+    let mut after = snapshot(&f.root);
+    assert!(after.remove(Path::new(STAND_IN_SAVE)).is_some());
+    for name in PACKAGE {
+        let data = fs::read(f.source.join(name)).unwrap();
+        assert_eq!(after.get(Path::new(name)), Some(&data), "{name}");
+        for folder in parents(name) {
+            before.entry(folder.into()).or_default();
+        }
+        before.insert(name.into(), data);
+    }
+    assert!(after == before);
 }
 
 #[test] // [13] for the updater of this version
