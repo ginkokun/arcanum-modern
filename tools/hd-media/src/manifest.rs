@@ -14,6 +14,7 @@ pub enum Component {
     Portraits,
     Slides,
     Worldmap,
+    Textures,
 }
 
 impl Component {
@@ -23,6 +24,7 @@ impl Component {
             "portraits" => Ok(Self::Portraits),
             "slides" => Ok(Self::Slides),
             "worldmap" => Ok(Self::Worldmap),
+            "textures" => Ok(Self::Textures),
             _ => anyhow::bail!("unknown component: {name}"),
         }
     }
@@ -33,6 +35,7 @@ impl Component {
             Self::Portraits => &["portraits"],
             Self::Slides => &["slides"],
             Self::Worldmap => &["worldmap"],
+            Self::Textures => &["textures"],
         }
     }
 

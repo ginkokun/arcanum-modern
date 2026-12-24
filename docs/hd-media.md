@@ -384,3 +384,55 @@ python3 -B tests/hd_files/component_volume.py NEW_HELPER
 ```
 
 No real game, assets, remote sources or release is needed.
+
+## Texture transfers (T1a, private staging only)
+
+Textures use a second signed catalogue, not an entry in the existing media
+catalogue. A build may include `texture_addresses` in its trust configuration;
+without them it reports `none` and makes no texture request. The signed texture
+document uses format 1, its own revision and expiry, and an entry (or `null`),
+with exact list and set hashes and the project's approved source origins. It
+uses the same project keys but the distinct texture signature purpose. To sign
+an already prepared entry object (or `null`) with a synthetic stage key:
+
+```sh
+python3 tools/sign-hd-catalogue.py --key TEST_KEY.pem --revision 1 --days 1 \
+    --textures texture-entry.json --output texture-catalogue
+```
+
+Keep this output separate from the media catalogue. No production trust or
+source is added here. The private stage trust can be compiled with the existing
+`stage` feature; neither `--source` nor an environment source override selects
+textures. With the actual helper in an isolated synthetic game folder:
+
+```sh
+hd-media-helper status --game DIR --component textures --refresh --json
+hd-media-helper install --game DIR --component textures --preset textures
+hd-media-helper install --game DIR --component textures  # resume consent
+hd-media-helper cancel --game DIR --component textures --preset textures
+hd-media-helper remove --game DIR --component textures --preset textures
+```
+
+Status is `known`, `none`, or `cannot be said`; only `known` reports numbers.
+`bytes` and `files` are the verified list totals for the parts, and `received`,
+`free`, and `missing` are transfer bytes only, not unpack or install space
+(`install_space` is `unknown`). The opaque `set.json` bytes and list are
+rechecked before part requests, including when using the cached catalogue.
+Verified transfers are kept by transfer SHA-256 in `modern-ui/hd-media/textures/`,
+with the verified list mapping raw Part IDs to their transfer hashes. Partial
+transfers use `.part`. Cancelling leaves verified complete transfers; removing
+only deletes the helper's recorded transfers. The caches/revision are retained.
+Texture transfers take their own private lock and probe moves in the private
+namespace; the existing four media components keep their shared lock and
+probe. Texture progress/logs do not overwrite media progress/logs. No files are installed into an engine-visible texture store,
+no current-set pointer or activation is created, and no starter/rest policy or
+`set.json` schema is interpreted by T1a. Later stages must supply those gates.
+
+The Lab publishing tool still needs the texture preset/raw-name support before
+these synthetic checks can be taken as real service delivery evidence. The
+Worker route is generic, but no deployment or R2 upload is covered here.
+
+```sh
+cargo test --locked -p hd-media-helper
+python3 -B tests/test_hd_texture_signing.py  # OpenSSL 3, synthetic key only
+```

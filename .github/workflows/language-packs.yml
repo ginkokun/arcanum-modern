@@ -11,6 +11,8 @@ on:
       - 'shared/Cargo.toml'
       - 'tools/uap/**'
       - 'tools/hd-media/**'
+      - 'tools/sign-hd-catalogue.py'
+      - 'tests/test_hd_texture_signing.py'
       - 'tools/launcher/**'
       - 'tools/community-service/**'
       - 'tools/build-rust.py'
@@ -33,6 +35,8 @@ on:
       - 'shared/Cargo.toml'
       - 'tools/uap/**'
       - 'tools/hd-media/**'
+      - 'tools/sign-hd-catalogue.py'
+      - 'tests/test_hd_texture_signing.py'
       - 'tools/launcher/**'
       - 'tools/community-service/**'
       - 'tools/build-rust.py'
@@ -75,6 +79,9 @@ jobs:
           RENAISSANCE_PACK_CANDIDATE: ../../dist/arcanum-de-1.0.0.zip
           RUST_TEST_THREADS: '1'
         run: cargo test --locked --workspace --release -- --skip interruptions
+      - name: Test separate HD texture catalogue signing (Linux)
+        if: runner.os == 'Linux'
+        run: python3 -B tests/test_hd_texture_signing.py
       - name: Test interrupted HD movie changes
         run: cargo test --locked --release -p hd-media-helper interruptions
       - name: Test HD movie files on FAT32 (Linux), and on exFAT and FAT32 or their refusal (macOS)

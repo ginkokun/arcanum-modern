@@ -34,6 +34,8 @@ struct Config {
     keys: Vec<String>,
     /// Copies of the same catalogue, best at different providers.
     addresses: Vec<String>,
+    #[serde(default)]
+    texture_addresses: Vec<String>,
     /// Where a catalogue may send the helper.
     origins: Vec<String>,
 }
@@ -42,6 +44,7 @@ pub struct Trust {
     revision: u64,
     keys: Vec<Vec<u8>>,
     addresses: Vec<Url>,
+    pub(crate) texture_addresses: Vec<Url>,
     origins: Vec<Url>,
     stage: bool,
 }
@@ -64,7 +67,7 @@ enum Held {
     Valid(Vec<u8>, Catalogue),
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs())
 }
 
@@ -85,17 +88,18 @@ impl Trust {
             revision: config.revision,
             keys: keys.collect::<Result<_>>()?,
             addresses: urls(&config.addresses)?,
+            texture_addresses: urls(&config.texture_addresses)?,
             origins: urls(&config.origins)?,
             stage,
         };
-        ensure!(trust.keys.is_empty() == trust.addresses.is_empty(), "a catalogue needs a key and an address");
-        ensure!(trust.addresses.iter().chain(&trust.origins).all(|url| trust.scheme(url)), "a catalogue uses HTTPS");
+        ensure!(trust.keys.is_empty() == (trust.addresses.is_empty() && trust.texture_addresses.is_empty()), "a catalogue needs a key and an address");
+        ensure!(trust.addresses.iter().chain(&trust.texture_addresses).chain(&trust.origins).all(|url| trust.scheme(url)), "a catalogue uses HTTPS");
         Ok(trust)
     }
 
     /// Without a key there is no catalogue, only the compiled list.
     fn active(&self) -> bool {
-        !self.keys.is_empty()
+        !self.addresses.is_empty()
     }
 
     fn scheme(&self, url: &Url) -> bool {
@@ -106,6 +110,15 @@ impl Trust {
         ensure!(self.scheme(base), "listed sources use HTTPS");
         ensure!(self.origins.iter().any(|o| o.origin() == base.origin()), "not an approved source: {base}");
         Ok(())
+    }
+
+    /// Texture signatures are deliberately distinct from media signatures.
+    pub(crate) fn texture_bytes<'a>(&self, data: &'a [u8]) -> Result<&'a [u8]> {
+        ensure!(data.len() as u64 <= LIMIT && data.get(HEAD - 1) == Some(&b'\n'), "not a signed texture catalogue");
+        let (signature, list) = (hex::decode(&data[..HEAD - 1]).context("signature")?, &data[HEAD..]);
+        let message = [b"Arcanum Renaissance HD texture catalogue\n".as_slice(), list].concat();
+        ensure!(self.keys.iter().any(|key| UnparsedPublicKey::new(&ED25519, key).verify(&message, &signature).is_ok()), "not signed by the project");
+        Ok(list)
     }
 
     /// Nothing is read from a catalogue before its signature is known to be good.
@@ -156,7 +169,7 @@ impl Trust {
 }
 
 /// Exactly this address answers, in time and with the whole catalogue.
-fn get(url: &Url, timeout: Duration) -> Result<Vec<u8>> {
+pub(crate) fn get(url: &Url, timeout: Duration) -> Result<Vec<u8>> {
     let response = source::agent(url, 0, timeout).get(url.as_str()).timeout(timeout).call()?;
     ensure!(response.status() == 200, "HTTP {}", response.status());
     let mut data = Vec::new();

@@ -55,6 +55,30 @@ impl Folder {
         Ok(device)
     }
 
+    /// Texture operations share no mutable files with media. Hold the private
+    /// namespace lock without following a linked lock name.
+    pub(crate) fn texture_lock(&self) -> Result<Option<File>> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let file = self.texture_partial("lock")?;
+            // SAFETY: the open descriptor remains held for the lock lifetime.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Ok(Some(file));
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::WouldBlock { Ok(None) } else { Err(error.into()) }
+        }
+        #[cfg(windows)]
+        {
+            match self.texture_partial("lock") {
+                Ok(file) => Ok(Some(file)),
+                Err(e) if e.downcast_ref::<io::Error>().is_some_and(|e| e.raw_os_error() == Some(32)) => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+    }
+
     /// Where a file of ours lies aside under this name or a numbered one, and
     /// the first name that nobody uses. Files of others in between stay.
     fn aside(&self, aside: &str, ours: Ours) -> Result<(Option<String>, String)> {
@@ -260,13 +284,13 @@ fn changed(_: &File) -> Result<Changed> {
 }
 
 #[cfg(unix)]
-fn links(file: &File) -> Result<u64> {
+pub(crate) fn links(file: &File) -> Result<u64> {
     use std::os::unix::fs::MetadataExt;
     Ok(file.metadata()?.nlink())
 }
 
 #[cfg(windows)]
-fn links(file: &File) -> Result<u64> {
+pub(crate) fn links(file: &File) -> Result<u64> {
     Ok(information(file)?.nNumberOfLinks.into())
 }
 
@@ -499,7 +523,7 @@ impl Folder {
     }
 
     /// An ordinary file, not a link.
-    fn read(&self, name: &str) -> Result<Option<File>> {
+    pub(crate) fn read(&self, name: &str) -> Result<Option<File>> {
         match open_at(&self.open, name, 0)? {
             Ok(file) if file.metadata()?.is_file() => Ok(Some(file)),
             _ => Ok(None),
@@ -509,6 +533,18 @@ impl Folder {
     fn open_to_write(&self, name: &str) -> Result<File> {
         let file = open_at(&self.open, name, libc::O_WRONLY)?.with_context(|| name.to_owned())?;
         anyhow::ensure!(file.metadata()?.is_file(), "not a file: {name}");
+        Ok(file)
+    }
+
+    pub(crate) fn texture_partial(&self, text: &str) -> Result<File> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let name = name(text)?;
+        let flags = libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+        // SAFETY: held directory, NUL-terminated name, exclusively owned returned fd.
+        let fd = unsafe { libc::openat(self.open.as_raw_fd(), name.as_ptr(), flags, 0o600) };
+        if fd < 0 { return Err(io::Error::last_os_error().into()); }
+        let file = unsafe { File::from_raw_fd(fd) };
+        anyhow::ensure!(file.metadata()?.is_file() && links(&file)? == 1, "not a private partial");
         Ok(file)
     }
 
@@ -753,7 +789,7 @@ impl Folder {
         }
     }
 
-    fn read(&self, name: &str) -> Result<Option<File>> {
+    pub(crate) fn read(&self, name: &str) -> Result<Option<File>> {
         self.held(name)
     }
 
@@ -763,6 +799,15 @@ impl Folder {
             .with_context(|| name.to_owned())?
             .filter(|f| f.metadata().is_ok_and(|m| m.is_file()));
         file.with_context(|| format!("not a file: {name}"))
+    }
+
+    pub(crate) fn texture_partial(&self, name: &str) -> Result<File> {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT};
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+            .share_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(self.open.0.join(name))?;
+        anyhow::ensure!(file.metadata()?.is_file() && file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 && links(&file)? == 1, "not a private partial");
+        Ok(file)
     }
 
     /// Deletes a file of ours that is known by its name alone.

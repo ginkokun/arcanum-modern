@@ -220,6 +220,7 @@ impl Store {
             Component::Portraits => "modern-ui/hd-media/portraits",
             Component::Slides => "modern-ui/hd-media/slides",
             Component::Worldmap => "modern-ui/hd-media/worldmap",
+            Component::Textures => "modern-ui/hd-media/textures",
         };
         let store = Self {
             state: root.join(state_rel),
@@ -285,6 +286,11 @@ impl Store {
     }
 
     pub fn lock(&self) -> Result<Option<File>> {
+        if self.component == Component::Textures {
+            self.folder(&self.state)?;
+            self.validate_layout(self.shared_volume()?)?;
+            return self.open_checked(self.state_rel)?.context("texture state")?.texture_lock();
+        }
         self.folder(&self.shared)?;
         platform::lock(&self.shared.join("lock"))
     }
@@ -321,7 +327,7 @@ impl Store {
                 Self::require_volume(&movies, volume)?;
             }
         }
-        for preset in self.component.presets() {
+        for preset in self.component.presets().iter().filter(|_| self.component != Component::Textures) {
             if let Some(target) = Folder::open(&self.root, &manifest::folder(preset))? {
                 Self::require_volume(&target, volume)?;
             }
@@ -349,6 +355,7 @@ impl Store {
     /// source. Refuse an identifiable foreign record, without rewriting it.
     pub fn validate_namespace(&self) -> Result<()> {
         self.check_path(&self.state)?;
+        if self.component == Component::Textures { return Ok(()); }
         for name in ["manifest.json", "installed.json"] {
             if let Ok(data) = fs::read(self.state.join(name)) {
                 if let Ok(manifest) = serde_json::from_slice::<Manifest>(&data) {
@@ -403,12 +410,15 @@ impl Store {
     pub fn progress(&self, stage: &str, preset: &str, done: u64, total: u64) {
         // The reader keeps its previous value if this one is missed.
         let text = format!("{stage} {preset} {done} {total}\n");
-        let _ = self.replace(&self.shared, "progress", text.as_bytes(), false);
+        if self.component != Component::Textures {
+            let _ = self.replace(&self.shared, "progress", text.as_bytes(), false);
+        }
     }
 
     /// Outcomes and failures for support, bounded to the last run or so.
     pub fn log(&self, message: impl std::fmt::Display) {
         eprintln!("{message}");
+        if self.component == Component::Textures { return; }
         let path = self.shared.join("helper.log");
         if fs::metadata(&path).is_ok_and(|m| m.len() > LOG_LIMIT) {
             let _ = fs::rename(&path, self.shared.join("helper.previous.log"));
@@ -551,9 +561,11 @@ impl Store {
     /// SHA-256 names of the partial files this helper started. Any other file
     /// beside them belongs to somebody else.
     fn started(&self) -> Vec<String> {
-        fs::read_to_string(self.state.join("partials"))
-            .unwrap_or_default()
-            .lines()
+        let text = if self.component == Component::Textures {
+            self.texture_read("partials", manifest::MANIFEST_LIMIT).ok().flatten()
+                .and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default()
+        } else { fs::read_to_string(self.state.join("partials")).unwrap_or_default() };
+        text.lines()
             .filter(|l| l.len() == 64 && l.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
             .map(String::from)
             .collect()
@@ -738,7 +750,10 @@ impl Store {
 
     /// Presets the player agreed to that are not complete yet, next one first.
     pub fn wanted(&self) -> Vec<&'static str> {
-        let text = fs::read_to_string(self.state.join("wanted")).unwrap_or_default();
+        let text = if self.component == Component::Textures {
+            self.texture_read("wanted", 64).ok().flatten()
+                .and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default()
+        } else { fs::read_to_string(self.state.join("wanted")).unwrap_or_default() };
         let mut wanted = Vec::new();
         for word in text.split_whitespace() {
             if let Some(preset) = self.component.presets().iter().copied().find(|p| *p == word) {
@@ -954,7 +969,7 @@ impl Store {
 
     /// True when something had to be received, false when the partial file was
     /// already complete and good.
-    fn fetch(&self, sources: &[Source], item: &Item, before: u64, total: u64) -> Result<bool> {
+    pub(crate) fn fetch(&self, sources: &[Source], item: &Item, before: u64, total: u64) -> Result<bool> {
         let mut last = Stop::Network("no source".into());
         for source in sources {
             let mut failures = 0;
@@ -1002,8 +1017,13 @@ impl Store {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
         }
-        let mut file = options.open(&path)?;
+        let mut file = if self.component == Component::Textures {
+            self.open_checked(self.state_rel)?.context("texture state")?.texture_partial(&format!("{}.part", item.sha256))?
+        } else { options.open(&path)? };
         ensure!(volume_of_file(&file).context(Stop::UnsafeDrive)? == self.shared_volume()?, Stop::UnsafeDrive);
+        if self.component == Component::Textures {
+            ensure!(crate::folder::links(&file)? == 1 && file.metadata()?.is_file(), "not a private texture partial");
+        }
         let mut hash = Sha256::new();
         // Reading everything also leaves the position where writing continues.
         let mut done = io::copy(&mut file, &mut hash)?;
@@ -1321,10 +1341,17 @@ impl Store {
 
     /// Refuses a drive where installing could replace somebody's file.
     pub fn check_drive(&self) -> Result<()> {
-        self.folder(&self.shared)?;
-        let state = Folder::open(&self.root, STATE)?.context("state folder")?;
+        let (probe, relative) = if self.component == Component::Textures {
+            (&self.state, self.state_rel)
+        } else { (&self.shared, STATE) };
+        self.folder(probe)?;
+        let state = Folder::open(&self.root, relative)?.context("state folder")?;
         let volume = state.volume().context(Stop::UnsafeDrive)?;
         self.validate_layout(volume)?;
+        // A private probe is not permission to move files across volumes.
+        if self.component == Component::Textures {
+            ensure!(volume == self.shared_volume()?, Stop::UnsafeDrive);
+        }
         if let Some(probed) = self.moves_are_safe.get() {
             ensure!(volume == probed, Stop::UnsafeDrive);
             return Ok(());
@@ -1336,7 +1363,7 @@ impl Store {
         let create = |name: &str| -> Result<()> {
             #[cfg(test)]
             crate::folder::countdown(&FAIL_CHECK_FILE)?;
-            Ok(private_file(&self.shared.join(name), true)?.write_all(name.as_bytes())?)
+            Ok(private_file(&probe.join(name), true)?.write_all(name.as_bytes())?)
         };
         // Without room for them nothing is moved: a note in their place could be
         // the one that the drive replaces.
@@ -1503,6 +1530,83 @@ impl Store {
         }
         Ok(())
     }
+
+    // Textures have their own private cache and content-addressed transfers.
+    // These functions never inspect or modify an engine-visible texture store.
+    pub(crate) fn texture_read(&self, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+        let Some(folder) = self.open_checked(self.state_rel)? else { return Ok(None); };
+        let Some(file) = folder.read(name)? else { return Ok(None); };
+        let mut data = Vec::new();
+        file.take(limit + 1).read_to_end(&mut data)?;
+        ensure!(data.len() as u64 <= limit, "texture cache exceeds its bound");
+        Ok(Some(data))
+    }
+
+    pub(crate) fn texture_write(&self, name: &str, data: &[u8]) -> Result<()> {
+        ensure!(self.component == Component::Textures, "not texture state");
+        self.write(name, data)
+    }
+
+    pub(crate) fn texture_complete(&self, item: &Item) -> Result<bool> {
+        let Some(folder) = self.open_checked(self.state_rel)? else { return Ok(false); };
+        let Some(mut file) = folder.read(&item.sha256)? else { return Ok(false); };
+        Ok(file.metadata()?.len() == item.bytes && has(&item.sha256)(&mut file)?)
+    }
+
+    pub(crate) fn texture_received(&self, item: &Item) -> Result<u64> {
+        if self.texture_complete(item)? { return Ok(item.bytes); }
+        if !self.started().contains(&item.sha256) { return Ok(0); }
+        let Some(folder) = self.open_checked(self.state_rel)? else { return Ok(0); };
+        let Some(mut file) = folder.read(&format!("{}.part", item.sha256))? else { return Ok(0); };
+        let size = file.metadata()?.len();
+        if size == item.bytes && !has(&item.sha256)(&mut file)? { return Ok(0); }
+        Ok(if size <= item.bytes { size } else { 0 })
+    }
+
+    pub(crate) fn texture_fetch_set(&self, source: &Source, item: &Item) -> Result<Vec<u8>> {
+        self.prepare()?;
+        self.fetch(std::slice::from_ref(source), item, 0, item.bytes)?;
+        let data = self.texture_read(&format!("{}.part", item.sha256), item.bytes)?.context("missing checked set")?;
+        ensure!(data.len() as u64 == item.bytes && hex::encode(Sha256::digest(&data)) == item.sha256, Stop::Checksum(item.name.clone()));
+        self.texture_write("set.json", &data)?;
+        self.drop_partials(|sha| sha == item.sha256)?;
+        Ok(data)
+    }
+
+    pub(crate) fn texture_finish(&self, item: &Item) -> Result<()> {
+        let state = self.open_checked(self.state_rel)?.context("texture state")?;
+        self.check_drive()?;
+        self.require_probed(&state)?;
+        let part = format!("{}.part", item.sha256);
+        if self.texture_complete(item)? {
+            // A crash after a successful move can leave a claim, not a second file.
+            return Ok(());
+        }
+        ensure!(!state.used(&item.sha256)?, "unverified existing texture transfer");
+        let ours = |f: &mut File| Ok(f.metadata()?.len() == item.bytes && has(&item.sha256)(f)?);
+        let mut incoming = state.incoming(&part, &ours)?.context("unverified texture transfer")?;
+        ensure!(state.receive_ours(&state, &part, &item.sha256, &mut incoming, &|| self.step(), &ours)?, "texture transfer changed while moved");
+        state.sync();
+        Ok(())
+    }
+
+    pub(crate) fn texture_cancel(&self, remove: bool) -> Result<()> {
+        ensure!(self.component == Component::Textures, "not texture state");
+        let Some(state) = self.open_checked(self.state_rel)? else { return Ok(()); };
+        let mut keep = Vec::new();
+        for sha in self.started() {
+            state.forget(&format!("{sha}.part"))?;
+            if let Some(mut f) = state.read(&sha)? {
+                let valid = has(&sha)(&mut f)?;
+                drop(f);
+                if valid && remove { state.forget(&sha)?; }
+                else if valid { keep.push(sha); }
+            }
+        }
+        self.record_started(&keep)?;
+        self.want(&[])
+    }
+
 }
 
 pub fn context(game: &Path, component: Component) -> Result<Store> {
