@@ -3,6 +3,38 @@ static int sheet_detail_category=1, sheet_detail_index, sheet_degree=-1;
 static int sheet_scheme_page;
 static int64_t sheet_scheme_object;
 
+/* The HD sheet includes the resting button faces. The other three panes
+ * replace just the skill panel. The engine includes the stock textures. */
+static SDL_Texture *sheet_texture,*sheet_panels,*sheet_lens;
+static SDL_FRect panel_lens;
+
+static SDL_Texture* panel_texture_load(const char* path,int width,int height,
+    const unsigned char* png,size_t size)
+{
+    SDL_Surface* image=modern_ui_image(path,width,height,png,size);
+    if(!image)return NULL;
+    SDL_Texture* texture=SDL_CreateTextureFromSurface(renderer,image);
+    SDL_DestroySurface(image);
+    if(texture)SDL_SetTextureScaleMode(texture,SDL_SCALEMODE_LINEAR);
+    return texture;
+}
+
+static void sheet_art_release(void)
+{
+    SDL_DestroyTexture(sheet_texture);sheet_texture=NULL;
+    SDL_DestroyTexture(sheet_panels);sheet_panels=NULL;
+    SDL_DestroyTexture(sheet_lens);sheet_lens=NULL;
+}
+
+static void sheet_art_load(void)
+{
+    sheet_texture=panel_texture_load("modern-ui/character-sheet.png",1774,887,
+        modern_character_sheet_png,modern_character_sheet_png_size);
+    sheet_panels=panel_texture_load("modern-ui/character-panels.png",1847,851,
+        modern_character_panels_png,modern_character_panels_png_size);
+    if(!sheet_texture || !sheet_panels)sheet_art_release();
+}
+
 static const char* sheet_race_name(int64_t obj)
 {
     /* Dog's campaign internal name, independent of the displayed/custom name.
@@ -20,42 +52,6 @@ static void sheet_scheme_focus(void)
         if(modern_charedit_scheme_id(i)==current){sheet_scheme_page=i/8;break;}
 }
 
-static void sheet_schemes(int64_t obj,SDL_FRect rect)
-{
-    if(sheet_scheme_object!=obj)sheet_scheme_focus();
-    int count=modern_charedit_scheme_count(),pages=(count+7)/8;
-    if(pages<1)pages=1;
-    if(sheet_scheme_page>=pages)sheet_scheme_page=pages-1;
-    int current=auto_level_scheme_get(obj);
-    const char* name=auto_level_scheme_name(current);
-    SDL_FRect active={rect.x+10,rect.y,rect.w-20,58};
-    hud_panel(active);
-    menu_paragraph(name?game_text(name):"",(SDL_FRect){active.x+12,active.y+7,active.w-24,48},0,GOLD);
-    float row_h=(rect.h-126)/8;
-    for(int row=0;row<8 && sheet_scheme_page*8+row<count;row++) {
-        int id=modern_charedit_scheme_id(sheet_scheme_page*8+row);
-        SDL_FRect r={rect.x+10,rect.y+70+row*row_h,rect.w-20,row_h-5};
-        text_in_button(r,660+row,game_text(auto_level_scheme_name(id)),id==current,modern_charedit_scheme_editable());
-    }
-    float fy=rect.y+rect.h-46;
-    menu_button((SDL_FRect){rect.x+10,fy,64,40},655,"<",sheet_scheme_page>0);
-    menu_button((SDL_FRect){rect.x+rect.w-74,fy,64,40},656,">",sheet_scheme_page+1<pages);
-    char page[32];snprintf(page,sizeof(page),"%d / %d",sheet_scheme_page+1,pages);
-    centered(0,page,rect.x+rect.w/2,fy+11,MUTED);
-}
-
-static void sheet_select_detail(int category,int index)
-{
-    sheet_detail_category=category;sheet_detail_index=index;
-    sheet_degree=-1;description_scroll=0;
-}
-static void sheet_value(const char* label,int value,SDL_FRect r)
-{
-    char number[32];snprintf(number,sizeof(number),"%d",value);
-    float nw=text_measure(1,number);
-    button_label(0,label,(SDL_FRect){r.x,r.y,r.w-nw-12,r.h},false,MUTED);
-    button_label(1,number,(SDL_FRect){r.x+r.w-nw,r.y,nw,r.h},true,GOLD);
-}
 static SDL_Color sheet_stat_color(int64_t obj,int stat)
 {
     /* Match charedit_refresh_stat: innate race/background/class/gender effects
@@ -67,68 +63,431 @@ static SDL_Color sheet_stat_color(int64_t obj,int stat)
     return GOLD;
 }
 
-static void sheet_stat_control(int64_t obj,int index,SDL_FRect r)
-{
-    int value;const char *name,*description;
-    sheet_item(obj,0,index,&name,&description,&value);
-    button((SDL_FRect){r.x,r.y,r.w,30},690+index,"",-1,
-        sheet_detail_category==0 && sheet_detail_index==index,true);
-    button_label(BUTTON_FONT,name,(SDL_FRect){r.x+9,r.y+3,r.w-18,24},false,GOLD);
-    char number[32];snprintf(number,sizeof(number),"%d",value);
-    button((SDL_FRect){r.x,r.y+36,32,32},620+index*2,"-",-1,false,modern_charedit_editable());
-    centered(2,number,r.x+r.w/2,r.y+39,index>=2?sheet_stat_color(obj,sheet_stats[index]):GOLD);
-    button((SDL_FRect){r.x+r.w-32,r.y+36,32,32},621+index*2,"+",-1,false,
-        modern_charedit_editable() && stat_level_get(obj,STAT_UNSPENT_POINTS)>0);
-    rule(r.x,r.y+r.h-1,r.w,(SDL_Color){99,73,41,255});
-}
 static void sheet_tab(SDL_FRect rect,int action,const char* text,bool active)
 {
     button(rect,action,"",-1,active,true);
     button_label(BUTTON_FONT,text,(SDL_FRect){rect.x+8,rect.y+3,rect.w-16,rect.h-6},true,
         menu_control_color(rect,active,true));
 }
-static void sheet_moral(int64_t obj,SDL_FRect r)
+
+/* Artwork and hit areas share the original 800 x 400 coordinate system. */
+static SDL_FRect sheet_rect(SDL_FRect board,int x,int y,int w,int h)
 {
-    int value=stat_level_get(obj,STAT_ALIGNMENT)/10;
-    text_compact(game_text(stat_name(STAT_ALIGNMENT)),r.x,r.y,r.w,true,GOLD);
-    float cx=r.x+r.w/2,cy=r.y+103,radius=fminf(55,r.w/2-8);
-    /* A brass semicircular scale with a needle, rendered at output density. */
-    SDL_SetRenderDrawColor(renderer,181,145,78,255);
-    for(int i=0;i<180;i++) {
-        float a=(float)i*3.14159265f/180,b=(i+1)*3.14159265f/180;
-        SDL_RenderLine(renderer,cx-cosf(a)*radius,cy-sinf(a)*radius,cx-cosf(b)*radius,cy-sinf(b)*radius);
-        if(i%18==0)SDL_RenderLine(renderer,cx-cosf(a)*(radius-7),cy-sinf(a)*(radius-7),cx-cosf(a)*radius,cy-sinf(a)*radius);
+    float s=board.w/800;
+    return (SDL_FRect){board.x+x*s,board.y+y*s,w*s,h*s};
+}
+
+static SDL_FRect sheet_centered(SDL_FRect board,float cx,float cy,float w,float h)
+{
+    float s=board.w/800;
+    return (SDL_FRect){board.x+(cx-w/2)*s,board.y+(cy-h/2)*s,w*s,h*s};
+}
+
+static const SDL_Color SHEET_IVORY={248,243,222,255};
+static const SDL_Color SHEET_GOLD={255,220,101,255};
+
+static void sheet_hint(SDL_FRect r,const char* text)
+{
+    if(inside(r,mouse_x,mouse_y))SDL_strlcpy(button_overflow_hint,text,sizeof(button_overflow_hint));
+}
+
+/* The engraved windows cannot grow. Keep numbers intact and expose long
+ * localized captions at the user's reading size on hover or controller focus. */
+static void sheet_readout(int font,const char* text,SDL_FRect r,bool center,SDL_Color color)
+{
+    SDL_FRect ink=button_text_bounds(font,text);
+    if(ink.w<=0 || ink.h<=0 || r.w<=0 || r.h<=0)return;
+    float scale=fminf(1,fminf(r.w/ink.w,r.h/ink.h));
+    if(scale<.8f)sheet_hint(r,text);
+    if(scale<.72f && !center && ink.h<=r.h) {
+        button_label(font,text,r,false,color);
+        return;
     }
-    float angle=(fmaxf(-100,fminf(100,value))+100)*3.14159265f/200;
-    SDL_RenderLine(renderer,cx,cy,cx-cosf(angle)*(radius-10),cy-sinf(angle)*(radius-10));
-    fill((SDL_FRect){cx-3,cy-3,6,6},GOLD);
+    text_draw_scaled(font,text,r.x+(center?(r.w-ink.w*scale)/2:0)-ink.x*scale,
+        r.y+(r.h-ink.h*scale)/2-ink.y*scale,color,scale);
+}
+
+static void sheet_select_detail(int category,int index)
+{
+    sheet_detail_category=category;sheet_detail_index=index;
+    sheet_degree=-1;description_scroll=0;
+}
+
+static void sheet_value(const char* label,int value,SDL_FRect r)
+{
     char number[32];snprintf(number,sizeof(number),"%d",value);
-    centered(2,number,cx,cy+16,GOLD);
-    text_draw(0,"-100",r.x+3,cy+53,MUTED);
-    text_draw(0,"+100",r.x+r.w-3-text_measure(0,"+100"),cy+53,MUTED);
+    float nw=fminf(r.w*.45f,text_measure(1,number));
+    sheet_readout(0,label,(SDL_FRect){r.x,r.y,r.w-nw-12,r.h},false,SHEET_IVORY);
+    sheet_readout(1,number,(SDL_FRect){r.x+r.w-nw,r.y,nw,r.h},true,GOLD);
 }
-static void sheet_affinity(int64_t obj,SDL_FRect r)
+
+static void sheet_region(SDL_FRect r,int action)
 {
-    int value=stat_level_get(obj,STAT_MAGICK_TECH_APTITUDE);
-    fill(r,(SDL_Color){21,17,13,245});outline(r,(SDL_Color){115,87,45,255});
-    draw_art(473,(SDL_FRect){r.x+r.w/2-18,r.y+12,36,36},true);
-    text_compact(character_text(134),r.x+4,r.y+53,r.w-8,true,MUTED);
-    char number[32];snprintf(number,sizeof(number),"%d",value>0?value:0);
-    centered(2,number,r.x+r.w/2,r.y+78,(SDL_Color){168,182,242,255});
-    float top=r.y+120,bottom=r.y+r.h-120,cx=r.x+r.w/2;
-    for(int i=0;i<100;i++) {
-        SDL_Color color=i<50?(SDL_Color){65,69,95,255}:(SDL_Color){96,72,34,255};
-        fill((SDL_FRect){cx-12,top+(bottom-top)*i/100,24,(bottom-top)/100+1},color);
-    }
-    for(int i=0;i<=20;i++)rule(cx-12,top+(bottom-top)*i/20, i%5?7:24,MUTED);
-    float marker=top+(bottom-top)*(100-fmaxf(-100,fminf(100,value)))/200;
-    fill((SDL_FRect){cx-23,marker-2,46,4},GOLD);
-    text_draw(0,"0",cx+18,(top+bottom)/2-8,MUTED);
-    snprintf(number,sizeof(number),"%d",value<0?-value:0);
-    centered(2,number,cx,bottom+16,GOLD);
-    draw_art(471,(SDL_FRect){cx-18,bottom+53,36,36},true);
-    text_compact(character_text(133),r.x+4,r.y+r.h-23,r.w-8,true,MUTED);
+    if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){r,action,true};
 }
+
+static void sheet_surface(SDL_FRect board)
+{
+    SDL_FRect pane=sheet_rect(board,503,63,235,325);
+    if(!sheet_texture) {
+        const int panels[]={29,30,31,567};
+        draw_art(22,board,false);
+        draw_art(panels[sheet_category-1],pane,false);
+        return;
+    }
+    SDL_RenderTexture(renderer,sheet_texture,NULL,&board);
+    if(sheet_category!=1) {
+        const SDL_FRect frames[]={{0,0,615,851},{616,0,615,851},{1232,0,615,851}};
+        SDL_RenderTexture(renderer,sheet_panels,&frames[sheet_category-2],&pane);
+    }
+}
+
+static void sheet_face(SDL_FRect r,int action,bool available,bool selected)
+{
+    if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){r,action,available};
+    bool hover=available && inside(r,mouse_x,mouse_y);
+    if(available && !hover && !selected)return;
+    bool pressed=hover && pressed_action==action;
+    SDL_Color tint=!available?(SDL_Color){0,0,0,145}:pressed?(SDL_Color){0,0,0,85}
+        :(SDL_Color){255,215,100,hover?66:34};
+    if(action==654 || action==640 || action==641) {
+        fill(r,tint);
+        if(available)outline(r,SHEET_GOLD);
+        return;
+    }
+    float cx=r.x+r.w/2,cy=r.y+r.h/2,radius=fminf(r.w,r.h)*.49f;
+    ellipse(cx,cy,radius,radius,tint);
+    if(selected || hover) {
+        SDL_FPoint rim[49];
+        for(int i=0;i<=48;i++) {
+            float angle=i*6.2831853f/48;
+            rim[i]=(SDL_FPoint){cx+cosf(angle)*radius,cy+sinf(angle)*radius};
+        }
+        SDL_SetRenderDrawColor(renderer,255,221,113,255);
+        SDL_RenderLines(renderer,rim,49);
+    }
+}
+
+static void sheet_adjust_button(SDL_FRect r,int action,int art,bool enabled)
+{
+    if(sheet_texture)sheet_face(r,action,enabled,false);
+    else top_bar_native_button(r,action,art,true,enabled);
+}
+
+static void sheet_icon(SDL_FRect r,int action,int number,const char* label,bool selected)
+{
+    if(sheet_texture) {
+        sheet_face(r,action,true,selected);
+        sheet_hint(r,label);
+        return;
+    }
+    tig_art_id_t id;
+    if(number<0 || tig_art_interface_id_create(number,0,0,0,&id)!=TIG_OK || !art_get(id)) {
+        sheet_tab(r,action,label,selected);
+        return;
+    }
+    if(selected && !inside(r,mouse_x,mouse_y)) {
+        tig_art_id_t highlight=tig_art_id_frame_inc(tig_art_id_frame_inc(id));
+        if(draw_art_id(highlight,r,true)!=ART_DRAW_SUBMITTED)draw_art_id(id,r,true);
+        sheet_region(r,action);
+    } else top_bar_native_button(r,action,number,true,true);
+    sheet_hint(r,label);
+}
+
+/* Only the glass inside the brass rim looks onto the world. Sample the
+ * inspected character's surroundings before the HUD is composited. */
+static bool sheet_draw_lens(int64_t obj,SDL_FRect board)
+{
+    /* Both in-game panels use this lens. Include the brass rim even when
+     * the live view is unavailable and the actor sprite is drawn instead. */
+    panel_lens=sheet_centered(board,56,53,96,96);
+    enum { diameter=178 };
+    TigRect actor;
+    object_get_rect(obj,0,&actor);
+    TigVideoBuffer* world=intgame_pc_lens_source();
+    if(!world || actor.width<=0 || actor.height<=0)return false;
+    if(!sheet_lens) {
+        sheet_lens=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,diameter,diameter);
+        if(!sheet_lens)return false;
+        SDL_SetTextureBlendMode(sheet_lens,SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(sheet_lens,SDL_SCALEMODE_LINEAR);
+    }
+    if(tig_video_buffer_lock(world)!=TIG_OK)return false;
+    TigVideoBufferData data;
+    void* pixels;
+    int pitch;
+    bool ready=tig_video_buffer_data(world,&data)==TIG_OK && data.pixels && data.bpp==32
+        && data.width>=diameter && data.height>=diameter
+        && SDL_LockTexture(sheet_lens,NULL,&pixels,&pitch);
+    if(ready) {
+        int left=SDL_clamp(actor.x+(actor.width-diameter)/2,0,data.width-diameter);
+        int top=SDL_clamp(actor.y+(actor.height-diameter)/2,0,data.height-diameter);
+        for(int y=0;y<diameter;y++) {
+            const Uint32* src=(const Uint32*)((const Uint8*)data.pixels+(top+y)*data.pitch)+left;
+            Uint32* dst=(Uint32*)((Uint8*)pixels+y*pitch);
+            int dy=2*y+1-diameter;
+            for(int x=0;x<diameter;x++) {
+                int dx=2*x+1-diameter;
+                int coverage=diameter*diameter-dx*dx-dy*dy;
+                Uint32 alpha=SDL_clamp(coverage*255/(4*diameter),0,255);
+                dst[x]=(src[x]&0xFFFFFF)|(alpha<<24);
+            }
+        }
+        SDL_UnlockTexture(sheet_lens);
+    }
+    tig_video_buffer_unlock(world);
+    SDL_FRect glass=sheet_centered(board,56,53,88,88);
+    return ready && SDL_RenderTexture(renderer,sheet_lens,NULL,&glass);
+}
+
+static void sheet_identity(int64_t obj,SDL_FRect board,bool playing)
+{
+    tig_art_id_t actor=obj_field_int32_get(obj,OBJ_F_CURRENT_AID);
+    if((!playing || !sheet_draw_lens(obj,board)) && tig_art_type(actor)==TIG_ART_TYPE_CRITTER) {
+        actor=tig_art_id_frame_set(tig_art_id_rotation_set(actor,4),0);
+        draw_art_id(actor,sheet_rect(board,26,12,61,78),true);
+    }
+    SDL_FRect portrait=sheet_rect(board,140,17,68,68);
+    draw_portrait(portrait_get(obj),portrait);
+    if(playing && obj==player_get_local_pc_obj() && !tig_net_is_active()) {
+        sheet_region(portrait,3000);
+        sheet_hint(portrait,tr("Changer de portrait","Change portrait"));
+    }
+    char name[MAX_STRING];sub_57CD60(player_get_local_pc_obj(),obj,name);
+    sheet_readout(3,game_text(name),sheet_rect(board,214,13,239,20),false,SHEET_GOLD);
+    const int fields[]={1,0,2,4,5,6};
+    for(int i=0;i<6;i++) {
+        char number[32],line[512];
+        const char* value=number;
+        switch(fields[i]) {
+        case 0:snprintf(number,sizeof(number),"%d",stat_level_get(obj,STAT_UNSPENT_POINTS));break;
+        case 1:snprintf(number,sizeof(number),"%d",stat_level_get(obj,STAT_LEVEL));break;
+        case 2:snprintf(number,sizeof(number),"%d",level_experience_points_to_next_level(obj));break;
+        case 4:value=sheet_race_name(obj);break;
+        case 5:value=game_text(gender_name(stat_level_get(obj,STAT_GENDER)));break;
+        case 6:snprintf(number,sizeof(number),"%d",stat_level_get(obj,STAT_AGE));break;
+        }
+        snprintf(line,sizeof(line),"%s : %s",character_text(fields[i]),value);
+        sheet_readout(2,line,sheet_rect(board,i<3?214:340,35+18*(i%3),i<3?122:116,17),false,
+            i==1 && stat_level_get(obj,STAT_UNSPENT_POINTS)>0?SHEET_GOLD:SHEET_IVORY);
+    }
+}
+
+static void sheet_gauges(int64_t obj,SDL_FRect board)
+{
+    int alignment=stat_level_get(obj,STAT_ALIGNMENT)/10;
+    tig_art_id_t id;
+    TigArtFrameData fd;
+    if(tig_art_interface_id_create(254,SDL_clamp(alignment/10+10,0,20),0,0,&id)==TIG_OK
+        && tig_art_frame_data(id,&fd)==TIG_OK)
+        draw_art_id(id,sheet_rect(board,56-fd.hot_x,181-fd.hot_y,fd.width,fd.height),false);
+    char number[32];snprintf(number,sizeof(number),"%d",alignment);
+    sheet_readout(1,number,sheet_rect(board,43,201,28,13),true,SHEET_IVORY);
+    sheet_hint(sheet_rect(board,7,132,98,98),game_text(stat_name(STAT_ALIGNMENT)));
+    int value=stat_level_get(obj,STAT_MAGICK_TECH_APTITUDE);
+    if(sheet_texture) {
+        /* Align the scale with the marker, using blank parchment from the plate. */
+        const SDL_FRect paper={1690,304,38,25};
+        for(int tick=-3;tick<=3;tick++) {
+            SDL_FRect band=sheet_rect(board,759,217+tick*32,19,15);
+            SDL_RenderTexture(renderer,sheet_texture,&paper,&band);
+            snprintf(number,sizeof(number),"%d",abs(tick)*25);
+            sheet_readout(0,number,sheet_rect(board,761,219+tick*32,13,10),true,INK);
+        }
+    }
+    draw_art(255,sheet_rect(board,775,221-SDL_clamp(value,-100,100)*128/100,14,6),false);
+    for(int i=0;i<2;i++) {
+        snprintf(number,sizeof(number),"%d",SDL_max(0,i?-value:value));
+        SDL_FRect window_rect=sheet_rect(board,756,i?368:69,28,13);
+        if(sheet_texture)fill(window_rect,(SDL_Color){6,5,4,220});
+        sheet_readout(1,number,window_rect,true,SHEET_IVORY);
+        sheet_hint(sheet_rect(board,750,65+i*160,40,160),character_text(i?133:134));
+    }
+}
+
+/* The two symbols in the HD texture sit to the right of their dials.
+ * Sample only the black dial face so the brass and the buttons stay put. */
+static SDL_FRect sheet_vital_face(SDL_FRect board,int index)
+{
+    const float cx=446.75f,cy=index?223.75f:153.5f,radius=17.5f;
+    enum { segments=32 };
+    SDL_Vertex face[segments+2];
+    int indices[segments*3];
+    for(int i=0;i<=segments+1;i++) {
+        float angle=i*6.2831853f/segments;
+        float dx=i?radius*cosf(angle):0,dy=i?radius*sinf(angle):0;
+        face[i]=(SDL_Vertex){
+            {board.x+(cx+dx)*board.w/800,board.y+(cy+dy)*board.h/400},
+            {1,1,1,1},{(448.5f+dx)/800,(cy+dy)/400}
+        };
+        if(i<segments){indices[3*i]=0;indices[3*i+1]=i+1;indices[3*i+2]=i+2;}
+    }
+    SDL_RenderGeometry(renderer,sheet_texture,face,segments+2,indices,segments*3);
+    return sheet_centered(board,cx,cy,36,21);
+}
+
+static void sheet_stat_control(int64_t obj,int index,SDL_FRect board)
+{
+    int value;const char *name,*description;
+    sheet_item(obj,0,index,&name,&description,&value);
+    bool vital=index<2;
+    int x=vital?409:index<6?170:sheet_texture?312:313;
+    int y=vital?144+70*index:117+40*((index-2)%4);
+    int gap=vital?(sheet_texture?57:56):(sheet_texture?55:54);
+    SDL_FRect row=sheet_rect(board,vital?x:x-51,y-8,vital?gap+19:124,35);
+    if(!vital)sheet_region(sheet_rect(board,x-51,y-8,51,35),690+index);
+    sheet_region(sheet_rect(board,x+19,y-8,gap-19,35),690+index);
+    sheet_hint(row,name);
+    bool active=sheet_detail_category==0 && sheet_detail_index==index;
+    if(active || inside(row,mouse_x,mouse_y))rule(row.x,row.y+row.h,row.w,active?SHEET_GOLD:GOLD);
+    char number[32];snprintf(number,sizeof(number),"%d",value);
+    SDL_Color color=vital?SHEET_IVORY:sheet_stat_color(obj,sheet_stats[index]);
+    SDL_FRect readout=vital && sheet_texture?sheet_vital_face(board,index)
+        :sheet_rect(board,x+19,y-1,gap-19,21);
+    sheet_readout(2,number,readout,true,color);
+    bool editable=modern_charedit_editable();
+    sheet_adjust_button(sheet_rect(board,x,y,19,19),620+index*2,23,editable);
+    sheet_adjust_button(sheet_rect(board,x+gap,y,19,19),621+index*2,24,
+        editable && stat_level_get(obj,STAT_UNSPENT_POINTS)>0);
+}
+
+static void sheet_derived(int64_t obj,SDL_FRect board)
+{
+    const int stats[]={STAT_CARRY_WEIGHT,STAT_DAMAGE_BONUS,STAT_AC_ADJUSTMENT,STAT_SPEED,
+        STAT_HEAL_RATE,STAT_POISON_RECOVERY,STAT_REACTION_MODIFIER,STAT_MAX_FOLLOWERS};
+    const int resist[]={RESISTANCE_TYPE_NORMAL,RESISTANCE_TYPE_MAGIC,RESISTANCE_TYPE_FIRE,
+        RESISTANCE_TYPE_POISON,RESISTANCE_TYPE_ELECTRICAL};
+    sheet_readout(2,character_text(7),sheet_rect(board,42,283,259,18),true,SHEET_IVORY);
+    sheet_readout(2,character_text(8),sheet_rect(board,317,283,136,18),true,SHEET_IVORY);
+    for(int i=0;i<8;i++)sheet_value(game_text(stat_name(stats[i])),stat_level_get(obj,stats[i]),
+        sheet_rect(board,i<4?42:168,306+(i%4)*19,i<4?115:135,17));
+    for(int i=0;i<5;i++)sheet_value(character_text(12+i),object_get_resistance(obj,resist[i],true),
+        sheet_rect(board,320,302+i*16,131,15));
+}
+
+static void sheet_schemes(int64_t obj,SDL_FRect board)
+{
+    if(sheet_scheme_object!=obj)sheet_scheme_focus();
+    int count=modern_charedit_scheme_count(),pages=SDL_max(1,(count+7)/8);
+    if(sheet_scheme_page>=pages)sheet_scheme_page=pages-1;
+    int current=auto_level_scheme_get(obj);
+    const char* name=auto_level_scheme_name(current);
+    sheet_readout(1,name?game_text(name):"",sheet_rect(board,531,81,178,22),true,SHEET_GOLD);
+    bool editable=modern_charedit_scheme_editable();
+    for(int row=0;row<8 && sheet_scheme_page*8+row<count;row++) {
+        int id=modern_charedit_scheme_id(sheet_scheme_page*8+row);
+        SDL_FRect r=sheet_rect(board,518,123+row*27,205,27);
+        if(editable)sheet_region(r,660+row);
+        if(id==current || (editable && inside(r,mouse_x,mouse_y)))fill(r,(SDL_Color){95,65,21,140});
+        button_label(BUTTON_FONT,game_text(auto_level_scheme_name(id)),
+            (SDL_FRect){r.x+6,r.y+1,r.w-12,r.h-2},true,id==current?SHEET_GOLD:SHEET_IVORY);
+    }
+    menu_button(sheet_rect(board,519,344,37,29),655,"<",sheet_scheme_page>0);
+    menu_button(sheet_rect(board,684,344,37,29),656,">",sheet_scheme_page+1<pages);
+    char page[32];snprintf(page,sizeof(page),"%d / %d",sheet_scheme_page+1,pages);
+    sheet_readout(1,page,sheet_rect(board,560,344,120,29),true,SHEET_IVORY);
+}
+
+static void sheet_skills_panel(int64_t obj,SDL_FRect board)
+{
+    const int group_x[]={524,578,632,687};
+    const float group_center[]={540,594.5f,648.5f,702};
+    for(int i=0;i<4;i++) {
+        SDL_FRect icon=sheet_texture?sheet_centered(board,group_center[i],95.5f,30,30)
+            :sheet_rect(board,group_x[i],80,32,32);
+        sheet_icon(icon,684+i,302+i,character_text(135+i),sheet_page==i);
+    }
+
+    tig_art_id_t id;
+    ArtTexture* tube=tig_art_interface_id_create(623,0,0,0,&id)==TIG_OK?art_get(id):NULL;
+    bool editable=modern_charedit_editable();
+    for(int row=0;row<4;row++) {
+        int index=sheet_page*4+row,value;const char *label,*description;
+        sheet_item(obj,1,index,&label,&description,&value);
+        int skill=sheet_skills[index];
+        int training=index<12?basic_skill_training_get(obj,skill):tech_skill_training_get(obj,skill);
+        int effective=index<12?basic_skill_level(obj,skill):tech_skill_level(obj,skill);
+        int y=126+66*row;
+        SDL_FRect r=sheet_rect(board,515,y,213,56);
+        sheet_region(r,660+row);
+        if(sheet_texture)fill(sheet_rect(board,516,y+1,211,19),(SDL_Color){5,4,2,158});
+        bool active=sheet_detail_category==1 && sheet_detail_index==index;
+        if(active || inside(r,mouse_x,mouse_y))outline(r,active?SHEET_GOLD:GOLD);
+        char caption[512];snprintf(caption,sizeof(caption),"%s%s%s",label,training?" · ":"",training?game_text(training_name(training)):"");
+        sheet_readout(2,caption,sheet_rect(board,520,y+2,166,18),false,active?SHEET_GOLD:SHEET_IVORY);
+        snprintf(caption,sizeof(caption),"%d / 5",value);
+        sheet_readout(0,caption,sheet_rect(board,688,y+2,36,18),true,SHEET_IVORY);
+        if(tube && effective>0) {
+            int filled=tube->width*SDL_min(20,effective)/20;
+            SDL_FRect src={0,0,(float)filled,(float)tube->height};
+            SDL_FRect dst=sheet_texture?sheet_rect(board,562,y+26,filled,21):sheet_rect(board,562,y+24,filled,tube->height);
+            SDL_RenderTexture(renderer,tube->texture,&src,&dst);
+        }
+        sheet_adjust_button(sheet_rect(board,521,y+21,29,30),600+row*2,625,editable);
+        sheet_adjust_button(sheet_rect(board,695,y+21,29,30),601+row*2,624,
+            editable && stat_level_get(obj,STAT_UNSPENT_POINTS)>0);
+    }
+}
+
+static void sheet_degrees(int64_t obj,SDL_FRect board)
+{
+    bool tech=sheet_category==2;
+    const int tech_x[]={8,34,61,88,116,142,171,198};
+    const int college_x[]={13,38,63,88,113,138,162,187,25,50,75,100,124,149,174,199};
+    /* Centers relative to the HD pane. Its staggered rows have uneven spacing. */
+    const float tech_center[]={22.75f,49,76.5f,103.5f,131.25f,157.5f,186.25f,213};
+    const float college_center[]={24.5f,49.5f,74.5f,99.5f,124.5f,149.25f,173.75f,198.5f,
+        36,61.25f,86.25f,111.25f,135.5f,160.75f,186,210.75f};
+    for(int i=0;i<(tech?8:16);i++) {
+        SDL_FRect icon;
+        if(sheet_texture) {
+            float cx=tech?tech_center[i]:college_center[i];
+            float cy=tech?(i%2?43.75f:21.5f):(i<8?25.75f:51.25f);
+            float side=tech?30.f:23.f;
+            icon=sheet_centered(board,503+cx,63+cy,side,side);
+        } else {
+            int side=tech?32:24;
+            icon=sheet_rect(board,503+(tech?tech_x[i]:college_x[i]),63+(tech?(i%2?29:7):(i<8?15:40)),side,side);
+        }
+        sheet_icon(icon,660+i,tech?306+i:spell_college_small_icon(i),
+            game_text(tech?tech_discipline_name_get(i):spell_college_name(i)),sheet_selected==i);
+    }
+    int rows=tech?7:5,value;
+    const char *label,*description;
+    sheet_item(obj,sheet_category,sheet_selected,&label,&description,&value);
+    char caption[512];snprintf(caption,sizeof(caption),"%s   %d / %d",label,value,rows);
+    if(!tech && !sheet_texture)fill(sheet_rect(board,510,130,220,27),(SDL_Color){9,8,7,210});
+    sheet_readout(2,caption,sheet_rect(board,541,130,157,27),true,SHEET_GOLD);
+    bool editable=modern_charedit_editable();
+    sheet_adjust_button(sheet_rect(board,517,130,24,24),640,648,editable && value>0);
+    sheet_adjust_button(sheet_rect(board,702,130,24,24),641,647,
+        editable && stat_level_get(obj,STAT_UNSPENT_POINTS)>0 && value<rows);
+    for(int i=0;i<rows;i++) {
+        int y=159+i*(tech?33:45),height=tech?31:43;
+        SDL_FRect r=sheet_rect(board,510,y,220,height);
+        bool selected=sheet_detail_category==sheet_category && sheet_degree==i;
+        sheet_region(r,676+i);
+        fill(r,selected?(SDL_Color){61,40,16,215}:(SDL_Color){8,8,7,160});
+        if(selected || inside(r,mouse_x,mouse_y))outline(r,GOLD);
+        const char* title=game_text(tech?schematic_ui_learned_schematic_product_name(sheet_selected,i+1):spell_name(sheet_selected*5+i));
+        SDL_Color color=i<value?SHEET_GOLD:SHEET_IVORY;
+        if(tech) {
+            char rank[12];snprintf(rank,sizeof(rank),"%d",i+1);
+            sheet_readout(2,rank,sheet_rect(board,511,y,28,height),true,color);
+        } else draw_art(spell_icon(sheet_selected*5+i),sheet_rect(board,512,y+6,30,30),true);
+        bool components=tech && r.h>=2*text_size()+6;
+        SDL_FRect title_rect=sheet_rect(board,546,y+1,180,height-2);
+        if(components) {
+            char item1[2048]={0},item2[2048]={0},items[8192];
+            schematic_ui_learned_schematic_component_names(sheet_selected,i+1,item1,item2);
+            snprintf(items,sizeof(items),"%s + %s",game_text(item1),game_text(item2));
+            title_rect.h/=2;
+            button_label(0,items,(SDL_FRect){title_rect.x,title_rect.y+title_rect.h,title_rect.w,title_rect.h},false,MENU_IVORY);
+        }
+        button_label(0,title,title_rect,false,color);
+    }
+}
+
 static void draw_character_sheet(void)
 {
     bool playing=play_sheet();
@@ -140,114 +499,39 @@ static void draw_character_sheet(void)
         portrait_editor_close();
     }
     if(sheet_category<1 || sheet_category>4)sheet_category=1;
-    float w=fminf(1760,canvas_w-48),h=canvas_h-48,x=(canvas_w-w)/2,y=24;
-    frame((SDL_FRect){x,y,w,h});
-    float left=x+20,top=y+142,body=h-222;
-    float aw=90,gap=18,lw=(w-40-aw-2*gap)*.54f;
-    float right=left+lw+gap,rw=w-40-lw-aw-2*gap;
-    fill((SDL_FRect){left,y+18,w-40,106},(SDL_Color){22,18,13,245});
-    SDL_FRect portrait_rect={left+12,y+24,76,94};
-    if(playing && obj==player_get_local_pc_obj() && !tig_net_is_active()) {
-        button(portrait_rect,3000,"",-1,false,true);
-        if(inside(portrait_rect,mouse_x,mouse_y))
-            SDL_strlcpy(button_overflow_hint,tr("Changer de portrait","Change portrait"),sizeof(button_overflow_hint));
+    /* Leave room for messages without moving the controls while spending points. */
+    float scale=fminf((canvas_w-44)/800,(canvas_h-240)/400);
+    scale=fminf(scale,gamepad.active?1.5f:1.5f+.003f*SDL_max(0,text_scale-100));
+    const bool feedback=*message_text && SDL_GetTicks()-message_time<12000;
+    float width=800*scale,height=400*scale;
+    SDL_FRect board={(canvas_w-width)/2,(canvas_h-height-166)/2,width,height};
+    if(board.y<55)board.y=55;
+    SDL_FRect frame_rect={board.x-10,board.y-10,width+20,height+186};
+    hud_panel(frame_rect);
+    sheet_surface(board);
+    sheet_identity(obj,board,playing);
+    sheet_gauges(obj,board);
+    for(int i=0;i<10;i++)sheet_stat_control(obj,i,board);
+    sheet_derived(obj,board);
+    const SDL_FPoint centers[]={{547.25f,30.5f},{615.25f,30.5f},{684,31.25f}};
+    for(int i=0;i<3;i++) {
+        SDL_FRect icon=sheet_texture?sheet_centered(board,centers[i].x,centers[i].y,39,39)
+            :sheet_rect(board,527+i*68,11,39,39);
+        sheet_icon(icon,651+i,34+i,character_text(132+i),sheet_category==i+1);
     }
-    draw_portrait(portrait_get(obj),portrait_rect);
-    char name[512];sub_57CD60(player_get_local_pc_obj(),obj,name);
-    const char* display_name=game_text(name);
-    if(text_measure(3,display_name)<lw-110)text_draw(3,display_name,left+106,y+30,GOLD);
-    else text_compact(display_name,left+106,y+38,lw-110,false,GOLD);
-    char identity[512];snprintf(identity,sizeof(identity),"%s : %d  ·  %s  ·  %s  ·  %s : %d",
-        character_text(1),stat_level_get(obj,STAT_LEVEL),sheet_race_name(obj),
-        game_text(gender_name(stat_level_get(obj,STAT_GENDER))),character_text(6),stat_level_get(obj,STAT_AGE));
-    text_compact(identity,left+106,y+79,lw-110,false,MUTED);
-    char points[160];snprintf(points,sizeof(points),"%s : %d",character_text(0),stat_level_get(obj,STAT_UNSPENT_POINTS));
-    text_draw(2,points,right,y+39,GOLD);
-    snprintf(points,sizeof(points),"%s : %d",character_text(2),level_experience_points_to_next_level(obj));
-    text_draw(1,points,right,y+78,MUTED);
-    float moral_w=116,stats_x=left+moral_w+16,stats_w=lw-moral_w-16;
-    sheet_moral(obj,(SDL_FRect){left,top+57,moral_w,205});
-    for(int row=0;row<4;row++)for(int col=0;col<2;col++) {
-        int index=2+row+col*4;
-        sheet_stat_control(obj,index,(SDL_FRect){stats_x+col*(stats_w+16)/2,top+row*79,(stats_w-16)/2,74});
-    }
-    for(int i=0;i<2;i++)sheet_stat_control(obj,i,(SDL_FRect){left+i*(lw+18)/2,top+324,(lw-18)/2,75});
-    SDL_FRect derived={left,top+416,lw,body-416};
-    fill(derived,(SDL_Color){22,18,13,245});
-    button_label(2,character_text(7),(SDL_FRect){derived.x+14,derived.y+6,derived.w*.65f-24,38},false,GOLD);
-    const int stats[]={STAT_CARRY_WEIGHT,STAT_DAMAGE_BONUS,STAT_AC_ADJUSTMENT,STAT_SPEED,
-        STAT_HEAL_RATE,STAT_POISON_RECOVERY,STAT_REACTION_MODIFIER,STAT_MAX_FOLLOWERS};
-    float dw=derived.w*.65f;
-    for(int i=0;i<8;i++)sheet_value(game_text(stat_name(stats[i])),stat_level_get(obj,stats[i]),
-        (SDL_FRect){derived.x+14+(i/4)*dw/2,derived.y+51+(i%4)*32,dw/2-24,28});
-    button_label(1,character_text(8),(SDL_FRect){derived.x+dw+8,derived.y+6,derived.w-dw-22,38},false,GOLD);
-    const int resist[]={RESISTANCE_TYPE_NORMAL,RESISTANCE_TYPE_MAGIC,RESISTANCE_TYPE_FIRE,RESISTANCE_TYPE_POISON,RESISTANCE_TYPE_ELECTRICAL};
-    for(int i=0;i<5;i++)sheet_value(character_text(12+i),object_get_resistance(obj,resist[i],true),
-        (SDL_FRect){derived.x+dw+8,derived.y+49+i*26,derived.w-dw-22,25});
-    sheet_affinity(obj,(SDL_FRect){right+rw+gap,top,aw,body});
-    fill((SDL_FRect){right,top,rw,body},(SDL_Color){22,18,13,245});
-    for(int i=0;i<4;i++) {
-        SDL_FRect tab={right+i*(rw+6)/4,top,(rw-18)/4,44};
-        sheet_tab(tab,651+i,character_text(i==3?140:132+i),sheet_category==i+1);
-    }
-    float content_y=top+54,detail_y=top+body-150;
-    if(sheet_category==4) {
-        sheet_schemes(obj,(SDL_FRect){right,content_y,rw,body-54});
-    } else if(sheet_category==1) {
-        for(int i=0;i<4;i++)sheet_tab((SDL_FRect){right+i*(rw+5)/4,content_y,(rw-15)/4,42},
-            684+i,character_text(135+i),sheet_page==i);
-        for(int row=0;row<4;row++) {
-            int index=sheet_page*4+row,value;const char *label,*description;
-            sheet_item(obj,1,index,&label,&description,&value);
-            float ry=content_y+56+row*81;
-            button((SDL_FRect){right+10,ry,rw-20,72},660+row,"",-1,
-                sheet_detail_category==1 && sheet_detail_index==index,true);
-            int skill=sheet_skills[index];
-            int training=index<12?basic_skill_training_get(obj,skill):tech_skill_training_get(obj,skill);
-            int effective=index<12?basic_skill_level(obj,skill):tech_skill_level(obj,skill);
-            char caption[512];snprintf(caption,sizeof(caption),"%s%s%s",label,training?" · ":"",training?game_text(training_name(training)):"");
-            button_label(0,caption,(SDL_FRect){right+22,ry+3,rw-105,30},false,GOLD);
-            snprintf(caption,sizeof(caption),"%d / 5",value);
-            button_label(0,caption,(SDL_FRect){right+rw-75,ry+3,64,30},true,MUTED);
-            button((SDL_FRect){right+21,ry+34,30,28},600+row*2,"-",-1,false,modern_charedit_editable());
-            button((SDL_FRect){right+rw-51,ry+34,30,28},601+row*2,"+",-1,false,
-                modern_charedit_editable() && stat_level_get(obj,STAT_UNSPENT_POINTS)>0);
-            float bar_x=right+64,bar_w=rw-128;
-            for(int j=0;j<20;j++)fill((SDL_FRect){bar_x+j*bar_w/20,ry+43,bar_w/20-(j%4==3?5:1),9},
-                j<effective?GOLD:(SDL_Color){72,58,39,255});
-        }
+    sheet_icon(sheet_rect(board,754,21,32,32),654,568,character_text(140),sheet_category==4);
+    if(sheet_category==1)sheet_skills_panel(obj,board);
+    else if(sheet_category==4)sheet_schemes(obj,board);
+    else sheet_degrees(obj,board);
+
+    float fy=board.y+height+10;
+    SDL_FRect footer={board.x,fy,width-214,152};
+    if(sheet_category==4 && sheet_detail_category!=0) {
+        description_scroll=description_max=0;
+        const char* scheme=auto_level_scheme_name(auto_level_scheme_get(obj));
+        button_label(2,character_text(140),(SDL_FRect){footer.x+20,fy+17,footer.w-40,40},false,SHEET_GOLD);
+        button_label(1,scheme?game_text(scheme):"",(SDL_FRect){footer.x+20,fy+60,footer.w-40,52},false,SHEET_IVORY);
     } else {
-        int count=sheet_category==2?8:16;
-        for(int i=0;i<count;i++)button((SDL_FRect){right+(i%4)*(rw+5)/4,content_y+(i/4)*33,(rw-15)/4,29},660+i,
-            game_text(sheet_category==2?tech_discipline_name_get(i):spell_college_name(i)),-1,sheet_selected==i,true);
-        float sy=content_y+(count/4)*33+12;
-        int value;const char *label,*description;
-        sheet_item(obj,sheet_category,sheet_selected,&label,&description,&value);
-        text_compact(label,right+12,sy+8,rw-126,false,GOLD);
-        char number[32];snprintf(number,sizeof(number),"%d / %d",value,sheet_category==2?7:5);
-        text_draw(0,number,right+rw-117,sy+10,MUTED);
-        button((SDL_FRect){right+rw-70,sy,30,30},640,"-",-1,false,modern_charedit_editable() && value>0);
-        button((SDL_FRect){right+rw-34,sy,30,30},641,"+",-1,false,
-            modern_charedit_editable() && stat_level_get(obj,STAT_UNSPENT_POINTS)>0 && value<(sheet_category==2?7:5));
-        int rows=sheet_category==2?7:5;
-        float row_h=(detail_y-sy-43)/rows;
-        for(int i=0;i<rows;i++) {
-            SDL_FRect r={right+10,sy+40+i*row_h,rw-20,row_h-3};
-            const char* title=game_text(sheet_category==2?schematic_ui_learned_schematic_product_name(sheet_selected,i+1):spell_name(sheet_selected*5+i));
-            button(r,676+i,"",-1,sheet_detail_category==sheet_category && sheet_degree==i,true);
-            char rank[12];snprintf(rank,sizeof(rank),"%d",i+1);
-            button_label(1,rank,(SDL_FRect){r.x+6,r.y+2,24,r.h-4},true,i<value?GOLD:MUTED);
-            bool show_components=sheet_category==2 && r.h>=2*text_size()+6;
-            button_label(0,title,(SDL_FRect){r.x+35,r.y+2,r.w-47,show_components?r.h/2-2:r.h-4},false,i<value?GOLD:MUTED);
-            if(show_components) {
-                char item1[2048]={0},item2[2048]={0},components[8192];
-                schematic_ui_learned_schematic_component_names(sheet_selected,i+1,item1,item2);
-                snprintf(components,sizeof(components),"%s + %s",game_text(item1),game_text(item2));
-                button_label(0,components,(SDL_FRect){r.x+35,r.y+r.h/2,r.w-47,r.h/2-2},false,MUTED);
-            }
-        }
-    }
-    if(sheet_category!=4) {
         const char *label,*description;int value;
         sheet_item(obj,sheet_detail_category,sheet_detail_index,&label,&description,&value);
         char detail[8192];
@@ -264,11 +548,18 @@ static void draw_character_sheet(void)
             schematic_ui_learned_schematic_component_names(sheet_detail_index,sheet_degree+1,item1,item2);
             snprintf(detail,sizeof(detail),"%s\n%s + %s\n%s",label,game_text(item1),game_text(item2),description);
         } else snprintf(detail,sizeof(detail),"%s\n%s",label,description);
-        description_panel(detail,(SDL_FRect){right,detail_y,rw,150});
+        description_panel(detail,footer);
     }
-    float fy=y+h-60;
-    if(!playing)menu_button((SDL_FRect){left,fy,230,44},501,menu_text(7002),true);
-    if(*message_text && SDL_GetTicks()-message_time<12000)
-        menu_paragraph(message_text,(SDL_FRect){left+(playing?0:245),fy,lw-(playing?0:245),54},0,(SDL_Color){240,180,120,255});
-    menu_button((SDL_FRect){x+w-260,fy,240,44},playing?720:500,menu_text(playing?260:7003),true);
+    if(feedback) {
+        SDL_FRect notice={board.x,gamepad.active?frame_rect.y+frame_rect.h+4:board.y-54,width,44};
+        hud_panel(notice);
+        button_label(1,message_text,(SDL_FRect){notice.x+16,notice.y+4,width-32,36},true,SHEET_GOLD);
+    }
+    float bx=board.x+width-201;
+    if(!playing)menu_button((SDL_FRect){bx,fy+18,198,54},501,menu_text(7002),true);
+    menu_button((SDL_FRect){bx,fy+(playing?49:80),198,54},playing?720:500,menu_text(playing?260:7003),true);
+    if(*button_overflow_hint && text_measure(0,button_overflow_hint)<500) {
+        hud_control_hint(button_overflow_hint,(SDL_FRect){mouse_x,mouse_y-20,1,44},mouse_x,540);
+        button_overflow_hint[0]=0;
+    }
 }

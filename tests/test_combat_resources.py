@@ -26,13 +26,21 @@ code = r'''
 #define OCF_FATIGUE_LIMITING 1
 #define FIRST_WEAR_INV_LOC 0
 #define LAST_WEAR_INV_LOC 1
-static struct {int cost;} magictech_spells[80];
+#define MT_80 SPELL_COUNT
+#define OBJ_F_TYPE 3
+#define OBJ_TYPE_PC 1
+#define OBJ_TYPE_NPC 2
+#define obj_type_is_critter(x) ((x)==OBJ_TYPE_PC)
+#define modern_campaign_combat() true
+#define item_ammo_quantity_get(a,t) cells
+static int cells;
+static struct {int cost,flags;} magictech_spells[80];
 static bool magictech_cheat_mode,known=true;
 static int mastery=-1,race,flags,fatigue=30,mana[2];
 static bool spell_is_known(int64_t a,int s){(void)a;(void)s;return known;}
 static int spell_mastery_get(int64_t a){(void)a;return mastery;}
 static int stat_level_get(int64_t a,int s){(void)a;(void)s;return race;}
-static int obj_field_int32_get(int64_t a,int f){return f==OBJ_F_CRITTER_FLAGS?flags:mana[a-2];}
+static int obj_field_int32_get(int64_t a,int f){return f==OBJ_F_TYPE?OBJ_TYPE_PC:f==OBJ_F_CRITTER_FLAGS?flags:mana[a-2];}
 static int64_t item_wield_get(int64_t a,int s){(void)a;return 2+s;}
 static int critter_fatigue_current(int64_t a){(void)a;return fatigue;}
 #define GSOUND_SCHEME_SLOTS 2
@@ -52,6 +60,7 @@ static int gsound_play_music_indefinitely(const char* path,int fade){
 }
 static void gsound_play_scheme(int a,int b){assert(a==7&&b==8);schemes++;}
 '''
+code += extract('game/magictech.c', 'magictech_initial_cost') + '\n'
 code += extract('game/magictech.c', 'modern_spell_resources')
 code += '\n' + extract('game/gsound.c', 'gsound_load')
 code += r'''
@@ -63,7 +72,14 @@ int main(void){
  assert(!modern_spell_resources(1,80,&cost));
  fatigue=-10;assert(!modern_spell_resources(1,0,&cost));
  fatigue=-9;assert(modern_spell_resources(1,0,&cost));
- fatigue=30;mastery=0;
+ fatigue=30;mastery=0;magictech_spells[0].cost=50;
+ assert(modern_spell_resources(1,0,&cost)&&cost==25);
+ fatigue=10;assert(!modern_spell_resources(1,0,&cost));
+ fatigue=11;assert(modern_spell_resources(1,0,&cost));
+ fatigue=30;magictech_spells[0].flags=0x20;cells=24;
+ assert(!modern_spell_resources(1,0,&cost)&&cost==0&&cells==24);
+ cells=25;assert(modern_spell_resources(1,0,&cost)&&cost==0&&cells==25);
+ magictech_spells[0].flags=0;
  for(int i=1;i<=8;i++){
      magictech_spells[0].cost=i;
      assert(modern_spell_resources(1,0,&cost)&&cost==(i+1)/2);

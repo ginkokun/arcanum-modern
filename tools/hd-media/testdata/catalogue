@@ -1,0 +1,23 @@
+5bbe90cbf6020e7a9b59ba83b63c52b718c6e0908de3378d893d59efdd13cc26
+5690123840e2d295c60ce6730208397c8159c12a6a4c6fb70428d4ca4d51f9f4fa30709d056f9ac21b8c437e0539367ab62cba59d465a2567d3c5b1c1272050d
+{
+ "format": 1,
+ "revision": 1,
+ "expires": 4130871286,
+ "sources": {
+  "format": 2,
+  "components": {
+   "movies": [
+    {
+     "base": "https://example.org/v1/packs/1/",
+     "access": "session",
+     "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+     "base": "https://example.org/movies-1/",
+     "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ]
+  }
+ }
+}

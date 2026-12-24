@@ -33,7 +33,7 @@ void modern_pad_clear_edges(ModernPadState* pad);
 void modern_pad_barrier(ModernPadState* pad);
 void modern_pad_rumble(ModernPadState* pad, float strength);
 void modern_pad_menu_pulse(ModernPadState* pad);
-bool modern_pad_movie_skip(ModernPadState* pad, bool focused);
+Uint32 modern_pad_movie_skip(ModernPadState* pad, bool focused);
 void modern_pad_log(const char* event, int context, int action);
 ModernPadVector modern_pad_vector(Sint16 x, Sint16 y, int deadzone);
 int modern_pad_sector(ModernPadVector vector, int count);

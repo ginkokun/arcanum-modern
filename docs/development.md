@@ -99,7 +99,7 @@ and mod-only packages use the interface resources already in the repository.
 | Linux | Linux with a C17 compiler and SDL development dependencies | `./build.sh` | `game/arcanum-modern` |
 | Linux x64 ZIP | Linux x64 with Python 3 and binutils, after building | See below | `dist/ArcanumModern-linux-x64.zip` |
 | macOS arm64 | macOS with Xcode Command Line Tools | `bash ./build-macos.sh` | `dist/ArcanumModern-macos-arm64.zip` |
-| [macOS Intel (experimental)](macos-intel-proof.md) | Intel Mac with Xcode Command Line Tools | `ARCANUM_MACOS_ARCH=x86_64 bash ./build-macos.sh` | `dist/ArcanumModern-macos-x86_64-experimental.zip` |
+| [macOS Intel](macos-intel-proof.md) | Intel Mac with Xcode Command Line Tools | `ARCANUM_MACOS_ARCH=x86_64 bash ./build-macos.sh` | `dist/ArcanumModern-macos-x86_64.zip` |
 | Windows x64 | Windows with Visual Studio 2022 and Git Bash | `PYTHON=python ./build-windows.sh` | `dist/ArcanumModern-windows-x64.zip` |
 | Windows x64 | Linux with LLVM-MinGW, or Docker on Linux/macOS | See below | `dist/ArcanumModern-windows-x64.zip` |
 
@@ -438,7 +438,7 @@ game/modern-ui/local-maps/
 ```
 
 The game offers to prepare missing maps at startup. Generation starts when
-the player accepts or selects **Options → Graphics → HD maps**. The worker
+the player accepts or uses **Options → Graphics → Manage files**. The worker
 runs in an isolated folder under `modern-ui/.map-work/`, leaving saves
 out of the rendering process. It repairs missing or damaged tiles and rebuilds
 maps when source assets change. Finished maps become usable individually.
@@ -470,19 +470,37 @@ storage details.
 ### GitHub releases
 
 The [Release packages workflow](../.github/workflows/release.yml) builds the Linux
-x64 ZIP, Windows x64 ZIP, Windows setup, macOS Apple Silicon ZIP and experimental
+x64 ZIP, Windows x64 ZIP, Windows setup, macOS Apple Silicon ZIP and
 macOS Intel ZIP from a clean checkout. It
 never uses `--include-game`, and none of these artifacts contain commercial
 game files, saves, personal settings or generated maps.
 
-Run it manually in **Actions → Release packages** to download build artifacts.
-Pushing a version tag such as `v0.1.0` runs the same builds and creates a **draft
-GitHub Release** with these files and `SHA256SUMS.txt`. The Windows setup must
+Run **Actions → Release packages** manually on `main` to validate a candidate.
+Record the successful run and its full commit SHA. Tag that exact commit to
+create a **draft GitHub Release**. The tag workflow downloads the six release
+artifacts from one successful manual run, checks their digests, regenerates the
+update index and verifies the version, revision and checksums. Missing or expired
+artifacts trigger a full build. A download or integrity failure stops the draft.
+
+CMake and FFmpeg use ccache in CI. Cargo dependencies and Windows toolchain
+archives have separate caches. The cache keys distinguish targets, and the
+toolchain installer checks SHA-256 on every restore. Manual runs always build
+and run the platform tests, even when the cache is warm.
+
+The Windows setup must
 pass an installation, upgrade and uninstall test on a disposable Windows runner
 before the release draft is created. Review the draft before publishing it.
 Rerunning the workflow can replace draft assets but will not alter a published
 release. No release files are stored in Git; the optional full ZIP is for local
 packaging only and is never uploaded by this workflow.
+
+To rename a public runtime ZIP, edit [release-packages.json](../tools/launcher/release-packages.json).
+The workflow verifies each built ZIP, stages its public name and writes
+`renaissance-update.json` using the manifest target. Keep the target identifiers
+stable. The website resolves links from the published index. Pre-index Windows,
+Linux and Apple Silicon launchers also receive copies under their original names.
+Intel 2.5.1 needs a manual update. See [moving the update service](launcher.md#moving-the-update-service)
+for repository or hosting changes.
 
 When a release has been published, Windows users can choose the setup to select
 their installed game's folder and create shortcuts, or extract the standard ZIP
@@ -561,6 +579,57 @@ a `.map-export-sandbox` marker. This creates a test party and writes slots
 It checks delayed damage/kill rewards, equal companion XP, real-time and
 turn-based combat, difficulty modifiers, saving during combat, travel grace,
 legacy saves, fractional XP, level caps and progression beyond levels 50 and 100.
+
+### Arcanum combat balance
+
+The single-player Arcanum campaign applies the native rules in
+[`modern_weapons.c`](../source/src/game/modern_weapons.c). These are deliberate
+balance changes from [#118](https://github.com/adraenor/arcanum-modern/issues/118).
+The engine matches prototype identity and known base fields at use time.
+It keeps the installed ammunition cost. Unknown records retain their own values.
+Each full Firearms rank is four effective skill units. The gate applies to firing,
+so a character can keep an unusable weapon equipped across saves. Autonomous
+fighters can switch to a usable weapon or stow the gun for unarmed combat.
+
+Six campaign NPCs would otherwise fight bare-handed. Two nobles, a poacher,
+a Willenbecker gunman, a Tarant officer and William Thorndop get the minimum
+effective Firearms skill for their own original gun. Both persistent object
+IDs must match. This also applies when the AI considers a gun in the bag.
+Thorndop's Perception cap is relaxed only for his hidden rifle, which uses
+the existing non-party ammunition rule. The adjustment leaves base stats,
+replacement weapons and save data unchanged. Skill penalties still apply.
+
+Build `check-text-size` and run the following in a disposable game copy marked
+with `.map-export-sandbox`. Repeat on separate stock and UAP installations.
+Use the absolute paths of the helper and the copy for `CHECK` and `SANDBOX`.
+The save checks overwrite `SlotCheck118` in the copy.
+
+```sh
+for mode in weapons roster novice novice-flintlock mechanized transition roundtrip \
+    save ally-save mastery classic manual ally cancel ally-cancel rt-manual \
+    dagger ally-dagger-pair dagger-cancel ally-dagger-cancel ai ally-ai \
+    ai-expert ally-ai-expert rt-ai rt-ally-ai rt-ai-expert rt-ally-ai-expert \
+    ai-unarmed ally-ai-unarmed-expert rt-ally-ai-unarmed rt-ai-unarmed-expert
+do
+    ARCANUM_CHECK_BALANCE="$mode" "$CHECK" "$SANDBOX" . --party-fixture || exit 1
+done
+# Replace Slot0002 with an existing slot in this copy.
+ARCANUM_CHECK_BALANCE=roundtrip "$CHECK" "$SANDBOX" . Slot0002
+ARCANUM_CHECK_BALANCE=roster "$CHECK" "$SANDBOX" . Slot0002
+```
+
+The round trip compares party order, equipped weapon prototypes, effective
+Firearms, inventory counts and bullets. It then tests equipment selection on
+living non-party NPCs with insufficient skill. A zero in the last column of
+`fallback` means the NPC stowed its weapon and kept it in inventory.
+
+The roster check scans the loaded party first, then the other campaign maps
+with their saved changes. The stock and UAP fixtures cover 34 recruit and
+escort records including variants, identified by 33 dialogue scripts. The
+check asks the equipment AI to select the six original guns and checks the
+owners' base stats. Counts can vary in a save if characters or items are gone.
+
+### Map preparation
 
 `tools/check-map-first-launch.py ENGINE GAME` checks each installed campaign
 separately and all campaigns together, including interrupted preparation and

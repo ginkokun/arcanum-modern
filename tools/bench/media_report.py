@@ -8,6 +8,17 @@ from pathlib import Path
 
 
 FOLDERS = {"portraits": "hd-portraits", "icons": "hd-icons", "movies": "hd-movies"}
+MOVIE_PRESETS = ("800", "1080", "1440")
+
+
+def count_files(path, kind):
+    if path.is_symlink():
+        raise ValueError(f"{kind} folder must not be a symlink")
+    try:
+        with os.scandir(path) as files:
+            return sum(entry.is_file(follow_symlinks=False) for entry in files)
+    except FileNotFoundError:
+        return 0
 
 
 def count_media(root):
@@ -17,16 +28,9 @@ def count_media(root):
     ui = root / "modern-ui"
     if ui.is_symlink() or (ui.exists() and not ui.is_dir()):
         raise ValueError("modern-ui is not an ordinary directory")
-    counts = {}
-    for kind, folder in FOLDERS.items():
-        path = ui / folder
-        if path.is_symlink():
-            raise ValueError(f"{kind} folder must not be a symlink")
-        try:
-            with os.scandir(path) as files:
-                counts[kind] = sum(entry.is_file(follow_symlinks=False) for entry in files)
-        except FileNotFoundError:
-            counts[kind] = 0
+    counts = {kind: count_files(ui / folder, kind) for kind, folder in FOLDERS.items()}
+    counts["movie_presets"] = {
+        preset: count_files(ui / FOLDERS["movies"] / preset, "movie preset") for preset in MOVIE_PRESETS}
     return counts
 
 

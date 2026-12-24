@@ -274,6 +274,8 @@ int main(int argc, char** argv)
     if (tig_init(&init_info) != TIG_OK) {
         return GAME_EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
+    // Keep controller discovery alive across both logos until the UI takes over.
+    bool startup_gamepad = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     modern_movie_init();
 
     /* Apply the saved output mode before the splash is first presented.
@@ -365,6 +367,7 @@ int main(int argc, char** argv)
 
     gamelib_splash_clear();
     modern_ui_init();
+    if (startup_gamepad) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     char* map_executable = modern_maps_executable(argv[0]);
     bool maps_continue;
 #ifdef ARC_BENCH_SCENARIO_LINUX
@@ -950,7 +953,7 @@ void handle_mouse_scroll(void)
     }
     active = active || above_window;
 #endif
-    if (!active) {
+    if (!active || modern_gamepad_pointer_parked()) {
         scroll_stop();
         return;
     }

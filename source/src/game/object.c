@@ -4026,7 +4026,13 @@ int object_rot(int64_t a, int64_t b)
 }
 
 // 0x441B60
-void object_examine(int64_t obj, int64_t pc_obj, char* buffer)
+static void object_examine_copy(char* buffer, size_t capacity, const char* name)
+{
+    if (capacity == 0) strcpy(buffer, name); // Legacy API has no capacity.
+    else SDL_strlcpy(buffer, name, capacity);
+}
+
+static void object_examine_impl(int64_t obj, int64_t pc_obj, char* buffer, size_t capacity)
 {
     int type;
     const char* name;
@@ -4040,7 +4046,7 @@ void object_examine(int64_t obj, int64_t pc_obj, char* buffer)
     if (type == OBJ_TYPE_KEY) {
         name = key_description_get(obj_field_int32_get(obj, OBJ_F_KEY_KEY_ID));
         if (name != NULL) {
-            strcpy(buffer, name);
+            object_examine_copy(buffer, capacity, name);
         }
         return;
     }
@@ -4052,7 +4058,7 @@ void object_examine(int64_t obj, int64_t pc_obj, char* buffer)
         && !item_is_identified(obj)) {
         name = description_get(obj_field_int32_get(obj, OBJ_F_ITEM_DESCRIPTION_UNKNOWN));
         if (name != NULL) {
-            strcpy(buffer, name);
+            object_examine_copy(buffer, capacity, name);
         }
         return;
     }
@@ -4063,7 +4069,7 @@ void object_examine(int64_t obj, int64_t pc_obj, char* buffer)
 
         obj_field_string_get(obj, OBJ_F_PC_PLAYER_NAME, &player_name);
         if (player_name != NULL) {
-            strcpy(buffer, player_name);
+            object_examine_copy(buffer, capacity, player_name);
             FREE(player_name);
         }
 
@@ -4075,14 +4081,37 @@ void object_examine(int64_t obj, int64_t pc_obj, char* buffer)
     if (type == OBJ_TYPE_NPC) {
         name = description_get(critter_description_get(obj, pc_obj));
         if (name != NULL) {
-            strcpy(buffer, name);
+            object_examine_copy(buffer, capacity, name);
         }
         return;
     }
 
     name = description_get(obj_field_int32_get(obj, OBJ_F_DESCRIPTION));
     if (name != NULL) {
-        strcpy(buffer, name);
+        object_examine_copy(buffer, capacity, name);
+    }
+}
+
+void object_examine(int64_t obj, int64_t pc_obj, char* buffer)
+{
+    object_examine_impl(obj, pc_obj, buffer, 0);
+}
+
+void object_examine_bounded(int64_t obj, int64_t pc_obj, char* buffer, size_t capacity)
+{
+    if (capacity != 0) object_examine_impl(obj, pc_obj, buffer, capacity);
+}
+
+/* For text on screen. Game rules must use the stored name: merchant stock, for
+ * example, is seeded with its bytes. */
+void object_examine_display(int64_t obj, int64_t pc_obj, char* buffer, size_t capacity)
+{
+    if (capacity == 0) return;
+    object_examine_impl(obj, pc_obj, buffer, capacity);
+    if (obj_field_int32_get(obj, OBJ_F_TYPE) == OBJ_TYPE_PC) {
+        char readable[PLAYER_NAME_TEXT_CAPACITY];
+        const char* name = modern_ui_player_text(buffer, PLAYER_NAME_LIMIT, readable, sizeof(readable));
+        if (name != buffer) SDL_strlcpy(buffer, name, capacity);
     }
 }
 

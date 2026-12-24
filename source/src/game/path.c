@@ -1,6 +1,7 @@
 #include "game/path.h"
 
 #include "game/critter.h"
+#include "game/combat.h"
 #include "game/player.h"
 #include "ui/follower_ui.h"
 #include <errno.h>

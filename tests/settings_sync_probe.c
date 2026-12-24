@@ -15,12 +15,17 @@
 #include "game/text_encoding_selection.h"
 
 static int text_scale, button_scale, game_encoding;
-static bool follow_camera, skip_map_generation, settings_loaded;
+static bool follow_camera, skip_map_generation, skip_hd_offer, settings_loaded;
+static int hd_presets_offered;
+enum { MODERN_HD_PRESETS = 3 };
 static bool inventory_compare, memos_visible, journal_favorites_default;
 static char configured_encoding[32];
 static const char* encoding_source;
-enum { GAME_TEXT_CP1252,
-    PROBE_ENCODING };
+typedef enum { GAME_TEXT_CP1252,
+    PROBE_ENCODING,
+    GAME_TEXT_CP1251 = PROBE_ENCODING,
+    GAME_TEXT_CP1250,
+    GAME_TEXT_UTF8 } GameTextEncoding;
 static ProgressionRules config;
 static bool hd;
 

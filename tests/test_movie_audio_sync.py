@@ -53,7 +53,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="arcanum-movie-sync-") as directory:
         root = Path(directory)
         probe = root / "probe"
-        for name in ("ui/modern_movie.h", "ui/modern_ui.h", "ui/modern_gamepad.h",
+        for name in ("ui/modern_movie.h", "ui/modern_movie_file.h", "ui/modern_ui.h", "ui/modern_gamepad.h",
                      "tig/tig.h", "libavcodec/avcodec.h", "libavformat/avformat.h",
                      "libavutil/samplefmt.h"):
             header = root / name

@@ -1667,6 +1667,16 @@ int game_save_entry_compare_by_name(const void* va, const void* vb)
     return -SDL_strncasecmp(a->path, b->path, 8);
 }
 
+// Keeps the bytes that fit, in whatever encoding they are. Screens decide how
+// to show text that was cut inside a character.
+static void gamelib_saveinfo_copy_string(char* dst, size_t capacity, const char* src)
+{
+    size_t length = strlen(src);
+    if (length >= capacity) length = capacity - 1;
+    memcpy(dst, src, length);
+    dst[length] = '\0';
+}
+
 // 0x403DD0
 bool gamelib_saveinfo_init(const char* name, const char* description, GameSaveInfo* save_info)
 {
@@ -1725,7 +1735,7 @@ bool gamelib_saveinfo_init(const char* name, const char* description, GameSaveIn
     }
 
     obj_field_string_get(pc_obj, OBJ_F_PC_PLAYER_NAME, &pc_name);
-    strcpy(save_info->pc_name, pc_name);
+    gamelib_saveinfo_copy_string(save_info->pc_name, sizeof(save_info->pc_name), pc_name);
     FREE(pc_name);
 
     save_info->map = map_current_map();
@@ -1806,11 +1816,41 @@ bool gamelib_saveinfo_save(GameSaveInfo* save_info)
     return success;
 }
 
+// Reads text stored as a length and its bytes, without a terminator. Pregenerated
+// heroes can have names longer than `pc_name`; the rest of such text is skipped
+// so that the fields after it are still read correctly. The bytes are kept as
+// stored: `module_name` selects a module, and the save may use another encoding.
+static bool gamelib_saveinfo_read_string(TigFile* stream, char* str, size_t capacity)
+{
+    int size;
+    int stored;
+    int position;
+    int length;
+
+    str[0] = '\0';
+    if (tig_file_fread(&size, sizeof(size), 1, stream) != 1) return false;
+
+    // A damaged length can be anything up to INT_MAX. Reject one that runs past
+    // the end of the file before reading or skipping. The file length is an int
+    // too: it is negative on an error and can be wrong for a file over 2 GB.
+    position = tig_file_ftell(stream);
+    length = tig_file_filelength(stream);
+    if (size < 0 || position < 0 || length < position || size > length - position) return false;
+
+    stored = size < (int)capacity ? size : (int)capacity - 1;
+    if (stored != 0 && tig_file_fread(str, stored, 1, stream) != 1) {
+        str[0] = '\0';
+        return false;
+    }
+    str[stored] = '\0';
+
+    return stored == size || tig_file_fseek(stream, size - stored, SEEK_CUR) == 0;
+}
+
 // 0x404270
 bool gamelib_saveinfo_load(const char* name, GameSaveInfo* save_info)
 {
     TigFile* stream;
-    int size;
     bool success = false;
 
     snprintf(byte_5D0A50, sizeof(byte_5D0A50), "save\\%s.gsi", name);
@@ -1831,11 +1871,9 @@ bool gamelib_saveinfo_load(const char* name, GameSaveInfo* save_info)
 
         if (tig_file_fread(&(save_info->version), sizeof(save_info->version), 1, stream) != 1) break;
 
-        if (tig_file_fread(&size, sizeof(size), 1, stream) != 1) break;
-        if (tig_file_fread(save_info->module_name, size, 1, stream) != 1) break;
+        if (!gamelib_saveinfo_read_string(stream, save_info->module_name, sizeof(save_info->module_name))) break;
 
-        if (tig_file_fread(&size, sizeof(size), 1, stream) != 1) break;
-        if (tig_file_fread(save_info->pc_name, size, 1, stream) != 1) break;
+        if (!gamelib_saveinfo_read_string(stream, save_info->pc_name, sizeof(save_info->pc_name))) break;
 
         if (tig_file_fread(&(save_info->map), sizeof(save_info->map), 1, stream) != 1) break;
         if (tig_file_fread(&(save_info->datetime), sizeof(save_info->datetime), 1, stream) != 1) break;
@@ -1844,8 +1882,7 @@ bool gamelib_saveinfo_load(const char* name, GameSaveInfo* save_info)
         if (tig_file_fread(&(save_info->pc_location), sizeof(save_info->pc_location), 1, stream) != 1) break;
         if (tig_file_fread(&(save_info->story_state), sizeof(save_info->story_state), 1, stream) != 1) break;
 
-        if (tig_file_fread(&size, sizeof(size), 1, stream) != 1) break;
-        if (size != 0 && tig_file_fread(save_info->description, size, 1, stream) != 1) break;
+        if (!gamelib_saveinfo_read_string(stream, save_info->description, sizeof(save_info->description))) break;
 
         success = true;
     } while (0);
@@ -2140,21 +2177,44 @@ bool gamelib_load_data(void)
     unsigned int index;
 
     tig_file_list_create(&file_list, "arcanum*.dat");
+    size_t mount_bytes = sizeof(TigFileMount) * (size_t)file_list.count;
+    TigFileMount* mounts = file_list.count && mount_bytes / sizeof(TigFileMount) == file_list.count
+        ? (TigFileMount*)MALLOC(mount_bytes) : NULL;
 
     for (index = 0; index < file_list.count; index++) {
-        tig_file_repository_add(file_list.entries[index].path);
+        /* Allocation failure leaves the ordinary raw mounts unchanged. */
+        tig_file_repository_add_mount(file_list.entries[index].path,
+            mounts ? &mounts[index] : NULL);
     }
-
-    tig_file_list_destroy(&file_list);
 
     tig_file_mkdir("data");
     tig_file_repository_add("data");
-    if (!modern_uap_load()) return false;
+    if (!modern_uap_load()) {
+        if (mounts) FREE(mounts);
+        tig_file_list_destroy(&file_list);
+        return false;
+    }
+    for (index = 0; mounts && index < file_list.count; index++) {
+        const TigFileMount* mount = &mounts[index];
+        tig_file_repository_set_archive_encoding(mount, modern_uap_stock_encoding(mount->path));
+    }
+    if (mounts) FREE(mounts);
+    tig_file_list_destroy(&file_list);
     modern_compat_load();
     modern_house_load();
     modern_tutorial_load();
     if (!modern_world_updates_resources_init()) return false;
     return true;
+}
+
+/* Declare only a successfully mounted stock module and its stock patch. */
+static void gamelib_declare_stock_module(const char* module_name,
+    const TigFileMount* dat, const TigFileMount* patch)
+{
+    if (!SDL_strcasecmp(module_name, "Arcanum") || !SDL_strcasecmp(module_name, "Vormantown")) {
+        tig_file_repository_set_archive_encoding(dat, modern_uap_stock_encoding(dat->path));
+        tig_file_repository_set_archive_encoding(patch, modern_uap_stock_encoding(patch->path));
+    }
 }
 
 // 0x404C10
@@ -2164,6 +2224,7 @@ bool gamelib_load_module_data(const char* module_name)
     char path2[TIG_MAX_PATH];
     size_t end;
     int index;
+    TigFileMount dat = {0}, patch = {0};
 
     if (module_name[0] == '\\' || module_name[0] == '.' || module_name[1] == ':') {
         path1[0] = '\0';
@@ -2176,7 +2237,7 @@ bool gamelib_load_module_data(const char* module_name)
 
     strcat(path1, ".dat");
     if (tig_file_exists(path1, NULL)) {
-        if (!tig_file_repository_add(path1)) {
+        if (!tig_file_repository_add_mount(path1, &dat)) {
             return false;
         }
 
@@ -2187,7 +2248,8 @@ bool gamelib_load_module_data(const char* module_name)
         for (index = 0; index < GAMELIB_MAX_PATCH_COUNT; index++) {
             snprintf(path2, TIG_MAX_PATH, "%s.patch%d", path1, index);
             if (tig_file_exists(path2, NULL)) {
-                if (!tig_file_repository_add(path2)) {
+                if (!(index == 0 ? tig_file_repository_add_mount(path2, &patch)
+                    : tig_file_repository_add(path2))) {
                     return false;
                 }
 
@@ -2202,6 +2264,7 @@ bool gamelib_load_module_data(const char* module_name)
     if (tig_file_is_directory(path1)) {
         tig_file_repository_add(path1);
         strcpy(gamelib_mod_dir_path, path1);
+        gamelib_declare_stock_module(module_name, &dat, &patch);
         return true;
     }
 
@@ -2214,6 +2277,7 @@ bool gamelib_load_module_data(const char* module_name)
 
         tig_file_repository_add(path1);
         strcpy(gamelib_mod_dir_path, path1);
+        gamelib_declare_stock_module(module_name, &dat, &patch);
         return true;
     }
 

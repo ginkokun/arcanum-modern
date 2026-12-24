@@ -57,6 +57,7 @@ extern AnimGoalNode* anim_goal_nodes[];
 bool anim_preview_route_segment(int64_t obj, int64_t from, int64_t to);
 bool anim_preview_from_tile(int64_t obj, int64_t from, int64_t to, AnimPath* path);
 bool anim_preview_path(int64_t obj, int64_t to, bool adjacent, AnimPath* path);
+bool anim_preview_full_path(int64_t obj, int64_t to, int64_t attack_target, AnimPath* path);
 bool anim_has_interaction_path(int64_t target);
 bool anim_preview_interaction_path(int64_t actor, int64_t target, AnimPath* path);
 
@@ -122,6 +123,7 @@ bool anim_goal_attack_aimed(int64_t attacker_obj, int64_t target_obj, int sound_
 bool anim_goal_attack_ex(int64_t attacker_obj, int64_t target_obj, int sound_id);
 bool anim_goal_get_up(int64_t obj);
 bool anim_goal_knockback(int64_t target_obj, int rot, int range, int64_t source_obj);
+bool anim_goal_throw_dagger(int64_t actor, int64_t target, int hit_loc);
 bool anim_goal_throw_item(int64_t obj, int64_t item_obj, int64_t target_loc);
 bool anim_goal_throw_item_ex(int64_t obj, int64_t item_obj, int64_t target_loc, bool check_area);
 bool anim_goal_dying(int64_t obj, int anim);

@@ -93,6 +93,7 @@ static void sub_542560(void);
 static void mainmenu_ui_load_game_refresh(TigRect* rect);
 static void sub_542D00(char* str, TigRect* rect, tig_font_handle_t font);
 static void sub_542DF0(char* str, TigRect* rect, tig_font_handle_t font);
+static char* mainmenu_ui_player_text(char* str, char* buffer, size_t size);
 static void sub_542EA0(char* str, TigRect* rect, tig_font_handle_t font);
 static void mmUITextWriteCenteredToArray(char* str, TigRect* rects, int cnt, tig_font_handle_t font);
 static char* sub_543040(int index);
@@ -228,16 +229,6 @@ static TigRect mainmenu_ui_bottom_bar_cover_rects[3] = {
     { 600, 441, 200, 159 },
 };
 
-// 0x5C36B0
-static bool stru_5C36B0[6][2] = {
-    /*        MM_TYPE_DEFAULT */ { false, true },
-    /*              MM_TYPE_1 */ { false, true },
-    /*        MM_TYPE_IN_PLAY */ { true, false },
-    /* MM_TYPE_IN_PLAY_LOCKED */ { true, false },
-    /*        MM_TYPE_OPTIONS */ { true, false },
-    /*              MM_TYPE_5 */ { false, false },
-};
-
 // 0x5C36E0
 static MainMenuButtonInfo mainmenu_ui_mainmenu_in_play_buttons[] = {
     { 410, 143, -1, TIG_BUTTON_HANDLE_INVALID, MM_WINDOW_SAVE_GAME, 0, 0, { 0 }, -1 },
@@ -249,14 +240,6 @@ static MainMenuButtonInfo mainmenu_ui_mainmenu_in_play_buttons[] = {
 
 // 0x5C37D0
 static MainMenuButtonInfo mainmenu_ui_mainmenu_in_play_locked_buttons[] = {
-    { 410, 243, -1, TIG_BUTTON_HANDLE_INVALID, MM_WINDOW_OPTIONS, 0, 0, { 0 }, -1 },
-    { 410, 293, -1, TIG_BUTTON_HANDLE_INVALID, -1, 0, 0, { 0 }, -1 },
-    { 410, 343, -1, TIG_BUTTON_HANDLE_INVALID, -1, 0, 0, { 0 }, -1 },
-};
-
-// 0x5C3860
-static MainMenuButtonInfo stru_5C3860[] = {
-    { 410, 143, -1, TIG_BUTTON_HANDLE_INVALID, MM_WINDOW_SAVE_GAME, 0, 0, { 0 }, -1 },
     { 410, 243, -1, TIG_BUTTON_HANDLE_INVALID, MM_WINDOW_OPTIONS, 0, 0, { 0 }, -1 },
     { 410, 293, -1, TIG_BUTTON_HANDLE_INVALID, -1, 0, 0, { 0 }, -1 },
     { 410, 343, -1, TIG_BUTTON_HANDLE_INVALID, -1, 0, 0, { 0 }, -1 },
@@ -418,9 +401,6 @@ static TigRect stru_5C3FE0 = { 160, 263, 150, 20 };
 // 0x5C3FF0
 static TigRect stru_5C3FF0 = { 560, 203, 150, 20 };
 
-// 0x5C4000
-static bool dword_5C4000 = true;
-
 // 0x5C4004
 static bool dword_5C4004 = true;
 
@@ -563,40 +543,6 @@ static MainMenuWindowInfo mainmenu_ui_mainmenu_in_play_locked_window_info = {
     70,
     SDL_arraysize(mainmenu_ui_mainmenu_in_play_locked_buttons),
     mainmenu_ui_mainmenu_in_play_locked_buttons,
-    0,
-    0,
-    0xD,
-    {
-        { -1, 0, 0 },
-        { -1, 0, 0 },
-    },
-    NULL,
-    NULL,
-    { 0 },
-    NULL,
-    { 0 },
-    NULL,
-    0,
-    0,
-    0,
-    -1,
-    0,
-};
-
-// 0x5C4338
-static MainMenuWindowInfo stru_5C4338 = {
-    329,
-    NULL,
-    NULL,
-    0,
-    NULL,
-    mainmenu_ui_press_mainmenu_in_play,
-    NULL,
-    NULL,
-    NULL,
-    30,
-    SDL_arraysize(stru_5C3860),
-    stru_5C3860,
     0,
     0,
     0xD,
@@ -1267,7 +1213,6 @@ static MainMenuWindowInfo* main_menu_window_info[MM_WINDOW_COUNT] = {
     /*                MM_WINDOW_CHAREDIT */ &mainmenu_ui_charedit_info,
     /*                    MM_WINDOW_SHOP */ &mainmenu_ui_shop_info,
     /*                 MM_WINDOW_CREDITS */ &mainmenu_ui_credits_window_info,
-    /*                      MM_WINDOW_26 */ &stru_5C4338,
 };
 
 // 0x64B870
@@ -1318,7 +1263,7 @@ static tig_font_handle_t dword_64C228[2][3];
 static tig_font_handle_t dword_64C240;
 
 // 0x64C244
-static MainMenuType mainmenu_ui_type;
+static bool mainmenu_ui_in_play;
 
 // 0x64C260
 static ScrollbarUiControlInfo stru_64C260;
@@ -1548,20 +1493,6 @@ void mainmenu_ui_exit(void)
     mainmenu_ui_initialized = false;
 }
 
-// 0x541150
-void sub_541150(void)
-{
-    mainmenu_ui_window_type = MM_WINDOW_MAINMENU;
-    mainmenu_ui_start_new_game = false;
-    mainmenu_ui_auto_equip_items_on_start = false;
-}
-
-// 0x541170
-void sub_541170(void)
-{
-    dword_5C4000 = true;
-}
-
 // 0x541180
 void modern_mainmenu_pause_start(void)
 {
@@ -1590,11 +1521,7 @@ void mainmenu_ui_start(MainMenuType type)
         tig_mouse_cursor_set_art_id(art_id);
         inven_ui_destroy();
 
-        if (type == MM_TYPE_DEFAULT && !dword_5C4000) {
-            type = MM_TYPE_1;
-        }
-
-        mainmenu_ui_type = type;
+        mainmenu_ui_in_play = type != MM_TYPE_DEFAULT;
 
         switch (type) {
         case MM_TYPE_IN_PLAY:
@@ -1611,12 +1538,6 @@ void mainmenu_ui_start(MainMenuType type)
             break;
         case MM_TYPE_OPTIONS:
             mainmenu_ui_window_type = MM_WINDOW_OPTIONS;
-            dword_5C4004 = false;
-            mainmenu_ui_open();
-            object_hover_obj_set(OBJ_HANDLE_NULL);
-            break;
-        case MM_TYPE_5:
-            mainmenu_ui_window_type = MM_WINDOW_26;
             dword_5C4004 = false;
             mainmenu_ui_open();
             object_hover_obj_set(OBJ_HANDLE_NULL);
@@ -1669,7 +1590,7 @@ void sub_5412E0(bool a1)
             mainmenu_ui_auto_equip_items_on_start = false;
         }
 
-        if (mainmenu_ui_window_type != MM_WINDOW_0 || !stru_5C36B0[mainmenu_ui_type][1]) {
+        if (mainmenu_ui_window_type != MM_WINDOW_0 || mainmenu_ui_in_play) {
             if (mainmenu_ui_start_new_game) {
                 mainmenu_ui_start_new_game = false;
 
@@ -2447,7 +2368,7 @@ bool mainmenu_ui_press_mainmenu_in_play(tig_button_handle_t button_handle)
     }
 
     if (button_handle == window->buttons[window->num_buttons-1].button_handle) {
-        if (stru_5C36B0[mainmenu_ui_type][0]) {
+        if (mainmenu_ui_in_play) {
             sub_5412D0();
             return false;
         }
@@ -2482,7 +2403,7 @@ bool mainmenu_ui_press_mainmenu_in_play_locked(tig_button_handle_t button_handle
     }
 
     if (button_handle == window->buttons[2].button_handle) {
-        if (stru_5C36B0[mainmenu_ui_type][0]) {
+        if (mainmenu_ui_in_play) {
             sub_5412D0();
             return false;
         }
@@ -2511,13 +2432,13 @@ void mainmenu_ui_create_options(void)
     mainmenu_ui_window_type = MM_WINDOW_OPTIONS;
     mainmenu_ui_create_window_func(false);
     dword_64C440 = 0;
-    options_ui_start(OPTIONS_UI_TAB_GAME, mainmenu_ui_window_handle, stru_5C36B0[mainmenu_ui_type][1] == 0);
+    options_ui_start(OPTIONS_UI_TAB_GAME, mainmenu_ui_window_handle, mainmenu_ui_in_play);
     mainmenu_ui_draw_version();
 
     pc_lens.window_handle = mainmenu_ui_window_handle;
     pc_lens.rect = &stru_5C4490;
     tig_art_interface_id_create(670, 0, 0, 0, &pc_lens.art_id);
-    if (stru_5C36B0[mainmenu_ui_type][0]) {
+    if (mainmenu_ui_in_play) {
         pc_obj = player_get_local_pc_obj();
         loc = obj_field_int64_get(pc_obj, OBJ_F_LOCATION);
         location_origin_set(loc);
@@ -2574,7 +2495,7 @@ bool mainmenu_ui_press_options(tig_button_handle_t button_handle)
         }
     }
 
-    if (stru_5C36B0[mainmenu_ui_type][0]) {
+    if (mainmenu_ui_in_play) {
         sub_5412D0();
     } else {
         mainmenu_ui_close(true);
@@ -2595,13 +2516,13 @@ void sub_541E20(int a1)
         dword_64C440 = a1;
         switch (dword_64C440) {
         case 0:
-            options_ui_start(OPTIONS_UI_TAB_GAME, mainmenu_ui_window_handle, stru_5C36B0[mainmenu_ui_type][1] == 0);
+            options_ui_start(OPTIONS_UI_TAB_GAME, mainmenu_ui_window_handle, mainmenu_ui_in_play);
             break;
         case 1:
-            options_ui_start(OPTIONS_UI_TAB_VIDEO, mainmenu_ui_window_handle, stru_5C36B0[mainmenu_ui_type][1] == 0);
+            options_ui_start(OPTIONS_UI_TAB_VIDEO, mainmenu_ui_window_handle, mainmenu_ui_in_play);
             break;
         case 2:
-            options_ui_start(OPTIONS_UI_TAB_AUDIO, mainmenu_ui_window_handle, stru_5C36B0[mainmenu_ui_type][1] == 0);
+            options_ui_start(OPTIONS_UI_TAB_AUDIO, mainmenu_ui_window_handle, mainmenu_ui_in_play);
             break;
         }
     }
@@ -2851,6 +2772,7 @@ void sub_542560(void)
 // 0x5425C0
 void mainmenu_ui_load_game_refresh(TigRect* rect)
 {
+    char readable[PLAYER_NAME_TEXT_CAPACITY];
     MainMenuWindowInfo* window;
     tig_art_id_t art_id;
     TigArtFrameData art_frame_data;
@@ -2922,7 +2844,7 @@ void mainmenu_ui_load_game_refresh(TigRect* rect)
 
                 font = window->selected_index == index ? dword_64C240 : dword_64C210[0];
                 tig_font_push(font);
-                name = sub_543040(index);
+                name = mainmenu_ui_player_text(sub_543040(index), readable, sizeof(readable));
                 if (*name != '\0') {
                     sub_542D00(name, &dst_rect, font);
                 }
@@ -2971,7 +2893,7 @@ void mainmenu_ui_load_game_refresh(TigRect* rect)
 
                 if (mainmenu_ui_gsi.version == 25) {
                     if (dword_5C4790) {
-                        sub_542DF0(mainmenu_ui_gsi.pc_name, &stru_5C46D0, font);
+                        sub_542DF0(mainmenu_ui_player_text(mainmenu_ui_gsi.pc_name, readable, sizeof(readable)), &stru_5C46D0, font);
                         if (mainmenu_ui_gsi.pc_portrait != 0) {
                             portrait_draw_native(OBJ_HANDLE_NULL,
                                 mainmenu_ui_gsi.pc_portrait,
@@ -2985,7 +2907,7 @@ void mainmenu_ui_load_game_refresh(TigRect* rect)
                         snprintf(str, sizeof(str), mes_file_entry.str, mainmenu_ui_gsi.pc_level);
                         sub_542DF0(str, &stru_5C4720, font);
 
-                        sub_542DF0(mainmenu_ui_gsi.description, &stru_5C4730, font);
+                        sub_542DF0(mainmenu_ui_player_text(mainmenu_ui_gsi.description, readable, sizeof(readable)), &stru_5C4730, font);
 
                         if (map_by_type(MAP_TYPE_START_MAP) == mainmenu_ui_gsi.map) {
                             area = area_get_nearest_area_in_range(mainmenu_ui_gsi.pc_location, true);
@@ -3188,6 +3110,12 @@ void mmUITextWriteCenteredToArray(char* str, TigRect* rects, int cnt, tig_font_h
         *space = ' ';
         space = NULL;
     }
+}
+
+// A saved name or description as it should be drawn. Keep the original for paths.
+static char* mainmenu_ui_player_text(char* str, char* buffer, size_t size)
+{
+    return (char*)modern_ui_player_text(str, PLAYER_NAME_LIMIT, buffer, size);
 }
 
 // 0x543040
@@ -3590,6 +3518,7 @@ void mainmenu_ui_save_game_mouse_up(int x, int y)
 // 0x543990
 void mainmenu_ui_save_game_refresh(TigRect* rect)
 {
+    char readable[PLAYER_NAME_TEXT_CAPACITY];
     MainMenuWindowInfo* window;
     tig_art_id_t art_id;
     TigArtFrameData art_frame_data;
@@ -3654,7 +3583,7 @@ void mainmenu_ui_save_game_refresh(TigRect* rect)
 
             char* name;
             if (idx > 0) {
-                name = sub_543040(idx - 1);
+                name = mainmenu_ui_player_text(sub_543040(idx - 1), readable, sizeof(readable));
             } else if (idx == 0) {
                 if (textedit_ui_is_focused()) {
                     name = NULL;
@@ -3713,7 +3642,7 @@ void mainmenu_ui_save_game_refresh(TigRect* rect)
                 tig_font_push(font);
 
                 if (dword_5C4790) {
-                    sub_542DF0(mainmenu_ui_gsi.pc_name, &stru_5C46D0, font);
+                    sub_542DF0(mainmenu_ui_player_text(mainmenu_ui_gsi.pc_name, readable, sizeof(readable)), &stru_5C46D0, font);
                     if (mainmenu_ui_gsi.pc_portrait != 0) {
                         portrait_draw_native(OBJ_HANDLE_NULL,
                             mainmenu_ui_gsi.pc_portrait,
@@ -3727,7 +3656,7 @@ void mainmenu_ui_save_game_refresh(TigRect* rect)
                     snprintf(str, sizeof(str), mes_file_entry.str, mainmenu_ui_gsi.pc_level);
                     sub_542DF0(str, &stru_5C4720, font);
 
-                    sub_542DF0(mainmenu_ui_gsi.description, &stru_5C4730, font);
+                    sub_542DF0(mainmenu_ui_player_text(mainmenu_ui_gsi.description, readable, sizeof(readable)), &stru_5C4730, font);
 
                     if (map_by_type(MAP_TYPE_START_MAP) == mainmenu_ui_gsi.map) {
                         area = area_get_nearest_area_in_range(mainmenu_ui_gsi.pc_location, true);
@@ -5529,7 +5458,7 @@ bool mainmenu_ui_message_filter(TigMessage* msg)
                 return true;
             case MM_WINDOW_OPTIONS:
                 if (intgame_pc_lens_check_pt(msg->data.mouse.x, msg->data.mouse.y)) {
-                    if (stru_5C36B0[mainmenu_ui_type][0]) {
+                    if (mainmenu_ui_in_play) {
                         if (!options_ui_load_module()) {
                             sub_5412D0();
                         }
@@ -5629,7 +5558,7 @@ bool mainmenu_ui_message_filter(TigMessage* msg)
 
                     if (window->buttons[idx].field_10 == 0) {
                         sub_5412D0();
-                        if (stru_5C36B0[mainmenu_ui_type][1]
+                        if (!mainmenu_ui_in_play
                             || mainmenu_ui_window_type == MM_WINDOW_MAINMENU
                             || mainmenu_ui_window_type == MM_WINDOW_MAINMENU_IN_PLAY) {
                             mainmenu_ui_exit_game();
@@ -5770,7 +5699,7 @@ bool mainmenu_ui_message_filter(TigMessage* msg)
                 return false;
             case MM_WINDOW_OPTIONS:
                 if (msg->data.keyboard.scancode == SDL_SCANCODE_O) {
-                    if (!stru_5C36B0[mainmenu_ui_type][1]) {
+                    if (mainmenu_ui_in_play) {
                         sub_5412D0();
                     }
                     return true;
@@ -5896,7 +5825,7 @@ bool mainmenu_ui_message_filter(TigMessage* msg)
 
             if (window->buttons[idx].field_10 == 0) {
                 sub_5412D0();
-                if (stru_5C36B0[mainmenu_ui_type][1]
+                if (!mainmenu_ui_in_play
                     || mainmenu_ui_window_type == MM_WINDOW_MAINMENU
                     || mainmenu_ui_window_type == MM_WINDOW_MAINMENU_IN_PLAY) {
                     mainmenu_ui_exit_game();
@@ -5926,7 +5855,7 @@ bool mainmenu_ui_message_filter(TigMessage* msg)
                         }
                         return true;
                     case 4:
-                        if (!stru_5C36B0[mainmenu_ui_type][0]) {
+                        if (!mainmenu_ui_in_play) {
                             mainmenu_ui_close(true);
 
                             if (mainmenu_ui_window_type == MM_WINDOW_0) {
@@ -5948,7 +5877,7 @@ bool mainmenu_ui_message_filter(TigMessage* msg)
                         }
                         return true;
                     case 2:
-                        if (!stru_5C36B0[mainmenu_ui_type][0]) {
+                        if (!mainmenu_ui_in_play) {
                             mainmenu_ui_close(true);
 
                             if (mainmenu_ui_window_type == MM_WINDOW_0) {
@@ -6224,7 +6153,7 @@ bool sub_549310(tig_button_handle_t button_handle)
         mainmenu_ui_close(false);
         mainmenu_ui_window_type = MM_WINDOW_MAINMENU;
         mainmenu_ui_num_windows = 0;
-        mainmenu_ui_type = !dword_5C4000 ? MM_TYPE_1 : MM_TYPE_DEFAULT;
+        mainmenu_ui_in_play = false;
         mainmenu_ui_open();
     } else {
         gameuilib_wants_mainmenu_set();
@@ -6429,12 +6358,6 @@ void mainmenu_ui_feedback_loading_completed(void)
     mainmenu_ui_feedback(5063); // "Load completed."
 }
 
-// 0x549820
-tig_window_handle_t sub_549820(void)
-{
-    return mainmenu_ui_window_handle;
-}
-
 // 0x549830
 void mainmenu_ui_window_type_set(MainMenuWindowType window_type)
 {
@@ -6486,23 +6409,6 @@ void mainmenu_fonts_exit(void)
 tig_font_handle_t mainmenu_ui_font(MainMenuFont font, MainMenuColor color)
 {
     return mainmenu_ui_fonts_tbl[font][color];
-}
-
-// 0x549960
-void sub_549960(void)
-{
-    int index;
-
-    for (index = 0; index < main_menu_window_info[mainmenu_ui_window_type]->num_buttons; index++) {
-        mainmenu_ui_refresh_button_text(index, 0);
-    }
-}
-
-// 0x549990
-void sub_549990(int* a1, int num)
-{
-    memcpy(&(mainmenu_ui_window_stack[1]), a1, sizeof(*a1) * num);
-    mainmenu_ui_num_windows = num + 1;
 }
 
 // 0x549A40

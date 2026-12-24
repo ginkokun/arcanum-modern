@@ -6,13 +6,13 @@ coverage depends on the installed modules and game data.
 
 ## Preparing HD maps
 
-On Windows, macOS and Linux, Renaissance asks whether to generate missing maps
-at startup. Choose **Start generation** to begin or **Play now** to use the
-original maps. **Skip and don’t ask again** hides the startup prompt. Use the
-D-pad or arrow keys to select a choice and Confirm or Enter to accept it.
+On Windows, macOS and Linux, Renaissance offers missing maps at startup together
+with its other [HD files](hd-media.md). Tick **Local maps** and start, or choose
+**Play now** to use the original maps. **Skip and don’t ask again** hides the
+startup prompt.
 
 During generation, choose **Play now** or press Escape to stop. You can resume
-from **Options → Graphics → HD maps**. Completed tiles are reused.
+from **Options → Graphics → Manage files**. Completed tiles are reused.
 
 The cache is stored in `modern-ui/local-maps/` inside the game folder, with a
 subfolder for each module, such as `Arcanum`. Allow approximately **8 GB** for

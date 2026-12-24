@@ -65,7 +65,7 @@ def package(exe, build_dir, output):
     files.update(resources.uap_files('linux'))
     files.update(resources.launcher_files('linux', build_dir))
     with tempfile.TemporaryDirectory(prefix='arcanum-helpers-') as temporary:
-        for name in ('renaissance-launcher', 'ArcanumModern/uap/uap-helper',
+        for name in ('renaissance-launcher', 'ArcanumModern/uap/uap-helper', 'ArcanumModern/hd/hd-media-helper',
                      'ArcanumModern/launcher/renaissance-launcher-ui'):
             validate_elf(files[name])
             helper = Path(temporary)/Path(name).name
@@ -111,7 +111,7 @@ def package(exe, build_dir, output):
                 info = zipfile.ZipInfo(name)
                 info.create_system = 3
                 info.compress_type = zipfile.ZIP_DEFLATED
-                executable = name in {'arcanum-modern', 'renaissance-launcher', 'ArcanumModern/launcher/renaissance-launcher-ui', 'Play Arcanum Renaissance.sh', 'ArcanumModern/uap/uap-helper', 'ArcanumModern/uap/7zz'}
+                executable = name in {'arcanum-modern', 'renaissance-launcher', 'ArcanumModern/launcher/renaissance-launcher-ui', 'Play Arcanum Renaissance.sh', 'ArcanumModern/uap/uap-helper', 'ArcanumModern/uap/7zz', 'ArcanumModern/hd/hd-media-helper'}
                 info.external_attr = (0o100755 if executable else 0o100644) << 16
                 z.writestr(info, data)
         archive.replace(output)

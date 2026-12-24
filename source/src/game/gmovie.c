@@ -6,6 +6,7 @@
 #include "game/mes.h"
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
 #include "ui/modern_media.h"
+#include "ui/modern_movie.h"
 #endif
 
 /**
@@ -82,12 +83,15 @@ void gmovie_play_path(const char* path, GameMovieFlags flags, int sound_track)
 
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
     // Presentation-only replacements live outside the campaign data and map cache.
+    uint64_t deadline = SDL_GetTicksNS() + 2 * SDL_NS_PER_SECOND;
     char replacement[TIG_MAX_PATH];
     bool replaced = SDL_strncasecmp(path, "movies\\", 7) == 0
-        && modern_media_path(MODERN_MEDIA_MOVIE, path + 7, 0, replacement, sizeof(replacement));
-
-    // The movie player needs a physical path, including for archived movies.
-    if (!replaced && !tig_file_extract(path, temp_path)) return;
+        && modern_media_path(MODERN_MEDIA_MOVIE, path + 7, 0, replacement, sizeof(replacement))
+        && modern_movie_prepare_at(replacement, sound_track, deadline);
+    if (!replaced && !tig_file_extract(path, temp_path)) {
+        modern_movie_cancel();
+        return;
+    }
 #else
     if (!tig_file_extract(path, temp_path)) return;
 #endif

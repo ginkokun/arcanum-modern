@@ -17,6 +17,7 @@ spec = importlib.util.spec_from_file_location('windows_package', ROOT/'tools/pac
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 REQUIRED_FILES = {'arcanum-modern.exe', 'renaissance-launcher.exe', 'Play Arcanum Renaissance.bat',
+                  package.RENDERER, 'ArcanumModern/launcher/background.png',
                   'ArcanumModern/INSTALL.txt', 'ArcanumModern/README.md',
                   'ArcanumModern/licenses/arcanum-ce.md',
                   'ArcanumModern/licenses/aid.txt',
@@ -27,7 +28,7 @@ REQUIRED_FILES = {'arcanum-modern.exe', 'renaissance-launcher.exe', 'Play Arcanu
                   'ArcanumModern/licenses/ffmpeg/'+name for name in
                   ('COPYING.LGPLv2.1', 'README.txt')} | {
                   'ArcanumModern/'+name for name in (
-                  'uap/uap-helper.exe', 'uap/7z.exe', 'uap/7z.dll',
+                  'uap/uap-helper.exe', 'uap/7z.exe', 'uap/7z.dll', 'hd/hd-media-helper.exe',
                   'docs/uap.md', 'docs/uap-fr.md', 'docs/uap-es.md',
                   'docs/README.fr.md', 'docs/README.es.md', 'docs/README.ru.md', 'docs/README.uk.md', 'licenses/Rust.txt',
                   'licenses/7zip/LICENSE.txt', 'licenses/7zip/README.txt')} | set(package.house_files()) | set(package.tutorial_files()) | set(package.cinematic_files())
@@ -74,7 +75,7 @@ def build(archive, output, makensis):
         work = Path(temp)
         names = extract_payload(archive, work/'payload')
         package.validate_pe_dependencies({name: (work/'payload'/name).read_bytes()
-                                          for name in ('arcanum-modern.exe', 'renaissance-launcher.exe', *package.MOVIE_LIBRARIES['windows'])})
+                                          for name in ('arcanum-modern.exe', 'renaissance-launcher.exe', package.RENDERER, *package.MOVIE_LIBRARIES['windows'])})
         install = []
         uninstall = []
         directories = set()

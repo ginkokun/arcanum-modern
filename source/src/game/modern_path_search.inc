@@ -47,9 +47,12 @@ static int path_heap_pop(PathHeap* h)
     }
     return result;
 }
+/* The party member whose turn the player is playing in turn-based combat is
+ * manual too: modern_party_selected() is empty then, and the shared NPC quota
+ * would make its route preview and its moves fail at random. */
 static bool path_manual_actor(int64_t obj)
 {
-    return obj && (player_is_local_pc_obj(obj) || obj==modern_party_selected());
+    return obj && (player_is_local_pc_obj(obj) || obj==modern_party_selected() || obj==combat_input_actor());
 }
 static void path_trace_log(PathCreateInfo* info,int result,tig_duration_t elapsed)
 {

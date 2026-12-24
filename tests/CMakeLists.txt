@@ -12,6 +12,7 @@ set(BENCH_DIR "${root}/build/bench" CACHE PATH "ARC_BENCH=ON build")
 set(WORLDED_DIR "${root}/build/worlded" CACHE PATH "WorldED executables")
 set(PLAN_DIR "${root}/build/source-plan" CACHE PATH "arc-hd and arc-hd.py")
 set(LINUX_ZIP "${root}/dist/ArcanumModern-linux-x64.zip" CACHE FILEPATH "Linux package")
+set(HD_MEDIA_HELPER "${root}/target/release/hd-media-helper" CACHE FILEPATH "HD movie download helper")
 set(LAUNCHER_TESTS "${root}/build/launcher/launcher-tests-linux" CACHE FILEPATH "Linux launcher test binary")
 set(UPDATE_DIST "${root}/dist" CACHE PATH "Release-validation archives and update index")
 set(LINUX_SOURCES_ZIP "${root}/dist/ArcanumModern-dependency-sources-linux-x64.zip"
@@ -41,7 +42,7 @@ foreach(name IN ITEMS
     dependency_source_packages dialog_camera dialog_mouse_release dialog_shutdown display_config
     ffmpeg_download floating_health follow_input follower_commands follower_lifetime
     follower_limit follower_pickup follower_references follower_roster footstep_range
-    free_camera hotkey_assignment house_catalog hover_details hud_messages hud_transitions
+    free_camera hd_media_manifest hotkey_assignment house_catalog hover_details hud_messages hud_transitions
     interaction_path inventory_filters inventory_middle_sort inventory_search_input
     inventory_transfer_all keyboard_capture language_pack_export line_clipping linux_package
     localization_baseline lock_states macos_package maintained_spells manual_companion
@@ -81,6 +82,10 @@ foreach(name IN ITEMS
     sector_rect_bounds
     utf8_gamebook
     wmap_encounter_save
+    charedit_long_names dialog_text_writers dialog_two_views equipped_throw
+    gamepad_edge_pan general_stores house_install_repair inventory_requirements
+    language_pack_catalogues map_note_editing native_weapons player_text
+    release_preflight save_header_strings tactical_attack tactical_move_preview update_index
 )
     python_test(standalone "tests/test_${name}.py")
 endforeach()
@@ -139,9 +144,16 @@ function(native_test label name exe)
         "${exe}")
 endfunction()
 native_test(engine tests/test_gamepad.c "${ENGINE_DIR}/check-gamepad")
+# Upstream native worker/actual replacement regression and process-exit check.
+native_test(engine tests/test_movie_worker.c "${ENGINE_DIR}/check-movie-worker")
+native_test(engine tests/test_movie_replacement.c "${ENGINE_DIR}/check-movie-replacement")
+python_test(engine tests/test_movie_gamepad.py "${ENGINE_DIR}/check-movie")
+python_test(engine tests/test_movie_worker_runtime.py --audit "${ENGINE_DIR}"
+    --worker "${ENGINE_DIR}/check-movie-worker" --movies "${ENGINE_DIR}/check-movie-replacement")
 native_test(engine tests/test_ui_images.c "${ENGINE_DIR}/check-ui-images")
 native_test(engine tests/test_save_directory.c "${ENGINE_DIR}/check-save-directory")
 native_test(engine check-name-input "${ENGINE_DIR}/check-name-input")
+python_test(engine tests/hd_files/check.py "${ENGINE_DIR}/check-hd-files" "${HD_MEDIA_HELPER}")
 native_test(bench tests/hd_slice/bench_trace_test.c "${BENCH_DIR}/check-bench-trace")
 
 native_test(bench tests/bench_x11/probe.c "${BENCH_DIR}/first_party/tig/check-bench-x11")
@@ -180,6 +192,7 @@ function(rust_test module package)
 endfunction()
 rust_test(launcher renaissance-launcher)
 rust_test(uap uap-helper)
+rust_test(hd-media hd-media-helper)
 
 # Additional synthetic checks not covered by the original workflow steps.
 # Preserve their standalone label and leave excluded tests runnable (README.md).
@@ -189,7 +202,7 @@ foreach(name IN ITEMS
     background_rules campaign_reward combat_defaults combat_hover combat_resources
     companion_movement companion_traps creation_draft creation_navigation
     dialog_mouse_release dialog_shutdown follower_commands follower_lifetime follower_limit
-    follower_pickup follower_references footstep_range hover_details inventory_filters
+    follower_pickup follower_references footstep_range hd_media_manifest hover_details inventory_filters
     inventory_middle_sort inventory_search_input lock_states manual_companion map_archive
     mes_bounds native_layout object_combat_exit options_controls portrait_catalogue
     portrait_image positional_sound_pan positional_sound_range quest_filters save_delete

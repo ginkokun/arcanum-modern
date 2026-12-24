@@ -11,6 +11,8 @@
 #define MEDIA_V2_VERSION "ReplacementPreferences=2\n"
 #define VISUAL_PREF "modern-ui/visual.ini"
 #define VISUAL_VERSION "VisualPreferences=1\n"
+#define STILLS_PREF "modern-ui/stills.ini"
+#define STILLS_VERSION "StillPreferences=1\n"
 #define MEDIA_MOVIE_DIR "modern-ui/hd-movies/"
 #define MEDIA_MIB (1024ULL * 1024)
 
@@ -20,9 +22,12 @@ enum {
     MEDIA_MOVIES = 1 << 2,
     MEDIA_MASTER = 1 << 3,
     MEDIA_MAPS = 1 << 4,
+    MEDIA_SLIDES = 1 << 5,
+    MEDIA_WORLD_MAP = 1 << 6,
     MEDIA_LEGACY = MEDIA_PORTRAITS | MEDIA_ICONS | MEDIA_MOVIES,
     MEDIA_VISUAL = MEDIA_MASTER | MEDIA_MAPS,
-    MEDIA_ALL = MEDIA_LEGACY | MEDIA_VISUAL,
+    MEDIA_STILLS = MEDIA_SLIDES | MEDIA_WORLD_MAP,
+    MEDIA_ALL = MEDIA_LEGACY | MEDIA_VISUAL | MEDIA_STILLS,
     MEDIA_PREFERENCE_CAPACITY = 96,
 };
 
@@ -36,6 +41,8 @@ static const char* const preference_keys[] = {
     "HDVideos=",
     "ImprovedGraphics=",
     "DetailedMaps=",
+    "StorySlides=",
+    "WorldMap=",
 };
 
 typedef struct MediaPreferences {
@@ -49,9 +56,10 @@ typedef struct PreferenceFile {
     unsigned mask;
 } PreferenceFile;
 
-/* Keep the published media-v2 grammar intact for older receivers. */
+/* Older receivers reject unknown keys, so new rows get a file of their own. */
 static const PreferenceFile replacement_file = { MEDIA_V2_PREF, MEDIA_V2_VERSION, MEDIA_LEGACY };
 static const PreferenceFile visual_file = { VISUAL_PREF, VISUAL_VERSION, MEDIA_VISUAL };
+static const PreferenceFile stills_file = { STILLS_PREF, STILLS_VERSION, MEDIA_STILLS };
 
 static bool loaded;
 static MediaPreferences preferences;
@@ -165,10 +173,13 @@ static void load_preferences(void)
     if (!load_file_preferences(&replacement_file, &preferences)) {
         load_legacy_preferences();
     }
-    MediaPreferences visual;
-    if (load_file_preferences(&visual_file, &visual)) {
-        preferences.specified |= visual.specified;
-        preferences.enabled |= visual.enabled;
+    const PreferenceFile* const files[] = { &visual_file, &stills_file };
+    for (unsigned i = 0; i < sizeof(files) / sizeof(*files); ++i) {
+        MediaPreferences part;
+        if (load_file_preferences(files[i], &part)) {
+            preferences.specified |= part.specified;
+            preferences.enabled |= part.enabled;
+        }
     }
 }
 
@@ -207,6 +218,16 @@ bool modern_media_portraits_enabled(void)
 bool modern_media_movies_enabled(void)
 {
     return media_enabled(MEDIA_MOVIES);
+}
+
+bool modern_media_slides_enabled(void)
+{
+    return media_enabled(MEDIA_SLIDES);
+}
+
+bool modern_media_world_map_enabled(void)
+{
+    return media_enabled(MEDIA_WORLD_MAP);
 }
 
 static bool save_preferences(const PreferenceFile* storage, MediaPreferences next)
@@ -248,7 +269,10 @@ static bool media_set(unsigned bit, bool active)
     MediaPreferences next = preferences;
     next.specified |= bit;
     next.enabled = active ? next.enabled | bit : next.enabled & ~bit;
-    return save_preferences((bit & MEDIA_VISUAL) ? &visual_file : &replacement_file, next);
+    return save_preferences((bit & MEDIA_VISUAL) ? &visual_file
+            : (bit & MEDIA_STILLS)               ? &stills_file
+                                                 : &replacement_file,
+        next);
 }
 
 bool modern_visual_improvements_set(bool active)
@@ -276,11 +300,23 @@ bool modern_media_movies_set(bool active)
     return media_set(MEDIA_MOVIES, active);
 }
 
+bool modern_media_slides_set(bool active)
+{
+    return media_set(MEDIA_SLIDES, active);
+}
+
+bool modern_media_world_map_set(bool active)
+{
+    return media_set(MEDIA_WORLD_MAP, active);
+}
+
 bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     char* path, size_t capacity)
 {
     bool active = kind == MODERN_MEDIA_MOVIE ? modern_media_movies_enabled()
         : kind == MODERN_MEDIA_PORTRAIT      ? modern_media_portraits_enabled()
+        : kind == MODERN_MEDIA_SLIDE         ? modern_media_slides_enabled()
+        : kind == MODERN_MEDIA_WORLD_MAP     ? modern_media_world_map_enabled()
                                              : modern_media_enabled();
     if (!modern_visual_improvements_enabled() || !active || !filename || SDL_strchr(filename, '/')
         || SDL_strchr(filename, '\\'))
@@ -294,9 +330,14 @@ bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     Uint64 limit;
     switch (kind) {
     case MODERN_MEDIA_PORTRAIT:
+    case MODERN_MEDIA_SLIDE:
+    case MODERN_MEDIA_WORLD_MAP:
         if (SDL_strcasecmp(ext, ".bmp") != 0)
             return false;
-        written = SDL_snprintf(path, capacity, "modern-ui/hd-portraits/%.*s.png", (int)length - 4, filename);
+        written = SDL_snprintf(path, capacity, "modern-ui/hd-%s/%.*s.png",
+            kind == MODERN_MEDIA_PORTRAIT ? "portraits" : kind == MODERN_MEDIA_SLIDE ? "slides"
+                                                                                     : "worldmap",
+            (int)length - 4, filename);
         limit = 64 * MEDIA_MIB;
         break;
     case MODERN_MEDIA_ICON:
@@ -317,7 +358,7 @@ bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     }
     if (written < 0 || (size_t)written >= capacity)
         return false;
-    if (kind == MODERN_MEDIA_ICON) {
+    if (kind != MODERN_MEDIA_PORTRAIT) {
         for (char* ch = path; *ch; ch++)
             *ch = (char)SDL_tolower((unsigned char)*ch);
     }
@@ -337,4 +378,26 @@ bool modern_media_movie_size(int width, int height)
 {
     return width > 0 && height > 0
         && width <= MODERN_MEDIA_MOVIE_MAX_WIDTH && height <= MODERN_MEDIA_MOVIE_MAX_HEIGHT;
+}
+
+static const char* const movie_presets[MODERN_MEDIA_MOVIE_PRESETS] = { "800", "1080", "1440" };
+
+const char* modern_media_movie_preset(unsigned preset)
+{
+    return preset < MODERN_MEDIA_MOVIE_PRESETS ? movie_presets[preset] : "loose";
+}
+
+bool modern_media_movie_preset_path(const char* movie, unsigned preset, char* path, size_t capacity)
+{
+    if (preset >= MODERN_MEDIA_MOVIE_PRESETS || !modern_media_movie_path(movie))
+        return false;
+    int written = SDL_snprintf(path, capacity, MEDIA_MOVIE_DIR "%s/%s",
+        movie_presets[preset], movie + sizeof(MEDIA_MOVIE_DIR) - 1);
+    return written >= 0 && (size_t)written < capacity;
+}
+
+bool modern_media_movie_covers(int width, int height, int output_width, int output_height)
+{
+    /* Letterboxing scales by the smaller of the two ratios. */
+    return width >= output_width || height >= output_height;
 }

@@ -5,16 +5,30 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <SDL3/SDL_render.h>
+#include "tig/text_encoding.h"
 
 typedef struct ModernCombatPreview {
     int64_t actor, target, location;
     int kind, cost, step_cost, chance, radius, count, range, fatigue_cost;
-    bool reachable, affordable, fatigue, blocked, in_range, resources;
+    bool reachable, affordable, fatigue, blocked, in_range, resources, skill_blocked;
     int64_t path[201];
 } ModernCombatPreview;
 bool modern_combat_preview(ModernCombatPreview* preview);
 bool modern_combat_preview_at(ModernCombatPreview* preview,int x,int y,int64_t target);
 void modern_intgame_cursor_sync(void);
+bool modern_ui_game_text_is_utf8(void);
+/* Bytes at which old versions stopped input at the end of the name and map note
+ * fields. Inserting a letter before the end could add one byte more. */
+enum { PLAYER_NAME_LIMIT = 22, PLAYER_NOTE_LIMIT = 49 };
+/* Room for the readable copy of a player's name or save description. */
+enum { PLAYER_NAME_TEXT_CAPACITY = 256 * 3 };
+/* Whether text from an older encoding is recognized at all: UTF-8 game text and
+ * a configured legacy code page. */
+bool modern_ui_player_text_active(void);
+const char* modern_ui_player_text(const char* raw, size_t limit, char* buffer, size_t capacity);
+void modern_ui_normalize_game_text(const char* source, char* destination, size_t capacity);
+/* Explicit source encoding only; never use an old-save hint or inspect bytes. */
+bool modern_ui_decode_legacy_resource_text(TigTextEncoding encoding, const char* source, char* destination, size_t capacity);
 void modern_combat_sync(void);
 bool modern_combat_input_blocked(void);
 #ifdef ARC_HD_SLICE
@@ -23,7 +37,6 @@ bool modern_graphics_recovery_safe(void);
 #endif
 void modern_combat_log(int64_t object, const char* text);
 void modern_combat_event(int64_t attacker,int64_t target,const char* raw);
-void modern_combat_feedback(int64_t attacker,int64_t target,const char* raw);
 void modern_combat_rejected(int64_t actor,int64_t target,int reason,int required);
 int modern_spell_selected(void);
 bool modern_spell_resources(int64_t actor, int spell, int* fatigue_cost);
@@ -67,6 +80,7 @@ const char* modern_written_heading(int index);
 const char* modern_written_book_paragraph(int index,bool* centered,int* font);
 bool modern_camera_key(int scancode);
 bool modern_follow_camera_active(void);
+bool modern_gamepad_pointer_parked(void);
 void modern_follow_camera_tick(void);
 void modern_follow_actor_render_offset(int64_t obj, int* dx, int* dy);
 void modern_free_camera_keep_visible(int64_t actor);
@@ -120,6 +134,7 @@ int modern_logbook_entry(int index, char* text, size_t capacity);
 const char* modern_logbook_state_label(int state);
 const char* modern_logbook_tab_label(int tab);
 const char* modern_ui_translate(const char* fr,const char* en);
+char* modern_ui_character_sheet_title(void);
 /* Warning after a load restored default progression rules, in the game's encoding. */
 const char* modern_ui_progression_recovered_notice(char* buffer, size_t capacity);
 bool modern_ui_item_description(int64_t object,char* result,size_t capacity);
@@ -187,7 +202,7 @@ int modern_charedit_scheme_id(int index);
 bool modern_charedit_scheme_editable(void);
 void modern_charedit_scheme_select(int index);
 typedef struct ModernInventory {
-    int mode, scroll, rows;
+    int mode, scroll, rows, scroll_limit;
     int64_t pc, target, owner;
     bool paperdoll, target_paperdoll, drop, use, gamble, transfer_all, merchant, sellable;
     int drop_x, drop_y, use_x, use_y, gamble_x, gamble_y;
@@ -227,10 +242,21 @@ void modern_sleep_sync(bool native);
 int modern_sleep_count(void);
 const char* modern_sleep_text(int option);
 void modern_sleep_choose(int option);
+typedef struct ModernExpertise {
+    int discipline, minimum, current;
+} ModernExpertise;
+typedef struct ModernRequirements {
+    int count;
+    ModernExpertise entries[2];
+} ModernRequirements;
+ModernRequirements modern_written_requirements(int64_t actor, int64_t object);
+
 typedef struct ModernSchematic {
     int tech,page,count,id,art,view,readiness;
     const char *name,*description;
     int64_t component1,component2;
+    char firearms[256];
+    ModernRequirements requirements;
 } ModernSchematic;
 bool modern_schematic_state(ModernSchematic* state);
 void modern_schematic_action(int action);

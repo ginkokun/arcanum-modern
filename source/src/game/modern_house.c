@@ -187,15 +187,53 @@ static void configure_update(const RwPackage* package,const RwOperation* operati
     (void)context;Property* p=update_property(package);if(!p)return;MesFileEntry e;
     for(bool more=mes_find_first(p->objects,&e);more;more=mes_find_next(p->objects,&e)){char role[20],id[40];if(e.num>=100&&sscanf(e.str,"%19s %39s",role,id)==2&&!strcmp(id,operation->guid)){configure(obj,p,role,created);return;}}
 }
+/* True if most authored ground tiles that the house changes already have
+ * their house art, which only an installation produces. */
+static bool terrain_installed(const RwPackage* package,const Sector* sector){
+    unsigned changed=0,matching=0;
+    for(unsigned i=0;i<package->operation_count;i++){const RwOperation* op=&package->operations[i];
+        if(op->kind!=RW_GROUND||op->sector!=(uint64_t)sector->id||op->index>=4096||op->before[0]==op->after[0])continue;
+        changed++;if(sector->tiles.art_ids[op->index]==(uint32_t)op->after[0])matching++;}
+    return changed!=0&&matching*2>changed;
+}
+/* True if any object this property authors is in the object pool. */
+static bool authored_present(Property* p,const RwPackage* package){
+    MesFileEntry e;
+    for(bool more=mes_find_first(p->objects,&e);more;more=mes_find_next(p->objects,&e)){char role[20],id[40];if(e.num>=100&&sscanf(e.str,"%19s %39s",role,id)==2&&lookup(id))return true;}
+    for(unsigned i=0;i<package->operation_count;i++)if(package->operations[i].kind==RW_ADD&&lookup(package->operations[i].guid))return true;
+    return false;
+}
 static bool prepare_update(const RwPackage* package,Sector* sector,void* context){
     (void)context;if(!on_main_map())return true;Property* p=update_property(package);if(!p||sector->id!=SECTOR_MAKE((int64_t)p->x,(int64_t)p->y))return true;
     /* A pre-ledger house can contain consumed items and edited floor cells.
-     * Existing ownership/discovery or an authored GUID proves prior installation.
-     * Never infer a fresh installation merely from a missing item. */
+     * Only an authored GUID proves a prior installation: ownership and
+     * discovery are set from the estate agent's dialogue before the house is
+     * ever built. House terrain is a second, independent sign. Never infer a
+     * fresh installation merely from a missing item. */
+    bool installed=authored_present(p,package)||terrain_installed(package,sector);
+    if(!installed){
+        /* Older builds took discovery as proof, recorded the whole house as
+         * adopted and installed nothing. With no authored object present,
+         * reopen those records so the house is built now. */
+        bool adopted=false;
+        for(unsigned i=0;i<package->operation_count;i++){const RwOperation* op=&package->operations[i];
+            if(op->kind==RW_ADD&&op->sector==(uint64_t)sector->id&&rw_state_outcome(package,op)==RW_APPLIED)adopted=true;}
+        if(adopted&&!rw_state_backup_repair()){
+            /* Never repair a save that could not be backed up; retried on the next visit. */
+            tig_debug_printf("Housing: backup failed; %s left unchanged\n",p->scene);
+            return true;
+        }
+        if(adopted){unsigned reopened=0;
+            for(unsigned i=0;i<package->operation_count;i++){const RwOperation* op=&package->operations[i];
+                if(op->revision!=1||op->sector!=(uint64_t)sector->id||rw_state_outcome(package,op)!=RW_APPLIED)continue;
+                if(op->kind!=RW_ADD&&op->kind!=RW_GROUND&&op->kind!=RW_ROOF&&op->kind!=RW_BLOCK)continue;
+                if(!rw_state_reopen(package,op,"Housing was recorded as installed without any authored object; installing it"))return false;
+                reopened++;}
+            tig_debug_printf("Housing: %s had no installed objects; reopened %u recorded operations\n",p->scene,reopened);
+        }
+        return true;
+    }
     for(unsigned i=0;i<package->operation_count;i++)if(rw_state_outcome(package,&package->operations[i])==RW_APPLIED)return true;
-    bool installed=owned(p)||script_global_var_get(p->discovered)!=0;MesFileEntry e;
-    for(bool more=mes_find_first(p->objects,&e);more&&!installed;more=mes_find_next(p->objects,&e)){char role[20],id[40];if(e.num>=100&&sscanf(e.str,"%19s %39s",role,id)==2&&lookup(id))installed=true;}
-    if(!installed)return true;
     for(unsigned i=0;i<package->operation_count;i++){const RwOperation* op=&package->operations[i];if(op->revision!=1||op->sector!=(uint64_t)sector->id)continue;
         bool preserve=op->kind==RW_GROUND||op->kind==RW_ROOF||op->kind==RW_BLOCK||(op->kind==RW_ADD&&!lookup(op->guid));
         if(preserve){if(op->kind==RW_ROOF&&!rw_state_roof_put(op->map,op->sector,op->index,sector->roofs.art_ids[op->index]))return false;

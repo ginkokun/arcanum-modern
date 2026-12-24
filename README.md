@@ -81,7 +81,7 @@ Download the package for your platform from
 | --- | --- |
 | Windows x64 | Run [the setup](https://github.com/adraenor/arcanum-modern/releases/latest/download/ArcanumModern-windows-x64-setup.exe) and select your Arcanum folder. Launch from the desktop or Start menu shortcut. For the ZIP, extract into the game folder and run **Play Arcanum Renaissance.bat**. |
 | macOS Apple Silicon | Requires macOS 11 or later. Extract the arm64 ZIP into the game folder and open **Arcanum Modern.app**. |
-| macOS Intel (experimental) | The build targets macOS 13 or later. Extract `ArcanumModern-macos-x86_64-experimental.zip` into a separate copy of the game folder and open **Arcanum Modern.app**. |
+| macOS Intel | The build targets macOS 13 or later. Extract the x86_64 ZIP into the game folder and open **Arcanum Modern.app**. |
 | Linux x64 | Extract the ZIP into the game folder and run **Play Arcanum Renaissance.sh**, or enter `./"Play Arcanum Renaissance.sh"` in a terminal there. |
 
 Installation preserves the original executable, saved games and personal settings.
@@ -126,6 +126,21 @@ English, French and Spanish installations use Windows-1252 by default. The envir
 variable `ARCANUM_GAME_ENCODING` overrides the file for the current launch.
 Use the same encoding when reopening saves with non-ASCII names.
 
+If you moved from such a translation to a UTF-8 one, add the old encoding on a
+second line. Accepted values are `windows-1250`, `windows-1251` and `windows-1252`.
+
+```ini
+GameEncoding=utf-8
+LegacyGameEncoding=windows-1251
+```
+
+Hero names, save descriptions and map notes typed earlier are then shown correctly.
+Your saves are not rewritten; a map note is stored as UTF-8 only after you change it.
+The setting is for the whole installation, so names from saves made in a third
+encoding can still look wrong. The variable `ARCANUM_LEGACY_GAME_ENCODING`
+overrides it for the current launch. The launcher sets this variable itself for
+its own UTF-8 language packs.
+
 ### Updates
 
 If a launcher from version 2.3.2 or earlier stays offline, close the game and
@@ -135,7 +150,9 @@ You can keep your existing game installation, saves and settings.
 The Windows setup and all platform ZIPs include the Renaissance launcher.
 Desktop shortcuts, the macOS application and the Play scripts open it. It downloads
 and installs newer stable releases before starting the game. Release notes are
-displayed in a scrollable panel in their published language.
+displayed in a scrollable panel in their published language. The **News** tab
+preserves Markdown formatting. Drag a window edge or corner to enlarge the
+launcher. The panel shows more lines at the same text size.
 
 By default, the launcher waits for you to press **Play**. Check **Launch the game
 automatically** to start after the countdown. The launcher remembers your choice.
@@ -158,12 +175,12 @@ may leave no report.
 
 ### Local maps
 
-When HD maps are missing, Renaissance asks whether to generate them from your
+When HD maps are missing, Renaissance offers to generate them from your
 game files. Allow about **8 GB** for Arcanum and Vormantown, plus temporary
 working space. Choose **Play now** to use the original maps or **Skip and don’t
 ask again** to hide the prompt.
 
-Start or resume generation from **Options → Graphics → HD maps**. Completed
+Start or resume generation from **Options → Graphics → Manage files**. Completed
 tiles are reused. If preparation fails, check `modern-ui/.map-work/generation.log`
 in the game folder.
 
@@ -272,7 +289,7 @@ In combat, a red outline marks your selected target.
 | Right stick click (R3) | Cycle visible targets |
 | LT / RT (L2 / R2) | Zoom the world or map. In inventory, cycle item categories. |
 | LB / RB (L1 / R1) in inventory | Switch party members outside combat. Scroll when looting or trading. |
-| LT / L2 on the character sheet | Hold and press up to add a point or down to remove one. Release the direction between adjustments. |
+| LT / L2 on the character sheet | Hold and press left to remove a point or right to add one. Release the direction between adjustments. |
 | LB / RB (L1 / R1) in other panels | Cycle menu choices, tabs, journal chapters, character sheet sections or schematic disciplines. Turn pages in key bindings. |
 | Start / Options | Pause menu |
 | Back / View | Open the journal or skip an optional gamepad tutorial lesson |
@@ -301,6 +318,14 @@ uses installed replacements when usable and falls back to the original.
 **Originals only** always uses the original for that type. These [media
 settings](docs/replacement-media.md) are separate from the Classic/HD world
 setting.
+
+Replacement cinematics keep their original `.bik` filename in
+`modern-ui/hd-movies/`. If one cannot start within two seconds, the original
+plays instead. This limit covers the replacement file lookup, open, header and
+first decoded picture. Playback uses that same open file and the buffered
+first-picture packets. Closing a previous prepared movie is outside this
+startup limit, as are subsequent playback reads and final close. A blocked
+replacement is abandoned without waiting for it at game shutdown.
 
 **Text size** adjusts the HUD, dialogues, descriptions and journal.
 **Button text** scales labels separately. Both range from 75% to 150%
@@ -366,13 +391,29 @@ player and is saved between sessions.
 
 ## Screenshots
 
-| Tactical combat | Inventory |
+| Tactical combat | Exploration | Local map |
+| --- | --- | --- |
+| [![Edwin and Virgil face wolves at the crash site, with a movement path and its action point cost](https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/thumb/combat.webp)][shot-combat] | [![Edwin and Virgil outside the shops in Tarant](https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/thumb/streets.webp)][shot-streets] | [![Map of Tarant showing the party on a bridge by the docks](https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/thumb/map.webp)][shot-map] |
+
+| Character sheet | Journal |
 | --- | --- |
-| [![Companion control and turn order](docs/screenshots/tactical-combat.jpg)](docs/screenshots/tactical-combat.jpg) | [![Inventory search and equipment details](docs/screenshots/inventory.jpg)](docs/screenshots/inventory.jpg) |
+| [![Attributes, resistances and combat skills on Edwin’s character sheet](https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/thumb/character.webp)][shot-character] | [![Rumors about Shrouded Hills in the searchable journal](https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/thumb/journal.webp)][shot-journal] |
+
+| Inventory | Trading |
+| --- | --- |
+| [![An enchanted sword compared with the equipped sword](https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/thumb/inventory.webp)][shot-inventory] | [![Ristezze’s prices beside the player’s inventory](https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/thumb/trade.webp)][shot-trade] |
 
 | Woodland House — exterior | Woodland House — interior |
 | --- | --- |
 | [![Woodland House on the main map](docs/screenshots/house-exterior.webp)](docs/screenshots/house-exterior.webp) | [![Furnished Woodland House with storage](docs/screenshots/house-interior.webp)](docs/screenshots/house-interior.webp) |
+
+[shot-combat]: https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/combat.webp
+[shot-streets]: https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/streets.webp
+[shot-map]: https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/map.webp
+[shot-character]: https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/character.webp
+[shot-journal]: https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/journal.webp
+[shot-inventory]: https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/inventory.webp
+[shot-trade]: https://raw.githubusercontent.com/adraenor/arcanum-modern/main/website/media/trade.webp
 
 ## Build and contribute
 

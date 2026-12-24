@@ -25,6 +25,8 @@ enum { SDL_PATHTYPE_FILE=1 };
 bool SDL_GetPathInfo(const char*, SDL_PathInfo*);
 bool SDL_RenamePath(const char*, const char*);
 uint64_t SDL_GetPerformanceCounter(void);
+#define SDL_NS_PER_SECOND 1000000000ULL
+#define SDL_GetTicksNS SDL_GetPerformanceCounter
 #define SDL_strlen strlen
 #define SDL_strchr strchr
 #define SDL_strncmp strncmp
@@ -52,6 +54,7 @@ PROBE = r'''
 #include "game/gmovie.h"
 #include "game/mes.h"
 #include "ui/modern_media.h"
+#include "ui/modern_movie.h"
 bool mes_load(const char* name, int* handle){(void)name;(void)handle;return false;}
 bool mes_search(int handle, MesFileEntry* entry){(void)handle;(void)entry;return false;}
 void mes_unload(int handle){(void)handle;}
@@ -65,6 +68,8 @@ bool SDL_GetPathInfo(const char* name, SDL_PathInfo* info){
 }
 bool SDL_RenamePath(const char* a,const char* b){return !refuse_rename && rename(a,b)==0;}
 uint64_t SDL_GetPerformanceCounter(void){return 1234;}
+void modern_movie_cancel(void){}
+bool modern_movie_prepare_at(const char* path,int track,uint64_t deadline){(void)deadline;SDL_PathInfo info;assert(!locks && track==3);return SDL_GetPathInfo(path,&info);}
 void gsound_lock(void){assert(locks++==0);}
 void gsound_unlock(void){assert(--locks==0);}
 bool tig_file_extract(const char* name,char* path){
@@ -173,7 +178,7 @@ def pad_test(tmp):
 #include <stdio.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {SDL_FRect rect;int action,x,y;} PadFocus;
-enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646,PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
+enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646,VISUAL_SLIDES_ACTION=647,VISUAL_WORLD_MAP_ACTION=648,PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
 #define ARC_MOVIE_REPLACEMENT_LAYER
 static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY]={{{0,0,10,10},425,0,0},{{0,20,10,10},459,0,0},{{0,-20,10,10},458,0,0},{{0,40,10,10},429,0,0}};
@@ -190,6 +195,7 @@ static bool pad_action_available(int action){(void)action;return option_availabl
 static int pad_screen(void){return 0;}
 static void modern_pad_log(const char* action,int a,int b){(void)action;(void)a;(void)b;}
 static int native_panel(void){return 0;}
+static bool inventory_stock_step(int* slot,int dy){(void)slot;(void)dy;assert(false);return false;}
 static bool native_menu(void){return menu_active;}
 static int modern_pad_focus(SDL_FRect* r,int count,int index,int x,int y)
 {(void)r;(void)count;(void)index;(void)x;(void)y;return 1;}
@@ -218,6 +224,12 @@ int main(void)
     check(429,1,0,-1,true,true,429,0);
     check(426,1,0,-1,true,true,427,0);
     check(424,1,0,-1,true,true,-1,1);
+    /* Paired rows: only the side with a neighbour leads anywhere. */
+    check(459,1,0,-1,true,true,-1,1);
+    check(459,-1,0,-1,true,true,-1,0);
+    check(VISUAL_SLIDES_ACTION,-1,0,-1,true,true,-1,1);
+    check(VISUAL_SLIDES_ACTION,1,0,-1,true,true,-1,0);
+    check(VISUAL_WORLD_MAP_ACTION,1,0,-1,true,true,-1,0);
 }
 '''
     (tmp / "pad_probe.c").write_text(code)
@@ -281,7 +293,7 @@ typedef struct {
     char status[160];
     int count;
 } ModernGraphics;
-enum { OPTIONS_BACK_WIDTH=144, VISUAL_MASTER_ACTION=644, VISUAL_WORLD_HD_ACTION=645, VISUAL_MAPS_ACTION=646, VISUAL_WORLD_ORIGINAL_ACTION=449 };
+enum { OPTIONS_BACK_WIDTH=144, VISUAL_MASTER_ACTION=644, VISUAL_WORLD_HD_ACTION=645, VISUAL_MAPS_ACTION=646, VISUAL_WORLD_ORIGINAL_ACTION=449, VISUAL_SLIDES_ACTION=647, VISUAL_WORLD_MAP_ACTION=648 };
 static ModernGraphics modern_graphics={.selected={1,1280,800},.count=2};
 static char graphics_map_status[160];
 static int text_scale=150,button_scale=150;
@@ -302,6 +314,8 @@ static bool modern_media_movies_enabled(void){return true;}
 #endif
 static bool modern_visual_improvements_enabled(void){return improved;}
 static bool modern_visual_maps_enabled(void){return true;}
+static bool modern_media_slides_enabled(void){return true;}
+static bool modern_media_world_map_enabled(void){return false;}
 #ifdef ARC_HD_SLICE
 static bool modern_graphics_safe(void){return true;}
 enum {HD_PACK,HD_OUTPUT,HD_REJECTED,HD_MEMORY,HD_INCOMPLETE,HD_TEXTURE,HD_RESET,HD_HELD};
@@ -422,6 +436,7 @@ int main(int argc,char** argv)
             assert(find(414)>=0 && buttons[find(414)].rect.y<310);
             assert(find(VISUAL_MASTER_ACTION)>=0 && buttons[find(VISUAL_MASTER_ACTION)].available);
             assert(buttons[find(458)].available==improved && buttons[find(VISUAL_MAPS_ACTION)].available==improved);
+            assert(buttons[find(VISUAL_SLIDES_ACTION)].available==improved && buttons[find(VISUAL_WORLD_MAP_ACTION)].available==improved);
             assert(buttons[find(429)].available);
             assert(buttons[find(446)].available==improved);
 #ifdef ARC_HD_SLICE
@@ -670,6 +685,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     keys = [line.split("\t")[0] for line in catalogue.read_text(encoding="utf-8").splitlines()]
     for key in ("Character portraits", "Item icons", "Videos", "Improved graphics", "Visual enhancements",
                 "World textures", "Original (selected)", "HD (selected)", "HD (saved)", "Detailed local maps",
+                "Story slides", "World map",
                 "Using original textures while Improved graphics is off."):
         assert keys.count(key) == 1, key
 

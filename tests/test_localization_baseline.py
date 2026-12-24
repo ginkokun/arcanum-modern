@@ -7,6 +7,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+from player_text_fixture import legacy_setting_source
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = {'ru': 'ЁЖёж', 'uk': 'ҐЄІЇґєії'}
@@ -54,8 +55,8 @@ def sdl_probe(tmp):
     font = re.search(r'^typedef struct NativeFont \{.*?^\} NativeFont;', ui, re.M | re.S).group()
     # Follow the Modern journal path, whose UTF-8 search is separate from atlas fallback.
     functions = ('load_settings', 'save_settings', 'game_text', 'fold_search',
-                 'fold_journal', 'glyph_points', 'text_draw')
-    (tmp / 'display.inc').write_text(font + '\nstatic NativeFont fonts[1];\n' +
+                 'glyph_points', 'text_draw_scaled', 'text_draw')
+    (tmp / 'display.inc').write_text(font + '\nstatic NativeFont fonts[1];\n' + legacy_setting_source(ROOT / 'source/src/ui') +
                                      '\n'.join(definition('ui/modern_ui.c', f) for f in functions))
     flags = os.getenv('L1_SDL_FLAGS')
     if not flags:
@@ -80,7 +81,7 @@ def check_settings_sync(tmp):
     switch = '\n'.join(definition('ui/modern_ui.c', f) for f in (
         'read_hd_ini_line', 'load_settings', 'save_settings', 'apply_world_graphics', 'choose_graphics',
         'toggle_graphics', 'handle_graphics_key_event'))
-    (tmp / 'settings_sync.inc').write_text(state + 'static void apply_world_graphics(void);\n' + switch + '\n'
+    (tmp / 'settings_sync.inc').write_text(state + 'static void apply_world_graphics(void);\n' + legacy_setting_source(ROOT / 'source/src/ui') + switch + '\n'
         + 'static void menu_dispatch(int type, int action) { switch (action) {\n' + menu + '\n}}\n'
         + 'static void key_tick(void) {\n' + tick + '\n}\n')
     env = {k: v for k, v in os.environ.items() if k != 'ARCANUM_GAME_ENCODING'}
@@ -100,7 +101,7 @@ def check_settings_sync(tmp):
         cases = {
             'pre-sync': ('TextScale=125\nFollowCamera=1\nSkipMapGeneration=1\nGameEncoding=windows-1251\n',
                          f'125 125 1 1 50 100 {default_hd} settings 1', None),
-            'mixed-panel-hd': ('CompareEquipment=0\nShowMapNotes=0\ngraphics.mode=hd\nJournalFavoritesOnly=1\n',
+            'mixed-panel-hd': ('CompareEquipment=0\nShowMapNotes=0\ngraphics.mode=hd\nJournalFavoritesOnly=1\nLegacyGameEncoding=windows-1252\n',
                                '100 100 0 0 50 100 1 default 0', 'hd'),
             'hd': ('graphics.mode=hd\n', '100 100 0 0 50 100 1 default 0', 'hd'),
             'classic': ('graphics.mode=classic', '100 100 0 0 50 100 0 default 0', 'classic'),

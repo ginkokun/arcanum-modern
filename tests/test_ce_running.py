@@ -47,7 +47,7 @@ static int tig_art_id_anim_set(int art,int anim){(void)art;(void)anim;return 42;
 static void object_set_current_aid(int64_t obj,int art){(void)obj;assert(art==42);walks++;}
 static bool combat_consume_action_points(int64_t obj,int value){(void)obj;ap=value;return can_act;}
 static void anim_interrupt(AnimID* id,int priority){(void)id;(void)priority;interruptions++;}
-''' + function('src/game/anim.c','int sub_430FC0(AnimRunInfo* run_info)') + r'''
+''' + function('src/game/combat.c','int combat_run_fatigue_interval(int64_t obj)') + '\n' + function('src/game/anim.c','int sub_430FC0(AnimRunInfo* run_info)') + r'''
 int main(void){
  Stack stack={0};AnimRunInfo run={.params={{.obj=7}},.current_goal=1,.flags=0x40,.cur_stack_data=&stack};
  // Original 1.0.7.4: 0x431030 gates fatigue on combat; 0x4310BF adds one.

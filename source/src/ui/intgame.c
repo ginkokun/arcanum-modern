@@ -1,4 +1,5 @@
 #include "game/modern_compat.h"
+#include "game/modern_weapons.h"
 #include "ui/intgame.h"
 #include "ui/modern_ui.h"
 #include "game/path.h"
@@ -962,9 +963,6 @@ static TigVideoBuffer* intgame_pc_lens_video_buffer;
 // 0x64C6E8
 static bool dword_64C6E8;
 
-// 0x64C6F0
-static unsigned int intgame_iso_window_flags;
-
 // 0x739F88
 tig_font_handle_t intgame_morph15_white_font;
 
@@ -1888,7 +1886,10 @@ bool sub_54B5D0(TigMessage* msg)
             if (dword_64C674 != -1) {
                 mes_file_entry.num = dword_64C674;
                 ui_message.type = UI_MSG_TYPE_FEEDBACK;
-                if (mes_search(intgame_mes_file, &mes_file_entry)) {
+                if (mes_file_entry.num == 1005) {
+                    ui_message.str = modern_ui_character_sheet_title();
+                    intgame_message_window_display_msg(&ui_message);
+                } else if (mes_search(intgame_mes_file, &mes_file_entry)) {
                     ui_message.str = mes_file_entry.str;
                     intgame_message_window_display_msg(&ui_message);
                 }
@@ -2275,7 +2276,7 @@ bool sub_54B5D0(TigMessage* msg)
             }
 
             if (msg->data.button.button_handle == intgame_primary_buttons[INTGAME_PRIMARY_BUTTON_CHAR].button_handle) {
-                dword_64C674 = 1005; // "Character Editor"
+                dword_64C674 = 1005; // "Character sheet"
                 return true;
             }
 
@@ -3278,6 +3279,18 @@ void sub_54ECD0(void)
     sub_57CCF0(player_get_local_pc_obj(), qword_64C690);
 }
 
+// Use the game's localized skill label and the actual quarter-rank value.
+bool intgame_firearms_requirement(int64_t actor, int64_t weapon, char* text, size_t capacity)
+{
+    int minimum = modern_firearms_minimum(weapon);
+    if (!minimum || !actor) return false;
+    int level = tech_skill_level_for_weapon(actor, TECH_SKILL_FIREARMS, weapon);
+    static const char* fractions[] = { "", ".25", ".5", ".75" };
+    snprintf(text, capacity, "%s %d%s/5 %s %d/5", tech_skill_name(TECH_SKILL_FIREARMS),
+        level / 4, fractions[level % 4], level < minimum ? "<" : ">=", minimum / 4);
+    return true;
+}
+
 static bool intgame_attack_mode(int64_t actor)
 {
     return combat_critter_is_combat_mode_active(actor)
@@ -3545,6 +3558,19 @@ void sub_54ED30(TargetDescriptor* td)
         goal_data.params[AGDATA_SCRATCH_VAL3].data = intgame_called_shot();
 
         int64_t weapon_obj = item_wield_get(pc_obj, ITEM_INV_LOC_WEAPON);
+        if (!modern_weapon_usable(pc_obj, weapon_obj)) {
+            char text[256];
+            if (intgame_firearms_requirement(pc_obj, weapon_obj, text, sizeof(text))) {
+                UiMessage message = { .type = UI_MSG_TYPE_FEEDBACK, .str = text };
+                intgame_message_window_display_msg(&message);
+                modern_combat_event(pc_obj, td->obj, text);
+            }
+            return;
+        }
+        if (modern_equipped_throw(weapon_obj)) {
+            anim_goal_throw_dagger(pc_obj, td->obj, goal_data.params[AGDATA_SCRATCH_VAL3].data);
+            return;
+        }
         if (weapon_obj != OBJ_HANDLE_NULL
             && obj_field_int32_get(weapon_obj, OBJ_F_TYPE) == OBJ_TYPE_WEAPON
             && (obj_field_int32_get(weapon_obj, OBJ_F_WEAPON_FLAGS) & OWF_DEFAULT_THROWS) != 0
@@ -4551,6 +4577,16 @@ bool intgame_pc_lens_check_pt_unscale(int x, int y)
 {
     hrp_center(&x, &y);
     return intgame_pc_lens_check_pt(x, y);
+}
+
+// Borrow the world layer without any of the overlaid interface windows.
+TigVideoBuffer* intgame_pc_lens_source(void)
+{
+    TigVideoBuffer* buffer;
+    if (tig_window_is_hidden(dword_64C52C) || tig_window_vbid_get(dword_64C52C, &buffer) != TIG_OK) {
+        return NULL;
+    }
+    return buffer;
 }
 
 // 0x551080
@@ -6807,6 +6843,14 @@ void sub_554830(int64_t a1, int64_t a2)
     sub_554B00(window_handle, 582, 207, 57);
 
     weapon_obj = item_wield_get(a1, ITEM_INV_LOC_WEAPON);
+    if (!modern_weapon_usable(a1, weapon_obj)) {
+        char text[256];
+        if (intgame_firearms_requirement(a1, weapon_obj, text, sizeof(text))) {
+            rect = (TigRect){ 215, 85, 260, 60 };
+            intgame_message_window_write_text(window_handle, text, &rect, intgame_flare12_red_font, MSG_TEXT_HALIGN_CENTER);
+        }
+        return;
+    }
     skill = item_weapon_skill(weapon_obj);
     if (IS_TECH_SKILL(skill)) {
         effectiveness = tech_skill_effectiveness(a1, GET_TECH_SKILL(skill), a2);
@@ -7246,6 +7290,17 @@ void intgame_examine_item(int64_t pc_obj, int64_t item_obj, char* str)
             size_t used = strlen(buffer);
             snprintf(buffer + used, sizeof(buffer) - used, "  %s", aid);
         }
+    } else if (obj_type == OBJ_TYPE_WEAPON && is_identified && modern_weapon_known(item_obj)) {
+        char stats[MAX_STRING];
+        if (!modern_ui_item_description(item_obj, stats, sizeof(stats))) {
+            format_weapon_stats(item_obj, stats, sizeof(stats));
+        }
+        char requirement[256];
+        if (intgame_firearms_requirement(pc_obj, item_obj, requirement, sizeof(requirement))) {
+            snprintf(buffer, sizeof(buffer), "%s  %s", requirement, stats);
+        } else {
+            SDL_strlcpy(buffer, stats, sizeof(buffer));
+        }
     } else {
         modern_ui_item_description(item_obj, buffer, sizeof(buffer));
     }
@@ -7433,6 +7488,7 @@ void format_weapon_stats(int64_t weapon_obj, char* buffer, size_t maxlen)
     // D
     min = obj_arrayfield_int32_get(weapon_obj, OBJ_F_WEAPON_DAMAGE_LOWER_IDX, 0);
     max = obj_arrayfield_int32_get(weapon_obj, OBJ_F_WEAPON_DAMAGE_UPPER_IDX, 0);
+    modern_weapon_damage(weapon_obj, &min, &max);
     if (identified) {
         adj = obj_arrayfield_int32_get(weapon_obj, OBJ_F_WEAPON_MAGIC_DAMAGE_ADJ_IDX, 0);
     } else {
@@ -8549,18 +8605,6 @@ void sub_557790(int64_t obj)
     }
 }
 
-// 0x5577D0
-unsigned int intgame_get_iso_window_flags(void)
-{
-    return intgame_iso_window_flags;
-}
-
-// 0x5577E0
-void intgame_set_iso_window_flags(unsigned int flags)
-{
-    intgame_iso_window_flags = flags;
-}
-
 // 0x5577F0
 void intgame_set_iso_window_width(int width)
 {
@@ -8578,7 +8622,7 @@ bool intgame_create_iso_window(tig_window_handle_t* window_handle_ptr)
 {
     TigWindowData window_data;
 
-    window_data.flags = intgame_iso_window_flags | TIG_WINDOW_ALWAYS_ON_BOTTOM | TIG_WINDOW_VIDEO_MEMORY;
+    window_data.flags = TIG_WINDOW_ALWAYS_ON_BOTTOM | TIG_WINDOW_VIDEO_MEMORY;
     window_data.rect.x = 0;
     window_data.rect.y = 0;
     window_data.rect.width = intgame_iso_window_width;
@@ -9038,6 +9082,7 @@ void modern_quantity_action(int value,bool accept)
 
 const char* modern_intgame_text(int number)
 {
+    if (number == 1005) return modern_ui_character_sheet_title();
     MesFileEntry entry={.num=number};mes_get_msg(intgame_mes_file,&entry);return entry.str;
 }
 
@@ -9052,7 +9097,7 @@ bool modern_examine_begin(int64_t pc,int64_t object)
     if(!modern_ui_enabled() || modern_details_capture || intgame_iso_window_type!=ROTWIN_TYPE_MSG)return false;
     memset(&modern_hover_snapshot,0,sizeof(modern_hover_snapshot));
     modern_hover_snapshot.icon=modern_hover_snapshot.portrait=-1;
-    char name[MAX_STRING];object_examine(object,pc,name);
+    char name[MAX_STRING];object_examine_display(object,pc,name,sizeof(name));
     snprintf(modern_hover_snapshot.title,sizeof(modern_hover_snapshot.title),"%s",name);
     modern_hover_object=object;
     modern_details_capture=&modern_hover_snapshot;modern_details_passthrough=true;
@@ -9160,7 +9205,7 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
     p->location = td.is_loc ? td.loc : obj_field_int64_get(td.obj, OBJ_F_LOCATION);
     int target_type = p->target ? obj_field_int32_get(p->target, OBJ_F_TYPE) : -1;
     int64_t from = obj_field_int64_get(p->actor, OBJ_F_LOCATION);
-    bool adjacent = false, needs_path = false;
+    bool needs_path = false;
     p->step_cost = 2;
     /* Match the command's run/walk choice, including NumLock/Ctrl for NPCs. */
     bool run = p->target
@@ -9193,10 +9238,13 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
             || target_type == OBJ_TYPE_CONTAINER || target_type == OBJ_TYPE_SCENERY)))) {
         p->kind = 1; p->cost = combat_attack_cost(p->actor);
         int64_t weapon = item_wield_get(p->actor, ITEM_INV_LOC_WEAPON);
+        if (!modern_weapon_usable(p->actor, weapon)) {
+            p->skill_blocked = true;
+            return true;
+        }
         int range = weapon ? item_weapon_range(weapon, p->actor) : 1;
         p->range = range;
         needs_path = range <= 1 && location_dist(from, p->location) > 1;
-        adjacent = true;
         p->in_range = range <= 1 || location_dist(from, p->location) <= range;
         if (obj_type_is_critter(target_type)) {
             SkillInvocation si; skill_invocation_init(&si);
@@ -9226,7 +9274,7 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
     }
     if (needs_path) {
         AnimPath path;
-        p->reachable = anim_preview_path(p->actor, p->location, adjacent, &path);
+        p->reachable = anim_preview_full_path(p->actor, p->location, p->target, &path);
         if (p->reachable) {
             p->path[p->count++] = from;
             int64_t loc = from;
@@ -9237,8 +9285,10 @@ bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t target)
             p->cost += path.max * p->step_cost;
         }
     }
-    int ap = combat_action_points_get();
-    p->fatigue = p->cost > ap && ap > 0 && player_is_local_pc_obj(p->actor) && critter_fatigue_current(p->actor) > 1;
-    p->affordable = p->reachable && p->resources && (p->cost <= ap || p->fatigue);
+    int steps = p->count > 0 ? p->count - 1 : 0;
+    int action_cost = p->cost - steps * p->step_cost;
+    p->fatigue = false;
+    p->affordable = p->reachable && p->resources
+        && combat_plan_affordable(p->actor, steps, p->step_cost, action_cost, &p->fatigue);
     return true;
 }

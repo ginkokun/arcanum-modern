@@ -285,6 +285,7 @@ static bool sub_563F00(WmapCoords* coords, int64_t* a2);
 static void sub_563F90(WmapCoords* coords);
 static void sub_564030(WmapNote* note);
 static void sub_564070(bool a1);
+static char* wmap_note_text(WmapNote* note);
 static void wmap_ui_textedit_on_enter(TextEdit* textedit);
 static bool wmap_note_add(WmapNote* note);
 static bool wmap_note_add_mode(WmapNote* note, WmapUiMode mode);
@@ -311,7 +312,6 @@ static void wmap_ui_town_notes_load(void);
 static bool sub_5650C0(void);
 static int wmap_ui_compass_arrow_frame_calc(WmapCoords* a, WmapCoords* b);
 static void wmap_ui_compass_arrow_frame_set(int frame);
-static int wmap_ui_compass_arrow_frame_get(void);
 static bool sub_565140(void);
 static void sub_565170(WmapCoords* coords);
 static void sub_565230(void);
@@ -358,6 +358,7 @@ static bool modern_map_hd;
 static tig_window_handle_t modern_travel_window = TIG_WINDOW_HANDLE_INVALID;
 static int modern_travel_width, modern_travel_height;
 static int modern_map_render_pass;
+static bool modern_map_terrain_hidden;
 static void modern_continent_marks(WmapInfo* info, TigRect* rect);
 static void modern_travel_buffer_clear(void);
 
@@ -367,11 +368,16 @@ static TigRect wmap_ui_window_frame = { 0, 41, 800, 400 };
 // 0x5C9B18
 static int dword_5C9B18 = -1;
 
+#define WMAP_NOTE_EDIT_SIZE 50
+
+// Readable copy of an old note while it is being edited.
+static char wmap_note_edit_buffer[sizeof(((WmapNote*)0)->str)];
+
 // 0x5C9B20
 static TextEdit wmap_ui_textedit = {
     0,
     "",
-    50,
+    WMAP_NOTE_EDIT_SIZE,
     wmap_ui_textedit_on_enter,
     wmap_ui_textedit_on_change,
     NULL,
@@ -2190,7 +2196,7 @@ bool wmap_ui_message_filter(TigMessage* msg)
                         if (find_note_by_coords(&stru_64E7E8, &id)) {
                             if (wmap_info->field_198 != id) {
                                 WmapNote* note = sub_563D90(id);
-                                intgame_message_window_display_str(-1, note->str);
+                                intgame_message_window_display_str(-1, wmap_note_text(note));
                             }
                         }
                     } else {
@@ -3535,15 +3541,69 @@ void sub_564000(int a1)
     dword_66D89C = v1[a1];
 }
 
+// The note as it should be drawn. Area names come from the game files.
+char* wmap_note_text(WmapNote* note)
+{
+    static char readable[3 * sizeof(note->str)];
+
+    if (note->type == WMAP_NOTE_TYPE_LOC) {
+        return note->str;
+    }
+
+    return (char*)modern_ui_player_text(note->str, PLAYER_NOTE_LIMIT, readable, sizeof(readable));
+}
+
+// With a legacy encoding configured, a saved note opens as a readable copy, so
+// that looking at it or leaving the editor keeps its stored bytes. Returns NULL when the readable text is too long
+// to be stored in the note; such a note can still be read, but not edited.
+static char* wmap_note_edit_begin(WmapNote* note)
+{
+    char* text = wmap_note_text(note);
+    int length = (int)strlen(text);
+
+    if (length >= (int)sizeof(note->str)) {
+        return NULL;
+    }
+
+    wmap_ui_textedit.size = WMAP_NOTE_EDIT_SIZE;
+    if (note == &stru_66D718 || !modern_ui_player_text_active()) {
+        return note->str;
+    }
+
+    strcpy(wmap_note_edit_buffer, text);
+    if (length >= wmap_ui_textedit.size) {
+        // The same letters can take more bytes now. Let them all be retyped, but
+        // keep to what the note can store: the editor can fill `size` bytes, or
+        // one less when typing at the end.
+        wmap_ui_textedit.size = SDL_min(length + 1, (int)sizeof(wmap_note_edit_buffer) - 1);
+    }
+
+    return wmap_note_edit_buffer;
+}
+
+// Only text that was really changed replaces the stored bytes.
+static void wmap_note_edit_confirm(WmapNote* note, const char* text)
+{
+    if (text == wmap_note_edit_buffer && strcmp(text, wmap_note_text(note)) != 0) {
+        strcpy(note->str, text);
+    }
+}
+
 // 0x564030
 void sub_564030(WmapNote* note)
 {
+    char* buffer = wmap_note_edit_begin(note);
+
+    if (buffer == NULL) {
+        return;
+    }
+
     iso_interface_window_set(ROTWIN_TYPE_MAP_NOTE);
     dword_66D9D4 = note;
-    wmap_ui_textedit.buffer = note->str;
+    wmap_ui_textedit.buffer = buffer;
     textedit_ui_focus(&wmap_ui_textedit);
     wmap_ui_textedit_focused = true;
-    intgame_text_edit_refresh(note->str, wmap_note_type_info[WMAP_NOTE_TYPE_NOTE].font);
+    intgame_text_edit_refresh(wmap_ui_textedit.buffer, wmap_note_type_info[WMAP_NOTE_TYPE_NOTE].font);
 }
 
 // 0x564070
@@ -3570,6 +3630,7 @@ void wmap_ui_textedit_on_enter(TextEdit* textedit)
             dword_66D9D4->flags = 0;
             should_refresh = wmap_note_add(dword_66D9D4);
         } else {
+            wmap_note_edit_confirm(dword_66D9D4, textedit->buffer);
             should_refresh = true;
         }
     } else {
@@ -4181,14 +4242,6 @@ void wmap_ui_compass_arrow_frame_set(int frame)
     (void)frame;
 }
 
-// NOTE: It's just a guess, never used.
-//
-// 0x5649E0
-int wmap_ui_compass_arrow_frame_get(void)
-{
-    return 0;
-}
-
 // 0x565140
 bool sub_565140(void)
 {
@@ -4385,7 +4438,8 @@ void wmap_world_refresh_rect(TigRect* rect)
 
     tmp_rect = *rect;
 
-    tig_window_fill(wmap_ui_window, &tmp_rect, tig_color_make(0, 0, 0));
+    bool terrain = modern_map_render_pass == 0 || !modern_map_terrain_hidden;
+    tig_window_fill(wmap_ui_window, &tmp_rect, terrain ? tig_color_make(0, 0, 0) : tig_color_make(255, 0, 255));
 
     if (wmap_info->field_68[0] == '\0') {
         return;
@@ -4432,7 +4486,7 @@ void wmap_world_refresh_rect(TigRect* rect)
         max_y = wmap_info->num_vert_tiles;
     }
 
-    for (y = min_y; y < max_y; y++) {
+    for (y = min_y; terrain && y < max_y; y++) {
         for (x = min_x; x < max_x; x++) {
             idx = y * wmap_info->num_hor_tiles + x;
             v2 = &(wmap_info->tiles[idx]);
@@ -4610,7 +4664,7 @@ void wmap_note_vbid_lock(WmapNote* note)
 
         sub_565F00(note->video_buffer, &(note->field_18));
         tig_font_push(wmap_note_type_info[note->type].font);
-        tig_font_write(note->video_buffer, note->str, &wmap_ui_note_bounds, &dirty_rect);
+        tig_font_write(note->video_buffer, wmap_note_text(note), &wmap_ui_note_bounds, &dirty_rect);
         tig_font_pop();
     }
 }
@@ -5198,7 +5252,7 @@ const char* modern_map_local_note(int x,int y,int radius)
                 if(ry<radius)ry=radius;
                 if((int64_t)x>= (int64_t)note->coords.x-rx && (int64_t)x<= (int64_t)note->coords.x+rx
                     && (int64_t)y>= (int64_t)note->coords.y-ry && (int64_t)y<= (int64_t)note->coords.y+ry) {
-                    selected=i;text=note->str;break;
+                    selected=i;text=wmap_note_text(note);break;
                 }
             }
         }
@@ -5271,6 +5325,19 @@ bool modern_map_travel_state(ModernTravelMap* state)
     WmapInfo* info = &wmap_ui_mode_info[WMAP_UI_MODE_WORLD];
     *state = (ModernTravelMap){info->map_width, info->map_height, info->field_3C.x, info->field_3C.y};
     return state->width > 0 && state->height > 0;
+}
+
+const char* modern_map_world_name(ModernTravelMap* state)
+{
+    if (!wmap_ui_created || (wmap_ui_mode != WMAP_UI_MODE_WORLD && wmap_ui_mode != WMAP_UI_MODE_CONTINENT)) return NULL;
+    WmapInfo* world = &wmap_ui_mode_info[WMAP_UI_MODE_WORLD];
+    *state = (ModernTravelMap) { world->map_width, world->map_height, world->field_3C.x, world->field_3C.y };
+    return *world->field_68 ? world->field_68 : NULL;
+}
+
+void modern_map_world_terrain(bool draw)
+{
+    modern_map_terrain_hidden = !draw;
 }
 
 /* Reuse the native map renderer for terrain, localized labels, destinations and
@@ -5393,7 +5460,8 @@ int modern_map_travel_labels(ModernMapLabel* labels, int capacity)
         WmapNote* note = &info->notes[i];
         if (!wmap_note_type_info[note->type].enabled || !sub_565CF0(note) || !*note->str) continue;
         ModernMapLabel* label = &labels[count++];
-        *label = (ModernMapLabel){.x = note->coords.x, .y = note->coords.y, .text = note->str};
+        *label = (ModernMapLabel){.x = note->coords.x, .y = note->coords.y, .text = note->str,
+            .typed = note->type != WMAP_NOTE_TYPE_LOC};
         if (note->id <= area_count()) area_get_wm_offset(note->id, &label->offset_x, &label->offset_y);
     }
     return count;

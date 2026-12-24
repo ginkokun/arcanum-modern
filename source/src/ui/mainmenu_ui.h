@@ -30,11 +30,9 @@ typedef enum MainMenuColor {
 
 typedef enum MainMenuType {
     MM_TYPE_DEFAULT,
-    MM_TYPE_1,
     MM_TYPE_IN_PLAY,
     MM_TYPE_IN_PLAY_LOCKED,
     MM_TYPE_OPTIONS,
-    MM_TYPE_5,
 } MainMenuType;
 
 typedef enum MainMenuWindowType {
@@ -55,7 +53,6 @@ typedef enum MainMenuWindowType {
     MM_WINDOW_CHAREDIT,
     MM_WINDOW_SHOP,
     MM_WINDOW_CREDITS,
-    MM_WINDOW_26,
     MM_WINDOW_COUNT,
 } MainMenuWindowType;
 
@@ -93,12 +90,9 @@ void mainmenu_ui_feedback_saving_failed(void);
 void mainmenu_ui_feedback_cannot_save_in_tb(void);
 void mainmenu_ui_feedback_loading(void);
 void mainmenu_ui_feedback_loading_completed(void);
-tig_window_handle_t sub_549820(void);
 void mainmenu_ui_window_type_set(MainMenuWindowType window_type);
 mes_file_handle_t mainmenu_ui_mes_file(void);
 tig_font_handle_t mainmenu_ui_font(MainMenuFont font, MainMenuColor color);
-void sub_549960(void);
-void sub_549990(int* a1, int num);
 void sub_549A40(void);
 void sub_549A50(void);
 int sub_549A60(void);

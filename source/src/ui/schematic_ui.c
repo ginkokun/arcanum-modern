@@ -1,18 +1,22 @@
 #include "ui/schematic_ui.h"
 #include "ui/modern_ui.h"
 
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "game/critter.h"
 #include "game/gsound.h"
 #include "game/item.h"
 #include "game/mes.h"
 #include "game/obj.h"
+#include "game/obj_pool.h"
 #include "game/object.h"
 #include "game/player.h"
 #include "game/proto.h"
 #include "game/snd.h"
 #include "game/tech.h"
+#include "game/written.h"
 #include "ui/intgame.h"
 #include "ui/tb_ui.h"
 
@@ -1036,27 +1040,15 @@ void schematic_ui_info_get(int schematic, SchematicInfo* schematic_info)
  */
 void schematic_ui_parse_items(const char* str, int* items)
 {
-    char mut_str[MAX_STRING];
-    char* pch;
-    int cnt;
-
-    strcpy(mut_str, str);
-    cnt = 0;
-
-    pch = strtok(mut_str, " ");
-    if (pch != NULL) {
-        do {
-            items[cnt++] = atoi(pch);
-            pch = strtok(NULL, " ");
-        } while (pch != NULL);
-
-        // Fill remaining slots with the last valid ID.
-        if (cnt > 0) {
-            while (cnt < 3) {
-                items[cnt] = items[cnt - 1];
-                cnt++;
-            }
+    int last = 0;
+    for (int i = 0; i < 3; i++) {
+        char* end;
+        long value = strtol(str, &end, 10);
+        if (end != str) {
+            last = value > 0 && value <= INT_MAX - 20 ? (int)value : 0;
+            str = end;
         }
+        items[i] = last;
     }
 }
 
@@ -1164,7 +1156,15 @@ void schematic_ui_redraw(void)
     src_rect.width = 466;
     src_rect.height = 75;
 
-    tig_window_text_write(schematic_ui_window, mes_file_entry.str, &src_rect);
+    char requirement[256];
+    if (schematic >= 0 && intgame_firearms_requirement(schematic_ui_primary_obj,
+            sub_4685A0(schematic_info.prod[0]), requirement, sizeof(requirement))) {
+        char description[2048];
+        snprintf(description, sizeof(description), "%s\n%s", requirement, mes_file_entry.str);
+        tig_window_text_write(schematic_ui_window, description, &src_rect);
+    } else {
+        tig_window_text_write(schematic_ui_window, mes_file_entry.str, &src_rect);
+    }
     tig_font_pop();
 
     // Draw tech discipline icon.
@@ -1215,6 +1215,69 @@ void schematic_ui_redraw(void)
     tig_window_blit_art(schematic_ui_window, &blit_info);
 }
 
+// The book and the preview use the first available alternative, or the
+// first listed prototype when the actor has none of the alternatives.
+static int64_t schematic_component(int64_t actor, const int items[3], bool* available)
+{
+    *available = false;
+    int64_t first = OBJ_HANDLE_NULL;
+    for (int i = 0; i < 3; i++) {
+        if (items[i] <= 0 || (i > 0 && items[i] == items[i - 1])) continue;
+        int64_t prototype = sub_4685A0(items[i]);
+        if (prototype == OBJ_HANDLE_NULL) continue;
+        if (i == 0) first = prototype;
+        if (sub_462540(actor, prototype, 0x7) != OBJ_HANDLE_NULL) {
+            *available = true;
+            return prototype;
+        }
+    }
+    return first;
+}
+
+static ModernRequirements schematic_requirements(int64_t actor, int64_t first, int64_t second)
+{
+    ModernRequirements result = {0};
+    int64_t components[] = {first, second};
+    for (int i = 0; i < 2; i++) {
+        int64_t item = components[i];
+        if (!item || !obj_handle_is_valid(item)) continue;
+        int complexity = obj_field_int32_get(item, OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY);
+        int tech = obj_field_int32_get(item, OBJ_F_ITEM_DISCIPLINE);
+        if (complexity >= 0 || complexity == INT_MIN || tech < 0 || tech >= TECH_COUNT) continue;
+
+        // Both components must pass the same check. Their thresholds never add up.
+        if (result.count && result.entries[0].discipline == tech) {
+            if (-complexity > result.entries[0].minimum) result.entries[0].minimum = -complexity;
+        } else {
+            result.entries[result.count++] = (ModernExpertise){tech, -complexity, tech_degree_level_get(actor, tech)};
+        }
+    }
+    return result;
+}
+
+ModernRequirements modern_written_requirements(int64_t actor, int64_t object)
+{
+    ModernRequirements empty = {0};
+    if (!object || !obj_handle_is_valid(object)
+        || obj_field_int32_get(object, OBJ_F_TYPE) != OBJ_TYPE_WRITTEN
+        || obj_field_int32_get(object, OBJ_F_WRITTEN_SUBTYPE) != WRITTEN_TYPE_SCHEMATIC) return empty;
+
+    int id = obj_field_int32_get(object, OBJ_F_WRITTEN_TEXT_START_LINE);
+    if (id < 4000 || id > INT_MAX - SCHEMATIC_F_ITEM_2) return empty;
+
+    int64_t components[2];
+    for (int i = 0; i < 2; i++) {
+        MesFileEntry entry = { .num = id + SCHEMATIC_F_ITEM_1 + i };
+        if (!mes_search(schematic_ui_rules_mes_file, &entry)) return empty;
+        int items[3];
+        bool available;
+        schematic_ui_parse_items(entry.str, items);
+        components[i] = schematic_component(actor, items, &available);
+        if (!components[i]) return empty;
+    }
+    return schematic_requirements(actor, components[0], components[1]);
+}
+
 /**
  * Renders a component slot in the schematic UI.
  *
@@ -1222,7 +1285,6 @@ void schematic_ui_redraw(void)
  */
 void schematic_ui_draw_component(int ingr, SchematicInfo* schematic_info, bool* have_item, bool* have_expertise)
 {
-    int index;
     TigArtAnimData art_anim_data;
     TigArtFrameData art_frame_data;
     TigArtBlitInfo art_blit_info;
@@ -1237,38 +1299,11 @@ void schematic_ui_draw_component(int ingr, SchematicInfo* schematic_info, bool* 
     float width_ratio;
     float height_ratio;
 
-    // Check availability of the required item.
+    item_obj = schematic_component(schematic_ui_primary_obj,
+        ingr == 0 ? schematic_info->item1 : schematic_info->item2, have_item);
     if (ingr == 0) {
-        for (index = 0; index < 3; index++) {
-            item_obj = sub_4685A0(schematic_info->item1[index]);
-            if (sub_462540(schematic_ui_primary_obj, item_obj, 0x7) != OBJ_HANDLE_NULL) {
-                break;
-            }
-        }
-
-        if (index == 3) {
-            item_obj = sub_4685A0(schematic_info->item1[0]);
-            *have_item = false;
-        } else {
-            *have_item = true;
-        }
-
         schematic_ui_component1_obj = item_obj;
     } else {
-        for (index = 0; index < 3; index++) {
-            item_obj = sub_4685A0(schematic_info->item2[index]);
-            if (sub_462540(schematic_ui_primary_obj, item_obj, 0x7) != OBJ_HANDLE_NULL) {
-                break;
-            }
-        }
-
-        if (index == 3) {
-            item_obj = sub_4685A0(schematic_info->item2[0]);
-            *have_item = false;
-        } else {
-            *have_item = true;
-        }
-
         schematic_ui_component2_obj = item_obj;
     }
 
@@ -1584,6 +1619,11 @@ bool modern_schematic_state(ModernSchematic* state)
         .component1=schematic_ui_component1_obj,.component2=schematic_ui_component2_obj,.name="",.description="",.art=-1};
     if(state->id>=0) {
         SchematicInfo info;schematic_ui_info_get(state->id,&info);
+        if (schematic_ui_view == SCHEMATIC_UI_VIEW_FOUND) {
+            state->requirements = schematic_requirements(schematic_ui_primary_obj, state->component1, state->component2);
+        }
+        intgame_firearms_requirement(schematic_ui_primary_obj,sub_4685A0(info.prod[0]),
+            state->firearms,sizeof(state->firearms));
         state->name=modern_schematic_text(info.name);state->description=modern_schematic_text(info.description);state->art=info.art_num;
     }
     return true;
