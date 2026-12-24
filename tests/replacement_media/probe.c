@@ -78,7 +78,8 @@ static int portrait_number = -1;
 static int portrait_width, portrait_height;
 static unsigned red;
 static Uint32 last_rgba, media_rgba[4];
-static int movie_original, movie_replacement, sound_locks;
+static int movie_original, movie_replacement, sound_locks, movie_prepare_calls;
+static char movie_prepared_path[TIG_MAX_PATH];
 
 static int name_resolve_path(tig_art_id_t id, char* path, size_t size)
 {
@@ -184,23 +185,36 @@ static bool tig_file_extract(const char* resource, char* path)
 }
 static void gsound_lock(void) { sound_locks++; }
 static void gsound_unlock(void) { sound_locks--; }
+// Name mapping performs no I/O. Model the preparation handover before sound
+// is locked; check-replacement-movie tests the real native worker and deadline.
+static bool modern_movie_prepare_at(const char* path, int track, uint64_t deadline)
+{
+    (void)deadline;
+    assert(track == 0 && !sound_locks && !movie_prepared_path[0]);
+    ++movie_prepare_calls;
+    assert(strcmp(path, "modern-ui/hd-movies/Logo.bik") == 0 || strcmp(path, "modern-ui/hd-movies/Missing.bik") == 0);
+    FILE* file = fopen(path, "rb");
+    if (!file)
+        return false;
+    int marker = fgetc(file);
+    fclose(file);
+    if (marker != 'V')
+        return false;
+    SDL_strlcpy(movie_prepared_path, path, sizeof(movie_prepared_path));
+    return true;
+}
+static void modern_movie_cancel(void) { movie_prepared_path[0] = 0; }
 static int tig_movie_play(const char* path, unsigned flags, int track)
 {
     assert(flags == TIG_MOVIE_NO_FINAL_FLIP && track == 0 && sound_locks == 1);
     if (strcmp(path, "synthetic-archive-movie") == 0) {
+        assert(!movie_prepared_path[0]);
         movie_original++;
         return TIG_OK;
     }
     assert(strcmp(path, "modern-ui/hd-movies/Logo.bik") == 0 || strcmp(path, "modern-ui/hd-movies/Missing.bik") == 0);
-    // Name mapping performs no I/O. Model the timed player's missing/failure
-    // result here; check-replacement-movie tests the real native preflight.
-    FILE* file = fopen(path, "rb");
-    if (!file)
-        return 1;
-    int marker = fgetc(file);
-    fclose(file);
-    if (marker != 'V')
-        return 1;
+    assert(movie_prepared_path[0] && strcmp(path, movie_prepared_path) == 0);
+    modern_movie_cancel();
     movie_replacement++;
     return TIG_OK;
 }
@@ -209,11 +223,14 @@ static int tig_movie_play(const char* path, unsigned flags, int track)
 
 static void check_movie(bool replacement)
 {
-    movie_original = movie_replacement = 0;
+    movie_original = movie_replacement = movie_prepare_calls = 0;
+    bool prepare = modern_visual_improvements_enabled() && modern_media_movies_enabled();
     gmovie_play_path("movies\\Logo.bik", GAME_MOVIE_NO_FINAL_FLIP, 0);
     assert(movie_original == !replacement && movie_replacement == replacement && !sound_locks);
+    assert(movie_prepare_calls == (int)prepare && !movie_prepared_path[0]);
     gmovie_play_path("movies\\Missing.bik", GAME_MOVIE_NO_FINAL_FLIP, 0);
     assert(movie_original == !replacement + 1 && movie_replacement == replacement);
+    assert(movie_prepare_calls == 2 * (int)prepare && !movie_prepared_path[0] && !sound_locks);
 }
 
 static void check_media(bool icons, bool portraits, bool movies)
