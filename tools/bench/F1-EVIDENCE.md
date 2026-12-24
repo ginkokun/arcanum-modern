@@ -1,5 +1,7 @@
 # F1 evidence contract (offline validator only)
 
+For the no-census C7/F1-a run use `f1_classifier.py`, not this historical census validator.
+
 `python3 -B tools/bench/f1_receipt.py SYNTHETIC-EVIDENCE.json` validates supplied JSON.
 The example generator is `evidence()` in `test_f1_receipt.py`. The output is one
 JSON object with a result, reason, scope, and SHA-256 of the supplied bytes
