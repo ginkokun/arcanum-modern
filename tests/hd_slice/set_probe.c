@@ -222,14 +222,17 @@ static int faults(const char* json, size_t size)
 
 static int without_growth(const char* json, size_t size)
 {
-    HdSet* set;
+    HdSet *golden, *set;
     const char* reason;
+    if (parse(&golden, json, size, &reason) != HD_SET_OK) return 1;
     no_growth = counting = true;
     HdSetResult result = parse(&set, json, size, &reason);
-    counting = false;
-    if (live != (result == HD_SET_OK) || !same_triple(installed(), triples[0])) return 1;
+    no_growth = counting = false;
+    if (live != (result == HD_SET_OK) || !same_triple(installed(), triples[0])) return 2;
+    if (result == HD_SET_OK && !same(golden, set)) return 3;
     puts(result == HD_SET_OK ? "ok" : reason);
     hd_set_free(set);
+    hd_set_free(golden);
     return 0;
 }
 

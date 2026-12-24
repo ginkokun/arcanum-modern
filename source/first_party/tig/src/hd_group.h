@@ -6,6 +6,10 @@ typedef struct HdSource HdSource;
 typedef struct { int w, h; unsigned char *rgba; } HdImage;
 /* Caller owns w*h*4 bytes; scratch caps cumulative libpng allocations. No world state. */
 bool hd_decode_rgba(HdImage *image, const unsigned char *bytes, size_t n, size_t scratch, int axis);
+/* Opens, reads, checks and decodes one image of a validated manifest row. Without
+ * out->rgba the pixels are checked and dropped. staging caps the file and libpng's
+ * memory together; running over that cap is damage, not a shortage. */
+HdReadResult hd_image_read(const HdManifest* root, json_t* frame, HdImage* out, size_t staging, int axis);
 typedef struct HdGroup HdGroup;
 
 /* Main-thread generation boundary (also on source changes). Roots borrowed until reconfigure; pins survive. */

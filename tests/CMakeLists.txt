@@ -160,7 +160,7 @@ native_test(bench tests/bench_x11/probe.c "${BENCH_DIR}/first_party/tig/check-be
 
 # The HD group driver also invokes static_family.py and actor.py.
 set(tig "${HD_DIR}/first_party/tig")
-foreach(probe manifest provenance group set)
+foreach(probe manifest provenance group set read)
     python_test(hd "tests/hd_slice/${probe}.py" "${tig}/check-hd-${probe}")
 endforeach()
 python_test(hd tests/hd_slice/source_scan.py "${PLAN_DIR}/arc-hd" "${HD_DIR}/check-hd-source")

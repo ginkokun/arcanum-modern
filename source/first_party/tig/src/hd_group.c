@@ -613,7 +613,11 @@ void hd_source_release(HdSource *s) {
     free(s);
 }
 
-typedef struct { const unsigned char *p; size_t n, budget; } Reader;
+typedef struct {
+    const unsigned char* p;
+    size_t n, budget;
+    volatile bool no_memory; /* read after a longjmp */
+} Reader;
 static void read_png(png_structp png, png_bytep dst, size_t n) {
     Reader *r = png_get_io_ptr(png);
     if (n > r->n) png_error(png, "truncated PNG");
@@ -623,14 +627,16 @@ static void *png_alloc(png_structp png, size_t n) {
     Reader *r = png_get_mem_ptr(png);
     if (n > r->budget) return NULL;
     r->budget -= n; /* conservative upper bound, even across internal reallocations */
-    return malloc(n);
+    void* p = malloc(n);
+    if (!p) r->no_memory = true;
+    return p;
 }
 static void png_drop(png_structp png, void *p) { (void)png; free(p); }
 static void png_bad(png_structp png, png_const_charp msg) { (void)msg; png_longjmp(png, 1); }
 
-static bool decode_rgba(HdImage* image, const unsigned char* bytes, size_t n, size_t scratch, int axis, bool discard)
+static HdReadResult decode_rgba(HdImage* image, const unsigned char* bytes, size_t n, size_t scratch, int axis, bool discard)
 {
-    Reader r = {bytes, n, scratch};
+    Reader r = { bytes, n, scratch, false };
     png_structp png = png_create_read_struct_2(PNG_LIBPNG_VER_STRING, NULL, png_bad, png_bad, &r, png_alloc, png_drop);
     png_infop info = png ? png_create_info_struct(png) : NULL;
     bool ok = false;
@@ -652,26 +658,37 @@ static bool decode_rgba(HdImage* image, const unsigned char* bytes, size_t n, si
     ok = !r.n;
 end:
     png_destroy_read_struct(&png, &info, NULL);
-    return ok;
+    return ok ? HD_READ_OK : r.no_memory ? HD_READ_SHORTAGE
+                                         : HD_READ_DAMAGE;
 }
 
 bool hd_decode_rgba(HdImage* image, const unsigned char* bytes, size_t n, size_t scratch, int axis)
 {
-    return decode_rgba(image, bytes, n, scratch, axis, false);
+    return decode_rgba(image, bytes, n, scratch, axis, false) == HD_READ_OK;
 }
 
-static bool image_ok(HdManifest *root, json_t *f, HdImage *out) {
-    FILE *fp = hd_manifest_open_image(root, json_string_value(json_object_get(f, "image")));
-    if (!fp) return false;
-    long n = fseek(fp, 0, SEEK_END) ? -1 : ftell(fp);
-    unsigned char *bytes = n > 0 && (size_t)n < cfg.stage && !fseek(fp, 0, SEEK_SET) ? malloc(n) : NULL;
+HdReadResult hd_image_read(const HdManifest* root, json_t* frame, HdImage* out, size_t staging, int axis)
+{
+    FILE* fp;
+    HdReadResult result = hd_manifest_open_image_result(&fp, root, json_string_value(json_object_get(frame, "image")));
+    if (result != HD_READ_OK) return result;
+    unsigned char* bytes;
+    size_t n;
+    result = hd_read_bytes(&bytes, &n, fp, staging ? staging - 1 : 0);
+    fclose(fp);
+    if (result != HD_READ_OK) return result;
     char digest[65];
-    bool ok = bytes && fread(bytes, 1, n, fp) == (size_t)n && fgetc(fp) == EOF && !ferror(fp);
-    if (ok) hash(digest, bytes, n);
-    ok = ok && !strcmp(digest, json_string_value(json_object_get(f, "image_sha256")))
-        && decode_rgba(out, bytes, n, cfg.stage - n, cfg.axis, !out->rgba);
-    free(bytes); fclose(fp);
-    return ok;
+    hash(digest, bytes, n);
+    result = strcmp(digest, json_string_value(json_object_get(frame, "image_sha256")))
+        ? HD_READ_DAMAGE
+        : decode_rgba(out, bytes, n, staging - n, axis, !out->rgba);
+    free(bytes);
+    return result;
+}
+
+static bool image_ok(HdManifest* root, json_t* f, HdImage* out)
+{
+    return hd_image_read(root, f, out, cfg.stage, cfg.axis) == HD_READ_OK;
 }
 
 static int num(json_t *o, const char *key) { return (int)json_number_value(json_object_get(o,key)); }

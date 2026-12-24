@@ -203,6 +203,10 @@ with tempfile.TemporaryDirectory() as tmp:
         expect(("malformed", bad[:20]), bad, "refused set_")
     for at in (0, 1, 500, len(gold) - 1, len(gold)):
         expect(("NUL", at), gold[:at] + b"\0" + gold[at:], "refused set_invalid\n")
+    # The library itself skips a NUL right after a number or a literal.
+    for old in (b'"schema":1', b'"manifest_bytes":915', b'"starter":true', b'"starter":false'):
+        assert old in gold
+        expect(("NUL after", old), gold.replace(old, old + b"\0", 1), "refused set_invalid\n")
     expect("escaped NUL in a value", gold.replace(b"syn-idle.art", b"syn-idle.art\\u0000x"), "refused set_invalid\n")
     expect("escaped NUL in a key", gold.replace(b'"engine":', b'"engine\\u0000":1,"engine":'), "refused set_invalid\n")
     # Every truncation of a valid file is refused, and a sanitizer sees no read past it.
