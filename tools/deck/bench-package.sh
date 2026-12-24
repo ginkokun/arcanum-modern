@@ -6,16 +6,8 @@ build=build/linux-x64-bench
 out=dist/bench/$(git rev-parse HEAD)
 args=(-DCMAKE_BUILD_TYPE=RelWithDebInfo -DSDL_WAYLAND=OFF -DSDL_OPENGL=OFF
       -DARC_BENCH:BOOL=ON -DARC_HD_SLICE:BOOL=ON -DCMAKE_C_FLAGS=-ftls-model=initial-exec)
-# Keep the portable package import allowlist, including no direct loader import.
-png=$(cc -print-file-name=libpng.a)
-zlib=$(cc -print-file-name=libz.a)
-if [[ ! -f "$png" || ! -f "$zlib" ]]; then
-    echo "Missing libpng.a or libz.a; rebuild the Deck SDK" >&2
-    exit 1
-fi
-args+=("-DPNG_LIBRARY_RELEASE:FILEPATH=$png" "-DZLIB_LIBRARY_RELEASE:FILEPATH=$zlib")
 cache=${ARCANUM_DEPENDENCY_CACHE:-/tmp/arcanum-ce-build/_deps}
-for dep in fpattern sdl3 sdl3_mixer zlib; do
+for dep in fpattern sdl3 sdl3_mixer zlib libpng; do
     if [[ -d "$cache/$dep-src" ]]; then
         args+=("-DFETCHCONTENT_SOURCE_DIR_${dep^^}=$cache/$dep-src")
     fi
