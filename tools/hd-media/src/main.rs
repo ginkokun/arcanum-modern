@@ -17,7 +17,7 @@ mod interruptions;
 mod catalogues;
 
 use anyhow::{bail, ensure, Context, Result};
-use catalogue::Origin;
+use catalogue::{Answer, Origin};
 use manifest::{Component, Manifest};
 use source::Source;
 use std::io::Read;
@@ -171,12 +171,12 @@ fn status(store: &Store, origin: &Origin, args: &Args) -> Result<String> {
             store.validate_volumes()?;
             match origin.ask(store, Duration::from_secs(3), false)? {
                 // The project offers nothing now. The next refresh asks again.
-                Some(sources) if sources.is_empty() => {
+                Answer::Known(Some(sources)) if sources.is_empty() => {
                     source = "none";
                     None
                 }
-                Some(sources) => fetch_manifest(store, &sources, 4, args.component, false)?,
-                None => None,
+                Answer::Known(Some(sources)) => fetch_manifest(store, &sources, 4, args.component, false)?,
+                Answer::Known(None) | Answer::Conflict => None,
             }
         } else {
             None
@@ -223,7 +223,8 @@ fn status(store: &Store, origin: &Origin, args: &Args) -> Result<String> {
 }
 
 fn install(store: &Store, origin: &Origin, args: &Args) -> Result<u8> {
-    let mut wanted = store.wanted();
+    let before = store.wanted();
+    let mut wanted = before.clone();
     // The newest request goes first; it is the one for the current screen.
     wanted.retain(|p| !args.presets.contains(p));
     wanted.splice(0..0, args.presets.iter().copied());
@@ -254,7 +255,17 @@ fn install(store: &Store, origin: &Origin, args: &Args) -> Result<u8> {
     if wanted.is_empty() && origin.possible() {
         return Ok(if unfinished() { FAILED } else { 0 });
     }
-    let sources = origin.ask(store, Duration::from_secs(15), true)?.unwrap_or_default();
+    let sources = match origin.ask(store, Duration::from_secs(15), true)? {
+        Answer::Known(sources) => sources.unwrap_or_default(),
+        Answer::Conflict => {
+            // Unlike without a connection, this request is not kept for later:
+            // nobody can say what it would agree to.
+            if known && wanted != before {
+                store.want(&before)?;
+            }
+            return Ok(UNAVAILABLE);
+        }
+    };
     if sources.is_empty() {
         store.log("no source is offered");
         return Ok(UNAVAILABLE);

@@ -354,6 +354,42 @@ fn two_contents_under_one_revision_download_nothing() {
     }
 }
 
+/// The request is not kept, unlike one without a connection.
+#[test]
+fn a_contradiction_leaves_the_queue_as_it_was() {
+    for turned in [false, true] {
+        for compiled in [false, true] {
+            for (before, asked) in [(&[][..], "1080"), (&["800"], "1080"), (&["800", "1080"], "1080"), (&["800"], "800")] {
+                let mut w = World::new();
+                if compiled {
+                    w.compiled = vec![crate::source::local(&format!("{}/v1/", w.server)).unwrap()];
+                } else {
+                    w.publish(1, json!([w.entry("v1")]));
+                }
+                assert_eq!(w.install(), 0);
+                w.store().want(before).unwrap();
+                let kept = fs::read(w.kept()).ok();
+                assert_eq!(kept.is_none(), compiled);
+                let contents = [json!([w.entry("v2")]), json!([])].map(|movies| sign(1, &w.catalogue(2, NEVER, movies)));
+                w.put(["/a", "/b"][turned as usize], &contents[0]);
+                w.put(["/b", "/a"][turned as usize], &contents[1]);
+                w.asked();
+                let case = format!("turned {turned}, compiled {compiled}, {before:?} and {asked}");
+                let install = || run_with(&w.args(&["install", "--preset", asked]), &w.store(), &w.origin()).unwrap();
+                assert_eq!(install(), UNAVAILABLE, "{case}");
+                assert_eq!(w.store().wanted(), before, "{case}");
+                assert!(w.has(1) && fs::read(w.kept()).ok() == kept, "{case}");
+                assert!(w.asked().iter().all(|path| path.len() == 2), "{case}");
+                // Without any answer the request is kept, the newest first.
+                w.answers.lock().unwrap().clear();
+                assert_eq!(install(), UNAVAILABLE, "{case}");
+                let rest = before.iter().filter(|p| **p != asked);
+                assert_eq!(w.store().wanted(), std::iter::once(&asked).chain(rest).copied().collect::<Vec<_>>(), "{case}");
+            }
+        }
+    }
+}
+
 /// Three addresses: a higher revision settles a conflict below it.
 #[test]
 fn a_higher_revision_settles_a_conflict() {

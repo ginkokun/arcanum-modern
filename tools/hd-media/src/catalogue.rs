@@ -164,6 +164,14 @@ fn get(url: &Url, timeout: Duration) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// What asking for a newer catalogue has led to.
+pub enum Answer {
+    /// As from `Origin::known`.
+    Known(Option<Vec<Source>>),
+    /// The project's addresses contradict each other.
+    Conflict,
+}
+
 /// Where the files of one component come from.
 pub struct Origin {
     component: Component,
@@ -210,9 +218,9 @@ impl Origin {
 
     /// Like `known`, after a look for a newer catalogue. `record`: what cannot be
     /// kept is not used, or an older one could be accepted later.
-    pub fn ask(&self, store: &Store, timeout: Duration, record: bool) -> Result<Option<Vec<Source>>> {
+    pub fn ask(&self, store: &Store, timeout: Duration, record: bool) -> Result<Answer> {
         let Some(trust) = &self.trust else {
-            return self.known(store);
+            return Ok(Answer::Known(self.known(store)?));
         };
         let held = trust.held(store);
         if let Held::Unusable(e) = &held {
@@ -236,14 +244,14 @@ impl Origin {
         // stopped by one of them. So nothing is downloaded this time.
         if good.windows(2).any(|pair| pair[0].0[HEAD..] != pair[1].0[HEAD..]) {
             store.log(format!("catalogue: two different catalogues {}", newest.unwrap_or_default()));
-            return Ok(None);
+            return Ok(Answer::Conflict);
         }
         let Some((data, catalogue)) = good.pop() else {
             // Nothing newer is known, so what was in force stays in force.
-            return match held {
-                Held::Nothing if self.fixed.is_empty() => Ok(None),
-                _ => self.known(store),
-            };
+            return Ok(Answer::Known(match held {
+                Held::Nothing if self.fixed.is_empty() => None,
+                _ => self.known(store)?,
+            }));
         };
         if !matches!(&held, Held::Valid(_, old) if old.revision == catalogue.revision) {
             match store.keep_catalogue(&data) {
@@ -252,6 +260,6 @@ impl Origin {
                 Err(e) => store.log(format!("catalogue {}: {e:#}", catalogue.revision)),
             }
         }
-        self.listed(trust, &catalogue)
+        Ok(Answer::Known(self.listed(trust, &catalogue)?))
     }
 }
