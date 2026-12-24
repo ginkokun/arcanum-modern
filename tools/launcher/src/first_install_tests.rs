@@ -518,6 +518,100 @@ fn launcher_completes_but_never_rolls_back() {
     f.complete();
 }
 
+#[test]
+fn sync_error_never_marks_an_installation_as_complete() {
+    let folders = [
+        Some("ArcanumModern"),
+        Some("ArcanumModern/docs"),
+        None,
+        Some(DIR),
+    ];
+    for folder in folders {
+        // The launcher and the installer after a cut, and a run without one.
+        for run in ["launcher", "installer", "first run"] {
+            let f = Fixture::new();
+            let path = folder.map_or(f.root.clone(), |name| f.at(name));
+            let fail = || SYNC_FAILS.set(Some(path.clone()));
+            let error = if run == "first run" {
+                install(&f.root, &f.source, &|label| {
+                    if label == "before-commit" {
+                        fail();
+                    }
+                })
+                .unwrap_err()
+            } else {
+                f.cut("before-commit", 0);
+                fail();
+                recover(&f.root, run == "launcher", &|_| ()).unwrap_err()
+            };
+            SYNC_FAILS.set(None);
+            let error = format!("{error:#}");
+            assert!(error.contains("simulated sync error"), "{run}: {error}");
+            assert!(!f.at(DIR).join("committed").exists(), "{run} {folder:?}");
+            assert_eq!(f.journal().files.len(), PACKAGE.len());
+            for name in PACKAGE {
+                assert!(f.at(name).exists(), "{run} {name}");
+            }
+            assert_eq!(
+                recover(&f.root, run == "launcher", &|_| ()).unwrap(),
+                Recovery::Completed
+            );
+            f.complete();
+        }
+    }
+}
+
+#[test]
+fn commit_needs_every_folder_of_ours_and_no_other() {
+    let f = Fixture::new();
+    f.cut("before-commit", 0);
+    let away = f.root.parent().unwrap().join("away");
+    fs::rename(f.at("ArcanumModern/docs"), &away).unwrap();
+    let j = f.journal();
+    let error = commit(&f.root, &j).unwrap_err().to_string();
+    assert!(error.contains("missing directory"), "{error}");
+    assert!(!f.at(DIR).join("committed").exists());
+    fs::rename(away, f.at("ArcanumModern/docs")).unwrap();
+    f.install().unwrap();
+    f.complete();
+    // A file from before, which the player takes away with its folder.
+    let f = Fixture::new();
+    put(&f.root, NESTED, NESTED.as_bytes());
+    f.cut("before-commit", 0);
+    fs::remove_dir_all(f.at("ArcanumModern/docs")).unwrap();
+    launcher_check(&f.root).unwrap();
+    assert!(!f.at(DIR).exists() && f.at(EXTRA).exists());
+}
+
+#[test]
+fn rollback_accepts_a_missing_folder_but_no_sync_error() {
+    // The folder of a published file is gone, or goes with the rollback.
+    for gone in [true, false] {
+        let f = Fixture::new();
+        f.cut("after-move", 2);
+        if gone {
+            fs::remove_dir_all(f.at("ArcanumModern/docs")).unwrap();
+        }
+        assert!(f.roll_back().is_empty());
+        assert!(!f.at("ArcanumModern").exists());
+        f.install().unwrap();
+        f.complete();
+    }
+    for folder in [Some("ArcanumModern"), None] {
+        let f = Fixture::new();
+        f.cut("after-move", 2);
+        put(&f.root, "ArcanumModern/mine.txt", b"mine");
+        SYNC_FAILS.set(Some(folder.map_or(f.root.clone(), |name| f.at(name))));
+        let result = recover(&f.root, false, &|_| ());
+        SYNC_FAILS.set(None);
+        assert!(format!("{:#}", result.unwrap_err()).contains("simulated sync error"));
+        assert_eq!(f.journal().files.len(), PACKAGE.len());
+        assert!(f.roll_back().is_empty());
+        f.install().unwrap();
+        f.complete_with(&[("ArcanumModern/mine.txt", b"mine")]);
+    }
+}
+
 #[test] // [21], and the same with a target that cannot be read
 fn changed_or_unreadable_file_is_no_completion() {
     for name in PACKAGE {

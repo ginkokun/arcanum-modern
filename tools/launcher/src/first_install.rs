@@ -130,9 +130,18 @@ fn flush(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Lets new names reach the disk. Some drives have no such call for a folder.
-#[cfg(unix)]
+/// Lets new names reach the disk.
 fn sync_dir(path: &Path) -> Result<()> {
+    #[cfg(test)]
+    if SYNC_FAILS.with(|p| p.borrow().as_deref() == Some(path)) {
+        return Err(io::Error::other("simulated sync error")).context("sync");
+    }
+    sync_folder(path)
+}
+
+/// Some drives have no such call for a folder. That is no error.
+#[cfg(unix)]
+fn sync_folder(path: &Path) -> Result<()> {
     match flush(&open_dir(path)?) {
         Err(e) if ![Some(libc::EINVAL), Some(libc::ENOTSUP)].contains(&e.raw_os_error()) => {
             Err(e).with_context(|| path.display().to_string())
@@ -143,7 +152,7 @@ fn sync_dir(path: &Path) -> Result<()> {
 
 /// Windows records moves in order by itself, as in the HD helper.
 #[cfg(windows)]
-fn sync_dir(_: &Path) -> Result<()> {
+fn sync_folder(_: &Path) -> Result<()> {
     Ok(())
 }
 
@@ -216,6 +225,8 @@ fn move_free(from: &Path, to: &Path, expected: u64) -> Result<()> {
 thread_local! {
     static ONLY_REPLACES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DIFFERENT_VOLUME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// The folder whose sync reports an error.
+    static SYNC_FAILS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     static BEFORE_MOVE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
     static LIST_PROCESSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The name of a target and the part of its proof that cannot be read.
@@ -653,24 +664,58 @@ fn finish(root: &Path, step: &dyn Fn(&str)) -> Result<()> {
     sync_dir(root)
 }
 
-/// Lets every move and deletion in the game folder reach the disk.
-fn sync_targets(root: &Path, j: &FirstJournal) -> Result<()> {
-    let folders: BTreeSet<_> = j.files.iter().flat_map(|f| parents(&f.name)).collect();
-    for folder in folders {
+/// The folders of the files that are ours, outer ones first.
+fn owned_folders(j: &FirstJournal) -> BTreeSet<&str> {
+    let owned = j.files.iter().filter(|f| !f.proof.is_empty());
+    owned.flat_map(|f| parents(&f.name)).collect()
+}
+
+/// Marks the installation as complete, but only once every folder with a file
+/// of ours is on the disk. Each must be there, and any error leaves the journal
+/// without the mark.
+fn commit(root: &Path, j: &FirstJournal) -> Result<()> {
+    for folder in owned_folders(j) {
+        sync_dir(&root.join(folder))?;
+    }
+    sync_dir(root)?;
+    let dir = root.join(DIR);
+    let mark = dir.join("committed");
+    let marked = durable_file(&mark, b"committed\n").and_then(|()| sync_dir(&dir));
+    if marked.is_err() {
+        let _ = fs::remove_file(mark);
+    }
+    marked
+}
+
+/// Lets the deletions of a rollback reach the disk before the journal goes. A
+/// folder may be gone by now, or be one that the player closed or replaced and
+/// where nothing was deleted. Any other error keeps the journal.
+fn sync_rollback(root: &Path, j: &FirstJournal, changed: &HashSet<PathBuf>) -> Result<()> {
+    let mut replaced: Vec<PathBuf> = Vec::new();
+    for folder in owned_folders(j) {
         let path = root.join(folder);
-        // A rollback may have removed it, or it is not a folder we can open.
-        if open_dir(&path).is_ok() {
-            sync_dir(&path)?;
+        if replaced.iter().any(|link| path.starts_with(link)) {
+            continue;
+        }
+        let synced = match path.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Ok(meta) if !meta.is_dir() => {
+                replaced.push(path);
+                continue;
+            }
+            Err(e) => Err(e.into()),
+            Ok(_) => sync_dir(&path),
+        };
+        if let Err(e) = synced {
+            let closed = e
+                .downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+            if !closed || changed.contains(&path) {
+                return Err(e);
+            }
         }
     }
     sync_dir(root)
-}
-
-fn commit(root: &Path, j: &FirstJournal) -> Result<()> {
-    sync_targets(root, j)?;
-    let dir = root.join(DIR);
-    durable_file(&dir.join("committed"), b"committed\n")?;
-    sync_dir(&dir)
 }
 
 fn recover(root: &Path, launcher: bool, step: &dyn Fn(&str)) -> Result<Recovery> {
@@ -700,6 +745,7 @@ fn recover(root: &Path, launcher: bool, step: &dyn Fn(&str)) -> Result<Recovery>
     // The launcher would be removing itself.
     ensure!(!launcher, UNFINISHED);
     let mut kept = Vec::new();
+    let mut changed = HashSet::new();
     for file in j.files.iter().rev().filter(|f| !f.proof.is_empty()) {
         match examine(root, file, expected, true) {
             Target::Absent => (),
@@ -716,6 +762,7 @@ fn recover(root: &Path, launcher: bool, step: &dyn Fn(&str)) -> Result<Recovery>
             Target::Ours(open) => {
                 let path = root.join(&file.name);
                 remove_open(open, &path).with_context(|| path.display().to_string())?;
+                changed.insert(path.parent().unwrap().to_owned());
                 step("rollback");
             }
         }
@@ -731,11 +778,11 @@ fn recover(root: &Path, launcher: bool, step: &dyn Fn(&str)) -> Result<Recovery>
             .all(|path| matches!(directory(&path), Ok(true)));
         if plain && fs::read_dir(&path).is_ok_and(|mut list| list.next().is_none()) {
             fs::remove_dir(&path)?;
+            changed.insert(path.parent().unwrap().to_owned());
             step("rollback");
         }
     }
-    // On the disk before the journal goes.
-    sync_targets(root, &j)?;
+    sync_rollback(root, &j, &changed)?;
     finish(root, step)?;
     Ok(Recovery::RolledBack(kept))
 }
@@ -836,7 +883,15 @@ fn install(root: &Path, source: &Path, step: &dyn Fn(&str)) -> Result<()> {
     }
     desktop_fs::private_dir_builder(false).create(root.join(DIR))?;
     step("directory");
-    if let Err(e) = apply(root, source, &package, expected, step) {
+    let applied = apply(root, source, &package, expected, step);
+    if let Ok(j) = &applied {
+        // After an error every file stays with the journal. Trying again at
+        // once could succeed although the first attempt lost something.
+        commit(root, j).context(UNFINISHED)?;
+        step("committed");
+        finish(root, step)?;
+    }
+    if let Err(e) = applied {
         // This run made the directory, so without a journal it only goes.
         let journal = root.join(DIR).join("journal.json");
         let recovered = if metadata(&journal)?.is_some() {
@@ -852,8 +907,6 @@ fn install(root: &Path, source: &Path, step: &dyn Fn(&str)) -> Result<()> {
             }
             Recovery::Nothing => return Err(e),
         }
-    } else {
-        finish(root, step)?;
     }
     step("clean");
     println!("installation verified");
@@ -876,7 +929,7 @@ fn already_installed(root: &Path, m: &Manifest) -> Result<()> {
     Ok(())
 }
 
-/// Everything from the empty staging directory to the commit. No target is
+/// Everything from the empty staging directory to the last move. No target is
 /// touched before the journal is on the disk.
 fn apply(
     root: &Path,
@@ -884,7 +937,7 @@ fn apply(
     package: &Package,
     expected: u64,
     step: &dyn Fn(&str),
-) -> Result<()> {
+) -> Result<FirstJournal> {
     let dir = root.join(DIR);
     durable_file(&dir.join("owner"), OWNER)?;
     sync_dir(&dir)?;
@@ -941,9 +994,7 @@ fn apply(
         step("after-move");
     }
     step("before-commit");
-    commit(root, &j)?;
-    step("committed");
-    Ok(())
+    Ok(j)
 }
 
 /// Takes the names that are free and keeps equal files, which are not ours.

@@ -193,6 +193,8 @@ endfunction()
 rust_test(launcher renaissance-launcher)
 rust_test(uap uap-helper)
 rust_test(hd-media hd-media-helper)
+# Builds the launcher and two released updaters; needs no archive or game.
+python_test(rust tests/test_first_install_legacy.py)
 
 # Additional synthetic checks not covered by the original workflow steps.
 # Preserve their standalone label and leave excluded tests runnable (README.md).
