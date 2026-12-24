@@ -165,6 +165,9 @@ jobs:
           ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/visual_panel/probe[.]c$'
           cmake --build build/linux-x64 --target check-hd-manifest
           python3 tests/hd_slice/manifest.py build/linux-x64/first_party/tig/check-hd-manifest
+          python3 -B tests/hd_slice/json_scan.py
+          cmake --build build/linux-x64 --target check-hd-set
+          python3 -B tests/hd_slice/set.py build/linux-x64/first_party/tig/check-hd-set
           cmake --build build/linux-x64 --target check-hd-provenance
           python3 tests/hd_slice/provenance.py build/linux-x64/first_party/tig/check-hd-provenance
           cmake --build build/linux-x64 --target check-hd-group
