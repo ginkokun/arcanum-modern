@@ -22,6 +22,9 @@ bool hd_json_open(void);
 /* Parses exact bytes, refusing repeated members. *out is a document to release
  * with json_decref, or NULL. Use before hd_json_open, on another thread or
  * during a parse is a programming error: it asserts, and without asserts gives
- * HD_JSON_NO_MEMORY and leaves the allocator alone. */
+ * HD_JSON_NO_MEMORY and leaves the allocator alone.
+ *
+ * The library skips a raw NUL that follows a number or a literal, so a caller
+ * must refuse NUL bytes itself, before this call. */
 HdJsonResult hd_json_parse(json_t** out, const char* json, size_t size);
 #endif
