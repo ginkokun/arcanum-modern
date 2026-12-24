@@ -479,7 +479,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn texture_lock_and_partial_do_not_follow_links() {
+    fn linked_texture_lock_and_partial_are_refused() {
         use std::os::unix::fs::symlink;
         let w=World::new(); let trust=w.trust(&["/texture"],false);
         let outside=w._dir.path().join("outside"); fs::write(&outside,b"do not touch").unwrap();
