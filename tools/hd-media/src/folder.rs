@@ -55,6 +55,30 @@ impl Folder {
         Ok(device)
     }
 
+    /// Texture operations share no mutable files with media. Hold the private
+    /// namespace lock without following a linked lock name.
+    pub(crate) fn texture_lock(&self) -> Result<Option<File>> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            let file = self.texture_partial("lock")?;
+            // SAFETY: the open descriptor remains held for the lock lifetime.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Ok(Some(file));
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::WouldBlock { Ok(None) } else { Err(error.into()) }
+        }
+        #[cfg(windows)]
+        {
+            match self.texture_partial("lock") {
+                Ok(file) => Ok(Some(file)),
+                Err(e) if e.downcast_ref::<io::Error>().is_some_and(|e| e.raw_os_error() == Some(32)) => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+    }
+
     /// Where a file of ours lies aside under this name or a numbered one, and
     /// the first name that nobody uses. Files of others in between stay.
     fn aside(&self, aside: &str, ours: Ours) -> Result<(Option<String>, String)> {

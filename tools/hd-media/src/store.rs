@@ -286,6 +286,11 @@ impl Store {
     }
 
     pub fn lock(&self) -> Result<Option<File>> {
+        if self.component == Component::Textures {
+            self.folder(&self.state)?;
+            self.validate_layout(self.shared_volume()?)?;
+            return self.open_checked(self.state_rel)?.context("texture state")?.texture_lock();
+        }
         self.folder(&self.shared)?;
         platform::lock(&self.shared.join("lock"))
     }
@@ -1336,10 +1341,17 @@ impl Store {
 
     /// Refuses a drive where installing could replace somebody's file.
     pub fn check_drive(&self) -> Result<()> {
-        self.folder(&self.shared)?;
-        let state = Folder::open(&self.root, STATE)?.context("state folder")?;
+        let (probe, relative) = if self.component == Component::Textures {
+            (&self.state, self.state_rel)
+        } else { (&self.shared, STATE) };
+        self.folder(probe)?;
+        let state = Folder::open(&self.root, relative)?.context("state folder")?;
         let volume = state.volume().context(Stop::UnsafeDrive)?;
         self.validate_layout(volume)?;
+        // A private probe is not permission to move files across volumes.
+        if self.component == Component::Textures {
+            ensure!(volume == self.shared_volume()?, Stop::UnsafeDrive);
+        }
         if let Some(probed) = self.moves_are_safe.get() {
             ensure!(volume == probed, Stop::UnsafeDrive);
             return Ok(());
@@ -1351,7 +1363,7 @@ impl Store {
         let create = |name: &str| -> Result<()> {
             #[cfg(test)]
             crate::folder::countdown(&FAIL_CHECK_FILE)?;
-            Ok(private_file(&self.shared.join(name), true)?.write_all(name.as_bytes())?)
+            Ok(private_file(&probe.join(name), true)?.write_all(name.as_bytes())?)
         };
         // Without room for them nothing is moved: a note in their place could be
         // the one that the drive replaces.

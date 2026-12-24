@@ -194,7 +194,9 @@ fn verified(store: &Store, trust: &Trust, refresh: bool, install: bool) -> Resul
             };
             store.texture_write("manifest.json", &bytes)?;
             store.texture_write("set.json", &data)?;
-            return Ok(Answer::Known(Offer { entry, sources, list, cached: false }));
+            // Do not return to a mirror that supplied bad metadata in this run.
+            // A later start can try the signed mirrors again.
+            return Ok(Answer::Known(Offer { entry, sources: vec![source.clone()], list, cached: false }));
         }
         // A confirmed wrong list/set is not merely an offline address: do not
         // hide it behind an old cache on this refresh.
@@ -445,6 +447,87 @@ mod tests {
         assert!(!w.state().join(hash(DATA)).exists()); assert_eq!(w.outside(),outside);
     }
     #[test]
+    fn first_texture_run_has_no_shared_lock_or_probe_and_private_lock_is_exclusive() {
+        let w=World::new(); let trust=w.trust(&["/texture"],false);
+        // This is a new synthetic game folder, not a pre-existing movie state.
+        fs::remove_dir_all(w.game.join("modern-ui/hd-media")).unwrap();
+        assert_eq!(w.exec("status", &["--refresh"],&w.trust(&[],false)),0);
+        assert!(!w.game.join("modern-ui/hd-media").exists());
+        assert!(w.paths().is_empty());
+        assert_eq!(w.exec("status", &["--refresh"],&trust),0);
+        let shared=w.game.join("modern-ui/hd-media");
+        assert_eq!(fs::read_dir(&shared).unwrap().map(|e|e.unwrap().file_name()).collect::<Vec<_>>(),vec!["textures"]);
+        assert!(w.state().join("lock").exists());
+        let outside=w.outside();
+        assert_eq!(w.exec("install", &["--preset","textures"],&trust),0);
+        assert_eq!(w.outside(),outside);
+        assert_eq!(w.exec("cancel", &["--preset","textures"],&trust),0);
+        assert_eq!(w.exec("remove", &["--preset","textures"],&trust),0);
+        assert_eq!(w.outside(),outside);
+        // The two locks are intentionally independent; neither namespace can
+        // write the other's state, and two texture writers still serialize.
+        let media=Store::for_component(&w.game,Component::Movies).unwrap();
+        let media_lock=media.lock().unwrap().unwrap();
+        let outside=w.outside();
+        assert_eq!(w.exec("install", &["--preset","textures"],&trust),0);
+        assert_eq!(w.outside(),outside);
+        let own_lock=w.store().lock().unwrap().unwrap();
+        assert_eq!(w.exec("remove", &["--preset","textures"],&trust),BUSY);
+        assert!(w.state().join(hash(DATA)).exists());
+        drop(own_lock); drop(media_lock);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn texture_lock_and_partial_do_not_follow_links() {
+        use std::os::unix::fs::symlink;
+        let w=World::new(); let trust=w.trust(&["/texture"],false);
+        let outside=w._dir.path().join("outside"); fs::write(&outside,b"do not touch").unwrap();
+        fs::create_dir(w.state()).unwrap(); symlink(&outside,w.state().join("lock")).unwrap();
+        assert_ne!(w.exec("install", &["--preset","textures"],&trust),0);
+        assert_eq!(fs::read(&outside).unwrap(),b"do not touch"); assert!(w.paths().is_empty());
+        fs::remove_file(w.state().join("lock")).unwrap();
+        // Simulate a replaced partial under an existing claim. Neither a link
+        // to an external file nor a hardlinked partial may receive bytes.
+        for hard in [false,true] {
+            let part=w.state().join(format!("{}.part",hash(DATA)));
+            fs::write(w.state().join("partials"),format!("{}\n",hash(DATA))).unwrap();
+            if hard {fs::hard_link(&outside,&part).unwrap();} else {symlink(&outside,&part).unwrap();}
+            assert_ne!(w.exec("install", &["--preset","textures"],&trust),0);
+            assert_eq!(fs::read(&outside).unwrap(),b"do not touch");
+            assert!(!w.state().join(hash(DATA)).exists());
+            fs::remove_file(&part).unwrap();
+        }
+    }
+
+    #[test]
+    fn bad_metadata_mirror_is_not_used_for_parts_in_this_run() {
+        let a=World::new(); let b=World::new();
+        let mut doc=a.doc();
+        doc["textures"]["sources"].as_array_mut().unwrap().push(json!({"base":format!("{}/v1/packs/{RELEASE}/",b.server),"access":"session"}));
+        a.put("/texture",&sign(&doc,TEXTURE_PURPOSE));
+        a.put(&format!("/v1/packs/{RELEASE}/parts/manifest.json"),b"wrong list");
+        let trust=Trust::parse(&serde_json::to_vec(&json!({"format":1,"revision":1,"keys":[hex::encode(key().public_key())],"addresses":[],"texture_addresses":[format!("{}/texture",a.server)],"origins":[a.server,b.server]})).unwrap(),true).unwrap();
+        assert_eq!(a.exec("install", &["--preset","textures"],&trust),0);
+        assert!(a.paths().iter().any(|p|p.contains("/parts/manifest.json")));
+        assert!(a.paths().iter().all(|p|!p.contains(PART)));
+        assert!(b.paths().iter().any(|p|p.contains(PART)));
+        assert_eq!(fs::read(a.state().join(hash(DATA))).unwrap(),DATA);
+    }
+
+    #[test]
+    fn plain_mirror_uses_raw_routes_and_never_asks_for_session() {
+        let w=World::new(); let trust=w.trust(&["/texture"],false);
+        let mut doc=w.doc(); doc["textures"]["sources"][0]["access"]=Value::Null;
+        w.put("/texture",&sign(&doc,TEXTURE_PURPOSE));
+        *w.cut.lock().unwrap()=Some(PART.into());
+        assert_eq!(w.exec("install", &["--preset","textures"],&trust),0);
+        assert!(w.paths().iter().all(|p|!p.contains("/session")));
+        assert!(w.paths().iter().any(|p|p.contains(&format!("/parts/{PART} "))));
+        assert_eq!(fs::read(w.state().join(hash(DATA))).unwrap(),DATA);
+    }
+
+    #[test]
     fn set_download_uses_same_resume_before_parts() {
         let w=World::new(); let trust=w.trust(&["/texture"],false);
         *w.cut.lock().unwrap()=Some("set.json".into());
@@ -561,6 +644,11 @@ mod tests {
         fs::write(w.state().join("manifest.json"),b"bad").unwrap();
         assert!(verified(&store,&trust,false,false).is_err());
         assert!(matches!(verified(&store,&trust,true,false).unwrap(),Answer::Known(_)));
+        let list_path=format!("/v1/packs/{RELEASE}/parts/manifest.json");
+        let list=w.replies.lock().unwrap()[&list_path].clone();
+        w.put(&list_path,b"wrong list");
+        assert!(matches!(verified(&store,&trust,true,false).unwrap(),Answer::Unknown));
+        w.put(&list_path,&list);
         let mut doc=w.doc(); doc["expires"]=json!(1); doc["revision"]=json!(2);
         fs::write(w.state().join("catalogue"),sign(&doc,TEXTURE_PURPOSE)).unwrap();
         assert!(matches!(verified(&store,&trust,false,false).unwrap(),Answer::Unknown));

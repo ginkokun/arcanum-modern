@@ -422,8 +422,9 @@ Verified transfers are kept by transfer SHA-256 in `modern-ui/hd-media/textures/
 with the verified list mapping raw Part IDs to their transfer hashes. Partial
 transfers use `.part`. Cancelling leaves verified complete transfers; removing
 only deletes the helper's recorded transfers. The caches/revision are retained.
-The shared helper lock is still used; texture progress/logs do not overwrite
-media progress/logs. No files are installed into an engine-visible texture store,
+Texture transfers take their own private lock and probe moves in the private
+namespace; the existing four media components keep their shared lock and
+probe. Texture progress/logs do not overwrite media progress/logs. No files are installed into an engine-visible texture store,
 no current-set pointer or activation is created, and no starter/rest policy or
 `set.json` schema is interpreted by T1a. Later stages must supply those gates.
 
