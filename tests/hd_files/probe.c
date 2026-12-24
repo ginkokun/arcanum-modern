@@ -52,6 +52,7 @@ static Uint64 step_started;
 static bool maps_present;
 static SDL_Joystick* joystick;
 static int joystick_held = -1;
+static const char* const states[] = { "off", "running", "done", "failed" };
 
 static SDL_Window* probe_focus(void)
 {
@@ -82,6 +83,8 @@ void probe_maps_progress(ModernMapProgress* progress)
 static void probe_fail(const char* why)
 {
     fprintf(stderr, "step %d (%s): %s\n", step, step < step_count ? steps[step] : "end", why);
+    const ModernHdDownload* download = modern_hd_download_poll();
+    fprintf(stderr, "  movies %s, helper code %d\n", states[download->state], download->code);
     for (int i = 0; i < hd_dialog_state.item_count; i++) {
         HdItem* item = &hd_dialog_state.items[i];
         fprintf(stderr, "  item %d available %d at %.0f,%.0f %.0fx%.0f\n", item->action, item->available,
@@ -98,7 +101,6 @@ static int probe_name(const char* text, const char* const* names, int count)
     return -1;
 }
 
-static const char* const states[] = { "off", "running", "done", "failed" };
 static const char* const screens[] = { "offer", "progress", "manage" };
 
 static int probe_action(const char* text)
@@ -169,7 +171,10 @@ static void probe_expect(const char* text)
         ok = hd_available(d, HD_RETRY) == (*value == '1');
     else if (SDL_strcmp(name, "confirm") == 0)
         ok = d->confirm == (*value == '-' ? -1 : probe_action(value) - HD_PRESET);
-    else if (SDL_strcmp(name, "code") == 0)
+    else if (SDL_strcmp(name, "source") == 0) {
+        static const char* const sources[] = { "none", "offline", "cached", "ready" };
+        ok = (int)d->files.source == probe_name(value, sources, 4);
+    } else if (SDL_strcmp(name, "code") == 0)
         ok = modern_hd_download_poll()->code == SDL_atoi(value);
     else
         probe_fail("unknown field");
@@ -327,9 +332,9 @@ int main(int argc, char** argv)
 #ifdef ARC_HD_SLICE
     world = graphics_hd_preference ? "hd" : "classic";
 #endif
-    printf("{\"proceed\": %s, \"skip_maps\": %d, \"skip_offer\": %d, \"offered\": %d, \"download\": \"%s\", \"world\": \"%s\"}\n",
+    printf("{\"proceed\": %s, \"skip_maps\": %d, \"skip_offer\": %d, \"offered\": %d, \"download\": \"%s\", \"code\": %d, \"world\": \"%s\"}\n",
         proceed ? "true" : "false", skip_map_generation, skip_hd_offer, hd_presets_offered,
-        states[modern_hd_download_poll()->state], world);
+        states[modern_hd_download_poll()->state], modern_hd_download_poll()->code, world);
     modern_hd_download_stop();
     return 0;
 }

@@ -562,8 +562,10 @@ static void hd_refresh(HdDialog* d)
 {
     if (d->task) return;
     d->task_removes = false;
-    /* After a failure only the disk matters, not the source. */
-    d->task = modern_hd_status_start(d->movies_supported && d->screen == HD_MANAGE);
+    /* After a failure only the disk matters, not the source. Asking the source takes the lock a
+     * download needs, so while one runs only the disk is read; hd_poll asks again when it ends. */
+    bool running = modern_hd_download_poll()->state == MODERN_HD_JOB_RUNNING;
+    d->task = modern_hd_status_start(d->movies_supported && d->screen == HD_MANAGE && !running);
     d->retry_at = SDL_GetTicks() + 3000;
 }
 
