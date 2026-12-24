@@ -28,7 +28,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build git python3 binutils unzip xvfb xauth \
-            libpng-dev \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
             libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
       - name: Check offline F1 no-census classifier
@@ -171,6 +170,11 @@ jobs:
           cmake --build build/linux-x64 --target check-hd-provenance
           python3 tests/hd_slice/provenance.py build/linux-x64/first_party/tig/check-hd-provenance
           cmake --build build/linux-x64 --target check-hd-group
+          readelf -d build/linux-x64/first_party/tig/check-hd-group > hd-imports.txt
+          if grep -Eq 'NEEDED.*\[(libpng|libz[.]so)' hd-imports.txt; then
+            cat hd-imports.txt
+            exit 1
+          fi
           python3 tests/hd_slice/group.py build/linux-x64/first_party/tig/check-hd-group
           cmake --build build/linux-x64 --target check-classic-ref
           python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
@@ -261,7 +265,7 @@ jobs:
       - name: Install Linux HD probe dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git python3-dev libpng-dev zlib1g-dev \
+          sudo apt-get install -y build-essential cmake ninja-build git python3-dev zlib1g-dev \
             libx11-dev libxext-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev \
             libasound2-dev libpulse-dev libxss-dev libxtst-dev libxfixes-dev libxkbcommon-dev libudev-dev
       - name: Check synthetic HD fixtures with ASan and UBSan
