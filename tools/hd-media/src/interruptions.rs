@@ -4,6 +4,8 @@
 //!
 //! What must hold afterwards:
 //! - a file the player put there stays, whatever it contains;
+//! - while an update waits for such a file to go, the older movie stays, the
+//!   other movies arrive and the preset is not ready;
 //! - an update never leaves the player without the movie;
 //! - a command that failed leaves the agreement as it was;
 //! - deleting the preset in the end leaves nothing of ours behind.
@@ -29,6 +31,8 @@ enum Command {
     Remove,
     /// Gives up a preset that was never complete, with a movie in place.
     Cancel,
+    /// Back to a list that does not have the movie.
+    Back,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +87,9 @@ impl Game {
         if matches!(command, Command::First | Command::Update) {
             this.publish(NEWER);
         }
+        if command == Command::Back {
+            this.publish_without();
+        }
         fs::copy(this.source.join("manifest.json"), this.state("manifest.json")).unwrap();
         fs::write(this.state("wanted"), "1440 800\n").unwrap();
         this
@@ -109,6 +116,13 @@ impl Game {
         let list = serde_json::to_vec(&manifest).unwrap();
         fs::write(self.source.join("manifest.json"), &list).unwrap();
         list
+    }
+
+    fn publish_without(&self) {
+        let path = self.source.join("manifest.json");
+        let mut list: Manifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        list.files.retain(|i| i.name != "A.bik");
+        fs::write(path, serde_json::to_vec(&list).unwrap()).unwrap();
     }
 
     fn state(&self, name: &str) -> PathBuf {
@@ -142,7 +156,7 @@ impl Game {
 
     fn start(&self, command: Command) -> Option<u8> {
         self.run(match command {
-            Command::First | Command::Update => "install",
+            Command::First | Command::Update | Command::Back => "install",
             Command::Remove => "remove",
             Command::Cancel => "cancel",
         })
@@ -171,18 +185,28 @@ impl Game {
     /// Deletes the preset and finds nothing of ours afterwards.
     fn check_end(&self, theirs: Option<&[u8]>, case: &str) {
         self.check_kept(theirs, case);
+        if let Ok(note) = fs::read_to_string(self.state("unresolved-800-a.bik.json")) {
+            assert!(theirs.is_some(), "{case}");
+            let store = self.store();
+            assert!(store.presets(store.cached().as_ref())[0].needed > 0, "ready: {case}");
+            let aside = fs::read(self.state("800-a.bik.updating")).ok();
+            let had = note.split_once("\"older\"").unwrap().1.contains(&sha(OLDER));
+            // Only a removal, here a stopped one, may have deleted it.
+            let removing = had && aside.is_none() && case.contains("remove");
+            assert!(removing || aside.as_deref() == had.then_some(OLDER), "{case}");
+        }
         assert_eq!(self.run("remove"), Some(0), "{case}");
         self.check_kept(theirs, case);
         assert_eq!(self.movie().exists(), theirs.is_some(), "left: {case}");
         // Installing drops the other preset, which this source does not list.
         let wanted = self.store().wanted();
-        let installed = case.contains("install") || case.contains("First") || case.contains("Update");
+        let installed = ["install", "First", "Update", "Back"].iter().any(|x| case.contains(x));
         assert!(wanted == ["1440"] || (installed && wanted.is_empty()), "{case}: {wanted:?}");
         let installed = fs::read_to_string(self.state("installed.json")).unwrap();
         assert!(!installed.contains("800"), "{case}: {installed}");
         for entry in fs::read_dir(self.state("")).unwrap().flatten() {
             let name = entry.file_name().into_string().unwrap();
-            let left = [".part", ".updating", ".removing", ".removed", "pending"];
+            let left = [".part", ".updating", ".removing", ".removed", "pending", "unresolved"];
             assert!(!left.iter().any(|x| name.contains(x)), "{case}: {name}");
         }
     }
@@ -192,6 +216,9 @@ impl Game {
             let now = fs::read(self.movie()).ok();
             let now = now.as_deref();
             assert!(now == Some(NEWER) || (now == Some(OLDER) && next != "install"), "{case}");
+        }
+        if player == Player::Nothing && command == Command::Back && next == "install" {
+            assert!(!self.movie().exists(), "{case}");
         }
     }
 }
@@ -353,7 +380,7 @@ fn fail_everywhere(command: Command, (failure, player): (Failure, Player)) {
                 failure.set(None);
                 if code != Some(0) {
                     let now = fs::read(game.state("wanted")).unwrap();
-                    let installs = matches!(command, Command::First | Command::Update);
+                    let installs = matches!(command, Command::First | Command::Update | Command::Back);
                     let still = installs && game.store().wanted().contains(&"800");
                     assert!(now == agreed || still, "agreement: {case}");
                 }
@@ -410,7 +437,8 @@ fn race_everywhere(command: Command, (data, deleted): (&'static [u8], bool)) {
                 game.check_end(theirs, &case);
                 reached
             });
-            assert!(raced || deleted, "{command:?} left no empty place");
+            // Going back takes one movie away and moves nothing after that.
+            assert!(raced || deleted || command == Command::Back, "{command:?} left no empty place");
         }
     }
 }
@@ -418,7 +446,7 @@ fn race_everywhere(command: Command, (data, deleted): (&'static [u8], bool)) {
 #[test]
 fn stopped_after_one_failed_note() {
     let player = [Player::Nothing, Player::Puts(NEWER), Player::Puts(OLDER)];
-    for command in [Command::First, Command::Update, Command::Remove, Command::Cancel] {
+    for command in [Command::First, Command::Update, Command::Remove, Command::Cancel, Command::Back] {
         each(&player, stop_after_one_failed_note, command);
     }
 }
@@ -470,4 +498,5 @@ interruptions! {
     update: Update;
     remove: Remove;
     cancel: Cancel;
+    back: Back;
 }

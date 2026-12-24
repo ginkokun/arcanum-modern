@@ -58,6 +58,7 @@ stay.
 | `hd-movies/*.bik` | The player's own replacements; never changed or removed |
 | `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 (legacy state) |
 | `hd-media/pending-<preset>.json` | The change in progress; not yet proof that a movie is the helper's |
+| `hd-media/unresolved-<preset>-<name>.json` | A change that waits until the player has moved an unknown file out of the movie's place |
 | `hd-media/<preset>-<name>.<sha256>.removed` | Says that this movie of the helper is given up; empty or with the movie's content |
 | `hd-media/wanted` | Presets agreed to and not finished |
 | `hd-media/complete` | Presets that were complete once; `cancel` keeps their movies |
@@ -67,9 +68,29 @@ stay.
 | `hd-media/helper.log` | Outcomes and errors, limited to two 64 KiB files |
 | `hd-media/{portraits,slides,worldmap}/` | Independently owned state for each picture component: the same manifest, installed, wanted, complete, partials, pending notes, part and removal files, never movie state |
 
-A file is enabled only after its size and SHA-256 match. Files in a preset
+A movie preset is received and checked completely before any of its movies is put
+in place; pictures are enabled one by one. The one exception is a preset that holds the same movie under two names:
+the second is received after the first is in place. The session service must not
+list such a preset; the helper refuses it.
+
+A file is enabled only after its size and SHA-256 match. They are checked once
+more right before the move, under the private `.part` name that the game does not
+read, and again after the move, before the movie is recorded as installed. The
+file stays open in between: Windows moves that very file, and nobody can write,
+move or delete it until it is recorded. macOS and Linux move it by name and then
+compare the file that arrived with the open one. If it was changed, it goes back;
+if another file came along, that one is kept as `<sha256>.part.unknown`. The
+earlier movie returns, the run ends with exit 1, and the next one goes on. This is
+for accidents, not against a program of the same user that wants to interfere, and
+it does not guard a recorded movie against later changes by its owner.
+Files in a preset
 folder that the helper did not install, or that were edited later, are kept and
 count as installed; delete such a file to download the original again.
+
+After an install a movie preset is exactly what its list says: a movie of the helper
+that the list no longer has is deleted once all listed ones are in place, so
+going back to an earlier list also undoes what the later one added. Until then
+`needed` is at least 1.
 
 The installed picture folders have no preset subfolder and also hold the
 player's own files. Removing a preset deletes only what the helper installed.
@@ -97,9 +118,24 @@ and `remove` deletes it.
 A movie belongs to the helper only after it was moved into place. Before the
 move, `pending-<preset>.json` notes the identity of the file itself, not only its
 content. After an interruption the movie is accepted only if it is that very
-file. Anything else in its place, also an identical copy, is the player's and is
-kept. If a drive gives a moved file a new identity, a movie interrupted at that
-moment is kept as well and has to be deleted by hand.
+file with the listed content. That very file with other content was changed on the
+way: it goes back to the state folder and the earlier movie returns. An identical
+copy of the new movie, or any file that came while the helper's own were still in
+their places, is the player's and is kept.
+
+If an update has taken the earlier movie aside, or the new movie has left the state
+folder without being recorded, and an unknown file is in the place, nobody can tell
+whose it is. The helper then leaves that file and the earlier movie alone and notes
+it in `unresolved-<preset>-<name>.json`. Only this movie waits: the others and other
+presets are installed, and `cancel` works. The preset is not ready, `install` ends
+with exit 1, and `helper.log` and `status` (`unresolved` in JSON) name the file. The
+game may play that file. Move it away, and the next `install` brings the earlier or
+the new movie; or `remove` the preset, which deletes the earlier movie and leaves
+the unknown file. This also applies to a drive that gives a moved file a new
+identity, if its content is not the listed one.
+
+While any such note exists, the preset is not ready, even if the present list no
+longer has that movie or the whole preset, and an agreement to it stays. `removable` includes earlier movies that lie aside.
 
 After that a movie is recognized by its content, so that the game folder can be
 moved or copied. A movie the helper installed, deleted by the player and copied
@@ -219,6 +255,23 @@ Changing a list requires a new immutable base/pin and build. Keep the existing
 movie base and pin for the legacy helper; do not put picture presets in it.
 No list or media is published by this code change. The future signed catalogue
 is a separate change.
+
+A source with `"access": "session"` is the project's delivery service. Its base
+ends in the version, `https://example.org/v1/packs/VERSION/`. The helper asks
+`session` once with an empty `POST`, then gets the list as `parts/manifest.json`
+and a movie as `parts/800-a0021.bik`, the preset and the name in lower case, with
+the session in the `Authorization` header. It renews a session only when the
+service answers `session_expired`. When the answer is `rate_limited`, an install
+waits as long as `Retry-After` says, at most twice and at most 60 seconds in all
+for one request (the session, the list or one part); a longer wait ends the run,
+and `status` never waits. There is no common limit for a whole install: each later
+request has its own minute. Any other refusal ends this run without another
+source, and the next start asks again. That includes redirects, which are not
+followed, every other status that is not a session or a part, with or without a
+readable reason, and an unusable session. The one exception is 416 for the rest
+of a partial file, which is then received from the start. A broken connection, or
+a part with the wrong length or range, is retried as with any other source.
+For trials: `session+http://127.0.0.1:8000/v1/packs/1/`.
 
 For a disposable local trial, pass an absolute component base or localhost URL
 using `--source`. The existing movie-only environment override also works:

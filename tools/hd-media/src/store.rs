@@ -1,5 +1,5 @@
 //! Installed presets, resumable partial files and the record of what is ours.
-use crate::folder::{volume_of_file, Folder};
+use crate::folder::{volume_of_file, Folder, Incoming};
 use crate::manifest::{self, Component, Item, Manifest};
 use crate::platform;
 use crate::source::Source;
@@ -7,6 +7,7 @@ use anyhow::{bail, ensure, Context, Result};
 use renaissance_desktop::desktop_fs::{private_dir_builder, private_file};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ pub enum Stop {
     Network(String),
     /// Files cannot be moved here without the risk of replacing another one.
     UnsafeDrive,
+    /// These movies wait until the player has moved another file away.
+    Unresolved(String),
 }
 
 impl std::fmt::Display for Stop {
@@ -36,6 +39,7 @@ impl std::fmt::Display for Stop {
             Stop::NoSpace { missing } => write!(f, "not enough disk space: {missing} bytes short"),
             Stop::Checksum(name) => write!(f, "checksum mismatch: {name}"),
             Stop::Network(why) => write!(f, "download failed: {why}"),
+            Stop::Unresolved(what) => write!(f, "{what}"),
             Stop::UnsafeDrive => write!(
                 f,
                 "this drive cannot move a file without the risk of replacing another one; nothing was changed"
@@ -48,8 +52,13 @@ impl std::error::Error for Stop {}
 /// Waits until the disk has it. Tests stop the helper thousands of times, but
 /// never the computer, so they do not wait.
 pub fn flush(file: &File) -> io::Result<()> {
-    if cfg!(test) {
-        return Ok(());
+    #[cfg(test)]
+    {
+        // Once in a while the tests should do what the helper does.
+        static REAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !REAL.get_or_init(|| std::env::var_os("HD_MEDIA_TEST_FLUSH").is_some()) {
+            return Ok(());
+        }
     }
     file.sync_all()
 }
@@ -69,6 +78,10 @@ fn has(sha: &str) -> impl Fn(&mut File) -> Result<bool> + '_ {
 /// Named after the movie, since two movies may have the same content.
 fn slot(item: &Item, stage: &str) -> String {
     format!("{}-{}.{stage}", item.preset, item.name.to_ascii_lowercase())
+}
+/// The note of a move that only the player can end, one per movie.
+fn unresolved(item: &Item) -> String {
+    format!("unresolved-{}.json", slot(item, "").trim_end_matches('.'))
 }
 const UPDATING: &str = "updating";
 const REMOVING: &str = "removing";
@@ -143,6 +156,8 @@ pub struct Preset {
     pub removable: u64,
     /// The part of it that cancelling an unfinished download gives back.
     pub received: u64,
+    /// The part of `received` that is in place as movies.
+    movies: u64,
 }
 
 fn hash(file: &mut File) -> Result<String> {
@@ -526,10 +541,67 @@ impl Store {
     }
 
     fn pending(&self, preset: &str) -> Option<Pending> {
-        let data = fs::read(self.state.join(format!("pending-{preset}.json"))).ok()?;
-        let pending: Pending = serde_json::from_slice(&data).ok()?;
-        let sound = pending.place().is_some_and(|item| item.preset == preset);
-        sound.then_some(pending)
+        self.note(&format!("pending-{preset}.json")).filter(|p| p.place().is_some_and(|item| item.preset == preset))
+    }
+
+    fn note(&self, name: &str) -> Option<Pending> {
+        let pending: Pending = serde_json::from_slice(&fs::read(self.state.join(name)).ok()?).ok()?;
+        pending.place().is_some().then_some(pending)
+    }
+
+    /// The movies of this preset whose place holds an unknown file.
+    fn parked(&self, preset: &str) -> Vec<Pending> {
+        let names = fs::read_dir(&self.state).into_iter().flatten().flatten();
+        let mut names: Vec<_> = names
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| name.starts_with(&format!("unresolved-{preset}-")) && name.ends_with(".json"))
+            .collect();
+        names.sort();
+        let notes = names.iter().filter_map(|name| {
+            self.note(name).filter(|p| p.place().is_some_and(|i| i.preset == preset && unresolved(i) == **name))
+        });
+        notes.collect()
+    }
+
+    /// The helper leaves this movie's place alone until the player has.
+    fn blocked(&self, item: &Item) -> bool {
+        self.note(&unresolved(item)).is_some_and(|p| p.place().is_some_and(|i| i.same_place(item)))
+    }
+
+    fn unpark(&self, item: &Item) -> Result<()> {
+        self.step();
+        fs::remove_file(self.state.join(unresolved(item))).context("unresolved note")
+    }
+
+    /// What holds this preset up, for the log and the status.
+    pub fn problems(&self, preset: &str) -> Vec<String> {
+        let parked = self.parked(preset);
+        let places = parked.iter().filter_map(Pending::place);
+        places
+            .map(|i| format!("{}/{}: another file is in its place; move it away to go on: {}", i.preset, i.name, self.target(i).display()))
+            .collect()
+    }
+
+    /// Every note of a move that has not ended.
+    fn notes(&self, preset: &str) -> Vec<Pending> {
+        self.pending(preset).into_iter().chain(self.parked(preset)).collect()
+    }
+
+    pub fn unfinished(&self, preset: &str) -> bool {
+        !self.notes(preset).is_empty()
+    }
+
+    /// Older movies that wait for their deletion after an update is recorded.
+    fn leftover(&self, preset: &str, installed: &Manifest) -> u64 {
+        let older = self.notes(preset).into_iter().filter_map(|p| p.older);
+        let older = older.filter(|i| !installed.files.contains(i));
+        older.map(|i| if self.lies_aside(&i) { i.bytes } else { 0 }).sum()
+    }
+
+    fn lies_aside(&self, item: &Item) -> bool {
+        [UPDATING, REMOVING].iter().any(|stage| {
+            fs::metadata(self.state.join(slot(item, stage))).is_ok_and(|m| m.len() == item.bytes)
+        })
     }
 
     fn begin(&self, preset: &str, pending: &Pending) -> Result<()> {
@@ -680,8 +752,19 @@ impl Store {
         self.write("wanted", presets.join(" ") + "\n")
     }
 
+    /// A move of ours into this place has not ended. Whatever is there now has
+    /// not been checked, or is not known.
+    fn unsettled(&self, item: &Item, installed: &Manifest) -> bool {
+        let newer = self.pending(&item.preset).and_then(|p| p.newer);
+        self.blocked(item)
+            || newer.is_some_and(|(newer, _)| newer.same_place(item) && !installed.files.contains(&newer))
+    }
+
     /// The file is in place, either ours at this version or the player's own.
     fn settled(&self, item: &Item, installed: &Manifest) -> bool {
+        if self.unsettled(item, installed) {
+            return false;
+        }
         let Ok(meta) = fs::symlink_metadata(self.target(item)) else {
             return false;
         };
@@ -691,12 +774,31 @@ impl Store {
         }
     }
 
-    fn needed(&self, item: &Item, installed: &Manifest) -> u64 {
-        if self.settled(item, installed) {
-            return 0;
-        }
-        // A complete partial still has to be checked and moved.
-        item.bytes.saturating_sub(self.partial_bytes(item)).max(1)
+    /// Bytes still to receive. A partial file serves one movie only, and none
+    /// if it is in `gone`.
+    fn needed<'a>(
+        &self,
+        items: impl Iterator<Item = &'a Item>,
+        installed: &Manifest,
+        gone: &BTreeSet<&str>,
+    ) -> u64 {
+        let mut used = gone.clone();
+        let open = items.filter(|i| !self.settled(i, installed));
+        open.map(|item| {
+            if self.unsettled(item, installed) && fs::symlink_metadata(self.target(item)).is_ok() {
+                return 1; // Probably here already; the next start decides.
+            }
+            let had = if used.insert(&item.sha256) { self.partial_bytes(item) } else { 0 };
+            // A complete partial still has to be checked and moved.
+            item.bytes.saturating_sub(had).max(1)
+        })
+        .sum()
+    }
+
+    /// Size of the partial files of these movies, each file once.
+    fn partials<'a>(&self, items: impl Iterator<Item = &'a Item>) -> u64 {
+        let mut seen = BTreeSet::new();
+        items.filter(|i| seen.insert(&i.sha256)).map(|i| self.partial_bytes(i)).sum()
     }
 
     fn partial_bytes(&self, item: &Item) -> u64 {
@@ -713,27 +815,33 @@ impl Store {
             .iter().copied()
             .map(|name| {
                 let list = manifest.unwrap_or(&installed);
-                let partial: u64 = list.of(name).map(|i| self.partial_bytes(i)).sum();
+                let partial = self.partials(list.of(name));
                 // An edited file is the player's; its size usually tells.
                 let ours: u64 = installed
                     .of(name)
-                    .filter(|i| {
-                        // A deletion that was interrupted still has to finish.
-                        let aside = |stage| self.state.join(slot(i, stage));
-                        [self.target(i), aside(UPDATING), aside(REMOVING)]
-                            .iter()
-                            .any(|p| fs::metadata(p).is_ok_and(|m| m.len() == i.bytes))
-                    })
+                    // A deletion that was interrupted still has to finish.
+                    .filter(|i| self.lies_aside(i) || fs::metadata(self.target(i)).is_ok_and(|m| m.len() == i.bytes))
                     .map(|i| i.bytes)
                     .sum();
+                let ours = ours + self.leftover(name, &installed);
                 let kept = completed.iter().any(|p| p == name);
+                let movies = if kept { 0 } else { ours };
+                // Already taken off what another preset needs, so giving this
+                // one up for that one gains nothing.
+                let elsewhere = |i: &&Item| list.files.iter().any(|o| o.preset != name && o.sha256 == i.sha256);
+                let shared = self.partials(list.of(name).filter(elsewhere));
+                // Nothing to receive, but not finished either.
+                let extra = manifest::movies(name) && !self.unlisted(list, name, &installed).is_empty();
+                // A move that has not ended may be of a movie the list has lost.
+                let extra = (extra && list.of(name).next().is_some()) || self.unfinished(name);
                 Preset {
                     name,
                     files: list.of(name).count(),
                     bytes: list.of(name).map(|i| i.bytes).sum(),
-                    needed: list.of(name).map(|i| self.needed(i, &installed)).sum(),
+                    needed: self.needed(list.of(name), &installed, &BTreeSet::new()).max(u64::from(extra)),
                     removable: ours + partial,
-                    received: partial + if kept { 0 } else { ours },
+                    received: partial - shared + movies,
+                    movies,
                 }
             })
             .collect()
@@ -742,13 +850,18 @@ impl Store {
     pub fn install(&self, sources: &[Source], manifest: &Manifest, preset: &str) -> Result<()> {
         ensure!(self.component.includes(preset), "foreign install preset");
         self.component.check(manifest)?;
-        let items: Vec<_> = manifest.of(preset).collect();
+        let mut items: Vec<_> = manifest.of(preset).collect();
         ensure!(!items.is_empty(), "preset {preset} is not available");
         self.folder(&self.shared)?;
         self.validate_volumes()?;
         self.folder(&self.state)?;
         self.folder(&self.root.join(manifest::folder(preset)))?;
         self.validate_volumes()?;
+        // The caller goes on after a failure, so that other presets are served.
+        if self.unfinished(preset) {
+            self.settle(preset)?;
+        }
+        items.retain(|i| !self.blocked(i));
         let mut installed = self.installed();
         // Settle whose files these are before asking for space or a download.
         for item in &items {
@@ -757,13 +870,39 @@ impl Store {
             }
         }
         let total: u64 = items.iter().map(|i| i.bytes).sum();
-        let needed: u64 = items.iter().map(|i| self.needed(i, &installed)).sum();
+        let needed = self.needed(items.iter().copied(), &installed, &BTreeSet::new());
         let free = self.free()?;
         fits(needed, free)?;
+        // Pictures are put in place one by one, each as soon as it is good.
+        let whole = manifest::movies(preset);
+        // Receive the whole preset before any of it replaces a movie. Each round
+        // checks every file again, as it or the player's movies may have changed
+        // during the downloads, until one round has nothing left to receive.
+        let mut ready = items.clone();
+        for round in 0.. {
+            if !whole {
+                break;
+            }
+            let (mut before, mut received) = (0, false);
+            ready.clear();
+            for item in &items {
+                if !self.settled(item, &installed) {
+                    received |= self.fetch(sources, item, before, total)?;
+                    ready.push(item);
+                }
+                before += item.bytes;
+                if round == 0 {
+                    self.progress("download", preset, before, total);
+                }
+            }
+            if !received {
+                break;
+            }
+        }
         let mut before = 0;
-        for item in items {
+        for item in ready {
             if !self.settled(item, &installed) {
-                self.fetch(sources, item, before, total)?;
+                self.fetch(sources, item, if whole { total - item.bytes } else { before }, total)?;
                 #[cfg(test)]
                 if let Some(change) = self.after_fetch.take() {
                     change();
@@ -771,14 +910,27 @@ impl Store {
                 self.place(item, &mut installed)?;
             }
             before += item.bytes;
-            self.progress("download", preset, before, total);
+            if !whole {
+                self.progress("download", preset, before, total);
+            }
         }
         // Also of a movie whose place the player has filled meanwhile.
-        self.drop_partials(|sha| manifest.of(preset).any(|i| i.sha256 == sha))?;
+        items.retain(|i| !self.blocked(i));
+        self.drop_partials(|sha| items.iter().any(|i| i.sha256 == sha))?;
+        if whole {
+            // Removed while the others were put in place: the next run gets it.
+            let gone = items.iter().find(|i| !self.settled(i, &installed));
+            ensure!(gone.is_none(), "removed during the installation: {gone:?}");
+            self.drop_unlisted(manifest, preset, &mut installed)?;
+        }
+        let problems = self.problems(preset);
+        ensure!(problems.is_empty(), Stop::Unresolved(problems.join("; ")));
         self.complete(preset, true)
     }
 
-    fn fetch(&self, sources: &[Source], item: &Item, before: u64, total: u64) -> Result<()> {
+    /// True when something had to be received, false when the partial file was
+    /// already complete and good.
+    fn fetch(&self, sources: &[Source], item: &Item, before: u64, total: u64) -> Result<bool> {
         let mut last = Stop::Network("no source".into());
         for source in sources {
             let mut failures = 0;
@@ -787,7 +939,7 @@ impl Store {
                 self.claim(item)?;
                 let had = fs::metadata(self.partial(item)).map_or(0, |m| m.len());
                 match self.attempt(source, item, before, total) {
-                    Ok(true) => return Ok(()),
+                    Ok(true) => return Ok(had < item.bytes),
                     Ok(false) => {
                         // Bytes kept from an earlier run may be the bad ones.
                         self.drop_partials(|sha| sha == item.sha256)?;
@@ -903,6 +1055,9 @@ impl Store {
     fn place(&self, item: &Item, installed: &mut Manifest) -> Result<()> {
         self.settle(&item.preset)?;
         *installed = self.installed();
+        if self.blocked(item) {
+            return Ok(());
+        }
         if !self.replaceable(item, installed)? {
             return self.drop_partials(|sha| sha == item.sha256);
         }
@@ -920,25 +1075,39 @@ impl Store {
             installed.files.retain(|i| !i.same_place(item));
             self.record(installed)?;
         }
+        // The download was closed since its check. Under this name the game
+        // does not see it, so nothing has moved yet if it is wrong now. That is
+        // no fault of the source, so the agreement stays. It is held open from
+        // here on until it is recorded.
         let part = format!("{}.part", item.sha256);
+        let incoming = state.incoming(&part, &has(&item.sha256))?;
+        let mut incoming = incoming.with_context(|| format!("changed since its download: {}", item.name))?;
         let pending = Pending {
-            newer: Some((item.clone(), state.proof(&part)?)),
+            newer: Some((item.clone(), incoming.proof.clone())),
             older: older.clone(),
         };
         self.begin(&item.preset, &pending)?;
-        let moved = self.exchange(item, older.as_ref(), &state, &folder, &part);
+        let moved = self.exchange(item, older.as_ref(), &state, &folder, &mut incoming);
         if let Err(e) = moved {
+            drop(incoming); // Windows moves it back only when nobody has it open.
             // Puts the older movie back, or leaves the place to who took it.
             if let Err(e) = self.settle(&item.preset) {
                 self.log(format!("settle {}: {e:#}", item.name));
             }
+            *installed = self.installed();
+            if self.blocked(item) {
+                // The other movies do not have to wait for this one.
+                self.log(format!("{}: {e:#}", item.name));
+                return Ok(());
+            }
             return Err(e);
         }
-        // Published by this very move, so no proof is needed: some drives
-        // number a moved file anew.
+        // Checked in its place by this very move, so no proof is needed: some
+        // drives number a moved file anew.
         installed.files.retain(|i| !i.same_place(item));
         installed.files.push(item.clone());
         self.record(installed)?;
+        drop(incoming);
         if let Some(older) = &older {
             self.clear_slots(&state, older)?;
         }
@@ -953,14 +1122,16 @@ impl Store {
         older: Option<&Item>,
         state: &Folder,
         folder: &Folder,
-        part: &str,
+        incoming: &mut Incoming,
     ) -> Result<()> {
         if let Some(older) = older {
             self.step();
             folder.take(&item.name, state, &slot(item, UPDATING), &has(&older.sha256))?;
         }
         self.step();
-        folder.receive(state, part, &item.name)?;
+        let part = format!("{}.part", item.sha256);
+        let ours = folder.receive_ours(state, &part, &item.name, incoming, &|| self.step(), &has(&item.sha256))?;
+        ensure!(ours, "changed while it was being moved: {}", item.name);
         folder.sync();
         state.sync();
         Ok(())
@@ -979,7 +1150,8 @@ impl Store {
         };
         ensure!(self.component.includes(preset), "foreign pending preset");
         let pending = self.pending(preset);
-        let needs_moves = pending.is_some() || self.installed().of(preset).any(waits);
+        let parked = self.parked(preset);
+        let needs_moves = pending.is_some() || !parked.is_empty() || self.installed().of(preset).any(waits);
         if needs_moves {
             self.check_drive()?;
             self.require_probed(&state)?;
@@ -993,8 +1165,17 @@ impl Store {
         // First what the note describes, since the steps below write new ones
         // and it can be all that leads to a file of ours.
         if let Some(pending) = pending {
-            self.settle_pending(&state, folder.as_ref(), &pending)?;
+            if !self.settle_pending(&state, folder.as_ref(), &pending)? {
+                // Makes room for the notes of the other movies.
+                let item = pending.place().context("note")?;
+                self.write(&unresolved(item), serde_json::to_vec_pretty(&pending)?)?;
+            }
             self.finish(preset)?;
+        }
+        for note in parked {
+            if self.settle_pending(&state, folder.as_ref(), &note)? {
+                self.unpark(note.place().context("note")?)?;
+            }
         }
         self.settle_removed(&state, preset)?;
         // Without its folder, a movie that lies aside has to wait.
@@ -1002,7 +1183,7 @@ impl Store {
             return Ok(());
         };
         let mut installed = self.installed();
-        let items: Vec<_> = installed.of(preset).filter(|i| waits(i)).cloned().collect();
+        let items: Vec<_> = installed.of(preset).filter(|i| waits(i) && !self.blocked(i)).cloned().collect();
         for item in items {
             for aside in [UPDATING, REMOVING].map(|stage| slot(&item, stage)) {
                 if !state.has_aside(&aside, &has(&item.sha256))? {
@@ -1023,9 +1204,19 @@ impl Store {
         Ok(())
     }
 
-    fn settle_pending(&self, state: &Folder, folder: Option<&Folder>, pending: &Pending) -> Result<()> {
+    /// Ends the move that this note describes. False when only the player can.
+    fn settle_pending(&self, state: &Folder, folder: Option<&Folder>, pending: &Pending) -> Result<bool> {
         let mut installed = self.installed();
-        if let (Some(folder), Some((item, proof))) = (folder, &pending.newer) {
+        if let Some((item, proof)) = &pending.newer {
+            let older = pending.older.as_ref().filter(|older| installed.files.contains(older));
+            let waiting = match older {
+                Some(older) => state.has_aside(&slot(older, UPDATING), &has(&older.sha256))?,
+                None => false,
+            };
+            let Some(folder) = folder else {
+                // The older movie has no place to return to yet.
+                return Ok(!waiting);
+            };
             let ours = folder.is(&item.name, proof, &has(&item.sha256))?;
             let recorded = installed.files.contains(item);
             if ours && !recorded {
@@ -1035,10 +1226,25 @@ impl Store {
             } else if !ours && recorded && folder.used(&item.name)? {
                 installed.files.retain(|i| i != item);
                 self.record(&installed)?;
+            } else if !ours && !recorded {
+                if folder.used(&item.name)? && !self.settle_arrival(state, folder, pending, waiting)? {
+                    return Ok(false);
+                }
+                if let Some(older) = older.filter(|_| waiting) {
+                    if folder.used(&item.name)? {
+                        // The player's own copy of the new movie.
+                        self.disown(state, older, &mut installed)?;
+                    } else {
+                        self.step();
+                        folder.put_back(&older.name, state, &slot(older, UPDATING), &has(&older.sha256))?;
+                        folder.sync();
+                        state.sync();
+                    }
+                }
             }
         }
         let Some(older) = &pending.older else {
-            return Ok(());
+            return Ok(true);
         };
         if !installed.files.contains(older) {
             // Replaced, deleted, or its place was taken: it is not needed.
@@ -1048,18 +1254,45 @@ impl Store {
             self.step();
             state.forget(&mark(older))?;
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// Something is in the place that a movie was moving to, and it is not that
+    /// movie. If it is the very file we moved, it was changed on the way and
+    /// goes, so that the older movie can return. A good copy is the player's,
+    /// and so is any file if none of ours has left its place for it. Otherwise
+    /// nobody can tell: everything stays as it is.
+    fn settle_arrival(&self, state: &Folder, folder: &Folder, pending: &Pending, waiting: bool) -> Result<bool> {
+        let (item, proof) = pending.newer.as_ref().context("note")?;
+        let part = format!("{}.part", item.sha256);
+        let any = |_: &mut File| Ok(true);
+        if folder.is(&item.name, proof, &any)? {
+            self.step();
+            folder.send_back(&item.name, proof, state, &part)?;
+            folder.sync();
+            state.sync();
+            return Ok(true);
+        }
+        if folder.incoming(&item.name, &has(&item.sha256))?.is_some() {
+            return Ok(true);
+        }
+        if waiting {
+            return Ok(false);
+        }
+        let older = |file: &mut File| Ok(pending.older.is_some() && Some(hash(file)?) == pending.older.as_ref().map(|i| i.sha256.clone()));
+        Ok(state.is(&part, proof, &any)? || folder.incoming(&item.name, &older)?.is_some())
     }
 
     /// Stops before anything is given up if `preset` would still not fit.
     pub fn check_replacement(&self, manifest: &Manifest, preset: &str, old: &[&str]) -> Result<()> {
         let presets = self.presets(Some(manifest));
-        let needed = presets.iter().filter(|p| p.name == preset);
-        let freed = presets.iter().filter(|p| old.contains(&p.name));
-        fits(
-            needed.map(|p| p.needed).sum(),
-            self.free()? + freed.map(|p| p.received).sum::<u64>(),
-        )
+        // Giving up the old presets deletes their partial files, also one that
+        // the new preset could have used.
+        let given_up = || manifest.files.iter().filter(|i| old.contains(&i.preset.as_str()));
+        let gone = given_up().map(|i| i.sha256.as_str()).collect();
+        let needed = self.needed(manifest.of(preset), &self.installed(), &gone);
+        let movies: u64 = presets.iter().filter(|p| old.contains(&p.name)).map(|p| p.movies).sum();
+        fits(needed, self.free()? + movies + self.partials(given_up()))
     }
 
     /// Refuses a drive where installing could replace somebody's file.
@@ -1134,6 +1367,53 @@ impl Store {
         self.want(&wanted)
     }
 
+    /// Deletes these movies of ours where they are unchanged and gives them up.
+    fn take_out(&self, items: Vec<Item>, installed: &mut Manifest, folder: Option<&Folder>, state: &Folder) -> Result<u64> {
+        let mut freed = 0;
+        for item in items {
+            let taken = if let Some(folder) = folder.filter(|_| !self.blocked(&item)) {
+                self.step();
+                let aside = slot(&item, REMOVING);
+                let taken = folder.take(&item.name, state, &aside, &has(&item.sha256))?;
+                folder.sync();
+                taken.is_some()
+            } else {
+                // Left aside when the preset folder itself is gone, or when an
+                // unknown file has the place, which stays.
+                true
+            };
+            if !taken {
+                installed.files.retain(|i| *i != item);
+            } else if self.disown(state, &item, installed)? {
+                freed += item.bytes;
+            }
+        }
+        Ok(freed)
+    }
+
+    /// Our movies of this preset that the list does not have.
+    fn unlisted(&self, manifest: &Manifest, preset: &str, installed: &Manifest) -> Vec<Item> {
+        installed.of(preset).filter(|i| manifest.index(i).is_none() && !self.blocked(i)).cloned().collect()
+    }
+
+    /// Going back to an earlier list must also undo what the later one added.
+    fn drop_unlisted(&self, manifest: &Manifest, preset: &str, installed: &mut Manifest) -> Result<()> {
+        if self.unlisted(manifest, preset, installed).is_empty() {
+            return Ok(());
+        }
+        self.settle(preset)?;
+        *installed = self.installed();
+        let folder = self.open_checked(&manifest::folder(preset))?.context("preset folder")?;
+        let state = self.open_checked(self.state_rel)?.context("state folder")?;
+        self.check_drive()?;
+        self.require_probed(&state)?;
+        self.require_probed(&folder)?;
+        let items = self.unlisted(manifest, preset, installed);
+        self.take_out(items, installed, Some(&folder), &state)?;
+        self.record(installed)?;
+        self.settle(preset)
+    }
+
     /// Deletes our unchanged files of a preset and returns the bytes freed.
     ///
     /// The agreement goes last: if this fails, it is still in force. No note has
@@ -1150,9 +1430,9 @@ impl Store {
         };
         let folder = self.open_checked(&manifest::folder(preset))?;
         let state = self.open_checked(self.state_rel)?.context("state folder")?;
+        let leftover = self.leftover(preset, &self.installed());
         self.settle(preset)?;
         let mut installed = self.installed();
-        let mut freed = 0;
         let items: Vec<_> = installed.of(preset).cloned().collect();
         if !items.is_empty() {
             self.check_drive()?;
@@ -1164,23 +1444,7 @@ impl Store {
                 self.require_probed(movies)?;
             }
         }
-        for item in items {
-            let taken = if let Some(folder) = &folder {
-                self.step();
-                let aside = slot(&item, REMOVING);
-                let taken = folder.take(&item.name, &state, &aside, &has(&item.sha256))?;
-                folder.sync();
-                taken.is_some()
-            } else {
-                // Left aside when the preset folder itself is gone.
-                true
-            };
-            if !taken {
-                installed.files.retain(|i| *i != item);
-            } else if self.disown(&state, &item, &mut installed)? {
-                freed += item.bytes;
-            }
-        }
+        let freed = self.take_out(items, &mut installed, folder.as_ref(), &state)?;
         if let Some(manifest) = self.cached() {
             let of_preset = |sha: &str| manifest.of(preset).any(|i| i.sha256 == sha);
             self.drop_partials(of_preset)?;
@@ -1191,10 +1455,17 @@ impl Store {
             let _ = movies.remove_empty(preset);
         }
         self.record(&installed)?;
+        // Nothing of ours waits for these places any more.
+        for note in self.parked(preset) {
+            if let Some(older) = note.older.as_ref().filter(|i| !self.disowned(i)) {
+                self.clear_slots(&state, older)?;
+            }
+            self.unpark(note.place().context("note")?)?;
+        }
         self.settle(preset)?;
         self.complete(preset, false)?;
         self.unwant(preset)?;
-        Ok(freed)
+        Ok(freed + leftover)
     }
 
     /// Drops our partial files that no listed movie refers to any more.

@@ -128,7 +128,9 @@ impl Args {
 
 fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Component, cache_required: bool) -> Result<Option<(Vec<u8>, Manifest)>> {
     for source in sources {
-        match source.manifest(Duration::from_secs(timeout), component) {
+        // Movies are asked from every source, so the list must suit them all.
+        let list = source.manifest(Duration::from_secs(timeout), component);
+        match list.and_then(|l| sources.iter().try_for_each(|s| s.suits(&l.1)).map(|()| l)) {
             Ok((data, manifest)) => {
                 if let Err(e) = store.cache(&data) {
                     store.log(format!("manifest cache: {e:#}"));
@@ -140,7 +142,12 @@ fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Co
                 }
                 return Ok(Some((data, manifest)));
             }
-            Err(e) => store.log(format!("source: {e:#}")),
+            Err(e) => {
+                store.log(format!("source: {e:#}"));
+                if e.is::<Stop>() {
+                    return Ok(None);
+                }
+            }
         }
     }
     Ok(None)
@@ -168,6 +175,7 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
     };
     let manifest = fresh.map(|(_, manifest)| manifest).or_else(|| store.cached());
     let presets = store.presets(manifest.as_ref());
+    let problems: Vec<_> = args.component.presets().iter().flat_map(|p| store.problems(p)).collect();
     let (free, maps, wanted) = (store.free()?, store.map_bytes(), store.wanted());
     if args.json {
         let presets: Vec<_> = presets
@@ -178,10 +186,15 @@ fn status(store: &Store, sources: &[Source], args: &Args) -> Result<String> {
                     "received": p.received})
             })
             .collect();
-        let value = serde_json::json!({"source": source, "free": free, "maps": maps,
+        let mut value = serde_json::json!({"source": source, "free": free, "maps": maps,
             "wanted": wanted, "presets": presets});
+        if !problems.is_empty() {
+            value["unresolved"] = problems.into();
+        }
         return Ok(serde_json::to_string_pretty(&value)? + "\n");
     }
+    // The game reads the other output line by line.
+    problems.iter().for_each(|p| eprintln!("{p}"));
     let mut text = format!("source {source}\nfree {free}\nmaps {maps}\n");
     for name in wanted {
         text += &format!("wanted {name}\n");
@@ -200,16 +213,16 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     // The newest request goes first; it is the one for the current screen.
     wanted.retain(|p| !args.presets.contains(p));
     wanted.splice(0..0, args.presets.iter().copied());
-    if wanted.is_empty() {
+    // What was begun is ended also without an agreement or a listed preset.
+    let unfinished = || args.component.presets().iter().any(|p| store.unfinished(p));
+    if wanted.is_empty() && !unfinished() {
         return Ok(0);
     }
-    if sources.is_empty() {
-        store.log("no source is configured");
-        return Ok(UNAVAILABLE);
+    if !sources.is_empty() {
+        // Before anything is agreed to, given up or downloaded.
+        store.check_drive()?;
+        store.want(&wanted)?;
     }
-    // Before anything is agreed to, given up or downloaded.
-    store.check_drive()?;
-    store.want(&wanted)?;
     // Before the source is asked, so that the movie is back without one too.
     for preset in args.component.presets().iter().copied() {
         if let Err(e) = store.settle(preset) {
@@ -218,6 +231,14 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
             }
             store.log(format!("settle {preset}: {e:#}"));
         }
+        store.problems(preset).into_iter().for_each(|p| store.log(p));
+    }
+    if sources.is_empty() {
+        store.log("no source is configured");
+        return Ok(UNAVAILABLE);
+    }
+    if wanted.is_empty() {
+        return Ok(if unfinished() { FAILED } else { 0 });
     }
     store.progress("check", "-", 0, 0);
     let Some((manifest_bytes, manifest)) = fetch_manifest(store, sources, 15, args.component, true)? else {
@@ -246,19 +267,24 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
     store.verify_cached_bytes(&manifest_bytes)?;
     store.tidy(&manifest)?;
     let mut code = 0;
+    // Agreed to, but only the player can let them go on.
+    let mut held = Vec::new();
     // A preset the list no longer has must not hold up the others.
     wanted.retain(|p| {
         let listed = manifest.of(p).next().is_some();
         if !listed {
             store.log(format!("preset {p} is not available"));
-            if args.presets.contains(p) {
+            if store.unfinished(p) {
+                held.push(*p);
+            }
+            if args.presets.contains(p) || held.contains(p) {
                 code = FAILED;
             }
         }
         listed
     });
     store.verify_cached_bytes(&manifest_bytes)?;
-    store.want(&wanted)?;
+    store.want(&[&wanted[..], &held].concat())?;
     while let Some(preset) = wanted.first().copied() {
         store.verify_cached_bytes(&manifest_bytes)?;
         let result = store.install(sources, &manifest, preset);
@@ -266,14 +292,21 @@ fn install(store: &Store, sources: &[Source], args: &Args) -> Result<u8> {
         // start would download it once more.
         let damaged = match result {
             Err(e) if exit_code(&e) == CHECKSUM => Some(e),
+            Err(e) if matches!(e.downcast_ref(), Some(Stop::Unresolved(_))) => {
+                store.log(format!("install {preset}: {e:#}"));
+                held.push(preset);
+                Some(e)
+            }
             other => {
                 other?;
                 None
             }
         };
         wanted.retain(|p| *p != preset);
-        store.want(&wanted)?;
-        if let Some(e) = damaged {
+        store.want(&[&wanted[..], &held].concat())?;
+        if held.contains(&preset) {
+            code = FAILED;
+        } else if let Some(e) = damaged {
             store.log(format!("install {preset}: {e:#}"));
             code = CHECKSUM;
         } else {
@@ -290,6 +323,7 @@ fn exit_code(error: &anyhow::Error) -> u8 {
         Some(Stop::Checksum(_)) => CHECKSUM,
         Some(Stop::Network(_)) => UNAVAILABLE,
         Some(Stop::UnsafeDrive) => UNSAFE_DRIVE,
+        Some(Stop::Unresolved(_)) => FAILED,
         None if error.chain().any(|e| e.downcast_ref().is_some_and(store::is_full)) => NO_SPACE,
         None => FAILED,
     }
@@ -329,6 +363,7 @@ pub fn run(args: &Args) -> Result<u8> {
             };
             store.log(format!("{} {preset} {freed}", args.command));
             println!("{} {preset} {freed}", args.command);
+            store.problems(preset).into_iter().for_each(|p| store.log(p));
         }
         return Ok(0);
     }
