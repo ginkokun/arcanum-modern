@@ -101,7 +101,7 @@ pub fn loopback(url: &Url) -> bool {
     }
 }
 
-fn base_url(text: &str) -> Result<Url> {
+pub(crate) fn base_url(text: &str) -> Result<Url> {
     let mut url = Url::parse(text)?;
     ensure!(
         url.query().is_none() && url.fragment().is_none() && url.username().is_empty(),
@@ -163,6 +163,7 @@ impl List {
             Component::Portraits => &self.components.portraits,
             Component::Slides => &self.components.slides,
             Component::Worldmap => &self.components.worldmap,
+            Component::Textures => bail!("textures have a separate signed catalogue"),
         };
         mirrors(entries, trust)
     }
@@ -403,7 +404,46 @@ impl Source {
         Ok(())
     }
 
+    pub(crate) fn texture_list(&self, timeout: Duration) -> Result<Vec<u8>> {
+        let mut data = Vec::new();
+        self.texture_get(MANIFEST, 0, None, timeout)?.reader.take(MANIFEST_LIMIT + 1).read_to_end(&mut data)?;
+        ensure!(data.len() as u64 <= MANIFEST_LIMIT, Stop::Checksum("texture list too large".into()));
+        Ok(data)
+    }
+
+    pub(crate) fn texture_get(&self, name: &str, offset: u64, item: Option<&Item>, timeout: Duration) -> Result<Body> {
+        ensure!(digest(name) || matches!(name, "set.json" | MANIFEST), "invalid texture transfer name");
+        match self {
+            Source::Service { base, token, .. } => service(base, token, name, offset, item, timeout),
+            Source::Server { base, .. } => {
+                let a = agent(base, 0, timeout);
+                let address = base.join("parts/")?.join(name)?;
+                let mut request = a.get(address.as_str());
+                let etag = item.map(|i| format!("\"sha256-{}\"", i.sha256));
+                if offset > 0 {
+                    request = request.set("Range", &format!("bytes={offset}-"));
+                    if let Some(etag) = &etag { request = request.set("If-Range", etag); }
+                }
+                let response = request.call()?;
+                if response.status() == 206 {
+                    ensure!(offset > 0 && etag.as_deref() == response.header("ETag"), "the rest is of another file");
+                    let whole = item.map(|i| format!("bytes {offset}-{}/{}", i.bytes - 1, i.bytes));
+                    ensure!(whole.as_deref() == response.header("Content-Range"), "unexpected range");
+                }
+                if let Some(item) = item {
+                    let rest = item.bytes - if response.status() == 206 { offset } else { 0 };
+                    ensure!(response.header("Content-Length").and_then(|n| n.parse().ok()) == Some(rest), "unexpected length");
+                }
+                body(response, offset)
+            }
+            Source::Folder(_) => bail!("textures need a signed source"),
+        }
+    }
+
     pub fn open(&self, item: &Item, offset: u64) -> Result<Body> {
+        if item.preset == "textures" {
+            return self.texture_get(&item.name, offset, Some(item), Duration::from_secs(30));
+        }
         self.get(
             &format!("{}/{}", item.preset, item.name),
             offset,

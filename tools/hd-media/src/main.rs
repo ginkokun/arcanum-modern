@@ -9,6 +9,7 @@ mod manifest;
 mod platform;
 mod source;
 mod store;
+mod textures;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -46,7 +47,7 @@ Commands:
   remove             delete the files this helper installed for a preset
 
 Options:
-  --component NAME   movies (default), portraits, slides, worldmap
+  --component NAME   movies (default), portraits, slides, worldmap, textures
   --preset NAME      a preset of the selected component; repeat for several
   --movies-only      legacy alias for default movie install/cancel
   --instead          install: then cancel the other unfinished movie sizes
@@ -96,7 +97,8 @@ impl Args {
             match flag.as_str() {
                 "--game" => result.game = Some(value()?.into()),
                 "--preset" => {
-                    let preset = manifest::preset(&value()?)?;
+                    let name = value()?;
+                    let preset = if name == "textures" { "textures" } else { manifest::preset(&name)? };
                     if !result.presets.contains(&preset) {
                         result.presets.push(preset);
                     }
@@ -126,6 +128,7 @@ impl Args {
         ensure!(!result.instead || result.component == Component::Movies, "--instead is for movies only");
         ensure!(!result.movies_only || (result.component == Component::Movies
             && matches!(result.command.as_str(), "install" | "cancel")), "--movies-only is for movie install/cancel");
+        ensure!(result.component != Component::Textures || result.source.is_none(), "textures need a signed catalogue");
         Ok(Some(result))
     }
 }
@@ -365,6 +368,9 @@ fn exit_code(error: &anyhow::Error) -> u8 {
 pub fn run(args: &Args) -> Result<u8> {
     let mut store = store::context(args.game.as_deref().context("--game is required")?, args.component)?;
     store.assume_free = args.assume_free;
+    if args.component == Component::Textures {
+        return textures::run(args, &store, &catalogue::Trust::compiled()?);
+    }
     let chosen = args
         .source
         .clone()

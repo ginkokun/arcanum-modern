@@ -1,0 +1,579 @@
+//! T1a: the separately signed texture transfer catalogue. The set is opaque;
+//! schema, part ordering/starter marks and activation belong to later gates.
+use crate::catalogue::{self, Trust};
+use crate::manifest::{digest, Item, Manifest, MANIFEST_LIMIT};
+use crate::source::{self, Source};
+use crate::store::{Stop, Store};
+use crate::{Args, BUSY, UNAVAILABLE};
+use anyhow::{bail, ensure, Context, Result};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::sync::Arc;
+use std::time::Duration;
+
+const SET_LIMIT: u64 = 16 << 20;
+const FILE_LIMIT: u64 = 8 << 30;
+const TIMEOUT: Duration = Duration::from_secs(4);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Catalogue {
+    format: u32,
+    revision: u64,
+    expires: u64,
+    textures: Option<Entry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    release: String,
+    list_sha256: String,
+    set_sha256: String,
+    sources: Vec<Mirror>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mirror {
+    base: String,
+    access: Option<String>,
+}
+
+fn matches_hash(data: &[u8], sha: &str) -> bool {
+    hex::encode(Sha256::digest(data)) == sha
+}
+
+impl Entry {
+    fn sources(&self, trust: &Trust) -> Result<Vec<Source>> {
+        ensure!(self.release.starts_with("textures-") && self.release.len() <= 64
+            && self.release.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-')),
+            "invalid texture release name");
+        ensure!(digest(&self.list_sha256) && digest(&self.set_sha256), "invalid texture digests");
+        ensure!(!self.sources.is_empty(), "texture sources are empty");
+        self.sources.iter().map(|mirror| {
+            let base = source::base_url(&mirror.base)?;
+            ensure!(base.password().is_none(), "a source is a plain base address");
+            trust.approve(&base)?;
+            let pin = Some(self.list_sha256.clone());
+            match mirror.access.as_deref() {
+                Some("session") => {
+                    ensure!(base.path().trim_end_matches('/').rsplit('/').next() == Some(&self.release), "session base is for another release");
+                    Ok(Source::Service { base, pin, token: Arc::default() })
+                }
+                None => Ok(Source::Server { base, pin, redirects: 0 }),
+                Some(other) => bail!("unknown access: {other:?}"),
+            }
+        }).collect()
+    }
+
+    fn list(&self, data: &[u8]) -> Result<Manifest> {
+        ensure!(data.len() as u64 <= MANIFEST_LIMIT && matches_hash(data, &self.list_sha256), "texture list checksum mismatch");
+        // Do not widen the existing media parser or its file-name rules.
+        let manifest: Manifest = serde_json::from_slice(data)?;
+        ensure!(manifest.format == 1 && !manifest.files.is_empty(), "unsupported texture list");
+        let mut seen = BTreeSet::new();
+        let mut sum = 0u64;
+        for item in &manifest.files {
+            ensure!(item.preset == "textures" && (item.name == "set.json" || digest(&item.name)), "invalid texture transfer name or preset");
+            ensure!((1..=FILE_LIMIT).contains(&item.bytes) && digest(&item.sha256), "invalid texture transfer size or digest");
+            ensure!(seen.insert(&item.name), "duplicate texture transfer name");
+            sum = sum.checked_add(item.bytes).context("texture list size overflow")?;
+        }
+        self.set(&manifest)?;
+        Ok(manifest)
+    }
+
+    fn set<'a>(&self, list: &'a Manifest) -> Result<&'a Item> {
+        let row = list.files.iter().find(|f| f.name == "set.json").context("set.json not listed")?;
+        ensure!(row.sha256 == self.set_sha256 && row.bytes <= SET_LIMIT, "invalid set.json row");
+        Ok(row)
+    }
+
+    fn check_set(&self, data: &[u8], row: &Item) -> Result<()> {
+        ensure!(data.len() as u64 == row.bytes && matches_hash(data, &self.set_sha256), Stop::Checksum("texture set".into()));
+        Ok(())
+    }
+}
+
+fn open(trust: &Trust, data: &[u8]) -> Result<Catalogue> {
+    let body = trust.texture_bytes(data)?;
+    // Option by itself would also accept absent `textures`. The field is required.
+    let value: serde_json::Value = serde_json::from_slice(body)?;
+    ensure!(value.get("textures").is_some(), "texture answer is missing");
+    let doc: Catalogue = serde_json::from_slice(body)?;
+    ensure!(doc.format == 1 && doc.revision > 0, "unsupported texture catalogue");
+    if let Some(entry) = &doc.textures {
+        entry.sources(trust)?;
+        let mirrors = value["textures"]["sources"].as_array().context("texture sources")?;
+        ensure!(mirrors.iter().all(|m| m.get("access").is_some()), "texture access is missing");
+    }
+    Ok(doc)
+}
+
+struct Offer {
+    entry: Entry,
+    sources: Vec<Source>,
+    list: Manifest,
+    cached: bool,
+}
+
+enum Answer {
+    None,
+    Unknown,
+    Known(Offer),
+}
+
+/// Pick the newest valid signed document. A conflict at its revision (including
+/// with the held bytes) is not known. Expired held bytes still prevent rollback.
+fn catalogue(trust: &Trust, store: &Store, refresh: bool) -> Result<Option<Catalogue>> {
+    let held = store.texture_read("catalogue", catalogue::LIMIT).ok().flatten()
+        .and_then(|bytes| open(trust, &bytes).ok().map(|doc| (bytes, doc)));
+    if !refresh { return Ok(held.map(|(_, doc)| doc)); }
+    let mut candidates: Vec<(Vec<u8>, Catalogue)> = std::thread::scope(|scope| {
+        let asks: Vec<_> = trust.texture_addresses.iter().map(|url| scope.spawn(move || catalogue::get(url, TIMEOUT))).collect();
+        asks.into_iter().filter_map(|ask| ask.join().ok()?.ok()).filter_map(|bytes| open(trust, &bytes).ok().map(|doc| (bytes, doc))).collect()
+    });
+    let held_revision = held.as_ref().map_or(0, |(_, doc)| doc.revision);
+    // A lower revision cannot displace the held one, even if it is not expired.
+    candidates.retain(|(_, doc)| doc.revision >= held_revision && doc.expires > catalogue::now());
+    if let Some((bytes, doc)) = held {
+        candidates.push((bytes, doc));
+    }
+    let Some(newest) = candidates.iter().map(|(_, doc)| doc.revision).max() else { return Ok(None); };
+    candidates.retain(|(_, doc)| doc.revision == newest);
+    ensure!(!candidates.windows(2).any(|p| p[0].0[129..] != p[1].0[129..]), "conflicting texture catalogue revision {newest}");
+    let (bytes, doc) = candidates.pop().unwrap();
+    // Never use a fresh offer that could not be kept; an older revision could
+    // otherwise become acceptable after restart.
+    if store.texture_read("catalogue", catalogue::LIMIT).ok().flatten().as_deref() != Some(&bytes) {
+        store.texture_write("catalogue", &bytes)?;
+    }
+    Ok(Some(doc))
+}
+
+fn read_set(source: &Source, entry: &Entry, row: &Item) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    source.texture_get("set.json", 0, Some(row), TIMEOUT)?.reader.take(row.bytes + 1).read_to_end(&mut data)?;
+    entry.check_set(&data, row)?;
+    Ok(data)
+}
+
+fn verified(store: &Store, trust: &Trust, refresh: bool, install: bool) -> Result<Answer> {
+    if trust.texture_addresses.is_empty() { return Ok(Answer::None); }
+    let Some(doc) = catalogue(trust, store, refresh)? else { return Ok(Answer::Unknown); };
+    if doc.expires <= catalogue::now() { return Ok(Answer::Unknown); }
+    let Some(entry) = doc.textures else { return Ok(Answer::None); };
+    let sources = entry.sources(trust)?;
+    if refresh {
+        let mut bad = false;
+        for source in &sources {
+            let bytes = match source.texture_list(TIMEOUT) {
+                Ok(bytes) => bytes,
+                Err(e) if matches!(e.downcast_ref::<Stop>(), Some(Stop::Checksum(_))) => { bad = true; continue; }
+                Err(e) if e.downcast_ref::<Stop>().is_some() => return Err(e),
+                Err(_) => continue,
+            };
+            let list = match entry.list(&bytes) { Ok(list) => list, Err(_) => { bad = true; continue; } };
+            let row = entry.set(&list)?;
+            let data = match if install {
+                // The verified cached set is enough offline; otherwise use the
+                // very same resumable transfer path as the part files.
+                match store.texture_read("set.json", SET_LIMIT).ok().flatten() {
+                    Some(data) if entry.check_set(&data, row).is_ok() => Ok(data),
+                    _ => store.texture_fetch_set(source, row),
+                }
+            } else { read_set(source, &entry, row) } {
+                Ok(data) => data,
+                Err(e) if matches!(e.downcast_ref::<Stop>(), Some(Stop::Checksum(_))) => { bad = true; continue; }
+                Err(e) if e.downcast_ref::<Stop>().is_some() => return Err(e),
+                Err(e) if e.downcast_ref::<ureq::Error>().is_some() || e.downcast_ref::<std::io::Error>().is_some() => continue,
+                Err(_) => { bad = true; continue; }
+            };
+            store.texture_write("manifest.json", &bytes)?;
+            store.texture_write("set.json", &data)?;
+            return Ok(Answer::Known(Offer { entry, sources, list, cached: false }));
+        }
+        // A confirmed wrong list/set is not merely an offline address: do not
+        // hide it behind an old cache on this refresh.
+        if bad { return Ok(Answer::Unknown); }
+    }
+    let Some(bytes) = store.texture_read("manifest.json", MANIFEST_LIMIT)? else { return Ok(Answer::Unknown); };
+    let list = entry.list(&bytes)?;
+    let Some(data) = store.texture_read("set.json", SET_LIMIT)? else { return Ok(Answer::Unknown); };
+    entry.check_set(&data, entry.set(&list)?)?;
+    Ok(Answer::Known(Offer { entry, sources, list, cached: true }))
+}
+
+fn report(store: &Store, answer: &Answer, json: bool) -> Result<String> {
+    let status = match answer { Answer::None => "none", Answer::Unknown => "cannot be said", Answer::Known(_) => "known" };
+    let mut data = serde_json::json!({"source": status});
+    if let Answer::Known(offer) = answer {
+        let parts = offer.list.files.iter().filter(|i| i.name != "set.json");
+        let (mut bytes, mut received, mut files) = (0u64, 0u64, 0usize);
+        for item in parts {
+            bytes += item.bytes;
+            received += store.texture_received(item)?;
+            files += 1;
+        }
+        let free = store.free()?;
+        data = serde_json::json!({"source": status, "cached": offer.cached, "release": offer.entry.release,
+            "set_sha256": offer.entry.set_sha256, "bytes": bytes, "files": files, "received": received,
+            "free": free, "missing": (bytes - received).saturating_sub(free), "install_space": "unknown"});
+    }
+    if json { return Ok(serde_json::to_string_pretty(&data)? + "\n"); }
+    Ok(data.as_object().unwrap().iter().map(|(key, value)| {
+        format!("{key} {}\n", value.as_str().map_or_else(|| value.to_string(), str::to_owned))
+    }).collect())
+}
+
+pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
+    // No address means none, even if an old texture cache exists; no network or
+    // state creation just to answer the question.
+    if args.command == "status" && trust.texture_addresses.is_empty() {
+        print!("{}", report(store, &Answer::None, args.json)?);
+        return Ok(0);
+    }
+    let _lock = match store.lock() {
+        Ok(Some(lock)) => lock,
+        Ok(None) if args.command != "status" => return Ok(BUSY),
+        Err(e) if args.command != "status" => return Err(e),
+        _ => { print!("{}", report(store, &Answer::Unknown, args.json)?); return Ok(0); }
+    };
+    if let Err(e) = store.validate_namespace().and_then(|_| store.validate_volumes()) {
+        if args.command != "status" { return Err(e); }
+        store.log(format!("texture state: {e:#}"));
+        print!("{}", report(store, &Answer::Unknown, args.json)?);
+        return Ok(0);
+    }
+    if matches!(args.command.as_str(), "cancel" | "remove") {
+        store.texture_cancel(args.command == "remove")?;
+        return Ok(0);
+    }
+    if args.command == "install" && args.presets.is_empty() && store.wanted().is_empty() { return Ok(0); }
+    let answer = match verified(store, trust, args.refresh || args.command == "install", args.command == "install") {
+        Ok(answer) => answer,
+        Err(e) => {
+            if args.command == "install" && matches!(e.downcast_ref::<Stop>(), Some(Stop::NoSpace { .. } | Stop::UnsafeDrive)) { return Err(e); }
+            store.log(format!("textures: {e:#}")); Answer::Unknown
+        }
+    };
+    if args.command == "status" {
+        // Do not publish partial numeric status if integrity/free-space checks fail.
+        print!("{}", report(store, &answer, args.json).unwrap_or(report(store, &Answer::Unknown, args.json)?));
+        return Ok(0);
+    }
+    let Answer::Known(offer) = answer else { return Ok(UNAVAILABLE); };
+    if args.presets.is_empty() && store.wanted().is_empty() { return Ok(0); }
+    store.prepare()?;
+    store.check_drive()?;
+    store.want(&["textures"])?;
+    let parts: Vec<_> = offer.list.files.iter().filter(|i| i.name != "set.json").collect();
+    let total: u64 = parts.iter().map(|i| i.bytes).sum();
+    let needed = parts.iter().try_fold(0u64, |sum, i| Ok::<_, anyhow::Error>(sum + i.bytes - store.texture_received(i)?))?;
+    let free = store.free()?;
+    if needed > free { bail!(Stop::NoSpace { missing: needed - free }); }
+    // A cached known status is useful offline but cannot authorize any new
+    // download after a refused refresh. Each install re-hashes list and set.
+    let mut before = 0;
+    for item in parts {
+        if !store.texture_complete(item)? {
+            store.fetch(&offer.sources, item, before, total)?;
+            store.texture_finish(item)?;
+        }
+        before += item.bytes;
+    }
+    store.want(&[])?;
+    println!("downloaded textures");
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::Component;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use serde_json::{json, Value};
+    use std::{collections::BTreeMap, fs, io::{BufRead, BufReader, Write}, net::TcpListener, path::{Path, PathBuf}, sync::Mutex};
+
+    const TEXTURE_PURPOSE: &[u8] = b"Arcanum Renaissance HD texture catalogue\n";
+    const RELEASE: &str = "textures-2026.12.24-1";
+    const EXPIRES: u64 = 4_102_444_800;
+    const PART: &str = "11b0c7a857e674a633fe5696d2fc806b3eaa97868c9cdf6c7b6d5f458fa13fbc";
+    const DATA: &[u8] = b"synthetic transfer a\n";
+    const SET: &[u8] = b"opaque set, not interpreted yet\n";
+
+    fn hash(data: &[u8]) -> String { hex::encode(Sha256::digest(data)) }
+    fn key() -> Ed25519KeyPair { Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap() }
+    fn sign(value: &Value, purpose: &[u8]) -> Vec<u8> {
+        let data = serde_json::to_vec(value).unwrap();
+        let signature = key().sign(&[purpose, &data].concat());
+        [hex::encode(signature).as_bytes(), b"\n", &data].concat()
+    }
+    type Contents = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+    struct World {
+        _dir: tempfile::TempDir,
+        game: PathBuf,
+        server: String,
+        replies: Contents,
+        requests: Arc<Mutex<Vec<Vec<String>>>>,
+        cut: Arc<Mutex<Option<String>>>,
+        offline: Arc<Mutex<bool>>,
+    }
+    impl World {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let game = dir.path().join("game");
+            let state = game.join("modern-ui/hd-media");
+            fs::create_dir_all(&state).unwrap();
+            for name in ["lock", "catalogue", "progress", "helper.log"] { fs::write(state.join(name), b"media sentinel").unwrap(); }
+            for component in ["portraits", "slides", "worldmap"] {
+                fs::create_dir(state.join(component)).unwrap();
+                fs::write(state.join(component).join("sentinel"), b"media sentinel").unwrap();
+            }
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let world = Self { _dir: dir, game, server: format!("http://{}", listener.local_addr().unwrap()),
+                replies: Arc::default(), requests: Arc::default(), cut: Arc::default(), offline: Arc::default() };
+            let (replies, requests, cut, offline) = (world.replies.clone(), world.requests.clone(), world.cut.clone(), world.offline.clone());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let mut stream = stream.unwrap();
+                    let lines: Vec<String> = BufReader::new(stream.try_clone().unwrap()).lines()
+                        .map_while(|line| line.ok().filter(|l| !l.is_empty())).collect();
+                    if lines.is_empty() { continue; }
+                    let path = lines[0].split(' ').nth(1).unwrap().to_owned();
+                    requests.lock().unwrap().push(lines.clone());
+                    if *offline.lock().unwrap() { continue; }
+                    let reply = replies.lock().unwrap().get(&path).cloned();
+                    let Some(data) = reply else { let _ = write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); continue; };
+                    let etag = format!("\"sha256-{}\"", hash(&data));
+                    let range = lines.iter().find_map(|l| l.to_ascii_lowercase().strip_prefix("range: bytes=").and_then(|v| v.strip_suffix('-')).and_then(|n| n.parse::<usize>().ok()));
+                    if let Some(offset) = range {
+                        assert!(lines.iter().any(|l| l.to_ascii_lowercase() == format!("if-range: {etag}")));
+                        let _ = write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nETag: {}\r\nConnection: close\r\n\r\n", data.len()-offset, offset, data.len()-1, data.len(), etag);
+                        let _ = stream.write_all(&data[offset..]);
+                    } else {
+                        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: {}\r\nConnection: close\r\n\r\n", data.len(), etag);
+                        let mut cut = cut.lock().unwrap();
+                        let end = if cut.as_ref().is_some_and(|suffix| path.ends_with(suffix)) { *cut = None; 7 } else { data.len() };
+                        let _ = stream.write_all(&data[..end]);
+                    }
+                }
+            });
+            world.put(&format!("/v1/packs/{RELEASE}/session"), format!("{{\"version\":\"{RELEASE}\",\"token\":\"t\"}}").as_bytes());
+            world.put(&format!("/v1/packs/{RELEASE}/parts/{PART}"), DATA);
+            world.put(&format!("/v1/packs/{RELEASE}/parts/set.json"), SET);
+            let list = serde_json::to_vec(&json!({"format":1,"files":[
+                {"preset":"textures","name":PART,"bytes":DATA.len(),"sha256":hash(DATA)},
+                {"preset":"textures","name":"set.json","bytes":SET.len(),"sha256":hash(SET)}]})).unwrap();
+            world.put(&format!("/v1/packs/{RELEASE}/parts/manifest.json"), &list);
+            world.put("/texture", &sign(&world.doc(), TEXTURE_PURPOSE));
+            world
+        }
+        fn put(&self, path: &str, data: &[u8]) { self.replies.lock().unwrap().insert(path.into(), data.to_vec()); }
+        fn trust(&self, addresses: &[&str], media: bool) -> Trust {
+            let addresses: Vec<_> = addresses.iter().map(|p| format!("{}{p}", self.server)).collect();
+            let media_addresses: Vec<_> = if media { vec![format!("{}/media", self.server)] } else { vec![] };
+            let keys: Vec<_> = if addresses.is_empty() && media_addresses.is_empty() { vec![] } else { vec![hex::encode(key().public_key())] };
+            Trust::parse(&serde_json::to_vec(&json!({"format":1,"revision":1,"keys":keys,"addresses":media_addresses,"texture_addresses":addresses,"origins":[self.server]})).unwrap(), true).unwrap()
+        }
+        fn entry(&self) -> Value {
+            let list = self.replies.lock().unwrap()[&format!("/v1/packs/{RELEASE}/parts/manifest.json")].clone();
+            json!({"release":RELEASE,"list_sha256":hash(&list),"set_sha256":hash(SET),"sources":[{"base":format!("{}/v1/packs/{RELEASE}/",self.server),"access":"session"}]})
+        }
+        fn doc(&self) -> Value { json!({"format":1,"revision":1,"expires":EXPIRES,"textures":self.entry()}) }
+        fn store(&self) -> Store { let mut s=Store::for_component(&self.game, Component::Textures).unwrap(); s.retry=Duration::ZERO; s }
+        fn exec(&self, command: &str, flags: &[&str], trust: &Trust) -> u8 {
+            let args = [command,"--game",self.game.to_str().unwrap(),"--component","textures"].into_iter().chain(flags.iter().copied()).map(str::to_owned);
+            let args = Args::parse(args).unwrap().unwrap();
+            run(&args, &self.store(), trust).unwrap_or_else(|e| crate::exit_code(&e))
+        }
+        fn state(&self) -> PathBuf { self.game.join("modern-ui/hd-media/textures") }
+        fn paths(&self) -> Vec<String> { self.requests.lock().unwrap().iter().map(|r| r[0].clone()).collect() }
+        fn outside(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+            fn walk(root: &Path, path: &Path, found: &mut BTreeMap<PathBuf,Vec<u8>>) {
+                for ent in fs::read_dir(path).unwrap().flatten() {
+                    let p=ent.path(); let rel=p.strip_prefix(root).unwrap();
+                    if rel.starts_with("modern-ui/hd-media/textures") { continue; }
+                    if p.is_dir() { found.insert(rel.into(),vec![]); walk(root,&p,found); }
+                    else { found.insert(rel.into(),fs::read(&p).unwrap()); }
+                }
+            }
+            let mut found=BTreeMap::new(); walk(&self.game,&self.game,&mut found); found
+        }
+    }
+    #[test]
+    fn architect_fixture_is_opaque_and_totals_only_parts() {
+        let ids = ["a", "b", "c"].map(|s| hash(format!("synthetic part {s}\n").as_bytes()));
+        let set = format!("{{\"parts\":[{{\"id\":\"{}\",\"starter\":true}},{{\"id\":\"{}\",\"starter\":false}},{{\"id\":\"{}\",\"starter\":true}}],\"schema\":1}}\n",ids[0],ids[1],ids[2]);
+        assert_eq!(set.len(),291);
+        assert_eq!(hash(set.as_bytes()),"33b42f42264818cce00e41f3f241bd23729ecaa87bc1ca96df0c760a089f5e14");
+        let mut rows = Vec::new();
+        for (i,s) in ["a","b","c"].iter().enumerate() {
+            let data=format!("synthetic transfer {s}\n").repeat(i+1);
+            rows.push(Item{preset:"textures".into(),name:ids[i].clone(),bytes:data.len() as u64,sha256:hash(data.as_bytes())});
+        }
+        rows.push(Item{preset:"textures".into(),name:"set.json".into(),bytes:set.len() as u64,sha256:hash(set.as_bytes())});
+        let mut list=serde_json::to_vec(&Manifest{format:1,files:rows}).unwrap(); list.push(b'\n');
+        assert_eq!(list.len(),700); assert_eq!(hash(&list),"5d6cb2116ffd1e9dd206bc74973105b2fc85eff931beee57c8d441b5f9cd185d");
+        let entry=Entry{release:RELEASE.into(),list_sha256:hash(&list),set_sha256:hash(set.as_bytes()),sources:vec![]};
+        let list=entry.list(&list).unwrap(); entry.check_set(set.as_bytes(),entry.set(&list).unwrap()).unwrap();
+        assert_eq!(list.files.iter().filter(|i|i.name!="set.json").map(|i|i.bytes).sum::<u64>(),126);
+    }
+    #[test]
+    fn raw_routes_resume_and_private_namespace() {
+        let w = World::new(); let trust = w.trust(&["/texture"],false); let outside=w.outside();
+        assert_eq!(w.exec("status", &["--refresh","--json"], &trust),0);
+        assert_eq!(w.outside(),outside);
+        let store=w.store(); let _lock=store.lock().unwrap().unwrap();
+        let a=verified(&store,&trust,false,false).unwrap();
+        let report: Value=serde_json::from_str(&report(&store,&a,true).unwrap()).unwrap();
+        assert_eq!(report["bytes"],DATA.len()); assert_eq!(report["received"],0); assert_eq!(report["install_space"],"unknown");
+        drop(_lock);
+        *w.cut.lock().unwrap()=Some(PART.into());
+        assert_eq!(w.exec("install", &["--preset","textures"],&trust),0);
+        assert_eq!(fs::read(w.state().join(hash(DATA))).unwrap(),DATA);
+        assert_eq!(w.outside(),outside);
+        let paths=w.paths();
+        for path in &paths { assert!(path.contains("/texture ") || path.contains(&format!("/{RELEASE}/session ")) || path.contains(&format!("/{RELEASE}/parts/{PART} ")) || path.contains("/parts/manifest.json ") || path.contains("/parts/set.json "), "{path}"); }
+        assert!(w.requests.lock().unwrap().iter().any(|lines| lines.iter().any(|l| l.to_ascii_lowercase()=="range: bytes=7-")));
+        assert_eq!(w.exec("cancel", &["--preset","textures"],&trust),0);
+        assert!(w.state().join(hash(DATA)).exists()); assert_eq!(w.outside(),outside);
+        assert_eq!(w.exec("remove", &["--preset","textures"],&trust),0);
+        assert!(!w.state().join(hash(DATA)).exists()); assert_eq!(w.outside(),outside);
+    }
+    #[test]
+    fn set_download_uses_same_resume_before_parts() {
+        let w=World::new(); let trust=w.trust(&["/texture"],false);
+        *w.cut.lock().unwrap()=Some("set.json".into());
+        assert_eq!(w.exec("install", &["--preset","textures"],&trust),0);
+        assert_eq!(fs::read(w.state().join("set.json")).unwrap(), SET);
+        let requests=w.requests.lock().unwrap();
+        let resumed=requests.iter().position(|r| r[0].contains("/parts/set.json ") && r.iter().any(|l|l.to_ascii_lowercase()=="range: bytes=7-")).unwrap();
+        let first=requests.iter().position(|r| r[0].contains(PART)).unwrap();
+        assert!(resumed < first);
+    }
+
+    #[test]
+    fn wrong_session_version_and_bad_list_rows_are_refused() {
+        let w=World::new(); let trust=w.trust(&["/texture"],false);
+        w.put(&format!("/v1/packs/{RELEASE}/session"),b"{\"version\":\"other\",\"token\":\"t\"}");
+        assert_ne!(w.exec("install", &["--preset","textures"],&trust),0);
+        assert!(w.paths().iter().all(|p| !p.contains("/parts/")));
+        let path=format!("/v1/packs/{RELEASE}/parts/manifest.json");
+        let good: Value=serde_json::from_slice(&w.replies.lock().unwrap()[&path]).unwrap();
+        for (field, replacement) in [("name",json!("../other")),("name",json!("A".repeat(64))),("preset",json!("movies")),("bytes",json!(0)),("sha256",json!("abc"))] {
+            let mut list=good.clone(); list["files"][0][field]=replacement;
+            let bytes=serde_json::to_vec(&list).unwrap();
+            let entry=Entry{release:RELEASE.into(),list_sha256:hash(&bytes),set_sha256:hash(SET),sources:vec![]};
+            assert!(entry.list(&bytes).is_err(),"{field}");
+        }
+        for error in ["duplicate","missing","oversize"] {
+            let mut list=good.clone(); let rows=list["files"].as_array_mut().unwrap();
+            match error { "duplicate"=>rows.push(rows[0].clone()), "missing"=>{rows.pop();}, _=>rows[1]["bytes"]=json!(SET_LIMIT+1) }
+            let bytes=serde_json::to_vec(&list).unwrap();
+            let entry=Entry{release:RELEASE.into(),list_sha256:hash(&bytes),set_sha256:hash(SET),sources:vec![]};
+            assert!(entry.list(&bytes).is_err(),"{error}");
+        }
+    }
+
+    #[test]
+    fn media_output_does_not_read_texture_catalogue() {
+        let w=World::new(); let trust=w.trust(&["/texture"],false);
+        let media=|| [Component::Movies,Component::Portraits,Component::Slides,Component::Worldmap].into_iter().map(|component| {
+            let mut store=Store::for_component(&w.game,component).unwrap();
+            store.assume_free = Some(1_000_000_000);
+            let origin=crate::catalogue::Origin::with(vec![],component,Some(w.trust(&["/texture"],false)));
+            let args=Args{component,json:true, ..Args::default()};
+            crate::status(&store,&origin,&args).unwrap()
+        }).collect::<Vec<_>>();
+        let before=media(); assert_eq!(w.exec("status", &["--refresh"],&trust),0); assert_eq!(before,media());
+    }
+    #[test]
+    fn strict_and_domain_separated_catalogues() {
+        let w=World::new(); let trust=w.trust(&["/texture"],true);
+        assert!(open(&trust,&sign(&w.doc(),TEXTURE_PURPOSE)).is_ok());
+        assert!(open(&trust,&sign(&w.doc(),catalogue::PURPOSE)).is_err());
+        w.put("/media", &sign(&w.doc(),TEXTURE_PURPOSE));
+        let origin=crate::catalogue::Origin::with(vec![],Component::Movies,Some(trust));
+        let store=Store::for_component(&w.game,Component::Movies).unwrap();
+        assert!(matches!(origin.ask(&store,TIMEOUT,false).unwrap(),crate::catalogue::Answer::Known(None)));
+        let trust=w.trust(&["/texture"],false);
+        let bad: Vec<(&str,Value)>=vec![
+            ("/format",json!(2)),("/revision",json!(0)),("/extra",json!(1)),
+            ("/textures/extra",json!(1)),("/textures/release",json!("bad-1")),("/textures/release",json!("textures-UPPER")),("/textures/release",json!(format!("textures-{}","a".repeat(60)))),
+            ("/textures/list_sha256",json!("A".repeat(64))),("/textures/set_sha256",json!("abc")),("/textures/sources",json!([])),
+            ("/textures/sources/0/base",json!("https://unapproved.invalid/textures-2026.12.24-1/")),
+            ("/textures/sources/0/base",json!(format!("{}/wrong-release/",w.server))),("/textures/sources/0/access",json!("other")),("/textures/sources/0/extra",json!(1))];
+        for (path,value) in bad {
+            let mut doc=w.doc();
+            let (parent,field)=path.rsplit_once('/').unwrap(); doc.pointer_mut(parent).unwrap().as_object_mut().unwrap().insert(field.into(),value);
+            assert!(open(&trust,&sign(&doc,TEXTURE_PURPOSE)).is_err(),"{path}");
+        }
+        for path in ["/textures","/textures/sources/0/access"] {
+            let mut doc=w.doc(); let (parent,field)=path.rsplit_once('/').unwrap(); doc.pointer_mut(parent).unwrap().as_object_mut().unwrap().remove(field);
+            assert!(open(&trust,&sign(&doc,TEXTURE_PURPOSE)).is_err(),"{path}");
+        }
+        let mut null=w.doc(); null["textures"]=Value::Null;
+        w.put("/texture",&sign(&null,TEXTURE_PURPOSE)); let store=w.store(); let _lock=store.lock().unwrap().unwrap();
+        assert!(matches!(verified(&store,&trust,true,false).unwrap(),Answer::None));
+    }
+    #[test]
+    fn no_unverified_bytes_or_numbers() {
+        for wrong in ["list","set","row","part"] {
+            let w=World::new(); let trust=w.trust(&["/texture"],false);
+            match wrong {
+                "list"=>w.put(&format!("/v1/packs/{RELEASE}/parts/manifest.json"),b"wrong list"),
+                "set"=>w.put(&format!("/v1/packs/{RELEASE}/parts/set.json"),&vec![b'x';SET.len()]),
+                "row"=>{
+                    let path=format!("/v1/packs/{RELEASE}/parts/manifest.json");
+                    let mut list: Value=serde_json::from_slice(&w.replies.lock().unwrap()[&path]).unwrap();
+                    list["files"][1]["sha256"]=json!("0".repeat(64));
+                    w.put(&path,&serde_json::to_vec(&list).unwrap());
+                    w.put("/texture",&sign(&w.doc(),TEXTURE_PURPOSE));
+                },
+                _=>w.put(&format!("/v1/packs/{RELEASE}/parts/{PART}"),&vec![b'x';DATA.len()]),
+            }
+            assert_ne!(w.exec("install", &["--preset","textures"],&trust),0);
+            assert!(!w.state().join(hash(DATA)).exists());
+            if wrong != "part" {
+                let a=verified(&w.store(),&trust,true,false).unwrap_or(Answer::Unknown);
+                assert_eq!(serde_json::from_str::<Value>(&report(&w.store(),&a,true).unwrap()).unwrap(),json!({"source":"cannot be said"}));
+                assert!(!w.paths().iter().any(|p|p.contains(PART)));
+            }
+        }
+    }
+    #[test]
+    fn cache_expiry_conflict_and_no_addresses() {
+        let w=World::new(); let trust=w.trust(&["/texture"],false);
+        assert_eq!(w.exec("status", &["--refresh"],&trust),0);
+        let store=w.store(); let _lock=store.lock().unwrap().unwrap();
+        assert!(matches!(verified(&store,&trust,false,false).unwrap(),Answer::Known(Offer{cached:true,..})));
+        *w.offline.lock().unwrap()=true;
+        assert!(matches!(verified(&store,&trust,true,false).unwrap(),Answer::Known(Offer{cached:true,..})));
+        fs::write(w.state().join("set.json"),b"bad").unwrap();
+        assert!(verified(&store,&trust,false,false).is_err());
+        assert!(verified(&store,&trust,true,false).is_err());
+        *w.offline.lock().unwrap()=false;
+        assert!(matches!(verified(&store,&trust,true,false).unwrap(),Answer::Known(_)));
+        fs::write(w.state().join("manifest.json"),b"bad").unwrap();
+        assert!(verified(&store,&trust,false,false).is_err());
+        assert!(matches!(verified(&store,&trust,true,false).unwrap(),Answer::Known(_)));
+        let mut doc=w.doc(); doc["expires"]=json!(1); doc["revision"]=json!(2);
+        fs::write(w.state().join("catalogue"),sign(&doc,TEXTURE_PURPOSE)).unwrap();
+        assert!(matches!(verified(&store,&trust,false,false).unwrap(),Answer::Unknown));
+        // Both valid new addresses, one revision, different contents.
+        doc["expires"]=json!(EXPIRES);doc["revision"]=json!(3);
+        w.put("/texture",&sign(&doc,TEXTURE_PURPOSE)); doc["textures"]=Value::Null;
+        w.put("/other",&sign(&doc,TEXTURE_PURPOSE));
+        assert!(verified(&store,&w.trust(&["/texture","/other"],false),true,false).is_err());
+        let n=w.paths().len();
+        assert!(matches!(verified(&store,&w.trust(&[],false),true,false).unwrap(),Answer::None));
+        assert_eq!(n,w.paths().len());
+        assert!(matches!(verified(&store,&w.trust(&[],true),true,false).unwrap(),Answer::None));
+        assert_eq!(n,w.paths().len());
+        assert!(Args::parse(["status","--game","/tmp","--component","textures","--source","/tmp"].into_iter().map(str::to_owned)).is_err());
+    }
+}
