@@ -218,7 +218,7 @@ impl Origin {
         if let Held::Unusable(e) = &held {
             store.log(format!("kept catalogue: {e:#}"));
         }
-        let mut newest: Option<(Vec<u8>, Catalogue)> = None;
+        let mut good: Vec<(Vec<u8>, Catalogue)> = Vec::new();
         for answer in trust.fetch(timeout) {
             let checked = answer.and_then(|data| {
                 let catalogue = trust.open(&data)?;
@@ -226,12 +226,19 @@ impl Origin {
                 Ok((data, catalogue))
             });
             match checked {
-                Ok(new) if newest.as_ref().is_none_or(|n| new.1.revision > n.1.revision) => newest = Some(new),
-                Ok(_) => (),
+                Ok(new) => good.push(new),
                 Err(e) => store.log(format!("catalogue: {e:#}")),
             }
         }
-        let Some((data, catalogue)) = newest else {
+        let newest = good.iter().map(|(_, c)| c.revision).max();
+        good.retain(|(_, c)| Some(c.revision) == newest);
+        // Which of two is meant cannot be known, nor whether what is held was
+        // stopped by one of them. So nothing is downloaded this time.
+        if good.windows(2).any(|pair| pair[0].0[HEAD..] != pair[1].0[HEAD..]) {
+            store.log(format!("catalogue: two different catalogues {}", newest.unwrap_or_default()));
+            return Ok(None);
+        }
+        let Some((data, catalogue)) = good.pop() else {
             // Nothing newer is known, so what was in force stays in force.
             return match held {
                 Held::Nothing if self.fixed.is_empty() => Ok(None),

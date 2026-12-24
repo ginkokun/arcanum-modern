@@ -279,6 +279,9 @@ the signed bytes, at most 64 KiB in all. Before them, the text
   catalogue, an origin that is not approved, mirrors that pin different lists, a
   lower revision than the one kept or compiled in, and other content under the same
   revision. The one in force stays, and `helper.log` says why.
+- **Contradiction:** if the highest acceptable revision arrives with two different contents,
+  neither is used and nothing is downloaded this time, also not by the kept catalogue, which
+  stays unchanged. Identical copies are normal, and a higher revision settles it.
 - **Kept:** the accepted file replaces the earlier one under the lock, by a rename
   after a flush. `install` stops if it cannot be kept, since an older one could
   then be accepted later. It is checked again at each use.

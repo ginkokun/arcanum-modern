@@ -106,8 +106,9 @@ impl World {
         self.answers.lock().unwrap().retain(|path, _| path.len() > 2);
     }
     fn trust(&self) -> Trust {
+        let addresses = ["a", "b", "c"].map(|name| format!("{}/{name}", self.server));
         let config = json!({"format": 1, "revision": self.floor, "keys": [hex::encode(key(1).public_key())],
-            "addresses": [format!("{}/a", self.server), format!("{}/b", self.server)], "origins": [self.server]});
+            "addresses": addresses, "origins": [self.server]});
         Trust::parse(&serde_json::to_vec(&config).unwrap(), true).unwrap()
     }
     fn origin(&self) -> Origin {
@@ -317,6 +318,59 @@ fn the_newest_copy_counts() {
     }
 }
 
+/// Both are signed, so neither can be preferred, whichever answers first.
+#[test]
+fn two_contents_under_one_revision_download_nothing() {
+    for held in [false, true] {
+        for turned in [false, true] {
+            let w = World::new();
+            if held {
+                w.publish(1, json!([w.entry("v1")]));
+                assert_eq!(w.install(), 0);
+                w.store().want(&["800"]).unwrap();
+            }
+            let kept = fs::read(w.kept()).ok();
+            let before = (w.movies(), w.store().wanted());
+            let active = sign(1, &w.catalogue(2, NEVER, json!([w.entry("v2")])));
+            let stopped = sign(1, &w.catalogue(2, NEVER, json!([])));
+            let (first, second) = if turned { (&stopped, &active) } else { (&active, &stopped) };
+            w.put("/a", first);
+            w.put("/b", second);
+            w.asked();
+            let case = format!("held {held}, turned {turned}");
+            assert_eq!(w.status().0, "offline", "{case}");
+            let again = if held { &["install"][..] } else { &["install", "--preset", "800"] };
+            assert_eq!(run_with(&w.args(again), &w.store(), &w.origin()).unwrap(), UNAVAILABLE, "{case}");
+            assert!(w.asked().iter().all(|path| path.len() == 2), "{case}: only the catalogues");
+            assert_eq!(w.log().matches("two different catalogues 2").count(), 2, "{case}");
+            assert_eq!((w.movies(), w.store().wanted()), before, "{case}");
+            assert_eq!(fs::read(w.kept()).ok(), kept, "{case}");
+            // The same catalogue twice is no conflict.
+            w.put("/a", &active);
+            w.put("/b", &active);
+            assert_eq!(w.install(), 0, "{case}");
+            assert!(w.has(2), "{case}");
+        }
+    }
+}
+
+/// Three addresses: a higher revision settles a conflict below it.
+#[test]
+fn a_higher_revision_settles_a_conflict() {
+    let w = World::new();
+    let copies = [(1, json!([w.entry("v1")])), (1, json!([])), (2, json!([w.entry("v2")]))];
+    let paths = ["/a", "/b", "/c"];
+    for shift in 0..3 {
+        let _ = fs::remove_file(w.kept());
+        for (i, (revision, movies)) in copies.iter().enumerate() {
+            w.put(paths[(i + shift) % 3], &sign(1, &w.catalogue(*revision, NEVER, movies.clone())));
+        }
+        assert_eq!(w.status().0, "ready", "{shift}");
+        assert_eq!(fs::read(w.kept()).unwrap(), sign(1, &w.catalogue(2, NEVER, copies[2].1.clone())), "{shift}");
+        assert!(!w.log().contains("two different"));
+    }
+}
+
 #[test]
 fn without_a_connection_the_kept_catalogue_and_the_movies_stay() {
     let mut w = World::new();
@@ -391,7 +445,7 @@ fn a_stopped_component_is_not_downloaded_from_anywhere() {
         assert_eq!(w.install(), UNAVAILABLE);
         let mut asked = w.asked();
         asked.sort();
-        assert_eq!(asked, ["/a", "/b"], "only the catalogue");
+        assert_eq!(asked, ["/a", "/b", "/c"], "only the catalogue");
         assert!(w.has(1) && w.store().wanted() == ["800"]);
         // The game must go on asking, or it would never hear of the end.
         assert_eq!(w.seen(&["status"]).0, "cached");
