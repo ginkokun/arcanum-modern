@@ -21,6 +21,29 @@ pub use native::{game_running, instance, restart_launcher, system_language};
 #[path = "hd_environment.rs"]
 mod hd_environment;
 
+pub fn install_to(path: &Path) -> Result<()> {
+    let exe = env::current_exe()?.canonicalize()?;
+    let source = exe.parent().context("missing launcher directory")?;
+    let root = path.canonicalize().context("game folder does not exist")?;
+    #[cfg(windows)]
+    let (source, root) = (native::normal_path(source), native::normal_path(&root));
+    #[cfg(unix)]
+    let source = if cfg!(target_os = "macos") && source.ends_with("MacOS") {
+        source.ancestors().nth(3).context("invalid app bundle")?
+    } else {
+        source
+    };
+    crate::install::first_install::run(&root, source.as_ref())
+}
+
+pub(crate) fn install_game_running(root: &Path) -> bool {
+    #[cfg(windows)]
+    let normalized = native::normal_path(root);
+    #[cfg(windows)]
+    let root = normalized.as_path();
+    native::game_running_at(root, &[GAME, "Arcanum.exe", "arcanum.exe"])
+}
+
 pub fn run() -> Result<()> {
     let result = entry();
     #[cfg(windows)]
@@ -61,6 +84,7 @@ fn entry() -> Result<()> {
     };
     let _guard = instance(&root)?;
     if !preview {
+        crate::install::first_install::launcher_check(&root)?;
         let diagnostic = if cfg!(windows) {
             "Place the complete Renaissance package in your Arcanum game folder.\nPlacez Renaissance dans le dossier de votre jeu Arcanum."
         } else {

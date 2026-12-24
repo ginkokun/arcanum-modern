@@ -76,6 +76,18 @@ fn package_for(packages: Vec<Package>, target: &str, sums: &[u8]) -> Result<Pack
     Ok(package)
 }
 
+/// The digest of the package manifest that a local copy of the release index
+/// pins for this system.
+pub fn pinned_manifest(index: &[u8], sums: &[u8], wanted: &str) -> Result<String> {
+    let index = verified_index(index, crate::source::INDEX, sums)?;
+    ensure!(
+        version(&index.tag) == version(wanted),
+        "incompatible update index"
+    );
+    let package = package_for(index.packages, TARGET, sums)?;
+    Ok(package.manifest_sha256.to_ascii_lowercase())
+}
+
 pub fn version(tag: &str) -> Option<[u64; 3]> {
     if tag.len() > 64 {
         return None;

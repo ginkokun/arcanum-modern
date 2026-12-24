@@ -225,19 +225,7 @@ impl Incoming {
 
 /// Filesystem identity from an open file/directory handle. A different
 /// filesystem cannot inherit the no-clobber rename capability of the probe.
-pub fn volume_of_file(file: &File) -> Result<u64> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Ok(file.metadata()?.dev())
-    }
-    #[cfg(windows)]
-    {
-        // Folder::walk already rejects junctions and mounted-volume reparse
-        // points; the volume serial is obtained from the held handle itself.
-        Ok(information(file)?.dwVolumeSerialNumber.into())
-    }
-}
+pub use renaissance_desktop::file_identity::volume_of_file;
 
 #[cfg(test)]
 thread_local! {
@@ -245,23 +233,7 @@ thread_local! {
     pub static DIFFERENT_VOLUME: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
-/// Creation time is zero where a drive does not report it. The device number is
-/// left out, since it may change with a restart, just when this is needed.
-#[cfg(unix)]
-fn proof(file: &File) -> Result<String> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = file.metadata()?;
-    let created = meta.created().ok();
-    let created = created.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-    Ok(format!(
-        "{}:{}:{}.{:09}:{}",
-        meta.ino(),
-        meta.size(),
-        meta.mtime(),
-        meta.mtime_nsec(),
-        created.map_or(0, |t| t.as_nanos())
-    ))
-}
+use renaissance_desktop::file_identity::proof;
 
 /// Moves with every change of the file and cannot be set back. It is no part of
 /// the proof, since a move may change it as well.
@@ -294,38 +266,8 @@ pub(crate) fn links(file: &File) -> Result<u64> {
     Ok(information(file)?.nNumberOfLinks.into())
 }
 
-/// Creation time is left out: Windows may copy it from a file that had the
-/// same name shortly before.
 #[cfg(windows)]
-fn proof(file: &File) -> Result<String> {
-    let info = information(file)?;
-    Ok(format!(
-        "{}:{}.{}:{}.{}:{}.{}",
-        info.dwVolumeSerialNumber,
-        info.nFileIndexHigh,
-        info.nFileIndexLow,
-        info.nFileSizeHigh,
-        info.nFileSizeLow,
-        info.ftLastWriteTime.dwHighDateTime,
-        info.ftLastWriteTime.dwLowDateTime
-    ))
-}
-
-#[cfg(windows)]
-fn information(
-    file: &File,
-) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
-    let mut info = std::mem::MaybeUninit::zeroed();
-    // SAFETY: the handle is open, and `info` is plain data of the right size.
-    unsafe {
-        if GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        Ok(info.assume_init())
-    }
-}
+use renaissance_desktop::file_identity::information;
 
 #[cfg(unix)]
 type Open = File;
@@ -399,12 +341,14 @@ fn identity(folder: &File, text: &str) -> Result<Option<[i64; 5]>> {
 /// Moves a file in one step that fails if the new name is taken.
 #[cfg(unix)]
 fn move_new(from_folder: &File, old: &str, to_folder: &File, new: &str) -> Result<()> {
+    #[cfg(test)]
     use std::os::fd::AsRawFd;
     #[cfg(test)]
     if ONLY_REPLACES.get() {
         return Err(Stop::UnsafeDrive.into());
     }
     let (from_name, to_name) = (name(old)?, name(new)?);
+    #[cfg(test)]
     let (from, to) = (from_folder.as_raw_fd(), to_folder.as_raw_fd());
     #[cfg(test)]
     before_move()?;
@@ -415,31 +359,11 @@ fn move_new(from_folder: &File, old: &str, to_folder: &File, new: &str) -> Resul
         anyhow::ensure!(done == 0, io::Error::last_os_error());
         return Ok(());
     }
-    // SAFETY: both folders are open and both names are NUL-terminated.
-    let done = unsafe {
-        #[cfg(target_os = "macos")]
-        let result = libc::renameatx_np(
-            from,
-            from_name.as_ptr(),
-            to,
-            to_name.as_ptr(),
-            libc::RENAME_EXCL,
-        );
-        #[cfg(target_os = "linux")]
-        let result = libc::syscall(
-            libc::SYS_renameat2,
-            from,
-            from_name.as_ptr(),
-            to,
-            to_name.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        );
-        result == 0
-    };
-    if done {
+    let moved =
+        renaissance_desktop::file_identity::move_new(from_folder, &from_name, to_folder, &to_name);
+    let Err(error) = moved else {
         return Ok(());
-    }
-    let error = io::Error::last_os_error();
+    };
     // Depends on the driver, for example for FAT on macOS or network drives.
     // A link and a deletion, or a check and a plain rename, could each destroy
     // a file that somebody puts there in between, so there is no other way.
@@ -708,24 +632,7 @@ fn walk(root: &Path, parts: &[String]) -> Result<Option<Open>> {
 }
 
 #[cfg(windows)]
-fn set_open(file: &File, class: i32, value: &[u64], bytes: usize) -> io::Result<()> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::SetFileInformationByHandle;
-    assert!(bytes <= std::mem::size_of_val(value));
-    // SAFETY: the handle is open, and `value` is aligned and long enough.
-    let ok = unsafe {
-        SetFileInformationByHandle(
-            file.as_raw_handle(),
-            class,
-            value.as_ptr().cast(),
-            bytes as u32,
-        )
-    };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
+use renaissance_desktop::file_identity::set_open;
 
 /// Deletes exactly the file or empty folder that is open.
 #[cfg(windows)]
@@ -738,32 +645,9 @@ fn delete_open(file: &File) -> io::Result<()> {
 /// Moves exactly the file that is open. It never replaces another one.
 #[cfg(windows)]
 fn move_open(file: &File, folder: &Folder, name: &str) -> io::Result<()> {
-    use std::mem::offset_of;
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{FileRenameInfo, FILE_RENAME_INFO};
-    // The canonical form has no limit of 260 characters.
-    let path = std::fs::canonicalize(&folder.open.0)?.join(name);
-    let path: Vec<u8> = path
-        .as_os_str()
-        .encode_wide()
-        .flat_map(u16::to_ne_bytes)
-        .collect();
-    // Zero means: do not replace, and the name is a full path.
-    let (length, start) = (
-        offset_of!(FILE_RENAME_INFO, FileNameLength),
-        offset_of!(FILE_RENAME_INFO, FileName),
-    );
-    let size = (start + path.len() + 2).max(std::mem::size_of::<FILE_RENAME_INFO>());
-    let mut bytes = vec![0u8; size.next_multiple_of(8)];
-    bytes[length..length + 4].copy_from_slice(&(path.len() as u32).to_ne_bytes());
-    bytes[start..start + path.len()].copy_from_slice(&path);
-    let words: Vec<u64> = bytes
-        .chunks_exact(8)
-        .map(|c| u64::from_ne_bytes(c.try_into().unwrap()))
-        .collect();
     #[cfg(test)]
     before_move()?;
-    set_open(file, FileRenameInfo, &words, size)
+    renaissance_desktop::file_identity::move_open(file, &folder.open.0, name)
 }
 
 #[cfg(windows)]
