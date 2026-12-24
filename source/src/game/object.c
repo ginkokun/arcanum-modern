@@ -231,10 +231,12 @@ static bool object_highlight_mode;
 static bool object_hover_draw_rect(TigRect* rect, tig_art_id_t art_id)
 {
     if (!sub_443880(rect, art_id)) return false;
+#ifdef ARC_WALK_SMOOTHING_TRIAL
     int dx, dy;
-    walk_offset(object_hover_obj, &dx, &dy);
+    object_draw_anchor_offset(object_hover_obj, &dx, &dy);
     rect->x += dx;
     rect->y += dy;
+#endif
     return true;
 }
 

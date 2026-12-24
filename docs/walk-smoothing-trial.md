@@ -12,7 +12,10 @@ pose advances by at most 48 logical pixels per axis in 30–800 ms. The figure
 is drawn behind its real position by that displacement and the offset shrinks
 linearly to zero. Follow's existing actor compensation takes precedence: the
 followed actor does not get the new walk offset. The visible art ring, shadow,
-underlays, overlays, sprite and visual UI placements share one offset.
+underlays, overlays, sprite and visual UI placements share one offset. With
+the trial on, the previously uncompensated art ring also follows the existing
+Follow offset, matching its outline; the followed sprite rectangle is unchanged.
+With the trial off, the old art-ring position is unchanged.
 Baseline picking including existing Follow compensation, gamepad target
 eligibility, object rectangles and wall/light queries remain unchanged.
 

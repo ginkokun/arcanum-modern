@@ -12,6 +12,20 @@ obj = (ROOT / 'source/src/game/object.c').read_text()
 anim = (ROOT / 'source/src/game/anim.c').read_text()
 main = (ROOT / 'source/src/main.c').read_text()
 pad = (ROOT / 'source/src/ui/modern_gamepad_ui.inc').read_text()
+ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
+def body(source, signature):
+    start = source.index(signature + '\n{')
+    return source[start:source.index('\n}', start) + 2]
+ring = body(obj, 'static bool object_hover_draw_rect(TigRect* rect, tig_art_id_t art_id)')
+follow_expand = body(ui, 'static TigRect follow_rect_expand(TigRect r, int pad)')
+assert 'object_get_rect(pc, 0x7, &pre_rect);' in ui
+assert 'object_get_rect(pc, 0x7, &post_rect);' in ui
+assert 'pre_rect = follow_rect_expand(pre_rect, 56);' in ui
+assert 'post_rect = follow_rect_expand(post_rect, 56);' in ui
+assert 'iso_invalidate_rect(&shifted_last);' in ui
+assert 'iso_invalidate_rect(&pre_rect);' in ui
+assert 'iso_invalidate_rect(&post_rect);' in ui
+
 assert 'object_get_rect(obj_node->obj, 0, &obj_rect);' in obj
 assert 'object_get_draw_rect(obj_node->obj, 0, &eye_candy_rect);' in obj
 assert obj.count('modern_follow_actor_render_offset(obj, &follow_dx, &follow_dy);') == 1
@@ -59,12 +73,29 @@ static int64_t obj_field_int64_get(int64_t a,int key){
 static void modern_follow_actor_render_offset(int64_t obj,int* x,int* y){
  *x=obj==follow?follow_x:0; *y=obj==follow?follow_y:0;
 }
+static int64_t object_hover_obj=1;
+static bool sub_443880(TigRect* r,tig_art_id_t aid){
+ (void)aid;
+ int64_t obj=object_hover_obj;
+ if(!obj||!actors[obj].live||actors[obj].flags||actors[obj].spell){*r=(TigRect){0};return false;}
+ int64_t x,y;location_xy(obj_field_int64_get(obj,OBJ_F_LOCATION),&x,&y);
+ *r=(TigRect){(int)x+actors[obj].dx+30,(int)y+actors[obj].dy+35,40,9};
+ return true;
+}
 static void object_get_rect(int64_t obj,unsigned flags,TigRect* r){
- (void)flags;
  if(!actors[obj].live || actors[obj].flags || actors[obj].spell){*r=(TigRect){0};return;}
  int64_t x,y;location_xy(obj_field_int64_get(obj,OBJ_F_LOCATION),&x,&y);
  int fx,fy;modern_follow_actor_render_offset(obj,&fx,&fy);
  *r=(TigRect){(int)x+actors[obj].dx+fx+40,(int)y+actors[obj].dy+fy+20,20,20};
+ /* Model existing 0x7 union of baseline sprite and unshifted art ring. */
+ TigRect ring;
+ if(flags && obj==object_hover_obj && sub_443880(&ring,0)){
+  int right=r->x+r->width>ring.x+ring.width?r->x+r->width:ring.x+ring.width;
+  int bottom=r->y+r->height>ring.y+ring.height?r->y+r->height:ring.y+ring.height;
+  if(ring.x<r->x)r->x=ring.x;
+  if(ring.y<r->y)r->y=ring.y;
+  r->width=right-r->x;r->height=bottom-r->y;
+ }
 }
 #ifdef ARC_WALK_SMOOTHING_TRIAL
 static int mapid=1;
@@ -98,11 +129,22 @@ static void invalidate(TigRect* r){
 }
 static void (*object_iso_invalidate_rect)(TigRect*)=invalidate;
 #endif
-''' +core+r'''
+''' +core+'\n'+ring+r'''
 static void actor(int id,int a,int b,int x,int y,int aid){
  actors[id]=(Actor){true,a,b,x,y,0,0,(unsigned)aid};
 }
 static void same(TigRect a,TigRect b){assert(a.x==b.x&&a.y==b.y&&a.width==b.width&&a.height==b.height);}
+static void ring_and_outline(int dx,int dy){
+ TigRect raw,shown,outline,base;
+ assert(sub_443880(&raw,0));
+ assert(object_hover_draw_rect(&shown,0));
+ raw.x+=dx;raw.y+=dy;same(raw,shown);
+ object_get_rect(object_hover_obj,0,&base);object_get_draw_rect(object_hover_obj,0,&outline);
+ #ifdef ARC_WALK_SMOOTHING_TRIAL
+ if(object_hover_obj!=follow){base.x+=dx;base.y+=dy;}
+ #endif
+ same(base,outline);
+}
 static void base_and_draw(int obj,int shift_x,int shift_y){
  TigRect a,b,c;object_get_rect(obj,0,&a);object_get_draw_rect(obj,0,&b);object_get_rect(obj,0,&c);same(a,c);
  if(a.width&&a.height){a.x+=shift_x;a.y+=shift_y;}same(a,b);
@@ -110,8 +152,14 @@ static void base_and_draw(int obj,int shift_x,int shift_y){
  assert(dx==(obj==follow?follow_x:shift_x)&&dy==(obj==follow?follow_y:shift_y));
 }
 #ifdef ARC_WALK_SMOOTHING_TRIAL
+''' +follow_expand+r'''
 static void paint(unsigned char target[H][W]){
  memset(target,0,H*W);
+ TigRect ring;
+ if(object_hover_draw_rect(&ring,0)){
+  for(int y=0;y<H;y++)for(int x=0;x<W;x++)
+   if(x>=ring.x&&x<ring.x+ring.width&&y>=ring.y&&y<ring.y+ring.height)target[y][x]=3;
+ }
  for(int obj=1;obj<=2;obj++){
   TigRect r;object_get_draw_rect(obj,0,&r);
   for(int y=0;y<H;y++)for(int x=0;x<W;x++)
@@ -124,22 +172,43 @@ static void compare(void){
  assert(!memcmp(canvas,oracle,sizeof(canvas)));memset(dirty,0,sizeof(dirty));
 }
 static void tick(unsigned dt){now+=dt;object_walk_tick();compare();}
+static void follow_ring_move(int dx,int dy){
+ /* Existing Follow uses old/new 0x7 bounds plus 56px, enough for the
+  * <=48px compensated ring even if it lies outside the sprite rectangle. */
+ TigRect before,after,old_ring,new_ring;
+ object_get_rect(follow,0x7,&before);
+ assert(object_hover_draw_rect(&old_ring,0));
+ before=follow_rect_expand(before,56);
+ follow_x=dx;follow_y=dy;
+ object_get_rect(follow,0x7,&after);
+ assert(object_hover_draw_rect(&new_ring,0));
+ after=follow_rect_expand(after,56);
+ assert(old_ring.x>=before.x&&old_ring.y>=before.y&&old_ring.x+old_ring.width<=before.x+before.width&&old_ring.y+old_ring.height<=before.y+before.height);
+ assert(new_ring.x>=after.x&&new_ring.y>=after.y&&new_ring.x+new_ring.width<=after.x+after.width&&new_ring.y+new_ring.height<=after.y+after.height);
+ invalidate(&before);invalidate(&after);compare();ring_and_outline(dx,dy);base_and_draw(follow,0,0);
+}
+
 static void reset(void){
  object_walk_reset();memset(actors,0,sizeof(actors));ox=oy=100;follow=0;follow_x=follow_y=0;context=map_valid=true;fast=false;mapid=1;now+=2000;
  actor(1,1,1,19,0,100);actor(2,2,6,0,0,200);paint(canvas);memset(dirty,0,sizeof(dirty));
 }
 static void step(int id,bool normalise,int duration){
  ObjectWalkSample sample=object_walk_sample_begin(id);
- TigRect prior;object_get_rect(id,0x7,&prior);invalidate(&prior);
+ TigRect prior;object_get_rect(id,0x7,&prior);
+ if(id==follow)prior=follow_rect_expand(prior,56);
+ invalidate(&prior);
  actors[id].aid++;actors[id].dx+=art_dx;actors[id].dy+=art_dy;
  if(normalise){actors[id].ty++;actors[id].dx-=40;actors[id].dy-=20;}
- TigRect next;object_get_rect(id,0x7,&next);invalidate(&next);
+ TigRect next;object_get_rect(id,0x7,&next);
+ if(id==follow)next=follow_rect_expand(next,56);
+ invalidate(&next);
  object_walk_sample_end(sample,duration,true);
 }
 int main(void){
- reset();step(1,true,100);tick(0);base_and_draw(1,-8,0);tick(50);base_and_draw(1,-4,0);tick(50);base_and_draw(1,0,0);
+ reset();step(1,true,100);tick(0);base_and_draw(1,-8,0);ring_and_outline(-8,0);tick(50);base_and_draw(1,-4,0);ring_and_outline(-4,0);tick(50);base_and_draw(1,0,0);ring_and_outline(0,0);
  reset();step(2,false,30);tick(0);base_and_draw(2,-8,0);tick(15);base_and_draw(2,-4,0);tick(15);base_and_draw(2,0,0);
- reset();follow=1;follow_x=6;follow_y=-4;paint(canvas);step(1,true,100);tick(0);base_and_draw(1,0,0);
+ reset();follow=1;follow_x=6;follow_y=-4;paint(canvas);step(1,true,100);tick(0);base_and_draw(1,0,0);ring_and_outline(6,-4);
+ follow_ring_move(48,-48);follow_ring_move(-48,48);follow_ring_move(0,0);
  reset();step(1,true,100);tick(0);follow=1;tick(1);base_and_draw(1,0,0);
  reset();step(1,true,100);tick(0);walk_destroyed(1);actors[1].live=false;tick(1);base_and_draw(1,0,0);
  reset();step(1,true,100);tick(0);step(1,false,100);tick(1);base_and_draw(1,0,0);assert(walk_exclusions[WALK_OVERLAP]>0);
@@ -159,7 +228,7 @@ int main(void){
 }
 #else
 int main(void){
- actor(1,1,1,19,0,100);base_and_draw(1,0,0);follow=1;follow_x=6;follow_y=-4;base_and_draw(1,0,0);
+ actor(1,1,1,19,0,100);base_and_draw(1,0,0);ring_and_outline(0,0);follow=1;follow_x=6;follow_y=-4;base_and_draw(1,0,0);ring_and_outline(0,0);
  puts("PASS: build option off; draw anchor/rect retain baseline Follow values");return 0;
 }
 #endif
