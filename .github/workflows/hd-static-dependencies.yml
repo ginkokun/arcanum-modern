@@ -37,8 +37,6 @@ jobs:
   windows-llvm-mingw:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
-    env:
-      LLVM_MINGW: ${{ runner.temp }}/llvm-mingw
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -50,6 +48,8 @@ jobs:
             /tools/cmake/windows-llvm.cmake
           sparse-checkout-cone-mode: false
       - name: Install the pinned release compiler
+        env:
+          LLVM_MINGW: ${{ runner.temp }}/llvm-mingw
         run: |
           # Keep this proof on the same compiler archive as release.yml.
           version=20261215
@@ -65,6 +65,8 @@ jobs:
           tar -xJf "$archive" --strip-components=1 -C "$LLVM_MINGW"
           "$LLVM_MINGW/bin/x86_64-w64-mingw32-clang" --version
       - name: Build and verify Windows x64 static dependency imports
+        env:
+          LLVM_MINGW: ${{ runner.temp }}/llvm-mingw
         run: |
           cmake -S tools/cmake/hd-png-probe -B build/png-probe -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
