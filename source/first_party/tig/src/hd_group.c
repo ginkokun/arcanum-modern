@@ -11,10 +11,10 @@ static bool failed;
 static bool scenery, actors, ambient;
 bool hd_ambient_enabled(void) { return ambient; }
 /* This bounds diagnostics only: a full log table never changes rendering or
- * the independent resident/staging budgets. Manifest entries are borrowed
- * until the next configuration and identify a resource in that generation. */
+ * the independent resident/staging budgets. One-based resource rows identify
+ * entries in the current configuration; zero means no resource. */
 static struct {
-    json_t* resource;
+    uint32_t resource;
     unsigned palettes;
 } misses[1024];
 static size_t miss_count;
@@ -29,10 +29,25 @@ static json_t* declared_source(const char* path, const char* sha)
     return NULL;
 }
 
+/* Bookkeeping used declared_source(path, NULL): the first root that HAS
+ * the path, not necessarily the root whose digest/shape/images fit. Keep
+ * selection in declared_source/group_resource/load exactly as before. */
+static uint32_t resource_id(const char* path)
+{
+    /* At most 64 roots with at most 100000 validated rows each. */
+    uint32_t previous = 0;
+    for (size_t i = 0; i < cfg.count; ++i) {
+        uint32_t row = hd_manifest_row(&cfg.roots[i], path);
+        if (row) return previous + row;
+        previous += hd_manifest_row_count(&cfg.roots[i]);
+    }
+    return 0;
+}
+
 static void sequence_original(const char* path, int palette, const char* reason)
 {
     if (palette < 0 || palette >= 4) return;
-    json_t* resource = declared_source(path, NULL);
+    uint32_t resource = resource_id(path);
     if (!resource) return;
     for (size_t i = 0; i < miss_count; ++i) {
         if (misses[i].resource != resource) continue;
@@ -118,7 +133,7 @@ static Action pins[64], *selected;
  * pin. Keep its decision across ART cache eviction and temporary pressure. */
 typedef struct {
     int64_t owner;
-    json_t* resource;
+    uint32_t resource;
     int palette;
 } OriginalAction;
 static OriginalAction originals[256];
@@ -132,10 +147,10 @@ static bool source_key(const char* winner, char path[TIG_MAX_PATH])
     return true;
 }
 
-static json_t* action_resource(const char* winner)
+static uint32_t action_resource(const char* winner)
 {
     char path[TIG_MAX_PATH];
-    return source_key(winner, path) ? declared_source(path, NULL) : NULL;
+    return source_key(winner, path) ? resource_id(path) : 0;
 }
 
 static OriginalAction* original_action(int64_t owner)
@@ -162,7 +177,7 @@ bool hd_action_cached(int64_t owner, const char* winner, const HdStamp stamp, in
     if (!action && !originals_full) return false;
     char path[TIG_MAX_PATH];
     if (!source_key(winner, path)) return false;
-    bool original = action && action->palette == palette && action->resource == declared_source(path, NULL);
+    bool original = action && action->palette == palette && action->resource == resource_id(path);
     if (!original && !originals_full) return false;
 
     /* Someone else can still rely on this ART. Verify their winner without
@@ -194,7 +209,7 @@ bool hd_action_cached(int64_t owner, const char* winner, const HdStamp stamp, in
     return true;
 }
 
-static void remember_original(int64_t owner, json_t* resource, int palette)
+static void remember_original(int64_t owner, uint32_t resource, int palette)
 {
     for (size_t i = 0; i < SDL_arraysize(originals); ++i) {
         if (originals[i].owner) continue;
@@ -224,7 +239,7 @@ void hd_action_clear(void)
 
 void hd_action_pin(int64_t owner, HdSource* s, const char* winner, int p)
 {
-    json_t* resource = action_resource(winner);
+    uint32_t resource = action_resource(winner);
     OriginalAction* original = original_action(owner);
     if (winner && original) {
         if (resource && original->resource == resource && original->palette == p) return;
