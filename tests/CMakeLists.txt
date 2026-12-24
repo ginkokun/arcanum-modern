@@ -52,7 +52,7 @@ foreach(name IN ITEMS
     object_combat_exit options_controls panel_preferences party_combat party_distance party_grouping
     party_hotkeys party_transitions path_capacity pathfinding play_qol portrait_catalogue
     portrait_image positional_sound_pan positional_sound_range qol_preferences quest_filters
-    quickslot_hints
+    quickslot_hints renderer_diagnostic
     save_delete save_diagnostics save_menu save_rename scheme_balance script_native_actions scroll_cast
     shared_turns sheet_labels sheet_navigation tactical_camera tactical_combat
     tactical_object_lifetime text_overlay townmap_fog_cache tutorial_content tutorial_start uap_compat

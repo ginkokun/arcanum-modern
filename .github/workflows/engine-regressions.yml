@@ -31,6 +31,7 @@ jobs:
             /source/first_party/tig/src/font.c
             /source/first_party/tig/src/core.c
             /source/first_party/tig/src/message.c
+            /source/first_party/tig/src/video.c
             /source/first_party/mss_compat/src/mss_compat.c
             /source/first_party/tig/include/tig/file.h
             /source/first_party/tig/include/tig/text_encoding.h
@@ -71,6 +72,9 @@ jobs:
         run: |
           python3 tests/test_follow_input.py
           python3 tests/test_hud_transitions.py
+      - name: Check actual SDL renderer diagnostic
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_renderer_diagnostic.py
       - name: Check mouse scrolling at fullscreen display edges
         if: ${{ !cancelled() }}
         run: python3 tests/test_mouse_scroll.py
