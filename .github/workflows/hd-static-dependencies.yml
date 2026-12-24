@@ -1,0 +1,108 @@
+name: HD static dependencies
+
+# Build only libpng, vendored zlib and a synthetic pixel roundtrip probe.
+on:
+  pull_request:
+    branches: [deck/workflow]
+    paths:
+      - '.github/workflows/hd-static-dependencies.yml'
+      - '.github/workflows/release.yml'
+      - 'source/third_party/libpng/**'
+      - 'source/third_party/zlib/**'
+      - 'tools/cmake/hd-png-probe/**'
+      - 'tools/cmake/windows-llvm.cmake'
+  push:
+    branches: [deck/workflow]
+    paths:
+      - '.github/workflows/hd-static-dependencies.yml'
+      - '.github/workflows/release.yml'
+      - 'source/third_party/libpng/**'
+      - 'source/third_party/zlib/**'
+      - 'tools/cmake/hd-png-probe/**'
+      - 'tools/cmake/windows-llvm.cmake'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: hd-static-dependencies-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-llvm-mingw:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      LLVM_MINGW: ${{ runner.temp }}/llvm-mingw
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: |
+            /.github/workflows/release.yml
+            /source/third_party/libpng/
+            /source/third_party/zlib/
+            /tools/cmake/hd-png-probe/
+            /tools/cmake/windows-llvm.cmake
+          sparse-checkout-cone-mode: false
+      - name: Install the pinned release compiler
+        run: |
+          # Keep this proof on the same compiler archive as release.yml.
+          version=20261215
+          digest=7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
+          grep -Fq "version = '$version'" .github/workflows/release.yml
+          grep -Fq "digest = '$digest'" .github/workflows/release.yml
+          name="llvm-mingw-$version-ucrt-ubuntu-22.04-x86_64.tar.xz"
+          archive="$RUNNER_TEMP/$name"
+          curl --fail --location --retry 2 --max-time 180 \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/$version/$name" -o "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
+          mkdir -p "$LLVM_MINGW"
+          tar -xJf "$archive" --strip-components=1 -C "$LLVM_MINGW"
+          "$LLVM_MINGW/bin/x86_64-w64-mingw32-clang" --version
+      - name: Build and verify Windows x64 static dependency imports
+        run: |
+          cmake -S tools/cmake/hd-png-probe -B build/png-probe -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/tools/cmake/windows-llvm.cmake" \
+            -DCMAKE_ASM_COMPILER="$LLVM_MINGW/bin/x86_64-w64-mingw32-clang" \
+            -DCMAKE_DISABLE_FIND_PACKAGE_PNG=TRUE
+          cmake --build build/png-probe --parallel 2 --target hd-png-static-probe
+          "$LLVM_MINGW/bin/llvm-readobj" --file-headers --coff-imports \
+            build/png-probe/hd-png-static-probe.exe | tee build/png-probe/imports.txt
+          grep -Fq 'Machine: IMAGE_FILE_MACHINE_AMD64' build/png-probe/imports.txt
+          grep -Fq 'Import {' build/png-probe/imports.txt
+          if grep -Ei 'Name: .*([a-z0-9_-]*png[a-z0-9_-]*|zlib[a-z0-9_-]*|libz[a-z0-9_-]*)\.dll' build/png-probe/imports.txt; then
+            exit 1
+          fi
+          echo 'Static link verified (cross-compiled; Windows executable not run).'
+
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: |
+            /source/third_party/libpng/
+            /source/third_party/zlib/
+            /tools/cmake/hd-png-probe/
+          sparse-checkout-cone-mode: false
+      - name: Build and run the native Apple Silicon static dependency probe
+        run: |
+          test "$(uname -m)" = arm64
+          clang --version
+          cmake -S tools/cmake/hd-png-probe -B build/png-probe \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_PNG=TRUE
+          cmake --build build/png-probe --parallel 2 --target hd-png-static-probe
+          file build/png-probe/hd-png-static-probe | grep -F 'arm64'
+          build/png-probe/hd-png-static-probe
+          otool -L build/png-probe/hd-png-static-probe | tee build/png-probe/imports.txt
+          if grep -Ei '/[^ ]*(libpng|libz[.]|zlib)[^ ]*[.]dylib' build/png-probe/imports.txt; then
+            exit 1
+          fi
