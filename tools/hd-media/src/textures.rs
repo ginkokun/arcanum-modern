@@ -467,14 +467,18 @@ mod tests {
         // The two locks are intentionally independent; neither namespace can
         // write the other's state, and two texture writers still serialize.
         let media=Store::for_component(&w.game,Component::Movies).unwrap();
-        let media_lock=media.lock().unwrap().unwrap();
+        // Create the shared lock before taking the baseline. Windows opens
+        // it with share_mode(0), so snapshot its bytes only while unlocked.
+        drop(media.lock().unwrap().unwrap());
         let outside=w.outside();
+        let media_lock=media.lock().unwrap().unwrap();
         assert_eq!(w.exec("install", &["--preset","textures"],&trust),0);
-        assert_eq!(w.outside(),outside);
+        assert!(media.lock().unwrap().is_none());
         let own_lock=w.store().lock().unwrap().unwrap();
         assert_eq!(w.exec("remove", &["--preset","textures"],&trust),BUSY);
         assert!(w.state().join(hash(DATA)).exists());
         drop(own_lock); drop(media_lock);
+        assert_eq!(w.outside(),outside);
     }
 
     #[cfg(unix)]
