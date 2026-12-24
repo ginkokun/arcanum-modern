@@ -95,10 +95,22 @@ def log_lines(text):
     return text.splitlines(keepends=True)
 
 
+def reject_partial_tail(lines, prefixes, reason):
+    # A cut final record may not contain the full marker name yet. Only
+    # reject an unterminated tail which is itself an exact nonempty prefix
+    # of one of this stream's native markers; ordinary unrelated lines are
+    # still ignored by the normal marker filter.
+    if lines:
+        tail = lines[-1]
+        require(not (tail and not tail.endswith("\n") and any(prefix.startswith(tail) for prefix in prefixes)), reason)
+
+
 def wire(stdout):
     """Only the two owned native marker streams, in actual emission order."""
     snapshots, scenario, sequence = {}, {}, []
-    for raw in log_lines(stdout):
+    lines = log_lines(stdout)
+    reject_partial_tail(lines, ("ARC_F1_SNAPSHOT ", "ARC_SCENARIO "), "truncated_or_malformed_marker")
+    for raw in lines:
         if not raw.startswith(("ARC_F1_SNAPSHOT", "ARC_SCENARIO")):
             continue
         prefix, sep, payload = raw.partition(" ")
@@ -176,7 +188,9 @@ def ambient(stderr, retained, enabled):
     rows = []
     fields = ("event", "serial", "requested", "hd", "reason", "attempts", "rejected", "sampled", "tinted", "peak_backing_bytes")
     rejection = ("flags", "override", "palette", "missing", "geometry", "target", "clipped", "masked")
-    for raw in log_lines(stderr):
+    lines = log_lines(stderr)
+    reject_partial_tail(lines, ('{"event":"ambient_world"', '{"event":"ambient_invalid"'), "ambient_truncated")
+    for raw in lines:
         if "ambient_world" not in raw and "ambient_invalid" not in raw and not raw.startswith('{"event":"ambient'):
             continue
         require(raw.endswith("\n"), "ambient_truncated")

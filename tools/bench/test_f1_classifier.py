@@ -138,6 +138,49 @@ class ClassifierTests(unittest.TestCase):
         self.assertEqual(len(f.ambient(ambient((1,)*8192),True,"1")),8192)
         off=self.early("OFF",(1,));off["stderr"]=None;self.expect("T1","INCONCLUSIVE",off)
 
+    def test_partial_final_ambient_marker_never_passes_or_falsely_fails_early(self):
+        tail='{"event":"ambi'
+        early=self.early("ON",(3,));early["stderr"]+=tail
+        out=self.expect("T1","INCONCLUSIVE",launch(),early,next="retry_same_mode")
+        self.assertEqual(out["reason"],"ambient_truncated")
+        complete=launch("ON");complete["stderr"]+=tail
+        out=self.expect("INVALID_EVIDENCE","INVALID",launch(),complete)
+        self.assertIn("ambient_truncated",out["reason"])
+        for marker in ('{"event":"ambient_world"','{"event":"ambient_invalid"'):
+            for i in range(1,len(marker)+1):
+                with self.subTest(marker=marker,i=i):
+                    with self.assertRaisesRegex(f.Invalid,"ambient_truncated"):
+                        f.ambient(ambient((1,))+marker[:i],True,"1")
+        # A supporting log fault cannot erase a complete authoritative failure.
+        for row,kw in [("4",dict(reasons=(9,1))),("5",dict(reasons=(3,1))),("6",dict(palette=1))]:
+            a=launch("ON",code=1,reason="no_hd_present_in_step",**kw);a["stderr"]+=tail
+            self.assertEqual(self.expect(row,"FAIL",launch(),a)["ambient_problem"],"ambient_truncated")
+
+    def test_partial_final_stdout_owned_marker_is_invalid(self):
+        for tail in ("ARC_F1_SNAP","ARC_SCENAR"):
+            a=launch("ON");a["stdout"]+=tail
+            out=self.expect("INVALID_EVIDENCE","INVALID",launch(),a)
+            self.assertEqual(out["reason"],"truncated_or_malformed_marker")
+        for marker in ("ARC_F1_SNAPSHOT ","ARC_SCENARIO "):
+            for i in range(1,len(marker)+1):
+                with self.subTest(marker=marker,i=i):
+                    with self.assertRaisesRegex(f.Invalid,"truncated_or_malformed_marker"):
+                        f.wire(launch()["stdout"]+marker[:i])
+        # Unlike supporting stderr, a damaged authoritative stdout sequence
+        # does not prove a valid complete C7 failure; the last marker is cut.
+        a=launch("ON",code=1,reason="no_hd_present_in_step",reasons=(9,1))
+        a["stdout"]+="ARC_SCENAR"
+        self.expect("INVALID_EVIDENCE","INVALID",launch(),a)
+        # Guard exit has highest precedence even with a partial native marker.
+        a=launch();a["exit_code"]=86;a["stdout"]="ARC_F1_SNAP"
+        self.expect("A","FAIL",a)
+
+    def test_non_owned_stdout_and_stderr_lines_are_not_marker_tails(self):
+        a=launch("ON")
+        a["stdout"]+="ARC_TEST_ROUTE_DISPATCH unrelated notice\nordinary engine notice"
+        a["stderr"]+='{"event":"ambiguous_input"}\n{"event":"renderer_closed"}'
+        self.expect("8","PASS",launch(),a)
+
     def test_T2_memory_both_modes_even_with_other_early_reasons(self):
         a=self.early("OFF",(9,3));self.expect("T2","FAIL",a)
         self.assertTrue(self.expect("INVALID_EVIDENCE","INVALID",a,launch())["prior_definitive_failure"])
