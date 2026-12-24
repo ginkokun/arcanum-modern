@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Search the Modern journal for accented Latin and Cyrillic synthetic text."""
+"""Search the Modern journal and inventory for accented Latin and Cyrillic synthetic text."""
 import os
 from pathlib import Path
 import re
@@ -132,7 +132,7 @@ static void companion_journal_entry(int i,char* s,size_t n) {(void)i;SDL_strlcpy
 ''' + function('add_line') + r'''
 static void wrap_text(const char* text,int style,bool is_entry) {(void)is_entry;add_line(text,style,false);}
 '''
-for name in ('quest_filter_matches', 'fold_search', 'fold_journal', 'fold_inventory', 'rebuild_book'):
+for name in ('quest_filter_matches', 'fold_search', 'rebuild_book'):
     code += '\n' + function(name)
 code += r'''
 enum {SALE_REFUSED=-1, OBJ_F_TYPE=1, OBJ_TYPE_WEAPON, OBJ_TYPE_ARMOR, OBJ_TYPE_FOOD, OBJ_TYPE_SCROLL};
@@ -145,7 +145,7 @@ static int obj_field_int32_get(int64_t obj,int field) {(void)obj;(void)field;ret
 static void object_examine(int64_t obj,int pc,char* text) {(void)obj;(void)pc;SDL_strlcpy(text,inventory_name,2048);}
 static const char* game_text(const char* raw)
 {
-    static char utf8[4096];from_game(raw,utf8,sizeof(utf8));return utf8;
+    static char utf8[GAME_TEXT_PRESENTATION_CAPACITY];from_game(raw,utf8,sizeof(utf8));return utf8;
 }
 '''
 for name in ('inventory_match', 'inventory_query_edit'):
@@ -193,36 +193,40 @@ static void legacy(GameTextEncoding source_encoding,const char* text,const char*
     char raw[256];
     game_encoding=source_encoding;to_game(text,raw,sizeof(raw));
     expect(found(0,raw,query),"legacy encoding",text,query);
+    expect(inventory_found(raw,query),"inventory legacy encoding",text,query);
+}
+/* One legacy byte can need three in UTF-8: the end of a full name stays searchable. */
+static void legacy_long_name(GameTextEncoding source_encoding,char wide)
+{
+    char raw[2048];
+    memset(raw,wide,sizeof(raw));memcpy(raw+sizeof(raw)-4,"KEY",4);
+    game_encoding=source_encoding;
+    expect(inventory_found(raw,"key"),"inventory long legacy name","2044 wide characters + KEY","key");
 }
 int main(void)
 {
     game_encoding=GAME_TEXT_UTF8;
-    for(size_t i=0;i<SDL_arraysize(cases);i++) for(int tab=0;tab<=7;tab+=7)
-        expect(found(tab,cases[i].text,cases[i].query)==cases[i].match,
-            cases[i].match?"missed":"false match",cases[i].text,cases[i].query);
+    for(size_t i=0;i<SDL_arraysize(cases);i++) {
+        for(int tab=0;tab<=7;tab+=7)
+            expect(found(tab,cases[i].text,cases[i].query)==cases[i].match,
+                cases[i].match?"missed":"false match",cases[i].text,cases[i].query);
+        expect(inventory_found(cases[i].text,cases[i].query)==cases[i].match,
+            cases[i].match?"inventory missed":"inventory false match",cases[i].text,cases[i].query);
+    }
     for(size_t i=0;i<SDL_arraysize(pairs);i++) {
         char composed[64],decomposed[64];
-        fold_journal(pairs[i][0],composed,sizeof(composed));fold_journal(pairs[i][1],decomposed,sizeof(decomposed));
+        fold_search(pairs[i][0],composed,sizeof(composed));fold_search(pairs[i][1],decomposed,sizeof(decomposed));
         expect(!strcmp(composed,decomposed),"canonical pair",pairs[i][0],pairs[i][1]);
     }
     /* A second combining mark is neither dropped nor merged. */
     expect(!found(0,"\303\251t\303\251","\303\251\314\201t"),"second mark","ete","e+0301+0301 t");
-
-    /* Inventory's production path keeps the upstream rules, not journal matching. */
-    assert(inventory_found("For\303\252t","FORET"));
-    assert(inventory_found("El ni\303\261o","ni?o"));
-    assert(inventory_found("El ni\303\261o","ni\303\261o"));
-    assert(inventory_found("ni\314\203o","ni?o"));
-    assert(!inventory_found("ni\314\203o","nio"));
-    assert(inventory_found("\320\201\320\266","\321\221\320\266"));
-    assert(inventory_found("At the \360\237\233\240 shed","? shed"));
 
     /* A full buffer never leaves half a letter behind (1, 2, 3 and 4 bytes). */
     const char* complete="a\303\261\321\221\342\204\226\360\237\233\240b";
     size_t width=sizeof("a\303\261\321\221\342\204\226\360\237\233\240b");
     for(size_t size=1;size<=width;size++) {
         char out[32];memset(out,'x',sizeof(out));
-        fold_journal(complete,out,size);
+        fold_search(complete,out,size);
         assert(strlen(out)<size && out[size]=='x');
         const char* p=complete;
         while(*p) {
@@ -234,7 +238,7 @@ int main(void)
         assert(strlen(out)==(size_t)(p-complete) && !strncmp(out,complete,strlen(out)));
     }
     /* Malformed text remains distinct from literal punctuation. */
-    char invalid[16];fold_journal("x\360",invalid,sizeof(invalid));
+    char invalid[16];fold_search("x\360",invalid,sizeof(invalid));
     assert(!strcmp(invalid,"x\357\277\275"));
     assert(!found(0,"bad \360text","bad ?text"));
 
@@ -247,9 +251,12 @@ int main(void)
     legacy(GAME_TEXT_CP1252,"El niño soñó",''' + quoted(nfd('NIÑO SOÑÓ')) + r''');
     legacy(GAME_TEXT_CP1251,"Ёлка, їжак",''' + quoted(nfd('ЇЖАК')) + r''');
     legacy(GAME_TEXT_CP1250,"Łódź",''' + quoted(nfd('ŁÓDŹ')) + r''');
+    legacy_long_name(GAME_TEXT_CP1252,'\x80');
+    legacy_long_name(GAME_TEXT_CP1251,'\xB9');
+    legacy_long_name(GAME_TEXT_CP1250,'\x80');
     free(lines);
     if(failures) {fprintf(stderr,"%d failure(s)\n",failures);return 1;}
-    printf("PASS: Modern journal search, %zu cases in entry and companion tabs, %zu canonical pairs, legacy encodings\n",
+    printf("PASS: Modern text search, %zu cases in journal entries, companions and inventory, %zu canonical pairs, legacy encodings\n",
         SDL_arraysize(cases),SDL_arraysize(pairs));
     return 0;
 }

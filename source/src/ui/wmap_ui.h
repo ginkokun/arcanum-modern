@@ -54,6 +54,7 @@ void* modern_map_continent_buffer(int* width,int* height);
 typedef struct ModernMapLabel {
     int x,y,offset_x,offset_y;
     const char* text;
+    bool typed; /* By the player, not an area name. */
 } ModernMapLabel;
 int modern_map_travel_labels(ModernMapLabel* labels,int capacity);
 typedef struct ModernMapMarker {

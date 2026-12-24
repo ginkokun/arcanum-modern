@@ -5,6 +5,8 @@ import subprocess,os,tempfile,shlex
 from ui_utf8_fixture import SDL_UTF8_STUBS, append_utf8_source
 root=Path(__file__).resolve().parents[1]/'source/src/ui'
 s=(root/'modern_panels.inc').read_text();ui=(root/'modern_ui.c').read_text()
+capacity=next(line for line in (root.parent/'game/text_encoding_selection.h').read_text().splitlines()
+              if line.startswith('#define GAME_TEXT_PRESENTATION_CAPACITY '))+'\n'
 def fn(text,name):
  a=text.rfind('\n',0,text.index(name+'('))+1;b=text.index('\n}',a)+2;return text[a:b]
 code=r'''
@@ -13,7 +15,6 @@ code=r'''
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
-''' + (root / 'modern_glyphs.h').read_text() + r'''
 enum {OBJ_F_TYPE,OBJ_TYPE_WEAPON,OBJ_TYPE_ARMOR,OBJ_TYPE_FOOD,OBJ_TYPE_SCROLL,OBJ_TYPE_OTHER,
       OBJ_TYPE_NPC,OBJ_F_FLAGS,OBJ_F_ITEM_FLAGS,INVEN_UI_MODE_BARTER};
 enum {OF_OFF=1,OIF_NO_DISPLAY=2,ITEM_CANNOT_OK=0};
@@ -21,7 +22,8 @@ enum {OF_OFF=1,OIF_NO_DISPLAY=2,ITEM_CANNOT_OK=0};
 typedef enum { SALE_UNFILTERED, SALE_REFUSED, SALE_ACCEPTED, SALE_SHORT_ON_GOLD } ModernSaleStatus;
 static int inventory_filter;static char inventory_query[128];
 static bool inven_ui_created=true,dword_6810FC,filter_sales;
-static int inven_ui_mode=INVEN_UI_MODE_BARTER,dword_68111C[120],gold,quotes;
+static int inven_ui_mode=INVEN_UI_MODE_BARTER,gold,quotes;
+int dword_68111C[120];
 static int64_t inven_ui_pc_obj=7,qword_682C78=6,inven_ui_drag_item_obj;
 static int64_t qword_681458;
 static int dword_681440;
@@ -46,13 +48,13 @@ static const char* names[]={"","Épée forgée","Armure","Potion","Parchemin","C
 static void object_examine(int64_t o,int64_t pc,char* b){(void)pc;strcpy(b,names[o]);}
 static const char* game_text(const char* s){return s;}
 static void SDL_strlcat(char* d,const char* s,size_t n){strncat(d,s,n-strlen(d)-1);}
-''' + SDL_UTF8_STUBS + append_utf8_source(root) + fn(ui,'fold_search') + fn(ui,'fold_inventory') \
-    + fn(s,'inventory_match') + fn(s,'inventory_query_edit') + r'''
+''' + capacity + SDL_UTF8_STUBS + append_utf8_source(root) + fn(ui,'fold_search') + fn(s,'inventory_match') \
+    + fn(s,'inventory_query_edit') + r'''
 int main(void){
  char folded[80];
- fold_inventory("АрКаНуМ Ёж ЇЄҐ",folded,sizeof(folded));assert(!strcmp(folded,"арканум ёж їєґ"));
- fold_inventory("Příliš žluťoučký kůň Łódź",folded,sizeof(folded));assert(!strcmp(folded,"prilis zlutoucky kun lodz"));
- fold_inventory("ЯЯ",folded,4);assert(!strcmp(folded,"я"));
+ fold_search("АрКаНуМ Ёж ЇЄҐ",folded,sizeof(folded));assert(!strcmp(folded,"арканум ёж їєґ"));
+ fold_search("Příliš žluťoučký kůň Łódź",folded,sizeof(folded));assert(!strcmp(folded,"prilis zlutoucky kun lodz"));
+ fold_search("ЯЯ",folded,4);assert(!strcmp(folded,"я"));
  assert(!inventory_match(0) && !inventory_match(90));
  inventory_query_edit("epee",false);assert(inventory_match(1) && !inventory_match(2));
  inventory_filter=2;assert(!inventory_match(1));

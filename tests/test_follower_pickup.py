@@ -24,6 +24,8 @@ typedef struct {ObjectNode* head;} ObjectList;
 static int settings,enabled=1,scans,pickups,cleanups,item_flags,insert_result;
 static bool network,ground=true,junk,monstrous,reserved;
 static int64_t leader=1,last_item;
+static bool blocked;
+static bool modern_weapon_usable(int64_t actor,int64_t weapon){assert(actor==2 && weapon);return !blocked;}
 static ObjectNode item={10,0},pile={20,0};
 static int64_t critter_pc_leader_get(int64_t obj){assert(obj==2);return leader;}
 static bool player_is_local_pc_obj(int64_t obj){return obj==1;}
@@ -53,6 +55,12 @@ int main(void){
   assert(!ai_look_for_item_func(2,type)&&scans==before);
   enabled=1;assert(ai_look_for_item_func(2,type)&&last_item==30);
  }
+ blocked=true;
+ assert(!ai_look_for_item_func(2,OBJ_TM_WEAPON)); /* Junk pile. */
+ ground=true;
+ assert(!ai_look_for_item_func(2,OBJ_TM_WEAPON));
+ assert(ai_look_for_item_func(2,OBJ_TM_ITEM)); /* Loot remains available. */
+ blocked=false;
  enabled=0;ground=true;
  leader=0;assert(ai_look_for_item_func(2,OBJ_TM_ITEM)); /* Unrecruited NPC. */
  leader=3;assert(ai_look_for_item_func(2,OBJ_TM_ITEM)); /* Another party. */

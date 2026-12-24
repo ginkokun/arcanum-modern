@@ -269,12 +269,14 @@ static void check_stat_colors(void)
 }
 
 #include "check-expert-ai.inc"
+#include "check-native-balance.inc"
 #include "check-barter.inc"
 
 static void create_party_fixture(void)
 {
-    if(SDL_getenv("ARCANUM_CHECK_EXPERT_COMBAT")) {
+    if(SDL_getenv("ARCANUM_CHECK_EXPERT_COMBAT") || SDL_getenv("ARCANUM_CHECK_BALANCE")) {
         create_expert_fixture();
+        if(SDL_getenv("ARCANUM_CHECK_BALANCE"))modern_world_updates_tick();
         return;
     }
     /* English installations need their own objects, not a French UAP save. */
@@ -445,6 +447,12 @@ int main(int argc,char** argv)
     puts("Initialize native interface");gamelib_splash_clear();assert(modern_ui_init());
     printf("Test process %ld, SDL window %u, isolated directory %s\n",(long)getpid(),SDL_GetWindowID(window),argv[1]);
 
+    const char* balance=SDL_getenv("ARCANUM_CHECK_BALANCE");
+    if(balance && !strcmp(balance,"roster")){
+        if(argc!=4)return 2;
+        check_balance_roster(!strcmp(argv[3],"--party-fixture")?NULL:argv[3]);
+        return 0;
+    }
     if(SDL_getenv("ARCANUM_CHECK_SPANISH")){
         assert(!modern_uap_spanish());
         assert(strstr(game_text(stat_name(STAT_STRENGTH)), "Fuerza"));
@@ -478,6 +486,11 @@ int main(int argc,char** argv)
     int64_t pc=player_get_local_pc_obj();object_flags_unset(pc,OF_OFF);
     location_origin_set(obj_field_int64_get(pc,OBJ_F_LOCATION));iso_interface_refresh();
 
+    if(balance){
+        if(strcmp(balance,"roundtrip") && (argc!=4 || strcmp(argv[3],"--party-fixture")))return 2;
+        check_native_balance(balance);
+        return 0;
+    }
     if(SDL_getenv("ARCANUM_CHECK_EXPERT_COMBAT")){check_expert_combat(pc);return 0;}
     if(SDL_getenv("ARCANUM_CHECK_EXPERT")){check_expert_invitation();return 0;}
     expert_checked=true;expert_invite=false;

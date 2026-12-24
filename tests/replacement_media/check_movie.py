@@ -14,7 +14,7 @@ probe = Path(sys.argv[1]).resolve()
 start = 48 + 4 * frames
 
 
-def run(case, data, mode=None, off=False):
+def run(case, data, mode=None, off=False, presets=None):
     with tempfile.TemporaryDirectory(prefix="arcanum-movie-") as directory:
         root = Path(directory)
         movies = root / "modern-ui" / "hd-movies"
@@ -24,6 +24,9 @@ def run(case, data, mode=None, off=False):
         target = movies / "Logo.bik"
         if data is not None:
             target.write_bytes(data)
+        for name, contents in (presets or {}).items():
+            (movies / name).mkdir()
+            (movies / name / target.name).write_bytes(contents)
         if case == "large_trailing":
             with target.open("ab") as handle:
                 handle.truncate(513 * 1024 * 1024)
@@ -42,7 +45,7 @@ def run(case, data, mode=None, off=False):
 def fails_early(case, data, reason, mode=None, opens=1):
     r = run(case, data, mode)
     assert r["replacement_opens"] == opens and r["original_starts"] == 1, r
-    assert r["replacement_frames"] == r["fades"] == 0, r
+    assert r["replacement_frames"] == r["fades"] == r["selection_logs"] == 0, r
     assert r["refusals"] == 1 and r["reason"] in reason.split("|"), r
 
 
@@ -56,10 +59,11 @@ fails_early("dimensions", bink(width=3841, height=16), "dimensions")
 fails_early("renderer_cap", valid, "dimensions")
 fails_early("first_frame_control", valid, "first_frame")
 fails_early("upload_failure", valid, "first_frame")
+fails_early("texture_failure", valid, "first_frame")
 for case, data in (("valid", valid), ("trailing", valid + b"trailing metadata"), ("large_trailing", valid)):
     r = run(case, data)
     assert r["replacement_frames"] == frames and not r["original_starts"] and not r["refusals"], r
-    assert r["replacement_opens"] == 1, r
+    assert r["replacement_opens"] == r["selection_logs"] == 1 and r["selected_preset"] == "loose", r
 r = run("late_cut", bink(packet_size=32768))
 assert r["late_cut"] and 0 < r["replacement_frames"] < frames and r["replacement_opens"] == 1, r
 assert r["original_starts"] == r["refusals"] == 1 and r["reason"] == "truncated", r
@@ -72,7 +76,7 @@ assert r["replacement_opens"] == 1 and (
 ), r
 r = run("skip", valid)
 assert r["skip"] and 0 < r["replacement_frames"] < frames and not r["original_starts"] and not r["refusals"], r
-for case in ("blocked_stat", "blocked_open", "blocked_read", "late_ready", "late_observation"):
+for case in ("blocked_stat", "blocked_open", "blocked_read", "late_ready"):
     r = run(case, valid)
     assert r["timeouts"] == r["first_uploads"] == 1 and r["busy_fallbacks"] == 12, r
     assert r["original_starts"] == r["refusals"] == 13 and r["replacement_frames"] == frames, r
@@ -80,6 +84,21 @@ for case in ("blocked_stat", "blocked_open", "blocked_read", "late_ready", "late
     assert r["path_checks"] == LOOKUPS + (1 if case == "blocked_stat" else LOOKUPS), r
     assert r["callback_cancelled"] == (case in ("blocked_open", "blocked_read")), r
     assert not r["resync_logs"], r
+
+r = run("late_observation", valid)
+assert r["replacement_opens"] == 1 and r["replacement_frames"] == frames and not r["original_starts"] and not r["timeouts"], r
+assert 2_075_000 <= r["decision_us"] <= 2_175_000, r
+# N4: at a delayed observation, all refused is a completed result, not timeout.
+r = run("late_refused", b"broken")
+assert r["original_starts"] == 1 and not r["timeouts"] and r["reason"] == "open_or_format", r
+assert 2_075_000 <= r["decision_us"] <= 2_175_000, r
+# N5: same delayed observation while native open remains blocked.
+r = run("blocked_late_pending", valid)
+assert r["timeouts"] == 1 and r["busy_fallbacks"] == 12 and r["callback_cancelled"], r
+assert 2_075_000 <= r["decision_us"] <= 2_175_000, r
+# N8: failure after the first HD frame is stock once, never a second HD.
+r = run("variant_playback_failure", None, presets={"800": bink(width=128, height=64), "1080": bink(width=128, height=64)})
+assert r["replacement_opens"] == 1 and r["replacement_frames"] == 1 and r["original_starts"] == 1 and r["reason"] == "read", r
 
 r = run("blocked_shutdown", valid)
 assert r["timeouts"] == 1 and r["busy_fallbacks"] == 12 and r["original_starts"] == 13, r
@@ -229,11 +248,13 @@ def clip(size):
 
 
 def shows(receipt, size):
+    assert receipt["selection_logs"] == 1 and receipt["selected_preset"] == opened(receipt)[-1], receipt
     assert (receipt["width"], receipt["height"]) == size and receipt["frames"] == 3, receipt
     assert not receipt["original_starts"] and not receipt["reason"], receipt
 
 
 def shows_original(receipt, reason=""):
+    assert receipt["selection_logs"] == 0, receipt
     assert receipt["original_starts"] == 1 and not receipt["frames"], receipt
     assert receipt["reason"] == reason, receipt
 
@@ -321,3 +342,16 @@ assert 900_000 <= r["elapsed_us"] < 2_000_000, r
 # An unselected slow file is never touched.
 r = select(wide, ("1280x800",), slow=("/1440/", 2500))[0]
 shows(r, sizes["800"])
+
+# N1: first refusal is fast, second is usable; N2: near-budget refusal then a blocked second candidate.
+r = select({**wide, "800": b"broken"}, ("1280x800",))[0]
+shows(r, sizes["1080"])
+assert opened(r) == ["800", "1080"] and r["elapsed_us"] < 2_000_000, r
+r = select({**wide, "800": b"broken"}, ("1280x800",), slow=("hd-movies", 1900))[0]
+shows_original(r, "timeout")
+assert 1_999_000 <= r["elapsed_us"] <= 2_100_000 and opened(r) == ["800", "1080"], r
+assert r["refused"] == ["preset=800 reason=open_or_format"], r
+# N3: all refusals complete early, no timeout.
+r = select({name: b"broken" for name in ("800", "1080", "1440", "loose")}, ("1280x800",))[0]
+shows_original(r, "open_or_format")
+assert r["elapsed_us"] < 2_000_000 and opened(r) == ["800", "1080", "1440", "loose"], r

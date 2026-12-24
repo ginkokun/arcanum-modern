@@ -115,8 +115,10 @@ bool modern_tutorial_skip_movie(const char* path)
 void modern_ui_gamepad_barrier(void) { }
 void modern_pad_init(ModernPadState* pad) { (void)pad; }
 void modern_pad_exit(ModernPadState* pad) { (void)pad; }
+bool modern_pad_event(ModernPadState* pad, const SDL_Event* event) { (void)pad; (void)event; return false; }
+void tig_message_set_movie_input(void (*observe)(void*, const SDL_Event*), void* context) { (void)observe; (void)context; }
 
-bool modern_pad_movie_skip(ModernPadState* pad, bool focus)
+Uint32 modern_pad_movie_skip(ModernPadState* pad, bool focus)
 {
     (void)pad;
     (void)focus;
@@ -319,7 +321,8 @@ int main(int argc, char** argv)
         return inconclusive("before", problem, wanted);
 
     modern_movie_init();
-    int result = player(path, TIG_MOVIE_NO_FINAL_FLIP, 0);
+    int result = modern_movie_prepare(path, 0) ? player(path, TIG_MOVIE_NO_FINAL_FLIP, 0) : TIG_ERR_IO;
+    modern_movie_cancel();
     SDL_PumpEvents();
     problem = read_screen(&after, display, width, height);
     if (!problem && (after.refresh != screen.refresh || after.width != screen.width || after.height != screen.height))

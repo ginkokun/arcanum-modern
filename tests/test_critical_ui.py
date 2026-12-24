@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real party hit regions and item spell selection with engine fixtures."""
 from pathlib import Path
-import os, re, subprocess, tempfile
+import os, shlex, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
 def function(src,name):
     start=src.index(name);return src[start:src.index('\n}',start)+2]
@@ -15,13 +15,16 @@ code=r'''
 #include <math.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 static int canvas_h=1080,party_count,party_page,party_menu_obj;
-static bool selected;
+static float text_line_height(void){return 15;}
+static SDL_FRect bottom_bar_rect(int x,int y,int w,int h){return (SDL_FRect){x,canvas_h-84+y,w,h};}
+static int64_t player_get_local_pc_obj(void){return 1;}
+static bool obj_handle_is_valid(int64_t h){return h==1 || (h>=10&&h<14);}
 static bool party_visible(void){return true;}
-static int modern_party_selected(void){return selected;}
 static SDL_FRect party_menu_rect(void){return (SDL_FRect){114,88,265,329};}
 static bool inside(SDL_FRect r,float x,float y){return x>=r.x&&y>=r.y&&x<r.x+r.w&&y<r.y+r.h;}
 '''
-code+=re.search(r'static int party_rows\(void\)\{[^\n]+',party).group()+'\n'
+code+=party[party.index('static float party_row_height('):party.index('static bool party_can_dismiss(')]
+code+=function(party,'static SDL_FRect party_player_rect(')+'\n'
 code+=function(party,'static bool party_region(')
 code+=r'''
 #define SPELL_COUNT 80
@@ -32,7 +35,9 @@ static bool combat,ready=true;
 static int ap=4;
 typedef struct {int64_t owner; bool identified; int complexity; int spells[5];} Item;
 static Item inventory[4];
-static bool obj_handle_is_valid(int64_t h){return h>=10&&h<14;}
+static int mana=1;
+#define OBJ_F_ITEM_SPELL_MANA_STORE 1
+static int obj_field_int32_get(int64_t h,int f){assert(h>=10&&h<14&&f==OBJ_F_ITEM_SPELL_MANA_STORE);return mana;}
 static bool item_parent(int64_t h,int64_t* owner){*owner=inventory[h-10].owner;return *owner!=0;}
 static bool item_is_identified(int64_t h){return inventory[h-10].identified;}
 static int item_magic_tech_complexity(int64_t h){return inventory[h-10].complexity;}
@@ -51,6 +56,9 @@ static bool combat_input_ready(int64_t h){(void)h;return ready;}
 static void modern_spell_stop(int64_t h,int id){(void)h;(void)id;}
 static bool modern_spell_resources(int64_t h,int spell,int* cost){*cost=5;return spell_is_known(h,spell);}
 static void spell_ui_activate(int64_t source,int spell){cast_source=source;cast_spell=spell;}
+static void modern_item_spell_activate(int64_t actor,int64_t item,int spell){
+    assert(actor==1);cast_source=item;cast_spell=spell;
+}
 '''
 start=combat.index('typedef struct SelectorSpell');end=combat.index('static bool tactical_action',start)
 code+=combat[start:end]
@@ -59,7 +67,8 @@ int main(void){
  for(int h=720;h<=1440;h+=180){canvas_h=h;int rows=party_rows();
   for(int n=rows+1;n<=128;n++){party_count=n;party_page=(n-1)/rows;
    assert(party_region(20,88+rows*108+12));assert(party_region(80,88+rows*108+12));
-   selected=true;assert(party_region(40,88+rows*108+28+14));selected=false;
+   assert(party_region(40,90));
+   assert(!party_region(40,88+rows*108+28+14));
   }
  }
  for(int i=0;i<4;i++){inventory[i].owner=1;inventory[i].identified=true;inventory[i].complexity=10;for(int j=0;j<5;j++)inventory[i].spells[j]=-1;}
@@ -69,6 +78,9 @@ int main(void){
  inventory[3].spells[0]=45;inventory[3].complexity=-5;
  selector_spells_collect(1);assert(selector_spell_count==2);
  assert(selector_spells[0].item==10&&selector_spells[0].spell==42);
+ int64_t bound;int spell;
+ assert(selector_item_binding(1540,&bound,&spell)&&bound==10&&spell==42);
+ mana=0;selector_spell_action(1540);assert(!cast_source);mana=1;
  selector_spell_action(1540);assert(cast_source==10&&cast_spell==42);
  selector=1;cast_source=0;inventory[0].owner=2;selector_spell_action(1540);assert(!cast_source);
  inventory[0].owner=1;combat=true;ready=false;selector_spell_action(1540);assert(!cast_source);
@@ -82,6 +94,6 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory() as d:
     p=Path(d);(p/'check.c').write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra',str(p/'check.c'),'-lm','-o',str(p/'check')],check=True)
+    subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra',str(p/'check.c'),'-lm','-o',str(p/'check')],check=True)
     subprocess.run([str(p/'check')],check=True)
 print('PASS: partial party pages, footer, item spell sources, identification, passive effects, transfers, actor changes and ninth spell page')

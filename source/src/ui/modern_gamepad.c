@@ -204,14 +204,22 @@ void modern_pad_sample(ModernPadState* pad, bool focused)
     if(left.length>0.1f || right.length>0.1f || pad->left_trigger || pad->right_trigger)pad->active=true;
 }
 
-bool modern_pad_movie_skip(ModernPadState* pad, bool focused)
+Uint32 modern_pad_movie_skip(ModernPadState* pad, bool focused)
 {
     modern_pad_sample(pad,focused);
-    if(!pad->device || !pad->focused)return false;
+    if(!pad->device || !pad->focused || !pad->enabled)return 0;
     Uint32 buttons=0;
+    Uint32 pressed=0;
     const SDL_GamepadButton skip[]={SDL_GAMEPAD_BUTTON_SOUTH,SDL_GAMEPAD_BUTTON_EAST,SDL_GAMEPAD_BUTTON_START};
-    for(int i=0;i<3;i++)if(SDL_GetGamepadButton(pad->device,skip[i]))buttons|=PAD_BUTTON(skip[i]);
-    bool pressed=(buttons&~pad->blocked)!=0;
+    /* A tap can begin and end in the same event pump. Keep its press, but
+     * only wait for buttons that are still physically held. */
+    for(int i=0;i<3;i++) {
+        Uint32 bit=PAD_BUTTON(skip[i]);
+        pressed|=pad->pressed&bit;
+        if(SDL_GetGamepadButton(pad->device,skip[i]))buttons|=bit;
+    }
+    pressed|=buttons&~pad->blocked;
+    modern_pad_clear_edges(pad);
     pad->blocked=buttons;pad->held=buttons;
     return pressed;
 }

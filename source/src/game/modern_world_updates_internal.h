@@ -25,6 +25,11 @@ bool rw_state_save(void);
 bool rw_state_validate_packages(void);
 int rw_state_outcome(const RwPackage* package,const RwOperation* operation);
 bool rw_state_record(const RwPackage* package,const RwOperation* operation,unsigned outcome,const char* detail);
+/* Returns an applied operation to pending. Only for repairing an outcome that
+ * was recorded without its effect being installed. */
+bool rw_state_reopen(const RwPackage* package,const RwOperation* operation,const char* detail);
+/* Backs up the loaded save before a repair, once per load. */
+bool rw_state_backup_repair(void);
 bool rw_state_backup(const char* slot);
 bool rw_state_roof_get(const char* map,uint64_t sector,unsigned index,uint32_t* value);
 bool rw_state_roof_put(const char* map,uint64_t sector,unsigned index,uint32_t value);

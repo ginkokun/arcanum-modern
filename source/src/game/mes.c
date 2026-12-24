@@ -1,5 +1,6 @@
 #include "game/mes.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 #include <tig/tig.h>
 
 #include "game/text_encoding_selection.h"
+#include "ui/modern_ui.h"
 
 typedef struct MesFile {
     /* 0000 */ char path[TIG_MAX_PATH];
@@ -16,10 +18,12 @@ typedef struct MesFile {
     /* 0110 */ MesFileEntry* entries;
     /* 0114 */ char* data;
     /* 0118 */ size_t size;
+    bool decoded_display;
 } MesFile;
 
 typedef enum MesTextView {
     MES_TEXT_DEFAULT,
+    MES_TEXT_DISPLAY,
     MES_TEXT_MODERN_WRITTEN,
     MES_TEXT_CLASSIC_WRITTEN,
 } MesTextView;
@@ -28,7 +32,7 @@ static bool mes_load_view(const char* repository, const char* resource, const ch
     mes_file_handle_t* handle, MesTextView view);
 static bool find_mes_file(const char* path, int* index_ptr);
 static void mes_load_internal(MesFile* mes_file, const char* repository, const char* resource, MesTextView view);
-static bool parse_entry(TigFile* stream, MesFileEntry* mes_file_entry, int capacity, MesTextView view);
+static bool parse_entry(TigFile* stream, MesFileEntry* mes_file_entry, int capacity, bool utf8_text, MesTextView view);
 static bool parse_field(TigFile* stream, char* buffer, int capacity, bool utf8_text, MesTextView view);
 static TigFile* mes_file_open(const char* path, const char* mode);
 static void mes_file_close(TigFile* stream);
@@ -118,6 +122,21 @@ bool mes_load_repository(const char* repository, const char* resource, const cha
     return mes_load_view(repository, resource, path, mes_file_handle_ptr, MES_TEXT_DEFAULT);
 }
 
+/* A display view is a different cached object from a raw rules/file-name
+ * view, even when both refer to the same resource path. */
+bool mes_load_display(const char* path, mes_file_handle_t* handle)
+{
+    char key[TIG_MAX_PATH];
+    int length = snprintf(key, sizeof(key), "display:%s", path);
+    if (length < 0 || (size_t)length >= sizeof(key)) return false;
+    return mes_load_view(NULL, path, key, handle, MES_TEXT_DISPLAY);
+}
+
+bool mes_display_decoded(mes_file_handle_t handle)
+{
+    return handle != MES_FILE_HANDLE_INVALID && mes_files[handle].decoded_display;
+}
+
 bool mes_load_written_document(const char* path, bool utf8, mes_file_handle_t* classic, mes_file_handle_t* modern)
 {
     *modern = MES_FILE_HANDLE_INVALID;
@@ -127,15 +146,19 @@ bool mes_load_written_document(const char* path, bool utf8, mes_file_handle_t* c
             || SDL_strcasecmp(path, "mes\\gameplaque.mes") == 0)) {
         // A distinct cache key keeps the longer text out of every legacy caller.
         char key[TIG_MAX_PATH];
-        snprintf(key, sizeof(key), "modern-written:%s", path);
+        char classic_key[TIG_MAX_PATH];
+        int length = snprintf(key, sizeof(key), "modern-written:%s", path);
+        int classic_length = snprintf(classic_key, sizeof(classic_key), "classic-written:%s", path);
+        if (length < 0 || (size_t)length >= sizeof(key)
+            || classic_length < 0 || (size_t)classic_length >= sizeof(classic_key)) return false;
         if (mes_load_view(NULL, path, key, modern, MES_TEXT_MODERN_WRITTEN)) {
-            if (mes_load_view(NULL, path, path, classic, MES_TEXT_CLASSIC_WRITTEN)) return true;
+            if (mes_load_view(NULL, path, classic_key, classic, MES_TEXT_CLASSIC_WRITTEN)) return true;
             mes_unload(*modern);
             *modern = MES_FILE_HANDLE_INVALID;
             return false;
         }
     }
-    return mes_load(path, classic);
+    return mes_load_display(path, classic);
 }
 
 static bool mes_load_view(const char* repository, const char* resource, const char* path,
@@ -158,13 +181,17 @@ static bool mes_load_view(const char* repository, const char* resource, const ch
     mes_file.num_entries = 0;
     mes_file.max_entries = 0;
     mes_file.entries = NULL;
+    mes_file.data = NULL;
+    mes_file.decoded_display = false;
 
     // Keep current path for error reporting.
-    current_mes_file_path = view == MES_TEXT_MODERN_WRITTEN ? resource : path;
+    current_mes_file_path = view == MES_TEXT_DEFAULT ? path : resource;
     mes_load_internal(&mes_file, repository, resource, view);
 
     // Check if any entries were loaded.
     if (mes_file.num_entries == 0) {
+        if (mes_file.data != NULL) FREE(mes_file.data);
+        if (mes_file.entries != NULL) FREE(mes_file.entries);
         if (mes_file_handle_ptr != NULL) {
             *mes_file_handle_ptr = MES_FILE_HANDLE_INVALID;
         }
@@ -498,7 +525,7 @@ void mes_load_internal(MesFile* mes_file, const char* repository, const char* re
     TigFile* stream;
     MesFileEntry mes_file_entry;
     char buffer[GAME_TEXT_PRESENTATION_CAPACITY];
-    int offset;
+    size_t offset;
 
     if (repository) {
         mes_file_parse_pos = mes_file_parse_len = 0;
@@ -510,35 +537,45 @@ void mes_load_internal(MesFile* mes_file, const char* repository, const char* re
         return;
     }
 
-    // Allocate a buffer for the file's data based on its size. The actual size
-    // for string data is smaller because it does not include comments, braces,
-    // or new lines (unless they are part of a message entry).
-    mes_file->size = tig_file_filelength(stream);
-    mes_file->data = (char*)MALLOC(mes_file->size);
-
-    mes_file_entry.str = buffer;
-
-    // Books are consumed by the written UI, not MAX_STRING-sized callers.
-    // Books load before the modern UI. Read only the setting needed here,
-    // with the same environment precedence and parser as the modern UI.
-    int capacity = view == MES_TEXT_MODERN_WRITTEN ? GAME_TEXT_PRESENTATION_CAPACITY : MAX_STRING;
-    if (SDL_strcasecmp(current_mes_file_path, "mes\\gamebook.mes") == 0) {
+    // Each successful open supplies its own declaration. The raw cache and
+    // unknown origins retain existing byte behavior. Books and other display
+    // views may load before Modern settings, so use the same early selection.
+    TigTextEncoding source_encoding = tig_file_source(stream).encoding;
+    bool book = SDL_strcasecmp(current_mes_file_path, "mes\\gamebook.mes") == 0;
+    bool legacy_display = view != MES_TEXT_DEFAULT && tig_text_encoding_is_legacy(source_encoding);
+    bool utf8 = false;
+    if (book || legacy_display) {
         const char* env = SDL_getenv(GAME_TEXT_ENCODING_ENV);
         char configured[GAME_TEXT_ENCODING_NAME_CAPACITY] = "";
-        if (!env || !*env) {
-            game_text_read_configured_encoding(configured);
-        }
-        const char* encoding = game_text_select_encoding(env, configured);
-        capacity = game_text_encoding_is_utf8(encoding)
-            ? GAME_TEXT_PRESENTATION_CAPACITY
-            : MES_LEGACY_BOOK_CAPACITY;
+        if (!env || !*env) game_text_read_configured_encoding(configured);
+        utf8 = game_text_encoding_is_utf8(game_text_select_encoding(env, configured));
+    }
+    bool convert = legacy_display && utf8;
+    mes_file->decoded_display = convert;
+
+    // Text occupies less than the raw resource. A known single-byte code
+    // page expands to at most three UTF-8 bytes per input byte (BMP only).
+    int length = tig_file_filelength(stream);
+    if (length < 0 || (convert && (size_t)length > SIZE_MAX / 3)) {
+        mes_file_close(stream);
+        return;
+    }
+    mes_file->size = (size_t)length * (convert ? 3 : 1);
+    mes_file->data = (char*)MALLOC(mes_file->size);
+    mes_file_entry.str = buffer;
+
+    int capacity = view == MES_TEXT_MODERN_WRITTEN ? GAME_TEXT_PRESENTATION_CAPACITY : MAX_STRING;
+    if (book) {
+        capacity = utf8 ? GAME_TEXT_PRESENTATION_CAPACITY : MES_LEGACY_BOOK_CAPACITY;
     }
 
     offset = 0;
     mes_file_parse_line = 1;
 
     // Parse entries until the end of the file.
-    while (parse_entry(stream, &mes_file_entry, capacity, view)) {
+    char display[GAME_TEXT_PRESENTATION_CAPACITY];
+    while (parse_entry(stream, &mes_file_entry, capacity,
+        capacity == GAME_TEXT_PRESENTATION_CAPACITY && !convert, view)) {
         // Expand the entries array if necessary.
         if (mes_file->num_entries == mes_file->max_entries) {
             mes_file->max_entries += 10;
@@ -546,11 +583,18 @@ void mes_load_internal(MesFile* mes_file, const char* repository, const char* re
                 sizeof(MesFileEntry) * mes_file->max_entries);
         }
 
+        // Only the explicit presentation cache gets normalized text.
+        if (convert) {
+            modern_ui_decode_legacy_resource_text(source_encoding, buffer, display, (size_t)capacity);
+            mes_file_entry.str = display;
+        }
+
         // Copy the parsed entry to the entries array and update the data buffer.
         copy_mes_file_entry(&(mes_file->entries[mes_file->num_entries]),
             &mes_file_entry,
             &(mes_file->data[offset]));
-        offset += (int)strlen(mes_file_entry.str) + 1;
+        offset += strlen(mes_file_entry.str) + 1;
+        mes_file_entry.str = buffer;
         mes_file->num_entries++;
     }
 
@@ -575,7 +619,7 @@ void mes_load_internal(MesFile* mes_file, const char* repository, const char* re
  *
  * 0x4D4A60
  */
-bool parse_entry(TigFile* stream, MesFileEntry* mes_file_entry, int capacity, MesTextView view)
+bool parse_entry(TigFile* stream, MesFileEntry* mes_file_entry, int capacity, bool utf8_text, MesTextView view)
 {
     char* buffer = mes_file_entry->str;
 
@@ -593,7 +637,7 @@ bool parse_entry(TigFile* stream, MesFileEntry* mes_file_entry, int capacity, Me
 
     mes_file_entry->num = atoi(buffer);
 
-    if (!parse_field(stream, buffer, capacity, capacity == GAME_TEXT_PRESENTATION_CAPACITY, view)) {
+    if (!parse_field(stream, buffer, capacity, utf8_text, view)) {
         tig_debug_printf("Warning! Missing text on line: %d (%s)\n",
             mes_file_parse_line,
             current_mes_file_path);

@@ -34,6 +34,7 @@ static bool follow, combat;
 static TigMouseState last={400,3};
 static bool modern_combat_input_blocked(void){return combat;}
 static bool modern_follow_camera_active(void){return follow;}
+static bool modern_gamepad_pointer_parked(void){return false;}
 static bool tig_get_active(void){return mouse==&game;}
 static void tig_mouse_get_state(TigMouseState* s){*s=last;}
 static int hrp_iso_window_width_get(void){return 800;}

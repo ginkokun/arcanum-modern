@@ -1,4 +1,5 @@
 #include "game/spell.h"
+#include "game/modern_weapons.h"
 
 #include "game/magictech.h"
 #include "game/mes.h"
@@ -360,6 +361,9 @@ int spell_cast_cost(int spell, int64_t obj)
 {
     int cost;
 
+    if (obj && magictech_spells && spell >= 0 && spell < SPELL_COUNT && modern_campaign_combat()) {
+        return magictech_initial_cost(obj, spell, true);
+    }
     cost = magictech_get_cost(spell);
 
     // Double cost for dwarves.

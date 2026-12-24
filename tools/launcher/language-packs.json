@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": 12,
+  "revision": 14,
   "packs": [
     {
       "format": 1,
@@ -8,7 +8,7 @@
       "name": "Español",
       "author": "Clan DLAN, L@Zar0 and Arcanum Renaissance contributors",
       "license": "See notices/Clan-DLAN-V3.txt, notices/Clan-DLAN-license.rtf and notices/AID.txt",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "minimum": "2.5.0",
       "maximum": "2.99.99",
       "editions": [
@@ -21,8 +21,8 @@
       ],
       "encoding": "windows-1252",
       "repo": "adraenor/arcanum-renaissance-spanish-pack",
-      "asset": "arcanum-es-1.0.5.zip",
-      "sha256": "6bd33f9fd4ed4ab9d971caffa2849455132b3181a15f4a14d43ba837267c7295"
+      "asset": "arcanum-es-1.0.6.zip",
+      "sha256": "930c95626a03092e6f037a1537a713c086b0882381ad77d4a4dddf1214487215"
     },
     {
       "format": 1,
@@ -30,7 +30,7 @@
       "name": "Français",
       "author": "Arcanum French localization and Arcanum Renaissance contributors",
       "license": "See notices/credits.txt",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "minimum": "2.6.1",
       "maximum": "2.99.99",
       "editions": [
@@ -43,8 +43,8 @@
       ],
       "encoding": "windows-1252",
       "repo": "adraenor/arcanum-renaissance-french-pack",
-      "asset": "arcanum-fr-1.0.3.zip",
-      "sha256": "ca6c2d36194d7421acc5982390c16734cbfaeda827ac6be108c996cfcfbabe4f"
+      "asset": "arcanum-fr-1.0.4.zip",
+      "sha256": "73e129f8a9ef48cb433ff61cd640b1b69e6770467c9d9ad132b0ddc2a6dbce86"
     },
     {
       "format": 1,
@@ -96,7 +96,7 @@
       "name": "Italiano",
       "author": "Sololuminoso (fan-made Italian translation for Arcanum Renaissance)",
       "license": "GPL-3.0-or-later; AID descriptions under MIT (see notices/gpl3.txt, notices/credits.txt and notices/aid-mit.txt)",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "minimum": "2.6.0",
       "maximum": "2.99.99",
       "editions": [
@@ -109,8 +109,8 @@
       ],
       "encoding": "utf-8",
       "repo": "MicheleLopsDev/arcanum-renaissance-italian-pack",
-      "asset": "arcanum-it-1.0.2.zip",
-      "sha256": "96d45add6eb0ff9802ac5c1089dd3e5c7ac83148096066eae463e2dd1b712df6"
+      "asset": "arcanum-it-1.0.3.zip",
+      "sha256": "e6bdfc216a186e77a1fa067ee41ab376d7d7eaefb7a2a980155a028f1617770c"
     }
   ]
 }

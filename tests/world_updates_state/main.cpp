@@ -48,5 +48,15 @@ int main(){auto root=fs::temp_directory_path()/("world-update-state-"+std::to_st
     fail_copy=1;check(!rw_state_backup("Slot0001"),"conflict retry bypassed mandatory backup failure");check(rw_state_backup("Slot0001"),"conflict retry backup failed");
     bool conflictBackup=false;for(auto& entry:fs::directory_iterator(root/"Save/WorldUpdates"))if(entry.is_directory()&&entry.path().filename().string().rfind("before-Slot0001-",0)==0&&fs::exists(entry.path()/"README.txt"))conflictBackup=read(entry.path()/"Slot0001.tfaf")=="new-.tfaf";
     check(conflictBackup,"conflict retry did not preserve actual loaded slot");
+    // A repair found after load: nothing was pending at load, so the repair makes its own backup once, then reopens.
+    check(rw_state_record(&package,&operations[1],RW_APPLIED,"fixture")&&rw_state_save()&&rw_state_load("Slot0001")&&rw_state_validate_packages(),"repair fixture failed");
+    auto backups=[&]{int n=0;for(auto& entry:fs::directory_iterator(root/"Save/WorldUpdates"))if(entry.is_directory()&&entry.path().filename().string().rfind("before-Slot0001-",0)==0&&fs::exists(entry.path()/"README.txt"))n++;return n;};
+    int before=backups();check(rw_state_backup("Slot0001")&&backups()==before,"load with nothing pending made a backup");
+    last_error[0]=0;fail_copy=1;check(!rw_state_backup_repair(),"repair bypassed a failed backup");check(!last_error[0],"failed repair backup would block saving");check(rw_state_backup_repair()&&backups()==before+1,"repair backup missing");
+    check(rw_state_backup_repair()&&backups()==before+1,"repair backed up twice in one load");
+    check(rw_state_reopen(&package,&operations[0],"repair")&&rw_state_outcome(&package,&operations[0])==RW_PENDING,"applied operation not reopened");
+    check(rw_state_reopen(&package,&operations[0],"repair")&&rw_state_outcome(&package,&operations[0])==RW_PENDING,"reopening a pending operation changed it");
+    operations[0].digest[0]^=1;check(!rw_state_reopen(&package,&operations[0],"repair"),"reopen accepted a changed operation");operations[0].digest[0]^=1;
+    check(rw_state_record(&package,&operations[0],RW_APPLIED,"repaired")&&rw_state_outcome(&package,&operations[0])==RW_APPLIED,"reopened operation cannot complete");
     rw_state_reset();check(fs::weakly_canonical(root).parent_path()==fs::canonical(fs::temp_directory_path()),"unsafe fixture cleanup path");fs::remove_all(root);puts("PASS: ledger persistence, immutability, skipped revisions, roof state, checksum, save publication and fault recovery");return 0;
 }catch(const std::exception& e){fprintf(stderr,"%s\nFixture retained at %s\n",e.what(),root.string().c_str());return 1;}}

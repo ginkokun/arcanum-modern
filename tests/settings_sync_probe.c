@@ -21,8 +21,7 @@ enum { MODERN_HD_PRESETS = 3 };
 static bool inventory_compare, memos_visible, journal_favorites_default;
 static char configured_encoding[32];
 static const char* encoding_source;
-enum { GAME_TEXT_CP1252,
-    PROBE_ENCODING };
+typedef enum { GAME_TEXT_CP1252, PROBE_ENCODING, GAME_TEXT_CP1251 = PROBE_ENCODING, GAME_TEXT_CP1250, GAME_TEXT_UTF8 } GameTextEncoding;
 static ProgressionRules config;
 static bool hd;
 

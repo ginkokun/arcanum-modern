@@ -30,6 +30,8 @@ typedef struct {int type; struct {int scancode,mod; bool repeat;} key;} SDL_Even
 static int gamepad;
 static bool gamepad_consumed;
 static bool modern_pad_event(int* pad,SDL_Event* event){(void)pad;(void)event;return gamepad_consumed;}
+enum {SDL_EVENT_MOUSE_MOTION=100};
+static bool pad_owns_pointer;
 static bool active,panel,typing;
 static bool hud_hidden,click_captured,party_capture;
 static int button_count,pressed_action,party_menu_obj,maintained_pressed_id,redraws;

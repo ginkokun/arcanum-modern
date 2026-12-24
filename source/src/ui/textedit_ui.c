@@ -23,13 +23,13 @@ static bool textedit_ui_validate(char ch);
 static int textedit_ui_focused;
 
 /**
- * Buffer to store the initial value of the text edit control.
- *
- * NOTE: Odd buffer size.
+ * Buffer to store the initial value of the text edit control. It must hold the
+ * longest text any control can start with: a map note from a save has up to 249
+ * bytes.
  *
  * 0x66D9D8
  */
-static char textedit_ui_backup[204];
+static char textedit_ui_backup[256];
 
 /**
  * Pointer to the currently focused text edit control.
@@ -407,10 +407,11 @@ bool textedit_ui_process_message(TigMessage* msg)
                 old_width = textedit_ui_next(textedit_ui_pos) - textedit_ui_pos;
             }
 
-            // Check max string size.
+            // Check max string size. Earlier characters may already be written,
+            // so the change is still reported.
             if (width > old_width
                 && textedit_ui_len + width - old_width > textedit_ui_current_textedit->size) {
-                return true;
+                break;
             }
 
             // Write character at cursor.

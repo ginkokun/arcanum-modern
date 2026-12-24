@@ -1,5 +1,6 @@
 /* Expert combat AI. Only commit() may schedule goals or change inventory. */
 #include "game/modern_combat_ai.h"
+#include "game/modern_weapons.h"
 
 #include "game/ai.h"
 #include "game/anim.h"
@@ -395,14 +396,25 @@ bool ai_healing_item_allowed(int64_t actor, int64_t item)
     return !item || !expert_ai_in_party(actor) || !protected_item(item);
 }
 
+static bool protected_weapon(int64_t actor, int64_t item)
+{
+    // An earlier save can have Thorndop's hidden rifle in his bag. Allow him
+    // to re-equip it, but never override other protection flags or scripts.
+    if (item && obj_field_int32_get(item, OBJ_F_ITEM_FLAGS) == OIF_NO_DISPLAY
+        && !obj_arrayfield_length_get(item, OBJ_F_SCRIPTS_IDX)
+        && modern_npc_intrinsic_ammo(actor, item)) return false;
+    return protected_item(item);
+}
+
 static void inventory_weapon(AiWorldSnapshot* s, int64_t item)
 {
     int64_t actor = s->profile.actor;
     if (item && obj_field_int32_get(item, OBJ_F_TYPE) != OBJ_TYPE_WEAPON) return;
+    if (!modern_weapon_usable(actor, item)) return;
     if (item != s->weapon && (s->history->switched
         || (s->weapon && protected_item(s->weapon))
         || (item && sub_464D20(item,ITEM_INV_LOC_WEAPON,actor) != ITEM_CANNOT_OK))) return;
-    if (item && protected_item(item) && (item!=s->weapon ||
+    if (item && protected_weapon(actor,item) && (item!=s->weapon ||
         (obj_field_int32_get(item,OBJ_F_WEAPON_FLAGS)&OWF_DEFAULT_THROWS))) return;
     int ammo = item_weapon_ammo_type(item), shots = 100;
     if (ammo != 10000) {
@@ -410,7 +422,7 @@ static void inventory_weapon(AiWorldSnapshot* s, int64_t item)
         int cost = obj_field_int32_get(item,OBJ_F_WEAPON_AMMO_CONSUMPTION);
         if (cost > 0) {
             int quantity=item_ammo_quantity_get(actor,ammo);
-            if (quantity<cost) return;
+            if (quantity<cost && !modern_npc_intrinsic_ammo(actor,item)) return;
             /* combat_consume_ammo only decrements party stacks. */
             if (s->profile.ally) shots=quantity/cost;
         }
@@ -583,7 +595,7 @@ static void attacks(AiWorldSnapshot* s, int tile, int enemy, const AiWeapon* w)
     si.item.obj = w->item;
     si.skill = w->skill;
     if (backstab) si.flags |= SKILL_INVOCATION_BACKSTAB;
-    int base = IS_TECH_SKILL(w->skill) ? tech_skill_effectiveness(actor,GET_TECH_SKILL(w->skill),target)
+    int base = IS_TECH_SKILL(w->skill) ? tech_skill_effectiveness_for_weapon(actor,GET_TECH_SKILL(w->skill),target,w->item)
         : basic_skill_effectiveness(actor,GET_BASIC_SKILL(w->skill),target);
     int chance = base - skill_difficulty_at(&si,from);
     if (chance <= 0 || (si.flags & (SKILL_INVOCATION_BLOCKED_SHOT|SKILL_INVOCATION_PENALTY_RANGE))) return;
@@ -883,7 +895,7 @@ static void field_skills(AiWorldSnapshot* s)
                 || !clear_shot(actor,s->origin,position(item))) continue;
             if (obj_field_int32_get(item,OBJ_F_TYPE)==OBJ_TYPE_AMMO) {
                 if (!s->weapon || item_weapon_ammo_type(s->weapon)!=obj_field_int32_get(item,OBJ_F_AMMO_TYPE)) continue;
-            } else if (sub_464D20(item,ITEM_INV_LOC_WEAPON,actor)!=ITEM_CANNOT_OK) continue;
+            } else if (!modern_weapon_usable(actor,item) || sub_464D20(item,ITEM_INV_LOC_WEAPON,actor)!=ITEM_CANNOT_OK) continue;
             ai_offer(&s->field.options[0],(AiAction){.kind=AI_PICK,.object=item,.cost=1,.utility=9,.once=true});
         }
         object_list_destroy(&list);
@@ -904,7 +916,10 @@ static void build_options(AiWorldSnapshot* s)
     if (!s->weapon_count) s->range=1;
     if (s->iq>=5 && magictech_spells) {
         for (int i=0;i<SPELL_COUNT;i++) {
-            if (roles[i]==ATTACK && spell_is_known(actor,i) && spell_cast_cost(i,actor)<s->fatigue)
+            int cost;
+            if (roles[i]==ATTACK && spell_is_known(actor,i)
+                && (modern_campaign_combat() ? modern_spell_resources(actor,i,&cost) && cost<s->fatigue
+                                             : spell_cast_cost(i,actor)<s->fatigue))
                 s->range=SDL_max(s->range,magictech_get_range(i));
         }
     }
@@ -941,6 +956,14 @@ static bool commit(AiWorldSnapshot* s, AiAction a)
     int64_t actor=s->profile.actor,owner=0;
     if (!can_act(s) || (!s->realtime && combat_action_points_get()<a.cost) || (a.object && !obj_handle_is_valid(a.object))
         || (a.item && (!obj_handle_is_valid(a.item) || !item_parent(a.item,&owner) || owner!=actor))) return false;
+    // A melee plan may start with several moves. Stow an unusable gun even
+    // when the first action is not a hit. Keep protected or stuck gear intact.
+    if (s->weapon && s->weapon_count == 1 && !s->weapons[0].item
+        && !modern_weapon_usable(actor, s->weapon) && !protected_item(s->weapon)
+        && sub_464C50(actor, ITEM_INV_LOC_WEAPON)) {
+        s->weapon = OBJ_HANDLE_NULL;
+        if (!can_act(s)) return false;
+    }
     if ((a.kind==AI_CAST || a.kind==AI_USE) && a.detail>=0 && a.detail<SPELL_COUNT
         && (roles[a.detail]==WALL || roles[a.detail]==CLOUD)) {
         s->history->placed_field=true;
@@ -950,10 +973,11 @@ static bool commit(AiWorldSnapshot* s, AiAction a)
     case AI_TURN:
         return anim_goal_rotate(actor,a.detail);
     case AI_HIT:
+        if (!modern_weapon_usable(actor, a.item)) return false;
         if (!seen(actor,a.object) || critter_is_dead(a.object)) return false;
         if (s->weapon!=a.item) {
             if (a.item) {
-                if (protected_item(a.item) || !item_wield_set(a.item,ITEM_INV_LOC_WEAPON)) return false;
+                if (protected_weapon(actor,a.item) || !item_wield_set(a.item,ITEM_INV_LOC_WEAPON)) return false;
             } else if (protected_item(s->weapon) || !sub_464C50(actor,ITEM_INV_LOC_WEAPON)) return false;
             if (!can_act(s) || !obj_handle_is_valid(a.object)) return false;
             s->history->switched=true;

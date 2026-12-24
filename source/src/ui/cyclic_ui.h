@@ -32,8 +32,6 @@ bool cyclic_ui_handle_button_pressed(tig_button_handle_t button_handle);
 void cyclic_ui_control_init(CyclicUiControlInfo* info);
 bool cyclic_ui_control_create(CyclicUiControlInfo* info, int* id_ptr);
 void cyclic_ui_control_destroy(int id, bool exiting);
-void cyclic_ui_control_show(int id, bool visible);
-void cyclic_ui_control_enable(int id, bool enabled);
 void cyclic_ui_control_set(int id, int value);
 int cyclic_ui_control_get(int id);
 

@@ -38,6 +38,7 @@ static bool obj_handle_is_valid(int64_t o){(void)o;return valid;}
 static int obj_field_int32_get(int64_t o,int f){(void)o;(void)f;return kind;}
 static bool obj_type_is_critter(int type){return type==1;}
 static void object_examine(int64_t o,int64_t viewer,char* name){assert(viewer==1);snprintf(name,MAX_STRING,"Character %lld",(long long)o);}
+#define object_examine_display(obj,viewer,out,size) object_examine(obj,viewer,out)
 static void intgame_examine_critter(int64_t viewer,int64_t o,char* name){
     assert(viewer==1&&o==picked&&modern_details_capture&&!modern_details_passthrough);formats++;
     ModernDetails* d=modern_details_capture;d->portrait=7;d->count=1;

@@ -26,7 +26,7 @@ static const ModernDetails* modern_combat_hover_details(int64_t viewer)
     Uint64 now=SDL_GetTicks();
     if(object!=previous_object || viewer!=previous_viewer || now-refreshed>=100) {
         details=(ModernDetails){.icon=-1,.portrait=-1};
-        char name[MAX_STRING];object_examine(object,viewer,name);
+        char name[MAX_STRING];object_examine_display(object,viewer,name,sizeof(name));
         snprintf(details.title,sizeof(details.title),"%s",name);
         bool passthrough=modern_details_passthrough;
         modern_details_capture=&details;modern_details_passthrough=false;

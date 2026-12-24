@@ -10,6 +10,38 @@ static int64_t barter_fixture_item(int64_t owner,int proto)
     return item;
 }
 
+static void check_stock_navigation(const ModernInventory* state)
+{
+    /* Compare against the filtered slots, independently of screen positions. */
+    int slots[32],count=0;
+    inventory_filter=2;
+    capture_frame(NULL);
+    for(int i=0;i<10*(state->scroll_limit+state->rows);i++){
+        int64_t obj=modern_inventory_at(i,-1);
+        if(obj && item_inventory_location_get(obj)==i && inventory_match(obj)){
+            assert(count<(int)SDL_arraysize(slots));
+            slots[count++]=i;
+        }
+    }
+    assert(count>STOCK_ROWS && stock_first==0 && stock_last==count-STOCK_ROWS);
+    for(int i=0;i<pad_focus_count;i++)
+        if(pad_focus_nodes[i].y==-1 && pad_focus_nodes[i].x==slots[0])pad_focus_index=i;
+    assert(pad_focus_index>=0 && pad_focus_nodes[pad_focus_index].y==-1);
+    for(int dy=1;dy>=-1;dy-=2){
+        for(int i=dy>0?1:count-2;i>=0 && i<count;i+=dy){
+            pad_move_focus(0,dy);
+            assert(pad_focus_index>=0 && pad_focus_nodes[pad_focus_index].x==slots[i]);
+            capture_frame(NULL);
+            assert(pad_focus_index>=0);
+            PadFocus* node=&pad_focus_nodes[pad_focus_index];
+            assert(node->y==-1 && node->x==slots[i]);
+            assert(stock_first==SDL_clamp(dy>0?i-STOCK_ROWS+1:i,0,stock_last));
+        }
+    }
+    inventory_filter=0;
+    capture_frame(NULL);
+}
+
 static void check_barter(int64_t pc)
 {
     int64_t merchant,party[8];
@@ -21,7 +53,7 @@ static void check_barter(int64_t pc)
     int64_t supply=barter_fixture_item(pc,BP_HEALING_SALVE);
     int64_t bound=barter_fixture_item(pc,BP_AXE);
     int64_t stock=barter_fixture_item(merchant,BP_SWORD);
-    barter_fixture_item(merchant,BP_HELMET);
+    for(int i=0;i<STOCK_ROWS+2;i++)barter_fixture_item(merchant,BP_HELMET);
     item_flags_set(stolen,OIF_STOLEN);
     item_flags_set(bound,OIF_NO_DROP);
     int source=0;
@@ -39,6 +71,10 @@ static void check_barter(int64_t pc)
     panels_tick();capture_frame("merchant-all");
     ModernInventory state;
     assert(modern_inventory_state(&state) && state.merchant && !state.sellable);
+    check_stock_navigation(&state);
+    for(int i=0;i<button_count;i++)assert(buttons[i].action!=734);
+    modern_inventory_action(4);
+    assert(modern_inventory_state(&state) && !state.target_paperdoll);
     click_action(2409);capture_frame("merchant-sellable");
     assert(modern_inventory_state(&state) && state.sellable);
     assert(inventory_match(weapon) && inventory_match(supply) && inventory_match(stock));
@@ -68,7 +104,19 @@ static void check_barter(int64_t pc)
     slot=item_inventory_location_get(stock);
     x=8+(slot%10)*32+16;y=209+(slot/10)*32+16;
     assert(modern_inventory_at(x,y)==stock);
-    modern_inventory_gamepad_activate(x,y,true);
+    capture_frame("merchant-purchase");
+    /* A multi-cell sword has one catalogue entry, and its displayed row
+     * must buy the same object as the native stock grid. */
+    int matches=0;
+    for(int i=0;i<panel_region_count;i++){
+        PanelRegion* row=&panel_regions[i];
+        if(row->kind==2 && row->y==-1 && modern_inventory_at(row->x,row->y)==stock){
+            assert(row->x==slot);
+            matches++;
+        }
+    }
+    assert(matches==1);
+    modern_inventory_gamepad_activate(slot,-1,true);
     assert(item_parent(stock,&owner) && owner==pc && modern_inventory_sale_status(stock)==SALE_ACCEPTED);
     button_scale=text_scale=150;
     assert(SDL_SetWindowSize(window,800,600));
@@ -91,6 +139,8 @@ static void check_barter(int64_t pc)
     assert(inven_ui_create(pc,party[0],INVEN_UI_MODE_BARTER));
     panels_tick();capture_frame("merchant-companion");
     assert(modern_inventory_state(&state) && !state.merchant && !state.sellable);
+    click_action(734);
+    assert(modern_inventory_state(&state) && state.target_paperdoll);
     for(int i=0;i<button_count;i++)assert(buttons[i].action!=2409);
     inven_ui_destroy();
     puts("PASS: merchant, trade, funds, category, theft, fence, Haggle, bound items and companion");

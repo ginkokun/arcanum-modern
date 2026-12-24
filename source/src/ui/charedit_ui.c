@@ -124,6 +124,7 @@ typedef struct S5C8CA8 {
     tig_button_handle_t button_handle;
 } S5C8CA8;
 
+static void charedit_trim_text(char* str, tig_font_handle_t font, int max_width);
 static void charedit_refresh_basic_info(void);
 static bool charedit_window_message_filter(TigMessage* msg);
 static void charedit_show_hint(int hint);
@@ -729,9 +730,6 @@ static tig_button_handle_t dword_64CDD8;
 // 0x64CDDC
 static int charedit_player_spell_college_levels_tbl[8][COLLEGE_COUNT];
 
-// 0x64CFDC
-static tig_button_handle_t dword_64CFDC;
-
 // 0x64CFE0
 static tig_font_handle_t charedit_nick16_white_font;
 
@@ -779,9 +777,6 @@ static tig_font_handle_t charedit_pork12_yellow_font;
 
 // 0x64D424
 static int charedit_top_scheme_index;
-
-// 0x64D428
-static tig_button_handle_t dword_64D428;
 
 // 0x64D42C
 static tig_font_handle_t charedit_garmond9_gray_font;
@@ -910,6 +905,10 @@ bool charedit_open(int64_t obj, ChareditMode mode)
     if (charedit_created) {
         charedit_close();
         return true;
+    }
+
+    if (obj == OBJ_HANDLE_NULL) {
+        return false;
     }
 
     pc_obj = player_get_local_pc_obj();
@@ -1080,27 +1079,6 @@ bool charedit_open(int64_t obj, ChareditMode mode)
     dword_64E01C = 0;
     sub_55BD10(dword_64E020);
 
-    if (charedit_obj != OBJ_HANDLE_NULL) {
-        dword_64D428 = TIG_BUTTON_HANDLE_INVALID;
-        dword_64CFDC = TIG_BUTTON_HANDLE_INVALID;
-    } else {
-        button_data.flags = 1;
-        button_data.window_handle = charedit_window_handle;
-        button_data.mouse_down_snd_id = SND_INTERFACE_BUTTON_MEDIUM;
-        button_data.mouse_up_snd_id = SND_INTERFACE_BUTTON_MEDIUM_RELEASE;
-        button_data.mouse_enter_snd_id = -1;
-        button_data.mouse_exit_snd_id = -1;
-
-        tig_art_interface_id_create(24, 0, 0, 0, &(button_data.art_id));
-        button_data.x = 82;
-        button_data.y = 196;
-        tig_button_create(&button_data, &dword_64D428);
-
-        button_data.y += 12;
-        tig_art_interface_id_create(23, 0, 0, 0, &(button_data.art_id));
-        tig_button_create(&button_data, &dword_64CFDC);
-    }
-
     charedit_refresh_internal();
     location_origin_set(obj_field_int64_get(charedit_obj, OBJ_F_LOCATION));
 
@@ -1241,11 +1219,35 @@ void charedit_refresh(void)
     }
 }
 
+/**
+ * Removes letters from the end of `str` until it is at most `max_width` pixels
+ * wide.
+ */
+void charedit_trim_text(char* str, tig_font_handle_t font, int max_width)
+{
+    size_t len = strlen(str);
+
+    tig_font_push(font);
+    while (len > 0) {
+        TigFont font_desc = { 0 };
+
+        font_desc.str = str;
+        tig_font_measure(&font_desc);
+        if (font_desc.width <= max_width) {
+            break;
+        }
+
+        len = modern_ui_classic_trim_offset(str, len);
+        str[len] = '\0';
+    }
+    tig_font_pop();
+}
+
 // 0x55A240
 void charedit_refresh_basic_info(void)
 {
-    TigFont font_desc;
-    char* pch;
+    // Names in UTF-8 packs can need twice the bytes of the original text.
+    char name[MAX_STRING];
     char buffers[7][40];
     const char* labels[7];
     int index;
@@ -1264,16 +1266,8 @@ void charedit_refresh_basic_info(void)
 
     sub_55B880(charedit_window_handle, charedit_flare12_white_font, stru_5C81E0, NULL, -1, 13);
 
-    object_examine(charedit_obj, charedit_obj, buffers[3]);
-    tig_font_push(charedit_morph15_yellow_font);
-    font_desc.str = buffers[3];
-    pch = &(buffers[3][strlen(buffers[3])]);
-    do {
-        *pch-- = '\0';
-        font_desc.width = 0;
-        tig_font_measure(&font_desc);
-    } while (font_desc.width > 243);
-    tig_font_pop();
+    object_examine_display(charedit_obj, charedit_obj, name, sizeof(name));
+    charedit_trim_text(name, charedit_morph15_yellow_font, 243);
 
     snprintf(buffers[0], sizeof(buffers[0]),
         ": %d  ",
@@ -1297,6 +1291,7 @@ void charedit_refresh_basic_info(void)
     for (index = 0; index < 7; index++) {
         labels[index] = buffers[index];
     }
+    labels[3] = name;
 
     sub_55B880(charedit_window_handle, charedit_morph15_white_font, &(stru_5C8150[0]), &(labels[0]), -1, 3);
     sub_55B880(charedit_window_handle, charedit_morph15_yellow_font, &(stru_5C8150[3]), &(labels[3]), -1, 1);
@@ -1543,28 +1538,6 @@ bool charedit_window_message_filter(TigMessage* msg)
                 }
                 dword_64E01C = 3;
                 charedit_refresh_internal();
-                return true;
-            }
-
-            if (msg->data.button.button_handle == dword_64D428) {
-                value = stat_base_get(charedit_obj, STAT_LEVEL) + 1;
-                if (stat_base_set(charedit_obj, STAT_LEVEL, value) == value) {
-                    unspent_points = stat_base_get(charedit_obj, STAT_UNSPENT_POINTS);
-                    stat_base_set(charedit_obj, STAT_UNSPENT_POINTS, unspent_points + 1);
-                    charedit_refresh_internal();
-                }
-                return true;
-            }
-
-            if (msg->data.button.button_handle == dword_64CFDC) {
-                unspent_points = stat_base_get(charedit_obj, STAT_UNSPENT_POINTS);
-                if (unspent_points >= 1) {
-                    value = stat_base_get(charedit_obj, STAT_LEVEL) - 1;
-                    if (stat_base_set(charedit_obj, STAT_LEVEL, value) == value) {
-                        stat_base_set(charedit_obj, STAT_UNSPENT_POINTS, unspent_points - 1);
-                    }
-                    charedit_refresh_internal();
-                }
                 return true;
             }
 
@@ -2353,8 +2326,10 @@ void charedit_refresh_tech_win(void)
     TigArtFrameData art_frame_data;
     TigArtBlitInfo art_blit_info;
     TigRect rect;
-    char str[7][80];
-    char components[2][80];
+    TigWindowData window_data;
+    TigRect text_rect;
+    char str[7][2 * MAX_STRING + 8];
+    char components[2][MAX_STRING];
     int index;
     tig_art_id_t art_id;
     int degree;
@@ -2422,6 +2397,8 @@ void charedit_refresh_tech_win(void)
         charedit_draw_tech_degree_icon(index);
     }
 
+    tig_window_data(charedit_tech_win, &window_data);
+
     for (index = 1; index - 1 < 7; index++) {
         stru_5C8850[index - 1].str = schematic_ui_learned_schematic_product_name(charedit_selected_tech, index);
         schematic_ui_learned_schematic_component_names(charedit_selected_tech, index, components[0], components[1]);
@@ -2429,6 +2406,12 @@ void charedit_refresh_tech_win(void)
             "[%s]+[%s]",
             components[0],
             components[1]);
+
+        // A line that crosses the window edge is not drawn at all.
+        text_rect.x = stru_5C88C0[index - 1].x - window_data.rect.x;
+        text_rect.y = 0;
+        hrp_apply(&text_rect, GRAVITY_CENTER_HORIZONTAL | GRAVITY_CENTER_VERTICAL);
+        charedit_trim_text(str[index - 1], charedit_garmond9_white_font, window_data.rect.width - text_rect.x);
         stru_5C88C0[index - 1].str = str[index - 1];
     }
 

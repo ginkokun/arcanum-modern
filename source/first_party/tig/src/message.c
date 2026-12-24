@@ -82,6 +82,14 @@ void tig_message_exit(void)
 }
 
 static bool (*native_event_filter)(SDL_Event*);
+static void (*movie_input)(void*, const SDL_Event*);
+static void* movie_input_context;
+
+void tig_message_set_movie_input(void (*observe)(void*, const SDL_Event*), void* context)
+{
+    movie_input = observe;
+    movie_input_context = context;
+}
 
 void tig_message_set_native_filter(bool (*filter)(SDL_Event*))
 {
@@ -129,6 +137,8 @@ void tig_message_ping(void)
         if (bench_scenario_event(event.type, owned_focus_loss)) continue;
         if (bench_scenario_active() && bench_scenario_interrupted()) continue;
 #endif
+        // The logos run before the UI filter exists. Later, that filter consumes gamepad events.
+        if (movie_input != NULL) movie_input(movie_input_context, &event);
         if (native_event_filter != NULL && native_event_filter(&event)) {
             /* A dialog can open on DOWN and consume the physical UP. Stop
              * software repeats without dispatching an action beneath the UI. */

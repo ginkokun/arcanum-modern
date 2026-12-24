@@ -1,3 +1,4 @@
+#include "modern_map_dialog_frame.h"
 #include <tig/bench_trace.h>
 
 /* The one place where optional HD files are offered, prepared and managed.
@@ -757,8 +758,7 @@ static void hd_canvas_clear(void)
 {
     update_geometry();
     SDL_SetRenderLogicalPresentation(renderer, (int)canvas_w, (int)canvas_h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-    SDL_RenderClear(renderer);
+    modern_map_dialog_clear_frame(renderer);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 }
 

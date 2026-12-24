@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "game/critter.h"
+#include "game/dialog_presentation.h"
 #include "game/mes.h"
 #include "game/stat.h"
 #include "ui/modern_ui.h"
@@ -129,7 +130,7 @@ bool rumor_mod_load(void)
     // Load message files for each interaction type.
     for (index = 0; index < RUMOR_INTERACTION_TYPE_COUNT; index++) {
         snprintf(path, sizeof(path), "mes\\%s.mes", rumor_mes_file_names[index]);
-        mes_load(path, &(rumor_mes_files[index]));
+        mes_load_display(path, &(rumor_mes_files[index]));
     }
 
     // Reset rumor q-state.
@@ -221,7 +222,7 @@ void rumor_qstate_set(int rumor)
  *
  * 0x4C5700
  */
-void rumor_copy_interaction_str(int64_t pc_obj, int64_t npc_obj, int rumor, char* buffer)
+bool rumor_copy_interaction_str(int64_t pc_obj, int64_t npc_obj, int rumor, char* buffer, size_t capacity)
 {
     int interaction_type;
     MesFileEntry mes_file_entry;
@@ -248,13 +249,20 @@ void rumor_copy_interaction_str(int64_t pc_obj, int64_t npc_obj, int rumor, char
         mes_file_entry.num = 20 * rumor + 1;
         if (!mes_search(rumor_mes_files[interaction_type], &mes_file_entry)) {
             // If no entry is found, return an empty string.
-            buffer[0] = '\0';
-            return;
+            if (capacity) buffer[0] = '\0';
+            return false;
         }
     }
 
-    // Copy the dialog string to the specified buffer.
-    strcpy(buffer, mes_file_entry.str);
+    bool decoded = mes_display_decoded(rumor_mes_files[interaction_type]);
+    if (capacity && decoded) {
+        size_t length = dialog_utf8_prefix_length(mes_file_entry.str, strlen(mes_file_entry.str), capacity - 1);
+        memcpy(buffer, mes_file_entry.str, length);
+        buffer[length] = '\0';
+    } else {
+        SDL_strlcpy(buffer, mes_file_entry.str, capacity);
+    }
+    return decoded;
 }
 
 /**
@@ -349,7 +357,13 @@ void rumor_copy_logbook_normal_str(int rumor, char* buffer, size_t maxlen)
         return;
     }
 
-    SDL_strlcpy(buffer, mes_file_entry.str, maxlen);
+    if (maxlen && mes_display_decoded(rumor_mes_files[RUMOR_INTERACTION_TYPE_MALE_TO_MALE])) {
+        size_t length = dialog_utf8_prefix_length(mes_file_entry.str, strlen(mes_file_entry.str), maxlen - 1);
+        memcpy(buffer, mes_file_entry.str, length);
+        buffer[length] = '\0';
+    } else {
+        SDL_strlcpy(buffer, mes_file_entry.str, maxlen);
+    }
 }
 
 /**
@@ -373,7 +387,13 @@ void rumor_copy_logbook_dumb_str(int rumor, char* buffer, size_t maxlen)
         return;
     }
 
-    SDL_strlcpy(buffer, mes_file_entry.str, maxlen);
+    if (maxlen && mes_display_decoded(rumor_mes_files[RUMOR_INTERACTION_TYPE_DUMB])) {
+        size_t length = dialog_utf8_prefix_length(mes_file_entry.str, strlen(mes_file_entry.str), maxlen - 1);
+        memcpy(buffer, mes_file_entry.str, length);
+        buffer[length] = '\0';
+    } else {
+        SDL_strlcpy(buffer, mes_file_entry.str, maxlen);
+    }
 }
 
 /**

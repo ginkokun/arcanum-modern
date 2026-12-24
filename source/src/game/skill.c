@@ -2,6 +2,7 @@
 
 #include "game/ai.h"
 #include "game/modern_combat_ai.h"
+#include "game/modern_weapons.h"
 #include "game/anim.h"
 #include "game/background.h"
 #include "game/critter.h"
@@ -1037,6 +1038,11 @@ int tech_skill_base(int64_t obj, int ts)
  */
 int tech_skill_level(int64_t obj, int ts)
 {
+    return tech_skill_level_for_weapon(obj, ts, OBJ_HANDLE_NULL);
+}
+
+int tech_skill_level_for_weapon(int64_t obj, int ts, int64_t weapon)
+{
     int skill_level;
     int key_stat_level;
 
@@ -1050,7 +1056,10 @@ int tech_skill_level(int64_t obj, int ts)
         return 0;
     }
 
+    key_stat_level = stat_level_get(obj, tech_skill_stat(ts));
+    int minimum = ts == TECH_SKILL_FIREARMS ? modern_native_firearms_floor(obj, weapon, key_stat_level) : 0;
     skill_level = tech_skill_base(obj, ts);
+    if (skill_level < minimum) skill_level = minimum;
 
     // Apply effects.
     skill_level = effect_adjust_tech_skill_level(obj, ts, skill_level);
@@ -1063,10 +1072,11 @@ int tech_skill_level(int64_t obj, int ts)
     }
 
     // Cap skill level based on the critter's key stat level.
-    key_stat_level = stat_level_get(obj, tech_skill_stat(ts));
-    if (skill_level > max_skill_for_stat_level(key_stat_level)) {
-        skill_level = max_skill_for_stat_level(key_stat_level);
-    }
+    // The native proficiency only raises this weapon's cap to its minimum.
+    // Effects still apply and a Perception loss can disable the proficiency.
+    int cap = max_skill_for_stat_level(key_stat_level);
+    if (cap < minimum) cap = minimum;
+    if (skill_level > cap) skill_level = cap;
 
     return skill_level;
 }
@@ -1276,12 +1286,17 @@ int tech_skill_money(int ts, int skill_level, int training)
  */
 int tech_skill_effectiveness(int64_t obj, int ts, int64_t target_obj)
 {
+    return tech_skill_effectiveness_for_weapon(obj, ts, target_obj, OBJ_HANDLE_NULL);
+}
+
+int tech_skill_effectiveness_for_weapon(int64_t obj, int ts, int64_t target_obj, int64_t weapon)
+{
     int value;
     int level;
     int game_difficulty;
 
     // Calculate success rate based on skill level.
-    level = tech_skill_level(obj, ts);
+    level = tech_skill_level_for_weapon(obj, ts, weapon);
     switch (ts) {
     case TECH_SKILL_REPAIR:
         value = 4 * level;
@@ -1547,7 +1562,7 @@ bool skill_invocation_run(SkillInvocation* skill_invocation)
     if (IS_TECH_SKILL(skill)) {
         basic_skill = -1;
         tech_skill = GET_TECH_SKILL(skill);
-        effectiveness = tech_skill_effectiveness(source_obj, tech_skill, target_obj);
+        effectiveness = tech_skill_effectiveness_for_weapon(source_obj, tech_skill, target_obj, item_obj);
         training = tech_skill_training_get(source_obj, tech_skill);
     } else {
         basic_skill = GET_BASIC_SKILL(skill);
@@ -2243,7 +2258,7 @@ int skill_difficulty_at(SkillInvocation* skill_invocation, int64_t from)
     if (IS_TECH_SKILL(skill)) {
         basic_skill = -1;
         tech_skill = GET_TECH_SKILL(skill);
-        effectiveness = tech_skill_effectiveness(source_obj, tech_skill, target_obj);
+        effectiveness = tech_skill_effectiveness_for_weapon(source_obj, tech_skill, target_obj, item_obj);
         training = tech_skill_training_get(source_obj, tech_skill);
     } else {
         basic_skill = GET_BASIC_SKILL(skill);

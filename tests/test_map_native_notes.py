@@ -21,6 +21,7 @@ static WmapNote notes[2]={{0,{100,200},"Prison haute s\xe9" "curit\xe9 de Calado
 static WmapInfo wmap_ui_mode_info[3]={[2]={1000,800,notes,&wmap_ui_num_town_notes}};
 static struct {bool enabled;int width,height;}wmap_note_type_info[3]={{true,12,20},{true,24,16},{false,12,12}};
 static int logs;
+static char* wmap_note_text(WmapNote* note){return note->str;}
 static void town_notes_log(const char* e,int p,int s,int c,const char* o){(void)e;(void)p;(void)s;(void)c;(void)o;logs++;}
 ''' + s + r'''
 int main(void){

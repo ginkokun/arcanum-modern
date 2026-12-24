@@ -43,6 +43,7 @@ static bool enabled=true, valid=true, scripted;
 static int script_calls;
 static const char* object_name;
 static void object_examine(int64_t obj,int64_t pc,char* out){(void)obj;(void)pc;strcpy(out,object_name);}
+#define object_examine_display(obj,viewer,out,size) object_examine(obj,viewer,out)
 static bool modern_ui_enabled(void){return enabled;}
 static int64_t player_get_local_pc_obj(void){return 1;}
 static bool combat_turn_based_is_active(void){return false;}

@@ -71,7 +71,11 @@ def build(args):
     else:
         raise ValueError('Unsupported movie decoder platform: '+args.system)
     subprocess.run(['sh', str(source/'configure'), *flags], cwd=output, check=True)
-    subprocess.run(['make', '-j'+str(min(os.cpu_count() or 2, 8))], cwd=output, check=True)
+    make = ['make', '-j'+str(min(os.cpu_count() or 2, 8))]
+    # FFmpeg uses its own Makefiles outside CMake's compiler launcher.
+    if not args.msvc and os.environ.get('CMAKE_C_COMPILER_LAUNCHER') == 'ccache':
+        make.append(f'CC=ccache {args.cc}')
+    subprocess.run(make, cwd=output, check=True)
     subprocess.run(['make', 'install'], cwd=output, check=True)
     notices = prefix/'share/arcanum-ffmpeg'
     notices.mkdir(parents=True, exist_ok=True)
