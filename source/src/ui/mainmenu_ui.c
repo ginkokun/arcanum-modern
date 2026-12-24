@@ -1691,6 +1691,9 @@ static bool mainmenu_bench_load(void)
 // 0x541590
 bool mainmenu_ui_handle(void)
 {
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+    object_walk_reset();
+#endif
     tig_timestamp_t timestamp;
     TigMessage msg;
 

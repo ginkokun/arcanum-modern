@@ -1138,7 +1138,7 @@ static void pad_draw_interaction(void)
     if(!actor || !critter_is_active(actor) || combat_critter_is_combat_mode_active(actor))return;
     int64_t obj=pad_front_target(actor);
     if(!obj)return;
-    TigRect rect;object_get_rect(obj,0,&rect);
+    TigRect rect;object_get_draw_rect(obj,0,&rect);
     float sx=canvas_w/hrp_iso_window_width_get(),sy=canvas_h/hrp_iso_window_height_get();
     SDL_FRect bounds={rect.x*sx-3,rect.y*sy-3,rect.width*sx+6,rect.height*sy+6};
     pad_draw_silhouette(obj,rect,sx,sy,GOLD);
@@ -1150,7 +1150,7 @@ static void pad_draw_interaction(void)
     float left=SDL_clamp(bounds.x+(bounds.w-width)/2,4,canvas_w-width-4);
     float top=bounds.y;
     /* A small item can be hidden behind the actor's sprite. */
-    TigRect player;object_get_rect(actor,0,&player);
+    TigRect player;object_get_draw_rect(actor,0,&player);
     if(left<(player.x+player.width)*sx && left+width>player.x*sx && top-height<(player.y+player.height)*sy)
         top=fminf(top,player.y*sy);
     SDL_FRect prompt={left,SDL_clamp(top-height-5,4,canvas_h-height-4),width,height};
@@ -1180,7 +1180,7 @@ static void pad_draw(void)
     bool combat=!modal && (combat_turn_based_is_active() || combat_critter_is_combat_mode_active(player_get_local_pc_obj()));
     SDL_FRect selection={0};
     if(actor && pad_target_valid(actor)) {
-        TigRect target;object_get_rect(pad_target,0,&target);
+        TigRect target;object_get_draw_rect(pad_target,0,&target);
         float sx=canvas_w/hrp_iso_window_width_get(),sy=canvas_h/hrp_iso_window_height_get();
         selection=(SDL_FRect){target.x*sx,target.y*sy,target.width*sx,target.height*sy};
         pad_draw_silhouette(pad_target,target,sx,sy,combat?(SDL_Color){228,32,24,255}:GOLD);

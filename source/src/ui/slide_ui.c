@@ -5,6 +5,9 @@
 #include <stdio.h>
 
 #include "game/gamelib.h"
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+#include "game/object.h"
+#endif
 #include "game/gfade.h"
 #include "game/gsound.h"
 #include "game/hrp.h"
@@ -197,6 +200,9 @@ void slide_ui_start(int type)
     int index;
 
     slide_ui_active = true;
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+    object_walk_reset();
+#endif
     slide_ui_type = type;
 
     // Remove all enqeueued slides.

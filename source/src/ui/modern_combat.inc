@@ -385,7 +385,7 @@ static void draw_tactical_preview(void)
     if(p->target && obj_handle_is_valid(p->target) && pad_target_locked()) {
         x=(canvas_w-width)/2;
         y=bottom_bar_rect(0,0,0,0).y-12-height;
-        TigRect target;object_get_rect(p->target,0,&target);
+        TigRect target;object_get_draw_rect(p->target,0,&target);
         float sx=canvas_w/hrp_iso_window_width_get(),sy=canvas_h/hrp_iso_window_height_get();
         if(target.x*sx<x+width && (target.x+target.width)*sx>x && (target.y+target.height)*sy>y)
             y=fmaxf(8,target.y*sy-height-8);

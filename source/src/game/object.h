@@ -131,6 +131,21 @@ bool sub_43D940(int64_t obj);
 bool object_is_static(int64_t obj);
 bool sub_43D9F0(int x, int y, int64_t* obj_ptr, unsigned int flags);
 void object_get_rect(int64_t obj, unsigned int flags, TigRect* rect);
+void object_get_draw_rect(int64_t obj, unsigned int flags, TigRect* rect);
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+typedef struct ObjectWalkSample {
+    int64_t obj, x, y;
+    int map;
+    tig_art_id_t aid;
+    uint64_t started, epoch;
+    bool valid;
+} ObjectWalkSample;
+ObjectWalkSample object_walk_sample_begin(int64_t obj);
+void object_walk_sample_end(ObjectWalkSample sample, int interval, bool continued);
+void object_walk_tick(void);
+void object_walk_reset(void);
+#endif
+
 void sub_43E770(int64_t obj, int64_t loc, int offset_x, int offset_y);
 bool object_teleported_timeevent_process(TimeEvent* timeevent);
 void object_set_offset(int64_t obj, int offset_x, int offset_y);

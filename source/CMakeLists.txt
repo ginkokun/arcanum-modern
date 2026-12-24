@@ -21,6 +21,11 @@ add_subdirectory("first_party/tig" EXCLUDE_FROM_ALL)
 include("../tools/cmake/ffmpeg.cmake")
 find_package(Threads REQUIRED)
 
+option(ARC_WALK_SMOOTHING_TRIAL "Experimental render-only walk/run interpolation" OFF)
+if(ARC_WALK_SMOOTHING_TRIAL)
+    add_compile_definitions(ARC_WALK_SMOOTHING_TRIAL)
+endif()
+
 option(ARC_MOVIE_REPLACEMENT_LAYER "Build the fork replacement-movie layer and movie present accounting" ON)
 if(ARC_MOVIE_REPLACEMENT_LAYER)
     add_compile_definitions(ARC_MOVIE_REPLACEMENT_LAYER)

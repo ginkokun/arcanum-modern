@@ -1736,6 +1736,9 @@ bool modern_ui_menu_suspend(bool suspend)
     bool previous=menu_suspended;
     if(suspend) modern_graphics_cancel();
     menu_suspended=suspend;
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+    if (suspend) object_walk_reset();
+#endif
     return previous;
 }
 
@@ -3173,6 +3176,25 @@ void modern_follow_actor_render_offset(int64_t obj, int* dx, int* dy)
     }
 }
 
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+bool modern_follow_actor_compensated(int64_t obj)
+{
+    return obj && (obj == follow_render_actor
+        || (modern_follow_camera_active() && obj == follow_control_actor()));
+}
+
+bool modern_walk_smoothing_allowed(void)
+{
+    int panel = native_panel(), mode = intgame_mode_get();
+    return in_game && !mainmenu_ui_is_active() && !menu_suspended && !slide_ui_is_active()
+        && !journal && !charedit_is_created() && !inven_ui_is_created() && !wmap_ui_is_created()
+        && !modern_dialog_state()
+        && (panel == 0 || panel == 5)
+        && (mode == INTGAME_MODE_MAIN || mode == INTGAME_MODE_SPELL
+            || mode == INTGAME_MODE_SKILL || mode == INTGAME_MODE_ITEM);
+}
+#endif
+
 static TigRect follow_rect_expand(TigRect r, int pad)
 {
     r.x -= pad;
@@ -3487,6 +3509,9 @@ void modern_ui_menu_tick(void)
     if(creation_menu_action(action))return;
     bool locked=type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
     menu_suspended=true; /* Classic confirmation dialogs must remain interactive. */
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+    object_walk_reset();
+#endif
     switch (action) {
     case 400: modern_mainmenu_activate(locked?2:4); break;
     case 401: if(!locked) modern_mainmenu_activate(0); break;
