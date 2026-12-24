@@ -14,7 +14,8 @@ covers all other environment keys; the two excluded flags are checked explicitly
 Owner view is null until recorded, then visible/not_visible (OFF) or
 visible_tinted/not_accepted (ON). Do not synthesize missing markers or claim
 cleanup/admission from the output. The producer retains raw files and both
-attempts; this input/output is an offline evidence interpretation only.
+attempts; a new object after the one legal re-pick gets its initial launch,
+not a fresh per-mode retry budget. This is offline evidence interpretation only.
 
 Reads supplied evidence only. Never starts a process, verifies a real install,
 reserves a slot, or grants permission to launch. F1-c attests the admission
@@ -238,13 +239,20 @@ def evidence(launch, plan, *, complete):
             "bad_object_or_groups")
 
 
-def check_native(scenario, sequence, plan, *, mode, complete, successful):
+def native_refresh(scenario, plan):
     if "identity" in scenario:
         i = scenario["identity"]
         require(i["build_sha"] == plan["engine_sha"] and i["scenario_sha256"] == hashlib.sha256(plan["scenario"].encode()).hexdigest()
                 and i["driver"] == "x11" and i["window"] == [3440, 1440]
                 and type(i["mode"]) is list and len(i["mode"]) == 3 and i["mode"][:2] == [3440, 1440]
                 and type(i["mode"][2]) in (int, float) and math.isfinite(i["mode"][2]) and i["mode"][2] > 0, "native_identity_mismatch")
+        return i["mode"][2]
+    return None
+
+
+def check_native(scenario, sequence, plan, *, mode, complete, successful, expected_refresh):
+    refresh = native_refresh(scenario, plan)
+    require(expected_refresh is None or refresh is None or refresh == expected_refresh, "native_refresh_changed")
     if not complete:
         if "confirmed_load" in sequence:
             require(sequence[:-1] == list(ORDER[:len(sequence)-1]), "incomplete_native_early_steps")
@@ -259,14 +267,28 @@ def check_native(scenario, sequence, plan, *, mode, complete, successful):
     generation = scenario["step_end:load"]["generation"]
     if mode == "ON":
         require(generation != scenario["step_start:load"]["generation"], "menu_generation_used")
+    previous = None
     for key in sequence[3:]:
         if key.startswith("step_"):
             j = scenario[key]
             require(j["generation"] == generation and j["logical"] == [1720, 720] and j["origin"] == [242860, -3487680]
                     and j["zoom"] == 2 and type(j["scrolling"]) is int and j["scrolling"] == 0, "native_view_changed")
+            if mode == "ON":
+                # scenario_world_ok uses the native generation counters, not
+                # the separate F1 snapshot counters. Every emitted gameplay
+                # boundary on a successful ON (and the prefix of a failed ON)
+                # has passed this check. Do not equate the two counter sets.
+                require(j["shown"] > 0 and j["memory"] == 0
+                        and j["requested"] == j["shown"] + sum(j[k] for k in FALLBACKS), "native_on_world_invalid")
+                require(previous is None or all(j[k] >= previous[k] for k in ("requested", "shown", *FALLBACKS)),
+                        "native_on_counter_regressed")
+                previous = j
+    if mode == "ON" and successful:
+        before, after = scenario["step_start:still"], scenario["step_end:still"]
+        require(all(after[k] > before[k] for k in ("requested", "shown")), "native_on_no_hold_growth")
 
 
-def classify_launch(launch, plan, attempt):
+def classify_launch(launch, plan, attempt, expected_refresh=None):
     mode, code = launch["mode"], launch["exit_code"]
     require(mode in ("OFF", "ON") and type(code) is int, "bad_launch_mode_or_exit_code")
     if code in (86, 87):
@@ -289,7 +311,7 @@ def classify_launch(launch, plan, attempt):
         require(term["keyboard"] == term["mouse_buttons"] == 0, "unexpected_input")
         evidence(launch, plan, complete=complete)
         d = snapshot_deltas(snaps)
-        check_native(sc, seq, plan, mode=mode, complete=complete, successful=success)
+        check_native(sc, seq, plan, mode=mode, complete=complete, successful=success, expected_refresh=expected_refresh)
         try:
             rows = ambient(launch["stderr"], launch["stderr_retained"], launch["environment"]["ARC_HD_AMBIENT_STATS"])
             ambient_problem = None
@@ -330,11 +352,17 @@ def classify_launch(launch, plan, attempt):
         # log cannot erase rows 4–6, but cannot support O7/row7/8 either.
         def finish(row, status, why, action, **extra):
             return result(row, status, why, action, counters=d, ambient_problem=ambient_problem, **extra)
-        # Supporting stream spans pregame and is not an interval counter.
-        # It must at least contain all hold presents, including each reason.
-        if ambient_problem is None and not (len(rows) >= d["presents"] and sum(r["requested"] for r in rows) >= d["requested"]
-                and sum(r["hd"] for r in rows) >= d["shown"]
-                and all(sum(r["reason"] == n for r in rows) >= d[k] for n, k in REASONS.items())):
+        # The stream spans pregame, so do not equate its totals with the
+        # hold interval. It must cover the cumulative post-load counters known
+        # at hold_end; the same eligible draw branches increment diagnostic
+        # and F1 palette/sample/tint. Present totals may include non-TIG menu
+        # presents, so only bound the hold presents (not cumulative presents).
+        end = snaps["hold_end"]
+        if ambient_problem is None and not (len(rows) >= d["presents"] and sum(r["requested"] for r in rows) >= end["requested"]
+                and sum(r["hd"] for r in rows) >= end["shown"]
+                and all(sum(r["reason"] == n for r in rows) >= end[k] for n, k in REASONS.items())
+                and sum(r["rejected"]["palette"] for r in rows) >= end["palette"]
+                and all(sum(r[k] for r in rows) >= end[k] for k in ("sampled", "tinted"))):
             ambient_problem = "ambient_snapshot_conflict"
         def support():
             require(ambient_problem is None, "ambient_capture_unusable:" + str(ambient_problem))
@@ -386,8 +414,8 @@ def classify(data):
 
     Each launch contains its unedited stdout/own stderr, not invented terminal
     snapshots. An OFF owner response is required before ON; an ON response is
-    separate from automated PASS. Same-scene re-pick changes only object alias
-    and group count; retry preserves the prior identity. No execution here.
+    separate from automated PASS. Same-scene re-pick changes only object alias;
+    pack group count, refresh and retry budgets stay pinned. No execution here.
     """
     history = []
     try:
@@ -399,7 +427,9 @@ def classify(data):
         require(type(launches) is list and len(launches) <= 8, "bad_launch_count")
         expected, object_identity, previous_env = "OFF", None, None
         pack_group_count = None
-        counts = {"OFF": 0, "ON": 0}
+        counts = {"OFF": 0, "ON": 0}  # per-object launches
+        retried = {"OFF": False, "ON": False}  # global retry budget, survives re-pick
+        expected_refresh = None
         repicked, repick_from = False, None
         verdict = result("ENTRY", "AWAITING_OFF", "classifier_only", "off_entry_record")
         for launch in launches:
@@ -418,8 +448,10 @@ def classify(data):
                 object_identity = identity
             else:
                 require(identity == object_identity, "object_changed_without_repick")
+            if counts[mode]:
+                require(not retried[mode] and counts[mode] == 1, "retry_limit")
+                retried[mode] = True
             counts[mode] += 1
-            require(counts[mode] <= 2, "retry_limit")
             # Mode and diagnostic capture are the only admitted differences;
             # the other environment digest excludes ambient mode/capture,
             # which are checked explicitly instead.
@@ -432,7 +464,18 @@ def classify(data):
                 require({k:v for k,v in normalized.items() if k != "ARC_HD_AMBIENT_STATS"} ==
                         {k:v for k,v in previous_env.items() if k != "ARC_HD_AMBIENT_STATS"}, "pair_environment_changed")
             previous_env = normalized
-            verdict = classify_launch(launch, plan, counts[mode])
+            # Keep the first valid native identity even if that attempt later
+            # ends early. A repaired/re-picked run must still use that refresh.
+            try:
+                _, scenario, _ = wire(launch["stdout"])
+                observed_refresh = native_refresh(scenario, plan)
+            except (Invalid, ValueError, UnicodeError, RecursionError, OverflowError, TypeError):
+                observed_refresh = None
+            verdict = classify_launch(launch, plan, counts[mode], expected_refresh)
+            if observed_refresh is not None:
+                verdict["observed_refresh_hz"] = observed_refresh
+                if expected_refresh is None:
+                    expected_refresh = observed_refresh
             verdict["mode"] = mode
             verdict["attempt"] = counts[mode]
             if verdict["result"] == "OFF_SUITABLE":
@@ -448,10 +491,15 @@ def classify(data):
             next_action = verdict["next"]
             expected = None
             if next_action in {"retry_same_mode", "fix_then_retry_same_mode", "settle_then_retry_same_mode"}:
-                expected = mode
+                if retried[mode]:
+                    verdict.update(next="architect", repeat="retry_limit")
+                else:
+                    expected = mode
             elif next_action in {"on_entry_record", "retry_pair"}:
                 expected = "ON" if next_action == "on_entry_record" else "OFF"
-                if counts[expected] >= 2:
+                # A pair repeat spends an additional launch of BOTH modes.
+                needed = ("OFF", "ON") if next_action == "retry_pair" else (expected,)
+                if any(counts[m] and retried[m] for m in needed):
                     verdict.update(next="architect", repeat="retry_limit")
                     expected = None
             elif next_action == "repick":
@@ -462,7 +510,7 @@ def classify(data):
                     counts = {"OFF": 0, "ON": 0}
                     expected = "OFF"
             history.append(verdict.copy())
-        return dict(verdict, history=history, repick_used=repicked, scope="offline_supplied_evidence_not_admission",
+        return dict(verdict, history=history, repick_used=repicked, retry_used=retried, scope="offline_supplied_evidence_not_admission",
                     **{k: plan[k] for k in ("engine_sha", "classifier_sha", "admission_sha256")})
     except (Invalid, ValueError, UnicodeError, RecursionError, OverflowError, TypeError) as exc:
         return dict(result("INVALID_EVIDENCE", "INVALID", str(exc), "architect"), history=history,
