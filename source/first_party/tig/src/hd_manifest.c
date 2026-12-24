@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "hd_manifest.h"
+#include "hd_json.h"
 #include "hd_provenance.h"
 
 #include <SDL3/SDL_stdinc.h>
@@ -103,7 +104,7 @@ static int resource_ok(json_t *r)
     return 1;
 }
 
-static int index_resources(json_t *index, json_t *doc)
+static HdReadResult index_resources(json_t* index, json_t* doc)
 {
     const char *id = str(doc, "pack_id");
     json_t *res = json_object_get(doc, "resources"), *entry;
@@ -111,12 +112,14 @@ static int index_resources(json_t *index, json_t *doc)
     if (json_object_size(doc) != 5 || !integer(json_object_get(doc, "schema_version"), 1, 1)
         || !*id || !strchr(ALNUM, *id) || strlen(id) > 64 || id[strspn(id, SEGMENT ".")]
         || !version(str(doc, "pack_version")) || strcmp(str(doc, "pixel_format"), "rgba8-srgb-straight")
-        || !n || n > 100000) return 0;
+        || !n || n > 100000) return HD_READ_DAMAGE;
     json_array_foreach(res, i, entry) {
         const char *path = str(entry, "art_path");
-        if (!resource_ok(entry) || json_object_get(index, path) || json_object_set(index, path, entry)) return 0;
+        if (!resource_ok(entry) || json_object_get(index, path)) return HD_READ_DAMAGE;
+        /* Both values are valid here, so only an allocation can fail. */
+        if (json_object_set(index, path, entry)) return HD_READ_SHORTAGE;
     }
-    return 1;
+    return HD_READ_OK;
 }
 
 /* Keep the validated v1 JSON and its existing by_art index unchanged. This
@@ -177,29 +180,50 @@ uint32_t hd_manifest_row(const HdManifest* pack, const char* path)
     return 0;
 }
 
+/* Takes errno of the failing call, before a cleanup can overwrite it. */
+static HdReadResult fault(int error)
+{
+    return error == ENOMEM || error == EMFILE || error == ENFILE || error == EINTR ? HD_READ_SHORTAGE : HD_READ_DAMAGE;
+}
+
 /* Case-insensitive hosts must not silently open a differently spelled component. */
-static int unique_spelling(int fd, const char *name)
+static HdReadResult unique_spelling(int fd, const char* name)
 {
     DIR *dir = fdopendir(fd);
-    if (!dir) { close(fd); return 0; }
-    struct dirent *e;
-    int found = 0;
-    errno = 0;
-    size_t remaining = HD_MAX_PROVENANCE_ENTRIES;
-    while ((e = readdir(dir))) {
-        if (!remaining--) { found=0; break; }
-        if (!strcmp(e->d_name, name)) found = 1;
-        else if (!SDL_strcasecmp(e->d_name, name)) { found = 0; break; }
+    if (!dir) {
+        HdReadResult result = fault(errno);
+        close(fd);
+        return result;
     }
-    int ok = found && !errno;
+    HdReadResult result = HD_READ_DAMAGE;
+    size_t remaining = HD_MAX_PROVENANCE_ENTRIES;
+    for (;;) {
+        errno = 0;
+        struct dirent* e = readdir(dir);
+        if (!e) {
+            if (errno) result = fault(errno);
+            break;
+        }
+        if (!remaining--) {
+            result = HD_READ_DAMAGE;
+            break;
+        }
+        if (!strcmp(e->d_name, name))
+            result = HD_READ_OK;
+        else if (!SDL_strcasecmp(e->d_name, name)) {
+            result = HD_READ_DAMAGE;
+            break;
+        }
+    }
     closedir(dir);
-    return ok;
+    return result;
 }
 
 /* Enumeration checks spelling; only the kernel resolves a prefix or file beneath root. */
-FILE *hd_open_beneath(int root, const char *path)
+HdReadResult hd_open_beneath_result(FILE** out, int root, const char* path)
 {
-    if (!path || !*path || strlen(path) > 512) return NULL;
+    *out = NULL;
+    if (!path || !*path || strlen(path) > 512) return HD_READ_DAMAGE;
     struct open_how how = { .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV };
     char prefix[513], *name = prefix;
     strcpy(prefix, path);
@@ -207,17 +231,31 @@ FILE *hd_open_beneath(int root, const char *path)
     while (fd >= 0) {
         char *slash = strchr(name, '/');
         if (slash) *slash = 0;
-        if (!unique_spelling(fd, name)) return NULL; /* consumes directory fd */
+        HdReadResult listed = unique_spelling(fd, name); /* consumes directory fd */
+        if (listed != HD_READ_OK) return listed;
         how.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | (slash ? O_DIRECTORY : O_NOCTTY);
         fd = syscall(SYS_openat2, root, prefix, &how, sizeof(how));
         if (!slash) break;
         *slash = '/';
         name = slash + 1;
     }
-    if (fd < 0) return NULL; /* including an unavailable openat2; no weaker fallback */
+    if (fd < 0) return fault(errno); /* including an unavailable openat2; no weaker fallback */
     struct stat st;
-    FILE *fp = !fstat(fd, &st) && S_ISREG(st.st_mode) ? fdopen(fd, "rb") : NULL;
-    if (!fp) close(fd);
+    HdReadResult result = HD_READ_OK;
+    if (fstat(fd, &st))
+        result = fault(errno);
+    else if (!S_ISREG(st.st_mode))
+        result = HD_READ_DAMAGE;
+    else if (!(*out = fdopen(fd, "rb")))
+        result = fault(errno);
+    if (!*out) close(fd);
+    return result;
+}
+
+FILE* hd_open_beneath(int root, const char* path)
+{
+    FILE* fp;
+    hd_open_beneath_result(&fp, root, path);
     return fp;
 }
 
@@ -237,41 +275,93 @@ bool hd_loose_unique(char *resolved, const char *logical, FILE *winner)
     return ok;
 }
 
-FILE *hd_manifest_open_image(const HdManifest *pack, const char *path)
+HdReadResult hd_manifest_open_image_result(FILE** out, const HdManifest* pack, const char* path)
 {
-    return canonical(path, 1) ? hd_open_beneath(pack->root_fd, path) : NULL;
+    *out = NULL;
+    return canonical(path, 1) ? hd_open_beneath_result(out, pack->root_fd, path) : HD_READ_DAMAGE;
 }
 
-static json_t *read_document(FILE *fp)
+FILE *hd_manifest_open_image(const HdManifest *pack, const char *path)
 {
+    FILE* fp;
+    hd_manifest_open_image_result(&fp, pack, path);
+    return fp;
+}
+
+HdReadResult hd_read_bytes(unsigned char** out, size_t* size, FILE* fp, size_t limit)
+{
+    *out = NULL;
+    *size = 0;
     struct stat st;
-    if (fstat(fileno(fp), &st) || st.st_size <= 0 || st.st_size > MANIFEST_LIMIT) return NULL;
+    if (fstat(fileno(fp), &st)) return fault(errno);
+    if (st.st_size <= 0 || (uintmax_t)st.st_size > limit) return HD_READ_DAMAGE;
     size_t n = (size_t)st.st_size;
-    char *bytes = malloc(n);
-    json_t *doc = NULL;
-    if (bytes && fread(bytes, 1, n, fp) == n && fgetc(fp) == EOF && !ferror(fp)
-        && !memchr(bytes, 0, n)) doc = json_loadb(bytes, n, JSON_REJECT_DUPLICATES, NULL);
+    unsigned char* bytes = malloc(n);
+    if (!bytes) return HD_READ_SHORTAGE;
+    errno = 0;
+    if (fread(bytes, 1, n, fp) != n || fgetc(fp) != EOF || ferror(fp)) {
+        /* A clean end or an extra byte is another size; only an error has a reason. */
+        int error = errno;
+        HdReadResult result = ferror(fp) ? fault(error) : HD_READ_DAMAGE;
+        free(bytes);
+        return result;
+    }
+    *out = bytes;
+    *size = n;
+    return HD_READ_OK;
+}
+
+static HdReadResult read_document(json_t** out, FILE* fp, size_t limit)
+{
+    *out = NULL;
+    unsigned char* bytes;
+    size_t n;
+    HdReadResult result = hd_read_bytes(&bytes, &n, fp, limit);
+    if (result != HD_READ_OK) return result;
+    /* The library itself skips some NUL bytes. */
+    if (memchr(bytes, 0, n)) {
+        result = HD_READ_DAMAGE;
+    } else if (!hd_json_open()) {
+        result = HD_READ_SHORTAGE;
+    } else {
+        HdJsonResult parsed = hd_json_parse(out, (const char*)bytes, n);
+        if (parsed != HD_JSON_OK) result = parsed == HD_JSON_INVALID ? HD_READ_DAMAGE : HD_READ_SHORTAGE;
+    }
     free(bytes);
-    return doc;
+    return result;
+}
+
+HdReadResult hd_manifest_load(HdManifest* out, const char* root)
+{
+    HdManifest pack = { .root_fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
+    *out = (HdManifest) { .root_fd = -1 };
+    if (pack.root_fd < 0) return fault(errno);
+    FILE* fp;
+    HdReadResult result = hd_open_beneath_result(&fp, pack.root_fd, "manifest.json");
+    if (result == HD_READ_OK) {
+        result = read_document(&pack.document, fp, MANIFEST_LIMIT);
+        fclose(fp);
+    }
+    if (result == HD_READ_OK && !(pack.by_art = json_object())) result = HD_READ_SHORTAGE;
+    if (result == HD_READ_OK) result = index_resources(pack.by_art, pack.document);
+    if (result != HD_READ_OK) {
+        hd_manifest_close(&pack);
+        return result;
+    }
+    pack.rows = index_rows(&pack);
+    *out = pack;
+    return result;
 }
 
 size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count)
 {
     size_t used = 0;
     for (size_t i = 0; i < count; i++) {
-        int fd = open(roots[i], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        FILE *fp = fd < 0 ? NULL : hd_open_beneath(fd, "manifest.json");
-        json_t *doc = fp ? read_document(fp) : NULL;
-        if (fp) fclose(fp);
-        json_t *index = json_object();
-        if (doc && index && index_resources(index, doc)) {
-            HdManifest pack = { .root_fd = fd, .document = doc, .by_art = index };
-            pack.rows = index_rows(&pack);
+        HdManifest pack;
+        if (hd_manifest_load(&pack, roots[i]) == HD_READ_OK)
             out[used++] = pack;
-        } else {
-            hd_manifest_close(&(HdManifest) { .root_fd = fd, .document = doc, .by_art = index });
+        else
             fprintf(stderr, "HD: disabled root %zu: unreadable or invalid v1 manifest\n", i);
-        }
     }
     return used;
 }
@@ -282,9 +372,11 @@ bool hd_manifest_active(HdManifest *out, const char *store) {
     int fd = open(store, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return false;
     FILE *fp = hd_open_beneath(fd, "active");
-    struct stat st;
-    json_t *list = fp && !fstat(fileno(fp), &st) && st.st_size <= 256 ? read_document(fp) : NULL;
-    if (fp) fclose(fp);
+    json_t* list = NULL;
+    if (fp) {
+        read_document(&list, fp, 256);
+        fclose(fp);
+    }
     const char *version = json_string_value(json_array_get(list, 0));
     const char *prev = json_string_value(json_array_get(list, 1));
     bool ok = false;
