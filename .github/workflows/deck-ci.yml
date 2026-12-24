@@ -170,9 +170,9 @@ jobs:
           cmake --build build/linux-x64 --target check-hd-provenance
           python3 tests/hd_slice/provenance.py build/linux-x64/first_party/tig/check-hd-provenance
           cmake --build build/linux-x64 --target check-hd-group
-          readelf -d build/linux-x64/first_party/tig/check-hd-group > hd-imports.txt
-          if grep -Eq 'NEEDED.*\[(libpng|libz[.]so)' hd-imports.txt; then
-            cat hd-imports.txt
+          readelf -d build/linux-x64/first_party/tig/check-hd-group > build/linux-x64/hd-imports.txt
+          if grep -Eq 'NEEDED.*\[(libpng|libz[.]so)' build/linux-x64/hd-imports.txt; then
+            cat build/linux-x64/hd-imports.txt
             exit 1
           fi
           python3 tests/hd_slice/group.py build/linux-x64/first_party/tig/check-hd-group
