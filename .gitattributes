@@ -4,6 +4,8 @@
 Cargo.lock text eol=lf
 # Signed bytes.
 tools/hd-media/testdata/catalogue -text
+# A set of the real builder, pinned by its hashes.
+tools/hd-media/testdata/builder-set/** -text
 *.bat text eol=crlf
 # Housing templates verify these authoring files by their exact SHA-256 bytes.
 resources/house/scene/*.mes text eol=lf
