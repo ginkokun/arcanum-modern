@@ -137,6 +137,39 @@ image names and manifest change with every builder revision, as before, so a
 rebuild with a new revision is a new version. Loading trades extra decode time
 for less reading and hashing; measure it on the Deck before choosing it.
 
+### Index over several versions (`set.json`)
+
+The game can read many `prepared-deflate` versions as one set. Build each with
+SPEC and FRAMES of its own, run `attest` on each, then name the versions and the
+starter parts:
+
+```sh
+echo '["'$FIRST'", "'$SECOND'"]' > versions.json
+echo '{"schema": 1, "starter": []}' > starter.json
+python3 tools/arc-hd/make_set.py "$STORE" versions.json starter.json "$DEST"
+```
+
+This writes `DEST/<set version>/set.json`, schema 1. The same versions and list
+give the same bytes, in any order: sorted keys, no spaces, one line feed.
+
+A version without a valid `VERSION.verified.json` refuses the whole set; no flag
+skips this. The receipt must match the version name and the present manifest.
+Every image is also read again and compared with its hash, but not decoded: that
+is what `attest` did. Do not build into STORE while this runs.
+
+`starter` holds Part IDs, the `part_id` of the receipts, ascending. They mark the
+parts an installer needs before it switches to the set. The tool only checks the
+list: an ID that is not in the set is refused, and there is no default. While no
+starter set is chosen, write the empty list.
+
+`set.receipt.json` beside the set holds counts, the size of the starter parts
+(manifests and images) and the SHA-256 of the exact list file, to compare with
+an approved list. The same set with another list file is refused, not replaced.
+
+STORE is only read, no part is copied and nothing is activated or published. An
+ART path in two parts is refused. To test the form, run
+`python3 -B tests/hd_slice/make_set.py`.
+
 ### ART Editor bridge (build tree only)
 
 For one witnessed, locally owned static item (one stored rotation, one frame,

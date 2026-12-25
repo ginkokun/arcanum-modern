@@ -192,7 +192,7 @@ python3 -B tests/hd_slice/built_set.py $tig/check-hd-read $tig/check-hd-group \
 | `quarantine.py` | Damage and shortage of one part, the marker for the installer |
 | `live.py` | Start, mode switch, resize, map load, pointer change and refusal through the real video module |
 | `set_scale.py` | Time and memory of an index as large as the planned catalogue; 80 parts of 4,096 images in the budget |
-| `built_set.py` | Parts made by the offline builder, put together as a set by the test itself: no tool does that yet |
+| `built_set.py` | Parts made by the offline builder and an index made by `tools/arc-hd/make_set.py`, read by the game |
 
 `set_scale.py` prints times and judges only sizes. The limit of 100 ms to open an
 index is for the Deck, with an optimised build and the index of the full build.
