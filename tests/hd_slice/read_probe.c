@@ -10,6 +10,7 @@
  *   --store-faults STORE    the same faults, opening a set and listing its parts
  *   --parts STORE [BUDGET]  a set and its part tables, one command per line of input
  *   --part-faults STORE     the same faults, up to a lease of every part
+ *   --marker-faults STORE   the same faults while part 0, which is damaged, is quarantined
  *   --part-scratch STORE    the largest memory one lease of part 0 takes */
 #define _GNU_SOURCE
 #include "hd_group.h"
@@ -101,9 +102,19 @@ void* __real_calloc(size_t count, size_t size);
 void* __real_realloc(void* old, size_t size);
 void __real_free(void* p);
 
-/* The reader never creates a file, so no mode is passed on. */
+/* Only the marker of a quarantined part creates a file. */
 int __wrap_open(const char* path, int flags, ...) { return fails(OPEN) ? -1 : __real_open(path, flags, 0); }
-int __wrap_openat(int fd, const char* path, int flags, ...) { return fails(OPENAT) ? -1 : __real_openat(fd, path, flags, 0); }
+int __wrap_openat(int fd, const char* path, int flags, ...)
+{
+    int mode = 0;
+    if (flags & O_CREAT) {
+        va_list args;
+        va_start(args, flags);
+        mode = va_arg(args, int);
+        va_end(args);
+    }
+    return fails(OPENAT) ? -1 : __real_openat(fd, path, flags, mode);
+}
 DIR* __wrap_fdopendir(int fd) { return fails(FDOPENDIR) ? NULL : __real_fdopendir(fd); }
 struct dirent* __wrap_readdir(DIR* dir) { return fails(READDIR) ? NULL : __real_readdir(dir); }
 int __wrap_fstat(int fd, struct stat* st) { return fails(FSTAT) ? -1 : __real_fstat(fd, st); }
@@ -376,6 +387,52 @@ static int part_commands(const char* path, size_t budget)
     return descriptors() == before ? 0 : 9;
 }
 
+/* Whatever fails, the part is quarantined or untouched and held, never usable,
+ * and nothing leaks. Returns through the marker count how often it was left. */
+static int marker_faults(const char* path)
+{
+    size_t points = 0, held_parts = 0, unmarked = 0;
+    for (size_t e = 0; e < 12; ++e) {
+        inject = e < 4 ? shortages[e] : damages[e - 4];
+        for (fail_call = 1;; ++fail_call) {
+            HdStore store;
+            HdPartLease lease;
+            hd_store_open(&store, path);
+            if (store.kind != HD_STORE_SET || hd_store_list(&store) != HD_READ_OK) return 1;
+            char marker[512];
+            int length = snprintf(marker, sizeof(marker), "%s/reports/", path);
+            hd_digest_text(marker + length, store.set->parts[0].id);
+            strcat(marker, ".quarantine");
+            unlink(marker);
+            int before = descriptors();
+            calls = 0;
+            live = 0;
+            hit = false;
+            counting = true;
+            HdPartResult result = hd_part_lease(&store, 0, &lease);
+            counting = false;
+            if (live || descriptors() != before) return 2;
+            HdPartState state = hd_store_part(&store, 0);
+            bool left = !access(marker, F_OK);
+            if (result == HD_PART_SHORTAGE) {
+                if (!hit || state != HD_PART_READY || !hd_store_held(&store, 0) || store.quarantined || left) return 3;
+                ++held_parts;
+            } else if (result != HD_PART_DAMAGE || state != HD_PART_QUARANTINED || store.quarantined != 1 || (!left && !hit)) {
+                return 4;
+            } else if (!left) {
+                ++unmarked;
+            }
+            unlink(marker);
+            if (hd_part_lease(&store, 0, &lease) != result || !access(marker, F_OK)) return 5;
+            hd_store_close(&store);
+            if (!hit) break;
+            ++points;
+        }
+    }
+    printf("%zu held %zu unmarked %zu\n", points, held_parts, unmarked);
+    return 0;
+}
+
 static int part_scratch(const char* path)
 {
     HdStore store;
@@ -521,6 +578,7 @@ int main(int argc, char** argv)
         return sweep(&(Work) { .store = root, .parts = true }, "parts", 0);
     }
     if (!strcmp(mode, "--parts")) return part_commands(root, argc == 4 ? strtoull(argv[3], NULL, 10) : 0);
+    if (!strcmp(mode, "--marker-faults")) return marker_faults(root);
     if (!strcmp(mode, "--part-scratch")) return part_scratch(root);
     size_t staging = argc == 4 ? strtoull(argv[3], NULL, 10) : (size_t)1 << 20;
     if (!strcmp(mode, "--no-realloc")) json_set_alloc_funcs(own_malloc, own_free);

@@ -14,6 +14,13 @@ void __wrap_rw_sha256(const void* p, size_t n, uint8_t* d)
         if (remove(path)) abort();
     }
 }
+/* Counts down to the allocation that returns no memory; zero fails none. */
+static int refuse_calloc;
+void* __real_calloc(size_t, size_t);
+void* __wrap_calloc(size_t count, size_t size)
+{
+    return refuse_calloc && !--refuse_calloc ? NULL : __real_calloc(count, size);
+}
 static int resolve(tig_art_id_t id, char *path, size_t n) {
     SDL_strlcpy(path, tig_art_type(id)==TIG_ART_TYPE_ITEM ? "ART\\missing.art" : "ART\\unit.art", n); return TIG_OK;
 }
