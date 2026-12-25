@@ -552,7 +552,7 @@ mod tests {
     fn unreadable_authenticated_sets_refuse_every_part_and_all_numbers() {
         for f in fixtures() {
             let original:Value=serde_json::from_slice(&f.set).unwrap();
-            let bad_cases=["schema","missing_schema","fractional_schema","missing_starter","wrong_starter","empty_parts","unsorted","duplicate","uppercase","short_id","missing_id","missing_list_part","extra_list_part"];
+            let bad_cases=["schema","missing_schema","fractional_schema","missing_starter","wrong_starter","empty_parts","unsorted","duplicate","uppercase","short_id","missing_id","missing_list_part","extra_list_part","repeated","empty_set_and_list"];
             for which in bad_cases {
                 let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
                 let mut view=original.clone();
@@ -571,6 +571,9 @@ mod tests {
                     "missing_id"=>{view["parts"][0].as_object_mut().unwrap().remove("id");},
                     "missing_list_part"=>{list.files.remove(0);},
                     "extra_list_part"=>{view["parts"].as_array_mut().unwrap().pop();},
+                    // Here the names in the list and the set agree.
+                    "repeated"=>{let first=view["parts"][0].clone();view["parts"].as_array_mut().unwrap().insert(0,first);},
+                    "empty_set_and_list"=>{view["parts"]=json!([]);list.files.retain(|i|i.name=="set.json");},
                     _=>unreachable!(),
                 }
                 serve_set(&w,&serde_json::to_vec(&view).unwrap(),list);
@@ -658,7 +661,8 @@ mod tests {
                 *w.offline.lock().unwrap()=true;
                 let good=status_json(&w,&trust,true,1000);
                 assert_fixture_totals(&f,&good);assert_eq!(good["cached"],true);
-                let mut raw=fs::read(w.state().join(file)).unwrap();raw[0]^=1;
+                // Still the same JSON, so that only the hash can tell.
+                let mut raw=fs::read(w.state().join(file)).unwrap();assert_eq!(raw.pop(),Some(b'\n'));raw.push(b' ');
                 fs::write(w.state().join(file),raw).unwrap();
                 assert_eq!(status_json(&w,&trust,true,1000),json!({"source":"cannot be said"}));
                 assert_ne!(w.exec("install",&["--preset","textures"],&trust),0);

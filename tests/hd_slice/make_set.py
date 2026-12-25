@@ -56,6 +56,8 @@ refused('without ART', set_bytes, [(a, 1, [])], ())
 refused(f"in two places of the set, {owner[paths[0]]} and {name('d')}", set_bytes, [*parts, (name('d'), 5, [(paths[0], name('other'))])], ())
 refused('different parts', set_bytes, [parts[0], (c, 700, [('art/other.art', name('x'))])], ())
 refused('not an ART path', set_bytes, [(a, 1, [('art/Lamp.ART', name('x'))])], ())
+long = [(f'art/{n:05}' + 'x' * 490 + '.art', name(str(n))) for n in range(30000)]
+refused('exceeds 16 MiB', set_bytes, [(a, 1, long)], ())
 refused('not a part of this set', set_bytes, parts, (a, name('d')))
 
 # The starter list: taken as it is or refused.
