@@ -44,29 +44,16 @@ static void distant_click(int64_t actor)
         click.data.mouse.event=TIG_MESSAGE_MOUSE_LEFT_BUTTON_UP;intgame_process_event(&click);
     }
     assert(to && location_dist(from,to)>32);
-    int64_t camera_x,camera_y,after_x,after_y;
+    int64_t camera_x, camera_y;
     location_origin_get(&camera_x,&camera_y);
-    int pan_frames=0;int64_t max_pan=0,previous_x=camera_x,previous_y=camera_y;
     Uint64 started=SDL_GetTicks(),deadline=started+45000;
     while(obj_field_int64_get(actor,OBJ_F_LOCATION)!=to && SDL_GetTicks()<deadline){
         pump();
         int64_t frame_x,frame_y;location_origin_get(&frame_x,&frame_y);
-        int64_t change=llabs(frame_x-previous_x)+llabs(frame_y-previous_y);
-        if(change){pan_frames++;if(change>max_pan)max_pan=change;}
-        previous_x=frame_x;previous_y=frame_y;
-        int64_t dx,dy;
-        location_calc_dist_from_screen_center(obj_field_int64_get(actor,OBJ_F_LOCATION),&dx,&dy);
-        dx-=obj_field_int32_get(actor,OBJ_F_OFFSET_X);dy-=obj_field_int32_get(actor,OBJ_F_OFFSET_Y);
-        assert(llabs(dx)<hrp_iso_window_width_get()/2-40 && llabs(dy)<hrp_iso_window_height_get()/2-60);
+        assert(frame_x == camera_x && frame_y == camera_y); /* A click never moves the free camera. */
     }
-    location_origin_get(&after_x,&after_y);
-    assert(after_x!=camera_x || after_y!=camera_y);
-    assert(pan_frames==1);
-    printf("EDGE_JUMP frames=%d max_frame_shift=%lld\n",pan_frames,(long long)max_pan);
     int64_t dx,dy;location_calc_dist_from_screen_center(to,&dx,&dy);
-    assert(dx || dy); /* Free mode keeps the actor visible without centering. */
-    printf("FREE_CAMERA actor=%llu shift=%lld,%lld remaining_offset=%lld,%lld\n",(unsigned long long)actor,
-        (long long)(after_x-camera_x),(long long)(after_y-camera_y),(long long)dx,(long long)dy);
+    printf("FREE_CAMERA actor=%llu shift=0,0 remaining_offset=%lld,%lld\n", (unsigned long long)actor, (long long)dx, (long long)dy);
     printf("ARRIVAL actor=%llu elapsed_ms=%llu remaining=%lld\n",(unsigned long long)actor,(unsigned long long)(SDL_GetTicks()-started),(long long)location_dist(obj_field_int64_get(actor,OBJ_F_LOCATION),to));
     if(obj_field_int64_get(actor,OBJ_F_LOCATION)!=to){
         AnimID id;AnimRunInfo* run;

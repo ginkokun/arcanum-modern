@@ -202,6 +202,7 @@ static void save_directory_cancel(void);
 static void save_directory_shutdown(void);
 static bool save_directory_event(SDL_Event* event);
 static void follow_walk_stop(void);
+static bool follow_walk_steered_by_stick(int64_t actor);
 static void pad_ui_tick(void);
 static void pad_draw(void);
 static void quickslot_hint(int slot,char* hint,size_t capacity,bool show_key);
@@ -4601,6 +4602,7 @@ typedef struct FollowWalk {
     int64_t pc, destination, start_tile;
     int direction;
     bool tapped;
+    bool stick; /* The gamepad stick owns this walk; otherwise the movement keys do. */
     AnimID id;
 } FollowWalk;
 
@@ -4653,6 +4655,14 @@ static AnimRunInfo* follow_walk_animation(void)
         || (run->goals[0].type!=AG_MOVE_TO_TILE && run->goals[0].type!=AG_RUN_TO_TILE)
         || run->goals[0].params[AGDATA_TARGET_TILE].loc!=follow_walk.destination) return NULL;
     return run;
+}
+
+/* The stick and the movement keys share one record, so a live record alone does
+ * not tell who is steering. A click or a map route goes elsewhere or in a
+ * run of its own, so it does not match the record. */
+static bool follow_walk_steered_by_stick(int64_t actor)
+{
+    return follow_walk.stick && follow_walk.pc == actor && follow_walk_animation();
 }
 
 static void follow_walk_stop(void)
@@ -4710,6 +4720,7 @@ static void follow_walk_stop(void)
         }
     }
     follow_walk.pc = 0;
+    follow_walk.stick = false;
     follow_walk.tapped = false;
     follow_walk.start_tile = 0;
 }
@@ -4865,7 +4876,10 @@ static bool pad_walk_tick(void)
     int64_t from = pad_stride_end(motion, tile);
     /* Renew a four-step mixed route after a pair. Renewing after three
      * repeatedly drops its last step and biases long runs towards an axis. */
-    if (motion && routed_heading == heading && location_dist(from, follow_walk.destination) > 2) return true;
+    if (motion && routed_heading == heading && location_dist(from, follow_walk.destination) > 2) {
+        follow_walk.stick = true; /* The stick may keep a route the keys began. */
+        return true;
+    }
     retry_at = now + 80;
     int side = remainderf(angle - dir * sector, 8 * sector) >= 0 ? 1 : -1;
     const int candidates[] = { heading, 2 * dir, 2 * ((dir + side + 8) & 7), 2 * ((dir - side + 8) & 7) };
@@ -4876,7 +4890,10 @@ static bool pad_walk_tick(void)
             int64_t destination;
             int try_dir;
             if (!pad_preview(actor, from, route, steps, &destination, &try_dir)) continue;
-            if (destination == follow_walk.destination && follow_walk_animation()) return true;
+            if (destination == follow_walk.destination && follow_walk_animation()) {
+                follow_walk.stick = true;
+                return true;
+            }
             bool moved = run ? anim_goal_run_to_tile(actor, destination) : anim_goal_walk_to_tile(actor, destination);
             follow_walk_log("pad-path", actor, try_dir, 0, 0, moved);
             if (moved && (follow_walk_find_id(actor, &follow_walk.id) || sub_423300(actor, &follow_walk.id))) {
@@ -4886,11 +4903,14 @@ static bool pad_walk_tick(void)
                 follow_walk.destination = destination;
                 follow_walk.direction = try_dir;
                 follow_walk.tapped = false;
+                follow_walk.stick = true;
                 modern_map_route_cancel_tracking();
             }
             return true;
         }
     }
+    // The last stride before an obstacle is still the stick's until its tile is entered.
+    if (motion && from == follow_walk.destination && tile != from) return true;
     follow_walk_log("pad-blocked", actor, dir, 0, 0, 0);
     follow_walk_stop();return true;
 }
@@ -4954,6 +4974,7 @@ static void follow_walk_tick(void)
             follow_walk.direction=direction;
             follow_walk.destination=destination;
             follow_walk.tapped = (held == 0);
+            follow_walk.stick = false;
         }
         return;
     }

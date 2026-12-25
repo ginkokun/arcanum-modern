@@ -1,7 +1,14 @@
 # Free camera and local-map annotation diagnostics
 
-In free camera mode, a moving controlled actor approaching the viewport edge
-triggers one immediate, broad camera advance. There is no interpolated translation.
+In free camera mode the view stays where the player left it while the controlled
+actor follows a click, a map route or a script, so the world does not move under
+the pointer. The actor can leave the view; Home and party portraits bring it back.
+
+Only an actor steered with the gamepad stick keeps the view moving. Approaching
+the viewport edge then triggers one immediate, broad camera advance. There is no
+interpolated translation. The stick and the movement keys share one walk record,
+which names the stick as its owner: a walk begun with the keys in follow camera
+does not advance the view after a switch to free camera.
 The destination places the actor on the opposite side of the center to leave
 space ahead, then the view stays still until the next edge crossing. Both useful
 axes advance together for diagonal movement. Margin and advance distance scale
@@ -37,16 +44,16 @@ engine does not remove all automatic annotations to conceal the corruption.
 
 Verification:
 
-- `python3 tests/test_free_camera.py`: production edge trigger, immediate broad advances without repeated
-  edge nudges, diagonal lookahead, actor selection, viewport scaling, context
+- `python3 tests/test_free_camera.py`: production edge trigger, a still view for clicks, map routes,
+  scripts and key walks, stick ownership across mode and device changes, immediate broad advances
+  without repeated edge nudges, diagonal lookahead, actor selection, viewport scaling, context
   isolation and log rotation.
 - `python3 tests/test_map_notes.py`: production marking and serialization,
   A/B/A switching, matching coordinates, unsaved personal annotations,
   same-city session reload, sparse IDs, resource cleanup, failed reads/writes,
   invalid headers and bounded diagnostics.
 - `tools/build-pathfinding-check.py` and `build/check-pathfinding GAME`: native
-  distant clicks for hero and companion, visibility while moving and a camera
-  pan without centering. Run only in a marked disposable game copy.
+  distant clicks for hero and companion with a view that does not move. Run only in a marked disposable game copy.
 - `tools/build-local-route-check.py` and `build/check-local-route GAME`: native
   TMN round-trip between two town-map IDs, local-map rendering and route travel,
   also only in a marked disposable copy. No save slot is loaded or written.
