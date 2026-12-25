@@ -465,7 +465,13 @@ mod tests {
             let mut found=BTreeMap::new(); walk(&self.game,&self.game,&mut found); found
         }
     }
-    fn architect_fixture() -> (Vec<u8>, Manifest, Vec<Vec<u8>>) {
+    /// Three parts: starter, rest, starter. The expected bytes are written out, not added up.
+    struct Fixture { set: Vec<u8>, list: Manifest, transfers: Vec<Vec<u8>>, starter: u64, rest: u64 }
+
+    /// The architect's minimal set, and a full one of the real builder.
+    fn fixtures() -> [Fixture; 2] { [agreed_fixture(), builder_fixture()] }
+
+    fn agreed_fixture() -> Fixture {
         let ids = ["a", "b", "c"].map(|s| hash(format!("synthetic part {s}\n").as_bytes()));
         let set = format!("{{\"parts\":[{{\"id\":\"{}\",\"starter\":true}},{{\"id\":\"{}\",\"starter\":false}},{{\"id\":\"{}\",\"starter\":true}}],\"schema\":1}}\n",ids[0],ids[1],ids[2]);
         assert_eq!(set.len(),291);
@@ -481,7 +487,18 @@ mod tests {
         let list=Manifest{format:1,files:rows};
         let mut bytes=serde_json::to_vec(&list).unwrap(); bytes.push(b'\n');
         assert_eq!(bytes.len(),700); assert_eq!(hash(&bytes),"5d6cb2116ffd1e9dd206bc74973105b2fc85eff931beee57c8d441b5f9cd185d");
-        (set.into_bytes(),list,transfers)
+        Fixture{set:set.into_bytes(),list,transfers,starter:84,rest:42}
+    }
+
+    fn builder_fixture() -> Fixture {
+        macro_rules! file { ($name:literal) => { include_bytes!(concat!("../testdata/builder-set/", $name)).to_vec() } }
+        let (set,raw)=(file!("set.json"),file!("manifest.json"));
+        assert_eq!((set.len(),hash(&set).as_str()),(960,"8ee17dbdb6fac98cff13dc53fe22eacc3a3eb8418470592310aa6898937947ce"));
+        assert_eq!((raw.len(),hash(&raw).as_str()),(705,"43ca508f4569043796ac935a865111ace82f519255d21943b358fc9b7e86846e"));
+        let transfers=vec![file!("47053f9db59312c51c0be9c6bcb781271937e691945b527aae8052abdbdab968"),
+            file!("983d7e6d24ded5f3ac5bc81b68d77e664f4edb5914e801222195a43bed70dc53"),
+            file!("f542b1467d2396e14c7f180a7a2ed0c22c70812ea5faf9dd2ba8ea3e5ded293b")];
+        Fixture{set,list:serde_json::from_slice(&raw).unwrap(),transfers,starter:1220,rest:11305}
     }
 
     fn serve_set(w: &World, data: &[u8], mut list: Manifest) {
@@ -493,13 +510,12 @@ mod tests {
         w.put("/texture",&sign(&w.doc(),TEXTURE_PURPOSE));
     }
 
-    fn fixture_world() -> World {
+    fn fixture_world(f: &Fixture) -> World {
         let w=World::new();
-        let (set,list,transfers)=architect_fixture();
-        for (row,data) in list.files.iter().zip(transfers) {
-            w.put(&format!("/v1/packs/{RELEASE}/parts/{}",row.name),&data);
+        for (row,data) in f.list.files.iter().zip(&f.transfers) {
+            w.put(&format!("/v1/packs/{RELEASE}/parts/{}",row.name),data);
         }
-        serve_set(&w,&set,list);
+        serve_set(&w,&f.set,f.list.clone());
         w
     }
 
@@ -510,147 +526,158 @@ mod tests {
         serde_json::from_str(&report(&store,&a,true).unwrap()).unwrap()
     }
 
-    fn assert_fixture_totals(r: &Value) {
+    fn assert_fixture_totals(f: &Fixture, r: &Value) {
         assert_eq!(r["source"],"known");
-        assert_eq!(r["starter"],json!({"bytes":84,"files":2}));
-        assert_eq!(r["rest"],json!({"bytes":42,"files":1}));
-        assert_eq!(r["bytes"],126);assert_eq!(r["files"],3);
+        assert_eq!(r["starter"],json!({"bytes":f.starter,"files":2}));
+        assert_eq!(r["rest"],json!({"bytes":f.rest,"files":1}));
+        assert_eq!(r["bytes"],f.starter+f.rest);assert_eq!(r["files"],3);
         assert_eq!(r["install_space"],"unknown");
     }
 
     #[test]
-    fn architect_fixture_starter_rest_download_only_totals() {
-        let w=fixture_world();let trust=w.trust(&["/texture"],false);
-        let report=status_json(&w,&trust,true,100);
-        assert_fixture_totals(&report);
-        assert_eq!(report["cached"],false);assert_eq!(report["received"],0);
-        assert_eq!(report["free"],100);assert_eq!(report["missing"],26);
-        assert_eq!(report["set_sha256"],"33b42f42264818cce00e41f3f241bd23729ecaa87bc1ca96df0c760a089f5e14");
-        assert_eq!(hash(&fs::read(w.state().join("manifest.json")).unwrap()),"5d6cb2116ffd1e9dd206bc74973105b2fc85eff931beee57c8d441b5f9cd185d");
-        assert_eq!(w.paths().iter().filter(|p|p.contains("/parts/") && !p.contains(".json ")).count(),0);
+    fn fixture_starter_rest_download_only_totals() {
+        for f in fixtures() {
+            let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
+            let report=status_json(&w,&trust,true,100);
+            assert_fixture_totals(&f,&report);
+            assert_eq!(report["cached"],false);assert_eq!(report["received"],0);
+            assert_eq!(report["free"],100);assert_eq!(report["missing"],f.starter+f.rest-100);
+            assert_eq!(report["set_sha256"],hash(&f.set));
+            assert_eq!(fs::read(w.state().join("manifest.json")).unwrap(),w.replies.lock().unwrap()[&format!("/v1/packs/{RELEASE}/parts/manifest.json")]);
+            assert_eq!(w.paths().iter().filter(|p|p.contains("/parts/") && !p.contains(".json ")).count(),0);
+        }
     }
 
     #[test]
     fn unreadable_authenticated_sets_refuse_every_part_and_all_numbers() {
-        let (set,_,_)=architect_fixture();
-        let original:Value=serde_json::from_slice(&set).unwrap();
-        let bad_cases=["schema","missing_schema","fractional_schema","missing_starter","wrong_starter","empty_parts","unsorted","duplicate","uppercase","short_id","missing_id","missing_list_part","extra_list_part"];
-        for which in bad_cases {
-            let w=fixture_world();let trust=w.trust(&["/texture"],false);
-            let mut view=original.clone();
-            let (_,mut list,_)=architect_fixture();
-            match which {
-                "schema"=>view["schema"]=json!(2),
-                "missing_schema"=>{view.as_object_mut().unwrap().remove("schema");},
-                "fractional_schema"=>view["schema"]=json!(1.0),
-                "missing_starter"=>{view["parts"][0].as_object_mut().unwrap().remove("starter");},
-                "wrong_starter"=>view["parts"][0]["starter"]=json!(1),
-                "empty_parts"=>view["parts"]=json!([]),
-                "unsorted"=>view["parts"].as_array_mut().unwrap().swap(0,1),
-                "duplicate"=>view["parts"][1]=view["parts"][0].clone(),
-                "uppercase"=>view["parts"][0]["id"]=json!("A".repeat(64)),
-                "short_id"=>view["parts"][0]["id"]=json!("abc"),
-                "missing_id"=>{view["parts"][0].as_object_mut().unwrap().remove("id");},
-                "missing_list_part"=>{list.files.remove(0);},
-                "extra_list_part"=>{view["parts"].as_array_mut().unwrap().pop();},
-                _=>unreachable!(),
+        for f in fixtures() {
+            let original:Value=serde_json::from_slice(&f.set).unwrap();
+            let bad_cases=["schema","missing_schema","fractional_schema","missing_starter","wrong_starter","empty_parts","unsorted","duplicate","uppercase","short_id","missing_id","missing_list_part","extra_list_part"];
+            for which in bad_cases {
+                let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
+                let mut view=original.clone();
+                let mut list=f.list.clone();
+                match which {
+                    "schema"=>view["schema"]=json!(2),
+                    "missing_schema"=>{view.as_object_mut().unwrap().remove("schema");},
+                    "fractional_schema"=>view["schema"]=json!(1.0),
+                    "missing_starter"=>{view["parts"][0].as_object_mut().unwrap().remove("starter");},
+                    "wrong_starter"=>view["parts"][0]["starter"]=json!(1),
+                    "empty_parts"=>view["parts"]=json!([]),
+                    "unsorted"=>view["parts"].as_array_mut().unwrap().swap(0,1),
+                    "duplicate"=>view["parts"][1]=view["parts"][0].clone(),
+                    "uppercase"=>view["parts"][0]["id"]=json!("A".repeat(64)),
+                    "short_id"=>view["parts"][0]["id"]=json!("abc"),
+                    "missing_id"=>{view["parts"][0].as_object_mut().unwrap().remove("id");},
+                    "missing_list_part"=>{list.files.remove(0);},
+                    "extra_list_part"=>{view["parts"].as_array_mut().unwrap().pop();},
+                    _=>unreachable!(),
+                }
+                serve_set(&w,&serde_json::to_vec(&view).unwrap(),list);
+                let expected=json!({"source":"cannot be said","reason":"this build cannot read the set"});
+                assert_eq!(status_json(&w,&trust,true,1000),expected,"{which}");
+                assert_eq!(w.exec("install", &["--preset","textures"],&trust),UNAVAILABLE,"{which}");
+                assert!(w.paths().iter().all(|p|!p.contains("/parts/") || p.contains(".json ")),"{which}");
+                assert_eq!(status_json(&w,&trust,false,1000)["source"],"cannot be said","{which}");
             }
-            serve_set(&w,&serde_json::to_vec(&view).unwrap(),list);
-            let expected=json!({"source":"cannot be said","reason":"this build cannot read the set"});
-            assert_eq!(status_json(&w,&trust,true,1000),expected,"{which}");
-            assert_eq!(w.exec("install", &["--preset","textures"],&trust),UNAVAILABLE,"{which}");
-            assert!(w.paths().iter().all(|p|!p.contains("/parts/") || p.contains(".json ")),"{which}");
-            assert_eq!(status_json(&w,&trust,false,1000)["source"],"cannot be said","{which}");
         }
     }
 
     #[test]
     fn verified_set_extra_members_ignored_and_preserved_exactly() {
-        let w=fixture_world();let trust=w.trust(&["/texture"],false);
-        let (original,list,_)=architect_fixture();
-        let mut set:Value=serde_json::from_slice(&original).unwrap();
-        set["future"]=json!({"extra":[1,2,"opaque"]});
-        set["parts"][0]["extra"]=json!({"unknown":true});
-        let bytes=serde_json::to_vec_pretty(&set).unwrap();
-        serve_set(&w,&bytes,list);
-        let report=status_json(&w,&trust,true,1000);
-        assert_fixture_totals(&report);
-        assert_eq!(report["set_sha256"],hash(&bytes));
-        assert_eq!(fs::read(w.state().join("set.json")).unwrap(),bytes);
-        assert_eq!(w.exec("install",&["--preset","textures"],&trust),0);
-        assert_eq!(fs::read(w.state().join("set.json")).unwrap(),bytes);
+        for f in fixtures() {
+            let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
+            let mut set:Value=serde_json::from_slice(&f.set).unwrap();
+            set["future"]=json!({"extra":[1,2,"opaque"]});
+            set["parts"][0]["extra"]=json!({"unknown":true});
+            let bytes=serde_json::to_vec_pretty(&set).unwrap();
+            serve_set(&w,&bytes,f.list.clone());
+            let report=status_json(&w,&trust,true,1000);
+            assert_fixture_totals(&f,&report);
+            assert_eq!(report["set_sha256"],hash(&bytes));
+            assert_eq!(fs::read(w.state().join("set.json")).unwrap(),bytes);
+            assert_eq!(w.exec("install",&["--preset","textures"],&trust),0);
+            assert_eq!(fs::read(w.state().join("set.json")).unwrap(),bytes);
+        }
     }
 
     #[test]
     fn all_starters_complete_before_first_rest_request() {
-        let w=fixture_world();let trust=w.trust(&["/texture"],false);
-        let (_,list,_)=architect_fixture();
-        // Force one starter resume; neither rest request nor the completion
-        // of the second starter may race ahead of this exact transfer.
-        *w.cut.lock().unwrap()=Some(list.files[0].name.clone());
-        assert_eq!(w.exec("install",&["--preset","textures"],&trust),0);
-        let actual:Vec<_>=w.paths().iter().filter(|p|p.contains("/parts/")&&!p.contains(".json "))
-            .map(|p|p.split_whitespace().nth(1).unwrap().rsplit('/').next().unwrap().to_owned()).collect();
-        let expected=vec![list.files[0].name.clone(),list.files[0].name.clone(),list.files[2].name.clone(),list.files[1].name.clone()];
-        assert_eq!(actual,expected);
-        for item in &list.files[..3] { assert!(w.store().texture_complete(item).unwrap()); }
-        let r=status_json(&w,&trust,false,0);
-        assert_fixture_totals(&r);assert_eq!(r["received"],126);assert_eq!(r["missing"],0);
+        for f in fixtures() {
+            let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
+            let list=&f.list;
+            // Force one starter resume; neither rest request nor the completion
+            // of the second starter may race ahead of this exact transfer.
+            *w.cut.lock().unwrap()=Some(list.files[0].name.clone());
+            assert_eq!(w.exec("install",&["--preset","textures"],&trust),0);
+            let actual:Vec<_>=w.paths().iter().filter(|p|p.contains("/parts/")&&!p.contains(".json "))
+                .map(|p|p.split_whitespace().nth(1).unwrap().rsplit('/').next().unwrap().to_owned()).collect();
+            let expected=vec![list.files[0].name.clone(),list.files[0].name.clone(),list.files[2].name.clone(),list.files[1].name.clone()];
+            assert_eq!(actual,expected);
+            for item in &list.files[..3] { assert!(w.store().texture_complete(item).unwrap()); }
+            let r=status_json(&w,&trust,false,0);
+            assert_fixture_totals(&f,&r);assert_eq!(r["received"],f.starter+f.rest);assert_eq!(r["missing"],0);
 
-        // A digest failure in a starter refuses installation before rest.
-        let w=fixture_world();let trust=w.trust(&["/texture"],false);
-        let bad=&list.files[2];
-        w.put(&format!("/v1/packs/{RELEASE}/parts/{}",bad.name),&vec![b'x';bad.bytes as usize]);
-        assert_ne!(w.exec("install",&["--preset","textures"],&trust),0);
-        assert!(w.paths().iter().all(|p|!p.contains(&list.files[1].name)));
+            // A digest failure in a starter refuses installation before rest.
+            let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
+            let bad=&list.files[2];
+            w.put(&format!("/v1/packs/{RELEASE}/parts/{}",bad.name),&vec![b'x';bad.bytes as usize]);
+            assert_ne!(w.exec("install",&["--preset","textures"],&trust),0);
+            assert!(w.paths().iter().all(|p|!p.contains(&list.files[1].name)));
+        }
     }
 
     #[test]
     fn remaining_bytes_and_free_have_no_install_estimate_or_reserve() {
-        let w=fixture_world();let trust=w.trust(&["/texture"],false);
-        let (_,list,transfers)=architect_fixture();
-        assert_fixture_totals(&status_json(&w,&trust,true,1000));
-        // One valid completed transfer and seven claimed partial bytes.
-        let a=&list.files[0];let c=&list.files[2];
-        fs::write(w.state().join(&a.sha256),&transfers[0]).unwrap();
-        fs::write(w.state().join(format!("{}.part",c.sha256)),&transfers[2][..7]).unwrap();
-        fs::write(w.state().join("partials"),format!("{}\n",c.sha256)).unwrap();
-        let before=w.outside();
-        let r=status_json(&w,&trust,false,50);
-        assert_fixture_totals(&r);
-        assert_eq!(r["received"],28);assert_eq!(r["free"],50);assert_eq!(r["missing"],48);
-        assert_eq!(status_json(&w,&trust,false,98)["missing"],0);
-        assert_eq!(status_json(&w,&trust,false,1000)["missing"],0);
-        assert_eq!(w.outside(),before);
+        for f in fixtures() {
+            let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
+            let (list,transfers)=(&f.list,&f.transfers);
+            let missing=f.starter+f.rest-transfers[0].len() as u64-7;
+            assert_fixture_totals(&f,&status_json(&w,&trust,true,1000));
+            // One valid completed transfer and seven claimed partial bytes.
+            let a=&list.files[0];let c=&list.files[2];
+            fs::write(w.state().join(&a.sha256),&transfers[0]).unwrap();
+            fs::write(w.state().join(format!("{}.part",c.sha256)),&transfers[2][..7]).unwrap();
+            fs::write(w.state().join("partials"),format!("{}\n",c.sha256)).unwrap();
+            let before=w.outside();
+            let r=status_json(&w,&trust,false,50);
+            assert_fixture_totals(&f,&r);
+            assert_eq!(r["received"],transfers[0].len()+7);assert_eq!(r["free"],50);assert_eq!(r["missing"],missing-50);
+            assert_eq!(status_json(&w,&trust,false,missing)["missing"],0);
+            assert_eq!(status_json(&w,&trust,false,missing+1000)["missing"],0);
+            assert_eq!(w.outside(),before);
+        }
     }
 
     #[test]
     fn offline_status_revalidates_both_cached_inputs_and_view() {
-        for file in ["manifest.json","set.json"] {
-            let w=fixture_world();let trust=w.trust(&["/texture"],false);
-            assert_fixture_totals(&status_json(&w,&trust,true,1000));
+        for f in fixtures() {
+            for file in ["manifest.json","set.json"] {
+                let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
+                assert_fixture_totals(&f,&status_json(&w,&trust,true,1000));
+                *w.offline.lock().unwrap()=true;
+                let good=status_json(&w,&trust,true,1000);
+                assert_fixture_totals(&f,&good);assert_eq!(good["cached"],true);
+                let mut raw=fs::read(w.state().join(file)).unwrap();raw[0]^=1;
+                fs::write(w.state().join(file),raw).unwrap();
+                assert_eq!(status_json(&w,&trust,true,1000),json!({"source":"cannot be said"}));
+                assert_ne!(w.exec("install",&["--preset","textures"],&trust),0);
+                assert!(w.paths().iter().all(|p|!p.contains("/parts/")||p.contains(".json ")));
+            }
+            // A previously kept, authentic opaque set from T1a must not be accepted
+            // under T1b merely because its hashes still match.
+            let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
+            let mut set:Value=serde_json::from_slice(&f.set).unwrap();
+            set["schema"]=json!(3);let data=serde_json::to_vec(&set).unwrap();
+            serve_set(&w,&data,f.list.clone());
+            assert_eq!(status_json(&w,&trust,true,1000)["source"],"cannot be said");
+            let replies=w.replies.lock().unwrap();
+            fs::write(w.state().join("manifest.json"),&replies[&format!("/v1/packs/{RELEASE}/parts/manifest.json")]).unwrap();
+            fs::write(w.state().join("set.json"),&replies[&format!("/v1/packs/{RELEASE}/parts/set.json")]).unwrap();
+            drop(replies);
             *w.offline.lock().unwrap()=true;
-            let good=status_json(&w,&trust,true,1000);
-            assert_fixture_totals(&good);assert_eq!(good["cached"],true);
-            let mut raw=fs::read(w.state().join(file)).unwrap();raw[0]^=1;
-            fs::write(w.state().join(file),raw).unwrap();
-            assert_eq!(status_json(&w,&trust,true,1000),json!({"source":"cannot be said"}));
-            assert_ne!(w.exec("install",&["--preset","textures"],&trust),0);
-            assert!(w.paths().iter().all(|p|!p.contains("/parts/")||p.contains(".json ")));
+            assert_eq!(status_json(&w,&trust,true,1000),json!({"source":"cannot be said","reason":"this build cannot read the set"}));
         }
-        // A previously kept, authentic opaque set from T1a must not be accepted
-        // under T1b merely because its hashes still match.
-        let w=fixture_world();let trust=w.trust(&["/texture"],false);
-        let (set,list,_)=architect_fixture();let mut set:Value=serde_json::from_slice(&set).unwrap();
-        set["schema"]=json!(3);let data=serde_json::to_vec(&set).unwrap();
-        serve_set(&w,&data,list);
-        assert_eq!(status_json(&w,&trust,true,1000)["source"],"cannot be said");
-        let replies=w.replies.lock().unwrap();
-        fs::write(w.state().join("manifest.json"),&replies[&format!("/v1/packs/{RELEASE}/parts/manifest.json")]).unwrap();
-        fs::write(w.state().join("set.json"),&replies[&format!("/v1/packs/{RELEASE}/parts/set.json")]).unwrap();
-        drop(replies);
-        *w.offline.lock().unwrap()=true;
-        assert_eq!(status_json(&w,&trust,true,1000),json!({"source":"cannot be said","reason":"this build cannot read the set"}));
     }
 
     #[test]
