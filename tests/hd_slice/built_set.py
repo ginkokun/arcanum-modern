@@ -166,6 +166,24 @@ with tempfile.TemporaryDirectory(prefix="arcanum-built-set-") as tmp:
     extra.mkdir()
     refused(tmp, "unexpected file", stores[1], names)
     extra.rmdir()
+    # A link in place of an image, even to the same bytes.
+    linked, kept = versions[1][0] / image, tmp / "kept.png"
+    linked.rename(kept)
+    linked.symlink_to(kept)
+    result = command(index(stores[1], names, ids, tmp / "refused"), tmp)
+    assert result.returncode == 1 and "unexpected file" in result.stderr and not (tmp / "refused").exists(), result
+    linked.unlink()
+    kept.rename(linked)
+    # Only a store of the builder, and never a result inside it.
+    marker = stores[1] / ".arc-hd-store"
+    marker.unlink()
+    refused(tmp, ".arc-hd-store: missing", stores[1], names)
+    marker.write_text("other")
+    refused(tmp, ".arc-hd-store: too large", stores[1], names)
+    marker.write_text("")
+    before = capture([stores[1]])
+    result = command([*index(stores[1], names, ids, tmp / "refused")[:-1], stores[1] / "inside"], tmp)
+    assert result.returncode == 1 and "outside STORE" in result.stderr and capture([stores[1]]) == before, result
     assert json.loads(passed(index(stores[1], names, ids, tmp / "again"), tmp)) == report
     store, scene = tmp / "set0", install / "data"
 
