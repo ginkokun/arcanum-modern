@@ -165,10 +165,20 @@ jobs:
           ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/visual_panel/probe[.]c$'
           cmake --build build/linux-x64 --target check-hd-manifest
           python3 tests/hd_slice/manifest.py build/linux-x64/first_party/tig/check-hd-manifest
+          python3 -B tests/hd_slice/json_scan.py
+          cmake --build build/linux-x64 --target check-hd-set
+          python3 -B tests/hd_slice/set.py build/linux-x64/first_party/tig/check-hd-set
+          cmake --build build/linux-x64 --target check-hd-read
+          python3 -B tests/hd_slice/read.py build/linux-x64/first_party/tig/check-hd-read
+          python3 -B tests/hd_slice/store.py build/linux-x64/first_party/tig/check-hd-read
           cmake --build build/linux-x64 --target check-hd-provenance
           python3 tests/hd_slice/provenance.py build/linux-x64/first_party/tig/check-hd-provenance
           cmake --build build/linux-x64 --target check-hd-group
           python3 tests/hd_slice/group.py build/linux-x64/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/part.py build/linux-x64/first_party/tig/check-hd-read build/linux-x64/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/quarantine.py build/linux-x64/first_party/tig/check-hd-read build/linux-x64/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/live.py build/linux-x64/first_party/tig/check-hd-read build/linux-x64/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/set_scale.py build/linux-x64/first_party/tig/check-hd-read build/linux-x64/first_party/tig/check-hd-group
           cmake --build build/linux-x64 --target check-classic-ref
           python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
       - name: Compare offline source plan with synthetic game mounts
@@ -194,6 +204,10 @@ jobs:
           python3 -B tests/hd_slice/a3a.py build/source-plan/arc-hd.py \
             build/linux-x64/first_party/tig/check-hd-group \
             build/linux-x64/first_party/tig/check-hd-manifest tools/arc-hd/plan_prepared_shards.py
+      - name: Read parts of the offline builder as one set
+        run: |
+          python3 -B tests/hd_slice/built_set.py build/linux-x64/first_party/tig/check-hd-read build/linux-x64/first_party/tig/check-hd-group \
+            build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-manifest tools/arc-hd/plan_prepared_shards.py
       - name: Verify authored oversized prepared singleton and resident pressure
         run: |
           python3 -B tests/hd_slice/prepared_shards.py

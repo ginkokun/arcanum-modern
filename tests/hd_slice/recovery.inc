@@ -77,6 +77,23 @@ static void test_hd_recovery(SDL_Surface* box)
     CHECK(gamelib_draw() && !tig_window_display() && published.reason == HD_READY);
     f7_pixels(box, hd, false);
     CHECK(hd[3] == 0x00ffff && hd[4] == 0xff00ff);
+    /* A withdrawn picture changes everywhere in the next frame, and only then. */
+    uint32_t changed[(WIDTH * 2 + 2) * HEIGHT * 2];
+    CHECK(!gamelib_dirty && !gamelib_draw());
+    for (size_t i = 0; i < sizeof(rgba); i += 4)
+        rgba[i] ^= 0x80;
+    withdrawn = true;
+    CHECK(gamelib_draw() && !tig_window_display() && published.reason == HD_READY);
+    f7_pixels(box, changed, false);
+    CHECK(memcmp(changed, hd, sizeof(hd)) && !gamelib_draw());
+    gamelib_invalidate_rect(NULL);
+    CHECK(gamelib_draw() && !tig_window_display());
+    f7_pixels(box, changed, true);
+    for (size_t i = 0; i < sizeof(rgba); i += 4)
+        rgba[i] ^= 0x80;
+    gamelib_invalidate_rect(NULL);
+    CHECK(gamelib_draw() && !tig_window_display());
+    f7_pixels(box, hd, true);
     unsigned pack = pack_changes;
     uint64_t generation = live.generation;
     fixture_tactical = true;

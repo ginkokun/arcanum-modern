@@ -29,6 +29,7 @@ jobs:
             /source/first_party/tig/src/compat.c
             /source/first_party/tig/src/file.c
             /source/first_party/tig/src/font.c
+            /source/first_party/tig/src/hd_set.h
             /source/first_party/tig/src/core.c
             /source/first_party/tig/src/message.c
             /source/first_party/tig/src/video.c
@@ -221,4 +222,6 @@ jobs:
           "$RUNNER_TEMP/test-map-tiles"
       - name: Check synthetic prepared HD shard planning
         if: ${{ !cancelled() }}
-        run: python3 -B tests/hd_slice/prepared_shards.py
+        run: |
+          python3 -B tests/hd_slice/prepared_shards.py
+          python3 -B tests/hd_slice/make_set.py

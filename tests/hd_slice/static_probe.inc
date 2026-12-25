@@ -12,7 +12,7 @@ static int family_path(tig_art_id_t id, char *path, size_t n)
 static int family(const char *mode)
 {
     bool changed = !strcmp(mode,"changed"), detail = !strcmp(mode,"detail"), key = !strcmp(mode,"key");
-    bool paired = key || detail || !strcmp(mode,"nearest");
+    bool paired = changed || key || detail || !strcmp(mode, "nearest");
     TigInitInfo init = {.bpp=32,.art_file_path_resolver=family_path};
     tig_memory_init(&init); tig_color_init(&init); tig_palette_init(&init); tig_art_init(&init);
     tig_color_set_rgba_settings(0xff0000,0xff00,0xff,0xff000000);
@@ -39,10 +39,10 @@ static int family(const char *mode)
             unsigned before = hashes;
             CHECK(!tig_art_blit(&b) && hashes==before && !hd_art_destination);
             CHECK(!sub_502FD0(b.art_id,0,0));
-            if (!i) CHECK((hd_target_get(s)!=NULL)==paired);
+            if (!i && !changed) CHECK((hd_target_get(s) != NULL) == paired);
             if (changed) {
-                CHECK(hd_live_failed());
-                goto done;
+                CHECK(!hd_live_failed());
+                if (i) CHECK(hd_target_get(s) && hd_target_get(s)->valid); /* part 1 is still HD */
             }
         }
         for (int k=0; k<=2; ++k) {
@@ -64,13 +64,13 @@ static int family(const char *mode)
                 CHECK((((uint32_t*)front->pixels)[y/2*(front->pitch/4)+x/2]&0xffffff)==base);
                 if (!paired) continue;
                 unsigned want = key && !covered && u==6 ? 0x00ff00 : base;
-                if (detail && !covered && u>=0 && u<12)
+                if ((detail || (changed && u >= 6)) && !covered && u >= 0 && u < 12)
                     want = y ? ((u+1)<<16) | ((y+1)<<8) | (y==u/2+1 ? 255 : 7) : ((u+33)/2<<16) | 0x2033;
                 CHECK((out->pixels[y*(out->pitch/4)+x]&0xffffff)==want);
             }
         }
     }
-    if (paired) {
+    if (paired && !changed) {
         /* Source clipping advances the left destination edge before scaling. */
         CHECK(!tig_art_scenery_id_create(0,0,0,0,0,&b.art_id));
         src = (TigRect){-1,1,3,2}; dst = (TigRect){0,0,3,2};
@@ -89,7 +89,6 @@ static int family(const char *mode)
         b.art_id = 0xc1; /* unusual flippable tile: not a scenery replacement */
         CHECK(!tig_art_blit(&b) && hd_targets_rejected() && !hd_target_get(s)->valid);
     }
-done:
     hd_targets_configure(0,0); hd_groups_configure(NULL,0,0,0,0); hd_manifest_close(&pack);
     SDL_DestroySurface(front); tig_video_buffer_destroy(b.dst_video_buffer);
     tig_art_exit(); tig_file_exit(); tig_palette_exit(); tig_color_exit(); tig_memory_exit();

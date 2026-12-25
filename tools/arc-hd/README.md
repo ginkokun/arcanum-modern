@@ -106,12 +106,69 @@ uncompressed blocks. The result is still an ordinary v1 pack for the unchanged
 loader. A stream padded beyond its uncompressed form is refused. Because the
 stream is kept byte for byte, `verify` is exact and the output does not depend
 on the local zlib version, but re-encoding an input does create a new version.
+For this recipe only, `attest` runs the full existing `verify` check under the
+same store lock and writes a deterministic, version-scoped verification receipt:
+
+```sh
+python3 build/source-plan/arc-hd.py attest "$STORE" "$ROOT" Arcanum prepared-deflate "$SPEC" "$FRAMES" --owned-local
+```
+
+Success prints the version as usual, and atomically stages
+`STORE/VERSION.verified.json`: canonical sorted-key compact JSON with exactly
+`schema: 1`, `check: "h8-verify-1"`, `recipe: "prepared-deflate-1"`, `version`,
+`part_id` (SHA-256 of the checked manifest bytes), `manifest_bytes` and `images`
+(the count of checked image entries). No timestamp, location or tool commit is
+stored in the receipt. Before checking the resolved version, `attest` removes
+its old receipt after reserved-name preflight; a failed check leaves no receipt
+for that version. The existing version key still includes the builder revision: use the same
+builder for `build` and `attest`. Planning must resolve the version first; if
+that fails or reserved-name preflight refuses, the store is unchanged. Changed inputs may
+resolve a different version and do not invalidate another version's receipt.
+`verify` remains read-only. Inactive `build` invalidates its receipt before
+writing (including a reuse-only build); `uninstall` removes it with the managed
+version. Neither `attest` nor its receipt activates or publishes a part or set.
+The focused synthetic test entry point is
+`python3 -B tests/hd_slice/prepared.py --attest build/source-plan/arc-hd.py`.
+
 Images are written to `images/u<unit>/`, one folder per ART and palette. The
 v1 loader lists an image's folder on every open, so short folders load faster.
 The default `prepared` recipe still writes the same PNG bytes. Its version ID,
 image names and manifest change with every builder revision, as before, so a
 rebuild with a new revision is a new version. Loading trades extra decode time
 for less reading and hashing; measure it on the Deck before choosing it.
+
+### Index over several versions (`set.json`)
+
+The game can read many `prepared-deflate` versions as one set. Build each with
+SPEC and FRAMES of its own, run `attest` on each, then name the versions and the
+starter parts:
+
+```sh
+echo '["'$FIRST'", "'$SECOND'"]' > versions.json
+echo '{"schema": 1, "starter": []}' > starter.json
+python3 tools/arc-hd/make_set.py "$STORE" versions.json starter.json "$DEST"
+```
+
+This writes `DEST/<set version>/set.json`, schema 1. The same versions and list
+give the same bytes, in any order: sorted keys, no spaces, one line feed.
+
+A version without a valid `VERSION.verified.json` refuses the whole set; no flag
+skips this. The receipt must match the version name and the present manifest.
+Every image is also read again and compared with its hash, but not decoded: that
+is what `attest` did. Do not build into STORE while this runs.
+
+`starter` holds Part IDs, the `part_id` of the receipts, ascending. They mark the
+parts an installer needs before it switches to the set. The tool only checks the
+list: an ID that is not in the set is refused, and there is no default. While no
+starter set is chosen, write the empty list.
+
+`set.receipt.json` beside the set holds counts, the size of the starter parts
+(manifests and images) and the SHA-256 of the exact list file, to compare with
+an approved list. The same set with another list file is refused, not replaced.
+
+STORE is only read, no part is copied and nothing is activated or published. An
+ART path in two parts is refused. To test the form, run
+`python3 -B tests/hd_slice/make_set.py`.
 
 ### ART Editor bridge (build tree only)
 

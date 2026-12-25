@@ -160,9 +160,16 @@ native_test(bench tests/bench_x11/probe.c "${BENCH_DIR}/first_party/tig/check-be
 
 # The HD group driver also invokes static_family.py and actor.py.
 set(tig "${HD_DIR}/first_party/tig")
-foreach(probe manifest provenance group)
+foreach(probe manifest provenance group set read)
     python_test(hd "tests/hd_slice/${probe}.py" "${tig}/check-hd-${probe}")
 endforeach()
+python_test(hd tests/hd_slice/store.py "${tig}/check-hd-read")
+python_test(hd tests/hd_slice/part.py "${tig}/check-hd-read" "${tig}/check-hd-group")
+python_test(hd tests/hd_slice/quarantine.py "${tig}/check-hd-read" "${tig}/check-hd-group")
+python_test(hd tests/hd_slice/live.py "${tig}/check-hd-read" "${tig}/check-hd-group")
+python_test(hd tests/hd_slice/set_scale.py "${tig}/check-hd-read" "${tig}/check-hd-group")
+python_test(hd tests/hd_slice/built_set.py "${tig}/check-hd-read" "${tig}/check-hd-group" "${PLAN_DIR}/arc-hd.py"
+    "${tig}/check-hd-manifest" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/arc-hd/plan_prepared_shards.py")
 python_test(hd tests/hd_slice/source_scan.py "${PLAN_DIR}/arc-hd" "${HD_DIR}/check-hd-source")
 python_test(hd tests/hd_slice/build.py "${PLAN_DIR}/arc-hd.py" "${tig}/check-hd-manifest")
 python_test(hd tests/hd_slice/export.py "${PLAN_DIR}/arc-hd-export.py" "${PLAN_DIR}/arc-hd")
@@ -175,6 +182,8 @@ foreach(mode ENGINE HD BENCH)
 endforeach()
 python_test(bench tests/hd_slice/work_trace.py "${BENCH_DIR}/check-classic-ref")
 python_test(standalone tests/hd_slice/aa_compare.py)
+python_test(standalone tests/hd_slice/json_scan.py)
+python_test(standalone tests/hd_slice/make_set.py)
 python_test(standalone tools/bench/slice_accept_test.py)
 python_test(standalone tools/community-service/test_handler.py)
 register_test(standalone tools/hd-production-kit/test_cuda.py "${Python3_EXECUTABLE}"

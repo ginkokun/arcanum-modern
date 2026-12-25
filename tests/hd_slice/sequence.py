@@ -19,7 +19,7 @@ def png(color):
 
 
 def run(probe):
-    for mode in ('both', 'missing', 'corrupt', 'pins', 'saturated', 'budget', 'source-changed', 'pinned-oversize'):
+    for mode in ('both', 'missing', 'corrupt', 'pins', 'saturated', 'budget', 'source-changed', 'source-short', 'pinned-oversize'):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             (root / 'art').mkdir()
@@ -31,7 +31,7 @@ def run(probe):
             header = [1, 12, 8, 1, 1, 0, 0, -1, 1] + [0] * 8 + [768] * 8 + [0] * 8
             art = struct.pack('<33i', *header) + struct.pack('<I', 0x884422) * 256 + struct.pack('<I', 0x226688) * 256
             art += struct.pack('<7i', 32, 24, 768, -1, 1, -2, 1) + bytes([2]) * 768
-            (root / 'art/part0.art').write_bytes(art + (b'changed' if mode == 'source-changed' else b''))
+            (root / 'art/part0.art').write_bytes(b'' if mode == 'source-short' else art + (b'changed' if mode == 'source-changed' else b''))
             (root / 'art/mouse.art').write_bytes(art)
             frames = []
             for palette, color in enumerate((0x00ffff, 0xffff00)):
@@ -48,6 +48,9 @@ def run(probe):
             source = dict(art_path='art/part0.art', source_sha256=hashlib.sha256(art).hexdigest(), rotations=1,
                           frames_per_rotation=1, action_frame=-1, fps=12, scale=2, frames=frames)
             resources = [source]
+            if mode in ('source-changed', 'source-short'):
+                (root / 'art/part1.art').write_bytes(art)
+                resources.append(dict(source, art_path='art/part1.art'))
             has_actor = mode in ('pins', 'saturated', 'pinned-oversize')
             if has_actor:
                 header[7:9] = [2, 3]
@@ -73,7 +76,9 @@ def run(probe):
             result = subprocess.run([probe, 'sequence', mode], cwd=root, env=env, text=True, capture_output=True, timeout=30)
             if result.returncode:
                 raise RuntimeError(f'{mode}: {result.stdout}{result.stderr}')
-            expected = 0 if mode in ('both', 'source-changed', 'pinned-oversize') else 1
+            expected = 0 if mode in ('both', 'pinned-oversize') else 1
+            if mode in ('source-changed', 'source-short'):
+                assert result.stderr.count('(source_mismatch)') == 1, (mode, result.stderr)
             if result.stderr.count('HD: original for ') != expected:
                 raise RuntimeError(f'{mode}: expected {expected} sequence diagnostics: {result.stderr}')
             print(result.stdout.strip())

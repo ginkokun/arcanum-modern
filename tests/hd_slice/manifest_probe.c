@@ -151,9 +151,34 @@ static int verify_part(const char* root)
     return 0;
 }
 
+/* Compare accelerated and allocation-free row lookup on the same validated
+ * manifest, without changing its JSON or the existing probe modes. */
+static int probe_rows(int argc, char** argv)
+{
+    HdManifest pack;
+    const char* root = argv[2];
+    if (hd_manifests_load(&pack, &root, 1) != 1) return 1;
+    if (!pack.rows) {
+        hd_manifest_close(&pack);
+        return 1; /* the tiny test must exercise both lookup paths */
+    }
+    printf("%u\n", (unsigned)hd_manifest_row_count(&pack));
+    for (int i = 3; i < argc; ++i) {
+        uint32_t indexed = hd_manifest_row(&pack, argv[i]);
+        HdManifestRow* rows = pack.rows;
+        pack.rows = NULL;
+        uint32_t scanned = hd_manifest_row(&pack, argv[i]);
+        pack.rows = rows;
+        printf("%u %u\n", (unsigned)indexed, (unsigned)scanned);
+    }
+    hd_manifest_close(&pack);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "--verify-part")) return verify_part(argv[2]);
+    if (argc >= 3 && !strcmp(argv[1], "--rows")) return probe_rows(argc, argv);
     HdManifest packs[2]; /* the fixture configures up to two roots */
     if (argc > 3) return 1;
     size_t n = hd_manifests_load(packs, (const char *const *)(argv + 1), argc - 1);

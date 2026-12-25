@@ -21,6 +21,13 @@ bool hd_live_pack(bool enable, int axis)
     return enable && have_pack && axis >= 12;
 }
 bool hd_live_failed(void) { return bad_group; }
+static bool withdrawn;
+bool hd_live_dropped(void)
+{
+    bool was = withdrawn;
+    withdrawn = false;
+    return was;
+}
 size_t hd_live_bytes(void) { return 0; }
 #endif
 #include "hd_ops.h"

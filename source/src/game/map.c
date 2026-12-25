@@ -43,6 +43,9 @@
 #include "game/ui.h"
 #include "game/wall.h"
 #include "game/wallcheck.h"
+#ifdef ARC_HD_SLICE
+#include "tig/video.h"
+#endif
 
 #define MAP_LIST_CAPACITY 200
 #define MAP_NAME_LENGTH 256
@@ -791,6 +794,10 @@ bool map_open(const char* base_path, const char* save_path, bool a3)
 
     dword_5D11E8 = false;
     map_valid = true;
+#ifdef ARC_HD_SLICE
+    // The map generator and new maps come here without `a3`.
+    if (a3) tig_video_hd_map_loaded();
+#endif
 
     return true;
 }
