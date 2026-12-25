@@ -200,6 +200,25 @@ fn modified(path: &Path) -> SystemTime {
     path.metadata().unwrap().modified().unwrap()
 }
 
+/// Gives every file an old time, so that a rewrite cannot fall into the same
+/// time step. Returns what `times` has to give later.
+fn age(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
+    let mut time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for name in times(root).keys() {
+        let file = fs::OpenOptions::new().write(true).open(root.join(name));
+        file.unwrap().set_modified(time).unwrap();
+        time += Duration::from_secs(60);
+    }
+    times(root)
+}
+
+fn times(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
+    let mut names: Vec<_> = snapshot(root).into_keys().collect();
+    names.retain(|name| root.join(name).is_file());
+    let time = |name: PathBuf| (name.clone(), modified(&root.join(name)));
+    names.into_iter().map(time).collect()
+}
+
 /// Writes in place, and puts the old time back as a drive does that has not
 /// moved on to its next time step.
 fn rewrite_in_same_tick(path: &Path, data: &[u8]) {
@@ -907,16 +926,44 @@ fn stands_for_a_game() {
         Ok("original") => {
             let program = std::env::current_exe().unwrap();
             let root = program.parent().unwrap();
-            let _open = (
-                File::open(&program).unwrap(),
-                File::open(root.join("Arcanum1.dat")).unwrap(),
-            );
+            let _open = (hold_open(&program), hold_open(&root.join("Arcanum1.dat")));
             for i in 0..6000 {
                 fs::write(root.join(STAND_IN_SAVE), format!("save {i}")).unwrap();
                 pause();
             }
         }
         _ => (),
+    }
+}
+
+/// On Windows nobody else can open the file until it is closed. The other
+/// systems have no such rule.
+fn hold_open(path: &Path) -> File {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    // A virus scanner may still have the new copy open.
+    for _ in 0..500 {
+        if let Ok(file) = options.open(path) {
+            return file;
+        }
+        pause();
+    }
+    options.open(path).unwrap()
+}
+
+/// The stand-in has its files open, and on Windows for itself alone.
+fn assert_held(f: &Fixture) {
+    for name in ["Arcanum.exe", "Arcanum1.dat"] {
+        let result = File::open(f.at(name));
+        if cfg!(windows) {
+            const ERROR_SHARING_VIOLATION: i32 = 32;
+            let code = result.expect_err(name).raw_os_error();
+            assert_eq!(code, Some(ERROR_SHARING_VIOLATION), "{name}");
+        } else {
+            result.unwrap();
+        }
     }
 }
 
@@ -957,6 +1004,7 @@ fn only_the_game_of_this_folder_is_running() {
 fn running_game_is_refused_before_staging() {
     let f = Fixture::new();
     copy_program(&f.at(GAME));
+    let old = age(&f.root);
     let mut game = StandIn::start(&f.at(GAME), "renaissance");
     wait_until("running", || game_status(&f.root) == GameStatus::Running);
     let before = snapshot(&f.root);
@@ -966,14 +1014,16 @@ fn running_game_is_refused_before_staging() {
     assert!(game.alive());
     assert_eq!(result.unwrap_err().to_string(), RUNNING);
     assert_eq!(snapshot(&f.root), before);
+    assert_eq!(times(&f.root), old);
 }
 
 #[test]
 fn each_refusal_has_its_own_text() {
     let refused = |f: &Fixture| {
-        let before = snapshot(&f.root);
+        let (before, old) = (snapshot(&f.root), age(&f.root));
         let result = install(&f.root, &f.source, &|label| panic!("reached {label}"));
         assert_eq!(snapshot(&f.root), before);
+        assert_eq!(times(&f.root), old);
         result.unwrap_err().to_string()
     };
     let f = Fixture::new();
@@ -997,8 +1047,9 @@ fn second_check_refuses_right_before_the_first_move() {
         (GameStatus::CannotTell, CANNOT_TELL),
     ] {
         let f = Fixture::new();
-        let before = snapshot(&f.root);
-        let times = PLAYER.map(|(name, _)| modified(&f.at(name)));
+        // One file of the package is there already, and is not ours.
+        put(&f.root, EXTRA, EXTRA.as_bytes());
+        let (before, old) = (snapshot(&f.root), age(&f.root));
         let result = install(&f.root, &f.source, &|label| match label {
             "before-move" => STATUS.set(match status {
                 GameStatus::Running => |_| GameStatus::Running,
@@ -1010,7 +1061,7 @@ fn second_check_refuses_right_before_the_first_move() {
         STATUS.set(|_| GameStatus::NotRunning);
         assert_eq!(result.unwrap_err().to_string(), text);
         assert_eq!(snapshot(&f.root), before);
-        assert_eq!(PLAYER.map(|(name, _)| modified(&f.at(name))), times);
+        assert_eq!(times(&f.root), old);
         f.install().unwrap();
         f.complete();
     }
@@ -1021,14 +1072,11 @@ fn original_game_may_run_and_keeps_its_files() {
     let f = Fixture::new();
     copy_program(&f.at("Arcanum.exe"));
     let mut before = snapshot(&f.root);
-    let old: Vec<_> = before
-        .keys()
-        .filter(|name| f.root.join(name).is_file())
-        .map(|name| (name.clone(), modified(&f.root.join(name))))
-        .collect();
+    let old = age(&f.root);
     let mut game = StandIn::start(&f.at("Arcanum.exe"), "original");
     let save = || fs::read(f.at(STAND_IN_SAVE)).unwrap_or_default();
     wait_until("first save", || !save().is_empty());
+    assert_held(&f);
     STATUS.set(game_status);
     let result = install(&f.root, &f.source, &|label| {
         if label == "before-move" {
@@ -1040,6 +1088,7 @@ fn original_game_may_run_and_keeps_its_files() {
     STATUS.set(|_| GameStatus::NotRunning);
     result.unwrap();
     assert!(game.alive());
+    assert_held(&f);
     drop(game);
     for (name, time) in old {
         assert_eq!(modified(&f.root.join(&name)), time, "{}", name.display());

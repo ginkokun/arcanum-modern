@@ -33,6 +33,11 @@ def snapshot(root):
             for p in root.rglob("*")}
 
 
+def times(root):
+    return {str(p.relative_to(root)): p.stat().st_mtime_ns
+            for p in root.rglob("*") if p.is_file()}
+
+
 def run(args, cwd, **env):
     subprocess.run(args, cwd=cwd, env={**os.environ, **env}, check=True)
 
@@ -87,13 +92,15 @@ def check_cli(work):
     (game / "arcanum-modern").unlink()
     # An ordinary program in the place of the running game.
     shutil.copy2(shutil.which("sleep"), game / "arcanum-modern")
-    before = snapshot(game)
+    for path in (game / "arcanum-modern", game / "Arcanum1.dat"):
+        os.utime(path, (1_000_000_000, 1_000_000_000))
+    before, old = snapshot(game), times(game)
     with subprocess.Popen([str(game / "arcanum-modern"), "60"]) as running:
         failed = subprocess.run(command, env=env, capture_output=True, text=True)
         assert running.poll() is None
         running.kill()
     assert failed.returncode != 0 and "Close Arcanum Renaissance first." in failed.stderr
-    assert snapshot(game) == before
+    assert snapshot(game) == before and times(game) == old
     (game / "arcanum-modern").unlink()
     subprocess.run(command, env=env, check=True)
     before = snapshot(game)

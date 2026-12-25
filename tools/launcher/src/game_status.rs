@@ -186,6 +186,57 @@ mod tests {
         }
     }
 
+    /// Lists made up for this test, with the original game in the same folder:
+    /// started by itself, and by a loader that is a program elsewhere.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn original_game_in_the_list_is_not_the_subject() {
+        use std::os::unix::fs::symlink;
+        let work = tempfile::tempdir().unwrap();
+        let proc = work.path();
+        let target = Path::new("/games/one").join(GAME);
+        let add = |id: u32, exe: &str, command: &str| {
+            let dir = proc.join(id.to_string());
+            std::fs::create_dir(&dir).unwrap();
+            symlink(exe, dir.join("exe")).unwrap();
+            std::fs::write(dir.join("cmdline"), command).unwrap();
+        };
+        let own = std::process::id();
+        add(own, "/usr/bin/installer", "installer\0");
+        let game = "/games/one/Arcanum.exe";
+        add(own + 1, game, "Arcanum.exe\0");
+        add(own + 2, "/opt/wine/bin/wine64-preloader", game);
+        add(own + 3, "/opt/wine/bin/wineserver", "wineserver\0");
+        assert_eq!(in_proc(proc, &target), NotRunning);
+        // The same list with Renaissance in it.
+        add(own + 4, target.to_str().unwrap(), "arcanum-modern\0");
+        assert_eq!(in_proc(proc, &target), Running);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn original_game_in_the_list_is_not_the_subject() {
+        use std::os::unix::fs::PermissionsExt;
+        let work = tempfile::tempdir().unwrap();
+        let target = Path::new("/games/one").join(GAME);
+        // Stands for ps and prints a list made up for this test, with the
+        // original game in the same folder and a loader that started it.
+        let status = |name: &str, more: &str| {
+            let ps = work.path().join(name);
+            let list = format!(
+                "/sbin/launchd\n/games/one/Arcanum.exe\n/opt/wine/bin/wine64-preloader\n\
+                 C:\\games\\one\\Arcanum.exe\n{more}"
+            );
+            std::fs::write(&ps, format!("#!/bin/sh\n/bin/cat <<'END'\n{list}END\n")).unwrap();
+            std::fs::set_permissions(&ps, PermissionsExt::from_mode(0o700)).unwrap();
+            listed_by(ps.to_str().unwrap(), &target)
+        };
+        assert_eq!(status("without", ""), NotRunning);
+        // The same list with Renaissance in it.
+        let renaissance = format!("{}\n", target.display());
+        assert_eq!(status("with", &renaissance), Running);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn failed_process_list_cannot_tell() {
