@@ -16,7 +16,8 @@ typedef enum {
 } HdJsonResult;
 
 /* Call before a parse. The first call records this thread as the owner; the same
- * thread may call again, and every reader of a document does. False if the installed allocator cannot be guarded; that is final and logged once. */
+ * thread may call again, and every reader of a document does. False if the
+ * installed allocator cannot be guarded; that is final and logged once. */
 bool hd_json_open(void);
 
 /* Parses exact bytes, refusing repeated members. *out is a document to release

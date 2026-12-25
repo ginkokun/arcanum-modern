@@ -5,9 +5,12 @@
  *   --active STORE          the pack the store's active file names
  *   --staging ROOT BYTES    every staging cap up to BYTES: too small is damage
  *   --faults ROOT           fails every call with every errno, and every allocation
- *   --no-realloc ROOT       the installed JSON allocator has no realloc */
+ *   --no-realloc ROOT       the installed JSON allocator has no realloc
+ *   --store STORE           the store of the process, one command per line of input
+ *   --store-faults STORE    the same faults, opening a set and listing its parts */
 #define _GNU_SOURCE
 #include "hd_group.h"
+#include "hd_store.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -199,6 +202,7 @@ typedef struct {
     const HdManifest* pack; /* NULL: load the manifest itself */
     unsigned char* pixels; /* NULL: check the image and drop it */
     size_t staging;
+    const char* store; /* not NULL: open it and list its parts */
 } Work;
 
 static json_t* first_image(const HdManifest* pack)
@@ -213,9 +217,75 @@ static HdImage shape(const HdManifest* pack, unsigned char* pixels)
     return (HdImage) { 2 * (int)json_integer_value(json_array_get(size, 0)), 2 * (int)json_integer_value(json_array_get(size, 1)), pixels };
 }
 
+/* The reason tells a shortage; the state must match the outcome. */
+static HdReadResult store_work(const char* path)
+{
+    HdStore store;
+    hd_store_open(&store, path);
+    HdReadResult result = HD_READ_DAMAGE;
+    if (store.kind == HD_STORE_SET) {
+        if (store.reason) exit(9);
+        result = hd_store_list(&store);
+        for (uint32_t i = 0; i < store.set->part_count; ++i)
+            if (hd_store_part(&store, i) != (result == HD_READ_OK ? HD_PART_READY : HD_PART_PENDING)) exit(9);
+    } else {
+        const char* why = store.reason ? store.reason : "";
+        bool early = !strcmp(why, "store_io");
+        if (early || !strcmp(why, "set_io") || !strcmp(why, "set_no_memory")) result = HD_READ_SHORTAGE;
+        /* Before the kind is known nothing may be refused. */
+        if (store.kind != (early || !*why ? HD_STORE_NONE : HD_STORE_REFUSED)) exit(9);
+        if (store.set || store.parts || store.root_fd >= 0) exit(9);
+    }
+    hd_store_close(&store);
+    return result;
+}
+
+static int store_commands(const char* path)
+{
+    static const char* const names[] = { "none", "v1", "refused", "set" };
+    const HdStore* store = NULL;
+    char line[16];
+    while (fgets(line, sizeof(line), stdin)) {
+        line[strcspn(line, "\n")] = 0;
+        if (!strcmp(line, "v1")) {
+            HdManifest any;
+            char version[65];
+            int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            bool named = fd >= 0 && hd_pointer_read(version, fd) == HD_READ_OK;
+            if (fd >= 0) close(fd);
+            bool found = hd_manifest_active(&any, path);
+            puts(found ? "active" : named ? "failed"
+                                          : "none");
+            if (found) hd_manifest_close(&any);
+        } else if (!strcmp(line, "toggle")) {
+            SDL_setenv_unsafe("ARC_HD_STORE", path, 1);
+            for (int i = 0; i < 4; ++i)
+                if (hd_live_pack(i % 2, 16384)) return 9;
+            puts("none");
+        } else {
+            calls = 0;
+            counting = true;
+            if (!strcmp(line, "start")) store = hd_store_start(path);
+            if (!strcmp(line, "load")) hd_store_refresh();
+            if (!strcmp(line, "stop")) hd_store_stop();
+            counting = false;
+            printf("%s", names[store->kind]);
+            if (store->reason) printf(" %s", store->reason);
+            if (store->set) putchar(' ');
+            for (uint32_t i = 0; store->set && i < store->set->part_count; ++i)
+                putchar(hd_store_part(store, i) == HD_PART_READY ? 'R' : 'P');
+            printf(" calls %zu\n", calls);
+        }
+        fflush(stdout);
+    }
+    hd_store_stop();
+    return 0;
+}
+
 static HdReadResult work(const Work* w, bool* rows)
 {
     *rows = true;
+    if (w->store) return store_work(w->store);
     if (w->pack) {
         HdImage image = shape(w->pack, w->pixels);
         return hd_image_read(w->pack, first_image(w->pack), &image, w->staging, 16384);
@@ -328,6 +398,12 @@ int main(int argc, char** argv)
         puts(found ? "active" : "none");
         if (found) hd_manifest_close(&any);
         return 0;
+    }
+    if (!strcmp(mode, "--store")) return store_commands(root);
+    if (!strcmp(mode, "--store-faults")) {
+        /* The first parse of a process also seeds the library, which may fail unnoticed. */
+        if (store_work(root) != HD_READ_OK) return 1;
+        return sweep(&(Work) { .store = root }, "store", 0);
     }
     size_t staging = argc == 4 ? strtoull(argv[3], NULL, 10) : (size_t)1 << 20;
     if (!strcmp(mode, "--no-realloc")) json_set_alloc_funcs(own_malloc, own_free);

@@ -181,36 +181,31 @@ uint32_t hd_manifest_row(const HdManifest* pack, const char* path)
 }
 
 /* Takes errno of the failing call, before a cleanup can overwrite it. */
-static HdReadResult fault(int error)
+HdReadResult hd_read_fault(int error)
 {
     return error == ENOMEM || error == EMFILE || error == ENFILE || error == EINTR ? HD_READ_SHORTAGE : HD_READ_DAMAGE;
 }
 
-/* Case-insensitive hosts must not silently open a differently spelled component. */
-static HdReadResult unique_spelling(int fd, const char* name)
+/* Hands every name of a folder to see, which answers false to stop with damage.
+ * Consumes fd. After any other result than HD_READ_OK the names are not complete. */
+static HdReadResult list_names(int fd, bool (*see)(void* data, const char* name), void* data)
 {
     DIR *dir = fdopendir(fd);
     if (!dir) {
-        HdReadResult result = fault(errno);
+        HdReadResult result = hd_read_fault(errno);
         close(fd);
         return result;
     }
-    HdReadResult result = HD_READ_DAMAGE;
+    HdReadResult result = HD_READ_OK;
     size_t remaining = HD_MAX_PROVENANCE_ENTRIES;
     for (;;) {
         errno = 0;
         struct dirent* e = readdir(dir);
         if (!e) {
-            if (errno) result = fault(errno);
+            if (errno) result = hd_read_fault(errno);
             break;
         }
-        if (!remaining--) {
-            result = HD_READ_DAMAGE;
-            break;
-        }
-        if (!strcmp(e->d_name, name))
-            result = HD_READ_OK;
-        else if (!SDL_strcasecmp(e->d_name, name)) {
+        if (!remaining-- || !see(data, e->d_name)) {
             result = HD_READ_DAMAGE;
             break;
         }
@@ -219,10 +214,29 @@ static HdReadResult unique_spelling(int fd, const char* name)
     return result;
 }
 
-/* Enumeration checks spelling; only the kernel resolves a prefix or file beneath root. */
-HdReadResult hd_open_beneath_result(FILE** out, int root, const char* path)
+typedef struct {
+    const char* name;
+    bool found;
+} Spelling;
+
+static bool see_spelling(void* data, const char* name)
 {
-    *out = NULL;
+    Spelling* wanted = data;
+    if (!strcmp(name, wanted->name)) return wanted->found = true;
+    return SDL_strcasecmp(name, wanted->name) != 0;
+}
+
+/* Case-insensitive hosts must not silently open a differently spelled component. */
+static HdReadResult unique_spelling(int fd, const char* name)
+{
+    Spelling wanted = { name, false };
+    HdReadResult result = list_names(fd, see_spelling, &wanted);
+    return result == HD_READ_OK && !wanted.found ? HD_READ_DAMAGE : result;
+}
+
+/* Enumeration checks spelling; only the kernel resolves a prefix or name beneath root. */
+static HdReadResult open_beneath(int* out, int root, const char* path, uint64_t last)
+{
     if (!path || !*path || strlen(path) > 512) return HD_READ_DAMAGE;
     struct open_how how = { .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV };
     char prefix[513], *name = prefix;
@@ -233,21 +247,37 @@ HdReadResult hd_open_beneath_result(FILE** out, int root, const char* path)
         if (slash) *slash = 0;
         HdReadResult listed = unique_spelling(fd, name); /* consumes directory fd */
         if (listed != HD_READ_OK) return listed;
-        how.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | (slash ? O_DIRECTORY : O_NOCTTY);
+        how.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | (slash ? O_DIRECTORY : last);
         fd = syscall(SYS_openat2, root, prefix, &how, sizeof(how));
         if (!slash) break;
         *slash = '/';
         name = slash + 1;
     }
-    if (fd < 0) return fault(errno); /* including an unavailable openat2; no weaker fallback */
+    if (fd < 0) return hd_read_fault(errno); /* including an unavailable openat2; no weaker fallback */
+    *out = fd;
+    return HD_READ_OK;
+}
+
+HdReadResult hd_list_beneath(int root, const char* path, bool (*see)(void* data, const char* name), void* data)
+{
+    int fd;
+    HdReadResult result = open_beneath(&fd, root, path, O_DIRECTORY);
+    return result == HD_READ_OK ? list_names(fd, see, data) : result;
+}
+
+HdReadResult hd_open_beneath_result(FILE** out, int root, const char* path)
+{
+    *out = NULL;
+    int fd;
+    HdReadResult result = open_beneath(&fd, root, path, O_NOCTTY);
+    if (result != HD_READ_OK) return result;
     struct stat st;
-    HdReadResult result = HD_READ_OK;
     if (fstat(fd, &st))
-        result = fault(errno);
+        result = hd_read_fault(errno);
     else if (!S_ISREG(st.st_mode))
         result = HD_READ_DAMAGE;
     else if (!(*out = fdopen(fd, "rb")))
-        result = fault(errno);
+        result = hd_read_fault(errno);
     if (!*out) close(fd);
     return result;
 }
@@ -293,7 +323,7 @@ HdReadResult hd_read_bytes(unsigned char** out, size_t* size, FILE* fp, size_t l
     *out = NULL;
     *size = 0;
     struct stat st;
-    if (fstat(fileno(fp), &st)) return fault(errno);
+    if (fstat(fileno(fp), &st)) return hd_read_fault(errno);
     if (st.st_size <= 0 || (uintmax_t)st.st_size > limit) return HD_READ_DAMAGE;
     size_t n = (size_t)st.st_size;
     unsigned char* bytes = malloc(n);
@@ -302,7 +332,7 @@ HdReadResult hd_read_bytes(unsigned char** out, size_t* size, FILE* fp, size_t l
     if (fread(bytes, 1, n, fp) != n || fgetc(fp) != EOF || ferror(fp)) {
         /* A clean end or an extra byte is another size; only an error has a reason. */
         int error = errno;
-        HdReadResult result = ferror(fp) ? fault(error) : HD_READ_DAMAGE;
+        HdReadResult result = ferror(fp) ? hd_read_fault(error) : HD_READ_DAMAGE;
         free(bytes);
         return result;
     }
@@ -335,7 +365,7 @@ HdReadResult hd_manifest_load(HdManifest* out, const char* root)
 {
     HdManifest pack = { .root_fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
     *out = (HdManifest) { .root_fd = -1 };
-    if (pack.root_fd < 0) return fault(errno);
+    if (pack.root_fd < 0) return hd_read_fault(errno);
     FILE* fp;
     HdReadResult result = hd_open_beneath_result(&fp, pack.root_fd, "manifest.json");
     if (result == HD_READ_OK) {
@@ -366,27 +396,40 @@ size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count
     return used;
 }
 
+HdReadResult hd_pointer_read(char version[65], int store)
+{
+    FILE* fp;
+    json_t* list = NULL;
+    HdReadResult result = hd_open_beneath_result(&fp, store, "active");
+    if (result == HD_READ_OK) {
+        result = read_document(&list, fp, 256);
+        fclose(fp);
+    }
+    if (result != HD_READ_OK) return result;
+    const char* name = json_string_value(json_array_get(list, 0));
+    const char* previous = json_string_value(json_array_get(list, 1));
+    size_t count = json_array_size(list);
+    if (name && digest(name) && (count == 1 || (count == 2 && previous && digest(previous))))
+        memcpy(version, name, 65);
+    else
+        result = HD_READ_DAMAGE;
+    json_decref(list);
+    return result;
+}
+
 /* Resolve only the active slot under a pinned store. */
 bool hd_manifest_active(HdManifest *out, const char *store) {
     if (!store || !*store) return false;
     int fd = open(store, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return false;
-    FILE *fp = hd_open_beneath(fd, "active");
-    json_t* list = NULL;
-    if (fp) {
-        read_document(&list, fp, 256);
-        fclose(fp);
-    }
-    const char *version = json_string_value(json_array_get(list, 0));
-    const char *prev = json_string_value(json_array_get(list, 1));
+    char version[65];
     bool ok = false;
-    if (version && digest(version) && (json_array_size(list) == 1
-        || (json_array_size(list) == 2 && prev && digest(prev)))) {
+    if (hd_pointer_read(version, fd) == HD_READ_OK) {
         char path[128]; const char *root = path;
         snprintf(path, sizeof(path), "/proc/self/fd/%d/%s", fd, version);
         ok = hd_manifests_load(out, &root, 1) == 1;
     }
-    json_decref(list); close(fd);
+    close(fd);
     return ok;
 }
 
