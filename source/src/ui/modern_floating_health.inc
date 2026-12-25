@@ -76,6 +76,8 @@ static void draw_floating_health(void)
         TigRect rect;
         if(!health_actor_visible(f->actor,&rect)
             || !objid_is_equal(f->identity,obj_get_id(f->actor))){f->delta=0;continue;}
+        /* Visibility, target eligibility and feedback retain the baseline rect. */
+        object_get_draw_rect(f->actor, 0, &rect);
         /* One pulse when the damage number is first shown, never on redraw,
          * healing, missed attacks, hidden actors or save initialization. */
         if(!f->feedback) {

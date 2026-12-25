@@ -71,6 +71,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 tests/test_follow_input.py
+          python3 tests/test_walk_smoothing.py
           python3 tests/test_hud_transitions.py
       - name: Check actual SDL renderer diagnostic
         if: ${{ !cancelled() }}

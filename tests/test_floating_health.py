@@ -44,6 +44,8 @@ static int64_t player_get_local_pc_obj(void){return 1;}
 static bool critter_is_concealed(int64_t obj){return obj==89;}
 static int64_t critter_pc_leader_get(int64_t obj){(void)obj;return 0;}
 static void object_get_rect(int64_t obj,unsigned flags,TigRect* r){(void)obj;(void)flags;*r=(TigRect){500-camera_x,300,50,80};}
+static int walk_x;
+static void object_get_draw_rect(int64_t obj,unsigned flags,TigRect* r){object_get_rect(obj,flags,r);r->x+=walk_x;}
 static int hrp_iso_window_width_get(void){return width;}
 static int hrp_iso_window_height_get(void){return height;}
 static ObjectID obj_get_id(int64_t obj){return (ObjectID){identities[obj]};}
@@ -64,6 +66,8 @@ int main(void){
  assert(!strcmp(drawn,"-12")&&drawn_color.r>drawn_color.g&&drawn_color.a==255);
  float y=drawn_y,x=drawn_x;now+=600;draw_floating_health();assert(drawn_y<y&&drawn_color.a<255);
  camera_x=100;draw_floating_health();assert(drawn_x==x-100&&rumble_count==1);camera_x=0;
+ walk_x=-8;draw_floating_health();assert(drawn_x==x-8&&rumble_count==1);
+ TigRect eligible;assert(health_actor_visible(1,&eligible)&&eligible.x==500);walk_x=0;
  now+=600;draws=0;draw_floating_health();assert(!count()&&!draws);
  object_hp_damage_set(1,3);draw_floating_health();assert(!strcmp(drawn,"+9")&&drawn_color.g>drawn_color.r&&rumble_count==1);
  fresh();damage[1]=3;object_hp_damage_set(1,-99);draw_floating_health();assert(damage[1]==0&&!strcmp(drawn,"+3"));
@@ -75,6 +79,7 @@ int main(void){
  modern_health_change(89,0,1);assert(!count());
  types[1]=0;modern_health_change(1,0,1);assert(!count());types[1]=1;
  camera_x=2000;modern_health_change(1,0,1);assert(!count());camera_x=0;
+ camera_x=550;walk_x=8;modern_health_change(1,0,1);assert(!count());camera_x=0;walk_x=0;
  bool* gates[]={&loading,&resetting,&menu,&movie};
  for(int i=0;i<4;i++){*gates[i]=true;modern_health_change(1,0,1);assert(!count());*gates[i]=false;}
  enabled=false;modern_health_change(1,0,1);assert(!count());enabled=true;

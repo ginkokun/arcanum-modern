@@ -250,6 +250,21 @@ static bool sub_42FFE0(AnimRunInfo* run_info);
 static int sub_4302D0(LocRect* loc_rect, ObjectList* objects);
 static bool sub_4303D0(int64_t obj);
 static bool sub_4305D0(AnimRunInfo* run_info);
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+static bool walk_trial_move(AnimRunInfo* run_info)
+{
+    ObjectWalkSample sample = object_walk_sample_begin(run_info->params[0].obj);
+    AnimID id = run_info->id;
+    bool continued = sub_4305D0(run_info);
+    object_walk_sample_end(sample, run_info->pause_time.milliseconds,
+        continued && run_info->id.slot_num == id.slot_num && run_info->id.unique_id == id.unique_id);
+    return continued;
+}
+#define WALK_TRIAL_MOVE walk_trial_move
+#else
+#define WALK_TRIAL_MOVE sub_4305D0
+#endif
+
 static bool sub_430F20(AnimRunInfo* run_info);
 static int sub_430FC0(AnimRunInfo* run_info);
 static bool sub_431130(AnimRunInfo* run_info);
@@ -427,7 +442,7 @@ static AnimGoalNode anim_goal_node_attempt_move = {
     {
         /*  1 */ { sub_42CA90, { AGDATA_SELF_OBJ, -1 }, -1, 2, 0, 4, 0 },
         /*  2 */ { sub_4270B0, { AGDATA_SELF_OBJ, -1 }, -1, 3, 0, 10, -4 },
-        /*  3 */ { sub_4305D0, { AGDATA_SELF_OBJ, -1 }, -1, 0x30000000, -2, 0x10000000, -2 },
+        /*  3 */ { WALK_TRIAL_MOVE, { AGDATA_SELF_OBJ, -1 }, -1, 0x30000000, -2, 0x10000000, -2 },
         /*  4 */ { sub_425740, { AGDATA_SELF_OBJ, -1 }, -1, 12, 0, 5, 0 },
         /*  5 */ { sub_425430, { AGDATA_SELF_OBJ, -1 }, -1, 6, 0, 0x30000000, 0 },
         /*  6 */ { sub_427640, { AGDATA_SELF_OBJ, -1 }, -1, 7, 0, 11, 0 },
@@ -1885,7 +1900,7 @@ static AnimGoalNode anim_goal_node_attempt_move_near = {
     {
         /*  1 */ { sub_42CA90, { AGDATA_SELF_OBJ, -1 }, -1, 2, 0, 4, 0 },
         /*  2 */ { sub_4270B0, { AGDATA_SELF_OBJ, -1 }, -1, 3, 0, 10, -4 },
-        /*  3 */ { sub_4305D0, { AGDATA_SELF_OBJ, -1 }, -1, 0x30000000, -2, 0x10000000, -2 },
+        /*  3 */ { WALK_TRIAL_MOVE, { AGDATA_SELF_OBJ, -1 }, -1, 0x30000000, -2, 0x10000000, -2 },
         /*  4 */ { sub_425740, { AGDATA_SELF_OBJ, -1 }, -1, 12, 0, 5, 0 },
         /*  5 */ { sub_4254C0, { AGDATA_SELF_OBJ, AGDATA_TARGET_OBJ }, -1, 6, 0, 0x30000000, 0 },
         /*  6 */ { sub_427640, { AGDATA_SELF_OBJ, -1 }, -1, 7, 0, 0xB, 0 },
@@ -2398,7 +2413,7 @@ static AnimGoalNode anim_goal_node_attempt_move_near_combat = {
     {
         /*  1 */ { sub_42CA90, { AGDATA_SELF_OBJ, -1 }, -1, 2, 0, 4, 0 },
         /*  2 */ { sub_4270B0, { AGDATA_SELF_OBJ, -1 }, -1, 3, 0, 10, -4 },
-        /*  3 */ { sub_4305D0, { AGDATA_SELF_OBJ, -1 }, -1, 0x30000000, -2, 0x10000000, -2 },
+        /*  3 */ { WALK_TRIAL_MOVE, { AGDATA_SELF_OBJ, -1 }, -1, 0x30000000, -2, 0x10000000, -2 },
         /*  4 */ { sub_425740, { AGDATA_SELF_OBJ, -1 }, -1, 12, 0, 5, 0 },
         /*  5 */ { sub_425590, { AGDATA_SELF_OBJ, AGDATA_TARGET_OBJ }, -1, 6, 0, 0x38000000, 0 },
         /*  6 */ { sub_427640, { AGDATA_SELF_OBJ, -1 }, -1, 7, 0, 11, 0 },
