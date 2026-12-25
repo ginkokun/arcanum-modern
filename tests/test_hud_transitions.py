@@ -39,6 +39,7 @@ static void follow_walk_tick(void) {}
 static void modern_intgame_cursor_sync(void) {}
 static void world_zoom_sync(void) {}
 static bool tactical_active(void) { return tactical; }
+static void modern_follow_camera_release(void) {}
 static void tactical_tick(void) {}
 static void modern_map_action(int action) { assert(action == 8); }
 static void modern_sleep_sync(bool native) { (void)native; }
