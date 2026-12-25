@@ -183,6 +183,7 @@ endforeach()
 python_test(bench tests/hd_slice/work_trace.py "${BENCH_DIR}/check-classic-ref")
 python_test(standalone tests/hd_slice/aa_compare.py)
 python_test(standalone tests/hd_slice/json_scan.py)
+python_test(standalone tests/hd_slice/make_set.py)
 python_test(standalone tools/bench/slice_accept_test.py)
 python_test(standalone tools/community-service/test_handler.py)
 register_test(standalone tools/hd-production-kit/test_cuda.py "${Python3_EXECUTABLE}"
