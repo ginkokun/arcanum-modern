@@ -29,6 +29,7 @@ jobs:
             /source/first_party/tig/src/compat.c
             /source/first_party/tig/src/file.c
             /source/first_party/tig/src/font.c
+            /source/first_party/tig/src/hd_set.h
             /source/first_party/tig/src/core.c
             /source/first_party/tig/src/message.c
             /source/first_party/tig/src/video.c
