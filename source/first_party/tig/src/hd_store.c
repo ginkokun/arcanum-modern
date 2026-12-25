@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "hd_store.h"
+#include "hd_part.h"
 #include "world_updates_codec.h"
 
 #include <errno.h>
@@ -28,8 +29,7 @@ static bool named_by(const char* version, const unsigned char* bytes, size_t siz
     uint8_t raw[32];
     char text[65];
     rw_sha256(bytes, size, raw);
-    for (int i = 0; i < 32; ++i)
-        snprintf(text + 2 * i, 3, "%02x", raw[i]);
+    hd_digest_text(text, raw);
     return !strcmp(text, version);
 }
 
@@ -56,7 +56,7 @@ static const char* read_set(HdSet** out, int root, const char* version)
 
 void hd_store_open(HdStore* out, const char* path)
 {
-    *out = (HdStore) { .root_fd = -1 };
+    *out = (HdStore) { .root_fd = -1, .budget = HD_METADATA_LIMIT };
     if (!path || !*path) return;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     char version[65];
@@ -98,6 +98,7 @@ static bool see_part(void* data, const char* name)
 HdReadResult hd_store_list(HdStore* store)
 {
     HdReadResult result = hd_list_beneath(store->root_fd, "parts", see_part, store);
+    if (result == HD_READ_OK) ++store->listings;
     for (uint32_t i = 0; i < store->set->part_count; ++i) {
         bool seen = store->parts[i] & SEEN;
         store->parts[i] &= (uint8_t)~SEEN;
@@ -111,8 +112,21 @@ HdPartState hd_store_part(const HdStore* store, uint32_t part)
     return (HdPartState)store->parts[part];
 }
 
+unsigned hd_store_leases(const HdStore* store)
+{
+    unsigned count = 0;
+    for (size_t i = 0; i < HD_PARTS_OPEN; ++i)
+        count += store->open[i].leases;
+    return count;
+}
+
 void hd_store_close(HdStore* store)
 {
+    for (size_t i = 0; i < HD_PARTS_OPEN; ++i) {
+        if (!store->open[i].table) continue;
+        close(store->open[i].folder);
+        free(store->open[i].table);
+    }
     if (store->root_fd >= 0) close(store->root_fd);
     hd_set_free(store->set);
     free(store->parts);

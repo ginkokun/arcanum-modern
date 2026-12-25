@@ -1,4 +1,5 @@
 #include "hd_group.h"
+#include "hd_part.h"
 #include "tig/tig.h"
 static unsigned hashes;
 void __real_rw_sha256(const void *, size_t, uint8_t *);
@@ -30,6 +31,8 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 #include "budget_probe.inc"
 #include "resident_share_probe.inc"
 
+#include "parts_probe.inc"
+
 /* The prepared pack also uses CHECK from static_probe.inc. */
 #include "prepared_probe.inc"
 
@@ -40,6 +43,7 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 #endif
 int main(int argc, char** argv)
 {
+    if (argc == 4 && !strcmp(argv[1], "parts")) return parts_probe(argv[2], argv[3]);
     if (argc == 4 && !strcmp(argv[1], "a3a-roots"))
         return a3a_roots(argv[2], argv[3]);
     if (argc == 5 && !strcmp(argv[1], "a3a-active"))

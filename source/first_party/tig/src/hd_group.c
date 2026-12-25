@@ -1,11 +1,19 @@
 #include "hd_group.h"
+#include "hd_part.h"
 #include "tig/art.h"
 #include "world_updates_codec.h"
 #include <png.h>
 #include <string.h>
 
 #define MIB ((size_t)1024 * 1024)
-static struct { HdManifest *roots; size_t count, limit, stage, used; int axis; } cfg;
+/* Either v1 roots in order of precedence or one set, which has no precedence:
+ * its index names the only part of a path, and count is 1. */
+static struct {
+    HdManifest* roots;
+    HdStore* store;
+    size_t count, limit, stage, used;
+    int axis;
+} cfg;
 static uint64_t epoch;
 static bool failed;
 static bool scenery, actors, ambient;
@@ -20,13 +28,19 @@ static struct {
 static size_t miss_count;
 static bool miss_log_full;
 
-static json_t* declared_source(const char* path, const char* sha)
+static bool declared_source(const char* path, const char* sha)
 {
+    if (cfg.store) {
+        uint32_t row = hd_set_row(cfg.store->set, path);
+        char text[65];
+        if (row) hd_digest_text(text, cfg.store->set->arts[row - 1].source_sha256);
+        return row && !strcmp(text, sha);
+    }
     for (size_t i = 0; i < cfg.count; ++i) {
         json_t* r = json_object_get(cfg.roots[i].by_art, path);
-        if (r && (!sha || !strcmp(json_string_value(json_object_get(r, "source_sha256")), sha))) return r;
+        if (r && !strcmp(json_string_value(json_object_get(r, "source_sha256")), sha)) return true;
     }
-    return NULL;
+    return false;
 }
 
 /* Bookkeeping used declared_source(path, NULL): the first root that HAS
@@ -34,6 +48,7 @@ static json_t* declared_source(const char* path, const char* sha)
  * selection in declared_source/group_resource/load exactly as before. */
 static uint32_t resource_id(const char* path)
 {
+    if (cfg.store) return hd_set_row(cfg.store->set, path);
     /* At most 64 roots with at most 100000 validated rows each. */
     uint32_t previous = 0;
     for (size_t i = 0; i < cfg.count; ++i) {
@@ -44,11 +59,13 @@ static uint32_t resource_id(const char* path)
     return 0;
 }
 
-/* One bit per validated v1 resource row (at most 64 * 100000).
+/* One bit per validated resource row: at most 64 * 100000 of v1 roots, and a
+ * set has fewer, because each of its rows takes over 128 bytes of its file.
  * Only the active rows are cleared at a configuration boundary. This memo
  * is not bounded by the diagnostic log or dependent on an allocation. */
 #define SOURCE_MISMATCH_ROWS (64u * 100000u)
 static uint8_t source_mismatches[(SOURCE_MISMATCH_ROWS + 7) / 8];
+_Static_assert(HD_SET_FILE_LIMIT / 128 <= SOURCE_MISMATCH_ROWS, "every row of a set has its bit");
 
 static bool source_mismatched(uint32_t row)
 {
@@ -122,7 +139,8 @@ struct HdSource {
     char path[TIG_MAX_PATH], sha[65];
     HdStamp stamp;
     unsigned refs;
-    int rot, count, fps, action, tried;
+    int rot, count, fps, action;
+    unsigned tried; /* per palette: 4 bits for good, 4 bits until a new listing; then its number */
     HdGroup *groups[4];
     HdGeometry geometry[];
 };
@@ -348,7 +366,7 @@ static void group_forget(HdSource* source, int palette)
     group_unlink(group);
     group->owner = NULL;
     source->groups[palette] = NULL;
-    source->tried &= ~(1 << palette); /* the verified source can reload this group */
+    source->tried &= ~(1u << palette); /* the verified source can reload this group */
     hd_group_release(group);
 }
 
@@ -403,16 +421,19 @@ void hd_static_hold(HdGroup* group)
     ++group->owner->refs;
 }
 
-void hd_groups_configure(HdManifest* roots, size_t count, size_t resident, size_t staging, int axis)
+static void configure(HdManifest* roots, size_t count, HdStore* store, size_t resident, size_t staging, int axis)
 {
     hd_static_cancel();
     hd_action_clear();
     miss_count = 0;
     miss_log_full = false;
     tig_art_flush(); /* only the normal ART cache; action pins are independent */
-    cfg.roots = roots; cfg.count = roots && count <= 64 ? count : 0; /* bounded, never truncate */
-    uint32_t rows = 0;
-    for (size_t i = 0; i < cfg.count; ++i)
+    cfg.roots = roots;
+    cfg.count = store ? 1 : roots && count <= 64 ? count
+                                                 : 0; /* bounded, never truncate */
+    cfg.store = store;
+    uint32_t rows = store ? store->set->art_count : 0;
+    for (size_t i = 0; !store && i < cfg.count; ++i)
         rows += hd_manifest_row_count(&cfg.roots[i]);
     memset(source_mismatches, 0, (rows + 7) / 8);
     const char *opt = SDL_getenv("ARC_HD_STATIC");
@@ -425,6 +446,18 @@ void hd_groups_configure(HdManifest* roots, size_t count, size_t resident, size_
     cfg.stage = SDL_min(staging, 128 * MIB);
     cfg.axis = SDL_clamp(axis, 0, 16384);
 }
+
+void hd_groups_configure(HdManifest* roots, size_t count, size_t resident, size_t staging, int axis)
+{
+    configure(roots, count, NULL, resident, staging, axis);
+}
+
+void hd_groups_configure_set(HdStore* store, size_t resident, size_t staging, int axis)
+{
+    configure(NULL, 0, store, resident, staging, axis);
+}
+
+uint32_t hd_source_round(void) { return cfg.store ? cfg.store->listings : 0; }
 
 bool hd_groups_enabled(void) { return cfg.count != 0; }
 static bool fits(size_t bytes) { return cfg.used <= cfg.limit && bytes <= cfg.limit - cfg.used; }
@@ -460,12 +493,35 @@ static bool reserve(size_t bytes)
 
 static void hash(char out[65], const void *ptr, size_t n) {
     uint8_t bytes[32]; rw_sha256(ptr,n,bytes);
-    for (size_t i=0; i<32; ++i) snprintf(out+2*i, 3, "%02x", bytes[i]);
+    hd_digest_text(out, bytes);
 }
 
-static json_t* group_resource(HdManifest* root, const char* path, const char* sha, const HdShape* shape);
-static size_t group_charge(json_t* resource, const HdShape* shape, int palette);
-static bool group_valid_pngs(HdManifest* root, json_t* resource, int palette);
+/* Why a candidate gave no group. Only a set tells the last four apart: a v1 root
+ * has no parts, so everything but room is an incomplete sequence there. */
+typedef enum {
+    MISS_SEQUENCE,
+    MISS_ROOM,
+    MISS_PENDING,
+    MISS_SHORTAGE,
+    MISS_METADATA,
+    MISS_DAMAGE,
+} Miss;
+static const char* const miss_reasons[] = { "no complete sequence", "sequence resident budget", "part_pending", "part_io",
+    "metadata_budget", "part_damaged" };
+
+/* The entry of one path in a v1 root or in a leased part. */
+typedef struct {
+    int folder; /* where its images are opened */
+    json_t* json; /* v1 */
+    const HdPartTable* table; /* a set */
+    const HdPartArt* art;
+    uint32_t part;
+} Row;
+static bool row_open(Row* out, size_t candidate, const char* path, const char* sha, const HdShape* shape, Miss* miss);
+static void row_close(const Row* row);
+static size_t group_charge(const Row* row, const HdShape* shape, int palette);
+static HdReadResult group_valid_pngs(const Row* row, int palette);
+static Miss read_miss(HdReadResult result);
 
 HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette, size_t* wait_bytes)
 {
@@ -497,7 +553,14 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
         tig_file_fclose(stream);
         return NULL;
     }
+    /* Nothing to read yet, neither the source nor the part. */
+    if (cfg.store && hd_store_part(cfg.store, cfg.store->set->arts[row - 1].part) != HD_PART_READY) {
+        tig_file_fclose(stream);
+        sequence_original(path, palette, miss_reasons[MISS_PENDING]);
+        return NULL;
+    }
     HdStamp current;
+    Miss miss = MISS_SEQUENCE;
     int n = tig_file_filelength(stream);
     uint8_t *bytes = NULL;
     HdSource *s = NULL;
@@ -537,8 +600,10 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
         const HdShape shape = { rot, count, h[1], h[7], bytes + offset };
         uint64_t candidates = 0;
         for (size_t i = 0; i < cfg.count; ++i) {
-            json_t* resource = group_resource(&cfg.roots[i], path, sha, &shape);
-            size_t requested = group_charge(resource, &shape, palette);
+            Row resource;
+            if (!row_open(&resource, i, path, sha, &shape, &miss)) continue;
+            size_t requested = group_charge(&resource, &shape, palette);
+            row_close(&resource);
             if (!requested || charge > cfg.limit - requested) continue;
             size_t needed = charge + requested;
             if (room_for(needed))
@@ -551,8 +616,13 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
         bool verified = false;
         for (size_t i = 0; i < cfg.count && !verified; ++i) {
             if (!(candidates & (UINT64_C(1) << i))) continue;
-            json_t* resource = json_object_get(cfg.roots[i].by_art, path);
-            verified = group_valid_pngs(&cfg.roots[i], resource, palette);
+            const HdShape same = { rot, count, h[1], h[7], NULL };
+            Row resource;
+            if (!row_open(&resource, i, path, sha, &same, &miss)) continue;
+            HdReadResult result = group_valid_pngs(&resource, palette);
+            row_close(&resource);
+            verified = result == HD_READ_OK;
+            if (!verified) miss = read_miss(result);
         }
         if (!verified) goto source_budget;
         s = calloc(1, charge);
@@ -589,7 +659,7 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
     *wait_bytes = 0;
     goto done;
 source_budget:
-    sequence_original(path, palette, "source resident budget or unavailable sequence");
+    sequence_original(path, palette, miss > MISS_ROOM ? miss_reasons[miss] : "source resident budget or unavailable sequence");
     goto done;
 bad_source:
     failed = true;
@@ -667,10 +737,11 @@ bool hd_decode_rgba(HdImage* image, const unsigned char* bytes, size_t n, size_t
     return decode_rgba(image, bytes, n, scratch, axis, false) == HD_READ_OK;
 }
 
-HdReadResult hd_image_read(const HdManifest* root, json_t* frame, HdImage* out, size_t staging, int axis)
+static HdReadResult image_read(int folder, const char* path, const char* sha, HdImage* out, size_t staging, int axis)
 {
     FILE* fp;
-    HdReadResult result = hd_manifest_open_image_result(&fp, root, json_string_value(json_object_get(frame, "image")));
+    const HdManifest root = { .root_fd = folder };
+    HdReadResult result = hd_manifest_open_image_result(&fp, &root, path);
     if (result != HD_READ_OK) return result;
     unsigned char* bytes;
     size_t n;
@@ -679,53 +750,124 @@ HdReadResult hd_image_read(const HdManifest* root, json_t* frame, HdImage* out, 
     if (result != HD_READ_OK) return result;
     char digest[65];
     hash(digest, bytes, n);
-    result = strcmp(digest, json_string_value(json_object_get(frame, "image_sha256")))
+    result = strcmp(digest, sha)
         ? HD_READ_DAMAGE
         : decode_rgba(out, bytes, n, staging - n, axis, !out->rgba);
     free(bytes);
     return result;
 }
 
-static bool image_ok(HdManifest* root, json_t* f, HdImage* out)
+HdReadResult hd_image_read(const HdManifest* root, json_t* frame, HdImage* out, size_t staging, int axis)
 {
-    return hd_image_read(root, f, out, cfg.stage, cfg.axis) == HD_READ_OK;
+    return image_read(root->root_fd, json_string_value(json_object_get(frame, "image")),
+        json_string_value(json_object_get(frame, "image_sha256")), out, staging, axis);
 }
 
 static int num(json_t *o, const char *key) { return (int)json_number_value(json_object_get(o,key)); }
-static bool pair(json_t *o, const char *key, int a, int b) {
-    json_t *p = json_object_get(o, key);
-    return json_number_value(json_array_get(p, 0)) == a && json_number_value(json_array_get(p, 1)) == b;
+static int item(json_t* o, const char* key, size_t i) { return (int)json_number_value(json_array_get(json_object_get(o, key), i)); }
+
+typedef struct {
+    int rotation, frame;
+    int w, h, x, y, dx, dy;
+    const char* image;
+    char sha[65];
+} Frame;
+
+static size_t frame_count(const Row* row)
+{
+    return row->art ? row->art->frames : json_array_size(json_object_get(row->json, "frames"));
 }
 
-static json_t* group_resource(HdManifest* root, const char* path, const char* sha, const HdShape* shape)
+/* False for a frame of another palette. Both forms passed the same check. */
+static bool frame_at(const Row* row, size_t i, int palette, Frame* out)
 {
+    if (row->art) {
+        const HdPartFrame* f = &row->table->frames[row->art->first + i];
+        if (f->palette != palette) return false;
+        *out = (Frame) { f->rotation, f->frame, f->size[0], f->size[1], f->anchor[0], f->anchor[1], f->offset[0], f->offset[1],
+            .image = row->table->strings + f->image };
+        hd_digest_text(out->sha, f->image_sha256);
+        return true;
+    }
+    json_t* f = json_array_get(json_object_get(row->json, "frames"), i);
+    if (num(f, "palette") != palette) return false;
+    *out = (Frame) { num(f, "rotation"), num(f, "frame"), item(f, "logical_size", 0), item(f, "logical_size", 1),
+        item(f, "anchor", 0), item(f, "anchor", 1), item(f, "offset", 0), item(f, "offset", 1),
+        .image = json_string_value(json_object_get(f, "image")) };
+    memcpy(out->sha, json_string_value(json_object_get(f, "image_sha256")), sizeof(out->sha));
+    return true;
+}
+
+static bool frame_fits(const Frame* f, const HdGeometry* g)
+{
+    return f->w == g->w && f->h == g->h && f->x == g->x && f->y == g->y && f->dx == g->dx && f->dy == g->dy
+        && g->w >= 1 && g->h >= 1 && g->w <= cfg.axis / 2 && g->h <= cfg.axis / 2;
+}
+
+static HdReadResult frame_read(const Row* row, const Frame* f, HdImage* out)
+{
+    return image_read(row->folder, f->image, f->sha, out, cfg.stage, cfg.axis);
+}
+
+static Miss read_miss(HdReadResult result)
+{
+    if (!cfg.store) return MISS_SEQUENCE;
+    return result == HD_READ_SHORTAGE ? MISS_SHORTAGE : MISS_DAMAGE;
+}
+
+/* A true answer must be closed before the call that asked returns. */
+static bool row_open(Row* out, size_t candidate, const char* path, const char* sha, const HdShape* shape, Miss* miss)
+{
+    if (cfg.store) {
+        uint32_t number = hd_set_row(cfg.store->set, path);
+        if (!number || !declared_source(path, sha)) return false;
+        uint32_t part = cfg.store->set->arts[number - 1].part;
+        HdPartLease lease;
+        HdPartResult result = hd_part_lease(cfg.store, part, &lease);
+        if (result != HD_PART_OPEN) {
+            *miss = result == HD_PART_NOT_SHOWN ? MISS_PENDING
+                : result == HD_PART_SHORTAGE    ? MISS_SHORTAGE
+                : result == HD_PART_NO_ROOM     ? MISS_METADATA
+                                                : MISS_DAMAGE;
+            return false;
+        }
+        const HdPartArt* art = hd_part_art(lease.table, number); /* the lease proved that it exists */
+        *out = (Row) { .folder = lease.folder, .table = lease.table, .art = art, .part = part };
+        if (art->scale == 2 && art->rotations == shape->rot && art->count == shape->count && art->fps == shape->fps
+            && art->action == shape->action) return true;
+        row_close(out);
+        return false;
+    }
+    const HdManifest* root = &cfg.roots[candidate];
     json_t* resource = json_object_get(root->by_art, path);
     if (!resource || strcmp(json_string_value(json_object_get(resource, "source_sha256")), sha)
         || num(resource, "scale") != 2 || num(resource, "rotations") != shape->rot
         || num(resource, "frames_per_rotation") != shape->count || num(resource, "fps") != shape->fps
-        || num(resource, "action_frame") != shape->action) return NULL;
-    return resource;
+        || num(resource, "action_frame") != shape->action) return false;
+    *out = (Row) { .folder = root->root_fd, .json = resource };
+    return true;
+}
+
+static void row_close(const Row* row)
+{
+    if (row->art) hd_part_return(cfg.store, row->part);
 }
 
 /* Return the complete group's resident charge before any eviction. The
  * manifest has already checked unique, in-range tuples. */
-static size_t group_charge(json_t* resource, const HdShape* shape, int palette)
+static size_t group_charge(const Row* row, const HdShape* shape, int palette)
 {
     int frames = shape->rot * shape->count;
     size_t total = sizeof(HdGroup) + frames * sizeof(HdImage);
-    if (!resource || total > cfg.limit) return 0;
+    if (total > cfg.limit) return 0;
     int count = 0;
-    size_t index;
-    json_t* item;
-    json_array_foreach(json_object_get(resource, "frames"), index, item)
-    {
-        if (num(item, "palette") != palette) continue;
-        int k = num(item, "rotation") * shape->count + num(item, "frame");
+    size_t n = frame_count(row);
+    Frame f;
+    for (size_t i = 0; i < n; ++i) {
+        if (!frame_at(row, i, palette, &f)) continue;
         HdGeometry g;
-        memcpy(&g, shape->geometry + (size_t)k * sizeof(g), sizeof(g));
-        if (!pair(item, "logical_size", g.w, g.h) || !pair(item, "anchor", g.x, g.y)
-            || !pair(item, "offset", g.dx, g.dy) || g.w < 1 || g.h < 1
-            || g.w > cfg.axis / 2 || g.h > cfg.axis / 2) return 0;
+        memcpy(&g, shape->geometry + (size_t)(f.rotation * shape->count + f.frame) * sizeof(g), sizeof(g));
+        if (!frame_fits(&f, &g)) return 0;
         size_t bytes = (size_t)g.w * g.h * 16;
         if (bytes > 64 * MIB || bytes > cfg.limit - total) return 0;
         total += bytes;
@@ -734,57 +876,67 @@ static size_t group_charge(json_t* resource, const HdShape* shape, int palette)
     return count == frames ? total : 0;
 }
 
-static bool group_valid_pngs(HdManifest* root, json_t* resource, int palette)
+static HdReadResult group_valid_pngs(const Row* row, int palette)
 {
-    size_t index;
-    json_t* item;
-    json_array_foreach(json_object_get(resource, "frames"), index, item)
-    {
-        if (num(item, "palette") != palette) continue;
-        json_t* size = json_object_get(item, "logical_size");
-        HdImage discard = { .w = 2 * (int)json_number_value(json_array_get(size, 0)),
-            .h = 2 * (int)json_number_value(json_array_get(size, 1)) };
-        if (!image_ok(root, item, &discard)) return false;
+    size_t n = frame_count(row);
+    Frame f;
+    for (size_t i = 0; i < n; ++i) {
+        if (!frame_at(row, i, palette, &f)) continue;
+        HdImage discard = { .w = 2 * f.w, .h = 2 * f.h };
+        HdReadResult result = frame_read(row, &f, &discard);
+        if (result != HD_READ_OK) return result;
     }
-    return true;
+    return HD_READ_OK;
 }
 
-static HdGroup* load(HdManifest* root, HdSource* s, int palette, bool* retryable)
+static HdGroup* load(const Row* row, HdSource* s, const HdShape* shape, int palette, Miss* miss)
 {
-    const HdShape shape = { s->rot, s->count, s->fps, s->action, (const unsigned char*)s->geometry };
-    json_t* r = group_resource(root, s->path, s->sha, &shape);
-    size_t total = group_charge(r, &shape, palette);
+    size_t total = group_charge(row, shape, palette);
     if (!total) return NULL;
     if (!room_for(total)) {
-        *retryable = true;
+        *miss = MISS_ROOM;
         return NULL;
     }
     /* Under pressure, reject bad files before disturbing the LRU. Read
      * again with the same digest check when decoding the admitted group. */
-    if (!fits(total) && !group_valid_pngs(root, r, palette)) return NULL;
+    HdReadResult result = fits(total) ? HD_READ_OK : group_valid_pngs(row, palette);
+    if (result != HD_READ_OK) {
+        if (cfg.store) *miss = read_miss(result);
+        return NULL;
+    }
     if (!reserve(total)) {
-        *retryable = true;
+        *miss = MISS_ROOM;
         return NULL;
     }
     int n = s->rot * s->count, done = 0;
-    size_t i, charge = sizeof(HdGroup) + n * sizeof(HdImage);
-    json_t* f;
+    size_t charge = sizeof(HdGroup) + n * sizeof(HdImage), count = frame_count(row);
     HdGroup* g = calloc(1, charge);
-    if (!g) return NULL;
+    if (!g) {
+        if (cfg.store) *miss = MISS_SHORTAGE;
+        return NULL;
+    }
     g->epoch = epoch;
     g->rot = s->rot; g->count = s->count; g->refs = 1; g->charge = charge; cfg.used += charge;
-    json_array_foreach(json_object_get(r,"frames"), i, f) {
-        if (num(f,"palette") != palette) continue;
-        int k = num(f,"rotation") * s->count + num(f,"frame"); /* envelope already range-checked */
+    Frame f;
+    for (size_t i = 0; i < count; ++i) {
+        if (!frame_at(row, i, palette, &f)) continue;
+        int k = f.rotation * s->count + f.frame; /* envelope already range-checked */
         HdImage *out = &g->images[k];
-        HdGeometry a = s->geometry[k];
-        if (out->rgba || !pair(f,"logical_size",a.w,a.h) || !pair(f,"anchor",a.x,a.y) || !pair(f,"offset",a.dx,a.dy)
-            || a.w < 1 || a.h < 1 || a.w > cfg.axis/2 || a.h > cfg.axis/2) goto miss;
-        out->w = 2*a.w; out->h = 2*a.h;
+        if (out->rgba || !frame_fits(&f, &s->geometry[k])) goto miss;
+        out->w = 2 * f.w;
+        out->h = 2 * f.h;
         size_t bytes = (size_t)out->w * out->h * 4;
-        if (bytes > 64*MIB || !fits(bytes) || !(out->rgba = calloc(1, bytes))) goto miss;
+        if (bytes > 64 * MIB || !fits(bytes)) goto miss;
+        if (!(out->rgba = calloc(1, bytes))) {
+            if (cfg.store) *miss = MISS_SHORTAGE;
+            goto miss;
+        }
         g->charge += bytes; cfg.used += bytes;
-        if (!image_ok(root, f, out)) goto miss;
+        result = frame_read(row, &f, out);
+        if (result != HD_READ_OK) {
+            if (cfg.store) *miss = read_miss(result);
+            goto miss;
+        }
         ++done;
     }
     if (done == n) return g;
@@ -793,17 +945,32 @@ miss:
     return NULL;
 }
 
+/* What only a new listing can change is not tried again before it. */
+static bool group_held(HdSource* s, int p)
+{
+    unsigned round = hd_source_round() << 8;
+    if ((s->tried & ~0xffu) != round) s->tried = round | (s->tried & 15);
+    return s->tried & (16u << p);
+}
+
 HdGroup *hd_group_pin(HdSource *s, int p) {
     if (!s || s->epoch != epoch || p < 0 || p >= 4) return NULL;
-    if (!(s->tried & (1 << p))) {
-        bool retryable = false;
+    if (!(s->tried & (1u << p)) && !group_held(s, p)) {
+        const HdShape shape = { s->rot, s->count, s->fps, s->action, (const unsigned char*)s->geometry };
+        Miss miss = MISS_SEQUENCE;
         for (size_t i = 0; i < cfg.count && !s->groups[p]; ++i) {
-            s->groups[p] = load(&cfg.roots[i], s, p, &retryable);
+            Row row;
+            if (!row_open(&row, i, s->path, s->sha, &shape, &miss)) continue;
+            s->groups[p] = load(&row, s, &shape, p, &miss);
+            row_close(&row);
         }
-        if (s->groups[p] || !retryable) s->tried |= 1 << p;
-        /* retryable is set only when room_for/reserve refuses the candidate;
+        /* MISS_ROOM is set only when room_for/reserve refuses the candidate;
          * actual data/geometry refusals remain the ordinary sequence miss. */
-        if (!s->groups[p]) sequence_original(s->path, p, retryable ? "sequence resident budget" : "no complete sequence");
+        if (s->groups[p] || miss == MISS_SEQUENCE)
+            s->tried |= 1u << p;
+        else if (miss != MISS_ROOM)
+            s->tried |= 16u << p;
+        if (!s->groups[p]) sequence_original(s->path, p, miss_reasons[miss]);
     }
     HdGroup* group = s->groups[p];
     if (group) {

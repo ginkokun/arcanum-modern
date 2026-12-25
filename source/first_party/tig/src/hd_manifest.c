@@ -104,6 +104,7 @@ static int resource_ok(json_t *r)
     return 1;
 }
 
+/* Without an index it checks everything but repeated paths. */
 static HdReadResult index_resources(json_t* index, json_t* doc)
 {
     const char *id = str(doc, "pack_id");
@@ -115,11 +116,16 @@ static HdReadResult index_resources(json_t* index, json_t* doc)
         || !n || n > 100000) return HD_READ_DAMAGE;
     json_array_foreach(res, i, entry) {
         const char *path = str(entry, "art_path");
-        if (!resource_ok(entry) || json_object_get(index, path)) return HD_READ_DAMAGE;
+        if (!resource_ok(entry) || (index && json_object_get(index, path))) return HD_READ_DAMAGE;
         /* Both values are valid here, so only an allocation can fail. */
-        if (json_object_set(index, path, entry)) return HD_READ_SHORTAGE;
+        if (index && json_object_set(index, path, entry)) return HD_READ_SHORTAGE;
     }
     return HD_READ_OK;
+}
+
+bool hd_manifest_valid(json_t* document)
+{
+    return index_resources(NULL, document) == HD_READ_OK;
 }
 
 /* Keep the validated v1 JSON and its existing by_art index unchanged. This
@@ -258,10 +264,15 @@ static HdReadResult open_beneath(int* out, int root, const char* path, uint64_t 
     return HD_READ_OK;
 }
 
+HdReadResult hd_open_folder_beneath(int* out, int root, const char* path)
+{
+    return open_beneath(out, root, path, O_DIRECTORY);
+}
+
 HdReadResult hd_list_beneath(int root, const char* path, bool (*see)(void* data, const char* name), void* data)
 {
     int fd;
-    HdReadResult result = open_beneath(&fd, root, path, O_DIRECTORY);
+    HdReadResult result = hd_open_folder_beneath(&fd, root, path);
     return result == HD_READ_OK ? list_names(fd, see, data) : result;
 }
 
@@ -341,6 +352,17 @@ HdReadResult hd_read_bytes(unsigned char** out, size_t* size, FILE* fp, size_t l
     return HD_READ_OK;
 }
 
+HdReadResult hd_document_parse(json_t** out, const unsigned char* bytes, size_t size)
+{
+    *out = NULL;
+    /* The library itself skips some NUL bytes. */
+    if (memchr(bytes, 0, size)) return HD_READ_DAMAGE;
+    if (!hd_json_open()) return HD_READ_SHORTAGE;
+    HdJsonResult parsed = hd_json_parse(out, (const char*)bytes, size);
+    return parsed == HD_JSON_OK ? HD_READ_OK : parsed == HD_JSON_INVALID ? HD_READ_DAMAGE
+                                                                         : HD_READ_SHORTAGE;
+}
+
 static HdReadResult read_document(json_t** out, FILE* fp, size_t limit)
 {
     *out = NULL;
@@ -348,15 +370,7 @@ static HdReadResult read_document(json_t** out, FILE* fp, size_t limit)
     size_t n;
     HdReadResult result = hd_read_bytes(&bytes, &n, fp, limit);
     if (result != HD_READ_OK) return result;
-    /* The library itself skips some NUL bytes. */
-    if (memchr(bytes, 0, n)) {
-        result = HD_READ_DAMAGE;
-    } else if (!hd_json_open()) {
-        result = HD_READ_SHORTAGE;
-    } else {
-        HdJsonResult parsed = hd_json_parse(out, (const char*)bytes, n);
-        if (parsed != HD_JSON_OK) result = parsed == HD_JSON_INVALID ? HD_READ_DAMAGE : HD_READ_SHORTAGE;
-    }
+    result = hd_document_parse(out, bytes, n);
     free(bytes);
     return result;
 }

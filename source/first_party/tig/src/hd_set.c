@@ -16,9 +16,10 @@ static bool whole(const json_t* v, json_int_t low, json_int_t high)
     return json_is_integer(v) && json_integer_value(v) >= low && json_integer_value(v) <= high;
 }
 
-static bool digest(const char* s, uint8_t out[32])
+static const char digits[] = "0123456789abcdef";
+
+bool hd_digest_read(uint8_t out[32], const char* s)
 {
-    static const char digits[] = "0123456789abcdef";
     if (!s || strlen(s) != 64 || strspn(s, digits) != 64) return false;
     for (size_t i = 0; i < 32; ++i) {
         size_t high = (size_t)(strchr(digits, s[2 * i]) - digits);
@@ -27,11 +28,20 @@ static bool digest(const char* s, uint8_t out[32])
     return true;
 }
 
+void hd_digest_text(char out[65], const uint8_t digest[32])
+{
+    for (size_t i = 0; i < 32; ++i) {
+        out[2 * i] = digits[digest[i] >> 4];
+        out[2 * i + 1] = digits[digest[i] & 15];
+    }
+    out[64] = 0;
+}
+
 static bool read_part(const json_t* row, HdSetPart* part)
 {
     const json_t* bytes = json_object_get(row, "manifest_bytes");
     const json_t* starter = json_object_get(row, "starter");
-    if (!digest(json_string_value(json_object_get(row, "id")), part->id) || !json_is_boolean(starter)
+    if (!hd_digest_read(part->id, json_string_value(json_object_get(row, "id"))) || !json_is_boolean(starter)
         || !whole(bytes, 1, HD_SET_MANIFEST_LIMIT)) return false;
     part->manifest_bytes = (uint32_t)json_integer_value(bytes);
     part->starter = json_is_true(starter);
@@ -43,8 +53,8 @@ static bool read_part(const json_t* row, HdSetPart* part)
 static const char* read_art(const json_t* row, uint8_t part[32], uint8_t source[32])
 {
     const char* path = json_string_value(json_object_get(row, "path"));
-    return path && hd_manifest_art_path(path) && digest(json_string_value(json_object_get(row, "part")), part)
-            && digest(json_string_value(json_object_get(row, "source_sha256")), source)
+    return path && hd_manifest_art_path(path) && hd_digest_read(part, json_string_value(json_object_get(row, "part")))
+            && hd_digest_read(source, json_string_value(json_object_get(row, "source_sha256")))
         ? path
         : NULL;
 }
@@ -181,7 +191,7 @@ void hd_set_free(HdSet* set)
 uint32_t hd_set_part(const HdSet* set, const char* id)
 {
     uint8_t raw[32];
-    return digest(id, raw) ? find_part(set->parts, set->part_count, raw) : set->part_count;
+    return hd_digest_read(raw, id) ? find_part(set->parts, set->part_count, raw) : set->part_count;
 }
 
 uint32_t hd_set_row(const HdSet* set, const char* path)

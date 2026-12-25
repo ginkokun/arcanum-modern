@@ -175,6 +175,7 @@ jobs:
           python3 tests/hd_slice/provenance.py build/linux-x64/first_party/tig/check-hd-provenance
           cmake --build build/linux-x64 --target check-hd-group
           python3 tests/hd_slice/group.py build/linux-x64/first_party/tig/check-hd-group
+          python3 -B tests/hd_slice/part.py build/linux-x64/first_party/tig/check-hd-read build/linux-x64/first_party/tig/check-hd-group
           cmake --build build/linux-x64 --target check-classic-ref
           python3 tests/hd_slice/classic_ref.py build/linux-x64/check-classic-ref
       - name: Compare offline source plan with synthetic game mounts
