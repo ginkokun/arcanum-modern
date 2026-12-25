@@ -40,6 +40,7 @@ size_t hd_live_bytes(void) { return 0; }
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s (%s)\n", __FILE__, __LINE__, #x, SDL_GetError()); exit(1); } } while (0)
 enum { WIDTH=6, HEIGHT=4, ACTOR=27, WALL=15 };
 static TigVideoState tig_video_state;
+static float tig_video_gamma = 1.0f;
 static TigFadeState tig_fade_state = { true, {0, 0, 0, 128} };
 static TigRect stru_610388 = {0,0,WIDTH,HEIGHT}, tig_window_screen_rect;
 static bool tig_video_initialized=true, tig_window_initialized=true, tig_video_show_fps;

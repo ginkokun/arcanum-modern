@@ -3903,6 +3903,7 @@ static bool mainmenu_present_loading_label(const char* text)
         && SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255)
         && SDL_RenderClear(renderer)
         && SDL_RenderTexture(renderer, label, NULL, &destination)
+        && (tig_video_apply_gamma(renderer), true)
         && BENCH_F1_ALTERNATE(SDL_RenderPresent(renderer));
     SDL_SetRenderDrawColor(renderer, r, g, b, a);
     SDL_SetRenderLogicalPresentation(renderer, logical_width, logical_height, presentation);

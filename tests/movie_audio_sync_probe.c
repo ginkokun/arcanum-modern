@@ -100,8 +100,19 @@ static bool SDL_FlushAudioStream(SDL_AudioStream* s)
 static void SDL_DestroyAudioStream(SDL_AudioStream* s)
 { if(!s)return; assert(s==&audiostream && model_open && !model_destroyed);drain();
   discarded=queued;queued=0;model_playing=false;model_destroyed=true; }
+static bool brightened;
+static void tig_video_apply_gamma(SDL_Renderer* r)
+{
+    assert(r == &renderer && !brightened);
+    brightened = true;
+}
 static bool SDL_RenderPresent(SDL_Renderer* r)
-{ if(!video_active)return true;video_active=false;drain();
+{
+    assert(brightened);
+    brightened = false;
+    if (!video_active) return true;
+    video_active = false;
+    drain();
   assert(media_n==(int)pictures);
   if(model_open && media_n>=audio_from){
     int gap=media_n-gap_at;

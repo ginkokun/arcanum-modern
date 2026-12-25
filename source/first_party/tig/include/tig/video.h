@@ -157,6 +157,9 @@ int tig_video_3d_end_scene(void);
 int tig_video_check_gamma_control(void);
 int tig_video_fade(tig_color_t color, int steps, float duration, TigFadeFlags flags);
 int tig_video_set_gamma(float gamma);
+// Applies the brightness to the finished frame. Call right before every
+// `SDL_RenderPresent`.
+void tig_video_apply_gamma(SDL_Renderer* renderer);
 int tig_video_buffer_create(TigVideoBufferCreateInfo* vb_create_info, TigVideoBuffer** video_buffer);
 int tig_video_buffer_destroy(TigVideoBuffer* video_buffer);
 int tig_video_buffer_data(TigVideoBuffer* video_buffer, TigVideoBufferData* video_buffer_data);

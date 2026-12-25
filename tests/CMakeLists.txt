@@ -82,6 +82,7 @@ foreach(name IN ITEMS
     sector_rect_bounds
     utf8_gamebook
     wmap_encounter_save
+    brightness_presents
     charedit_long_names dialog_text_writers dialog_two_views equipped_throw
     gamepad_edge_pan general_stores house_install_repair inventory_requirements
     language_pack_catalogues map_note_editing native_weapons player_text
@@ -144,6 +145,7 @@ function(native_test label name exe)
         "${exe}")
 endfunction()
 native_test(engine tests/test_gamepad.c "${ENGINE_DIR}/check-gamepad")
+native_test(engine tests/test_brightness.c "${ENGINE_DIR}/check-brightness")
 # Upstream native worker/actual replacement regression and process-exit check.
 native_test(engine tests/test_movie_worker.c "${ENGINE_DIR}/check-movie-worker")
 native_test(engine tests/test_movie_replacement.c "${ENGINE_DIR}/check-movie-replacement")

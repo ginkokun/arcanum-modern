@@ -193,6 +193,10 @@ int tig_video_fade(tig_color_t color, int steps, float duration, TigFadeFlags fl
     (void)flags;
     return TIG_OK;
 }
+void tig_video_apply_gamma(SDL_Renderer* renderer)
+{
+    assert(renderer == window_renderer);
+}
 void tig_ping(void)
 {
     SDL_Event event;
