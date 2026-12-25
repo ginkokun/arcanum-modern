@@ -791,6 +791,7 @@ static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text)
         hd_canvas_clear();
         draw_menu_background();
         button_label(2, text, (SDL_FRect) { 0, canvas_h / 2 - 40, canvas_w, 80 }, true, MENU_IVORY);
+        tig_video_apply_gamma(renderer);
         hd_present();
         hd_canvas_close(&canvas);
     }
@@ -822,6 +823,7 @@ static bool hd_dialog(HdDialog* d, const char* executable)
         hd_canvas_clear();
         hd_draw(d);
         if (!hd_available(d, d->selected)) hd_move(d, 1);
+        tig_video_apply_gamma(renderer);
         hd_present();
         SDL_Event event;
         HdAction choice = HD_NONE;

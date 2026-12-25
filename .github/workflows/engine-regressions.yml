@@ -111,6 +111,9 @@ jobs:
       - name: Check random encounter save counters
         if: ${{ !cancelled() }}
         run: python3 tests/test_wmap_encounter_save.py
+      - name: Check that every present applies the brightness
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_brightness_presents.py
       - name: Check movie audio synchronization
         if: ${{ !cancelled() }}
         run: python3 tests/test_movie_audio_sync.py
