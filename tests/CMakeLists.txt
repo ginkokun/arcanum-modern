@@ -170,6 +170,7 @@ python_test(hd tests/hd_slice/live.py "${tig}/check-hd-read" "${tig}/check-hd-gr
 python_test(hd tests/hd_slice/set_scale.py "${tig}/check-hd-read" "${tig}/check-hd-group")
 python_test(hd tests/hd_slice/built_set.py "${tig}/check-hd-read" "${tig}/check-hd-group" "${PLAN_DIR}/arc-hd.py"
     "${tig}/check-hd-manifest" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/arc-hd/plan_prepared_shards.py")
+python_test(hd tests/hd_slice/packed_set.py "${PLAN_DIR}/arc-hd.py")
 python_test(hd tests/hd_slice/source_scan.py "${PLAN_DIR}/arc-hd" "${HD_DIR}/check-hd-source")
 python_test(hd tests/hd_slice/build.py "${PLAN_DIR}/arc-hd.py" "${tig}/check-hd-manifest")
 python_test(hd tests/hd_slice/export.py "${PLAN_DIR}/arc-hd-export.py" "${PLAN_DIR}/arc-hd")

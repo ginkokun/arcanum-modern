@@ -493,12 +493,12 @@ mod tests {
     fn builder_fixture() -> Fixture {
         macro_rules! file { ($name:literal) => { include_bytes!(concat!("../testdata/builder-set/", $name)).to_vec() } }
         let (set,raw)=(file!("set.json"),file!("manifest.json"));
-        assert_eq!((set.len(),hash(&set).as_str()),(960,"8ee17dbdb6fac98cff13dc53fe22eacc3a3eb8418470592310aa6898937947ce"));
-        assert_eq!((raw.len(),hash(&raw).as_str()),(705,"43ca508f4569043796ac935a865111ace82f519255d21943b358fc9b7e86846e"));
+        assert_eq!((set.len(),hash(&set).as_str()),(1029,"2d9f4bab57c684a0bba1c55d9ade37d6cf462b4d67aa49f938110b07e5a94a74"));
+        assert_eq!((raw.len(),hash(&raw).as_str()),(706,"4c8fc3090789a5ad739495449ea01d4986b6c6f6a76c9e504f004c4aa030160a"));
         let transfers=vec![file!("47053f9db59312c51c0be9c6bcb781271937e691945b527aae8052abdbdab968"),
             file!("983d7e6d24ded5f3ac5bc81b68d77e664f4edb5914e801222195a43bed70dc53"),
             file!("f542b1467d2396e14c7f180a7a2ed0c22c70812ea5faf9dd2ba8ea3e5ded293b")];
-        Fixture{set,list:serde_json::from_slice(&raw).unwrap(),transfers,starter:1220,rest:11305}
+        Fixture{set,list:serde_json::from_slice(&raw).unwrap(),transfers,starter:1244,rest:11441}
     }
 
     fn serve_set(w: &World, data: &[u8], mut list: Manifest) {

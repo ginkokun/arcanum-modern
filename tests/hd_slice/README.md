@@ -184,6 +184,7 @@ for t in part quarantine live set_scale; do
 done
 python3 -B tests/hd_slice/built_set.py $tig/check-hd-read $tig/check-hd-group \
   build/source-plan/arc-hd.py $tig/check-hd-manifest tools/arc-hd/plan_prepared_shards.py
+python3 -B tests/hd_slice/packed_set.py build/source-plan/arc-hd.py
 ```
 
 | Driver | What it shows |
@@ -193,6 +194,7 @@ python3 -B tests/hd_slice/built_set.py $tig/check-hd-read $tig/check-hd-group \
 | `live.py` | Start, mode switch, resize, map load, pointer change and refusal through the real video module |
 | `set_scale.py` | Time and memory of an index as large as the planned catalogue; 80 parts of 4,096 images in the budget |
 | `built_set.py` | Parts made by the offline builder and an index made by `tools/arc-hd/make_set.py`, read by the game |
+| `packed_set.py` | The same kind of parts as transfer files of `tools/arc-hd/pack_parts.py`, laid out again and equal to the store |
 
 `set_scale.py` prints times and judges only sizes. The limit of 100 ms to open an
 index is for the Deck, with an optimised build and the index of the full build.
