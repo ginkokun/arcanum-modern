@@ -194,6 +194,8 @@ static void check_state(SDL_Renderer* renderer)
     for (size_t i = 0; i < SDL_arraysize(gains); ++i) {
         CHECK(tig_video_set_gamma(1.0f) == TIG_OK);
         SDL_Surface* base = flip();
+        Uint8 old_r, old_g, old_b, old_a;
+        CHECK(SDL_GetRenderDrawColor(renderer, &old_r, &old_g, &old_b, &old_a));
         CHECK(SDL_SetRenderDrawColor(renderer, 1, 2, 3, 4) && SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD));
         CHECK(tig_video_set_gamma(gains[i]) == TIG_OK);
         fills = 0;
@@ -205,6 +207,9 @@ static void check_state(SDL_Renderer* renderer)
         CHECK(r == 1 && g == 2 && b == 3 && a == 4 && blend == SDL_BLENDMODE_ADD);
         CHECK(SDL_GetRenderLogicalPresentation(renderer, &w2, &h2, &mode2) && w == w2 && h == h2 && mode == mode2);
         CHECK(SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE));
+        /* An HD build clears with the last colour, which shows in the pixels
+         * that the picture does not reach at a fractional scale. */
+        CHECK(SDL_SetRenderDrawColor(renderer, old_r, old_g, old_b, old_a));
         SDL_Surface* out = flip();
         check_gain(base, out, SDL_max(gains[i], 0.1f)); /* Never fully black. */
         SDL_DestroySurface(out);
