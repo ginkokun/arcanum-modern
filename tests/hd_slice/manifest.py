@@ -91,3 +91,13 @@ with tempfile.TemporaryDirectory() as tmp:
                         "art/items/missing.art", paths[3], "art/items/Z.art"],
                        text=True, capture_output=True, check=True)
     assert p.stdout == "4\n2 2\n1 1\n3 3\n0 0\n4 4\n0 0\n", p
+
+
+# The helper that installs parts refuses what the game would refuse. Its own test reads the same cases.
+with tempfile.TemporaryDirectory() as tmp:
+    shared = json.loads(Path(__file__).resolve().parents[2].joinpath("tools/hd-media/testdata/manifests.json").read_text(encoding="utf-8"))
+    for case in shared["cases"]:
+        assert case["old"] in shared["base"], case
+        Path(tmp, "manifest.json").write_text(shared["base"].replace(case["old"], case["new"], 1), encoding="utf-8")
+        p = subprocess.run([probe, tmp], input="", text=True, capture_output=True, check=True)
+        assert (p.stdout.split("\n")[0] != "ready") == case["game"], (case, p)
