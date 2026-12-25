@@ -18,6 +18,10 @@ typedef struct HdPublication {
 } HdPublication;
 HdPublication tig_video_publication(void);
 bool tig_video_hd_desired(void);
+/* After a map load the player sees: parts of the HD set that arrived may be used. */
+void tig_video_hd_map_loaded(void);
+/* True once after HD pictures were withdrawn. Redraw the world, so that they all change in one frame. */
+bool tig_video_hd_dropped(void);
 void tig_video_hd_request(bool hd);
 bool tig_video_hd_pending(void);
 bool tig_video_hd_resize_pending(void);

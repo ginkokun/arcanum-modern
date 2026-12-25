@@ -119,6 +119,7 @@ int tig_video_init(TigInitInfo* init_info)
     dword_6103A4 = 0;
 
 #ifdef ARC_HD_SLICE
+    hd_store_start(SDL_getenv("ARC_HD_STORE")); /* in Classic too, so that a toggle reads nothing */
     hd_ambient_stats_begin();
 #endif
     tig_video_initialized = true;

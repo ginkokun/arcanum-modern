@@ -11,9 +11,11 @@
  *   --parts STORE [BUDGET]  a set and its part tables, one command per line of input
  *   --part-faults STORE     the same faults, up to a lease of every part
  *   --marker-faults STORE   the same faults while part 0, which is damaged, is quarantined
+ *   --scale STORE SET   time and memory of opening the set, and of finding each of its rows
  *   --part-scratch STORE    the largest memory one lease of part 0 takes */
 #define _GNU_SOURCE
 #include "hd_group.h"
+#include "hd_json.h"
 #include "hd_part.h"
 
 #include <dirent.h>
@@ -305,9 +307,9 @@ static int store_commands(const char* path)
             if (found) hd_manifest_close(&any);
         } else if (!strcmp(line, "toggle")) {
             SDL_setenv_unsafe("ARC_HD_STORE", path, 1);
-            for (int i = 0; i < 4; ++i)
-                if (hd_live_pack(i % 2, 16384)) return 9;
-            puts("none");
+            bool hd = hd_live_pack(true, 16384);
+            if (hd_live_pack(false, 0) || hd_live_pack(true, 16384) != hd || hd_live_pack(false, 0)) return 9;
+            puts(hd ? "hd" : "none");
         } else {
             calls = 0;
             counting = true;
@@ -430,6 +432,67 @@ static int marker_faults(const char* path)
         }
     }
     printf("%zu held %zu unmarked %zu\n", points, held_parts, unmarked);
+    return 0;
+}
+
+void rw_sha256(const void*, size_t, uint8_t*); /* of the shared codec */
+
+static double seconds(void)
+{
+    return SDL_GetTicksNS() / 1e9;
+}
+
+static int scale(const char* path, const char* json)
+{
+    double best = 1e9, worst = 0;
+    HdStore store;
+    size_t size;
+    HdSet* parsed;
+    const char* reason;
+    uint8_t digest[32];
+    char* bytes = SDL_LoadFile(json, &size);
+    if (!bytes || !hd_json_open()) return 4;
+    double start = seconds();
+    rw_sha256(bytes, size, digest);
+    double hashing = seconds() - start;
+    start = seconds();
+    if (hd_set_parse(&parsed, bytes, size, HD_SET_READER_LEVEL, &reason) != HD_SET_OK) return 4;
+    double parsing = seconds() - start;
+    hd_set_free(parsed);
+    SDL_free(bytes);
+    for (int i = 0; i < 5; ++i) {
+        double start = seconds();
+        hd_store_open(&store, path);
+        double took = seconds() - start;
+        if (store.kind != HD_STORE_SET) return 1;
+        if (took < best) best = took;
+        if (took > worst) worst = took;
+        if (i < 4) hd_store_close(&store);
+    }
+    start = seconds();
+    if (hd_store_list(&store) != HD_READ_OK) return 2;
+    double listing = seconds() - start;
+    const HdSet* set = store.set;
+    char missing[600];
+    unsigned found = 0;
+    start = seconds();
+    for (uint32_t row = 0; row < set->art_count; ++row)
+        found += hd_set_row(set, set->strings + set->arts[row].path) == row + 1;
+    double hit = seconds() - start;
+    start = seconds();
+    for (uint32_t row = 0; row < set->art_count; ++row) {
+        snprintf(missing, sizeof(missing), "%s0", set->strings + set->arts[row].path);
+        found += hd_set_row(set, missing) != 0;
+    }
+    double miss = seconds() - start;
+    uint32_t ready = 0;
+    for (uint32_t i = 0; i < set->part_count; ++i)
+        ready += hd_store_part(&store, i) == HD_PART_READY;
+    if (found != set->art_count) return 3;
+    printf("parts %u arts %u ready %u resident %zu open_ms %.1f worst_ms %.1f hash_ms %.1f parse_ms %.1f list_ms %.2f hit_ns %.0f miss_ns %.0f\n",
+        (unsigned)set->part_count, (unsigned)set->art_count, (unsigned)ready, set->bytes + set->part_count, best * 1e3, worst * 1e3, hashing * 1e3, parsing * 1e3,
+        listing * 1e3, hit * 1e9 / set->art_count, miss * 1e9 / set->art_count);
+    hd_store_close(&store);
     return 0;
 }
 
@@ -579,6 +642,7 @@ int main(int argc, char** argv)
     }
     if (!strcmp(mode, "--parts")) return part_commands(root, argc == 4 ? strtoull(argv[3], NULL, 10) : 0);
     if (!strcmp(mode, "--marker-faults")) return marker_faults(root);
+    if (!strcmp(mode, "--scale")) return argc == 4 ? scale(root, argv[3]) : 1;
     if (!strcmp(mode, "--part-scratch")) return part_scratch(root);
     size_t staging = argc == 4 ? strtoull(argv[3], NULL, 10) : (size_t)1 << 20;
     if (!strcmp(mode, "--no-realloc")) json_set_alloc_funcs(own_malloc, own_free);

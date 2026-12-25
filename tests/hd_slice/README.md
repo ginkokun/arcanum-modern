@@ -166,6 +166,37 @@ after a failed run); otherwise it is discarded. Do **not** activate this store
 in the game. It matches only the generated source, not a map, and says nothing
 about device performance, actual route coverage or visual acceptance.
 
+## Set of parts (synthetic only, Linux x64)
+
+`ARC_HD_STORE` may name a v1 version or a set: the folder that `active` names
+holds either `manifest.json` or `set.json`. The game reads the pointer and the
+index once, when the video starts, in Classic too. It lists `parts/` then and
+after every map load for play. It opens a part when something of it is drawn. A
+start decides: a pointer that changes during play is followed at the next start.
+
+With the two build trees from above and `check-hd-read` and `check-hd-manifest`
+built as well:
+
+```sh
+tig=build/engine/first_party/tig
+for t in part quarantine live set_scale; do
+  python3 -B tests/hd_slice/$t.py $tig/check-hd-read $tig/check-hd-group
+done
+python3 -B tests/hd_slice/built_set.py $tig/check-hd-read $tig/check-hd-group \
+  build/source-plan/arc-hd.py $tig/check-hd-manifest tools/arc-hd/plan_prepared_shards.py
+```
+
+| Driver | What it shows |
+|---|---|
+| `part.py` | First use, eviction, budget and leases of part tables; same pictures as v1 |
+| `quarantine.py` | Damage and shortage of one part, the marker for the installer |
+| `live.py` | Start, mode switch, resize, map load, pointer change and refusal through the real video module |
+| `set_scale.py` | Time and memory of an index as large as the planned catalogue; 80 parts of 4,096 images in the budget |
+| `built_set.py` | Parts made by the offline builder, put together as a set by the test itself: no tool does that yet |
+
+`set_scale.py` prints times and judges only sizes. The limit of 100 ms to open an
+index is for the Deck, with an optimised build and the index of the full build.
+
 ### F5 / MRV-779: palette override after a replacement
 
 **Yes for the tested order on a tracked surface: the entire frame falls back.**

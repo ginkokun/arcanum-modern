@@ -16,15 +16,18 @@ typedef struct HdGroup HdGroup;
 /* Main-thread generation boundary (also on source changes). Roots borrowed until reconfigure; pins survive. */
 void hd_groups_configure(HdManifest *roots, size_t count, size_t resident, size_t staging, int renderer_axis);
 /* The same boundary for an opened set (HD_STORE_SET), also borrowed. Its index
- * and open parts belong to the store and survive. No caller in the game yet. */
+ * and open parts belong to the store and survive. */
 void hd_groups_configure_set(HdStore* store, size_t resident, size_t staging, int renderer_axis);
 bool hd_groups_enabled(void);
 /* Changes when a listing may have changed what a source without HD was refused
  * for. Always the same for v1 roots. */
 uint32_t hd_source_round(void);
-/* Only a live mode boundary retires old action pins for drawing. */
+/* Only a live mode boundary retires old action pins for drawing. A set was read
+ * once at the start of the process; a v1 store is read again every time. */
 bool hd_live_pack(bool enable, int axis);
 bool hd_live_failed(void);
+/* Once after a part was quarantined: what is on the screen may show it still. */
+bool hd_live_dropped(void);
 size_t hd_live_bytes(void);
 bool hd_static_enabled(void);
 bool hd_ambient_enabled(void);

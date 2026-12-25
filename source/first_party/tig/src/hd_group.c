@@ -16,6 +16,7 @@ static struct {
 } cfg;
 static uint64_t epoch;
 static bool failed;
+static bool dropped; /* a picture on the screen may have no HD any more */
 static bool scenery, actors, ambient;
 bool hd_ambient_enabled(void) { return ambient; }
 /* This bounds diagnostics only: a full log table never changes rendering or
@@ -110,14 +111,27 @@ bool hd_actor_enabled(void) { return actors; }
 bool hd_static_enabled(void) { return scenery; }
 static HdManifest active = {.root_fd=-1};
 bool hd_live_failed(void) { return failed; }
+bool hd_live_dropped(void)
+{
+    bool was = dropped;
+    dropped = false;
+    return was;
+}
 size_t hd_live_bytes(void) { return cfg.used; }
 bool hd_live_pack(bool enable, int axis) {
     ++epoch;
-    failed = false;
+    failed = dropped = false;
     if (hd_groups_enabled()) hd_groups_configure(NULL,0,0,0,0);
     hd_manifest_close(&active);
     active = (HdManifest){.root_fd=-1};
-    if (!enable || !hd_manifest_active(&active, SDL_getenv("ARC_HD_STORE"))) return false;
+    if (!enable) return false;
+    const char* path = SDL_getenv("ARC_HD_STORE");
+    HdStore* store = hd_store_start(path);
+    if (store->kind == HD_STORE_SET) {
+        hd_groups_configure_set(store, 128 * MIB, 64 * MIB, axis);
+        return true;
+    }
+    if (store->kind == HD_STORE_REFUSED || !hd_manifest_active(&active, path)) return false;
     hd_groups_configure(&active,1,128*MIB,64*MIB,axis);
     return true;
 }
@@ -388,6 +402,7 @@ static void group_forget(HdSource* source, int palette)
  * last pin, in hd_group_release. */
 static void drop_quarantined(void)
 {
+    dropped = true;
     for (HdGroup* group = oldest; group;) {
         HdGroup* next = group->newer;
         if (group->refs == 1 && quarantined(group->owner)) group_forget(group->owner, group->palette);
