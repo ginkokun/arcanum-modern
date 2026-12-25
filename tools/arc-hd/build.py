@@ -281,7 +281,8 @@ def preflight(store, version, target, loader=True):
     """
     pack = store/version
     reserved = {store: {version: True, **dict.fromkeys(
-                    ('active', '.arc-hd-store', '.arc-hd-txn', version+'.json'), False)},
+                    ('active', '.arc-hd-store', '.arc-hd-txn', version+'.json',
+                     version+'.verified.json'), False)},
                 pack: {'images': True, 'manifest.json': False}, pack/'images': {}}
     for key, n in target['groups']:
         for image in image_names(key, n, target.get('units')):
@@ -402,7 +403,8 @@ def run(command, store, *args):
         check(re.fullmatch('[a-f0-9]{64}',version), 'bad version')
     else:
         root, module, recipe, spec, *recipe_args, rights = args
-        check(rights=='--owned-local' and command in ('build','verify','activate','rollback'), 'usage')
+        check(rights=='--owned-local' and command in ('build','verify','attest','activate','rollback'), 'usage')
+        check(command != 'attest' or recipe == 'prepared-deflate', 'attest requires prepared-deflate')
         root = Path(root).resolve()
         store_path = store.resolve()
         check(not store_path.is_relative_to(root), 'store inside installation')
@@ -433,6 +435,7 @@ def run(command, store, *args):
         msvcrt.locking(os.open(marker, os.O_RDWR | os.O_BINARY), msvcrt.LK_NBLCK, 1)
     write = functools.partial(stage, store/'.arc-hd-txn')  # one reserved scratch name under lock
     active, pack, receipt = store/'active', store/version, store/(version+'.json')
+    verified = store/(version+'.verified.json')
     live = json.loads(read(active,256)) if active.exists() or active.is_symlink() else []
     check(isinstance(live,list) and len(live)<=2 and all(re.fullmatch('[a-f0-9]{64}',v) for v in live), active)
     writing = command=='build' and version not in live
@@ -440,8 +443,13 @@ def run(command, store, *args):
         preflight(store, version, target)
     # Live and rollback bytes are already charged; budget a stage plus replacement.
     check(not writing or shutil.disk_usage(store).free >= required+(17<<20), 'insufficient space')
+    # Under the existing store lock and after reserved-name preflight, discard
+    # only this resolved version's prior attestation before its full check.
+    if command == 'attest':
+        verified.unlink(missing_ok=True)
     if writing and not receipt.exists():
         check(not pack.exists() and not pack.is_symlink() and not receipt.is_symlink(), 'unmanaged version')
+        verified.unlink(missing_ok=True)
         write(receipt,encode(dict(target=target, hashes={})))
     journal = json.loads(read(receipt))
     check(sha(encode(journal['target']))==version, 'receipt mismatch')
@@ -456,6 +464,7 @@ def run(command, store, *args):
         check(units is None or (type(units) is list and len(counts)==1 and len(units)<=256
               and all(type(n) is int and n>0 for n in units) and sum(units)==counts[0][1]),receipt)
         preflight(store, version, journal['target'], loader=False)
+        verified.unlink(missing_ok=True)
         subfolders = [pack/'images'/f'u{u}' for u in range(len(units or ()))]
         write(active,encode([] if live[:1]==[version] else [v for v in live if v!=version]))
         for key,n in counts:
@@ -467,6 +476,9 @@ def run(command, store, *args):
             if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
         return
+    # A managed inactive build may now create directories or replace bytes.
+    if writing:
+        verified.unlink(missing_ok=True)
     folder(pack,writing)
     folder(pack/'images',writing)
     packed = recipe == 'prepared-deflate'
@@ -544,6 +556,13 @@ def run(command, store, *args):
         check((target, groups) == fresh[:2], 'source or prepared PNG changed during verification'
               if frames_root else 'source changed during verification')
         write(active,encode([version]+live[:1]))
+    if command == 'attest':
+        # Every frame and the exact canonical manifest have just passed the
+        # same checks as verify; publish one deterministic receipt, not a set.
+        images = sum(len(resource['frames']) for resource in resources)
+        write(verified, encode(dict(schema=1, check='h8-verify-1', recipe='prepared-deflate-1',
+                                    version=version, part_id=sha(manifest),
+                                    manifest_bytes=len(manifest), images=images)))
     print(version)
 
 if __name__ == '__main__':
