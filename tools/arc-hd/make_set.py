@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 ENGINE = {'min': 1, 'below': 2}  # HD_SET_READER_LEVEL is the only level these parts were checked for.
 LIMIT = 16 << 20  # of set.json and of each manifest, as in the reader
@@ -74,7 +75,7 @@ def set_bytes(parts, starter):
         check(rows, f'{part}: a part without ART')
         for path, source in rows:
             check(ART_PATH.fullmatch(path) and len(path) <= 512, f'{path}: not an ART path')
-            check(path not in arts, f'{path}: in two places of the set')
+            check(path not in arts, f"{path}: in two places of the set, {arts.get(path, {}).get('part')} and {part}")
             arts[path] = dict(path=path, part=part, source_sha256=source)
     check(parts and len({p[0] for p in parts}) == len(parts), 'expected one or more different parts')
     unknown = sorted(set(starter) - {p[0] for p in parts})
@@ -106,8 +107,11 @@ def part(store, version):
     frames = [f for r in resources for f in r['frames']]
     # The exact bytes also refuse a number of another type and any other form.
     check(text == encode(dict(expected, images=len(frames))), f'{version}: receipt has other images or another form')
-    files = {p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_symlink() or not p.is_dir()}
-    check(files == {'manifest.json', *(f['image'] for f in frames)}, f'{version}: missing or unexpected file')
+    files = {folder / name for name in ('manifest.json', *(f['image'] for f in frames))}
+    folders = {parent for path in files for parent in path.parents if folder in parent.parents}
+    present = set(folder.rglob('*'))
+    check(present == files | folders and not any(path.is_symlink() for path in present),
+          f'{version}: missing or unexpected file')
     size = len(data)
     for f in frames:
         image = read(folder / f['image'], 17 << 20)
@@ -118,16 +122,23 @@ def part(store, version):
 
 def write(dest, files):
     """A set folder holds these files and nothing else. It gets its name when they are complete."""
-    folder, making = dest / digest(files['set.json']), dest / '.making-set'
+    folder = dest / digest(files['set.json'])
     if not folder.exists():
         dest.mkdir(parents=True, exist_ok=True)
-        making.mkdir(exist_ok=True)
-        for name, data in files.items():
-            with making.joinpath(name).open('wb') as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-        making.rename(folder)
+        # A place of its own for every run: another run or an interrupted one cannot mix in.
+        with tempfile.TemporaryDirectory(prefix='.making-set-', dir=dest) as own:
+            making = Path(own, 'set')
+            making.mkdir()
+            for name, data in files.items():
+                with making.joinpath(name).open('xb') as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+            try:
+                making.rename(folder)
+            except OSError:  # another run was first; its files are compared below
+                if not folder.exists():
+                    raise
     check({p.name for p in folder.iterdir()} == set(files)
           and all(read(folder / name) == data for name, data in files.items()), f'{folder}: exists and differs')
 

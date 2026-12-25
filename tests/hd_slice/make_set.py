@@ -1,8 +1,10 @@
 """The exact bytes of a set.json, pinned. Invented names and digests, no build needed."""
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 import re
 import runpy
+import tempfile
 
 root = Path(__file__).resolve().parents[2]
 tool = runpy.run_path(str(root / 'tools/arc-hd/make_set.py'))
@@ -51,7 +53,7 @@ for starter, pin in PINS.items():
 
 refused('one or more', set_bytes, [], ())
 refused('without ART', set_bytes, [(a, 1, [])], ())
-refused('in two places', set_bytes, [*parts, (name('d'), 5, [(paths[0], name('other'))])], ())
+refused(f"in two places of the set, {owner[paths[0]]} and {name('d')}", set_bytes, [*parts, (name('d'), 5, [(paths[0], name('other'))])], ())
 refused('different parts', set_bytes, [parts[0], (c, 700, [('art/other.art', name('x'))])], ())
 refused('not an ART path', set_bytes, [(a, 1, [('art/Lamp.ART', name('x'))])], ())
 refused('not a part of this set', set_bytes, parts, (a, name('d')))
@@ -67,6 +69,39 @@ for wrong in ([], {}, dict(schema=1), dict(starter=[]), dict(schema=2, starter=[
               dict(schema=1, starter=None), dict(schema=1, starter=[], more=0)):
     refused('expected the starter list', starter_ids, encode(wrong))
 refused('there twice', starter_ids, f'{{"schema":1,"starter":["{a}"],"starter":[]}}'.encode())
+
+# Many runs into one folder: each set is whole under its own hash, and only one record of it stays.
+with tempfile.TemporaryDirectory(prefix='arcanum-make-set-') as tmp:
+    dest = Path(tmp, 'sets')
+    left = dest / '.making-set-left'
+    left.mkdir(parents=True)
+    left.joinpath('note.txt').write_text('of an interrupted run')
+
+    def run(number):
+        files = {'set.json': b'set %d' % (number % 5), 'set.receipt.json': b'list %d' % (number % 10)}
+        try:
+            tool['write'](dest, files)
+        except ValueError as exc:
+            assert 'exists and differs' in str(exc), exc
+            return number % 5, None
+        return number % 5, files['set.receipt.json']
+
+    with ThreadPoolExecutor(8) as pool:
+        done = list(pool.map(run, range(200)))
+    assert {p.name for p in dest.iterdir()} == {left.name, *(name(f'set {n}') for n in range(5))}
+    for n in range(5):
+        folder = dest / name(f'set {n}')
+        assert {p.name for p in folder.iterdir()} == {'set.json', 'set.receipt.json'}
+        assert folder.joinpath('set.json').read_bytes() == b'set %d' % n
+        kept = {record for number, record in done if number == n and record}
+        assert kept == {folder.joinpath('set.receipt.json').read_bytes()}, kept
+    # A run that fails while it writes leaves nothing.
+    try:
+        tool['write'](dest, {'set.json': b'broken', 'set.receipt.json': None})
+    except TypeError:
+        assert len(list(dest.iterdir())) == 6
+    else:
+        raise AssertionError('wrote nothing as a file')
 
 # The set claims the level of the reader in this tree, and the same limits.
 header = root.joinpath('source/first_party/tig/src/hd_set.h').read_text()

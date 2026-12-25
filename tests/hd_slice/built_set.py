@@ -125,6 +125,9 @@ with tempfile.TemporaryDirectory(prefix="arcanum-built-set-") as tmp:
     refused(tmp, "not a part of this set", stores[0], names, ["0" * 64])
     refused(tmp, "not a part of this set", stores[0], names[:1], ids)
     refused(tmp, "must ascend", stores[0], names, ids[::-1])
+    refused(tmp, "must ascend", stores[0], names, ids[:1] * 2)
+    for wrong in (ids[0].upper(), ids[0][:-1]):
+        refused(tmp, "not a Part ID", stores[0], names, [wrong])
     refused(tmp, "in two places", stores[0], names[:1] * 2)
     refused(tmp, "not attested", stores[0], ["0" * 64])
     refused(tmp, "not a version", stores[0], ["../" + names[0]])
@@ -160,6 +163,9 @@ with tempfile.TemporaryDirectory(prefix="arcanum-built-set-") as tmp:
     extra.write_text("not of the builder")
     refused(tmp, "unexpected file", stores[1], names)
     extra.unlink()
+    extra.mkdir()
+    refused(tmp, "unexpected file", stores[1], names)
+    extra.rmdir()
     assert json.loads(passed(index(stores[1], names, ids, tmp / "again"), tmp)) == report
     store, scene = tmp / "set0", install / "data"
 
