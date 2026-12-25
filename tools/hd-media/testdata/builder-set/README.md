@@ -1,9 +1,9 @@
 # A set of the real builder, for the tests of `textures.rs`
 
-Invented art only. `set.json` was written by `tools/arc-hd/make_set.py` at `4905dc22`
-from three parts that `tools/arc-hd/build.py` built and attested: two still images
-(starter) and one animation of 32 images (rest). The starter marks are for the test only.
+Invented art only: three parts that `tools/arc-hd/build.py` built and attested, two still
+images (starter) and one animation of 32 images (rest). The starter marks are for the test only.
+`set.json` was written by `tools/arc-hd/make_set.py`. The transfer files, named by a Part ID, and
+`manifest.json`, the format 1 file list, were written by `tools/arc-hd/pack_parts.py`.
 
-`manifest.json` is the format 1 file list. The files named by a Part ID are stand-ins
-for the transfer files: the part's manifest followed by its images. The packing of a
-part is not decided yet, and the helper treats these files as opaque bytes.
+Made with `python3 -B tests/hd_slice/packed_set.py BUILDER OUT`. The helper downloads the transfer
+files as opaque bytes and does not lay them out yet.

@@ -19,6 +19,7 @@ import tempfile
 
 ENGINE = {'min': 1, 'below': 2}  # HD_SET_READER_LEVEL is the only level these parts were checked for.
 LIMIT = 16 << 20  # of set.json and of each manifest, as in the reader
+IMAGE_LIMIT = 17 << 20  # as in the builder
 HEX64 = re.compile('[0-9a-f]{64}')
 ART_PATH = re.compile(r'art/([a-z0-9_-]+/)*[a-z0-9_.-]+\.art')  # as in the planner
 
@@ -69,9 +70,12 @@ def starter_ids(data):
 
 
 def set_bytes(parts, starter):
-    """The one form of a set. Each part is (Part ID, manifest size, [(ART path, source SHA-256)])."""
+    """The one form of a set. Each part is (Part ID, manifest size, files, bytes, [(ART path, source SHA-256)]).
+
+    `files` and `bytes` describe the folder of a part, its manifest.json included.
+    """
     arts = {}
-    for part, _, rows in parts:
+    for part, _, _, _, rows in parts:
         check(rows, f'{part}: a part without ART')
         for path, source in rows:
             check(ART_PATH.fullmatch(path) and len(path) <= 512, f'{path}: not an ART path')
@@ -82,42 +86,62 @@ def set_bytes(parts, starter):
     check(not unknown, f'starter list: {unknown[:1]} is not a part of this set')
     # Paths and IDs are ASCII, so this is byte order.
     data = encode(dict(schema=1, engine=ENGINE, arts=[arts[path] for path in sorted(arts)],
-                       parts=[dict(id=part, manifest_bytes=size, starter=part in starter)
-                              for part, size, _ in sorted(parts)])) + b'\n'
+                       parts=[dict(id=part, manifest_bytes=size, files=files, bytes=total, starter=part in starter)
+                              for part, size, files, total, _ in sorted(parts)])) + b'\n'
     check(len(data) <= LIMIT, 'set.json exceeds 16 MiB')
     return data
 
 
-def part(store, version):
-    """Reads one version whole and compares it with its receipt. Returns its row of the set and its size."""
+def outside(dest, store):
+    # By identity: a disk may take another spelling of a name for the same folder.
+    return not any(p.exists() and p.samefile(store) for p in (dest, *dest.parents))
+
+
+def attested(store, version):
+    """Compares one version with its receipt: all but the bytes of its images. Returns its folder, manifest and resources."""
     check(type(version) is str and HEX64.fullmatch(version), f'{version}: not a version')
     folder, receipt = store / version, store / f'{version}.verified.json'
     check(receipt.is_symlink() or receipt.exists(), f'{version}: not attested')
     text = read(receipt)
-    attested = load(text, receipt)
+    row = load(text, receipt)
     check(not folder.is_symlink() and folder.is_dir(), f'{folder}: missing or not a folder')
     data = read(folder / 'manifest.json')
     # Compared before the manifest is parsed: only checked bytes are worth reading.
     expected = dict(schema=1, check='h8-verify-1', recipe='prepared-deflate-1', version=version,
                     part_id=digest(data), manifest_bytes=len(data))
-    check(type(attested) is dict and set(attested) == {*expected, 'images'}, f'{version}: receipt has other members')
+    check(type(row) is dict and set(row) == {*expected, 'images'}, f'{version}: receipt has other members')
     for key, value in expected.items():
-        check(attested[key] == value, f'{version}: receipt has another {key}')
+        check(row[key] == value, f'{version}: receipt has another {key}')
     resources = json.loads(data)['resources']
-    frames = [f for r in resources for f in r['frames']]
+    names = [f['image'] for r in resources for f in r['frames']]
     # The exact bytes also refuse a number of another type and any other form.
-    check(text == encode(dict(expected, images=len(frames))), f'{version}: receipt has other images or another form')
-    files = {folder / name for name in ('manifest.json', *(f['image'] for f in frames))}
+    check(text == encode(dict(expected, images=len(names))), f'{version}: receipt has other images or another form')
+    files = {folder / name for name in ('manifest.json', *names)}
+    check(len(files) == len(names) + 1, f'{version}: an image is named twice')
     folders = {parent for path in files for parent in path.parents if folder in parent.parents}
     present = set(folder.rglob('*'))
     check(present == files | folders and not any(path.is_symlink() for path in present),
           f'{version}: missing or unexpected file')
-    size = len(data)
-    for f in frames:
-        image = read(folder / f['image'], 17 << 20)
-        check(digest(image) == f['image_sha256'], f"{version}/{f['image']}: changed image")
-        size += len(image)
-    return (digest(data), len(data), [(r['art_path'], r['source_sha256']) for r in resources]), size
+    return folder, data, resources
+
+
+def images(folder, resources):
+    """The bytes of each image, compared with the manifest, in its order."""
+    for f in (f for r in resources for f in r['frames']):
+        image = read(folder / f['image'], IMAGE_LIMIT)
+        check(digest(image) == f['image_sha256'], f"{folder.name}/{f['image']}: changed image")
+        yield image
+
+
+def part_row(data, resources, sizes):
+    """One part for set_bytes, from its manifest and the sizes of its images."""
+    return (digest(data), len(data), 1 + len(sizes), len(data) + sum(sizes),
+            [(r['art_path'], r['source_sha256']) for r in resources])
+
+
+def part(store, version):
+    folder, data, resources = attested(store, version)
+    return part_row(data, resources, [len(image) for image in images(folder, resources)])
 
 
 def write(dest, files):
@@ -149,17 +173,16 @@ def main():
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
     store, dest = args.store.resolve(strict=True), args.dest.resolve()
-    check(not dest.is_relative_to(store), 'DEST must be outside STORE')
+    check(outside(dest, store), 'DEST must be outside STORE')
     check(read(store / '.arc-hd-store', 0) == b'', 'not a private store')
     marks = read(args.starter)
     starter = set(starter_ids(marks))
     versions = load(read(args.versions), args.versions)
     check(type(versions) is list, 'expected a JSON list of versions')
-    made = [part(store, version) for version in versions]
-    parts = [row for row, _ in made]
+    parts = [part(store, version) for version in versions]
     data = set_bytes(parts, starter)
-    record = dict(schema=1, set=digest(data), set_bytes=len(data), parts=len(parts), arts=sum(len(p[2]) for p in parts),
-                  starter_parts=len(starter), starter_bytes=sum(size for row, size in made if row[0] in starter),
+    record = dict(schema=1, set=digest(data), set_bytes=len(data), parts=len(parts), arts=sum(len(rows) for *_, rows in parts),
+                  starter_parts=len(starter), starter_bytes=sum(total for part, _, _, total, _ in parts if part in starter),
                   starter_list_sha256=digest(marks))
     write(dest, {'set.json': data, 'set.receipt.json': encode(record)})
     print(json.dumps(record))

@@ -31,33 +31,34 @@ assert (len(t1), sha256(t1).hexdigest()) == (291, '33b42f42264818cce00e41f3f241b
 
 # '-' < '.' < '/' < '0' < '_' < 'a': byte order, not the order of folders.
 paths = ['art/lamp-post.art', 'art/lamp.art', 'art/lamp/post.art', 'art/lamp0.art', 'art/lamp_post.art', 'art/lampa.art']
-parts = [(c, 700, [(p, name(p)) for p in paths[::2]]), (a, 1, [(paths[3], name(paths[3]))]),
-         (b, 16 << 20, [(p, name(p)) for p in (paths[5], paths[1])])]
-owner = {p: part for part, _, rows in parts for p, _ in rows}
+parts = [(c, 700, 2, 1701, [(p, name(p)) for p in paths[::2]]), (a, 1, 4097, 9000000000, [(paths[3], name(paths[3]))]),
+         (b, 16 << 20, 3, (16 << 20) + 5, [(p, name(p)) for p in (paths[5], paths[1])])]
+owner = {p: part for part, *_, rows in parts for p, _ in rows}
 
 
 def expected(*starter):
-    sizes = ((a, 1), (b, 16777216), (c, 700))
+    sizes = ((a, 9000000000, 4097, 1), (b, 16777221, 3, 16777216), (c, 1701, 2, 700))
     return ('{"arts":[' + ','.join(f'{{"part":"{owner[p]}","path":"{p}","source_sha256":"{name(p)}"}}' for p in paths)
             + '],"engine":{"below":2,"min":1},"parts":['
-            + ','.join(f'{{"id":"{i}","manifest_bytes":{n},"starter":{"true" if i in starter else "false"}}}' for i, n in sizes)
+            + ','.join(f'{{"bytes":{total},"files":{files},"id":"{i}","manifest_bytes":{n},"starter":{"true" if i in starter else "false"}}}'
+                       for i, total, files, n in sizes)
             + '],"schema":1}\n').encode()
 
 
 assert a < b < c
-PINS = {(a, b): '1c51c977a47eb6e9c9946fcf43ef1f2b513d6e4d72ad4bfe157365d2e9d709bd', (): 'd907f29b6c905772ba5ed6735de173252861ff41b23583ef968de01be14fcd28'}
+PINS = {(a, b): '539ed65f1aca12c30a6b8d86d060a85cec43249d104a10e580b06f11e89116bc', (): '4f58827a5d05fb22fe7529a60d5d0ccf0a50ee9ffe806e4f30d07f474ca652d0'}
 for starter, pin in PINS.items():
     data = set_bytes(parts, starter)
     assert data == expected(*starter) and set_bytes(parts[::-1], starter) == data
     assert sha256(data).hexdigest() == pin, sha256(data).hexdigest()
 
 refused('one or more', set_bytes, [], ())
-refused('without ART', set_bytes, [(a, 1, [])], ())
-refused(f"in two places of the set, {owner[paths[0]]} and {name('d')}", set_bytes, [*parts, (name('d'), 5, [(paths[0], name('other'))])], ())
-refused('different parts', set_bytes, [parts[0], (c, 700, [('art/other.art', name('x'))])], ())
-refused('not an ART path', set_bytes, [(a, 1, [('art/Lamp.ART', name('x'))])], ())
+refused('without ART', set_bytes, [(a, 1, 2, 3, [])], ())
+refused(f"in two places of the set, {owner[paths[0]]} and {name('d')}", set_bytes, [*parts, (name('d'), 5, 2, 6, [(paths[0], name('other'))])], ())
+refused('different parts', set_bytes, [parts[0], (c, 700, 2, 1701, [('art/other.art', name('x'))])], ())
+refused('not an ART path', set_bytes, [(a, 1, 2, 3, [('art/Lamp.ART', name('x'))])], ())
 long = [(f'art/{n:05}' + 'x' * 490 + '.art', name(str(n))) for n in range(30000)]
-refused('exceeds 16 MiB', set_bytes, [(a, 1, long)], ())
+refused('exceeds 16 MiB', set_bytes, [(a, 1, 2, 3, long)], ())
 refused('not a part of this set', set_bytes, parts, (a, name('d')))
 
 # The starter list: taken as it is or refused.

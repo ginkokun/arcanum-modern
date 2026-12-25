@@ -90,6 +90,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-built-set-") as tmp:
     folder = tmp / "set0" / report["set"]
     text, marks = folder.joinpath("set.json").read_bytes(), tmp.joinpath("set0-starter.json").read_bytes()
     weight = {i: sum(p.stat().st_size for p in tmp.joinpath("set0/parts", i).rglob("*") if p.is_file()) for i in ids}
+    count = {entries[STATIC][0]: 2, entries[ART][0]: 33}
     assert report == dict(schema=1, set=sha256(text).hexdigest(), set_bytes=len(text), parts=2, arts=2, starter_parts=2,
                           starter_bytes=sum(weight.values()), starter_list_sha256=sha256(marks).hexdigest())
     assert {p.name for p in folder.iterdir()} == {"set.json", "set.receipt.json"}
@@ -99,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-built-set-") as tmp:
         sizes = {name: size for name, size, _ in entries.values()}
         return dict(
             schema=1, engine=dict(min=1, below=2),
-            parts=[dict(id=i, starter=i in starter, manifest_bytes=sizes[i]) for i in ids],
+            parts=[dict(id=i, starter=i in starter, manifest_bytes=sizes[i], files=count[i], bytes=weight[i]) for i in ids],
             arts=[dict(path=a, part=entries[a][0], source_sha256=sha256((install / "data" / a).read_bytes()).hexdigest())
                   for a in sorted((STATIC, ART))])
 
@@ -132,6 +133,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-built-set-") as tmp:
     refused(tmp, "not attested", stores[0], ["0" * 64])
     refused(tmp, "not a version", stores[0], ["../" + names[0]])
     refused(tmp, "one or more", stores[0], [])
+    refused(tmp, "expected a JSON list", stores[0], {names[0]: 1})
 
     # A receipt counts for its own version, its own manifest and the one check it names.
     receipts = [stores[1] / f"{name}.verified.json" for name in names]
@@ -174,6 +176,14 @@ with tempfile.TemporaryDirectory(prefix="arcanum-built-set-") as tmp:
     assert result.returncode == 1 and "unexpected file" in result.stderr and not (tmp / "refused").exists(), result
     linked.unlink()
     kept.rename(linked)
+    away = tmp / "away"
+    versions[1][0].rename(away)
+    refused(tmp, "missing or not a folder", stores[1], names)
+    versions[1][0].symlink_to(away)
+    result = command(index(stores[1], names, ids, tmp / "refused"), tmp)
+    assert result.returncode == 1 and "missing or not a folder" in result.stderr and not (tmp / "refused").exists(), result
+    versions[1][0].unlink()
+    away.rename(versions[1][0])
     # Only a store of the builder, and never a result inside it.
     marker = stores[1] / ".arc-hd-store"
     marker.unlink()

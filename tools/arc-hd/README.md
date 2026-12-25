@@ -170,6 +170,39 @@ STORE is only read, no part is copied and nothing is activated or published. An
 ART path in two parts is refused. To test the form, run
 `python3 -B tests/hd_slice/make_set.py`.
 
+`files` and `bytes` of a part describe its folder, `manifest.json` included. An
+installer reads them before it downloads anything. The game ignores them.
+
+### Transfer files of a set
+
+```sh
+python3 tools/arc-hd/pack_parts.py "$STORE" versions.json "$DEST/$SET/set.json" "$PACKED"
+```
+
+PACKED is a new folder outside STORE. It gets one file per part, named by the
+Part ID, `set.json` unchanged, and `manifest.json`: the format 1 list of these
+files with their sizes and SHA-256. A publishing tool checks the files against
+this list and never writes another. The same input gives the same bytes.
+
+A transfer file is, without compression or padding:
+
+| Bytes | Content |
+|---|---|
+| 8 | `ARCPART1`: the mark, whose last character is the version of the form |
+| `manifest_bytes` of the part in `set.json` | `manifest.json` |
+| 4 for each image | its size, unsigned, little-endian |
+| the rest | the images |
+
+Images follow `resources[]` and in each its `frames[]`. There is no count and no
+name outside the manifest. The size of the file is therefore
+`8 + 4 * (files - 1) + bytes`. The form may still change until the first
+publication, under another version.
+
+The tool checks each receipt and each image again. It refuses a set that
+`make_set.py` would not write for exactly these versions, and an image path that
+Windows cannot hold (`nul.png`). PACKED appears only when it is complete. Nothing is
+signed, uploaded or activated.
+
 ### ART Editor bridge (build tree only)
 
 For one witnessed, locally owned static item (one stored rotation, one frame,

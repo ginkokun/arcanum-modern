@@ -208,6 +208,7 @@ jobs:
         run: |
           python3 -B tests/hd_slice/built_set.py build/linux-x64/first_party/tig/check-hd-read build/linux-x64/first_party/tig/check-hd-group \
             build/source-plan/arc-hd.py build/linux-x64/first_party/tig/check-hd-manifest tools/arc-hd/plan_prepared_shards.py
+          python3 -B tests/hd_slice/packed_set.py build/source-plan/arc-hd.py
       - name: Verify authored oversized prepared singleton and resident pressure
         run: |
           python3 -B tests/hd_slice/prepared_shards.py
