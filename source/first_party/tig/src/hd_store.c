@@ -10,6 +10,8 @@
 #include <unistd.h>
 
 #define SEEN 0x80 /* a mark of the running listing, not a state */
+#define HELD 0x40 /* a shortage since the last successful listing */
+#define STATE 0x0f
 
 typedef struct {
     bool manifest, set;
@@ -102,14 +104,52 @@ HdReadResult hd_store_list(HdStore* store)
     for (uint32_t i = 0; i < store->set->part_count; ++i) {
         bool seen = store->parts[i] & SEEN;
         store->parts[i] &= (uint8_t)~SEEN;
-        if (seen && result == HD_READ_OK && store->parts[i] == HD_PART_PENDING) store->parts[i] = HD_PART_READY;
+        if (result != HD_READ_OK) continue;
+        store->parts[i] &= (uint8_t)~HELD;
+        if (seen && store->parts[i] == HD_PART_PENDING) store->parts[i] = HD_PART_READY;
     }
     return result;
 }
 
 HdPartState hd_store_part(const HdStore* store, uint32_t part)
 {
-    return (HdPartState)store->parts[part];
+    return (HdPartState)(store->parts[part] & STATE);
+}
+
+void hd_store_hold(HdStore* store, uint32_t part)
+{
+    store->parts[part] |= HELD;
+}
+
+bool hd_store_held(const HdStore* store, uint32_t part)
+{
+    return store->parts[part] & HELD;
+}
+
+/* No write, no sync: a marker lost in a power cut comes back at the next start,
+ * because the part is still damaged. */
+static bool leave_marker(int root, const char* id)
+{
+    char name[80];
+    int folder;
+    snprintf(name, sizeof(name), "%s.quarantine", id);
+    if (hd_open_folder_beneath(&folder, root, "reports") != HD_READ_OK) return false;
+    int fd = openat(folder, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    bool left = fd >= 0 || errno == EEXIST;
+    if (fd >= 0) close(fd);
+    close(folder);
+    return left;
+}
+
+void hd_store_quarantine(HdStore* store, uint32_t part)
+{
+    if (hd_store_part(store, part) == HD_PART_QUARANTINED) return;
+    store->parts[part] = HD_PART_QUARANTINED;
+    ++store->quarantined;
+    char id[65];
+    hd_digest_text(id, store->set->parts[part].id);
+    bool left = leave_marker(store->root_fd, id);
+    fprintf(stderr, "HD: part %s quarantined until restart (%s)\n", id, left ? "marker left" : "no marker");
 }
 
 unsigned hd_store_leases(const HdStore* store)

@@ -172,8 +172,15 @@ static HdPartSlot* make_room(HdStore* store, size_t bytes)
     }
 }
 
-static HdPartResult failed(HdReadResult result)
+void hd_part_report(HdStore* store, uint32_t part, HdReadResult result)
 {
+    if (result == HD_READ_SHORTAGE) hd_store_hold(store, part);
+    if (result == HD_READ_DAMAGE) hd_store_quarantine(store, part);
+}
+
+static HdPartResult failed(HdStore* store, uint32_t part, HdReadResult result)
+{
+    hd_part_report(store, part, result);
     return result == HD_READ_SHORTAGE ? HD_PART_SHORTAGE : HD_PART_DAMAGE;
 }
 
@@ -183,12 +190,12 @@ static HdPartResult open_part(HdStore* store, uint32_t part, HdPartSlot** out)
     hd_digest_text(path + 6, store->set->parts[part].id);
     int folder;
     HdReadResult result = hd_open_folder_beneath(&folder, store->root_fd, path);
-    if (result != HD_READ_OK) return failed(result);
+    if (result != HD_READ_OK) return failed(store, part, result);
     HdPartTable* table = NULL;
     result = read_table(&table, store->set, part, folder);
     if (result != HD_READ_OK) {
         close(folder);
-        return failed(result);
+        return failed(store, part, result);
     }
     HdPartSlot* slot = make_room(store, table->bytes);
     if (!slot) {
@@ -205,7 +212,10 @@ static HdPartResult open_part(HdStore* store, uint32_t part, HdPartSlot** out)
 HdPartResult hd_part_lease(HdStore* store, uint32_t part, HdPartLease* out)
 {
     *out = (HdPartLease) { .folder = -1 };
-    if (hd_store_part(store, part) != HD_PART_READY) return HD_PART_NOT_SHOWN;
+    HdPartState state = hd_store_part(store, part);
+    if (state == HD_PART_QUARANTINED) return HD_PART_DAMAGE;
+    if (state != HD_PART_READY) return HD_PART_NOT_SHOWN;
+    if (hd_store_held(store, part)) return HD_PART_SHORTAGE;
     HdPartSlot* slot = find(store, part);
     if (!slot) {
         HdPartResult result = open_part(store, part, &slot);
@@ -219,7 +229,8 @@ HdPartResult hd_part_lease(HdStore* store, uint32_t part, HdPartLease* out)
 
 void hd_part_return(HdStore* store, uint32_t part)
 {
-    --find(store, part)->leases; /* a leased table is never closed */
+    HdPartSlot* slot = find(store, part); /* a leased table is never closed */
+    if (!--slot->leases && hd_store_part(store, part) == HD_PART_QUARANTINED) close_slot(store, slot);
 }
 
 const HdPartArt* hd_part_art(const HdPartTable* table, uint32_t row)

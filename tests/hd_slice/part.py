@@ -1,141 +1,11 @@
 """Lazy part tables of a set, and drawing from them. Synthetic ART and PNG only."""
 from hashlib import sha256
-import json
-import os
 from pathlib import Path
 import shutil
-import struct
 import subprocess
-import sys
 import tempfile
-import zlib
 
-reader, painter = (str(Path(p).resolve()) for p in sys.argv[1:3])
-W, H = 3, 4
-
-
-def art(n, count=1):
-    header = [1, 12, 8, 1, 1, 0, 0, count if count > 1 else -1, count] + [0] * 8 + [W * H] * 8 + [0] * 8
-    colours = struct.pack("<I", 0x884422 + n) * 256 + struct.pack("<I", 0x226688 + n) * 256
-    return struct.pack("<33i", *header) + colours + struct.pack("<7i", W, H, W * H, -1, 1, -2, 1) * count + bytes([2]) * (W * H * count)
-
-
-def png(n, palette, frame):
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-    rows = b"".join(b"\0" + bytes((n, palette * 100 + frame, y, 255)) * (2 * W) for y in range(2 * H))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", 2 * W, 2 * H, 8, 6, 0, 0, 0))
-            + chunk(b"sRGB", b"\0") + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
-
-
-def resource(folder, n, palettes=(0, 1), source=None, count=1):
-    frames = []
-    for palette in palettes:
-        for frame in range(count):
-            name, data = f"images/{n}_{palette}_{frame}.png", png(n, palette, frame)
-            folder.joinpath("images").mkdir(parents=True, exist_ok=True)
-            folder.joinpath(name).write_bytes(data)
-            frames.append(dict(rotation=0, frame=frame, palette=palette, logical_size=[W, H], anchor=[-1, 1], offset=[-2, 1],
-                               image=name, image_sha256=sha256(data).hexdigest()))
-    return dict(art_path=f"art/part{n}.art", source_sha256=sha256(source or art(n, count)).hexdigest(), scale=2, rotations=1,
-                frames_per_rotation=count, fps=12, action_frame=count if count > 1 else -1, frames=frames)
-
-
-def manifest(resources):
-    return json.dumps(dict(schema_version=1, pack_id="z", pack_version="0.0.1", pixel_format="rgba8-srgb-straight",
-                           resources=resources)).encode()
-
-
-class Store:
-    """Each part is a list of ART numbers. Keeps the manifests as Python objects."""
-
-    def __init__(self, root, parts, change=lambda number, rows: rows, declare=lambda rows: rows, pad=lambda number: 0, more=0, **options):
-        self.root, self.docs = root, {}
-        made = []
-        for number, arts in enumerate(parts):
-            folder = root / "making"
-            rows = change(number, [resource(folder, n, **options) for n in arts])
-            text = manifest(rows)
-            text += b" " * max(0, pad(number) - len(text))
-            folder.joinpath("manifest.json").write_bytes(text)
-            name = sha256(text).hexdigest()
-            root.joinpath("parts").mkdir(exist_ok=True)
-            folder.rename(root / "parts" / name)
-            self.docs[name] = rows
-            made.append((name, len(text) + more, declare(rows)))
-        self.ids = sorted(self.docs)
-        index = json.dumps(dict(
-            schema=1, engine=dict(min=1, below=2),
-            parts=[dict(id=i, starter=True, manifest_bytes=size) for i, size, _ in sorted(made)],
-            arts=sorted((dict(path=r["art_path"], part=i, source_sha256=r["source_sha256"]) for i, _, rows in made for r in rows),
-                        key=lambda r: r["path"]))).encode()
-        version = sha256(index).hexdigest()
-        root.joinpath(version).mkdir()
-        root.joinpath(version, "set.json").write_bytes(index)
-        root.joinpath("active").write_text(json.dumps([version]))
-
-    def of(self, n):
-        """The part of an ART: its number in the index and its folder."""
-        name = next(i for i, rows in self.docs.items() if any(r["art_path"] == f"art/part{n}.art" for r in rows))
-        return self.ids.index(name), self.root / "parts" / name
-
-
-class Run:
-    def __init__(self, *command, **more):
-        self.p = subprocess.Popen([str(c) for c in command], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, **more)
-
-    def __call__(self, *command):
-        self.p.stdin.write(" ".join(map(str, command)) + "\n")
-        self.p.stdin.flush()
-        line = self.p.stdout.readline().rstrip("\n")
-        assert line, (command, self.p.communicate())
-        return line
-
-    def end(self):
-        out, err = self.p.communicate()
-        assert (self.p.returncode, out) == (0, ""), (self.p.returncode, out, err)
-        return [line for line in err.splitlines() if line.startswith("HD:")]
-
-
-class Table(Run):
-    """Answers of the table probe: result, open tables, their bytes, leases, calls to the system."""
-
-    def __init__(self, store, *budget):
-        super().__init__(reader, "--parts", store.root, *budget)
-
-    def __call__(self, *command):
-        head, tail = super().__call__(*command).split(" | ")
-        words = tail.split()
-        return (head, *map(int, words[1::2]))
-
-
-class Paint(Run):
-    """Answers of the drawing probe: picture, failure flag, open parts, leases, hashes."""
-
-    def __init__(self, work, store="", v1=""):
-        super().__init__(painter, "parts", store and store.root, v1, cwd=work,
-                         env=dict(os.environ, ARC_HD_STATIC="1", ARC_HD_ACTOR="1"))
-
-    def __call__(self, *command):
-        words = super().__call__(*command).split()
-        at = words.index("failed")
-        failed, opened, leases, hashes = map(int, words[at + 1::2])
-        # No lease outlives a call, except the one a test holds itself.
-        assert leases == self.held, words
-        return " ".join(words[:at]), failed, opened, hashes
-
-    held = 0
-
-
-HEADER, ART, FRAME = 40, 24, 60  # 64-bit sizes; every table is charged exactly
-
-
-def size_of(rows):
-    frames = [f for r in rows for f in r["frames"]]
-    return HEADER + ART * len(rows) + FRAME * len(frames) + sum(len(f["image"]) + 1 for f in frames)
-
+from part_store import Paint, Store, Table, art, manifest, png, quarantined, reader, resource, size_of
 
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
@@ -221,8 +91,9 @@ with tempfile.TemporaryDirectory() as tmp:
         run("load")
         edit(folder)
         assert run("use", at)[:4] == ("damage", 0, 0, 0)
+        assert run("use", at) == ("damage", 0, 0, 0, 0)  # and nothing is read again
         assert run("use", 1 - at)[:2] == ("open", 1)
-        assert run.end() == []
+        assert run.end() == [quarantined(store, at)]
 
     def edited(edit):
         damaged(Store(place(), [[0, 1], [2]]), edit)
@@ -277,7 +148,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # Every failing call under every errno, and every failed allocation.
     small = Store(place(), [[0, 1], [2]])
     p = subprocess.run([reader, "--part-faults", small.root], text=True, capture_output=True)
-    assert p.returncode == 0 and not p.stderr, p
+    assert p.returncode == 0, p
+    assert set(p.stderr.splitlines()) == {quarantined(small, 0), quarantined(small, 1)}, p.stderr
     label, kinds = p.stdout.rstrip().split(": ")
     assert kinds == "open openat openat2 fdopendir readdir fstat fdopen fread fgetc", p.stdout
     calls, blocks = map(int, label.split()[2::2])
@@ -377,6 +249,34 @@ with tempfile.TemporaryDirectory() as tmp:
         folder.joinpath(f"no-{file}").rename(folder / file)
     assert len(run.end()) == 1
 
+    # The log and an action's decision name a row, not a table: they hold when the table closes and opens again.
+    store = Store(place(), [[0], [1], [2]], palettes=(0,))
+    run = Paint(work, store)
+    run("load"), run("configure"), run("budget", max(size_of(rows) for rows in store.docs.values()))
+    assert run("draw", 0, 1)[:3] == ("original", 0, 1) and run("act", 7, 1)[:3] == ("original", 0, 1)
+    for n in (1, 0, 2, 1, 0):
+        assert run("draw", n, 0)[1:3] == (0, 1)
+        run("flush")
+        assert run("draw", 0, 1)[:3] == ("original", 0, 1)
+        assert run("act", 7, 1)[:3] == ("original", 0, 1) and run("draw", 0, 1)[3] == 0
+    log = run.end()
+    assert log == [f"HD: original for art/part{n}.art palette 1 (no complete sequence)" for n in (0, 2)], log
+
+    # After a listing a part that had not arrived may have another reason, and the log names it.
+    store = Store(place(), [[0], [1]])
+    at, folder = store.of(0)
+    folder.joinpath("manifest.json").write_bytes(b"{}")
+    folder.rename(store.root / "coming")
+    run = Paint(work, store)
+    run("load"), run("configure")
+    assert run("draw", 0, 0)[:2] == run("draw", 0, 0)[:2] == ("original", 0)
+    store.root.joinpath("coming").rename(folder)
+    run("load")
+    assert run("draw", 0, 0)[:2] == run("draw", 0, 0)[:2] == ("original", 0)
+    log = run.end()
+    assert log == ["HD: original for art/part0.art palette 0 (part_pending)", quarantined(store, at),
+                   "HD: original for art/part0.art palette 0 (part_quarantined)"], log
+
     # Damage stays with its part: the rest is HD, and HD as a whole has not failed.
     for spoil, reads in ((lambda f: f.joinpath("manifest.json").write_bytes(b"{}"), 1),
                          (lambda f: f.joinpath("images/0_0_0.png").write_bytes(png(0, 1, 0)), 3),
@@ -387,7 +287,7 @@ with tempfile.TemporaryDirectory() as tmp:
         run("load"), run("configure")
         assert run("draw", 0, 0)[:2] == ("original", 0) and run("draw", 0, 0)[3] == 0  # not read again
         assert run("draw", 2, 0)[:2] == (pictures[2, 0], 0)
-        assert run.end() == ["HD: original for art/part0.art palette 0 (part_damaged)"]
+        assert run.end() == [quarantined(store, store.of(0)[0]), "HD: original for art/part0.art palette 0 (part_quarantined)"]
 
     # A shortage teaches nothing: no failure, and another try only after the next listing.
     for closed in (False, True):  # the image alone, or the manifest first
@@ -442,6 +342,9 @@ with tempfile.TemporaryDirectory() as tmp:
     run.held = 0
     run("drop", store.of(2)[0])
     assert run("draw", 0, 0)[0] == "original"
+    store.root.joinpath("parts").rename(store.root / "away")
+    assert run("load")[0] == "unlisted" and run("draw", 0, 0)[0] == "original"
+    store.root.joinpath("away").rename(store.root / "parts")
     run("load")
     assert run("draw", 0, 0)[:3] == (pictures[0, 0], 0, 1)
     assert run.end() == ["HD: original for art/part0.art palette 0 (metadata_budget)"]
@@ -465,6 +368,6 @@ with tempfile.TemporaryDirectory() as tmp:
             assert run("draw", 0, palette)[:2] == (pictures[0, palette], 0)
         assert run("draw", 1, 0)[:2] == ("original", 0)
         assert all(run("draw", 0, palette)[3] == 0 for palette in loaded)
-        assert run.end() == ["HD: original for art/part1.art palette 0 (part_damaged)"], loaded
+        assert run.end() == [quarantined(store, store.of(1)[0]), "HD: original for art/part1.art palette 0 (part_quarantined)"], loaded
 
 print(f"PASS: HD parts, {calls} failed calls and {blocks} failed allocations; one parse takes {scratch:.1f} times a 16 MiB manifest")

@@ -27,6 +27,7 @@ static struct {
 } misses[1024];
 static size_t miss_count;
 static bool miss_log_full;
+static uint32_t miss_round; /* a set may give another reason after a listing */
 
 static bool declared_source(const char* path, const char* sha)
 {
@@ -84,6 +85,11 @@ static void sequence_original(const char* path, int palette, const char* reason)
     if (palette < 0 || palette >= 4) return;
     uint32_t resource = resource_id(path);
     if (!resource) return;
+    if (miss_round != hd_source_round()) {
+        miss_round = hd_source_round();
+        miss_count = 0;
+        miss_log_full = false;
+    }
     for (size_t i = 0; i < miss_count; ++i) {
         if (misses[i].resource != resource) continue;
         if (misses[i].palettes & (1u << palette)) return;
@@ -174,6 +180,14 @@ typedef struct {
 } OriginalAction;
 static OriginalAction originals[256];
 static bool originals_full;
+
+/* No picture of a quarantined part is given out again, whoever still holds it. */
+static bool quarantined(const HdSource* source)
+{
+    if (!cfg.store || !cfg.store->quarantined || source->epoch != epoch) return false;
+    uint32_t row = hd_set_row(cfg.store->set, source->path);
+    return row && hd_store_part(cfg.store, cfg.store->set->arts[row - 1].part) == HD_PART_QUARANTINED;
+}
 
 static bool source_key(const char* winner, char path[TIG_MAX_PATH])
 {
@@ -370,6 +384,17 @@ static void group_forget(HdSource* source, int palette)
     hd_group_release(group);
 }
 
+/* Loaded groups of a quarantined part go at once. A pinned one goes with its
+ * last pin, in hd_group_release. */
+static void drop_quarantined(void)
+{
+    for (HdGroup* group = oldest; group;) {
+        HdGroup* next = group->newer;
+        if (group->refs == 1 && quarantined(group->owner)) group_forget(group->owner, group->palette);
+        group = next;
+    }
+}
+
 const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int d, int f) {
     if (!selected) return NULL;
     if (selected->palette != p || !same_art(selected->source,path,stamp)) {
@@ -507,7 +532,7 @@ typedef enum {
     MISS_DAMAGE,
 } Miss;
 static const char* const miss_reasons[] = { "no complete sequence", "sequence resident budget", "part_pending", "part_io",
-    "metadata_budget", "part_damaged" };
+    "metadata_budget", "part_quarantined" };
 
 /* The entry of one path in a v1 root or in a leased part. */
 typedef struct {
@@ -521,7 +546,20 @@ static bool row_open(Row* out, size_t candidate, const char* path, const char* s
 static void row_close(const Row* row);
 static size_t group_charge(const Row* row, const HdShape* shape, int palette);
 static HdReadResult group_valid_pngs(const Row* row, int palette);
-static Miss read_miss(HdReadResult result);
+static Miss read_miss(const Row* row, HdReadResult result);
+
+/* MISS_SEQUENCE if the part may be opened. */
+static Miss part_miss(uint32_t part)
+{
+    switch (hd_store_part(cfg.store, part)) {
+    case HD_PART_PENDING:
+        return MISS_PENDING;
+    case HD_PART_QUARANTINED:
+        return MISS_DAMAGE;
+    default:
+        return hd_store_held(cfg.store, part) ? MISS_SHORTAGE : MISS_SEQUENCE;
+    }
+}
 
 HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette, size_t* wait_bytes)
 {
@@ -553,14 +591,14 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
         tig_file_fclose(stream);
         return NULL;
     }
-    /* Nothing to read yet, neither the source nor the part. */
-    if (cfg.store && hd_store_part(cfg.store, cfg.store->set->arts[row - 1].part) != HD_PART_READY) {
+    /* Nothing to read, neither the source nor the part. */
+    Miss miss = cfg.store ? part_miss(cfg.store->set->arts[row - 1].part) : MISS_SEQUENCE;
+    if (miss != MISS_SEQUENCE) {
         tig_file_fclose(stream);
-        sequence_original(path, palette, miss_reasons[MISS_PENDING]);
+        sequence_original(path, palette, miss_reasons[miss]);
         return NULL;
     }
     HdStamp current;
-    Miss miss = MISS_SEQUENCE;
     int n = tig_file_filelength(stream);
     uint8_t *bytes = NULL;
     HdSource *s = NULL;
@@ -620,9 +658,9 @@ HdSource* hd_source_prepare(const char* winner, const HdStamp stamp, int palette
             Row resource;
             if (!row_open(&resource, i, path, sha, &same, &miss)) continue;
             HdReadResult result = group_valid_pngs(&resource, palette);
-            row_close(&resource);
             verified = result == HD_READ_OK;
-            if (!verified) miss = read_miss(result);
+            if (!verified) miss = read_miss(&resource, result);
+            row_close(&resource);
         }
         if (!verified) goto source_budget;
         s = calloc(1, charge);
@@ -669,7 +707,12 @@ done:
 }
 
 void hd_group_release(HdGroup *g) {
-    if (!g || --g->refs) return;
+    if (!g) return;
+    if (--g->refs) {
+        /* Only the source holds it now, and nobody may ask for it again. */
+        if (g->refs == 1 && g->owner && quarantined(g->owner)) group_forget(g->owner, g->palette);
+        return;
+    }
     for (int i = 0; i < g->rot * g->count; ++i) free(g->images[i].rgba);
     cfg.used -= g->charge;
     free(g);
@@ -809,9 +852,12 @@ static HdReadResult frame_read(const Row* row, const Frame* f, HdImage* out)
     return image_read(row->folder, f->image, f->sha, out, cfg.stage, cfg.axis);
 }
 
-static Miss read_miss(HdReadResult result)
+/* A set part answers for what reading it came to; a v1 root has no such state. */
+static Miss read_miss(const Row* row, HdReadResult result)
 {
     if (!cfg.store) return MISS_SEQUENCE;
+    hd_part_report(cfg.store, row->part, result);
+    if (result == HD_READ_DAMAGE) drop_quarantined();
     return result == HD_READ_SHORTAGE ? MISS_SHORTAGE : MISS_DAMAGE;
 }
 
@@ -824,6 +870,7 @@ static bool row_open(Row* out, size_t candidate, const char* path, const char* s
         uint32_t part = cfg.store->set->arts[number - 1].part;
         HdPartLease lease;
         HdPartResult result = hd_part_lease(cfg.store, part, &lease);
+        if (result == HD_PART_DAMAGE) drop_quarantined();
         if (result != HD_PART_OPEN) {
             *miss = result == HD_PART_NOT_SHOWN ? MISS_PENDING
                 : result == HD_PART_SHORTAGE    ? MISS_SHORTAGE
@@ -901,7 +948,7 @@ static HdGroup* load(const Row* row, HdSource* s, const HdShape* shape, int pale
      * again with the same digest check when decoding the admitted group. */
     HdReadResult result = fits(total) ? HD_READ_OK : group_valid_pngs(row, palette);
     if (result != HD_READ_OK) {
-        if (cfg.store) *miss = read_miss(result);
+        if (cfg.store) *miss = read_miss(row, result);
         return NULL;
     }
     if (!reserve(total)) {
@@ -912,7 +959,7 @@ static HdGroup* load(const Row* row, HdSource* s, const HdShape* shape, int pale
     size_t charge = sizeof(HdGroup) + n * sizeof(HdImage), count = frame_count(row);
     HdGroup* g = calloc(1, charge);
     if (!g) {
-        if (cfg.store) *miss = MISS_SHORTAGE;
+        if (cfg.store) *miss = read_miss(row, HD_READ_SHORTAGE);
         return NULL;
     }
     g->epoch = epoch;
@@ -928,13 +975,13 @@ static HdGroup* load(const Row* row, HdSource* s, const HdShape* shape, int pale
         size_t bytes = (size_t)out->w * out->h * 4;
         if (bytes > 64 * MIB || !fits(bytes)) goto miss;
         if (!(out->rgba = calloc(1, bytes))) {
-            if (cfg.store) *miss = MISS_SHORTAGE;
+            if (cfg.store) *miss = read_miss(row, HD_READ_SHORTAGE);
             goto miss;
         }
         g->charge += bytes; cfg.used += bytes;
         result = frame_read(row, &f, out);
         if (result != HD_READ_OK) {
-            if (cfg.store) *miss = read_miss(result);
+            if (cfg.store) *miss = read_miss(row, result);
             goto miss;
         }
         ++done;
@@ -955,6 +1002,10 @@ static bool group_held(HdSource* s, int p)
 
 HdGroup *hd_group_pin(HdSource *s, int p) {
     if (!s || s->epoch != epoch || p < 0 || p >= 4) return NULL;
+    if (quarantined(s)) {
+        sequence_original(s->path, p, miss_reasons[MISS_DAMAGE]);
+        return NULL;
+    }
     if (!(s->tried & (1u << p)) && !group_held(s, p)) {
         const HdShape shape = { s->rot, s->count, s->fps, s->action, (const unsigned char*)s->geometry };
         Miss miss = MISS_SEQUENCE;
@@ -988,7 +1039,7 @@ HdGroup *hd_group_pin(HdSource *s, int p) {
 
 /* Borrow only an already verified group; never hash or decode at blit. */
 const HdImage *hd_static_frame(HdSource *s, int palette, int direction) {
-    if (!scenery || !s || s->count != 1 || palette < 0 || palette >= 4) return NULL;
+    if (!scenery || !s || s->count != 1 || palette < 0 || palette >= 4 || quarantined(s)) return NULL;
     HdGroup* group = s->groups[palette];
     const HdImage* image = hd_group_frame(group, s->rot == 1 ? 0 : direction, 0);
     if (image) group_use(group);

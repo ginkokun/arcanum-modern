@@ -49,6 +49,11 @@ static int parts_probe(const char* path, const char* root)
         hd_store_open(&parts_store, path);
         CHECK(parts_store.kind == HD_STORE_SET && !parts_store.reason);
     }
+    /* One small world buffer with a target, as the game paints scenery. */
+    TigRect area = { 0, 0, 3, 4 };
+    TigArtBlitInfo scene = { .src_rect = &area, .dst_rect = &area, .flags = TIG_ART_BLT_SCRATCH_VALID };
+    tig_color_set_rgba_settings(0xff0000, 0xff00, 0xff, 0xff000000);
+    CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo) { .width = 3, .height = 4 }, &scene.dst_video_buffer));
     char line[64], word[16], text[64];
     while (fgets(line, sizeof(line), stdin)) {
         int a = 0, b = 0, c = 0;
@@ -69,6 +74,27 @@ static int parts_probe(const char* path, const char* root)
             tig_art_flush();
         } else if (!strcmp(word, "budget")) {
             parts_store.budget = parts_store.set->bytes + (size_t)a;
+        } else if (!strcmp(word, "memory")) { /* the a-th allocation of the next draws fails */
+            refuse_calloc = a;
+        } else if (!strcmp(word, "bytes")) {
+            snprintf(text, sizeof(text), "%zu", hd_live_bytes());
+        } else if (!strcmp(word, "begin")) {
+            tig_art_hd_static_begin();
+        } else if (!strcmp(word, "end")) {
+            tig_art_hd_static_end();
+        } else if (!strcmp(word, "ready") || !strcmp(word, "paint")) { /* scenery number */
+            CHECK(!tig_art_scenery_id_create(a, 0, 0, 0, 0, &scene.art_id));
+            if (!strcmp(word, "ready")) {
+                tig_art_prepare_static(&scene);
+            } else {
+                hd_targets_configure(16384, 1024);
+                CHECK(!tig_video_buffer_fill(scene.dst_video_buffer, NULL, 0) && !tig_art_blit(&scene));
+                SDL_Surface* s = hd_art_surface(scene.dst_video_buffer);
+                const HdTarget* target = hd_target_get(s);
+                snprintf(text, sizeof(text), "%s %06x", target ? "hd" : "original",
+                    (target ? target->pixels[0] : ((uint32_t*)s->pixels)[0]) & 0xffffff);
+                hd_targets_configure(0, 0);
+            }
         } else if (!strcmp(word, "files")) { /* 0: no new descriptor can be opened */
             struct rlimit files;
             CHECK(!getrlimit(RLIMIT_NOFILE, &files));
@@ -109,6 +135,7 @@ static int parts_probe(const char* path, const char* root)
         }
         parts_answer(text, before);
     }
+    tig_video_buffer_destroy(scene.dst_video_buffer);
     hd_groups_configure(NULL, 0, 0, 0, 0);
     CHECK(!hd_live_bytes());
     if (v1)
