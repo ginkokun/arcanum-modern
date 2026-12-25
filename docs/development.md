@@ -502,6 +502,21 @@ Linux and Apple Silicon launchers also receive copies under their original names
 Intel 2.5.1 needs a manual update. See [moving the update service](launcher.md#moving-the-update-service)
 for repository or hosting changes.
 
+For a private local Linux rehearsal, use a directory containing exactly one
+matching clean runtime ZIP from the chosen revision (not a combined release).
+Stage it into a fresh output directory:
+
+```sh
+python3 tools/update-index.py local-dist "$(git rev-parse HEAD)" --private-target linux-x86_64 --stage local-packages
+```
+
+This checks the same package manifest and contents as the release tool and
+writes the staged ZIP names, a single-target update index and
+`SHA256SUMS.txt`. Do not pass a release tag, upload this output or change the
+public workflow. The normal release still requires all four runtime ZIPs and
+all of its existing checks. A local index is metadata preparation only, not
+installer acceptance.
+
 When a release has been published, Windows users can choose the setup to select
 their installed game's folder and create shortcuts, or extract the standard ZIP
 into that folder themselves. macOS users extract its ZIP beside their game
