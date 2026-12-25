@@ -168,6 +168,7 @@ typedef struct TigArtHeader {
     HdSource *hd;
     size_t hd_wait_bytes[MAX_PALETTES];
     bool hd_tried;
+    uint32_t hd_round;
     HdAmbient ambient[MAX_PALETTES];
 #endif
 } TigArtHeader;
@@ -5831,11 +5832,13 @@ static HdSource* art_hd_prepare(tig_art_id_t id, int* effective_palette, int* ow
     const char* winner = tig_art_cache_entries[i].path;
     HdSource* cached;
     if (owner && hd_action_cached(owner, winner, hdr->hd_stamp, palette, &cached)) return cached;
+    if (!hdr->hd && hdr->hd_round != hd_source_round()) hdr->hd_tried = false;
     if (!hdr->hd_tried && (owner || !hdr->hd_wait_bytes[palette] || hd_source_room_ready(hdr->hd_wait_bytes[palette]))) {
         size_t wait_bytes = 0;
         hdr->hd = hd_source_prepare(winner, hdr->hd_stamp, palette, &wait_bytes);
         hdr->hd_wait_bytes[palette] = wait_bytes;
         hdr->hd_tried = !wait_bytes;
+        hdr->hd_round = hd_source_round();
     }
     return hdr->hd;
 }

@@ -36,6 +36,8 @@ HdReadResult hd_manifest_load(HdManifest* out, const char* root);
 /* Call once per configuration generation. out has count slots, highest priority first. */
 size_t hd_manifests_load(HdManifest *out, const char *const *roots, size_t count);
 void hd_manifest_close(HdManifest *pack);
+/* The check of a v1 manifest after its parse, except that no path may repeat. */
+bool hd_manifest_valid(json_t* document);
 /* The v1 art_path rule, shared with the set index. */
 bool hd_manifest_art_path(const char* path);
 /* The first name in the store's active file: 64 digits and a NUL. The name of a
@@ -48,10 +50,15 @@ HdReadResult hd_manifest_open_image_result(FILE** out, const HdManifest* pack, c
 FILE *hd_open_beneath(int root, const char *path);
 /* The same with the reason. *out is NULL unless the result is HD_READ_OK. */
 HdReadResult hd_open_beneath_result(FILE** out, int root, const char* path);
+/* Opens a folder beneath root under the same rules. The caller closes *out. */
+HdReadResult hd_open_folder_beneath(int* out, int root, const char* path);
 /* Hands every name of a folder beneath root to see, under the same rules as an
  * open. A false answer stops with damage. Only HD_READ_OK means a whole listing. */
 HdReadResult hd_list_beneath(int root, const char* path, bool (*see)(void* data, const char* name), void* data);
 /* Reads a whole regular file of 1 to limit bytes from its start. *out is a block
  * to free, or NULL. */
 HdReadResult hd_read_bytes(unsigned char** out, size_t* size, FILE* fp, size_t limit);
+/* Parses the exact bytes of a document, which has no NUL. *out is a document to
+ * release, or NULL. Main thread only, like the JSON guard. */
+HdReadResult hd_document_parse(json_t** out, const unsigned char* bytes, size_t size);
 #endif

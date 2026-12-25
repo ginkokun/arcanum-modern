@@ -7,14 +7,18 @@
  *   --faults ROOT           fails every call with every errno, and every allocation
  *   --no-realloc ROOT       the installed JSON allocator has no realloc
  *   --store STORE           the store of the process, one command per line of input
- *   --store-faults STORE    the same faults, opening a set and listing its parts */
+ *   --store-faults STORE    the same faults, opening a set and listing its parts
+ *   --parts STORE [BUDGET]  a set and its part tables, one command per line of input
+ *   --part-faults STORE     the same faults, up to a lease of every part
+ *   --part-scratch STORE    the largest memory one lease of part 0 takes */
 #define _GNU_SOURCE
 #include "hd_group.h"
-#include "hd_store.h"
+#include "hd_part.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +44,19 @@ static int inject, hit_kind;
 static size_t calls, fail_call, allocations, fail_allocation;
 static bool hit;
 static long live;
+static size_t held, peak;
+
+static void took(void* p)
+{
+    if (!counting || !p) return;
+    held += malloc_usable_size(p);
+    if (held > peak) peak = held;
+}
+
+static void gave(void* p)
+{
+    if (counting && p) held -= malloc_usable_size(p);
+}
 
 /* True if this call must fail now, with errno set. */
 static bool fails(int kind)
@@ -156,6 +173,7 @@ void* __wrap_malloc(size_t size)
 {
     void* p = refuse() ? NULL : __real_malloc(size);
     if (counting && p) ++live;
+    took(p);
     return p;
 }
 
@@ -163,19 +181,24 @@ void* __wrap_calloc(size_t count, size_t size)
 {
     void* p = refuse() ? NULL : __real_calloc(count, size);
     if (counting && p) ++live;
+    took(p);
     return p;
 }
 
 void* __wrap_realloc(void* old, size_t size)
 {
-    void* p = refuse() ? NULL : __real_realloc(old, size);
+    if (refuse()) return NULL;
+    gave(old);
+    void* p = __real_realloc(old, size);
     if (counting && p && !old) ++live;
+    took(p);
     return p;
 }
 
 void __wrap_free(void* p)
 {
     if (counting && p) --live;
+    gave(p);
     __real_free(p);
 }
 
@@ -203,6 +226,7 @@ typedef struct {
     unsigned char* pixels; /* NULL: check the image and drop it */
     size_t staging;
     const char* store; /* not NULL: open it and list its parts */
+    bool parts; /* then lease each of them */
 } Work;
 
 static json_t* first_image(const HdManifest* pack)
@@ -218,7 +242,7 @@ static HdImage shape(const HdManifest* pack, unsigned char* pixels)
 }
 
 /* The reason tells a shortage; the state must match the outcome. */
-static HdReadResult store_work(const char* path)
+static HdReadResult store_work(const char* path, bool parts)
 {
     HdStore store;
     hd_store_open(&store, path);
@@ -228,6 +252,17 @@ static HdReadResult store_work(const char* path)
         result = hd_store_list(&store);
         for (uint32_t i = 0; i < store.set->part_count; ++i)
             if (hd_store_part(&store, i) != (result == HD_READ_OK ? HD_PART_READY : HD_PART_PENDING)) exit(9);
+        for (uint32_t i = 0; parts && result == HD_READ_OK && i < store.set->part_count; ++i) {
+            HdPartLease lease;
+            HdPartResult leased = hd_part_lease(&store, i, &lease);
+            if (leased == HD_PART_OPEN) {
+                if (!lease.table || lease.folder < 0) exit(9);
+                hd_part_return(&store, i);
+            } else {
+                if (lease.table || lease.folder >= 0 || hd_store_leases(&store)) exit(9);
+                result = leased == HD_PART_SHORTAGE ? HD_READ_SHORTAGE : HD_READ_DAMAGE;
+            }
+        }
     } else {
         const char* why = store.reason ? store.reason : "";
         bool early = !strcmp(why, "store_io");
@@ -282,10 +317,86 @@ static int store_commands(const char* path)
     return 0;
 }
 
+static void show_table(const HdStore* store, const HdPartTable* table)
+{
+    for (uint32_t i = 0; i < table->art_count; ++i) {
+        const HdPartArt* art = &table->arts[i];
+        if (hd_part_art(table, art->row) != art) exit(9);
+        printf(" %s %d %d %d %d %d", store->set->strings + store->set->arts[art->row - 1].path, art->scale, art->rotations, art->count,
+            art->fps, art->action);
+        for (uint32_t k = 0; k < art->frames; ++k) {
+            const HdPartFrame* f = &table->frames[art->first + k];
+            char sha[65];
+            hd_digest_text(sha, f->image_sha256);
+            printf(" %d %d %d %d %d %d %d %d %d %s %s", f->rotation, f->frame, f->palette, f->size[0], f->size[1], f->anchor[0],
+                f->anchor[1], f->offset[0], f->offset[1], table->strings + f->image, sha);
+        }
+    }
+}
+
+static int part_commands(const char* path, size_t budget)
+{
+    static const char* const names[] = { "open", "pending", "shortage", "no_room", "damage" };
+    HdStore store;
+    int before = descriptors();
+    hd_store_open(&store, path);
+    if (store.kind != HD_STORE_SET) return 1;
+    if (budget) store.budget = store.set->bytes + budget;
+    char line[32], word[16];
+    while (fgets(line, sizeof(line), stdin)) {
+        unsigned part = 0;
+        if (sscanf(line, "%15s %u", word, &part) < 1 || part >= store.set->part_count) return 1;
+        HdPartLease lease;
+        calls = 0;
+        counting = true;
+        HdPartResult result = HD_PART_OPEN;
+        if (!strcmp(word, "load")) {
+            if (hd_store_list(&store) != HD_READ_OK) return 1;
+        } else if (!strcmp(word, "drop")) {
+            hd_part_return(&store, part);
+        } else {
+            result = hd_part_lease(&store, part, &lease);
+        }
+        counting = false;
+        printf("%s", names[result]);
+        if (!strcmp(word, "show") && result == HD_PART_OPEN) show_table(&store, lease.table);
+        if ((!strcmp(word, "use") || !strcmp(word, "show")) && result == HD_PART_OPEN) hd_part_return(&store, part);
+        unsigned tables = 0;
+        size_t bytes = 0;
+        for (size_t i = 0; i < HD_PARTS_OPEN; ++i) {
+            if (!store.open[i].table) continue;
+            ++tables;
+            bytes += store.open[i].table->bytes;
+        }
+        if (bytes != store.table_bytes) return 9;
+        printf(" | tables %u bytes %zu leases %u calls %zu\n", tables, bytes, hd_store_leases(&store), calls);
+        fflush(stdout);
+    }
+    hd_store_close(&store);
+    return descriptors() == before ? 0 : 9;
+}
+
+static int part_scratch(const char* path)
+{
+    HdStore store;
+    hd_store_open(&store, path);
+    if (store.kind != HD_STORE_SET || hd_store_list(&store) != HD_READ_OK) return 1;
+    HdPartLease lease;
+    held = peak = 0;
+    counting = true;
+    HdPartResult result = hd_part_lease(&store, 0, &lease);
+    counting = false;
+    if (result != HD_PART_OPEN) return 2;
+    printf("%u %zu %zu %zu\n", store.set->parts[0].manifest_bytes, peak, held, lease.table->bytes);
+    hd_part_return(&store, 0);
+    hd_store_close(&store);
+    return 0;
+}
+
 static HdReadResult work(const Work* w, bool* rows)
 {
     *rows = true;
-    if (w->store) return store_work(w->store);
+    if (w->store) return store_work(w->store, w->parts);
     if (w->pack) {
         HdImage image = shape(w->pack, w->pixels);
         return hd_image_read(w->pack, first_image(w->pack), &image, w->staging, 16384);
@@ -402,9 +513,15 @@ int main(int argc, char** argv)
     if (!strcmp(mode, "--store")) return store_commands(root);
     if (!strcmp(mode, "--store-faults")) {
         /* The first parse of a process also seeds the library, which may fail unnoticed. */
-        if (store_work(root) != HD_READ_OK) return 1;
+        if (store_work(root, false) != HD_READ_OK) return 1;
         return sweep(&(Work) { .store = root }, "store", 0);
     }
+    if (!strcmp(mode, "--part-faults")) {
+        if (store_work(root, true) != HD_READ_OK) return 1;
+        return sweep(&(Work) { .store = root, .parts = true }, "parts", 0);
+    }
+    if (!strcmp(mode, "--parts")) return part_commands(root, argc == 4 ? strtoull(argv[3], NULL, 10) : 0);
+    if (!strcmp(mode, "--part-scratch")) return part_scratch(root);
     size_t staging = argc == 4 ? strtoull(argv[3], NULL, 10) : (size_t)1 << 20;
     if (!strcmp(mode, "--no-realloc")) json_set_alloc_funcs(own_malloc, own_free);
     HdManifest pack;

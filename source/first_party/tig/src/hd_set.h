@@ -52,6 +52,10 @@ typedef struct {
 HdSetResult hd_set_parse(HdSet** out, const char* json, size_t size, int level, const char** reason);
 void hd_set_free(HdSet* set);
 
+/* 64 lowercase digits, and nothing else, to 32 bytes; NULL is no digest. */
+bool hd_digest_read(uint8_t out[32], const char* text);
+void hd_digest_text(char out[65], const uint8_t digest[32]);
+
 /* Index of the part with this ID in 64 lowercase digits, or part_count. */
 uint32_t hd_set_part(const HdSet* set, const char* id);
 /* One-based row of an exact ART path, or zero. */

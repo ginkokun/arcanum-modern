@@ -5,7 +5,7 @@
 
 /* What the active file of a store names. */
 typedef enum {
-    HD_STORE_NONE, /* no usable name: a v1 reader finds nothing here either */
+    HD_STORE_NONE, /* no usable name, or a shortage before the kind was known: v1 decides for itself */
     HD_STORE_V1, /* a folder with manifest.json: hd_manifest_active reads it */
     HD_STORE_REFUSED, /* no HD until the process ends, v1 included */
     HD_STORE_SET,
@@ -18,13 +18,32 @@ typedef enum {
     HD_PART_READY,
 } HdPartState;
 
-/* The descriptor, the set and the states exist only for HD_STORE_SET. */
+/* What all metadata of a set may take: the index and the open part tables, each
+ * charged its exact size. Fixed after the figures of the full build. */
+#define HD_METADATA_LIMIT ((size_t)48 * 1024 * 1024)
+#define HD_PARTS_OPEN 64
+
+/* An open part, see hd_part.h. Without a table the slot is free. */
+typedef struct HdPartTable HdPartTable;
+typedef struct {
+    HdPartTable* table;
+    uint32_t part;
+    int folder;
+    unsigned leases;
+    uint64_t used;
+} HdPartSlot;
+
+/* The descriptor, the set, the states and open parts exist only for HD_STORE_SET. */
 typedef struct {
     HdStoreKind kind;
     const char* reason; /* static name; NULL for a set, v1 and an ordinary HD_STORE_NONE */
     int root_fd;
     HdSet* set;
     uint8_t* parts; /* one state per part of the set */
+    uint32_t listings; /* successful ones: what failed for a while may be tried again */
+    size_t budget, table_bytes;
+    uint64_t clock;
+    HdPartSlot open[HD_PARTS_OPEN];
 } HdStore;
 
 /* Main thread only, like the JSON guard. Opens no part and lists none. */
@@ -33,6 +52,8 @@ void hd_store_open(HdStore* out, const char* path);
  * again. A failed listing changes no part. Only for HD_STORE_SET. */
 HdReadResult hd_store_list(HdStore* store);
 HdPartState hd_store_part(const HdStore* store, uint32_t part);
+/* Open leases of all parts. Zero whenever no prepare or load call runs. */
+unsigned hd_store_leases(const HdStore* store);
 void hd_store_close(HdStore* store);
 
 /* The one store of the process. The first start reads the pointer and the set

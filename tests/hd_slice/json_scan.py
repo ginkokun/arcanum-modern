@@ -5,7 +5,7 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 TIG = "source/first_party/tig/src/"
 GUARD = TIG + "hd_json.c"
-CALLERS = {GUARD, *(TIG + n for n in ("hd_json.h", "hd_manifest.c", "hd_manifest.h", "hd_group.c", "hd_group.h", "hd_set.c")),
+CALLERS = {GUARD, *(TIG + n for n in ("hd_json.h", "hd_manifest.c", "hd_manifest.h", "hd_group.c", "hd_group.h", "hd_set.c", "hd_part.c")),
            "source/src/ui/modern_panel.c"}
 PARSERS = {GUARD, "source/src/ui/modern_panel.c"}  # the panel is still unguarded, a task of its own
 ALLOCATOR_TESTS = {"tests/hd_slice/set_probe.c", "tests/hd_slice/read_probe.c"}  # they check the guard itself
