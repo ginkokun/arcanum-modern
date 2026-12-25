@@ -106,6 +106,30 @@ uncompressed blocks. The result is still an ordinary v1 pack for the unchanged
 loader. A stream padded beyond its uncompressed form is refused. Because the
 stream is kept byte for byte, `verify` is exact and the output does not depend
 on the local zlib version, but re-encoding an input does create a new version.
+For this recipe only, `attest` runs the full existing `verify` check under the
+same store lock and writes a deterministic, version-scoped verification receipt:
+
+```sh
+python3 build/source-plan/arc-hd.py attest "$STORE" "$ROOT" Arcanum prepared-deflate "$SPEC" "$FRAMES" --owned-local
+```
+
+Success prints the version as usual, and atomically stages
+`STORE/VERSION.verified.json`: canonical sorted-key compact JSON with exactly
+`schema: 1`, `check: "h8-verify-1"`, `recipe: "prepared-deflate-1"`, `version`,
+`part_id` (SHA-256 of the checked manifest bytes), `manifest_bytes` and `images`
+(the count of checked image entries). No timestamp, location or tool commit is
+stored in the receipt. Before checking the resolved version, `attest` removes
+its old receipt after reserved-name preflight; a failed check leaves no receipt
+for that version. The existing version key still includes the builder revision: use the same
+builder for `build` and `attest`. Planning must resolve the version first; if
+that fails or reserved-name preflight refuses, the store is unchanged. Changed inputs may
+resolve a different version and do not invalidate another version's receipt.
+`verify` remains read-only. Inactive `build` invalidates its receipt before
+writing (including a reuse-only build); `uninstall` removes it with the managed
+version. Neither `attest` nor its receipt activates or publishes a part or set.
+The focused synthetic test entry point is
+`python3 -B tests/hd_slice/prepared.py --attest build/source-plan/arc-hd.py`.
+
 Images are written to `images/u<unit>/`, one folder per ART and palette. The
 v1 loader lists an image's folder on every open, so short folders load faster.
 The default `prepared` recipe still writes the same PNG bytes. Its version ID,
