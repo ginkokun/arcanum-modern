@@ -1,4 +1,4 @@
-"""Synthetic sets of parts, and the two probes that read them. Used by part.py and quarantine.py."""
+"""Synthetic sets of parts, and the two probes that read them. Used by the drivers of sets."""
 from hashlib import sha256
 import json
 import os
@@ -45,6 +45,23 @@ def manifest(resources):
                            resources=resources)).encode()
 
 
+def publish(root, parts):
+    """Writes the index of (Part ID, size of its manifest, its rows) and returns its version."""
+    index = json.dumps(dict(
+        schema=1, engine=dict(min=1, below=2),
+        parts=[dict(id=i, starter=True, manifest_bytes=size) for i, size, _ in sorted(parts, key=lambda p: p[0])],
+        arts=sorted((dict(path=r["art_path"], part=i, source_sha256=r["source_sha256"]) for i, _, rows in parts for r in rows),
+                    key=lambda r: r["path"]))).encode()
+    version = sha256(index).hexdigest()
+    root.joinpath(version).mkdir()
+    root.joinpath(version, "set.json").write_bytes(index)
+    return version
+
+
+def activate(root, *versions):
+    root.joinpath("active").write_text(json.dumps(versions))
+
+
 class Store:
     """Each part is a list of ART numbers. Keeps the manifests as Python objects."""
 
@@ -63,15 +80,8 @@ class Store:
             self.docs[name] = rows
             made.append((name, len(text) + more, declare(rows)))
         self.ids = sorted(self.docs)
-        index = json.dumps(dict(
-            schema=1, engine=dict(min=1, below=2),
-            parts=[dict(id=i, starter=True, manifest_bytes=size) for i, size, _ in sorted(made)],
-            arts=sorted((dict(path=r["art_path"], part=i, source_sha256=r["source_sha256"]) for i, _, rows in made for r in rows),
-                        key=lambda r: r["path"]))).encode()
-        version = sha256(index).hexdigest()
-        root.joinpath(version).mkdir()
-        root.joinpath(version, "set.json").write_bytes(index)
-        root.joinpath("active").write_text(json.dumps([version]))
+        self.version = publish(root, made)
+        activate(root, self.version)
 
     def of(self, n):
         """The part of an ART: its number in the index and its folder."""
@@ -125,6 +135,23 @@ class Paint(Run):
         return " ".join(words[:at]), failed, opened, hashes
 
     held = 0
+
+
+class Live(Run):
+    """Answers of the video probe: what was shown, then the counters of the store by name."""
+
+    def __init__(self, work, store):
+        super().__init__(painter, "live", cwd=work,
+                         env=dict(os.environ, ARC_HD_STORE=str(store), ARC_HD_STATIC="1", ARC_HD_ACTOR="1", ARC_HD_AMBIENT="0",
+                                  ARC_BENCH="0", SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software"))
+
+    def __call__(self, *command):
+        shown, tail = super().__call__(*command).split(" | ")
+        kind, *words = tail.split()
+        self.now = dict(zip(words[::2], map(int, words[1::2])), kind=kind)
+        # No lease is open when a frame ends, and nothing here may stop HD for the whole world.
+        assert not self.now["leases"] and not self.now["failed"], (command, tail)
+        return shown
 
 
 def quarantined(store, number, marker=False):

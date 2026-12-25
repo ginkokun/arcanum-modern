@@ -142,7 +142,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert first.startswith("set PRPPPP calls ") and not first.endswith(QUIET), first
     parts.joinpath(IDS[2]).mkdir()
     assert run("state") == run("start") == "set PRPPPP" + QUIET  # it arrived during play
-    assert run("toggle") == "none"
+    assert run("toggle") == "hd"
     assert run("state") == "set PRPPPP" + QUIET
     assert run("load").startswith("set PRRPPP calls ")
     shutil.rmtree(parts / IDS[1])  # shown once: whoever opens it will miss it
@@ -169,7 +169,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root.rename(Path(tmp, "moved"))
     assert run("load").startswith("set PRRRPP calls ")
     assert run("stop") == run("start") == run("load") == "none" + QUIET
-    run.end(*[V1_FAILED] * 2, *[UNLISTED] * 4)  # two of the toggles asked the v1 reader
+    run.end(*[UNLISTED] * 4)
 
     # A restart remembers nothing. An empty listing and a failed one at the start both leave all pending.
     root = store({"set.json": whole})

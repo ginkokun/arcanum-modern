@@ -157,7 +157,7 @@ elseif(ARC_HD_SLICE)
     set(ARC_HD_JANSSON_NOTICE "${jansson_SOURCE_DIR}/LICENSE" CACHE INTERNAL "Required notice in this HD build")
     target_sources(tig PRIVATE src/hd_manifest.c src/hd_target.c src/hd_ops.c)
     target_sources(tig PRIVATE src/hd_json.c)
-    target_sources(tig PRIVATE src/hd_set.c src/hd_store.c src/hd_part.c) # not wired in: the game reads no set yet
+    target_sources(tig PRIVATE src/hd_set.c src/hd_store.c src/hd_part.c)
     find_package(PNG REQUIRED) # opt-in, system libpng (libpng license)
     target_sources(tig PRIVATE src/hd_group.c "${CMAKE_SOURCE_DIR}/../shared/world_updates_codec.c")
     target_include_directories(tig PRIVATE "${CMAKE_SOURCE_DIR}/../shared")

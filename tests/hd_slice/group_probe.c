@@ -28,6 +28,7 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
     *m = (TigPaletteModifyInfo){.flags = TIG_PALETTE_MODIFY_TINT};
     return tig_art_type(id) == TIG_ART_TYPE_ITEM && tig_art_item_id_disposition_get(id) == TIG_ART_ITEM_DISPOSITION_GROUND;
 }
+static int a3a_path(tig_art_id_t id, char* path, size_t size);
 #include "static_probe.inc"
 #include "store_probe.inc"
 #include "actor_probe.inc"
@@ -45,6 +46,8 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 
 /* A3a reuses the prepared pixel oracle. */
 #include "a3a_probe.inc"
+
+#include "live_probe.inc"
 #ifdef ARC_HD_SLICE
 #include "ambient_probe.inc"
 #endif
@@ -55,6 +58,7 @@ int main(int argc, char** argv)
         return a3a_roots(argv[2], argv[3]);
     if (argc == 5 && !strcmp(argv[1], "a3a-active"))
         return a3a_active(argv[2], argv[3], argv[4]);
+    if (argc == 2 && !strcmp(argv[1], "live")) return live_probe();
     if (argc == 2 && !strcmp(argv[1], "prepared"))
         return prepared_probe();
 #ifdef ARC_HD_SLICE

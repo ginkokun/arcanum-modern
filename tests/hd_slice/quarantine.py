@@ -1,4 +1,5 @@
 """Damage and shortage of one part: quarantine, marker, hold, and what is drawn. Synthetic files only."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -75,7 +76,8 @@ with tempfile.TemporaryDirectory() as tmp:
     reports(lambda folder, name: (folder.rename(folder.parent / "elsewhere"), folder.symlink_to("elsewhere")), False)
     reports(lambda folder, name: folder.rename(folder.parent / "Reports"), False)
 
-    reports(lambda folder, name: folder.chmod(0o555), False)
+    if os.geteuid():  # root may write anywhere
+        reports(lambda folder, name: folder.chmod(0o555), False)
 
     # A part that never arrived is pending: no marker, whatever happened before the restart.
     store = place()

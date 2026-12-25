@@ -184,10 +184,11 @@ void hd_store_refresh(void)
         fprintf(stderr, "HD: part folders not listed (%s)\n", result == HD_READ_SHORTAGE ? "parts_io" : "parts_unreadable");
 }
 
-const HdStore* hd_store_start(const char* path)
+HdStore* hd_store_start(const char* path)
 {
     if (started) return &process;
     started = true;
+    atexit(hd_store_stop);
     hd_store_open(&process, path);
     if (process.reason) fprintf(stderr, "HD: no set until restart (%s)\n", process.reason);
     hd_store_refresh();

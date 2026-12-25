@@ -34,7 +34,9 @@ static void parts_group(char out[64], const HdGroup* group)
 
 static int parts_probe(const char* path, const char* root)
 {
-    TigInitInfo init = { .bpp = 32, .art_file_path_resolver = family_path };
+    /* What the offline builder made has other names than the family of parts. */
+    bool built = SDL_GetPathInfo("art/catalogue-static.art", NULL);
+    TigInitInfo init = { .bpp = 32, .art_file_path_resolver = built ? a3a_path : family_path };
     tig_memory_init(&init);
     tig_color_init(&init);
     tig_palette_init(&init);
@@ -105,9 +107,9 @@ static int parts_probe(const char* path, const char* root)
             CHECK(hd_part_lease(&parts_store, (uint32_t)a, &lease) == HD_PART_OPEN);
         } else if (!strcmp(word, "drop")) {
             hd_part_return(&parts_store, (uint32_t)a);
-        } else if (!strcmp(word, "draw")) { /* scenery number, palette */
-            tig_art_id_t id;
-            CHECK(!tig_art_scenery_id_create(a, 0, 0, 0, 0, &id));
+        } else if (!strcmp(word, "draw") || !strcmp(word, "unit")) { /* scenery number, or any for the actor's art; palette */
+            tig_art_id_t id = tig_art_id_palette_set((unsigned)TIG_ART_TYPE_CRITTER << 28, b);
+            if (*word == 'd') CHECK(!tig_art_scenery_id_create(a, 0, 0, 0, 0, &id));
             HdGroup* group = tig_art_hd_begin(id, b);
             if (group)
                 parts_group(text, group);

@@ -66,10 +66,11 @@ unsigned hd_store_leases(const HdStore* store);
 void hd_store_close(HdStore* store);
 
 /* The one store of the process. The first start reads the pointer and the set
- * and lists the parts; later starts return the same store and read nothing. */
-const HdStore* hd_store_start(const char* path);
+ * and lists the parts; later starts return the same store and read nothing. It
+ * is closed when the process exits, whatever happens to the video before. */
+HdStore* hd_store_start(const char* path);
 /* The listing of a map load the player sees. Does nothing without a set. */
 void hd_store_refresh(void);
-/* At process exit only: a later start stays without a store. */
+/* Runs at process exit, and only there: a later start stays without a store. */
 void hd_store_stop(void);
 #endif
