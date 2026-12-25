@@ -7,12 +7,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CHECK(x) \
-    do { \
-        if (!(x)) { \
+#define CHECK(x)                                                                         \
+    do {                                                                                 \
+        if (!(x)) {                                                                      \
             fprintf(stderr, "%s:%d: %s (%s)\n", __FILE__, __LINE__, #x, SDL_GetError()); \
-            exit(1); \
-        } \
+            exit(1);                                                                     \
+        }                                                                                \
     } while (0)
 
 static bool test_present(SDL_Renderer* renderer);
@@ -27,14 +27,27 @@ static bool test_fill(SDL_Renderer* renderer, const SDL_FRect* rect);
 #include "game/gamelib.h"
 #include "game/settings.h"
 
-enum { WIDTH = 800, HEIGHT = 600, ROWS = 4 };
+#define WIDTH 800
+#define HEIGHT 600
+#define ROWS 4
 #define CONFIG "brightness.cfg"
 
 Settings settings;
 
 /* Object ids are never stored by this test. */
-void objid_id_to_str(char* str, ObjectID oid) { (void)str; (void)oid; abort(); }
-bool objid_id_from_str(ObjectID* oid, const char* str) { (void)oid; (void)str; abort(); }
+void objid_id_to_str(char* str, ObjectID oid)
+{
+    (void)str;
+    (void)oid;
+    abort();
+}
+
+bool objid_id_from_str(ObjectID* oid, const char* str)
+{
+    (void)oid;
+    (void)str;
+    abort();
+}
 
 static SDL_Surface* presented;
 static int fills;
@@ -247,10 +260,18 @@ int main(void)
     draw_patches();
 
     /* Settings files may hold anything. */
-    static const struct { const char* text; const char* value; } files[] = {
-        { "brightness=-11\n", "0" }, { "brightness=-10\n", "0" }, { "brightness=-1\n", "0" },
-        { "brightness=10\n", "9" }, { "brightness=bright\n", "0" }, { "brightness=07\n", "7" },
-        { "brightness=5\n", "5" }, { "other=1\n", "0" },
+    static const struct {
+        const char* text;
+        const char* value;
+    } files[] = {
+        { "brightness=-11\n", "0" },
+        { "brightness=-10\n", "0" },
+        { "brightness=-1\n", "0" },
+        { "brightness=10\n", "9" },
+        { "brightness=bright\n", "0" },
+        { "brightness=07\n", "7" },
+        { "brightness=5\n", "5" },
+        { "other=1\n", "0" },
     };
     for (size_t i = 0; i < SDL_arraysize(files); ++i) {
         for (int again = 0; again < 2; ++again) { /* The second pass reads what the first wrote. */
@@ -278,7 +299,8 @@ int main(void)
     CHECK(tig_fade_state.enabled);
     SDL_Surface* black = flip();
     for (int y = 0; y < black->h; ++y)
-        for (int x = 0; x < black->w; ++x) CHECK(at(black, x, y) == 0);
+        for (int x = 0; x < black->w; ++x)
+            CHECK(at(black, x, y) == 0);
     SDL_DestroySurface(black);
     puts("fade: ok");
 

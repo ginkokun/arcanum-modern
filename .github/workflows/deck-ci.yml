@@ -165,6 +165,8 @@ jobs:
             HdFiles.test_switches_movies_need_no_other_part \
             HdFiles.test_switches_movies_off_or_master_off_offer_nothing
           ctest --test-dir build/ctest --output-on-failure --no-tests=error -R '^tests/visual_panel/probe[.]c$'
+          cmake --build build/linux-x64 --target check-brightness
+          (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-brightness")
           cmake --build build/linux-x64 --target check-hd-manifest
           python3 tests/hd_slice/manifest.py build/linux-x64/first_party/tig/check-hd-manifest
           python3 -B tests/hd_slice/json_scan.py
