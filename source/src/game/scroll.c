@@ -584,8 +584,8 @@ static void scroll_start_scaled(int direction, int percent)
     }
 
     // Manual control uses the companion as the perception-limited camera anchor.
-    int64_t selected=modern_party_selected();
-    int64_t center=selected ? obj_field_int64_get(selected,OBJ_F_LOCATION) : scroll_center;
+    int64_t selected = modern_party_selected();
+    int64_t center = selected ? obj_field_int64_get(selected, OBJ_F_LOCATION) : scroll_center;
 
     // Both positions of the actor and the step about to be made.
     hor = SDL_max(abs(anchor.x - fast_dx), abs(anchor.mean_x - fast_dx));
