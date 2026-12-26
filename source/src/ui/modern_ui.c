@@ -3468,6 +3468,19 @@ void modern_follow_camera_tick(void)
     follow_last_drawn_rect = post_rect;
 }
 
+/* Measure the resize separately from any other camera movement in this frame. */
+static bool follow_world_resize(int width, int height, float ax, float ay)
+{
+    int old_width = hrp_iso_window_width_get(), old_height = hrp_iso_window_height_get();
+    int64_t before_x, before_y, after_x, after_y;
+    location_origin_get(&before_x, &before_y);
+    bool resized = modern_world_resize(width, height, ax, ay);
+    location_origin_get(&after_x, &after_y);
+    if (resized) follow_zoom_shift(after_x - before_x - (hrp_iso_window_width_get() / 2 - old_width / 2),
+        after_y - before_y - (hrp_iso_window_height_get() / 2 - old_height / 2));
+    return resized;
+}
+
 // clang-format off
 static void world_zoom_log(int width,int height,bool resized)
 {
@@ -3528,13 +3541,7 @@ static void world_zoom_sync(void)
         if (width != zoom_failed_width || height != zoom_failed_height) {
             float ax = active && zoom_pending ? zoom_anchor_x : .5f;
             float ay = active && zoom_pending ? zoom_anchor_y : .5f;
-            int old_width = hrp_iso_window_width_get(), old_height = hrp_iso_window_height_get();
-            int64_t before_x, before_y, after_x, after_y;
-            location_origin_get(&before_x, &before_y);
-            bool resized = modern_world_resize(width, height, ax, ay);
-            location_origin_get(&after_x, &after_y);
-            if (resized) follow_zoom_shift(after_x - before_x - (hrp_iso_window_width_get() / 2 - old_width / 2),
-                after_y - before_y - (hrp_iso_window_height_get() / 2 - old_height / 2));
+            bool resized = follow_world_resize(width, height, ax, ay);
             world_zoom_log(width, height, resized);
             if (resized) {
                 zoom_failed_width = zoom_failed_height = 0;

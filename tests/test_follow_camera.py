@@ -95,6 +95,7 @@ static void view_by(int64_t x,int64_t y,void (*move)(int64_t,int64_t)){
  if(y)assert(strips[n].height==llabs(y)&&strips[n].width==width&&strips[n].y==(y>0?0:height+y)&&strips[n].x==0);
  int64_t loc=0;if(on_map)assert(location_at(width/2,height/2,&loc)&&listener==loc);} /* The centre is on the map. */
 #define scroll_view_by view_by
+static bool modern_world_resize(int w,int h,float ax,float ay);
 @CAMERA@
 static unsigned left_by;
 #define T FOLLOW_CAMERA_SMOOTHING
@@ -210,10 +211,13 @@ static void turns(void){
  int64_t before=location_origin_x;walk(290,0,.2);assert(location_origin_x<before&&drawn_x>=0&&gone<=limit+60);
  for(int i=0;i<90;i++){frame(1./60);assert(drawn_x>=0);}assert(gone==0);
 }
-static void resize(int w,int h,float anchor){ /* modern_world_resize */
- int64_t dx=(int)(w*anchor)-(int)(width*anchor),dy=(int)(h*anchor)-(int)(height*anchor);
+static bool fail_resize;
+static bool modern_world_resize(int w,int h,float ax,float ay){
+ if(fail_resize)return false;
+ int64_t dx=(int)(w*ax)-(int)(width*ax),dy=(int)(h*ay)-(int)(height*ay);
  if(reference_active){reference_x+=dx;reference_y+=dy;}
- int64_t zx=dx-(w/2-width/2),zy=dy-(h/2-height/2);size(w,h);location_origin_reframe(dx,dy);follow_zoom_shift(zx,zy);}
+ size(w,h);location_origin_reframe(dx,dy);return true;}
+static void resize(int w,int h,float anchor){assert(follow_world_resize(w,h,anchor,anchor));}
 static void zoom(void){
  /* The same walk with and without a zoom: the view keeps the same world point. */
  double view[3];
@@ -538,6 +542,10 @@ static void passages(void){
 }
 static void zoom_and_external_placement(void){
  if(!EASED)return;
+ hold_at_edge();int64_t ox=location_origin_x,oy=location_origin_y;FollowEase before=follow_ease;
+ fail_resize=true;assert(!follow_world_resize(1312,820,.2f,.2f));fail_resize=false;
+ assert(width==1280&&height==800&&location_origin_x==ox&&location_origin_y==oy);
+ assert(follow_ease.zoom_x==before.zoom_x&&follow_ease.zoom_y==before.zoom_y);
  for(int external=0;external<2;external++)for(int tick=0;tick<2;tick++){
   hold_at_edge();
   location_origin_reframe(0,200);follow_ease.y+=200;
