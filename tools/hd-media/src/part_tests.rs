@@ -398,7 +398,13 @@ fn what_is_not_ours_in_the_way_stays() {
     fs::create_dir_all(game.parts()).unwrap();
     fs::write(game.parts().join(&part.id), b"a file").unwrap();
     refused(&game);
-    #[cfg(unix)]
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_folders_in_the_way_are_refused() {
+    let (sample, data) = (Sample::new(), Sample::new().file());
+    let part = sample.part();
     for place in ["modern-ui/hd-media/textures/unpacking", "modern-ui/hd-store", "modern-ui/hd-store/parts"] {
         let game = Game::with(&data);
         let elsewhere = game.root.with_file_name("elsewhere");
