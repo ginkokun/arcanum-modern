@@ -31,7 +31,7 @@ player installation. The existing per-platform CI jobs remain independent.
 | bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref, check-bench-trace and first_party/tig/check-bench-x11 |
 | worlded | `WORLDED_DIR` (build/worlded): WorldED with GUI and BUILD_TESTING enabled. Use its build directory containing the CLI and Qt test executables and arc-hd.py (HD case on Unix). |
 | package | `LINUX_ZIP` (dist/ArcanumModern-linux-x64.zip) with `LAUNCHER_TESTS` (build/launcher/launcher-tests-linux) and matching `LINUX_SOURCES_ZIP` (dist/ArcanumModern-dependency-sources-linux-x64.zip); `WINDOWS_ZIP` (dist/ArcanumModern-windows-x64.zip): portable package without game data, not the installer |
-| rust | Local Cargo and the locked workspace; optional real installation and download inputs unset |
+| rust | Local Cargo and the locked workspace; optional real installation and download inputs unset. The first-installation check also needs Go, Linux and the pinned old revisions, which it fetches from `origin` when they are missing |
 
 `ctest --test-dir build/ctest -V -R '^linux_launcher_archive$'` runs both Rust
 archive checks against the existing trusted Linux ZIP, not a local launcher.

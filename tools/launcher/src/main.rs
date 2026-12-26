@@ -68,6 +68,20 @@ const TARGET: &str = if cfg!(windows) {
 };
 
 fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--install-to") {
+        let result = match &args[1..] {
+            [folder] => platform::install_to(Path::new(folder)),
+            _ => Err(anyhow::anyhow!(
+                "usage: renaissance-launcher --install-to <game folder>"
+            )),
+        };
+        if let Err(error) = result {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(e) = platform::run() {
         eprintln!("{e:#}");
     }

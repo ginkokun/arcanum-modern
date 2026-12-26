@@ -511,3 +511,6 @@ impl App {
 #[cfg(test)]
 #[path = "install_tests.rs"]
 mod tests;
+
+#[path = "first_install.rs"]
+pub mod first_install;
