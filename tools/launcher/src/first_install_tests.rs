@@ -267,11 +267,47 @@ fn every_cut_recovers_to_a_clean_install() {
             break;
         }
         // Whatever is left of our staging, the installation is complete.
+        launcher_check(&f.root).unwrap();
+        f.complete();
         f.install().unwrap();
         f.complete();
         i += 1;
     }
     assert!(i >= 4, "{i}");
+}
+
+#[test] // [1]
+fn cut_while_the_owner_mark_is_written_recovers() {
+    for written in [0, 1, OWNER.len() - 1] {
+        let f = Fixture::new();
+        f.cut("directory", 0);
+        fs::write(f.at(DIR).join("owner"), &OWNER[..written]).unwrap();
+        // The launcher still only reports it.
+        assert!(launcher_check(&f.root).is_err());
+        assert!(f.at(DIR).join("owner").exists());
+        f.install().unwrap();
+        f.complete();
+    }
+    // Something else is there as well, or the text is not ours.
+    for (owner, more) in [
+        (&OWNER[..5], true),
+        (&b""[..], true),
+        (&b"Arcanum?"[..], false),
+        (&b"\n"[..], false),
+    ] {
+        let f = Fixture::new();
+        f.cut("directory", 0);
+        fs::write(f.at(DIR).join("owner"), owner).unwrap();
+        if more {
+            fs::write(f.at(DIR).join("x"), b"x").unwrap();
+        }
+        let before = snapshot(&f.root);
+        for result in [f.install(), launcher_check(&f.root)] {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("unrecognized"), "{error}");
+        }
+        assert_eq!(snapshot(&f.root), before);
+    }
 }
 
 #[test] // [3]
@@ -724,8 +760,13 @@ fn unreadable_folder_does_not_block_a_rollback() {
 #[test] // [14] [15] [17]
 fn refusals_leave_the_folder_alone() {
     type Prepare<'a> = &'a dyn Fn(&Fixture);
-    let cases: [(&str, Prepare, &str); 16] = [
+    let cases: [(&str, Prepare, &str); 17] = [
         ("R1 replaces", &|_| ONLY_REPLACES.set(true), UNSAFE_DRIVE),
+        (
+            "R1 ignores names",
+            &|_| IGNORES_NAMES.set(true),
+            UNSAFE_DRIVE,
+        ),
         (
             "R1 volumes",
             &|f| {
@@ -813,6 +854,7 @@ fn refusals_leave_the_folder_alone() {
         let before = snapshot(&f.root);
         let result = f.install();
         ONLY_REPLACES.set(false);
+        IGNORES_NAMES.set(false);
         DIFFERENT_VOLUME.set(None);
         let error = format!("{:#}", result.expect_err(what));
         assert!(error.contains(message), "{what}: {error}");
@@ -863,6 +905,15 @@ fn rollback_does_not_follow_a_link_to_our_own_files() {
     assert!(kept.iter().any(|k| k.starts_with(EXTRA)), "{kept:?}");
     assert_eq!(snapshot(&elsewhere), before);
     f.original();
+    // One of our folders is empty behind the link, and stays all the same.
+    let f = Fixture::new();
+    f.cut("after-move", 2);
+    let elsewhere = f.root.parent().unwrap().join("elsewhere");
+    fs::remove_file(f.at(NESTED)).unwrap();
+    fs::rename(f.at("ArcanumModern"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, f.at("ArcanumModern")).unwrap();
+    f.roll_back();
+    assert!(elsewhere.join("docs").is_dir());
 }
 
 /// A copy of this program that stands for a game until it is dropped. macOS
@@ -1270,6 +1321,14 @@ fn malformed_journal_is_refused_without_a_change() {
 fn journal_has_the_agreed_form() {
     let f = Fixture::new();
     put(&f.root, NESTED, NESTED.as_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for name in [GAME, LAUNCHER] {
+            let program = fs::Permissions::from_mode(0o700);
+            fs::set_permissions(f.source.join(name), program).unwrap();
+        }
+    }
     f.cut("journal", 0);
     let raw = fs::read(f.at(DIR).join("journal.json")).unwrap();
     let j: serde_json::Value = serde_json::from_slice(&raw).unwrap();
@@ -1290,6 +1349,7 @@ fn journal_has_the_agreed_form() {
         let mode = |name| f.at(name).metadata().unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(MANIFEST), 0o644);
         assert_eq!(mode(EXTRA), 0o644);
+        assert_eq!((mode(GAME), mode(LAUNCHER)), (0o755, 0o755));
     }
 }
 

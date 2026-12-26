@@ -212,6 +212,10 @@ fn move_free(from: &Path, to: &Path, expected: u64) -> Result<()> {
     if let Some(hook) = BEFORE_MOVE.take() {
         hook();
     }
+    #[cfg(test)]
+    if IGNORES_NAMES.get() {
+        return Ok(fs::rename(from, to)?);
+    }
     #[cfg(unix)]
     {
         let old = std::ffi::CString::new(old)?;
@@ -231,6 +235,8 @@ fn move_free(from: &Path, to: &Path, expected: u64) -> Result<()> {
 
 #[cfg(test)]
 thread_local! {
+    /// A drive that takes the call and replaces the file anyway.
+    static IGNORES_NAMES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ONLY_REPLACES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DIFFERENT_VOLUME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     /// The folder whose sync reports an error.
@@ -541,11 +547,18 @@ enum Staging {
 }
 
 fn staging(dir: &Path) -> Result<Staging> {
-    if fs::read_dir(dir)?.next().is_none() {
+    let names = fs::read_dir(dir)?.map(|entry| Ok(entry?.file_name()));
+    let names = names.collect::<Result<Vec<_>>>()?;
+    if names.is_empty() {
+        return Ok(Staging::NoJournal);
+    }
+    let owner = read_limited(&dir.join("owner"), OWNER.len() as u64);
+    // The first thing we write, so it is alone when a cut leaves a part of it.
+    if names == ["owner"] && owner.as_ref().is_ok_and(|raw| OWNER.starts_with(raw)) {
         return Ok(Staging::NoJournal);
     }
     ensure!(
-        read_limited(&dir.join("owner"), OWNER.len() as u64).is_ok_and(|raw| raw == OWNER),
+        owner.is_ok_and(|raw| raw == OWNER),
         "unrecognized install directory: {}",
         dir.display()
     );
@@ -734,7 +747,10 @@ fn recover(root: &Path, launcher: bool, step: &dyn Fn(&str)) -> Result<Recovery>
     }
     let j = match staging(&dir)? {
         Staging::NoJournal => {
-            ensure!(!launcher, UNFINISHED);
+            // The manifest comes last and we never begin beside one, so this is
+            // the end of our own cleanup.
+            let installed = metadata(&safe_path(root, MANIFEST)?)?.is_some();
+            ensure!(!launcher || installed, UNFINISHED);
             finish(root, step)?;
             return Ok(Recovery::RolledBack(vec![]));
         }
