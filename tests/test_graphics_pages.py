@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Exercise the actual ordinary Graphics page layout and page event functions.
+
+Synthetic glyph metrics and authored display/settings values; no SDL/game, real
+font, media service, graphics state changes or actual setting actions.
+"""
+from pathlib import Path
+import os
+import re
+import subprocess
+import tempfile
+
+root=Path(__file__).resolve().parents[1]
+src=(root/'source/src/ui/modern_ui.c').read_text()
+pad=(root/'source/src/ui/modern_gamepad_ui.inc').read_text()
+text=(root/'source/src/ui/modern_button_text.inc').read_text()
+
+def section(s,a,b):
+    start=s.index(a)
+    return s[start:s.index(b,start)]
+
+controls=section(src,'static void option_button(', '#ifdef ARC_HD_SLICE')
+pages=section(src,'enum { OPTIONS_BACK_WIDTH', 'static void draw_menu(')
+keyboard=section(src,'static bool graphics_keyboard_event(', '// clang-format off')
+pad_branch=section(pad,'        /* Visit the remaining Graphics or binding page', '        pad_select_tab(options_actions')
+text_layout=section(text,'typedef struct ButtonTextLayout', 'static bool button_label')
+# Assert the product path calls the actual functions extracted below; no detached mock layout.
+assert 'h = options ? 830 : 660;' in src and 'float frame_h = h;' in src
+assert 'draw_graphics_options(ox, y, ow, pending);' in src
+assert 'if (type == MM_WINDOW_OPTIONS && graphics_page_action(action)) return;' in src
+assert 'draw_autopick_help(help, ox, row, ow, y + frame_h);' in src
+assert 'graphics_page=0;graphics_keyboard_focus=-1' in src
+assert 'n->action==(graphics_page?GRAPHICS_PREVIOUS_PAGE_ACTION:GRAPHICS_NEXT_PAGE_ACTION)' in pad
+
+code=r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
+#define SDL_max(a,b) ((a)>(b)?(a):(b))
+#define SDL_min(a,b) ((a)<(b)?(a):(b))
+#define MENU_BUTTON_FONT 5
+typedef struct {float x,y,w,h;} SDL_FRect;
+typedef struct {int r,g,b,a;} SDL_Color;
+static SDL_Color GOLD={1,1,1,1}, MUTED={0,0,0,1};
+typedef struct {float xadvance,xoff,xoff2,yoff,yoff2;int x0,x1,y0,y1;} stbtt_packedchar;
+typedef struct {float size,density;stbtt_packedchar glyphs[2];} NativeFont;
+static NativeFont fonts[6];
+static int glyph_index(int c) { return c==' '?0:1; }
+static int codepoint(const char** p) {
+    unsigned char c=(unsigned char)*(*p)++;
+    if(c>=128) {while(((unsigned char)**p&0xc0)==0x80)++*p;}
+    return c;
+}
+static size_t SDL_strlcpy(char* dst,const char* src,size_t cap) {
+    size_t n=strlen(src); if(cap){size_t copy=n<cap-1?n:cap-1;memcpy(dst,src,copy);dst[copy]=0;}return n;
+}
+static size_t SDL_strlcat(char* dst,const char* src,size_t cap) {
+    size_t n=strlen(dst);return n+SDL_strlcpy(dst+n,src,cap-n);
+}
+static int options_tab=-1, graphics_page,graphics_keyboard_focus=-1,text_scale=125,button_scale=125;
+static bool key_gamepad,follow_camera,click_captured,graphics_page_focus_pending;
+static int pressed_action=-1,pending_action=-1;
+static bool language_fr, long_locale, improved=true, status_present;
+static float text_size(void) {return 20*text_scale/100.f;}
+typedef struct {int mode,width,height;} Display;
+typedef struct {Display selected;int count; unsigned deadline;char status[128];} ModernGraphics;
+static ModernGraphics modern_graphics={.selected={0,3440,1440},.count=2};
+static char graphics_map_status[128];
+#ifdef ARC_HD_SLICE
+static bool graphics_hd_preference=true;
+#endif
+enum {VISUAL_MASTER_ACTION=644,VISUAL_WORLD_HD_ACTION=645,VISUAL_MAPS_ACTION=646,
+    VISUAL_WORLD_ORIGINAL_ACTION=449,VISUAL_SLIDES_ACTION=647,VISUAL_WORLD_MAP_ACTION=648};
+static bool modern_visual_improvements_enabled(void){return improved;}
+#ifdef ARC_HD_SLICE
+static bool modern_graphics_safe(void){return true;}
+#endif
+static bool modern_media_portraits_enabled(void){return true;}
+static bool modern_media_enabled(void){return true;}
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+static bool modern_media_movies_enabled(void){return true;}
+#endif
+static bool modern_media_slides_enabled(void){return true;}
+static bool modern_media_world_map_enabled(void){return true;}
+static bool modern_visual_maps_enabled(void){return true;}
+static const char* tr(const char* fr,const char* en){
+    if(long_locale) {
+        if(strcmp(en,"Turn off enhancements without losing your choices.")==0)return "Desactiva las mejoras sin perder las preferencias que habías seleccionado.";
+        if(strcmp(en,"Use sharper world textures when the pack is installed.")==0)return "Utilizza texture del mondo più dettagliate quando il pacchetto è installato.";
+        if(strcmp(en,"Show extra detail on prepared local maps.")==0)return "Mostra un maggior livello di dettaglio nelle mappe locali già preparate.";
+    }
+    return language_fr?fr:en;
+}
+#ifdef ARC_HD_SLICE
+static const char* graphics_status(void){return status_present?"Prepared textures are ready":"";}
+static const char* world_texture_label(bool hd,bool enabled){(void)enabled;return hd?"HD":"Original";}
+#endif
+typedef struct {SDL_FRect rect;int action;bool enabled;} Button;
+static Button buttons[64];static int button_count;
+typedef struct {SDL_FRect r;char txt[1024];} Label;
+static Label labels[128];static int label_count;
+static float outer_x,outer_y,outer_w;
+static bool shortened;
+static void check_rect(SDL_FRect r){
+    assert(r.w>0 && r.h>0 && r.x>=outer_x-.01f && r.y>=outer_y-.01f);
+    assert(r.x+r.w<=outer_x+outer_w+.01f && r.y+r.h<=outer_y+830+.01f);
+}
+static bool intersects(SDL_FRect a,SDL_FRect b){
+    return a.x<b.x+b.w-.01f && b.x<a.x+a.w-.01f && a.y<b.y+b.h-.01f && b.y<a.y+a.h-.01f;
+}
+static void button(SDL_FRect r,int action,const char* label,int icon,bool selected,bool available){
+    (void)label;(void)icon;(void)selected;check_rect(r);assert(button_count<64);
+    for(int i=0;i<button_count;i++)assert(!intersects(r,buttons[i].rect));
+    buttons[button_count++]=(Button){r,action,available};
+}
+static SDL_Color menu_control_color(SDL_FRect r,bool selected,bool available){(void)r;(void)selected;return available?GOLD:MUTED;}
+static void rule(float x,float y,float w,SDL_Color c){(void)x;(void)y;(void)w;(void)c;}
+'''+text_layout+r'''
+static bool button_label(int font,const char* str,SDL_FRect r,bool center,SDL_Color color){
+    (void)center;(void)color;if(!*str)return false;check_rect(r);
+    ButtonTextLayout l=button_text_layout(font,str,r.w,r.h);
+    if(l.shortened || l.height>r.h+.01f) {fprintf(stderr,"text fit: %s (%f x %f, height %f)\n",str,r.w,r.h,l.height);shortened=true;}
+    assert(label_count<128);labels[label_count].r=r;SDL_strlcpy(labels[label_count++].txt,str,1024);
+    return l.shortened;
+}
+static int text_paragraph(int font,float line_height,const char* str,SDL_FRect r,int offset,SDL_Color color,bool center){
+    (void)offset;(void)color;(void)center;check_rect(r);
+    float used=0;int lines=1;const char* q=str;
+    while(*q) {int c=codepoint(&q);float advance=fonts[font].glyphs[glyph_index(c)].xadvance;
+        if(used+advance>r.w){lines++;used=0;}used+=advance;}
+    assert(lines*line_height<=r.h+.01f);
+    labels[label_count].r=r;SDL_strlcpy(labels[label_count++].txt,str,1024);
+    return lines;
+}
+'''+controls+pages+r'''
+enum {MM_WINDOW_OPTIONS=1,SDL_EVENT_KEY_DOWN=1,SDL_EVENT_KEY_UP=2,SDL_KMOD_CTRL=1,SDL_KMOD_ALT=2,SDL_KMOD_GUI=4,SDL_KMOD_SHIFT=8,SDL_SCANCODE_TAB=1,SDL_SCANCODE_RETURN=2,SDL_SCANCODE_SPACE=3};
+typedef int SDL_Scancode;
+typedef struct {int type;struct{int mod,scancode;bool repeat;}key;}SDL_Event;
+static bool native_menu(void){return true;}
+static int mainmenu_ui_window_type_get(void){return MM_WINDOW_OPTIONS;}
+static bool save_directory_open,confirming_menu;
+'''+keyboard+r'''
+static int pad_focus_index=-1,key_edit=-1;
+static struct {int action;}pad_focus_nodes[1];
+static int options_actions[]={407,406,408,409,418};
+static bool pad_action_available(int action){for(int i=0;i<button_count;i++)if(buttons[i].action==action)return buttons[i].enabled;return false;}
+static bool key_options_action(int action){(void)action;assert(false);return false;}
+static void pad_select_tab(int action){(void)action;assert(false);}
+static bool shoulder(int step){
+    if(modern_graphics.deadline || key_edit>=0)return true;
+'''+pad_branch+r'''
+    pad_select_tab(options_actions[(options_tab+1+step+5)%5]);return true;
+}
+static Button* find(int action){for(int i=0;i<button_count;i++)if(buttons[i].action==action)return &buttons[i];return NULL;}
+static int locate(float x,float y){for(int i=0;i<button_count;i++){Button b=buttons[i];if(b.enabled&&x>=b.rect.x&&x<b.rect.x+b.rect.w&&y>=b.rect.y&&y<b.rect.y+b.rect.h)return b.action;}return -1;}
+static void click(int action){Button* b=find(action);assert(b&&b->enabled);assert(locate(b->rect.x+b->rect.w/2,b->rect.y+b->rect.h/2)==action);assert(graphics_page_action(action));}
+static void simulate_draw(void){
+    button_count=label_count=0;shortened=false;
+    float x=outer_x+64,w=outer_w-128,y=outer_y;
+    draw_graphics_options(x,y,w,modern_graphics.deadline!=0);
+    if(!modern_graphics.deadline)option_button((SDL_FRect){x,y+758,144,44},405,"Done",false,true);
+    assert(!shortened);
+    for(int i=0;i<label_count;i++){
+        SDL_FRect a=labels[i].r;
+        if(a.y<outer_y+758)assert(a.y+a.h<=outer_y+758+.01f);
+        for(int j=0;j<i;j++)assert(!intersects(a,labels[j].r));
+        for(int j=0;j<button_count;j++){
+            SDL_FRect b=buttons[j].rect;
+            if(intersects(a,b))assert(a.x>=b.x-.01f && a.y>=b.y-.01f && a.x+a.w<=b.x+b.w+.01f && a.y+a.h<=b.y+b.h+.01f);
+        }
+    }
+}
+static void scenario(int dw,int dh,int scale,bool fr,bool long_strings){
+    float density=dh/900.f, cw=dw/density;
+    outer_w=fminf(1010,cw-32);outer_x=(cw-outer_w)/2;outer_y=(900-830)/2.f;
+    text_scale=button_scale=scale; language_fr=fr;long_locale=long_strings;graphics_page=0;graphics_keyboard_focus=-1;
+    for(int i=0;i<6;i++) {
+        float size=(i==2?24.f:20.f)*scale/100.f;
+        fonts[i]=(NativeFont){.size=size,.density=1,
+            .glyphs={{size*.27f,0,0,0,0,0,0,0,0},{size*.56f,0,size*.56f,-size*.84f,0,0,1,0,1}}};
+    }
+    status_present=true;improved=true;modern_graphics.deadline=0;
+    simulate_draw();
+    assert(find(410)&&find(412)&&find(414)&&find(426)&&find(474)&&find(429)&&find(428)&&find(405));
+    assert(!find(644)&&!find(446)&&!find(458));
+    assert(find(410)->rect.y<find(412)->rect.y && find(412)->rect.y<find(414)->rect.y && find(414)->rect.y<find(426)->rect.y);
+    assert(find(426)->rect.y<find(474)->rect.y && find(474)->rect.y<find(429)->rect.y);
+    assert(!find(419)->enabled&&find(420)->enabled);
+    click(420);assert(graphics_page==1);
+    simulate_draw();assert(find(405)&&find(446)&&find(644)&&find(458)&&find(425)&&find(647)&&find(648)&&find(646));
+#ifdef ARC_HD_SLICE
+    assert(find(449)&&find(645));
+#endif
+#ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    assert(find(459));
+#endif
+    assert(!find(410)&&!find(426)&&!find(429)&&!find(428));
+    int rows[]={644,449,458,425,459,647,648,646,446};float last=-1;
+    for(unsigned i=0;i<SDL_arraysize(rows);i++){Button* b=find(rows[i]);if(b){assert(b->rect.y>last);last=b->rect.y;if(b->rect.y+b->rect.h>outer_y+758)fprintf(stderr,"row %d bottom %.1f limit %.1f\n",rows[i],b->rect.y+b->rect.h,outer_y+758);assert(b->rect.y+b->rect.h<=outer_y+758);}}
+    assert(find(419)->enabled&&!find(420)->enabled);
+    /* Actual keyboard focus/activation onto the previous-page arrow. */
+    SDL_Event e={.type=SDL_EVENT_KEY_DOWN,.key={.scancode=SDL_SCANCODE_RETURN}};
+    assert(graphics_keyboard_focus==419&&graphics_keyboard_event(&e)&&pending_action==419);
+    assert(graphics_page_action(pending_action));pending_action=-1;assert(graphics_page==0);
+    simulate_draw();assert(shoulder(1)&&pending_action==420&&graphics_page_action(pending_action));pending_action=-1;
+    simulate_draw();assert(shoulder(-1)&&pending_action==419&&graphics_page_action(pending_action));pending_action=-1;
+    simulate_draw();
+    /* Tab through actual registered actions, then activate next page. */
+    graphics_keyboard_focus=-1;e.key.scancode=SDL_SCANCODE_TAB;
+    for(int i=0;i<button_count&&graphics_keyboard_focus!=420;i++)assert(graphics_keyboard_event(&e));
+    assert(graphics_keyboard_focus==420);e.key.scancode=SDL_SCANCODE_RETURN;
+    assert(graphics_keyboard_event(&e)&&pending_action==420&&graphics_page_action(pending_action));pending_action=-1;
+    simulate_draw();
+    /* Existing master toggle controls remain disabled when enhancements are off. */
+    improved=false;simulate_draw();assert(find(644)->enabled&&!find(458)->enabled&&!find(446)->enabled);
+    improved=true;graphics_page=0;modern_graphics.deadline=1;simulate_draw();
+    assert(find(410)&&!find(410)->enabled&&!find(414)&&!find(420)&&!find(429));
+    assert(graphics_page_action(420)&&graphics_page==0);modern_graphics.deadline=0;
+    options_tab=0;assert(!graphics_page_action(419));options_tab=-1;
+    /* Companions' explanation begins at its own row beside the control. */
+    button_count=label_count=0;
+    draw_autopick_help("Companions collect items from the ground. Yes is the original game's default.",
+        outer_x+64,outer_y+710,outer_w-128,outer_y+830);
+    assert(label_count==1&&labels[0].r.y==outer_y+710);
+    assert(labels[0].r.x>outer_x+64+option_label_width(outer_w-128)+120);
+    printf("PASS authored %dx%d scale %d%% fr=%d extended=%d\n",dw,dh,scale,fr,long_strings);
+}
+int main(void){
+    scenario(1280,800,125,false,true);scenario(3440,1440,125,true,true);
+    scenario(1280,800,100,false,false);scenario(3440,1440,100,true,false);
+    scenario(1280,800,75,false,false);scenario(3440,1440,75,true,false);
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='graphics-pages-') as d:
+    p=Path(d)/'pages.c'; exe=Path(d)/'pages'; p.write_text(code)
+    for defs in ([],['-DARC_MOVIE_REPLACEMENT_LAYER'],['-DARC_HD_SLICE'],['-DARC_HD_SLICE','-DARC_MOVIE_REPLACEMENT_LAYER']):
+        subprocess.run([os.environ.get('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror',*defs,str(p),'-o',str(exe),'-lm'],check=True)
+        subprocess.run([str(exe)],check=True)
