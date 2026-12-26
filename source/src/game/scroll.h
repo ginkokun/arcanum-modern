@@ -67,6 +67,7 @@ typedef struct {
 } ScrollBenchObservation;
 
 bool scroll_bench_active(void);
+void scroll_bench_start(int direction);
 bool scroll_bench_steps(ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS]);
 ScrollBenchResult scroll_bench_step(ScrollDirection direction, ScrollBenchStep planned, ScrollBenchObservation* observation);
 #endif

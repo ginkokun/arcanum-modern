@@ -675,7 +675,7 @@ void scroll_start_edge(int direction)
  * The original fixed-step panning. Measured routes count its steps; nothing in
  * the game uses it.
  */
-static void scroll_bench_start(int direction)
+void scroll_bench_start(int direction)
 {
     // 0x5D117C
     static unsigned int scroll_ping_time;

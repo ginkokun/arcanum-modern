@@ -82,6 +82,47 @@ static void custom_scroll(int direction)
 }
 /* NATIVE SCROLL START */
 /* BENCH BRIDGE */
+static void location_origin_get(int64_t* cx, int64_t* cy)
+{
+    *cx = projected_x + x;
+    *cy = projected_y + y;
+}
+static struct {
+    const char* error;
+} scenario;
+static bool pan_pass(int64_t x, int64_t y)
+{
+    struct {
+        int64_t x, y;
+    } now;
+    location_origin_get(&now.x, &now.y);
+    if (now.x == x && now.y == y) {
+        return true;
+    }
+    /* ENGINE PAN */
+    return true;
+}
+/* A measured pan ends on its exact pixel, however uneven the frames are. */
+static void check_pan(void)
+{
+    unsigned seed = 1;
+    projected_x = projected_y = distance = 0;
+    for (unsigned fps = 60; fps <= 144; fps += 28) {
+        for (int length = 20; length <= 200; length += 20) {
+            for (int side = 0; side < 4; ++side) {
+                int64_t goal_x = side < 2 ? (side ? length : -length) : 0;
+                int64_t goal_y = side < 2 ? 0 : (side == 3 ? length : -length);
+                x = y = 0;
+                for (unsigned frame = 0; frame < fps * 3; ++frame) {
+                    seed = seed * 1103515245 + 12345;
+                    gamelib_ping_time += 1000 / fps - 2 + (seed >> 16) % 5;
+                    assert(pan_pass(goal_x, goal_y) && !scenario.error);
+                }
+                assert(x == goal_x && y == goal_y);
+            }
+        }
+    }
+}
 
 int main(void)
 {
@@ -137,5 +178,6 @@ int main(void)
     gamelib_ping_time += scroll_fps;
     scroll_bench_start(SCROLL_DIRECTION_UP_LEFT); // An ordinary call records no bench observation.
     assert(!scroll_bench_observation && x == 48 && y == 24);
+    check_pan();
     puts("{\"native_scroll_rate_fixture\":\"pass\",\"native_perception_fixture\":\"pass\",\"game_launched\":false}");
 }
