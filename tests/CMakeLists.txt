@@ -76,7 +76,7 @@ foreach(name IN ITEMS
     mainmenu_text_copy
     missing_art_cache
     modern_paragraph
-    mouse_scroll
+    edge_scroll_speed mouse_scroll
     pregen_names
     replacement_media
     sector_rect_bounds

@@ -62,8 +62,8 @@ end
 The first and last commands are `load` and `end`; at least one still is
 required. Each still lasts 1–30 seconds (60 seconds total); pan coordinates
 are signed offsets from the first gameplay sample, confined to ±200 pixels
-per axis. Pan uses the existing arrow scroll function with unchanged rates
-and camera bounds, and refuses overshoot or a step left unfinished after
+per axis. Pan uses the original fixed arrow steps, not the even panning of the game,
+with unchanged rates and camera bounds, and refuses overshoot or a step left unfinished after
 five seconds. The overall engine budget is 120 seconds; the supervising
 driver must also enforce its external process deadline for blocking engine
 operations. The mode requires only the internal launcher flag, the

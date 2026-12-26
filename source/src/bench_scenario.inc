@@ -767,9 +767,9 @@ static bool scenario_tick(void)
                 scenario.error = "scroll_not_available";
                 return false;
             }
-            // Same timed path as an arrow key, not a direct camera relocation.
-            scroll_start(now.x != x ? (now.x > x ? SCROLL_DIRECTION_RIGHT : SCROLL_DIRECTION_LEFT)
-                                    : (now.y > y ? SCROLL_DIRECTION_DOWN : SCROLL_DIRECTION_UP));
+            // The original timed steps of an arrow key, not a direct camera relocation.
+            scroll_bench_start(now.x != x ? (now.x > x ? SCROLL_DIRECTION_RIGHT : SCROLL_DIRECTION_LEFT)
+                                          : (now.y > y ? SCROLL_DIRECTION_DOWN : SCROLL_DIRECTION_UP));
             int64_t moved_x, moved_y;
             location_origin_get(&moved_x, &moved_y);
             if ((now.x != x && (moved_y != now.y || (now.x > x ? moved_x < x || moved_x > now.x : moved_x > x || moved_x < now.x)))

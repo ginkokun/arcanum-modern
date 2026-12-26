@@ -189,7 +189,7 @@ static const char* fixture_build_step(FixtureBuild* b, const FixtureState* s,
     subprocess.run([run], check=True)
 
     scrolling = SCROLL.with_suffix(".c").read_text()
-    native_start = scrolling.index("void scroll_start(int direction)\n{")
+    native_start = scrolling.index("void scroll_bench_start(int direction)\n{")
     native_end = scrolling.index("\n}\n", native_start) + len("\n}\n")
     native = scrolling[native_start:native_end]
     bridge_start = scrolling.index("bool scroll_bench_steps(")
@@ -197,9 +197,11 @@ static const char* fixture_build_step(FixtureBuild* b, const FixtureState* s,
     diagnostic = scrolling[scrolling.index("static bool scroll_bench_record_rate;"):
                            scrolling.index("bool scroll_bench_active(void)")]
     rate_case = Path(__file__).with_name("scroll_rate.c").read_text()
+    pan_start = engine.index("            // The original timed steps of an arrow key")
+    pan = engine[pan_start:engine.index("            return true;", pan_start)]
     fixture.write_text(prefix + scroll_api + '#define ARC_BENCH_SCENARIO_LINUX 1\n'
                        + rate_case.replace("/* OBSERVATION */", diagnostic).replace("/* NATIVE SCROLL START */", native)
-                         .replace("/* BENCH BRIDGE */", bridge))
+                         .replace("/* BENCH BRIDGE */", bridge).replace("/* ENGINE PAN */", pan))
     subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(SCROLL.parent), str(fixture), "-o", str(run)], check=True)
     subprocess.run([run], check=True)

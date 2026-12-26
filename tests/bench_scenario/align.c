@@ -86,7 +86,7 @@ static bool modern_combat_input_blocked(void) { return false; }
 static bool modern_follow_camera_active(void) { return false; }
 static void scroll_stop(void) { scrolling = false; }
 
-static void scroll_start(int direction)
+static void scroll_bench_start(int direction)
 {
     ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS];
     assert(scroll_bench_steps(steps));
