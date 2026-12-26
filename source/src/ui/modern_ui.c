@@ -2592,23 +2592,89 @@ static void draw_autopick_help(const char* help, float x, float row, float width
 }
 
 // clang-format off
+typedef struct GraphicsVisualText {
+    SDL_FRect label, help;
+    float height;
+    bool wide_help, paragraph_help;
+} GraphicsVisualText;
+
 static float graphics_visual_text_height(int font, const char* text, float width)
 {
     return button_text_layout(font, text, width, 100).height + 2;
 }
 
+/* Within one full-width setting row, use the smaller complete layout:
+ * label and description beside each other where they fit, stacked otherwise.
+ * Neither text scale nor the shared Options frame changes. */
+static GraphicsVisualText graphics_visual_text(float width, float control_width, float control_height,
+    const char* label, const char* help)
+{
+    const float text = width - control_width - 14;
+    ButtonTextLayout label_layout = button_text_layout(1, label, text, 100);
+    ButtonTextLayout help_layout = button_text_layout(0, help, text, 100);
+    float label_h = label_layout.height + 2, help_h = help_layout.height + 2;
+    GraphicsVisualText best = {
+        { 0, 0, text, label_h },
+        { 0, label_h, text, help_h },
+        fmaxf(control_height, label_h + help_h), false, false,
+    };
+    bool complete = !label_layout.shortened && !help_layout.shortened;
+    /* Test complete two-column layouts; in a tie retain the stacked style. */
+    for (int fraction = 30; fraction <= 55; fraction += 5) {
+        float label_w = text * fraction / 100;
+        float help_w = text - label_w - 12;
+        ButtonTextLayout a = button_text_layout(1, label, label_w, 100);
+        ButtonTextLayout b = button_text_layout(0, help, help_w, 100);
+        if (a.shortened || b.shortened) continue;
+        float height = fmaxf(control_height, fmaxf(a.height, b.height) + 2);
+        if (!complete || height < best.height) {
+            best = (GraphicsVisualText) {
+                { 0, (height - a.height - 2) / 2, label_w, a.height + 2 },
+                { label_w + 12, (height - b.height - 2) / 2, help_w, b.height + 2 },
+                height, false, false,
+            };
+            complete = true;
+        }
+    }
+    if (!complete) {
+        /* A long translation gets the full row width beneath label/control,
+         * rather than an ellipsis. Use the reading paragraph for its wrap. */
+        const float top = fmaxf(control_height, label_h);
+        ButtonTextLayout wide = button_text_layout(0, help, width, 100);
+        const float line = text_size() + 3;
+        float para_h = wide.shortened
+            ? line * text_paragraph(0, line, help, (SDL_FRect) { 0, 0, width, 0 }, 0, MUTED, false)
+            : wide.height + 2;
+        best = (GraphicsVisualText) {
+            { 0, 0, text, label_h }, { 0, top, width, para_h },
+            top + para_h, true, wide.shortened,
+        };
+    }
+    return best;
+}
+
+static void draw_graphics_visual_text(float x, float y, GraphicsVisualText layout,
+    const char* label, const char* help, bool available)
+{
+    layout.label.x += x;
+    layout.label.y += y;
+    layout.help.x += x;
+    layout.help.y += y;
+    button_label(1, label, layout.label, false, available ? GOLD : MUTED);
+    if (layout.paragraph_help) text_paragraph(0, text_size() + 3, help, layout.help, 0, MUTED, false);
+    else button_label(0, help, layout.help, false, MUTED);
+}
+
 static float draw_visual_setting(float x, float y, float width, int action, const char* label,
     const char* help, const char* value, bool available)
 {
-    float choice = fminf(width * .32f, fmaxf(180, button_text_bounds(MENU_BUTTON_FONT, value).w + 20));
-    float text = width - choice - 14;
-    float label_h = graphics_visual_text_height(1, label, text);
-    float help_h = graphics_visual_text_height(0, help, text);
-    float height = fmaxf(44, label_h + help_h);
-    button_label(1, label, (SDL_FRect) { x, y, text, label_h }, false, available ? GOLD : MUTED);
-    button_label(0, help, (SDL_FRect) { x, y + label_h, text, help_h }, false, MUTED);
-    option_button((SDL_FRect) { x + text + 14, y + (height - 44) / 2, choice, 44 }, action, value, false, available);
-    return y + height + 1;
+    float choice = fminf(width * .32f, fmaxf(110, button_text_bounds(MENU_BUTTON_FONT, value).w + 20));
+    float choice_height = fmaxf(40, graphics_visual_text_height(MENU_BUTTON_FONT, value, choice - 16) + 6);
+    GraphicsVisualText layout = graphics_visual_text(width, choice, choice_height, label, help);
+    draw_graphics_visual_text(x, y, layout, label, help, available);
+    float control_y = layout.wide_help ? y : y + (layout.height - choice_height) / 2;
+    option_button((SDL_FRect) { x + width - choice, control_y, choice, choice_height }, action, value, false, available);
+    return y + layout.height + 1;
 }
 
 static float draw_media_options(float x, float y, float width, bool unavailable)
@@ -2700,27 +2766,31 @@ static void draw_graphics_visual_page(float x, float y, float width, bool pendin
         tr("Désactivez les améliorations sans perdre vos choix.", "Turn off enhancements without losing your choices."),
         improved ? on : off, master_available);
 #ifdef ARC_HD_SLICE
-    float right = fminf(width * .40f, 312);
+    const char* original_label = world_texture_label(false, improved);
+    const char* hd_label = world_texture_label(true, improved);
+    float value_width = fmaxf(button_text_bounds(MENU_BUTTON_FONT, original_label).w,
+        button_text_bounds(MENU_BUTTON_FONT, hd_label).w) + 20;
+    float right = fminf(width * .44f, fmaxf(220, 2 * value_width + 8));
     float half = (right - 8) / 2;
     float choices = x + width - right;
     bool can_choose = master_available && improved;
     const char* label = tr("Textures du monde", "World textures");
     const char* help = tr("Remplace les textures du décor lorsque le pack est installé.", "Use sharper world textures when the pack is installed.");
-    float label_h = graphics_visual_text_height(1, label, width - right - 12);
-    float help_h = graphics_visual_text_height(0, help, width - right - 12);
-    float height = fmaxf(48, label_h + help_h);
-    button_label(1, label, (SDL_FRect) { x, row, width - right - 12, label_h }, false, can_choose ? GOLD : MUTED);
-    button_label(0, help, (SDL_FRect) { x, row + label_h, width - right - 12, help_h }, false, MUTED);
-    option_button((SDL_FRect) { choices, row + (height - 48) / 2, half, 48 }, VISUAL_WORLD_ORIGINAL_ACTION,
-        world_texture_label(false, improved), !graphics_hd_preference, can_choose);
-    option_button((SDL_FRect) { choices + half + 8, row + (height - 48) / 2, half, 48 }, VISUAL_WORLD_HD_ACTION,
-        world_texture_label(true, improved), graphics_hd_preference, can_choose);
-    row += height + 1;
+    float choice_height = fmaxf(44, fmaxf(graphics_visual_text_height(MENU_BUTTON_FONT, original_label, half - 16),
+        graphics_visual_text_height(MENU_BUTTON_FONT, hd_label, half - 16)) + 6);
+    GraphicsVisualText layout = graphics_visual_text(width, right, choice_height, label, help);
+    draw_graphics_visual_text(x, row, layout, label, help, can_choose);
+    float control_y = layout.wide_help ? row : row + (layout.height - choice_height) / 2;
+    option_button((SDL_FRect) { choices, control_y, half, choice_height }, VISUAL_WORLD_ORIGINAL_ACTION,
+        original_label, !graphics_hd_preference, can_choose);
+    option_button((SDL_FRect) { choices + half + 8, control_y, half, choice_height }, VISUAL_WORLD_HD_ACTION,
+        hd_label, graphics_hd_preference, can_choose);
+    row += layout.height + 1;
     const char* status = graphics_status();
     if (*status) {
         float status_h = graphics_visual_text_height(0, status, width);
         button_label(0, status, (SDL_FRect) { x, row, width, status_h }, false, GOLD);
-        row += status_h + 2;
+        row += status_h + 1;
     }
 #endif
     row = draw_media_options(x, row, width, pending || !improved);
@@ -2739,13 +2809,15 @@ static void draw_graphics_visual_page(float x, float y, float width, bool pendin
     const char* manage_label = tr("Gérer les fichiers…", "Manage files…");
     const char* map_help = *graphics_map_status ? graphics_map_status
         : tr("Préparez les cartes, ajoutez ou supprimez des vidéos.", "Prepare maps, add or delete movies.");
-    float manage_width = fminf(340, width * .40f);
+    /* File management is an independent action, in the same fixed footer
+     * position used by Defaults on page one. Its explanation has the whole
+     * content width, not the narrow strip between two controls. */
+    float manage_width = fminf(width * .40f, fmaxf(180, button_text_bounds(MENU_BUTTON_FONT, manage_label).w + 20));
     float manage_height = fmaxf(44, graphics_visual_text_height(MENU_BUTTON_FONT, manage_label, manage_width - 16) + 6);
-    float manage_help_height = graphics_visual_text_height(0, map_help, width - manage_width - 12);
-    float manage_row_height = fmaxf(manage_height, manage_help_height);
-    option_button((SDL_FRect) { x + width - manage_width, row + (manage_row_height - manage_height) / 2, manage_width, manage_height }, 446,
+    float manage_help_height = graphics_visual_text_height(0, map_help, width);
+    button_label(0, map_help, (SDL_FRect) { x, row, width, manage_help_height }, false, *graphics_map_status ? GOLD : MUTED);
+    option_button((SDL_FRect) { x + width - manage_width, y + 758, manage_width, manage_height }, 446,
         manage_label, false, improved && !pending);
-    button_label(0, map_help, (SDL_FRect) { x, row, width - manage_width - 12, manage_help_height }, false, *graphics_map_status ? GOLD : MUTED);
 
 }
 

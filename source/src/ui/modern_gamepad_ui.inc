@@ -335,7 +335,7 @@ static void pad_move_focus(int dx,int dy)
     if(rows && pad_focus_index>=0) {
         if (pad_graphics() && dx && (action == 458 || action == 425 || action == 459 || action == VISUAL_MASTER_ACTION
             || action == VISUAL_MAPS_ACTION || action == VISUAL_SLIDES_ACTION || action == VISUAL_WORLD_MAP_ACTION)) return;
-        if(pad_options() && dx && (action==446 || action==428 || action==471))return;
+        if(pad_options() && dx && (action==471 || (!pad_graphics() && (action==446 || action==428))))return;
         if(dy) {
             /* All rows have one vertical stop, independent of column widths.
              * Footer buttons and tabs retain horizontal navigation. */

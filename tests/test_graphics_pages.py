@@ -14,6 +14,7 @@ root=Path(__file__).resolve().parents[1]
 src=(root/'source/src/ui/modern_ui.c').read_text()
 pad=(root/'source/src/ui/modern_gamepad_ui.inc').read_text()
 text=(root/'source/src/ui/modern_button_text.inc').read_text()
+pad_core=(root/'source/src/ui/modern_gamepad.c').read_text()
 
 def section(s,a,b):
     start=s.index(a)
@@ -23,6 +24,9 @@ controls=section(src,'static void option_button(', '#ifdef ARC_HD_SLICE')
 pages=section(src,'enum { OPTIONS_BACK_WIDTH', 'static void draw_menu(')
 keyboard=section(src,'static bool graphics_keyboard_event(', '// clang-format off')
 pad_branch=section(pad,'        /* Visit the remaining Graphics or binding page', '        pad_select_tab(options_actions')
+pad_collect=section(pad,'static void pad_focus_add(', '/* Resolve the same node that Confirm')
+pad_move=section(pad,'static void pad_move_focus(', 'static void pad_activate_focus(')
+pad_nearest=section(pad_core,'int modern_pad_focus(', 'bool modern_pad_detect_swap_confirm(')
 text_layout=section(text,'typedef struct ButtonTextLayout', 'static bool button_label')
 # Assert the product path calls the actual functions extracted below; no detached mock layout.
 assert 'h = options ? 830 : 660;' in src and 'float frame_h = h;' in src
@@ -34,6 +38,7 @@ assert 'n->action==(graphics_page?GRAPHICS_PREVIOUS_PAGE_ACTION:GRAPHICS_NEXT_PA
 
 code=r'''
 #include <assert.h>
+#include <float.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -129,10 +134,11 @@ static bool button_label(int font,const char* str,SDL_FRect r,bool center,SDL_Co
     return l.shortened;
 }
 static int text_paragraph(int font,float line_height,const char* str,SDL_FRect r,int offset,SDL_Color color,bool center){
-    (void)offset;(void)color;(void)center;check_rect(r);
+    (void)offset;(void)color;(void)center;if(r.h>0)check_rect(r);
     float used=0;int lines=1;const char* q=str;
     while(*q) {int c=codepoint(&q);float advance=fonts[font].glyphs[glyph_index(c)].xadvance;
         if(used+advance>r.w){lines++;used=0;}used+=advance;}
+    if(r.h<=0)return lines;
     assert(lines*line_height<=r.h+.01f);
     labels[label_count].r=r;SDL_strlcpy(labels[label_count++].txt,str,1024);
     return lines;
@@ -145,10 +151,29 @@ static bool native_menu(void){return true;}
 static int mainmenu_ui_window_type_get(void){return MM_WINDOW_OPTIONS;}
 static bool save_directory_open,confirming_menu;
 '''+keyboard+r'''
-static int pad_focus_index=-1,key_edit=-1;
-static struct {int action;}pad_focus_nodes[1];
+enum {PAD_FOCUS_CAPACITY=512,MM_WINDOW_CHAREDIT=2,INTGAME_MODE_QUANTITY=3,TUTORIAL_SERVICES=4,TIG_MESSAGE_MOUSE_MOVE=5};
+typedef struct PadFocus {SDL_FRect rect;int action,x,y;} PadFocus;
+static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY];
+static int pad_focus_count,pad_focus_index=-1,pad_draw_context=-1,key_edit=-1;
+static int sheet_category,sheet_page,sheet_selected,tutorial_step,panel_region_count;
+static bool tutorial_gamepad,tutorial_choosing,journal,pad_cursor_mode;
+static float mouse_x,mouse_y;
+static struct {bool active;} gamepad={true};
+typedef struct {int kind,w,h,x,y;SDL_FRect rect;} PanelRegion;
+static PanelRegion panel_regions[1];
+static bool mainmenu_ui_is_active(void){return true;}
+static bool play_sheet(void){return false;}
+static int native_panel(void){return 0;}
+static int intgame_mode_get(void){return 0;}
+static int pad_screen(void){return MM_WINDOW_OPTIONS;}
+static void modern_pad_log(const char* msg,int a,int b){(void)msg;(void)a;(void)b;}
+static void menu_hover_sound(int action){(void)action;}
+static void modern_pad_menu_pulse(void* g){(void)g;}
+static void sheet_select_detail(int a,int b){(void)a;(void)b;assert(false);}
+static bool inventory_stock_step(int* x,int dy){(void)x;(void)dy;assert(false);return false;}
+static void panel_mouse_queue(int a,int x,int y,int event){(void)a;(void)x;(void)y;(void)event;assert(false);}
+''' + pad_nearest + pad_collect + pad_move + r'''
 static int options_actions[]={407,406,408,409,418};
-static bool pad_action_available(int action){for(int i=0;i<button_count;i++)if(buttons[i].action==action)return buttons[i].enabled;return false;}
 static bool key_options_action(int action){(void)action;assert(false);return false;}
 static void pad_select_tab(int action){(void)action;assert(false);}
 static bool shoulder(int step){
@@ -175,12 +200,33 @@ static void simulate_draw(void){
         }
     }
 }
-static void scenario(int dw,int dh,int scale,bool fr,bool long_strings){
+static void check_pad_reachable(void){
+    pad_collect_focus();
+    assert(pad_focus_count>0&&pad_focus_index>=0&&pad_focus_index<pad_focus_count);
+    bool visited[PAD_FOCUS_CAPACITY]={0};int queue[PAD_FOCUS_CAPACITY],first=0,last=0;
+    visited[pad_focus_index]=true;queue[last++]=pad_focus_index;
+    const int dirs[4][2]={{0,-1},{0,1},{-1,0},{1,0}};
+    while(first<last){
+        int node=queue[first++];
+        for(unsigned d=0;d<SDL_arraysize(dirs);d++){
+            pad_focus_index=node;pending_action=-1;
+            pad_move_focus(dirs[d][0],dirs[d][1]);
+            assert(pad_focus_index>=0&&pad_focus_index<pad_focus_count);
+            if(!visited[pad_focus_index]){visited[pad_focus_index]=true;queue[last++]=pad_focus_index;}
+        }
+    }
+    for(int i=0;i<pad_focus_count;i++){if(!visited[i])fprintf(stderr,"unreachable pad action %d page %d\n",pad_focus_nodes[i].action,graphics_page);assert(visited[i]);}
+    pending_action=-1;
+    /* Restore focus to the actual enabled page arrow, not an arbitrary hidden node. */
+    for(int i=0;i<pad_focus_count;i++)if(pad_focus_nodes[i].action==(graphics_page?419:420))pad_focus_index=i;
+}
+
+static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     float density=dh/900.f, cw=dw/density;
     outer_w=fminf(1010,cw-32);outer_x=(cw-outer_w)/2;outer_y=(900-830)/2.f;
-    text_scale=button_scale=scale; language_fr=fr;long_locale=long_strings;graphics_page=0;graphics_keyboard_focus=-1;
+    text_scale=ts;button_scale=bs; language_fr=fr;long_locale=long_strings;graphics_page=0;graphics_keyboard_focus=-1;
     for(int i=0;i<6;i++) {
-        float size=(i==2?24.f:20.f)*scale/100.f;
+        float size=(i==2?24.f:20.f)*(i==MENU_BUTTON_FONT?bs:ts)/100.f;
         fonts[i]=(NativeFont){.size=size,.density=1,
             .glyphs={{size*.27f,0,0,0,0,0,0,0,0},{size*.56f,0,size*.56f,-size*.84f,0,0,1,0,1}}};
     }
@@ -191,6 +237,7 @@ static void scenario(int dw,int dh,int scale,bool fr,bool long_strings){
     assert(find(410)->rect.y<find(412)->rect.y && find(412)->rect.y<find(414)->rect.y && find(414)->rect.y<find(426)->rect.y);
     assert(find(426)->rect.y<find(474)->rect.y && find(474)->rect.y<find(429)->rect.y);
     assert(!find(419)->enabled&&find(420)->enabled);
+    check_pad_reachable();
     click(420);assert(graphics_page==1);
     simulate_draw();assert(find(405)&&find(446)&&find(644)&&find(458)&&find(425)&&find(647)&&find(648)&&find(646));
 #ifdef ARC_HD_SLICE
@@ -200,15 +247,20 @@ static void scenario(int dw,int dh,int scale,bool fr,bool long_strings){
     assert(find(459));
 #endif
     assert(!find(410)&&!find(426)&&!find(429)&&!find(428));
-    int rows[]={644,449,458,425,459,647,648,646,446};float last=-1;
+    int rows[]={644,449,458,425,459,647,648,646};float last=-1;
     for(unsigned i=0;i<SDL_arraysize(rows);i++){Button* b=find(rows[i]);if(b){assert(b->rect.y>last);last=b->rect.y;if(b->rect.y+b->rect.h>outer_y+758)fprintf(stderr,"row %d bottom %.1f limit %.1f\n",rows[i],b->rect.y+b->rect.h,outer_y+758);assert(b->rect.y+b->rect.h<=outer_y+758);}}
+    assert(find(446)->rect.y==outer_y+758 && find(405)->rect.y==outer_y+758);
     assert(find(419)->enabled&&!find(420)->enabled);
+    pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==419);
+    check_pad_reachable();
     /* Actual keyboard focus/activation onto the previous-page arrow. */
     SDL_Event e={.type=SDL_EVENT_KEY_DOWN,.key={.scancode=SDL_SCANCODE_RETURN}};
     assert(graphics_keyboard_focus==419&&graphics_keyboard_event(&e)&&pending_action==419);
     assert(graphics_page_action(pending_action));pending_action=-1;assert(graphics_page==0);
-    simulate_draw();assert(shoulder(1)&&pending_action==420&&graphics_page_action(pending_action));pending_action=-1;
-    simulate_draw();assert(shoulder(-1)&&pending_action==419&&graphics_page_action(pending_action));pending_action=-1;
+    simulate_draw();pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==420);
+    assert(shoulder(1)&&pending_action==420&&graphics_page_action(pending_action));pending_action=-1;
+    simulate_draw();pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==419);
+    assert(shoulder(-1)&&pending_action==419&&graphics_page_action(pending_action));pending_action=-1;
     simulate_draw();
     /* Tab through actual registered actions, then activate next page. */
     graphics_keyboard_focus=-1;e.key.scancode=SDL_SCANCODE_TAB;
@@ -228,12 +280,15 @@ static void scenario(int dw,int dh,int scale,bool fr,bool long_strings){
         outer_x+64,outer_y+710,outer_w-128,outer_y+830);
     assert(label_count==1&&labels[0].r.y==outer_y+710);
     assert(labels[0].r.x>outer_x+64+option_label_width(outer_w-128)+120);
-    printf("PASS authored %dx%d scale %d%% fr=%d extended=%d\n",dw,dh,scale,fr,long_strings);
+    printf("PASS authored %dx%d text %d%% button %d%% fr=%d extended=%d\n",dw,dh,ts,bs,fr,long_strings);
 }
 int main(void){
-    scenario(1280,800,125,false,true);scenario(3440,1440,125,true,true);
-    scenario(1280,800,100,false,false);scenario(3440,1440,100,true,false);
-    scenario(1280,800,75,false,false);scenario(3440,1440,75,true,false);
+    const int scales[]={75,100,125,150};
+    for(unsigned t=0;t<SDL_arraysize(scales);t++)for(unsigned b=0;b<SDL_arraysize(scales);b++)
+        for(int fr=0;fr<2;fr++)for(int extended=0;extended<2;extended++){
+            scenario(1280,800,scales[t],scales[b],fr,extended);
+            scenario(3440,1440,scales[t],scales[b],fr,extended);
+        }
     return 0;
 }
 '''
