@@ -26,7 +26,7 @@ static bool SDL_GetRenderOutputSize(void* r,int* x,int* y){*x=output_w;*y=output
 static int hrp_iso_window_width_get(void){return actual_w;}
 static int hrp_iso_window_height_get(void){return actual_h;}
 static bool intgame_is_compact_interface(void){return false;}
-static bool modern_world_resize(int w,int h,float x,float y){
+static bool follow_world_resize(int w,int h,float x,float y){
     assert(w>=800 && h>=600 && w<=4096 && h<=4096);
     actual_w=w;actual_h=h;calls++;return true;
 }

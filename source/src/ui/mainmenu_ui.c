@@ -1553,6 +1553,9 @@ void mainmenu_ui_start(MainMenuType type)
             object_hover_obj_set(OBJ_HANDLE_NULL);
             break;
         }
+
+        // The menu runs a loop of its own, without the follow camera.
+        modern_follow_camera_release();
     }
 }
 

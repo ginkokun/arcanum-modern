@@ -599,6 +599,7 @@ void main_loop(void)
             if (!scenario.enabled)
 #endif
             if (intgame_mode_supports_scrolling(intgame_mode_get())) {
+                modern_follow_camera_release();
                 handle_keyboard_scroll();
             }
 
@@ -888,6 +889,7 @@ void main_loop(void)
         } else
 #endif
         if (intgame_mode_supports_scrolling(intgame_mode_get())) {
+            modern_follow_camera_release();
             handle_mouse_scroll();
         }
         (void)bench_stage(BS_OTHER);

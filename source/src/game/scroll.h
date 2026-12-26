@@ -72,6 +72,7 @@ bool scroll_bench_steps(ScrollBenchStep steps[SCROLL_BENCH_DIRECTIONS]);
 ScrollBenchResult scroll_bench_step(ScrollDirection direction, ScrollBenchStep planned, ScrollBenchObservation* observation);
 #endif
 void scroll_by(int64_t dx, int64_t dy);
+void scroll_view_by(int64_t dx, int64_t dy, void (*move)(int64_t dx, int64_t dy));
 void scroll_fps_set(int fps);
 void scroll_distance_set(int distance);
 int scroll_distance_get(void);

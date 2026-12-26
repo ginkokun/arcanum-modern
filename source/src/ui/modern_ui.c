@@ -2540,6 +2540,9 @@ bool modern_ui_confirm(const char* message)
     from_game(message,confirmation_text,sizeof(confirmation_text));
     confirmation_choice=-1;confirming_menu=true;
     pending_action=-1;button_count=0;pressed_action=-1;click_captured=false;
+    // This loop neither ticks the follow camera nor draws the world behind the question.
+    modern_follow_camera_release();
+    iso_redraw();
     while (confirmation_choice<0) {
         tig_ping();
         pad_ui_tick();
@@ -3121,7 +3124,7 @@ static bool world_zoom_allowed(void)
 }
 bool modern_follow_camera_active(void)
 {
-    return follow_camera && world_zoom_allowed() && !menu_suspended
+    return follow_camera && world_zoom_allowed() && !menu_suspended && !confirming_menu
         && !slide_ui_is_active() && !tactical_active();
 }
 
@@ -3157,6 +3160,106 @@ static void follow_camera_target(CameraMotion* motion, Uint64 now, int64_t x, in
     double interval=fmin(0.12,fmax(0.025,elapsed));
     double duration=motion->duration>0 && elapsed<0.2 ? (motion->duration+interval)*0.5 : interval;
     *motion=(CameraMotion){now,x,y,*target_x,*target_y,duration};
+}
+
+/* Smoothing time of the follow camera in seconds. Zero locks the view to the actor. */
+#ifndef FOLLOW_CAMERA_SMOOTHING
+#define FOLLOW_CAMERA_SMOOTHING 0.18
+#endif
+
+/* The view trails its goal with a critically damped ease. The goal is where a
+ * locked view would stand: on the actor, or where the map edge last allowed it.
+ * On the way there the view may pass over places that the map refuses.
+ * Positions are in the actor's frame, so zero distance means a centred actor. */
+typedef struct FollowEase {
+    Uint64 time;
+    double x, y, speed_x, speed_y;
+    double goal_x, goal_y;
+    bool far; /* The goal moved away at once: no limit until the ease is within it. */
+    bool refused; /* The map refused the actor in the last frame. */
+    bool slow; /* The last frame was very long too: no menu, keep up. */
+    int64_t zoom_x, zoom_y; /* Exact centre-relative resize compensation since the last frame. */
+} FollowEase;
+
+static FollowEase follow_ease;
+
+static void follow_ease_axis(double* position, double* speed, double target, double rate, double dt)
+{
+    double gap = *position - target;
+    // The fastest approach that still ends on the actor without passing it.
+    double approach = -rate * gap;
+    if (gap == 0 || (gap < 0 && *speed > approach) || (gap > 0 && *speed < approach)) *speed = approach;
+    double carry = *speed + rate * gap;
+    double decay = exp(-rate * dt);
+    *position = target + (gap + carry * dt) * decay;
+    *speed = (*speed - rate * carry * dt) * decay;
+}
+
+static void follow_camera_ease(FollowEase* ease, Uint64 now, double smoothing, double limit)
+{
+    double dt = (now - ease->time) * 1e-9, from_x = ease->x, from_y = ease->y;
+    ease->time = now;
+    if (smoothing <= 0) {
+        ease->x = ease->goal_x;
+        ease->y = ease->goal_y;
+        return;
+    }
+    if (dt <= 0) return;
+    double rate = 2 / smoothing;
+    follow_ease_axis(&ease->x, &ease->speed_x, ease->goal_x, rate, dt);
+    follow_ease_axis(&ease->y, &ease->speed_y, ease->goal_y, rate, dt);
+    double gap_x = ease->x - ease->goal_x, gap_y = ease->y - ease->goal_y, distance = hypot(gap_x, gap_y);
+    if (distance <= limit) {
+        ease->far = false;
+    } else if (!ease->far) {
+        ease->x = ease->goal_x + gap_x * limit / distance;
+        ease->y = ease->goal_y + gap_y * limit / distance;
+        ease->speed_x = (ease->x - from_x) / dt;
+        ease->speed_y = (ease->y - from_y) / dt;
+    }
+}
+
+/* Record only the movement made by the resize itself, not other camera moves. */
+static void follow_zoom_shift(int64_t x, int64_t y)
+{
+    if (follow_ease.time) {
+        follow_ease.zoom_x += x;
+        follow_ease.zoom_y += y;
+    }
+}
+
+static bool follow_view_shift(const FollowEase* ease, int64_t* shift_x, int64_t* shift_y)
+{
+    int64_t x, y;
+    location_origin_get(&x, &y);
+    *shift_x = x - hrp_iso_window_width_get() / 2 - llround(ease->x);
+    *shift_y = y - hrp_iso_window_height_get() / 2 - llround(ease->y);
+    return *shift_x == ease->zoom_x && *shift_y == ease->zoom_y;
+}
+
+/* Another camera takes over. It must not start at a place that the map refuses,
+ * so finish the way to the goal, unless something else has placed the view. */
+static void follow_ease_end(void)
+{
+    int64_t shift_x, shift_y;
+    if (follow_ease.time && follow_view_shift(&follow_ease, &shift_x, &shift_y) && !location_origin_allowed(0, 0)) {
+        int64_t left_x = llround(follow_ease.goal_x) - llround(follow_ease.x);
+        int64_t left_y = llround(follow_ease.goal_y) - llround(follow_ease.y);
+        location_origin_reframe(left_x, left_y);
+        if (left_x || left_y) iso_invalidate_rect(NULL);
+    }
+    follow_ease = (FollowEase) { 0 };
+}
+
+void modern_follow_camera_release(void)
+{
+    if (!modern_follow_camera_active()) follow_ease_end();
+}
+
+/* The goal belongs to the map that was left, even if the view is at the same place. */
+void modern_follow_camera_map_changed(void)
+{
+    follow_ease = (FollowEase) { 0 };
 }
 
 static int64_t follow_render_actor;
@@ -3222,12 +3325,14 @@ void modern_follow_camera_tick(void)
     if (!modern_follow_camera_active()) {
         follow_render_clear();
         motion=(CameraMotion){0};
+        follow_ease_end();
         return;
     }
     int64_t pc=follow_control_actor();
     if (!pc) {
         follow_render_clear();
         motion = (CameraMotion) { 0 };
+        follow_ease_end();
         return;
     }
     if (follow_render_actor && follow_render_actor != pc) {
@@ -3261,27 +3366,78 @@ void modern_follow_camera_tick(void)
     }
     int64_t raw_x = dx + origin_x - center_x;
     int64_t raw_y = dy + origin_y - center_y;
+    int64_t view_x = origin_x - center_x, view_y = origin_y - center_y, shift_x, shift_y;
+    FollowEase* ease = &follow_ease;
+    if (!ease->time || !follow_view_shift(ease, &shift_x, &shift_y)) {
+        // Something else placed the view: go on from there, at rest.
+        *ease = (FollowEase) { .time = now, .x = (double)view_x, .y = (double)view_y, .goal_x = (double)view_x, .goal_y = (double)view_y };
+        shift_x = shift_y = 0;
+    } else if (now - ease->time > 250000000) {
+        if (!ease->slow) {
+            // A menu held the game: start again softly.
+            ease->time = now - 50000000;
+            ease->speed_x = ease->speed_y = 0;
+        }
+        ease->slow = true;
+    } else {
+        ease->slow = false;
+    }
+    ease->zoom_x = ease->zoom_y = 0;
     follow_camera_target(&motion, now, raw_x, raw_y, &target_x, &target_y);
-    int64_t cam_x = llround(target_x);
-    int64_t cam_y = llround(target_y);
-    int64_t step_x = cam_x + center_x - origin_x;
-    int64_t step_y = cam_y + center_y - origin_y;
-    bool large_jump = llabs(step_x) >= hrp_iso_window_width_get() || llabs(step_y) >= hrp_iso_window_height_get();
-    if (!large_jump && (step_x || step_y)) {
+    int64_t want_x = llround(target_x) - view_x;
+    int64_t want_y = llround(target_y) - view_y;
+    bool large_jump = llabs(want_x) >= hrp_iso_window_width_get() || llabs(want_y) >= hrp_iso_window_height_get();
+    bool allowed = location_origin_allowed(want_x, want_y);
+    if (allowed) {
+        // Not a walk: a short teleport, another actor or the way back from the map edge,
+        // where even a small step of the goal can start from beyond the limit.
+        if (ease->refused || fabs(target_x - ease->goal_x) > 48 || fabs(target_y - ease->goal_y) > 48) ease->far = true;
+        ease->goal_x = target_x;
+        ease->goal_y = target_y;
+    } else {
+        // At the map edge the view keeps the place that a zoom gives it.
+        ease->x += shift_x;
+        ease->y += shift_y;
+        ease->goal_x += shift_x;
+        ease->goal_y += shift_y;
+        // A locked view rests on the whole pixel that it reached last.
+        ease->goal_x = (double)llround(ease->goal_x);
+        ease->goal_y = (double)llround(ease->goal_y);
+    }
+    ease->refused = !allowed;
+    // The place that the view goes to is a viewport or more away.
+    bool immediate = llabs(llround(ease->goal_x) - view_x) >= hrp_iso_window_width_get()
+        || llabs(llround(ease->goal_y) - view_y) >= hrp_iso_window_height_get();
+    if (immediate) {
+        ease->time = now;
+        ease->x = ease->goal_x;
+        ease->y = ease->goal_y;
+        ease->speed_x = ease->speed_y = 0;
+    } else {
+        follow_camera_ease(ease, now, FOLLOW_CAMERA_SMOOTHING, fmin(96, hrp_iso_window_width_get() * 0.08));
+    }
+    int64_t step_x = llround(ease->x) - view_x;
+    int64_t step_y = llround(ease->y) - view_y;
+    bool whole = immediate || (large_jump && !step_x && !step_y);
+    if (whole) {
+        location_origin_reframe(step_x, step_y);
+        iso_invalidate_rect(NULL);
+    } else if (step_x || step_y) {
         if (follow_last_drawn_rect.width > 0 && follow_last_drawn_rect.height > 0) {
             iso_invalidate_rect(&follow_last_drawn_rect);
         }
-        scroll_by(step_x, step_y);
-    } else if (large_jump) {
-        location_origin_scroll(step_x, step_y);
-        iso_invalidate_rect(NULL);
+        // The goal is allowed. The straight way there can cross places that are not.
+        scroll_view_by(step_x, step_y, location_origin_reframe);
     }
     int64_t after_x, after_y;
     location_origin_get(&after_x, &after_y);
     int64_t actual_dx = after_x - origin_x;
     int64_t actual_dy = after_y - origin_y;
-    int new_dx = (large_jump || (step_x && !actual_dx)) ? 0 : (int)SDL_clamp(raw_x - cam_x, -48, 48);
-    int new_dy = (large_jump || (step_y && !actual_dy)) ? 0 : (int)SDL_clamp(raw_y - cam_y, -48, 48);
+    /* The actor is drawn on its own evenly spread step, wherever the view is.
+     * A locked view shares that step, unless the map edge has refused it. */
+    bool locked = FOLLOW_CAMERA_SMOOTHING <= 0;
+    int new_dx = (locked && (large_jump || (want_x && !allowed))) ? 0 : (int)SDL_clamp(raw_x - llround(target_x), -48, 48);
+    int new_dy = (locked && (large_jump || (want_y && !allowed))) ? 0 : (int)SDL_clamp(raw_y - llround(target_y), -48, 48);
     int prev_dx = follow_render_dx;
     int prev_dy = follow_render_dy;
     int64_t prev_actor = follow_render_actor;
@@ -3293,7 +3449,7 @@ void modern_follow_camera_tick(void)
     if (post_rect.width > 0 && post_rect.height > 0) {
         post_rect = follow_rect_expand(post_rect, 56);
     }
-    if (!large_jump && (follow_render_dx != prev_dx || follow_render_dy != prev_dy || follow_render_actor != prev_actor || actual_dx != 0 || actual_dy != 0 || follow_render_dx != 0 || follow_render_dy != 0)) {
+    if (!whole && (follow_render_dx != prev_dx || follow_render_dy != prev_dy || follow_render_actor != prev_actor || actual_dx != 0 || actual_dy != 0 || follow_render_dx != 0 || follow_render_dy != 0)) {
         if (follow_last_drawn_rect.width > 0 && follow_last_drawn_rect.height > 0) {
             TigRect shifted_last = follow_last_drawn_rect;
             shifted_last.x += (int)actual_dx;
@@ -3310,6 +3466,19 @@ void modern_follow_camera_tick(void)
         }
     }
     follow_last_drawn_rect = post_rect;
+}
+
+/* Measure the resize separately from any other camera movement in this frame. */
+static bool follow_world_resize(int width, int height, float ax, float ay)
+{
+    int old_width = hrp_iso_window_width_get(), old_height = hrp_iso_window_height_get();
+    int64_t before_x, before_y, after_x, after_y;
+    location_origin_get(&before_x, &before_y);
+    bool resized = modern_world_resize(width, height, ax, ay);
+    location_origin_get(&after_x, &after_y);
+    if (resized) follow_zoom_shift(after_x - before_x - (hrp_iso_window_width_get() / 2 - old_width / 2),
+        after_y - before_y - (hrp_iso_window_height_get() / 2 - old_height / 2));
+    return resized;
 }
 
 // clang-format off
@@ -3372,7 +3541,7 @@ static void world_zoom_sync(void)
         if (width != zoom_failed_width || height != zoom_failed_height) {
             float ax = active && zoom_pending ? zoom_anchor_x : .5f;
             float ay = active && zoom_pending ? zoom_anchor_y : .5f;
-            bool resized = modern_world_resize(width, height, ax, ay);
+            bool resized = follow_world_resize(width, height, ax, ay);
             world_zoom_log(width, height, resized);
             if (resized) {
                 zoom_failed_width = zoom_failed_height = 0;
@@ -4991,6 +5160,8 @@ void modern_ui_tick(void)
     /* A turn change can clear pending actor commands, but the mode switch
      * belongs to the whole encounter, even during an enemy's action. */
     if(pending_action==1112){pending_action=-1;activate(1112);}
+    // Before the tactical camera or a manual scroll can start from here.
+    modern_follow_camera_release();
     tactical_tick();
     follow_walk_tick();
 #ifdef ARC_HD_SLICE

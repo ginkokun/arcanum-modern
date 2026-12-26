@@ -199,6 +199,9 @@ void slide_ui_start(int type)
     slide_ui_active = true;
     slide_ui_type = type;
 
+    // The slides run a loop of their own, without the follow camera.
+    modern_follow_camera_release();
+
     // Remove all enqeueued slides.
     slide_ui_queue_clear();
 

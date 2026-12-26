@@ -16,6 +16,19 @@ with the viewport. The selected companion is the anchor while directly controlle
 A stationary actor does not undo manual pans. Follow camera, tactical camera and
 modal interfaces retain their own behavior.
 
+In follow camera mode the view trails the place where a locked view would stand:
+centered on the controlled actor, or where the map edge last allowed that. A
+critically damped ease (`FOLLOW_CAMERA_SMOOTHING`, 0.18 seconds) starts and stops
+it softly, never passes the actor and rests exactly on that place. In an ordinary
+walk the trail is at most 96 pixels or 8% of the viewport width, whichever is
+smaller. A distance of a viewport or more is covered at once. The map refuses
+some places on the straight way between two allowed ones; the view passes over
+them without a jump. Only this glide passes the check at the map edge.
+When another camera or a menu takes over there, the view finishes the way at once,
+so that manual panning starts at an allowed place. A view that something else has
+placed is left alone, and a map change forgets the old place. A smoothing time of
+zero locks the view to the actor.
+
 `ArcanumModern/free-camera.log` records each jump, viewport dimensions, relative
 actor position, requested advance and resulting relative position. `frames=1`
 and `duration_ms=0` identify the immediate behavior. It excludes absolute world
@@ -48,6 +61,10 @@ Verification:
   scripts and key walks, stick ownership across mode and device changes, immediate broad advances
   without repeated edge nudges, diagonal lookahead, actor selection, viewport scaling, context
   isolation and log rotation.
+- `python3 tests/test_follow_camera.py`: production ease with three smoothing
+  times, soft start, stop and turns, frame rates, zoom, short and long hops,
+  companion selection, menus, the map edges, leaving the mode in every frame of a
+  passage and map changes.
 - `python3 tests/test_map_notes.py`: production marking and serialization,
   A/B/A switching, matching coordinates, unsaved personal annotations,
   same-city session reload, sparse IDs, resource cleanup, failed reads/writes,

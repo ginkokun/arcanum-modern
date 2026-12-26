@@ -269,6 +269,25 @@ void location_origin_scroll(int64_t dx, int64_t dy)
     location_origin_y += dy;
 }
 
+/* Whether the map lets the view stand there. It asks location_origin_scroll, the
+ * only edge rule, which looks at nothing but the destination. The try starts at
+ * the pixel beside it: a refusal then differs from no step at all. */
+bool location_origin_allowed(int64_t dx, int64_t dy)
+{
+    int64_t saved_x = location_origin_x;
+    int64_t saved_y = location_origin_y;
+    bool allowed;
+
+    location_origin_x += dx - 1;
+    location_origin_y += dy;
+    location_origin_scroll(1, 0);
+    allowed = location_origin_x == saved_x + dx;
+
+    location_origin_x = saved_x;
+    location_origin_y = saved_y;
+    return allowed;
+}
+
 /* Changing viewport dimensions moves the pixel origin without moving the
  * camera's world anchor. Scroll limits must not reject this compensation at
  * map edges; normal panning still uses location_origin_scroll. */
