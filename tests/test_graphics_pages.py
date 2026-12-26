@@ -33,8 +33,8 @@ assert 'h = options ? 830 : 660;' in src and 'float frame_h = h;' in src
 assert 'draw_graphics_options(ox, y, ow, pending);' in src
 assert 'if (type == MM_WINDOW_OPTIONS && graphics_page_action(action)) return;' in src
 assert 'draw_autopick_help(help, ox, row, ow, y + frame_h);' in src
-assert 'graphics_page=0;graphics_keyboard_focus=-1' in src
-assert 'n->action==(graphics_page?GRAPHICS_PREVIOUS_PAGE_ACTION:GRAPHICS_NEXT_PAGE_ACTION)' in pad
+assert 'graphics_page = 0;\n            graphics_keyboard_focus = -1;' in src
+assert 'n->action == (graphics_page ? GRAPHICS_PREVIOUS_PAGE_ACTION : GRAPHICS_NEXT_PAGE_ACTION)' in pad
 
 code=r'''
 #include <assert.h>
@@ -280,6 +280,20 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
         outer_x+64,outer_y+710,outer_w-128,outer_y+830);
     assert(label_count==1&&labels[0].r.y==outer_y+710);
     assert(labels[0].r.x>outer_x+64+option_label_width(outer_w-128)+120);
+    /* A narrower resized window, with a long explanation that must widen
+     * only after its first line, never overlap the Back button or its row. */
+    label_count=0;
+    const char* help="Companions collect items from the ground. Yes is the original game's default.";
+    draw_autopick_help(help,outer_x+64,outer_y+710,722,outer_y+830);
+    assert(label_count>=1 && label_count<=2);
+    assert(labels[0].r.x>outer_x+64+option_label_width(722)+120);
+    if(label_count==2){
+        assert(labels[1].r.x>outer_x+64+OPTIONS_BACK_WIDTH);
+        assert(labels[1].r.y>=outer_y+742);
+        char joined[1024];SDL_strlcpy(joined,labels[0].txt,sizeof(joined));
+        SDL_strlcat(joined,labels[1].txt,sizeof(joined));
+        assert(!strcmp(joined,help));
+    } else assert(!strcmp(labels[0].txt,help));
     printf("PASS authored %dx%d text %d%% button %d%% fr=%d extended=%d\n",dw,dh,ts,bs,fr,long_strings);
 }
 int main(void){

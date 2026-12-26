@@ -2586,9 +2586,41 @@ static void draw_autopick_help(const char* help, float x, float row, float width
     // its right-hand space without covering the Back button on the left.
     const float inset = option_label_width(width) + 137;
     SDL_FRect area = { x + inset, row, width - inset, bottom - row - 8 };
-    if (area.w > 0 && area.h > 0) {
-        text_paragraph(0, text_size() + 3, help, area, 0, MUTED, false);
+    if (area.w <= 0 || area.h <= 0) return;
+    const float line = text_size() + 3;
+    int rows = text_paragraph(0, line, help, (SDL_FRect) { 0, 0, area.w, 0 }, 0, MUTED, false);
+    if (rows * line <= area.h) {
+        text_paragraph(0, line, help, area, 0, MUTED, false);
+        return;
     }
+
+    // Long translations start beside On, then use the remaining setting
+    // space under its controls, always to the right of the fixed Back button.
+    const char* scan = help;
+    const char* space = NULL;
+    float used = 0;
+    while (*scan && scan - help < 1000) {
+        const char* before = scan;
+        int cp = codepoint(&scan);
+        float advance = fonts[0].glyphs[glyph_index(cp)].xadvance / fonts[0].density;
+        if (used + advance > area.w && before > help) {
+            scan = space && space > help ? space : before;
+            break;
+        }
+        if (*before == ' ') space = before;
+        used += advance;
+    }
+    char first[1024];
+    size_t size = (size_t)(scan - help);
+    memcpy(first, help, size);
+    first[size] = '\0';
+    area.h = line;
+    text_paragraph(0, line, first, area, 0, MUTED, false);
+    const float next = row + fmaxf(32, line);
+    const float continuation_x = x + OPTIONS_BACK_WIDTH + 12;
+    SDL_FRect continuation = { continuation_x, next, x + width - continuation_x, bottom - next - 8 };
+    if (continuation.w > 0 && continuation.h > 0)
+        text_paragraph(0, line, scan, continuation, 0, MUTED, false);
 }
 
 // clang-format off
@@ -3607,7 +3639,14 @@ void modern_ui_menu_tick(void)
     case 404: modern_mainmenu_activate(locked?1:3); break;
     case 405: if(type==MM_WINDOW_OPTIONS)modern_options_return();else mainmenu_ui_close(true); break;
     case 406: if(!modern_graphics.deadline && modern_options_select(0))options_tab=0;break;
-    case 407: if(!modern_graphics.deadline){options_tab=-1;graphics_page=0;graphics_keyboard_focus=-1;graphics_page_focus_pending=false;}break;
+    case 407:
+        if (!modern_graphics.deadline) {
+            options_tab = -1;
+            graphics_page = 0;
+            graphics_keyboard_focus = -1;
+            graphics_page_focus_pending = false;
+        }
+        break;
     case 408: if(!modern_graphics.deadline && modern_options_select(1))options_tab=1;break;
     case 409: if(!modern_graphics.deadline && modern_options_select(2))options_tab=2;break;
     case 446:

@@ -75,7 +75,7 @@ foreach(name IN ITEMS
     journal_empty_text
     mainmenu_text_copy
     missing_art_cache
-    modern_paragraph
+    modern_paragraph graphics_pages
     mouse_scroll
     pregen_names
     replacement_media
