@@ -548,6 +548,9 @@ void main_loop(void)
 #endif
         BENCH_DO(BS_AUTOSAVE, modern_autosave_tick());
         BENCH_DO(BS_CAMERA, modern_follow_camera_tick());
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+        object_walk_tick();
+#endif
         iso_redraw();
         BENCH_DO(BS_MAIN, tig_window_display());
 

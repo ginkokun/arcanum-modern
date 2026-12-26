@@ -1150,6 +1150,9 @@ void map_close(void)
     if (!dword_5D11E8) {
         dword_5D11E8 = true;
 
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+        object_walk_reset();
+#endif
         wallcheck_flush();
         gsound_flush();
 

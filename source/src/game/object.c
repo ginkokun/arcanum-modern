@@ -9,6 +9,9 @@
 #include "game/ai.h"
 #include "game/anim.h"
 #include "game/critter.h"
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+#include "game/combat.h"
+#endif
 #include "game/description.h"
 #include "game/descriptions.h"
 #include "game/effect.h"
@@ -223,6 +226,20 @@ static int dword_5E2F98;
  */
 static bool object_highlight_mode;
 
+#include "object_walk_smoothing.inc"
+
+static bool object_hover_draw_rect(TigRect* rect, tig_art_id_t art_id)
+{
+    if (!sub_443880(rect, art_id)) return false;
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+    int dx, dy;
+    object_draw_anchor_offset(object_hover_obj, &dx, &dy);
+    rect->x += dx;
+    rect->y += dy;
+#endif
+    return true;
+}
+
 // 0x43A330
 bool object_init(GameInitInfo* init_info)
 {
@@ -306,6 +323,9 @@ void object_resize(GameResizeInfo* resize_info)
 void object_reset(void)
 {
     modern_health_reset();
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+    object_walk_reset();
+#endif
     TigRectListNode* next;
     int index;
 
@@ -329,6 +349,9 @@ void object_exit(void)
     }
 
     object_reset();
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+    walk_report();
+#endif
     render_color_array_clear();
 
     object_iso_window_handle = TIG_WINDOW_HANDLE_INVALID;
@@ -579,7 +602,7 @@ void object_draw(GameDrawInfo* draw_info)
                                                 loc_x += obj_field_int32_get(obj_node->obj, OBJ_F_OFFSET_X);
                                                 loc_y += obj_field_int32_get(obj_node->obj, OBJ_F_OFFSET_Y);
                                                 int follow_dx = 0, follow_dy = 0;
-                                                modern_follow_actor_render_offset(obj_node->obj, &follow_dx, &follow_dy);
+                                                object_draw_anchor_offset(obj_node->obj, &follow_dx, &follow_dy);
                                                 loc_x += follow_dx;
                                                 loc_y += follow_dy;
                                                 scale = obj_field_int32_get(obj_node->obj, OBJ_F_BLIT_SCALE);
@@ -773,7 +796,7 @@ void object_draw(GameDrawInfo* draw_info)
                                                         }
                                                     }
 
-                                                    object_get_rect(obj_node->obj, 0, &eye_candy_rect);
+                                                    object_get_draw_rect(obj_node->obj, 0, &eye_candy_rect);
 
                                                     v71 = false;
                                                     if ((obj_flags & OF_WADING) != 0 && (obj_flags & OF_WATER_WALKING) == 0) {
@@ -1054,7 +1077,7 @@ void sub_43C5C0(GameDrawInfo* draw_info)
     TigRectListNode* node;
 
     if (dword_5E2E94) {
-        if (sub_443880(&rect, object_hover_underlay_art_id)) {
+        if (object_hover_draw_rect(&rect, object_hover_underlay_art_id)) {
             art_blit_info.flags = TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_BLEND_COLOR_CONST;
             art_blit_info.art_id = object_hover_underlay_art_id;
             art_blit_info.src_rect = &src_rect;
@@ -1094,7 +1117,7 @@ void sub_43C690(GameDrawInfo* draw_info)
     if (dword_5E2E94) {
         TigRect rect;
 
-        if (sub_443880(&rect, object_hover_overlay_art_id)) {
+        if (object_hover_draw_rect(&rect, object_hover_overlay_art_id)) {
             art_blit_info.flags = TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_BLEND_ADD;
             art_blit_info.art_id = object_hover_overlay_art_id;
             art_blit_info.src_rect = &src_rect;
@@ -1136,7 +1159,7 @@ void sub_43C690(GameDrawInfo* draw_info)
             return;
         }
 
-        object_get_rect(object_hover_obj, 0, &obj_rect);
+        object_get_draw_rect(object_hover_obj, 0, &obj_rect);
 
         if ((flags & OF_WADING) != 0 && (flags & OF_WATER_WALKING) == 0) {
             tmp_rect = obj_rect;
@@ -1309,6 +1332,9 @@ void object_destroy(int64_t obj)
     if (!object_script_execute(obj, obj, OBJ_HANDLE_NULL, SAP_DESTROY, 0)) {
         return;
     }
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+    walk_destroyed(obj);
+#endif
 
     object_get_rect(obj, 0x7, &rect);
     object_iso_invalidate_rect(&rect);
@@ -1891,6 +1917,9 @@ bool sub_43D9F0(int x, int y, int64_t* obj_ptr, unsigned int flags)
                             }
 
                             object_get_rect(obj_node->obj, 0, &obj_rect);
+#ifdef ARC_WALK_SMOOTHING_TRIAL
+                            walk_pick_log(obj_node->obj, x, y, &obj_rect);
+#endif
 
                             aid = obj_field_int32_get(obj_node->obj, OBJ_F_CURRENT_AID);
                             scale = obj_field_int32_get(obj_node->obj, OBJ_F_BLIT_SCALE);
