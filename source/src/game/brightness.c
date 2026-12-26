@@ -39,28 +39,24 @@ void brightness_changed(void)
     // 0x5FC4C4
     static bool changing;
 
+    const char* str;
     int brightness;
 
     if (!changing) {
         changing = true;
 
         // Retrieve the current brightness setting (range 0-9).
-        brightness = settings_get_value(&settings, BRIGHTNESS_KEY);
+        str = settings_get_str_value(&settings, BRIGHTNESS_KEY);
+        brightness = SDL_clamp(settings_get_value(&settings, BRIGHTNESS_KEY), 0, 9);
 
-        // Attempt to set the gamma (range 1.0 to 1.9).
-        if (tig_video_set_gamma((float)brightness * 0.1f + 1.0f) != TIG_OK) {
-            tig_debug_printf("brightness_changed: ERROR: Gamma out of Range!  Attempting to Correct bounds!\n");
-
-            // Clamp brightness to a safe range. The `changing` flag prevents
-            // infinite loop when settings invoke this callback again.
-            brightness = brightness > 9 ? 9 : 1;
+        // Write back anything else a settings file may contain. The `changing`
+        // flag prevents infinite loop when settings invoke this callback again.
+        if (str == NULL || str[0] != '0' + brightness || str[1] != '\0') {
             settings_set_value(&settings, BRIGHTNESS_KEY, brightness);
-
-            // Retry setting the gamma with the corrected value.
-            if (tig_video_set_gamma(brightness * 0.1f + 1.0f) != TIG_OK) {
-                tig_debug_printf("brightness_changed: ERROR: CORRECTION FAILED: Gamma STILL out of Range!\n");
-            }
         }
+
+        // Set the gamma (range 1.0 to 1.9).
+        tig_video_set_gamma((float)brightness * 0.1f + 1.0f);
 
         changing = false;
     }

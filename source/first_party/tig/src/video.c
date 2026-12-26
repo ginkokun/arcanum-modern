@@ -60,7 +60,7 @@ static int tig_video_screenshot_key = -1;
 static TigVideoState tig_video_state;
 
 // 0x60FEF8
-static float tig_video_gamma;
+static float tig_video_gamma = 1.0f;
 
 // 0x61030C
 static int tig_video_bpp;
@@ -394,6 +394,8 @@ int tig_video_flip(void)
 
     if (cursor_overlay != NULL) cursor_overlay(tig_video_state.renderer);
 
+    tig_video_apply_gamma(tig_video_state.renderer);
+
     BENCH_END(parent);
 #ifdef ARC_HD_SLICE
     if (!hd_current(&next) || !BENCH_PRESENT(BENCH_PATH_TIG, SDL_RenderPresent(tig_video_state.renderer))) {
@@ -588,9 +590,41 @@ int tig_video_set_gamma(float gamma)
     }
 
     tig_video_gamma = gamma;
-    tig_video_fade(0, 0, 0.0, 1);
 
     return TIG_OK;
+}
+
+void tig_video_apply_gamma(SDL_Renderer* renderer)
+{
+    int gain = (int)SDL_lroundf((SDL_max(tig_video_gamma, 0.1f) - 1.0f) * 255.0f);
+    if (gain == 0) return;
+
+    // Drawn in output pixels: the software renderer can truncate a full
+    // logical rectangle at fractional scales.
+    int width, height;
+    SDL_RendererLogicalPresentation mode;
+    SDL_GetRenderLogicalPresentation(renderer, &width, &height, &mode);
+    if (mode != SDL_LOGICAL_PRESENTATION_DISABLED) {
+        SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    }
+
+    Uint8 r, g, b, a;
+    SDL_BlendMode blend_mode;
+    SDL_GetRenderDrawColor(renderer, &r, &g, &b, &a);
+    SDL_GetRenderDrawBlendMode(renderer, &blend_mode);
+
+    // With zero alpha `MUL` is dst * (1 + src) and brightens, `MOD` is
+    // dst * src and darkens. Every renderer supports both.
+    Uint8 level = (Uint8)(gain > 0 ? gain : 255 + gain);
+    SDL_SetRenderDrawBlendMode(renderer, gain > 0 ? SDL_BLENDMODE_MUL : SDL_BLENDMODE_MOD);
+    SDL_SetRenderDrawColor(renderer, level, level, level, 0);
+    SDL_RenderFillRect(renderer, NULL);
+
+    SDL_SetRenderDrawBlendMode(renderer, blend_mode);
+    SDL_SetRenderDrawColor(renderer, r, g, b, a);
+    if (mode != SDL_LOGICAL_PRESENTATION_DISABLED) {
+        SDL_SetRenderLogicalPresentation(renderer, width, height, mode);
+    }
 }
 
 // 0x5200F0

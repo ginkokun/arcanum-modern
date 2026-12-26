@@ -51,11 +51,14 @@ def entry(path, version, revision):
                     manifest_sha256=hashlib.sha256(raw).hexdigest())
 
 
-def make_index(paths, revision):
+def make_index(paths, revision, private_target=None):
     header = (ROOT / "source/src/ui/modern_version.h").read_text()
     version = re.search(r'ARCANUM_RENAISSANCE_VERSION "([0-9.]+)"', header)[1]
     packages = [item for path in sorted(paths) if (item := entry(path, version, revision))]
-    if len(packages) != len(TARGETS) or {p["target"] for p in packages} != TARGETS:
+    expected = TARGETS if private_target is None else {private_target}
+    if len(packages) != len(expected) or {p["target"] for p in packages} != expected:
+        if private_target is not None:
+            raise ValueError(f"Expected exactly one runtime for private target {private_target}")
         raise ValueError("Expected exactly one runtime per platform")
     return dict(format=1, tag="v" + version, packages=packages)
 
@@ -91,8 +94,17 @@ if __name__ == "__main__":
     cli.add_argument("revision")
     cli.add_argument("tag", nargs="?")
     cli.add_argument("--stage", type=Path, help="Fresh directory for public ZIPs and the release index")
+    cli.add_argument("--private-target", choices=sorted(TARGETS), action="append",
+                     help="Stage exactly one runtime for a private local rehearsal (not a release)")
     args = cli.parse_args()
-    index = make_index(args.dist.glob("*.zip"), args.revision)
+    private_target = None
+    if args.private_target:
+        if len(args.private_target) != 1 or args.stage is None or args.tag is not None:
+            cli.error("--private-target requires exactly one target, a fresh --stage and no tag")
+        if args.stage.exists():
+            cli.error("--private-target requires a fresh --stage directory")
+        private_target = args.private_target[0]
+    index = make_index(args.dist.glob("*.zip"), args.revision, private_target)
     if args.tag and args.tag != index["tag"]:
         raise ValueError("Release tag differs from package version")
     if args.stage:
@@ -100,3 +112,11 @@ if __name__ == "__main__":
         stage_packages(args.dist, args.stage, index, names)
     output = args.stage or args.dist
     (output / "renaissance-update.json").write_text(json.dumps(index, indent=2) + "\n", encoding="ascii")
+
+    if private_target is not None:
+        files = sorted(output.glob("*.zip")) + [output / "renaissance-update.json"]
+        with (output / "SHA256SUMS.txt").open("w", encoding="ascii", newline="\n") as sums:
+            for path in files:
+                with path.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                sums.write(f"{digest}  {path.name}\n")
