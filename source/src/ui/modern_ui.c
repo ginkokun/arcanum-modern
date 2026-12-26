@@ -2577,6 +2577,10 @@ static int graphics_page;
 static bool graphics_page_focus_pending;
 
 enum { OPTIONS_BACK_WIDTH = 144,
+    OPTIONS_GAME_HEADING = 132,
+    OPTIONS_GAME_FIRST_ROW = 170,
+    OPTIONS_GAME_ROW_STEP = 32,
+    OPTIONS_COMPANIONS_GAP = 36,
     GRAPHICS_PREVIOUS_PAGE_ACTION = 419,
     GRAPHICS_NEXT_PAGE_ACTION = 420 };
 
@@ -2948,8 +2952,8 @@ static void draw_menu(void)
     if(options_tab==3)draw_key_options(ox,y,ow);
     else if(options_tab>=0){
         const char* sections[]={tr("Règles de jeu","Game rules"),tr("Image et messages","Visual effects and messages"),tr("Volume","Volume")};
-        option_section(ox,y+(options_tab==0?137:151),ow,sections[options_tab]);
-        float row=y+(options_tab==0?175:193);
+        option_section(ox,y+(options_tab==0?OPTIONS_GAME_HEADING:151),ow,sections[options_tab]);
+        float row=y+(options_tab==0?OPTIONS_GAME_FIRST_ROW:193);
         for(int i=0;i<8;i++){
             ModernOption option;
             if(!modern_options_state(i,&option))continue;
@@ -2966,7 +2970,7 @@ static void draw_menu(void)
                 fill((SDL_FRect){bx,row+39,bw,3},(SDL_Color){76,57,37,255});
                 fill((SDL_FRect){bx,row+39,bw*option.value/option.maximum,3},GOLD);
             }
-            row+=options_tab==0?33:62;
+            row+=options_tab==0?OPTIONS_GAME_ROW_STEP:62;
             if(options_tab==0 && i==1) {
                 bool enabled=!tig_net_is_active();
                 for (int camp=0;camp<2;camp++) {
@@ -2974,17 +2978,17 @@ static void draw_menu(void)
                     option_choice(ox,row,ow,camp?tr("IA des alliés","Ally AI"):tr("IA des ennemis","Enemy AI"),
                         expert?tr("Expert","Expert"):tr("Classique","Classic"),684+camp*2,685+camp*2,
                         enabled && expert,enabled && !expert,enabled);
-                    row+=33;
+                    row+=OPTIONS_GAME_ROW_STEP;
                 }
                 ProgressionRules rules=modern_progression_rules(!modern_options_in_play());
                 const char* cap=rules.cap==50?"50":rules.cap==100?"100":tr("Sans limite","Uncapped");
                 option_choice(ox,row,ow,tr("Niveau maximum","Level cap"),cap,476,477,
                     enabled && rules.cap!=50,enabled && rules.cap!=0,enabled);
-                row+=33;
+                row+=OPTIONS_GAME_ROW_STEP;
                 snprintf(value,sizeof(value),"%d %%",rules.rate);
                 option_choice(ox,row,ow,tr("Gains d’expérience","XP gain"),value,478,479,
                     enabled && rules.rate>25,enabled && rules.rate<100,enabled);
-                row+=33;
+                row+=OPTIONS_GAME_ROW_STEP;
             }
         }
         if(options_tab==0){
@@ -2997,14 +3001,14 @@ static void draw_menu(void)
             float hx=ox+option_label_width(ow)+172;
             button_label(0,tr("Avant et après les combats, et avant les changements de zone.",
                 "Before and after combat, and before changing areas."),(SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
-            row+=33;
+            row+=OPTIONS_GAME_ROW_STEP;
             option_row(ox,row,ow,tr("Dossier des sauvegardes","Save directory"),true);
             option_button((SDL_FRect){ox+option_label_width(ow),row+1,155,30},448,tr("Modifier…","Change…"),false,!tig_net_is_active());
             button_label(0,*modern_save_directory_get()?tr("Personnalisé","Custom"):tr("Dossier du jeu","Game folder"),
                 (SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
-            row+=33;
+            row+=OPTIONS_GAME_ROW_STEP;
             option_section(ox,row+4,ow,tr("Compagnons","Companions"));
-            row+=40;
+            row+=OPTIONS_COMPANIONS_GAP;
             for(int i=0;i<2;i++){
                 bool on=settings_get_value(&settings,i?MODERN_FOLLOWER_AUTO_PICKUP_KEY:MODERN_UNLIMITED_FOLLOWERS_KEY)!=0;
                 MesFileEntry entry={.num=on?1:0};
@@ -3022,7 +3026,7 @@ static void draw_menu(void)
                 } else {
                     button_label(0,help,(SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
                 }
-                row+=33;
+                row+=OPTIONS_GAME_ROW_STEP;
             }
         }
     } else {

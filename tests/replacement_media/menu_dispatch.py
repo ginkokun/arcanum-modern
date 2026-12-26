@@ -74,6 +74,8 @@ static long long modern_inventory_at(int x,int y){(void)x;(void)y;return 0;}
 static bool inventory_match(long long item){(void)item;return false;}
 static void modern_inventory_gamepad_activate(int x,int y,bool secondary){(void)x;(void)y;(void)secondary;}
 static bool native_menu(void){return true;}
+/* This fixture exercises media actions, not Graphics pagination. */
+static bool graphics_page_action(int action){(void)action;return false;}
 static bool tig_net_is_active(void){return false;}
 static int settings;
 enum {MODERN_ENEMY_AI_KEY,MODERN_ALLY_AI_KEY,MODERN_AI_PROMPT_KEY};

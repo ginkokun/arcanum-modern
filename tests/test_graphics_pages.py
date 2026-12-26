@@ -110,7 +110,8 @@ static Button buttons[64];static int button_count;
 typedef struct {SDL_FRect r;char txt[1024];} Label;
 static Label labels[128];static int label_count;
 static float outer_x,outer_y,outer_w;
-static bool shortened;
+static bool shortened,compare_game_spacing;
+static int shortened_count;
 static void check_rect(SDL_FRect r){
     assert(r.w>0 && r.h>0 && r.x>=outer_x-.01f && r.y>=outer_y-.01f);
     assert(r.x+r.w<=outer_x+outer_w+.01f && r.y+r.h<=outer_y+830+.01f);
@@ -129,7 +130,7 @@ static void rule(float x,float y,float w,SDL_Color c){(void)x;(void)y;(void)w;(v
 static bool button_label(int font,const char* str,SDL_FRect r,bool center,SDL_Color color){
     (void)center;(void)color;if(!*str)return false;check_rect(r);
     ButtonTextLayout l=button_text_layout(font,str,r.w,r.h);
-    if(l.shortened || l.height>r.h+.01f) {fprintf(stderr,"text fit: %s (%f x %f, height %f)\n",str,r.w,r.h,l.height);shortened=true;}
+    if(l.shortened || l.height>r.h+.01f) {if(!compare_game_spacing)fprintf(stderr,"text fit: %s (%f x %f, height %f)\n",str,r.w,r.h,l.height);shortened=true;shortened_count++;}
     assert(label_count<128);labels[label_count].r=r;SDL_strlcpy(labels[label_count++].txt,str,1024);
     return l.shortened;
 }
@@ -274,22 +275,64 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     assert(find(410)&&!find(410)->enabled&&!find(414)&&!find(420)&&!find(429));
     assert(graphics_page_action(420)&&graphics_page==0);modern_graphics.deadline=0;
     options_tab=0;assert(!graphics_page_action(419));options_tab=-1;
-    /* Companions' explanation begins at its own row beside the control. */
-    button_count=label_count=0;
+    /* Companions' explanation begins at its own row beside the control.
+     * Dense Game rows still have their full original 32-unit label and
+     * 30-unit control bounds, with the heading below the tab bar. */
+    const float game_row=outer_y+OPTIONS_GAME_FIRST_ROW+(8+4+2+1)*OPTIONS_GAME_ROW_STEP+OPTIONS_COMPANIONS_GAP;
+    assert(OPTIONS_GAME_HEADING-4>=83+44);
+    assert(OPTIONS_GAME_FIRST_ROW>=OPTIONS_GAME_HEADING+31);
+    assert(OPTIONS_GAME_ROW_STEP>=32 && OPTIONS_COMPANIONS_GAP>=36);
+    int original_shortened=0,original_buttons=0,original_labels=0;
+    SDL_FRect original_button_rects[64],original_label_rects[128];
+    compare_game_spacing=true;
+    for(int variant=0;variant<2;variant++){
+        button_count=label_count=0;shortened=false;shortened_count=0;options_tab=0;
+        float gx=outer_x+64,gw=outer_w-128;
+        float gy=outer_y+(variant?OPTIONS_GAME_FIRST_ROW:175);
+        const float spacing=variant?OPTIONS_GAME_ROW_STEP:33;
+        for(int row=0;row<12;row++){
+            option_choice(gx,gy,gw,"Game option","On",430+2*row,431+2*row,true,true,true);
+            gy+=spacing;
+        }
+        for(int row=0;row<2;row++){
+            option_row(gx,gy,gw,"Save option",true);
+            option_button((SDL_FRect){gx+option_label_width(gw),gy+1,155,30},447+row,"On",false,true);
+            gy+=spacing;
+        }
+        gy+=variant?OPTIONS_COMPANIONS_GAP:40;
+        option_row(gx,gy,gw,"Companions",true);
+        option_button((SDL_FRect){gx+option_label_width(gw),gy+1,120,30},417,"On",false,true);
+        gy+=spacing;
+        if(variant)assert(gy==game_row);
+        option_button((SDL_FRect){gx+option_label_width(gw),gy+1,120,30},419,"On",false,true);
+        option_button((SDL_FRect){gx,outer_y+758,OPTIONS_BACK_WIDTH,44},405,"Done",false,true);
+        for(int i=0;i<label_count;i++)for(int j=0;j<i;j++)assert(!intersects(labels[i].r,labels[j].r));
+        if(!variant){
+            original_shortened=shortened_count;original_labels=label_count;original_buttons=button_count;
+            for(int i=0;i<button_count;i++)original_button_rects[i]=buttons[i].rect;
+            for(int i=0;i<label_count;i++)original_label_rects[i]=labels[i].r;
+        }else{
+            assert(shortened_count==original_shortened && label_count==original_labels && button_count==original_buttons);
+            for(int i=0;i<button_count;i++)assert(buttons[i].rect.w==original_button_rects[i].w && buttons[i].rect.h==original_button_rects[i].h);
+            for(int i=0;i<label_count;i++)assert(labels[i].r.w==original_label_rects[i].w && labels[i].r.h==original_label_rects[i].h);
+        }
+    }
+    compare_game_spacing=false;
+    button_count=label_count=0;options_tab=-1;
     draw_autopick_help("Companions collect items from the ground. Yes is the original game's default.",
-        outer_x+64,outer_y+710,outer_w-128,outer_y+830);
-    assert(label_count==1&&labels[0].r.y==outer_y+710);
+        outer_x+64,game_row,outer_w-128,outer_y+830);
+    assert(label_count==1&&labels[0].r.y==game_row);
     assert(labels[0].r.x>outer_x+64+option_label_width(outer_w-128)+120);
     /* A narrower resized window, with a long explanation that must widen
      * only after its first line, never overlap the Back button or its row. */
     label_count=0;
     const char* help="Companions collect items from the ground. Yes is the original game's default.";
-    draw_autopick_help(help,outer_x+64,outer_y+710,722,outer_y+830);
+    draw_autopick_help(help,outer_x+64,game_row,722,outer_y+830);
     assert(label_count>=1 && label_count<=2);
     assert(labels[0].r.x>outer_x+64+option_label_width(722)+120);
     if(label_count==2){
         assert(labels[1].r.x>outer_x+64+OPTIONS_BACK_WIDTH);
-        assert(labels[1].r.y>=outer_y+742);
+        assert(labels[1].r.y>=game_row+32);
         char joined[1024];SDL_strlcpy(joined,labels[0].txt,sizeof(joined));
         SDL_strlcat(joined,labels[1].txt,sizeof(joined));
         assert(!strcmp(joined,help));

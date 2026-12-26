@@ -90,9 +90,11 @@ static void autopick_help(const char* help, float width)
     const float x=215, panel_top=35;
     /* All eight Game options, two AI settings, cap/rate, two save
      * settings, Companions heading, then the unlimited followers row. */
-    const float row=panel_top+175+(8+4+2+1)*33+40;
+    const float row=panel_top+OPTIONS_GAME_FIRST_ROW+(8+4+2+1)*OPTIONS_GAME_ROW_STEP+OPTIONS_COMPANIONS_GAP;
     const float bottom=panel_top+830;
     assert(bottom<=900-8);
+    assert(OPTIONS_GAME_HEADING-4>=83+44 && OPTIONS_GAME_FIRST_ROW>=OPTIONS_GAME_HEADING+31);
+    assert(OPTIONS_GAME_ROW_STEP>=32 && OPTIONS_COMPANIONS_GAP>=36);
     const float back_x_end=x+OPTIONS_BACK_WIDTH;
     float help_right=x+width;
 
