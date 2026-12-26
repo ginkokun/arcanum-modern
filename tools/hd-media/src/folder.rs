@@ -569,6 +569,11 @@ impl Folder {
         bail!("the folder was moved: {name}")
     }
 
+    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
+    pub fn receive_folder(&self, from: &Folder, folder: &str, name: &str) -> Result<()> {
+        self.receive(from, folder, name)
+    }
+
     /// Moves a checked file in here and reads it once more in its new place.
     /// False when its content is wrong by then; it is back in `from` again.
     ///
@@ -825,6 +830,15 @@ impl Folder {
     pub fn receive(&self, from: &Folder, file: &str, name: &str) -> Result<()> {
         let open = from.held(file)?.with_context(|| format!("no file {file}"))?;
         move_open(&open, self, name).with_context(|| name.to_owned())
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
+    pub fn receive_folder(&self, from: &Folder, folder: &str, name: &str) -> Result<()> {
+        use windows_sys::Win32::Foundation::GENERIC_READ;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let open = open_plain(&from.open.0.join(folder), GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE)?
+            .filter(|f| f.metadata().is_ok_and(|m| m.is_dir()));
+        move_open(&open.with_context(|| format!("no folder {folder}"))?, self, name).with_context(|| name.to_owned())
     }
 
     /// Moves a checked file in here and reads it once more in its new place.

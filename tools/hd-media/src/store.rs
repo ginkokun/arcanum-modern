@@ -18,6 +18,10 @@ const MOVIES: &str = "modern-ui/hd-movies";
 const STATE: &str = "modern-ui/hd-media";
 const MAPS: &str = "modern-ui/local-maps";
 const CATALOGUE: &str = "catalogue";
+/// Where the game looks for the parts of a set.
+const PARTS: &str = "modern-ui/hd-store/parts";
+/// In the private state: a part on its way into the store.
+const UNPACKING: &str = "unpacking";
 const MARGIN: u64 = 64 << 20;
 const ATTEMPTS: u32 = 5;
 const LOG_LIMIT: u64 = 64 << 10;
@@ -181,7 +185,7 @@ fn tree_bytes(path: &Path) -> u64 {
         .sum()
 }
 
-fn fits(needed: u64, free: u64) -> Result<()> {
+pub(crate) fn fits(needed: u64, free: u64) -> Result<()> {
     if needed > 0 && needed + MARGIN > free {
         bail!(Stop::NoSpace {
             missing: needed + MARGIN - free
@@ -240,7 +244,7 @@ impl Store {
 
     /// Precedes every change on the disk that a crash could separate from the
     /// next one.
-    fn step(&self) {
+    pub(crate) fn step(&self) {
         #[cfg(test)]
         if let Some(left) = STOP_AFTER.get() {
             STOP_AFTER.set(left.checked_sub(1));
@@ -1551,6 +1555,68 @@ impl Store {
         let Some(folder) = self.open_checked(self.state_rel)? else { return Ok(false); };
         let Some(mut file) = folder.read(&item.sha256)? else { return Ok(false); };
         Ok(file.metadata()?.len() == item.bytes && has(&item.sha256)(&mut file)?)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
+    pub(crate) fn texture_open(&self, item: &Item) -> Result<File> {
+        let state = self.open_checked(self.state_rel)?.context("texture state")?;
+        let mut file = state.read(&item.sha256)?.with_context(|| format!("not received: {}", item.name))?;
+        let whole = file.metadata()?.len() == item.bytes && has(&item.sha256)(&mut file)?;
+        ensure!(whole, Stop::Checksum(item.name.clone()));
+        file.rewind()?;
+        Ok(file)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
+    pub(crate) fn part_present(&self, id: &str) -> Result<bool> {
+        let Some(parts) = self.open_checked(PARTS)? else { return Ok(false) };
+        if !parts.used(id)? {
+            return Ok(false);
+        }
+        ensure!(self.root.join(PARTS).join(id).symlink_metadata()?.is_dir(), "something else is in the place of part {id}");
+        Ok(true)
+    }
+
+    /// Deletes what an interrupted run left. It is never continued.
+    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
+    pub(crate) fn part_clear(&self) -> Result<()> {
+        self.check_path(&self.state)?;
+        let path = self.state.join(UNPACKING);
+        match path.symlink_metadata() {
+            Ok(found) => {
+                ensure!(found.is_dir(), "not our folder: {}", path.display());
+                Ok(fs::remove_dir_all(&path)?)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// A new folder. Anything in its place is an error.
+    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
+    pub(crate) fn part_scratch(&self) -> Result<PathBuf> {
+        self.prepare()?;
+        self.step();
+        let path = self.state.join(UNPACKING);
+        private_dir_builder(false).create(&path)?;
+        Ok(path)
+    }
+
+    /// Gives the complete folder its final name in one step.
+    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
+    pub(crate) fn part_publish(&self, id: &str) -> Result<()> {
+        self.step();
+        self.folder(&self.root.join(PARTS))?;
+        let state = self.open_checked(self.state_rel)?.context("texture state")?;
+        let parts = self.open_checked(PARTS)?.context("HD store")?;
+        self.require_probed(&state)?;
+        self.require_probed(&parts)?;
+        self.step();
+        parts.receive_folder(&state, UNPACKING, id)?;
+        self.step();
+        parts.sync();
+        state.sync();
+        Ok(())
     }
 
     pub(crate) fn texture_received(&self, item: &Item) -> Result<u64> {

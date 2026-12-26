@@ -428,6 +428,36 @@ probe. Texture progress/logs do not overwrite media progress/logs. No files are 
 no current-set pointer or activation is created, and no starter/rest policy or
 `set.json` schema is interpreted by T1a. Later stages must supply those gates.
 
+### Laying a part out (no command does it yet)
+
+`tools/hd-media/src/part.rs` turns one verified transfer file into the folder
+`modern-ui/hd-store/parts/PART_ID`. Its form is described in
+[tools/arc-hd/README.md](../tools/arc-hd/README.md#transfer-files-of-a-set).
+`install` does not call it, so a player gets nothing from it so far.
+
+1. The whole file is checked against the list, then the manifest against the
+   Part ID, then the manifest by the rules of the game, then the table of sizes
+   and the numbers of `set.json`, then the free space. Nothing is written before.
+2. Each image is checked in memory and written to the new folder `unpacking` in the
+   private state. The manifest follows. When all files have reached the disk, the
+   folder gets its final name in one step.
+
+A part is therefore there whole or not at all. A leftover `unpacking` is deleted
+and the part starts again; a part that is there is not touched. The transfer file
+stays in every case.
+
+| Refusal | Meaning |
+|---|---|
+| `checksum mismatch` | The transfer file is damaged. Another download helps |
+| `this build cannot unpack the set`, `this build cannot read the set` | Not damage. A newer build is needed |
+| `part ID was published with an error: …` | The bytes are the published ones. Another download does not help |
+| `not enough disk space`, `the disk is full` | Not damage. Free some space and try again |
+
+The manifests in `tools/hd-media/testdata/manifests.json` are given both to the
+game's reader (`tests/hd_slice/manifest.py`) and to the helper. The helper refuses
+two more things: an image that is named twice, and a name that Windows keeps for a
+device.
+
 The Lab publishing tool still needs the texture preset/raw-name support before
 these synthetic checks can be taken as real service delivery evidence. The
 Worker route is generic, but no deployment or R2 upload is covered here.
