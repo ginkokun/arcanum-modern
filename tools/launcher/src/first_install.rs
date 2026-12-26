@@ -158,9 +158,11 @@ fn sync_folder(path: &Path) -> Result<()> {
     }
 }
 
-/// Windows records moves in order by itself, as in the HD helper.
+/// Windows records moves in order by itself, as in the HD helper. The folder
+/// must be there all the same.
 #[cfg(windows)]
-fn sync_folder(_: &Path) -> Result<()> {
+fn sync_folder(path: &Path) -> Result<()> {
+    ensure!(directory(path)?, "missing directory: {}", path.display());
     Ok(())
 }
 
