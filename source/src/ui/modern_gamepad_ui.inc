@@ -95,13 +95,13 @@ static void draw_pad_options(float x,float y,float w)
     const char* connected=gamepad.device?SDL_GetGamepadName(gamepad.device):tr("Aucune manette connectée","No controller connected");
     button_label(0,connected,(SDL_FRect){x,y+187,w,36},false,MUTED);
     if(!pad_options_page) {
-        const char* labels[]={tr("Déplacement / navigation","Movement / navigation"),tr("Curseur / sélection radiale","Pointer / radial selection"),
-            tr("Valider / interagir","Confirm / interact"),menu_text(54),key_label(KB_INVENTORY),key_label(KB_COMBAT),
-            tr("Raccourcis / barre Alt","Quick slots / Alt bar"),tr("Roue des menus (maintenir)","Menu wheel (hold)"),tr("Menu / journal","Menu / journal"),tr("Dézoomer / zoomer","Zoom out / in")};
-        const char* values[]={tr("Stick gauche / croix","Left stick / D-pad"),tr("Stick droit","Right stick"),
-            modern_pad_button_name(&gamepad,modern_pad_confirm(&gamepad)),modern_pad_button_name(&gamepad,modern_pad_back(&gamepad)),
-            modern_pad_button_name(&gamepad,SDL_GAMEPAD_BUTTON_WEST),modern_pad_button_name(&gamepad,SDL_GAMEPAD_BUTTON_NORTH),
-            "LB / LB + LT","RB / R1","Start / Back","LT / RT"};
+        const char* labels[] = { tr("Déplacement / navigation", "Movement / navigation"), tr("Curseur / sélection radiale", "Pointer / radial selection"),
+            tr("Valider / interagir", "Confirm / interact"), menu_text(54), key_label(KB_INVENTORY), key_label(KB_COMBAT),
+            tr("Raccourcis", "Quick slots"), tr("Roue des menus (maintenir)", "Menu wheel (hold)"), tr("Menu / journal", "Menu / journal"), tr("Dézoomer / zoomer", "Zoom out / in") };
+        const char* values[] = { tr("Stick gauche / croix", "Left stick / D-pad"), tr("Stick droit", "Right stick"),
+            modern_pad_button_name(&gamepad, modern_pad_confirm(&gamepad)), modern_pad_button_name(&gamepad, modern_pad_back(&gamepad)),
+            modern_pad_button_name(&gamepad, SDL_GAMEPAD_BUTTON_WEST), modern_pad_button_name(&gamepad, SDL_GAMEPAD_BUTTON_NORTH),
+            "LB / L1 · LB+LT / L1+L2", "RB / R1", "Start / Back", "LT / RT" };
         for(int i=0;i<10;i++) {
             float row=y+230+i*39;option_row(x,row,w,labels[i],true);
             button_label(0,values[i],(SDL_FRect){x+option_label_width(w),row,w-option_label_width(w),36},false,GOLD);

@@ -62,6 +62,12 @@ static void pad_wheel_prompt(SDL_GamepadButton button,const char* label,float cx
     pad_wheel_text(BUTTON_FONT,label,cx+20,y,width+1,28,color);
 }
 
+/* Bank number + actual controller trigger, not a keyboard Alt chord. */
+static const char* pad_quickslot_bank_prompt(int offset)
+{
+    return offset ? "2/2 · LT/L2" : "1/2 · LT/L2";
+}
+
 static void pad_draw_wheel(void)
 {
     bool menus=pad_radial && pad_menu_radial;
@@ -99,7 +105,8 @@ static void pad_draw_wheel(void)
             Hotkey* hotkey=modern_hotkey_get(offset+i);
             bool occupied=hotkey && hotkey->type!=HOTKEY_NONE;
             if(occupied)draw_quickslot_item(hotkey,(SDL_FRect){x-30,y-47,60,60});
-            char number[16];snprintf(number,sizeof(number),"%s%d",offset?"Alt + ":"",(i+1)%10);
+            char number[16];
+            snprintf(number, sizeof(number), "%d", (i + 1) % 10);
             pad_wheel_text(occupied?BUTTON_FONT:3,number,x,y+(occupied?33:0),116,48,active?ivory:cream);
         }
     }
@@ -112,7 +119,7 @@ static void pad_draw_wheel(void)
     pad_wheel_text(2,title,cx,cy-(menus?41:49),202,64,ivory);
     if(pad_binding.type)pad_wheel_prompt(modern_pad_confirm(&gamepad),tr("Affecter","Assign"),cx,cy-3,GOLD);
     else pad_wheel_text(BUTTON_FONT,confirm,cx,cy+(menus?13:0),210,32,GOLD);
-    if(!menus)pad_wheel_text(BUTTON_FONT,offset?tr("Barre Alt","Alt bar"):tr("LT : barre Alt","LT: Alt bar"),
-        cx,cy+29,209,32,cream);
+    if (!menus) pad_wheel_text(BUTTON_FONT, pad_quickslot_bank_prompt(offset),
+        cx, cy + 29, 209, 32, cream);
     pad_wheel_prompt(modern_pad_back(&gamepad),tr("Annuler","Cancel"),cx,cy+(menus?52:63),cream);
 }
