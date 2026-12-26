@@ -40,7 +40,7 @@ foreach(name IN ITEMS
     combat_resources companion_movement companion_traps crash_report creation_controls
     creation_draft creation_navigation critical_ui ctest_registry deck_check deck_copy_tree deck_fixture_build deck_ingress
     dependency_source_packages dialog_camera dialog_mouse_release dialog_shutdown display_config
-    ffmpeg_download floating_health follow_input follower_commands follower_lifetime
+    ffmpeg_download floating_health follow_camera follow_input follower_commands follower_lifetime
     follower_limit follower_pickup follower_references follower_roster footstep_range
     free_camera hd_media_manifest hd_texture_signing hotkey_assignment house_catalog hover_details hud_messages hud_transitions
     interaction_path inventory_filters inventory_middle_sort inventory_search_input
