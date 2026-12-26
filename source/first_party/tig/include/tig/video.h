@@ -18,6 +18,10 @@ typedef struct HdPublication {
 } HdPublication;
 HdPublication tig_video_publication(void);
 bool tig_video_hd_desired(void);
+/* After a map load the player sees: parts of the HD set that arrived may be used. */
+void tig_video_hd_map_loaded(void);
+/* True once after HD pictures were withdrawn. Redraw the world, so that they all change in one frame. */
+bool tig_video_hd_dropped(void);
 void tig_video_hd_request(bool hd);
 bool tig_video_hd_pending(void);
 bool tig_video_hd_resize_pending(void);
@@ -153,6 +157,9 @@ int tig_video_3d_end_scene(void);
 int tig_video_check_gamma_control(void);
 int tig_video_fade(tig_color_t color, int steps, float duration, TigFadeFlags flags);
 int tig_video_set_gamma(float gamma);
+// Applies the brightness to the finished frame. Call right before every
+// `SDL_RenderPresent`.
+void tig_video_apply_gamma(SDL_Renderer* renderer);
 int tig_video_buffer_create(TigVideoBufferCreateInfo* vb_create_info, TigVideoBuffer** video_buffer);
 int tig_video_buffer_destroy(TigVideoBuffer* video_buffer);
 int tig_video_buffer_data(TigVideoBuffer* video_buffer, TigVideoBufferData* video_buffer_data);

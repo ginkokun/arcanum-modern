@@ -371,9 +371,18 @@ static bool probe_upload(SDL_Texture* texture, const SDL_Rect* rectangle,
     return ok;
 }
 
+static bool brightened;
+
+void tig_video_apply_gamma(SDL_Renderer* target)
+{
+    assert(target == renderer && !brightened);
+    brightened = true;
+}
+
 static bool probe_present(SDL_Renderer* target)
 {
-    assert(fades && target == renderer);
+    assert(fades && target == renderer && brightened);
+    brightened = false;
     if (present_path == BENCH_PATH_MOVIE_END)
         return SDL_RenderPresent(target);
     if (!select_mode && !frames && !stock_opens) {

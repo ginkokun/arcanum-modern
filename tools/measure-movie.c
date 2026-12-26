@@ -155,6 +155,11 @@ int tig_video_renderer_get(SDL_Renderer** target)
     return TIG_OK;
 }
 
+void tig_video_apply_gamma(SDL_Renderer* target)
+{
+    (void)target;
+}
+
 int tig_video_fade(tig_color_t color, int steps, float duration, TigFadeFlags flags)
 {
     (void)color;

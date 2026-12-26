@@ -1,4 +1,5 @@
 #include "hd_group.h"
+#include "hd_part.h"
 #include "tig/tig.h"
 static unsigned hashes;
 void __real_rw_sha256(const void *, size_t, uint8_t *);
@@ -13,6 +14,13 @@ void __wrap_rw_sha256(const void* p, size_t n, uint8_t* d)
         if (remove(path)) abort();
     }
 }
+/* Counts down to the allocation that returns no memory; zero fails none. */
+static int refuse_calloc;
+void* __real_calloc(size_t, size_t);
+void* __wrap_calloc(size_t count, size_t size)
+{
+    return refuse_calloc && !--refuse_calloc ? NULL : __real_calloc(count, size);
+}
 static int resolve(tig_art_id_t id, char *path, size_t n) {
     SDL_strlcpy(path, tig_art_type(id)==TIG_ART_TYPE_ITEM ? "ART\\missing.art" : "ART\\unit.art", n); return TIG_OK;
 }
@@ -20,6 +28,7 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
     *m = (TigPaletteModifyInfo){.flags = TIG_PALETTE_MODIFY_TINT};
     return tig_art_type(id) == TIG_ART_TYPE_ITEM && tig_art_item_id_disposition_get(id) == TIG_ART_ITEM_DISPOSITION_GROUND;
 }
+static int a3a_path(tig_art_id_t id, char* path, size_t size);
 #include "static_probe.inc"
 #include "store_probe.inc"
 #include "actor_probe.inc"
@@ -30,20 +39,26 @@ static bool tint(tig_art_id_t id, TigPaletteModifyInfo *m) {
 #include "budget_probe.inc"
 #include "resident_share_probe.inc"
 
+#include "parts_probe.inc"
+
 /* The prepared pack also uses CHECK from static_probe.inc. */
 #include "prepared_probe.inc"
 
 /* A3a reuses the prepared pixel oracle. */
 #include "a3a_probe.inc"
+
+#include "live_probe.inc"
 #ifdef ARC_HD_SLICE
 #include "ambient_probe.inc"
 #endif
 int main(int argc, char** argv)
 {
+    if (argc == 4 && !strcmp(argv[1], "parts")) return parts_probe(argv[2], argv[3]);
     if (argc == 4 && !strcmp(argv[1], "a3a-roots"))
         return a3a_roots(argv[2], argv[3]);
     if (argc == 5 && !strcmp(argv[1], "a3a-active"))
         return a3a_active(argv[2], argv[3], argv[4]);
+    if (argc == 2 && !strcmp(argv[1], "live")) return live_probe();
     if (argc == 2 && !strcmp(argv[1], "prepared"))
         return prepared_probe();
 #ifdef ARC_HD_SLICE

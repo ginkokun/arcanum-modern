@@ -41,6 +41,8 @@ static void hd_world_end(void) {
     world_counts = (struct HdWorldCounts){0};
 }
 bool tig_video_hd_desired(void) { return live.desired; }
+void tig_video_hd_map_loaded(void) { hd_store_refresh(); }
+bool tig_video_hd_dropped(void) { return hd_live_dropped(); }
 void tig_video_hd_request(bool hd) {
     if (live.desired != hd) {
         live.queued = SDL_GetTicksNS();

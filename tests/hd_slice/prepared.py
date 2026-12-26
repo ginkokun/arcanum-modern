@@ -223,6 +223,10 @@ def traced_build(builder, inject, *argv):
 
     def stage_call(tmp, dest, data):
         counts['writes'].append(dest.relative_to(store).as_posix())
+        if inject == 'before-attested-repair' and dest.suffix == '.png':
+            version = dest.relative_to(store).parts[0]
+            assert not (store/(version+'.verified.json')).exists(), 'old receipt before first write'
+            raise OSError('authored interruption before repair write')
         if ((inject == 'before-manifest' and dest.name == 'manifest.json')
                 or (inject == 'during-images' and counts['encoded'] == 3 and dest.suffix == '.png')):
             raise OSError('authored interruption')
@@ -442,6 +446,116 @@ def deflate(root, builder, probe=None):
           + ('' if probe else ' (native load not checked)'))
 
 
+def attest(root, builder):
+    """H8 verification receipts, using only the ordinary authored prepared fixture."""
+    install, spec, frames, _ = fixture(root)
+    store, second = root/'store', root/'second'
+
+    def run(op, target=store, recipe='prepared-deflate', error=None, trace=None):
+        cmd = [sys.executable, '-I', '-B', builder]
+        if trace is not None:
+            cmd = [sys.executable, '-I', '-B', __file__, '--trace', builder, trace]
+        args = [op, target, install, 'Arcanum', recipe, spec, frames, '--owned-local']
+        result = subprocess.run(cmd + args, capture_output=True, text=True, timeout=30)
+        if error is not None:
+            assert result.returncode != 0 and not result.stdout and error in result.stderr, result.stderr
+        else:
+            assert result.returncode == 0 and re.fullmatch('[a-f0-9]{64}\n', result.stdout), result.stderr
+        if trace is not None:
+            written, = [json.loads(line[7:])['writes'] for line in result.stderr.splitlines()
+                        if line.startswith('trace: ')]
+            if op == 'verify':
+                assert not written, written
+            if trace == 'before-attested-repair':
+                assert len(written) == 1 and written[0].endswith('.png'), written
+        return result.stdout.strip()
+
+    version = run('build')
+    verified = store/(version+'.verified.json')
+    manifest = (store/version/'manifest.json').read_bytes()
+    document = json.loads(manifest)
+    images = [f['image'] for r in document['resources'] for f in r['frames']]
+    assert len(images) == 32
+    expected = json.dumps(dict(schema=1, check='h8-verify-1', recipe='prepared-deflate-1',
+                               version=version, part_id=hashlib.sha256(manifest).hexdigest(),
+                               manifest_bytes=len(manifest), images=32),
+                          sort_keys=True, separators=(',', ':')).encode()
+    assert not verified.exists()
+    before = tree_bytes(store)
+    assert run('verify', trace='') == version and tree_bytes(store) == before  # R8: no receipt or writes.
+    assert run('attest') == version and verified.read_bytes() == expected
+    assert tree_bytes(store) == before | {Path(verified.name): expected}
+    with_receipt = tree_bytes(store)
+    assert run('verify', trace='') == version and tree_bytes(store) == with_receipt  # R8: existing receipt unchanged.
+    assert run('attest') == version and tree_bytes(store) == with_receipt
+    print('PASS R8: verify writes nothing, with or without a verification receipt')
+
+    # R7: two independent stores, same witnessed inputs and builder, byte-identical receipt.
+    assert run('build', second) == version and run('attest', second) == version
+    assert (second/verified.name).read_bytes() == expected
+    assert tree_bytes(second) == with_receipt
+    print('PASS R7: independent builds/attestations have identical receipts')
+
+    # R5: a missing, empty or replaced stored image invalidates this exact version's receipt.
+    image = store/version/images[0]
+    kept = image.read_bytes()
+    different = (store/version/images[1]).read_bytes()
+    assert different != kept
+    for replacement in (None, b'', different):
+        if replacement is None:
+            image.unlink()
+        else:
+            image.write_bytes(replacement)
+        run('attest', error='incomplete or changed')
+        assert not verified.exists()
+        image.write_bytes(kept)
+        assert run('attest') == version and verified.read_bytes() == expected
+    print('PASS R5: missing, empty and replaced stored images leave no old receipt')
+
+    # R6: interrupt the first ordinary repair write and check receipt absence at the stage call.
+    image.unlink()
+    assert verified.exists()
+    run('build', trace='before-attested-repair', error='authored interruption before repair write')
+    assert not verified.exists() and not image.exists()
+    assert run('build') == version and not verified.exists()
+    assert run('attest') == version and verified.read_bytes() == expected
+    assert run('build') == version and not verified.exists()  # Even reuse invalidates an inactive build.
+    assert run('attest') == version
+    print('PASS R6: inactive build invalidates before repair write; interrupted and reuse paths covered')
+
+    # An unrecognized ordinary directory at the reserved name refuses without changing other files.
+    verified.unlink()
+    verified.mkdir()
+    before_conflict = tree_bytes(store)
+    run('attest', error='unexpected type')
+    assert verified.is_dir() and tree_bytes(store) == before_conflict
+    verified.rmdir()
+    assert run('attest') == version
+    # A different prepared input resolves a new version, not an instruction to erase the old receipt.
+    sample = frames/ART/'rgba/p2/r7/0001.png'
+    original = sample.read_bytes()
+    sample.unlink()
+    before_plan = tree_bytes(store)
+    run('attest', error='missing or non-regular prepared PNG')
+    assert tree_bytes(store) == before_plan  # No resolved version; no unrelated receipt invalidation.
+    sample.write_bytes(png(2, 7, 1, edited=True))
+    revised = run('build')
+    assert revised != version and run('attest') == revised and verified.read_bytes() == expected
+    revised_receipt = store/(revised+'.verified.json')
+    sample.write_bytes(original)
+    assert run('verify') == version and verified.read_bytes() == expected
+    # A different recipe is not eligible for an H8 receipt.
+    run('attest', recipe='prepared', error='attest requires prepared-deflate')
+    assert not (store/'active').exists() and not (second/'active').exists()
+    result = subprocess.run([sys.executable, '-I', '-B', builder, 'uninstall', store, version],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert not verified.exists() and revised_receipt.is_file()
+    assert (second/verified.name).read_bytes() == expected
+    assert not (store/version).exists()
+    print('PASS: reserved receipt name, recipe scope, unresolved plan, independent version and uninstall')
+
+
 def conflicts(root, builder):
     """A reserved path with another spelling or type stops build and uninstall before any change."""
     install, spec, frames, _ = fixture(root)
@@ -563,6 +677,10 @@ def conflicts(root, builder):
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == '--trace':
         traced_build(*sys.argv[2:])
+    elif len(sys.argv) > 1 and sys.argv[1] == '--attest':
+        builder = Path(sys.argv[2]).resolve(strict=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            attest(Path(tmp)/'attest', builder)
     else:
         builder, probe = [Path(s).resolve(strict=True) for s in sys.argv[1:]]
         stored_blocks(builder)
@@ -570,4 +688,5 @@ if __name__ == '__main__':
             smoke(Path(tmp)/'smoke', builder, probe)
             resume(Path(tmp)/'resume', builder)
             deflate(Path(tmp)/'deflate', builder, probe)
+            attest(Path(tmp)/'attest', builder)
             conflicts(Path(tmp)/'conflicts', builder)

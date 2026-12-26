@@ -912,6 +912,7 @@ bool gamelib_draw(void)
         if (!location_screen_rect_to_loc_rect(&gamelib_iso_content_rect_ex, &loc_rect)) { BENCH_END(parent); return false; }
         gamelib_invalidate_rect(NULL);
     }
+    if (!in_draw && tig_video_hd_dropped()) gamelib_invalidate_rect(NULL);
 #else
     const bool redraw_world = false;
 #endif

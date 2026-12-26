@@ -29,6 +29,7 @@ jobs:
             /source/first_party/tig/src/compat.c
             /source/first_party/tig/src/file.c
             /source/first_party/tig/src/font.c
+            /source/first_party/tig/src/hd_set.h
             /source/first_party/tig/src/core.c
             /source/first_party/tig/src/message.c
             /source/first_party/tig/src/video.c
@@ -110,6 +111,9 @@ jobs:
       - name: Check random encounter save counters
         if: ${{ !cancelled() }}
         run: python3 tests/test_wmap_encounter_save.py
+      - name: Check that every present applies the brightness
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_brightness_presents.py
       - name: Check movie audio synchronization
         if: ${{ !cancelled() }}
         run: python3 tests/test_movie_audio_sync.py
@@ -221,4 +225,6 @@ jobs:
           "$RUNNER_TEMP/test-map-tiles"
       - name: Check synthetic prepared HD shard planning
         if: ${{ !cancelled() }}
-        run: python3 -B tests/hd_slice/prepared_shards.py
+        run: |
+          python3 -B tests/hd_slice/prepared_shards.py
+          python3 -B tests/hd_slice/make_set.py

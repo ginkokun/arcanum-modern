@@ -124,10 +124,11 @@ jobs:
           python3 tests/test_house_catalog.py
           ./build.sh
           test -s build/linux-x64/libmap_tiles.a
-          cmake --build build/linux-x64 --target check-name-input check-gamepad check-movie check-movie-replacement check-save-directory check-ui-images movie-worker-audit check-movie-worker
+          cmake --build build/linux-x64 --target check-name-input check-gamepad check-brightness check-movie check-movie-replacement check-save-directory check-ui-images movie-worker-audit check-movie-worker
           python3 tests/test_movie_gamepad.py build/linux-x64/check-movie
           build/linux-x64/check-ui-images
           (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-save-directory")
+          (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/build/linux-x64/check-brightness")
           python3 tests/test_movie_worker_runtime.py --audit build/linux-x64 --worker build/linux-x64/check-movie-worker --movies build/linux-x64/check-movie-replacement
           cmake --build build/linux-x64 --target check-movie-worker-asan check-movie-worker-tsan
           ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 python3 tests/test_movie_worker_runtime.py --worker build/linux-x64/check-movie-worker-asan
@@ -215,7 +216,7 @@ jobs:
           export PATH="$RUNNER_TEMP/rust-windows/bin:$PATH"
           bash ./build-windows.sh
           test -s build/windows-x64/libmap_tiles.a
-          cmake --build build/windows-x64 --target check-utf8-files check-name-input check-gamepad check-movie check-movie-replacement check-save-directory worlded-native-inventory movie-worker-audit check-movie-worker
+          cmake --build build/windows-x64 --target check-utf8-files check-name-input check-gamepad check-brightness check-movie check-movie-replacement check-save-directory worlded-native-inventory movie-worker-audit check-movie-worker
           python3 tests/test_movie_worker_runtime.py --audit build/windows-x64
       - run: ccache -s
       - name: Build setup and verify ZIP
@@ -236,6 +237,7 @@ jobs:
             build/windows-x64/check-name-input.exe
             build/windows-x64/check-save-directory.exe
             build/windows-x64/check-gamepad.exe
+            build/windows-x64/check-brightness.exe
             build/windows-x64/check-movie.exe
             build/windows-x64/check-movie-replacement.exe
             build/windows-x64/check-movie-worker.exe
@@ -372,6 +374,16 @@ jobs:
             & $check
             if ($LASTEXITCODE) { throw 'Save migration test failed' }
           } finally { Pop-Location }
+      - name: Test the brightness setting on Windows
+        shell: pwsh
+        run: |
+          $check = (Resolve-Path ./checks/windows-x64/check-brightness.exe).Path
+          $fixture = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/brightness"
+          Push-Location $fixture
+          try {
+            & $check
+            if ($LASTEXITCODE) { throw "Brightness test failed: $LASTEXITCODE" }
+          } finally { Pop-Location }
       - name: Test native gamepad input on Windows
         shell: pwsh
         run: |
@@ -440,8 +452,9 @@ jobs:
       - run: ccache -s
       - name: Test character and save names
         run: |
-          cmake --build "$MAC_BUILD" --target check-name-input check-gamepad check-save-directory check-movie-replacement movie-worker-audit check-movie-worker
+          cmake --build "$MAC_BUILD" --target check-name-input check-gamepad check-brightness check-save-directory check-movie-replacement movie-worker-audit check-movie-worker
           (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/$MAC_BUILD/check-save-directory")
+          (cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/$MAC_BUILD/check-brightness")
           python3 tests/test_movie_worker_runtime.py --audit "$MAC_BUILD" --worker "$MAC_BUILD/check-movie-worker" --movies "$MAC_BUILD/check-movie-replacement"
           "$MAC_BUILD/check-name-input"
           "$MAC_BUILD/check-gamepad"
