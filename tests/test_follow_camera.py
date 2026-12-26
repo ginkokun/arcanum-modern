@@ -110,9 +110,20 @@ static void look(void){
  modern_follow_actor_render_offset(selected,&rx,&ry);drawn_x=(double)(rx-x);drawn_y=(double)(ry-y);gone=hypot(drawn_x,drawn_y);raw_x=x;raw_y=y;}
 /* The evenly spread step of the actor, which the drawn actor must keep. */
 static CameraMotion pose;static double sx,sy,clip_x,clip_y;
+/* Independent f13f758a locked camera: target + checked location_origin_scroll.
+ * It runs alongside the new camera, with its own origin and motion history. */
+static bool reference_active;static CameraMotion reference_motion;static int64_t reference_x,reference_y;
+static void reference_frame(void){
+ int64_t saved_x=location_origin_x,saved_y=location_origin_y,dx,dy;
+ location_origin_x=reference_x;location_origin_y=reference_y;
+ location_calc_dist_from_screen_center(tile[selected],&dx,&dy);dx-=px[selected];dy-=py[selected];
+ double tx,ty;follow_camera_target(&reference_motion,ns,dx+reference_x-width/2,dy+reference_y-height/2,&tx,&ty);
+ location_origin_scroll(llround(tx)+width/2-reference_x,llround(ty)+height/2-reference_y);
+ reference_x=location_origin_x;reference_y=location_origin_y;location_origin_x=saved_x;location_origin_y=saved_y;
+}
 static void frame(double seconds){
  int64_t ox=location_origin_x,oy=location_origin_y;int all=wholes,some=scrolls;
- ns+=(Uint64)(seconds*1e9);modern_follow_camera_tick();look();
+ ns+=(Uint64)(seconds*1e9);if(reference_active)reference_frame();modern_follow_camera_tick();look();
  /* A view that moved without a scroll of the window is drawn anew. */
  assert((location_origin_x==ox&&location_origin_y==oy)||scrolls>some||wholes>all);
  if(!out)follow_camera_target(&pose,ns,raw_x+location_origin_x-width/2,raw_y+location_origin_y-height/2,&sx,&sy);else pose=(CameraMotion){0};
@@ -200,7 +211,9 @@ static void turns(void){
  for(int i=0;i<90;i++){frame(1./60);assert(drawn_x>=0);}assert(gone==0);
 }
 static void resize(int w,int h,float anchor){ /* modern_world_resize */
- int64_t dx=(int)(w*anchor)-(int)(width*anchor),dy=(int)(h*anchor)-(int)(height*anchor);size(w,h);location_origin_reframe(dx,dy);}
+ int64_t dx=(int)(w*anchor)-(int)(width*anchor),dy=(int)(h*anchor)-(int)(height*anchor);
+ if(reference_active){reference_x+=dx;reference_y+=dy;}
+ int64_t zx=dx-(w/2-width/2),zy=dy-(h/2-height/2);size(w,h);location_origin_reframe(dx,dy);follow_zoom_shift(zx,zy);}
 static void zoom(void){
  /* The same walk with and without a zoom: the view keeps the same world point. */
  double view[3];
@@ -249,6 +262,7 @@ static void edges(void){
  for(int n=0;n<(int)(sizeof(cases)/sizeof(*cases));n++){
   int d=cases[n].d;double room=n>=7?900:cases[n].row*72;
   double c=cos(d*M_PI/4),s=sin(d*M_PI/4)*.5;start_at(1280,800,64,cases[n].row);walk_reset();
+  reference_x=location_origin_x;reference_y=location_origin_y;reference_motion=pose;reference_active=true;
   int still=0,moved_after=0;int64_t ox,oy;
   for(int i=0;i<900&&fabs(walk_x)+2*fabs(walk_y)<room;i++){
    ox=location_origin_x;oy=location_origin_y;walk(290*c,290*s,1./60);
@@ -260,11 +274,12 @@ static void edges(void){
    /* Never backwards, so it cannot tremble. */
    assert((location_origin_x-ox)*c<=1e-9&&(location_origin_y-oy)*s<=1e-9);
   }
-  if(!cases[n].refused){assert(gone<=limit);for(int i=0;i<90;i++)frame(1./60);assert(gone==0);continue;}
+  if(!cases[n].refused){assert(gone<=limit);for(int i=0;i<90;i++)frame(1./60);assert(gone==0&&location_origin_x==reference_x&&location_origin_y==reference_y);reference_active=false;continue;}
   assert(still>30&&!moved_after&&gone>limit+100);
   /* It stays there when the actor stops. */
   for(int i=0;i<12;i++)frame(1./60);
   ox=location_origin_x;oy=location_origin_y;for(int i=0;i<120;i++){frame(1./60);assert(ox==location_origin_x&&oy==location_origin_y);}
+  assert(ox==reference_x&&oy==reference_y);
   /* The way back starts at rest and ends on the actor. */
   double before=0;bool free_=false;
   for(int i=0;i<900&&hypot(walk_x,walk_y)>20;i++){
@@ -275,6 +290,7 @@ static void edges(void){
    before=step;
   }
   for(int i=0;i<90;i++)frame(1./60);assert(gone==0);
+  assert(location_origin_x==reference_x&&location_origin_y==reference_y);reference_active=false;
  }
  /* The map frees the view while the actor is far beyond the limit, also when
   * the viewport changed meanwhile: it starts at rest and never jumps. */
@@ -308,6 +324,7 @@ static int handed_over;
 static void hand_over_by(int);
 static void hand_over(void){for(int way=FREE;way<=OUTSIDE;way++)hand_over_by(way);}
 static void hand_over_by(int way){
+ bool reference_was_active=reference_active;reference_active=false;
  FollowEase kept=follow_ease;int64_t x=location_origin_x,y=location_origin_y;int w=width,h=height,all=wholes;
  int64_t goal_x=llround(kept.goal_x)+w/2,goal_y=llround(kept.goal_y)+h/2;
  modern_follow_camera_release();assert(location_origin_x==x&&location_origin_y==y&&follow_ease.time); /* Still following. */
@@ -329,15 +346,15 @@ static void hand_over_by(int way){
   follow_ease=kept;location_origin_x=goal_x;location_origin_y=goal_y;location_origin_scroll(3,2);
   int64_t px_=location_origin_x,py_=location_origin_y;modern_follow_camera_release();assert(location_origin_x==px_&&location_origin_y==py_);
   /* A zoom in the same frame carries the goal along. */
-  follow_ease=kept;location_origin_x=llround(kept.x)+w/2+12;location_origin_y=llround(kept.y)+h/2+6;size(w+32,h+20);
+  follow_ease=kept;location_origin_x=llround(kept.x)+w/2;location_origin_y=llround(kept.y)+h/2;resize(w+32,h+20,.4f);
   bool still=location_origin_allowed(0,0);modern_follow_camera_release();
-  if(!still)assert(location_origin_x==goal_x+12&&location_origin_y==goal_y+6);
+  if(!still)assert(location_origin_x==goal_x+(int)((w+32)*.4f)-(int)(w*.4f)&&location_origin_y==goal_y+(int)((h+20)*.4f)-(int)(h*.4f));
   size(w,h);
   /* A view that something else has placed is left alone, wherever it is. */
   follow_ease=kept;location_origin_x=llround(kept.x)+w/2+3;location_origin_y=llround(kept.y)+h/2;mx=location_origin_x;my=location_origin_y;
   modern_follow_camera_release();assert(location_origin_x==mx&&location_origin_y==my);
  }
- follow_ease=kept;location_origin_x=llround(kept.x)+w/2;location_origin_y=llround(kept.y)+h/2;out=0;wholes=all;
+ follow_ease=kept;location_origin_x=llround(kept.x)+w/2;location_origin_y=llround(kept.y)+h/2;out=0;wholes=all;reference_active=reference_was_active;
 }
 /* Walks of four legs over small and large maps, from the middle, the sides and the
  * corners. The map refuses some places on the straight way to an allowed one. The
@@ -351,6 +368,7 @@ static void wander(void){
   do{for(int i=0;i<2;i++)at[i]+=(at[i]<m/2)-(at[i]>m/2); /* A place that the map allows. */
    start_on((int[]){800,1280,1920}[n%3],(int[]){600,800,1080}[n%3],m,at[0],at[1]);}while(!location_origin_allowed(0,0)&&(at[0]!=m/2||at[1]!=m/2));
   walk_reset();assert(location_origin_allowed(0,0));
+  reference_x=location_origin_x;reference_y=location_origin_y;reference_motion=pose;reference_active=true;
   bool zooms=n%5==4;double before=0;int w0=width,h0=height;
   for(int leg=0;leg<4;leg++){
    seed=seed*1103515245u+12345;double a=(seed>>16)%8*M_PI/4,vx=290*cos(a),vy=145*sin(a);int count=20+(seed>>20)%150;
@@ -371,6 +389,8 @@ static void wander(void){
   }
   walk_x=llround(walk_x);walk_y=llround(walk_y);for(int i=0;i<90;i++)frame(1./60);
   if(!zooms)assert(location_origin_allowed(0,0));
+  if(location_origin_x!=reference_x||location_origin_y!=reference_y){fprintf(stderr,"legacy mismatch walk %d: %lld %lld vs %lld %lld\n",n,(long long)location_origin_x,(long long)location_origin_y,(long long)reference_x,(long long)reference_y);abort();}
+  reference_active=false;
   printf("rest %lld %lld\n",(long long)location_origin_x,(long long)location_origin_y);
  }
  fprintf(stderr,"T %.2f: refused frames %d, handed over %d, immediate %d\n",T,passed,handed_over,far);
@@ -516,6 +536,25 @@ static void passages(void){
  fprintf(stderr,"passages down %d %d, up %d %d\n",found[1][0],found[1][1],found[0][0],found[0][1]);
  for(int i=0;i<4;i++)assert(found[i/2][i%2]>=5);
 }
+static void zoom_and_external_placement(void){
+ if(!EASED)return;
+ for(int external=0;external<2;external++)for(int tick=0;tick<2;tick++){
+  hold_at_edge();
+  location_origin_reframe(0,200);follow_ease.y+=200;
+  assert(!location_origin_allowed(0,0));
+  int64_t expected_x=llround(follow_ease.goal_x)+width/2;
+  int64_t expected_y=llround(follow_ease.goal_y)+height/2;
+  resize(1312,820,.2f);
+  expected_x+=(int)(1312*.2f)-(int)(1280*.2f);
+  expected_y+=(int)(820*.2f)-(int)(800*.2f);
+  if(external)location_origin_reframe(3,2);
+  int64_t x=location_origin_x,y=location_origin_y;
+  assert(!location_origin_allowed(0,0));
+  if(tick){frame(1./60);if(external){assert(location_origin_x==x&&location_origin_y==y);assert(llround(follow_ease.goal_x)+width/2==x&&llround(follow_ease.goal_y)+height/2==y);}else expected_x=llround(follow_ease.goal_x)+width/2,expected_y=llround(follow_ease.goal_y)+height/2;}
+  out=FREE;modern_follow_camera_release();
+  assert(location_origin_x==(external?x:expected_x)&&location_origin_y==(external?y:expected_y));
+ }
+}
 static void map_changed(void){
  if(!EASED)return;
  /* Nobody is controlled any more in the middle of a passage. */
@@ -644,7 +683,7 @@ static void hop_in_fast_walk(void){
   if(EASED&&i>1)assert(now<=step+16);step=now;}
  for(int i=0;i<60;i++){walk(890,0,1./60);assert(hypot(drawn_x-clip_x,drawn_y-clip_y)<=limit+1.5);}
 }
-int main(void){open_ground();full_stop();turns();zoom();placed();edges();on_map=true;wander();passages();on_map=false;map_changed();zoom_at_edge();slow_frames();paused();placed_in_zoom();hops();run_along_edge();hop_in_fast_walk();return 0;}
+int main(void){open_ground();full_stop();turns();zoom();placed();edges();on_map=true;wander();passages();on_map=false;zoom_and_external_placement();map_changed();zoom_at_edge();slow_frames();paused();placed_in_zoom();hops();run_along_edge();hop_in_fast_walk();return 0;}
 '''.replace('@LOCATION@',location).replace('@CAMERA@',camera).replace('@CONTEXT@',context).replace('@OPENING@',opening).replace('@PICTURES@',pictures)
 flags=['-std=gnu17','-Wall','-Wextra','-Wno-unused-function','-Wno-unused-variable']
 with tempfile.TemporaryDirectory(prefix='arcanum-follow-camera-') as folder:
