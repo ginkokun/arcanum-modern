@@ -189,7 +189,7 @@ static const char* fixture_build_step(FixtureBuild* b, const FixtureState* s,
     subprocess.run([run], check=True)
 
     scrolling = SCROLL.with_suffix(".c").read_text()
-    native_start = scrolling.index("void scroll_start(int direction)\n{")
+    native_start = scrolling.index("static void scroll_bench_start(int direction)\n{")
     native_end = scrolling.index("\n}\n", native_start) + len("\n}\n")
     native = scrolling[native_start:native_end]
     bridge_start = scrolling.index("bool scroll_bench_steps(")

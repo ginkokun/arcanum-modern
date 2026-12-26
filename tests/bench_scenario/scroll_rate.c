@@ -135,7 +135,7 @@ int main(void)
         assert(obs.horizontal_limit == cases[i].h && obs.vertical_limit == cases[i].v);
     }
     gamelib_ping_time += scroll_fps;
-    scroll_start(SCROLL_DIRECTION_UP_LEFT); // An ordinary call records no bench observation.
+    scroll_bench_start(SCROLL_DIRECTION_UP_LEFT); // An ordinary call records no bench observation.
     assert(!scroll_bench_observation && x == 48 && y == 24);
     puts("{\"native_scroll_rate_fixture\":\"pass\",\"native_perception_fixture\":\"pass\",\"game_launched\":false}");
 }
