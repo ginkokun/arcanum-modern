@@ -149,6 +149,7 @@ static bool mainmenu_ui_shop_button_released(tig_button_handle_t button_handle);
 static void mainmenu_ui_shop_refresh(TigRect* rect);
 static bool main_menu_button_create(MainMenuButtonInfo* info, int width, int height);
 static bool main_menu_button_create_ex(MainMenuButtonInfo* info, int width, int height, unsigned int flags);
+static int mainmenu_ui_fit_text(const char* str, TigFont* font);
 static void mainmenu_ui_refresh_text(tig_window_handle_t window_handle, const char* str, TigRect* rect, unsigned int flags);
 static void sub_546DD0(void);
 static void mainmenu_ui_create_shared_radio_buttons(void);
@@ -428,6 +429,9 @@ static int dword_5C4038 = 171;
 
 // 0x5C403C
 static int dword_5C403C = 327;
+
+// The single player panel is 250 pixels wide inside its carved frame.
+#define MM_SINGLE_PLAYER_TEXT_WIDTH 242
 
 // 0x5C4040
 static int dword_5C4040[3][3] = {
@@ -1553,9 +1557,6 @@ void mainmenu_ui_start(MainMenuType type)
             object_hover_obj_set(OBJ_HANDLE_NULL);
             break;
         }
-
-        // The menu runs a loop of its own, without the follow camera.
-        modern_follow_camera_release();
     }
 }
 
@@ -3447,11 +3448,16 @@ bool mainmenu_ui_save_game_execute(int btn)
         return false;
     }
 
+    char saved[512];
     mes_file_entry.num = 5002; // "Game Saved Successfully."
     mes_get_msg(mainmenu_ui_mainmenu_mes_file, &mes_file_entry);
 
     ui_message.type = UI_MSG_TYPE_EXCLAMATION;
     ui_message.str = mes_file_entry.str;
+    if (gamelib_last_save_copy()) {
+        snprintf(saved, sizeof(saved), "%s [%s]", mes_file_entry.str, gamelib_last_save_copy());
+        ui_message.str = saved;
+    }
     ui_display_msg(&ui_message);
     sub_5412D0();
     mainmenu_ui_textedit_buffer[0] = '\0';
@@ -5198,11 +5204,7 @@ void mainmenu_ui_create_window_func(bool should_display)
             && (button->flags & 0x4) == 0) {
             mes_get_msg(mainmenu_ui_mainmenu_mes_file, &mes_file_entry);
             tig_font_push(font);
-            font_desc.str = mes_file_entry.str;
-            font_desc.width = 0;
-            font_desc.height = 0;
-            font_desc.flags = 0;
-            tig_font_measure(&font_desc);
+            mainmenu_ui_fit_text(mes_file_entry.str, &font_desc);
             tig_font_pop();
 
             if ((window->refresh_text_flags & 0x20) == 0) {
@@ -5258,6 +5260,45 @@ void mainmenu_ui_create_window_func(bool should_display)
     }
 }
 
+// Measures `str` with the current font. A single player menu entry that is too
+// wide for the panel gets a smaller scale in `font`; its line height stays.
+// Returns the width at full size, which is what the text writer wraps by.
+int mainmenu_ui_fit_text(const char* str, TigFont* font)
+{
+    TigFont fitted;
+    tig_font_handle_t handle;
+    int width;
+    int height;
+
+    font->width = 0;
+    font->height = 0;
+    font->str = str;
+    font->flags = 0;
+    tig_font_measure(font);
+    width = font->width;
+
+    if (mainmenu_ui_window_type != MM_WINDOW_SINGLE_PLAYER) {
+        return width;
+    }
+
+    for (height = font->height - 1; font->width > MM_SINGLE_PLAYER_TEXT_WIDTH && height > 0; height--) {
+        font->flags |= TIG_FONT_SCALE;
+        font->scale = ((float)height + 0.5f) / (float)font->height;
+        tig_font_create(font, &handle);
+        tig_font_push(handle);
+        fitted.width = 0;
+        fitted.height = 0;
+        fitted.str = str;
+        fitted.flags = 0;
+        tig_font_measure(&fitted);
+        tig_font_pop();
+        tig_font_destroy(handle);
+        font->width = fitted.width;
+    }
+
+    return width;
+}
+
 // 0x546B40
 void mainmenu_ui_refresh_text(tig_window_handle_t window_handle, const char* str, TigRect* rect, unsigned int flags)
 {
@@ -5268,8 +5309,10 @@ void mainmenu_ui_refresh_text(tig_window_handle_t window_handle, const char* str
     TigRect src_rect;
     TigRect dst_rect;
     tig_font_handle_t* fonts;
+    tig_font_handle_t font;
     tig_art_id_t art_id;
     int pass;
+    int text_width;
 
     text_rect = *rect;
 
@@ -5306,11 +5349,7 @@ void mainmenu_ui_refresh_text(tig_window_handle_t window_handle, const char* str
 
         if ((flags & 0x20) == 0) {
             tig_font_push(fonts[0]);
-            font_desc.width = 0;
-            font_desc.height = 0;
-            font_desc.str = str;
-            font_desc.flags = 0;
-            tig_font_measure(&font_desc);
+            mainmenu_ui_fit_text(str, &font_desc);
             tig_font_pop();
 
             text_rect.width = font_desc.width;
@@ -5342,13 +5381,27 @@ void mainmenu_ui_refresh_text(tig_window_handle_t window_handle, const char* str
         }
 
         for (pass = 0; pass < 3; pass++) {
+            font = TIG_FONT_HANDLE_INVALID;
             tig_font_push(fonts[pass]);
+            text_width = mainmenu_ui_fit_text(str, &font_desc);
+            if ((font_desc.flags & TIG_FONT_SCALE) != 0) {
+                tig_font_pop();
+                tig_font_create(&font_desc, &font);
+                tig_font_push(font);
+                if (pass == 0) {
+                    text_rect.width = text_width;
+                    text_rect.y += (int)((float)font_desc.height * (1.0f - font_desc.scale) / 2.0f);
+                }
+            }
             text_rect.x += dword_5C4070[pass];
             text_rect.y += dword_5C4070[pass];
             if (tig_window_text_write(window_handle, str, &text_rect) != TIG_OK) {
                 tig_debug_printf("mainmenu_ui_refresh_text: ERROR: tig_window_text_write2 failed!\n");
             }
             tig_font_pop();
+            if (font != TIG_FONT_HANDLE_INVALID) {
+                tig_font_destroy(font);
+            }
         }
     }
 }
@@ -6328,6 +6381,11 @@ void mainmenu_ui_feedback(int num)
         mes_get_msg(mainmenu_ui_mainmenu_mes_file, &mes_file_entry);
         ui_message.type = UI_MSG_TYPE_FEEDBACK;
         ui_message.str = mes_file_entry.str;
+        char saved[512];
+        if (num == 5062 && gamelib_last_save_copy()) {
+            snprintf(saved, sizeof(saved), "%s [%s]", mes_file_entry.str, gamelib_last_save_copy());
+            ui_message.str = saved;
+        }
         intgame_message_window_display_msg(&ui_message);
         tig_window_display();
     }

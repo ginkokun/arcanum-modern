@@ -2,7 +2,7 @@
 //! repository, version and digest. A ZIP can never choose its own update server.
 use crate::text::{localized, set_labels};
 use crate::{
-    game_running, newer, read_manifest, read_remote, version, App, Phase, BUILD_VERSION,
+    game_running, newer, read_manifest, read_remote, version, App, PackUpdate, Phase, BUILD_VERSION,
 };
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
@@ -323,7 +323,7 @@ impl Store {
                         }),
                         "unmanaged or damaged directory"
                     );
-                    staged = Some(self.stage_download(locale, cancelled)?.0);
+                    staged = Some(self.stage_download(locale, cancelled, || {})?.0);
                 }
                 Err(err) => return Err(err),
             }
@@ -396,6 +396,7 @@ impl Store {
         &self,
         locale: &str,
         cancelled: &dyn Fn() -> bool,
+        on_install: impl FnOnce(),
     ) -> Result<(tempfile::TempDir, Meta)> {
         let (p, requirements) = self.release_choice(locale).context("not in catalogue")?;
         requirements?;
@@ -406,11 +407,12 @@ impl Store {
         let data = (self.fetch)(&url, PACK_LIMIT, Duration::from_secs(600), cancelled)?;
         ensure!(!cancelled(), "cancelled");
         ensure!(!game_running(&self.root), "game is running");
+        on_install();
         self.stage_install(&data, Some(p))
     }
 
     fn download(&self, locale: &str, cancelled: &dyn Fn() -> bool) -> Result<()> {
-        let (stage, meta) = self.stage_download(locale, cancelled)?;
+        let (stage, meta) = self.stage_download(locale, cancelled, || {})?;
         self.publish_install(stage, meta)
     }
 
@@ -684,6 +686,11 @@ fn pack_environment_with(
 impl App {
     pub fn prepare_packs(&self) {
         let engine = self.snapshot().installed;
+        self.set(|v| {
+            if matches!(v.phase, Phase::Updated | Phase::Current) {
+                v.pack_update = Some(PackUpdate::Checking);
+            }
+        });
         if let Ok(s) = Store::open(&self.root, &engine) {
             if let Err(e) = s.migrate_spanish(&|| self.stopped()) {
                 self.record(format!("Spanish migration: {e:#}"));
@@ -714,6 +721,7 @@ impl App {
         let mut view = self.state.lock().unwrap();
         view.pack.open = false;
         view.pack.language = "fr".into();
+        view.pack_update = None;
         view.phase = Phase::OfferFrenchPack;
         let view = self
             .changed
@@ -764,7 +772,6 @@ impl App {
         let Ok(current) = s.local(locale) else {
             return;
         };
-        self.set_phase(Phase::CheckingPacks);
         let started = Instant::now();
         let check = s.refresh(5, cancelled);
         if !cancelled() {
@@ -782,8 +789,20 @@ impl App {
             }) {
                 let to = next.meta.version.clone();
                 let from = &current.meta.version;
+                let label = format!("{} {to}", next.meta.name);
+                self.log(format!("language update started locale={locale} from={from} to={to}"));
+                // Keep using the installed translations until the replacement is ready.
+                let language = s.load_labels();
+                self.set(|v| {
+                    v.pack.language = language;
+                    v.pack_update = Some(PackUpdate::Downloading(label.clone()));
+                });
                 s.checked = None;
-                let result = s.download(locale, cancelled);
+                let result = s
+                    .stage_download(locale, cancelled, || {
+                        self.set(|v| v.pack_update = Some(PackUpdate::Installing(label.clone())));
+                    })
+                    .and_then(|(stage, meta)| s.publish_install(stage, meta));
                 s.cache();
                 let info = format!(
                     "locale={locale} from={from} to={to} elapsed_ms={}",
@@ -791,10 +810,14 @@ impl App {
                 );
                 match result {
                     Ok(()) => self.log(format!("language updated {info}")),
-                    Err(err) => self.log(format!("language update failed {info}: {err:#}")),
+                    Err(err) => {
+                        self.log(format!("language update failed {info}: {err:#}"));
+                        if !cancelled() {
+                            self.set(|v| v.pack_update = Some(PackUpdate::Failed(label)));
+                        }
+                    }
                 }
             }
         }
-        self.set_phase(phase);
     }
 }

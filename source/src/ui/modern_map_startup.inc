@@ -1044,3 +1044,160 @@ bool modern_ui_prepare_maps(const char* executable)
     modern_maps_cleanup();
     return prepare_maps(executable, false);
 }
+
+/* Upstream per-town conversion retains its separate progress dialog. */
+static void draw_local_map_dialog(bool failed, const char* status, float fraction, bool waiting,
+    int clicked, SDL_FRect* choices)
+{
+    StartupLine lines[] = {
+        {tr("Convertir en HD","Convert to HD"), MENU_IVORY, 0},
+        {failed ? tr("La préparation n’a pas pu se terminer.", "Preparation could not be completed.") : NULL, MUTED, 12},
+        {failed ? tr("Journal : modern-ui/.map-work/generation.log", "Log: modern-ui/.map-work/generation.log") : NULL, GOLD, 4},
+        {status, MENU_IVORY, failed ? 12 : 50},
+    };
+    draw_startup_panel(lines, SDL_arraysize(lines), choices, 1);
+    if (!failed) map_progress_bar((SDL_FRect){choices[0].x, lines[3].top-36, choices[0].w, 22}, fraction, waiting);
+    confirmation_button_face(choices[0], menu_text(failed ? 4003 : 54), true, clicked == 0);
+}
+
+static bool prepare_local_map_for(const char* executable, const ModernMap* target)
+{
+    if (!enabled || !target) return true;
+    SDL_Scancode closing_key = SDL_SCANCODE_UNKNOWN;
+    int selection = 0, clicked = -1;
+    SDL_Process* process = NULL;
+    char launch_error[256] = "";
+    ModernMapProgress progress = {0};
+    bool failed = false, running = false, proceed = true, finished = false;
+    int old_w, old_h, exit_code = 0;
+    SDL_RendererLogicalPresentation old_mode;
+    SDL_BlendMode old_blend;
+    SDL_Texture* old_target = SDL_GetRenderTarget(renderer);
+    SDL_SetRenderTarget(renderer, NULL);
+    SDL_GetRenderLogicalPresentation(renderer, &old_w, &old_h, &old_mode);
+    SDL_GetRenderDrawBlendMode(renderer, &old_blend);
+    bool cursor_visible = SDL_CursorVisible();
+    SDL_ShowCursor();
+    modern_pad_barrier(&gamepad);
+    while (!finished) {
+        if (!process && !failed) {
+            process = modern_map_start_local(executable, gamelib_current_module_name_get(), target->townmap);
+            if (!process) SDL_strlcpy(launch_error, SDL_GetError(), sizeof(launch_error));
+            running = process != NULL;
+            failed = !running;
+        }
+        if (running) {
+            modern_maps_progress(&progress);
+            if (progress.stage != 1) SDL_zero(progress);
+            if (SDL_WaitProcess(process, false, &exit_code)) {
+                running = false;
+                modern_maps_progress(&progress);
+                map_cache_clear();
+                failed = exit_code != 0 || !map_cache_prepare(target);
+                if (!failed) break;
+            }
+        }
+        update_geometry();
+        SDL_SetRenderLogicalPresentation(renderer, (int)canvas_w, (int)canvas_h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        float fraction = progress.total ? SDL_clamp((float)progress.done / progress.total, 0, 1) : 0;
+        char status[160];
+        if (failed && !process) SDL_snprintf(status, sizeof(status), "%s", launch_error);
+        else if (failed) SDL_snprintf(status, sizeof(status), tr("Code d’erreur : %d (0x%08X)", "Error code: %d (0x%08X)"), exit_code, (unsigned)exit_code);
+        else if (progress.total) SDL_snprintf(status, sizeof(status), "%d%%  —  %llu / %llu", (int)(fraction * 100), progress.done, progress.total);
+        else SDL_strlcpy(status, tr("Vérification et préparation…", "Checking and preparing…"), sizeof(status));
+        SDL_FRect choices[1];
+        modern_map_dialog_clear_frame(renderer);
+        draw_local_map_dialog(failed, status, fraction, !progress.total, clicked, choices);
+
+        tig_video_apply_gamma(renderer);
+        hd_present();
+        int count = 1;
+        SDL_Event event;
+        int choice = -1;
+        modern_pad_sample(&gamepad, SDL_GetKeyboardFocus() == window);
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                proceed = false;
+                finished = true;
+                break;
+            }
+            if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                clicked = -1;
+                closing_key = SDL_SCANCODE_UNKNOWN;
+            }
+            if (modern_pad_event(&gamepad, &event)) {
+                Uint32 pressed = gamepad.pressed;
+                modern_pad_clear_edges(&gamepad);
+                if (pressed & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_UP)) selection = (selection + count - 1) % count;
+                if (pressed & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_DOWN)) selection = (selection + 1) % count;
+                if (pressed & PAD_BUTTON(modern_pad_back(&gamepad))) choice = 0;
+                else if (pressed & PAD_BUTTON(modern_pad_confirm(&gamepad))) choice = selection;
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+                switch (event.key.scancode) {
+                case SDL_SCANCODE_UP: selection = (selection + count - 1) % count; break;
+                case SDL_SCANCODE_DOWN:
+                case SDL_SCANCODE_TAB: selection = (selection + 1) % count; break;
+                case SDL_SCANCODE_ESCAPE:
+                case SDL_SCANCODE_RETURN: closing_key = event.key.scancode; break;
+                default: break;
+                }
+            }
+            if (event.type == SDL_EVENT_KEY_UP && closing_key != SDL_SCANCODE_UNKNOWN
+                && event.key.scancode == closing_key) {
+                choice = closing_key == SDL_SCANCODE_ESCAPE ? 0 : selection;
+                closing_key = SDL_SCANCODE_UNKNOWN;
+            }
+            if (event.type == SDL_EVENT_MOUSE_MOTION) {
+                float x, y;
+                SDL_RenderCoordinatesFromWindow(renderer, event.motion.x, event.motion.y, &x, &y);
+                for (int i = 0; i < count; i++) if (inside(choices[i], x, y)) selection = i;
+            }
+            if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+                && event.button.button == SDL_BUTTON_LEFT) {
+                float x, y;
+                SDL_RenderCoordinatesFromWindow(renderer, event.button.x, event.button.y, &x, &y);
+                int hit = -1;
+                for (int i = 0; i < count; i++) if (inside(choices[i], x, y)) hit = i;
+                if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    clicked = hit;
+                    if (hit >= 0) selection = hit;
+                } else {
+                    if (clicked == hit) choice = hit;
+                    clicked = -1;
+                }
+            }
+            if (choice >= 0) break;
+        }
+        if (finished) break;
+        if (choice >= 0) break;
+        SDL_Delay(33);
+    }
+    if (running) {SDL_KillProcess(process, true); SDL_WaitProcess(process, true, &exit_code);}
+    if (process) {
+        SDL_DestroyProcess(process);
+        modern_maps_cleanup();
+    }
+    modern_pad_barrier(&gamepad);
+    if (!cursor_visible) SDL_HideCursor();
+    SDL_SetRenderDrawBlendMode(renderer, old_blend);
+    SDL_SetRenderLogicalPresentation(renderer, old_w, old_h, old_mode);
+    SDL_SetRenderTarget(renderer, old_target);
+    return proceed;
+}
+
+static void prepare_maps_manual(const ModernMap* target)
+{
+    char* executable = modern_maps_executable(NULL);
+    bool proceed = prepare_local_map_for(executable, target);
+    SDL_free(executable);
+    pressed_action = -1;
+    click_captured = false;
+    button_count = 0;
+    if (!proceed) {
+        SDL_Event quit = {0};
+        quit.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&quit);
+    }
+}

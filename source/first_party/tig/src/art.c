@@ -9,6 +9,7 @@
 #include "tig/bench_trace.h"
 #endif
 
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 
@@ -208,6 +209,9 @@ static int sub_51BE30(TigArtHeader* hdr);
 static void sub_51BE50(TigFile* stream, TigArtHeader* hdr, TigPalette** palette_tbl);
 static void sub_51BF20(TigArtHeader* hdr);
 static bool art_read_header(TigArtHeader* hdr, TigFile* stream);
+static int art_stretch_span(int count, float ratio, int available);
+static void art_stretch_log(tig_art_id_t art_id, int width, int height, int kept_width, int kept_height,
+    float width_ratio, float height_ratio);
 
 // 0x5BE880
 static int dword_5BE880[16] = {
@@ -3340,10 +3344,28 @@ int art_blit(int cache_entry_index, TigArtBlitInfo* blit_info)
     }
 
     if (stretched) {
-        src_rect.x += (int)((float)(dst_rect.x - tmp_rect.x) / width_ratio);
-        src_rect.y += (int)((float)(dst_rect.y - tmp_rect.y) / height_ratio);
-        src_rect.width -= (int)((float)(tmp_rect.width - dst_rect.width) / width_ratio);
-        src_rect.height -= (int)((float)(tmp_rect.height - dst_rect.height) / height_ratio);
+        // CE: Destination pixels clipped away cover `ratio` source pixels
+        // each. Dividing skipped too far into the frame when the art was
+        // enlarged, so the stretched loops below read past its pixels.
+        src_rect.x += (int)((float)(dst_rect.x - tmp_rect.x) * width_ratio);
+        src_rect.y += (int)((float)(dst_rect.y - tmp_rect.y) * height_ratio);
+        src_rect.width -= (int)((float)(tmp_rect.width - dst_rect.width) * width_ratio);
+        src_rect.height -= (int)((float)(tmp_rect.height - dst_rect.height) * height_ratio);
+
+        // CE: Rounding can still let the last column or row step one source
+        // pixel past the clipped frame. Drop destination pixels it would need.
+        int requested_width = dst_rect.width;
+        int requested_height = dst_rect.height;
+        dst_rect.width = art_stretch_span(dst_rect.width, width_ratio, src_rect.width);
+        dst_rect.height = art_stretch_span(dst_rect.height, height_ratio, src_rect.height);
+        if (dst_rect.width != requested_width || dst_rect.height != requested_height) {
+            art_stretch_log(blit_info->art_id, requested_width, requested_height,
+                dst_rect.width, dst_rect.height, width_ratio, height_ratio);
+        }
+        if (dst_rect.width <= 0 || dst_rect.height <= 0) {
+            tig_video_buffer_unlock(blit_info->dst_video_buffer);
+            return TIG_OK;
+        }
     } else {
         src_rect.x += dst_rect.x - tmp_rect.x;
         src_rect.y += dst_rect.y - tmp_rect.y;
@@ -6255,4 +6277,70 @@ bool art_read_header(TigArtHeader* hdr, TigFile* stream)
     if (tig_file_fseek(stream, 4 * MAX_ROTATIONS, SEEK_CUR) != 0) return false;
 
     return true;
+}
+
+// ArcanumModern/art-blit.log: stretched blits whose clipped span had to be
+// shortened to stay inside the frame (the case that used to read past it).
+// At most one record per second; 1 MiB active log plus one previous segment.
+static void art_stretch_log(tig_art_id_t art_id, int width, int height, int kept_width, int kept_height,
+    float width_ratio, float height_ratio)
+{
+    static Uint64 last;
+    static bool logged;
+    Uint64 now = SDL_GetTicks();
+    if (logged && now - last < 1000) {
+        return;
+    }
+    last = now;
+    logged = true;
+
+    char line[192];
+    int length = snprintf(line, sizeof(line),
+        "ticks_ms=%llu event=stretch_clamped art=0x%08x span=%dx%d kept=%dx%d ratio_milli=%dx%d\n",
+        (unsigned long long)now, (unsigned int)art_id, width, height, kept_width, kept_height,
+        (int)(width_ratio * 1000.0f), (int)(height_ratio * 1000.0f));
+    if (length <= 0 || length >= (int)sizeof(line)) {
+        return;
+    }
+
+    int saved_errno = errno;
+    FILE* log = fopen("ArcanumModern/art-blit.log", "ab");
+    if (log != NULL && fseek(log, 0, SEEK_END) == 0 && ftell(log) + length >= 1024 * 1024) {
+        fclose(log);
+        log = NULL;
+        if (remove("ArcanumModern/art-blit.previous.log") == 0 || errno == ENOENT) {
+            if (rename("ArcanumModern/art-blit.log", "ArcanumModern/art-blit.previous.log") == 0) {
+                log = fopen("ArcanumModern/art-blit.log", "ab");
+            }
+        }
+    }
+    if (log != NULL) {
+        fwrite(line, 1, (size_t)length, log);
+        fclose(log);
+    }
+    errno = saved_errno;
+}
+
+// Returns how many of `count` destination pixels the stretched loops in
+// art_blit can draw while every source index they read stays below
+// `available`. Mirrors their error accumulation exactly.
+static int art_stretch_span(int count, float ratio, int available)
+{
+    float error = 0.5f;
+    int index = 0;
+    int i;
+
+    for (i = 0; i < count; i++) {
+        if (index >= available) {
+            return i;
+        }
+
+        error += ratio;
+        while (error > 1.0f) {
+            index++;
+            error -= 1.0f;
+        }
+    }
+
+    return count;
 }

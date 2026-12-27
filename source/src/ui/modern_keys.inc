@@ -2,9 +2,8 @@
 // clang-format off
 enum {KB_INVENTORY,KB_JOURNAL,KB_CHARACTER,KB_MAP,KB_SPELLS,KB_SKILLS,
     KB_SCHEMATICS,KB_REST,KB_STEALTH,KB_STEAL,KB_END,
-    KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,KB_COMBAT,KB_SORT,KB_LAST,KB_MODE,KB_HUD,
+    KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,KB_COMBAT,KB_SORT,KB_LAST,KB_MODE,KB_HUD,KB_PARTY_PREVIOUS,KB_PARTY_NEXT,
 #ifdef ARC_HD_SLICE
-    /* Not a numbered slot: keys.ini stores it as classic_hd=. Slots 18 and 19 are KB_MODE and KB_HUD. */
     KB_GRAPHICS,
 #endif
     KB_COUNT};
@@ -19,7 +18,7 @@ static int key_binding[KB_COUNT];
 static const int key_defaults[KB_COUNT]={SDL_SCANCODE_I,SDL_SCANCODE_L,SDL_SCANCODE_C,SDL_SCANCODE_G,
     SDL_SCANCODE_M,SDL_SCANCODE_K,SDL_SCANCODE_T,SDL_SCANCODE_H,SDL_SCANCODE_H|KEY_SHIFT,SDL_SCANCODE_P,
     SDL_SCANCODE_E,SDL_SCANCODE_W,SDL_SCANCODE_A,SDL_SCANCODE_S,SDL_SCANCODE_D,SDL_SCANCODE_R,KEY_MOUSE|SDL_BUTTON_MIDDLE,SDL_SCANCODE_A|KEY_SHIFT,SDL_SCANCODE_SPACE,
-    SDL_SCANCODE_U};
+    SDL_SCANCODE_U,SDL_SCANCODE_LEFTBRACKET,SDL_SCANCODE_RIGHTBRACKET};
 static const int key_legacy_defaults[]={SDL_SCANCODE_I,SDL_SCANCODE_J,SDL_SCANCODE_C,SDL_SCANCODE_G,
     SDL_SCANCODE_M,SDL_SCANCODE_K,SDL_SCANCODE_T,SDL_SCANCODE_R,SDL_SCANCODE_H,SDL_SCANCODE_P,
     SDL_SCANCODE_E,SDL_SCANCODE_W,SDL_SCANCODE_A,SDL_SCANCODE_S,SDL_SCANCODE_D,SDL_SCANCODE_SPACE|KEY_SHIFT,KEY_MOUSE|SDL_BUTTON_MIDDLE};
@@ -28,12 +27,13 @@ enum {
     KEY_ROWS_PER_PAGE = 10,
     KEY_BINDING_ACTION_BASE = 480,
     KEY_NATIVE_MENU_ACTION_BASE = 500,
+    KEY_PARTY_ACTION = 678,
 #ifdef ARC_HD_SLICE
-    KEY_NUMBERED_COUNT = KB_GRAPHICS,
+    KEY_NUMBERED_COUNT = KB_PARTY_PREVIOUS,
     // Use the free action between the keyboard/gamepad tabs and pad options.
     KEY_GRAPHICS_BINDING_ACTION = 462,
 #else
-    KEY_NUMBERED_COUNT = KB_COUNT,
+    KEY_NUMBERED_COUNT = KB_PARTY_PREVIOUS,
 #endif
 };
 _Static_assert(KEY_BINDING_ACTION_BASE + KEY_NUMBERED_COUNT <= KEY_NATIVE_MENU_ACTION_BASE,
@@ -41,7 +41,7 @@ _Static_assert(KEY_BINDING_ACTION_BASE + KEY_NUMBERED_COUNT <= KEY_NATIVE_MENU_A
 // clang-format off
 static const int key_display_order[KB_COUNT]={KB_INVENTORY,KB_SORT,KB_JOURNAL,KB_CHARACTER,
     KB_MAP,KB_SPELLS,KB_SKILLS,KB_SCHEMATICS,KB_REST,KB_STEALTH,KB_STEAL,KB_END,
-    KB_COMBAT,KB_MODE,KB_LAST,KB_HUD,KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,
+    KB_COMBAT,KB_MODE,KB_LAST,KB_HUD,KB_UP,KB_LEFT,KB_DOWN,KB_RIGHT,KB_PARTY_PREVIOUS,KB_PARTY_NEXT,
 #ifdef ARC_HD_SLICE
     KB_GRAPHICS,
 #endif
@@ -70,6 +70,8 @@ static const char* key_label(int i)
     }
     if(i==KB_LAST)return tr("Dernier raccourci actif","Last active shortcut");
     if(i==KB_HUD)return tr("Afficher / masquer l’interface","Show / hide HUD");
+    if(i==KB_PARTY_PREVIOUS)return tr("Membre précédent du groupe","Previous party member");
+    if(i==KB_PARTY_NEXT)return tr("Membre suivant du groupe","Next party member");
     if(i==KB_SORT)return tr("Trier l’inventaire","Sort inventory");
     if(i==KB_COMBAT)return game_text(modern_intgame_text(1002));
     if(i<8)return game_text(modern_intgame_text(labels[i]));
@@ -123,7 +125,7 @@ static void key_save(void)
 {
     FILE* f=fopen("modern-ui/keys.ini.tmp","w");if(!f)return;
     fprintf(f,"version=2\n");
-    for(int i=0;i<=KB_HUD;i++)fprintf(f,"%d=%d\n",i,key_binding[i]);
+    for(int i=0;i<=KB_PARTY_NEXT;i++)fprintf(f,"%d=%d\n",i,key_binding[i]);
 #ifdef ARC_HD_SLICE
     fprintf(f,CLASSIC_HD_KEY "=%d\n",key_binding[KB_GRAPHICS]);
 #endif
@@ -138,6 +140,7 @@ static bool key_allowed(int key)
     SDL_Keycode letter=SDL_GetKeyFromScancode(key,SDL_KMOD_NONE,false);
     /* Numbers, modal controls and function keys belong to the engine. */
     return (letter>=SDLK_A && letter<=SDLK_Z) || (key>=SDL_SCANCODE_A && key<=SDL_SCANCODE_Z) || key==SDL_SCANCODE_SPACE
+        || key==SDL_SCANCODE_LEFTBRACKET || key==SDL_SCANCODE_RIGHTBRACKET
         || key==SDL_SCANCODE_UP || key==SDL_SCANCODE_LEFT || key==SDL_SCANCODE_DOWN || key==SDL_SCANCODE_RIGHT;
 }
 static bool key_binding_allowed(int i, int key)
@@ -201,7 +204,7 @@ static void key_load(void)
         } else if(key_read_graphics(line,&k)) {
             next[KB_GRAPHICS]=k;loaded[KB_GRAPHICS]=true;
 #endif
-        } else if(sscanf(line,"%d=%d",&i,&k)==2 && i>=0 && i<=KB_HUD && (!k || key_allowed(k))
+        } else if(sscanf(line,"%d=%d",&i,&k)==2 && i>=0 && i<=KB_PARTY_NEXT && (!k || key_allowed(k))
             && (!(k&KEY_MOUSE) || i==KB_SORT)) {next[i]=k;loaded[i]=true;if(i==KB_SORT)sort_loaded=true;}
     }
     fclose(f);
@@ -228,7 +231,7 @@ static void key_load(void)
     if(!loaded[KB_HUD] && loaded[KB_GRAPHICS] && next[KB_HUD]==next[KB_GRAPHICS])
         next[KB_HUD]=0;
 #endif
-    for(i=0;i<=KB_HUD;i++)for(int j=0;j<i;j++)if(next[i] && next[i]==next[j]) {
+    for(i=0;i<=KB_PARTY_NEXT;i++)for(int j=0;j<i;j++)if(next[i] && next[i]==next[j]) {
 #ifdef ARC_HD_SLICE
         // Reject the numbered map, not a separately valid named choice.
         if(loaded[KB_GRAPHICS]) {
@@ -285,6 +288,7 @@ static int key_binding_action(int binding)
 #ifdef ARC_HD_SLICE
     if (binding == KB_GRAPHICS) return KEY_GRAPHICS_BINDING_ACTION;
 #endif
+    if (binding >= KB_PARTY_PREVIOUS && binding <= KB_PARTY_NEXT) return KEY_PARTY_ACTION + binding - KB_PARTY_PREVIOUS;
     return KEY_BINDING_ACTION_BASE + binding;
 }
 
@@ -293,6 +297,8 @@ static int key_action_binding(int action)
 #ifdef ARC_HD_SLICE
     if (action == KEY_GRAPHICS_BINDING_ACTION) return KB_GRAPHICS;
 #endif
+    if (action >= KEY_PARTY_ACTION && action <= KEY_PARTY_ACTION + KB_PARTY_NEXT - KB_PARTY_PREVIOUS)
+        return KB_PARTY_PREVIOUS + action - KEY_PARTY_ACTION;
     if (action >= KEY_BINDING_ACTION_BASE && action < KEY_BINDING_ACTION_BASE + KEY_NUMBERED_COUNT)
         return action - KEY_BINDING_ACTION_BASE;
     return -1;
@@ -348,7 +354,12 @@ static bool key_options_action(int action)
         if(action!=424){
             key_binding[KB_SORT]=sort;
             const char* keys=action==422?"zqsd":"wasd";
-            for(int j=0;j<4;j++)key_binding[KB_UP+j]=SDL_GetScancodeFromKey(keys[j],NULL);
+            for(int j=0;j<4;j++){
+                int key=SDL_GetScancodeFromKey(keys[j],NULL);
+                /* BÉPO places Z and W on the physical bracket keys. Movement keeps them. */
+                for(int id=KB_PARTY_PREVIOUS;id<=KB_PARTY_NEXT;id++)if(key_binding[id]==key)key_binding[id]=0;
+                key_binding[KB_UP+j]=key;
+            }
         }
         key_edit=-1;key_status[0]=0;key_save();return true;
     }

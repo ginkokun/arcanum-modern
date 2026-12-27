@@ -156,7 +156,7 @@ impl Controls {
         };
         format!(
             "{} {} {} {} {} {tab} {} {} {language}{styles}{labels}\n{status}\n{}{}\n{heading}\n{}\n{}\n{}",
-            v.percent,
+            v.progress(),
             self.prefs.auto_play,
             !v.busy() && !v.phase.fatal(),
             !v.busy(),
@@ -436,6 +436,59 @@ mod tests {
         write_state(dir.path(), "ready", "en", "")?;
         release.join().unwrap();
         assert_eq!(fs::read_to_string(path)?, "ready");
+        Ok(())
+    }
+
+    #[test]
+    fn pack_progress_takes_precedence_after_restart() -> Result<()> {
+        use crate::PackUpdate;
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let tmp = tempfile::tempdir()?;
+        let app = App::new(tmp.path().to_owned(), vec![], false);
+        app.set(|v| {
+            v.phase = Phase::Updated;
+            v.percent = 100;
+        });
+        let mut ui = Controls::new(&app, Preferences {
+            language: "fr".into(),
+            auto_play: false,
+        });
+        let pack = "Français 1.1.0";
+        for (update, status, play, enabled) in [
+            (None, "Vérification du jeu", "Jouer", true),
+            (Some(PackUpdate::Checking), "Vérification des langues…", "Jouer", true),
+            (
+                Some(PackUpdate::Downloading(pack.into())),
+                "Français 1.1.0 · Téléchargement de la langue…",
+                "Continuer sans installer",
+                true,
+            ),
+            (
+                Some(PackUpdate::Installing(pack.into())),
+                "Langue du jeu · Français 1.1.0 · Installation de la mise à jour…",
+                "Jouer",
+                false,
+            ),
+        ] {
+            app.set(|v| v.pack_update = update);
+            assert!(ui.tick() == Next::Wait);
+            let state = ui.renderer_state();
+            let lines: Vec<_> = state.lines().collect();
+            assert!(lines[0].starts_with(&format!("0 false {enabled} ")));
+            assert_eq!(lines[1], status);
+            assert_eq!(lines[4], play);
+            assert!(!ui.view.auto_start());
+        }
+        ui.renderer_action("play");
+        assert!(!app.cancelled());
+        app.set(View::finish_preparation);
+        assert!(ui.tick() == Next::Wait);
+        let state = ui.renderer_state();
+        let lines: Vec<_> = state.lines().collect();
+        assert!(lines[0].starts_with("100 false true true "));
+        assert_eq!(lines[1], "Mise à jour installée. Bon voyage !");
+        assert_eq!(lines[4], "Jouer");
+        assert!(ui.view.auto_start());
         Ok(())
     }
 

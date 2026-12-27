@@ -170,19 +170,29 @@ static void sheet_face(SDL_FRect r,int action,bool available,bool selected)
 
 static void sheet_adjust_button(SDL_FRect r,int action,int art,bool enabled)
 {
-    if(sheet_texture)sheet_face(r,action,enabled,false);
+    tig_art_id_t id;
+    bool skill_or_stat=(action>=600 && action<608) || (action>=620 && action<640);
+    if(sheet_texture && (!skill_or_stat || tig_art_interface_id_create(art,0,0,0,&id)!=TIG_OK || !art_get(id)))
+        sheet_face(r,action,enabled,false);
     else top_bar_native_button(r,action,art,true,enabled);
 }
 
 static void sheet_icon(SDL_FRect r,int action,int number,const char* label,bool selected)
 {
-    if(sheet_texture) {
+    // Use native button frames for the header tabs and skill groups.
+    // Keep the painted face if the corresponding interface art is missing.
+    bool native_button=(action>=651 && action<=654) || (action>=684 && action<=687);
+    tig_art_id_t id;
+    bool native=(!sheet_texture || native_button) && number>=0
+        && tig_art_interface_id_create(number,0,0,0,&id)==TIG_OK && art_get(id);
+    if(sheet_texture && !native) {
+        // Use the original discipline and college glyphs inside the HD bezels.
+        if(action>=660 && action<676 && number>=0)draw_art(number,r,true);
         sheet_face(r,action,true,selected);
         sheet_hint(r,label);
         return;
     }
-    tig_art_id_t id;
-    if(number<0 || tig_art_interface_id_create(number,0,0,0,&id)!=TIG_OK || !art_get(id)) {
+    if(!native) {
         sheet_tab(r,action,label,selected);
         return;
     }
@@ -326,6 +336,17 @@ static SDL_FRect sheet_vital_face(SDL_FRect board,int index)
     return sheet_centered(board,cx,cy,36,21);
 }
 
+static void sheet_stat_label(SDL_FRect board,int x,int y,int stat,const char* name)
+{
+    // Cover the lettering baked into the board without touching the minus control.
+    SDL_FRect plate=sheet_rect(board,x-50,y-7,47,33);
+    fill(plate,(SDL_Color){17,11,7,255});
+    outline(plate,MUTED);
+    const char* label=stat_short_name(stat);
+    sheet_readout(3,label && *label?game_text(label):name,
+        sheet_rect(board,x-47,y-4,41,27),true,SHEET_IVORY);
+}
+
 static void sheet_stat_control(int64_t obj,int index,SDL_FRect board)
 {
     int value;const char *name,*description;
@@ -335,7 +356,10 @@ static void sheet_stat_control(int64_t obj,int index,SDL_FRect board)
     int y=vital?144+70*index:117+40*((index-2)%4);
     int gap=vital?(sheet_texture?57:56):(sheet_texture?55:54);
     SDL_FRect row=sheet_rect(board,vital?x:x-51,y-8,vital?gap+19:124,35);
-    if(!vital)sheet_region(sheet_rect(board,x-51,y-8,51,35),690+index);
+    if(!vital) {
+        sheet_stat_label(board,x,y,sheet_stats[index],name);
+        sheet_region(sheet_rect(board,x-51,y-8,51,35),690+index);
+    }
     sheet_region(sheet_rect(board,x+19,y-8,gap-19,35),690+index);
     sheet_hint(row,name);
     bool active=sheet_detail_category==0 && sheet_detail_index==index;
@@ -392,8 +416,9 @@ static void sheet_skills_panel(int64_t obj,SDL_FRect board)
 {
     const int group_x[]={524,578,632,687};
     const float group_center[]={540,594.5f,648.5f,702};
+    const int group_width[]={32,33,34,32};
     for(int i=0;i<4;i++) {
-        SDL_FRect icon=sheet_texture?sheet_centered(board,group_center[i],95.5f,30,30)
+        SDL_FRect icon=sheet_texture?sheet_centered(board,group_center[i],95.5f,group_width[i],32)
             :sheet_rect(board,group_x[i],80,32,32);
         sheet_icon(icon,684+i,302+i,character_text(135+i),sheet_page==i);
     }
@@ -417,11 +442,20 @@ static void sheet_skills_panel(int64_t obj,SDL_FRect board)
         sheet_readout(2,caption,sheet_rect(board,520,y+2,166,18),false,active?SHEET_GOLD:SHEET_IVORY);
         snprintf(caption,sizeof(caption),"%d / 5",value);
         sheet_readout(0,caption,sheet_rect(board,688,y+2,36,18),true,SHEET_IVORY);
-        if(tube && effective>0) {
-            int filled=tube->width*SDL_min(20,effective)/20;
-            SDL_FRect src={0,0,(float)filled,(float)tube->height};
-            SDL_FRect dst=sheet_texture?sheet_rect(board,562,y+26,filled,21):sheet_rect(board,562,y+24,filled,tube->height);
-            SDL_RenderTexture(renderer,tube->texture,&src,&dst);
+        if(tube) {
+            SDL_FRect bar=sheet_rect(board,562,y+(sheet_texture?26:24),tube->width,sheet_texture?21:tube->height);
+            int level=SDL_clamp(effective,0,20);
+            if(level) {
+                SDL_FRect src={0,0,tube->width*level/20.f,(float)tube->height};
+                SDL_FRect dst=bar;
+                dst.w=bar.w*level/20;
+                SDL_RenderTexture(renderer,tube->texture,&src,&dst);
+            }
+            // Each purchased point normally spans four effective skill levels.
+            for(int tick=1;tick<20;tick++) {
+                float x=bar.x+bar.w*tick/20;
+                fill((SDL_FRect){x-1,bar.y,2,bar.h},tick%4?(SDL_Color){9,6,3,200}:MUTED);
+            }
         }
         sheet_adjust_button(sheet_rect(board,521,y+21,29,30),600+row*2,625,editable);
         sheet_adjust_button(sheet_rect(board,695,y+21,29,30),601+row*2,624,

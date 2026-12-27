@@ -87,6 +87,10 @@ foreach(name IN ITEMS
     gamepad_edge_pan general_stores house_install_repair inventory_requirements
     language_pack_catalogues map_note_editing native_weapons player_text
     release_preflight save_header_strings tactical_attack tactical_move_preview update_index
+    art_stretch_bounds campaign_endings campaign_routes companion_grid find_file
+    light_sector_lists local_map_tile_budget mainmenu_text_fit map_generation_target
+    merchant_restock misc_art_id party_cycle save_retry_wallcheck script_vicinity
+    sheet_skill_bar town_map_markers world_map_label_offsets world_map_tile_columns
 )
     python_test(standalone "tests/test_${name}.py")
 endforeach()

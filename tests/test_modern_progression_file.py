@@ -18,7 +18,7 @@ start = gamelib.index('    save_diagnostic_phase = "finalize";')
 finalize = gamelib[start:gamelib.index("    ui_progressbar_update(MODULE_COUNT + 2);", start)]
 life = gamelib[gamelib.index("static bool last_load_recovered_progression;"):gamelib.index("// 0x403410")]
 wrapper = gamelib[gamelib.index("bool gamelib_load(const char* name)"):gamelib.index("// 0x403790")]
-autosave_write = autosave[autosave.index("static bool autosave_write(void)\n"):autosave.index("void modern_autosave_reset(void)")]
+autosave_write = autosave[autosave.index("static bool autosave_move("):autosave.index("void modern_autosave_reset(void)")]
 menu_load = menu[menu.index("bool sub_5432B0(const char* name)\n"):menu.index("// 0x543380")]
 quickload = menu[menu.index("bool sub_543220(void)\n"):menu.index("// 0x5432B0")]
 f8 = main_source[main_source.index("case SDL_SCANCODE_F8:"):main_source.index("case SDL_SCANCODE_F11:")]
@@ -312,6 +312,7 @@ static ModernProgressionLoadResult checked_progression_load(void)
     return result;
 }
 
+static const char* gamelib_last_save_copy(void) { return NULL; }
 static bool gamelib_save_impl(const char* name, const char* description)
 {
     assert(*name && *description);
@@ -372,11 +373,13 @@ static void mes_get_msg(int f, MesFileEntry* out)
     else if (out->num == 5000) out->str = "Game Loaded Successfully.";
     else { assert(out->num == 5001); out->str = "Save Game Corrupt! Load Failed!"; }
 }
+static void SDL_Delay(int ms) { assert(ms==25); }
 static void autosave_remove_stage(void) {}
 static int tig_file_rename(const char* a, const char* b)
 {
     assert(strstr(a, autosave_stage) && strstr(b, "SlotA000"));
-    return ++renamed == fail_rename ? -1 : 0;
+    ++renamed;
+    return fail_rename && renamed >= fail_rename ? -1 : 0;
 }
 static int tig_file_remove(const char* name) { assert(*name); return 0; }
 static void autosave_prune(int n) { assert(n==0); ++pruned; }
@@ -495,7 +498,7 @@ static void test_final_load(void)
     assert(!autosave_write() && renamed == 0);
     save_impl_ok = true;
     fail_rename = 4; /* The staging save and archive members succeeded; metadata publish did not. */
-    assert(!autosave_write() && renamed == 4 && !pruned);
+    assert(!autosave_write() && renamed == 5 && !pruned);
     fail_rename = renamed = 0;
     assert(autosave_write() && renamed == 4 && pruned == 1);
 

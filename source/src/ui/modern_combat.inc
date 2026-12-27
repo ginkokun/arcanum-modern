@@ -1,5 +1,5 @@
 /* Tactical presentation. Order, PA, rolls and execution belong to the engine. */
-static int64_t tactical_actor, tactical_pressed_actor;
+static int64_t tactical_actor, tactical_pressed_actor, tactical_vitals;
 static int64_t tactical_order[128];
 static int tactical_count, tactical_page, tactical_spell_page;
 static int tactical_maintained_ids[32],tactical_maintained_spells[32],tactical_maintained_count;
@@ -286,7 +286,7 @@ static void tactical_tick(void)
     if(!active){
         tactical_camera.moving=false;tactical_camera.unlock=0;
         if(tactical_was_active){tactical_portraits_clear();tactical_actor=0;tactical_has_preview=false;}
-        tactical_count=0;tactical_pressed_actor=0;
+        tactical_count=0;tactical_pressed_actor=0;tactical_vitals=0;
         memset(tactical_order,0,sizeof(tactical_order));
         tactical_was_active=false;return;
     }
@@ -294,6 +294,7 @@ static void tactical_tick(void)
     combat_companion_ai_sync();
     modern_combat_sync();
     int64_t actor=combat_turn_based_whos_turn_get();
+    tactical_vitals=modern_party_vitals_actor(tactical_vitals,actor);
     if(!tactical_was_active){tactical_page=0;}
     tactical_count=combat_turn_order(tactical_order,128);
     if(actor!=tactical_actor){
@@ -501,7 +502,7 @@ static void draw_tactical_hud(void)
         }
     }
     int64_t actor=tactical_actor;if(!actor || !obj_handle_is_valid(actor))return;
-    draw_bottom_bar(actor,combat_input_ready(actor),true);
+    draw_bottom_bar(actor,combat_input_ready(actor),true,tactical_vitals);
     if(*message_text && SDL_GetTicks()-message_time<8000){
         hud_control_hint(message_text,bottom_bar_rect(0,0,0,0),canvas_w/2,940);
     }

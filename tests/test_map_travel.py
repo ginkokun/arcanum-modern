@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import os
+import shlex
 import subprocess
 import tempfile
 
@@ -12,6 +13,7 @@ code=r'''
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
 typedef uint64_t Uint64;
 #define OBJ_HANDLE_NULL 0
 enum {WMAP_ROUTE_TYPE_TOWN,OBJ_F_LOCATION,UI_MSG_TYPE_FEEDBACK};
@@ -27,14 +29,23 @@ static int map_id=1;
 static int64_t player=1,location;
 static Uint64 ticks=100;
 static Uint64 SDL_GetTicks(void){return ticks;}
-static int64_t player_get_local_pc_obj(void){return player;}
-static int64_t obj_field_int64_get(int64_t obj,int field){(void)obj;(void)field;assert(valid);return location;}
+static int64_t player_get_local_pc_obj(void){return 1;}
+static int64_t combat_input_actor(void){return player;}
+static bool turns;
+static bool combat_turn_based_is_active(void){return turns;}
+static int starts,changes;
+static void combat_log_control(int64_t from,int64_t to,const char* why){
+    assert(to==player);
+    if(!strcmp(why,"town_route_start")){assert(from==1);starts++;}
+    else {assert(!strcmp(why,"town_route_control_changed") && from!=to);changes++;}
+}
+static int64_t obj_field_int64_get(int64_t obj,int field){assert(obj==player&&player);(void)field;assert(valid);return location;}
 static void mes_get_msg(int f,MesFileEntry* e){(void)f;assert(e->num==610);e->str="feedback";}
 static void intgame_message_window_display_msg(UiMessage* m){(void)m;feedback++;}
 static bool anim_preview_route_segment(int64_t obj,int64_t from,int64_t to){
-    (void)obj;(void)from;(void)to;return ++previews!=failed_preview;
+    assert(obj==player);(void)from;(void)to;return ++previews!=failed_preview;
 }
-static bool anim_goal_move_to_tile(int64_t obj,int64_t loc){(void)obj;(void)loc;moves++;camera_follow=false;return can_start;}
+static bool anim_goal_move_to_tile(int64_t obj,int64_t loc){assert(obj==player);(void)loc;moves++;camera_follow=false;return can_start;}
 static int map_current_map(void){return map_id;}
 static void sub_436D20(int flags,int zero){assert(can_start && flags==0x80000 && zero==0);camera_follow=true;}
 static void wmap_ui_close(void){closed++;}
@@ -50,12 +61,17 @@ static void reset(void){
     can_start=valid=true;idle=combat=camera_follow=false;map_id=1;player=1;location=0;ticks=100;
 }
 int main(void){
+    reset();player=0;modern_town_route_start();assert(!moves && !previews && feedback && !starts);
+    reset();turns=true;modern_town_route_start();assert(!moves && !previews && feedback && !starts);turns=false;
+    reset();player=2;modern_town_route_start();assert(town_travel_actor==2 && starts==1);
+    idle=true;location=10;modern_map_route_tick();assert(moves==2 && town_travel_actor==2);
+    player=1;location=20;modern_map_route_tick();assert(moves==2 && !town_travel_actor && changes==1);
     reset();failed_preview=2;assert(modern_town_route_start());assert(feedback==1 && !moves && !closed);
     reset();can_start=false;modern_town_route_start();assert(feedback==1 && moves==1 && !closed);
     reset();modern_town_route_start();assert(previews==3 && moves==1 && closed==1 && !feedback);
     modern_map_route_tick();assert(town_travel_actor);
     /* Every point is visited in order, including beyond both former limits. */
-    reset();wmap_ui_routes[0].length=1000;
+    reset();player=2;wmap_ui_routes[0].length=1000;
     for(int i=0;i<1000;i++)wmap_ui_routes[0].waypoints[i].loc=(i%2)?20:10;
     modern_town_route_start();assert(previews==1000);
     wmap_ui_routes[0].length=0; /* Reopening/clearing the map cannot truncate travel. */
@@ -86,6 +102,6 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-map-travel-') as directory:
     path=Path(directory);(path/'test.c').write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Werror',str(path/'test.c'),'-o',str(path/'test')],check=True)
+    subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Werror',str(path/'test.c'),'-o',str(path/'test')],check=True)
     subprocess.run([str(path/'test')],check=True)
 print('PASS: route preflight, 1000 streamed waypoints, animation completion, movement rejection, blocked feedback and interruption tracking')

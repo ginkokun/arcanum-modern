@@ -97,6 +97,8 @@ int main(int argc, char** argv)
     int launcher_result = modern_launcher_entry(&argc, argv);
     if (launcher_result >= 0) return launcher_result;
     if (argc == 2 && strcmp(argv[1], "--check-movies") == 0) return modern_movie_check();
+    if (argc >= 2 && strcmp(argv[1], "--modern-generate-town-map") == 0)
+        return argc == 5 ? modern_map_generate_local(argv[2], argv[3], argv[4]) : EXIT_FAILURE;
     if (argc >= 3 && strcmp(argv[1], "--modern-generate-maps") == 0)
         return modern_maps_generate(argv[2], argc > 3 ? atoi(argv[3]) : 0, argc > 4 ? atoi(argv[4]) : 0);
 
@@ -599,7 +601,6 @@ void main_loop(void)
             if (!scenario.enabled)
 #endif
             if (intgame_mode_supports_scrolling(intgame_mode_get())) {
-                modern_follow_camera_release();
                 handle_keyboard_scroll();
             }
 
@@ -889,7 +890,6 @@ void main_loop(void)
         } else
 #endif
         if (intgame_mode_supports_scrolling(intgame_mode_get())) {
-            modern_follow_camera_release();
             handle_mouse_scroll();
         }
         (void)bench_stage(BS_OTHER);

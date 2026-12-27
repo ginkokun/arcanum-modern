@@ -10,7 +10,7 @@ static SDL_Renderer* renderer;
 static bool intgame_is_compact_interface(void) { return false; }
 static int hrp_iso_window_width_get(void) { return 800; }
 static int hrp_iso_window_height_get(void) { return 600; }
-static bool follow_world_resize(int w, int h, float x, float y)
+static bool modern_world_resize(int w, int h, float x, float y)
 {
     CHECK(x == .5f && y == .5f);
     return SDL_SetRenderLogicalPresentation(renderer, w, h, SDL_LOGICAL_PRESENTATION_LETTERBOX);

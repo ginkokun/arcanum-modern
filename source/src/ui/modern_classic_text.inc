@@ -4,6 +4,7 @@
 
 typedef struct ClassicGlyph {
     int code, height, x, y, w, h;
+    int threshold;
     unsigned char mask[CLASSIC_GLYPH_EDGE * CLASSIC_GLYPH_EDGE];
 } ClassicGlyph;
 
@@ -161,6 +162,21 @@ static bool classic_measure(TigFont* font, int (*line_height)(const TigFont*),
     return true;
 }
 
+/* Pixels at least half covered are drawn. A thin stroke that falls between two
+ * rows, such as a dash, can have none; draw its darkest pixels instead. */
+static int classic_glyph_threshold(const ClassicGlyph* glyph)
+{
+    int darkest = 0;
+    /* The face has marks for some characters that only control the text, such as
+     * the soft hyphen, joiners and writing direction. Do not bring those out. */
+    if (glyph->code == 0x00AD || glyph->code == 0x034F
+        || (glyph->code >= 0x200B && glyph->code <= 0x200F)
+        || (glyph->code >= 0x202A && glyph->code <= 0x202E)
+        || (glyph->code >= 0x2060 && glyph->code <= 0x206F)) return 128;
+    for (int i = 0; i < glyph->w * glyph->h; i++) darkest = SDL_max(darkest, glyph->mask[i]);
+    return darkest > 0 && darkest < 128 ? SDL_max(1, darkest * 2 / 3) : 128;
+}
+
 static ClassicGlyph* classic_cached_glyph(int code, int height, float scale)
 {
     unsigned slot = ((unsigned)code * 31u + (unsigned)height) % CLASSIC_GLYPH_SLOTS;
@@ -178,6 +194,7 @@ static ClassicGlyph* classic_cached_glyph(int code, int height, float scale)
     } else {
         stbtt_MakeCodepointBitmap(&floating_font, glyph->mask, glyph->w, glyph->h,
             glyph->w, scale, scale, code);
+        glyph->threshold = classic_glyph_threshold(glyph);
     }
     return glyph;
 }
@@ -251,7 +268,7 @@ static bool classic_write(TigVideoBuffer* buffer, const TigFont* font,
                     }
                     for (int y = 0; y < glyph->h; y++) {
                         for (int x = 0; x < glyph->w; x++) {
-                            if (glyph->mask[y * glyph->w + x] >= 128)
+                            if (glyph->mask[y * glyph->w + x] >= glyph->threshold)
                                 classic_put_pixel(&data, &clip, pen + glyph->x + x + offset,
                                     baseline + glyph->y + y + offset, color, add);
                         }

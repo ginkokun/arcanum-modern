@@ -29,7 +29,7 @@ void rw_error(const char* format, ...)
     modern_diagnostic_log_append("ArcanumModern/world-updates/errors.log",
         "ArcanumModern/world-updates/errors.previous.log", last_error);
 }
-const char* modern_world_updates_error(void){return last_error;}
+const char* modern_world_updates_error(void){return last_error[0] ? last_error : rw_save_error();}
 bool rw_hash_stream(TigFile* stream,uint8_t digest[32]){int position=tig_file_ftell(stream),size=tig_file_filelength(stream);if(position<0 || size<0 || (unsigned)size>RW_MAX_PACKAGE_BYTES)return false;uint8_t* data=(uint8_t*)malloc(size?size:1);if(!data)return false;bool ok=tig_file_fseek(stream,0,SEEK_SET)==0 && tig_file_fread(data,1,size,stream)==(size_t)size;if(tig_file_fseek(stream,position,SEEK_SET)!=0)ok=false;if(ok)rw_sha256(data,size,digest);free(data);return ok;}
 bool rw_hash_resource(const char* path,uint8_t digest[32]){TigFile* stream=tig_file_fopen(path,"rb");if(!stream)return false;bool ok=rw_hash_stream(stream,digest);if(tig_file_fclose(stream)!=0)ok=false;return ok;}
 bool rw_package_read(const char* directory,RwPackage* out){char error[256];if(!rw_codec_read(directory,out,error,sizeof(error))){rw_error("%s: %s",directory,error);return false;}for(unsigned i=0;i<out->operation_count;i++)if(!rw_operation_validate(&out->operations[i],error,sizeof(error))){rw_error("%s/%s: %s",out->id,out->operations[i].id,error);rw_codec_free(out);return false;}return true;}

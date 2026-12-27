@@ -23,11 +23,16 @@ def function(name, text=source):
 # The technology panel also draws art and buttons. Take only its text buffers
 # and the loop that builds the component lines.
 tech = function('charedit_refresh_tech_win')
-buffers = '\n'.join(re.findall(r'^    char (?:str|components)\[.*;$', tech, re.M))
-assert buffers.count('\n') == 1
+buffers = '\n'.join(re.findall(r'^    (?:char (?:str|components|products)\[.*|int max_width);$', tech, re.M))
+assert buffers.count('char ') >= 2
 end = tech.index('    if (next_degree > degree) {')
-start = tech.rindex('    }\n', 0, tech.index('stru_5C8850[index - 1].str')) + 6
+start = tech.rindex('    }\n', 0, tech.index('schematic_ui_learned_schematic_product_name')) + 6
 lines = tech[start:end]
+# The panel heading, up to where it is drawn.
+start = tech.rindex('    snprintf(', 0, tech.index('tech_discipline_name_get'))
+heading = tech[start:tech.index('    sub_55B880(', start)]
+window = '' if 'tig_window_data' in lines else '    tig_window_data(charedit_tech_win, &window_data);\n'
+assert 'icon_font.width' not in heading or 'tig_font_measure(&icon_font)' in tech[:start]
 
 code = r"""
 #include <assert.h>
@@ -56,11 +61,11 @@ typedef struct { const char* str; int x, y, value; } S5C8150;
 static int64_t charedit_obj;
 static int charedit_window_handle, charedit_tech_win = 1, charedit_selected_tech;
 static int charedit_morph15_white_font, charedit_morph15_yellow_font, charedit_flare12_white_font;
-static int charedit_garmond9_white_font;
-static S5C8150 stru_5C8150[9], stru_5C81E0[13], stru_5C8850[7], stru_5C88C0[7];
-static const char *object_name, *item_names[2];
+static int charedit_garmond9_white_font, charedit_nick16_white_font;
+static S5C8150 stru_5C8150[9], stru_5C81E0[13], stru_5C8850[7], stru_5C88C0[7], stru_5C8FC8[3];
+static const char *object_name, *item_names[2], *product = "PRODUCT", *discipline, *degree;
 static int obj_type, fonts, names_alive;
-static char drawn[3 * MAX_STRING];
+static char drawn[3 * MAX_STRING], drawn_product[MAX_STRING];
 
 /* The production trimming helper decides what one letter is. */
 typedef enum { GAME_TEXT_LEGACY, GAME_TEXT_UTF8 } GameTextEncoding;
@@ -148,7 +153,7 @@ static void obj_field_string_get(int64_t obj, int field, char** value)
 static const char* schematic_ui_learned_schematic_product_name(int tech, int degree)
 {
     (void)tech; (void)degree;
-    return "PRODUCT";
+    return product;
 }
 static void schematic_ui_learned_schematic_component_names(int tech, int degree, char* a, char* b)
 {
@@ -156,6 +161,10 @@ static void schematic_ui_learned_schematic_component_names(int tech, int degree,
     strcpy(a, item_names[0]);
     strcpy(b, item_names[1]);
 }
+static const char* tech_discipline_name_get(int tech) { (void)tech; return discipline; }
+static const char* tech_degree_name_get(int value) { (void)value; return degree; }
+static int tech_degree_get(int64_t obj, int tech) { (void)obj; (void)tech; return 0; }
+#define SDL_min(a, b) ((a) < (b) ? (a) : (b))
 static void sub_55B880(int window, int font, S5C8150* items, const char** list, int a5, int count)
 {
     (void)window; (void)font; (void)a5; (void)count;
@@ -170,11 +179,23 @@ static void component_lines(void)
 {
 """ + ('    TigWindowData window_data;\n    TigRect text_rect;\n' if 'text_rect' in lines else '') + buffers + r"""
     int index;
-""" + lines + r"""
+""" + (window if 'window_data' in lines else '') + lines + r"""
     for (index = 0; index < 7; index++) {
-        assert(strcmp(stru_5C8850[index].str, "PRODUCT") == 0);
+        snprintf(drawn_product, sizeof(drawn_product), "%s", stru_5C8850[index].str);
         snprintf(drawn, sizeof(drawn), "%s", stru_5C88C0[index].str);
     }
+}
+
+static int icon_width = 18;
+static void heading_line(void)
+{
+    char str[7][2 * MAX_STRING + 8];
+    int max_width;
+    TigFont icon_font = { .width = icon_width };
+    (void)max_width;
+    (void)icon_font;
+""" + heading + r"""
+    snprintf(drawn, sizeof(drawn), "%s", str[0]);
 }
 
 #define X5(a) a a a a a
@@ -208,6 +229,28 @@ static void components(const char* a, const char* b, const char* expected)
     assert(strcmp(drawn, expected) == 0);
     /* The text starts 46 pixels into a 250 pixel window. */
     assert(46 + text_width(drawn) <= 250);
+}
+
+static void product_name(const char* text, const char* expected)
+{
+    product = text;
+    components("Wire", "Gear", "[Wire]+[Gear]");
+    assert(strcmp(drawn_product, expected) == 0);
+    /* The name shares its column and window with the components. */
+    assert(46 + text_width(drawn_product) <= 250);
+}
+
+static void heading(const char* a, const char* b, const char* expected)
+{
+    int left;
+    discipline = a;
+    degree = b;
+    heading_line();
+    assert(fonts == 0);
+    assert(strcmp(drawn, expected) == 0);
+    /* It must not cover the icon on its left or the tech level on its right. */
+    left = 621 - text_width(drawn) / 2;
+    assert(left >= 520 + icon_width && left + text_width(drawn) <= 707);
 }
 
 static char* repeat(const char* letter, size_t bytes)
@@ -244,6 +287,30 @@ static void test_components(void)
     components(X20(CLEF), X20(CLEF), "[" X5(CLEF) X5(CLEF) X5(CLEF) CLEF CLEF CLEF CLEF);
 }
 
+static void test_products(void)
+{
+    product_name("", "");
+    product_name("Eye Gear", "Eye Gear");
+    product_name(X20(ZH), X20(ZH));
+    /* Too wide for the window: cut to the 20 letters that fit. */
+    product_name(X20(ZH) ZH, X20(ZH));
+    product_name(X20(EURO) X5(EURO), X20(EURO));
+    product_name(X20(CLEF) X5(CLEF), X20(CLEF));
+}
+
+static void test_heading(void)
+{
+    heading("Smithy", "Novice", "Smithy Novice");
+    heading(X5(ZH) X5(ZH), X5(ZH), X5(ZH) X5(ZH) " " X5(ZH));
+    /* 16 letters fit when the icon is nearer to the middle. */
+    heading(X5(ZH) X5(ZH), X20(ZH), X5(ZH) X5(ZH) " " X5(ZH));
+    heading(X5(CLEF) X5(CLEF), X20(CLEF), X5(CLEF) X5(CLEF) " " X5(CLEF));
+    /* 17 letters fit when the tech level is. */
+    icon_width = 10;
+    heading(X5(ZH) X5(ZH), X20(ZH), X5(ZH) X5(ZH) " " X5(ZH) ZH);
+    icon_width = 18;
+}
+
 /* Without UTF-8 text or its font, every byte is a letter. */
 static void test_legacy(void)
 {
@@ -254,6 +321,9 @@ static void test_legacy(void)
         components(X20(NTILDE), X20(NTILDE), "[" X5(NTILDE) X5(NTILDE) X5(NTILDE) NTILDE NTILDE NTILDE NTILDE);
         /* An odd byte limit would show a trim by whole UTF-8 letters. */
         components(X20(ZH), X20(ZH), "[" X5(ZH) ZH ZH ZH ZH "\xd0");
+        heading(X5(NTILDE) X5(NTILDE), X20(NTILDE), X5(NTILDE) X5(NTILDE) " " X5(NTILDE));
+        product_name(X20(NTILDE), X20(NTILDE));
+        product_name(X20(NTILDE) NTILDE, X20(NTILDE));
         encoding = GAME_TEXT_UTF8;
         book_font_data = NULL;
     }
@@ -283,8 +353,13 @@ int main(int argc, char** argv)
 {
     assert(argc == 2);
     for (int i = 0; i < 7; i++) stru_5C88C0[i].x = 549;
+    stru_5C8FC8[0].x = 520;
+    stru_5C8FC8[1].x = -621;
+    stru_5C8FC8[2].x = 707;
     if (strcmp(argv[1], "names") == 0) test_names();
     else if (strcmp(argv[1], "components") == 0) test_components();
+    else if (strcmp(argv[1], "products") == 0) test_products();
+    else if (strcmp(argv[1], "heading") == 0) test_heading();
     else if (strcmp(argv[1], "legacy") == 0) test_legacy();
     else if (strcmp(argv[1], "stored name") == 0) test_stored_name();
     else return 1;
@@ -298,7 +373,7 @@ with tempfile.TemporaryDirectory() as tmp:
     cc = shlex.split(os.environ.get('CC', 'cc -fsanitize=address,undefined -fno-sanitize-recover=all'))
     subprocess.run(cc + ['-std=c11', '-Wall', '-Werror', '-Wno-unused-function', '-Wno-unused-variable', '-g',
                          str(path / 'test.c'), '-o', str(path / 'test')], check=True)
-    failed = [case for case in ('names', 'components', 'legacy', 'stored name')
+    failed = [case for case in ('names', 'components', 'products', 'heading', 'legacy', 'stored name')
               if subprocess.run([str(path / 'test'), case]).returncode]
     assert not failed, 'Classic character sheet: ' + ', '.join(failed)
 print('Classic character sheet keeps long names')

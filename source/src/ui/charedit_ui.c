@@ -2330,6 +2330,9 @@ void charedit_refresh_tech_win(void)
     TigRect text_rect;
     char str[7][2 * MAX_STRING + 8];
     char components[2][MAX_STRING];
+    char products[7][MAX_STRING];
+    TigFont icon_font = { 0 };
+    int max_width;
     int index;
     tig_art_id_t art_id;
     int degree;
@@ -2379,10 +2382,21 @@ void charedit_refresh_tech_win(void)
     str[0][1] = '\0';
     sub_55B880(charedit_tech_win, charedit_icons17_white_font, &(stru_5C8FC8[0]), 0, -1, 1);
 
+    icon_font.str = str[0];
+    tig_font_push(charedit_icons17_white_font);
+    tig_font_measure(&icon_font);
+    tig_font_pop();
+
     snprintf(str[0], sizeof(str[0]),
         "%s %s",
         tech_discipline_name_get(charedit_selected_tech),
         tech_degree_name_get(tech_degree_get(charedit_obj, charedit_selected_tech)));
+
+    // The heading is centered between the discipline icon and the tech level.
+    // The nearer one limits both halves.
+    max_width = 2 * SDL_min(-stru_5C8FC8[1].x - stru_5C8FC8[0].x - icon_font.width,
+        stru_5C8FC8[2].x + stru_5C8FC8[1].x);
+    charedit_trim_text(str[0], charedit_nick16_white_font, max_width);
     sub_55B880(charedit_tech_win, charedit_nick16_white_font, &(stru_5C8FC8[1]), 0, -1, 1);
 
     snprintf(str[0], sizeof(str[0]),
@@ -2400,7 +2414,9 @@ void charedit_refresh_tech_win(void)
     tig_window_data(charedit_tech_win, &window_data);
 
     for (index = 1; index - 1 < 7; index++) {
-        stru_5C8850[index - 1].str = schematic_ui_learned_schematic_product_name(charedit_selected_tech, index);
+        SDL_strlcpy(products[index - 1],
+            schematic_ui_learned_schematic_product_name(charedit_selected_tech, index),
+            sizeof(products[index - 1]));
         schematic_ui_learned_schematic_component_names(charedit_selected_tech, index, components[0], components[1]);
         snprintf(str[index - 1], sizeof(str[index - 1]),
             "[%s]+[%s]",
@@ -2411,8 +2427,13 @@ void charedit_refresh_tech_win(void)
         text_rect.x = stru_5C88C0[index - 1].x - window_data.rect.x;
         text_rect.y = 0;
         hrp_apply(&text_rect, GRAVITY_CENTER_HORIZONTAL | GRAVITY_CENTER_VERTICAL);
-        charedit_trim_text(str[index - 1], charedit_garmond9_white_font, window_data.rect.width - text_rect.x);
+        max_width = window_data.rect.width - text_rect.x;
+        charedit_trim_text(str[index - 1], charedit_garmond9_white_font, max_width);
         stru_5C88C0[index - 1].str = str[index - 1];
+
+        // The product name starts at the same column.
+        charedit_trim_text(products[index - 1], charedit_nick16_white_font, max_width);
+        stru_5C8850[index - 1].str = products[index - 1];
     }
 
     if (next_degree > degree) {

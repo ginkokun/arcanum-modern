@@ -56,7 +56,7 @@ for file, name in [('critter','critter_adjust_xp_gain'), ('ai','ai_is_stronger')
     code += '\n' + function('game/'+file+'.c', name)
 
 # Keep the real condition branches and supply only the state they read.
-dialog = function('game/dialog.c', 'sub_4150D0')
+dialog = function('game/dialog.c', 'dialog_conditions_met')
 code += r"""
 enum {DIALOG_COND_GOLD, DIALOG_COND_FO, DIALOG_COND_LE};
 typedef struct Node { int obj; struct Node* next; } ObjectNode;

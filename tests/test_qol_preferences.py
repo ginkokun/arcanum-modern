@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise persisted bindings and character-separated notes using production C."""
 from pathlib import Path
-import os, subprocess, tempfile
+import os, shlex, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]/'source/src/ui'
 keys=(root/'modern_keys.inc').read_text()
 ui=(root/'modern_ui.c').read_text()
@@ -38,18 +38,25 @@ static bool obj_handle_is_valid(int64_t o){return o>0;}
 static int64_t obj_get_id(int64_t o){return o;}
 static void objid_id_to_str(char* s,int64_t id){sprintf(s,"PC:%ld",(long)id);}
 '''
-prelude+='enum {'+','.join('SDL_SCANCODE_'+chr(65+i)+'='+str(i+4) for i in range(26))+',SDL_SCANCODE_SPACE=44,SDL_SCANCODE_F5=62,SDL_SCANCODE_RIGHT=79,SDL_SCANCODE_LEFT=80,SDL_SCANCODE_DOWN=81,SDL_SCANCODE_UP=82};\n'
+prelude+='enum {'+','.join('SDL_SCANCODE_'+chr(65+i)+'='+str(i+4) for i in range(26))+',SDL_SCANCODE_SPACE=44,SDL_SCANCODE_LEFTBRACKET=47,SDL_SCANCODE_RIGHTBRACKET=48,SDL_SCANCODE_F5=62,SDL_SCANCODE_RIGHT=79,SDL_SCANCODE_LEFT=80,SDL_SCANCODE_DOWN=81,SDL_SCANCODE_UP=82};\n'
 prelude+=r"""
 typedef int SDL_Keycode;
 enum {SDL_KMOD_NONE=0,SDLK_A=97,SDLK_Z=122};
-static bool azerty;
+static bool azerty,bepo;
 static int SDL_GetScancodeFromKey(int key,void* mods){
  (void)mods;
+ if(bepo){if(key=='z')return 47;if(key=='w')return 48;}
  if(azerty){if(key=='m')return 51;if(key=='a')key='q';else if(key=='q')key='a';else if(key=='z')key='w';else if(key=='w')key='z';}
  return key-'a'+SDL_SCANCODE_A;
 }
 static SDL_Keycode SDL_GetKeyFromScancode(int key,int mods,bool event){(void)mods;(void)event;return azerty&&key==51?'m':key>=4&&key<=29?key-4+'a':0;}
 """
+# Each row must show its own label and use the action that its click handler accepts.
+label=keys[keys.index('static const char* key_label(int i)'):]
+for binding,english in (('PREVIOUS','Previous party member'),('NEXT','Next party member')):
+    line=next(x for x in label.splitlines() if 'KB_PARTY_'+binding in x)
+    assert line.endswith('"'+english+'");'),line
+assert 'key_binding_action(i)' in function(keys,'draw_key_options')
 code=prelude+keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
 code+='\n'.join(function(keys,n) for n in ['key_default','key_reset_defaults','key_save','key_allowed','key_binding_allowed'])
 code+='\n#ifdef ARC_HD_SLICE\n'+function(ui,'read_hd_ini_line')+'\n'
@@ -69,7 +76,7 @@ int main(void){
     assert(!key_options_action(500));  /* Reserved for a native menu button. */
     for(int i=0;i<KB_COUNT;i++) {
         int action=key_binding_action(i);
-        assert(action<500);
+        assert(action<500 || action>510);
         assert(key_options_action(action) && key_edit==i);
     }
     assert(key_binding_action(KB_HUD)==499);
@@ -143,10 +150,14 @@ int main(void){
     for(int i=0;i<KB_COUNT;i++)for(int j=0;j<i;j++)assert(!key_binding[i] || key_binding[i]!=key_binding[j]);
     assert(key_binding[KB_SPELLS]==51);
     assert(key_assign(KB_SPELLS,51));key_load();assert(key_binding[KB_SPELLS]==51);
+    /* The party keys keep their physical place on AZERTY. */
+    assert(key_binding[KB_PARTY_PREVIOUS]==SDL_SCANCODE_LEFTBRACKET && key_binding[KB_PARTY_NEXT]==SDL_SCANCODE_RIGHTBRACKET);
+    assert(key_options_action(422) && key_options_action(423));
+    assert(key_binding[KB_PARTY_PREVIOUS]==SDL_SCANCODE_LEFTBRACKET && key_binding[KB_PARTY_NEXT]==SDL_SCANCODE_RIGHTBRACKET);
     azerty=false;
 #ifdef ARC_HD_SLICE
     /* Slots 18 and 19 keep their upstream meaning; HD is a separate named entry. */
-    assert(KB_MODE==18 && KB_HUD==19 && KB_GRAPHICS==20 && KB_COUNT==21);
+    assert(KB_MODE==18 && KB_HUD==19 && KB_PARTY_PREVIOUS==20 && KB_PARTY_NEXT==21 && KB_GRAPHICS==22 && KB_COUNT==23);
     /* The named choice survives rejection of duplicate numbered slots. */
     const char* named_bad_map[][2] = {
         { "classic_hd=0\n", "off" },
@@ -207,7 +218,7 @@ int main(void){
     assert(key_assign(KB_GRAPHICS,SDL_SCANCODE_X));
     f=fopen("modern-ui/keys.ini","r");assert(f);bool named=false,hud_slot=false;
     while(fgets(line,sizeof(line),f)){
-        assert(strncmp(line,"20=",3));
+        assert(strncmp(line,"22=",3));
         if(!strncmp(line,"19=",3))hud_slot=atoi(line+3)==SDL_SCANCODE_Y;
         if(!strncmp(line,"classic_hd=",11))named=atoi(line+11)==SDL_SCANCODE_X;
     }
@@ -232,11 +243,46 @@ int main(void){
     key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_SKILLS]==SDL_SCANCODE_Z && !key_binding[KB_GRAPHICS]);
 #else
     /* Without HD the file is upstream's: version plus slots 0..19 only. */
-    assert(KB_HUD==19 && KB_COUNT==20 && remove("modern-ui/keys.ini")==0);key_load();key_save();
+    assert(KB_HUD==19 && KB_COUNT==22 && remove("modern-ui/keys.ini")==0);key_load();key_save();
     f=fopen("modern-ui/keys.ini","r");assert(f);int rows=0;
     while(fgets(line,sizeof(line),f)){assert(!strstr(line,"classic_hd"));rows++;}
-    fclose(f);assert(rows==1+20);
+    fclose(f);assert(rows==1+22);
 #endif
+    /* Upgrading a complete profile keeps every saved choice and adds the new keys. */
+    f=fopen("modern-ui/keys.ini","w");assert(f);fprintf(f,"version=2\n");
+    for(int i=0;i<=KB_HUD;i++)fprintf(f,"%d=%d\n",i,i==KB_MAP?SDL_SCANCODE_N:key_defaults[i]);
+    fclose(f);key_load();
+    for(int i=0;i<KB_COUNT;i++)assert(key_binding[i]==(i==KB_MAP?SDL_SCANCODE_N:key_default(i)));
+    /* The editor accepts brackets for any action, reports conflicts and saves the result. */
+    assert(!key_assign(KB_MAP,SDL_SCANCODE_LEFTBRACKET) && *key_status);
+    assert(key_assign(KB_PARTY_PREVIOUS,SDL_SCANCODE_B) && key_assign(KB_MAP,SDL_SCANCODE_LEFTBRACKET));
+    assert(key_assign(KB_PARTY_NEXT,0));
+    memset(key_binding,0,sizeof(key_binding));key_load();
+    assert(key_binding[KB_PARTY_PREVIOUS]==SDL_SCANCODE_B && key_binding[KB_MAP]==SDL_SCANCODE_LEFTBRACKET && !key_binding[KB_PARTY_NEXT]);
+    /* An existing binding on a bracket key wins over the new default. */
+    f=fopen("modern-ui/keys.ini","w");assert(f);
+    fprintf(f,"version=2\n%d=%d\n",KB_INVENTORY,SDL_SCANCODE_RIGHTBRACKET);fclose(f);
+    key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_RIGHTBRACKET && !key_binding[KB_PARTY_NEXT]);
+    assert(key_binding[KB_PARTY_PREVIOUS]==SDL_SCANCODE_LEFTBRACKET);
+    /* BÉPO: movement presets own the shared physical key and survive a restart. */
+    assert(remove("modern-ui/keys.ini")==0);bepo=true;
+    for(int preset=422;preset<=423;preset++){
+        assert(key_options_action(preset));
+        int up=key_binding[KB_UP],previous=key_binding[KB_PARTY_PREVIOUS],next=key_binding[KB_PARTY_NEXT];
+        assert(up==(preset==422?47:48) && previous==(preset==422?0:47) && next==(preset==422?48:0));
+        key_load();assert(key_binding[KB_UP]==up && key_binding[KB_PARTY_PREVIOUS]==previous && key_binding[KB_PARTY_NEXT]==next);
+    }
+    bepo=false;
+    /* Every row has its own action, clear of the native menu buttons at 500-510. */
+    for(int i=0;i<KB_COUNT;i++){
+        assert(key_binding_action(i)<500 || key_binding_action(i)>510);
+        key_edit=-1;assert(key_options_action(key_binding_action(i)) && key_edit==i);
+        int shown=0;for(int row=0;row<KB_COUNT;row++)shown+=key_display_order[row]==i;
+        assert(shown==1);
+    }
+    assert(!key_options_action(500) && !key_options_action(501));
+    key_edit=-1;key_page=0;
+    assert(key_options_action(420) && key_options_action(420) && key_page==2 && key_options_action(420) && key_page==2);
     notebook_sync();assert(tracked_quest==-1 && !map_memo_count);
     tracked_quest=1024;journal_marks[journal_mark_count++]=(JournalMark){1,1024};
     map_memos[map_memo_count++]=(MapMemo){.mode=2,.map=504,.townmap=17,.x=120,.y=-53,.text="Entrée derrière l’église"};
@@ -254,5 +300,5 @@ int main(void){
 for flags in ([],['-DARC_HD_SLICE']):
     with tempfile.TemporaryDirectory(prefix='arcanum-preferences-') as d:
         p=Path(d);(p/'test.c').write_text(code)
-        subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Wno-unused-variable',*flags,str(p/'test.c'),'-o',str(p/'test')],check=True)
+        subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Wno-unused-variable',*flags,str(p/'test.c'),'-o',str(p/'test')],check=True)
         subprocess.run([str(p/'test')],cwd=p,check=True)

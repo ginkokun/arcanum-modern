@@ -243,11 +243,11 @@ int main(void){
   for(int d=0;d<8;d++){reset();selected=who==1?0:who;int64_t x=origin_x,y=origin_y;
    anim_goal_move_to_tile(who,moved_by(positions[who],d,200));frames(200);
    assert(positions[who]==moved_by(TILE(5000,5000),d,200)&&origin_x==x&&origin_y==y);still("click");}
-  /* A plotted route with many segments. In this tree it always moves the hero. */
-  reset();selected=who==1?0:who;int64_t at=positions[1];wmap_ui_routes[0].length=20;
+  /* A plotted route with many segments. */
+  reset();selected=who==1?0:who;int64_t at=positions[who];wmap_ui_routes[0].length=20;
   for(int i=0;i<20;i++)wmap_ui_routes[0].waypoints[i].loc=at=moved_by(at,i%2?2:1,10);
-  modern_town_route_start();assert(town_travel_actor==1);frames(260);
-  assert(positions[1]==at&&!town_travel_actor);still("route");
+  modern_town_route_start();assert(town_travel_actor==who);frames(260);
+  assert(positions[who]==at&&!town_travel_actor);still("route");
   /* Home or a portrait recentres once; the walk then leaves the view alone. */
   reset();selected=who==1?0:who;anim_goal_move_to_tile(who,moved_by(positions[who],2,200));frames(60);
   center(who);int64_t x=origin_x,y=origin_y;frames(60);assert(origin_x==x&&origin_y==y);still("recentre");

@@ -104,6 +104,16 @@ void tig_font_pop(void)
 
 static const TigFontTextBackend* text_backend;
 
+/* CR is not a glyph. Retain the original byte offsets while treating CRLF
+ * as one LF and ignoring a lone CR, as the Classic Unicode renderer does. */
+static const char* tig_font_skip_cr(const char* str)
+{
+    while (*str == '\r') {
+        str++;
+    }
+    return str;
+}
+
 // 0x535390
 static void tig_font_bitmap_measure(TigFont* font)
 {
@@ -134,7 +144,7 @@ static void tig_font_bitmap_measure(TigFont* font)
         glyph_height = 0;
         lines = 1;
         if (font->width != 0) {
-            if (!tig_font_glyph_data(tig_font_stack[tig_font_stack_index]->art_id, str[0], &glyph_width, &glyph_height, &glyph_dx, &glyph_dy)) {
+            if (!tig_font_glyph_data(tig_font_stack[tig_font_stack_index]->art_id, *tig_font_skip_cr(str), &glyph_width, &glyph_height, &glyph_dx, &glyph_dy)) {
                 font->height = 0;
                 return;
             }
@@ -158,12 +168,17 @@ static void tig_font_bitmap_measure(TigFont* font)
         } else {
             pos = 0;
             while (str[pos] != '\0') {
+                if (str[pos] == '\r') {
+                    pos++;
+                    continue;
+                }
+
                 if (!tig_font_glyph_data(tig_font_stack[tig_font_stack_index]->art_id, str[pos], &glyph_width, &glyph_height, &glyph_dx, &glyph_dy)) {
                     font->height = 0;
                     return;
                 }
 
-                if (str[pos + 1] != '\0') {
+                if (*tig_font_skip_cr(&str[pos + 1]) != '\0') {
                     width += glyph_dx;
                 } else {
                     width += glyph_width;
@@ -412,7 +427,7 @@ int sub_535850(TigVideoBuffer* video_buffer, const char* str, int length, TigArt
             break;
         }
 
-        if (str[pos] != '\n') {
+        if (str[pos] != '\n' && str[pos] != '\r') {
             glyph_art_id = tig_art_id_frame_set(tig_font_stack[tig_font_stack_index]->art_id,
                 (unsigned char)str[pos] - 31);
 
@@ -446,7 +461,7 @@ int sub_535850(TigVideoBuffer* video_buffer, const char* str, int length, TigArt
         }
     }
 
-    if (*str != '\0'
+    if (*tig_font_skip_cr(str) != '\0'
         && (tig_font_stack[tig_font_stack_index]->flags & TIG_FONT_UNDERLINE) != 0) {
         int y = blit_info->dst_rect->y;
 
@@ -480,7 +495,7 @@ int sub_535850(TigVideoBuffer* video_buffer, const char* str, int length, TigArt
         blit_info->dst_rect->y = y;
     }
 
-    if (*str != '\0'
+    if (*tig_font_skip_cr(str) != '\0'
         && (tig_font_stack[tig_font_stack_index]->flags & TIG_FONT_STRIKE_THROUGH) != 0) {
         int y = blit_info->dst_rect->y;
 
@@ -533,6 +548,11 @@ int sub_535C40(tig_art_id_t font_art_id, const char* str, int max_width, int* wi
     prev = -1;
     pos = 0;
     while (str[pos] != '\0') {
+        if (str[pos] == '\r') {
+            pos++;
+            continue;
+        }
+
         if (str[pos] == '\n') {
             // Found NL, that's what we were looking for.
             prev = pos;
@@ -550,7 +570,7 @@ int sub_535C40(tig_art_id_t font_art_id, const char* str, int max_width, int* wi
             *width_ptr = total_width;
         }
 
-        width = str[pos + 1] != '\0' ? glyph_dx : glyph_width;
+        width = *tig_font_skip_cr(&str[pos + 1]) != '\0' ? glyph_dx : glyph_width;
 
         if (total_width + width > max_width) {
             break;

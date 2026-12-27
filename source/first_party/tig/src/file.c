@@ -491,78 +491,69 @@ bool tig_file_archive_worker_native(const char* path, TigFile* index_stream, Tig
                 && strcmp(list.entries[index].path, "..") != 0) {
                 type = 1;
                 if (tig_file_fwrite(&type, sizeof(type), 1, index_stream) != 1) {
-                    // FIXME: Leaks `list`.
-                    return false;
+                    goto failed;
                 }
 
                 size = (int)strlen(list.entries[index].path);
                 if (tig_file_fwrite(&size, sizeof(size), 1, index_stream) != 1) {
-                    // FIXME: Leaks `list`.
-                    return false;
+                    goto failed;
                 }
 
                 if (tig_file_fputs(list.entries[index].path, index_stream) < 0) {
-                    // FIXME: Leaks `list`.
-                    return false;
+                    goto failed;
                 }
 
                 compat_join_path(pattern, sizeof(pattern), path, list.entries[index].path);
 
                 if (!tig_file_archive_worker_native(pattern, index_stream, data_stream)) {
-                    // FIXME: Leaks `list`.
-                    return false;
+                    goto failed;
                 }
 
                 type = 2;
                 if (tig_file_fwrite(&type, sizeof(type), 1, index_stream) != 1) {
-                    // FIXME: Leaks `list`.
-                    return false;
+                    goto failed;
                 }
             }
         } else {
             type = 0;
             if (tig_file_fwrite(&type, sizeof(type), 1, index_stream) != 1) {
-                // FIXME: Leaks `list`.
-                return false;
+                goto failed;
             }
 
             size = (int)strlen(list.entries[index].path);
             if (tig_file_fwrite(&size, sizeof(size), 1, index_stream) != 1) {
-                // FIXME: Leaks `list`.
-                return false;
+                goto failed;
             }
 
             if (tig_file_fputs(list.entries[index].path, index_stream) < 0) {
-                // FIXME: Leaks `list`.
-                return false;
+                goto failed;
             }
 
             size = (int)list.entries[index].size;
             if (tig_file_fwrite(&size, sizeof(size), 1, index_stream) != 1) {
-                // FIXME: Leaks `list`.
-                return false;
+                goto failed;
             }
 
             compat_join_path(pattern, sizeof(pattern), path, list.entries[index].path);
 
             tmp_stream = tig_file_fopen(pattern, "rb");
             if (tmp_stream == NULL) {
-                // FIXME: Leaks `list`.
-                return false;
+                goto failed;
             }
 
-            if (!copy_file_stream(data_stream, tmp_stream)) {
-                // FIXME: Leaks `tmp_stream`.
-                // FIXME: Leaks `list`.
-                return false;
-            }
-
-            tig_file_fclose(tmp_stream);
+            // The archive index must describe exactly the bytes written.
+            bool copied = size >= 0 && tig_file_filelength(tmp_stream) == size
+                && (size == 0 || copy_file_stream_size(data_stream, tmp_stream, (size_t)size));
+            if (tig_file_fclose(tmp_stream) != 0 || !copied) goto failed;
         }
     }
 
     tig_file_list_destroy(&list);
     return true;
+
+failed:
+    tig_file_list_destroy(&list);
+    return false;
 }
 
 // 0x52ECA0

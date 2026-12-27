@@ -1,6 +1,7 @@
 #include "game/modern_house.h"
 #include "game/modern_progression.h"
 #include "ui/wmap_ui.h"
+#include "game/modern_diagnostic_log.h"
 
 #include "ui/modern_ui.h"
 
@@ -197,7 +198,7 @@ typedef struct WmapInfo {
 } WmapInfo;
 
 typedef struct WmapRouteWaypoint {
-    /* 0000 */ int field_0;
+    /* 0000 */ int automatic; // Intermediate point added by the local route planner.
     /* 0004 */ int field_4;
     /* 0008 */ WmapCoords coords;
     /* 0010 */ int64_t loc;
@@ -317,6 +318,9 @@ static void sub_565170(WmapCoords* coords);
 static void sub_565230(void);
 static void sub_5656B0(int x, int y, WmapCoords* coords);
 static void wmap_world_refresh_rect(TigRect* rect);
+static int wmap_visible_tile_end(int offset, int size, int tile_size, int count);
+static void wmap_world_tiles_log(const TigRect* view, int offset_x, int offset_y, int tile_width, int tile_height,
+    int columns, int rows, const WmapInfo* info);
 static bool sub_565CF0(WmapNote* note);
 static void sub_565D00(WmapNote* note, TigRect* a2, TigRect* a3);
 static void wmap_note_vbid_lock(WmapNote* note);
@@ -1307,7 +1311,8 @@ void wmap_ui_open_internal(void)
         return;
     }
 
-    sub_424070(player_get_local_pc_obj(), 4, false, true);
+    int64_t mover = wmap_ui_townmap != TOWNMAP_NONE ? combat_input_actor() : pc_obj;
+    if (mover) sub_424070(mover, 4, false, true);
 
     if (!wmap_ui_create()) {
         wmap_ui_close();
@@ -1473,7 +1478,8 @@ void sub_560EE0(void)
 void sub_560EF0(void)
 {
     dword_66D880 = 0;
-    wmap_ui_townmap = townmap_get(sector_id_from_loc(obj_field_int64_get(player_get_local_pc_obj(), OBJ_F_LOCATION)));
+    int64_t actor = combat_input_actor();
+    wmap_ui_townmap = actor ? townmap_get(sector_id_from_loc(obj_field_int64_get(actor, OBJ_F_LOCATION))) : TOWNMAP_NONE;
     if (map_current_map() == dword_66D87C) {
         if (wmap_ui_townmap == TOWNMAP_NONE) {
             dword_66D880 = 1;
@@ -2762,8 +2768,10 @@ bool wmap_load_townmap_info(void)
         return false;
     }
 
+    int64_t actor = combat_input_actor();
+    if (!actor) return false;
     townmap_loc_to_coords(&wmap_ui_tmi,
-        obj_field_int64_get(player_get_local_pc_obj(), OBJ_F_LOCATION),
+        obj_field_int64_get(actor, OBJ_F_LOCATION),
         &x,
         &y);
 
@@ -3845,7 +3853,7 @@ bool sub_5643E0(WmapCoords* coords)
 
     wp->steps = steps;
     wp->start = start;
-    wp->field_0 = 0;
+    wp->automatic = 0;
     wp->coords = *coords;
     wp->loc = to;
     wp->field_4 = -1;
@@ -4476,15 +4484,14 @@ void wmap_world_refresh_rect(TigRect* rect)
 
     v2 = &(wmap_info->tiles[min_y * wmap_info->num_hor_tiles + min_x]);
 
-    max_x = tmp_rect.width / v2->rect.width + min_x + 1;
-    if (max_x > wmap_info->num_hor_tiles) {
-        max_x = wmap_info->num_hor_tiles;
-    }
-
-    max_y = tmp_rect.height / v2->rect.height + min_y + 2;
-    if (max_y > wmap_info->num_vert_tiles) {
-        max_y = wmap_info->num_vert_tiles;
-    }
+    // CE: Count tiles from the visible span, not from the window size. With
+    // the view starting partway into a tile, one column more than
+    // width / tile + 1 is visible; the original left it black at the right
+    // edge (Modern's larger map views show it while the map scrolls).
+    max_x = wmap_visible_tile_end(offset_x, tmp_rect.width, v2->rect.width, wmap_info->num_hor_tiles);
+    max_y = wmap_visible_tile_end(offset_y, tmp_rect.height, v2->rect.height, wmap_info->num_vert_tiles);
+    wmap_world_tiles_log(&tmp_rect, offset_x, offset_y, v2->rect.width, v2->rect.height,
+        max_x - min_x, max_y - min_y, wmap_info);
 
     for (y = min_y; terrain && y < max_y; y++) {
         for (x = min_x; x < max_x; x++) {
@@ -4884,6 +4891,13 @@ void wmap_town_refresh_rect(TigRect* rect)
         }
     }
 
+    /* CE: the modern map draws notes, route and crosses for its whole camera
+     * view (modern_map_local_markers); this window only covers the 800x600
+     * area around the player. */
+    if (modern_map_hd) {
+        return;
+    }
+
     art_blit_info.flags = 0;
     art_blit_info.src_rect = &art_src_rect;
     art_blit_info.dst_rect = &art_dst_rect;
@@ -5233,6 +5247,53 @@ bool modern_map_local_point(int index,int* x,int* y)
     *x=coords.x;*y=coords.y;return true;
 }
 
+static int modern_map_local_marker(ModernMapMarker* markers, int count, int capacity,
+    int x, int y, WmapNoteType type)
+{
+    if (count >= capacity) return count;
+    markers[count] = (ModernMapMarker){x, y, wmap_note_type_info[type].art_id, false,
+        wmap_note_type_info[type].width, wmap_note_type_info[type].height};
+    return count + 1;
+}
+
+/* Same marks as wmap_town_refresh_rect, as map coordinates for the whole town. */
+int modern_map_local_markers(ModernMapMarker* markers, int capacity)
+{
+    if (!wmap_ui_created || wmap_ui_mode != WMAP_UI_MODE_TOWN) return 0;
+    WmapInfo* info = &wmap_ui_mode_info[WMAP_UI_MODE_TOWN];
+    int count = 0;
+    for (int i = 0; dword_66D878 == wmap_ui_townmap && i < *info->num_notes; i++)
+        count = modern_map_local_marker(markers, count, capacity,
+            info->notes[i].coords.x, info->notes[i].coords.y, WMAP_NOTE_TYPE_QUEST);
+    count = modern_map_local_marker(markers, count, capacity,
+        info->field_3C.x, info->field_3C.y, WMAP_NOTE_TYPE_CROSS);
+    ObjectList objects;
+    ObjectNode* node;
+    int x, y;
+    object_list_all_followers(player_get_local_pc_obj(), &objects);
+    for (node = objects.head; node != NULL; node = node->next) {
+        townmap_loc_to_coords(&wmap_ui_tmi, obj_field_int64_get(node->obj, OBJ_F_LOCATION), &x, &y);
+        count = modern_map_local_marker(markers, count, capacity, x, y, WMAP_NOTE_TYPE_CROSS);
+    }
+    object_list_destroy(&objects);
+    if (tig_net_is_active()) {
+        object_list_party(player_get_local_pc_obj(), &objects);
+        for (node = objects.head; node != NULL; node = node->next) {
+            if (player_is_local_pc_obj(node->obj)) continue;
+            townmap_loc_to_coords(&wmap_ui_tmi, obj_field_int64_get(node->obj, OBJ_F_LOCATION), &x, &y);
+            count = modern_map_local_marker(markers, count, capacity, x, y, WMAP_NOTE_TYPE_CROSS);
+        }
+        object_list_destroy(&objects);
+    }
+    static int logged_city = -1, logged_count = -1;
+    if (wmap_ui_townmap != logged_city || count != logged_count) {
+        town_notes_log("markers", dword_66D878, wmap_ui_townmap, count, "modern_view");
+        logged_city = wmap_ui_townmap;
+        logged_count = count;
+    }
+    return count;
+}
+
 /* Read native annotations without changing routes, notes or the active city. */
 const char* modern_map_local_note(int x,int y,int radius)
 {
@@ -5264,27 +5325,40 @@ const char* modern_map_local_note(int x,int y,int radius)
     return text;
 }
 
+static void modern_town_route_truncate(int length)
+{
+    wmap_ui_routes[WMAP_ROUTE_TYPE_TOWN].length=length;
+    dword_5C9AD8=-1;
+    if(!length)dword_65E968=0;
+    sub_5649C0();
+    wmap_ui_mode_info[wmap_ui_mode].refresh();
+}
+
 void modern_map_local_mouse(int x,int y,int event,int radius)
 {
     if(!wmap_ui_created || wmap_ui_mode!=WMAP_UI_MODE_TOWN
         || wmap_ui_state!=WMAP_UI_STATE_NORMAL)return;
     WmapInfo* info=&wmap_ui_mode_info[wmap_ui_mode];
     if(x<0 || y<0 || x>=info->map_width || y>=info->map_height)return;
-    WmapCoords coords={x,y};
     WmapRoute* route=&wmap_ui_routes[WMAP_ROUTE_TYPE_TOWN];
-    int selected=-1;
+    if(event==TIG_MESSAGE_MOUSE_RIGHT_BUTTON_UP && route->length>0) {
+        /* Undo one placement, including the detours needed to reach it. */
+        int last=route->length-1;
+        while(last>0 && route->waypoints[last-1].automatic)last--;
+        modern_town_route_truncate(last);
+        return;
+    }
+    if(event!=TIG_MESSAGE_MOUSE_LEFT_BUTTON_UP)return;
     for(int i=route->length-1;i>=0;i--) {
         int64_t dx=(int64_t)x-route->waypoints[i].coords.x,dy=(int64_t)y-route->waypoints[i].coords.y;
-        if(dx*dx+dy*dy<=(int64_t)radius*radius){selected=i;break;}
+        if(dx*dx+dy*dy<=(int64_t)radius*radius) {
+            dword_5C9AD8=i;
+            sub_5649D0(route->waypoints[i].field_4);
+            return;
+        }
     }
-    if(event==TIG_MESSAGE_MOUSE_LEFT_BUTTON_UP) {
-        if(selected>=0) {
-            dword_5C9AD8=selected;
-            sub_5649D0(route->waypoints[selected].field_4);
-        } else sub_5643E0(&coords);
-    } else if(event==TIG_MESSAGE_MOUSE_RIGHT_BUTTON_UP && selected>=0) {
-        sub_564840(selected);dword_5C9AD8=-1;
-    }
+    WmapCoords coords={x,y};
+    sub_5643E0(&coords);
 }
 
 void modern_map_route_clear(void)
@@ -5292,9 +5366,7 @@ void modern_map_route_clear(void)
     if(!wmap_ui_created || wmap_ui_mode!=WMAP_UI_MODE_TOWN)return;
     if(wmap_ui_state==WMAP_UI_STATE_MOVING)wmap_ui_state_set(WMAP_UI_STATE_NORMAL);
     if(wmap_ui_state!=WMAP_UI_STATE_NORMAL)return;
-    wmap_ui_routes[WMAP_ROUTE_TYPE_TOWN].length=0;
-    dword_5C9AD8=-1;dword_65E968=0;
-    sub_5649C0();wmap_ui_mode_info[wmap_ui_mode].refresh();
+    modern_town_route_truncate(0);
 }
 
 void* modern_map_local_tile(int index)
@@ -5398,6 +5470,9 @@ void modern_map_travel_mouse(int x, int y, int event)
     ModernTravelMap map;
     if (!modern_map_travel_state(&map) || x < 0 || y < 0 || x >= map.width || y >= map.height) return;
     WmapInfo* info = &wmap_ui_mode_info[WMAP_UI_MODE_WORLD];
+    /* Let the native handler undo the last stop even when an older one is selected. */
+    if (event == TIG_MESSAGE_MOUSE_RIGHT_BUTTON_UP && wmap_ui_state == WMAP_UI_STATE_NORMAL)
+        dword_5C9AD8 = -1;
     if (event == TIG_MESSAGE_MOUSE_LEFT_BUTTON_DOWN && !wmap_ui_selecting
         && wmap_ui_state == WMAP_UI_STATE_NORMAL && dword_66D880) {
         WmapCoords target = { x, y };
@@ -5495,3 +5570,73 @@ int modern_map_travel_markers(ModernMapMarker* markers, int capacity)
 }
 
 #include "modern_map_coordinates.inc"
+
+// Returns one past the last tile index that intersects the span
+// [offset, offset + size) of a row or column of `count` tiles.
+/* ArcanumModern/world-map.log, shared with the modern travel labels. Counts,
+ * sizes and zoom only; at most 20 records per second, rotating at 1 MiB. */
+void modern_world_map_log(const char* line)
+{
+    static Uint64 window;
+    static int entries;
+    Uint64 now = SDL_GetTicks();
+    if (now - window >= 1000) {
+        window = now;
+        entries = 0;
+    }
+    if (entries++ >= 20) {
+        return;
+    }
+    char record[256];
+    snprintf(record, sizeof(record), "ticks_ms=%llu %s", (unsigned long long)now, line);
+    modern_diagnostic_log_append("ArcanumModern/world-map.log", "ArcanumModern/world-map.previous.log", record);
+}
+
+/* Record the drawn tile range when the view size, the range or its coverage
+ * changes: covered=0 means the range stops short of the view's right or bottom
+ * edge inside the map, which used to show as a black band. */
+static void wmap_world_tiles_log(const TigRect* view, int offset_x, int offset_y, int tile_width, int tile_height,
+    int columns, int rows, const WmapInfo* info)
+{
+    static int last[5] = { -1, -1, -1, -1, -1 };
+    static Uint64 last_ms;
+    if (tile_width <= 0 || tile_height <= 0) return;
+    int first_x = offset_x > 0 ? offset_x / tile_width : 0;
+    int first_y = offset_y > 0 ? offset_y / tile_height : 0;
+    bool right = (first_x + columns) * tile_width - offset_x >= view->width || first_x + columns >= info->num_hor_tiles;
+    bool bottom = (first_y + rows) * tile_height - offset_y >= view->height || first_y + rows >= info->num_vert_tiles;
+    int now[5] = { view->width, view->height, columns, rows, right && bottom };
+    if (!memcmp(now, last, sizeof(now))) return;
+    Uint64 ms = SDL_GetTicks();
+    if (last[0] >= 0 && now[4] && ms - last_ms < 1000) return;
+    memcpy(last, now, sizeof(now));
+    last_ms = ms;
+    char line[160];
+    snprintf(line, sizeof(line), "event=tiles view=%dx%d tile=%dx%d columns=%d rows=%d covered=%d",
+        view->width, view->height, tile_width, tile_height, columns, rows, now[4]);
+    modern_world_map_log(line);
+}
+
+static int wmap_visible_tile_end(int offset, int size, int tile_size, int count)
+{
+    int end;
+
+    if (tile_size <= 0 || size <= 0) {
+        return 0;
+    }
+
+    if (offset < 0) {
+        size += offset;
+        offset = 0;
+        if (size <= 0) {
+            return 0;
+        }
+    }
+
+    end = (offset + size - 1) / tile_size + 1;
+    if (end > count) {
+        end = count;
+    }
+
+    return end;
+}

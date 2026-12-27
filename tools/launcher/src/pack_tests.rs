@@ -65,7 +65,10 @@ fn spanish(s: &mut Store, full: bool) -> Vec<u8> {
 }
 
 fn custom(s: &Store) -> Meta {
-    let mut m = s.release("es").unwrap().meta.clone();
+    // These fixtures exercise a legacy custom pack on both base editions.
+    let mut m = s.catalogue.packs.iter()
+        .find(|p| p.meta.locale == "es" && p.meta.encoding == "windows-1252")
+        .unwrap().meta.clone();
     m.locale = "zz".into();
     m.name = "Test".into();
     m.editions = vec![s.edition.clone()];
@@ -590,6 +593,14 @@ fn startup_update() -> Result<()> {
                 return Ok(serde_json::to_vec(&catalogue)?);
             }
             assert_eq!(url, asset);
+            let view = worker.snapshot();
+            assert!(matches!(view.pack_update, Some(PackUpdate::Downloading(_))));
+            assert!(!view.ready && !view.busy() && !view.auto_start());
+            if mode != "expired" {
+                assert_eq!(view.pack.language, "es");
+                assert_eq!(localized("es", "Jouer", "Play"), "Anterior");
+            }
+            assert_eq!(view.play_label("en"), "Continue without installing");
             assert_eq!((timeout.as_secs(), limit), (600, PACK_LIMIT));
             calls.set((checks, downloads + 1));
             match mode {
@@ -609,7 +620,20 @@ fn startup_update() -> Result<()> {
             _ => (1, 1),
         };
         assert_eq!(counts.get(), expected, "{mode}");
-        assert_eq!(app.snapshot().phase, phase, "{mode}");
+        if matches!(mode, "current" | "updated" | "cached" | "expired") {
+            let view = app.snapshot();
+            assert!(matches!(&view.pack_update, Some(PackUpdate::Installing(name)) if name == "Español 1.1.0"));
+            assert!(view.busy() && !view.auto_start());
+        }
+        app.set(crate::View::finish_preparation);
+        let ready = app.snapshot();
+        assert_eq!(ready.phase, phase, "{mode}");
+        let failed = matches!(mode, "corrupt" | "unavailable");
+        assert_eq!(ready.pack_update.is_some(), failed, "{mode}");
+        assert_eq!(ready.auto_start(), !failed, "{mode}");
+        if failed {
+            assert!(crate::text::status_text(&ready, "en").contains("Failed"));
+        }
         assert_eq!(s.choice(), choice, "{mode}");
         if mode == "missing" {
             assert!(s.local("es").is_err());
@@ -626,6 +650,7 @@ fn startup_update() -> Result<()> {
                 "language updated"
             };
             let log = fs::read_to_string(root.path().join("ArcanumModern/launcher.log"))?;
+            assert!(log.contains("language update started locale=es from=1.0.0 to=1.1.0"));
             assert!(
                 log.contains(&format!("{message} locale=es")) && log.contains("elapsed_ms="),
                 "{mode} {log}"
@@ -833,6 +858,17 @@ fn native_french_skips_pack() -> Result<()> {
 }
 
 #[test]
+fn french_and_spanish_encoding_matches_engine_version() {
+    let (_root, mut s) = fixture("en", false);
+    for locale in ["fr", "es"] {
+        s.engine = "2.6.5".into();
+        assert_eq!(s.release(locale).unwrap().meta.encoding, "windows-1252");
+        s.engine = "2.7.2".into();
+        assert_eq!(s.release(locale).unwrap().meta.encoding, "utf-8");
+    }
+}
+
+#[test]
 fn published_french_pack() -> Result<()> {
     let Some(src) = std::env::var_os("RENAISSANCE_FRENCH_PACK_TEST") else {
         return Ok(());
@@ -851,7 +887,8 @@ fn published_french_pack() -> Result<()> {
     s.select("fr")?;
     let env = environment(root.path());
     assert_eq!(env[LANGUAGE], "fr");
-    assert_eq!(env[ENCODING], "windows-1252");
+    assert_eq!(env[ENCODING], "utf-8");
+    assert_eq!(env[LEGACY_ENCODING], "windows-1252");
     let pack = s.local("fr")?;
     for path in [
         "global/mes/stat.mes",
@@ -928,7 +965,8 @@ fn published_pack() -> Result<()> {
     let Some(src) = std::env::var_os("RENAISSANCE_PACK_TEST") else {
         return Ok(());
     };
-    let (root, s) = fixture("en", false);
+    let (root, mut s) = fixture("en", false);
+    s.engine = BUILD_VERSION.into();
     if src == "github" {
         s.download("es", &|| false)?;
     } else {
@@ -943,7 +981,8 @@ fn published_pack() -> Result<()> {
     );
     let env = environment(root.path());
     assert_eq!(env[LANGUAGE], "es");
-    assert_eq!(env[ENCODING], "windows-1252");
+    assert_eq!(env[ENCODING], "utf-8");
+    assert_eq!(env[LEGACY_ENCODING], "windows-1252");
     assert_eq!(s.language(), "es");
     let pack = s.local("es")?;
     assert!(pack.files.len() >= 800);
@@ -957,7 +996,8 @@ fn published_pack() -> Result<()> {
     ] {
         assert!(pack.files.contains_key(name), "{name}");
     }
-    let (_old, legacy) = fixture("en", true);
+    let (_old, mut legacy) = fixture("en", true);
+    legacy.engine = BUILD_VERSION.into();
     if src != "github" {
         legacy.install(&regular(Path::new(&src), PACK_LIMIT)?, None)?;
     }
@@ -1464,7 +1504,7 @@ fn incompatible_hotfix_reports_verified_marker_without_admitting_the_pack() -> R
         ("1.1.0-fr-1\n", "unknown"),
     ] {
         fs::write(&ready, marker)?;
-        let store = Store::open(root.path(), "2.6.3")?;
+        let store = Store::open(root.path(), BUILD_VERSION)?;
         assert!(store.hotfix.is_empty());
         for pack in &store.catalogue.packs {
             let error = store.compatible(&pack.meta).unwrap_err().to_string();
@@ -1472,7 +1512,7 @@ fn incompatible_hotfix_reports_verified_marker_without_admitting_the_pack() -> R
         }
     }
     fs::write(&ready, "1.2.0-en-1\n")?;
-    let store = Store::open(root.path(), "2.6.3")?;
+    let store = Store::open(root.path(), BUILD_VERSION)?;
     assert!(store.catalogue.packs.iter().all(|pack| store.compatible(&pack.meta).is_ok()));
     Ok(())
 }
