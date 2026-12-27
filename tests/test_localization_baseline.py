@@ -62,7 +62,7 @@ def sdl_probe(tmp):
     if not flags:
         flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'sdl3'], text=True)
     exe = tmp / 'display'
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
+    subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c17', '-Wall', '-Wextra', '-Werror',
                     '-I', str(tmp), '-I', str(ROOT / 'source/src'),
                     str(ROOT / 'tests/localization_encoding_probe.c'), '-o', str(exe),
                     *shlex.split(flags)], check=True)
@@ -88,7 +88,7 @@ def check_settings_sync(tmp):
 
     for default_hd in (0, 1):
         exe = tmp / f'settings_sync_{default_hd}'
-        subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
+        subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c17', '-Wall', '-Wextra', '-Werror',
                         '-DARC_HD_SLICE', f'-DARC_GRAPHICS_MODE_DEFAULT_HD={default_hd}',
                         '-I', str(tmp), '-I', str(ROOT / 'source/src'),
                         str(ROOT / 'tests/settings_sync_probe.c'), '-o', str(exe)], check=True)
@@ -176,7 +176,7 @@ def check(tmp, use_sdl):
     ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
     start = ui.index('typedef struct UiTranslation')
     catalogue = ui[start:ui.index('\n}', ui.index('const char* modern_ui_translate(', start)) + 2]
-    dialog = (ROOT / 'source/src/game/dialog.c').read_text()
+    dialog = (ROOT / 'source/src/game/dialog_internal.h').read_text()
     entry_type = re.search(r'^typedef struct DialogFileEntry \{.*?^\} DialogFileEntry;',
                            dialog, re.M | re.S).group()
     mes = (ROOT / 'source/src/game/mes.c').read_text()
@@ -186,7 +186,7 @@ def check(tmp, use_sdl):
     (tmp / 'engine.inc').write_text(capacity + '\n' + view + '\n' + entry_type + '\n' +
                                    '\n'.join(definition(*f) for f in functions) + '\n' + catalogue)
     exe = tmp / 'probe'
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-Wall', '-Wextra', '-Werror',
+    subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c17', '-Wall', '-Wextra', '-Werror',
                     '-I', str(tmp), '-I', str(ROOT / 'source/src'),
                     '-I', str(ROOT / 'source/src/ui'),
                     str(ROOT / 'tests/localization_baseline_probe.c'), '-o', str(exe)], check=True)

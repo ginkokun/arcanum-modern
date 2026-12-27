@@ -1711,7 +1711,7 @@ static void draw_hud(void)
     draw_top_bar(controls_enabled);
     int64_t pc=combat_input_actor();
     if(!pc)pc=player_get_local_pc_obj();
-    draw_bottom_bar(pc,controls_enabled,false,pc);
+    draw_bottom_bar(pc, controls_enabled, false, pc);
 }
 
 static bool visible(void)
@@ -3175,7 +3175,7 @@ static TigRect follow_rect_expand(TigRect r, int pad)
 static void follow_invalidate_actor(int64_t obj, int shift_x, int shift_y)
 {
     if (!obj || !obj_handle_is_valid(obj)) return;
-    TigRect r = {0};
+    TigRect r = { 0 };
     object_get_rect(obj, 0x7, &r);
     if (r.width > 0 && r.height > 0) {
         r.x += shift_x;
@@ -3190,7 +3190,7 @@ static void follow_render_clear(void)
     if (follow_last_drawn_rect.width > 0 && follow_last_drawn_rect.height > 0) {
         iso_invalidate_rect(&follow_last_drawn_rect);
     }
-    follow_last_drawn_rect = (TigRect){0};
+    follow_last_drawn_rect = (TigRect) { 0 };
     if (follow_render_actor && (follow_render_dx || follow_render_dy)) {
         int64_t old_actor = follow_render_actor;
         follow_invalidate_actor(old_actor, 0, 0);
@@ -3216,14 +3216,14 @@ void modern_follow_camera_tick(void)
     int64_t pc=follow_control_actor();
     if (!pc) {
         follow_render_clear();
-        motion=(CameraMotion){0};
+        motion = (CameraMotion) { 0 };
         return;
     }
     if (follow_render_actor != pc) {
         follow_render_clear();
-        motion=(CameraMotion){0};
+        motion = (CameraMotion) { 0 };
     }
-    TigRect pre_rect = {0};
+    TigRect pre_rect = { 0 };
     object_get_rect(pc, 0x7, &pre_rect);
     if (pre_rect.width > 0 && pre_rect.height > 0) {
         pre_rect = follow_rect_expand(pre_rect, 56);
@@ -3249,47 +3249,46 @@ void modern_follow_camera_tick(void)
             zoom_log_time=SDL_GetTicks();modern_pad_log("zoom-follow-error",(int)dx,(int)dy);
         }
     }
-    int64_t raw_x=dx+origin_x-center_x;
-    int64_t raw_y=dy+origin_y-center_y;
-    Uint64 previous=motion.frame_time;
-    follow_camera_target(&motion,now,raw_x,raw_y,&target_x,&target_y);
-    int64_t cam_x=llround(target_x);
-    int64_t cam_y=llround(target_y);
-    int64_t step_x=cam_x+center_x-origin_x;
-    int64_t step_y=cam_y+center_y-origin_y;
-    bool large_jump=llabs(step_x)>=hrp_iso_window_width_get() || llabs(step_y)>=hrp_iso_window_height_get();
+    int64_t raw_x = dx + origin_x - center_x;
+    int64_t raw_y = dy + origin_y - center_y;
+    Uint64 previous = motion.frame_time;
+    follow_camera_target(&motion, now, raw_x, raw_y, &target_x, &target_y);
+    int64_t cam_x = llround(target_x);
+    int64_t cam_y = llround(target_y);
+    int64_t step_x = cam_x + center_x - origin_x;
+    int64_t step_y = cam_y + center_y - origin_y;
+    bool large_jump = llabs(step_x) >= hrp_iso_window_width_get() || llabs(step_y) >= hrp_iso_window_height_get();
     if (!large_jump && (step_x || step_y)) {
         if (follow_last_drawn_rect.width > 0 && follow_last_drawn_rect.height > 0) {
             iso_invalidate_rect(&follow_last_drawn_rect);
         }
-        scroll_by(step_x,step_y);
+        scroll_by(step_x, step_y);
     } else if (large_jump) {
-        location_origin_scroll(step_x,step_y);
+        location_origin_scroll(step_x, step_y);
         iso_invalidate_rect(NULL);
     }
-    int64_t after_x,after_y;
-    location_origin_get(&after_x,&after_y);
-    int64_t actual_dx=after_x-origin_x;
-    int64_t actual_dy=after_y-origin_y;
+    int64_t after_x, after_y;
+    location_origin_get(&after_x, &after_y);
+    int64_t actual_dx = after_x - origin_x;
+    int64_t actual_dy = after_y - origin_y;
     /* Fast runs can span more than 48 pixels across two poses. Keep the
      * sprite centred up to a full tile without moving its simulation. */
-    int new_dx=(large_jump || (step_x && !actual_dx)) ? 0 : (int)SDL_clamp(raw_x-cam_x,-80,80);
-    int new_dy=(large_jump || (step_y && !actual_dy)) ? 0 : (int)SDL_clamp(raw_y-cam_y,-80,80);
-    follow_camera_log(now,previous,motion.pose_time==now,actual_dx,actual_dy,new_dx,new_dy,
-        actual_dx!=step_x || actual_dy!=step_y);
-    int prev_dx=follow_render_dx;
-    int prev_dy=follow_render_dy;
-    int64_t prev_actor=follow_render_actor;
-    follow_render_actor=pc;
-    follow_render_dx=new_dx;
-    follow_render_dy=new_dy;
-    TigRect post_rect = {0};
+    int new_dx = (large_jump || (step_x && !actual_dx)) ? 0 : (int)SDL_clamp(raw_x - cam_x, -80, 80);
+    int new_dy = (large_jump || (step_y && !actual_dy)) ? 0 : (int)SDL_clamp(raw_y - cam_y, -80, 80);
+    follow_camera_log(now, previous, motion.pose_time == now, actual_dx, actual_dy, new_dx, new_dy,
+        actual_dx != step_x || actual_dy != step_y);
+    int prev_dx = follow_render_dx;
+    int prev_dy = follow_render_dy;
+    int64_t prev_actor = follow_render_actor;
+    follow_render_actor = pc;
+    follow_render_dx = new_dx;
+    follow_render_dy = new_dy;
+    TigRect post_rect = { 0 };
     object_get_rect(pc, 0x7, &post_rect);
     if (post_rect.width > 0 && post_rect.height > 0) {
         post_rect = follow_rect_expand(post_rect, 56);
     }
-    if (!large_jump && (follow_render_dx!=prev_dx || follow_render_dy!=prev_dy || follow_render_actor!=prev_actor
-        || actual_dx!=0 || actual_dy!=0 || follow_render_dx!=0 || follow_render_dy!=0)) {
+    if (!large_jump && (follow_render_dx != prev_dx || follow_render_dy != prev_dy || follow_render_actor != prev_actor || actual_dx != 0 || actual_dy != 0 || follow_render_dx != 0 || follow_render_dy != 0)) {
         if (follow_last_drawn_rect.width > 0 && follow_last_drawn_rect.height > 0) {
             TigRect shifted_last = follow_last_drawn_rect;
             shifted_last.x += (int)actual_dx;

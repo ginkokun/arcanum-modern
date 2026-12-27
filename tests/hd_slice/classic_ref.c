@@ -34,6 +34,7 @@ size_t hd_live_bytes(void) { return 0; }
 #include "classic_types.inc"
 #include "rect.c"
 #include "color.c"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 

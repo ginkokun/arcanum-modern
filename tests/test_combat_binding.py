@@ -262,6 +262,6 @@ with tempfile.TemporaryDirectory(prefix='arcanum-combat-binding-') as directory:
     subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c17', '-Wall', '-Wextra',
                     '-Wno-unused-variable', str(path / 'test.c'), '-o', str(path / 'test')], check=True)
     subprocess.run([str(path / 'test')], check=True)
-    subprocess.run([os.environ.get('CC','cc'), '-DARC_HD_SLICE', str(path/'test.c'), '-o', str(path/'hd')], check=True)
+    subprocess.run([*shlex.split(os.environ.get('CC','cc')), '-DARC_HD_SLICE', str(path/'test.c'), '-o', str(path/'hd')], check=True)
     subprocess.run([str(path/'hd')], check=True)
 print('PASS: original actions, movement exceptions, rebinding, native Space, modifiers, panels and held-key release')

@@ -354,11 +354,12 @@ static bool key_options_action(int action)
         if(action!=424){
             key_binding[KB_SORT]=sort;
             const char* keys=action==422?"zqsd":"wasd";
-            for(int j=0;j<4;j++){
-                int key=SDL_GetScancodeFromKey(keys[j],NULL);
+            for (int j = 0; j < 4; j++) {
+                int key = SDL_GetScancodeFromKey(keys[j], NULL);
                 /* BÉPO places Z and W on the physical bracket keys. Movement keeps them. */
-                for(int id=KB_PARTY_PREVIOUS;id<=KB_PARTY_NEXT;id++)if(key_binding[id]==key)key_binding[id]=0;
-                key_binding[KB_UP+j]=key;
+                for (int id = KB_PARTY_PREVIOUS; id <= KB_PARTY_NEXT; id++)
+                    if (key_binding[id] == key) key_binding[id] = 0;
+                key_binding[KB_UP + j] = key;
             }
         }
         key_edit=-1;key_status[0]=0;key_save();return true;
