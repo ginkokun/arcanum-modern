@@ -2,6 +2,7 @@
 """Exercise automatic local-map waypoints and atomic failure using production C."""
 from pathlib import Path
 import os
+import shlex
 import subprocess
 import tempfile
 
@@ -21,7 +22,7 @@ typedef uint64_t Uint64;
 #define LOCATION_GET_Y(loc) ((uint32_t)((uint64_t)(loc)>>32))
 static int64_t location_make(int64_t x,int64_t y){return (int64_t)(((uint64_t)y<<32)|(uint32_t)x);}
 typedef struct {int x,y;} WmapCoords;
-typedef struct {int field_0,field_4;WmapCoords coords;int64_t loc;int start,steps;} WmapRouteWaypoint;
+typedef struct {int automatic,field_4;WmapCoords coords;int64_t loc;int start,steps;} WmapRouteWaypoint;
 typedef struct {WmapRouteWaypoint initial_waypoints[30];WmapRouteWaypoint* waypoints;int capacity,length,field_3C4;} WmapRoute;
 typedef struct {int num;char* str;} MesFileEntry;
 typedef struct {int type;char* str;} UiMessage;
@@ -32,8 +33,10 @@ static int calls,blocked,feedback,refreshes;
 static Uint64 ticks,probe_time;
 static int64_t player_loc;
 static Uint64 SDL_GetTicks(void){return ticks;}
-static int64_t player_get_local_pc_obj(void){return 1;}
-static int64_t obj_field_int64_get(int64_t obj,int field){(void)obj;(void)field;return player_loc;}
+static int64_t actor=1;
+static int64_t combat_input_actor(void){return actor;}
+static bool combat_turn_based_is_active(void){return false;}
+static int64_t obj_field_int64_get(int64_t obj,int field){assert(obj==actor&&actor);(void)field;return player_loc;}
 static void townmap_coords_to_loc(void* tmi,int x,int y,int64_t* loc){(void)tmi;*loc=location_make(x,y);}
 static void townmap_loc_to_coords(void* tmi,int64_t loc,int* x,int* y){(void)tmi;*x=LOCATION_GET_X(loc);*y=LOCATION_GET_Y(loc);}
 static void mes_get_msg(int f,MesFileEntry* e){(void)f;feedback=e->num;e->str="feedback";}
@@ -43,7 +46,7 @@ static void sub_5649C0(void){}
 static void refresh(void){refreshes++;}
 static struct {void (*refresh)(void);} wmap_ui_mode_info[]={{refresh}};
 static bool anim_preview_route_segment(int64_t obj,int64_t from,int64_t to){
-    (void)obj;calls++;ticks+=probe_time;
+    assert(obj==actor);calls++;ticks+=probe_time;
     int dx=(int)LOCATION_GET_X(to)-(int)LOCATION_GET_X(from);
     int dy=(int)LOCATION_GET_Y(to)-(int)LOCATION_GET_Y(from);
     assert(dx>=-200 && dx<=200 && dy>=-200 && dy<=200);
@@ -70,7 +73,9 @@ static void check_route(int x,int y,int expected){
     assert(previous==location_make(x,y));assert(dword_5C9AD8==expected-1);
 }
 int main(void){
-    reset();check_route(30,10,1);
+    reset();actor=0;WmapCoords point={30,10};assert(!modern_town_route_add(&point)&&!calls);
+    actor=2;player_loc=location_make(430,10);check_route(30,10,2);
+    actor=1;reset();check_route(30,10,1);
     reset();check_route(100,10,1);check_route(150,10,2);
     check_route(202,10,3);
     WmapRoute before;
@@ -78,6 +83,7 @@ int main(void){
     for(int i=1;i<=1000;i++)check_route(10+i,10,i);
     assert(wmap_ui_routes[0].capacity>=1000);
     check_route(2020,10,1006);
+    for(int i=999;i<1006;i++)assert(wmap_ui_routes[0].waypoints[i].automatic==(i>=1000 && i<1005));
     reset();check_route(202,10,1);
     reset();check_route(100,100,1);
     reset();player_loc=location_make(100,100);check_route(10,10,1);
@@ -96,6 +102,6 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-map-route-') as directory:
     path=Path(directory);(path/'test.c').write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Werror',str(path/'test.c'),'-o',str(path/'test')],check=True)
+    subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Werror',str(path/'test.c'),'-o',str(path/'test')],check=True)
     subprocess.run([str(path/'test')],check=True)
 print('PASS: distant waypoints, diagonals, detours, 1000-point growth, appending, timeout and atomic failure')

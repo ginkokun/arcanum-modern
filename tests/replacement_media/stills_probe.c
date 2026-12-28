@@ -60,6 +60,14 @@ static const char* module = "Arcanum";
 static int slide_ui_type;
 static void (*overlay)(SDL_Renderer*);
 static int terrain_blits;
+static int world_logs;
+static void modern_diagnostic_log_append(const char* path, const char* previous, const char* line)
+{
+    assert(!strcmp(path, "ArcanumModern/world-map.log"));
+    assert(!strcmp(previous, "ArcanumModern/world-map.previous.log"));
+    assert(strstr(line, "event=tiles"));
+    world_logs++;
+}
 static bool modern_map_terrain_hidden;
 static int modern_map_render_pass;
 static TigVideoBuffer window = { MAP, MAP, { 0 } };
@@ -203,6 +211,8 @@ static void check_terrain(void)
         assert(window.pixels[5] == cases[i].ground);
         assert(window.pixels[0] == (cases[i].pass == 2 ? mark : cases[i].ground));
     }
+
+    assert(world_logs > 0);
 
     /* The last case is what the modern continent view composes: the picture
      * where the terrain was, and the game's own mark on top of it. */

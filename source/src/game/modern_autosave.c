@@ -9,8 +9,10 @@
 #include "game/map.h"
 #include "game/mes.h"
 #include "game/player.h"
+#include "game/sector.h"
 #include "game/teleport.h"
 #include "game/ui.h"
+#include "game/wallcheck.h"
 #include "ui/dialog_ui.h"
 #include "ui/intgame.h"
 #include "ui/mainmenu_ui.h"
@@ -137,6 +139,14 @@ static void autosave_prune(int newest)
     gamelib_savelist_destroy(&saves);
 }
 
+static bool autosave_move(const char* source, const char* destination)
+{
+    if (tig_file_rename(source, destination) == 0) return true;
+    gamelib_save_log("save_retry", "autosave_rename");
+    SDL_Delay(25);
+    return tig_file_rename(source, destination) == 0;
+}
+
 static bool autosave_write(void)
 {
 #ifdef ARC_BENCH_SCENARIO_LINUX
@@ -186,12 +196,12 @@ static bool autosave_write(void)
     for (unsigned int index = 0; index < sizeof(autosave_extensions) / sizeof(autosave_extensions[0]); index++) {
         snprintf(source, sizeof(source), "save\\%s%s", autosave_stage, autosave_extensions[index]);
         snprintf(destination, sizeof(destination), "save\\%s%s", name, autosave_extensions[index]);
-        if (tig_file_rename(source, destination) != 0) goto done;
+        if (!autosave_move(source, destination)) goto done;
     }
     // Publishing the metadata last keeps incomplete archives out of the load menu.
     snprintf(source, sizeof(source), "save\\%s%s.gsi", autosave_stage, description);
     snprintf(destination, sizeof(destination), "save\\%s%s.gsi", name, description);
-    if (tig_file_rename(source, destination) != 0) goto done;
+    if (!autosave_move(source, destination)) goto done;
     success = true;
     autosave_prune(generation);
 
@@ -226,6 +236,21 @@ void modern_autosave_after_combat(void)
     tig_timer_now(&autosave_requested_at);
 }
 
+static void autosave_try_write(void)
+{
+    // Combat can start inside a sector iterator. Wait until it has unwound
+    // instead of starting a partial map flush or releasing someone else's lock.
+    wallcheck_flush();
+    if (!sector_save_ready()) {
+        if (!autosave_pending) gamelib_save_log("autosave_deferred", "sector_busy");
+        autosave_pending = true;
+        tig_timer_now(&autosave_requested_at);
+        return;
+    }
+    autosave_pending = false;
+    autosave_write();
+}
+
 void modern_autosave_before_combat(void)
 {
 #ifdef ARC_BENCH_SCENARIO_LINUX
@@ -233,8 +258,7 @@ void modern_autosave_before_combat(void)
 #endif
     gamelib_save_log("autosave_request", "before_combat");
     if (autosave_safe()) {
-        autosave_pending = false;
-        autosave_write();
+        autosave_try_write();
     } else {
         gamelib_save_log("autosave_skipped", "unsafe_state");
     }
@@ -247,8 +271,7 @@ void modern_autosave_before_map_change(void)
 #endif
     gamelib_save_log("autosave_request", "before_map_change");
     if (autosave_safe()) {
-        autosave_pending = false;
-        autosave_write();
+        autosave_try_write();
     } else {
         gamelib_save_log("autosave_skipped", "unsafe_state");
     }
@@ -261,7 +284,6 @@ void modern_autosave_tick(void)
 #endif
     if (!settings_get_value(&settings, MODERN_AUTOSAVE_KEY) || modern_tutorial_active()) { autosave_pending=false; return; }
     if (autosave_pending && tig_timer_elapsed(autosave_requested_at) >= 1000 && autosave_safe()) {
-        autosave_pending = false;
-        autosave_write();
+        autosave_try_write();
     }
 }

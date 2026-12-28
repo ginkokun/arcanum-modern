@@ -92,6 +92,13 @@ static void bottom_bar_resource(int value,int maximum,bool fatigue)
     }
 }
 
+static void bottom_bar_vitals(int64_t vitals)
+{
+    if(!vitals || !obj_handle_is_valid(vitals))return;
+    bottom_bar_resource(object_hp_current(vitals),object_hp_max(vitals),false);
+    bottom_bar_resource(critter_fatigue_current(vitals),critter_fatigue_max(vitals),true);
+}
+
 static bool draw_bottom_hover(SDL_FRect content)
 {
     if(journal || native_panel() || hud_region(mouse_x,mouse_y))return false;
@@ -160,7 +167,7 @@ static bool draw_bottom_hover(SDL_FRect content)
 static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content);
 static void draw_combat_mode_button(SDL_FRect content,bool turn_based);
 
-static void draw_bottom_bar(int64_t pc,bool available,bool combat)
+static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals)
 {
     if(bottom_bar_texture) {
         SDL_FRect dst=bottom_bar_rect(0,0,BOTTOM_BAR_SOURCE_WIDTH,BOTTOM_BAR_SOURCE_HEIGHT);
@@ -231,6 +238,5 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat)
         bottom_bar_number(ammo,bottom_bar_rect(230,combat?258:280,185,combat?28:51));
     }
     draw_experience_gauge(pc,bottom_bar_rect(547,116,1023,25));
-    bottom_bar_resource(object_hp_current(pc),object_hp_max(pc),false);
-    bottom_bar_resource(critter_fatigue_current(pc),critter_fatigue_max(pc),true);
+    bottom_bar_vitals(vitals);
 }

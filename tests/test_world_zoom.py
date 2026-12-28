@@ -50,7 +50,7 @@ static bool SDL_RenderCoordinatesFromWindow(void* r,float x,float y,float* rx,fl
     *ry=(y-(window_h-logical_h*scale)/2)/scale;return true;
 }
 static bool hud_region(float x,float y){(void)x;return y<70 || y>770;}
-static bool follow_world_resize(int w,int h,float ax,float ay){
+static bool modern_world_resize(int w,int h,float ax,float ay){
     resize_attempts++;
     if(fail_resize)return false;
     assert(w>=800 && h>=600 && w<=4096 && h<=4096);

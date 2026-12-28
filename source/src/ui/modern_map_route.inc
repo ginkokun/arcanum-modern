@@ -129,7 +129,8 @@ static bool town_route_reserve(WmapRoute* route,int extra)
 static bool modern_town_route_add(WmapCoords* coords)
 {
     WmapRoute* route=&wmap_ui_routes[WMAP_ROUTE_TYPE_TOWN];
-    int64_t actor=player_get_local_pc_obj();
+    int64_t actor=combat_input_actor();
+    if(!actor || combat_turn_based_is_active())return false;
     int64_t from=route->length?route->waypoints[route->length-1].loc:obj_field_int64_get(actor,OBJ_F_LOCATION);
     /* The search budget bounds work per click, not the accumulated route. */
     int64_t to,points[TOWN_ROUTE_PROBES];
@@ -148,7 +149,7 @@ static bool modern_town_route_add(WmapCoords* coords)
     for(int i=0;i<count;i++) {
         int index=route->length;
         WmapRouteWaypoint* waypoint=&route->waypoints[index];
-        *waypoint=(WmapRouteWaypoint){.loc=points[i],.steps=1,.field_4=-1};
+        *waypoint=(WmapRouteWaypoint){.loc=points[i],.steps=1,.field_4=-1,.automatic=i<count-1};
         townmap_loc_to_coords(&wmap_ui_tmi,points[i],&waypoint->coords.x,&waypoint->coords.y);
         if(i==count-1)waypoint->coords=*coords;
         dword_5C9AD8=index;

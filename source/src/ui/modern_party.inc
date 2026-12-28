@@ -177,8 +177,32 @@ static void party_control_portrait(int64_t obj)
     if(changed && actor)location_origin_set(obj_field_int64_get(actor,OBJ_F_LOCATION));
 }
 
+/* Keyboard selection: the next controllable party member in portrait order, wrapping
+ * through the hero (slot 0). Exploration only. */
+static void party_cycle(int direction)
+{
+    if(party_count<=0 || combat_turn_based_is_active() || combat_realtime_active()
+        || intgame_mode_get()!=INTGAME_MODE_MAIN)return;
+    int64_t current=modern_party_selected();
+    int slot=0,total=party_count+1;
+    for(int i=0;current && i<party_count;i++)if(party_members[i]==current){slot=i+1;break;}
+    for(int step=1;step<total;step++) {
+        int target=(slot+(direction<0?total-step:step))%total;
+        if(target && !modern_party_can_control(party_members[target-1]))continue;
+        follow_walk_stop();
+        party_control_portrait(target?party_members[target-1]:0);
+        if(target)party_page=(target-1)/party_companion_rows();
+        return;
+    }
+}
+
 static bool party_action(int action)
 {
+    if(action==1113 || action==1114){
+        /* A panel or conversation may open between the key press and this dispatch. */
+        if(party_active())party_cycle(action==1113?-1:1);
+        return true;
+    }
     if(action>=2800 && action<2928) {
         if(party_has_points(party_action_obj))modern_follower_command(party_action_obj,7);
         return true;

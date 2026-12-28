@@ -8,27 +8,53 @@ const HELPER: &str = if cfg!(windows) {
 };
 
 impl View {
+    pub fn finish_preparation(&mut self) {
+        // Publish completion only once the new labels and picker are ready.
+        if !matches!(self.pack_update, Some(PackUpdate::Failed(_))) {
+            self.pack_update = None;
+        }
+        self.ready = true;
+    }
+
     pub fn busy(&self) -> bool {
         self.pack.working
+            || matches!(self.pack_update, Some(PackUpdate::Installing(_)))
             || matches!(
                 self.phase,
-                Phase::Installing | Phase::Probing | Phase::Preparing(_) | Phase::FrenchPackChoice(_)
+                Phase::Installing
+                    | Phase::RestartPending
+                    | Phase::Probing
+                    | Phase::Preparing(_)
+                    | Phase::FrenchPackChoice(_)
             )
+    }
+    pub fn progress(&self) -> i32 {
+        if self.pack_update.is_some()
+            || matches!(self.phase, Phase::Probing | Phase::FrenchPackChoice(_))
+            || (!self.ready && matches!(self.phase, Phase::Updated | Phase::Current))
+        {
+            0
+        } else {
+            self.percent
+        }
     }
     pub fn auto_start(&self) -> bool {
         !self.pack.open && !self.pack.picker_open && !self.pack.working
+            && self.pack_update.is_none()
             && self.ready
             && !self.phase.fatal()
             && !self.phase.preparation_failed()
     }
     pub fn play_label(&self, language: &str) -> String {
-        if self.phase.has_offer() {
+        if self.phase.has_offer() || matches!(self.pack_update, Some(PackUpdate::Downloading(_))) {
             localized(
                 language,
                 "Continuer sans installer",
                 "Continue without installing",
             )
-        } else if !self.ready {
+        } else if !self.ready
+            && matches!(self.phase, Phase::Checking | Phase::Downloading | Phase::Verifying)
+        {
             localized(language, "Jouer sans mise à jour", "Play without updating")
         } else {
             localized(language, "Jouer", "Play")

@@ -16,6 +16,8 @@ void rw_package_free(RwPackage* package);
 /* Ledger + backup owned by state module. Return -1 for digest mismatch. */
 void rw_state_reset(void);
 void rw_state_set_directory(const char* directory);
+const char* rw_save_error(void);
+bool rw_save_rescue(const char* stage, const char* slot, const char* description, char result[9]);
 bool rw_save_recover(void);
 bool rw_save_stage(char stage[9]);
 bool rw_save_publish(const char* stage,const char* slot,const char* description);

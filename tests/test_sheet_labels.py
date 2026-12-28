@@ -8,6 +8,12 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / 'source/src/ui/modern_sheet.inc').read_text()
+def function(name):
+    start = source.index('static ' + name + '(')
+    return source[start:source.index('\n}', start) + 2] + '\n'
+
+
+stat = function('SDL_FRect sheet_rect') + function('void sheet_stat_label')
 start = source.index('static void sheet_tab(')
 sheet = source[start:source.index('\n}', start) + 2]
 source = (root / 'source/src/ui/modern_button_text.inc').read_text()
@@ -51,8 +57,25 @@ static void font_size(int scale)
  fonts[0].size=14*scale/100.f;fonts[0].density=1;
  for(int i=0;i<GLYPH_COUNT;i++)fonts[0].glyphs[i]=(stbtt_packedchar){0,0,8,10,7.5f*scale/100.f,0,7.5f*scale/100.f,-10*scale/100.f,0};
 }
+static SDL_Color SHEET_IVORY,MUTED;
+static const char* abbreviation;
+static const char* stat_short_name(int stat){assert(stat==7);return abbreviation;}
+static const char* game_text(const char* raw){assert(raw==abbreviation);return "FÓ";}
+static void fill(SDL_FRect r,SDL_Color c){(void)c;assert(r.x+r.w<170 && r.h<40);}
+static void outline(SDL_FRect r,SDL_Color c){(void)r;(void)c;}
+static void sheet_readout(int font,const char* text,SDL_FRect r,bool center,SDL_Color color)
+{
+ (void)color;
+ assert(font==3 && center && r.x+r.w<170);
+ assert(!strcmp(text,abbreviation && *abbreviation?"FÓ":"Force"));
+}
+''' + stat + r'''
 int main(void)
 {
+ SDL_FRect board={0,0,800,400};
+ abbreviation="FO";sheet_stat_label(board,170,117,7,"Force");
+ abbreviation="";sheet_stat_label(board,170,117,7,"Force");
+ abbreviation=NULL;sheet_stat_label(board,170,117,7,"Force");
  for(int scale=75;scale<=150;scale+=25){
   font_size(scale);
   sheet_tab((SDL_FRect){20,30,125,42},77,"Compétences technologiques",true);

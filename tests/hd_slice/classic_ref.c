@@ -34,6 +34,7 @@ size_t hd_live_bytes(void) { return 0; }
 #include "classic_types.inc"
 #include "rect.c"
 #include "color.c"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -170,15 +171,6 @@ static int effect_art_blit(int index, TigArtBlitInfo* b) { return effect_fail ? 
 #define art_blit effect_art_blit
 #include "hd_effect.inc"
 #undef art_blit
-#else
-#include "world_copy_faults.inc"
-/* The fault macros apply to world_copy.inc only. */
-#include "world_copy.inc"
-#undef SDL_SetRenderLogicalPresentation
-#undef SDL_GetRenderLogicalPresentation
-#undef SDL_RenderTexture
-#undef SDL_GetRenderLogicalPresentationRect
-#undef SDL_GetCurrentRenderOutputSize
 #endif
 /* Minimal NPC turn: only the successful debit path is expected. */
 #include "game/combat.h"

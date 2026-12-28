@@ -71,6 +71,7 @@ bool sector_unlock(int64_t id);
 void sector_cache_reset(void);
 bool sector_flush(unsigned int flags);
 bool sector_save_failed(void);
+bool sector_save_ready(void);
 bool sector_save_retry(void);
 void sector_save_error_reset(void);
 bool sector_check_demo_limits(int64_t id);

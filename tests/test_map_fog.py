@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import os
+import shlex
 import subprocess
 import tempfile
 
@@ -11,6 +12,8 @@ code=r'''
 #include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {int x,y,w,h;} SDL_Rect;
 typedef struct {int r,g,b,a;} SDL_Color;
@@ -21,6 +24,9 @@ typedef struct {Point position;Color color;Point tex_coord;} SDL_Vertex;
 typedef int SDL_BlendMode;
 enum {SDL_BLENDMODE_BLEND};
 typedef int TigVideoBuffer;
+typedef unsigned Uint32;typedef unsigned long long Uint64;
+typedef struct {int width,height,pitch;void* pixels;} TigVideoBufferData;
+enum {TIG_OK};
 typedef struct {int flags,lerp_colors[4];} TigVideoBufferBlitInfo;
 typedef struct {int townmap,width,height,offset_x,offset_y;} ModernMap;
 static struct {int columns,rows,width,height;} map_local={3,1,300,100};
@@ -43,8 +49,25 @@ static TigVideoBuffer* modern_map_local_tile(int index){
     assert(waitable || known[index]);loads[index]++;static int buffer;buffer=index;return &buffer;
 }
 static void modern_map_local_tile_release(int index){}
-static SDL_Texture* texture_from_buffer(TigVideoBuffer* b,float* w,float* h){
-    SDL_Texture* t=malloc(sizeof(*t));t->id=*b;return t;
+static Uint32 tile_pixels[4*4];
+static int tig_video_buffer_lock(TigVideoBuffer* b){return TIG_OK;}
+static void tig_video_buffer_unlock(TigVideoBuffer* b){}
+static int tig_video_buffer_data(TigVideoBuffer* b,TigVideoBufferData* d){
+    *d=(TigVideoBufferData){4,4,4*sizeof(Uint32),tile_pixels};return TIG_OK;
+}
+static SDL_Texture* rgba_texture(int w,int h,Uint32* pixels){
+    assert(w==4 && h==4);SDL_Texture* t=malloc(sizeof(*t));t->id=w;return t;
+}
+static Uint64 SDL_GetTicksNS(void){return 0;}
+static Uint64 SDL_GetTicks(void){return 0;}
+static int fail_at,allocations,errors;
+static void* tile_calloc(size_t count,size_t size){
+    if(++allocations==fail_at)return NULL;
+    return calloc(count,size);
+}
+#define calloc tile_calloc
+static void modern_diagnostic_log_append(const char* path,const char* previous,const char* line){
+    if(strstr(line,"event=allocation_failed"))errors++;
 }
 static void SDL_DestroyTexture(SDL_Texture* texture){if(texture){destroyed++;free(texture);}}
 static SDL_FRect map_pixel_rect(SDL_FRect r){return r;}
@@ -56,6 +79,14 @@ static void SDL_RenderGeometry(void* r,void* t,SDL_Vertex* vertices,int n,const 
 ''' + source + r'''
 int main(void){
     ModernMap map={.townmap=1,.width=300,.height=100};SDL_FRect dest={0,0,600,200};
+    for(fail_at=1;fail_at<=3;fail_at++){
+        allocations=0;
+        assert(!map_bitmap_draw(&map,dest,2));
+        assert(!map_bitmap_count && !map_bitmap_tiles && !map_bitmap_small && !map_bitmap_used);
+        assert(map_bitmap_id==-1 && !destroyed && !renders);
+    }
+    assert(errors==1);
+    fail_at=0;
     assert(map_bitmap_draw(&map,dest,2));assert(renders==2 && geometry==1 && !loads[2]);
     map_bitmap_draw(&map,dest,2);assert(loads[0]==1 && loads[1]==1 && !loads[2]);
     known[2]=1;map_bitmap_draw(&map,dest,2);assert(loads[2]==1);
@@ -66,6 +97,6 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-map-fog-') as directory:
     path=Path(directory);(path/'test.c').write_text(code)
-    subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Werror','-Wno-unused-parameter',str(path/'test.c'),'-lm','-o',str(path/'test')],check=True)
+    subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Werror','-Wno-unused-parameter',str(path/'test.c'),'-lm','-o',str(path/'test')],check=True)
     subprocess.run([str(path/'test')],check=True)
-print('PASS: native map fallback hides unknown tiles, preserves partial fog, caches textures and releases them')
+print('PASS: native map fallback recovers from partial allocation, hides unknown tiles, preserves partial fog, caches textures and releases them')

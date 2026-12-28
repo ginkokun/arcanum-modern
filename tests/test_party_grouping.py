@@ -8,9 +8,9 @@ root=Path(__file__).resolve().parents[1]
 body=(root/'source/src/ui/modern_party_control.inc').read_text()
 ui=(root/'source/src/ui/follower_ui.c').read_text()
 
-def function(signature):
-    start=ui.index(signature+'\n{')
-    return ui[start:ui.index('\n}',start)+2]+'\n'
+def function(signature, source=ui):
+    start=source.index(signature+'\n{')
+    return source[start:source.index('\n}',start)+2]+'\n'
 
 code=r'''
 #include <assert.h>
@@ -37,7 +37,13 @@ static void dialog_speaker_set(int64_t value,int64_t npc){(void)value;(void)npc;
 #define OF_DESTROYED 1
 #define OF_EXTINCT 2
 #define OF_OFF 4
-static void combat_log_control(int64_t from,int64_t to,const char* why){assert(from==2&&to==1&&why);}
+static int vitals_changes;
+static void combat_log_control(int64_t from,int64_t to,const char* why){
+ if(!strcmp(why,"hud_vitals")){assert(from!=to&&(to==1||to==2));vitals_changes++;}
+ else assert(from==2&&to==1&&why);
+}
+static bool manual;
+static bool combat_player_controls(int64_t obj){return obj==1||(manual&&obj==2);}
 #define OBJ_F_TYPE 1
 #define OBJ_F_CRITTER_FLAGS 2
 #define OBJ_F_SPELL_FLAGS 3
@@ -114,7 +120,15 @@ static void modern_diagnostic_log_append(const char* path,const char* previous,c
     snprintf(last_event,sizeof(last_event),"%s",message);
 }
 void follower_ui_hide(void);
+static int hp[]={0,30,32},fatigue[]={0,30,28},values[2],limits[2];
+static int object_hp_current(int64_t obj){return hp[obj];}
+static int object_hp_max(int64_t obj){return obj==1?30:36;}
+static int critter_fatigue_current(int64_t obj){return fatigue[obj];}
+static int critter_fatigue_max(int64_t obj){return obj==1?30:32;}
+static void bottom_bar_resource(int value,int maximum,bool blue){values[blue]=value;limits[blue]=maximum;}
 '''
+code+=function('static void bottom_bar_vitals(int64_t vitals)',
+               (root/'source/src/ui/modern_bottom_bar.inc').read_text(encoding='utf-8'))
 for signature in ('static void follower_ui_log_party(const char* event)', 'void follower_ui_reset(void)',
                   'void follower_ui_hide(void)', 'void follower_ui_show(void)'):
     code+=function(signature)
@@ -146,8 +160,23 @@ int main(void){
  assert(party_control_load()&&modern_party_detached(2)&&!modern_party_selected());
  assert(modern_party_select(2));combat=true;
  assert(!modern_party_selected()&&!modern_party_set_grouped(2,true));
- combat=false;realtime=true;
- assert(!modern_party_selected()&&modern_party_select(2)&&modern_party_selected()==2);
+ /* Enemy opener, hero, automated ally, manual ally, enemy and loss of control. */
+ int64_t owner=modern_party_vitals_actor(0,3);assert(owner==2);
+ owner=modern_party_vitals_actor(owner,1);assert(owner==1);
+ assert(modern_party_vitals_actor(owner,2)==1&&vitals_changes==2);
+ bottom_bar_vitals(owner);assert(values[0]==30&&values[1]==30&&limits[0]==30&&limits[1]==30);
+ hp[1]-=5;fatigue[1]-=7;
+ bottom_bar_vitals(modern_party_vitals_actor(owner,3));
+ assert(values[0]==25&&values[1]==23&&limits[0]==30&&limits[1]==30);
+ manual=true;owner=modern_party_vitals_actor(owner,2);assert(owner==2);
+ assert(modern_party_vitals_actor(owner,3)==2&&modern_party_vitals_actor(owner,0)==2);
+ bottom_bar_vitals(modern_party_vitals_actor(owner,3));
+ assert(values[0]==32&&values[1]==28&&limits[0]==36&&limits[1]==32);
+ alive=false;assert(modern_party_vitals_actor(owner,3)==1&&vitals_changes==4);alive=true;
+ assert(!modern_party_selected()&&!modern_party_select(2)&&!modern_party_select(0));
+ combat=false;assert(modern_party_selected()==2&&modern_party_detached(2)&&!catchups);
+ combat=true;assert(!modern_party_selected());combat=false;realtime=true;
+ assert(modern_party_selected()==2);
  assert(!modern_party_detached(2)&&!modern_party_set_grouped(2,true));
  assert(!modern_party_select(3)&&modern_party_selected()==2);
  assert(modern_party_select(0)&&!modern_party_selected()&&catchups==0);
@@ -185,8 +214,11 @@ int main(void){
  interruptible=false;assert(!modern_party_select(2)&&!modern_party_detached(2));
  interruptible=true;spells=OSF_MIND_CONTROLLED;assert(!modern_party_select(2));
  bound_familiar=true;assert(modern_party_select(2));bound_familiar=false;assert(!modern_party_selected());
- spells=0;assert(modern_party_select(2));member=false;assert(!modern_party_selected());member=true;
- assert(modern_party_select(2));alive=false;assert(!modern_party_selected());alive=true;
+ spells=0;assert(modern_party_select(2));combat=true;member=false;
+ assert(!modern_party_selected());combat=false;assert(!modern_party_selected());member=true;
+ assert(modern_party_select(2));combat=true;alive=false;combat=false;
+ assert(!modern_party_selected());alive=true;
+ assert(modern_party_vitals_actor(0,3)==1);
  for(int state=1;state<=3;state++){object_flags=state;assert(!modern_party_select(2)&&!modern_party_set_grouped(2,true)&&!modern_party_selected());}
  object_flags=0;
  assert(modern_party_set_grouped(2,true));assert(party_control_save());

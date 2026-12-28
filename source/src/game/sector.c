@@ -1113,6 +1113,14 @@ void sector_cache_reset(void)
     sector_cache_size = 0;
 }
 
+bool sector_save_ready(void)
+{
+    for (unsigned int i = 0; i < sector_cache_size; i++) {
+        if (sector_cache_entries[sector_cache_indexes[i]].refcount != 0) return false;
+    }
+    return true;
+}
+
 // 0x4D0BC0
 bool sector_flush(unsigned int flags)
 {

@@ -14,6 +14,11 @@ startup prompt.
 During generation, choose **Play now** or press Escape to stop. You can resume
 from **Options → Graphics → Manage files**. Completed tiles are reused.
 
+To prepare just the location you are viewing, open its local map and choose
+**Convert to HD** next to **Back**. Choose **Cancel** or press Escape to stop.
+Select **Convert to HD** again to resume. When the button reads **HD map ready**,
+the map is already displayed in HD. This leaves your startup preference unchanged.
+
 The cache is stored in `modern-ui/local-maps/` inside the game folder, with a
 subfolder for each module, such as `Arcanum`. Allow approximately **8 GB** for
 Arcanum and Vormantown, plus temporary working space. Actual size depends on the
@@ -22,6 +27,12 @@ release packages.
 
 Deleting the cache restores the original maps. If preparation fails, check
 the error code on screen and `modern-ui/.map-work/generation.log`.
+
+## Planning a route
+
+Left-click to add a destination. Right-click anywhere on the local map to undo
+the last destination and its automatic waypoints. Repeat to undo earlier
+destinations, or choose **Cancel** to clear the whole route.
 
 ## Map content and display
 
@@ -33,8 +44,20 @@ a scenery sprite remains part of that sprite.
 
 The interface displays tiles at its native resolution. Exploration fog is
 calculated by `townmap_tile_blit_info`. Party markers, routes, notes and localized
-labels are drawn separately by the game. A missing or incomplete map uses the
-original rendering. The texture cache holds up to 32 tiles.
+labels are drawn separately over the whole view; markers and notes keep their
+native size at every zoom. A missing or incomplete map uses the
+original rendering.
+
+The original rendering draws the game's 256 × 256 tiles. The game budgets
+4 ms per frame for conversion and always attempts at least one pending tile. Tiles
+shown at 96 pixels or less use quarter-size copies. At most 512 full-size tiles
+stay loaded, and the least recently drawn are released first.
+`ArcanumModern/map-tiles.log` records frames that leave visible tiles waiting,
+allocation failures and the frame that completes the view. Only completion
+events can be logged more than once per second. Fields are SDL
+uptime, town map ID, copy size, tiles converted and waiting, elapsed microseconds,
+loaded full-size tiles and evictions. It rotates at 1 MiB to
+`map-tiles.previous.log`.
 
 ## Cache format and validation
 

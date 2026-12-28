@@ -4422,6 +4422,20 @@ void sub_579E30(TigRect* rect)
 #include "modern_inventory_transfer.inc"
 #include "modern_inventory_sales.inc"
 
+// Only a follower's own pack is a fixed 10x12 grid. Merchant chests and
+// other containers retain their native scroll range.
+static bool modern_companion_pack(void)
+{
+    return dword_6810FC && qword_6813A8 == qword_682C78 && dword_681510 == 5
+        && inven_ui_target_panel != INVEN_UI_PANEL_PAPERDOLL;
+}
+
+static int modern_companion_slot(int x, int y)
+{
+    if (!modern_companion_pack() || x < 8 || x >= 328 || y < 209 || y >= 593) return -1;
+    return (y - 209) / 32 * 10 + (x - 8) / 32;
+}
+
 bool modern_inventory_state(ModernInventory* state)
 {
     if (!inven_ui_created) return false;
@@ -4436,6 +4450,10 @@ bool modern_inventory_state(ModernInventory* state)
         .use_x=inven_ui_use_box_frame.x+2,.use_y=inven_ui_use_box_frame.y+2,
         .gamble_x=inven_ui_gamble_box_frame.x+2,.gamble_y=inven_ui_gamble_box_frame.y+2,
         .feedback=byte_68241C,.transfer_all=modern_inventory_bulk_available()};
+    if (modern_companion_pack()) {
+        state->rows = 12;
+        state->scroll = state->scroll_limit = 0;
+    }
     return true;
 }
 /* Catalogue rows address absolute stock slots as (slot, -1). Keep the
@@ -4451,20 +4469,27 @@ int64_t modern_inventory_at(int x,int y)
 {
     if(!inven_ui_created)return OBJ_HANDLE_NULL;
     if(y==-1)return modern_stock_slot(x)?inven_ui_slot_item(qword_6813A8,x):OBJ_HANDLE_NULL;
+    int slot = modern_companion_slot(x, y);
+    if (slot >= 0) return inven_ui_slot_item(qword_6813A8, slot);
     return sub_575FA0(x,y,NULL);
 }
 void modern_inventory_mouse(int x,int y,int event)
 {
     if (!inven_ui_created) return;
-    if(y==-1) {
-        if(!modern_stock_slot(x))return;
-        int row=x/10;
+    int slot = modern_companion_slot(x, y);
+    if(y==-1 || slot>=0) {
+        if(y==-1) {
+            if(!modern_stock_slot(x))return;
+            slot=x;
+        }
+        // Keep the seven-row legacy mouse handler aligned with the visible cell.
+        int row=slot/10;
         if(row<dword_681508 || row>=dword_681508+7) {
             dword_681508=row<dword_681510?row:dword_681510;
             scrollbar_ui_control_set(inven_ui_target_inventory_scrollbar,SCROLLBAR_CURRENT_VALUE,dword_681508);
         }
         y=209+(row-dword_681508)*32+16;
-        x=8+(x%10)*32+16;
+        x=8+(slot%10)*32+16;
     }
     TigRect rect={0,0,800,600};hrp_apply(&rect,GRAVITY_CENTER_HORIZONTAL|GRAVITY_CENTER_VERTICAL);
     TigMessage message={0};message.type=TIG_MESSAGE_MOUSE;
@@ -4550,6 +4575,7 @@ void modern_inventory_gamepad_activate(int x,int y,bool secondary)
 void modern_inventory_scroll(int direction)
 {
     if(!inven_ui_created || inven_ui_drag_item_obj!=OBJ_HANDLE_NULL)return;
+    if(modern_companion_pack())return;
     int limit=dword_681510;
     dword_681508+=direction;
     if(dword_681508<0)dword_681508=0;if(dword_681508>limit)dword_681508=limit;

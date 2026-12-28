@@ -1,5 +1,4 @@
-#ifndef MODERN_CAMPAIGN_FIXES_H
-#define MODERN_CAMPAIGN_FIXES_H
+#include "campaign_repairs.h"
 
 #include <string.h>
 
@@ -9,7 +8,7 @@
  * only the money action when the native quest record already says completed.
  * Exact action matching leaves modified rewards and unrelated campaigns alone.
  * No additional state is serialized, including for existing campaigns. */
-static inline const char* modern_campaign_reward_actions(const char* module, int script,
+const char* campaign_reward_actions(const char* module, int script,
     int line, int quest_state, const char* actions)
 {
     if (!module || strcmp(module, "Arcanum") != 0 || script != 1565
@@ -29,7 +28,7 @@ static inline const char* modern_campaign_reward_actions(const char* module, int
  * Restore only the missing mechanical bit. Keep every other instance override
  * and use the existing native flag, which CE can read without this correction.
  * These are the GUID bytes stored in the MOB, not its filename's byte order. */
-static inline unsigned modern_campaign_critter_flags(const char* module,
+unsigned campaign_critter_flags(const char* module,
     int prototype, const unsigned char* guid, unsigned flags)
 {
     static const unsigned char arachnid[16] = {
@@ -42,5 +41,3 @@ static inline unsigned modern_campaign_critter_flags(const char* module,
     }
     return flags;
 }
-
-#endif

@@ -19,6 +19,7 @@ static int modern_launcher_entry(int* argc, char** argv)
      * are internal entry points, not ways of starting a normal game. */
     if ((*argc == 2 && strcmp(argv[1], "--check-movies") == 0)
         || (*argc >= 3 && strcmp(argv[1], "--modern-generate-maps") == 0)
+        || (*argc >= 2 && strcmp(argv[1], "--modern-generate-town-map") == 0)
         || (*argc == 5 && strcmp(argv[1], "--worlded-test") == 0)) return -1;
 
     const char* base = SDL_GetBasePath();

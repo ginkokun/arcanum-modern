@@ -9,6 +9,25 @@ An unofficial interface and gameplay mod for **Arcanum: Of Steamworks and
 Magick Obscura**, based on
 [Arcanum Community Edition](https://github.com/alexbatalov/arcanum-ce).
 
+## Our goal
+
+**The best possible original Arcanum experience in 2027 — in your language, on your platform.**
+
+We love the original game. We want to play Arcanum the way we remember it from our childhood — on the devices we use today.
+
+Renaissance is for players who want to experience Troika Games' Arcanum on modern hardware, not replace its original campaign with a collection of unrelated mods.
+
+Our guiding principles:
+
+- **Preserve the original.** Keep Troika's world, story, atmosphere and gameplay identity at the center. Fix bugs and consider restoring unfinished content only where supported by the original game or documented Troika material. Keep new, non-original additions optional and separate from the core experience.
+- **Modern presentation.** Improve widescreen support, resolution, HD artwork and visual quality while respecting the original art direction and building on the existing engine.
+- **Play in your language.** Aim for high-quality, complete localization; contributions from translators and native speakers are welcome.
+- **Modern quality of life.** Adopt useful RPG interface and control conventions without changing the original adventure; give players control over enhancements and aim to keep a classic experience available.
+- **Play on your platform.** Aim for Windows, Linux, Steam Deck, and macOS (Intel and Apple Silicon), with keyboard, mouse and controller support.
+- **Easy to get started.** Aim for a simple launcher-based installation for the player's own Steam or GOG copy, with clear options for installing, configuring and removing enhancements.
+
+These principles describe the project's direction; see the features, installation instructions and language-pack documentation below for current availability.
+
 [Discord](https://discord.gg/QNAjr6fHVf)
 
 ## Windows Quick start
@@ -219,6 +238,7 @@ Choose an AZERTY or QWERTY preset or customize controls in **Options → Key bin
 | End turn | E |
 | Move (follow camera) or pan (free camera) | WASD or ZQSD on AZERTY. Arrow keys also pan. |
 | Hide or restore the HUD in either camera mode | U |
+| Previous / next party member during exploration | `[` / `]` (the same physical keys on every layout: `^` / `$` on AZERTY) |
 | Zoom the world or a map | Mouse wheel |
 | Use a quick slot | 1–0 |
 | Assign a quick slot | Hover over an item, spell or skill and press 1–0, or drag it to the bar |

@@ -486,6 +486,10 @@ impl App {
         if let Some(installed) = installed_version(&self.root) {
             self.set(|v| v.installed = installed.clone());
             if self.resume.as_ref() == Some(&installed) {
+                self.set(|v| {
+                    v.phase = Phase::Updated;
+                    v.percent = 100;
+                });
                 // Refresh links and the pack catalogue without rechecking the game.
                 if let Err(e) = self.resolve_source() {
                     self.record(e);
@@ -493,10 +497,6 @@ impl App {
                 self.log(format!(
                     "restart resumed version={installed} build={BUILD_VERSION}"
                 ));
-                self.set(|v| {
-                    v.phase = Phase::Updated;
-                    v.percent = 100;
-                });
                 return;
             }
         }
