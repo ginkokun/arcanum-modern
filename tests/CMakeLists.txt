@@ -42,7 +42,7 @@ foreach(name IN ITEMS
     dependency_source_packages dialog_camera dialog_mouse_release dialog_shutdown display_config
     ffmpeg_download floating_health follow_camera follow_input follower_commands follower_lifetime
     follower_limit follower_pickup follower_references follower_roster footstep_range
-    free_camera hd_media_manifest hd_texture_signing hotkey_assignment house_catalog hover_details hud_messages hud_transitions
+    free_camera hd_media_manifest hd_movie_list hd_texture_signing hotkey_assignment house_catalog hover_details hud_messages hud_transitions
     interaction_path inventory_filters inventory_middle_sort inventory_search_input
     inventory_transfer_all keyboard_capture language_pack_export line_clipping linux_package
     localization_baseline lock_states macos_package maintained_spells manual_companion
@@ -220,7 +220,7 @@ foreach(name IN ITEMS
     background_rules campaign_reward combat_defaults combat_hover combat_resources
     companion_movement companion_traps creation_draft creation_navigation
     dialog_mouse_release dialog_shutdown follower_commands follower_lifetime follower_limit
-    follower_pickup follower_references footstep_range hd_media_manifest hover_details inventory_filters
+    follower_pickup follower_references footstep_range hd_media_manifest hd_movie_list hover_details inventory_filters
     inventory_middle_sort inventory_search_input lock_states manual_companion map_archive
     mes_bounds native_layout object_combat_exit options_controls portrait_catalogue
     portrait_image positional_sound_pan positional_sound_range quest_filters save_delete

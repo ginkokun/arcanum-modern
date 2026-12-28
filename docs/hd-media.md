@@ -238,7 +238,17 @@ python3 tools/build-hd-media-manifest.py /path/to/movies-v1
 python3 tools/build-hd-media-manifest.py /path/to/slides-v1 --component slides
 ```
 
-It prints totals and SHA-256 as JSON and rejects a mixed base or unusable
+Before publishing a movie base, check that every preset lists all ten movies of
+the release. The builder itself accepts a partial folder:
+
+```sh
+python3 tools/check-hd-movie-list.py /path/to/movies-v1/manifest.json
+```
+
+It reads only the list, names every missing, unexpected or repeated movie and
+exits with 1. `--preset 1080` checks one size.
+
+The builder prints totals and SHA-256 as JSON and rejects a mixed base or unusable
 file. The manifest format stays 1 (preset, name, byte count and SHA-256).
 The compiled sources configuration is format 2, mapping component names
 to lists of HTTPS mirrors. All mirrors for a component must pin the same
@@ -359,6 +369,7 @@ These need neither game data nor a network:
 ```sh
 cargo test --locked -p hd-media-helper
 python3 -B tests/test_hd_media_manifest.py
+python3 -B tests/test_hd_movie_list.py
 cargo build --locked --release -p hd-media-helper
 cmake --build build/linux-x64 --target check-hd-files
 python3 -B tests/hd_files/check.py build/linux-x64/check-hd-files target/release/hd-media-helper --captures /tmp/hd-files
