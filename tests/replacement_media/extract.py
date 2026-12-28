@@ -8,7 +8,7 @@ import sys
 root = Path(__file__).resolve().parents[2] / "source/src"
 blocks = []
 for path, entries in {
-    "ui/modern_ui.c": ("rgba_texture", "art_evict", "art_png_room", "art_can_use_inventory_png", "art_inventory_png", "art_get", "hd_portrait",
+    "ui/modern_ui.c": ("rgba_texture", "art_evict", "art_png_room", "art_can_use_inventory_png", "art_inventory_png", "equipment_cover_pixel", "art_get", "hd_portrait",
                        "refresh_media_art", "refresh_media_portraits", "draw_portrait"),
     "game/gmovie.c": ("gmovie_play_path",),
 }.items():
