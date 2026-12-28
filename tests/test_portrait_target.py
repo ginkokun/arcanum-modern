@@ -22,7 +22,7 @@ def function(source, signature):
 click = combat[combat.index("    if(action>=1200 && action<1328){"):]
 click = click[:click.index("\n    }\n") + 7]
 handler = function(main, "static bool handle_ui_event(SDL_Event* event)")
-buttons = handler[handler.index("    if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN || event->type==SDL_EVENT_MOUSE_BUTTON_UP) {\n        mouse_x="):]
+buttons = handler[handler.index("    if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN || event->type==SDL_EVENT_MOUSE_BUTTON_UP) {\n        graphics_keyboard_focus=-1;\n        mouse_x="):]
 buttons = buttons[:buttons.index("\n    }\n") + 7]
 outside = handler[handler.index("    if(event->type==SDL_EVENT_WINDOW_MOUSE_LEAVE)pointer_outside=true;"):]
 outside = outside[:outside.index("pointer_outside=false;") + 23]
@@ -73,6 +73,7 @@ static Actor a[COUNT];
 static struct { bool active; } gamepad;
 static struct { bool moving; } tactical_camera;
 static bool turns=true,ready=true,menu_open,hud=true,hud_hidden,journal,click_captured,pointer_outside,pad_cursor_mode,pad_radial;
+static int graphics_keyboard_focus;
 static int panel_open,mode,orders,focused,shared,rings,outlines,logs;
 static int64_t input=HERO,tactical_actor=HERO,tactical_pressed_actor=HERO,ordered,silhouette,looked;
 static int64_t order[128]; static int tactical_count,tactical_page,ww=800,wh=600,pressed_action=-1,pressed_button,pending_action=-1;
