@@ -36,10 +36,10 @@ static void follow_axis_aim(FollowAxis* axis, int64_t goal, double horizon, doub
 }
 
 static void follow_camera_target(CameraMotion* motion, Uint64 now, int64_t x, int64_t y,
-    double* target_x, double* target_y)
+    bool edge_return, double* target_x, double* target_y)
 {
     double dt=(now-motion->frame_time)*1e-9;
-    if (!motion->frame_time || dt>0.20 || llabs(x-motion->x.goal)>48 || llabs(y-motion->y.goal)>48) {
+    if (!motion->frame_time || dt > 0.20 || (!edge_return && (llabs(x - motion->x.goal) > 48 || llabs(y - motion->y.goal) > 48))) {
         *motion=(CameraMotion){now,0,{(double)x,0,x},{(double)y,0,y},0.095};
     } else {
         follow_axis_advance(&motion->x,dt);

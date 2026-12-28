@@ -44,6 +44,8 @@ static int64_t location_origin_y;
 // 0x5FC2F0
 static int64_t location_limit_x;
 
+static uint64_t location_map_generation;
+
 // 0x5FC2F8
 static LocationOriginSignificantChangeCallback location_origin_significant_change_callback;
 
@@ -237,7 +239,7 @@ void location_origin_get(int64_t* sx, int64_t* sy)
 }
 
 // 0x4B8B30
-void location_origin_scroll(int64_t dx, int64_t dy)
+bool location_origin_can_scroll(int64_t dx, int64_t dy)
 {
     int64_t tmp;
 
@@ -245,26 +247,32 @@ void location_origin_scroll(int64_t dx, int64_t dy)
         if (dx + location_origin_x > location_screen_center_x) {
             if (dy + location_origin_y + qword_5FC2D8 > location_screen_center_y) {
                 if (!location_at(-dx, -dy, &tmp)) {
-                    return;
+                    return false;
                 }
 
                 if (!location_at(-dx, location_iso_content_rect.height - dy, &tmp)) {
-                    return;
+                    return false;
                 }
             }
         } else {
             if (dy + location_origin_y + qword_5FC2D8 > location_screen_center_y) {
                 if (!location_at(location_iso_content_rect.width - dx, -dy, &tmp)) {
-                    return;
+                    return false;
                 }
 
                 if (!location_at(location_iso_content_rect.width - dx, location_iso_content_rect.height - dy, &tmp)) {
-                    return;
+                    return false;
                 }
             }
         }
     }
 
+    return true;
+}
+
+void location_origin_scroll(int64_t dx, int64_t dy)
+{
+    if (!location_origin_can_scroll(dx, dy)) return;
     location_origin_x += dx;
     location_origin_y += dy;
 }
@@ -571,6 +579,7 @@ bool location_limits_set(int64_t x, int64_t y)
         return false;
     }
 
+    location_map_generation++;
     location_origin_x = 0;
     location_origin_y = 0;
     location_limit_x = x;
@@ -578,6 +587,11 @@ bool location_limits_set(int64_t x, int64_t y)
     qword_5FC2D8 = 20 * y;
 
     return true;
+}
+
+uint64_t location_map_generation_get(void)
+{
+    return location_map_generation;
 }
 
 // 0x4B97E0

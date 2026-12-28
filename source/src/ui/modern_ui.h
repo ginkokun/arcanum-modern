@@ -85,6 +85,7 @@ void modern_follow_camera_tick(void);
 void modern_view_slide_tick(void);
 bool modern_view_slide_active(void);
 bool modern_view_slide_blocks_edge(bool at_edge);
+void modern_follow_camera_reframe(int64_t dx, int64_t dy, int center_dx, int center_dy);
 void modern_follow_actor_render_offset(int64_t obj, int* dx, int* dy);
 void modern_free_camera_keep_visible(int64_t actor);
 void modern_item_spell_activate(int64_t actor,int64_t item,int spell);

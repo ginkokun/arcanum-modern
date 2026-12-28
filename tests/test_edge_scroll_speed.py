@@ -14,7 +14,8 @@ start = main.index("// 0x401F50\nvoid handle_mouse_scroll")
 handlers = main[start:main.index("void build_cmd_line", start)]
 location = (ROOT / "source/src/game/location.c").read_text()
 bounds = ""
-for name in ("bool location_at(", "void location_origin_scroll("):
+for name in ("bool location_at(", "bool location_origin_can_scroll(",
+             "void location_origin_scroll(", "void location_origin_reframe("):
     start = location.index(name + "int64_t")
     bounds += location[start:location.index("\n}\n", start) + 3]
 
@@ -104,6 +105,7 @@ bool location_at(int64_t x, int64_t y, int64_t* loc);
 int location_rot(int64_t from, int64_t to);
 void location_origin_get(int64_t* x, int64_t* y);
 void location_origin_scroll(int64_t dx, int64_t dy);
+void location_origin_reframe(int64_t dx, int64_t dy);
 void location_origin_significant_change_callback_set(void (*func)(int64_t));
 '''
 
