@@ -136,6 +136,9 @@ jobs:
       - name: Check effective skill bar segments
         if: ${{ !cancelled() }}
         run: python3 tests/test_sheet_skill_bar.py
+      - name: Check that a missing art frame shows the first frame
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_missing_art_frame.py
       - name: Check missing-art cache placement
         if: ${{ !cancelled() }}
         run: python3 tests/test_missing_art_cache.py
