@@ -28,8 +28,11 @@ automatic game startup pauses while an offer is shown. Skipping a Renaissance
 update does not skip this check. Closing an unanswered offer does not remember
 a refusal. A failed preparation leaves manual game startup available.
 
-The bundled UAP helper detects the game edition, preserves existing choices,
-verifies downloads, backs up saves and activates completed overlays. With eligible English game files,
+The bundled UAP helper detects the game edition and preserves existing choices.
+It downloads the UAP installer and the Hotfixes ZIP from the Renaissance CDN.
+If a download fails or its size or SHA-256 checksum differs from the expected
+value, the helper retries that file once from GitHub using the same checks.
+It backs up saves before activating a completed overlay. With eligible English game files,
 selecting ES also offers the [Spanish text pack](uap-es.md). The launcher
 selects Spanish by default for all Spanish system language variants. Changing
 the launcher language leaves existing game files intact. macOS automatic preparation requires
@@ -161,6 +164,15 @@ the R2 bucket serving `cdn.arcanum-renaissance.org` as `launcher.json` (8 KiB ma
 Keep this URL stable. Protect write access to the bucket and the release host.
 The checksums detect damaged or inconsistent files. Anyone who can replace
 the configuration or the entire release can distribute executable code.
+
+The UAP helper uses two separate objects in the same bucket, independent of
+`launcher.json`. Allow GET and HEAD without a query string on the three exact
+paths. When updating a patch, keep older filenames available for existing launchers.
+
+| CDN path | GitHub fallback |
+| --- | --- |
+| `/UAP2.0.2.exe` | [Ginko’s UAP mirror](https://github.com/ginkokun/arcanum-uap-mirror/releases/tag/uap-2.0.2) |
+| `/uap-hotfixes-ce-1.2.0.zip` | [Dergash’s Hotfixes](https://github.com/Dergash/arcanum-uap-hotfixes/releases/tag/1.2.0) |
 
 For a GitHub move, change `repository` to the new HTTPS project URL. The launcher
 derives the releases API, download URLs and default catalogue from that URL.

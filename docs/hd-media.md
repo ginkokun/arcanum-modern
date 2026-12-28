@@ -238,7 +238,17 @@ python3 tools/build-hd-media-manifest.py /path/to/movies-v1
 python3 tools/build-hd-media-manifest.py /path/to/slides-v1 --component slides
 ```
 
-It prints totals and SHA-256 as JSON and rejects a mixed base or unusable
+Before publishing a movie base, check that every preset lists all ten movies of
+the release. The builder itself accepts a partial folder:
+
+```sh
+python3 tools/check-hd-movie-list.py /path/to/movies-v1/manifest.json
+```
+
+It reads only the list, names every missing, unexpected or repeated movie and
+exits with 1. `--preset 1080` checks one size.
+
+The builder prints totals and SHA-256 as JSON and rejects a mixed base or unusable
 file. The manifest format stays 1 (preset, name, byte count and SHA-256).
 The compiled sources configuration is format 2, mapping component names
 to lists of HTTPS mirrors. All mirrors for a component must pin the same
@@ -359,6 +369,7 @@ These need neither game data nor a network:
 ```sh
 cargo test --locked -p hd-media-helper
 python3 -B tests/test_hd_media_manifest.py
+python3 -B tests/test_hd_movie_list.py
 cargo build --locked --release -p hd-media-helper
 cmake --build build/linux-x64 --target check-hd-files
 python3 -B tests/hd_files/check.py build/linux-x64/check-hd-files target/release/hd-media-helper --captures /tmp/hd-files
@@ -427,6 +438,36 @@ namespace; the existing four media components keep their shared lock and
 probe. Texture progress/logs do not overwrite media progress/logs. No files are installed into an engine-visible texture store,
 no current-set pointer or activation is created, and no starter/rest policy or
 `set.json` schema is interpreted by T1a. Later stages must supply those gates.
+
+### Laying a part out (no command does it yet)
+
+`tools/hd-media/src/part.rs` turns one verified transfer file into the folder
+`modern-ui/hd-store/parts/PART_ID`. Its form is described in
+[tools/arc-hd/README.md](../tools/arc-hd/README.md#transfer-files-of-a-set).
+`install` does not call it, so a player gets nothing from it so far.
+
+1. The whole file is checked against the list, then the manifest against the
+   Part ID, then the manifest by the rules of the game, then the table of sizes
+   and the numbers of `set.json`, then the free space. Nothing is written before.
+2. Each image is checked in memory and written to the new folder `unpacking` in the
+   private state. The manifest follows. When all files have reached the disk, the
+   folder gets its final name in one step.
+
+A part is therefore there whole or not at all. A leftover `unpacking` is deleted
+and the part starts again; a part that is there is not touched. The transfer file
+stays in every case.
+
+| Refusal | Meaning |
+|---|---|
+| `checksum mismatch` | The transfer file is damaged. Another download helps |
+| `this build cannot unpack the set`, `this build cannot read the set` | Not damage. A newer build is needed |
+| `part ID was published with an error: …` | The bytes are the published ones. Another download does not help |
+| `not enough disk space`, `the disk is full` | Not damage. Free some space and try again |
+
+The manifests in `tools/hd-media/testdata/manifests.json` are given both to the
+game's reader (`tests/hd_slice/manifest.py`) and to the helper. The helper refuses
+two more things: an image that is named twice, and a name that Windows keeps for a
+device.
 
 The Lab publishing tool still needs the texture preset/raw-name support before
 these synthetic checks can be taken as real service delivery evidence. The

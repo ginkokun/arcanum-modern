@@ -637,6 +637,22 @@ static bool clock_full_table(void)
     return failures == before;
 }
 
+/* The Classic slot covers lose their black backing and grid lines. */
+static bool equipment_cover(void)
+{
+    int before = failures;
+    static const Uint32 pixels[][2] = {
+        { 0x000102, 0 },
+        { 0x2e333c, 0 },
+        { 0x50545b, 0xff292a2b },
+        { 0x292a2b, 0xff292a2b },
+        { 0x171819, 0xff171819 },
+    };
+    for (size_t i = 0; i < SDL_arraysize(pixels); i++)
+        if (equipment_cover_pixel(pixels[i][0]) != pixels[i][1]) FAIL("cover pixel %06x", (unsigned)pixels[i][0]);
+    return failures == before;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) {
@@ -666,6 +682,7 @@ int main(int argc, char** argv)
         { "slot_prefers_classic", slot_prefers_classic() },
         { "fallback_release", fallback_and_release() },
         { "clock_full_table", clock_full_table() },
+        { "equipment_cover", equipment_cover() },
     };
     printf("{\"sdl_compiled\":\"%d.%d.%d\",\"sdl_linked\":\"%d.%d.%d\",\"renderer\":\"%s\",\"hd_65_shown\":%d",
         SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_VERSIONNUM_MAJOR(linked),

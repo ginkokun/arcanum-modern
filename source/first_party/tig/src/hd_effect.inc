@@ -28,8 +28,8 @@ static bool hd_effect_art(int index, TigArtBlitInfo* b, int* rc)
         || !SDL_GetSurfaceClipRect(s, &clip) || clip.w != s->w || clip.h != s->h) return false;
 
     /* The same region as art_blit: request, frame and buffer. */
-    int d = tig_art_id_rotation_get(b->art_id), f = tig_art_id_frame_get(b->art_id);
     const TigArtCacheEntry* e = &tig_art_cache_entries[index];
+    int d = tig_art_id_rotation_get(b->art_id), f = art_frame_get(index, b->art_id);
     int w = e->hdr.frames_tbl[d][f].width, h = e->hdr.frames_tbl[d][f].height;
     TigVideoBufferData data;
     if (tig_video_buffer_data(b->dst_video_buffer, &data) != TIG_OK) return false;

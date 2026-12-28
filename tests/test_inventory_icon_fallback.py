@@ -40,7 +40,12 @@ enum { TIG_ART_TYPE_ITEM, TIG_ART_TYPE_INTERFACE, OBJ_F_ITEM_INV_AID, QUANTITY_F
 enum { ITEM_HANDLE = 1, ICON_AID = 10 };
 static const SDL_Color GOLD = {210, 178, 105, 255};
 static const SDL_Color MUTED = {163, 145, 111, 255};
-static const SDL_Color UI_RED_WASH = {104, 24, 18, 170};
+static int strength=10,warning_lines;
+static bool trained=true;
+enum {OBJ_F_TYPE=10,OBJ_TYPE_WEAPON=3,STAT_STRENGTH};
+static int stat_level_get(int64_t actor,int stat){assert(actor==7 && stat==STAT_STRENGTH);return strength;}
+static int item_weapon_min_strength(int64_t weapon,int64_t actor){assert(weapon==1 && actor==7);return 8;}
+static bool modern_weapon_usable(int64_t actor,int64_t weapon){assert(actor==7 && weapon==1);return trained;}
 static const SDL_Color UI_RED_BORDER = {180, 40, 29, 255};
 static SDL_Texture texture;
 static SDL_Texture* skill_icons_texture;
@@ -66,6 +71,7 @@ static void fill(SDL_FRect rect, SDL_Color color)
 }
 static void outline(SDL_FRect rect, SDL_Color color)
 {
+    if(color.r==UI_RED_BORDER.r){warning_lines++;return;}
     if (same_rect(rect, icon)) {
         assert(clipped && color.r == GOLD.r && labels == 0);
         marker_outline++;
@@ -153,7 +159,7 @@ static void modern_diagnostic_log_append(const char* path, const char* previous,
     assert(strcmp(message, expected) == 0);
     diagnostics++;
 }
-''' + result_type.group(0) + "\n" + function("modern_ui.c", "draw_art_id") + "\n" + function("modern_panels.inc", "inventory_grid") + r'''
+''' + result_type.group(0) + "\n" + function("modern_ui.c", "draw_art_id") + "\n" + function("modern_panels.inc", "inventory_weapon_warning") + "\n" + function("modern_panels.inc", "inventory_grid") + r'''
 static void frame(int x, int y, bool has_item, bool has_icon, bool draw_allowed)
 {
     legacy_x = x;
@@ -165,7 +171,7 @@ static void frame(int x, int y, bool has_item, bool has_icon, bool draw_allowed)
     mouse_y = 45;
     inventory_hover = 0;
     reads = submissions = artwork = marker_fill = marker_outline = labels = 0;
-    inventory_grid(bounds, x, y, 1, 0);
+    inventory_grid(bounds, x, y, 1, 0, 7);
     assert(!clipped);
 }
 int main(int argc, char** argv)
@@ -186,6 +192,10 @@ int main(int argc, char** argv)
     assert(reads == 1 && submissions == !refusal_first && artwork == 0 && marker_fill == 1 && marker_outline == 1);
     assert(inventory_hover == ITEM_HANDLE && labels == 1 && diagnostics == 1);
 
+    assert(!warning_lines);
+    strength=7;frame(368,49,true,true,true);assert(warning_lines==2);
+    strength=8;trained=false;frame(8,209,true,true,true);assert(warning_lines==4);
+    trained=true;frame(368,49,true,true,true);assert(warning_lines==4);
     frame(8, 209, false, false, false);
     assert(reads == 0 && submissions == 0 && artwork == 0 && marker_fill == 0 && marker_outline == 0);
     assert(inventory_hover == 0 && labels == 0 && diagnostics == 1);

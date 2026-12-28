@@ -20,9 +20,12 @@ static void town_route_feedback(void)
 static bool modern_town_route_start(void)
 {
     WmapRoute* route=&wmap_ui_routes[WMAP_ROUTE_TYPE_TOWN];
-    int64_t actor=player_get_local_pc_obj();
-    int64_t from=obj_field_int64_get(actor,OBJ_F_LOCATION);
     if(route->length<=0)return true;
+    int64_t actor=combat_input_actor();
+    if(!actor || combat_turn_based_is_active() || combat_critter_is_combat_mode_active(actor)){
+        town_route_feedback();return true;
+    }
+    int64_t from=obj_field_int64_get(actor,OBJ_F_LOCATION);
     for(int i=0;i<route->length;i++) {
         if(!anim_preview_route_segment(actor,from,route->waypoints[i].loc)) {
             town_route_feedback();return true;
@@ -40,6 +43,7 @@ static bool modern_town_route_start(void)
     town_travel_points=points;town_travel_count=route->length;town_travel_next=1;
     town_travel_actor=actor;town_travel_destination=points[0];
     town_travel_map=map_current_map();town_travel_idle_since=0;
+    combat_log_control(player_get_local_pc_obj(),actor,"town_route_start");
     sub_436D20(0x80000,0);wmap_ui_close();
     return true;
 }
@@ -48,8 +52,13 @@ void modern_map_route_tick(void)
 {
     if(!town_travel_actor)return;
     int64_t actor=town_travel_actor;
-    if(!obj_handle_is_valid(actor) || player_get_local_pc_obj()!=actor
-        || map_current_map()!=town_travel_map || combat_critter_is_combat_mode_active(actor)) {
+    if(!obj_handle_is_valid(actor) || map_current_map()!=town_travel_map
+        || combat_turn_based_is_active() || combat_critter_is_combat_mode_active(actor)) {
+        modern_map_route_cancel_tracking();return;
+    }
+    int64_t input=combat_input_actor();
+    if(input!=actor){
+        combat_log_control(actor,input,"town_route_control_changed");
         modern_map_route_cancel_tracking();return;
     }
     /* Let the current movement finish before feeding the next segment. This

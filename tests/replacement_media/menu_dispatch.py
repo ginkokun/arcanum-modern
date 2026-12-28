@@ -35,7 +35,7 @@ enum {SDL_EVENT_KEY_DOWN=10,SDL_EVENT_KEY_UP,SDL_KMOD_CTRL=1,SDL_KMOD_ALT=2,
 typedef struct {SDL_FRect rect;int action,x,y;} PadFocus;
 enum {SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT=1,TIG_BUTTON_STATE_PRESSED=3,TIG_BUTTON_STATE_RELEASED,MM_WINDOW_OPTIONS};
 static bool hud,journal,click_captured,pad_cursor_mode;
-static int tactical_pressed_actor,pressed_action=-1,pending_action=-1,pad_focus_count=1,pad_focus_index,pad_draw_context;
+static int tactical_pressed_actor,pressed_action=-1,pressed_button,pending_action=-1,pad_focus_count=1,pad_focus_index,pad_draw_context;
 static int maintained_pressed_id,maintained_page,maintained_count,maintained_ids[20],maintained_pressed_actor,maintained_actor;
 static int options_tab=-1, target, cyclic, changes[3], refresh_art, refresh_portraits, graphics_keyboard_focus;
 enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646,VISUAL_SLIDES_ACTION=647,VISUAL_WORLD_MAP_ACTION=648};
@@ -53,6 +53,7 @@ static bool modern_visual_maps_set(bool active){detailed=active;return true;}
 static struct { int deadline; } modern_graphics;
 static float mouse_x,mouse_y,canvas_w=100,canvas_h=100;
 static PadFocus pad_focus_nodes[1];
+static bool portrait_target_press(int button,int action){(void)action;return button==SDL_BUTTON_LEFT;}
 static int hit(float x,float y){return x>=0 && y>=0 ? target : -1;}
 static bool inside(SDL_FRect r,float x,float y){(void)r;(void)x;(void)y;return false;}
 static int combat_input_actor(void){return 1;}

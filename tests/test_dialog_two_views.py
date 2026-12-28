@@ -12,6 +12,7 @@ from dialog_archive_fixture import archive_source, write_inputs
 root = Path(__file__).resolve().parents[1]
 src = root / 'source/src'
 game = (src / 'game/dialog.c').read_text()
+dialog_types = (src / 'game/dialog_internal.h').read_text()
 ui = (src / 'ui/dialog_ui.c').read_text()
 
 
@@ -121,8 +122,15 @@ static char* SDL_UCS4ToUTF8(Uint32 value,char* output)
 }
 static bool modern_ui_decode_legacy_resource_text(TigTextEncoding,const char*,char*,size_t);
 
-''' + (src/'ui/modern_encoding.h').read_text().replace('#include <SDL3/SDL.h>', '') + '\n' + function((src/'ui/modern_ui.c').read_text(), 'modern_ui_decode_legacy_resource_text') + '\n' + game[game.index('typedef struct DialogFileEntry'):game.index('static void dialog_state_init')] + r'''
+''' + (src/'ui/modern_encoding.h').read_text().replace('#include <SDL3/SDL.h>', '') + '\n' + function((src/'ui/modern_ui.c').read_text(), 'modern_ui_decode_legacy_resource_text') + '\n' + dialog_types[dialog_types.index('typedef struct DialogFileEntry'):dialog_types.index('int dialog_entry_compare')] + r'''
 static DialogFile file, *dialog_files=&file;
+static char dialog_file_tmp_str[5120];
+static size_t dialog_file_tmp_str_size;
+static size_t campaign_prepare_dialog(TigFile* stream,const char* path,char* buffer,size_t capacity)
+{
+    (void)stream; (void)path; (void)buffer; (void)capacity;
+    return 0;
+}
 static void use_codec(void)
 {
     char out[8];

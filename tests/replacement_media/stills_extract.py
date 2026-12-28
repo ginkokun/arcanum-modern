@@ -25,6 +25,9 @@ blocks.append(function("modern_credits.inc", "credit_load_page_image"))
 blocks.append(function("modern_ui.c", "rgba_texture"))
 blocks.append(function("modern_map_cache.inc", "map_overlay_texture"))
 blocks.append((root / "modern_world_map.inc").read_text())
+# Keep the real tile bounds and diagnostics used by the extracted draw path.
+for name in ("modern_world_map_log", "wmap_world_tiles_log", "wmap_visible_tile_end"):
+    blocks.append(function("wmap_ui.c", name))
 # Terrain and continent marks; the rest of the travel map needs game art.
 overview = r"    if \(modern_map_render_pass == 2\) \{.*?^    \}\n"
 blocks.append(function("wmap_ui.c", "wmap_world_refresh_rect", overview) + "}")

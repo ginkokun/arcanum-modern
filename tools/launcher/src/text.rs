@@ -1,4 +1,4 @@
-use crate::{Phase, View};
+use crate::{PackUpdate, Phase, View};
 use std::collections::HashMap;
 use std::sync::RwLock;
 
@@ -217,8 +217,29 @@ fn spanish(en: &str) -> &str {
 
 pub fn status_text(v: &View, language: &str) -> String {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
+    if let Some(update) = &v.pack_update {
+        return match update {
+            PackUpdate::Checking => tr("Vérification des langues…", "Checking languages…"),
+            PackUpdate::Downloading(pack) => format!(
+                "{pack} · {}",
+                tr("Téléchargement de la langue…", "Downloading language…")
+            ),
+            PackUpdate::Installing(pack) => format!(
+                "{} · {pack} · {}",
+                tr("Langue du jeu", "Game language"),
+                tr("Installation de la mise à jour…", "Installing the update…")
+            ),
+            PackUpdate::Failed(pack) => format!(
+                "{} · {pack} · {}",
+                tr("Langue du jeu", "Game language"),
+                tr("Échec", "Failed")
+            ),
+        };
+    }
     match v.phase {
-        Phase::CheckingPacks => tr("Vérification des langues…", "Checking languages…"),
+        Phase::Updated | Phase::Current if !v.ready => {
+            tr("Vérification du jeu", "Checking game files")
+        }
         Phase::Probing => tr(
             "Vérification de l'UAP et des Hotfixes…",
             "Checking UAP and Hotfixes…",
@@ -236,9 +257,11 @@ pub fn status_text(v: &View, language: &str) -> String {
         ),
         Phase::Checking => tr("Recherche de mises à jour…", "Checking for updates…"),
         Phase::Verifying => tr("Vérification des fichiers…", "Verifying downloaded files…"),
-        Phase::Installing => tr("Installation de la mise à jour…", "Installing the update…"),
+        Phase::Installing | Phase::RestartPending => {
+            tr("Installation de la mise à jour…", "Installing the update…")
+        }
         Phase::Current => tr("Votre jeu est à jour.", "Your game is up to date."),
-        Phase::Updated | Phase::RestartPending => tr(
+        Phase::Updated => tr(
             "Mise à jour installée. Bon voyage !",
             "Update installed. Enjoy your journey!",
         ),

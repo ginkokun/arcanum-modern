@@ -93,6 +93,8 @@ static bool modern_media_movies_enabled(void){return true;}
 static bool modern_media_slides_enabled(void){return true;}
 static bool modern_media_world_map_enabled(void){return true;}
 static bool modern_visual_maps_enabled(void){return true;}
+enum {SCROLL_EDGE_SPEED_MIN=50,SCROLL_EDGE_SPEED_MAX=200};
+static int scroll_edge_speed_get(void){return 100;}
 static const char* tr(const char* fr,const char* en){
     if(long_locale) {
         if(strcmp(en,"Turn off enhancements without losing your choices.")==0)return "Desactiva las mejoras sin perder las preferencias que habías seleccionado.";
@@ -233,10 +235,10 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     }
     status_present=true;improved=true;modern_graphics.deadline=0;
     simulate_draw();
-    assert(find(410)&&find(412)&&find(414)&&find(426)&&find(474)&&find(429)&&find(428)&&find(405));
+    assert(find(410)&&find(412)&&find(414)&&find(426)&&find(474)&&find(EDGE_SCROLL_LESS_ACTION)&&find(EDGE_SCROLL_MORE_ACTION)&&find(429)&&find(428)&&find(405));
     assert(!find(644)&&!find(446)&&!find(458));
     assert(find(410)->rect.y<find(412)->rect.y && find(412)->rect.y<find(414)->rect.y && find(414)->rect.y<find(426)->rect.y);
-    assert(find(426)->rect.y<find(474)->rect.y && find(474)->rect.y<find(429)->rect.y);
+    assert(find(426)->rect.y<find(474)->rect.y && find(474)->rect.y<find(EDGE_SCROLL_LESS_ACTION)->rect.y && find(EDGE_SCROLL_LESS_ACTION)->rect.y<find(429)->rect.y);
     assert(!find(419)->enabled&&find(420)->enabled);
     check_pad_reachable();
     click(420);assert(graphics_page==1);
@@ -247,7 +249,7 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
     assert(find(459));
 #endif
-    assert(!find(410)&&!find(426)&&!find(429)&&!find(428));
+    assert(!find(410)&&!find(426)&&!find(EDGE_SCROLL_LESS_ACTION)&&!find(429)&&!find(428));
     int rows[]={644,449,458,425,459,647,648,646};float last=-1;
     for(unsigned i=0;i<SDL_arraysize(rows);i++){Button* b=find(rows[i]);if(b){assert(b->rect.y>last);last=b->rect.y;if(b->rect.y+b->rect.h>outer_y+758)fprintf(stderr,"row %d bottom %.1f limit %.1f\n",rows[i],b->rect.y+b->rect.h,outer_y+758);assert(b->rect.y+b->rect.h<=outer_y+758);}}
     assert(find(446)->rect.y==outer_y+758 && find(405)->rect.y==outer_y+758);

@@ -295,8 +295,9 @@ static void check_native_map_note(void)
     wmap_ui_open();panels_tick();modern_map_action(1);capture_frame(NULL);
     assert(map_camera_local);
     int nx=-1,ny=-1;
-    for(int y=0;y<map_local.height && nx<0;y+=8)for(int x=0;x<map_local.width;x+=8)
-        if(modern_map_local_note(x,y,4)){nx=x;ny=y;break;}
+    ModernMapMarker places[240];int place_count=modern_map_travel_markers(places,SDL_arraysize(places));
+    for(int i=0;i<place_count && nx<0;i++)
+        if(places[i].selectable && modern_map_local_note(places[i].x,places[i].y)){nx=places[i].x;ny=places[i].y;}
     assert(nx>=0);
     int route_count=map_local.count;
     const int scales[]={100,150};
@@ -309,10 +310,10 @@ static void check_native_map_note(void)
         float py=map_destination.y+(ny-map_camera.y)*map_camera.scale;
         SDL_WarpMouseInWindow(window,px*width/canvas_w,py*height/canvas_h);
         char name[64];snprintf(name,sizeof(name),"native-map-note-%d",scales[i]);capture_frame(name);
-        assert(modern_map_local_note(nx,ny,(int)ceilf(10/map_camera.scale)));
+        int hover_x,hover_y;assert(map_place_hover(&hover_x,&hover_y) && modern_map_local_note(hover_x,hover_y));
         assert(map_local.count==route_count);
         /* Same typography and clamping as native notes, at both screen edges. */
-        const char* label=game_text(modern_map_local_note(nx,ny,10));
+        const char* label=game_text(modern_map_local_note(nx,ny));
         draw_map_note_hint(label,(SDL_FRect){canvas_w-4,canvas_h-4,16,16});
         SDL_Surface* surface=SDL_RenderReadPixels(renderer,NULL);assert(surface);
         char path[4096];snprintf(path,sizeof(path),"%s/native-map-note-edge-%d.png",capture_dir,scales[i]);
@@ -425,7 +426,8 @@ int main(int argc,char** argv)
     _set_error_mode(_OUT_TO_STDERR);
 #endif
     puts("Starting isolated typography capture");
-    if(SDL_getenv("ARCANUM_CHECK_GAMEPAD"))SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,"0x1209/0xa11c");
+    if(SDL_getenv("ARCANUM_CHECK_GAMEPAD") || SDL_getenv("ARCANUM_CHECK_TUTORIAL_GAMEPAD"))
+        SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT,"0x1209/0xa11c");
     const char* check_video=SDL_getenv("ARCANUM_CHECK_GAMEPAD")?
         (!strcmp(SDL_GetPlatform(),"Windows")?"windows":"x11"):"dummy";
     if(SDL_getenv("ARCANUM_CHECK_GAMEPAD_HEADLESS")) {

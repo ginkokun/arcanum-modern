@@ -117,6 +117,19 @@ void combat_log_engagement(int64_t actor, int64_t target, const char* outcome)
     combat_diagnostic_event("engagement", &click, outcome, NULL, NULL);
 }
 
+/* A player click on a wall, door, container or scenery resolved to an attack. */
+void combat_log_object_attack(int64_t actor, int64_t target, bool combat_mode,
+    bool alt_modifier, bool left_alt, bool right_alt)
+{
+    CombatContext click = {0};
+    click.attacker_obj = actor;
+    click.target_obj = target;
+    char detail[96];
+    snprintf(detail, sizeof(detail), "combat_mode=%d alt_modifier=%d left_alt=%d right_alt=%d",
+        combat_mode, alt_modifier, left_alt, right_alt);
+    combat_diagnostic_event("object_attack", &click, detail, NULL, NULL);
+}
+
 static void combat_dmg_impl(CombatContext* combat);
 
 void combat_dmg(CombatContext* combat)

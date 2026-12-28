@@ -1,17 +1,18 @@
-/* Inspection is independent of attack eligibility and whose turn it is. Never
-   execute examine scripts from this polling path or change the attack target. */
+/* Inspection works for anyone, whoever's turn it is, but an opponent an attack
+   click would hit comes first. Never execute examine scripts from this polling
+   path or change the attack target. */
 static const ModernDetails* modern_combat_hover_details(int64_t viewer)
 {
     static ModernDetails details;
     static int64_t previous_object,previous_viewer;
     static Uint64 refreshed;
     TigMouseState mouse;
-    TargetDescriptor target;
+    /* An opponent pointed at in the initiative bar is the subject, not the world behind it. */
+    TargetDescriptor target={.obj=modern_portrait_target(),.is_loc=false};
     if(modern_details_capture || map_is_clearing_objects()
         || intgame_mode_get()==INTGAME_MODE_DIALOG
-        || tig_mouse_get_state(&mouse)!=TIG_OK || !sub_5518C0(mouse.x,mouse.y)
-        || !target_pick_at_screen_xy_ex(mouse.x,mouse.y,&target,
-            TGT_OBJECT | TGT_OBJ_NO_T_WALL,intgame_fullscreen)
+        || (!target.obj && (tig_mouse_get_state(&mouse)!=TIG_OK || !sub_5518C0(mouse.x,mouse.y)
+            || !intgame_combat_pick(mouse.x,mouse.y,&target,TGT_OBJECT | TGT_OBJ_NO_T_WALL)))
         || target.is_loc || !target.obj || !obj_handle_is_valid(target.obj)) {
         previous_object=OBJ_HANDLE_NULL;
         return NULL;

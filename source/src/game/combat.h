@@ -101,6 +101,7 @@ void combat_party_engage(int64_t source_obj, int64_t target_obj);
 void combat_log_control(int64_t previous, int64_t actor, const char* reason);
 void combat_log_movement(int64_t actor, int steps, bool instant);
 void combat_log_engagement(int64_t actor, int64_t target, const char* outcome);
+void combat_log_object_attack(int64_t actor, int64_t target, bool combat_mode, bool alt_modifier, bool left_alt, bool right_alt);
 bool combat_attacks_party(int64_t target, int64_t actor);
 bool combat_player_controls(int64_t obj);
 bool combat_companion_ai_get(void);

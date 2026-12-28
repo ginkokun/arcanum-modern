@@ -23,6 +23,8 @@ enum { HERO=1, ALLY, FIRST, SECOND, THIRD, BYSTANDER, HIDDEN, DEAD };
 static ObjectNode nodes[DEAD];
 static bool turn_based=true, armed=true, active[DEAD+1], attacking[DEAD+1];
 static int64_t pad_target, pad_target_id;
+static int tactical_count=13,tactical_page;
+static int64_t tactical_order_actor(int i){return i==12?SECOND:i==2?FIRST:0;}
 static bool pad_cursor_mode=true, pad_target_stick_blocked, tactical_has_preview=true;
 static int tactical_preview_time=100, early, skipped, count, index_in_cycle;
 #define combat_input_actor() HERO
@@ -56,9 +58,9 @@ int main(void) {
     assert(!pad_cursor_mode && pad_target_stick_blocked && !tactical_has_preview && !tactical_preview_time);
     active[SECOND]=true;
     pad_cycle_target();
-    assert(pad_target==SECOND && early==2 && count==3 && index_in_cycle==1);
+    assert(tactical_page==1 && pad_target==SECOND && early==2 && count==3 && index_in_cycle==1);
     pad_cycle_target(); assert(pad_target==THIRD);
-    pad_cycle_target(); assert(pad_target==FIRST);
+    pad_cycle_target(); assert(pad_target==FIRST && tactical_page==0);
     turn_based=false;
     pad_cycle_target(); assert(pad_target==SECOND && count==1);
     armed=false;

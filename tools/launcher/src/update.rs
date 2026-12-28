@@ -76,6 +76,18 @@ fn package_for(packages: Vec<Package>, target: &str, sums: &[u8]) -> Result<Pack
     Ok(package)
 }
 
+/// The digest of the package manifest that a local copy of the release index
+/// pins for this system.
+pub fn pinned_manifest(index: &[u8], sums: &[u8], wanted: &str) -> Result<String> {
+    let index = verified_index(index, crate::source::INDEX, sums)?;
+    ensure!(
+        version(&index.tag) == version(wanted),
+        "incompatible update index"
+    );
+    let package = package_for(index.packages, TARGET, sums)?;
+    Ok(package.manifest_sha256.to_ascii_lowercase())
+}
+
 pub fn version(tag: &str) -> Option<[u64; 3]> {
     if tag.len() > 64 {
         return None;
@@ -474,6 +486,10 @@ impl App {
         if let Some(installed) = installed_version(&self.root) {
             self.set(|v| v.installed = installed.clone());
             if self.resume.as_ref() == Some(&installed) {
+                self.set(|v| {
+                    v.phase = Phase::Updated;
+                    v.percent = 100;
+                });
                 // Refresh links and the pack catalogue without rechecking the game.
                 if let Err(e) = self.resolve_source() {
                     self.record(e);
@@ -481,10 +497,6 @@ impl App {
                 self.log(format!(
                     "restart resumed version={installed} build={BUILD_VERSION}"
                 ));
-                self.set(|v| {
-                    v.phase = Phase::Updated;
-                    v.percent = 100;
-                });
                 return;
             }
         }

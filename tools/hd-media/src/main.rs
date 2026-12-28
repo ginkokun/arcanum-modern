@@ -6,6 +6,8 @@
 mod catalogue;
 mod folder;
 mod manifest;
+#[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
+mod part;
 mod platform;
 mod source;
 mod store;

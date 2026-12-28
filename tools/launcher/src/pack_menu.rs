@@ -493,6 +493,9 @@ impl App {
             page.confirm = false;
             page.picker_open = choice.is_none();
             page.picker_pending = choice.is_some();
+            if choice.is_some() {
+                v.pack_update = None;
+            }
             if choice.is_none() {
                 page.picker_choices.clear();
             }

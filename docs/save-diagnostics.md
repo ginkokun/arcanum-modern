@@ -36,8 +36,13 @@ descriptions or serialized character data. Timing has one-second resolution.
 | --- | --- |
 | `autosave_request` | Trigger: `before_combat`, `before_map_change` or `after_combat_deferred`. This does not mean a save succeeded. The deferred request waits for a safe state and can be cancelled by load/reset. |
 | `autosave_skipped` | The controller rejected the request because gameplay was in an unsafe state. No write was attempted. |
+| `autosave_deferred` | An active sector reference postponed the write until a safe tick. |
 | `autosave_begin` | Starts creation of the next rotating automatic slot. |
+| `save_retry` | A write failed. The detail identifies the step being retried once. |
+| `save_io_error` | Ledger or publication failure before a retry or recovery attempt. |
+| `save_copy` | A complete manual or quick save was published under the displayed `SlotRxxx` ID. |
 | `save_begin` | Enters the engine save operation. `MdrnAuto` is the autosave staging name, not the final slot. |
+| `script_sector_release` | An empty script search released its sector references. Logged once per process during normal play. |
 | `sector_error` | Gives the map, sector identifier and reference count, or a sector write failure. |
 | `save_failure` | Engine save failed. Read `phase` and preceding sector errors. |
 | `save_success` | Engine save was published. For autosaves, this is still the intermediate staging save. |
@@ -47,9 +52,9 @@ descriptions or serialized character data. Timing has one-second resolution.
 `phase` identifies the latest save step: eligibility, retained-sector retry,
 staging allocation, current directory, data open/version write, an engine module
 name, data close, extra save callback, world updates/progression/sectors, metadata,
-archive creation or final publication. It is diagnostic context, not an OS error
-code. A module phase also covers its following sentinel write. The combined
-world-updates/progression phase does not identify which sub-operation failed.
+archive creation, publication or recovery copy. A module phase also covers its
+following sentinel write. A successful recovery logs the new slot ID in
+`save_success`. The original slot ID remains in `save_begin`.
 
 `sector_failed=1` is a retained failure flag, not evidence of permanent corruption.
 A later save retries dirty sectors and clears it only after successful recovery.

@@ -31,7 +31,7 @@ player installation. The existing per-platform CI jobs remain independent.
 | bench | `BENCH_DIR` (build/bench, ARC_BENCH=ON): check-classic-ref, check-bench-trace and first_party/tig/check-bench-x11 |
 | worlded | `WORLDED_DIR` (build/worlded): WorldED with GUI and BUILD_TESTING enabled. Use its build directory containing the CLI and Qt test executables and arc-hd.py (HD case on Unix). |
 | package | `LINUX_ZIP` (dist/ArcanumModern-linux-x64.zip) with `LAUNCHER_TESTS` (build/launcher/launcher-tests-linux) and matching `LINUX_SOURCES_ZIP` (dist/ArcanumModern-dependency-sources-linux-x64.zip); `WINDOWS_ZIP` (dist/ArcanumModern-windows-x64.zip): portable package without game data, not the installer |
-| rust | Local Cargo and the locked workspace; optional real installation and download inputs unset |
+| rust | Local Cargo and the locked workspace; optional real installation and download inputs unset. The first-installation check also needs Go, Linux and the pinned old revisions, which it fetches from `origin` when they are missing |
 
 `ctest --test-dir build/ctest -V -R '^linux_launcher_archive$'` runs both Rust
 archive checks against the existing trusted Linux ZIP, not a local launcher.
@@ -62,8 +62,8 @@ end
 The first and last commands are `load` and `end`; at least one still is
 required. Each still lasts 1–30 seconds (60 seconds total); pan coordinates
 are signed offsets from the first gameplay sample, confined to ±200 pixels
-per axis. Pan uses the existing arrow scroll function with unchanged rates
-and camera bounds, and refuses overshoot or a step left unfinished after
+per axis. Pan uses the original fixed arrow steps, not the even panning of the game,
+with unchanged rates and camera bounds, and refuses overshoot or a step left unfinished after
 five seconds. The overall engine budget is 120 seconds; the supervising
 driver must also enforce its external process deadline for blocking engine
 operations. The mode requires only the internal launcher flag, the

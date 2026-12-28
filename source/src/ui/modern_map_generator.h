@@ -13,6 +13,8 @@ void modern_maps_cleanup(void);
 bool modern_maps_ready(void);
 bool modern_maps_cached_ready(void);
 SDL_Process* modern_maps_start(const char* executable);
+SDL_Process* modern_map_start_local(const char* executable, const char* module, int town_id);
+int modern_map_generate_local(const char* game_root, const char* module, const char* town);
 void modern_maps_progress(ModernMapProgress* progress);
 int modern_maps_generate(const char* game, int tile_limit, int town_id);
 

@@ -11,7 +11,7 @@ code=r'''
 #include <string.h>
 #include <stdio.h>
 enum {SDL_EVENT_KEY_DOWN,SDL_EVENT_KEY_UP,SDL_EVENT_TEXT_INPUT,SDL_EVENT_MOUSE_BUTTON_DOWN};
-enum {SDL_SCANCODE_1=30,SDL_SCANCODE_0=39,SDL_SCANCODE_ESCAPE=41,SDL_SCANCODE_RETURN,SDL_SCANCODE_BACKSPACE};
+enum {SDL_SCANCODE_1=30,SDL_SCANCODE_0=39,SDL_SCANCODE_ESCAPE=41,SDL_SCANCODE_RETURN,SDL_SCANCODE_BACKSPACE,SDL_SCANCODE_TAB};
 #define HOTKEY_NONE 0
 typedef struct {int type;struct {int scancode;bool repeat;} key;struct {const char* text;} text;} SDL_Event;
 typedef struct {int type;} QuickBinding;
@@ -37,7 +37,9 @@ int main(void){
  SDL_Event click={.type=SDL_EVENT_MOUSE_BUTTON_DOWN};inventory_search_event(&click);assert(inventory_searching);
  action=-1;inventory_search_event(&click);assert(!inventory_searching);
  inventory_searching=true;key.key.scancode=SDL_SCANCODE_ESCAPE;assert(inventory_search_event(&key));assert(!inventory_searching);
- puts("PASS: hovered assignment, AZERTY text suppression, repeat/release, numeric search, backspace and click-outside focus");
+ inventory_searching=true;key.type=SDL_EVENT_KEY_DOWN;key.key.scancode=SDL_SCANCODE_TAB;
+ assert(!inventory_search_event(&key) && !inventory_searching && !strcmp(query,"potion"));
+ puts("PASS: Tab hand-over, hovered assignment, AZERTY text suppression, repeat/release, numeric search, backspace and click-outside focus");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-search-input-') as folder:

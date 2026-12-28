@@ -30,16 +30,17 @@ static SDL_Window *keyboard=&game, *mouse=&game;
 static SDL_Rect display={-1600,-200,1600,1033};
 static int top=-167, flags=SDL_WINDOW_FULLSCREEN, direction, records;
 static float gx=-800, gy=-200;
-static bool follow, combat;
+static bool follow, combat, slide;
 static TigMouseState last={400,3};
 static bool modern_combat_input_blocked(void){return combat;}
 static bool modern_follow_camera_active(void){return follow;}
+static bool modern_view_slide_blocks_edge(bool at_edge){return at_edge && slide;}
 static bool modern_gamepad_pointer_parked(void){return false;}
 static bool tig_get_active(void){return mouse==&game;}
 static void tig_mouse_get_state(TigMouseState* s){*s=last;}
 static int hrp_iso_window_width_get(void){return 800;}
 static int hrp_iso_window_height_get(void){return 500;}
-static void scroll_start(int d){direction=d;}
+static void scroll_start_edge(int d){direction=d;}
 static void scroll_stop(void){direction=-1;}
 static int tig_video_window_get(SDL_Window** w){*w=&game;return TIG_OK;}
 static int tig_video_renderer_get(SDL_Renderer** r){*r=&renderer;return TIG_OK;}
@@ -92,7 +93,10 @@ int main(void){
     last=(TigMouseState){400,499}; check(SCROLL_DIRECTION_DOWN);
     last=(TigMouseState){400,8}; check(-1);
     last.y=0; check(SCROLL_DIRECTION_UP);
-    puts("PASS: fullscreen top strip, corners, focus, camera guards and normal edges");
+    slide=true;
+    for(int i=0;i<4;i++){last=(TigMouseState[]){{0,250},{799,250},{400,0},{400,499}}[i]; check(-1);}
+    slide=false; last=(TigMouseState){400,0}; check(SCROLL_DIRECTION_UP);
+    puts("PASS: fullscreen top strip, corners, focus, camera guards, view slides and normal edges");
 }
 '''
 with tempfile.TemporaryDirectory() as directory:

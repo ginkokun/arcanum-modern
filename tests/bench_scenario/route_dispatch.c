@@ -371,7 +371,7 @@ static bool modern_follow_camera_active(void)
     NEVER();
     return false;
 }
-static void scroll_start(int dir)
+static void scroll_bench_start(int dir)
 {
     (void)dir;
     NEVER();

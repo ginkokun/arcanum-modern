@@ -12,7 +12,7 @@ numbers or migration ledger. They use existing quest state, script fields and
 a native object flag. Save-writing tests use marked disposable installations.
 Personal saves are excluded from the tests and Git.
 
-This compatibility contract covers these four corrections and their test fixtures.
+This compatibility contract covers these five corrections and their test fixtures.
 It does not cover every Renaissance feature. Custom portraits and advanced
 background effects retain the resource requirements described in
 [portraits](portraits.md) and [backgrounds](backgrounds.md).
@@ -25,6 +25,7 @@ background effects retain the resource requirements described in
 | Dialogue start overwrites script flags with counters | `SAT_DIALOG` assigns `hdr.counters` to `hdr.flags` before calling the dialogue handler. A regression executing the actual production case fails against the original code. | Copy flags from flags; retain the independent counter copy. Tests cover changed flags, changed counters, clearing flags, unchanged state, a non-player trigger and a missing callback. |
 | Script division performs addition | `SAT_DIVIDE` evaluates `value1 + value2`. The actual action case fails a 17/5 regression. Installed scripts use this instruction, including Arronax, a money safe, equipment timers and technical books. | Perform signed integer division. Preserve the zero-divisor no-op and handle `INT_MIN / -1` without a processor exception. Positive, negative, zero-divisor and overflow cases pass. The script inventory does not establish that every affected quest was played. |
 | One Tarant sewer arachnid lacks the mechanical flag | Native object reading identifies `maps/tarant sewers-01/g_dec5f747_1580_11d4_8f1d_00e02920220c.mob`, prototype 28343, flags `0x00002003`. Its prototype and neighbors include `OCF_MECHANICAL`. Both base and UAP fixtures show the defect. | At map postprocessing, restore only bit `0x20000000` for that exact module, prototype and GUID. Other flags are preserved. Tests load the actual sewer map, save/reload it, repair a CE save that already visited it, and round-trip the corrected save through pure CE, with and without UAP. |
+| Black Root's mayor never accepts that the guards are dead | Script 1018 adds one to global 1003; dialogue 1009 replies 10, 32, 479 and 499 require exactly 6. Five Tarant guards in `maps/arcanum1-024-fixed` carry it in their dying slot, but `g_066f5793_5858_4b8f_8224_93749c152914.mob` (prototype 17098) carries it in its examine slot, so hovering over or talking to that guard also counts. A save with all six dead held 125. Base and UAP data agree. | At map postprocessing, move script 1018 from that guard's examine slot to its empty dying slot. For saves whose count is already wrong, those replies drop the counter test and instead require every loaded critter carrying script 1018 to be dead or destroyed; their other conditions are unchanged. `tests/test_blackroot_guards.py` covers both. |
 
 The reward guard deliberately does not reject every payment after completion:
 line 35 completes the quest before the legitimate 3,000-gold branch. Modified

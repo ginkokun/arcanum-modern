@@ -5,7 +5,23 @@
 #define LATIN_COUNT 352
 #define CYRILLIC_FIRST 0x0400
 #define CYRILLIC_COUNT 0x92
-#define GLYPH_COUNT (LATIN_COUNT + CYRILLIC_COUNT + 1)
+/* Private glyphs exist only in the display copy of controller prompts.
+ * They occupy normal character cells for clipping, wrapping and ellipses. */
+enum PadMark {
+    PAD_SOUTH, PAD_EAST, PAD_WEST, PAD_NORTH, PAD_LB, PAD_RB, PAD_LT, PAD_RT,
+    PAD_L3, PAD_R3, PAD_MENU, PAD_VIEW, PAD_LS, PAD_RS, PAD_CROSS,
+    PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_STEAM, PAD_DECK_X, PAD_MARK_COUNT
+};
+
+#define PAD_MARK_FIRST 0xe000
+#define TEXT_GLYPHS (LATIN_COUNT + CYRILLIC_COUNT + 1)
+#define GLYPH_COUNT (TEXT_GLYPHS + PAD_MARK_COUNT)
+
+static inline float pad_mark_aspect(int mark)
+{
+    if (mark == PAD_LB || mark == PAD_RB || mark == PAD_STEAM) return 1.5f;
+    return 1.0f;
+}
 
 /* Compact atlas order shared by font packing, measurement and drawing. */
 static int glyph_index(int c)
@@ -13,7 +29,9 @@ static int glyph_index(int c)
     if (c >= GLYPH_FIRST && c < GLYPH_FIRST + LATIN_COUNT) return c - GLYPH_FIRST;
     if (c >= CYRILLIC_FIRST && c < CYRILLIC_FIRST + CYRILLIC_COUNT)
         return LATIN_COUNT + c - CYRILLIC_FIRST;
-    if (c == 0x2116) return GLYPH_COUNT - 1; // Numero sign
+    if (c == 0x2116) return TEXT_GLYPHS - 1; // Numero sign
+    if (c >= PAD_MARK_FIRST && c < PAD_MARK_FIRST + PAD_MARK_COUNT)
+        return TEXT_GLYPHS + c - PAD_MARK_FIRST;
     return -1;
 }
 

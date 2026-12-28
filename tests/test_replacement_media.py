@@ -166,6 +166,11 @@ int main(int argc,char** argv)
 
 def pad_test(tmp):
     source = (SRC / "ui/modern_gamepad_ui.inc").read_text()
+    menu = (SRC / "ui/modern_ui.c").read_text()
+    options_actions = re.search(
+        r'^enum\s*\{\s*OPTIONS_BACK_WIDTH\b[^{}]*\};', menu, re.M
+    ).group()
+
     functions = '\n'.join(re.search(
         rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
         source, re.M | re.S,
@@ -203,7 +208,7 @@ static void panel_mouse_queue(int a,int x,int y,int event){(void)a;(void)x;(void
 static void menu_hover_sound(int a){(void)a;}
 static void modern_pad_menu_pulse(int* g){(void)g;}
 static void sheet_select_detail(int a,int b){(void)a;(void)b;}
-''' + functions + r'''
+''' + '\n' + options_actions + '\n' + functions + r'''
 static void check(int action,int dx,int dy,int tab,bool active,bool available,int requested,int focus)
 {
     pad_focus_nodes[0].action=action;
@@ -223,6 +228,11 @@ int main(void)
     check(425,1,0,-1,false,true,-1,1);
     check(429,1,0,-1,true,true,429,0);
     check(426,1,0,-1,true,true,427,0);
+    check(EDGE_SCROLL_MORE_ACTION,-1,0,-1,true,true,EDGE_SCROLL_LESS_ACTION,0);
+    check(EDGE_SCROLL_LESS_ACTION,1,0,-1,true,true,EDGE_SCROLL_MORE_ACTION,0);
+    check(EDGE_SCROLL_MORE_ACTION,1,0,-1,true,false,-1,0);
+    check(EDGE_SCROLL_MORE_ACTION,1,0,0,true,true,-1,1);
+
     check(424,1,0,-1,true,true,-1,1);
     /* Separate full-width rows: no lateral detour from a toggle. */
     check(459,1,0,-1,true,true,-1,0);
@@ -299,6 +309,8 @@ typedef struct {
     int count;
 } ModernGraphics;
 enum { OPTIONS_BACK_WIDTH=144, GRAPHICS_PREVIOUS_PAGE_ACTION=419, GRAPHICS_NEXT_PAGE_ACTION=420, VISUAL_MASTER_ACTION=644, VISUAL_WORLD_HD_ACTION=645, VISUAL_MAPS_ACTION=646, VISUAL_WORLD_ORIGINAL_ACTION=449, VISUAL_SLIDES_ACTION=647, VISUAL_WORLD_MAP_ACTION=648 };
+enum { EDGE_SCROLL_LESS_ACTION=700, EDGE_SCROLL_MORE_ACTION=701, SCROLL_EDGE_SPEED_MIN=50, SCROLL_EDGE_SPEED_MAX=200 };
+static int scroll_edge_speed_get(void){return 100;}
 static ModernGraphics modern_graphics={.selected={1,1280,800},.count=2};
 static char graphics_map_status[160];
 static int text_scale=150,button_scale=150,graphics_page;
@@ -377,6 +389,13 @@ static void option_choice(float x,float y,float width,const char* label,const ch
     (void)value;
     option_button((SDL_FRect){x+width/2,y,36,38},l,label,false,left&&enabled);
     option_button((SDL_FRect){x+width-36,y,36,38},r,label,false,right&&enabled);
+}
+static float option_label_width(float w){return fminf(300,w*.45f);}
+#define rule(...) ((void)0)
+static void option_stepper(float x,float y,float width,const char* value,int l,int r,bool left,bool right,bool enabled)
+{
+    option_button((SDL_FRect){x+width/2,y,36,38},l,value,false,left&&enabled);
+    option_button((SDL_FRect){x+width-36,y,36,38},r,value,false,right&&enabled);
 }
 ''' + paragraph + r'''
 static int text_paragraph(int font,float height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool center)
@@ -724,7 +743,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     keys = [line.split("\t")[0] for line in catalogue.read_text(encoding="utf-8").splitlines()]
     for key in ("Character portraits", "Item icons", "Videos", "Improved graphics", "Visual enhancements",
                 "World textures", "Original (selected)", "HD (selected)", "HD (saved)", "Detailed local maps",
-                "Story slides", "World map",
+                "Story slides", "World map", "Edge scroll speed",
                 "Using original textures while Improved graphics is off."):
         assert keys.count(key) == 1, key
 

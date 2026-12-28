@@ -102,7 +102,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     if (!actor && type != TIG_ART_TYPE_ROOF && type != TIG_ART_TYPE_SCENERY)
         return false;
     if (type == TIG_ART_TYPE_ROOF && tig_art_id_flags_get(b->art_id)) return false;
-    int d = tig_art_id_rotation_get(b->art_id), f = tig_art_id_frame_get(b->art_id);
+    int d = tig_art_id_rotation_get(b->art_id), f = art_frame_bound(tig_art_id_frame_get(b->art_id), e->hdr.num_frames);
     int p = tig_art_id_palette_get(b->art_id);
     if (!e->hdr.palette_tbl[p]) p = 0;
     TigPalette *palette = e->hdr.palette_tbl[p];

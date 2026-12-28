@@ -1,4 +1,5 @@
-/* One immediate, broad camera advance when the moving actor reaches an edge. */
+/* One immediate, broad camera advance when an actor steered with the gamepad
+ * stick reaches an edge. Any other movement leaves the view to the player. */
 static void free_camera_log(const char* event,int64_t actor, int64_t dx, int64_t dy, int width, int height,
     int64_t step_x, int64_t step_y,int frames,int duration)
 {
@@ -37,8 +38,9 @@ static void free_camera_log(const char* event,int64_t actor, int64_t dx, int64_t
 
 static bool free_camera_eligible(int64_t actor)
 {
-    return !follow_camera && actor && obj_handle_is_valid(actor) && actor==follow_control_actor()
-        && world_zoom_allowed() && !menu_suspended && !slide_ui_is_active() && !tactical_active();
+    return !follow_camera && actor && obj_handle_is_valid(actor) && actor == follow_control_actor()
+        && world_zoom_allowed() && !menu_suspended && !slide_ui_is_active() && !tactical_active()
+        && !view_sliding && follow_walk_steered_by_stick(actor);
 }
 
 void modern_free_camera_keep_visible(int64_t actor)

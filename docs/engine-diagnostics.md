@@ -63,3 +63,44 @@ raw object/critter/NPC/spell flags. Danger values are 0 none, 1 combat focus,
 flags/handles used by the native danger query; it does not select a new target.
 `CE_SPELL` lists active runtime slots, definition IDs, action, flags, caster and
 target handles. It distinguishes an active definition from an orphaned flag.
+
+## Rendering diagnostics
+
+`ArcanumModern/light-sectors.log` records `stale_entries` when a light being
+freed was still listed in sectors other than its own, with the runtime light
+handle and the number of entries removed. These entries were the source of
+use-after-free crashes after teleports. `off_map_anchor` means the light grid
+started from a screen corner outside the map, typically when zoomed out near a
+map edge; it is limited to one record per second. The log holds at most 20
+records per second.
+
+`ArcanumModern/art-blit.log` records `stretch_clamped` when a zoomed, clipped
+sprite blit had to drop destination pixels to stay inside its source frame. It
+gives the art ID, requested and kept span, and the scale ratios in thousandths,
+at most once per second. Occasional records during zoom are expected.
+
+Both logs contain no names or positions and rotate at 1 MiB to a `.previous.log`
+segment. `tests/test_light_sector_lists.py` and `tests/test_art_stretch_bounds.py`
+check the records, rate limits and rotation.
+
+## World map diagnostics
+
+`ArcanumModern/world-map.log` records `tiles` when the world map view size or
+its drawn tile range changes, with `covered=0` if the range stops short of the
+view's edge inside the map (seen as a black band while scrolling). `labels`
+summarizes travel-label placement at the current zoom: visible, placed, moved to
+another row, put on the marker's other side, and hidden for lack of space. Both
+are recorded on change at most once per second, the log holds at most 20
+records per second, contains no names or positions, and rotates at 1 MiB.
+`tests/test_world_map_tile_columns.py` and `tests/test_world_map_label_offsets.py`
+check the records and limits.
+
+## Campaign repair diagnostics
+
+`ArcanumModern/campaign-repairs.log` records `guard_script_moved` when map
+loading moves the Black Root guard's death-counter script out of its examine
+slot, and `blackroot_guards` each time the mayor's "all the guards are dead"
+reply is evaluated: reply line, the native counter, dead and total scripted
+guards, and whether the reply is offered. It holds at most 20 records per
+second, no names or positions, and rotates at 1 MiB. See
+[campaign compatibility](campaign-compatibility.md).
