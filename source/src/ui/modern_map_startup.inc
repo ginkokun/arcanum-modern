@@ -330,7 +330,7 @@ static float hd_draw_offer(HdDialog* d, float x, float y, float w)
     y = hd_button(d, y, HD_SKIP, tr("Passer et ne plus demander", "Skip and don’t ask again"), true);
     if (gamepad.active && gamepad.device) {
         SDL_snprintf(text, sizeof(text), tr("Croix : choisir, changer la taille  ·  %s : valider  ·  %s : jouer", "D-pad: choose, change size  ·  %s: select  ·  %s: play"),
-            modern_pad_button_name(&gamepad, modern_pad_confirm(&gamepad)), modern_pad_button_name(&gamepad, modern_pad_back(&gamepad)));
+            pad_button_text(modern_pad_confirm(&gamepad)), pad_button_text(modern_pad_back(&gamepad)));
         y = hd_text(x, y + 2, w, 0, text_line_height(), text, MUTED) + 8;
     }
     return y;

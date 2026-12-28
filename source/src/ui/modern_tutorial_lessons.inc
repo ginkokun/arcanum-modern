@@ -432,10 +432,15 @@ static void tutorial_draw_lesson(void)
     }
     float width=fminf(tutorial_gamepad && journal?1240:1050,canvas_w-32);
     char hint[768];int binding=target>=0?key_for_action(target):-1;
-    if(tutorial_gamepad)tutorial_pad_prompt(hint,sizeof(hint),line);
+    if(tutorial_gamepad)pad_format_prompt(hint,sizeof(hint),line);
     else if(binding>=0)snprintf(hint,sizeof(hint),"%s  [%s]",line,key_name(binding));
     else SDL_strlcpy(hint,line,sizeof(hint));
     const char* skip_label=tutorial_gamepad?tr("Passer [View]","Skip [View]"):tr("Passer","Skip");
+    char skip_icons[128];
+    if(tutorial_gamepad) {
+        pad_format_prompt(skip_icons,sizeof(skip_icons),skip_label);
+        skip_label=skip_icons;
+    }
     float skip_width=fmaxf(106,text_measure(1,skip_label)+34);
     float text_width=width-(optional?skip_width+39:24);
     int rows=menu_paragraph(hint,(SDL_FRect){0,0,text_width,0},0,GOLD);

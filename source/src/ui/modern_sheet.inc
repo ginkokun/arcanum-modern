@@ -250,6 +250,7 @@ static bool sheet_draw_lens(int64_t obj,SDL_FRect board)
     return ready && SDL_RenderTexture(renderer,sheet_lens,NULL,&glass);
 }
 
+static bool sheet_face_switches(void);
 static void sheet_identity(int64_t obj,SDL_FRect board,bool playing)
 {
     tig_art_id_t actor=obj_field_int32_get(obj,OBJ_F_CURRENT_AID);
@@ -259,9 +260,20 @@ static void sheet_identity(int64_t obj,SDL_FRect board,bool playing)
     }
     SDL_FRect portrait=sheet_rect(board,140,17,68,68);
     draw_portrait(portrait_get(obj),portrait);
+    bool switches=playing && sheet_face_switches();
+    if(switches) {
+        sheet_region(portrait,2420);
+        sheet_hint(portrait,tr("Personnage suivant (Tab)","Next character (Tab)"));
+        if(inside(portrait,mouse_x,mouse_y))outline(portrait,SHEET_GOLD);
+    }
     if(playing && obj==player_get_local_pc_obj() && !tig_net_is_active()) {
-        sheet_region(portrait,3000);
-        sheet_hint(portrait,tr("Changer de portrait","Change portrait"));
+        SDL_FRect change=portrait;
+        if(switches) {
+            change=(SDL_FRect){portrait.x+portrait.w-24,portrait.y+portrait.h-24,24,24};
+            button(change,3000,"",-1,false,true);
+            for(int i=0;i<3;i++)fill((SDL_FRect){change.x+6+i*5,change.y+13,3,3},GOLD);
+        } else sheet_region(change,3000);
+        sheet_hint(change,tr("Changer de portrait","Change portrait"));
     }
     char name[MAX_STRING];sub_57CD60(player_get_local_pc_obj(),obj,name);
     sheet_readout(3,game_text(name),sheet_rect(board,214,13,239,20),false,SHEET_GOLD);

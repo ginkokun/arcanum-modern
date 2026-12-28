@@ -77,6 +77,7 @@ void sector_save_error_reset(void);
 bool sector_check_demo_limits(int64_t id);
 void sector_art_cache_register(tig_art_id_t art_id);
 bool sector_is_blocked(int64_t sec);
+bool sector_travel_tiles(int64_t id, int* town, uint32_t walkable[128]);
 void sector_block_set(int64_t sec, bool blocked);
 void sector_block_init(void);
 bool sector_block_load(const char* base_map_name, const char* current_map_name);

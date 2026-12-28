@@ -126,6 +126,25 @@ static bool town_route_reserve(WmapRoute* route,int extra)
     return true;
 }
 
+/* A sign can stand on a blocked tile. Go to the tile beside it instead, first
+ * on the side the route comes from. */
+static int town_route_approach(TownRouteSearch* search,int64_t from,int64_t to,int64_t* points)
+{
+    int64_t distance=town_route_distance(from,to);
+    search->deadline=SDL_GetTicks()+250;
+    for(int beyond=0;beyond<2;beyond++)for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++) {
+        int64_t x=(int64_t)LOCATION_GET_X(to)+dx,y=(int64_t)LOCATION_GET_Y(to)+dy;
+        if((!dx && !dy) || x<0 || y<0 || x>UINT32_MAX || y>UINT32_MAX)continue;
+        int64_t next=location_make(x,y);
+        if(next==from || (town_route_distance(from,next)>distance)!=beyond)continue;
+        if(SDL_GetTicks()>=search->deadline)return 0;
+        search->probes=0;
+        int count=town_route_plan(search,from,next,TOWN_ROUTE_PROBES,points);
+        if(count)return count;
+    }
+    return 0;
+}
+
 static bool modern_town_route_add(WmapCoords* coords)
 {
     WmapRoute* route=&wmap_ui_routes[WMAP_ROUTE_TYPE_TOWN];
@@ -139,6 +158,7 @@ static bool modern_town_route_add(WmapCoords* coords)
     TownRouteSearch search={.actor=actor,.deadline=SDL_GetTicks()+250};
     int slots=TOWN_ROUTE_PROBES;
     int count=town_route_plan(&search,from,to,slots,points);
+    if(!count && modern_town_place_at(coords))count=town_route_approach(&search,from,to,points);
     if(!count || !town_route_reserve(route,count)) {
         MesFileEntry entry={.num=610};
         mes_get_msg(wmap_ui_worldmap_mes_file,&entry);

@@ -26,7 +26,7 @@ start = panels.index('static void draw_travel_labels(const ModernMap* map,SDL_FR
 body = panels[start:panels.index('\n}\n', start)]
 assert 'offset_x*scale' not in body and 'offset_y*scale' not in body, 'label offsets must not scale with the map'
 # The placement lines, from the label x/y up to the right-edge fallback.
-place = body[body.index('        float width='):body.index('        x=fmaxf(dest.x+4')]
+place = body[body.index('        float full='):body.index('        x=fmaxf(dest.x+4')]
 place = re.sub(r'text_measure\(0,name\)', 'text_width', place)
 define = re.search(r'#define MAP_LABEL_LEFT_OFFSET .*', panels)
 assert define, 'missing MAP_LABEL_LEFT_OFFSET'
@@ -51,6 +51,7 @@ static void modern_world_map_log(const char* line) { snprintf(last_line, sizeof(
 LOG
 typedef struct { float x, y, w, h; } SDL_FRect;
 typedef struct { int offset_x, offset_y; } ModernMapLabel;
+static bool map_camera_local;
 DEFINE
 static int check(int ox, int oy, float scale, float px, float py)
 {

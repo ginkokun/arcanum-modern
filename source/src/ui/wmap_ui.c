@@ -31,6 +31,7 @@
 #include "game/sector.h"
 #include "game/teleport.h"
 #include "game/townmap.h"
+#include "game/tile.h"
 #include "game/ui.h"
 #include "ui/anim_ui.h"
 #include "ui/intgame.h"
@@ -3784,6 +3785,17 @@ bool sub_5643C0(const char* str)
     return false;
 }
 
+/* The position of a place recorded on the open town map, as its marker gives it. */
+static bool modern_town_place_at(const WmapCoords* coords)
+{
+    if (dword_66D878 != wmap_ui_townmap) return false;
+    WmapInfo* info = &wmap_ui_mode_info[WMAP_UI_MODE_TOWN];
+    for (int i = 0; i < *info->num_notes; i++) {
+        if (info->notes[i].coords.x == coords->x && info->notes[i].coords.y == coords->y) return true;
+    }
+    return false;
+}
+
 #include "modern_map_route.inc"
 #include "modern_map_travel.inc"
 
@@ -4902,7 +4914,8 @@ void wmap_town_refresh_rect(TigRect* rect)
     art_blit_info.src_rect = &art_src_rect;
     art_blit_info.dst_rect = &art_dst_rect;
 
-    for (note = 0; dword_66D878 == wmap_ui_townmap
+    /* The modern map draws the notes itself, over the whole town. */
+    for (note = 0; !modern_map_hd && dword_66D878 == wmap_ui_townmap
         && note < *wmap_ui_mode_info[WMAP_UI_MODE_TOWN].num_notes; note++) {
         offset_x = wmap_ui_mode_info[WMAP_UI_MODE_TOWN].notes[note].coords.x;
         offset_y = wmap_ui_mode_info[WMAP_UI_MODE_TOWN].notes[note].coords.y;
@@ -5294,28 +5307,20 @@ int modern_map_local_markers(ModernMapMarker* markers, int capacity)
     return count;
 }
 
-/* Read native annotations without changing routes, notes or the active city. */
-const char* modern_map_local_note(int x,int y,int radius)
+/* Read native annotations without changing routes, notes or the active city.
+ * The position is a place's own, as given by its marker. */
+const char* modern_map_local_note(int x,int y)
 {
     static int last_city=-1,last_note=-1;
     int selected=-1;
     const char* text=NULL;
     if(wmap_ui_created && wmap_ui_mode==WMAP_UI_MODE_TOWN && dword_66D878==wmap_ui_townmap) {
         WmapInfo* info=&wmap_ui_mode_info[WMAP_UI_MODE_TOWN];
-        if(x>=0 && y>=0 && x<info->map_width && y<info->map_height) {
-            for(int i=*info->num_notes-1;i>=0;i--) {
-                WmapNote* note=&info->notes[i];
-                if(note->type<0 || note->type>=WMAP_NOTE_TYPE_COUNT
-                    || !wmap_note_type_info[note->type].enabled || !*note->str)continue;
-                int rx=wmap_note_type_info[note->type].width/2;
-                int ry=wmap_note_type_info[note->type].height/2;
-                if(rx<radius)rx=radius;
-                if(ry<radius)ry=radius;
-                if((int64_t)x>= (int64_t)note->coords.x-rx && (int64_t)x<= (int64_t)note->coords.x+rx
-                    && (int64_t)y>= (int64_t)note->coords.y-ry && (int64_t)y<= (int64_t)note->coords.y+ry) {
-                    selected=i;text=wmap_note_text(note);break;
-                }
-            }
+        for(int i=*info->num_notes-1;i>=0;i--) {
+            WmapNote* note=&info->notes[i];
+            if(note->type<0 || note->type>=WMAP_NOTE_TYPE_COUNT
+                || !wmap_note_type_info[note->type].enabled || !*note->str)continue;
+            if(note->coords.x==x && note->coords.y==y){selected=i;text=wmap_note_text(note);break;}
         }
     }
     if(selected!=last_note || last_city!=wmap_ui_townmap) {
@@ -5526,32 +5531,53 @@ static void modern_continent_marks(WmapInfo* info, TigRect* rect)
     modern_continent_mark(info->field_3C, 3, tig_color_make(0, 255, 0), info, rect);
 }
 
+/* The world map, or the open town map while its own notes are loaded. */
+static WmapInfo* modern_map_noted_info(void)
+{
+    if (!wmap_ui_created || (wmap_ui_mode != WMAP_UI_MODE_WORLD
+        && (wmap_ui_mode != WMAP_UI_MODE_TOWN || dword_66D878 != wmap_ui_townmap))) return NULL;
+    return &wmap_ui_mode_info[wmap_ui_mode];
+}
+
+static bool modern_map_note_shown(WmapNote* note)
+{
+    return note->type >= 0 && note->type < WMAP_NOTE_TYPE_COUNT
+        && wmap_note_type_info[note->type].enabled && sub_565CF0(note);
+}
+
 int modern_map_travel_labels(ModernMapLabel* labels, int capacity)
 {
-    if (!wmap_ui_created || wmap_ui_mode != WMAP_UI_MODE_WORLD) return 0;
-    WmapInfo* info = &wmap_ui_mode_info[WMAP_UI_MODE_WORLD];
+    WmapInfo* info = modern_map_noted_info();
+    if (!info) return 0;
     int count = 0;
     for (int i = 0; i < *info->num_notes && count < capacity; i++) {
         WmapNote* note = &info->notes[i];
-        if (!wmap_note_type_info[note->type].enabled || !sub_565CF0(note) || !*note->str) continue;
+        if (!modern_map_note_shown(note) || !*note->str) continue;
         ModernMapLabel* label = &labels[count++];
         *label = (ModernMapLabel){.x = note->coords.x, .y = note->coords.y, .text = note->str,
             .typed = note->type != WMAP_NOTE_TYPE_LOC};
-        if (note->id <= area_count()) area_get_wm_offset(note->id, &label->offset_x, &label->offset_y);
+        if (wmap_ui_mode == WMAP_UI_MODE_WORLD && note->id <= area_count()) area_get_wm_offset(note->id, &label->offset_x, &label->offset_y);
     }
     return count;
 }
 
 int modern_map_travel_markers(ModernMapMarker* markers, int capacity)
 {
-    if (!wmap_ui_created || wmap_ui_mode != WMAP_UI_MODE_WORLD) return 0;
-    WmapInfo* info = &wmap_ui_mode_info[WMAP_UI_MODE_WORLD];
+    WmapInfo* info = modern_map_noted_info();
+    if (!info) return 0;
+    bool town = wmap_ui_mode == WMAP_UI_MODE_TOWN;
     int count = 0;
     for (int i = 0; i < *info->num_notes && count < capacity; i++) {
         WmapNote* note = &info->notes[i];
-        if (wmap_note_type_info[note->type].enabled && sub_565CF0(note))
+        /* Town maps show every note with the question mark. */
+        if (modern_map_note_shown(note))
             markers[count++] = (ModernMapMarker){note->coords.x, note->coords.y,
-                wmap_note_type_info[note->type].art_id, true};
+                wmap_note_type_info[town ? WMAP_NOTE_TYPE_QUEST : note->type].art_id, true};
+    }
+    if (town) {
+        if (count < capacity) markers[count++] = (ModernMapMarker){info->field_3C.x, info->field_3C.y,
+            wmap_note_type_info[WMAP_NOTE_TYPE_CROSS].art_id, false};
+        return count;
     }
     WmapRoute* route = &wmap_ui_routes[WMAP_ROUTE_TYPE_WORLD];
     for (int i = 0; i < route->length && count < capacity; i++)
@@ -5570,6 +5596,7 @@ int modern_map_travel_markers(ModernMapMarker* markers, int capacity)
 }
 
 #include "modern_map_coordinates.inc"
+#include "modern_map_exits.inc"
 
 // Returns one past the last tile index that intersects the span
 // [offset, offset + size) of a row or column of `count` tiles.

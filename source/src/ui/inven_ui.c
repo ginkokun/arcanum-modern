@@ -4465,6 +4465,12 @@ static bool modern_stock_slot(int slot)
         && qword_6813A8!=OBJ_HANDLE_NULL;
 }
 
+int modern_inventory_silhouette(int slot)
+{
+    return slot >= 0 && slot < (int)SDL_arraysize(item_ui_item_silhouette_nums)
+        ? item_ui_item_silhouette_nums[slot] : -1;
+}
+
 int64_t modern_inventory_at(int x,int y)
 {
     if(!inven_ui_created)return OBJ_HANDLE_NULL;

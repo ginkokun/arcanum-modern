@@ -40,7 +40,6 @@ int modern_pad_sector(ModernPadVector vector, int count);
 int modern_pad_focus(const SDL_FRect* rects, int count, int current, int x, int y);
 bool modern_pad_detect_swap_confirm(const ModernPadState* pad);
 void modern_pad_sync_layout(ModernPadState* pad);
-const char* modern_pad_button_name(ModernPadState* pad, SDL_GamepadButton button);
 
 #define PAD_BUTTON(button) (1u << (button))
 

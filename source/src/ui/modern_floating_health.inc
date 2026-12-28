@@ -14,7 +14,8 @@ void modern_health_reset(void)
     memset(health_floats,0,sizeof(health_floats));
 }
 
-static bool health_actor_visible(int64_t actor,TigRect* rect)
+/* Whether the party would see this character there, on screen or not. */
+static bool health_actor_revealed(int64_t actor)
 {
     if(!actor || !obj_handle_is_valid(actor)
         || !obj_type_is_critter(obj_field_int32_get(actor,OBJ_F_TYPE)))return false;
@@ -22,7 +23,12 @@ static bool health_actor_visible(int64_t actor,TigRect* rect)
     if(obj_field_int32_get(actor,OBJ_F_SPELL_FLAGS)&OSF_INVISIBLE)return false;
     int64_t pc=player_get_local_pc_obj();
     if(critter_is_concealed(actor) && actor!=pc && critter_pc_leader_get(actor)!=pc)return false;
-    if(roof_is_covered_loc(obj_field_int64_get(actor,OBJ_F_LOCATION),true))return false;
+    return !roof_is_covered_loc(obj_field_int64_get(actor,OBJ_F_LOCATION),true);
+}
+
+static bool health_actor_visible(int64_t actor,TigRect* rect)
+{
+    if(!health_actor_revealed(actor))return false;
     object_get_rect(actor,0,rect);
     return rect->width>0 && rect->height>0 && rect->x<hrp_iso_window_width_get()
         && rect->y<hrp_iso_window_height_get() && (int64_t)rect->x+rect->width>0

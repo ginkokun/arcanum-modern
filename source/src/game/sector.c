@@ -9,6 +9,7 @@
 #include <stdarg.h>
 
 #include "game/gamelib.h"
+#include "game/a_name.h"
 #include "game/li.h"
 #include "game/map.h"
 #include "game/obj_file.h"
@@ -899,6 +900,8 @@ bool sector_exists(uint64_t id)
     snprintf(path, sizeof(path), "%s\\%" PRIu64 ".sec", sector_base_path, id);
     return tig_file_exists(path, NULL);
 }
+
+#include "game/sector_travel.inc"
 
 // 0x4D04E0
 bool sector_loaded(int64_t id)

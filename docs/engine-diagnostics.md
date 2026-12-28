@@ -94,3 +94,13 @@ are recorded on change at most once per second, the log holds at most 20
 records per second, contains no names or positions, and rotates at 1 MiB.
 `tests/test_world_map_tile_columns.py` and `tests/test_world_map_label_offsets.py`
 check the records and limits.
+
+## Campaign repair diagnostics
+
+`ArcanumModern/campaign-repairs.log` records `guard_script_moved` when map
+loading moves the Black Root guard's death-counter script out of its examine
+slot, and `blackroot_guards` each time the mayor's "all the guards are dead"
+reply is evaluated: reply line, the native counter, dead and total scripted
+guards, and whether the reply is offered. It holds at most 20 records per
+second, no names or positions, and rotates at 1 MiB. See
+[campaign compatibility](campaign-compatibility.md).

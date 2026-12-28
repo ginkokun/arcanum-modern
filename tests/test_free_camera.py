@@ -13,7 +13,7 @@ code=r'''
 #include <math.h>
 typedef uint64_t Uint64;
 enum {OBJ_F_LOCATION,OBJ_F_OFFSET_X,OBJ_F_OFFSET_Y};
-static bool follow_camera,allowed=true,menu_suspended,slide,tactical,steered=true;
+static bool follow_camera,allowed=true,menu_suspended,slide,tactical,view_sliding,steered=true;
 static int64_t selected=1,dx[3],dy[3],origin_x,origin_y;
 static int width=1600,height=900,pans,invalidations;
 static Uint64 now=1000;
@@ -49,7 +49,7 @@ int main(void){
  width=1600;height=900;selected=1;dx[1]=700;dy[1]=200;
  int before=pans;modern_free_camera_keep_visible(1);assert(pans==before+1&&dx[1]==-320&&dy[1]==-135);
  /* Suppressed contexts must never schedule or apply a delayed translation. */
- for(int context=0;context<6;context++){
+ for(int context=0;context<7;context++){
   dx[1]=700;
   if(context==0)follow_camera=true;
   if(context==1)allowed=false;
@@ -57,8 +57,9 @@ int main(void){
   if(context==3)slide=true;
   if(context==4)tactical=true;
   if(context==5)steered=false;
+  if(context==6)view_sliding=true;
   before=pans;modern_free_camera_keep_visible(1);assert(pans==before);
-  follow_camera=false;allowed=true;menu_suspended=slide=tactical=false;steered=true;
+  follow_camera=false;allowed=true;menu_suspended=slide=tactical=view_sliding=false;steered=true;
  }
  FILE* f=fopen("ArcanumModern/free-camera.log","wb");assert(f);fseek(f,1024*1024-1,SEEK_SET);fputc('x',f);fclose(f);now+=2000;
  for(int i=0;i<100;i++){errno=EDOM;free_camera_log("jump",1,700,400,800,600,860,490,1,0);assert(errno==EDOM);}
@@ -87,7 +88,7 @@ tick=cut('\nvoid modern_ui_tick(void)','\n}')
 assert tick.index('modern_map_route_tick();')<tick.index('follow_walk_tick();')
 route=(root/'source/src/ui/modern_map_travel.inc').read_text()
 camera=(root/'source/src/ui/modern_free_camera.inc').read_text()
-rule='\n        && follow_walk_steered_by_stick(actor);'
+rule=' && follow_walk_steered_by_stick(actor);'
 assert camera.count(rule)==1
 owner=r"""
 #include <assert.h>
@@ -115,7 +116,7 @@ typedef struct {float x,y,length;} ModernPadVector;
 static struct {bool enabled,active,focused;ModernPadVector left;} gamepad={true,true,true,{0,0,0}};
 static WmapRoute wmap_ui_routes[1];
 static int wmap_ui_worldmap_mes_file;
-static bool follow_camera,menu_suspended,pad_radial,keys[4];
+static bool view_sliding,follow_camera,menu_suspended,pad_radial,keys[4];
 static unsigned follow_walk_taps;
 static int64_t selected,positions[3],origin_x,origin_y;
 static int width=1920,height=1080,serial,advances;

@@ -1356,6 +1356,21 @@ void map_load_postprocess(void)
                     if (corrected != original) {
                         obj_field_int32_set(obj, OBJ_F_CRITTER_FLAGS, corrected);
                     }
+
+                    Script examine;
+                    Script dying;
+                    obj_arrayfield_script_get(obj, OBJ_F_SCRIPTS_IDX, SAP_EXAMINE, &examine);
+                    obj_arrayfield_script_get(obj, OBJ_F_SCRIPTS_IDX, SAP_DYING, &dying);
+                    if (campaign_guard_death_script(gamelib_current_module_name_get(),
+                            prototype.d.a, id.d.g.data, examine.num, dying.num)) {
+                        obj_arrayfield_script_set(obj, OBJ_F_SCRIPTS_IDX, SAP_DYING, &examine);
+                        memset(&examine, 0, sizeof(examine));
+                        obj_arrayfield_script_set(obj, OBJ_F_SCRIPTS_IDX, SAP_EXAMINE, &examine);
+                        char line[96];
+                        snprintf(line, sizeof(line), "event=guard_script_moved prototype=%d script=1018",
+                            prototype.d.a);
+                        campaign_repair_log(line);
+                    }
                 }
             }
 
