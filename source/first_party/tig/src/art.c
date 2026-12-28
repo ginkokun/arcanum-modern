@@ -190,6 +190,9 @@ typedef struct TigArtCacheEntry {
     /* 0268 */ art_size_t video_memory_usage;
 } TigArtCacheEntry;
 
+static int art_frame_bound(int frame, int num_frames);
+static int art_frame_get(int cache_entry_index, tig_art_id_t art_id);
+static int art_roof_piece_get(int cache_entry_index, tig_art_id_t art_id);
 static int art_get_video_buffer(int cache_entry_index, tig_art_id_t art_id, TigVideoBuffer** video_buffer_ptr);
 static int sub_505940(unsigned int art_blt_flags, unsigned int* vb_blt_flags_ptr);
 static int sub_5059F0(int cache_entry_index, TigArtBlitInfo* blit_info);
@@ -1259,7 +1262,7 @@ int sub_502E50(tig_art_id_t art_id, int x, int y, unsigned int* color_ptr)
     cache_entry = &(tig_art_cache_entries[cache_entry_index]);
 
     rotation = tig_art_id_rotation_get(art_id);
-    frame = tig_art_id_frame_get(art_id);
+    frame = art_frame_get(cache_entry_index, art_id);
 
     if (tig_art_mirroring_enabled) {
         type = tig_art_type(art_id);
@@ -1300,7 +1303,7 @@ int sub_502FD0(tig_art_id_t art_id, int x, int y)
     }
 
     rotation = tig_art_id_rotation_get(art_id);
-    frame = tig_art_id_frame_get(art_id);
+    frame = art_frame_get(cache_entry_index, art_id);
 
     if (tig_art_mirroring_enabled) {
         type = tig_art_type(art_id);
@@ -1375,7 +1378,7 @@ int tig_art_frame_data(tig_art_id_t art_id, TigArtFrameData* data)
     }
 
     rotation = tig_art_id_rotation_get(art_id);
-    frame = tig_art_id_frame_get(art_id);
+    frame = art_frame_get(cache_entry_index, art_id);
     type = tig_art_type(art_id);
 
     mirrored = false;
@@ -1438,7 +1441,7 @@ int sub_503340(tig_art_id_t art_id, uint8_t* dst, int pitch)
     }
 
     rotation = tig_art_id_rotation_get(art_id);
-    v2 = tig_art_id_frame_get(art_id);
+    v2 = art_frame_get(cache_entry_index, art_id);
     src = tig_art_cache_entries[cache_entry_index].pixels_tbl[rotation][v2];
     width = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[rotation][v2].width;
     height = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[rotation][v2].height;
@@ -1472,7 +1475,7 @@ int sub_5033E0(tig_art_id_t art_id, int a2, int a3)
     }
 
     rotation = tig_art_id_rotation_get(art_id);
-    frame = tig_art_id_frame_get(art_id);
+    frame = art_frame_get(cache_entry_index, art_id);
 
     // NOTE: Initialize to keep compiler happy.
     delta = 0;
@@ -2838,6 +2841,7 @@ int art_get_video_buffer(int cache_entry_index, tig_art_id_t art_id, TigVideoBuf
     int palette;
     int rotation;
     int frame;
+    int src_frame;
     int rc;
     art_size_t system_memory_size = 0;
     art_size_t video_memory_size = 0;
@@ -2902,8 +2906,9 @@ int art_get_video_buffer(int cache_entry_index, tig_art_id_t art_id, TigVideoBuf
             }
 
             for (; frame < 13; frame++) {
-                vb_create_info.width = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[0][frame - 9].width;
-                vb_create_info.height = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[0][frame - 9].height;
+                src_frame = art_frame_bound(frame - 9, tig_art_cache_entries[cache_entry_index].hdr.num_frames);
+                vb_create_info.width = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[0][src_frame].width;
+                vb_create_info.height = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[0][src_frame].height;
                 video_memory_size += vb_create_info.width * vb_create_info.height * tig_art_bits_per_pixel;
 
                 rc = tig_video_buffer_create(&vb_create_info, &(tig_art_cache_entries[cache_entry_index].video_buffers[palette][rotation][frame]));
@@ -2947,8 +2952,9 @@ int art_get_video_buffer(int cache_entry_index, tig_art_id_t art_id, TigVideoBuf
             }
 
             for (; frame < 13; frame++) {
-                rect.width = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[rotation][frame - 9].width;
-                rect.height = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[rotation][frame - 9].height;
+                src_frame = art_frame_bound(frame - 9, tig_art_cache_entries[cache_entry_index].hdr.num_frames);
+                rect.width = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[rotation][src_frame].width;
+                rect.height = tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[rotation][src_frame].height;
 
                 art_blit_info.art_id = tig_art_roof_id_piece_set(art_id, frame);
                 art_blit_info.dst_video_buffer = tig_art_cache_entries[cache_entry_index].video_buffers[palette][rotation][frame];
@@ -2967,7 +2973,7 @@ int art_get_video_buffer(int cache_entry_index, tig_art_id_t art_id, TigVideoBuf
             tig_art_cache_entries[cache_entry_index].dirty[palette][rotation] = 0;
         }
 
-        frame = tig_art_roof_id_piece_get(art_id);
+        frame = art_roof_piece_get(cache_entry_index, art_id);
     } else {
         rotation = tig_art_id_rotation_get(art_id);
         if (tig_art_mirroring_enabled
@@ -3054,7 +3060,7 @@ int art_get_video_buffer(int cache_entry_index, tig_art_id_t art_id, TigVideoBuf
             tig_art_cache_entries[cache_entry_index].dirty[palette][rotation] = 0;
         }
 
-        frame = tig_art_id_frame_get(art_id);
+        frame = art_frame_get(cache_entry_index, art_id);
     }
 
     *video_buffer_ptr = tig_art_cache_entries[cache_entry_index].video_buffers[palette][rotation][frame];
@@ -3163,7 +3169,7 @@ int sub_5059F0(int cache_entry_index, TigArtBlitInfo* blit_info)
     }
 
     rotation = tig_art_id_rotation_get(blit_info->art_id);
-    frame = tig_art_id_frame_get(blit_info->art_id);
+    frame = art_frame_get(cache_entry_index, blit_info->art_id);
     palette = tig_art_id_palette_get(blit_info->art_id);
 
     src_pixels = tig_art_cache_entries[cache_entry_index].pixels_tbl[rotation][frame];
@@ -3263,7 +3269,7 @@ int art_blit(int cache_entry_index, TigArtBlitInfo* blit_info)
     }
 
     rotation = tig_art_id_rotation_get(blit_info->art_id);
-    frame = tig_art_id_frame_get(blit_info->art_id);
+    frame = art_frame_get(cache_entry_index, blit_info->art_id);
 
     art = &(tig_art_cache_entries[cache_entry_index]);
     frm = &(art->hdr.frames_tbl[rotation][frame]);
@@ -5480,6 +5486,34 @@ int art_blit(int cache_entry_index, TigArtBlitInfo* blit_info)
     tig_video_buffer_unlock(blit_info->dst_video_buffer);
 
     return TIG_OK;
+}
+
+// Returns `frame`, or the first frame if the art does not have that many.
+int art_frame_bound(int frame, int num_frames)
+{
+    return frame >= 0 && frame < num_frames ? frame : 0;
+}
+
+// Returns the frame of a loaded art to draw or measure for `art_id`. The id may
+// name a frame its art does not have, for example after the art was replaced by
+// a shorter one or by the placeholder. The id itself is left as it is.
+int art_frame_get(int cache_entry_index, tig_art_id_t art_id)
+{
+    return art_frame_bound(tig_art_id_frame_get(art_id),
+        tig_art_cache_entries[cache_entry_index].hdr.num_frames);
+}
+
+// Returns the piece to show for a roof ID. A roof has pieces 0 to 8 and flipped
+// copies of the first four as 9 to 12.
+int art_roof_piece_get(int cache_entry_index, tig_art_id_t art_id)
+{
+    int piece = art_frame_bound(art_frame_get(cache_entry_index, art_id), 9);
+
+    if ((tig_art_id_flags_get(art_id) & 1) != 0 && piece < 4) {
+        piece += 9;
+    }
+
+    return piece;
 }
 
 // 0x51AA90
