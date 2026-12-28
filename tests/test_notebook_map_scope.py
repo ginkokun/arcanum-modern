@@ -31,6 +31,7 @@ static bool obj_handle_is_valid(int64_t obj){return obj==1;}
 static int obj_get_id(int64_t obj){return (int)obj;}
 static void objid_id_to_str(char* out,int id){(void)id;strcpy(out,"fixture");}
 static bool dirty;
+static bool map_exits_visible;
 static void save_settings(void) {}
 typedef struct{int mode,map,townmap,offset_x,offset_y;}ModernMap;
 ''' +s+r'''

@@ -78,6 +78,7 @@ int main(void)
     if (!check("game/modern-ui/character-panels.png", 1847, 851, modern_character_panels_png, modern_character_panels_png_size)
         || !check("game/modern-ui/character-sheet.png", 1774, 887, modern_character_sheet_png, modern_character_sheet_png_size)
         || !check("game/modern-ui/confirmation.png", 1472, 864, modern_confirmation_png, modern_confirmation_png_size)
+        || !check("game/modern-ui/gamepad-buttons.png", 2016, 384, modern_gamepad_buttons_png, modern_gamepad_buttons_png_size)
         || !check("game/modern-ui/gamepad-wheel.png", 1536, 2048, modern_gamepad_wheel_png, modern_gamepad_wheel_png_size)
         || !check("game/modern-ui/inventory-actions.png", 2172, 724, modern_inventory_actions_png, modern_inventory_actions_png_size)
         || !check("game/modern-ui/inventory-rack.png", 1254, 1254, modern_inventory_rack_png, modern_inventory_rack_png_size)) {

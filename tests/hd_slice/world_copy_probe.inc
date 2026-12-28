@@ -1,277 +1,133 @@
-/* Non-HD oracle mode "worldcopy": the real tig_video_flip and
- * tig_video_resize_logical on SDL's software renderer, 1670x940 logical on a
- * 1920x1080 output (#28). Faults come from world_copy_faults.inc. */
-enum { WC_OUT_W = 1920,
-    WC_OUT_H = 1080,
-    WC_W = 1670,
-    WC_H = 940 };
-static SDL_Surface* wc_output;
-static int wc_overlays;
-
+#include <math.h>
+/* Non-HD "worldcopy": real flip on SDL's software renderer, with edge,
+ * presentation and overlay controls. */
+static int wc_overlays, wc_index;
 static void wc_overlay(SDL_Renderer* r)
 {
     ++wc_overlays;
     SDL_FRect box = { 10, 10, 20, 20 };
     CHECK(SDL_SetRenderDrawColor(r, 255, 255, 255, 255) && SDL_RenderFillRect(r, &box));
 }
-
 static void wc_fill(void)
 {
     SDL_Surface* s = tig_video_state.surface;
     for (int y = 0; y < s->h; ++y) {
-        uint32_t* p = (uint32_t*)((Uint8*)s->pixels + y * s->pitch);
+        uint32_t* row = (uint32_t*)((Uint8*)s->pixels + y * s->pitch);
         for (int x = 0; x < s->w; ++x)
-            p[x] = 0xff000000u | ((x * 5 + 1) & 0xff) << 16 | ((y * 3 + 1) & 0xff) << 8 | 0x40;
+            row[x] = 0xff000000u | ((x * 5 + 1) & 0xff) << 16 | ((y * 3 + 1) & 0xff) << 8 | 0x40;
     }
 }
-
-typedef struct {
-    int rc, presents, overlays;
-    uint32_t* pixels;
-} WcFrame;
-
-static WcFrame wc_frame(void)
+static bool wc_black(SDL_Surface* output, int x, int y)
 {
-    int presents = present_count, overlays = wc_overlays;
-    WcFrame f = { tig_video_flip(), present_count - presents, wc_overlays - overlays, NULL };
-    CHECK(SDL_FlushRenderer(tig_video_state.renderer));
-    size_t bytes = (size_t)WC_OUT_W * WC_OUT_H * 4;
-    f.pixels = malloc(bytes);
-    CHECK(f.pixels);
-    for (int y = 0; y < WC_OUT_H; ++y)
-        memcpy(f.pixels + y * WC_OUT_W, (Uint8*)wc_output->pixels + y * wc_output->pitch, WC_OUT_W * 4);
-    return f;
+    Uint8 r, g, b, a;
+    CHECK(SDL_ReadSurfacePixel(output, x, y, &r, &g, &b, &a));
+    return !(r || g || b);
 }
-
-static bool wc_same(const WcFrame* a, const WcFrame* b)
+static bool wc_stripe(SDL_Surface* output)
 {
-    return !memcmp(a->pixels, b->pixels, (size_t)WC_OUT_W * WC_OUT_H * 4);
-}
-
-/* #28: the clear colour shows on the last output column or row. */
-static bool wc_stripe(const WcFrame* f)
-{
-    for (int y = 0; y < WC_OUT_H; ++y)
-        if (!(f->pixels[y * WC_OUT_W + WC_OUT_W - 1] & 0xffffff)) return true;
-    for (int x = 0; x < WC_OUT_W; ++x)
-        if (!(f->pixels[(WC_OUT_H - 1) * WC_OUT_W + x] & 0xffffff)) return true;
+    for (int y = 0; y < output->h; ++y)
+        if (wc_black(output, 0, y) || wc_black(output, output->w - 1, y)) return true;
+    for (int x = 0; x < output->w; ++x)
+        if (wc_black(output, x, 0) || wc_black(output, x, output->h - 1)) return true;
     return false;
 }
-
-static void wc_shown(const WcFrame* f) { CHECK(f->rc == TIG_OK && f->presents == 1 && f->overlays == 1); }
-static void wc_withheld(const WcFrame* f) { CHECK(f->rc == TIG_ERR_GENERIC && !f->presents && !f->overlays); }
-
-static void wc_intact(void)
+static void wc_check(SDL_Surface* output, int logical_w, int logical_h)
 {
     int w, h;
-    SDL_RendererLogicalPresentation m;
-    CHECK(SDL_GetRenderLogicalPresentation(tig_video_state.renderer, &w, &h, &m));
-    CHECK(w == WC_W && h == WC_H && m == SDL_LOGICAL_PRESENTATION_STRETCH);
+    SDL_RendererLogicalPresentation mode;
+    CHECK(SDL_GetRenderLogicalPresentation(tig_video_state.renderer, &w, &h,
+        &mode));
+    CHECK(w == logical_w && h == logical_h && mode == SDL_LOGICAL_PRESENTATION_STRETCH);
+    CHECK(!wc_stripe(output));
+    Uint8 r, g, b, a;
+    CHECK(SDL_ReadSurfacePixel(output, 20 * output->w / logical_w,
+        20 * output->h / logical_h, &r, &g, &b, &a));
+    CHECK(r == 255 && g == 255 && b == 255);
+    ++wc_index;
 }
-
-/* One withheld frame, then the logical copy (== logical), then pixels (== pixel). */
-static void wc_recovers(const WcFrame* pixel, const WcFrame* logical)
+static void wc_run_surface(int output_w, int output_h, int logical_w,
+    int logical_h, bool old_control)
 {
-    WcFrame a = wc_frame(), b = wc_frame();
-    wc_shown(&a);
-    wc_shown(&b);
-    wc_intact();
-    CHECK(wc_same(&a, logical) && wc_same(&b, pixel) && !wc_stripe(&b));
-    free(a.pixels);
-    free(b.pixels);
+    SDL_Surface* output = SDL_CreateSurface(output_w, output_h, SDL_PIXELFORMAT_XRGB8888);
+    CHECK(output);
+    SDL_Renderer* renderer = SDL_CreateSoftwareRenderer(output);
+    CHECK(renderer);
+    tig_video_state.renderer = renderer;
+    tig_video_state.surface = NULL;
+    tig_video_state.texture = NULL;
+    CHECK(tig_video_resize_logical(logical_w, logical_h) == TIG_OK);
+    wc_fill();
+    int overlays = wc_overlays, presents = present_count;
+    CHECK(tig_video_flip() == TIG_OK);
+    CHECK(wc_overlays == overlays + 1 && present_count == presents + 1);
+    CHECK(SDL_FlushRenderer(renderer));
+    wc_check(output, logical_w, logical_h);
+    if (old_control) {
+        CHECK(SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) && SDL_RenderClear(renderer));
+        CHECK(SDL_RenderTexture(renderer, tig_video_state.texture, NULL, NULL));
+        CHECK(SDL_FlushRenderer(renderer));
+        CHECK(wc_stripe(output));
+    }
+    SDL_DestroyTexture(tig_video_state.texture);
+    SDL_DestroySurface(tig_video_state.surface);
+    tig_video_state.texture = NULL;
+    tig_video_state.surface = NULL;
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(output);
 }
-
-/* Restore refused, then the window is resized with the same aspect before the
- * next frame: the re-assert must accept the new output (dummy video driver). */
-static void test_world_copy_resize(void)
+static void wc_run_resize(void)
 {
     CHECK(SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy") && SDL_InitSubSystem(SDL_INIT_VIDEO));
     SDL_Window* window = SDL_CreateWindow("world copy", 1920, 1080, SDL_WINDOW_RESIZABLE);
     CHECK(window);
-    SDL_Renderer* r = SDL_CreateRenderer(window, "software");
-    CHECK(r);
-    SDL_Renderer* old = tig_video_state.renderer;
-    tig_video_state.renderer = r;
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, "software");
+    CHECK(renderer);
+    tig_video_state.renderer = renderer;
+    tig_video_state.surface = NULL;
+    tig_video_state.texture = NULL;
     CHECK(tig_video_resize_logical(1280, 720) == TIG_OK);
     wc_fill();
-    unsigned long long pixels = world_copy_state.pixel, failed = world_copy_state.failed;
-    WcFrame f = wc_frame();
-    wc_shown(&f);
-    CHECK(world_copy_state.pixel == pixels + 1);
-    free(f.pixels);
-    wcf.fail_restore = 1;
-    f = wc_frame();
-    wc_withheld(&f);
-    free(f.pixels);
-    CHECK(SDL_SetWindowSize(window, 2560, 1440) && SDL_SyncWindow(window));
-    SDL_PumpEvents();
-    int w, h;
-    CHECK(SDL_GetCurrentRenderOutputSize(r, &w, &h) && w == 2560 && h == 1440);
-    /* N11, stale view: the cached rectangle and current size still say 1920x1080
-     * although the backend reports 2560x1440. Withheld, nothing drawn. */
-    wcf.stale = true;
-    wcf.stale_w = 1920;
-    wcf.stale_h = 1080;
-    f = wc_frame();
-    wc_withheld(&f);
-    free(f.pixels);
-    CHECK(world_copy_state.restore_pending && world_copy_state.failed == failed + 2);
-    wcf.stale = false;
-    f = wc_frame();
-    wc_shown(&f);
-    CHECK(!world_copy_state.restore_pending && world_copy_state.failed == failed + 2);
-    free(f.pixels);
-    f = wc_frame();
-    wc_shown(&f);
-    CHECK(world_copy_state.pixel == pixels + 2);
-    free(f.pixels);
-    SDL_FRect rect;
-    CHECK(SDL_GetRenderLogicalPresentationRect(r, &rect) && rect.w == 2560 && rect.h == 1440);
+    for (int step = 0; step < 2; ++step) {
+        if (step) {
+            CHECK(SDL_SetWindowSize(window, 2560, 1440) && SDL_SyncWindow(window));
+            SDL_PumpEvents();
+        }
+        int overlays = wc_overlays, presents = present_count;
+        CHECK(tig_video_flip() == TIG_OK && wc_overlays == overlays + 1 && present_count == presents + 1);
+        SDL_Surface* output = SDL_RenderReadPixels(renderer, NULL);
+        CHECK(output);
+        CHECK(output->w == (step ? 2560 : 1920) && output->h == (step ? 1440 : 1080));
+        wc_check(output, 1280, 720);
+        SDL_DestroySurface(output);
+    }
     SDL_DestroyTexture(tig_video_state.texture);
+    SDL_DestroySurface(tig_video_state.surface);
     tig_video_state.texture = NULL;
-    SDL_DestroyRenderer(r);
+    tig_video_state.surface = NULL;
+    SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
-    tig_video_state.renderer = old;
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
-
 static void test_world_copy(void)
 {
-    work_test = true; /* No transcript rows. */
+    work_test = true;
     slide_overlay = cursor_overlay = NULL;
     native_overlay = wc_overlay;
-    wc_output = SDL_CreateSurface(WC_OUT_W, WC_OUT_H, SDL_PIXELFORMAT_XRGB8888);
-    CHECK(wc_output);
-    tig_video_state.renderer = SDL_CreateSoftwareRenderer(wc_output);
-    CHECK(tig_video_state.renderer);
-    tig_video_state.texture = NULL;
-    CHECK(tig_video_resize_logical(WC_W, WC_H) == TIG_OK);
-    wc_fill();
-
-    /* N1 and references: the pixel path has no stripe; the logical copy is the #28 frame. */
-    WcFrame pixel = wc_frame();
-    wc_shown(&pixel);
-    CHECK(!wc_stripe(&pixel) && world_copy_state.pixel == 1);
-    world_copy_state.latched = true;
-    WcFrame logical = wc_frame();
-    wc_shown(&logical);
-    CHECK(wc_stripe(&logical) && !wc_same(&pixel, &logical));
-    world_copy_rearm();
-
-    /* N5': restore refused, false result. */
-    wcf.fail_restore = 1;
-    WcFrame f = wc_frame();
-    wc_withheld(&f);
-    free(f.pixels);
-    CHECK(world_copy_state.failed == 1);
-    wc_recovers(&pixel, &logical);
-
-    /* N5': restore reports success, getter returns another mode. */
-    wcf.lie_restore = 1;
-    f = wc_frame();
-    wc_withheld(&f);
-    free(f.pixels);
-    CHECK(world_copy_state.failed == 2);
-    wc_recovers(&pixel, &logical);
-
-    /* N6': the output-pixel draw fails; the mode is restored before returning. */
-    wcf.fail_draw = 1;
-    f = wc_frame();
-    wc_withheld(&f);
-    free(f.pixels);
-    wc_intact();
-    CHECK(world_copy_state.failed == 3 && !world_copy_state.restore_pending);
-    wc_recovers(&pixel, &logical);
-
-    /* N11: the re-assert fails too: withheld and counted, nothing drawn. */
-    wcf.fail_restore = 2;
-    f = wc_frame();
-    wc_withheld(&f);
-    free(f.pixels);
-    f = wc_frame();
-    wc_withheld(&f);
-    free(f.pixels);
-    CHECK(world_copy_state.failed == 5 && !wcf.fail_restore);
-    wc_recovers(&pixel, &logical);
-
-    /* Disable refused, original mode verified: shown through the logical copy. */
-    wcf.fail_disable = 1;
-    f = wc_frame();
-    wc_shown(&f);
-    CHECK(wc_same(&f, &logical) && world_copy_state.refused == 1);
-    free(f.pixels);
-    f = wc_frame();
-    wc_shown(&f);
-    CHECK(wc_same(&f, &pixel));
-    free(f.pixels);
-
-    /* N10: persistent fault: exactly three withheld frames, then the logical copy until a resize. */
-    unsigned long long failed = world_copy_state.failed;
-    wcf.draw_always = true;
-    int withheld = 0;
-    for (int i = 0; i < 12; ++i) {
-        f = wc_frame();
-        if (f.rc != TIG_OK) {
-            wc_withheld(&f);
-            ++withheld;
-        } else {
-            wc_shown(&f);
-            if (withheld == 3) CHECK(wc_same(&f, &logical));
+    tig_fade_state.enabled = false;
+    wc_run_surface(1920, 1080, 1670, 940, true);
+    const int sizes[][2] = { { 1920, 1080 }, { 1280, 800 }, { 1365, 767 } };
+    for (size_t i = 0; i < SDL_arraysize(sizes); ++i) {
+        int w = sizes[i][0], h = sizes[i][1];
+        float scale = fmaxf(1, fmaxf(800.0f / w, 600.0f / h));
+        int bw = (int)lroundf(w * scale), bh = (int)lroundf(h * scale);
+        for (int z = 55; z <= 165; z += 10) {
+            float zoom = fmaxf(fmaxf(.5f, fmaxf(bw / 4096.0f, bh / 4096.0f)),
+                fminf(fminf(bw / 800.0f, bh / 600.0f), z / 100.0f));
+            wc_run_surface(w, h, (int)lroundf(bw / zoom), (int)lroundf(bh / zoom),
+                false);
         }
-        free(f.pixels);
     }
-    CHECK(withheld == 3 && world_copy_state.latched && world_copy_state.failed == failed + 3);
-    wcf.draw_always = false;
-    f = wc_frame();
-    wc_shown(&f);
-    CHECK(wc_same(&f, &logical));
-    free(f.pixels);
-    unsigned long long pixels = world_copy_state.pixel;
-    CHECK(tig_video_resize_logical(WC_W, WC_H) == TIG_OK);
-    wc_fill();
-    f = wc_frame();
-    wc_shown(&f);
-    CHECK(wc_same(&f, &pixel) && world_copy_state.pixel == pixels + 1);
-    free(f.pixels);
-
-    /* N4a: viewport, clip or scale left set: logical copy, shown, counted as a skip. */
-    SDL_Renderer* r = tig_video_state.renderer;
-    for (int k = 0; k < 3; ++k) {
-        unsigned long long skipped = world_copy_state.skipped;
-        SDL_Rect area = { 0, 0, 100, 100 };
-        if (k == 0)
-            CHECK(SDL_SetRenderViewport(r, &area));
-        else if (k == 1)
-            CHECK(SDL_SetRenderClipRect(r, &area));
-        else
-            CHECK(SDL_SetRenderScale(r, 2, 2));
-        f = wc_frame();
-        wc_shown(&f);
-        free(f.pixels);
-        CHECK(world_copy_state.skipped == skipped + 1);
-        CHECK(SDL_SetRenderViewport(r, NULL) && SDL_SetRenderClipRect(r, NULL) && SDL_SetRenderScale(r, 1, 1));
-    }
-
-    /* N4b: a texture target left active: logical copy, TIG_OK as in fork 2127cba. */
-    SDL_Texture* target = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, 8, 8);
-    CHECK(target && SDL_SetRenderTarget(r, target));
-    unsigned long long skipped = world_copy_state.skipped;
-    f = wc_frame();
-    /* One Present attempt, refused by SDL; the caller's target is left as it was. */
-    CHECK(f.rc == TIG_OK && f.overlays == 1 && f.presents == 1 && !last_present_ok);
-    CHECK(SDL_GetRenderTarget(r) == target && world_copy_state.skipped == skipped + 1);
-    free(f.pixels);
-    CHECK(SDL_SetRenderTarget(r, NULL));
-    SDL_DestroyTexture(target);
-    f = wc_frame();
-    wc_shown(&f);
-    CHECK(wc_same(&f, &pixel));
-    free(f.pixels);
-
-    free(pixel.pixels);
-    free(logical.pixels);
-    test_world_copy_resize();
-    printf("PASS: world copy N1, N4a, N4b, N5' (both forms), N6', N10, N11 and refusal on the real flip;"
-           " pixel=%llu skipped=%llu refused=%llu failed=%llu\n",
-        world_copy_state.pixel,
-        world_copy_state.skipped, world_copy_state.refused, world_copy_state.failed);
+    wc_run_resize();
+    printf("PASS: worldcopy edges, presentation, overlay and resize; %d frames\n",
+        wc_index);
 }

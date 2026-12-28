@@ -1,6 +1,7 @@
 #include "game/modern_compat.h"
 #include "game/modern_weapons.h"
 #include "game/combat.h"
+#include "game/campaign/campaign_repairs.h"
 #include "ui/modern_ui.h"
 #include "ui/follower_ui.h"
 #include "game/modern_autosave.h"
@@ -2416,7 +2417,8 @@ void combat_heal(CombatContext* combat)
     int index;
     unsigned int critter_flags;
     bool unressurectable = false;
-    bool v2 = false;
+    bool resurrected = false;
+    CampaignResurrection resurrection = { 0 };
     tig_art_id_t art_id;
 
     type = obj_field_int32_get(combat->target_obj, OBJ_F_TYPE);
@@ -2446,7 +2448,12 @@ void combat_heal(CombatContext* combat)
             unressurectable = true;
         }
 
-        if (!object_script_execute(combat->attacker_obj, combat->target_obj, combat->weapon_obj, SAP_RESURRECT, 0) || unressurectable) {
+        if (type == OBJ_TYPE_NPC) {
+            resurrection = campaign_resurrection_begin(combat->target_obj);
+        }
+        bool allowed = object_script_execute(combat->attacker_obj, combat->target_obj, combat->weapon_obj, SAP_RESURRECT, 0);
+        campaign_resurrection_after_script(resurrection);
+        if (!allowed || unressurectable) {
             magictech_error_unressurectable(combat->target_obj);
             return;
         }
@@ -2456,7 +2463,7 @@ void combat_heal(CombatContext* combat)
         art_id = tig_art_id_frame_set(art_id, 0);
         object_set_current_aid(combat->target_obj, art_id);
 
-        v2 = true;
+        resurrected = true;
 
         combat_remove_blood_splotch(combat->target_loc);
         ai_stop_fleeing(combat->target_obj);
@@ -2586,7 +2593,11 @@ void combat_heal(CombatContext* combat)
         }
     }
 
-    if (v2 && type != OBJ_TYPE_PC) {
+    if (resurrection.active) {
+        campaign_resurrection_finish(resurrection, combat->target_obj, (combat->dam_flags & CDF_REANIMATE) != 0);
+    }
+
+    if (resurrected && type != OBJ_TYPE_PC) {
         sub_4AD6E0(combat->target_obj);
     }
 
@@ -3533,7 +3544,10 @@ void combat_turn_based_end(void)
 
     if (combat_turn_based_active) {
         combat_turn_based_active = false;
-        if (!in_combat_reset && combat_turn_based) modern_autosave_after_combat();
+        if (!in_combat_reset && combat_turn_based) {
+            combat_log_control(OBJ_HANDLE_NULL, combat_input_actor(), "return_to_exploration");
+            modern_autosave_after_combat();
+        }
 
         sub_423FE0(NULL);
 

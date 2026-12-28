@@ -47,8 +47,8 @@ static void* SDL_LoadFile(const char* path, size_t* size)
     (void)size;
     return NULL;
 }
-static const char* current_mes_file_path = "mes\\probe.mes";
 static int mes_file_parse_line;
+static const char* current_mes_file_path = "mes\\probe.mes";
 static const mes_file_handle_t intgame_mes_file = 1;
 static char level[MAX_STRING];
 static const char* modern_ui_character_sheet_title(void)
@@ -68,6 +68,7 @@ void mes_get_msg(mes_file_handle_t handle, MesFileEntry* entry)
 
 int main(int argc, char** argv)
 {
+    (void)current_mes_file_path;
     assert(argc >= 3);
     FILE* file = fopen(argv[2], "rb");
     assert(file != NULL);

@@ -48,9 +48,15 @@ static bool party_can_control(int64_t obj)
         && (!(obj_field_int32_get(obj,OBJ_F_SPELL_FLAGS)&OSF_MIND_CONTROLLED) || critter_can_command_familiar(obj));
 }
 
+bool modern_party_can_control(int64_t obj)
+{
+    return party_can_control(obj);
+}
+
 int64_t modern_party_selected(void)
 {
-    if(party_selected && combat_turn_based_is_active())party_selected=OBJ_HANDLE_NULL;
+    /* Initiative temporarily owns input. Revalidate the exploration guide on return. */
+    if(combat_turn_based_is_active())return OBJ_HANDLE_NULL;
     if(party_selected && !party_can_control(party_selected)){
         /* Pathfinding temporarily marks its destination OF_OFF while checking
          * traversal. A nested query must not permanently revoke control. */
@@ -62,6 +68,17 @@ int64_t modern_party_selected(void)
         combat_log_control(previous,player_get_local_pc_obj(),reason);
     }
     return party_selected;
+}
+
+/* Keep the flasks on the last manual actor, even during automated turns. */
+int64_t modern_party_vitals_actor(int64_t previous, int64_t actor)
+{
+    int64_t pc=player_get_local_pc_obj();
+    int64_t owner=previous ? previous : party_selected;
+    if(actor && obj_handle_is_valid(actor) && combat_player_controls(actor))owner=actor;
+    if(owner!=pc && !party_can_control(owner))owner=pc;
+    if(owner!=previous)combat_log_control(previous,owner,"hud_vitals");
+    return owner;
 }
 
 /* Only redirect movement. Scripts, dialogue and allegiance keep the original leader. */
@@ -77,8 +94,8 @@ int64_t modern_party_follow_target(int64_t obj,int64_t leader)
 
 bool modern_party_select(int64_t obj)
 {
-    if(dialog_ui_is_in_dialog(player_get_local_pc_obj()))return false;
-    if(obj && (combat_turn_based_is_active() || !party_can_control(obj)))return false;
+    if(combat_turn_based_is_active() || dialog_ui_is_in_dialog(player_get_local_pc_obj()))return false;
+    if(obj && !party_can_control(obj))return false;
     int64_t previous=modern_party_selected();
     bool realtime=combat_realtime_active();
     if(obj && obj!=previous && !realtime && !modern_party_detached(obj) && !sub_424070(obj,3,0,0))return false;

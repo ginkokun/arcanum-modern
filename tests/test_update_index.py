@@ -78,7 +78,7 @@ class PrivateStageTests(unittest.TestCase):
         artwork.mkdir(parents=True)
         self.binary = b'fixture engine'
         for image in ('character-panels', 'character-sheet', 'confirmation',
-                      'gamepad-wheel', 'inventory-actions', 'inventory-rack'):
+                      'gamepad-buttons', 'gamepad-wheel', 'inventory-actions', 'inventory-rack'):
             marker = f'fixture-{image}'.encode()
             (artwork / f'{image}.png').write_bytes(marker)
             self.binary += marker

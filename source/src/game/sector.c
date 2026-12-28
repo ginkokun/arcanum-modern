@@ -9,6 +9,7 @@
 #include <stdarg.h>
 
 #include "game/gamelib.h"
+#include "game/a_name.h"
 #include "game/li.h"
 #include "game/map.h"
 #include "game/obj_file.h"
@@ -900,6 +901,8 @@ bool sector_exists(uint64_t id)
     return tig_file_exists(path, NULL);
 }
 
+#include "game/sector_travel.inc"
+
 // 0x4D04E0
 bool sector_loaded(int64_t id)
 {
@@ -1111,6 +1114,14 @@ void sector_cache_reset(void)
     }
 
     sector_cache_size = 0;
+}
+
+bool sector_save_ready(void)
+{
+    for (unsigned int i = 0; i < sector_cache_size; i++) {
+        if (sector_cache_entries[sector_cache_indexes[i]].refcount != 0) return false;
+    }
+    return true;
 }
 
 // 0x4D0BC0

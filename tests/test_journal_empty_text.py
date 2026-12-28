@@ -82,6 +82,9 @@ static void SDL_DestroyTexture(SDL_Texture* tex){(void)tex;}
 static void SDL_SetTextureColorMod(SDL_Texture* t,Uint8 r,Uint8 g,Uint8 b)
 {(void)t;(void)r;(void)g;(void)b;}
 static void SDL_SetTextureAlphaMod(SDL_Texture* t,Uint8 a){(void)t;(void)a;}
+/* Plain journal text must not be interpreted as a controller prompt. */
+static void pad_mark_draw(int mark,SDL_FRect r,SDL_Color color)
+{(void)mark;(void)r;(void)color;assert(0);}
 static float ink_right,ink_bottom;
 static void SDL_RenderTexture(void* r,SDL_Texture* t,const SDL_FRect* src,const SDL_FRect* dst)
 {

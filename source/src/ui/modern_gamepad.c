@@ -238,29 +238,3 @@ void modern_pad_menu_pulse(ModernPadState* pad)
     bool played=SDL_RumbleGamepad(pad->device,3500,5000,35);
     modern_pad_log("menu-pulse",played,35);
 }
-
-const char* modern_pad_button_name(ModernPadState* pad, SDL_GamepadButton button)
-{
-    SDL_GamepadButtonLabel label=pad->device ? SDL_GetGamepadButtonLabel(pad->device,button)
-        : SDL_GetGamepadButtonLabelForType(SDL_GAMEPAD_TYPE_XBOXONE,button);
-    switch(label) {
-    case SDL_GAMEPAD_BUTTON_LABEL_A:return "A";
-    case SDL_GAMEPAD_BUTTON_LABEL_B:return "B";
-    case SDL_GAMEPAD_BUTTON_LABEL_X:return "X";
-    case SDL_GAMEPAD_BUTTON_LABEL_Y:return "Y";
-    case SDL_GAMEPAD_BUTTON_LABEL_CROSS:return "Cross";
-    case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE:return "Circle";
-    case SDL_GAMEPAD_BUTTON_LABEL_SQUARE:return "Square";
-    case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE:return "Triangle";
-    default:break;
-    }
-    switch(button) {
-    case SDL_GAMEPAD_BUTTON_LEFT_STICK:return "L3";
-    case SDL_GAMEPAD_BUTTON_RIGHT_STICK:return "R3";
-    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:return "LB / L1";
-    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:return "RB / R1";
-    case SDL_GAMEPAD_BUTTON_START:return "Start / Options";
-    case SDL_GAMEPAD_BUTTON_BACK:return "Back / View";
-    default:return SDL_GetGamepadStringForButton(button);
-    }
-}

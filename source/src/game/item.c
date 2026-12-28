@@ -1,6 +1,9 @@
 #include "game/modern_compat.h"
 #include "game/modern_weapons.h"
+#include "game/modern_diagnostic_log.h"
 #include "game/item.h"
+
+#include <SDL3/SDL_timer.h>
 
 #include "game/anim.h"
 #include "game/background.h"
@@ -2187,29 +2190,42 @@ void sub_463E20(int64_t obj)
     }
 }
 
+static void item_restock_log(int source, const char* event, int delay, int before, int after)
+{
+    char message[192];
+    snprintf(message, sizeof(message),
+        "ticks_ms=%llu source=%d event=%s delay_ms=%d before=%d after=%d",
+        (unsigned long long)SDL_GetTicks(), source, event, delay, before, after);
+    modern_diagnostic_log_append("ArcanumModern/merchant-restock.log",
+        "ArcanumModern/merchant-restock.previous.log", message);
+}
+
 // 0x4640C0
 void sub_4640C0(int64_t obj)
 {
-    int64_t inven_source_obj;
-    TimeEvent timeevent;
-    DateTime datetime;
-    int ms;
+    int source = item_inventory_source(obj);
+    if (source == 0) return;
 
-    inven_source_obj = item_inventory_source(obj);
-    if (inven_source_obj != OBJ_HANDLE_NULL) {
-        qword_5E8818 = obj;
-        timeevent_clear_all_ex(TIMEEVENT_TYPE_NPC_RESPAWN, sub_464150);
-        timeevent.type = TIMEEVENT_TYPE_NPC_RESPAWN;
-        timeevent.params[0].object_value = obj;
-
-        ms = random_between(43200000, 86400000);
-        if (tig_net_is_active()) {
-            ms /= 4;
-        }
-
-        sub_45A950(&datetime, ms);
-        timeevent_add_delay(&timeevent, &datetime);
+    // Closing a shop again must not restart its 12–24 hour countdown.
+    qword_5E8818 = obj;
+    if (timeevent_any(TIMEEVENT_TYPE_NPC_RESPAWN, sub_464150)) {
+        item_restock_log(source, "pending", 0, -1, -1);
+        return;
     }
+
+    TimeEvent timeevent = { 0 };
+    timeevent.type = TIMEEVENT_TYPE_NPC_RESPAWN;
+    timeevent.params[0].object_value = obj;
+
+    int ms = random_between(43200000, 86400000);
+    if (tig_net_is_active()) {
+        ms /= 4;
+    }
+
+    DateTime datetime;
+    sub_45A950(&datetime, ms);
+    bool added = timeevent_add_delay(&timeevent, &datetime);
+    item_restock_log(source, added ? "scheduled" : "failed", ms, -1, -1);
 }
 
 // 0x464150
@@ -2221,7 +2237,14 @@ bool sub_464150(TimeEvent* timeevent)
 // 0x464180
 bool npc_respawn_timevent_process(TimeEvent* timeevent)
 {
-    sub_463C60(timeevent->params[0].object_value);
+    int64_t obj = timeevent->params[0].object_value;
+    if (obj == OBJ_HANDLE_NULL) return true;
+    int source = item_inventory_source(obj);
+    bool container = obj_field_int32_get(obj, OBJ_F_TYPE) == OBJ_TYPE_CONTAINER;
+    int before = container ? obj_field_int32_get(obj, OBJ_F_CONTAINER_INVENTORY_NUM) : -1;
+    sub_463C60(obj);
+    int after = container ? obj_field_int32_get(obj, OBJ_F_CONTAINER_INVENTORY_NUM) : -1;
+    item_restock_log(source, "processed", 0, before, after);
     return true;
 }
 

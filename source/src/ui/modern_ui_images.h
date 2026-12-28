@@ -3,6 +3,8 @@
 
 #include <SDL3/SDL.h>
 
+extern const unsigned char modern_gamepad_buttons_png[];
+extern const size_t modern_gamepad_buttons_png_size;
 extern const unsigned char modern_confirmation_png[], modern_gamepad_wheel_png[];
 extern const size_t modern_confirmation_png_size, modern_gamepad_wheel_png_size;
 extern const unsigned char modern_character_panels_png[], modern_character_sheet_png[];

@@ -298,6 +298,7 @@ static bool gamelib_savelist_sort_check_autosave;
 
 // 0x5D10E0
 static bool in_save;
+static char save_copy[9];
 
 // 0x5D10E4
 static bool in_load;
@@ -709,6 +710,7 @@ bool gamelib_mod_load(const char* path)
         return false;
     }
 
+    save_copy[0] = 0;
     rw_state_set_directory(gamelib_mod_dir_path);
     sector_save_error_reset();
     if (!rw_save_recover() || !modern_world_updates_module_load(path)) {
@@ -1025,6 +1027,51 @@ const char* gamelib_save_read_refusal_detail(TigFile* stream, const char* unread
 }
 
 
+const char* gamelib_last_save_copy(void)
+{
+    return save_copy[0] ? save_copy : NULL;
+}
+
+static void save_retry_delay(const char* step)
+{
+    gamelib_save_log("save_retry", step);
+    SDL_Delay(25);
+}
+
+static bool save_sidecars(void)
+{
+    save_diagnostic_phase = "world_updates";
+    if (!modern_world_updates_save()) {
+        if (!rw_save_error()[0]) return false;
+        gamelib_save_log("save_io_error", rw_save_error());
+        save_retry_delay("world_ledger");
+        if (!modern_world_updates_save()) return false;
+    }
+    save_diagnostic_phase = "progression";
+    if (!modern_progression_save()) {
+        save_retry_delay("progression");
+        if (!modern_progression_save()) return false;
+    }
+    save_diagnostic_phase = "sectors";
+    return !sector_save_failed();
+}
+
+static bool publish_save(const char* stage, const char* name, const char* description)
+{
+    if (rw_save_publish(stage, name, description)) return true;
+    if (rw_save_error()[0]) gamelib_save_log("save_io_error", rw_save_error());
+    save_retry_delay("publish");
+    if (!rw_save_recover()) return false;
+    if (rw_save_publish(stage, name, description)) return true;
+    // Automatic generations already use a new slot and must remain bounded.
+    if (strncmp(name, "Slot", 4) != 0) return false;
+    if (rw_save_error()[0]) gamelib_save_log("save_io_error", rw_save_error());
+    save_diagnostic_phase = "recovery_copy";
+    if (!rw_save_rescue(stage, name, description, save_copy)) return false;
+    gamelib_save_log("save_copy", save_copy);
+    return true;
+}
+
 // 0x403030
 static bool gamelib_save_impl(const char* name, const char* description)
 {
@@ -1041,12 +1088,23 @@ static bool gamelib_save_impl(const char* name, const char* description)
     GameSaveInfo save_info;
     char stage[9] = "";
 
+    save_copy[0] = 0;
     save_diagnostic_phase = "eligibility";
     if (modern_tutorial_active() || modern_autosave_is_slot(name)) return false;
     save_diagnostic_phase = "sector_retry";
-    if (!sector_save_retry()) return false;
+    /* Faded walls hold sector locks until wallcheck restores them. Release
+     * them first, as map_flush does, or a retained failure can never retry. */
+    wallcheck_flush();
+    if (!sector_save_retry()) {
+        if (!sector_save_ready()) return false;
+        save_retry_delay("retained_sectors");
+        if (!sector_save_retry()) return false;
+    }
     save_diagnostic_phase = "stage_allocate";
-    if (!rw_save_stage(stage)) return false;
+    if (!rw_save_stage(stage)) {
+        if (rw_save_error()[0]) gamelib_save_log("save_io_error", rw_save_error());
+        return false;
+    }
 
     tig_debug_printf("\ngamelib_save(): Saving to File: %s.\n", name);
     tig_timer_now(&start_time);
@@ -1068,6 +1126,10 @@ static bool gamelib_save_impl(const char* name, const char* description)
 
     save_diagnostic_phase = "open_data";
     stream = tig_file_fopen(path, "wb");
+    if (stream == NULL) {
+        save_retry_delay("open_data");
+        stream = tig_file_fopen(path, "wb");
+    }
     if (stream == NULL) {
         tig_debug_printf("gamelib_save(): Error creating %s\n", path);
         rw_save_discard(stage);
@@ -1119,7 +1181,7 @@ static bool gamelib_save_impl(const char* name, const char* description)
         }
     }
 
-    save_diagnostic_phase = "close_data";
+    if (index == MODULE_COUNT) save_diagnostic_phase = "close_data";
     if (tig_file_fclose(stream) != 0) index = 0;
 
     if (index < MODULE_COUNT) {
@@ -1143,8 +1205,7 @@ static bool gamelib_save_impl(const char* name, const char* description)
         tig_debug_printf("done. Time (ms): %d\n", duration);
     }
 
-    save_diagnostic_phase = "world_updates_progression_sectors";
-    if (!modern_world_updates_save() || !modern_progression_save() || sector_save_failed()) {
+    if (!save_sidecars()) {
         rw_save_discard(stage);
         in_save = false;
         return false;
@@ -1159,7 +1220,12 @@ static bool gamelib_save_impl(const char* name, const char* description)
     }
 
     save_diagnostic_phase = "metadata_write";
-    if (!gamelib_saveinfo_save(&save_info)) {
+    bool metadata_saved = gamelib_saveinfo_save(&save_info);
+    if (!metadata_saved) {
+        save_retry_delay("metadata");
+        metadata_saved = gamelib_saveinfo_save(&save_info);
+    }
+    if (!metadata_saved) {
         tig_debug_printf("gamelib_save(): error saving saveinfo\n");
         gamelib_saveinfo_exit(&save_info);
         rw_save_discard(stage);
@@ -1170,7 +1236,12 @@ static bool gamelib_save_impl(const char* name, const char* description)
     gamelib_saveinfo_exit(&save_info);
 
     save_diagnostic_phase = "companion_journal";
-    if (!modern_companions_save()) {
+    bool companions_saved = modern_companions_save();
+    if (!companions_saved) {
+        save_retry_delay("companion_journal");
+        companions_saved = modern_companions_save();
+    }
+    if (!companions_saved) {
         rw_save_discard(stage);
         in_save = false;
         return false;
@@ -1181,7 +1252,12 @@ static bool gamelib_save_impl(const char* name, const char* description)
 
     tig_timer_now(&time);
     save_diagnostic_phase = "archive";
-    if (!tig_file_archive(path, "Save\\Current")) {
+    bool archived = tig_file_archive(path, "Save\\Current");
+    if (!archived) {
+        save_retry_delay("archive");
+        archived = tig_file_archive(path, "Save\\Current");
+    }
+    if (!archived) {
         tig_debug_printf("gamelib_save(): error archiving folder to %s\n", path);
         rw_save_discard(stage);
         in_save = false;
@@ -1191,7 +1267,7 @@ static bool gamelib_save_impl(const char* name, const char* description)
     tig_debug_printf("done. Time (ms): %d\n", duration);
 
     save_diagnostic_phase = "publish";
-    if (!rw_save_publish(stage, name, description)) {
+    if (!publish_save(stage, name, description)) {
         rw_save_discard(stage);
         in_save = false;
         return false;
@@ -1224,7 +1300,8 @@ bool gamelib_save(const char* name, const char* description)
     save_diagnostic_phase = "begin";
     gamelib_save_log("save_begin", name);
     bool success = gamelib_save_impl(name, description);
-    gamelib_save_log(success ? "save_success" : "save_failure", name);
+    gamelib_save_log(success ? "save_success" : "save_failure",
+        success && gamelib_last_save_copy() ? gamelib_last_save_copy() : name);
     save_diagnostic_phase = "idle";
     return success;
 }
@@ -1480,6 +1557,16 @@ const char* gamelib_last_save_name(void)
 
     if (save_list.count > 0) {
         strcpy(byte_5D0D88, save_list.names[0]);
+        // Restoring an old slot rewrites its metadata after the staged copy
+        // was made. F8 must not select that older state by timestamp.
+        if (save_copy[0]) {
+            for (unsigned i = 0; i < save_list.count; i++) {
+                if (!strncmp(save_list.names[i], save_copy, 8)) {
+                    strcpy(byte_5D0D88, save_list.names[i]);
+                    break;
+                }
+            }
+        }
     }
 
     // FIX: Memory leak.

@@ -1,4 +1,5 @@
-#include "game/dialog.h"
+#include "game/dialog_internal.h"
+#include "game/campaign/campaign_repairs.h"
 #include "game/dialog_presentation.h"
 #include "game/dialog_utf8_plain_file.h"
 #include "game/obj_private.h"
@@ -10,7 +11,6 @@
 #include "game/area.h"
 #include "game/critter.h"
 #include "game/gamelib.h"
-#include "game/modern_campaign_fixes.h"
 #include "game/item.h"
 #include "game/magictech.h"
 #include "game/mes.h"
@@ -198,37 +198,10 @@ typedef enum DialogHealingOfferType {
     DIALOG_HEALING_OFFER_MAGICKAL_POISON_HEALING,
 } DialogHealingOfferType;
 
-typedef struct DialogFileEntry {
-    /* 0000 */ int num;
-    /* 0004 */ char* str;
-    union {
-        /* 0008 */ int gender;
-        /* 0008 */ char* female_str;
-    } data;
-    /* 000C */ int iq;
-    /* 0010 */ char* conditions;
-    /* 0014 */ int response_val;
-    /* 0018 */ char* actions;
-    char* full_text;
-    char* full_female;
-} DialogFileEntry;
-
-typedef struct DialogFile {
-    /* 0000 */ char path[TIG_MAX_PATH];
-    /* 0104 */ int refcount;
-    /* 0108 */ DateTime timestamp;
-    /* 0110 */ int entries_length;
-    /* 0114 */ int entries_capacity;
-    /* 0118 */ DialogFileEntry* entries;
-    bool confirmed_utf8;
-    TigTextEncoding source_encoding;
-} DialogFile;
-
 static void dialog_state_init(int64_t npc_obj, int64_t pc_obj, DialogState* state);
 static void sub_414810(int a1, int a2, int a3, int a4, DialogState* a5);
 static void sub_414E60(DialogState* a1, bool randomize);
 static int sub_414F50(DialogState* a1, int* a2);
-static bool sub_4150D0(DialogState* a1, char* a2);
 static bool sub_415BA0(DialogState* a1, char* a2, int a3);
 static int sub_4167C0(const char* str);
 static bool sub_416840(DialogState* a1, bool a2);
@@ -244,7 +217,6 @@ static bool dialog_parse_field(TigFile* stream, char* str, int* line_ptr, char* 
 static TigFile* dialog_file_fopen(const char* fname, const char* mode);
 static int dialog_file_fclose(TigFile* stream);
 static int dialog_file_fgetc(TigFile* stream);
-static int dialog_entry_compare(const void* va, const void* vb);
 static void dialog_entry_copy(DialogFileEntry* dst, const DialogFileEntry* src);
 static void dialog_entry_free(DialogFileEntry* entry);
 static int dialog_parse_params(int* values, char* str);
@@ -408,7 +380,8 @@ static const char* off_5A0750[DIALOG_ACTION_COUNT] = {
 };
 
 // 0x5D1224
-static char dialog_file_tmp_str[MAX_STRING];
+/* Also holds the complete French warden dialogue during its repair. */
+static char dialog_file_tmp_str[5120];
 
 // 0x5D19F4
 static mes_file_handle_t* dialog_mes_files;
@@ -497,6 +470,7 @@ bool dialog_load(const char* path, int* dlg_ptr)
             return false;
         }
 
+        campaign_repair_dialog(&dialog);
         dialog_files[index] = dialog;
         dialog_files_length++;
     }
@@ -1417,7 +1391,7 @@ int sub_414F50(DialogState* a1, int* a2)
         if (entry->data.gender == -1 || entry->data.gender == gender) {
             if ((entry->iq < 0 && intelligence <= -entry->iq)
                 || (entry->iq >= 0 && intelligence >= entry->iq)) {
-                if (entry->conditions == NULL || sub_4150D0(a1, entry->conditions)) {
+                if (campaign_reply_available(a1, dialog, entry)) {
                     a2[cnt++] = entry->num;
                 }
             }
@@ -1428,7 +1402,7 @@ int sub_414F50(DialogState* a1, int* a2)
 }
 
 // 0x4150D0
-bool sub_4150D0(DialogState* a1, char* a2)
+bool dialog_conditions_met(DialogState* a1, char* a2)
 {
     char* pch;
     int cond;
@@ -2344,10 +2318,7 @@ bool sub_416840(DialogState* a1, bool a2)
     a1->speech_id = sub_4189C0(entry.conditions, a1->script_num);
 
     if (!a2) {
-        const char* actions = modern_campaign_reward_actions(
-            gamelib_current_module_name_get(), a1->script_num, entry.num,
-            a1->script_num == 1565 ? quest_state_get(a1->pc_obj, 1098) : QUEST_STATE_UNKNOWN,
-            entry.actions);
+        const char* actions = campaign_dialog_actions(a1, &entry);
         // The legacy action interpreter only reads this borrowed string.
         sub_415BA0(a1, (char*)actions, 0);
     }
@@ -2827,6 +2798,8 @@ void dialog_load_internal(DialogFile* dialog)
     if (stream == NULL) {
         return;
     }
+    dialog_file_tmp_str_size = campaign_prepare_dialog(stream, dialog->path,
+        dialog_file_tmp_str, sizeof(dialog_file_tmp_str));
 
     tmp_entry.data.female_str = female_str;
     tmp_entry.conditions = conditions;

@@ -220,6 +220,10 @@ int main(int argc, char** argv)
     combat_critter_deactivate_combat_mode(pc);
     SDL_SetModState(SDL_KMOD_NONE);
     for (int i = 0; i < 3; i++) check_goal(pc, targets[i], i == 1 ? AG_USE_CONTAINER : AG_USE_OBJECT);
+    /* Alt highlights objects while exploring: a click must still use them. */
+    SDL_SetModState(SDL_KMOD_ALT);
+    for (int i = 0; i < 3; i++) check_goal(pc, targets[i], i == 1 ? AG_USE_CONTAINER : AG_USE_OBJECT);
+    SDL_SetModState(SDL_KMOD_NONE);
     assert(sub_4B6C90(false));
     combat_critter_activate_combat_mode(pc);
     assert(!combat_turn_based_is_active());
@@ -272,7 +276,7 @@ int main(int argc, char** argv)
     check_object_attack_exit(pc, companion, targets[1], false, true);
     check_object_attack_exit(pc, companion, targets[2], true, false);
     check_container_sheet(pc,targets[1]);
-    puts("PASS: real door/container/scenery goals, normal interaction in/out of combat, Alt attack, Shift+Alt, screen picking and read-only AP preview");
+    puts("PASS: real door/container/scenery goals, normal interaction in/out of combat, Alt interaction outside combat, Alt attack in combat, Shift+Alt, screen picking and read-only AP preview");
     modern_ui_exit();
     gameuilib_exit(); gamelib_exit(); tig_exit();
 }

@@ -18,6 +18,19 @@ static char state_directory[RW_PATH_SIZE],state_slot[65],backup_directory[RW_PAT
 static bool backed_up,force_backup,quiet_failure;
 static unsigned serial;
 
+// Only errors from writing a snapshot are retryable. Keep them out of the
+// persistent load/validation error that protects an unhealthy world.
+static const char* save_error = "";
+const char* rw_save_error(void) { return save_error; }
+
+static bool save_fail(const char* reason)
+{
+    save_error = reason;
+    tig_debug_printf("Save failed: %s\n", reason);
+    return false;
+}
+
+
 /* A skipped repair changes nothing, so its backup failure must not block saving. */
 static bool fail(const char* text){if(quiet_failure){tig_debug_printf("Renaissance world updates: repair skipped: %s\n",text);rw_log("","","repair-skipped",text);return false;}rw_error("%s",text);return false;}
 static bool component(const char* s){if(!s || !*s || !strcmp(s,".") || !strcmp(s,"..") || strlen(s)>63)return false;for(;*s;s++)if(!((*s>='a'&&*s<='z')||(*s>='A'&&*s<='Z')||(*s>='0'&&*s<='9')||*s=='_'||*s=='-'||*s=='.'))return false;return true;}
@@ -28,7 +41,7 @@ static bool mkdirs(const char* path){char copy[RW_PATH_SIZE];if(strlen(path)>=si
 static bool physical(char out[RW_PATH_SIZE],const char* in){int n=snprintf(out,RW_PATH_SIZE,"%s%s",in[0]=='.'||in[0]=='/'||in[0]=='\\'||(strlen(in)>1&&in[1]==':')?"":"./",in);return n>0&&n<RW_PATH_SIZE;}
 static bool copy(const char* dst,const char* src){char a[RW_PATH_SIZE],b[RW_PATH_SIZE];if(!physical(a,dst)||!physical(b,src))return false;TigFile* in=tig_file_fopen(b,"rb");if(!in)return false;TigFile* out=tig_file_fopen(a,"wb");if(!out){tig_file_fclose(in);return false;}long size=tig_file_filelength(in);bool ok=size>=0;unsigned char buffer[32768];while(ok&&size>0){size_t n=size>(long)sizeof(buffer)?sizeof(buffer):(size_t)size;ok=tig_file_fread(buffer,1,n,in)==n&&tig_file_fwrite(buffer,1,n,out)==n;size-=(long)n;}if(tig_file_fclose(out)!=0)ok=false;if(tig_file_fclose(in)!=0)ok=false;return ok;}
 void rw_state_set_directory(const char* directory){if(!directory || !physical(state_directory,directory)){state_directory[0]=0;rw_error("Invalid module directory for world updates");}}
-void rw_state_reset(void){for(unsigned i=0;i<state_count;i++){free(state_packages[i].ops);free(state_packages[i].resources);}memset(state_packages,0,sizeof(state_packages));state_count=roof_count=0;free(state_roofs);state_roofs=NULL;state_slot[0]=backup_directory[0]=0;backed_up=false;}
+void rw_state_reset(void){save_error="";for(unsigned i=0;i<state_count;i++){free(state_packages[i].ops);free(state_packages[i].resources);}memset(state_packages,0,sizeof(state_packages));state_count=roof_count=0;free(state_roofs);state_roofs=NULL;state_slot[0]=backup_directory[0]=0;backed_up=false;}
 
 typedef struct Codec {TigFile* file;size_t bytes;bool ok;} Codec;
 static void io(Codec* c,void* bytes,size_t n,bool write){if(!c->ok)return;if(n>STATE_LIMIT-c->bytes){c->ok=false;return;}c->bytes+=n;if((write?tig_file_fwrite(bytes,1,n,c->file):tig_file_fread(bytes,1,n,c->file))!=n)c->ok=false;}
@@ -51,7 +64,22 @@ static bool state_codec(Codec* c,bool write){char magic[8]={'R','W','S','A','V',
     return c->ok;
 }
 bool rw_state_load(const char* slot){char path[RW_PATH_SIZE];rw_state_reset();if(!slot||!component(slot))return fail("Invalid loaded save slot");strcpy(state_slot,slot);if(!module_path(path,"Save/Current/renaissance-world.sav"))return false;if(!exists(path))return true;TigFile* file=tig_file_fopen(path,"rb");if(!file)return fail("Cannot read world update ledger");size_t length=tig_file_filelength(file);bool ok=checksum(file,false)&&tig_file_fseek(file,0,SEEK_SET)==0;Codec c={file,0,true};ok=ok&&state_codec(&c,false)&&c.bytes+32==length;tig_file_fclose(file);if(!ok){rw_state_reset();return fail("Malformed or unsupported world update ledger; save was not migrated");}return true;}
-bool rw_state_save(void){char path[RW_PATH_SIZE];if(!module_path(path,"Save/Current/renaissance-world.sav"))return false;TigFile* file=tig_file_fopen(path,"w+b");if(!file)return fail("Cannot write world update ledger");Codec c={file,0,true};bool ok=state_codec(&c,true)&&c.bytes<=STATE_LIMIT-32&&checksum(file,true);if(tig_file_fclose(file)!=0)ok=false;if(!ok){tig_file_remove(path);return fail("World update ledger write failed; save publication aborted");}return true;}
+bool rw_state_save(void)
+{
+    char path[RW_PATH_SIZE];
+    save_error = "";
+    if (!module_path(path, "Save/Current/renaissance-world.sav")) return false;
+    TigFile* file = tig_file_fopen(path, "w+b");
+    if (!file) return save_fail("Cannot write world update ledger");
+    Codec c = { file, 0, true };
+    bool ok = state_codec(&c, true) && c.bytes <= STATE_LIMIT - 32 && checksum(file, true);
+    if (tig_file_fclose(file) != 0) ok = false;
+    if (!ok) {
+        tig_file_remove(path);
+        return save_fail("World update ledger write failed; save publication aborted");
+    }
+    return true;
+}
 static StatePackage* find_package(const char* id){for(unsigned i=0;i<state_count;i++)if(!strcmp(state_packages[i].id,id))return &state_packages[i];return NULL;}
 static StateOp* find_op(StatePackage* p,const char* id){if(p)for(unsigned i=0;i<p->op_count;i++)if(!strcmp(p->ops[i].id,id))return &p->ops[i];return NULL;}
 bool rw_state_validate_packages(void){
@@ -92,21 +120,200 @@ static bool slot_file(const char* name,const char* slot){size_t n=strlen(slot),l
 static bool transaction_codec(Codec* c,SaveTransaction* t,bool write){char magic[8]="RWTRANS";char got[8];memcpy(got,magic,8);io(c,got,8,write);text(c,t->directory,sizeof(t->directory),write);text(c,t->slot,sizeof(t->slot),write);text(c,t->metadata,sizeof(t->metadata),write);t->count=u32(c,t->count,write);if(memcmp(got,magic,8)||!component(t->directory)||!component(t->slot)||!slot_file(t->metadata,t->slot)||t->count>64)return false;for(unsigned i=0;i<t->count;i++){text(c,t->files[i],sizeof(t->files[i]),write);if(!slot_file(t->files[i],t->slot))return false;}return c->ok;}
 static bool save_path(char out[RW_PATH_SIZE],const char* name){char root[RW_PATH_SIZE];return module_path(root,"Save")&&path_join(out,root,name);}
 static bool transaction_path(char out[RW_PATH_SIZE],const SaveTransaction* t,const char* name){char root[RW_PATH_SIZE],dir[RW_PATH_SIZE];return module_path(root,"Save/WorldUpdates")&&path_join(dir,root,t->directory)&&path_join(out,dir,name);}
-bool rw_save_recover(void){char pending[RW_PATH_SIZE];if(!module_path(pending,"Save/WorldUpdates/publish.pending"))return false;if(!exists(pending))return true;TigFile* stream=tig_file_fopen(pending,"rb");if(!stream)return fail("Cannot read interrupted save transaction");SaveTransaction t={0};Codec c={stream,0,true};bool valid=transaction_codec(&c,&t,false)&&tig_file_fgetc(stream)==EOF;tig_file_fclose(stream);if(!valid)return fail("Invalid save recovery journal; existing backup retained");
+// A locked destination may never have been changed. Verify every byte
+// before skipping a restore write to an unchanged file.
+static bool same_contents(const char* target, const char* backup)
+{
+    TigFile* a = tig_file_fopen(target, "rb");
+    if (!a) return false;
+    TigFile* b = tig_file_fopen(backup, "rb");
+    long left = tig_file_filelength(a);
+    bool ok = b && left >= 0 && left == tig_file_filelength(b);
+    unsigned char x[16384], y[16384];
+    while (ok && left > 0) {
+        size_t n = left > (long)sizeof(x) ? sizeof(x) : (size_t)left;
+        ok = tig_file_fread(x, 1, n, a) == n && tig_file_fread(y, 1, n, b) == n
+            && memcmp(x, y, n) == 0;
+        left -= (long)n;
+    }
+    if (b && tig_file_fclose(b) != 0) ok = false;
+    if (tig_file_fclose(a) != 0) ok = false;
+    return ok;
+}
+
+static void discard_backup(const SaveTransaction* t, const char* dir)
+{
+    char path[RW_PATH_SIZE];
+    for (unsigned i = 0; i < t->count; i++) {
+        if (path_join(path, dir, t->files[i])) tig_file_remove(path);
+    }
+    tig_file_rmdir(dir);
+}
+
+bool rw_save_recover(void){save_error="";char pending[RW_PATH_SIZE];if(!module_path(pending,"Save/WorldUpdates/publish.pending"))return false;if(!exists(pending))return true;TigFile* stream=tig_file_fopen(pending,"rb");if(!stream)return save_fail("Cannot read interrupted save transaction");SaveTransaction t={0};Codec c={stream,0,true};bool valid=transaction_codec(&c,&t,false)&&tig_file_fgetc(stream)==EOF;tig_file_fclose(stream);if(!valid)return save_fail("Invalid save recovery journal; existing backup retained");
     char source[RW_PATH_SIZE],target[RW_PATH_SIZE],name[128];
     /* Check all backup files before touching the incomplete destination. */
-    for(unsigned i=0;i<t.count;i++)if(!transaction_path(source,&t,t.files[i])||!exists(source))return fail("Save recovery backup is incomplete; refusing to guess");
-    if(!save_path(target,t.metadata))return false;if(exists(target)&&tig_file_remove(target)!=0)return fail("Cannot hide incomplete save metadata");
-    for(unsigned i=0;i<t.count;i++){size_t n=strlen(t.files[i]);if(n>=4&&!strcmp(t.files[i]+n-4,".gsi")){if(!save_path(target,t.files[i]))return false;if(exists(target)&&tig_file_remove(target)!=0)return fail("Cannot restore saved metadata");}}
-    const char* extensions[]={".tfaf",".tfai",".bmp"};for(unsigned i=0;i<3;i++){snprintf(name,sizeof(name),"%s%s",t.slot,extensions[i]);if(!save_path(target,name))return false;bool had=false;for(unsigned j=0;j<t.count;j++)if(!strcmp(name,t.files[j]))had=true;if(!had&&exists(target)&&tig_file_remove(target)!=0)return fail("Cannot remove incomplete new save file");}
-    for(unsigned pass=0;pass<2;pass++)for(unsigned i=0;i<t.count;i++){size_t n=strlen(t.files[i]);bool meta=n>=4&&!strcmp(t.files[i]+n-4,".gsi");if(meta!=(pass==1))continue;if(!transaction_path(source,&t,t.files[i])||!save_path(target,t.files[i])||!copy(target,source))return fail("Could not restore previous save; recovery journal retained");}
-    if(tig_file_remove(pending)!=0)return fail("Previous save restored but recovery journal could not be cleared");rw_log("","","save-recovered",t.slot);return true;
+    for(unsigned i=0;i<t.count;i++)if(!transaction_path(source,&t,t.files[i])||!exists(source))return save_fail("Save recovery backup is incomplete; refusing to guess");
+    if(!save_path(target,t.metadata))return false;if(exists(target)&&tig_file_remove(target)!=0)return save_fail("Cannot hide incomplete save metadata");
+    for(unsigned i=0;i<t.count;i++){size_t n=strlen(t.files[i]);if(n>=4&&!strcmp(t.files[i]+n-4,".gsi")){if(!save_path(target,t.files[i]))return false;if(exists(target)&&tig_file_remove(target)!=0)return save_fail("Cannot restore saved metadata");}}
+    const char* extensions[]={".tfaf",".tfai",".bmp"};for(unsigned i=0;i<3;i++){snprintf(name,sizeof(name),"%s%s",t.slot,extensions[i]);if(!save_path(target,name))return false;bool had=false;for(unsigned j=0;j<t.count;j++)if(!strcmp(name,t.files[j]))had=true;if(!had&&exists(target)&&tig_file_remove(target)!=0)return save_fail("Cannot remove incomplete new save file");}
+    for (unsigned pass = 0; pass < 2; pass++) {
+        for (unsigned i = 0; i < t.count; i++) {
+            size_t n = strlen(t.files[i]);
+            bool meta = n >= 4 && !strcmp(t.files[i] + n - 4, ".gsi");
+            if (meta != (pass == 1)) continue;
+            if (!transaction_path(source, &t, t.files[i]) || !save_path(target, t.files[i])
+                || ((!exists(target) || !same_contents(target, source)) && !copy(target, source)))
+                return save_fail("Could not restore previous save; recovery journal retained");
+        }
+    }
+    if(tig_file_remove(pending)!=0)return save_fail("Previous save restored but recovery journal could not be cleared");
+    // Only clean directories created by our publisher.
+    if (!strncmp(t.directory, "save-", 5) && module_path(source, "Save/WorldUpdates")
+        && path_join(target, source, t.directory)) discard_backup(&t, target);
+    rw_log("","","save-recovered",t.slot);
+    return true;
 }
-bool rw_save_stage(char stage[9]){if(!rw_save_recover())return false;for(unsigned i=0;i<100000;i++){snprintf(stage,9,"RWS%05X",((unsigned)time(NULL)+ ++serial)&0xfffff);char name[32],pattern[RW_PATH_SIZE];snprintf(name,sizeof(name),"%s*",stage);if(!save_path(pattern,name))return false;TigFileList list;tig_file_list_create(&list,pattern);bool empty=list.count==0;tig_file_list_destroy(&list);if(empty)return true;}return fail("Cannot allocate temporary save slot");}
+bool rw_save_stage(char stage[9]){if(!rw_save_recover())return false;for(unsigned i=0;i<100000;i++){snprintf(stage,9,"RWS%05X",((unsigned)time(NULL)+ ++serial)&0xfffff);char name[32],pattern[RW_PATH_SIZE];snprintf(name,sizeof(name),"%s*",stage);if(!save_path(pattern,name))return false;TigFileList list;tig_file_list_create(&list,pattern);bool empty=list.count==0;tig_file_list_destroy(&list);if(empty)return true;}return save_fail("Cannot allocate temporary save slot");}
 void rw_save_discard(const char* stage){if(!component(stage))return;char name[80],pattern[RW_PATH_SIZE],path[RW_PATH_SIZE];snprintf(name,sizeof(name),"%s*",stage);if(!save_path(pattern,name))return;TigFileList list;tig_file_list_create(&list,pattern);for(unsigned i=0;i<list.count;i++)if(slot_file(file_basename(list.entries[i].path),stage)&&save_path(path,file_basename(list.entries[i].path)))tig_file_remove(path);tig_file_list_destroy(&list);}
-bool rw_save_publish(const char* stage,const char* slot,const char* description){if(!component(stage)||!component(slot)||!description||(*description&&!filename(description)))return fail("Invalid save publication name");SaveTransaction t={0};strcpy(t.slot,slot);if(snprintf(t.metadata,sizeof(t.metadata),"%s%s.gsi",slot,description)>=sizeof(t.metadata))return fail("Save description is too long");char root[RW_PATH_SIZE],dir[RW_PATH_SIZE],pending[RW_PATH_SIZE],temp[RW_PATH_SIZE],source[RW_PATH_SIZE],target[RW_PATH_SIZE],name[RW_PATH_SIZE];if(!module_path(root,"Save/WorldUpdates")||!mkdirs(root))return fail("Cannot create save recovery directory");do{snprintf(t.directory,sizeof(t.directory),"save-%lld-%u",(long long)time(NULL),++serial);if(!path_join(dir,root,t.directory))return false;}while(exists(dir));if(!mkdirs(dir))return fail("Cannot create save transaction backup");snprintf(name,sizeof(name),"%s*",slot);if(!save_path(source,name))return false;TigFileList list;tig_file_list_create(&list,source);bool ok=true;for(unsigned i=0;i<list.count;i++)if(slot_file(file_basename(list.entries[i].path),slot)){if(t.count>=64){ok=false;break;}strcpy(t.files[t.count++],file_basename(list.entries[i].path));if(!save_path(source,file_basename(list.entries[i].path))||!path_join(target,dir,file_basename(list.entries[i].path))||!copy(target,source)){ok=false;break;}}tig_file_list_destroy(&list);if(!ok)return fail("Cannot preserve existing save before publication");
-    if(!path_join(pending,root,"publish.pending")||!path_join(temp,root,"publish.tmp"))return false;if(exists(pending))return fail("An unresolved save transaction already exists");TigFile* file=tig_file_fopen(temp,"wb");if(!file)return fail("Cannot write save transaction journal");Codec c={file,0,true};ok=transaction_codec(&c,&t,true);if(tig_file_fclose(file)!=0)ok=false;if(!ok||tig_file_rename(temp,pending)!=0)return fail("Cannot publish save recovery journal");
-    for(unsigned i=0;i<t.count&&ok;i++){size_t n=strlen(t.files[i]);if(n>=4&&!strcmp(t.files[i]+n-4,".gsi")){ok=save_path(target,t.files[i]);if(ok&&exists(target))ok=tig_file_remove(target)==0;}}
-    const char* extensions[]={".tfaf",".tfai",".bmp"};for(unsigned i=0;i<3&&ok;i++){snprintf(name,sizeof(name),"%s%s",stage,extensions[i]);ok=save_path(source,name);snprintf(name,sizeof(name),"%s%s",slot,extensions[i]);ok=ok&&save_path(target,name)&&copy(target,source);}
-    if(ok){snprintf(name,sizeof(name),"%s%s.gsi",stage,description);ok=save_path(source,name)&&save_path(target,t.metadata)&&copy(target,source);}if(ok)ok=tig_file_remove(pending)==0;if(!ok){bool restored=rw_save_recover();rw_save_discard(stage);return fail(restored?"Save publication failed; previous complete slot restored":"Save publication failed; recovery pending, backup retained");}rw_save_discard(stage);for(unsigned i=0;i<t.count;i++)if(path_join(target,dir,t.files[i]))tig_file_remove(target);tig_file_rmdir(dir);rw_log("","","save-published",slot);return true;
+static const char* save_extensions[] = { ".tfaf", ".tfai", ".bmp" };
+
+bool rw_save_publish(const char* stage, const char* slot, const char* description)
+{
+    SaveTransaction t = { 0 };
+    char root[RW_PATH_SIZE], dir[RW_PATH_SIZE], pending[RW_PATH_SIZE], temp[RW_PATH_SIZE];
+    char source[RW_PATH_SIZE], target[RW_PATH_SIZE], name[RW_PATH_SIZE];
+    save_error = "";
+    if (!component(stage) || !component(slot) || !description || (*description && !filename(description)))
+        return save_fail("Invalid save publication name");
+    strcpy(t.slot, slot);
+    if (snprintf(t.metadata, sizeof(t.metadata), "%s%s.gsi", slot, description) >= sizeof(t.metadata))
+        return save_fail("Save description is too long");
+    if (!module_path(root, "Save/WorldUpdates") || !mkdirs(root)
+        || !path_join(pending, root, "publish.pending") || !path_join(temp, root, "publish.tmp"))
+        return save_fail("Cannot create save recovery directory");
+    if (exists(pending)) return save_fail("An unresolved save transaction already exists");
+    do {
+        snprintf(t.directory, sizeof(t.directory), "save-%lld-%u", (long long)time(NULL), ++serial);
+        if (!path_join(dir, root, t.directory)) return false;
+    } while (exists(dir));
+    snprintf(name, sizeof(name), "%s*", slot);
+    if (!save_path(source, name)) return false;
+    if (!mkdirs(dir)) return save_fail("Cannot create save transaction backup");
+
+    TigFileList list;
+    tig_file_list_create(&list, source);
+    bool ok = true;
+    for (unsigned i = 0; i < list.count && ok; i++) {
+        const char* base = file_basename(list.entries[i].path);
+        if (!slot_file(base, slot)) continue;
+        if (t.count >= 64 || strlen(base) >= sizeof(t.files[0])) {
+            ok = false;
+            break;
+        }
+        strcpy(t.files[t.count++], base);
+        ok = save_path(source, base) && path_join(target, dir, base) && copy(target, source);
+    }
+    tig_file_list_destroy(&list);
+    if (!ok) {
+        discard_backup(&t, dir);
+        return save_fail("Cannot preserve existing save before publication");
+    }
+
+    TigFile* file = tig_file_fopen(temp, "wb");
+    if (file) {
+        Codec c = { file, 0, true };
+        ok = transaction_codec(&c, &t, true);
+        if (tig_file_fclose(file) != 0) ok = false;
+    }
+    if (!file || !ok || tig_file_rename(temp, pending) != 0) {
+        if (file) tig_file_remove(temp);
+        discard_backup(&t, dir);
+        return save_fail("Cannot publish save recovery journal");
+    }
+
+    bool changed = false;
+    for (unsigned i = 0; i < t.count && ok; i++) {
+        size_t n = strlen(t.files[i]);
+        if (n >= 4 && !strcmp(t.files[i] + n - 4, ".gsi")) {
+            ok = save_path(target, t.files[i]) && tig_file_remove(target) == 0;
+            if (ok) changed = true;
+        }
+    }
+    for (unsigned i = 0; i < 3 && ok; i++) {
+        changed = true;
+        snprintf(name, sizeof(name), "%s%s", stage, save_extensions[i]);
+        ok = save_path(source, name);
+        snprintf(name, sizeof(name), "%s%s", slot, save_extensions[i]);
+        ok = ok && save_path(target, name) && copy(target, source);
+    }
+    if (ok) {
+        snprintf(name, sizeof(name), "%s%s.gsi", stage, description);
+        ok = save_path(source, name) && save_path(target, t.metadata) && copy(target, source);
+    }
+    if (ok) ok = tig_file_remove(pending) == 0;
+    if (!ok) {
+        // Leave the complete stage to the caller for a retry or a separate slot.
+        if (!changed && tig_file_remove(pending) == 0) {
+            discard_backup(&t, dir);
+            return save_fail("Save publication failed; previous complete slot restored");
+        }
+        bool restored = rw_save_recover();
+        return save_fail(restored ? "Save publication failed; previous complete slot restored"
+                                  : "Save publication failed; recovery pending, backup retained");
+    }
+    rw_save_discard(stage);
+    discard_backup(&t, dir);
+    rw_log("", "", "save-published", slot);
+    return true;
+}
+
+// Reuse the finished archive without requiring space for another full copy.
+// A rescue is a normal eight-character slot, outside the autosave rotation.
+bool rw_save_rescue(const char* stage, const char* slot, const char* description, char result[9])
+{
+    char source[4][RW_PATH_SIZE], target[4][RW_PATH_SIZE], name[RW_PATH_SIZE], candidate[9];
+    result[0] = 0;
+    if (!component(stage) || strncmp(stage, "RWS", 3) || strlen(stage) != 8
+        || !component(slot) || strncmp(slot, "Slot", 4) || strlen(slot) != 8
+        || !description || (*description && !filename(description)) || !rw_save_recover()) return false;
+    for (unsigned i = 0; i < 4; i++) {
+        int n = i < 3 ? snprintf(name, sizeof(name), "%s%s", stage, save_extensions[i])
+                      : snprintf(name, sizeof(name), "%s%s.gsi", stage, description);
+        if (n < 0 || n >= sizeof(name) || !save_path(source[i], name)) return false;
+        TigFile* f = tig_file_fopen(source[i], "rb");
+        if (!f) return false;
+        bool valid = tig_file_filelength(f) > 0;
+        if (tig_file_fclose(f) != 0 || !valid) return false;
+    }
+    for (unsigned id = 0; id < 4096; id++) {
+        snprintf(candidate, sizeof(candidate), "SlotR%03X", id);
+        if (!strcmp(candidate, slot)) continue;
+        snprintf(name, sizeof(name), "%s*", candidate);
+        if (!save_path(target[0], name)) return false;
+        TigFileList list;
+        tig_file_list_create(&list, target[0]);
+        bool free_slot = list.count == 0;
+        tig_file_list_destroy(&list);
+        if (!free_slot) continue;
+        // The menu gets its caption from the filename. Keep the original
+        // description inside the header, and show the ID from the notification.
+        for (unsigned i = 0; i < 4; i++) {
+            if (i < 3) snprintf(name, sizeof(name), "%s%s", candidate, save_extensions[i]);
+            else snprintf(name, sizeof(name), "%s%s.gsi", candidate, candidate);
+            if (!save_path(target[i], name) || exists(target[i])) return false;
+        }
+        for (unsigned i = 0; i < 4; i++) {
+            if (tig_file_rename(source[i], target[i]) != 0) {
+                while (i > 0) {
+                    --i;
+                    if (tig_file_rename(target[i], source[i]) != 0) tig_file_remove(target[i]);
+                }
+                return false;
+            }
+        }
+        strcpy(result, candidate);
+        return true;
+    }
+    return false;
 }

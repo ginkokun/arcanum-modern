@@ -1,4 +1,5 @@
 #include "ui/modern_map_generator.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -412,17 +413,35 @@ char* modern_maps_executable(const char* argv0)
 #endif
 }
 
-SDL_Process* modern_maps_start(const char* executable)
+static SDL_Process* mapgen_start(const char* executable, const char* module, int town_id)
 {
     if (!executable || !SDL_CreateDirectory("modern-ui/.map-work")) return NULL;
     char* game = SDL_GetCurrentDirectory();
-    const char* args[] = {executable, "--modern-generate-maps", game, NULL};
+    if (!game) return NULL;
+    char town[32];
+    SDL_snprintf(town, sizeof(town), "%d", town_id);
+    const char* args[] = {executable, module ? "--modern-generate-town-map" : "--modern-generate-maps",
+        game, module, module ? town : NULL, NULL};
     SDL_PropertiesID properties = SDL_CreateProperties();
     SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
     SDL_Process* process = SDL_CreateProcessWithProperties(properties);
     SDL_DestroyProperties(properties);
     SDL_free(game);
     return process;
+}
+
+SDL_Process* modern_maps_start(const char* executable)
+{
+    return mapgen_start(executable, NULL, 0);
+}
+
+SDL_Process* modern_map_start_local(const char* executable, const char* module, int town_id)
+{
+    if (!module || !*module || town_id <= 0) {
+        SDL_SetError("Invalid local map");
+        return NULL;
+    }
+    return mapgen_start(executable, module, town_id);
 }
 
 void modern_maps_progress(ModernMapProgress* progress)
@@ -465,7 +484,7 @@ static int mapgen_sector(const char* path)
     return id;
 }
 
-static bool mapgen_catalog(const char* module, MapGenTask** tasks, size_t* count)
+static bool mapgen_catalog(const char* module, int target, MapGenTask** tasks, size_t* count)
 {
     mes_file_handle_t towns, maps;
     if (!mes_load("rules\\townmap.mes", &towns)) return true;
@@ -474,6 +493,9 @@ static bool mapgen_catalog(const char* module, MapGenTask** tasks, size_t* count
     MesFileEntry entry;
     if (mes_find_first(towns, &entry)) do {
         TownMapInfo info;
+        /* Arcanum map 18 can inherit the first town's source sector. */
+        if (target && entry.num != target
+            && !(target == 18 && first == *count && !SDL_strcasecmp(module, "Arcanum"))) continue;
         if (!townmap_info(entry.num, &info)) continue;
         if (info.width <= 0 || info.height <= 0 || info.width > 1000000 || info.height > 1000000) return false;
         MapGenTask* next = SDL_realloc(*tasks, (*count + 1) * sizeof(**tasks));
@@ -484,7 +506,7 @@ static bool mapgen_catalog(const char* module, MapGenTask** tasks, size_t* count
         SDL_strlcpy(task->module, module, sizeof(task->module));
         task->id = entry.num; task->info = info;
     } while (mes_find_next(towns, &entry));
-    if (!SDL_strcasecmp(module, "Arcanum")) {
+    if ((!target || target == 145) && !SDL_strcasecmp(module, "Arcanum")) {
         bool present = false;
         for (size_t i = first; i < *count; i++) if ((*tasks)[i].id == 145) present = true;
         TownMapInfo info;
@@ -538,6 +560,7 @@ static bool mapgen_catalog(const char* module, MapGenTask** tasks, size_t* count
     mes_unload(maps); mes_unload(towns);
     for (size_t i = first; i < *count; i++) {
         MapGenTask* task = &(*tasks)[i];
+        if (target && task->id != target) continue;
         if (!task->source[0] && !SDL_strcasecmp(module, "Arcanum") && task->id == 18 && first < *count)
             SDL_strlcpy(task->source, (*tasks)[first].source, sizeof(task->source));
         if (!task->source[0]) {
@@ -794,7 +817,28 @@ static bool mapgen_manifest(const char* folder, const char* module, MapGenTask* 
     return ok;
 }
 
-static int mapgen_run(const char* game_root, int tile_limit, int town_id, MapTilePool* pool)
+/* Use the same range for progress and rendering. WorldED targets Arcanum. */
+static bool mapgen_task_range(const MapGenTask* tasks, size_t count, const char* local_module,
+    int town_id, size_t* first, size_t* end)
+{
+    if (!town_id) {
+        if (local_module) return false;
+        *first = 0;
+        *end = count;
+        return count != 0;
+    }
+    const char* module = local_module ? local_module : "Arcanum";
+    for (size_t i = 0; i < count; i++) {
+        if (tasks[i].id == town_id && !strcmp(tasks[i].module, module)) {
+            *first = i;
+            *end = i + 1;
+            return true;
+        }
+    }
+    return false;
+}
+
+static int mapgen_run(const char* game_root, int tile_limit, int town_id, const char* local_module, MapTilePool* pool)
 {
     Uint64 begin = SDL_GetTicks();
     Uint64 signature;
@@ -843,25 +887,28 @@ static int mapgen_run(const char* game_root, int tile_limit, int town_id, MapTil
     MapGenTask* tasks = NULL;
     size_t count = 0;
     for (int m = 0; m < modules.count; m++) {
-        if (!gamelib_mod_load(modules.names[m]) || !mapgen_catalog(modules.names[m], &tasks, &count)) {
+        /* Only use module names discovered in the installation for cache paths. */
+        if (local_module && strcmp(local_module, modules.names[m])) continue;
+        if (!gamelib_mod_load(modules.names[m])
+            || !mapgen_catalog(modules.names[m], local_module ? town_id : 0, &tasks, &count)) {
             SDL_Log("Cannot index HD maps for module %s", modules.names[m]);
             return 18;
         }
     }
-    for (size_t i = 0; i < count; i++)
-        if (!town_id || (tasks[i].id == town_id && !strcmp(tasks[i].module, "Arcanum")))
+    size_t first, end;
+    if (!mapgen_task_range(tasks, count, local_module, town_id, &first, &end)) return 19;
+    for (size_t i = first; i < end; i++)
         mapgen_progress.total += (unsigned long long)((tasks[i].info.width + MAPGEN_TILE - 1) / MAPGEN_TILE)
             * ((tasks[i].info.height + MAPGEN_TILE - 1) / MAPGEN_TILE);
-    if (!count || !mapgen_progress.total) return 19;
+    if (!mapgen_progress.total) return 19;
     mapgen_report(1);
     SDL_Log("HD map catalog: %zu maps, %llu tiles, staging_ms=%llu indexing_ms=%llu",
-        count, mapgen_progress.total, (unsigned long long)(copied - begin),
+        end - first, mapgen_progress.total, (unsigned long long)(copied - begin),
         (unsigned long long)(SDL_GetTicks() - copied));
     char previous_module[260] = "", previous_map[260] = "";
     int generated = 0;
-    for (size_t i = 0; i < count; i++) {
+    for (size_t i = first; i < end; i++) {
         MapGenTask* task = &tasks[i];
-        if (town_id && (task->id != town_id || strcmp(task->module, "Arcanum"))) continue;
         char* module_folder = mapgen_join(cache, task->module);
         char* folder;
         SDL_asprintf(&folder, "%s/%d", module_folder, task->id);
@@ -928,13 +975,16 @@ static int mapgen_run(const char* game_root, int tile_limit, int town_id, MapTil
         SDL_free(complete); SDL_free(source_stamp); SDL_free(folder); SDL_free(module_folder);
     }
     for (int m = 0; m < modules.count; m++) {
-        char* folder = mapgen_join(cache, modules.names[m]);
-        if (!SDL_CreateDirectory(folder) || !mapgen_manifest(folder, modules.names[m], tasks, count)) return 27;
-        SDL_free(folder); SDL_free(modules.names[m]);
+        if (!local_module) {
+            char* folder = mapgen_join(cache, modules.names[m]);
+            if (!SDL_CreateDirectory(folder) || !mapgen_manifest(folder, modules.names[m], tasks, count)) return 27;
+            SDL_free(folder);
+        }
+        SDL_free(modules.names[m]);
     }
     SDL_free(modules.names); SDL_free(tasks);
     gamelib_exit(); tig_exit();
-    /* A partial editor generation must not certify the full installed cache. */
+    /* A single map generation must not certify the full installed cache. */
     if (town_id) { SDL_free(cache); SDL_free(sandbox); return 0; }
     MapGenWalk files = {NULL, 0, false, false};
     if (!SDL_EnumerateDirectory(cache, mapgen_walk, &files)) return 28;
@@ -1036,10 +1086,10 @@ void modern_maps_cleanup(void)
     mapgen_unlock();
 }
 
-int modern_maps_generate(const char* game_root, int tile_limit, int town_id)
+static int mapgen_generate(const char* game_root, int tile_limit, int town_id, const char* local_module)
 {
     if (!mapgen_chdir(game_root)) return 2;
-    if (town_id) {
+    if (town_id && !local_module) {
         char* marker = SDL_LoadFile("../.worlded-campaign-test", NULL);
         bool independent = marker && strstr(marker, "worlded-campaign-test");
         SDL_free(marker);
@@ -1055,6 +1105,8 @@ int modern_maps_generate(const char* game_root, int tile_limit, int town_id)
     SDL_SetLogPriority(SDL_LOG_CATEGORY_APPLICATION, SDL_LOG_PRIORITY_INFO);
     SDL_Log("HD map preparation: %s", game_root);
     mapgen_status_path = mapgen_join(game_root, "modern-ui/.map-work/progress");
+    if (local_module) SDL_Log("Local HD map: module=%s town=%d", local_module, town_id);
+    SDL_zero(mapgen_progress);
     mapgen_report(0);
     int result = 0;
     if (town_id || !(modern_maps_cached_ready() || modern_maps_ready())) {
@@ -1069,7 +1121,7 @@ int modern_maps_generate(const char* game_root, int tile_limit, int town_id)
         SDL_Log("HD map encoding: requested workers=%d", workers);
 #endif
         const char* backend = pool ? "Rust" : "C";
-        result = mapgen_run(game_root, tile_limit, town_id, pool);
+        result = mapgen_run(game_root, tile_limit, town_id, local_module, pool);
 #ifdef ARCANUM_RUST_MAPS
         if (pool) map_tiles_stop(pool);
 #endif
@@ -1090,4 +1142,18 @@ int modern_maps_generate(const char* game_root, int tile_limit, int town_id)
     mapgen_log = NULL;
     mapgen_unlock();
     return result;
+}
+
+int modern_maps_generate(const char* game_root, int tile_limit, int town_id)
+{
+    return mapgen_generate(game_root, tile_limit, town_id, NULL);
+}
+
+int modern_map_generate_local(const char* game_root, const char* module, const char* town)
+{
+    /* Zero means all maps in the batch generator. Reject malformed requests. */
+    if (!module || !*module || !town || !*town || town[strspn(town, "0123456789")]) return 30;
+    long long id = strtoll(town, NULL, 10);
+    if (id <= 0 || id > INT_MAX) return 30;
+    return mapgen_generate(game_root, 0, (int)id, module);
 }

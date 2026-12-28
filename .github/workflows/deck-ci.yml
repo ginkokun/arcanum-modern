@@ -103,6 +103,7 @@ jobs:
           python3 tests/test_party_distance.py
           python3 tests/test_dialog_camera.py
           python3 tests/test_free_camera.py
+          python3 tests/test_follow_camera.py
           python3 tests/test_map_notes.py
           python3 tests/test_map_native_notes.py
           python3 tests/test_map_coordinates.py

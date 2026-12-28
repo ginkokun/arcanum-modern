@@ -55,6 +55,6 @@ for path in files:
         # Inside a condition the call must let the present after it run.
         want = {"&&": f"&& ({call}, true)", "||": f"|| ({call}, false)"}.get(line[:2], f"{call};")
         assert lines[index - 1] == want, f"{name}: `{line}` needs `{want}` right before it"
-assert presents == 6, f"{presents} presents found: check that the new one shows the brightness"
+assert presents == 7, f"{presents} presents found: check that the new one shows the brightness"
 assert gains == presents, f"{gains} brightness calls for {presents} presents"
 print("Brightness is applied before every present")

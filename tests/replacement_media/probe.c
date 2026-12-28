@@ -15,6 +15,7 @@
 enum {
     TIG_OK = 0,
     TIG_ART_TYPE_ITEM = 1,
+    TIG_ART_TYPE_INTERFACE = 5,
     TIG_ART_ITEM_DISPOSITION_INVENTORY = 2,
     TIG_MAX_PATH = 260,
     GAME_MOVIE_FADE_IN = 1,
@@ -92,6 +93,7 @@ static void portrait_path(int id, char* path, size_t size, int width)
     SDL_snprintf(path, size, "art\\portrait\\%s.bmp", id == 1 ? "face" : "missing");
 }
 static int tig_art_type(tig_art_id_t id) { return id == 3 ? 0 : TIG_ART_TYPE_ITEM; }
+static int tig_art_num_get(tig_art_id_t id) { return id; }
 static int tig_art_item_id_disposition_get(tig_art_id_t id)
 {
     (void)id;

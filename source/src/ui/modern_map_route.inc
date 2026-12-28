@@ -126,10 +126,30 @@ static bool town_route_reserve(WmapRoute* route,int extra)
     return true;
 }
 
+/* A sign can stand on a blocked tile. Go to the tile beside it instead, first
+ * on the side the route comes from. */
+static int town_route_approach(TownRouteSearch* search,int64_t from,int64_t to,int64_t* points)
+{
+    int64_t distance=town_route_distance(from,to);
+    search->deadline=SDL_GetTicks()+250;
+    for(int beyond=0;beyond<2;beyond++)for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++) {
+        int64_t x=(int64_t)LOCATION_GET_X(to)+dx,y=(int64_t)LOCATION_GET_Y(to)+dy;
+        if((!dx && !dy) || x<0 || y<0 || x>UINT32_MAX || y>UINT32_MAX)continue;
+        int64_t next=location_make(x,y);
+        if(next==from || (town_route_distance(from,next)>distance)!=beyond)continue;
+        if(SDL_GetTicks()>=search->deadline)return 0;
+        search->probes=0;
+        int count=town_route_plan(search,from,next,TOWN_ROUTE_PROBES,points);
+        if(count)return count;
+    }
+    return 0;
+}
+
 static bool modern_town_route_add(WmapCoords* coords)
 {
     WmapRoute* route=&wmap_ui_routes[WMAP_ROUTE_TYPE_TOWN];
-    int64_t actor=player_get_local_pc_obj();
+    int64_t actor=combat_input_actor();
+    if(!actor || combat_turn_based_is_active())return false;
     int64_t from=route->length?route->waypoints[route->length-1].loc:obj_field_int64_get(actor,OBJ_F_LOCATION);
     /* The search budget bounds work per click, not the accumulated route. */
     int64_t to,points[TOWN_ROUTE_PROBES];
@@ -138,6 +158,7 @@ static bool modern_town_route_add(WmapCoords* coords)
     TownRouteSearch search={.actor=actor,.deadline=SDL_GetTicks()+250};
     int slots=TOWN_ROUTE_PROBES;
     int count=town_route_plan(&search,from,to,slots,points);
+    if(!count && modern_town_place_at(coords))count=town_route_approach(&search,from,to,points);
     if(!count || !town_route_reserve(route,count)) {
         MesFileEntry entry={.num=610};
         mes_get_msg(wmap_ui_worldmap_mes_file,&entry);
@@ -148,7 +169,7 @@ static bool modern_town_route_add(WmapCoords* coords)
     for(int i=0;i<count;i++) {
         int index=route->length;
         WmapRouteWaypoint* waypoint=&route->waypoints[index];
-        *waypoint=(WmapRouteWaypoint){.loc=points[i],.steps=1,.field_4=-1};
+        *waypoint=(WmapRouteWaypoint){.loc=points[i],.steps=1,.field_4=-1,.automatic=i<count-1};
         townmap_loc_to_coords(&wmap_ui_tmi,points[i],&waypoint->coords.x,&waypoint->coords.y);
         if(i==count-1)waypoint->coords=*coords;
         dword_5C9AD8=index;

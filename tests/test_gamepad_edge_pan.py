@@ -70,6 +70,8 @@ static struct { bool active; } portrait_editor;
 #define hotbar_event(event) ((void)(event))
 #define tig_movie_is_playing() false
 #define tactical_camera_event(event) ((void)(event),false)
+#define view_slide_event(event) ((void)(event),false)
+#define modern_view_slide_blocks_edge(at_edge) ((void)(at_edge),false)
 #define handle_ui_event(event) ((void)(event),ui_consumes)
 static int64_t pad_target;
 static float mouse_x=800, mouse_y=450;

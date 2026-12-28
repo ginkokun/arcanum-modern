@@ -1,5 +1,7 @@
 #include "game/light.h"
 
+#include "game/modern_diagnostic_log.h"
+
 #include "game/critter.h"
 #include "game/gamelib.h"
 #include "game/object.h"
@@ -75,6 +77,9 @@ static bool sub_4DE820(TimeEvent* timeevent);
 static void sub_4DE870(LightCreateInfo* create_info, Light** light_ptr);
 static void light_render_internal(GameDrawInfo* draw_info);
 static void sub_4DF1D0(TigRect* rect);
+static void light_anchor_xy(int64_t sx, int64_t sy, int64_t* x, int64_t* y);
+static void light_detach_everywhere(Light* light);
+static void light_sectors_log(const char* event, const Light* light, int count);
 
 // 0x5B9044
 static int dword_5B9044[] = {
@@ -314,7 +319,6 @@ void light_buffers_unlock(void)
 // 0x4D8350
 void light_draw(GameDrawInfo* draw_info)
 {
-    int64_t center_loc;
     int64_t cx;
     int64_t cy;
 
@@ -326,8 +330,7 @@ void light_draw(GameDrawInfo* draw_info)
         return;
     }
 
-    location_at(light_iso_content_rect.width / 2, light_iso_content_rect.height / 2, &center_loc);
-    location_xy(center_loc, &cx, &cy);
+    light_anchor_xy(light_iso_content_rect.width / 2, light_iso_content_rect.height / 2, &cx, &cy);
     cx += 40;
     cy += 20;
 
@@ -582,12 +585,14 @@ void sub_4D93B0(Light* light)
         if ((Light*)obj_field_ptr_get(light->obj, OBJ_F_LIGHT_HANDLE) == light) {
             obj_field_ptr_set(light->obj, OBJ_F_LIGHT_HANDLE, 0);
             sub_4D9510(light);
+            light_detach_everywhere(light);
             sub_4D9570(light);
         } else {
             for (index = 0; index < 4; index++) {
                 if ((Light*)obj_arrayfield_ptr_get(light->obj, OBJ_F_OVERLAY_LIGHT_HANDLES, index) == light) {
                     obj_arrayfield_ptr_set(light->obj, OBJ_F_OVERLAY_LIGHT_HANDLES, index, NULL);
                     sub_4D9510(light);
+                    light_detach_everywhere(light);
                     sub_4D9570(light);
                     break;
                 }
@@ -1562,7 +1567,13 @@ void sub_4DD320(Light* light, int64_t loc, int offset_x, int offset_y)
             light_set_offset(light, offset_x, offset_y);
         }
     } else {
-        if (v1 || sector_loaded(new_sector_id)) {
+        /* CE: Each check must test the sector it touches. The original tested
+         * them crossed, so an object light leaving a loaded sector for an unloaded
+         * one stayed listed in the old sector, and locking the new sector loaded
+         * it, listing the light there twice (sector load lists object lights,
+         * then the add below). Freeing the light removed one entry and left the
+         * rest dangling: a use-after-free when the sector is drawn or saved. */
+        if (v1 || sector_loaded(old_sector_id)) {
             sector_lock(old_sector_id, &sector);
             sector_light_list_remove(&(sector->lights), light);
             sector_unlock(old_sector_id);
@@ -1571,7 +1582,7 @@ void sub_4DD320(Light* light, int64_t loc, int offset_x, int offset_y)
         light_set_location(light, loc);
         light_set_offset(light, offset_x, offset_y);
 
-        if (v1 || sector_loaded(old_sector_id)) {
+        if (v1 || sector_loaded(new_sector_id)) {
             sector_lock(new_sector_id, &sector);
             sector_light_list_add(&(sector->lights), light);
             sector_unlock(new_sector_id);
@@ -2376,7 +2387,6 @@ void light_render_internal(GameDrawInfo* draw_info)
     Light* light;
     bool art_anim_data_loaded;
     TigArtAnimData art_anim_data;
-    int64_t loc;
     int64_t loc_x;
     int64_t loc_y;
 
@@ -2423,8 +2433,7 @@ void light_render_internal(GameDrawInfo* draw_info)
                                 tig_art_anim_data(light->art_id, &art_anim_data);
                             }
 
-                            location_at(rect_node->rect.x, rect_node->rect.y, &loc);
-                            location_xy(loc, &loc_x, &loc_y);
+                            light_anchor_xy(rect_node->rect.x, rect_node->rect.y, &loc_x, &loc_y);
 
                             int max_x = rect_node->rect.x + rect_node->rect.width - 1;
                             int max_y = rect_node->rect.y + rect_node->rect.height - 1;
@@ -2555,5 +2564,86 @@ void light_invalidate_rect(TigRect* rect, bool invalidate_objects)
 
     if (invalidate_objects) {
         object_invalidate_rect(&dirty_rect);
+    }
+}
+
+/* Screen position of the tile anchor at or above-left of (sx, sy). Zoomed out
+ * near a map edge the point can lie off the map: location_at() then fails and
+ * leaves the location unset, and starting the light grid from that garbage hung
+ * or crashed light_draw. Tile anchors sit on a 40x20 lattice, so align to it. */
+static void light_anchor_xy(int64_t sx, int64_t sy, int64_t* x, int64_t* y)
+{
+    int64_t loc;
+    int64_t rx;
+    int64_t ry;
+    int64_t dx;
+    int64_t dy;
+
+    if (location_at(sx, sy, &loc)) {
+        location_xy(loc, x, y);
+        return;
+    }
+
+    static Uint64 last_off_map;
+    if (last_off_map == 0 || SDL_GetTicks() - last_off_map >= 1000) {
+        last_off_map = SDL_GetTicks();
+        light_sectors_log("off_map_anchor", NULL, 0);
+    }
+
+    location_xy(LOCATION_MAKE((int64_t)0, (int64_t)0), &rx, &ry);
+    dx = (sx - rx) % 40;
+    dy = (sy - ry) % 20;
+    if (dx < 0) dx += 40;
+    if (dy < 0) dy += 20;
+    *x = sx - dx;
+    *y = sy - dy;
+}
+
+/* ArcanumModern/light-sectors.log: stale sector entries removed before a light
+ * is freed, and off-map anchors. Runtime handles and counts only; at most 20
+ * records per second, with off-map anchors limited to one per second. */
+static void light_sectors_log(const char* event, const Light* light, int count)
+{
+    static Uint64 window;
+    static int entries;
+    Uint64 now = SDL_GetTicks();
+    if (now - window >= 1000) {
+        window = now;
+        entries = 0;
+    }
+    if (entries++ >= 20) {
+        return;
+    }
+
+    char line[160];
+    snprintf(line, sizeof(line), "ticks_ms=%llu event=%s light=%p count=%d",
+        (unsigned long long)now, event, (const void*)light, count);
+    modern_diagnostic_log_append("ArcanumModern/light-sectors.log",
+        "ArcanumModern/light-sectors.previous.log", line);
+}
+
+static Light* light_detach_target;
+static int light_detach_count;
+
+static bool light_detach_from_sector(Sector* sector)
+{
+    while (sector_light_list_remove(&(sector->lights), light_detach_target)) {
+        light_detach_count++;
+    }
+    return true;
+}
+
+/* An object light belongs only in the list of the sector holding its location,
+ * and sub_4D9510 removes it from there. If it was ever listed elsewhere, or
+ * twice, freeing it would leave a dangling entry that the next draw or sector
+ * save reads. Drop every remaining entry from the loaded sectors first. */
+static void light_detach_everywhere(Light* light)
+{
+    light_detach_target = light;
+    light_detach_count = 0;
+    sector_enumerate(light_detach_from_sector);
+    light_detach_target = NULL;
+    if (light_detach_count > 0) {
+        light_sectors_log("stale_entries", light, light_detach_count);
     }
 }

@@ -18,6 +18,15 @@ for name in ("bool location_at(", "void location_origin_scroll("):
     start = location.index(name + "int64_t")
     bounds += location[start:location.index("\n}\n", start) + 3]
 
+menu_source = (ROOT / "source/src/ui/modern_ui.c").read_text()
+edge_action_start = menu_source.index("    case EDGE_SCROLL_LESS_ACTION:")
+edge_actions = menu_source[edge_action_start:menu_source.index("    case 429:", edge_action_start)]
+edge_action_enum = menu_source[menu_source.index("    EDGE_SCROLL_LESS_ACTION = "):
+                               menu_source.index("};", menu_source.index("    EDGE_SCROLL_LESS_ACTION = "))]
+pad_source = (ROOT / "source/src/ui/modern_gamepad_ui.inc").read_text()
+pair_start = pad_source.index("static int pad_value_pair(int action)\n{")
+pair_function = pad_source[pair_start:pad_source.index("\n}\n", pair_start) + 2]
+
 
 STUB = r'''
 #pragma once
@@ -184,6 +193,8 @@ enum { SDL_SCANCODE_UP, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_RIGHT
     SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D };
 static bool modern_combat_input_blocked(void) { return combat; }
 static bool modern_follow_camera_active(void) { return follow; }
+static bool modern_view_slide_active(void) { return false; }
+static bool modern_view_slide_blocks_edge(bool at_edge) { (void)at_edge; return false; }
 static bool tig_get_active(void) { return active; }
 static bool modern_gamepad_pointer_parked(void) { return parked; }
 static void tig_mouse_get_state(TigMouseState* state) { *state = mouse; }
@@ -614,6 +625,27 @@ static void check_limit(void)
     perception = 8; scroll_distance_set(0); percent(NULL); reset();
 }
 
+enum {
+''' + edge_action_enum + r'''
+    MM_WINDOW_OPTIONS
+};
+static int options_tab;
+static bool key_gamepad;
+static bool pad_options(void) { return true; }
+static bool pad_graphics(void) { return options_tab < 0; }
+static bool pad_sheet(void) { return false; }
+enum { INTGAME_MODE_QUANTITY = 42 };
+static int intgame_mode_get(void) { return 0; }
+''' + pair_function + r'''
+static struct { int deadline; } modern_graphics;
+static void select_edge_speed(int action, int type)
+{
+    switch (action) {
+''' + edge_actions + r'''
+    default: assert(false);
+    }
+}
+
 int main(int argc, char** argv)
 {
     (void)argc; (void)argv;
@@ -680,8 +712,25 @@ int main(int argc, char** argv)
     FILE* f = fopen("arcanum.cfg", "r");
     assert(f && fread(text, 1, sizeof(text) - 1, f)); fclose(f);
     assert(!strstr(text, "edge scroll")); /* An unset speed is not written as a choice. */
-    settings_set_value(&settings, SCROLL_EDGE_SPEED_KEY, 200);
-    settings_save(&settings);
+    options_tab = -1;
+    assert(EDGE_SCROLL_LESS_ACTION + 1 == EDGE_SCROLL_MORE_ACTION);
+    assert(pad_value_pair(EDGE_SCROLL_LESS_ACTION) == EDGE_SCROLL_LESS_ACTION);
+    assert(pad_value_pair(EDGE_SCROLL_MORE_ACTION) == EDGE_SCROLL_LESS_ACTION);
+    options_tab = 0;
+    assert(pad_value_pair(EDGE_SCROLL_MORE_ACTION) == -1);
+    options_tab = -1;
+    select_edge_speed(EDGE_SCROLL_LESS_ACTION, MM_WINDOW_OPTIONS);
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, -1);
+    options_tab = 0;
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, MM_WINDOW_OPTIONS);
+    options_tab = -1;
+    modern_graphics.deadline = 1;
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, MM_WINDOW_OPTIONS);
+    modern_graphics.deadline = 0;
+    assert(scroll_edge_speed_get() == 100);
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, MM_WINDOW_OPTIONS);
+    assert(scroll_edge_speed_get() == 150);
+    select_edge_speed(EDGE_SCROLL_MORE_ACTION, MM_WINDOW_OPTIONS);
     assert(scroll_edge_speed_get() == 200);
     percent(NULL);
     settings_load(&settings);

@@ -40,9 +40,9 @@ foreach(name IN ITEMS
     combat_resources companion_movement companion_traps crash_report creation_controls
     creation_draft creation_navigation critical_ui ctest_registry deck_check deck_copy_tree deck_fixture_build deck_ingress
     dependency_source_packages dialog_camera dialog_mouse_release dialog_shutdown display_config
-    ffmpeg_download floating_health follow_input follower_commands follower_lifetime
+    ffmpeg_download floating_health follow_camera follow_input follower_commands follower_lifetime
     follower_limit follower_pickup follower_references follower_roster footstep_range
-    free_camera hd_media_manifest hd_texture_signing hotkey_assignment house_catalog hover_details hud_messages hud_transitions
+    free_camera hd_media_manifest hd_movie_list hd_texture_signing hotkey_assignment house_catalog hover_details hud_messages hud_transitions
     interaction_path inventory_filters inventory_middle_sort inventory_search_input
     inventory_transfer_all keyboard_capture language_pack_export line_clipping linux_package
     localization_baseline lock_states macos_package maintained_spells manual_companion
@@ -57,7 +57,7 @@ foreach(name IN ITEMS
     shared_turns sheet_labels sheet_navigation tactical_camera tactical_combat
     tactical_object_lifetime text_overlay townmap_fog_cache tutorial_content tutorial_start uap_compat
     uap_overlays uap_startup ui_catalogue ui_localization wall_union windows_full_package windows_setup
-    world_bubbles world_copy world_route world_update_gui world_updates world_zoom
+    world_bubbles world_route world_update_gui world_updates world_zoom
     worlded_windows_package written_books
     background_names
     background_audio gamepad_inventory startup_dialogs
@@ -75,6 +75,7 @@ foreach(name IN ITEMS
     journal_empty_text
     mainmenu_text_copy
     missing_art_cache
+    missing_art_frame
     modern_paragraph
     edge_scroll_speed mouse_scroll
     pregen_names
@@ -87,6 +88,12 @@ foreach(name IN ITEMS
     gamepad_edge_pan general_stores house_install_repair inventory_requirements
     language_pack_catalogues map_note_editing native_weapons player_text
     release_preflight save_header_strings tactical_attack tactical_move_preview update_index
+    art_stretch_bounds campaign_endings campaign_routes companion_grid find_file
+    light_sector_lists local_map_tile_budget mainmenu_text_fit map_generation_target
+    merchant_restock misc_art_id party_cycle save_retry_wallcheck script_vicinity
+    sheet_skill_bar town_map_markers world_map_label_offsets world_map_tile_columns
+    blackroot_guards combat_overlap controller_icons dialogue_keys inventory_equipment
+    inventory_members map_exits map_places portrait_target sheet_members sheet_shoulders view_slide
 )
     python_test(standalone "tests/test_${name}.py")
 endforeach()
@@ -216,7 +223,7 @@ foreach(name IN ITEMS
     background_rules campaign_reward combat_defaults combat_hover combat_resources
     companion_movement companion_traps creation_draft creation_navigation
     dialog_mouse_release dialog_shutdown follower_commands follower_lifetime follower_limit
-    follower_pickup follower_references footstep_range hd_media_manifest hover_details inventory_filters
+    follower_pickup follower_references footstep_range hd_media_manifest hd_movie_list hover_details inventory_filters
     inventory_middle_sort inventory_search_input lock_states manual_companion map_archive
     mes_bounds native_layout object_combat_exit options_controls portrait_catalogue
     portrait_image positional_sound_pan positional_sound_range quest_filters save_delete

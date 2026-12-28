@@ -62,7 +62,7 @@ bool modern_map_position_coords(int* west,int* south)
 {
     if(!wmap_ui_created)return false;
     if(wmap_ui_mode==WMAP_UI_MODE_TOWN) {
-        int64_t pc=player_get_local_pc_obj(),width,height;
+        int64_t pc=combat_input_actor(),width,height;
         if(!pc || !modern_map_local_limits(&width,&height))return false;
         int64_t loc=obj_field_int64_get(pc,OBJ_F_LOCATION);
         if(LOCATION_GET_X(loc)>=width || LOCATION_GET_Y(loc)>=height)return false;

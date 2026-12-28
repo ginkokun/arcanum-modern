@@ -1,6 +1,7 @@
 """Read-only coordinate conversions for town, travel and continent maps."""
 from pathlib import Path
 import os
+import shlex
 import subprocess
 import tempfile
 
@@ -33,13 +34,16 @@ static bool location_at(int64_t x,int64_t y,int64_t* loc){
     if(reject_location || x<0 || x>=6400 || y<0 || y>=6400)return false;
     *loc=LOCATION_MAKE(x,y);return true;
 }
-static int64_t player_get_local_pc_obj(void){return 1;}
-static int64_t obj_field_int64_get(int64_t pc,int field){assert(pc==1&&field==OBJ_F_LOCATION);return LOCATION_MAKE(3200LL,3200LL);}
+static int64_t actor=1;
+static int64_t combat_input_actor(void){return actor;}
+static int64_t obj_field_int64_get(int64_t pc,int field){assert(pc==actor&&field==OBJ_F_LOCATION);return LOCATION_MAKE(3200LL,pc==1?3200LL:3264LL);}
 ''' + source + r'''
 int main(void){
     WmapInfo original[3];memcpy(original,wmap_ui_mode_info,sizeof(original));
     int x,y,w,s;
     assert(modern_map_position_coords(&w,&s)&&w==50&&s==50);
+    actor=2;assert(modern_map_position_coords(&w,&s)&&w==50&&s==51);
+    actor=0;assert(!modern_map_position_coords(&w,&s));actor=1;
     assert(modern_map_point_coords(400,400,&w,&s)&&w==50&&s==50);
     assert(modern_map_coords_point(50,50,&x,&y)&&x==408&&y==408);
     assert(modern_map_point_coords(x,y,&w,&s)&&w==50&&s==50);
@@ -73,6 +77,6 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix="arcanum-map-coordinates-") as folder:
     path = Path(folder)
     (path / "test.c").write_text(code, encoding="utf-8")
-    subprocess.run([os.environ.get("CC", "cc"), "-std=c17", "-Wall", "-Wextra", "-Werror",
+    subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c17", "-Wall", "-Wextra", "-Werror",
                     str(path / "test.c"), "-o", str(path / "test")], check=True)
     subprocess.run([str(path / "test")], check=True)

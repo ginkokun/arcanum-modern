@@ -40,7 +40,7 @@ static bool free_camera_eligible(int64_t actor)
 {
     return !follow_camera && actor && obj_handle_is_valid(actor) && actor == follow_control_actor()
         && world_zoom_allowed() && !menu_suspended && !slide_ui_is_active() && !tactical_active()
-        && follow_walk_steered_by_stick(actor);
+        && !view_sliding && follow_walk_steered_by_stick(actor);
 }
 
 void modern_free_camera_keep_visible(int64_t actor)

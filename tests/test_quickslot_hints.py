@@ -13,8 +13,8 @@ bank_hint=definition(wheel,'static const char* pad_quickslot_bank_prompt(')
 pad=(root/'source/src/ui/modern_gamepad_ui.inc').read_text()
 assert 'quickslot_hint(slot,hint,sizeof(hint),!gamepad.active)' in s
 assert 'action_binding_hint(binding,!gamepad.active,hint,sizeof(hint))' in s
-assert 'pad_quickslot_bank_prompt(offset)' in wheel and 'offset?"Alt + "' not in wheel
-assert re.search(r'tr\("Raccourcis",\s*"Quick slots"\)',pad) and 'LB / L1 · LB+LT / L1+L2' in pad
+assert 'pad_format_prompt(line, sizeof(line), pad_quickslot_bank_prompt(offset))' in wheel and 'offset?"Alt + "' not in wheel
+assert re.search(r'tr\("Raccourcis",\s*"Quick slots"\)',pad) and '"LB / LB + LT"' in pad and 'Alt bar' not in pad+wheel
 
 code=r'''
 #include <assert.h>
@@ -66,7 +66,7 @@ int main(void){
  action_binding_hint(3,false,hint,sizeof(hint));assert(!strcmp(hint,"Inventory"));
  quickslot_hint(10,hint,sizeof(hint),true);assert(!strncmp(hint,"[Shift + 1]",11));
  quickslot_hint(10,hint,sizeof(hint),false);assert(!strcmp(hint,"Potion identifiée · Soin léger"));
- assert(!strcmp(pad_quickslot_bank_prompt(0),"1/2 · LT/L2")&&!strcmp(pad_quickslot_bank_prompt(10),"2/2 · LT/L2"));
+ assert(!strcmp(pad_quickslot_bank_prompt(0),"1/2 · LT")&&!strcmp(pad_quickslot_bank_prompt(10),"2/2 · LT"));
  puts("PASS: existing keyboard/gamepad input-specific hints, bank labels, localized names and rebound action");
 }
 '''

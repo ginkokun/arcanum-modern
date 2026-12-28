@@ -150,6 +150,87 @@ static void equal(Receipt a,Receipt b)
     assert(a.width==b.width && a.height==b.height && a.hash==b.hash);
     assert(a.dirty_w==b.dirty_w && a.dirty_h==b.dirty_h && a.rc==b.rc);
 }
+#ifndef BASELINE
+/* Pixels and rows drawn for `str` at a line height of `height` pixels. */
+static size_t ink_at(const char* str,int height,int* rows)
+{
+    tig_font_handle_t handle;
+    size_t count=0;
+    font.scale=(height+0.25f)/12;font.flags=TIG_FONT_SCALE;
+    tig_font_create(&font,&handle);tig_font_push(handle);
+    Receipt r=render(str,140,box,TIG_FONT_SCALE);
+    assert(r.rc==TIG_OK && r.height==height);
+    *rows=0;
+    for(int y=0;y<H;y++) {
+        size_t before=count;
+        for(int x=0;x<W;x++) count+=pixels[y*W+x]!=background;
+        *rows+=count!=before;
+    }
+    tig_font_pop();tig_font_destroy(handle);
+    font.scale=1.5f;font.flags=0;
+    return count;
+}
+/* Pixels of one glyph that are at least half covered. */
+static size_t dark_pixels(int code,int height)
+{
+    const float scale=stbtt_ScaleForPixelHeight(&floating_font,(float)height);
+    int w,h,x,y;
+    size_t dark=0;
+    unsigned char* mask=stbtt_GetCodepointBitmap(&floating_font,scale,scale,code,&w,&h,&x,&y);
+    for(int i=0;mask && i<w*h;i++) dark+=mask[i]>=128;
+    stbtt_FreeBitmap(mask,NULL);
+    return dark;
+}
+/* Thin signs can be paler than half coverage everywhere. They must still show,
+ * and signs with darker pixels must keep the usual shape. */
+static void check_thin_signs(void)
+{
+    static const char* const signs[]={"-","—","–","\u2212","=","|","_","'","\"",".",":"};
+    /* The face has marks for characters that only control the text. The paler
+     * ones must not become visible; the darker ones keep their usual pixels. */
+    static const struct {int first,last;} controls[]={
+        {0x00AD,0x00AD},{0x034F,0x034F},{0x200B,0x200F},{0x202A,0x202E},{0x2060,0x206F}};
+    int rows,alone_rows;
+    for(int height=12;height<=24;height++) {
+        const size_t alone=ink_at("ж",height,&alone_rows);
+        for(size_t i=0;i<sizeof(signs)/sizeof(*signs);i++) {
+            char text[16];
+            snprintf(text,sizeof(text),"ж%s",signs[i]);
+            assert(ink_at(text,height,&rows)>alone);
+        }
+        assert(alone==dark_pixels(0x0436,height));
+        for(size_t i=0;i<sizeof(controls)/sizeof(*controls);i++)
+            for(int code=controls[i].first;code<=controls[i].last;code++) {
+                if(!stbtt_FindGlyphIndex(&floating_font,code)) continue;
+                /* Spaces keep the mark clear of the letter. */
+                char text[16]="ж    ";
+                size_t at=strlen(text);
+                if(code<0x800) text[at++]=(char)(0xC0|code>>6);
+                else {
+                    text[at++]=(char)(0xE0|code>>12);
+                    text[at++]=(char)(0x80|(code>>6&63));
+                }
+                text[at++]=(char)(0x80|(code&63));
+                text[at]=0;
+                assert(ink_at(text,height,&rows)==alone+dark_pixels(code,height));
+            }
+    }
+    /* An equals sign keeps both strokes. The letter selects the Unicode face. */
+    tig_font_handle_t handle;
+    font.scale=15.25f/12;font.flags=TIG_FONT_SCALE;
+    tig_font_create(&font,&handle);tig_font_push(handle);
+    assert(render("=ж",140,box,TIG_FONT_SCALE).rc==TIG_OK);
+    int strokes=0;bool inside=false;
+    for(int row=box.y;row<box.y+15;row++) {
+        const bool drawn=pixels[row*W+box.x+3]!=background;
+        strokes+=drawn && !inside;
+        inside=drawn;
+    }
+    assert(strokes==2);
+    tig_font_pop();tig_font_destroy(handle);
+    font.scale=1.5f;font.flags=0;
+}
+#endif
 static void print_receipt(Receipt r)
 {
     printf("%d %d %d %d %d %08x\n",r.width,r.height,r.dirty_w,r.dirty_h,r.rc,r.hash);
@@ -199,6 +280,49 @@ int main(void)
     equal(control[1],render("Un café  déjà",140,box,0));
     equal(control[2],render("El cañón está aquí",140,box,0));
     assert(floating_font_ready());
+    /* CR in a text field is not an atlas frame. CRLF is one LF; a lone CR
+     * is invisible, in both the raw bitmap and converted UTF-8 paths. */
+    static const char* const line_ends[][2] = {
+        { "prima\r\nseconda", "prima\nseconda" },
+        { "prima\r\n\r\nseconda", "prima\n\nseconda" },
+        { "\rprima\r seconda\r", "prima seconda" },
+        { "prima\rseconda", "primaseconda" },
+        { "\r", "" },
+        { "\r\nprima", "\nprima" },
+        { "caffè\r\nperché", "caffè\nperché" },
+        { "caffè\rperché\r", "caffèperché" },
+    };
+    for (size_t i=0;i<sizeof(line_ends)/sizeof(*line_ends);i++) {
+        for (int w=32;w<=140;w+=36) {
+            TigRect clip=box;clip.width=w;
+            equal(render(line_ends[i][0],w,clip,0),render(line_ends[i][1],w,clip,0));
+            equal(render(line_ends[i][0],0,clip,0),render(line_ends[i][1],0,clip,0));
+        }
+    }
+    /* The line boundary is still the offset of LF in the original text.
+     * Book pagination can temporarily terminate there, including the CR. */
+    char page[]="prima\r\nseconda";
+    int page_width=0, ordinary_width=0;
+    int boundary=sub_535C40(font.art_id,page,140,&page_width);
+    assert(boundary==6 && page[boundary]=='\n');
+    assert(sub_535C40(font.art_id,"prima\nseconda",140,&ordinary_width)==5);
+    assert(page_width==ordinary_width);
+    page[boundary]='\0';
+    equal(render(page,140,box,0),render("prima",140,box,0));
+    page[boundary]='\n';
+    assert(strcmp(page,"prima\r\nseconda")==0);
+    for (size_t j=0;j<sizeof(flags)/sizeof(*flags);j++) {
+        tig_font_pop();tig_font_destroy(handle);
+        font.flags=flags[j];tig_font_create(&font,&handle);tig_font_push(handle);
+        equal(render("prima\r\nseconda",140,box,flags[j]),render("prima\nseconda",140,box,flags[j]));
+        equal(render("\r",140,box,flags[j]),render("",140,box,flags[j]));
+    }
+    tig_font_pop();tig_font_destroy(handle);
+    font.flags=0;tig_font_create(&font,&handle);tig_font_push(handle);
+    game_encoding=GAME_TEXT_CP1252;
+    equal(render("caff\xe8\r\nperch\xe9",140,box,0),render("caff\xe8\nperch\xe9",140,box,0));
+    equal(render("caff\xe8\rperch\xe9\r",0,box,0),render("caff\xe8perch\xe9",0,box,0));
+    game_encoding=GAME_TEXT_UTF8;
     const char* letters=uk;
     while (*letters) {
         int c=floating_text_step(&letters);
@@ -246,6 +370,7 @@ int main(void)
         }
         assert(has_ink);
     }
+    check_thin_signs();
     float scale=stbtt_ScaleForPixelHeight(&floating_font,12);
     const char* words="Їжак ґречно\nтак";const char* end=words+strlen(words);
     const char* space=strchr(words,' ');

@@ -52,7 +52,7 @@ class F1SnapshotTests(unittest.TestCase):
         def body(signature):
             return window.split(signature + "\n{\n", 1)[1].split("\n}\n", 1)[0]
 
-        # Exact lines, with the indentation of a loop body: no condition, repeat or new caller.
+        # Exact lines, with the indentation of a loop body: no repeat or unlisted caller.
         uses = {}
         for path in (ROOT / "source").rglob("*"):
             if path.suffix in {".c", ".cpp", ".inc", ".h", ".hpp", ".m", ".mm"}:
@@ -61,12 +61,28 @@ class F1SnapshotTests(unittest.TestCase):
                 if hits:
                     uses[str(path.relative_to(ROOT))] = hits
         self.assertEqual(uses, {"source/src/ui/modern_map_startup.inc": [
-            "static void hd_present(void)", "        hd_present();", "        hd_present();"]})
+            "static void hd_present(void)", "        hd_present();", "        hd_present();",
+            "        hd_present();"]})
         for loop, drawn in (("static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text)", "button_label("),
-                            ("static bool hd_dialog(HdDialog* d, const char* executable)", "hd_draw(d);")):
+                            ("static bool hd_dialog(HdDialog* d, const char* executable)", "hd_draw(d);"),
+                            ("static bool prepare_local_map_for(const char* executable, const ModernMap* target)",
+                             "draw_local_map_dialog(")):
             before, after = body(loop).split("hd_present();")
             self.assertIn(drawn, before)
             self.assertNotIn(drawn, after)
+        local = body("static bool prepare_local_map_for(const char* executable, const ModernMap* target)")
+        frame = """        SDL_FRect choices[1];
+        modern_map_dialog_clear_frame(renderer);
+        draw_local_map_dialog(failed, status, fraction, !progress.total, clicked, choices);
+
+        tig_video_apply_gamma(renderer);
+        hd_present();
+        int count = 1;"""
+        self.assertIn("    while (!finished) {", local)
+        self.assertEqual(local.count(frame), 1)
+        loop_start = local.index("    while (!finished) {")
+        prefix = local[loop_start:local.index(frame)]
+        self.assertEqual(prefix.count("{") - prefix.count("}"), 1)
         source = '''
 #include <assert.h>
 #include "tig/bench_trace.h"
@@ -105,6 +121,51 @@ int main(void)
                 out = str(Path(td) / "present")
                 subprocess.run([CC, "-std=c17", "-Wall", "-Wextra", "-Werror", *flags, "-I", str(TIG / "include"),
                                 "-x", "c", "-", "-o", out], input=source, text=True, check=True)
+                subprocess.run([out], check=True)
+
+            # Execute the production local-map frame, including the same present
+            # wrapper, and reject a frame that skips, repeats or reorders a step.
+            local_source = r'''
+#include <assert.h>
+#include "tig/bench_trace.h"
+typedef struct { int unused; } SDL_FRect;
+static int renderer, stage, frames, entered, recorded, alternate;
+static int failed, clicked; static char status[1]; static float fraction; static struct { int total; } progress;
+static void modern_map_dialog_clear_frame(int r) { assert(r == renderer && stage++ == 0); }
+static void draw_local_map_dialog(int f, const char* s, float n, bool w, int c, SDL_FRect* rect)
+{ (void)f; (void)s; (void)n; (void)w; (void)c; (void)rect; assert(stage++ == 1); }
+static void tig_video_apply_gamma(int r) { assert(r == renderer && stage++ == 2); }
+static bool SDL_RenderPresent(int r) { assert(r == renderer && stage++ == 3); ++frames; return true; }
+#ifdef ARC_BENCH
+void bench_present_enter(void) { ++entered; }
+bool bench_present(unsigned path, bool success)
+{ assert(path == BENCH_PATH_MAP && success); ++recorded; return success; }
+#endif
+#ifdef ARC_BENCH_SCENARIO_LINUX
+bool bench_f1_alternate(bool result) { assert(result); ++alternate; return result; }
+#endif
+static void hd_present(void)
+{
+''' + body("static void hd_present(void)") + r'''
+}
+int main(void)
+{
+    for (int i = 0; i < 3; ++i) {
+        stage = 0;
+''' + frame + r'''
+        (void)count;
+        assert(stage == 4 && frames == i + 1);
+    }
+    assert(entered == EXPECT_TRACE && recorded == EXPECT_TRACE && alternate == EXPECT_F1);
+}
+'''
+            for flags in (["-DEXPECT_TRACE=0", "-DEXPECT_F1=0"],
+                          ["-DEXPECT_TRACE=3", "-DEXPECT_F1=0", *trace],
+                          ["-DEXPECT_TRACE=0", "-DEXPECT_F1=3", *f1],
+                          ["-DEXPECT_TRACE=3", "-DEXPECT_F1=3", *trace, *f1]):
+                out = str(Path(td) / "local-present")
+                subprocess.run([CC, "-std=c17", "-Wall", "-Wextra", "-Werror", *flags, "-I", str(TIG / "include"),
+                                "-x", "c", "-", "-o", out], input=local_source, text=True, check=True)
                 subprocess.run([out], check=True)
 
     def test_actual_counter_code_with_authored_results(self):

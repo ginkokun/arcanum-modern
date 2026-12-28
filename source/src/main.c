@@ -97,6 +97,8 @@ int main(int argc, char** argv)
     int launcher_result = modern_launcher_entry(&argc, argv);
     if (launcher_result >= 0) return launcher_result;
     if (argc == 2 && strcmp(argv[1], "--check-movies") == 0) return modern_movie_check();
+    if (argc >= 2 && strcmp(argv[1], "--modern-generate-town-map") == 0)
+        return argc == 5 ? modern_map_generate_local(argv[2], argv[3], argv[4]) : EXIT_FAILURE;
     if (argc >= 3 && strcmp(argv[1], "--modern-generate-maps") == 0)
         return modern_maps_generate(argv[2], argc > 3 ? atoi(argv[3]) : 0, argc > 4 ? atoi(argv[4]) : 0);
 
@@ -548,6 +550,7 @@ void main_loop(void)
 #endif
         BENCH_DO(BS_AUTOSAVE, modern_autosave_tick());
         BENCH_DO(BS_CAMERA, modern_follow_camera_tick());
+        modern_view_slide_tick();
         iso_redraw();
         BENCH_DO(BS_MAIN, tig_window_display());
 
@@ -962,6 +965,12 @@ void handle_mouse_scroll(void)
     height = hrp_iso_window_height_get();
     tolerance = 8;
 
+    if (modern_view_slide_blocks_edge(mouse_state.x < tolerance || mouse_state.x >= width - tolerance
+            || mouse_state.y < tolerance || mouse_state.y >= height - tolerance)) {
+        scroll_stop();
+        return;
+    }
+
     if (mouse_state.x < tolerance) {
         if (mouse_state.y < tolerance) {
             scroll_start_edge(SCROLL_DIRECTION_UP_LEFT);
@@ -992,7 +1001,7 @@ void handle_mouse_scroll(void)
 // 0x402010
 void handle_keyboard_scroll(void)
 {
-    if(modern_combat_input_blocked() || modern_follow_camera_active()){scroll_stop();return;}
+    if(modern_combat_input_blocked() || modern_follow_camera_active() || modern_view_slide_active()){scroll_stop();return;}
     if ((tig_kb_is_key_pressed(SDL_SCANCODE_UP) || modern_camera_key(SDL_SCANCODE_W))) {
         if ((tig_kb_is_key_pressed(SDL_SCANCODE_LEFT) || modern_camera_key(SDL_SCANCODE_A))) {
             scroll_start(SCROLL_DIRECTION_UP_LEFT);

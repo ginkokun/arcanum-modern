@@ -9,6 +9,7 @@
 #include "game/gsound.h"
 #include "game/hrp.h"
 #include "game/mes.h"
+#include "game/campaign/campaign_repairs.h"
 #include "game/script.h"
 
 /**
@@ -444,8 +445,7 @@ bool slide_ui_get_assets(int slide, char* bmp_path, size_t bmp_path_maxlen, char
     char temp[MAX_STRING];
     char* tok;
 
-    // Retrieve message file entry.
-    mes_file_entry.num = slide;
+    mes_file_entry.num = slide_ui_type == SLIDE_UI_TYPE_END_GAME ? campaign_slide_index(slide) : slide;
     if (!mes_search(slide_ui_slide_mes_file, &mes_file_entry)) {
         return false;
     }
@@ -468,7 +468,8 @@ bool slide_ui_get_assets(int slide, char* bmp_path, size_t bmp_path_maxlen, char
     }
     snprintf(speech_path, speech_path_maxlen, "sound\\speech\\slide\\%s", tok);
 
-    return true;
+    return slide_ui_type != SLIDE_UI_TYPE_END_GAME
+        || campaign_slide_assets(slide, bmp_path, bmp_path_maxlen, speech_path, speech_path_maxlen);
 }
 
 /**
