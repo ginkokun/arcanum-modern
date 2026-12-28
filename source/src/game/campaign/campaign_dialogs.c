@@ -4,10 +4,62 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "game/critter.h"
 #include "game/dialog_internal.h"
 #include "game/gamelib.h"
+#include "game/modern_diagnostic_log.h"
+#include "game/obj.h"
 #include "game/quest.h"
+#include "game/script.h"
 #include "game/stat.h"
+
+void campaign_repair_log(const char* line)
+{
+    static Uint64 window;
+    static int entries;
+    Uint64 now = SDL_GetTicks();
+    if (now - window >= 1000) {
+        window = now;
+        entries = 0;
+    }
+    if (entries++ >= 20) {
+        return;
+    }
+    char record[256];
+    snprintf(record, sizeof(record), "ticks_ms=%llu %s", (unsigned long long)now, line);
+    modern_diagnostic_log_append("ArcanumModern/campaign-repairs.log",
+        "ArcanumModern/campaign-repairs.previous.log", record);
+}
+
+/* Count the loaded critters carrying the guard death script 1018 in any slot,
+ * and how many of them are dead or gone. */
+static void campaign_blackroot_guards(int* dead, int* total)
+{
+    int64_t obj;
+    int iter;
+    *dead = 0;
+    *total = 0;
+    if (!obj_inst_first(&obj, &iter)) {
+        return;
+    }
+    do {
+        if (obj_field_int32_get(obj, OBJ_F_TYPE) != OBJ_TYPE_NPC) {
+            continue;
+        }
+        /* The array length counts stored scripts, not slots: visit every slot. */
+        for (int slot = 0; slot <= SAP_CRITICAL_MISS; slot++) {
+            Script script;
+            obj_arrayfield_script_get(obj, OBJ_F_SCRIPTS_IDX, slot, &script);
+            if (script.num == 1018) {
+                (*total)++;
+                if ((obj_field_int32_get(obj, OBJ_F_FLAGS) & OF_DESTROYED) != 0 || critter_is_dead(obj)) {
+                    (*dead)++;
+                }
+                break;
+            }
+        }
+    } while (obj_inst_next(&obj, &iter));
+}
 
 /* Match the controls of a unique, sorted line independently of its translation. */
 static DialogFileEntry* dialog_campaign_entry(DialogFile* dialog, int num, int iq, int gender,
@@ -140,6 +192,26 @@ bool campaign_reply_available(DialogState* state, DialogFile* dialog, DialogFile
         if (module && strcmp(module, "Arcanum") == 0) {
             return stat_level_get(dialog_speaker_get(state->pc_obj), STAT_BEAUTY) >= 14
                 && dialog_conditions_met(state, "re 60, ch 10");
+        }
+    }
+    /* The mayor of Black Root accepts "all the guards are dead" only when
+     * global 1003 is exactly 6. Saves made before the examine-slot correction
+     * can hold any count there, so check the guards themselves. */
+    if (entry->response_val == 200
+        && SDL_strcasecmp(dialog->path, "dlg\\01009mayor_blackroot.dlg") == 0) {
+        const char* module = gamelib_current_module_name_get();
+        char rest[128];
+        if (module && strcmp(module, "Arcanum") == 0
+            && campaign_blackroot_guard_conditions(entry->conditions, rest, sizeof(rest))) {
+            int dead;
+            int total;
+            campaign_blackroot_guards(&dead, &total);
+            bool available = total > 0 && dead == total && dialog_conditions_met(state, rest);
+            char line[160];
+            snprintf(line, sizeof(line), "event=blackroot_guards reply=%d counter=%d dead=%d total=%d available=%d",
+                entry->num, script_global_var_get(1003), dead, total, available);
+            campaign_repair_log(line);
+            return available;
         }
     }
     return dialog_conditions_met(state, entry->conditions);

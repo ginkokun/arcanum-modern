@@ -89,6 +89,19 @@ static int stat_level_get(int pc, int stat) {
     assert(pc==42 && (stat==STAT_BEAUTY || stat==STAT_STRENGTH));
     return stat==STAT_BEAUTY ? beauty : speaker_strength;
 }
+/* Black Root guard check: no objects are loaded in these routes. */
+typedef unsigned long long Uint64;
+static Uint64 SDL_GetTicks(void) { return 0; }
+static void modern_diagnostic_log_append(const char* path, const char* previous, const char* line) { (void)path; (void)previous; (void)line; }
+enum { OBJ_TYPE_NPC=16, OBJ_F_TYPE, OBJ_F_FLAGS, OBJ_F_SCRIPTS_IDX, OF_DESTROYED=1 };
+typedef struct { unsigned flags, counters; int num; } Script;
+static bool obj_inst_first(long long* obj, int* iter) { (void)obj; (void)iter; return false; }
+static bool obj_inst_next(long long* obj, int* iter) { (void)obj; (void)iter; return false; }
+static int obj_field_int32_get(long long obj, int field) { (void)obj; (void)field; return 0; }
+enum { SAP_CRITICAL_MISS=35 };
+static void obj_arrayfield_script_get(long long obj, int field, int index, Script* script) { (void)obj; (void)field; (void)index; script->num = 0; }
+static bool critter_is_dead(long long obj) { (void)obj; return true; }
+static int script_global_var_get(int index) { (void)index; return 0; }
 static bool dialog_conditions_met(DialogState* state, char* conditions) {
     assert(state->pc_obj==42);
     if (!strcmp(conditions,"lf4 1")) return flag4;

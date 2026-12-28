@@ -101,7 +101,7 @@ static void bottom_bar_vitals(int64_t vitals)
 
 static bool draw_bottom_hover(SDL_FRect content)
 {
-    if(journal || native_panel() || hud_region(mouse_x,mouse_y))return false;
+    if(journal || native_panel() || (hud_region(mouse_x,mouse_y) && !modern_portrait_target()))return false;
     const ModernDetails* detail=modern_hover_details();if(!detail)return false;
     /* Keep room for two lines and any gauges. In combat the turn buttons
      * occupy the lower part of the panel, so use the space above the HUD. */

@@ -89,6 +89,9 @@ jobs:
       - name: Check mouse scrolling at fullscreen display edges
         if: ${{ !cancelled() }}
         run: python3 tests/test_mouse_scroll.py
+      - name: Check that the middle button slides the world view and the maps
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_view_slide.py
       - name: Check edge scrolling speed, limits and persistence
         if: ${{ !cancelled() }}
         run: python3 tests/test_edge_scroll_speed.py
@@ -103,9 +106,12 @@ jobs:
           python3 tests/test_critical_ui.py
           python3 tests/test_ce_spell_cost.py
           python3 tests/test_combat_click.py
+          python3 tests/test_combat_overlap.py
+          python3 tests/test_combat_hover.py
           python3 tests/test_backstab.py
           python3 tests/test_dodge.py
           python3 tests/test_gamepad_target.py
+          python3 tests/test_portrait_target.py
           python3 tests/test_combat_exit.py
           python3 tests/test_companion_movement.py
           python3 tests/test_combat_diagnostics.py
@@ -187,6 +193,9 @@ jobs:
       - name: Check Modern dialogue pages
         if: ${{ !cancelled() }}
         run: python3 tests/test_dialogue_pages.py
+      - name: Check dialogue answers from the number pad
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_dialogue_keys.py
       - name: Check UTF-8 floating combat text
         if: ${{ !cancelled() }}
         run: |
@@ -197,8 +206,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 tests/test_map_coordinates.py
+          python3 tests/test_map_exits.py
           python3 tests/test_map_generation_target.py
           python3 tests/test_map_local_input.py
+          python3 tests/test_map_native_notes.py
+          python3 tests/test_map_places.py
           python3 tests/test_map_route.py
           python3 tests/test_map_travel.py
       - name: Check UTF-8 Classic text
@@ -243,6 +255,9 @@ jobs:
       - name: Check that world map labels stay next to their markers at any zoom
         if: ${{ !cancelled() }}
         run: python3 tests/test_world_map_label_offsets.py
+      - name: Check that Black Root's mayor accepts dead guards whatever their counter holds
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_blackroot_guards.py
       - name: Check that town map notes and crosses cover the whole camera view
         if: ${{ !cancelled() }}
         run: python3 tests/test_town_map_markers.py
@@ -283,11 +298,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 tests/test_gamepad_inventory.py
+          python3 tests/test_controller_icons.py
+          python3 tests/test_inventory_members.py
+          python3 tests/test_sheet_members.py
+          python3 tests/test_sheet_shoulders.py
           python3 tests/test_inventory_filters.py
           python3 tests/test_inventory_requirements.py
           python3 tests/test_general_stores.py
           python3 tests/test_panel_preferences.py
           python3 tests/test_inventory_icon_fallback.py
+          python3 tests/test_inventory_equipment.py
       - name: Check item targeting and consumable scrolls
         if: ${{ !cancelled() }}
         run: python3 tests/test_item_direct_use.py

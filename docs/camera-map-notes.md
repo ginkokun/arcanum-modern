@@ -59,6 +59,28 @@ Verification:
   TMN round-trip between two town-map IDs, local-map rendering and route travel,
   also only in a marked disposable copy. No save slot is loaded or written.
 
+## Places on the town map
+
+The game records a place when the player points at a sign or other scenery that
+marks the town map. The modern local map draws every place of the open town with
+the native question mark, 16 pixels wide at any zoom, and its name beside it.
+Markers, names and their click targets are shared with the world map
+(`modern_map_travel_markers`, `modern_map_travel_labels`). Names never overlap
+an icon or another name; those that do not fit appear closer in, or when
+hovering the icon. **Show notes** only hides personal notes, not places.
+
+The copied native window (`map_overlay_texture`) still supplies the party's
+crosses and the native route line, only around the player. It leaves its own
+question marks out while the modern map is open; the classic map keeps them.
+
+Clicking an icon or a name adds a route point at that place, or on the tile
+beside it when the sign's own tile is blocked. A closer waypoint is selected
+instead.
+
+`python3 tests/test_map_native_notes.py`, `python3 tests/test_map_places.py` and
+`python3 tests/test_map_route.py` cover note ownership, drawing and clicks, and
+places on blocked tiles.
+
 ## Personal notes in the modern interface
 
 Modern personal map notes are a separate notebook sidecar. Their identity now

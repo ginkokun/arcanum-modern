@@ -20,6 +20,12 @@ bool campaign_reply_available(struct DialogState* state, struct DialogFile* dial
 const char* campaign_dialog_actions(struct DialogState* state, const struct DialogFileEntry* entry);
 const char* campaign_reward_actions(const char* module, int script, int line, int quest_state, const char* actions);
 unsigned campaign_critter_flags(const char* module, int prototype, const unsigned char* guid, unsigned flags);
+bool campaign_guard_death_script(const char* module, int prototype, const unsigned char* guid,
+    int examine_script, int dying_script);
+bool campaign_blackroot_guard_conditions(const char* conditions, char* rest, size_t size);
+
+/* ArcanumModern/campaign-repairs.log: at most 20 records per second. */
+void campaign_repair_log(const char* line);
 
 /* Only valid for the duration of a resurrection attempt. */
 typedef struct CampaignResurrection {

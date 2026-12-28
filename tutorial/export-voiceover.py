@@ -6,12 +6,40 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'tutorial' / 'doublage'
 PAIR = re.compile(r'tr\(\s*("(?:\\.|[^"\\])*")\s*,\s*("(?:\\.|[^"\\])*")\s*\)')
+
+
+# Expand visual controls to the wording used by the recorded English lessons.
+# The opening caption follows the selected confirm/back layout.
+def spoken_controls(voice, english):
+    if voice == 'TUTORIAL_PAD_HELLO':
+        return ('Welcome to Arcanum Renaissance. Move with the left stick and point with the right. '
+                'Use the bottom button to confirm and the right button to go back. '
+                'Use the View button to skip optional lessons.')
+    spoken = re.sub(r' \[[ABXY]\]', '', english)
+    controls = {
+        '[Steam] + [DeckX]': 'Steam and X', '[LT] / [RT]': 'the triggers',
+        '[LB] / [RB]': 'the bumpers', '[LS]': 'the left stick', '[RS]': 'the right stick',
+        '[L3]': 'the left stick', '[R3]': 'the right stick', '[D-pad]': 'the directional pad',
+        '[LB]': 'the left bumper', '[RB]': 'the right bumper',
+        '[LT]': 'the left trigger', '[RT]': 'the right trigger',
+    }
+    for direction in ('Down', 'Up', 'Left', 'Right'):
+        controls[f'[{direction}]'] = f'{direction.lower()} on the directional pad'
+    if voice == 'TUTORIAL_PAD_CAMERA':
+        controls['[LT]'] = 'the left'
+    if voice == 'TUTORIAL_PAD_ZOOM':
+        controls['[RS]'] = 'the right'
+    for symbol, description in controls.items():
+        spoken = spoken.replace(symbol, description)
+    return spoken
+
+
 def gamepad_script():
     source = (ROOT/'source/src/ui/modern_tutorial_gamepad.inc').read_text(encoding='utf-8')
     entries = []
     for voice, line in re.findall(r'\*voice="(TUTORIAL_PAD_\w+)";\s*return (tr\(.*?\));', source, re.S):
         english = json.loads(PAIR.fullmatch(line).group(2))
-        spoken = re.sub(r' \[[ABXY]\]', '', english)
+        spoken = spoken_controls(voice, english)
         entries.append(f'[{voice}]\n{spoken}')
     if not entries:
         raise ValueError('No gamepad voice overrides found')

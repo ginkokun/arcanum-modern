@@ -29,7 +29,7 @@ overlay = definition("render_overlay")[0]
 if not re.match(r"static void render_overlay\(SDL_Renderer\* target\)\n\{\n\s*art_frame_begin\(\);", overlay):
     raise ValueError("render_overlay must call art_frame_begin() first")
 
-names = ("rgba_texture", "art_frame_begin", "art_evict", "art_png_room", "art_can_use_inventory_png", "art_inventory_png", "art_get",
+names = ("rgba_texture", "art_frame_begin", "art_evict", "art_png_room", "art_can_use_inventory_png", "art_inventory_png", "equipment_cover_pixel", "art_get",
          "draw_art_id", "refresh_media_art")
 functions = sorted((definition(name) for name in names), key=lambda match: match.start())
 blocks = [

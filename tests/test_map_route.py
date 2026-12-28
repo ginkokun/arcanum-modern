@@ -30,6 +30,8 @@ enum {WMAP_ROUTE_TYPE_TOWN,OBJ_F_LOCATION,UI_MSG_TYPE_FEEDBACK};
 static WmapRoute wmap_ui_routes[1];
 static int wmap_ui_tmi,wmap_ui_worldmap_mes_file,wmap_ui_mode,dword_5C9AD8;
 static int calls,blocked,feedback,refreshes;
+static bool place;
+static bool modern_town_place_at(const WmapCoords* coords){(void)coords;return place;}
 static Uint64 ticks,probe_time;
 static int64_t player_loc;
 static Uint64 SDL_GetTicks(void){return ticks;}
@@ -52,6 +54,9 @@ static bool anim_preview_route_segment(int64_t obj,int64_t from,int64_t to){
     assert(dx>=-200 && dx<=200 && dy>=-200 && dy<=200);
     if(blocked==3 && (dx>128 || dx<-128 || dy>128 || dy<-128))return false;
     if(blocked==1)return false;
+    if(blocked==4)return LOCATION_GET_X(to)<100;
+    if(blocked==5)return LOCATION_GET_X(to)!=100 || LOCATION_GET_Y(to)!=10;
+    if(blocked==6)return LOCATION_GET_X(to)>100 || (LOCATION_GET_X(from)>100);
     if(blocked==2 && LOCATION_GET_X(to)==210 && LOCATION_GET_Y(to)==10)return false;
     return true;
 }
@@ -60,7 +65,7 @@ static void reset(void){
     if(wmap_ui_routes[0].waypoints!=wmap_ui_routes[0].initial_waypoints)free(wmap_ui_routes[0].waypoints);
     memset(wmap_ui_routes,0,sizeof(wmap_ui_routes));
     wmap_ui_routes[0].waypoints=wmap_ui_routes[0].initial_waypoints;wmap_ui_routes[0].capacity=30;
-    calls=blocked=feedback=refreshes=0;ticks=probe_time=0;player_loc=location_make(10,10);
+    calls=blocked=feedback=refreshes=0;place=false;ticks=probe_time=0;player_loc=location_make(10,10);
 }
 static void check_route(int x,int y,int expected){
     WmapCoords target={x,y};assert(modern_town_route_add(&target));
@@ -96,6 +101,20 @@ int main(void){
     reset();probe_time=250;target=(WmapCoords){100,10};assert(!modern_town_route_add(&target));
     assert(calls==1 && !wmap_ui_routes[0].length);
     reset();target=(WmapCoords){10,10};assert(!modern_town_route_add(&target));assert(!calls);
+    /* Only a recorded place may be reached from the tile beside it. */
+    reset();blocked=5;target=(WmapCoords){100,10};
+    assert(!modern_town_route_add(&target) && feedback==610);
+    feedback=0;place=true;assert(modern_town_route_add(&target) && !feedback);
+    WmapRouteWaypoint* last=&wmap_ui_routes[0].waypoints[wmap_ui_routes[0].length-1];
+    assert(town_route_distance(last->loc,location_make(100,10))==1 && LOCATION_GET_X(last->loc)<100);
+    assert(last->coords.x==100 && last->coords.y==10); /* still shown at the place */
+    reset();place=true;blocked=6;target=(WmapCoords){100,10};assert(modern_town_route_add(&target));
+    last=&wmap_ui_routes[0].waypoints[0];assert(LOCATION_GET_X(last->loc)==101); /* only the far side is open */
+    reset();place=true;blocked=1;assert(!modern_town_route_add(&target) && !wmap_ui_routes[0].length && feedback==610);
+    reset();place=true;blocked=1;probe_time=100;assert(!modern_town_route_add(&target));
+    assert(ticks<=600 && !wmap_ui_routes[0].length); /* bounded even when it is unreachable */
+    reset();place=true;target=(WmapCoords){0,0};blocked=4;player_loc=location_make(1,0);
+    assert(modern_town_route_add(&target));
     reset();check_route(1000,1000,5);
     reset();
 }
@@ -104,4 +123,4 @@ with tempfile.TemporaryDirectory(prefix='arcanum-map-route-') as directory:
     path=Path(directory);(path/'test.c').write_text(code)
     subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Werror',str(path/'test.c'),'-o',str(path/'test')],check=True)
     subprocess.run([str(path/'test')],check=True)
-print('PASS: distant waypoints, diagonals, detours, 1000-point growth, appending, timeout and atomic failure')
+print('PASS: distant waypoints, diagonals, detours, places on blocked tiles, 1000-point growth, appending, timeout and atomic failure')

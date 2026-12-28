@@ -92,6 +92,8 @@ foreach(name IN ITEMS
     light_sector_lists local_map_tile_budget mainmenu_text_fit map_generation_target
     merchant_restock misc_art_id party_cycle save_retry_wallcheck script_vicinity
     sheet_skill_bar town_map_markers world_map_label_offsets world_map_tile_columns
+    blackroot_guards combat_overlap controller_icons dialogue_keys inventory_equipment
+    inventory_members map_exits map_places portrait_target sheet_members sheet_shoulders view_slide
 )
     python_test(standalone "tests/test_${name}.py")
 endforeach()

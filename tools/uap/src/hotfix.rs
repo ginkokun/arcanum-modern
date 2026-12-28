@@ -86,11 +86,12 @@ impl Hotfix {
             }
             return Ok(());
         }
-        let url = format!(
+        let cdn = format!("https://cdn.arcanum-renaissance.org/uap-hotfixes-ce-{VERSION}.zip");
+        let github = format!(
             "https://github.com/Dergash/arcanum-uap-hotfixes/releases/download/{VERSION}/{PACKAGE}"
         );
         let zip = output.join(PACKAGE);
-        fetch_hotfix(&zip, &url, &self.archive)?;
+        fetch_hotfix(&zip, [&cdn, &github], &self.archive)?;
         self.extract(&zip, output)?;
         fs::remove_file(zip)?;
         Ok(())
@@ -598,6 +599,16 @@ mod tests {
         zip.write_all(b"module")?;
         zip.finish()?;
         h.archive = Fingerprint::of(&path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn official_hotfix_download() -> Result<()> {
+        if std::env::var_os("UAP_TEST_DOWNLOAD").is_some_and(|p| !p.is_empty()) {
+            let output = tempdir()?;
+            Hotfix::load()?.prepare_files(output.path(), None)?;
+            assert!(!output.path().join(PACKAGE).exists());
+        }
         Ok(())
     }
 

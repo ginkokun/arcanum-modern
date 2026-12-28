@@ -99,6 +99,16 @@ int main(void){
  read_log(control,sizeof(control));
  assert(strstr(control,"detail=cancelled ")&&strstr(control," t={obj=2 valid=0"));
  assert(unlink("ArcanumModern/combat-events.log")==0);
+ errno=ERANGE;combat_log_object_attack(1,2,true,true,false,false);assert(errno==ERANGE);
+ read_log(control,sizeof(control));
+ assert(strstr(control,"event=object_attack tb=1"));
+ assert(strstr(control,"detail=combat_mode=1 alt_modifier=1 left_alt=0 right_alt=0 a={obj=1 valid=1"));
+ assert(strstr(control," t={obj=2 valid=1 type=16"));
+ assert(unlink("ArcanumModern/combat-events.log")==0);
+ combat_log_object_attack(1,2,false,true,true,false);
+ read_log(control,sizeof(control));
+ assert(strstr(control,"detail=combat_mode=0 alt_modifier=1 left_alt=1 right_alt=0 "));
+ assert(unlink("ArcanumModern/combat-events.log")==0);
  errno=ERANGE;combat_dmg(&hit);assert(errno==EDOM&&calls==2&&hp[2]==70);
  char line[4096];read_log(line,sizeof(line));
  assert(line[4]=='-'&&line[10]=='T');

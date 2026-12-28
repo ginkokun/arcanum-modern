@@ -12,6 +12,7 @@
 static SDL_Renderer *renderer;
 static float mouse_x,mouse_y,canvas_w=1120,canvas_h=84;
 static int pressed_action=-1, pending_action=-1, button_count;
+static int pressed_button;
 #define MAX_BUTTONS 256
 typedef struct { SDL_FRect rect; int action; bool enabled; } Button;
 static Button buttons[MAX_BUTTONS];
@@ -63,6 +64,8 @@ static bool tactical_log_event(SDL_Event* event)
     ++tactical_log_calls;
     return true;
 }
+/* No portrait targets here: only the left button presses an action. */
+#define portrait_target_press(button, action) ((button) == SDL_BUTTON_LEFT)
 #define world_zoom_event(e) false
 #define visible() true
 #define hud_region(x,y) inside(top_bar_rect(0,0,1370,92),x,y)

@@ -30,6 +30,7 @@
 #include "../../third_party/stb/stb_truetype.h"
 #include "modern_portrait_image.inc"
 
+#include "game/ai.h"
 #include "game/anim.h"
 #include "game/background.h"
 #include "game/combat.h"
@@ -179,7 +180,8 @@ static int menu_hovered_action = -1;
 static bool confirming_menu;
 static int confirmation_choice;
 static char confirmation_text[512];
-static int pressed_action = -1, pending_action = -1;
+static int pressed_action = -1, pressed_button, pending_action = -1;
+static bool pointer_outside;
 static int chapter, quest_filter, spread, lines_per_page, spread_count;
 static int entry_count, matched_count;
 static int output_width, output_height;
@@ -191,6 +193,7 @@ static int button_scale = 100;
 static float text_size(void) { return 20*text_scale/100.0f; }
 static float text_line_height(void) { return 27*text_scale/100.0f; }
 static bool follow_camera;
+static bool view_sliding; /* The middle button is pulling the world view. */
 static ModernPadState gamepad;
 static bool pad_pause_request;
 static bool save_directory_open;
@@ -210,7 +213,15 @@ static void draw_pad_options(float x,float y,float w);
 static bool pad_options_action(int action);
 static bool pad_world_ready(void);
 static bool pad_target_locked(void);
+static int64_t pad_locked_portrait(void);
 static bool pad_combat_preview(ModernCombatPreview* preview);
+static void pad_draw_silhouette(int64_t obj,TigRect rect,float sx,float sy,SDL_Color tint);
+static void portrait_target_reset(void);
+static void portrait_target_tick(void);
+static bool portrait_target_preview(ModernCombatPreview* preview);
+static bool portrait_target_press(int button,int action);
+static bool portrait_target_click(int64_t obj);
+static void draw_portrait_target(void);
 /* The selected page is transient; deferred actions carry an absolute slot. */
 static SDL_Keymod hotbar_mods;
 static int hotbar_offset(void) { return (hotbar_mods & SDL_KMOD_SHIFT) ? 10 : 0; }
@@ -491,11 +502,13 @@ SDL_Texture* modern_ui_loading_label(SDL_Renderer* target,const char* source,flo
     return texture;
 }
 
+#include "modern_pad_icons.inc"
+
 static void glyph_points(int* points)
 {
     for (int i = 0; i < LATIN_COUNT; i++) points[i] = GLYPH_FIRST + i;
     for (int i = 0; i < CYRILLIC_COUNT; i++) points[LATIN_COUNT + i] = CYRILLIC_FIRST + i;
-    points[GLYPH_COUNT - 1] = 0x2116;
+    points[TEXT_GLYPHS - 1] = 0x2116;
 }
 
 static bool make_font(NativeFont* font, unsigned char* data, float size)
@@ -504,7 +517,7 @@ static bool make_font(NativeFont* font, unsigned char* data, float size)
     unsigned char* bitmap = calloc(side * side, 1);
     Uint32* pixels = malloc(side * side * sizeof(*pixels));
     if (!bitmap || !pixels) { free(bitmap); free(pixels); return false; }
-    int points[GLYPH_COUNT];
+    int points[TEXT_GLYPHS];
     glyph_points(points);
 
     NativeFont next = {0};
@@ -512,7 +525,7 @@ static bool make_font(NativeFont* font, unsigned char* data, float size)
     next.density = density;
     stbtt_pack_range range = {0};
     range.array_of_unicode_codepoints = points;
-    range.num_chars = GLYPH_COUNT;
+    range.num_chars = TEXT_GLYPHS;
     range.chardata_for_range = next.glyphs;
 
     /* Keep the same logical text size when a high-DPI atlas is full. */
@@ -532,6 +545,13 @@ static bool make_font(NativeFont* font, unsigned char* data, float size)
         ok = next.texture != NULL;
         if (ok) {
             SDL_DestroyTexture(font->texture);
+            for (int i = 0; i < PAD_MARK_COUNT; i++) {
+                float h = fmaxf(size * 1.12f, 27.0f) * next.density;
+                float w = h * pad_mark_aspect(i);
+                next.glyphs[TEXT_GLYPHS + i] = (stbtt_packedchar){
+                    .x1 = 1, .y1 = 1, .xoff = .05f*h, .yoff = -.79f*h,
+                    .xoff2 = .05f*h + w, .yoff2 = .21f*h, .xadvance = w + .1f*h };
+            }
             *font = next;
         }
     }
@@ -565,7 +585,9 @@ static void text_draw_scaled(int font_id, const char* text, float x, float y, SD
             y + scale * (font->size + g->yoff / font->density),
             scale * (g->xoff2 - g->xoff) / font->density,
             scale * (g->yoff2 - g->yoff) / font->density};
-        SDL_RenderTexture(renderer, font->texture, &src, &dst);
+        if (c >= PAD_MARK_FIRST && c < PAD_MARK_FIRST + PAD_MARK_COUNT)
+            pad_mark_draw(c - PAD_MARK_FIRST, dst, color);
+        else SDL_RenderTexture(renderer, font->texture, &src, &dst);
         pen += scale * g->xadvance / font->density;
     }
 }
@@ -870,6 +892,15 @@ static unsigned char* art_inventory_png(tig_art_id_t id, int* width, int* height
     return pixels;
 }
 
+/* Classic slot covers include a black backing and two shades of grid lines.
+ * The modern rack already supplies its own grid at a different scale. */
+static Uint32 equipment_cover_pixel(Uint32 rgb)
+{
+    if (rgb == 0x000102 || rgb == 0x2e333c) return 0;
+    if (rgb == 0x50545b) rgb = 0x292a2b; /* grid crossing the silhouette */
+    return rgb | 0xff000000;
+}
+
 static ArtTexture* art_get(tig_art_id_t id)
 {
     for (int i = 0; i < art_count; i++)
@@ -934,9 +965,12 @@ static ArtTexture* art_get(tig_art_id_t id)
     tig_video_buffer_data(vb,&bd);
     Uint32* pixels=malloc(fd.width*fd.height*4);
     if (!pixels) {tig_video_buffer_unlock(vb);tig_video_buffer_destroy(vb);return NULL;}
+    unsigned int ui_art = tig_art_type(id) == TIG_ART_TYPE_INTERFACE ? tig_art_num_get(id) : 0;
+    bool cover = ui_art >= 241 && ui_art <= 249;
     for(int y=0;y<fd.height;y++) for(int x=0;x<fd.width;x++) {
-        Uint32 p=((Uint32*)((unsigned char*)bd.pixels+y*bd.pitch))[x];
-        pixels[y*fd.width+x]=(p&0xFFFFFF)==(ci.background_color&0xFFFFFF) ? 0 : (p|0xFF000000);
+            Uint32 p = ((Uint32*)((unsigned char*)bd.pixels + y * bd.pitch))[x] & 0xFFFFFF;
+            pixels[y * fd.width + x] = p == (ci.background_color & 0xFFFFFF) ? 0 : cover ? equipment_cover_pixel(p)
+                                                                                         : (p | 0xFF000000);
     }
     ArtTexture* art=&arts[art_count++];
     *art = (ArtTexture) { .id = id, .width = fd.width, .height = fd.height, .used = art_frame, .png_retry = png_deferred };
@@ -3584,7 +3618,10 @@ void modern_ui_menu_tick(void)
 #include "modern_panels.inc"
 #include "modern_floating_health.inc"
 #include "modern_combat.inc"
+#include "modern_portrait_target.inc"
 #include "modern_party.inc"
+#include "modern_inventory_members.inc"
+#include "modern_sheet_members.inc"
 #include "modern_gamepad_ui.inc"
 #include "modern_confirmation.inc"
 #include "modern_save_directory_ui.inc"
@@ -3904,6 +3941,7 @@ static void save_settings(void)
         fprintf(f, "SkipHdOffer=%d\nHdMoviesOffered=%d\n", (int)skip_hd_offer, hd_presets_offered);
         fprintf(f, "CompareEquipment=%d\nShowMapNotes=%d\nJournalFavoritesOnly=%d\n",
             (int)inventory_compare, (int)memos_visible, (int)journal_favorites_default);
+        fprintf(f, "ShowMapExits=%d\n", (int)map_exits_visible);
         if (*configured_encoding) fprintf(f, "GameEncoding=%s\n", configured_encoding);
 #ifdef ARC_HD_SLICE
         if (graphics_mode_explicit) {
@@ -3953,6 +3991,7 @@ static void load_settings(void)
     hd_presets_offered = 0;
     inventory_compare = true;
     memos_visible = true;
+    map_exits_visible = true;
     journal_favorites_default = false;
 #ifdef ARC_HD_SLICE
     bool graphics_hd = ARC_GRAPHICS_MODE_DEFAULT_HD != 0;
@@ -3987,6 +4026,8 @@ static void load_settings(void)
         else if(sscanf(line,"FollowCamera=%d",&value)==1)follow_camera=value==1;
         else if (sscanf(line, "CompareEquipment=%1d %c", &value, &trailing) == 1 && (value == 0 || value == 1))
             inventory_compare = value == 1;
+        else if (sscanf(line, "ShowMapExits=%1d %c", &value, &trailing) == 1 && (value == 0 || value == 1))
+            map_exits_visible = value == 1;
         else if (sscanf(line, "ShowMapNotes=%1d %c", &value, &trailing) == 1 && (value == 0 || value == 1))
             memos_visible = value == 1;
         else if (sscanf(line, "JournalFavoritesOnly=%1d %c", &value, &trailing) == 1 && (value == 0 || value == 1))
@@ -4136,6 +4177,8 @@ static void toggle_hud(void)
     tig_window_invalidate_rect(NULL);
 }
 
+#include "modern_view_slide.inc"
+
 static bool handle_event(SDL_Event* event)
 {
     if(modern_pad_event(&gamepad,event))return true;
@@ -4164,7 +4207,7 @@ static bool handle_event(SDL_Event* event)
         if (event->type == SDL_EVENT_KEY_UP) captured_keys[key] = false;
         return true;
     }
-    bool consumed = camera_consumed || handle_ui_event(event);
+    bool consumed = camera_consumed || view_slide_event(event) || handle_ui_event(event);
     if (consumed && event->type == SDL_EVENT_KEY_DOWN && valid_key) captured_keys[key] = true;
     if (!consumed && event->type == SDL_EVENT_MOUSE_MOTION) pad_owns_pointer = false;
     return consumed;
@@ -4301,6 +4344,8 @@ static bool handle_ui_event(SDL_Event* event)
     bool menu=native_menu();
     if(event->type==SDL_EVENT_WINDOW_MOUSE_LEAVE || event->type==SDL_EVENT_WINDOW_FOCUS_LOST)
         menu_hover_sound(-1);
+    if(event->type==SDL_EVENT_WINDOW_MOUSE_LEAVE)pointer_outside=true;
+    else if(event->type==SDL_EVENT_MOUSE_MOTION || event->type==SDL_EVENT_MOUSE_BUTTON_DOWN)pointer_outside=false;
     if(in_game && fonts[0].texture && !mainmenu_ui_is_active()
         && (event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP)
         && event->key.scancode==SDL_SCANCODE_F9) {
@@ -4329,7 +4374,8 @@ static bool handle_ui_event(SDL_Event* event)
         bool over=menu || journal || (hud && hud_region(mouse_x,mouse_y));
         if(event->button.down && over) {
             tactical_pressed_actor=combat_input_actor();
-            click_captured=true;pressed_action=event->button.button==SDL_BUTTON_LEFT?hit(mouse_x,mouse_y):-1;
+            click_captured=true;pressed_button=event->button.button;pressed_action=hit(mouse_x,mouse_y);
+            if(!portrait_target_press(pressed_button,pressed_action))pressed_action=-1;
             if(pressed_action>=300 && pressed_action<320)pressed_action=300+(pressed_action-300)%10+hotbar_offset();
             if(menu)menu_button_sound(pressed_action,TIG_BUTTON_STATE_PRESSED);
             maintained_pressed_id=-1;
@@ -4342,7 +4388,8 @@ static bool handle_ui_event(SDL_Event* event)
         if(!event->button.down && click_captured) {
             int released_action=hit(mouse_x,mouse_y);
             if(released_action>=300 && released_action<320)released_action=300+(released_action-300)%10+hotbar_offset();
-            if(event->button.button==SDL_BUTTON_LEFT && pressed_action==released_action) {
+            if(event->button.button==pressed_button && pressed_action==released_action
+                && (pressed_button==SDL_BUTTON_LEFT || pressed_action>=0)) {
                 if(menu)menu_button_sound(pressed_action,TIG_BUTTON_STATE_RELEASED);
                 pending_action=pressed_action;
             }
@@ -4551,6 +4598,8 @@ static bool modern_ui_start(void)
     sheet_art_load();
     inventory_rack = panel_texture_load("modern-ui/inventory-rack.png", 1254, 1254,
         modern_inventory_rack_png, modern_inventory_rack_png_size);
+    pad_marks = panel_texture_load("modern-ui/gamepad-buttons.png", 2016, 384,
+        modern_gamepad_buttons_png, modern_gamepad_buttons_png_size);
     pad_wheel_load();
     confirmation_load();
     SDL_Surface* play_panel=SDL_LoadPNG("modern-ui/play-panel.png");
@@ -5093,6 +5142,7 @@ void modern_ui_exit(void)
     SDL_DestroyTexture(bottom_bar_texture);bottom_bar_texture=NULL;
     for(int i=0;i<2;i++){SDL_DestroyTexture(bottom_bar_liquid[i]);bottom_bar_liquid[i]=NULL;}
     SDL_DestroyTexture(confirmation_texture);confirmation_texture=NULL;
+    SDL_DestroyTexture(pad_marks);pad_marks=NULL;
     SDL_DestroyTexture(pad_wheel_texture);pad_wheel_texture=NULL;
     pad_silhouette_reset();
     follow_render_clear();
@@ -5102,6 +5152,7 @@ void modern_ui_exit(void)
     SDL_DestroyTexture(inventory_rack);inventory_rack=NULL;
     SDL_DestroyTexture(skill_icons_texture);skill_icons_texture=NULL;
     SDL_DestroyTexture(control_icons_texture);control_icons_texture=NULL;
+    map_exits_clear();
     SDL_DestroyTexture(map_texture);map_texture=NULL;
     map_cache_clear();world_map_clear();
     SDL_DestroyTexture(inventory_actions_texture);inventory_actions_texture=NULL;

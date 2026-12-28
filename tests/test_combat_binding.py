@@ -79,6 +79,7 @@ static bool tig_movie_is_playing(void){
 #endif
 }
 static bool tactical_camera_event(SDL_Event* e){(void)e;return false;}
+static bool view_slide_event(SDL_Event* e){(void)e;return false;}
 static void hotbar_event(SDL_Event* e){(void)e;}
 '''
 code += 'enum {' + ','.join(f'SDL_SCANCODE_{chr(65+i)}={i+4}' for i in range(26)) + '};\n'

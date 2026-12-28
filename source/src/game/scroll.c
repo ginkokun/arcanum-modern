@@ -1041,6 +1041,71 @@ void scroll_by(int64_t dx, int64_t dy)
 }
 
 /**
+ * Shortens a step along one axis to end inside the limit. From outside it, the
+ * view may stay where it is or come back, but never move further out.
+ */
+static int scroll_axis_clamp(int offset, int step, int limit)
+{
+    int low = SDL_min(offset, 1 - limit);
+    int high = SDL_max(offset, limit - 1);
+    return offset - SDL_clamp(offset - step, low, high);
+}
+
+static bool scroll_try(int dx, int dy)
+{
+    int64_t old_x;
+    int64_t old_y;
+    int64_t new_x;
+    int64_t new_y;
+
+    if (dx == 0 && dy == 0) {
+        return false;
+    }
+
+    location_origin_get(&old_x, &old_y);
+    scroll_by(dx, dy);
+    location_origin_get(&new_x, &new_y);
+    return new_x != old_x || new_y != old_y;
+}
+
+/**
+ * Moves the ground with the pointer, within the limits of `scroll_start`.
+ */
+void scroll_drag(int dx, int dy)
+{
+    int distance;
+
+    if (scroll_func != NULL) {
+        return;
+    }
+
+    distance = scroll_distance_get();
+    if (distance != 0) {
+        int64_t selected = modern_party_selected();
+        int64_t center_x;
+        int64_t center_y;
+
+        location_xy(selected ? obj_field_int64_get(selected, OBJ_F_LOCATION) : scroll_center, &center_x, &center_y);
+        dx = scroll_axis_clamp(scroll_iso_content_rect.width / 2 - (int)center_x - 40, dx, 80 * distance);
+        dy = scroll_axis_clamp(scroll_iso_content_rect.height / 2 - (int)center_y - 20, dy, 40 * distance);
+    }
+
+    // `scroll_by` can only reuse a part of the view that stays on screen.
+    dx = SDL_clamp(dx, 1 - scroll_iso_content_rect.width, scroll_iso_content_rect.width - 1);
+    dy = SDL_clamp(dy, 1 - scroll_iso_content_rect.height, scroll_iso_content_rect.height - 1);
+
+    // The map edge rejects a whole step: follow it on one axis, or get closer.
+    while (dx != 0 || dy != 0) {
+        if (scroll_try(dx, dy)
+            || (dx != 0 && dy != 0 && (scroll_try(dx, 0) || scroll_try(0, dy)))) {
+            return;
+        }
+        dx /= 2;
+        dy /= 2;
+    }
+}
+
+/**
  * Sets the scroll frame rate.
  *
  * 0x40E890
