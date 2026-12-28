@@ -3182,6 +3182,60 @@ static int64_t follow_control_actor(void)
 
 #include "modern_follow_camera.inc"
 
+typedef struct FollowEdgeState {
+    CameraMotion motion;
+    int64_t goal_x, goal_y, actor_x, actor_y;
+    int64_t origin_x, origin_y, actor;
+    uint64_t map_generation;
+    double offset_share; /* part of the sprite offset in use: none while refused */
+    bool active, refused, recovering, resized;
+} FollowEdgeState;
+
+static FollowEdgeState follow_edge;
+
+/* A resize changes the origin, not the actor's place. The goal keeps the
+ * anchored view in case the next step is refused; an accepted step replaces it
+ * and recentres at once. Only a refused view moves along with its anchor. */
+void modern_follow_camera_reframe(int64_t dx, int64_t dy, int center_dx, int center_dy)
+{
+    if (!follow_edge.active) return;
+    follow_edge.origin_x += dx;
+    follow_edge.origin_y += dy;
+    dx -= center_dx;
+    dy -= center_dy;
+    follow_edge.goal_x += dx;
+    follow_edge.goal_y += dy;
+    follow_edge.resized = true;
+    if (!follow_edge.refused) return;
+    follow_edge.motion.x.position += dx;
+    follow_edge.motion.y.position += dy;
+    follow_edge.motion.x.goal += dx;
+    follow_edge.motion.y.goal += dy;
+}
+
+static void follow_edge_clear(void)
+{
+    int64_t x, y, loc;
+    location_origin_get(&x, &y);
+    if (follow_edge.active && follow_edge.map_generation == location_map_generation_get()
+        && x == follow_edge.origin_x && y == follow_edge.origin_y
+        && !location_origin_can_scroll(0, 0)) {
+        int64_t dx = follow_edge.goal_x + hrp_iso_window_width_get() / 2 - x;
+        int64_t dy = follow_edge.goal_y + hrp_iso_window_height_get() / 2 - y;
+        /* A zoom can make the old accepted place fail the new edge check;
+         * the original camera also keeps that place after a resize. */
+        if (location_at(hrp_iso_window_width_get() / 2 - dx, hrp_iso_window_height_get() / 2 - dy, &loc)) {
+            if (llabs(dx) < hrp_iso_window_width_get() && llabs(dy) < hrp_iso_window_height_get())
+                scroll_follow_by(dx, dy);
+            else {
+                location_origin_reframe(dx, dy);
+                iso_invalidate_rect(NULL);
+            }
+        }
+    }
+    follow_edge = (FollowEdgeState) { 0 };
+}
+
 static int64_t follow_render_actor;
 static int follow_render_dx, follow_render_dy;
 static TigRect follow_last_drawn_rect;
@@ -3241,21 +3295,21 @@ static void follow_render_clear(void)
 
 void modern_follow_camera_tick(void)
 {
-    static CameraMotion motion;
+    CameraMotion* motion = &follow_edge.motion;
     if (!modern_follow_camera_active()) {
+        follow_edge_clear();
         follow_render_clear();
-        motion=(CameraMotion){0};
         return;
     }
     int64_t pc=follow_control_actor();
     if (!pc) {
+        follow_edge_clear();
         follow_render_clear();
-        motion = (CameraMotion) { 0 };
         return;
     }
     if (follow_render_actor != pc) {
+        follow_edge_clear();
         follow_render_clear();
-        motion = (CameraMotion) { 0 };
     }
     TigRect pre_rect = { 0 };
     object_get_rect(pc, 0x7, &pre_rect);
@@ -3285,31 +3339,96 @@ void modern_follow_camera_tick(void)
     }
     int64_t raw_x = dx + origin_x - center_x;
     int64_t raw_y = dy + origin_y - center_y;
-    Uint64 previous = motion.frame_time;
-    follow_camera_target(&motion, now, raw_x, raw_y, &target_x, &target_y);
+    uint64_t generation = location_map_generation_get();
+    if (follow_edge.active && (follow_edge.map_generation != generation || follow_edge.actor != pc || origin_x != follow_edge.origin_x || origin_y != follow_edge.origin_y)) {
+        /* A map load or another owner moved the view. Never return to the old place. */
+        follow_edge = (FollowEdgeState) { 0 };
+    }
+    bool started = !follow_edge.active;
+    if (started) {
+        follow_edge.active = true;
+        follow_edge.map_generation = generation;
+        follow_edge.actor = pc;
+        follow_edge.goal_x = origin_x - center_x;
+        follow_edge.goal_y = origin_y - center_y;
+        follow_edge.actor_x = raw_x;
+        follow_edge.actor_y = raw_y;
+    }
+    bool actor_jump = llabs(raw_x - follow_edge.actor_x) > 48 || llabs(raw_y - follow_edge.actor_y) > 48;
+    follow_edge.actor_x = raw_x;
+    follow_edge.actor_y = raw_y;
+    bool accepted = location_origin_can_scroll(raw_x + center_x - origin_x, raw_y + center_y - origin_y);
+    if (accepted) {
+        if (follow_edge.refused && !actor_jump) follow_edge.recovering = true;
+        follow_edge.goal_x = raw_x;
+        follow_edge.goal_y = raw_y;
+        follow_edge.refused = false;
+    } else {
+        if (!follow_edge.refused) {
+            /* Start from the view as it is: a resize may have moved it. */
+            motion->x.position = origin_x - center_x;
+            motion->y.position = origin_y - center_y;
+            motion->x.goal = follow_edge.goal_x;
+            motion->y.goal = follow_edge.goal_y;
+            /* The anchored view is off the hero at once; he stays in place. */
+            if (follow_edge.resized) follow_edge.offset_share = 0;
+        }
+        follow_edge.refused = true;
+    }
+    follow_edge.resized = false;
+    if (actor_jump) follow_edge.recovering = false;
+    /* The sprite leaves and rejoins the centred place gradually, or the hero
+     * would jump over the ground in the camera's stead. */
+    double share_step = started || actor_jump || !motion->frame_time ? 1.0 : (now - motion->frame_time) * 4e-9;
+    follow_edge.offset_share = SDL_clamp(follow_edge.offset_share + (follow_edge.refused ? -share_step : share_step), 0.0, 1.0);
+    bool edge_motion = follow_edge.refused || follow_edge.recovering;
+    if (!motion->frame_time && !accepted) {
+        motion->x.position = motion->x.goal = follow_edge.goal_x;
+        motion->y.position = motion->y.goal = follow_edge.goal_y;
+        motion->frame_time = now;
+    }
+    Uint64 previous = motion->frame_time;
+    follow_camera_target(motion, now, follow_edge.goal_x, follow_edge.goal_y,
+        edge_motion, &target_x, &target_y);
     int64_t cam_x = llround(target_x);
     int64_t cam_y = llround(target_y);
     int64_t step_x = cam_x + center_x - origin_x;
     int64_t step_y = cam_y + center_y - origin_y;
     bool large_jump = llabs(step_x) >= hrp_iso_window_width_get() || llabs(step_y) >= hrp_iso_window_height_get();
+    int64_t center_loc;
+    bool safe_center = location_at(center_x - step_x, center_y - step_y, &center_loc);
+    /* Both ends can be accepted while a small interpolated step is refused. */
+    if (!large_jump && accepted && safe_center && (step_x || step_y)
+        && !location_origin_can_scroll(step_x, step_y)) {
+        follow_edge.recovering = true;
+        edge_motion = true;
+    }
     if (!large_jump && (step_x || step_y)) {
         if (follow_last_drawn_rect.width > 0 && follow_last_drawn_rect.height > 0) {
             iso_invalidate_rect(&follow_last_drawn_rect);
         }
-        scroll_by(step_x, step_y);
+        if (edge_motion) {
+            if (safe_center) scroll_follow_by(step_x, step_y);
+        } else {
+            scroll_by(step_x, step_y);
+        }
     } else if (large_jump) {
         location_origin_scroll(step_x, step_y);
         iso_invalidate_rect(NULL);
     }
     int64_t after_x, after_y;
     location_origin_get(&after_x, &after_y);
+    follow_edge.origin_x = after_x;
+    follow_edge.origin_y = after_y;
+    if (follow_edge.recovering && cam_x == follow_edge.goal_x && cam_y == follow_edge.goal_y
+        && after_x == cam_x + center_x && after_y == cam_y + center_y) follow_edge.recovering = false;
     int64_t actual_dx = after_x - origin_x;
     int64_t actual_dy = after_y - origin_y;
     /* Fast runs can span more than 48 pixels across two poses. Keep the
      * sprite centred up to a full tile without moving its simulation. */
-    int new_dx = (large_jump || (step_x && !actual_dx)) ? 0 : (int)SDL_clamp(raw_x - cam_x, -80, 80);
-    int new_dy = (large_jump || (step_y && !actual_dy)) ? 0 : (int)SDL_clamp(raw_y - cam_y, -80, 80);
-    follow_camera_log(now, previous, motion.pose_time == now, actual_dx, actual_dy, new_dx, new_dy,
+    int new_dx = (large_jump || (step_x && !actual_dx)) ? 0 : (int)(follow_edge.offset_share * SDL_clamp(raw_x - cam_x, -80, 80));
+    int new_dy = (large_jump || (step_y && !actual_dy)) ? 0 : (int)(follow_edge.offset_share * SDL_clamp(raw_y - cam_y, -80, 80));
+    follow_camera_log(now, previous, motion->pose_time == now, actual_dx, actual_dy, new_dx, new_dy,
         actual_dx != step_x || actual_dy != step_y);
     int prev_dx = follow_render_dx;
     int prev_dy = follow_render_dy;

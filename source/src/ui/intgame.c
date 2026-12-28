@@ -9214,8 +9214,10 @@ bool modern_world_resize(int width, int height, float anchor_x, float anchor_y)
     if (tig_window_is_hidden(dword_64C52C)) follower_ui_hide();
     /* Round the two anchor positions, not each incremental difference: a held
      * trigger must not accumulate half-pixel truncation on every frame. */
-    location_origin_reframe((int)(width*anchor_x)-(int)(old_width*anchor_x),
-        (int)(height*anchor_y)-(int)(old_height*anchor_y));
+    int reframe_x = (int)(width * anchor_x) - (int)(old_width * anchor_x);
+    int reframe_y = (int)(height * anchor_y) - (int)(old_height * anchor_y);
+    location_origin_reframe(reframe_x, reframe_y);
+    modern_follow_camera_reframe(reframe_x, reframe_y, width / 2 - old_width / 2, height / 2 - old_height / 2);
     object_hover_obj_set(OBJ_HANDLE_NULL);
     iso_invalidate_rect(&resize.content_rect);
     SDL_Renderer* renderer;

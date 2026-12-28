@@ -964,7 +964,7 @@ void scroll_stop(void)
  *
  * 0x40E630
  */
-void scroll_by(int64_t dx, int64_t dy)
+static void scroll_by_impl(int64_t dx, int64_t dy, bool follow)
 {
     int64_t old_origin_x;
     int64_t old_origin_y;
@@ -978,7 +978,10 @@ void scroll_by(int64_t dx, int64_t dy)
 
     // Update the view origin and check for actual movement.
     location_origin_get(&old_origin_x, &old_origin_y);
-    location_origin_scroll(dx, dy);
+    if (follow)
+        location_origin_reframe(dx, dy);
+    else
+        location_origin_scroll(dx, dy);
     location_origin_get(&new_origin_x, &new_origin_y);
 
     // Exit if no actual movement occurred (at map edges).
@@ -1038,6 +1041,16 @@ void scroll_by(int64_t dx, int64_t dy)
         }
     }
     BENCH_END(parent);
+}
+
+void scroll_by(int64_t dx, int64_t dy)
+{
+    scroll_by_impl(dx, dy, false);
+}
+
+void scroll_follow_by(int64_t dx, int64_t dy)
+{
+    scroll_by_impl(dx, dy, true);
 }
 
 /**
