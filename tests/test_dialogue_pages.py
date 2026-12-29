@@ -89,7 +89,7 @@ static void page(int64_t npc,const char* reply,int count,const char* const* opti
     for(int i=0;i<count;i++)SDL_strlcpy(current.options[i],options[i],1000);
 }
 static void draw(void){red_number=red_fills=red_borders=button_count=drawn_count=0;draw_dialogue();}
-static void check_red(int number){assert(red_number==number && red_fills==!!number && red_borders==!!number);}
+static void check_red(int number){assert(red_number==number && red_fills==!!number && red_borders==0);}
 /* The current reply and every visible option are drawn; option buttons carry
  * the index of the option drawn at that place. */
 static void check_content(void){

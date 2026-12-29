@@ -112,10 +112,17 @@ typedef struct ArtTexture {
     size_t png_retry; /* HD charge awaited by a Classic stand-in; 0 if none */
 } ArtTexture;
 
+/* Whose brass shines around a focused control. */
+typedef enum { BRASS_NONE,
+    BRASS_MENU,
+    BRASS_MAIN_MENU,
+    BRASS_HUD } Brass;
+
 typedef struct Button {
     SDL_FRect rect;
     int action;
     bool enabled;
+    Brass brass;
 } Button;
 
 typedef struct BookLine {
@@ -131,6 +138,8 @@ static const SDL_Color INK = {47, 35, 25, 255};
 static const SDL_Color MUTED = {163, 145, 111, 255};
 static const SDL_Color UI_RED = {240, 55, 40, 255};
 static const SDL_Color UI_RED_BORDER = {180, 40, 29, 255};
+static const SDL_Color FOCUS_IVORY = { 255, 240, 206, 255 };
+enum { GLOW_SIZE = 48 };
 static const SDL_Color UI_RED_WASH = {104, 24, 18, 170};
 
 static const int chapter_art[] = {265, 267, 271, 266, 270, 268, 269};
@@ -147,6 +156,7 @@ static size_t art_png_staging_bytes; /* decoded pixels (CPU) not yet uploaded */
 static unsigned art_png_texture_failures;
 static unsigned art_reclaim_logs;
 static SDL_Texture *wood_texture, *paper_texture;
+static SDL_Texture* glow_texture;
 static SDL_Texture* menu_background;
 static SDL_Texture* main_menu_texture;
 static SDL_Texture* confirmation_texture;
@@ -711,6 +721,7 @@ static void material(SDL_Texture* texture, SDL_FRect rect)
 }
 
 static bool native_menu(void);
+static bool pad_focus_shown(void);
 static void main_menu_label(SDL_FRect rect,const char* label,SDL_Color color,bool pressed,bool title);
 
 static bool ornate_menu_style(void)
@@ -740,13 +751,21 @@ static void texture_frame(SDL_Texture* texture,SDL_FRect src,SDL_FRect dst,float
     }
 }
 
+static void menu_plaque_texture(SDL_FRect rect, bool whole)
+{
+    float sx = main_menu_width / 1672, sy = main_menu_height / 941;
+    SDL_FRect src = { 662 * sx, 432 * sy, 348 * sx, 83 * sy };
+    if (whole)
+        SDL_RenderTexture(renderer, main_menu_texture, &src, &rect);
+    else
+        texture_frame(main_menu_texture, src, rect, 24 * sx, 20 * sy, fminf(16, rect.h * .24f));
+}
+
 static void menu_plaque(SDL_FRect rect,bool available,bool pressed)
 {
-    float sx=main_menu_width/1672,sy=main_menu_height/941;
-    SDL_FRect src={662*sx,432*sy,348*sx,83*sy};
     Uint8 shade=!available?115:pressed?185:255;
     SDL_SetTextureColorMod(main_menu_texture,shade,shade,shade);
-    texture_frame(main_menu_texture,src,rect,24*sx,20*sy,fminf(16,rect.h*.24f));
+    menu_plaque_texture(rect, false);
     SDL_SetTextureColorMod(main_menu_texture,255,255,255);
 }
 
@@ -778,7 +797,8 @@ static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,f
 static SDL_Color menu_control_color(SDL_FRect rect,bool selected,bool available)
 {
     if(!available)return MUTED;
-    if(selected || inside(rect,mouse_x,mouse_y))return UI_RED;
+    if (selected) return UI_RED;
+    if (inside(rect, mouse_x, mouse_y)) return pad_focus_shown() ? FOCUS_IVORY : UI_RED;
     if(drawing_play_panel || drawing_hud || ornate_menu_style())return MENU_IVORY;
     return GOLD;
 }
@@ -837,17 +857,72 @@ static void hud_frame(SDL_FRect rect,bool footer)
         footer?40/1508.f:44/1510.f,footer?40/282.f:44/126.f);
 }
 
+static void hud_button_texture(SDL_FRect rect)
+{
+    SDL_FRect src = rect.w > rect.h * 1.8f ? (SDL_FRect) { 385, 790, 465, 138 } : (SDL_FRect) { 924, 751, 195, 193 };
+    float sx = hud_atlas_width / 1536, sy = hud_atlas_height / 1024;
+    src.x *= sx;
+    src.w *= sx;
+    src.y *= sy;
+    src.h *= sy;
+    texture_frame(hud_atlas, src, rect, 22 * sx, 22 * sy, 6);
+}
+
+/* A selected plaque has redder wood inside its brass; nothing is drawn over the
+ * brass itself. */
+static void redden_wood(SDL_FRect rect, float edge)
+{
+    SDL_BlendMode blend;
+    SDL_GetRenderDrawBlendMode(renderer, &blend);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    fill((SDL_FRect) { rect.x + edge, rect.y + edge, rect.w - 2 * edge, rect.h - 2 * edge }, (SDL_Color) { 110, 12, 5, 52 });
+    SDL_SetRenderDrawBlendMode(renderer, blend);
+}
+
+/* The controller's focus is light around the control, in the control's own
+ * shape. A plaque's brass shines as well: its border is added once more. */
+static void focus_glow(SDL_FRect rect, Brass brass)
+{
+    const float spread = 10;
+    if (!glow_texture) {
+        outline(rect, GOLD);
+        return;
+    }
+    texture_frame(glow_texture, (SDL_FRect) { 0, 0, GLOW_SIZE, GLOW_SIZE },
+        (SDL_FRect) { rect.x - spread, rect.y - spread, rect.w + 2 * spread, rect.h + 2 * spread }, GLOW_SIZE / 2 - 1, GLOW_SIZE / 2 - 1, 2 * spread);
+    SDL_Texture* plaque = brass == BRASS_HUD ? hud_atlas : main_menu_texture;
+    if (brass == BRASS_NONE || !plaque) return;
+    SDL_Rect clip;
+    bool clipped = SDL_RenderClipEnabled(renderer);
+    SDL_BlendMode blend;
+    SDL_GetRenderClipRect(renderer, &clip);
+    SDL_GetTextureBlendMode(plaque, &blend);
+    SDL_SetTextureBlendMode(plaque, SDL_BLENDMODE_ADD);
+    float edge = brass == BRASS_HUD ? 6 : fminf(16, rect.h * .24f);
+    SDL_FRect sides[] = {
+        { rect.x, rect.y, rect.w, edge }, { rect.x, rect.y + rect.h - edge, rect.w, edge },
+        { rect.x, rect.y + edge, edge, rect.h - 2 * edge }, { rect.x + rect.w - edge, rect.y + edge, edge, rect.h - 2 * edge }
+    };
+    for (int i = 0; i < 4; i++) {
+        SDL_Rect side = { (int)floorf(sides[i].x), (int)floorf(sides[i].y), (int)ceilf(sides[i].w), (int)ceilf(sides[i].h) };
+        if (clipped && !SDL_GetRectIntersection(&side, &clip, &side)) continue;
+        SDL_SetRenderClipRect(renderer, &side);
+        if (brass == BRASS_HUD)
+            hud_button_texture(rect);
+        else
+            menu_plaque_texture(rect, brass == BRASS_MAIN_MENU);
+    }
+    SDL_SetRenderClipRect(renderer, clipped ? &clip : NULL);
+    SDL_SetTextureBlendMode(plaque, blend);
+}
+
 static void hud_button_surface(SDL_FRect rect,bool selected,bool available,bool pressed)
 {
-    SDL_FRect src=rect.w>rect.h*1.8f?(SDL_FRect){385,790,465,138}:(SDL_FRect){924,751,195,193};
-    float sx=hud_atlas_width/1536,sy=hud_atlas_height/1024;
-    src.x*=sx;src.w*=sx;src.y*=sy;src.h*=sy;
     Uint8 shade=!available?110:pressed?165:255;
     SDL_SetTextureColorMod(hud_atlas,shade,shade,shade);
-    texture_frame(hud_atlas,src,rect,22*sx,22*sy,6);
+    hud_button_texture(rect);
     SDL_SetTextureColorMod(hud_atlas,255,255,255);
-    if(selected || (available && inside(rect,mouse_x,mouse_y)))
-        outline((SDL_FRect){rect.x+3,rect.y+3,rect.w-6,rect.h-6},UI_RED_BORDER);
+    if (selected || (available && !pad_focus_shown() && inside(rect, mouse_x, mouse_y))) redden_wood(rect, 5);
 }
 
 static bool art_can_use_inventory_png(tig_art_id_t id)
@@ -1115,24 +1190,28 @@ static bool control_symbol(SDL_FRect rect,const char* label,bool available,bool 
 static void menu_button_surface(SDL_FRect rect, bool available, bool pressed, bool highlighted)
 {
     menu_plaque(rect, available, pressed);
-    if (highlighted) outline((SDL_FRect) { rect.x + 3, rect.y + 3, rect.w - 6, rect.h - 6 }, UI_RED_BORDER);
+    if (highlighted) redden_wood(rect, fminf(5, rect.h * .12f));
 }
 
 static void button(SDL_FRect rect, int action, const char* label, int icon, bool active, bool available)
 {
     bool hover=available && inside(rect,mouse_x,mouse_y);
+    /* The controller's focus moves the pointer too, but has its own light. */
+    bool reddened = active || (hover && !pad_focus_shown());
+    Brass brass = (drawing_hud || drawing_play_panel) && hud_atlas ? BRASS_HUD : ornate_menu_style() ? BRASS_MENU
+                                                                                                     : BRASS_NONE;
     if((drawing_hud || drawing_play_panel) && hud_atlas) {
         hud_button_surface(rect,active,available,hover && pressed_action==action);
     } else if(ornate_menu_style()) {
-        menu_button_surface(rect, available, hover && pressed_action == action, active || hover);
+        menu_button_surface(rect, available, hover && pressed_action == action, reddened);
     } else {
         fill(rect,(SDL_Color){35,25,18,245});
-        if(active || hover)fill(rect,UI_RED_WASH);
-        outline(rect,active||hover?UI_RED_BORDER:(SDL_Color){112,83,45,255});
+        if (reddened) fill(rect, UI_RED_WASH);
+        outline(rect, (SDL_Color) { 112, 83, 45, 255 });
         rule(rect.x+1,rect.y+1,rect.w-2,(SDL_Color){145,111,62,100});
     }
     if(icon>=0) draw_art(icon,(SDL_FRect){rect.x+9,rect.y+6,rect.h-12,rect.h-12},true);
-    if(label && *label && !(icon<0 && control_symbol(rect,label,available,active||hover))) {
+    if (label && *label && !(icon < 0 && control_symbol(rect, label, available, reddened))) {
         SDL_Color color=menu_control_color(rect,active,available);
         SDL_FRect text_rect=icon>=0
             ? (SDL_FRect){rect.x+rect.h+3,rect.y+3,rect.w-rect.h-9,rect.h-6}
@@ -1140,7 +1219,7 @@ static void button(SDL_FRect rect, int action, const char* label, int icon, bool
         button_label(BUTTON_FONT,label,text_rect,icon<0,color);
     }
     if(!available && !ornate_menu_style() && !((drawing_hud || drawing_play_panel) && hud_atlas)) fill(rect,(SDL_Color){0,0,0,85});
-    if(button_count<MAX_BUTTONS) buttons[button_count++]=(Button){rect,action,available};
+    if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { rect, action, available, brass };
 }
 
 #include "modern_notebook.inc"
@@ -1434,7 +1513,7 @@ static void journal_symbol(SDL_FRect r,bool pin,bool active,bool available)
         }
     }
     SDL_Vertex vertices[19];int indices[54];
-    bool highlighted=available && (active || inside(r,mouse_x,mouse_y));
+    bool highlighted = available && (active || (!pad_focus_shown() && inside(r, mouse_x, mouse_y)));
     SDL_FColor face=highlighted?(SDL_FColor){.78f,.12f,.08f,1}:(SDL_FColor){.23f,.17f,.09f,1};
     if(!available)face=(SDL_FColor){.22f,.20f,.16f,.7f};
     vertices[0]=(SDL_Vertex){{cx,cy-scale*.2f},face,{0,0}};
@@ -1475,7 +1554,8 @@ static void draw_journal(void)
     button((SDL_FRect){panel.x+103,panel.y+565,64,34},203,"A+",-1,false,text_scale<150);
     button((SDL_FRect){panel.x+panel.w-49,panel.y+16,30,30},200,"X",-1,false,true);
     SDL_FRect sr={book.x+18,panel.y+20,book.w-80,33};
-    fill(sr,(SDL_Color){19,14,10,255});outline(sr,searching || inside(sr,mouse_x,mouse_y)?UI_RED_BORDER:(SDL_Color){113,85,47,255});
+    fill(sr, (SDL_Color) { 19, 14, 10, 255 });
+    outline(sr, searching || inside(sr, mouse_x, mouse_y) ? GOLD : (SDL_Color) { 113, 85, 47, 255 });
     button_label(0,*search?search:tr("Rechercher dans cette rubrique...","Search this section..."),(SDL_FRect){sr.x+12,sr.y+2,sr.w-24,sr.h-4},false,*search?GOLD:MUTED);
     if(searching) {
         float caret=fminf(sr.x+sr.w-6,sr.x+12+text_measure(0,search));
@@ -1865,7 +1945,7 @@ static void menu_button(SDL_FRect rect, int action, const char* label, bool avai
         main_menu_label(rect,label,menu_control_color(rect,false,available),available && pressed_action==action,false);
         return;
     }
-    if(control_symbol(rect,label,available,inside(rect,mouse_x,mouse_y)))return;
+    if (control_symbol(rect, label, available, !pad_focus_shown() && inside(rect, mouse_x, mouse_y))) return;
     button_label(MENU_BUTTON_FONT,label,(SDL_FRect){rect.x+10,rect.y+3,rect.w-20,rect.h-6},true,
         menu_control_color(rect,false,available));
 }
@@ -2015,16 +2095,15 @@ static bool draw_main_menu(void)
         SDL_FRect rect=main_menu_plaque(bounds,i);
         bool hover=!hidden && inside(rect,mouse_x,mouse_y);
         bool pressed=hover && pressed_action==500+i;
-        SDL_FRect src={662,432,348,83};
-        src.x*=main_menu_width/1672;src.w*=main_menu_width/1672;
-        src.y*=main_menu_height/941;src.h*=main_menu_height/941;
         Uint8 shade=hidden?115:pressed?185:255;
         SDL_SetTextureColorMod(main_menu_texture,shade,shade,shade);
-        SDL_RenderTexture(renderer,main_menu_texture,&src,&rect);
+        menu_plaque_texture(rect, true);
         SDL_SetTextureColorMod(main_menu_texture,255,255,255);
-        SDL_Color color=hidden?MUTED:hover?UI_RED:(SDL_Color){244,225,184,255};
+        if (hover && !pad_focus_shown()) redden_wood(rect, 5);
+        SDL_Color color = hidden ? MUTED : hover ? (pad_focus_shown() ? FOCUS_IVORY : UI_RED)
+                                                 : (SDL_Color) { 244, 225, 184, 255 };
         main_menu_label(rect,menu_text(info->num+i),color,pressed,false);
-        if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){rect,500+i,!hidden};
+        if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { rect, 500 + i, !hidden, BRASS_MAIN_MENU };
     }
     return true;
 }
@@ -4166,7 +4245,7 @@ static void draw_quest_tracker(void)
     if(!*tracked_text)return;
     SDL_FRect r=quest_tracker_rect();
     hud_panel(r);
-    if(inside(r,mouse_x,mouse_y))outline((SDL_FRect){r.x+5,r.y+5,r.w-10,r.h-10},UI_RED_BORDER);
+    if (inside(r, mouse_x, mouse_y)) redden_wood(r, 6);
     text_draw(0,tr("Quête suivie","Tracked quest"),r.x+14,r.y+13,menu_control_color(r,false,true));
     rule(r.x+14,r.y+35,r.w-28,MUTED);
     menu_paragraph(tracked_text,(SDL_FRect){r.x+14,r.y+45,r.w-28,54},0,GOLD);
@@ -4992,6 +5071,25 @@ static SDL_Texture* make_material(bool paper)
     return rgba_texture(256,256,pixels);
 }
 
+/* Light that is brightest on the border of a rectangle with cut corners and
+ * fades over GLOW_SIZE / 4 pixels outside it, faster inside. */
+static SDL_Texture* make_glow(void)
+{
+    Uint32 pixels[GLOW_SIZE * GLOW_SIZE];
+    const float spread = GLOW_SIZE / 4, cut = 5;
+    for (int y = 0; y < GLOW_SIZE; y++) {
+        for (int x = 0; x < GLOW_SIZE; x++) {
+            float dx = spread - fminf(x + .5f, GLOW_SIZE - x - .5f);
+            float dy = spread - fminf(y + .5f, GLOW_SIZE - y - .5f);
+            float distance = fmaxf(fmaxf(dx, dy), (dx + dy + cut) * .7071f);
+            float light = distance > 0 ? 1 - distance / spread : 1 + distance / 3;
+            light = SDL_clamp(light, 0, 1);
+            pixels[y * GLOW_SIZE + x] = (Uint32)(light * light * 165) << 24 | 0xFFB048;
+        }
+    }
+    return rgba_texture(GLOW_SIZE, GLOW_SIZE, pixels);
+}
+
 static bool modern_ui_start(void)
 {
     modern_health_reset();
@@ -5007,6 +5105,7 @@ static bool modern_ui_start(void)
     if(!fonts[0].texture || !fonts[1].texture || !fonts[2].texture || !fonts[3].texture
         || !fonts[BUTTON_FONT].texture || !fonts[MENU_BUTTON_FONT].texture) {modern_ui_exit();return false;}
     wood_texture=make_material(false);paper_texture=make_material(true);
+    glow_texture = make_glow();
     SDL_Surface* background=SDL_LoadPNG("modern-ui/menu-background.png");
     if(background) {
         menu_background_width=(float)background->w;menu_background_height=(float)background->h;
@@ -5581,6 +5680,8 @@ void modern_ui_exit(void)
     art_count=0;
     art_png_bytes=0;
     SDL_DestroyTexture(wood_texture);SDL_DestroyTexture(paper_texture);
+    SDL_DestroyTexture(glow_texture);
+    glow_texture = NULL;
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
     SDL_DestroyTexture(single_player_texture);single_player_texture=NULL;

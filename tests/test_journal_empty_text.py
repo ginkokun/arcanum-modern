@@ -50,7 +50,7 @@ static void* renderer;
 static SDL_Texture texture;
 static SDL_Texture* paper_texture;
 static Uint8* book_font_data;
-static const SDL_Color GOLD={0}, INK={.r=1}, MUTED={0}, UI_RED_BORDER={0};
+static const SDL_Color GOLD={0}, INK={.r=1}, MUTED={0};
 static const int chapter_art[7]={0};
 static Button buttons[128];
 static BookLine* lines;

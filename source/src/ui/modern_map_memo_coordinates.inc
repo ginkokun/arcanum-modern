@@ -31,7 +31,8 @@ static bool memo_coordinate_action(int action)
 }
 static void draw_memo_field(SDL_FRect r,int field,const char* value,const char* placeholder)
 {
-    fill(r,(SDL_Color){19,14,10,255});outline(r,memo_field==field?UI_RED_BORDER:(SDL_Color){113,85,47,255});
+    fill(r, (SDL_Color) { 19, 14, 10, 255 });
+    outline(r, memo_field == field ? GOLD : (SDL_Color) { 113, 85, 47, 255 });
     if(memo_field==field && memo_select_all && *value)
         fill((SDL_FRect){r.x+5,r.y+5,r.w-10,r.h-10},(SDL_Color){90,61,28,150});
     if(field)button_label(0,*value?value:placeholder,(SDL_FRect){r.x+12,r.y+3,r.w-24,r.h-6},false,*value?GOLD:MUTED);

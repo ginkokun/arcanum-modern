@@ -19,7 +19,7 @@ static void top_bar_control(SDL_FRect r,int action,bool available)
     if(!available)fill(r,(SDL_Color){0,0,0,95});
     else if(inside(r,mouse_x,mouse_y)) {
         if(pressed_action==action)fill(r,(SDL_Color){0,0,0,80});
-        outline((SDL_FRect){r.x+2,r.y+2,r.w-4,r.h-4},GOLD);
+        fill(r, (SDL_Color) { 255, 190, 90, 46 });
     }
     if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){r,action,available};
 }
