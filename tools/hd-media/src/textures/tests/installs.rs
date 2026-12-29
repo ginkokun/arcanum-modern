@@ -828,6 +828,33 @@ fn a_removal_works_on_a_full_disk() {
 }
 
 #[test]
+fn a_part_that_is_deleted_in_place_loses_its_manifest_first() {
+    let (f, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let (store, id) = (w.store(), &f.list.files[1].name);
+    STOP_AFTER.set(Some(1));
+    assert!(catch_unwind(AssertUnwindSafe(|| store.part_delete_in_place(id))).is_err());
+    STOP_AFTER.set(None);
+    assert!(store.part_cut(id).unwrap() && w.there(id));
+    assert!(set::damaged(&store, false).unwrap().contains(id));
+}
+
+#[test]
+fn a_full_disk_takes_received_files_before_parts() {
+    let (f, w, trust) = world();
+    w.replies.lock().unwrap().remove(&format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[1].name));
+    assert_eq!(w.exec("install", INSTALL, &trust), UNAVAILABLE);
+    let received = w.state().join(hash(&f.transfers[1]));
+    fs::write(&received, &f.transfers[1]).unwrap();
+    fs::write(w.state().join("partials"), format!("{}\n", hash(&f.transfers[1]))).unwrap();
+    // No room at all: everything that can go without a note is gone.
+    crate::store::FULL.set(Some(1000));
+    assert_eq!(w.exec("remove", INSTALL, &trust), 4);
+    crate::store::FULL.set(None);
+    assert!(!received.exists() && f.list.files[..3].iter().all(|i| !w.there(&i.name)));
+}
+
+#[test]
 fn a_removal_counts_received_files_and_cleans_reports_of_a_running_game() {
     let (f, w, trust) = world();
     w.replies.lock().unwrap().remove(&format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[1].name));
@@ -900,8 +927,13 @@ fn a_lost_index_and_a_lost_beginning_come_back_together() {
     let good = tree(&w.hd());
     fs::remove_dir_all(w.hd().join(hash(&f.set))).unwrap();
     fs::remove_dir_all(w.hd().join("parts").join(&f.list.files[2].name)).unwrap();
+    // It was somebody else's before; the new one is ours.
+    let mut owned = w.store().owned().unwrap();
+    owned.remove(&f.list.files[2].name);
+    w.store().record_owned(&owned).unwrap();
     assert_eq!(w.exec("install", &[], &trust), 0);
     assert_eq!(tree(&w.hd()), good);
+    assert!(w.store().owned().unwrap().contains(&f.list.files[2].name));
 }
 
 #[test]

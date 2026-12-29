@@ -125,7 +125,8 @@ pub fn tidy(store: &Store) -> Result<()> {
 }
 
 /// On a full disk neither the note nor the files that test the drive can be
-/// written. Until they can, parts are deleted where they are.
+/// written. Until they can, first what was received goes, then parts are deleted
+/// where they are.
 fn delete_until_there_is_room(store: &Store, sets: &[String], mut trouble: anyhow::Error) -> Result<u64> {
     let (needed, owned) = (needed(store, sets)?, store.owned()?);
     let mut freed = 0;
@@ -134,8 +135,18 @@ fn delete_until_there_is_room(store: &Store, sets: &[String], mut trouble: anyho
             return Err(trouble);
         }
         match name {
-            None => store.make_room()?,
-            Some(name) => freed += store.part_delete_in_place(name)?,
+            None => {
+                store.make_room()?;
+                match store.texture_cancel(true) {
+                    Ok(size) => freed += size,
+                    Err(e) => store.log(format!("removal: {e:#}")),
+                }
+            }
+            Some(name) => match store.part_delete_in_place(name) {
+                Ok(size) => freed += size,
+                // Another one may do.
+                Err(e) => store.log(format!("not deleted: {name}: {e:#}")),
+            },
         }
         match store.set_removing(true).and_then(|()| store.check_drive()) {
             Ok(()) => return Ok(freed),

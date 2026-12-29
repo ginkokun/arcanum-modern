@@ -482,7 +482,7 @@ that neither of the two sets of `active` needs are deleted.
 `active`, so that the next start of the game shows the original graphics, and then
 deletes the transfers and the recorded parts, sets and reports. It prints the bytes
 that this run has freed. On a full disk nothing can be written at first, so
-the cached list and index go, and then parts are deleted where they are, manifest
+the cached list and index and the transfers go, and then parts are deleted where they are, manifest
 first, until there is room; a part without its manifest counts as damaged. After a stop the next `install` without a preset ends the removal;
 an `install` with a preset is a new agreement and ends the note instead, once the
 release is known. Each part leaves the store in one step, so it is
