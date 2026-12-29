@@ -110,6 +110,7 @@ register_test(package linux_dependency_sources "${Python3_EXECUTABLE}" -B
     tests/test_dependency_source_packages.py "${LINUX_ZIP}" "${LINUX_SOURCES_ZIP}")
 register_test(package linux_launcher_archive "${Python3_EXECUTABLE}" -B
     tests/check_launcher_archive.py "${LAUNCHER_TESTS}" "${LINUX_ZIP}")
+python_test(package tests/test_uninstall.py "${LINUX_ZIP}")
 python_test(package tests/test_windows_package.py "${WINDOWS_ZIP}")
 register_test(package tests/test_legacy_updates.py "${Python3_EXECUTABLE}" -B -c
     "import json,pathlib,subprocess,sys
