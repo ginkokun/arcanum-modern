@@ -307,8 +307,8 @@ static int key_action_binding(int action)
 static void draw_key_options(float x,float y,float w)
 {
     int pages=(KB_COUNT+KEY_ROWS_PER_PAGE-1)/KEY_ROWS_PER_PAGE;
-    option_button((SDL_FRect){x,y+143,w/2-4,38},460,tr("Clavier / souris","Keyboard / mouse"),!key_gamepad,true);
-    option_button((SDL_FRect){x+w/2+4,y+143,w/2-4,38},461,tr("Manette","Gamepad"),key_gamepad,true);
+    option_tab((SDL_FRect) { x, y + 143, w / 2 - 4, 38 }, 460, tr("Clavier / souris", "Keyboard / mouse"), !key_gamepad, true);
+    option_tab((SDL_FRect) { x + w / 2 + 4, y + 143, w / 2 - 4, 38 }, 461, tr("Manette", "Gamepad"), key_gamepad, true);
     if(key_gamepad){draw_pad_options(x,y,w);return;}
     for(int row=0;row<KEY_ROWS_PER_PAGE;row++){
         int index=key_page*KEY_ROWS_PER_PAGE+row;
