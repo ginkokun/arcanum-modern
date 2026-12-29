@@ -1782,7 +1782,10 @@ impl Store {
 
     pub(crate) fn texture_cancel(&self, remove: bool) -> Result<()> {
         ensure!(self.component == Component::Textures, "not texture state");
-        self.part_clear()?;
+        if let Err(e) = self.part_clear() {
+            // Not a reason to keep the agreement.
+            self.log(format!("{e:#}"));
+        }
         let Some(state) = self.open_checked(self.state_rel)? else { return Ok(()); };
         let mut keep = Vec::new();
         for sha in self.started() {

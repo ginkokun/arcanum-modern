@@ -441,8 +441,9 @@ their shared lock and probe, and texture progress/logs do not overwrite theirs.
 ### What an install does
 
 1. The set is checked by the rules of the game's reader, `hd_set.c`, and refused in
-   a few more cases (nesting over 127 levels, real numbers from 9.2e18). The sizes
-   in it must agree with the list. The good and
+   a few more cases (nesting over 127 levels, real numbers from 9.2e18). Sizes
+   that do not fit the known form of the transfer files are refused here as well:
+   they may belong to a newer form. The good and
    bad sets in `tools/hd-media/testdata/sets.json` are given to both readers, and a
    test compares the reader level with `hd_set.h`.
 2. Each part is downloaded, laid out in `modern-ui/hd-store/parts/PART_ID`, and its

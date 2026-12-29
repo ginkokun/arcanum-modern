@@ -117,6 +117,7 @@ fn the_game_switches_when_the_beginning_is_there() {
     assert_eq!(w.active(), [hash(&f.set)]);
     assert!(w.there(&f.list.files[0].name) && w.there(&f.list.files[2].name) && !w.there(&f.list.files[1].name));
     assert_eq!(w.store().wanted(), ["textures"]);
+    assert_eq!(status_json(&w, &trust, false, 0)["wanted"], true);
     // The next start goes on without being told what.
     w.put(&format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[1].name), &f.transfers[1]);
     w.asked();
@@ -267,6 +268,11 @@ fn a_newer_form_of_parts_is_not_damage() {
     publish_wrong(&w, &f, 0, &[b"ARCPART2", &f.transfers[0][8..]].concat());
     assert_eq!(w.exec("install", INSTALL, &trust), crate::FAILED);
     assert!(w.active().is_empty() && tree(&w.hd()).is_empty());
+    // Of another size it is not even downloaded.
+    let (f, w, trust) = world();
+    publish_wrong(&w, &f, 0, &[b"ARCPART2more", &f.transfers[0][8..]].concat());
+    assert_eq!(w.exec("install", INSTALL, &trust), UNAVAILABLE);
+    assert!(w.asked().is_empty() && w.store().wanted().is_empty());
 }
 
 #[test]
@@ -394,7 +400,17 @@ fn what_a_stop_left_does_not_use_up_the_space() {
         fs::create_dir_all(w.state().join("unpacking/images")).unwrap();
         assert_eq!(w.exec(command, INSTALL, &trust), 0);
         assert!(!w.state().join("unpacking").exists(), "{command}");
+        // Somebody's file there does not hold the agreement.
+        fs::write(w.state().join("unpacking"), b"mine").unwrap();
+        w.store().want(&["textures"]).unwrap();
+        assert_eq!(w.exec(command, INSTALL, &trust), 0);
+        assert!(w.store().wanted().is_empty() && w.state().join("unpacking").is_file());
     }
+    // An ordinary start cleans, too, without asking for anything.
+    let (_, w, trust) = world();
+    fs::create_dir_all(w.state().join("unpacking/images")).unwrap();
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert!(!w.state().join("unpacking").exists() && w.paths().is_empty());
 }
 
 #[test]
@@ -412,7 +428,7 @@ fn an_update_leaves_the_reserve_and_names_all_that_is_missing() {
 }
 
 #[test]
-fn sizes_that_do_not_agree_are_an_error_of_the_release() {
+fn sizes_that_do_not_agree_are_refused_before_a_download() {
     let (f, w, trust) = world();
     let mut set: Value = serde_json::from_slice(&f.set).unwrap();
     for part in set["parts"].as_array_mut().unwrap() {
@@ -420,7 +436,8 @@ fn sizes_that_do_not_agree_are_an_error_of_the_release() {
         part["bytes"] = json!(u64::from(u32::MAX - 1) * (17 << 20));
     }
     serve_set(&w, &serde_json::to_vec(&set).unwrap(), f.list.clone());
-    assert_eq!(w.exec("install", INSTALL, &trust), crate::FAILED);
+    assert_eq!(status_json(&w, &trust, true, 1000)["usable"], false);
+    assert_eq!(w.exec("install", INSTALL, &trust), UNAVAILABLE);
     assert!(w.asked().is_empty() && !w.hd().exists() && w.store().wanted().is_empty());
 }
 
@@ -485,7 +502,14 @@ fn a_rollback_to_an_older_pack_works() {
     let manifest = w.hd().join(&older).join("manifest.json");
     fs::write(&manifest, &f.transfers[0][8..8 + 522]).unwrap();
     fs::write(w.hd().join("active"), format!("[\"{older}\"]")).unwrap();
+    // A complete one stays until all of the set is there.
+    let rest = format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[1].name);
+    w.replies.lock().unwrap().remove(&rest);
+    assert_eq!(w.exec("install", INSTALL, &trust), UNAVAILABLE);
+    assert_eq!(w.active(), [older.clone()]);
+    w.put(&rest, &f.transfers[1]);
     assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert!(status_json(&w, &trust, false, 0).get("wanted").is_none());
     assert_eq!(w.exec("rollback", &[], &trust), 0);
     assert_eq!(w.active(), [older.clone(), hash(&f.set)]);
     assert_eq!(w.exec("rollback", &[], &trust), 0);

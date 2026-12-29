@@ -291,8 +291,9 @@ fn report(store: &Store, answer: &Answer, json: bool) -> Result<String> {
             "set_sha256": offer.entry.set_sha256, "bytes": bytes, "files": starter_files + rest_files,
             "starter": {"bytes": starter_bytes, "files": starter_files}, "rest": {"bytes": rest_bytes, "files": rest_files},
             "received": received, "free": free, "missing": (bytes - received).saturating_sub(free), "install_space": "unknown",
-            "wanted": !store.wanted().is_empty(), "installed": installed, "usable": set::check(&offer.set).is_ok()});
+            "installed": installed, "usable": usable(offer).is_ok()});
     }
+    if !store.wanted().is_empty() { data["wanted"] = serde_json::json!(true); }
     // What the game opens at its next start, whatever is offered now.
     if let Some(active) = store.pointer().unwrap_or_default().first() {
         data["active"] = serde_json::json!(active);
@@ -326,6 +327,10 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
         store.texture_cancel(args.command == "remove")?;
         return Ok(0);
     }
+    if args.command == "install" {
+        // Before the first note, which a full disk would refuse.
+        if let Err(e) = store.part_clear() { store.log(format!("{e:#}")); }
+    }
     if args.command == "rollback" {
         store.prepare()?;
         println!("active {}", set::rollback(store)?);
@@ -347,14 +352,13 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
     let Answer::Known(offer) = answer else { return Ok(UNAVAILABLE); };
     if args.presets.is_empty() && store.wanted().is_empty() { return Ok(0); }
     // Before anything is agreed to or downloaded.
-    let parts = match set::check(&offer.set) {
+    let parts = match usable(&offer) {
         Ok(parts) => parts,
         Err(e) => {
             store.log(format!("this build cannot use the set: {e:#}"));
             return Ok(UNAVAILABLE);
         }
     };
-    let parts = with_items(&offer, parts)?;
     store.prepare()?;
     store.check_drive()?;
     store.want(&["textures"])?;
@@ -438,13 +442,14 @@ impl Work<'_> {
     }
 }
 
-/// Each part of the set with its transfer file, the beginning first. The list
-/// and the set must agree on the sizes before anything is downloaded.
-fn with_items(offer: &Offer, parts: Vec<Described>) -> Result<Vec<(&Item, Described)>> {
-    let mut described: BTreeMap<_, _> = parts.into_iter().map(|p| (p.id.clone(), p)).collect();
+/// Each part of the set with its transfer file, the beginning first. An error
+/// when this build cannot use the set. Other sizes may be a mistake or a newer
+/// form of the files; before the download nobody can tell.
+fn usable(offer: &Offer) -> Result<Vec<(&Item, Described)>> {
+    let mut described: BTreeMap<_, _> = set::check(&offer.set)?.into_iter().map(|p| (p.id.clone(), p)).collect();
     offer.ordered_parts().into_iter().map(|item| {
         let part = described.remove(&item.name).context("a part without a description")?;
-        ensure!(item.bytes == part.transfer_bytes(), Fault::Release { part: part.id, why: "another size in the list than in the set".into() });
+        ensure!(item.bytes == part.transfer_bytes(), "part {}: the sizes do not fit the transfer form that this build knows", part.id);
         Ok((item, part))
     }).collect()
 }
