@@ -182,25 +182,19 @@ static SDL_FRect hd_snap(SDL_FRect r)
         (roundf((r.y + r.h) * density) - top) / density };
 }
 
-/* One output pixel on each side of a snapped rectangle. Drawn lines lose a
- * side on some renderers when the interface is scaled. */
-static void hd_frame(SDL_FRect r, SDL_Color color)
-{
-    float line = 1 / density;
-    fill((SDL_FRect) { r.x, r.y, r.w, line }, color);
-    fill((SDL_FRect) { r.x, r.y + r.h - line, r.w, line }, color);
-    fill((SDL_FRect) { r.x, r.y, line, r.h }, color);
-    fill((SDL_FRect) { r.x + r.w - line, r.y, line, r.h }, color);
-}
-
-/* Returns the row's interior, right of any box. */
+/* A row is a plaque like every other button. Returns its interior, right of any box. */
 static SDL_FRect hd_row(HdDialog* d, float x, float y, float w, HdAction action, bool available, const char* name,
     const char* detail, float right_width)
 {
     SDL_FRect r = hd_snap((SDL_FRect) { x, y, w, hd_row_height() });
     bool hot = d->selected == action;
-    fill(r, hot ? (SDL_Color) { 92, 62, 30, 200 } : (SDL_Color) { 0, 0, 0, 70 });
-    hd_frame(r, hot ? GOLD : (SDL_Color) { 94, 71, 40, 255 });
+    bool reddened = hot && !pad_focus_shown();
+    if (main_menu_texture)
+        menu_button_surface(r, available, hot && d->pressed == action, reddened);
+    else {
+        fill(r, (SDL_Color) { 54, 38, 21, 255 });
+        outline(r, reddened ? GOLD : MUTED);
+    }
     hd_item(d, r, action, available);
     SDL_FRect text = { x + 18, y, w - 36, r.h };
     if (d->screen == HD_OFFER) {
@@ -217,7 +211,8 @@ static SDL_FRect hd_row(HdDialog* d, float x, float y, float w, HdAction action,
     }
     float label = text.w - right_width - 12;
     float top = r.h * 0.52f;
-    button_label(2, name, (SDL_FRect) { text.x, y + 5, label, top - 5 }, false, MENU_IVORY);
+    button_label(2, name, (SDL_FRect) { text.x, y + 5, label, top - 5 }, false,
+        reddened ? UI_RED : MENU_IVORY);
     button_label(0, detail, (SDL_FRect) { text.x, y + top, label, r.h - top - 5 }, false, MUTED);
     return text;
 }
@@ -233,7 +228,7 @@ static float hd_button(HdDialog* d, float y, HdAction action, const char* label,
     float w = 420 * fmaxf(1, button_scale / 100.0f);
     SDL_FRect r = { (canvas_w - w) / 2, y, w, 58 };
     bool hot = d->selected == action && available;
-    confirmation_button_face(r, label, hot, hot && d->pressed == action);
+    confirmation_button_face(r, label, hot && !pad_focus_shown(), hot && d->pressed == action);
     if (!available) fill((SDL_FRect) { r.x + 6, r.y + 6, r.w - 12, r.h - 12 }, (SDL_Color) { 12, 7, 4, 150 });
     hd_item(d, r, action, available);
     return y + 64;
@@ -512,6 +507,11 @@ static void hd_draw(HdDialog* d)
     draw_menu_background();
     confirmation_frame(w, y, height - 360);
     hd_draw_body(d, x, y + 138, inner);
+    /* Last, so that the next row does not cover the light. */
+    for (int i = 0; pad_focus_shown() && i < d->item_count; i++) {
+        if (d->items[i].action == d->selected && d->items[i].available)
+            focus_glow(d->items[i].rect, main_menu_texture ? BRASS_MENU : BRASS_NONE);
+    }
 }
 
 static bool hd_navigable(const HdItem* item)
@@ -1057,7 +1057,8 @@ static void draw_local_map_dialog(bool failed, const char* status, float fractio
     };
     draw_startup_panel(lines, SDL_arraysize(lines), choices, 1);
     if (!failed) map_progress_bar((SDL_FRect) { choices[0].x, lines[3].top - 36, choices[0].w, 22 }, fraction, waiting);
-    confirmation_button_face(choices[0], menu_text(failed ? 4003 : 54), true, clicked == 0);
+    confirmation_button_face(choices[0], menu_text(failed ? 4003 : 54), !pad_focus_shown(), clicked == 0);
+    if (pad_focus_shown()) focus_glow(choices[0], main_menu_texture ? BRASS_MENU : BRASS_NONE);
 }
 
 static bool prepare_local_map_for(const char* executable, const ModernMap* target)
