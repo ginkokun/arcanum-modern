@@ -294,6 +294,11 @@ fn report(store: &Store, answer: &Answer, json: bool) -> Result<String> {
             "installed": installed, "usable": usable(offer).is_ok()});
     }
     if !store.wanted().is_empty() { data["wanted"] = serde_json::json!(true); }
+    let marked = store.marked().unwrap_or_default();
+    if !marked.is_empty() {
+        data["damaged"] = serde_json::json!(marked.intersection(&store.owned().unwrap_or_default()).count());
+    }
+    if store.removing().unwrap_or(false) { data["removing"] = serde_json::json!(true); }
     // What the game opens at its next start, whatever is offered now.
     if let Some(active) = store.pointer().unwrap_or_default().first() {
         data["active"] = serde_json::json!(active);
@@ -323,20 +328,25 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
         print!("{}", report(store, &Answer::Unknown, args.json)?);
         return Ok(0);
     }
-    if matches!(args.command.as_str(), "cancel" | "remove") {
-        store.texture_cancel(args.command == "remove")?;
+    if args.command == "cancel" {
+        store.texture_cancel(false)?;
         return Ok(0);
     }
     if args.command == "install" {
         // Before the first note, which a full disk would refuse.
         if let Err(e) = store.part_clear() { store.log(format!("{e:#}")); }
     }
+    if args.command == "remove" { return remove(store); }
     if args.command == "rollback" {
         store.prepare()?;
         println!("active {}", set::rollback(store)?);
         return Ok(0);
     }
-    if args.command == "install" && args.presets.is_empty() && store.wanted().is_empty() { return Ok(0); }
+    let start = args.command == "install" && args.presets.is_empty();
+    if start && store.removing()? { return remove(store); }
+    // What the game could not read, or would not find. It is repaired without being asked.
+    let damaged = if args.command == "install" { set::damaged(store)? } else { BTreeSet::new() };
+    if start && store.wanted().is_empty() && damaged.is_empty() { return Ok(0); }
     let answer = match verified(store, trust, args.refresh || args.command == "install", args.command == "install") {
         Ok(answer) => answer,
         Err(e) => {
@@ -350,7 +360,7 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
         return Ok(0);
     }
     let Answer::Known(offer) = answer else { return Ok(UNAVAILABLE); };
-    if args.presets.is_empty() && store.wanted().is_empty() { return Ok(0); }
+    if start && store.wanted().is_empty() && damaged.is_empty() { return Ok(0); }
     // Before anything is agreed to or downloaded.
     let parts = match usable(&offer) {
         Ok(parts) => parts,
@@ -361,10 +371,13 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
     };
     store.prepare()?;
     store.check_drive()?;
+    // A new agreement ends a removal that was interrupted.
+    store.set_removing(false)?;
+    if start && store.wanted().is_empty() { return repair(store, &offer, parts, damaged); }
     store.want(&["textures"])?;
     // An error keeps the agreement: the next start goes on, and a part with an
     // error of its publisher is not downloaded again for that.
-    install(store, &offer, parts)?;
+    install(store, &offer, parts, damaged)?;
     store.want(&[])?;
     println!("installed textures");
     Ok(0)
@@ -374,18 +387,24 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
 struct Work<'a> {
     store: &'a Store,
     offer: &'a Offer,
+    /// In the store, but to be replaced.
+    damaged: BTreeSet<String>,
     /// Bytes of parts that are done, for the progress.
     done: u64,
     total: u64,
 }
 
 impl Work<'_> {
+    fn ready(&self, part: &Described) -> Result<bool> {
+        Ok(!self.damaged.contains(&part.id) && self.store.part_present(&part.id)?)
+    }
+
     /// Free space that is certainly enough for these parts. Each transfer file
     /// is deleted before the next one begins.
     fn space(&self, parts: &[(&Item, Described)]) -> Result<u64> {
         let (mut parts_bytes, mut transfer) = (0, 0);
         for (item, part) in parts {
-            if !self.store.part_present(&part.id)? {
+            if !self.ready(part)? {
                 parts_bytes += part.bytes + part.files * BLOCK;
                 transfer = transfer.max(item.bytes - self.store.texture_received(item)?);
             }
@@ -409,13 +428,16 @@ impl Work<'_> {
 
     fn part(&mut self, item: &Item, part: &Described) -> Result<()> {
         let store = self.store;
-        if !store.part_present(&part.id)? {
+        if !self.ready(part)? {
             if !store.texture_complete(item)? {
                 store.fetch(&self.offer.sources, item, self.done, self.total)?;
                 store.texture_finish(item)?;
             }
             store.progress("unpack", "textures", self.done, self.total);
+            // The damaged one stays until its replacement has been received.
+            if self.damaged.contains(&part.id) { store.part_take_away(&part.id)?; }
             part::lay_out(store, item, part)?;
+            if self.damaged.remove(&part.id) { store.unmark(&part.id)?; }
         }
         // Also after a stop between the two.
         store.texture_drop(|sha| sha == item.sha256)?;
@@ -454,20 +476,46 @@ fn usable(offer: &Offer) -> Result<Vec<(&Item, Described)>> {
     }).collect()
 }
 
+fn remove(store: &Store) -> Result<u8> {
+    println!("remove textures {}", set::remove(store)?);
+    Ok(0)
+}
+
+/// What a stop or an earlier offer has left would count against the space.
+fn clean(store: &Store, parts: &[(&Item, Described)], damaged: &BTreeSet<String>) -> Result<()> {
+    store.part_clear()?;
+    let mut useful = BTreeSet::new();
+    for (item, part) in parts {
+        if damaged.contains(&part.id) || !store.part_present(&part.id)? { useful.insert(item.sha256.as_str()); }
+    }
+    store.texture_drop(|sha| !useful.contains(sha))
+}
+
+/// Replaces what is damaged. Installs nothing else and switches nothing.
+fn repair(store: &Store, offer: &Offer, mut parts: Vec<(&Item, Described)>, damaged: BTreeSet<String>) -> Result<u8> {
+    clean(store, &parts, &damaged)?;
+    parts.retain(|(_, part)| damaged.contains(&part.id));
+    let total = parts.iter().map(|(i, _)| i.bytes).sum();
+    let mut work = Work { store, offer, damaged, done: 0, total };
+    work.parts(&parts, 0..parts.len(), true)?;
+    let sha = &offer.entry.set_sha256;
+    if work.damaged.remove(sha) { set::activate(store, sha, &offer.set)?; }
+    if let Some(id) = work.damaged.first() {
+        store.log(format!("{id} is damaged, and this release does not have it"));
+        return Ok(UNAVAILABLE);
+    }
+    println!("repaired textures");
+    Ok(0)
+}
+
 /// The beginning of the game, then the switch to the set, then the rest. A set
 /// that is active and complete stays until all of the new one is there: a
 /// switch in between would take HD away from places that have it.
-fn install(store: &Store, offer: &Offer, parts: Vec<(&Item, Described)>) -> Result<()> {
+fn install(store: &Store, offer: &Offer, parts: Vec<(&Item, Described)>, damaged: BTreeSet<String>) -> Result<()> {
     let sha = &offer.entry.set_sha256;
     let first = offer.starters.len();
 
-    // What a stop or an earlier offer has left would count against the space.
-    store.part_clear()?;
-    let mut useful = BTreeSet::new();
-    for (item, part) in &parts {
-        if !store.part_present(&part.id)? { useful.insert(item.sha256.as_str()); }
-    }
-    store.texture_drop(|sha| !useful.contains(sha))?;
+    clean(store, &parts, &damaged)?;
 
     let pointer = store.pointer()?;
     let keep = match pointer.first() {
@@ -481,17 +529,25 @@ fn install(store: &Store, offer: &Offer, parts: Vec<(&Item, Described)>) -> Resu
     for (_, part) in &parts {
         if !store.part_present(&part.id)? { missing.push(part.id.as_str()); }
     }
-    if store.set_read(sha)?.is_none() { missing.push(sha); }
+    match store.set_read(sha) {
+        Ok(None) => missing.push(sha),
+        // One of ours is replaced before the switch.
+        Err(e) if !store.owned()?.contains(sha) => return Err(e),
+        _ => {}
+    }
     store.claim_in_store(missing.into_iter())?;
 
-    let mut work = Work { store, offer, done: 0, total: parts.iter().map(|(i, _)| i.bytes).sum() };
+    let mut work = Work { store, offer, damaged, done: 0, total: parts.iter().map(|(i, _)| i.bytes).sum() };
     // Without a set nobody plays in HD yet, and the player waits for this part.
     let waiting = pointer.is_empty();
     if waiting { fits(work.space(&parts[..first])?, store.free()?)?; }
     work.parts(&parts, 0..first, !waiting)?;
     if !keep { set::activate(store, sha, &offer.set)?; }
     work.parts(&parts, first..parts.len(), true)?;
-    set::activate(store, sha, &offer.set)
+    set::activate(store, sha, &offer.set)?;
+    // Not a reason to call the new set incomplete.
+    if let Err(e) = set::tidy(store) { store.log(format!("tidy: {e:#}")); }
+    Ok(())
 }
 
 #[cfg(test)]

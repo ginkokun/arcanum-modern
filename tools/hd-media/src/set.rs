@@ -1,7 +1,7 @@
 //! The HD set that the game opens at its start: the check of its index, and
 //! the switch to it. The game's side is hd_set.c and hd_store.c.
 use crate::manifest::digest;
-use crate::part::{image_rows, path, Described, Node, MANIFEST};
+use crate::part::{self, image_rows, path, Described, Node, MANIFEST};
 use crate::store::Store;
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeSet;
@@ -77,11 +77,134 @@ fn starters_present(store: &Store, set: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// What the game may open of these sets. An older pack, or a set that the game
+/// refuses, has no parts.
+fn needed(store: &Store, sets: &[String]) -> BTreeSet<String> {
+    let mut needed: BTreeSet<_> = sets.iter().cloned().collect();
+    for sha in sets {
+        let doc = store.set_read(sha).ok().flatten().and_then(|set| serde_json::from_slice::<Node>(&set).ok());
+        needed.extend(doc.iter().flat_map(|d| d.get("parts").list()).map(|p| p.get("id").text().to_owned()));
+    }
+    needed
+}
+
+/// Deletes the parts and sets of ours that these sets do not need. What is in
+/// use stays recorded for the next time.
+fn delete_others(store: &Store, sets: &[String]) -> Result<u64> {
+    let (needed, mut owned) = (needed(store, sets), store.owned()?);
+    let (mut freed, mut trouble) = (0, None);
+    for name in owned.clone().difference(&needed) {
+        let gone = store.set_take_away(name)
+            .and_then(|size| Ok(size + store.part_take_away(name)?))
+            .and_then(|size| store.unmark(name).map(|()| size));
+        match gone {
+            Ok(size) => {
+                freed += size;
+                owned.remove(name);
+            }
+            Err(e) => {
+                store.log(format!("not deleted: {name}: {e:#}"));
+                trouble.get_or_insert(e);
+            }
+        }
+    }
+    if owned != store.owned()? {
+        store.record_owned(&owned)?;
+    }
+    trouble.map_or(Ok(freed), Err)
+}
+
+/// After an update. The set before this one stays for `rollback`.
+pub fn tidy(store: &Store) -> Result<()> {
+    let sets = store.pointer()?;
+    for sha in &sets {
+        // Its parts are not known, so nothing is known to be left over.
+        ensure!(store.set_read(sha).is_ok() || !store.owned()?.contains(sha), "damaged set {sha}");
+    }
+    delete_others(store, &sets).map(drop)
+}
+
+/// Back to the original graphics. An interrupted removal goes on at the next
+/// start. Returns the bytes freed.
+pub fn remove(store: &Store) -> Result<u64> {
+    let owned = store.owned()?;
+    if owned.is_empty() {
+        let freed = store.texture_cancel(true)?;
+        if store.removing()? {
+            store.store_tidy()?;
+        }
+        store.set_removing(false)?;
+        return Ok(freed);
+    }
+    // On a full disk the note has to wait for the first deletion.
+    let noted = store.set_removing(true);
+    let mut sets = store.pointer()?;
+    match sets.first() {
+        Some(active) if owned.contains(active) => {
+            store.pointer_clear()?;
+            sets.clear();
+        }
+        // Somebody else's set stays the active one.
+        Some(_) if sets.iter().any(|sha| owned.contains(sha)) => {
+            sets.retain(|sha| !owned.contains(sha));
+            store.pointer_write(&sets)?;
+        }
+        _ => {}
+    }
+    let mut freed = 0;
+    if let Err(e) = noted {
+        store.log(format!("removal: {e:#}"));
+        for name in owned.difference(&needed(store, &sets)) {
+            freed += store.part_take_away(name)?;
+            if freed > 0 { break; }
+        }
+        store.set_removing(true)?;
+    }
+    freed += delete_others(store, &sets)? + store.texture_cancel(true)?;
+    store.store_tidy()?;
+    store.set_removing(false)?;
+    Ok(freed)
+}
+
+/// What is ours and has to come again: parts that the game could not read and
+/// that are not whole, and of the active set its index and the parts of the
+/// beginning, without which it was never active. A false alarm ends here.
+pub fn damaged(store: &Store) -> Result<BTreeSet<String>> {
+    let owned = store.owned()?;
+    let mut damaged = store.marked()?;
+    damaged.retain(|id| owned.contains(id));
+    for id in damaged.clone() {
+        if part::whole(store, &id) {
+            store.log(format!("part {id} is whole"));
+            store.unmark(&id)?;
+            damaged.remove(&id);
+        }
+    }
+    if let Some(active) = store.pointer()?.into_iter().next().filter(|sha| owned.contains(sha)) {
+        match store.set_read(&active) {
+            Ok(Some(set)) => {
+                for id in starters(&set)? {
+                    if owned.contains(&id) && !store.part_present(&id)? {
+                        damaged.insert(id);
+                    }
+                }
+            }
+            _ => drop(damaged.insert(active)),
+        }
+    }
+    Ok(damaged)
+}
+
 /// Makes the next start of the game open this set. The one that was active is
 /// kept beside it for `rollback`.
 pub fn activate(store: &Store, sha: &str, set: &[u8]) -> Result<()> {
     check(set)?;
     starters_present(store, set)?;
+    if let Err(e) = store.set_read(sha) {
+        ensure!(store.owned()?.contains(sha), e);
+        store.log(format!("{e:#}"));
+        store.set_take_away(sha)?;
+    }
     store.set_publish(sha, set)?;
     let pointer = store.pointer()?;
     let mut names = vec![sha.to_owned()];

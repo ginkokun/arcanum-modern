@@ -473,8 +473,29 @@ or a part of the beginning of the earlier set is missing.
 | Something else is in the place of the pointer or the set | An error; it stays as it is |
 
 The names of parts and sets that the helper publishes are recorded in `owned` in
-the private state, before they get their place. `remove` does not use this yet: it
-deletes only transfer files, not the parts, the sets or the pointer.
+the private state, before they get their place. After an update the recorded ones
+that neither of the two sets of `active` needs are deleted.
+
+### Removal and repair
+
+`remove` needs no network. It notes that it has begun, deletes `active`, so that the
+next start of the game shows the original graphics, and then deletes the transfers
+and the recorded parts, sets and reports. It prints the bytes freed. After a stop the
+next `install` without a preset ends the removal; an `install` with a preset is a new
+agreement and ends the note instead. Each part leaves the store in one step, so it is
+there whole or not at all.
+
+What the helper did not publish stays. If the active set is somebody else's, it
+stays active, and so do the parts it needs.
+
+The game leaves an empty file `modern-ui/hd-store/reports/PART_ID.quarantine` for a
+part that it could not read. The next `install`, also without a preset, checks these
+parts against their hashes. For a whole part only the report is deleted. Any other
+is downloaded again, and replaced after the new transfer has been checked. The same
+start brings back a lost index or a lost part of the beginning of the active set; a
+missing later part waits for an agreement, as after a cancelled download. Without
+the network, or when the present release does not have the part, it stays reported
+and the exit code is 5. In `status`, `damaged` counts the reported parts.
 
 ### Laying a part out
 

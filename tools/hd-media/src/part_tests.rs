@@ -151,7 +151,9 @@ fn parts_of_the_real_packer_come_out_complete() {
         assert_eq!(game.lay_out(data, part).unwrap(), Outcome::LaidOut);
         whole(&game, part);
     }
-    assert_eq!(tree(&game.root.join("modern-ui/hd-store")).len() as u64, parts.iter().map(|p| p.files).sum::<u64>());
+    // And an empty folder, where the game reports parts that it cannot read.
+    assert_eq!(tree(&game.root.join("modern-ui/hd-store")).len() as u64, parts.iter().map(|p| p.files).sum::<u64>() + 1);
+    assert!(parts.iter().all(|part| super::whole(&game.store(), &part.id)));
     assert_eq!(tree(&game.state()), transfers);
 }
 

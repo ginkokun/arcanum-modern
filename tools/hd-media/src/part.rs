@@ -397,6 +397,17 @@ pub fn lay_out(store: &Store, item: &Item, part: &Described) -> Result<Outcome> 
     Ok(Outcome::LaidOut)
 }
 
+/// The part in the store still has the published bytes. A file that cannot be
+/// read counts as damaged: the same bytes will replace it.
+pub fn whole(store: &Store, id: &str) -> bool {
+    let has = |name: &str, limit: u64, sha: &str| {
+        let data = store.part_file(id, name, limit).ok().flatten()?;
+        (hex::encode(Sha256::digest(&data)) == sha).then_some(data)
+    };
+    let rows = has("manifest.json", MANIFEST, id).and_then(|m| image_rows(&m).ok());
+    rows.is_some_and(|rows| rows.iter().all(|(name, sha)| has(name, IMAGE, sha).is_some()))
+}
+
 #[cfg(test)]
 #[path = "part_tests.rs"]
 mod tests;
