@@ -8,6 +8,7 @@ use anyhow::{bail, ensure, Context, Result};
 use ring::signature::{UnparsedPublicKey, ED25519};
 use serde::Deserialize;
 use std::io::Read;
+use std::rc::Rc;
 use std::time::Duration;
 use url::Url;
 
@@ -185,12 +186,17 @@ pub enum Answer {
     Conflict,
 }
 
+/// What the addresses answered, so that several components ask them only once.
+#[derive(Default)]
+pub struct Answers(std::cell::RefCell<Option<Vec<Result<Vec<u8>, String>>>>);
+
 /// Where the files of one component come from.
 pub struct Origin {
     component: Component,
     /// Chosen on this computer or compiled in.
     fixed: Vec<Source>,
     trust: Option<Trust>,
+    answers: Option<Rc<Answers>>,
 }
 
 impl Origin {
@@ -202,7 +208,20 @@ impl Origin {
     }
 
     pub fn with(fixed: Vec<Source>, component: Component, trust: Option<Trust>) -> Self {
-        Self { component, fixed, trust: trust.filter(Trust::active) }
+        Self { component, fixed, trust: trust.filter(Trust::active), answers: None }
+    }
+
+    pub fn sharing(self, answers: &Rc<Answers>) -> Self {
+        Self { answers: Some(answers.clone()), ..self }
+    }
+
+    fn fetch(&self, trust: &Trust, timeout: Duration) -> Vec<Result<Vec<u8>>> {
+        let Some(shared) = &self.answers else { return trust.fetch(timeout) };
+        let mut kept = shared.0.borrow_mut();
+        let answers = kept.get_or_insert_with(|| {
+            trust.fetch(timeout).into_iter().map(|a| a.map_err(|e| format!("{e:#}"))).collect()
+        });
+        answers.iter().cloned().map(|a| a.map_err(anyhow::Error::msg)).collect()
     }
 
     /// Whether there can be a source at all. The game asks no further if not.
@@ -240,7 +259,7 @@ impl Origin {
             store.log(format!("kept catalogue: {e:#}"));
         }
         let mut good: Vec<(Vec<u8>, Catalogue)> = Vec::new();
-        for answer in trust.fetch(timeout) {
+        for answer in self.fetch(trust, timeout) {
             let checked = answer.and_then(|data| {
                 let catalogue = trust.open(&data)?;
                 trust.follows(&held, &data, &catalogue)?;

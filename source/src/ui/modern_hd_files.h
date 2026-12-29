@@ -6,7 +6,11 @@
 /* Optional HD files: what is on disk, what can be downloaded, and the helper
  * process that does the work. Drawing and choices live in the startup dialog. */
 
-enum { MODERN_HD_PRESETS = 3 };
+enum {
+    MODERN_HD_PRESETS = 3, /* movie sizes */
+    MODERN_HD_PICTURES = 3, /* portraits, story slides, world map */
+    MODERN_HD_NO_MOVIES = -2, /* instead of a movie size: leave also agreed movies alone */
+};
 
 typedef enum ModernHdSource {
     MODERN_HD_SOURCE_NONE,
@@ -20,6 +24,7 @@ typedef struct ModernHdPreset {
     Uint64 bytes, needed, removable;
     Uint64 received; /* given back by cancelling an unfinished download */
     bool wanted;
+    ModernHdSource source;
 } ModernHdPreset;
 
 typedef struct ModernHdFiles {
@@ -27,6 +32,7 @@ typedef struct ModernHdFiles {
     ModernHdSource source;
     Uint64 free_bytes, map_bytes;
     ModernHdPreset presets[MODERN_HD_PRESETS];
+    ModernHdPreset pictures[MODERN_HD_PICTURES];
 } ModernHdFiles;
 
 /* Exit codes of hd-media-helper. */
@@ -44,11 +50,12 @@ typedef enum ModernHdJobState {
     MODERN_HD_JOB_FAILED,
 } ModernHdJobState;
 
-/* The one movie download. It outlives the dialog and stops with the game. */
+/* The one download, pictures first. It outlives the dialog and stops with the game. */
 typedef struct ModernHdDownload {
     ModernHdJobState state;
     int code;
-    int preset; /* -1 while the file list is being checked */
+    int preset; /* the movie size, or -1 while a list is checked or pictures arrive */
+    bool pictures;
     Uint64 done, total;
     int minutes; /* estimate, or 0 while unknown */
 } ModernHdDownload;
@@ -61,6 +68,10 @@ bool modern_hd_preset_ready(const ModernHdPreset* preset);
 /* A ready preset already suits the screen, so nothing needs to be offered. */
 bool modern_hd_screen_covered(const ModernHdFiles* files, int preset);
 bool modern_hd_any_installed(const ModernHdFiles* files);
+/* The pictures are one choice for the player. This adds their parts up. */
+ModernHdPreset modern_hd_pictures(const ModernHdFiles* files);
+/* Leaves out what cannot be downloaded now, although something else can. */
+void modern_hd_drop_unreachable(ModernHdFiles* files);
 /* Bytes missing on the disk for this choice, or 0 when it fits. While the files
  * are not known it is 0 too, so nothing may start before `known` is set. */
 Uint64 modern_hd_space_missing(const ModernHdFiles* files, Uint64 needed);
@@ -68,17 +79,20 @@ Uint64 modern_hd_space_missing(const ModernHdFiles* files, Uint64 needed);
 SDL_Process* modern_hd_status_start(bool refresh);
 /* Reads the finished process, then releases it. */
 bool modern_hd_status_finish(SDL_Process* process, ModernHdFiles* files);
-SDL_Process* modern_hd_remove_start(int preset);
-
-/* True when movie presets the player agreed to may still be waiting. */
+/* The helper is there, but the system did not run it the last time it was asked for the status. */
+bool modern_hd_helper_blocked(void);
+/* True when something the player agreed to may still be waiting. */
 bool modern_hd_agreed(void);
-/* Gives up one such preset, or all agreed movie presets with -1, and deletes what was received.
- * A preset that was complete before its update stays. */
-SDL_Process* modern_hd_cancel_start(int preset);
-/* preset -1 continues only movie presets the player already agreed to. */
-bool modern_hd_download_start(int preset);
-/* The same, but instead of what is unfinished, which is then cancelled. */
-bool modern_hd_download_instead(int preset);
+/* Forgets every agreement without the helper, for when it cannot run. */
+void modern_hd_forget(void);
+/* The requests below name a movie size or -1, and with `pictures` also all pictures that `files` lists. */
+SDL_Process* modern_hd_remove_start(const ModernHdFiles* files, bool pictures, int preset);
+/* Gives up what is unfinished and deletes what was received; naming nothing gives up everything.
+ * What was complete before its update stays. */
+SDL_Process* modern_hd_cancel_start(const ModernHdFiles* files, bool pictures, int preset);
+/* Also continues everything agreed to before, except movies with MODERN_HD_NO_MOVIES. With `instead`, unfinished movies other than
+ * `preset` are cancelled. */
+bool modern_hd_download_start(const ModernHdFiles* files, bool pictures, int preset, bool instead);
 const ModernHdDownload* modern_hd_download_poll(void);
 void modern_hd_download_stop(void);
 

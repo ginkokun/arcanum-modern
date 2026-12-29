@@ -1,29 +1,39 @@
 # HD files
 
-Renaissance offers its optional HD files in one start-up window: local maps,
-made on the player's computer, and movies, downloaded in one of three sizes.
+Renaissance offers its optional HD files before the menu, in up to two questions:
+
+1. **Improve graphics?** downloads what makes the game look better, as one choice:
+   movies, portraits, story slides and the world map. The window names only the parts
+   that are offered and says that the places keep their original graphics.
+2. **Generate HD maps?** makes local maps on the player's computer.
+
 **Options → Graphics → Manage files** opens the same parts later. Without them
 the game uses the original artwork.
 
-No movie source is listed in this repository, so an ordinary build offers only
+No source is listed in this repository, so an ordinary build offers only
 maps. Listing one requires established distribution rights.
 
 ## The window
 
-- One confirmation starts every ticked part. The size of each part, the total
-  and the free space are shown before it.
-- The suggested movie size follows the current screen: the smallest preset
-  whose 2:1 picture fills it without enlargement. Left and right change it.
-- A full disk does not hide the offer. It shows how much space is missing, and
-  the start button works once the ticked parts fit. Nothing can be started while
-  the free space is unknown, also with movies switched off; the window keeps
+- **Download** takes everything. The size and the free space are shown before it.
+  The kinds of pictures are never separate choices.
+- **Advanced** shows the movies alone: with or without them, and their size. The
+  suggested size follows the current screen: the smallest preset whose 2:1 picture
+  fills it without enlargement. Left and right change it.
+- The light pictures are installed before the movies. If only the movies do not
+  fit, **Download** installs the pictures and the movies wait.
+- A full disk does not hide the offer. It shows how much space is missing.
+  Nothing can be started while the free space is unknown; the window keeps
   asking for it.
-- **Play now** starts the game. Movies keep downloading in the background and
-  stop with the game; maps continue when they are next prepared.
+- If the system does not start `ArcanumModern/hd/hd-media-helper`, for example because
+  an archive tool dropped its permission to run, the window and **Manage files** say
+  so. A package without the helper offers no download.
+- **Play now** starts the game. The download goes on in the background and
+  stops with the game; maps continue when they are next prepared.
 - An unanswered or declined offer returns at the next start. **Skip and don’t
-  ask again** ends it for the parts shown in that window.
-- After a preset is installed, a larger screen is offered its own preset once. A
-  size published after that is listed only in the options.
+  ask again** ends it for that question.
+- Once something is installed, a larger screen is offered its own movie size once,
+  and so are the pictures. What is published after that is listed only in the options.
 
 An agreed download that was interrupted continues at the next start without
 asking. If it no longer fits on the disk, the offer returns with the missing
@@ -34,11 +44,12 @@ for it again here or in the options. A failed part shows its reason and **Try
 again**.
 
 Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
-`SkipHdOffer`, and `HdMoviesOffered`, a bit mask of presets already suggested.
+`SkipHdOffer`, and `HdMoviesOffered`, a bit mask of the movie sizes already suggested
+(1, 2, 4) and of the pictures (8).
 
 ## Switches
 
-Movies need **Improved graphics** and **Videos** (*Use replacements when
+Pictures need only **Improved graphics** to be offered. Movies need **Improved graphics** and **Videos** (*Use replacements when
 available*), nothing else. They are offered, downloaded, managed and played the
 same with **World textures: Original** or **HD**, and with portraits, icons or
 detailed maps off. Movie delivery is independent from map generation and the other graphics choices.
@@ -201,7 +212,16 @@ connection, both stay agreed to and continue later.
 | 7 | Stopped with the game |
 | 8 | The drive did not prove that it moves a file without replacing another one |
 
-All commands default to the legacy movie component. For pictures, use
+The game uses `--component media`: the portraits, story slides, world map and then the
+movies, as one job. Each keeps its own state, one that fails does not stop the others,
+and the first failure gives the exit code. Every choice is recorded before the first
+download. `install` without `--preset` continues all that was agreed to, `--instead`
+without a movie size gives up unfinished movies, and `--pictures-only` leaves them for
+later. `status` names the source of each component in a line `component NAME SOURCE`.
+A component that cannot be used is named in `helper.log` and missing from that answer. With `--source PLACE` the pictures
+are expected in `PLACE/pictures/<component>/`.
+
+All commands default to the legacy movie component. For pictures alone, use
 `--component portraits|slides|worldmap` and that component's preset (same name).
 `status --json` reports only the selected component; a listed complete preset
 has `"needed": 0`. A component without a configured source is not offered.
@@ -370,6 +390,9 @@ followed, every other status that is not a session or a part, with or without a
 readable reason, and an unusable session. The one exception is 416 for the rest
 of a partial file, which is then received from the start. A broken connection, or
 a part with the wrong length or range, is retried as with any other source.
+Each component is a version of its own and needs its own session: four for one status
+with `--refresh`, and four more for the download that follows. A limit on new sessions
+must allow at least 20 a minute from one address, or a player waits in between.
 For trials: `session+http://127.0.0.1:8000/v1/packs/1/`.
 
 For a disposable local trial, pass an absolute component base or localhost URL

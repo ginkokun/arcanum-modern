@@ -20,12 +20,13 @@ mod interruptions;
 mod catalogues;
 
 use anyhow::{bail, ensure, Context, Result};
-use catalogue::{Answer, Origin};
+use catalogue::{Answer, Answers, Origin};
 use manifest::{Component, Manifest};
 use source::Source;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::Duration;
 use store::{Stop, Store};
 
@@ -37,6 +38,9 @@ pub const UNAVAILABLE: u8 = 5;
 pub const CHECKSUM: u8 = 6;
 pub const UNSAFE_DRIVE: u8 = 8;
 const STOPPED: i32 = 7;
+
+/// What the game offers together. The light pictures come before the movies.
+const MEDIA: [Component; 4] = [Component::Portraits, Component::Slides, Component::Worldmap, Component::Movies];
 
 const HELP: &str = "Usage: hd-media-helper COMMAND --game DIR [options]
 
@@ -50,10 +54,13 @@ Commands:
   rollback           textures: go back to the set that was active before
 
 Options:
-  --component NAME   movies (default), portraits, slides, worldmap, textures
+  --component NAME   movies (default), portraits, slides, worldmap, textures,
+                     or media: the pictures and then the movies, as one job
   --preset NAME      a preset of the selected component; repeat for several
   --movies-only      legacy alias for default movie install/cancel
-  --instead          install: then cancel the other unfinished movie sizes
+  --instead          install: then cancel the other unfinished movie sizes;
+                     with media and no size, cancel all unfinished ones
+  --pictures-only    media install: leave the movies alone, also agreed ones
   --source PLACE     absolute folder or localhost address
                      (movie default: ARCANUM_HD_MEDIA_SOURCE, then project list)
   --refresh          status: read the file list from the source again
@@ -66,14 +73,17 @@ Exit codes: 0 done, 1 failed, 2 usage, 3 already running, 4 disk full,
 8 the drive cannot move files safely
 ";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Args {
     command: String,
     game: Option<PathBuf>,
     presets: Vec<&'static str>,
     component: Component,
+    /// All of `MEDIA` instead of one component.
+    media: bool,
     source: Option<String>,
     instead: bool,
+    pictures_only: bool,
     movies_only: bool,
     refresh: bool,
     json: bool,
@@ -107,10 +117,15 @@ impl Args {
                     }
                 }
                 "--source" => result.source = Some(value()?),
-                "--component" => result.component = Component::parse(&value()?)?,
+                "--component" => {
+                    let name = value()?;
+                    result.media = name == "media";
+                    result.component = if result.media { Component::Movies } else { Component::parse(&name)? };
+                }
                 "--assume-free" => result.assume_free = Some(value()?.parse()?),
                 "--instead" => result.instead = true,
                 "--movies-only" => result.movies_only = true,
+                "--pictures-only" => result.pictures_only = true,
                 "--refresh" => result.refresh = true,
                 "--json" => result.json = true,
                 "--watch-stdin" => result.watch = true,
@@ -127,10 +142,13 @@ impl Args {
             !result.instead || !result.presets.is_empty(),
             "--instead needs --preset"
         );
-        ensure!(result.presets.iter().all(|p| result.component.includes(p)), "preset is not in the selected component");
+        let included = |p: &&str| if result.media { MEDIA.iter().any(|c| c.includes(p)) } else { result.component.includes(p) };
+        ensure!(result.presets.iter().all(|p| included(&p)), "preset is not in the selected component");
         ensure!(!result.instead || result.component == Component::Movies, "--instead is for movies only");
-        ensure!(!result.movies_only || (result.component == Component::Movies
+        ensure!(!result.movies_only || (!result.media && result.component == Component::Movies
             && matches!(result.command.as_str(), "install" | "cancel")), "--movies-only is for movie install/cancel");
+        ensure!(!result.pictures_only || (result.media && result.command == "install" && !result.instead
+            && !result.presets.iter().any(|p| Component::Movies.includes(p))), "--pictures-only is for media install without movies");
         ensure!(result.command != "rollback" || result.component == Component::Textures, "rollback is for textures only");
         ensure!(result.component != Component::Textures || result.source.is_none(), "textures need a signed catalogue");
         Ok(Some(result))
@@ -164,7 +182,20 @@ fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Co
     Ok(None)
 }
 
-fn status(store: &Store, origin: &Origin, args: &Args) -> Result<String> {
+#[derive(Debug, PartialEq)]
+struct Status {
+    source: &'static str,
+    free: u64,
+    maps: u64,
+    wanted: Vec<&'static str>,
+    presets: Vec<store::Preset>,
+    problems: Vec<String>,
+    stale: u64,
+    /// The source of each component, in an answer about several.
+    components: Vec<(&'static str, &'static str)>,
+}
+
+fn status(store: &Store, origin: &Origin, args: &Args) -> Result<Status> {
     let mut source = match (origin.possible(), args.refresh) {
         (false, _) => "none",
         (_, true) => "offline",
@@ -197,62 +228,134 @@ fn status(store: &Store, origin: &Origin, args: &Args) -> Result<String> {
     let manifest = fresh.map(|(_, manifest)| manifest).or_else(|| store.cached());
     let presets = store.presets(manifest.as_ref());
     let problems: Vec<_> = args.component.presets().iter().flat_map(|p| store.problems(p)).collect();
-    let (free, maps, wanted) = (store.free()?, store.map_bytes(), store.wanted());
-    if args.json {
-        let presets: Vec<_> = presets
-            .iter()
-            .map(|p| {
-                serde_json::json!({"preset": p.name, "files": p.files, "bytes": p.bytes,
-                    "needed": p.needed, "removable": p.removable,
-                    "received": p.received})
-            })
-            .collect();
-        let mut value = serde_json::json!({"source": source, "free": free, "maps": maps,
-            "wanted": wanted, "presets": presets});
-        let stale = store.stale_partials();
-        if stale > 0 {
-            value["removable"] = stale.into();
+    Ok(Status {
+        source,
+        free: store.free()?,
+        maps: store.map_bytes(),
+        wanted: store.wanted(),
+        presets,
+        problems,
+        stale: store.stale_partials(),
+        components: Vec::new(),
+    })
+}
+
+impl Status {
+    /// One answer about several components.
+    fn join(&mut self, other: Self) {
+        const ORDER: [&str; 4] = ["none", "offline", "cached", "ready"];
+        let rank = |s: &str| ORDER.iter().position(|o| *o == s);
+        if rank(other.source) > rank(self.source) {
+            self.source = other.source;
         }
-        if !problems.is_empty() {
-            value["unresolved"] = problems.into();
+        self.wanted.extend(other.wanted);
+        self.presets.extend(other.presets);
+        self.problems.extend(other.problems);
+        self.stale += other.stale;
+        self.components.extend(other.components);
+    }
+
+    fn text(self, json: bool) -> Result<String> {
+        let Self { source, free, maps, wanted, presets, problems, stale, components } = self;
+        if json {
+            let presets: Vec<_> = presets
+                .iter()
+                .map(|p| {
+                    serde_json::json!({"preset": p.name, "files": p.files, "bytes": p.bytes,
+                        "needed": p.needed, "removable": p.removable,
+                        "received": p.received})
+                })
+                .collect();
+            let mut value = serde_json::json!({"source": source, "free": free, "maps": maps,
+                "wanted": wanted, "presets": presets});
+            if stale > 0 {
+                value["removable"] = stale.into();
+            }
+            if !components.is_empty() {
+                value["components"] = components.into_iter().collect::<std::collections::BTreeMap<_, _>>().into_iter().collect();
+            }
+            if !problems.is_empty() {
+                value["unresolved"] = problems.into();
+            }
+            return Ok(serde_json::to_string_pretty(&value)? + "\n");
         }
-        return Ok(serde_json::to_string_pretty(&value)? + "\n");
+        // The game reads the other output line by line.
+        problems.iter().for_each(|p| eprintln!("{p}"));
+        let mut text = format!("source {source}\nfree {free}\nmaps {maps}\n");
+        for (name, source) in components {
+            text += &format!("component {name} {source}\n");
+        }
+        for name in wanted {
+            text += &format!("wanted {name}\n");
+        }
+        for p in presets {
+            text += &format!(
+                "preset {} {} {} {} {} {}\n",
+                p.name, p.files, p.bytes, p.needed, p.removable, p.received
+            );
+        }
+        Ok(text)
     }
-    // The game reads the other output line by line.
-    problems.iter().for_each(|p| eprintln!("{p}"));
-    let mut text = format!("source {source}\nfree {free}\nmaps {maps}\n");
-    for name in wanted {
-        text += &format!("wanted {name}\n");
-    }
-    for p in presets {
-        text += &format!(
-            "preset {} {} {} {} {} {}\n",
-            p.name, p.files, p.bytes, p.needed, p.removable, p.received
-        );
-    }
-    Ok(text)
+}
+
+/// What is left to do once every choice is recorded and the list is known.
+struct Job {
+    sources: Vec<Source>,
+    manifest_bytes: Vec<u8>,
+    manifest: Manifest,
+    wanted: Vec<&'static str>,
+}
+
+/// What the player has agreed to, before and with this request.
+struct Choice {
+    before: Vec<&'static str>,
+    wanted: Vec<&'static str>,
+    /// Recorded already. Otherwise nobody knows yet whether anything is offered.
+    known: bool,
 }
 
 fn install(store: &Store, origin: &Origin, args: &Args) -> Result<u8> {
+    let Some(choice) = choose(store, origin, args)? else {
+        return Ok(0);
+    };
+    match prepare(store, origin, args, choice)? {
+        Ok(job) => download(store, args, job),
+        Err(code) => Ok(code),
+    }
+}
+
+/// Before anything is agreed to, given up or downloaded.
+fn agree(store: &Store, wanted: &[&'static str]) -> Result<()> {
+    store.check_drive()?;
+    store.want(wanted)
+}
+
+/// Records the request without asking the source. Nothing, if there is nothing to do.
+fn choose(store: &Store, origin: &Origin, args: &Args) -> Result<Option<Choice>> {
     let before = store.wanted();
     let mut wanted = before.clone();
     // The newest request goes first; it is the one for the current screen.
     wanted.retain(|p| !args.presets.contains(p));
     wanted.splice(0..0, args.presets.iter().copied());
     // What was begun is ended also without an agreement or a listed preset.
-    let unfinished = || args.component.presets().iter().any(|p| store.unfinished(p));
-    if wanted.is_empty() && !unfinished() {
-        return Ok(0);
+    if wanted.is_empty() && !unfinished(store, args) {
+        return Ok(None);
     }
-    let agree = || {
-        // Before anything is agreed to, given up or downloaded.
-        store.check_drive()?;
-        store.want(&wanted)
-    };
     let known = origin.known(store)?.is_some_and(|s| !s.is_empty());
     if known {
-        agree()?;
+        agree(store, &wanted)?;
     }
+    Ok(Some(Choice { before, wanted, known }))
+}
+
+fn unfinished(store: &Store, args: &Args) -> bool {
+    args.component.presets().iter().any(|p| store.unfinished(p))
+}
+
+/// Everything before the first download. The inner error is an exit code: there
+/// is nothing to download, or not now.
+fn prepare(store: &Store, origin: &Origin, args: &Args, choice: Choice) -> Result<Result<Job, u8>> {
+    let Choice { before, mut wanted, known } = choice;
     // Before the source is asked, so that the movie is back without one too.
     for preset in args.component.presets().iter().copied() {
         if let Err(e) = store.settle(preset) {
@@ -264,7 +367,7 @@ fn install(store: &Store, origin: &Origin, args: &Args) -> Result<u8> {
         store.problems(preset).into_iter().for_each(|p| store.log(p));
     }
     if wanted.is_empty() && origin.possible() {
-        return Ok(if unfinished() { FAILED } else { 0 });
+        return Ok(Err(if unfinished(store, args) { FAILED } else { 0 }));
     }
     let sources = match origin.ask(store, Duration::from_secs(15), true)? {
         Answer::Known(sources) => sources.unwrap_or_default(),
@@ -274,19 +377,19 @@ fn install(store: &Store, origin: &Origin, args: &Args) -> Result<u8> {
             if known && wanted != before {
                 store.want(&before)?;
             }
-            return Ok(UNAVAILABLE);
+            return Ok(Err(UNAVAILABLE));
         }
     };
     if sources.is_empty() {
         store.log("no source is offered");
-        return Ok(UNAVAILABLE);
+        return Ok(Err(UNAVAILABLE));
     }
     if !known {
-        agree()?;
+        agree(store, &wanted)?;
     }
     store.progress("check", "-", 0, 0);
     let Some((manifest_bytes, manifest)) = fetch_manifest(store, &sources, 15, args.component, true)? else {
-        return Ok(UNAVAILABLE);
+        return Ok(Err(UNAVAILABLE));
     };
     let listed = |p: &&str| manifest.of(p).next().is_some();
     // Pictures are no other size of the movies, so neither replaces the other.
@@ -310,6 +413,11 @@ fn install(store: &Store, origin: &Origin, args: &Args) -> Result<u8> {
     // A component only owns the partials in its private state.
     store.verify_cached_bytes(&manifest_bytes)?;
     store.tidy(&manifest)?;
+    Ok(Ok(Job { sources, manifest_bytes, manifest, wanted }))
+}
+
+fn download(store: &Store, args: &Args, job: Job) -> Result<u8> {
+    let Job { sources, manifest_bytes, manifest, mut wanted } = job;
     let mut code = 0;
     // Agreed to, but only the player can let them go on.
     let mut held = Vec::new();
@@ -373,7 +481,147 @@ fn exit_code(error: &anyhow::Error) -> u8 {
     }
 }
 
+/// This component's share of a request about all media.
+fn share(args: &Args, component: Component) -> Args {
+    let mut share = Args { component, media: false, ..args.clone() };
+    share.presets.retain(|p| component.includes(p));
+    share.instead &= component == Component::Movies && !share.presets.is_empty();
+    // A trial source holds the movies, and the pictures in folders beside them.
+    let chosen = args.source.clone().or_else(|| std::env::var(source::OVERRIDE).ok()).filter(|s| !s.is_empty());
+    share.source = chosen.map(|place| match component {
+        Component::Movies => place,
+        other => format!("{}/pictures/{}", place.trim_end_matches('/'), other.presets()[0]),
+    });
+    share
+}
+
+fn context(args: &Args, answers: &Rc<Answers>) -> Result<(Store, Origin)> {
+    let mut store = store::context(args.game.as_deref().context("--game is required")?, args.component)?;
+    store.assume_free = args.assume_free;
+    let origin = Origin::new(args.source.as_deref(), args.component)?.sharing(answers);
+    store.validate_namespace()?;
+    Ok((store, origin))
+}
+
+fn media_status(args: &Args) -> Result<Status> {
+    let game = args.game.as_deref().context("--game is required")?;
+    let answers = Rc::default();
+    let mut all: Option<Status> = None;
+    let mut failed = None;
+    // The movies come first here, because their list is the one most often needed.
+    for component in MEDIA.into_iter().rev() {
+        let mut share = share(args, component);
+        // Without a connection each component would wait for its own timeout. One
+        // that answered shows that there is a connection.
+        share.refresh &= all.as_ref().is_none_or(|s| s.source != "offline");
+        let part = context(&share, &answers).and_then(|(store, origin)| status(&store, &origin, &share));
+        let mut part = match part {
+            Ok(part) => part,
+            // One unusable component does not hide the others.
+            Err(e) => {
+                let note = format!("status: {}: {e:#}", component.name());
+                eprintln!("{note}");
+                if let Ok(log) = store::context(game, Component::Movies) {
+                    log.log(note);
+                }
+                failed = Some(e);
+                continue;
+            }
+        };
+        if args.refresh && !share.refresh && part.source == "cached" {
+            part.source = "offline";
+        }
+        part.components.push((component.name(), part.source));
+        match &mut all {
+            Some(all) => all.join(part),
+            None => all = Some(part),
+        }
+    }
+    all.ok_or_else(|| failed.unwrap_or_else(|| anyhow::anyhow!("no component")))
+}
+
+/// The first failure of several components, none of which stops the others.
+#[derive(Default)]
+struct Outcome(u8);
+
+impl Outcome {
+    fn take<T>(&mut self, log: &Store, component: Component, result: Result<T>) -> Option<T> {
+        result.inspect_err(|e| {
+            eprintln!("{}: {e:#}", component.name());
+            log.log(format!("{}: {e:#}", component.name()));
+            self.note(exit_code(e));
+        }).ok()
+    }
+
+    fn note(&mut self, code: u8) {
+        if self.0 == 0 {
+            self.0 = code;
+        }
+    }
+}
+
+fn run_media(args: &Args) -> Result<u8> {
+    ensure!(args.command != "rollback", "rollback is for textures only");
+    if args.command == "status" {
+        print!("{}", media_status(args)?.text(args.json)?);
+        return Ok(0);
+    }
+    // All components share one lock and one folder for the log and the progress.
+    let shared = store::context(args.game.as_deref().context("--game is required")?, Component::Movies)?;
+    let Some(_lock) = shared.lock()? else {
+        eprintln!("another download is running");
+        return Ok(BUSY);
+    };
+    let answers = Rc::default();
+    let mut outcome = Outcome::default();
+    if args.command != "install" {
+        for share in MEDIA.map(|c| share(args, c)) {
+            if args.presets.is_empty() || !share.presets.is_empty() {
+                let result = context(&share, &answers).and_then(|(store, _)| give_up(&store, &share));
+                outcome.take(&shared, share.component, result);
+            }
+        }
+        return Ok(outcome.0);
+    }
+    // Everything asked for is recorded before the first question to a source, so
+    // that all of it goes on after the player quits. The largest part goes first.
+    let mut chosen = Vec::new();
+    for share in MEDIA.map(|c| share(args, c)).into_iter().rev() {
+        let movies = share.component == Component::Movies;
+        if movies && args.pictures_only {
+            continue;
+        }
+        let result = context(&share, &answers).and_then(|(store, origin)| {
+            if movies && args.instead && share.presets.is_empty() {
+                give_up(&store, &Args { command: "cancel".into(), ..share.clone() })?;
+            }
+            let choice = choose(&store, &origin, &share)?;
+            Ok(choice.map(|c| (store, origin, c)))
+        });
+        if let Some(Some((store, origin, choice))) = outcome.take(&shared, share.component, result) {
+            chosen.push((store, origin, share, choice));
+        }
+    }
+    let mut jobs = Vec::new();
+    for (store, origin, share, choice) in chosen {
+        match outcome.take(&shared, share.component, prepare(&store, &origin, &share, choice)) {
+            Some(Ok(job)) => jobs.push((store, share, job)),
+            Some(Err(code)) => outcome.note(code),
+            None => {}
+        }
+    }
+    while let Some((store, share, job)) = jobs.pop() {
+        let code = outcome.take(&shared, share.component, download(&store, &share, job)).unwrap_or_default();
+        outcome.note(code);
+    }
+    shared.progress(if outcome.0 == 0 { "done" } else { "failed" }, "-", 0, 0);
+    Ok(outcome.0)
+}
+
 pub fn run(args: &Args) -> Result<u8> {
+    if args.media {
+        return run_media(args);
+    }
     let mut store = store::context(args.game.as_deref().context("--game is required")?, args.component)?;
     store.assume_free = args.assume_free;
     if args.component == Component::Textures {
@@ -386,10 +634,32 @@ pub fn run(args: &Args) -> Result<u8> {
     run_with(args, &store, &Origin::new(chosen.as_deref(), args.component)?)
 }
 
+/// Cancels or removes what is named, or cancels all that was agreed to.
+fn give_up(store: &Store, args: &Args) -> Result<()> {
+    store.validate_volumes()?;
+    let mut presets = args.presets.clone();
+    if presets.is_empty() {
+        presets = store.wanted();
+    }
+    if !presets.is_empty() {
+        store.prepare()?;
+    }
+    for preset in presets {
+        let freed = match args.command.as_str() {
+            "cancel" => store.cancel(preset)?,
+            _ => store.remove(preset)?,
+        };
+        store.log(format!("{} {preset} {freed}", args.command));
+        println!("{} {preset} {freed}", args.command);
+        store.problems(preset).into_iter().for_each(|p| store.log(p));
+    }
+    Ok(())
+}
+
 fn run_with(args: &Args, store: &Store, origin: &Origin) -> Result<u8> {
     if args.command == "status" {
         store.validate_namespace()?;
-        print!("{}", status(store, origin, args)?);
+        print!("{}", status(store, origin, args)?.text(args.json)?);
         return Ok(0);
     }
     let Some(_lock) = store.lock()? else {
@@ -398,23 +668,7 @@ fn run_with(args: &Args, store: &Store, origin: &Origin) -> Result<u8> {
     };
     store.validate_namespace()?;
     if matches!(args.command.as_str(), "cancel" | "remove") {
-        store.validate_volumes()?;
-        let mut presets = args.presets.clone();
-        if presets.is_empty() {
-            presets = store.wanted();
-        }
-        if !presets.is_empty() {
-            store.prepare()?;
-        }
-        for preset in presets {
-            let freed = match args.command.as_str() {
-                "cancel" => store.cancel(preset)?,
-                _ => store.remove(preset)?,
-            };
-            store.log(format!("{} {preset} {freed}", args.command));
-            println!("{} {preset} {freed}", args.command);
-            store.problems(preset).into_iter().for_each(|p| store.log(p));
-        }
+        give_up(store, args)?;
         return Ok(0);
     }
     let code = install(store, origin, args).unwrap_or_else(|e| {

@@ -3,7 +3,7 @@
  *
  * probe WIDTH HEIGHT TEXT_SCALE offer|manage STEP...
  *   key:NAME pad:BUTTON click:ACTION   input (keys: up down left right enter esc)
- *   wait:CONDITION                     task idle | screen=NAME | movies=STATE | maps=STATE |
+ *   wait:CONDITION                     task idle | screen=NAME | offer=media, maps or blocked | movies=STATE | maps=STATE |
  *                                      ready=PRESET | bytes=AT_LEAST | space=known|unknown
  *   maps:STATE                         finish the map worker with this outcome
  *   shot:FILE                          save the frame
@@ -105,7 +105,7 @@ static const char* const screens[] = { "offer", "progress", "manage" };
 
 static int probe_action(const char* text)
 {
-    static const char* const names[] = { "none", "maps", "movies", "800", "1080", "1440", "end", "start", "retry", "play", "skip", "less", "more" };
+    static const char* const names[] = { "none", "maps", "movies", "800", "1080", "1440", "pictures", "end", "start", "retry", "play", "advanced", "skip", "less", "more" };
     return probe_name(text, names, SDL_arraysize(names));
 }
 
@@ -123,6 +123,15 @@ static void probe_layout(void)
     if (hd_available(d, d->selected) == false && d->item_count) probe_fail("focus is on nothing");
 }
 
+static bool probe_offer(const char* value)
+{
+    static const char* const offers[] = { "media", "maps", "blocked" };
+    const HdDialog* d = &hd_dialog_state;
+    return d->screen == HD_OFFER && (d->maps_offered ? 1 : d->blocked ? 2
+                                                                      : 0)
+        == probe_name(value, offers, 3);
+}
+
 static bool probe_condition(const char* text)
 {
     char kind[16], value[16];
@@ -130,7 +139,11 @@ static bool probe_condition(const char* text)
     if (SDL_strcmp(text, "idle") == 0) return !d->task;
     if (SDL_sscanf(text, "%15[a-z]=%15s", kind, value) != 2) probe_fail("bad condition");
     if (SDL_strcmp(kind, "screen") == 0) return (int)d->screen == probe_name(value, screens, 3);
-    if (SDL_strcmp(kind, "ready") == 0) return !d->task && modern_hd_preset_ready(&d->files.presets[probe_action(value) - HD_PRESET]);
+    if (SDL_strcmp(kind, "offer") == 0) return probe_offer(value);
+    if (SDL_strcmp(kind, "ready") == 0) {
+        ModernHdPreset part = hd_part(d, probe_action(value) - HD_PRESET);
+        return !d->task && modern_hd_preset_ready(&part);
+    }
     if (SDL_strcmp(kind, "movies") == 0) return (int)modern_hd_download_poll()->state == probe_name(value, states, 4);
     if (SDL_strcmp(kind, "bytes") == 0) return modern_hd_download_poll()->done >= SDL_strtoull(value, NULL, 10);
     if (SDL_strcmp(kind, "space") == 0) return d->files.known == (*value == 'k');
@@ -151,14 +164,18 @@ static void probe_expect(const char* text)
         ok = d->suggested == probe_action(value) - HD_PRESET;
     else if (SDL_strcmp(name, "selected") == 0)
         ok = (int)d->selected == probe_action(value);
-    else if (SDL_strcmp(name, "maps") == 0)
-        ok = d->take_maps == (*value == '1');
+    else if (SDL_strcmp(name, "offer") == 0)
+        ok = probe_offer(value);
     else if (SDL_strcmp(name, "movies") == 0)
         ok = d->take_movies == (*value == '1');
     else if (SDL_strcmp(name, "maps_row") == 0)
         ok = hd_available(d, HD_MAPS) == (*value == '1');
     else if (SDL_strcmp(name, "movies_row") == 0)
         ok = hd_available(d, HD_MOVIES) == (*value == '1');
+    else if (SDL_strcmp(name, "pictures_row") == 0)
+        ok = hd_available(d, HD_PICTURES) == (*value == '1');
+    else if (SDL_strcmp(name, "advanced") == 0)
+        ok = hd_available(d, HD_ADVANCED) == (*value == '1');
     else if (SDL_strcmp(name, "start") == 0)
         ok = hd_available(d, HD_START) == (*value == '1');
     else if (SDL_strcmp(name, "mapjob") == 0)
@@ -174,6 +191,14 @@ static void probe_expect(const char* text)
     else if (SDL_strcmp(name, "source") == 0) {
         static const char* const sources[] = { "none", "offline", "cached", "ready" };
         ok = (int)d->files.source == probe_name(value, sources, 4);
+    } else if (SDL_strcmp(name, "running") == 0)
+        ok = hd_row_running(d, probe_action(value) - HD_PRESET);
+    else if (SDL_strcmp(name, "parts") == 0) { /* how many are named in the offer */
+        char contents[256];
+        int parts = 1;
+        for (const char* c = hd_contents(d, contents, sizeof(contents)); *c; c++)
+            parts += *c == ',';
+        ok = parts == SDL_atoi(value);
     } else if (SDL_strcmp(name, "code") == 0)
         ok = modern_hd_download_poll()->code == SDL_atoi(value);
     else
