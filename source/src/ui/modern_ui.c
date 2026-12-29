@@ -880,7 +880,8 @@ static void redden_wood(SDL_FRect rect, float edge)
 }
 
 /* The controller's focus is light around the control, in the control's own
- * shape. A plaque's brass shines as well: its border is added once more. */
+ * shape. A plaque brightens as well: all of it is added once more, because a
+ * brighter border alone left the wood in the middle as a darker rectangle. */
 static void focus_glow(SDL_FRect rect, Brass brass)
 {
     const float spread = 10;
@@ -892,27 +893,13 @@ static void focus_glow(SDL_FRect rect, Brass brass)
         (SDL_FRect) { rect.x - spread, rect.y - spread, rect.w + 2 * spread, rect.h + 2 * spread }, GLOW_SIZE / 2 - 1, GLOW_SIZE / 2 - 1, 2 * spread);
     SDL_Texture* plaque = brass == BRASS_HUD ? hud_atlas : main_menu_texture;
     if (brass == BRASS_NONE || !plaque) return;
-    SDL_Rect clip;
-    bool clipped = SDL_RenderClipEnabled(renderer);
     SDL_BlendMode blend;
-    SDL_GetRenderClipRect(renderer, &clip);
     SDL_GetTextureBlendMode(plaque, &blend);
     SDL_SetTextureBlendMode(plaque, SDL_BLENDMODE_ADD);
-    float edge = brass == BRASS_HUD ? 6 : fminf(16, rect.h * .24f);
-    SDL_FRect sides[] = {
-        { rect.x, rect.y, rect.w, edge }, { rect.x, rect.y + rect.h - edge, rect.w, edge },
-        { rect.x, rect.y + edge, edge, rect.h - 2 * edge }, { rect.x + rect.w - edge, rect.y + edge, edge, rect.h - 2 * edge }
-    };
-    for (int i = 0; i < 4; i++) {
-        SDL_Rect side = { (int)floorf(sides[i].x), (int)floorf(sides[i].y), (int)ceilf(sides[i].w), (int)ceilf(sides[i].h) };
-        if (clipped && !SDL_GetRectIntersection(&side, &clip, &side)) continue;
-        SDL_SetRenderClipRect(renderer, &side);
-        if (brass == BRASS_HUD)
-            hud_button_texture(rect);
-        else
-            menu_plaque_texture(rect, brass == BRASS_MAIN_MENU);
-    }
-    SDL_SetRenderClipRect(renderer, clipped ? &clip : NULL);
+    if (brass == BRASS_HUD)
+        hud_button_texture(rect);
+    else
+        menu_plaque_texture(rect, brass == BRASS_MAIN_MENU);
     SDL_SetTextureBlendMode(plaque, blend);
 }
 
