@@ -21,6 +21,9 @@ static const struct {
 };
 
 static const char* const hd_pictures[MODERN_HD_PICTURES] = { "portraits", "slides", "worldmap" };
+/* What the player agreed to, one list for each component. */
+static const char* const hd_wanted[] = { "modern-ui/hd-media/wanted", "modern-ui/hd-media/portraits/wanted",
+    "modern-ui/hd-media/slides/wanted", "modern-ui/hd-media/worldmap/wanted" };
 static bool hd_blocked;
 
 static struct {
@@ -63,22 +66,48 @@ static ModernHdPreset* hd_part(ModernHdFiles* files, const char* name)
                                                       : &files->pictures[part - MODERN_HD_PRESETS];
 }
 
-bool modern_hd_parse_status(const char* text, ModernHdFiles* files)
+static bool hd_source(const char* word, ModernHdSource* source)
 {
     static const char* const sources[] = { "none", "offline", "cached", "ready" };
+    for (int i = 0; i < (int)SDL_arraysize(sources); i++) {
+        if (SDL_strcmp(word, sources[i]) != 0) continue;
+        *source = (ModernHdSource)i;
+        return true;
+    }
+    return false;
+}
+
+/* Each part gets the source of its own component, if the answer names one. */
+static void hd_part_sources(ModernHdFiles* files, const ModernHdSource* sources, const bool* named)
+{
+    for (int i = 0; i < MODERN_HD_PRESETS + MODERN_HD_PICTURES; i++) {
+        ModernHdPreset* part = i < MODERN_HD_PRESETS ? &files->presets[i] : &files->pictures[i - MODERN_HD_PRESETS];
+        int component = i < MODERN_HD_PRESETS ? 0 : i - MODERN_HD_PRESETS + 1;
+        part->source = named[component] ? sources[component] : files->source;
+        /* Stopped by the project: it is neither offered nor waited for, only deleted. */
+        if (part->source == MODERN_HD_SOURCE_NONE && files->source != MODERN_HD_SOURCE_NONE && part->needed) {
+            part->files = 0;
+            part->bytes = part->needed = 0;
+            part->wanted = false;
+        }
+    }
+}
+
+bool modern_hd_parse_status(const char* text, ModernHdFiles* files)
+{
     ModernHdFiles result = { 0 };
+    ModernHdSource components[1 + MODERN_HD_PICTURES] = { 0 };
+    bool named[1 + MODERN_HD_PICTURES] = { 0 };
     bool source = false, space = false;
     while (text && *text) {
-        char word[16];
+        char word[16], state[16];
         unsigned long long a, b, c, d;
         int count;
         if (sscanf(text, "source %15s", word) == 1) {
-            for (int i = 0; i < (int)SDL_arraysize(sources); i++) {
-                if (SDL_strcmp(word, sources[i]) == 0) {
-                    result.source = (ModernHdSource)i;
-                    source = true;
-                }
-            }
+            source = hd_source(word, &result.source) || source;
+        } else if (sscanf(text, "component %15s %15s", word, state) == 2) {
+            int part = hd_part_index(word), component = SDL_strcmp(word, "movies") == 0 ? 0 : part - MODERN_HD_PRESETS + 1;
+            if (component == 0 || part >= MODERN_HD_PRESETS) named[component] = hd_source(state, &components[component]);
         } else if (sscanf(text, "free %llu", &a) == 1) {
             result.free_bytes = a;
             space = true;
@@ -89,11 +118,12 @@ bool modern_hd_parse_status(const char* text, ModernHdFiles* files)
             if (part) part->wanted = true;
         } else if (sscanf(text, "preset %15s %d %llu %llu %llu %llu", word, &count, &a, &b, &c, &d) == 6) {
             ModernHdPreset* part = hd_part(&result, word);
-            if (part) *part = (ModernHdPreset) { count, a, b, c, d, part->wanted };
+            if (part) *part = (ModernHdPreset) { count, a, b, c, d, part->wanted, MODERN_HD_SOURCE_NONE };
         }
         text = SDL_strchr(text, '\n');
         if (text) text++;
     }
+    hd_part_sources(&result, components, named);
     result.known = source && space;
     *files = result;
     return result.known;
@@ -128,8 +158,19 @@ ModernHdPreset modern_hd_pictures(const ModernHdFiles* files)
         sum.removable += part->removable;
         sum.received += part->received;
         sum.wanted = sum.wanted || part->wanted;
+        if (part->files && part->source > sum.source) sum.source = part->source;
     }
     return sum;
+}
+
+void modern_hd_drop_unreachable(ModernHdFiles* files)
+{
+    for (int i = 0; i < MODERN_HD_PRESETS + MODERN_HD_PICTURES; i++) {
+        ModernHdPreset* part = i < MODERN_HD_PRESETS ? &files->presets[i] : &files->pictures[i - MODERN_HD_PRESETS];
+        if (part->source == MODERN_HD_SOURCE_READY || !part->needed) continue;
+        part->files = 0;
+        part->needed = 0;
+    }
 }
 
 Uint64 modern_hd_space_missing(const ModernHdFiles* files, Uint64 needed)
@@ -162,7 +203,7 @@ static SDL_Process* hd_helper(HdRequest request)
         SDL_free(game);
         return NULL;
     }
-    const char* args[9 + 2 * (MODERN_HD_PICTURES + 1) + 1] = { path, request.command, "--game", game, "--component", "media" };
+    const char* args[10 + 2 * (MODERN_HD_PICTURES + 1) + 1] = { path, request.command, "--game", game, "--component", "media" };
     int count = 6;
     if (request.input) args[count++] = "--watch-stdin";
     if (request.refresh) args[count++] = "--refresh";
@@ -175,6 +216,7 @@ static SDL_Process* hd_helper(HdRequest request)
         args[count++] = "--preset";
         args[count++] = modern_hd_preset_name(request.preset);
     }
+    if (request.preset == MODERN_HD_NO_MOVIES) args[count++] = "--pictures-only";
     if (request.instead) args[count++] = "--instead";
     SDL_PropertiesID properties = SDL_CreateProperties();
     SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void*)args);
@@ -238,8 +280,17 @@ static bool hd_agreed_in(const char* path)
 
 bool modern_hd_agreed(void)
 {
-    return hd_agreed_in("modern-ui/hd-media/wanted") || hd_agreed_in("modern-ui/hd-media/portraits/wanted")
-        || hd_agreed_in("modern-ui/hd-media/slides/wanted") || hd_agreed_in("modern-ui/hd-media/worldmap/wanted");
+    for (int i = 0; i < (int)SDL_arraysize(hd_wanted); i++) {
+        if (hd_agreed_in(hd_wanted[i])) return true;
+    }
+    return false;
+}
+
+void modern_hd_forget(void)
+{
+    for (int i = 0; i < (int)SDL_arraysize(hd_wanted); i++) {
+        if (!SDL_RemovePath(hd_wanted[i])) SDL_Log("HD files: cannot forget %s: %s", hd_wanted[i], SDL_GetError());
+    }
 }
 
 void modern_hd_download_stop(void)

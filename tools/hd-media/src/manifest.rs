@@ -39,6 +39,11 @@ impl Component {
         }
     }
 
+    /// Of a component that belongs to the media.
+    pub fn name(self) -> &'static str {
+        if self == Self::Movies { "movies" } else { self.presets()[0] }
+    }
+
     pub fn includes(self, preset: &str) -> bool {
         self.presets().contains(&preset)
     }

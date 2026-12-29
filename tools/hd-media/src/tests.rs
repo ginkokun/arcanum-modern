@@ -2528,4 +2528,99 @@ fn media_options_are_checked() {
     assert!(parse("install --game g --component media --preset slides --preset 1080 --instead").is_ok());
     assert!(parse("install --game g --component media --preset textures").is_err());
     assert!(parse("install --game g --component media --movies-only").is_err());
+    assert!(parse("install --game g --component media --preset slides --pictures-only").is_ok());
+    for bad in ["install --game g --component media --preset 800 --pictures-only", "install --game g --component media --instead --pictures-only",
+        "cancel --game g --component media --pictures-only", "install --game g --component movies --pictures-only"] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
+fn queued(f: &Fixture, component: Component) -> Vec<&'static str> {
+    crate::store::Store::for_component(&f.game, component).unwrap().wanted()
+}
+
+fn media_answer(f: &Fixture, refresh: bool) -> String {
+    let mut words = vec!["status", "--component", "media", "--game", f.game.to_str().unwrap(), "--source", f.source.to_str().unwrap()];
+    words.extend(refresh.then_some("--refresh"));
+    crate::media_status(&Args::parse(words.into_iter().map(String::from)).unwrap().unwrap()).unwrap().text(false).unwrap()
+}
+
+#[test]
+fn media_goes_on_past_an_unusable_component() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    let state = f.at("hd-media/portraits");
+    fs::create_dir_all(&state).unwrap();
+    // Not a file, so neither the choice nor a refusal can be recorded.
+    fs::create_dir(state.join("wanted")).unwrap();
+    assert_eq!(media(&f, &[&["install"], &WITH_PICTURES[..], &["--preset", "800"]].concat()), crate::FAILED);
+    assert_eq!((pictures(&f), f.needed("800")), (2, 0));
+    let answer = media_answer(&f, true);
+    assert!(answer.contains("component movies ready\n") && answer.contains("component worldmap ready\n"), "{answer}");
+    crate::store::Store::new(&f.game).unwrap().want(&["1080"]).unwrap();
+    media(&f, &["cancel"]);
+    assert!(queued(&f, Component::Movies).is_empty());
+}
+
+#[test]
+fn media_names_the_source_of_each_component() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    fs::remove_dir_all(f.source.join("pictures/worldmap")).unwrap();
+    let answer = media_answer(&f, true);
+    for line in ["source ready", "component movies ready", "component slides ready", "component portraits ready", "component worldmap offline"] {
+        assert!(answer.lines().any(|l| l == line), "{line}: {answer}");
+    }
+    // Without the movies' list the others are not waited for.
+    let f = Fixture::new();
+    publish_pictures(&f);
+    fs::remove_file(f.source.join("manifest.json")).unwrap();
+    let answer = media_answer(&f, true);
+    assert!(answer.contains("source offline\n") && answer.contains("component slides offline\n"), "{answer}");
+}
+
+#[test]
+fn media_reports_a_size_that_is_not_listed() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    let list = f.source.join("manifest.json");
+    let mut manifest: Manifest = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    manifest.files.retain(|i| i.preset != "1440");
+    fs::write(&list, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert_eq!(media(&f, &[&["install"], &WITH_PICTURES[..], &["--preset", "1440"]].concat()), crate::FAILED);
+    assert_eq!((pictures(&f), queued(&f, Component::Movies).len()), (3, 0));
+}
+
+#[test]
+fn media_can_leave_agreed_movies_alone() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    crate::store::Store::new(&f.game).unwrap().want(&["800"]).unwrap();
+    assert_eq!(media(&f, &[&["install"], &WITH_PICTURES[..], &["--pictures-only"]].concat()), 0);
+    assert_eq!((pictures(&f), queued(&f, Component::Movies)), (3, vec!["800"]));
+    assert!(!f.at("hd-movies/800").exists());
+}
+
+#[test]
+fn media_keeps_an_unfinished_size_when_its_replacement_does_not_fit() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    crate::store::Store::new(&f.game).unwrap().want(&["800"]).unwrap();
+    let free = ((64 << 20) + 200_000).to_string();
+    let args = [&["install"], &WITH_PICTURES[..], &["--preset", "1080", "--instead", "--assume-free", &free]].concat();
+    assert_eq!(media(&f, &args), NO_SPACE);
+    assert_eq!((pictures(&f), queued(&f, Component::Movies)), (3, vec!["1080", "800"]));
+    // Refused once, and not tried again in the same run.
+    let log = fs::read_to_string(f.at("hd-media/helper.log")).unwrap();
+    assert_eq!(log.matches("movies: ").count(), 1, "{log}");
+}
+
+#[test]
+fn media_reports_the_first_failure() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    let bad = f.source.join("pictures/portraits/portraits/HUM_01.png");
+    fs::write(&bad, movie(9, 30_000)).unwrap();
+    fs::remove_dir_all(f.source.join("800")).unwrap();
+    assert_eq!(media(&f, &[&["install"], &WITH_PICTURES[..], &["--preset", "800"]].concat()), CHECKSUM);
 }

@@ -215,8 +215,10 @@ connection, both stay agreed to and continue later.
 The game uses `--component media`: the portraits, story slides, world map and then the
 movies, as one job. Each keeps its own state, one that fails does not stop the others,
 and the first failure gives the exit code. Every choice is recorded before the first
-download. `install` without `--preset` continues all that was agreed to, and `--instead`
-without a movie size gives up unfinished movies. With `--source PLACE` the pictures
+download. `install` without `--preset` continues all that was agreed to, `--instead`
+without a movie size gives up unfinished movies, and `--pictures-only` leaves them for
+later. `status` names the source of each component in a line `component NAME SOURCE`.
+A component that cannot be used is named in `helper.log` and missing from that answer. With `--source PLACE` the pictures
 are expected in `PLACE/pictures/<component>/`.
 
 All commands default to the legacy movie component. For pictures alone, use
@@ -388,6 +390,9 @@ followed, every other status that is not a session or a part, with or without a
 readable reason, and an unusable session. The one exception is 416 for the rest
 of a partial file, which is then received from the start. A broken connection, or
 a part with the wrong length or range, is retried as with any other source.
+Each component is a version of its own and needs its own session: four for one status
+with `--refresh`, and four more for the download that follows. A limit on new sessions
+must allow at least 20 a minute from one address, or a player waits in between.
 For trials: `session+http://127.0.0.1:8000/v1/packs/1/`.
 
 For a disposable local trial, pass an absolute component base or localhost URL

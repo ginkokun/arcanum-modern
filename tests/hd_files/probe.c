@@ -191,6 +191,14 @@ static void probe_expect(const char* text)
     else if (SDL_strcmp(name, "source") == 0) {
         static const char* const sources[] = { "none", "offline", "cached", "ready" };
         ok = (int)d->files.source == probe_name(value, sources, 4);
+    } else if (SDL_strcmp(name, "running") == 0)
+        ok = hd_row_running(d, probe_action(value) - HD_PRESET);
+    else if (SDL_strcmp(name, "parts") == 0) { /* how many are named in the offer */
+        char contents[256];
+        int parts = 1;
+        for (const char* c = hd_contents(d, contents, sizeof(contents)); *c; c++)
+            parts += *c == ',';
+        ok = parts == SDL_atoi(value);
     } else if (SDL_strcmp(name, "code") == 0)
         ok = modern_hd_download_poll()->code == SDL_atoi(value);
     else

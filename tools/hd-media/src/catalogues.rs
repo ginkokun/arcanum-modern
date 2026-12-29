@@ -1,6 +1,6 @@
 //! The signed source list: made-up movies, a loopback server and a key that
 //! exists only in these tests.
-use crate::catalogue::{Origin, Trust, LIMIT, PURPOSE};
+use crate::catalogue::{Answer, Origin, Trust, LIMIT, PURPOSE};
 use crate::manifest::{Component, Item, Manifest};
 use crate::source::Source;
 use crate::store::{Store, FAIL_NOTE, STOP_AFTER};
@@ -538,4 +538,16 @@ fn a_catalogue_signed_by_the_tool_is_accepted() {
     let mut other = config.clone();
     other["keys"][0] = hex::encode(self::key(1).public_key()).into();
     assert!(known(trust(&other)).is_none());
+}
+
+#[test]
+fn several_components_ask_for_the_catalogue_once() {
+    let world = World::new();
+    world.publish(2, json!([world.entry("v1")]));
+    let answers = std::rc::Rc::default();
+    for _ in 0..3 {
+        let origin = world.origin().sharing(&answers);
+        assert!(matches!(origin.ask(&world.store(), std::time::Duration::from_secs(3), false).unwrap(), Answer::Known(Some(_))));
+    }
+    assert_eq!(world.asked().iter().filter(|p| *p == "/a").count(), 1);
 }

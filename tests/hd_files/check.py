@@ -41,7 +41,7 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, folder):
-        self.folder, self.stall_after = folder, None
+        self.folder, self.stall_after, self.stalls = folder, None, '.bik'
         self.asked = None  # called when the file list is asked for; False answers 404
         super().__init__(('127.0.0.1', 0), Handler)
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -79,7 +79,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         try:
             limit = self.server.stall_after
-            if limit is not None and path.suffix == '.bik':
+            if limit is not None and path.suffix == self.server.stalls:
                 self.wfile.write(data[start:limit])
                 self.wfile.flush()
                 while self.server.stall_after is not None:
@@ -205,8 +205,99 @@ class HdFiles(unittest.TestCase):
 
     def test_only_offered_parts_are_named(self):
         self.publish_pictures('slides')
-        self.run_dialog(self.shot('22-slides-only'), 'click:start')
+        self.run_dialog('expect:parts=2', self.shot('22-slides-only'), 'click:start')
         self.assert_pictures('slides')
+
+    def change_status(self, *lines):
+        """The real answer, except for lines that begin like these."""
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        edits = ''.join(f" -e 's/^{' '.join(line.split()[:-1])} .*/{line}/'" for line in lines)
+        helper.write_text(f'#!/bin/sh\nif [ "$1" = status ]; then "{options.helper}" "$@" --assume-free 20000000000 | sed{edits}; '
+                          f'else exec "{options.helper}" "$@" --assume-free 20000000000; fi\n')
+
+    def test_a_part_without_a_source_is_not_offered(self):
+        self.publish_pictures()
+        for state in 'none', 'offline':
+            with self.subTest(state=state):
+                self.change_status(f'component movies {state}')
+                self.run_dialog('expect:movies=0', 'expect:advanced=0', 'expect:parts=3', 'key:esc')
+        self.change_status('component movies none')
+        self.run_dialog('click:start')
+        self.assert_pictures(*PICTURES)
+        self.assertEqual(self.installed(), set())
+
+    def test_an_unusable_folder_of_one_kind_leaves_the_rest(self):
+        self.publish_pictures()
+        state = self.game/'modern-ui/hd-media/portraits'
+        state.mkdir(parents=True)
+        (state/'wanted').write_text('not a preset\n')
+        (self.game/'modern-ui/hd-portraits').symlink_to(self.source)
+        self.run_dialog('expect:movies=1', 'expect:parts=3', 'click:start', 'wait:offer=maps', 'key:esc', maps=True, PROBE_FINISH=1)
+        self.assert_installed('800')
+        self.assert_pictures('slides', 'worldmap')
+
+    def test_only_a_new_part_is_offered_after_a_refusal(self):
+        self.run_dialog('click:start')
+        self.publish_pictures()
+        # The pictures were declined; a larger screen brings only its movies.
+        self.run_dialog('expect:movies=1', 'expect:preset=1440', 'expect:parts=1', 'key:esc', size=(2560, 1440))
+        settings = self.game/'modern-ui/settings.ini'
+        self.assertIn('HdMoviesOffered=13', settings.read_text())
+        # The movies of this screen were declined; the pictures are new.
+        settings.write_text(settings.read_text().replace('HdMoviesOffered=13', 'HdMoviesOffered=5'))
+        self.run_dialog('expect:movies=0', 'expect:advanced=0', 'expect:parts=3', 'click:start', size=(2560, 1440))
+        self.assert_pictures(*PICTURES)
+        self.assert_installed('800')
+
+    def test_unfinished_movies_give_no_space_to_the_pictures(self):
+        self.publish_pictures()
+        self.half_finish_1080()
+        self.set_free((64 << 20)+10_000)
+        self.run_dialog('expect:preset=1080', 'expect:start=0', 'key:esc')
+
+    def test_a_refusal_holds_although_the_helper_cannot_run(self):
+        self.agree_to('800')
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.chmod(0o644)
+        self.run_dialog('expect:offer=blocked', 'click:skip')
+        helper.chmod(0o755)
+        self.assertIn('never opened', self.run_dialog('key:esc', ok=False, PROBE_FINISH=1))
+        self.run_dialog('expect:offer=maps', 'key:esc', maps=True, PROBE_FINISH=1)
+        self.assertEqual(self.installed(), set())
+
+    def test_a_retry_waits_until_the_files_are_known(self):
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(f'#!/bin/sh\n[ "$1" = install ] && touch broken && exit 5\n[ -e broken ] && exit 1\nexec "{options.helper}" "$@"\n')
+        self.run_dialog('click:advanced', 'click:movies', 'click:movies', 'click:start', 'wait:movies=failed', 'wait:space=unknown',
+                        'expect:retry=0', 'click:play')
+
+    def test_agreed_pictures_go_on_without_movies_that_do_not_fit(self):
+        """After "don't ask again" nothing may be asked, so what fits is received."""
+        self.publish_pictures()
+        self.agree_to('1080')
+        self.queue('slides')
+        (self.game/'modern-ui/settings.ini').write_text('SkipHdOffer=1\n')
+        self.set_free((64 << 20)+100_000)
+        self.resume()
+        self.assert_pictures('slides')
+        self.assertEqual((self.installed(), self.wanted()), (set(), ['1080']))
+
+    def test_waiting_parts_are_shown_and_finished_ones_noticed(self):
+        self.publish_pictures()
+        with Server(self.source) as server:
+            server.stall_after, server.stalls = 100, '.png'
+            self.run_dialog('wait:idle', 'click:pictures', 'wait:idle', 'click:800', 'wait:idle', 'wait:movies=running', 'expect:running=800',
+                            'expect:running=pictures', 'key:esc', manage=True, source=server.url)
+            server.stall_after, server.stalls = 60000, '.bik'
+            self.run_dialog('wait:idle', 'click:800', 'wait:ready=pictures', 'wait:movies=running', 'expect:running=800',
+                            'key:esc', manage=True, source=server.url)
+            server.stall_after = None
+
+    def queue(self, kind):
+        state = self.game/'modern-ui/hd-media'/kind
+        state.mkdir()
+        shutil.copy(self.source/'pictures'/kind/'manifest.json', state)
+        (state/'wanted').write_text(kind+'\n')
 
     def test_pictures_are_offered_once_to_a_player_who_has_the_movies(self):
         self.run_dialog('click:start')
@@ -422,10 +513,7 @@ class HdFiles(unittest.TestCase):
     def test_everything_agreed_to_goes_on_at_the_next_start(self):
         self.publish_pictures()
         self.agree_to('800')
-        state = self.game/'modern-ui/hd-media/slides'
-        state.mkdir()
-        shutil.copy(self.source/'pictures/slides/manifest.json', state)
-        (state/'wanted').write_text('slides\n')
+        self.queue('slides')
         self.resume()
         self.assert_installed('800')
         self.assert_pictures('slides')
