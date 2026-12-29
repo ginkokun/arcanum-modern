@@ -973,10 +973,14 @@ static ArtTexture* art_get(tig_art_id_t id)
     if (!pixels) {tig_video_buffer_unlock(vb);tig_video_buffer_destroy(vb);return NULL;}
     unsigned int ui_art = tig_art_type(id) == TIG_ART_TYPE_INTERFACE ? tig_art_num_get(id) : 0;
     bool cover = ui_art >= 241 && ui_art <= 249;
-    for(int y=0;y<fd.height;y++) for(int x=0;x<fd.width;x++) {
+    for (int y = 0; y < fd.height; y++) {
+        for (int x = 0; x < fd.width; x++) {
             Uint32 p = ((Uint32*)((unsigned char*)bd.pixels + y * bd.pitch))[x] & 0xFFFFFF;
-            pixels[y * fd.width + x] = p == (ci.background_color & 0xFFFFFF) ? 0 : cover ? equipment_cover_pixel(p)
-                                                                                         : (p | 0xFF000000);
+            if (p == (ci.background_color & 0xFFFFFF))
+                pixels[y * fd.width + x] = 0;
+            else
+                pixels[y * fd.width + x] = cover ? equipment_cover_pixel(p) : (p | 0xFF000000);
+        }
     }
     ArtTexture* art=&arts[art_count++];
     *art = (ArtTexture) { .id = id, .width = fd.width, .height = fd.height, .used = art_frame, .png_retry = png_deferred };
