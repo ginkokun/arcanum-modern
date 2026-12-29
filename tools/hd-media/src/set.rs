@@ -77,21 +77,26 @@ fn starters_present(store: &Store, set: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// What the game may open of these sets. An older pack, or a set that the game
-/// refuses, has no parts.
-fn needed(store: &Store, sets: &[String]) -> BTreeSet<String> {
+/// What the game may open of these sets. An older pack has no parts. A set that
+/// cannot be read now is an error: its parts may be needed.
+fn needed(store: &Store, sets: &[String]) -> Result<BTreeSet<String>> {
     let mut needed: BTreeSet<_> = sets.iter().cloned().collect();
     for sha in sets {
-        let doc = store.set_read(sha).ok().flatten().and_then(|set| serde_json::from_slice::<Node>(&set).ok());
-        needed.extend(doc.iter().flat_map(|d| d.get("parts").list()).map(|p| p.get("id").text().to_owned()));
+        if store.older_pack(sha)?.is_some() {
+            continue;
+        }
+        if let Some(set) = store.set_read(sha)? {
+            let doc: Node = serde_json::from_slice(&set)?;
+            needed.extend(doc.get("parts").list().iter().map(|p| p.get("id").text().to_owned()));
+        }
     }
-    needed
+    Ok(needed)
 }
 
 /// Deletes the parts and sets of ours that these sets do not need. What is in
 /// use stays recorded for the next time.
 fn delete_others(store: &Store, sets: &[String]) -> Result<u64> {
-    let (needed, mut owned) = (needed(store, sets), store.owned()?);
+    let (needed, mut owned) = (needed(store, sets)?, store.owned()?);
     let (mut freed, mut trouble) = (0, None);
     for name in owned.clone().difference(&needed) {
         let gone = store.set_take_away(name)
@@ -116,18 +121,42 @@ fn delete_others(store: &Store, sets: &[String]) -> Result<u64> {
 
 /// After an update. The set before this one stays for `rollback`.
 pub fn tidy(store: &Store) -> Result<()> {
-    let sets = store.pointer()?;
-    for sha in &sets {
-        // Its parts are not known, so nothing is known to be left over.
-        ensure!(store.set_read(sha).is_ok() || !store.owned()?.contains(sha), "damaged set {sha}");
+    delete_others(store, &store.pointer()?).map(drop)
+}
+
+/// On a full disk neither the note nor the files that test the drive can be
+/// written. Until they can, parts are deleted where they are.
+fn delete_until_there_is_room(store: &Store, sets: &[String], mut trouble: anyhow::Error) -> Result<u64> {
+    let (needed, owned) = (needed(store, sets)?, store.owned()?);
+    let mut freed = 0;
+    for name in std::iter::once(None).chain(owned.difference(&needed).map(Some)) {
+        if crate::exit_code(&trouble) != crate::NO_SPACE {
+            return Err(trouble);
+        }
+        match name {
+            None => store.make_room()?,
+            Some(name) => freed += store.part_delete_in_place(name)?,
+        }
+        match store.set_removing(true).and_then(|()| store.check_drive()) {
+            Ok(()) => return Ok(freed),
+            Err(e) => trouble = e,
+        }
     }
-    delete_others(store, &sets).map(drop)
+    Err(trouble)
 }
 
 /// Back to the original graphics. An interrupted removal goes on at the next
 /// start. Returns the bytes freed.
 pub fn remove(store: &Store) -> Result<u64> {
-    let owned = store.owned()?;
+    let owned = match store.owned() {
+        Ok(owned) => owned,
+        Err(e) => {
+            // The original graphics at least. What is ours is not known.
+            store.end_agreement()?;
+            store.pointer_clear()?;
+            return Err(e.context("HD is off, but its files stay"));
+        }
+    };
     if owned.is_empty() {
         let freed = store.texture_cancel(true)?;
         if store.removing()? {
@@ -136,7 +165,8 @@ pub fn remove(store: &Store) -> Result<u64> {
         store.set_removing(false)?;
         return Ok(freed);
     }
-    // On a full disk the note has to wait for the first deletion.
+    // First what needs no space. No later start may go forward by itself.
+    store.end_agreement()?;
     let noted = store.set_removing(true);
     let mut sets = store.pointer()?;
     match sets.first() {
@@ -144,23 +174,20 @@ pub fn remove(store: &Store) -> Result<u64> {
             store.pointer_clear()?;
             sets.clear();
         }
-        // Somebody else's set stays the active one.
-        Some(_) if sets.iter().any(|sha| owned.contains(sha)) => {
-            sets.retain(|sha| !owned.contains(sha));
-            store.pointer_write(&sets)?;
-        }
         _ => {}
     }
+    // Somebody else's set stays the active one.
+    let before = sets.len();
+    sets.retain(|sha| !owned.contains(sha));
     let mut freed = 0;
-    if let Err(e) = noted {
-        store.log(format!("removal: {e:#}"));
-        for name in owned.difference(&needed(store, &sets)) {
-            freed += store.part_take_away(name)?;
-            if freed > 0 { break; }
-        }
-        store.set_removing(true)?;
+    if let Err(e) = noted.and_then(|()| store.check_drive()) {
+        freed += delete_until_there_is_room(store, &sets, e)?;
     }
-    freed += delete_others(store, &sets)? + store.texture_cancel(true)?;
+    freed += store.texture_cancel(true)?;
+    if sets.len() < before {
+        store.pointer_write(&sets)?;
+    }
+    freed += delete_others(store, &sets)?;
     store.store_tidy()?;
     store.set_removing(false)?;
     Ok(freed)
@@ -169,10 +196,20 @@ pub fn remove(store: &Store) -> Result<u64> {
 /// What is ours and has to come again: parts that the game could not read and
 /// that are not whole, and of the active set its index and the parts of the
 /// beginning, without which it was never active. A false alarm ends here.
-pub fn damaged(store: &Store) -> Result<BTreeSet<String>> {
+/// Without an agreement only the active set counts.
+pub fn damaged(store: &Store, active_only: bool) -> Result<BTreeSet<String>> {
     let owned = store.owned()?;
+    if owned.is_empty() {
+        return Ok(owned);
+    }
     let mut damaged = store.marked()?;
     damaged.retain(|id| owned.contains(id));
+    // Left by a removal on a full disk.
+    for id in &owned {
+        if store.part_cut(id)? {
+            damaged.insert(id.clone());
+        }
+    }
     for id in damaged.clone() {
         if part::whole(store, &id) {
             store.log(format!("part {id} is whole"));
@@ -180,7 +217,14 @@ pub fn damaged(store: &Store) -> Result<BTreeSet<String>> {
             damaged.remove(&id);
         }
     }
-    if let Some(active) = store.pointer()?.into_iter().next().filter(|sha| owned.contains(sha)) {
+    let active = store.pointer()?.into_iter().next();
+    if active_only && !damaged.is_empty() {
+        // One that only the set before needs may never be offered again.
+        if let Ok(needed) = needed(store, active.as_slice()) {
+            damaged.retain(|id| needed.contains(id));
+        }
+    }
+    if let Some(active) = active.filter(|sha| owned.contains(sha)) {
         match store.set_read(&active) {
             Ok(Some(set)) => {
                 for id in starters(&set)? {

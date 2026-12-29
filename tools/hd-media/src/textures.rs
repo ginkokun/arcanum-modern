@@ -345,8 +345,16 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
     let start = args.command == "install" && args.presets.is_empty();
     if start && store.removing()? { return remove(store); }
     // What the game could not read, or would not find. It is repaired without being asked.
-    let damaged = if args.command == "install" { set::damaged(store)? } else { BTreeSet::new() };
-    if start && store.wanted().is_empty() && damaged.is_empty() { return Ok(0); }
+    let idle = start && store.wanted().is_empty();
+    let damaged = match args.command.as_str() {
+        "install" => match set::damaged(store, idle) {
+            // Nobody has asked for anything.
+            Err(e) if idle => { store.log(format!("textures: {e:#}")); return Ok(0); }
+            damaged => damaged?,
+        },
+        _ => BTreeSet::new(),
+    };
+    if idle && damaged.is_empty() { return Ok(0); }
     let answer = match verified(store, trust, args.refresh || args.command == "install", args.command == "install") {
         Ok(answer) => answer,
         Err(e) => {
@@ -360,7 +368,6 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
         return Ok(0);
     }
     let Answer::Known(offer) = answer else { return Ok(UNAVAILABLE); };
-    if start && store.wanted().is_empty() && damaged.is_empty() { return Ok(0); }
     // Before anything is agreed to or downloaded.
     let parts = match usable(&offer) {
         Ok(parts) => parts,
@@ -373,7 +380,7 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
     store.check_drive()?;
     // A new agreement ends a removal that was interrupted.
     store.set_removing(false)?;
-    if start && store.wanted().is_empty() { return repair(store, &offer, parts, damaged); }
+    if idle { return repair(store, &offer, parts, damaged); }
     store.want(&["textures"])?;
     // An error keeps the agreement: the next start goes on, and a part with an
     // error of its publisher is not downloaded again for that.
@@ -478,6 +485,9 @@ fn usable(offer: &Offer) -> Result<Vec<(&Item, Described)>> {
 
 fn remove(store: &Store) -> Result<u8> {
     println!("remove textures {}", set::remove(store)?);
+    if let Some(sha) = store.pointer()?.first() {
+        println!("still active, not installed by this helper: {sha}");
+    }
     Ok(0)
 }
 
@@ -492,13 +502,20 @@ fn clean(store: &Store, parts: &[(&Item, Described)], damaged: &BTreeSet<String>
 }
 
 /// Replaces what is damaged. Installs nothing else and switches nothing.
-fn repair(store: &Store, offer: &Offer, mut parts: Vec<(&Item, Described)>, damaged: BTreeSet<String>) -> Result<u8> {
+fn repair(store: &Store, offer: &Offer, mut parts: Vec<(&Item, Described)>, mut damaged: BTreeSet<String>) -> Result<u8> {
+    let sha = &offer.entry.set_sha256;
+    if damaged.contains(sha) {
+        // The lost index could not tell which parts of the beginning are lost, too.
+        for (_, part) in &parts[..offer.starters.len()] {
+            if !store.part_present(&part.id)? { damaged.insert(part.id.clone()); }
+        }
+        store.claim_in_store(damaged.iter().map(String::as_str))?;
+    }
     clean(store, &parts, &damaged)?;
     parts.retain(|(_, part)| damaged.contains(&part.id));
     let total = parts.iter().map(|(i, _)| i.bytes).sum();
     let mut work = Work { store, offer, damaged, done: 0, total };
     work.parts(&parts, 0..parts.len(), true)?;
-    let sha = &offer.entry.set_sha256;
     if work.damaged.remove(sha) { set::activate(store, sha, &offer.set)?; }
     if let Some(id) = work.damaged.first() {
         store.log(format!("{id} is damaged, and this release does not have it"));

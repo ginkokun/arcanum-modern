@@ -714,7 +714,7 @@ fn a_removal_leaves_nothing_of_ours_and_all_of_the_rest() {
     assert!(!w.hd().exists() && w.paths().len() == requests);
     assert_eq!(w.outside(), outside);
     let left: Vec<_> = tree(&w.state()).into_keys().collect();
-    assert_eq!(left, ["catalogue", "lock", "manifest.json", "owned", "partials", "set.json", "wanted"]);
+    assert_eq!(left, ["catalogue", "lock", "manifest.json", "owned", "partials", "set.json"]);
     // Neither the next start nor a second removal does anything.
     assert_eq!(w.exec("install", &[], &trust), 0);
     assert_eq!(w.exec("remove", INSTALL, &trust), 0);
@@ -789,11 +789,139 @@ fn a_removal_works_on_a_full_disk() {
     let (_, w, trust) = world();
     assert_eq!(w.exec("install", INSTALL, &trust), 0);
     w.store().want(&["textures"]).unwrap();
-    // No note can be written before something is deleted.
-    crate::store::FAIL_NOTE.set(Some((0, false)));
+    // Nothing can be written, not even a file to test the drive.
+    crate::store::FULL.set(Some(4));
     assert_eq!(w.exec("remove", INSTALL, &trust), 0);
-    assert!(crate::store::FAIL_NOTE.get().is_none());
+    assert!(crate::store::FULL.get().is_none());
     assert!(!w.hd().exists() && w.store().wanted().is_empty() && !w.store().removing().unwrap());
+
+    // Stopped at any step: a part that was cut is not taken for a whole one.
+    for step in 0.. {
+        let (_, w, trust) = world();
+        assert_eq!(w.exec("install", INSTALL, &trust), 0);
+        let good = tree(&w.hd());
+        crate::store::FULL.set(Some(7));
+        STOP_AFTER.set(Some(step));
+        let result = catch_unwind(AssertUnwindSafe(|| w.exec("remove", INSTALL, &trust)));
+        STOP_AFTER.set(None);
+        crate::store::FULL.set(None);
+        if let Ok(code) = result {
+            assert!(code == 0 && step > 10 && !w.hd().exists());
+            break;
+        }
+        assert_eq!(w.exec("install", INSTALL, &trust), 0, "{step}");
+        assert_eq!(tree(&w.hd()), good, "{step}");
+    }
+
+    // Not even that helps: HD is off all the same, and does not come back.
+    let (_, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    w.store().want(&["textures"]).unwrap();
+    crate::store::FULL.set(Some(1000));
+    assert_ne!(w.exec("remove", INSTALL, &trust), 0);
+    crate::store::FULL.set(None);
+    assert!(w.active().is_empty() && w.store().wanted().is_empty());
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert!(w.active().is_empty());
+    assert_eq!(w.exec("remove", INSTALL, &trust), 0);
+    assert!(!w.hd().exists());
+}
+
+#[test]
+fn a_removal_counts_received_files_and_cleans_reports_of_a_running_game() {
+    let (f, w, trust) = world();
+    w.replies.lock().unwrap().remove(&format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[1].name));
+    assert_eq!(w.exec("install", INSTALL, &trust), UNAVAILABLE);
+    let size: usize = tree(&w.hd()).values().map(Vec::len).sum::<usize>() - fs::read(w.hd().join("active")).unwrap().len();
+    // Received, but not laid out yet.
+    fs::write(w.state().join(hash(&f.transfers[1])), &f.transfers[1]).unwrap();
+    fs::write(w.state().join("partials"), format!("{}\n", hash(&f.transfers[1]))).unwrap();
+    // The helper never had this one in the store.
+    mark(&w, &"d".repeat(64));
+    assert_eq!(set::remove(&w.store()).unwrap(), (size + f.transfers[1].len()) as u64);
+    assert!(!w.hd().exists());
+}
+
+#[test]
+fn a_damaged_record_still_lets_the_player_switch_hd_off() {
+    let (_, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    fs::write(w.state().join("owned"), b"x\n").unwrap();
+    assert_eq!(w.exec("remove", INSTALL, &trust), crate::FAILED);
+    assert!(w.active().is_empty() && w.hd().join("parts").exists());
+    assert_eq!(w.exec("install", &[], &trust), 0);
+}
+
+#[test]
+fn parts_of_a_set_that_cannot_be_read_now_stay() {
+    let (f, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let other = "e".repeat(64);
+    fs::create_dir(w.hd().join(&other)).unwrap();
+    fs::write(w.hd().join(&other).join("set.json"), &f.set).unwrap();
+    fs::write(w.hd().join("active"), format!("[\"{other}\"]")).unwrap();
+    assert_eq!(w.exec("remove", INSTALL, &trust), crate::FAILED);
+    assert!(f.list.files[..3].iter().all(|i| w.there(&i.name)) && w.active() == [other]);
+    // The same after an update, whose success this does not change.
+    let (f, w, trust) = world();
+    let first = w.offer(&f, 1, &[(0, true)], "one");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    fs::write(w.hd().join(&first).join("set.json"), b"x").unwrap();
+    let second = w.offer(&f, 2, &[(2, true)], "two");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert!(w.there(&f.list.files[0].name) && w.active() == [second, first]);
+}
+
+#[test]
+fn a_start_without_an_agreement_is_quiet() {
+    // Never asked for textures: a strange store is no concern.
+    let (_, w, trust) = world();
+    fs::create_dir_all(w.hd()).unwrap();
+    fs::write(w.hd().join("reports"), b"a file").unwrap();
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert!(w.paths().is_empty());
+    // A damaged part that only the set before needs is not asked for at each start.
+    let (f, w, trust) = world();
+    w.offer(&f, 1, &[(0, true)], "one");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    fs::write(image(&w, &f.list.files[0].name), b"x").unwrap();
+    mark(&w, &f.list.files[0].name);
+    w.offer(&f, 2, &[(2, true)], "two");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let requests = w.paths().len();
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert_eq!(w.paths().len(), requests);
+}
+
+#[test]
+fn a_lost_index_and_a_lost_beginning_come_back_together() {
+    let (f, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let good = tree(&w.hd());
+    fs::remove_dir_all(w.hd().join(hash(&f.set))).unwrap();
+    fs::remove_dir_all(w.hd().join("parts").join(&f.list.files[2].name)).unwrap();
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert_eq!(tree(&w.hd()), good);
+}
+
+#[test]
+fn a_repair_leaves_the_reserve_and_keeps_what_it_has_received() {
+    let (f, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let id = &f.list.files[1].name;
+    // Another file beside the right ones is damage as well.
+    fs::write(w.hd().join("parts").join(id).join("images/Extra.png"), b"x").unwrap();
+    mark(&w, id);
+    let args = Args::parse(["install", "--game", w.game.to_str().unwrap(), "--component", "textures"].into_iter().map(String::from)).unwrap().unwrap();
+    let mut store = w.store();
+    store.assume_free = Some(2 << 30);
+    w.asked();
+    assert_eq!(crate::exit_code(&run(&args, &store, &trust).unwrap_err()), 4);
+    assert!(w.asked().is_empty());
+    fs::write(w.state().join(hash(&f.transfers[1])), &f.transfers[1]).unwrap();
+    fs::write(w.state().join("partials"), format!("{}\n", hash(&f.transfers[1]))).unwrap();
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert!(w.asked().is_empty() && !w.hd().join("parts").join(id).join("images/Extra.png").exists());
 }
 
 #[test]

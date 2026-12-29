@@ -405,7 +405,12 @@ pub fn whole(store: &Store, id: &str) -> bool {
         (hex::encode(Sha256::digest(&data)) == sha).then_some(data)
     };
     let rows = has("manifest.json", MANIFEST, id).and_then(|m| image_rows(&m).ok());
-    rows.is_some_and(|rows| rows.iter().all(|(name, sha)| has(name, IMAGE, sha).is_some()))
+    // The game also minds a second file whose name differs in case only.
+    let only = |rows: &[(String, String)]| {
+        let named: BTreeSet<_> = rows.iter().map(|(n, _)| n.clone()).chain(["manifest.json".into()]).collect();
+        store.part_names(id).is_ok_and(|found| found == named)
+    };
+    rows.is_some_and(|rows| only(&rows) && rows.iter().all(|(name, sha)| has(name, IMAGE, sha).is_some()))
 }
 
 #[cfg(test)]
