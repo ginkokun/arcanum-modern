@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The English compact log label fits the real font; locale, journal and action stay intact."""
+"""The combat button row fits the real font in every language; journal and action stay intact."""
 from pathlib import Path
 import os
 import shlex
@@ -19,14 +19,13 @@ combat = (ui / 'modern_combat.inc').read_text()
 modern = (ui / 'modern_ui.c').read_text()
 bar = (ui / 'modern_bottom_bar.inc').read_text()
 text = (ui / 'modern_button_text.inc').read_text()
-assert 'tactical_button(log,1106,tactical_log_button_text(),tactical_log_open,true);' in combat
+assert 'tactical_button(row.log, 1106, tactical_log_button_text(), tactical_log_open, true);' in combat
 assert 'if(action==1106){tactical_log_open=!tactical_log_open;return true;}' in combat
 assert 'game_text(modern_intgame_text(1004))' in modern  # full Modern journal caption
 assert 'dword_64C674 = 1004;' in (ui / 'intgame.c').read_text()  # Classic still uses MES
 assert 'fonts[BUTTON_FONT].size!=20*button_scale/100.0f' in modern
-log_width = next(line.strip().split(',log_width=')[1][:-1] for line in combat.splitlines() if ',log_width=' in line)
-box_inset = next(line.split('r.w-')[1].split(',')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT,label' in line)
-box_vert = next(line.split('r.h-')[1].split('}')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT,label' in line)
+box_inset = next(line.split('r.w - ')[1].split(',')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT, label' in line)
+box_vert = next(line.split('r.h - ')[1].split('}')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT, label' in line)
 height = next(line.strip().split('control_height=')[1].split(',')[0] for line in combat.splitlines() if 'control_height=' in line)
 
 code = r'''
@@ -60,6 +59,28 @@ static const char* SDL_getenv(const char* key)
 static const char* modern_intgame_text(int number)
 {if(number==0)return level;assert(number==1004);return caption;}
 static const char* game_text(const char* value) {return value;}
+/* What a player sees in each language: the packs' rows and game messages. */
+typedef struct {const char *code,*ai,*you,*log,*real,*turns,*end;} Language;
+static const Language languages[]={
+    {"en","Allies: AI","Allies: you","Log","Real Time","Turn-Based","End turn"},
+    {"fr","Alliés : IA","Alliés : vous","Journal","Temps réel","Tour par tour","Fin du tour"},
+    {"es","Aliados: IA","Aliados: tú","Diario","Tiempo Real","Por Turnos","Fin del turno"},
+    {"it","Alleati: IA","Alleati: tu","Diario","Tempo reale","A turni","Termina turno"},
+    {"ru","Отряд: ИИ","Отряд: вы","Журнал","Реал Тайм","Пошаговый","Конец хода"},
+    {"uk","Загін: ШІ","Загін: ви","Журнал","Реальний час","Покроковий","Кінець ходу"},
+};
+static const Language* speech;
+static const char* tr(const char* fr,const char* en)
+{
+    assert(fr && en);
+    if(!speech)return en;
+    return !strcmp(en,"Allies: AI")?speech->ai:!strcmp(en,"Allies: you")?speech->you:!strcmp(en,"Log")?speech->log:en;
+}
+enum {TC_END,KB_END};
+#define BUTTON_FONT 0
+static const char* tactical_text(int id) {assert(id==TC_END);return speech->end;}
+static const char* key_name(int id) {assert(id==KB_END);return "E";}
+static const char* combat_mode_text(int mode) {return mode?speech->turns:speech->real;}
 ''' + '\n'.join(line for line in bar.splitlines() if line.startswith('#define BOTTOM_BAR_')) + '\n' + '\n'.join((
     function(modern, 'static void glyph_points('),
     function(modern, 'static bool make_font('),
@@ -67,13 +88,12 @@ static const char* game_text(const char* value) {return value;}
     function(bar, 'static SDL_FRect bottom_bar_message_rect('),
     text[text.index('typedef struct ButtonTextLayout'):text.index('static bool button_label(')],
     function(combat, 'static const char* tactical_log_button_text('),
+    combat[combat.index('typedef struct CombatRow'):combat.index('static const char* combat_allies_text(')],
+    function(combat, 'static const char* combat_allies_text('),
+    function(combat, 'static CombatRow combat_row('),
+    function(combat, 'static void combat_allies_label('),
 )) + f'''
-static float ink_width(void)
-{{
-    SDL_FRect content=bottom_bar_message_rect();
-    float gap=6;
-    return {log_width}-{box_inset};
-}}
+#define INSET {box_inset}
 #define INK_HEIGHT ({height}-{box_vert})
 ''' + r'''
 static void expect(const char* locale,const char* level_text,const char* full,const char* wanted)
@@ -107,13 +127,49 @@ int main(int argc,char** argv)
         density=(float)screens[i][1]/900;canvas_w=screens[i][0]/density;canvas_h=screens[i][1]/density;
         for(int scale=75;scale<=150;scale+=25) {
             assert(make_font(&fonts[0],font,20*scale/100.0f));
-            ButtonTextLayout label=button_text_layout(0,tactical_log_button_text(),ink_width(),INK_HEIGHT);
-            assert(label.count==1 && !label.shortened && !strcmp(label.lines[0],"Log"));
-            assert(label.ink[0].w<=ink_width() && label.height<=INK_HEIGHT);
+            for(size_t l=0;l<sizeof(languages)/sizeof(languages[0]);l++) {
+                speech=&languages[l];language=speech->code;level="Level";caption=l?"A long journal caption":"Log Book";
+                SDL_FRect content=bottom_bar_message_rect();
+                CombatRow row=combat_row(content);
+                SDL_FRect slot[]={row.allies,row.log,row.mode,row.end};
+                assert(fabsf(slot[0].x-content.x)<.01f && fabsf(slot[3].x+slot[3].w-content.x-content.w)<.01f);
+                for(int j=0;j<3;j++)assert(slot[j].w>INSET && slot[j+1].x>=slot[j].x+slot[j].w+2.9f);
+                char end[64];snprintf(end,sizeof(end),row.end_key?"%s [E]":"%s",speech->end);
+                const char* words[]={speech->ai,speech->you,speech->log,speech->real,speech->turns,end};
+                const int place[]={0,0,1,2,2,3};
+                bool whole=true;
+                for(int j=0;j<6;j++)whole&=!button_text_layout(0,words[j],slot[place[j]].w-INSET,INK_HEIGHT).shortened;
+                /* Whole up to 125% everywhere; the key stays at 100%. English fits at 150% too. */
+                if(scale<=125 || !l)assert(whole);
+                if(scale<=100)assert(row.end_key);
+                /* The pending mark never shortens the name of who plays. */
+                for(int pending=0;pending<2;pending++)for(int ai=0;ai<2;ai++) {
+                    char mark[128];combat_allies_label(row.allies,ai,pending,mark,sizeof(mark));
+                    const char* word=ai?speech->ai:speech->you;
+                    assert(!strncmp(mark,word,strlen(word)));
+                    assert(pending || !strcmp(mark,word));
+                    if(scale<=125)assert(!button_text_layout(0,mark,row.allies.w-INSET,INK_HEIGHT).shortened);
+                    if(scale<=100 && pending)assert(strstr(mark," *"));
+                }
+                assert(!strcmp(tactical_log_button_text(),speech->log));
+            }
+            speech=NULL;
+            ButtonTextLayout mark=button_text_layout(0,"*",500,INK_HEIGHT);
+            assert(fabsf(mark.top-(INK_HEIGHT-mark.height)/2)<.01f);
+            /* One row of buttons shares a baseline, with or without tails. */
+            const char* row[]={"Log","Allies: you","Real Time","Turn-Based"};
+            float baseline=0;
+            for(int j=0;j<4;j++) {
+                ButtonTextLayout text=button_text_layout(0,row[j],500,INK_HEIGHT);
+                float line=text.top-text.ink[0].y;
+                assert(text.top>=0 && text.top+text.height<=INK_HEIGHT+.01f);
+                if(j)assert(fabsf(line-baseline)<.01f);
+                baseline=line;
+            }
         }
     }
     free(font);
-    puts("PASS: real Book.ttf tactical Log fits at 75–150%; other locales and full caption preserved");
+    puts("PASS: the combat row fits Book.ttf in six languages up to 125%; other locales and full caption preserved");
 }
 '''
 

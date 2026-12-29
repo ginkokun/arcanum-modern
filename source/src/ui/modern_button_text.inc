@@ -6,7 +6,7 @@ typedef struct ButtonTextLayout {
     char lines[2][1024];
     SDL_FRect ink[2];
     int count;
-    float step, height;
+    float step, height, top;
     bool shortened;
 } ButtonTextLayout;
 
@@ -80,6 +80,20 @@ static ButtonTextLayout button_text_layout(int font_id,const char* text,float wi
     }
     layout.step=layout.ink[0].h+2;
     layout.height=layout.ink[0].h+(layout.count==2?2+layout.ink[1].h:0);
+    layout.top = (height - layout.height) / 2;
+    /* Marks such as "*" or "+" have no baseline to share: keep them centered. */
+    bool word = false;
+    for (const char* c = layout.lines[0]; *c; c++)
+        word |= (*c >= '0' && *c <= '9') || ((*c | 32) >= 'a' && (*c | 32) <= 'z') || (unsigned char)*c >= 0x80;
+    if (word && layout.count == 1 && layout.height <= height) {
+        /* Center one line by its capitals: centering the ink itself lifts "Log"
+         * above "Real Time" because of its tail. Leave room for a tail in every
+         * label, so that a row of buttons keeps one baseline. */
+        SDL_FRect capital = button_text_bounds(font_id, "H"), tail = button_text_bounds(font_id, "Hg");
+        float line = (height - capital.h) / 2 - capital.y;
+        line = fminf(line, height - tail.y - tail.h);
+        layout.top = fmaxf(0, fminf(height - layout.height, line + layout.ink[0].y));
+    }
     return layout;
 }
 
@@ -93,7 +107,7 @@ static bool button_label(int font_id,const char* text,SDL_FRect rect,bool center
         (int)floorf(rect.x+rect.w)-(int)ceilf(rect.x),(int)floorf(rect.y+rect.h)-(int)ceilf(rect.y)};
     if(clipped)SDL_GetRectIntersection(&clip,&old_clip,&clip);
     SDL_SetRenderClipRect(renderer,&clip);
-    float y=rect.y+(rect.h-layout.height)/2;
+    float y = rect.y + layout.top;
     for(int i=0;i<layout.count;i++) {
         SDL_FRect ink=layout.ink[i];
         text_draw(font_id,layout.lines[i],rect.x+(center?(rect.w-ink.w)/2:0)-ink.x,

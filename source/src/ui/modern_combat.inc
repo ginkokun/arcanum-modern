@@ -371,6 +371,10 @@ static void draw_tactical_preview(void)
     if(p->chance>=0){snprintf(budget,sizeof(budget),"  ·  %s %d%%",game_text(modern_intgame_text(20)),p->chance);SDL_strlcat(detail,budget,sizeof(detail));}
     if(p->kind==1 && p->count>1)SDL_strlcat(detail,"  ·  ",sizeof(detail)),SDL_strlcat(detail,tactical_text(TC_AFTER_MOVE),sizeof(detail));
     if(p->fatigue)SDL_strlcat(detail,"  ·  ",sizeof(detail)),SDL_strlcat(detail,tactical_text(TC_FATIGUE),sizeof(detail));
+    /* The reason starts its own line: no separator in front of it. */
+    static const char separator[] = "  ·  ";
+    if (!strncmp(detail, separator, sizeof(separator) - 1))
+        memmove(detail, detail + sizeof(separator) - 1, strlen(detail) - sizeof(separator) + 2);
     char health[1200]="";
     /* Exact party health is useful while aiming, including a one-point deficit.
      * Read the current engine values; do not predict healing or reveal enemies. */
@@ -414,26 +418,97 @@ static void tactical_button(SDL_FRect r,int action,const char* label,bool select
 {
     button(r,action,"",-1,selected,available);
     if(!control_symbol(r,label,available,selected || (available && inside(r,mouse_x,mouse_y))))
-        button_label(BUTTON_FONT,label,(SDL_FRect){r.x+5,r.y+3,r.w-10,r.h-6},
-            true,menu_control_color(r,selected,available));
-}
-static void draw_combat_mode_button(SDL_FRect content,bool turn_based)
-{
-    const char* label=combat_mode_text(turn_based?0:1);
-    SDL_FRect mode={content.x+content.w*.445f,content.y+content.h-30,content.w*.265f,30};
-    tactical_button(mode,1112,label,false,!tig_net_is_active() && intgame_mode_get()!=INTGAME_MODE_DIALOG);
+        button_label(BUTTON_FONT, label, (SDL_FRect) { r.x + 3.5f, r.y + 3, r.w - 7, r.h - 6 },
+            true, menu_control_color(r, selected, available));
 }
 
 static const char* tactical_log_button_text(void)
 {
     const char* label=game_text(modern_intgame_text(1004));
     const char* locale=SDL_getenv("ARCANUM_UI_LANGUAGE");
+    /* A language pack can name the button itself: its journal caption may be long. */
+    const char* name = tr("Journal", "Log");
+    if (locale && strcmp(locale, "off") && strcmp(locale, "en") && strcmp(name, "Log")) return name;
     /* Only abbreviate the stock English caption in this compact control.
      * "off" means use the installed edition, not necessarily English. */
     if((!locale || !strcmp(locale,"off") || !strcmp(locale,"en"))
         && !strcmp(modern_intgame_text(0),"Level") && !strcmp(label,"Log Book"))
         return "Log";
     return label;
+}
+
+typedef struct CombatRow {
+    SDL_FRect allies, log, mode, end;
+    bool end_key; /* the End turn button has room for its key */
+} CombatRow;
+
+static const char* combat_allies_text(bool automatic)
+{
+    return automatic ? tr("Alliés : IA", "Allies: AI") : tr("Alliés : vous", "Allies: you");
+}
+
+/* The four buttons share the row by the width of their words, which differ a
+ * lot between languages. Both states of a button count, so that a click does
+ * not move the row, and Turn-Based stays where Real Time was. */
+static CombatRow combat_row(SDL_FRect content)
+{
+    const float gap = 3, inset = 7, height = 30;
+    float text[4], total = 0, room = content.w - 3 * gap - 4 * inset - 0.5f;
+    char end[160];
+    text[0] = fmaxf(button_text_bounds(BUTTON_FONT, combat_allies_text(true)).w, button_text_bounds(BUTTON_FONT, combat_allies_text(false)).w);
+    text[1] = button_text_bounds(BUTTON_FONT, tactical_log_button_text()).w;
+    text[2] = button_text_bounds(BUTTON_FONT, combat_mode_text(0)).w;
+    text[2] = fmaxf(text[2], button_text_bounds(BUTTON_FONT, combat_mode_text(1)).w);
+    snprintf(end, sizeof(end), "%s [%s]", tactical_text(TC_END), key_name(KB_END));
+    text[3] = button_text_bounds(BUTTON_FONT, end).w;
+    for (int i = 0; i < 4; i++)
+        total += text[i];
+    CombatRow row = { .end_key = total <= room };
+    if (!row.end_key) {
+        total -= text[3];
+        text[3] = button_text_bounds(BUTTON_FONT, tactical_text(TC_END)).w;
+        total += text[3];
+    }
+    if (total > room) {
+        /* Shorten the longest words only; the short ones stay whole. */
+        float limit = room / 4;
+        for (int pass = 0; pass < 4; pass++) {
+            float left = room;
+            int wide = 0;
+            for (int i = 0; i < 4; i++) {
+                if (text[i] > limit)
+                    wide++;
+                else
+                    left -= text[i];
+            }
+            if (wide) limit = left / wide;
+        }
+        for (int i = 0; i < 4; i++)
+            text[i] = fminf(text[i], limit);
+        total = room;
+    }
+    float x = content.x, spare = (room + 0.5f - total) / 4; /* never lose a letter to rounding */
+    SDL_FRect* slots[] = { &row.allies, &row.log, &row.mode, &row.end };
+    for (int i = 0; i < 4; i++) {
+        float width = text[i] + inset + spare;
+        *slots[i] = (SDL_FRect) { x, content.y + content.h - height, width, height };
+        x += width + gap;
+    }
+    return row;
+}
+
+/* The pending mark must not cost the word that names who plays; the hover hint explains it too. */
+static void combat_allies_label(SDL_FRect slot, bool automatic, bool pending, char* label, size_t size)
+{
+    snprintf(label, size, "%s *", combat_allies_text(automatic));
+    if (!pending || button_text_bounds(BUTTON_FONT, label).w > slot.w - 7)
+        snprintf(label, size, "%s", combat_allies_text(automatic));
+}
+
+static void draw_combat_mode_button(SDL_FRect content, bool turn_based)
+{
+    tactical_button(combat_row(content).mode, 1112, combat_mode_text(turn_based ? 0 : 1), false,
+        !tig_net_is_active() && intgame_mode_get() != INTGAME_MODE_DIALOG);
 }
 
 static SDL_FRect tactical_order_rect(int column)
@@ -467,17 +542,17 @@ static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect cont
         for(int i=0;i<cells;i++)fill((SDL_FRect){x+i*width/cells,info.y+info.h-10,width/cells-3,8},
             i*maximum<pa*cells?(preview && i*maximum>=after*cells?(SDL_Color){215,157,70,255}:(SDL_Color){126,173,108,255}):(SDL_Color){57,49,35,255});
     }
-    float y=content.y+content.h-control_height,gap=6;
-    float ai_width=content.w*.27f,log_width=content.w*.175f-2*gap;
-    SDL_FRect ai={content.x,y,ai_width,control_height};
-    SDL_FRect log={ai.x+ai.w+gap,y,log_width,control_height};
-    SDL_FRect end={content.x+content.w*.71f+gap,y,content.w*.29f-gap,control_height};
+    CombatRow row = combat_row(content);
+    SDL_FRect ai = row.allies, end = row.end;
     draw_combat_mode_button(content,true);
     bool automatic=combat_companion_ai_get();char label[128];
-    snprintf(label,sizeof(label),"%s%s",automatic?tr("Alliés auto","Auto allies"):tr("Alliés manuels","Manual allies"),combat_companion_ai_pending()?" *":"");
+    combat_allies_label(ai, automatic, combat_companion_ai_pending(), label, sizeof(label));
     tactical_button(ai,1109,label,automatic,!tig_net_is_active());
-    tactical_button(log,1106,tactical_log_button_text(),tactical_log_open,true);
-    snprintf(label,sizeof(label),"%s [%s]",tactical_text(TC_END),key_name(KB_END));
+    tactical_button(row.log, 1106, tactical_log_button_text(), tactical_log_open, true);
+    if (row.end_key)
+        snprintf(label, sizeof(label), "%s [%s]", tactical_text(TC_END), key_name(KB_END));
+    else
+        SDL_strlcpy(label, tactical_text(TC_END), sizeof(label));
     tactical_button(end,1100,label,false,ready);
     if(ready)outline((SDL_FRect){end.x+2,end.y+2,end.w-4,end.h-4},GOLD);
     if(inside(ai,mouse_x,mouse_y)) {
