@@ -637,6 +637,17 @@ static void fill(SDL_FRect r, SDL_Color c)
 
 static void outline(SDL_FRect r, SDL_Color c)
 {
+    /* Below 900 lines a one-unit side is thinner than a pixel and can fall
+     * between two pixels. Draw each side one whole pixel wide there. */
+    if (density < 1) {
+        float px = 1 / density;
+        float side = fmaxf(0, r.h - 2 * px);
+        fill((SDL_FRect) { r.x, r.y, r.w, px }, c);
+        fill((SDL_FRect) { r.x, r.y + r.h - px, r.w, px }, c);
+        fill((SDL_FRect) { r.x, r.y + px, px, side }, c);
+        fill((SDL_FRect) { r.x + r.w - px, r.y + px, px, side }, c);
+        return;
+    }
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
     SDL_RenderRect(renderer, &r);
 }
