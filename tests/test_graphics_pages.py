@@ -271,10 +271,15 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     assert(find(419)->enabled&&!find(420)->enabled);
     pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==419);
     check_pad_reachable();
-    /* Actual keyboard focus/activation onto the previous-page arrow. */
-    SDL_Event e={.type=SDL_EVENT_KEY_DOWN,.key={.scancode=SDL_SCANCODE_RETURN}};
+    /* Turning the page without the keyboard must not light the other arrow. */
+    assert(graphics_keyboard_focus==-1);
+    SDL_Event e={.type=SDL_EVENT_KEY_DOWN,.key={.scancode=SDL_SCANCODE_TAB}};
+    for(int i=0;i<button_count&&graphics_keyboard_focus!=419;i++)assert(graphics_keyboard_event(&e));
+    e.key.scancode=SDL_SCANCODE_RETURN;
     assert(graphics_keyboard_focus==419&&graphics_keyboard_event(&e)&&pending_action==419);
     assert(graphics_page_action(pending_action));pending_action=-1;assert(graphics_page==0);
+    /* The keyboard's focus moves to the arrow that still works. */
+    assert(graphics_keyboard_focus==420);
     simulate_draw();pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==420);
     assert(shoulder(1)&&pending_action==420&&graphics_page_action(pending_action));pending_action=-1;
     simulate_draw();pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==419);

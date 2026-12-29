@@ -3153,7 +3153,9 @@ static bool graphics_page_action(int action)
         int next = action == GRAPHICS_PREVIOUS_PAGE_ACTION ? 0 : 1;
         if (next != graphics_page) {
             graphics_page = next;
-            graphics_keyboard_focus = next ? GRAPHICS_PREVIOUS_PAGE_ACTION : GRAPHICS_NEXT_PAGE_ACTION;
+            /* Follow the keyboard to the other arrow; a click shows no focus. */
+            if (graphics_keyboard_focus >= 0)
+                graphics_keyboard_focus = next ? GRAPHICS_PREVIOUS_PAGE_ACTION : GRAPHICS_NEXT_PAGE_ACTION;
             graphics_page_focus_pending = true;
             button_count = 0;
             pressed_action = -1;
@@ -3325,8 +3327,7 @@ static void draw_menu(void)
         if (!pending && graphics_keyboard_focus >= 0) {
             for (int i = 0; i < button_count; ++i) {
                 if (buttons[i].enabled && buttons[i].action == graphics_keyboard_focus) {
-                    SDL_FRect outline_rect = buttons[i].rect;
-                    outline((SDL_FRect) { outline_rect.x - 2, outline_rect.y - 2, outline_rect.w + 4, outline_rect.h + 4 }, GOLD);
+                    focus_glow(buttons[i].rect, buttons[i].brass);
                     break;
                 }
             }
