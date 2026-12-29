@@ -1,6 +1,5 @@
 //! Lays one received transfer file out as a part of the game's HD store.
-//! The form is described in tools/arc-hd/README.md. No command uses this yet:
-//! the set and its pointer come with the next step.
+//! The form is described in tools/arc-hd/README.md.
 use crate::manifest::{digest, Item};
 use crate::store::{fits, is_full, Stop, Store};
 use anyhow::{bail, ensure, Context, Result};
@@ -11,10 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 
 const MARK: &[u8; 8] = b"ARCPART1";
-const MANIFEST: u64 = 16 << 20; // as in the game
+pub const MANIFEST: u64 = 16 << 20; // as in the game
 const IMAGE: u64 = 17 << 20; // as in the builder
 /// What a file takes on the disk beyond its size, at most, on usual drives.
-const BLOCK: u64 = 4096;
+pub const BLOCK: u64 = 4096;
 
 #[derive(Debug, PartialEq)]
 pub enum Fault {
@@ -43,13 +42,19 @@ pub enum Outcome {
 
 /// JSON as the game reads it: a member that is there twice is an error, and a
 /// list in place of an object is not taken for one.
-enum Node {
+pub enum Node {
     Other,
+    Flag(bool),
     Whole(i64),
     Real(f64),
     Text(String),
     List(Vec<Node>),
     Object(BTreeMap<String, Node>),
+}
+
+/// The game's library refuses a document that holds one, also as an escape.
+fn no_nul<E: serde::de::Error>(text: &str) -> Result<(), E> {
+    if text.contains('\0') { Err(E::custom("a NUL")) } else { Ok(()) }
 }
 
 impl<'de> Deserialize<'de> for Node {
@@ -63,8 +68,8 @@ impl<'de> Deserialize<'de> for Node {
             fn visit_unit<E>(self) -> Result<Node, E> {
                 Ok(Node::Other)
             }
-            fn visit_bool<E>(self, _: bool) -> Result<Node, E> {
-                Ok(Node::Other)
+            fn visit_bool<E>(self, yes: bool) -> Result<Node, E> {
+                Ok(Node::Flag(yes))
             }
             fn visit_i64<E>(self, n: i64) -> Result<Node, E> {
                 Ok(Node::Whole(n))
@@ -72,10 +77,16 @@ impl<'de> Deserialize<'de> for Node {
             fn visit_u64<E: serde::de::Error>(self, n: u64) -> Result<Node, E> {
                 i64::try_from(n).map(Node::Whole).map_err(E::custom)
             }
-            fn visit_f64<E>(self, n: f64) -> Result<Node, E> {
+            fn visit_f64<E: serde::de::Error>(self, n: f64) -> Result<Node, E> {
+                // The game refuses a longer integer, which arrives here as well.
+                // A real number of this size, which it takes, is of no use to us.
+                if n.abs() >= 9.2e18 {
+                    return Err(E::custom("a number too large"));
+                }
                 Ok(Node::Real(n))
             }
-            fn visit_str<E>(self, text: &str) -> Result<Node, E> {
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Node, E> {
+                no_nul(text)?;
                 Ok(Node::Text(text.into()))
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut from: A) -> Result<Node, A::Error> {
@@ -88,6 +99,7 @@ impl<'de> Deserialize<'de> for Node {
             fn visit_map<A: MapAccess<'de>>(self, mut from: A) -> Result<Node, A::Error> {
                 let mut object = BTreeMap::new();
                 while let Some((key, node)) = from.next_entry::<String, Node>()? {
+                    no_nul(&key)?;
                     if object.insert(key, node).is_some() {
                         return Err(A::Error::custom("a member is there twice"));
                     }
@@ -100,7 +112,7 @@ impl<'de> Deserialize<'de> for Node {
 }
 
 impl Node {
-    fn get(&self, key: &str) -> &Node {
+    pub fn get(&self, key: &str) -> &Node {
         match self {
             Node::Object(members) => members.get(key).unwrap_or(&Node::Other),
             _ => &Node::Other,
@@ -112,14 +124,14 @@ impl Node {
         matches!(self, Node::Object(members) if members.len() == count)
     }
 
-    fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         match self {
             Node::Text(text) => text,
             _ => "",
         }
     }
 
-    fn list(&self) -> &[Node] {
+    pub fn list(&self) -> &[Node] {
         match self {
             Node::List(list) => list,
             _ => &[],
@@ -140,7 +152,7 @@ impl Node {
         self.list().len() == 2 && self.list().iter().all(|n| n.number(low, high).is_some())
     }
 
-    fn size(&self, low: u64, high: u64) -> Option<u64> {
+    pub fn size(&self, low: u64, high: u64) -> Option<u64> {
         match self {
             Node::Whole(n) => u64::try_from(*n).ok().filter(|n| (low..=high).contains(n)),
             _ => None,
@@ -153,7 +165,7 @@ fn plain(text: &str, more: &str) -> bool {
 }
 
 /// `canonical` of hd_manifest.c.
-fn path(text: &str, prefix: &str, ending: &str, file: &str) -> bool {
+pub fn path(text: &str, prefix: &str, ending: &str, file: &str) -> bool {
     let Some(inside) = text.strip_prefix(prefix).filter(|_| text.len() <= 512) else {
         return false;
     };
@@ -172,7 +184,7 @@ fn device(image: &str) -> bool {
 
 /// The rules of hd_manifest.c, and two of our own for the images. Returns the
 /// path and SHA-256 of each image in the order of the transfer file.
-fn image_rows(manifest: &[u8]) -> Result<Vec<(String, String)>> {
+pub fn image_rows(manifest: &[u8]) -> Result<Vec<(String, String)>> {
     let doc: Node = serde_json::from_slice(manifest)?;
     let id = doc.get("pack_id").text();
     let version: Vec<_> = doc.get("pack_version").text().split('.').collect();
@@ -236,6 +248,11 @@ pub struct Described {
 }
 
 impl Described {
+    /// The form of the transfer file: mark, manifest, table, images.
+    pub fn transfer_bytes(&self) -> u64 {
+        MARK.len() as u64 + 4 * (self.files - 1) + self.bytes
+    }
+
     /// Of a set whose bytes are verified. Sets without `files` and `bytes` were never published.
     pub fn all(set: &[u8]) -> Result<Vec<Self>> {
         let read = || -> Result<Vec<Self>> {
@@ -324,6 +341,8 @@ impl Contents {
 fn reach_disk(folder: &std::path::Path, _: &Contents) -> Result<()> {
     use std::os::fd::AsRawFd;
     let open = std::fs::File::open(folder)?;
+    #[cfg(test)]
+    crate::store::FLUSHED.set(crate::store::FLUSHED.get() + 1);
     // SAFETY: the descriptor is open for the duration of the call.
     ensure!(unsafe { libc::syncfs(open.as_raw_fd()) } == 0, io::Error::last_os_error());
     Ok(())

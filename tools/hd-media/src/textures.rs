@@ -1,21 +1,26 @@
-//! T1: the separately signed texture transfer catalogue and its minimal set view.
-//! Part payloads are opaque; unpacking and activation belong to later gates.
+//! World textures: the separately signed catalogue, the download of the parts of
+//! a set, and their way into the store of the game.
 use crate::catalogue::{self, Trust};
 use crate::manifest::{digest, Item, Manifest, MANIFEST_LIMIT};
 use crate::source::{self, Source};
-use crate::store::{Stop, Store};
+use crate::part::{self, Described, Fault, BLOCK};
+use crate::set;
+use crate::store::{fits, Stop, Store, SET_LIMIT};
 use crate::{Args, BUSY, UNAVAILABLE};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-const SET_LIMIT: u64 = 16 << 20;
 const FILE_LIMIT: u64 = 8 << 30;
 const TIMEOUT: Duration = Duration::from_secs(4);
+/// A download in the background leaves this much, so that saving the game does
+/// not fail because of HD.
+const RESERVE: u64 = 2 << 30;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -145,6 +150,7 @@ struct Offer {
     sources: Vec<Source>,
     list: Manifest,
     starters: BTreeSet<String>,
+    set: Vec<u8>,
     cached: bool,
 }
 
@@ -243,7 +249,7 @@ fn verified(store: &Store, trust: &Trust, refresh: bool, install: bool) -> Resul
             store.texture_write("set.json", &data)?;
             // Do not return to a mirror that supplied bad metadata in this run.
             // A later start can try the signed mirrors again.
-            return Ok(Answer::Known(Offer { entry, sources: vec![source.clone()], list, starters, cached: false }));
+            return Ok(Answer::Known(Offer { entry, sources: vec![source.clone()], list, starters, set: data, cached: false }));
         }
         // A confirmed wrong list/set is not merely an offline address: do not
         // hide it behind an old cache on this refresh.
@@ -254,7 +260,7 @@ fn verified(store: &Store, trust: &Trust, refresh: bool, install: bool) -> Resul
     let Some(data) = store.texture_read("set.json", SET_LIMIT)? else { return Ok(Answer::Unknown); };
     entry.check_set(&data, entry.set(&list)?)?;
     let Ok(starters) = SetView::read(&data, &list) else { return Ok(Answer::UnreadableSet); };
-    Ok(Answer::Known(Offer { entry, sources, list, starters, cached: true }))
+    Ok(Answer::Known(Offer { entry, sources, list, starters, set: data, cached: true }))
 }
 
 fn report(store: &Store, answer: &Answer, json: bool) -> Result<String> {
@@ -264,7 +270,8 @@ fn report(store: &Store, answer: &Answer, json: bool) -> Result<String> {
         data["reason"] = serde_json::json!("this build cannot read the set");
     }
     if let Answer::Known(offer) = answer {
-        let (mut starter_bytes, mut rest_bytes, mut received, mut starter_files, mut rest_files) = (0u64, 0u64, 0u64, 0usize, 0usize);
+        let (mut starter_bytes, mut rest_bytes, mut received) = (0u64, 0u64, 0u64);
+        let (mut starter_files, mut rest_files, mut installed) = (0usize, 0usize, 0usize);
         for item in offer.parts() {
             if offer.starters.contains(&item.name) {
                 starter_bytes += item.bytes;
@@ -273,14 +280,23 @@ fn report(store: &Store, answer: &Answer, json: bool) -> Result<String> {
                 rest_bytes += item.bytes;
                 rest_files += 1;
             }
-            received += store.texture_received(item)?;
+            // The transfer file of a part in the store is gone.
+            let there = store.part_present(&item.name)?;
+            received += if there { item.bytes } else { store.texture_received(item)? };
+            installed += usize::from(there);
         }
         let bytes = starter_bytes + rest_bytes;
         let free = store.free()?;
         data = serde_json::json!({"source": status, "cached": offer.cached, "release": offer.entry.release,
             "set_sha256": offer.entry.set_sha256, "bytes": bytes, "files": starter_files + rest_files,
             "starter": {"bytes": starter_bytes, "files": starter_files}, "rest": {"bytes": rest_bytes, "files": rest_files},
-            "received": received, "free": free, "missing": (bytes - received).saturating_sub(free), "install_space": "unknown"});
+            "received": received, "free": free, "missing": (bytes - received).saturating_sub(free), "install_space": "unknown",
+            "installed": installed, "usable": usable(offer).is_ok()});
+    }
+    if !store.wanted().is_empty() { data["wanted"] = serde_json::json!(true); }
+    // What the game opens at its next start, whatever is offered now.
+    if let Some(active) = store.pointer().unwrap_or_default().first() {
+        data["active"] = serde_json::json!(active);
     }
     if json { return Ok(serde_json::to_string_pretty(&data)? + "\n"); }
     Ok(data.as_object().unwrap().iter().map(|(key, value)| {
@@ -311,6 +327,15 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
         store.texture_cancel(args.command == "remove")?;
         return Ok(0);
     }
+    if args.command == "install" {
+        // Before the first note, which a full disk would refuse.
+        if let Err(e) = store.part_clear() { store.log(format!("{e:#}")); }
+    }
+    if args.command == "rollback" {
+        store.prepare()?;
+        println!("active {}", set::rollback(store)?);
+        return Ok(0);
+    }
     if args.command == "install" && args.presets.is_empty() && store.wanted().is_empty() { return Ok(0); }
     let answer = match verified(store, trust, args.refresh || args.command == "install", args.command == "install") {
         Ok(answer) => answer,
@@ -326,27 +351,147 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
     }
     let Answer::Known(offer) = answer else { return Ok(UNAVAILABLE); };
     if args.presets.is_empty() && store.wanted().is_empty() { return Ok(0); }
+    // Before anything is agreed to or downloaded.
+    let parts = match usable(&offer) {
+        Ok(parts) => parts,
+        Err(e) => {
+            store.log(format!("this build cannot use the set: {e:#}"));
+            return Ok(UNAVAILABLE);
+        }
+    };
     store.prepare()?;
     store.check_drive()?;
     store.want(&["textures"])?;
-    let parts = offer.ordered_parts();
-    let total: u64 = parts.iter().map(|i| i.bytes).sum();
-    let needed = parts.iter().try_fold(0u64, |sum, i| Ok::<_, anyhow::Error>(sum + i.bytes - store.texture_received(i)?))?;
-    let free = store.free()?;
-    if needed > free { bail!(Stop::NoSpace { missing: needed - free }); }
-    // A cached known status is useful offline but cannot authorize any new
-    // download after a refused refresh. Each install re-hashes list and set.
-    let mut before = 0;
-    for item in parts {
-        if !store.texture_complete(item)? {
-            store.fetch(&offer.sources, item, before, total)?;
-            store.texture_finish(item)?;
-        }
-        before += item.bytes;
-    }
+    // An error keeps the agreement: the next start goes on, and a part with an
+    // error of its publisher is not downloaded again for that.
+    install(store, &offer, parts)?;
     store.want(&[])?;
-    println!("downloaded textures");
+    println!("installed textures");
     Ok(0)
+}
+
+/// Parts of the offered set on their way into the store.
+struct Work<'a> {
+    store: &'a Store,
+    offer: &'a Offer,
+    /// Bytes of parts that are done, for the progress.
+    done: u64,
+    total: u64,
+}
+
+impl Work<'_> {
+    /// Free space that is certainly enough for these parts. Each transfer file
+    /// is deleted before the next one begins.
+    fn space(&self, parts: &[(&Item, Described)]) -> Result<u64> {
+        let (mut parts_bytes, mut transfer) = (0, 0);
+        for (item, part) in parts {
+            if !self.store.part_present(&part.id)? {
+                parts_bytes += part.bytes + part.files * BLOCK;
+                transfer = transfer.max(item.bytes - self.store.texture_received(item)?);
+            }
+        }
+        Ok(parts_bytes + transfer)
+    }
+
+    /// Fails when so little would be left that the game may not save.
+    fn leaves_reserve(&self, parts: &[(&Item, Described)]) -> Result<()> {
+        let free = self.store.free()?;
+        let enough = |parts| Ok::<_, anyhow::Error>(match self.space(parts)? {
+            0 => 0,
+            needed => (needed + RESERVE).saturating_sub(free),
+        });
+        // What fits is installed; the message names what all of them need.
+        if enough(&parts[..1])? > 0 {
+            bail!(Stop::NoSpace { missing: enough(parts)? });
+        }
+        Ok(())
+    }
+
+    fn part(&mut self, item: &Item, part: &Described) -> Result<()> {
+        let store = self.store;
+        if !store.part_present(&part.id)? {
+            if !store.texture_complete(item)? {
+                store.fetch(&self.offer.sources, item, self.done, self.total)?;
+                store.texture_finish(item)?;
+            }
+            store.progress("unpack", "textures", self.done, self.total);
+            part::lay_out(store, item, part)?;
+        }
+        // Also after a stop between the two.
+        store.texture_drop(|sha| sha == item.sha256)?;
+        self.done += item.bytes;
+        Ok(())
+    }
+
+    /// These of all parts, in this order. A part that was published with an error does not hold up
+    /// the others; the first such error is returned at the end.
+    fn parts(&mut self, parts: &[(&Item, Described)], range: Range<usize>, reserve: bool) -> Result<()> {
+        let mut fault = None;
+        for n in range {
+            let (item, part) = &parts[n];
+            if reserve { self.leaves_reserve(&parts[n..])?; }
+            match self.part(item, part) {
+                Err(e) if matches!(e.downcast_ref(), Some(Fault::Release { .. })) => {
+                    self.store.log(format!("{e:#}"));
+                    fault.get_or_insert(e);
+                }
+                other => other.with_context(|| format!("part {}", part.id))?,
+            }
+        }
+        fault.map_or(Ok(()), Err)
+    }
+}
+
+/// Each part of the set with its transfer file, the beginning first. An error
+/// when this build cannot use the set. Other sizes may be a mistake or a newer
+/// form of the files; before the download nobody can tell.
+fn usable(offer: &Offer) -> Result<Vec<(&Item, Described)>> {
+    let mut described: BTreeMap<_, _> = set::check(&offer.set)?.into_iter().map(|p| (p.id.clone(), p)).collect();
+    offer.ordered_parts().into_iter().map(|item| {
+        let part = described.remove(&item.name).context("a part without a description")?;
+        ensure!(item.bytes == part.transfer_bytes(), "part {}: the sizes do not fit the transfer form that this build knows", part.id);
+        Ok((item, part))
+    }).collect()
+}
+
+/// The beginning of the game, then the switch to the set, then the rest. A set
+/// that is active and complete stays until all of the new one is there: a
+/// switch in between would take HD away from places that have it.
+fn install(store: &Store, offer: &Offer, parts: Vec<(&Item, Described)>) -> Result<()> {
+    let sha = &offer.entry.set_sha256;
+    let first = offer.starters.len();
+
+    // What a stop or an earlier offer has left would count against the space.
+    store.part_clear()?;
+    let mut useful = BTreeSet::new();
+    for (item, part) in &parts {
+        if !store.part_present(&part.id)? { useful.insert(item.sha256.as_str()); }
+    }
+    store.texture_drop(|sha| !useful.contains(sha))?;
+
+    let pointer = store.pointer()?;
+    let keep = match pointer.first() {
+        Some(active) if active != sha => set::complete(store, active).unwrap_or_else(|e| {
+            store.log(format!("the active set: {e:#}"));
+            false
+        }),
+        _ => false,
+    };
+    let mut missing = Vec::new();
+    for (_, part) in &parts {
+        if !store.part_present(&part.id)? { missing.push(part.id.as_str()); }
+    }
+    if store.set_read(sha)?.is_none() { missing.push(sha); }
+    store.claim_in_store(missing.into_iter())?;
+
+    let mut work = Work { store, offer, done: 0, total: parts.iter().map(|(i, _)| i.bytes).sum() };
+    // Without a set nobody plays in HD yet, and the player waits for this part.
+    let waiting = pointer.is_empty();
+    if waiting { fits(work.space(&parts[..first])?, store.free()?)?; }
+    work.parts(&parts, 0..first, !waiting)?;
+    if !keep { set::activate(store, sha, &offer.set)?; }
+    work.parts(&parts, first..parts.len(), true)?;
+    set::activate(store, sha, &offer.set)
 }
 
 #[cfg(test)]
@@ -360,9 +505,10 @@ mod tests {
     const TEXTURE_PURPOSE: &[u8] = b"Arcanum Renaissance HD texture catalogue\n";
     const RELEASE: &str = "textures-2026.12.24-1";
     const EXPIRES: u64 = 4_102_444_800;
-    const PART: &str = "11b0c7a857e674a633fe5696d2fc806b3eaa97868c9cdf6c7b6d5f458fa13fbc";
-    const DATA: &[u8] = b"synthetic transfer a\n";
-    const SET: &[u8] = b"{\"parts\":[{\"id\":\"11b0c7a857e674a633fe5696d2fc806b3eaa97868c9cdf6c7b6d5f458fa13fbc\",\"starter\":true}],\"schema\":1}\n";
+    // One part of the real packer, in a set of its own.
+    const PART: &str = "47053f9db59312c51c0be9c6bcb781271937e691945b527aae8052abdbdab968";
+    const DATA: &[u8] = include_bytes!("../testdata/builder-set/47053f9db59312c51c0be9c6bcb781271937e691945b527aae8052abdbdab968");
+    const SET: &[u8] = b"{\"arts\":[{\"part\":\"47053f9db59312c51c0be9c6bcb781271937e691945b527aae8052abdbdab968\",\"path\":\"art/catalogue-static.art\",\"source_sha256\":\"cc568f0010731b0764e1662d19ecd8cd555af19385316ee3b45044ddd9e12f13\"}],\"engine\":{\"below\":2,\"min\":1},\"parts\":[{\"bytes\":610,\"files\":2,\"id\":\"47053f9db59312c51c0be9c6bcb781271937e691945b527aae8052abdbdab968\",\"manifest_bytes\":522,\"starter\":true}],\"schema\":1}\n";
 
     fn hash(data: &[u8]) -> String { hex::encode(Sha256::digest(data)) }
     fn key() -> Ed25519KeyPair { Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap() }
@@ -445,7 +591,11 @@ mod tests {
             json!({"release":RELEASE,"list_sha256":hash(list),"set_sha256":hash(set),"sources":[{"base":format!("{}/v1/packs/{RELEASE}/",self.server),"access":"session"}]})
         }
         fn doc(&self) -> Value { json!({"format":1,"revision":1,"expires":EXPIRES,"textures":self.entry()}) }
-        fn store(&self) -> Store { let mut s=Store::for_component(&self.game, Component::Textures).unwrap(); s.retry=Duration::ZERO; s }
+        /// With room for the reserve also where the disk of the tests is small.
+        fn store(&self) -> Store {
+            let mut s=Store::for_component(&self.game, Component::Textures).unwrap();
+            s.retry=Duration::ZERO; s.assume_free=Some(4 * RESERVE); s
+        }
         fn exec(&self, command: &str, flags: &[&str], trust: &Trust) -> u8 {
             let args = [command,"--game",self.game.to_str().unwrap(),"--component","textures"].into_iter().chain(flags.iter().copied()).map(str::to_owned);
             let args = Args::parse(args).unwrap().unwrap();
@@ -457,7 +607,7 @@ mod tests {
             fn walk(root: &Path, path: &Path, found: &mut BTreeMap<PathBuf,Vec<u8>>) {
                 for ent in fs::read_dir(path).unwrap().flatten() {
                     let p=ent.path(); let rel=p.strip_prefix(root).unwrap();
-                    if rel.starts_with("modern-ui/hd-media/textures") { continue; }
+                    if rel.starts_with("modern-ui/hd-media/textures") || rel.starts_with("modern-ui/hd-store") { continue; }
                     if p.is_dir() { found.insert(rel.into(),vec![]); walk(root,&p,found); }
                     else { found.insert(rel.into(),fs::read(&p).unwrap()); }
                 }
@@ -599,14 +749,20 @@ mod tests {
             assert_fixture_totals(&f,&report);
             assert_eq!(report["set_sha256"],hash(&bytes));
             assert_eq!(fs::read(w.state().join("set.json")).unwrap(),bytes);
-            assert_eq!(w.exec("install",&["--preset","textures"],&trust),0);
+            // The minimal set lacks what the game needs. Nothing is agreed to.
+            let usable=report["usable"]==true;
+            assert_eq!(usable,f.set.len()!=291);
+            assert_eq!(w.exec("install",&["--preset","textures"],&trust),if usable {0} else {UNAVAILABLE});
             assert_eq!(fs::read(w.state().join("set.json")).unwrap(),bytes);
+            assert_eq!(w.game.join("modern-ui/hd-store").exists(),usable);
+            assert_eq!(w.store().wanted().len(),0);
         }
     }
 
     #[test]
     fn all_starters_complete_before_first_rest_request() {
-        for f in fixtures() {
+        {
+            let f=builder_fixture();
             let w=fixture_world(&f);let trust=w.trust(&["/texture"],false);
             let list=&f.list;
             // Force one starter resume; neither rest request nor the completion
@@ -617,7 +773,7 @@ mod tests {
                 .map(|p|p.split_whitespace().nth(1).unwrap().rsplit('/').next().unwrap().to_owned()).collect();
             let expected=vec![list.files[0].name.clone(),list.files[0].name.clone(),list.files[2].name.clone(),list.files[1].name.clone()];
             assert_eq!(actual,expected);
-            for item in &list.files[..3] { assert!(w.store().texture_complete(item).unwrap()); }
+            for item in &list.files[..3] { assert!(w.store().part_present(&item.name).unwrap()); assert!(!w.state().join(&item.sha256).exists()); }
             let r=status_json(&w,&trust,false,0);
             assert_fixture_totals(&f,&r);assert_eq!(r["received"],f.starter+f.rest);assert_eq!(r["missing"],0);
 
@@ -696,11 +852,15 @@ mod tests {
         drop(_lock);
         *w.cut.lock().unwrap()=Some(PART.into());
         assert_eq!(w.exec("install", &["--preset","textures"],&trust),0);
-        assert_eq!(fs::read(w.state().join(hash(DATA))).unwrap(),DATA);
+        assert!(w.store().part_present(PART).unwrap());
+        assert!(!w.state().join(hash(DATA)).exists());
         assert_eq!(w.outside(),outside);
         let paths=w.paths();
         for path in &paths { assert!(path.contains("/texture ") || path.contains(&format!("/{RELEASE}/session ")) || path.contains(&format!("/{RELEASE}/parts/{PART} ")) || path.contains("/parts/manifest.json ") || path.contains("/parts/set.json "), "{path}"); }
         assert!(w.requests.lock().unwrap().iter().any(|lines| lines.iter().any(|l| l.to_ascii_lowercase()=="range: bytes=7-")));
+        // A complete transfer that is not laid out yet.
+        fs::write(w.state().join(hash(DATA)),DATA).unwrap();
+        fs::write(w.state().join("partials"),format!("{}\n",hash(DATA))).unwrap();
         assert_eq!(w.exec("cancel", &["--preset","textures"],&trust),0);
         assert!(w.state().join(hash(DATA)).exists()); assert_eq!(w.outside(),outside);
         assert_eq!(w.exec("remove", &["--preset","textures"],&trust),0);
@@ -736,7 +896,8 @@ mod tests {
         assert!(media.lock().unwrap().is_none());
         let own_lock=w.store().lock().unwrap().unwrap();
         assert_eq!(w.exec("remove", &["--preset","textures"],&trust),BUSY);
-        assert!(w.state().join(hash(DATA)).exists());
+        assert_eq!(w.exec("rollback", &[],&trust),BUSY);
+        assert!(w.store().part_present(PART).unwrap());
         drop(own_lock); drop(media_lock);
         assert_eq!(w.outside(),outside);
     }
@@ -776,7 +937,7 @@ mod tests {
         assert!(a.paths().iter().any(|p|p.contains("/parts/manifest.json")));
         assert!(a.paths().iter().all(|p|!p.contains(PART)));
         assert!(b.paths().iter().any(|p|p.contains(PART)));
-        assert_eq!(fs::read(a.state().join(hash(DATA))).unwrap(),DATA);
+        assert!(a.store().part_present(PART).unwrap());
     }
 
     #[test]
@@ -788,7 +949,7 @@ mod tests {
         assert_eq!(w.exec("install", &["--preset","textures"],&trust),0);
         assert!(w.paths().iter().all(|p|!p.contains("/session")));
         assert!(w.paths().iter().any(|p|p.contains(&format!("/parts/{PART} "))));
-        assert_eq!(fs::read(w.state().join(hash(DATA))).unwrap(),DATA);
+        assert!(w.store().part_present(PART).unwrap());
     }
 
     #[test]
@@ -928,4 +1089,6 @@ mod tests {
         assert_eq!(n,w.paths().len());
         assert!(Args::parse(["status","--game","/tmp","--component","textures","--source","/tmp"].into_iter().map(str::to_owned)).is_err());
     }
+
+    mod installs;
 }

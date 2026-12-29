@@ -229,6 +229,13 @@ with tempfile.TemporaryDirectory() as tmp:
     many = [(f"art/n/{n:05}.art", ids[n % 1500], sha256(b"%d" % n).hexdigest()) for n in range(20000)]
     expect("many rows", encode(document([(i, 1, False) for i in ids], many)), "ok 1500 20000 ")
 
+    # The helper that installs sets refuses what the game would refuse. Its own test reads the same cases.
+    shared = json.loads(Path(__file__).resolve().parents[2].joinpath("tools/hd-media/testdata/sets.json").read_text(encoding="utf-8"))
+    for case in shared["cases"]:
+        assert case["old"] in shared["base"], case
+        data = shared["base"].replace(case["old"], case["new"], 1).encode()
+        expect(case["name"], data, "ok " if case["game"] else "refused ")
+
     # The guard around the JSON library.
     def guard(mode, data=gold):
         path.write_bytes(data)

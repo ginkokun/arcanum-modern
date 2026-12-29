@@ -493,7 +493,6 @@ impl Folder {
         bail!("the folder was moved: {name}")
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
     pub fn receive_folder(&self, from: &Folder, folder: &str, name: &str) -> Result<()> {
         self.receive(from, folder, name)
     }
@@ -716,7 +715,6 @@ impl Folder {
         move_open(&open, self, name).with_context(|| name.to_owned())
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
     pub fn receive_folder(&self, from: &Folder, folder: &str, name: &str) -> Result<()> {
         use windows_sys::Win32::Foundation::GENERIC_READ;
         use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
