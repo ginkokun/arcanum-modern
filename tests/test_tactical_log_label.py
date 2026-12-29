@@ -91,6 +91,7 @@ static const char* combat_mode_text(int mode) {return mode?speech->turns:speech-
     combat[combat.index('typedef struct CombatRow'):combat.index('static const char* combat_allies_text(')],
     function(combat, 'static const char* combat_allies_text('),
     function(combat, 'static CombatRow combat_row('),
+    function(combat, 'static void combat_allies_label('),
 )) + f'''
 #define INSET {box_inset}
 #define INK_HEIGHT ({height}-{box_vert})
@@ -141,6 +142,15 @@ int main(int argc,char** argv)
                 /* Whole up to 125% everywhere; the key stays at 100%. English fits at 150% too. */
                 if(scale<=125 || !l)assert(whole);
                 if(scale<=100)assert(row.end_key);
+                /* The pending mark never shortens the name of who plays. */
+                for(int pending=0;pending<2;pending++)for(int ai=0;ai<2;ai++) {
+                    char mark[128];combat_allies_label(row.allies,ai,pending,mark,sizeof(mark));
+                    const char* word=ai?speech->ai:speech->you;
+                    assert(!strncmp(mark,word,strlen(word)));
+                    assert(pending || !strcmp(mark,word));
+                    if(scale<=125)assert(!button_text_layout(0,mark,row.allies.w-INSET,INK_HEIGHT).shortened);
+                    if(scale<=100 && pending)assert(strstr(mark," *"));
+                }
                 assert(!strcmp(tactical_log_button_text(),speech->log));
             }
             speech=NULL;

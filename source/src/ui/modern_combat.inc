@@ -497,6 +497,14 @@ static CombatRow combat_row(SDL_FRect content)
     return row;
 }
 
+/* The pending mark must not cost the word that names who plays; the hover hint explains it too. */
+static void combat_allies_label(SDL_FRect slot, bool automatic, bool pending, char* label, size_t size)
+{
+    snprintf(label, size, "%s *", combat_allies_text(automatic));
+    if (!pending || button_text_bounds(BUTTON_FONT, label).w > slot.w - 7)
+        snprintf(label, size, "%s", combat_allies_text(automatic));
+}
+
 static void draw_combat_mode_button(SDL_FRect content, bool turn_based)
 {
     tactical_button(combat_row(content).mode, 1112, combat_mode_text(turn_based ? 0 : 1), false,
@@ -538,7 +546,7 @@ static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect cont
     SDL_FRect ai = row.allies, end = row.end;
     draw_combat_mode_button(content,true);
     bool automatic=combat_companion_ai_get();char label[128];
-    snprintf(label, sizeof(label), "%s%s", combat_allies_text(automatic), combat_companion_ai_pending() ? " *" : "");
+    combat_allies_label(ai, automatic, combat_companion_ai_pending(), label, sizeof(label));
     tactical_button(ai,1109,label,automatic,!tig_net_is_active());
     tactical_button(row.log, 1106, tactical_log_button_text(), tactical_log_open, true);
     if (row.end_key)
