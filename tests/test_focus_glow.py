@@ -53,7 +53,7 @@ static void texture_frame(SDL_Texture* t, SDL_FRect src, SDL_FRect dst, float sx
 static void plaque(SDL_Texture* t, SDL_FRect r) { assert(t->blend == SDL_BLENDMODE_ADD); lit = r; plaques++; }
 static void menu_plaque_texture(SDL_FRect r, bool whole) { whole_plaque = whole; plaque(main_menu_texture, r); }
 static void hud_button_texture(SDL_FRect r) { plaque(hud_atlas, r); }
-""" + ''.join(map(function, ('redden_wood', 'focus_glow'))) + r"""
+""" + ''.join(map(function, ('redden_wood', 'brighten_plaque', 'focus_glow'))) + r"""
 static void reset(void)
 { lines = fills = glows = plaques = 0; draw_blend = SDL_BLENDMODE_NONE; menu.blend = atlas.blend = SDL_BLENDMODE_BLEND; }
 int main(void)
