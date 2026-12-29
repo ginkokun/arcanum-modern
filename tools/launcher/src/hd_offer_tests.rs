@@ -134,6 +134,7 @@ fn run(
         drive(&mut ui, &|ui, what, reached| {
             wait(what, || reached(ui.app.phase()));
             ui.tick();
+            assert_eq!(ui.view.phase == Phase::OfferHd, ui.offered_at.take().is_some());
         });
         worker.join().unwrap()
     })?;
@@ -150,6 +151,7 @@ fn install_choose_a_size_and_finish() -> Result<()> {
     let root = tmp.path();
     let install = "echo 'download portraits 25000000 50000000' > modern-ui/hd-media/progress\nwhile [ ! -f go ]; do sleep 0.02; done";
     fixture(root, &answer("ready", 9 * GB, &PARTS, &[], &[]), install)?;
+    fs::write(root.join("modern-ui/settings.ini"), "HdMoviesOffered=4\n")?;
     let calls = run(root, |ui, reach| {
         reach(ui, "offer", |p| p == Phase::OfferHd);
         assert!(!ui.view.ready && !ui.view.auto_start() && ui.view.phase.has_offer());
@@ -180,7 +182,7 @@ fn install_choose_a_size_and_finish() -> Result<()> {
         ]
     );
     // The game does not ask again about what was answered here.
-    assert_eq!((setting(root, "HdMoviesOffered"), setting(root, "SkipHdOffer")), (Some(0b1011), None));
+    assert_eq!((setting(root, "HdMoviesOffered"), setting(root, "SkipHdOffer")), (Some(0b1111), None));
     Ok(())
 }
 
@@ -199,7 +201,13 @@ fn refusal_is_remembered_but_closing_is_none() -> Result<()> {
     assert_eq!(setting(root, "SkipHdOffer"), None);
     run(root, |ui, reach| {
         reach(ui, "offer again", |p| p == Phase::OfferHd);
+        // A press that was meant for Play is no refusal.
+        ui.offered_at = Some(Instant::now());
         ui.action("play");
+        assert_eq!(ui.app.phase(), Phase::OfferHd);
+        ui.offered_at = Instant::now().checked_sub(Duration::from_secs(1));
+        ui.action("play");
+        ui.offered_at = None;
         reach(ui, "end", |p| p == Phase::Offline);
         assert!(!ui.play);
     })?;
@@ -250,5 +258,46 @@ fn nothing_is_asked_without_a_source_or_with_graphics_off() -> Result<()> {
     fs::write(root.join("status.json"), answer("ready", 9 * GB, &PARTS, &[], &[]))?;
     fs::write(root.join("modern-ui/visual.ini"), "VisualPreferences=1\nImprovedGraphics=off\n")?;
     assert_eq!(run(root, |_, _| {})?.len(), 1);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn the_game_does_not_repeat_the_question() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    // A drive that is refused.
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fixture(root, &answer("ready", 9 * GB, &PARTS, &[], &[]), "exit 8")?;
+    run(root, |ui, reach| {
+        reach(ui, "offer", |p| p == Phase::OfferHd);
+        ui.action("install");
+        reach(ui, "failure", |p| p == Phase::HdFailed(UNSAFE_DRIVE));
+    })?;
+    assert_eq!(setting(root, "SkipHdOffer"), Some(1));
+    // Movies that do not fit are left out, as the window says.
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fixture(root, &answer("ready", GB, &PARTS, &[], &[]), "exit 0")?;
+    let calls = run(root, |ui, reach| {
+        reach(ui, "offer", |p| p == Phase::OfferHd);
+        ui.action("install");
+        reach(ui, "end", |p| p == Phase::Offline);
+    })?;
+    assert_eq!(calls.last().unwrap(), "install --preset portraits --preset slides --preset worldmap");
+    assert_eq!(setting(root, "HdMoviesOffered"), Some(0b1011));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_slow_source_does_not_hold_back_the_game() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fixture(root, "", "")?;
+    fs::write(root.join(HELPER), "#!/bin/sh\ncat > /dev/null\necho closed >> hd-calls\n")?;
+    let start = Instant::now();
+    assert_eq!(run(root, |_, _| {})?, ["closed"]);
+    assert!(start.elapsed() >= STATUS_LIMIT && start.elapsed() < STATUS_LIMIT * 3);
     Ok(())
 }

@@ -3,9 +3,12 @@
 Renaissance offers its optional HD files before the menu, in up to two questions:
 
 1. **Improve graphics?** downloads what makes the game look better, as one choice:
-   movies, portraits, story slides and the world map. The window names only the parts
+   movies, portraits and story slides. The window names only the parts
    that are offered and says that the places keep their original graphics.
 2. **Generate HD maps?** makes local maps on the player's computer.
+
+The world map keeps its original picture: no replacement is offered. The helper and the
+game still support one (`worldmap` below), so it can be listed later.
 
 **Options → Graphics → Manage files** opens the same parts later. Without them
 the game uses the original artwork.

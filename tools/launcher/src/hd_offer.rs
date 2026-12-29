@@ -12,6 +12,8 @@ const HELPER: &str = if cfg!(windows) {
 const PROGRESS: &str = "modern-ui/hd-media/progress";
 /// The helper and the game keep the same reserve.
 const SPACE_MARGIN: u64 = 64 << 20;
+/// A source that answers too slowly must not hold back the start of the game.
+const STATUS_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 /// As in the game: a size suits a screen that its 2:1 picture fills without enlargement.
 const SIZES: [(&str, u32, u32); 3] = [
     ("800", 1600, 800),
@@ -427,11 +429,13 @@ impl App {
             self.record(e);
         }
         let mut args = vec!["install"];
-        let presets = offer.pictures.iter().map(|p| p.0).chain(offer.chosen.map(|i| SIZES[i].0));
+        // The window has said that movies without enough space are left out.
+        let movies = offer.chosen.filter(|_| offer.missing() == 0);
+        let presets = offer.pictures.iter().map(|p| p.0).chain(movies.map(|i| SIZES[i].0));
         presets.for_each(|name| args.extend(["--preset", name]));
         // An earlier run may have left its last line.
         let _ = fs::remove_file(self.root.join(PROGRESS));
-        let Some((code, _)) = self.hd_helper(&args, || {
+        let Some((code, _)) = self.hd_helper(&args, None, || {
             let line = fs::read_to_string(self.root.join(PROGRESS)).unwrap_or_default();
             if let Some(done) = offer.progress(&line) {
                 self.set(|v| {
@@ -445,6 +449,12 @@ impl App {
             return Ok(0); // Play or quit: the game goes on with it.
         };
         self.log(format!("HD download: exit {code}"));
+        if code == UNSAFE_DRIVE {
+            // Nothing was agreed to, and asking again would end the same way.
+            if let Err(e) = set_setting(&self.root, "SkipHdOffer", 1) {
+                self.record(e);
+            }
+        }
         Ok(code)
     }
 
@@ -453,15 +463,22 @@ impl App {
         if refresh {
             args.push("--refresh");
         }
-        let Some((code, text)) = self.hd_helper(&args, || {})? else {
+        let Some((code, text)) = self.hd_helper(&args, Some(STATUS_LIMIT), || {})? else {
             return Ok(None);
         };
         ensure!(code == 0, "HD status: exit {code}");
         Ok(Some(serde_json::from_slice(&text)?))
     }
 
-    /// The exit code and the output. None, if the player did not wait for it.
-    fn hd_helper(&self, args: &[&str], mut tick: impl FnMut()) -> Result<Option<(i32, Vec<u8>)>> {
+    /// The exit code and the output. None, if the player did not wait for it or it took
+    /// longer than the limit.
+    fn hd_helper(
+        &self,
+        args: &[&str],
+        limit: Option<Duration>,
+        mut tick: impl FnMut(),
+    ) -> Result<Option<(i32, Vec<u8>)>> {
+        let start = Instant::now();
         let mut command = Command::new(self.root.join(HELPER));
         #[cfg(windows)]
         {
@@ -488,6 +505,11 @@ impl App {
                 return Ok(Some((status.code().unwrap_or(-1), reader.join().unwrap_or_default())));
             }
             if self.stopped() || self.cancelled() {
+                stop(&mut child)?;
+                return Ok(None);
+            }
+            if limit.is_some_and(|limit| start.elapsed() >= limit) {
+                self.log("HD status: no answer in time, so the game will ask");
                 stop(&mut child)?;
                 return Ok(None);
             }

@@ -36,6 +36,8 @@ pub(crate) struct Controls {
     feedback: bool,
     /// The list of movie sizes is open.
     pub(crate) movie_sizes: bool,
+    /// When the HD offer appeared.
+    pub(crate) offered_at: Option<Instant>,
     feedback_status: String,
     sending: Option<mpsc::Receiver<String>>,
 }
@@ -50,6 +52,7 @@ impl Controls {
             closing: false,
             feedback: false,
             movie_sizes: false,
+            offered_at: None,
             feedback_status: String::new(),
             sending: None,
         }
@@ -138,6 +141,10 @@ impl Controls {
             return;
         }
         if v.phase == Phase::OfferHd {
+            // The button that refuses has just taken the place of Play.
+            if action == "play" && self.offered_at.is_some_and(|t| t.elapsed().as_secs() < 1) {
+                return;
+            }
             let size = action.strip_prefix("pick:local:movies-");
             if let Some(name) = size {
                 self.app.choose_movies(name);
@@ -212,6 +219,9 @@ impl Controls {
             self.feedback = false;
         }
         self.movie_sizes &= v.phase == Phase::OfferHd;
+        if v.phase == Phase::OfferHd && self.view.phase != v.phase {
+            self.offered_at = Some(Instant::now());
+        }
         if let Some(rx) = &self.sending {
             if let Ok(status) = rx.try_recv() {
                 self.feedback_status = status;

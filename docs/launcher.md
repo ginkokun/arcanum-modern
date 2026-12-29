@@ -97,12 +97,16 @@ separate choices.
 - **Install** starts `ArcanumModern/hd/hd-media-helper`, the same helper as in the game. The
   bar shows its progress. **Play** stops it, and the game continues the download.
 - **Continue without installing** is remembered as `SkipHdOffer=1` in `modern-ui/settings.ini`.
-  The download stays available in the game under **Options > Graphics**.
+  The download stays available in the game under **Options > Graphics**. The button does
+  not react in the first second, because **Play** was in its place.
 - Closing the launcher is no answer.
 - A failure shows its reason and leaves the game playable. What was received is kept, and
-  the game continues with it.
+  the game continues with it. A drive that HD files cannot be installed on safely is
+  remembered like a refusal.
+- Movies that do not fit are left out, and the pictures are installed.
 
-The launcher asks only if no HD file is installed or agreed to, the source answers,
+The launcher asks only if no HD file is installed or agreed to, the source answers
+within ten seconds,
 **Improved graphics** is on, and the display size is known. Everything else, for example a
 larger screen or an interrupted download, is left to [the window in the game](hd-media.md#the-window).
 Both share the agreement and settings, so the game does not ask again. A package
