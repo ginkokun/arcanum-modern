@@ -371,14 +371,21 @@ fn stopped_at_any_step_it_is_whole_or_absent_and_the_next_run_completes_it() {
 }
 
 #[test]
-fn the_largest_image_fits_and_the_disk_has_a_part_before_its_name() {
+fn the_largest_image_is_accepted() {
     let mut sample = Sample::new();
     sample.images[1] = vec![7; IMAGE as usize];
     (sample.sizes[1], sample.manifest) = (IMAGE as u32, {
         let text = String::from_utf8(sample.manifest).unwrap();
         text.replace(&sha(b"second image"), &sha(&sample.images[1])).into_bytes()
     });
-    let (data, part) = (sample.file(), sample.part());
+    // Only in memory: the disk of the tests may be small.
+    let data = sample.file();
+    assert!(Contents::read(&mut &data[..], data.len() as u64, &sample.part()).is_ok());
+}
+
+#[test]
+fn the_disk_has_a_part_before_its_name() {
+    let (data, part) = (Sample::new().file(), Sample::new().part());
     let game = Game::with(&data);
     // A folder and each file; the next step is the final move.
     STOP_AFTER.set(Some(1 + part.files as usize));
