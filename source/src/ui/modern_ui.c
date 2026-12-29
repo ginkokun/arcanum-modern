@@ -643,6 +643,12 @@ static void outline(SDL_FRect r, SDL_Color c)
 
 static void rule(float x, float y, float w, SDL_Color c)
 {
+    /* Below 900 lines a one-unit line is thinner than a pixel and can fall
+     * between two pixel rows. Draw it one whole pixel high there. */
+    if (density < 1) {
+        fill((SDL_FRect) { x, y, w, 1 / density }, c);
+        return;
+    }
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
     SDL_RenderLine(renderer, x, y, x + w, y);
 }
