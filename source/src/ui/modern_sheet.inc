@@ -152,7 +152,6 @@ static void sheet_face(SDL_FRect r,int action,bool available,bool selected)
         :(SDL_Color){255,215,100,hover?66:34};
     if(action==654 || action==640 || action==641) {
         fill(r,tint);
-        if(available)outline(r,SHEET_GOLD);
         return;
     }
     float cx=r.x+r.w/2,cy=r.y+r.h/2,radius=fminf(r.w,r.h)*.49f;
@@ -449,7 +448,7 @@ static void sheet_skills_panel(int64_t obj,SDL_FRect board)
         sheet_region(r,660+row);
         if(sheet_texture)fill(sheet_rect(board,516,y+1,211,19),(SDL_Color){5,4,2,158});
         bool active=sheet_detail_category==1 && sheet_detail_index==index;
-        if(active || inside(r,mouse_x,mouse_y))outline(r,active?SHEET_GOLD:GOLD);
+        if (active || inside(r, mouse_x, mouse_y)) fill(r, (SDL_Color) { 255, 190, 90, active ? 52 : 30 });
         char caption[512];snprintf(caption,sizeof(caption),"%s%s%s",label,training?" · ":"",training?game_text(training_name(training)):"");
         sheet_readout(2,caption,sheet_rect(board,520,y+2,166,18),false,active?SHEET_GOLD:SHEET_IVORY);
         snprintf(caption,sizeof(caption),"%d / 5",value);
@@ -513,8 +512,9 @@ static void sheet_degrees(int64_t obj,SDL_FRect board)
         SDL_FRect r=sheet_rect(board,510,y,220,height);
         bool selected=sheet_detail_category==sheet_category && sheet_degree==i;
         sheet_region(r,676+i);
-        fill(r,selected?(SDL_Color){61,40,16,215}:(SDL_Color){8,8,7,160});
-        if(selected || inside(r,mouse_x,mouse_y))outline(r,GOLD);
+        bool hover = inside(r, mouse_x, mouse_y);
+        fill(r, selected ? (SDL_Color) { 92, 58, 20, 225 } : hover ? (SDL_Color) { 52, 35, 16, 200 }
+                                                                   : (SDL_Color) { 8, 8, 7, 160 });
         const char* title=game_text(tech?schematic_ui_learned_schematic_product_name(sheet_selected,i+1):spell_name(sheet_selected*5+i));
         SDL_Color color=i<value?SHEET_GOLD:SHEET_IVORY;
         if(tech) {

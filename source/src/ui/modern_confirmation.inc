@@ -38,7 +38,8 @@ static void confirmation_button(SDL_FRect rect,int action,const char* label,int 
     bool hot=focus?selected==action:inside(rect,mouse_x,mouse_y);
     if(!focus && key_choice>=0)hot=key_choice==action;
     bool pressed=hot && pressed_action==action;
-    confirmation_button_face(rect,label,hot,pressed);
+    confirmation_button_face(rect, label, hot && !focus, pressed);
+    if (hot && focus) focus_glow(rect, main_menu_texture ? BRASS_MENU : BRASS_NONE);
     if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){rect,action,true};
 }
 

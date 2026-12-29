@@ -222,6 +222,9 @@ jobs:
       - name: Check that Modern frames keep all four sides on small displays
         if: ${{ !cancelled() }}
         run: python3 tests/test_frame_sides.py
+      - name: Check that the controller focus lights the brass without drawing over it
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_focus_glow.py
       - name: Check Modern paragraph line endings
         if: ${{ !cancelled() }}
         run: python3 tests/test_modern_paragraph.py

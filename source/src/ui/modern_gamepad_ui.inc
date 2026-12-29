@@ -1157,6 +1157,21 @@ static void pad_draw_interaction(void)
     if(*name)text_compact(name,left+42,prompt.y+(height-text_line_height())/2,width-50,false,MENU_IVORY);
 }
 
+/* The controller moves a focus between controls, as opposed to a free pointer. */
+static bool pad_focus_shown(void)
+{
+    return gamepad.active && gamepad.enabled && gamepad.device && !pad_cursor_mode;
+}
+
+static void pad_draw_focus(SDL_FRect rect)
+{
+    Brass brass = BRASS_NONE;
+    for (int i = 0; i < button_count; i++) {
+        if (SDL_RectsEqualFloat(&buttons[i].rect, &rect)) brass = buttons[i].brass;
+    }
+    focus_glow(rect, brass);
+}
+
 static void pad_draw(void)
 {
     if(pad_screen()!=4)pad_collect_focus(); /* Dialogues collect before drawing the answers. */
@@ -1168,10 +1183,9 @@ static void pad_draw(void)
     if(modal && !plaque_focus && !pad_cursor_mode && pad_focus_index>=0) {
         SDL_FRect r=pad_focus_nodes[pad_focus_index].rect;
         if(pad_draw_context==4) {
-            if(pad_focus_nodes[pad_focus_index].action>=820)outline(r,UI_RED_BORDER);
+            if (pad_focus_nodes[pad_focus_index].action >= 820) pad_draw_focus(r);
         } else {
-            r.x-=3;r.y-=3;r.w+=6;r.h+=6;outline(r,(SDL_Color){255,227,151,255});
-            r.x-=1;r.y-=1;r.w+=2;r.h+=2;outline(r,GOLD);
+            pad_draw_focus(r);
         }
     }
     int64_t actor=modal?0:combat_input_actor();

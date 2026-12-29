@@ -316,7 +316,7 @@ static void inventory_grid(SDL_FRect r,int legacy_x,int legacy_y,int rows,int sc
         SDL_FRect footprint={r.x+cc*cell,r.y+rr*cell,iw*cell,ih*cell};
         if(inside(r,mouse_x,mouse_y) && inside(footprint,mouse_x,mouse_y)) {
             inventory_hover=obj;
-            fill(footprint,(SDL_Color){108,70,21,80});outline(footprint,GOLD);
+            fill(footprint, (SDL_Color) { 150, 98, 30, 105 });
         }
         tig_art_id_t icon_id = obj_field_int32_get(obj, OBJ_F_ITEM_INV_AID);
         ArtDrawResult art_result = draw_art_id(icon_id, icon, true);
@@ -431,7 +431,8 @@ static void equipment_slots(SDL_FRect r,int side,int mode,int64_t actor)
         int64_t obj=modern_inventory_at(xx,yy);
         if(obj && obj!=inven_ui_drag_item_obj_get()) {
             if(inside(slot,mouse_x,mouse_y)) {
-                inventory_hover=obj;fill(slot,(SDL_Color){108,70,21,80});outline(slot,SHEET_GOLD);
+                inventory_hover = obj;
+                fill(slot, (SDL_Color) { 150, 98, 30, 105 });
             }
             inventory_weapon_warning(actor,obj,slot);
             slot.x+=3;slot.y+=3;slot.w-=6;slot.h-=6;
@@ -721,7 +722,8 @@ static void inventory_stock(const ModernInventory* inv,SDL_FRect r)
         panel_region(row,slot,-1,0,0,2);
         if(!obj || obj==held)continue;
         if(inside(row,mouse_x,mouse_y)){
-            inventory_hover=obj;fill(row,UI_RED_WASH);outline(row,SHEET_GOLD);
+            inventory_hover = obj;
+            fill(row, UI_RED_WASH);
         }
         draw_art_id(obj_field_int32_get(obj,OBJ_F_ITEM_INV_AID),(SDL_FRect){row.x+6,row.y+3,60,row.h-6},true);
         char name[MAX_STRING],label[GAME_TEXT_PRESENTATION_CAPACITY+32],price[32];int field;
@@ -1753,7 +1755,7 @@ static void draw_dialogue(void)
         SDL_FRect r=choices[i];
         bool selected=focus>=0?focus==800+i:inside(r,mouse_x,mouse_y) && inside(dialogue_view,mouse_x,mouse_y);
         SDL_Color color=selected?UI_RED:(SDL_Color){245,237,216,255};
-        if(selected){fill(r,UI_RED_WASH);outline(r,UI_RED_BORDER);}
+        if (selected) fill(r, UI_RED_WASH);
         char number[8];snprintf(number,sizeof(number),"%d",i+1);
         dialogue_paragraph(number,(SDL_FRect){x,r.y+4,28,text_line_height()},0,color);
         dialogue_paragraph(option,(SDL_FRect){x+40,r.y+4,width-48,r.h-8},0,color);
