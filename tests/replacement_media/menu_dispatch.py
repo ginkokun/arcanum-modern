@@ -19,7 +19,7 @@ def definition(source, name):
 i = ui.index("    if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN || event->type==SDL_EVENT_MOUSE_BUTTON_UP) {",
              ui.index("static bool handle_ui_event(SDL_Event* event)\n{"))
 mouse = ui[i:ui.index("\n    if(menu) {", i)]
-i = ui.index("    if (!native_menu() || pending_action<400 || pending_action>699) return;")
+i = ui.index("    if (!native_menu() || pending_action < 400 || pending_action > EDGE_SCROLL_MORE_ACTION) return;")
 dispatch = ui[i:ui.index("    if(type==MM_WINDOW_OPTIONS && key_options_action", i)]
 code = r'''
 #include <assert.h>
@@ -38,6 +38,7 @@ static bool hud,journal,click_captured,pad_cursor_mode;
 static int tactical_pressed_actor,pressed_action=-1,pressed_button,pending_action=-1,pad_focus_count=1,pad_focus_index,pad_draw_context;
 static int maintained_pressed_id,maintained_page,maintained_count,maintained_ids[20],maintained_pressed_actor,maintained_actor;
 static int options_tab=-1, target, cyclic, changes[3], refresh_art, refresh_portraits, graphics_keyboard_focus;
+enum {EDGE_SCROLL_MORE_ACTION=701};
 enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646,VISUAL_SLIDES_ACTION=647,VISUAL_WORLD_MAP_ACTION=648};
 static bool improved=true,detailed=true,slides=true,world_map=true;
 static int world_map_clears;

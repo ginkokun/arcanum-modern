@@ -279,7 +279,7 @@ def layout_test(tmp):
 #define MENU_BUTTON_FONT 0
 #define SDL_max(a,b) ((a)>(b)?(a):(b))
 typedef struct {float x,y,w,h;} SDL_FRect;
-typedef struct {int color;} SDL_Color;
+typedef struct {int r,g,b,a;} SDL_Color;
 #include <stdlib.h>
 #include "modern_glyphs.h"
 #include "stb_truetype.h"
@@ -391,7 +391,7 @@ static void option_choice(float x,float y,float width,const char* label,const ch
     option_button((SDL_FRect){x+width-36,y,36,38},r,label,false,right&&enabled);
 }
 static float option_label_width(float w){return fminf(300,w*.45f);}
-#define rule(...) ((void)0)
+static void rule(float x,float y,float w,SDL_Color c){(void)x;(void)y;(void)w;(void)c;}
 static void option_stepper(float x,float y,float width,const char* value,int l,int r,bool left,bool right,bool enabled)
 {
     option_button((SDL_FRect){x+width/2,y,36,38},l,value,false,left&&enabled);

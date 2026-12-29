@@ -239,6 +239,13 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     assert(!find(644)&&!find(446)&&!find(458));
     assert(find(410)->rect.y<find(412)->rect.y && find(412)->rect.y<find(414)->rect.y && find(414)->rect.y<find(426)->rect.y);
     assert(find(426)->rect.y<find(474)->rect.y && find(474)->rect.y<find(EDGE_SCROLL_LESS_ACTION)->rect.y && find(EDGE_SCROLL_LESS_ACTION)->rect.y<find(429)->rect.y);
+    /* Page one: one control column and one row step, as in the other tabs. */
+    const float column=outer_x+64+option_label_width(outer_w-128);
+    const int choices[]={410,412,426,474,EDGE_SCROLL_LESS_ACTION,429};
+    for(unsigned i=0;i<SDL_arraysize(choices);i++)assert(fabsf(find(choices[i])->rect.x-column)<.01f);
+    const float step=find(412)->rect.y-find(410)->rect.y;
+    assert(fabsf(find(474)->rect.y-find(426)->rect.y-step)<.01f);
+    if(!fr)assert(fabsf(find(EDGE_SCROLL_LESS_ACTION)->rect.y-find(474)->rect.y-2*step)<.01f);
     assert(!find(419)->enabled&&find(420)->enabled);
     check_pad_reachable();
     click(420);assert(graphics_page==1);
@@ -252,6 +259,14 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     assert(!find(410)&&!find(426)&&!find(EDGE_SCROLL_LESS_ACTION)&&!find(429)&&!find(428));
     int rows[]={644,449,458,425,459,647,648,646};float last=-1;
     for(unsigned i=0;i<SDL_arraysize(rows);i++){Button* b=find(rows[i]);if(b){assert(b->rect.y>last);last=b->rect.y;if(b->rect.y+b->rect.h>outer_y+758)fprintf(stderr,"row %d bottom %.1f limit %.1f\n",rows[i],b->rect.y+b->rect.h,outer_y+758);assert(b->rect.y+b->rect.h<=outer_y+758);}}
+    if(!fr && !long_strings && ts<=100 && bs<=125){
+        /* Ordinary text: every control starts in the shared column and the
+         * one-line rows after the textures keep one step. */
+        for(unsigned i=0;i<SDL_arraysize(rows);i++)if(find(rows[i]))assert(fabsf(find(rows[i])->rect.x-column)<.01f);
+        const float media_step=find(425)->rect.y-find(458)->rect.y;
+        assert(media_step>=46 && fabsf(find(648)->rect.y-find(647)->rect.y-media_step)<.01f);
+        assert(fabsf(find(646)->rect.y-find(648)->rect.y-media_step)<.01f);
+    }
     assert(find(446)->rect.y==outer_y+758 && find(405)->rect.y==outer_y+758);
     assert(find(419)->enabled&&!find(420)->enabled);
     pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==419);

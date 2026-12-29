@@ -34,11 +34,11 @@ code = r'''
 #define SDL_max(a,b) ((a)>(b)?(a):(b))
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {int x,y,w,h;} SDL_Rect;
-typedef struct {int r;} SDL_Color;
+typedef struct {int r,g,b,a;} SDL_Color;
 typedef struct {int x0,y0,x1,y1;float xadvance,xoff,xoff2,yoff,yoff2;} stbtt_packedchar;
 typedef struct {stbtt_packedchar glyphs[GLYPH_COUNT];float size,density;} NativeFont;
 static NativeFont fonts[2];
-static const SDL_Color GOLD={1},MUTED={0};
+static const SDL_Color GOLD={1,1,1,1},MUTED={0};
 static int renderer;
 static float mouse_x,mouse_y;
 static SDL_Rect current_clip;
@@ -102,7 +102,16 @@ static int text_paragraph(int font,float height,const char* text,SDL_FRect rect,
     if(rect.h>0)assert(rows*height<=rect.h+.01f);
     return rows;
 }
+static float option_label_width(float w){return fminf(300,w*.45f);}
+static void rule(float x,float y,float w,SDL_Color c){(void)x;(void)y;(void)w;(void)c;}
 ''' + definition("option_button") + "\n" + visual_rows + r'''
+static float draw_media_options(float x,float y,float w)
+{
+    /* Long names: the page falls back to the compact rows. */
+    GraphicsRow rows[GRAPHICS_ROW_CAPACITY];
+    int count=graphics_media_rows(rows,true);
+    return draw_graphics_rows(x,y,w,rows,count,false);
+}
 int main(void)
 {
     for (int scale=75;scale<=150;scale+=25) {
@@ -115,13 +124,13 @@ int main(void)
         const float widths[]={800,882};
         for(unsigned j=0;j<sizeof(widths)/sizeof(*widths);j++){
             control_count=draw_count=0;mouse_x=mouse_y=-1;
-            float end=draw_media_options(0,100,widths[j],false);
+            float end=draw_media_options(0,100,widths[j]);
             assert(control_count==3 && controls[2].y+controls[2].h<=end);
             SDL_FRect rows[3];memcpy(rows,controls,sizeof(rows));
             for(int row=0;row<3;row++){
                 mouse_x=rows[row].x+rows[row].w/2;mouse_y=rows[row].y+rows[row].h/2;
                 button_overflow_hint[0]=0;draw_count=control_count=0;
-                draw_media_options(0,100,widths[j],false);
+                draw_media_options(0,100,widths[j]);
                 assert(draw_count>=9 && !in_clip && !in_paragraph && !button_overflow_hint[0]);
             }
         }

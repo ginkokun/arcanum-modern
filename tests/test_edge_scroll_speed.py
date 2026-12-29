@@ -23,7 +23,7 @@ edge_action_start = menu_source.index("    case EDGE_SCROLL_LESS_ACTION:")
 edge_actions = menu_source[edge_action_start:menu_source.index("    case 429:", edge_action_start)]
 edge_action_enum = menu_source[menu_source.index("    EDGE_SCROLL_LESS_ACTION = "):
                                menu_source.index("};", menu_source.index("    EDGE_SCROLL_LESS_ACTION = "))]
-menu_guard_start = menu_source.index("    if (!native_menu() || pending_action<400")
+menu_guard_start = menu_source.index("    if (!native_menu() || pending_action < 400")
 menu_guard = menu_source[menu_guard_start:menu_source.index("\n", menu_guard_start) + 1]
 pad_source = (ROOT / "source/src/ui/modern_gamepad_ui.inc").read_text()
 pair_start = pad_source.index("static int pad_value_pair(int action)\n{")

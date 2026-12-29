@@ -2747,50 +2747,110 @@ static void draw_graphics_visual_text(float x, float y, GraphicsVisualText layou
     else button_label(0, help, layout.help, false, MUTED);
 }
 
-static float draw_visual_setting(float x, float y, float width, int action, const char* label,
-    const char* help, const char* value, bool available)
+typedef struct GraphicsRow {
+    int action;
+    const char *label, *help, *value;
+    bool available;
+} GraphicsRow;
+
+/* The same thin line as under the rows of the other Options tabs. */
+static const SDL_Color OPTION_ROW_RULE = { 104, 78, 48, 110 };
+
+static float graphics_control_width(float width, const char* value)
 {
-    float choice = fminf(width * .32f, fmaxf(110, button_text_bounds(MENU_BUTTON_FONT, value).w + 20));
-    float choice_height = fmaxf(40, graphics_visual_text_height(MENU_BUTTON_FONT, value, choice - 16) + 6);
-    GraphicsVisualText layout = graphics_visual_text(width, choice, choice_height, label, help);
-    draw_graphics_visual_text(x, y, layout, label, help, available);
-    float control_y = layout.wide_help ? y : y + (layout.height - choice_height) / 2;
-    option_button((SDL_FRect) { x + width - choice, control_y, choice, choice_height }, action, value, false, available);
+    return fminf(width * .32f, fmaxf(110, button_text_bounds(MENU_BUTTON_FONT, value).w + 20));
+}
+
+static float graphics_control_height(const char* value, float control_width)
+{
+    return fmaxf(36, graphics_visual_text_height(MENU_BUTTON_FONT, value, control_width - 16) + 6);
+}
+
+/* Height of the explanation, by the reading paragraph when it needs more than two lines. */
+static float graphics_help_height(const char* help, float width, bool* paragraph)
+{
+    ButtonTextLayout layout = button_text_layout(0, help, width, 100);
+    *paragraph = layout.shortened;
+    if (!layout.shortened) return layout.height + 2;
+    const float line = text_size() + 3;
+    return line * text_paragraph(0, line, help, (SDL_FRect) { 0, 0, width, 0 }, 0, MUTED, false);
+}
+
+static void draw_graphics_help(const char* help, SDL_FRect area, bool paragraph)
+{
+    if (paragraph) text_paragraph(0, text_size() + 3, help, area, 0, MUTED, false);
+    else button_label(0, help, area, false, MUTED);
+}
+
+/* Rows of the other Options tabs: the name, the control in the shared column
+ * and the explanation after it. Zero when the name does not fit its column. */
+static float graphics_row_height(float width, const GraphicsRow* row)
+{
+    const float column = option_label_width(width);
+    const float control = graphics_control_width(width, row->value);
+    ButtonTextLayout label = button_text_layout(1, row->label, column - 12, 100);
+    if (label.shortened) return 0;
+    bool paragraph;
+    float help = graphics_help_height(row->help, width - column - control - 17, &paragraph);
+    return fmaxf(42, fmaxf(graphics_control_height(row->value, control) + 4, fmaxf(label.height + 2, help)));
+}
+
+/* Draw one setting and return the top of the next one. Without room for the
+ * shared columns, use the smallest complete layout of this row alone. */
+static float draw_visual_setting(float x, float y, float width, const GraphicsRow* row, bool columns)
+{
+    float control = graphics_control_width(width, row->value);
+    if (columns) {
+        const float column = option_label_width(width);
+        const float height = graphics_row_height(width, row);
+        const float control_height = graphics_control_height(row->value, control);
+        button_label(1, row->label, (SDL_FRect) { x, y, column - 12, height }, false, row->available ? GOLD : MUTED);
+        option_button((SDL_FRect) { x + column, y + (height - control_height) / 2, control, control_height },
+            row->action, row->value, false, row->available);
+        SDL_FRect area = { x + column + control + 17, y, width - column - control - 17, height };
+        bool paragraph;
+        const float help = graphics_help_height(row->help, area.w, &paragraph);
+        if (paragraph) {
+            area.y += (height - help) / 2;
+            area.h = help;
+        }
+        draw_graphics_help(row->help, area, paragraph);
+        rule(x, y + height + 2, width, OPTION_ROW_RULE);
+        return y + height + 6;
+    }
+    float control_height = graphics_control_height(row->value, control) + 4;
+    GraphicsVisualText layout = graphics_visual_text(width, control, control_height, row->label, row->help);
+    draw_graphics_visual_text(x, y, layout, row->label, row->help, row->available);
+    float control_y = layout.wide_help ? y : y + (layout.height - control_height) / 2;
+    option_button((SDL_FRect) { x + width - control, control_y, control, control_height },
+        row->action, row->value, false, row->available);
     return y + layout.height + 1;
 }
 
-static float draw_media_options(float x, float y, float width, bool unavailable)
+enum { GRAPHICS_ROW_CAPACITY = 8 };
+
+static int graphics_media_rows(GraphicsRow* rows, bool available)
 {
-    const char* labels[] = {
-        tr("Portraits des personnages", "Character portraits"),
-        tr("Icônes des objets", "Item icons"),
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-        tr("Vidéos", "Videos"),
-#endif
-    };
-    const char* help[] = {
+    const char* on = tr("Activé", "On");
+    const char* off = tr("Désactivé", "Off");
+    int count = 0;
+    rows[count++] = (GraphicsRow) { 458, tr("Portraits des personnages", "Character portraits"),
         tr("Utiliser des portraits plus détaillés s’ils sont installés.", "Use clearer portraits when installed."),
+        modern_media_portraits_enabled() ? on : off, available };
+    rows[count++] = (GraphicsRow) { 425, tr("Icônes des objets", "Item icons"),
         tr("Icônes plus nettes si installées.", "Use clearer inventory icons when installed."),
+        modern_media_enabled() ? on : off, available };
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
+    rows[count++] = (GraphicsRow) { 459, tr("Vidéos", "Videos"),
         tr("Lire les vidéos améliorées si elles sont installées.", "Play improved videos when installed."),
+        modern_media_movies_enabled() ? on : off, available };
 #endif
-    };
-    const int actions[] = { 458, 425,
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-        459,
-#endif
-    };
-    const bool active[] = { modern_media_portraits_enabled(), modern_media_enabled(),
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-        modern_media_movies_enabled(),
-#endif
-    };
-    const char* available = tr("Activé", "On");
-    const char* originals = tr("Désactivé", "Off");
-    for (unsigned i = 0; i < SDL_arraysize(labels); ++i) {
-        y = draw_visual_setting(x, y, width, actions[i], labels[i], help[i],
-            active[i] ? available : originals, !unavailable);
-    }
+    return count;
+}
+
+static float draw_graphics_rows(float x, float y, float width, const GraphicsRow* rows, int count, bool columns)
+{
+    for (int i = 0; i < count; ++i) y = draw_visual_setting(x, y, width, &rows[i], columns);
     return y;
 }
 
@@ -2808,38 +2868,48 @@ static void draw_graphics_display_page(float x, float y, float width, bool pendi
     option_choice(x, y + 220, width, tr("Résolution", "Resolution"), resolution, 412, 413, resize, resize, resize);
     const char* display_help = *g->status ? g->status : g->selected.mode == 1
         ? tr("Le plein écran sans bordure utilise la résolution du bureau.", "Borderless fullscreen uses the desktop resolution.") : "";
-    button_label(0, display_help, (SDL_FRect) { x, y + 266, width, 48 }, false, *g->status ? GOLD : MUTED);
+    /* The note shares a line with the button, so no empty band is left without it. */
+    const float apply_width = 380;
+    button_label(0, display_help, (SDL_FRect) { x, y + 268, pending ? width : width - apply_width - 12, 52 },
+        false, *g->status ? GOLD : MUTED);
     if (pending) return;
-    option_button((SDL_FRect) { x + width - 380, y + 320, 380, 52 }, 414,
+    option_button((SDL_FRect) { x + width - apply_width, y + 268, apply_width, 52 }, 414,
         tr("Appliquer l’affichage", "Apply display settings"), false, g->count > 0);
 
-    option_section(x, y + 384, width, tr("Lisibilité", "Readability"));
+    option_section(x, y + 340, width, tr("Lisibilité", "Readability"));
     char scale[32];
     snprintf(scale, sizeof(scale), "%d %%", text_scale);
-    option_choice(x, y + 424, width, tr("Taille du texte", "Text size"), scale,
+    option_choice(x, y + 378, width, tr("Taille du texte", "Text size"), scale,
         426, 427, !pending && text_scale > 75, !pending && text_scale < 150, true);
     snprintf(scale, sizeof(scale), "%d %%", button_scale);
-    option_choice(x, y + 472, width, tr("Texte des boutons", "Button text"), scale,
+    option_choice(x, y + 426, width, tr("Texte des boutons", "Button text"), scale,
         474, 475, !pending && button_scale > 75, !pending && button_scale < 150, true);
     button_label(MENU_BUTTON_FONT, tr("Aperçu du texte", "Text preview"),
-        (SDL_FRect) { x, y + 520, width, 48 }, false, GOLD);
+        (SDL_FRect) { x, y + 474, width, 42 }, false, GOLD);
+    rule(x, y + 518, width, OPTION_ROW_RULE);
     /* Keep the tutorial's camera choice on its existing tab, independent of graphics. */
     int edge_speed = scroll_edge_speed_get();
     char edge_value[16];
     snprintf(edge_value, sizeof(edge_value), "%d %%", edge_speed);
+    const char* edge_label = tr("Vitesse au bord de l’écran", "Edge scroll speed");
     /* The French name needs two lines at large text sizes. */
-    button_label(1, tr("Vitesse au bord de l’écran", "Edge scroll speed"),
-        (SDL_FRect) { x, y + 569, option_label_width(width) - 12, 66 }, false, GOLD);
-    rule(x, y + 635, width, (SDL_Color) { 104, 78, 48, 110 });
-    option_stepper(x, y + 581, width, edge_value,
+    float edge_width = option_label_width(width) - 12;
+    float edge_height = fmaxf(42, graphics_visual_text_height(1, edge_label, edge_width));
+    button_label(1, edge_label, (SDL_FRect) { x, y + 522, edge_width, edge_height }, false, GOLD);
+    option_stepper(x, y + 522 + (edge_height - 42) / 2, width, edge_value,
         EDGE_SCROLL_LESS_ACTION, EDGE_SCROLL_MORE_ACTION,
         !pending && edge_speed > SCROLL_EDGE_SPEED_MIN,
         !pending && edge_speed < SCROLL_EDGE_SPEED_MAX, true);
-    draw_visual_setting(x, y + 637, width, 429,
+    rule(x, y + 524 + edge_height, width, OPTION_ROW_RULE);
+    GraphicsRow camera = {
+        429,
         tr("Mode de caméra", "Camera mode"),
         follow_camera ? tr("Les touches vous déplacent.", "Movement keys move you.")
                       : tr("Les touches déplacent la vue.", "Movement keys pan the view."),
-        follow_camera ? tr("Vue suivie", "Follow Camera") : tr("Libre", "Free"), !pending);
+        follow_camera ? tr("Vue suivie", "Follow Camera") : tr("Libre", "Free"),
+        !pending,
+    };
+    draw_visual_setting(x, y + 528 + edge_height, width, &camera, graphics_row_height(width, &camera) > 0);
     option_button((SDL_FRect) { x + width - 194, y + 758, 194, 44 }, 428,
         tr("Par défaut", "Defaults"), false, !pending && (text_scale != 100 || button_scale != 100));
 }
@@ -2847,6 +2917,7 @@ static void draw_graphics_display_page(float x, float y, float width, bool pendi
 static void draw_graphics_visual_page(float x, float y, float width, bool pending)
 {
     bool improved = modern_visual_improvements_enabled();
+    bool available = improved && !pending;
     const char* on = tr("Activé", "On");
     const char* off = tr("Désactivé", "Off");
     option_section(x, y + 134, width, tr("Améliorations visuelles", "Visual enhancements"));
@@ -2854,64 +2925,93 @@ static void draw_graphics_visual_page(float x, float y, float width, bool pendin
 #ifdef ARC_HD_SLICE
     master_available = master_available && modern_graphics_safe();
 #endif
-    float row = draw_visual_setting(x, y + 168, width, VISUAL_MASTER_ACTION,
-        tr("Graphismes améliorés", "Improved graphics"),
+    GraphicsRow rows[GRAPHICS_ROW_CAPACITY];
+    int count = 0;
+    rows[count++] = (GraphicsRow) { VISUAL_MASTER_ACTION, tr("Graphismes améliorés", "Improved graphics"),
         tr("Désactivez les améliorations sans perdre vos choix.", "Turn off enhancements without losing your choices."),
-        improved ? on : off, master_available);
+        improved ? on : off, master_available };
+    count += graphics_media_rows(rows + count, available);
+    rows[count++] = (GraphicsRow) { VISUAL_SLIDES_ACTION, tr("Images du récit", "Story slides"),
+        tr("Utiliser des images plus nettes.", "Use sharper pictures."),
+        modern_media_slides_enabled() ? on : off, available };
+    rows[count++] = (GraphicsRow) { VISUAL_WORLD_MAP_ACTION, tr("Carte du monde", "World map"),
+        tr("Utiliser une carte plus nette.", "Use a sharper map."),
+        modern_media_world_map_enabled() ? on : off, available };
+    rows[count++] = (GraphicsRow) { VISUAL_MAPS_ACTION, tr("Cartes locales détaillées", "Detailed local maps"),
+        tr("Affiche les détails des cartes déjà préparées.", "Show extra detail on prepared local maps."),
+        modern_visual_maps_enabled() ? on : off, available };
+    const char* manage_label = tr("Gérer les fichiers…", "Manage files…");
+    const char* map_help = *graphics_map_status ? graphics_map_status
+        : tr("Préparez les cartes, ajoutez ou supprimez des vidéos.", "Prepare maps, add or delete movies.");
+    float manage_help_height = graphics_visual_text_height(0, map_help, width);
+
+    /* One layout for the whole page: every row in columns, or none of them. */
+    bool columns = true;
+    float total = manage_help_height;
+    for (int i = 0; i < count; ++i) {
+        float height = graphics_row_height(width, &rows[i]);
+        columns = columns && height > 0;
+        total += height + 6;
+    }
 #ifdef ARC_HD_SLICE
+    const float column = option_label_width(width);
     const char* original_label = world_texture_label(false, improved);
     const char* hd_label = world_texture_label(true, improved);
     float value_width = fmaxf(button_text_bounds(MENU_BUTTON_FONT, original_label).w,
-        button_text_bounds(MENU_BUTTON_FONT, hd_label).w) + 20;
+                            button_text_bounds(MENU_BUTTON_FONT, hd_label).w)
+        + 20;
     float right = fminf(width * .44f, fmaxf(220, 2 * value_width + 8));
     float half = (right - 8) / 2;
-    float choices = x + width - right;
     bool can_choose = master_available && improved;
     const char* label = tr("Textures du monde", "World textures");
     const char* help = tr("Remplace les textures du décor lorsque le pack est installé.", "Use sharper world textures when the pack is installed.");
-    float choice_height = fmaxf(44, fmaxf(graphics_visual_text_height(MENU_BUTTON_FONT, original_label, half - 16),
-        graphics_visual_text_height(MENU_BUTTON_FONT, hd_label, half - 16)) + 6);
-    GraphicsVisualText layout = graphics_visual_text(width, right, choice_height, label, help);
-    draw_graphics_visual_text(x, row, layout, label, help, can_choose);
-    float control_y = layout.wide_help ? row : row + (layout.height - choice_height) / 2;
+    float choice_height = fmaxf(36, fmaxf(graphics_visual_text_height(MENU_BUTTON_FONT, original_label, half - 16), graphics_visual_text_height(MENU_BUTTON_FONT, hd_label, half - 16)) + 6);
+    const char* status = graphics_status();
+    float status_height = *status ? graphics_visual_text_height(0, status, width) + 6 : 0;
+    /* Two buttons leave no room beside them: the explanation goes below, in their column. */
+    bool paragraph;
+    float help_height = graphics_help_height(help, width - column, &paragraph);
+    columns = columns && !button_text_layout(1, label, column - 12, 100).shortened;
+    total += choice_height + help_height + 14 + status_height;
+#endif
+    columns = columns && 172 + total <= 754;
+
+    float row = draw_visual_setting(x, y + (columns ? 172 : 168), width, &rows[0], columns);
+#ifdef ARC_HD_SLICE
+    float choices = x + width - right, control_y = row;
+    if (columns) {
+        choices = x + column;
+        control_y = row + 2;
+        button_label(1, label, (SDL_FRect) { x, row, column - 12, choice_height + 4 }, false, can_choose ? GOLD : MUTED);
+        draw_graphics_help(help, (SDL_FRect) { choices, row + choice_height + 6, width - column, help_height }, paragraph);
+        row += choice_height + help_height + 8;
+        rule(x, row + 2, width, OPTION_ROW_RULE);
+        row += 6;
+    } else {
+        choice_height = fmaxf(44, choice_height);
+        GraphicsVisualText layout = graphics_visual_text(width, right, choice_height, label, help);
+        draw_graphics_visual_text(x, row, layout, label, help, can_choose);
+        if (!layout.wide_help) control_y += (layout.height - choice_height) / 2;
+        row += layout.height + 1;
+    }
     option_button((SDL_FRect) { choices, control_y, half, choice_height }, VISUAL_WORLD_ORIGINAL_ACTION,
         original_label, !graphics_hd_preference, can_choose);
     option_button((SDL_FRect) { choices + half + 8, control_y, half, choice_height }, VISUAL_WORLD_HD_ACTION,
         hd_label, graphics_hd_preference, can_choose);
-    row += layout.height + 1;
-    const char* status = graphics_status();
     if (*status) {
-        float status_h = graphics_visual_text_height(0, status, width);
-        button_label(0, status, (SDL_FRect) { x, row, width, status_h }, false, GOLD);
-        row += status_h + 1;
+        button_label(0, status, (SDL_FRect) { x, row, width, status_height - 6 }, false, GOLD);
+        row += status_height - (columns ? 0 : 5);
     }
 #endif
-    row = draw_media_options(x, row, width, pending || !improved);
-    row = draw_visual_setting(x, row, width, VISUAL_SLIDES_ACTION,
-        tr("Images du récit", "Story slides"),
-        tr("Utiliser des images plus nettes.", "Use sharper pictures."),
-        modern_media_slides_enabled() ? on : off, improved && !pending);
-    row = draw_visual_setting(x, row, width, VISUAL_WORLD_MAP_ACTION,
-        tr("Carte du monde", "World map"),
-        tr("Utiliser une carte plus nette.", "Use a sharper map."),
-        modern_media_world_map_enabled() ? on : off, improved && !pending);
-    row = draw_visual_setting(x, row, width, VISUAL_MAPS_ACTION,
-        tr("Cartes locales détaillées", "Detailed local maps"),
-        tr("Affiche les détails des cartes déjà préparées.", "Show extra detail on prepared local maps."),
-        modern_visual_maps_enabled() ? on : off, improved && !pending);
-    const char* manage_label = tr("Gérer les fichiers…", "Manage files…");
-    const char* map_help = *graphics_map_status ? graphics_map_status
-        : tr("Préparez les cartes, ajoutez ou supprimez des vidéos.", "Prepare maps, add or delete movies.");
+    row = draw_graphics_rows(x, row, width, rows + 1, count - 1, columns);
     /* File management is an independent action, in the same fixed footer
      * position used by Defaults on page one. Its explanation has the whole
      * content width, not the narrow strip between two controls. */
     float manage_width = fminf(width * .40f, fmaxf(180, button_text_bounds(MENU_BUTTON_FONT, manage_label).w + 20));
     float manage_height = fmaxf(44, graphics_visual_text_height(MENU_BUTTON_FONT, manage_label, manage_width - 16) + 6);
-    float manage_help_height = graphics_visual_text_height(0, map_help, width);
     button_label(0, map_help, (SDL_FRect) { x, row, width, manage_help_height }, false, *graphics_map_status ? GOLD : MUTED);
     option_button((SDL_FRect) { x + width - manage_width, y + 758, manage_width, manage_height }, 446,
         manage_label, false, improved && !pending);
-
 }
 
 static void draw_graphics_options(float x, float y, float width, bool pending)
@@ -3650,7 +3750,7 @@ void modern_ui_menu_tick(void)
     modern_graphics_tick();
     if (native_menu() && !confirming_menu && type == MM_WINDOW_MAINMENU && expert_prompt_tick()) return;
     if (native_menu() && !confirming_menu && tutorial_menu_tick(type)) return;
-    if (!native_menu() || pending_action<400 || pending_action>EDGE_SCROLL_MORE_ACTION) return;
+    if (!native_menu() || pending_action < 400 || pending_action > EDGE_SCROLL_MORE_ACTION) return;
     int action=pending_action;pending_action=-1;
     if (type == MM_WINDOW_OPTIONS && options_tab == 0 && action >= 684 && action <= 687) {
         if (!tig_net_is_active() && !modern_graphics.deadline) {
