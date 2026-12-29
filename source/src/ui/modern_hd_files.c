@@ -200,6 +200,13 @@ static bool hd_names(const HdRequest* request, const ModernHdPreset* part)
     return part->files || (SDL_strcmp(request->command, "install") != 0 && (part->removable || part->received));
 }
 
+/* A helper that is replaced may not have recorded its own request yet, so the next one
+ * repeats what else was agreed to. */
+static bool hd_repeats(const HdRequest* request, const ModernHdPreset* part)
+{
+    return part->wanted && part->files && !request->instead && SDL_strcmp(request->command, "install") == 0;
+}
+
 static SDL_Process* hd_helper(HdRequest request)
 {
     if (!hd_helper_present()) return NULL;
@@ -209,18 +216,24 @@ static SDL_Process* hd_helper(HdRequest request)
         SDL_free(game);
         return NULL;
     }
-    const char* args[10 + 2 * (MODERN_HD_PICTURES + 1) + 1] = { path, request.command, "--game", game, "--component", "media" };
+    const char* args[10 + 2 * (MODERN_HD_PICTURES + MODERN_HD_PRESETS) + 1] = { path, request.command, "--game", game, "--component", "media" };
     int count = 6;
     if (request.input) args[count++] = "--watch-stdin";
     if (request.refresh) args[count++] = "--refresh";
-    for (int i = 0; request.pictures && i < MODERN_HD_PICTURES; i++) {
-        if (!hd_names(&request, &request.files->pictures[i])) continue;
+    for (int i = 0; request.files && i < MODERN_HD_PICTURES; i++) {
+        const ModernHdPreset* part = &request.files->pictures[i];
+        if (!(request.pictures && hd_names(&request, part)) && !hd_repeats(&request, part)) continue;
         args[count++] = "--preset";
         args[count++] = hd_pictures[i];
     }
     if (request.preset >= 0) {
         args[count++] = "--preset";
         args[count++] = modern_hd_preset_name(request.preset);
+    }
+    for (int i = 0; request.files && request.preset != MODERN_HD_NO_MOVIES && i < MODERN_HD_PRESETS; i++) {
+        if (i == request.preset || !hd_repeats(&request, &request.files->presets[i])) continue;
+        args[count++] = "--preset";
+        args[count++] = modern_hd_preset_name(i);
     }
     if (request.preset == MODERN_HD_NO_MOVIES) args[count++] = "--pictures-only";
     if (request.instead) args[count++] = "--instead";

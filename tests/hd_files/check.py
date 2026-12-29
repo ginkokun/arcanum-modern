@@ -322,6 +322,16 @@ class HdFiles(unittest.TestCase):
                             'key:esc', manage=True, source=server.url)
             server.stall_after = None
 
+    def test_a_quick_second_choice_keeps_the_first(self):
+        """The helper of the first one is replaced before it could record anything."""
+        self.publish_pictures()
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(helper.read_text().replace('exec', '[ "$1" = install ] && sleep .5\nexec', 1))
+        self.run_dialog('wait:idle', 'click:pictures', 'click:800', 'click:1440', 'wait:movies=done', 'key:esc', manage=True)
+        self.assert_pictures(*PICTURES)
+        self.assert_installed('800', '1440')
+        self.assertEqual(self.wanted(), [])
+
     def queue(self, kind):
         state = self.game/'modern-ui/hd-media'/kind
         state.mkdir(parents=True)
