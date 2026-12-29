@@ -1,0 +1,423 @@
+//! The way of a set into the store and the switch of the game to it.
+use super::*;
+use crate::store::STOP_AFTER;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+const INSTALL: &[&str] = &["--preset", "textures"];
+type Tree = BTreeMap<String, Vec<u8>>;
+
+fn tree(root: &Path) -> Tree {
+    fn walk(root: &Path, at: &Path, found: &mut Tree) {
+        for path in fs::read_dir(at).unwrap().map(|e| e.unwrap().path()) {
+            // macOS keeps attributes in "._" files on FAT and exFAT.
+            if path.file_name().unwrap().to_string_lossy().starts_with("._") {
+                continue;
+            }
+            if path.is_dir() {
+                walk(root, &path, found);
+            } else {
+                let name = path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\', "/");
+                found.insert(name, fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut found = Tree::new();
+    if root.exists() {
+        walk(root, root, &mut found);
+    }
+    found
+}
+
+fn world() -> (Fixture, World, Trust) {
+    let f = builder_fixture();
+    let w = fixture_world(&f);
+    let trust = w.trust(&["/texture"], false);
+    (f, w, trust)
+}
+
+impl World {
+    fn hd(&self) -> PathBuf {
+        self.game.join("modern-ui/hd-store")
+    }
+    fn active(&self) -> Vec<String> {
+        fs::read(self.hd().join("active")).map_or(vec![], |data| serde_json::from_slice(&data).unwrap())
+    }
+    fn there(&self, id: &str) -> bool {
+        self.hd().join("parts").join(id).exists()
+    }
+    /// The parts asked for since the last call, in order.
+    fn asked(&self) -> Vec<String> {
+        let lines = std::mem::take(&mut *self.requests.lock().unwrap());
+        lines.iter().filter_map(|l| l[0].split(' ').nth(1)?.split("/parts/").nth(1))
+            .filter(|name| !name.ends_with(".json")).map(String::from).collect()
+    }
+    /// A newer offer with these parts of the fixture, by position.
+    fn offer(&self, f: &Fixture, revision: u64, parts: &[(usize, bool)], note: &str) -> String {
+        let old: Value = serde_json::from_slice(&f.set).unwrap();
+        let mut set = old.clone();
+        set["note"] = json!(note);
+        let ids: Vec<_> = parts.iter().map(|(n, _)| old["parts"][*n]["id"].clone()).collect();
+        set["parts"] = parts.iter().map(|(n, starter)| {
+            let mut part = old["parts"][*n].clone();
+            part["starter"] = json!(starter);
+            part
+        }).collect();
+        set["arts"] = old["arts"].as_array().unwrap().iter().filter(|a| ids.contains(&a["part"])).cloned().collect();
+        let set = serde_json::to_vec(&set).unwrap();
+        let mut list = f.list.clone();
+        list.files.retain(|i| i.name == "set.json" || ids.contains(&json!(i.name)));
+        serve_set(self, &set, list);
+        let mut doc = self.doc();
+        doc["revision"] = json!(revision);
+        self.put("/texture", &sign(&doc, TEXTURE_PURPOSE));
+        hash(&set)
+    }
+}
+
+/// What the pointer names can be opened: the set by its hash, and its starters.
+fn sound(w: &World) {
+    if let Some(sha) = w.active().first() {
+        let set = fs::read(w.hd().join(sha).join("set.json")).unwrap();
+        assert_eq!(hash(&set), *sha);
+        let set: Value = serde_json::from_slice(&set).unwrap();
+        for part in set["parts"].as_array().unwrap().iter().filter(|p| p["starter"] == true) {
+            assert!(w.there(part["id"].as_str().unwrap()));
+        }
+    }
+}
+
+#[test]
+fn an_install_ends_with_the_whole_active_set() {
+    let (f, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let sha = hash(&f.set);
+    assert_eq!(fs::read_to_string(w.hd().join("active")).unwrap(), format!("[\"{sha}\"]\n"));
+    let files = tree(&w.hd());
+    assert_eq!(files[&format!("{sha}/set.json")], f.set);
+    // The pointer, the set, and the files of the three parts.
+    assert_eq!(files.len(), 2 + 2 + 33 + 2);
+    let left: Vec<_> = tree(&w.state()).into_keys().collect();
+    assert_eq!(left, ["catalogue", "lock", "manifest.json", "owned", "partials", "set.json", "wanted"]);
+    let report = status_json(&w, &trust, false, 0);
+    assert_eq!((&report["active"], &report["installed"], &report["usable"]), (&json!(sha), &json!(3), &json!(true)));
+    assert_eq!((&report["received"], &report["missing"]), (&json!(f.starter + f.rest), &json!(0)));
+
+    // Again: nothing is asked for and nothing in the store changes.
+    w.asked();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!((w.asked(), tree(&w.hd())), (vec![], files));
+}
+
+#[test]
+fn the_game_switches_when_the_beginning_is_there() {
+    let (f, w, trust) = world();
+    // The rest cannot be had.
+    w.replies.lock().unwrap().remove(&format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[1].name));
+    assert_eq!(w.exec("install", INSTALL, &trust), UNAVAILABLE);
+    assert_eq!(w.active(), [hash(&f.set)]);
+    assert!(w.there(&f.list.files[0].name) && w.there(&f.list.files[2].name) && !w.there(&f.list.files[1].name));
+    assert_eq!(w.store().wanted(), ["textures"]);
+    // The next start goes on without being told what.
+    w.put(&format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[1].name), &f.transfers[1]);
+    w.asked();
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert_eq!(w.asked(), [f.list.files[1].name.clone()]);
+    assert!(w.there(&f.list.files[1].name) && w.store().wanted().is_empty());
+
+    // Without all of the beginning there is no switch.
+    let (f, w, trust) = world();
+    w.replies.lock().unwrap().remove(&format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[2].name));
+    assert_eq!(w.exec("install", INSTALL, &trust), UNAVAILABLE);
+    assert!(w.active().is_empty() && w.there(&f.list.files[0].name) && !w.asked().contains(&f.list.files[1].name));
+}
+
+#[test]
+fn an_update_asks_only_for_new_parts_and_a_rollback_for_nothing() {
+    let (f, w, trust) = world();
+    let first = w.offer(&f, 1, &[(0, true), (2, false)], "one");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!(w.active(), [first.clone()]);
+    w.asked();
+    let second = w.offer(&f, 2, &[(0, true), (1, false)], "two");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!(w.asked(), [f.list.files[1].name.clone()]);
+    assert_eq!(w.active(), [second.clone(), first.clone()]);
+
+    let requests = w.paths().len();
+    *w.offline.lock().unwrap() = true;
+    assert_eq!(w.exec("rollback", &[], &trust), 0);
+    assert_eq!(w.active(), [first.clone(), second.clone()]);
+    sound(&w);
+    // A start does not go forward by itself.
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert_eq!(w.active(), [first.clone(), second.clone()]);
+    assert_eq!(w.exec("rollback", &[], &trust), 0);
+    assert_eq!(w.active(), [second.clone(), first.clone()]);
+    assert_eq!(w.paths().len(), requests);
+    *w.offline.lock().unwrap() = false;
+
+    // The project itself goes back with a newer catalogue.
+    assert_eq!(w.offer(&f, 3, &[(0, true), (2, false)], "one"), first);
+    w.asked();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!((w.active(), w.asked()), (vec![first, second], vec![]));
+}
+
+#[test]
+fn a_rollback_that_cannot_work_changes_nothing() {
+    let (f, w, trust) = world();
+    assert_eq!(w.exec("rollback", &[], &trust), crate::FAILED);
+    let first = w.offer(&f, 1, &[(0, true)], "one");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!(w.exec("rollback", &[], &trust), crate::FAILED);
+    w.offer(&f, 2, &[(1, true)], "two");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let refused = |case: &str| {
+        let before = tree(&w.hd());
+        assert_eq!(w.exec("rollback", &[], &trust), crate::FAILED, "{case}");
+        assert_eq!(tree(&w.hd()), before, "{case}");
+    };
+    let (part, aside) = (w.hd().join("parts").join(&f.list.files[0].name), w.game.join("aside"));
+    fs::rename(&part, &aside).unwrap();
+    refused("a starter is gone");
+    fs::rename(&aside, &part).unwrap();
+    let index = w.hd().join(&first).join("set.json");
+    let good = fs::read(&index).unwrap();
+    fs::write(&index, [&good[..], b" "].concat()).unwrap();
+    refused("another index");
+    fs::write(&index, &good).unwrap();
+    fs::write(w.hd().join(&first).join("manifest.json"), b"{}").unwrap();
+    refused("the game refuses two kinds");
+    fs::remove_file(w.hd().join(&first).join("manifest.json")).unwrap();
+    assert_eq!(w.exec("rollback", &[], &trust), 0);
+}
+
+#[test]
+fn a_complete_set_stays_until_all_of_the_new_one_is_there() {
+    let (f, w, trust) = world();
+    let first = w.offer(&f, 1, &[(0, true), (1, false)], "one");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let second = w.offer(&f, 2, &[(0, true), (2, false)], "two");
+    let missing = format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[2].name);
+    w.replies.lock().unwrap().remove(&missing);
+    assert_eq!(w.exec("install", INSTALL, &trust), UNAVAILABLE);
+    assert_eq!(w.active(), [first.clone()]);
+    // One that has holes itself is left as soon as the new beginning is there.
+    fs::remove_dir_all(w.hd().join("parts").join(&f.list.files[1].name)).unwrap();
+    assert_eq!(w.exec("install", &[], &trust), UNAVAILABLE);
+    assert_eq!(w.active(), [second.clone(), first.clone()]);
+    w.put(&missing, &f.transfers[2]);
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert_eq!(w.active(), [second, first]);
+}
+
+#[test]
+fn a_part_of_the_beginning_that_vanished_comes_back() {
+    let (f, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let before = tree(&w.hd());
+    fs::remove_dir_all(w.hd().join("parts").join(&f.list.files[2].name)).unwrap();
+    w.asked();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!((w.asked(), tree(&w.hd())), (vec![f.list.files[2].name.clone()], before));
+}
+
+/// Serves other bytes for a part, correctly listed and signed.
+fn publish_wrong(w: &World, f: &Fixture, n: usize, data: &[u8]) {
+    let mut list = f.list.clone();
+    (list.files[n].bytes, list.files[n].sha256) = (data.len() as u64, hash(data));
+    w.put(&format!("/v1/packs/{RELEASE}/parts/{}", list.files[n].name), data);
+    serve_set(w, &f.set, list);
+}
+
+#[test]
+fn a_part_published_with_an_error_is_downloaded_once() {
+    let mut wrong = builder_fixture().transfers;
+    wrong.iter_mut().for_each(|data| *data.last_mut().unwrap() ^= 1);
+    // In the beginning it prevents the switch.
+    let (f, w, trust) = world();
+    publish_wrong(&w, &f, 0, &wrong[0]);
+    assert_eq!(w.exec("install", INSTALL, &trust), crate::FAILED);
+    assert!(w.active().is_empty() && !w.there(&f.list.files[0].name) && !w.there(&f.list.files[1].name));
+    w.asked();
+    assert_eq!(w.exec("install", &[], &trust), crate::FAILED);
+    assert_eq!(w.asked(), Vec::<String>::new());
+    // Later it is one place without HD.
+    let (f, w, trust) = world();
+    publish_wrong(&w, &f, 1, &wrong[1]);
+    assert_eq!(w.exec("install", INSTALL, &trust), crate::FAILED);
+    assert_eq!(w.active(), [hash(&f.set)]);
+    sound(&w);
+    assert!(!w.there(&f.list.files[1].name));
+    // The corrected release needs that part only, and the wrong file goes.
+    serve_set(&w, &f.set, f.list.clone());
+    let mut doc = w.doc();
+    doc["revision"] = json!(2);
+    w.put("/texture", &sign(&doc, TEXTURE_PURPOSE));
+    w.put(&format!("/v1/packs/{RELEASE}/parts/{}", f.list.files[1].name), &f.transfers[1]);
+    w.asked();
+    assert_eq!(w.exec("install", &[], &trust), 0);
+    assert_eq!(w.asked(), [f.list.files[1].name.clone()]);
+    assert!(!w.state().join(hash(&wrong[1])).exists());
+}
+
+#[test]
+fn a_newer_form_of_parts_is_not_damage() {
+    let (f, w, trust) = world();
+    publish_wrong(&w, &f, 0, &[b"ARCPART2", &f.transfers[0][8..]].concat());
+    assert_eq!(w.exec("install", INSTALL, &trust), crate::FAILED);
+    assert!(w.active().is_empty() && tree(&w.hd()).is_empty());
+}
+
+#[test]
+fn little_space_first_refuses_and_later_pauses() {
+    let (f, w, trust) = world();
+    let args = Args::parse(["install", "--game", w.game.to_str().unwrap(), "--component", "textures", "--preset", "textures"]
+        .into_iter().map(String::from)).unwrap().unwrap();
+    let with = |free: u64| {
+        let mut store = w.store();
+        store.assume_free = Some(free);
+        run(&args, &store, &trust).map_err(|e| match e.downcast_ref() {
+            Some(Stop::NoSpace { missing }) => *missing,
+            _ => panic!("{e:#}"),
+        })
+    };
+    // Two parts of 610 bytes in 2 files, the larger transfer, and the margin.
+    let transfer = f.transfers[0].len().max(f.transfers[2].len()) as u64;
+    let first = 2 * (610 + 2 * 4096) + transfer + (64 << 20);
+    assert_eq!(with(first - 1), Err(1));
+    assert!(w.asked().is_empty() && !w.hd().exists());
+    // The beginning fits; the rest would take what the game needs to save.
+    let rest = 11305 + 33 * 4096 + f.transfers[1].len() as u64 + (2 << 30);
+    assert_eq!(with(first), Err(rest - first));
+    assert_eq!(w.active(), [hash(&f.set)]);
+    assert_eq!(w.asked(), [f.list.files[0].name.clone(), f.list.files[2].name.clone()]);
+    assert_eq!(w.store().wanted(), ["textures"]);
+    assert_eq!(with(rest - 1), Err(1));
+    assert!(w.asked().is_empty());
+    assert_eq!(with(rest), Ok(0));
+    assert!(w.there(&f.list.files[1].name));
+}
+
+#[test]
+fn a_set_for_another_game_is_not_downloaded() {
+    let (f, w, trust) = world();
+    let mut set: Value = serde_json::from_slice(&f.set).unwrap();
+    set["engine"] = json!({"min": 2, "below": 3});
+    serve_set(&w, &serde_json::to_vec(&set).unwrap(), f.list.clone());
+    assert_eq!(status_json(&w, &trust, true, 1000)["usable"], false);
+    assert_eq!(w.exec("install", INSTALL, &trust), UNAVAILABLE);
+    assert!(w.asked().is_empty() && !w.hd().exists() && w.store().wanted().is_empty());
+}
+
+#[test]
+fn what_others_put_in_the_store_stays() {
+    // An older pack, as the pointer of a developer names it.
+    let (f, w, trust) = world();
+    let older = "e".repeat(64);
+    fs::create_dir_all(w.hd().join(&older)).unwrap();
+    fs::write(w.hd().join(&older).join("manifest.json"), b"{}").unwrap();
+    fs::write(w.hd().join("active"), format!("[\"{older}\"]")).unwrap();
+    fs::write(w.hd().join("mine"), b"mine").unwrap();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!(w.active(), [hash(&f.set), older.clone()]);
+    let files = tree(&w.hd());
+    assert_eq!((&files["mine"][..], &files[&format!("{older}/manifest.json")][..]), (&b"mine"[..], &b"{}"[..]));
+    assert!(!w.store().owned().unwrap().contains(&older));
+    // A folder in the place of the pointer, or of the set, is not ours to move.
+    for place in ["active".to_owned(), hash(&f.set)] {
+        let (_, w, trust) = world();
+        fs::create_dir_all(w.hd().join(&place).join("kept")).unwrap();
+        assert_ne!(w.exec("install", INSTALL, &trust), 0, "{place}");
+        assert!(w.hd().join(&place).join("kept").exists() && (place == "active" || w.active().is_empty()), "{place}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_places_in_the_store_are_not_followed() {
+    let sha = hash(&builder_fixture().set);
+    for place in [String::new(), "active".into(), sha] {
+        let (_, w, trust) = world();
+        let elsewhere = w.game.with_file_name("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("kept"), b"kept").unwrap();
+        let link = w.hd().join(&place);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let target = if place == "active" { elsewhere.join("kept") } else { elsewhere.clone() };
+        std::os::unix::fs::symlink(target, w.game.join("modern-ui/hd-store").join(&place).components().collect::<PathBuf>()).unwrap();
+        assert_ne!(w.exec("install", INSTALL, &trust), 0, "{place}");
+        assert_eq!(tree(&elsewhere), Tree::from([("kept".into(), b"kept".to_vec())]), "{place}");
+    }
+}
+
+#[test]
+fn a_damaged_pointer_is_replaced() {
+    for text in ["", "{}", "[]", "[1]", "[\"x\"]", "null"] {
+        let (f, w, trust) = world();
+        fs::create_dir_all(w.hd()).unwrap();
+        fs::write(w.hd().join("active"), text).unwrap();
+        assert_eq!(w.exec("install", INSTALL, &trust), 0, "{text}");
+        assert_eq!(w.active(), [hash(&f.set)], "{text}");
+    }
+}
+
+/// Stops at every step of `command`, checks what the game would find, and
+/// lets the next run finish. The store then equals the undisturbed one.
+fn stopped_anywhere(prepare: impl Fn(&World, &Fixture), command: &str, flags: &[&str], next: (&str, &[&str])) {
+    let whole = {
+        let (f, w, trust) = world();
+        prepare(&w, &f);
+        assert_eq!(w.exec(command, flags, &trust), 0);
+        tree(&w.hd())
+    };
+    for step in 0.. {
+        let (f, w, trust) = world();
+        prepare(&w, &f);
+        let before = w.active();
+        STOP_AFTER.set(Some(step));
+        let result = catch_unwind(AssertUnwindSafe(|| w.exec(command, flags, &trust)));
+        STOP_AFTER.set(None);
+        sound(&w);
+        if !before.is_empty() {
+            assert!(!w.active().is_empty(), "{step}");
+        }
+        if let Ok(code) = result {
+            assert!(code == 0 && step > 2, "{step}");
+            break;
+        }
+        if tree(&w.hd()) != whole {
+            // Before the agreement is written down there is nothing to go on with.
+            let flags = if w.store().wanted().is_empty() { flags } else { next.1 };
+            assert_eq!(w.exec(next.0, flags, &trust), 0, "{step}");
+        }
+        assert_eq!(tree(&w.hd()), whole, "{step}");
+        // Nothing is left in the private state after the last word.
+        assert_eq!(w.exec("install", &[], &trust), 0);
+        assert!(!w.state().join("unpacking").exists() && w.store().wanted().is_empty(), "{step}");
+    }
+}
+
+#[test]
+fn an_install_stopped_at_any_step_is_completed_by_the_next() {
+    stopped_anywhere(|_, _| (), "install", INSTALL, ("install", &[]));
+}
+
+#[test]
+fn an_update_stopped_at_any_step_is_completed_by_the_next() {
+    stopped_anywhere(|w, f| {
+        w.offer(f, 1, &[(0, true), (2, false)], "one");
+        assert_eq!(w.exec("install", INSTALL, &w.trust(&["/texture"], false)), 0);
+        w.offer(f, 2, &[(0, true), (1, false)], "two");
+    }, "install", INSTALL, ("install", &[]));
+}
+
+#[test]
+fn a_rollback_stopped_at_any_step_leaves_one_of_the_two() {
+    stopped_anywhere(|w, f| {
+        for (revision, part) in [(1, 0), (2, 2)] {
+            w.offer(f, revision, &[(part, true)], "");
+            assert_eq!(w.exec("install", INSTALL, &w.trust(&["/texture"], false)), 0);
+        }
+    }, "rollback", &[], ("rollback", &[]));
+}

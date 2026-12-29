@@ -18,12 +18,19 @@ const MOVIES: &str = "modern-ui/hd-movies";
 const STATE: &str = "modern-ui/hd-media";
 const MAPS: &str = "modern-ui/local-maps";
 const CATALOGUE: &str = "catalogue";
-/// Where the game looks for the parts of a set.
+/// What the game reads: the pointer, a folder for each set and the parts.
+const HD_STORE: &str = "modern-ui/hd-store";
+const POINTER: &str = "active";
 const PARTS: &str = "modern-ui/hd-store/parts";
-/// In the private state: a part on its way into the store.
+/// In the private state: a part or a set on its way into the store.
 const UNPACKING: &str = "unpacking";
 const MARGIN: u64 = 64 << 20;
 const ATTEMPTS: u32 = 5;
+/// Both as in the game.
+pub const SET_LIMIT: u64 = 16 << 20;
+const POINTER_LIMIT: u64 = 256;
+/// A list of names for hundreds of sets of today's size.
+const OWNED_LIMIT: u64 = 64 << 20;
 const LOG_LIMIT: u64 = 64 << 10;
 
 #[derive(Debug, PartialEq)]
@@ -54,11 +61,17 @@ impl std::fmt::Display for Stop {
 }
 impl std::error::Error for Stop {}
 
+#[cfg(test)]
+thread_local! {
+    pub static FLUSHED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Waits until the disk has it. Tests stop the helper thousands of times, but
 /// never the computer, so they do not wait.
 pub fn flush(file: &File) -> io::Result<()> {
     #[cfg(test)]
     {
+        FLUSHED.set(FLUSHED.get() + 1);
         // Once in a while the tests should do what the helper does.
         static REAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !REAL.get_or_init(|| std::env::var_os("HD_MEDIA_TEST_FLUSH").is_some()) {
@@ -1536,7 +1549,6 @@ impl Store {
     }
 
     // Textures have their own private cache and content-addressed transfers.
-    // These functions never inspect or modify an engine-visible texture store.
     pub(crate) fn texture_read(&self, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {
         let Some(folder) = self.open_checked(self.state_rel)? else { return Ok(None); };
         let Some(file) = folder.read(name)? else { return Ok(None); };
@@ -1557,7 +1569,6 @@ impl Store {
         Ok(file.metadata()?.len() == item.bytes && has(&item.sha256)(&mut file)?)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
     pub(crate) fn texture_open(&self, item: &Item) -> Result<File> {
         let state = self.open_checked(self.state_rel)?.context("texture state")?;
         let mut file = state.read(&item.sha256)?.with_context(|| format!("not received: {}", item.name))?;
@@ -1567,7 +1578,6 @@ impl Store {
         Ok(file)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
     pub(crate) fn part_present(&self, id: &str) -> Result<bool> {
         let Some(parts) = self.open_checked(PARTS)? else { return Ok(false) };
         if !parts.used(id)? {
@@ -1578,7 +1588,6 @@ impl Store {
     }
 
     /// Deletes what an interrupted run left. It is never continued.
-    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
     pub(crate) fn part_clear(&self) -> Result<()> {
         self.check_path(&self.state)?;
         let path = self.state.join(UNPACKING);
@@ -1593,7 +1602,6 @@ impl Store {
     }
 
     /// A new folder. Anything in its place is an error.
-    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
     pub(crate) fn part_scratch(&self) -> Result<PathBuf> {
         self.prepare()?;
         self.step();
@@ -1603,20 +1611,124 @@ impl Store {
     }
 
     /// Gives the complete folder its final name in one step.
-    #[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
     pub(crate) fn part_publish(&self, id: &str) -> Result<()> {
+        self.publish(PARTS, id)
+    }
+
+    fn publish(&self, place: &str, name: &str) -> Result<()> {
         self.step();
+        // The game lists the parts also when there are none yet.
         self.folder(&self.root.join(PARTS))?;
         let state = self.open_checked(self.state_rel)?.context("texture state")?;
-        let parts = self.open_checked(PARTS)?.context("HD store")?;
+        let store = self.open_checked(place)?.context("HD store")?;
         self.require_probed(&state)?;
-        self.require_probed(&parts)?;
+        self.require_probed(&store)?;
         self.step();
-        parts.receive_folder(&state, UNPACKING, id)?;
+        store.receive_folder(&state, UNPACKING, name)?;
         self.step();
-        parts.sync();
+        store.sync();
         state.sync();
         Ok(())
+    }
+
+    /// The set in the store under this name. None when there is none; an error
+    /// when the game would refuse the folder.
+    pub(crate) fn set_read(&self, sha: &str) -> Result<Option<Vec<u8>>> {
+        let Some(folder) = self.open_checked(&format!("{HD_STORE}/{sha}"))? else { return Ok(None) };
+        let mut data = Vec::new();
+        let file = folder.read("set.json")?.with_context(|| format!("no set in {sha}"))?;
+        file.take(SET_LIMIT + 1).read_to_end(&mut data)?;
+        ensure!(hex::encode(Sha256::digest(&data)) == sha, "damaged set {sha}");
+        ensure!(!folder.used("manifest.json")?, "two kinds of pack in {sha}");
+        Ok(Some(data))
+    }
+
+    /// Puts the index of a set beside the parts. The game does not see it before
+    /// the pointer names it.
+    pub(crate) fn set_publish(&self, sha: &str, set: &[u8]) -> Result<()> {
+        ensure!(hex::encode(Sha256::digest(set)) == sha, "not the bytes of set {sha}");
+        if self.set_read(sha)?.is_some() {
+            return Ok(());
+        }
+        self.check_drive()?;
+        self.part_clear()?;
+        let file = self.part_scratch()?.join("set.json");
+        self.step();
+        let mut file = private_file(&file, true)?;
+        file.write_all(set).map_err(disk_full)?;
+        flush(&file).map_err(disk_full)?;
+        drop(file);
+        self.publish(HD_STORE, sha)
+    }
+
+    /// The set or older pack that the game opens at its next start, and the one
+    /// before it. Empty when the game would find nothing, too.
+    pub(crate) fn pointer(&self) -> Result<Vec<String>> {
+        let Some(store) = self.open_checked(HD_STORE)? else { return Ok(Vec::new()) };
+        let Some(file) = store.read(POINTER)? else {
+            ensure!(!store.used(POINTER)?, "something else is in the place of the HD pointer");
+            return Ok(Vec::new());
+        };
+        let mut data = Vec::new();
+        file.take(POINTER_LIMIT + 1).read_to_end(&mut data)?;
+        let names: Vec<String> = serde_json::from_slice(&data).unwrap_or_default();
+        let sound = data.len() as u64 <= POINTER_LIMIT && names.len() <= 2 && names.iter().all(|n| manifest::digest(n));
+        Ok(if sound { names } else { Vec::new() })
+    }
+
+    /// One step for the game: it finds the old names or the new ones.
+    pub(crate) fn pointer_write(&self, names: &[String]) -> Result<()> {
+        self.check_drive()?;
+        let state = self.open_checked(self.state_rel)?.context("texture state")?;
+        let store = self.open_checked(HD_STORE)?.context("HD store")?;
+        self.require_probed(&state)?;
+        self.require_probed(&store)?;
+        ensure!(store.read(POINTER)?.is_some() || !store.used(POINTER)?, "something else is in the place of the HD pointer");
+        let new = self.state.join("active.new");
+        let mut file = fresh(&new)?;
+        file.write_all(&[&serde_json::to_vec(names)?[..], b"\n"].concat()).map_err(disk_full)?;
+        flush(&file).map_err(disk_full)?;
+        drop(file);
+        self.step();
+        fs::rename(new, self.root.join(HD_STORE).join(POINTER))?;
+        self.step();
+        store.sync();
+        Ok(())
+    }
+
+    /// Records parts and sets as ours before they get their names, so that a
+    /// removal can tell them from others.
+    pub(crate) fn claim_in_store<'a>(&self, names: impl Iterator<Item = &'a str>) -> Result<()> {
+        let mut owned = self.owned()?;
+        let before = owned.len();
+        owned.extend(names.map(String::from));
+        if owned.len() == before {
+            return Ok(());
+        }
+        let text: String = owned.iter().map(|n| format!("{n}\n")).collect();
+        self.texture_write("owned", text.as_bytes())
+    }
+
+    pub(crate) fn owned(&self) -> Result<BTreeSet<String>> {
+        let data = self.texture_read("owned", OWNED_LIMIT)?.unwrap_or_default();
+        let text = String::from_utf8(data)?;
+        ensure!(text.lines().all(manifest::digest), "damaged record of the HD store");
+        Ok(text.lines().map(String::from).collect())
+    }
+
+    /// Deletes received files of ours, complete or not. The record goes last.
+    pub(crate) fn texture_drop(&self, unwanted: impl Fn(&str) -> bool) -> Result<()> {
+        let (gone, left): (Vec<_>, Vec<_>) = self.started().into_iter().partition(|sha| unwanted(sha));
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let state = self.open_checked(self.state_rel)?.context("texture state")?;
+        for sha in gone {
+            self.step();
+            state.forget(&format!("{sha}.part"))?;
+            state.forget(&sha)?;
+        }
+        self.record_started(&left)
     }
 
     pub(crate) fn texture_received(&self, item: &Item) -> Result<u64> {

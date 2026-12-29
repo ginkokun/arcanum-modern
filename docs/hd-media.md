@@ -396,7 +396,7 @@ python3 -B tests/hd_files/component_volume.py NEW_HELPER
 
 No real game, assets, remote sources or release is needed.
 
-## Texture transfers (T1a, private staging only)
+## World textures (private staging only)
 
 Textures use a second signed catalogue, not an entry in the existing media
 catalogue. A build may include `texture_addresses` in its trust configuration;
@@ -421,30 +421,60 @@ hd-media-helper status --game DIR --component textures --refresh --json
 hd-media-helper install --game DIR --component textures --preset textures
 hd-media-helper install --game DIR --component textures  # resume consent
 hd-media-helper cancel --game DIR --component textures --preset textures
+hd-media-helper rollback --game DIR --component textures  # the set before this one
 hd-media-helper remove --game DIR --component textures --preset textures
 ```
 
 Status is `known`, `none`, or `cannot be said`; only `known` reports numbers.
-`bytes` and `files` are the verified list totals for the parts, and `received`,
-`free`, and `missing` are transfer bytes only, not unpack or install space
-(`install_space` is `unknown`). The opaque `set.json` bytes and list are
-rechecked before part requests, including when using the cached catalogue.
-Verified transfers are kept by transfer SHA-256 in `modern-ui/hd-media/textures/`,
-with the verified list mapping raw Part IDs to their transfer hashes. Partial
-transfers use `.part`. Cancelling leaves verified complete transfers; removing
-only deletes the helper's recorded transfers. The caches/revision are retained.
-Texture transfers take their own private lock and probe moves in the private
-namespace; the existing four media components keep their shared lock and
-probe. Texture progress/logs do not overwrite media progress/logs. No files are installed into an engine-visible texture store,
-no current-set pointer or activation is created, and no starter/rest policy or
-`set.json` schema is interpreted by T1a. Later stages must supply those gates.
+`bytes` and `files` are the verified list totals for the parts. `received`, `free`
+and `missing` are about transfers, not about unpacked files (`install_space` is
+`unknown`); a part in the store counts as received. `installed` is the number of
+parts in the store. `usable` is false when this build cannot read the set; then
+`install` exits with 5 and downloads no part. `active` is the set, or the older
+pack, that the game opens at its next start.
 
-### Laying a part out (no command does it yet)
+The list and `set.json` are rechecked before part requests, including when using
+the cached catalogue. Texture transfers take their own private lock and probe moves
+in the private state `modern-ui/hd-media/textures/`; the four media components keep
+their shared lock and probe, and texture progress/logs do not overwrite theirs.
+
+### What an install does
+
+1. The set is checked by all rules of the game's reader, `hd_set.c`. The good and
+   bad sets in `tools/hd-media/testdata/sets.json` are given to both readers, and a
+   test compares the reader level with `hd_set.h`.
+2. Each part is downloaded, laid out in `modern-ui/hd-store/parts/PART_ID`, and its
+   transfer file is deleted. A part that is in the store is not downloaded. Parts
+   of the beginning of the game come first.
+3. When the beginning is there, `modern-ui/hd-store/SET_SHA256/set.json` gets its
+   place, and then `modern-ui/hd-store/active` is replaced in one step with
+   `[new, old]`. A running game notices nothing; the next start opens the new set.
+4. The rest follows. Places whose part is missing stay original.
+
+An active set that is complete stays until **all** of the new one is there. A
+switch after the beginning would take HD away from places that have it.
+
+Agreement is kept in `wanted` until everything is there. `install` without a preset
+then goes on, also after a stop at any step. `rollback` swaps the two sets of
+`active`, clears the agreement, and uses only the disk. It refuses when the index
+or a part of the beginning of the earlier set is missing.
+
+| Situation | Result |
+|---|---|
+| The beginning does not fit, no HD set yet | Exit code 4 with the missing bytes, before any part |
+| Less than 2 GiB would stay free during later downloads | Exit code 4. What is installed stays active; the next `install` goes on |
+| A part was published with an error | Its transfer is kept and not downloaded again. In the beginning it prevents the switch; later the other parts still come, and the exit code is 1 |
+| Something else is in the place of the pointer or the set | An error; it stays as it is |
+
+The names of parts and sets that the helper publishes are recorded in `owned` in
+the private state, before they get their place. `remove` does not use this yet: it
+deletes only transfer files, not the parts, the sets or the pointer.
+
+### Laying a part out
 
 `tools/hd-media/src/part.rs` turns one verified transfer file into the folder
 `modern-ui/hd-store/parts/PART_ID`. Its form is described in
 [tools/arc-hd/README.md](../tools/arc-hd/README.md#transfer-files-of-a-set).
-`install` does not call it, so a player gets nothing from it so far.
 
 1. The whole file is checked against the list, then the manifest against the
    Part ID, then the manifest by the rules of the game, then the table of sizes
@@ -454,8 +484,8 @@ no current-set pointer or activation is created, and no starter/rest policy or
    folder gets its final name in one step.
 
 A part is therefore there whole or not at all. A leftover `unpacking` is deleted
-and the part starts again; a part that is there is not touched. The transfer file
-stays in every case.
+and the part starts again; a part that is there is not touched. `install` deletes
+the transfer file afterwards, and keeps it after a refusal.
 
 | Refusal | Meaning |
 |---|---|

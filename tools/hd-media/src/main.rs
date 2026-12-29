@@ -6,9 +6,9 @@
 mod catalogue;
 mod folder;
 mod manifest;
-#[cfg_attr(not(test), allow(dead_code))] // Until a command lays parts out.
 mod part;
 mod platform;
+mod set;
 mod source;
 mod store;
 mod textures;
@@ -47,6 +47,7 @@ Commands:
   cancel             give up unfinished presets and delete what was received;
                      a preset that was complete before the update stays
   remove             delete the files this helper installed for a preset
+  rollback           textures: go back to the set that was active before
 
 Options:
   --component NAME   movies (default), portraits, slides, worldmap, textures
@@ -90,7 +91,7 @@ impl Args {
             return Ok(None);
         }
         ensure!(
-            matches!(result.command.as_str(), "status" | "install" | "cancel" | "remove"),
+            matches!(result.command.as_str(), "status" | "install" | "cancel" | "remove" | "rollback"),
             "unknown command: {:?}",
             result.command
         );
@@ -130,6 +131,7 @@ impl Args {
         ensure!(!result.instead || result.component == Component::Movies, "--instead is for movies only");
         ensure!(!result.movies_only || (result.component == Component::Movies
             && matches!(result.command.as_str(), "install" | "cancel")), "--movies-only is for movie install/cancel");
+        ensure!(result.command != "rollback" || result.component == Component::Textures, "rollback is for textures only");
         ensure!(result.component != Component::Textures || result.source.is_none(), "textures need a signed catalogue");
         Ok(Some(result))
     }
