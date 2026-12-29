@@ -69,11 +69,14 @@ const TARGET: &str = if cfg!(windows) {
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.first().is_some_and(|arg| arg == "--install-to") {
-        let result = match &args[1..] {
-            [folder] => platform::install_to(Path::new(folder)),
+    let command = args.first().and_then(|arg| arg.to_str()).unwrap_or_default();
+    if ["--install-to", "--install", "--find-game"].contains(&command) {
+        let result = match (command, &args[1..]) {
+            ("--install-to", [folder]) => platform::install_to(Path::new(folder)),
+            ("--install", []) => platform::install_found(),
+            ("--find-game", []) => platform::print_found(),
             _ => Err(anyhow::anyhow!(
-                "usage: renaissance-launcher --install-to <game folder>"
+                "usage: renaissance-launcher --install-to <game folder> | --install | --find-game"
             )),
         };
         if let Err(error) = result {

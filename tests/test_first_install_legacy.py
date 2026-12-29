@@ -111,6 +111,70 @@ def check_cli(work):
     repeat = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
     assert "already installed" in repeat.stdout and snapshot(game) == before
     print("PASS: actual first-install CLI missing original, collision, install, idempotent repeat")
+    check_steam(work, source / binary.name, env, hashes)
+
+
+def check_steam(work, launcher, env, hashes):
+    """The same program finds the folder itself in a made-up Steam."""
+    home, card = work / "home", work / "card \u041c\u043e\u044f"
+    env = {**env, "HOME": str(home)}
+    env.pop("XDG_DATA_HOME", None)
+
+    def launch(*args):
+        return subprocess.run([str(launcher), *args], env=env, capture_output=True, text=True)
+
+    for command in ("--install", "--find-game"):
+        failed = launch(command)
+        assert failed.returncode == 1 and "--install-to" in failed.stderr and not failed.stdout
+        assert launch(command, "folder").returncode == 1
+
+    def add(library):
+        # As in Steam's build 1301960: the game is beside the old launcher.
+        game = library / "steamapps/common/Arcanum/Arcanum"
+        game.mkdir(parents=True)
+        (game.parent / "SierraLauncher.exe").write_bytes(b"synthetic launcher")
+        (game / "arcanum1.dat").write_bytes(b"synthetic original")
+        (library / "steamapps/appmanifest_500810.acf").write_text(
+            '"AppState"\n{\n\t"appid"\t\t"500810"\n\t"StateFlags"\t\t"4"\n'
+            '\t"installdir"\t\t"Arcanum"\n}\n')
+        return game
+
+    steam = home / ".local/share/Steam"
+    (steam / "steamapps").mkdir(parents=True)
+    (steam / "steamapps/libraryfolders.vdf").write_text(
+        f'"libraryfolders"\n{{\n\t"0"\n\t{{\n\t\t"path"\t\t"{steam}"\n\t}}\n'
+        f'\t"1"\n\t{{\n\t\t"path"\t\t"{card}"\n\t}}\n}}\n', encoding="utf-8")
+    game = add(card)
+    other = add(steam)
+    before = snapshot(home), snapshot(card)
+    found = launch("--find-game")
+    assert found.returncode == 0 and found.stdout.splitlines() == [str(other), str(game)]
+    failed = launch("--install")
+    assert failed.returncode == 1 and str(game) in failed.stderr and str(other) in failed.stderr
+    assert (snapshot(home), snapshot(card)) == before
+    # The current folder is no Steam.
+    for wrong in ({"HOME": ""}, {"HOME": "home"}):
+        failed = subprocess.run([str(launcher), "--find-game"], env={**env, **wrong}, cwd=work,
+                                capture_output=True, text=True)
+        assert failed.returncode == 1 and not failed.stdout and "--install-to" in failed.stderr
+    empty = work / "empty home"
+    empty.mkdir()
+    for data in ("", ".local/share"):
+        failed = subprocess.run([str(launcher), "--find-game"], cwd=home, capture_output=True, text=True,
+                                env={**env, "HOME": str(empty), "XDG_DATA_HOME": data})
+        assert failed.returncode == 1 and not failed.stdout
+    shutil.rmtree(steam / "steamapps/common")
+    (steam / "steamapps/appmanifest_500810.acf").unlink()
+    before = snapshot(home), snapshot(card)
+    done = launch("--install")
+    assert done.returncode == 0 and str(game) in done.stdout, done.stderr
+    # Only the package is new, and only in the folder of the game.
+    after = snapshot(card)
+    prefix = str(game.relative_to(card)) + "/"
+    new = {name.removeprefix(prefix) for name in after.keys() - before[1].keys() if after[name] is not None}
+    assert new == {*hashes, "ArcanumModern/manifest.json"}, new
+    assert {name: after[name] for name in before[1]} == before[1] and snapshot(home) == before[0]
+    print("PASS: actual CLI finds the game in Steam, refuses to guess, installs, leaves Steam as it was")
 
 
 def main():
