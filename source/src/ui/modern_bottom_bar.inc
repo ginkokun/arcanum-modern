@@ -154,9 +154,10 @@ static bool draw_bottom_hover(SDL_FRect content)
         const char* value=game_text(detail->lines[i]);float value_width=ceilf(button_text_bounds(0,value).w)+4;
         float x=content.x+j*(column+gap);
         SDL_FRect bar={x,y+(bar_height-9)/2,fmaxf(4,column-value_width-6),9};
-        fill(bar,(SDL_Color){35,30,25,255});outline(bar,MUTED);
+        fill(bar, (SDL_Color) { 35, 30, 25, 255 });
         float fraction=fmaxf(0,fminf(1,detail->bar_values[j]/100.f));
         fill((SDL_FRect){bar.x+1,bar.y+1,(bar.w-2)*fraction,bar.h-2},color);
+        outline(bar, MUTED);
         button_label(0,value,(SDL_FRect){x+bar.w+6,y,column-bar.w-6,bar_height},true,color);
     }
     for(int i=0;i<detail->extra_count;i++)

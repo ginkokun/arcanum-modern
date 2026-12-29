@@ -635,18 +635,63 @@ static void fill(SDL_FRect r, SDL_Color c)
     SDL_RenderFillRect(renderer, &r);
 }
 
+/* Below 900 lines one canvas unit is thinner than a pixel, so thin lines are
+ * placed on whole pixels there. The canvas has a whole number of units, so its
+ * real scale differs slightly from density; ask SDL for it. SDL rounds the
+ * margins beside the canvas to whole pixels, so they do not matter here. */
+static SDL_FPoint canvas_scale(void)
+{
+    int w = 0, h = 0;
+    SDL_RendererLogicalPresentation mode;
+    SDL_FRect area = { 0, 0, 0, 0 };
+    SDL_GetRenderLogicalPresentation(renderer, &w, &h, &mode);
+    SDL_GetRenderLogicalPresentationRect(renderer, &area);
+    if (w <= 0 || h <= 0 || area.w <= 0 || area.h <= 0) return (SDL_FPoint) { density, density };
+    return (SDL_FPoint) { area.w / w, area.h / h };
+}
+
+/* The pixels a filled r covers: those whose centres lie inside it. */
+static SDL_Rect covered_pixels(SDL_FRect r, SDL_FPoint scale)
+{
+    int x = (int)ceilf(r.x * scale.x - 0.5f);
+    int y = (int)ceilf(r.y * scale.y - 0.5f);
+    return (SDL_Rect) { x, y, (int)ceilf((r.x + r.w) * scale.x - 0.5f) - x, (int)ceilf((r.y + r.h) * scale.y - 0.5f) - y };
+}
+
+/* The bar starts just inside its first pixel and is a little longer than its
+ * pixel count: SDL's GPU renderers light the pixels whose centres are covered,
+ * its software renderer truncates position and size, and both then light
+ * exactly these pixels. */
+static void pixel_bar(SDL_Rect r, SDL_FPoint scale, SDL_Color c)
+{
+    if (r.w > 0 && r.h > 0) {
+        fill((SDL_FRect) { (r.x + 0.1f) / scale.x, (r.y + 0.1f) / scale.y, (r.w + 0.1f) / scale.x, (r.h + 0.1f) / scale.y }, c);
+    }
+}
+
 static void outline(SDL_FRect r, SDL_Color c)
 {
+    if (density < 1) {
+        SDL_FPoint scale = canvas_scale();
+        SDL_Rect p = covered_pixels(r, scale);
+        if (p.w < 1 || p.h < 1) return;
+        pixel_bar((SDL_Rect) { p.x, p.y, p.w, 1 }, scale, c);
+        if (p.h > 1) pixel_bar((SDL_Rect) { p.x, p.y + p.h - 1, p.w, 1 }, scale, c);
+        pixel_bar((SDL_Rect) { p.x, p.y + 1, 1, p.h - 2 }, scale, c);
+        if (p.w > 1) pixel_bar((SDL_Rect) { p.x + p.w - 1, p.y + 1, 1, p.h - 2 }, scale, c);
+        return;
+    }
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
     SDL_RenderRect(renderer, &r);
 }
 
 static void rule(float x, float y, float w, SDL_Color c)
 {
-    /* Below 900 lines a one-unit line is thinner than a pixel and can fall
-     * between two pixel rows. Draw it one whole pixel high there. */
     if (density < 1) {
-        fill((SDL_FRect) { x, y, w, 1 / density }, c);
+        SDL_FPoint scale = canvas_scale();
+        SDL_Rect p = covered_pixels((SDL_FRect) { x, y, w, 0 }, scale);
+        p.h = 1;
+        pixel_bar(p, scale, c);
         return;
     }
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
