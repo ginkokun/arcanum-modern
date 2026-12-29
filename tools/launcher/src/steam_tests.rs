@@ -24,9 +24,13 @@ impl Home {
     /// The list of libraries as Steam writes it now.
     fn libraries(&self, root: &str, paths: &[&Path]) {
         let mut list = "\"libraryfolders\"\n{\n\t\"contentstatsid\"\t\t\"-123\"\n".to_owned();
+        fs::create_dir_all(self.at(root)).unwrap();
         for (n, path) in paths.iter().enumerate() {
+            let here = path.join("steamapps/appmanifest_500810.acf").exists();
+            // One that is away has the game, too.
+            let app = if here || !path.exists() { "500810" } else { "1" };
             let path = path.to_str().unwrap().replace('\\', "\\\\").replace('"', "\\\"");
-            list += &format!("\t\"{n}\"\n\t{{\n\t\t\"path\"\t\t\"{path}\"\n\t\t\"label\"\t\t\"\"\n\t\t\"apps\"\n\t\t{{\n\t\t\t\"228980\"\t\t\"1\"\n\t\t\t\"500810\"\t\t\"1205548313\"\n\t\t}}\n\t}}\n");
+            list += &format!("\t\"{n}\"\n\t{{\n\t\t\"path\"\t\t\"{path}\"\n\t\t\"label\"\t\t\"\"\n\t\t\"apps\"\n\t\t{{\n\t\t\t\"228980\"\t\t\"1\"\n\t\t\t\"{app}\"\t\t\"1205548313\"\n\t\t}}\n\t}}\n");
         }
         self.put(&format!("{root}/steamapps/libraryfolders.vdf"), &(list + "}\n"));
     }
@@ -126,6 +130,16 @@ fn a_card_that_is_not_there_is_named() {
     let home = Home::new();
     home.libraries(STEAM, &[&home.at("card")]);
     home.refused("card, which is not available now");
+    // The folder of a drive that is not mounted.
+    fs::create_dir(home.at("card")).unwrap();
+    home.refused("card, which is not available now");
+    // The older list does not say where the game is.
+    let old = |path: PathBuf| format!("\"LibraryFolders\" {{ \"1\" \"{}\" }}", path.display());
+    let list = format!("{STEAM}/steamapps/libraryfolders.vdf");
+    home.put(&list, &old(home.at("no card")));
+    home.refused("no card, which is not available now");
+    home.put(&list, &old(home.at("card")));
+    assert_eq!(home.find(), Search::default());
 }
 
 #[test]
@@ -177,7 +191,10 @@ fn between_two_copies_the_player_decides() {
 fn without_steam_or_the_game_the_player_names_the_folder() {
     let home = Home::new();
     assert_eq!(home.find(), Search::default());
-    home.libraries(STEAM, &[&home.at(STEAM)]);
+    home.put(
+        &format!("{STEAM}/steamapps/libraryfolders.vdf"),
+        &format!("\"libraryfolders\" {{ \"0\" {{ \"path\" \"{}\" \"apps\" {{ }} }} }}", home.at(STEAM).display()),
+    );
     let found = home.find();
     assert_eq!(found, Search::default());
     assert!(found.only().unwrap_err().to_string().contains("--install-to"));

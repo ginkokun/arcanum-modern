@@ -65,6 +65,8 @@ impl Search {
 pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
     let mut found = Search::default();
     let mut libraries: Vec<PathBuf> = Vec::new();
+    // Libraries that have the game according to Steam.
+    let mut promised = Vec::new();
     let own = data_home.map(|data| data.join("Steam"));
     for root in ROOTS.iter().map(|root| home.join(root)).chain(own) {
         // The usual names are links to one folder.
@@ -80,13 +82,16 @@ pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
             Ok(folders) => {
                 for (folder, has_game) in folders {
                     match folder.canonicalize() {
-                        Ok(folder) if !libraries.contains(&folder) => libraries.push(folder),
-                        Ok(_) => {}
-                        Err(_) if has_game => found.notes.push(format!(
-                            "Steam keeps Arcanum in {}, which is not available now.",
-                            folder.display()
-                        )),
+                        Ok(folder) => {
+                            if has_game == Some(true) {
+                                promised.push(folder.clone());
+                            }
+                            if !libraries.contains(&folder) {
+                                libraries.push(folder);
+                            }
+                        }
                         // A card or drive that is not connected.
+                        Err(_) if has_game != Some(false) => found.notes.push(away(&folder)),
                         Err(_) => {}
                     }
                 }
@@ -96,6 +101,10 @@ pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
     }
     for library in libraries {
         match game(&library) {
+            // The folder of a drive is there without the drive, too.
+            Ok(games) if games.is_empty() && promised.contains(&library) => {
+                found.notes.push(away(&library));
+            }
             Ok(games) => {
                 for game in games {
                     if !found.games.contains(&game) {
@@ -109,8 +118,15 @@ pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
     found
 }
 
-/// The library folders, and whether Steam says that the game is in them.
-fn folders(list: &[Entry], notes: &mut Vec<String>) -> Result<Vec<(PathBuf, bool)>> {
+fn away(library: &Path) -> String {
+    format!(
+        "Steam may keep Arcanum in {}, which is not available now.",
+        library.display()
+    )
+}
+
+/// The library folders, and whether the game is in them, if Steam says so.
+fn folders(list: &[Entry], notes: &mut Vec<String>) -> Result<Vec<(PathBuf, Option<bool>)>> {
     let mut folders = Vec::new();
     for (name, value) in block(list, "libraryfolders")? {
         // Among them are other values, such as "contentstatsid".
@@ -119,10 +135,12 @@ fn folders(list: &[Entry], notes: &mut Vec<String>) -> Result<Vec<(PathBuf, bool
         }
         let (path, has_game) = match value {
             // Up to 2021.
-            Value::Text(path) => (Ok(path.as_str()), false),
+            Value::Text(path) => (Ok(path.as_str()), None),
             Value::Block(library) => (
                 text(library, "path"),
-                block(library, "apps").is_ok_and(|apps| apps.iter().any(|(id, _)| id == APP)),
+                block(library, "apps")
+                    .ok()
+                    .map(|apps| apps.iter().any(|(id, _)| id == APP)),
             ),
         };
         match path {
