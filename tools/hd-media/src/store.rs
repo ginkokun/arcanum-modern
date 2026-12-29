@@ -22,7 +22,11 @@ const CATALOGUE: &str = "catalogue";
 const HD_STORE: &str = "modern-ui/hd-store";
 const POINTER: &str = "active";
 const PARTS: &str = "modern-ui/hd-store/parts";
-/// In the private state: a part or a set on its way into the store.
+/// The game leaves an empty file here for each part that it could not read. It
+/// does not create the folder.
+const REPORTS: &str = "modern-ui/hd-store/reports";
+const MARKER: &str = ".quarantine";
+/// In the private state: a part or a set on its way into the store, or out of it.
 const UNPACKING: &str = "unpacking";
 const MARGIN: u64 = 64 << 20;
 const ATTEMPTS: u32 = 5;
@@ -61,8 +65,20 @@ impl std::fmt::Display for Stop {
 }
 impl std::error::Error for Stop {}
 
+/// Nothing can be written before this many files have been deleted.
+#[cfg(test)]
+pub fn room_after_a_deletion() {
+    FULL.set(FULL.get().and_then(|left| left.checked_sub(1)).filter(|left| *left > 0));
+}
+
+#[cfg(test)]
+fn disk_is_full() -> io::Result<()> {
+    if FULL.get().is_some() { Err(io::ErrorKind::StorageFull.into()) } else { Ok(()) }
+}
+
 #[cfg(test)]
 thread_local! {
+    pub static FULL: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     pub static FLUSHED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -79,6 +95,17 @@ pub fn flush(file: &File) -> io::Result<()> {
         }
     }
     file.sync_all()
+}
+
+/// Of the files, without following a link.
+fn size_below(folder: &Path) -> Result<u64> {
+    let mut size = 0;
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let found = entry.metadata()?;
+        size += if found.is_dir() { size_below(&entry.path())? } else { found.len() };
+    }
+    Ok(size)
 }
 
 /// Starts one of our notes anew. A link under its name goes, not its target.
@@ -401,6 +428,8 @@ impl Store {
         self.step();
         #[cfg(test)]
         crate::folder::countdown(&FAIL_NOTE)?;
+        #[cfg(test)]
+        disk_is_full()?;
         self.replace(&self.state, name, data.as_ref(), true)?;
         // Some network drives cannot do this for a folder.
         #[cfg(unix)]
@@ -479,6 +508,8 @@ impl Store {
         self.step();
         #[cfg(test)]
         crate::folder::countdown(&FAIL_NOTE)?;
+        #[cfg(test)]
+        disk_is_full()?;
         self.replace(&self.shared, CATALOGUE, data, true)?;
         // Some network drives cannot do this for a folder.
         #[cfg(unix)]
@@ -491,6 +522,8 @@ impl Store {
         self.step();
         #[cfg(test)]
         crate::folder::countdown(&FAIL_NOTE)?;
+        #[cfg(test)]
+        disk_is_full()?;
         self.folder(&self.state)?;
         self.open_checked(self.state_rel)?.context("state folder")?;
         // A legacy movie-only refresh does not take the lock and still writes
@@ -1380,6 +1413,8 @@ impl Store {
         let create = |name: &str| -> Result<()> {
             #[cfg(test)]
             crate::folder::countdown(&FAIL_CHECK_FILE)?;
+            #[cfg(test)]
+            disk_is_full()?;
             Ok(private_file(&probe.join(name), true)?.write_all(name.as_bytes())?)
         };
         // Without room for them nothing is moved: a note in their place could be
@@ -1619,6 +1654,7 @@ impl Store {
         self.step();
         // The game lists the parts also when there are none yet.
         self.folder(&self.root.join(PARTS))?;
+        self.folder(&self.root.join(REPORTS))?;
         let state = self.open_checked(self.state_rel)?.context("texture state")?;
         let store = self.open_checked(place)?.context("HD store")?;
         self.require_probed(&state)?;
@@ -1708,6 +1744,152 @@ impl Store {
         Ok(())
     }
 
+    /// The next start of the game shows the original graphics.
+    pub(crate) fn pointer_clear(&self) -> Result<()> {
+        let Some(store) = self.open_checked(HD_STORE)? else { return Ok(()) };
+        self.step();
+        store.forget(POINTER)?;
+        store.sync();
+        Ok(())
+    }
+
+    /// Takes a part or a set of ours out of the store in one step, then deletes
+    /// it. Returns the size of its files.
+    fn take_away(&self, place: &str, name: &str) -> Result<u64> {
+        self.part_clear()?;
+        let Some(store) = self.open_checked(place)? else { return Ok(0) };
+        if !store.used(name)? {
+            return Ok(0);
+        }
+        ensure!(self.root.join(place).join(name).symlink_metadata()?.is_dir(), "something else is in the place of {name}");
+        self.prepare()?;
+        self.check_drive()?;
+        let state = self.open_checked(self.state_rel)?.context("texture state")?;
+        self.require_probed(&state)?;
+        self.require_probed(&store)?;
+        self.step();
+        state.receive_folder(&store, name, UNPACKING)?;
+        self.step();
+        state.sync();
+        store.sync();
+        let size = size_below(&self.state.join(UNPACKING))?;
+        self.part_clear()?;
+        Ok(size)
+    }
+
+    pub(crate) fn part_take_away(&self, id: &str) -> Result<u64> {
+        self.take_away(PARTS, id)
+    }
+
+    /// Deletes a part of ours where it is, without writing anything. If this
+    /// stops half-way, the manifest is gone and `part_cut` tells.
+    pub(crate) fn part_delete_in_place(&self, id: &str) -> Result<u64> {
+        let place = format!("{PARTS}/{id}");
+        let Some(folder) = self.open_checked(&place)? else { return Ok(0) };
+        let size = size_below(&self.root.join(&place))?;
+        self.step();
+        folder.forget("manifest.json")?;
+        folder.sync();
+        self.step();
+        // Windows does not delete a folder that is held open.
+        drop(folder);
+        fs::remove_dir_all(self.root.join(place))?;
+        Ok(size)
+    }
+
+    /// The folder of a part is there, but its manifest is not.
+    pub(crate) fn part_cut(&self, id: &str) -> Result<bool> {
+        let folder = self.open_checked(&format!("{PARTS}/{id}"))?;
+        folder.map_or(Ok(false), |folder| Ok(!folder.used("manifest.json")?))
+    }
+
+    pub(crate) fn set_take_away(&self, sha: &str) -> Result<u64> {
+        self.take_away(HD_STORE, sha)
+    }
+
+    /// One file of a part, if it is an ordinary file of at most this size.
+    pub(crate) fn part_file(&self, id: &str, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+        let (folder, file) = name.rsplit_once('/').map_or((String::new(), name), |(f, n)| (format!("/{f}"), n));
+        let Some(folder) = self.open_checked(&format!("{PARTS}/{id}{folder}"))? else { return Ok(None) };
+        let Some(file) = folder.read(file)? else { return Ok(None) };
+        let mut data = Vec::new();
+        file.take(limit + 1).read_to_end(&mut data)?;
+        Ok((data.len() as u64 <= limit).then_some(data))
+    }
+
+    /// Parts that the game could not read since the last repair.
+    pub(crate) fn marked(&self) -> Result<BTreeSet<String>> {
+        if self.open_checked(REPORTS)?.is_none() {
+            return Ok(BTreeSet::new());
+        }
+        let mut ids = BTreeSet::new();
+        for entry in fs::read_dir(self.root.join(REPORTS))? {
+            let name = entry?.file_name();
+            ids.extend(name.to_str().and_then(|n| n.strip_suffix(MARKER)).filter(|id| manifest::digest(id)).map(String::from));
+        }
+        Ok(ids)
+    }
+
+    /// The names of all files of a part, in the form of its manifest.
+    pub(crate) fn part_names(&self, id: &str) -> Result<BTreeSet<String>> {
+        fn walk(at: &Path, prefix: &str, names: &mut BTreeSet<String>) -> Result<()> {
+            for entry in fs::read_dir(at)? {
+                let entry = entry?;
+                let name = entry.file_name().into_string().map_err(|n| anyhow::anyhow!("a foreign name: {n:?}"))?;
+                let full = format!("{prefix}{name}");
+                if entry.file_type()?.is_dir() {
+                    walk(&entry.path(), &format!("{full}/"), names)?;
+                // macOS keeps attributes in "._" files on FAT and exFAT.
+                } else if !name.starts_with("._") {
+                    names.insert(full);
+                }
+            }
+            Ok(())
+        }
+        let place = format!("{PARTS}/{id}");
+        self.open_checked(&place)?.context("no part")?;
+        let mut names = BTreeSet::new();
+        walk(&self.root.join(place), "", &mut names)?;
+        Ok(names)
+    }
+
+    pub(crate) fn unmark(&self, id: &str) -> Result<()> {
+        let Some(reports) = self.open_checked(REPORTS)? else { return Ok(()) };
+        self.step();
+        reports.forget(&format!("{id}{MARKER}"))
+    }
+
+    pub(crate) fn removing(&self) -> Result<bool> {
+        Ok(self.texture_read(REMOVING, 16)?.is_some())
+    }
+
+    pub(crate) fn set_removing(&self, on: bool) -> Result<()> {
+        if on {
+            return self.texture_write(REMOVING, b"1\n");
+        }
+        self.step();
+        match self.open_checked(self.state_rel)? {
+            Some(state) => state.forget(REMOVING),
+            None => Ok(()),
+        }
+    }
+
+    /// What nobody uses any more: reports on parts that are gone, also of a game
+    /// that was running, and empty folders.
+    pub(crate) fn store_tidy(&self) -> Result<()> {
+        for id in self.marked()? {
+            if !self.part_present(&id)? {
+                self.unmark(&id)?;
+            }
+        }
+        for (folder, name) in [(HD_STORE, "reports"), (HD_STORE, "parts"), ("modern-ui", "hd-store")] {
+            if let Some(folder) = self.open_checked(folder)? {
+                let _ = folder.remove_empty(name);
+            }
+        }
+        Ok(())
+    }
+
     /// Records parts and sets as ours before they get their names, so that a
     /// removal can tell them from others.
     pub(crate) fn claim_in_store<'a>(&self, names: impl Iterator<Item = &'a str>) -> Result<()> {
@@ -1717,6 +1899,10 @@ impl Store {
         if owned.len() == before {
             return Ok(());
         }
+        self.record_owned(&owned)
+    }
+
+    pub(crate) fn record_owned(&self, owned: &BTreeSet<String>) -> Result<()> {
         let text: String = owned.iter().map(|n| format!("{n}\n")).collect();
         self.texture_write("owned", text.as_bytes())
     }
@@ -1780,25 +1966,51 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn texture_cancel(&self, remove: bool) -> Result<()> {
+    /// Ends the agreement. Needs no space.
+    pub(crate) fn end_agreement(&self) -> Result<()> {
+        self.step();
+        match self.open_checked(self.state_rel)? {
+            Some(state) => state.forget("wanted"),
+            None => Ok(()),
+        }
+    }
+
+    /// Deletes notes that can be had again, where not even a small one fits.
+    pub(crate) fn make_room(&self) -> Result<()> {
+        if let Some(state) = self.open_checked(self.state_rel)? {
+            for name in ["set.json", "manifest.json", "active.new", "removing.new"] {
+                state.forget(name)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the bytes freed.
+    pub(crate) fn texture_cancel(&self, remove: bool) -> Result<u64> {
         ensure!(self.component == Component::Textures, "not texture state");
         if let Err(e) = self.part_clear() {
             // Not a reason to keep the agreement.
             self.log(format!("{e:#}"));
         }
-        let Some(state) = self.open_checked(self.state_rel)? else { return Ok(()); };
-        let mut keep = Vec::new();
+        let Some(state) = self.open_checked(self.state_rel)? else { return Ok(0); };
+        let (mut keep, mut freed) = (Vec::new(), 0);
         for sha in self.started() {
-            state.forget(&format!("{sha}.part"))?;
+            let partial = format!("{sha}.part");
+            freed += match state.read(&partial)? { Some(f) => f.metadata()?.len(), None => 0 };
+            state.forget(&partial)?;
             if let Some(mut f) = state.read(&sha)? {
+                let size = f.metadata()?.len();
                 let valid = has(&sha)(&mut f)?;
                 drop(f);
-                if valid && remove { state.forget(&sha)?; }
+                if valid && remove { state.forget(&sha)?; freed += size; }
                 else if valid { keep.push(sha); }
             }
         }
-        self.record_started(&keep)?;
-        self.want(&[])
+        if keep.len() != self.started().len() {
+            self.record_started(&keep)?;
+        }
+        self.end_agreement()?;
+        Ok(freed)
     }
 
 }

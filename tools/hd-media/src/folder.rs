@@ -476,6 +476,8 @@ impl Folder {
     pub fn forget(&self, file: &str) -> Result<()> {
         #[cfg(test)]
         countdown(&FAIL_DELETE)?;
+        #[cfg(test)]
+        crate::store::room_after_a_deletion();
         match open_at(&self.open, file, 0)? {
             Ok(open) if open.metadata()?.is_file() => unlink(&self.open, file, 0),
             _ => Ok(()), // gone, or a link or folder that we never made
@@ -702,6 +704,8 @@ impl Folder {
     pub fn forget(&self, file: &str) -> Result<()> {
         #[cfg(test)]
         countdown(&FAIL_DELETE)?;
+        #[cfg(test)]
+        crate::store::room_after_a_deletion();
         match self.held(file)? {
             Some(open) => delete_open(&open).with_context(|| file.to_owned()),
             None => Ok(()),
