@@ -137,6 +137,7 @@ static const SDL_Color MENU_IVORY = {236, 216, 177, 255};
 static const SDL_Color INK = {47, 35, 25, 255};
 static const SDL_Color MUTED = {163, 145, 111, 255};
 static const SDL_Color UI_RED = {240, 55, 40, 255};
+static const SDL_Color TAB_GOLD = { 255, 214, 120, 255 };
 static const SDL_Color UI_RED_BORDER = {180, 40, 29, 255};
 static const SDL_Color FOCUS_IVORY = { 255, 240, 206, 255 };
 enum { GLOW_SIZE = 48 };
@@ -879,8 +880,24 @@ static void redden_wood(SDL_FRect rect, float edge)
     SDL_SetRenderDrawBlendMode(renderer, blend);
 }
 
+/* Adds the whole plaque once more. */
+static void brighten_plaque(SDL_FRect rect, Brass brass)
+{
+    SDL_Texture* plaque = brass == BRASS_HUD ? hud_atlas : main_menu_texture;
+    if (brass == BRASS_NONE || !plaque) return;
+    SDL_BlendMode blend;
+    SDL_GetTextureBlendMode(plaque, &blend);
+    SDL_SetTextureBlendMode(plaque, SDL_BLENDMODE_ADD);
+    if (brass == BRASS_HUD)
+        hud_button_texture(rect);
+    else
+        menu_plaque_texture(rect, brass == BRASS_MAIN_MENU);
+    SDL_SetTextureBlendMode(plaque, blend);
+}
+
 /* The controller's focus is light around the control, in the control's own
- * shape. A plaque's brass shines as well: its border is added once more. */
+ * shape. A plaque brightens as well: all of it is added once more, because a
+ * brighter border alone left the wood in the middle as a darker rectangle. */
 static void focus_glow(SDL_FRect rect, Brass brass)
 {
     const float spread = 10;
@@ -890,30 +907,7 @@ static void focus_glow(SDL_FRect rect, Brass brass)
     }
     texture_frame(glow_texture, (SDL_FRect) { 0, 0, GLOW_SIZE, GLOW_SIZE },
         (SDL_FRect) { rect.x - spread, rect.y - spread, rect.w + 2 * spread, rect.h + 2 * spread }, GLOW_SIZE / 2 - 1, GLOW_SIZE / 2 - 1, 2 * spread);
-    SDL_Texture* plaque = brass == BRASS_HUD ? hud_atlas : main_menu_texture;
-    if (brass == BRASS_NONE || !plaque) return;
-    SDL_Rect clip;
-    bool clipped = SDL_RenderClipEnabled(renderer);
-    SDL_BlendMode blend;
-    SDL_GetRenderClipRect(renderer, &clip);
-    SDL_GetTextureBlendMode(plaque, &blend);
-    SDL_SetTextureBlendMode(plaque, SDL_BLENDMODE_ADD);
-    float edge = brass == BRASS_HUD ? 6 : fminf(16, rect.h * .24f);
-    SDL_FRect sides[] = {
-        { rect.x, rect.y, rect.w, edge }, { rect.x, rect.y + rect.h - edge, rect.w, edge },
-        { rect.x, rect.y + edge, edge, rect.h - 2 * edge }, { rect.x + rect.w - edge, rect.y + edge, edge, rect.h - 2 * edge }
-    };
-    for (int i = 0; i < 4; i++) {
-        SDL_Rect side = { (int)floorf(sides[i].x), (int)floorf(sides[i].y), (int)ceilf(sides[i].w), (int)ceilf(sides[i].h) };
-        if (clipped && !SDL_GetRectIntersection(&side, &clip, &side)) continue;
-        SDL_SetRenderClipRect(renderer, &side);
-        if (brass == BRASS_HUD)
-            hud_button_texture(rect);
-        else
-            menu_plaque_texture(rect, brass == BRASS_MAIN_MENU);
-    }
-    SDL_SetRenderClipRect(renderer, clipped ? &clip : NULL);
-    SDL_SetTextureBlendMode(plaque, blend);
+    brighten_plaque(rect, brass);
 }
 
 static void hud_button_surface(SDL_FRect rect,bool selected,bool available,bool pressed)
@@ -2353,6 +2347,18 @@ static void option_button(SDL_FRect r,int action,const char* label,bool selected
         menu_control_color(r,selected,available));
 }
 
+/* The open page's tab is a brighter plaque; only the controller's focus has light around it. */
+static void option_tab(SDL_FRect r, int action, const char* label, bool open, bool available)
+{
+    if (!open || !main_menu_texture) {
+        option_button(r, action, label, open, available);
+        return;
+    }
+    button(r, action, "", -1, false, available);
+    brighten_plaque(r, BRASS_MENU);
+    button_label(MENU_BUTTON_FONT, label, (SDL_FRect) { r.x + 8, r.y + 3, r.w - 16, r.h - 6 }, true, TAB_GOLD);
+}
+
 static float option_label_width(float w)
 {
     if (options_tab == 3 && !key_gamepad) return fminf(w * .55f, fmaxf(300, 15 * text_size()));
@@ -2386,6 +2392,21 @@ static void option_choice(float x, float y, float w, const char* label, const ch
 {
     option_row(x, y, w, label, enabled);
     option_stepper(x, y, w, value, left, right, less, more, enabled);
+}
+
+/* A numeric choice: the value above its bar, centred together between the arrows. */
+static void option_level(float x, float y, float w, const char* label, const char* value, const ModernOption* option,
+    int left, int right)
+{
+    bool enabled = option->enabled;
+    float height = options_tab == 0 ? 32 : 42, start = x + option_label_width(w), width = fminf(355, w - option_label_width(w));
+    SDL_FRect bar = { start + 50, y + height - 10, width - 100, 3 };
+    option_choice(x, y, w, label, "", left, right, enabled && option->value > 0, enabled && option->value < option->maximum, enabled);
+    button_label(1, value, (SDL_FRect) { start + 40, y + 1, width - 80, height - 12 }, true,
+        enabled ? (SDL_Color) { 240, 224, 191, 255 } : MUTED);
+    fill(bar, (SDL_Color) { 76, 57, 37, 255 });
+    bar.w *= (float)option->value / option->maximum;
+    fill(bar, GOLD);
 }
 
 static void option_section(float x,float y,float w,const char* title)
@@ -3166,7 +3187,9 @@ static bool graphics_page_action(int action)
         int next = action == GRAPHICS_PREVIOUS_PAGE_ACTION ? 0 : 1;
         if (next != graphics_page) {
             graphics_page = next;
-            graphics_keyboard_focus = next ? GRAPHICS_PREVIOUS_PAGE_ACTION : GRAPHICS_NEXT_PAGE_ACTION;
+            /* Follow the keyboard to the other arrow; a click shows no focus. */
+            if (graphics_keyboard_focus >= 0)
+                graphics_keyboard_focus = next ? GRAPHICS_PREVIOUS_PAGE_ACTION : GRAPHICS_NEXT_PAGE_ACTION;
             graphics_page_focus_pending = true;
             button_count = 0;
             pressed_action = -1;
@@ -3236,9 +3259,7 @@ static void draw_menu(void)
     float tab_width=(ow-24)/5;
     for(int i=0;i<5;i++){
         SDL_FRect tab={ox+i*(tab_width+6),y+83,tab_width,44};
-        bool active=options_tab==i-1;
-        option_button(tab,options_actions[i],tabs[i],active,!pending);
-        if(active)rule(tab.x+6,tab.y+tab.h-2,tab.w-12,GOLD);
+        option_tab(tab, options_actions[i], tabs[i], options_tab == i - 1, !pending);
     }
     if(options_tab==3)draw_key_options(ox,y,ow);
     else if(options_tab>=0){
@@ -3252,15 +3273,11 @@ static void draw_menu(void)
             SDL_strlcpy(label,game_text(option.label),sizeof(label));
             if(option.text)SDL_strlcpy(value,game_text(option.text),sizeof(value));
             else snprintf(value,sizeof(value),"%d / %d",option.value,option.maximum);
-            option_choice(ox,row,ow,label,value,430+i*2,431+i*2,
-                option.enabled && (!option.numeric || option.value>0),
-                option.enabled && (!option.numeric || option.value<option.maximum),option.enabled);
-            if(option.numeric && option.maximum>0){
-                float label_width=option_label_width(ow);
-                float bx=ox+label_width+50,bw=fminf(355,ow-label_width)-100;
-                fill((SDL_FRect){bx,row+39,bw,3},(SDL_Color){76,57,37,255});
-                fill((SDL_FRect){bx,row+39,bw*option.value/option.maximum,3},GOLD);
-            }
+            if (option.numeric && option.maximum > 0)
+                option_level(ox, row, ow, label, value, &option, 430 + i * 2, 431 + i * 2);
+            else
+                option_choice(ox, row, ow, label, value, 430 + i * 2, 431 + i * 2, option.enabled && !option.numeric,
+                    option.enabled && !option.numeric, option.enabled);
             row+=options_tab==0?OPTIONS_GAME_ROW_STEP:62;
             if(options_tab==0 && i==1) {
                 bool enabled=!tig_net_is_active();
@@ -3338,8 +3355,7 @@ static void draw_menu(void)
         if (!pending && graphics_keyboard_focus >= 0) {
             for (int i = 0; i < button_count; ++i) {
                 if (buttons[i].enabled && buttons[i].action == graphics_keyboard_focus) {
-                    SDL_FRect outline_rect = buttons[i].rect;
-                    outline((SDL_FRect) { outline_rect.x - 2, outline_rect.y - 2, outline_rect.w + 4, outline_rect.h + 4 }, GOLD);
+                    focus_glow(buttons[i].rect, buttons[i].brass);
                     break;
                 }
             }

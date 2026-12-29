@@ -88,6 +88,7 @@ static void test_world_scale(int w, int h, int width, int height, SDL_ScaleMode 
      * nearest streaming upload, without the new mode chooser. */
     SDL_Texture* reference = SDL_CreateTexture(r, front->format, SDL_TEXTUREACCESS_STREAMING, t->w, t->h);
     CHECK(reference && SDL_SetTextureScaleMode(reference, expected)
+        && SDL_SetRenderDrawColor(r, 0, 0, 0, SDL_ALPHA_OPAQUE)
         && SDL_UpdateTexture(reference, NULL, t->pixels, t->pitch)
         && SDL_RenderClear(r) && SDL_RenderTexture(r, reference, NULL, NULL) && SDL_RenderPresent(r));
     SDL_Surface* oracle = SDL_DuplicateSurface(box);
@@ -97,6 +98,8 @@ static void test_world_scale(int w, int h, int width, int height, SDL_ScaleMode 
     for (int pass = 0; pass < 2; ++pass) {
         /* A cached streaming texture can carry the filter from another output. */
         if (pass) CHECK(SDL_SetTextureScaleMode(physical, expected == SDL_SCALEMODE_LINEAR ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR));
+        /* An overlay's last colour must not reach the letterbox margins. */
+        CHECK(SDL_SetRenderDrawColor(r, 83, 113, 213, 255));
         CHECK(SDL_FillSurfaceRect(box, NULL, 0) && !tig_video_flip());
         if (startup && pass == 0) {
             HdPublication result = tig_video_publication();
@@ -114,6 +117,7 @@ static void test_world_scale(int w, int h, int width, int height, SDL_ScaleMode 
     }
 
     hd_targets_configure(0, 0);
+    CHECK(SDL_SetRenderDrawColor(r, 83, 113, 213, 255));
     CHECK(!tig_video_flip() && published.reason == HD_CLASSIC && !memcmp(box->pixels, classic->pixels, bytes));
     SDL_DestroySurface(classic);
     SDL_DestroySurface(oracle);

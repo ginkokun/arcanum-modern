@@ -219,6 +219,7 @@ static void test_publish(SDL_Surface *front) {
     test_world_scale(1280, 720, 3840, 2160, SDL_SCALEMODE_LINEAR, true);
     test_world_scale(1152, 720, 1920, 1200, SDL_SCALEMODE_LINEAR, true);
     test_world_scale(6, 4, 25, 16, SDL_SCALEMODE_NEAREST, false); /* 4x with a half-pixel margin */
+    test_world_scale(6, 4, 26, 16, SDL_SCALEMODE_NEAREST, false); /* a whole-pixel margin at both sides */
     test_world_scale(6, 4, 18, 12, SDL_SCALEMODE_LINEAR, false); /* 3x logical = 1.5x backing */
     fputs("PASS: HD world scaling, exact 2x bytes, 1080p at 1.5, four edge picks and Classic return\n", stderr);
     SDL_LogOutputFunction previous;

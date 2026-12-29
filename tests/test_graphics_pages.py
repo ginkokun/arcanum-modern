@@ -127,7 +127,14 @@ static void button(SDL_FRect r,int action,const char* label,int icon,bool select
     buttons[button_count++]=(Button){r,action,available};
 }
 static SDL_Color menu_control_color(SDL_FRect r,bool selected,bool available){(void)r;(void)selected;return available?GOLD:MUTED;}
-static void rule(float x,float y,float w,SDL_Color c){(void)x;(void)y;(void)w;(void)c;}
+static float ruled=-1;static int rules,brightened,fill_count;static SDL_FRect fills[4];
+static void rule(float x,float y,float w,SDL_Color c){(void)x;(void)w;(void)c;ruled=y;rules++;}
+static void fill(SDL_FRect r,SDL_Color c){(void)c;assert(fill_count<4);fills[fill_count++]=r;}
+typedef enum {BRASS_MENU=1} Brass;
+static void* main_menu_texture=&brightened;
+static const SDL_Color TAB_GOLD={255,214,120,255};
+static void brighten_plaque(SDL_FRect r,Brass b){check_rect(r);assert(b==BRASS_MENU);brightened++;}
+typedef struct {const char *label,*text;int value,maximum;bool enabled,numeric;} ModernOption;
 '''+text_layout+r'''
 static bool button_label(int font,const char* str,SDL_FRect r,bool center,SDL_Color color){
     (void)center;(void)color;if(!*str)return false;check_rect(r);
@@ -271,10 +278,15 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     assert(find(419)->enabled&&!find(420)->enabled);
     pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==419);
     check_pad_reachable();
-    /* Actual keyboard focus/activation onto the previous-page arrow. */
-    SDL_Event e={.type=SDL_EVENT_KEY_DOWN,.key={.scancode=SDL_SCANCODE_RETURN}};
+    /* Turning the page without the keyboard must not light the other arrow. */
+    assert(graphics_keyboard_focus==-1);
+    SDL_Event e={.type=SDL_EVENT_KEY_DOWN,.key={.scancode=SDL_SCANCODE_TAB}};
+    for(int i=0;i<button_count&&graphics_keyboard_focus!=419;i++)assert(graphics_keyboard_event(&e));
+    e.key.scancode=SDL_SCANCODE_RETURN;
     assert(graphics_keyboard_focus==419&&graphics_keyboard_event(&e)&&pending_action==419);
     assert(graphics_page_action(pending_action));pending_action=-1;assert(graphics_page==0);
+    /* The keyboard's focus moves to the arrow that still works. */
+    assert(graphics_keyboard_focus==420);
     simulate_draw();pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==420);
     assert(shoulder(1)&&pending_action==420&&graphics_page_action(pending_action));pending_action=-1;
     simulate_draw();pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==419);
@@ -335,6 +347,19 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
         }
     }
     compare_game_spacing=false;
+    /* A numeric value and its bar stay between the arrows, clear of the row's line. */
+    button_count=label_count=fill_count=0;options_tab=1;
+    option_level(outer_x+64,outer_y+193,outer_w-128,"Text Duration","6 / 10",
+        &(ModernOption){.value=6,.maximum=10,.enabled=true,.numeric=true},432,433);
+    SDL_FRect arrow=buttons[0].rect,amount=labels[label_count-1].r;
+    assert(button_count==2 && fill_count==2 && buttons[0].enabled && buttons[1].enabled);
+    assert(fabsf(fills[1].w-fills[0].w*.6f)<.01f && amount.y+amount.h<=fills[0].y+.01f);
+    assert(fills[0].y+fills[0].h<=arrow.y+arrow.h && ruled-fills[0].y-fills[0].h>=8);
+    /* The open tab is brighter, without a line under it. */
+    button_count=label_count=rules=brightened=0;
+    option_tab((SDL_FRect){outer_x+64,outer_y+83,150,44},406,"Game",true,true);
+    option_tab((SDL_FRect){outer_x+220,outer_y+83,150,44},407,"Video",false,true);
+    assert(button_count==2 && label_count==2 && brightened==1 && !rules);
     button_count=label_count=0;options_tab=-1;
     draw_autopick_help("Companions collect items from the ground. Yes is the original game's default.",
         outer_x+64,game_row,outer_w-128,outer_y+830);
