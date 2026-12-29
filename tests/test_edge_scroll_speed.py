@@ -23,6 +23,8 @@ edge_action_start = menu_source.index("    case EDGE_SCROLL_LESS_ACTION:")
 edge_actions = menu_source[edge_action_start:menu_source.index("    case 429:", edge_action_start)]
 edge_action_enum = menu_source[menu_source.index("    EDGE_SCROLL_LESS_ACTION = "):
                                menu_source.index("};", menu_source.index("    EDGE_SCROLL_LESS_ACTION = "))]
+menu_guard_start = menu_source.index("    if (!native_menu() || pending_action<400")
+menu_guard = menu_source[menu_guard_start:menu_source.index("\n", menu_guard_start) + 1]
 pad_source = (ROOT / "source/src/ui/modern_gamepad_ui.inc").read_text()
 pair_start = pad_source.index("static int pad_value_pair(int action)\n{")
 pair_function = pad_source[pair_start:pad_source.index("\n}\n", pair_start) + 2]
@@ -638,8 +640,12 @@ enum { INTGAME_MODE_QUANTITY = 42 };
 static int intgame_mode_get(void) { return 0; }
 ''' + pair_function + r'''
 static struct { int deadline; } modern_graphics;
-static void select_edge_speed(int action, int type)
+static bool native_menu(void) { return true; }
+static void select_edge_speed(int pending_action, int type)
 {
+    /* The menu drops action numbers outside its range before the switch. */
+''' + menu_guard + r'''
+    int action = pending_action;
     switch (action) {
 ''' + edge_actions + r'''
     default: assert(false);

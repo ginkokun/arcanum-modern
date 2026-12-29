@@ -3650,7 +3650,7 @@ void modern_ui_menu_tick(void)
     modern_graphics_tick();
     if (native_menu() && !confirming_menu && type == MM_WINDOW_MAINMENU && expert_prompt_tick()) return;
     if (native_menu() && !confirming_menu && tutorial_menu_tick(type)) return;
-    if (!native_menu() || pending_action<400 || pending_action>699) return;
+    if (!native_menu() || pending_action<400 || pending_action>EDGE_SCROLL_MORE_ACTION) return;
     int action=pending_action;pending_action=-1;
     if (type == MM_WINDOW_OPTIONS && options_tab == 0 && action >= 684 && action <= 687) {
         if (!tig_net_is_active() && !modern_graphics.deadline) {
