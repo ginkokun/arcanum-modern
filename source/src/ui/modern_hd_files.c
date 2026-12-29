@@ -194,6 +194,12 @@ static bool hd_helper_present(void)
     return SDL_GetPathInfo(HD_HELPER, &info) && info.type == SDL_PATHTYPE_FILE;
 }
 
+/* A kind that is no longer listed can still have files to delete. */
+static bool hd_names(const HdRequest* request, const ModernHdPreset* part)
+{
+    return part->files || (SDL_strcmp(request->command, "install") != 0 && (part->removable || part->received));
+}
+
 static SDL_Process* hd_helper(HdRequest request)
 {
     if (!hd_helper_present()) return NULL;
@@ -208,7 +214,7 @@ static SDL_Process* hd_helper(HdRequest request)
     if (request.input) args[count++] = "--watch-stdin";
     if (request.refresh) args[count++] = "--refresh";
     for (int i = 0; request.pictures && i < MODERN_HD_PICTURES; i++) {
-        if (!request.files->pictures[i].files) continue;
+        if (!hd_names(&request, &request.files->pictures[i])) continue;
         args[count++] = "--preset";
         args[count++] = hd_pictures[i];
     }

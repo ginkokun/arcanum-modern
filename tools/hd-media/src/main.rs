@@ -306,35 +306,56 @@ struct Job {
     wanted: Vec<&'static str>,
 }
 
+/// What the player has agreed to, before and with this request.
+struct Choice {
+    before: Vec<&'static str>,
+    wanted: Vec<&'static str>,
+    /// Recorded already. Otherwise nobody knows yet whether anything is offered.
+    known: bool,
+}
+
 fn install(store: &Store, origin: &Origin, args: &Args) -> Result<u8> {
-    match prepare(store, origin, args)? {
+    let Some(choice) = choose(store, origin, args)? else {
+        return Ok(0);
+    };
+    match prepare(store, origin, args, choice)? {
         Ok(job) => download(store, args, job),
         Err(code) => Ok(code),
     }
 }
 
-/// Everything before the first download. The inner error is an exit code: there
-/// is nothing to download, or not now.
-fn prepare(store: &Store, origin: &Origin, args: &Args) -> Result<Result<Job, u8>> {
+/// Before anything is agreed to, given up or downloaded.
+fn agree(store: &Store, wanted: &[&'static str]) -> Result<()> {
+    store.check_drive()?;
+    store.want(wanted)
+}
+
+/// Records the request without asking the source. Nothing, if there is nothing to do.
+fn choose(store: &Store, origin: &Origin, args: &Args) -> Result<Option<Choice>> {
     let before = store.wanted();
     let mut wanted = before.clone();
     // The newest request goes first; it is the one for the current screen.
     wanted.retain(|p| !args.presets.contains(p));
     wanted.splice(0..0, args.presets.iter().copied());
     // What was begun is ended also without an agreement or a listed preset.
-    let unfinished = || args.component.presets().iter().any(|p| store.unfinished(p));
-    if wanted.is_empty() && !unfinished() {
-        return Ok(Err(0));
+    if wanted.is_empty() && !unfinished(store, args) {
+        return Ok(None);
     }
-    let agree = || {
-        // Before anything is agreed to, given up or downloaded.
-        store.check_drive()?;
-        store.want(&wanted)
-    };
     let known = origin.known(store)?.is_some_and(|s| !s.is_empty());
     if known {
-        agree()?;
+        agree(store, &wanted)?;
     }
+    Ok(Some(Choice { before, wanted, known }))
+}
+
+fn unfinished(store: &Store, args: &Args) -> bool {
+    args.component.presets().iter().any(|p| store.unfinished(p))
+}
+
+/// Everything before the first download. The inner error is an exit code: there
+/// is nothing to download, or not now.
+fn prepare(store: &Store, origin: &Origin, args: &Args, choice: Choice) -> Result<Result<Job, u8>> {
+    let Choice { before, mut wanted, known } = choice;
     // Before the source is asked, so that the movie is back without one too.
     for preset in args.component.presets().iter().copied() {
         if let Err(e) = store.settle(preset) {
@@ -346,7 +367,7 @@ fn prepare(store: &Store, origin: &Origin, args: &Args) -> Result<Result<Job, u8
         store.problems(preset).into_iter().for_each(|p| store.log(p));
     }
     if wanted.is_empty() && origin.possible() {
-        return Ok(Err(if unfinished() { FAILED } else { 0 }));
+        return Ok(Err(if unfinished(store, args) { FAILED } else { 0 }));
     }
     let sources = match origin.ask(store, Duration::from_secs(15), true)? {
         Answer::Known(sources) => sources.unwrap_or_default(),
@@ -364,7 +385,7 @@ fn prepare(store: &Store, origin: &Origin, args: &Args) -> Result<Result<Job, u8
         return Ok(Err(UNAVAILABLE));
     }
     if !known {
-        agree()?;
+        agree(store, &wanted)?;
     }
     store.progress("check", "-", 0, 0);
     let Some((manifest_bytes, manifest)) = fetch_manifest(store, &sources, 15, args.component, true)? else {
@@ -483,6 +504,7 @@ fn context(args: &Args, answers: &Rc<Answers>) -> Result<(Store, Origin)> {
 }
 
 fn media_status(args: &Args) -> Result<Status> {
+    let game = args.game.as_deref().context("--game is required")?;
     let answers = Rc::default();
     let mut all: Option<Status> = None;
     let mut failed = None;
@@ -497,7 +519,11 @@ fn media_status(args: &Args) -> Result<Status> {
             Ok(part) => part,
             // One unusable component does not hide the others.
             Err(e) => {
-                eprintln!("{}: {e:#}", component.name());
+                let note = format!("status: {}: {e:#}", component.name());
+                eprintln!("{note}");
+                if let Ok(log) = store::context(game, Component::Movies) {
+                    log.log(note);
+                }
                 failed = Some(e);
                 continue;
             }
@@ -557,24 +583,30 @@ fn run_media(args: &Args) -> Result<u8> {
         }
         return Ok(outcome.0);
     }
-    let mut jobs = Vec::new();
-    // Everything asked for is recorded before the first download, so that all of
-    // it goes on after the player quits. The largest part is recorded first.
+    // Everything asked for is recorded before the first question to a source, so
+    // that all of it goes on after the player quits. The largest part goes first.
+    let mut chosen = Vec::new();
     for share in MEDIA.map(|c| share(args, c)).into_iter().rev() {
         let movies = share.component == Component::Movies;
         if movies && args.pictures_only {
             continue;
         }
-        let prepared = context(&share, &answers).and_then(|(store, origin)| {
+        let result = context(&share, &answers).and_then(|(store, origin)| {
             if movies && args.instead && share.presets.is_empty() {
                 give_up(&store, &Args { command: "cancel".into(), ..share.clone() })?;
             }
-            let job = prepare(&store, &origin, &share)?;
-            Ok((store, job))
+            let choice = choose(&store, &origin, &share)?;
+            Ok(choice.map(|c| (store, origin, c)))
         });
-        match outcome.take(&shared, share.component, prepared) {
-            Some((store, Ok(job))) => jobs.push((store, share, job)),
-            Some((_, Err(code))) => outcome.note(code),
+        if let Some(Some((store, origin, choice))) = outcome.take(&shared, share.component, result) {
+            chosen.push((store, origin, share, choice));
+        }
+    }
+    let mut jobs = Vec::new();
+    for (store, origin, share, choice) in chosen {
+        match outcome.take(&shared, share.component, prepare(&store, &origin, &share, choice)) {
+            Some(Ok(job)) => jobs.push((store, share, job)),
+            Some(Err(code)) => outcome.note(code),
             None => {}
         }
     }

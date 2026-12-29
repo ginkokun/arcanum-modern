@@ -51,7 +51,7 @@ typedef struct HdDialog {
     int map_code;
     char map_error[160];
     SDL_Process* task; /* a status or removal request in flight */
-    bool task_removes;
+    bool task_removes, refusing;
     int remove_code; /* why the last removal failed, or 0 */
     Uint64 retry_at; /* when to ask again while the free space is unknown */
     ModernHdJobState seen_download;
@@ -799,8 +799,8 @@ static bool hd_choose(HdDialog* d, HdAction action, const char* executable)
                 hd_abandon_status(d);
                 for (int i = 0; i <= MODERN_HD_PRESETS; i++)
                     hd_want(d, i, false);
-                d->task = modern_hd_cancel_start(NULL, false, -1);
-                d->task_removes = d->task != NULL;
+                if (!d->blocked) d->task = modern_hd_cancel_start(NULL, false, -1);
+                d->task_removes = d->refusing = d->task != NULL;
                 /* The refusal must also hold once the helper can run again. */
                 if (!d->task) modern_hd_forget();
             }
@@ -1019,7 +1019,12 @@ static bool hd_dialog(HdDialog* d, const char* executable)
     if (d->task) {
         /* A removal finishes by itself if the game is closing; otherwise the
          * other downloads wait for it. */
-        if (proceed && hd_wait(d->task, 60000, tr("Suppression…", "Deleting…"))) hd_resume_others(d);
+        int code = 0;
+        if (proceed && hd_wait(d->task, 60000, tr("Suppression…", "Deleting…"))) {
+            SDL_WaitProcess(d->task, false, &code);
+            if (d->refusing && code != 0) modern_hd_forget();
+            hd_resume_others(d);
+        }
         SDL_DestroyProcess(d->task);
         d->task = NULL;
     }
@@ -1118,8 +1123,13 @@ static bool hd_offer_media(HdDialog* d)
     if (skip_hd_offer || (!ask_movies && !ask_pictures)) return false;
     if (!hd_status_wait(true, 6000, files) || files->source != MODERN_HD_SOURCE_READY) return false;
     modern_hd_drop_unreachable(files);
-    /* Each is asked about once, even when there is nothing to offer. */
-    int asked = hd_presets_offered | (ask_movies ? 1 << screen : 0) | (ask_pictures ? PICTURES_OFFERED : 0);
+    /* Each is asked about once, even when there is nothing to offer, but not
+     * while its list could not be reached. */
+    int asked = hd_presets_offered | (ask_movies && files->presets[screen].source != MODERN_HD_SOURCE_OFFLINE ? 1 << screen : 0);
+    bool reached = true;
+    for (int i = 0; i < MODERN_HD_PICTURES; i++)
+        reached = reached && files->pictures[i].source != MODERN_HD_SOURCE_OFFLINE;
+    if (ask_pictures && reached) asked |= PICTURES_OFFERED;
     if (asked != hd_presets_offered) {
         hd_presets_offered = asked;
         save_settings();

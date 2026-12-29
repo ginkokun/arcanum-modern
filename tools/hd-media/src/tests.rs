@@ -2557,6 +2557,8 @@ fn media_goes_on_past_an_unusable_component() {
     assert_eq!((pictures(&f), f.needed("800")), (2, 0));
     let answer = media_answer(&f, true);
     assert!(answer.contains("component movies ready\n") && answer.contains("component worldmap ready\n"), "{answer}");
+    let log = fs::read_to_string(f.at("hd-media/helper.log")).unwrap();
+    assert!(log.contains("portraits: "), "{log}");
     crate::store::Store::new(&f.game).unwrap().want(&["1080"]).unwrap();
     media(&f, &["cancel"]);
     assert!(queued(&f, Component::Movies).is_empty());
@@ -2623,4 +2625,28 @@ fn media_reports_the_first_failure() {
     fs::write(&bad, movie(9, 30_000)).unwrap();
     fs::remove_dir_all(f.source.join("800")).unwrap();
     assert_eq!(media(&f, &[&["install"], &WITH_PICTURES[..], &["--preset", "800"]].concat()), CHECKSUM);
+}
+
+#[test]
+fn media_records_every_choice_before_it_asks_a_source() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    // Not a list, so each question fails and nothing is known about the files.
+    for list in ["manifest.json", "pictures/portraits/manifest.json", "pictures/slides/manifest.json"] {
+        fs::write(f.source.join(list), "broken").unwrap();
+    }
+    let words = [&["install"], &WITH_PICTURES[..], &["--preset", "800"]].concat();
+    let words = words.into_iter().chain(["--component", "media", "--game", f.game.to_str().unwrap(), "--source", f.source.to_str().unwrap()]);
+    let args = Args::parse(words.map(String::from)).unwrap().unwrap();
+    let answers = std::rc::Rc::default();
+    for component in crate::MEDIA {
+        let share = crate::share(&args, component);
+        let (store, origin) = crate::context(&share, &answers).unwrap();
+        let choice = crate::choose(&store, &origin, &share).unwrap().unwrap();
+        assert!(choice.known && choice.before.is_empty());
+        assert_eq!(store.wanted(), choice.wanted);
+    }
+    assert_eq!(media(&f, &["install"]), UNAVAILABLE);
+    assert_eq!((queued(&f, Component::Movies), queued(&f, Component::Portraits)), (vec!["800"], vec!["portraits"]));
+    assert_eq!(pictures(&f), 1);
 }

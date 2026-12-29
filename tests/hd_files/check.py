@@ -239,9 +239,10 @@ class HdFiles(unittest.TestCase):
     def test_only_a_new_part_is_offered_after_a_refusal(self):
         self.run_dialog('click:start')
         self.publish_pictures()
+        settings = self.game/'modern-ui/settings.ini'
+        settings.write_text(settings.read_text().replace('HdMoviesOffered=1\n', 'HdMoviesOffered=9\n'))
         # The pictures were declined; a larger screen brings only its movies.
         self.run_dialog('expect:movies=1', 'expect:preset=1440', 'expect:parts=1', 'key:esc', size=(2560, 1440))
-        settings = self.game/'modern-ui/settings.ini'
         self.assertIn('HdMoviesOffered=13', settings.read_text())
         # The movies of this screen were declined; the pictures are new.
         settings.write_text(settings.read_text().replace('HdMoviesOffered=13', 'HdMoviesOffered=5'))
@@ -256,14 +257,42 @@ class HdFiles(unittest.TestCase):
         self.run_dialog('expect:preset=1080', 'expect:start=0', 'key:esc')
 
     def test_a_refusal_holds_although_the_helper_cannot_run(self):
-        self.agree_to('800')
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
-        helper.chmod(0o644)
-        self.run_dialog('expect:offer=blocked', 'click:skip')
-        helper.chmod(0o755)
-        self.assertIn('never opened', self.run_dialog('key:esc', ok=False, PROBE_FINISH=1))
+        good, settings = helper.read_text(), self.game/'modern-ui/settings.ini'
+        for failure in None, 'kill -9 $$', 'exit 127':
+            with self.subTest(failure=failure):
+                settings.unlink(missing_ok=True)
+                self.agree_to('800')
+                helper.write_text(f'#!/bin/sh\n{failure}\n')
+                helper.chmod(0o755 if failure else 0o644)
+                self.run_dialog('expect:offer=blocked', 'click:skip')
+                helper.write_text(good)
+                helper.chmod(0o755)
+                self.run_dialog('expect:offer=maps', 'key:esc', maps=True, PROBE_FINISH=1)
+                self.assertEqual(self.installed(), set())
+
+    def test_a_refusal_holds_although_giving_up_fails(self):
+        self.agree_to('800')
+        self.set_free(1_000_000)
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(helper.read_text().replace('exec', '[ "$1" = cancel ] && kill -9 $$\nexec'))
+        self.run_dialog('expect:start=0', 'click:skip')
+        self.set_free(20_000_000_000)
         self.run_dialog('expect:offer=maps', 'key:esc', maps=True, PROBE_FINISH=1)
         self.assertEqual(self.installed(), set())
+
+    def test_partial_pictures_that_were_stopped_can_be_deleted(self):
+        self.publish_pictures()
+        self.queue('portraits')
+        state = self.game/'modern-ui/hd-media/portraits'
+        sha = hashlib.sha256(picture('portraits')).hexdigest()
+        part = state/f'{sha}.part'
+        part.write_bytes(picture('portraits')[:99])
+        (state/'partials').write_text(sha+'\n')
+        self.change_status(*(f'component {kind} none' for kind in PICTURES))
+        self.run_dialog('wait:idle', 'click:pictures', 'expect:confirm=pictures', 'click:pictures', 'wait:idle',
+                        'expect:remove_failed=0', 'key:esc', manage=True)
+        self.assertFalse(part.exists())
 
     def test_a_retry_waits_until_the_files_are_known(self):
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
@@ -295,14 +324,14 @@ class HdFiles(unittest.TestCase):
 
     def queue(self, kind):
         state = self.game/'modern-ui/hd-media'/kind
-        state.mkdir()
+        state.mkdir(parents=True)
         shutil.copy(self.source/'pictures'/kind/'manifest.json', state)
         (state/'wanted').write_text(kind+'\n')
 
     def test_pictures_are_offered_once_to_a_player_who_has_the_movies(self):
-        self.run_dialog('click:start')
-        settings = self.game/'modern-ui/settings.ini'
-        settings.write_text(settings.read_text().replace('HdMoviesOffered=9', 'HdMoviesOffered=1'))
+        """Also when their lists could not be reached at the first offer."""
+        self.run_dialog('expect:parts=1', 'click:start')
+        self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
         self.publish_pictures()
         self.run_dialog('expect:movies=0', 'expect:advanced=0', 'click:play')
         self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
@@ -613,6 +642,7 @@ class HdFiles(unittest.TestCase):
     def test_a_size_that_is_not_published_is_looked_up_once(self):
         shutil.rmtree(self.source/'1440')
         self.list_movies()
+        self.publish_pictures()
         self.run_dialog('click:start', size=(1920, 1080))
         for _ in range(2):
             self.assertIn('never opened', self.run_dialog('key:esc', ok=False, size=(2560, 1440)))
