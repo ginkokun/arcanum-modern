@@ -196,10 +196,10 @@ static SDL_FRect hd_row(HdDialog* d, float x, float y, float w, HdAction action,
         outline(r, reddened ? GOLD : MUTED);
     }
     hd_item(d, r, action, available);
-    SDL_FRect text = { x + 18, y, w - 36, r.h };
+    SDL_FRect text = { x + 28, y, w - 56, r.h }; /* clear of the corner ornaments */
     if (d->screen == HD_OFFER) {
         bool on = action == HD_MAPS ? d->take_maps : d->take_movies;
-        SDL_FRect box = { x + 18, y + (r.h - 26) / 2, 26, 26 };
+        SDL_FRect box = { x + 28, y + (r.h - 26) / 2, 26, 26 };
         outline(box, GOLD);
         outline((SDL_FRect) { box.x + 1, box.y + 1, 24, 24 }, GOLD);
         if (on) {
@@ -228,8 +228,11 @@ static float hd_button(HdDialog* d, float y, HdAction action, const char* label,
     float w = 420 * fmaxf(1, button_scale / 100.0f);
     SDL_FRect r = { (canvas_w - w) / 2, y, w, 58 };
     bool hot = d->selected == action && available;
-    confirmation_button_face(r, label, hot && !pad_focus_shown(), hot && d->pressed == action);
-    if (!available) fill((SDL_FRect) { r.x + 6, r.y + 6, r.w - 12, r.h - 12 }, (SDL_Color) { 12, 7, 4, 150 });
+    if (!available && main_menu_texture) {
+        menu_plaque(r, false, false);
+        button_label(MENU_BUTTON_FONT, label, (SDL_FRect) { r.x + 24, r.y + 6.5f, r.w - 48, r.h - 16 }, true, MUTED);
+    } else
+        confirmation_button_face(r, label, hot && !pad_focus_shown(), hot && d->pressed == action);
     hd_item(d, r, action, available);
     return y + 64;
 }
@@ -811,6 +814,7 @@ static bool hd_dialog(HdDialog* d, const char* executable)
     SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_WHEEL);
     SDL_FlushEvents(SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_UP);
     modern_pad_barrier(&gamepad);
+    pad_cursor_mode = false; /* The pad moves a focus here, there is no pad pointer. */
     d->confirm = -1;
     while (!finished) {
         hd_poll(d);
@@ -1065,6 +1069,7 @@ static bool prepare_local_map_for(const char* executable, const ModernMap* targe
 {
     if (!enabled || !target) return true;
     SDL_Scancode closing_key = SDL_SCANCODE_UNKNOWN;
+    pad_cursor_mode = false;
     int selection = 0, clicked = -1;
     SDL_Process* process = NULL;
     char launch_error[256] = "";
