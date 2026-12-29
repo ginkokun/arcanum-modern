@@ -4553,7 +4553,7 @@ static void load_settings(void)
         else if(sscanf(line,"SkipMapGeneration=%d",&value)==1)skip_map_generation=value==1;
         else if (sscanf(line, "SkipHdOffer=%d", &value) == 1)
             skip_hd_offer = value == 1;
-        else if (sscanf(line, "HdMoviesOffered=%d", &value) == 1 && value >= 0 && value < 1 << MODERN_HD_PRESETS)
+        else if (sscanf(line, "HdMoviesOffered=%d", &value) == 1 && value >= 0 && value < 1 << (MODERN_HD_PRESETS + 1))
             hd_presets_offered = value;
         else if(sscanf(line,"FollowCamera=%d",&value)==1)follow_camera=value==1;
         else if (sscanf(line, "CompareEquipment=%1d %c", &value, &trailing) == 1 && (value == 0 || value == 1))

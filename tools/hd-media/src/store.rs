@@ -191,6 +191,7 @@ pub struct Store {
     pub after_fetch: std::cell::Cell<Option<Box<dyn FnOnce()>>>,
 }
 
+#[derive(Debug, PartialEq)]
 pub struct Preset {
     pub name: &'static str,
     pub files: usize,

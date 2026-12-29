@@ -129,7 +129,7 @@ impl World {
         self.seen(&["status", "--refresh"])
     }
     fn seen(&self, words: &[&str]) -> (String, u64) {
-        let text = status(&self.store(), &self.origin(), &self.args(words)).unwrap();
+        let text = status(&self.store(), &self.origin(), &self.args(words)).unwrap().text(false).unwrap();
         let needed = text.lines().find_map(|l| l.strip_prefix("preset 800 ")).unwrap().split(' ').nth(2).unwrap();
         (text.lines().next().unwrap()["source ".len()..].to_owned(), needed.parse().unwrap())
     }

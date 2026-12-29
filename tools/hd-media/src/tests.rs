@@ -1594,7 +1594,7 @@ fn status_shows_fresh_list_but_install_cannot_discard_partial_without_caching_it
     let sources = [crate::source::Source::Folder(source)];
     let status_args = Args::parse(["status", "--refresh", "--component", "slides", "--game", fixture.game.to_str().unwrap()].map(String::from).into_iter()).unwrap().unwrap();
     crate::store::FAIL_NOTE.set(Some((0, true)));
-    let report = crate::status(&store, &fixed(&sources), &status_args);
+    let report = crate::status(&store, &fixed(&sources), &status_args).and_then(|s| s.text(status_args.json));
     crate::store::FAIL_NOTE.set(None);
     assert!(report.unwrap().starts_with("source ready"));
     assert_eq!(component_tree(&state), before);
@@ -2213,7 +2213,7 @@ fn an_unknown_file_holds_up_one_movie_only() {
             let args = ["status", "--json", "--game", f.game.to_str().unwrap()].map(String::from);
             let args = Args::parse(args.into_iter()).unwrap().unwrap();
             let store = crate::store::Store::new(&f.game).unwrap();
-            assert!(crate::status(&store, &fixed(&[]), &args).unwrap().contains("800/a.bik"), "{case}");
+            assert!(crate::status(&store, &fixed(&[]), &args).unwrap().text(args.json).unwrap().contains("800/a.bik"), "{case}");
             assert!(fs::read_to_string(f.at("hd-media/helper.log")).unwrap().contains("a.bik"), "{case}");
             if removes {
                 let ours = other.len() + if update { older.len() } else { 0 };
@@ -2310,7 +2310,7 @@ fn a_note_counts_also_when_the_list_has_lost_its_preset() {
             let args = ["status", "--json", "--game", f.game.to_str().unwrap()].map(String::from);
             let args = Args::parse(args.into_iter()).unwrap().unwrap();
             let store = crate::store::Store::new(&f.game).unwrap();
-            assert!(crate::status(&store, &fixed(&[]), &args).unwrap().contains("800/a.bik"));
+            assert!(crate::status(&store, &fixed(&[]), &args).unwrap().text(args.json).unwrap().contains("800/a.bik"));
         }
         // Once it is away, the older movie returns, also without a source.
         fs::remove_file(&place).unwrap();
@@ -2423,4 +2423,109 @@ fn a_removal_takes_the_partial_files_of_an_earlier_list_along() {
     assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
     assert_eq!((store.stale_partials(), f.parts()), (0, 1));
     assert!(kept.exists());
+}
+
+/// The pictures of a trial source, beside its movies.
+fn publish_pictures(f: &Fixture) {
+    for (preset, seed) in [("portraits", 5), ("slides", 6), ("worldmap", 7)] {
+        let base = f.source.join("pictures").join(preset);
+        let name = if preset == "portraits" { "HUM_01.png" } else { "arcanum-a.png" };
+        let data = movie(seed, 30_000);
+        fs::create_dir_all(base.join(preset)).unwrap();
+        fs::write(base.join(preset).join(name), &data).unwrap();
+        let files = vec![Item { preset: preset.into(), name: name.into(), bytes: data.len() as u64, sha256: sha(&data) }];
+        fs::write(base.join("manifest.json"), serde_json::to_vec(&Manifest { format: 1, files }).unwrap()).unwrap();
+    }
+}
+
+fn media(f: &Fixture, args: &[&str]) -> u8 {
+    f.run_from(f.source.to_str().unwrap(), &[args, &["--component", "media"]].concat())
+}
+
+const WITH_PICTURES: [&str; 6] = ["--preset", "portraits", "--preset", "slides", "--preset", "worldmap"];
+
+fn pictures(f: &Fixture) -> usize {
+    ["hd-portraits", "hd-slides", "hd-worldmap"].iter().filter(|d| f.at(d).read_dir().is_ok_and(|mut d| d.next().is_some())).count()
+}
+
+#[test]
+fn media_installs_and_removes_pictures_and_movies_together() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    assert_eq!(media(&f, &[&["install"], &WITH_PICTURES[..], &["--preset", "800", "--instead"]].concat()), 0);
+    assert_eq!(pictures(&f), 3);
+    for preset in ["portraits", "slides", "worldmap", "800"] {
+        assert_eq!(f.needed(preset), 0, "{preset}");
+    }
+    assert_eq!(f.needed("1080"), 900_000);
+    assert_eq!(media(&f, &[&["remove"], &WITH_PICTURES[..]].concat()), 0);
+    assert_eq!((pictures(&f), f.needed("800")), (0, 0));
+}
+
+#[test]
+fn media_keeps_the_pictures_when_the_movies_do_not_fit() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    // Room for the pictures and the reserve, not for a movie.
+    let free = ((64 << 20) + 200_000).to_string();
+    let args = [&["install"], &WITH_PICTURES[..], &["--preset", "800", "--instead", "--assume-free", &free]].concat();
+    assert_eq!(media(&f, &args), NO_SPACE);
+    assert_eq!(pictures(&f), 3);
+    // The movies stay agreed to and go on by themselves once there is room.
+    assert_eq!(media(&f, &["install"]), 0);
+    assert_eq!(f.needed("800"), 0);
+}
+
+#[test]
+fn media_goes_on_with_everything_agreed_to() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    // Damaged pictures of one kind stop neither the others nor the movies.
+    let bad = f.source.join("pictures/portraits/portraits/HUM_01.png");
+    let good = fs::read(&bad).unwrap();
+    fs::write(&bad, movie(9, good.len())).unwrap();
+    assert_eq!(media(&f, &[&["install"], &WITH_PICTURES[..], &["--preset", "800"]].concat()), CHECKSUM);
+    assert_eq!((pictures(&f), f.needed("800")), (2, 0));
+    // Agreed to and not begun, as after quitting during the first file.
+    let store = crate::store::Store::for_component(&f.game, Component::Portraits).unwrap();
+    store.want(&["portraits"]).unwrap();
+    fs::write(&bad, good).unwrap();
+    assert_eq!(media(&f, &["install"]), 0);
+    assert_eq!(pictures(&f), 3);
+}
+
+#[test]
+fn media_records_every_choice_before_the_first_download() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    fs::remove_file(f.source.join("pictures/portraits/portraits/HUM_01.png")).unwrap();
+    fs::remove_dir_all(f.source.join("pictures/slides/slides")).unwrap();
+    fs::remove_dir_all(f.source.join("800")).unwrap();
+    assert_eq!(media(&f, &[&["install"], &WITH_PICTURES[..], &["--preset", "800"]].concat()), UNAVAILABLE);
+    for (component, wanted) in [(Component::Portraits, "portraits"), (Component::Slides, "slides"), (Component::Movies, "800")] {
+        assert_eq!(crate::store::Store::for_component(&f.game, component).unwrap().wanted(), [wanted]);
+    }
+    assert_eq!(pictures(&f), 1);
+    assert_eq!(media(&f, &["cancel"]), 0);
+    assert!(crate::store::Store::for_component(&f.game, Component::Slides).unwrap().wanted().is_empty());
+}
+
+#[test]
+fn media_without_a_size_can_give_up_unfinished_movies() {
+    let f = Fixture::new();
+    publish_pictures(&f);
+    fs::remove_dir_all(f.source.join("800")).unwrap();
+    assert_eq!(media(&f, &["install", "--preset", "800"]), UNAVAILABLE);
+    let wanted = || crate::store::Store::for_component(&f.game, Component::Movies).unwrap().wanted();
+    assert_eq!(wanted(), ["800"]);
+    assert_eq!(media(&f, &[&["install"], &WITH_PICTURES[..], &["--instead"]].concat()), 0);
+    assert_eq!((pictures(&f), wanted().len()), (3, 0));
+}
+
+#[test]
+fn media_options_are_checked() {
+    let parse = |line: &str| Args::parse(line.split(' ').map(String::from));
+    assert!(parse("install --game g --component media --preset slides --preset 1080 --instead").is_ok());
+    assert!(parse("install --game g --component media --preset textures").is_err());
+    assert!(parse("install --game g --component media --movies-only").is_err());
 }
