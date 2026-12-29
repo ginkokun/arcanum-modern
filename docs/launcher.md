@@ -20,6 +20,23 @@ The launcher formats Markdown headings, lists, emphasis, strikethrough and code.
 Links show their destination as text. No external images or HTML are loaded.
 The notes remain available offline after loading once. Use the link below the notes to open the release history.
 
+## First installation from the command line
+
+A launcher in an unpacked package outside the game folder can install that package:
+
+| Command | Effect |
+|---|---|
+| `--install-to <game folder>` | Installs into this folder, on every system. |
+| `--install` | Linux: installs into the only Arcanum that Steam has. |
+| `--find-game` | Linux: prints each Arcanum in Steam, one folder on a line. Changes nothing. |
+
+The search reads the library lists of Steam (also from Flatpak and Snap) and the
+entry of the app 500810. It never writes to Steam's files. A copy counts only if Steam
+has finished installing it and `arcanum1.dat` is there. With no copy or more than
+one, `--install` changes nothing and asks for `--install-to`. Reasons for passing over
+a copy, such as a card that is not connected, go to stderr. The exit code is 0 for
+success, for `--find-game` when there is at least one folder, and 1 otherwise.
+
 ## UAP and Hotfix preparation
 
 Before starting the game, the launcher checks for an optional UAP 2.0.2 Base +

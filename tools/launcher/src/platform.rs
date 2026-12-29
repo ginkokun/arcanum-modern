@@ -21,6 +21,53 @@ pub use native::{game_running, instance, restart_launcher, system_language};
 #[path = "hd_environment.rs"]
 mod hd_environment;
 
+#[cfg(any(target_os = "linux", all(unix, test)))]
+#[path = "steam.rs"]
+mod steam;
+
+#[cfg(target_os = "linux")]
+fn steam_search() -> Result<steam::Search> {
+    let home = env::var_os("HOME").context("HOME is not set")?;
+    let data = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let found = steam::find(Path::new(&home), data.as_deref());
+    for note in &found.notes {
+        eprintln!("{note}");
+    }
+    Ok(found)
+}
+
+/// Installs into the only Arcanum that Steam has.
+#[cfg(target_os = "linux")]
+pub fn install_found() -> Result<()> {
+    let found = steam_search()?;
+    let game = found.only()?;
+    println!("Arcanum in Steam: {}", game.display());
+    install_to(game)
+}
+
+/// Prints each folder with the original game on a line of its own.
+#[cfg(target_os = "linux")]
+pub fn print_found() -> Result<()> {
+    let found = steam_search()?;
+    if found.games.is_empty() {
+        found.only()?;
+    }
+    for game in &found.games {
+        println!("{}", game.display());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn install_found() -> Result<()> {
+    anyhow::bail!("Steam is searched on Linux only. Name the folder: --install-to <game folder>")
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn print_found() -> Result<()> {
+    install_found()
+}
+
 pub fn install_to(path: &Path) -> Result<()> {
     let exe = env::current_exe()?.canonicalize()?;
     let source = exe.parent().context("missing launcher directory")?;
