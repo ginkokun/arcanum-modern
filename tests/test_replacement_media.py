@@ -168,7 +168,7 @@ def pad_test(tmp):
     source = (SRC / "ui/modern_gamepad_ui.inc").read_text()
     menu = (SRC / "ui/modern_ui.c").read_text()
     options_actions = re.search(
-        r'^enum\s*\{\s*OPTIONS_GAME_HELP_FOOTER\b[^{}]*\};', menu, re.M
+        r'^enum\s*\{\s*OPTIONS_BACK_WIDTH\b[^{}]*\};', menu, re.M
     ).group()
 
     functions = '\n'.join(re.search(
@@ -234,10 +234,11 @@ int main(void)
     check(EDGE_SCROLL_MORE_ACTION,1,0,0,true,true,-1,1);
 
     check(424,1,0,-1,true,true,-1,1);
-    /* Paired rows: only the side with a neighbour leads anywhere. */
-    check(459,1,0,-1,true,true,-1,1);
+    /* Separate full-width rows: no lateral detour from a toggle. */
+    check(459,1,0,-1,true,true,-1,0);
     check(459,-1,0,-1,true,true,-1,0);
-    check(VISUAL_SLIDES_ACTION,-1,0,-1,true,true,-1,1);
+    check(459,0,1,-1,true,true,-1,1);
+    check(VISUAL_SLIDES_ACTION,-1,0,-1,true,true,-1,0);
     check(VISUAL_SLIDES_ACTION,1,0,-1,true,true,-1,0);
     check(VISUAL_WORLD_MAP_ACTION,1,0,-1,true,true,-1,0);
 }
@@ -253,10 +254,13 @@ int main(void)
 
 def layout_test(tmp):
     source = (SRC / "ui/modern_ui.c").read_text()
-    functions = '\n'.join(re.search(
+    start = source.index("typedef struct GraphicsVisualText")
+    functions = source[start:source.index("static bool graphics_page_action", start)]
+    paragraph = '\n'.join(re.search(
         rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
         source, re.M | re.S,
-    ).group() for name in ("draw_visual_setting", "draw_media_options", "draw_graphics_options"))
+    ).group() for name in ("text_measure", "text_paragraph"))
+    paragraph = paragraph.replace("static int text_paragraph(", "static int measured_paragraph(", 1)
     status = '\n'.join(re.search(
         rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
         source, re.M | re.S,
@@ -264,7 +268,7 @@ def layout_test(tmp):
     functions = '#ifdef ARC_HD_SLICE\n' + status + '\n#endif\n' + functions
     fit = (SRC / "ui/modern_button_text.inc").read_text().split("static bool button_label(", 1)[0]
     assert "fminf(1010, canvas_w - 32)" in source
-    assert "options_tab < 0 ? 900 : 830" in source
+    assert "h = options ? 830 : 660;" in source
     code = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -273,8 +277,9 @@ def layout_test(tmp):
 #include <string.h>
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
 #define MENU_BUTTON_FONT 0
+#define SDL_max(a,b) ((a)>(b)?(a):(b))
 typedef struct {float x,y,w,h;} SDL_FRect;
-typedef struct {int color;} SDL_Color;
+typedef struct {int r,g,b,a;} SDL_Color;
 #include <stdlib.h>
 #include "modern_glyphs.h"
 #include "stb_truetype.h"
@@ -303,12 +308,13 @@ typedef struct {
     char status[160];
     int count;
 } ModernGraphics;
-enum { OPTIONS_BACK_WIDTH=144, VISUAL_MASTER_ACTION=644, VISUAL_WORLD_HD_ACTION=645, VISUAL_MAPS_ACTION=646, VISUAL_WORLD_ORIGINAL_ACTION=449, VISUAL_SLIDES_ACTION=647, VISUAL_WORLD_MAP_ACTION=648 };
+enum { OPTIONS_BACK_WIDTH=144, GRAPHICS_PREVIOUS_PAGE_ACTION=419, GRAPHICS_NEXT_PAGE_ACTION=420, VISUAL_MASTER_ACTION=644, VISUAL_WORLD_HD_ACTION=645, VISUAL_MAPS_ACTION=646, VISUAL_WORLD_ORIGINAL_ACTION=449, VISUAL_SLIDES_ACTION=647, VISUAL_WORLD_MAP_ACTION=648 };
 enum { EDGE_SCROLL_LESS_ACTION=700, EDGE_SCROLL_MORE_ACTION=701, SCROLL_EDGE_SPEED_MIN=50, SCROLL_EDGE_SPEED_MAX=200 };
 static int scroll_edge_speed_get(void){return 100;}
 static ModernGraphics modern_graphics={.selected={1,1280,800},.count=2};
 static char graphics_map_status[160];
-static int text_scale=150,button_scale=150;
+static int text_scale=150,button_scale=150,graphics_page;
+static float text_size(void){return 20*text_scale/100.f;}
 static bool follow_camera,improved=true;
 #ifdef ARC_HD_SLICE
 static bool graphics_hd_preference=true;
@@ -337,21 +343,15 @@ static const char* world_notice;
 static bool tig_video_hd_pending(void){return world_pending;}
 static HdPublication tig_video_publication(void){return (HdPublication){HD_PACK,world_hd};}
 #endif
-static const char* last_help;
-static SDL_FRect last_help_rect;
-static bool measure_help;
+static bool measure_help, saw_camera_help, saw_icon_help;
+static void check_help_text(const char* text)
+{
+    if(!strcmp(text,tr("Les touches vous déplacent.","Movement keys move you."))
+        || !strcmp(text,tr("Les touches déplacent la vue.","Movement keys pan the view.")))saw_camera_help=true;
+    if(!strcmp(text,tr("Icônes plus nettes si installées.","Use clearer inventory icons when installed.")))saw_icon_help=true;
+}
 static void option_button(SDL_FRect r,int action,const char* label,bool selected,bool available)
 {
-    if(measure_help && (action==425 || action==429)) {
-        assert(last_help && last_help_rect.y==r.y+18);
-        ButtonTextLayout layout=button_text_layout(0,last_help,last_help_rect.w,last_help_rect.h);
-        if(layout.shortened || layout.height>last_help_rect.h) {
-            fprintf(stderr,"does not fit: %s (%g x %g, font %g, density %g)\n",
-                last_help,last_help_rect.w,last_help_rect.h,fonts[0].size,fonts[0].density);
-            abort();
-        }
-        fitted_help++;
-    }
     assert(count<SDL_arraysize(buttons) && *label);
     buttons[count].action=action;
     buttons[count].rect=r;
@@ -359,31 +359,71 @@ static void option_button(SDL_FRect r,int action,const char* label,bool selected
     buttons[count].label=label;
     buttons[count++].selected=selected;
 }
+static void button(SDL_FRect r,int action,const char* label,int unused,bool selected,bool available)
+{
+    (void)unused;
+    option_button(r,action,label,selected,available);
+}
 static void option_section(float x,float y,float w,const char* label){(void)x;(void)y;(void)w;(void)label;}
 static void button_label(int font,const char* text,SDL_FRect rect,bool center,SDL_Color color)
 {
     (void)center;(void)color;
-    if(font==0) {
-        last_help=text;
-        last_help_rect=rect;
+    if(measure_help && font==0 && *text) {
+        ButtonTextLayout layout=button_text_layout(font,text,rect.w,rect.h);
+        if(layout.shortened || layout.height>rect.h+.01f) {
+            fprintf(stderr,"does not fit: %s (%g x %g, font %g, density %g)\n",
+                text,rect.w,rect.h,fonts[0].size,fonts[0].density);
+            abort();
+        }
+        fitted_help++;
+        check_help_text(text);
     }
 #ifdef ARC_HD_SLICE
     if(strstr(text,"Using original textures while"))world_notice=text;
-#else
-    (void)text;
 #endif
 }
+static void text_draw(int font,const char* text,float x,float y,SDL_Color color)
+{(void)font;(void)text;(void)x;(void)y;(void)color;}
 static void option_choice(float x,float y,float width,const char* label,const char* value,int l,int r,bool left,bool right,bool enabled)
 {
     (void)value;
     option_button((SDL_FRect){x+width/2,y,36,38},l,label,false,left&&enabled);
     option_button((SDL_FRect){x+width-36,y,36,38},r,label,false,right&&enabled);
 }
+static float option_label_width(float w){return fminf(300,w*.45f);}
+static void rule(float x,float y,float w,SDL_Color c){(void)x;(void)y;(void)w;(void)c;}
+static void option_stepper(float x,float y,float width,const char* value,int l,int r,bool left,bool right,bool enabled)
+{
+    option_button((SDL_FRect){x+width/2,y,36,38},l,value,false,left&&enabled);
+    option_button((SDL_FRect){x+width-36,y,36,38},r,value,false,right&&enabled);
+}
+''' + paragraph + r'''
+static int text_paragraph(int font,float height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool center)
+{
+    int lines=measured_paragraph(font,height,text,rect,offset,color,center);
+    if(measure_help && rect.h>0) {
+        assert(lines*height<=rect.h+.01f);
+        fitted_help++;
+        check_help_text(text);
+    }
+    return lines;
+}
 ''' + functions + r'''
 static int find(int action)
 {
     for(unsigned i=0;i<count;i++)if(buttons[i].action==action)return (int)i;
     return -1;
+}
+static void check_button_bounds(float x,float w)
+{
+    for(unsigned j=0;j<count;j++){
+        SDL_FRect a=buttons[j].rect;
+        assert(a.x>=x && a.y>=130 && a.x+a.w<=x+w+.01f && a.y+a.h<=830);
+        for(unsigned k=0;k<j;k++){
+            SDL_FRect b=buttons[k].rect;
+            assert(a.x+a.w<=b.x+.01f || b.x+b.w<=a.x+.01f || a.y+a.h<=b.y+.01f || b.y+b.h<=a.y+.01f);
+        }
+    }
 }
 static void pack_help_font(unsigned char* bytes,float density,int scale)
 {
@@ -404,6 +444,7 @@ static void pack_help_font(unsigned char* bytes,float density,int scale)
     range.chardata_for_range=fonts[0].glyphs;
     assert(stbtt_PackFontRanges(&pack,bytes,0,&range,1));
     stbtt_PackEnd(&pack);
+    fonts[1]=fonts[0];
     free(pixels);
 }
 int main(int argc,char** argv)
@@ -428,9 +469,13 @@ int main(int argc,char** argv)
             for(int locale=0;locale<2;locale++)
                 for(int camera=0;camera<2;camera++) {
                     french=locale!=0;follow_camera=camera!=0;
-                    count=0;fitted_help=0;
-                    draw_graphics_options(x,0,w,false);
-                    assert(fitted_help==2);
+                    for(int page=0;page<2;page++) {
+                        graphics_page=page;count=0;fitted_help=0;saw_camera_help=saw_icon_help=false;
+                        draw_graphics_options(x,0,w,false);
+                        assert(fitted_help>=2);
+                        assert(page==0?saw_camera_help:saw_icon_help);
+                        check_button_bounds(x,w);
+                    }
                 }
         }
         measure_help=false;
@@ -440,16 +485,24 @@ int main(int argc,char** argv)
 #ifdef ARC_HD_SLICE
             world_hd=improved;world_pending=false;world_notice=NULL;
 #endif
+            graphics_page=0;
             draw_graphics_options(x,0,w,variant==2);
             if(variant==2){
                 assert(find(414)<0 && find(VISUAL_MASTER_ACTION)<0 && count==4);
                 continue;
             }
-            assert(find(414)>=0 && buttons[find(414)].rect.y<310);
+            assert(find(414)>=0 && buttons[find(414)].rect.y<400);
+            assert(buttons[find(429)].available);
+            assert(find(VISUAL_MASTER_ACTION)<0 && find(446)<0);
+            assert(!buttons[find(419)].available && buttons[find(420)].available);
+            check_button_bounds(x,w);
+            count=0;graphics_page=1;
+            draw_graphics_options(x,0,w,false);
+            assert(find(414)<0 && find(429)<0);
+            assert(buttons[find(419)].available && !buttons[find(420)].available);
             assert(find(VISUAL_MASTER_ACTION)>=0 && buttons[find(VISUAL_MASTER_ACTION)].available);
             assert(buttons[find(458)].available==improved && buttons[find(VISUAL_MAPS_ACTION)].available==improved);
             assert(buttons[find(VISUAL_SLIDES_ACTION)].available==improved && buttons[find(VISUAL_WORLD_MAP_ACTION)].available==improved);
-            assert(buttons[find(429)].available);
             assert(buttons[find(446)].available==improved);
 #ifdef ARC_HD_SLICE
             assert(find(VISUAL_WORLD_ORIGINAL_ACTION)>=0 && find(VISUAL_WORLD_HD_ACTION)>=0);
@@ -466,14 +519,7 @@ int main(int argc,char** argv)
                 assert(!strcmp(graphics_status(),"Applying original textures…"));
             }
 #endif
-            for(unsigned j=0;j<count;j++){
-                SDL_FRect a=buttons[j].rect;
-                assert(a.x>=x && a.y>=130 && a.x+a.w<=x+w+.01f && a.y+a.h<=885);
-                for(unsigned k=0;k<j;k++){
-                    SDL_FRect b=buttons[k].rect;
-                    assert(a.x+a.w<=b.x+.01f || b.x+b.w<=a.x+.01f || a.y+a.h<=b.y+.01f || b.y+b.h<=a.y+.01f);
-                }
-            }
+            check_button_bounds(x,w);
         }
     }
     free(bytes);
