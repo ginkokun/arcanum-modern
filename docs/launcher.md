@@ -51,7 +51,8 @@ and the downloaded HD files take. It removes nothing until one of these is added
 Close the game and the launcher first. The launcher in the game folder can remove itself.
 On Windows, use the list of installed apps after an installation by the setup, or a
 launcher in an unpacked package outside the game folder after one from the ZIP. The setup's
-uninstaller offers no choice yet: it keeps the HD files.
+uninstaller offers no choice yet: it keeps the HD files. The launcher has no console on
+Windows: redirect or pipe the output to read it.
 
 Only files listed in `ArcanumModern/manifest.json` with an unchanged checksum are removed.
 Changed files, links, the original game, saves, settings, logs, generated maps, language

@@ -211,7 +211,8 @@ removed from a new movie list keep their existing meanings.
 
 For textures, `status` reports `removable`: about the bytes that `remove` would free.
 It is `null` when the record of installed parts is damaged, and absent when there is nothing.
-The other components report it for each preset.
+The other components report it for each preset, and beside them the partial downloads of
+an earlier list, which any `remove` of the component deletes.
 
 ## Sources and the file list
 

@@ -30,8 +30,8 @@ enum Found {
     Kept(&'static str),
 }
 
-/// What is still there of the installed package, the game first and the
-/// manifest last.
+/// What is still there of the installed package: the game first, at the end the
+/// launcher, the HD helper and the manifest.
 struct Program {
     version: String,
     names: Vec<String>,
@@ -48,8 +48,13 @@ impl Program {
             serde_json::from_slice(&raw).context("the list of installed files is damaged")?;
         // Without the game no half-removed program can be started.
         let mut names = names(&manifest)?;
-        names.retain(|name| name != GAME);
+        names.retain(|name| ![GAME, HELPER, MANIFEST].contains(&name.as_str()));
         names.insert(0, GAME.into());
+        // As long as the launcher is there to be asked again, it has its helper.
+        if manifest.sha256.contains_key(HELPER) {
+            names.push(HELPER.into());
+        }
+        names.push(MANIFEST.into());
         Ok(Some(Program {
             version: manifest.version.clone(),
             names,
@@ -120,10 +125,12 @@ impl Program {
                 step("removed");
             }
         }
+        // Nothing is left to go on with. An empty folder may be open somewhere.
         for folder in &folders {
-            remove_empty(root, folder)?;
+            let _ = remove_empty(root, folder);
         }
-        sync_dir(root)
+        let _ = sync_dir(root);
+        Ok(())
     }
 }
 
@@ -243,10 +250,9 @@ fn uninstall(
     ensure!(!directory(&root.join(DIR))?, UNFINISHED);
     let program = Program::read(root)?;
     let helper = Helper { root, package };
-    let has_hd = !helper.parts()?.is_empty();
     // The helper's own small notes stay after a removal.
     ensure!(
-        program.is_some() || (has_hd && helper.bytes()? > 0),
+        program.is_some() || helper.bytes()? > 0,
         "Renaissance is not installed in {}",
         root.display()
     );
@@ -260,7 +266,7 @@ fn uninstall(
     }
     let Some(remove_hd) = remove_hd else {
         println!("Program files: {}", size(bytes));
-        let hd = if has_hd { helper.bytes() } else { Ok(0) };
+        let hd = helper.bytes();
         match &hd {
             Ok(hd) => println!("Downloaded HD files: {}", size(*hd)),
             Err(e) => println!("Downloaded HD files: size unknown ({e:#})"),
@@ -276,7 +282,7 @@ fn uninstall(
         return Ok(());
     };
     let mut freed = bytes;
-    if remove_hd && has_hd {
+    if remove_hd {
         let removed = helper.bytes().and_then(|hd| helper.remove().map(|()| hd));
         freed += removed.context("Not all HD files were removed, and the program is still here")?;
         step("hd");
@@ -296,8 +302,8 @@ fn uninstall(
     }
     report(&kept);
     println!("Removed. Freed {}.", size(freed));
-    if has_hd && !remove_hd {
-        println!("Downloaded HD files stay in modern-ui for a later installation.");
+    if !remove_hd {
+        println!("Downloaded HD files, if there are any, stay in modern-ui.");
     }
     println!("The original game, saves, settings and generated maps are still there.");
     println!("If you made Steam start Renaissance, clear the launch options of Arcanum in Steam.");

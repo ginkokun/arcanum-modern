@@ -199,6 +199,10 @@ mod unix {
     /// A helper of this test in the package. It has one file per part and
     /// writes down each call.
     fn with_helper(failing: &str) -> Fixture {
+        with_changed_helper(failing, |script| script)
+    }
+
+    fn with_changed_helper(failing: &str, change: impl Fn(String) -> String) -> Fixture {
         let f = Fixture::new();
         let script = format!(
             r#"#!/bin/sh
@@ -213,7 +217,7 @@ if [ $part = textures ]; then echo "{{\"removable\":$bytes}}"
 else echo "{{\"presets\":[{{\"removable\":$bytes}},{{\"removable\":0}}]}}"; fi
 "#
         );
-        put(&f.source, HELPER, script.as_bytes());
+        put(&f.source, HELPER, change(script).as_bytes());
         let helper = f.source.join(HELPER);
         fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
         let mut m = read_manifest(&f.source).unwrap();
@@ -269,6 +273,79 @@ else echo "{{\"presets\":[{{\"removable\":$bytes}},{{\"removable\":0}}]}}"; fi
         uninstall(&f.root, &f.root, Some(true), &|_| ()).unwrap();
         assert_eq!(hd(&f), 0);
         assert!(!f.at(MANIFEST).exists() && !f.at(HELPER).exists());
+    }
+
+    #[test]
+    fn every_cut_with_hd_files_goes_on_from_the_game_folder() {
+        for i in 0.. {
+            let f = with_helper("");
+            if !cut("removed", i, |step| {
+                uninstall(&f.root, &f.root, Some(true), step)
+            }) {
+                assert_eq!(i, PACKAGE.len() + 1);
+                break;
+            }
+            // The player can ask again as long as the launcher is there.
+            if f.at(LAUNCHER).exists() {
+                uninstall(&f.root, &f.root, None, &|_| ()).unwrap();
+                uninstall(&f.root, &f.root, Some(true), &|_| ()).unwrap();
+            } else if f.at(MANIFEST).exists() {
+                f.uninstall(Some(true)).unwrap();
+            }
+            assert_eq!(hd(&f), 0);
+            for name in PACKAGE.iter().chain(&[HELPER]) {
+                assert!(!f.at(name).exists(), "{i} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_doubt_about_the_hd_files_keeps_the_program() {
+        // It says that all is well, but the file is still there; it cannot say
+        // what is ours; it is at work.
+        for (failing, from, to, text) in [
+            ("", "rm -f \"$file\"; exit 0", "exit 0", "could not be deleted"),
+            ("", "bytes=1000", "bytes=null", "damaged"),
+            ("remove movies", "then exit 1; fi", "then exit 3; fi", "being downloaded"),
+        ] {
+            let f = with_changed_helper(failing, |script| {
+                assert!(script.contains(from), "{from} in {script}");
+                script.replace(from, to)
+            });
+            let error = f.uninstall(Some(true)).unwrap_err();
+            assert!(format!("{error:#}").contains(text), "{error:#}");
+            for name in PACKAGE.iter().chain(&[HELPER]) {
+                assert!(f.at(name).exists(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_game_started_meanwhile_keeps_the_program() {
+        let f = with_helper("");
+        let result = uninstall(&f.root, &f.source, Some(true), &|at| {
+            if at == "hd" {
+                STATUS.set(|_| GameStatus::Running);
+            }
+        });
+        STATUS.set(|_| GameStatus::NotRunning);
+        assert_eq!(result.unwrap_err().to_string(), RUNNING);
+        for name in PACKAGE {
+            assert!(f.at(name).exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_linked_hd_folder_does_not_hold_up_the_program() {
+        let f = Fixture::installed();
+        let away = f.source.parent().unwrap().join("away");
+        fs::rename(f.at("modern-ui"), &away).unwrap();
+        symlink(&away, f.at("modern-ui")).unwrap();
+        f.uninstall(None).unwrap();
+        assert!(f.uninstall(Some(true)).is_err());
+        assert!(f.at(MANIFEST).exists());
+        f.uninstall(Some(false)).unwrap();
+        assert!(!f.at(MANIFEST).exists() && away.join("settings.ini").exists());
     }
 
     #[test]

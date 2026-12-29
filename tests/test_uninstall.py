@@ -5,6 +5,7 @@ game folder: python3 tests/test_uninstall.py dist/ArcanumModern-linux-x64.zip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -94,9 +95,17 @@ def main(package):
         only_the_players(first)
         assert launch(outside, first).returncode == 1
 
+        # A changed file stays and is named; the freed space is the announced one.
         second = game("second")
+        (second / "modern-ui/Book.ttf").write_bytes(b"changed by the player")
+        shown = launch(second, second)
+        announced = re.search(r"--remove-hd +frees (.*)", shown.stdout).group(1)
         done = launch(second, second, "--remove-hd")
         assert done.returncode == 0 and not hd(second), done.stderr
+        assert f"Freed {announced}." in done.stdout, (announced, done.stdout)
+        assert "kept modern-ui/Book.ttf: it was changed" in done.stderr, done.stderr
+        assert (second / "modern-ui/Book.ttf").read_bytes() == b"changed by the player"
+        (second / "modern-ui/Book.ttf").unlink()
         only_the_players(second)
     print("PASS: the package removes itself, with HD or without; the player's files stay")
 
