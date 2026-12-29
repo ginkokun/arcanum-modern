@@ -47,6 +47,8 @@ Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 `SkipHdOffer`, and `HdMoviesOffered`, a bit mask of the movie sizes already suggested
 (1, 2, 4) and of the pictures (8).
 
+The launcher makes the [same offer](launcher.md#hd-download-offer) before the game starts.
+
 ## Switches
 
 Pictures need only **Improved graphics** to be offered. Movies need **Improved graphics** and **Videos** (*Use replacements when

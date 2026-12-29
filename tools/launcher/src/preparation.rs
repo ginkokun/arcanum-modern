@@ -26,11 +26,15 @@ impl View {
                     | Phase::Probing
                     | Phase::Preparing(_)
                     | Phase::FrenchPackChoice(_)
+                    | Phase::HdChoice(false)
             )
     }
     pub fn progress(&self) -> i32 {
+        if let (Phase::HdChoice(true), Some(offer)) = (self.phase, &self.hd) {
+            return offer.percent();
+        }
         if self.pack_update.is_some()
-            || matches!(self.phase, Phase::Probing | Phase::FrenchPackChoice(_))
+            || matches!(self.phase, Phase::Probing | Phase::FrenchPackChoice(_) | Phase::OfferHd | Phase::HdChoice(_) | Phase::HdFailed(_))
             || (!self.ready && matches!(self.phase, Phase::Updated | Phase::Current))
         {
             0
@@ -75,6 +79,9 @@ impl View {
         if matches!(self.phase, Phase::OfferFrenchPack | Phase::FrenchPackChoice(_) | Phase::FrenchPackFailed) {
             return "Arcanum en français".into();
         }
+        if matches!(self.phase, Phase::OfferHd | Phase::HdChoice(_) | Phase::HdFailed(_)) {
+            return localized(language, "Améliorer les graphismes ?", "Improve graphics?");
+        }
         if matches!(
             self.phase,
             Phase::Probing | Phase::Preparing(_) | Phase::Awaiting(_) | Phase::PreparationFailed
@@ -89,6 +96,9 @@ impl View {
         s
     }
     pub fn notes(&self, language: &str) -> String {
+        if let Some(text) = crate::hd_offer::notes(self, language) {
+            return text;
+        }
         match self.phase {
             Phase::OfferFrenchPack => return "Votre jeu est en anglais. Voulez-vous installer les textes et les voix de la campagne en français ?\r\n\r\nLe téléchargement fait environ 256 Mo. Vous pourrez revenir à l’anglais dans le menu Langue du jeu.\r\n\r\nSi vous continuez sans installer, le lanceur retiendra votre choix.".into(),
             Phase::FrenchPackChoice(true) => return "Téléchargement et vérification du pack français…".into(),
@@ -150,6 +160,9 @@ impl App {
         let mut view = self.state.lock().unwrap();
         if view.phase == Phase::OfferFrenchPack {
             view.phase = Phase::FrenchPackChoice(install);
+            self.changed.notify_one();
+        } else if view.phase == Phase::OfferHd {
+            view.phase = Phase::HdChoice(install);
             self.changed.notify_one();
         } else if let Phase::Awaiting(offer) = view.phase {
             view.phase = Phase::Preparing(offer.response(install));

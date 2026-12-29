@@ -197,6 +197,8 @@ fn spanish(en: &str) -> &str {
         "Privacy" => "Privacidad",
         "You like it? Star it on GitHub!" => "¿Te gusta? ¡Dale una estrella en GitHub!",
         "Older releases on GitHub" => "Versiones anteriores en GitHub",
+        "Older releases" => "Versiones anteriores",
+        "Visit project" => "Ver el proyecto",
         "10–2000 characters. Message and version sent to the developer." => {
             "De 10 a 2000 caracteres. Se enviarán el mensaje y la versión al desarrollador."
         }
@@ -211,6 +213,44 @@ fn spanish(en: &str) -> &str {
         "Could not send. Check connection and text (10–2000 characters)." => {
             "Error al enviar. Comprueba la conexión y el texto (10–2000 caracteres)."
         }
+        "Improve graphics?" => "¿Mejorar los gráficos?",
+        "Advanced" => "Avanzado",
+        "In HD: %s." => "En HD: %s.",
+        "movies" => "vídeos",
+        "portraits" => "retratos",
+        "story slides" => "ilustraciones de la historia",
+        "world map" => "mapa del mundo",
+        "The places you walk through keep their original graphics." => {
+            "Los lugares que recorres conservan sus gráficos originales."
+        }
+        "Movies %s" => "Vídeos %s",
+        "Without movies" => "Sin vídeos",
+        "Download. %s suits this screen" => "Descarga. %s va bien aquí",
+        "Total %s  ·  Free %s" => "Total: %s  ·  Libre: %s",
+        "The movies need %s more space. The pictures will be installed now." => {
+            "Faltan %s para los vídeos. Las imágenes se instalarán ahora."
+        }
+        "If you continue without installing, you will not be asked again. You can download later in Options > Graphics." => {
+            "Si continúas sin instalar, no se te volverá a preguntar. Podrás descargarlo más tarde en Opciones > Gráficos."
+        }
+        "You can play. To continue the download, open Options > Graphics." => {
+            "Puedes jugar. Para continuar la descarga, abre Opciones > Gráficos."
+        }
+        "You can play now: the download continues in the background." => {
+            "Ya puedes jugar: la descarga continúa en segundo plano."
+        }
+        "Downloading" => "Descarga",
+        "%s of %s" => "%s de %s",
+        "%u.%u GB" => "%u,%u GB",
+        "Not enough disk space." => "No hay espacio suficiente en el disco.",
+        "No connection. The downloaded part is kept." => {
+            "Sin conexión. Se conserva la parte descargada."
+        }
+        "The downloaded file is damaged." => "El archivo descargado está dañado.",
+        "HD files cannot be installed safely on this type of drive." => {
+            "En este tipo de unidad no se pueden instalar los archivos HD de forma segura."
+        }
+        "Preparation could not be completed." => "No se pudo completar la preparación.",
         _ => en,
     }
 }
@@ -247,7 +287,8 @@ pub fn status_text(v: &View, language: &str) -> String {
         Phase::FrenchPackChoice(true) => "Installation du pack français…".into(),
         Phase::FrenchPackChoice(false) => "Enregistrement du choix…".into(),
         Phase::FrenchPackFailed => "Le jeu reste en anglais.".into(),
-        Phase::OfferFrenchPack | Phase::Awaiting(_) => tr(
+        Phase::HdChoice(_) | Phase::HdFailed(_) => crate::hd_offer::status(v, language),
+        Phase::OfferFrenchPack | Phase::OfferHd | Phase::Awaiting(_) => tr(
             "Installation facultative : choisissez une option.",
             "Optional installation: choose an option.",
         ),
