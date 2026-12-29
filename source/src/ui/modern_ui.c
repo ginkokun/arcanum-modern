@@ -637,50 +637,48 @@ static void fill(SDL_FRect r, SDL_Color c)
 
 /* Below 900 lines one canvas unit is thinner than a pixel, so thin lines are
  * placed on whole pixels there. The canvas has a whole number of units, so its
- * real scale and margins differ slightly from density; ask SDL for them. */
-static SDL_FRect canvas_pixels(void)
+ * real scale differs slightly from density; ask SDL for it. SDL rounds the
+ * margins beside the canvas to whole pixels, so they do not matter here. */
+static SDL_FPoint canvas_scale(void)
 {
     int w = 0, h = 0;
     SDL_RendererLogicalPresentation mode;
     SDL_FRect area = { 0, 0, 0, 0 };
     SDL_GetRenderLogicalPresentation(renderer, &w, &h, &mode);
     SDL_GetRenderLogicalPresentationRect(renderer, &area);
-    if (w <= 0 || h <= 0 || area.w <= 0 || area.h <= 0) return (SDL_FRect) { 0, 0, density, density };
-    return (SDL_FRect) { area.x, area.y, area.w / w, area.h / h };
+    if (w <= 0 || h <= 0 || area.w <= 0 || area.h <= 0) return (SDL_FPoint) { density, density };
+    return (SDL_FPoint) { area.w / w, area.h / h };
 }
 
-/* r in whole output pixels. */
-static SDL_Rect nearest_pixels(SDL_FRect r, SDL_FRect canvas)
+/* The pixels a filled r covers: those whose centres lie inside it. */
+static SDL_Rect covered_pixels(SDL_FRect r, SDL_FPoint scale)
 {
-    int x = (int)floorf(canvas.x + r.x * canvas.w + 0.5f);
-    int y = (int)floorf(canvas.y + r.y * canvas.h + 0.5f);
-    return (SDL_Rect) { x, y, (int)floorf(canvas.x + (r.x + r.w) * canvas.w + 0.5f) - x,
-        (int)floorf(canvas.y + (r.y + r.h) * canvas.h + 0.5f) - y };
+    int x = (int)ceilf(r.x * scale.x - 0.5f);
+    int y = (int)ceilf(r.y * scale.y - 0.5f);
+    return (SDL_Rect) { x, y, (int)ceilf((r.x + r.w) * scale.x - 0.5f) - x, (int)ceilf((r.y + r.h) * scale.y - 0.5f) - y };
 }
 
 /* The bar starts just inside its first pixel and is a little longer than its
  * pixel count: SDL's GPU renderers light the pixels whose centres are covered,
  * its software renderer truncates position and size, and both then light
  * exactly these pixels. */
-static void pixel_bar(SDL_Rect r, SDL_FRect canvas, SDL_Color c)
+static void pixel_bar(SDL_Rect r, SDL_FPoint scale, SDL_Color c)
 {
     if (r.w > 0 && r.h > 0) {
-        fill((SDL_FRect) { (r.x - canvas.x + 0.1f) / canvas.w, (r.y - canvas.y + 0.1f) / canvas.h,
-                 (r.w + 0.1f) / canvas.w, (r.h + 0.1f) / canvas.h },
-            c);
+        fill((SDL_FRect) { (r.x + 0.1f) / scale.x, (r.y + 0.1f) / scale.y, (r.w + 0.1f) / scale.x, (r.h + 0.1f) / scale.y }, c);
     }
 }
 
 static void outline(SDL_FRect r, SDL_Color c)
 {
     if (density < 1) {
-        SDL_FRect canvas = canvas_pixels();
-        SDL_Rect p = nearest_pixels(r, canvas);
+        SDL_FPoint scale = canvas_scale();
+        SDL_Rect p = covered_pixels(r, scale);
         if (p.w < 1 || p.h < 1) return;
-        pixel_bar((SDL_Rect) { p.x, p.y, p.w, 1 }, canvas, c);
-        if (p.h > 1) pixel_bar((SDL_Rect) { p.x, p.y + p.h - 1, p.w, 1 }, canvas, c);
-        pixel_bar((SDL_Rect) { p.x, p.y + 1, 1, p.h - 2 }, canvas, c);
-        if (p.w > 1) pixel_bar((SDL_Rect) { p.x + p.w - 1, p.y + 1, 1, p.h - 2 }, canvas, c);
+        pixel_bar((SDL_Rect) { p.x, p.y, p.w, 1 }, scale, c);
+        if (p.h > 1) pixel_bar((SDL_Rect) { p.x, p.y + p.h - 1, p.w, 1 }, scale, c);
+        pixel_bar((SDL_Rect) { p.x, p.y + 1, 1, p.h - 2 }, scale, c);
+        if (p.w > 1) pixel_bar((SDL_Rect) { p.x + p.w - 1, p.y + 1, 1, p.h - 2 }, scale, c);
         return;
     }
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
@@ -690,10 +688,10 @@ static void outline(SDL_FRect r, SDL_Color c)
 static void rule(float x, float y, float w, SDL_Color c)
 {
     if (density < 1) {
-        SDL_FRect canvas = canvas_pixels();
-        SDL_Rect p = nearest_pixels((SDL_FRect) { x, y, w, 0 }, canvas);
+        SDL_FPoint scale = canvas_scale();
+        SDL_Rect p = covered_pixels((SDL_FRect) { x, y, w, 0 }, scale);
         p.h = 1;
-        pixel_bar(p, canvas, c);
+        pixel_bar(p, scale, c);
         return;
     }
     SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);

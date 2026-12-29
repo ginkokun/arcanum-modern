@@ -18,7 +18,7 @@ source = (root / 'source/src/ui/modern_ui.c').read_text(encoding='utf-8')
 
 
 def function(name):
-    found = re.findall(r'^static (?:void|SDL_F?Rect) ' + name + r'\([^;{]*\)\n\{.*?^\}\n', source, re.S | re.M)
+    found = re.findall(r'^static (?:void|SDL_FPoint|SDL_Rect) ' + name + r'\([^;{]*\)\n\{.*?^\}\n', source, re.S | re.M)
     assert len(found) == 1, name
     return found[0]
 
@@ -32,6 +32,7 @@ code = r"""
 typedef unsigned char Uint8;
 typedef struct { float x, y, w, h; } SDL_FRect;
 typedef struct { int x, y, w, h; } SDL_Rect;
+typedef struct { float x, y; } SDL_FPoint;
 typedef int SDL_RendererLogicalPresentation;
 typedef struct { Uint8 r, g, b, a; } SDL_Color;
 typedef struct { int unused; } SDL_Renderer;
@@ -56,7 +57,7 @@ static bool SDL_RenderFillRect(SDL_Renderer* unused, const SDL_FRect* r)
 {
     (void)unused;
     assert(drawn.r == 1 && drawn.g == 2 && drawn.b == 3 && drawn.a == 4);
-    float x = r->x * scale_x() + shown.x, y = r->y * scale_y() + shown.y, w = r->w * scale_x(), h = r->h * scale_y();
+    float x = r->x * scale_x() + floorf(shown.x), y = r->y * scale_y() + floorf(shown.y), w = r->w * scale_x(), h = r->h * scale_y();
     int x0 = truncates ? (int)x : (int)ceilf(x - .5f), y0 = truncates ? (int)y : (int)ceilf(y - .5f);
     int x1 = truncates ? x0 + (int)w : (int)ceilf(x + w - .5f), y1 = truncates ? y0 + (int)h : (int)ceilf(y + h - .5f);
     for (int j = y0; j < y1; j++)
@@ -67,7 +68,7 @@ static bool SDL_RenderRect(SDL_Renderer* unused, const SDL_FRect* r)
 { (void)unused; (void)r; native_frames++; return true; }
 static bool SDL_RenderLine(SDL_Renderer* unused, float x, float y, float x2, float y2)
 { (void)unused; (void)x; (void)y; (void)x2; (void)y2; native_lines++; return true; }
-""" + ''.join(map(function, ('fill', 'canvas_pixels', 'nearest_pixels', 'pixel_bar', 'outline', 'rule'))) + r"""
+""" + ''.join(map(function, ('fill', 'canvas_scale', 'covered_pixels', 'pixel_bar', 'outline', 'rule'))) + r"""
 /* As the UI does: a canvas 900 units high, cut to whole units and letterboxed
  * by SDL_SetRenderLogicalPresentation. */
 static void display(int w, int h)
@@ -81,12 +82,20 @@ static void display(int w, int h)
     if (wanted > real) { shown.h = floorf(canvas_h * ((float)w / canvas_w)); shown.y = (h - shown.h) / 2; }
     else { shown.w = floorf(canvas_w * ((float)h / canvas_h)); shown.x = (w - shown.w) / 2; }
 }
-/* Lit pixels are exactly the one-pixel border of a block (or, for a rule, one
- * row) whose edges are within a pixel of the requested ones: nothing missing,
- * doubled, open at a corner or drawn twice. */
+/* An edge lies where a GPU renderer puts the edge of a filled rectangle. An
+ * edge exactly between two pixels may round either way. The software renderer
+ * truncates fills, so there only the distance is limited. */
+static bool on_edge(int pixel, float edge)
+{
+    if (truncates) return fabsf(pixel - edge) < 1.01f;
+    return pixel == (int)ceilf(edge - .49f) || pixel == (int)ceilf(edge - .51f);
+}
+/* Lit pixels are exactly the one-pixel border of the block a fill of r covers
+ * (or, for a rule, one row): nothing missing, doubled, shifted, open at a
+ * corner or drawn twice. */
 static bool whole(SDL_FRect r, bool is_rule)
 {
-    r = (SDL_FRect){shown.x + r.x * scale_x(), shown.y + r.y * scale_y(), r.w * scale_x(), r.h * scale_y()};
+    r = (SDL_FRect){floorf(shown.x) + r.x * scale_x(), floorf(shown.y) + r.y * scale_y(), r.w * scale_x(), r.h * scale_y()};
     int x0 = W, y0 = H, x1 = -1, y1 = -1;
     int left = (int)(r.x) - 4, top = (int)(r.y) - 4;
     int right = left + (int)(r.w) + 10, bottom = top + (int)(r.h) + 10;
@@ -103,8 +112,8 @@ static bool whole(SDL_FRect r, bool is_rule)
             if (y > y1) y1 = y;
         }
     if (x1 < 0 || (is_rule && y0 != y1)) return false;
-    if (fabsf(x0 - r.x) > 1.5f || fabsf(y0 - r.y) > 1.5f) return false;
-    if (fabsf(x1 + 1 - (r.x + r.w)) > 1.5f || fabsf(y1 + 1 - (r.y + r.h)) > 1.5f) return false;
+    if (!on_edge(x0, r.x) || !on_edge(y0, r.y) || !on_edge(x1 + 1, r.x + r.w)) return false;
+    if (!is_rule && !on_edge(y1 + 1, r.y + r.h)) return false;
     for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++)
             if (lit[y][x] != (x == x0 || x == x1 || y == y0 || y == y1)) return false;
