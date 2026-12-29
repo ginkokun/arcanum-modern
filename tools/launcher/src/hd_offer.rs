@@ -59,6 +59,8 @@ pub struct HdOffer {
     suggested: Option<usize>,
     /// Bits for `HdMoviesOffered` once this offer is answered.
     asked: u32,
+    /// The space that was missing for the movies when they were left out.
+    left_out: u64,
     done: u64,
 }
 
@@ -181,13 +183,14 @@ impl HdOffer {
                 .replacen("%s", &size(language, self.total()), 1)
                 .replacen("%s", &size(language, self.free), 1),
         );
-        if self.missing() > 0 {
+        let missing = self.missing().max(self.left_out);
+        if missing > 0 {
             lines.push(
                 tr(
                     "Il manque %s pour les vidéos. Les images seront installées dès maintenant.",
                     "The movies need %s more space. The pictures will be installed now.",
                 )
-                .replacen("%s", &size(language, self.missing()), 1),
+                .replacen("%s", &size(language, missing), 1),
             );
         }
         lines.push(if asking {
@@ -266,6 +269,8 @@ pub fn notes(view: &View, language: &str) -> Option<String> {
     match view.phase {
         Phase::OfferHd => offer.map(|o| o.describe(language, true)),
         Phase::HdChoice(true) => offer.map(|o| o.describe(language, false)),
+        // Trying again would end the same way.
+        Phase::HdFailed(UNSAFE_DRIVE) => Some(failure(language, UNSAFE_DRIVE)),
         Phase::HdFailed(code) => Some(format!(
             "{}\n\n{}",
             failure(language, code),
@@ -413,7 +418,7 @@ impl App {
     /// An exit code of the helper, or 0 if nothing went wrong.
     fn answer_hd(&self) -> Result<i32> {
         let view = self.snapshot();
-        let (Phase::HdChoice(install), Some(offer)) = (view.phase, view.hd) else {
+        let (Phase::HdChoice(install), Some(mut offer)) = (view.phase, view.hd) else {
             return Ok(0); // Closing the launcher is no answer.
         };
         self.log(format!("HD offer: install={install} movies={:?}", offer.chosen.map(|i| SIZES[i].0)));
@@ -430,8 +435,12 @@ impl App {
         }
         let mut args = vec!["install"];
         // The window has said that movies without enough space are left out.
-        let movies = offer.chosen.filter(|_| offer.missing() == 0);
-        let presets = offer.pictures.iter().map(|p| p.0).chain(movies.map(|i| SIZES[i].0));
+        if offer.missing() > 0 {
+            offer.left_out = offer.missing();
+            offer.chosen = None;
+            self.set(|v| v.hd = Some(offer.clone()));
+        }
+        let presets = offer.pictures.iter().map(|p| p.0).chain(offer.chosen.map(|i| SIZES[i].0));
         presets.for_each(|name| args.extend(["--preset", name]));
         // An earlier run may have left its last line.
         let _ = fs::remove_file(self.root.join(PROGRESS));

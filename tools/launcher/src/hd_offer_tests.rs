@@ -273,15 +273,25 @@ fn the_game_does_not_repeat_the_question() -> Result<()> {
         reach(ui, "offer", |p| p == Phase::OfferHd);
         ui.action("install");
         reach(ui, "failure", |p| p == Phase::HdFailed(UNSAFE_DRIVE));
+        assert!(!ui.view.notes("en").contains("Options"));
     })?;
     assert_eq!(setting(root, "SkipHdOffer"), Some(1));
     // Movies that do not fit are left out, as the window says.
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
-    fixture(root, &answer("ready", GB, &PARTS, &[], &[]), "exit 0")?;
+    let install = "echo 'download worldmap 20000000 20000000' > modern-ui/hd-media/progress\nwhile [ ! -f go ]; do sleep 0.02; done";
+    fixture(root, &answer("ready", GB, &PARTS, &[], &[]), install)?;
     let calls = run(root, |ui, reach| {
         reach(ui, "offer", |p| p == Phase::OfferHd);
         ui.action("install");
+        wait("progress", || ui.app.snapshot().hd.is_some_and(|o| o.percent() == 100));
+        // A download may take longer than the check of the source.
+        thread::sleep(STATUS_LIMIT + Duration::from_millis(300));
+        assert_eq!(ui.app.phase(), Phase::HdChoice(true));
+        ui.tick();
+        let notes = ui.view.notes("en");
+        assert!(notes.contains("The movies need") && !notes.contains("Movies 1080") && notes.contains("Total 100 MB"), "{notes}");
+        fs::write(root.join("go"), b"").unwrap();
         reach(ui, "end", |p| p == Phase::Offline);
     })?;
     assert_eq!(calls.last().unwrap(), "install --preset portraits --preset slides --preset worldmap");
