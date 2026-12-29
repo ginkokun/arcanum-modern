@@ -28,6 +28,8 @@ log_width = next(line.strip().split(',log_width=')[1][:-1] for line in combat.sp
 box_inset = next(line.split('r.w-')[1].split(',')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT,label' in line)
 box_vert = next(line.split('r.h-')[1].split('}')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT,label' in line)
 height = next(line.strip().split('control_height=')[1].split(',')[0] for line in combat.splitlines() if 'control_height=' in line)
+# The production height expression uses the shared tactical control enum.
+control_constants = next(line for line in combat.splitlines() if line.startswith('enum { TACTICAL_BOTTOM_CONTROL_HEIGHT='))
 
 code = r'''
 #include <assert.h>
@@ -60,7 +62,7 @@ static const char* SDL_getenv(const char* key)
 static const char* modern_intgame_text(int number)
 {if(number==0)return level;assert(number==1004);return caption;}
 static const char* game_text(const char* value) {return value;}
-''' + '\n'.join(line for line in bar.splitlines() if line.startswith('#define BOTTOM_BAR_')) + '\n' + '\n'.join((
+''' + control_constants + '\n' + '\n'.join(line for line in bar.splitlines() if line.startswith('#define BOTTOM_BAR_')) + '\n' + '\n'.join((
     function(modern, 'static bool make_font('),
     function(bar, 'static SDL_FRect bottom_bar_rect('),
     function(bar, 'static SDL_FRect bottom_bar_message_rect('),
