@@ -84,7 +84,7 @@ static void display(int w, int h)
 /* Lit pixels are exactly the one-pixel border of a block (or, for a rule, one
  * row) whose edges are within a pixel of the requested ones: nothing missing,
  * doubled, open at a corner or drawn twice. */
-static bool whole(SDL_FRect r)
+static bool whole(SDL_FRect r, bool is_rule)
 {
     r = (SDL_FRect){shown.x + r.x * scale_x(), shown.y + r.y * scale_y(), r.w * scale_x(), r.h * scale_y()};
     int x0 = W, y0 = H, x1 = -1, y1 = -1;
@@ -102,7 +102,7 @@ static bool whole(SDL_FRect r)
             if (y < y0) y0 = y;
             if (y > y1) y1 = y;
         }
-    if (x1 < 0) return false;
+    if (x1 < 0 || (is_rule && y0 != y1)) return false;
     if (fabsf(x0 - r.x) > 1.5f || fabsf(y0 - r.y) > 1.5f) return false;
     if (fabsf(x1 + 1 - (r.x + r.w)) > 1.5f || fabsf(y1 + 1 - (r.y + r.h)) > 1.5f) return false;
     for (int y = y0; y <= y1; y++)
@@ -114,10 +114,11 @@ static bool whole(SDL_FRect r)
 int main(void)
 {
     static const int sizes[][2] = {{640, 450}, {640, 480}, {1024, 600}, {1138, 640}, {1280, 720}, {1024, 768},
-        {1360, 768}, {1366, 768}, {1280, 800}, {1440, 810}, {1600, 850}, {1280, 854}, {1594, 897}, {1279, 899}};
+        {1360, 768}, {1366, 768}, {1280, 800}, {1440, 810}, {1600, 850}, {1280, 854}, {1594, 897}, {1279, 899},
+        {1280, 601}}; /* the last one has half-pixel margins */
     SDL_Color color = {1, 2, 3, 4};
     int broken = 0, drawings = 0;
-    for (int i = 0; i < 28; i++) {
+    for (int i = 0; i < 30; i++) {
         display(sizes[i / 2][0], sizes[i / 2][1]);
         truncates = i % 2;
         int frames = 0, rules = 0;
@@ -128,10 +129,10 @@ int main(void)
                 24 + n * 7 % 90 + part * .3f, 22 + n * 11 % 60 + part * .9f};
             memset(lit, 0, sizeof(lit));
             outline(r, color);
-            frames += !whole(r);
+            frames += !whole(r, false);
             memset(lit, 0, sizeof(lit));
             rule(r.x, r.y, r.w, color);
-            rules += !whole((SDL_FRect){r.x, r.y, r.w, 1 / density});
+            rules += !whole((SDL_FRect){r.x, r.y, r.w, 1 / density}, true);
             drawings += 2;
         }
         if (frames || rules) printf("%dx%d %s: %d of 120 frames, %d of 120 rules are not whole\n", width, height,
