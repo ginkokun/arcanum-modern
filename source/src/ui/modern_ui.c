@@ -4179,6 +4179,20 @@ static void quickslot_hint(int slot,char* hint,size_t capacity,bool show_key)
 }
 // clang-format on
 
+/* Controller focus also moves the UI pointer. Keep the action name visible,
+ * but only show a keyboard chord when keyboard/mouse is the active input. */
+static void action_binding_hint(int binding, bool show_key, char* hint, size_t capacity)
+{
+    if (binding < 0) {
+        if (capacity) hint[0] = 0;
+        return;
+    }
+    if (show_key)
+        snprintf(hint, capacity, "%s [%s]", key_label(binding), key_name(binding));
+    else
+        SDL_strlcpy(hint, key_label(binding), capacity);
+}
+
 // clang-format off
 static void draw_quickslot_hint(void)
 {
@@ -4192,7 +4206,7 @@ static void draw_quickslot_hint(void)
             break;
         }
     }
-    char hint[4096];quickslot_hint(slot,hint,sizeof(hint),true);if(!*hint)return;
+    char hint[4096];quickslot_hint(slot,hint,sizeof(hint),!gamepad.active);if(!*hint)return;
     float width=fminf(fminf(540,canvas_w-24),fmaxf(150,text_measure(1,hint)+28));
     float xx=fmaxf(12,fminf(canvas_w-width-12,anchor.x+anchor.w/2-width/2));
     SDL_FRect content={xx+14,0,width-28,0};
@@ -4271,7 +4285,7 @@ static void render_overlay(SDL_Renderer* target)
     }
     if(key_edit<0 && !*button_overflow_hint && !tutorial_pad_visible)for(int i=button_count-1;i>=0;i--)if(inside(buttons[i].rect,mouse_x,mouse_y)) {
         int action=buttons[i].action,binding=key_for_action(action);char hint[256]="";
-        if(binding>=0)snprintf(hint,sizeof(hint),"%s [%s]",key_label(binding),key_name(binding));
+        action_binding_hint(binding,!gamepad.active,hint,sizeof(hint));
         if(*hint)hud_control_hint(hint,buttons[i].rect,mouse_x,450);
         break;
     }

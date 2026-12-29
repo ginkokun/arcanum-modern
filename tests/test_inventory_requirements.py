@@ -120,8 +120,19 @@ int main(void) {
     assert(r.count==2 && r.entries[0].minimum==90 && r.entries[1].minimum==40);
     count=0;mouse_y=38;
     draw_requirements(&r,(SDL_FRect){0,0,340,36});
-    assert(find("Herbology") && find("Electric") && find("90+")==MENU_IVORY.r && find("40+")==UI_RED.r);
-    assert(strstr(button_overflow_hint,"39 / 40"));
+    assert(find("Herbology") && find("Electric") && find("90 / 90+")==MENU_IVORY.r && find("39 / 40+")==UI_RED.r);
+    assert(strstr(button_overflow_hint,"39 / 40+"));
+    /* With no hover the two actual current / minimum values remain visible. */
+    count=0;mouse_y=-1;button_overflow_hint[0]=0;
+    draw_requirements(&r,(SDL_FRect){0,0,340,36});
+    assert(find("90 / 90+")==MENU_IVORY.r && find("39 / 40+")==UI_RED.r);
+    assert(!*button_overflow_hint);
+    /* A narrow detail card keeps the same numeric meaning but removes
+       separator spaces, leaving more room for the localized discipline. */
+    count=0;mouse_y=38;
+    draw_requirements(&r,(SDL_FRect){0,0,145,36});
+    assert(find("90/90+")==MENU_IVORY.r && find("39/40+")==UI_RED.r);
+    assert(strstr(button_overflow_hint,"39 / 40+"));
     owned=12;
     r=modern_written_requirements(2,1);
     assert(r.entries[0].minimum==70);

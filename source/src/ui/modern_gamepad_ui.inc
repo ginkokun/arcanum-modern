@@ -96,9 +96,9 @@ static void draw_pad_options(float x,float y,float w)
     const char* connected=gamepad.device?SDL_GetGamepadName(gamepad.device):tr("Aucune manette connectée","No controller connected");
     button_label(0,connected,(SDL_FRect){x,y+187,w,36},false,MUTED);
     if(!pad_options_page) {
-        const char* labels[]={tr("Déplacement / navigation","Movement / navigation"),tr("Curseur / sélection radiale","Pointer / radial selection"),
-            tr("Valider / interagir","Confirm / interact"),menu_text(54),key_label(KB_INVENTORY),key_label(KB_COMBAT),
-            tr("Raccourcis / barre Alt","Quick slots / Alt bar"),tr("Roue des menus (maintenir)","Menu wheel (hold)"),tr("Menu / journal","Menu / journal"),tr("Dézoomer / zoomer","Zoom out / in")};
+        const char* labels[] = { tr("Déplacement / navigation", "Movement / navigation"), tr("Curseur / sélection radiale", "Pointer / radial selection"),
+            tr("Valider / interagir", "Confirm / interact"), menu_text(54), key_label(KB_INVENTORY), key_label(KB_COMBAT),
+            tr("Raccourcis", "Quick slots"), tr("Roue des menus (maintenir)", "Menu wheel (hold)"), tr("Menu / journal", "Menu / journal"), tr("Dézoomer / zoomer", "Zoom out / in") };
         const char* values[]={"[LS] / [D-pad]","[RS]","[A]","[B]","[X]","[Y]",
             "LB / LB + LT","RB","Start / View","LT / RT"};
         for(int i=0;i<10;i++) {

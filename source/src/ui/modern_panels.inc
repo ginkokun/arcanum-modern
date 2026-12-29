@@ -508,10 +508,15 @@ static void draw_requirements(const ModernRequirements* requirements,SDL_FRect r
     for(int i=0;i<requirements->count;i++) {
         const ModernExpertise* entry=&requirements->entries[i];
         const char* name=game_text(tech_discipline_name_get(entry->discipline));
-        char minimum[24];snprintf(minimum,sizeof(minimum),"%d+",entry->minimum);
-        inventory_value(row,name,minimum,entry->current>=entry->minimum?MENU_IVORY:UI_RED);
+        // The current expertise used to be available only on mouse hover.
+        // Show it on the row itself, including when using the controller.
+        char value[48];
+        snprintf(value, sizeof(value), "%d / %d+", entry->current, entry->minimum);
+        if (button_text_bounds(0, name).w + button_text_bounds(0, value).w + 12 > row.w)
+            snprintf(value, sizeof(value), "%d/%d+", entry->current, entry->minimum);
+        inventory_value(row, name, value, entry->current >= entry->minimum ? MENU_IVORY : UI_RED);
         if(inside(row,mouse_x,mouse_y))
-            snprintf(button_overflow_hint,sizeof(button_overflow_hint),"%s  %d / %d",name,entry->current,entry->minimum);
+            snprintf(button_overflow_hint, sizeof(button_overflow_hint), "%s  %d / %d+", name, entry->current, entry->minimum);
         row.y+=row.h;
     }
 }
