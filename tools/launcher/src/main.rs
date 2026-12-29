@@ -70,13 +70,17 @@ const TARGET: &str = if cfg!(windows) {
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let command = args.first().and_then(|arg| arg.to_str()).unwrap_or_default();
-    if ["--install-to", "--install", "--find-game"].contains(&command) {
+    if ["--install-to", "--install", "--find-game", "--uninstall"].contains(&command) {
         let result = match (command, &args[1..]) {
             ("--install-to", [folder]) => platform::install_to(Path::new(folder)),
             ("--install", []) => platform::install_found(),
             ("--find-game", []) => platform::print_found(),
+            ("--uninstall", [folder]) => platform::uninstall(Path::new(folder), None),
+            ("--uninstall", [folder, hd]) if hd == "--keep-hd" || hd == "--remove-hd" => {
+                platform::uninstall(Path::new(folder), Some(hd == "--remove-hd"))
+            }
             _ => Err(anyhow::anyhow!(
-                "usage: renaissance-launcher --install-to <game folder> | --install | --find-game"
+                "usage: renaissance-launcher --install-to <game folder> | --install | --find-game | --uninstall <game folder> [--keep-hd | --remove-hd]"
             )),
         };
         if let Err(error) = result {

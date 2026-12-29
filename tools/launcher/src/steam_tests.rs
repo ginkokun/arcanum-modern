@@ -289,3 +289,23 @@ fn only_a_whole_list_is_read() {
     let twice = parse("\"a\" \"1\" \"A\" \"2\"").unwrap();
     assert!(text(&twice, "a").is_err());
 }
+
+#[test]
+fn a_steam_that_another_one_lists_is_read_as_well() {
+    // The first list names the folder of the second Steam as a library.
+    let home = Home::new();
+    let flatpak = ".var/app/com.valvesoftware.Steam/.local/share/Steam";
+    let game = home.game("card");
+    fs::create_dir_all(home.at(flatpak)).unwrap();
+    home.libraries(STEAM, &[&home.at(STEAM), &home.at(flatpak)]);
+    home.libraries(flatpak, &[&home.at(flatpak), &home.at("card")]);
+    assert_eq!(home.find(), Search { games: vec![game], notes: vec![] });
+}
+
+#[test]
+fn the_named_folder_can_be_copied_into_a_shell() {
+    let game = PathBuf::from("/a card/$(x) it's `y`");
+    let found = Search { games: vec![game], notes: vec!["a note".into()] };
+    let error = found.only().unwrap_err().to_string();
+    assert!(error.ends_with(r"--install-to '/a card/$(x) it'\''s `y`'"), "{error}");
+}

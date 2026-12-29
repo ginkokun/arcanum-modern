@@ -72,6 +72,18 @@ pub fn print_found() -> Result<()> {
 }
 
 pub fn install_to(path: &Path) -> Result<()> {
+    let (source, root) = package_and_game(path)?;
+    crate::install::first_install::run(&root, &source)
+}
+
+/// Without a choice about the HD files this only shows what would go.
+pub fn uninstall(path: &Path, remove_hd: Option<bool>) -> Result<()> {
+    let (source, root) = package_and_game(path)?;
+    crate::install::first_install::uninstall::run(&root, &source, remove_hd)
+}
+
+/// The package that this launcher belongs to, and the named folder.
+fn package_and_game(path: &Path) -> Result<(PathBuf, PathBuf)> {
     let exe = env::current_exe()?.canonicalize()?;
     let source = exe.parent().context("missing launcher directory")?;
     let root = path.canonicalize().context("game folder does not exist")?;
@@ -83,7 +95,7 @@ pub fn install_to(path: &Path) -> Result<()> {
     } else {
         source
     };
-    crate::install::first_install::run(&root, source.as_ref())
+    Ok((AsRef::<Path>::as_ref(&source).to_owned(), root))
 }
 
 #[cfg(windows)]

@@ -1777,6 +1777,18 @@ impl Store {
         Ok(size)
     }
 
+    /// A set, a part, or both of this name.
+    pub(crate) fn bytes_in_store(&self, name: &str) -> u64 {
+        [HD_STORE, PARTS].iter().map(|place| tree_bytes(&self.root.join(place).join(name))).sum()
+    }
+
+    /// Transfer files of ours, and what an interrupted step has set aside.
+    pub(crate) fn received_bytes(&self) -> u64 {
+        let size = |name: String| self.state.join(name).symlink_metadata().map_or(0, |m| if m.is_file() { m.len() } else { 0 });
+        let files: u64 = self.started().into_iter().map(|sha| size(format!("{sha}.part")) + size(sha)).sum();
+        files + tree_bytes(&self.state.join(UNPACKING))
+    }
+
     pub(crate) fn part_take_away(&self, id: &str) -> Result<u64> {
         self.take_away(PARTS, id)
     }

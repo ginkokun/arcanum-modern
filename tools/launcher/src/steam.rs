@@ -46,8 +46,8 @@ impl Search {
         match self.games.as_slice() {
             [game] if self.notes.is_empty() => Ok(game),
             [game] => bail!(
-                "Steam may have another Arcanum. To use this one: --install-to \"{}\"",
-                game.display()
+                "Steam may have another Arcanum. To use this one: --install-to {}",
+                quoted_folder(game)
             ),
             [] => bail!("Arcanum was not found in Steam. Name its folder: --install-to <game folder>"),
             games => {
@@ -65,6 +65,8 @@ impl Search {
 pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
     let mut found = Search::default();
     let mut libraries: Vec<PathBuf> = Vec::new();
+    // Another Steam may have listed a root before its own list is read.
+    let mut roots: Vec<PathBuf> = Vec::new();
     // Libraries that have the game according to Steam.
     let mut promised = Vec::new();
     let own = data_home.map(|data| data.join("Steam"));
@@ -73,11 +75,14 @@ pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
         let Ok(root) = root.canonicalize() else {
             continue;
         };
-        if libraries.contains(&root) {
+        if roots.contains(&root) {
             continue;
         }
         let list = root.join("steamapps/libraryfolders.vdf");
-        libraries.push(root);
+        if !libraries.contains(&root) {
+            libraries.push(root.clone());
+        }
+        roots.push(root);
         match read_list(&list).and_then(|list| list.map_or(Ok(vec![]), |list| folders(&list, &mut found.notes))) {
             Ok(folders) => {
                 for (folder, has_game) in folders {
@@ -116,6 +121,11 @@ pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
         }
     }
     found
+}
+
+/// One word for a shell, whatever is in the name.
+fn quoted_folder(folder: &Path) -> String {
+    format!("'{}'", folder.display().to_string().replace('\'', r"'\''"))
 }
 
 fn away(library: &Path) -> String {

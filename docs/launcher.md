@@ -38,6 +38,31 @@ nothing and asks for `--install-to`. The same if there may be another copy, for
 example on a card that is not connected; the reasons go to stderr. The exit code is 0 for
 success, for `--find-game` when there is at least one folder, and 1 otherwise.
 
+## Removal from the command line
+
+`renaissance-launcher --uninstall <game folder>` shows how much space the program
+and the downloaded HD files take. It removes nothing until one of these is added:
+
+| Choice | Effect |
+|---|---|
+| `--keep-hd` | Removes the program. The HD files stay for a later installation. |
+| `--remove-hd` | Removes the HD files that the HD helper installed, then the program. |
+
+Close the game and the launcher first. The launcher in the game folder can remove itself.
+On Windows, use the list of installed apps after an installation by the setup, or a
+launcher in an unpacked package outside the game folder after one from the ZIP. The setup's
+uninstaller offers no choice yet: it keeps the HD files.
+
+Only files listed in `ArcanumModern/manifest.json` with an unchanged checksum are removed.
+Changed files, links, the original game, saves, settings, logs, generated maps, language
+packs and UAP files stay, and so do small notes of the HD helper. If the HD files cannot all be
+removed, the program stays, too. The manifest is the last file to go: after an
+interruption, the same command goes on. If the launcher itself is already gone, use one from an unpacked
+package. The exit code is 0 for success and 1 otherwise.
+
+Renaissance does not change Steam's launch options. A player who made Steam start it
+has to clear them, or **Play** finds no program.
+
 ## UAP and Hotfix preparation
 
 Before starting the game, the launcher checks for an optional UAP 2.0.2 Base +

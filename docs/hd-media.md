@@ -209,6 +209,10 @@ If its source becomes unavailable, an already agreed install returns exit 5
 and keeps consent and tracked partials. Checksum failure and a movie size
 removed from a new movie list keep their existing meanings.
 
+For textures, `status` reports `removable`: about the bytes that `remove` would free.
+It is `null` when the record of installed parts is damaged, and absent when there is nothing.
+The other components report it for each preset.
+
 ## Sources and the file list
 
 Each component has a separate immutable, versioned base and its own format-1
