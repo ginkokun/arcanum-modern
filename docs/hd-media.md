@@ -336,6 +336,25 @@ runs. No release does this:
 HD_MEDIA_STAGE_TRUST=/absolute/stage.json cargo build --locked --release -p hd-media-helper --features stage
 ```
 
+`tools/hd-trial.py` does this for a whole game. `--from lab` downloads from Lab-01
+through an SSH tunnel, `--from r2` from the production service over HTTPS. The trust
+file names the source and must fit that choice. The game folder is only read: the
+trial runs in a new copy of the same size, without earlier HD downloads and without
+the setting that can point at the real saves folder. Players have no such choice.
+`play` starts the game itself, not the launcher, which could install a public release
+over the trial; a command of your own after `--` has to stay in the foreground as well.
+Downloaded textures show from the next start of the copy, in builds that support them.
+
+What the launcher sets is missing in a trial: a language pack needs `ARCANUM_UI_LANGUAGE`
+and `ARCANUM_GAME_ENCODING` by hand, or its text looks wrong; the window size is the
+game's own; and on Linux `SDL_RENDER_DRIVER=vulkan` gives the renderer players get.
+
+```sh
+python3 tools/hd-trial.py build --from lab --trust lab.json --output /private/helper
+python3 tools/hd-trial.py prepare --from lab --trust lab.json --helper /private/helper --game /path/to/game --copy /path/to/trial
+python3 tools/hd-trial.py play --copy /path/to/trial --host lab-01
+```
+
 A source with `"access": "session"` is the project's delivery service. Its base
 ends in the version, `https://example.org/v1/packs/VERSION/`. The helper asks
 `session` once with an empty `POST`, then gets the list as `parts/manifest.json`
