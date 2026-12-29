@@ -46,16 +46,17 @@ static void text_draw(int font,const char* text,float x,float y,SDL_Color color)
 }
 '''
 code += '\n' + function('text_measure') + '\n' + function('text_paragraph')
-code += '\n' + re.search(r'^enum\s*\{\s*OPTIONS_GAME_HELP_FOOTER\b[^{}]*\};', source, re.M).group()
+code += '\n' + re.search(r'^enum\s*\{\s*OPTIONS_BACK_WIDTH[^}]*\};', source, re.M).group()
 code += r"""
-static int text_scale;
+static int text_scale, options_tab;
+static bool key_gamepad;
 static float text_size(void) {return 20*text_scale/100.f;}
 static const SDL_Color MUTED = {1,2,3,255};
 """
-for name in ('options_game_frame_height', 'draw_autopick_help'):
+for name in ('option_label_width', 'draw_autopick_help'):
     code += '\n' + function(name)
 menu = function('draw_menu')
-assert 'frame_h = options_game_frame_height(h, y, canvas_h);' in menu
+assert 'h = options ? 830 : 660;' in menu and 'float frame_h = h;' in menu
 assert 'frame((SDL_FRect){x,y,w,frame_h});' in menu
 assert 'draw_autopick_help(help, ox, row, ow, y + frame_h);' in menu
 
@@ -89,9 +90,11 @@ static void autopick_help(const char* help, float width)
     const float x=215, panel_top=35;
     /* All eight Game options, two AI settings, cap/rate, two save
      * settings, Companions heading, then the unlimited followers row. */
-    const float row=panel_top+175+(8+4+2+1)*33+40;
-    const float bottom=panel_top+options_game_frame_height(830,panel_top,900);
+    const float row=panel_top+OPTIONS_GAME_FIRST_ROW+(8+4+2+1)*OPTIONS_GAME_ROW_STEP+OPTIONS_COMPANIONS_GAP;
+    const float bottom=panel_top+830;
     assert(bottom<=900-8);
+    assert(OPTIONS_GAME_HEADING-4>=83+44 && OPTIONS_GAME_FIRST_ROW>=OPTIONS_GAME_HEADING+31);
+    assert(OPTIONS_GAME_ROW_STEP>=32 && OPTIONS_COMPANIONS_GAP>=36);
     const float back_x_end=x+OPTIONS_BACK_WIDTH;
     float help_right=x+width;
 
@@ -102,7 +105,9 @@ static void autopick_help(const char* help, float width)
     for(int i=0;i<trace.count;i++) {
         const Paint* word_line=&trace.row[i];
         assert(word_line->x>back_x_end);
-        assert(word_line->y>row+32 && word_line->y+text_size()<=bottom-8);
+        if(i==0)assert(word_line->x>=x+option_label_width(width)+137);
+        else if(word_line->x<x+option_label_width(width)+137)assert(word_line->y>=row+32);
+        assert(word_line->y>=row && word_line->y+text_size()<=bottom-8);
         assert(word_line->x+text_measure(0,word_line->line)<=help_right+.01f);
         assert(strlen(painted)+strlen(word_line->line)+2<sizeof(painted));
         if(i)strcat(painted," ");
