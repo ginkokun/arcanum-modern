@@ -12,6 +12,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -290,7 +291,7 @@ fn report(store: &Store, answer: &Answer, json: bool) -> Result<String> {
             "set_sha256": offer.entry.set_sha256, "bytes": bytes, "files": starter_files + rest_files,
             "starter": {"bytes": starter_bytes, "files": starter_files}, "rest": {"bytes": rest_bytes, "files": rest_files},
             "received": received, "free": free, "missing": (bytes - received).saturating_sub(free), "install_space": "unknown",
-            "installed": installed, "usable": set::check(&offer.set).is_ok()});
+            "wanted": !store.wanted().is_empty(), "installed": installed, "usable": set::check(&offer.set).is_ok()});
     }
     // What the game opens at its next start, whatever is offered now.
     if let Some(active) = store.pointer().unwrap_or_default().first() {
@@ -353,6 +354,7 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
             return Ok(UNAVAILABLE);
         }
     };
+    let parts = with_items(&offer, parts)?;
     store.prepare()?;
     store.check_drive()?;
     store.want(&["textures"])?;
@@ -417,11 +419,12 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// In this order. A part that was published with an error does not hold up
+    /// These of all parts, in this order. A part that was published with an error does not hold up
     /// the others; the first such error is returned at the end.
-    fn parts(&mut self, parts: &[(&Item, Described)], reserve: bool) -> Result<()> {
+    fn parts(&mut self, parts: &[(&Item, Described)], range: Range<usize>, reserve: bool) -> Result<()> {
         let mut fault = None;
-        for (n, (item, part)) in parts.iter().enumerate() {
+        for n in range {
+            let (item, part) = &parts[n];
             if reserve { self.leaves_reserve(&parts[n..])?; }
             match self.part(item, part) {
                 Err(e) if matches!(e.downcast_ref(), Some(Fault::Release { .. })) => {
@@ -435,20 +438,31 @@ impl Work<'_> {
     }
 }
 
+/// Each part of the set with its transfer file, the beginning first. The list
+/// and the set must agree on the sizes before anything is downloaded.
+fn with_items(offer: &Offer, parts: Vec<Described>) -> Result<Vec<(&Item, Described)>> {
+    let mut described: BTreeMap<_, _> = parts.into_iter().map(|p| (p.id.clone(), p)).collect();
+    offer.ordered_parts().into_iter().map(|item| {
+        let part = described.remove(&item.name).context("a part without a description")?;
+        ensure!(item.bytes == part.transfer_bytes(), Fault::Release { part: part.id, why: "another size in the list than in the set".into() });
+        Ok((item, part))
+    }).collect()
+}
+
 /// The beginning of the game, then the switch to the set, then the rest. A set
 /// that is active and complete stays until all of the new one is there: a
 /// switch in between would take HD away from places that have it.
-fn install(store: &Store, offer: &Offer, parts: Vec<Described>) -> Result<()> {
+fn install(store: &Store, offer: &Offer, parts: Vec<(&Item, Described)>) -> Result<()> {
     let sha = &offer.entry.set_sha256;
-    let mut described: BTreeMap<_, _> = parts.into_iter().map(|p| (p.id.clone(), p)).collect();
-    let parts = offer.ordered_parts().into_iter()
-        .map(|item| Ok((item, described.remove(&item.name).context("a part without a description")?)))
-        .collect::<Result<Vec<_>>>()?;
-    let (first, rest) = parts.split_at(offer.starters.len());
+    let first = offer.starters.len();
 
-    // Of an earlier offer.
-    let listed: BTreeSet<_> = offer.list.files.iter().map(|i| i.sha256.as_str()).collect();
-    store.texture_drop(|sha| !listed.contains(sha))?;
+    // What a stop or an earlier offer has left would count against the space.
+    store.part_clear()?;
+    let mut useful = BTreeSet::new();
+    for (item, part) in &parts {
+        if !store.part_present(&part.id)? { useful.insert(item.sha256.as_str()); }
+    }
+    store.texture_drop(|sha| !useful.contains(sha))?;
 
     let pointer = store.pointer()?;
     let keep = match pointer.first() {
@@ -468,10 +482,10 @@ fn install(store: &Store, offer: &Offer, parts: Vec<Described>) -> Result<()> {
     let mut work = Work { store, offer, done: 0, total: parts.iter().map(|(i, _)| i.bytes).sum() };
     // Without a set nobody plays in HD yet, and the player waits for this part.
     let waiting = pointer.is_empty();
-    if waiting { fits(work.space(first)?, store.free()?)?; }
-    work.parts(first, !waiting)?;
+    if waiting { fits(work.space(&parts[..first])?, store.free()?)?; }
+    work.parts(&parts, 0..first, !waiting)?;
     if !keep { set::activate(store, sha, &offer.set)?; }
-    work.parts(rest, true)?;
+    work.parts(&parts, first..parts.len(), true)?;
     set::activate(store, sha, &offer.set)
 }
 

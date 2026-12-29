@@ -1,7 +1,7 @@
 //! The HD set that the game opens at its start: the check of its index, and
 //! the switch to it. The game's side is hd_set.c and hd_store.c.
 use crate::manifest::digest;
-use crate::part::{path, Described, Node, MANIFEST};
+use crate::part::{image_rows, path, Described, Node, MANIFEST};
 use crate::store::Store;
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeSet;
@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 /// HD_SET_READER_LEVEL of the game this helper is shipped with.
 const READER_LEVEL: u64 = 1;
 
-/// Every rule of hd_set_parse, so that the pointer never names a set that the
+/// The rules of hd_set_parse, and some limits below its own (depth, size of a
+/// real number), so that the pointer never names a set that the
 /// game refuses.
 fn readable(set: &[u8]) -> Result<()> {
     let doc: Node = serde_json::from_slice(set)?;
@@ -55,8 +56,11 @@ fn starters(set: &[u8]) -> Result<Vec<String>> {
     Ok(starters.map(|p| p.get("id").text().to_owned()).collect())
 }
 
-/// The game could show all of this set now.
+/// The game could show all of this set, or older pack, now.
 pub fn complete(store: &Store, sha: &str) -> Result<bool> {
+    if let Some(manifest) = store.older_pack(sha)? {
+        return Ok(manifest.len() as u64 <= MANIFEST && image_rows(&manifest).is_ok());
+    }
     let Some(set) = store.set_read(sha)? else { return Ok(false) };
     for part in check(&set)? {
         if !store.part_present(&part.id)? {
@@ -83,7 +87,11 @@ pub fn activate(store: &Store, sha: &str, set: &[u8]) -> Result<()> {
     let mut names = vec![sha.to_owned()];
     match pointer.first() {
         Some(active) if active == sha => return Ok(()),
-        active => names.extend(active.cloned()),
+        // A set with holes does not push out a complete one.
+        _ => {
+            let whole = |s: &&String| *s != sha && complete(store, s).unwrap_or(false);
+            names.extend(pointer.iter().find(whole).or(pointer.first()).cloned());
+        }
     }
     store.pointer_write(&names)?;
     store.log(format!("active set {sha}"));
@@ -95,9 +103,15 @@ pub fn rollback(store: &Store) -> Result<String> {
     let mut names = store.pointer()?;
     ensure!(names.len() == 2, "there is no earlier HD set");
     names.reverse();
-    let set = store.set_read(&names[0])?.context("the earlier HD set is gone")?;
-    check(&set).context("the earlier HD set")?;
-    starters_present(store, &set)?;
+    if store.older_pack(&names[0])?.is_some() {
+        ensure!(complete(store, &names[0])?, "the earlier HD pack is damaged");
+    } else {
+        let set = store.set_read(&names[0])?.context("the earlier HD set is gone")?;
+        check(&set).context("the earlier HD set")?;
+        starters_present(store, &set)?;
+    }
+    // Fails before the agreement is given up.
+    store.check_drive()?;
     // Before the switch, so that no later start goes forward by itself.
     store.want(&[])?;
     store.pointer_write(&names)?;
@@ -121,7 +135,9 @@ mod tests {
             let (old, new) = (case["old"].as_str().unwrap(), case["new"].as_str().unwrap());
             assert!(base.contains(old), "{}", case["name"]);
             let result = readable(base.replacen(old, new, 1).as_bytes());
-            assert_eq!(result.is_ok(), case["game"].as_bool().unwrap(), "{}: {result:?}", case["name"]);
+            let expected = case.get("helper").unwrap_or(&case["game"]);
+            assert_eq!(result.is_ok(), expected.as_bool().unwrap(), "{}: {result:?}", case["name"]);
+            assert!(case["game"] == true || result.is_err());
         }
     }
 

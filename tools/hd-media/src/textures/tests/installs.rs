@@ -362,6 +362,179 @@ fn a_damaged_pointer_is_replaced() {
     }
 }
 
+fn with_free(w: &World, trust: &Trust, free: u64) -> std::result::Result<u8, u64> {
+    let args = Args::parse(["install", "--game", w.game.to_str().unwrap(), "--component", "textures", "--preset", "textures"]
+        .into_iter().map(String::from)).unwrap().unwrap();
+    let mut store = w.store();
+    store.assume_free = Some(free);
+    run(&args, &store, trust).map_err(|e| match e.downcast_ref() {
+        Some(Stop::NoSpace { missing }) => *missing,
+        _ => panic!("{e:#}"),
+    })
+}
+
+#[test]
+fn what_a_stop_left_does_not_use_up_the_space() {
+    for step in 0..40 {
+        let (_, w, trust) = world();
+        STOP_AFTER.set(Some(step));
+        let result = catch_unwind(AssertUnwindSafe(|| w.exec("install", INSTALL, &trust)));
+        STOP_AFTER.set(None);
+        assert!(result.is_err());
+        // Too little for anything, so only the cleaning happens.
+        let ready: Vec<_> = tree(&w.hd().join("parts")).into_keys().filter_map(|n| n.split('/').next().map(String::from)).collect();
+        assert!(with_free(&w, &trust, 0).is_err(), "{step}");
+        assert!(!w.state().join("unpacking").exists(), "{step}");
+        for item in builder_fixture().list.files.iter().filter(|i| ready.contains(&i.name)) {
+            assert!(!w.state().join(&item.sha256).exists(), "{step}");
+        }
+    }
+    for command in ["cancel", "remove"] {
+        let (_, w, trust) = world();
+        fs::create_dir_all(w.state().join("unpacking/images")).unwrap();
+        assert_eq!(w.exec(command, INSTALL, &trust), 0);
+        assert!(!w.state().join("unpacking").exists(), "{command}");
+    }
+}
+
+#[test]
+fn an_update_leaves_the_reserve_and_names_all_that_is_missing() {
+    let (f, w, trust) = world();
+    w.offer(&f, 1, &[(0, true)], "one");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    w.offer(&f, 2, &[(1, false), (2, true)], "two");
+    let all = 610 + 11305 + (2 + 33) * 4096 + f.transfers[1].len() as u64 + (2 << 30);
+    let free = (2 << 30) - 1;
+    w.asked();
+    assert_eq!(with_free(&w, &trust, free), Err(all - free));
+    assert!(w.asked().is_empty());
+    assert_eq!(with_free(&w, &trust, all), Ok(0));
+}
+
+#[test]
+fn sizes_that_do_not_agree_are_an_error_of_the_release() {
+    let (f, w, trust) = world();
+    let mut set: Value = serde_json::from_slice(&f.set).unwrap();
+    for part in set["parts"].as_array_mut().unwrap() {
+        part["files"] = json!(u32::MAX);
+        part["bytes"] = json!(u64::from(u32::MAX - 1) * (17 << 20));
+    }
+    serve_set(&w, &serde_json::to_vec(&set).unwrap(), f.list.clone());
+    assert_eq!(w.exec("install", INSTALL, &trust), crate::FAILED);
+    assert!(w.asked().is_empty() && !w.hd().exists() && w.store().wanted().is_empty());
+}
+
+#[test]
+fn a_part_published_with_an_error_does_not_hold_up_the_others() {
+    let (f, w, trust) = world();
+    let mut wrong = f.transfers[0].clone();
+    *wrong.last_mut().unwrap() ^= 1;
+    publish_wrong(&w, &f, 0, &wrong);
+    assert_eq!(w.exec("install", INSTALL, &trust), crate::FAILED);
+    assert!(w.active().is_empty() && w.there(&f.list.files[2].name) && !w.there(&f.list.files[1].name));
+}
+
+#[test]
+fn a_rollback_gives_up_the_agreement_first_but_only_if_it_can_work() {
+    let prepared = || {
+        let (f, w, trust) = world();
+        for (revision, part) in [(1, 0), (2, 2)] {
+            w.offer(&f, revision, &[(part, true)], "");
+            assert_eq!(w.exec("install", INSTALL, &trust), 0);
+        }
+        w.store().want(&["textures"]).unwrap();
+        (w, trust)
+    };
+    let (w, trust) = prepared();
+    let before = w.active();
+    crate::store::FAIL_CHECK_FILE.set(Some((0, false)));
+    assert_ne!(w.exec("rollback", &[], &trust), 0);
+    crate::store::FAIL_CHECK_FILE.set(None);
+    assert_eq!((w.active(), w.store().wanted()), (before.clone(), vec!["textures"]));
+    // Never an agreement that would go forward again.
+    for step in 0.. {
+        let (w, trust) = prepared();
+        STOP_AFTER.set(Some(step));
+        let result = catch_unwind(AssertUnwindSafe(|| w.exec("rollback", &[], &trust)));
+        STOP_AFTER.set(None);
+        assert!(w.active() == before || w.store().wanted().is_empty(), "{step}");
+        if result.is_ok() { break; }
+    }
+}
+
+#[test]
+fn a_rollback_to_a_set_for_another_game_is_refused() {
+    let (f, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let mut set: Value = serde_json::from_slice(&f.set).unwrap();
+    set["engine"] = json!({"min": 2, "below": 3});
+    let set = serde_json::to_vec(&set).unwrap();
+    fs::create_dir(w.hd().join(hash(&set))).unwrap();
+    fs::write(w.hd().join(hash(&set)).join("set.json"), &set).unwrap();
+    let pointer = format!("[\"{}\",\"{}\"]", hash(&f.set), hash(&set));
+    fs::write(w.hd().join("active"), &pointer).unwrap();
+    assert_eq!(w.exec("rollback", &[], &trust), crate::FAILED);
+    assert_eq!(fs::read_to_string(w.hd().join("active")).unwrap(), pointer);
+}
+
+#[test]
+fn a_rollback_to_an_older_pack_works() {
+    let (f, w, trust) = world();
+    let older = "e".repeat(64);
+    fs::create_dir_all(w.hd().join(&older)).unwrap();
+    let manifest = w.hd().join(&older).join("manifest.json");
+    fs::write(&manifest, &f.transfers[0][8..8 + 522]).unwrap();
+    fs::write(w.hd().join("active"), format!("[\"{older}\"]")).unwrap();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!(w.exec("rollback", &[], &trust), 0);
+    assert_eq!(w.active(), [older.clone(), hash(&f.set)]);
+    assert_eq!(w.exec("rollback", &[], &trust), 0);
+    fs::write(&manifest, b"{}").unwrap();
+    assert_eq!(w.exec("rollback", &[], &trust), crate::FAILED);
+    assert_eq!(w.active(), [hash(&f.set), older]);
+}
+
+#[test]
+fn a_set_with_holes_does_not_push_out_a_complete_one() {
+    let (f, w, trust) = world();
+    let first = w.offer(&f, 1, &[(0, true)], "one");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let second = w.offer(&f, 2, &[(0, true), (1, false)], "two");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!(w.active(), [second, first.clone()]);
+    fs::remove_dir_all(w.hd().join("parts").join(&f.list.files[1].name)).unwrap();
+    let third = w.offer(&f, 3, &[(2, true)], "three");
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!(w.active(), [third.clone(), first.clone()]);
+    // Back to that one: a set is never named twice.
+    fs::remove_dir_all(w.hd().join("parts").join(&f.list.files[2].name)).unwrap();
+    assert_eq!(w.offer(&f, 4, &[(0, true)], "one"), first);
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    assert_eq!(w.active(), [first, third]);
+}
+
+#[test]
+fn the_disk_has_the_index_and_the_pointer_before_they_get_their_names() {
+    let (f, w, trust) = world();
+    assert_eq!(w.exec("install", INSTALL, &trust), 0);
+    let _ = fs::remove_file(w.hd().join("active"));
+    fs::remove_dir_all(w.hd().join(hash(&f.set))).unwrap();
+    // A step before the final move, and what has been flushed by then.
+    let store = w.store();
+    store.prepare().unwrap();
+    store.check_drive().unwrap();
+    let flushed_at = |step: usize, act: &dyn Fn()| {
+        let before = crate::store::FLUSHED.get();
+        STOP_AFTER.set(Some(step));
+        assert!(catch_unwind(AssertUnwindSafe(act)).is_err());
+        STOP_AFTER.set(None);
+        crate::store::FLUSHED.get() - before
+    };
+    // The folder, the file, then the publication.
+    assert_eq!(flushed_at(2, &|| store.set_publish(&hash(&f.set), &f.set).unwrap()), 1);
+    assert_eq!(flushed_at(0, &|| store.pointer_write(&[hash(&f.set)]).unwrap()), 1);
+}
+
 /// Stops at every step of `command`, checks what the game would find, and
 /// lets the next run finish. The store then equals the undisturbed one.
 fn stopped_anywhere(prepare: impl Fn(&World, &Fixture), command: &str, flags: &[&str], next: (&str, &[&str])) {

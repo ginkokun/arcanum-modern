@@ -440,7 +440,9 @@ their shared lock and probe, and texture progress/logs do not overwrite theirs.
 
 ### What an install does
 
-1. The set is checked by all rules of the game's reader, `hd_set.c`. The good and
+1. The set is checked by the rules of the game's reader, `hd_set.c`, and refused in
+   a few more cases (nesting over 127 levels, real numbers from 9.2e18). The sizes
+   in it must agree with the list. The good and
    bad sets in `tools/hd-media/testdata/sets.json` are given to both readers, and a
    test compares the reader level with `hd_set.h`.
 2. Each part is downloaded, laid out in `modern-ui/hd-store/parts/PART_ID`, and its
@@ -451,11 +453,14 @@ their shared lock and probe, and texture progress/logs do not overwrite theirs.
    `[new, old]`. A running game notices nothing; the next start opens the new set.
 4. The rest follows. Places whose part is missing stay original.
 
-An active set that is complete stays until **all** of the new one is there. A
-switch after the beginning would take HD away from places that have it.
+An active set, or older pack, that is complete stays until **all** of the new one is there. A
+switch after the beginning would take HD away from places that have it. So a part
+of the new set that was published with an error keeps the old set until a corrected
+release. If the active set has holes and the one before it is complete, that one
+stays for `rollback`.
 
 Agreement is kept in `wanted` until everything is there. `install` without a preset
-then goes on, also after a stop at any step. `rollback` swaps the two sets of
+then goes on, also after a stop at any step; `wanted` in `status` tells. `rollback` swaps the two sets of
 `active`, clears the agreement, and uses only the disk. It refuses when the index
 or a part of the beginning of the earlier set is missing.
 

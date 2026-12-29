@@ -1643,6 +1643,18 @@ impl Store {
         Ok(Some(data))
     }
 
+    /// The manifest of a pack in the form before the sets.
+    pub(crate) fn older_pack(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let Some(folder) = self.open_checked(&format!("{HD_STORE}/{name}"))? else { return Ok(None) };
+        if folder.used("set.json")? {
+            return Ok(None);
+        }
+        let Some(file) = folder.read("manifest.json")? else { return Ok(None) };
+        let mut data = Vec::new();
+        file.take(SET_LIMIT + 1).read_to_end(&mut data)?;
+        Ok(Some(data))
+    }
+
     /// Puts the index of a set beside the parts. The game does not see it before
     /// the pointer names it.
     pub(crate) fn set_publish(&self, sha: &str, set: &[u8]) -> Result<()> {
@@ -1770,6 +1782,7 @@ impl Store {
 
     pub(crate) fn texture_cancel(&self, remove: bool) -> Result<()> {
         ensure!(self.component == Component::Textures, "not texture state");
+        self.part_clear()?;
         let Some(state) = self.open_checked(self.state_rel)? else { return Ok(()); };
         let mut keep = Vec::new();
         for sha in self.started() {

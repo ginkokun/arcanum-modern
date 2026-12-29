@@ -77,7 +77,12 @@ impl<'de> Deserialize<'de> for Node {
             fn visit_u64<E: serde::de::Error>(self, n: u64) -> Result<Node, E> {
                 i64::try_from(n).map(Node::Whole).map_err(E::custom)
             }
-            fn visit_f64<E>(self, n: f64) -> Result<Node, E> {
+            fn visit_f64<E: serde::de::Error>(self, n: f64) -> Result<Node, E> {
+                // The game refuses a longer integer, which arrives here as well.
+                // A real number of this size, which it takes, is of no use to us.
+                if n.abs() >= 9.2e18 {
+                    return Err(E::custom("a number too large"));
+                }
                 Ok(Node::Real(n))
             }
             fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Node, E> {
@@ -179,7 +184,7 @@ fn device(image: &str) -> bool {
 
 /// The rules of hd_manifest.c, and two of our own for the images. Returns the
 /// path and SHA-256 of each image in the order of the transfer file.
-fn image_rows(manifest: &[u8]) -> Result<Vec<(String, String)>> {
+pub fn image_rows(manifest: &[u8]) -> Result<Vec<(String, String)>> {
     let doc: Node = serde_json::from_slice(manifest)?;
     let id = doc.get("pack_id").text();
     let version: Vec<_> = doc.get("pack_version").text().split('.').collect();
@@ -243,6 +248,11 @@ pub struct Described {
 }
 
 impl Described {
+    /// The form of the transfer file: mark, manifest, table, images.
+    pub fn transfer_bytes(&self) -> u64 {
+        MARK.len() as u64 + 4 * (self.files - 1) + self.bytes
+    }
+
     /// Of a set whose bytes are verified. Sets without `files` and `bytes` were never published.
     pub fn all(set: &[u8]) -> Result<Vec<Self>> {
         let read = || -> Result<Vec<Self>> {
