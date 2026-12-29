@@ -591,7 +591,11 @@ mod tests {
             json!({"release":RELEASE,"list_sha256":hash(list),"set_sha256":hash(set),"sources":[{"base":format!("{}/v1/packs/{RELEASE}/",self.server),"access":"session"}]})
         }
         fn doc(&self) -> Value { json!({"format":1,"revision":1,"expires":EXPIRES,"textures":self.entry()}) }
-        fn store(&self) -> Store { let mut s=Store::for_component(&self.game, Component::Textures).unwrap(); s.retry=Duration::ZERO; s }
+        /// With room for the reserve also where the disk of the tests is small.
+        fn store(&self) -> Store {
+            let mut s=Store::for_component(&self.game, Component::Textures).unwrap();
+            s.retry=Duration::ZERO; s.assume_free=Some(4 * RESERVE); s
+        }
         fn exec(&self, command: &str, flags: &[&str], trust: &Trust) -> u8 {
             let args = [command,"--game",self.game.to_str().unwrap(),"--component","textures"].into_iter().chain(flags.iter().copied()).map(str::to_owned);
             let args = Args::parse(args).unwrap().unwrap();
