@@ -322,6 +322,37 @@ static SDL_FPoint tactical_point(int64_t loc)
     int64_t x,y;location_xy(loc,&x,&y);
     return (SDL_FPoint){(x+40)*canvas_w/hrp_iso_window_width_get(),(y+20)*canvas_h/hrp_iso_window_height_get()};
 }
+enum { TACTICAL_BOTTOM_CONTROL_HEIGHT=30, TACTICAL_BOTTOM_CONTROL_GAP=6 };
+
+static SDL_FRect tactical_inspection_content(SDL_FRect content)
+{
+    content.h-=TACTICAL_BOTTOM_CONTROL_HEIGHT+TACTICAL_BOTTOM_CONTROL_GAP;
+    return content;
+}
+
+static bool tactical_rect_overlap(SDL_FRect a,SDL_FRect b)
+{
+    return a.w>0 && a.h>0 && b.w>0 && b.h>0
+        && a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
+}
+
+/* Place the quote in the visible area above the bottom bar. The overflow
+ * inspection card is centred there too, so prefer a gap above its frame. */
+static SDL_FRect tactical_quote_position(SDL_FRect quote,SDL_FRect inspection)
+{
+    float right=fmaxf(12,canvas_w-quote.w-12);
+    float bottom=fmaxf(8,bottom_bar_rect(0,0,0,0).y-12-quote.h);
+    quote.x=fmaxf(12,fminf(right,quote.x));
+    quote.y=fmaxf(8,fminf(bottom,quote.y));
+    if(!tactical_rect_overlap(quote,inspection))return quote;
+    float above=inspection.y-quote.h-8;
+    if(above>=8)quote.y=above;
+    else if(inspection.y+inspection.h+8<=bottom)quote.y=inspection.y+inspection.h+8;
+    else if(inspection.x-quote.w-8>=12)quote.x=inspection.x-quote.w-8;
+    else if(inspection.x+inspection.w+8<=right)quote.x=inspection.x+inspection.w+8;
+    return quote;
+}
+
 static void draw_tactical_preview(void)
 {
     draw_portrait_target();
@@ -384,7 +415,7 @@ static void draw_tactical_preview(void)
     }
     float step=text_line_height();
     float height=step*(1+(int)(*health!=0)+(int)(*detail!=0))+12;
-    float width=fminf(900,fmaxf(text_measure(0,detail),fmaxf(text_measure(0,line),text_measure(0,health)))+42);
+    float width=fminf(canvas_w-24,fminf(900,fmaxf(text_measure(0,detail),fmaxf(text_measure(0,line),text_measure(0,health)))+42));
     float x=fminf(canvas_w-width-12,fmaxf(12,mouse_x-width/2)),y=fminf(bottom_bar_rect(0,0,0,0).y-12-height,mouse_y+36);
     if(p->target && obj_handle_is_valid(p->target) && pad_target_locked()) {
         x=(canvas_w-width)/2;
@@ -401,10 +432,16 @@ static void draw_tactical_preview(void)
         if(target.x*sx<x+width && (target.x+target.width)*sx>x && (target.y+target.height)*sy>y && target.y*sy<y+height)
             y=(target.y+target.height)*sy+8;
     }
-    /* Keep action cost/chance feedback clear of the character inspection card. */
-    if(world_hover_rect.h>0 && x<world_hover_rect.x+world_hover_rect.w && x+width>world_hover_rect.x
-        && y<world_hover_rect.y+world_hover_rect.h && y+height>world_hover_rect.y)
-        y=fmaxf(8,world_hover_rect.y-height-8);
+    /* The tactical HUD paints its overflow inspection card after the quote;
+     * world_hover_rect covers only the separate HUD-less inspection path. */
+    SDL_FRect inspection=world_hover_rect;
+    if(!hud_hidden && tactical_actor && obj_handle_is_valid(tactical_actor)) {
+        SDL_FRect overflow=bottom_hover_overflow(
+            tactical_inspection_content(bottom_bar_message_rect()),bottom_hover_detail());
+        if(overflow.h>0)inspection=overflow;
+    }
+    SDL_FRect quote=tactical_quote_position((SDL_FRect){x,y,width,height},inspection);
+    x=quote.x;y=quote.y;
     fill((SDL_FRect){x,y,width,height},(SDL_Color){16,12,9,225});outline((SDL_FRect){x,y,width,height},p->affordable?green:red);
     text_compact(line,x+10,y+6,width-20,false,p->affordable?GOLD:red);
     if(*detail)text_compact(detail,x+10,y+6+step,width-20,false,p->affordable?MUTED:red);
@@ -444,8 +481,8 @@ static SDL_FRect tactical_order_rect(int column)
 static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content)
 {
     /* Inspection occupies only the upper part: turn controls never disappear. */
-    float control_height=30,step=text_line_height();
-    SDL_FRect info=content;info.h-=control_height+6;
+    float control_height=TACTICAL_BOTTOM_CONTROL_HEIGHT,step=text_line_height();
+    SDL_FRect info=tactical_inspection_content(content);
     step=fminf(step,(info.h-12)/2);
     if(!draw_bottom_hover(info)) {
         tactical_portrait(actor,(SDL_FRect){info.x,info.y+2,42,55});

@@ -80,3 +80,137 @@ with tempfile.TemporaryDirectory(prefix='arcanum-combat-hover-') as directory:
     p=Path(directory);(p/'test.c').write_text(code)
     subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Werror',str(p/'test.c'),'-o',str(p/'test')],check=True)
     subprocess.run([str(p/'test')],check=True)
+
+
+# Compile the production layout blocks as well as passive inspection above.
+# The failing case at 1280x800 uses the 1440x900 logical canvas.
+bottom_source = (root/'source/src/ui/modern_bottom_bar.inc').read_text()
+combat_source = (root/'source/src/ui/modern_combat.inc').read_text()
+
+def layout_function(source, signature):
+    start = source.index(signature + '\n{')
+    return source[start:source.index('\n}', start)+2] + '\n'
+
+base_geometry = ''.join(layout_function(bottom_source, x) for x in (
+    'static SDL_FRect bottom_bar_rect(float x,float y,float w,float h)',
+    'static SDL_FRect bottom_bar_message_rect(void)',
+))
+# The same extracted harness compiles the baseline and the corrected source.
+bottom_helpers = ''
+if 'static const ModernDetails* bottom_hover_detail(void)' in bottom_source:
+    bottom_helpers = ''.join(layout_function(bottom_source,x) for x in (
+        'static const ModernDetails* bottom_hover_detail(void)',
+        'static SDL_FRect bottom_hover_overflow(SDL_FRect content,const ModernDetails* detail)',
+    ))
+bottom_start = bottom_source.index('static bool draw_bottom_hover(SDL_FRect content)\n{')
+bottom_end = bottom_source.index('    bool picture=',bottom_start)
+inspection = bottom_source[bottom_start:bottom_end] + '    (void)bar_height;(void)extra_height; return true;\n}\n'
+combat_helpers = ''
+if 'static SDL_FRect tactical_inspection_content(SDL_FRect content)' in combat_source:
+    enum_start = combat_source.index('enum { TACTICAL_BOTTOM_CONTROL_HEIGHT=')
+    combat_helpers = combat_source[enum_start:combat_source.index('\n',enum_start)] + '\n'
+    combat_helpers += ''.join(layout_function(combat_source,x) for x in (
+        'static SDL_FRect tactical_inspection_content(SDL_FRect content)',
+        'static bool tactical_rect_overlap(SDL_FRect a,SDL_FRect b)',
+        'static SDL_FRect tactical_quote_position(SDL_FRect quote,SDL_FRect inspection)',
+    ))
+combat_start = combat_source.index('    float step=text_line_height();',combat_source.index('static void draw_tactical_preview(void)'))
+combat_end = combat_source.index('    fill((SDL_FRect){x,y,width,height}',combat_start)
+quote = 'static SDL_FRect quote_geometry(const ModernCombatPreview* p){\n char detail[]="chance"; char line[]="AP"; char health[1]="";\n' + combat_source[combat_start:combat_end] + ' return (SDL_FRect){x,y,width,height};\n}\n'
+
+layout_code = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <math.h>
+typedef struct {float x,y,w,h;} SDL_FRect;
+typedef struct {int x,y,width,height;} TigRect;
+typedef struct {int bar_count,extra_count;} ModernDetails;
+typedef struct {int64_t target;} ModernCombatPreview;
+#define BOTTOM_BAR_WIDTH 980.0f
+#define BOTTOM_BAR_SOURCE_WIDTH 2080.0f
+#define BOTTOM_BAR_SOURCE_HEIGHT 436.0f
+static float canvas_w=1440,canvas_h=900,mouse_x,mouse_y,reading_scale=100,quote_text_width=378;
+static bool journal,hud_hidden,panel,over_hud,has_detail=true,locked;
+static int64_t portrait,tactical_actor=1;
+static struct {bool active;} gamepad;
+static ModernDetails detail;
+static SDL_FRect world_hover_rect,painted;
+static TigRect target_rect;
+static int native_panel(void){return panel;}
+static bool hud_region(float x,float y){(void)x;(void)y; return over_hud;}
+static int64_t modern_portrait_target(void){return portrait;}
+static const ModernDetails* modern_hover_details(void){return has_detail?&detail:NULL;}
+static float text_line_height(void){return 27*reading_scale/100;}
+static float text_measure(int font,const char* text){(void)font;return *text?quote_text_width:0;}
+static bool obj_handle_is_valid(int64_t obj){return obj!=0;}
+static bool pad_target_locked(void){return locked;}
+static void object_get_rect(int64_t target,int flags,TigRect* rect){(void)target;(void)flags;*rect=target_rect;}
+static int hrp_iso_window_width_get(void){return (int)canvas_w;}
+static int hrp_iso_window_height_get(void){return (int)canvas_h;}
+static void hud_panel(SDL_FRect r){painted=r;}
+''' + base_geometry + bottom_helpers + inspection + combat_helpers + quote + r'''
+static bool overlap(SDL_FRect a,SDL_FRect b){
+    return a.w>0 && a.h>0 && b.w>0 && b.h>0
+        && a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
+}
+static SDL_FRect run_case(void){
+    ModernCombatPreview preview={.target=2};
+    painted=(SDL_FRect){0};
+    SDL_FRect q=quote_geometry(&preview);
+    SDL_FRect content=bottom_bar_message_rect();content.h-=36;
+    if(!hud_hidden)draw_bottom_hover(content);
+    if(overlap(q,painted)){
+        fprintf(stderr,"quote/inspection overlap: quote %.2f %.2f %.2f %.2f panel %.2f %.2f %.2f %.2f\n",q.x,q.y,q.w,q.h,painted.x,painted.y,painted.w,painted.h);
+        assert(!overlap(q,painted));
+    }
+    assert(q.x>=8 && q.x+q.w<=canvas_w-8);
+    assert(q.y>=0 && q.y+q.h<=bottom_bar_rect(0,0,0,0).y-8.0f);
+    return q;
+}
+int main(void){
+    /* Gauge makes the inspection exceed the space above turn controls. The
+     * actual overflow frame covers most of the old bottom-clamped quote. */
+    mouse_x=720;mouse_y=630;detail=(ModernDetails){.bar_count=1};
+    target_rect=(TigRect){700,600,40,50};
+    run_case();assert(painted.h>0);
+    (void)tactical_actor;
+    int cases=1;
+    const float widths[]={900,1440,1600,2160};
+    const float scales[]={75,100,125,150};
+    for(size_t w=0;w<sizeof(widths)/sizeof(*widths);w++){
+        canvas_w=widths[w];
+        for(size_t s=0;s<sizeof(scales)/sizeof(*scales);s++){
+            reading_scale=scales[s];
+            for(int layout=0;layout<3;layout++){
+                locked=layout==1;portrait=layout==2?2:0;gamepad.active=locked;
+                for(int gauge=0;gauge<2;gauge++)for(int extra=0;extra<2;extra++){
+                    detail=(ModernDetails){.bar_count=gauge,.extra_count=extra};
+                    for(int horizontal=0;horizontal<3;horizontal++){
+                        mouse_x=horizontal==0?16:horizontal==1?canvas_w/2:canvas_w-16;
+                        for(int vertical=0;vertical<3;vertical++){
+                            mouse_y=vertical==0?20:vertical==1?350:bottom_bar_rect(0,0,0,0).y-4;
+                            target_rect=(TigRect){(int)mouse_x-20,(int)mouse_y-30,40,50};
+                            quote_text_width=vertical==0?378:vertical==1?600:950;
+                            run_case(); cases++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /* No hovered object or hidden HUD must not reserve a phantom panel. */
+    canvas_w=1440;reading_scale=100;locked=false;portrait=0;gamepad.active=false;mouse_x=720;mouse_y=630;quote_text_width=378;
+    has_detail=false;SDL_FRect no_detail=run_case();assert(painted.h==0);
+    has_detail=true;over_hud=true;SDL_FRect skipped=run_case();assert(painted.h==0&&skipped.y==no_detail.y&&skipped.x==no_detail.x);
+    portrait=2;run_case();assert(painted.h>0);portrait=0;over_hud=false;
+    has_detail=true;hud_hidden=true;SDL_FRect hidden=run_case();assert(painted.h==0&&hidden.y==no_detail.y&&hidden.x==no_detail.x);
+    printf("PASS: %d tactical quote/inspection layout cases, hidden HUD, HUD region and absent detail\n",cases+4);
+}
+'''
+with tempfile.TemporaryDirectory(prefix='arcanum-combat-overlay-') as directory:
+    p=Path(directory);(p/'layout.c').write_text(layout_code)
+    subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Werror',str(p/'layout.c'),'-lm','-o',str(p/'layout')],check=True)
+    subprocess.run([str(p/'layout')],check=True)

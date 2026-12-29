@@ -99,21 +99,37 @@ static void bottom_bar_vitals(int64_t vitals)
     bottom_bar_resource(critter_fatigue_current(vitals),critter_fatigue_max(vitals),true);
 }
 
+static const ModernDetails* bottom_hover_detail(void)
+{
+    if(journal || native_panel() || (hud_region(mouse_x,mouse_y) && !modern_portrait_target()))return NULL;
+    return modern_hover_details();
+}
+
+/* The attack quote is painted before the HUD. Use the same overflow frame
+ * for its placement and for the inspection card that is painted afterwards. */
+static SDL_FRect bottom_hover_overflow(SDL_FRect content,const ModernDetails* detail)
+{
+    if(!detail)return (SDL_FRect){0};
+    float line_height=fminf(text_line_height(),floorf(bottom_bar_message_rect().h/3));
+    float needed=2*line_height+(detail->bar_count?line_height:0)+(detail->extra_count?24:0);
+    if(needed<=content.h)return (SDL_FRect){0};
+    content.w=fminf(canvas_w-80,720);
+    content.x=(canvas_w-content.w)/2;
+    content.h=fmaxf(60,needed);
+    content.y=bottom_bar_rect(0,0,0,0).y-content.h-26;
+    return (SDL_FRect){content.x-12,content.y-10,content.w+24,content.h+20};
+}
+
 static bool draw_bottom_hover(SDL_FRect content)
 {
-    if(journal || native_panel() || (hud_region(mouse_x,mouse_y) && !modern_portrait_target()))return false;
-    const ModernDetails* detail=modern_hover_details();if(!detail)return false;
-    /* Keep room for two lines and any gauges. In combat the turn buttons
-     * occupy the lower part of the panel, so use the space above the HUD. */
+    const ModernDetails* detail=bottom_hover_detail();if(!detail)return false;
+    /* In combat the turn controls occupy the lower part of the panel. */
     float line_height=fminf(text_line_height(),floorf(bottom_bar_message_rect().h/3));
     float bar_height=detail->bar_count?line_height:0,extra_height=detail->extra_count?24:0;
-    float needed=2*line_height+bar_height+extra_height;
-    if(needed>content.h) {
-        content.w=fminf(canvas_w-80,720);
-        content.x=(canvas_w-content.w)/2;
-        content.h=fmaxf(60,needed);
-        content.y=bottom_bar_rect(0,0,0,0).y-content.h-26;
-        hud_panel((SDL_FRect){content.x-12,content.y-10,content.w+24,content.h+20});
+    SDL_FRect overflow=bottom_hover_overflow(content,detail);
+    if(overflow.h>0) {
+        hud_panel(overflow);
+        content=(SDL_FRect){overflow.x+12,overflow.y+10,overflow.w-24,overflow.h-20};
     }
     bool picture=detail->portrait>=0 || detail->icon>=0;
     if(detail->portrait>=0)draw_portrait(detail->portrait,(SDL_FRect){content.x,content.y+2,48,57});
