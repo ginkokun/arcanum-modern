@@ -32,9 +32,10 @@ A launcher in an unpacked package outside the game folder can install that packa
 
 The search reads the library lists of Steam (also from Flatpak and Snap) and the
 entry of the app 500810. It never writes to Steam's files. A copy counts only if Steam
-has finished installing it and `arcanum1.dat` is there. With no copy or more than
-one, `--install` changes nothing and asks for `--install-to`. Reasons for passing over
-a copy, such as a card that is not connected, go to stderr. The exit code is 0 for
+has finished installing it and `arcanum1.dat` is there: in `Arcanum`, inside the folder of
+the app, or in that folder itself. With no copy or more than one, `--install` changes
+nothing and asks for `--install-to`. The same if there may be another copy, for
+example on a card that is not connected; the reasons go to stderr. The exit code is 0 for
 success, for `--find-game` when there is at least one folder, and 1 otherwise.
 
 ## UAP and Hotfix preparation

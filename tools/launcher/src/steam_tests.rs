@@ -38,11 +38,13 @@ impl Home {
         );
     }
 
-    /// Returns the folder of the game.
+    /// The folders as in build 1301960. Returns the one of the game.
     fn game(&self, library: &str) -> PathBuf {
         self.state(library, "Arcanum", "4");
-        self.put(&format!("{library}/steamapps/common/Arcanum/arcanum1.dat"), "x");
-        self.at(&format!("{library}/steamapps/common/Arcanum"))
+        let app = format!("{library}/steamapps/common/Arcanum");
+        self.put(&format!("{app}/SierraLauncher.exe"), "x");
+        self.put(&format!("{app}/Arcanum/arcanum1.dat"), "x");
+        self.at(&format!("{app}/Arcanum"))
     }
 
     fn find(&self) -> Search {
@@ -127,6 +129,39 @@ fn a_card_that_is_not_there_is_named() {
 }
 
 #[test]
+fn a_copy_that_is_out_of_reach_leaves_the_choice_to_the_player() {
+    let home = Home::new();
+    let game = home.game(STEAM);
+    home.libraries(STEAM, &[&home.at(STEAM), &home.at("card")]);
+    let found = home.find();
+    assert!(found.games == [game.clone()] && found.only().is_err(), "{found:?}");
+    // The same while Steam is updating the other one.
+    home.game("card");
+    home.state("card", "Arcanum", "1030");
+    let found = home.find();
+    assert!(found.games == [game.clone()] && found.only().is_err(), "{found:?}");
+    // A card that is away and never had the game does not matter.
+    home.put(
+        &format!("{STEAM}/steamapps/libraryfolders.vdf"),
+        "\"libraryfolders\" { \"1\" { \"path\" \"/no such card\" \"apps\" { \"1\" \"1\" } } }",
+    );
+    assert_eq!(home.find().only().unwrap(), game);
+}
+
+#[test]
+fn one_wrong_entry_does_not_hide_the_others() {
+    let home = Home::new();
+    let game = home.game("card");
+    let card = home.at("card");
+    home.put(
+        &format!("{STEAM}/steamapps/libraryfolders.vdf"),
+        &format!("\"libraryfolders\" {{ \"0\" {{ \"path\" \"card\" }} \"1\" {{ }} \"2\" {{ \"path\" \"{}\" }} }}", card.display()),
+    );
+    let found = home.find();
+    assert!(found.games == [game] && found.notes.len() == 2, "{found:?}");
+}
+
+#[test]
 fn between_two_copies_the_player_decides() {
     let home = Home::new();
     let games = [home.game(STEAM), home.game("card")];
@@ -153,14 +188,14 @@ fn a_game_that_steam_is_changing_is_left_alone() {
     let home = Home::new();
     let game = home.game(STEAM);
     // Installed, an update is waiting, the original game is running.
-    for flags in ["4", "6", "68"] {
+    for flags in ["4", "6", "8196", "8198"] {
         home.state(STEAM, "Arcanum", flags);
         assert_eq!(home.find().games, [game.clone()], "{flags}");
     }
     // Not installed, being updated, removed, checked, damaged.
-    for flags in ["0", "2", "1026", "1030", "2052", "131076", "36", "132"] {
+    for flags in ["0", "2", "1026", "1030", "2052", "131076", "36", "132", "12", "20", "68"] {
         home.state(STEAM, "Arcanum", flags);
-        home.refused("not finished");
+        home.refused("not ready");
     }
 }
 
@@ -180,11 +215,18 @@ fn a_folder_without_the_original_game_is_refused() {
     let home = Home::new();
     let game = home.game(STEAM);
     fs::remove_file(game.join("arcanum1.dat")).unwrap();
-    home.refused("no arcanum1.dat");
-    fs::remove_dir(&game).unwrap();
+    home.refused("Arcanum/Arcanum");
+    fs::remove_dir_all(game.parent().unwrap()).unwrap();
     home.refused("Arcanum");
-    home.put(&format!("{STEAM}/steamapps/common/Arcanum/ARCANUM1.DAT"), "x");
-    assert_eq!(home.find().games, [game]);
+    home.put(&format!("{STEAM}/steamapps/common/Arcanum/Arcanum/ARCANUM1.DAT"), "x");
+    assert_eq!(home.find().games, [game.clone()]);
+    // A player may have moved the game up, or copied it there.
+    let app = game.parent().unwrap().to_owned();
+    fs::write(app.join("arcanum1.dat"), "x").unwrap();
+    let found = home.find();
+    assert!(found.games == [game.clone(), app.clone()] && found.only().is_err());
+    fs::remove_dir_all(&game).unwrap();
+    assert_eq!(home.find().only().unwrap(), app);
 }
 
 #[test]
@@ -195,6 +237,8 @@ fn a_damaged_list_does_not_hide_another_library() {
         home.put(&format!("{STEAM}/steamapps/libraryfolders.vdf"), list);
         let found = home.find();
         assert!(found.games == [game.clone()] && found.notes.len() == 1, "{found:?}");
+        // Another copy may be in the part that cannot be read.
+        assert!(found.only().unwrap_err().to_string().contains(game.to_str().unwrap()));
     }
     let list = home.at(STEAM).join("steamapps/libraryfolders.vdf");
     fs::write(&list, vec![b' '; MAX_LIST as usize + 1]).unwrap();
@@ -204,8 +248,9 @@ fn a_damaged_list_does_not_hide_another_library() {
     assert!(home.find().notes[0].contains("not a file"));
     // The list of another game under this name.
     let state = format!("{STEAM}/steamapps/appmanifest_500810.acf");
-    home.put(&state, "\"AppState\" { \"appid\" \"1\" }");
-    assert!(home.find().games.is_empty());
+    home.put(&state, "\"AppState\" { \"appid\" \"1\" \"StateFlags\" \"4\" \"installdir\" \"Arcanum\" }");
+    fs::remove_dir(&list).unwrap();
+    home.refused("another game");
 }
 
 #[test]

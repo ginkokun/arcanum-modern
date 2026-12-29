@@ -129,8 +129,10 @@ def check_steam(work, launcher, env, hashes):
         assert launch(command, "folder").returncode == 1
 
     def add(library):
-        game = library / "steamapps/common/Arcanum"
+        # As in Steam's build 1301960: the game is beside the old launcher.
+        game = library / "steamapps/common/Arcanum/Arcanum"
         game.mkdir(parents=True)
+        (game.parent / "SierraLauncher.exe").write_bytes(b"synthetic launcher")
         (game / "arcanum1.dat").write_bytes(b"synthetic original")
         (library / "steamapps/appmanifest_500810.acf").write_text(
             '"AppState"\n{\n\t"appid"\t\t"500810"\n\t"StateFlags"\t\t"4"\n'
@@ -150,6 +152,17 @@ def check_steam(work, launcher, env, hashes):
     failed = launch("--install")
     assert failed.returncode == 1 and str(game) in failed.stderr and str(other) in failed.stderr
     assert (snapshot(home), snapshot(card)) == before
+    # The current folder is no Steam.
+    for wrong in ({"HOME": ""}, {"HOME": "home"}):
+        failed = subprocess.run([str(launcher), "--find-game"], env={**env, **wrong}, cwd=work,
+                                capture_output=True, text=True)
+        assert failed.returncode == 1 and not failed.stdout and "--install-to" in failed.stderr
+    empty = work / "empty home"
+    empty.mkdir()
+    for data in ("", ".local/share"):
+        failed = subprocess.run([str(launcher), "--find-game"], cwd=home, capture_output=True, text=True,
+                                env={**env, "HOME": str(empty), "XDG_DATA_HOME": data})
+        assert failed.returncode == 1 and not failed.stdout
     shutil.rmtree(steam / "steamapps/common")
     (steam / "steamapps/appmanifest_500810.acf").unlink()
     before = snapshot(home), snapshot(card)

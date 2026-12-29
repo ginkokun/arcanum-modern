@@ -27,9 +27,10 @@ mod steam;
 
 #[cfg(target_os = "linux")]
 fn steam_search() -> Result<steam::Search> {
-    let home = env::var_os("HOME").context("HOME is not set")?;
-    let data = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let found = steam::find(Path::new(&home), data.as_deref());
+    let folder = |name| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
+    let home = folder("HOME")
+        .context("HOME names no folder. Name the game folder: --install-to <game folder>")?;
+    let found = steam::find(&home, folder("XDG_DATA_HOME").as_deref());
     for note in &found.notes {
         eprintln!("{note}");
     }
@@ -52,8 +53,10 @@ pub fn print_found() -> Result<()> {
     if found.games.is_empty() {
         found.only()?;
     }
+    use std::{io::Write, os::unix::ffi::OsStrExt};
     for game in &found.games {
-        println!("{}", game.display());
+        // The exact name, also if it is not valid text.
+        io::stdout().write_all(&[game.as_os_str().as_bytes(), b"\n"].concat())?;
     }
     Ok(())
 }

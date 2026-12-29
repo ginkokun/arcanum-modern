@@ -13,9 +13,12 @@ const APP: &str = "500810";
 /// Real lists have a few kilobytes.
 const MAX_LIST: u64 = 4 << 20;
 const MAX_DEPTH: usize = 32;
+/// The game is one folder below the one of the app, beside the old launcher.
+const GAME_FOLDER: &str = "Arcanum";
 /// Bits of `StateFlags`: an update is waiting, installed, the game is running.
+/// Valve has no public list; these are the names of the SteamRE project.
 const INSTALLED: u32 = 4;
-const HARMLESS: u32 = 2 | INSTALLED | 64;
+const HARMLESS: u32 = 2 | INSTALLED | 8192;
 
 /// Where Steam keeps its data below the home folder: its own links first, then
 /// the packages of the distributions, Flatpak and Snap.
@@ -38,10 +41,14 @@ pub struct Search {
 }
 
 impl Search {
-    /// The only game found. Between two copies the player decides.
+    /// The only game. If there are or may be more copies, the player decides.
     pub fn only(&self) -> Result<&Path> {
         match self.games.as_slice() {
-            [game] => Ok(game),
+            [game] if self.notes.is_empty() => Ok(game),
+            [game] => bail!(
+                "Steam may have another Arcanum. To use this one: --install-to \"{}\"",
+                game.display()
+            ),
             [] => bail!("Arcanum was not found in Steam. Name its folder: --install-to <game folder>"),
             games => {
                 let list: Vec<_> = games.iter().map(|g| format!("\n  {}", g.display())).collect();
@@ -54,6 +61,7 @@ impl Search {
     }
 }
 
+/// Both folders must be absolute: the current folder says nothing about Steam.
 pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
     let mut found = Search::default();
     let mut libraries: Vec<PathBuf> = Vec::new();
@@ -68,7 +76,7 @@ pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
         }
         let list = root.join("steamapps/libraryfolders.vdf");
         libraries.push(root);
-        match read_list(&list).and_then(|list| list.map_or(Ok(vec![]), |list| folders(&list))) {
+        match read_list(&list).and_then(|list| list.map_or(Ok(vec![]), |list| folders(&list, &mut found.notes))) {
             Ok(folders) => {
                 for (folder, has_game) in folders {
                     match folder.canonicalize() {
@@ -88,8 +96,13 @@ pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
     }
     for library in libraries {
         match game(&library) {
-            Ok(Some(game)) if !found.games.contains(&game) => found.games.push(game),
-            Ok(_) => {}
+            Ok(games) => {
+                for game in games {
+                    if !found.games.contains(&game) {
+                        found.games.push(game);
+                    }
+                }
+            }
             Err(e) => found.notes.push(format!("{}: {e:#}", library.display())),
         }
     }
@@ -97,7 +110,7 @@ pub fn find(home: &Path, data_home: Option<&Path>) -> Search {
 }
 
 /// The library folders, and whether Steam says that the game is in them.
-fn folders(list: &[Entry]) -> Result<Vec<(PathBuf, bool)>> {
+fn folders(list: &[Entry], notes: &mut Vec<String>) -> Result<Vec<(PathBuf, bool)>> {
     let mut folders = Vec::new();
     for (name, value) in block(list, "libraryfolders")? {
         // Among them are other values, such as "contentstatsid".
@@ -106,30 +119,33 @@ fn folders(list: &[Entry]) -> Result<Vec<(PathBuf, bool)>> {
         }
         let (path, has_game) = match value {
             // Up to 2021.
-            Value::Text(path) => (path.as_str(), false),
+            Value::Text(path) => (Ok(path.as_str()), false),
             Value::Block(library) => (
-                text(library, "path")?,
+                text(library, "path"),
                 block(library, "apps").is_ok_and(|apps| apps.iter().any(|(id, _)| id == APP)),
             ),
         };
-        let path = Path::new(path);
-        ensure!(path.is_absolute(), "not a library: {}", path.display());
-        folders.push((path.to_owned(), has_game));
+        match path {
+            Ok(path) if Path::new(path).is_absolute() => folders.push((path.into(), has_game)),
+            Ok(path) => notes.push(format!("not a Steam library: {path}")),
+            Err(e) => notes.push(format!("Steam library {name}: {e:#}")),
+        }
     }
     Ok(folders)
 }
 
-fn game(library: &Path) -> Result<Option<PathBuf>> {
+/// The folders of this library with the original game.
+fn game(library: &Path) -> Result<Vec<PathBuf>> {
     let apps = library.join("steamapps");
     let Some(list) = read_list(&apps.join(format!("appmanifest_{APP}.acf")))? else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     let state = block(&list, "AppState")?;
     ensure!(text(state, "appid")? == APP, "the list is for another game");
     let flags: u32 = text(state, "StateFlags")?.parse()?;
     ensure!(
         flags & INSTALLED != 0 && flags & !HARMLESS == 0,
-        "Steam has not finished installing or updating Arcanum"
+        "Steam is not ready with Arcanum (state {flags})"
     );
     let name = text(state, "installdir")?;
     let mut parts = Path::new(name).components();
@@ -139,12 +155,18 @@ fn game(library: &Path) -> Result<Option<PathBuf>> {
     );
     let folder = apps.join("common").join(name);
     let folder = folder.canonicalize().context(name.to_owned())?;
+    let mut games = Vec::new();
+    for place in [folder.join(GAME_FOLDER), folder.clone()] {
+        if has_game_archive(&place) {
+            games.push(place.canonicalize()?);
+        }
+    }
     ensure!(
-        has_game_archive(&folder),
+        !games.is_empty(),
         "no arcanum1.dat in {}",
-        folder.display()
+        folder.join(GAME_FOLDER).display()
     );
-    Ok(Some(folder))
+    Ok(games)
 }
 
 type Entry = (String, Value);
