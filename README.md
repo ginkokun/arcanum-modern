@@ -281,11 +281,11 @@ Click or press **A / Cross** to attack or use the selected spell, skill or item.
 If the enemy is off screen, the first press brings them into view. Right-click
 or press **Y / Triangle** to center the camera without acting.
 **End turn** affects only the
-selected character. Choose **Auto allies** or **Manual allies** beside the combat
+selected character. Choose **Allies: AI** or **Allies: you** beside the combat
 log. In real time, the other companions act on their own. Press **Space** to
 switch modes. Returning to turn-based combat resumes the round with the same
 initiative order and remaining action points. You control the selected companion
-when their turn comes, even with **Auto allies** on. Your save remembers both settings.
+when their turn comes, even with **Allies: AI** on. Your save remembers both settings.
 
 **Expert AI** is optional in single-player combat. It plans action sequences in
 turn-based mode and reassesses threats between actions in real time. The first launch

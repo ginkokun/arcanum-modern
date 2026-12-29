@@ -371,6 +371,10 @@ static void draw_tactical_preview(void)
     if(p->chance>=0){snprintf(budget,sizeof(budget),"  ·  %s %d%%",game_text(modern_intgame_text(20)),p->chance);SDL_strlcat(detail,budget,sizeof(detail));}
     if(p->kind==1 && p->count>1)SDL_strlcat(detail,"  ·  ",sizeof(detail)),SDL_strlcat(detail,tactical_text(TC_AFTER_MOVE),sizeof(detail));
     if(p->fatigue)SDL_strlcat(detail,"  ·  ",sizeof(detail)),SDL_strlcat(detail,tactical_text(TC_FATIGUE),sizeof(detail));
+    /* The reason starts its own line: no separator in front of it. */
+    static const char separator[] = "  ·  ";
+    if (!strncmp(detail, separator, sizeof(separator) - 1))
+        memmove(detail, detail + sizeof(separator) - 1, strlen(detail) - sizeof(separator) + 2);
     char health[1200]="";
     /* Exact party health is useful while aiming, including a one-point deficit.
      * Read the current engine values; do not predict healing or reveal enemies. */
@@ -474,7 +478,7 @@ static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect cont
     SDL_FRect end={content.x+content.w*.71f+gap,y,content.w*.29f-gap,control_height};
     draw_combat_mode_button(content,true);
     bool automatic=combat_companion_ai_get();char label[128];
-    snprintf(label,sizeof(label),"%s%s",automatic?tr("Alliés auto","Auto allies"):tr("Alliés manuels","Manual allies"),combat_companion_ai_pending()?" *":"");
+    snprintf(label, sizeof(label), "%s%s", automatic ? tr("Alliés : IA", "Allies: AI") : tr("Alliés : vous", "Allies: you"), combat_companion_ai_pending() ? " *" : "");
     tactical_button(ai,1109,label,automatic,!tig_net_is_active());
     tactical_button(log,1106,tactical_log_button_text(),tactical_log_open,true);
     snprintf(label,sizeof(label),"%s [%s]",tactical_text(TC_END),key_name(KB_END));

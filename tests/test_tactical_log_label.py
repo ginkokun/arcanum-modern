@@ -27,6 +27,9 @@ assert 'fonts[BUTTON_FONT].size!=20*button_scale/100.0f' in modern
 log_width = next(line.strip().split(',log_width=')[1][:-1] for line in combat.splitlines() if ',log_width=' in line)
 box_inset = next(line.split('r.w-')[1].split(',')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT,label' in line)
 box_vert = next(line.split('r.h-')[1].split('}')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT,label' in line)
+ai_width = next(line.strip().split('ai_width=')[1].split(',')[0] for line in combat.splitlines() if 'ai_width=' in line)
+for name in ('Allies: AI', 'Allies: you'):
+    assert f'"{name}")' in combat
 height = next(line.strip().split('control_height=')[1].split(',')[0] for line in combat.splitlines() if 'control_height=' in line)
 
 code = r'''
@@ -74,6 +77,7 @@ static float ink_width(void)
     float gap=6;
     return {log_width}-{box_inset};
 }}
+static float allies_width(void) {{ SDL_FRect content=bottom_bar_message_rect(); return {ai_width}-{box_inset}; }}
 #define INK_HEIGHT ({height}-{box_vert})
 ''' + r'''
 static void expect(const char* locale,const char* level_text,const char* full,const char* wanted)
@@ -110,6 +114,19 @@ int main(int argc,char** argv)
             ButtonTextLayout label=button_text_layout(0,tactical_log_button_text(),ink_width(),INK_HEIGHT);
             assert(label.count==1 && !label.shortened && !strcmp(label.lines[0],"Log"));
             assert(label.ink[0].w<=ink_width() && label.height<=INK_HEIGHT);
+            /* The Allies button names who plays them, whole up to 125%. */
+            if(scale<=125)assert(!button_text_layout(0,"Allies: AI",allies_width(),INK_HEIGHT).shortened
+                && !button_text_layout(0,"Allies: you",allies_width(),INK_HEIGHT).shortened);
+            /* One row of buttons shares a baseline, with or without tails. */
+            const char* row[]={"Log","Allies: you","Real Time","Turn-Based"};
+            float baseline=0;
+            for(int j=0;j<4;j++) {
+                ButtonTextLayout text=button_text_layout(0,row[j],500,INK_HEIGHT);
+                float line=text.top-text.ink[0].y;
+                assert(text.top>=0 && text.top+text.height<=INK_HEIGHT+.01f);
+                if(j)assert(fabsf(line-baseline)<.01f);
+                baseline=line;
+            }
         }
     }
     free(font);
