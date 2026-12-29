@@ -298,6 +298,13 @@ fn report(store: &Store, answer: &Answer, json: bool) -> Result<String> {
     if !marked.is_empty() {
         data["damaged"] = serde_json::json!(marked.intersection(&store.owned().unwrap_or_default()).count());
     }
+    // As for the other components: what a removal would give back.
+    match set::removable(store) {
+        Ok(0) => {}
+        Ok(bytes) => data["removable"] = serde_json::json!(bytes),
+        // Nobody can say. The removal reports why.
+        Err(_) => data["removable"] = serde_json::Value::Null,
+    }
     if store.removing().unwrap_or(false) { data["removing"] = serde_json::json!(true); }
     // What the game opens at its next start, whatever is offered now.
     if let Some(active) = store.pointer().unwrap_or_default().first() {

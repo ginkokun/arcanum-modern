@@ -2402,3 +2402,25 @@ fn tree(folder: &std::path::Path) -> Vec<(String, Vec<u8>)> {
     files.sort();
     files
 }
+
+#[test]
+fn a_removal_takes_the_partial_files_of_an_earlier_list_along() {
+    let f = Fixture::new();
+    assert_eq!(f.run(&["install", "--preset", "800"]), 0);
+    // This list has no such movie.
+    f.start(b"a movie of an earlier list", b"received");
+    let store = crate::store::Store::new(&f.game).unwrap();
+    assert_eq!((store.stale_partials(), f.parts()), (8, 1));
+    // One that is listed for another size stays for that one.
+    let list = store.cached().unwrap();
+    let other = list.files.iter().find(|i| i.preset != "800").unwrap();
+    let mut started = fs::read_to_string(f.at("hd-media/partials")).unwrap();
+    started += &format!("{}\n", other.sha256);
+    fs::write(f.at("hd-media/partials"), started).unwrap();
+    let kept = f.at("hd-media").join(format!("{}.part", other.sha256));
+    fs::write(&kept, b"half").unwrap();
+    assert_eq!(store.stale_partials(), 8);
+    assert_eq!(f.run(&["remove", "--preset", "800"]), 0);
+    assert_eq!((store.stale_partials(), f.parts()), (0, 1));
+    assert!(kept.exists());
+}

@@ -16,14 +16,19 @@ use std::time::SystemTime;
 mod game_status;
 use game_status::{game_status, GameStatus};
 
+#[path = "uninstall.rs"]
+pub mod uninstall;
+
 const DIR: &str = ".renaissance-install";
 const OWNER: &[u8] = b"Arcanum Renaissance first install v1\n";
 const UNSAFE_DRIVE: &str = "this drive cannot be installed to safely";
 const UNFINISHED: &str = "Installation did not finish. Run the installer again.";
 const RUNNING: &str = "Close Arcanum Renaissance first.";
 const CANNOT_TELL: &str =
-    "Cannot check whether Arcanum Renaissance is running. Nothing was installed.";
+    "Cannot check whether Arcanum Renaissance is running. Nothing was changed.";
 const PRESENT: &str = "Renaissance is already here; start it to update.";
+const HALF_REMOVED: &str =
+    "Renaissance is only partly here. Remove the rest first: --uninstall <game folder>";
 /// FAT keeps the time of a change in steps of two seconds.
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
@@ -797,21 +802,28 @@ fn recover(root: &Path, launcher: bool, step: &dyn Fn(&str)) -> Result<Recovery>
     let mut folders = j.folders.clone();
     folders.sort_by_key(|name| std::cmp::Reverse(name.matches('/').count()));
     for folder in folders {
-        let path = root.join(&folder);
-        // Never through a link that took the place of a folder.
-        let plain = parents(&folder)
-            .map(|name| root.join(name))
-            .chain([path.clone()])
-            .all(|path| matches!(directory(&path), Ok(true)));
-        if plain && fs::read_dir(&path).is_ok_and(|mut list| list.next().is_none()) {
-            fs::remove_dir(&path)?;
-            changed.insert(path.parent().unwrap().to_owned());
+        if remove_empty(root, &folder)? {
+            changed.insert(root.join(&folder).parent().unwrap().to_owned());
             step("rollback");
         }
     }
     sync_rollback(root, &j, &changed)?;
     finish(root, step)?;
     Ok(Recovery::RolledBack(kept))
+}
+
+/// Never through a link that took the place of a folder.
+fn remove_empty(root: &Path, folder: &str) -> Result<bool> {
+    let path = root.join(folder);
+    let plain = parents(folder)
+        .map(|name| root.join(name))
+        .chain([path.clone()])
+        .all(|path| matches!(directory(&path), Ok(true)));
+    let empty = plain && fs::read_dir(&path).is_ok_and(|mut list| list.next().is_none());
+    if empty {
+        fs::remove_dir(&path)?;
+    }
+    Ok(empty)
 }
 
 /// Deletes the file that was examined. Unix deletes by name, so the name must
@@ -881,6 +893,15 @@ fn require_closed(root: &Path) -> Result<()> {
     }
 }
 
+fn no_open_update(root: &Path) -> Result<()> {
+    ensure!(
+        metadata(&root.join(TRANSACTION_DIR))?.is_none()
+            && metadata(&root.join(PENDING))?.is_none(),
+        "An update did not finish; start the installed launcher."
+    );
+    Ok(())
+}
+
 fn install(root: &Path, source: &Path, step: &dyn Fn(&str)) -> Result<()> {
     ensure!(
         directory(root)? && has_game_archive(root),
@@ -891,11 +912,7 @@ fn install(root: &Path, source: &Path, step: &dyn Fn(&str)) -> Result<()> {
         !source.starts_with(root) && !root.starts_with(source),
         "payload and game folder must be separate"
     );
-    ensure!(
-        metadata(&root.join(TRANSACTION_DIR))?.is_none()
-            && metadata(&root.join(PENDING))?.is_none(),
-        "An update did not finish; start the installed launcher."
-    );
+    no_open_update(root)?;
     if let Recovery::RolledBack(kept) = recover(root, false, step)? {
         report(&kept);
     }
@@ -943,6 +960,11 @@ fn install(root: &Path, source: &Path, step: &dyn Fn(&str)) -> Result<()> {
 
 fn already_installed(root: &Path, m: &Manifest) -> Result<()> {
     let old = read_manifest(root).context(PRESENT)?;
+    // A removal takes the game first and the manifest last.
+    ensure!(
+        names(&old).is_err() || metadata(&safe_path(root, GAME)?)?.is_some(),
+        HALF_REMOVED
+    );
     ensure!(
         old.version == m.version
             && old.target == m.target

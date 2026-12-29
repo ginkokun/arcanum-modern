@@ -209,6 +209,10 @@ fn status(store: &Store, origin: &Origin, args: &Args) -> Result<String> {
             .collect();
         let mut value = serde_json::json!({"source": source, "free": free, "maps": maps,
             "wanted": wanted, "presets": presets});
+        let stale = store.stale_partials();
+        if stale > 0 {
+            value["removable"] = stale.into();
+        }
         if !problems.is_empty() {
             value["unresolved"] = problems.into();
         }

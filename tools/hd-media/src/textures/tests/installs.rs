@@ -710,7 +710,9 @@ fn a_removal_leaves_nothing_of_ours_and_all_of_the_rest() {
     mark(&w, &f.list.files[0].name);
     *w.offline.lock().unwrap() = true;
     let requests = w.paths().len();
+    assert_eq!(set::removable(&w.store()).unwrap(), size as u64);
     assert_eq!(set::remove(&w.store()).unwrap(), size as u64);
+    assert_eq!(set::removable(&w.store()).unwrap(), 0);
     assert!(!w.hd().exists() && w.paths().len() == requests);
     assert_eq!(w.outside(), outside);
     let left: Vec<_> = tree(&w.state()).into_keys().collect();
@@ -754,7 +756,10 @@ fn a_removal_keeps_what_others_put_in_the_store() {
     fs::create_dir(w.hd().join(hash(&own))).unwrap();
     fs::write(w.hd().join(hash(&own)).join("set.json"), &own).unwrap();
     fs::write(w.hd().join("active"), format!("[\"{}\",\"{}\"]", hash(&own), hash(&f.set))).unwrap();
+    // Only our set itself would go.
+    assert_eq!(set::removable(&w.store()).unwrap(), f.set.len() as u64);
     assert_eq!(w.exec("remove", INSTALL, &trust), 0);
+    assert_eq!(set::removable(&w.store()).unwrap(), 0);
     assert_eq!(w.active(), [hash(&own)]);
     assert!(f.list.files[..3].iter().all(|i| w.there(&i.name)) && !w.hd().join(hash(&f.set)).exists());
     sound(&w);
@@ -865,7 +870,9 @@ fn a_removal_counts_received_files_and_cleans_reports_of_a_running_game() {
     fs::write(w.state().join("partials"), format!("{}\n", hash(&f.transfers[1]))).unwrap();
     // The helper never had this one in the store.
     mark(&w, &"d".repeat(64));
-    assert_eq!(set::remove(&w.store()).unwrap(), (size + f.transfers[1].len()) as u64);
+    let size = (size + f.transfers[1].len()) as u64;
+    assert_eq!(set::removable(&w.store()).unwrap(), size);
+    assert_eq!(set::remove(&w.store()).unwrap(), size);
     assert!(!w.hd().exists());
 }
 
@@ -874,6 +881,7 @@ fn a_damaged_record_still_lets_the_player_switch_hd_off() {
     let (_, w, trust) = world();
     assert_eq!(w.exec("install", INSTALL, &trust), 0);
     fs::write(w.state().join("owned"), b"x\n").unwrap();
+    assert!(set::removable(&w.store()).is_err());
     assert_eq!(w.exec("remove", INSTALL, &trust), crate::FAILED);
     assert!(w.active().is_empty() && w.hd().join("parts").exists());
     assert_eq!(w.exec("install", &[], &trust), 0);
@@ -1057,6 +1065,7 @@ fn a_removal_stopped_at_any_step_ends_at_the_next_start() {
         assert_eq!(w.exec("install", &[], &trust), 0, "{step}");
         assert_eq!(w.hd().exists(), !begun && !w.active().is_empty(), "{step}");
         assert!(!w.state().join("unpacking").exists() && !w.store().removing().unwrap());
+        assert!(w.hd().exists() || set::removable(&w.store()).unwrap() == 0);
     }
 }
 

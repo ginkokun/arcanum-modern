@@ -897,6 +897,18 @@ impl Store {
         fs::symlink_metadata(self.partial(item)).map_or(0, |m| if m.is_file() { m.len() } else { 0 })
     }
 
+    /// Partial files of ours that the current list does not have. The next
+    /// removal deletes them, whatever its preset.
+    pub fn stale_partials(&self) -> u64 {
+        let list = self.cached();
+        let listed = |sha: &str| list.iter().flat_map(|m| &m.files).any(|i| i.sha256 == sha);
+        let sizes = self.started().into_iter().filter(|sha| !listed(sha)).map(|sha| {
+            let file = self.state.join(format!("{sha}.part")).symlink_metadata();
+            file.map_or(0, |m| if m.is_file() { m.len() } else { 0 })
+        });
+        sizes.sum()
+    }
+
     pub fn presets(&self, manifest: Option<&Manifest>) -> Vec<Preset> {
         let installed = self.installed();
         let completed = self.completed();
@@ -1548,10 +1560,11 @@ impl Store {
             }
         }
         let freed = self.take_out(items, &mut installed, folder.as_ref(), &state)?;
-        if let Some(manifest) = self.cached() {
-            let of_preset = |sha: &str| manifest.of(preset).any(|i| i.sha256 == sha);
-            self.drop_partials(of_preset)?;
-        }
+        // Also those of an earlier list, which nothing can complete any more.
+        let list = self.cached();
+        let other = |sha: &str| list.iter().flat_map(|m| &m.files).any(|i| i.preset != preset && i.sha256 == sha);
+        let listed = |sha: &str| list.iter().any(|m| m.of(preset).any(|i| i.sha256 == sha));
+        self.drop_partials(|sha| listed(sha) || !other(sha))?;
         drop(folder);
         // Succeeds only when nothing of the player's is left inside.
         if let Some(movies) = movies {
@@ -1775,6 +1788,18 @@ impl Store {
         let size = size_below(&self.state.join(UNPACKING))?;
         self.part_clear()?;
         Ok(size)
+    }
+
+    /// A set, a part, or both of this name.
+    pub(crate) fn bytes_in_store(&self, name: &str) -> u64 {
+        [HD_STORE, PARTS].iter().map(|place| tree_bytes(&self.root.join(place).join(name))).sum()
+    }
+
+    /// Transfer files of ours, and what an interrupted step has set aside.
+    pub(crate) fn received_bytes(&self) -> u64 {
+        let size = |name: String| self.state.join(name).symlink_metadata().map_or(0, |m| if m.is_file() { m.len() } else { 0 });
+        let files: u64 = self.started().into_iter().map(|sha| size(format!("{sha}.part")) + size(sha)).sum();
+        files + tree_bytes(&self.state.join(UNPACKING))
     }
 
     pub(crate) fn part_take_away(&self, id: &str) -> Result<u64> {

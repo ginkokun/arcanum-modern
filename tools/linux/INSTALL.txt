@@ -49,3 +49,10 @@ The included Renaissance launcher checks for stable updates, shows release notes
 and starts the game. Choose Play without updating to skip a download, or turn
 off automatic launch to read the notes. Playing offline is supported. Updates
 preserve saves, settings, portraits and custom backgrounds.
+
+To remove Renaissance, close it and run this in a terminal in the game folder:
+  ./renaissance-launcher --uninstall .
+It shows the space that the program and the downloaded HD files take, and
+removes nothing until you repeat it with --keep-hd or --remove-hd at the end.
+The original game, saves, settings and generated maps stay. If you made Steam
+start Renaissance, clear the launch options of Arcanum in Steam.

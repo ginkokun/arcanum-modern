@@ -136,6 +136,7 @@ jobs:
           python3 tools/package-linux.py --exe build/linux-x64/arcanum-ce --build-dir build/linux-x64
           python3 tests/test_linux_package.py dist/ArcanumModern-linux-x64.zip
           python3 tests/test_dependency_source_packages.py dist/ArcanumModern-linux-x64.zip dist/ArcanumModern-dependency-sources-linux-x64.zip
+          python3 -B tests/test_uninstall.py dist/ArcanumModern-linux-x64.zip
           RENAISSANCE_LAUNCHER_PACKAGE="$PWD/dist/ArcanumModern-linux-x64.zip" build/launcher/launcher-tests-linux
           python3 tests/test_launcher_ui.py build/linux-x64/renaissance-launcher-ui
       - name: Check extracted runtime

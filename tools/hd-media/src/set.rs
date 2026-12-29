@@ -119,6 +119,17 @@ fn delete_others(store: &Store, sets: &[String]) -> Result<u64> {
     trouble.map_or(Ok(freed), Err)
 }
 
+/// About the bytes that `remove` would free now. Changes nothing.
+pub fn removable(store: &Store) -> Result<u64> {
+    let (mut sets, owned) = (store.pointer()?, store.owned()?);
+    if sets.first().is_some_and(|active| owned.contains(active)) {
+        sets.clear();
+    }
+    sets.retain(|sha| !owned.contains(sha));
+    let needed = needed(store, &sets)?;
+    Ok(store.received_bytes() + owned.difference(&needed).map(|name| store.bytes_in_store(name)).sum::<u64>())
+}
+
 /// After an update. The set before this one stays for `rollback`.
 pub fn tidy(store: &Store) -> Result<()> {
     delete_others(store, &store.pointer()?).map(drop)

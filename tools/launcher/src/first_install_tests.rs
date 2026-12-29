@@ -4,10 +4,10 @@ use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const EXTRA: &str = "ArcanumModern/README.md";
-const NESTED: &str = "ArcanumModern/docs/manual.txt";
+pub(super) const NESTED: &str = "ArcanumModern/docs/manual.txt";
 /// In the order of publication.
-const PACKAGE: [&str; 6] = [EXTRA, NESTED, GAME, PLAY, LAUNCHER, MANIFEST];
-const PLAYER: [(&str, &[u8]); 3] = [
+pub(super) const PACKAGE: [&str; 6] = [EXTRA, NESTED, GAME, PLAY, LAUNCHER, MANIFEST];
+pub(super) const PLAYER: [(&str, &[u8]); 3] = [
     ("Arcanum1.dat", b"original"),
     ("SAVE/player.gsi", b"player"),
     ("modern-ui/settings.ini", b"settings"),
@@ -27,22 +27,22 @@ const CUTS: [&str; 11] = [
     "clean",
 ];
 
-type Tree = BTreeMap<PathBuf, Vec<u8>>;
+pub(super) type Tree = BTreeMap<PathBuf, Vec<u8>>;
 
-fn put(root: &Path, name: &str, data: &[u8]) {
+pub(super) fn put(root: &Path, name: &str, data: &[u8]) {
     let path = root.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, data).unwrap();
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     _work: tempfile::TempDir,
-    root: PathBuf,
-    source: PathBuf,
+    pub(super) root: PathBuf,
+    pub(super) source: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Fixture {
+    pub(super) fn new() -> Fixture {
         let work = tempfile::tempdir().unwrap();
         let base = work.path().canonicalize().unwrap();
         let (root, source) = (base.join("game"), base.join("source"));
@@ -71,7 +71,7 @@ impl Fixture {
     }
 
     /// The release index and checksums of the package.
-    fn pin(&self, tag: &str) {
+    pub(super) fn pin(&self, tag: &str) {
         let index = serde_json::json!({"format": 1, "tag": tag, "packages": [{
             "target": TARGET, "archive": "package.zip", "size": 1, "sha256": "a".repeat(64),
             "manifest_sha256": file_hash(&self.source.join(MANIFEST)).unwrap(),
@@ -87,11 +87,11 @@ impl Fixture {
         put(&self.source, crate::source::SUMS, sums.as_bytes());
     }
 
-    fn at(&self, name: &str) -> PathBuf {
+    pub(super) fn at(&self, name: &str) -> PathBuf {
         self.root.join(name)
     }
 
-    fn install(&self) -> Result<()> {
+    pub(super) fn install(&self) -> Result<()> {
         install(&self.root, &self.source, &|_| ())
     }
 
@@ -122,7 +122,7 @@ impl Fixture {
     }
 
     /// The folder holds the package, the player's files and nothing else.
-    fn complete(&self) {
+    pub(super) fn complete(&self) {
         self.complete_with(&[]);
     }
 
@@ -146,7 +146,7 @@ impl Fixture {
 }
 
 /// True if the run was stopped at that point.
-fn cut(label: &str, occurrence: usize, run: impl FnOnce(&dyn Fn(&str)) -> Result<()>) -> bool {
+pub(super) fn cut(label: &str, occurrence: usize, run: impl FnOnce(&dyn Fn(&str)) -> Result<()>) -> bool {
     let count = Cell::new(0);
     let reached = Cell::new(false);
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -169,7 +169,7 @@ fn cut(label: &str, occurrence: usize, run: impl FnOnce(&dyn Fn(&str)) -> Result
     reached.get()
 }
 
-fn snapshot(root: &Path) -> Tree {
+pub(super) fn snapshot(root: &Path) -> Tree {
     fn visit(root: &Path, path: &Path, out: &mut Tree) {
         for entry in fs::read_dir(path).unwrap() {
             let path = entry.unwrap().path();
@@ -202,7 +202,7 @@ fn modified(path: &Path) -> SystemTime {
 
 /// Gives every file an old time, so that a rewrite cannot fall into the same
 /// time step. Returns what `times` has to give later.
-fn age(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
+pub(super) fn age(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
     let mut time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
     for name in times(root).keys() {
         let file = fs::OpenOptions::new().write(true).open(root.join(name));
@@ -212,7 +212,7 @@ fn age(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
     times(root)
 }
 
-fn times(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
+pub(super) fn times(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
     let mut names: Vec<_> = snapshot(root).into_keys().collect();
     names.retain(|name| root.join(name).is_file());
     let time = |name: PathBuf| (name.clone(), modified(&root.join(name)));
@@ -357,8 +357,9 @@ fn file_added_before_its_move_is_kept() {
                 assert!(!f.at(other).exists(), "{other}");
             }
             if name == MANIFEST {
-                // R3: it says that Renaissance is installed.
-                assert!(f.install().unwrap_err().to_string().contains(PRESENT));
+                // R3: it says that Renaissance is installed. Here without the game.
+                let text = if equal { HALF_REMOVED } else { PRESENT };
+                assert_eq!(f.install().unwrap_err().to_string(), text);
             } else if equal {
                 f.cut("journal", 0);
                 let j = f.journal();
@@ -1083,7 +1084,7 @@ fn each_refusal_has_its_own_text() {
     STATUS.set(|_| GameStatus::CannotTell);
     assert_eq!(
         refused(&f),
-        "Cannot check whether Arcanum Renaissance is running. Nothing was installed."
+        "Cannot check whether Arcanum Renaissance is running. Nothing was changed."
     );
     // The folder is wrong whatever runs.
     fs::remove_file(f.at("Arcanum1.dat")).unwrap();
