@@ -209,6 +209,9 @@ static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, in
     bool ok = SDL_UpdateTexture(texture, NULL, pixels, pitch);
     (void)bench_stage(BS_FINAL);
     bench_upload(width, height, pitch, SDL_PIXELFORMAT_XRGB8888, ok);
+    /* Overlays leave their last colour on the renderer. The letterbox can miss
+     * an edge column or row, which would show that colour instead of black. */
+    ok &= SDL_SetRenderDrawColor(r, 0, 0, 0, SDL_ALPHA_OPAQUE);
     if (!armed) { SDL_RenderClear(r); SDL_RenderTexture(r,texture,NULL,NULL); return true; }
     return ok && SDL_RenderClear(r) && SDL_RenderTexture(r,texture,NULL,NULL) && SDL_FlushRenderer(r);
 }
