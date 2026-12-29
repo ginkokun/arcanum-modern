@@ -332,6 +332,15 @@ class HdFiles(unittest.TestCase):
         self.assert_installed('800', '1440')
         self.assertEqual(self.wanted(), [])
 
+    def test_a_cancelled_second_choice_keeps_the_first(self):
+        self.publish_pictures()
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(helper.read_text().replace('exec', '[ "$1" = install ] && sleep .5\nexec', 1))
+        self.run_dialog('wait:idle', 'click:pictures', 'click:800', 'click:800', 'wait:movies=done', 'key:esc', manage=True)
+        self.assert_pictures(*PICTURES)
+        self.assertEqual(self.installed(), set())
+        self.assertEqual(self.wanted(), [])
+
     def queue(self, kind):
         state = self.game/'modern-ui/hd-media'/kind
         state.mkdir(parents=True)

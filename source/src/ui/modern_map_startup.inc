@@ -660,7 +660,7 @@ static void hd_resume_others(const HdDialog* d)
 {
     for (int i = 0; i <= MODERN_HD_PRESETS; i++) {
         if (!hd_part(d, i).wanted || (i < MODERN_HD_PRESETS && !d->movies_supported)) continue;
-        modern_hd_download_start(NULL, false, hd_no_size(d), false);
+        modern_hd_download_start(&d->files, false, hd_no_size(d), false);
         return;
     }
 }

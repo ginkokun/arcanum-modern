@@ -87,6 +87,32 @@ and logs remain under `modern-ui/uap-en`, `modern-ui/uap-fr`, `modern-ui/uap-es`
 `modern-ui/uap-hotfix/en` and `fr`. Preparation is completed before the engine
 starts and loads these overlays. HD map preparation remains in the game.
 
+## HD download offer
+
+After the update, UAP and language checks, the launcher asks once whether to improve the
+graphics. It shows what is included, the download size and the free space. **Advanced**, in
+place of the language button, chooses the movie size or no movies. The pictures are never
+separate choices.
+
+- **Install** starts `ArcanumModern/hd/hd-media-helper`, the same helper as in the game. The
+  bar shows its progress. **Play** stops it, and the game continues the download.
+- **Continue without installing** is remembered as `SkipHdOffer=1` in `modern-ui/settings.ini`.
+  The download stays available in the game under **Options > Graphics**. The button does
+  not react in the first second, because **Play** was in its place.
+- Closing the launcher is no answer.
+- A failure shows its reason and leaves the game playable. What was received is kept, and
+  the game continues with it. A drive that HD files cannot be installed on safely is
+  remembered like a refusal.
+- Movies that do not fit are left out, and the pictures are installed.
+
+The launcher asks only if no HD file is installed or agreed to, the source answers
+within ten seconds,
+**Improved graphics** is on, and the display size is known. Everything else, for example a
+larger screen or an interrupted download, is left to [the window in the game](hd-media.md#the-window).
+Both share the agreement and settings, so the game does not ask again. A package
+without the helper offers nothing. The answer and the helper's exit code are in
+`ArcanumModern/launcher.log`.
+
 ## Update boundaries
 
 At startup, the launcher reads [the project configuration](https://cdn.arcanum-renaissance.org/launcher.json)

@@ -20,20 +20,24 @@ const TICK_MS: u32 = 100;
 const DISCORD_URL: &str = "https://discord.gg/QNAjr6fHVf";
 
 #[derive(PartialEq, Eq)]
-enum Next {
+pub(crate) enum Next {
     Wait,
     Close,
     Launch,
 }
 
-struct Controls {
-    app: Arc<App>,
+pub(crate) struct Controls {
+    pub(crate) app: Arc<App>,
     prefs: Preferences,
-    view: View,
+    pub(crate) view: View,
     ready_at: Option<Instant>,
-    play: bool,
+    pub(crate) play: bool,
     closing: bool,
     feedback: bool,
+    /// The list of movie sizes is open.
+    pub(crate) movie_sizes: bool,
+    /// When the HD offer appeared.
+    pub(crate) offered_at: Option<Instant>,
     feedback_status: String,
     sending: Option<mpsc::Receiver<String>>,
 }
@@ -47,6 +51,8 @@ impl Controls {
             play: false,
             closing: false,
             feedback: false,
+            movie_sizes: false,
+            offered_at: None,
             feedback_status: String::new(),
             sending: None,
         }
@@ -129,10 +135,24 @@ impl Controls {
         });
     }
 
-    fn action(&mut self, action: &str) {
+    pub(crate) fn action(&mut self, action: &str) {
         let v = self.app.snapshot();
-        if v.phase == Phase::OfferFrenchPack && self.view.phase != v.phase && action != "quit" {
+        if matches!(v.phase, Phase::OfferFrenchPack | Phase::OfferHd) && self.view.phase != v.phase && action != "quit" {
             return;
+        }
+        if v.phase == Phase::OfferHd {
+            // The button that refuses has just taken the place of Play.
+            if action == "play" && self.offered_at.is_some_and(|t| t.elapsed().as_secs() < 1) {
+                return;
+            }
+            let size = action.strip_prefix("pick:local:movies-");
+            if let Some(name) = size {
+                self.app.choose_movies(name);
+            }
+            if size.is_some() || matches!(action, "game-language" | "cancel-picker" | "close-picker") {
+                self.movie_sizes = action == "game-language" && !self.movie_sizes;
+                return;
+            }
         }
         match action {
             "game-language" | "cancel-picker" | "close-picker" => {
@@ -187,7 +207,7 @@ impl Controls {
 
     // Snapshot once per tick, never hold the application lock while calling
     // the window system (which may dispatch more messages synchronously).
-    fn tick(&mut self) -> Next {
+    pub(crate) fn tick(&mut self) -> Next {
         let v = self.app.snapshot();
         if !v.pack.language.is_empty() && self.prefs.language != v.pack.language {
             self.prefs.language.clone_from(&v.pack.language);
@@ -195,8 +215,12 @@ impl Controls {
                 self.feedback_status.clear();
             }
         }
-        if v.pack.open || v.pack.picker_open || v.phase == Phase::OfferFrenchPack {
+        if v.pack.open || v.pack.picker_open || matches!(v.phase, Phase::OfferFrenchPack | Phase::OfferHd) {
             self.feedback = false;
+        }
+        self.movie_sizes &= v.phase == Phase::OfferHd;
+        if v.phase == Phase::OfferHd && self.view.phase != v.phase {
+            self.offered_at = Some(Instant::now());
         }
         if let Some(rx) = &self.sending {
             if let Ok(status) = rx.try_recv() {
@@ -235,12 +259,12 @@ impl Controls {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Mode, Offer};
     use std::time::Duration;
 
-    fn controls(root: &std::path::Path) -> Controls {
+    pub(crate) fn controls(root: &std::path::Path) -> Controls {
         let app = App::new(root.to_owned(), vec![], false);
         Controls::new(
             &app,
