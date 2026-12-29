@@ -117,6 +117,8 @@ int main(int argc,char** argv)
             /* The Allies button names who plays them, whole up to 125%. */
             if(scale<=125)assert(!button_text_layout(0,"Allies: AI",allies_width(),INK_HEIGHT).shortened
                 && !button_text_layout(0,"Allies: you",allies_width(),INK_HEIGHT).shortened);
+            ButtonTextLayout mark=button_text_layout(0,"*",500,INK_HEIGHT);
+            assert(fabsf(mark.top-(INK_HEIGHT-mark.height)/2)<.01f);
             /* One row of buttons shares a baseline, with or without tails. */
             const char* row[]={"Log","Allies: you","Real Time","Turn-Based"};
             float baseline=0;

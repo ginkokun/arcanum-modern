@@ -81,7 +81,11 @@ static ButtonTextLayout button_text_layout(int font_id,const char* text,float wi
     layout.step=layout.ink[0].h+2;
     layout.height=layout.ink[0].h+(layout.count==2?2+layout.ink[1].h:0);
     layout.top = (height - layout.height) / 2;
-    if (layout.count == 1 && layout.height <= height) {
+    /* Marks such as "*" or "+" have no baseline to share: keep them centered. */
+    bool word = false;
+    for (const char* c = layout.lines[0]; *c; c++)
+        word |= (*c >= '0' && *c <= '9') || ((*c | 32) >= 'a' && (*c | 32) <= 'z') || (unsigned char)*c >= 0x80;
+    if (word && layout.count == 1 && layout.height <= height) {
         /* Center one line by its capitals: centering the ink itself lifts "Log"
          * above "Real Time" because of its tail. Leave room for a tail in every
          * label, so that a row of buttons keeps one baseline. */
