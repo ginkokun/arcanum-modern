@@ -1,5 +1,6 @@
 /* Draws that need the locked art path. No effect formula lives here: the stock
- * blitter computes every pixel, so Classic and HD cannot disagree. */
+ * blitter computes every pixel, or the light of every pixel, so Classic and HD
+ * cannot disagree. */
 
 /* These modes write a value that depends only on the source texel, and only
  * where its index is not zero. The written texels are repeated 2x2. */
@@ -9,7 +10,50 @@ static bool hd_effect_opaque(const TigArtBlitInfo* b)
         && b->src_rect->width == b->dst_rect->width && b->src_rect->height == b->dst_rect->height;
 }
 
-static void hd_effect_copy(int index, const TigArtBlitInfo* b, SDL_Surface* s, const HdTarget* t)
+/* The HD tile for ground that is blended with a light, or NULL. */
+static const HdImage* hd_effect_ground(int index, const TigArtBlitInfo* b)
+{
+    const TigArtCacheEntry* e = &tig_art_cache_entries[index];
+    const unsigned light = b->flags & (TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_BLEND_COLOR_LERP);
+    /* Only over original colours: an adjusted palette would light it twice. */
+    if (!hd_static_enabled() || !hd_ambient_enabled() || tig_art_type(b->art_id) != TIG_ART_TYPE_TILE || !light
+        || (b->flags & ~(light | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_FLIP_X))
+        || !(b->flags & TIG_ART_BLT_PALETTE_ORIGINAL)) return NULL;
+    int d = tig_art_id_rotation_get(b->art_id), p = tig_art_id_palette_get(b->art_id);
+    if (art_frame_get(index, b->art_id) != 0) return NULL;
+    if (!e->hdr.palette_tbl[p]) p = 0;
+    const HdImage* image = hd_static_frame(e->hdr.hd, p, d);
+    const TigArtFileFrameData* frame = &e->hdr.frames_tbl[d][0];
+    return image && image->w == 2 * frame->width && image->h == 2 * frame->height ? image : NULL;
+}
+
+/* A white tile drawn by the stock blitter is the light itself. The caller's own
+ * draw covers the same texels next, so Classic keeps no trace of it. */
+static bool hd_effect_light(int index, const TigArtBlitInfo* b, SDL_Surface* s, const HdTarget* t, uint32_t* light)
+{
+    static TigPalette white;
+    SDL_memset(&white, 0xff, sizeof(white));
+    TigArtBlitInfo lit = *b;
+    lit.flags = (b->flags & ~TIG_ART_BLT_PALETTE_ORIGINAL) | TIG_ART_BLT_PALETTE_OVERRIDE;
+    lit.palette = &white;
+    if (art_blit(index, &lit) != TIG_OK) return false;
+    for (int y = 0; y < t->clip.h / 2; ++y)
+        SDL_memcpy(light + (size_t)y * (t->clip.w / 2),
+            (const Uint8*)s->pixels + (size_t)(t->clip.y / 2 + y) * s->pitch + (size_t)(t->clip.x / 2) * 4,
+            (size_t)(t->clip.w / 2) * 4);
+    return true;
+}
+
+static uint32_t hd_effect_lit(const unsigned char* sample, uint32_t light, uint32_t old)
+{
+    unsigned char lit[4] = { 0, 0, 0, sample[3] };
+    for (int c = 0; c < 3; ++c)
+        lit[c] = tig_color_mult_table[256 * sample[c] + ((light >> (16 - 8 * c)) & 255)];
+    return hd_over(lit, old);
+}
+
+/* With an image, `light` holds the colour of every texel inside the clip. */
+static void hd_effect_copy(int index, const TigArtBlitInfo* b, SDL_Surface* s, const HdTarget* t, const HdImage* image, const uint32_t* light)
 {
     const TigArtCacheEntry* e = &tig_art_cache_entries[index];
     int d = tig_art_id_rotation_get(b->art_id), f = art_frame_get(index, b->art_id);
@@ -27,6 +71,15 @@ static void hd_effect_copy(int index, const TigArtBlitInfo* b, SDL_Surface* s, c
         for (int x = left; x < right; ++x) {
             int u = (int)(x - ox);
             if (!row[flip ? w - 1 - u : u]) continue;
+            if (image) {
+                uint32_t color = light[(size_t)(y - c->y / 2) * (c->w / 2) + x - c->x / 2];
+                for (int k = 0; k < 4; ++k) {
+                    int hx = 2 * u + k % 2;
+                    uint32_t* out = (k < 2 ? upper : lower) + 2 * x + k % 2;
+                    *out = hd_effect_lit(image->rgba + 4 * ((size_t)image->w * (2 * (y - oy) + k / 2) + (flip ? 2 * w - 1 - hx : hx)), color, *out);
+                }
+                continue;
+            }
             upper[2 * x] = upper[2 * x + 1] = lower[2 * x] = lower[2 * x + 1] = from[x];
         }
     }
@@ -80,7 +133,8 @@ static bool hd_effect_art(int index, TigArtBlitInfo* b, int* rc)
     int64_t bottom = SDL_min(SDL_min(s->h, data.height), (int64_t)z->y + z->height + pad);
     bool empty = left >= right || top >= bottom;
     uint32_t* saved = NULL;
-    if (!empty && !opaque) {
+    const HdImage* image = opaque ? hd_effect_ground(index, b) : NULL;
+    if (!empty && (!opaque || image)) {
         saved = SDL_malloc((size_t)(right - left) * (size_t)(bottom - top) * 4);
         if (!saved) return false;
     }
@@ -91,12 +145,13 @@ static bool hd_effect_art(int index, TigArtBlitInfo* b, int* rc)
 
     hd_art_destination = s;
     *rc = empty || opaque ? TIG_OK : hd_effect_planes(index, b, s, t, saved);
-    SDL_free(saved);
+    if (empty || (image && !hd_effect_light(index, b, s, t, saved))) image = NULL;
     if (*rc == TIG_OK) *rc = art_blit(index, b);
     if (*rc == TIG_OK && !empty) {
-        if (opaque) hd_effect_copy(index, b, s, t);
+        if (opaque) hd_effect_copy(index, b, s, t, image, saved);
         hd_target_finish(s, t->order, false);
     }
+    SDL_free(saved);
     *rc = hd_art_complete(*rc);
     return true;
 }

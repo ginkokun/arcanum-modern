@@ -671,6 +671,9 @@ void tile_draw_iso(GameDrawInfo* draw_info)
     outdoor_color = light_get_outdoor_color();
 
     light_buffers_lock();
+#ifdef ARC_HD_SLICE
+    tig_art_hd_static_begin();
+#endif
 
     for (v2 = 0; v2 < v1->num_rows; v2++) {
         v3 = &(v1->rows[v2]);
@@ -730,6 +733,9 @@ void tile_draw_iso(GameDrawInfo* draw_info)
                                         } else {
                                             art_blit_info.flags = 0;
                                         }
+#ifdef ARC_HD_SLICE
+                                        tig_art_prepare_static(&art_blit_info);
+#endif
                                     }
 
                                     if ((art_blit_info.flags & TIG_ART_BLT_BLEND_COLOR_LERP) != 0) {
@@ -843,5 +849,8 @@ void tile_draw_iso(GameDrawInfo* draw_info)
         }
     }
 
+#ifdef ARC_HD_SLICE
+    tig_art_hd_static_end();
+#endif
     light_buffers_unlock();
 }

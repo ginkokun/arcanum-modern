@@ -8,9 +8,15 @@ static uint32_t hd_over(const unsigned char *p, uint32_t old)
     return color;
 }
 
+/* One-frame art without an owner. */
+static bool hd_static_family(int type)
+{
+    return type == TIG_ART_TYPE_SCENERY || type == TIG_ART_TYPE_TILE;
+}
+
 static bool hd_ambient_family(int type)
 {
-    return type == TIG_ART_TYPE_SCENERY || type == TIG_ART_TYPE_CRITTER
+    return hd_static_family(type) || type == TIG_ART_TYPE_CRITTER
         || type == TIG_ART_TYPE_UNIQUE_NPC || type == TIG_ART_TYPE_MONSTER;
 }
 
@@ -110,7 +116,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
         return false;
     int type = tig_art_type(b->art_id);
     bool actor = type == TIG_ART_TYPE_CRITTER || type == TIG_ART_TYPE_MONSTER || type == TIG_ART_TYPE_UNIQUE_NPC;
-    bool eligible = actor ? hd_actor_enabled() : type == TIG_ART_TYPE_SCENERY && hd_static_enabled();
+    bool eligible = actor ? hd_actor_enabled() : hd_static_family(type) && hd_static_enabled();
     bool count = eligible && ambient_stats;
     bool override = eligible && hd_ambient_enabled() && (b->flags & TIG_ART_BLT_PALETTE_OVERRIDE);
     unsigned plain = TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X;
@@ -125,7 +131,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
         }
         return false;
     }
-    if (!actor && type != TIG_ART_TYPE_ROOF && type != TIG_ART_TYPE_SCENERY)
+    if (!actor && type != TIG_ART_TYPE_ROOF && !hd_static_family(type))
         return false;
     if (type == TIG_ART_TYPE_ROOF && tig_art_id_flags_get(b->art_id)) return false;
     int d = tig_art_id_rotation_get(b->art_id), f = art_frame_bound(tig_art_id_frame_get(b->art_id), e->hdr.num_frames);
@@ -144,7 +150,8 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
 #ifdef ARC_BENCH_SCENARIO_LINUX
         if (eligible) bench_f1_count(F1_PALETTE);
 #endif
-        if (eligible && hd_ambient_enabled()) hd_targets_reject();
+        /* Ground lies below everything else, so its doubled original is safe. */
+        if (eligible && type != TIG_ART_TYPE_TILE && hd_ambient_enabled()) hd_targets_reject();
         return false;
     }
     if (override)
@@ -153,7 +160,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
         tint = 0xffffff;
     else
         palette = e->palette_tbl[p]; /* indexed foreground is already lit */
-    const HdImage *image = type == TIG_ART_TYPE_SCENERY && !f ? hd_static_frame(e->hdr.hd,p,d) : NULL;
+    const HdImage* image = hd_static_family(type) && !f ? hd_static_frame(e->hdr.hd, p, d) : NULL;
     if (actor) image = hd_action_frame(e->path,e->hdr.hd_stamp,p,d,f);
     /* Plain indexed foreground samples retain the original mask. Cached
      * non-replacements already use the ordered SDL color-key copy. */
