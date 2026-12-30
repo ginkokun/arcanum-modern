@@ -126,6 +126,31 @@ int main(void){
  assert(releases==2&&acquires==1&&grab);
  release_fail=false;mock_time+=200;cursor_release_retry_tick();
  assert(releases==3&&!grab&&!requested&&cursor_option_faulted());
+ /* A hide can occur during the cooldown from a failed visible release.
+  * Remember it even if no release attempt runs while hidden. A restored
+  * request receives one immediate retry, not one retry per duplicate event. */
+ for(int visible_retry_fails=0;visible_retry_fails<2;visible_retry_fails++){
+   reset();start();release_fail=true;event(SDL_EVENT_WINDOW_FOCUS_LOST);
+   const unsigned delays[]={100,200,400,800,1600};
+   for(size_t j=0;j<sizeof(delays)/sizeof(*delays);j++){mock_time+=delays[j];cursor_release_retry_tick();}
+   assert(releases==6&&cursor_runtime.release_backoff_ms==2000&&cursor_option_release_pending());
+   unsigned before=releases;unsigned long long deadline=cursor_runtime.release_retry_at;
+   sdl_focus_lost();flags|=SDL_WINDOW_HIDDEN;pending_request=requested;mock_time+=50;
+   event(SDL_EVENT_WINDOW_HIDDEN);
+   assert(releases==before&&mock_time<deadline&&requested&&!grab);
+   flags&=~SDL_WINDOW_HIDDEN;requested|=pending_request;pending_request=false; /* SDL_OnWindowShown applies and clears pending flags. */
+   sdl_focus_gained();assert(grab&&requested);
+   release_fail=visible_retry_fails;mock_time+=50;event(SDL_EVENT_WINDOW_SHOWN);
+   assert(releases==before+1&&mock_time<deadline);
+   for(int j=0;j<20;j++){event(SDL_EVENT_WINDOW_SHOWN);event(SDL_EVENT_WINDOW_RESTORED);event(SDL_EVENT_WINDOW_FOCUS_GAINED);cursor_release_retry_tick();}
+   assert(releases==before+1&&acquires==1);
+   if(visible_retry_fails){
+     assert(grab&&requested&&cursor_option_release_pending());
+     release_fail=false;mock_time+=1999;cursor_release_retry_tick();assert(releases==before+1);
+     mock_time++;cursor_release_retry_tick();assert(releases==before+2);
+   }
+   assert(!grab&&!requested&&!cursor_option_release_pending()&&cursor_option_faulted());motion();assert(acquires==1);
+ }
  /* A foreign pending request of the same window is not ours to clear or
   * adopt, even while the getter reports inactive. */
  reset();cursor_confine=true;cursor_option_changed();requested=true;motion();

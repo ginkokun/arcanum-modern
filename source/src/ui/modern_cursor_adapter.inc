@@ -88,7 +88,8 @@ static void cursor_runtime_apply(CursorRuntime* r,SDL_Window* win,CursorInput in
          * when visible again, instead of allowing a restored request to
          * remain active for the remainder of an invisible-window backoff. */
         bool hidden=win && (SDL_GetWindowFlags(win)&SDL_WINDOW_HIDDEN);
-        if(r->release_wait_visible && !hidden) {
+        if(hidden) r->release_wait_visible=true;
+        else if(r->release_wait_visible) {
             r->release_wait_visible=false;
             r->release_retry_at=0;
         }
@@ -107,7 +108,6 @@ static void cursor_runtime_apply(CursorRuntime* r,SDL_Window* win,CursorInput in
             r->release_tries++;
             cursor_record(input,CURSOR_RELEASE,ok,after,true,r->release_tries==CURSOR_RELEASE_LOG_ATTEMPTS);
         } else if(teardown) cursor_record(input,CURSOR_RELEASE,ok,after,true,true);
-        r->release_wait_visible=hidden;
         unsigned delay=r->release_backoff_ms?r->release_backoff_ms*2:CURSOR_RELEASE_FIRST_MS;
         r->release_backoff_ms=delay>CURSOR_RELEASE_MAX_MS?CURSOR_RELEASE_MAX_MS:delay;
         r->release_retry_at=now+r->release_backoff_ms;
