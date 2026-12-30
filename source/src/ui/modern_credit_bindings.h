@@ -276,17 +276,17 @@ static const CreditTextRow credit_rows_11[]={
 static const CreditTextPage credit_text_11={true,false,20,credit_rows_11,UINT64_C(0x4)};
 
 static const CreditBinding credit_bindings[]={
-    {45,"slide\\Credits.bmp",481078,800,600,"36ebb67ee0eab03d473376ac2f64764647f670349de7b8452828aefa983500bf","TROIKA",{0,0,0,0},&credit_text_01},
+    {45,"slide\\Credits.bmp",481078,800,600,"36ebb67ee0eab03d473376ac2f64764647f670349de7b8452828aefa983500bf","TROIKA",{327,83,168,40},&credit_text_01},
     {46,"slide\\Credits2.bmp",481080,800,600,"66812d698835939ae1b89bc473a8bee94dc68f192fad5895a39a35384ab5176d",NULL,{0,0,0,0},&credit_text_02},
     {47,"slide\\Credits3.bmp",481080,800,600,"5a4691689dc05782cf188ebf54016f340542adb50d3619707711159a186eaccf",NULL,{0,0,0,0},&credit_text_03},
-    {48,"slide\\Credits4.bmp",481080,800,600,"90ea84c4530ede82ee17e60fbd338b6a744557629e080dfbf17c6939c1e14ac0","SIERRA™",{0,0,0,0},&credit_text_04},
-    {49,"slide\\Credits5.bmp",481080,800,600,"f847d3c1bbdef3192270e184b5c4ab9551cf6947b9c19451e61e491c7ca2ad2c","SIERRA™",{0,0,0,0},&credit_text_05},
-    {50,"slide\\Credits6.bmp",481080,800,600,"5e41fa54679b7694c7b8a0f8ab80a704fa6b2955d1a38a82224715081c376c39","SIERRA™",{0,0,0,0},&credit_text_06},
-    {51,"slide\\Credits7.bmp",481080,800,600,"a0234f8f7ca27d357b31d876b2e66301454d35b9c4b35067e5569a63be756997","SIERRA™",{0,0,0,0},&credit_text_07},
-    {52,"slide\\Credits8.bmp",481080,800,600,"483d491fe9950f45eb7cffa5b30f3a8eab150aaddc5afad8a969f632bef9c359","SIERRA™",{0,0,0,0},&credit_text_08},
-    {53,"slide\\Credits9.bmp",481080,800,600,"d25310b51add8f3c030e7816fd92ff2ed70a52ecd9ebdfded428c2dbe27b83a4","SIERRA™",{0,0,0,0},&credit_text_09},
-    {54,"slide\\Credits10.bmp",481080,800,600,"a98ad60f1694cf02e8a8a2fc54263f248abb97e631bb058ccc237be521ca44c1","SIERRA™",{0,0,0,0},&credit_text_10},
-    {55,"slide\\Credits11.bmp",481080,800,600,"8c2f1446390aeb390a19d38406887a43a0ba7983e8fe29272c5b56450f0c7330","SIERRA™",{0,0,0,0},&credit_text_11},
+    {48,"slide\\Credits4.bmp",481080,800,600,"90ea84c4530ede82ee17e60fbd338b6a744557629e080dfbf17c6939c1e14ac0","SIERRA™",{331,83,164,40},&credit_text_04},
+    {49,"slide\\Credits5.bmp",481080,800,600,"f847d3c1bbdef3192270e184b5c4ab9551cf6947b9c19451e61e491c7ca2ad2c","SIERRA™",{331,83,165,41},&credit_text_05},
+    {50,"slide\\Credits6.bmp",481080,800,600,"5e41fa54679b7694c7b8a0f8ab80a704fa6b2955d1a38a82224715081c376c39","SIERRA™",{331,83,165,40},&credit_text_06},
+    {51,"slide\\Credits7.bmp",481080,800,600,"a0234f8f7ca27d357b31d876b2e66301454d35b9c4b35067e5569a63be756997","SIERRA™",{331,83,164,41},&credit_text_07},
+    {52,"slide\\Credits8.bmp",481080,800,600,"483d491fe9950f45eb7cffa5b30f3a8eab150aaddc5afad8a969f632bef9c359","SIERRA™",{331,83,164,41},&credit_text_08},
+    {53,"slide\\Credits9.bmp",481080,800,600,"d25310b51add8f3c030e7816fd92ff2ed70a52ecd9ebdfded428c2dbe27b83a4","SIERRA™",{331,83,164,41},&credit_text_09},
+    {54,"slide\\Credits10.bmp",481080,800,600,"a98ad60f1694cf02e8a8a2fc54263f248abb97e631bb058ccc237be521ca44c1","SIERRA™",{331,83,164,41},&credit_text_10},
+    {55,"slide\\Credits11.bmp",481080,800,600,"8c2f1446390aeb390a19d38406887a43a0ba7983e8fe29272c5b56450f0c7330","SIERRA™",{332,84,163,39},&credit_text_11},
 };
 static const CreditBinding* credit_find_binding(int slide,const char* resource) {
     if(!resource) return NULL;
