@@ -9,6 +9,100 @@ static uint32_t checker(int x, int y)
     return (((x ^ y) & 1) ? 0x800000 : 0x008000) + 32*y + x;
 }
 
+/* The renderer's copy follows moves and changed regions only. Compare it with a
+ * full copy of the screen after random draws, scrolls and compositions. */
+static void test_updates(SDL_Surface* front)
+{
+    enum { W = 2 * WIDTH,
+        H = 2 * HEIGHT };
+    static uint32_t expected[H][W], sent[H][W], old[H][W];
+    unsigned seed = 7, moves = 0, small = 0, held = 0, own = 0, cut = 0;
+    bool separate = false;
+#define PICK(n) ((int)((seed = seed * 1103515245u + 12345u) >> 16) % (n))
+    hd_targets_configure(4096, 4096);
+    hd_targets_window(true); /* only now do untracked surfaces get a target */
+    CHECK(hd_ops_fill(world.surface, NULL, 0x112233) && hd_ops_fill(front, NULL, 0));
+    hd_targets_window(false);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            expected[y][x] = 0;
+    SDL_Rect dirty = { 0, 0, WIDTH, HEIGHT };
+    for (int step = 0; step < 4000; ++step) {
+        for (int n = PICK(3); n >= 0; --n) {
+            SDL_Rect r = { PICK(WIDTH), PICK(HEIGHT), 1, 1 };
+            r.w += PICK(WIDTH - r.x);
+            r.h += PICK(HEIGHT - r.y);
+            if (PICK(4) == 0) {
+                int dx = PICK(3) - 1, dy = PICK(3) - 1;
+                SDL_Rect from = { SDL_max(0, -dx), SDL_max(0, -dy), WIDTH - SDL_abs(dx), HEIGHT - SDL_abs(dy) };
+                SDL_Rect to = { SDL_max(0, dx), SDL_max(0, dy), from.w, from.h };
+                CHECK(hd_ops_blit(world.surface, &from, world.surface, &to, 0));
+                r = (SDL_Rect) { 0, 0, WIDTH, HEIGHT };
+            } else {
+                const HdTarget* t = hd_target_begin(world.surface, &(TigRect) { r.x, r.y, r.w, r.h });
+                CHECK(t);
+                for (int y = t->clip.y; y < t->clip.y + t->clip.h; ++y)
+                    for (int x = t->clip.x; x < t->clip.x + t->clip.w; ++x)
+                        t->pixels[y * (t->pitch / 4) + x] = PICK(0x7fff);
+                hd_target_finish(world.surface, t->order, false);
+            }
+            if (dirty.w)
+                SDL_GetRectUnion(&dirty, &r, &dirty);
+            else
+                dirty = r;
+        }
+        HdTargetUpdate u;
+        if (PICK(8) == 0) {
+            /* A present between the draw and its composition shows the old picture. */
+            CHECK(hd_target_take_update(front, &u));
+            held += !u.count;
+        } else {
+            hd_targets_window(true);
+            /* A clipped copy covers less than its rectangle says. */
+            const SDL_Rect clip = { 1, 1, WIDTH - 2, HEIGHT - 1 };
+            const bool clipped = separate && PICK(2);
+            if (clipped) CHECK(SDL_SetSurfaceClipRect(front, &clip));
+            CHECK(hd_ops_blit(world.surface, &dirty, front, &dirty, 0) && SDL_SetSurfaceClipRect(front, NULL));
+            if (clipped && !SDL_GetRectIntersection(&dirty, &clip, &dirty)) dirty.w = 0;
+            separate = clipped;
+            const HdTarget* t = hd_target_get(world.surface);
+            for (int y = 2 * dirty.y; y < 2 * (dirty.y + dirty.h); ++y)
+                for (int x = 2 * dirty.x; x < 2 * (dirty.x + dirty.w); ++x)
+                    expected[y][x] = t->pixels[y * (t->pitch / 4) + x];
+            dirty = (SDL_Rect) { 0, 0, WIDTH, HEIGHT };
+            if (clipped) {
+                ++cut;
+            } else if (PICK(10) == 0) {
+                /* Something else on the screen: it needs its own pixels again. */
+                CHECK(hd_ops_fill(front, &(SDL_Rect) { 1, 1, 2, 1 }, step));
+                for (int y = 2; y < 4; ++y)
+                    for (int x = 2; x < 6; ++x)
+                        expected[y][x] = step;
+                separate = true;
+                ++own;
+            } else if (PICK(3)) {
+                dirty.w = 0;
+            }
+            hd_targets_window(false);
+            CHECK(hd_target_get(front)->valid && hd_target_take_update(front, &u));
+        }
+        moves += u.moved.x || u.moved.y;
+        small += u.count && u.regions[0].w * u.regions[0].h < W * H;
+        SDL_memcpy(old, sent, sizeof(old));
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                if (x - u.moved.x >= 0 && x - u.moved.x < W && y - u.moved.y >= 0 && y - u.moved.y < H) sent[y][x] = old[y - u.moved.y][x - u.moved.x];
+        for (int i = 0; i < u.count; ++i)
+            for (int y = u.regions[i].y; y < u.regions[i].y + u.regions[i].h; ++y)
+                for (int x = u.regions[i].x; x < u.regions[i].x + u.regions[i].w; ++x)
+                    sent[y][x] = u.pixels[y * W + x];
+        CHECK(!SDL_memcmp(sent, expected, sizeof(sent)) && !hd_targets_rejections());
+    }
+#undef PICK
+    CHECK(moves > 200 && small > 200 && held > 50 && own > 100 && cut > 50);
+    fprintf(stderr, "PASS: 4000 updates equal the whole screen (%u moved, %u partial, %u held, %u with other windows)\n", moves, small, held, own);
+}
+
 static void test_ops(SDL_Surface *front)
 {
     TigVideoBuffer *bridge, *scratch;
@@ -34,7 +128,7 @@ static void test_ops(SDL_Surface *front)
     }
     CHECK(SDL_SetSurfaceClipRect(front, NULL));
     const HdTarget *w = hd_target_begin(world.surface, NULL);
-    CHECK(w && mid && dst && mid->pitch == 4*mid->w && w->pitch > 4*w->w);
+    CHECK(w && mid && dst && mid->pitch == 4 * mid->w && w->pitch == 4 * w->w);
     for (int y = 0; y < w->h; ++y)
         for (int x = 0; x < w->w; ++x)
             w->pixels[y*(w->pitch/4)+x] = checker(x,y);
@@ -85,6 +179,7 @@ static void test_ops(SDL_Surface *front)
         for (int y = 0; y < w->h; ++y)
             for (int x = 0; x < w->w; ++x) before[y][x] = sample(w,x,y);
         CHECK(!tig_window_scroll(0, dx, dy) && !tig_window_display());
+        hd_target_unshare(front); /* read the screen's own pixels below */
         for (int y = 0; y < w->h; ++y)
             for (int x = 0; x < w->w; ++x) {
                 int a = x - 2*dx, b = y - 2*dy;

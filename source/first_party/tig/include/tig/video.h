@@ -25,6 +25,9 @@ bool tig_video_hd_dropped(void);
 void tig_video_hd_request(bool hd);
 bool tig_video_hd_pending(void);
 bool tig_video_hd_resize_pending(void);
+/* The player is still changing the zoom: stay in Classic until it rests. */
+void tig_video_hd_settle(void);
+bool tig_video_hd_settling(void);
 void tig_video_hd_begin(void);
 /* A rejected frame has already been presented; restore the current HD mode. */
 bool tig_video_hd_recovery_pending(void);

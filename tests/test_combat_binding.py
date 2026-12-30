@@ -107,7 +107,7 @@ static bool press(int key,int mods){
 int main(void){
     memcpy(key_binding,key_defaults,sizeof(key_binding));
 #ifdef ARC_HD_SLICE
-    key_binding[KB_GRAPHICS]=key_default(KB_GRAPHICS);
+    key_binding[KB_GRAPHICS]=SDL_SCANCODE_F5|KEY_SHIFT; /* The old default, kept in saved settings. */
     SDL_Event f5={.type=SDL_EVENT_KEY_DOWN,.key={SDL_SCANCODE_F5,0,false}};
     assert(!handle_event(&f5) && !graphics_key); /* Plain F5 down reaches stock. */
     f5.key.repeat=true;f5.key.mod=SDL_KMOD_SHIFT;

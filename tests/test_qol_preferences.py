@@ -91,21 +91,21 @@ int main(void){
     assert(!key_assign(KB_INVENTORY,SDL_SCANCODE_L));
     assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && *key_status);
     assert(!key_assign(KB_INVENTORY,40)); /* Return belongs to modal controls. */
-    assert(key_assign(KB_INVENTORY,SDL_SCANCODE_B));
+    assert(key_assign(KB_INVENTORY,SDL_SCANCODE_N));
     assert(key_assign(KB_COMBAT,SDL_SCANCODE_E|KEY_SHIFT));
     assert(!key_assign(KB_INVENTORY,SDL_SCANCODE_E|KEY_SHIFT));
     assert(!key_assign(KB_COMBAT,SDL_SCANCODE_E|(1<<20)));
     assert(key_assign(KB_UP,0)); /* An unbound camera direction must stay unbound. */
     assert(KB_SORT==16);
-    assert(key_assign(KB_SORT,SDL_SCANCODE_B|KEY_SHIFT));
+    assert(key_assign(KB_SORT,SDL_SCANCODE_N|KEY_SHIFT));
     assert(!key_assign(KB_SORT,SDL_SCANCODE_L));
-    memset(key_binding,0,sizeof(key_binding));key_load();assert(key_binding[KB_SORT]==(SDL_SCANCODE_B|KEY_SHIFT));
+    memset(key_binding,0,sizeof(key_binding));key_load();assert(key_binding[KB_SORT]==(SDL_SCANCODE_N|KEY_SHIFT));
     assert(key_assign(KB_SORT,KEY_MOUSE|SDL_BUTTON_X1|KEY_SHIFT));
     key_load();assert(key_binding[KB_SORT]==(KEY_MOUSE|SDL_BUTTON_X1|KEY_SHIFT));
     assert(!key_assign(KB_COMBAT,KEY_MOUSE|SDL_BUTTON_MIDDLE));
     assert(!key_assign(KB_SORT,KEY_MOUSE|1));
     assert(key_assign(KB_SORT,0));key_load();assert(!key_binding[KB_SORT]);
-    assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_B && key_binding[KB_UP]==0);
+    assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_N && key_binding[KB_UP]==0);
     assert(key_binding[KB_END]==SDL_SCANCODE_E && key_binding[KB_COMBAT]==(SDL_SCANCODE_E|KEY_SHIFT));
     FILE* f=fopen("modern-ui/keys.ini","w");assert(f);fputs("0=13\n1=13\n",f);fclose(f);
     key_load();assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_SORT]==(KEY_MOUSE|SDL_BUTTON_MIDDLE)); /* Reject ambiguous file. */
@@ -199,7 +199,8 @@ int main(void){
     key_load();
     assert(key_binding[KB_INVENTORY]==SDL_SCANCODE_I && key_binding[KB_JOURNAL]==SDL_SCANCODE_L);
     assert(key_binding[KB_GRAPHICS]==SDL_SCANCODE_U && !key_binding[KB_HUD]);
-    assert(key_default(KB_GRAPHICS)==(SDL_SCANCODE_F5|KEY_SHIFT));
+    assert(key_default(KB_GRAPHICS)==SDL_SCANCODE_B); /* No other action uses it. */
+    for(int i=0;i<KB_GRAPHICS;i++)assert((key_default(i)&~KEY_SHIFT)!=SDL_SCANCODE_B);
     assert(!key_assign(KB_MODE,SDL_SCANCODE_F5|KEY_SHIFT));
     assert(!key_assign(KB_GRAPHICS,SDL_SCANCODE_F5));
     assert(key_assign(KB_GRAPHICS,SDL_SCANCODE_F5|KEY_SHIFT));
@@ -255,10 +256,10 @@ int main(void){
     for(int i=0;i<KB_COUNT;i++)assert(key_binding[i]==(i==KB_MAP?SDL_SCANCODE_N:key_default(i)));
     /* The editor accepts brackets for any action, reports conflicts and saves the result. */
     assert(!key_assign(KB_MAP,SDL_SCANCODE_LEFTBRACKET) && *key_status);
-    assert(key_assign(KB_PARTY_PREVIOUS,SDL_SCANCODE_B) && key_assign(KB_MAP,SDL_SCANCODE_LEFTBRACKET));
+    assert(key_assign(KB_PARTY_PREVIOUS,SDL_SCANCODE_O) && key_assign(KB_MAP,SDL_SCANCODE_LEFTBRACKET));
     assert(key_assign(KB_PARTY_NEXT,0));
     memset(key_binding,0,sizeof(key_binding));key_load();
-    assert(key_binding[KB_PARTY_PREVIOUS]==SDL_SCANCODE_B && key_binding[KB_MAP]==SDL_SCANCODE_LEFTBRACKET && !key_binding[KB_PARTY_NEXT]);
+    assert(key_binding[KB_PARTY_PREVIOUS]==SDL_SCANCODE_O && key_binding[KB_MAP]==SDL_SCANCODE_LEFTBRACKET && !key_binding[KB_PARTY_NEXT]);
     /* An existing binding on a bracket key wins over the new default. */
     f=fopen("modern-ui/keys.ini","w");assert(f);
     fprintf(f,"version=2\n%d=%d\n",KB_INVENTORY,SDL_SCANCODE_RIGHTBRACKET);fclose(f);

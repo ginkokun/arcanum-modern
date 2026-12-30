@@ -98,15 +98,26 @@ static bool blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const
     if (!SDL_GetRectIntersection(from, &bounds, &r)) return true;
     int64_t x = (int64_t)to->x + r.x - from->x, y = (int64_t)to->y + r.y - from->y;
     if (x >= dst->w || y >= dst->h) return true;
+    SDL_BlendMode mode;
+    bool keyed = SDL_SurfaceHasColorKey(src);
+    if (src == dst) {
+        /* A scrolled view: the renderer can move its own copy in the same way. */
+        int dx = (int)x - r.x, dy = (int)y - r.y;
+        SDL_Rect clip;
+        if (r.w == dst->w - SDL_abs(dx) && r.h == dst->h - SDL_abs(dy) && SDL_GetSurfaceClipRect(dst, &clip)
+            && clip.w == dst->w && clip.h == dst->h) hd_target_move(dst, dx, dy);
+    } else {
+        hd_target_unshare(src);
+    }
+    bool shared = x == r.x && y == r.y && !keyed && SDL_GetSurfaceBlendMode(src, &mode) && mode == SDL_BLENDMODE_NONE
+        && hd_target_share(dst, src, &r);
     const HdTarget *prev = hd_target_get(dst);
     bool valid = prev && prev->valid;
     const HdTarget *out = hd_target_begin(dst, &(TigRect){x,y,r.w,r.h});
     if (!out) return true; /* fully clipped or pool suspended */
     const HdTarget *in = hd_target_get(src);
     if (!hd_target_get(dst)) return false; /* alias suspended the pool */
-    SDL_BlendMode mode;
     Uint8 red, green, blue, alpha;
-    bool keyed = SDL_SurfaceHasColorKey(src);
     if ((in && !(in == out ? valid : in->valid)) || !src->pixels || SDL_MUSTLOCK(src)
         || SDL_GetSurfaceColorspace(src) != SDL_COLORSPACE_SRGB
         || SDL_GetSurfaceColorspace(dst) != SDL_COLORSPACE_SRGB
@@ -118,7 +129,10 @@ static bool blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const
 
     int sx = (int)(r.x + (out->clip.x/2 - x)), sy = (int)(r.y + (out->clip.y/2 - y));
     bool opaque = !keyed && mode == SDL_BLENDMODE_NONE;
-    if (opaque) copy(in, src, sx, sy, out);
+    if (shared)
+        (void)0;
+    else if (opaque)
+        copy(in, src, sx, sy, out);
     else if (!valid || in == out || !over(in, src, sx, sy, out, mode, alpha, keyed)) return false;
     hd_target_finish(dst, out->order, opaque);
     return true;

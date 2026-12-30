@@ -1488,7 +1488,12 @@ static void log_font_build(Uint64 started, int failed, int reduced)
 static void update_geometry(void)
 {
     int w,h;
-    SDL_GetCurrentRenderOutputSize(renderer,&w,&h);
+    /* The current size also follows the letterbox of the world, whose rounding
+     * differs by a few pixels at each zoom step. That rebuilt every font. */
+    if (SDL_GetRenderTarget(renderer))
+        SDL_GetCurrentRenderOutputSize(renderer, &w, &h);
+    else
+        SDL_GetRenderOutputSize(renderer, &w, &h);
     float next_density=(float)h/900.0f;
     if(next_density<0.5f) next_density=0.5f;
     bool rebuild=w!=output_width || h!=output_height || fonts[1].size!=text_size()
@@ -3807,6 +3812,9 @@ static void world_zoom_sync(void)
             world_zoom_log(width, height, resized);
             if (resized) {
                 zoom_failed_width = zoom_failed_height = 0;
+#ifdef ARC_HD_SLICE
+                if (active && zoom_pending) tig_video_hd_settle();
+#endif
             } else {
                 zoom_failed_width = width;
                 zoom_failed_height = height;
