@@ -128,7 +128,8 @@ static void SDL_GetRectIntersection(const SDL_Rect* a,const SDL_Rect* b,SDL_Rect
 {(void)a;(void)b;(void)c;assert(false);}
 static bool inside(SDL_FRect r,float x,float y){(void)r;(void)x;(void)y;return false;}
 '''
-for declaration in ('static bool make_font(', 'static float text_measure('):
+for declaration in ('static bool credit_spacing_codepoint(', 'static void native_font_credit_coverage(',
+                    'static bool make_font(', 'static float text_measure('):
     code += '\n' + function(ui, declaration)
 code += r'''
 static char drawn[8192];

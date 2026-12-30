@@ -43,7 +43,7 @@ code = r'''
 typedef uint32_t Uint32;
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {int unused;} SDL_Texture;
-typedef struct {stbtt_packedchar glyphs[GLYPH_COUNT];SDL_Texture* texture;float size,density;} NativeFont;
+''' + modern[modern.index('typedef struct NativeFont'):modern.index('typedef struct ArtTexture')] + r'''
 static NativeFont fonts[1];
 typedef struct {int r,g,b,a;} SDL_Color;
 #define MUTED ((SDL_Color){0})
@@ -92,6 +92,8 @@ static const char* tactical_text(int id) {assert(id==TC_END);return speech->end;
 static const char* key_name(int id) {assert(id==KB_END);return "E";}
 static const char* combat_mode_text(int mode) {return mode?speech->turns:speech->real;}
 ''' + '\n'.join(line for line in bar.splitlines() if line.startswith('#define BOTTOM_BAR_')) + '\n' + '\n'.join((
+    function(modern, 'static bool credit_spacing_codepoint('),
+    function(modern, 'static void native_font_credit_coverage('),
     function(modern, 'static bool make_font('),
     function(bar, 'static SDL_FRect bottom_bar_rect('),
     function(bar, 'static SDL_FRect bottom_bar_message_rect('),

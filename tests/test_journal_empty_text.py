@@ -39,11 +39,7 @@ typedef struct {SDL_FRect rect; int action; bool enabled;} Button;
 typedef struct {int chapter,id;} JournalMark;
 typedef struct {char text[512]; int style; bool heading,entry_start; int entry;} BookLine;
 typedef struct {int texture;} SDL_Texture;
-typedef struct {
-    stbtt_packedchar glyphs[GLYPH_COUNT];
-    float size, density;
-    SDL_Texture* texture;
-} NativeFont;
+''' + source[source.index('typedef struct NativeFont'):source.index('typedef struct ArtTexture')] + r'''
 enum { BUTTON_FONT=5, MENU_BUTTON_FONT=6, FONT_COUNT=7 };
 static NativeFont fonts[FONT_COUNT];
 static void* renderer;
@@ -143,7 +139,8 @@ enum {QUEST_STATE_COMPLETED, QUEST_STATE_BOTCHED, QUEST_STATE_MENTIONED};
 static const char* modern_logbook_state_label(int s){(void)s;return "";}
 '''
 code += append_utf8_source(ui)
-for name in ('make_font', 'text_measure', 'text_draw_scaled', 'text_draw', 'add_line', 'wrap_text',
+for name in ('credit_spacing_codepoint', 'native_font_credit_coverage', 'make_font',
+             'text_measure', 'text_draw_scaled', 'text_draw', 'add_line', 'wrap_text',
              'fold_search', 'rebuild_book', 'update_geometry', 'draw_journal'):
     code += '\n' + function(name)
 
