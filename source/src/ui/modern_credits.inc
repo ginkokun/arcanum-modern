@@ -125,7 +125,9 @@ static struct {
 static SDL_FRect credit_button(enum CreditAction action)
 {
     float width=fminf(202,(canvas_w-40)/4);
-    return (SDL_FRect){canvas_w/2+(action-CREDIT_PREVIOUS-2)*width+3,
+    /* The enum may be unsigned: Previous and Pause need negative offsets. */
+    const int offset=(int)action-(int)CREDIT_PREVIOUS-2;
+    return (SDL_FRect){canvas_w/2+offset*width+3,
         canvas_h-69,width-6,52};
 }
 
