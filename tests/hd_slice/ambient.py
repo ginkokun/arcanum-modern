@@ -49,7 +49,7 @@ def run(probe):
             sys.stderr.write(proc.stderr)
             proc.check_returncode()
         result = proc.stdout
-        if result.strip() != 'classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic,absent,off,on,bypass,restored,off-again,malformed,mixed-off,mixed-full,mixed-refresh,mixed-off-again':
+        if result.strip() != 'classic,classic-marker,prefix,ambient,cool,original,white,override,blend-original,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic,absent,off,on,bypass,restored,off-again,malformed,mixed-off,mixed-full,mixed-refresh,mixed-off-again':
             raise ValueError('unexpected publication sequence; check HD slice build')
         reports = [json.loads(line) for line in proc.stderr.splitlines() if line.startswith('{"event":"ambient_world"')]
         if len(reports) != 25:
@@ -68,8 +68,10 @@ def run(probe):
                 raise ValueError(f'tint was not bypassed: {r}')
         if reports[17]['requested'] or reports[17]['attempts'] or reports[17]['hd']:
             raise ValueError('Classic did not bypass the switch')
-        if reports[7]['hd'] or reports[7]['rejected']['override'] != 1 or reports[7]['tinted'] != 2:
-            raise ValueError('late rejection was not counted separately from samples')
+        for index, flags, tinted in ((2, 0, 3), (7, 0, 3), (8, 1, 2)):
+            r = reports[index]
+            if not r['hd'] or r['rejected']['override'] or r['rejected']['flags'] != flags or r['tinted'] != tinted:
+                raise ValueError(f'local light or a blend was not counted: {r}')
         for index, samples in ((21, 0), (22, 2), (23, 3), (24, 0)):
             r = reports[index]
             if not r['requested'] or r['sampled'] != samples or r['tinted'] != samples or (samples and not r['hd']):
