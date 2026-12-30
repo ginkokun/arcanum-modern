@@ -2,7 +2,8 @@
 #ifndef MRV999_CURSOR_POLICY_H
 #define MRV999_CURSOR_POLICY_H
 #include <stdbool.h>
-typedef enum { GRAB_UNKNOWN, GRAB_NO, GRAB_YES } GrabObservation;
+/* GRAB_REQUESTED includes inactive or pending SDL requests that may re-grab on focus. */
+typedef enum { GRAB_UNKNOWN, GRAB_NO, GRAB_YES, GRAB_REQUESTED } GrabObservation;
 typedef enum { CURSOR_NONE, CURSOR_ACQUIRE, CURSOR_RELEASE } CursorCommand;
 typedef enum { CURSOR_SAMPLE, CURSOR_SUSPEND, CURSOR_RESUME, CURSOR_EXPLICIT_RETRY } CursorEvent;
 typedef struct {
@@ -34,7 +35,7 @@ static CursorCommand cursor_step(CursorPolicy* s, CursorInput i, CursorEvent eve
         if(wanted) {s->faulted=true;wanted=false;} /* Unexpected OS release: never loop re-acquire. */
     }
     if(s->possible_ownership) {
-        if(i.observed==GRAB_UNKNOWN) {s->faulted=true;wanted=false;}
+        if(i.observed==GRAB_UNKNOWN || (i.observed==GRAB_REQUESTED && wanted)) {s->faulted=true;wanted=false;}
         return wanted?CURSOR_NONE:CURSOR_RELEASE;
     }
     /* Do not acquire or release a grab belonging to another subsystem. */

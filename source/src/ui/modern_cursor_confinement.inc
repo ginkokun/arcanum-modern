@@ -55,11 +55,20 @@ void modern_cursor_suspend(void)
     cursor_runtime_apply(&cursor_runtime,window,i,CURSOR_SUSPEND,false);
 }
 
-/* Called even inside synchronous menu, modal and movie TIG pumps. It can only
- * release an unresolved owned grab and never acquires. */
+/* Called even inside synchronous menu, modal and movie TIG pumps. Never
+ * acquires. Check the actual focus/visibility as a fallback if a window
+ * event was consumed elsewhere, in addition to retrying owned requests. */
 static void cursor_release_retry_tick(void)
 {
-    if(cursor_release_pending(&cursor_runtime.policy)) modern_cursor_suspend();
+    if(!cursor_runtime.policy.possible_ownership) return;
+    if(cursor_release_pending(&cursor_runtime.policy) || !window) {
+        modern_cursor_suspend();
+        return;
+    }
+    SDL_WindowFlags flags=SDL_GetWindowFlags(window);
+    if(!(flags&SDL_WINDOW_INPUT_FOCUS) || flags&(SDL_WINDOW_MINIMIZED|SDL_WINDOW_HIDDEN)
+        || SDL_GetKeyboardFocus()!=window || SDL_GetMouseFocus()!=window)
+        modern_cursor_suspend();
 }
 
 static void cursor_shutdown(void)
@@ -95,7 +104,15 @@ static void cursor_observe_event(const SDL_Event* event)
         if(event->window.windowID==id) {cursor_wait_focus=true;modern_cursor_suspend();}
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
-        if(event->window.windowID==id) {cursor_wait_focus=false;cursor_fresh_motion=false;}
+        if(event->window.windowID==id) {
+            cursor_wait_focus=false;cursor_fresh_motion=false;
+            if(cursor_release_pending(&cursor_runtime.policy)) modern_cursor_suspend();
+        }
+        break;
+    case SDL_EVENT_WINDOW_SHOWN:
+    case SDL_EVENT_WINDOW_RESTORED:
+        if(event->window.windowID==id && cursor_release_pending(&cursor_runtime.policy))
+            modern_cursor_suspend();
         break;
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
     case SDL_EVENT_WINDOW_MINIMIZED:

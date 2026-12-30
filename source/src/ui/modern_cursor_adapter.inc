@@ -7,11 +7,12 @@ typedef struct {
     unsigned release_tries;
     unsigned release_backoff_ms;
     uint64_t release_retry_at;
+    bool release_wait_visible;
 } CursorRuntime;
 
 static void cursor_release_reset(CursorRuntime* r)
 {
-    r->release_tries=0;r->release_backoff_ms=0;r->release_retry_at=0;
+    r->release_tries=0;r->release_backoff_ms=0;r->release_retry_at=0;r->release_wait_visible=false;
 }
 
 static GrabObservation cursor_observe(SDL_Window* win)
@@ -23,9 +24,17 @@ static GrabObservation cursor_observe(SDL_Window* win)
     SDL_ClearError();
     bool grabbed=SDL_GetWindowMouseGrab(win);
     bool failed=*SDL_GetError()!=0;
+    SDL_ClearError();
+    /* SDL 3.4.8 loses the active backend grab on focus loss but keeps the
+     * request bit; focus gain can restore it automatically. Window flags
+     * include pending requests for hidden windows. Both must be absent
+     * before we relinquish our ownership record. */
+    SDL_WindowFlags flags=SDL_GetWindowFlags(win);
+    failed=failed || *SDL_GetError()!=0;
     if(saved) {SDL_SetError("%s",saved);SDL_free(saved);} else SDL_ClearError();
     if(failed) return GRAB_UNKNOWN;
-    return grabbed?GRAB_YES:GRAB_NO;
+    if(grabbed) return GRAB_YES;
+    return (flags&SDL_WINDOW_MOUSE_GRABBED)?GRAB_REQUESTED:GRAB_NO;
 }
 
 /* cursor_record is supplied by the UI. No cursor position or sensitive text. */
@@ -47,8 +56,8 @@ static void cursor_runtime_apply(CursorRuntime* r,SDL_Window* win,CursorInput in
         cursor_record(input,CURSOR_NONE,false,GRAB_UNKNOWN,true,false);
         return;
     }
-    if(!r->policy.possible_ownership && input.observed==GRAB_YES) {
-        /* An existing grab of this same window is not ours either. */
+    if(!r->policy.possible_ownership && (input.observed==GRAB_YES || input.observed==GRAB_REQUESTED)) {
+        /* An existing active or pending grab of this same window is not ours either. */
         r->policy.suspended=true;
         return;
     }
@@ -75,6 +84,14 @@ static void cursor_runtime_apply(CursorRuntime* r,SDL_Window* win,CursorInput in
         /* Retry release only, with bounded exponential backoff. Never abandon a
          * possibly owned grab merely because a previous attempt failed. */
         uint64_t now=SDL_GetTicks();
+        /* While hidden SDL clears pending flags only. Retry once immediately
+         * when visible again, instead of allowing a restored request to
+         * remain active for the remainder of an invisible-window backoff. */
+        bool hidden=win && (SDL_GetWindowFlags(win)&SDL_WINDOW_HIDDEN);
+        if(r->release_wait_visible && !hidden) {
+            r->release_wait_visible=false;
+            r->release_retry_at=0;
+        }
         if(!teardown && now<r->release_retry_at) return;
         bool ok=win && SDL_GetWindowID(win) && SDL_SetWindowMouseGrab(win,false);
         GrabObservation after=cursor_observe(win);
@@ -90,6 +107,7 @@ static void cursor_runtime_apply(CursorRuntime* r,SDL_Window* win,CursorInput in
             r->release_tries++;
             cursor_record(input,CURSOR_RELEASE,ok,after,true,r->release_tries==CURSOR_RELEASE_LOG_ATTEMPTS);
         } else if(teardown) cursor_record(input,CURSOR_RELEASE,ok,after,true,true);
+        r->release_wait_visible=hidden;
         unsigned delay=r->release_backoff_ms?r->release_backoff_ms*2:CURSOR_RELEASE_FIRST_MS;
         r->release_backoff_ms=delay>CURSOR_RELEASE_MAX_MS?CURSOR_RELEASE_MAX_MS:delay;
         r->release_retry_at=now+r->release_backoff_ms;
