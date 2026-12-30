@@ -1,4 +1,5 @@
 #include "hd_ops.h"
+#include "tig/video.h"
 
 static uint32_t *row(const HdTarget *t, int y)
 {
@@ -132,6 +133,9 @@ bool hd_ops_blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const
         && clip.w == dst->w && clip.h == dst->h && src->w == dst->w && src->h == dst->h
         && (!from || SDL_RectsEqual(from, &clip)) && (!to || SDL_RectsEqual(to, &clip))
         && !SDL_SurfaceHasColorKey(src) && SDL_GetSurfaceBlendMode(src, &mode) && mode == SDL_BLENDMODE_NONE);
-    if (hd_targets_follow(src, dst) && (!ok || flags || !blit(src, from, dst, to))) hd_targets_reject();
+    /* Floating text sets ALPHA_CONST, but SDL_BlitSurface above never uses the
+     * flag or its opacity, so the ordinary keyed copy is already exact. */
+    if (hd_targets_follow(src, dst)
+        && (!ok || (flags & ~TIG_VIDEO_BUFFER_BLIT_BLEND_ALPHA_CONST) || !blit(src, from, dst, to))) hd_targets_reject();
     return ok;
 }

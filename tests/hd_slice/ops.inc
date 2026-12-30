@@ -120,6 +120,35 @@ static void test_ops(SDL_Surface *front)
     CHECK(mixed != 0xa06020 && sample(dst,6,4) == mixed && sample(dst,7,5) == mixed);
     SDL_DestroySurface(layer);
 
+    /* Floating text: a keyed copy flagged ALPHA_CONST. Classic ignores the
+     * opacity, so the text is solid and HD detail survives under the key. */
+    TigVideoBuffer* text;
+    CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo) {
+                                       .flags = TIG_VIDEO_BUFFER_CREATE_COLOR_KEY, .width = 2, .height = 1, .color_key = 0x00ff00 },
+        &text));
+    CHECK(!tig_video_buffer_fill(text, NULL, 0x00ff00));
+    CHECK(!tig_video_buffer_fill(text, &(TigRect) { 1, 0, 1, 1 }, 0xe0d0c0));
+    const HdTarget* detail = hd_target_begin(world.surface, &(TigRect) { 1, 1, 2, 1 });
+    CHECK(detail);
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 4; ++x)
+            detail->pixels[(2 + y) * (detail->pitch / 4) + 2 + x] = checker(2 + x, 2 + y);
+    hd_target_finish(world.surface, detail->order, true);
+    for (int opacity = 0; opacity < 256; opacity += 85) {
+        CHECK(!tig_video_buffer_blit(&(TigVideoBufferBlitInfo) { .flags = TIG_VIDEO_BUFFER_BLIT_BLEND_ALPHA_CONST,
+            .src_video_buffer = text,
+            .src_rect = &text->frame,
+            .dst_video_buffer = &world,
+            .dst_rect = &(TigRect) { 1, 1, 2, 1 },
+            .alpha = { opacity } }));
+        CHECK(!hd_targets_rejections());
+        CHECK((((uint32_t*)((Uint8*)world.surface->pixels + world.surface->pitch))[2] & 0xffffff) == 0xe0d0c0);
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 4; ++x)
+                CHECK(sample(detail, 2 + x, 2 + y) == (x < 2 ? checker(2 + x, 2 + y) : 0xe0d0c0));
+    }
+    CHECK(!tig_video_buffer_destroy(text));
+
     /* Stretched 3x2 at -3 can succeed with zero copied pixels. Never infer
      * ordinary coverage or allow a later fill to repair this candidate. */
     TigVideoBuffer *small;
