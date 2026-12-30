@@ -52,7 +52,8 @@ preserve saves, settings, portraits and custom backgrounds.
 
 To remove Renaissance, close it and run this in a terminal in the game folder:
   ./renaissance-launcher --uninstall .
-It shows the space that the program and the downloaded HD files take, and
-removes nothing until you repeat it with --keep-hd or --remove-hd at the end.
+It shows the space that the program and the downloaded HD textures and
+movies take, and removes nothing until you repeat it with --keep-hd or
+--remove-hd at the end.
 The original game, saves, settings and generated maps stay. If you made Steam
 start Renaissance, clear the launch options of Arcanum in Steam.

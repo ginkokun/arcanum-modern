@@ -7,7 +7,7 @@ coverage depends on the installed modules and game data.
 ## Preparing HD maps
 
 On Windows, macOS and Linux, Renaissance offers missing maps at startup together
-with its other [HD files](hd-media.md). Tick **Local maps** and start, or choose
+with the [HD textures](hd-media.md). Tick **Local maps** and start, or choose
 **Play now** to use the original maps. **Skip and don’t ask again** hides the
 startup prompt.
 

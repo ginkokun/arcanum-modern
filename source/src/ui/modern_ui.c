@@ -2486,7 +2486,7 @@ static const char* graphics_status(void)
     if (actual.hd) return "";
     switch (actual.reason) {
     case HD_OUTPUT:
-        return tr("Cet affichage ne prend pas en charge les textures HD.", "This display mode does not support HD textures.");
+        return tr("Cet affichage ne prend pas en charge le monde HD.", "This display mode does not support the HD world.");
     case HD_REJECTED:
         return tr("Les textures originales sont utilisées : cette scène ne prend pas en charge le mode HD.", "Using original textures: this scene does not support HD.");
     case HD_MEMORY:
@@ -2494,12 +2494,12 @@ static const char* graphics_status(void)
     case HD_INCOMPLETE:
         return tr("Les textures originales sont utilisées pendant la préparation de la scène HD.", "Using original textures while the HD scene is prepared.");
     case HD_TEXTURE:
-        return tr("Les textures originales sont utilisées : textures HD indisponibles.", "Using original textures: HD textures are unavailable.");
+        return tr("Les textures originales sont utilisées : monde HD indisponible.", "Using original textures: the HD world is unavailable.");
     case HD_RESET:
     case HD_HELD:
         return tr("Le rendu HD reprendra après la réinitialisation de l’affichage.", "HD rendering will resume after the display resets.");
     default:
-        return tr("Les textures HD ne sont pas encore disponibles.", "HD textures are not available yet.");
+        return tr("Le monde HD n’est pas encore disponible.", "The HD world is not available yet.");
     }
 }
 
@@ -3056,7 +3056,7 @@ static void draw_graphics_visual_page(float x, float y, float width, bool pendin
         .action = VISUAL_MASTER_ACTION,
         .label = tr("Graphismes améliorés", "Improved graphics"),
         .help = improved ? tr("Désactivé, le jeu retrouve son aspect d’origine.", "Off brings back the original look.")
-                         : tr("Aspect d’origine. Les fichiers HD sont conservés.", "The original look. HD files are kept."),
+                         : tr("Aspect d’origine. Les textures HD sont conservées.", "The original look. HD textures are kept."),
         .value = improved ? tr("Activé", "On") : tr("Désactivé", "Off"),
         .available = master_available,
     };

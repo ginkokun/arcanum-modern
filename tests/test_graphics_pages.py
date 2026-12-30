@@ -85,7 +85,7 @@ static int scroll_edge_speed_get(void){return 100;}
 static const char* tr(const char* fr,const char* en){
     if(long_locale) {
         if(strcmp(en,"Off brings back the original look.")==0)return "Si está desactivado, el juego recupera por completo su aspecto original.";
-        if(strcmp(en,"The original look. HD files are kept.")==0)return "Aspecto original. Los archivos HD descargados se conservan en el disco.";
+        if(strcmp(en,"The original look. HD textures are kept.")==0)return "Aspecto original. Las texturas HD descargadas se conservan en el disco.";
     }
     return language_fr?fr:en;
 }
@@ -155,10 +155,10 @@ static int graphics_hd_rows(GraphicsHdRow* rows)
         {{"Nothing is available for download yet.","Download all"},{"Installed",""},{"Portraits, story slides  ·  Not available yet","Download"},{"Suits this screen  ·  Not available yet","Download"},{"Created on this computer, 5 to 10 min  ·  8.0 GB","Create"}}};
     static const char* const fr[][5][2]={
         {{"6,2 Go à télécharger  ·  Libre : 102,4 Go","Tout télécharger"},{"Installé",""},{"Portraits, illustrations de l’histoire  ·  412 Mo","Télécharger"},{"Convient à cet écran  ·  5,8 Go","Télécharger"},{"Créées sur cet ordinateur, 5 à 10 min  ·  8,0 Go","Créer"}},
-        {{"6,2 Go à télécharger. Il manque 10,3 Go d’espace.","Tout télécharger"},{"Cet affichage ne prend pas en charge les textures HD.",""},{"Portraits, illustrations de l’histoire  ·  Téléchargement en arrière-plan","Annuler : 100 %"},{"Appuyez encore pour supprimer 10,3 Go.","Supprimer ?"},{"Génération interrompue ; reprise possible ici.","Créer"}},
+        {{"6,2 Go à télécharger. Il manque 10,3 Go d’espace.","Tout télécharger"},{"Cet affichage ne prend pas en charge le monde HD.",""},{"Portraits, illustrations de l’histoire  ·  Téléchargement en arrière-plan","Annuler : 100 %"},{"Appuyez encore pour supprimer 10,3 Go.","Supprimer ?"},{"Génération interrompue ; reprise possible ici.","Créer"}},
         {{"Tout est installé  ·  Libre : 102,4 Go","Tout télécharger"},{"Installé",""},{"Portraits, illustrations de l’histoire  ·  Installé : 412 Mo","Supprimer"},{"Convient à cet écran  ·  Installé : 5,8 Go","Supprimer"},{"Prêtes : 7,9 Go",""}},
         {{"Rien n’est encore proposé au téléchargement.","Tout télécharger"},{"Installé",""},{"Portraits, illustrations de l’histoire  ·  Pas encore proposé","Télécharger"},{"Convient à cet écran  ·  Pas encore proposé","Télécharger"},{"Créées sur cet ordinateur, 5 à 10 min  ·  8,0 Go","Créer"}}};
-    static const char* const names[2][5]={{"HD files","HD world textures","HD artwork","HD movies","HD maps"},{"Fichiers HD","Textures HD du monde","Illustrations HD","Vidéos HD","Cartes HD"}};
+    static const char* const names[2][5]={{"HD textures","HD world","HD artwork","HD movies","HD maps"},{"Textures HD","Monde HD","Illustrations HD","Vidéos HD","Cartes HD"}};
     int count=0;
     for(int i=0;i<5;i++){
 #ifndef ARC_HD_SLICE

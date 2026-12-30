@@ -1,6 +1,7 @@
-# HD files
+# HD textures
 
-Renaissance offers its optional HD files before the menu, in up to two questions:
+Renaissance offers its optional HD textures (pictures and movies) and HD maps before
+the menu, in up to two questions:
 
 1. **Improve graphics?** downloads what makes the game look better, as one choice:
    movies, portraits and story slides. The window names only the parts
@@ -60,8 +61,8 @@ does not want one does not download it, or deletes it.
 
 | Row | Button |
 | --- | --- |
-| **HD files** | **Download all** takes the pictures and the movies in the shown size. The row says how much is missing and how much space is free. |
-| **HD world textures** | None yet. The row appears only in builds with an HD world, once an installed pack is in use. |
+| **HD textures** | **Download all** takes the pictures and the movies in the shown size. The row says how much is missing and how much space is free. |
+| **HD world** | None yet. The row appears only in builds with an HD world, once an installed pack is in use. |
 | **HD artwork** | **Download**, **Cancel** with the progress, or **Delete**: portraits, story slides and the world map picture together. |
 | **HD movies** | The same. The second button chooses the size: at first the one that is installed or on its way, otherwise the one for this screen. |
 | **HD maps** | **Create** makes the local maps on this computer. |

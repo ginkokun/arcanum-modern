@@ -41,22 +41,22 @@ success, for `--find-game` when there is at least one folder, and 1 otherwise.
 ## Removal from the command line
 
 `renaissance-launcher --uninstall <game folder>` shows how much space the program
-and the downloaded HD files take. It removes nothing until one of these is added:
+and the downloaded HD textures take. It removes nothing until one of these is added:
 
 | Choice | Effect |
 |---|---|
-| `--keep-hd` | Removes the program. The HD files stay for a later installation. |
-| `--remove-hd` | Removes the HD files that the HD helper installed, then the program. |
+| `--keep-hd` | Removes the program. The HD textures stay for a later installation. |
+| `--remove-hd` | Removes the HD textures, movies included, that the HD helper installed, then the program. |
 
 Close the game and the launcher first. The launcher in the game folder can remove itself.
 On Windows, use the list of installed apps after an installation by the setup, or a
 launcher in an unpacked package outside the game folder after one from the ZIP. The setup's
-uninstaller offers no choice yet: it keeps the HD files. The launcher has no console on
+uninstaller offers no choice yet: it keeps the HD textures. The launcher has no console on
 Windows: redirect or pipe the output to read it.
 
 Only files listed in `ArcanumModern/manifest.json` with an unchanged checksum are removed.
 Changed files, links, the original game, saves, settings, logs, generated maps, language
-packs and UAP files stay, and so do small notes of the HD helper. If the HD files cannot all be
+packs and UAP files stay, and so do small notes of the HD helper. If the HD textures cannot all be
 removed, the program stays, too. The manifest is the last file to go: after an
 interruption, the same command goes on. If the launcher itself is already gone, use one from an unpacked
 package. The exit code is 0 for success and 1 otherwise.
@@ -101,11 +101,11 @@ separate choices.
   not react in the first second, because **Play** was in its place.
 - Closing the launcher is no answer.
 - A failure shows its reason and leaves the game playable. What was received is kept, and
-  the game continues with it. A drive that HD files cannot be installed on safely is
+  the game continues with it. A drive that HD textures cannot be installed on safely is
   remembered like a refusal.
 - Movies that do not fit are left out, and the pictures are installed.
 
-The launcher asks only if no HD file is installed or agreed to, the source answers
+The launcher asks only if no HD textures or movies are installed or agreed to, the source answers
 within ten seconds,
 **Improved graphics** is on, and the display size is known. Everything else, for example a
 larger screen or an interrupted download, is left to [the window in the game](hd-media.md#the-window).

@@ -589,7 +589,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     )
     keys = [line.split("\t")[0] for line in catalogue.read_text(encoding="utf-8").splitlines()]
     for key in ("Improved graphics", "Visual enhancements", "Off brings back the original look.",
-                "HD files", "HD artwork", "HD movies", "HD maps", "HD world textures", "Download all", "Edge scroll speed"):
+                "HD textures", "HD artwork", "HD movies", "HD maps", "HD world", "Download all", "Edge scroll speed"):
         assert keys.count(key) == 1, key
 
 print("PASS: one graphics switch, choices of earlier versions, atomic failure, gamepad, movie fallback, and translation keys")
