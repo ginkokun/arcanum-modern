@@ -256,7 +256,16 @@ static void probe_expect(const char* text)
         ok = hd_row_running(d, probe_part(value));
     else if (SDL_strcmp(name, "unasked") == 0) /* not asked for */
         ok = !hd_part(d, probe_part(value)).wanted;
-    else if (SDL_strcmp(name, "parts") == 0) { /* how many are named in the offer */
+    else if (SDL_strcmp(name, "joined") == 0) { /* no line can begin with the dot */
+        GraphicsHdRow rows[GRAPHICS_HD_ROWS];
+        int count = graphics_hd_rows(rows), dots = 0;
+        ok = true;
+        for (int i = 0; i < count; i++) {
+            ok = ok && !SDL_strstr(rows[i].help, " \xC2\xB7");
+            dots += SDL_strstr(rows[i].help, "\xC2\xA0\xC2\xB7\xC2\xA0 ") != NULL;
+        }
+        ok = ok && dots > 0;
+    } else if (SDL_strcmp(name, "parts") == 0) { /* how many are named in the offer */
         char contents[256];
         int parts = 1;
         for (const char* c = hd_contents(d, contents, sizeof(contents)); *c; c++)
