@@ -81,6 +81,8 @@ void tig_message_exit(void)
 }
 
 static bool (*native_event_filter)(SDL_Event*);
+static void (*input_observer)(const SDL_Event*);
+static void (*input_observer_tick)(void);
 static void (*movie_input)(void*, const SDL_Event*);
 static void* movie_input_context;
 
@@ -95,6 +97,17 @@ void tig_message_set_native_filter(bool (*filter)(SDL_Event*))
     native_event_filter = filter;
 }
 
+void tig_message_set_input_observer(void (*observer)(const SDL_Event*), void (*tick)(void))
+{
+    input_observer=observer;
+    input_observer_tick=tick;
+}
+
+void tig_message_suspend_input(void)
+{
+    if(input_observer) input_observer(NULL);
+}
+
 // 0x52B7B0
 void tig_message_ping(void)
 {
@@ -102,6 +115,8 @@ void tig_message_ping(void)
     SDL_Event event;
     SDL_Renderer* renderer;
     int index;
+
+    if(input_observer_tick) input_observer_tick();
 
     message.type = TIG_MESSAGE_PING;
     message.timestamp = tig_ping_timestamp;
@@ -123,6 +138,7 @@ void tig_message_ping(void)
     }
 
     while (SDL_PollEvent(&event)) {
+        if(input_observer) input_observer(&event);
         // The logos run before the UI filter exists. Later, that filter consumes gamepad events.
         if (movie_input != NULL) movie_input(movie_input_context, &event);
         if (native_event_filter != NULL && native_event_filter(&event)) {

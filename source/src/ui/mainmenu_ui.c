@@ -1505,6 +1505,7 @@ void modern_mainmenu_pause_start(void)
 
 void mainmenu_ui_start(MainMenuType type)
 {
+    modern_cursor_suspend();
     tig_art_id_t art_id;
 
     if (!mainmenu_ui_active) {

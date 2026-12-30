@@ -10,6 +10,7 @@
 #include "tig/debug.h"
 #include "tig/font.h"
 #include "tig/mouse.h"
+#include "tig/message.h"
 #include "tig/rect.h"
 #include "tig/video.h"
 
@@ -182,6 +183,7 @@ int tig_window_create(TigWindowData* window_data, tig_window_handle_t* window_ha
     win->flags = window_data->flags;
 
     if ((window_data->flags & TIG_WINDOW_MODAL) != 0) {
+        if(!(window_data->flags & TIG_WINDOW_HIDDEN)) tig_message_suspend_input();
         win->flags |= TIG_WINDOW_MESSAGE_FILTER;
     }
 
@@ -243,6 +245,15 @@ int tig_window_create(TigWindowData* window_data, tig_window_handle_t* window_ha
     win->usage = 0;
 
     return TIG_OK;
+}
+
+bool tig_window_has_modal(void)
+{
+    if(!tig_window_initialized) return false;
+    for(int i=0;i<TIG_WINDOW_MAX;i++)
+        if(!(windows[i].usage&TIG_WINDOW_USAGE_FREE) && (windows[i].flags&TIG_WINDOW_MODAL)
+            && !(windows[i].flags&TIG_WINDOW_HIDDEN)) return true;
+    return false;
 }
 
 // 0x51CD30
@@ -1452,6 +1463,7 @@ int tig_window_show(tig_window_handle_t window_handle)
 
     window_index = tig_window_handle_to_index(window_handle);
     win = &(windows[window_index]);
+    if((win->flags&(TIG_WINDOW_MODAL|TIG_WINDOW_HIDDEN))==(TIG_WINDOW_MODAL|TIG_WINDOW_HIDDEN)) tig_message_suspend_input();
     win->flags &= ~TIG_WINDOW_HIDDEN;
     tig_window_invalidate_rect(&(win->frame));
 

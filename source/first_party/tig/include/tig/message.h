@@ -79,6 +79,8 @@ int tig_message_init(TigInitInfo* init_info);
 void tig_message_exit(void);
 void tig_message_ping(void);
 void tig_message_set_native_filter(bool (*filter)(SDL_Event*));
+void tig_message_set_input_observer(void (*observer)(const SDL_Event*), void (*tick)(void));
+void tig_message_suspend_input(void);
 void tig_message_set_movie_input(void (*observe)(void*, const SDL_Event*), void* context);
 int tig_message_enqueue(TigMessage* message);
 int tig_message_set_key_handler(TigMessageKeyboardCallback callback, int key);

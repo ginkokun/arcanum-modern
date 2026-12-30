@@ -90,6 +90,7 @@
 #include <tig/tig.h>
 
 #include "modern_glyphs.h"
+#include "modern_cursor_policy.h"
 
 #define FONT_COUNT 7
 #define BUTTON_FONT 5
@@ -202,6 +203,13 @@ static int button_scale = 100;
 static float text_size(void) { return 20*text_scale/100.0f; }
 static float text_line_height(void) { return 27*text_scale/100.0f; }
 static bool follow_camera;
+static bool cursor_confine;
+static bool cursor_option_faulted(void);
+static bool cursor_option_release_pending(void);
+static void cursor_option_changed(void);
+static void cursor_observe_event(const SDL_Event* event);
+static void cursor_release_retry_tick(void);
+static void cursor_shutdown(void);
 static bool view_sliding; /* The middle button is pulling the world view. */
 static ModernPadState gamepad;
 static bool pad_pause_request;
@@ -1870,7 +1878,7 @@ static bool native_menu(void)
 bool modern_ui_menu_suspend(bool suspend)
 {
     bool previous=menu_suspended;
-    if(suspend) modern_graphics_cancel();
+    if(suspend) {modern_cursor_suspend();modern_graphics_cancel();}
     menu_suspended=suspend;
     return previous;
 }
@@ -2554,6 +2562,7 @@ static void draw_choice(const char* question,const char* left,const char* right)
 
 bool modern_ui_confirm(const char* message)
 {
+    modern_cursor_suspend();
     modern_graphics_cancel();
     from_game(message,confirmation_text,sizeof(confirmation_text));
     confirmation_choice=-1;confirming_menu=true;
@@ -2586,6 +2595,7 @@ enum {
     OPTIONS_BACK_WIDTH = 144,
     EDGE_SCROLL_LESS_ACTION = 458,
     EDGE_SCROLL_MORE_ACTION = 459,
+    CURSOR_CONFINEMENT_ACTION = 480,
 };
 
 static float options_game_frame_height(float height, float top, float canvas_height)
@@ -2626,7 +2636,7 @@ static void draw_menu(void)
     if(type==MM_WINDOW_NEW_CHAR || type==MM_WINDOW_PREGEN_CHAR) {draw_character_menu();return;}
     if(type==MM_WINDOW_LOAD_GAME || type==MM_WINDOW_SAVE_GAME) {draw_load_menu();return;}
     if(type==MM_WINDOW_CHAREDIT) {draw_character_sheet();return;}
-    float w = options ? fminf(1010,canvas_w-32) : 610, h = options ? (options_tab < 0 ? 874 : 830) : 660;
+    float w = options ? fminf(1010,canvas_w-32) : 610, h = options ? (options_tab < 0 ? 896 : 830) : 660;
     float x = (canvas_w-w)/2, y = (canvas_h-h)/2;
     float frame_h = h;
     if (options && options_tab == 0) {
@@ -2758,20 +2768,20 @@ static void draw_menu(void)
     } else {
         option_section(ox,y+145,ow,tr("Affichage","Display"));
         const char* modes[]={tr("Fenêtre","Windowed"),tr("Plein écran sans bordure","Borderless fullscreen"),tr("Plein écran exclusif","Exclusive fullscreen")};
-        option_choice(ox,y+186,ow,tr("Mode d’affichage","Display mode"),modes[g->selected.mode],410,411,!pending,!pending,!pending);
+        option_choice(ox,y+182,ow,tr("Mode d’affichage","Display mode"),modes[g->selected.mode],410,411,!pending,!pending,!pending);
         char resolution[64];snprintf(resolution,sizeof(resolution),"%d × %d",g->selected.width,g->selected.height);
         bool resize=!pending && g->count>1 && g->selected.mode!=1;
-        option_choice(ox,y+234,ow,tr("Résolution","Resolution"),resolution,412,413,resize,resize,resize);
-        if(g->selected.mode==1)text_draw(0,tr("Le plein écran sans bordure utilise la résolution du bureau.","Borderless fullscreen uses the desktop resolution."),ox,y+281,MUTED);
+        option_choice(ox,y+226,ow,tr("Résolution","Resolution"),resolution,412,413,resize,resize,resize);
+        if(g->selected.mode==1)text_draw(0,tr("Le plein écran sans bordure utilise la résolution du bureau.","Borderless fullscreen uses the desktop resolution."),ox,y+270,MUTED);
 
-        option_row(ox,y+310,ow,tr("Cartes locales plus nettes","Clearer local maps"),true);
-        option_button((SDL_FRect){ox+option_label_width(ow),y+313,ow-option_label_width(ow),36},446,
+        option_row(ox,y+302,ow,tr("Cartes locales plus nettes","Clearer local maps"),true);
+        option_button((SDL_FRect){ox+option_label_width(ow),y+305,ow-option_label_width(ow),36},446,
             tr("Préparer (environ 8 Go)","Prepare (about 8 GB)"),false,!pending);
-        option_row(ox, y + 357, ow, tr("Médias de remplacement", "Replacement media"), true);
-        option_button((SDL_FRect) { ox + option_label_width(ow), y + 360, ow - option_label_width(ow), 36 }, 425,
+        option_row(ox, y + 346, ow, tr("Médias de remplacement", "Replacement media"), true);
+        option_button((SDL_FRect) { ox + option_label_width(ow), y + 349, ow - option_label_width(ow), 36 }, 425,
             modern_media_enabled() ? tr("Si disponibles", "When available") : tr("Originaux uniquement", "Originals only"),
             false, !pending);
-        y += 44;
+        y += 30;
         option_section(ox,y+365,ow,tr("Déplacements","Movement"));
         option_row(ox,y+405,ow,tr("Mode de caméra","Camera mode"),true);
         option_button((SDL_FRect){ox+option_label_width(ow),y+408,206,36},429,follow_camera?tr("Vue suivie","Follow Camera"):tr("Libre","Free"),false,!pending);
@@ -2785,14 +2795,18 @@ static void draw_menu(void)
             EDGE_SCROLL_LESS_ACTION, EDGE_SCROLL_MORE_ACTION,
             !pending && edge_speed > SCROLL_EDGE_SPEED_MIN,
             !pending && edge_speed < SCROLL_EDGE_SPEED_MAX, true);
-        option_section(ox,y+532,ow,tr("Lisibilité","Readability"));
+        option_row(ox,y+526,ow,tr("Garder le curseur dans la fenêtre","Keep cursor in window"),true);
+        option_button((SDL_FRect){ox+option_label_width(ow),y+529,206,36},CURSOR_CONFINEMENT_ACTION,
+            cursor_option_release_pending()?tr("Libération non confirmée","Release unverified"):
+            cursor_confine?(cursor_option_faulted()?tr("Indisponible","Unavailable"):tr("Oui","Yes")):tr("Non","No"),false,!pending);
+        option_section(ox,y+576,ow,tr("Lisibilité","Readability"));
         char scale[32];snprintf(scale,sizeof(scale),"%d %%",text_scale);
-        option_choice(ox,y+572,ow,tr("Taille du texte","Text size"),scale,426,427,!pending && text_scale>75,!pending && text_scale<150,true);
+        option_choice(ox,y+612,ow,tr("Taille du texte","Text size"),scale,426,427,!pending && text_scale>75,!pending && text_scale<150,true);
         snprintf(scale,sizeof(scale),"%d %%",button_scale);
-        option_choice(ox,y+620,ow,tr("Taille du texte des boutons","Button label size"),scale,474,475,!pending && button_scale>75,!pending && button_scale<150,true);
-        button_label(1,tr("Aperçu du texte","Text preview"),(SDL_FRect){ox,y+670,option_label_width(ow)-12,42},false,GOLD);
-        option_button((SDL_FRect){ox+option_label_width(ow),y+673,206,36},428,tr("Par défaut","Defaults"),false,!pending && (text_scale!=100 || button_scale!=100));
-        y -= 44;
+        option_choice(ox,y+656,ow,tr("Taille du texte des boutons","Button label size"),scale,474,475,!pending && button_scale>75,!pending && button_scale<150,true);
+        button_label(1,tr("Aperçu du texte","Text preview"),(SDL_FRect){ox,y+700,option_label_width(ow)-12,42},false,GOLD);
+        option_button((SDL_FRect){ox+option_label_width(ow),y+703,206,36},428,tr("Par défaut","Defaults"),false,!pending && (text_scale!=100 || button_scale!=100));
+        y -= 30;
     }
     if(options_tab!=0)rule(ox,y+h-116,ow,(SDL_Color){151,114,65,210});
     if(pending){
@@ -3405,6 +3419,11 @@ void modern_ui_menu_tick(void)
             save_settings();
         }
         break;
+    case CURSOR_CONFINEMENT_ACTION:
+        if(type==MM_WINDOW_OPTIONS && options_tab<0 && !modern_graphics.deadline) {
+            cursor_confine=!cursor_confine;cursor_option_changed();save_settings();
+        }
+        break;
     case 476:case 477:case 478:case 479:
         if(type==MM_WINDOW_OPTIONS && options_tab==0 && !tig_net_is_active()) {
             bool defaults=!modern_options_in_play();
@@ -3787,6 +3806,7 @@ static void save_settings(void)
         fprintf(f,"TextScale=%d\nButtonTextScale=%d\nLevelCap=%d\nXPGain=%d\n",
             text_scale,button_scale,defaults.cap,defaults.rate);
         fprintf(f,"FollowCamera=%d\nSkipMapGeneration=%d\n",(int)follow_camera,(int)skip_map_generation);
+        fprintf(f,"CursorConfinement=%d\n",(int)cursor_confine);
         fprintf(f,"CompareEquipment=%d\nShowMapNotes=%d\nJournalFavoritesOnly=%d\n",
             (int)inventory_compare,(int)memos_visible,(int)journal_favorites_default);
         fprintf(f,"ShowMapExits=%d\n",(int)map_exits_visible);
@@ -3822,7 +3842,7 @@ bool modern_ui_game_text_is_utf8(void)
 static void load_settings(void)
 {
     ProgressionRules defaults={50,100};
-    text_scale=100;button_scale=0;follow_camera=false;skip_map_generation=false;
+    text_scale=100;button_scale=0;follow_camera=false;skip_map_generation=false;cursor_confine=false;
     inventory_compare=true;memos_visible=true;map_exits_visible=true;journal_favorites_default=false;
     FILE* file=fopen(GAME_TEXT_SETTINGS_PATH,"r");
     configured_encoding[0] = 0;
@@ -3839,6 +3859,7 @@ static void load_settings(void)
         else if(sscanf(line,"XPGain=%d",&value)==1 && value>=25 && value<=100 && value%25==0)defaults.rate=value;
         else if(sscanf(line,"SkipMapGeneration=%d",&value)==1)skip_map_generation=value==1;
         else if(sscanf(line,"FollowCamera=%d",&value)==1)follow_camera=value==1;
+        else if(sscanf(line,"CursorConfinement=%1d %c",&value,&trailing)==1 && (value==0 || value==1))cursor_confine=value==1;
         else if(sscanf(line,"CompareEquipment=%1d %c",&value,&trailing)==1 && (value==0 || value==1))inventory_compare=value==1;
         else if(sscanf(line,"ShowMapExits=%1d %c",&value,&trailing)==1 && (value==0 || value==1))map_exits_visible=value==1;
         else if(sscanf(line,"ShowMapNotes=%1d %c",&value,&trailing)==1 && (value==0 || value==1))memos_visible=value==1;
@@ -3916,6 +3937,7 @@ static void toggle_hud(void)
 }
 
 #include "modern_view_slide.inc"
+#include "modern_cursor_confinement.inc"
 
 static bool handle_event(SDL_Event* event)
 {
@@ -4336,6 +4358,7 @@ static bool modern_ui_start(void)
     tig_video_set_overlay(render_overlay);
     tig_video_set_cursor_overlay(render_cursor);
     tig_message_set_native_filter(handle_event);
+    tig_message_set_input_observer(cursor_observe_event,cursor_release_retry_tick);
     tig_debug_printf("Arcanum Modern: native interface initialized.\n");
     tig_font_set_text_backend(&classic_text_backend);
     return true;
@@ -4734,6 +4757,8 @@ void modern_ui_tick(void)
     if(pending_action==999) {
         pending_action=-1;
         if(journal) logbook_ui_close();
+        /* Release before switching off Modern, not at the next gameplay tick. */
+        if(enabled)modern_cursor_suspend();
         enabled=!enabled;
         tig_video_set_cursor_overlay(enabled ? render_cursor : NULL);
         tig_window_invalidate_rect(NULL);
@@ -4765,6 +4790,7 @@ void modern_ui_tick(void)
 
 void modern_ui_journal_open(void)
 {
+    modern_cursor_suspend();
     journal=true;spread=0;dirty=true;search[0]=0;quest_filter=0;
     journal_favorites=journal_favorites_default;
     tig_mouse_set_button(TIG_MOUSE_BUTTON_LEFT,false);
@@ -4784,6 +4810,8 @@ void modern_ui_message(const char* text)
 
 void modern_ui_exit(void)
 {
+    cursor_shutdown();
+    tig_message_set_input_observer(NULL,NULL);
     classic_text_exit();
     save_directory_shutdown();
     modern_pad_exit(&gamepad);

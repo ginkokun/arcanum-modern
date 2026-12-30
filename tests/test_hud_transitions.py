@@ -26,7 +26,8 @@ enum { ROTWIN_TYPE_MSG, ROTWIN_TYPE_SPELLS };
 static bool enabled=true, in_game, hud, hud_hidden, journal, tactical;
 static bool menu, compact, classic_hidden;
 static bool native_cursor=true;
-static int redraws;
+static int redraws, cursor_suspends;
+static void modern_cursor_suspend(void) { assert(enabled && native_cursor);cursor_suspends++; }
 static void render_cursor(void) {}
 static void tig_video_set_cursor_overlay(void (*callback)(void)) { native_cursor=callback!=NULL; }
 static void tig_window_invalidate_rect(const void* rect) { assert(rect==NULL); redraws++; }
@@ -108,8 +109,9 @@ int main(void) {
     classic_hidden=false;check(true);
     /* Explicit F9 remains available, including during a conversation. */
     pending_action=999;check(false);
-    check(false);
-    pending_action=999;check(true);
+    assert(cursor_suspends==1);
+    check(false);assert(cursor_suspends==1);
+    pending_action=999;check(true);assert(cursor_suspends==1);
     /* Conversation ends; original modal screens retain their own controls. */
     mode=INTGAME_MODE_MAIN;check(true);
     mode=INTGAME_MODE_SPELL;check(true);
@@ -125,7 +127,7 @@ int main(void) {
     journal=true;mode=INTGAME_MODE_LOGBOOK;check(true);
     pending_action=999;check(false);
     assert(!journal);
-    assert(redraws==3);
+    assert(redraws==3 && cursor_suspends==2);
     /* Events left over after window filters must reach conversation handling
        before any movement code when the original command bars are hidden. */
     TigMessage click={true}, escape={false};

@@ -4999,6 +4999,7 @@ static void intgame_dialog_restore_camera(int64_t pc)
 // 0x551A80
 bool intgame_mode_set(IntgameMode mode)
 {
+    if(mode!=INTGAME_MODE_MAIN) modern_cursor_suspend();
     int64_t pc_obj;
     int64_t obj;
     IntgameMode prev_mode;

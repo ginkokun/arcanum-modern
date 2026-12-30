@@ -735,6 +735,7 @@ static void pad_ui_tick(void)
     float seconds=pad_tick_time?fminf((now-pad_tick_time)/1000.0f,0.05f):0;
     pad_tick_time=now;
     modern_pad_sample(&gamepad,SDL_GetKeyboardFocus()==window);
+    if(gamepad.active) modern_cursor_suspend();
     int screen=pad_screen();
     if(screen!=pad_context || !enabled || (menu_suspended && !confirming_menu) || tig_movie_is_playing() || slide_ui_is_active()) {
         pad_context=screen;pad_radial=false;pad_radial_slot=-1;pad_repeat_direction=-1;pad_target=0;pad_cursor_mode=false;

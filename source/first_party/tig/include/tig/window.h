@@ -97,6 +97,7 @@ int tig_window_init(TigInitInfo* init_info);
 void tig_window_exit(void);
 int tig_window_create(TigWindowData* window_data, tig_window_handle_t* window_handle_ptr);
 int tig_window_destroy(tig_window_handle_t window_handle);
+bool tig_window_has_modal(void);
 int tig_window_button_destroy(tig_window_handle_t window_handle);
 int tig_window_message_filter_set(tig_window_handle_t window_handle, TigWindowMessageFilterFunc func);
 int tig_window_data(tig_window_handle_t window_handle, TigWindowData* window_data);

@@ -476,6 +476,7 @@ void main_loop(void)
         }
 
         modern_ui_tick();
+        modern_cursor_update();
         if(modern_ui_take_pause_request()) {
             modern_mainmenu_pause_start();
             if(!mainmenu_ui_handle())return;

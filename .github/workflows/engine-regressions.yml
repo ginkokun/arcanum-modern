@@ -86,6 +86,9 @@ jobs:
       - name: Check mouse scrolling at fullscreen display edges
         if: ${{ !cancelled() }}
         run: python3 tests/test_mouse_scroll.py
+      - name: Check optional cursor confinement state and release safety
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_cursor_confinement.py
       - name: Check that a new game does not inherit files left by a crash
         if: ${{ !cancelled() }}
         run: python3 tests/test_empty_directory.py

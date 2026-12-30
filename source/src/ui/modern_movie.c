@@ -276,6 +276,7 @@ static int movie_read(Movie* movie)
 // Sample held buttons before opening the file so a press during startup still counts.
 static Uint64 movie_input_begin(ModernPadState* pad, SDL_Renderer* renderer)
 {
+    modern_cursor_suspend();
     modern_pad_init(pad);
     modern_pad_movie_skip(pad, SDL_GetKeyboardFocus() == SDL_GetRenderWindow(renderer));
     return SDL_GetTicksNS();

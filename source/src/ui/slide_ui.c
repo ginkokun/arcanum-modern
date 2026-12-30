@@ -137,6 +137,7 @@ bool slide_ui_is_active(void)
  */
 void slide_ui_start(int type)
 {
+    modern_cursor_suspend();
     TigWindowData window_data;
     tig_window_handle_t window_handle;
     tig_sound_handle_t sound_handle;

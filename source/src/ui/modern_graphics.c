@@ -74,6 +74,7 @@ static void enumerate_sizes(void)
 
 static bool set_display(ModernDisplaySettings settings)
 {
+    modern_cursor_suspend();
     SDL_DisplayMode mode;
     if (settings.mode < 0 || settings.mode > 2 || settings.width < 1024
         || settings.height < 600 || settings.width > 16384 || settings.height > 16384) return false;

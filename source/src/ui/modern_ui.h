@@ -47,6 +47,8 @@ bool modern_ui_init(void);
 bool modern_ui_prepare_maps(const char* executable);
 SDL_Texture* modern_ui_loading_label(SDL_Renderer* target,const char* text,float size);
 void modern_ui_exit(void);
+void modern_cursor_suspend(void);
+void modern_cursor_update(void);
 bool modern_ui_enabled(void);
 bool modern_ui_take_pause_request(void);
 void modern_ui_gamepad_barrier(void);

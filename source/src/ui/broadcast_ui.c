@@ -4,6 +4,7 @@
 #include "game/player.h"
 #include "ui/intgame.h"
 #include "ui/textedit_ui.h"
+#include "ui/modern_ui.h"
 
 static void broadcast_ui_text_edit_on_enter(TextEdit* textedit);
 static void broadcast_ui_text_edit_on_change(TextEdit* textedit);
@@ -65,6 +66,7 @@ void broadcast_ui_reset(void)
 // 0x5718A0
 void broadcast_ui_open(void)
 {
+    modern_cursor_suspend();
     if (broadcast_ui_opened || iso_interface_window_get_2() == ROTWIN_TYPE_BROADCAST) {
         broadcast_ui_close();
         return;
