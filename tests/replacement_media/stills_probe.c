@@ -249,22 +249,9 @@ int main(void)
     expect(true, true, true);
     check_terrain();
 
-    /* Each switch moves only its own kind. */
-    assert(modern_media_slides_set(false));
-    expect(false, true, true);
-    assert(modern_media_world_map_set(false));
-    expect(false, false, true);
-    assert(modern_media_slides_set(true) && modern_media_portraits_set(false));
-    expect(true, false, false);
-    assert(modern_media_world_map_set(true) && modern_media_portraits_set(true));
-    expect(true, true, true);
-    assert(modern_visual_maps_set(false) && modern_media_movies_set(false) && modern_media_set(false));
-    expect(true, true, true);
-
-    /* The master hides everything and keeps the choices. */
+    /* One switch hides everything and brings it back. */
     assert(modern_visual_improvements_set(false));
     expect(false, false, false);
-    assert(modern_media_slides_enabled() && modern_media_world_map_enabled());
     assert(modern_visual_improvements_set(true));
     expect(true, true, true);
 

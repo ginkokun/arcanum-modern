@@ -194,9 +194,11 @@ static bool hd_helper_present(void)
     return SDL_GetPathInfo(HD_HELPER, &info) && info.type == SDL_PATHTYPE_FILE;
 }
 
-/* A kind that is no longer listed can still have files to delete. */
+/* A kind that is no longer listed can still have files to delete. While the files are not
+ * known every kind is named, since a request that names nothing means everything. */
 static bool hd_names(const HdRequest* request, const ModernHdPreset* part)
 {
+    if (!request->files->known) return SDL_strcmp(request->command, "install") != 0;
     return part->files || (SDL_strcmp(request->command, "install") != 0 && (part->removable || part->received));
 }
 
@@ -312,6 +314,8 @@ void modern_hd_forget(void)
     }
 }
 
+static bool hd_pictures_due; /* a download began that may bring pictures, not yet reported */
+
 void modern_hd_download_stop(void)
 {
     if (hd_download.process) {
@@ -327,6 +331,7 @@ bool modern_hd_download_start(const ModernHdFiles* files, bool pictures, int pre
 {
     modern_hd_download_stop();
     SDL_RemovePath(HD_PROGRESS);
+    hd_pictures_due = true; /* also pictures that were agreed to earlier and are not named here */
     hd_download.process = hd_helper((HdRequest) { .command = "install", .files = files, .pictures = pictures, .preset = preset, .instead = instead, .input = true });
     hd_download.shown.state = hd_download.process ? MODERN_HD_JOB_RUNNING : MODERN_HD_JOB_FAILED;
     hd_download.shown.code = hd_download.process ? 0 : -1;
@@ -377,4 +382,13 @@ const ModernHdDownload* modern_hd_download_poll(void)
         }
     }
     return &hd_download.shown;
+}
+
+bool modern_hd_pictures_arrived(void)
+{
+    if (!hd_pictures_due) return false;
+    const ModernHdDownload* shown = modern_hd_download_poll();
+    if (shown->state == MODERN_HD_JOB_RUNNING && shown->preset < 0) return false;
+    hd_pictures_due = false;
+    return true;
 }

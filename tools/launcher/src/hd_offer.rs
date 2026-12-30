@@ -74,7 +74,7 @@ fn screen_size(width: u32, height: u32) -> usize {
 impl HdOffer {
     /// None, if there is nothing that fits, or something is there already: then the game,
     /// which can also continue, replace and remove, asks what is left to ask.
-    fn new(status: &Status, screen: (u32, u32), movies: bool) -> Option<Self> {
+    fn new(status: &Status, screen: (u32, u32)) -> Option<Self> {
         if status.source != "ready" || !status.untouched() {
             return None;
         }
@@ -93,7 +93,7 @@ impl HdOffer {
             return None;
         }
         let screen = screen_size(screen.0, screen.1);
-        if movies && ready("movies") {
+        if ready("movies") {
             // Without pictures, movies that do not fit would leave nothing to install.
             offer.sizes = (0..SIZES.len())
                 .map(|i| (i, needed(SIZES[i].0)))
@@ -298,10 +298,24 @@ pub fn status(view: &View, language: &str) -> String {
     }
 }
 
-/// Whether a switch in one of the game's preference files is not off.
-fn switched_on(root: &Path, file: &str, off: &str) -> Option<bool> {
-    let text = fs::read_to_string(root.join("modern-ui").join(file)).ok()?;
-    Some(!text.lines().any(|line| line == off))
+/// Whether improved graphics are on, by the same rule as the game: whoever had turned off
+/// every kind of replacement in an earlier version wants the original look.
+fn improved_graphics(root: &Path) -> bool {
+    let read = |file: &str| fs::read_to_string(root.join("modern-ui").join(file)).ok();
+    let has = |text: &str, line: &str| text.lines().any(|l| l == line);
+    if let Some(text) = read("visual.ini") {
+        if has(&text, "ImprovedGraphics=off") {
+            return false;
+        }
+        if has(&text, "ImprovedGraphics=on") {
+            return true;
+        }
+    }
+    let off = match read("media-v2.ini") {
+        Some(text) => ["CharacterPortraits=off", "ItemIcons=off", "HDVideos=off"].iter().all(|kind| has(&text, kind)),
+        None => read("media.ini").is_some_and(|text| has(&text, "ReplacementMedia=off")),
+    };
+    !off
 }
 
 fn setting(root: &Path, key: &str) -> Option<u32> {
@@ -361,7 +375,7 @@ impl App {
             return Ok(());
         }
         if setting(&self.root, "SkipHdOffer") == Some(1)
-            || switched_on(&self.root, "visual.ini", "ImprovedGraphics=off") == Some(false)
+            || !improved_graphics(&self.root)
             || game_running(&self.root)
         {
             return Ok(());
@@ -378,10 +392,7 @@ impl App {
             self.log("HD offer: the screen is not known, so the game will ask");
             return Ok(());
         };
-        let movies = switched_on(&self.root, "media-v2.ini", "HDVideos=off")
-            .or_else(|| switched_on(&self.root, "media.ini", "ReplacementMedia=off"))
-            .unwrap_or(true);
-        let Some(offer) = HdOffer::new(&status, screen, movies) else {
+        let Some(offer) = HdOffer::new(&status, screen) else {
             return Ok(());
         };
         if hurry() {

@@ -250,8 +250,6 @@ static void hotbar_event(const SDL_Event* event)
 
 static bool skip_map_generation, skip_hd_offer;
 static int hd_presets_offered;
-static char graphics_map_status[160];
-static bool prepare_maps(const char* executable, bool manual);
 static void prepare_maps_manual(const ModernMap* target);
 static void save_settings(void);
 static void load_settings(void);
@@ -271,6 +269,9 @@ static bool tactical_active(void);
 static bool maintained_region(float x,float y);
 static bool party_region(float x,float y);
 static int hit(float x,float y);
+static bool graphics_hd_action(int type, int action);
+static void graphics_hd_tick(bool shown);
+static void graphics_hd_exit(void);
 static void draw_tactical_spells(void);
 static bool selector_item_binding(int action,int64_t* item,int* spell);
 static const char* character_text(int number);
@@ -980,7 +981,7 @@ static bool art_png_room(size_t bytes)
  * Returns decoded RGBA pixels for an icon whose charge can be admitted. */
 static unsigned char* art_inventory_png(tig_art_id_t id, int* width, int* height, size_t* deferred)
 {
-    if (!art_can_use_inventory_png(id) || !modern_media_enabled()) {
+    if (!art_can_use_inventory_png(id) || !modern_visual_improvements_enabled()) {
         return NULL;
     }
 
@@ -2259,7 +2260,7 @@ static void refresh_media_portraits(void)
 
 static bool draw_portrait(int number, SDL_FRect rect)
 {
-    HdPortrait* hd = modern_media_portraits_enabled() ? hd_portrait(number) : NULL;
+    HdPortrait* hd = modern_visual_improvements_enabled() ? hd_portrait(number) : NULL;
     if ((!hd || !hd->texture) && number != portrait_number) {
         SDL_DestroyTexture(portrait_texture);portrait_texture=NULL;portrait_number=number;
         char path[260];portrait_path(number,path,sizeof(path),128);
@@ -2442,11 +2443,6 @@ static bool read_hd_ini_line(FILE* file, char* line, size_t capacity)
 
 #include "modern_keys.inc"
 #ifdef ARC_HD_SLICE
-#ifndef ARC_GRAPHICS_MODE_DEFAULT_HD
-#define ARC_GRAPHICS_MODE_DEFAULT_HD 0
-#endif
-static bool graphics_mode_explicit;
-static bool graphics_hd_preference;
 static bool graphics_key;
 bool modern_graphics_recovery_safe(void)
 {
@@ -2459,64 +2455,15 @@ bool modern_graphics_safe(void)
 }
 static void apply_world_graphics(void)
 {
-    tig_video_hd_request(modern_visual_improvements_enabled() && graphics_hd_preference);
+    tig_video_hd_request(modern_visual_improvements_enabled());
 }
 
-static void choose_graphics(bool hd)
-{
-    if (!modern_graphics_safe() || !modern_visual_improvements_enabled()) {
-        return;
-    }
-    if (!graphics_mode_explicit || graphics_hd_preference != hd) {
-        graphics_hd_preference = hd;
-        graphics_mode_explicit = true;
-        apply_world_graphics();
-        save_settings();
-    }
-}
-
-static void toggle_graphics(void)
-{
-    if (!modern_visual_improvements_enabled()) {
-        char notice[256];
-        to_game(tr("Activez les graphismes améliorés dans les options pour passer en HD.",
-                    "Turn on Improved graphics in Options to switch world textures."),
-            notice, sizeof(notice));
-        intgame_message_window_display_str(-1, notice);
-        return;
-    }
-    choose_graphics(!graphics_hd_preference);
-}
-
-static const char* world_texture_label(bool hd, bool improved)
-{
-    if (hd != graphics_hd_preference) {
-        return hd ? tr("HD", "HD") : tr("Original", "Original");
-    }
-    if (!improved) {
-        return hd ? tr("HD (mémorisé)", "HD (saved)") : tr("Original (mémorisé)", "Original (saved)");
-    }
-    return hd ? tr("HD (choisi)", "HD (selected)") : tr("Original (choisi)", "Original (selected)");
-}
-
+/* Why the installed HD world is not shown right now, or nothing. */
 static const char* graphics_status(void)
 {
-    if (!modern_visual_improvements_enabled()) {
-        if (tig_video_hd_pending() && tig_video_publication().hd) {
-            return tr("Application des textures originales…", "Applying original textures…");
-        }
-        return tr("Textures originales utilisées : graphismes améliorés désactivés.",
-            "Using original textures while Improved graphics is off.");
-    }
-    if (tig_video_hd_pending()) {
-        return graphics_hd_preference ? tr("Application des textures HD…", "Applying HD textures…")
-                                      : tr("Application des textures originales…", "Applying original textures…");
-    }
     HdPublication actual = tig_video_publication();
-    if (!graphics_hd_preference || actual.hd) return "";
+    if (actual.hd) return "";
     switch (actual.reason) {
-    case HD_PACK:
-        return tr("Installez un pack de textures compatible pour utiliser le mode HD.", "Install a compatible texture pack to use HD.");
     case HD_OUTPUT:
         return tr("Cet affichage ne prend pas en charge les textures HD.", "This display mode does not support HD textures.");
     case HD_REJECTED:
@@ -2761,14 +2708,7 @@ bool modern_ui_confirm(const char* message)
 
 #include "modern_expert_prompt.inc"
 
-enum {
-    VISUAL_MASTER_ACTION = 644,
-    VISUAL_WORLD_HD_ACTION = 645,
-    VISUAL_MAPS_ACTION = 646,
-    VISUAL_WORLD_ORIGINAL_ACTION = 449,
-    VISUAL_SLIDES_ACTION = 647,
-    VISUAL_WORLD_MAP_ACTION = 648,
-};
+enum { VISUAL_MASTER_ACTION = 644 };
 
 static int graphics_keyboard_focus = -1;
 static int graphics_page;
@@ -2783,6 +2723,12 @@ enum { OPTIONS_BACK_WIDTH = 144,
     GRAPHICS_NEXT_PAGE_ACTION = 420,
     EDGE_SCROLL_LESS_ACTION = 700,
     EDGE_SCROLL_MORE_ACTION = 701,
+    GRAPHICS_HD_ALL_ACTION = 702,
+    GRAPHICS_HD_PICTURES_ACTION = 703,
+    GRAPHICS_HD_MOVIES_ACTION = 704,
+    GRAPHICS_HD_SIZE_ACTION = 705,
+    GRAPHICS_HD_MAPS_ACTION = 706,
+    GRAPHICS_HD_WORLD_ACTION = 707, /* a row without a button */
 };
 
 static void draw_autopick_help(const char* help, float x, float row, float width, float bottom)
@@ -2904,9 +2850,22 @@ static void draw_graphics_visual_text(float x, float y, GraphicsVisualText layou
 
 typedef struct GraphicsRow {
     int action;
-    const char *label, *help, *value;
+    const char *label, *help, *value; /* without a value there is no button */
     bool available;
+    bool warning; /* the button asks for a second press */
+    const char* size; /* the text of a second, smaller button */
+    int size_action;
+    bool size_available;
 } GraphicsRow;
+
+/* What can be downloaded, made or deleted, one row for each kind of file. */
+typedef struct GraphicsHdRow {
+    GraphicsRow row;
+    char help[320], value[96];
+} GraphicsHdRow;
+
+enum { GRAPHICS_HD_ROWS = 5 }; /* everything, world, artwork, movies, maps */
+static int graphics_hd_rows(GraphicsHdRow* rows);
 
 /* The same thin line as under the rows of the other Options tabs. */
 static const SDL_Color OPTION_ROW_RULE = { 104, 78, 48, 110 };
@@ -2914,6 +2873,14 @@ static const SDL_Color OPTION_ROW_RULE = { 104, 78, 48, 110 };
 static float graphics_control_width(float width, const char* value)
 {
     return fminf(width * .32f, fmaxf(110, button_text_bounds(MENU_BUTTON_FONT, value).w + 20));
+}
+
+/* Both buttons of a row and the gap between them. */
+static float graphics_controls_width(float width, const GraphicsRow* row)
+{
+    if (!*row->value) return 0;
+    float control = graphics_control_width(width, row->value);
+    return row->size ? control + 8 + button_text_bounds(MENU_BUTTON_FONT, row->size).w + 20 : control;
 }
 
 static float graphics_control_height(const char* value, float control_width)
@@ -2942,27 +2909,43 @@ static void draw_graphics_help(const char* help, SDL_FRect area, bool paragraph)
 static float graphics_row_height(float width, const GraphicsRow* row)
 {
     const float column = option_label_width(width);
-    const float control = graphics_control_width(width, row->value);
+    const float controls = graphics_controls_width(width, row);
     ButtonTextLayout label = button_text_layout(1, row->label, column - 12, 100);
     if (label.shortened) return 0;
     bool paragraph;
-    float help = graphics_help_height(row->help, width - column - control - 17, &paragraph);
-    return fmaxf(42, fmaxf(graphics_control_height(row->value, control) + 4, fmaxf(label.height + 2, help)));
+    float help = graphics_help_height(row->help, width - column - controls - (controls ? 17 : 0), &paragraph);
+    float control = controls ? graphics_control_height(row->value, graphics_control_width(width, row->value)) + 4 : 0;
+    return fmaxf(42, fmaxf(control, fmaxf(label.height + 2, help)));
+}
+
+static void draw_graphics_controls(float x, float y, float width, float height, const GraphicsRow* row)
+{
+    if (!*row->value) return;
+    const float control = graphics_control_width(width, row->value);
+    SDL_FRect r = { x, y, control, height };
+    if (row->warning) {
+        button(r, row->action, "", -1, false, row->available);
+        button_label(MENU_BUTTON_FONT, row->value, (SDL_FRect) { r.x + 8, r.y + 3, r.w - 16, r.h - 6 }, true, UI_RED);
+    } else
+        option_button(r, row->action, row->value, false, row->available);
+    if (row->size)
+        option_button((SDL_FRect) { x + control + 8, y, graphics_controls_width(width, row) - control - 8, height },
+            row->size_action, row->size, false, row->size_available);
 }
 
 /* Draw one setting and return the top of the next one. Without room for the
  * shared columns, use the smallest complete layout of this row alone. */
 static float draw_visual_setting(float x, float y, float width, const GraphicsRow* row, bool columns)
 {
-    float control = graphics_control_width(width, row->value);
+    const float controls = graphics_controls_width(width, row);
+    const float control_height = controls ? graphics_control_height(row->value, graphics_control_width(width, row->value)) : 0;
     if (columns) {
         const float column = option_label_width(width);
         const float height = graphics_row_height(width, row);
-        const float control_height = graphics_control_height(row->value, control);
         button_label(1, row->label, (SDL_FRect) { x, y, column - 12, height }, false, row->available ? GOLD : MUTED);
-        option_button((SDL_FRect) { x + column, y + (height - control_height) / 2, control, control_height },
-            row->action, row->value, false, row->available);
-        SDL_FRect area = { x + column + control + 17, y, width - column - control - 17, height };
+        draw_graphics_controls(x + column, y + (height - control_height) / 2, width, control_height, row);
+        const float left = column + controls + (controls ? 17 : 0);
+        SDL_FRect area = { x + left, y, width - left, height };
         bool paragraph;
         const float help = graphics_help_height(row->help, area.w, &paragraph);
         if (paragraph) {
@@ -2973,40 +2956,11 @@ static float draw_visual_setting(float x, float y, float width, const GraphicsRo
         rule(x, y + height + 2, width, OPTION_ROW_RULE);
         return y + height + 6;
     }
-    float control_height = graphics_control_height(row->value, control) + 4;
-    GraphicsVisualText layout = graphics_visual_text(width, control, control_height, row->label, row->help);
+    GraphicsVisualText layout = graphics_visual_text(width, controls, control_height, row->label, row->help);
     draw_graphics_visual_text(x, y, layout, row->label, row->help, row->available);
     float control_y = layout.wide_help ? y : y + (layout.height - control_height) / 2;
-    option_button((SDL_FRect) { x + width - control, control_y, control, control_height },
-        row->action, row->value, false, row->available);
+    draw_graphics_controls(x + width - controls, control_y, width, control_height, row);
     return y + layout.height + 1;
-}
-
-enum { GRAPHICS_ROW_CAPACITY = 8 };
-
-static int graphics_media_rows(GraphicsRow* rows, bool available)
-{
-    const char* on = tr("Activé", "On");
-    const char* off = tr("Désactivé", "Off");
-    int count = 0;
-    rows[count++] = (GraphicsRow) { 458, tr("Portraits des personnages", "Character portraits"),
-        tr("Utiliser des portraits plus détaillés s’ils sont installés.", "Use clearer portraits when installed."),
-        modern_media_portraits_enabled() ? on : off, available };
-    rows[count++] = (GraphicsRow) { 425, tr("Icônes des objets", "Item icons"),
-        tr("Icônes plus nettes si installées.", "Use clearer inventory icons when installed."),
-        modern_media_enabled() ? on : off, available };
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-    rows[count++] = (GraphicsRow) { 459, tr("Vidéos", "Videos"),
-        tr("Lire les vidéos améliorées si elles sont installées.", "Play improved videos when installed."),
-        modern_media_movies_enabled() ? on : off, available };
-#endif
-    return count;
-}
-
-static float draw_graphics_rows(float x, float y, float width, const GraphicsRow* rows, int count, bool columns)
-{
-    for (int i = 0; i < count; ++i) y = draw_visual_setting(x, y, width, &rows[i], columns);
-    return y;
 }
 
 static void draw_graphics_display_page(float x, float y, float width, bool pending)
@@ -3057,12 +3011,12 @@ static void draw_graphics_display_page(float x, float y, float width, bool pendi
         !pending && edge_speed < SCROLL_EDGE_SPEED_MAX, true);
     rule(x, y + 524 + edge_height, width, OPTION_ROW_RULE);
     GraphicsRow camera = {
-        429,
-        tr("Mode de caméra", "Camera mode"),
-        follow_camera ? tr("Les touches vous déplacent.", "Movement keys move you.")
-                      : tr("Les touches déplacent la vue.", "Movement keys pan the view."),
-        follow_camera ? tr("Vue suivie", "Follow Camera") : tr("Libre", "Free"),
-        !pending,
+        .action = 429,
+        .label = tr("Mode de caméra", "Camera mode"),
+        .help = follow_camera ? tr("Les touches vous déplacent.", "Movement keys move you.")
+                              : tr("Les touches déplacent la vue.", "Movement keys pan the view."),
+        .value = follow_camera ? tr("Vue suivie", "Follow Camera") : tr("Libre", "Free"),
+        .available = !pending,
     };
     draw_visual_setting(x, y + 528 + edge_height, width, &camera, graphics_row_height(width, &camera) > 0);
     option_button((SDL_FRect) { x + width - 194, y + 758, 194, 44 }, 428,
@@ -3072,101 +3026,35 @@ static void draw_graphics_display_page(float x, float y, float width, bool pendi
 static void draw_graphics_visual_page(float x, float y, float width, bool pending)
 {
     bool improved = modern_visual_improvements_enabled();
-    bool available = improved && !pending;
-    const char* on = tr("Activé", "On");
-    const char* off = tr("Désactivé", "Off");
     option_section(x, y + 134, width, tr("Améliorations visuelles", "Visual enhancements"));
     bool master_available = !pending;
 #ifdef ARC_HD_SLICE
     master_available = master_available && modern_graphics_safe();
 #endif
-    GraphicsRow rows[GRAPHICS_ROW_CAPACITY];
-    int count = 0;
-    rows[count++] = (GraphicsRow) { VISUAL_MASTER_ACTION, tr("Graphismes améliorés", "Improved graphics"),
-        tr("Désactivez les améliorations sans perdre vos choix.", "Turn off enhancements without losing your choices."),
-        improved ? on : off, master_available };
-    count += graphics_media_rows(rows + count, available);
-    rows[count++] = (GraphicsRow) { VISUAL_SLIDES_ACTION, tr("Images du récit", "Story slides"),
-        tr("Utiliser des images plus nettes.", "Use sharper pictures."),
-        modern_media_slides_enabled() ? on : off, available };
-    rows[count++] = (GraphicsRow) { VISUAL_WORLD_MAP_ACTION, tr("Carte du monde", "World map"),
-        tr("Utiliser une carte plus nette.", "Use a sharper map."),
-        modern_media_world_map_enabled() ? on : off, available };
-    rows[count++] = (GraphicsRow) { VISUAL_MAPS_ACTION, tr("Cartes locales détaillées", "Detailed local maps"),
-        tr("Affiche les détails des cartes déjà préparées.", "Show extra detail on prepared local maps."),
-        modern_visual_maps_enabled() ? on : off, available };
-    const char* manage_label = tr("Gérer les fichiers…", "Manage files…");
-    const char* map_help = *graphics_map_status ? graphics_map_status
-        : tr("Préparez les cartes, ajoutez ou supprimez des vidéos.", "Prepare maps, add or delete movies.");
-    float manage_help_height = graphics_visual_text_height(0, map_help, width);
+    GraphicsRow master = {
+        .action = VISUAL_MASTER_ACTION,
+        .label = tr("Graphismes améliorés", "Improved graphics"),
+        .help = improved ? tr("Désactivé, le jeu retrouve son aspect d’origine.", "Off brings back the original look.")
+                         : tr("Aspect d’origine. Les fichiers HD sont conservés.", "The original look. HD files are kept."),
+        .value = improved ? tr("Activé", "On") : tr("Désactivé", "Off"),
+        .available = master_available,
+    };
+    GraphicsHdRow files[GRAPHICS_HD_ROWS];
+    const int count = graphics_hd_rows(files);
 
     /* One layout for the whole page: every row in columns, or none of them. */
-    bool columns = true;
-    float total = manage_help_height;
-    for (int i = 0; i < count; ++i) {
-        float height = graphics_row_height(width, &rows[i]);
+    float height = graphics_row_height(width, &master), total = height + 6;
+    bool columns = height > 0;
+    for (int i = 0; i < count; i++) {
+        height = graphics_row_height(width, &files[i].row);
         columns = columns && height > 0;
         total += height + 6;
     }
-#ifdef ARC_HD_SLICE
-    const float column = option_label_width(width);
-    const char* original_label = world_texture_label(false, improved);
-    const char* hd_label = world_texture_label(true, improved);
-    float value_width = fmaxf(button_text_bounds(MENU_BUTTON_FONT, original_label).w,
-                            button_text_bounds(MENU_BUTTON_FONT, hd_label).w)
-        + 20;
-    float right = fminf(width * .44f, fmaxf(220, 2 * value_width + 8));
-    float half = (right - 8) / 2;
-    bool can_choose = master_available && improved;
-    const char* label = tr("Textures du monde", "World textures");
-    const char* help = tr("Remplace les textures du décor lorsque le pack est installé.", "Use sharper world textures when the pack is installed.");
-    float choice_height = fmaxf(36, fmaxf(graphics_visual_text_height(MENU_BUTTON_FONT, original_label, half - 16), graphics_visual_text_height(MENU_BUTTON_FONT, hd_label, half - 16)) + 6);
-    const char* status = graphics_status();
-    float status_height = *status ? graphics_visual_text_height(0, status, width) + 6 : 0;
-    /* Two buttons leave no room beside them: the explanation goes below, in their column. */
-    bool paragraph;
-    float help_height = graphics_help_height(help, width - column, &paragraph);
-    columns = columns && !button_text_layout(1, label, column - 12, 100).shortened;
-    total += choice_height + help_height + 14 + status_height;
-#endif
     columns = columns && 172 + total <= 754;
 
-    float row = draw_visual_setting(x, y + (columns ? 172 : 168), width, &rows[0], columns);
-#ifdef ARC_HD_SLICE
-    float choices = x + width - right, control_y = row;
-    if (columns) {
-        choices = x + column;
-        control_y = row + 2;
-        button_label(1, label, (SDL_FRect) { x, row, column - 12, choice_height + 4 }, false, can_choose ? GOLD : MUTED);
-        draw_graphics_help(help, (SDL_FRect) { choices, row + choice_height + 6, width - column, help_height }, paragraph);
-        row += choice_height + help_height + 8;
-        rule(x, row + 2, width, OPTION_ROW_RULE);
-        row += 6;
-    } else {
-        choice_height = fmaxf(44, choice_height);
-        GraphicsVisualText layout = graphics_visual_text(width, right, choice_height, label, help);
-        draw_graphics_visual_text(x, row, layout, label, help, can_choose);
-        if (!layout.wide_help) control_y += (layout.height - choice_height) / 2;
-        row += layout.height + 1;
-    }
-    option_button((SDL_FRect) { choices, control_y, half, choice_height }, VISUAL_WORLD_ORIGINAL_ACTION,
-        original_label, !graphics_hd_preference, can_choose);
-    option_button((SDL_FRect) { choices + half + 8, control_y, half, choice_height }, VISUAL_WORLD_HD_ACTION,
-        hd_label, graphics_hd_preference, can_choose);
-    if (*status) {
-        button_label(0, status, (SDL_FRect) { x, row, width, status_height - 6 }, false, GOLD);
-        row += status_height - (columns ? 0 : 5);
-    }
-#endif
-    row = draw_graphics_rows(x, row, width, rows + 1, count - 1, columns);
-    /* File management is an independent action, in the same fixed footer
-     * position used by Defaults on page one. Its explanation has the whole
-     * content width, not the narrow strip between two controls. */
-    float manage_width = fminf(width * .40f, fmaxf(180, button_text_bounds(MENU_BUTTON_FONT, manage_label).w + 20));
-    float manage_height = fmaxf(44, graphics_visual_text_height(MENU_BUTTON_FONT, manage_label, manage_width - 16) + 6);
-    button_label(0, map_help, (SDL_FRect) { x, row, width, manage_help_height }, false, *graphics_map_status ? GOLD : MUTED);
-    option_button((SDL_FRect) { x + width - manage_width, y + 758, manage_width, manage_height }, 446,
-        manage_label, false, improved && !pending);
+    float row = draw_visual_setting(x, y + (columns ? 172 : 168), width, &master, columns);
+    for (int i = 0; i < count; i++)
+        row = draw_visual_setting(x, row, width, &files[i].row, columns);
 }
 
 static void draw_graphics_options(float x, float y, float width, bool pending)
@@ -3476,73 +3364,32 @@ static bool creation_menu_action(int action)
 /* Zoom affects the world raster only; native fonts and controls retain their density. */
 static bool hud_region(float x,float y);
 static void world_map_clear(void);
+static void switch_improved_graphics(void)
+{
+    if (!modern_visual_improvements_set(!modern_visual_improvements_enabled())) {
+        SDL_Log("Could not save Improved graphics preference in modern-ui/visual.ini");
+        return;
+    }
+#ifdef ARC_HD_SLICE
+    apply_world_graphics();
+#endif
+    refresh_media_art();
+    refresh_media_portraits();
+    world_map_clear();
+}
+
 static bool menu_media_action(int type, int action)
 {
     bool graphics = type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline;
-    bool editable = graphics && modern_visual_improvements_enabled();
     switch (action) {
     case VISUAL_MASTER_ACTION:
         if (graphics) {
 #ifdef ARC_HD_SLICE
             if (!modern_graphics_safe()) return true;
 #endif
-            if (modern_visual_improvements_set(!modern_visual_improvements_enabled())) {
-#ifdef ARC_HD_SLICE
-                apply_world_graphics();
-#endif
-                refresh_media_art();
-                refresh_media_portraits();
-                world_map_clear();
-            } else {
-                SDL_Log("Could not save Improved graphics preference in modern-ui/visual.ini");
-            }
+            switch_improved_graphics();
         }
         return true;
-    case VISUAL_MAPS_ACTION:
-        if (editable && !modern_visual_maps_set(!modern_visual_maps_enabled())) {
-            SDL_Log("Could not save Detailed local maps preference in modern-ui/visual.ini");
-        }
-        return true;
-    case VISUAL_SLIDES_ACTION:
-        if (editable && !modern_media_slides_set(!modern_media_slides_enabled())) {
-            SDL_Log("Could not save the story slides preference in modern-ui/stills.ini");
-        }
-        return true;
-    case VISUAL_WORLD_MAP_ACTION:
-        if (editable) {
-            if (modern_media_world_map_set(!modern_media_world_map_enabled())) {
-                world_map_clear();
-            } else {
-                SDL_Log("Could not save the world map preference in modern-ui/stills.ini");
-            }
-        }
-        return true;
-    case 425:
-        if (editable) {
-            if (modern_media_set(!modern_media_enabled())) {
-                refresh_media_art();
-            } else {
-                SDL_Log("Could not save the item icons preference in modern-ui/media-v2.ini");
-            }
-        }
-        return true;
-    case 458:
-        if (editable) {
-            if (modern_media_portraits_set(!modern_media_portraits_enabled())) {
-                refresh_media_portraits();
-            } else {
-                SDL_Log("Could not save the character portraits preference in modern-ui/media-v2.ini");
-            }
-        }
-        return true;
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-    case 459:
-        if (editable
-            && !modern_media_movies_set(!modern_media_movies_enabled())) {
-            SDL_Log("Could not save the HD videos preference in modern-ui/media-v2.ini");
-        }
-        return true;
-#endif
     default:
         return false;
     }
@@ -4008,7 +3855,6 @@ void modern_ui_menu_tick(void)
         key_edit = -1;
         graphics_keyboard_focus = -1;
         if (type == MM_WINDOW_OPTIONS) {
-            graphics_map_status[0] = 0;
             modern_graphics_begin();
         }
         menu_previous_type=type;
@@ -4017,9 +3863,10 @@ void modern_ui_menu_tick(void)
         pressed_action=-1;click_captured=false;
     }
     modern_graphics_tick();
+    graphics_hd_tick(type == MM_WINDOW_OPTIONS && options_tab < 0 && graphics_page == 1);
     if (native_menu() && !confirming_menu && type == MM_WINDOW_MAINMENU && expert_prompt_tick()) return;
     if (native_menu() && !confirming_menu && tutorial_menu_tick(type)) return;
-    if (!native_menu() || pending_action < 400 || pending_action > EDGE_SCROLL_MORE_ACTION) return;
+    if (!native_menu() || pending_action < 400 || pending_action > GRAPHICS_HD_MAPS_ACTION) return;
     int action=pending_action;pending_action=-1;
     if (type == MM_WINDOW_OPTIONS && options_tab == 0 && action >= 684 && action <= 687) {
         if (!tig_net_is_active() && !modern_graphics.deadline) {
@@ -4038,7 +3885,7 @@ void modern_ui_menu_tick(void)
         return;
     }
     if (type == MM_WINDOW_OPTIONS && graphics_page_action(action)) return;
-    if (menu_media_action(type, action)) return;
+    if (menu_media_action(type, action) || graphics_hd_action(type, action)) return;
     if(type==MM_WINDOW_OPTIONS && key_options_action(action))return;
     if(creation_menu_action(action))return;
     bool locked=type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
@@ -4061,22 +3908,6 @@ void modern_ui_menu_tick(void)
         break;
     case 408: if(!modern_graphics.deadline && modern_options_select(1))options_tab=1;break;
     case 409: if(!modern_graphics.deadline && modern_options_select(2))options_tab=2;break;
-    case 446:
-        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline
-            && modern_visual_improvements_enabled()) {
-            char* executable=modern_maps_executable(NULL);
-            bool proceed=prepare_maps(executable,true);
-            SDL_free(executable);
-            pressed_action=-1;click_captured=false;button_count=0;
-            if(!proceed){SDL_Event quit={0};quit.type=SDL_EVENT_QUIT;SDL_PushEvent(&quit);}
-        }
-        break;
-#ifdef ARC_HD_SLICE
-    case VISUAL_WORLD_ORIGINAL_ACTION:
-    case VISUAL_WORLD_HD_ACTION:
-        if (type == MM_WINDOW_OPTIONS && options_tab < 0) choose_graphics(action == VISUAL_WORLD_HD_ACTION);
-        break;
-#endif
     case 410: modern_graphics_mode(-1); break;
     case 411: modern_graphics_mode(1); break;
     case 412: modern_graphics_resolution(-1); break;
@@ -4491,11 +4322,6 @@ static void save_settings(void)
             (int)inventory_compare, (int)memos_visible, (int)journal_favorites_default);
         fprintf(f, "ShowMapExits=%d\n", (int)map_exits_visible);
         if (*configured_encoding) fprintf(f, "GameEncoding=%s\n", configured_encoding);
-#ifdef ARC_HD_SLICE
-        if (graphics_mode_explicit) {
-            fprintf(f, "graphics.mode=%s\n", graphics_hd_preference ? "hd" : "classic");
-        }
-#endif
         if (*configured_legacy_encoding) fprintf(f, "LegacyGameEncoding=%s\n", configured_legacy_encoding);
         if(fclose(f)==0) SDL_RenamePath("modern-ui/settings.ini.tmp","modern-ui/settings.ini");
     }
@@ -4542,8 +4368,6 @@ static void load_settings(void)
     map_exits_visible = true;
     journal_favorites_default = false;
 #ifdef ARC_HD_SLICE
-    bool graphics_hd = ARC_GRAPHICS_MODE_DEFAULT_HD != 0;
-    graphics_mode_explicit = false;
     FILE* file = fopen(GAME_TEXT_SETTINGS_PATH, "rb");
 #else
     FILE* file = fopen(GAME_TEXT_SETTINGS_PATH, "r");
@@ -4580,19 +4404,9 @@ static void load_settings(void)
             memos_visible = value == 1;
         else if (sscanf(line, "JournalFavoritesOnly=%1d %c", &value, &trailing) == 1 && (value == 0 || value == 1))
             journal_favorites_default = value == 1;
-#ifdef ARC_HD_SLICE
-        else if (strcmp(line, "graphics.mode=hd") == 0) {
-            graphics_hd = true;
-            graphics_mode_explicit = true;
-        } else if (strcmp(line, "graphics.mode=classic") == 0) {
-            graphics_hd = false;
-            graphics_mode_explicit = true;
-        }
-#endif
     }
     if (file) fclose(file);
 #ifdef ARC_HD_SLICE
-    graphics_hd_preference = graphics_hd;
     apply_world_graphics();
 #endif
     const char* env = SDL_getenv(GAME_TEXT_ENCODING_ENV);
@@ -4706,7 +4520,7 @@ static bool handle_graphics_key_event(const SDL_Event* event)
         return false;
     }
     captured[key] = true;
-    if (!modern_visual_improvements_enabled() || modern_graphics_safe()) {
+    if (modern_graphics_safe()) {
         graphics_key = !graphics_key;
     }
     return true;
@@ -5618,7 +5432,7 @@ void modern_ui_tick(void)
     tactical_tick();
     follow_walk_tick();
 #ifdef ARC_HD_SLICE
-    if(graphics_key && graphics_key_context())toggle_graphics();
+    if(graphics_key && graphics_key_context() && modern_graphics_safe())switch_improved_graphics();
     graphics_key=false;
 #endif
     if(pending_action==999 && tactical_active())pending_action=-1;
@@ -5675,7 +5489,7 @@ void modern_ui_message(const char* text)
 // clang-format off
 void modern_ui_exit(void)
 {
-    modern_hd_download_stop();
+    graphics_hd_exit();
     classic_text_exit();
     save_directory_shutdown();
     modern_pad_exit(&gamepad);

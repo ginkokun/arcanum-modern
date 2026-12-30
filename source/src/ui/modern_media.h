@@ -12,25 +12,10 @@ typedef enum ModernMediaKind {
     MODERN_MEDIA_WORLD_MAP,
 } ModernMediaKind;
 
-/* Remembered choices are distinct from the master-gated asset lookup. */
+/* The one switch for everything that replaces original artwork.
+ * Safe before UI initialization, including the first startup logo. */
 bool modern_visual_improvements_enabled(void);
 bool modern_visual_improvements_set(bool enabled);
-bool modern_visual_maps_enabled(void);
-bool modern_visual_maps_set(bool enabled);
-bool modern_visual_maps_active(void);
-
-/* Controls optional replacement inventory icons.
- * Safe before UI initialization, including the first startup logo. */
-bool modern_media_enabled(void);
-bool modern_media_set(bool enabled);
-bool modern_media_portraits_enabled(void);
-bool modern_media_portraits_set(bool enabled);
-bool modern_media_movies_enabled(void);
-bool modern_media_movies_set(bool enabled);
-bool modern_media_slides_enabled(void);
-bool modern_media_slides_set(bool enabled);
-bool modern_media_world_map_enabled(void);
-bool modern_media_world_map_set(bool enabled);
 /* Slides and world maps belong to one module: name them "<module>-<file>.bmp".
  * Movie lookup maps the selected name only; the player's timed preflight does all movie I/O. */
 bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,

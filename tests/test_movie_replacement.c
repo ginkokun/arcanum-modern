@@ -386,9 +386,9 @@ static void check_choice(void)
     EXPECT_ORIGINAL(0);
     add(0, INTACT);
     EXPECT_REPLACEMENT();
-    assert(modern_media_movies_set(false));
+    assert(modern_visual_improvements_set(false));
     EXPECT_ORIGINAL(0);
-    assert(modern_media_movies_set(true));
+    assert(modern_visual_improvements_set(true));
     reset();
 
     /* A missing original leaves the game's sound alone; a replacement plays. */

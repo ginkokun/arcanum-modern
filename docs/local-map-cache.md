@@ -12,7 +12,7 @@ with its other [HD files](hd-media.md). Tick **Local maps** and start, or choose
 startup prompt.
 
 During generation, choose **Play now** or press Escape to stop. You can resume
-from **Options → Graphics → Manage files**. Completed tiles are reused.
+with **Create** beside **HD maps** in **Options → Graphics**. Completed tiles are reused.
 
 To prepare just the location you are viewing, open its local map and choose
 **Convert to HD** next to **Back**. Choose **Cancel** or press Escape to stop.

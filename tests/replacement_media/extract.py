@@ -20,25 +20,21 @@ for path, entries in {
             raise ValueError(f"{path}: missing definition {entry}")
         blocks.append(definition[0])
 ui = (root / "ui/modern_ui.c").read_text()
-for label in ("Character portraits", "Item icons", "Videos"):
-    assert ui.count(f'", "{label}")') == 1
+assert ui.count('", "Improved graphics")') == 1
+for label in ("Character portraits", "Item icons", "Videos", "Story slides", "Detailed local maps"):
+    assert f'", "{label}")' not in ui
 # Restrict the check to the production dispatch: the common guard must use
 # live prefs, and a refresh in another case must not satisfy the invariant.
 dispatch = re.search(r"^static bool menu_media_action\([^;{}]*\)\n\{.*?^\}", ui, re.M | re.S)
 assert dispatch
 source = dispatch[0]
 assert "type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline" in source
-assert "bool editable = graphics && modern_visual_improvements_enabled();" in source
-for action, setter, refresher in (
-    (425, "modern_media_set", "refresh_media_art"),
-    (458, "modern_media_portraits_set", "refresh_media_portraits"),
-    (459, "modern_media_movies_set", None),
-):
-    branch = re.search(rf"^\s*case {action}:(.*?)(?=^\s*(?:case \d+|default):)", source, re.M | re.S)
-    assert branch and setter in branch[1] and "if (editable" in branch[1]
-    if refresher:
-        assert re.search(rf"if\s*\({setter}\([^{{]+\)\s*\{{\s*{refresher}\(\);", branch[1])
-    else:
-        assert "refresh_media_" not in branch[1]
+assert re.findall(r"^\s*case (\w+):", source, re.M) == ["VISUAL_MASTER_ACTION"]
+assert "if (graphics) {" in source
+assert "switch_improved_graphics();" in source
+applied = re.search(r"^static void switch_improved_graphics\(void\)\n\{.*?^\}", ui, re.M | re.S)[0]
+assert applied.index("return;") < applied.index("refresh_media_art();") # nothing changes when the choice was not saved
+for refresher in ("refresh_media_art();", "refresh_media_portraits();", "world_map_clear();"):
+    assert refresher in applied
 Path(sys.argv[1]).write_text("\n\n".join(blocks) + "\n")
 Path(sys.argv[2]).write_text(blocks[-1] + "\n")
