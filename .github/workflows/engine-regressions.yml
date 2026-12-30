@@ -46,6 +46,10 @@ jobs:
             /source/CMakeLists.txt
             /source/third_party/stb/
             /game/modern-ui/Book.ttf
+            /game/modern-ui/menu-scene.png
+            /game/modern-ui/menu-board.png
+            /game/modern-ui/menu-board-plain.png
+            /game/modern-ui/menu-board-shade.png
             /game/modern-ui/subtitles/
             /resources/aid/
             /resources/tutorial/
@@ -233,6 +237,9 @@ jobs:
       - name: Check that the controller focus lights the brass without drawing over it
         if: ${{ !cancelled() }}
         run: python3 tests/test_focus_glow.py
+      - name: Check that the menu's table fills every screen
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_menu_scene.py
       - name: Check the open Options tab and the value bars
         if: ${{ !cancelled() }}
         run: python3 tests/test_option_tabs.py

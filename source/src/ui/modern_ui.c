@@ -1960,8 +1960,11 @@ static void menu_button(SDL_FRect rect, int action, const char* label, bool avai
         menu_control_color(rect,false,available));
 }
 
+#include "modern_menu_scene.inc"
+
 static void draw_menu_background(void)
 {
+    if (draw_menu_scene(NULL)) return;
     fill((SDL_FRect){0,0,canvas_w,canvas_h}, (SDL_Color){0,0,0,255});
     if (menu_background) {
         float scale=fminf(canvas_w/menu_background_width,canvas_h/menu_background_height);
@@ -2048,6 +2051,7 @@ static const char* menu_text(int number)
 
 static SDL_FRect main_menu_bounds(void)
 {
+    if (menu_scene) return menu_layout(canvas_w, canvas_h).menu;
     float scale=fminf(canvas_w/1672.0f,canvas_h/941.0f);
     return (SDL_FRect){(canvas_w-1672*scale)/2,(canvas_h-941*scale)/2,1672*scale,941*scale};
 }
@@ -2100,8 +2104,10 @@ static bool draw_main_menu(void)
     MainMenuWindowInfo* info=sub_5496C0(MM_WINDOW_MAINMENU);
     if(!main_menu_texture || !fonts[4].texture || info->num_buttons!=4)return false;
     SDL_FRect bounds=main_menu_bounds();
-    fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
-    SDL_RenderTexture(renderer,main_menu_texture,NULL,&bounds);
+    if (!draw_menu_scene(menu_board)) {
+        fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
+        SDL_RenderTexture(renderer,main_menu_texture,NULL,&bounds);
+    }
     for(int i=0;i<4;i++) {
         bool hidden=true;
         tig_button_is_hidden(info->buttons[i].button_handle,&hidden);
@@ -2129,8 +2135,10 @@ static bool draw_navigation_menu(MainMenuWindowType type)
     bool pause=type==MM_WINDOW_MAINMENU_IN_PLAY || type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
     MainMenuWindowInfo* info=sub_5496C0(type);
     SDL_FRect bounds=main_menu_bounds();float scale=bounds.w/1672;
-    fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
-    SDL_RenderTexture(renderer,single_player_texture,NULL,&bounds);
+    if (!draw_menu_scene(menu_board_plain)) {
+        fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
+        SDL_RenderTexture(renderer,single_player_texture,NULL,&bounds);
+    }
     SDL_FRect title={bounds.x+640*scale,bounds.y+162*scale,392*scale,83*scale};
     main_menu_label(title,menu_text(pause?4000:type==MM_WINDOW_SINGLE_PLAYER?10:50),GOLD,false,true);
     bool replay=tutorial_available && type==MM_WINDOW_SINGLE_PLAYER;
@@ -4341,7 +4349,8 @@ static bool modern_ui_start(void)
         || !fonts[BUTTON_FONT].texture || !fonts[MENU_BUTTON_FONT].texture) {modern_ui_exit();return false;}
     wood_texture=make_material(false);paper_texture=make_material(true);
     glow_texture = make_glow();
-    SDL_Surface* background=SDL_LoadPNG("modern-ui/menu-background.png");
+    menu_scene_load();
+    SDL_Surface* background=menu_scene?NULL:SDL_LoadPNG("modern-ui/menu-background.png");
     if(background) {
         menu_background_width=(float)background->w;menu_background_height=(float)background->h;
         menu_background=SDL_CreateTextureFromSurface(renderer,background);
@@ -4889,6 +4898,7 @@ void modern_ui_exit(void)
     SDL_DestroyTexture(wood_texture);SDL_DestroyTexture(paper_texture);
     SDL_DestroyTexture(glow_texture);
     glow_texture = NULL;
+    menu_scene_release();
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
     SDL_DestroyTexture(single_player_texture);single_player_texture=NULL;
