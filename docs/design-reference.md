@@ -181,6 +181,8 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-scene.png | 3346 × 941 | The table behind every menu, as wide as a 32:9 screen. |
 | menu-board.png, menu-board-plain.png | 720 × 941 | The wooden board with and without the logo and buttons, and what lies in front of it. |
 | menu-board-shade.png | 1673 × 181 | How much light the board takes off the table, multiplied over rows 579 to 941 of menu-scene.png at half size. |
+| menu-clockwork.png | 1000 × 932 | The wheels of the menu's clockwork, evenly lit, the light on them, the case, the clean dial, the gleam on its glass and a speck of dust. |
+| menu-lamp.png, menu-orb.png | 1673 × 471 | What the lamp and the orb add to the table when they glow. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. A replacement may have any resolution with the same proportions.
 

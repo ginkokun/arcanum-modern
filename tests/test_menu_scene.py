@@ -15,6 +15,8 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / 'source/src/ui/modern_ui.c').read_text(encoding='utf-8')
 scene = (root / 'source/src/ui/modern_menu_scene.inc').read_text(encoding='utf-8')
+assert scene.count('#include "modern_menu_motion.inc"\n') == 1
+scene = scene.replace('#include "modern_menu_motion.inc"\n', '')  # tests/test_menu_motion.py
 
 
 def function(name):
@@ -88,22 +90,27 @@ static bool SDL_RenderGeometry(SDL_Renderer* r, SDL_Texture* t, const SDL_Vertex
 }
 static void fill(SDL_FRect r, SDL_Color c)
 { assert(!count && !r.x && !r.y && r.w == canvas_w && r.h == canvas_h && !c.r && !c.g && !c.b && c.a == 255); black++; }
+static int moving, moved;
+static void menu_motion_load(void) { moving++; }
+static void menu_motion_release(void) { moving = 0; }
+/* On the table, under the board and under the shade at its ends. */
+static void draw_menu_motion(SDL_FRect scene) { assert(count == 1 && !shades && scene.x == at[0].x && scene.w == at[0].w); moved++; }
 """ + scene + ''.join(map(function, ('draw_menu_background', 'main_menu_bounds', 'main_menu_plaque'))) + r"""
 static bool near(float a, float b) { return fabsf(a - b) < .01f; }
 static bool within(SDL_FRect r, SDL_FRect o)
 { return r.x >= o.x && r.y >= o.y && r.x + r.w <= o.x + o.w && r.y + r.h <= o.y + o.h; }
-static void screen(float w, float h) { canvas_h = 900; canvas_w = w * 900 / h; count = black = shades = 0; }
+static void screen(float w, float h) { canvas_h = 900; canvas_w = w * 900 / h; count = black = shades = moved = 0; }
 
 int main(void)
 {
     static const float shapes[][2] = { { 1024, 768 }, { 1280, 800 }, { 1920, 1080 }, { 2560, 1080 }, { 3440, 1440 }, { 3840, 1080 } };
     const int total = sizeof(shapes) / sizeof(*shapes);
     menu_scene_load();
-    assert(menu_scene && menu_board && menu_board_plain && menu_board_shade && alive == 4 && !surfaces_alive && multiplied == 1);
+    assert(menu_scene && menu_board && menu_board_plain && menu_board_shade && alive == 4 && !surfaces_alive && multiplied == 1 && moving == 1);
     for (int i = 0; i < total; i++) for (int plain = 0; plain < 2; plain++) {
         screen(shapes[i][0], shapes[i][1]);
         assert(draw_menu_scene(plain ? menu_board_plain : menu_board));
-        assert(black == 1 && count == 3 && drawn[0] == SCENE && drawn[1] == SHADE && drawn[2] == (plain ? PLAIN : BOARD) && !shades);
+        assert(black == 1 && count == 3 && drawn[0] == SCENE && drawn[1] == SHADE && drawn[2] == (plain ? PLAIN : BOARD) && !shades && moved == 1);
         /* No black bars, and nothing stretched. */
         assert(at[0].x <= .01f && at[0].x + at[0].w >= canvas_w - .01f && !at[0].y && at[0].h == canvas_h);
         assert(near(at[0].w / at[0].h, 3346 / 941.f) && near(at[2].w / at[2].h, 720 / 941.f));
@@ -129,14 +136,14 @@ int main(void)
     assert(shades == 2 && at[0].x > 0 && near(at[0].x + at[0].w / 2, canvas_w / 2));
     assert(shade_from == at[0].x && shade_to > shade_from && shade_to < at[2].x);
     menu_scene_release();
-    assert(!alive && !menu_scene && !menu_board && !menu_board_plain && !menu_board_shade);
+    assert(!alive && !moving && !menu_scene && !menu_board && !menu_board_plain && !menu_board_shade);
 
     /* One picture missing or unusable: nothing leaks and every menu is as before. */
     for (int kind = SCENE; kind <= SHADE; kind++) for (int unusable = 0; unusable < 2; unusable++) {
         missing = unusable ? 0 : kind; broken = unusable ? kind : 0;
         menu_scene_load();
-        assert(!menu_scene && !menu_board && !menu_board_plain && !menu_board_shade && !alive && !surfaces_alive);
-        screen(1280, 800); assert(!draw_menu_scene(menu_board) && !count && !black);
+        assert(!menu_scene && !menu_board && !menu_board_plain && !menu_board_shade && !alive && !surfaces_alive && !moving);
+        screen(1280, 800); assert(!draw_menu_scene(menu_board) && !count && !black && !moved);
         draw_menu_background();
         SDL_FRect bounds = main_menu_bounds();
         assert(black == 1 && count == 1 && drawn[0] == 9 && near(at[0].w, canvas_w) && at[0].y > 0);

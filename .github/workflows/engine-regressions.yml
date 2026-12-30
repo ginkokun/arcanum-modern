@@ -50,6 +50,9 @@ jobs:
             /game/modern-ui/menu-board.png
             /game/modern-ui/menu-board-plain.png
             /game/modern-ui/menu-board-shade.png
+            /game/modern-ui/menu-clockwork.png
+            /game/modern-ui/menu-lamp.png
+            /game/modern-ui/menu-orb.png
             /game/modern-ui/subtitles/
             /resources/aid/
             /resources/tutorial/
@@ -240,6 +243,9 @@ jobs:
       - name: Check that the menu's table fills every screen
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_scene.py
+      - name: Check the menu's clockwork, watch and light
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_menu_motion.py
       - name: Check the open Options tab and the value bars
         if: ${{ !cancelled() }}
         run: python3 tests/test_option_tabs.py

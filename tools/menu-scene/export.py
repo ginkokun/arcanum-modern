@@ -27,6 +27,7 @@ BROWSERS = ("google-chrome", "chromium", "chromium-browser", "chrome", "msedge",
 PAGE = """<!DOCTYPE html><meta charset="utf-8"><body><script>
 %s
 %s
+%s
 (async()=>{
   const add=(name,text)=>{const p=document.createElement("pre");p.id=name;p.textContent=text;document.body.append(p);};
   try{const o=await layers(%s);for(const name in o)add(name,o[name].toDataURL("image/png"));}
@@ -41,7 +42,7 @@ def picture(name):
 
 def export(browser, output):
     pictures = json.dumps({key: picture(name) for key, name in PICTURES.items()})
-    scripts = [(HERE / name).read_text(encoding="utf-8") for name in ("scene.js", "layers.js")]
+    scripts = [(HERE / name).read_text(encoding="utf-8") for name in ("scene.js", "motion.js", "layers.js")]
     with tempfile.TemporaryDirectory(prefix="menu-scene-", ignore_cleanup_errors=True) as directory:
         page = Path(directory, "page.html")
         page.write_text(PAGE % (*scripts, pictures), encoding="utf-8")

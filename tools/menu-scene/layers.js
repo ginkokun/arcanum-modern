@@ -20,6 +20,8 @@ async function board(picture){   // the board, its stand, and the gun in front o
 }
 async function layers(pictures){
   await start(pictures);
-  const made=makeScene();
-  return {"menu-scene.png":stillScene(made.c),"menu-board-shade.png":boardShade(made.shade),"menu-board.png":await board(pictures.main),"menu-board-plain.png":await board(pictures.plain)};
+  const made=makeScene(),light=glows(made),fine=GB.Z;      // the glow first: the painted hands must not shine through
+  GB.Z=SCALE;wheelsInit();const atlas=clockwork();GB.Z=fine;wheelsInit();      // it needs no more points than its picture has
+  return {"menu-scene.png":stillScene(made.c),"menu-board-shade.png":boardShade(made.shade),"menu-board.png":await board(pictures.main),"menu-board-plain.png":await board(pictures.plain),
+    "menu-clockwork.png":atlas,...light};
 }

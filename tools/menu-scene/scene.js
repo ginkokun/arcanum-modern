@@ -593,7 +593,7 @@ function wheelsInit(){
   const w=GB.w*GB.Z,h=GB.h*GB.Z;gBack=mk(w,h);gFront=mk(w,h);gDeep=mk(w,h);gCv=mk(w,h);
   {const c=mk(w,h),t=c.getContext("2d");t.setTransform(GB.Z,0,0,GB.Z,-GB.x*GB.Z,-GB.y*GB.Z);opening(t);t.lineWidth=2;t.fill();t.stroke();const m=t.getImageData(0,0,w,h).data;winMask=Uint8Array.from({length:w*h},(_,i)=>m[i*4+3]>0?1:0);}
   // the lamp shines in from above on the left: the deeper a wheel sits, the more of it lies in the shadow of the case
-  for(const [c,D] of [[gBack,DEPTH.back],[gFront,DEPTH.front],[gDeep,DEPTH.deep]]){c.t=c.getContext("2d");c.im=c.t.createImageData(w,h);
+  for(const [c,D,tone] of [[gBack,DEPTH.back,.56],[gFront,DEPTH.front,.88],[gDeep,DEPTH.deep,.045]]){c.tone=tone;c.t=c.getContext("2d");c.im=c.t.createImageData(w,h);
     const e=mk(w,h),t=e.getContext("2d");t.setTransform(GB.Z,0,0,GB.Z,-GB.x*GB.Z,-GB.y*GB.Z);t.filter="blur("+.42*D*GB.Z+"px)";t.translate(.45*D,.85*D);opening(t);t.fill();const m=t.getImageData(0,0,w,h).data;c.light=Float32Array.from({length:w*h},(_,i)=>.10+.90*m[i*4+3]/255);}
   // round smooth middle parts look the same at any angle: they stay the painted ones
   const spot=(X,Y,r,w)=>{const Z=8,n=Math.ceil(r+2)*2,c=mk(n*Z,n*Z),t=c.getContext("2d");t.imageSmoothingQuality="high";t.setTransform(Z,0,0,Z,n/2*Z,n/2*Z);
@@ -618,13 +618,13 @@ function sample(w,c,s,X,Y,full){ // picture point → turned wheel drawing
 }
 const out=[0,0,0],SOFT=[[3,5.6],[1.6,8.2],[5.6,6.2],[4,8.4],[4.6,11.4],[7.2,9]];      // the shadow of the front wheels on those behind: moved and softened by the distance
 function plane(cvs,list,ang,over){
-  const {x,y,w,h,Z}=GB,d=cvs.im.data,W=w*Z,hid=over&&gFront.im.data,tone=cvs===gDeep?.045:over?.56:.88;d.fill(0);
+  const {x,y,w,h,Z}=GB,d=cvs.im.data,W=w*Z,hid=over&&gFront.im.data,tone=cvs.tone;d.fill(0);
   for(const key of list){const q=WH[key],c=Math.cos(ang[key]),s=Math.sin(ang[key]),R=q.R+4;
     const i0=Math.max(0,Math.floor((q.x-R-x)*Z)),i1=Math.min(W,Math.ceil((q.x+R-x)*Z)),j0=Math.max(0,Math.floor((q.y-R-y)*Z)),j1=Math.min(h*Z,Math.ceil((q.y+R-y)*Z));
     for(let j=j0;j<j1;j++)for(let i=i0;i<i1;i++){
       const n=j*W+i,k=n*4;if(!winMask[n]||hid&&hid[k+3]>251)continue;
       const X=x+(i+.5)/Z,Y=y+(j+.5)/Z,al=sample(q,c,s,X,Y,true);
-      let wall=0,deep=0;if(al<.99)for(let u=1;u<4;u++){const v=sample(q,c,s,X+.6*u,Y+.38*u,false);if(v>wall){if(!deep)deep=u;wall=v;}}      // the plate is thick: we see the sides of it that look to the left and up, to the lamp
+      let wall=0,deep=0;if(al<.99&&!cvs.flat)for(let u=1;u<4;u++){const v=sample(q,c,s,X+.6*u,Y+.38*u,false);if(v>wall){if(!deep)deep=u;wall=v;}}      // the plate is thick: we see the sides of it that look to the left and up, to the lamp
       const all=al+(1-al)*wall;if(all<=.004)continue;
       let sd=1;if(over)for(const o of over){const p=WH[o[0]];for(const [a,b] of SOFT)sd-=.16*sample(p,o[1],o[2],X-a,Y-b,false);}
       sd=Math.max(.06,sd)*cvs.light[n];const f0=tone*(q.dim||1),was=d[k+3]/255,V=[0,0,0];
