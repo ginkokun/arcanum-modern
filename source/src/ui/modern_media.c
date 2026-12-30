@@ -11,58 +11,13 @@
 #define MEDIA_V2_VERSION "ReplacementPreferences=2\n"
 #define VISUAL_PREF "modern-ui/visual.ini"
 #define VISUAL_VERSION "VisualPreferences=1\n"
-#define STILLS_PREF "modern-ui/stills.ini"
-#define STILLS_VERSION "StillPreferences=1\n"
 #define MEDIA_MOVIE_DIR "modern-ui/hd-movies/"
 #define MEDIA_MIB (1024ULL * 1024)
 
-enum {
-    MEDIA_PORTRAITS = 1 << 0,
-    MEDIA_ICONS = 1 << 1,
-    MEDIA_MOVIES = 1 << 2,
-    MEDIA_MASTER = 1 << 3,
-    MEDIA_MAPS = 1 << 4,
-    MEDIA_SLIDES = 1 << 5,
-    MEDIA_WORLD_MAP = 1 << 6,
-    MEDIA_LEGACY = MEDIA_PORTRAITS | MEDIA_ICONS | MEDIA_MOVIES,
-    MEDIA_VISUAL = MEDIA_MASTER | MEDIA_MAPS,
-    MEDIA_STILLS = MEDIA_SLIDES | MEDIA_WORLD_MAP,
-    MEDIA_ALL = MEDIA_LEGACY | MEDIA_VISUAL | MEDIA_STILLS,
-    MEDIA_PREFERENCE_CAPACITY = 96,
-};
-
-#ifndef ARC_MEDIA_RELEASE_DEFAULTS
-#define ARC_MEDIA_RELEASE_DEFAULTS MEDIA_ALL
-#endif
-
-static const char* const preference_keys[] = {
-    "CharacterPortraits=",
-    "ItemIcons=",
-    "HDVideos=",
-    "ImprovedGraphics=",
-    "DetailedMaps=",
-    "StorySlides=",
-    "WorldMap=",
-};
-
-typedef struct MediaPreferences {
-    unsigned specified;
-    unsigned enabled;
-} MediaPreferences;
-
-typedef struct PreferenceFile {
-    const char* path;
-    const char* version;
-    unsigned mask;
-} PreferenceFile;
-
-/* Older receivers reject unknown keys, so new rows get a file of their own. */
-static const PreferenceFile replacement_file = { MEDIA_V2_PREF, MEDIA_V2_VERSION, MEDIA_LEGACY };
-static const PreferenceFile visual_file = { VISUAL_PREF, VISUAL_VERSION, MEDIA_VISUAL };
-static const PreferenceFile stills_file = { STILLS_PREF, STILLS_VERSION, MEDIA_STILLS };
+enum { MEDIA_PREFERENCE_CAPACITY = 96 };
 
 static bool loaded;
-static MediaPreferences preferences;
+static bool improved = true;
 
 static bool read_preference(const char* path, char* bytes, size_t capacity, size_t* length)
 {
@@ -91,153 +46,69 @@ static bool consume(const char** bytes, size_t* length, const char* field)
     return true;
 }
 
-static bool decode_preferences(const PreferenceFile* storage, const char* bytes, size_t length, MediaPreferences* result)
+/* Reads "<field>on" or "<field>off" and says whether the field was there. */
+static bool consume_switch(const char** bytes, size_t* length, const char* field, bool* enabled)
 {
-    if (!consume(&bytes, &length, storage->version)) {
-        return false;
-    }
-    MediaPreferences next = { 0 };
-    for (unsigned i = 0; i < sizeof(preference_keys) / sizeof(*preference_keys); ++i) {
-        unsigned bit = 1u << i;
-        if (!(storage->mask & bit) || !consume(&bytes, &length, preference_keys[i])) {
-            continue;
-        }
-        next.specified |= bit;
-        if (consume(&bytes, &length, "on\n")) {
-            next.enabled |= bit;
-        } else if (!consume(&bytes, &length, "off\n")) {
-            return false;
-        }
-    }
-    if (length != 0) {
-        return false;
-    }
-    *result = next;
-    return true;
+    if (!consume(bytes, length, field)) return false;
+    *enabled = consume(bytes, length, "on\n");
+    return *enabled || consume(bytes, length, "off\n");
 }
 
-static size_t encode_preferences(const PreferenceFile* storage, char* bytes, size_t capacity, MediaPreferences prefs)
-{
-    int header = snprintf(bytes, capacity, "%s", storage->version);
-    if (header < 0 || (size_t)header >= capacity) {
-        return 0;
-    }
-    size_t length = (size_t)header;
-    for (unsigned i = 0; i < sizeof(preference_keys) / sizeof(*preference_keys); ++i) {
-        unsigned bit = 1u << i;
-        if ((storage->mask & prefs.specified & bit) != 0) {
-            int field = snprintf(bytes + length, capacity - length, "%s%s\n",
-                preference_keys[i], (prefs.enabled & bit) != 0 ? "on" : "off");
-            if (field < 0 || (size_t)field >= capacity - length) {
-                return 0;
-            }
-            length += (size_t)field;
-        }
-    }
-    return length;
-}
-
-static bool load_file_preferences(const PreferenceFile* storage, MediaPreferences* result)
+/* Earlier versions also kept a choice for detailed maps in this file. */
+static bool load_choice(bool* enabled)
 {
     char bytes[MEDIA_PREFERENCE_CAPACITY];
+    const char* cursor = bytes;
     size_t length;
-    return read_preference(storage->path, bytes, sizeof(bytes), &length)
-        && decode_preferences(storage, bytes, length, result);
+    bool maps;
+    if (!read_preference(VISUAL_PREF, bytes, sizeof(bytes), &length) || !consume(&cursor, &length, VISUAL_VERSION)
+        || !consume_switch(&cursor, &length, "ImprovedGraphics=", enabled)) {
+        return false;
+    }
+    return length == 0 || (consume_switch(&cursor, &length, "DetailedMaps=", &maps) && length == 0);
 }
 
-static void load_legacy_preferences(void)
+/* Earlier versions had a switch for each kind of replacement. Whoever turned
+ * all of them off wants the original look; a single one no longer counts,
+ * because nothing on the screen could turn it on again. */
+static bool replacements_were_off(void)
 {
-    /* A valid legacy player choice applies only to the three replacement rows. */
-    char bytes[64];
+    static const char* const kinds[] = { "CharacterPortraits=", "ItemIcons=", "HDVideos=" };
+    char bytes[MEDIA_PREFERENCE_CAPACITY];
+    const char* cursor = bytes;
     size_t length;
-    if (read_preference(MEDIA_PREF, bytes, sizeof(bytes), &length)) {
-        const char* cursor = bytes;
-        if (consume(&cursor, &length, "ReplacementMedia=")) {
-            bool enabled = consume(&cursor, &length, "on");
-            bool valid_value = enabled || consume(&cursor, &length, "off");
-            bool valid_ending = length == 0 || (length == 1 && cursor[0] == '\n')
-                || (length == 2 && memcmp(cursor, "\r\n", 2) == 0);
-            if (valid_value && valid_ending) {
-                preferences = (MediaPreferences) { MEDIA_LEGACY, enabled ? MEDIA_LEGACY : 0 };
-            }
+    if (read_preference(MEDIA_V2_PREF, bytes, sizeof(bytes), &length) && consume(&cursor, &length, MEDIA_V2_VERSION)) {
+        for (unsigned i = 0; i < sizeof(kinds) / sizeof(*kinds); ++i) {
+            bool enabled;
+            if (!consume_switch(&cursor, &length, kinds[i], &enabled) || enabled) return false;
         }
+        return length == 0;
     }
-}
-
-static void load_preferences(void)
-{
-    if (loaded) {
-        return;
+    cursor = bytes;
+    if (!read_preference(MEDIA_PREF, bytes, sizeof(bytes), &length) || !consume(&cursor, &length, "ReplacementMedia=off")) {
+        return false;
     }
-    loaded = true;
-    if (!load_file_preferences(&replacement_file, &preferences)) {
-        load_legacy_preferences();
-    }
-    const PreferenceFile* const files[] = { &visual_file, &stills_file };
-    for (unsigned i = 0; i < sizeof(files) / sizeof(*files); ++i) {
-        MediaPreferences part;
-        if (load_file_preferences(files[i], &part)) {
-            preferences.specified |= part.specified;
-            preferences.enabled |= part.enabled;
-        }
-    }
-}
-
-static bool media_enabled(unsigned bit)
-{
-    load_preferences();
-    unsigned enabled = (preferences.specified & bit) != 0 ? preferences.enabled : ARC_MEDIA_RELEASE_DEFAULTS;
-    return (enabled & bit) != 0;
+    return length == 0 || (length == 1 && cursor[0] == '\n') || (length == 2 && memcmp(cursor, "\r\n", 2) == 0);
 }
 
 bool modern_visual_improvements_enabled(void)
 {
-    return media_enabled(MEDIA_MASTER);
+    if (!loaded) {
+        loaded = true;
+        bool enabled;
+        improved = load_choice(&enabled) ? enabled : !replacements_were_off();
+    }
+    return improved;
 }
 
-bool modern_visual_maps_enabled(void)
+bool modern_visual_improvements_set(bool active)
 {
-    return media_enabled(MEDIA_MAPS);
-}
-
-bool modern_visual_maps_active(void)
-{
-    return modern_visual_improvements_enabled() && modern_visual_maps_enabled();
-}
-
-bool modern_media_enabled(void)
-{
-    return media_enabled(MEDIA_ICONS);
-}
-
-bool modern_media_portraits_enabled(void)
-{
-    return media_enabled(MEDIA_PORTRAITS);
-}
-
-bool modern_media_movies_enabled(void)
-{
-    return media_enabled(MEDIA_MOVIES);
-}
-
-bool modern_media_slides_enabled(void)
-{
-    return media_enabled(MEDIA_SLIDES);
-}
-
-bool modern_media_world_map_enabled(void)
-{
-    return media_enabled(MEDIA_WORLD_MAP);
-}
-
-static bool save_preferences(const PreferenceFile* storage, MediaPreferences next)
-{
-    /* Publish only this namespace with one atomic rename. */
+    /* One atomic rename. The files of the earlier switches stay as they are. */
     char temporary[64];
     unsigned long long stamp = (unsigned long long)SDL_GetPerformanceCounter();
     FILE* file = NULL;
     for (unsigned attempt = 0; attempt < 8; attempt++) {
-        int length = snprintf(temporary, sizeof(temporary), "%s.tmp.%llu.%u", storage->path, stamp, attempt);
+        int length = snprintf(temporary, sizeof(temporary), "%s.tmp.%llu.%u", VISUAL_PREF, stamp, attempt);
         if (length < 0 || (size_t)length >= sizeof(temporary)) {
             return false;
         }
@@ -248,77 +119,21 @@ static bool save_preferences(const PreferenceFile* storage, MediaPreferences nex
     if (file == NULL) {
         return false;
     }
-    char bytes[MEDIA_PREFERENCE_CAPACITY];
-    size_t length = encode_preferences(storage, bytes, sizeof(bytes), next);
-    bool ok = length != 0 && fwrite(bytes, 1, length, file) == length;
+    bool ok = fprintf(file, VISUAL_VERSION "ImprovedGraphics=%s\n", active ? "on" : "off") > 0;
     ok = fclose(file) == 0 && ok;
-    if (!ok || !SDL_RenamePath(temporary, storage->path)) {
+    if (!ok || !SDL_RenamePath(temporary, VISUAL_PREF)) {
         remove(temporary);
         return false;
     }
-    preferences = next;
+    loaded = true;
+    improved = active;
     return true;
-}
-
-static bool media_set(unsigned bit, bool active)
-{
-    load_preferences();
-    if ((preferences.specified & bit) != 0 && ((preferences.enabled & bit) != 0) == active) {
-        return true;
-    }
-    MediaPreferences next = preferences;
-    next.specified |= bit;
-    next.enabled = active ? next.enabled | bit : next.enabled & ~bit;
-    return save_preferences((bit & MEDIA_VISUAL) ? &visual_file
-            : (bit & MEDIA_STILLS)               ? &stills_file
-                                                 : &replacement_file,
-        next);
-}
-
-bool modern_visual_improvements_set(bool active)
-{
-    return media_set(MEDIA_MASTER, active);
-}
-
-bool modern_visual_maps_set(bool active)
-{
-    return media_set(MEDIA_MAPS, active);
-}
-
-bool modern_media_set(bool active)
-{
-    return media_set(MEDIA_ICONS, active);
-}
-
-bool modern_media_portraits_set(bool active)
-{
-    return media_set(MEDIA_PORTRAITS, active);
-}
-
-bool modern_media_movies_set(bool active)
-{
-    return media_set(MEDIA_MOVIES, active);
-}
-
-bool modern_media_slides_set(bool active)
-{
-    return media_set(MEDIA_SLIDES, active);
-}
-
-bool modern_media_world_map_set(bool active)
-{
-    return media_set(MEDIA_WORLD_MAP, active);
 }
 
 bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     char* path, size_t capacity)
 {
-    bool active = kind == MODERN_MEDIA_MOVIE ? modern_media_movies_enabled()
-        : kind == MODERN_MEDIA_PORTRAIT      ? modern_media_portraits_enabled()
-        : kind == MODERN_MEDIA_SLIDE         ? modern_media_slides_enabled()
-        : kind == MODERN_MEDIA_WORLD_MAP     ? modern_media_world_map_enabled()
-                                             : modern_media_enabled();
-    if (!modern_visual_improvements_enabled() || !active || !filename || SDL_strchr(filename, '/')
+    if (!modern_visual_improvements_enabled() || !filename || SDL_strchr(filename, '/')
         || SDL_strchr(filename, '\\'))
         return false;
     size_t length = SDL_strlen(filename);

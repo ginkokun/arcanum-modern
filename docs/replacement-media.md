@@ -1,10 +1,10 @@
 # Optional replacement media
 
-In **Options → Graphics**, **Character portraits**, **Item icons**, **Videos**,
-**Story slides** and **World map** have independent choices. **Use replacements when available** is the default:
-use a replacement for that type when one is usable. **Originals only**
-keeps that type of media original, including startup logos for Videos.
-The Classic/HD setting affects the world only and does not change these choices.
+**Options → Graphics → Improved graphics** is one switch for portraits, item icons,
+movies, story slides, the world map picture and detailed local maps. **On** is the
+default: a replacement is used wherever a usable one is installed. **Off** brings
+back the original artwork everywhere, including the startup logos. It deletes no
+file and changes no camera, readability, gameplay or display setting.
 
 | Replacement | Existing folder | Filename and limits |
 | --- | --- | --- |
@@ -30,31 +30,26 @@ stream, the original starts from the beginning. Skipping is not a failure.
 Story slides cover the slides of the endings, deaths and credits. The world map
 picture replaces the terrain in the modern travel and continent views; the game
 still draws routes, places and the player's position. The classic interface keeps
-the original map. The default grave slide has its own artwork and no switch.
-The Story slides and World map choices are saved in `modern-ui/stills.ini`, which
-older builds ignore.
+the original map. The default grave slide has its own artwork.
 
-Only player choices are saved, atomically, in `modern-ui/media-v2.ini`.
-A row the player has not changed is absent and follows the release's default.
-An existing valid choice in the shared `modern-ui/media.ini` counts as a
-player choice for all three rows and is copied into the new file on the first
-independent change. The legacy file remains untouched: an older build reads
-the previous shared choice rather than the three new ones. Existing graphics,
-save and gameplay settings are not rewritten.
+The choice is saved, atomically, in `modern-ui/visual.ini`; until the player makes
+one, the file is absent.
 
-The **Improved graphics** master remembers these choices and, while off, uses
-the original world, portrait, item icon, video, and local-map artwork. It
-does not reset camera, readability, gameplay or display settings. Turning it
-back on restores the selected replacements; it does not install a missing
-pack or prepare local maps. **World textures: Original / HD** affects only
-the world. The world shortcut displays a notice instead of changing the
-remembered selection while the master is off. **Apply display settings**
-only applies the window mode and resolution. The master and detailed-map
-choices are saved separately in `modern-ui/visual.ini`, so older builds
-can still read the compatible three media rows without resetting them.
+Earlier versions had a switch for each kind, in `modern-ui/media-v2.ini` and
+`modern-ui/stills.ini`, and before that a shared one in `modern-ui/media.ini`. A
+single kind that was off there no longer counts, because no row could turn it on
+again. Only when portraits, icons and videos were all off, and **Improved graphics**
+was never changed, does the game start with **Improved graphics** off. These files stay
+as they are, so an older version still finds its choices. **Detailed local maps** is
+gone from `visual.ini` once the switch is changed.
 
-[HD files](hd-media.md) describes the movies and pictures that can be installed
-and removed separately.
+In builds with an HD world, the world follows the same switch: HD where a texture pack
+is installed, otherwise original. The **Graphics: Classic / HD** shortcut turns the
+switch over during the game. A separate world choice of an earlier version
+(`graphics.mode` in `modern-ui/settings.ini`) is ignored. **Apply display settings** only
+applies the window mode and resolution.
+
+The rows below the switch [download and delete](hd-media.md#in-the-options) the files.
 
 ## Movie sizes
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check replacement-media preferences, movie fallback and exported labels without game data."""
+import itertools
 import os
 import re
 from pathlib import Path
@@ -86,68 +87,38 @@ int tig_movie_play(const char* path,unsigned flags,int track){
     return TIG_OK;
 }
 static void play(void){gmovie_play_path("movies\\test.bik",GAME_MOVIE_FADE_IN|GAME_MOVIE_NO_FINAL_FLIP,3);assert(!locks);}
-static void expect(int mask)
+static void expect(bool on)
 {
     char path[260];
-    assert(modern_media_portraits_enabled() == ((mask & 1) != 0));
-    assert(modern_media_enabled() == ((mask & 2) != 0));
-    assert(modern_media_movies_enabled() == ((mask & 4) != 0));
-    bool master = modern_visual_improvements_enabled();
-    assert(modern_media_path(MODERN_MEDIA_PORTRAIT,"face.bmp",0,path,sizeof(path)) == (master && (mask & 1) != 0));
-    assert(modern_media_path(MODERN_MEDIA_ICON,"item.art",0,path,sizeof(path)) == (master && (mask & 2) != 0));
+    assert(modern_visual_improvements_enabled() == on);
+    assert(modern_media_path(MODERN_MEDIA_PORTRAIT,"face.bmp",0,path,sizeof(path)) == on);
+    assert(modern_media_path(MODERN_MEDIA_ICON,"item.art",0,path,sizeof(path)) == on);
+    assert(modern_media_path(MODERN_MEDIA_SLIDE,"tale.bmp",0,path,sizeof(path)) == on);
+    assert(modern_media_path(MODERN_MEDIA_WORLD_MAP,"land.bmp",0,path,sizeof(path)) == on);
     assert(!modern_media_path(MODERN_MEDIA_PORTRAIT,"missing.bmp",0,path,sizeof(path)));
     assert(!modern_media_path(MODERN_MEDIA_ICON,"missing.art",0,path,sizeof(path)));
+    replacements=originals=extracted=0;
     play();
 #ifdef ARC_MOVIE_REPLACEMENT_LAYER
-    assert(replacements == (master && (mask & 4) != 0));
-    assert(originals == (!master || (mask & 4) == 0) && extracted == originals);
+    assert(replacements == on && originals == !on && extracted == originals);
 #else
     assert(!replacements && originals == 1 && extracted == 1);
 #endif
 }
 int main(int argc,char** argv)
 {
-    assert(argc==5);
-    int mask=argv[1][0]-'0';
-    assert(mask>=0 && mask<=7);
-    expect(mask);
-    assert(modern_visual_improvements_enabled() == (argv[3][0] == '1'));
-    assert(modern_visual_maps_enabled() == (argv[4][0] == '1'));
-    assert(modern_visual_maps_active() == (argv[3][0] == '1' && argv[4][0] == '1'));
+    assert(argc==3);
+    bool on=argv[1][0]=='1';
+    expect(on);
     switch (argv[2][0]) {
-    case 'm':
-        assert(modern_visual_improvements_set(!modern_visual_improvements_enabled()));
-        break;
-    case 'd':
-        assert(modern_visual_maps_set(!modern_visual_maps_enabled()));
-        break;
-    case 'p':
-        assert(modern_media_portraits_set((mask & 1) == 0));
-        break;
-    case 'i':
-        assert(modern_media_set((mask & 2) == 0));
-        break;
-    case 'v':
-        assert(modern_media_movies_set((mask & 4) == 0));
-        break;
-    case '=':
-        assert(modern_media_set((mask & 2) != 0));
-        break;
-    case 'y':
-        refuse_rename=true;
-        assert(!modern_visual_improvements_set(!modern_visual_improvements_enabled()));
-        assert(!modern_visual_maps_set(!modern_visual_maps_enabled()));
-        assert(modern_visual_improvements_enabled() == (argv[3][0] == '1'));
-        assert(modern_visual_maps_enabled() == (argv[4][0] == '1'));
+    case 't':
+        assert(modern_visual_improvements_set(!on));
+        expect(!on);
         break;
     case 'x':
         refuse_rename=true;
-        assert(!modern_media_portraits_set((mask & 1) == 0));
-        assert(!modern_media_set((mask & 2) == 0));
-        assert(!modern_media_movies_set((mask & 4) == 0));
-        assert(modern_media_portraits_enabled() == ((mask & 1) != 0));
-        assert(modern_media_enabled() == ((mask & 2) != 0));
-        assert(modern_media_movies_enabled() == ((mask & 4) != 0));
+        assert(!modern_visual_improvements_set(!on));
+        expect(on);
         break;
     case 'f':
         refuse_movie=true;
@@ -174,7 +145,7 @@ def pad_test(tmp):
     functions = '\n'.join(re.search(
         rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
         source, re.M | re.S,
-    ).group() for name in ("pad_graphics", "pad_options", "pad_value_pair", "pad_move_focus"))
+    ).group() for name in ("pad_graphics", "pad_hd_action", "pad_options", "pad_value_pair", "pad_move_focus"))
     code = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -183,10 +154,9 @@ def pad_test(tmp):
 #include <stdio.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {SDL_FRect rect;int action,x,y;} PadFocus;
-enum {VISUAL_MASTER_ACTION=644,VISUAL_MAPS_ACTION=646,VISUAL_SLIDES_ACTION=647,VISUAL_WORLD_MAP_ACTION=648,PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
+enum {VISUAL_MASTER_ACTION=644,PAD_FOCUS_CAPACITY=4,MM_WINDOW_OPTIONS=1,INTGAME_MODE_QUANTITY=2,TIG_MESSAGE_MOUSE_MOVE=0};
 #define SDL_arraysize(a) (sizeof(a)/sizeof((a)[0]))
-#define ARC_MOVIE_REPLACEMENT_LAYER
-static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY]={{{0,0,10,10},425,0,0},{{0,20,10,10},459,0,0},{{0,-20,10,10},458,0,0},{{0,40,10,10},429,0,0}};
+static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY]={{{0,0,10,10},VISUAL_MASTER_ACTION,0,0},{{0,20,10,10},449,0,0},{{0,-20,10,10},407,0,0},{{0,40,10,10},429,0,0}};
 static int pad_focus_count=4,pad_focus_index,options_tab=-1,pending_action=-1;
 static int sheet_category,sheet_selected,sheet_page,gamepad;
 static bool save_directory_open,key_gamepad,journal,pad_cursor_mode;
@@ -219,13 +189,13 @@ static void check(int action,int dx,int dy,int tab,bool active,bool available,in
 }
 int main(void)
 {
-    check(425,-1,0,-1,true,true,-1,0);
-    check(425,1,0,-1,true,true,-1,0);
-    check(425,1,0,-1,true,false,-1,0);
-    check(425,0,1,-1,true,true,-1,1);
-    check(425,0,-1,-1,true,true,-1,2);
-    check(425,1,0,0,true,true,-1,1);
-    check(425,1,0,-1,false,true,-1,1);
+    check(VISUAL_MASTER_ACTION,-1,0,-1,true,true,-1,0);
+    check(VISUAL_MASTER_ACTION,1,0,-1,true,true,-1,0);
+    check(VISUAL_MASTER_ACTION,1,0,-1,true,false,-1,0);
+    check(VISUAL_MASTER_ACTION,0,1,-1,true,true,-1,1);
+    check(VISUAL_MASTER_ACTION,0,-1,-1,true,true,-1,2);
+    check(VISUAL_MASTER_ACTION,1,0,0,true,true,-1,1);
+    check(VISUAL_MASTER_ACTION,1,0,-1,false,true,-1,1);
     check(429,1,0,-1,true,true,429,0);
     check(426,1,0,-1,true,true,427,0);
     check(EDGE_SCROLL_MORE_ACTION,-1,0,-1,true,true,EDGE_SCROLL_LESS_ACTION,0);
@@ -234,13 +204,6 @@ int main(void)
     check(EDGE_SCROLL_MORE_ACTION,1,0,0,true,true,-1,1);
 
     check(424,1,0,-1,true,true,-1,1);
-    /* Separate full-width rows: no lateral detour from a toggle. */
-    check(459,1,0,-1,true,true,-1,0);
-    check(459,-1,0,-1,true,true,-1,0);
-    check(459,0,1,-1,true,true,-1,1);
-    check(VISUAL_SLIDES_ACTION,-1,0,-1,true,true,-1,0);
-    check(VISUAL_SLIDES_ACTION,1,0,-1,true,true,-1,0);
-    check(VISUAL_WORLD_MAP_ACTION,1,0,-1,true,true,-1,0);
 }
 '''
     (tmp / "pad_probe.c").write_text(code)
@@ -261,11 +224,6 @@ def layout_test(tmp):
         source, re.M | re.S,
     ).group() for name in ("text_measure", "text_paragraph"))
     paragraph = paragraph.replace("static int text_paragraph(", "static int measured_paragraph(", 1)
-    status = '\n'.join(re.search(
-        rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
-        source, re.M | re.S,
-    ).group() for name in ("world_texture_label", "graphics_status"))
-    functions = '#ifdef ARC_HD_SLICE\n' + status + '\n#endif\n' + functions
     fit = (SRC / "ui/modern_button_text.inc").read_text().split("static bool button_label(", 1)[0]
     assert "fminf(1010, canvas_w - 32)" in source
     assert "h = options ? 830 : 660;" in source
@@ -308,47 +266,29 @@ typedef struct {
     char status[160];
     int count;
 } ModernGraphics;
-enum { OPTIONS_BACK_WIDTH=144, GRAPHICS_PREVIOUS_PAGE_ACTION=419, GRAPHICS_NEXT_PAGE_ACTION=420, VISUAL_MASTER_ACTION=644, VISUAL_WORLD_HD_ACTION=645, VISUAL_MAPS_ACTION=646, VISUAL_WORLD_ORIGINAL_ACTION=449, VISUAL_SLIDES_ACTION=647, VISUAL_WORLD_MAP_ACTION=648 };
+enum { OPTIONS_BACK_WIDTH=144, GRAPHICS_PREVIOUS_PAGE_ACTION=419, GRAPHICS_NEXT_PAGE_ACTION=420, VISUAL_MASTER_ACTION=644 };
 enum { EDGE_SCROLL_LESS_ACTION=700, EDGE_SCROLL_MORE_ACTION=701, SCROLL_EDGE_SPEED_MIN=50, SCROLL_EDGE_SPEED_MAX=200 };
 static int scroll_edge_speed_get(void){return 100;}
 static ModernGraphics modern_graphics={.selected={1,1280,800},.count=2};
-static char graphics_map_status[160];
 static int text_scale=150,button_scale=150,graphics_page;
 static float text_size(void){return 20*text_scale/100.f;}
 static bool follow_camera,improved=true;
-#ifdef ARC_HD_SLICE
-static bool graphics_hd_preference=true;
-#endif
-static SDL_Color GOLD,MUTED;
+static SDL_Color GOLD,MUTED,UI_RED;
 static struct { int action; SDL_FRect rect; bool available,selected; const char* label; } buttons[40];
 static unsigned count;
 static bool french;
 static int fitted_help;
 static const char* tr(const char* fr,const char* en){return french?fr:en;}
-static bool modern_media_portraits_enabled(void){return true;}
-static bool modern_media_enabled(void){return false;}
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-static bool modern_media_movies_enabled(void){return true;}
-#endif
 static bool modern_visual_improvements_enabled(void){return improved;}
-static bool modern_visual_maps_enabled(void){return true;}
-static bool modern_media_slides_enabled(void){return true;}
-static bool modern_media_world_map_enabled(void){return false;}
 #ifdef ARC_HD_SLICE
 static bool modern_graphics_safe(void){return true;}
-enum {HD_PACK,HD_OUTPUT,HD_REJECTED,HD_MEMORY,HD_INCOMPLETE,HD_TEXTURE,HD_RESET,HD_HELD};
-typedef struct { int reason; bool hd; } HdPublication;
-static bool world_pending,world_hd;
-static const char* world_notice;
-static bool tig_video_hd_pending(void){return world_pending;}
-static HdPublication tig_video_publication(void){return (HdPublication){HD_PACK,world_hd};}
 #endif
-static bool measure_help, saw_camera_help, saw_icon_help;
+static bool measure_help, saw_camera_help, saw_media_help;
 static void check_help_text(const char* text)
 {
     if(!strcmp(text,tr("Les touches vous déplacent.","Movement keys move you."))
         || !strcmp(text,tr("Les touches déplacent la vue.","Movement keys pan the view.")))saw_camera_help=true;
-    if(!strcmp(text,tr("Icônes plus nettes si installées.","Use clearer inventory icons when installed.")))saw_icon_help=true;
+    if(!strcmp(text,tr("Désactivé, le jeu retrouve son aspect d’origine.","Off brings back the original look.")))saw_media_help=true;
 }
 static void option_button(SDL_FRect r,int action,const char* label,bool selected,bool available)
 {
@@ -378,9 +318,6 @@ static void button_label(int font,const char* text,SDL_FRect rect,bool center,SD
         fitted_help++;
         check_help_text(text);
     }
-#ifdef ARC_HD_SLICE
-    if(strstr(text,"Using original textures while"))world_notice=text;
-#endif
 }
 static void text_draw(int font,const char* text,float x,float y,SDL_Color color)
 {(void)font;(void)text;(void)x;(void)y;(void)color;}
@@ -409,6 +346,14 @@ static int text_paragraph(int font,float height,const char* text,SDL_FRect rect,
     return lines;
 }
 ''' + functions + r'''
+/* The rows themselves are drawn from modern_map_startup.inc; hd_files/check.py runs those. */
+static int graphics_hd_rows(GraphicsHdRow* rows)
+{
+    memset(rows,0,sizeof(*rows));
+    rows->row=(GraphicsRow){.action=704,.label="HD",.help=tr("Vous pouvez jouer pendant le téléchargement.","You can play during the download."),
+        .value=tr("Télécharger","Download"),.available=improved,.size="1440",.size_action=705,.size_available=true};
+    return 1;
+}
 static int find(int action)
 {
     for(unsigned i=0;i<count;i++)if(buttons[i].action==action)return (int)i;
@@ -470,10 +415,10 @@ int main(int argc,char** argv)
                 for(int camera=0;camera<2;camera++) {
                     french=locale!=0;follow_camera=camera!=0;
                     for(int page=0;page<2;page++) {
-                        graphics_page=page;count=0;fitted_help=0;saw_camera_help=saw_icon_help=false;
+                        graphics_page=page;count=0;fitted_help=0;saw_camera_help=saw_media_help=false;
                         draw_graphics_options(x,0,w,false);
                         assert(fitted_help>=2);
-                        assert(page==0?saw_camera_help:saw_icon_help);
+                        assert(page==0?saw_camera_help:saw_media_help);
                         check_button_bounds(x,w);
                     }
                 }
@@ -482,9 +427,6 @@ int main(int argc,char** argv)
         french=false;follow_camera=false;
         for(int variant=0;variant<3;variant++){
             count=0;improved=variant!=1;
-#ifdef ARC_HD_SLICE
-            world_hd=improved;world_pending=false;world_notice=NULL;
-#endif
             graphics_page=0;
             draw_graphics_options(x,0,w,variant==2);
             if(variant==2){
@@ -493,7 +435,7 @@ int main(int argc,char** argv)
             }
             assert(find(414)>=0 && buttons[find(414)].rect.y<400);
             assert(buttons[find(429)].available);
-            assert(find(VISUAL_MASTER_ACTION)<0 && find(446)<0);
+            assert(find(VISUAL_MASTER_ACTION)<0 && find(704)<0);
             assert(!buttons[find(419)].available && buttons[find(420)].available);
             check_button_bounds(x,w);
             count=0;graphics_page=1;
@@ -501,24 +443,8 @@ int main(int argc,char** argv)
             assert(find(414)<0 && find(429)<0);
             assert(buttons[find(419)].available && !buttons[find(420)].available);
             assert(find(VISUAL_MASTER_ACTION)>=0 && buttons[find(VISUAL_MASTER_ACTION)].available);
-            assert(buttons[find(458)].available==improved && buttons[find(VISUAL_MAPS_ACTION)].available==improved);
-            assert(buttons[find(VISUAL_SLIDES_ACTION)].available==improved && buttons[find(VISUAL_WORLD_MAP_ACTION)].available==improved);
-            assert(buttons[find(446)].available==improved);
-#ifdef ARC_HD_SLICE
-            assert(find(VISUAL_WORLD_ORIGINAL_ACTION)>=0 && find(VISUAL_WORLD_HD_ACTION)>=0);
-            assert(!buttons[find(VISUAL_WORLD_ORIGINAL_ACTION)].selected && buttons[find(VISUAL_WORLD_HD_ACTION)].selected);
-            assert(buttons[find(VISUAL_WORLD_ORIGINAL_ACTION)].available==improved);
-            assert(buttons[find(VISUAL_WORLD_HD_ACTION)].available==improved);
-            assert(!strcmp(buttons[find(VISUAL_WORLD_HD_ACTION)].label,improved?"HD (selected)":"HD (saved)"));
-            assert(graphics_hd_preference);
-            if(improved) {
-                assert(!world_notice && !*graphics_status());
-            } else {
-                assert(world_notice && !strcmp(world_notice,"Using original textures while Improved graphics is off."));
-                world_hd=true;world_pending=true;
-                assert(!strcmp(graphics_status(),"Applying original textures…"));
-            }
-#endif
+            assert(find(425)<0 && find(458)<0 && find(459)<0 && find(646)<0 && find(647)<0 && find(648)<0);
+            assert(buttons[find(704)].available==improved && buttons[find(705)].available);
             check_button_bounds(x,w);
         }
     }
@@ -566,15 +492,10 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     ]
     sources = [str(SRC / "ui/modern_media.c"), str(SRC / "game/gmovie.c"), str(tmp / "probe.c")]
     subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER"] + sources + ["-o", str(binary)], check=True)
-    flipped_defaults = tmp / "probe-flipped-defaults"
-    subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER", "-DARC_MEDIA_RELEASE_DEFAULTS=24"]
-                   + sources + ["-o", str(flipped_defaults)], check=True)
-    all_defaults_off = tmp / "probe-all-defaults-off"
-    subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER", "-DARC_MEDIA_RELEASE_DEFAULTS=0"]
-                   + sources + ["-o", str(all_defaults_off)], check=True)
     without_layer = tmp / "probe-without-layer"
     subprocess.run(cc + sources + ["-o", str(without_layer)], check=True)
-    for folder, name in (("hd-portraits", "face.png"), ("hd-icons", "item.png")):
+    for folder, name in (("hd-portraits", "face.png"), ("hd-icons", "item.png"),
+                         ("hd-slides", "tale.png"), ("hd-worldmap", "land.png")):
         (tmp / "modern-ui" / folder).mkdir()
         (tmp / "modern-ui" / folder / name).write_bytes(b"synthetic")
     legacy = tmp / "modern-ui/media.ini"
@@ -582,164 +503,83 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     visual = tmp / "modern-ui/visual.ini"
     stale = tmp / "modern-ui/media.ini.tmp"
     stale.write_bytes(b"ReplacementMedia=off\n")
-    v2_temporary = stale.parent / "media-v2.ini.tmp.1234.0"
-    v2_temporary.write_bytes(b"another writer")
     visual_temporary = stale.parent / "visual.ini.tmp.1234.0"
     visual_temporary.write_bytes(b"another visual writer")
-    visual_header = b"VisualPreferences=1\n"
+    on = b"VisualPreferences=1\nImprovedGraphics=on\n"
+    off = b"VisualPreferences=1\nImprovedGraphics=off\n"
 
-    def encoded(mask, specified=7):
-        keys = ("CharacterPortraits", "ItemIcons", "HDVideos")
+    def encoded(*kinds):
+        names = ("CharacterPortraits", "ItemIcons", "HDVideos")
         return ("ReplacementPreferences=2\n" + "".join(
-            f"{key}={'on' if mask & (1 << bit) else 'off'}\n"
-            for bit, key in enumerate(keys) if specified & (1 << bit)
-        )).encode()
+            f"{name}={kind}\n" for name, kind in zip(names, kinds) if kind)).encode()
 
-    def run(mask, action="n", executable=binary, master=1, maps=1):
-        subprocess.run([str(executable), str(mask), action, str(master), str(maps)], cwd=tmp, check=True)
+    def run(enabled, action="n", executable=binary):
+        subprocess.run([str(executable), str(int(enabled)), action], cwd=tmp, check=True)
 
-    run(0, executable=all_defaults_off, master=0, maps=0)
-    assert not current.exists() and not visual.exists()
-    run(7, "y")
-    assert not current.exists() and not visual.exists()
-    run(7, "d")
-    assert not current.exists() and visual.read_bytes() == visual_header + b"DetailedMaps=off\n"
-    run(7, "m", maps=0)
-    assert visual.read_bytes() == visual_header + b"ImprovedGraphics=off\nDetailedMaps=off\n"
-    run(0, executable=all_defaults_off, master=0, maps=0)
-    run(0, "m", executable=all_defaults_off, master=0, maps=0)
-    run(0, executable=all_defaults_off, master=1, maps=0)
-    assert not current.exists() and visual.read_bytes() == visual_header + b"ImprovedGraphics=on\nDetailedMaps=off\n"
-    visual.unlink()
+    # Nothing is written until the player chooses, and a failed write changes nothing.
+    run(True, executable=without_layer)
+    run(True, "x")
+    run(True, "f")
+    assert not visual.exists()
+    run(True, "t")
+    assert visual.read_bytes() == off
+    run(False, "x")
+    assert visual.read_bytes() == off
+    run(False, "t")
+    assert visual.read_bytes() == on
+    run(True)
 
-    # With a legacy shared choice but no v2 file, a visual change does not
-    # force migration or persist any unrelated media values.
-    legacy.write_bytes(b"ReplacementMedia=off\n")
-    run(0, "m")
-    assert not current.exists() and legacy.read_bytes() == b"ReplacementMedia=off\n"
-    assert visual.read_bytes() == visual_header + b"ImprovedGraphics=off\n"
-    legacy.unlink()
-    visual.unlink()
-
-    run(7, executable=without_layer)
-    for old, explicit in (
-        (None, None), (b"ReplacementMedia=off", 0), (b"ReplacementMedia=off\n", 0),
-        (b"ReplacementMedia=off\r\n", 0), (b"ReplacementMedia=off\0garbage\n", None),
-        (b"ReplacementMedia=off\n\r\n", None), (b"ReplacementMedia=on\n", 7),
-    ):
-        if old is None:
-            legacy.unlink(missing_ok=True)
-        else:
+    # Without an own choice the switches of earlier versions decide: off only
+    # if every replacement was off. One kind alone can no longer be stuck off.
+    for own in (None, b"VisualPreferences=1\nDetailedMaps=off\n", off + b"HDVideos=off\n", on + b"bad",
+                b"VisualPreferences=1\nImprovedGraphics=off", b"VisualPreferences=2\nImprovedGraphics=off\n"):
+        visual.unlink(missing_ok=True)
+        if own is not None:
+            visual.write_bytes(own)
+        for kinds in itertools.product((None, "on", "off"), repeat=3):
+            current.write_bytes(encoded(*kinds))
+            run(kinds != ("off",) * 3)
+        for broken in (encoded("off", "off", "off") + b"bad", encoded("off", "off", "off")[:-1],
+                       b"ReplacementPreferences=2\nHDVideos=off\nItemIcons=off\nCharacterPortraits=off\n"):
+            current.write_bytes(broken)
+            run(True)
+        # The newer of the two files counts.
+        legacy.write_bytes(b"ReplacementMedia=off\n")
+        current.write_bytes(encoded("on", None, None))
+        run(True)
+        current.unlink()
+        for old, enabled in (
+            (b"ReplacementMedia=off", False), (b"ReplacementMedia=off\n", False), (b"ReplacementMedia=off\r\n", False),
+            (b"ReplacementMedia=off\0garbage\n", True), (b"ReplacementMedia=off\n\r\n", True), (b"ReplacementMedia=on\n", True),
+        ):
             legacy.write_bytes(old)
-        seed = 7 if explicit is None else explicit
-        for action, bit in (("p", 1), ("i", 2), ("v", 4)):
-            current.unlink(missing_ok=True)
-            run(seed, "x")
-            assert not current.exists()
-            run(0 if explicit is None else explicit, executable=flipped_defaults)
-            assert not current.exists()
-            run(seed, action)
-            specified = bit if explicit is None else 7
-            assert current.read_bytes() == encoded(seed ^ bit, specified)
-            run(seed ^ bit)
-            run((seed ^ bit) & specified, executable=flipped_defaults)
-            assert legacy.read_bytes() == old if old is not None else not legacy.exists()
+            run(enabled)
+        legacy.unlink()
 
-    legacy.unlink()
-    current.unlink()
-    run(7, "=")
-    assert current.read_bytes() == encoded(2, 2)
-    run(2, executable=flipped_defaults)
-
-    # Every explicit-on, explicit-off and absent combination across releases.
-    for specified in range(8):
-        for enabled in range(8):
-            if enabled & ~specified:
-                continue
-            current.write_bytes(encoded(enabled, specified))
-            run(enabled | (7 & ~specified))
-            run(enabled, executable=flipped_defaults)
-            assert current.read_bytes() == encoded(enabled, specified)
-
-    # A valid independent file supersedes the shared setting, even with an absent row.
+    # The own choice wins over all of them, and they stay untouched for an older version.
+    earlier = encoded("off", "off", "off")
+    current.write_bytes(earlier)
     legacy.write_bytes(b"ReplacementMedia=off\n")
-    current.write_bytes(encoded(1, 3))
-    run(5)
-    run(1, executable=flipped_defaults)
-    run(5, "v")
-    assert current.read_bytes() == encoded(1)
-    assert legacy.read_bytes() == b"ReplacementMedia=off\n"
-    legacy.unlink()
-
-    for mask in range(8):
-        current.write_bytes(encoded(mask))
-        run(mask, "x")
-        assert current.read_bytes() == encoded(mask)
-        for action, bit in (("p", 1), ("i", 2), ("v", 4)):
-            run(mask, action)
-            run(mask ^ bit)
-            assert current.read_bytes() == encoded(mask ^ bit)
-            current.write_bytes(encoded(mask))
-    current.write_bytes(encoded(7))
-    run(7, "f")
-    for broken in (
-        encoded(0) + b"bad",
-        encoded(0) + b"HDVideos=on\n",
-        encoded(0, 4) + b"ItemIcons=off\n",
-        b"ReplacementPreferences=2\nCharacterPortraits=on\0\n",
-        b"ReplacementPreferences=2\nCharacterPortraits=off",
-        b"ReplacementPreferences=3\nCharacterPortraits=on\n",
-    ):
-        current.write_bytes(broken)
-        run(7)
-        run(0, executable=flipped_defaults)
-        assert current.read_bytes() == broken
-    # Mixed explicit values remain readable by the previously shipped strict
-    # receiver. Keep the fixture version and grammar frozen independently of the writer.
-    old_v2 = re.compile(rb"ReplacementPreferences=2\n(?:CharacterPortraits=(on|off)\n)?"
-                        rb"(?:ItemIcons=(on|off)\n)?(?:HDVideos=(on|off)\n)?")
-
-    def rollback_values():
-        match = old_v2.fullmatch(current.read_bytes())
-        assert match is not None, "A prior V2 reader rejects unknown keys; all choices would revert."
-        return match.groups()
-
-    mixed = encoded(5)
-    current.write_bytes(mixed)
-    for action, master, maps, expected in (
-        ("m", 1, 1, b"ImprovedGraphics=off\n"),
-        ("d", 0, 1, b"ImprovedGraphics=off\nDetailedMaps=off\n"),
-        ("m", 0, 0, b"ImprovedGraphics=on\nDetailedMaps=off\n"),
-        ("d", 1, 0, b"ImprovedGraphics=on\nDetailedMaps=on\n"),
-    ):
-        run(5, action, master=master, maps=maps)
-        assert rollback_values() == (b"on", b"off", b"on")
-        assert current.read_bytes() == mixed and visual.read_bytes() == visual_header + expected
-
-    before = visual.read_bytes()
-    run(5, "y")
-    assert current.read_bytes() == mixed and visual.read_bytes() == before
-    run(5, "i")
-    assert rollback_values() == (b"on", b"on", b"on") and visual.read_bytes() == before
-    run(7, executable=all_defaults_off)
-    # A foreign key in one preference domain does not corrupt the other.
-    visual.write_bytes(visual_header + b"ImprovedGraphics=off\nHDVideos=off\n")
-    run(7)
-    assert rollback_values() == (b"on", b"on", b"on")
-    visual.write_bytes(visual_header + b"ImprovedGraphics=off\n")
-    current.write_bytes(mixed + b"DetailedMaps=off\n")
-    run(7, master=0)
-    assert visual.read_bytes() == visual_header + b"ImprovedGraphics=off\n"
+    visual.unlink()
+    run(False, "t")
+    run(True)
+    assert visual.read_bytes() == on
+    for own, enabled in ((on, True), (off, False)):
+        for maps in (b"", b"DetailedMaps=on\n", b"DetailedMaps=off\n"):
+            for kinds in (("off",) * 3, ("on",) * 3, ("on", "off", "off")):
+                current.write_bytes(encoded(*kinds))
+                visual.write_bytes(own + maps)
+                run(enabled)
+    current.write_bytes(earlier)
+    run(False, "t")
+    assert current.read_bytes() == earlier and legacy.read_bytes() == b"ReplacementMedia=off\n"
 
     assert stale.read_bytes() == b"ReplacementMedia=off\n"
-    assert set(stale.parent.glob("media-v2.ini.tmp.*")) == {v2_temporary}
-    assert v2_temporary.read_bytes() == b"another writer"
     assert set(stale.parent.glob("visual.ini.tmp.*")) == {visual_temporary}
     assert visual_temporary.read_bytes() == b"another visual writer"
     pad_test(tmp)
     layout_test(tmp)
     subprocess.run([sys.executable, str(ROOT / "tests/replacement_media/menu_dispatch.py")], check=True)
-    subprocess.run([sys.executable, str(ROOT / "tests/replacement_media/menu_labels.py")], check=True)
 
     catalogue = tmp / "english.tsv"
     subprocess.run(
@@ -747,10 +587,8 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         cwd=ROOT, check=True,
     )
     keys = [line.split("\t")[0] for line in catalogue.read_text(encoding="utf-8").splitlines()]
-    for key in ("Character portraits", "Item icons", "Videos", "Improved graphics", "Visual enhancements",
-                "World textures", "Original (selected)", "HD (selected)", "HD (saved)", "Detailed local maps",
-                "Story slides", "World map", "Edge scroll speed",
-                "Using original textures while Improved graphics is off."):
+    for key in ("Improved graphics", "Visual enhancements", "Off brings back the original look.",
+                "HD files", "HD artwork", "HD movies", "HD maps", "HD world textures", "Download all", "Edge scroll speed"):
         assert keys.count(key) == 1, key
 
-print("PASS: per-release sparse defaults, legacy migration, restart, stale-file recovery, rollback grammar, independent atomic failure, gamepad, movie fallback, and translation keys")
+print("PASS: one graphics switch, choices of earlier versions, atomic failure, gamepad, movie fallback, and translation keys")

@@ -421,9 +421,9 @@ static void check_choice(void)
     EXPECT_ORIGINAL(0);
     add(0, INTACT);
     EXPECT_REPLACEMENT();
-    assert(modern_media_movies_set(false));
+    assert(modern_visual_improvements_set(false));
     EXPECT_ORIGINAL(0);
-    assert(modern_media_movies_set(true));
+    assert(modern_visual_improvements_set(true));
     reset();
 
     /* A missing original leaves the game's sound alone; a replacement plays. */
@@ -510,9 +510,9 @@ static void check_sizes(void)
     texture_limit = 0;
 
     /* "Originals only" covers the sizes too. */
-    assert(modern_media_set(false));
+    assert(modern_visual_improvements_set(false));
     EXPECT_WIDTH(1280, 800, ORIGINAL_WIDTH);
-    assert(modern_media_set(true));
+    assert(modern_visual_improvements_set(true));
 }
 
 /* Only the requested sound track is checked and played. */

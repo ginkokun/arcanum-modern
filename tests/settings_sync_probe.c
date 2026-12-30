@@ -77,8 +77,7 @@ enum { MM_WINDOW_OPTIONS = 1,
     SDL_EVENT_KEY_UP,
     SDL_EVENT_WINDOW_FOCUS_LOST,
     KB_GRAPHICS,
-    VISUAL_WORLD_ORIGINAL_ACTION = 449,
-    VISUAL_WORLD_HD_ACTION = 645,
+    VISUAL_MASTER_ACTION = 644,
     SDL_SCANCODE_UNKNOWN = 0,
     SDL_SCANCODE_F5 = 62,
     SDL_SCANCODE_COUNT = 512,
@@ -98,19 +97,20 @@ typedef struct SDL_Event {
 
 static int options_tab = -1;
 static bool safe = true, panel, dialog, menu, improved = true;
-static int notices;
+static struct {
+    unsigned deadline;
+} modern_graphics;
+static int refreshed;
 static bool modern_visual_improvements_enabled(void) { return improved; }
-static const char* tr(const char* fr, const char* en)
+static bool modern_visual_improvements_set(bool on)
 {
-    (void)fr;
-    return en;
+    improved = on;
+    return true;
 }
-static void to_game(const char* src, char* dst, size_t capacity) { snprintf(dst, capacity, "%s", src); }
-static void intgame_message_window_display_str(int target, char* msg)
-{
-    assert(target == -1 && strstr(msg, "Improved graphics"));
-    ++notices;
-}
+static void refresh_media_art(void) { ++refreshed; }
+static void refresh_media_portraits(void) { ++refreshed; }
+static void world_map_clear(void) { ++refreshed; }
+#define SDL_Log(...) ((void)0)
 static bool modern_graphics_safe(void) { return safe; }
 static bool graphics_key_context(void) { return !panel && !dialog && !menu; }
 static bool key_is(int binding, SDL_Scancode key, int mods)
@@ -129,19 +129,20 @@ int main(int argc, char** argv)
     load_settings();
     assert(settings_loaded);
     if (strncmp(flow, "menu", 4) == 0) {
-        safe = strstr(flow, "blocked") == NULL;
-        options_tab = strstr(flow, "wrong-tab") != NULL ? 0 : -1;
-        menu_dispatch(MM_WINDOW_OPTIONS, strstr(flow, "original") != NULL ? VISUAL_WORLD_ORIGINAL_ACTION : VISUAL_WORLD_HD_ACTION);
+        safe = strcmp(flow, "menu-blocked") != 0;
+        options_tab = strcmp(flow, "menu-wrong-tab") == 0 ? 0 : -1;
+        menu_media_action(MM_WINDOW_OPTIONS, VISUAL_MASTER_ACTION);
         assert(settings.enabled == 1 && settings.saves == 0);
     } else if (strncmp(flow, "audio", 5) == 0) {
         bool before = hd;
-        options_tab = 1;
-        bool correct_window = strcmp(flow, "audio-subtitles") == 0;
-        menu_dispatch(correct_window ? MM_WINDOW_OPTIONS : 0, VISUAL_WORLD_ORIGINAL_ACTION);
+        options_tab = strcmp(flow, "audio-wrong-tab") == 0 ? -1 : 1;
+        bool correct = strcmp(flow, "audio-subtitles") == 0 || strcmp(flow, "audio-subtitles-master-off") == 0;
+        int window = strcmp(flow, "audio-wrong-window") == 0 ? 0 : MM_WINDOW_OPTIONS;
+        menu_dispatch(window, 449);
         assert(hd == before);
-        assert(settings.enabled == !correct_window && settings.saves == (unsigned)correct_window);
-        if (correct_window) {
-            menu_dispatch(MM_WINDOW_OPTIONS, VISUAL_WORLD_ORIGINAL_ACTION);
+        assert(settings.enabled == !correct && settings.saves == (unsigned)correct);
+        if (correct) {
+            menu_dispatch(MM_WINDOW_OPTIONS, 449);
             assert(hd == before && settings.enabled == 1 && settings.saves == 2);
         }
     } else if (strncmp(flow, "key", 3) == 0) {
@@ -160,7 +161,7 @@ int main(int argc, char** argv)
         assert(handle_graphics_key_event(&event) == accepted);
         key_tick();
         assert(!graphics_key);
-        assert(notices == (!improved && accepted));
+        assert(refreshed == (accepted ? 3 : 0));
     } else {
         assert(strcmp(flow, "save") == 0);
         save_settings();

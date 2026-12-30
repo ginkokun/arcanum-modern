@@ -237,13 +237,21 @@ static bool pad_action_available(int action)
     return false;
 }
 
+static bool pad_hd_action(int action)
+{
+    return pad_graphics() && action >= GRAPHICS_HD_ALL_ACTION && action <= GRAPHICS_HD_MAPS_ACTION;
+}
+
 static void pad_collect_focus(void)
 {
     PadFocus previous={.action=-3};
     if(pad_focus_index>=0 && pad_focus_index<pad_focus_count)previous=pad_focus_nodes[pad_focus_index];
     pad_focus_count=0;pad_focus_index=-1;
-    for(int i=0;i<button_count;i++)if(buttons[i].enabled) {
+    for (int i = 0; i < button_count; i++) {
         int action=buttons[i].action;
+        /* A download can switch off the button that started it. The focus stays there,
+         * or a second press would reach the switch above it. */
+        if (!buttons[i].enabled && !(action == previous.action && pad_hd_action(action))) continue;
         /* HUD controls behind the dialogue are not part of its focus scope. */
         if(native_panel()==4 && (action<800 || action>823))continue;
         SDL_FRect rect=buttons[i].rect;
@@ -290,6 +298,18 @@ static void pad_collect_focus(void)
     if(tutorial_choosing && screen!=pad_draw_context && gamepad.active && pad_focus_count==2)
         pad_focus_index=1;
     graphics_page_focus_pending = false;
+    if (pad_focus_index < 0 && screen == pad_draw_context && pad_graphics() && previous.action >= 0) {
+        /* A finished or running job can take its button away: stay near it. */
+        float best = FLT_MAX;
+        for (int i = 0; i < pad_focus_count; i++) {
+            SDL_FRect rect = pad_focus_nodes[i].rect;
+            float distance = 4 * fabsf(rect.y + rect.h / 2 - previous.rect.y - previous.rect.h / 2)
+                + fabsf(rect.x + rect.w / 2 - previous.rect.x - previous.rect.w / 2);
+            if (distance >= best) continue;
+            best = distance;
+            pad_focus_index = i;
+        }
+    }
     pad_draw_context=screen;
     if(pad_focus_index<0 && pad_focus_count)pad_focus_index=0;
 }
@@ -343,8 +363,13 @@ static void pad_move_focus(int dx,int dy)
     bool rows=pad_options() || pad_sheet() || native_menu() || journal
         || (panel>=5 && panel<=9) || intgame_mode_get()==INTGAME_MODE_QUANTITY;
     if(rows && pad_focus_index>=0) {
-        if (pad_graphics() && dx && (action == 458 || action == 425 || action == 459 || action == VISUAL_MASTER_ACTION || action == VISUAL_MAPS_ACTION || action == VISUAL_SLIDES_ACTION || action == VISUAL_WORLD_MAP_ACTION))
+        if (pad_graphics() && dx && action == GRAPHICS_HD_MOVIES_ACTION && dx > 0)
+            desired = GRAPHICS_HD_SIZE_ACTION;
+        else if (pad_graphics() && dx && action == GRAPHICS_HD_SIZE_ACTION && dx < 0)
+            desired = GRAPHICS_HD_MOVIES_ACTION;
+        else if (pad_graphics() && dx && (action == VISUAL_MASTER_ACTION || pad_hd_action(action)))
             return;
+        if (desired >= 0 && !pad_action_available(desired)) return;
         if (pad_options() && dx && (action == 471 || (!pad_graphics() && (action == 446 || action == 428)))) return;
         if(dy) {
             /* All rows have one vertical stop, independent of column widths.
@@ -425,6 +450,7 @@ static void pad_activate_focus(bool secondary)
         if(!secondary){
             int action=n->action;
             if(pad_sheet() && action==641)return; /* merged +/- row, adjusted with LT */
+            if (pad_hd_action(action) && !pad_action_available(action)) return;
             if(pad_value_pair(action)>=0 && !pad_action_available(action))action--;
             menu_button_sound(action,TIG_BUTTON_STATE_RELEASED);pending_action=action;modern_pad_log("activate",pad_screen(),action);
         }
@@ -728,8 +754,7 @@ static int64_t pad_inventory_item(void)
 static void pad_item_menu_tick(Uint32 pressed, Uint64 now)
 {
     Uint32 directions = gamepad.held | pressed;
-    int dy = directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_UP) ? -1
-        : directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? 1 : 0;
+    int dy = directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_UP) ? -1 : (directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? 1 : 0);
     if (!dy && gamepad.left.length > 0.45f && fabsf(gamepad.left.y) >= fabsf(gamepad.left.x)) dy = gamepad.left.y < 0 ? -1 : 1;
     int direction = dy ? (dy + 1) * 3 + 1 : -1;
     if (dy && (direction != pad_repeat_direction || now >= pad_repeat_at)) {

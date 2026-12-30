@@ -95,5 +95,7 @@ SDL_Process* modern_hd_cancel_start(const ModernHdFiles* files, bool pictures, i
 bool modern_hd_download_start(const ModernHdFiles* files, bool pictures, int preset, bool instead);
 const ModernHdDownload* modern_hd_download_poll(void);
 void modern_hd_download_stop(void);
+/* True once for each download, when it is past any pictures, however short it was. */
+bool modern_hd_pictures_arrived(void);
 
 #endif /* ARCANUM_UI_MODERN_HD_FILES_H_ */

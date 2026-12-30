@@ -75,101 +75,62 @@ def check_settings_sync(tmp):
     ini = tmp / 'modern-ui/settings.ini'
     ini.parent.mkdir(exist_ok=True)
     ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
-    state = ui[ui.index('#ifndef ARC_GRAPHICS_MODE_DEFAULT_HD'):ui.index('bool modern_graphics_recovery_safe')]
-    # Upstream subtitles and the fork's Original choice share numeric action 449,
-    # dispatched by Options tab. Extract both exact production case bodies.
-    cases = [re.search(r'^    case ' + label + r':.*?^        break;', ui, re.M | re.S)
-             for label in ('VISUAL_WORLD_HD_ACTION', '449')]
-    assert all(cases), 'Graphics HD and shared Original/Audio subtitle dispatch cases must exist'
-    menu = '\n'.join(case.group() for case in cases)
+    # Upstream subtitles remain exclusive to the Audio tab (action 449).
+    audio = re.search(r'^    case 449:.*?^        break;', ui, re.M | re.S)
+    assert audio, 'Audio subtitle dispatch case must exist'
+    menu = 'static void menu_dispatch(int type, int action) { switch (action) {\n' + audio.group() + '\n} }\n'
     tick = re.search(r'^    if\(graphics_key .*?^    graphics_key=false;', ui, re.M | re.S).group()
     switch = '\n'.join(definition('ui/modern_ui.c', f) for f in (
-        'read_hd_ini_line', 'load_settings', 'save_settings', 'apply_world_graphics', 'choose_graphics',
-        'toggle_graphics', 'handle_graphics_key_event'))
-    (tmp / 'settings_sync.inc').write_text(state + 'static void apply_world_graphics(void);\n' + legacy_setting_source(ROOT / 'source/src/ui') + switch + '\n'
-        + 'static void menu_dispatch(int type, int action) { switch (action) {\n' + menu + '\n}}\n'
+        'read_hd_ini_line', 'apply_world_graphics', 'load_settings', 'save_settings', 'switch_improved_graphics',
+        'menu_media_action', 'handle_graphics_key_event'))
+    (tmp / 'settings_sync.inc').write_text('static bool graphics_key;\n' + legacy_setting_source(ROOT / 'source/src/ui') + switch + '\n' + menu
         + 'static void key_tick(void) {\n' + tick + '\n}\n')
     env = {k: v for k, v in os.environ.items() if k != 'ARCANUM_GAME_ENCODING'}
 
-    for default_hd in (0, 1):
-        exe = tmp / f'settings_sync_{default_hd}'
-        subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c17', '-Wall', '-Wextra', '-Werror',
-                        '-DARC_HD_SLICE', f'-DARC_GRAPHICS_MODE_DEFAULT_HD={default_hd}',
-                        '-I', str(tmp), '-I', str(ROOT / 'source/src'),
-                        str(ROOT / 'tests/settings_sync_probe.c'), '-o', str(exe)], check=True)
+    exe = tmp / 'settings_sync'
+    subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c17', '-Wall', '-Wextra', '-Werror', '-DARC_HD_SLICE',
+                    '-I', str(tmp), '-I', str(ROOT / 'source/src'),
+                    str(ROOT / 'tests/settings_sync_probe.c'), '-o', str(exe)], check=True)
 
-    def run(default_hd, flow='save'):
-        exe = tmp / f'settings_sync_{default_hd}'
+    def run(flow='save'):
         return subprocess.check_output([exe, flow], cwd=tmp, env=env, text=True).strip()
 
-    for default_hd in (0, 1):
-        cases = {
-            'pre-sync': ('TextScale=125\nFollowCamera=1\nSkipMapGeneration=1\nGameEncoding=windows-1251\n',
-                         f'125 125 1 1 50 100 {default_hd} settings 1', None),
-            'mixed-panel-hd': ('CompareEquipment=0\nShowMapNotes=0\ngraphics.mode=hd\nJournalFavoritesOnly=1\nLegacyGameEncoding=windows-1252\n',
-                               '100 100 0 0 50 100 1 default 0', 'hd'),
-            'hd': ('graphics.mode=hd\n', '100 100 0 0 50 100 1 default 0', 'hd'),
-            'classic': ('graphics.mode=classic', '100 100 0 0 50 100 0 default 0', 'classic'),
-            'upstream': ('TextScale=75\nButtonTextScale=150\nLevelCap=100\nXPGain=50\n',
-                         f'75 150 0 0 100 50 {default_hd} default 0', None),
-        }
-        for label, (original, expected, mode) in cases.items():
-            ini.write_text(original)
-            assert run(default_hd) == expected, label
-            saved = ini.read_text()
-            assert set(original.splitlines()) <= set(saved.splitlines()), label
-            assert [line for line in saved.splitlines() if line.startswith('graphics.mode=')] == (
-                [] if mode is None else [f'graphics.mode={mode}']), label
-            assert run(default_hd) == expected, label
-            assert ini.read_text() == saved, label
+    # The world follows the one switch. A choice of an earlier version cannot leave it original.
+    cases = {
+        'pre-sync': ('TextScale=125\nFollowCamera=1\nSkipMapGeneration=1\nGameEncoding=windows-1251\n', '125 125 1 1 50 100 1 settings 1'),
+        'mixed-panel-hd': ('CompareEquipment=0\nShowMapNotes=0\ngraphics.mode=hd\nJournalFavoritesOnly=1\nLegacyGameEncoding=windows-1252\n',
+                           '100 100 0 0 50 100 1 default 0'),
+        'classic': ('graphics.mode=classic', '100 100 0 0 50 100 1 default 0'),
+        'upstream': ('TextScale=75\nButtonTextScale=150\nLevelCap=100\nXPGain=50\n', '75 150 0 0 100 50 1 default 0'),
+    }
+    for label, (original, expected) in cases.items():
+        ini.write_text(original)
+        assert run() == expected, label
+        saved = ini.read_text()
+        kept = {line for line in original.splitlines() if not line.startswith('graphics.mode=')}
+        assert kept <= set(saved.splitlines()) and 'graphics.mode=' not in saved, label
+        assert run() == expected and ini.read_text() == saved, label
 
-        for mode, value, ending in (('hd', 1, b'\r\n'), ('classic', 0, b'\r\n'),
-                                    ('hd', 1, b''), ('classic', 0, b'\n')):
-            ini.write_bytes(f'graphics.mode={mode}'.encode() + ending)
-            assert run(default_hd).split()[6] == str(value)
-            assert f'graphics.mode={mode}' in ini.read_text()
-            assert run(1 - default_hd).split()[6] == str(value)
+    # A damaged line costs only itself.
+    for original in (b'', b'graphics.mode=hd\rtrailing\n', b'graphics.mode=hd\0trailing\n',
+                     b'unknown=' + b'x' * 119 + b'TextScale=75\n', b'TextScale=75\r' + b'x' * 200 + b'\n'):
+        ini.write_bytes(original + b'TextScale=125\r\n')
+        assert run().split()[0] == '125', original
 
-        malformed = (
-            b'', b'graphics.mode=garbage\n', b'graphics.mode=hd-experimental\n',
-            b'graphics.mode=hd\rtrailing\n', b'graphics.mode=hd\r',
-            b'graphics.mode=hd\0trailing\n', b'graphics.mode=hd\0',
-            b'unknown=' + b'x' * 119 + b'graphics.mode=hd\n',
-            b'graphics.mode=hd\r' + b'x' * 200 + b'\n',
-        )
-        for original in malformed:
-            ini.write_bytes(original + (b'TextScale=125\r\n' if original.endswith(b'\n') else b''))
-            state = run(default_hd).split()
-            if original.endswith(b'\n'):
-                assert state[0] == '125'
-            assert state[6] == str(default_hd), original
-            assert 'graphics.mode=' not in ini.read_text()
-            assert run(1 - default_hd).split()[6] == str(1 - default_hd)
+    for step in ('menu-blocked', 'menu-wrong-tab', 'key-repeat', 'key-up', 'key-panel', 'key-dialog', 'key-menu'):
+        assert run(step).split()[6] == '1', step
+    for flow in ('menu', 'key'):
+        assert run(flow).split()[6] == '0', flow
+        assert run(flow + '-master-off').split()[6] == '1', flow
 
-        for step in ('menu-blocked', 'menu-wrong-tab', 'menu-original-blocked', 'menu-original-wrong-tab',
-                     'audio-subtitles', 'audio-wrong-window', 'key-repeat', 'key-up', 'key-panel', 'key-dialog', 'key-menu'):
-            ini.unlink(missing_ok=True)
-            assert run(default_hd, step).split()[6] == str(default_hd), step
-            assert not ini.exists(), step
+    # Audio changes only the dedicated subtitle key, never the Graphics INI or HD state.
+    for step, expected in (('audio-subtitles', '1'), ('audio-subtitles-master-off', '0'),
+                           ('audio-wrong-window', '1'), ('audio-wrong-tab', '1')):
+        before = ini.read_bytes()
+        assert run(step).split()[6] == expected, step
+        assert ini.read_bytes() == before, step
 
-        for flow in ('menu', 'key'):
-            ini.unlink(missing_ok=True)
-            first = 'menu-original' if default_hd else 'menu-hd'
-            second = 'menu-hd' if default_hd else 'menu-original'
-            assert run(default_hd, first if flow == 'menu' else flow).split()[6] == str(1 - default_hd)
-            assert run(default_hd, second if flow == 'menu' else flow).split()[6] == str(default_hd)
-            assert f'graphics.mode={"hd" if default_hd else "classic"}' in ini.read_text()
-            assert run(1 - default_hd).split()[6] == str(default_hd)
-
-        ini.write_text('graphics.mode=hd\n')
-        original = ini.read_bytes()
-        assert run(default_hd, 'key-master-off').split()[6] == '0'
-        assert ini.read_bytes() == original
-        assert run(default_hd, 'menu-master-off').split()[6] == '0'
-        assert ini.read_bytes() == original
-        assert run(default_hd).split()[6] == '1'
-
-    print('PASS: unrelated saves keep graphics mode unset; menu and shortcut persist explicit choices across release defaults')
+    print('PASS: the HD world follows Improved graphics from the menu and the shortcut, whatever an earlier version stored; Audio subtitles are independent')
 
 
 

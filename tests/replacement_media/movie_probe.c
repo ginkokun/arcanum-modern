@@ -13,7 +13,6 @@
 #endif
 
 #include <SDL3/SDL.h>
-#include "../movie_test_subtitles.inc"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 
@@ -22,6 +21,8 @@
 #include "ui/modern_gamepad.h"
 #include <tig/bench_trace.h>
 #include <tig/tig.h>
+
+#include "../movie_test_subtitles.inc"
 
 static SDL_Renderer* renderer;
 static int (*native_player)(const char*, TigMovieFlags, int);

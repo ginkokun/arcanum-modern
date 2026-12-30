@@ -207,8 +207,8 @@ game files. Allow about **8 GB** for Arcanum and Vormantown, plus temporary
 working space. Choose **Play now** to use the original maps or **Skip and don’t
 ask again** to hide the prompt.
 
-Start or resume generation from **Options → Graphics → Manage files**. Completed
-tiles are reused. If preparation fails, check `modern-ui/.map-work/generation.log`
+Start or resume generation with **Create** beside **HD maps** on the second page of
+**Options → Graphics**. Completed tiles are reused. If preparation fails, check `modern-ui/.map-work/generation.log`
 in the game folder.
 
 ### Unofficial Arcanum Patch (UAP)
@@ -376,12 +376,11 @@ In **Options → Graphics**, set **Camera mode** to **Follow Camera** to keep
 your character centered or **Free** to pan manually. In turn-based combat,
 the camera follows the active character.
 
-In **Options → Graphics**, set **Character portraits**, **Item icons**, and
-**Videos** individually. **Use replacements when available** (the default)
-uses installed replacements when usable and falls back to the original.
-**Originals only** always uses the original for that type. These [media
-settings](docs/replacement-media.md) are separate from the Classic/HD world
-setting.
+**Improved graphics**, on the second page of **Options → Graphics**, is one switch for
+clearer portraits, item icons and movies. **On** (the default) uses them wherever they are
+installed; **Off** brings back the original look and deletes nothing. The rows below it
+download, cancel or delete the [HD files](docs/hd-media.md). [Replacement media](docs/replacement-media.md)
+has the details.
 
 Replacement cinematics keep their original `.bik` filename in
 `modern-ui/hd-movies/`. The optional subfolders `800`, `1080` and `1440` hold the
@@ -420,8 +419,8 @@ are stored with your next save. Older saves start uncapped at 100% XP gain.
 | --- | --- |
 | `modern-ui/settings.ini` | Interface and gameplay preferences |
 | `modern-ui/graphics.ini` | Display mode and resolution |
-| `modern-ui/media-v2.ini` | Independent portrait, icon, and video preferences |
-| `modern-ui/media.ini` | Legacy shared media preference, kept for migration and rollback |
+| `modern-ui/visual.ini` | The **Improved graphics** switch |
+| `modern-ui/media-v2.ini`, `modern-ui/media.ini` | Choices of earlier versions; read only until **Improved graphics** is changed |
 | `modern-ui/keys.ini` | Keyboard and inventory sorting bindings |
 | `modern-ui/gamepad.ini` | Controller settings |
 | `modern-ui/notebook-*.txt` | Favorites, tracked quests and map notes per character |
