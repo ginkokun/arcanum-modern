@@ -54,10 +54,22 @@ static void clear(Slot *slot)
     *slot = (Slot){0};
 }
 
+/* A full-screen picture doubled in both directions takes 16 bytes per screen
+ * pixel, and the game keeps several of them at once: the frame, the world and
+ * a menu page over it. A fixed 64 MiB holds two at 1920x1080 but only one at
+ * 2560x1440, where HD then never started. Memory is taken only when used. */
+size_t hd_targets_budget(const SDL_Surface* screen)
+{
+    size_t bytes = screen && screen->w > 0 && screen->h > 0
+        ? HD_TARGETS_SCREENS * 16 * (size_t)screen->w * (size_t)screen->h
+        : 0;
+    return SDL_clamp(bytes, (size_t)HD_TARGETS_MIN, (size_t)HD_TARGETS_MAX);
+}
+
 void hd_targets_configure(size_t bytes, int renderer_axis)
 {
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) clear(&slots[i]);
-    limit = SDL_min(bytes, 64u * 1024 * 1024);
+    limit = SDL_min(bytes, (size_t)HD_TARGETS_MAX);
     axis = SDL_clamp(renderer_axis, 0, 16384);
     in_window = suspended = exhausted = paused = false;
     rejections = 0;

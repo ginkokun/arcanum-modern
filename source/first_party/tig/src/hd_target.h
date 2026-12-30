@@ -20,6 +20,12 @@ typedef struct {
 
 /* Main thread only. Zero disables; a fresh configuration discards all backings.
  * Views are borrowed until the next mutation. Never sample an invalid target. */
+enum {
+    HD_TARGETS_SCREENS = 4,
+    HD_TARGETS_MIN = 64 * 1024 * 1024,
+    HD_TARGETS_MAX = 448 * 1024 * 1024,
+};
+size_t hd_targets_budget(const SDL_Surface* screen);
 void hd_targets_configure(size_t bytes, int renderer_axis);
 size_t hd_targets_bytes(void);
 size_t hd_targets_peak_bytes(void); /* process high-water, backing pool only */
