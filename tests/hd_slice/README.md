@@ -61,7 +61,7 @@ With `-DARC_HD_SLICE=ON`, the Classic oracle also exercises the optional main-th
 Linux HD builds: set `ARC_HD_STATIC=1` before selecting HD with an active `ARC_HD_STORE`.
 Only single-frame scenery with a verified effective palette, unscaled ordinary draw and optional horizontal flip qualifies.
 Queue preflight verifies the group before dispatch. Unsupported raw operations retain the whole-frame fallback.
-Run `group.py` and `classic_ref.py` with their respective probes. The diagonal join is synthetic; tile support deferred.
+Run `group.py` and `classic_ref.py` with their respective probes. The diagonal join is synthetic; a tile takes the static group path.
 No hardware, private pack or visual sign-off is implied.
 
 ## One actor action (#14)
@@ -348,4 +348,8 @@ the four planes of the HD copy must equal one stock draw on that plane alone. A
 clip rectangle, an unfinished copy and a failed draw must still reject HD. In a scene with
 ground alone, each published HD frame equals the Classic frame byte for byte.
 This includes a mirrored tile without a light, which takes the same locked path.
+With HD art and `ARC_HD_AMBIENT=1`, `ambient_probe.inc` requires each HD pixel of
+a lit tile to be the HD sample times the light of its original texel. The light
+is what the stock blitter draws for an all-white tile. Without HD art, or over an
+adjusted palette, the original tile is doubled.
 The fixtures are synthetic and do not measure speed or show how the game looks.

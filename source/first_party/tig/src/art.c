@@ -665,8 +665,12 @@ static bool art_draws_hd(const TigArtBlitInfo* b)
 {
     unsigned plain = TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL;
     if (hd_ambient_enabled()) plain |= TIG_ART_BLT_PALETTE_OVERRIDE;
+    /* Ground near a light is blended with it; hd_effect_art lights the HD tile. */
+    if (tig_art_type(b->art_id) == TIG_ART_TYPE_TILE) plain |= TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_BLEND_COLOR_LERP;
     return !(b->flags & ~plain);
 }
+
+#include "hd_static.inc"
 
 /* Batch preflights hold verified groups through dispatch; other callers use the cache only. */
 void tig_art_prepare_static(const TigArtBlitInfo *b)
@@ -674,13 +678,12 @@ void tig_art_prepare_static(const TigArtBlitInfo *b)
 #ifdef ARC_HD_SLICE
     art_palette_cache_write();
 #endif
-    if (!hd_static_enabled() || tig_art_type(b->art_id) != TIG_ART_TYPE_SCENERY
+    if (!hd_static_enabled() || !hd_static_family(tig_art_type(b->art_id))
         || !art_draws_hd(b)) return;
     int i = sub_51AA90(b->art_id);
     if (i >= 0 && tig_art_cache_entries[i].hdr.num_frames == 1)
         hd_static_hold(tig_art_hd_begin(b->art_id, tig_art_id_palette_get(b->art_id)));
 }
-#include "hd_static.inc"
 
 /* Uses hd_art_complete from hd_static.inc. */
 #include "hd_effect.inc"
