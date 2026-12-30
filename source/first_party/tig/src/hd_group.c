@@ -69,6 +69,14 @@ static uint32_t resource_id(const char* path)
 static uint8_t source_mismatches[(SOURCE_MISMATCH_ROWS + 7) / 8];
 _Static_assert(HD_SET_FILE_LIMIT / 128 <= SOURCE_MISMATCH_ROWS, "every row of a set has its bit");
 
+static void forget_source_mismatches(void)
+{
+    uint32_t rows = cfg.store ? cfg.store->set->art_count : 0;
+    for (size_t i = 0; !cfg.store && i < cfg.count; ++i)
+        rows += hd_manifest_row_count(&cfg.roots[i]);
+    memset(source_mismatches, 0, (rows + 7) / 8);
+}
+
 static bool source_mismatched(uint32_t row)
 {
     return row && (source_mismatches[(row - 1) / 8] & (1u << ((row - 1) % 8)));
@@ -134,7 +142,13 @@ bool hd_live_pack(bool enable, int axis)
 {
     bool keep = held && enable && !failed && !dropped && cfg.store && cfg.axis == SDL_clamp(axis, 0, 16384);
     held = false;
-    if (keep) return true;
+    if (keep) {
+        /* The images stay, but an actor or a file refused before the resize
+         * gets another chance, as when the set is opened. */
+        hd_action_clear();
+        forget_source_mismatches();
+        return true;
+    }
     ++epoch;
     failed = dropped = false;
     if (hd_groups_enabled()) hd_groups_configure(NULL,0,0,0,0);
@@ -488,10 +502,7 @@ static void configure(HdManifest* roots, size_t count, HdStore* store, size_t re
     cfg.count = store ? 1 : roots && count <= 64 ? count
                                                  : 0; /* bounded, never truncate */
     cfg.store = store;
-    uint32_t rows = store ? store->set->art_count : 0;
-    for (size_t i = 0; !store && i < cfg.count; ++i)
-        rows += hd_manifest_row_count(&cfg.roots[i]);
-    memset(source_mismatches, 0, (rows + 7) / 8);
+    forget_source_mismatches();
     const char *opt = SDL_getenv("ARC_HD_STATIC");
     scenery = cfg.count && opt && !strcmp(opt, "1");
     opt = SDL_getenv("ARC_HD_ACTOR");
