@@ -34,5 +34,5 @@ with tempfile.TemporaryDirectory(prefix="arcanum-stills-") as directory:
     (fixture / "giant.png").write_bytes(giant)
     (fixture / "broken.png").write_bytes(b"broken")
     print(subprocess.check_output([probe], cwd=fixture, text=True), end="")
-    saved = (fixture / "modern-ui/stills.ini").read_bytes()
-    assert saved == b"StillPreferences=1\nStorySlides=on\nWorldMap=on\n", saved
+    saved = (fixture / "modern-ui/visual.ini").read_bytes()
+    assert saved == b"VisualPreferences=1\nImprovedGraphics=on\n", saved

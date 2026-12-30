@@ -51,7 +51,7 @@ code=r'''
 #define MENU_BUTTON_FONT 5
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {int r,g,b,a;} SDL_Color;
-static SDL_Color GOLD={1,1,1,1}, MUTED={0,0,0,1};
+static SDL_Color GOLD={1,1,1,1}, MUTED={0,0,0,1}, UI_RED={2,0,0,1};
 typedef struct {float xadvance,xoff,xoff2,yoff,yoff2;int x0,x1,y0,y1;} stbtt_packedchar;
 typedef struct {float size,density;stbtt_packedchar glyphs[2];} NativeFont;
 static NativeFont fonts[6];
@@ -70,43 +70,25 @@ static size_t SDL_strlcat(char* dst,const char* src,size_t cap) {
 static int options_tab=-1, graphics_page,graphics_keyboard_focus=-1,text_scale=125,button_scale=125;
 static bool key_gamepad,follow_camera,click_captured,graphics_page_focus_pending;
 static int pressed_action=-1,pending_action=-1;
-static bool language_fr, long_locale, improved=true, status_present;
+static bool language_fr, long_locale, improved=true;
 static float text_size(void) {return 20*text_scale/100.f;}
 typedef struct {int mode,width,height;} Display;
 typedef struct {Display selected;int count; unsigned deadline;char status[128];} ModernGraphics;
 static ModernGraphics modern_graphics={.selected={0,3440,1440},.count=2};
-static char graphics_map_status[128];
-#ifdef ARC_HD_SLICE
-static bool graphics_hd_preference=true;
-#endif
-enum {VISUAL_MASTER_ACTION=644,VISUAL_WORLD_HD_ACTION=645,VISUAL_MAPS_ACTION=646,
-    VISUAL_WORLD_ORIGINAL_ACTION=449,VISUAL_SLIDES_ACTION=647,VISUAL_WORLD_MAP_ACTION=648};
+enum {VISUAL_MASTER_ACTION=644};
 static bool modern_visual_improvements_enabled(void){return improved;}
 #ifdef ARC_HD_SLICE
 static bool modern_graphics_safe(void){return true;}
 #endif
-static bool modern_media_portraits_enabled(void){return true;}
-static bool modern_media_enabled(void){return true;}
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-static bool modern_media_movies_enabled(void){return true;}
-#endif
-static bool modern_media_slides_enabled(void){return true;}
-static bool modern_media_world_map_enabled(void){return true;}
-static bool modern_visual_maps_enabled(void){return true;}
 enum {SCROLL_EDGE_SPEED_MIN=50,SCROLL_EDGE_SPEED_MAX=200};
 static int scroll_edge_speed_get(void){return 100;}
 static const char* tr(const char* fr,const char* en){
     if(long_locale) {
-        if(strcmp(en,"Turn off enhancements without losing your choices.")==0)return "Desactiva las mejoras sin perder las preferencias que habías seleccionado.";
-        if(strcmp(en,"Use sharper world textures when the pack is installed.")==0)return "Utilizza texture del mondo più dettagliate quando il pacchetto è installato.";
-        if(strcmp(en,"Show extra detail on prepared local maps.")==0)return "Mostra un maggior livello di dettaglio nelle mappe locali già preparate.";
+        if(strcmp(en,"Off brings back the original look.")==0)return "Si está desactivado, el juego recupera por completo su aspecto original.";
+        if(strcmp(en,"The original look. HD files are kept.")==0)return "Aspecto original. Los archivos HD descargados se conservan en el disco.";
     }
     return language_fr?fr:en;
 }
-#ifdef ARC_HD_SLICE
-static const char* graphics_status(void){return status_present?"Prepared textures are ready":"";}
-static const char* world_texture_label(bool hd,bool enabled){(void)enabled;return hd?"HD":"Original";}
-#endif
 typedef struct {SDL_FRect rect;int action;bool enabled;} Button;
 static Button buttons[64];static int button_count;
 typedef struct {SDL_FRect r;char txt[1024];} Label;
@@ -161,6 +143,38 @@ static bool native_menu(void){return true;}
 static int mainmenu_ui_window_type_get(void){return MM_WINDOW_OPTIONS;}
 static bool save_directory_open,confirming_menu;
 '''+keyboard+r'''
+enum {ROWS_USUAL,ROWS_LONG,ROWS_DONE,ROWS_NOTHING};
+static int rows_state;
+/* The texts of modern_map_startup.inc for the states that take the most room. */
+static int graphics_hd_rows(GraphicsHdRow* rows)
+{
+    static const char* const en[][5][2]={
+        {{"6.2 GB to download  ·  Free 102.4 GB","Download all"},{"Installed",""},{"Portraits, story slides  ·  412 MB","Download"},{"Suits this screen  ·  5.8 GB","Download"},{"Created on this computer, 5 to 10 min  ·  8.0 GB","Create"}},
+        {{"6.2 GB to download. 10.3 GB more space is needed.","Download all"},{"Using original textures: this scene does not support HD.",""},{"Portraits, story slides  ·  Downloading in the background","Cancel 100%"},{"Press again to delete 10.3 GB.","Delete?"},{"Generation stopped; you can resume here.","Create"}},
+        {{"Everything is installed  ·  Free 102.4 GB","Download all"},{"Installed",""},{"Portraits, story slides  ·  Installed, 412 MB","Delete"},{"Suits this screen  ·  Installed, 5.8 GB","Delete"},{"Ready, 7.9 GB",""}},
+        {{"Nothing is available for download yet.","Download all"},{"Installed",""},{"Portraits, story slides  ·  Not available yet","Download"},{"Suits this screen  ·  Not available yet","Download"},{"Created on this computer, 5 to 10 min  ·  8.0 GB","Create"}}};
+    static const char* const fr[][5][2]={
+        {{"6,2 Go à télécharger  ·  Libre : 102,4 Go","Tout télécharger"},{"Installé",""},{"Portraits, illustrations de l’histoire  ·  412 Mo","Télécharger"},{"Convient à cet écran  ·  5,8 Go","Télécharger"},{"Créées sur cet ordinateur, 5 à 10 min  ·  8,0 Go","Créer"}},
+        {{"6,2 Go à télécharger. Il manque 10,3 Go d’espace.","Tout télécharger"},{"Cet affichage ne prend pas en charge les textures HD.",""},{"Portraits, illustrations de l’histoire  ·  Téléchargement en arrière-plan","Annuler : 100 %"},{"Appuyez encore pour supprimer 10,3 Go.","Supprimer ?"},{"Génération interrompue ; reprise possible ici.","Créer"}},
+        {{"Tout est installé  ·  Libre : 102,4 Go","Tout télécharger"},{"Installé",""},{"Portraits, illustrations de l’histoire  ·  Installé : 412 Mo","Supprimer"},{"Convient à cet écran  ·  Installé : 5,8 Go","Supprimer"},{"Prêtes : 7,9 Go",""}},
+        {{"Rien n’est encore proposé au téléchargement.","Tout télécharger"},{"Installé",""},{"Portraits, illustrations de l’histoire  ·  Pas encore proposé","Télécharger"},{"Convient à cet écran  ·  Pas encore proposé","Télécharger"},{"Créées sur cet ordinateur, 5 à 10 min  ·  8,0 Go","Créer"}}};
+    static const char* const names[2][5]={{"HD files","HD world textures","HD artwork","HD movies","HD maps"},{"Fichiers HD","Textures HD du monde","Illustrations HD","Vidéos HD","Cartes HD"}};
+    int count=0;
+    for(int i=0;i<5;i++){
+#ifndef ARC_HD_SLICE
+        if(i==1)continue;
+#endif
+        const char* const* text=(language_fr?fr:en)[rows_state][i];
+        GraphicsHdRow* out=&rows[count++];memset(out,0,sizeof(*out));
+        const int actions[]={702,707,703,704,706};
+        SDL_strlcpy(out->help,text[0],sizeof(out->help));SDL_strlcpy(out->value,text[1],sizeof(out->value));
+        out->row.action=actions[i];out->row.label=names[language_fr][i];out->row.help=out->help;out->row.value=out->value;
+        out->row.available=i==0?rows_state==ROWS_USUAL:rows_state!=ROWS_NOTHING||i==4;
+        out->row.warning=rows_state==ROWS_LONG && i==3;
+        if(i==3){out->row.size="1080";out->row.size_action=705;out->row.size_available=rows_state!=ROWS_NOTHING;}
+    }
+    return count;
+}
 enum {PAD_FOCUS_CAPACITY=512,MM_WINDOW_CHAREDIT=2,INTGAME_MODE_QUANTITY=3,TUTORIAL_SERVICES=4,TIG_MESSAGE_MOUSE_MOVE=5};
 typedef struct PadFocus {SDL_FRect rect;int action,x,y;} PadFocus;
 static PadFocus pad_focus_nodes[PAD_FOCUS_CAPACITY];
@@ -240,10 +254,10 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
         fonts[i]=(NativeFont){.size=size,.density=1,
             .glyphs={{size*.27f,0,0,0,0,0,0,0,0},{size*.56f,0,size*.56f,-size*.84f,0,0,1,0,1}}};
     }
-    status_present=true;improved=true;modern_graphics.deadline=0;
+    rows_state=ROWS_USUAL;improved=true;modern_graphics.deadline=0;
     simulate_draw();
     assert(find(410)&&find(412)&&find(414)&&find(426)&&find(474)&&find(EDGE_SCROLL_LESS_ACTION)&&find(EDGE_SCROLL_MORE_ACTION)&&find(429)&&find(428)&&find(405));
-    assert(!find(644)&&!find(446)&&!find(458));
+    assert(!find(644)&&!find(702)&&!find(704));
     assert(find(410)->rect.y<find(412)->rect.y && find(412)->rect.y<find(414)->rect.y && find(414)->rect.y<find(426)->rect.y);
     assert(find(426)->rect.y<find(474)->rect.y && find(474)->rect.y<find(EDGE_SCROLL_LESS_ACTION)->rect.y && find(EDGE_SCROLL_LESS_ACTION)->rect.y<find(429)->rect.y);
     /* Page one: one control column and one row step, as in the other tabs. */
@@ -256,25 +270,35 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     assert(!find(419)->enabled&&find(420)->enabled);
     check_pad_reachable();
     click(420);assert(graphics_page==1);
-    simulate_draw();assert(find(405)&&find(446)&&find(644)&&find(458)&&find(425)&&find(647)&&find(648)&&find(646));
-#ifdef ARC_HD_SLICE
-    assert(find(449)&&find(645));
-#endif
-#ifdef ARC_MOVIE_REPLACEMENT_LAYER
-    assert(find(459));
-#endif
+    simulate_draw();assert(find(405)&&find(644));
+    /* One switch: no kind of replacement has its own. */
+    assert(!find(425)&&!find(458)&&!find(459)&&!find(646)&&!find(647)&&!find(648));
+    assert(!find(446)&&!find(449)&&!find(645)); /* nor a window behind a button */
     assert(!find(410)&&!find(426)&&!find(EDGE_SCROLL_LESS_ACTION)&&!find(429)&&!find(428));
-    int rows[]={644,449,458,425,459,647,648,646};float last=-1;
-    for(unsigned i=0;i<SDL_arraysize(rows);i++){Button* b=find(rows[i]);if(b){assert(b->rect.y>last);last=b->rect.y;if(b->rect.y+b->rect.h>outer_y+758)fprintf(stderr,"row %d bottom %.1f limit %.1f\n",rows[i],b->rect.y+b->rect.h,outer_y+758);assert(b->rect.y+b->rect.h<=outer_y+758);}}
-    if(!fr && !long_strings && ts<=100 && bs<=125){
-        /* Ordinary text: every control starts in the shared column and the
-         * one-line rows after the textures keep one step. */
-        for(unsigned i=0;i<SDL_arraysize(rows);i++)if(find(rows[i]))assert(fabsf(find(rows[i])->rect.x-column)<.01f);
-        const float media_step=find(425)->rect.y-find(458)->rect.y;
-        assert(media_step>=46 && fabsf(find(648)->rect.y-find(647)->rect.y-media_step)<.01f);
-        assert(fabsf(find(646)->rect.y-find(648)->rect.y-media_step)<.01f);
+    const int rows[]={644,702,703,704,706};
+    for(rows_state=ROWS_USUAL;rows_state<=ROWS_NOTHING;rows_state++){
+        simulate_draw();
+        float last=-1;
+        for(unsigned i=0;i<SDL_arraysize(rows);i++){
+            Button* b=find(rows[i]);
+            if(rows[i]==706 && rows_state==ROWS_DONE){assert(!b);continue;} /* finished maps have no button */
+            assert(b && b->rect.y>last);last=b->rect.y;
+            assert(b->rect.y+b->rect.h<=outer_y+758);
+            /* Ordinary text: every control starts in the shared column. */
+            if(!fr && !long_strings && ts<=100 && bs<=100)assert(fabsf(b->rect.x-column)<.01f);
+        }
+        assert(find(705)->rect.y==find(704)->rect.y && find(705)->rect.x>find(704)->rect.x);
+        pad_focus_index=-1;pad_collect_focus();check_pad_reachable();
+        /* Sideways a row stays the same row. */
+        for(int i=0;i<pad_focus_count;i++)if(pad_focus_nodes[i].action==703){pad_focus_index=i;pad_move_focus(1,0);assert(pad_focus_index==i);}
     }
-    assert(find(446)->rect.y==outer_y+758 && find(405)->rect.y==outer_y+758);
+    /* A job that ends takes its button away; the focus stays beside it. */
+    rows_state=ROWS_USUAL;simulate_draw();pad_collect_focus();
+    for(int i=0;i<pad_focus_count;i++)if(pad_focus_nodes[i].action==706)pad_focus_index=i;
+    rows_state=ROWS_DONE;simulate_draw();pad_collect_focus();
+    assert(pad_focus_nodes[pad_focus_index].action==704 || pad_focus_nodes[pad_focus_index].action==705);
+    rows_state=ROWS_USUAL;simulate_draw();pad_focus_index=-1;graphics_page_focus_pending=true;
+    assert(find(405)->rect.y==outer_y+758);
     assert(find(419)->enabled&&!find(420)->enabled);
     pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==419);
     check_pad_reachable();
@@ -298,8 +322,8 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     assert(graphics_keyboard_focus==420);e.key.scancode=SDL_SCANCODE_RETURN;
     assert(graphics_keyboard_event(&e)&&pending_action==420&&graphics_page_action(pending_action));pending_action=-1;
     simulate_draw();
-    /* Existing master toggle controls remain disabled when enhancements are off. */
-    improved=false;simulate_draw();assert(find(644)->enabled&&!find(458)->enabled&&!find(446)->enabled);
+    /* The switch itself stays usable when it is off. */
+    improved=false;simulate_draw();assert(find(644)->enabled);
     improved=true;graphics_page=0;modern_graphics.deadline=1;simulate_draw();
     assert(find(410)&&!find(410)->enabled&&!find(414)&&!find(420)&&!find(429));
     assert(graphics_page_action(420)&&graphics_page==0);modern_graphics.deadline=0;

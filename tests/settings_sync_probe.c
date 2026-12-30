@@ -53,8 +53,7 @@ enum { MM_WINDOW_OPTIONS = 1,
     SDL_EVENT_KEY_UP,
     SDL_EVENT_WINDOW_FOCUS_LOST,
     KB_GRAPHICS,
-    VISUAL_WORLD_ORIGINAL_ACTION = 449,
-    VISUAL_WORLD_HD_ACTION = 645,
+    VISUAL_MASTER_ACTION = 644,
     SDL_SCANCODE_UNKNOWN = 0,
     SDL_SCANCODE_F5 = 62,
     SDL_SCANCODE_COUNT = 512,
@@ -74,19 +73,20 @@ typedef struct SDL_Event {
 
 static int options_tab = -1;
 static bool safe = true, panel, dialog, menu, improved = true;
-static int notices;
+static struct {
+    unsigned deadline;
+} modern_graphics;
+static int refreshed;
 static bool modern_visual_improvements_enabled(void) { return improved; }
-static const char* tr(const char* fr, const char* en)
+static bool modern_visual_improvements_set(bool on)
 {
-    (void)fr;
-    return en;
+    improved = on;
+    return true;
 }
-static void to_game(const char* src, char* dst, size_t capacity) { snprintf(dst, capacity, "%s", src); }
-static void intgame_message_window_display_str(int target, char* msg)
-{
-    assert(target == -1 && strstr(msg, "Improved graphics"));
-    ++notices;
-}
+static void refresh_media_art(void) { ++refreshed; }
+static void refresh_media_portraits(void) { ++refreshed; }
+static void world_map_clear(void) { ++refreshed; }
+#define SDL_Log(...) ((void)0)
 static bool modern_graphics_safe(void) { return safe; }
 static bool graphics_key_context(void) { return !panel && !dialog && !menu; }
 static bool key_is(int binding, SDL_Scancode key, int mods)
@@ -107,7 +107,7 @@ int main(int argc, char** argv)
     if (strncmp(flow, "menu", 4) == 0) {
         safe = strcmp(flow, "menu-blocked") != 0;
         options_tab = strcmp(flow, "menu-wrong-tab") == 0 ? 0 : -1;
-        menu_dispatch(MM_WINDOW_OPTIONS, strcmp(flow, "menu-original") == 0 ? VISUAL_WORLD_ORIGINAL_ACTION : VISUAL_WORLD_HD_ACTION);
+        menu_media_action(MM_WINDOW_OPTIONS, VISUAL_MASTER_ACTION);
     } else if (strncmp(flow, "key", 3) == 0) {
         panel = strcmp(flow, "key-panel") == 0;
         dialog = strcmp(flow, "key-dialog") == 0;
@@ -124,7 +124,7 @@ int main(int argc, char** argv)
         assert(handle_graphics_key_event(&event) == accepted);
         key_tick();
         assert(!graphics_key);
-        assert(notices == (!improved && accepted));
+        assert(refreshed == (accepted ? 3 : 0));
     } else {
         assert(strcmp(flow, "save") == 0);
         save_settings();

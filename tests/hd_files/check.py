@@ -107,6 +107,7 @@ class HdFiles(unittest.TestCase):
             for name in MOVIES:
                 (self.source/preset/name).write_bytes(movie(preset, name))
         self.list_movies()
+        self.listed = None
 
     def publish_pictures(self, *kinds):
         for kind in kinds or PICTURES:
@@ -124,18 +125,19 @@ class HdFiles(unittest.TestCase):
         subprocess.run([sys.executable, '-B', ROOT/'tools/build-hd-media-manifest.py', self.source],
                        check=True, stdout=subprocess.DEVNULL)
 
-    def run_dialog(self, *steps, size=(1280, 800), scale=100, manage=False, source=None, ok=True, maps=False, **env):
+    def run_dialog(self, *steps, size=(1280, 800), scale=100, page=False, source=None, ok=True, maps=False, **env):
         """Fails unless every step ran and the dialog then closed by itself. The
         question about local maps comes second, and only with `maps`."""
         environment = {k: v for k, v in os.environ.items() if not k.startswith(('ARCANUM_', 'PROBE_'))}
         if not maps:
             environment['PROBE_MAPS_READY'] = '1'
+        source = source or self.listed
         if source != 'none':
             environment['ARCANUM_HD_MEDIA_SOURCE'] = str(source or self.source)
         if options.interface:
             environment['ARCANUM_UI_LANGUAGE'] = 'zz'
         environment |= {k: str(v) for k, v in env.items()}
-        result = subprocess.run([options.probe, *map(str, size), str(scale), 'manage' if manage else 'offer', *steps],
+        result = subprocess.run([options.probe, *map(str, size), str(scale), 'page' if page else 'offer', *steps],
                                 cwd=self.game, env=environment, capture_output=True, text=True, timeout=60)
         if not ok:
             self.assertNotEqual(result.returncode, 0)
@@ -200,7 +202,7 @@ class HdFiles(unittest.TestCase):
         self.assert_pictures(*PICTURES)
         # The answer was given, so the movies are not asked about at every start.
         self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
-        self.run_dialog('wait:idle', 'click:800', 'wait:ready=800', 'key:esc', manage=True)
+        self.run_dialog('wait:idle', 'click:800', 'wait:ready=800', 'key:esc', page=True)
         self.assert_installed('800')
 
     def test_only_offered_parts_are_named(self):
@@ -291,7 +293,7 @@ class HdFiles(unittest.TestCase):
         (state/'partials').write_text(sha+'\n')
         self.change_status(*(f'component {kind} none' for kind in PICTURES))
         self.run_dialog('wait:idle', 'click:pictures', 'expect:confirm=pictures', 'click:pictures', 'wait:idle',
-                        'expect:remove_failed=0', 'key:esc', manage=True)
+                        'expect:remove_failed=0', 'key:esc', page=True)
         self.assertFalse(part.exists())
 
     def test_a_retry_waits_until_the_files_are_known(self):
@@ -316,10 +318,10 @@ class HdFiles(unittest.TestCase):
         with Server(self.source) as server:
             server.stall_after, server.stalls = 100, '.png'
             self.run_dialog('wait:idle', 'click:pictures', 'wait:idle', 'click:800', 'wait:idle', 'wait:movies=running', 'expect:running=800',
-                            'expect:running=pictures', 'key:esc', manage=True, source=server.url)
+                            'expect:running=pictures', 'key:esc', page=True, source=server.url)
             server.stall_after, server.stalls = 60000, '.bik'
             self.run_dialog('wait:idle', 'click:800', 'wait:ready=pictures', 'wait:movies=running', 'expect:running=800',
-                            'key:esc', manage=True, source=server.url)
+                            'key:esc', page=True, source=server.url)
             server.stall_after = None
 
     def test_a_quick_second_choice_keeps_the_first(self):
@@ -327,7 +329,7 @@ class HdFiles(unittest.TestCase):
         self.publish_pictures()
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
         helper.write_text(helper.read_text().replace('exec', '[ "$1" = install ] && sleep .5\nexec', 1))
-        self.run_dialog('wait:idle', 'click:pictures', 'click:800', 'click:1440', 'wait:movies=done', 'key:esc', manage=True)
+        self.run_dialog('wait:idle', 'click:pictures', 'click:800', 'click:1440', 'wait:movies=done', 'key:esc', page=True)
         self.assert_pictures(*PICTURES)
         self.assert_installed('800', '1440')
         self.assertEqual(self.wanted(), [])
@@ -336,7 +338,7 @@ class HdFiles(unittest.TestCase):
         self.publish_pictures()
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
         helper.write_text(helper.read_text().replace('exec', '[ "$1" = install ] && sleep .5\nexec', 1))
-        self.run_dialog('wait:idle', 'click:pictures', 'click:800', 'click:800', 'wait:movies=done', 'key:esc', manage=True)
+        self.run_dialog('wait:idle', 'click:pictures', 'click:800', 'click:800', 'wait:movies=done', 'key:esc', page=True)
         self.assert_pictures(*PICTURES)
         self.assertEqual(self.installed(), set())
         self.assertEqual(self.wanted(), [])
@@ -380,7 +382,7 @@ class HdFiles(unittest.TestCase):
         self.publish_pictures()
         self.run_dialog('wait:idle', 'expect:pictures_row=1', self.shot('25-manage-pictures'), 'click:pictures',
                         'wait:ready=pictures', 'click:pictures', 'expect:confirm=pictures', 'click:pictures', 'wait:idle',
-                        'key:esc', manage=True)
+                        'key:esc', page=True)
         self.assert_pictures()
 
     def test_a_helper_that_cannot_run_is_named(self):
@@ -388,7 +390,7 @@ class HdFiles(unittest.TestCase):
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
         helper.chmod(0o644)
         self.run_dialog('expect:offer=blocked', 'expect:start=0', self.shot('26-blocked'), 'click:play')
-        self.run_dialog(self.shot('27-manage-blocked'), 'key:esc', manage=True)
+        self.run_dialog(self.shot('27-manage-blocked'), 'key:esc', page=True)
         self.run_dialog('expect:offer=blocked', 'click:skip', 'wait:offer=maps', 'click:play', maps=True)
         self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
         helper.unlink()
@@ -476,8 +478,8 @@ class HdFiles(unittest.TestCase):
         self.assert_installed('800')
 
     def without_movies(self):
-        """Movies are switched off; maps still need to know the disk."""
-        (self.game/'modern-ui/media-v2.ini').write_text('ReplacementPreferences=2\nHDVideos=off\n')
+        """No source is listed; maps still need to know the disk."""
+        self.listed = 'none'
 
     def break_status(self, until=None):
         """The helper cannot tell the free space, for good or until a file appears."""
@@ -487,38 +489,36 @@ class HdFiles(unittest.TestCase):
 
     def test_maps_need_known_free_space(self):
         self.without_movies()
-        for manage in (True, False):
-            with self.subTest(manage=manage):
+        for page in (True, False):
+            with self.subTest(page=page):
                 self.set_free(20_000_000_000)
-                start, click = ('maps_row', 'click:maps') if manage else ('start', 'click:start')
-                self.run_dialog('expect:space=known', f'expect:{start}=1', 'key:esc', manage=manage, maps=True)
+                start, click = ('maps_row', 'click:maps') if page else ('start', 'click:start')
+                self.run_dialog('wait:space=known', f'expect:{start}=1', 'key:esc', page=page, maps=True)
                 self.break_status()
-                self.run_dialog('expect:space=unknown', f'expect:{start}=0', self.shot(f'17-unknown-{manage:d}'),
-                                click, f'expect:{start}=0', 'wait:screen='+('manage' if manage else 'offer'),
-                                'expect:mapjob=off', 'key:esc', manage=manage, maps=True)
+                self.run_dialog('expect:space=unknown', f'expect:{start}=0', self.shot(f'17-unknown-{page:d}'),
+                                click, f'expect:{start}=0', 'wait:screen='+('page' if page else 'offer'),
+                                'expect:mapjob=off', 'key:esc', page=page, maps=True)
 
-    def test_a_full_disk_stops_maps_when_movies_are_off(self):
+    def test_a_full_disk_stops_maps_without_a_source(self):
         self.without_movies()
         self.set_free(1_000_000)
         self.run_dialog('expect:space=known', 'expect:offer=maps', 'expect:start=0', self.shot('18-full-maps-only'), 'click:start',
                         'expect:mapjob=off', 'click:play', maps=True)
-        self.run_dialog('expect:space=known', 'expect:maps_row=0', self.shot('19-manage-full-maps-only'), 'click:maps',
-                        'expect:mapjob=off', 'key:esc', manage=True, maps=True)
+        self.run_dialog('wait:space=known', 'expect:maps_row=0', self.shot('19-manage-full-maps-only'), 'click:maps',
+                        'expect:mapjob=off', 'key:esc', page=True, maps=True)
         self.set_free(20_000_000_000)
         self.run_dialog('expect:start=1', 'click:start', 'wait:maps=running', 'maps:done', maps=True)
-        self.run_dialog('expect:maps_row=1', 'click:maps', 'wait:maps=running', 'maps:done', 'wait:screen=manage', 'key:esc', manage=True, maps=True)
+        self.run_dialog('wait:space=known', 'expect:maps_row=1', 'click:maps', 'wait:maps=running', 'maps:done', 'wait:screen=page', 'key:esc', page=True, maps=True)
 
     def test_free_space_is_asked_for_until_it_is_known(self):
         self.without_movies()
         self.break_status(until='answer')
-        for manage in (False, True):
-            with self.subTest(manage=manage):
+        for page in (False, True):
+            with self.subTest(page=page):
                 (self.game/'answer').unlink(missing_ok=True)
-                timer = threading.Timer(1.5, (self.game/'answer').touch)
-                timer.start()
-                row = 'maps_row' if manage else 'start'
-                self.run_dialog('expect:space=unknown', f'expect:{row}=0', 'wait:space=known', 'wait:idle', f'expect:{row}=1', 'key:esc', manage=manage, maps=True)
-                timer.join()
+                row = 'maps_row' if page else 'start'
+                self.run_dialog('expect:space=unknown', f'expect:{row}=0', 'touch:answer',
+                                'wait:space=known', 'wait:idle', f'expect:{row}=1', 'key:esc', page=page, maps=True)
 
     def agree_to(self, *presets):
         """Leaves an accepted download that has not received anything yet."""
@@ -622,7 +622,7 @@ class HdFiles(unittest.TestCase):
     def test_an_unfinished_size_can_be_deleted_when_it_does_not_fit(self):
         self.half_finish_1080()
         self.run_dialog('wait:idle', self.shot('15-manage-unfinished'), 'click:1080', 'expect:confirm=1080', 'click:1080',
-                        'wait:idle', 'key:esc', manage=True)
+                        'wait:idle', 'key:esc', page=True)
         self.assertEqual(self.installed(), set())
         self.assertFalse(list((self.game/'modern-ui/hd-media').glob('*.part')))
 
@@ -634,7 +634,7 @@ class HdFiles(unittest.TestCase):
         with Server(self.source) as server:
             server.stall_after = 60000
             self.run_dialog('wait:idle', 'click:800', 'wait:bytes=1', 'click:800', 'wait:movies=off', 'wait:idle', 'key:esc',
-                            manage=True, source=server.url)
+                            page=True, source=server.url)
             server.stall_after = None
         self.assert_installed('800')
         self.agree_to('800')
@@ -675,7 +675,7 @@ class HdFiles(unittest.TestCase):
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
         helper.write_text(helper.read_text().replace('exec', '[ "$1" = remove ] && exit 1\nexec', 1))
         self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:idle', 'expect:remove_failed=1',
-                        self.shot('14-remove-failed'), 'key:esc', manage=True)
+                        self.shot('14-remove-failed'), 'key:esc', page=True)
         self.assert_installed('800')
 
     def test_a_removal_on_a_full_disk_says_so(self):
@@ -683,38 +683,81 @@ class HdFiles(unittest.TestCase):
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
         helper.write_text(helper.read_text().replace('exec', '[ "$1" = remove ] && exit 4\nexec', 1))
         self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:idle', 'expect:remove_failed=1',
-                        self.shot('21-remove-full-disk'), 'key:esc', manage=True)
+                        self.shot('21-remove-full-disk'), 'key:esc', page=True)
         self.assert_installed('800')
 
-    def switches(self, world, master='on', movies='on'):
-        """Everything that is not about movies is off."""
+    def test_a_refused_offer_is_taken_up_later_in_the_options(self):
+        """Declined for good at the start, everything missing arrives with one press."""
+        self.publish_pictures()
+        self.run_dialog('click:skip')
+        self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
+        self.run_dialog('wait:idle', 'expect:all_row=1', self.shot('28-page-missing'), 'click:all', 'wait:movies=running',
+                        'expect:all_row=0', 'expect:running=pictures', 'expect:running=1080', 'wait:movies=done', 'wait:idle',
+                        'expect:all_row=0', self.shot('29-page-installed'), 'key:esc', page=True, size=(1920, 1080))
+        self.assert_pictures(*PICTURES)
+        self.assert_installed('1080')
+        self.assertIn('never opened', self.run_dialog('key:esc', ok=False, size=(1920, 1080)))
+
+    def test_everything_takes_the_chosen_movie_size(self):
+        self.publish_pictures()
+        self.run_dialog('wait:idle', 'expect:preset=800', 'click:size', 'expect:preset=1080', 'click:all', 'wait:movies=done', 'key:esc', page=True)
+        self.assert_pictures(*PICTURES)
+        self.assert_installed('1080')
+        # The installed size is shown next time, and no other one counts as missing.
+        self.run_dialog('wait:idle', 'expect:preset=1080', 'expect:all_row=0', 'click:size', 'expect:all_row=0', 'expect:movies_row=1',
+                        'key:esc', page=True)
+
+    def test_one_kind_can_be_taken_when_everything_does_not_fit(self):
+        self.publish_pictures()
+        self.set_free((64 << 20)+100_000)
+        self.run_dialog('wait:idle', 'expect:all_row=0', 'expect:movies_row=0', 'expect:pictures_row=1', self.shot('30-page-little-space'),
+                        'click:all', 'click:pictures', 'wait:ready=pictures', 'key:esc', page=True)
+        self.assert_pictures(*PICTURES)
+        self.assertFalse(self.installed())
+
+    def test_nothing_is_published_yet(self):
+        self.run_dialog('wait:idle', 'expect:all_row=0', 'expect:pictures_row=0', 'expect:movies_row=0', 'expect:maps_row=1',
+                        self.shot('31-page-nothing-published'), 'key:esc', page=True, maps=True, source='none')
+
+    def test_files_can_be_deleted_but_not_added_while_the_switch_is_off(self):
+        self.publish_pictures()
+        self.run_dialog('click:advanced', 'click:movies', 'click:start')
+        self.run_dialog('wait:idle', 'expect:movies_row=1', 'click:switch', 'expect:movies_row=0', 'expect:all_row=0', 'expect:maps_row=0',
+                        'expect:pictures_row=1', self.shot('32-page-off'), 'click:pictures', 'click:pictures', 'wait:idle',
+                        'expect:remove_failed=0', 'click:switch', 'expect:all_row=1', 'key:esc', page=True, maps=True)
+        self.assert_pictures()
+
+    def switches(self, world, improved, movies='off'):
+        """The switches of earlier versions are off, all or all but the movies."""
         folder = self.game/'modern-ui'
         (folder/'settings.ini').write_text(f'graphics.mode={world}\n')
         (folder/'media-v2.ini').write_text(f'ReplacementPreferences=2\nCharacterPortraits=off\nItemIcons=off\nHDVideos={movies}\n')
-        (folder/'visual.ini').write_text(f'VisualPreferences=1\nImprovedGraphics={master}\nDetailedMaps=off\n')
+        choice = f'ImprovedGraphics={improved}\n' if improved else ''
+        (folder/'visual.ini').write_text(f'VisualPreferences=1\n{choice}DetailedMaps=off\n')
         return lambda: [(folder/name).read_bytes() for name in ('media-v2.ini', 'visual.ini')]
 
-    def test_switches_movies_need_no_other_part(self):
-        """Not world textures, portraits, icons or detailed maps."""
-        for world in ('classic', 'hd'):
-            with self.subTest(world=world):
-                choices = self.switches(world)
+    def test_switch_on_offers_movies_whatever_was_off_before(self):
+        """Not world textures, nor a switch that no longer exists, hide the movies."""
+        for world, improved, movies in (('classic', 'on', 'off'), ('hd', 'on', 'off'), ('classic', None, 'on')):
+            with self.subTest(world=world, improved=improved):
+                choices = self.switches(world, improved, movies)
                 before = choices()
                 result = self.run_dialog('expect:offer=media', 'expect:movies=1', 'click:start')
-                self.assertIn(result['world'], (world, 'none'))
-                self.assertFalse(options.world and result['world'] == 'none', 'built without the world switch')
+                self.assertIn(result['world'], ('hd', 'none'))
+                self.assertFalse(options.world and result['world'] == 'none', 'built without the HD world')
                 self.assert_installed('800')
                 result = self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:idle', 'expect:remove_failed=0',
-                                         'key:esc', manage=True)
-                self.assertIn(result['world'], (world, 'none'))
+                                         'key:esc', page=True)
+                self.assertIn(result['world'], ('hd', 'none'))
                 self.assertFalse(self.installed())
                 self.assertEqual(choices(), before)
 
-    def test_switches_movies_off_or_master_off_offer_nothing(self):
+    def test_switch_off_offers_nothing(self):
+        """Off by the player's choice, or because everything was off before."""
         for world in ('classic', 'hd'):
-            for off in ('master', 'movies'):
-                with self.subTest(world=world, off=off):
-                    choices = self.switches(world, **{off: 'off'})
+            for improved in ('off', None):
+                with self.subTest(world=world, improved=improved):
+                    choices = self.switches(world, improved)
                     before = choices()
                     self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
                     self.assertEqual(choices(), before)
@@ -728,7 +771,7 @@ class HdFiles(unittest.TestCase):
         helper.chmod(0o755)
         self.run_dialog('click:start', 'wait:movies=failed', 'expect:code=4', 'wait:idle',
                         self.shot('12-disk-filled'), 'expect:retry=1', 'click:play')
-        self.run_dialog('wait:idle', 'expect:maps_row=0', self.shot('13-manage-full'), 'key:esc', manage=True, maps=True)
+        self.run_dialog('wait:idle', 'expect:maps_row=0', self.shot('13-manage-full'), 'key:esc', page=True, maps=True)
 
     def test_unpublished_sizes_are_passed_over(self):
         shutil.rmtree(self.source/'1080')
@@ -740,7 +783,7 @@ class HdFiles(unittest.TestCase):
     def test_closing_during_a_removal_finishes_it(self):
         self.run_dialog('click:start')
         self.agree_to('1080')
-        result = self.run_dialog('wait:idle', 'click:800', 'expect:confirm=800', 'click:800', 'key:esc', manage=True, PROBE_FINISH=1)
+        result = self.run_dialog('wait:idle', 'click:800', 'expect:confirm=800', 'click:800', 'key:esc', page=True, PROBE_FINISH=1)
         self.assertEqual((result['download'], result['code']), ('done', 0))
         self.assert_installed('1080')
 
@@ -806,7 +849,7 @@ exit $code
         with Server(self.source) as server:
             self.order_helpers(server, first)
             self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:movies=done', 'wait:idle', 'expect:source=ready',
-                            'wait:ready=1080', 'key:esc', manage=True, source=server.url)
+                            'wait:ready=1080', 'key:esc', page=True, source=server.url)
         self.assert_installed('1080')
         self.assertEqual(self.wanted(), [])
         self.assert_refreshed_only_after_the_download()
@@ -823,20 +866,20 @@ exit $code
         with Server(self.source) as server:
             self.order_helpers(server, 'status', offline=True)
             self.run_dialog('wait:idle', 'click:800', 'click:800', 'wait:movies=failed', 'expect:code=5', 'wait:idle',
-                            'expect:source=offline', 'key:esc', manage=True, source=server.url)
+                            'expect:source=offline', 'key:esc', page=True, source=server.url)
             self.assertEqual((self.wanted(), self.installed()), (['1080'], set()))
             self.assert_refreshed_only_after_the_download(5)
             server.asked = None
             self.set_free(20_000_000_000)
-            self.run_dialog('wait:idle', 'click:1080', 'wait:ready=1080', 'key:esc', manage=True, source=server.url)
+            self.run_dialog('wait:idle', 'click:1080', 'wait:ready=1080', 'key:esc', page=True, source=server.url)
         self.assert_installed('1080')
 
     def test_returning_from_maps_does_not_disturb_a_download(self):
         with Server(self.source) as server:
             self.order_helpers(server, 'status')
             self.run_dialog('wait:idle', 'click:1080', 'wait:movies=running', 'click:maps', 'wait:maps=running', 'click:play',
-                            'wait:screen=manage', 'wait:movies=done', 'wait:idle', 'expect:source=ready', 'key:esc',
-                            manage=True, maps=True, source=server.url)
+                            'wait:screen=page', 'wait:movies=done', 'wait:idle', 'expect:source=ready', 'key:esc',
+                            page=True, maps=True, source=server.url)
         self.assert_installed('1080')
         self.assert_refreshed_only_after_the_download()
 
@@ -866,8 +909,8 @@ exit $code
         own.parent.mkdir(parents=True, exist_ok=True)
         own.write_bytes(b'player')
         self.run_dialog('wait:idle', 'click:1440', 'wait:ready=1440', 'click:800', 'wait:ready=800', self.shot('9-manage'), 'click:1440', 'expect:confirm=1440',
-                        self.shot('10-confirm'), 'key:up', 'expect:confirm=-', 'click:1440', 'click:1440',
-                        'wait:idle', 'key:esc', manage=True)
+                        self.shot('10-confirm'), 'click:size', 'expect:confirm=-', 'click:1440', 'click:1440',
+                        'wait:idle', 'key:esc', page=True)
         self.assertEqual(own.read_bytes(), b'player')
         own.unlink()
         self.assert_installed('800')
@@ -876,7 +919,7 @@ exit $code
         with Server(self.source) as server:
             server.stall_after = 60000
             self.run_dialog('wait:idle', 'click:1080', 'wait:bytes=1', self.shot('11-manage-download'),
-                            'click:1080', 'wait:movies=off', 'wait:idle', 'key:esc', manage=True, source=server.url)
+                            'click:1080', 'wait:movies=off', 'wait:idle', 'key:esc', page=True, source=server.url)
         self.assertEqual(self.installed(), set())
         self.assertFalse(list((self.game/'modern-ui/hd-media').glob('*.part')))
 
@@ -887,7 +930,7 @@ exit $code
             with self.subTest(scale=scale):
                 self.run_dialog(self.shot(f'text-{scale}-offer'), 'click:advanced', self.shot(f'text-{scale}-advanced'), 'key:esc',
                                 'wait:offer=maps', self.shot(f'text-{scale}-maps'), 'key:esc', scale=scale, maps=True)
-                self.run_dialog('wait:idle', self.shot(f'text-{scale}-manage'), 'key:esc', scale=scale, manage=True)
+                self.run_dialog('wait:idle', self.shot(f'text-{scale}-manage'), 'key:esc', scale=scale, page=True)
 
 
 if __name__ == '__main__':

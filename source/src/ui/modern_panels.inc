@@ -1383,7 +1383,7 @@ static void draw_map(void)
     bool local=modern_map_local_state(&map_local);
     ModernTravelMap travel_state;
     bool travel=modern_map_travel_state(&travel_state);
-    bool hd = modern_visual_maps_active() && map_cache_prepare(&map);
+    bool hd = modern_visual_improvements_enabled() && map_cache_prepare(&map);
     bool world_hd = !local && world_map_ready();
     modern_map_world_terrain(!world_hd);
     modern_map_hd_enable(local);

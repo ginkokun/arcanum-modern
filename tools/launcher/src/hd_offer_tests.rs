@@ -28,42 +28,40 @@ const PARTS: [(&str, u64, u64); 6] = [
     ("worldmap", 20_000_000, 0),
 ];
 
-fn offer(text: &str, screen: (u32, u32), movies: bool) -> Option<HdOffer> {
-    HdOffer::new(&serde_json::from_str(text).unwrap(), screen, movies)
+fn offer(text: &str, screen: (u32, u32)) -> Option<HdOffer> {
+    HdOffer::new(&serde_json::from_str(text).unwrap(), screen)
 }
 
 #[test]
 fn suggests_what_suits_the_screen_and_fits() {
     let all = answer("ready", 9 * GB, &PARTS, &[], &[]);
     for (screen, size, asked) in [((1280, 800), 0, 0b1001), ((1920, 1080), 1, 0b1011), ((3840, 2160), 2, 0b1111)] {
-        let o = offer(&all, screen, true).unwrap();
+        let o = offer(&all, screen).unwrap();
         assert_eq!((o.chosen, o.asked), (Some(size), asked), "{screen:?}");
         assert_eq!(o.total(), 100_000_000 + (size as u64 + 1) * GB);
     }
-    // Movies switched off, and a list that nobody could reach.
-    let o = offer(&all, (1280, 800), false).unwrap();
-    assert_eq!((o.has_sizes(), o.chosen, o.asked), (false, None, PICTURES_OFFERED));
-    let o = offer(&answer("ready", 9 * GB, &PARTS, &[], &["slides"]), (1280, 800), true).unwrap();
+    // A list that nobody could reach.
+    let o = offer(&answer("ready", 9 * GB, &PARTS, &[], &["slides"]), (1280, 800)).unwrap();
     assert_eq!(o.asked & PICTURES_OFFERED, 0);
     assert!(o.pictures.iter().all(|p| p.0 != "slides"));
     // Only the movies do not fit: the pictures come now.
-    let o = offer(&answer("ready", GB, &PARTS, &[], &[]), (1280, 800), true).unwrap();
+    let o = offer(&answer("ready", GB, &PARTS, &[], &[]), (1280, 800)).unwrap();
     assert!(o.missing() > 0 && o.describe("en", true).contains("The pictures will be installed now."));
     // Without pictures only a size that fits can be chosen.
-    let o = offer(&answer("ready", 2 * GB, &PARTS[..3], &[], &[]), (3840, 2160), true).unwrap();
+    let o = offer(&answer("ready", 2 * GB, &PARTS[..3], &[], &[]), (3840, 2160)).unwrap();
     assert_eq!((o.chosen, o.sizes.len(), o.missing()), (Some(0), 1, 0));
-    assert!(offer(&answer("ready", GB, &PARTS[..3], &[], &[]), (3840, 2160), true).is_none());
-    assert!(offer(&answer("ready", 100_000_000, &PARTS, &[], &[]), (1280, 800), true).is_none());
+    assert!(offer(&answer("ready", GB, &PARTS[..3], &[], &[]), (3840, 2160)).is_none());
+    assert!(offer(&answer("ready", 100_000_000, &PARTS, &[], &[]), (1280, 800)).is_none());
 }
 
 #[test]
 fn leaves_the_rest_to_the_game() {
     let screen = (1280, 800);
-    assert!(offer(&answer("offline", 9 * GB, &PARTS, &[], &[]), screen, true).is_none());
-    assert!(offer(&answer("ready", 9 * GB, &PARTS, &["800"], &[]), screen, true).is_none());
+    assert!(offer(&answer("offline", 9 * GB, &PARTS, &[], &[]), screen).is_none());
+    assert!(offer(&answer("ready", 9 * GB, &PARTS, &["800"], &[]), screen).is_none());
     let mut installed = PARTS;
     installed[3] = ("portraits", 0, 50_000_000);
-    assert!(offer(&answer("ready", 9 * GB, &installed, &[], &[]), screen, true).is_none());
+    assert!(offer(&answer("ready", 9 * GB, &installed, &[], &[]), screen).is_none());
 }
 
 #[test]
@@ -87,7 +85,7 @@ fn settings_of_the_game_are_kept() -> Result<()> {
 
 #[test]
 fn progress_counts_all_parts() {
-    let mut o = offer(&answer("ready", 9 * GB, &PARTS, &[], &[]), (1280, 800), true).unwrap();
+    let mut o = offer(&answer("ready", 9 * GB, &PARTS, &[], &[]), (1280, 800)).unwrap();
     assert_eq!(o.progress("check - 0 0"), None);
     assert_eq!(o.progress("download slides 10000000 30000000"), Some(60_000_000));
     assert_eq!(o.progress("download 800 1000000000 1000000000"), Some(o.total()));
@@ -258,6 +256,27 @@ fn nothing_is_asked_without_a_source_or_with_graphics_off() -> Result<()> {
     fs::write(root.join("status.json"), answer("ready", 9 * GB, &PARTS, &[], &[]))?;
     fs::write(root.join("modern-ui/visual.ini"), "VisualPreferences=1\nImprovedGraphics=off\n")?;
     assert_eq!(run(root, |_, _| {})?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn reads_the_graphics_switch_like_the_game() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fs::create_dir(root.join("modern-ui"))?;
+    let write = |file: &str, text: &str| fs::write(root.join("modern-ui").join(file), text);
+    assert!(improved_graphics(root));
+    write("media.ini", "ReplacementMedia=off\n")?;
+    assert!(!improved_graphics(root));
+    // One kind that was off cannot be turned on again, so it no longer counts.
+    write("media-v2.ini", "ReplacementPreferences=2\nHDVideos=off\n")?;
+    assert!(improved_graphics(root));
+    write("media-v2.ini", "ReplacementPreferences=2\nCharacterPortraits=off\nItemIcons=off\nHDVideos=off\n")?;
+    assert!(!improved_graphics(root));
+    write("visual.ini", "VisualPreferences=1\nDetailedMaps=off\n")?;
+    assert!(!improved_graphics(root));
+    write("visual.ini", "VisualPreferences=1\nImprovedGraphics=on\n")?;
+    assert!(improved_graphics(root));
     Ok(())
 }
 

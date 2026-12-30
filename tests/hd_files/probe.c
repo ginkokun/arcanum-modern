@@ -1,11 +1,13 @@
 /* The production start-up dialog on a dummy display, driven by a script.
  * Only the map worker is replaced; movies go through the real helper process.
  *
- * probe WIDTH HEIGHT TEXT_SCALE offer|manage STEP...
+ * probe WIDTH HEIGHT TEXT_SCALE offer|page STEP...
+ *   `page` is the second page of Options, Graphics. There click:800 first turns to that movie size.
  *   key:NAME pad:BUTTON click:ACTION   input (keys: up down left right enter esc)
- *   wait:CONDITION                     task idle | screen=NAME | offer=media, maps or blocked | movies=STATE | maps=STATE |
+ *   wait:CONDITION                     no request in flight: idle | screen=NAME | offer=media, maps or blocked | movies=STATE | maps=STATE |
  *                                      ready=PRESET | bytes=AT_LEAST | space=known|unknown
  *   maps:STATE                         finish the map worker with this outcome
+ *   touch:FILE                         create this file in the game folder
  *   shot:FILE                          save the frame
  *   expect:NAME=VALUE                  compare the dialog state
  *   close                              close the window
@@ -21,6 +23,7 @@ static SDL_Window* probe_focus(void);
 #define modern_maps_ready probe_maps_ready
 #define modern_maps_cached_ready probe_maps_ready
 #define modern_maps_cleanup probe_maps_cleanup
+#define modern_maps_executable probe_maps_executable
 #include "../../source/src/ui/modern_ui.c"
 #undef SDL_Delay
 #undef SDL_GetKeyboardFocus
@@ -30,6 +33,16 @@ static SDL_Window* probe_focus(void);
 bool mainmenu_ui_is_active(void) { return false; }
 MainMenuWindowType mainmenu_ui_window_type_get(void) { return MM_WINDOW_MAINMENU; }
 bool slide_ui_is_active(void) { return false; }
+ModernGraphics modern_graphics; /* no change of the display is being confirmed */
+int name_resolve_path(tig_art_id_t aid, char* path, size_t maxlen)
+{
+    (void)aid;
+    (void)path;
+    (void)maxlen;
+    return TIG_ERR_GENERIC;
+}
+bool combat_tactical_enabled(void) { return false; }
+bool combat_turn_based_is_active(void) { return false; }
 const char* modern_intgame_text(int id)
 {
     (void)id;
@@ -68,6 +81,13 @@ void probe_maps_cleanup(void)
 {
 }
 
+static const char* program;
+char* probe_maps_executable(const char* argv0)
+{
+    (void)argv0;
+    return SDL_strdup(program);
+}
+
 SDL_Process* probe_maps_start(const char* executable)
 {
     /* Waits on its input, so closing or killing it ends it at once. */
@@ -101,12 +121,37 @@ static int probe_name(const char* text, const char* const* names, int count)
     return -1;
 }
 
-static const char* const screens[] = { "offer", "progress", "manage" };
+static const char* const screens[] = { "offer", "progress", "page" };
+static bool page; /* the rows in the options; the window for local maps opens over them */
+
+static bool probe_on_page(void)
+{
+    return page && hd_dialog_state.screen == HD_PAGE;
+}
 
 static int probe_action(const char* text)
 {
-    static const char* const names[] = { "none", "maps", "movies", "800", "1080", "1440", "pictures", "end", "start", "retry", "play", "advanced", "skip", "less", "more" };
+    static const char* const names[] = { "none", "movies", "start", "retry", "play", "advanced", "skip", "less", "more" };
     return probe_name(text, names, SDL_arraysize(names));
+}
+
+static int probe_part(const char* text)
+{
+    static const char* const names[] = { "800", "1080", "1440", "pictures" };
+    return probe_name(text, names, SDL_arraysize(names));
+}
+
+static const Button* probe_button(int action)
+{
+    for (int i = 0; i < button_count; i++)
+        if (buttons[i].action == action) return &buttons[i];
+    return NULL;
+}
+
+static bool probe_row(int action)
+{
+    const Button* found = probe_on_page() ? probe_button(action) : NULL;
+    return found && found->enabled;
 }
 
 /* Every item is on screen, and only the arrows overlap a row. */
@@ -114,6 +159,14 @@ static void probe_layout(void)
 {
     const HdDialog* d = &hd_dialog_state;
     float bottom = 0;
+    if (probe_on_page()) {
+        for (int i = 0; i < button_count; i++) {
+            SDL_FRect r = buttons[i].rect;
+            if (r.x < 0 || r.y < 0 || r.x + r.w > canvas_w || r.y + r.h > canvas_h) probe_fail("button is off the screen");
+            if (hit(r.x + r.w / 2, r.y + r.h / 2) != (buttons[i].enabled ? buttons[i].action : -1)) probe_fail("button is covered");
+        }
+        return;
+    }
     for (int i = 0; i < d->item_count; i++) {
         SDL_FRect r = d->items[i].rect;
         if (d->items[i].action == HD_LESS || d->items[i].action == HD_MORE) continue;
@@ -141,7 +194,7 @@ static bool probe_condition(const char* text)
     if (SDL_strcmp(kind, "screen") == 0) return (int)d->screen == probe_name(value, screens, 3);
     if (SDL_strcmp(kind, "offer") == 0) return probe_offer(value);
     if (SDL_strcmp(kind, "ready") == 0) {
-        ModernHdPreset part = hd_part(d, probe_action(value) - HD_PRESET);
+        ModernHdPreset part = hd_part(d, probe_part(value));
         return !d->task && modern_hd_preset_ready(&part);
     }
     if (SDL_strcmp(kind, "movies") == 0) return (int)modern_hd_download_poll()->state == probe_name(value, states, 4);
@@ -159,9 +212,9 @@ static void probe_expect(const char* text)
     if (SDL_sscanf(text, "%15[a-z_]=%15s", name, value) != 2) probe_fail("bad expectation");
     bool ok = false;
     if (SDL_strcmp(name, "preset") == 0)
-        ok = d->preset == probe_action(value) - HD_PRESET;
+        ok = d->preset == probe_part(value);
     else if (SDL_strcmp(name, "suggested") == 0)
-        ok = d->suggested == probe_action(value) - HD_PRESET;
+        ok = d->suggested == probe_part(value);
     else if (SDL_strcmp(name, "selected") == 0)
         ok = (int)d->selected == probe_action(value);
     else if (SDL_strcmp(name, "offer") == 0)
@@ -169,11 +222,13 @@ static void probe_expect(const char* text)
     else if (SDL_strcmp(name, "movies") == 0)
         ok = d->take_movies == (*value == '1');
     else if (SDL_strcmp(name, "maps_row") == 0)
-        ok = hd_available(d, HD_MAPS) == (*value == '1');
+        ok = probe_row(GRAPHICS_HD_MAPS_ACTION) == (*value == '1');
     else if (SDL_strcmp(name, "movies_row") == 0)
-        ok = hd_available(d, HD_MOVIES) == (*value == '1');
+        ok = (page ? probe_row(GRAPHICS_HD_MOVIES_ACTION) : hd_available(d, HD_MOVIES)) == (*value == '1');
+    else if (SDL_strcmp(name, "all_row") == 0)
+        ok = probe_row(GRAPHICS_HD_ALL_ACTION) == (*value == '1');
     else if (SDL_strcmp(name, "pictures_row") == 0)
-        ok = hd_available(d, HD_PICTURES) == (*value == '1');
+        ok = probe_row(GRAPHICS_HD_PICTURES_ACTION) == (*value == '1');
     else if (SDL_strcmp(name, "advanced") == 0)
         ok = hd_available(d, HD_ADVANCED) == (*value == '1');
     else if (SDL_strcmp(name, "start") == 0)
@@ -187,12 +242,12 @@ static void probe_expect(const char* text)
     else if (SDL_strcmp(name, "retry") == 0)
         ok = hd_available(d, HD_RETRY) == (*value == '1');
     else if (SDL_strcmp(name, "confirm") == 0)
-        ok = d->confirm == (*value == '-' ? -1 : probe_action(value) - HD_PRESET);
+        ok = d->confirm == (*value == '-' ? -1 : probe_part(value));
     else if (SDL_strcmp(name, "source") == 0) {
         static const char* const sources[] = { "none", "offline", "cached", "ready" };
         ok = (int)d->files.source == probe_name(value, sources, 4);
     } else if (SDL_strcmp(name, "running") == 0)
-        ok = hd_row_running(d, probe_action(value) - HD_PRESET);
+        ok = hd_row_running(d, probe_part(value));
     else if (SDL_strcmp(name, "parts") == 0) { /* how many are named in the offer */
         char contents[256];
         int parts = 1;
@@ -206,9 +261,82 @@ static void probe_expect(const char* text)
     if (!ok) probe_fail("not as expected");
 }
 
+static void probe_page_draw(void)
+{
+    hd_canvas_clear();
+    draw_menu_background();
+    button_count = 0;
+    float w = fminf(1010, canvas_w - 32), x = (canvas_w - w) / 2, y = (canvas_h - 830) / 2;
+    fill((SDL_FRect) { x, y, w, 830 }, (SDL_Color) { 33, 24, 15, 255 });
+    draw_graphics_visual_page(x + 64, y, w - 128, false);
+}
+
+/* What the options do in the game, without the rest of the menu. */
+static bool probe_page(void)
+{
+    bool proceed = true, open = true;
+    HdCanvas canvas = hd_canvas_open();
+    options_tab = pending_action = -1;
+    graphics_page = 1;
+    while (open) {
+        graphics_hd_tick(true);
+        probe_page_draw();
+        probe_step();
+        int action = pending_action;
+        pending_action = -1;
+        if (action >= 0) graphics_hd_action(MM_WINDOW_OPTIONS, action);
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT) proceed = open = false;
+            if (event.type == SDL_EVENT_KEY_UP && event.key.scancode == SDL_SCANCODE_ESCAPE) open = false;
+        }
+    }
+    Uint64 deadline = SDL_GetTicks() + 10000;
+    do {
+        graphics_hd_tick(false);
+        SDL_DelayNS(2000000);
+    } while (hd_dialog_state.task && SDL_GetTicks() < deadline);
+    hd_canvas_close(&canvas);
+    return proceed;
+}
+
+static void probe_page_press(int action)
+{
+    const Button* found = probe_button(action);
+    if (!found) probe_fail("no such button");
+    SDL_FRect r = found->rect;
+    if (hit(r.x + r.w / 2, r.y + r.h / 2) != action) return;
+    if (action == GRAPHICS_HD_MAPS_ACTION)
+        pending_action = action; /* its window runs its own loop, so it starts after this step */
+    else if (!graphics_hd_action(MM_WINDOW_OPTIONS, action))
+        menu_media_action(MM_WINDOW_OPTIONS, action);
+}
+
+static void probe_page_click(const char* text)
+{
+    static const char* const names[] = { "800", "1080", "1440", "pictures", "all", "size", "maps", "switch" };
+    static const int actions[] = { 0, 0, 0, GRAPHICS_HD_PICTURES_ACTION, GRAPHICS_HD_ALL_ACTION, GRAPHICS_HD_SIZE_ACTION, GRAPHICS_HD_MAPS_ACTION, VISUAL_MASTER_ACTION };
+    int name = probe_name(text, names, SDL_arraysize(names));
+    if (name >= MODERN_HD_PRESETS) {
+        probe_page_press(actions[name]);
+        return;
+    }
+    for (int i = 0; hd_dialog_state.preset != name; i++) {
+        if (i == MODERN_HD_PRESETS) probe_fail("this size is not offered");
+        probe_page_press(GRAPHICS_HD_SIZE_ACTION);
+    }
+    /* The button of the new size is drawn with the next frame. */
+    probe_page_draw();
+    probe_page_press(GRAPHICS_HD_MOVIES_ACTION);
+}
+
 static void probe_click(const char* text)
 {
     HdDialog* d = &hd_dialog_state;
+    if (probe_on_page()) {
+        probe_page_click(text);
+        return;
+    }
     int action = probe_action(text);
     for (int i = 0; i < d->item_count; i++) {
         if ((int)d->items[i].action != action) continue;
@@ -243,7 +371,10 @@ static void probe_key(const char* text)
 static void probe_shot(const char* file)
 {
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    hd_draw(&hd_dialog_state);
+    if (probe_on_page())
+        probe_page_draw();
+    else
+        hd_draw(&hd_dialog_state);
     SDL_Surface* surface = SDL_RenderReadPixels(renderer, NULL);
     if (!surface || !SDL_SavePNG(surface, file)) probe_fail(SDL_GetError());
     SDL_DestroySurface(surface);
@@ -252,7 +383,7 @@ static void probe_shot(const char* file)
 static void probe_step(void)
 {
     Uint64 now = SDL_GetTicks();
-    if (!hd_dialog_state.item_count) { /* still asking the helper what to offer */
+    if (!hd_dialog_state.item_count && !probe_on_page()) { /* still asking the helper what to offer */
         SDL_DelayNS(2000000);
         return;
     }
@@ -290,6 +421,8 @@ static void probe_step(void)
         if (!input) probe_fail("the map worker is not running");
         SDL_WriteIO(input, ok ? "0" : "3", 1);
         SDL_FlushIO(input);
+    } else if (SDL_strncmp(text, "touch:", 6) == 0) {
+        if (!SDL_SaveFile(value, "", 0)) probe_fail("cannot create the file");
     } else if (SDL_strcmp(text, "close") == 0) {
         SDL_Event event = { .type = SDL_EVENT_QUIT };
         SDL_PushEvent(&event);
@@ -303,6 +436,7 @@ int main(int argc, char** argv)
 {
     if (argc == 2 && SDL_strcmp(argv[1], "--map-worker") == 0) return getchar() - '0';
     if (argc < 5) return 2;
+    program = argv[0];
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -343,9 +477,9 @@ int main(int argc, char** argv)
     steps = argv + 5;
     step_count = argc - 5;
     /* Left over from skipping the logo movies. */
-    probe_key("esc");
-    bool manual = SDL_strcmp(argv[4], "manage") == 0;
-    bool proceed = manual ? prepare_maps(argv[0], true) : modern_ui_prepare_maps(argv[0]);
+    page = SDL_strcmp(argv[4], "page") == 0;
+    if (!page) probe_key("esc");
+    bool proceed = page ? probe_page() : modern_ui_prepare_maps(argv[0]);
     if (step < step_count) probe_fail("the dialog closed early or never opened");
     /* The download goes on behind the game. */
     if (SDL_getenv("PROBE_FINISH")) {
@@ -355,7 +489,7 @@ int main(int argc, char** argv)
     }
     const char* world = "none"; /* this build has no world switch */
 #ifdef ARC_HD_SLICE
-    world = graphics_hd_preference ? "hd" : "classic";
+    world = tig_video_hd_desired() ? "hd" : "classic";
 #endif
     printf("{\"proceed\": %s, \"skip_maps\": %d, \"skip_offer\": %d, \"offered\": %d, \"download\": \"%s\", \"code\": %d, \"world\": \"%s\"}\n",
         proceed ? "true" : "false", skip_map_generation, skip_hd_offer, hd_presets_offered,

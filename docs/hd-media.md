@@ -10,8 +10,8 @@ Renaissance offers its optional HD files before the menu, in up to two questions
 The world map keeps its original picture: no replacement is offered. The helper and the
 game still support one (`worldmap` below), so it can be listed later.
 
-**Options → Graphics → Manage files** opens the same parts later. Without them
-the game uses the original artwork.
+**Options → Graphics**, page 2, [lists the same files](#in-the-options) at any time,
+also after the offer was declined. Without them the game uses the original artwork.
 
 No source is listed in this repository, so an ordinary build offers only
 maps. Listing one requires established distribution rights.
@@ -29,7 +29,7 @@ maps. Listing one requires established distribution rights.
   Nothing can be started while the free space is unknown; the window keeps
   asking for it.
 - If the system does not start `ArcanumModern/hd/hd-media-helper`, for example because
-  an archive tool dropped its permission to run, the window and **Manage files** say
+  an archive tool dropped its permission to run, the window and the options say
   so. A package without the helper offers no download.
 - **Play now** starts the game. The download goes on in the background and
   stops with the game; maps continue when they are next prepared.
@@ -52,16 +52,30 @@ Choices are stored in `modern-ui/settings.ini`: `SkipMapGeneration`,
 
 The launcher makes the [same offer](launcher.md#hd-download-offer) before the game starts.
 
-## Switches
+## In the options
 
-Pictures need only **Improved graphics** to be offered. Movies need **Improved graphics** and **Videos** (*Use replacements when
-available*), nothing else. They are offered, downloaded, managed and played the
-same with **World textures: Original** or **HD**, and with portraits, icons or
-detailed maps off. Movie delivery is independent from map generation and the other graphics choices.
+The second page of **Options → Graphics** has one switch, **Improved graphics**, and
+below it one row for each kind of file. No kind has a switch of its own: whoever
+does not want one does not download it, or deletes it.
 
-While **Improved graphics** is off, the game uses only original artwork, offers
-nothing, and **Manage files** is unavailable. Installed files and all choices
-stay.
+| Row | Button |
+| --- | --- |
+| **HD files** | **Download all** takes the pictures and the movies in the shown size. The row says how much is missing and how much space is free. |
+| **HD world textures** | None yet. The row appears only in builds with an HD world, once an installed pack is in use. |
+| **HD artwork** | **Download**, **Cancel** with the progress, or **Delete**: portraits, story slides and the world map picture together. |
+| **HD movies** | The same. The second button chooses the size: at first the one that is installed or on its way, otherwise the one for this screen. |
+| **HD maps** | **Create** makes the local maps on this computer. |
+
+- **Delete** asks for a second press. The player's own replacements are never deleted.
+- Another installed movie size counts as complete, so **Download all** does not add one.
+- The download goes on when the page is closed. New portraits appear in the running game.
+- A refused offer changes nothing here. What is downloaded from here also continues
+  at the next start if it was interrupted.
+
+While **Improved graphics** is off, the game uses only original artwork and offers
+nothing. Installed files stay and can be deleted; downloads need the switch. Separate
+choices of earlier versions, for the kinds of pictures and for world textures, no
+longer count.
 
 ## Files
 
@@ -433,7 +447,7 @@ virtual gamepad against the real helper, and saves its screens at 1280 × 800.
 ## Adding another part
 
 Portraits, slides and world map have independent helper sources and stores.
-The startup/manage window still has no rows for these parts; verify the helper
+The window and the options still have no rows for these parts; verify the helper
 via its component commands, without claiming public picture delivery or
 physical device acceptance.
 

@@ -226,7 +226,7 @@ static int tig_movie_play(const char* path, unsigned flags, int track)
 static void check_movie(bool replacement)
 {
     movie_original = movie_replacement = movie_prepare_calls = 0;
-    bool prepare = modern_visual_improvements_enabled() && modern_media_movies_enabled();
+    bool prepare = modern_visual_improvements_enabled();
     gmovie_play_path("movies\\Logo.bik", GAME_MOVIE_NO_FINAL_FLIP, 0);
     assert(movie_original == !replacement && movie_replacement == replacement && !sound_locks);
     assert(movie_prepare_calls == (int)prepare && !movie_prepared_path[0]);
@@ -262,19 +262,13 @@ int main(int argc, char** argv)
     if (argc == 2 && strcmp(argv[1], "startup-off") == 0) {
         // This exercises the very first movie request, without creating SDL/UI.
         check_movie(false);
-        assert(!modern_media_enabled() && !modern_media_movies_enabled() && modern_media_portraits_enabled());
+        assert(!modern_visual_improvements_enabled());
         puts("{\"startup_movie\":\"original\",\"ui_initialized\":false}");
-        return 0;
-    }
-    if (argc == 2 && strcmp(argv[1], "startup-master-off") == 0) {
-        assert(!modern_visual_improvements_enabled() && modern_media_movies_enabled());
-        check_movie(false);
-        puts("{\"startup_movie\":\"original\",\"master_off\":true,\"ui_initialized\":false}");
         return 0;
     }
     SDL_Surface* surface = SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_RGBA32);
     renderer = SDL_CreateSoftwareRenderer(surface);
-    assert(renderer && modern_media_enabled());
+    assert(renderer && modern_visual_improvements_enabled());
     refresh_media_portraits();
     check_media(false, false, false);
     assert(art_get(3) != NULL); // A non-media cache entry must survive toggles.
@@ -283,45 +277,21 @@ int main(int argc, char** argv)
     install("ok-icon.png", "ok-portrait.png", "ok-movie.bik");
     refresh_media_portraits(); // New synthetic file replaces the cached miss.
     check_media(false, true, true);
-    SDL_Texture* retained_portrait = hd_portrait(1)->texture;
-    assert(modern_media_set(false));
     refresh_media_art();
-    check_media(false, true, true);
-    assert(hd_portrait(1)->texture == retained_portrait);
-    assert(modern_media_portraits_set(false));
-    refresh_media_portraits();
-    check_media(false, false, true);
-    assert(modern_media_movies_set(false));
-    check_media(false, false, false);
-    Uint32 all_rows_off[SDL_arraysize(media_rgba)];
-    memcpy(all_rows_off, media_rgba, sizeof(all_rows_off));
-    assert(modern_media_set(true));
-    refresh_media_art();
-    check_media(true, false, false);
-    SDL_Texture* retained_icon = art_get(1)->texture;
-    assert(modern_media_portraits_set(true));
-    refresh_media_portraits();
-    check_media(true, true, false);
-    assert(art_get(1)->texture == retained_icon);
-    assert(modern_media_movies_set(true));
     check_media(true, true, true);
-    assert(art_get(1)->texture == retained_icon);
     assert(art_get(3)->texture == untouched);
 
-    // The master must select the very same asset/renderer fallbacks as all rows off.
+    /* The one switch selects the originals for every kind, and back. */
     assert(modern_visual_improvements_set(false));
     refresh_media_art();
     refresh_media_portraits();
-    assert(modern_media_enabled() && modern_media_portraits_enabled() && modern_media_movies_enabled());
     check_media(false, false, false);
-    assert(memcmp(all_rows_off, media_rgba, sizeof(all_rows_off)) == 0);
     assert(art_get(3)->texture == untouched);
     assert(modern_visual_improvements_set(true));
     refresh_media_art();
     refresh_media_portraits();
     check_media(true, true, true);
 
-    assert(modern_media_set(true));
     install("broken-icon.png", "broken-portrait.png", "broken-movie.bik");
     refresh_media_art();
     refresh_media_portraits();
@@ -333,14 +303,13 @@ int main(int argc, char** argv)
     assert(modern_media_movie_size(3840, 2160) && !modern_media_movie_size(4096, 4096));
     assert(!modern_media_movie_size(0, 100));
 
-    assert(modern_media_set(false));
-    assert(modern_media_movies_set(false));
+    assert(modern_visual_improvements_set(false));
     refresh_media_art();
     refresh_media_portraits();
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
     puts("{\"no_files\":\"original\",\"off\":\"original\",\"on\":\"replacement_where_available\","
          "\"off_again\":\"original\",\"broken\":\"original\",\"oversized\":\"original\","
-         "\"movie_backend\":\"test_double\",\"pixel_renderer\":\"SDL software\",\"master_off_rgba_identical\":true}");
+         "\"movie_backend\":\"test_double\",\"pixel_renderer\":\"SDL software\"}");
     return 0;
 }

@@ -290,6 +290,18 @@ static void pad_collect_focus(void)
     if(tutorial_choosing && screen!=pad_draw_context && gamepad.active && pad_focus_count==2)
         pad_focus_index=1;
     graphics_page_focus_pending = false;
+    if (pad_focus_index < 0 && screen == pad_draw_context && pad_graphics() && previous.action >= 0) {
+        /* A finished or running job can take its button away: stay near it. */
+        float best = FLT_MAX;
+        for (int i = 0; i < pad_focus_count; i++) {
+            SDL_FRect rect = pad_focus_nodes[i].rect;
+            float distance = 4 * fabsf(rect.y + rect.h / 2 - previous.rect.y - previous.rect.h / 2)
+                + fabsf(rect.x + rect.w / 2 - previous.rect.x - previous.rect.w / 2);
+            if (distance >= best) continue;
+            best = distance;
+            pad_focus_index = i;
+        }
+    }
     pad_draw_context=screen;
     if(pad_focus_index<0 && pad_focus_count)pad_focus_index=0;
 }
@@ -343,8 +355,13 @@ static void pad_move_focus(int dx,int dy)
     bool rows=pad_options() || pad_sheet() || native_menu() || journal
         || (panel>=5 && panel<=9) || intgame_mode_get()==INTGAME_MODE_QUANTITY;
     if(rows && pad_focus_index>=0) {
-        if (pad_graphics() && dx && (action == 458 || action == 425 || action == 459 || action == VISUAL_MASTER_ACTION || action == VISUAL_MAPS_ACTION || action == VISUAL_SLIDES_ACTION || action == VISUAL_WORLD_MAP_ACTION))
+        if (pad_graphics() && dx && action == GRAPHICS_HD_MOVIES_ACTION && dx > 0)
+            desired = GRAPHICS_HD_SIZE_ACTION;
+        else if (pad_graphics() && dx && action == GRAPHICS_HD_SIZE_ACTION && dx < 0)
+            desired = GRAPHICS_HD_MOVIES_ACTION;
+        else if (pad_graphics() && dx && (action == VISUAL_MASTER_ACTION || (action >= GRAPHICS_HD_ALL_ACTION && action <= GRAPHICS_HD_MAPS_ACTION)))
             return;
+        if (desired >= 0 && !pad_action_available(desired)) return;
         if (pad_options() && dx && (action == 471 || (!pad_graphics() && (action == 446 || action == 428)))) return;
         if(dy) {
             /* All rows have one vertical stop, independent of column widths.
