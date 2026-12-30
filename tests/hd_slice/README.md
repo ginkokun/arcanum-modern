@@ -233,10 +233,9 @@ Source trail at `3e22e4b` (paths under `source/`):
   [blit](../../source/first_party/tig/src/art.c#L2940-L2945) and
   [HD pairing](../../source/first_party/tig/src/hd_static.inc#L26-L30).
   The indexed path (`art.c:3122,3226–3228`) locks and applies the supplied palette.
-  [Legacy writes](../../source/first_party/tig/src/video.c#L602-L623) to the
-  tracked destination [latch rejection and invalidate all targets](../../source/first_party/tig/src/hd_target.c#L176-L208);
-  [publication](../../source/first_party/tig/src/hd_publish.inc#L153-L179)
-  uses the logical frame.
+  A raw write to the tracked destination (`hd_original_begin` and
+  `hd_original_end` in `hd_target.c`) doubles the original pixels that it
+  changed. All others stay HD, and the frame is still published in HD.
 
 **Real scene still unverified.** The [December 14 snapshot](https://github.com/ginkokun/arcanum-renaissance-research/blob/main/wiki/verification.md#evidence-snapshot-2026-12-14)
 counts 38/177 static and 46/112 actor overrides **without** a pack; with the pack
@@ -338,15 +337,15 @@ not real-art, Deck or measured installation evidence.
 light (`COLOR_CONST` or `COLOR_LERP`, plus `PALETTE_ORIGINAL`). It checks
 that the redraw stays HD for 601 published frames, that the lock and the unlock
 of the world surface reject nothing, that plain ground is HD at once after the
-light leaves, and that recovery over lit ground works after a raw write to the
-locked surface. Only published frames count: each must advance the publication serial by
+light leaves, and that recovery over lit ground works after a failed draw. Only published frames count: each must advance the publication serial by
 one. `effect_exact.inc` draws one synthetic tile at every kind of clip, flip and
 quadrant, and requires the texels that the stock blitter wrote, found by drawing
 over two backgrounds, as exact 2x2 blocks in the HD copy with every other pixel
 untouched. The same holds for objects and walls in local light and for a stippled draw. Without
 HD art, shadows, rings, transparency and scaled draws also depend on the pixel below: each of
 the four planes of the HD copy must equal one stock draw on that plane alone. A
-clip rectangle, an unfinished copy and a failed draw must still reject HD. In a scene with
+clip rectangle and an unfinished copy show the original art in that place, and a
+failed draw must still reject HD. In a scene with
 ground alone, each published HD frame equals the Classic frame byte for byte.
 This includes a mirrored tile without a light, which takes the same locked path.
 With HD art and `ARC_HD_AMBIENT=1`, `ambient_probe.inc` requires each HD pixel of

@@ -11,7 +11,8 @@ enum { LIT_PIXELS = (WIDTH * 2 + 2) * HEIGHT * 2 };
 static int lit_mode;
 static unsigned lit_rebuilds;
 static uint64_t lit_blit_rejects;
-static bool lit_watch, lit_unsupported, lit_ground_only;
+static unsigned lit_begins, lit_ends;
+static bool lit_failed, lit_ground_only;
 static TigRect lit_patch = { 0, 0, 2, 3 };
 
 static void lit_draw(GameDrawInfo* draw)
@@ -42,12 +43,12 @@ static void lit_draw(GameDrawInfo* draw)
             b.field_14 = corners;
             b.field_18 = &whole;
         }
-        /* A raw write to the locked surface: HD cannot follow it. */
-        if (lit_unsupported) CHECK(!tig_video_buffer_lock(&world) && !tig_video_buffer_unlock(&world));
+        if (lit_failed) hd_targets_reject(); /* as after a failed draw */
         uint64_t rejects = hd_targets_rejections();
-        legacy_watch = lit_watch;
+        unsigned begins = original_begins, ends = original_ends;
         CHECK(tig_art_blit(&b) == TIG_OK);
-        legacy_watch = false;
+        lit_begins += original_begins - begins;
+        lit_ends += original_ends - ends;
         lit_blit_rejects += hd_targets_rejections() - rejects;
     }
     if (!lit_ground_only) sprite(TIG_ART_TYPE_SCENERY << ART_ID_TYPE_SHIFT, 1, 0, 3, 4);
@@ -163,14 +164,10 @@ static void test_lit_ground(SDL_Surface* box)
         /* 4. Its first redraw. One tile is drawn: the real blit locks and unlocks
          * the world surface once each, and neither rejects HD. */
         rejects = hd_targets_rejections();
-        lit_blit_rejects = legacy_count = 0;
+        lit_blit_rejects = original_rejects = lit_begins = lit_ends = 0;
         gamelib_invalidate_rect(&lit_patch);
-        lit_watch = true;
         lit_present(box, HD_READY, hd[mode], true);
-        lit_watch = false;
-        CHECK(legacy_count == 2 && !lit_blit_rejects);
-        CHECK(!strcmp(legacy_calls[0].from, "tig_video_buffer_lock") && !legacy_calls[0].rejected);
-        CHECK(!strcmp(legacy_calls[1].from, "tig_video_buffer_unlock") && !legacy_calls[1].rejected);
+        CHECK(lit_begins == 1 && lit_ends == 1 && !lit_blit_rejects && !original_rejects);
 
         /* 5. HD holds while the lit ground is redrawn again and again. */
         unsigned before = lit_rebuilds;
@@ -186,13 +183,13 @@ static void test_lit_ground(SDL_Surface* box)
         lit_present(box, HD_READY, hd[GROUND_PLAIN], true);
         CHECK(hd_targets_rejections() == rejects);
 
-        /* 7. A raw write still falls back. Recovery then rebuilds over lit ground. */
+        /* 7. A failed draw still falls back. Recovery then rebuilds over lit ground. */
         lit_mode = mode;
-        lit_unsupported = true;
+        lit_failed = true;
         gamelib_invalidate_rect(&lit_patch);
         lit_publish();
         CHECK(published.reason == HD_REJECTED && !published.hd);
-        lit_unsupported = false;
+        lit_failed = false;
         gamelib_invalidate_rect(NULL);
         unsigned presents = 0;
         do {
@@ -207,7 +204,7 @@ static void test_lit_ground(SDL_Surface* box)
         unsigned total = 1 + 1 + 600 + 1 + 1 + presents;
         CHECK(published.serial == serial + total && world_counts.requested == total);
         CHECK(world_counts.count[HD_READY] == 604 && world_counts.count[HD_REJECTED] == total - 604);
-        fprintf(stderr, "PASS: lit ground %s: 601 of 601 redraws HD, 0 rejected at lock or unlock, 0 rebuilds; plain ground HD at once; HD back %u frames after a raw write\n",
+        fprintf(stderr, "PASS: lit ground %s: 601 of 601 redraws HD, 0 rejected at lock or unlock, 0 rebuilds; plain ground HD at once; HD back %u frames after a failed draw\n",
             name, presents);
         lit_mode = GROUND_PLAIN;
         tig_video_hd_request(false);

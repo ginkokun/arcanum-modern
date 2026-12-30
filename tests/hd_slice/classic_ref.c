@@ -198,24 +198,26 @@ void combat_dmg(CombatContext* c) { abort(); }
 void modern_combat_rejected(int64_t a,int64_t b,int r,int n) { abort(); }
 void combat_turn_based_next_subturn(void) { abort(); }
 #ifdef ARC_HD_SLICE
-/* Names the extracted engine function behind each legacy write and counts what
- * that one call rejected. The engine text itself is unchanged. */
-static struct {
-    const char* from;
-    uint64_t rejected;
-} legacy_calls[8];
-static unsigned legacy_count;
-static bool legacy_watch;
-static void legacy_call(const char* from, SDL_Surface* src, SDL_Surface* dst, const TigRect* rect)
+/* Counts the raw writes around the engine functions below, and the refusals
+ * that they caused. The engine text itself is unchanged. */
+static unsigned original_begins, original_ends;
+static uint64_t original_rejects;
+static void original_begin(SDL_Surface* src, SDL_Surface* dst, const SDL_Rect* rect)
 {
     uint64_t before = hd_targets_rejections();
-    hd_target_legacy(src, dst, rect);
-    if (!legacy_watch) return;
-    CHECK(legacy_count < SDL_arraysize(legacy_calls));
-    legacy_calls[legacy_count].from = from;
-    legacy_calls[legacy_count++].rejected = hd_targets_rejections() - before;
+    hd_original_begin(src, dst, rect);
+    ++original_begins;
+    original_rejects += hd_targets_rejections() - before;
 }
-#define hd_target_legacy(src, dst, rect) legacy_call(__func__, src, dst, rect)
+static void original_end(SDL_Surface* dst)
+{
+    uint64_t before = hd_targets_rejections();
+    hd_original_end(dst);
+    ++original_ends;
+    original_rejects += hd_targets_rejections() - before;
+}
+#define hd_original_begin original_begin
+#define hd_original_end original_end
 #endif
 static bool classic_pick_exclude(int64_t obj, int64_t viewer)
 {
@@ -226,7 +228,8 @@ static bool classic_pick_exclude(int64_t obj, int64_t viewer)
 
 #include "classic_steps.inc"
 #ifdef ARC_HD_SLICE
-#undef hd_target_legacy
+#undef hd_original_begin
+#undef hd_original_end
 #endif
 #undef SDL_RenderPresent
 #undef SDL_UpdateTexture

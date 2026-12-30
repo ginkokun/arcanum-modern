@@ -352,10 +352,10 @@ static int ambient_test(void)
     for (int pass = START; pass <= LAST; ++pass) {
         bool hd = pass > MARKED && pass < LAST;
         bool original = pass == RAW;
+        /* The actor then shows its original art; the rest of the frame stays HD. */
         bool invalidated = pass >= DAMAGED && pass <= UNKNOWN;
         bool late = pass == LATE || pass == BLEND;
         bool black = pass == PREFIX || late; /* a marker drawn in black light */
-        bool rejected = invalidated;
         int frame = pass == COOL || pass == WHITE;
         if (pass == PREFIX || pass == LAST) {
             tig_video_hd_request(hd);
@@ -409,13 +409,13 @@ static int ambient_test(void)
         CHECK(!tig_window_blit_art(win, &actor));
         tig_art_select_actor(0);
         CHECK(hashes == before && !hd_live_failed());
-        CHECK(hd_targets_rejected() == invalidated);
+        CHECK(!hd_targets_rejected());
         unsigned tint = original ? 0xffffff : outdoor;
         for (int k = 0; k < 2; ++k) {
             int x = k ? b.x : a.x;
             Uint32* row = (Uint32*)logical->pixels + 301 * (logical->pitch / 4);
             CHECK((row[x + 1] & 0xffffff) == (tig_color_mul(0x884422, tint) & 0xffffff));
-            if (hd && !invalidated) {
+            if (hd && !(k && invalidated)) {
                 const HdTarget* out = hd_target_get(logical);
                 CHECK(out && out->valid && !hd_targets_rejected());
                 unsigned got = out->pixels[602 * (out->pitch / 4) + 2 * x + 2] & 0xffffff;
@@ -430,9 +430,8 @@ static int ambient_test(void)
         tig_window_invalidate_rect(NULL);
         CHECK(!tig_window_display());
         HdPublication pub = tig_video_publication();
-        CHECK(pub.serial == (uint64_t)pass + 1 && pub.hd == (hd && !rejected));
-        CHECK(pub.reason == (!hd ? HD_CLASSIC : rejected ? HD_REJECTED
-                                                         : HD_READY));
+        CHECK(pub.serial == (uint64_t)pass + 1 && pub.hd == hd);
+        CHECK(pub.reason == (hd ? HD_READY : HD_CLASSIC));
         CHECK(store_frame && store_frame->w == 1600 && store_frame->h == 1200);
         SDL_Surface* pixels = SDL_ConvertSurface(store_frame, SDL_PIXELFORMAT_XRGB8888);
         CHECK(pixels);
@@ -443,7 +442,9 @@ static int ambient_test(void)
                     unsigned want = 0x204060;
                     for (int k = 0; k < 2; ++k) {
                         int u = x - (k ? 840 : 760), v = y - 600;
-                        if (u >= 0 && u < 6 && v >= 0 && v < 8) want = expect_sample(k, frame, u, v, tint);
+                        if (u < 0 || u >= 6 || v < 0 || v >= 8) continue;
+                        want = k && invalidated ? ((const Uint32*)logical->pixels)[(size_t)(y / 2) * (logical->pitch / 4) + x / 2] & 0xffffff
+                                                : expect_sample(k, frame, u, v, tint);
                     }
                     /* An override and a constant light are both a tint of the HD sprite. */
                     if (black && x >= 960 && x < 966 && y >= 600 && y < 608)

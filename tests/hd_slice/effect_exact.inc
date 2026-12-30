@@ -107,21 +107,33 @@ static unsigned effect_blend_check(TigArtBlitInfo* b)
     return changed;
 }
 
-/* An unsafe draw must keep today's fallback. */
-static void effect_refused(TigArtBlitInfo* b, bool valid, const SDL_Rect* clip)
+/* An unsafe draw leaves the original art, doubled, and nothing else changes.
+ * Over an unfinished HD copy the whole picture becomes the original. */
+static void effect_original(TigArtBlitInfo* b, bool valid, const SDL_Rect* clip)
 {
     static uint32_t classic[EFFECT_W * EFFECT_H];
     effect_classic(b, 0x445566, classic);
     effect_background(0x445566);
+    static uint32_t ground[EFFECT_W * EFFECT_H];
+    for (int y = 0; y < EFFECT_H; ++y)
+        memcpy(ground + y * EFFECT_W, effect_row(y), EFFECT_W * 4);
     const HdTarget* t = effect_seed();
+    for (int y = 0; y < t->h; ++y)
+        for (int x = 0; x < t->w; ++x)
+            *effect_hd(t, x, y) = 0xa5000000u + (uint32_t)(y * t->w + x);
     if (!valid)
         CHECK(hd_target_begin(effect_vb.surface, NULL)); /* unfinished write */
     CHECK(SDL_SetSurfaceClipRect(effect_vb.surface, clip));
     uint64_t rejects = hd_targets_rejections();
     CHECK(tig_art_blit(b) == TIG_OK && !hd_art_destination);
-    CHECK(hd_targets_rejected() && !t->valid && hd_targets_rejections() > rejects);
+    CHECK(!hd_targets_rejected() && t->valid && hd_targets_rejections() == rejects);
     for (int y = 0; y < EFFECT_H; ++y)
         CHECK(!memcmp(classic + y * EFFECT_W, effect_row(y), EFFECT_W * 4));
+    for (int y = 0; y < t->h; ++y)
+        for (int x = 0; x < t->w; ++x) {
+            int i = y / 2 * EFFECT_W + x / 2;
+            CHECK(*effect_hd(t, x, y) == (valid && classic[i] == ground[i] ? 0xa5000000u + (uint32_t)(y * t->w + x) : classic[i]));
+        }
 }
 
 static void test_effect_exact(void)
@@ -257,8 +269,8 @@ static void test_effect_exact(void)
 
     /* Outside the agreed scope. */
     const unsigned supported = b.flags;
-    effect_refused(&b, false, NULL);
-    effect_refused(&b, true, &(SDL_Rect) { 1, 1, EFFECT_W - 2, EFFECT_H - 2 });
+    effect_original(&b, false, NULL);
+    effect_original(&b, true, &(SDL_Rect) { 1, 1, EFFECT_W - 2, EFFECT_H - 2 });
     CHECK(SDL_SetSurfaceClipRect(effect_vb.surface, NULL));
     b.flags = supported;
 
@@ -378,7 +390,7 @@ static void test_effect_exact(void)
         "PASS: effect draws: %u single draws (%u outside) and 200 "
         "overlapping ones reach HD as exact 2x2 blocks; %u lit objects too; %u "
         "blended or scaled draws match the stock blitter on each HD plane; 2 "
-        "unsafe cases and a failed draw reject HD\n",
+        "unsafe cases show the original art, and a failed draw rejects HD\n",
         draws, empty, lit_draws, blend_draws);
     hd_target_release(effect_vb.surface);
     hd_targets_configure(0, 0);

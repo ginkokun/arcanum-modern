@@ -38,6 +38,27 @@ static void test_updates(SDL_Surface* front)
                 SDL_Rect to = { SDL_max(0, dx), SDL_max(0, dy), from.w, from.h };
                 CHECK(hd_ops_blit(world.surface, &from, world.surface, &to, 0));
                 r = (SDL_Rect) { 0, 0, WIDTH, HEIGHT };
+            } else if (PICK(4) == 0) {
+                /* Raw pixels: only the changed ones become the original. */
+                const HdTarget* t = hd_target_get(world.surface);
+                static uint32_t kept[H][W];
+                static bool changed[HEIGHT][WIDTH];
+                CHECK(t->valid && (size_t)t->pitch * t->h == sizeof(kept));
+                memcpy(kept, t->pixels, sizeof(kept));
+                memset(changed, 0, sizeof(changed));
+                hd_original_begin(NULL, world.surface, PICK(2) ? &r : NULL);
+                for (int y = r.y; y < r.y + r.h; ++y)
+                    for (int x = r.x; x < r.x + r.w; ++x) {
+                        uint32_t* p = (uint32_t*)((Uint8*)world.surface->pixels + y * world.surface->pitch) + x;
+                        uint32_t value = PICK(3) ? *p : (uint32_t)PICK(0x7fff);
+                        changed[y][x] = value != *p;
+                        *p = value;
+                    }
+                hd_original_end(world.surface);
+                CHECK(t->valid && !hd_targets_pending() && !hd_targets_rejections());
+                for (int y = 0; y < H; ++y)
+                    for (int x = 0; x < W; ++x)
+                        CHECK(t->pixels[y * W + x] == (changed[y / 2][x / 2] ? ((uint32_t*)((Uint8*)world.surface->pixels + y / 2 * world.surface->pitch))[x / 2] : kept[y][x]));
             } else {
                 const HdTarget* t = hd_target_begin(world.surface, &(TigRect) { r.x, r.y, r.w, r.h });
                 CHECK(t);
@@ -244,8 +265,8 @@ static void test_ops(SDL_Surface *front)
     }
     CHECK(!tig_video_buffer_destroy(text));
 
-    /* Stretched 3x2 at -3 can succeed with zero copied pixels. Never infer
-     * ordinary coverage or allow a later fill to repair this candidate. */
+    /* Stretched 3x2 at -3 can succeed with zero copied pixels: HD keeps its
+     * own. Never infer ordinary coverage. */
     TigVideoBuffer *small;
     CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo){.width=3,.height=2}, &small));
     op.src_video_buffer = small;
@@ -254,10 +275,13 @@ static void test_ops(SDL_Surface *front)
     uint32_t original[HEIGHT][WIDTH];
     for (int j = 0; j < HEIGHT; ++j)
         memcpy(original[j], (Uint8 *)world.surface->pixels + j*world.surface->pitch, sizeof(original[j]));
-    CHECK(!tig_video_buffer_blit(&op) && hd_targets_rejections() == 1 && !dst->valid);
+    static uint32_t kept[4 * HEIGHT * WIDTH];
+    CHECK((size_t)dst->pitch * dst->h == sizeof(kept));
+    memcpy(kept, dst->pixels, sizeof(kept));
+    CHECK(!tig_video_buffer_blit(&op) && !hd_targets_rejections() && dst->valid && !memcmp(kept, dst->pixels, sizeof(kept)));
     for (int j = 0; j < HEIGHT; ++j)
         CHECK(!memcmp(original[j], (Uint8 *)world.surface->pixels + j*world.surface->pitch, sizeof(original[j])));
-    CHECK(!tig_video_fill(NULL, 0x778899) && !dst->valid && *(uint32_t *)front->pixels == 0x778899);
+    CHECK(!tig_video_fill(NULL, 0x778899) && dst->valid && *(uint32_t*)front->pixels == 0x778899);
     CHECK(!tig_video_buffer_destroy(small));
     op.src_video_buffer = bridge;
     for (int fault = 0; fault < 4; ++fault) {
@@ -278,7 +302,11 @@ static void test_ops(SDL_Surface *front)
             }
             CHECK(!tig_video_buffer_blit(&op));
         }
-        CHECK(hd_targets_rejections() && !hd_target_get(front)->valid && !hd_target_get(world.surface)->valid);
+        const HdTarget* out = hd_target_get(world.surface);
+        CHECK(!hd_targets_rejections() && hd_target_get(front)->valid && out->valid);
+        for (int y = 0; y < out->h; ++y)
+            for (int x = 0; x < out->w; ++x)
+                CHECK(sample(out, x, y) == (((uint32_t*)((Uint8*)world.surface->pixels + y / 2 * world.surface->pitch))[x / 2] & 0xffffff));
     }
     CHECK(!tig_video_buffer_destroy(bridge) && !tig_video_buffer_destroy(scratch));
     fputs("PASS: ordered HD copies, clipped scratch reuse, source-over, self-scroll and fallback\n", stderr);

@@ -195,13 +195,11 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
             return false;
         }
     } else if (!hd_palette_tint(e, p, type, &tint)) {
-        /* Returning false alone can still copy cached Classic over prior HD. */
+        /* The caller then copies the original art, doubled, into the HD picture. */
         if (count) ++ambient_counts.palette;
 #ifdef ARC_BENCH_SCENARIO_LINUX
         if (eligible) bench_f1_count(F1_PALETTE);
 #endif
-        /* Ground lies below everything else, so its doubled original is safe. */
-        if (eligible && type != TIG_ART_TYPE_TILE && type != TIG_ART_TYPE_FACADE && hd_ambient_enabled()) hd_targets_reject();
         return false;
     }
     if (override)

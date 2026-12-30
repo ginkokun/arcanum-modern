@@ -6,7 +6,8 @@
 #define hd_write(src, dst, ok, overwrite) ((void)0)
 #define hd_target_release(s) ((void)0)
 #define hd_targets_window(on) ((void)0)
-#define hd_target_legacy(src, dst, rect) ((void)0)
+#define hd_original_begin(src, dst, rect) ((void)0)
+#define hd_original_end(dst) ((void)0)
 #else
 #include "tig/rect.h"
 
@@ -72,7 +73,15 @@ void hd_targets_reject(void);
 uint64_t hd_targets_rejections(void); /* diagnostic total since configuration */
 bool hd_targets_rejected(void); /* current candidate only */
 void hd_targets_classic_presented(void);
-void hd_target_legacy(SDL_Surface *src, SDL_Surface *dst, const TigRect *rect);
+/* Around a write that HD cannot repeat: raw pixel access or a scaled copy. The
+ * changed pixels show the original art, doubled; everything else stays HD.
+ * One unsupported draw used to turn the whole picture to Classic, and every
+ * retry then redrew the map. */
+void hd_original_begin(SDL_Surface* src, SDL_Surface* dst, const SDL_Rect* rect);
+void hd_original_end(SDL_Surface* dst);
+/* After such a write, when its old pixels were not kept: the region becomes
+ * the original. `valid` tells whether HD was complete before the write. */
+void hd_original_region(SDL_Surface* dst, const SDL_Rect* rect, bool valid);
 
 /* Begin only a participating physical write. On success acknowledge its saved
  * order; 'overwrite' means every sample in the returned clip was defined. */
