@@ -25,6 +25,9 @@ uint32_t hd_source_round(void);
 /* Only a live mode boundary retires old action pins for drawing. A set was read
  * once at the start of the process; a v1 store is read again every time. */
 bool hd_live_pack(bool enable, int axis);
+/* A resize drops the HD targets, not the art. A healthy set stays as it is for
+ * the next hd_live_pack(true) with the same axis; anything else is closed now. */
+void hd_live_hold(void);
 bool hd_live_failed(void);
 /* Once after a part was quarantined: what is on the screen may show it still. */
 bool hd_live_dropped(void);

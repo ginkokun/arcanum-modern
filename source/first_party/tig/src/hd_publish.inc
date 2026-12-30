@@ -8,6 +8,7 @@ static HdLayer world_ui, world_cursor;
 static bool watching, armed;
 static struct HdSwitch {
     bool desired, attempted, drawing, restore_after_resize;
+    bool held; /* a resize left the set open; choosing Classic must still close it */
     uint64_t queued, start, generation;
     size_t previous_bytes;
 } live;
@@ -50,7 +51,7 @@ void tig_video_hd_request(bool hd) {
     }
     live.desired = hd;
 }
-bool tig_video_hd_pending(void) { return live.desired != live.attempted; }
+bool tig_video_hd_pending(void) { return live.desired != live.attempted || (live.held && !live.desired); }
 
 bool tig_video_hd_resize_pending(void)
 {
@@ -65,11 +66,12 @@ void tig_video_hd_begin(void) {
     live.drawing = hd_transition = armed = true;
     hd_transition_peak = hd_targets_bytes();
     live.attempted = live.desired;
+    live.held = false;
     live.previous_bytes = hd_targets_bytes() + hd_live_bytes() + (physical ? (size_t)physical->w*physical->h*4 : 0);
     hd_targets_configure(0,0);
     SDL_PropertiesID props = SDL_GetRendererProperties(tig_video_state.renderer);
     int axis = SDL_clamp(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 16384), 0, 16384);
-    if (hd_live_pack(live.attempted, axis)) hd_targets_configure(64u*1024*1024,axis);
+    if (hd_live_pack(live.attempted, axis)) hd_targets_configure(hd_targets_budget(tig_video_state.surface), axis);
 }
 void tig_video_hd_redrawn(void) { live.drawing = false; hd_front_incomplete = true; }
 

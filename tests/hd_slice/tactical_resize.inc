@@ -109,9 +109,12 @@ static void test_tactical_resize(void)
     resized_frame(box, false, true, HD_READY);
     CHECK(!tig_video_hd_pending() && pack_changes == changes + 2);
 
-    /* Two 2x backings at this size cannot fit the unchanged 64 MiB pool. */
+    /* The pool follows the screen: two 2x backings of a large window fit. */
     fixture_tactical = true;
     resize_test_world(2048, 1200);
+    resized_frame(box, false, true, HD_READY);
+    /* Above HD_TARGETS_MAX the second one is refused and Classic is shown. */
+    resize_test_world(4096, 4096);
     resized_frame(box, false, true, HD_MEMORY);
     CHECK(tig_video_hd_desired() && !tig_video_hd_pending());
     resize_test_world(880, 600);

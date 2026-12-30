@@ -1560,7 +1560,7 @@ void tig_video_window_destroy(void)
     hd_release_texture();
     hd_world_end();
     published = (HdPublication){0};
-    if (live.attempted) hd_live_pack(false, 0);
+    hd_live_pack(false, 0); /* also what a resize held */
     live = (struct HdSwitch){0};
     recovery = (struct HdRecovery) { 0 };
     hd_transition = false;
@@ -1727,7 +1727,8 @@ int tig_video_resize_logical(int width, int height)
          * Further resizes before the next draw retain this one restore. */
         live.restore_after_resize = live.desired;
         hd_world_end();
-        hd_live_pack(false, 0);
+        hd_live_hold();
+        live.held = true;
         live.attempted = false; live.queued = SDL_GetTicksNS();
     }
     hd_front_incomplete = hd_failed_count != 0;

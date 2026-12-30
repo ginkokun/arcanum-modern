@@ -71,6 +71,24 @@ static void test_targets(void)
     fail_alloc = false;
     CHECK(!hd_targets_bytes() && !hd_target_begin(s, NULL)); /* suspended */
 
+    /* The pool follows the screen: four doubled full-screen pictures. */
+    const struct {
+        int w, h;
+        size_t bytes;
+    } screens[] = {
+        { 800, 600, HD_TARGETS_MIN },
+        { 1280, 800, HD_TARGETS_MIN },
+        { 1920, 1080, 4u * 3840 * 2160 * 4 },
+        { 2560, 1440, 4u * 5120 * 2880 * 4 },
+        { 3840, 2160, HD_TARGETS_MAX },
+        { 8192, 8192, HD_TARGETS_MAX },
+    };
+    for (size_t i = 0; i < SDL_arraysize(screens); ++i) {
+        SDL_Surface screen = { .w = screens[i].w, .h = screens[i].h };
+        CHECK(hd_targets_budget(&screen) == screens[i].bytes);
+    }
+    CHECK(hd_targets_budget(NULL) == HD_TARGETS_MIN);
+
     SDL_Surface *tiny[17];
     hd_targets_configure(4096, 4096);
     for (int i = 0; i < 17; ++i) {

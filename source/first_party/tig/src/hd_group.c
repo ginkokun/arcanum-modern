@@ -120,8 +120,21 @@ bool hd_live_dropped(void)
 size_t hd_live_bytes(void) { return cfg.used; }
 /* A town square with its walls, roofs and people takes about 80 MiB. */
 size_t hd_live_limit = 256 * MIB;
+static bool held; /* a healthy set waits, with its images, for the end of a resize */
+
+void hd_live_hold(void)
+{
+    if (cfg.store && !failed && !dropped)
+        held = true;
+    else
+        hd_live_pack(false, 0);
+}
+
 bool hd_live_pack(bool enable, int axis)
 {
+    bool keep = held && enable && !failed && !dropped && cfg.store && cfg.axis == SDL_clamp(axis, 0, 16384);
+    held = false;
+    if (keep) return true;
     ++epoch;
     failed = dropped = false;
     if (hd_groups_enabled()) hd_groups_configure(NULL,0,0,0,0);

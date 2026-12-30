@@ -20,6 +20,7 @@ bool hd_live_pack(bool enable, int axis)
     ++pack_changes;
     return enable && have_pack && axis >= 12;
 }
+void hd_live_hold(void) { ++pack_changes; }
 bool hd_live_failed(void) { return bad_group; }
 static bool withdrawn;
 bool hd_live_dropped(void)

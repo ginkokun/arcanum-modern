@@ -46,14 +46,26 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run.now["hashes"] == 0
     assert see(run, 1) == (READY, DETAIL[:1]) and (run.now["open"], run.now["hashes"]) == (1, 3)  # manifest, source, image
     assert see(run) == (READY, DETAIL) and (run.now["open"], run.now["hashes"]) == (3, 8)
-    # A toggle and a resize read sources and images again, but no index, manifest or folder.
-    for step in ("classic", "resize"):
-        run(step)
-        if step == "classic":
-            assert see(run) == ("classic 0", ORIGINAL)
-            run("hd")
+    # A toggle reads sources and images again, but no index, manifest or folder.
+    run("classic")
+    assert see(run) == ("classic 0", ORIGINAL)
+    run("hd")
+    assert see(run) == (READY, DETAIL)
+    assert (run.now["listings"], run.now["open"], run.now["hashes"]) == (1, 3, 8), run.now
+    # A resize, as each step of the zoom is, keeps the images and reads nothing.
+    for _ in range(2):
+        run("resize")
         assert see(run) == (READY, DETAIL)
-        assert (run.now["listings"], run.now["open"], run.now["hashes"]) == (1, 3, 8), (step, run.now)
+        assert (run.now["listings"], run.now["open"], run.now["hashes"]) == (1, 3, 0), run.now
+    # Classic chosen between a resize and the next frame still closes the set.
+    run("resize"), run("classic")
+    assert see(run) == ("classic 0", ORIGINAL)
+    run("resize"), run("hd")
+    assert see(run) == (READY, DETAIL) and run.now["hashes"] == 8
+    # HD chosen again after a resize does not need another reading either.
+    run("resize"), run("classic"), run("hd")
+    assert see(run) == (READY, DETAIL) and run.now["hashes"] == 0
+    run("resize")  # the end of the game with a held set leaves nothing behind
     assert run.end() == []
 
     # A part that arrives is used after the next map load, not after a toggle. Classic lists too.
