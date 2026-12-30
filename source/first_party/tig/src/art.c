@@ -661,12 +661,10 @@ void sub_5022D0(void)
 /* Draws that show the complete HD sprite. Light near an object arrives as an
  * override palette, so a lit sprite needs its group like any other: without it
  * a new action would be painted under the pin of the previous one. */
-static bool art_draws_hd(const TigArtBlitInfo* b)
+static bool art_draws_actor(const TigArtBlitInfo* b)
 {
     unsigned plain = TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL;
     if (hd_ambient_enabled()) plain |= TIG_ART_BLT_PALETTE_OVERRIDE;
-    /* Ground near a light is blended with it; hd_effect_art lights the HD tile. */
-    if (tig_art_type(b->art_id) == TIG_ART_TYPE_TILE) plain |= TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_BLEND_COLOR_LERP;
     return !(b->flags & ~plain);
 }
 
@@ -678,10 +676,8 @@ void tig_art_prepare_static(const TigArtBlitInfo *b)
 #ifdef ARC_HD_SLICE
     art_palette_cache_write();
 #endif
-    if (!hd_static_enabled() || !hd_static_family(tig_art_type(b->art_id))
-        || !art_draws_hd(b)) return;
-    int i = sub_51AA90(b->art_id);
-    if (i >= 0 && tig_art_cache_entries[i].hdr.num_frames == 1)
+    if (!hd_static_enabled() || !hd_static_art(b->art_id) || !hd_static_draws(b)) return;
+    if (sub_51AA90(b->art_id) >= 0)
         hd_static_hold(tig_art_hd_begin(b->art_id, tig_art_id_palette_get(b->art_id)));
 }
 
@@ -2726,7 +2722,7 @@ int tig_art_eye_candy_id_create(unsigned int num, unsigned int frame, int rotati
         return TIG_ERR_INVALID_PARAM;
     }
 
-    *art_id = (TIG_ART_TYPE_EYE_CANDY << ART_ID_TYPE_SHIFT)
+    *art_id = ((tig_art_id_t)TIG_ART_TYPE_EYE_CANDY << ART_ID_TYPE_SHIFT)
         | ((num & (ART_ID_MAX_NUM - 1)) << ART_ID_NUM_SHIFT)
         | ((frame & (EYE_CANDY_ID_MAX_FRAME - 1)) << EYE_CANDY_ID_FRAME_SHIFT)
         | ((rotation & (MAX_ROTATIONS - 1)) << EYE_CANDY_ID_ROTATION_SHIFT)
@@ -5931,7 +5927,7 @@ void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo *b)
     int type = tig_art_type(b->art_id);
     if (type != TIG_ART_TYPE_CRITTER && type != TIG_ART_TYPE_MONSTER && type != TIG_ART_TYPE_UNIQUE_NPC) return;
     int p = tig_art_id_palette_get(b->art_id);
-    if (!art_draws_hd(b)) return; /* transient blends must not evict an active sequence */
+    if (!art_draws_actor(b)) return; /* transient blends must not evict an active sequence */
     int i;
     HdSource* source = art_hd_prepare(b->art_id, &p, &i, owner);
     const TigArtCacheEntry* entry = i >= 0 ? &tig_art_cache_entries[i] : NULL;

@@ -245,6 +245,9 @@ void roof_draw(GameDrawInfo* draw_info)
 
     loc_rect = *draw_info->loc_rect;
 
+#ifdef ARC_HD_SLICE
+    tig_art_hd_static_begin();
+#endif
     for (y = loc_rect.y1; y <= loc_rect.y2; y += 4) {
         for (x = loc_rect.x1; x <= loc_rect.x2; x += 4) {
             aid = roof_art_id_get(LOCATION_MAKE(x, y));
@@ -363,6 +366,9 @@ void roof_draw(GameDrawInfo* draw_info)
 
                             art_blit_info.flags |= TIG_ART_BLT_SCRATCH_VALID;
                             art_blit_info.scratch_video_buffer = gamelib_scratch_video_buffer;
+#ifdef ARC_HD_SLICE
+                            tig_art_prepare_static(&art_blit_info);
+#endif
                             tig_window_blit_art(roof_iso_window_handle, &art_blit_info);
                         }
                         node = node->next;
@@ -371,6 +377,9 @@ void roof_draw(GameDrawInfo* draw_info)
             }
         }
     }
+#ifdef ARC_HD_SLICE
+    tig_art_hd_static_end();
+#endif
 }
 
 // 0x4395A0

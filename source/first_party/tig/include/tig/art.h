@@ -430,7 +430,7 @@ void tig_art_register_outdoor(TigArtBlitPaletteAdjustCallback callback);
 TigArtBlitPaletteAdjustCallback sub_5022C0(void);
 void sub_5022D0(void);
 #ifdef ARC_HD_SLICE
-/* A real draw batch keeps verified queued scenery resident until dispatch ends. */
+/* A real draw batch keeps verified queued HD art resident until dispatch ends. */
 void tig_art_hd_static_begin(void);
 void tig_art_hd_static_end(void);
 void tig_art_prepare_static(const TigArtBlitInfo* draw);

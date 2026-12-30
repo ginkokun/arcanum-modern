@@ -59,7 +59,8 @@ With `-DARC_HD_SLICE=ON`, the Classic oracle also exercises the optional main-th
 ## Ordinary scenery (#13)
 
 Linux HD builds: set `ARC_HD_STATIC=1` before selecting HD with an active `ARC_HD_STORE`.
-Only single-frame scenery with a verified effective palette, unscaled ordinary draw and optional horizontal flip qualifies.
+Ground, walls, portals, scenery, items on the ground, containers, roofs, facades and eye candy qualify, with any number of frames, a verified effective palette and an unscaled draw. An item in the inventory does not.
+With `ARC_HD_AMBIENT=1` a draw may also be lit by one colour, by corners or by columns, stippled (a see-through wall, a fading roof), or added to the picture below. Its light and its checkerboard are those of the stock blitter; `ambient.py` checks each mode on each kind of art.
 Queue preflight verifies the group before dispatch. Unsupported raw operations retain the whole-frame fallback.
 Run `group.py` and `classic_ref.py` with their respective probes. The diagonal join is synthetic; a tile takes the static group path.
 No hardware, private pack or visual sign-off is implied.
@@ -80,8 +81,8 @@ for that sequence. Verified neighbors retain their HD pixels and draw order.
 The same ART+palette is logged at most once per pack generation, including
 after ART cache eviction; diagnostics are bounded independently of rendering.
 A pack/manifest failure, changed source, or a mismatch between a verified pin
-and paint still prevents HD publication. The 128 MiB live group cap and 64
-actor pin slots are unchanged; nothing is persisted. The second stage evicts only
+and paint still prevents HD publication. The 256 MiB live group cap and 64
+actor pin slots do not grow; nothing is persisted. The second stage evicts only
 the oldest complete groups with no actor pin or other live reference, and only
 when their space can satisfy the requested group. Under pressure the selected
 PNGs must pass the existing capped decoder before any eviction; validation
@@ -108,8 +109,8 @@ one-sequence resident budget and a source that changes under a pin before a
 staging-budget refusal. Actor frames cover slot release, a real Classic
 placeholder between frames of the same action, action boundaries,
 owner reuse and saturation/reset. The real live-budget fixture visits ten
-16 MiB decoded groups across ten software presents under the standard 128 MiB
-limit. It checks LRU order, adjacent replacements, live actor and external pins,
+16 MiB decoded groups across ten software presents under a 128 MiB
+limit (the game uses 256 MiB). It checks LRU order, adjacent replacements, live actor and external pins,
 original-only owner stability after a pin slot frees, and Classic fallback when
 a pinned source changes. Mixed queued tests cover corrupt and disappearing
 images, an insufficient reclaimable total, and later admission of a different
@@ -342,14 +343,14 @@ locked surface. Only published frames count: each must advance the publication s
 one. `effect_exact.inc` draws one synthetic tile at every kind of clip, flip and
 quadrant, and requires the texels that the stock blitter wrote, found by drawing
 over two backgrounds, as exact 2x2 blocks in the HD copy with every other pixel
-untouched. The same holds for objects and walls in local light. Shadows, rings,
-transparency, stipple and scaled draws also depend on the pixel below: each of
+untouched. The same holds for objects and walls in local light and for a stippled draw. Without
+HD art, shadows, rings, transparency and scaled draws also depend on the pixel below: each of
 the four planes of the HD copy must equal one stock draw on that plane alone. A
 clip rectangle, an unfinished copy and a failed draw must still reject HD. In a scene with
 ground alone, each published HD frame equals the Classic frame byte for byte.
 This includes a mirrored tile without a light, which takes the same locked path.
 With HD art and `ARC_HD_AMBIENT=1`, `ambient_probe.inc` requires each HD pixel of
-a lit tile to be the HD sample times the light of its original texel. The light
-is what the stock blitter draws for an all-white tile. Without HD art, or over an
-adjusted palette, the original tile is doubled.
+lit art to be the HD sample times the light of its original texel. The light
+is what the stock blitter draws for all-white art. An
+adjusted palette tints the sample first. Without HD art the original is doubled.
 The fixtures are synthetic and do not measure speed or show how the game looks.

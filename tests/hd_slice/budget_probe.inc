@@ -1,4 +1,4 @@
-/* Large generated payloads exercise the actual live 128 MiB cache. */
+/* Large generated payloads exercise the live cache with a 128 MiB limit. */
 static tig_art_id_t budget_art_id(unsigned number)
 {
     tig_art_id_t id;

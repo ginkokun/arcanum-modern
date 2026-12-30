@@ -6,7 +6,7 @@ static bool test_outdoor(tig_art_id_t id, TigPaletteModifyInfo* m)
     m->flags = TIG_PALETTE_MODIFY_TINT;
     m->tint_color = outdoor;
     int type = tig_art_type(id);
-    return type == TIG_ART_TYPE_CRITTER || type == TIG_ART_TYPE_SCENERY || type == TIG_ART_TYPE_TILE;
+    return type != TIG_ART_TYPE_INTERFACE && type != TIG_ART_TYPE_MISC;
 }
 
 static unsigned expect_sample(int actor, int frame, int x, int y, unsigned tint)
@@ -119,6 +119,42 @@ static void ambient_mixed_cache(tig_window_handle_t win, TigVideoBuffer* vb)
     SDL_DestroySurface(baseline);
 }
 
+/* The sample through a tinted palette and then a light, in that order. */
+static unsigned lit_twice(int frame, int x, int y, unsigned tint, unsigned light)
+{
+    unsigned channels[] = { 211 - (frame >= 0) * 63, 23 + x * 31, 255 - SDL_max(frame, 0) * 54 };
+    unsigned alpha = (unsigned[]) { 0, 128, 255 }[y % 3], rgb = 0;
+    for (int c = 0; c < 3; ++c) {
+        int shift = 16 - 8 * c;
+        unsigned lit = channels[c] * ((tint >> shift) & 255) / 255 * ((light >> shift) & 255) / 255;
+        rgb = (rgb << 8) | ((alpha * lit + (255 - alpha) * ((0x204060 >> shift) & 255) + 127) / 255);
+    }
+    return rgb;
+}
+
+/* The brightest tint that gives the original art this colour: what a changed
+ * palette stands for. */
+static unsigned tint_of(unsigned lit)
+{
+    unsigned tint = 0;
+    for (int shift = 0; shift < 24; shift += 8)
+        for (unsigned c = 0; c < 256; ++c)
+            if (((tig_color_mul(0x884422, c << shift) ^ lit) >> shift & 255) == 0) tint = (tint & ~(0xffu << shift)) | c << shift;
+    return tint;
+}
+
+static unsigned lit_added(int frame, int x, int y, unsigned light)
+{
+    unsigned channels[] = { 211 - (frame >= 0) * 63, 23 + x * 31, 255 - SDL_max(frame, 0) * 54 };
+    unsigned alpha = (unsigned[]) { 0, 128, 255 }[y % 3], rgb = 0;
+    for (int c = 0; c < 3; ++c) {
+        int shift = 16 - 8 * c;
+        unsigned lit = channels[c] * ((light >> shift) & 255) / 255;
+        rgb = (rgb << 8) | SDL_min(255, ((0x204060 >> shift) & 255) + (lit * alpha + 127) / 255);
+    }
+    return rgb;
+}
+
 /* Ground as tile_draw_iso draws it: plain, mirrored, in one light and between
  * four lights, whole and clipped. The HD tile takes the tint or the light of its
  * original texel, and Classic gets the stock result. */
@@ -127,7 +163,13 @@ static void ambient_ground(TigVideoBuffer* vb)
     enum { PLAIN,
         CONST,
         LERP,
-        ADJUSTED, /* a light over an already tinted palette: the original tile */
+        ADJUSTED, /* a light over an already tinted palette */
+        STIPPLE_ART,
+        STIPPLE_SCREEN, /* a see-through wall, lit by columns */
+        COLUMNS,
+        CORNERS_ONLY, /* four corners win over a stipple */
+        ADD,
+        ADD_CHANGED, /* added with a palette of its own */
         KINDS };
     CHECK(SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "ARC_HD_AMBIENT", "1", true));
     tig_video_hd_request(true);
@@ -139,26 +181,65 @@ static void ambient_ground(TigVideoBuffer* vb)
     SDL_Surface* s = hd_art_surface(vb);
     TigVideoBuffer *light, *stock;
     CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo) { .width = 3, .height = 4 }, &light));
-    CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo) { .width = 3, .height = 4 }, &stock));
+    CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo) { .width = 4, .height = 4 }, &stock));
     TigPalette white;
     memset(&white, 0xff, sizeof(white));
+    TigPalette changed;
+    for (int i = 0; i < 256; ++i)
+        changed.colors[i] = tig_color_mul(0x884422, 0x80c0ff);
+    const unsigned change = tint_of(changed.colors[2]);
     tig_color_t corners[] = { 0xffffff, 0x806040, 0x204060, 0xc0a0ff };
     TigRect whole = { 0, 0, 3, 4 };
     const tig_art_id_t tile = 0, turned = 0xc1; /* flippable on both sides, and flipped */
+    tig_art_id_t shadowed;
+    CHECK(!tig_art_eye_candy_id_create(0, 1, 0, 0, 0, 0, 0, &shadowed) && tig_art_id_frame_get(shadowed) == 1);
+    tig_art_id_t scenery;
+    CHECK(!tig_art_scenery_id_create(0, 0, 0, 0, 0, &scenery));
+    /* An odd rotation without the mirror flag that belongs to it. */
+    const tig_art_id_t oblique = tig_art_id_rotation_set((tig_art_id_t)TIG_ART_TYPE_PORTAL << 28, 3) & ~1u;
+    CHECK(tig_art_id_rotation_get(oblique) == 3 && !tig_art_id_flags_get(oblique));
+    const struct {
+        tig_art_id_t id;
+        bool mirrored;
+        int frame; /* of the two-frame art, or -1 */
+        bool turns; /* only the plain draw is mirrored */
+    } arts[] = {
+        { tile, false, -1 },
+        { scenery, false, -1 },
+        { oblique, false, -1, true },
+        { turned, true, -1 },
+        { (tig_art_id_t)TIG_ART_TYPE_WALL << 28, false, -1 },
+        { ((tig_art_id_t)TIG_ART_TYPE_WALL << 28) | 1, true, -1 },
+        { ((tig_art_id_t)TIG_ART_TYPE_PORTAL << 28) | 1, true, -1 },
+        { (tig_art_id_t)TIG_ART_TYPE_ITEM << 28, false, -1 },
+        { (tig_art_id_t)TIG_ART_TYPE_CONTAINER << 28, false, -1 },
+        { (tig_art_id_t)TIG_ART_TYPE_FACADE << 28, false, -1 },
+        { ((tig_art_id_t)TIG_ART_TYPE_ROOF << 28) | 1, true, 0 },
+        { shadowed, false, 1 },
+    };
     CHECK(tig_art_type(tile) == TIG_ART_TYPE_TILE && tig_art_type(turned) == TIG_ART_TYPE_TILE);
     CHECK(tig_art_tile_id_flippable_get(turned) && tig_art_id_flags_get(turned) == 1);
+    const unsigned flags[KINDS] = {
+        [CONST] = TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_PALETTE_ORIGINAL,
+        [LERP] = TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL,
+        [ADJUSTED] = TIG_ART_BLT_BLEND_COLOR_CONST,
+        [STIPPLE_ART] = TIG_ART_BLT_BLEND_ALPHA_STIPPLE_S,
+        [STIPPLE_SCREEN] = TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D | TIG_ART_BLT_BLEND_COLOR_ARRAY | TIG_ART_BLT_PALETTE_ORIGINAL,
+        [COLUMNS] = TIG_ART_BLT_BLEND_COLOR_ARRAY | TIG_ART_BLT_PALETTE_ORIGINAL,
+        [CORNERS_ONLY] = TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D,
+        [ADD] = TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_PALETTE_ORIGINAL,
+        [ADD_CHANGED] = TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_PALETTE_OVERRIDE,
+    };
     unsigned varied = 0;
-    for (int n = 0; n < KINDS * 4; ++n) {
-        const int kind = n / 4;
-        const bool mirrored = n & 1, clipped = n & 2;
+    for (int n = 0; n < KINDS * 2 * (int)SDL_arraysize(arts); ++n) {
+        const int kind = n / 2 % KINDS, frame = arts[n / 2 / KINDS].frame;
+        const bool mirrored = arts[n / 2 / KINDS].mirrored || (arts[n / 2 / KINDS].turns && kind == PLAIN), clipped = n & 1;
         TigRect src = clipped ? (TigRect) { 1, 1, 2, 2 } : whole;
-        TigRect dst = { 380 + src.x, 300 + src.y, src.width, src.height };
+        TigRect dst = { 381 + src.x, 300 + src.y, src.width, src.height };
         TigArtBlitInfo b = {
-            .art_id = mirrored ? turned : tile,
-            .flags = kind == PLAIN ? 0
-                : kind == CONST    ? TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_PALETTE_ORIGINAL
-                : kind == LERP     ? TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL
-                                   : TIG_ART_BLT_BLEND_COLOR_CONST,
+            .art_id = arts[n / 2 / KINDS].id,
+            .flags = flags[kind],
+            .palette = &changed,
             .color = 0x6080a0,
             .field_14 = corners,
             .field_18 = &whole,
@@ -170,11 +251,13 @@ static void ambient_ground(TigVideoBuffer* vb)
         CHECK(!tig_video_buffer_fill(vb, NULL, 0x204060));
         /* References in buffers that HD does not follow. */
         TigArtBlitInfo ref = b;
-        ref.dst_rect = &src;
+        TigRect beside = { src.x + 1, src.y, src.width, src.height }; /* the same half of the checkerboard as at 381, 300 */
+        ref.dst_rect = &beside;
         ref.dst_video_buffer = stock;
         CHECK(!tig_video_buffer_fill(stock, NULL, 0x204060) && !tig_art_blit(&ref));
+        ref.dst_rect = &src;
         ref.dst_video_buffer = light;
-        ref.flags = (b.flags & ~TIG_ART_BLT_PALETTE_ORIGINAL) | TIG_ART_BLT_PALETTE_OVERRIDE;
+        ref.flags = (b.flags & TIG_ART_BLT_BLEND_COLOR_ANY) | TIG_ART_BLT_PALETTE_OVERRIDE;
         ref.palette = &white;
         CHECK(!tig_video_buffer_fill(light, NULL, 0) && !tig_art_blit(&ref));
 
@@ -189,16 +272,28 @@ static void ambient_ground(TigVideoBuffer* vb)
             for (int x = -2; x < 8; ++x) {
                 const int cx = x >> 1, cy = y >> 1;
                 const bool inside = cx >= src.x && cx < src.x + src.width && cy >= src.y && cy < src.y + src.height;
-                const uint32_t one = ((uint32_t*)s->pixels)[(300 + cy) * (s->pitch / 4) + 380 + cx] & 0xffffff;
+                const uint32_t one = ((uint32_t*)s->pixels)[(300 + cy) * (s->pitch / 4) + 381 + cx] & 0xffffff;
                 unsigned want = 0x204060, was = 0x204060;
                 if (inside) {
                     const unsigned color = lit[cy * (hd_art_surface(light)->pitch / 4) + cx] & 0xffffff;
-                    was = classic[cy * (hd_art_surface(stock)->pitch / 4) + cx] & 0xffffff;
-                    if (kind == CONST) CHECK(color == 0x6080a0);
-                    if (kind == LERP) varied |= color ^ corners[0];
-                    want = kind == ADJUSTED ? was : expect_sample(0, 0, mirrored ? 5 - x : x, y, kind == PLAIN ? outdoor : color);
+                    was = classic[cy * (hd_art_surface(stock)->pitch / 4) + cx + 1] & 0xffffff;
+                    if (kind == LERP || kind == COLUMNS) varied |= color ^ corners[0];
+                    const int u = mirrored ? 5 - x : x;
+                    /* The two-frame art has no pixel in its first column of the first row. */
+                    const bool hole = frame >= 0 && u < 2 && y < 2;
+                    if (!hole && kind == CONST) CHECK(color == 0x6080a0);
+                    const bool palette = kind == PLAIN || kind == STIPPLE_ART;
+                    const unsigned tint = palette ? outdoor : color;
+                    want = expect_sample(frame >= 0, SDL_max(frame, 0), u, y, tint);
+                    if (kind == ADJUSTED && !hole) want = lit_twice(frame, u, y, outdoor, color);
+                    if (kind == ADD && !hole) want = lit_added(frame, u, y, color);
+                    if (kind == ADD_CHANGED && !hole) want = lit_added(frame, u, y, change);
+                    if (kind == STIPPLE_ART && !((cx ^ cy) & 1)) want = 0x204060;
+                    if (kind == STIPPLE_SCREEN && !(((381 + cx) ^ (300 + cy)) & 1)) want = 0x204060;
+                    /* HD leaves alone what the stock blitter leaves alone. */
+                    CHECK(was != 0x204060 || want == 0x204060);
                 }
-                const unsigned got = out->pixels[(600 + y) * (out->pitch / 4) + 760 + x] & 0xffffff;
+                const unsigned got = out->pixels[(600 + y) * (out->pitch / 4) + 762 + x] & 0xffffff;
                 if (got != want || one != was) fprintf(stderr, "ground n=%d x=%d y=%d got=%x want=%x classic=%x was=%x\n", n, x, y, got, want, one, was);
                 CHECK(got == want && one == was);
             }
@@ -350,9 +445,9 @@ static int ambient_test(void)
                         int u = x - (k ? 840 : 760), v = y - 600;
                         if (u >= 0 && u < 6 && v >= 0 && v < 8) want = expect_sample(k, frame, u, v, tint);
                     }
-                    /* An override is a tint of the HD sprite; a blend draws the original. */
+                    /* An override and a constant light are both a tint of the HD sprite. */
                     if (black && x >= 960 && x < 966 && y >= 600 && y < 608)
-                        want = pass == BLEND ? 0 : expect_sample(0, 0, x - 960, y - 600, darkest);
+                        want = expect_sample(0, 0, x - 960, y - 600, pass == BLEND ? 0 : darkest);
                     CHECK((row[x] & 0xffffff) == want);
                 } else if (pass > MARKED) {
                     const Uint32* ref = (Uint32*)reference->pixels + y * (reference->pitch / 4);
