@@ -8,7 +8,7 @@ import sys
 root = Path(__file__).resolve().parents[2] / "source/src"
 blocks = []
 for path, entries in {
-    "ui/modern_ui.c": ("rgba_texture", "art_evict", "art_png_room", "art_can_use_inventory_png", "art_inventory_png", "equipment_cover_pixel", "art_get", "hd_portrait",
+    "ui/modern_ui.c": ("rgba_texture", "art_evict", "art_png_room", "art_can_use_png", "art_png_pixels", "equipment_cover_pixel", "art_get", "hd_portrait",
                        "refresh_media_art", "refresh_media_portraits", "draw_portrait"),
     "game/gmovie.c": ("gmovie_play_path",),
 }.items():
@@ -20,6 +20,7 @@ for path, entries in {
             raise ValueError(f"{path}: missing definition {entry}")
         blocks.append(definition[0])
 ui = (root / "ui/modern_ui.c").read_text()
+assert ui.count("#define ART_PNG_BUDGET ((size_t)64 * 1024 * 1024)\n") == 1
 assert ui.count('", "Improved graphics")') == 1
 for label in ("Character portraits", "Item icons", "Videos", "Story slides", "Detailed local maps"):
     assert f'", "{label}")' not in ui
@@ -36,5 +37,5 @@ applied = re.search(r"^static void switch_improved_graphics\(void\)\n\{.*?^\}", 
 assert applied.index("return;") < applied.index("refresh_media_art();") # nothing changes when the choice was not saved
 for refresher in ("refresh_media_art();", "refresh_media_portraits();", "world_map_clear();"):
     assert refresher in applied
-Path(sys.argv[1]).write_text("\n\n".join(blocks) + "\n")
+Path(sys.argv[1]).write_text("#define ART_PNG_BUDGET ((size_t)16 * 1024 * 1024)\n" + "\n\n".join(blocks) + "\n")
 Path(sys.argv[2]).write_text(blocks[-1] + "\n")

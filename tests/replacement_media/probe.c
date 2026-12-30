@@ -18,7 +18,8 @@ enum {
     TIG_OK = 0,
     TIG_ART_TYPE_ITEM = 1,
     TIG_ART_TYPE_INTERFACE = 5,
-    TIG_ART_ITEM_DISPOSITION_INVENTORY = 2,
+    TIG_ART_ITEM_DISPOSITION_GROUND = 0,
+    TIG_ART_ITEM_DISPOSITION_PAPERDOLL = 2,
     TIG_MAX_PATH = 260,
     GAME_MOVIE_FADE_IN = 1,
     GAME_MOVIE_FADE_OUT = 2,
@@ -84,9 +85,18 @@ static Uint32 last_rgba, media_rgba[4];
 static int movie_original, movie_replacement, sound_locks, movie_prepare_calls;
 static char movie_prepared_path[TIG_MAX_PATH];
 
+/* Two frames of one interface picture, and a clock strip by its number. */
+enum { ITEM_ON_GROUND = 4,
+    INTERFACE_PANEL = 100,
+    INTERFACE_PANEL_NEXT = 101,
+    INTERFACE_CLOCK = 207 };
+
 static int name_resolve_path(tig_art_id_t id, char* path, size_t size)
 {
-    SDL_snprintf(path, size, "art\\item\\%s.art", id == 1 ? "ICON" : "missing");
+    if (id >= INTERFACE_PANEL)
+        SDL_snprintf(path, size, "art\\interface\\%s.art", id == INTERFACE_CLOCK ? "Clock" : "Panel");
+    else
+        SDL_snprintf(path, size, "art\\item\\%s.art", id == 1 ? "ICON" : "missing");
     return TIG_OK;
 }
 static void portrait_path(int id, char* path, size_t size, int width)
@@ -94,17 +104,20 @@ static void portrait_path(int id, char* path, size_t size, int width)
     assert(width == 64 || width == 128);
     SDL_snprintf(path, size, "art\\portrait\\%s.bmp", id == 1 ? "face" : "missing");
 }
-static int tig_art_type(tig_art_id_t id) { return id == 3 ? 0 : TIG_ART_TYPE_ITEM; }
+static int tig_art_type(tig_art_id_t id)
+{
+    if (id >= INTERFACE_PANEL)
+        return TIG_ART_TYPE_INTERFACE;
+    return id == 3 ? 0 : TIG_ART_TYPE_ITEM;
+}
 static int tig_art_num_get(tig_art_id_t id) { return id; }
 static int tig_art_item_id_disposition_get(tig_art_id_t id)
 {
-    (void)id;
-    return TIG_ART_ITEM_DISPOSITION_INVENTORY;
+    return id == ITEM_ON_GROUND ? TIG_ART_ITEM_DISPOSITION_GROUND : TIG_ART_ITEM_DISPOSITION_PAPERDOLL;
 }
 static int tig_art_id_frame_get(tig_art_id_t id)
 {
-    (void)id;
-    return 0;
+    return id == INTERFACE_PANEL_NEXT;
 }
 static int tig_art_id_rotation_get(tig_art_id_t id)
 {
@@ -257,6 +270,18 @@ static void check_media(bool icons, bool portraits, bool movies)
     check_movie(movies);
 }
 
+/* Interface pictures: only the frame that has a file is replaced. */
+static void check_interface(bool on)
+{
+    /* The clock strips and the equipment slot covers keep the original. */
+    for (int id = INTERFACE_PANEL; id < 300; id++)
+        assert(art_can_use_png(id) == !((id >= 207 && id <= 216) || (id >= 241 && id <= 249)));
+    assert(art_can_use_png(1) && !art_can_use_png(ITEM_ON_GROUND));
+    assert(texture_red(art_get(INTERFACE_PANEL)->texture) == 0xA3);
+    assert(texture_red(art_get(INTERFACE_PANEL_NEXT)->texture) == (on ? 0x66 : 0xA3));
+    assert(texture_red(art_get(INTERFACE_CLOCK)->texture) == 0xA3);
+}
+
 static void install(const char* icon, const char* portrait, const char* movie)
 {
     assert(SDL_RenamePath(icon, "modern-ui/hd-icons/icon.p2.png"));
@@ -278,6 +303,7 @@ int main(int argc, char** argv)
     assert(renderer && modern_visual_improvements_enabled());
     refresh_media_portraits();
     check_media(false, false, false);
+    check_interface(true);
     assert(art_get(3) != NULL); // A non-media cache entry must survive toggles.
     SDL_Texture* untouched = art_get(3)->texture;
 
@@ -293,11 +319,13 @@ int main(int argc, char** argv)
     refresh_media_art();
     refresh_media_portraits();
     check_media(false, false, false);
+    check_interface(false);
     assert(art_get(3)->texture == untouched);
     assert(modern_visual_improvements_set(true));
     refresh_media_art();
     refresh_media_portraits();
     check_media(true, true, true);
+    check_interface(true);
 
     install("broken-icon.png", "broken-portrait.png", "broken-movie.bik");
     refresh_media_art();

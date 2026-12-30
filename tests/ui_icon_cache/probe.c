@@ -19,10 +19,11 @@ enum { TIG_OK = 0,
     TIG_ERR_GENERIC = 1 };
 enum { TIG_ART_TYPE_INTERFACE = 1,
     TIG_ART_TYPE_ITEM = 2 };
-enum { TIG_ART_ITEM_DISPOSITION_INVENTORY = 1 };
+enum { TIG_ART_ITEM_DISPOSITION_GROUND = 0 };
 typedef enum ModernMediaKind { MODERN_MEDIA_PORTRAIT,
     MODERN_MEDIA_ICON,
-    MODERN_MEDIA_MOVIE } ModernMediaKind;
+    MODERN_MEDIA_MOVIE,
+    MODERN_MEDIA_INTERFACE } ModernMediaKind;
 typedef struct TigArtFrameData {
     int width, height, hot_x, hot_y, offset_x, offset_y;
 } TigArtFrameData;

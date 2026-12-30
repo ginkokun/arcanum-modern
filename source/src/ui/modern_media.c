@@ -156,13 +156,16 @@ bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
         limit = 64 * MEDIA_MIB;
         break;
     case MODERN_MEDIA_ICON:
+    case MODERN_MEDIA_INTERFACE: {
+        const char* folder = kind == MODERN_MEDIA_ICON ? "icons" : "interface";
         if (SDL_strcasecmp(ext, ".art") != 0)
             return false;
         written = palette == 0
-            ? SDL_snprintf(path, capacity, "modern-ui/hd-icons/%.*s.png", (int)length - 4, filename)
-            : SDL_snprintf(path, capacity, "modern-ui/hd-icons/%.*s.p%d.png", (int)length - 4, filename, palette);
-        limit = MEDIA_MIB;
+            ? SDL_snprintf(path, capacity, "modern-ui/hd-%s/%.*s.png", folder, (int)length - 4, filename)
+            : SDL_snprintf(path, capacity, "modern-ui/hd-%s/%.*s.p%d.png", folder, (int)length - 4, filename, palette);
+        limit = 8 * MEDIA_MIB;
         break;
+    }
     case MODERN_MEDIA_MOVIE:
         if (SDL_strcasecmp(ext, ".bik") != 0)
             return false;

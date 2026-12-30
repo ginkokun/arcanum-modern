@@ -10,6 +10,7 @@ typedef enum ModernMediaKind {
     MODERN_MEDIA_MOVIE,
     MODERN_MEDIA_SLIDE,
     MODERN_MEDIA_WORLD_MAP,
+    MODERN_MEDIA_INTERFACE,
 } ModernMediaKind;
 
 /* The one switch for everything that replaces original artwork.

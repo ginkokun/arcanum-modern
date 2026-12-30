@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-icon-cache-") as directory:
     # Valid 256x256 header, undecodable image data.
     png(media / "icon00950.png", 256, 0, data=b"not zlib data")
     (media / "icon00900.png").write_bytes(b"\x89PNG\r\n\x1a\nbroken")
-    png(media / "icon00902.png", 257, 7)
+    png(media / "icon00902.png", 1025, 7)
     result = subprocess.run([probe, media], capture_output=True, text=True, timeout=300)
 
 sys.stderr.write(result.stderr)
