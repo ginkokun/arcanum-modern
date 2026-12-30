@@ -945,11 +945,11 @@ void sub_4B2F60(CombatContext* combat)
 }
 
 static void combat_report_attack(CombatContext* combat, int chance, int roll,
-    int armor_penalty, int dodge_chance, int dodge_roll, bool dodged)
+    int armor_penalty, int dodge_chance, int dodge_roll, bool dodged, int aptitude_penalty)
 {
-    char diagnostic[160];
-    snprintf(diagnostic, sizeof(diagnostic), "chance=%d roll=%d armor=%d dodge_chance=%d dodge_roll=%d dodged=%d",
-        chance, roll, armor_penalty, dodge_chance, dodge_roll, dodged);
+    char diagnostic[192];
+    snprintf(diagnostic, sizeof(diagnostic), "chance=%d roll=%d armor=%d dodge_chance=%d dodge_roll=%d dodged=%d aptitude_penalty=%d",
+        chance, roll, armor_penalty, dodge_chance, dodge_roll, dodged, aptitude_penalty);
     combat_diagnostic_event("attack", combat, diagnostic, NULL, NULL);
     if (!combat_turn_based_is_active()) return;
     MesFileEntry outcome;
@@ -994,6 +994,7 @@ int sub_4B3170(CombatContext* combat)
     int hit_chance = 0, hit_roll = 0, armor_penalty = 0;
     int dodge_chance = 0, dodge_roll = 0;
     bool dodged = false;
+    int aptitude_penalty = 0;
 
     if (combat->target_obj != OBJ_HANDLE_NULL
         && obj_field_int32_get(combat->target_obj, OBJ_F_TYPE) == OBJ_TYPE_SCENERY) {
@@ -1072,13 +1073,12 @@ int sub_4B3170(CombatContext* combat)
             }
         }
 
-        int v3 = 0;
         if (combat->weapon_obj != OBJ_HANDLE_NULL && combat->skill != SKILL_THROWING) {
-            v3 = sub_461620(combat->weapon_obj, combat->attacker_obj, combat->target_obj);
+            aptitude_penalty = sub_461620(combat->weapon_obj, combat->attacker_obj, combat->target_obj);
         }
 
         bool cont = true;
-        if (random_between(1, 100) <= v3) {
+        if (random_between(1, 100) <= aptitude_penalty) {
             if (combat->skill == SKILL_MELEE
                 && combat->weapon_obj != OBJ_HANDLE_NULL
                 && obj_field_int32_get(combat->weapon_obj, OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY) > 0) {
@@ -1186,7 +1186,7 @@ int sub_4B3170(CombatContext* combat)
         }
     }
 
-    combat_report_attack(combat, hit_chance, hit_roll, armor_penalty, dodge_chance, dodge_roll, dodged);
+    combat_report_attack(combat, hit_chance, hit_roll, armor_penalty, dodge_chance, dodge_roll, dodged, aptitude_penalty);
 
     if ((combat->flags & CF_HIT) == 0
         && (combat->flags & CF_CRITICAL) != 0) {

@@ -12,6 +12,20 @@ pub const SUMS: &str = "SHA256SUMS.txt";
 pub const GITHUB_FIXTURE: &[u8] =
     br#"{"format":1,"repository":"https://github.com/adraenor/arcanum-modern"}"#;
 
+// Keep the top level readable by launchers that predate routing. The selected
+// source is complete so incompatible feeds never share an index or checksums.
+#[derive(Deserialize)]
+struct Routing {
+    #[serde(default)]
+    routes: Vec<Route>,
+}
+
+#[derive(Deserialize)]
+struct Route {
+    minimum: String,
+    source: serde_json::Value,
+}
+
 #[derive(Deserialize)]
 struct Config {
     format: u32,
@@ -59,7 +73,30 @@ fn endpoint(value: &str) -> Result<()> {
 
 impl Source {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let config: Config = serde_json::from_slice(bytes)?;
+        Self::for_build(bytes, crate::BUILD_VERSION)
+    }
+
+    fn for_build(bytes: &[u8], build: &str) -> Result<Self> {
+        let default = Self::validated(serde_json::from_slice(bytes)?)?;
+        let routing: Routing = serde_json::from_slice(bytes)?;
+        let current = crate::version(build).context("invalid launcher version")?;
+        let mut selected = None;
+        let mut seen = std::collections::HashSet::new();
+        for route in routing.routes {
+            let minimum = crate::version(&route.minimum).context("invalid route minimum")?;
+            ensure!(seen.insert(minimum), "duplicate launcher route");
+            if minimum <= current && selected.as_ref().is_none_or(|(v, _)| minimum > *v) {
+                selected = Some((minimum, route.source));
+            }
+        }
+        // A later generation may use a source format we cannot parse.
+        match selected {
+            Some((_, source)) => Self::validated(serde_json::from_value(source)?),
+            None => Ok(default),
+        }
+    }
+
+    fn validated(config: Config) -> Result<Self> {
         ensure!(config.format == 1, "unsupported launcher configuration");
         let repository = config.repository.trim_end_matches('/').to_owned();
         endpoint(&repository)?;
@@ -129,8 +166,36 @@ mod tests {
     }
 
     #[test]
+    fn versioned_sources_preserve_the_bridge_for_old_launchers() -> Result<()> {
+        let document = br#"{
+          "format":1, "repository":"https://github.com/example/bridge",
+          "updates":"https://files.example.org/bridge", "index":"bridge.json",
+          "routes":[
+            {"minimum":"3.0.0","source":{"format":99}},
+            {"minimum":"2.10.0","source":{"format":1,"repository":"https://github.com/example/new"}},
+            {"minimum":"2.8.0","source":{"format":1,"repository":"https://github.com/example/stable"}}
+          ]
+        }"#;
+        let old = Source::for_build(document, "2.7.3")?;
+        assert!(matches!(old.feed, Feed::Directory { .. }));
+        assert_eq!(old.index, "bridge.json");
+        for version in ["2.8.0", "2.9.9"] {
+            let selected = Source::for_build(document, version)?;
+            assert!(selected.repository.ends_with("/stable"));
+            assert!(selected.catalogue.contains("/example/stable/"));
+            assert_eq!(selected.index, INDEX);
+        }
+        assert!(Source::for_build(document, "2.10.0")?.repository.ends_with("/new"));
+        assert!(Source::for_build(document, "3.0.0").is_err());
+        Ok(())
+    }
+
+    #[test]
     fn reject_unsafe_or_incomplete_sources() {
         for json in [
+            r#"{"format":1,"repository":"https://github.com/a/b","routes":[{"minimum":"0.0.0","source":{"format":1,"repository":"http://github.com/a/b"}}]}"#,
+            r#"{"format":1,"repository":"https://github.com/a/b","routes":[{"minimum":"2.7","source":{}}]}"#,
+            r#"{"format":1,"repository":"https://github.com/a/b","routes":[{"minimum":"2.7.4","source":{}},{"minimum":"2.7.4","source":{}}]}"#,
             r#"{"format":1,"repository":"https://github.com/a/b","index":"../index.json"}"#,
             r#"{"format":1,"repository":"https://github.com/a/b","checksums":"renaissance-update.json"}"#,
             r#"{"format":2,"repository":"https://github.com/a/b"}"#,

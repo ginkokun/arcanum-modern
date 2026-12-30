@@ -7,6 +7,7 @@
 /* Arcanum Renaissance: native-resolution presentation, independent of world pixels.
  * Original artwork is read from the user's DAT files; gameplay remains upstream.
  */
+#include "ui/modern_subtitles.h"
 #include "game/modern_save_directory.h"
 #include "ui/modern_gamepad.h"
 #include "ui/modern_graphics.h"
@@ -3299,6 +3300,17 @@ static void draw_menu(void)
                 row+=OPTIONS_GAME_ROW_STEP;
             }
         }
+        if(options_tab==1){
+            bool on=settings_get_value(&settings,MODERN_SUBTITLES_KEY)!=0;
+            MesFileEntry entry={.num=on?1:0};
+            const char* value=on?tr("Oui","Yes"):tr("Non","No");
+            if(option_boolean_file!=MES_FILE_HANDLE_INVALID && mes_search(option_boolean_file,&entry))value=game_text(entry.str);
+            option_row(ox,row,ow,tr("Sous-titres","Subtitles"),true);
+            option_button((SDL_FRect){ox+option_label_width(ow),row+1,155,30},449,value,false,true);
+            float hx=ox+option_label_width(ow)+172;
+            button_label(0,tr("Cinématiques et diapositives de fin.","Movies and ending slides."),
+                (SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
+        }
         if(options_tab==0){
             bool autosave=settings_get_value(&settings,MODERN_AUTOSAVE_KEY)!=0;
             MesFileEntry entry={.num=autosave?1:0};
@@ -4072,9 +4084,8 @@ void modern_ui_menu_tick(void)
         }
         break;
 #ifdef ARC_HD_SLICE
-    case VISUAL_WORLD_ORIGINAL_ACTION:
     case VISUAL_WORLD_HD_ACTION:
-        if (type == MM_WINDOW_OPTIONS && options_tab < 0) choose_graphics(action == VISUAL_WORLD_HD_ACTION);
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0) choose_graphics(true);
         break;
 #endif
     case 410: modern_graphics_mode(-1); break;
@@ -4123,6 +4134,15 @@ void modern_ui_menu_tick(void)
             save_settings();
         }
         break;
+    case 449:
+        if(type==MM_WINDOW_OPTIONS && options_tab==1) {
+            settings_set_value(&settings,MODERN_SUBTITLES_KEY,!settings_get_value(&settings,MODERN_SUBTITLES_KEY));
+            settings_save(&settings);
+        }
+#ifdef ARC_HD_SLICE
+        else if (type == MM_WINDOW_OPTIONS && options_tab < 0) choose_graphics(false);
+#endif
+        break;
     case 447:
         if(type==MM_WINDOW_OPTIONS && options_tab==0) {
             settings_set_value(&settings,MODERN_AUTOSAVE_KEY,!settings_get_value(&settings,MODERN_AUTOSAVE_KEY));
@@ -4156,6 +4176,8 @@ void modern_ui_menu_tick(void)
 #include "modern_party.inc"
 #include "modern_inventory_members.inc"
 #include "modern_sheet_members.inc"
+#include "modern_inventory_party.inc"
+#include "modern_item_menu.inc"
 #include "modern_gamepad_ui.inc"
 #include "modern_confirmation.inc"
 #include "modern_save_directory_ui.inc"
@@ -4422,18 +4444,22 @@ static void render_overlay(SDL_Renderer* target)
         drawing_play_panel=true;
         if(journal || native_panel())button_count=0;
         if(journal) draw_journal();
+        float pointer_x=mouse_x,pointer_y=mouse_y;
+        item_menu_hold_pointer();
         draw_play_panels();
         draw_binding_bar();
+        mouse_x=pointer_x;mouse_y=pointer_y;
         tutorial_draw_lesson();
         drawing_play_panel=false;
     }
-    if(key_edit<0 && !*button_overflow_hint && !tutorial_pad_visible)for(int i=button_count-1;i>=0;i--)if(inside(buttons[i].rect,mouse_x,mouse_y)) {
+    if(!menu && item_menu_valid()){button_overflow_hint[0]=0;draw_item_menu();}
+    else if(key_edit<0 && !*button_overflow_hint && !tutorial_pad_visible)for(int i=button_count-1;i>=0;i--)if(inside(buttons[i].rect,mouse_x,mouse_y)) {
         int action=buttons[i].action,binding=key_for_action(action);char hint[256]="";
         action_binding_hint(binding,!gamepad.active,hint,sizeof(hint));
         if(*hint)hud_control_hint(hint,buttons[i].rect,mouse_x,450);
         break;
     }
-    if(!menu && !journal)draw_quickslot_hint();
+    if(!menu && !journal && !item_menu_valid())draw_quickslot_hint();
     if(*button_overflow_hint) {
         float width=fminf(540,canvas_w-24);
         SDL_FRect box={fmaxf(12,fminf(canvas_w-width-12,mouse_x-width/2)),0,width,0};
@@ -4887,6 +4913,7 @@ static bool handle_ui_event(SDL_Event* event)
             lesson_pressed=false;tutorial_skip=over;return true;
         }
     }
+    if(item_menu_event(event))return true;
     if(inventory_sort_event(event))return true;
     if(slide_ui_is_active())return false;
     bool menu=native_menu();
@@ -5637,6 +5664,8 @@ void modern_ui_tick(void)
     modern_bubbles_sync(enabled);
     modern_written_sync(enabled);
     if(!enabled) {modern_followers_sync(false);return;}
+    in_game=true;
+    item_menu_tick();
     panels_tick();
     if(pending_action>=0) {int action=pending_action;pending_action=-1;activate(action);}
     bool active=visible();

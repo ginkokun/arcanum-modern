@@ -1,0 +1,19 @@
+1
+00:00:00,000 --> 00:00:06,950
+The Bane of Kree returned to Arcanum wielding Kryggird's falchion, the weapon that you provided to him.
+
+2
+00:00:06,950 --> 00:00:11,144
+Before long he had amassed an army of barbarians,
+
+3
+00:00:11,144 --> 00:00:17,787
+and laid siege to both Caladon and Tarant, and burning hundreds of villages along the way.
+
+4
+00:00:17,787 --> 00:00:24,144
+Only through the combined might of all the peoples of Arcanum is he stopped.
+
+5
+00:00:24,144 --> 00:00:27,900
+Unfortunately, you are held responsible.

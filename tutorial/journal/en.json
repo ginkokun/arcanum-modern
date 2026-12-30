@@ -7,7 +7,7 @@
   },
   "rumors": {
     "2980": "Options — Camera. In Graphics, choose Follow Camera to move the character with the movement keys, or Free to pan the camera. Use the mouse wheel to zoom in play.",
-    "2981": "Options — Display and readability. In Graphics, choose windowed or fullscreen mode and an available resolution. Button text size is adjustable; Defaults resets it. HD maps starts detailed map generation.",
+    "2981": "Options — Display and readability. In Graphics, choose windowed or fullscreen mode and an available resolution. Button label size is adjustable; Defaults resets it. Clearer local maps starts preparing detailed maps.",
     "2982": "Options — Companions. In the game rules, Unlimited companions removes the Charisma-based party limit. Automatic pickup lets companions collect items from the ground. Both settings apply to single-player games.",
     "2983": "Options — Key bindings. The Key bindings tab lets you change keys. Interface and tutorial hints use your configured bindings. You can adapt the controls to your keyboard."
   }

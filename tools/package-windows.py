@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 RENDERER = 'ArcanumModern/launcher/renaissance-launcher-ui'
 ASSETS = ('Book.ttf', 'Heading.ttf', 'FONT-LICENSE.txt', 'menu-background.png', 'main-menu.png', 'single-player.png',
           'death-background.png', 'skill-icons.png', 'hud-atlas.png', 'top-bar.png', 'bottom-bar.png', 'play-panel.png',
-          'control-icons.png', 'splash/splash1.png', 'splash/splash2.png', 'splash/splash3.png')
+          'control-icons.png', 'splash/splash1.png', 'splash/splash2.png', 'splash/splash3.png') + tuple(
+    # English captions for cinematics and ending slides; language packs add the others.
+    sorted(path.relative_to(ROOT/'game/modern-ui').as_posix() for path in (ROOT/'game/modern-ui/subtitles').rglob('*.srt')))
 SYSTEM_DLLS = set('kernel32.dll user32.dll winmm.dll advapi32.dll ole32.dll setupapi.dll shell32.dll '
                  'gdi32.dll oleaut32.dll imm32.dll version.dll ws2_32.dll bcrypt.dll comdlg32.dll '
                  'comctl32.dll shlwapi.dll secur32.dll rpcrt4.dll ntdll.dll ucrtbase.dll '

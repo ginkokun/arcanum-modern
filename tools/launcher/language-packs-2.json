@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "revision": 5,
+  "revision": 9,
   "packs": [
     {
       "format": 1,
@@ -199,6 +199,116 @@
       "repo": "adraenor/arcanum-renaissance-french-pack",
       "asset": "arcanum-fr-1.1.0.zip",
       "sha256": "f17cb30321fa2a742a0070635786f5237764bf231b34681d632299b367406869"
+    },
+    {
+      "format": 1,
+      "locale": "ru",
+      "name": "Русский",
+      "author": "Double G / Gentle_Giant (Grand Fix 1.3, co-author eml78), Thorn (Mini Fix GG2); Arcanum Renaissance contributors",
+      "license": "See notices/credits.txt and notices/aid-mit.txt. Third-party terms are unchanged.",
+      "version": "1.0.7",
+      "minimum": "2.6.0",
+      "maximum": "2.9.9",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "utf-8",
+      "repo": "ginkokun/arcanum-renaissance-russian-pack",
+      "asset": "arcanum-ru-1.0.7.zip",
+      "sha256": "a83e11387c03db7d030c8dde20076062a8f4bac2fdce3a8df89b3a1d88012206"
+    },
+    {
+      "format": 1,
+      "locale": "uk",
+      "name": "Українська",
+      "author": "Artem Sylchuk (lu4nik, Arcanum UA); Arcanum Renaissance contributors",
+      "license": "Arcanum UA text adaptation: CC BY-NC-SA 4.0; see notices/arcanum-ua.txt, notices/credits.txt and notices/aid-mit.txt.",
+      "version": "1.0.7",
+      "minimum": "2.6.0",
+      "maximum": "2.9.9",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "utf-8",
+      "repo": "ginkokun/arcanum-renaissance-ukrainian-pack",
+      "asset": "arcanum-uk-1.0.7.zip",
+      "sha256": "dfdebc82ffbbac39de8349d1c86c56c934297496421f83d9118ef36ce9e74e0f"
+    },
+    {
+      "format": 1,
+      "locale": "it",
+      "name": "Italiano",
+      "author": "Tommaso (Sololuminoso), Michele (MicheleLopsDev) and Renaissance contributors",
+      "license": "GPL-3.0-or-later; AID descriptions under MIT (see notices/gpl3.txt, notices/credits.txt and notices/aid-mit.txt)",
+      "version": "1.0.4",
+      "minimum": "2.6.0",
+      "maximum": "2.99.99",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "utf-8",
+      "repo": "adraenor/arcanum-renaissance-italian-pack",
+      "asset": "arcanum-it-1.0.4.zip",
+      "sha256": "90f2e13c7af10c764ae3d3d4bb1f2573f9a8b7a1a6f350ca66ed1fc72cb7f8d1"
+    },
+    {
+      "format": 1,
+      "locale": "de",
+      "name": "Deutsch",
+      "author": "Deutsche Arcanum-Lokalisierung und Mitwirkende von Arcanum Renaissance",
+      "license": "Siehe notices/credits.txt",
+      "version": "1.0.0",
+      "minimum": "2.7.4",
+      "maximum": "2.99.99",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "utf-8",
+      "repo": "adraenor/arcanum-renaissance-german-pack",
+      "asset": "arcanum-de-1.0.0.zip",
+      "sha256": "6b58e2c5349a9691b4b6c31814c21ac943fd58430f978a7d07f1e49072eb9a23"
+    },
+    {
+      "format": 1,
+      "locale": "pl",
+      "name": "Polski",
+      "author": "Play-It (Polish edition), Eselter (Spolszczenie Arcanum 1.7); Arcanum Renaissance contributors",
+      "license": "See notices/credits.txt and notices/aid-mit.txt. Third-party terms are unchanged.",
+      "version": "1.0.0",
+      "minimum": "2.7.3",
+      "maximum": "2.99.99",
+      "editions": [
+        "en"
+      ],
+      "uap": "2.0.2",
+      "hotfix": "1.2.0",
+      "modules": [
+        "Arcanum"
+      ],
+      "encoding": "utf-8",
+      "repo": "ginkokun/arcanum-renaissance-polish-pack",
+      "asset": "arcanum-pl-1.0.0.zip",
+      "sha256": "9133c37363e0500176f28d0ac2e3101e92c3ebf341cfe9c41dd7b61f23ca046a"
     }
   ]
 }

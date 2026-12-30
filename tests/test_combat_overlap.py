@@ -13,6 +13,10 @@ hover = (root / "source/src/ui/modern_combat_hover.inc").read_text(encoding="utf
 header = (root / "source/src/ui/modern_ui.h").read_text(encoding="utf-8")
 target = (root / "source/src/game/target.h").read_text(encoding="utf-8")
 
+picker = (root / "source/src/game/target.c").read_text(encoding="utf-8")
+start = picker.index("static bool target_pick_excludes(")
+exclude = picker[start:picker.index("\n}", start) + 2]
+
 def function(signature):
     start = source.index("\n" + signature + "\n{")
     return source[start:source.index("\n}", start) + 2] + "\n"
@@ -66,13 +70,16 @@ static bool obj_handle_is_valid(int64_t o) { return o > 0 && o < COUNT; }
 static int obj_field_int32_get(int64_t o, int f) { assert(f == OBJ_F_TYPE); return o != DOOR; }
 static bool obj_type_is_critter(int type) { return type == 1; }
 static void target_flags_set(uint64_t t) { target_flags = t; }
-/* Front to back, like the engine: the party is only skipped when the flags say so. */
+static struct { uint64_t tgt; } stru_603D20;
+static bool tig_net_is_host(void) { return false; }
+''' + exclude + r'''
+/* Feed overlapping pixels to the engine's actual exclusion predicate. */
 static bool target_pick_at_screen_xy_ex(int x, int y, TargetDescriptor* td, uint64_t tgt, bool fullscreen)
 {
     assert(x == 400 && y == 300 && fullscreen);
+    stru_603D20.tgt = tgt;
     for (int i = 0; i < 4 && stack[i]; i++) {
-        if ((tgt & TGT_NON_PARTY_CRITTERS) && stack[i] == ALLY) continue;
-        if ((tgt & TGT_OBJ_NO_SELF) && stack[i] == HERO) continue;
+        if (target_pick_excludes(stack[i], HERO)) continue;
         *td = (TargetDescriptor){ .obj = stack[i] };
         return true;
     }
@@ -107,6 +114,9 @@ int main(void)
     under(ALLY, WOLF, 0);
     portrait = OTHER_WOLF; assert(panel() == OTHER_WOLF && quote() == OTHER_WOLF);
     portrait = 0; assert(panel() == WOLF && quote() == WOLF);
+    under(BODY, ALLY, WOLF);
+    assert(click() == WOLF && ring() == WOLF && panel() == WOLF && quote() == WOLF);
+    under(BODY, 0, 0); assert(!click() && panel() == BODY);
     /* Opponents still go front to back. */
     under(WOLF, ALLY, OTHER_WOLF); assert(click() == WOLF && panel() == WOLF && quote() == WOLF);
     /* Alone, party members can be inspected but not attacked. */

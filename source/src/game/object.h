@@ -129,7 +129,8 @@ int object_get_resistance(int64_t obj, int resistance_type, bool a2);
 int object_get_ac(int64_t obj, bool a2);
 bool sub_43D940(int64_t obj);
 bool object_is_static(int64_t obj);
-bool sub_43D9F0(int x, int y, int64_t* obj_ptr, unsigned int flags);
+bool object_pick_at(int x, int y, int64_t* obj_ptr, unsigned int flags,
+    bool (*exclude)(int64_t obj, int64_t viewer), int64_t viewer);
 void object_get_rect(int64_t obj, unsigned int flags, TigRect* rect);
 void sub_43E770(int64_t obj, int64_t loc, int offset_x, int offset_y);
 bool object_teleported_timeevent_process(TimeEvent* timeevent);

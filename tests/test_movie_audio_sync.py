@@ -59,6 +59,12 @@ def main():
             header = root / name
             header.parent.mkdir(parents=True, exist_ok=True)
             header.touch()
+        (root / "ui/modern_subtitles.h").write_text(
+            "typedef struct ModernSubtitles ModernSubtitles;\n"
+            "static inline ModernSubtitles* modern_subtitles_take_movie(void){return NULL;}\n"
+            "static inline bool modern_subtitles_update(ModernSubtitles* s, Uint64 ms){(void)s;(void)ms;return false;}\n"
+            "static inline void modern_subtitles_draw(ModernSubtitles* s, SDL_Renderer* r){(void)s;(void)r;}\n"
+            "static inline void modern_subtitles_close(ModernSubtitles* s){(void)s;}\n")
         cc = shlex.split(os.environ.get("CC", "cc"))
         flags = shlex.split(os.environ.get("CFLAGS", ""))
         harness = Path(__file__).with_name("movie_audio_sync_probe.c").resolve()

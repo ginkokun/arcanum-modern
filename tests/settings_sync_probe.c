@@ -28,6 +28,27 @@ typedef enum { GAME_TEXT_CP1252,
     GAME_TEXT_UTF8 } GameTextEncoding;
 static ProgressionRules config;
 static bool hd;
+/* The actual Audio option uses the settings service; observe only this key,
+ * and distinguish its save from the Graphics INI persistence. */
+#define MODERN_SUBTITLES_KEY "modern subtitles"
+typedef struct SubtitleSettings { int enabled; unsigned saves; } SubtitleSettings;
+static SubtitleSettings settings = { 1, 0 };
+static int settings_get_value(SubtitleSettings* state, const char* key)
+{
+    assert(state == &settings && !strcmp(key, MODERN_SUBTITLES_KEY));
+    return state->enabled;
+}
+static void settings_set_value(SubtitleSettings* state, const char* key, int value)
+{
+    assert(state == &settings && !strcmp(key, MODERN_SUBTITLES_KEY));
+    assert(value == 0 || value == 1);
+    state->enabled = value;
+}
+static void settings_save(SubtitleSettings* state)
+{
+    assert(state == &settings);
+    ++state->saves;
+}
 
 static int parse_game_encoding(const char* encoding)
 {
@@ -105,9 +126,21 @@ int main(int argc, char** argv)
     load_settings();
     assert(settings_loaded);
     if (strncmp(flow, "menu", 4) == 0) {
-        safe = strcmp(flow, "menu-blocked") != 0;
-        options_tab = strcmp(flow, "menu-wrong-tab") == 0 ? 0 : -1;
-        menu_dispatch(MM_WINDOW_OPTIONS, strcmp(flow, "menu-original") == 0 ? VISUAL_WORLD_ORIGINAL_ACTION : VISUAL_WORLD_HD_ACTION);
+        safe = strstr(flow, "blocked") == NULL;
+        options_tab = strstr(flow, "wrong-tab") != NULL ? 0 : -1;
+        menu_dispatch(MM_WINDOW_OPTIONS, strstr(flow, "original") != NULL ? VISUAL_WORLD_ORIGINAL_ACTION : VISUAL_WORLD_HD_ACTION);
+        assert(settings.enabled == 1 && settings.saves == 0);
+    } else if (strncmp(flow, "audio", 5) == 0) {
+        bool before = hd;
+        options_tab = 1;
+        bool correct_window = strcmp(flow, "audio-subtitles") == 0;
+        menu_dispatch(correct_window ? MM_WINDOW_OPTIONS : 0, VISUAL_WORLD_ORIGINAL_ACTION);
+        assert(hd == before);
+        assert(settings.enabled == !correct_window && settings.saves == (unsigned)correct_window);
+        if (correct_window) {
+            menu_dispatch(MM_WINDOW_OPTIONS, VISUAL_WORLD_ORIGINAL_ACTION);
+            assert(hd == before && settings.enabled == 1 && settings.saves == 2);
+        }
     } else if (strncmp(flow, "key", 3) == 0) {
         panel = strcmp(flow, "key-panel") == 0;
         dialog = strcmp(flow, "key-dialog") == 0;

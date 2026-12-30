@@ -29,10 +29,10 @@ With Compare equipment enabled, point at the guard’s sword to compare it with 
 Select a weapon or armour in your pack. Use the top face button to equip it.
 
 [TUTORIAL_PAD_TRANSFER]
-Close your pack. Point at the guard’s portrait and open his orders. Choose trade and give him some gold.
+Highlight the gold coins and open the item menu with the left face button. Under Send to, select the guard. Set the amount and confirm.
 
 [TUTORIAL_PAD_HOTBAR]
-Return to your inventory. Highlight the potion, open the quick slots and confirm the first slot.
+Highlight the potion and open its menu. Choose Assign quick slot, then confirm the first slot.
 
 [TUTORIAL_PAD_BANK]
 Close your pack. Hold the left bumper, then squeeze the left trigger to see the second set of quick slots.

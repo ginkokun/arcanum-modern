@@ -623,7 +623,7 @@ fn native_bootstrap() -> Result<()> {
 fn relocated_releases_use_only_the_configured_source() -> Result<()> {
     let data = archive(&[], |_| {})?;
     for mode in [
-        "rename", "mirror", "bad-sums", "bad-zip", "offline", "invalid",
+        "rename", "mirror", "route", "bad-sums", "bad-zip", "offline", "invalid",
     ] {
         let dir = tempdir()?;
         fixture(dir.path(), "2.0.1");
@@ -676,10 +676,18 @@ fn relocated_releases_use_only_the_configured_source() -> Result<()> {
         };
         responses.remove(crate::source::LOCATION);
         if let Some(json) = config {
-            responses.insert(crate::source::LOCATION.into(), json.as_bytes().to_vec());
+            let bytes = if mode == "route" {
+                serde_json::to_vec(&serde_json::json!({
+                    "format": 1, "repository": "https://github.com/example/bridge",
+                    "routes": [{"minimum": BUILD_VERSION, "source": serde_json::from_str::<serde_json::Value>(json)?}]
+                }))?
+            } else {
+                json.as_bytes().to_vec()
+            };
+            responses.insert(crate::source::LOCATION.into(), bytes);
         }
         app.update();
-        let installed = matches!(mode, "mirror" | "rename");
+        let installed = matches!(mode, "mirror" | "rename" | "route");
         assert_eq!(
             read_manifest(dir.path())?.version,
             if installed { "2.0.2" } else { "2.0.1" },
@@ -688,13 +696,13 @@ fn relocated_releases_use_only_the_configured_source() -> Result<()> {
         assert_eq!(
             app.phase(),
             match mode {
-                "mirror" | "rename" => Phase::RestartPending,
+                "mirror" | "rename" | "route" => Phase::RestartPending,
                 "bad-zip" => Phase::UpdateFailed,
                 _ => Phase::Offline,
             },
             "{mode}"
         );
-        if mode == "mirror" {
+        if matches!(mode, "mirror" | "route") {
             let source = app.source.get().unwrap();
             assert_eq!(source.releases, "https://forge.example.org/a/b/c/tags");
             assert_eq!(

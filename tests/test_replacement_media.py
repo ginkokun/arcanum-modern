@@ -551,6 +551,12 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
         "bool mes_load(const char*, int*);\nbool mes_search(int, MesFileEntry*);\nvoid mes_unload(int);\n"
     )
     (tmp / "game/gsound.h").write_text("void gsound_lock(void);\nvoid gsound_unlock(void);\n")
+    (tmp / "ui").mkdir()
+    (tmp / "ui/modern_subtitles.h").write_text(
+        "typedef struct ModernSubtitles ModernSubtitles;\n"
+        "static inline void modern_subtitles_prepare_movie(const char* p, int t){(void)p;(void)t;}\n"
+        "static inline ModernSubtitles* modern_subtitles_take_movie(void){return 0;}\n"
+        "static inline void modern_subtitles_close(ModernSubtitles* s){(void)s;}\n")
     (tmp / "probe.c").write_text(PROBE)
     (tmp / "modern-ui/hd-movies").mkdir(parents=True)
     (tmp / "modern-ui/hd-movies/test.bik").touch()

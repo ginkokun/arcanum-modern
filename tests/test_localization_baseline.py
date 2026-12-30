@@ -76,7 +76,12 @@ def check_settings_sync(tmp):
     ini.parent.mkdir(exist_ok=True)
     ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
     state = ui[ui.index('#ifndef ARC_GRAPHICS_MODE_DEFAULT_HD'):ui.index('bool modern_graphics_recovery_safe')]
-    menu = re.search(r'^    case VISUAL_WORLD_ORIGINAL_ACTION:.*?^        break;', ui, re.M | re.S).group()
+    # Upstream subtitles and the fork's Original choice share numeric action 449,
+    # dispatched by Options tab. Extract both exact production case bodies.
+    cases = [re.search(r'^    case ' + label + r':.*?^        break;', ui, re.M | re.S)
+             for label in ('VISUAL_WORLD_HD_ACTION', '449')]
+    assert all(cases), 'Graphics HD and shared Original/Audio subtitle dispatch cases must exist'
+    menu = '\n'.join(case.group() for case in cases)
     tick = re.search(r'^    if\(graphics_key .*?^    graphics_key=false;', ui, re.M | re.S).group()
     switch = '\n'.join(definition('ui/modern_ui.c', f) for f in (
         'read_hd_ini_line', 'load_settings', 'save_settings', 'apply_world_graphics', 'choose_graphics',
@@ -141,7 +146,8 @@ def check_settings_sync(tmp):
             assert 'graphics.mode=' not in ini.read_text()
             assert run(1 - default_hd).split()[6] == str(1 - default_hd)
 
-        for step in ('menu-blocked', 'menu-wrong-tab', 'key-repeat', 'key-up', 'key-panel', 'key-dialog', 'key-menu'):
+        for step in ('menu-blocked', 'menu-wrong-tab', 'menu-original-blocked', 'menu-original-wrong-tab',
+                     'audio-subtitles', 'audio-wrong-window', 'key-repeat', 'key-up', 'key-panel', 'key-dialog', 'key-menu'):
             ini.unlink(missing_ok=True)
             assert run(default_hd, step).split()[6] == str(default_hd), step
             assert not ini.exists(), step

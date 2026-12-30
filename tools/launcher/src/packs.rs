@@ -625,7 +625,8 @@ impl Store {
 /// it to show names and notes from older saves.
 fn legacy_encoding(locale: &str) -> Option<&'static str> {
     match locale {
-        "es" | "fr" | "it" => Some("windows-1252"),
+        "de" | "es" | "fr" | "it" => Some("windows-1252"),
+        "pl" => Some("windows-1250"),
         "ru" | "uk" => Some("windows-1251"),
         _ => None,
     }

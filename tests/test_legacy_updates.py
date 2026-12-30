@@ -1,51 +1,56 @@
-"""Run the actual released updater code against this build, offline after checkout."""
+"""Install the candidate in disposable fixtures using the released Rust launchers."""
 import os
-import shutil
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
 
-GO_LAUNCHERS = {
-    "2.3.3": "6306170c3bf586ea97c5e45cd8575349294812e4",
-    "2.4.0": "d7ad08099ce94d117a976effe3b87f817e115d8a",
-    "2.5.0": "19b25d0d7ae0c1919eb8b930ec125b4d30fd876d",
+# 2.5.2 introduced support for new modern-ui paths, including subtitles.
+LAUNCHERS = {
+    "2.5.2": "422f7aa7739fc74f0d3c13a80cdbe278211782b3",
+    "2.6.0": "9f1b64f5e0dee24227ef8acd2f78c274124bc355",
+    "2.7.3": "cddce54b5e3ae2d632e9ce1a4a4a78131270d3a2",
 }
-RUST_LAUNCHER = "a2d363803e95891079cd5162c860ee8d053f4213"
 
 
-def check_go(dist, tag, work):
-    shutil.copyfile("tests/legacy_update_test.go", work / "legacy_update_test.go")
-    for version, revision in GO_LAUNCHERS.items():
-        print(f"Testing launcher {version}", flush=True)
-        for file in ("target.go", "install.go", "update.go"):
-            source = subprocess.check_output(["git", "show", f"{revision}:tools/launcher/{file}"])
-            if file == "target.go":
-                source = source.replace(b'import "runtime"', b'import "os"')
-                source = source.replace(b"runtime.GOOS", b'os.Getenv("TEST_PLATFORM")')
-            (work / file).write_bytes(source)
-        env = dict(os.environ, GO111MODULE="off", DIST=str(dist), RELEASE_TAG=tag, OLD_VERSION=version)
-        subprocess.run(["go", "test", "-count=1", "-v"], cwd=work, env=env, check=True)
-
-
-def check_rust(dist, work):
+def check(dist, tag, work, version, revision, previous):
+    print(f"Testing launcher {version or revision}", flush=True)
     subprocess.run(["git", "archive", "--format=tar", "-o", str(work / "launcher.tar"),
-                    RUST_LAUNCHER, "Cargo.toml", "Cargo.lock", "source/Cargo.toml",
-                    "source/src/ui/modern_version.h", "source/src/ui/map_tiles.rs",
-                    "shared", "tools/launcher", "tools/uap"], check=True)
+                    revision, "Cargo.toml", "Cargo.lock", "source/Cargo.toml",
+                    "source/src/ui", "shared", "tools/launcher", "tools/uap"], check=True)
     subprocess.run(["tar", "xf", "launcher.tar"], cwd=work, check=True)
-    # Both launchers use the same Cargo package version. Never reuse the candidate's binary.
-    env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"),
-               RENAISSANCE_LAUNCHER_PACKAGE=str(dist / "ArcanumModern-linux-x64.zip"))
-    subprocess.run(["cargo", "test", "--locked", "--release", "-p", "renaissance-launcher",
-                    "distributed_package"], cwd=work, env=env, check=True)
+    # Append tests only. Keep the published unpacking and installation code intact.
+    with (work / "tools/launcher/src/install_tests.rs").open("ab") as tests:
+        if version:
+            tests.write(b"\n" + Path("tests/legacy_update_test.rs").read_bytes())
+        if previous:
+            tests.write(b"\n" + Path("tests/previous_launcher.rs").read_bytes())
+    # Historical launchers share a Cargo package version. Isolate their build outputs.
+    env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), RELEASE_TAG=tag,
+               OLD_VERSION=version, RENAISSANCE_LAUNCHER_PACKAGE=str(dist / "ArcanumModern-linux-x64.zip"),
+               RENAISSANCE_UPDATE_DIR=str(dist),
+               CANDIDATE_LAUNCHER_CONFIG=str(Path("tools/launcher/launcher.json").resolve()))
+    cases = ["distributed_package", "distributed_package_upgrade"] if version else []
+    if previous:
+        cases.append("previous_launcher_upgrade")
+    for case in cases:
+        # Cargo also succeeds when the filter matches zero tests.
+        result = subprocess.run(["cargo", "test", "--locked", "--release", "-p", "renaissance-launcher",
+                                 "install::tests::" + case, "--", "--exact", "--nocapture"],
+                                cwd=work, env=env, check=True, stdout=subprocess.PIPE, text=True)
+        print(result.stdout, flush=True)
+        if "test result: ok. 1 passed;" not in result.stdout:
+            raise RuntimeError(f"Missing test in {revision}: {case}")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--revisions":
-        print(*GO_LAUNCHERS.values(), RUST_LAUNCHER)
+        print(*LAUNCHERS.values())
     else:
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(sys.argv[1]).resolve()
-            check_go(directory, sys.argv[2], Path(tmp))
-            check_rust(directory, Path(tmp))
+        # Test the latest stable build even if it is newer than our fixed baselines.
+        previous = sys.argv[3]
+        builds = {revision: version for version, revision in LAUNCHERS.items()}
+        builds.setdefault(previous, "")
+        for revision, version in builds.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                check(Path(sys.argv[1]).resolve(), sys.argv[2], Path(tmp), version, revision, revision == previous)

@@ -41,7 +41,7 @@ static int percent, automatic, playable, closable = 1, offer, scroll_line, focus
 static int packs_tab, feedback_tab, community_available, community_busy, language;
 static int picker_tab, picker_index, picker_scroll, picker_enabled, picker_pending;
 static char picker_caption[256] = "Game language";
-static char picker_status[512], picker_cancel[64] = "Cancel";
+static char picker_status[4096], picker_cancel[64] = "Cancel";
 /* Match the order of CHROME_LABELS in the Rust state producer. */
 enum ChromeLabel {
     LABEL_NEWS, LABEL_FEEDBACKS, LABEL_REMOVE, LABEL_REFRESH,
@@ -212,13 +212,15 @@ static void read_chrome_labels(char* header)
     memcpy(chrome_labels, next_labels, sizeof(chrome_labels));
 }
 
-static void read_picker(const char* path)
+// True if the status line changed.
+static bool read_picker(const char* path)
 {
     char sidecar[4096];
-    if (snprintf(sidecar, sizeof(sidecar), "%s.language", path) >= (int)sizeof(sidecar)) return;
+    if (snprintf(sidecar, sizeof(sidecar), "%s.language", path) >= (int)sizeof(sidecar)) return false;
     size_t size;
+    bool changed = false;
     char* data = SDL_LoadFile(sidecar, &size);
-    if (!data || size >= 4096) { SDL_free(data); return; }
+    if (!data || size >= 65536) { SDL_free(data); return false; }
     char* header = data;
     char* title = strchr(header, '\n');
     char* status = title ? strchr(title + 1, '\n') : NULL;
@@ -232,20 +234,73 @@ static void read_picker(const char* path)
             picker_enabled = enabled;
             picker_pending = pending;
             SDL_strlcpy(picker_caption, title, sizeof(picker_caption));
-            SDL_strlcpy(picker_status, status, sizeof(picker_status));
+            char previous[sizeof(picker_status)];
+            memcpy(previous, picker_status, sizeof(previous));
+            SDL_utf8strlcpy(picker_status, status, sizeof(picker_status));
+            changed = strcmp(previous, picker_status) != 0;
             SDL_strlcpy(picker_cancel, cancel, sizeof(picker_cancel));
         }
     }
     SDL_free(data);
+    return changed;
 }
 
 #include "notes.h"
 
+enum { STATUS_WIDTH = 736 }; // On the smallest layout.
+static char *state_header, *state_notes;
+
+// A status that does not fit on its line, such as an error with a long address,
+// is also shown in full above the notes, where it wraps and scrolls.
+static void show_long_status(void)
+{
+    static char* detailed;
+    static char shown[sizeof(picker_status)];
+    const char* status = feedback_tab || picker_tab || width(picker_status) <= STATUS_WIDTH ? "" : picker_status;
+    if (strcmp(shown, status)) {
+        // The text above the notes appeared, changed or went away.
+        SDL_strlcpy(shown, status, sizeof(shown));
+        scroll_line = 0;
+    }
+    SDL_free(detailed);
+    detailed = NULL;
+    notes = state_notes;
+    read_note_styles(feedback_tab || packs_tab || picker_tab ? "" : state_header, state_notes);
+    if (!*status) return;
+    size_t shift = strlen(status) + 2, size = strlen(state_notes) + 1;
+    char* joined = SDL_malloc(shift + size);
+    unsigned char* styles = note_styles ? SDL_calloc(shift + size, 1) : NULL;
+    if (!joined || (note_styles && !styles)) {
+        SDL_free(joined);
+        SDL_free(styles);
+        return;
+    }
+    memcpy(joined, status, shift - 2);
+    memcpy(joined + shift - 2, "\n\n", 2);
+    memcpy(joined + shift, state_notes, size);
+    if (styles) {
+        memcpy(styles + shift, note_styles, size);
+        SDL_free(note_styles);
+        note_styles = styles;
+    }
+    notes = detailed = joined;
+}
+
 static void read_state(const char* path)
 {
-    read_picker(path);
+    // Keep the change until it is shown, even if the state cannot be read now.
+    static bool status_changed;
+    status_changed |= read_picker(path);
     size_t length=0;char* data=SDL_LoadFile(path,&length);if(!data||length>4*1024*1024){SDL_free(data);return;}
-    if(state && strcmp(state,data)==0){SDL_free(data);return;}
+    if(state && strcmp(state,data)==0) {
+        SDL_free(data);
+        if (status_changed) {
+            status_changed = false;
+            show_long_status();
+            measure_notes(false);
+        }
+        return;
+    }
     /* Keep an untouched copy for change detection; publish only a complete
      * state and keep its strings alive as one generation. */
     static char* parsed;
@@ -270,16 +325,18 @@ static void read_state(const char* path)
         return;
     }
     SDL_free(state); state = data;
-    if (notes && !feedback_tab && !picker_tab && next_tab == 0 && strcmp(notes, fields[6])) scroll_line = 0;
+    if (state_notes && !feedback_tab && !picker_tab && next_tab == 0 && strcmp(state_notes, fields[6])) scroll_line = 0;
     SDL_free(parsed); parsed = next;
-    read_note_styles(next_tab == 0 ? fields[0] : "", fields[6]);
     read_chrome_labels(fields[0]);
     if (offer != next_offer || packs_tab != (next_tab == 2)) {scroll_line=0;focus_item=0;}
     if(picker_tab!=(next_tab==3)){picker_scroll=picker_index=0;focus_item=2;}
     percent=next_percent;offer=next_offer;packs_tab=next_tab==2;picker_tab=next_tab==3;feedback_tab=next_tab==1;
     community_available=next_available;community_busy=next_busy;language=next_language;
     automatic=strcmp(a,"true")==0;playable=strcmp(p,"true")==0;closable=strcmp(c,"true")==0;
-    status_text=fields[1];version_text=fields[2];heading=fields[3];play_text=fields[4];auto_text=fields[5];notes=fields[6];
+    status_text=fields[1];version_text=fields[2];heading=fields[3];play_text=fields[4];auto_text=fields[5];
+    state_header=fields[0];state_notes=fields[6];
+    status_changed = false;
+    show_long_status();
     measure_notes(false);
     if (feedback_tab) {
         char* label = strchr(notes, '\n');
@@ -531,7 +588,10 @@ static void draw(void)
     button(play_button,play_text?play_text:"Play",focus_item==0,playable);button(language_button,picker_pending?picker_cancel:picker_caption,focus_item==2,picker_pending||picker_enabled);
     if(*picker_status && !picker_tab) {
         SDL_Rect clip={82,208,736+dx,28};SDL_SetRenderClipRect(renderer,&clip);
-        text(picker_status,SDL_max(82,(canvas_w-width(picker_status))/2),210,muted);SDL_SetRenderClipRect(renderer,NULL);
+        char line[sizeof(picker_status)];
+        memcpy(line,picker_status,sizeof(line));
+        fit_picker_name(line,sizeof(line),(float)clip.w);
+        text(line,SDL_max(82,(canvas_w-width(line))/2),210,muted);SDL_SetRenderClipRect(renderer,NULL);
     }
     draw_picker();
     if(offer)button(install_button,auto_text?auto_text:"Install",focus_item==1,1);else {
@@ -798,6 +858,50 @@ static SDL_Texture* font_atlas(const void* data, int first, int count, stbtt_bak
     return atlas;
 }
 
+static bool probe_set_status(const char* path, const char* status)
+{
+    char sidecar[4096], data[2048];
+    int length = snprintf(data, sizeof(data), "1 0\nGame language\n%s\nCancel", status);
+    return snprintf(sidecar, sizeof(sidecar), "%s.language", path) < (int)sizeof(sidecar)
+        && length < (int)sizeof(data) && SDL_SaveFile(sidecar, data, (size_t)length);
+}
+
+/* The notes keep their place unless a long status appears, changes or goes away. */
+static bool probe_status(const char* path)
+{
+    char error[1024], moved[4096];
+    memset(error, 'e', sizeof(error) - 1);
+    error[sizeof(error) - 1] = 0;
+    if (note_scroll_max < 3 || snprintf(moved, sizeof(moved), "%s.moved", path) >= (int)sizeof(moved)) return false;
+
+    if (!probe_set_status(path, "Downloading")) return false;
+    read_state(path);
+    scroll_line = 3;
+    if (!probe_set_status(path, "Language selected")) return false;
+    read_state(path);
+    if (scroll_line != 3 || notes != state_notes) return false;
+
+    if (!probe_set_status(path, error)) return false;
+    read_state(path);
+    if (scroll_line != 0 || strncmp(notes, error, strlen(error))) return false;
+    scroll_line = 3;
+    read_state(path);
+    if (scroll_line != 3) return false;
+
+    // A state that cannot be read for a moment must not hide the next error.
+    error[0] = 'E';
+    if (!probe_set_status(path, error) || !SDL_RenamePath(path, moved)) return false;
+    read_state(path);
+    if (!SDL_RenamePath(moved, path)) return false;
+    read_state(path);
+    if (scroll_line != 0 || strncmp(notes, error, strlen(error))) return false;
+
+    scroll_line = 3;
+    if (!probe_set_status(path, "")) return false;
+    read_state(path);
+    return scroll_line == 0 && notes == state_notes;
+}
+
 static bool probe_resize(SDL_Window* window)
 {
     float low,high;
@@ -863,13 +967,14 @@ int main(int argc,char** argv)
     bool check_resize = argc==5 && strcmp(argv[4],"--check-resize")==0;
     bool check_picker = argc==5 && strcmp(argv[4],"--check-picker")==0;
     bool check_picker_layout = argc==5 && strcmp(argv[4],"--check-picker-layout")==0;
+    bool check_status = argc==5 && strcmp(argv[4],"--check-status")==0;
     bool check_links = argc==5 && strcmp(argv[4],"--check-links")==0;
     bool check_feedback = argc==5 && strcmp(argv[4],"--check-feedback")==0;
     bool fit = argc>=6 && strcmp(argv[4],"--check-label-fit")==0;
     bool sequence = fit || (argc>=6 && strcmp(argv[4],"--check-label-states")==0);
     int next_state=5;
     const char* state_path=argv[1];
-    bool check = check_resize || check_picker || check_picker_layout || check_feedback || check_links || sequence
+    bool check = check_resize || check_picker || check_picker_layout || check_feedback || check_links || check_status || sequence
         || (argc==5 && strcmp(argv[4],"--check-render")==0);
     if(argc!=4 && !check)return 2;
     if(!SDL_Init(SDL_INIT_VIDEO)){fprintf(stderr,"%s\n",SDL_GetError());return 1;}
@@ -973,6 +1078,7 @@ int main(int argc,char** argv)
             }
         }
         if (check_resize && !probe_resize(window)) return 1;
+        if (check_status && !probe_status(argv[1])) return 1;
         if(fit) {
             // Route a hidden-window synthetic click through the real hit test.
             SDL_Event click={.type=SDL_EVENT_MOUSE_BUTTON_UP};

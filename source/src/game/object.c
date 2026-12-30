@@ -1806,7 +1806,8 @@ bool object_is_static(int64_t obj)
 }
 
 // 0x43D9F0
-bool sub_43D9F0(int x, int y, int64_t* obj_ptr, unsigned int flags)
+bool object_pick_at(int x, int y, int64_t* obj_ptr, unsigned int flags,
+    bool (*exclude)(int64_t obj, int64_t viewer), int64_t viewer)
 {
     TigRect rect;
     LocRect loc_rect;
@@ -1891,6 +1892,12 @@ bool sub_43D9F0(int x, int y, int64_t* obj_ptr, unsigned int flags)
                             }
 
                             object_get_rect(obj_node->obj, 0, &obj_rect);
+                            // Include the two-pixel tolerance used for nearby opaque pixels.
+                            if (x + 2 < obj_rect.x || x - 2 >= obj_rect.x + obj_rect.width
+                                || y + 2 < obj_rect.y || y - 2 >= obj_rect.y + obj_rect.height
+                                || exclude(obj_node->obj, viewer)) {
+                                continue;
+                            }
 
                             aid = obj_field_int32_get(obj_node->obj, OBJ_F_CURRENT_AID);
                             scale = obj_field_int32_get(obj_node->obj, OBJ_F_BLIT_SCALE);

@@ -1,0 +1,19 @@
+1
+00:00:00,000 --> 00:00:04,278
+Having joined with Kerghan in his quest to extinguish all life,
+
+2
+00:00:04,278 --> 00:00:09,020
+you returned to Arcanum by his side and vanquished all that lived there.
+
+3
+00:00:09,780 --> 00:00:11,700
+Kerghan then turned on you.
+
+4
+00:00:11,700 --> 00:00:17,320
+In the ensuing battle you narrowly defeated him, but at great cost to yourself.
+
+5
+00:00:18,180 --> 00:00:24,740
+You are even now sitting upon the ruins of Arcanum, waiting for your end to come.

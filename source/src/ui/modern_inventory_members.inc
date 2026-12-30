@@ -1,3 +1,13 @@
+/* Whether the player can take control of this party member. */
+static bool inventory_member_ready(int64_t member)
+{
+    if (!member || !obj_handle_is_valid(member) || critter_is_dead(member)) return false;
+    return member == player_get_local_pc_obj()
+        || (critter_is_active(member)
+            && !(obj_field_int32_get(member, OBJ_F_CRITTER_FLAGS) & (OCF_FLEEING | OCF_SPELL_FLEE | OCF_SURRENDERED))
+            && (!(obj_field_int32_get(member, OBJ_F_SPELL_FLAGS) & OSF_MIND_CONTROLLED) || critter_can_command_familiar(member)));
+}
+
 /* The party member after or before this one: the hero, then the companions in
  * portrait order, and around. Skips those who cannot be controlled. Returns null
  * when there is nobody else. */
@@ -16,14 +26,7 @@ static int64_t party_member_step(int64_t current, bool next, int* slot, int* cou
     for (int step = 1; step < total; step++) {
         *slot = (from + step * step_dir) % total;
         int64_t cand = *slot == 0 ? hero : members[*slot - 1];
-        if (!cand || !obj_handle_is_valid(cand) || critter_is_dead(cand)) continue;
-        if (*slot > 0) {
-            if (!critter_is_active(cand)
-                || (obj_field_int32_get(cand, OBJ_F_CRITTER_FLAGS) & (OCF_FLEEING | OCF_SPELL_FLEE | OCF_SURRENDERED))
-                || ((obj_field_int32_get(cand, OBJ_F_SPELL_FLAGS) & OSF_MIND_CONTROLLED) && !critter_can_command_familiar(cand)))
-                continue;
-        }
-        return cand;
+        if (inventory_member_ready(cand)) return cand;
     }
     return OBJ_HANDLE_NULL;
 }
@@ -40,18 +43,11 @@ static bool inventory_can_switch_member(const ModernInventory* inv)
         && !combat_turn_based_is_active() && !combat_realtime_active();
 }
 
-/* Returns false when this is not a character's own inventory. */
-static bool inventory_switch_member(bool next, bool temporary)
+/* Slot 0 is the hero, the others follow the order of the portraits. */
+static void inventory_show_member(const ModernInventory* inv, int64_t target_obj, int target_slot, int count, bool temporary)
 {
-    ModernInventory inv;
-    if (!modern_inventory_state(&inv) || inv.mode != INVEN_UI_MODE_INVENTORY) return false;
-    if (intgame_mode_get() == INTGAME_MODE_QUANTITY || inven_ui_drag_item_obj_get()) return true;
-    if (combat_turn_based_is_active() || combat_realtime_active()) return true;
-    int target_slot, count;
-    int64_t target_obj = party_member_step(inv.pc, next, &target_slot, &count);
-    if (!target_obj) return true;
     int64_t prev_selected = modern_party_selected();
-    int64_t prev_actor = inv.pc;
+    int64_t prev_actor = inv->pc;
     inventory_search_focus(false);
     modern_inventory_action(0);
     bool selected_ok = modern_party_select(target_slot == 0 ? OBJ_HANDLE_NULL : target_obj);
@@ -77,7 +73,35 @@ static bool inventory_switch_member(bool next, bool temporary)
         modern_party_select(prev_selected);
         inven_ui_open(prev_actor, OBJ_HANDLE_NULL, INVEN_UI_MODE_INVENTORY);
     }
+}
+
+/* Returns false when this is not a character's own inventory. */
+static bool inventory_switch_member(bool next, bool temporary)
+{
+    ModernInventory inv;
+    if (!modern_inventory_state(&inv) || inv.mode != INVEN_UI_MODE_INVENTORY) return false;
+    if (intgame_mode_get() == INTGAME_MODE_QUANTITY || inven_ui_drag_item_obj_get()) return true;
+    if (combat_turn_based_is_active() || combat_realtime_active()) return true;
+    int target_slot, count;
+    int64_t target_obj = party_member_step(inv.pc, next, &target_slot, &count);
+    if (!target_obj) return true;
+    inventory_show_member(&inv, target_obj, target_slot, count, temporary);
     return true;
+}
+
+/* The same switch and limits as Tab, straight to one person. */
+static void inventory_show_party_member(int64_t member)
+{
+    ModernInventory inv;
+    if (!modern_inventory_state(&inv) || !inventory_can_switch_member(&inv)
+        || member == inv.pc || !inventory_member_ready(member)) return;
+    int64_t members[128];
+    int count = modern_followers_get(members, 128), slot = 0;
+    if (member != player_get_local_pc_obj()) {
+        while (slot < count && members[slot] != member) slot++;
+        if (slot++ == count) return;
+    }
+    inventory_show_member(&inv, member, slot, count, true);
 }
 
 static void inventory_member_tick(int panel)

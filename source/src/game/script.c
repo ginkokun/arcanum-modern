@@ -2269,7 +2269,15 @@ int script_execute_action(ScriptAction* action, int line, ScriptState* state)
         int cnt = script_resolve_focus_obj(action->op_type[0], action->op_value[0], state, handles, &objects);
         int effect = script_get_value(action->op_type[1], action->op_value[1], state);
         for (int idx = 0; idx < cnt; idx++) {
-            effect_remove_one_typed(handles[idx], effect);
+            // The generic equipment script adds with the Item cause. A spell
+            // or background can have the same ID and precede it in the list.
+            if (state->invocation->attachment_point == SAP_WIELD_ON
+                && state->invocation->script->num == 28012
+                && effect == 118 && effect_is_single_stat_adjustment(effect, STAT_DEXTERITY, 1)) {
+                effect_remove_one_with_cause(handles[idx], effect, EFFECT_CAUSE_ITEM);
+            } else {
+                effect_remove_one_typed(handles[idx], effect);
+            }
         }
         sub_44B8F0(action->op_type[0], &objects);
         return NEXT;

@@ -162,6 +162,14 @@ For hit outcomes, critical misses, protective shields and measured HP changes,
 see [combat diagnostics](combat-diagnostics.md). These use a separate bounded
 journal; older save/crash reports do not contain per-hit evidence.
 
+## Equipment recovery
+
+`load_finalize_recovery` with detail `orphan_item_dexterity` records removal
+of one residual item bonus on Virgil in the Arcanum campaign. The check runs
+after load validation and skips active charged rings, unfamiliar equipment
+scripts and ambiguous stacks. It changes only the loaded party. The source
+archive is untouched.
+
 ## XPR1 settings recovery
 
 `load_finalize_recovery` with detail `progression_xpr1` means the native

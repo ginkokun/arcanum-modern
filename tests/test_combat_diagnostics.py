@@ -91,6 +91,10 @@ int main(void){
  assert(strstr(control,"event=engagement tb=1")&&strstr(control,"detail=attack "));
  assert(strstr(control," a={obj=1 valid=1")&&strstr(control," t={obj=2 valid=1"));
  assert(unlink("ArcanumModern/combat-events.log")==0);
+ combat_log_engagement(1,2,"step_occupied");
+ read_log(control,sizeof(control));
+ assert(strstr(control,"detail=step_occupied ")&&strstr(control," a={obj=1 valid=1")&&strstr(control," t={obj=2 valid=1"));
+ assert(unlink("ArcanumModern/combat-events.log")==0);
  combat_log_engagement(1,2,"dialog_interrupted");
  read_log(control,sizeof(control));
  assert(strstr(control,"detail=dialog_interrupted ")&&strstr(control," t={obj=2 valid=1"));

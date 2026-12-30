@@ -7,6 +7,7 @@
 #include "game/gamelib.h"
 #include "game/gfade.h"
 #include "game/gsound.h"
+#include "ui/modern_subtitles.h"
 #include "game/hrp.h"
 #include "game/mes.h"
 #include "game/campaign/campaign_repairs.h"
@@ -55,9 +56,15 @@ static int slide_ui_type;
 static SDL_Texture* slide_ui_native_texture;
 static int slide_ui_native_width, slide_ui_native_height;
 
+static ModernSubtitles* slide_ui_subtitles;
+
 static void slide_ui_draw_native(SDL_Renderer* renderer)
 {
     int width, height, old_width, old_height;
+    if (slide_ui_native_texture == NULL) {
+        modern_subtitles_draw(slide_ui_subtitles, renderer);
+        return;
+    }
     SDL_RendererLogicalPresentation old_mode;
     SDL_GetRenderOutputSize(renderer, &width, &height);
     SDL_GetRenderLogicalPresentation(renderer, &old_width, &old_height, &old_mode);
@@ -71,6 +78,7 @@ static void slide_ui_draw_native(SDL_Renderer* renderer)
         slide_ui_native_width * scale, slide_ui_native_height * scale };
     SDL_RenderTexture(renderer, slide_ui_native_texture, NULL, &rect);
     SDL_SetRenderLogicalPresentation(renderer, old_width, old_height, old_mode);
+    modern_subtitles_draw(slide_ui_subtitles, renderer);
 }
 
 /* Read the encoded bytes once. Inspect the PNG's IHDR before giving the
@@ -347,7 +355,10 @@ bool slide_ui_do_slide(tig_window_handle_t window_handle, int slide)
             // Perform fade-in effect.
             slide_ui_fade_in();
 
-            // Play voiceover.
+            // Play voiceover. Subtitles share the overlay with the modern
+            // death slide and follow the time since the voice started.
+            slide_ui_subtitles = modern_subtitles_open(speech_path, 0, "slide");
+            if (slide_ui_subtitles != NULL && !native) tig_video_set_slide_overlay(slide_ui_draw_native);
             speech_handle = gsound_play_voice(speech_path, 0);
 
             // Clear initial message queue.
@@ -384,6 +395,10 @@ bool slide_ui_do_slide(tig_window_handle_t window_handle, int slide)
                 // Pump events.
                 tig_ping();
 
+                if (modern_subtitles_update(slide_ui_subtitles, (Uint64)elapsed)) {
+                    tig_window_display();
+                }
+
                 // Process input.
                 while (tig_message_dequeue(&msg) == TIG_OK) {
                     if (msg.type == TIG_MESSAGE_KEYBOARD) {
@@ -411,8 +426,9 @@ bool slide_ui_do_slide(tig_window_handle_t window_handle, int slide)
                 }
             } while ((speech_handle != TIG_SOUND_HANDLE_INVALID && tig_sound_is_playing(speech_handle)) || elapsed < 3000);
 
-            // Clean up voiceover.
+            // Clean up voiceover. The last line leaves with the voice.
             tig_sound_destroy(speech_handle);
+            if (modern_subtitles_update(slide_ui_subtitles, UINT32_MAX)) tig_window_display();
         }
 
         // Clear remaining message queue.
@@ -424,8 +440,10 @@ bool slide_ui_do_slide(tig_window_handle_t window_handle, int slide)
 
         // Keep the native image attached until the fade has fully covered it.
         slide_ui_fade_out();
+        if (native || slide_ui_subtitles != NULL) tig_video_set_slide_overlay(NULL);
+        modern_subtitles_close(slide_ui_subtitles);
+        slide_ui_subtitles = NULL;
         if (native) {
-            tig_video_set_slide_overlay(NULL);
             SDL_DestroyTexture(slide_ui_native_texture);
             slide_ui_native_texture = NULL;
         }

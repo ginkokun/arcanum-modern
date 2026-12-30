@@ -32,7 +32,7 @@ Activez Comparer l’équipement, puis survolez l’épée donnée par le garde.
 Équipez ou retirez une arme ou une armure. Vous pouvez ensuite remettre votre équipement préféré.
 
 [TUTORIAL_TRANSFER]
-Le garde vous a donné 20 pièces. Ouvrez l’échange avec lui et donnez-lui une partie de votre or. Maj + clic transfère toute la pile.
+Dans l’inventaire, faites un clic droit sur la pile de pièces d’or. Sous « Envoyer à », choisissez le garde. Réglez la quantité et validez.
 
 [TUTORIAL_HOTBAR]
 Dans l’inventaire d’Erwin, faites glisser la potion donnée par le garde vers la case 1 de la barre rapide.

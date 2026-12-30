@@ -9,8 +9,13 @@ static bool modern_inventory_bulk_available(void)
                 && critter_leader_get(qword_682C78) == inven_ui_pc_obj));
 }
 
+/* Equipped, hidden and fixed items stay on purpose: only what the receiver
+ * cannot take counts. One answer names what holds back the most items. */
 static void modern_inventory_transfer_all(bool to_player)
 {
+    int64_t left[ITEM_CANNOT_WIELD_TECH_ITEMS + 1] = { 0 };
+    int left_count[ITEM_CANNOT_WIELD_TECH_ITEMS + 1] = { 0 };
+    int reason = ITEM_CANNOT_OK;
     if (!modern_inventory_bulk_available() || inven_ui_drag_item_obj
         || combat_input_actor() != inven_ui_pc_obj
         || (combat_turn_based_is_active() && !combat_input_ready(inven_ui_pc_obj))) return;
@@ -26,8 +31,13 @@ static void modern_inventory_transfer_all(bool to_player)
             || (obj_field_int32_get(items[i], OBJ_F_FLAGS) & OF_OFF)
             || (obj_field_int32_get(items[i], OBJ_F_ITEM_FLAGS) & OIF_NO_DISPLAY)
             || IS_WEAR_INV_LOC(item_inventory_location_get(items[i]))
-            || item_check_remove(items[i]) != ITEM_CANNOT_OK
-            || item_check_insert(items[i], to, &slot) != ITEM_CANNOT_OK) continue;
+            || item_check_remove(items[i]) != ITEM_CANNOT_OK) continue;
+        int refused = item_check_insert(items[i], to, &slot);
+        if (refused != ITEM_CANNOT_OK) {
+            if (left_count[refused]++ == 0) left[refused] = items[i];
+            if (left_count[refused] > left_count[reason]) reason = refused;
+            continue;
+        }
         qword_681450 = from;
         dword_681440 = 0;
         sub_5788C0(items[i], to, slot, 0x21);
@@ -39,5 +49,6 @@ static void modern_inventory_transfer_all(bool to_player)
         item_inventory_slots_get(pc, dword_68111C);
         item_inventory_slots_get(owner, dword_681518);
         redraw_inven(false);
+        if (reason != ITEM_CANNOT_OK) inven_ui_refused(left[reason], to, reason);
     }
 }

@@ -1,0 +1,11 @@
+1
+00:00:00,000 --> 00:00:03,793
+Upon returning to Arcanum, you were revered as a hero,
+
+2
+00:00:03,793 --> 00:00:10,300
+and many legends were told about your adventures and your final battle with Kerghan the Terrible.
+
+3
+00:00:11,140 --> 00:00:18,460
+As years went by, your name became almost mythical, spoken in the same breath as the heroes of old.

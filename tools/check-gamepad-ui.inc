@@ -192,10 +192,33 @@ static void check_gamepad_ui(void)
     check_pad_tap(SDL_GAMEPAD_BUTTON_SOUTH);assert(!inven_ui_drag_item_obj_get());
     check_pad_tap(SDL_GAMEPAD_BUTTON_SOUTH);assert(inven_ui_drag_item_obj_get()==dagger);
     check_pad_tap(SDL_GAMEPAD_BUTTON_EAST);assert(!inven_ui_drag_item_obj_get() && native_panel()==2);
-    check_pad_tap(SDL_GAMEPAD_BUTTON_WEST);assert(pad_binding.type==HOTKEY_ITEM && pad_binding.item==dagger);
+    check_pad_tap(SDL_GAMEPAD_BUTTON_WEST);
+    assert(item_menu_valid() && item_menu.item==dagger && item_menu.focus==ITEM_MENU_USE);
+    check_pad_frame("gamepad-item-menu-1280x800");
+    check_pad_tap(modern_pad_back(&gamepad));
+    assert(!item_menu_valid() && native_panel()==2 && !pad_binding.type);
+    check_pad_tap(SDL_GAMEPAD_BUTTON_WEST);
+    check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    assert(item_menu_valid() && item_menu.focus==ITEM_MENU_ASSIGN);
+    check_pad_tap(modern_pad_confirm(&gamepad));
+    assert(!item_menu_valid() && pad_binding.type==HOTKEY_ITEM && pad_binding.item==dagger);
     check_pad_frame("gamepad-assign-item-1280x800");
     check_pad_tap(SDL_GAMEPAD_BUTTON_SOUTH);assert(!pad_binding.type);
     assert(modern_hotkey_get(0)->type==HOTKEY_ITEM && modern_hotkey_get(0)->item_obj.obj==dagger);
+    if(party_count>0) {
+        /* Send the dagger with the controller and verify actual ownership. */
+        check_pad_tap(SDL_GAMEPAD_BUTTON_WEST);
+        assert(item_menu_valid() && item_menu.item==dagger && item_menu.assign);
+        check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+        check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+        assert(item_menu.focus==0);
+        int64_t recipient=item_menu_layout().members[0], owner=0;
+        check_pad_frame("gamepad-item-recipient");
+        check_pad_tap(modern_pad_confirm(&gamepad));
+        check_pad_frame(NULL);
+        assert(!item_menu_valid() && item_parent(dagger,&owner) && owner==recipient);
+        assert(item_transfer(dagger,player_get_local_pc_obj()));
+    }
     check_pad_press(SDL_GAMEPAD_BUTTON_EAST);assert(native_panel()==0);
     check_pad_release(SDL_GAMEPAD_BUTTON_EAST);assert(!mainmenu_ui_is_active());
     int64_t sheet_pc=player_get_local_pc_obj();
@@ -556,7 +579,7 @@ static void check_gamepad_ui(void)
      * borderless mode disables the entire resolution row. */
     while(modern_graphics.selected.mode!=1)check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
     check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);assert(pad_focus_nodes[pad_focus_index].action==446);
-    /* The replacement media row sits between HD maps and camera mode. */
+    /* The replacement media row sits between local maps and camera mode. */
     for(int i=0;i<pad_focus_count;i++)if(pad_focus_nodes[i].action==425) {
         check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
         assert(pad_focus_nodes[pad_focus_index].action==425);

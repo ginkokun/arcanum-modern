@@ -107,6 +107,12 @@ static void tutorial_draw_lesson(void)
         if(tutorial_step==TUTORIAL_HELLO)tutorial_hello_started=SDL_GetTicks();
         if(tutorial_step==TUTORIAL_ROUTE)tutorial_route_started=false;
         if(tutorial_step==TUTORIAL_SERVICES)tutorial_camera_options_seen=false;
+        /* The preceding weapon lesson may still be filtering out the coins. */
+        if(tutorial_step==TUTORIAL_TRANSFER && panel==2){
+            if(inventory_searching)inventory_search_focus(false);
+            inventory_query[0]=0;
+            inventory_filter=stock_first=0;
+        }
         initial_guide_loc=obj_field_int64_get(guide,OBJ_F_LOCATION);
         initial_weapon=weapon;initial_armor=armor;initial_slot=tutorial_bound_slot();
         initial_zoom=tutorial_step==TUTORIAL_CAMERA?world_zoom:map_camera.scale;
@@ -220,9 +226,9 @@ static void tutorial_draw_lesson(void)
         break;
     case TUTORIAL_TRANSFER:
         voice="TUTORIAL_TRANSFER";
-        line=tr("Le garde vous a donné 20 pièces. Ouvrez l’échange avec lui et donnez-lui une partie de votre or. Maj + clic transfère toute la pile.",
-                "The guard gave you 20 coins. Open trade with him and give him some of your gold. Shift-click transfers the whole stack.");
-        target=-1; complete=item_gold_get(guide)>initial_count;
+        line=tr("Dans l’inventaire, faites un clic droit sur la pile de pièces d’or. Sous « Envoyer à », choisissez le garde. Réglez la quantité et validez.",
+                "In your inventory, right-click the stack of gold coins. Under Send to, choose the guard. Set the amount and confirm.");
+        target=panel==2?-1:2; complete=item_gold_get(guide)>initial_count;
         break;
     case TUTORIAL_HOTBAR: {
         voice="TUTORIAL_HOTBAR";
@@ -451,6 +457,9 @@ static void tutorial_draw_lesson(void)
     /* Journal filters sit below the book. Other panels put their controls
      * at the bottom of the screen, including the map's route button. */
     float footer=tutorial_gamepad && panel && !journal?128:5;
+    /* Leave the quick slots and the inventory confirmation button accessible. */
+    if(panel==2 && !journal && binding_dock.w>0)
+        footer=fmaxf(5,canvas_h-binding_dock.y+8);
     SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:top,width,height};
     tutorial_pad_visible=tutorial_gamepad;
     if(tutorial_gamepad)hud_panel(note);

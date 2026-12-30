@@ -879,7 +879,7 @@ void logbook_ui_switch_tab(int tab, bool preserve_page)
 void logbook_ui_turn_page_right(void)
 {
     if (logbook_ui_last_visible_entry < logbook_ui_entry_count - 1
-        && (logbook_ui_current_page - 1) / 2 < 100) {
+        && (logbook_ui_current_page - 1) / 2 + 1 < (int)SDL_arraysize(logbook_ui_page_spread_starts)) {
         logbook_ui_current_page += 2;
         logbook_ui_page_spread_starts[(logbook_ui_current_page - 1) / 2] = logbook_ui_last_visible_entry + 1;
         logbook_ui_refresh();
@@ -1309,7 +1309,7 @@ void logbook_ui_load_data(void)
         //
         // All injuries starts striked out (see below).
         index = logbook_find_first_injury(logbook_ui_obj, &desc, &injury);
-        while (index != 0) {
+        while (index != 0 && logbook_ui_entry_count < (int)SDL_arraysize(logbook_ui_entry_ids)) {
             logbook_ui_entry_ids[logbook_ui_entry_count] = desc;
             logbook_ui_entry_datetimes[logbook_ui_entry_count].milliseconds = injury;
             logbook_ui_entry_fonts[logbook_ui_entry_count] = logbook_ui_font_struck;
@@ -1695,6 +1695,8 @@ void logbook_ui_format_kill_or_injury(char* buffer, size_t maxlen, int index)
         desc_str = description_get(logbook_ui_entry_ids[index]);
         if (desc_str != NULL) {
             snprintf(buffer, maxlen, "%s %s", mes_file_entry.str, desc_str);
+        } else {
+            SDL_strlcpy(buffer, mes_file_entry.str, maxlen);
         }
     }
 }

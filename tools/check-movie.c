@@ -3,6 +3,8 @@
 #include <tig/tig.h>
 #include "ui/modern_movie.h"
 #include "ui/modern_ui.h"
+#include "../tests/movie_test_subtitles.inc"
+
 /* Headless test focus only; production always checks the actual SDL window. */
 static SDL_Window* check_movie_focus(void);
 #define SDL_GetKeyboardFocus check_movie_focus
@@ -129,10 +131,13 @@ int main(int argc, char** argv)
     assert(SDL_AddTimer(500, interrupt_movie, (void*)1));
     assert(tig_movie_play(argv[1], TIG_MOVIE_IGNORE_KEYBOARD, 0) == TIG_OK);
     assert(SDL_GetTicks() - start >= 450 && SDL_GetTicks() - start < 2000);
-    SDL_CloseJoystick(test_stick);assert(SDL_DetachVirtualJoystick(device));SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    SDL_CloseJoystick(test_stick);assert(SDL_DetachVirtualJoystick(device));
+    /* Keep input initialized as in the game. The quit timing must exclude device discovery. */
     start = SDL_GetTicks();
     assert(tig_movie_play(argv[1], 0, 0) == TIG_OK);
-    assert(SDL_GetTicks() - start < 100);
+    Uint64 quit_ms = SDL_GetTicks() - start;
+    SDL_Log("Movie with pending quit returned after %llu ms", (unsigned long long)quit_ms);
+    assert(quit_ms < 100);
     TigMessage message;
     bool quit = false;
     while (tig_message_dequeue(&message) == TIG_OK) if (message.type == TIG_MESSAGE_QUIT) quit = true;
@@ -142,6 +147,7 @@ int main(int argc, char** argv)
     assert(tig_movie_play(argv[1], 0, 0) == TIG_OK);
     assert(SDL_GetTicks() - start >= 150);
     assert(SDL_GetTicks() - start < 2000);
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     tig_exit();
     puts("PASS: Bink playback, A/B/Start taps before and after UI startup, held-button barrier, renderer restoration, keyboard skip and quit propagation");
     return 0;
