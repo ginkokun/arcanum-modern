@@ -331,10 +331,7 @@ static void pad_move_focus(int dx,int dy)
     int action=pad_focus_index>=0?pad_focus_nodes[pad_focus_index].action:-1,desired=-1;
     int before=pad_focus_index;
     int pair=pad_sheet()?-1:pad_value_pair(action);
-    bool toggle = pad_options() && ((pad_graphics() && action == 429)
-        || (options_tab == 0 && (action == 447 || action == 417 || action == 419))
-        || (options_tab == 1 && action == 449)
-        || (options_tab == 3 && key_gamepad && (action == 463 || action == 464 || action == 472)));
+    bool toggle = pad_options() && ((pad_graphics() && action == 429) || (options_tab == 0 && (action == 447 || action == 417 || action == 419)) || (options_tab == 1 && action == 449) || (options_tab == 3 && key_gamepad && (action == 463 || action == 464 || action == 472)));
     if(dx && (pair>=0 || toggle)) {
         int adjust=pair>=0?pair+(dx>0):action;
         if(pad_action_available(adjust)) {
@@ -731,7 +728,8 @@ static int64_t pad_inventory_item(void)
 static void pad_item_menu_tick(Uint32 pressed, Uint64 now)
 {
     Uint32 directions = gamepad.held | pressed;
-    int dy = directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_UP) ? -1 : directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? 1 : 0;
+    int dy = directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_UP) ? -1
+        : directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? 1 : 0;
     if (!dy && gamepad.left.length > 0.45f && fabsf(gamepad.left.y) >= fabsf(gamepad.left.x)) dy = gamepad.left.y < 0 ? -1 : 1;
     int direction = dy ? (dy + 1) * 3 + 1 : -1;
     if (dy && (direction != pad_repeat_direction || now >= pad_repeat_at)) {

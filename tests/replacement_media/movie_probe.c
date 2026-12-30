@@ -13,6 +13,7 @@
 #endif
 
 #include <SDL3/SDL.h>
+#include "../movie_test_subtitles.inc"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 
@@ -608,6 +609,9 @@ int tig_movie_play(const char* path, TigMovieFlags flags, int track)
             assert(SDL_GetAtomicInt(&entered) && atomic_load(&movie_file_busy));
         if (strcmp(mode, "stock") == 0 || (sync_mode && strstr(mode, "_stock")))
             return native_player(path, flags, track);
+        ModernSubtitles* captions = modern_subtitles_take_movie();
+        assert(captions && captions->track == track);
+        modern_subtitles_close(captions);
         return TIG_OK;
     }
     assert(strcmp(path, "modern-ui/hd-movies/Logo.bik") == 0);

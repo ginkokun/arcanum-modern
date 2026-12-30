@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <SDL3/SDL.h>
+#include "../movie_test_subtitles.inc"
 
 #include "ui/modern_media.h"
 #include "ui/modern_portrait_image.inc"
@@ -209,6 +210,9 @@ static void modern_movie_cancel(void) { movie_prepared_path[0] = 0; }
 static int tig_movie_play(const char* path, unsigned flags, int track)
 {
     assert(flags == TIG_MOVIE_NO_FINAL_FLIP && track == 0 && sound_locks == 1);
+    ModernSubtitles* captions = modern_subtitles_take_movie();
+    assert(captions && captions->track == track);
+    modern_subtitles_close(captions);
     if (strcmp(path, "synthetic-archive-movie") == 0) {
         assert(!movie_prepared_path[0]);
         movie_original++;
@@ -228,9 +232,11 @@ static void check_movie(bool replacement)
     movie_original = movie_replacement = movie_prepare_calls = 0;
     bool prepare = modern_visual_improvements_enabled() && modern_media_movies_enabled();
     gmovie_play_path("movies\\Logo.bik", GAME_MOVIE_NO_FINAL_FLIP, 0);
+    assert(!test_captions.open && !pending_captions);
     assert(movie_original == !replacement && movie_replacement == replacement && !sound_locks);
     assert(movie_prepare_calls == (int)prepare && !movie_prepared_path[0]);
     gmovie_play_path("movies\\Missing.bik", GAME_MOVIE_NO_FINAL_FLIP, 0);
+    assert(!test_captions.open && !pending_captions);
     assert(movie_original == !replacement + 1 && movie_replacement == replacement);
     assert(movie_prepare_calls == 2 * (int)prepare && !movie_prepared_path[0] && !sound_locks);
 }

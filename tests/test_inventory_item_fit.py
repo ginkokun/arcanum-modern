@@ -12,7 +12,7 @@ item = (source / "game/item.c").read_text(encoding="utf-8")
 inven = (source / "ui/inven_ui.c").read_text(encoding="utf-8")
 panels = (source / "ui/modern_panels.inc").read_text(encoding="utf-8")
 fit = (source / "ui/modern_item_fit.inc").read_text(encoding="utf-8")
-give = re.search(r"enum \{ ITEM_GIVE_REFUSED[^}]*\};", (source / "ui/modern_ui.h").read_text(encoding="utf-8"))
+give = re.search(r"enum\s*\{\s*ITEM_GIVE_REFUSED\b[^}]*\};", (source / "ui/modern_ui.h").read_text(encoding="utf-8"))
 cannot = re.search(r"typedef enum ItemCannot \{.*?\} ItemCannot;", (source / "game/item.h").read_text(encoding="utf-8"), re.S)
 
 
