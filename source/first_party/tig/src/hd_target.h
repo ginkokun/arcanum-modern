@@ -45,6 +45,24 @@ bool hd_covers(TigVideoBuffer *src, const TigRect *r);
 void hd_write(SDL_Surface *src, SDL_Surface *dst, bool ok, bool overwrite);
 const HdTarget *hd_target_get(SDL_Surface *logical);
 void hd_target_release(SDL_Surface *logical);
+/* What the renderer's copy needs since the last take: move the old picture,
+ * then replace the regions, which can overlap. No regions and no move mean
+ * that the copy is still the same picture. */
+enum { HD_CHANGED_MAX = 12 };
+typedef struct {
+    const uint32_t* pixels; /* whole picture, with the pitch of the target */
+    SDL_Point moved;
+    SDL_Rect regions[HD_CHANGED_MAX];
+    int count;
+} HdTargetUpdate;
+bool hd_target_take_update(SDL_Surface* logical, HdTargetUpdate* out);
+/* Call before the write it describes. A window that alone fills the screen is
+ * not copied: true means that the screen's target reads its pixels instead. */
+bool hd_target_share(SDL_Surface* dst, SDL_Surface* src, const SDL_Rect* rect);
+/* Before the pixels of a target that is only a source are read. */
+void hd_target_unshare(SDL_Surface* logical);
+/* Call before a target is copied onto itself, moved by logical pixels. */
+void hd_target_move(SDL_Surface* logical, int dx, int dy);
 bool hd_target_seed_original(SDL_Surface* logical);
 void hd_targets_window(bool composing);
 SDL_Surface *hd_art_surface(TigVideoBuffer *buffer);

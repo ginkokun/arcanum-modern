@@ -50,6 +50,8 @@ static bool SDL_RenderCoordinatesFromWindow(void* r,float x,float y,float* rx,fl
     *ry=(y-(window_h-logical_h*scale)/2)/scale;return true;
 }
 static bool hud_region(float x,float y){(void)x;return y<70 || y>770;}
+static int settles;
+static void tig_video_hd_settle(void){++settles;}
 static bool modern_world_resize(int w,int h,float ax,float ay){
     resize_attempts++;
     if(fail_resize)return false;
@@ -91,13 +93,18 @@ static void test_display_roundtrips(void){
 
     reset_zoom(1280,720);
     assert(logical_w==1280 && logical_h==720 && world_zoom==1);
+    settles=0;
     window_w=3440;window_h=1440;world_zoom_sync();
+    assert(!settles); /* Only the player's own zoom waits for HD. */
     assert(logical_w==1720 && logical_h==720 && world_zoom==2 && zoom_factor==1);
 
     /* At the smaller output the .5x minimum is stricter in relative terms.
      * Wheel input starts at that visible clamp, not at the latent preference. */
     SDL_Event e={.type=1,.wheel={1720,720,-7,0}};
     assert(world_zoom_event(&e));world_zoom_sync();
+#ifdef ARC_HD_SLICE
+    assert(settles==1);
+#endif
     float selected=zoom_factor;
     assert(selected>.42f && selected<.5f);
     window_w=1280;window_h=720;world_zoom_sync();

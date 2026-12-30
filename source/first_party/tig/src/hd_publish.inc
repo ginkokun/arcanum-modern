@@ -2,7 +2,7 @@
 #include "hd_group.h"
 SDL_Surface *hd_art_surface(TigVideoBuffer *b) { return b->surface; }
 static SDL_AtomicInt device_lost;
-static SDL_Texture *physical;
+static SDL_Texture *physical, *shifted; /* the second one only while scrolling */
 static HdPublication published;
 static HdLayer world_ui, world_cursor;
 static bool watching, armed;
@@ -10,6 +10,7 @@ static struct HdSwitch {
     bool desired, attempted, drawing, restore_after_resize;
     bool held; /* a resize left the set open; choosing Classic must still close it */
     uint64_t queued, start, generation;
+    uint64_t settled; /* no HD redraw before this time */
     size_t previous_bytes;
 } live;
 /* Measured in successful TIG presents, not time or held flip attempts. The
@@ -57,6 +58,19 @@ bool tig_video_hd_resize_pending(void)
 {
     return live.restore_after_resize && live.desired && !live.attempted;
 }
+/* A complete HD redraw takes much longer than one frame. Drawing it for every
+ * wheel step made the zoom stutter, and each picture was replaced at once. */
+enum { HD_SETTLE_MS = 150 };
+void tig_video_hd_settle(void)
+{
+    if (live.restore_after_resize) live.settled = SDL_GetTicksNS() + SDL_MS_TO_NS(HD_SETTLE_MS);
+}
+
+bool tig_video_hd_settling(void)
+{
+    return tig_video_hd_resize_pending() && SDL_GetTicksNS() < live.settled;
+}
+
 /* Block nested flips until both world draw and full D0 repair succeed. */
 void tig_video_hd_begin(void) {
     hd_world_end();
@@ -173,7 +187,8 @@ static void hd_start_watch(void) {
 }
 static void hd_release_texture(void) {
     if (physical) SDL_DestroyTexture(physical);
-    physical = NULL;
+    if (shifted) SDL_DestroyTexture(shifted);
+    physical = shifted = NULL;
 }
 static bool hd_current(const HdPublication *frame) {
     if (live.drawing || hd_front_incomplete || hd_failed_count || SDL_GetAtomicInt(&device_lost)) return false;
@@ -204,13 +219,36 @@ static bool hd_fits(SDL_Renderer* r, const HdTarget* t, SDL_ScaleMode* sampling)
         : SDL_SCALEMODE_LINEAR;
     return true;
 }
-static bool hd_draw_base(SDL_Texture *texture, const void *pixels, int width, int height, int pitch) {
+/* A scrolled map is mostly the previous picture in another place. The graphics
+ * chip moves it, and only the uncovered edges have to be sent. */
+static bool hd_shift_texture(SDL_Point by)
+{
+    SDL_Renderer* r = tig_video_state.renderer;
+    if (!shifted) shifted = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, physical->w, physical->h);
+    const SDL_FRect to = { by.x, by.y, physical->w, physical->h };
+    if (!shifted || !SDL_SetTextureScaleMode(physical, SDL_SCALEMODE_NEAREST) || !SDL_SetRenderTarget(r, shifted)) return false;
+    bool ok = SDL_RenderTexture(r, physical, NULL, &to);
+    ok &= SDL_SetRenderTarget(r, NULL);
+    if (!ok) return false;
+    SDL_Texture* old = physical;
+    physical = shifted;
+    shifted = old;
+    return true;
+}
+static bool hd_draw_base(SDL_Texture* texture, const void* pixels, int width, int height, int pitch,
+    const SDL_Rect* changed, int count)
+{
     SDL_Renderer *r = tig_video_state.renderer;
     if (armed && (!texture || texture->w != width || texture->h != height || pitch/4 < width)) return false;
     (void)bench_stage(BS_UPLOAD);
-    bool ok = SDL_UpdateTexture(texture, NULL, pixels, pitch);
+    bool ok = true;
+    for (int i = 0; ok && i < count; ++i) {
+        const SDL_Rect* c = &changed[i];
+        ok = SDL_UpdateTexture(texture, c->w == width && c->h == height ? NULL : c,
+            (const Uint8*)pixels + (size_t)c->y * pitch + (size_t)c->x * 4, pitch);
+        bench_upload(c->w, c->h, pitch, SDL_PIXELFORMAT_XRGB8888, ok);
+    }
     (void)bench_stage(BS_FINAL);
-    bench_upload(width, height, pitch, SDL_PIXELFORMAT_XRGB8888, ok);
     /* Overlays leave their last colour on the renderer. The letterbox can miss
      * an edge column or row, which would show that colour instead of black. */
     ok &= SDL_SetRenderDrawColor(r, 0, 0, 0, SDL_ALPHA_OPAQUE);
@@ -237,15 +275,28 @@ static bool hd_publish_frame(HdPublication *next) {
     else if (!t || !t->valid || hd_targets_pending()) next->reason = HD_INCOMPLETE;
     else if (!hd_fits(r, t, &sampling)) next->reason = HD_OUTPUT;
     else {
-        if (!physical) {
-            physical = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, t->w, t->h);
+        /* At 3440x1440 this picture is up to 80 MiB. Sending it again for every
+         * frame kept the processor busy in a menu where nothing moved. */
+        HdTargetUpdate update;
+        bool fresh = hd_target_take_update(s, &update);
+        if (fresh && !physical) {
+            physical = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, t->w, t->h);
+            update.moved = (SDL_Point) { 0, 0 };
+            update.count = 1;
+            update.regions[0] = (SDL_Rect) { 0, 0, t->w, t->h };
+        }
+        if (fresh && physical && (update.moved.x || update.moved.y) && !hd_shift_texture(update.moved)) {
+            update.count = 1;
+            update.regions[0] = (SDL_Rect) { 0, 0, t->w, t->h };
         }
         /* The output can resize without invalidating the logical surface. */
         if (physical && !SDL_SetTextureScaleMode(physical, sampling)) hd_release_texture();
         *next = (HdPublication){next->serial, t->generation, t->order, true, HD_READY};
-        if (physical && hd_draw_base(physical,t->pixels,t->w,t->h,t->pitch) && hd_current(next)) return true;
+        if (fresh && physical && hd_draw_base(physical, update.pixels, t->w, t->h, t->pitch, update.regions, update.count) && hd_current(next)) return true;
+        /* The taken regions may not have arrived: the next copy starts whole. */
+        hd_release_texture();
         *next = (HdPublication){.serial=next->serial, .reason=HD_TEXTURE};
     }
-    return hd_current(next) && hd_draw_base(tig_video_state.texture,s->pixels,s->w,s->h,s->pitch);
+    return hd_current(next) && hd_draw_base(tig_video_state.texture, s->pixels, s->w, s->h, s->pitch, &(SDL_Rect) { 0, 0, s->w, s->h }, 1);
 }
 #endif

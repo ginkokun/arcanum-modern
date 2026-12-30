@@ -11,7 +11,9 @@ enum {KB_INVENTORY,KB_JOURNAL,KB_CHARACTER,KB_MAP,KB_SPELLS,KB_SKILLS,
 enum {KEY_SHIFT=1<<16,KEY_MOUSE=1<<17};
 #ifdef ARC_HD_SLICE
 #define CLASSIC_HD_KEY "classic_hd"
-#define CLASSIC_HD_DEFAULT (SDL_SCANCODE_F5 | KEY_SHIFT)
+#define CLASSIC_HD_DEFAULT SDL_SCANCODE_B
+/* The default before; saved settings can still contain it. */
+#define CLASSIC_HD_OLD_DEFAULT (SDL_SCANCODE_F5 | KEY_SHIFT)
 #endif
 static int key_binding[KB_COUNT];
 /* Original shortcuts, with A/S/W moved to leave physical WASD available. */
@@ -105,12 +107,11 @@ static const char* key_name(int i)
 /* Translate canonical letter defaults to the current keyboard layout. */
 static int key_default(int i)
 {
+    int binding = key_defaults[i];
 #ifdef ARC_HD_SLICE
-    if (i == KB_GRAPHICS) {
-        return CLASSIC_HD_DEFAULT;
-    }
+    if (i == KB_GRAPHICS) binding = CLASSIC_HD_DEFAULT;
 #endif
-    int binding=key_defaults[i],key=binding&~KEY_SHIFT;
+    int key = binding & ~KEY_SHIFT;
     if(i>=KB_UP && i<=KB_RIGHT)return binding; // Physical WASD becomes ZQSD on AZERTY.
     if(key>=SDL_SCANCODE_A && key<=SDL_SCANCODE_Z)
         return SDL_GetScancodeFromKey('a'+key-SDL_SCANCODE_A,NULL)|(binding&KEY_SHIFT);
@@ -146,7 +147,7 @@ static bool key_allowed(int key)
 static bool key_binding_allowed(int i, int key)
 {
 #ifdef ARC_HD_SLICE
-    if (i == KB_GRAPHICS && key == CLASSIC_HD_DEFAULT) {
+    if (i == KB_GRAPHICS && key == CLASSIC_HD_OLD_DEFAULT) {
         return true;
     }
 #endif

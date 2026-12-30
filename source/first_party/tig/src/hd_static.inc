@@ -1,6 +1,9 @@
 static uint32_t hd_over(const unsigned char *p, uint32_t old)
 {
     unsigned a = p[3], color = 0;
+    /* Most texels are one of these two, and the result is the same. */
+    if (a == 255) return (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+    if (!a) return old & 0xffffff;
     for (int i = 0; i < 3; ++i) {
         unsigned bg = (old >> (16 - 8*i)) & 255;
         color = (color << 8) | ((a*p[i] + (255-a)*bg + 127) / 255);
@@ -257,30 +260,37 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     }
     bool sampled = false;
     bool flip = !!(b->flags & TIG_ART_BLT_FLIP_X) != mirrored;
+    /* One draw has one tint, so three short tables replace a lookup in the
+     * large shared one for every texel. */
+    unsigned char lit[3][256];
+    if (image)
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 256; ++k)
+                lit[c][k] = tint == 0xffffff ? k : tig_color_mult_table[256 * k + ((tint >> (16 - 8 * c)) & 255)];
+    /* The clip has whole logical pixels: decide once for each, then draw its
+     * two texels in this row. A zoom step redraws tens of millions of them. */
+    int first = t->clip.x / 2, last = (t->clip.x + t->clip.w) / 2;
     for (int y = t->clip.y; y < t->clip.y + t->clip.h; ++y) {
-        int v = y - 2*oy;
+        int v = (int)(y - 2 * oy);
         uint32_t *row = t->pixels + y*(t->pitch/4);
-        for (int x = t->clip.x; x < t->clip.x + t->clip.w; ++x) {
-            int u = x - 2*ox;
-            if (flip) u = 2*w-1-u;
-            /* SDL keys the cached source, never the replacement or indexed path.
-             * Mirrored art is already mirrored there. */
-            if (cache && ((uint32_t*)cache->pixels)[v / 2 * (cache->pitch / 4) + (x - 2 * ox) / 2] == key) continue;
-            if ((actor || override) && image && !e->pixels_tbl[d][f][(v / 2) * w + u / 2]) continue;
-            if (image) {
-                const unsigned char* sample = image->rgba + 4 * (image->w * v + u);
-                sampled |= sample[3] != 0;
-                unsigned char lit[4];
-                if (tint != 0xffffff) {
-                    for (int c = 0; c < 3; ++c)
-                        lit[c] = tig_color_mult_table[256 * sample[c] + ((tint >> (16 - 8 * c)) & 255)];
-                    lit[3] = sample[3];
-                    sample = lit;
-                }
-                row[x] = hd_over(sample, row[x]);
-            } else {
-                uint8_t index = e->pixels_tbl[d][f][(v/2)*w + u/2];
-                if (index) row[x] = palette->colors[index];
+        const uint8_t* indexes = e->pixels_tbl[d][f] + (v / 2) * w;
+        /* SDL keys the cached source, never the replacement or indexed path.
+         * Mirrored art is already mirrored there. */
+        const uint32_t* cached = cache ? (const uint32_t*)cache->pixels + v / 2 * (cache->pitch / 4) : NULL;
+        const unsigned char* texels = image ? image->rgba + 4 * (size_t)image->w * v : NULL;
+        for (int x = first; x < last; ++x) {
+            int c = (int)(x - ox), u = flip ? w - 1 - c : c;
+            if (cached && cached[c] == key) continue;
+            if (!image) {
+                if (indexes[u]) row[2 * x] = row[2 * x + 1] = palette->colors[indexes[u]];
+                continue;
+            }
+            if ((actor || override) && !indexes[u]) continue;
+            for (int k = 0; k < 2; ++k) {
+                const unsigned char* sample = texels + 4 * (2 * u + (flip ? 1 - k : k));
+                if (!sample[3]) continue;
+                sampled = true;
+                row[2 * x + k] = hd_over((unsigned char[4]) { lit[0][sample[0]], lit[1][sample[1]], lit[2][sample[2]], sample[3] }, row[2 * x + k]);
             }
         }
     }

@@ -128,11 +128,13 @@ static void rgb(const char* tag, SDL_Surface* s) {
     }
 }
 static int fail_uploads, present_count;
-static bool upload(SDL_Texture* texture, const SDL_Rect* rect, const void* pixels, int pitch) {
-    CHECK(!rect);
+static bool upload(SDL_Texture* texture, const SDL_Rect* rect, const void* pixels, int pitch)
+{
     if (fail_uploads) { --fail_uploads; return false; }
     if (work_test) return SDL_UpdateTexture(texture, rect, pixels, pitch);
-    SDL_Surface* base=SDL_CreateSurfaceFrom(WIDTH,HEIGHT,SDL_PIXELFORMAT_XRGB8888,(void*)pixels,pitch);
+    /* A region points into the whole picture, which the oracle prints. */
+    const Uint8* whole = (const Uint8*)pixels - (rect ? (size_t)rect->y * pitch + (size_t)rect->x * 4 : 0);
+    SDL_Surface* base = SDL_CreateSurfaceFrom(WIDTH, HEIGHT, SDL_PIXELFORMAT_XRGB8888, (void*)whole, pitch);
     CHECK(base); rgb("D0",base); SDL_DestroySurface(base);
     return SDL_UpdateTexture(texture,rect,pixels,pitch);
 }

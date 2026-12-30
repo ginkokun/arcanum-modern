@@ -18,7 +18,7 @@ static void test_targets(void)
     hd_targets_configure(4096, 4096);
     CHECK(!hd_target_begin(s, &outside) && !hd_targets_bytes());
     const HdTarget *t = hd_target_begin(s, &partial);
-    CHECK(t && t->w == WIDTH*2 && t->h == HEIGHT*2 && t->pitch > t->w*4);
+    CHECK(t && t->w == WIDTH * 2 && t->h == HEIGHT * 2 && t->pitch == t->w * 4);
     CHECK(!t->clip.x && !t->clip.y && t->clip.w == 4 && t->clip.h == 2);
     size_t bytes = (size_t)t->pitch * t->h;
     CHECK(hd_targets_bytes() == bytes && alloc_bytes == bytes);
@@ -53,6 +53,32 @@ static void test_targets(void)
     CHECK(t && t->generation != generation);
     hd_target_finish(s, old, true); /* stale completion after same-address reuse */
     CHECK(!t->valid);
+    /* The renderer's copy needs every written region, once. */
+    HdTargetUpdate update;
+    SDL_Rect* changed = update.regions;
+    CHECK(hd_target_take_update(s, &update) && update.count == 1 && SDL_RectsEqual(&changed[0], &(SDL_Rect) { 0, 0, t->w, t->h }));
+    CHECK(hd_target_take_update(s, &update) && !update.count);
+    CHECK(hd_target_begin(s, &(TigRect) { 0, 0, 1, 1 }) && hd_target_begin(s, &(TigRect) { WIDTH - 1, HEIGHT - 1, 1, 1 }));
+    CHECK(hd_target_take_update(s, &update) && update.count == 2);
+    CHECK(hd_target_begin(s, &(TigRect) { 0, 0, 1, 1 }) && hd_target_begin(s, &(TigRect) { 1, 0, 1, 1 }));
+    CHECK(hd_target_take_update(s, &update) && update.count == 1 && SDL_RectsEqual(&changed[0], &(SDL_Rect) { 0, 0, 4, 2 }));
+    bool seen[HEIGHT][WIDTH] = { 0 };
+    for (int i = 0; i < 200; ++i) {
+        int x = i * 7 % WIDTH, y = i * 5 % HEIGHT;
+        if (i % 3 == 0) CHECK(hd_target_begin(s, &(TigRect) { x, y, 1, 1 }) && (seen[y][x] = true));
+        if (i % 20 != 19) continue;
+        CHECK(hd_target_take_update(s, &update));
+        int count = update.count;
+        CHECK(count > 0 && count <= HD_CHANGED_MAX);
+        for (y = 0; y < HEIGHT; ++y)
+            for (x = 0; x < WIDTH; ++x) {
+                bool sent = false;
+                for (int k = 0; k < count; ++k)
+                    sent |= SDL_PointInRect(&(SDL_Point) { 2 * x + 1, 2 * y + 1 }, &changed[k]);
+                CHECK(sent || !seen[y][x]);
+                seen[y][x] = false;
+            }
+    }
     alias = SDL_CreateSurfaceFrom(s->w, s->h, s->format, s->pixels, s->pitch);
     CHECK(alias && !hd_target_begin(alias, NULL) && !hd_targets_bytes());
     CHECK(!hd_targets_exhausted());
@@ -143,6 +169,7 @@ static void test_targets(void)
     for (int i = 0; i < WIDTH; ++i) CHECK((row[i] & 0xffffff) == (i && i < 4 ? 0x1234 : 0));
     for (int x = 0; x < dst->w; ++x) CHECK(sample(dst,x,6) == (x >= 2 && x < 8 ? 0x1234 : 0));
     CHECK(tig_video_resize_logical(1,1) && hd_targets_bytes() == bytes);
+    test_updates(front);
     test_ops(front);
     test_publish(front);
     CHECK(!tig_video_resize_logical(800,600) && !hd_targets_bytes());

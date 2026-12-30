@@ -248,7 +248,12 @@ static void test_publish(SDL_Surface *front) {
     tig_video_world_layers(native_overlay = capture, cursor_overlay = native_cursor);
     CHECK(!tig_video_fill(&(TigRect){2,1,1,1},0x456789));
     verify_frame(box,HD_READY);
-    fail_uploads = 1; verify_frame(box,HD_TEXTURE);
+    /* An unchanged picture is already on the renderer; a changed one is sent. */
+    fail_uploads = 1;
+    verify_frame(box, HD_READY);
+    CHECK(fail_uploads == 1 && !tig_video_fill(&(TigRect) { 2, 1, 1, 1 }, 0x456789));
+    verify_frame(box, HD_TEXTURE);
+    CHECK(!fail_uploads && !physical);
     int before = present_count;
     fail_uploads = 2;
     CHECK(tig_video_flip() && !fail_uploads && published.reason == HD_HELD && present_count == before);
@@ -267,9 +272,20 @@ static void test_publish(SDL_Surface *front) {
     CHECK(!hd_target_begin(front,NULL));
     CHECK(!tig_video_flip() && published.reason == HD_MEMORY);
     CHECK(!tig_video_flip() && published.reason == HD_MEMORY);
-    const char *totals = "world_requested=16 world_shown=5 world_incomplete=2 world_rejected=4"
-        " world_output=1 world_texture=1 world_pack=1 world_memory=2";
-    CHECK(world_lines == 16 && strstr(last_graphics,totals));
+    const char* totals = "world_requested=17 world_shown=6 world_incomplete=2 world_rejected=4"
+                         " world_output=1 world_texture=1 world_pack=1 world_memory=2";
+    CHECK(world_lines == 17 && strstr(last_graphics, totals));
+    /* While the zoom still changes, a draw stays in Classic and starts nothing. */
+    struct HdSwitch switched = live;
+    live.attempted = false;
+    live.restore_after_resize = true;
+    tig_video_hd_settle();
+    CHECK(tig_video_hd_settling() && tig_video_hd_pending());
+    gamelib_draw();
+    CHECK(live.generation == switched.generation && !live.attempted);
+    live.settled = SDL_GetTicksNS();
+    CHECK(!tig_video_hd_settling() && tig_video_hd_pending());
+    live = switched;
     tig_video_hd_request(false);
     CHECK(gamelib_draw() && !live.attempted);
     CHECK(strstr(last_graphics," summary=1 ") && strstr(last_graphics,totals));
@@ -319,7 +335,7 @@ static void test_publish(SDL_Surface *front) {
     reset_at_cursor = true;
     CHECK(SDL_UpdateTexture(marker,NULL,&(uint32_t){0},4));
     CHECK(tig_video_flip() && tig_video_flip() && published.reason == HD_RESET && published.serial == serial && present_count == before+3);
-    CHECK(world_lines == 16);
+    CHECK(world_lines == 17);
     SDL_SetLogOutputFunction(previous,data);
     SDL_SetLogPriority(SDL_LOG_CATEGORY_APPLICATION,level);
     /* Start the separate recovery test after the injected device-loss case. */

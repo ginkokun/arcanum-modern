@@ -74,7 +74,9 @@ static float text_line_height(void) {return 27*text_scale/100.0f;}
 static int SDL_strlcpy(char* dst,const char* src,size_t size)
 {return snprintf(dst,size,"%s",src);}
 static Uint64 SDL_GetTicks(void) {return 0;}
-static void SDL_GetCurrentRenderOutputSize(void* r,int* w,int* h)
+static void* SDL_GetRenderTarget(void* r){(void)r;return NULL;}
+static void SDL_GetCurrentRenderOutputSize(void* r,int* w,int* h){(void)r;*w=*h=0;}
+static void SDL_GetRenderOutputSize(void* r,int* w,int* h)
 {(void)r;*w=width;*h=height;}
 static SDL_Texture* rgba_texture(int w,int h,const Uint32* pixels)
 {assert(w>0 && h>0 && pixels);return &texture;}

@@ -4,6 +4,14 @@ typedef struct {
     SDL_Surface *logical;
     HdTarget target;
     bool pending, was_valid;
+    /* For the renderer's copy: see HdTargetUpdate. */
+    SDL_Rect changed[HD_CHANGED_MAX];
+    int changed_count;
+    SDL_Point moved;
+    /* The screen only: the window whose pixels it shows without a copy. */
+    SDL_Surface* shared;
+    uint64_t shared_order; /* of the window when it was last composed */
+    bool shared_sent;
 } Slot;
 
 static Slot slots[16];
@@ -46,6 +54,23 @@ bool hd_targets_pending(void) {
 static uint64_t serial, rejections;
 static bool rejected;
 
+/* Announced by hd_target_share and hd_target_move for the next write only. */
+static bool next_shared, next_moved;
+
+static Slot* lookup(SDL_Surface* s);
+
+/* Give the screen its own pixels again. */
+static void unshare(Slot* slot)
+{
+    if (!slot->shared) return;
+    Slot* window = lookup(slot->shared);
+    slot->shared = NULL;
+    if (window && window->target.valid)
+        SDL_memcpy(slot->target.pixels, window->target.pixels, (size_t)slot->target.pitch * slot->target.h);
+    else
+        slot->target.valid = false;
+}
+
 static void clear(Slot *slot)
 {
     HdTarget *t = &slot->target;
@@ -79,7 +104,7 @@ void hd_targets_configure(size_t bytes, int renderer_axis)
 size_t hd_targets_bytes(void) { return used; }
 void hd_targets_window(bool composing) { in_window = composing; }
 
-static Slot *lookup(SDL_Surface *s)
+static Slot* lookup(SDL_Surface* s)
 {
     if (!limit || !s) return NULL;
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) {
@@ -107,15 +132,120 @@ void hd_target_release(SDL_Surface *s)
 {
     hd_write(NULL, s, true, true);
     Slot *slot = lookup(s);
-    if (slot) clear(slot);
+    if (!slot) return;
+    for (size_t i = 0; i < SDL_arraysize(slots); ++i)
+        if (slots[i].shared == s) unshare(&slots[i]);
+    clear(slot);
+}
+
+/* Many small regions stay apart, so that a walking figure in one corner and a
+ * lamp in another do not send everything between them. */
+static void note_changed(Slot* slot, SDL_Rect r)
+{
+    for (int i = 0; i < slot->changed_count; ++i) {
+        SDL_Rect both;
+        SDL_GetRectUnion(&slot->changed[i], &r, &both);
+        int64_t apart = (int64_t)slot->changed[i].w * slot->changed[i].h + (int64_t)r.w * r.h;
+        if ((int64_t)both.w * both.h > apart && slot->changed_count < HD_CHANGED_MAX) continue;
+        /* The larger region can now touch the others: start over with it. */
+        slot->changed[i] = slot->changed[--slot->changed_count];
+        r = both;
+        i = -1;
+    }
+    slot->changed[slot->changed_count++] = r;
+}
+
+static void forget_changes(Slot* slot)
+{
+    slot->changed_count = 0;
+    slot->moved = (SDL_Point) { 0, 0 };
+}
+
+void hd_target_move(SDL_Surface* s, int dx, int dy)
+{
+    Slot* slot = lookup(s);
+    if (!slot || !limit || paused) return;
+    const SDL_Rect whole = { 0, 0, slot->target.w, slot->target.h };
+    SDL_Rect old[HD_CHANGED_MAX], r = whole;
+    int count = slot->changed_count;
+    SDL_memcpy(old, slot->changed, count * sizeof(*old));
+    slot->changed_count = 0;
+    slot->moved.x += 2 * dx;
+    slot->moved.y += 2 * dy;
+    next_moved = true;
+    /* What was changed moves along; the uncovered edges are new. */
+    for (int i = 0; i < count; ++i) {
+        old[i].x += 2 * dx;
+        old[i].y += 2 * dy;
+        if (SDL_GetRectIntersection(&old[i], &whole, &r)) note_changed(slot, r);
+    }
+    if (dx) note_changed(slot, (SDL_Rect) { dx > 0 ? 0 : whole.w + 2 * dx, 0, 2 * SDL_abs(dx), whole.h });
+    if (dy) note_changed(slot, (SDL_Rect) { 0, dy > 0 ? 0 : whole.h + 2 * dy, whole.w, 2 * SDL_abs(dy) });
+    if (SDL_abs(slot->moved.x) >= whole.w || SDL_abs(slot->moved.y) >= whole.h) {
+        forget_changes(slot);
+        note_changed(slot, whole);
+    }
+}
+
+bool hd_target_share(SDL_Surface* dst, SDL_Surface* src, const SDL_Rect* rect)
+{
+    SDL_Rect clip;
+    if (!in_window || paused || dst == src || !SDL_GetSurfaceClipRect(dst, &clip) || clip.w != dst->w || clip.h != dst->h) return false;
+    Slot *screen = lookup(dst), *window = lookup(src);
+    /* The second lookup can suspend the pool. */
+    if (!limit || !screen || !window || !window->target.valid
+        || window->target.w != screen->target.w || window->target.h != screen->target.h) return false;
+    if (screen->shared != src) {
+        if (rect->x > 0 || rect->y > 0 || rect->x + rect->w < dst->w || rect->y + rect->h < dst->h) return false;
+        screen->shared = src;
+        screen->shared_sent = false;
+    }
+    screen->shared_order = window->target.order;
+    next_shared = true;
+    return true;
+}
+
+void hd_target_unshare(SDL_Surface* s)
+{
+    Slot* slot = lookup(s);
+    if (slot) unshare(slot);
+}
+
+bool hd_target_take_update(SDL_Surface* s, HdTargetUpdate* out)
+{
+    Slot* slot = lookup(s);
+    if (!slot) return false;
+    Slot* from = slot;
+    out->moved = (SDL_Point) { 0, 0 };
+    out->count = 0;
+    if (slot->shared) {
+        from = lookup(slot->shared);
+        if (!from || !from->target.valid) return false;
+        out->pixels = from->target.pixels;
+        /* Already drawn into, but not composed yet: keep the sent picture. */
+        if (slot->shared_sent && from->target.order != slot->shared_order) return true;
+        forget_changes(slot);
+        if (!slot->shared_sent) {
+            slot->shared_sent = true;
+            forget_changes(from);
+            note_changed(from, (SDL_Rect) { 0, 0, from->target.w, from->target.h });
+        }
+    }
+    out->pixels = from->target.pixels;
+    out->moved = from->moved;
+    out->count = from->changed_count;
+    SDL_memcpy(out->regions, from->changed, out->count * sizeof(*out->regions));
+    forget_changes(from);
+    return true;
 }
 
 static Slot *acquire(SDL_Surface *s)
 {
     Slot *slot = lookup(s);
     if (slot || !limit) return slot;
-    /* Axis already bounded, so even padded pitch * height fits in 32 bits. */
-    int pitch = (8 * s->w + 63) & ~63;
+    /* No padding: SDL would copy the picture once more before an upload.
+     * Axis already bounded, so pitch * height fits in 32 bits. */
+    int pitch = 8 * s->w;
     size_t bytes = (size_t)pitch * (2 * s->h);
     if (bytes > limit - used) return NULL;
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) {
@@ -135,7 +265,8 @@ static Slot *acquire(SDL_Surface *s)
 
 static const HdTarget *begin(SDL_Surface *s, const TigRect *rect, bool physical)
 {
-    bool pool_full = false;
+    bool pool_full = false, shared = next_shared, moved = next_moved;
+    next_shared = next_moved = false;
     if (!limit || paused) return NULL;
     if (!s || s->format != SDL_PIXELFORMAT_XRGB8888 || !s->pixels ||
         s->w <= 0 || s->h <= 0 || s->w > axis / 2 || s->h > axis / 2 ||
@@ -161,6 +292,8 @@ static const HdTarget *begin(SDL_Surface *s, const TigRect *rect, bool physical)
     HdTarget *t = &slot->target;
     t->clip = (SDL_Rect){2*x, 2*y, 2*(right-x), 2*(bottom-y)};
     t->order = serial;
+    if (!shared) unshare(slot);
+    if (!moved) note_changed(slot, t->clip);
     slot->pending = physical;
     slot->was_valid = t->valid;
     t->valid = false;
@@ -231,6 +364,7 @@ void hd_targets_reject(void)
     for (size_t i = 0; i < SDL_arraysize(slots); ++i) {
         slots[i].target.valid = false;
         slots[i].pending = false;
+        slots[i].shared = NULL;
     }
 }
 
