@@ -190,14 +190,16 @@ static int ambient_test(void)
         TigArtBlitInfo actor = tree;
         actor.art_id = tig_art_id_frame_set((unsigned)TIG_ART_TYPE_CRITTER << 28, frame);
         actor.dst_rect = &b;
-        tig_art_prepare_static(&tree);
-        tig_art_prepare_actor(17, &actor);
         TigRect aside = { 480, 300, 3, 4 };
         TigPalette override = { .colors = { [2] = 0 } };
         TigArtBlitInfo marker = tree;
         marker.dst_rect = &aside;
         marker.flags = pass == BLEND ? TIG_ART_BLT_BLEND_COLOR_CONST : TIG_ART_BLT_PALETTE_OVERRIDE;
         marker.palette = &override;
+        /* Scenery that is always lit still gets its HD group. */
+        if (pass == PREFIX) tig_art_flush();
+        tig_art_prepare_static(pass == PREFIX ? &marker : &tree);
+        tig_art_prepare_actor(17, &actor);
         unsigned before = hashes;
         if (pass == PREFIX) {
             /* The first draw of the frame may be an override: it starts the HD world. */

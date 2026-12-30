@@ -283,12 +283,17 @@ static void test_effect_exact(void)
         TIG_ART_BLT_BLEND_ALPHA_CONST | TIG_ART_BLT_PALETTE_OVERRIDE,
         TIG_ART_BLT_BLEND_ALPHA_AVG,
         TIG_ART_BLT_BLEND_ALPHA_LERP_X,
+        TIG_ART_BLT_BLEND_ALPHA_LERP_Y,
+        TIG_ART_BLT_BLEND_ALPHA_LERP_BOTH,
+        TIG_ART_BLT_BLEND_ALPHA_SRC,
         TIG_ART_BLT_BLEND_ALPHA_STIPPLE_S, /* see-through wall */
         TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D, /* fading roof */
         TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D | TIG_ART_BLT_PALETTE_OVERRIDE,
     };
     b.alpha[0] = 90;
     b.alpha[1] = 200;
+    b.alpha[2] = 40;
+    b.alpha[3] = 150;
     unsigned lit_draws = 0, blend_draws = 0;
     for (size_t kind = 0; kind < SDL_arraysize(kinds); ++kind) {
         b.art_id = (tig_art_id_t)kinds[kind] << ART_ID_TYPE_SHIFT;
@@ -308,6 +313,12 @@ static void test_effect_exact(void)
                     for (size_t i = 0; i < SDL_arraysize(blended); ++i) {
                         b.flags = blended[i] | (flip ? TIG_ART_BLT_FLIP_X : 0);
                         CHECK(effect_blend_check(&b) || !inside);
+                        ++blend_draws;
+                    }
+                    /* The stock blitter handles only complete frames upside down. */
+                    if (inside) {
+                        b.flags = TIG_ART_BLT_FLIP_Y | TIG_ART_BLT_PALETTE_ORIGINAL | (flip ? TIG_ART_BLT_FLIP_X : 0);
+                        CHECK(effect_blend_check(&b));
                         ++blend_draws;
                     }
                     /* Scaled shadows and overlays, larger and smaller. */
@@ -347,14 +358,21 @@ static void test_effect_exact(void)
     tig_art_bits_per_pixel = 32;
     CHECK(rc == -1 && t->valid && !hd_targets_pending());
 
-    /* A failed draw rejects the frame and clears the marker. */
+    /* A failed draw rejects the frame and clears the marker: the only one of a
+     * copy, and each of the four planes and the Classic one of a blend. */
     b.art_id = tile;
-    effect_background(0x445566);
-    t = effect_seed();
-    effect_fail = true;
-    CHECK(tig_art_blit(&b) == TIG_ERR_GENERIC);
-    effect_fail = false;
-    CHECK(!hd_art_destination && hd_targets_rejected() && !t->valid && !hd_targets_pending());
+    for (int call = 0; call <= 5; ++call) {
+        b.flags = call ? TIG_ART_BLT_BLEND_SUB | TIG_ART_BLT_BLEND_COLOR_CONST : supported;
+        effect_background(0x445566);
+        t = effect_seed();
+        effect_fail = SDL_max(call, 1);
+        CHECK(tig_art_blit(&b) == TIG_ERR_GENERIC);
+        CHECK(!effect_fail);
+        CHECK(!hd_art_destination && hd_targets_rejected() && !t->valid && !hd_targets_pending());
+        for (int y = 0; y < EFFECT_H; ++y)
+            for (int x = 0; x < EFFECT_W; ++x)
+                CHECK(effect_row(y)[x] == (0xff000000u | (0x445566 + 0x030507u * (uint32_t)(y * EFFECT_W + x))));
+    }
 
     fprintf(stderr,
         "PASS: effect draws: %u single draws (%u outside) and 200 "
