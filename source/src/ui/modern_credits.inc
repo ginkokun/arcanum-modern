@@ -1,5 +1,7 @@
 /* The module script owns the order and the installed slide resources. */
 #include "modern_credit_text_adapter.inc"
+#include "modern_credit_bindings.h"
+#include "../../../shared/world_updates_codec.h"
 typedef struct CreditPage {
     SDL_Texture* image;
     SDL_Surface* pixels;
@@ -8,7 +10,62 @@ typedef struct CreditPage {
     char voice[TIG_MAX_PATH];
     /* NULL until a source-authorized exact slide/content identity is available. */
     const CreditTextPage* text;
+    const CreditBinding* binding;
 } CreditPage;
+
+/* Hash only an exact candidate pathname and size from the existing resolver.
+ * Decode the same verified bytes in memory; unknown/modded/French pages retain
+ * the ordinary SDL_LoadBMP path. Never write or export a source image. */
+static SDL_Surface* credit_load_binding(const char* path,const char* resource,int slide,
+    const CreditBinding** binding)
+{
+    *binding=NULL;
+    const CreditBinding* b=credit_find_binding(slide,resource);
+    if(b) {
+        SDL_IOStream* file=SDL_IOFromFile(path,"rb");
+        Sint64 size=file?SDL_GetIOSize(file):-1;
+        void* data=NULL;
+        SDL_Surface* surface=NULL;
+        if(size>0 && size==(Sint64)b->bytes) {
+            data=SDL_malloc((size_t)size);
+            if(data && SDL_ReadIO(file,data,(size_t)size)==(size_t)size) {
+                uint8_t digest[32];rw_sha256(data,(size_t)size,digest);
+                if(credit_binding_matches(b,(size_t)size,b->width,b->height,digest)) {
+                    SDL_IOStream* memory=SDL_IOFromConstMem(data,(size_t)size);
+                    if(memory) surface=SDL_LoadBMP_IO(memory,true);
+                    if(surface && !credit_binding_matches(b,(size_t)size,surface->w,surface->h,digest)) {
+                        SDL_DestroySurface(surface);surface=NULL;
+                    }
+                }
+            }
+        }
+        bool closed=!file || SDL_CloseIO(file);
+        SDL_free(data);
+        if(surface && closed) {*binding=b;return surface;}
+        if(surface) SDL_DestroySurface(surface);
+    }
+    return SDL_LoadBMP(path);
+}
+
+/* The original logo uses the very same loaded texture, never a new asset.
+ * No text or logo is drawn if any verified row/crop cannot safely fit. */
+static bool credit_prepare_bound_text(const CreditPage* p,SDL_FRect panel,CreditLayout* layout,
+    SDL_FRect* logo_src,SDL_FRect* logo_dst)
+{
+    *logo_src=*logo_dst=(SDL_FRect){0};
+    if(!p->binding || !p->text || !credit_binding_logo_valid(p->binding)) return false;
+    if(p->binding->logo_label) {
+        CreditRect r=p->binding->logo;
+        float aspect=r.w/r.h;
+        float h=fminf(72,(panel.w-72)*.75f/aspect);
+        if(!isfinite(h)||h<24||panel.h<=h+96) return false;
+        float w=h*aspect;
+        *logo_src=(SDL_FRect){r.x,r.y,r.w,r.h};
+        *logo_dst=(SDL_FRect){panel.x+(panel.w-w)/2,panel.y+18,w,h};
+        panel.y+=h+10;panel.h-=h+10;
+    }
+    return credit_prepare_native_text(p->text,panel,layout);
+}
 
 /* Compare a coarse grid to group cards painted on the same background.
  * Cards with independent artwork keep their complete image. */
@@ -201,7 +258,8 @@ static void draw_credits(SDL_Renderer* target)
     float text_w=fminf(canvas_w-32,canvas_h*1.12f);
     SDL_FRect text_panel={(canvas_w-text_w)/2,81,text_w,panel_h};
     CreditLayout text_layout;
-    bool native_text=credit_prepare_native_text(current->text,text_panel,&text_layout);
+    SDL_FRect logo_src,logo_dst;
+    bool native_text=credit_prepare_bound_text(current,text_panel,&text_layout,&logo_src,&logo_dst);
     if(native_text) panel=text_panel;
     SDL_BlendMode old_blend;
     SDL_GetRenderDrawBlendMode(renderer,&old_blend);
@@ -211,6 +269,10 @@ static void draw_credits(SDL_Renderer* target)
     Uint64 age=SDL_GetTicks()-album.page_started;
     Uint8 light=age>=320?255:(Uint8)(255*age/320);
     if(native_text) {
+        if(logo_dst.w>0) {
+            SDL_SetTextureColorMod(current->image,light,light,light);
+            SDL_RenderTexture(renderer,current->image,&logo_src,&logo_dst);
+        }
         credit_render_native_text(&text_layout,light);
     } else {
         SDL_FRect crop=credit_fill_panel(current->crop,current->size,(panel.w-36)/(panel.h-36));
@@ -254,8 +316,9 @@ bool modern_ui_credits(const int* slides,int count,
         char bmp[TIG_MAX_PATH],path[TIG_MAX_PATH];
         if(!assets(slides[loaded],bmp,sizeof(bmp),pages[loaded].voice,sizeof(pages[loaded].voice))
             || !tig_file_extract(bmp,path)) break;
-        SDL_Surface* surface=SDL_LoadBMP(path);
+        SDL_Surface* surface=credit_load_binding(path,bmp,slides[loaded],&pages[loaded].binding);
         if(!surface) break;
+        if(pages[loaded].binding) pages[loaded].text=pages[loaded].binding->text;
         pages[loaded].image=SDL_CreateTextureFromSurface(renderer,surface);
         pages[loaded].size=(SDL_FPoint){(float)surface->w,(float)surface->h};
         pages[loaded].crop=(SDL_FRect){0,0,(float)surface->w,(float)surface->h};

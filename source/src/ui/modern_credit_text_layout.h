@@ -6,6 +6,7 @@
 #define CREDIT_TEXT_LAYOUT_H
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <math.h>
 #define CREDIT_MAX_ROWS 40
 typedef struct {float x,y,w,h;} CreditRect;
@@ -16,6 +17,8 @@ typedef struct {
   bool artwork_only;
   size_t count;
   const CreditTextRow* rows;
+  /* Original factual group starts; bit zero is intentionally ignored. */
+  uint64_t group_starts;
 } CreditTextPage;
 typedef bool (*CreditMeasure)(int font,const char* text,CreditGlyphBounds* b,void* context);
 typedef struct {float x,y;int font;const char* text;} CreditPlacedRow;
@@ -44,6 +47,7 @@ static bool credit_text_layout(const CreditTextPage* p,CreditRect panel,
         height+=g.bottom-g.top;
     }
     height+=gap*(p->count-1);
+    for(size_t i=1;i<p->count;i++) if(p->group_starts&(UINT64_C(1)<<i)) height+=3*gap;
     if(!isfinite(width)||!isfinite(height)||width<=0||height<=0) return false;
     float scale=fminf(1,fminf(w/width,h/height));
     if(!isfinite(scale)||scale<min_scale) return false;
@@ -51,6 +55,7 @@ static bool credit_text_layout(const CreditTextPage* p,CreditRect panel,
     for(size_t i=0;i<p->count;i++) {
         CreditGlyphBounds g=b[i];
         const CreditTextRow* r=&p->rows[i];
+        if(i && (p->group_starts&(UINT64_C(1)<<i))) y+=3*gap*scale;
         out->rows[i]=(CreditPlacedRow){panel.x+(panel.w-(g.right-g.left)*scale)/2-g.left*scale,
            y-g.top*scale,r->font,r->text};
         y+=(g.bottom-g.top+gap)*scale;

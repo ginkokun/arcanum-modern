@@ -35,7 +35,7 @@ static bool credit_native_measure(int font,const char* text,CreditGlyphBounds* b
 static bool credit_prepare_native_text(const CreditTextPage* p,SDL_FRect panel,CreditLayout* l)
 {
     return credit_text_layout(p,(CreditRect){panel.x,panel.y,panel.w,panel.h},
-            36,12,.8,credit_native_measure,NULL,l);
+            36,p && p->group_starts?4:12,.8,credit_native_measure,NULL,l);
 }
 static void credit_render_native_text(const CreditLayout* l,Uint8 light)
 {
