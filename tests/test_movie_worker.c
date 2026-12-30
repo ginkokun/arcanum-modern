@@ -49,7 +49,8 @@ static bool test_regular(const char* path, int64_t* size)
 {
     if (all_missing) {
         atomic_store(&entered, true);
-        while (!atomic_load(&release_probe)) delay();
+        while (!atomic_load(&release_probe))
+            delay();
         static const char* const expected[] = { "800/missing.bik", "1080/missing.bik", "1440/missing.bik", "missing.bik" };
         assert(missing_lookups < 4 && !strcmp(path, expected[missing_lookups++]));
     }
@@ -172,7 +173,8 @@ int main(void)
             wait_true(&movie_file_busy, false);
         } else {
             atomic_store(&release_probe, true);
-            for (int n = 0; n < 5000 && atomic_load(&file->state) != MOVIE_FILE_DONE; ++n) delay();
+            for (int n = 0; n < 5000 && atomic_load(&file->state) != MOVIE_FILE_DONE; ++n)
+                delay();
             assert(movie_file_poll(file, true) == MOVIE_FILE_DONE);
             assert(!movie_file_usable(file) && missing_lookups == 4);
             movie_file_close(file);

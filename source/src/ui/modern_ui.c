@@ -7,12 +7,12 @@
 /* Arcanum Renaissance: native-resolution presentation, independent of world pixels.
  * Original artwork is read from the user's DAT files; gameplay remains upstream.
  */
-#include "ui/modern_subtitles.h"
 #include "game/modern_save_directory.h"
 #include "ui/modern_gamepad.h"
 #include "ui/modern_graphics.h"
 #include "ui/modern_hd_files.h"
 #include "ui/modern_media.h"
+#include "ui/modern_subtitles.h"
 #include "ui/modern_ui.h"
 #include "ui/modern_ui_images.h"
 #include "ui/modern_version.h"
@@ -4135,12 +4135,13 @@ void modern_ui_menu_tick(void)
         }
         break;
     case 449:
-        if(type==MM_WINDOW_OPTIONS && options_tab==1) {
-            settings_set_value(&settings,MODERN_SUBTITLES_KEY,!settings_get_value(&settings,MODERN_SUBTITLES_KEY));
+        if (type == MM_WINDOW_OPTIONS && options_tab == 1) {
+            settings_set_value(&settings, MODERN_SUBTITLES_KEY, !settings_get_value(&settings, MODERN_SUBTITLES_KEY));
             settings_save(&settings);
         }
 #ifdef ARC_HD_SLICE
-        else if (type == MM_WINDOW_OPTIONS && options_tab < 0) choose_graphics(false);
+        else if (type == MM_WINDOW_OPTIONS && options_tab < 0)
+            choose_graphics(false);
 #endif
         break;
     case 447:

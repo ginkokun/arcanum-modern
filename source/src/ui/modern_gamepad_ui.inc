@@ -331,10 +331,10 @@ static void pad_move_focus(int dx,int dy)
     int action=pad_focus_index>=0?pad_focus_nodes[pad_focus_index].action:-1,desired=-1;
     int before=pad_focus_index;
     int pair=pad_sheet()?-1:pad_value_pair(action);
-    bool toggle=pad_options() && ((pad_graphics() && action==429)
-        || (options_tab==0 && (action==447 || action==417 || action==419))
-        || (options_tab==1 && action==449)
-        || (options_tab==3 && key_gamepad && (action==463 || action==464 || action==472)));
+    bool toggle = pad_options() && ((pad_graphics() && action == 429)
+        || (options_tab == 0 && (action == 447 || action == 417 || action == 419))
+        || (options_tab == 1 && action == 449)
+        || (options_tab == 3 && key_gamepad && (action == 463 || action == 464 || action == 472)));
     if(dx && (pair>=0 || toggle)) {
         int adjust=pair>=0?pair+(dx>0):action;
         if(pad_action_available(adjust)) {
@@ -443,7 +443,10 @@ static void pad_cancel(void)
 {
     if(save_directory_open){save_directory_cancel();return;}
     modern_pad_log("cancel",pad_screen(),intgame_mode_get());
-    if(item_menu_valid()){item_menu_close();return;}
+    if (item_menu_valid()) {
+        item_menu_close();
+        return;
+    }
     if(party_menu_obj){party_menu_obj=0;return;}
     if(pad_binding.type){pad_binding.type=HOTKEY_NONE;modern_pad_barrier(&gamepad);return;}
     if(pad_radial){pad_radial=false;pad_radial_slot=-1;modern_pad_barrier(&gamepad);return;}
@@ -714,34 +717,40 @@ static void pad_sheet_section(bool next)
 /* The item under the pointer in a character's own bag or equipment. */
 static int64_t pad_inventory_item(void)
 {
-    for(int i=0;native_panel()==2 && i<panel_region_count;i++) {
-        PanelRegion* r=&panel_regions[i];
-        if(r->kind!=2 || !inside(r->rect,mouse_x,mouse_y))continue;
-        int64_t item=modern_inventory_at(r->x+(mouse_x-r->rect.x)*r->w/r->rect.w,r->y+(mouse_y-r->rect.y)*r->h/r->rect.h);
-        return item && (!r->w || inventory_match(item))?item:0;
+    for (int i = 0; native_panel() == 2 && i < panel_region_count; i++) {
+        PanelRegion* r = &panel_regions[i];
+        if (r->kind != 2 || !inside(r->rect, mouse_x, mouse_y))
+            continue;
+        int64_t item = modern_inventory_at(r->x + (mouse_x - r->rect.x) * r->w / r->rect.w, r->y + (mouse_y - r->rect.y) * r->h / r->rect.h);
+        return item && (!r->w || inventory_match(item)) ? item : 0;
     }
     return 0;
 }
 
 /* Up and down move, A chooses, X closes. Y and the pointer wait until it is closed. */
-static void pad_item_menu_tick(Uint32 pressed,Uint64 now)
+static void pad_item_menu_tick(Uint32 pressed, Uint64 now)
 {
-    Uint32 directions=gamepad.held|pressed;
-    int dy=directions&PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_UP)?-1:directions&PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_DOWN)?1:0;
-    if(!dy && gamepad.left.length>0.45f && fabsf(gamepad.left.y)>=fabsf(gamepad.left.x))dy=gamepad.left.y<0?-1:1;
-    int direction=dy?(dy+1)*3+1:-1;
-    if(dy && (direction!=pad_repeat_direction || now>=pad_repeat_at)) {
-        item_menu_step(dy);pad_repeat_at=now+(direction!=pad_repeat_direction?350:110);
+    Uint32 directions = gamepad.held | pressed;
+    int dy = directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_UP) ? -1 : directions & PAD_BUTTON(SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? 1 : 0;
+    if (!dy && gamepad.left.length > 0.45f && fabsf(gamepad.left.y) >= fabsf(gamepad.left.x)) dy = gamepad.left.y < 0 ? -1 : 1;
+    int direction = dy ? (dy + 1) * 3 + 1 : -1;
+    if (dy && (direction != pad_repeat_direction || now >= pad_repeat_at)) {
+        item_menu_step(dy);
+        pad_repeat_at = now + (direction != pad_repeat_direction ? 350 : 110);
     }
-    pad_repeat_direction=direction;
-    if(pressed&PAD_BUTTON(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER))item_menu_turn(-1);
-    if(pressed&PAD_BUTTON(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER))item_menu_turn(1);
-    if(pressed&PAD_BUTTON(SDL_GAMEPAD_BUTTON_WEST)){item_menu_close();return;}
-    if(!(pressed&PAD_BUTTON(modern_pad_confirm(&gamepad))) || !item_menu_confirm())return;
-    modern_pad_log("item-menu",pad_screen(),item_menu.choice);
-    if(item_menu.choice==ITEM_MENU_ASSIGN) {
-        pad_binding=(QuickBinding){.type=HOTKEY_ITEM,.item=item_menu.item,.actor=item_menu.actor,.slot=-1};
-        pad_binding_slot=0;item_menu_close();
+    pad_repeat_direction = direction;
+    if (pressed & PAD_BUTTON(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) item_menu_turn(-1);
+    if (pressed & PAD_BUTTON(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) item_menu_turn(1);
+    if (pressed & PAD_BUTTON(SDL_GAMEPAD_BUTTON_WEST)) {
+        item_menu_close();
+        return;
+    }
+    if (!(pressed & PAD_BUTTON(modern_pad_confirm(&gamepad))) || !item_menu_confirm()) return;
+    modern_pad_log("item-menu", pad_screen(), item_menu.choice);
+    if (item_menu.choice == ITEM_MENU_ASSIGN) {
+        pad_binding = (QuickBinding) { .type = HOTKEY_ITEM, .item = item_menu.item, .actor = item_menu.actor, .slot = -1 };
+        pad_binding_slot = 0;
+        item_menu_close();
     }
     /* item_menu_tick runs the other options. */
     modern_pad_barrier(&gamepad);
@@ -809,7 +818,10 @@ static void pad_ui_tick(void)
         }
         modern_intgame_gamepad_combat();modern_pad_log("combat-toggle",screen,combat_turn_based_is_active());return;
     }
-    if(item_menu_valid()){pad_item_menu_tick(pressed,now);return;}
+    if (item_menu_valid()) {
+        pad_item_menu_tick(pressed, now);
+        return;
+    }
     if(pad_binding.type) {
         int sector=modern_pad_sector(gamepad.right.length>0.35f?gamepad.right:gamepad.left,10);
         if(sector>=0)pad_binding_slot=sector;

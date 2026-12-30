@@ -31,7 +31,10 @@ static bool hd;
 /* The actual Audio option uses the settings service; observe only this key,
  * and distinguish its save from the Graphics INI persistence. */
 #define MODERN_SUBTITLES_KEY "modern subtitles"
-typedef struct SubtitleSettings { int enabled; unsigned saves; } SubtitleSettings;
+typedef struct SubtitleSettings {
+    int enabled;
+    unsigned saves;
+} SubtitleSettings;
 static SubtitleSettings settings = { 1, 0 };
 static int settings_get_value(SubtitleSettings* state, const char* key)
 {

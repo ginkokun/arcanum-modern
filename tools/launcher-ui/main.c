@@ -967,7 +967,7 @@ int main(int argc,char** argv)
     bool check_resize = argc==5 && strcmp(argv[4],"--check-resize")==0;
     bool check_picker = argc==5 && strcmp(argv[4],"--check-picker")==0;
     bool check_picker_layout = argc==5 && strcmp(argv[4],"--check-picker-layout")==0;
-    bool check_status = argc==5 && strcmp(argv[4],"--check-status")==0;
+    bool check_status = argc == 5 && strcmp(argv[4], "--check-status") == 0;
     bool check_links = argc==5 && strcmp(argv[4],"--check-links")==0;
     bool check_feedback = argc==5 && strcmp(argv[4],"--check-feedback")==0;
     bool fit = argc>=6 && strcmp(argv[4],"--check-label-fit")==0;

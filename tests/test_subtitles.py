@@ -132,8 +132,8 @@ gamelib = text('game/gamelib.c')
 assert 'settings_register(&settings, MODERN_SUBTITLES_KEY, "1", NULL);' in gamelib
 menu = text('ui/modern_ui.c')
 assert re.search(r'if\(options_tab==1\)\{\s*bool on=settings_get_value\(&settings,MODERN_SUBTITLES_KEY\)', menu)
-assert re.search(r'case 449:\s*if\(type==MM_WINDOW_OPTIONS && options_tab==1\)', menu)
-assert '(options_tab==1 && action==449)' in text('ui/modern_gamepad_ui.inc')
+assert re.search(r'case 449:\s*if\s*\(type\s*==\s*MM_WINDOW_OPTIONS\s*&&\s*options_tab\s*==\s*1\)', menu)
+assert re.search(r'\(options_tab\s*==\s*1\s*&&\s*action\s*==\s*449\)', text('ui/modern_gamepad_ui.inc'))
 
 # Pack tools accept the same subtitle paths as the launcher.
 pack_rule = re.search(r"SUBTITLES = re.compile\(r'([^']+)'\)", (root / 'tools/language-packs/pack.py').read_text(encoding='utf-8')).group(1)

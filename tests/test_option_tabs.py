@@ -44,7 +44,7 @@ static void brighten_plaque(SDL_FRect r, Brass brass) { (void)r; assert(brass ==
 static bool button_label(int font, const char* text, SDL_FRect r, bool center, SDL_Color color)
 { (void)font; (void)center; (void)color; if (*text) value_box = r; return false; }
 static void fill(SDL_FRect r, SDL_Color c) { (void)c; assert(fill_count < 4); fills[fill_count++] = r; }
-""" + ''.join(map(function, ('option_tab', 'option_label_width', 'option_choice', 'option_level'))) + r"""
+""" + ''.join(map(function, ('option_tab', 'option_label_width', 'option_stepper', 'option_choice', 'option_level'))) + r"""
 int main(void)
 {
     option_tab((SDL_FRect){0, 0, 150, 44}, 406, "Game", true, true);

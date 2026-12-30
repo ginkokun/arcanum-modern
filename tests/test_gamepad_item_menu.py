@@ -20,9 +20,10 @@ west = pad[start:pad.index("\n    }\n", start) + 7]
 tick = pad[pad.index("static void pad_ui_tick(void)"):]
 # B closes the menu first, and an open menu takes every other button.
 cancel = function("static void pad_cancel(void)")
-assert cancel.index("item_menu_close();return;") < cancel.index("inven_ui_drag_item_obj_get()")
-assert tick.index("pad_cancel();return;") < tick.index("if(item_menu_valid()){pad_item_menu_tick(pressed,now);return;}") \
-    < tick.index("if(pad_binding.type) {") < tick.index("SDL_GAMEPAD_BUTTON_WEST")
+assert "".join(cancel.split()).index("item_menu_close();return;") < "".join(cancel.split()).index("inven_ui_drag_item_obj_get()")
+tick_tokens = "".join(tick.split())
+assert tick_tokens.index("pad_cancel();return;") < tick_tokens.index("if(item_menu_valid()){pad_item_menu_tick(pressed,now);return;}") \
+    < tick_tokens.index("if(pad_binding.type){") < tick_tokens.index("SDL_GAMEPAD_BUTTON_WEST")
 # Y still acts at once.
 assert "SDL_GAMEPAD_BUTTON_NORTH) && native_panel()==2)pad_activate_focus(true);" in tick
 assert "modern_inventory_gamepad_equip(item)" in function("static void pad_activate_focus(bool secondary)")
@@ -75,7 +76,7 @@ static bool item_menu_open_pad(int64_t item, bool assign)
     item_menu.item = item; item_menu.actor = 1; item_menu.focus = ITEM_MENU_USE; offered = assign;
     return true;
 }
-""" + function("static int64_t pad_inventory_item(void)") + function("static void pad_item_menu_tick(Uint32 pressed,Uint64 now)") + r"""
+""" + function("static int64_t pad_inventory_item(void)") + function("static void pad_item_menu_tick(Uint32 pressed, Uint64 now)") + r"""
 static void press_x(void)
 {
     const bool modal = true;
