@@ -14,7 +14,7 @@ bool hd_ambient_enabled(void) { return false; }
 static HdImage *actor_sample;
 bool hd_actor_enabled(void) { return actor_sample != NULL; }
 const HdImage *hd_action_frame(const char *path, const HdStamp stamp, int p, int d, int f) { return actor_sample; }
-const HdImage *hd_static_frame(HdSource *s, int p, int d) { return prop; }
+const HdImage* hd_static_frame(HdSource* s, int p, int d, int f) { return prop; }
 bool hd_live_pack(bool enable, int axis)
 {
     ++pack_changes;

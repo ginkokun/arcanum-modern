@@ -68,6 +68,7 @@ int main(int argc, char** argv)
     if (argc == 3 && !strcmp(argv[1], "resident-share")) return resident_share_probe(argv[2]);
     if (argc == 3 && !strcmp(argv[1],"store")) return store_smoke(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "sequence")) {
+        hd_live_limit = 128u * 1024 * 1024; /* the size these fixtures fill */
         if (!strcmp(argv[2], "budget-live")) return sequence_live_budget();
         if (!strcmp(argv[2], "budget-stand-walk"))
             return sequence_budget_stand_walk(false);

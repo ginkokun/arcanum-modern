@@ -4,7 +4,9 @@
 static int family_path(tig_art_id_t id, char *path, size_t n)
 {
     int type = tig_art_type(id);
-    int part = type == TIG_ART_TYPE_TILE ? 0 : type == TIG_ART_TYPE_SCENERY ? tig_art_num_get(id) : 2;
+    int part = 0;
+    if (type == TIG_ART_TYPE_SCENERY) part = tig_art_num_get(id);
+    if (type == TIG_ART_TYPE_CRITTER || type == TIG_ART_TYPE_ROOF || type == TIG_ART_TYPE_EYE_CANDY) part = 2;
     SDL_snprintf(path,n,"art\\part%d.art",part);
     return TIG_OK;
 }

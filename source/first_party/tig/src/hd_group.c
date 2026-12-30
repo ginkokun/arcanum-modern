@@ -118,7 +118,10 @@ bool hd_live_dropped(void)
     return was;
 }
 size_t hd_live_bytes(void) { return cfg.used; }
-bool hd_live_pack(bool enable, int axis) {
+/* A town square with its walls, roofs and people takes about 80 MiB. */
+size_t hd_live_limit = 256 * MIB;
+bool hd_live_pack(bool enable, int axis)
+{
     ++epoch;
     failed = dropped = false;
     if (hd_groups_enabled()) hd_groups_configure(NULL,0,0,0,0);
@@ -128,11 +131,11 @@ bool hd_live_pack(bool enable, int axis) {
     const char* path = SDL_getenv("ARC_HD_STORE");
     HdStore* store = hd_store_start(path);
     if (store->kind == HD_STORE_SET) {
-        hd_groups_configure_set(store, 128 * MIB, 64 * MIB, axis);
+        hd_groups_configure_set(store, hd_live_limit, 64 * MIB, axis);
         return true;
     }
     if (store->kind == HD_STORE_REFUSED || !hd_manifest_active(&active, path)) return false;
-    hd_groups_configure(&active,1,128*MIB,64*MIB,axis);
+    hd_groups_configure(&active, 1, hd_live_limit, 64 * MIB, axis);
     return true;
 }
 
@@ -1053,10 +1056,11 @@ HdGroup *hd_group_pin(HdSource *s, int p) {
 }
 
 /* Borrow only an already verified group; never hash or decode at blit. */
-const HdImage *hd_static_frame(HdSource *s, int palette, int direction) {
-    if (!scenery || !s || s->count != 1 || palette < 0 || palette >= 4 || quarantined(s)) return NULL;
+const HdImage* hd_static_frame(HdSource* s, int palette, int direction, int frame)
+{
+    if (!scenery || !s || palette < 0 || palette >= 4 || quarantined(s)) return NULL;
     HdGroup* group = s->groups[palette];
-    const HdImage* image = hd_group_frame(group, s->rot == 1 ? 0 : direction, 0);
+    const HdImage* image = hd_group_frame(group, s->rot == 1 ? 0 : direction, frame);
     if (image) group_use(group);
     return image;
 }
