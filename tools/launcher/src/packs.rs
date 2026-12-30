@@ -626,7 +626,7 @@ impl Store {
 fn legacy_encoding(locale: &str) -> Option<&'static str> {
     match locale {
         "de" | "es" | "fr" | "it" | "ja" => Some("windows-1252"),
-        "pl" => Some("windows-1250"),
+        "cs" | "pl" => Some("windows-1250"),
         "ru" | "uk" => Some("windows-1251"),
         _ => None,
     }

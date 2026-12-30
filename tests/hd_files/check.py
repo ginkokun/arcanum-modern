@@ -130,13 +130,18 @@ class HdFiles(unittest.TestCase):
         environment = {k: v for k, v in os.environ.items() if not k.startswith(('ARCANUM_', 'PROBE_'))}
         if not maps:
             environment['PROBE_MAPS_READY'] = '1'
-        if source != 'none':
-            environment['ARCANUM_HD_MEDIA_SOURCE'] = str(source or self.source)
+        environment['ARCANUM_HD_MEDIA_SOURCE'] = str(self.source if source in (None, 'none') else source)
+        if source == 'none':  # as in a build that lists nothing; the real service is never asked
+            helper = self.game/'ArcanumModern/hd/hd-media-helper'
+            before = helper.read_text()
+            self.change_status('source none', *(f'component {kind} none' for kind in ('movies', *PICTURES)))
         if options.interface:
             environment['ARCANUM_UI_LANGUAGE'] = 'zz'
         environment |= {k: str(v) for k, v in env.items()}
         result = subprocess.run([options.probe, *map(str, size), str(scale), 'manage' if manage else 'offer', *steps],
                                 cwd=self.game, env=environment, capture_output=True, text=True, timeout=60)
+        if source == 'none':
+            helper.write_text(before)
         if not ok:
             self.assertNotEqual(result.returncode, 0)
             return result.stderr

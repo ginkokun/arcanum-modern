@@ -249,6 +249,9 @@ jobs:
       - name: Check the open Options tab and the value bars
         if: ${{ !cancelled() }}
         run: python3 tests/test_option_tabs.py
+      - name: Check that both Graphics pages fit and turn
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_graphics_pages.py
       - name: Check that Modern journal empty messages fit on the page
         if: ${{ !cancelled() }}
         run: python3 tests/test_journal_empty_text.py

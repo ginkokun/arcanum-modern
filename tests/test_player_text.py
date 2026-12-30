@@ -194,6 +194,17 @@ int main(void)
     name("Пётр", "Пётр");
     encodings("utf8", "cp1250");
     name("\xA3ukasz", "Łukasz");
+    /* Czech legacy fields use the same CP1250 decoder; valid UTF-8 and
+     * ASCII from new saves stay byte-identical. */
+    name("\xD8" "eho" "\xF8", "Řehoř");
+    name("Řehoř", "Řehoř");
+    name("English Hero", "English Hero");
+    header("\xD8" "eho" "\xF8", "Řehoř");
+    header("Řehoř", "Řehoř");
+    header("English Hero", "English Hero");
+    field("P\xF8\xED" "li\x9A \x9E" "lu\x9D" "ou\xE8" "k\xFD", PLAYER_NOTE_LIMIT, "Příliš žluťoučký");
+    field("Příliš žluťoučký", PLAYER_NOTE_LIMIT, "Příliš žluťoučký");
+    field("English note", PLAYER_NOTE_LIMIT, "English note");
     char tiny[4];
     assert(!strcmp(modern_ui_player_text("\xA3\xA3\xA3", PLAYER_NAME_LIMIT, tiny, sizeof(tiny)), "Ł"));
 

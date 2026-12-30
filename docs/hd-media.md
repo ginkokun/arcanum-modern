@@ -4,8 +4,11 @@
 portraits and story slides. The game starts it from the window described under
 [In the game](#in-the-game). Without it the game only
 offers to make local maps. The [launcher](launcher.md#hd-download-offer) offers the same
-download. Showing the slides in the game is a separate change. No source is listed in this repository, so an ordinary build downloads nothing.
-Listing one requires established distribution rights.
+download. Showing the slides in the game is a separate change.
+`tools/hd-media/sources.json` lists the project's download service. Until the question
+is answered, the launcher and the game ask it for the file lists at each start, and so does **Manage files…**.
+Each request opens a short session; no player or computer ID is sent. Files are downloaded only after the player
+agrees. Listing a source requires established distribution rights.
 
 ## Files
 
@@ -231,7 +234,7 @@ change sources and versions, go back to an earlier version or stop a component
 without a new build. `tools/hd-media/catalogue.json` names whom a build trusts:
 the public keys, the addresses of the catalogue (copies at different providers)
 and the origins that a catalogue may name. **It is empty in this repository**, so
-an ordinary build asks nobody and uses the compiled list.
+an ordinary build asks for no catalogue and uses the compiled list.
 
 The file is an Ed25519 signature in 128 hexadecimal digits, a line feed, and then
 the signed bytes, at most 64 KiB in all. Before them, the text

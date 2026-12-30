@@ -704,10 +704,13 @@ fn utf8_packs_name_the_encoding_of_older_saves() -> Result<()> {
         ("it", "utf-8", Some("windows-1252")),
         ("ja", "utf-8", Some("windows-1252")),
         ("pl", "utf-8", Some("windows-1250")),
+        ("cs", "utf-8", Some("windows-1250")),
+        ("en", "utf-8", None),
         ("ru", "utf-8", Some("windows-1251")),
         ("uk", "utf-8", Some("windows-1251")),
         ("zz", "utf-8", None),
         ("es", "windows-1252", None),
+        ("cs", "windows-1252", None),
         ("ru", "windows-1251", None),
     ] {
         let mut meta = sample.clone();
@@ -721,12 +724,17 @@ fn utf8_packs_name_the_encoding_of_older_saves() -> Result<()> {
         assert_eq!(env.get(LEGACY_ENCODING).map(String::as_str), expected, "{locale} {encoding}");
     }
     // A pack without game text does not decide any encoding.
-    let mut meta = sample.clone();
-    meta.locale = "ru".into();
-    meta.encoding = "utf-8".into();
-    s.install(&archive(&meta, &[("interface.tsv", "Play\tStart")]), None)?;
-    s.select("ru")?;
-    assert!(!environment(root.path()).contains_key(LEGACY_ENCODING));
+    for locale in ["ru", "cs"] {
+        let mut meta = sample.clone();
+        meta.locale = locale.into();
+        meta.encoding = "utf-8".into();
+        s.install(&archive(&meta, &[("interface.tsv", "Play\tStart")]), None)?;
+        s.select(locale)?;
+        let env = environment(root.path());
+        assert_eq!(env[LANGUAGE], locale);
+        assert!(!env.contains_key(ENCODING));
+        assert!(!env.contains_key(LEGACY_ENCODING));
+    }
     Ok(())
 }
 
@@ -735,40 +743,42 @@ fn explicit_encodings_are_independent() -> Result<()> {
     let (root, mut s) = fixture("en", false);
     let sample = custom(&s);
     s.catalogue.packs.clear(); // Synthetic packs do not match published ones.
-    let hint = Some("windows-1252");
-    // Pack encoding, the player's two variables, then what the launcher adds.
-    for (pack, game, legacy, added_game, added_legacy) in [
-        ("utf-8", None, None, Some("utf-8"), hint),
-        ("utf-8", Some("utf-8"), None, None, hint),
-        ("utf-8", Some("UTF8"), None, None, hint),
-        ("utf-8", Some("utf-8"), Some("windows-1250"), None, None),
-        ("utf-8", None, Some("windows-1250"), Some("utf-8"), None),
-        ("utf-8", None, Some(""), Some("utf-8"), None),
-        ("utf-8", Some("windows-1252"), None, None, None),
-        ("windows-1252", Some("utf-8"), None, None, None),
-        ("windows-1252", None, None, Some("windows-1252"), None),
-    ] {
-        let mut meta = sample.clone();
-        meta.locale = "es".into();
-        meta.encoding = pack.into();
-        s.install(&archive(&meta, &[("global/mes/demo.mes", "{1}{Demo}")]), None)?;
-        s.select("es")?;
-        let mut command = Command::new("fixture-game");
-        pack_environment_with(root.path(), &mut command, |name| match name {
-            ENCODING => game.map(Into::into),
-            LEGACY_ENCODING => legacy.map(Into::into),
-            _ => None,
-        });
-        let added = |name: &str| {
-            command
-                .get_envs()
-                .find(|(key, _)| *key == name)
-                .and_then(|(_, value)| value?.to_str())
-        };
-        let case = format!("{pack} {game:?} {legacy:?}");
-        assert_eq!(added(LANGUAGE), Some("es"), "{case}");
-        assert_eq!(added(ENCODING), added_game, "{case}");
-        assert_eq!(added(LEGACY_ENCODING), added_legacy, "{case}");
+    for (locale, hint) in [("es", Some("windows-1252")), ("cs", Some("windows-1250"))] {
+        // Pack encoding, the player's two variables, then what the launcher adds.
+        for (pack, game, legacy, added_game, added_legacy) in [
+            ("utf-8", None, None, Some("utf-8"), hint),
+            ("utf-8", Some("utf-8"), None, None, hint),
+            ("utf-8", Some("UTF8"), None, None, hint),
+            ("utf-8", Some("utf-8"), Some("windows-1250"), None, None),
+            ("utf-8", Some("utf-8"), Some("windows-1251"), None, None),
+            ("utf-8", None, Some("windows-1250"), Some("utf-8"), None),
+            ("utf-8", None, Some(""), Some("utf-8"), None),
+            ("utf-8", Some("windows-1252"), None, None, None),
+            ("windows-1252", Some("utf-8"), None, None, None),
+            ("windows-1252", None, None, Some("windows-1252"), None),
+        ] {
+            let mut meta = sample.clone();
+            meta.locale = locale.into();
+            meta.encoding = pack.into();
+            s.install(&archive(&meta, &[("global/mes/demo.mes", "{1}{Demo}")]), None)?;
+            s.select(locale)?;
+            let mut command = Command::new("fixture-game");
+            pack_environment_with(root.path(), &mut command, |name| match name {
+                ENCODING => game.map(Into::into),
+                LEGACY_ENCODING => legacy.map(Into::into),
+                _ => None,
+            });
+            let added = |name: &str| {
+                command
+                    .get_envs()
+                    .find(|(key, _)| *key == name)
+                    .and_then(|(_, value)| value?.to_str())
+            };
+            let case = format!("{locale} {pack} {game:?} {legacy:?}");
+            assert_eq!(added(LANGUAGE), Some(locale), "{case}");
+            assert_eq!(added(ENCODING), added_game, "{case}");
+            assert_eq!(added(LEGACY_ENCODING), added_legacy, "{case}");
+        }
     }
     Ok(())
 }
@@ -999,9 +1009,10 @@ fn cyrillic_pack_requirements() -> Result<()> {
     let (_fr, mut fr) = fixture("fr", false);
     fr.engine = "2.6.1".into();
     for locale in ["ru", "uk"] {
+        // Later releases need a newer engine: check the one offered to 2.6.1.
+        en.engine = "2.6.1".into();
         let meta = en.release(locale).unwrap().meta.clone();
         assert_eq!(meta.encoding, "utf-8");
-        en.engine = "2.6.1".into();
         en.compatible(&meta)?;
         assert!(fr.compatible(&meta).is_err());
         en.engine = "2.5.2".into();
@@ -1682,7 +1693,7 @@ fn incompatible_hotfix_reports_verified_marker_without_admitting_the_pack() -> R
 fn game_language_lists_all_catalogue_packs_and_explains_blocked_rows() -> Result<()> {
     let (root, _) = fixture("en", false);
     put(root.path(), "modern-ui/uap-en/active/hotfix/ready", "1.1.0-en-1\n");
-    let store = Store::open(root.path(), "2.6.3")?;
+    let store = Store::open(root.path(), BUILD_VERSION)?;
     let mut page = PackPage {
         language: "en".into(),
         picker_open: true,

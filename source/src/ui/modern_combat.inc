@@ -322,6 +322,72 @@ static SDL_FPoint tactical_point(int64_t loc)
     int64_t x,y;location_xy(loc,&x,&y);
     return (SDL_FPoint){(x+40)*canvas_w/hrp_iso_window_width_get(),(y+20)*canvas_h/hrp_iso_window_height_get()};
 }
+enum { TACTICAL_BOTTOM_CONTROL_HEIGHT=30, TACTICAL_BOTTOM_CONTROL_GAP=6 };
+
+static SDL_FRect tactical_inspection_content(SDL_FRect content)
+{
+    content.h-=TACTICAL_BOTTOM_CONTROL_HEIGHT+TACTICAL_BOTTOM_CONTROL_GAP;
+    return content;
+}
+
+static bool tactical_rect_overlap(SDL_FRect a,SDL_FRect b)
+{
+    return a.w>0 && a.h>0 && b.w>0 && b.h>0
+        && a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
+}
+
+static float tactical_overlap_area(SDL_FRect a,SDL_FRect b)
+{
+    if(!tactical_rect_overlap(a,b))return 0;
+    return (fminf(a.x+a.w,b.x+b.w)-fmaxf(a.x,b.x))
+        *(fminf(a.y+a.h,b.y+b.h)-fmaxf(a.y,b.y));
+}
+
+/* The inspection frame is painted later than the quote. Both it and the
+ * locked/initiative target are simultaneous constraints, not successive
+ * adjustments. Search the preferred position and the rectangle boundaries:
+ * for two axis-aligned obstacles, a feasible placement has a representative
+ * at one of these coordinates. Include flush edges if an 8px gap cannot fit. */
+static SDL_FRect tactical_quote_position(SDL_FRect quote,SDL_FRect inspection,SDL_FRect target)
+{
+    float right=fmaxf(12,canvas_w-quote.w-12);
+    float bottom=fmaxf(8,bottom_bar_rect(0,0,0,0).y-12-quote.h);
+    quote.x=fmaxf(12,fminf(right,quote.x));
+    quote.y=fmaxf(8,fminf(bottom,quote.y));
+    if(!tactical_rect_overlap(quote,inspection) && !tactical_rect_overlap(quote,target))return quote;
+    float xs[11]={quote.x,12,right},ys[11]={quote.y,8,bottom};
+    int nx=3,ny=3;
+    SDL_FRect obstacles[]={inspection,target};
+    for(int i=0;i<2;i++){
+        SDL_FRect r=obstacles[i];if(r.w<=0 || r.h<=0)continue;
+        xs[nx++]=r.x-quote.w-8;xs[nx++]=r.x+r.w+8;
+        xs[nx++]=r.x-quote.w;xs[nx++]=r.x+r.w;
+        ys[ny++]=r.y-quote.h-8;ys[ny++]=r.y+r.h+8;
+        ys[ny++]=r.y-quote.h;ys[ny++]=r.y+r.h;
+    }
+    SDL_FRect best=quote;
+    float best_card=tactical_overlap_area(quote,inspection),best_target=tactical_overlap_area(quote,target);
+    float best_gap=-1,best_distance=0;
+    for(int i=0;i<nx;i++)for(int j=0;j<ny;j++){
+        SDL_FRect r={fmaxf(12,fminf(right,xs[i])),fmaxf(8,fminf(bottom,ys[j])),quote.w,quote.h};
+        float card=tactical_overlap_area(r,inspection),subject=tactical_overlap_area(r,target);
+        float gap=0;
+        for(int k=0;k<2;k++){
+            SDL_FRect o=obstacles[k];if(o.w<=0 || o.h<=0)continue;
+            gap+=tactical_overlap_area(r,(SDL_FRect){o.x-8,o.y-8,o.w+16,o.h+16});
+        }
+        float dx=r.x-quote.x,dy=r.y-quote.y,distance=dx*dx+dy*dy;
+        /* In very small viewports zero overlap may be impossible. Keep
+         * the quote readable against the later-painted inspection first,
+         * then minimise covering the target. Never alter either control. */
+        if(best_gap<0 || card<best_card || (card==best_card && (subject<best_target
+            || (subject==best_target && (gap<best_gap || (gap==best_gap && distance<best_distance)))))){
+            best=r;best_card=card;best_target=subject;best_gap=gap;best_distance=distance;
+        }
+    }
+    return best;
+}
+
 static void draw_tactical_preview(void)
 {
     draw_portrait_target();
@@ -388,13 +454,15 @@ static void draw_tactical_preview(void)
     }
     float step=text_line_height();
     float height=step*(1+(int)(*health!=0)+(int)(*detail!=0))+12;
-    float width=fminf(900,fmaxf(text_measure(0,detail),fmaxf(text_measure(0,line),text_measure(0,health)))+42);
+    float width=fminf(canvas_w-24,fminf(900,fmaxf(text_measure(0,detail),fmaxf(text_measure(0,line),text_measure(0,health)))+42));
     float x=fminf(canvas_w-width-12,fmaxf(12,mouse_x-width/2)),y=fminf(bottom_bar_rect(0,0,0,0).y-12-height,mouse_y+36);
+    SDL_FRect target_rect={0};
     if(p->target && obj_handle_is_valid(p->target) && pad_target_locked()) {
         x=(canvas_w-width)/2;
         y=bottom_bar_rect(0,0,0,0).y-12-height;
         TigRect target;object_get_rect(p->target,0,&target);
         float sx=canvas_w/hrp_iso_window_width_get(),sy=canvas_h/hrp_iso_window_height_get();
+        target_rect=(SDL_FRect){target.x*sx,target.y*sy,target.width*sx,target.height*sy};
         if(target.x*sx<x+width && (target.x+target.width)*sx>x && (target.y+target.height)*sy>y)
             y=fmaxf(8,target.y*sy-height-8);
     } else if(p->target && p->target==modern_portrait_target()) {
@@ -402,13 +470,20 @@ static void draw_tactical_preview(void)
         x=(canvas_w-width)/2;y=gamepad.active?238:154;
         TigRect target;object_get_rect(p->target,0,&target);
         float sx=canvas_w/hrp_iso_window_width_get(),sy=canvas_h/hrp_iso_window_height_get();
+        target_rect=(SDL_FRect){target.x*sx,target.y*sy,target.width*sx,target.height*sy};
         if(target.x*sx<x+width && (target.x+target.width)*sx>x && (target.y+target.height)*sy>y && target.y*sy<y+height)
             y=(target.y+target.height)*sy+8;
     }
-    /* Keep action cost/chance feedback clear of the character inspection card. */
-    if(world_hover_rect.h>0 && x<world_hover_rect.x+world_hover_rect.w && x+width>world_hover_rect.x
-        && y<world_hover_rect.y+world_hover_rect.h && y+height>world_hover_rect.y)
-        y=fmaxf(8,world_hover_rect.y-height-8);
+    /* The tactical HUD paints its overflow inspection card after the quote;
+     * world_hover_rect covers only the separate HUD-less inspection path. */
+    SDL_FRect inspection=world_hover_rect;
+    if(!hud_hidden && tactical_actor && obj_handle_is_valid(tactical_actor)) {
+        SDL_FRect overflow=bottom_hover_overflow(
+            tactical_inspection_content(bottom_bar_message_rect()),bottom_hover_detail());
+        if(overflow.h>0)inspection=overflow;
+    }
+    SDL_FRect quote=tactical_quote_position((SDL_FRect){x,y,width,height},inspection,target_rect);
+    x=quote.x;y=quote.y;
     fill((SDL_FRect){x,y,width,height},(SDL_Color){16,12,9,225});outline((SDL_FRect){x,y,width,height},p->affordable?green:red);
     text_compact(line,x+10,y+6,width-20,false,p->affordable?GOLD:red);
     if(*detail)text_compact(detail,x+10,y+6+step,width-20,false,p->affordable?MUTED:red);
@@ -452,7 +527,7 @@ static const char* combat_allies_text(bool automatic)
  * not move the row, and Turn-Based stays where Real Time was. */
 static CombatRow combat_row(SDL_FRect content)
 {
-    const float gap = 3, inset = 7, height = 30;
+    const float gap = 3, inset = 7, height = TACTICAL_BOTTOM_CONTROL_HEIGHT;
     float text[4], total = 0, room = content.w - 3 * gap - 4 * inset - 0.5f;
     char end[160];
     text[0] = fmaxf(button_text_bounds(BUTTON_FONT, combat_allies_text(true)).w, button_text_bounds(BUTTON_FONT, combat_allies_text(false)).w);
@@ -519,8 +594,8 @@ static SDL_FRect tactical_order_rect(int column)
 static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect content)
 {
     /* Inspection occupies only the upper part: turn controls never disappear. */
-    float control_height=30,step=text_line_height();
-    SDL_FRect info=content;info.h-=control_height+6;
+    float step=text_line_height();
+    SDL_FRect info=tactical_inspection_content(content);
     step=fminf(step,(info.h-12)/2);
     if(!draw_bottom_hover(info)) {
         tactical_portrait(actor,(SDL_FRect){info.x,info.y+2,42,55});

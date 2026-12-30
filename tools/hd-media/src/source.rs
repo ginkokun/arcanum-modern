@@ -13,7 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use url::{Host, Url};
 
+#[cfg(not(test))]
 const LIST: &[u8] = include_bytes!("../sources.json");
+/// The tests ask no real service.
+#[cfg(test)]
+const LIST: &[u8] = br#"{"format": 2, "components": {}}"#;
 pub const OVERRIDE: &str = "ARCANUM_HD_MEDIA_SOURCE";
 
 #[derive(Deserialize)]
@@ -500,7 +504,10 @@ mod tests {
         ] {
             assert!(local(bad).is_err(), "{bad}");
         }
-        assert!(listed(LIST, Component::Movies).is_ok());
+        for component in [Component::Movies, Component::Portraits, Component::Slides] {
+            let sources = listed(include_bytes!("../sources.json"), component).unwrap();
+            assert!(matches!(&sources[..], [Source::Service { base, pin: Some(_), .. }] if base.scheme() == "https"));
+        }
         let pin = "a".repeat(64);
         let list = |base: &str, pin: &str| {
             listed(

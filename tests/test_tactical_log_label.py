@@ -27,7 +27,8 @@ assert 'dword_64C674 = 1004;' in (ui / 'intgame.c').read_text()  # Classic still
 assert 'fonts[BUTTON_FONT].size!=20*button_scale/100.0f' in modern
 box_inset = next(line.split('r.w - ')[1].split(',')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT, label' in line)
 box_vert = next(line.split('r.h - ')[1].split('}')[0] for line in combat.splitlines() if 'button_label(BUTTON_FONT, label' in line)
-height = next(line.strip().split('control_height=')[1].split(',')[0] for line in combat.splitlines() if 'control_height=' in line)
+height = next(line.split('height = ')[1].split(';')[0] for line in combat.splitlines() if 'const float gap = 3, inset = 7, height = ' in line)
+control_enum = next(line for line in combat.splitlines() if line.startswith('enum { TACTICAL_BOTTOM_CONTROL_HEIGHT='))
 
 code = r'''
 #include <assert.h>
@@ -91,7 +92,7 @@ enum {TC_END,KB_END};
 static const char* tactical_text(int id) {assert(id==TC_END);return speech->end;}
 static const char* key_name(int id) {assert(id==KB_END);return "E";}
 static const char* combat_mode_text(int mode) {return mode?speech->turns:speech->real;}
-''' + '\n'.join(line for line in bar.splitlines() if line.startswith('#define BOTTOM_BAR_')) + '\n' + '\n'.join((
+''' + control_enum + '\n' + '\n'.join(line for line in bar.splitlines() if line.startswith('#define BOTTOM_BAR_')) + '\n' + '\n'.join((
     function(modern, 'static bool make_font('),
     function(bar, 'static SDL_FRect bottom_bar_rect('),
     function(bar, 'static SDL_FRect bottom_bar_message_rect('),

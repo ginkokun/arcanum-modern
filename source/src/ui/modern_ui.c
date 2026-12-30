@@ -184,6 +184,8 @@ static bool click_captured;
 static bool menu_suspended;
 static const int options_actions[]={407,406,408,409,418};
 static int options_tab=-1;
+static int graphics_page;
+static bool graphics_page_focus_pending;
 static bool key_gamepad;
 static mes_file_handle_t option_boolean_file=MES_FILE_HANDLE_INVALID;
 static mes_file_handle_t combat_mode_file=MES_FILE_HANDLE_INVALID;
@@ -2656,6 +2658,8 @@ bool modern_ui_confirm(const char* message)
 enum {
     OPTIONS_GAME_HELP_FOOTER = 27,
     OPTIONS_BACK_WIDTH = 144,
+    GRAPHICS_PREVIOUS_PAGE_ACTION = 419,
+    GRAPHICS_NEXT_PAGE_ACTION = 420,
     EDGE_SCROLL_LESS_ACTION = 458,
     EDGE_SCROLL_MORE_ACTION = 459,
 };
@@ -2675,6 +2679,58 @@ static void draw_autopick_help(const char* help, float x, float row, float width
     if (area.w > 0 && area.h > 0) {
         text_paragraph(0, text_size() + 3, help, area, 0, MUTED, false);
     }
+}
+
+/* One setting of the second Graphics page, explained under its control. */
+static float draw_graphics_file_row(float x, float y, float w, const char* label, int action, const char* value, const char* help)
+{
+    const float column = option_label_width(w);
+    SDL_FRect text = { x + column, y + 46, w - column, 0 };
+    text.h = menu_paragraph(help, text, 0, MUTED) * text_line_height();
+    button_label(1, label, (SDL_FRect) { x, y, column - 12, 42 }, false, GOLD);
+    option_button((SDL_FRect) { x + column, y + 3, w - column, 36 }, action, value, false, true);
+    menu_paragraph(help, text, 0, MUTED);
+    rule(x, text.y + text.h + 6, w, (SDL_Color) { 104, 78, 48, 110 });
+    return text.y + text.h + 14;
+}
+
+static void draw_graphics_files_page(float x, float y, float w)
+{
+    option_section(x, y + 145, w, tr("Améliorations visuelles", "Visual enhancements"));
+    float row = draw_graphics_file_row(x, y + 186, w, tr("Médias de remplacement", "Replacement media"), 425,
+        modern_media_enabled() ? tr("Si disponibles", "When available") : tr("Originaux uniquement", "Originals only"),
+        tr("Des portraits, icônes d’objets et vidéos plus nets remplacent les originaux s’ils sont installés.",
+            "Clearer portraits, item icons and movies replace the originals when they are installed."));
+    char contents[512];
+    snprintf(contents, sizeof(contents), "%s  ·  %s  ·  %s",
+        tr("Cartes locales", "Local maps"), tr("Images", "Pictures"), tr("Vidéos", "Movies"));
+    draw_graphics_file_row(x, row, w, tr("Graphismes améliorés", "Improved graphics"), 446,
+        tr("Gérer les fichiers…", "Manage files…"), contents);
+}
+
+/* Page arrows between Back and Apply. */
+static void draw_graphics_pages(float x, float y, float w)
+{
+    const float left = x + (OPTIONS_BACK_WIDTH + w - 310 - 162) / 2;
+    button((SDL_FRect) { left, y + 4, 36, 36 }, GRAPHICS_PREVIOUS_PAGE_ACTION, "<", -1, false, graphics_page > 0);
+    button_label(1, graphics_page ? "2 / 2" : "1 / 2", (SDL_FRect) { left + 40, y + 1, 82, 42 }, true, GOLD);
+    button((SDL_FRect) { left + 126, y + 4, 36, 36 }, GRAPHICS_NEXT_PAGE_ACTION, ">", -1, false, graphics_page < 1);
+}
+
+static bool graphics_page_action(int action)
+{
+    if (options_tab >= 0 || (action != GRAPHICS_PREVIOUS_PAGE_ACTION && action != GRAPHICS_NEXT_PAGE_ACTION)) return false;
+    int next = action == GRAPHICS_NEXT_PAGE_ACTION;
+    if (!modern_graphics.deadline && next != graphics_page) {
+        graphics_page = next;
+        graphics_page_focus_pending = true;
+        /* A message such as "resume here" belongs to the page it was shown on. */
+        modern_graphics.status[0] = '\0';
+        button_count = 0;
+        pressed_action = -1;
+        click_captured = false;
+    }
+    return true;
 }
 
 static void draw_menu(void)
@@ -2698,7 +2754,7 @@ static void draw_menu(void)
     if(type==MM_WINDOW_NEW_CHAR || type==MM_WINDOW_PREGEN_CHAR) {draw_character_menu();return;}
     if(type==MM_WINDOW_LOAD_GAME || type==MM_WINDOW_SAVE_GAME) {draw_load_menu();return;}
     if(type==MM_WINDOW_CHAREDIT) {draw_character_sheet();return;}
-    float w = options ? fminf(1010,canvas_w-32) : 610, h = options ? (options_tab < 0 ? 874 : 830) : 660;
+    float w = options ? fminf(1010,canvas_w-32) : 610, h = options ? 830 : 660;
     float x = (canvas_w-w)/2, y = (canvas_h-h)/2;
     float frame_h = h;
     if (options && options_tab == 0) {
@@ -2827,6 +2883,8 @@ static void draw_menu(void)
                 row+=33;
             }
         }
+    } else if (graphics_page && !pending) {
+        draw_graphics_files_page(ox, y, ow);
     } else {
         option_section(ox,y+145,ow,tr("Affichage","Display"));
         const char* modes[]={tr("Fenêtre","Windowed"),tr("Plein écran sans bordure","Borderless fullscreen"),tr("Plein écran exclusif","Exclusive fullscreen")};
@@ -2836,14 +2894,7 @@ static void draw_menu(void)
         option_choice(ox,y+234,ow,tr("Résolution","Resolution"),resolution,412,413,resize,resize,resize);
         if(g->selected.mode==1)text_draw(0,tr("Le plein écran sans bordure utilise la résolution du bureau.","Borderless fullscreen uses the desktop resolution."),ox,y+281,MUTED);
 
-        option_row(ox,y+310,ow,tr("Graphismes améliorés","Improved graphics"),true);
-        option_button((SDL_FRect){ox+option_label_width(ow),y+313,ow-option_label_width(ow),36},446,
-            tr("Gérer les fichiers…","Manage files…"),false,!pending);
-        option_row(ox, y + 357, ow, tr("Médias de remplacement", "Replacement media"), true);
-        option_button((SDL_FRect) { ox + option_label_width(ow), y + 360, ow - option_label_width(ow), 36 }, 425,
-            modern_media_enabled() ? tr("Si disponibles", "When available") : tr("Originaux uniquement", "Originals only"),
-            false, !pending);
-        y += 44;
+        y -= 43;
         option_section(ox,y+365,ow,tr("Déplacements","Movement"));
         option_row(ox,y+405,ow,tr("Mode de caméra","Camera mode"),true);
         option_button((SDL_FRect){ox+option_label_width(ow),y+408,206,36},429,follow_camera?tr("Vue suivie","Follow Camera"):tr("Libre","Free"),false,!pending);
@@ -2857,6 +2908,7 @@ static void draw_menu(void)
             EDGE_SCROLL_LESS_ACTION, EDGE_SCROLL_MORE_ACTION,
             !pending && edge_speed > SCROLL_EDGE_SPEED_MIN,
             !pending && edge_speed < SCROLL_EDGE_SPEED_MAX, true);
+        y += 24;
         option_section(ox,y+532,ow,tr("Lisibilité","Readability"));
         char scale[32];snprintf(scale,sizeof(scale),"%d %%",text_scale);
         option_choice(ox,y+572,ow,tr("Taille du texte","Text size"),scale,426,427,!pending && text_scale>75,!pending && text_scale<150,true);
@@ -2864,7 +2916,7 @@ static void draw_menu(void)
         option_choice(ox,y+620,ow,tr("Taille du texte des boutons","Button label size"),scale,474,475,!pending && button_scale>75,!pending && button_scale<150,true);
         button_label(1,tr("Aperçu du texte","Text preview"),(SDL_FRect){ox,y+670,option_label_width(ow)-12,42},false,GOLD);
         option_button((SDL_FRect){ox+option_label_width(ow),y+673,206,36},428,tr("Par défaut","Defaults"),false,!pending && (text_scale!=100 || button_scale!=100));
-        y -= 44;
+        y += 19;
     }
     if(options_tab!=0)rule(ox,y+h-116,ow,(SDL_Color){151,114,65,210});
     if(pending){
@@ -2878,7 +2930,11 @@ static void draw_menu(void)
         option_button((SDL_FRect){ox,y+h-72,OPTIONS_BACK_WIDTH,44},405,menu_text(4003),false,true);
         if(options_tab<0){
             if(*g->status)button_label(0,g->status,(SDL_FRect){ox+156,y+h-108,ow-312,36},true,GOLD);
-            option_button((SDL_FRect){ox+ow-310,y+h-72,310,44},414,tr("Appliquer l’affichage","Apply display settings"),false,g->count>0);
+            draw_graphics_pages(ox, y + h - 72, ow);
+            if (graphics_page == 0) {
+                option_button((SDL_FRect) { ox + ow - 310, y + h - 72, 310, 44 }, 414,
+                    tr("Appliquer l’affichage", "Apply display settings"), false, g->count > 0);
+            }
         }
     }
 }
@@ -3396,6 +3452,8 @@ void modern_ui_menu_tick(void)
             save_page=selected>=0?selected/8:0;
         }
         options_tab=-1;key_edit=-1;
+        graphics_page = 0;
+        graphics_page_focus_pending = false;
         if (type==MM_WINDOW_OPTIONS) modern_graphics_begin();
         menu_previous_type=type;
         menu_hovered_action=-1;
@@ -3423,6 +3481,7 @@ void modern_ui_menu_tick(void)
         if(options_tab>=0 && !modern_graphics.deadline)modern_options_adjust((action-430)/2,action%2?1:-1);
         return;
     }
+    if (type == MM_WINDOW_OPTIONS && graphics_page_action(action)) return;
     if(type==MM_WINDOW_OPTIONS && key_options_action(action))return;
     if(creation_menu_action(action))return;
     bool locked=type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
@@ -3435,7 +3494,12 @@ void modern_ui_menu_tick(void)
     case 404: modern_mainmenu_activate(locked?1:3); break;
     case 405: if(type==MM_WINDOW_OPTIONS)modern_options_return();else mainmenu_ui_close(true); break;
     case 406: if(!modern_graphics.deadline && modern_options_select(0))options_tab=0;break;
-    case 407: if(!modern_graphics.deadline)options_tab=-1;break;
+    case 407:
+        if (!modern_graphics.deadline) {
+            options_tab = -1;
+            graphics_page = 0;
+        }
+        break;
     case 408: if(!modern_graphics.deadline && modern_options_select(1))options_tab=1;break;
     case 409: if(!modern_graphics.deadline && modern_options_select(2))options_tab=2;break;
     case 446:
