@@ -17,7 +17,8 @@ static const HdImage* hd_effect_image(int index, const TigArtBlitInfo* b, unsign
 {
     const TigArtCacheEntry* e = &tig_art_cache_entries[index];
     if (!hd_static_enabled() || !hd_ambient_enabled() || !hd_static_art(b->art_id) || !hd_static_draws(b)
-        || !(b->flags & (HD_LIGHT | HD_STIPPLE | TIG_ART_BLT_BLEND_ADD))) return NULL;
+        || !(b->flags & (HD_LIGHT | HD_STIPPLE | TIG_ART_BLT_BLEND_ADD))
+        || b->src_rect->width != b->dst_rect->width || b->src_rect->height != b->dst_rect->height) return NULL;
     int d = tig_art_id_rotation_get(b->art_id), p = tig_art_id_palette_get(b->art_id), f = art_frame_get(index, b->art_id);
     if (!e->hdr.palette_tbl[p]) p = 0;
     const HdImage* image = hd_static_frame(e->hdr.hd, p, d, f);

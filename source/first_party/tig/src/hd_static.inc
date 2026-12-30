@@ -40,11 +40,12 @@ enum {
     HD_LIGHT = TIG_ART_BLT_BLEND_COLOR_ANY,
     HD_STIPPLE = TIG_ART_BLT_BLEND_ALPHA_STIPPLE_S | TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D,
 };
+/* Flags only: the rectangles of a queued draw are not valid yet. */
 static bool hd_static_draws(const TigArtBlitInfo* b)
 {
     unsigned drawn = TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL;
     if (hd_ambient_enabled()) drawn |= TIG_ART_BLT_PALETTE_OVERRIDE | HD_LIGHT | HD_STIPPLE | TIG_ART_BLT_BLEND_ADD;
-    return !(b->flags & ~drawn) && b->src_rect->width == b->dst_rect->width && b->src_rect->height == b->dst_rect->height;
+    return !(b->flags & ~drawn);
 }
 
 static bool hd_ambient_family(int type)

@@ -167,7 +167,7 @@ static void ambient_ground(TigVideoBuffer* vb)
         STIPPLE_ART,
         STIPPLE_SCREEN, /* a see-through wall, lit by columns */
         COLUMNS,
-        CORNERS_ONLY, /* four corners win over a stipple and a sum */
+        CORNERS_ONLY, /* four corners win over a stipple */
         ADD,
         ADD_CHANGED, /* added with a palette of its own */
         KINDS };
