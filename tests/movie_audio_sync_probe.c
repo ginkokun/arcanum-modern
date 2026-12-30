@@ -155,7 +155,9 @@ static bool SDL_CursorVisible(void){return false;}
 static bool SDL_HideCursor(void){return true;}
 static bool SDL_ShowCursor(void){return true;}
 static void SDL_DestroyTexture(SDL_Texture* t){}
-static void modern_pad_init(ModernPadState* p){}
+static unsigned cursor_suspends, movie_pad_starts;
+static void modern_cursor_suspend(void){assert(!model_open && cursor_suspends==movie_pad_starts);cursor_suspends++;}
+static void modern_pad_init(ModernPadState* p){(void)p;assert(cursor_suspends==movie_pad_starts+1);movie_pad_starts++;}
 static void modern_pad_exit(ModernPadState* p){}
 static void modern_ui_gamepad_barrier(void){}
 static bool modern_tutorial_skip_movie(const char* p){return false;}
@@ -231,6 +233,7 @@ int main(int argc,char** argv){
   if(!audio_first)format.name="non-bink";
   if(audio_from>=frame_count)context.nb_streams=1;
   modern_movie_init();assert(entry); int result=entry("generated.bik",0,42);
+  assert(cursor_suspends==1 && movie_pad_starts==1);
   assert(pictures==(unsigned)(skip_at?skip_at:frame_count));
   assert(played+discarded==admitted);
   if (!skip_at) assert(admitted==(uint64_t)(frame_count-audio_from-gap_count)*block*(paced?5:6)/6);

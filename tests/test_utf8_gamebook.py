@@ -195,7 +195,7 @@ code += r'''
 typedef struct {int cap,rate;} ProgressionRules;
 static int text_scale,button_scale;
 static bool map_exits_visible;
-static bool follow_camera,skip_map_generation,settings_loaded,inventory_compare,memos_visible,journal_favorites_default;
+static bool follow_camera,skip_map_generation,settings_loaded,inventory_compare,memos_visible,journal_favorites_default,cursor_confine;
 static char configured_encoding[GAME_TEXT_ENCODING_NAME_CAPACITY];
 static const char* encoding_source;
 static void modern_progression_set_rules(ProgressionRules rules,bool save) {(void)rules;(void)save;}
@@ -429,8 +429,11 @@ int main(int argc,char** argv) {
     puts(file.entries[0].str);
     // The MES above is loaded before UI settings, as in production startup.
     assert(!settings_loaded);
+    cursor_confine=true; /* Missing/invalid preferences must reset to OFF. */
     load_settings();
     assert(settings_loaded);
+    const char* expected_cursor=getenv("EXPECT_CURSOR_CONFINEMENT");
+    assert(cursor_confine==(expected_cursor && !strcmp(expected_cursor,"1")));
     assert(game_encoding==(!strcmp(argv[6],"utf8") ? GAME_TEXT_UTF8 : GAME_TEXT_CP1252));
     assert(!strcmp(encoding_source,argv[7]));
     if (!strcmp(argv[4],"display")) {
@@ -495,7 +498,7 @@ with tempfile.TemporaryDirectory(prefix='arcanum-utf8-gamebook-') as tmp:
     settings_file=path/'modern-ui/settings.ini'
 
     def verify(data, expected, encoding='utf-8', *, ini=None, resolved='utf8',
-               source='environment', book=True, warning=None, display=False):
+               source='environment', book=True, warning=None, display=False, cursor=False):
         if ini is None:
             settings_file.unlink(missing_ok=True)
         else:
@@ -504,6 +507,7 @@ with tempfile.TemporaryDirectory(prefix='arcanum-utf8-gamebook-') as tmp:
         fixture.write_bytes(b'{1}{'+data+b'}\n{2}{Next entry}')
         env=os.environ.copy()
         env.pop('ARCANUM_GAME_ENCODING',None)
+        env['EXPECT_CURSOR_CONFINEMENT']='1' if cursor else '0'
         if encoding is not None:
             env['ARCANUM_GAME_ENCODING']=encoding
         completed=subprocess.run([exe, fixture, r'mes\gamebook.mes' if book else r'mes\inventory.mes',
@@ -519,6 +523,7 @@ with tempfile.TemporaryDirectory(prefix='arcanum-utf8-gamebook-') as tmp:
     long=prose(4388,b' LASTMARKER')
     verify(long,long,display=True)
     verify(long,long,'UTF8',display=True)
+    verify(long,long,None,ini='GameEncoding=utf-8\nCursorConfinement=1\n',source='settings',display=True,cursor=True)
     utf8_ini='TextScale=125\nGameEncoding=windows-1252\n GameEncoding = UTF-8\nGameEncoding=   \n'
     verify(long,long,None,ini=utf8_ini,source='settings',display=True)
     verify(long,long,'',ini=utf8_ini,source='settings',display=True)

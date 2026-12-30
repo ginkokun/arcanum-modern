@@ -41,12 +41,14 @@ static ProgressionRules rules;
 #define modern_progression_rules(defaults) rules
 #define modern_progression_set_rules(value,defaults) (rules=(value))
 static int text_scale, button_scale, game_encoding, inventory_compare_scroll, inventory_filter, stock_first;
-static bool follow_camera, skip_map_generation, settings_loaded;
+static bool follow_camera, skip_map_generation, settings_loaded, cursor_confine;
 static bool inventory_searching, inventory_compare=true, memos_visible=true;
 static bool map_exits_visible;
 static bool journal, dirty, journal_favorites, journal_favorites_default;
 static int spread, chapter, quest_filter, journal_jump=-1, tracked_quest=42;
 static char search[64];
+static unsigned cursor_suspends;
+static void modern_cursor_suspend(void) { if(!cursor_suspends) assert(!journal);cursor_suspends++; }
 #define tig_mouse_set_button(button,down) ((void)0)
 #define modern_intgame_action(action) modern_ui_journal_open()
 static char configured_encoding[GAME_TEXT_ENCODING_NAME_CAPACITY];
@@ -70,8 +72,13 @@ static bool map_action(int action) {
 
 int main(int argc, char** argv) {
     assert(argc==5);
+    cursor_confine=true; /* The production loader must establish the default. */
     load_settings();
+    const char* expected_cursor=getenv("EXPECT_CURSOR_CONFINEMENT");
+    assert(cursor_confine==(expected_cursor && !strcmp(expected_cursor,"1")));
+    assert(cursor_suspends==0);
     modern_ui_journal_open();
+    assert(cursor_suspends==1);
     assert(inventory_compare==atoi(argv[1]));
     assert(memos_visible==atoi(argv[2]));
     assert(journal_favorites==atoi(argv[3]));
@@ -99,8 +106,9 @@ int main(int argc, char** argv) {
         notebook_action(2301);
         assert(!journal_favorites && journal_jump==42 && chapter==1);
         save_settings();
+        unsigned before=cursor_suspends;
         modern_ui_journal_open();
-        assert(journal_favorites);
+        assert(cursor_suspends==before+1 && journal_favorites);
     } else if (!strcmp(action,"save")) {
         save_settings();
     } else {
@@ -122,11 +130,12 @@ with tempfile.TemporaryDirectory() as work:
                     "-Werror", "-I", str(src), "-x", "c", "-", "-o", str(exe)],
                    input=code, text=True, check=True)
 
-    def launch(compare=True, notes=True, favorites=False, action="check", **extra):
+    def launch(compare=True, notes=True, favorites=False, action="check", cursor=False, **extra):
         env = os.environ.copy()
         env.pop("ARCANUM_GAME_ENCODING", None)
         env.pop("ARCANUM_LEGACY_GAME_ENCODING", None)
         env.update(extra)
+        env["EXPECT_CURSOR_CONFINEMENT"] = "1" if cursor else "0"
         flags = [str(int(value)) for value in (compare, notes, favorites)]
         subprocess.run([exe, *flags, action], cwd=folder, env=env, check=True)
 
@@ -144,8 +153,16 @@ with tempfile.TemporaryDirectory() as work:
     launch(action="exits_hidden")
     launch()
     for invalid in ("2", "0invalid", "1invalid", ""):
-        ini.write_text(f"CompareEquipment={invalid}\nShowMapNotes={invalid}\nShowMapExits={invalid}\nJournalFavoritesOnly={invalid}\n")
+        ini.write_text(f"CompareEquipment={invalid}\nShowMapNotes={invalid}\nShowMapExits={invalid}\nJournalFavoritesOnly={invalid}\nCursorConfinement={invalid}\n")
         launch()
+
+    # The optional mouse preference is independent of every other setting.
+    # Exercise exact production load/save across launches, not a fixture parser.
+    for enabled in (True, False):
+        ini.write_text(f"CursorConfinement={int(enabled)}\n")
+        launch(action="save", cursor=enabled)
+        assert [x for x in ini.read_text().splitlines() if x.startswith("CursorConfinement=")] == [f"CursorConfinement={int(enabled)}"]
+        launch(cursor=enabled)
 
     # The code page of older saves survives every rewrite of the file. The
     # variable wins for one launch and is never stored.
