@@ -297,6 +297,13 @@ static void scenario(int dw,int dh,int ts,int bs,bool fr,bool long_strings){
     for(int i=0;i<pad_focus_count;i++)if(pad_focus_nodes[i].action==706)pad_focus_index=i;
     rows_state=ROWS_DONE;simulate_draw();pad_collect_focus();
     assert(pad_focus_nodes[pad_focus_index].action==704 || pad_focus_nodes[pad_focus_index].action==705);
+    /* "Download all" switches its own button off; the focus must not reach the switch above. */
+    rows_state=ROWS_USUAL;simulate_draw();pad_collect_focus();
+    for(int i=0;i<pad_focus_count;i++)if(pad_focus_nodes[i].action==702)pad_focus_index=i;
+    rows_state=ROWS_DONE;simulate_draw();assert(!find(702)->enabled);
+    for(int i=0;i<3;i++){pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==702);}
+    pad_move_focus(0,1);pad_collect_focus();assert(pad_focus_nodes[pad_focus_index].action==703);
+    for(int i=0;i<pad_focus_count;i++)assert(pad_focus_nodes[i].action!=702);
     rows_state=ROWS_USUAL;simulate_draw();pad_focus_index=-1;graphics_page_focus_pending=true;
     assert(find(405)->rect.y==outer_y+758);
     assert(find(419)->enabled&&!find(420)->enabled);

@@ -38,7 +38,7 @@ static bool hud,journal,click_captured,pad_cursor_mode;
 static int tactical_pressed_actor,pressed_action=-1,pressed_button,pending_action=-1,pad_focus_count=1,pad_focus_index,pad_draw_context;
 static int maintained_pressed_id,maintained_page,maintained_count,maintained_ids[20],maintained_pressed_actor,maintained_actor;
 static int options_tab=-1, target, cyclic, changes, refresh_art, refresh_portraits, graphics_keyboard_focus;
-enum {EDGE_SCROLL_MORE_ACTION=701,GRAPHICS_HD_MAPS_ACTION=706};
+enum {EDGE_SCROLL_MORE_ACTION=701,GRAPHICS_HD_ALL_ACTION=702,GRAPHICS_HD_MAPS_ACTION=706};
 static int hd_actions;
 static bool graphics_hd_action(int type,int action){(void)type;if(action<702 || action>706)return false;++hd_actions;return true;}
 enum {VISUAL_MASTER_ACTION=644};
@@ -63,6 +63,7 @@ static int native_panel(void){return 0;}
 #define SDL_GetWindowSize(window,w,h) (*(w)=100,*(h)=100)
 static void panels_event(SDL_Event* event){(void)event;}
 static bool pad_sheet(void){return false;}
+static bool pad_graphics(void){return options_tab<0;}
 static int pad_value_pair(int action){(void)action;return -1;}
 static bool pad_action_available(int action){(void)action;return !modern_graphics.deadline;}
 static void modern_pad_log(const char* name,int a,int b){(void)name;(void)a;(void)b;}
@@ -88,7 +89,7 @@ static void modern_options_adjust(int index,int sign){(void)index;(void)sign;++c
 #define SDL_Log(...) ((void)0)
 static void refresh_media_art(void){++refresh_art;}
 static void refresh_media_portraits(void){++refresh_portraits;}
-''' + definition(ui, "switch_improved_graphics") + "\n" + definition(ui, "menu_media_action") + "\n" + definition(ui, "graphics_keyboard_event") + "\n" + definition(pad, "pad_activate_focus") + '''
+''' + definition(ui, "switch_improved_graphics") + "\n" + definition(ui, "menu_media_action") + "\n" + definition(ui, "graphics_keyboard_event") + "\n" + definition(pad, "pad_hd_action") + "\n" + definition(pad, "pad_activate_focus") + '''
 static bool mouse(SDL_Event* event)
 {
     bool menu=true;
@@ -148,6 +149,10 @@ int main(void)
     assert(cyclic==1);
     pending_action=GRAPHICS_HD_MAPS_ACTION;options_tab=-1;dispatch(MM_WINDOW_OPTIONS);
     assert(hd_actions==1 && pending_action==-1 && changes==2);
+    /* The focus may rest on a button that its own download switched off. */
+    pad_focus_nodes[0].action=GRAPHICS_HD_ALL_ACTION;
+    modern_graphics.deadline=1;pad_activate_focus(false);assert(pending_action==-1);
+    modern_graphics.deadline=0;pad_activate_focus(false);assert(pending_action==GRAPHICS_HD_ALL_ACTION);
 }
 '''
 with tempfile.TemporaryDirectory(prefix="arcanum-media-dispatch-") as directory:

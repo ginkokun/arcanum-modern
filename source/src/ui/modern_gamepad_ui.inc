@@ -237,13 +237,21 @@ static bool pad_action_available(int action)
     return false;
 }
 
+static bool pad_hd_action(int action)
+{
+    return pad_graphics() && action >= GRAPHICS_HD_ALL_ACTION && action <= GRAPHICS_HD_MAPS_ACTION;
+}
+
 static void pad_collect_focus(void)
 {
     PadFocus previous={.action=-3};
     if(pad_focus_index>=0 && pad_focus_index<pad_focus_count)previous=pad_focus_nodes[pad_focus_index];
     pad_focus_count=0;pad_focus_index=-1;
-    for(int i=0;i<button_count;i++)if(buttons[i].enabled) {
+    for (int i = 0; i < button_count; i++) {
         int action=buttons[i].action;
+        /* A download can switch off the button that started it. The focus stays there,
+         * or a second press would reach the switch above it. */
+        if (!buttons[i].enabled && !(action == previous.action && pad_hd_action(action))) continue;
         /* HUD controls behind the dialogue are not part of its focus scope. */
         if(native_panel()==4 && (action<800 || action>823))continue;
         SDL_FRect rect=buttons[i].rect;
@@ -359,7 +367,7 @@ static void pad_move_focus(int dx,int dy)
             desired = GRAPHICS_HD_SIZE_ACTION;
         else if (pad_graphics() && dx && action == GRAPHICS_HD_SIZE_ACTION && dx < 0)
             desired = GRAPHICS_HD_MOVIES_ACTION;
-        else if (pad_graphics() && dx && (action == VISUAL_MASTER_ACTION || (action >= GRAPHICS_HD_ALL_ACTION && action <= GRAPHICS_HD_MAPS_ACTION)))
+        else if (pad_graphics() && dx && (action == VISUAL_MASTER_ACTION || pad_hd_action(action)))
             return;
         if (desired >= 0 && !pad_action_available(desired)) return;
         if (pad_options() && dx && (action == 471 || (!pad_graphics() && (action == 446 || action == 428)))) return;
@@ -442,6 +450,7 @@ static void pad_activate_focus(bool secondary)
         if(!secondary){
             int action=n->action;
             if(pad_sheet() && action==641)return; /* merged +/- row, adjusted with LT */
+            if (pad_hd_action(action) && !pad_action_available(action)) return;
             if(pad_value_pair(action)>=0 && !pad_action_available(action))action--;
             menu_button_sound(action,TIG_BUTTON_STATE_RELEASED);pending_action=action;modern_pad_log("activate",pad_screen(),action);
         }

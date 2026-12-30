@@ -145,7 +145,7 @@ def pad_test(tmp):
     functions = '\n'.join(re.search(
         rf'^static [^\n]+ {name}\([^)]*\)\n\{{.*?^\}}',
         source, re.M | re.S,
-    ).group() for name in ("pad_graphics", "pad_options", "pad_value_pair", "pad_move_focus"))
+    ).group() for name in ("pad_graphics", "pad_hd_action", "pad_options", "pad_value_pair", "pad_move_focus"))
     code = r'''
 #include <assert.h>
 #include <stdbool.h>
