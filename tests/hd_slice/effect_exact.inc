@@ -71,7 +71,41 @@ static unsigned effect_check(TigArtBlitInfo* b)
     return written;
 }
 
-/* An unsupported or unsafe draw must keep today's fallback. */
+/* A mode that depends on the pixel below: each of the four planes of the HD
+ * copy must come out as if the stock blitter had drawn on it alone. Returns
+ * the texels that changed in the first plane. */
+static unsigned effect_blend_check(TigArtBlitInfo* b)
+{
+    enum { N = EFFECT_W * EFFECT_H };
+    static uint32_t before[4][N], want[4][N], classic[N];
+    for (int p = 0; p < 4; ++p) {
+        hd_targets_configure(0, 0);
+        effect_background(0x203040u + 0x311307u * (uint32_t)p);
+        for (int y = 0; y < EFFECT_H; ++y) memcpy(before[p] + y * EFFECT_W, effect_row(y), EFFECT_W * 4);
+        CHECK(tig_art_blit(b) == TIG_OK);
+        for (int y = 0; y < EFFECT_H; ++y) memcpy(want[p] + y * EFFECT_W, effect_row(y), EFFECT_W * 4);
+    }
+    effect_classic(b, 0x445566, classic);
+    effect_background(0x445566);
+    const HdTarget* t = effect_seed();
+    for (int y = 0; y < t->h; ++y)
+        for (int x = 0; x < t->w; ++x)
+            *effect_hd(t, x, y) = before[y % 2 * 2 + x % 2][y / 2 * EFFECT_W + x / 2];
+    uint64_t rejects = hd_targets_rejections();
+    CHECK(tig_art_blit(b) == TIG_OK);
+    CHECK(t->valid && !hd_targets_pending() && !hd_art_destination && hd_targets_rejections() == rejects);
+    for (int y = 0; y < t->h; ++y)
+        for (int x = 0; x < t->w; ++x)
+            CHECK(*effect_hd(t, x, y) == want[y % 2 * 2 + x % 2][y / 2 * EFFECT_W + x / 2]);
+    unsigned changed = 0;
+    for (int i = 0; i < N; ++i) {
+        CHECK(effect_row(i / EFFECT_W)[i % EFFECT_W] == classic[i]);
+        changed += before[0][i] != want[0][i];
+    }
+    return changed;
+}
+
+/* An unsafe draw must keep today's fallback. */
 static void effect_refused(TigArtBlitInfo* b, bool valid, const SDL_Rect* clip)
 {
     static uint32_t classic[EFFECT_W * EFFECT_H];
@@ -224,39 +258,72 @@ static void test_effect_exact(void)
     effect_refused(&b, false, NULL);
     effect_refused(&b, true, &(SDL_Rect) { 1, 1, EFFECT_W - 2, EFFECT_H - 2 });
     CHECK(SDL_SetSurfaceClipRect(effect_vb.surface, NULL));
-    const unsigned more[] = { TIG_ART_BLT_BLEND_ADD, TIG_ART_BLT_BLEND_SUB,
-        TIG_ART_BLT_BLEND_ALPHA_CONST,
-        TIG_ART_BLT_BLEND_ALPHA_STIPPLE_S,
-        TIG_ART_BLT_FLIP_Y };
-    for (size_t i = 0; i < SDL_arraysize(more); ++i) {
-        b.flags = supported | more[i];
-        effect_refused(&b, true, NULL);
-    }
-    b.flags = TIG_ART_BLT_BLEND_COLOR_ARRAY | TIG_ART_BLT_PALETTE_ORIGINAL;
-    effect_refused(&b, true, NULL);
-    b.flags = TIG_ART_BLT_BLEND_COLOR_CONST;
-    effect_refused(&b, true, NULL);
     b.flags = supported;
-    dst.width = 12;
-    effect_refused(&b, true, NULL);
-    dst.width = 8;
-    dst.height = 9;
-    effect_refused(&b, true, NULL);
-    dst.height = 6;
-    b.art_id = (tig_art_id_t)TIG_ART_TYPE_WALL << ART_ID_TYPE_SHIFT;
-    effect_refused(&b, true, NULL);
 
-    /* Only a tile may be mirrored without a light. */
-    b.art_id = ids[3];
-    b.flags = TIG_ART_BLT_FLIP_X;
-    effect_refused(&b, true, NULL);
-    /* And only with no other flag. */
-    b.art_id = tile;
-    const unsigned beside_flip[] = { TIG_ART_BLT_FLIP_Y, TIG_ART_BLT_PALETTE_ORIGINAL, TIG_ART_BLT_BLEND_ADD };
-    for (size_t i = 0; i < SDL_arraysize(beside_flip); ++i) {
-        b.flags = TIG_ART_BLT_FLIP_X | beside_flip[i];
-        effect_refused(&b, true, NULL);
+    /* Other opaque draws of any art: an object or a wall near a light. */
+    TigPalette lit;
+    for (int i = 0; i < 256; ++i) lit.colors[i] = 0x010305u * (unsigned)(i % 64 + 1);
+    b.palette = &lit;
+    uint32_t columns[EFFECT_ART_W];
+    for (int i = 0; i < EFFECT_ART_W; ++i) columns[i] = 0x1f1b17u * (unsigned)(i + 1);
+    const int kinds[] = { TIG_ART_TYPE_TILE, TIG_ART_TYPE_WALL, TIG_ART_TYPE_FACADE };
+    const unsigned opaque[] = { TIG_ART_BLT_PALETTE_OVERRIDE, TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X,
+        TIG_ART_BLT_BLEND_COLOR_CONST, TIG_ART_BLT_BLEND_COLOR_ARRAY | TIG_ART_BLT_PALETTE_ORIGINAL };
+    const unsigned blended[] = {
+        TIG_ART_BLT_BLEND_SUB | TIG_ART_BLT_BLEND_COLOR_CONST, /* shadow */
+        TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_BLEND_COLOR_CONST, /* selection ring */
+        TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_PALETTE_ORIGINAL,
+        TIG_ART_BLT_BLEND_SUB,
+        TIG_ART_BLT_BLEND_MUL | TIG_ART_BLT_PALETTE_ORIGINAL,
+        TIG_ART_BLT_BLEND_ALPHA_CONST,
+        TIG_ART_BLT_BLEND_ALPHA_CONST | TIG_ART_BLT_PALETTE_OVERRIDE,
+        TIG_ART_BLT_BLEND_ALPHA_AVG,
+        TIG_ART_BLT_BLEND_ALPHA_LERP_X,
+        TIG_ART_BLT_BLEND_ALPHA_STIPPLE_S, /* see-through wall */
+        TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D, /* fading roof */
+        TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D | TIG_ART_BLT_PALETTE_OVERRIDE,
+    };
+    b.alpha[0] = 90;
+    b.alpha[1] = 200;
+    unsigned lit_draws = 0, blend_draws = 0;
+    for (size_t kind = 0; kind < SDL_arraysize(kinds); ++kind) {
+        b.art_id = (tig_art_id_t)kinds[kind] << ART_ID_TYPE_SHIFT;
+        for (int flip = 0; flip < 2; ++flip)
+            for (int x = -9; x <= EFFECT_W + 1; x += 5)
+                for (int y = -7; y <= EFFECT_H + 1; y += 4) {
+                    src = area = parts[0];
+                    dst = (TigRect) { x, y, src.width, src.height };
+                    bool inside = x >= 0 && y >= 0 && x + src.width <= EFFECT_W && y + src.height <= EFFECT_H;
+                    b.field_14 = columns;
+                    for (size_t i = 0; i < SDL_arraysize(opaque); ++i) {
+                        b.flags = opaque[i] ^ (flip ? TIG_ART_BLT_FLIP_X : 0);
+                        unsigned written = effect_check(&b);
+                        CHECK(!inside || written >= filled);
+                        ++lit_draws;
+                    }
+                    for (size_t i = 0; i < SDL_arraysize(blended); ++i) {
+                        b.flags = blended[i] | (flip ? TIG_ART_BLT_FLIP_X : 0);
+                        CHECK(effect_blend_check(&b) || !inside);
+                        ++blend_draws;
+                    }
+                    /* Scaled shadows and overlays, larger and smaller. */
+                    debug_allowed = true;
+                    for (int scale = 0; scale < 2; ++scale) {
+                        dst.width = scale ? 5 : 11;
+                        dst.height = scale ? 4 : 9;
+                        for (size_t i = 0; i < 3; ++i) {
+                            b.flags = (i < 2 ? blended[i] : TIG_ART_BLT_PALETTE_ORIGINAL) | (flip ? TIG_ART_BLT_FLIP_X : 0);
+                            effect_blend_check(&b);
+                            ++blend_draws;
+                        }
+                    }
+                    debug_allowed = false;
+                }
     }
+    b.palette = NULL;
+    b.field_14 = corners;
+    src = area = parts[0];
+    dst = (TigRect) { 2, 2, 8, 6 };
     b.flags = supported;
 
     /* Unsafe surfaces, a nested draw and other depths are declined untouched. */
@@ -287,9 +354,10 @@ static void test_effect_exact(void)
 
     fprintf(stderr,
         "PASS: effect draws: %u single draws (%u outside) and 200 "
-        "overlapping ones reach HD as exact 2x2 blocks; 16 unsupported cases "
-        "and a failed draw reject HD\n",
-        draws, empty);
+        "overlapping ones reach HD as exact 2x2 blocks; %u lit objects too; %u "
+        "blended or scaled draws match the stock blitter on each HD plane; 2 "
+        "unsafe cases and a failed draw reject HD\n",
+        draws, empty, lit_draws, blend_draws);
     hd_target_release(effect_vb.surface);
     hd_targets_configure(0, 0);
     tig_color_exit();

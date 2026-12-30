@@ -94,7 +94,10 @@ static int actor(const char *mode)
         b.flags = TIG_ART_BLT_PALETTE_OVERRIDE;
         b.palette = &(TigPalette){.colors={[2]=0x123456}};
         tig_art_prepare_actor(27,&b);
-        CHECK(!tig_art_blit(&b) && hd_targets_rejected());
+        /* Not a tint: the original sprite in its override colours, in the HD frame. */
+        CHECK(!tig_art_blit(&b) && !hd_targets_rejected());
+        out = hd_target_get(s);
+        CHECK(out->valid && (out->pixels[6*(out->pitch/4)+12]&0xffffff)==0x123456);
         b.flags = TIG_ART_BLT_PALETTE_ORIGINAL;
         tig_art_prepare_actor(27,&b);
         tig_art_flush();

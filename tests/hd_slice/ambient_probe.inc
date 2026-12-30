@@ -139,12 +139,18 @@ static int ambient_test(void)
     tig_art_register_outdoor(test_outdoor);
     TigVideoBuffer* vb;
     CHECK(!tig_window_vbid_get(win, &vb));
-    SDL_Surface *logical = hd_art_surface(vb), *reference = NULL, *marked = NULL;
+    SDL_Surface *logical = hd_art_surface(vb), *reference = NULL;
     const unsigned dim = 0x304050;
     /* All 256 Classic entries collide for these two tints, but HD red differs. */
     const unsigned alias = 0x2f4050;
     CHECK(tig_color_mul(0x884422, dim) == tig_color_mul(0x884422, alias));
     CHECK(expect_sample(0, 0, 2, 2, dim) != expect_sample(0, 0, 2, 2, alias));
+    /* The brightest light that leaves this art black: what an override palette
+     * of zeros stands for. */
+    unsigned darkest = 0;
+    for (int shift = 0; shift < 24; shift += 8)
+        for (unsigned c = 0; c < 256 && !(tig_color_mul(0x884422, c << shift) & 0xffffff); ++c)
+            darkest = (darkest & ~(0xffu << shift)) | c << shift;
     enum { START,
         MARKED,
         PREFIX,
@@ -164,7 +170,8 @@ static int ambient_test(void)
         bool original = pass == RAW;
         bool invalidated = pass >= DAMAGED && pass <= UNKNOWN;
         bool late = pass == LATE || pass == BLEND;
-        bool rejected = pass == PREFIX || late || invalidated;
+        bool black = pass == PREFIX || late; /* a marker drawn in black light */
+        bool rejected = invalidated;
         int frame = pass == COOL || pass == WHITE;
         if (pass == PREFIX || pass == LAST) {
             tig_video_hd_request(hd);
@@ -193,9 +200,9 @@ static int ambient_test(void)
         marker.palette = &override;
         unsigned before = hashes;
         if (pass == PREFIX) {
-            /* No paired target yet: a later seed must not hide this override. */
+            /* The first draw of the frame may be an override: it starts the HD world. */
             CHECK(!hd_target_get(logical) && !hd_targets_rejected());
-            CHECK(!tig_window_blit_art(win, &marker) && hd_targets_rejected());
+            CHECK(!tig_window_blit_art(win, &marker) && !hd_targets_rejected());
         }
         CHECK(!tig_window_blit_art(win, &tree));
         if (invalidated) {
@@ -216,13 +223,13 @@ static int ambient_test(void)
         CHECK(!tig_window_blit_art(win, &actor));
         tig_art_select_actor(0);
         CHECK(hashes == before && !hd_live_failed());
-        CHECK(hd_targets_rejected() == (pass == PREFIX || invalidated));
+        CHECK(hd_targets_rejected() == invalidated);
         unsigned tint = original ? 0xffffff : outdoor;
         for (int k = 0; k < 2; ++k) {
             int x = k ? b.x : a.x;
             Uint32* row = (Uint32*)logical->pixels + 301 * (logical->pitch / 4);
             CHECK((row[x + 1] & 0xffffff) == (tig_color_mul(0x884422, tint) & 0xffffff));
-            if (hd && pass != PREFIX && !invalidated) {
+            if (hd && !invalidated) {
                 const HdTarget* out = hd_target_get(logical);
                 CHECK(out && out->valid && !hd_targets_rejected());
                 unsigned got = out->pixels[602 * (out->pitch / 4) + 2 * x + 2] & 0xffffff;
@@ -230,7 +237,7 @@ static int ambient_test(void)
                 CHECK(got == expect_sample(k, frame, 2, 2, tint));
             }
         }
-        if (late || pass == MARKED) CHECK(!tig_window_blit_art(win, &marker) && hd_targets_rejected() == late);
+        if (late || pass == MARKED) CHECK(!tig_window_blit_art(win, &marker) && !hd_targets_rejected());
         if (late || pass == PREFIX || pass == MARKED)
             CHECK(!(((Uint32*)logical->pixels)[301 * (logical->pitch / 4) + 481] & 0xffffff));
         if (pass == PREFIX || pass == LAST) tig_video_hd_redrawn();
@@ -252,10 +259,12 @@ static int ambient_test(void)
                         int u = x - (k ? 840 : 760), v = y - 600;
                         if (u >= 0 && u < 6 && v >= 0 && v < 8) want = expect_sample(k, frame, u, v, tint);
                     }
+                    /* An override is a tint of the HD sprite; a blend draws the original. */
+                    if (black && x >= 960 && x < 966 && y >= 600 && y < 608)
+                        want = pass == BLEND ? 0 : expect_sample(0, 0, x - 960, y - 600, darkest);
                     CHECK((row[x] & 0xffffff) == want);
                 } else if (pass > MARKED) {
-                    SDL_Surface* base = (late || pass == PREFIX) ? marked : reference;
-                    const Uint32* ref = (Uint32*)base->pixels + y * (base->pitch / 4);
+                    const Uint32* ref = (Uint32*)reference->pixels + y * (reference->pitch / 4);
                     if ((row[x] & 0xffffff) != (ref[x] & 0xffffff))
                         fprintf(stderr, "pass=%d x=%d y=%d got=%x ref=%x\n", pass, x, y, row[x], ref[x]);
                     CHECK((row[x] & 0xffffff) == (ref[x] & 0xffffff));
@@ -264,8 +273,6 @@ static int ambient_test(void)
         }
         if (pass == START)
             reference = pixels;
-        else if (pass == MARKED)
-            marked = pixels;
         else
             SDL_DestroySurface(pixels);
         SDL_DestroySurface(store_frame);
@@ -354,7 +361,6 @@ static int ambient_test(void)
     ambient_mixed_cache(win, vb);
     SDL_DestroySurface(baseline);
     SDL_DestroySurface(reference);
-    SDL_DestroySurface(marked);
     tig_window_exit();
     tig_mouse_exit();
     tig_rect_exit();
@@ -365,6 +371,6 @@ static int ambient_test(void)
     tig_color_exit();
     tig_memory_exit();
     SDL_Quit();
-    puts("classic,classic-marker,prefix-fallback,ambient,cool,original,white,override-fallback,blend-fallback,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic,absent,off,on,bypass,restored,off-again,malformed,mixed-off,mixed-full,mixed-refresh,mixed-off-again");
+    puts("classic,classic-marker,prefix,ambient,cool,original,white,override,blend-original,mutated-fallback,stale-fallback,untrusted-fallback,recovered,classic,absent,off,on,bypass,restored,off-again,malformed,mixed-off,mixed-full,mixed-refresh,mixed-off-again");
     return 0;
 }

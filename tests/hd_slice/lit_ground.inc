@@ -42,7 +42,8 @@ static void lit_draw(GameDrawInfo* draw)
             b.field_14 = corners;
             b.field_18 = &whole;
         }
-        if (lit_unsupported) b.flags |= TIG_ART_BLT_BLEND_ADD;
+        /* A raw write to the locked surface: HD cannot follow it. */
+        if (lit_unsupported) CHECK(!tig_video_buffer_lock(&world) && !tig_video_buffer_unlock(&world));
         uint64_t rejects = hd_targets_rejections();
         legacy_watch = lit_watch;
         CHECK(tig_art_blit(&b) == TIG_OK);
@@ -185,7 +186,7 @@ static void test_lit_ground(SDL_Surface* box)
         lit_present(box, HD_READY, hd[GROUND_PLAIN], true);
         CHECK(hd_targets_rejections() == rejects);
 
-        /* 7. An unsupported effect still falls back. Recovery then rebuilds over lit ground. */
+        /* 7. A raw write still falls back. Recovery then rebuilds over lit ground. */
         lit_mode = mode;
         lit_unsupported = true;
         gamelib_invalidate_rect(&lit_patch);
@@ -206,7 +207,7 @@ static void test_lit_ground(SDL_Surface* box)
         unsigned total = 1 + 1 + 600 + 1 + 1 + presents;
         CHECK(published.serial == serial + total && world_counts.requested == total);
         CHECK(world_counts.count[HD_READY] == 604 && world_counts.count[HD_REJECTED] == total - 604);
-        fprintf(stderr, "PASS: lit ground %s: 601 of 601 redraws HD, 0 rejected at lock or unlock, 0 rebuilds; plain ground HD at once; HD back %u frames after an unsupported effect\n",
+        fprintf(stderr, "PASS: lit ground %s: 601 of 601 redraws HD, 0 rejected at lock or unlock, 0 rebuilds; plain ground HD at once; HD back %u frames after a raw write\n",
             name, presents);
         lit_mode = GROUND_PLAIN;
         tig_video_hd_request(false);

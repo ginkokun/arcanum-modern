@@ -1,25 +1,62 @@
-/* Draws that need the locked art path: the stock code computes and writes the pixels, then
- * only the texels it wrote are repeated 2x2 in the HD copy. No effect formula
- * lives here, so Classic and HD cannot disagree. */
+/* Draws that need the locked art path. No effect formula lives here: the stock
+ * blitter computes every pixel, so Classic and HD cannot disagree. */
 
-/* Ground as tile_draw_iso draws it: near a local light, or a mirrored tile
- * without one, which tig_art_blit turns into FLIP_X alone. A ground cell holds
- * either tile or facade art. Every other draw on this path still rejects HD. */
-static bool hd_effect_supported(const TigArtBlitInfo* b)
+/* These modes write a value that depends only on the source texel, and only
+ * where its index is not zero. The written texels are repeated 2x2. */
+static bool hd_effect_opaque(const TigArtBlitInfo* b)
 {
-    int type = tig_art_type(b->art_id);
-    unsigned effect = b->flags & ~TIG_ART_BLT_FLIP_X;
-    return (type == TIG_ART_TYPE_TILE || type == TIG_ART_TYPE_FACADE)
-        && (effect == (TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_PALETTE_ORIGINAL)
-            || effect == (TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL)
-            || (type == TIG_ART_TYPE_TILE && b->flags == TIG_ART_BLT_FLIP_X))
+    return !(b->flags & (TIG_ART_BLT_FLIP_Y | TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_BLEND_SUB | TIG_ART_BLT_BLEND_MUL | TIG_ART_BLT_BLEND_ALPHA_ANY))
         && b->src_rect->width == b->dst_rect->width && b->src_rect->height == b->dst_rect->height;
+}
+
+static void hd_effect_copy(int index, const TigArtBlitInfo* b, SDL_Surface* s, const HdTarget* t)
+{
+    const TigArtCacheEntry* e = &tig_art_cache_entries[index];
+    int d = tig_art_id_rotation_get(b->art_id), f = art_frame_get(index, b->art_id);
+    int w = e->hdr.frames_tbl[d][f].width, h = e->hdr.frames_tbl[d][f].height;
+    int64_t ox = (int64_t)b->dst_rect->x - b->src_rect->x, oy = (int64_t)b->dst_rect->y - b->src_rect->y;
+    const SDL_Rect* c = &t->clip;
+    int left = (int)SDL_max(c->x / 2, ox), right = (int)SDL_min((c->x + c->w) / 2, ox + w);
+    int top = (int)SDL_max(c->y / 2, oy), bottom = (int)SDL_min((c->y + c->h) / 2, oy + h);
+    bool flip = !!(b->flags & TIG_ART_BLT_FLIP_X) != !!(tig_art_id_flags_get(b->art_id) & 1);
+    for (int y = top; y < bottom; ++y) {
+        const uint32_t* from = (const uint32_t*)((const Uint8*)s->pixels + (size_t)y * s->pitch);
+        uint32_t* upper = t->pixels + 2 * y * (t->pitch / 4);
+        uint32_t* lower = upper + t->pitch / 4;
+        const uint8_t* row = e->pixels_tbl[d][f] + (y - oy) * w;
+        for (int x = left; x < right; ++x) {
+            int u = (int)(x - ox);
+            if (!row[flip ? w - 1 - u : u]) continue;
+            upper[2 * x] = upper[2 * x + 1] = lower[2 * x] = lower[2 * x + 1] = from[x];
+        }
+    }
+}
+
+/* Every other mode also depends on the pixel below. The HD copy is four
+ * logical planes: each one takes the place of the surface for one stock draw.
+ * Classic is restored first, so the caller's own draw is unaffected. */
+static int hd_effect_planes(int index, TigArtBlitInfo* b, SDL_Surface* s, const HdTarget* t, uint32_t* saved)
+{
+    int x0 = t->clip.x / 2, y0 = t->clip.y / 2, w = t->clip.w / 2, h = t->clip.h / 2;
+    int pitch = s->pitch / 4, step = t->pitch / 4, rc = TIG_OK;
+    uint32_t* classic = (uint32_t*)s->pixels + (size_t)y0 * pitch + x0;
+    for (int y = 0; y < h; ++y) SDL_memcpy(saved + (size_t)y * w, classic + (size_t)y * pitch, (size_t)w * 4);
+    for (int p = 0; p < 4 && rc == TIG_OK; ++p) {
+        uint32_t* plane = t->pixels + (size_t)(2 * y0 + p / 2) * step + 2 * x0 + p % 2;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) classic[(size_t)y * pitch + x] = plane[(size_t)2 * y * step + 2 * x];
+        rc = art_blit(index, b);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) plane[(size_t)2 * y * step + 2 * x] = classic[(size_t)y * pitch + x];
+    }
+    for (int y = 0; y < h; ++y) SDL_memcpy(classic + (size_t)y * pitch, saved + (size_t)y * w, (size_t)w * 4);
+    return rc;
 }
 
 /* False: nothing was drawn and the caller continues as before. */
 static bool hd_effect_art(int index, TigArtBlitInfo* b, int* rc)
 {
-    if (!hd_targets_enabled() || hd_art_destination || tig_art_bits_per_pixel != 32 || !hd_effect_supported(b)) return false;
+    if (!hd_targets_enabled() || hd_art_destination || tig_art_bits_per_pixel != 32) return false;
     SDL_Surface* s = hd_art_surface(b->dst_video_buffer);
     const HdTarget* t = hd_target_get(s);
     SDL_Rect clip;
@@ -27,36 +64,33 @@ static bool hd_effect_art(int index, TigArtBlitInfo* b, int* rc)
     if (!t || !t->valid || SDL_MUSTLOCK(s) || (s->flags & SDL_SURFACE_LOCKED)
         || !SDL_GetSurfaceClipRect(s, &clip) || clip.w != s->w || clip.h != s->h) return false;
 
-    /* The same region as art_blit: request, frame and buffer. */
-    const TigArtCacheEntry* e = &tig_art_cache_entries[index];
-    int d = tig_art_id_rotation_get(b->art_id), f = art_frame_get(index, b->art_id);
-    int w = e->hdr.frames_tbl[d][f].width, h = e->hdr.frames_tbl[d][f].height;
     TigVideoBufferData data;
     if (tig_video_buffer_data(b->dst_video_buffer, &data) != TIG_OK) return false;
+    bool opaque = hd_effect_opaque(b);
+    /* The stock blitter stays inside the request. When it scales, rounding can
+     * move the result by one pixel. */
+    int pad = b->src_rect->width != b->dst_rect->width || b->src_rect->height != b->dst_rect->height;
     const TigRect* z = b->dst_rect;
-    int64_t ox = (int64_t)z->x - b->src_rect->x, oy = (int64_t)z->y - b->src_rect->y;
-    int64_t left = SDL_max(0, SDL_max(z->x, ox)), top = SDL_max(0, SDL_max(z->y, oy));
-    int64_t right = SDL_min(SDL_min(s->w, data.width), SDL_min((int64_t)z->x + z->width, ox + w));
-    int64_t bottom = SDL_min(SDL_min(s->h, data.height), SDL_min((int64_t)z->y + z->height, oy + h));
+    int64_t left = SDL_max(0, (int64_t)z->x - pad), top = SDL_max(0, (int64_t)z->y - pad);
+    int64_t right = SDL_min(SDL_min(s->w, data.width), (int64_t)z->x + z->width + pad);
+    int64_t bottom = SDL_min(SDL_min(s->h, data.height), (int64_t)z->y + z->height + pad);
     bool empty = left >= right || top >= bottom;
-    if (!empty && !hd_target_begin(s, &(TigRect) { left, top, right - left, bottom - top })) return false;
+    uint32_t* saved = NULL;
+    if (!empty && !opaque) {
+        saved = SDL_malloc((size_t)(right - left) * (size_t)(bottom - top) * 4);
+        if (!saved) return false;
+    }
+    if (!empty && !hd_target_begin(s, &(TigRect) { left, top, right - left, bottom - top })) {
+        SDL_free(saved);
+        return false;
+    }
 
     hd_art_destination = s;
-    *rc = art_blit(index, b);
+    *rc = empty || opaque ? TIG_OK : hd_effect_planes(index, b, s, t, saved);
+    SDL_free(saved);
+    if (*rc == TIG_OK) *rc = art_blit(index, b);
     if (*rc == TIG_OK && !empty) {
-        const uint8_t* mask = e->pixels_tbl[d][f];
-        bool flip = !!(b->flags & TIG_ART_BLT_FLIP_X) != !!(tig_art_id_flags_get(b->art_id) & 1);
-        for (int y = (int)top; y < bottom; ++y) {
-            const uint32_t* from = (const uint32_t*)((const Uint8*)s->pixels + (size_t)y * s->pitch);
-            uint32_t* upper = t->pixels + 2 * y * (t->pitch / 4);
-            uint32_t* lower = upper + t->pitch / 4;
-            const uint8_t* row = mask + (y - oy) * w;
-            for (int x = (int)left; x < right; ++x) {
-                int u = (int)(x - ox);
-                if (!row[flip ? w - 1 - u : u]) continue;
-                upper[2 * x] = upper[2 * x + 1] = lower[2 * x] = lower[2 * x + 1] = from[x];
-            }
-        }
+        if (opaque) hd_effect_copy(index, b, s, t);
         hd_target_finish(s, t->order, false);
     }
     *rc = hd_art_complete(*rc);

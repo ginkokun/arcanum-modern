@@ -80,6 +80,30 @@ void hd_ambient_present(uint64_t serial, int reason, bool requested, bool shown)
     ambient_counts = (AmbientCounts) { 0 };
 }
 
+/* Light near an object reaches a sprite as an override palette: the original
+ * one times a single colour. Find that colour and prove it for all 256
+ * entries. Any other palette (a petrified creature) has none. */
+static bool hd_override_tint(const TigPalette* src, const TigPalette* dst, unsigned* rgb)
+{
+    if (!src || !dst) return false;
+    *rgb = 0;
+    for (int shift = 0; shift < 24; shift += 8) {
+        unsigned best = 0, c, i;
+        for (i = 1; i < 256; ++i)
+            if (((src->colors[i] >> shift) & 255) > ((src->colors[best] >> shift) & 255)) best = i;
+        unsigned row = 256 * ((src->colors[best] >> shift) & 255), lit = (dst->colors[best] >> shift) & 255;
+        for (c = 256; c-- > 0;) {
+            if (tig_color_mult_table[row + c] != lit) continue;
+            for (i = 0; i < 256; ++i)
+                if (tig_color_mult_table[256 * ((src->colors[i] >> shift) & 255) + c] != ((dst->colors[i] >> shift) & 255)) break;
+            if (i == 256) break;
+        }
+        if (c > 255) return false;
+        *rgb |= c << shift;
+    }
+    return true;
+}
+
 static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surface *cache)
 {
     if ((!hd_static_enabled() && !hd_actor_enabled()) || !hd_targets_enabled() || hd_art_destination || tig_art_bits_per_pixel != 32)
@@ -88,15 +112,17 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     bool actor = type == TIG_ART_TYPE_CRITTER || type == TIG_ART_TYPE_MONSTER || type == TIG_ART_TYPE_UNIQUE_NPC;
     bool eligible = actor ? hd_actor_enabled() : type == TIG_ART_TYPE_SCENERY && hd_static_enabled();
     bool count = eligible && ambient_stats;
-    if (b->flags & ~(TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X)) {
-        /* An early override cannot be proven equivalent by seeding Classic later. */
+    bool override = eligible && hd_ambient_enabled() && (b->flags & TIG_ART_BLT_PALETTE_OVERRIDE);
+    unsigned plain = TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X;
+    if (override) plain |= TIG_ART_BLT_PALETTE_OVERRIDE;
+    if (b->flags & ~plain) {
+        /* hd_effect_art draws the original sprite into the HD frame instead. */
         if (count) {
             if (b->flags & TIG_ART_BLT_PALETTE_OVERRIDE)
                 ++ambient_counts.override;
             else
                 ++ambient_counts.flags;
         }
-        if (eligible && hd_ambient_enabled()) hd_targets_reject();
         return false;
     }
     if (!actor && type != TIG_ART_TYPE_ROOF && type != TIG_ART_TYPE_SCENERY)
@@ -107,7 +133,12 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
     if (!e->hdr.palette_tbl[p]) p = 0;
     TigPalette *palette = e->hdr.palette_tbl[p];
     unsigned tint;
-    if (!hd_palette_tint(e, p, type, &tint)) {
+    if (override) {
+        if (!hd_override_tint(palette, b->palette, &tint)) {
+            if (count) ++ambient_counts.override;
+            return false;
+        }
+    } else if (!hd_palette_tint(e, p, type, &tint)) {
         /* Returning false alone can still copy cached Classic over prior HD. */
         if (count) ++ambient_counts.palette;
 #ifdef ARC_BENCH_SCENARIO_LINUX
@@ -116,7 +147,9 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
         if (eligible && hd_ambient_enabled()) hd_targets_reject();
         return false;
     }
-    if (b->flags & TIG_ART_BLT_PALETTE_ORIGINAL)
+    if (override)
+        palette = b->palette;
+    else if (b->flags & TIG_ART_BLT_PALETTE_ORIGINAL)
         tint = 0xffffff;
     else
         palette = e->palette_tbl[p]; /* indexed foreground is already lit */
@@ -126,7 +159,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
      * non-replacements already use the ordered SDL color-key copy. */
     if (count && !image) ++ambient_counts.missing;
     count = count && image;
-    if (!image && cache) return false;
+    if (!image && (cache || override)) return false;
     SDL_Surface *s = hd_art_surface(b->dst_video_buffer);
     SDL_Rect clip;
     const HdTarget *prior = hd_target_get(s);
@@ -178,7 +211,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
             if (flip) u = 2*w-1-u;
             /* SDL keys the cached source, never the replacement or indexed path. */
             if (cache && ((uint32_t *)cache->pixels)[v/2 * (cache->pitch/4) + u/2] == key) continue;
-            if (actor && image && !e->pixels_tbl[d][f][(v/2)*w + u/2]) continue;
+            if ((actor || override) && image && !e->pixels_tbl[d][f][(v/2)*w + u/2]) continue;
             if (image) {
                 const unsigned char* sample = image->rgba + 4 * (image->w * v + u);
                 sampled |= sample[3] != 0;

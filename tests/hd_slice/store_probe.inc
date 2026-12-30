@@ -76,7 +76,7 @@ static int store_smoke(const char *control)
     }
     SDL_Surface *reference = NULL;
     for (int pass = 0; pass < 3; ++pass) {
-        bool hd = pass == 1 && !override_draw;
+        bool hd = pass == 1;
         if (pass) {
             tig_video_hd_request(pass == 1);
             tig_video_hd_begin();
@@ -119,7 +119,7 @@ static int store_smoke(const char *control)
             CHECK(!tig_window_blit_art(window, &second));
             if (pass == 1) {
                 const HdTarget *t = hd_target_get(world);
-                CHECK(hd_targets_rejected() == override_draw && t && t->valid == !override_draw);
+                CHECK(!hd_targets_rejected() && t && t->valid);
             }
         }
         CHECK(!hd_live_failed());
@@ -128,8 +128,7 @@ static int store_smoke(const char *control)
         CHECK(!tig_window_display());
         HdPublication frame = tig_video_publication();
         CHECK(frame.serial == (uint64_t)pass + 1 + (reads && pass == 2) && frame.hd == hd);
-        CHECK(frame.reason == (pass != 1 ? HD_CLASSIC : override_draw ? HD_REJECTED
-                                                                      : HD_READY));
+        CHECK(frame.reason == (hd ? HD_READY : HD_CLASSIC));
         CHECK(store_frame && store_frame->w == 1600 && store_frame->h == 1200);
         SDL_Surface *pixels = SDL_ConvertSurface(store_frame, SDL_PIXELFORMAT_XRGB8888);
         CHECK(pixels);
@@ -143,7 +142,7 @@ static int store_smoke(const char *control)
                     if (u>=0 && v>=0 && u<64 && v<48)
                         expected = (u+v)%8 < 4 ? 0x00ffff : 0xff00ff;
                     if (pair && x>=128 && y>=128 && x<192 && y<176)
-                        expected = (x+y)%8 < 4 ? 0x00ffff : 0xff00ff;
+                        expected = override_draw ? 0x226688 : (x+y)%8 < 4 ? 0x00ffff : 0xff00ff;
                     CHECK(rgb == expected);
                 } else if (hd) {
                     /* Stock art participates in the HD world; exact 2x nearest
@@ -174,7 +173,7 @@ static int store_smoke(const char *control)
     tig_art_exit(); tig_file_exit(); tig_palette_exit(); tig_color_exit(); tig_memory_exit();
     SDL_Quit();
     puts(reads ? "classic,detail,reads-preserve-detail,classic" : corrupt ? "classic,original-sequence,classic"
-            : override_draw                                               ? "classic,override-fallback,classic"
+            : override_draw                                               ? "classic,override-original,classic"
                                                                           : "classic,detail,classic");
     return 0;
 }

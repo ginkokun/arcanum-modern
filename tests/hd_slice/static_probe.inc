@@ -82,12 +82,14 @@ static int family(const char *mode)
         TigPalette custom = {.colors={[2]=0x123456}};
         b.palette = &custom;
         b.flags = TIG_ART_BLT_PALETTE_OVERRIDE;
-        CHECK(!tig_art_blit(&b) && hd_targets_rejected());
-        hd_targets_classic_presented();
+        /* Without the ambient switch: the original sprite in its override colours. */
+        CHECK(!tig_art_blit(&b) && !hd_targets_rejected() && hd_target_get(s)->valid);
+        const HdTarget *out = hd_target_get(s);
+        CHECK((out->pixels[2*(out->pitch/4)+2]&0xffffff) == 0x123456);
         CHECK(!tig_video_buffer_fill(b.dst_video_buffer,NULL,0) && hd_target_get(s)->valid);
         b.flags = TIG_ART_BLT_PALETTE_ORIGINAL;
         b.art_id = 0xc1; /* unusual flippable tile: not a scenery replacement */
-        CHECK(!tig_art_blit(&b) && hd_targets_rejected() && !hd_target_get(s)->valid);
+        CHECK(!tig_art_blit(&b) && !hd_targets_rejected() && hd_target_get(s)->valid);
     }
     hd_targets_configure(0,0); hd_groups_configure(NULL,0,0,0,0); hd_manifest_close(&pack);
     SDL_DestroySurface(front); tig_video_buffer_destroy(b.dst_video_buffer);
