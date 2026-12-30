@@ -99,6 +99,8 @@
 typedef struct NativeFont {
     SDL_Texture* texture;
     stbtt_packedchar glyphs[GLYPH_COUNT];
+    /* Credits may not substitute .notdef or omit a printable name glyph. */
+    bool credit_glyph_coverage[TEXT_GLYPHS];
     float density;
     float size;
 } NativeFont;
@@ -510,6 +512,29 @@ SDL_Texture* modern_ui_loading_label(SDL_Renderer* target,const char* source,flo
 
 #include "modern_pad_icons.inc"
 
+/* A packed atlas slot can contain a substitute glyph or no ink at all.
+ * Build actual source-font coverage once, without changing ordinary text rendering.
+ * An unavailable font-info lookup leaves credits on their original image path. */
+static bool credit_spacing_codepoint(int c)
+{
+    return c==0x20 || c==0xa0;
+}
+
+static void native_font_credit_coverage(NativeFont* font,const unsigned char* data,const int* points)
+{
+    memset(font->credit_glyph_coverage,0,sizeof(font->credit_glyph_coverage));
+    stbtt_fontinfo info={0};
+    int offset=stbtt_GetFontOffsetForIndex(data,0);
+    if(offset<0 || !stbtt_InitFont(&info,data,offset)) return;
+    for(int i=0;i<TEXT_GLYPHS;i++) {
+        int c=points[i];
+        if(c<32 || (c>=127 && c<=159)) continue;
+        int glyph=stbtt_FindGlyphIndex(&info,c);
+        font->credit_glyph_coverage[i]=glyph>0
+            && (credit_spacing_codepoint(c) || !stbtt_IsGlyphEmpty(&info,glyph));
+    }
+}
+
 static bool make_font(NativeFont* font, unsigned char* data, float size)
 {
     const int side = 2048;
@@ -553,6 +578,7 @@ static bool make_font(NativeFont* font, unsigned char* data, float size)
                     .x1 = 1, .y1 = 1, .xoff = .05f*h, .yoff = -.79f*h,
                     .xoff2 = .05f*h + w, .yoff2 = .21f*h, .xadvance = w + .1f*h };
             }
+            native_font_credit_coverage(&next,data,points);
             *font = next;
         }
     }

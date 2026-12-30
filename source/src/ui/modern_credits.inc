@@ -1,10 +1,13 @@
 /* The module script owns the order and the installed slide resources. */
+#include "modern_credit_text_adapter.inc"
 typedef struct CreditPage {
     SDL_Texture* image;
     SDL_Surface* pixels;
     SDL_FRect crop;
     SDL_FPoint size;
     char voice[TIG_MAX_PATH];
+    /* NULL until a source-authorized exact slide/content identity is available. */
+    const CreditTextPage* text;
 } CreditPage;
 
 /* Compare a coarse grid to group cards painted on the same background.
@@ -191,19 +194,30 @@ static void draw_credits(SDL_Renderer* target)
     float panel_w=fminf(canvas_w-32,fmaxf(canvas_h*.69f,
         fminf(canvas_h*1.12f,panel_h*current->crop.w/current->crop.h+30)));
     SDL_FRect panel={(canvas_w-panel_w)/2,81,panel_w,panel_h};
+    /* Text panel is selected only when every verified row fits. Otherwise the
+     * pre-existing image path (including its original panel geometry) is unchanged. */
+    float text_w=fminf(canvas_w-32,canvas_h*1.12f);
+    SDL_FRect text_panel={(canvas_w-text_w)/2,81,text_w,panel_h};
+    CreditLayout text_layout;
+    bool native_text=credit_prepare_native_text(current->text,text_panel,&text_layout);
+    if(native_text) panel=text_panel;
     SDL_BlendMode old_blend;
     SDL_GetRenderDrawBlendMode(renderer,&old_blend);
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
     hud_panel(panel);
     SDL_SetRenderDrawBlendMode(renderer,old_blend);
-    SDL_FRect crop=credit_fill_panel(current->crop,current->size,(panel.w-36)/(panel.h-36));
-    float scale=fminf((panel.w-36)/crop.w,(panel.h-36)/crop.h);
-    SDL_FRect page={canvas_w/2-crop.w*scale/2,
-        panel.y+(panel.h-crop.h*scale)/2,crop.w*scale,crop.h*scale};
     Uint64 age=SDL_GetTicks()-album.page_started;
     Uint8 light=age>=320?255:(Uint8)(255*age/320);
-    SDL_SetTextureColorMod(current->image,light,light,light);
-    SDL_RenderTexture(renderer,current->image,&crop,&page);
+    if(native_text) {
+        credit_render_native_text(&text_layout,light);
+    } else {
+        SDL_FRect crop=credit_fill_panel(current->crop,current->size,(panel.w-36)/(panel.h-36));
+        float scale=fminf((panel.w-36)/crop.w,(panel.h-36)/crop.h);
+        SDL_FRect page={canvas_w/2-crop.w*scale/2,
+            panel.y+(panel.h-crop.h*scale)/2,crop.w*scale,crop.h*scale};
+        SDL_SetTextureColorMod(current->image,light,light,light);
+        SDL_RenderTexture(renderer,current->image,&crop,&page);
+    }
 
     char number[32];
     snprintf(number,sizeof(number),"%d / %d",album.index+1,album.count);
