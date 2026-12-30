@@ -44,7 +44,7 @@ static bool hd_static_draws(const TigArtBlitInfo* b)
 {
     unsigned drawn = TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL;
     if (hd_ambient_enabled()) drawn |= TIG_ART_BLT_PALETTE_OVERRIDE | HD_LIGHT | HD_STIPPLE | TIG_ART_BLT_BLEND_ADD;
-    return !(b->flags & ~drawn);
+    return !(b->flags & ~drawn) && b->src_rect->width == b->dst_rect->width && b->src_rect->height == b->dst_rect->height;
 }
 
 static bool hd_ambient_family(int type)
@@ -174,7 +174,13 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
         mirrored = mirrored && f < 4;
         p = mirrored;
     } else if (cache && (type == TIG_ART_TYPE_WALL || type == TIG_ART_TYPE_PORTAL)) {
-        d &= ~1;
+        /* An odd rotation also changes the mirror flag and the palette. */
+        if (d & 1) {
+            tig_art_id_t even = tig_art_id_rotation_set(b->art_id, d - 1);
+            d = tig_art_id_rotation_get(even);
+            p = tig_art_id_palette_get(even);
+            mirrored = tig_art_id_flags_get(even) & 1;
+        }
     }
     if (!e->hdr.palette_tbl[p]) p = 0;
     TigPalette *palette = e->hdr.palette_tbl[p];

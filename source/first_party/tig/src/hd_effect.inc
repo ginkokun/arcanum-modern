@@ -1,6 +1,6 @@
-/* Draws that need the locked art path. No effect formula lives here: the stock
- * blitter computes every pixel, or the light of every pixel, so Classic and HD
- * cannot disagree. */
+/* Draws that need the locked art path. The stock blitter computes every pixel,
+ * or, for an HD image, the light of every pixel. Only the checkerboard and the
+ * sum of an added draw are repeated here; ambient.py compares them with stock. */
 
 /* These modes write a value that depends only on the source texel, and only
  * where its index is not zero and the stipple lets it through. The written
@@ -17,8 +17,7 @@ static const HdImage* hd_effect_image(int index, const TigArtBlitInfo* b, unsign
 {
     const TigArtCacheEntry* e = &tig_art_cache_entries[index];
     if (!hd_static_enabled() || !hd_ambient_enabled() || !hd_static_art(b->art_id) || !hd_static_draws(b)
-        || !(b->flags & (HD_LIGHT | HD_STIPPLE | TIG_ART_BLT_BLEND_ADD))
-        || b->src_rect->width != b->dst_rect->width || b->src_rect->height != b->dst_rect->height) return NULL;
+        || !(b->flags & (HD_LIGHT | HD_STIPPLE | TIG_ART_BLT_BLEND_ADD))) return NULL;
     int d = tig_art_id_rotation_get(b->art_id), p = tig_art_id_palette_get(b->art_id), f = art_frame_get(index, b->art_id);
     if (!e->hdr.palette_tbl[p]) p = 0;
     const HdImage* image = hd_static_frame(e->hdr.hd, p, d, f);
@@ -83,9 +82,11 @@ static void hd_effect_copy(int index, const TigArtBlitInfo* b, SDL_Surface* s, c
     int left = (int)SDL_max(c->x / 2, ox), right = (int)SDL_min((c->x + c->w) / 2, ox + w);
     int top = (int)SDL_max(c->y / 2, oy), bottom = (int)SDL_min((c->y + c->h) / 2, oy + h);
     bool flip = !!(b->flags & TIG_ART_BLT_FLIP_X) != !!(tig_art_id_flags_get(b->art_id) & 1);
-    bool add = b->flags & TIG_ART_BLT_BLEND_ADD;
+    /* A draw lit from four corners ignores the other modes, as in art_blit. */
+    bool corners = (b->flags & HD_LIGHT) == TIG_ART_BLT_BLEND_COLOR_LERP;
+    bool add = !corners && (b->flags & TIG_ART_BLT_BLEND_ADD);
     /* art_blit adds without a stipple when both are asked for. */
-    unsigned stipple = add ? 0 : b->flags & HD_STIPPLE;
+    unsigned stipple = add || corners ? 0 : b->flags & HD_STIPPLE;
     for (int y = top; y < bottom; ++y) {
         const uint32_t* from = (const uint32_t*)((const Uint8*)s->pixels + (size_t)y * s->pitch);
         uint32_t* upper = t->pixels + 2 * y * (t->pitch / 4);

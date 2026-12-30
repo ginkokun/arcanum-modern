@@ -132,6 +132,17 @@ static unsigned lit_twice(int frame, int x, int y, unsigned tint, unsigned light
     return rgb;
 }
 
+/* The brightest tint that gives the original art this colour: what a changed
+ * palette stands for. */
+static unsigned tint_of(unsigned lit)
+{
+    unsigned tint = 0;
+    for (int shift = 0; shift < 24; shift += 8)
+        for (unsigned c = 0; c < 256; ++c)
+            if (((tig_color_mul(0x884422, c << shift) ^ lit) >> shift & 255) == 0) tint = (tint & ~(0xffu << shift)) | c << shift;
+    return tint;
+}
+
 static unsigned lit_added(int frame, int x, int y, unsigned light)
 {
     unsigned channels[] = { 211 - (frame >= 0) * 63, 23 + x * 31, 255 - SDL_max(frame, 0) * 54 };
@@ -154,8 +165,11 @@ static void ambient_ground(TigVideoBuffer* vb)
         LERP,
         ADJUSTED, /* a light over an already tinted palette */
         STIPPLE_ART,
-        STIPPLE_SCREEN,
+        STIPPLE_SCREEN, /* a see-through wall, lit by columns */
+        COLUMNS,
+        CORNERS_ONLY, /* four corners win over a stipple and a sum */
         ADD,
+        ADD_CHANGED, /* added with a palette of its own */
         KINDS };
     CHECK(SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "ARC_HD_AMBIENT", "1", true));
     tig_video_hd_request(true);
@@ -167,20 +181,32 @@ static void ambient_ground(TigVideoBuffer* vb)
     SDL_Surface* s = hd_art_surface(vb);
     TigVideoBuffer *light, *stock;
     CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo) { .width = 3, .height = 4 }, &light));
-    CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo) { .width = 3, .height = 4 }, &stock));
+    CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo) { .width = 4, .height = 4 }, &stock));
     TigPalette white;
     memset(&white, 0xff, sizeof(white));
+    TigPalette changed;
+    for (int i = 0; i < 256; ++i)
+        changed.colors[i] = tig_color_mul(0x884422, 0x80c0ff);
+    const unsigned change = tint_of(changed.colors[2]);
     tig_color_t corners[] = { 0xffffff, 0x806040, 0x204060, 0xc0a0ff };
     TigRect whole = { 0, 0, 3, 4 };
     const tig_art_id_t tile = 0, turned = 0xc1; /* flippable on both sides, and flipped */
     tig_art_id_t shadowed;
     CHECK(!tig_art_eye_candy_id_create(0, 1, 0, 0, 0, 0, 0, &shadowed) && tig_art_id_frame_get(shadowed) == 1);
+    tig_art_id_t scenery;
+    CHECK(!tig_art_scenery_id_create(0, 0, 0, 0, 0, &scenery));
+    /* An odd rotation without the mirror flag that belongs to it. */
+    const tig_art_id_t oblique = tig_art_id_rotation_set((tig_art_id_t)TIG_ART_TYPE_PORTAL << 28, 3) & ~1u;
+    CHECK(tig_art_id_rotation_get(oblique) == 3 && !tig_art_id_flags_get(oblique));
     const struct {
         tig_art_id_t id;
         bool mirrored;
         int frame; /* of the two-frame art, or -1 */
+        bool turns; /* only the plain draw is mirrored */
     } arts[] = {
         { tile, false, -1 },
+        { scenery, false, -1 },
+        { oblique, false, -1, true },
         { turned, true, -1 },
         { (tig_art_id_t)TIG_ART_TYPE_WALL << 28, false, -1 },
         { ((tig_art_id_t)TIG_ART_TYPE_WALL << 28) | 1, true, -1 },
@@ -198,18 +224,22 @@ static void ambient_ground(TigVideoBuffer* vb)
         [LERP] = TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL,
         [ADJUSTED] = TIG_ART_BLT_BLEND_COLOR_CONST,
         [STIPPLE_ART] = TIG_ART_BLT_BLEND_ALPHA_STIPPLE_S,
-        [STIPPLE_SCREEN] = TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D | TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL,
+        [STIPPLE_SCREEN] = TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D | TIG_ART_BLT_BLEND_COLOR_ARRAY | TIG_ART_BLT_PALETTE_ORIGINAL,
+        [COLUMNS] = TIG_ART_BLT_BLEND_COLOR_ARRAY | TIG_ART_BLT_PALETTE_ORIGINAL,
+        [CORNERS_ONLY] = TIG_ART_BLT_BLEND_COLOR_LERP | TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D,
         [ADD] = TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_BLEND_COLOR_CONST | TIG_ART_BLT_PALETTE_ORIGINAL,
+        [ADD_CHANGED] = TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_PALETTE_OVERRIDE,
     };
     unsigned varied = 0;
     for (int n = 0; n < KINDS * 2 * (int)SDL_arraysize(arts); ++n) {
         const int kind = n / 2 % KINDS, frame = arts[n / 2 / KINDS].frame;
-        const bool mirrored = arts[n / 2 / KINDS].mirrored, clipped = n & 1;
+        const bool mirrored = arts[n / 2 / KINDS].mirrored || (arts[n / 2 / KINDS].turns && kind == PLAIN), clipped = n & 1;
         TigRect src = clipped ? (TigRect) { 1, 1, 2, 2 } : whole;
         TigRect dst = { 381 + src.x, 300 + src.y, src.width, src.height };
         TigArtBlitInfo b = {
             .art_id = arts[n / 2 / KINDS].id,
             .flags = flags[kind],
+            .palette = &changed,
             .color = 0x6080a0,
             .field_14 = corners,
             .field_18 = &whole,
@@ -221,10 +251,11 @@ static void ambient_ground(TigVideoBuffer* vb)
         CHECK(!tig_video_buffer_fill(vb, NULL, 0x204060));
         /* References in buffers that HD does not follow. */
         TigArtBlitInfo ref = b;
-        ref.dst_rect = &src;
+        TigRect beside = { src.x + 1, src.y, src.width, src.height }; /* the same half of the checkerboard as at 381, 300 */
+        ref.dst_rect = &beside;
         ref.dst_video_buffer = stock;
-        if (kind == STIPPLE_SCREEN) ref.flags = (ref.flags & ~TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D) | TIG_ART_BLT_BLEND_ALPHA_STIPPLE_S;
         CHECK(!tig_video_buffer_fill(stock, NULL, 0x204060) && !tig_art_blit(&ref));
+        ref.dst_rect = &src;
         ref.dst_video_buffer = light;
         ref.flags = (b.flags & TIG_ART_BLT_BLEND_COLOR_ANY) | TIG_ART_BLT_PALETTE_OVERRIDE;
         ref.palette = &white;
@@ -245,8 +276,8 @@ static void ambient_ground(TigVideoBuffer* vb)
                 unsigned want = 0x204060, was = 0x204060;
                 if (inside) {
                     const unsigned color = lit[cy * (hd_art_surface(light)->pitch / 4) + cx] & 0xffffff;
-                    was = classic[cy * (hd_art_surface(stock)->pitch / 4) + cx] & 0xffffff;
-                    if (kind == LERP) varied |= color ^ corners[0];
+                    was = classic[cy * (hd_art_surface(stock)->pitch / 4) + cx + 1] & 0xffffff;
+                    if (kind == LERP || kind == COLUMNS) varied |= color ^ corners[0];
                     const int u = mirrored ? 5 - x : x;
                     /* The two-frame art has no pixel in its first column of the first row. */
                     const bool hole = frame >= 0 && u < 2 && y < 2;
@@ -256,8 +287,11 @@ static void ambient_ground(TigVideoBuffer* vb)
                     want = expect_sample(frame >= 0, SDL_max(frame, 0), u, y, tint);
                     if (kind == ADJUSTED && !hole) want = lit_twice(frame, u, y, outdoor, color);
                     if (kind == ADD && !hole) want = lit_added(frame, u, y, color);
+                    if (kind == ADD_CHANGED && !hole) want = lit_added(frame, u, y, change);
                     if (kind == STIPPLE_ART && !((cx ^ cy) & 1)) want = 0x204060;
                     if (kind == STIPPLE_SCREEN && !(((381 + cx) ^ (300 + cy)) & 1)) want = 0x204060;
+                    /* HD leaves alone what the stock blitter leaves alone. */
+                    CHECK(was != 0x204060 || want == 0x204060);
                 }
                 const unsigned got = out->pixels[(600 + y) * (out->pitch / 4) + 762 + x] & 0xffffff;
                 if (got != want || one != was) fprintf(stderr, "ground n=%d x=%d y=%d got=%x want=%x classic=%x was=%x\n", n, x, y, got, want, one, was);
