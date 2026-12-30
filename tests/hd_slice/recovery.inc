@@ -17,8 +17,8 @@ static void draw_recovering_world(GameDrawInfo* draw)
     }
     CHECK(!tig_video_buffer_fill(&world, full ? NULL : &f7_patch, 0x204060));
     if (f7_unsupported) {
-        /* Before the new pack draw, and marked as a snapshot to prove that
-         * its tracked destination still rejects. Classic copies this patch. */
+        /* Classic copies this patch. A scaled copy alone no longer refuses HD,
+         * so the refusal is that of a failed draw. */
         TigVideoBufferBlitInfo b = {
             .src_video_buffer = &f7_source,
             .src_rect = &f7_source.frame,
@@ -27,6 +27,7 @@ static void draw_recovering_world(GameDrawInfo* draw)
             .flags = TIG_VIDEO_BUFFER_BLIT_SNAPSHOT | TIG_VIDEO_BUFFER_BLIT_SCALE_LINEAR,
         };
         CHECK(!tig_video_buffer_blit(&b));
+        if (hd_targets_enabled()) hd_targets_reject();
     }
     sprite(TIG_ART_TYPE_SCENERY << ART_ID_TYPE_SHIFT, 1, 0, 3, 4);
 }

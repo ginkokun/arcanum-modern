@@ -12,6 +12,10 @@ typedef struct {
     SDL_Surface* shared;
     uint64_t shared_order; /* of the window when it was last composed */
     bool shared_sent;
+    /* A write that HD cannot repeat is under way: see hd_original_begin. */
+    bool original;
+    SDL_Rect before_rect;
+    uint32_t* before;
 } Slot;
 
 static Slot slots[16];
@@ -76,6 +80,7 @@ static void clear(Slot *slot)
     HdTarget *t = &slot->target;
     used -= (size_t)t->pitch * t->h;
     SDL_free(t->pixels);
+    SDL_free(slot->before);
     *slot = (Slot){0};
 }
 
@@ -368,8 +373,85 @@ void hd_targets_reject(void)
     }
 }
 
-void hd_target_legacy(SDL_Surface *src, SDL_Surface *dst, const TigRect *rect)
+/* Doubles the original pixels of the region, or only those that differ from
+ * `before`. The rest of the picture keeps its HD pixels. */
+static void double_region(SDL_Surface* s, Slot* slot, SDL_Rect r, const uint32_t* before)
+{
+    HdTarget* t = &slot->target;
+    int left = r.x + r.w, right = r.x, top = r.y + r.h, bottom = r.y, pitch = s->pitch / 4;
+    const uint32_t* now = (const uint32_t*)s->pixels + (size_t)r.y * pitch;
+    for (int y = r.y; y < r.y + r.h; ++y, now += pitch) {
+        const uint32_t* old = before ? before + (size_t)(y - r.y) * r.w - r.x : NULL;
+        if (old && !SDL_memcmp(old + r.x, now + r.x, (size_t)r.w * 4)) continue;
+        int from = r.x, to = r.x + r.w;
+        while (old && old[from] == now[from])
+            ++from;
+        while (old && old[to - 1] == now[to - 1])
+            --to;
+        left = SDL_min(left, from);
+        right = SDL_max(right, to);
+        top = SDL_min(top, y);
+        bottom = y + 1;
+    }
+    if (left >= right || serial == UINT64_MAX) return; /* only read */
+    unshare(slot);
+    t->order = ++serial;
+    t->clip = (SDL_Rect) { 2 * left, 2 * top, 2 * (right - left), 2 * (bottom - top) };
+    note_changed(slot, t->clip);
+    for (int y = top; y < bottom; ++y) {
+        const uint32_t* old = before ? before + (size_t)(y - r.y) * r.w - r.x : NULL;
+        uint32_t* upper = t->pixels + (size_t)2 * y * (t->pitch / 4);
+        uint32_t* lower = upper + t->pitch / 4;
+        now = (const uint32_t*)s->pixels + (size_t)y * pitch;
+        for (int x = left; x < right; ++x)
+            if (!old || old[x] != now[x]) upper[2 * x] = upper[2 * x + 1] = lower[2 * x] = lower[2 * x + 1] = now[x];
+    }
+}
+
+void hd_original_begin(SDL_Surface* src, SDL_Surface* dst, const SDL_Rect* rect)
 {
     if (src) hd_write(src, dst, true, false);
-    if (hd_targets_follow(src, dst) && begin(dst, rect, false)) hd_targets_reject();
+    if (rejected || !hd_targets_follow(src, dst)) return;
+    Slot* slot = lookup(dst);
+    if (!slot || slot->original) return; /* the outer write covers this one */
+    SDL_Rect r = { 0, 0, dst->w, dst->h };
+    if (rect && !SDL_GetRectIntersection(rect, &r, &r)) return;
+    slot->original = true;
+    slot->before_rect = r;
+    if (!slot->target.valid || slot->pending) return;
+    /* Without this copy the whole region becomes the original. */
+    slot->before = SDL_malloc((size_t)r.w * r.h * 4);
+    for (int y = 0; slot->before && y < r.h; ++y)
+        SDL_memcpy(slot->before + (size_t)y * r.w, (const uint32_t*)dst->pixels + (size_t)(r.y + y) * (dst->pitch / 4) + r.x, (size_t)r.w * 4);
+}
+
+void hd_original_end(SDL_Surface* dst)
+{
+    Slot* slot = lookup(dst);
+    if (!slot || !slot->original) return;
+    uint32_t* before = slot->before;
+    slot->original = false;
+    slot->before = NULL;
+    if (rejected)
+        (void)0;
+    else if (slot->target.valid && !slot->pending)
+        double_region(dst, slot, slot->before_rect, before);
+    else
+        hd_target_seed_original(dst);
+    SDL_free(before);
+}
+
+void hd_original_region(SDL_Surface* dst, const SDL_Rect* rect, bool valid)
+{
+    Slot* slot = lookup(dst);
+    const SDL_Rect whole = { 0, 0, dst->w, dst->h };
+    SDL_Rect r;
+    if (!slot || rejected || !SDL_GetRectIntersection(rect, &whole, &r)) return;
+    if (!valid) {
+        hd_target_seed_original(dst);
+        return;
+    }
+    double_region(dst, slot, r, NULL);
+    slot->pending = false;
+    slot->target.valid = true;
 }

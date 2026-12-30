@@ -3,6 +3,8 @@
 SDL_Surface *hd_art_surface(TigVideoBuffer *b) { return b->surface; }
 static SDL_AtomicInt device_lost;
 static SDL_Texture *physical, *shifted; /* the second one only while scrolling */
+enum { HD_STILL_PRESENTS = 120 };
+static unsigned still_presents;
 static HdPublication published;
 static HdLayer world_ui, world_cursor;
 static bool watching, armed;
@@ -277,7 +279,7 @@ static bool hd_publish_frame(HdPublication *next) {
     else {
         /* At 3440x1440 this picture is up to 80 MiB. Sending it again for every
          * frame kept the processor busy in a menu where nothing moved. */
-        HdTargetUpdate update;
+        HdTargetUpdate update = { 0 };
         bool fresh = hd_target_take_update(s, &update);
         if (fresh && !physical) {
             physical = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_TARGET, t->w, t->h);
@@ -288,6 +290,12 @@ static bool hd_publish_frame(HdPublication *next) {
         if (fresh && physical && (update.moved.x || update.moved.y) && !hd_shift_texture(update.moved)) {
             update.count = 1;
             update.regions[0] = (SDL_Rect) { 0, 0, t->w, t->h };
+        }
+        if (update.moved.x || update.moved.y)
+            still_presents = 0;
+        else if (shifted && ++still_presents > HD_STILL_PRESENTS) {
+            SDL_DestroyTexture(shifted);
+            shifted = NULL;
         }
         /* The output can resize without invalidating the logical surface. */
         if (physical && !SDL_SetTextureScaleMode(physical, sampling)) hd_release_texture();

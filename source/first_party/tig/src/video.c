@@ -745,7 +745,7 @@ int tig_video_buffer_lock(TigVideoBuffer* video_buffer)
         }
 
         video_buffer->flags |= TIG_VIDEO_BUFFER_LOCKED;
-        hd_target_legacy(NULL, video_buffer->surface, NULL);
+        hd_original_begin(NULL, video_buffer->surface, NULL);
     }
 
     video_buffer->lock_count++;
@@ -757,8 +757,8 @@ int tig_video_buffer_lock(TigVideoBuffer* video_buffer)
 int tig_video_buffer_unlock(TigVideoBuffer* video_buffer)
 {
     if (video_buffer->lock_count == 1) {
-        hd_target_legacy(NULL, video_buffer->surface, NULL);
         SDL_UnlockSurface(video_buffer->surface);
+        hd_original_end(video_buffer->surface);
         video_buffer->flags &= ~TIG_VIDEO_BUFFER_LOCKED;
     }
 
@@ -1132,7 +1132,7 @@ int tig_video_buffer_blit(TigVideoBufferBlitInfo* blit_info)
     native_dst_rect.h = blit_dst_rect.height;
 
     if ((blit_info->flags & TIG_VIDEO_BUFFER_BLIT_BLEND_COLOR_LERP) != 0) {
-        hd_target_legacy(blit_info->src_video_buffer->surface, blit_info->dst_video_buffer->surface, NULL);
+        hd_original_begin(blit_info->src_video_buffer->surface, blit_info->dst_video_buffer->surface, &native_dst_rect);
         // 0x5221A2
         // The algorithm is adopted from `TIG_ART_BLT_BLEND_COLOR_LERP` blitter.
         // It is used to blit townmap tiles with partially obscured edges. These
@@ -1215,6 +1215,7 @@ int tig_video_buffer_blit(TigVideoBufferBlitInfo* blit_info)
             dst = (uint32_t*)((uint8_t*)dst + blit_info->dst_video_buffer->surface->pitch - 4 * blit_dst_rect.width);
         }
 
+        hd_original_end(blit_info->dst_video_buffer->surface);
         return TIG_OK;
     }
 
@@ -1230,13 +1231,14 @@ int tig_video_buffer_blit(TigVideoBufferBlitInfo* blit_info)
             /* The source is not an HD producer for this copy. A tracked or
              * aliased destination still follows the ordinary legacy path. */
             hd_write(src, dst, true, false);
-            hd_target_legacy(NULL, dst, NULL);
+            hd_original_begin(NULL, dst, &native_dst_rect);
         } else {
-            hd_target_legacy(src, dst, NULL);
+            hd_original_begin(src, dst, &native_dst_rect);
         }
         bool ok = stretched
             ? SDL_BlitSurfaceScaled(src, &native_src_rect, dst, &native_dst_rect, scale_mode)
             : SDL_BlitSurface(src, &native_src_rect, dst, &native_dst_rect);
+        hd_original_end(dst);
         if (!ok) {
             hd_write(NULL, dst, false, false);
             return TIG_ERR_GENERIC;

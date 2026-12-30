@@ -978,6 +978,50 @@ static HdReadResult group_valid_pngs(const Row* row, int palette)
     return HD_READ_OK;
 }
 
+/* All frames of a character are needed before the next picture, 80 of them or
+ * more. Each file is read, checked and decoded on its own, so every processor
+ * core takes the next one. Nothing here touches the budget or the store. */
+typedef struct {
+    const Row* row;
+    HdGroup* group;
+    const Frame* frames;
+    int count;
+    SDL_AtomicInt next;
+    HdReadResult* results;
+} FrameWork;
+
+static int SDLCALL frames_work(void* data)
+{
+    FrameWork* work = data;
+    for (int i; (i = SDL_AddAtomicInt(&work->next, 1)) < work->count;) {
+        const Frame* f = &work->frames[i];
+        work->results[i] = frame_read(work->row, f, &work->group->images[f->rotation * work->group->count + f->frame]);
+    }
+    return 0;
+}
+
+/* The first bad frame decides, whichever core finished first. */
+static HdReadResult frames_read(const Row* row, HdGroup* g, const Frame* frames, int count)
+{
+    enum { HELPERS = 7,
+        ALONE = 4 };
+    SDL_Thread* helpers[HELPERS] = { 0 };
+    FrameWork work = { .row = row, .group = g, .frames = frames, .count = count, .results = calloc(count, sizeof(HdReadResult)) };
+    if (!work.results) return HD_READ_SHORTAGE;
+    int cores = count < ALONE ? 0 : SDL_min(SDL_min(SDL_GetNumLogicalCPUCores(), count) - 1, HELPERS);
+    /* A thread that does not start leaves its share to the others. */
+    for (int i = 0; i < cores; ++i)
+        helpers[i] = SDL_CreateThread(frames_work, "hd-frames", &work);
+    frames_work(&work);
+    for (int i = 0; i < cores; ++i)
+        SDL_WaitThread(helpers[i], NULL);
+    HdReadResult result = HD_READ_OK;
+    for (int i = 0; result == HD_READ_OK && i < count; ++i)
+        result = work.results[i];
+    free(work.results);
+    return result;
+}
+
 static HdGroup* load(const Row* row, HdSource* s, const HdShape* shape, int palette, Miss* miss)
 {
     size_t total = group_charge(row, shape, palette);
@@ -1007,11 +1051,16 @@ static HdGroup* load(const Row* row, HdSource* s, const HdShape* shape, int pale
     g->epoch = epoch;
     g->rot = s->rot; g->count = s->count; g->refs = 1; g->charge = charge; cfg.used += charge;
     Frame f;
+    Frame* wanted = malloc(n * sizeof(*wanted));
+    if (!wanted) {
+        if (cfg.store) *miss = read_miss(row, HD_READ_SHORTAGE);
+        goto miss;
+    }
     for (size_t i = 0; i < count; ++i) {
         if (!frame_at(row, i, palette, &f)) continue;
         int k = f.rotation * s->count + f.frame; /* envelope already range-checked */
         HdImage *out = &g->images[k];
-        if (out->rgba || !frame_fits(&f, &s->geometry[k])) goto miss;
+        if (done == n || out->rgba || !frame_fits(&f, &s->geometry[k])) goto miss;
         out->w = 2 * f.w;
         out->h = 2 * f.h;
         size_t bytes = (size_t)out->w * out->h * 4;
@@ -1021,15 +1070,17 @@ static HdGroup* load(const Row* row, HdSource* s, const HdShape* shape, int pale
             goto miss;
         }
         g->charge += bytes; cfg.used += bytes;
-        result = frame_read(row, &f, out);
-        if (result != HD_READ_OK) {
-            if (cfg.store) *miss = read_miss(row, result);
-            goto miss;
-        }
-        ++done;
+        wanted[done++] = f;
     }
-    if (done == n) return g;
+    if (done < n) goto miss;
+    result = frames_read(row, g, wanted, n);
+    if (result == HD_READ_OK) {
+        free(wanted);
+        return g;
+    }
+    if (cfg.store) *miss = read_miss(row, result);
 miss:
+    free(wanted);
     hd_group_release(g);
     return NULL;
 }

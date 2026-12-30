@@ -33,13 +33,13 @@ static void test_reject_recovery(SDL_Surface *front, SDL_Surface *box) {
     CHECK(hd_target_get(front) && hd_target_get(front)->valid);
     uint64_t generation = hd_target_get(front)->generation;
     CHECK(!tig_video_buffer_blit(&stretch) && !hd_failed_count && !hd_front_incomplete);
-    verify_solid(box,HD_REJECTED,0x862419);
+    verify_solid(box, HD_READY, 0x862419); /* a scaled copy shows its original pixels */
     CHECK(!tig_video_buffer_blit(&copy));
     verify_solid(box,HD_READY,0x674529);
-    CHECK(published.generation == generation && hd_targets_rejections() == 1);
+    CHECK(published.generation == generation && !hd_targets_rejections());
 
     /* A failed flip is not a boundary. Even a full write in A cannot recover A. */
-    CHECK(!tig_video_buffer_blit(&stretch));
+    hd_targets_reject(); /* as after a failed draw */
     int before = present_count;
     fail_uploads = 1;
     CHECK(tig_video_flip() && published.reason == HD_HELD && present_count == before);
@@ -54,10 +54,10 @@ static void test_reject_recovery(SDL_Surface *front, SDL_Surface *box) {
     CHECK(SDL_SetSurfaceClipRect(front,&(SDL_Rect){1,0,WIDTH-1,HEIGHT}) && !tig_video_buffer_blit(&copy));
     CHECK(SDL_SetSurfaceClipRect(front,NULL));
     verify_solid(box,HD_INCOMPLETE,0x674529);
-    /* A tracked, invalid input is not a clean original, even for an opaque copy. */
+    /* The HD copy of this input is incomplete, but its original pixels are not. */
     CHECK(!tig_video_blit(&world,&world.frame,&dst.frame));
-    verify_solid(box,HD_REJECTED,0x102030);
-    CHECK(hd_targets_rejections() == 3 && !tig_video_fill(NULL,0xabc123));
+    verify_solid(box, HD_READY, 0x102030);
+    CHECK(hd_targets_rejections() == 1 && !tig_video_fill(NULL, 0xabc123));
     verify_solid(box,HD_READY,0xabc123);
     SDL_DestroySurface(small.surface);
     SDL_DestroySurface(clean.surface);
@@ -76,8 +76,8 @@ static void native_cursor(SDL_Renderer *r) {
 }
 static void read_world(SDL_Renderer *r) {
     unsigned color;
-    CHECK(!hd_targets_rejected() && ++reads == 1 && !tig_video_buffer_get_pixel_color(&world,0,0,&color)
-        && color == 0x102030 && hd_targets_rejected());
+    CHECK(!hd_targets_rejected() && ++reads == 1 && !tig_video_buffer_get_pixel_color(&world, 0, 0, &color)
+        && color == 0x102030 && !hd_targets_rejected()); /* a read changes nothing */
     capture(r);
 }
 static void verify_frame(SDL_Surface *output, int reason) {
@@ -200,6 +200,50 @@ static void test_live(SDL_Surface *box) {
 #include "effect_exact.inc"
 
 #include "scale.inc"
+/* The renderer keeps its own copy: it moves the picture and receives only the
+ * changed regions. After every present the output must be the whole picture. */
+static void test_renderer_copy(SDL_Surface* front, SDL_Surface* box)
+{
+    unsigned seed = 11, moves = 0;
+    const struct HdWorldCounts counts = world_counts; /* these presents are not part of the totals below */
+    int lines = world_lines;
+#define PICK(n) ((int)((seed = seed * 1103515245u + 12345u) >> 16) % (n))
+    const HdTarget* t = hd_target_get(world.surface);
+    for (int step = 0; step < 600; ++step) {
+        if (PICK(2)) {
+            int dx = PICK(5) - 2, dy = PICK(3) - 1;
+            SDL_Rect from = { SDL_max(0, -dx), SDL_max(0, -dy), WIDTH - SDL_abs(dx), HEIGHT - SDL_abs(dy) };
+            CHECK(hd_ops_blit(world.surface, &from, world.surface, &(SDL_Rect) { SDL_max(0, dx), SDL_max(0, dy), from.w, from.h }, 0));
+            moves += dx || dy;
+        }
+        for (int n = PICK(3); n > 0; --n) {
+            TigRect r = { PICK(WIDTH), PICK(HEIGHT), 1 + PICK(3), 1 + PICK(2) };
+            CHECK(hd_target_begin(world.surface, &r) == t);
+            for (int y = t->clip.y; y < t->clip.y + t->clip.h; ++y)
+                for (int x = t->clip.x; x < t->clip.x + t->clip.w; ++x)
+                    t->pixels[y * (t->pitch / 4) + x] = PICK(0x7fff);
+            hd_target_finish(world.surface, t->order, false);
+        }
+        hd_targets_window(true);
+        CHECK(hd_ops_blit(world.surface, NULL, front, NULL, 0));
+        hd_targets_window(false);
+        CHECK(!tig_video_flip() && published.hd);
+        for (int y = 0; y < t->h; ++y) {
+            const uint32_t* row = (const uint32_t*)((const Uint8*)box->pixels + y * box->pitch);
+            for (int x = 0; x < t->w; ++x)
+                CHECK((row[1 + x] & 0xffffff) == (t->pixels[y * (t->pitch / 4) + x] & 0xffffff));
+        }
+    }
+#undef PICK
+    CHECK(shifted && moves > 200);
+    for (int i = 0; i <= HD_STILL_PRESENTS; ++i)
+        CHECK(!tig_video_flip());
+    CHECK(!shifted && published.hd); /* memory for scrolling is not kept */
+    CHECK(!tig_video_buffer_fill(&world, NULL, 0x102030));
+    world_counts = counts;
+    world_lines = lines;
+    fprintf(stderr, "PASS: 600 presents through the renderer equal the whole picture (%u moved)\n", moves);
+}
 static void test_publish(SDL_Surface *front) {
     TigVideoState saved = tig_video_state;
     CHECK(SDL_Init(SDL_INIT_EVENTS));
@@ -259,6 +303,7 @@ static void test_publish(SDL_Surface *front) {
     CHECK(tig_video_flip() && !fail_uploads && published.reason == HD_HELD && present_count == before);
     verify_frame(box,HD_READY);
     native_overlay = cursor_overlay = NULL;
+    test_renderer_copy(front, box);
     test_reject_recovery(front,box);
     CHECK(!tig_video_buffer_fill(&world,NULL,0x102030) && !tig_video_blit(&world,&world.frame,&world.frame));
     CHECK(!tig_video_fill(&(TigRect){2,1,1,1},0x456789));
@@ -272,7 +317,7 @@ static void test_publish(SDL_Surface *front) {
     CHECK(!hd_target_begin(front,NULL));
     CHECK(!tig_video_flip() && published.reason == HD_MEMORY);
     CHECK(!tig_video_flip() && published.reason == HD_MEMORY);
-    const char* totals = "world_requested=17 world_shown=6 world_incomplete=2 world_rejected=4"
+    const char* totals = "world_requested=17 world_shown=8 world_incomplete=2 world_rejected=2"
                          " world_output=1 world_texture=1 world_pack=1 world_memory=2";
     CHECK(world_lines == 17 && strstr(last_graphics, totals));
     /* While the zoom still changes, a draw stays in Classic and starts nothing. */

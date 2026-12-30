@@ -140,16 +140,27 @@ static bool blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const
 
 bool hd_ops_blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const SDL_Rect *to, unsigned flags)
 {
+    /* Floating text sets ALPHA_CONST, but SDL_BlitSurface below never uses the
+     * flag or its opacity, so the ordinary keyed copy is already exact. */
+    bool plain = !(flags & ~TIG_VIDEO_BUFFER_BLIT_BLEND_ALPHA_CONST);
+    const HdTarget *in = hd_target_get(src), *out = hd_target_get(dst);
+    bool valid = out && out->valid;
+    /* A source whose HD copy is incomplete still has all its original pixels. */
+    bool original = !plain || (in && !in->valid);
+    SDL_Rect r = { to ? to->x : 0, to ? to->y : 0, from ? from->w : src->w, from ? from->h : src->h };
+    if (original) hd_original_begin(src, dst, &r);
     bool ok = SDL_BlitSurface(src, from, dst, to);
+    if (original) hd_original_end(dst);
     SDL_Rect clip;
     SDL_BlendMode mode;
     hd_write(src, dst, ok, ok && hd_failed_count && !flags && src->format == dst->format && SDL_GetSurfaceClipRect(dst, &clip)
         && clip.w == dst->w && clip.h == dst->h && src->w == dst->w && src->h == dst->h
         && (!from || SDL_RectsEqual(from, &clip)) && (!to || SDL_RectsEqual(to, &clip))
         && !SDL_SurfaceHasColorKey(src) && SDL_GetSurfaceBlendMode(src, &mode) && mode == SDL_BLENDMODE_NONE);
-    /* Floating text sets ALPHA_CONST, but SDL_BlitSurface above never uses the
-     * flag or its opacity, so the ordinary keyed copy is already exact. */
-    if (hd_targets_follow(src, dst)
-        && (!ok || (flags & ~TIG_VIDEO_BUFFER_BLIT_BLEND_ALPHA_CONST) || !blit(src, from, dst, to))) hd_targets_reject();
+    if (!hd_targets_follow(src, dst)) return ok;
+    if (!ok)
+        hd_targets_reject();
+    else if (!original && !blit(src, from, dst, to))
+        hd_original_region(dst, &r, valid);
     return ok;
 }

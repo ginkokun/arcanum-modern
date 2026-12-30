@@ -43,8 +43,20 @@ static void test_targets(void)
     CHECK(t->valid && t->pixels[0] == 23 && t->pixels[5] == 0x11111111);
     CHECK(!hd_target_begin(s, &outside) && t->valid);
     CHECK(SDL_SetSurfaceClipRect(s, &(SDL_Rect){1,2,1,1}));
-    CHECK(!tig_video_buffer_lock(&world) && !t->valid && !tig_video_buffer_unlock(&world));
-    CHECK(t->clip.w == t->w && t->clip.h == t->h && SDL_SetSurfaceClipRect(s, NULL));
+    /* Raw access ignores the clip. Reading changes nothing; a written pixel
+     * becomes the original, and HD keeps all others. */
+    old = t->order;
+    CHECK(!tig_video_buffer_lock(&world) && !tig_video_buffer_unlock(&world) && t->valid && t->order == old);
+    uint32_t* raw = (uint32_t*)s->pixels + WIDTH - 1;
+    CHECK(!tig_video_buffer_lock(&world) && !tig_video_buffer_lock(&world));
+    *raw ^= 0x123456;
+    CHECK(!tig_video_buffer_unlock(&world) && t->order == old && !tig_video_buffer_unlock(&world));
+    CHECK(t->valid && t->order > old && SDL_RectsEqual(&t->clip, &(SDL_Rect) { 2 * WIDTH - 2, 0, 2, 2 }));
+    for (int i = 0; i < t->w * t->h; ++i)
+        CHECK(t->pixels[i] == (i / t->w < 2 && i % t->w >= t->w - 2 ? *raw : i ? 0x11111111
+                                                                               : 23));
+    *raw ^= 0x123456;
+    CHECK(SDL_SetSurfaceClipRect(s, NULL));
     CHECK(hd_target_begin(s, NULL));
     old = t->order;
     hd_target_release(s);
