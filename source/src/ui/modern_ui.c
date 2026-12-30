@@ -5432,7 +5432,7 @@ void modern_ui_tick(void)
     tactical_tick();
     follow_walk_tick();
 #ifdef ARC_HD_SLICE
-    if(graphics_key && graphics_key_context())switch_improved_graphics();
+    if(graphics_key && graphics_key_context() && modern_graphics_safe())switch_improved_graphics();
     graphics_key=false;
 #endif
     if(pending_action==999 && tactical_active())pending_action=-1;

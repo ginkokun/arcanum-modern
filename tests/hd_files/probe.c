@@ -7,7 +7,9 @@
  *   wait:CONDITION                     no request in flight: idle | screen=NAME | offer=media, maps or blocked | movies=STATE | maps=STATE |
  *                                      ready=PRESET | bytes=AT_LEAST | space=known|unknown
  *   maps:STATE                         finish the map worker with this outcome
- *   touch:FILE                         create this file in the game folder
+ *   touch:FILE  delete:FILE            create or delete this file in the game folder
+ *   leave  return                      go to another page of the options and back
+ *   portrait:miss                      remember that a portrait has no HD version
  *   shot:FILE                          save the frame
  *   expect:NAME=VALUE                  compare the dialog state
  *   close                              close the window
@@ -122,6 +124,7 @@ static int probe_name(const char* text, const char* const* names, int count)
 }
 
 static const char* const screens[] = { "offer", "progress", "page" };
+static bool probe_left; /* the player is on another page */
 static bool page; /* the rows in the options; the window for local maps opens over them */
 
 static bool probe_on_page(void)
@@ -200,6 +203,8 @@ static bool probe_condition(const char* text)
     if (SDL_strcmp(kind, "movies") == 0) return (int)modern_hd_download_poll()->state == probe_name(value, states, 4);
     if (SDL_strcmp(kind, "bytes") == 0) return modern_hd_download_poll()->done >= SDL_strtoull(value, NULL, 10);
     if (SDL_strcmp(kind, "space") == 0) return d->files.known == (*value == 'k');
+    if (SDL_strcmp(kind, "confirm") == 0) return d->confirm == (*value == '-' ? -1 : probe_part(value));
+    if (SDL_strcmp(kind, "portrait") == 0) return !hd_portraits[0].age; /* looked up again */
     if (SDL_strcmp(kind, "maps") == 0) return (int)d->maps == probe_name(value, states, 4);
     probe_fail("unknown condition");
     return false;
@@ -248,6 +253,8 @@ static void probe_expect(const char* text)
         ok = (int)d->files.source == probe_name(value, sources, 4);
     } else if (SDL_strcmp(name, "running") == 0)
         ok = hd_row_running(d, probe_part(value));
+    else if (SDL_strcmp(name, "unasked") == 0) /* not asked for */
+        ok = !hd_part(d, probe_part(value)).wanted;
     else if (SDL_strcmp(name, "parts") == 0) { /* how many are named in the offer */
         char contents[256];
         int parts = 1;
@@ -279,7 +286,7 @@ static bool probe_page(void)
     options_tab = pending_action = -1;
     graphics_page = 1;
     while (open) {
-        graphics_hd_tick(true);
+        graphics_hd_tick(!probe_left);
         probe_page_draw();
         probe_step();
         int action = pending_action;
@@ -423,6 +430,12 @@ static void probe_step(void)
         SDL_FlushIO(input);
     } else if (SDL_strncmp(text, "touch:", 6) == 0) {
         if (!SDL_SaveFile(value, "", 0)) probe_fail("cannot create the file");
+    } else if (SDL_strncmp(text, "delete:", 7) == 0) {
+        if (!SDL_RemovePath(value)) probe_fail("cannot delete the file");
+    } else if (SDL_strcmp(text, "leave") == 0 || SDL_strcmp(text, "return") == 0) {
+        probe_left = *text == 'l';
+    } else if (SDL_strcmp(text, "portrait:miss") == 0) {
+        hd_portraits[0] = (HdPortrait) { .number = 1, .age = 7 };
     } else if (SDL_strcmp(text, "close") == 0) {
         SDL_Event event = { .type = SDL_EVENT_QUIT };
         SDL_PushEvent(&event);

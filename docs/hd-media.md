@@ -447,9 +447,9 @@ virtual gamepad against the real helper, and saves its screens at 1280 × 800.
 ## Adding another part
 
 Portraits, slides and world map have independent helper sources and stores.
-The window and the options still have no rows for these parts; verify the helper
-via its component commands, without claiming public picture delivery or
-physical device acceptance.
+The window and the options show them together as HD artwork. The world map has no
+published files yet; verify the helper via its component commands, without
+claiming public picture delivery or physical device acceptance.
 
 The cross-version synthetic check takes actual new and legacy movie-only
 helper binaries compiled from identified commits:

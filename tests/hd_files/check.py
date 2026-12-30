@@ -923,6 +923,40 @@ exit $code
         self.assertEqual(self.installed(), set())
         self.assertFalse(list((self.game/'modern-ui/hd-media').glob('*.part')))
 
+    def test_artwork_cancelled_on_a_reopened_page_leaves_the_movies(self):
+        """The files are not known yet when the page is opened again during a download."""
+        self.publish_pictures()
+        (self.game/'answer').touch()
+        self.break_status(until='answer')
+        with Server(self.source) as server:
+            server.stall_after, server.stalls = 10, '.png'
+            timer = threading.Timer(4, lambda: setattr(server, 'stall_after', None))
+            timer.start()
+            self.run_dialog('wait:idle', 'click:1080', 'wait:movies=running', 'click:pictures', 'wait:bytes=1', 'expect:running=1080',
+                            'delete:answer', 'leave', 'return', 'expect:space=unknown', 'click:pictures', 'wait:movies=off',
+                            'expect:pictures_row=0', 'leave', 'touch:answer', 'wait:movies=running', 'return', 'wait:movies=done',
+                            'wait:idle', 'key:esc', page=True, source=server.url)
+            timer.join()
+        self.assert_installed('1080')
+        self.assert_pictures()
+
+    def test_portraits_that_arrive_at_once_are_looked_up_again(self):
+        self.publish_pictures()
+        self.run_dialog('wait:idle', 'portrait:miss', 'click:pictures', 'wait:portrait=new', 'key:esc', page=True)
+
+    def test_an_unanswered_deletion_is_forgotten(self):
+        self.publish_pictures()
+        self.run_dialog('wait:idle', 'click:pictures', 'wait:movies=done', 'wait:idle', 'click:pictures', 'expect:confirm=pictures',
+                        'leave', 'return', 'expect:confirm=-', 'key:esc', page=True)
+
+    def test_the_page_shows_the_size_on_its_way(self):
+        self.publish_pictures()
+        with Server(self.source) as server:
+            server.stall_after = 60000
+            self.run_dialog('wait:idle', 'click:1440', 'wait:bytes=1', 'click:size', 'expect:preset=800', 'expect:all_row=1',
+                            'leave', 'return', 'expect:preset=1440', 'wait:idle', 'expect:preset=1440', 'click:size', 'click:all',
+                            'wait:movies=running', 'expect:running=1440', 'expect:unasked=800', 'key:esc', page=True, source=server.url)
+
     def test_every_text_size_fits(self):
         self.publish_pictures()
         self.set_free((64 << 20)+100_000)  # the longest text: pictures fit, movies do not
