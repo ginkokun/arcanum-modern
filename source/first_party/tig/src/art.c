@@ -2722,7 +2722,7 @@ int tig_art_eye_candy_id_create(unsigned int num, unsigned int frame, int rotati
         return TIG_ERR_INVALID_PARAM;
     }
 
-    *art_id = (TIG_ART_TYPE_EYE_CANDY << ART_ID_TYPE_SHIFT)
+    *art_id = ((tig_art_id_t)TIG_ART_TYPE_EYE_CANDY << ART_ID_TYPE_SHIFT)
         | ((num & (ART_ID_MAX_NUM - 1)) << ART_ID_NUM_SHIFT)
         | ((frame & (EYE_CANDY_ID_MAX_FRAME - 1)) << EYE_CANDY_ID_FRAME_SHIFT)
         | ((rotation & (MAX_ROTATIONS - 1)) << EYE_CANDY_ID_ROTATION_SHIFT)
