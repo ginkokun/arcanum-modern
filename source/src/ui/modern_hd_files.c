@@ -314,7 +314,7 @@ void modern_hd_forget(void)
     }
 }
 
-static bool hd_pictures_due; /* asked for with the latest download, not yet reported */
+static bool hd_pictures_due; /* a download began that may bring pictures, not yet reported */
 
 void modern_hd_download_stop(void)
 {
@@ -331,9 +331,7 @@ bool modern_hd_download_start(const ModernHdFiles* files, bool pictures, int pre
 {
     modern_hd_download_stop();
     SDL_RemovePath(HD_PROGRESS);
-    hd_pictures_due = pictures;
-    for (int i = 0; files && i < MODERN_HD_PICTURES; i++)
-        hd_pictures_due = hd_pictures_due || files->pictures[i].wanted;
+    hd_pictures_due = true; /* also pictures that were agreed to earlier and are not named here */
     hd_download.process = hd_helper((HdRequest) { .command = "install", .files = files, .pictures = pictures, .preset = preset, .instead = instead, .input = true });
     hd_download.shown.state = hd_download.process ? MODERN_HD_JOB_RUNNING : MODERN_HD_JOB_FAILED;
     hd_download.shown.code = hd_download.process ? 0 : -1;

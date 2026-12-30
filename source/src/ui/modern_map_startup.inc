@@ -770,7 +770,7 @@ static void hd_press(HdDialog* d, int part, bool again)
         hd_receive(d, pictures, pictures ? hd_no_size(d) : preset);
     } else if (!running && !again) {
         d->confirm = part;
-        d->confirm_until = SDL_GetTicks() + 10000;
+        d->confirm_until = SDL_GetTicks() + 6000;
     } else {
         hd_abandon_status(d);
         modern_hd_download_stop();
@@ -1107,25 +1107,19 @@ static bool hd_part_obtainable(const ModernHdPreset* part)
     return part->files && part->needed && part->source >= MODERN_HD_SOURCE_CACHED;
 }
 
-/* Movies in another size that are installed or on their way. */
-static bool hd_other_size(const HdDialog* d)
-{
-    if (modern_hd_any_installed(&d->files)) return true;
-    for (int i = 0; i < MODERN_HD_PRESETS; i++)
-        if (i != d->preset && (d->files.presets[i].wanted || hd_row_running(d, i))) return true;
-    return false;
-}
-
-/* What "Download all" takes: the pictures, and the movies in the shown size
- * unless another size is there already. Returns the bytes to receive. */
+/* What "Download all" takes: the pictures, and one size of the movies. That is the size agreed to
+ * earlier, else the shown one unless another is there already. Returns the bytes to receive. */
 static Uint64 hd_all_need(const HdDialog* d, bool* pictures, int* preset)
 {
-    ModernHdPreset images = hd_part(d, MODERN_HD_PRESETS), movies = hd_part(d, d->preset);
+    int size = d->preset;
+    for (int i = 0; !d->files.presets[d->preset].wanted && i < MODERN_HD_PRESETS; i++)
+        if (d->files.presets[i].wanted) size = i;
+    ModernHdPreset images = hd_part(d, MODERN_HD_PRESETS), movies = hd_part(d, size);
     *pictures = hd_part_obtainable(&images) && !hd_row_running(d, MODERN_HD_PRESETS);
     *preset = hd_no_size(d);
-    if (hd_plays_movies() && hd_part_obtainable(&movies) && !hd_row_running(d, d->preset)
-        && (movies.wanted || movies.removable || !hd_other_size(d)))
-        *preset = d->preset;
+    if (hd_plays_movies() && hd_part_obtainable(&movies) && !hd_row_running(d, size)
+        && (movies.wanted || movies.removable || !modern_hd_any_installed(&d->files)))
+        *preset = size;
     return (*pictures ? images.needed : 0) + (*preset >= 0 ? movies.needed : 0);
 }
 

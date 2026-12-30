@@ -137,7 +137,7 @@ class HdFiles(unittest.TestCase):
         if options.interface:
             environment['ARCANUM_UI_LANGUAGE'] = 'zz'
         environment |= {k: str(v) for k, v in env.items()}
-        result = subprocess.run([options.probe, *map(str, size), str(scale), 'page' if page else 'offer', *steps],
+        result = subprocess.run([options.probe, *map(str, size), str(scale), page if isinstance(page, str) else 'page' if page else 'offer', *steps],
                                 cwd=self.game, env=environment, capture_output=True, text=True, timeout=60)
         if not ok:
             self.assertNotEqual(result.returncode, 0)
@@ -164,6 +164,14 @@ class HdFiles(unittest.TestCase):
         helper = self.game/'ArcanumModern/hd/hd-media-helper'
         helper.write_text(f'#!/bin/sh\nexec "{options.helper}" "$@" --assume-free {size}\n')
         helper.chmod(0o755)
+
+    def let_go_when_told(self, server):
+        """The step touch:go ends the stall, so a slow machine changes nothing."""
+        def release():
+            while not (self.game/'go').exists() and server.stall_after is not None:
+                time.sleep(.02)
+            server.stall_after = None
+        threading.Thread(target=release, daemon=True).start()
 
     def test_preset_follows_the_screen(self):
         for size, preset in {(1280, 800): '800', (1600, 900): '800', (1920, 1080): '1080',
@@ -930,13 +938,11 @@ exit $code
         self.break_status(until='answer')
         with Server(self.source) as server:
             server.stall_after, server.stalls = 10, '.png'
-            timer = threading.Timer(4, lambda: setattr(server, 'stall_after', None))
-            timer.start()
+            self.let_go_when_told(server)
             self.run_dialog('wait:idle', 'click:1080', 'wait:movies=running', 'click:pictures', 'wait:bytes=1', 'expect:running=1080',
                             'delete:answer', 'leave', 'return', 'expect:space=unknown', 'click:pictures', 'wait:movies=off',
-                            'expect:pictures_row=0', 'leave', 'touch:answer', 'wait:movies=running', 'return', 'wait:movies=done',
+                            'expect:pictures_row=0', 'touch:go', 'leave', 'touch:answer', 'wait:movies=running', 'return', 'wait:movies=done',
                             'wait:idle', 'key:esc', page=True, source=server.url)
-            timer.join()
         self.assert_installed('1080')
         self.assert_pictures()
 
@@ -944,10 +950,30 @@ exit $code
         self.publish_pictures()
         self.run_dialog('wait:idle', 'portrait:miss', 'click:pictures', 'wait:portrait=new', 'key:esc', page=True)
 
+    def test_portraits_that_go_on_after_a_restart_are_looked_up_again(self):
+        self.publish_pictures()
+        with Server(self.source) as server:
+            server.stall_after, server.stalls = 10, '.png'
+            self.run_dialog('wait:idle', 'click:pictures', 'wait:bytes=1', 'key:esc', page=True, source=server.url)
+            server.stall_after = 20  # a little more than the first time
+            self.let_go_when_told(server)
+            self.run_dialog('portrait:miss', 'wait:bytes=1', 'expect:running=pictures', 'touch:go', 'wait:movies=done', 'wait:portrait=new', 'key:esc',
+                            page='start', source=server.url)
+        self.assert_pictures(*PICTURES)
+
+    def test_download_all_goes_on_with_the_agreed_size(self):
+        self.publish_pictures()
+        self.agree_to('1440')
+        with Server(self.source) as server:
+            server.stall_after = 60000
+            self.run_dialog('wait:idle', 'expect:preset=1440', 'click:size', 'expect:preset=800', 'expect:all_row=1', 'click:all',
+                            'expect:running=1440', 'expect:unasked=800', 'key:esc', page=True, source=server.url)
+
     def test_an_unanswered_deletion_is_forgotten(self):
         self.publish_pictures()
         self.run_dialog('wait:idle', 'click:pictures', 'wait:movies=done', 'wait:idle', 'click:pictures', 'expect:confirm=pictures',
-                        'leave', 'return', 'expect:confirm=-', 'key:esc', page=True)
+                        'leave', 'return', 'expect:confirm=-', 'wait:idle', 'click:pictures', 'expect:confirm=pictures', 'wait:confirm=-',
+                        'key:esc', page=True)
 
     def test_the_page_shows_the_size_on_its_way(self):
         self.publish_pictures()

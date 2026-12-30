@@ -1,8 +1,9 @@
 /* The production start-up dialog on a dummy display, driven by a script.
  * Only the map worker is replaced; movies go through the real helper process.
  *
- * probe WIDTH HEIGHT TEXT_SCALE offer|page STEP...
+ * probe WIDTH HEIGHT TEXT_SCALE offer|page|start STEP...
  *   `page` is the second page of Options, Graphics. There click:800 first turns to that movie size.
+ *   `start` starts the game, which must ask nothing, and then opens that page.
  *   key:NAME pad:BUTTON click:ACTION   input (keys: up down left right enter esc)
  *   wait:CONDITION                     no request in flight: idle | screen=NAME | offer=media, maps or blocked | movies=STATE | maps=STATE |
  *                                      ready=PRESET | bytes=AT_LEAST | space=known|unknown
@@ -490,9 +491,16 @@ int main(int argc, char** argv)
     steps = argv + 5;
     step_count = argc - 5;
     /* Left over from skipping the logo movies. */
+    bool proceed = true, start = SDL_strcmp(argv[4], "start") == 0;
     page = SDL_strcmp(argv[4], "page") == 0;
     if (!page) probe_key("esc");
-    bool proceed = page ? probe_page() : modern_ui_prepare_maps(argv[0]);
+    if (!page) proceed = modern_ui_prepare_maps(argv[0]);
+    if (start) {
+        if (step) probe_fail("the start asked something");
+        page = true;
+        SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP);
+    }
+    if (page) proceed = probe_page();
     if (step < step_count) probe_fail("the dialog closed early or never opened");
     /* The download goes on behind the game. */
     if (SDL_getenv("PROBE_FINISH")) {
