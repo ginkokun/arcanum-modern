@@ -142,7 +142,8 @@ static int store_smoke(const char *control)
                     if (u>=0 && v>=0 && u<64 && v<48)
                         expected = (u+v)%8 < 4 ? 0x00ffff : 0xff00ff;
                     if (pair && x>=128 && y>=128 && x<192 && y<176)
-                        expected = override_draw ? 0x226688 : (x+y)%8 < 4 ? 0x00ffff : 0xff00ff;
+                        expected = override_draw ? 0x226688 : (x + y) % 8 < 4 ? 0x00ffff
+                                                                              : 0xff00ff;
                     CHECK(rgb == expected);
                 } else if (hd) {
                     /* Stock art participates in the HD world; exact 2x nearest

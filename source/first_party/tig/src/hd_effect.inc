@@ -40,16 +40,20 @@ static int hd_effect_planes(int index, TigArtBlitInfo* b, SDL_Surface* s, const 
     int x0 = t->clip.x / 2, y0 = t->clip.y / 2, w = t->clip.w / 2, h = t->clip.h / 2;
     int pitch = s->pitch / 4, step = t->pitch / 4, rc = TIG_OK;
     uint32_t* classic = (uint32_t*)s->pixels + (size_t)y0 * pitch + x0;
-    for (int y = 0; y < h; ++y) SDL_memcpy(saved + (size_t)y * w, classic + (size_t)y * pitch, (size_t)w * 4);
+    for (int y = 0; y < h; ++y)
+        SDL_memcpy(saved + (size_t)y * w, classic + (size_t)y * pitch, (size_t)w * 4);
     for (int p = 0; p < 4 && rc == TIG_OK; ++p) {
         uint32_t* plane = t->pixels + (size_t)(2 * y0 + p / 2) * step + 2 * x0 + p % 2;
         for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) classic[(size_t)y * pitch + x] = plane[(size_t)2 * y * step + 2 * x];
+            for (int x = 0; x < w; ++x)
+                classic[(size_t)y * pitch + x] = plane[(size_t)2 * y * step + 2 * x];
         rc = art_blit(index, b);
         for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) plane[(size_t)2 * y * step + 2 * x] = classic[(size_t)y * pitch + x];
+            for (int x = 0; x < w; ++x)
+                plane[(size_t)2 * y * step + 2 * x] = classic[(size_t)y * pitch + x];
     }
-    for (int y = 0; y < h; ++y) SDL_memcpy(classic + (size_t)y * pitch, saved + (size_t)y * w, (size_t)w * 4);
+    for (int y = 0; y < h; ++y)
+        SDL_memcpy(classic + (size_t)y * pitch, saved + (size_t)y * w, (size_t)w * 4);
     return rc;
 }
 

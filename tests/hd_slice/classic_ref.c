@@ -74,7 +74,12 @@ int obj_field_int32_get(int64_t obj, int field) {
 }
 void object_inc_current_aid(int64_t obj) { CHECK(obj==ACTOR); ++frame; }
 static bool debug_allowed; /* a scaled draw may report that it was clipped */
-void tig_debug_printf(const char* fmt, ...) { (void)fmt; if (!debug_allowed) abort(); }
+void tig_debug_printf(const char* fmt, ...)
+{
+    (void)fmt;
+    if (!debug_allowed)
+        abort();
+}
 void tig_debug_println(const char* txt) { (void)txt; abort(); }
 void anim_stats(void) { abort(); }
 int tig_mouse_get_state(TigMouseState* m) { m->flags=TIG_MOUSE_STATE_HIDDEN; return TIG_OK; }

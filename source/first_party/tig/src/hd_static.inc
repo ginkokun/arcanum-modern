@@ -211,7 +211,7 @@ static bool hd_pair_art(TigArtCacheEntry *e, const TigArtBlitInfo *b, SDL_Surfac
             if (flip) u = 2*w-1-u;
             /* SDL keys the cached source, never the replacement or indexed path. */
             if (cache && ((uint32_t *)cache->pixels)[v/2 * (cache->pitch/4) + u/2] == key) continue;
-            if ((actor || override) && image && !e->pixels_tbl[d][f][(v/2)*w + u/2]) continue;
+            if ((actor || override) && image && !e->pixels_tbl[d][f][(v / 2) * w + u / 2]) continue;
             if (image) {
                 const unsigned char* sample = image->rgba + 4 * (image->w * v + u);
                 sampled |= sample[3] != 0;

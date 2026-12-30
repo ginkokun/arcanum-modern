@@ -84,8 +84,8 @@ static int family(const char *mode)
         b.flags = TIG_ART_BLT_PALETTE_OVERRIDE;
         /* Without the ambient switch: the original sprite in its override colours. */
         CHECK(!tig_art_blit(&b) && !hd_targets_rejected() && hd_target_get(s)->valid);
-        const HdTarget *out = hd_target_get(s);
-        CHECK((out->pixels[2*(out->pitch/4)+2]&0xffffff) == 0x123456);
+        const HdTarget* out = hd_target_get(s);
+        CHECK((out->pixels[2 * (out->pitch / 4) + 2] & 0xffffff) == 0x123456);
         CHECK(!tig_video_buffer_fill(b.dst_video_buffer,NULL,0) && hd_target_get(s)->valid);
         b.flags = TIG_ART_BLT_PALETTE_ORIGINAL;
         b.art_id = 0xc1; /* unusual flippable tile: not a scenery replacement */

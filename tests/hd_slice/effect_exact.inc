@@ -81,9 +81,11 @@ static unsigned effect_blend_check(TigArtBlitInfo* b)
     for (int p = 0; p < 4; ++p) {
         hd_targets_configure(0, 0);
         effect_background(0x203040u + 0x311307u * (uint32_t)p);
-        for (int y = 0; y < EFFECT_H; ++y) memcpy(before[p] + y * EFFECT_W, effect_row(y), EFFECT_W * 4);
+        for (int y = 0; y < EFFECT_H; ++y)
+            memcpy(before[p] + y * EFFECT_W, effect_row(y), EFFECT_W * 4);
         CHECK(tig_art_blit(b) == TIG_OK);
-        for (int y = 0; y < EFFECT_H; ++y) memcpy(want[p] + y * EFFECT_W, effect_row(y), EFFECT_W * 4);
+        for (int y = 0; y < EFFECT_H; ++y)
+            memcpy(want[p] + y * EFFECT_W, effect_row(y), EFFECT_W * 4);
     }
     effect_classic(b, 0x445566, classic);
     effect_background(0x445566);
@@ -262,10 +264,12 @@ static void test_effect_exact(void)
 
     /* Other opaque draws of any art: an object or a wall near a light. */
     TigPalette lit;
-    for (int i = 0; i < 256; ++i) lit.colors[i] = 0x010305u * (unsigned)(i % 64 + 1);
+    for (int i = 0; i < 256; ++i)
+        lit.colors[i] = 0x010305u * (unsigned)(i % 64 + 1);
     b.palette = &lit;
     uint32_t columns[EFFECT_ART_W];
-    for (int i = 0; i < EFFECT_ART_W; ++i) columns[i] = 0x1f1b17u * (unsigned)(i + 1);
+    for (int i = 0; i < EFFECT_ART_W; ++i)
+        columns[i] = 0x1f1b17u * (unsigned)(i + 1);
     const int kinds[] = { TIG_ART_TYPE_TILE, TIG_ART_TYPE_WALL, TIG_ART_TYPE_FACADE };
     const unsigned opaque[] = { TIG_ART_BLT_PALETTE_OVERRIDE, TIG_ART_BLT_PALETTE_ORIGINAL | TIG_ART_BLT_FLIP_X,
         TIG_ART_BLT_BLEND_COLOR_CONST, TIG_ART_BLT_BLEND_COLOR_ARRAY | TIG_ART_BLT_PALETTE_ORIGINAL };
