@@ -268,8 +268,8 @@ fn uninstall(
         println!("Program files: {}", size(bytes));
         let hd = helper.bytes();
         match &hd {
-            Ok(hd) => println!("Downloaded HD textures: {}", size(*hd)),
-            Err(e) => println!("Downloaded HD textures: size unknown ({e:#})"),
+            Ok(hd) => println!("Downloaded HD textures and movies: {}", size(*hd)),
+            Err(e) => println!("Downloaded HD textures and movies: size unknown ({e:#})"),
         }
         report(&kept);
         println!("The original game, saves, settings and generated maps stay.");
@@ -303,7 +303,7 @@ fn uninstall(
     report(&kept);
     println!("Removed. Freed {}.", size(freed));
     if !remove_hd {
-        println!("Downloaded HD textures, if there are any, stay in modern-ui.");
+        println!("Downloaded HD textures and movies, if there are any, stay in modern-ui.");
     }
     println!("The original game, saves, settings and generated maps are still there.");
     println!("If you made Steam start Renaissance, clear the launch options of Arcanum in Steam.");

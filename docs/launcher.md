@@ -105,7 +105,7 @@ separate choices.
   remembered like a refusal.
 - Movies that do not fit are left out, and the pictures are installed.
 
-The launcher asks only if no HD file is installed or agreed to, the source answers
+The launcher asks only if no HD textures or movies are installed or agreed to, the source answers
 within ten seconds,
 **Improved graphics** is on, and the display size is known. Everything else, for example a
 larger screen or an interrupted download, is left to [the window in the game](hd-media.md#the-window).

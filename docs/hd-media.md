@@ -1,6 +1,7 @@
 # HD textures
 
-Renaissance offers its optional HD textures (pictures and movies) before the menu, in up to two questions:
+Renaissance offers its optional HD textures (pictures and movies) and HD maps before
+the menu, in up to two questions:
 
 1. **Improve graphics?** downloads what makes the game look better, as one choice:
    movies, portraits and story slides. The window names only the parts
