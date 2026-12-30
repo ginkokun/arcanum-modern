@@ -104,7 +104,7 @@ static bool blit(SDL_Surface *src, const SDL_Rect *from, SDL_Surface *dst, const
         /* A scrolled view: the renderer can move its own copy in the same way. */
         int dx = (int)x - r.x, dy = (int)y - r.y;
         SDL_Rect clip;
-        if (r.w == dst->w - SDL_abs(dx) && r.h == dst->h - SDL_abs(dy) && SDL_GetSurfaceClipRect(dst, &clip)
+        if (r.x == SDL_max(0, -dx) && r.y == SDL_max(0, -dy) && r.w == dst->w - SDL_abs(dx) && r.h == dst->h - SDL_abs(dy) && SDL_GetSurfaceClipRect(dst, &clip)
             && clip.w == dst->w && clip.h == dst->h) hd_target_move(dst, dx, dy);
     } else {
         hd_target_unshare(src);

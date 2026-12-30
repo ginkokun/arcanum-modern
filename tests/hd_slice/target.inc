@@ -47,6 +47,10 @@ static void test_targets(void)
      * becomes the original, and HD keeps all others. */
     old = t->order;
     CHECK(!tig_video_buffer_lock(&world) && !tig_video_buffer_unlock(&world) && t->valid && t->order == old);
+    alloc_bytes = 0;
+    unsigned seen_color;
+    CHECK(!tig_video_buffer_lock_read(&world) && !tig_video_buffer_unlock(&world));
+    CHECK(!tig_video_buffer_get_pixel_color(&world, 0, 0, &seen_color) && !alloc_bytes && t->order == old);
     uint32_t* raw = (uint32_t*)s->pixels + WIDTH - 1;
     CHECK(!tig_video_buffer_lock(&world) && !tig_video_buffer_lock(&world));
     *raw ^= 0x123456;

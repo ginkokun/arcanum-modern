@@ -213,7 +213,10 @@ static void test_renderer_copy(SDL_Surface* front, SDL_Surface* box)
         if (PICK(2)) {
             int dx = PICK(5) - 2, dy = PICK(3) - 1;
             SDL_Rect from = { SDL_max(0, -dx), SDL_max(0, -dy), WIDTH - SDL_abs(dx), HEIGHT - SDL_abs(dy) };
-            CHECK(hd_ops_blit(world.surface, &from, world.surface, &(SDL_Rect) { SDL_max(0, dx), SDL_max(0, dy), from.w, from.h }, 0));
+            /* The size of a scroll, but one column too far: the edge is lost. */
+            int off = dx > 0 && PICK(4) == 0;
+            from.x += off;
+            CHECK(hd_ops_blit(world.surface, &from, world.surface, &(SDL_Rect) { SDL_max(0, dx) + off, SDL_max(0, dy), from.w, from.h }, 0));
             moves += dx || dy;
         }
         for (int n = PICK(3); n > 0; --n) {

@@ -1,7 +1,7 @@
 #include "hd_group.h"
 #include "hd_part.h"
 #include "tig/tig.h"
-static unsigned hashes;
+static _Atomic unsigned hashes; /* character frames are hashed on several threads */
 void __real_rw_sha256(const void *, size_t, uint8_t *);
 static const char* remove_png_on_hash;
 void __wrap_rw_sha256(const void* p, size_t n, uint8_t* d)
