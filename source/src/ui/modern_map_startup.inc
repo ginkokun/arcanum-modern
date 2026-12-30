@@ -167,7 +167,7 @@ static const char* hd_failure(int code)
     case MODERN_HD_DAMAGED:
         return tr("Le fichier téléchargé est endommagé.", "The downloaded file is damaged.");
     case MODERN_HD_UNSAFE_DRIVE:
-        return tr("Ce type de disque ne permet pas d’installer les fichiers HD sans risque.", "HD files cannot be installed safely on this type of drive.");
+        return tr("Ce type de disque ne permet pas d’installer les textures HD sans risque.", "HD textures cannot be installed safely on this type of drive.");
     default:
         return tr("La préparation n’a pas pu se terminer.", "Preparation could not be completed.");
     }
@@ -1149,7 +1149,7 @@ static void hd_page_all_row(const HdDialog* d, GraphicsHdRow* out)
     offline = offline || (hd_plays_movies() && movies.needed && movies.source == MODERN_HD_SOURCE_OFFLINE);
     out->row = (GraphicsRow) {
         .action = GRAPHICS_HD_ALL_ACTION,
-        .label = tr("Fichiers HD", "HD files"),
+        .label = tr("Textures HD", "HD textures"),
         .available = need && !missing && improved && !removing,
     };
     SDL_strlcpy(out->value, tr("Tout télécharger", "Download all"), sizeof(out->value));

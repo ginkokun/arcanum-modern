@@ -379,7 +379,7 @@ the camera follows the active character.
 **Improved graphics**, on the second page of **Options → Graphics**, is one switch for
 clearer portraits, item icons and movies. **On** (the default) uses them wherever they are
 installed; **Off** brings back the original look and deletes nothing. The rows below it
-download, cancel or delete the [HD files](docs/hd-media.md). [Replacement media](docs/replacement-media.md)
+download, cancel or delete the [HD textures](docs/hd-media.md). [Replacement media](docs/replacement-media.md)
 has the details.
 
 Replacement cinematics keep their original `.bik` filename in

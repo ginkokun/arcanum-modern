@@ -179,7 +179,7 @@ impl Helper<'_> {
             .context("cannot start the HD helper")?;
         match output.status.code() {
             Some(0) => Ok(output.stdout),
-            Some(3) => bail!("HD files are being downloaded. Close Arcanum Renaissance first."),
+            Some(3) => bail!("HD textures are being downloaded. Close Arcanum Renaissance first."),
             _ => bail!("the HD helper failed ({})", output.status),
         }
     }
@@ -209,7 +209,7 @@ impl Helper<'_> {
             args.extend(presets.iter().flat_map(|preset| ["--preset", preset]));
             self.call(&args).with_context(|| format!("HD {part}"))?;
         }
-        ensure!(self.bytes()? == 0, "some HD files could not be deleted");
+        ensure!(self.bytes()? == 0, "some HD textures could not be deleted");
         Ok(())
     }
 }
@@ -262,14 +262,14 @@ fn uninstall(
     };
     match &program {
         Some(program) => println!("Renaissance {} in {}", program.version, root.display()),
-        None => println!("Only HD files of Renaissance are in {}", root.display()),
+        None => println!("Only HD textures of Renaissance are in {}", root.display()),
     }
     let Some(remove_hd) = remove_hd else {
         println!("Program files: {}", size(bytes));
         let hd = helper.bytes();
         match &hd {
-            Ok(hd) => println!("Downloaded HD files: {}", size(*hd)),
-            Err(e) => println!("Downloaded HD files: size unknown ({e:#})"),
+            Ok(hd) => println!("Downloaded HD textures: {}", size(*hd)),
+            Err(e) => println!("Downloaded HD textures: size unknown ({e:#})"),
         }
         report(&kept);
         println!("The original game, saves, settings and generated maps stay.");
@@ -284,7 +284,7 @@ fn uninstall(
     let mut freed = bytes;
     if remove_hd {
         let removed = helper.bytes().and_then(|hd| helper.remove().map(|()| hd));
-        freed += removed.context("Not all HD files were removed, and the program is still here")?;
+        freed += removed.context("Not all HD textures were removed, and the program is still here")?;
         step("hd");
     }
     // Left by a download that was cut.
@@ -303,7 +303,7 @@ fn uninstall(
     report(&kept);
     println!("Removed. Freed {}.", size(freed));
     if !remove_hd {
-        println!("Downloaded HD files, if there are any, stay in modern-ui.");
+        println!("Downloaded HD textures, if there are any, stay in modern-ui.");
     }
     println!("The original game, saves, settings and generated maps are still there.");
     println!("If you made Steam start Renaissance, clear the launch options of Arcanum in Steam.");

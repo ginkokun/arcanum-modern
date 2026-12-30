@@ -3056,7 +3056,7 @@ static void draw_graphics_visual_page(float x, float y, float width, bool pendin
         .action = VISUAL_MASTER_ACTION,
         .label = tr("Graphismes améliorés", "Improved graphics"),
         .help = improved ? tr("Désactivé, le jeu retrouve son aspect d’origine.", "Off brings back the original look.")
-                         : tr("Aspect d’origine. Les fichiers HD sont conservés.", "The original look. HD files are kept."),
+                         : tr("Aspect d’origine. Les textures HD sont conservées.", "The original look. HD textures are kept."),
         .value = improved ? tr("Activé", "On") : tr("Désactivé", "Off"),
         .available = master_available,
     };

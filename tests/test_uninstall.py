@@ -80,7 +80,7 @@ def main(package):
         before = files(first)
         shown = launch(first, first)
         assert shown.returncode == 0, shown.stderr
-        assert "Nothing was removed." in shown.stdout and "HD files: 1.5 MB" in shown.stdout, shown.stdout
+        assert "Nothing was removed." in shown.stdout and "HD textures: 1.5 MB" in shown.stdout, shown.stdout
         assert files(first) == before
         assert launch(first, first, "--all").returncode == 1 and files(first) == before
 

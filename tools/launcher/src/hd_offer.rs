@@ -255,8 +255,8 @@ fn failure(language: &str, code: i32) -> String {
         ),
         DAMAGED => ("Le fichier téléchargé est endommagé.", "The downloaded file is damaged."),
         UNSAFE_DRIVE => (
-            "Ce type de disque ne permet pas d’installer les fichiers HD sans risque.",
-            "HD files cannot be installed safely on this type of drive.",
+            "Ce type de disque ne permet pas d’installer les textures HD sans risque.",
+            "HD textures cannot be installed safely on this type of drive.",
         ),
         _ => ("La préparation n’a pas pu se terminer.", "Preparation could not be completed."),
     };

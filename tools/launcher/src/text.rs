@@ -247,8 +247,8 @@ fn spanish(en: &str) -> &str {
             "Sin conexión. Se conserva la parte descargada."
         }
         "The downloaded file is damaged." => "El archivo descargado está dañado.",
-        "HD files cannot be installed safely on this type of drive." => {
-            "En este tipo de unidad no se pueden instalar los archivos HD de forma segura."
+        "HD textures cannot be installed safely on this type of drive." => {
+            "En este tipo de unidad no se pueden instalar las texturas HD de forma segura."
         }
         "Preparation could not be completed." => "No se pudo completar la preparación.",
         _ => en,
