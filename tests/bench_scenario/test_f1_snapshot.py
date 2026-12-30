@@ -30,7 +30,7 @@ class F1SnapshotTests(unittest.TestCase):
             "source/src/ui/modern_map_startup.inc": [
                 "BENCH_PRESENT(BENCH_PATH_MAP, BENCH_F1_ALTERNATE(SDL_RenderPresent(renderer)));"],
             "source/src/ui/modern_movie.c": [
-                "|| !MOVIE_PRESENT(BENCH_PATH_MOVIE, SDL_RenderPresent(movie->renderer))) return false;",
+                "if (!MOVIE_PRESENT(BENCH_PATH_MOVIE, SDL_RenderPresent(movie->renderer))) return false;",
                 "MOVIE_PRESENT(BENCH_PATH_MOVIE_END, SDL_RenderPresent(movie.renderer));",
             ],
         })
