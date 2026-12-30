@@ -32,7 +32,7 @@ Enable Compare equipment, then hover over the sword given by the guard.
 Equip or remove a weapon or armour. You can then restore your preferred equipment.
 
 [TUTORIAL_TRANSFER]
-The guard gave you 20 coins. Open trade with him and give him some of your gold. Shift-click transfers the whole stack.
+In your inventory, right-click the stack of gold coins. Under Send to, choose the guard. Set the amount and confirm.
 
 [TUTORIAL_HOTBAR]
 In Merwin’s inventory, drag the potion given by the guard to quick slot 1.

@@ -125,8 +125,8 @@ static void test_actor_live(SDL_Surface *box) {
             CHECK((row[8]&0xffffff)==((pass?16:7)<<16 | step<<8));
             CHECK((((uint32_t*)box->pixels)[2*(box->pitch/4)+7]&0xffffff)==0x121314);
             int64_t obj=0;
-            CHECK(sub_43D9F0(3,2,&obj,0) && obj==ACTOR && !sub_43D9F0(3,1,&obj,0));
-            CHECK(sub_43D9F0(2,2,&obj,0) && obj==WALL && sub_43D9F0(2,1,&obj,0) && obj==WALL);
+            CHECK(object_pick_at(3, 2, &obj, 0, classic_pick_exclude, ACTOR) && obj == ACTOR && !object_pick_at(3, 1, &obj, 0, classic_pick_exclude, ACTOR));
+            CHECK(object_pick_at(2, 2, &obj, 0, classic_pick_exclude, ACTOR) && obj == WALL && object_pick_at(2, 1, &obj, 0, classic_pick_exclude, ACTOR) && obj == WALL);
             CHECK(sub_42CC80(&run)==(step<2) && !!(run.flags&4)==(step>=1));
             if (!(run.flags&16)) CHECK(combat_consume_action_points(ACTOR,3));
             CHECK(combat_action_points==(step==2 ? 6 : 9));

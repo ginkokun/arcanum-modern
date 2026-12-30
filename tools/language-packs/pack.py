@@ -10,6 +10,7 @@ import unicodedata
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 SPEECH = re.compile(r'module/sound/speech/(?:[0-9]{5}/v[0-9]+_[mf]|slide/(?:v[0-9]+_[mf]|10second|deathsound))\.mp3')
+SUBTITLES = re.compile(r'module/(?:movies/[a-z0-9_]+|sound/speech/slide/v[0-9]+_[mf])(?:\.[0-9])?\.srt')
 
 
 def speech_header(data):
@@ -187,7 +188,8 @@ def build(root, destination):
         if path.is_dir() or name == 'pack.json':
             continue
         voice = SPEECH.fullmatch(name)
-        if name.lower() in seen or '..' in name or len(name) > 170 or not voice and not re.fullmatch(
+        subtitles = SUBTITLES.fullmatch(name)
+        if name.lower() in seen or '..' in name or len(name) > 170 or not voice and not subtitles and not re.fullmatch(
                 r"interface\.tsv|(?:global|module)/(?:[a-z0-9_][a-z0-9 _'.-]*/)+[a-z0-9_][a-z0-9 _'.-]*\.(?:mes|dlg)|notices/[a-zA-Z0-9_-]+\.(?:txt|rtf)", name):
             raise ValueError(name)
         seen.add(name.lower())
@@ -207,6 +209,13 @@ def build(root, destination):
             raise ValueError(name)
         if name == 'interface.tsv':
             print(check_catalogue(data, path=name), 'translated interface strings')
+        elif subtitles:
+            if meta.get('modules') != ['Arcanum']:
+                raise ValueError(name)
+            # SubRip files are UTF-8 NFC whatever the resource encoding.
+            for number, line in enumerate(data.decode('utf-8').splitlines(), 1):
+                if unicodedata.normalize('NFC', line) != line:
+                    raise ValueError(f'{name}: line {number} is not NFC')
         elif meta['encoding'] == 'utf-8' and not name.startswith('notices/'):
             text = data.decode('utf-8')
             if path.suffix in ('.mes', '.dlg'):

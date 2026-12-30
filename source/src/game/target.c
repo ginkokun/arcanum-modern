@@ -264,69 +264,39 @@ bool target_pick_at_screen_xy(int x, int y, TargetDescriptor* td, bool fullscree
     return sub_4F28A0(x, y, td);
 }
 
+/* Filter before picking the frontmost sprite. Rejecting it afterwards can
+ * hide a valid target on another tile. Never change persistent object flags. */
+static bool target_pick_excludes(int64_t obj, int64_t pc_obj)
+{
+    uint64_t tgt = stru_603D20.tgt;
+    if (obj == pc_obj && (tgt & TGT_OBJ_NO_SELF) != 0) return true;
+    if ((tgt & (TGT_NON_PARTY_CRITTERS | TGT_OBJ_NO_ST_CRITTER_DEAD)) == 0
+        || !obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE))) return false;
+
+    if ((tgt & TGT_OBJ_NO_ST_CRITTER_DEAD) != 0 && critter_is_dead(obj)) return true;
+    return (tgt & TGT_NON_PARTY_CRITTERS) != 0 && pc_obj != OBJ_HANDLE_NULL
+        && (critter_pc_leader_get(obj) == pc_obj || (obj == pc_obj && tig_net_is_host()));
+}
+
 // 0x4F28A0
 bool sub_4F28A0(int x, int y, TargetDescriptor* td)
 {
-    int64_t pc_obj;
+    int64_t pc_obj = player_get_local_pc_obj();
     S4F2680 v1;
-    ObjectList party_members;
-    ObjectList mp_party_members;
-    ObjectList dead_critters;
     ObjectList objects;
     ObjectNode* node;
     int64_t v2;
     int64_t loc;
     bool ret = false;
 
-    pc_obj = player_get_local_pc_obj();
-
-    // Initialize heads to silence compiler warnings.
-    party_members.head = NULL;
-    mp_party_members.head = NULL;
-    dead_critters.head = NULL;
-    objects.head = NULL;
-
     v1.field_0 = pc_obj;
     v1.field_8 = pc_obj;
     v1.td = td;
 
-    if ((stru_603D20.tgt & TGT_OBJ_NO_SELF) != 0) {
-        object_flags_set(pc_obj, OF_CLICK_THROUGH);
-    }
-
-    if ((stru_603D20.tgt & TGT_NON_PARTY_CRITTERS) != 0) {
-        object_list_all_followers(pc_obj, &party_members);
-        node = party_members.head;
-        while (node != NULL) {
-            object_flags_set(node->obj, OF_CLICK_THROUGH);
-            node = node->next;
-        }
-
-        if (tig_net_is_host()) {
-            object_list_party(pc_obj, &mp_party_members);
-            node = mp_party_members.head;
-            while (node != NULL) {
-                object_flags_set(node->obj, OF_CLICK_THROUGH);
-                node = node->next;
-            }
-        }
-    }
-
-    if ((stru_603D20.tgt & TGT_OBJ_NO_ST_CRITTER_DEAD) != 0) {
-        object_list_vicinity(pc_obj, OBJ_TM_PC | OBJ_TM_NPC, &dead_critters);
-        node = mp_party_members.head;
-        while (node != NULL) {
-            if (critter_is_dead(node->obj)) {
-                object_flags_set(node->obj, OF_CLICK_THROUGH);
-            }
-            node = node->next;
-        }
-    }
-
-    if (sub_43D9F0(x, y, &v2, 0x3)) {
+    if (object_pick_at(x, y, &v2, 0x3, target_pick_excludes, pc_obj)) {
         sub_4F2C60(&v2);
         target_descriptor_set_obj(td, v2);
-        if (sub_4F2680(&v1)) {
+        if (!target_pick_excludes(v2, pc_obj) && sub_4F2680(&v1)) {
             ret = true;
         }
     }
@@ -339,7 +309,7 @@ bool sub_4F28A0(int x, int y, TargetDescriptor* td)
                 v2 = node->obj;
                 sub_4F2C60(&v2);
                 target_descriptor_set_obj(td, v2);
-                if (sub_4F2680(&v1)) {
+                if (!target_pick_excludes(v2, pc_obj) && sub_4F2680(&v1)) {
                     ret = true;
                     break;
                 }
@@ -353,36 +323,6 @@ bool sub_4F28A0(int x, int y, TargetDescriptor* td)
                     ret = true;
                 }
             }
-        }
-    }
-
-    if ((stru_603D20.tgt & TGT_OBJ_NO_SELF) != 0) {
-        object_flags_unset(pc_obj, OF_CLICK_THROUGH);
-    }
-
-    if ((stru_603D20.tgt & TGT_NON_PARTY_CRITTERS) != 0) {
-        node = party_members.head;
-        while (node != NULL) {
-            object_flags_unset(node->obj, OF_CLICK_THROUGH);
-            node = node->next;
-        }
-
-        if (tig_net_is_host()) {
-            node = mp_party_members.head;
-            while (node != NULL) {
-                object_flags_unset(node->obj, OF_CLICK_THROUGH);
-                node = node->next;
-            }
-        }
-    }
-
-    if ((stru_603D20.tgt & TGT_OBJ_NO_ST_CRITTER_DEAD) != 0) {
-        node = mp_party_members.head;
-        while (node != NULL) {
-            if (critter_is_dead(node->obj)) {
-                object_flags_unset(node->obj, OF_CLICK_THROUGH);
-            }
-            node = node->next;
         }
     }
 

@@ -1,0 +1,11 @@
+1
+00:00:00,000 --> 00:00:05,960
+Without a strong king, the dwarven clan splintered, and a bloody war followed.
+
+2
+00:00:06,760 --> 00:00:12,415
+In time, the conflict was resolved, but the dwarves were never the same again,
+
+3
+00:00:12,415 --> 00:00:15,980
+secluding themselves forever from the outside world.

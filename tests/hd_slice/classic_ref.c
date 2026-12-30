@@ -214,6 +214,13 @@ static void legacy_call(const char* from, SDL_Surface* src, SDL_Surface* dst, co
 }
 #define hd_target_legacy(src, dst, rect) legacy_call(__func__, src, dst, rect)
 #endif
+static bool classic_pick_exclude(int64_t obj, int64_t viewer)
+{
+    (void)obj;
+    CHECK(viewer == ACTOR);
+    return false;
+}
+
 #include "classic_steps.inc"
 #ifdef ARC_HD_SLICE
 #undef hd_target_legacy
@@ -296,7 +303,7 @@ int main(int argc, char** argv) {
     static const int points[][2]={{2,1},{2,2},{3,2},{5,0},{3,1}};
     for (int i=0;i<5;i++) {
         int64_t id=OBJ_HANDLE_NULL;
-        bool hit=sub_43D9F0(points[i][0]+(pick_fault && i==1),points[i][1],&id,0);
+        bool hit = object_pick_at(points[i][0] + (pick_fault && i == 1), points[i][1], &id, 0, classic_pick_exclude, ACTOR);
         CHECK(hit==(id!=OBJ_HANDLE_NULL)); printf("P %d %d\n",i,(int)id);
     }
     AnimRunInfo run={0}; run.params[0].obj=ACTOR; run.flags=0x10;

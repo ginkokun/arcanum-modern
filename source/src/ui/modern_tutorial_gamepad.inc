@@ -45,12 +45,12 @@ static const char* tutorial_pad_line(enum TutorialStep step,const char** voice)
                   "Select a weapon or armour in your pack. Use the top face button [Y] to equip it.");
     case TUTORIAL_TRANSFER:
         *voice="TUTORIAL_PAD_TRANSFER";
-        return tr("Fermez le sac [B]. Pointez sur le portrait du garde et ouvrez ses ordres [Y]. Choisissez l’échange [A] et donnez-lui un peu d’or.",
-                  "Close your pack [B]. Point at the guard’s portrait and open his orders [Y]. Choose trade [A] and give him some gold.");
+        return tr("Sélectionnez les pièces d’or et ouvrez leur menu avec le bouton de gauche [X]. Sous « Envoyer à », choisissez le garde [A]. Réglez la quantité et validez [A].",
+                  "Highlight the gold coins and open the item menu with the left face button [X]. Under Send to, select the guard [A]. Set the amount and confirm [A].");
     case TUTORIAL_HOTBAR:
         *voice="TUTORIAL_PAD_HOTBAR";
-        return tr("Revenez à votre inventaire. Sélectionnez la potion, ouvrez les raccourcis [X] et validez la première case [A].",
-                  "Return to your inventory. Highlight the potion, open the quick slots [X] and confirm the first slot [A].");
+        return tr("Sélectionnez la potion et ouvrez son menu [X]. Choisissez Affecter un raccourci [A], puis validez la première case [A].",
+                  "Highlight the potion and open its menu [X]. Choose Assign quick slot [A], then confirm the first slot [A].");
     case TUTORIAL_BANK:
         *voice="TUTORIAL_PAD_BANK";
         return tr("Fermez le sac [B]. Maintenez [LB] puis appuyez sur [LT] pour voir la deuxième série de raccourcis.",

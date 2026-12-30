@@ -104,6 +104,16 @@ int main(void)
     dead[ANNA] = fleeing[BORIS] = false;
     open(HERO); refuse = ANNA; inventory_switch_member(true, true); assert(opened == HERO && !selected); refuse = 0;
 
+    /* Straight to one person, with the same limits, then control returns. */
+    open(HERO); inventory_show_party_member(CARL); assert(opened == CARL && selected == CARL && party_page == 1);
+    inventory_show_party_member(HERO); assert(opened == HERO && !selected);
+    inventory_show_party_member(BORIS); opens = 0; inventory_show_party_member(BORIS); assert(!opens);
+    shut(); assert(!selected);
+    open(HERO); fleeing[ANNA] = true; inventory_show_party_member(ANNA); assert(opened == HERO); fleeing[ANNA] = false;
+    inventory_show_party_member(7); assert(opened == HERO);
+    held = 9; inventory_show_party_member(ANNA); held = 0; turns = true; inventory_show_party_member(ANNA); turns = false;
+    mode = INTGAME_MODE_QUANTITY; inventory_show_party_member(ANNA); mode = INTGAME_MODE_INVEN; assert(opened == HERO);
+
     held = 9; blocked(); held = 0;
     turns = true; blocked(); turns = false;
     realtime = true; blocked(); realtime = false;

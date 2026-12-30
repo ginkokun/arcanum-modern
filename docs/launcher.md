@@ -272,6 +272,38 @@ This mode uses plain file downloads and works independently of the forge API.
   response after publication and purge any stale cached copy. Keep the old
   release available until existing users have received a CDN-aware launcher.
 
+### Keeping older launchers updatable
+
+Use the default source for normal releases. If a future package needs a newer
+updater, publish a bridge release that the old launcher can install first.
+Keep the top-level format-1 source pointing to that bridge. The optional
+`routes` array can then point newer launchers to a different feed.
+
+```json
+{
+  "format": 1,
+  "repository": "https://github.com/example/project",
+  "updates": "https://files.example.org/bridge",
+  "routes": [
+    {
+      "minimum": "3.0.0",
+      "source": {
+        "format": 1,
+        "repository": "https://github.com/example/project"
+      }
+    }
+  ]
+}
+```
+
+In this example, the bridge directory serves the verified 3.0.0 packages,
+index and checksums. Launchers without routing support use the top level.
+A routing-aware launcher selects the highest minimum it meets using its own
+build version. Each route supplies a complete source with its own defaults.
+Keep minimum versions unique. All sources use the same HTTPS and integrity
+checks. A successful update restarts the launcher, and the next regular
+launch checks the new feed. Test both steps before changing the public file.
+
 Run `cargo test --locked -p renaissance-launcher live_update_source -- --ignored --nocapture`
 to check the public configuration, download the latest runtime for the current
 platform and verify its manifest in a temporary directory without installing it.

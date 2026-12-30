@@ -95,6 +95,9 @@ foreach(name IN ITEMS
     blackroot_guards combat_overlap controller_icons dialogue_keys inventory_equipment
     focus_glow frame_sides
     inventory_members map_exits map_places portrait_target sheet_members sheet_shoulders view_slide
+    charged_ring combat_occupancy credits_panel empty_directory gamepad_item_menu
+    injury_log inventory_give inventory_item_fit inventory_item_menu inventory_party_row
+    inventory_refusal_cleared option_tabs subtitles
 )
     python_test(standalone "tests/test_${name}.py")
 endforeach()

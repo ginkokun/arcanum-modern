@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise bulk transfers through the native inventory transaction adapter."""
 from pathlib import Path
-import os, subprocess, tempfile
+import os, shlex, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
 source=(root/'source/src/ui/modern_inventory_transfer.inc').read_text()
 code=r'''
@@ -15,7 +15,7 @@ enum {INVEN_UI_MODE_LOOT,INVEN_UI_MODE_BARTER,INVEN_UI_MODE_STEAL};
 enum {OBJ_F_FLAGS,OBJ_F_ITEM_FLAGS};
 #define OF_OFF 1
 #define OIF_NO_DISPLAY 2
-#define ITEM_CANNOT_OK 0
+enum {ITEM_CANNOT_OK,ITEM_CANNOT_TOO_HEAVY,ITEM_CANNOT_NO_ROOM,ITEM_CANNOT_PICKUP_TECH_ITEMS=15,ITEM_CANNOT_WIELD_TECH_ITEMS=19};
 #define IS_WEAR_INV_LOC(x) ((x)>=1000 && (x)<2000)
 static bool inven_ui_created=true,network,ready=true,combat,close_after,mutate_next;
 static int inven_ui_mode=INVEN_UI_MODE_LOOT,dword_6810FC,dword_681440=500;
@@ -39,13 +39,17 @@ static int item_check_remove(int64_t item){return blocked[item];}
 static int item_check_insert(int64_t item,int64_t to,int* loc){assert(to==1 || to==2);*loc=0;return no_room[item];}
 static void sub_5788C0(int64_t item,int64_t to,int loc,int mode){assert(qword_681450==owners[item] && dword_681440==0 && loc==0 && mode==0x21);owners[item]=to;calls++;if(close_after)inven_ui_created=false;if(mutate_next)owners[item+1]=0;}
 static void item_inventory_slots_get(int64_t owner,int* slots){assert(owner==1 || owner==2);*slots=1;}
+static int told,told_reason;static int64_t told_item,told_to;
+__attribute__((unused)) static void inven_ui_refused(int64_t item,int64_t to,int reason){assert(obj_handle_is_valid(item) && reason && refreshes && inven_ui_created);told++;told_item=item;told_to=to;told_reason=reason;}
 static void redraw_inven(bool full){(void)full;refreshes++;}
 ''' + source + r'''
 int main(void){
  owners[3]=owners[4]=owners[5]=owners[6]=owners[7]=owners[8]=owners[9]=2;
  locations[4]=1000;itemflags[5]=OIF_NO_DISPLAY;flags[6]=OF_OFF;blocked[7]=1;no_room[8]=1;
  modern_inventory_transfer_all(true);assert(calls==2 && owners[3]==1 && owners[9]==1 && owners[4]==2 && owners[7]==2 && owners[8]==2);
- modern_inventory_transfer_all(false);assert(calls==4 && owners[3]==2 && owners[9]==2);
+ /* Once, for the item without room, not for worn, hidden or fixed ones. */
+ assert(told==1 && told_item==8 && told_to==1 && told_reason==ITEM_CANNOT_TOO_HEAVY);
+ modern_inventory_transfer_all(false);assert(calls==4 && owners[3]==2 && owners[9]==2 && told==1);
  assert(freed==2 && refreshes==2);
  inven_ui_mode=INVEN_UI_MODE_STEAL;modern_inventory_transfer_all(true);assert(calls==4);
  inven_ui_mode=INVEN_UI_MODE_BARTER;modern_inventory_transfer_all(true);assert(calls==4);
@@ -58,10 +62,25 @@ int main(void){
  close_after=true;modern_inventory_transfer_all(false);assert(calls==7 && freed==4);
  inven_ui_created=true;close_after=false;mutate_next=true;owners[3]=owners[4]=2;locations[4]=0;
  modern_inventory_transfer_all(true);assert(calls==8 && owners[4]==0 && freed==5);
- puts("PASS: both directions, full-stack dispatch, worn/hidden/locked items, capacity, merchants, stealing, busy state and script mutation");
+ /* Nothing left behind, or nothing but what stays on purpose: silence. */
+ memset(owners,0,sizeof(owners));memset(locations,0,sizeof(locations));memset(flags,0,sizeof(flags));
+ memset(itemflags,0,sizeof(itemflags));memset(blocked,0,sizeof(blocked));memset(no_room,0,sizeof(no_room));
+ mutate_next=false;freed=refreshes=told=0;
+ owners[3]=owners[4]=owners[5]=1;locations[4]=1000;blocked[5]=no_room[4]=no_room[5]=1;
+ modern_inventory_transfer_all(false);assert(!told && owners[3]==2);
+ /* To the companion: the commonest of several reasons, or the first of a tie. */
+ for(int i=3;i<8;i++){owners[i]=1;locations[i]=blocked[i]=0;}
+ no_room[3]=ITEM_CANNOT_PICKUP_TECH_ITEMS;no_room[4]=no_room[5]=ITEM_CANNOT_TOO_HEAVY;no_room[6]=ITEM_CANNOT_WIELD_TECH_ITEMS;
+ modern_inventory_transfer_all(false);
+ assert(told==1 && told_reason==ITEM_CANNOT_TOO_HEAVY && told_item==4 && told_to==2 && owners[7]==2 && owners[3]==1);
+ no_room[4]=0;modern_inventory_transfer_all(false);
+ assert(told==2 && told_reason==ITEM_CANNOT_PICKUP_TECH_ITEMS && told_item==3 && owners[4]==2);
+ /* A script that closes the inventory leaves nobody to answer. */
+ owners[4]=1;close_after=true;modern_inventory_transfer_all(false);assert(told==2);
+ puts("PASS: one reason for what stays behind, both directions, full-stack dispatch, worn/hidden/locked items, capacity, merchants, stealing, busy state and script mutation");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-bulk-') as d:
  p=Path(d);(p/'test.c').write_text(code)
- subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Werror',str(p/'test.c'),'-o',str(p/'test')],check=True)
+ subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Werror',str(p/'test.c'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)

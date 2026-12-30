@@ -91,6 +91,35 @@ with tempfile.TemporaryDirectory(prefix='renaissance-ui-test-') as directory:
         ], output
     print('PASS: website and Discord clicks, keyboard activation, held keys and tab order on all tabs')
 
+    def status_frame(status, mode=0, notes='Notes', styles=''):
+        state.write_text(f'100 false true true 0 {mode} 1 0 0{styles}\nReady\nVersion 2.7.3\nNews\nPlay\nAutomatic\n{notes}\nEmail',
+                         encoding='utf-8', newline='\n')
+        picker_state.write_text(f'1 0\nGame language: English\n{status}\nCancel', encoding='utf-8', newline='\n')
+        return subprocess.check_output(
+            [str(args.renderer.resolve()), str(state), str(args.background.resolve()),
+             str(args.font.resolve()), '--check-render'],
+            env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'),
+        )
+
+    # The end of a long error is on screen on the News and Manage languages tabs.
+    error = 'Language change failed: https://example.org/' + 'language-pack/' * 12
+    for mode in (0, 2):
+        assert status_frame(error + 'first', mode) != status_frame(error + 'other', mode), mode
+        assert status_frame(error, mode, 'Notes') != status_frame(error, mode, 'Other'), mode
+    # Notes keep their styles below the error, and a short status leaves them alone.
+    assert status_frame(error, styles='|md1:0,5,1;') != status_frame(error)
+    assert status_frame('Language selected', styles='|md1:0,5,1;') != status_frame('Language selected')
+    # Beyond the visible rows the text scrolls; an overlong status is cut, not dropped.
+    assert status_frame('Ошибка ' * 2000) != status_frame('')
+    assert status_frame(error, 1) == status_frame(error + 'other', 1)
+    status_frame('Downloading', notes='Line\n' * 40)
+    subprocess.run(
+        [str(args.renderer.resolve()), str(state), str(args.background.resolve()),
+         str(args.font.resolve()), '--check-status'],
+        env=dict(os.environ, SDL_VIDEO_DRIVER='dummy', SDL_RENDER_DRIVER='software'), check=True,
+    )
+    print('PASS: long language errors are readable in full, short ones and feedback are unchanged')
+
     def language_caption_frame(label):
         state.write_text('100 false true true 0 0 0 0 0\nReady\nVersion 2.6.2\nNews\nPlay\nAutomatic\nNotes',
                          encoding='utf-8', newline='\n')

@@ -75,11 +75,15 @@ def check_settings_sync(tmp):
     ini = tmp / 'modern-ui/settings.ini'
     ini.parent.mkdir(exist_ok=True)
     ui = (ROOT / 'source/src/ui/modern_ui.c').read_text()
+    # Upstream subtitles remain exclusive to the Audio tab (action 449).
+    audio = re.search(r'^    case 449:.*?^        break;', ui, re.M | re.S)
+    assert audio, 'Audio subtitle dispatch case must exist'
+    menu = 'static void menu_dispatch(int type, int action) { switch (action) {\n' + audio.group() + '\n} }\n'
     tick = re.search(r'^    if\(graphics_key .*?^    graphics_key=false;', ui, re.M | re.S).group()
     switch = '\n'.join(definition('ui/modern_ui.c', f) for f in (
         'read_hd_ini_line', 'apply_world_graphics', 'load_settings', 'save_settings', 'switch_improved_graphics',
         'menu_media_action', 'handle_graphics_key_event'))
-    (tmp / 'settings_sync.inc').write_text('static bool graphics_key;\n' + legacy_setting_source(ROOT / 'source/src/ui') + switch + '\n'
+    (tmp / 'settings_sync.inc').write_text('static bool graphics_key;\n' + legacy_setting_source(ROOT / 'source/src/ui') + switch + '\n' + menu
         + 'static void key_tick(void) {\n' + tick + '\n}\n')
     env = {k: v for k, v in os.environ.items() if k != 'ARCANUM_GAME_ENCODING'}
 
@@ -119,7 +123,14 @@ def check_settings_sync(tmp):
         assert run(flow).split()[6] == '0', flow
         assert run(flow + '-master-off').split()[6] == '1', flow
 
-    print('PASS: the HD world follows Improved graphics from the menu and the shortcut, whatever an earlier version stored')
+    # Audio changes only the dedicated subtitle key, never the Graphics INI or HD state.
+    for step, expected in (('audio-subtitles', '1'), ('audio-subtitles-master-off', '0'),
+                           ('audio-wrong-window', '1'), ('audio-wrong-tab', '1')):
+        before = ini.read_bytes()
+        assert run(step).split()[6] == expected, step
+        assert ini.read_bytes() == before, step
+
+    print('PASS: the HD world follows Improved graphics from the menu and the shortcut, whatever an earlier version stored; Audio subtitles are independent')
 
 
 

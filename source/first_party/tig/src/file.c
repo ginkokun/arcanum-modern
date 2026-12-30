@@ -208,8 +208,13 @@ bool tig_file_is_empty_directory_native(const char* path)
 
     tig_file_list_create_native(&list, pattern);
 
-    // Only contains trivia (`.` and `..`).
-    is_empty = list.count <= 2;
+    // Not every system lists `.` and `..`, so one or two entries can be real.
+    is_empty = true;
+    for (unsigned int index = 0; index < list.count; index++) {
+        if (strcmp(list.entries[index].path, ".") != 0 && strcmp(list.entries[index].path, "..") != 0) {
+            is_empty = false;
+        }
+    }
 
     tig_file_list_destroy(&list);
 

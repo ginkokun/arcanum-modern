@@ -68,6 +68,16 @@ class TutorialContentTests(unittest.TestCase):
         self.assertIn('[TUTORIAL_PAD_POSITION]\nPress L3 to switch to the guard', script)
         self.assertIn('[TUTORIAL_PAD_RETURN]\nPress L3 to switch back to your hero.', script)
         keyboard = (ROOT / 'tutorial/doublage/tutoriel-en.txt').read_text(encoding='utf-8-sig')
+        transfer = keyboard.split('[TUTORIAL_TRANSFER]\n')[1].splitlines()[0]
+        pad_transfer = script.split('[TUTORIAL_PAD_TRANSFER]\n')[1].splitlines()[0]
+        self.assertIn('right-click', transfer)
+        self.assertIn('left face button', pad_transfer)
+        for prompt in (transfer, pad_transfer):
+            self.assertIn('Send to', prompt)
+            self.assertIn('guard', prompt)
+            self.assertIn('amount', prompt)
+            self.assertNotIn('trade', prompt)
+        self.assertIn('[TUTORIAL_PAD_HOTBAR]\nHighlight the potion', script)
         self.assertIn('[TUTORIAL_RETURN]\nClick your hero’s portrait at the top left', keyboard)
         self.assertIn('[TUTORIAL_RETURN_PANEL]\nClose the panel', keyboard)
         self.assertIn('Press Start and open Options. Under Graphics, set Camera mode', script)

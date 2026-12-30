@@ -28,6 +28,30 @@ typedef enum { GAME_TEXT_CP1252,
     GAME_TEXT_UTF8 } GameTextEncoding;
 static ProgressionRules config;
 static bool hd;
+/* The actual Audio option uses the settings service; observe only this key,
+ * and distinguish its save from the Graphics INI persistence. */
+#define MODERN_SUBTITLES_KEY "modern subtitles"
+typedef struct SubtitleSettings {
+    int enabled;
+    unsigned saves;
+} SubtitleSettings;
+static SubtitleSettings settings = { 1, 0 };
+static int settings_get_value(SubtitleSettings* state, const char* key)
+{
+    assert(state == &settings && !strcmp(key, MODERN_SUBTITLES_KEY));
+    return state->enabled;
+}
+static void settings_set_value(SubtitleSettings* state, const char* key, int value)
+{
+    assert(state == &settings && !strcmp(key, MODERN_SUBTITLES_KEY));
+    assert(value == 0 || value == 1);
+    state->enabled = value;
+}
+static void settings_save(SubtitleSettings* state)
+{
+    assert(state == &settings);
+    ++state->saves;
+}
 
 static int parse_game_encoding(const char* encoding)
 {
@@ -108,6 +132,19 @@ int main(int argc, char** argv)
         safe = strcmp(flow, "menu-blocked") != 0;
         options_tab = strcmp(flow, "menu-wrong-tab") == 0 ? 0 : -1;
         menu_media_action(MM_WINDOW_OPTIONS, VISUAL_MASTER_ACTION);
+        assert(settings.enabled == 1 && settings.saves == 0);
+    } else if (strncmp(flow, "audio", 5) == 0) {
+        bool before = hd;
+        options_tab = strcmp(flow, "audio-wrong-tab") == 0 ? -1 : 1;
+        bool correct = strcmp(flow, "audio-subtitles") == 0 || strcmp(flow, "audio-subtitles-master-off") == 0;
+        int window = strcmp(flow, "audio-wrong-window") == 0 ? 0 : MM_WINDOW_OPTIONS;
+        menu_dispatch(window, 449);
+        assert(hd == before);
+        assert(settings.enabled == !correct && settings.saves == (unsigned)correct);
+        if (correct) {
+            menu_dispatch(MM_WINDOW_OPTIONS, 449);
+            assert(hd == before && settings.enabled == 1 && settings.saves == 2);
+        }
     } else if (strncmp(flow, "key", 3) == 0) {
         panel = strcmp(flow, "key-panel") == 0;
         dialog = strcmp(flow, "key-dialog") == 0;

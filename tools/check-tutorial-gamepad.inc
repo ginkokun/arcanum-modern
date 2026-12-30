@@ -12,6 +12,17 @@ static void check_pad_focus_pack_item(int64_t item)
     assert(false);
 }
 
+static void check_tutorial_item_click(SDL_FRect rect,Uint8 button)
+{
+    int w,h;SDL_GetWindowSize(window,&w,&h);
+    SDL_Event event={0};event.type=SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.button=button;event.button.down=true;
+    event.button.x=(rect.x+rect.w/2)*w/canvas_w;event.button.y=(rect.y+rect.h/2)*h/canvas_h;
+    assert(handle_event(&event));modern_ui_tick();SDL_Delay(150);
+    event.type=SDL_EVENT_MOUSE_BUTTON_UP;event.button.down=false;
+    assert(handle_event(&event));modern_ui_tick();
+}
+
 static void check_tutorial_gamepad(void)
 {
     assert(tutorial_pack_loaded);
@@ -94,6 +105,10 @@ static void check_tutorial_gamepad(void)
     assert(item_wield_set(dagger,ITEM_INV_LOC_WEAPON));
     assert(object_create(sub_4685A0(BP_BALANCED_SWORD),loc,&sword) && item_transfer(sword,pc));
     assert(object_create(sub_4685A0(BP_BOOTS),loc,&boots) && item_transfer(boots,pc));
+    int64_t coins=item_gold_create(20,loc);
+    assert(coins && item_transfer(coins,pc));
+    int64_t potion;
+    assert(object_create(sub_4685A0(BP_GREATER_HEALING),loc,&potion) && item_transfer(potion,pc));
     check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);check_pad_frame("tutorial-pad-inventory");
     assert(tutorial_voice_id && !strcmp(tutorial_voice_id,"TUTORIAL_PAD_SEARCH"));
     assert(native_panel()==2 && tutorial_step==TUTORIAL_SEARCH);
@@ -127,7 +142,7 @@ static void check_tutorial_gamepad(void)
     check_pad_tap(SDL_GAMEPAD_BUTTON_NORTH);
     assert(item_wield_get(pc,ITEM_INV_LOC_WEAPON)==dagger && !inven_ui_drag_item_obj_get());
     check_pad_focus_pack_item(sword);
-    inventory_filter=0;check_pad_frame(NULL);
+    assert(inventory_filter==0);check_pad_frame(NULL);
     check_pad_focus_pack_item(boots);
     SDL_FRect cell=pad_focus_nodes[pad_focus_index].rect;
     pad_cursor_mode=true;mouse_x=cell.x+cell.w/2;mouse_y=cell.y+cell.h/2;
@@ -144,8 +159,63 @@ static void check_tutorial_gamepad(void)
     check_pad_tap(SDL_GAMEPAD_BUTTON_NORTH);
     assert(!item_wield_get(pc,ITEM_INV_LOC_BOOTS));
     check_pad_focus_pack_item(boots);
+    int before=item_gold_get(guide);
+    assert(tutorial_step==TUTORIAL_TRANSFER && !*inventory_query);
+    for(int attempt=0;attempt<2;attempt++){
+        check_pad_focus_pack_item(coins);
+        check_pad_frame("tutorial-pad-coins");
+        assert(tutorial_voice_id && !strcmp(tutorial_voice_id,"TUTORIAL_PAD_TRANSFER"));
+        assert(tutorial_voice!=TIG_SOUND_HANDLE_INVALID && tig_sound_is_active(tutorial_voice));
+        check_pad_tap(SDL_GAMEPAD_BUTTON_WEST);
+        assert(item_menu_valid() && item_menu.item==coins && item_menu_layout().members[0]==guide);
+        for(int i=0;i<2 && item_menu.focus!=0;i++)check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+        assert(item_menu.focus==0);
+        check_pad_frame("tutorial-pad-send");
+        check_pad_tap(modern_pad_confirm(&gamepad));
+        assert(intgame_mode_get()==INTGAME_MODE_QUANTITY);
+        check_pad_focus_action(761);check_pad_tap(modern_pad_confirm(&gamepad));
+        check_pad_frame("tutorial-pad-amount");
+        int amount,max;modern_quantity_state(&amount,&max);
+        assert(amount==1 && max==20);
+        check_pad_focus_action(attempt?763:764);check_pad_tap(modern_pad_confirm(&gamepad));
+        check_pad_frame(NULL);
+        assert(item_gold_get(guide)==before+attempt && item_gold_get(pc)==20-attempt);
+        assert(tutorial_step==(attempt?TUTORIAL_HOTBAR:TUTORIAL_TRANSFER));
+    }
+    check_pad_frame("tutorial-pad-potion");
+    assert(tutorial_voice_id && !strcmp(tutorial_voice_id,"TUTORIAL_PAD_HOTBAR"));
+    assert(tutorial_voice!=TIG_SOUND_HANDLE_INVALID && tig_sound_is_active(tutorial_voice));
+    tutorial_gamepad=false;
+    script_local_counter_set(guide,SAP_DIALOG,0,TUTORIAL_TRANSFER);
+    check_pad_frame(NULL);check_pad_frame("tutorial-keyboard-coins");
+    assert(tutorial_voice_id && !strcmp(tutorial_voice_id,"TUTORIAL_TRANSFER"));
+    assert(tutorial_voice!=TIG_SOUND_HANDLE_INVALID && tig_sound_is_active(tutorial_voice));
+    check_pad_focus_pack_item(coins);
+    check_tutorial_item_click(pad_focus_nodes[pad_focus_index].rect,SDL_BUTTON_RIGHT);
+    check_pad_frame("tutorial-keyboard-send");
+    assert(item_menu_valid() && !item_menu.pad && item_menu.item==coins);
+    ItemMenuLayout menu=item_menu_layout();
+    assert(menu.members[0]==guide);
+    for(int i=0;i<menu.row_count;i++)if(menu.rows[i].choice==0){
+        check_tutorial_item_click(menu.rows[i].rect,SDL_BUTTON_LEFT);
+        break;
+    }
+    check_pad_frame(NULL);assert(intgame_mode_get()==INTGAME_MODE_QUANTITY);
+    click_action(761);click_action(763);check_pad_frame(NULL);check_pad_frame(NULL);
+    assert(item_gold_get(guide)==before+2 && item_gold_get(pc)==18 && tutorial_step==TUTORIAL_HOTBAR);
+    assert(tutorial_next_rect.y+tutorial_next_rect.h<binding_dock.y);
+    tutorial_gamepad=true;
+    check_pad_frame(NULL);check_pad_focus_pack_item(potion);
+    check_pad_tap(SDL_GAMEPAD_BUTTON_WEST);
+    assert(item_menu_valid() && item_menu.assign);
+    if(item_menu.focus!=ITEM_MENU_ASSIGN)check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    assert(item_menu.focus==ITEM_MENU_ASSIGN);
+    check_pad_frame("tutorial-pad-assign");
+    check_pad_tap(modern_pad_confirm(&gamepad));
+    assert(pad_binding.item==potion && pad_binding_slot==0);
+    check_pad_tap(modern_pad_confirm(&gamepad));check_pad_frame(NULL);
+    assert(modern_hotkey_get(0)->item_obj.obj==potion && tutorial_step==TUTORIAL_BANK);
     check_pad_tap(SDL_GAMEPAD_BUTTON_EAST);check_pad_frame(NULL);
-    script_local_counter_set(guide,SAP_DIALOG,0,TUTORIAL_BANK);
     check_pad_frame(NULL);
     check_pad_press(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
     assert(pad_radial && !pad_menu_radial);

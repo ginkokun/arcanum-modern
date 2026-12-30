@@ -566,13 +566,23 @@ static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect cont
     }
 }
 
+/* Centre the visible glyphs and keep the round number on the same line. */
+static void draw_tactical_round(SDL_FRect frame,const char* label)
+{
+    fill(frame,(SDL_Color){18,12,8,255});
+    outline(frame,MUTED);
+    SDL_FRect ink=button_text_bounds(0,label);
+    if(ink.w<=0 || ink.h<=0)return;
+    float scale=fminf(1,fminf((frame.w-6)/ink.w,(frame.h-6)/ink.h));
+    text_draw_scaled(0,label,frame.x+(frame.w-ink.w*scale)/2-ink.x*scale,
+        frame.y+(frame.h-ink.h*scale)/2-ink.y*scale,(SDL_Color){247,230,194,255},scale);
+}
+
 static void draw_tactical_hud(void)
 {
     float tx=(canvas_w-930)/2;hud_frame((SDL_FRect){tx,10,930,66},false);
     char round[40];snprintf(round,sizeof(round),"%s %d",tactical_text(TC_ROUND),combat_turn_based_turn_get());
-    fill((SDL_FRect){tx+29,18,77,22},(SDL_Color){18,12,8,255});
-    outline((SDL_FRect){tx+29,18,77,22},MUTED);
-    text_compact(round,tx+32,19,71,true,(SDL_Color){247,230,194,255});
+    draw_tactical_round((SDL_FRect){tx+29,18,77,22},round);
     button((SDL_FRect){tx+31,43,31,25},1101,"<",-1,false,tactical_page>0);
     button((SDL_FRect){tx+71,43,31,25},1102,">",-1,false,(tactical_page+1)*10<tactical_count);
     int64_t target=modern_portrait_target();

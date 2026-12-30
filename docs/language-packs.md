@@ -2,11 +2,11 @@
 
 A language pack lives in its own public GitHub repository. New launchers read the curated [v2 catalogue](../tools/launcher/language-packs-2.json); already shipped v1-only launchers keep reading [the original catalogue](../tools/launcher/language-packs.json). Each entry pins the repository, version, compatible installations and SHA-256 of a ZIP. Translators can ship corrections without rebuilding the game.
 
-The [Spanish repository](https://github.com/adraenor/arcanum-renaissance-spanish-pack) shows a combined pack. The [German sample](../tools/language-packs/sample) translates three labels and contains no game data.
+The [Spanish repository](https://github.com/adraenor/arcanum-renaissance-spanish-pack) shows a combined pack. The [German sample](../tools/language-packs/sample) uses the separate locale `de-demo` so you can import it alongside the [German pack](https://github.com/adraenor/arcanum-renaissance-german-pack). It translates three labels and contains no game data.
 
 ## 1. Create your repository
 
-Install Git, GitHub CLI and Python 3.10 or later. Sign in with `gh auth login`. The examples below use Bash, a checkout named `arcanum-modern` and the example locale `de`. Substitute your GitHub login and locale. Set your Git author email to your GitHub noreply address if you want to keep it private.
+Install Git, GitHub CLI and Python 3.10 or later. Sign in with `gh auth login`. The examples below use Bash, a checkout named `arcanum-modern` and the example locale `de-demo`. Substitute your GitHub login and locale. Set your Git author email to your GitHub noreply address if you want to keep it private.
 
 From the Renaissance checkout, run
 
@@ -48,25 +48,26 @@ Use any combination of the following files. Remove the sample labels if you only
 - **Global resources** — `pack/global/mes/` and `pack/global/dlg/` override matching paths after the UAP and hotfix overlays. The tutorial uses `global/tutorial/pack/48874_guide.dlg` and `global/tutorial/pack/journal.mes`. Housing descriptions use `global/house/pack.mes`.
 - **Campaign resources** — `pack/module/` mirrors campaign paths such as `module/dlg/48301_estate_agent.dlg`. These files take priority over the Arcanum campaign overlays. They are unmounted when leaving Arcanum, including on a failed mount. Missing files fall through to the underlying resources. A replacement MES or DLG file must contain all necessary entries because files are replaced as a whole.
 - **Campaign voices** — the [French pack](https://github.com/adraenor/arcanum-renaissance-french-pack) uses `module/sound/speech/01324/v1_m.mp3` and similar paths. Set `minimum` to at least `2.6.1` and `modules` to `["Arcanum"]`. Use five-digit dialogue folders or `slide`, and filenames like `v1_m.mp3` or `v1_f.mp3`. The slide folder also accepts `10second.mp3` and `deathsound.mp3`.
+- **Subtitles** — SubRip files beside the media they caption: `module/movies/01138.srt` for a cinematic and `module/sound/speech/slide/v13_m.srt` for an ending-slide narration. Use `NAME.1.srt` for a movie's second audio track, such as `module/movies/02112.1.srt`. Write UTF-8 in NFC, whatever `encoding` declares, and set `modules` to `["Arcanum"]`. A blank line separates cues; a cue has an optional counter, a `00:00:01,000 --> 00:00:04,500` line and one or more text lines. The game wraps long lines. When the pack lacks a file, the campaign's own `modules/Arcanum/movies/NAME.srt` or `.../sound/speech/slide/NAME.srt` is used, then the English file Renaissance ships in [game/modern-ui/subtitles/en](../game/modern-ui/subtitles/en). To translate, copy that folder's files into `pack/module/` under the same names, keep the timings and translate the text lines; adjust a time only where your line needs longer on screen. Omit a file to keep English for that media. Players turn subtitles off in **Options → Visual effects and messages**.
 - **Credits** — place original notices and source checksums in `pack/notices/` as TXT or RTF files.
 
 Allow up to 4,096 resources at 8 MiB each, 64 MiB total for text and metadata, 256 MiB for speech and 320 MiB for the ZIP.
 
 Write translated text in Unicode NFC (precomposed where possible). The builder checks interface values and the text fields of UTF-8 MES/DLG resources. If it reports a location, normalize only that field to NFC and rebuild. The builder does not rewrite files, normalize English keys or DLG controls, or apply this check to legacy-encoded campaign resources.
 
-Keep resource paths lowercase. Preserve dialogue conditions, result scripts, coordinates, numeric IDs and field counts. The engine reads the original stat and spell identifiers from the installed game. Test your resource encoding independently of the UTF-8 catalogue. An explicit `ARCANUM_GAME_ENCODING` overrides the pack's resource encoding. For UTF-8 packs in Spanish, French, Italian, Russian and Ukrainian the launcher also sets `ARCANUM_LEGACY_GAME_ENCODING` to the code page used before (`windows-1252` or `windows-1251`), so that names and notes in older saves stay readable. This needs no field in the pack or the catalogue, and a value already set in the environment is kept. The variable takes priority over `LegacyGameEncoding` in `settings.ini`.
+Keep resource paths lowercase. Preserve dialogue conditions, result scripts, coordinates, numeric IDs and field counts. The engine reads the original stat and spell identifiers from the installed game. Test your resource encoding independently of the UTF-8 catalogue. An explicit `ARCANUM_GAME_ENCODING` overrides the pack's resource encoding. For UTF-8 packs the launcher sets `ARCANUM_LEGACY_GAME_ENCODING` so names and notes in older saves stay readable. It uses `windows-1250` for Polish, `windows-1251` for Russian and Ukrainian, and `windows-1252` for German, Spanish, French and Italian. This needs no field in the pack or the catalogue, and a value already set in the environment is kept. The variable takes priority over `LegacyGameEncoding` in `settings.ini`.
 
 ## 4. Build and test
 
 ```sh
 python3 build.py
-python3 -m zipfile -t dist/arcanum-de-1.0.0.zip
+python3 -m zipfile -t dist/arcanum-de-demo-1.0.0.zip
 ```
 
 The build produces the ZIP and `dist/SHA256SUMS.txt`. Do not add a wrapper directory. To check a candidate with the launcher's own validation code, use Rust 1.85 or newer.
 
 ```sh
-export RENAISSANCE_PACK_CANDIDATE="$PWD/dist/arcanum-de-1.0.0.zip"
+export RENAISSANCE_PACK_CANDIDATE="$PWD/dist/arcanum-de-demo-1.0.0.zip"
 (cd ../arcanum-modern/tools/launcher && cargo test --locked pack_candidate -- --nocapture)
 ```
 
@@ -82,7 +83,7 @@ opens the existing ZIP import, update and removal tools. Use the pointer or keyb
 Escape closes the list). A controller configured by the platform to send those inputs uses
 the same navigation; the launcher does not add native controller bindings.
 
-The launcher remembers each installation's choice. For development, `ARCANUM_UI_LANGUAGE=de` explicitly selects the directory `modern-ui/language-packs/de/`. Unset it before testing the launcher's selection. The **Original edition** entry disables optional and legacy overlays without removing files. When a previous Spanish overlay is on disk and no managed Spanish pack is installed, **Spanish (existing installation)** activates the existing files offline; the managed **Español** download is separate.
+The launcher remembers each installation's choice. For development, `ARCANUM_UI_LANGUAGE=de-demo` explicitly selects the directory `modern-ui/language-packs/de-demo/`. Unset it before testing the launcher's selection. The **Original edition** entry disables optional and legacy overlays without removing files. When a previous Spanish overlay is on disk and no managed Spanish pack is installed, **Spanish (existing installation)** activates the existing files offline; the managed **Español** download is separate.
 
 ## 5. Publish the exact ZIP you tested
 
@@ -94,7 +95,7 @@ git push -u origin main
 git tag -a v1.0.0 -m "German language pack 1.0.0"
 git push origin v1.0.0
 gh release create v1.0.0 --verify-tag --title "German 1.0.0" --generate-notes \
-  dist/arcanum-de-1.0.0.zip dist/SHA256SUMS.txt
+  dist/arcanum-de-demo-1.0.0.zip dist/SHA256SUMS.txt
 ```
 
 Download the public asset and check it against the published SHA-256. Use the actual release ZIP. GitHub's automatic source archives have a different layout.
@@ -114,7 +115,7 @@ For a new-launcher release, edit `tools/launcher/language-packs-2.json`. Increme
 ```json
 {
   "repo": "YOUR-LOGIN/arcanum-renaissance-german-pack",
-  "asset": "arcanum-de-1.0.0.zip",
+  "asset": "arcanum-de-demo-1.0.0.zip",
   "sha256": "REPLACE_WITH_THE_64_LOWERCASE_HEX_DIGITS_FROM_SHA256SUMS"
 }
 ```

@@ -29,6 +29,7 @@ typedef struct {int num;const char* str;} MesFileEntry;
 typedef struct {unsigned flags;int64_t attacker_obj,target_obj;} CombatContext;
 static int combat_mes_file=1, events,loads,unloads;
 static bool active=true;
+static int expected_penalty;
 static char output[2048],tactical_lines[TACTICAL_LOG_CAPACITY][4096];
 static int tactical_line_head,tactical_line_count,tactical_log_scroll;
 static bool combat_turn_based_is_active(void){return active;}
@@ -44,6 +45,7 @@ static void modern_combat_event(int64_t actor,int64_t target,const char* raw){as
 static void SDL_strlcpy(char* dst,const char* src,size_t size){snprintf(dst,size,"%s",src);}
 static void combat_diagnostic_event(const char* event,const CombatContext* combat,const char* detail,const void* a,const void* t){
  assert(!strcmp(event,"attack")&&combat&&strstr(detail,"chance="));assert(!a&&!t);
+ assert(strstr(detail,expected_penalty ? "aptitude_penalty=100" : "aptitude_penalty=0"));
 }
 '''
 code += function('game/combat.c', 'combat_report_attack')
@@ -53,25 +55,27 @@ code += function('ui/modern_combat.inc', 'tactical_log_move')
 code += r'''
 int main(void){
     CombatContext attack={0,7,9};
-    combat_report_attack(&attack,35,72,10,0,0,false);
+    combat_report_attack(&attack,35,72,10,0,0,false,0);
     assert(strstr(output,"native failure")&&strstr(output,"35% (72 > 35)")&&strstr(output,"native armor 20 (-10)"));
     attack.flags=CF_HIT;
-    combat_report_attack(&attack,75,44,0,10,87,false);
+    combat_report_attack(&attack,75,44,0,10,87,false,0);
     assert(strstr(output,"native success")&&strstr(output,"75% (44 <= 75)")&&strstr(output,"87 > 10"));
     attack.flags=0;
-    combat_report_attack(&attack,75,44,0,60,12,true);
+    combat_report_attack(&attack,75,44,0,60,12,true,0);
     assert(strstr(output,"native dodge")&&strstr(output,"12 <= 60"));
     attack.flags=CF_HIT|CF_CRITICAL;
-    combat_report_attack(&attack,75,44,0,0,0,false);
+    combat_report_attack(&attack,75,44,0,0,0,false,0);
     assert(strstr(output,"native critical hit"));
     attack.flags=CF_CRITICAL;
-    combat_report_attack(&attack,0,0,0,0,0,false);
+    expected_penalty=100;
+    combat_report_attack(&attack,0,0,0,0,0,false,100);
+    expected_penalty=0;
     assert(!strcmp(output,"native critical miss"));
     attack.flags=0;
-    combat_report_attack(&attack,-100,99,0,0,0,false);
+    combat_report_attack(&attack,-100,99,0,0,0,false,0);
     assert(strstr(output,"0% (99 > -100)"));
     assert(loads==unloads&&events==6);
-    active=false;combat_report_attack(&attack,0,0,0,0,0,false);assert(events==6);
+    active=false;combat_report_attack(&attack,0,0,0,0,0,false,0);assert(events==6);
     for(int i=0;i<10000;i++){char line[40];snprintf(line,sizeof(line),"event %d",i);tactical_log_append(line);}
     assert(tactical_line_count==128&&tactical_line_head>=0&&tactical_line_head<128);
     assert(!strcmp(tactical_lines[tactical_line_head],"event 9872"));

@@ -11,6 +11,7 @@
 
 #include "ui/modern_media.h"
 #include "ui/modern_portrait_image.inc"
+#include "ui/modern_subtitles.h"
 
 enum { TIG_OK = 0,
     TIG_MAX_PATH = 260,
@@ -56,6 +57,12 @@ typedef struct WmapInfo {
 } WmapInfo;
 
 static SDL_Renderer* renderer;
+static unsigned subtitle_draws;
+void modern_subtitles_draw(ModernSubtitles* subtitles, SDL_Renderer* target)
+{
+    assert(!subtitles && target == renderer);
+    ++subtitle_draws;
+}
 static const char* module = "Arcanum";
 static int slide_ui_type;
 static void (*overlay)(SDL_Renderer*);
@@ -166,7 +173,9 @@ static bool slide_shown(void)
     assert(overlay);
     SDL_SetRenderDrawColor(renderer, 9, 9, 9, 255);
     SDL_RenderClear(renderer);
+    unsigned before_subtitles = subtitle_draws;
     overlay(renderer);
+    assert(subtitle_draws == before_subtitles + 1);
     /* 4:3 in a wide window: the picture in the middle, black beside it. */
     assert(pixel(WIDTH / 2, HEIGHT / 2) == 0x112233 && pixel(1, HEIGHT / 2) == 0);
     SDL_DestroyTexture(slide_ui_native_texture);

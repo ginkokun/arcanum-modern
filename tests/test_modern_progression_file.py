@@ -279,6 +279,7 @@ typedef struct { unsigned count; } TigFileList;
 
 static bool in_load, save_impl_ok, final_load_ok = true, autosave_running;
 static int check, stop_at, aborted, warnings, feedback, failed_feedback, pruned, renamed, fail_rename;
+static void item_repair_virgil_dexterity(void) { assert(in_load && check == 3 && !stop_at); }
 static bool background_rules_saved_objects_valid(void) { assert(check == 0); return ++check != stop_at; }
 static bool modern_world_updates_finish_load(void) { assert(check == 1); return ++check != stop_at; }
 static void modern_world_updates_abort_load(void) { aborted++; }

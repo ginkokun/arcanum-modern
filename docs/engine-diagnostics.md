@@ -104,3 +104,14 @@ reply is evaluated: reply line, the native counter, dead and total scripted
 guards, and whether the reply is offered. It holds at most 20 records per
 second, no names or positions, and rotates at 1 MiB. See
 [campaign compatibility](campaign-compatibility.md).
+
+## Subtitle diagnostics
+
+`ArcanumModern/subtitles.log` records each cinematic or ending slide that
+looks for subtitles: `loaded` with the media file name, audio track, `source`
+(`pack` for the selected language pack, `base` for the campaign's own file,
+`bundled` for the English set in `modern-ui/subtitles/en`), cue count and
+skipped malformed blocks; `missing` when no file exists; `unusable` when a file
+is too large, not UTF-8 or has no valid cue; and `font_unavailable`. It holds
+no subtitle text, at most 20 records per second, and rotates at 1 MiB.
+`tests/test_subtitles.py` checks the parser, lookup and records.

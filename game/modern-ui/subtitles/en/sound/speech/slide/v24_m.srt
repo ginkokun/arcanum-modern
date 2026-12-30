@@ -1,0 +1,15 @@
+1
+00:00:00,000 --> 00:00:05,300
+The death of King Loghaire Thunderstone was felt by all the dwarves of Arcanum,
+
+2
+00:00:05,300 --> 00:00:12,946
+and songs were sung of his bravery and courage, of how he came to the defense of his people and of his world.
+
+3
+00:00:12,946 --> 00:00:18,340
+His son Randver, following the example set by his father,
+
+4
+00:00:18,340 --> 00:00:24,440
+became a great king in his own time, and was revered as a wise and benevolent leader.

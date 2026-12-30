@@ -17,3 +17,5 @@ resources/tutorial/**/*.scr binary
 resources/tutorial/**/*.tmi binary
 resources/tutorial/**/*.bmp binary
 resources/tutorial/**/*.mp3 binary
+# Subtitles are UTF-8 SubRip; the subtitle test rejects carriage returns.
+*.srt text eol=lf

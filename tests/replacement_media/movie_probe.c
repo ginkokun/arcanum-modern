@@ -22,6 +22,8 @@
 #include <tig/bench_trace.h>
 #include <tig/tig.h>
 
+#include "../movie_test_subtitles.inc"
+
 static SDL_Renderer* renderer;
 static int (*native_player)(const char*, TigMovieFlags, int);
 static const char* mode;
@@ -608,6 +610,9 @@ int tig_movie_play(const char* path, TigMovieFlags flags, int track)
             assert(SDL_GetAtomicInt(&entered) && atomic_load(&movie_file_busy));
         if (strcmp(mode, "stock") == 0 || (sync_mode && strstr(mode, "_stock")))
             return native_player(path, flags, track);
+        ModernSubtitles* captions = modern_subtitles_take_movie();
+        assert(captions && captions->track == track);
+        modern_subtitles_close(captions);
         return TIG_OK;
     }
     assert(strcmp(path, "modern-ui/hd-movies/Logo.bik") == 0);

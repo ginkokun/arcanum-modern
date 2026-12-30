@@ -10593,6 +10593,28 @@ bool AGupdateAnimAnimReverse(AnimRunInfo* run_info)
     return true;
 }
 
+/* A route can outlive the occupancy check made by the pathfinder. Test
+ * the actual tile before committing a step, including Classic fast turns. */
+static bool anim_combat_step_occupied(int64_t actor, int64_t destination)
+{
+    if (!combat_turn_based_is_active()) return false;
+
+    ObjectList occupants;
+    int64_t blocker = OBJ_HANDLE_NULL;
+    object_list_location(destination, OBJ_TM_CRITTER, &occupants);
+    for (ObjectNode* node = occupants.head; node != NULL; node = node->next) {
+        if (node->obj != actor && !critter_is_dead(node->obj)) {
+            blocker = node->obj;
+            break;
+        }
+    }
+    object_list_destroy(&occupants);
+    if (blocker == OBJ_HANDLE_NULL) return false;
+
+    combat_log_engagement(actor, blocker, "step_occupied");
+    return true;
+}
+
 // 0x42E9B0
 bool sub_42E9B0(AnimRunInfo* run_info)
 {
@@ -10656,23 +10678,21 @@ bool sub_42E9B0(AnimRunInfo* run_info)
     combat_log_movement(obj, run_info->path.max, instant);
     if (instant) {
         loc = obj_field_int64_get(obj, OBJ_F_LOCATION);
-        while (combat_action_points_get() > 0) {
-            if (!sub_430FC0(run_info)) {
+        int first_step = run_info->path.curr;
+        while (run_info->path.curr < run_info->path.max && combat_action_points_get() > 0) {
+            rot = run_info->path.rotations[run_info->path.curr];
+            if (!location_in_dir(loc, rot, &next_loc)
+                || anim_combat_step_occupied(obj, next_loc)
+                || sub_427110(run_info, obj, loc)
+                || !sub_430FC0(run_info)) {
                 break;
             }
 
-            if (sub_427110(run_info, obj, loc)) {
-                break;
-            }
-
-            rot = run_info->path.rotations[run_info->path.curr++];
-            location_in_dir(loc, rot, &next_loc);
+            run_info->path.curr++;
             loc = next_loc;
-
-            if (run_info->path.curr >= run_info->path.max) {
-                break;
-            }
         }
+
+        if (run_info->path.curr == first_step) return false;
 
         sub_43E770(obj, loc, 0, 0);
         run_info->cur_stack_data->params[AGDATA_TARGET_TILE].loc = loc;
@@ -11811,6 +11831,13 @@ bool sub_4305D0(AnimRunInfo* run_info)
         if (location_normalize(&new_loc, &offset_x, &offset_y)) {
             if ((spell_flags & OSF_FLOATING) != 0) {
                 offset_y += 2 * v2 - 15;
+            }
+
+            if (new_loc != loc && anim_combat_step_occupied(obj, new_loc)) {
+                sub_430490(obj, 0, 0);
+                dword_5DE6E4 = 0;
+                run_info->path.flags |= 0x01;
+                return false;
             }
 
             sub_43E770(obj, new_loc, offset_x, offset_y);

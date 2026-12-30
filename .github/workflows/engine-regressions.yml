@@ -45,14 +45,17 @@ jobs:
             /source/first_party/tig/include/tig/text_encoding.h
             /source/first_party/tig/include/tig/font.h
             /source/first_party/tig/include/tig/color.h
+            /source/CMakeLists.txt
             /source/third_party/stb/
             /game/modern-ui/Book.ttf
+            /game/modern-ui/subtitles/
             /resources/aid/
             /resources/tutorial/
             /tools/tutorial/build-content.py
             /tutorial/
             /tools/generate-aid.py
             /tools/language-packs/
+            /tools/package-windows.py
             /tools/launcher/src/
             /tests/
             /tools/arc-hd/
@@ -89,6 +92,9 @@ jobs:
       - name: Check mouse scrolling at fullscreen display edges
         if: ${{ !cancelled() }}
         run: python3 tests/test_mouse_scroll.py
+      - name: Check that a new game does not inherit files left by a crash
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_empty_directory.py
       - name: Check that the middle button slides the world view and the maps
         if: ${{ !cancelled() }}
         run: python3 tests/test_view_slide.py
@@ -102,11 +108,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 tests/test_native_weapons.py
+          python3 tests/test_charged_ring.py
           python3 tests/test_equipped_throw.py
           python3 tests/test_critical_ui.py
           python3 tests/test_ce_spell_cost.py
           python3 tests/test_combat_click.py
           python3 tests/test_combat_overlap.py
+          python3 tests/test_combat_occupancy.py
           python3 tests/test_combat_hover.py
           python3 tests/test_backstab.py
           python3 tests/test_dodge.py
@@ -222,15 +230,21 @@ jobs:
       - name: Check that Modern frames keep all four sides on small displays
         if: ${{ !cancelled() }}
         run: python3 tests/test_frame_sides.py
-      - name: Check that the controller focus lights the brass without drawing over it
-        if: ${{ !cancelled() }}
-        run: python3 tests/test_focus_glow.py
       - name: Check Modern paragraph line endings
         if: ${{ !cancelled() }}
         run: python3 tests/test_modern_paragraph.py
+      - name: Check that the controller focus lights the brass without drawing over it
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_focus_glow.py
+      - name: Check the open Options tab and the value bars
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_option_tabs.py
       - name: Check that Modern journal empty messages fit on the page
         if: ${{ !cancelled() }}
         run: python3 tests/test_journal_empty_text.py
+      - name: Check injuries in the journal
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_injury_log.py
       - name: Check UTF-8 Modern journal search
         if: ${{ !cancelled() }}
         run: python3 tests/test_journal_search_utf8.py
@@ -264,6 +278,9 @@ jobs:
       - name: Check that Black Root's mayor accepts dead guards whatever their counter holds
         if: ${{ !cancelled() }}
         run: python3 tests/test_blackroot_guards.py
+      - name: Check movie and ending-slide subtitles
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_subtitles.py
       - name: Check that town map notes and crosses cover the whole camera view
         if: ${{ !cancelled() }}
         run: python3 tests/test_town_map_markers.py
@@ -272,6 +289,9 @@ jobs:
         run: |
           python3 tests/test_local_map_tile_budget.py
           python3 tests/test_map_fog.py
+      - name: Check credits page background
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_credits_panel.py
       - name: Check startup dialog layout and keyboard choices
         if: ${{ !cancelled() }}
         run: python3 tests/test_startup_dialogs.py
@@ -310,6 +330,13 @@ jobs:
           python3 tests/test_sheet_shoulders.py
           python3 tests/test_inventory_filters.py
           python3 tests/test_inventory_requirements.py
+          python3 tests/test_inventory_item_fit.py
+          python3 tests/test_inventory_refusal_cleared.py
+          python3 tests/test_inventory_give.py
+          python3 tests/test_inventory_item_menu.py
+          python3 tests/test_inventory_party_row.py
+          python3 tests/test_gamepad_item_menu.py
+          python3 tests/test_inventory_transfer_all.py
           python3 tests/test_general_stores.py
           python3 tests/test_panel_preferences.py
           python3 tests/test_inventory_icon_fallback.py

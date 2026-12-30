@@ -3,6 +3,7 @@ typedef struct CreditPage {
     SDL_Texture* image;
     SDL_Surface* pixels;
     SDL_FRect crop;
+    SDL_FPoint size;
     float scale_x, scale_y; /* image pixels per original pixel */
     char voice[TIG_MAX_PATH];
 } CreditPage;
@@ -96,6 +97,20 @@ static void credit_prepare_crops(CreditPage* pages,int count)
     SDL_DestroySurface(paper);
 }
 
+/* A trimmed page keeps the printed background around its text. Widen or heighten
+ * the crop to the shape of the panel, so that the background reaches the frame
+ * instead of ending in a visible strip. The picture has no more to show beyond
+ * its own edges, and a page that already fills the panel stays as it is. */
+static SDL_FRect credit_fill_panel(SDL_FRect crop,SDL_FPoint size,float aspect)
+{
+    float w=fminf(size.x,fmaxf(crop.w,crop.h*aspect));
+    float h=fminf(size.y,fmaxf(crop.h,crop.w/aspect));
+    crop.x=SDL_clamp(crop.x-(w-crop.w)/2,0,size.x-w);
+    crop.y=SDL_clamp(crop.y-(h-crop.h)/2,0,size.y-h);
+    crop.w=w;crop.h=h;
+    return crop;
+}
+
 enum CreditAction { CREDIT_NONE, CREDIT_PREVIOUS, CREDIT_PAUSE, CREDIT_NEXT, CREDIT_RETURN };
 static struct {
     CreditPage* pages;
@@ -182,14 +197,15 @@ static void draw_credits(SDL_Renderer* target)
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
     hud_panel(panel);
     SDL_SetRenderDrawBlendMode(renderer,old_blend);
-    float scale=fminf((panel.w-36)/current->crop.w,(panel.h-36)/current->crop.h);
-    SDL_FRect page={canvas_w/2-current->crop.w*scale/2,
-        panel.y+(panel.h-current->crop.h*scale)/2,current->crop.w*scale,current->crop.h*scale};
+    SDL_FRect crop=credit_fill_panel(current->crop,current->size,(panel.w-36)/(panel.h-36));
+    float scale=fminf((panel.w-36)/crop.w,(panel.h-36)/crop.h);
+    SDL_FRect page={canvas_w/2-crop.w*scale/2,
+        panel.y+(panel.h-crop.h*scale)/2,crop.w*scale,crop.h*scale};
     Uint64 age=SDL_GetTicks()-album.page_started;
     Uint8 light=age>=320?255:(Uint8)(255*age/320);
     SDL_SetTextureColorMod(current->image,light,light,light);
-    SDL_FRect source = { current->crop.x * current->scale_x, current->crop.y * current->scale_y,
-        current->crop.w * current->scale_x, current->crop.h * current->scale_y };
+    SDL_FRect source = { crop.x * current->scale_x, crop.y * current->scale_y,
+        crop.w * current->scale_x, crop.h * current->scale_y };
     SDL_RenderTexture(renderer, current->image, &source, &page);
 
     char number[32];
@@ -246,6 +262,7 @@ bool modern_ui_credits(const int* slides,int count,
         SDL_Surface* surface=SDL_LoadBMP(path);
         if(!surface) break;
         credit_load_page_image(&pages[loaded], bmp, surface, &hd_budget);
+        pages[loaded].size=(SDL_FPoint){(float)surface->w,(float)surface->h};
         pages[loaded].crop=(SDL_FRect){0,0,(float)surface->w,(float)surface->h};
         if(pages[loaded].image) pages[loaded].pixels=SDL_ConvertSurface(surface,SDL_PIXELFORMAT_RGBA32);
         SDL_DestroySurface(surface);

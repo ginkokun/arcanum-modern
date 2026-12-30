@@ -303,12 +303,23 @@ impl PackSize {
     }
 }
 
+// Movie and ending-slide subtitles, read beside the media they caption.
+fn subtitle_path(name: &str) -> bool {
+    static SUBTITLES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^module/(?:movies/[a-z0-9_]+|sound/speech/slide/v[0-9]+_[mf])(?:\.[0-9])?\.srt$",
+        )
+        .unwrap()
+    });
+    SUBTITLES.is_match(name)
+}
+
 fn valid_resource(name: &str) -> bool {
     static RESOURCE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(interface\.tsv|notices/[A-Za-z0-9_-]+\.(txt|rtf)|(module|global)/([a-z0-9_][a-z0-9_ '.-]*/)+[a-z0-9_][a-z0-9_ '.-]*\.(mes|dlg))$").unwrap()
     });
     name.len() <= 170
-        && (RESOURCE.is_match(name) || speech_path(name))
+        && (RESOURCE.is_match(name) || speech_path(name) || subtitle_path(name))
         && !name.contains("..")
         && name
             .split('/')
@@ -375,7 +386,9 @@ pub(super) fn validate(dir: &Path) -> Result<Pack> {
             ensure!(!data.contains(&0), "binary resource");
             if name == "interface.tsv" {
                 interface(&data)?;
-            } else if m.meta.encoding == "utf-8" && std::str::from_utf8(&data).is_err() {
+            } else if (m.meta.encoding == "utf-8" || subtitle_path(name))
+                && std::str::from_utf8(&data).is_err()
+            {
                 bail!("invalid UTF-8 resource");
             }
         }
@@ -409,6 +422,26 @@ pub(super) fn extract(data: &[u8], stage: &Path) -> Result<()> {
         crate::private_file(&path, true)?.write_all(&data)?;
     }
     Ok(())
+}
+
+#[test]
+fn subtitle_paths() {
+    for name in [
+        "module/movies/01138.srt",
+        "module/movies/02112.1.srt",
+        "module/sound/speech/slide/v13_m.srt",
+    ] {
+        assert!(valid_resource(name), "{name}");
+    }
+    for name in [
+        "global/movies/01138.srt",
+        "module/movies/A0021.srt",
+        "module/movies/../x.srt",
+        "module/sound/speech/01324/v1_m.srt",
+        "module/movies/01138.txt",
+    ] {
+        assert!(!valid_resource(name), "{name}");
+    }
 }
 
 #[test]

@@ -31,7 +31,7 @@ def generate(out):
         (tig / "video.c", "tig_video_window_get tig_video_buffer_set_color_key tig_video_buffer_create tig_video_buffer_destroy tig_video_resize_logical tig_video_buffer_data tig_video_buffer_lock tig_video_buffer_unlock tig_video_buffer_get_pixel_color tig_video_buffer_fill sub_520FB0 tig_video_buffer_blit tig_video_blit tig_video_fill tig_video_3d_begin_scene tig_video_3d_end_scene tig_video_apply_gamma tig_video_flip"),
         (tig / "window.c", "tig_window_handle_to_index tig_window_invalidate_rect tig_window_scroll sub_51D050 tig_window_display tig_window_vbid_get"),
         (src / "src/game/combat.c", "combat_consume_action_points"),
-        (src / "src/game/object.c", "sub_43D9F0"), (src / "src/game/gamelib.c", "gamelib_draw_game gamelib_invalidate_rect gamelib_draw"), (src / "src/game/anim.c", "sub_42CC80")]:
+        (src / "src/game/object.c", "object_pick_at"), (src / "src/game/gamelib.c", "gamelib_draw_game gamelib_invalidate_rect gamelib_draw"), (src / "src/game/anim.c", "sub_42CC80")]:
         source = path.read_text()
         for name in names.split():
             # Project convention: definitions start at column 0; outer '}' is unindented.
