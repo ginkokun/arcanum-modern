@@ -201,14 +201,14 @@ index is for the Deck, with an optimised build and the index of the full build.
 
 ### F5 / MRV-779: palette override after a replacement
 
-**Yes for the tested order on a tracked surface: the entire frame falls back.**
-In `pair` and `override`, the first draw leaves cyan and magenta pixels in a
-valid HD target. The second draw is in a disjoint rectangle on the same window.
-With the original palette both replacements reach the output. With an explicit
-palette the target becomes invalid immediately, the pack remains healthy, and
-the flip reports `HD_REJECTED`. The second marker is blue and **every** output
-RGB pixel matches the Classic reference for those two draws, including the
-brown first marker. This is not occlusion or a missing image.
+**It no longer sends the frame to Classic.** In `pair` and `override`, the first
+draw leaves cyan and magenta pixels in a valid HD target. The second draw is in
+a disjoint rectangle on the same window. With the original palette both
+replacements reach the output. With an explicit palette and the ambient switch
+off, the second marker is the original sprite in its override colour (blue),
+repeated 2x2, and the first keeps its HD detail. With the ambient switch on, an
+override that is the original palette times one colour tints the HD sprite
+instead; `ambient.py` covers that.
 
 Source trail at `3e22e4b` (paths under `source/`):
 
@@ -337,13 +337,15 @@ not real-art, Deck or measured installation evidence.
 light (`COLOR_CONST` or `COLOR_LERP`, plus `PALETTE_ORIGINAL`). It checks
 that the redraw stays HD for 601 published frames, that the lock and the unlock
 of the world surface reject nothing, that plain ground is HD at once after the
-light leaves, and that recovery over lit ground works after an unsupported
-effect. Only published frames count: each must advance the publication serial by
+light leaves, and that recovery over lit ground works after a raw write to the
+locked surface. Only published frames count: each must advance the publication serial by
 one. `effect_exact.inc` draws one synthetic tile at every kind of clip, flip and
 quadrant, and requires the texels that the stock blitter wrote, found by drawing
 over two backgrounds, as exact 2x2 blocks in the HD copy with every other pixel
-untouched. Unsupported flags, art types, stretching, a clip rectangle, an
-unfinished copy and a failed draw must still reject HD. In a scene with
+untouched. The same holds for objects and walls in local light. Shadows, rings,
+transparency, stipple and scaled draws also depend on the pixel below: each of
+the four planes of the HD copy must equal one stock draw on that plane alone. A
+clip rectangle, an unfinished copy and a failed draw must still reject HD. In a scene with
 ground alone, each published HD frame equals the Classic frame byte for byte.
 This includes a mirrored tile without a light, which takes the same locked path.
 The fixtures are synthetic and do not measure speed or show how the game looks.

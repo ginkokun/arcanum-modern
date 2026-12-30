@@ -658,6 +658,16 @@ void sub_5022D0(void)
 }
 
 #ifdef ARC_HD_SLICE
+/* Draws that show the complete HD sprite. Light near an object arrives as an
+ * override palette, so a lit sprite needs its group like any other: without it
+ * a new action would be painted under the pin of the previous one. */
+static bool art_draws_hd(const TigArtBlitInfo* b)
+{
+    unsigned plain = TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL;
+    if (hd_ambient_enabled()) plain |= TIG_ART_BLT_PALETTE_OVERRIDE;
+    return !(b->flags & ~plain);
+}
+
 /* Batch preflights hold verified groups through dispatch; other callers use the cache only. */
 void tig_art_prepare_static(const TigArtBlitInfo *b)
 {
@@ -665,7 +675,7 @@ void tig_art_prepare_static(const TigArtBlitInfo *b)
     art_palette_cache_write();
 #endif
     if (!hd_static_enabled() || tig_art_type(b->art_id) != TIG_ART_TYPE_SCENERY
-        || (b->flags & ~(TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL))) return;
+        || !art_draws_hd(b)) return;
     int i = sub_51AA90(b->art_id);
     if (i >= 0 && tig_art_cache_entries[i].hdr.num_frames == 1)
         hd_static_hold(tig_art_hd_begin(b->art_id, tig_art_id_palette_get(b->art_id)));
@@ -5918,8 +5928,7 @@ void tig_art_prepare_actor(int64_t owner, const TigArtBlitInfo *b)
     int type = tig_art_type(b->art_id);
     if (type != TIG_ART_TYPE_CRITTER && type != TIG_ART_TYPE_MONSTER && type != TIG_ART_TYPE_UNIQUE_NPC) return;
     int p = tig_art_id_palette_get(b->art_id);
-    bool plain = !(b->flags & ~(TIG_ART_BLT_FLIP_X | TIG_ART_BLT_SCRATCH_VALID | TIG_ART_BLT_PALETTE_ORIGINAL));
-    if (!plain) return; /* transient blends must not evict an active sequence */
+    if (!art_draws_hd(b)) return; /* transient blends must not evict an active sequence */
     int i;
     HdSource* source = art_hd_prepare(b->art_id, &p, &i, owner);
     const TigArtCacheEntry* entry = i >= 0 ? &tig_art_cache_entries[i] : NULL;

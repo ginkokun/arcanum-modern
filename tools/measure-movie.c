@@ -27,6 +27,9 @@
 #include "ui/modern_movie.h"
 #include "ui/modern_ui.h"
 
+/* Standalone timing probe has no campaign or subtitle handoff. */
+#include "../tests/movie_test_subtitles.inc"
+
 enum { FRAME_CAPACITY = 36000 };
 
 static double presented[FRAME_CAPACITY], skews[FRAME_CAPACITY], idles[FRAME_CAPACITY];

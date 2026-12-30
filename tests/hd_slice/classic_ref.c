@@ -73,7 +73,13 @@ int obj_field_int32_get(int64_t obj, int field) {
     return field==OBJ_F_BLIT_SCALE ? 100 : 0;
 }
 void object_inc_current_aid(int64_t obj) { CHECK(obj==ACTOR); ++frame; }
-void tig_debug_printf(const char* fmt, ...) { (void)fmt; abort(); }
+static bool debug_allowed; /* a scaled draw may report that it was clipped */
+void tig_debug_printf(const char* fmt, ...)
+{
+    (void)fmt;
+    if (!debug_allowed)
+        abort();
+}
 void tig_debug_println(const char* txt) { (void)txt; abort(); }
 void anim_stats(void) { abort(); }
 int tig_mouse_get_state(TigMouseState* m) { m->flags=TIG_MOUSE_STATE_HIDDEN; return TIG_OK; }
@@ -164,10 +170,13 @@ void light_draw(GameDrawInfo* d) { (void)d; }
 #include "hd_publish.inc"
 #ifdef ARC_HD_SLICE
 #include "hd_static.inc"
-/* The real art_blit, or one injected failure. */
+/* The real art_blit, or a failure injected into the n-th call from now. */
 static int art_blit(int index, TigArtBlitInfo* b);
-static bool effect_fail;
-static int effect_art_blit(int index, TigArtBlitInfo* b) { return effect_fail ? TIG_ERR_GENERIC : art_blit(index, b); }
+static int effect_fail;
+static int effect_art_blit(int index, TigArtBlitInfo* b)
+{
+    return effect_fail && !--effect_fail ? TIG_ERR_GENERIC : art_blit(index, b);
+}
 #define art_blit effect_art_blit
 #include "hd_effect.inc"
 #undef art_blit

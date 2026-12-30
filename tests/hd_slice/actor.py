@@ -34,12 +34,12 @@ def run(probe):
             resources.append(dict(art_path=path, source_sha256=sha256(art).hexdigest(), rotations=rotations,
                                   frames_per_rotation=3, action_frame=2, fps=13, scale=2, frames=frames))
         original = (root/'art/actor0.art').read_bytes()
-        for mode in ('classic', 'off', 'both', 'actor', 'incomplete'):
+        for mode in ('classic', 'off', 'both', 'actor', 'lit', 'incomplete'):
             if mode == 'incomplete':
                 del resources[0]['frames'][4]  # even stored facing 1, normally skipped when mirroring
             (root/'art/actor0.art').write_bytes(original)
             (root/'first/manifest.json').write_text(json.dumps(dict(schema_version=1, pack_id='pilot',
                 pack_version='0.1.0', pixel_format='rgba8-srgb-straight', resources=resources)))
             subprocess.run([probe, 'actor', mode], cwd=root, check=True, env=dict(os.environ,
-                ARC_HD_STATIC=str(int(mode!='actor')), ARC_HD_ACTOR=str(int(mode!='off'))))
+                ARC_HD_STATIC=str(int(mode!='actor')), ARC_HD_ACTOR=str(int(mode!='off')), ARC_HD_AMBIENT=str(int(mode=='lit'))))
     print("PASS: ordered complete actor action, normalized facings, masks, palette, eviction and whole-group fallback")

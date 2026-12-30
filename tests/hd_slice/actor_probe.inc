@@ -14,7 +14,8 @@ static int actor(const char *mode)
     CHECK(hd_manifests_load(&pack,(const char*[]){"first"},1));
     hd_groups_configure(&pack,strcmp(mode,"classic")!=0,1000000,1000000,1024);
     if (hd_groups_enabled()) hd_targets_configure(16384,1024);
-    bool detail = !strcmp(mode,"both") || !strcmp(mode,"actor");
+    bool lit = !strcmp(mode, "lit"); /* ARC_HD_AMBIENT */
+    bool detail = lit || !strcmp(mode, "both") || !strcmp(mode, "actor");
     TigRect src, dst;
     TigArtBlitInfo b = {.src_rect=&src,.dst_rect=&dst};
     CHECK(!tig_video_buffer_create(&(TigVideoBufferCreateInfo){.width=10,.height=4},&b.dst_video_buffer));
@@ -80,6 +81,50 @@ static int actor(const char *mode)
             id = tig_art_id_frame_inc(id);
         }
     }
+    /* In plain light, into a lamp's light, a new action there, one palette entry
+     * that no tint gives, and another actor that was never in plain light. */
+    if (lit)
+        for (int step = 0; step < 5; ++step) {
+            tig_art_flush();
+            src = (TigRect) { 0, 0, 3, 4 };
+            dst = (TigRect) { 5, 0, 3, 4 };
+            CHECK(!tig_video_buffer_fill(b.dst_video_buffer, NULL, 0x203040));
+            int action = step >= 2 && step < 4;
+            b.art_id = tig_art_id_anim_set((unsigned)TIG_ART_TYPE_CRITTER << 28, action);
+            TigArtAnimData anim;
+            CHECK(!tig_art_anim_data(b.art_id, &anim));
+            TigPalette lamp;
+            for (int i = 0; i < 256; ++i)
+                lamp.colors[i] = tig_color_mul(anim.palette2->colors[i],
+                    step ? 0xc0a080 : 0xffffff);
+            if (step == 3)
+                lamp.colors[1] ^= 4;
+            b.palette = &lamp;
+            b.flags = TIG_ART_BLT_SCRATCH_VALID | (step ? TIG_ART_BLT_PALETTE_OVERRIDE : 0);
+            int64_t owner = step == 4 ? 30 : 27;
+            tig_art_prepare_actor(owner, &b);
+            tig_art_select_actor(owner);
+            CHECK(!tig_art_blit(&b) && !hd_live_failed() && !hd_targets_rejected());
+            tig_art_select_actor(0);
+            const HdTarget* out = hd_target_get(s);
+            CHECK(out && out->valid);
+            const int mask[] = { 0, 1, 2, 2, 3, 0, 0, 3, 0, 2, 3, 2 };
+            for (int y = 0; y < 8; ++y)
+                for (int x = 0; x < 6; ++x) {
+                    int index = mask[y / 2 * 3 + x / 2];
+                    unsigned hd = (unsigned)(1 + action * 80) << 16 | (unsigned)(x + 1) << 8 | (unsigned)(y + 1);
+                    unsigned want = !index ? 0x203040
+                        : step == 3
+                        ? lamp.colors[index]
+                        : tig_color_mul(hd, step ? 0xc0a080 : 0xffffff);
+                    unsigned got = out->pixels[y * (out->pitch / 4) + 10 + x];
+                    /* This dark palette fits several tints; the brightest is up to one
+                     * level off. */
+                    int slack = index && step && step != 3;
+                    for (int shift = 0; shift < 24; shift += 8)
+                        CHECK(abs((int)(got >> shift & 255) - (int)(want >> shift & 255)) <= slack);
+                }
+        }
     if (detail) {
         tig_art_flush();
         src = (TigRect){0,0,1,1}; dst = (TigRect){6,3,1,1};
@@ -94,7 +139,10 @@ static int actor(const char *mode)
         b.flags = TIG_ART_BLT_PALETTE_OVERRIDE;
         b.palette = &(TigPalette){.colors={[2]=0x123456}};
         tig_art_prepare_actor(27,&b);
-        CHECK(!tig_art_blit(&b) && hd_targets_rejected());
+        /* Not a tint: the original sprite in its override colours, in the HD frame. */
+        CHECK(!tig_art_blit(&b) && !hd_targets_rejected());
+        out = hd_target_get(s);
+        CHECK(out->valid && (out->pixels[6 * (out->pitch / 4) + 12] & 0xffffff) == 0x123456);
         b.flags = TIG_ART_BLT_PALETTE_ORIGINAL;
         tig_art_prepare_actor(27,&b);
         tig_art_flush();

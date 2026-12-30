@@ -872,9 +872,11 @@ static void pad_ui_tick(void)
         }
         pad_binding=binding_hover();pad_binding_slot=0;
         /* In one's own inventory the quick slot is one of the item's options. */
-        if(item_menu_open_pad(pad_inventory_item(),pad_binding.type==HOTKEY_ITEM)) {
-            pad_binding.type=HOTKEY_NONE;modern_pad_log("item-menu-open",screen,item_menu.focus);
-            modern_pad_barrier(&gamepad);return;
+        if (item_menu_open_pad(pad_inventory_item(), pad_binding.type == HOTKEY_ITEM)) {
+            pad_binding.type = HOTKEY_NONE;
+            modern_pad_log("item-menu-open", screen, item_menu.focus);
+            modern_pad_barrier(&gamepad);
+            return;
         }
         int64_t carried=inven_ui_drag_item_obj_get(),owner;
         if(carried && item_parent(carried,&owner) && owner==combat_input_actor())
