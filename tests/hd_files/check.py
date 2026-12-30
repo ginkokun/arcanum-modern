@@ -969,6 +969,16 @@ exit $code
             self.run_dialog('wait:idle', 'expect:preset=1440', 'click:size', 'expect:preset=800', 'expect:all_row=1', 'click:all',
                             'expect:running=1440', 'expect:unasked=800', 'key:esc', page=True, source=server.url)
 
+    def test_the_state_before_a_download_is_not_shown_after_it(self):
+        self.publish_pictures()
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(helper.read_text().replace('exec', '[ "$1" = status ] && sleep .5\nexec', 1))
+        self.run_dialog('wait:idle', 'expect:all_row=1', 'expect:joined=1', 'click:all', 'wait:movies=done', 'expect:space=unknown',
+                        'expect:all_row=0', 'expect:pictures_row=0', 'wait:idle', 'expect:all_row=0', 'expect:pictures_row=1',
+                        'expect:joined=1', 'click:pictures', 'click:pictures', 'wait:space=unknown', 'expect:pictures_row=0',
+                        'wait:idle', 'expect:all_row=1', 'key:esc', page=True)
+        self.assert_pictures()
+
     def test_an_unanswered_deletion_is_forgotten(self):
         self.publish_pictures()
         self.run_dialog('wait:idle', 'click:pictures', 'wait:movies=done', 'wait:idle', 'click:pictures', 'expect:confirm=pictures',

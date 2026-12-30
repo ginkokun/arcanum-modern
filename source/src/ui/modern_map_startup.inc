@@ -643,6 +643,21 @@ static void hd_choose_size(HdDialog* d)
     d->preset = best < 0 ? d->suggested : best;
 }
 
+static void hd_abandon_status(HdDialog* d)
+{
+    if (!d->task || d->task_removes) return;
+    SDL_KillProcess(d->task, true);
+    SDL_WaitProcess(d->task, true, NULL);
+    SDL_DestroyProcess(d->task);
+    d->task = NULL;
+}
+
+/* The page must not show the state before a download or a removal as the present one. */
+static void hd_outdated(HdDialog* d)
+{
+    if (d->screen == HD_PAGE) SDL_zero(d->files);
+}
+
 static void hd_poll(HdDialog* d)
 {
     if (d->map_process) {
@@ -666,6 +681,7 @@ static void hd_poll(HdDialog* d)
             SDL_DestroyProcess(d->task);
             d->task = NULL;
             hd_resume_others(d);
+            hd_outdated(d);
             hd_refresh(d);
         } else {
             modern_hd_status_finish(d->task, &d->files);
@@ -677,21 +693,16 @@ static void hd_poll(HdDialog* d)
     }
     ModernHdJobState state = modern_hd_download_poll()->state;
     int preset = modern_hd_download_poll()->preset;
+    bool ended = d->screen == HD_PAGE && d->seen_download == MODERN_HD_JOB_RUNNING
+        && (state != MODERN_HD_JOB_RUNNING || (preset >= 0 && d->seen_preset < 0 && hd_part(d, MODERN_HD_PRESETS).wanted));
+    if (ended) hd_abandon_status(d); /* it may have looked before these files were complete */
     if ((state != d->seen_download || preset != d->seen_preset) && !d->task) {
+        if (ended) hd_outdated(d);
         d->seen_download = state;
         d->seen_preset = preset;
         if (d->screen != HD_PROGRESS || (d->media_job && state == MODERN_HD_JOB_FAILED)) hd_refresh(d);
     }
     if (!d->files.known && !d->blocked && !d->task && SDL_GetTicks() >= d->retry_at) hd_refresh(d);
-}
-
-static void hd_abandon_status(HdDialog* d)
-{
-    if (!d->task || d->task_removes) return;
-    SDL_KillProcess(d->task, true);
-    SDL_WaitProcess(d->task, true, NULL);
-    SDL_DestroyProcess(d->task);
-    d->task = NULL;
 }
 
 /* Returns true when the dialog is finished. */
@@ -1259,6 +1270,21 @@ static void hd_page_maps_row(const HdDialog* d, GraphicsHdRow* out)
             hd_size(size, sizeof(size), hd_map_need(d)));
 }
 
+/* A line must not begin with the separating dot, nor part a number from its unit. */
+static void hd_keep_together(char* text, size_t capacity)
+{
+    static const char space[] = "\xC2\xA0";
+    for (char* c = text; *c; c++) {
+        bool number = c > text && c[-1] >= '0' && c[-1] <= '9';
+        bool dot = SDL_strncmp(c + strspn(c, " "), "\xC2\xB7", 2) == 0;
+        /* Of the two spaces after a dot the first ends the line, so the next one begins flush. */
+        bool after = c > text + 1 && SDL_strncmp(c - 2, "\xC2\xB7 ", 3) == 0 && c[1] == ' ';
+        if (*c != ' ' || !(number || dot || after) || SDL_strlen(text) + 2 > capacity) continue;
+        SDL_memmove(c + 2, c + 1, SDL_strlen(c));
+        SDL_memcpy(c++, space, 2);
+    }
+}
+
 static int graphics_hd_rows(GraphicsHdRow* rows)
 {
     const HdDialog* d = hd_page();
@@ -1286,6 +1312,7 @@ static int graphics_hd_rows(GraphicsHdRow* rows)
     }
     hd_page_maps_row(d, &rows[count++]);
     for (int i = 0; i < count; i++) {
+        hd_keep_together(rows[i].help, sizeof(rows[i].help));
         rows[i].row.help = rows[i].help;
         rows[i].row.value = rows[i].value;
     }

@@ -68,6 +68,7 @@ does not want one does not download it, or deletes it.
 
 - **Delete** asks for a second press. The player's own replacements are never deleted.
 - Another installed movie size counts as complete, so **Download all** does not add one.
+  A size agreed to earlier that is not complete goes on, even while another one is shown.
 - The download goes on when the page is closed. New portraits appear in the running game.
 - A refused offer changes nothing here. What is downloaded from here also continues
   at the next start if it was interrupted.
