@@ -61,7 +61,7 @@ does not want one does not download it, or deletes it.
 | Row | Button |
 | --- | --- |
 | **HD textures** | **Download all** takes the pictures and the movies in the shown size. The row says how much is missing and how much space is free. |
-| **HD world textures** | None yet. The row appears only in builds with an HD world, once an installed pack is in use. |
+| **HD world** | None yet. The row appears only in builds with an HD world, once an installed pack is in use. |
 | **HD artwork** | **Download**, **Cancel** with the progress, or **Delete**: portraits, story slides and the world map picture together. |
 | **HD movies** | The same. The second button chooses the size: at first the one that is installed or on its way, otherwise the one for this screen. |
 | **HD maps** | **Create** makes the local maps on this computer. |

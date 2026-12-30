@@ -1298,7 +1298,7 @@ static int graphics_hd_rows(GraphicsHdRow* rows)
         && (tig_video_publication().hd || tig_video_publication().reason != HD_PACK)) {
         const char* status = graphics_status();
         GraphicsHdRow* world = &rows[count++];
-        world->row = (GraphicsRow) { .action = GRAPHICS_HD_WORLD_ACTION, .label = tr("Textures HD du monde", "HD world textures"), .available = true };
+        world->row = (GraphicsRow) { .action = GRAPHICS_HD_WORLD_ACTION, .label = tr("Monde HD", "HD world"), .available = true };
         SDL_strlcpy(world->help, *status ? status : tr("Installé", "Installed"), sizeof(world->help));
     }
 #endif
