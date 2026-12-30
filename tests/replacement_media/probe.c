@@ -86,7 +86,8 @@ static int movie_original, movie_replacement, sound_locks, movie_prepare_calls;
 static char movie_prepared_path[TIG_MAX_PATH];
 
 /* Two frames of one interface picture, and a clock strip by its number. */
-enum { INTERFACE_PANEL = 100,
+enum { ITEM_ON_GROUND = 4,
+    INTERFACE_PANEL = 100,
     INTERFACE_PANEL_NEXT = 101,
     INTERFACE_CLOCK = 207 };
 
@@ -112,8 +113,7 @@ static int tig_art_type(tig_art_id_t id)
 static int tig_art_num_get(tig_art_id_t id) { return id; }
 static int tig_art_item_id_disposition_get(tig_art_id_t id)
 {
-    (void)id;
-    return TIG_ART_ITEM_DISPOSITION_PAPERDOLL;
+    return id == ITEM_ON_GROUND ? TIG_ART_ITEM_DISPOSITION_GROUND : TIG_ART_ITEM_DISPOSITION_PAPERDOLL;
 }
 static int tig_art_id_frame_get(tig_art_id_t id)
 {
@@ -273,6 +273,10 @@ static void check_media(bool icons, bool portraits, bool movies)
 /* Interface pictures: only the frame that has a file is replaced. */
 static void check_interface(bool on)
 {
+    /* The clock strips and the equipment slot covers keep the original. */
+    for (int id = INTERFACE_PANEL; id < 300; id++)
+        assert(art_can_use_png(id) == !((id >= 207 && id <= 216) || (id >= 241 && id <= 249)));
+    assert(art_can_use_png(1) && !art_can_use_png(ITEM_ON_GROUND));
     assert(texture_red(art_get(INTERFACE_PANEL)->texture) == 0xA3);
     assert(texture_red(art_get(INTERFACE_PANEL_NEXT)->texture) == (on ? 0x66 : 0xA3));
     assert(texture_red(art_get(INTERFACE_CLOCK)->texture) == 0xA3);

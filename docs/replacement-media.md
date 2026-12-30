@@ -11,8 +11,8 @@ file and changes no camera, readability, gameplay or display setting.
 | Portraits | `modern-ui/hd-portraits/` | Match the basename of the 64-pixel portrait and use `.png`; at most 2,048 × 2,048 and 64 MiB. |
 | Story slides | `modern-ui/hd-slides/` | `<module>-<original slide name>.png` in lower case, for example `arcanum-name.png`; at most 4,096 × 4,096 and 64 MiB. |
 | World map | `modern-ui/hd-worldmap/` | `<module>-<tile prefix>.png` in lower case, one picture of the whole map; its exact proportions, at least its size, at most 4,096 × 4,096 and 64 MiB. |
-| Items in the inventory, on the character and in schematics | `modern-ui/hd-icons/` | Lowercase ART basename with `.png`, adding `.pN` before the extension for a nonzero palette; at most 1,024 × 1,024 and 8 MiB. |
-| Interface pictures | `modern-ui/hd-interface/` | Lowercase ART basename with `.png`; `.fN` before the extension for a later frame, then `.pN` for a nonzero palette, for example `drop_on.f1.png`; at most 2,048 × 2,048 and 8 MiB. The clock strip and the empty equipment slots keep the original. |
+| Items in the inventory and on the character | `modern-ui/hd-icons/` | Lowercase ART basename with `.png`, adding `.pN` before the extension for a nonzero palette; at most 1,024 × 1,024 and 8 MiB. |
+| Interface pictures | `modern-ui/hd-interface/` | Lowercase ART basename with `.png`; `.fN` before the extension for a later frame, then `.pN` for a nonzero palette, for example `drop_on.f1.png`; at most 2,048 × 2,048 and 8 MiB. The large schematic pictures belong here. The clock strip and the empty equipment slots keep the original, and the four skill group icons come from `skill-icons.png`. |
 | Movies | `modern-ui/hd-movies/<preset>/` or `modern-ui/hd-movies/` | Match the original `.bik` filename; see [Movie sizes](#movie-sizes); at most 3,840 × 2,160 and within the active renderer’s limits. |
 
 Missing or invalid replacements fall back to the original. Before displaying

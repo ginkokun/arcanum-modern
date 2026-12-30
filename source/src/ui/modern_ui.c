@@ -1001,17 +1001,17 @@ static unsigned char* art_png_pixels(tig_art_id_t id, int* width, int* height, s
     const char* name = SDL_strrchr(resource, '\\');
     if (!name) return NULL;
     name++;
-    bool interface = tig_art_type(id) == TIG_ART_TYPE_INTERFACE;
+    bool panel = tig_art_type(id) == TIG_ART_TYPE_INTERFACE;
     char path[300], framed[280];
     size_t stem = SDL_strlen(name);
     if (tig_art_id_frame_get(id) != 0 && stem > 4) {
         SDL_snprintf(framed, sizeof(framed), "%.*s.f%d%s", (int)stem - 4, name, tig_art_id_frame_get(id), name + stem - 4);
         name = framed;
     }
-    if (!modern_media_path(interface ? MODERN_MEDIA_INTERFACE : MODERN_MEDIA_ICON, name, tig_art_id_palette_get(id), path, sizeof(path)))
+    if (!modern_media_path(panel ? MODERN_MEDIA_INTERFACE : MODERN_MEDIA_ICON, name, tig_art_id_palette_get(id), path, sizeof(path)))
         return NULL;
     /* Twice the largest original of either kind. */
-    const int most = interface ? 2048 : 1024;
+    const int most = panel ? 2048 : 1024;
 
     size_t size;
     void* bytes = SDL_LoadFile(path, &size);

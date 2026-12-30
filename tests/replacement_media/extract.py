@@ -20,6 +20,7 @@ for path, entries in {
             raise ValueError(f"{path}: missing definition {entry}")
         blocks.append(definition[0])
 ui = (root / "ui/modern_ui.c").read_text()
+assert ui.count("#define ART_PNG_BUDGET ((size_t)64 * 1024 * 1024)\n") == 1
 assert ui.count('", "Improved graphics")') == 1
 for label in ("Character portraits", "Item icons", "Videos", "Story slides", "Detailed local maps"):
     assert f'", "{label}")' not in ui

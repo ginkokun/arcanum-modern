@@ -435,10 +435,15 @@ static void sheet_skills_panel(int64_t obj,SDL_FRect board)
     }
 
     tig_art_id_t id;
-    ArtTexture* tube=tig_art_interface_id_create(623,0,0,0,&id)==TIG_OK?art_get(id):NULL;
+    /* Copied: the buttons below look up art too, which can move cache entries. */
+    ArtTexture tube_art, *tube = tig_art_interface_id_create(623, 0, 0, 0, &id) == TIG_OK ? art_get(id) : NULL;
     /* The bar is laid out by the original size; a replacement may be larger. */
     TigArtFrameData tube_size;
     if (tube && tig_art_frame_data(id, &tube_size) != TIG_OK) tube = NULL;
+    if (tube) {
+        tube_art = *tube;
+        tube = &tube_art;
+    }
     bool editable=modern_charedit_editable();
     for(int row=0;row<4;row++) {
         int index=sheet_page*4+row,value;const char *label,*description;
