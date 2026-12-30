@@ -153,6 +153,9 @@ static size_t book_font_size;
 static ArtTexture arts[512];
 static int art_count;
 static size_t art_png_bytes;
+/* Live HD replacements. A screen of the character sheet needs several large
+ * panels at once; art that does not fit stays Classic. */
+#define ART_PNG_BUDGET ((size_t)64 * 1024 * 1024)
 static Uint64 art_frame = 1;
 static size_t art_png_staging_bytes; /* decoded pixels (CPU) not yet uploaded */
 static unsigned art_png_texture_failures;
@@ -921,11 +924,18 @@ static void hud_button_surface(SDL_FRect rect,bool selected,bool available,bool 
     if (selected || (available && !pad_focus_shown() && inside(rect, mouse_x, mouse_y))) redden_wood(rect, 5);
 }
 
-static bool art_can_use_inventory_png(tig_art_id_t id)
+static bool art_can_use_png(tig_art_id_t id)
 {
+    if (tig_art_id_rotation_get(id) != 0) return false;
+    if (tig_art_type(id) == TIG_ART_TYPE_INTERFACE) {
+        /* The clock is cut by original pixels, and the slot covers are keyed
+         * by original colours, so both need the original picture. */
+        int number = tig_art_num_get(id);
+        return !(number >= 207 && number <= 216) && !(number >= 241 && number <= 249);
+    }
     return tig_art_type(id) == TIG_ART_TYPE_ITEM
-        && tig_art_item_id_disposition_get(id) == TIG_ART_ITEM_DISPOSITION_INVENTORY
-        && tig_art_id_frame_get(id) == 0 && tig_art_id_rotation_get(id) == 0;
+        && tig_art_item_id_disposition_get(id) != TIG_ART_ITEM_DISPOSITION_GROUND
+        && tig_art_id_frame_get(id) == 0;
 }
 
 /* Entries looked up since this call may be in the pending render batch. */
@@ -972,26 +982,36 @@ static bool art_evict(bool png_only)
 /* Whether bytes of HD replacement fit once releasable residents are released. */
 static bool art_png_room(size_t bytes)
 {
-    size_t available = 16 * 1024 * 1024 - art_png_bytes;
+    size_t available = ART_PNG_BUDGET - art_png_bytes;
     for (int i = 0; i < art_count && available < bytes; i++)
         if (arts[i].png_bytes && arts[i].used < art_frame - 1) available += arts[i].png_bytes;
     return available >= bytes;
 }
 
-/* PNG replacements keep the inventory ART palette and frame identity.
- * Returns decoded RGBA pixels for an icon whose charge can be admitted. */
-static unsigned char* art_inventory_png(tig_art_id_t id, int* width, int* height, size_t* deferred)
+/* PNG replacements keep the ART palette and frame identity.
+ * Returns decoded RGBA pixels for a picture whose charge can be admitted. */
+static unsigned char* art_png_pixels(tig_art_id_t id, int* width, int* height, size_t* deferred)
 {
-    if (!art_can_use_inventory_png(id) || !modern_visual_improvements_enabled()) {
+    if (!art_can_use_png(id) || !modern_visual_improvements_enabled()) {
         return NULL;
     }
 
     char resource[260];
     if (name_resolve_path(id, resource, sizeof(resource)) != TIG_OK) return NULL;
     const char* name = SDL_strrchr(resource, '\\');
-    char path[300];
-    if (!name || !modern_media_path(MODERN_MEDIA_ICON, name + 1, tig_art_id_palette_get(id), path, sizeof(path)))
+    if (!name) return NULL;
+    name++;
+    bool interface = tig_art_type(id) == TIG_ART_TYPE_INTERFACE;
+    char path[300], framed[280];
+    size_t stem = SDL_strlen(name);
+    if (tig_art_id_frame_get(id) != 0 && stem > 4) {
+        SDL_snprintf(framed, sizeof(framed), "%.*s.f%d%s", (int)stem - 4, name, tig_art_id_frame_get(id), name + stem - 4);
+        name = framed;
+    }
+    if (!modern_media_path(interface ? MODERN_MEDIA_INTERFACE : MODERN_MEDIA_ICON, name, tig_art_id_palette_get(id), path, sizeof(path)))
         return NULL;
+    /* Twice the largest original of either kind. */
+    const int most = interface ? 2048 : 1024;
 
     size_t size;
     void* bytes = SDL_LoadFile(path, &size);
@@ -999,10 +1019,10 @@ static unsigned char* art_inventory_png(tig_art_id_t id, int* width, int* height
     static const unsigned char png_signature[] = {137, 'P', 'N', 'G', 13, 10, 26, 10};
     int channels;
     unsigned char* pixels = NULL;
-    if (size >= sizeof(png_signature) && size <= 1024 * 1024
+    if (size >= sizeof(png_signature) && size <= 8 * 1024 * 1024
         && SDL_memcmp(bytes, png_signature, sizeof(png_signature)) == 0
         && stbi_info_from_memory(bytes, (int)size, width, height, &channels)
-        && *width > 0 && *height > 0 && *width <= 256 && *height <= 256) {
+        && *width > 0 && *height > 0 && *width <= most && *height <= most) {
         /* Decode only what can be admitted; residents stay until art_get(). */
         if (art_png_room((size_t)*width * *height * 4))
             pixels = stbi_load_from_memory(bytes, (int)size, width, height, &channels, 4);
@@ -1042,14 +1062,14 @@ static ArtTexture* art_get(tig_art_id_t id)
     if (art_count >= (int)SDL_arraysize(arts) && !art_evict(false)) return NULL;
     int png_width, png_height;
     size_t png_deferred = 0;
-    unsigned char* png_pixels = art_inventory_png(id, &png_width, &png_height, &png_deferred);
+    unsigned char* png_pixels = art_png_pixels(id, &png_width, &png_height, &png_deferred);
     if (png_pixels) {
         /* The image is decoded: release just enough residents, then upload,
          * so live HD textures never exceed the budget. */
         size_t png_bytes = (size_t)png_width * png_height * 4;
-        while (art_png_bytes + png_bytes > 16 * 1024 * 1024 && art_evict(true)) { }
+        while (art_png_bytes + png_bytes > ART_PNG_BUDGET && art_evict(true)) { }
         SDL_Texture* png = NULL;
-        if (art_png_bytes + png_bytes <= 16 * 1024 * 1024) {
+        if (art_png_bytes + png_bytes <= ART_PNG_BUDGET) {
             SDL_Surface* surface = SDL_CreateSurfaceFrom(png_width, png_height, SDL_PIXELFORMAT_RGBA32, png_pixels, png_width * 4);
             if (surface) {
                 png = SDL_CreateTextureFromSurface(renderer, surface);
@@ -2240,7 +2260,7 @@ static void refresh_media_art(void)
     int keep = 0;
     for (int i = 0; i < art_count; i++) {
         tig_art_id_t id = arts[i].id;
-        if (art_can_use_inventory_png(id)) {
+        if (art_can_use_png(id)) {
             SDL_DestroyTexture(arts[i].texture);
         } else {
             arts[keep++] = arts[i];

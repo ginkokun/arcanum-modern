@@ -436,6 +436,9 @@ static void sheet_skills_panel(int64_t obj,SDL_FRect board)
 
     tig_art_id_t id;
     ArtTexture* tube=tig_art_interface_id_create(623,0,0,0,&id)==TIG_OK?art_get(id):NULL;
+    /* The bar is laid out by the original size; a replacement may be larger. */
+    TigArtFrameData tube_size;
+    if (tube && tig_art_frame_data(id, &tube_size) != TIG_OK) tube = NULL;
     bool editable=modern_charedit_editable();
     for(int row=0;row<4;row++) {
         int index=sheet_page*4+row,value;const char *label,*description;
@@ -454,7 +457,7 @@ static void sheet_skills_panel(int64_t obj,SDL_FRect board)
         snprintf(caption,sizeof(caption),"%d / 5",value);
         sheet_readout(0,caption,sheet_rect(board,688,y+2,36,18),true,SHEET_IVORY);
         if(tube) {
-            SDL_FRect bar=sheet_rect(board,562,y+(sheet_texture?26:24),tube->width,sheet_texture?21:tube->height);
+            SDL_FRect bar = sheet_rect(board, 562, y + (sheet_texture ? 26 : 24), tube_size.width, sheet_texture ? 21 : tube_size.height);
             int level=SDL_clamp(effective,0,20);
             if(level) {
                 SDL_FRect src={0,0,tube->width*level/20.f,(float)tube->height};

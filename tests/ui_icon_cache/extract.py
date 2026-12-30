@@ -29,7 +29,7 @@ overlay = definition("render_overlay")[0]
 if not re.match(r"static void render_overlay\(SDL_Renderer\* target\)\n\{\n\s*art_frame_begin\(\);", overlay):
     raise ValueError("render_overlay must call art_frame_begin() first")
 
-names = ("rgba_texture", "art_frame_begin", "art_evict", "art_png_room", "art_can_use_inventory_png", "art_inventory_png", "equipment_cover_pixel", "art_get",
+names = ("rgba_texture", "art_frame_begin", "art_evict", "art_png_room", "art_can_use_png", "art_png_pixels", "equipment_cover_pixel", "art_get",
          "draw_art_id", "refresh_media_art")
 functions = sorted((definition(name) for name in names), key=lambda match: match.start())
 blocks = [
@@ -46,4 +46,4 @@ blocks = [
     declaration(r"^static HdPortrait hd_portraits\[\d+\];"),
     declaration(r"^static Uint64 hd_portrait_clock;"),
 ] + [match[0] for match in functions] + [definition("top_bar_clock", top_bar, "modern_top_bar.inc")[0]]
-Path(sys.argv[1]).write_text("#define ART_PNG_STAGING 1\n#define ART_PNG_TEXTURE_FAILURES 1\n" + "\n\n".join(blocks) + "\n")
+Path(sys.argv[1]).write_text("#define ART_PNG_BUDGET ((size_t)16 * 1024 * 1024)\n#define ART_PNG_STAGING 1\n#define ART_PNG_TEXTURE_FAILURES 1\n" + "\n\n".join(blocks) + "\n")

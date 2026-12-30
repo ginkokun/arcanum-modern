@@ -93,6 +93,7 @@ static void expect(bool on)
     assert(modern_visual_improvements_enabled() == on);
     assert(modern_media_path(MODERN_MEDIA_PORTRAIT,"face.bmp",0,path,sizeof(path)) == on);
     assert(modern_media_path(MODERN_MEDIA_ICON,"item.art",0,path,sizeof(path)) == on);
+    assert(modern_media_path(MODERN_MEDIA_INTERFACE,"Panel.f2.ART",0,path,sizeof(path)) == on);
     assert(modern_media_path(MODERN_MEDIA_SLIDE,"tale.bmp",0,path,sizeof(path)) == on);
     assert(modern_media_path(MODERN_MEDIA_WORLD_MAP,"land.bmp",0,path,sizeof(path)) == on);
     assert(!modern_media_path(MODERN_MEDIA_PORTRAIT,"missing.bmp",0,path,sizeof(path)));
@@ -494,7 +495,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
     subprocess.run(cc + ["-DARC_MOVIE_REPLACEMENT_LAYER"] + sources + ["-o", str(binary)], check=True)
     without_layer = tmp / "probe-without-layer"
     subprocess.run(cc + sources + ["-o", str(without_layer)], check=True)
-    for folder, name in (("hd-portraits", "face.png"), ("hd-icons", "item.png"),
+    for folder, name in (("hd-portraits", "face.png"), ("hd-icons", "item.png"), ("hd-interface", "panel.f2.png"),
                          ("hd-slides", "tale.png"), ("hd-worldmap", "land.png")):
         (tmp / "modern-ui" / folder).mkdir()
         (tmp / "modern-ui" / folder / name).write_bytes(b"synthetic")

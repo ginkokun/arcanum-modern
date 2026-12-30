@@ -32,18 +32,22 @@ with tempfile.TemporaryDirectory(prefix="arcanum-media-") as directory:
 
     assert bench() == {"replacement_files": {"icons": 0, "portraits": 0, "movies": 0,
                                               "movie_presets": {"800": 0, "1080": 0, "1440": 0}}}
-    for folder in ("hd-icons", "hd-portraits", "hd-movies"):
+    for folder in ("hd-icons", "hd-portraits", "hd-movies", "hd-interface"):
         (ui / folder).mkdir()
     (ui / "settings.ini").write_bytes(b"TextScale=125\nButtonTextScale=75\nGameEncoding=utf-8\n")
     (ui / "graphics.ini").write_bytes(b"Intro=1\nLogos=1\n")
     original_settings = {p: p.read_bytes() for p in (ui / "settings.ini", ui / "graphics.ini")}
 
     (fixture / "ok-icon.png").write_bytes(png(1, 1, 0x42))
+    # Frame 1 of an interface picture, larger than an item icon may be, and a
+    # clock strip, which must stay the original.
+    (ui / "hd-interface/panel.f1.png").write_bytes(png(1600, 1, 0x66))
+    (ui / "hd-interface/clock.png").write_bytes(png(1, 1, 0x66))
     (fixture / "ok-portrait.png").write_bytes(png(1, 1, 0x55))
     (fixture / "ok-movie.bik").write_bytes(b"Valid synthetic backend marker")
     for kind in ("icon.png", "portrait.png", "movie.bik"):
         (fixture / f"broken-{kind}").write_bytes(b"broken")
-    (fixture / "large-icon.png").write_bytes(png(257, 1, 0x42))
+    (fixture / "large-icon.png").write_bytes(png(1025, 1, 0x42))
     (fixture / "large-portrait.png").write_bytes(png(2049, 1, 0x55))
     # The routing stub stands in for a frame rejected by the renderer cap.
     # Bink dimensions and >512 MiB sparse trailing bytes are tested natively.
