@@ -860,7 +860,7 @@ static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,f
     float text=fminf(fminf(max_width,canvas_w-16)-24,ceilf(button_text_bounds(0,label).w));
     ButtonTextLayout layout=button_text_layout(0,label,text,2*text_line_height());
     /* A slip is as high as its lines, whatever letters they have. */
-    float side=slip_sheet?14.2f:12,above=slip_sheet?0:10,gap=slip_sheet?7.5f:6,width=text+2*side;
+    float side=slip_sheet?14.2f:12,above=slip_sheet?0:10,gap=6,width=text+2*side;
     float height=slip_sheet?layout.count*text_line_height()+4.7f:ceilf(layout.height)+20;
     float y=anchor.y>canvas_h/2?anchor.y-height-gap:anchor.y+anchor.h+gap;
     SDL_FRect tip={fmaxf(8,fminf(canvas_w-width-8,center_x-width/2)),
