@@ -852,17 +852,21 @@ static void hud_panel(SDL_FRect rect)
     }
 }
 
+#include "modern_slip.inc"
+
 /* Size short HUD hints from the visible glyphs, not a fixed-height plaque. */
 static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,float max_width)
 {
-    float width=fminf(fminf(max_width,canvas_w-16),ceilf(button_text_bounds(0,label).w)+24);
-    ButtonTextLayout layout=button_text_layout(0,label,width-24,2*text_line_height());
-    float height=ceilf(layout.height)+20;
-    float y=anchor.y>canvas_h/2?anchor.y-height-6:anchor.y+anchor.h+6;
+    float text=fminf(fminf(max_width,canvas_w-16)-24,ceilf(button_text_bounds(0,label).w));
+    ButtonTextLayout layout=button_text_layout(0,label,text,2*text_line_height());
+    /* A slip is as high as its lines, whatever letters they have. */
+    float side=slip_sheet?14.2f:12,above=slip_sheet?0:10,gap=slip_sheet?7.5f:6,width=text+2*side;
+    float height=slip_sheet?layout.count*text_line_height()+4.7f:ceilf(layout.height)+20;
+    float y=anchor.y>canvas_h/2?anchor.y-height-gap:anchor.y+anchor.h+gap;
     SDL_FRect tip={fmaxf(8,fminf(canvas_w-width-8,center_x-width/2)),
         fmaxf(8,fminf(canvas_h-height-8,y)),width,height};
-    hud_panel(tip);
-    button_label(0,label,(SDL_FRect){tip.x+12,tip.y+10,tip.w-24,tip.h-20},true,GOLD);
+    hud_slip(tip);
+    button_label(0,label,(SDL_FRect){tip.x+side,tip.y+above,tip.w-2*side,tip.h-2*above},true,slip_sheet?GAME_TEXT:GOLD);
 }
 
 static SDL_Color menu_control_color(SDL_FRect rect,bool selected,bool available)
@@ -4471,6 +4475,7 @@ static bool modern_ui_start(void)
     menu_scene_load();
     menu_windows_load();
     game_windows_load();
+    slip_load();
     SDL_Surface* background=menu_scene?NULL:SDL_LoadPNG("modern-ui/menu-background.png");
     if(background) {
         menu_background_width=(float)background->w;menu_background_height=(float)background->h;
@@ -5021,6 +5026,7 @@ void modern_ui_exit(void)
     menu_scene_release();
     menu_windows_release();
     game_windows_release();
+    slip_release();
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
     SDL_DestroyTexture(single_player_texture);single_player_texture=NULL;
