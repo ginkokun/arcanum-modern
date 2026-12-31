@@ -177,60 +177,59 @@ static bool portrait_editor_action(int action)
 static void draw_portrait_editor(void)
 {
     if(portrait_editor.choosing) {
-        float w=fminf(720,canvas_w-40),h=660,x=(canvas_w-w)/2,y=(canvas_h-h)/2;
-        frame((SDL_FRect){x,y,w,h});
-        button_label(3,tr("Changer de portrait","Change portrait"),(SDL_FRect){x+24,y+24,w-48,52},true,GOLD);
-        draw_portrait(portrait_editor.selected,(SDL_FRect){canvas_w/2-128,y+100,256,256});
+        MenuWindow m=menu_window(false,tr("Changer de portrait","Change portrait"));
+        const float size=232,half=(m.w-16)/2;
+        draw_portrait(portrait_editor.selected,(SDL_FRect){canvas_w/2-size/2,m.y,size,size});
         int previous=portrait_editor.selected,next=portrait_editor.selected;
         bool has_previous=portrait_find_prev(portrait_editor.object,&previous);
         bool has_next=portrait_find_next(portrait_editor.object,&next);
-        menu_button((SDL_FRect){x+24,y+198,70,54},3001,"<",has_previous);
-        menu_button((SDL_FRect){x+w-94,y+198,70,54},3002,">",has_next);
-        menu_button((SDL_FRect){x+60,y+390,w-120,52},513,tr("Importer une image…","Import an image…"),true);
-        menu_paragraph(tr("Le portrait sera conservé dans votre prochaine sauvegarde.",
-            "The portrait will be stored in your next save."),(SDL_FRect){x+32,y+466,w-64,100},0,MUTED);
-        menu_button((SDL_FRect){x+24,y+h-76,(w-72)/2,52},514,tr("Annuler","Cancel"),true);
-        menu_button((SDL_FRect){x+w/2+12,y+h-76,(w-72)/2,52},515,tr("Utiliser ce portrait","Use this portrait"),true);
+        menu_button((SDL_FRect){canvas_w/2-size/2-24-MENU_BUTTON,m.y+(size-MENU_BUTTON)/2,MENU_BUTTON,MENU_BUTTON},3001,"<",has_previous);
+        menu_button((SDL_FRect){canvas_w/2+size/2+24,m.y+(size-MENU_BUTTON)/2,MENU_BUTTON,MENU_BUTTON},3002,">",has_next);
+        menu_button((SDL_FRect){canvas_w/2-MENU_CHOICE/2,m.y+size+20,MENU_CHOICE,MENU_BUTTON},513,tr("Importer une image…","Import an image…"),true);
+        menu_paragraph_aligned(tr("Le portrait sera conservé dans votre prochaine sauvegarde.",
+            "The portrait will be stored in your next save."),(SDL_FRect){m.x,m.y+size+80,m.w,m.foot-20-m.y-size-80},0,MUTED,true);
+        menu_window_rule(m);
+        menu_button((SDL_FRect){m.x,m.foot,half,MENU_BUTTON},514,tr("Annuler","Cancel"),true);
+        menu_button((SDL_FRect){m.x+half+16,m.foot,half,MENU_BUTTON},515,tr("Utiliser ce portrait","Use this portrait"),true);
         return;
     }
-    float w=fminf(1120,canvas_w-40),h=800,x=(canvas_w-w)/2,y=(canvas_h-h)/2;
-    frame((SDL_FRect){x,y,w,h});
-    centered(3,tr("Importer un portrait","Import portrait"),canvas_w/2,y+22,GOLD);
-    rule(x+30,y+75,w-60,MUTED);
+    MenuWindow m=menu_window(true,tr("Importer un portrait","Import portrait"));
     bool waiting=SDL_GetAtomicInt(&portrait_picker.state)!=0,loaded=portrait_editor.pixels!=NULL;
-    menu_button((SDL_FRect){x+32,y+94,240,42},513,tr("Choisir une image…","Choose image…"),!waiting);
-    button_label(1,portrait_editor.filename,(SDL_FRect){x+290,y+96,w-322,38},false,MUTED);
+    const float edge=440,right=m.x+edge+32,rw=m.w-edge-32;
+    float y=m.y;
+    menu_button((SDL_FRect){m.x,y,280,MENU_BUTTON},513,tr("Choisir une image…","Choose image…"),!waiting);
+    button_label(1,portrait_editor.filename,(SDL_FRect){m.x+296,y,m.w-296,MENU_BUTTON},false,MUTED);
+    y+=MENU_BUTTON+16;
     if(loaded && portrait_editor.dirty && SDL_GetTicks()-portrait_editor.preview_time>120)portrait_editor_preview();
-    float edge=440;
-    portrait_editor.crop_rect=(SDL_FRect){x+32,y+160,edge,edge};
-    fill(portrait_editor.crop_rect,(SDL_Color){30,22,16,255});
+    portrait_editor.crop_rect=(SDL_FRect){m.x,y,edge,edge};
+    menu_well(portrait_editor.crop_rect);
     if(loaded) {
         float side=portrait_editor_side();
         SDL_FRect src={portrait_editor.cx-side/2,portrait_editor.cy-side/2,side,side};
         SDL_RenderTexture(renderer,portrait_editor.source,&src,&portrait_editor.crop_rect);
     }
-    outline(portrait_editor.crop_rect,GOLD);
-    float right=x+510,rw=w-542;
-    text_draw(2,tr("Résultat en jeu","In-game result"),right,y+162,GOLD);
-    menu_paragraph(tr("Les deux formats sont convertis en 256 couleurs, compatibles avec le jeu classique.",
-        "Both sizes are converted to 256 colors, compatible with the classic game."),(SDL_FRect){right,y+205,rw,122},0,MUTED);
-    SDL_FRect big={right,y+340,160,160},small={right+190,y+340,80,80};
-    fill(big,(SDL_Color){30,22,16,255});fill(small,(SDL_Color){30,22,16,255});
+    button_label(2,tr("Résultat en jeu","In-game result"),(SDL_FRect){right,y-4,rw,36},false,GOLD);
+    menu_explanation(tr("Les deux formats sont convertis en 256 couleurs, compatibles avec le jeu classique.",
+        "Both sizes are converted to 256 colors, compatible with the classic game."),(SDL_FRect){right,y+36,rw,116},MUTED);
+    SDL_FRect big={right,y+160,160,160},small={right+184,y+160,80,80};
+    menu_well(big);menu_well(small);
     if(portrait_editor.preview_large)SDL_RenderTexture(renderer,portrait_editor.preview_large,NULL,&big);
     if(portrait_editor.preview_small)SDL_RenderTexture(renderer,portrait_editor.preview_small,NULL,&small);
-    outline(big,GOLD);outline(small,GOLD);
-    text_draw(0,"128 × 128",right,y+513,MUTED);text_draw(0,"64 × 64",right+190,y+433,MUTED);
-    menu_paragraph(tr("Glissez l’image pour cadrer le visage. Utilisez la molette ou les boutons pour zoomer.",
-        "Drag the image to frame the face. Use the wheel or buttons to zoom."),(SDL_FRect){right,y+550,rw,122},0,MUTED);
-    menu_button((SDL_FRect){x+32,y+620,48,40},516,"-",loaded && !waiting && portrait_editor.zoom>1);
+    text_draw(0,"128 × 128",right,y+324,MUTED);text_draw(0,"64 × 64",right+184,y+244,MUTED);
+    menu_explanation(tr("Glissez l’image pour cadrer le visage. Utilisez la molette ou les boutons pour zoomer.",
+        "Drag the image to frame the face. Use the wheel or buttons to zoom."),(SDL_FRect){right,y+360,rw,116},MUTED);
+    y+=edge+12;
+    menu_button((SDL_FRect){m.x,y,MENU_BUTTON,MENU_BUTTON},516,"-",loaded && !waiting && portrait_editor.zoom>1);
     char zoom[32];snprintf(zoom,sizeof(zoom),"%.0f %%",portrait_editor.zoom*100);
-    centered(1,loaded?zoom:"",x+144,y+629,GOLD);
-    menu_button((SDL_FRect){x+208,y+620,48,40},517,"+",loaded && !waiting && portrait_editor.zoom<8);
-    menu_button((SDL_FRect){x+272,y+620,200,40},518,tr("Recentrer","Reset crop"),loaded && !waiting);
-    if(portrait_editor.error_fr)menu_paragraph(tr(portrait_editor.error_fr,portrait_editor.error_en),(SDL_FRect){x+32,y+674,w-64,58},0,UI_RED);
-    else if(waiting)text_draw(1,tr("Choisissez une image dans la fenêtre ouverte.","Choose an image in the open dialog."),x+32,y+685,MUTED);
-    menu_button((SDL_FRect){x+32,y+742,240,42},514,tr("Annuler","Cancel"),!waiting);
-    menu_button((SDL_FRect){x+w-272,y+742,240,42},515,tr("Importer et utiliser","Import and use"),loaded && !waiting);
+    button_label(1,loaded?zoom:"",(SDL_FRect){m.x+MENU_BUTTON,y,96,MENU_BUTTON},true,GOLD);
+    menu_button((SDL_FRect){m.x+MENU_BUTTON+96,y,MENU_BUTTON,MENU_BUTTON},517,"+",loaded && !waiting && portrait_editor.zoom<8);
+    menu_button((SDL_FRect){m.x+edge-232,y,232,MENU_BUTTON},518,tr("Recentrer","Reset crop"),loaded && !waiting);
+    SDL_FRect note={right,y,rw,MENU_BUTTON};
+    if(portrait_editor.error_fr)button_label(0,tr(portrait_editor.error_fr,portrait_editor.error_en),note,false,UI_RED);
+    else if(waiting)button_label(0,tr("Choisissez une image dans la fenêtre ouverte.","Choose an image in the open dialog."),note,false,MUTED);
+    menu_window_rule(m);
+    menu_button((SDL_FRect){m.x,m.foot,200,MENU_BUTTON},514,tr("Annuler","Cancel"),!waiting);
+    menu_button((SDL_FRect){m.x+m.w-304,m.foot,304,MENU_BUTTON},515,tr("Importer et utiliser","Import and use"),loaded && !waiting);
 }
 static bool portrait_editor_event(SDL_Event* event,int ww,int wh)
 {

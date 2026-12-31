@@ -107,9 +107,9 @@ bool modern_background_loadout_generate(int64_t obj)
 static int background_item_rows[7];
 static void draw_background_equipment(float x,float y,float w)
 {
-    text_draw(0,tr("Argent de départ (vide = antécédent)","Starting money (empty = background)"),x,y+99,MUTED);
-    text_in_button((SDL_FRect){x+w-195,y+86,195,42},595,background_money,background_text_field==3,true);
-    text_in_button((SDL_FRect){x,y+145,w,42},596,*background_item_search?background_item_search:
+    button_label(0,tr("Argent de départ (vide = antécédent)","Starting money (empty = background)"),(SDL_FRect){x,y+90,w-192,MENU_BUTTON},false,MUTED);
+    menu_field((SDL_FRect){x+w-180,y+90,180,MENU_BUTTON},595,background_money,background_text_field==3,true);
+    menu_field((SDL_FRect){x,y+144,w,MENU_BUTTON},596,*background_item_search?background_item_search:
         tr("Rechercher un objet…","Search items…"),background_text_field==4,true);
     int count=0;
     for(int id=0;id<BACKGROUND_ITEM_LIMIT;id++)if(background_item_allowed(id)) {
@@ -126,17 +126,13 @@ static void draw_background_equipment(float x,float y,float w)
         if(*background_item_search && !SDL_strcasestr(name,background_item_search))continue;
         if(index++<background_item_page*7)continue;
         background_item_rows[row]=id;
-        float ry=y+201+row*40;
-        menu_paragraph(name,(SDL_FRect){x,ry+8,w-205,28},0,GOLD);
-        menu_button((SDL_FRect){x+w-190,ry,36,36},600+row*2,"-",background_quantities[id]>0);
+        float ry=y+202+row*MENU_ROW;
+        button_label(1,name,(SDL_FRect){x,ry,w-196,MENU_ROW},false,GOLD);
         char quantity[24];snprintf(quantity,sizeof(quantity),"%d",background_quantities[id]);
-        text_draw(0,quantity,x+w-146,ry+8,GOLD);
-        menu_button((SDL_FRect){x+w-36,ry,36,36},601+row*2,"+",background_quantities[id]<INT_MAX);
+        menu_stepper(x+w,ry+3,quantity,600+row*2,601+row*2,background_quantities[id]>0,background_quantities[id]<INT_MAX);
+        rule(x,ry+MENU_ROW,w,MENU_ROW_LINE);
         row++;
     }
-    menu_button((SDL_FRect){x,y+490,42,36},597,"<",background_item_page>0);
-    char page[40];snprintf(page,sizeof(page),"%d / %d",count?background_item_page+1:0,background_item_pages);
-    text_draw(0,page,x+58,y+499,MUTED);
-    menu_button((SDL_FRect){x+w-42,y+490,42,36},598,">",background_item_page+1<background_item_pages);
-    text_draw(0,tr("Quantités ajoutées à l’équipement habituel.","Quantities added to the usual equipment."),x,y+535,MUTED);
+    menu_pager(x+w/2,y+496,597,598,background_item_page,background_item_pages);
+    button_label(0,tr("Quantités ajoutées à l’équipement habituel.","Quantities added to the usual equipment."),(SDL_FRect){x,y+550,w,40},true,MUTED);
 }
