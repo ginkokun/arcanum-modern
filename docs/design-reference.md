@@ -261,6 +261,11 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-board-shade.png | 1673 × 181 | How much light the board takes off the table, multiplied over rows 579 to 941 of menu-scene.png at half size. |
 | menu-clockwork.png | 1000 × 932 | The wheels of the menu's clockwork, evenly lit, the light on them, the case, the clean dial, the gleam on its glass and a speck of dust. |
 | menu-lamp.png, menu-orb.png | 1673 × 471 | What the lamp and the orb add to the table when they glow. |
+| death-background.png | 1672 × 941 | The grave as a still picture, for when a picture of the moving one is missing. |
+| death-sky.png | 2196 × 340 | The sky of the death screen without a leaf, as bright as between the clouds. |
+| death-leaves.png | 2210 × 300 | Leaves and twigs, cut out. The branches bend them. |
+| death-scene.png | 2196 × 941 | Everything that stands, cut out against the sky. |
+| death-front.png | 2196 × 793 | What the mist passes behind, the seed stalks, dry leaves, and small maps that tell the engine where grass grows, how freely leaves move and what light a cloud leaves. |
 | menu-board-middle.png | 880 × 941 | The middle board on its stand, behind the gun. |
 | menu-board-wide.png | 1156 × 928 | The wide board. Its lower edge lies below the screen. |
 | menu-board-middle-shade.png, menu-board-wide-shade.png | 1673 × 181 | Their shadows on the table, as in menu-board-shade.png. |
@@ -273,6 +278,8 @@ Separate the artwork from the information that changes during play. Paint socket
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
+
+The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 
 ### Slicing and rotation
 

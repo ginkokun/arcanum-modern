@@ -47,6 +47,11 @@ jobs:
             /game/modern-ui/menu-clockwork.png
             /game/modern-ui/menu-lamp.png
             /game/modern-ui/menu-orb.png
+            /game/modern-ui/death-background.png
+            /game/modern-ui/death-sky.png
+            /game/modern-ui/death-leaves.png
+            /game/modern-ui/death-scene.png
+            /game/modern-ui/death-front.png
             /game/modern-ui/Heading.ttf
             /game/modern-ui/menu-board-middle.png
             /game/modern-ui/menu-board-middle-shade.png
@@ -273,6 +278,9 @@ jobs:
       - name: Check the menu's clockwork, watch and light
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_motion.py
+      - name: Check the living death screen
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_death_scene.py
       - name: Check the open Options tab and the value bars
         if: ${{ !cancelled() }}
         run: python3 tests/test_option_tabs.py

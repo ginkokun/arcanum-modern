@@ -61,6 +61,8 @@ set(SRCS
     "src/game/modern_autosave.h"
     "src/game/modern_save_directory.c"
     "src/game/modern_save_directory.h"
+    "src/ui/modern_death_scene.c"
+    "src/ui/modern_death_scene.h"
     "src/ui/modern_hd_slide.c"
     "src/ui/modern_media.c"
     "src/ui/modern_media.h"

@@ -1,5 +1,6 @@
 #include "game/dialog.h"
 #include "ui/tb_ui.h"
+#include "ui/modern_death_scene.h"
 #include "ui/modern_ui.h"
 
 #include <stdio.h>
@@ -300,6 +301,7 @@ bool sub_57CD60(int64_t source_obj, int64_t target_obj, char* buffer)
 // 0x57CDC0
 void end_death(void)
 {
+    modern_death_scene_prepare();
     anim_ui_event_add_delay(ANIM_UI_EVENT_TYPE_END_DEATH, -1, 5000);
 }
 

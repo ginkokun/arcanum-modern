@@ -291,7 +291,10 @@ int tig_video_flip(void)
             tig_fade_state.color.g,
             tig_fade_state.color.b,
             tig_fade_state.color.a);
+        /* A native slide also fills what the world leaves free at the sides. */
+        if (slide_overlay != NULL) SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
         SDL_RenderFillRect(tig_video_state.renderer, NULL);
+        if (slide_overlay != NULL) SDL_SetRenderLogicalPresentation(renderer, width, height, mode);
         SDL_SetRenderDrawBlendMode(tig_video_state.renderer, blend_mode);
     }
 
@@ -416,6 +419,13 @@ int tig_video_check_gamma_control(void)
     return TIG_OK;
 }
 
+/* The step that 60 of them a second have reached by now; the last one is never left out. */
+static int tig_video_fade_step(int step, int steps, Uint64 start)
+{
+    int due = (int)((SDL_GetTicks() - start) * 60 / 1000);
+    return SDL_clamp(due, step, steps - 1);
+}
+
 // NOTE: The original code implements fading using DirectDraw gamma ramp
 // adjustments which is not available in SDL3. This implementation achieves
 // fading effect by drawing alpha-blended rectangle covering entire window in
@@ -430,6 +440,7 @@ int tig_video_check_gamma_control(void)
 int tig_video_fade(tig_color_t color, int steps, float duration, TigFadeFlags flags)
 {
     int step;
+    Uint64 start = SDL_GetTicks();
 
     (void)duration;
 
@@ -445,6 +456,7 @@ int tig_video_fade(tig_color_t color, int steps, float duration, TigFadeFlags fl
         // Fade in by gradually reducing alpha from 255 (fully opaque) to 0
         // (completely transparent).
         for (step = 0; step < steps; step++) {
+            if ((flags & TIG_FADE_ON_TIME) != 0) step = tig_video_fade_step(step, steps, start);
             tig_fade_state.color.a = (Uint8)(255 - step * 255 / steps);
             tig_video_flip();
         }
@@ -452,6 +464,7 @@ int tig_video_fade(tig_color_t color, int steps, float duration, TigFadeFlags fl
         // Fade out by gradually increasing alpha from 0 (completely
         // transparent) to 255 (fully opaque).
         for (step = 0; step < steps; step++) {
+            if ((flags & TIG_FADE_ON_TIME) != 0) step = tig_video_fade_step(step, steps, start);
             tig_fade_state.color.a = (Uint8)(step * 255 / steps);
             tig_video_flip();
         }
