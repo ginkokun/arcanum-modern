@@ -2,7 +2,7 @@
 """List one finished HD component for the in-game download.
 
 The folder holds <preset>/<original name>.bik with presets 800, 1080 and 1440,
-portraits/<original name>.png, and slides/ and worldmap/ with
+portraits/<original name>.png, and slides/ with
 <module>-<original name>.png in lower case. Writes manifest.json beside them
 and prints a JSON summary. See docs/hd-media.md.
 """
@@ -15,8 +15,8 @@ import re
 import struct
 import sys
 
-# Largest side the game accepts for each kind of picture.
-PICTURES = {'portraits': 2048, 'slides': 4096, 'worldmap': 4096}
+# Largest side allowed for each kind of picture.
+PICTURES = {'portraits': 2048, 'slides': 4096}
 PRESETS = ('800', '1080', '1440', *PICTURES)
 COMPONENTS = {'movies': PRESETS[:3], **{p: (p,) for p in PICTURES}}
 NAME = re.compile(r'(?!(?:con|prn|aux|nul|com.|lpt.)\.)[A-Za-z0-9_-]{1,64}\.(?:bik|png)', re.I)
@@ -43,7 +43,7 @@ def check(path, label, side):
         if path.suffix != '.png' or path.stem.lower().endswith('_b'):
             raise ValueError(f'the game asks for <name>.png, never for <name>_b.png: {label}')
     elif path.name != path.name.lower() or '-' not in path.stem:
-        raise ValueError(f'the game asks for <module>-<name>.png in lower case: {label}')
+        raise ValueError(f'a slide is named <module>-<name>.png in lower case: {label}')
     if len(head) < 33 or head[:8] != b'\x89PNG\r\n\x1a\n' or head[12:16] != b'IHDR':
         raise ValueError(f'not a PNG file: {label}')
     width, height = struct.unpack('>II', head[16:24])

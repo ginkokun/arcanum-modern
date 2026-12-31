@@ -7,6 +7,7 @@ font, media service, graphics state changes or actual setting actions.
 from pathlib import Path
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 
@@ -425,5 +426,5 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='graphics-pages-') as d:
     p=Path(d)/'pages.c'; exe=Path(d)/'pages'; p.write_text(code)
     for defs in ([],['-DARC_MOVIE_REPLACEMENT_LAYER'],['-DARC_HD_SLICE'],['-DARC_HD_SLICE','-DARC_MOVIE_REPLACEMENT_LAYER']):
-        subprocess.run([os.environ.get('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror',*defs,str(p),'-o',str(exe),'-lm'],check=True)
+        subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c11','-Wall','-Wextra','-Werror',*defs,str(p),'-o',str(exe),'-lm'],check=True)
         subprocess.run([str(exe)],check=True)

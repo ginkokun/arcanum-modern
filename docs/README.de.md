@@ -1,6 +1,6 @@
 # Arcanum Renaissance — Deutsche Anleitung
 
-[English · Vollständige Anleitung](../README.md) · [Français](README.fr.md) · **Deutsch** · [Español](README.es.md) · [Italiano](README.it.md) · [Polski](README.pl.md) · [Русский](README.ru.md) · [Українська](README.uk.md)
+[English · Vollständige Anleitung](../README.md) · [Français](README.fr.md) · **Deutsch** · [Español](README.es.md) · [Italiano](README.it.md) · [Polski](README.pl.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [日本語](README.ja.md)
 
 Mit **Arcanum Renaissance** kannst du deine Gefährten im rundenbasierten Kampf selbst steuern, Ausrüstung vergleichen und auf der Karte eine Route einzeichnen. Im Tutorial auf der Insel kannst du die Steuerung ausprobieren, bevor du die Kampagne beginnst.
 

@@ -11,7 +11,7 @@ const HELPER: &str = if cfg!(windows) {
     "ArcanumModern/hd/hd-media-helper"
 };
 /// The parts that the helper keeps apart: name, folder of its notes, presets.
-const HD: [(&str, &str, &[&str]); 5] = [
+const HD: [(&str, &str, &[&str]); 4] = [
     ("movies", "modern-ui/hd-media", &["800", "1080", "1440"]),
     (
         "portraits",
@@ -19,7 +19,6 @@ const HD: [(&str, &str, &[&str]); 5] = [
         &["portraits"],
     ),
     ("slides", "modern-ui/hd-media/slides", &["slides"]),
-    ("worldmap", "modern-ui/hd-media/worldmap", &["worldmap"]),
     ("textures", "modern-ui/hd-media/textures", &["textures"]),
 ];
 

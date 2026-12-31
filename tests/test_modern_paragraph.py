@@ -25,6 +25,7 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "modern_glyphs.h"
+#include "modern_japanese_text.h"
 #include "stb_truetype.h"
 
 typedef struct {float x,y,w,h;} SDL_FRect;
@@ -140,6 +141,15 @@ int main(int argc,char** argv)
             stbtt_GetCodepointHMetrics(&book,cp,&advance,&bearing);
             fonts[0].glyphs[index].xadvance=advance*pixel_scale;
         }
+
+        const char* dots="…";
+        assert(codepoint(&dots)==0x2026 && stbtt_FindGlyphIndex(&book,0x2026));
+        fonts[0].glyphs[JP_GLYPH].xadvance=10;
+        trace.count=0;
+        SDL_FRect narrow={0,0,30,108};
+        assert(text_paragraph(0,27,"日本語。",narrow,0,(SDL_Color){0},false)==2);
+        assert(trace.count==2 && !strcmp(trace.row[0].line,"日本") && !strcmp(trace.row[1].line,"語。"));
+        assert(!japanese_break(0x300c,0x65e5) && !japanese_break(0x30b7,0x30e3));
 
         text_scale=scale;
         /* 1280x800 yields the 1010-wide panel in the 900-unit Modern canvas.

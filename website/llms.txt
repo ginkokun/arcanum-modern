@@ -10,7 +10,7 @@
 - [Trailer](https://www.youtube.com/watch?v=O50LVRPCGFI)
 - [Latest stable release](https://github.com/adraenor/arcanum-modern/releases/latest): current binaries, release notes and checksums.
 - [Player guide](https://github.com/adraenor/arcanum-modern#readme): requirements, controls, optional language packs, patches and troubleshooting.
-- [Game languages](https://arcanum-renaissance.org/#languages): English, French and German include text and campaign voices. German is available from Renaissance 2.8.0. Spanish, Italian, Polish, Russian and Ukrainian include text only.
+- [Game languages](https://arcanum-renaissance.org/#languages): English, French and German include text and campaign voices. Spanish, Italian, Japanese, Polish, Russian and Ukrainian include text only.
 - [FAQ](https://arcanum-renaissance.org/#faq): saves, subtitles, offline updates and optional HD maps.
 
 ## Project

@@ -9,7 +9,6 @@ typedef enum ModernMediaKind {
     MODERN_MEDIA_ICON,
     MODERN_MEDIA_MOVIE,
     MODERN_MEDIA_SLIDE,
-    MODERN_MEDIA_WORLD_MAP,
     MODERN_MEDIA_INTERFACE,
 } ModernMediaKind;
 
@@ -17,7 +16,7 @@ typedef enum ModernMediaKind {
  * Safe before UI initialization, including the first startup logo. */
 bool modern_visual_improvements_enabled(void);
 bool modern_visual_improvements_set(bool enabled);
-/* Slides and world maps belong to one module: name them "<module>-<file>.bmp".
+/* Slides belong to one module: name them "<module>-<file>.bmp".
  * Movie lookup maps the selected name only; the player's timed preflight does all movie I/O. */
 bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     char* path, size_t capacity);

@@ -365,7 +365,7 @@ pub(crate) fn run(args: &Args, store: &Store, trust: &Trust) -> Result<u8> {
     let answer = match verified(store, trust, args.refresh || args.command == "install", args.command == "install") {
         Ok(answer) => answer,
         Err(e) => {
-            if args.command == "install" && matches!(e.downcast_ref::<Stop>(), Some(Stop::NoSpace { .. } | Stop::UnsafeDrive)) { return Err(e); }
+            if args.command == "install" && matches!(e.downcast_ref::<Stop>(), Some(Stop::NoSpace { .. } | Stop::UnsafeDrive | Stop::Overloaded(_))) { return Err(e); }
             store.log(format!("textures: {e:#}")); Answer::Unknown
         }
     };
@@ -606,6 +606,7 @@ mod tests {
         requests: Arc<Mutex<Vec<Vec<String>>>>,
         cut: Arc<Mutex<Option<String>>>,
         offline: Arc<Mutex<bool>>,
+        overloaded: Arc<Mutex<bool>>,
     }
     impl World {
         fn new() -> Self {
@@ -614,14 +615,14 @@ mod tests {
             let state = game.join("modern-ui/hd-media");
             fs::create_dir_all(&state).unwrap();
             for name in ["lock", "catalogue", "progress", "helper.log"] { fs::write(state.join(name), b"media sentinel").unwrap(); }
-            for component in ["portraits", "slides", "worldmap"] {
+            for component in ["portraits", "slides"] {
                 fs::create_dir(state.join(component)).unwrap();
                 fs::write(state.join(component).join("sentinel"), b"media sentinel").unwrap();
             }
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let world = Self { _dir: dir, game, server: format!("http://{}", listener.local_addr().unwrap()),
-                replies: Arc::default(), requests: Arc::default(), cut: Arc::default(), offline: Arc::default() };
-            let (replies, requests, cut, offline) = (world.replies.clone(), world.requests.clone(), world.cut.clone(), world.offline.clone());
+                replies: Arc::default(), requests: Arc::default(), cut: Arc::default(), offline: Arc::default(), overloaded: Arc::default() };
+            let (replies, requests, cut, offline, overloaded) = (world.replies.clone(), world.requests.clone(), world.cut.clone(), world.offline.clone(), world.overloaded.clone());
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
                     let mut stream = stream.unwrap();
@@ -631,6 +632,12 @@ mod tests {
                     let path = lines[0].split(' ').nth(1).unwrap().to_owned();
                     requests.lock().unwrap().push(lines.clone());
                     if *offline.lock().unwrap() { continue; }
+                    if path.ends_with("/session") && *overloaded.lock().unwrap() {
+                        let body = b"{\"error\":\"new_sessions_paused\"}";
+                        let _ = write!(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                        let _ = stream.write_all(body);
+                        continue;
+                    }
                     let reply = replies.lock().unwrap().get(&path).cloned();
                     let Some(data) = reply else { let _ = write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); continue; };
                     let etag = format!("\"sha256-{}\"", hash(&data));
@@ -1068,9 +1075,24 @@ mod tests {
     }
 
     #[test]
+    fn overloaded_signed_texture_service_keeps_the_agreement() {
+        let w = World::new();
+        let trust = w.trust(&["/texture"], false);
+        let store = w.store();
+        store.prepare().unwrap();
+        store.want(&["textures"]).unwrap();
+        let before = w.outside();
+        *w.overloaded.lock().unwrap() = true;
+        assert_eq!(w.exec("install", &[], &trust), crate::OVERLOADED);
+        assert_eq!(w.store().wanted(), vec!["textures"]);
+        assert_eq!(w.outside(), before);
+        assert!(!w.paths().iter().any(|path| path.contains("/parts/")));
+    }
+
+    #[test]
     fn media_output_does_not_read_texture_catalogue() {
         let w=World::new(); let trust=w.trust(&["/texture"],false);
-        let media=|| [Component::Movies,Component::Portraits,Component::Slides,Component::Worldmap].into_iter().map(|component| {
+        let media=|| [Component::Movies,Component::Portraits,Component::Slides].into_iter().map(|component| {
             let mut store=Store::for_component(&w.game,component).unwrap();
             store.assume_free = Some(1_000_000_000);
             let origin=crate::catalogue::Origin::with(vec![],component,Some(w.trust(&["/texture"],false)));

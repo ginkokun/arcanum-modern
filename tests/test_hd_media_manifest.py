@@ -61,7 +61,6 @@ class Manifest(unittest.TestCase):
         for component, name, data in (
             ('portraits', 'DWM1.png', png(2048, 2048)),
             ('slides', 'arcanum-one.png', png(4096, 3072)),
-            ('worldmap', 'arcanum-map.png', png(4096, 4096)),
         ):
             self.add(f'{component}-v1/{component}/{name}', data)
             code, report = self.build(component, self.folder/f'{component}-v1')
@@ -70,7 +69,7 @@ class Manifest(unittest.TestCase):
         for name, data in (('portraits/DWM1_b.png', png(512, 512)), ('portraits/ELF1.PNG', png(256, 256)),
                            ('portraits/ELF1.png', b'not a picture'), ('portraits/ELF1.png', png(2049, 1)),
                            ('portraits/ELF1.png', png(0, 1)), ('slides/Arcanum-two.png', png(8, 6)),
-                           ('slides/two.png', png(8, 6)), ('worldmap/arcanum-big.png', png(4097, 4097))):
+                           ('slides/two.png', png(8, 6)), ('slides/arcanum-big.png', png(4097, 4097))):
             with self.subTest(name=name, data=data):
                 component = name.split('/')[0]
                 self.add(f'{component}-v1/{name}', data)

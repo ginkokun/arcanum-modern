@@ -219,7 +219,6 @@ fn spanish(en: &str) -> &str {
         "movies" => "vídeos",
         "portraits" => "retratos",
         "story slides" => "ilustraciones de la historia",
-        "world map" => "mapa del mundo",
         "The places you walk through keep their original graphics." => {
             "Los lugares que recorres conservan sus gráficos originales."
         }
@@ -246,6 +245,7 @@ fn spanish(en: &str) -> &str {
         "No connection. The downloaded part is kept." => {
             "Sin conexión. Se conserva la parte descargada."
         }
+        "High demand, try again later" => "Mucha demanda, inténtalo más tarde",
         "The downloaded file is damaged." => "El archivo descargado está dañado.",
         "HD textures cannot be installed safely on this type of drive." => {
             "En este tipo de unidad no se pueden instalar las texturas HD de forma segura."

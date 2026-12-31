@@ -42,6 +42,8 @@ pub enum Stop {
     NoSpace { missing: u64 },
     Checksum(String),
     Network(String),
+    /// The service has too much to do, or takes a break. Later it may answer.
+    Overloaded(String),
     /// Files cannot be moved here without the risk of replacing another one.
     UnsafeDrive,
     /// These movies wait until the player has moved another file away.
@@ -55,6 +57,7 @@ impl std::fmt::Display for Stop {
             Stop::NoSpace { missing } => write!(f, "not enough disk space: {missing} bytes short"),
             Stop::Checksum(name) => write!(f, "checksum mismatch: {name}"),
             Stop::Network(why) => write!(f, "download failed: {why}"),
+            Stop::Overloaded(why) => write!(f, "the service is overloaded: {why}"),
             Stop::Unresolved(what) => write!(f, "{what}"),
             Stop::UnsafeDrive => write!(
                 f,
@@ -264,7 +267,6 @@ impl Store {
             Component::Movies => STATE,
             Component::Portraits => "modern-ui/hd-media/portraits",
             Component::Slides => "modern-ui/hd-media/slides",
-            Component::Worldmap => "modern-ui/hd-media/worldmap",
             Component::Textures => "modern-ui/hd-media/textures",
         };
         let store = Self {

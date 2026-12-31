@@ -15,13 +15,14 @@ args = parser.parse_args()
 with tempfile.TemporaryDirectory(prefix='renaissance-ui-test-') as directory:
     state = Path(directory)/'state.txt'
     for language, offer, status, play, auto in (
+        ('ja', 0, '日本語の準備ができました。', '更新せずにプレイ', 'ゲームを自動起動'),
         ('fr', 0, 'Téléchargement de v2.0.2 · 64 %', 'Jouer sans mise à jour', 'Lancer le jeu automatiquement'),
         ('en', 0, 'Downloading v2.0.2 · 64%', 'Play without updating', 'Launch the game automatically'),
         ('fr', 20, 'Installation facultative : choisissez une option.', 'Continuer sans installer', 'Installer'),
         ('es', 21, 'Instalación opcional. Elige una opción.', 'Continuar sin instalar', 'Instalar'),
         ('en', 23, 'Optional installation: choose an option.', 'Continue without installing', 'Install'),
     ):
-        locale = {'en': 0, 'fr': 1, 'es': 2}[language]
+        locale = {'en': 0, 'fr': 1, 'es': 2, 'ja': 0}[language]
         state.write_text(f'64 true true true {offer} 0 0 0 {locale}\n'+status+'\nVersion: 2.0.1\nRELEASE NOTES · v2.0.2\n'+play+'\n'+auto+'\n'
                          + ('Portraits personnalisés, compétences et antécédents. A long release note wraps across the panel.\n'*25), encoding='utf-8', newline='\n')
         subprocess.run([str(args.renderer.resolve()), str(state), str(args.background.resolve()),

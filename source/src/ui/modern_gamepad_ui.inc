@@ -285,6 +285,7 @@ static void pad_collect_focus(void)
         PadFocus* n=&pad_focus_nodes[i];
         if(screen!=pad_draw_context && tutorial_gamepad && tutorial_step==TUTORIAL_SERVICES
             && n->action==429 && pad_graphics()){pad_focus_index=i;break;}
+        /* The arrow just used is now disabled: focus the other one. */
         if (graphics_page_focus_pending && pad_graphics()
             && n->action == (graphics_page ? GRAPHICS_PREVIOUS_PAGE_ACTION : GRAPHICS_NEXT_PAGE_ACTION)) {
             pad_focus_index = i;

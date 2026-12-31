@@ -146,12 +146,10 @@ bool modern_media_path(ModernMediaKind kind, const char* filename, int palette,
     switch (kind) {
     case MODERN_MEDIA_PORTRAIT:
     case MODERN_MEDIA_SLIDE:
-    case MODERN_MEDIA_WORLD_MAP:
         if (SDL_strcasecmp(ext, ".bmp") != 0)
             return false;
         written = SDL_snprintf(path, capacity, "modern-ui/hd-%s/%.*s.png",
-            kind == MODERN_MEDIA_PORTRAIT ? "portraits" : kind == MODERN_MEDIA_SLIDE ? "slides"
-                                                                                     : "worldmap",
+            kind == MODERN_MEDIA_PORTRAIT ? "portraits" : "slides",
             (int)length - 4, filename);
         limit = 64 * MEDIA_MIB;
         break;

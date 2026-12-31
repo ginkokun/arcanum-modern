@@ -254,7 +254,7 @@ else echo "{{\"presets\":[{{\"removable\":$bytes}},{{\"removable\":0}}]}}"; fi
         assert!(!calls(&f).contains("remove"));
         f.uninstall(Some(false)).unwrap();
         // The helper is not even asked.
-        assert_eq!((calls(&f).as_str(), hd(&f)), ("", 4));
+        assert_eq!((calls(&f).as_str(), hd(&f)), ("", 3));
         assert!(!f.at(MANIFEST).exists() && !f.at(HELPER).exists());
         // Later the player gives up the HD files, too.
         f.uninstall(None).unwrap();
@@ -264,7 +264,7 @@ else echo "{{\"presets\":[{{\"removable\":$bytes}},{{\"removable\":0}}]}}"; fi
             .lines()
             .filter_map(|line| line.strip_prefix("remove ").map(str::to_owned))
             .collect();
-        assert_eq!(removals, ["textures", "worldmap", "portraits", "movies"]);
+        assert_eq!(removals, ["textures", "portraits", "movies"]);
         assert!(f.uninstall(Some(true)).is_err());
         assert!(f.at(SETTINGS).exists() && f.at("SAVE/player.gsi").exists());
 
@@ -273,6 +273,19 @@ else echo "{{\"presets\":[{{\"removable\":$bytes}},{{\"removable\":0}}]}}"; fi
         uninstall(&f.root, &f.root, Some(true), &|_| ()).unwrap();
         assert_eq!(hd(&f), 0);
         assert!(!f.at(MANIFEST).exists() && !f.at(HELPER).exists());
+    }
+
+    #[test]
+    fn obsolete_world_map_is_not_managed_by_the_new_helper() {
+        let f = with_helper("");
+        let path = "modern-ui/hd-worldmap/arcanum-chunks.png";
+        let notes = "modern-ui/hd-media/worldmap/wanted";
+        put(&f.root, path, b"old map");
+        put(&f.root, notes, b"worldmap\n");
+        f.uninstall(Some(true)).unwrap();
+        assert_eq!(fs::read(f.at(path)).unwrap(), b"old map");
+        assert_eq!(fs::read(f.at(notes)).unwrap(), b"worldmap\n");
+        assert!(!calls(&f).contains("remove worldmap"));
     }
 
     #[test]
@@ -364,7 +377,7 @@ else echo "{{\"presets\":[{{\"removable\":$bytes}},{{\"removable\":0}}]}}"; fi
         let f = with_helper("");
         put(&f.source, HELPER, b"#!/bin/sh\nrm -rf \"$3\"\n");
         assert!(f.uninstall(Some(true)).is_err());
-        assert_eq!(hd(&f), 4);
+        assert_eq!(hd(&f), 3);
         assert!(f.at(MANIFEST).exists());
     }
 

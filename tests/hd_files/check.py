@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import struct
 import subprocess
 import sys
@@ -22,7 +23,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PRESETS = {'800': 3, '1080': 5, '1440': 7}
 MOVIES = ('50000.bik', 'SierraLogo.bik')
-PICTURES = {'portraits': 'HUM_01.png', 'slides': 'arcanum-a.png', 'worldmap': 'arcanum-b.png'}
+PICTURES = {'portraits': 'HUM_01.png', 'slides': 'arcanum-a.png'}
 options = argparse.Namespace()
 
 
@@ -32,7 +33,7 @@ def movie(preset, name):
 
 
 def picture(kind):
-    size = {'portraits': (256, 256), 'slides': (3200, 2400), 'worldmap': (1000, 1000)}[kind]
+    size = {'portraits': (256, 256), 'slides': (3200, 2400)}[kind]
     return b'\x89PNG\r\n\x1a\n'+struct.pack('>I4sII', 13, b'IHDR', *size)+kind.encode()*2000
 
 
@@ -132,13 +133,34 @@ class HdFiles(unittest.TestCase):
         if not maps:
             environment['PROBE_MAPS_READY'] = '1'
         source = source or self.listed
-        if source != 'none':
-            environment['ARCANUM_HD_MEDIA_SOURCE'] = str(source or self.source)
+        # The production source list is no longer empty. Tests must never use it.
+        environment['ARCANUM_HD_MEDIA_SOURCE'] = str(self.game/'unlisted' if source == 'none' else source or self.source)
         if options.interface:
             environment['ARCANUM_UI_LANGUAGE'] = 'zz'
         environment |= {k: str(v) for k, v in env.items()}
-        result = subprocess.run([options.probe, *map(str, size), str(scale), page if isinstance(page, str) else 'page' if page else 'offer', *steps],
-                                cwd=self.game, env=environment, capture_output=True, text=True, timeout=60)
+        # Model a deliberately unlisted component without the production service.
+        # The real local helper still provides free space, state and error codes.
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        original = None
+        if source == 'none' and helper.is_file():
+            (self.game/'unlisted').mkdir(exist_ok=True)
+            original = helper.read_bytes()
+            with tempfile.NamedTemporaryFile(prefix='no-source-helper-', dir=helper.parent, delete=False) as copy:
+                copy.write(original)
+                local = Path(copy.name)
+            local.chmod(0o755)
+            quoted = shlex.quote(str(local))
+            helper.write_text('#!/bin/sh\n'
+                f'if [ "$1" = status ]; then out=$({quoted} "$@") || exit $?; '
+                "printf '%s\\n' \"$out\" | sed -e 's/^source .*/source none/' -e 's/^component \\([^ ]*\\) .*/component \\1 none/'; "
+                f'else exec {quoted} "$@"; fi\n')
+        try:
+            result = subprocess.run([options.probe, *map(str, size), str(scale), page if isinstance(page, str) else 'page' if page else 'offer', *steps],
+                                    cwd=self.game, env=environment, capture_output=True, text=True, timeout=60)
+        finally:
+            if original is not None:
+                helper.write_bytes(original)
+                local.unlink()
         if not ok:
             self.assertNotEqual(result.returncode, 0)
             return result.stderr
@@ -227,14 +249,30 @@ class HdFiles(unittest.TestCase):
 
     def test_a_part_without_a_source_is_not_offered(self):
         self.publish_pictures()
-        for state in 'none', 'offline':
+        for state in 'none', 'offline', 'busy':
             with self.subTest(state=state):
                 self.change_status(f'component movies {state}')
-                self.run_dialog('expect:movies=0', 'expect:advanced=0', 'expect:parts=3', 'key:esc')
+                self.run_dialog('expect:movies=0', 'expect:advanced=0', 'expect:parts=2', 'key:esc')
         self.change_status('component movies none')
         self.run_dialog('click:start')
         self.assert_pictures(*PICTURES)
         self.assertEqual(self.installed(), set())
+
+    def test_a_part_that_was_not_reached_is_not_noted_as_offered(self):
+        self.publish_pictures()
+        settings = self.game/'modern-ui/settings.ini'
+        for state, bits in ('ready', 8|1), ('offline', 1), ('busy', 1):
+            with self.subTest(state=state):
+                settings.unlink(missing_ok=True)
+                self.change_status(f'component portraits {state}')
+                self.run_dialog('expect:movies=1', 'key:esc')
+                self.assertIn(f'HdMoviesOffered={bits}', settings.read_text().split())
+        for state, bits in ('offline', 8), ('busy', 8):
+            with self.subTest(movies=state):
+                settings.unlink(missing_ok=True)
+                self.change_status(f'component movies {state}')
+                self.run_dialog('expect:movies=0', 'key:esc')
+                self.assertIn(f'HdMoviesOffered={bits}', settings.read_text().split())
 
     def test_an_unusable_folder_of_one_kind_leaves_the_rest(self):
         self.publish_pictures()
@@ -242,9 +280,9 @@ class HdFiles(unittest.TestCase):
         state.mkdir(parents=True)
         (state/'wanted').write_text('not a preset\n')
         (self.game/'modern-ui/hd-portraits').symlink_to(self.source)
-        self.run_dialog('expect:movies=1', 'expect:parts=3', 'click:start', 'wait:offer=maps', 'key:esc', maps=True, PROBE_FINISH=1)
+        self.run_dialog('expect:movies=1', 'expect:parts=2', 'click:start', 'wait:offer=maps', 'key:esc', maps=True, PROBE_FINISH=1)
         self.assert_installed('800')
-        self.assert_pictures('slides', 'worldmap')
+        self.assert_pictures('slides')
 
     def test_only_a_new_part_is_offered_after_a_refusal(self):
         self.run_dialog('click:start')
@@ -256,7 +294,7 @@ class HdFiles(unittest.TestCase):
         self.assertIn('HdMoviesOffered=13', settings.read_text())
         # The movies of this screen were declined; the pictures are new.
         settings.write_text(settings.read_text().replace('HdMoviesOffered=13', 'HdMoviesOffered=5'))
-        self.run_dialog('expect:movies=0', 'expect:advanced=0', 'expect:parts=3', 'click:start', size=(2560, 1440))
+        self.run_dialog('expect:movies=0', 'expect:advanced=0', 'expect:parts=2', 'click:start', size=(2560, 1440))
         self.assert_pictures(*PICTURES)
         self.assert_installed('800')
 
@@ -374,9 +412,12 @@ class HdFiles(unittest.TestCase):
         self.assertEqual(self.installed(), set())
         self.run_dialog('expect:movies=1', 'expect:start=0', 'key:esc')
         self.set_free(20_000_000_000)
-        self.assertIn('never opened', self.run_dialog('key:esc', ok=False, PROBE_FINISH=1))
+        # Observe the resumed download through the maps offer first. A failed
+        # probe for a closed dialog could race the tiny completed download.
         self.resume()
         self.assert_installed('800')
+        self.assertEqual(self.wanted(), [])
+        self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
 
     def test_giving_up_movies_that_do_not_fit_keeps_the_pictures(self):
         self.publish_pictures()
@@ -465,6 +506,52 @@ class HdFiles(unittest.TestCase):
         self.run_dialog('click:start', 'wait:movies=failed', 'expect:code=8', 'expect:retry=1',
                         self.shot('20-unsafe-drive'), 'click:play')
         self.assertFalse(self.installed())
+
+    def test_an_overloaded_service_is_named(self):
+        """Not as a missing connection. What was received and agreed to stays."""
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        good = helper.read_text()
+        helper.write_text(good.replace('exec', '[ "$1" = install ] && exit 9\nexec', 1))
+        self.run_dialog('click:start', 'wait:movies=failed', 'expect:code=9', 'expect:retry=1', 'expect:busy_error=1',
+                        self.shot('31-overloaded'), 'click:play')
+        settings = self.game/'modern-ui/settings.ini'
+        settings.unlink(missing_ok=True)
+        self.run_dialog('key:esc')
+        settings.unlink(missing_ok=True)
+        helper.write_text('#!/bin/sh\n'+f'"{options.helper}" "$@" --assume-free 20000000000 | sed "s/ready$/busy/"\n')
+        self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
+        self.assertNotIn('HdMoviesOffered=1', settings.read_text() if settings.exists() else '')
+        self.run_dialog('wait:idle', 'expect:source=busy', 'expect:busy_row=1', self.shot('32-manage-overloaded'), 'key:esc', page=True)
+        helper.write_text(good)
+        self.run_dialog('expect:movies=1', 'key:esc')
+
+    def test_overloaded_unlisted_portraits_do_not_make_installed_slides_everything(self):
+        self.publish_pictures('slides')
+        self.run_dialog('click:start')
+        self.assert_installed('800')
+        self.assert_pictures('slides')
+        self.change_status('component portraits busy')
+        self.run_dialog('wait:idle', 'expect:source=ready', 'expect:busy_row=1', 'expect:busy_picture=1',
+                        'expect:all_row=0', 'key:esc', page=True)
+
+    def test_overloaded_portraits_do_not_hide_downloadable_slides(self):
+        self.publish_pictures('slides')
+        self.change_status('component portraits busy')
+        self.run_dialog('wait:idle', 'expect:source=ready', 'expect:busy_row=1', 'expect:busy_picture=1',
+                        'expect:all_row=1', 'expect:pictures_row=1', 'click:pictures', 'wait:movies=done',
+                        'wait:idle', 'expect:busy_picture=1', 'key:esc', page=True)
+        self.assert_pictures('slides')
+        self.assertFalse(self.installed())
+
+    def test_overloaded_cached_portraits_do_not_reserve_space_for_healthy_slides(self):
+        self.publish_pictures()
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(f'#!/bin/sh\nif [ "$1" = status ]; then "{options.helper}" "$@" --assume-free 200000000 | '
+                          "sed -e 's/^component portraits .*/component portraits busy/' "
+                          "-e 's/^preset portraits .*/preset portraits 1 8000000000 8000000000 0 0/'; "
+                          f'else exec "{options.helper}" "$@" --assume-free 200000000; fi\n')
+        self.run_dialog('wait:idle', 'expect:source=ready', 'expect:busy_row=1', 'expect:busy_picture=1',
+                        'expect:pictures_row=1', 'expect:all_row=1', 'key:esc', page=True)
 
     def test_a_damaged_file_is_reported_and_can_be_retried(self):
         bad = self.source/'800'/MOVIES[0]
@@ -699,9 +786,14 @@ class HdFiles(unittest.TestCase):
         self.publish_pictures()
         self.run_dialog('click:skip')
         self.assertIn('never opened', self.run_dialog('key:esc', ok=False))
-        self.run_dialog('wait:idle', 'expect:all_row=1', self.shot('28-page-missing'), 'click:all', 'wait:movies=running',
-                        'expect:all_row=0', 'expect:running=pictures', 'expect:running=1080', 'wait:movies=done', 'wait:idle',
-                        'expect:all_row=0', self.shot('29-page-installed'), 'key:esc', page=True, size=(1920, 1080))
+        # Do not race a tiny two-picture fixture: pause its local PNG transfer
+        # until both queued rows have been observed, then let the job finish.
+        with Server(self.source) as server:
+            server.stall_after, server.stalls = 10, '.png'
+            self.let_go_when_told(server)
+            self.run_dialog('wait:idle', 'expect:all_row=1', self.shot('28-page-missing'), 'click:all', 'wait:movies=running',
+                            'expect:all_row=0', 'expect:running=pictures', 'expect:running=1080', 'touch:go', 'wait:movies=done', 'wait:idle',
+                            'expect:all_row=0', self.shot('29-page-installed'), 'key:esc', page=True, size=(1920, 1080), source=server.url)
         self.assert_pictures(*PICTURES)
         self.assert_installed('1080')
         self.assertIn('never opened', self.run_dialog('key:esc', ok=False, size=(1920, 1080)))

@@ -86,7 +86,7 @@ static WmapInfo wmap_ui_mode_info[] = {
 };
 static const int wmap_ui_mode = 0;
 
-static const char* gamelib_current_module_name_get(void) { return module; }
+static const char* gamelib_loaded_module_name_get(void) { return module; }
 static int tig_video_renderer_get(SDL_Renderer** result)
 {
     *result = renderer;
@@ -189,15 +189,14 @@ static bool portrait_found(void)
     return modern_media_path(MODERN_MEDIA_PORTRAIT, "face.bmp", 0, path, sizeof(path));
 }
 
-static void expect(bool slides, bool map, bool portraits)
+static void expect(bool slides, bool portraits)
 {
-    assert(slide_shown() == slides && world_map_ready() == map && portrait_found() == portraits);
+    assert(slide_shown() == slides && portrait_found() == portraits);
 }
 
 static void replace(const char* from, const char* to)
 {
     assert(SDL_CopyFile(from, to));
-    world_map_clear();
 }
 
 static void check_terrain(void)
@@ -223,24 +222,18 @@ static void check_terrain(void)
 
     assert(world_logs > 0);
 
-    /* The last case is what the modern continent view composes: the picture
-     * where the terrain was, and the game's own mark on top of it. */
-    assert(world_map_ready());
+    /* The actual game map terrain and its town mark survive on the same
+     * software renderer, even with an obsolete HD map file on disk. */
+    modern_map_render_pass = 2;
+    modern_map_terrain_hidden = false;
+    wmap_world_refresh_rect(NULL);
     SDL_Texture* marks = map_overlay_texture(&window);
-    const SDL_FRect whole = { 0, 0, MAP, MAP }, dest = { 0, 0, 32, 32 };
+    const SDL_FRect dest = { 0, 0, 32, 32 };
     assert(marks);
     SDL_SetTextureScaleMode(marks, SDL_SCALEMODE_NEAREST);
-    world_map_draw(whole, dest);
     SDL_RenderTexture(renderer, marks, NULL, &dest);
-    assert(pixel(2, 2) == mark && pixel(12, 12) == 0x0000ff);
+    assert(pixel(2, 2) == mark && pixel(12, 12) == land);
     SDL_DestroyTexture(marks);
-
-    /* The picture has two pixels per map pixel. The town at map pixel 2,1 has a
-     * colour of its own and must fill the view of exactly that pixel. */
-    world_map_draw((SDL_FRect) { 2, 1, 1, 1 }, dest);
-    assert(world_map_scale == 2 && pixel(16, 16) == 0xff0000);
-    world_map_draw((SDL_FRect) { 1, 1, 1, 1 }, dest);
-    assert(pixel(8, 16) == 0x0000ff);
 }
 
 int main(void)
@@ -251,36 +244,37 @@ int main(void)
     const char* slide = "modern-ui/hd-slides/arcanum-tale.png";
     const char* map = "modern-ui/hd-worldmap/arcanum-chunks.png";
 
-    expect(false, false, true);
+    expect(false, true);
     replace("slide.png", slide);
-    expect(true, false, true);
+    expect(true, true);
+    check_terrain();
     replace("map.png", map);
-    expect(true, true, true);
+    expect(true, true);
     check_terrain();
 
     /* One switch hides everything and brings it back. */
     assert(modern_visual_improvements_set(false));
-    expect(false, false, false);
+    expect(false, false);
     assert(modern_visual_improvements_set(true));
-    expect(true, true, true);
+    expect(true, true);
 
     /* Another module has its own pictures under the same names. */
     module = "Vormantown";
-    expect(false, false, true);
+    expect(false, true);
     module = "Arcanum";
-    expect(true, true, true);
+    expect(true, true);
 
     replace("broken.png", slide);
-    expect(false, true, true);
+    expect(false, true);
     replace("wide.png", slide);
     int decoded = png_decodes;
-    expect(false, true, true);
+    expect(false, true);
     assert(png_decodes == decoded); /* oversized dimension never enters decoder */
     replace("giant.png", slide);
-    expect(false, true, true);
+    expect(false, true);
     assert(png_decodes == decoded);
     replace("map.png", slide);
-    expect(false, true, true);
+    expect(false, true);
     assert(png_decodes == decoded);
     SDL_Surface* original = SDL_CreateSurface(8, 6, SDL_PIXELFORMAT_RGBA32);
     assert(original);
@@ -301,15 +295,15 @@ int main(void)
     SDL_DestroyTexture(fallback.image);
     SDL_DestroySurface(original);
     replace("broken.png", map);
-    expect(true, false, true);
+    expect(true, true);
+    check_terrain();
     replace("wide.png", map);
-    expect(true, false, true);
-    replace("slide.png", map); /* Not the shape of this map. */
-    expect(true, false, true);
+    check_terrain();
+    replace("slide.png", map);
+    check_terrain();
     replace("map.png", map);
-    expect(true, true, true);
+    check_terrain();
 
-    world_map_clear();
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
     puts("{\"slides\":\"ok\",\"world_map\":\"ok\",\"independent\":true,\"fallback\":\"original\",\"pixel_renderer\":\"SDL software\"}");

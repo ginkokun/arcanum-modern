@@ -28,6 +28,7 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "modern_glyphs.h"
+#include "modern_japanese_text.h"
 #include "stb_truetype.h"
 ''' + SDL_UTF8_STUBS + r'''
 
@@ -84,10 +85,23 @@ static void SDL_DestroyTexture(SDL_Texture* tex){(void)tex;}
 static void SDL_SetTextureColorMod(SDL_Texture* t,Uint8 r,Uint8 g,Uint8 b)
 {(void)t;(void)r;(void)g;(void)b;}
 static void SDL_SetTextureAlphaMod(SDL_Texture* t,Uint8 a){(void)t;(void)a;}
+static float ink_right,ink_bottom;
+/* Check the actual Japanese outline against the page bounds. */
+static void japanese_draw(int c,float x,float baseline,float height,SDL_Color color)
+{
+    (void)color;
+    stbtt_fontinfo face;
+    assert(stbtt_InitFont(&face,book_font_data,0) && stbtt_FindGlyphIndex(&face,c));
+    int l,t,r,b;
+    float scale=stbtt_ScaleForPixelHeight(&face,height);
+    stbtt_GetCodepointBitmapBox(&face,c,scale,scale,&l,&t,&r,&b);
+    ink_right=fmaxf(ink_right,x+r);
+    ink_bottom=fmaxf(ink_bottom,baseline+b);
+}
 /* Plain journal text must not be interpreted as a controller prompt. */
 static void pad_mark_draw(int mark,SDL_FRect r,SDL_Color color)
 {(void)mark;(void)r;(void)color;assert(0);}
-static float ink_right,ink_bottom;
+
 static void SDL_RenderTexture(void* r,SDL_Texture* t,const SDL_FRect* src,const SDL_FRect* dst)
 {
     (void)r;(void)t;
@@ -203,6 +217,10 @@ int main(int argc,char** argv)
     assert(line_count>1);
     for(int scale=75;scale<=150;scale+=25) {
         // A nonempty section with zero matched entries follows the same draw path as an empty section.
+        const char* jp="検索に一致する記録はありません。海岸の村やヴァージルの名前など、短い言葉で検索してください。";
+        journal_frame(960,800,scale,"Absent",jp);
+        empty_message(jp,false,false);
+        assert(line_count>1);
         journal_frame(1280,800,scale,"Absent",polish);
         empty_message(polish,false,scale==100 || scale==150);
         assert(line_count>1);

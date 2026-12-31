@@ -7,11 +7,13 @@
 #include "stb_image.h"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
+#include "../../source/src/ui/modern_japanese.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static SDL_Renderer* renderer;
+static unsigned char* font_data;
 extern const unsigned char modern_website_png[];
 extern const size_t modern_website_png_size;
 // White Discord symbol from https://discord.com/branding.
@@ -32,6 +34,7 @@ enum { LINK_COUNT = SDL_arraysize(links) };
 enum { FONT_DENSITY = 2, FONT_SIZE = 512 * FONT_DENSITY, FONT_HEIGHT = 19 * FONT_DENSITY, LATIN_FIRST = 0x20, LATIN_EXT_FIRST = 0x0100,
     LATIN_COUNT = LATIN_EXT_FIRST - LATIN_FIRST, LATIN_EXT_COUNT = 0x80,
     CYRILLIC_FIRST = 0x0400, CYRILLIC_COUNT = 0x92 };
+_Static_assert(FONT_SIZE == JP_SIDE, "Launcher uses the same quad size for every font texture");
 /* Match the Modern UI Cyrillic range without repacking the existing Latin glyphs. */
 static SDL_Texture *background, *font, *cyrillic_font;
 static stbtt_bakedchar glyphs[LATIN_COUNT + LATIN_EXT_COUNT], cyrillic_glyphs[CYRILLIC_COUNT];
@@ -76,7 +79,7 @@ static unsigned codepoint(const char** p)
     else if(c>=0xf0 && s[0] && s[1] && s[2]){c='?';s+=3;}
     *p=(const char*)s;
     if(c==0x2192)c='>';if(c==0x201c||c==0x201d)c='"';
-    if(c==0x2022)c='-';if(c==0x2019)c='\'';if(c==0x2013||c==0x2014)c='-';if(c==0x2026)c='.';
+    if(c==0x2022)c='-';if(c==0x2019)c='\'';if(c==0x2013||c==0x2014)c='-';
     return c;
 }
 
@@ -86,6 +89,14 @@ static const stbtt_bakedchar* glyph(unsigned c, SDL_Texture** atlas, int* index)
         if (atlas) *atlas = cyrillic_font;
         if (index) *index = (int)(c - CYRILLIC_FIRST);
         return cyrillic_glyphs;
+    }
+    if (c >= 0x2000) {
+        const stbtt_bakedchar* g = japanese_glyph(renderer, font_data, c, FONT_HEIGHT);
+        if (g) {
+            if (atlas) *atlas = japanese.texture;
+            if (index) *index = 0;
+            return g;
+        }
     }
     if (c < LATIN_FIRST || c >= LATIN_EXT_FIRST + LATIN_EXT_COUNT
         || (c >= LATIN_EXT_FIRST && !latin_extended_present[c - LATIN_EXT_FIRST])) c = '?';
@@ -1003,7 +1014,7 @@ int main(int argc,char** argv)
         links[i].icon = load_icon(links[i].png, *links[i].size);
         if (check && !links[i].icon) return 1;
     }
-    size_t size;void* font_data=SDL_LoadFile(argv[3],&size);if(!font_data)return 1;
+    size_t size;font_data=SDL_LoadFile(argv[3],&size);if(!font_data)return 1;
     stbtt_fontinfo info;
     if (!stbtt_InitFont(&info, font_data, 0)) { SDL_free(font_data); return 1; }
     for (int i = 0; i < CYRILLIC_COUNT; i++) cyrillic_present[i] = stbtt_FindGlyphIndex(&info, CYRILLIC_FIRST + i) != 0;
@@ -1019,7 +1030,6 @@ int main(int argc,char** argv)
         font = font_atlas(font_data, LATIN_FIRST, LATIN_COUNT, glyphs);
     }
     cyrillic_font = font_atlas(font_data, CYRILLIC_FIRST, CYRILLIC_COUNT, cyrillic_glyphs);
-    SDL_free(font_data);
     if (!font) return 1;
     // A missing second texture must not prevent use of the original Latin atlas.
     if (!cyrillic_font) SDL_Log("Launcher Cyrillic atlas unavailable; using fallback glyphs");
@@ -1160,5 +1170,7 @@ int main(int argc,char** argv)
     for (int i = 0; i < LINK_COUNT; ++i)
         if (links[i].icon) SDL_DestroyTexture(links[i].icon);
     SDL_free(note_styles);
+    japanese_clear();
+    SDL_free(font_data);
     SDL_DestroyTexture(cyrillic_font);SDL_DestroyTexture(font);SDL_DestroyTexture(background);SDL_DestroyRenderer(renderer);SDL_DestroyWindow(window);SDL_Quit();return 0;
 }

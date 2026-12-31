@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real creation adapters and translated-text wrapping with engine doubles."""
 from pathlib import Path
+import shlex
 import os
 import subprocess
 import tempfile
@@ -16,7 +17,7 @@ harness = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-''' + (root / 'source/src/ui/modern_glyphs.h').read_text() + r'''
+''' + (root / 'source/src/ui/modern_glyphs.h').read_text() + (root / 'source/src/ui/modern_japanese_text.h').read_text() + r'''
 #define SKILL_COUNT 16
 #define TECH_COUNT 8
 #define COLLEGE_COUNT 16
@@ -84,6 +85,6 @@ with tempfile.TemporaryDirectory(prefix='arcanum-creation-test-') as temp:
     source = Path(temp) / 'test.c'
     exe = Path(temp) / 'test'
     source.write_text(harness)
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra',
+    subprocess.run([*shlex.split(os.environ.get('CC', 'cc')), '-std=c11', '-Wall', '-Wextra',
                     str(source), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)

@@ -230,7 +230,7 @@ Extract the generated ZIP into your writable Arcanum game folder, then run:
 ```
 
 If your archive tool discards executable permissions, restore them with
-`chmod +x arcanum-modern "Play Arcanum Renaissance.sh"`. The launcher accepts the same
+`chmod +x arcanum-modern ArcanumModern/hd/hd-media-helper "Play Arcanum Renaissance.sh"`. The launcher accepts the same
 arguments as `play.sh` and writes `modern-launch.log` in the game folder.
 
 ### macOS Apple Silicon

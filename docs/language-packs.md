@@ -55,7 +55,13 @@ Allow up to 4,096 resources at 8 MiB each, 64 MiB total for text and metadata, 2
 
 Write translated text in Unicode NFC (precomposed where possible). The builder checks interface values and the text fields of UTF-8 MES/DLG resources. If it reports a location, normalize only that field to NFC and rebuild. The builder does not rewrite files, normalize English keys or DLG controls, or apply this check to legacy-encoded campaign resources.
 
-Keep resource paths lowercase. Preserve dialogue conditions, result scripts, coordinates, numeric IDs and field counts. The engine reads the original stat and spell identifiers from the installed game. Test your resource encoding independently of the UTF-8 catalogue. An explicit `ARCANUM_GAME_ENCODING` overrides the pack's resource encoding. For UTF-8 packs the launcher sets `ARCANUM_LEGACY_GAME_ENCODING` so names and notes in older saves stay readable. It uses `windows-1250` for Polish, `windows-1251` for Russian and Ukrainian, and `windows-1252` for German, Spanish, French and Italian. This needs no field in the pack or the catalogue, and a value already set in the environment is kept. The variable takes priority over `LegacyGameEncoding` in `settings.ini`.
+Keep resource paths lowercase. Preserve dialogue conditions, result scripts, coordinates, numeric IDs and field counts. The engine reads the original stat and spell identifiers from the installed game. Test your resource encoding independently of the UTF-8 catalogue. An explicit `ARCANUM_GAME_ENCODING` overrides the pack's resource encoding. For UTF-8 packs the launcher sets `ARCANUM_LEGACY_GAME_ENCODING` so names and notes in older saves stay readable. It uses `windows-1250` for Polish, `windows-1251` for Russian and Ukrainian, and `windows-1252` for German, Spanish, French, Italian and Japanese. This needs no field in the pack or the catalogue, and a value already set in the environment is kept. The variable takes priority over `LegacyGameEncoding` in `settings.ini`.
+
+The Japanese pack requires Renaissance 2.8.1 or later. The launcher and game share
+the Japanese glyphs in `game/modern-ui/Book.ttf`. To rebuild the font, use
+[`extend-book-japanese.py`](../tools/extend-book-japanese.py) with the original
+v2.8.0 font and ArcJP Serif from [higesho's patch v1.5](https://github.com/higesho/arcanum-ja/releases/tag/v1.5).
+Keep the [font notices](../game/modern-ui/FONT-LICENSE.txt) with the rebuilt font.
 
 ## 4. Build and test
 

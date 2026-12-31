@@ -249,9 +249,21 @@ static void probe_expect(const char* text)
         ok = hd_available(d, HD_RETRY) == (*value == '1');
     else if (SDL_strcmp(name, "confirm") == 0)
         ok = d->confirm == (*value == '-' ? -1 : probe_part(value));
-    else if (SDL_strcmp(name, "source") == 0) {
-        static const char* const sources[] = { "none", "offline", "cached", "ready" };
-        ok = (int)d->files.source == probe_name(value, sources, 4);
+    else if (SDL_strcmp(name, "busy_row") == 0) {
+        GraphicsHdRow row = { 0 };
+        hd_page_all_row(d, &row);
+        ok = (SDL_strstr(row.help, tr("Forte demande, réessayez plus tard", "High demand, try again later")) != NULL) == (*value == '1');
+    } else if (SDL_strcmp(name, "busy_picture") == 0) {
+        GraphicsHdRow row = { 0 };
+        hd_page_part_row(d, MODERN_HD_PRESETS, &row);
+        ok = (SDL_strstr(row.help, tr("Forte demande, réessayez plus tard", "High demand, try again later")) != NULL) == (*value == '1');
+    } else if (SDL_strcmp(name, "busy_error") == 0) {
+        ok = (SDL_strstr(hd_failure(MODERN_HD_OVERLOADED), tr("Forte demande, réessayez plus tard", "High demand, try again later")) != NULL
+                 && !modern_hd_helper_blocked())
+            == (*value == '1');
+    } else if (SDL_strcmp(name, "source") == 0) {
+        static const char* const sources[] = { "none", "offline", "busy", "cached", "ready" };
+        ok = (int)d->files.source == probe_name(value, sources, SDL_arraysize(sources));
     } else if (SDL_strcmp(name, "running") == 0)
         ok = hd_row_running(d, probe_part(value));
     else if (SDL_strcmp(name, "unasked") == 0) /* not asked for */

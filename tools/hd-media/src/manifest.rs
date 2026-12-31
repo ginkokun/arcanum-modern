@@ -5,15 +5,14 @@ use std::collections::BTreeSet;
 
 /// Three sizes of the same movies, then the pictures: each kind has a switch
 /// of its own in the game and is installed and removed by itself.
-pub const PRESETS: [&str; 6] = ["800", "1080", "1440", "portraits", "slides", "worldmap"];
-/// The state and source namespace. Movies keep the legacy top-level format.
+pub const PRESETS: [&str; 5] = ["800", "1080", "1440", "portraits", "slides"];
+/// The state and source namespace. Movies keep theirs at the top level.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Component {
     #[default]
     Movies,
     Portraits,
     Slides,
-    Worldmap,
     Textures,
 }
 
@@ -23,7 +22,6 @@ impl Component {
             "movies" => Ok(Self::Movies),
             "portraits" => Ok(Self::Portraits),
             "slides" => Ok(Self::Slides),
-            "worldmap" => Ok(Self::Worldmap),
             "textures" => Ok(Self::Textures),
             _ => anyhow::bail!("unknown component: {name}"),
         }
@@ -34,7 +32,6 @@ impl Component {
             Self::Movies => &["800", "1080", "1440"],
             Self::Portraits => &["portraits"],
             Self::Slides => &["slides"],
-            Self::Worldmap => &["worldmap"],
             Self::Textures => &["textures"],
         }
     }

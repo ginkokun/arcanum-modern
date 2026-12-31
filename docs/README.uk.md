@@ -1,6 +1,6 @@
 # Arcanum Renaissance — Посібник українською мовою
 
-[English · Повний посібник](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Italiano](README.it.md) · [Polski](README.pl.md) · [Русский](README.ru.md) · **Українська**
+[English · Повний посібник](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Italiano](README.it.md) · [Polski](README.pl.md) · [Русский](README.ru.md) · **Українська** · [日本語](README.ja.md)
 
 Arcanum Renaissance оновлює інтерфейс і покрокові бої в **Arcanum**. Можна керувати супутниками, порівнювати спорядження, шукати записи в журналі й прокладати маршрути на мапі.
 

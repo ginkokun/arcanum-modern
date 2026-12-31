@@ -15,6 +15,11 @@ on:
       - 'tests/test_hd_texture_signing.py'
       - 'tools/hd-trial.py'
       - 'tests/test_hd_trial.py'
+      - 'tools/build-hd-media-manifest.py'
+      - 'tools/check-hd-movie-list.py'
+      - 'tests/test_hd_media_manifest.py'
+      - 'tests/test_hd_movie_list.py'
+      - 'tests/test_hd_catalogue_signing.py'
       - 'tools/launcher/**'
       - 'tools/community-service/**'
       - 'tools/build-rust.py'
@@ -42,6 +47,11 @@ on:
       - 'tests/test_hd_texture_signing.py'
       - 'tools/hd-trial.py'
       - 'tests/test_hd_trial.py'
+      - 'tools/build-hd-media-manifest.py'
+      - 'tools/check-hd-movie-list.py'
+      - 'tests/test_hd_media_manifest.py'
+      - 'tests/test_hd_movie_list.py'
+      - 'tests/test_hd_catalogue_signing.py'
       - 'tools/launcher/**'
       - 'tools/community-service/**'
       - 'tools/build-rust.py'
@@ -67,7 +77,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Build sample and export catalogue
@@ -94,9 +104,16 @@ jobs:
       - name: Test the private HD trial copy (Linux)
         if: runner.os == 'Linux'
         run: python3 -B tests/test_hd_trial.py
-      - name: Test interrupted HD movie changes
+      - name: Test interrupted HD file changes
         run: cargo test --locked --release -p hd-media-helper interruptions
-      - name: Test HD movies and first installation on FAT32 (Linux), and on exFAT and FAT32 or their refusal (macOS)
+      - name: Test HD file lists
+        run: |
+          python3 -B tests/test_hd_media_manifest.py
+          python3 -B tests/test_hd_movie_list.py
+      - name: Test HD catalogue signing (Linux)
+        if: runner.os == 'Linux'
+        run: python3 -B tests/test_hd_catalogue_signing.py
+      - name: Test HD files and first installation on FAT32 (Linux), and on exFAT and FAT32 or their refusal (macOS)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -138,6 +155,11 @@ jobs:
         env:
           RENAISSANCE_GERMAN_PACK_TEST: github
         run: cargo test --locked --release -p renaissance-launcher published_german_pack -- --nocapture
+      - name: Install Japanese texts and subtitles on the English edition
+        if: github.event_name != 'pull_request'
+        env:
+          RENAISSANCE_JAPANESE_PACK_TEST: github
+        run: cargo test --locked --release -p renaissance-launcher published_japanese_pack -- --nocapture
       - name: Install the Italian pack on the English edition
         if: github.event_name != 'pull_request'
         env:

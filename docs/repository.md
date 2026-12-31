@@ -25,7 +25,8 @@ working data. They do not belong in Git. Keep builds out of `source/`.
 
 The root `build*.sh` scripts compile platform packages. `tools/package-*.py`
 assembles distributions; `tools/build-ffmpeg.py` manages the movie dependency.
-`tools/launcher/` contains the updater, and `tools/uap/` the UAP integration.
+`tools/launcher/` contains the updater, `tools/uap/` the UAP integration and
+`tools/hd-media/` the downloader of [optional HD files](hd-media.md).
 
 `tools/worlded/` and `tools/script-editor/` implement and support the authoring
 tools. `tools/house/`, `tools/tutorial/` and `tools/world-updates/` generate or
