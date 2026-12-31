@@ -119,6 +119,7 @@ typedef struct ArtTexture {
 /* Whose brass shines around a focused control. */
 typedef enum { BRASS_NONE,
     BRASS_MENU,
+    BRASS_WINDOW,
     BRASS_MAIN_MENU,
     BRASS_HUD } Brass;
 
@@ -169,6 +170,8 @@ static SDL_Texture* hud_atlas;
 static float hud_atlas_width,hud_atlas_height;
 static bool drawing_hud;
 static bool drawing_play_panel;
+static bool drawing_menu_window; /* one of modern_menu_windows.inc */
+static SDL_Texture* menu_plaques;
 static SDL_Texture* play_panel_texture;
 static SDL_Texture* skill_icons_texture;
 static SDL_Texture* control_icons_texture;
@@ -754,9 +757,11 @@ static void material(SDL_Texture* texture, SDL_FRect rect)
 static bool native_menu(void);
 static bool pad_focus_shown(void);
 static void main_menu_label(SDL_FRect rect,const char* label,SDL_Color color,bool pressed,bool title);
+static void menu_window_plaque(SDL_FRect rect, bool lit);
 
 static bool ornate_menu_style(void)
 {
+    if (drawing_menu_window) return main_menu_texture && fonts[4].texture;
     if(!single_player_texture || !main_menu_texture || !fonts[4].texture || !native_menu())return false;
     switch(mainmenu_ui_window_type_get()) {
     case MM_WINDOW_SINGLE_PLAYER:case MM_WINDOW_PICK_NEW_OR_PREGEN:
@@ -794,10 +799,12 @@ static void menu_plaque_texture(SDL_FRect rect, bool whole)
 
 static void menu_plaque(SDL_FRect rect,bool available,bool pressed)
 {
+    SDL_Texture* texture=drawing_menu_window && menu_plaques?menu_plaques:main_menu_texture;
     Uint8 shade=!available?115:pressed?185:255;
-    SDL_SetTextureColorMod(main_menu_texture,shade,shade,shade);
-    menu_plaque_texture(rect, false);
-    SDL_SetTextureColorMod(main_menu_texture,255,255,255);
+    SDL_SetTextureColorMod(texture,shade,shade,shade);
+    if (drawing_menu_window) menu_window_plaque(rect, false);
+    else menu_plaque_texture(rect, false);
+    SDL_SetTextureColorMod(texture,255,255,255);
 }
 
 static void hud_panel(SDL_FRect rect)
@@ -827,6 +834,7 @@ static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,f
 
 static SDL_Color menu_control_color(SDL_FRect rect,bool selected,bool available)
 {
+    if (selected && drawing_menu_window) return FOCUS_IVORY;
     if(!available)return MUTED;
     if (selected) return UI_RED;
     if (inside(rect, mouse_x, mouse_y)) return pad_focus_shown() ? FOCUS_IVORY : UI_RED;
@@ -913,13 +921,15 @@ static void redden_wood(SDL_FRect rect, float edge)
 /* Adds the whole plaque once more. */
 static void brighten_plaque(SDL_FRect rect, Brass brass)
 {
-    SDL_Texture* plaque = brass == BRASS_HUD ? hud_atlas : main_menu_texture;
+    SDL_Texture* plaque = brass == BRASS_HUD ? hud_atlas : brass == BRASS_WINDOW && menu_plaques ? menu_plaques : main_menu_texture;
     if (brass == BRASS_NONE || !plaque) return;
     SDL_BlendMode blend;
     SDL_GetTextureBlendMode(plaque, &blend);
     SDL_SetTextureBlendMode(plaque, SDL_BLENDMODE_ADD);
     if (brass == BRASS_HUD)
         hud_button_texture(rect);
+    else if (brass == BRASS_WINDOW)
+        menu_window_plaque(rect, false);
     else
         menu_plaque_texture(rect, brass == BRASS_MAIN_MENU);
     SDL_SetTextureBlendMode(plaque, blend);
@@ -1234,10 +1244,12 @@ static void button(SDL_FRect rect, int action, const char* label, int icon, bool
     bool hover=available && inside(rect,mouse_x,mouse_y);
     /* The controller's focus moves the pointer too, but has its own light. */
     bool reddened = active || (hover && !pad_focus_shown());
-    Brass brass = (drawing_hud || drawing_play_panel) && hud_atlas ? BRASS_HUD : ornate_menu_style() ? BRASS_MENU
-                                                                                                     : BRASS_NONE;
+    Brass brass = (drawing_hud || drawing_play_panel) && hud_atlas ? BRASS_HUD : drawing_menu_window && ornate_menu_style() ? BRASS_WINDOW
+        : ornate_menu_style() ? BRASS_MENU : BRASS_NONE;
     if((drawing_hud || drawing_play_panel) && hud_atlas) {
         hud_button_surface(rect,active,available,hover && pressed_action==action);
+    } else if (drawing_menu_window && active && ornate_menu_style()) {
+        menu_window_plaque(rect, true);
     } else if(ornate_menu_style()) {
         menu_button_surface(rect, available, hover && pressed_action == action, reddened);
     } else {
@@ -1953,7 +1965,7 @@ static void menu_hover_sound(int action)
 static void menu_button(SDL_FRect rect, int action, const char* label, bool available)
 {
     button(rect, action, "", -1, false, available);
-    if(ornate_menu_style()) {
+    if(ornate_menu_style() && !drawing_menu_window) {
         main_menu_label(rect,label,menu_control_color(rect,false,available),available && pressed_action==action,false);
         return;
     }
@@ -1963,6 +1975,9 @@ static void menu_button(SDL_FRect rect, int action, const char* label, bool avai
 }
 
 #include "modern_menu_scene.inc"
+static void draw_menu_background(void);
+static SDL_FRect main_menu_bounds(void);
+#include "modern_menu_windows.inc"
 
 static void draw_menu_background(void)
 {
@@ -3844,6 +3859,7 @@ static void render_overlay(SDL_Renderer* target)
     button_count=0;
     button_overflow_hint[0]=0;
     tutorial_pad_visible=false;
+    drawing_menu_window=false;
     if(menu) {
         draw_menu();
         if(mainmenu_ui_window_type_get()==MM_WINDOW_MAINMENU && !confirming_menu) {
@@ -4414,6 +4430,7 @@ static bool modern_ui_start(void)
     wood_texture=make_material(false);paper_texture=make_material(true);
     glow_texture = make_glow();
     menu_scene_load();
+    menu_windows_load();
     SDL_Surface* background=menu_scene?NULL:SDL_LoadPNG("modern-ui/menu-background.png");
     if(background) {
         menu_background_width=(float)background->w;menu_background_height=(float)background->h;
@@ -4963,6 +4980,7 @@ void modern_ui_exit(void)
     SDL_DestroyTexture(glow_texture);
     glow_texture = NULL;
     menu_scene_release();
+    menu_windows_release();
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
     SDL_DestroyTexture(single_player_texture);single_player_texture=NULL;
