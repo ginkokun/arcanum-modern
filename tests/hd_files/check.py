@@ -525,6 +525,34 @@ class HdFiles(unittest.TestCase):
         helper.write_text(good)
         self.run_dialog('expect:movies=1', 'key:esc')
 
+    def test_overloaded_unlisted_portraits_do_not_make_installed_slides_everything(self):
+        self.publish_pictures('slides')
+        self.run_dialog('click:start')
+        self.assert_installed('800')
+        self.assert_pictures('slides')
+        self.change_status('component portraits busy')
+        self.run_dialog('wait:idle', 'expect:source=ready', 'expect:busy_row=1', 'expect:busy_picture=1',
+                        'expect:all_row=0', 'key:esc', page=True)
+
+    def test_overloaded_portraits_do_not_hide_downloadable_slides(self):
+        self.publish_pictures('slides')
+        self.change_status('component portraits busy')
+        self.run_dialog('wait:idle', 'expect:source=ready', 'expect:busy_row=1', 'expect:busy_picture=1',
+                        'expect:all_row=1', 'expect:pictures_row=1', 'click:pictures', 'wait:movies=done',
+                        'wait:idle', 'expect:busy_picture=1', 'key:esc', page=True)
+        self.assert_pictures('slides')
+        self.assertFalse(self.installed())
+
+    def test_overloaded_cached_portraits_do_not_reserve_space_for_healthy_slides(self):
+        self.publish_pictures()
+        helper = self.game/'ArcanumModern/hd/hd-media-helper'
+        helper.write_text(f'#!/bin/sh\nif [ "$1" = status ]; then "{options.helper}" "$@" --assume-free 200000000 | '
+                          "sed -e 's/^component portraits .*/component portraits busy/' "
+                          "-e 's/^preset portraits .*/preset portraits 1 8000000000 8000000000 0 0/'; "
+                          f'else exec "{options.helper}" "$@" --assume-free 200000000; fi\n')
+        self.run_dialog('wait:idle', 'expect:source=ready', 'expect:busy_row=1', 'expect:busy_picture=1',
+                        'expect:pictures_row=1', 'expect:all_row=1', 'key:esc', page=True)
+
     def test_a_damaged_file_is_reported_and_can_be_retried(self):
         bad = self.source/'800'/MOVIES[0]
         bad.write_bytes(movie('800', MOVIES[0])[:-1]+b'!')

@@ -1141,6 +1141,13 @@ static Uint64 hd_all_need(const HdDialog* d, bool* pictures, int* preset)
     return (*pictures ? images.needed : 0) + (*preset >= 0 ? movies.needed : 0);
 }
 
+static bool hd_picture_source_busy(const HdDialog* d)
+{
+    for (int i = 0; i < MODERN_HD_PICTURES; i++)
+        if (d->files.pictures[i].source == MODERN_HD_SOURCE_BUSY) return true;
+    return false;
+}
+
 static void hd_page_all_row(const HdDialog* d, GraphicsHdRow* out)
 {
     char size[32], other[32];
@@ -1151,7 +1158,7 @@ static void hd_page_all_row(const HdDialog* d, GraphicsHdRow* out)
     Uint64 need = d->files.known ? hd_all_need(d, &pictures, &preset) : 0, missing = hd_need_missing(d, need, -1);
     bool improved = modern_visual_improvements_enabled(), removing = d->task && d->task_removes;
     bool listed = images.files || images.removable, offline = images.needed && images.source == MODERN_HD_SOURCE_OFFLINE;
-    bool busy = d->files.source == MODERN_HD_SOURCE_BUSY || images.source == MODERN_HD_SOURCE_BUSY || (hd_plays_movies() && movies.source == MODERN_HD_SOURCE_BUSY);
+    bool busy = d->files.source == MODERN_HD_SOURCE_BUSY || hd_picture_source_busy(d) || (hd_plays_movies() && movies.source == MODERN_HD_SOURCE_BUSY);
     for (int i = 0; hd_plays_movies() && i < MODERN_HD_PRESETS; i++)
         listed = listed || d->files.presets[i].files || d->files.presets[i].removable;
     offline = offline || (hd_plays_movies() && movies.needed && movies.source == MODERN_HD_SOURCE_OFFLINE);
@@ -1194,6 +1201,10 @@ static void hd_page_all_row(const HdDialog* d, GraphicsHdRow* out)
         SDL_strlcpy(text, tr("Rien n’est encore proposé au téléchargement.", "Nothing is available for download yet."), capacity);
     else
         SDL_snprintf(text, capacity, tr("Tout est installé  ·  Libre : %s", "Everything is installed  ·  Free %s"), hd_size(size, sizeof(size), d->files.free_bytes));
+    if (busy && out->row.available && !SDL_strstr(text, tr("Forte demande, réessayez plus tard", "High demand, try again later"))) {
+        SDL_strlcat(text, "  ·  ", capacity);
+        SDL_strlcat(text, tr("Forte demande, réessayez plus tard", "High demand, try again later"), capacity);
+    }
 }
 
 /* The pictures, or the movies in one size. */
@@ -1204,6 +1215,7 @@ static void hd_page_part_row(const HdDialog* d, int i, GraphicsHdRow* out)
     const ModernHdDownload* download = modern_hd_download_poll();
     ModernHdPreset part = hd_part(d, i);
     bool removing = d->task && d->task_removes, ready = modern_hd_preset_ready(&part);
+    bool busy = pictures ? hd_picture_source_busy(d) : part.source == MODERN_HD_SOURCE_BUSY;
     const char* about = pictures ? tr("Portraits, illustrations de l’histoire", "Portraits, story slides")
         : i == d->suggested      ? tr("Convient à cet écran", "Suits this screen")
                                  : "";
@@ -1224,9 +1236,11 @@ static void hd_page_part_row(const HdDialog* d, int i, GraphicsHdRow* out)
         if (d->confirm == i) {
             SDL_snprintf(state, sizeof(state), tr("Appuyez encore pour supprimer %s.", "Press again to delete %s."), size);
             about = "";
-        } else
+        } else if (busy)
+            SDL_strlcpy(state, tr("Forte demande, réessayez plus tard", "High demand, try again later"), sizeof(state));
+        else
             SDL_snprintf(state, sizeof(state), ready ? tr("Installé : %s", "Installed, %s") : tr("Incomplet : %s", "Incomplete, %s"), size);
-    } else if (ready) /* The player's own files are left alone. */
+    } else if (ready && !busy) /* The player's own files are left alone. */
         SDL_strlcpy(state, tr("Installé", "Installed"), sizeof(state));
     else if (!d->files.known)
         SDL_strlcpy(state, d->task ? tr("Vérification…", "Checking…") : tr("Non installé", "Not installed"), sizeof(state));
@@ -1240,6 +1254,11 @@ static void hd_page_part_row(const HdDialog* d, int i, GraphicsHdRow* out)
         Uint64 missing = hd_need_missing(d, part.needed, i);
         available = !missing && !removing && modern_visual_improvements_enabled();
         SDL_strlcpy(state, missing ? hd_missing(space, sizeof(space), missing) : hd_size(size, sizeof(size), part.needed), sizeof(state));
+    }
+    if (busy && available && !ready && !hd_row_running(d, i) && d->confirm != i
+        && !SDL_strstr(state, tr("Forte demande, réessayez plus tard", "High demand, try again later"))) {
+        SDL_strlcat(state, "  ·  ", sizeof(state));
+        SDL_strlcat(state, tr("Forte demande, réessayez plus tard", "High demand, try again later"), sizeof(state));
     }
     SDL_snprintf(out->help, sizeof(out->help), "%s%s%s", about, *about ? "  ·  " : "", state);
     out->row.action = pictures ? GRAPHICS_HD_PICTURES_ACTION : GRAPHICS_HD_MOVIES_ACTION;

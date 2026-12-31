@@ -253,6 +253,10 @@ static void probe_expect(const char* text)
         GraphicsHdRow row = { 0 };
         hd_page_all_row(d, &row);
         ok = (SDL_strstr(row.help, tr("Forte demande, réessayez plus tard", "High demand, try again later")) != NULL) == (*value == '1');
+    } else if (SDL_strcmp(name, "busy_picture") == 0) {
+        GraphicsHdRow row = { 0 };
+        hd_page_part_row(d, MODERN_HD_PRESETS, &row);
+        ok = (SDL_strstr(row.help, tr("Forte demande, réessayez plus tard", "High demand, try again later")) != NULL) == (*value == '1');
     } else if (SDL_strcmp(name, "busy_error") == 0) {
         ok = (SDL_strstr(hd_failure(MODERN_HD_OVERLOADED), tr("Forte demande, réessayez plus tard", "High demand, try again later")) != NULL
               && !modern_hd_helper_blocked()) == (*value == '1');

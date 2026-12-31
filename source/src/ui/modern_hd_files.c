@@ -150,6 +150,8 @@ bool modern_hd_any_installed(const ModernHdFiles* files)
 ModernHdPreset modern_hd_pictures(const ModernHdFiles* files)
 {
     ModernHdPreset sum = { 0 };
+    bool busy = false, obtainable = false;
+    Uint64 obtainable_bytes = 0;
     for (int i = 0; i < MODERN_HD_PICTURES; i++) {
         const ModernHdPreset* part = &files->pictures[i];
         sum.files += part->files;
@@ -159,11 +161,17 @@ ModernHdPreset modern_hd_pictures(const ModernHdFiles* files)
         sum.received += part->received;
         sum.wanted = sum.wanted || part->wanted;
         if (part->files && part->source > sum.source) sum.source = part->source;
+        busy |= part->source == MODERN_HD_SOURCE_BUSY;
+        if (part->files && part->needed && part->source >= MODERN_HD_SOURCE_CACHED) {
+            obtainable = true;
+            obtainable_bytes += part->needed;
+        }
     }
-    if (!sum.files) {
-        /* An overloaded list can contain no files, but is not an absent source. */
-        for (int i = 0; i < MODERN_HD_PICTURES; i++)
-            if (files->pictures[i].source == MODERN_HD_SOURCE_BUSY) sum.source = MODERN_HD_SOURCE_BUSY;
+    /* A complete healthy component does not make an overloaded unlisted one ready.
+     * Keep a healthy downloadable component available, however. */
+    if (busy) {
+        if (!obtainable) sum.source = MODERN_HD_SOURCE_BUSY;
+        else sum.needed = obtainable_bytes; /* Do not reserve space for unavailable work. */
     }
     return sum;
 }
