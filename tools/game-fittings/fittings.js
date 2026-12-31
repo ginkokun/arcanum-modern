@@ -20,8 +20,9 @@ function wheel(cx, cy, r, n, a, spokes) {
   };
 }
 
-/* Rag paper: fibres, a few spots of age, darker towards the edges and where fingers held it. It has dried in slow waves. */
-function rag(x0, y0, w, h, seed, col) {
+/* Rag paper: fibres, a few spots of age, darker towards the edges and where fingers held it: at its lower
+ * left corner, or at the right one. It has dried in slow waves. */
+function rag(x0, y0, w, h, seed, col, right_hand) {
   const c = document.createElement('canvas'); c.width = Math.ceil(w * K); c.height = Math.ceil(h * K);
   const g = c.getContext('2d', { willReadFrequently: true }), R = mulberry(seed); g.scale(K, K); g.fillStyle = 'rgb(128,0,0)'; g.fillRect(0, 0, w, h); g.lineCap = 'round';
   for (let i = 0; i < w * h / 62; i++) {
@@ -38,7 +39,7 @@ function rag(x0, y0, w, h, seed, col) {
     const i = (clamp(Math.round((uy - y0) * K), 0, H - 1) * W + clamp(Math.round((ux - x0) * K), 0, W - 1)) * 4, f = (d[i] - 128) / 128, spot = d[i + 1] / 255;
     const right = d[Math.min(i + 4, d.length - 4)] - d[i], down = d[Math.min(i + W * 4, d.length - 4)] - d[i], cloud = fbm(ux * .013 + 4, uy * .013, 6), tooth = vn(ux * 2.7, uy * 2.7) * .55 + vn(ux * 5.9 + 3, uy * 5.9) * .45;
     const e = Math.max(0, Math.min(ux - x0, x0 + w - ux, uy - y0, y0 + h - uy) + 13 * (fbm(ux * .035, uy * .035 + 4, 4) - .5)), edge = .46 * Math.exp(-e / 6) + .24 * Math.exp(-e / 34);
-    const thumb = .30 * Math.exp(-((ux - x0) ** 2 + (y0 + h - uy) ** 2) / 9500) * (.6 + .8 * fbm(ux * .05, uy * .05, 3)), age = clamp((cloud - .42) * .62 + edge + thumb + spot * .72, 0, 1), k = (1 + f * .34) * (.955 + .09 * tooth);
+    const thumb = .30 * Math.exp(-((right_hand ? x0 + w - ux : ux - x0) ** 2 + (y0 + h - uy) ** 2) / 9500) * (.6 + .8 * fbm(ux * .05, uy * .05, 3)), age = clamp((cloud - .42) * .62 + edge + thumb + spot * .72, 0, 1), k = (1 + f * .34) * (.955 + .09 * tooth);
     M.d = [col[0] * k * (1 - .50 * age), col[1] * k * (1 - .65 * age), col[2] * k * (1 - .76 * age)]; M.f = [.03, .03, .03]; M.r = .92; M.s = .18;
     const q = .9, wave = (a, b) => fbm(a * .0085 + 4, b * .0115, 3) * 34, w0 = wave(ux, uy); M.bx += (wave(ux + q, uy) - w0) / q * .42 + (tooth - .5) * .16 + right * .0045; M.by += (wave(ux, uy + q) - w0) / q * .42 + (vn(ux * 2.7, uy * 2.7 + .4) - .5) * .14 + down * .0045;
   };

@@ -1361,22 +1361,25 @@ static bool pad_work_focus(int action)
     return pad_draw_context == pad_screen() && pad_focus_index >= 0 && pad_focus_index < pad_focus_count && pad_focus_nodes[pad_focus_index].action == action;
 }
 
+static float pad_work_tip(bool back, SDL_FRect r, bool draw)
+{
+    const SDL_GamepadButton glyph[] = { back ? modern_pad_back(&gamepad) : modern_pad_confirm(&gamepad) };
+    const char* label[] = { back ? tr("Retour", "Back") : tr("Valider", "Confirm") };
+    game_tips_letters[0] = game_tips_letters[1] = 1; /* the inventory may have left smaller ones */
+    return pad_tips_line(glyph, label, NULL, 1, r, draw);
+}
+
 /* The tips of the windows of modern_work_windows.inc: the same as those of the former strip.
  * On two lines if r has room for them. */
 static float pad_work_tips(SDL_FRect r, bool draw)
 {
     const SDL_GamepadButton glyphs[] = { modern_pad_confirm(&gamepad), modern_pad_back(&gamepad), SDL_GAMEPAD_BUTTON_WEST };
     const char* labels[] = { tr("Valider", "Confirm"), tr("Retour", "Back"), pad_binding_hint() };
-    game_tips_letters[0] = game_tips_letters[1] = 1; /* the inventory may have left smaller ones */
     const float line = game_tips_height();
+    game_tips_letters[0] = game_tips_letters[1] = 1;
     if (r.h < 2 * line) return pad_tips_line(glyphs, labels, NULL, native_panel() == 5 ? 3 : 2, r, draw);
-    float width = 0;
-    for (int i = 0; i < 2; i++) {
-        const SDL_GamepadButton glyph[] = { glyphs[i] };
-        const char* label[] = { labels[i] };
-        width = fmaxf(width, pad_tips_line(glyph, label, NULL, 1, (SDL_FRect) { r.x, i ? r.y + r.h - line : r.y, r.w, line }, draw));
-    }
-    return width;
+    float width = pad_work_tip(false, (SDL_FRect) { r.x, r.y, r.w, line }, draw);
+    return fmaxf(width, pad_work_tip(true, (SDL_FRect) { r.x, r.y + r.h - line, r.w, line }, draw));
 }
 
 static float game_tips_height(void)
@@ -1510,7 +1513,10 @@ static void pad_draw(void)
     if (work_window_shown() || work_quantity_shown()) {
         if (drawing_game_window && work_tips.w > 0) {
             if (work_tips_above) fill((SDL_FRect) { work_tips.x - 8, work_tips.y - 2, work_tips.w + 16, work_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
-            pad_work_tips(work_tips, true);
+            if (work_tips_back.w > 0) {
+                pad_work_tip(false, work_tips, true);
+                pad_work_tip(true, work_tips_back, true);
+            } else pad_work_tips(work_tips, true);
         }
         return;
     }

@@ -216,6 +216,33 @@ modern_small_windows.inc draws these with the same parts, and with these of its 
 - The amount is asked in a small box with steel corners over the darkened inventory. Both keys and the number are equally high. The controller's ring goes around both keys and the number between them: left and right change it.
 - The controller's tips stand on the free wood. In the narrow column beside the hours long ones stand one under the other.
 
+### Letters, books, newspapers, telegrams and plaques
+
+What the hero reads lies on the case instead of hanging in the air. modern_written_windows.inc draws it with pieces of its own:
+
+| Part | Use |
+| --- | --- |
+| Writing pad | Old leather in a brass frame with a seam along its edge, under everything but the book. Its middle repeats as often as the width needs. |
+| Sheet | Paper with worn edges and folds. A newspaper is lighter, a telegram a little warmer. |
+| Holders | Four corners of leather, under which a letter is tucked. |
+| Open book | Leather covers with brass corners, wider than the pages. Each half is drawn out on its own, so that corners and back keep their shape. |
+| Plaque | Cast iron, cool grey and hardly scratched, in a raised frame with four brass screws. |
+| Print | A border of lozenges for the telegram, and the ornament under the title of a chapter. |
+
+- The thing has the place of the former page, or more of it, and letters of the same size. Nobody turns a page more often than before. A letter that fits shows no arrows.
+- The note of a lesson covers neither rows nor buttons: while it is there, the case is lower, and what has no room stands on the next page.
+- Paper is matt: no shine, only stains, folds and a darker edge. Folds are faint and lie between two rows, never through the letters.
+- Titles in a newspaper are brown and stay in one column with the first line of their article, unless that costs a page. No column of a newspaper and no page of a book begins with the empty row between two paragraphs; an empty row of the text itself stays where it is.
+- The name of the newspaper takes the room between the date and the price.
+- Words on a plaque are raised, stand in the middle and are as large as they fit, but never larger than font 3. A long text has the size of the other papers.
+- The border of a telegram lies 20 units inside the sheet, and its words 60. When these need more than one page, they take the room: 40 beside them, and 12 above and below the border.
+- Turning back, closing and turning on keep their order under the page. A letter is closed at the lower right corner, as before.
+- The world stays in view behind the case. When a letter is opened in the inventory and the window of 2001 would show beside the case, the plain backdrop is drawn instead.
+
+Without game-papers.png only these five have their former look. tests/work_windows also reads each of them from the first page to the last: every word must be there, in order.
+
+### Without the pictures
+
 Without game-fittings.png, or without the case, all these windows have their former look. tests/work_windows compares both, as tests/game_windows does, measures the distances to the brass, and follows every press of the direction pad. For the schematics it has a table of where each press should lead.
 
 ## Slips
@@ -328,12 +355,15 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 | game-fittings.png | 2048 × 1236 | What the inventory does not need: for spells, skills, schematics, sleep, fate and amounts, on the same scale. |
+| game-papers.png | 2048 × 2056 | What one reads: the book, a sheet, a plaque, the writing pad and the print, 1.2 pixels to a unit. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
 tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 10.1 MB.
+
+tools/game-papers makes game-papers.png and modern_game_papers.inc: 6.6 MB on the disk and 16.8 MB of texture memory.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

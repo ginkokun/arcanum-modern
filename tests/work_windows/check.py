@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Compare the painted spells, skills, schematics, sleep, fate and amounts with the windows they replace.
+"""Compare the painted spells, skills, schematics, sleep, fate, amounts and what one reads with the windows they replace.
 
 check.py SDL_INCLUDE_FOLDER. probe.c opens them with the game's own drawing code, once
-with the picture of tools/game-fittings and once without it, which is the former look.
+with the pictures of tools/game-fittings and tools/game-papers and once without them,
+which is the former look.
 What tests/game_windows asks of the inventory holds here too: every control is there, in
 the same order and no smaller, no letter is smaller, and all of it stays in its case.
 Besides, parts keep apart: no frame touches another, and letters and the controller's
@@ -12,6 +13,8 @@ The lamps burn in the rows of the points that are spent, and the clock shows the
 row under the pointer, or of the last one while the pointer is between two of them.
 An explanation ends in dots only where the former window lost its end as well. And a press
 of the direction pad leads where it led before.
+What one reads is read from the first page to the last: every word is there, in order,
+and one never has to turn more often than before. The note of a lesson covers none of it.
 """
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -25,9 +28,12 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from game_windows import check as game  # noqa: E402
 from menu_windows import check as menu  # noqa: E402
 
-SHEET = 'game-fittings.png'
+SHEET, PAPERS = 'game-fittings.png', 'game-papers.png'
 # The arrows of a description. An empty schematic now has them too, switched off.
 ARROWS = ('540', '541')
+# What turns a page or scrolls a letter.
+TURNS = ('991', '992')
+READING = ('letter', 'book', 'news', 'telegram', 'plaque')
 # Not in pairs: the lines beside these arrows are longer than those of a card, which the inventory's test counts.
 game.CARD_ARROWS = ('540', None, '541', None)
 HOOKS = {**game.HOOKS, 'modern_work_windows.inc': (
@@ -38,12 +44,18 @@ HOOKS = {**game.HOOKS, 'modern_work_windows.inc': (
         ('static void work_lamp(SDL_FRect r, bool lit)\n{\n', 'static void work_lamp(SDL_FRect r, bool lit)\n{\n    probe_lamp(r, lit);\n'),
         ('    fill((SDL_FRect) { x - half, y - arm, 2 * half, 2 * arm }, color);\n',
          '    fill((SDL_FRect) { x - half, y - arm, 2 * half, 2 * arm }, color);\n    probe_sign((SDL_FRect) { x - half, y - half, 2 * half, 2 * half });\n'),
-        ('static void draw_sleep_time(SDL_FRect r, int hours)\n{\n', 'static void draw_sleep_time(SDL_FRect r, int hours)\n{\n    probe_hours(hours);\n'))}
+        ('static void draw_sleep_time(SDL_FRect r, int hours)\n{\n', 'static void draw_sleep_time(SDL_FRect r, int hours)\n{\n    probe_hours(hours);\n')),
+    'modern_written_windows.inc': (
+        ('static void written_piece_tinted(int paper, SDL_FRect r, SDL_Color tint)\n{\n',
+         'static void written_piece_tinted(int paper, SDL_FRect r, SDL_Color tint)\n{\n    probe_paper(paper, r);\n'),
+        ('static void written_covers(SDL_FRect r)\n{\n', 'static void written_covers(SDL_FRect r)\n{\n    probe_paper(PAPER_BOOK, r);\n'),
+        ('    const float step = (r.w - 2 * end) / count;\n', '    const float step = (r.w - 2 * end) / count;\n    probe_leather(r, step + 2 * end);\n'))}
 # The windows are drawn on these screens too: large letters on a small screen are the hardest.
-SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150:150', '1280x1024:100:100')
+SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150:150', '1280x1024:100:100', '1280x800:150:75')
 # How far the brass of a piece reaches in from its edge, and out of it, in units of the canvas.
 BRASS = {'P': (4.9, 0), 'A': (3.8, 0), 'SLOT': (3.8, 0), 'STRIP': (3.8, 0), 'TRAY': (4.4, 0), 'WELL': (4.4, 0), 'SLATE': (4.4, 0), 'FIELD': (3.4, 0),
-         'TITLE': (4.9, 0), 'SKILL': (10.4, 0), 'SIGN': (0, 2.5), 'PAPER': (0, 0), 'LAMP': (0, 0), 'CLOCK': (23, 0), 'CASE': (11, 0)}
+         'TITLE': (4.9, 0), 'SKILL': (10.4, 0), 'SIGN': (0, 2.5), 'PAPER': (0, 0), 'LAMP': (0, 0), 'CLOCK': (23, 0), 'CASE': (11, 0),
+         'PAD': (4.4, 0), 'PLAQUE': (21.2, 0), 'BOOK': (17.5, 0), 'HOLDER': (0, 0)}
 FRAMES_APART, CLEAR = 2, 4
 # The ring is 3 units wide, on the edge of its control.
 RING = 1.5
@@ -60,6 +72,10 @@ WAYS = {('930', 'down'): ('934',), ('937', 'down'): ('924',), ('923', 'down'): (
         ('922', 'left'): ('921', '920'), ('922', 'right'): ('929',), ('929', 'left'): ('922',)}
 # Controls of one kind stand in rows; up and down may reach another column of the same row.
 KINDS = (range(1500, 1510), (*range(1400, 1480), *range(1540, 1560)))
+
+
+def reading(window):
+    return window.name.split('-')[0] in READING
 
 
 def framed(window):
@@ -189,7 +205,7 @@ def shrunk(old, new):
     for action, size in signs(old):
         least = UNFRAMED if action in SKILLS else 1
         # The lamp of a schematic became two wheels. An arrow of a description is one piece with its button.
-        if action == '922' or action in ARROWS:
+        if action == '922' or action in ARROWS or action in TURNS and new.name.startswith('letter'):
             continue
         if action not in now:
             yield f'has no sign on control {action}'
@@ -208,6 +224,67 @@ def silent(old, new):
                 yield f'hides {rows} rows of "{text[:40]}", which showed "{line}"'
 
 
+def unread(old, new):
+    """What is written on a thing and on none of its pages, and pages that were not there before."""
+    for look, window in (('formerly ', old), ('', new)):
+        _, whole, pages, _ = window.read
+        # A letter moves by three rows, so most of them come again, and some look like the next
+        # one: every place up to which it may have been read counts.
+        whole, places = ''.join(whole.split()), {0}
+        for i, (place, row) in enumerate(pages):
+            # The shadow of letters in relief is drawn first, a little lower.
+            shadow = any(text == row and 0 < place[0] - x < 2 and 0 < place[1] - y < 2 for (x, y, *_), text in pages[i + 1:i + 60])
+            row = ''.join(row.split())
+            if not shadow:
+                places |= {read + len(row) for read in places if whole.startswith(row, read)}
+        if (read := max(places)) < len(whole):
+            yield f'{look}lacks "{whole[read:read + 40]}" after "{whole[max(0, read - 40):read]}"'
+    if lesson(new):
+        # The note of three rows lies at the bottom: the window gets lower, and turning is all right.
+        top = new.canvas[3] - 5 - 3 * 27 * int(new.screen.split(':')[1]) / 100 - 16
+        for rect, what in (*new.read[2], *((rect, f'control {action}') for rect, _, action in new.controls)):
+            if rect[1] + rect[3] > top:
+                yield f'has "{what}" under the note of a lesson'
+        return
+    if new.read[0] > old.read[0]:
+        yield f'has to be turned {new.read[0]} times, not {old.read[0]}'
+    if not new.name.startswith('letter') and spare(new) > spare(old):
+        yield 'repeats a row'
+    if abs(new.read[3] - old.read[3]) > 1:
+        yield f'shows {new.read[3]:.0f} units of the pictures, not {old.read[3]:.0f}'
+
+
+def spare(window):
+    """How many rows are in the text and yet have no place in it: what stands on every page, as the
+    name of a newspaper does, and a row that stands there twice."""
+    _, whole, pages, _ = window.read
+    whole, reading = ''.join(whole.split()), {0: 0}
+    for i, (place, row) in enumerate(pages):
+        if any(text == row and 0 < place[0] - x < 2 and 0 < place[1] - y < 2 for (x, y, *_), text in pages[i + 1:i + 60]):
+            continue
+        row = ''.join(row.split())
+        again = {at: skipped + (row in whole) for at, skipped in reading.items()}
+        for at, skipped in reading.items():
+            if whole.startswith(row, at):
+                again[at + len(row)] = min(skipped, again.get(at + len(row), skipped))
+        reading = again
+    return reading.get(len(whole), 0)
+
+
+def lesson(window):
+    return 'lesson' in window.name
+
+
+def turned(old, new):
+    """With fewer pages the last one comes sooner, and a letter without a second one has no arrows."""
+    now = {action: on for _, on, action in new.controls}
+    if lesson(new):
+        old.controls = [(rect, now[action] if action in TURNS else on, action) for rect, on, action in old.controls]
+    if new.read[0] < old.read[0]:
+        old.controls = [(rect, '0' if action in TURNS and now.get(action) == '0' else on, action) for rect, on, action in old.controls
+                        if action not in TURNS or action in now or new.read[0]]
+
+
 def own(output):
     """The windows one by one. Behind an amount the inventory shows, in the look its own sheet gives it."""
     return [[line for line in part.splitlines() if line.startswith('B')] if part.startswith('amount') else part for part in output.split('W\t')[1:]]
@@ -217,9 +294,12 @@ every_gone = game.gone
 
 
 def gone(old, new):
-    """A description can be scrolled, and silent() has the explanations that end in dots."""
-    rest = game.words([(None, text) for _, _, text in (*new.cut, *new.dots)])
-    return [word for word in every_gone(old, new) if word not in rest]
+    """A description can be scrolled, silent() has the explanations that end in dots, and
+    a word may stand on another page."""
+    rest = game.words([(None, text) for _, _, text in (*new.cut, *new.dots)] + [(None, text) for _, text in new.read[2]])
+    # Where there are no spaces, a row is one word. unread() has looked for all of them.
+    whole = ''.join(new.read[1].split()).lower()
+    return [word for word in every_gone(old, new) if word not in rest and word not in whole]
 
 
 game.gone = gone
@@ -227,15 +307,30 @@ game.gone = gone
 
 def steps(output):
     """The lines that tests/menu_windows does not know: the ways of the direction pad, the
-    explanations that end in dots and the slip with their whole text, and the pieces that are
-    drawn out."""
-    found, rest = [], []
+    explanations that end in dots and the slip with their whole text, the pieces that are
+    drawn out, and all the pages of what one reads."""
+    found, rest, pages = [], [], None
     for line in output.splitlines():
         kind, *values = line.split('\t')
         if kind == 'W':
-            found.append(({}, [], [], []))
+            found.append(({}, [], [], [], [0, '', [], 0]))
+        if kind == 'Y':
+            pages, drawn = [], 0
+        elif kind == 'Q':
+            found[-1][4][:] = int(values[0]), values[1], pages, drawn
+            pages = None
+        if pages is not None or kind == 'Q':
+            if kind == 'T':
+                pages.append((tuple(map(float, values[:4])), values[-1]))
+            elif kind == 'D' and values[-1].endswith('/menu-art') and float(values[2]) > 150: # wider than an item
+                drawn += float(values[3])
+            elif kind == 'X':
+                rest.append(line)
+            elif kind == 'Z':
+                found[-1][2].append(f'draws piece {values[0]} out {values[1]} times')
+            continue
         if kind == 'R':
-            for lines in found[-1][1:]:
+            for lines in found[-1][1:4]:
                 lines.clear()
         if kind == 'M':
             found[-1][0][values[0], values[1]] = values[2]
@@ -268,7 +363,7 @@ def main():
             environment.pop('PROBE_FRENCH', None)
             if language == 'French':
                 environment['PROBE_FRENCH'] = '1'
-            made = subprocess.run([str(probe), *screens], cwd=temp, env=environment, capture_output=True, text=True, encoding='utf-8')
+            made = subprocess.run([str(probe), *screens], cwd=temp, env=environment, capture_output=True, text=True, encoding='utf-8', errors='replace')
             if made.returncode:
                 raise SystemExit(f'{language}, without {without or "nothing"}: the probe stopped with {made.returncode}\n{made.stdout[-600:]}\n{made.stderr[-6000:]}')
             return made.stdout
@@ -281,17 +376,26 @@ def main():
                 made = own(draw(language, screens[:1], without, game.SLIP))
                 if made != own(former)[:len(made)]:
                     said.append(f'{language}: without {without} the windows are not the former ones')
+            # Without the papers only what one reads is as before.
+            for made, old, new in zip(*(output.split('W\t')[1:] for output in (draw(language, screens[:1], PAPERS), former, painted))):
+                name = made.split('\t')[0]
+                if made != (old if name.split('-')[0] in READING else new):
+                    said.append(f'{language}: without {PAPERS} {name} is not as it should be')
             (steps_before, former), (steps_after, painted) = steps(former), steps(painted)
             (before, asked), (after, asked_too) = menu.windows(former), menu.windows(painted)
             for window, taken in zip([*before, *after], [*steps_before, *steps_after]):
-                window.steps, window.dots, window.stretched, window.slip = taken
+                window.steps, window.dots, window.stretched, window.slip, window.read = taken
                 framed(window)
                 assert window.steps or not any(on == '1' for _, on, _ in window.controls), window.name
             said += [f'{language}: {text}' for text in {**asked, **asked_too}]
             assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
             for old, new in zip(before, after):
                 faults = ['has pictures of the new look without its sheet'] if any('/game-' in name for _, name in old.pictures) else []
-                faults += [*misplaced(old, new), *crowded(new), *strayed(old, new), *shrunk(old, new), *silent(old, new), *astray(new), *new.stretched]
+                faults += [*misplaced(old, new), *crowded(new), *(() if lesson(new) else strayed(old, new)), *shrunk(old, new), *silent(old, new), *astray(new), *new.stretched]
+                if reading(new):
+                    faults += unread(old, new)
+                    turned(old, new)
+                    new.cut = [] # the rest of a paragraph stands on the next page
                 had = {action for _, _, action in old.controls}
                 new.controls = [c for c in new.controls if c[2] not in ARROWS or c[2] in had or c[1] == '1']
                 faults += game.lost(old, new)
