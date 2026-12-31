@@ -6,7 +6,6 @@
 #include "modern_game_pieces.inc"
 
 static SDL_Texture *game_board, *game_sheet;
-static bool drawing_game_window;
 
 static SDL_Texture* menu_picture_load(const char* path);
 static SDL_FRect menu_pixels(float left, float top, float right, float bottom);

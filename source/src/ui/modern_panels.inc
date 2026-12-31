@@ -197,7 +197,12 @@ static void draw_binding_bar(void)
             draw_quickslot_item(hk,(SDL_FRect){r.x+(r.w-side)/2,r.y+4,side,side});
             char number[4];snprintf(number,sizeof(number),"%s%d",hotbar_offset()?"+":"",(i+1)%10);
             SDL_FRect key={r.x+4,r.y+r.h-18,hotbar_offset()?21:13,15};
-            if(!drawing_game_window || (hk && hk->type!=HOTKEY_NONE))fill(key,(SDL_Color){17,12,8,drawing_game_window?150:224});
+            if(drawing_game_window) { /* clear of the brass, and large enough for enlarged letters */
+                SDL_FRect ink=button_text_bounds(0,number);
+                key.w=fmaxf(key.w,ceilf(ink.w)+2);key.h=fmaxf(key.h,ceilf(ink.h)+3);
+                key.x=r.x+6;key.y=r.y+r.h-5-key.h;
+            }
+            if(!drawing_game_window || (hk && hk->type!=HOTKEY_NONE))fill(key,(SDL_Color){17,12,8,224});
             button_label(0,number,key,true,drawing_game_window?GAME_QUIET:GOLD);
         }
     }

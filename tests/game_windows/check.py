@@ -53,13 +53,22 @@ def lost(before, after):
                 yield f'lacks {name}'
         elif smaller(rect, new[name]):
             yield f'has a smaller {name}: {rect[2:]} became {new[name][2:]}'
-    for label in sorted(set(after.short) - set(before.short)):
-        yield f'shortens "{label}"'
+    shortened = {text for _, text in before.short}
+    for rect, label in after.short:
+        if label not in shortened:
+            yield f'shortens "{label}": {rect}'
+    # The same words in letters no smaller than before, unless they were cut there.
+    cut = '\n'.join(shortened)
+    heights = [{text: max(r[3] for r, t in window.texts if t == text) for _, text in window.texts} for window in (before, after)]
+    for text, height in heights[0].items():
+        if heights[1].get(text, height) < height - .6 and text not in cut:
+            yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
     known = {text for _, _, text in before.cut}
     for rect, rows, text in after.cut:
-        area = (rect[0], rect[1] - 60, rect[2] + 60, rect[3] + 120)
-        if text not in known and not any(control[2] < 60 and menu.overlap(control, area) > 0 for control, *_ in after.controls):
-            yield f'hides {rows} rows of "{text[:40]}" and has no arrows'
+        # The arrows of a card stand at its right edge, whatever column the text is in.
+        area = (rect[0], rect[1] - 60, rect[2] + 300, rect[3] + 120)
+        if text not in known and not any(on == '1' and action in CARD_ARROWS and menu.overlap(control, area) > 0 for control, on, action in after.controls):
+            yield f'hides {rows} rows of "{text[:40]}" and has no arrows: {rect}'
 
 
 def misplaced(before, window):
@@ -79,8 +88,10 @@ def misplaced(before, window):
             yield f'{name} leaves the case by {menu.outside(rect, case):.1f}'
         if name.startswith('control') and not any(menu.outside(rect, face) < 3 or menu.outside(face, rect) < 3 for face in faces):
             yield f'{name} is not drawn where it is clicked: {rect}'
-    for face, kind in window.faces:
-        rects = [rect for rect, *_ in window.controls]
+    # The buttons of the window wait while a number is asked for.
+    for face, kind in window.faces if window.name != 'trade-quantity' else ():
+        # The controller's focus is a button around a cell or a row as well.
+        rects = [*places.values()]
         if kind == 'P' and not any(menu.near(rect, face, 2) for rect in rects) or kind == 'A' and not any(menu.outside(face, rect) < 1 for rect in rects):
             yield f'shows a button that cannot be clicked: {face}'
     names = list(places)

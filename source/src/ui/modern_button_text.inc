@@ -102,7 +102,7 @@ static ButtonTextLayout button_text_layout(int font_id,const char* text,float wi
 static float button_label_scale(int font_id,const char* text,float width,float height,ButtonTextLayout* layout)
 {
     int enlarged=font_id>=4?button_scale:text_scale;
-    float scale=1,least=drawing_menu_window && enlarged>100?100.0f/enlarged:1;
+    float scale=1,least=(drawing_menu_window || drawing_game_window) && enlarged>100?100.0f/enlarged:1;
     *layout=button_text_layout(font_id,text,width,height);
     /* Two lines that fill the whole button count as too large as well. */
     while((layout->shortened || layout->height>height-(layout->count==2?8:0)) && scale>least) {

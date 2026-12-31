@@ -68,7 +68,7 @@ def source_files(folder, more):
             ('static void hud_button_texture(SDL_FRect rect)\n{\n',
              "static void hud_button_texture(SDL_FRect rect)\n{\n    probe_face(rect, 'P');\n")),
         'modern_button_text.inc': (
-            ('    if(layout.shortened && inside(', '    if(layout.shortened)probe_shortened(text);\n    if(layout.shortened && inside('),),
+            ('    if(layout.shortened && inside(', '    if(layout.shortened)probe_shortened(rect,text);\n    if(layout.shortened && inside('),),
         'modern_menu_windows.inc': (
             ('static void menu_window_plaque(SDL_FRect rect, bool lit)\n{\n',
              "static void menu_window_plaque(SDL_FRect rect, bool lit)\n{\n    probe_face(rect, 'P');\n"),
@@ -164,11 +164,9 @@ def windows(output):
             unknown[f'{window.name} calls {values[0]}, which the probe does not have'] += 1
         elif kind == 'R':
             window.clear()
-        elif kind == 'S':
-            window.short.append(values[0])
         else:
             rect = tuple(map(float, values[:4]))
-            {'D': window.pictures, 'F': window.faces, 'B': window.controls, 'T': window.texts, 'C': window.cut, 'H': window.places}[kind].append(
+            {'D': window.pictures, 'F': window.faces, 'B': window.controls, 'T': window.texts, 'C': window.cut, 'S': window.short, 'H': window.places}[kind].append(
                 (rect, *values[4:]))
     return found, unknown
 
@@ -207,7 +205,7 @@ def problems(window, sizes, complete):
         area = sum(rect[2] * rect[3] for rect in pieces if outside(rect, face) < 2)
         if kind == 'P' and pieces and not game and not .9 < area / (face[2] * face[3]) < 1.1:
             yield f'has a plaque with gaps: {face}'
-    for label in window.short:
+    for _, label in window.short:
         yield f'shortens "{label}"'
     for rect, rows, text in window.cut:
         area = (rect[0], rect[1] - 20, rect[2] + 60, rect[3] + 40)

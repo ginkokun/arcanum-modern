@@ -137,7 +137,7 @@ code += r'''
 static char drawn[8192];
 static float available_width;
 /* The windows of the menu may shrink enlarged letters, never below 100 %. */
-static const bool drawing_menu_window=true;
+static const bool drawing_menu_window=true, drawing_game_window=false;
 static int text_scale=100,button_scale=100;
 static void text_draw_scaled(int font,const char* text,float x,float y,SDL_Color color,float scale)
 {

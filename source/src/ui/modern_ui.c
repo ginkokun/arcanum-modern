@@ -173,6 +173,7 @@ static float hud_atlas_width,hud_atlas_height;
 static bool drawing_hud;
 static bool drawing_play_panel;
 static bool drawing_menu_window; /* one of modern_menu_windows.inc */
+static bool drawing_game_window; /* one of modern_game_windows.inc */
 static SDL_Texture* menu_plaques;
 static SDL_Texture* play_panel_texture;
 static SDL_Texture* skill_icons_texture;

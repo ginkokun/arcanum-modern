@@ -130,16 +130,26 @@ static void game_purse(int64_t pc, SDL_FRect r)
         snprintf(value, sizeof(value), "%d", i ? item_ammo_quantity_get(pc, i - 1) : item_gold_get(pc));
         widest = fmaxf(widest, button_text_bounds(1, value).w);
     }
-    float width = SDL_clamp(widest + 12, r.w * .56f, r.w - 26);
+    /* Large letters may leave no room beside the counter. The signs then lie in it, each
+     * in the space that its own figure leaves. */
+    bool tight = widest + 12 > r.w - 26;
+    float width = tight ? r.w : fmaxf(widest + 12, r.w * .56f);
     SDL_FRect counter = { r.x + r.w - width, r.y, width, r.h };
     game_piece(PIECE_COUNTER, counter);
     for (int i = 0; i < count; i++) {
-        float y = r.y + i * row, side = fminf(50, fminf(row + 2, r.w - width + 4));
+        float y = r.y + i * row, side = fminf(50, fminf(row + 2, r.w - width + 4)), x = r.x + (r.w - width - 4 - side) / 2;
         int64_t proto = sub_4685A0(prototypes[i]);
         if (i) game_piece(PIECE_SEAM, (SDL_FRect) { counter.x + 7, y - 1, width - 14, 2 });
-        if (proto) inventory_item(obj_field_int32_get(proto, OBJ_F_ITEM_INV_AID), (SDL_FRect) { r.x + (r.w - width - 4 - side) / 2, y + (row - side) / 2 + 1, side, side });
+        SDL_FRect figure = { counter.x + 5, y + 3, width - 10, row - 4 };
         snprintf(value, sizeof(value), "%d", i ? item_ammo_quantity_get(pc, i - 1) : item_gold_get(pc));
-        button_label(1, value, (SDL_FRect) { counter.x + 5, y + 3, width - 10, row - 4 }, true, GAME_TEXT);
+        if (tight) {
+            side = SDL_clamp(figure.w - button_text_bounds(1, value).w - 4, 0, r.w * .4f);
+            x = figure.x;
+            figure.x += side;
+            figure.w -= side;
+        }
+        if (proto && side > 12) inventory_item(obj_field_int32_get(proto, OBJ_F_ITEM_INV_AID), (SDL_FRect) { x, y + (row - side) / 2 + 1, side, side });
+        button_label(1, value, figure, true, GAME_TEXT);
     }
 }
 
@@ -161,9 +171,12 @@ static void game_total(SDL_FRect bounds, SDL_FRect stat, bool on_rack, int row, 
     if (!row) game_piece(PIECE_COUNTER, (SDL_FRect) { stat.x, stat.y, stat.w, stat.h * 2 });
     game_piece(row ? PIECE_BLUE : PIECE_RED, cloth);
     if (row) game_piece(PIECE_SEAM, (SDL_FRect) { stat.x + 6, stat.y - 1, stat.w - 12, 2 });
-    float side = fminf(cloth.w - 4, 31), width = ceilf(button_text_bounds(1, value).w) + 2;
+    float side = fminf(cloth.w - 4, 31), left = cloth.x + cloth.w + 2, end = stat.x + stat.w - 5;
+    int font = ceilf(button_text_bounds(2, value).w) + 2 <= end - left ? 2 : 1;
+    float width = ceilf(button_text_bounds(font, value).w) + 2;
     inventory_stat_icon(676 + row, (SDL_FRect) { cloth.x + (cloth.w - side) / 2, cloth.y + (cloth.h - side) / 2, side, side });
-    button_label(1, value, (SDL_FRect) { stat.x + stat.w - 12 - width, stat.y, width, stat.h }, true, color);
+    left = fmaxf(left, end - 7 - width);
+    button_label(font, value, (SDL_FRect) { left, stat.y, fminf(width, end - left), stat.h }, true, color);
 }
 
 /* The one or the other person of an exchange: who, their money and their load. The
@@ -746,7 +759,7 @@ static void game_stock_row(SDL_FRect r, int64_t item, const char* label, int cos
     int64_t coin = cost > 0 ? sub_4685A0(BP_GOLD) : 0;
     char price[32];
     bool tight = r.w < 400; /* then the margins go to the name */
-    float edge = tight ? 10 : 14, art = tight ? 60 : 68, end = r.x + r.w - (tight ? 12 : 22);
+    float edge = tight ? 8 : 14, art = tight ? 60 : 68, end = r.x + r.w - (tight ? 10 : 22);
     inventory_item(obj_field_int32_get(item, OBJ_F_ITEM_INV_AID), (SDL_FRect) { r.x + edge, r.y + 10, art, r.h - 20 });
     if (cost > 0) {
         snprintf(price, sizeof(price), "%d", cost);
@@ -756,7 +769,7 @@ static void game_stock_row(SDL_FRect r, int64_t item, const char* label, int cos
         button_label(1, price, (SDL_FRect) { end, r.y, width, r.h }, true, GAME_GOLD);
         end -= tight ? 8 : 16;
     }
-    SDL_FRect name = { r.x + edge + art + (tight ? 10 : 21), r.y, 0, r.h };
+    SDL_FRect name = { r.x + edge + art + (tight ? 8 : 21), r.y, 0, r.h };
     name.w = end - name.x;
     button_label(button_text_bounds(2, label).w <= name.w ? 2 : 1, label, name, false, GAME_TEXT);
 }

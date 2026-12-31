@@ -156,6 +156,8 @@ Places for things that are not worn show a cast shape of what belongs there.
 | Gold 230, 196, 118 | Money and speed. |
 | Green 155, 212, 138 and red 255, 154, 124 | Better and worse than what is worn, and a reason why an item does not suit. |
 
+Enlarged letters shrink where a label would be cut, but never below their size at 100 %.
+
 ### Tips and messages
 
 Controller tips stand in the middle of the free wood, half way from the fields to the quick slots, and every sign of a button in them has the same height. A message appears to the left of the quick slots and does not move them. When enlarged letters or a long message do not leave room, the message takes the free wood and the tips stand above the window. In a trade the tips name Y as Buy or Sell, depending on whose item has the focus.

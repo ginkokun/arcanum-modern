@@ -137,6 +137,7 @@ bool modern_schematic_state(ModernSchematic* state)
     return false;
 }
 
+float SDL_fabsf(float x) { return x < 0 ? -x : x; }
 bool combat_tactical_enabled(void) { return false; }
 int modern_firearms_minimum(int64_t weapon) { return 0; }
 int tech_skill_level_for_weapon(int64_t actor, int skill, int64_t weapon) { return 0; }

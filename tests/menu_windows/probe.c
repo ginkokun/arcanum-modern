@@ -14,7 +14,7 @@
  *   B x y w h enabled action              a control and its hit area
  *   T x y w h text                        the letters of a text
  *   C x y w h rows text                   a paragraph that lacks rows
- *   S text                                a label that was shortened
+ *   S x y w h text                        a label that was shortened
  */
 #undef NDEBUG
 #include <SDL3/SDL.h>
@@ -25,7 +25,7 @@
 
 static void probe_text(int font, const char* text, float x, float y, float scale);
 static void probe_paragraph(SDL_FRect rect, int missing, const char* text);
-static void probe_shortened(const char* text);
+static void probe_shortened(SDL_FRect rect, const char* text);
 static void probe_face(SDL_FRect rect, char kind);
 #include "modern_ui.c"
 
@@ -550,9 +550,9 @@ static void probe_paragraph(SDL_FRect rect, int missing, const char* text)
     probe_words(text);
 }
 
-static void probe_shortened(const char* text)
+static void probe_shortened(SDL_FRect rect, const char* text)
 {
-    printf("S\t");
+    probe_line('S', rect);
     probe_words(text);
 }
 
