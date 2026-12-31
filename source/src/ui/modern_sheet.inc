@@ -221,7 +221,7 @@ static bool sheet_draw_lens(int64_t obj,SDL_FRect board)
         SDL_SetTextureBlendMode(sheet_lens,SDL_BLENDMODE_BLEND);
         SDL_SetTextureScaleMode(sheet_lens,SDL_SCALEMODE_LINEAR);
     }
-    if(tig_video_buffer_lock(world)!=TIG_OK)return false;
+    if (tig_video_buffer_lock_read(world) != TIG_OK) return false;
     TigVideoBufferData data;
     void* pixels;
     int pitch;

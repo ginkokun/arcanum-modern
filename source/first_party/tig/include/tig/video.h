@@ -169,6 +169,10 @@ int tig_video_buffer_data(TigVideoBuffer* video_buffer, TigVideoBufferData* vide
 int tig_video_color_depth(void);
 int tig_video_buffer_set_color_key(TigVideoBuffer* video_buffer, int color_key);
 int tig_video_buffer_lock(TigVideoBuffer* video_buffer);
+
+/* For reading only: HD does not see what is written under this lock, not even
+ * under an ordinary lock inside it. Release it with tig_video_buffer_unlock. */
+int tig_video_buffer_lock_read(TigVideoBuffer* video_buffer);
 int tig_video_buffer_unlock(TigVideoBuffer* video_buffer);
 int tig_video_buffer_outline(TigVideoBuffer* video_buffer, TigRect* rect, tig_color_t color);
 int tig_video_buffer_fill(TigVideoBuffer* video_buffer, TigRect* rect, tig_color_t color);

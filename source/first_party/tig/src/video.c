@@ -753,6 +753,23 @@ int tig_video_buffer_lock(TigVideoBuffer* video_buffer)
     return TIG_OK;
 }
 
+/* An ordinary lock of an HD surface keeps a copy of it to find what was
+ * written. That is several milliseconds for a full screen. */
+int tig_video_buffer_lock_read(TigVideoBuffer* video_buffer)
+{
+    if (video_buffer->lock_count == 0) {
+        if (!SDL_LockSurface(video_buffer->surface)) {
+            return TIG_ERR_DIRECTX;
+        }
+
+        video_buffer->flags |= TIG_VIDEO_BUFFER_LOCKED;
+    }
+
+    video_buffer->lock_count++;
+
+    return TIG_OK;
+}
+
 // 0x520500
 int tig_video_buffer_unlock(TigVideoBuffer* video_buffer)
 {
@@ -1266,7 +1283,7 @@ int tig_video_buffer_get_pixel_color(TigVideoBuffer* video_buffer, int x, int y,
         return TIG_ERR_INVALID_PARAM;
     }
 
-    rc = tig_video_buffer_lock(video_buffer);
+    rc = tig_video_buffer_lock_read(video_buffer);
     if (rc != TIG_OK) {
         return rc;
     }
