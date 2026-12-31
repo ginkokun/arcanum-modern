@@ -1,6 +1,6 @@
 # Arcanum Renaissance — Руководство на русском языке
 
-[English · Полное руководство](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Italiano](README.it.md) · [Polski](README.pl.md) · **Русский** · [Українська](README.uk.md)
+[English · Полное руководство](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Italiano](README.it.md) · [Polski](README.pl.md) · **Русский** · [Українська](README.uk.md) · [日本語](README.ja.md)
 
 Arcanum Renaissance обновляет интерфейс и пошаговые бои в **Arcanum**. Можно управлять спутниками, сравнивать снаряжение, искать записи в журнале и прокладывать маршруты на карте.
 

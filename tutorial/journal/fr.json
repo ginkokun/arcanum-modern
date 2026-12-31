@@ -7,7 +7,7 @@
   },
   "rumors": {
     "2980": "Options — Caméra. Dans Graphismes, choisissez Vue suivie pour déplacer le personnage avec les touches de direction, ou Libre pour déplacer la caméra. La molette règle le zoom en jeu.",
-    "2981": "Options — Affichage et lisibilité. Dans Graphismes, choisissez le mode fenêtre ou plein écran et la résolution disponible. La taille du texte des boutons est réglable ; Par défaut la rétablit. Cartes locales plus nettes permet de lancer la préparation des cartes détaillées.",
+    "2981": "Options — Affichage et lisibilité. Dans Graphismes, choisissez le mode fenêtre ou plein écran et la résolution disponible. La taille du texte des boutons est réglable ; Par défaut la rétablit. Graphismes améliorés > Gérer les fichiers permet de lancer la préparation des cartes détaillées.",
     "2982": "Options — Compagnons. Dans les règles de jeu, Compagnons illimités permet de dépasser la limite liée au Charisme. Ramassage automatique permet aux compagnons de récupérer les objets au sol. Ces deux réglages concernent le jeu en solo.",
     "2983": "Options — Raccourcis. L’onglet Raccourcis permet de changer les touches. Les indications de l’interface et du tutoriel utilisent les raccourcis configurés. Vous pouvez adapter les commandes à votre clavier."
   }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check complete HUD message wrapping with the real UTF-8 paragraph renderer."""
 from pathlib import Path
+import shlex
 import os, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
 ui=(root/'source/src/ui/modern_ui.c').read_text()
@@ -19,7 +20,7 @@ code=r'''
 #include <math.h>
 #define SDL_max(a,b) ((a)>(b)?(a):(b))
 static int text_scale=100;
-''' + (root / 'source/src/ui/modern_glyphs.h').read_text() + r'''
+''' + (root / 'source/src/ui/modern_glyphs.h').read_text() + (root / 'source/src/ui/modern_japanese_text.h').read_text() + r'''
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {unsigned char r,g,b,a;} SDL_Color;
 static struct {struct {float xadvance;} glyphs[GLYPH_COUNT];float density;} fonts[2];
@@ -67,5 +68,5 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='arcanum-hud-message-') as d:
  p=Path(d);(p/'test.c').write_text(code)
- subprocess.run([os.environ.get('CC','cc'),'-std=c17','-Wall','-Wextra','-Werror',str(p/'test.c'),'-lm','-o',str(p/'test')],check=True)
+ subprocess.run([*shlex.split(os.environ.get('CC','cc')),'-std=c17','-Wall','-Wextra','-Werror',str(p/'test.c'),'-lm','-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)

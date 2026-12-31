@@ -1,6 +1,6 @@
 # Arcanum Renaissance — Guía en español
 
-[English · Guía completa](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · **Español** · [Italiano](README.it.md) · [Polski](README.pl.md) · [Русский](README.ru.md) · [Українська](README.uk.md)
+[English · Guía completa](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · **Español** · [Italiano](README.it.md) · [Polski](README.pl.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [日本語](README.ja.md)
 
 Arcanum Renaissance renueva la interfaz y el combate de **Arcanum**. Puedes controlar a tus compañeros por turnos, comparar equipo, seguir misiones en pantalla y trazar rutas en el mapa. El tutorial de la isla te permite practicar antes de empezar la campaña.
 

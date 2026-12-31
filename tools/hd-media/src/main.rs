@@ -37,10 +37,11 @@ pub const NO_SPACE: u8 = 4;
 pub const UNAVAILABLE: u8 = 5;
 pub const CHECKSUM: u8 = 6;
 pub const UNSAFE_DRIVE: u8 = 8;
+pub const OVERLOADED: u8 = 9;
 const STOPPED: i32 = 7;
 
 /// What the game offers together. The light pictures come before the movies.
-const MEDIA: [Component; 4] = [Component::Portraits, Component::Slides, Component::Worldmap, Component::Movies];
+const MEDIA: [Component; 3] = [Component::Portraits, Component::Slides, Component::Movies];
 
 const HELP: &str = "Usage: hd-media-helper COMMAND --game DIR [options]
 
@@ -54,7 +55,7 @@ Commands:
   rollback           textures: go back to the set that was active before
 
 Options:
-  --component NAME   movies (default), portraits, slides, worldmap, textures,
+  --component NAME   movies (default), portraits, slides, textures,
                      or media: the pictures and then the movies, as one job
   --preset NAME      a preset of the selected component; repeat for several
   --movies-only      legacy alias for default movie install/cancel
@@ -70,7 +71,8 @@ Options:
 
 Exit codes: 0 done, 1 failed, 2 usage, 3 already running, 4 disk full,
 5 source unavailable, 6 checksum mismatch, 7 stopped,
-8 the drive cannot move files safely
+8 the drive cannot move files safely,
+9 the service is overloaded or paused, try again later
 ";
 
 #[derive(Clone, Default)]
@@ -173,6 +175,9 @@ fn fetch_manifest(store: &Store, sources: &[Source], timeout: u64, component: Co
             }
             Err(e) => {
                 store.log(format!("source: {e:#}"));
+                if matches!(e.downcast_ref(), Some(Stop::Overloaded(_))) {
+                    return Err(e);
+                }
                 if e.is::<Stop>() {
                     return Ok(None);
                 }
@@ -213,7 +218,13 @@ fn status(store: &Store, origin: &Origin, args: &Args) -> Result<Status> {
                     source = "none";
                     None
                 }
-                Answer::Known(Some(sources)) => fetch_manifest(store, &sources, 4, args.component, false)?,
+                Answer::Known(Some(sources)) => match fetch_manifest(store, &sources, 4, args.component, false) {
+                    Err(e) if exit_code(&e) == OVERLOADED => {
+                        source = "busy";
+                        None
+                    }
+                    other => other?,
+                },
                 Answer::Known(None) | Answer::Conflict => None,
             }
         } else {
@@ -243,7 +254,7 @@ fn status(store: &Store, origin: &Origin, args: &Args) -> Result<Status> {
 impl Status {
     /// One answer about several components.
     fn join(&mut self, other: Self) {
-        const ORDER: [&str; 4] = ["none", "offline", "cached", "ready"];
+        const ORDER: [&str; 5] = ["none", "offline", "busy", "cached", "ready"];
         let rank = |s: &str| ORDER.iter().position(|o| *o == s);
         if rank(other.source) > rank(self.source) {
             self.source = other.source;
@@ -474,6 +485,7 @@ fn exit_code(error: &anyhow::Error) -> u8 {
         Some(Stop::NoSpace { .. }) => NO_SPACE,
         Some(Stop::Checksum(_)) => CHECKSUM,
         Some(Stop::Network(_)) => UNAVAILABLE,
+        Some(Stop::Overloaded(_)) => OVERLOADED,
         Some(Stop::UnsafeDrive) => UNSAFE_DRIVE,
         Some(Stop::Unresolved(_)) => FAILED,
         None if error.chain().any(|e| e.downcast_ref().is_some_and(store::is_full)) => NO_SPACE,
@@ -512,8 +524,10 @@ fn media_status(args: &Args) -> Result<Status> {
     for component in MEDIA.into_iter().rev() {
         let mut share = share(args, component);
         // Without a connection each component would wait for its own timeout. One
-        // that answered shows that there is a connection.
-        share.refresh &= all.as_ref().is_none_or(|s| s.source != "offline");
+        // that answered shows that there is a connection. An overloaded service
+        // is not asked for the others either.
+        let unreached = all.as_ref().map(|s| s.source).filter(|s| matches!(*s, "offline" | "busy"));
+        share.refresh &= unreached.is_none();
         let part = context(&share, &answers).and_then(|(store, origin)| status(&store, &origin, &share));
         let mut part = match part {
             Ok(part) => part,
@@ -528,8 +542,8 @@ fn media_status(args: &Args) -> Result<Status> {
                 continue;
             }
         };
-        if args.refresh && !share.refresh && part.source == "cached" {
-            part.source = "offline";
+        if let Some(source) = unreached.filter(|_| args.refresh && part.source == "cached") {
+            part.source = source;
         }
         part.components.push((component.name(), part.source));
         match &mut all {

@@ -232,7 +232,7 @@ static void draw_credits(SDL_Renderer* target)
 
 static void credit_load_page_image(CreditPage* page, const char* bmp, SDL_Surface* surface, size_t* budget)
 {
-    SDL_Surface* hd = slide_ui_hd_image(bmp, surface->w, surface->h, *budget);
+    SDL_Surface* hd = modern_hd_slide_load_bounded(gamelib_loaded_module_name_get(), bmp, surface->w, surface->h, *budget);
     if (hd) {
         page->image = SDL_CreateTextureFromSurface(renderer, hd);
         page->scale_x = (float)hd->w / surface->w;

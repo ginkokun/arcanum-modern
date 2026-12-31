@@ -578,13 +578,6 @@ static void check_gamepad_ui(void)
     /* Reach camera mode exclusively through vertical input, including when
      * borderless mode disables the entire resolution row. */
     while(modern_graphics.selected.mode!=1)check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
-    check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);assert(pad_focus_nodes[pad_focus_index].action==446);
-    /* The replacement media row sits between local maps and camera mode. */
-    for(int i=0;i<pad_focus_count;i++)if(pad_focus_nodes[i].action==425) {
-        check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-        assert(pad_focus_nodes[pad_focus_index].action==425);
-        break;
-    }
     check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);assert(pad_focus_nodes[pad_focus_index].action==429);
     bool camera_before=follow_camera;
     check_pad_tap(SDL_GAMEPAD_BUTTON_SOUTH);assert(follow_camera!=camera_before);
@@ -596,6 +589,16 @@ static void check_gamepad_ui(void)
     assert(pad_focus_nodes[pad_focus_index].action==EDGE_SCROLL_MORE_ACTION);
     check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_UP);assert(pad_focus_nodes[pad_focus_index].action==429);
     check_pad_frame("gamepad-graphics-1280x800");
+    /* Replacement media and local maps are on the second page. */
+    check_pad_tap(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+    assert(options_tab == -1 && graphics_page == 1);
+    assert(pad_focus_nodes[pad_focus_index].action == GRAPHICS_PREVIOUS_PAGE_ACTION);
+    check_pad_focus_action(425);
+    check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    assert(pad_focus_nodes[pad_focus_index].action == 446);
+    check_pad_frame("gamepad-graphics-files-1280x800");
+    check_pad_tap(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    assert(options_tab == -1 && graphics_page == 0);
     const int option_tabs[]={406,408,409};
     const char* option_captures[]={"gamepad-options-game-1280x800","gamepad-options-video-1280x800","gamepad-options-sound-1280x800"};
     for(int tab=0;tab<3;tab++) {

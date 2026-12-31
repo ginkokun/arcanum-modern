@@ -1,6 +1,6 @@
 # Arcanum Renaissance — Polski poradnik
 
-[English · Pełny poradnik](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Italiano](README.it.md) · **Polski** · [Русский](README.ru.md) · [Українська](README.uk.md)
+[English · Pełny poradnik](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Italiano](README.it.md) · **Polski** · [Русский](README.ru.md) · [Українська](README.uk.md) · [日本語](README.ja.md)
 
 W **Arcanum Renaissance** możesz sterować towarzyszami w walce turowej, porównywać wyposażenie i wyznaczać trasę na mapie. Przed rozpoczęciem kampanii możesz wypróbować sterowanie w samouczku na wyspie.
 

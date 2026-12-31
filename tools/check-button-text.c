@@ -537,12 +537,16 @@ int main(int argc,char** argv)
         logbook_ui_open(pc);assert(journal);
         snprintf(name,sizeof(name),"journal-%d",scales[s]);capture_frame(name);
         if(scales[s]==150) {
+            // Some translations (e.g. Japanese) fit even at 150%.
+            const char* tab=game_text(modern_logbook_tab_label(3));
+            const char* expected_hint=NULL;
             for(int i=0;i<button_count;i++)if(buttons[i].action==103) {
                 SDL_FRect r=buttons[i].rect;int w,h;SDL_GetWindowSize(window,&w,&h);
+                expected_hint=button_text_layout(BUTTON_FONT,tab,r.w-r.h-9,r.h-6).shortened?tab:"";
                 SDL_WarpMouseInWindow(window,(r.x+r.w/2)*w/canvas_w,(r.y+r.h/2)*h/canvas_h);break;
             }
             capture_frame("journal-overflow-hover");
-            assert(!strcmp(button_overflow_hint,game_text(modern_logbook_tab_label(3))));
+            assert(expected_hint && !strcmp(button_overflow_hint,expected_hint));
             SDL_WarpMouseInWindow(window,0,0);
         }
         if(scales[s]==125){

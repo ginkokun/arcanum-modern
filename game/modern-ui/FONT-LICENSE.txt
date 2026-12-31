@@ -1,5 +1,19 @@
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
 
+Renaissance Book preserves the original advances and adds Japanese outlines
+from ArcJP Serif in higesho's Arcanum Japanese patch v1.5.
+https://higesho.github.io/arcanum-ja/
+https://github.com/higesho/arcanum-ja
+
+The font embedded in dinput.dll ("ArcJP Serif") is a subset of Noto Serif JP
+(SemiBold instance), renamed as required by the license. The characters missing from
+that font (such as U+5CB8) were taken from Corporate Yawamin ver3.
+
+Noto Serif JP: Copyright 2017-2023 Adobe (http://www.adobe.com/).
+Corporate Yawamin ver3: kana by LOGOTYPE.JP (https://logotype.jp/corp-yawamin.html);
+  other glyphs from Source Han Serif, (C) Copyright 2017 Adobe Systems Incorporated,
+  with Reserved Font Name 'Source'.
+
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 https://scripts.sil.org/OFL

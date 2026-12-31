@@ -21,11 +21,12 @@ const SIZES: [(&str, u32, u32); 3] = [
     ("1440", 2880, 1440),
 ];
 /// In the order of the download.
-const PICTURES: [&str; 3] = ["portraits", "slides", "worldmap"];
+const PICTURES: [&str; 2] = ["portraits", "slides"];
 const NO_SPACE: i32 = 4;
 const UNAVAILABLE: i32 = 5;
 const DAMAGED: i32 = 6;
 const UNSAFE_DRIVE: i32 = 8;
+const OVERLOADED: i32 = 9;
 /// Bits of `HdMoviesOffered`: one for each size, then the pictures.
 const PICTURES_OFFERED: u32 = 1 << SIZES.len();
 
@@ -104,7 +105,7 @@ impl HdOffer {
             offer.chosen = offer.suggested;
             offer.asked = (2 << screen) - 1;
         }
-        if PICTURES.into_iter().all(|name| status.components.get(name).is_none_or(|s| s != "offline")) {
+        if PICTURES.into_iter().all(|name| status.components.get(name).is_none_or(|s| s != "offline" && s != "busy")) {
             offer.asked |= PICTURES_OFFERED;
         }
         (offer.total() > 0).then_some(offer)
@@ -159,8 +160,7 @@ impl HdOffer {
         for (name, _) in &self.pictures {
             names.push(match *name {
                 "portraits" => tr("portraits", "portraits"),
-                "slides" => tr("illustrations de l’histoire", "story slides"),
-                _ => tr("carte du monde", "world map"),
+                _ => tr("illustrations de l’histoire", "story slides"),
             });
         }
         let mut lines = vec![
@@ -253,6 +253,7 @@ fn failure(language: &str, code: i32) -> String {
             "Pas de connexion. La partie téléchargée est conservée.",
             "No connection. The downloaded part is kept.",
         ),
+        OVERLOADED => ("Forte demande, réessayez plus tard", "High demand, try again later"),
         DAMAGED => ("Le fichier téléchargé est endommagé.", "The downloaded file is damaged."),
         UNSAFE_DRIVE => (
             "Ce type de disque ne permet pas d’installer les textures HD sans risque.",

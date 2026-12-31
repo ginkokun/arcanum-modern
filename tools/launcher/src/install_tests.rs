@@ -82,6 +82,7 @@ fn distributed_package() -> Result<()> {
             GAME,
             LAUNCHER,
             PLAY,
+            "ArcanumModern/hd/hd-media-helper",
             "ArcanumModern/uap/uap-helper",
             "ArcanumModern/uap/7zz",
             "ArcanumModern/launcher/renaissance-launcher-ui",

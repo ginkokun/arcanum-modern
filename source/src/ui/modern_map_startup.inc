@@ -157,6 +157,11 @@ static bool hd_row_running(const HdDialog* d, int i)
     return download->preset < 0 && hd_part(d, i).wanted;
 }
 
+static bool hd_unreached(ModernHdSource source)
+{
+    return source == MODERN_HD_SOURCE_OFFLINE || source == MODERN_HD_SOURCE_BUSY;
+}
+
 static const char* hd_failure(int code)
 {
     switch (code) {
@@ -164,6 +169,8 @@ static const char* hd_failure(int code)
         return tr("Espace disque insuffisant.", "Not enough disk space.");
     case MODERN_HD_UNAVAILABLE:
         return tr("Pas de connexion. La partie téléchargée est conservée.", "No connection. The downloaded part is kept.");
+    case MODERN_HD_OVERLOADED:
+        return tr("Forte demande, réessayez plus tard", "High demand, try again later");
     case MODERN_HD_DAMAGED:
         return tr("Le fichier téléchargé est endommagé.", "The downloaded file is damaged.");
     case MODERN_HD_UNSAFE_DRIVE:
@@ -304,7 +311,7 @@ static const char* hd_space_unknown(void)
 /* Only what is really offered is named. */
 static const char* hd_contents(const HdDialog* d, char* text, size_t capacity)
 {
-    const char* names[] = { tr("vidéos", "movies"), tr("portraits", "portraits"), tr("illustrations de l’histoire", "story slides"), tr("carte du monde", "world map") };
+    const char* names[] = { tr("vidéos", "movies"), tr("portraits", "portraits"), tr("illustrations de l’histoire", "story slides") };
     char list[192] = "";
     for (int i = 0; i < (int)SDL_arraysize(names); i++) {
         if (i ? !d->pictures_offered || !d->files.pictures[i - 1].needed : !d->movies_offered) continue;
@@ -1073,10 +1080,10 @@ static bool hd_offer_media(HdDialog* d)
     modern_hd_drop_unreachable(files);
     /* Each is asked about once, even when there is nothing to offer, but not
      * while its list could not be reached. */
-    int asked = hd_presets_offered | (ask_movies && files->presets[screen].source != MODERN_HD_SOURCE_OFFLINE ? 1 << screen : 0);
+    int asked = hd_presets_offered | (ask_movies && !hd_unreached(files->presets[screen].source) ? 1 << screen : 0);
     bool reached = true;
     for (int i = 0; i < MODERN_HD_PICTURES; i++)
-        reached = reached && files->pictures[i].source != MODERN_HD_SOURCE_OFFLINE;
+        reached = reached && !hd_unreached(files->pictures[i].source);
     if (ask_pictures && reached) asked |= PICTURES_OFFERED;
     if (asked != hd_presets_offered) {
         hd_presets_offered = asked;
@@ -1144,6 +1151,7 @@ static void hd_page_all_row(const HdDialog* d, GraphicsHdRow* out)
     Uint64 need = d->files.known ? hd_all_need(d, &pictures, &preset) : 0, missing = hd_need_missing(d, need, -1);
     bool improved = modern_visual_improvements_enabled(), removing = d->task && d->task_removes;
     bool listed = images.files || images.removable, offline = images.needed && images.source == MODERN_HD_SOURCE_OFFLINE;
+    bool busy = d->files.source == MODERN_HD_SOURCE_BUSY || images.source == MODERN_HD_SOURCE_BUSY || (hd_plays_movies() && movies.source == MODERN_HD_SOURCE_BUSY);
     for (int i = 0; hd_plays_movies() && i < MODERN_HD_PRESETS; i++)
         listed = listed || d->files.presets[i].files || d->files.presets[i].removable;
     offline = offline || (hd_plays_movies() && movies.needed && movies.source == MODERN_HD_SOURCE_OFFLINE);
@@ -1178,6 +1186,8 @@ static void hd_page_all_row(const HdDialog* d, GraphicsHdRow* out)
             hd_size(other, sizeof(other), d->files.free_bytes));
     else if (download->state == MODERN_HD_JOB_RUNNING)
         SDL_strlcpy(text, tr("Vous pouvez jouer pendant le téléchargement.", "You can play during the download."), capacity);
+    else if (busy)
+        SDL_strlcpy(text, tr("Forte demande, réessayez plus tard", "High demand, try again later"), capacity);
     else if (offline || (!listed && d->files.source != MODERN_HD_SOURCE_NONE))
         SDL_strlcpy(text, tr("Pas de connexion", "No connection"), capacity);
     else if (!listed)
@@ -1220,6 +1230,8 @@ static void hd_page_part_row(const HdDialog* d, int i, GraphicsHdRow* out)
         SDL_strlcpy(state, tr("Installé", "Installed"), sizeof(state));
     else if (!d->files.known)
         SDL_strlcpy(state, d->task ? tr("Vérification…", "Checking…") : tr("Non installé", "Not installed"), sizeof(state));
+    else if (part.source == MODERN_HD_SOURCE_BUSY)
+        SDL_strlcpy(state, tr("Forte demande, réessayez plus tard", "High demand, try again later"), sizeof(state));
     else if (!part.files || part.source == MODERN_HD_SOURCE_NONE)
         SDL_strlcpy(state, part.source == MODERN_HD_SOURCE_OFFLINE ? tr("Pas de connexion", "No connection") : tr("Pas encore proposé", "Not available yet"), sizeof(state));
     else if (part.source == MODERN_HD_SOURCE_OFFLINE)

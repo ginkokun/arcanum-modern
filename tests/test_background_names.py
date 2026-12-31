@@ -46,6 +46,7 @@ code = r'''
 #include "game/mes.h"
 #include "stb_truetype.h"
 #include "ui/modern_glyphs.h"
+#include "ui/modern_japanese_text.h"
 typedef uint16_t Uint16;
 typedef uint32_t Uint32;
 typedef struct {float x,y,w,h;} SDL_FRect;

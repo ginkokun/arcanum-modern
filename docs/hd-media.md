@@ -8,8 +8,7 @@ the menu, in up to two questions:
    that are offered and says that the places keep their original graphics.
 2. **Generate HD maps?** makes local maps on the player's computer.
 
-The world map keeps its original picture: no replacement is offered. The helper and the
-game still support one (`worldmap` below), so it can be listed later.
+The world map keeps its original picture: no replacement is offered.
 
 **Options → Graphics**, page 2, [lists the same files](#in-the-options) at any time,
 also after the offer was declined. Without them the game uses the original artwork.
@@ -63,7 +62,7 @@ does not want one does not download it, or deletes it.
 | --- | --- |
 | **HD textures** | **Download all** takes the pictures and the movies in the shown size. The row says how much is missing and how much space is free. |
 | **HD world** | None yet. The row appears only in builds with an HD world, once an installed pack is in use. |
-| **HD artwork** | **Download**, **Cancel** with the progress, or **Delete**: portraits, story slides and the world map picture together. |
+| **HD artwork** | **Download**, **Cancel** with the progress, or **Delete**: portraits and story slides together. |
 | **HD movies** | The same. The second button chooses the size: at first the one that is installed or on its way, otherwise the one for this screen. |
 | **HD maps** | **Create** makes the local maps on this computer. |
 
@@ -86,9 +85,8 @@ longer count.
 | `hd-movies/<preset>/<original name>.bik` | Installed movies; `<preset>` is `800`, `1080` or `1440` |
 | `hd-portraits/<original name>.png` | Installed portraits, preset `portraits` |
 | `hd-slides/<module>-<original name>.png` | Installed story slides, preset `slides` |
-| `hd-worldmap/<module>-<tile prefix>.png` | Installed world map, preset `worldmap` |
 | `hd-movies/*.bik` | The player's own replacements; never changed or removed |
-| `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 (legacy state) |
+| `hd-media/installed.json` | Movies the helper has put in place, with size and SHA-256 |
 | `hd-media/pending-<preset>.json` | The change in progress; not yet proof that a movie is the helper's |
 | `hd-media/unresolved-<preset>-<name>.json` | A change that waits until the player has moved an unknown file out of the movie's place |
 | `hd-media/<preset>-<name>.<sha256>.removed` | Says that this movie of the helper is given up; empty or with the movie's content |
@@ -99,7 +97,7 @@ longer count.
 | `hd-media/catalogue` | The signed source list that was accepted last, for all components |
 | `hd-media/progress` | `stage preset done total` in bytes |
 | `hd-media/helper.log` | Outcomes and errors, limited to two 64 KiB files |
-| `hd-media/{portraits,slides,worldmap}/` | Independently owned state for each picture component: the same manifest, installed, wanted, complete, partials, pending notes, part and removal files, never movie state |
+| `hd-media/{portraits,slides}/` | Independently owned state for each picture component: the same manifest, installed, wanted, complete, partials, pending notes, part and removal files, never movie state |
 
 A movie preset is received and checked completely before any of its movies is put
 in place; pictures are enabled one by one. The one exception is a preset that holds the same movie under two names:
@@ -232,8 +230,9 @@ connection, both stay agreed to and continue later.
 | 6 | Size or SHA-256 mismatch at the source |
 | 7 | Stopped with the game |
 | 8 | The drive did not prove that it moves a file without replacing another one |
+| 9 | The service is overloaded or paused (429, 503); partial files are kept |
 
-The game uses `--component media`: the portraits, story slides, world map and then the
+The game uses `--component media`: the portraits, story slides and then the
 movies, as one job. Each keeps its own state, one that fails does not stop the others,
 and the first failure gives the exit code. Every choice is recorded before the first
 download. `install` without `--preset` continues all that was agreed to, `--instead`
@@ -243,7 +242,7 @@ A component that cannot be used is named in `helper.log` and missing from that a
 are expected in `PLACE/pictures/<component>/`.
 
 All commands default to the legacy movie component. For pictures alone, use
-`--component portraits|slides|worldmap` and that component's preset (same name).
+`--component portraits|slides` and that component's preset (same name).
 `status --json` reports only the selected component; a listed complete preset
 has `"needed": 0`. A component without a configured source is not offered.
 If its source becomes unavailable, an already agreed install returns exit 5
@@ -258,7 +257,7 @@ an earlier list, which any `remove` of the component deletes.
 ## Sources and the file list
 
 Each component has a separate immutable, versioned base and its own format-1
-`manifest.json`. Movie bases list any of the legacy 800/1080/1440 presets;
+`manifest.json`. Movie bases list any of the 800/1080/1440 presets;
 picture bases list only their own preset. For example:
 
 ```text
@@ -269,12 +268,10 @@ slides-v1/manifest.json
 slides-v1/slides/arcanum-NAME.png
 portraits-v1/manifest.json
 portraits-v1/portraits/NAME.png
-worldmap-v1/manifest.json
-worldmap-v1/worldmap/arcanum-PREFIX.png
 ```
 
-Slides and world maps carry the module name because modules reuse file names
-for different pictures. Both are lower case. A portrait is named after the
+Slides carry the module name, because modules reuse file names for different
+pictures, and are lower case. A portrait is named after the
 64-pixel original, with its exact case, never the _b name.
 
 Build the manifest from one component base only:
@@ -405,22 +402,23 @@ service answers `session_expired`. When the answer is `rate_limited`, an install
 waits as long as `Retry-After` says, at most twice and at most 60 seconds in all
 for one request (the session, the list or one part); a longer wait ends the run,
 and `status` never waits. There is no common limit for a whole install: each later
-request has its own minute. Any other refusal ends this run without another
+request has its own minute, until one was not enough: after that the run does not wait
+until the service answers again. Any other refusal ends this run without another
 source, and the next start asks again. That includes redirects, which are not
 followed, every other status that is not a session or a part, with or without a
 readable reason, and an unusable session. The one exception is 416 for the rest
 of a partial file, which is then received from the start. A broken connection, or
 a part with the wrong length or range, is retried as with any other source.
-Each component is a version of its own and needs its own session: four for one status
-with `--refresh`, and four more for the download that follows. A limit on new sessions
+Each component is a version of its own and needs its own session: three for one status
+with `--refresh`, and three more for the download that follows. A limit on new sessions
 must allow at least 20 a minute from one address, or a player waits in between.
 For trials: `session+http://127.0.0.1:8000/v1/packs/1/`.
 
 For a disposable local trial, pass an absolute component base or localhost URL
-using `--source`. The existing movie-only environment override also works:
+using `--source`, or for movies the environment variable:
 
 ```sh
-ARCANUM_HD_MEDIA_SOURCE=/path/to/movies-v1 ./arcanum-modern
+ARCANUM_HD_MEDIA_SOURCE=/path/to/movies-v1 ArcanumModern/hd/hd-media-helper install --game "$PWD" --preset 800
 ArcanumModern/hd/hd-media-helper install --game "$PWD" --component slides --preset slides --source /path/to/slides-v1
 ```
 
@@ -448,9 +446,8 @@ virtual gamepad against the real helper, and saves its screens at 1280 × 800.
 
 ## Adding another part
 
-Portraits, slides and world map have independent helper sources and stores.
-The window and the options show them together as HD artwork. The world map has no
-published files yet; verify the helper via its component commands, without
+Portraits and slides have independent helper sources and stores.
+The options show them together as HD artwork. Verify the helper via its component commands, without
 claiming public picture delivery or physical device acceptance.
 
 The cross-version synthetic check takes actual new and legacy movie-only

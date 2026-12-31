@@ -1,4 +1,4 @@
-"""Extract the production slide and world map paths for the synthetic probe."""
+"""Extract the production bounded slide and game map paths for the synthetic probe."""
 
 import re
 from pathlib import Path
@@ -7,6 +7,7 @@ import sys
 
 root = Path(__file__).resolve().parents[2] / "source/src/ui"
 blocks = []
+blocks.append((root / "modern_hd_slide.c").read_text())
 
 
 def function(path, name, end=r"^\}"):
@@ -24,7 +25,11 @@ blocks.append(credits[:credits.index("/* Compare a coarse grid")])
 blocks.append(function("modern_credits.inc", "credit_load_page_image"))
 blocks.append(function("modern_ui.c", "rgba_texture"))
 blocks.append(function("modern_map_cache.inc", "map_overlay_texture"))
-blocks.append((root / "modern_world_map.inc").read_text())
+# The retired replacement must not be reachable from the game-map path.
+for name in ("modern_media.h", "modern_media.c", "modern_panels.inc", "modern_ui.c", "wmap_ui.c"):
+    source = (root / name).read_text()
+    assert "hd-worldmap" not in source and "MODERN_MEDIA_WORLD_MAP" not in source, name
+    assert "world_map_ready(" not in source and "world_map_draw(" not in source, name
 # Keep the real tile bounds and diagnostics used by the extracted draw path.
 for name in ("modern_world_map_log", "wmap_world_tiles_log", "wmap_visible_tile_end"):
     blocks.append(function("wmap_ui.c", name))

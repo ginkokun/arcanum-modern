@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="arcanum-stills-") as directory:
         (fixture / "modern-ui" / folder).mkdir(parents=True)
     (fixture / "modern-ui/hd-portraits/face.png").write_bytes(b"synthetic")
     (fixture / "slide.png").write_bytes(png(16, 12, lambda x, y: b"\x11\x22\x33"))
-    # 8 x 8 for a map of 4 x 4 pixels; the "town" covers map pixel 2,1.
+    # Obsolete 8 x 8 replacement intentionally differs from the game map; must be ignored.
     (fixture / "map.png").write_bytes(png(8, 8, lambda x, y: b"\xff\0\0" if x // 2 == 2 and y // 2 == 1 else b"\0\0\xff"))
     (fixture / "wide.png").write_bytes(png(4097, 1, lambda x, y: b"\0\0\0"))
     # Tiny encoded header declaring a huge image. The native probe checks the

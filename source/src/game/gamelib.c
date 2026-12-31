@@ -1004,6 +1004,13 @@ const char* gamelib_current_module_name_get(void)
     return gamelib_current_module_name;
 }
 
+/* Unlike the name above, which a reset turns back into "Arcanum", this is the
+ * module whose files are open. It is empty while there is none. */
+const char* gamelib_loaded_module_name_get(void)
+{
+    return byte_5D0EA4;
+}
+
 // 0x402FF0
 void gamelib_current_mode_name_set(const char* name)
 {

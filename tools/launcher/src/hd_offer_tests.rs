@@ -10,7 +10,7 @@ fn answer(source: &str, free: u64, parts: &[(&str, u64, u64)], wanted: &[&str], 
             serde_json::json!({"preset": name, "files": 1, "bytes": 9, "needed": needed, "removable": removable, "received": 0})
         })
         .collect();
-    let components: std::collections::BTreeMap<_, _> = ["movies", "portraits", "slides", "worldmap"]
+    let components: std::collections::BTreeMap<_, _> = ["movies", "portraits", "slides"]
         .into_iter()
         .map(|c| (c, if offline.contains(&c) { "offline" } else { source }))
         .collect();
@@ -19,13 +19,12 @@ fn answer(source: &str, free: u64, parts: &[(&str, u64, u64)], wanted: &[&str], 
     .to_string()
 }
 
-const PARTS: [(&str, u64, u64); 6] = [
+const PARTS: [(&str, u64, u64); 5] = [
     ("800", GB, 0),
     ("1080", 2 * GB, 0),
     ("1440", 3 * GB, 0),
     ("portraits", 50_000_000, 0),
     ("slides", 30_000_000, 0),
-    ("worldmap", 20_000_000, 0),
 ];
 
 fn offer(text: &str, screen: (u32, u32)) -> Option<HdOffer> {
@@ -38,12 +37,15 @@ fn suggests_what_suits_the_screen_and_fits() {
     for (screen, size, asked) in [((1280, 800), 0, 0b1001), ((1920, 1080), 1, 0b1011), ((3840, 2160), 2, 0b1111)] {
         let o = offer(&all, screen).unwrap();
         assert_eq!((o.chosen, o.asked), (Some(size), asked), "{screen:?}");
-        assert_eq!(o.total(), 100_000_000 + (size as u64 + 1) * GB);
+        assert_eq!(o.total(), 80_000_000 + (size as u64 + 1) * GB);
     }
     // A list that nobody could reach.
-    let o = offer(&answer("ready", 9 * GB, &PARTS, &[], &["slides"]), (1280, 800)).unwrap();
-    assert_eq!(o.asked & PICTURES_OFFERED, 0);
-    assert!(o.pictures.iter().all(|p| p.0 != "slides"));
+    for source in ["offline", "busy"] {
+        let text = answer("ready", 9 * GB, &PARTS, &[], &["slides"]).replace("offline", source);
+        let o = offer(&text, (1280, 800)).unwrap();
+        assert_eq!(o.asked & PICTURES_OFFERED, 0, "{source}");
+        assert!(o.pictures.iter().all(|p| p.0 != "slides"), "{source}");
+    }
     // Only the movies do not fit: the pictures come now.
     let o = offer(&answer("ready", GB, &PARTS, &[], &[]), (1280, 800)).unwrap();
     assert!(o.missing() > 0 && o.describe("en", true).contains("The pictures will be installed now."));
@@ -57,7 +59,9 @@ fn suggests_what_suits_the_screen_and_fits() {
 #[test]
 fn leaves_the_rest_to_the_game() {
     let screen = (1280, 800);
-    assert!(offer(&answer("offline", 9 * GB, &PARTS, &[], &[]), screen).is_none());
+    for source in ["offline", "busy"] {
+        assert!(offer(&answer(source, 9 * GB, &PARTS, &[], &[]), screen).is_none());
+    }
     assert!(offer(&answer("ready", 9 * GB, &PARTS, &["800"], &[]), screen).is_none());
     let mut installed = PARTS;
     installed[3] = ("portraits", 0, 50_000_000);
@@ -89,7 +93,7 @@ fn progress_counts_all_parts() {
     assert_eq!(o.progress("check - 0 0"), None);
     assert_eq!(o.progress("download slides 10000000 30000000"), Some(60_000_000));
     assert_eq!(o.progress("download 800 1000000000 1000000000"), Some(o.total()));
-    o.done = 550_000_000;
+    o.done = 540_000_000;
     assert_eq!(o.percent(), 50);
 }
 
@@ -176,7 +180,7 @@ fn install_choose_a_size_and_finish() -> Result<()> {
         [
             "status --json",
             "status --json --refresh",
-            "install --preset portraits --preset slides --preset worldmap --preset 1440"
+            "install --preset portraits --preset slides --preset 1440"
         ]
     );
     // The game does not ask again about what was answered here.
@@ -243,6 +247,17 @@ fn play_stops_the_download_and_a_failure_is_shown() -> Result<()> {
         ui.tick();
         assert!(!ui.view.auto_start() && ui.view.notes("en").contains("No connection."));
     })?;
+
+    fs::remove_file(root.join("modern-ui/settings.ini"))?;
+    fixture(root, &answer("ready", 9 * GB, &PARTS, &[], &[]), "exit 9")?;
+    run(root, |ui, reach| {
+        reach(ui, "offer", |p| p == Phase::OfferHd);
+        ui.action("install");
+        reach(ui, "failure", |p| p == Phase::HdFailed(OVERLOADED));
+        for (language, text) in [("en", "High demand"), ("fr", "Forte demande"), ("es", "Mucha demanda")] {
+            assert!(ui.view.notes(language).contains(text), "{language}");
+        }
+    })?;
     Ok(())
 }
 
@@ -298,7 +313,7 @@ fn the_game_does_not_repeat_the_question() -> Result<()> {
     // Movies that do not fit are left out, as the window says.
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
-    let install = "echo 'download worldmap 20000000 20000000' > modern-ui/hd-media/progress\nwhile [ ! -f go ]; do sleep 0.02; done";
+    let install = "echo 'download slides 30000000 30000000' > modern-ui/hd-media/progress\nwhile [ ! -f go ]; do sleep 0.02; done";
     fixture(root, &answer("ready", GB, &PARTS, &[], &[]), install)?;
     let calls = run(root, |ui, reach| {
         reach(ui, "offer", |p| p == Phase::OfferHd);
@@ -309,11 +324,11 @@ fn the_game_does_not_repeat_the_question() -> Result<()> {
         assert_eq!(ui.app.phase(), Phase::HdChoice(true));
         ui.tick();
         let notes = ui.view.notes("en");
-        assert!(notes.contains("The movies need") && !notes.contains("Movies 1080") && notes.contains("Total 100 MB"), "{notes}");
+        assert!(notes.contains("The movies need") && !notes.contains("Movies 1080") && notes.contains("Total 80 MB"), "{notes}");
         fs::write(root.join("go"), b"").unwrap();
         reach(ui, "end", |p| p == Phase::Offline);
     })?;
-    assert_eq!(calls.last().unwrap(), "install --preset portraits --preset slides --preset worldmap");
+    assert_eq!(calls.last().unwrap(), "install --preset portraits --preset slides");
     assert_eq!(setting(root, "HdMoviesOffered"), Some(0b1011));
     Ok(())
 }

@@ -67,9 +67,11 @@ set(SRCS
     "src/game/modern_autosave.h"
     "src/game/modern_save_directory.c"
     "src/game/modern_save_directory.h"
-    "src/ui/modern_hd_files.c"
+    "src/ui/modern_hd_slide.c"
     "src/ui/modern_media.c"
     "src/ui/modern_media.h"
+    "src/ui/modern_hd_files.c"
+    "src/ui/modern_hd_files.h"
     "src/ui/modern_subtitle_cues.c"
     "src/ui/modern_subtitle_cues.h"
     "src/ui/modern_subtitles.c"
@@ -470,7 +472,8 @@ if(Python3_Interpreter_FOUND AND ARC_MOVIE_REPLACEMENT_LAYER)
     add_custom_command(OUTPUT "${stills_include}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tests/replacement_media/stills_extract.py" "${stills_include}"
         DEPENDS "../tests/replacement_media/stills_extract.py" "src/ui/slide_ui.c" "src/ui/modern_ui.c"
-            "src/ui/modern_map_cache.inc" "src/ui/modern_world_map.inc" "src/ui/modern_credits.inc" "src/ui/wmap_ui.c"
+            "src/ui/modern_map_cache.inc" "src/ui/modern_hd_slide.c" "src/ui/modern_credits.inc" "src/ui/wmap_ui.c"
+            "src/ui/modern_media.h" "src/ui/modern_media.c" "src/ui/modern_panels.inc"
         VERBATIM)
     add_executable(check-replacement-stills EXCLUDE_FROM_ALL
         "../tests/replacement_media/stills_probe.c" "src/ui/modern_media.c" "${stills_include}")
@@ -482,19 +485,7 @@ if(Python3_Interpreter_FOUND AND ARC_MOVIE_REPLACEMENT_LAYER)
     endif()
 endif()
 
-if(UNIX AND ARC_MOVIE_REPLACEMENT_LAYER)
-    # The start-up HD dialog without game data. Unreachable engine code is discarded.
-    add_executable(check-hd-files EXCLUDE_FROM_ALL "../tests/hd_files/probe.c"
-        "src/ui/modern_hd_files.c" "src/ui/modern_gamepad.c" "src/ui/modern_media.c" $<TARGET_OBJECTS:modern-ui-images>)
-    target_include_directories(check-hd-files PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_options(check-hd-files PRIVATE -ffunction-sections -fdata-sections)
-    if(APPLE)
-        target_link_options(check-hd-files PRIVATE -Wl,-dead_strip)
-    else()
-        target_link_options(check-hd-files PRIVATE -Wl,--gc-sections)
-    endif()
-    target_link_libraries(check-hd-files PRIVATE ${TIG_LIBRARY} SDL3::SDL3 m)
-endif()
+
 
 if(Python3_Interpreter_FOUND)
     # Production icon cache and top-bar clock on the pinned SDL3 (MRV-848).
@@ -636,6 +627,10 @@ if(ARC_HD_SLICE)
     target_link_libraries(check-brightness PRIVATE jansson)
 endif()
 
+add_executable(check-hd-slide EXCLUDE_FROM_ALL "../tests/test_hd_slide.c" "src/ui/modern_hd_slide.c" "src/ui/modern_media.c")
+target_include_directories(check-hd-slide PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(check-hd-slide PRIVATE ${TIG_LIBRARY})
+
 add_executable(check-movie EXCLUDE_FROM_ALL "../tools/check-movie.c" "src/ui/modern_gamepad.c" "src/ui/modern_media.c" "src/ui/modern_movie_file.c" "src/ui/modern_movie_worker.c")
 target_include_directories(check-movie PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(check-movie PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
@@ -658,6 +653,20 @@ target_include_directories(check-movie-replacement PRIVATE "${CMAKE_CURRENT_SOUR
 target_link_libraries(check-movie-replacement PRIVATE ${TIG_LIBRARY} ffmpeg_avformat ffmpeg_avcodec ffmpeg_avutil Threads::Threads)
 add_dependencies(check-movie-replacement arcanum-ffmpeg)
 set_target_properties(check-movie-replacement PROPERTIES BUILD_RPATH "${ARCANUM_FFMPEG_ROOT}/lib")
+
+if(UNIX)
+    # The start-up HD dialog without game data. Unreachable engine code is discarded.
+    add_executable(check-hd-files EXCLUDE_FROM_ALL "../tests/hd_files/probe.c"
+        "src/ui/modern_hd_files.c" "src/ui/modern_gamepad.c" "src/ui/modern_media.c" $<TARGET_OBJECTS:modern-ui-images>)
+    target_include_directories(check-hd-files PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(check-hd-files PRIVATE -ffunction-sections -fdata-sections)
+    if(APPLE)
+        target_link_options(check-hd-files PRIVATE -Wl,-dead_strip)
+    else()
+        target_link_options(check-hd-files PRIVATE -Wl,--gc-sections)
+    endif()
+    target_link_libraries(check-hd-files PRIVATE ${TIG_LIBRARY} SDL3::SDL3 m)
+endif()
 
 # No SDL headers or symbols may enter the detached file worker.
 add_library(movie-worker-audit OBJECT EXCLUDE_FROM_ALL "src/ui/modern_movie_worker.c")

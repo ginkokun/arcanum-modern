@@ -146,7 +146,7 @@ def verify_archive(path):
         assert set(metadata['sha256']) == set(names) - {'ArcanumModern/manifest.json'}
         for name, digest in metadata['sha256'].items():
             assert hashlib.sha256(z.read(name)).hexdigest() == digest, name
-        for name in ('arcanum-modern', 'renaissance-launcher', 'ArcanumModern/launcher/renaissance-launcher-ui', 'Play Arcanum Renaissance.sh'):
+        for name in ('arcanum-modern', 'renaissance-launcher', 'ArcanumModern/launcher/renaissance-launcher-ui', 'ArcanumModern/hd/hd-media-helper', 'Play Arcanum Renaissance.sh'):
             assert (z.getinfo(name).external_attr >> 16) & 0o111 == 0o111, name
     print('PASS: Linux x64 package, glibc baseline, executable permissions, hashes and no game data')
 

@@ -20,10 +20,10 @@ static const struct {
     { "1440", 2880, 1440 },
 };
 
-static const char* const hd_pictures[MODERN_HD_PICTURES] = { "portraits", "slides", "worldmap" };
+static const char* const hd_pictures[MODERN_HD_PICTURES] = { "portraits", "slides" };
 /* What the player agreed to, one list for each component. */
 static const char* const hd_wanted[] = { "modern-ui/hd-media/wanted", "modern-ui/hd-media/portraits/wanted",
-    "modern-ui/hd-media/slides/wanted", "modern-ui/hd-media/worldmap/wanted" };
+    "modern-ui/hd-media/slides/wanted" };
 static bool hd_blocked;
 
 static struct {
@@ -68,7 +68,7 @@ static ModernHdPreset* hd_part(ModernHdFiles* files, const char* name)
 
 static bool hd_source(const char* word, ModernHdSource* source)
 {
-    static const char* const sources[] = { "none", "offline", "cached", "ready" };
+    static const char* const sources[] = { "none", "offline", "busy", "cached", "ready" };
     for (int i = 0; i < (int)SDL_arraysize(sources); i++) {
         if (SDL_strcmp(word, sources[i]) != 0) continue;
         *source = (ModernHdSource)i;
@@ -160,6 +160,11 @@ ModernHdPreset modern_hd_pictures(const ModernHdFiles* files)
         sum.wanted = sum.wanted || part->wanted;
         if (part->files && part->source > sum.source) sum.source = part->source;
     }
+    if (!sum.files) {
+        /* An overloaded list can contain no files, but is not an absent source. */
+        for (int i = 0; i < MODERN_HD_PICTURES; i++)
+            if (files->pictures[i].source == MODERN_HD_SOURCE_BUSY) sum.source = MODERN_HD_SOURCE_BUSY;
+    }
     return sum;
 }
 
@@ -188,7 +193,7 @@ typedef struct HdRequest {
     bool instead, refresh, output, input;
 } HdRequest;
 
-static bool hd_helper_present(void)
+bool modern_hd_helper_present(void)
 {
     SDL_PathInfo info;
     return SDL_GetPathInfo(HD_HELPER, &info) && info.type == SDL_PATHTYPE_FILE;
@@ -211,7 +216,7 @@ static bool hd_repeats(const HdRequest* request, const ModernHdPreset* part)
 
 static SDL_Process* hd_helper(HdRequest request)
 {
-    if (!hd_helper_present()) return NULL;
+    if (!modern_hd_helper_present()) return NULL;
     char* game = SDL_GetCurrentDirectory();
     char* path = NULL;
     if (!game || SDL_asprintf(&path, "%s%s", game, HD_HELPER) < 0) {
@@ -255,7 +260,7 @@ static SDL_Process* hd_helper(HdRequest request)
 SDL_Process* modern_hd_status_start(bool refresh)
 {
     SDL_Process* process = hd_helper((HdRequest) { .command = "status", .preset = -1, .refresh = refresh, .output = true });
-    hd_blocked = !process && hd_helper_present();
+    hd_blocked = !process && modern_hd_helper_present();
     return process;
 }
 
@@ -266,7 +271,7 @@ bool modern_hd_status_finish(SDL_Process* process, ModernHdFiles* files)
     bool ok = text && code == 0 && modern_hd_parse_status(text, files);
     if (!ok) SDL_zerop(files);
     /* The helper's own failures have small codes; anything else comes from the system. */
-    if (process) hd_blocked = !ok && (code < 0 || code > MODERN_HD_UNSAFE_DRIVE);
+    if (process) hd_blocked = !ok && (code < 0 || code > MODERN_HD_OVERLOADED);
     SDL_free(text);
     SDL_DestroyProcess(process);
     return ok;

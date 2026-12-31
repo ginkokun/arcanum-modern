@@ -95,7 +95,6 @@ static void expect(bool on)
     assert(modern_media_path(MODERN_MEDIA_ICON,"item.art",0,path,sizeof(path)) == on);
     assert(modern_media_path(MODERN_MEDIA_INTERFACE,"Panel.f2.ART",0,path,sizeof(path)) == on);
     assert(modern_media_path(MODERN_MEDIA_SLIDE,"tale.bmp",0,path,sizeof(path)) == on);
-    assert(modern_media_path(MODERN_MEDIA_WORLD_MAP,"land.bmp",0,path,sizeof(path)) == on);
     assert(!modern_media_path(MODERN_MEDIA_PORTRAIT,"missing.bmp",0,path,sizeof(path)));
     assert(!modern_media_path(MODERN_MEDIA_ICON,"missing.art",0,path,sizeof(path)));
     replacements=originals=extracted=0;
@@ -241,6 +240,7 @@ typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {int r,g,b,a;} SDL_Color;
 #include <stdlib.h>
 #include "modern_glyphs.h"
+#include "modern_japanese_text.h"
 #include "stb_truetype.h"
 typedef struct {stbtt_packedchar glyphs[GLYPH_COUNT];float size,density;} NativeFont;
 static NativeFont fonts[2];

@@ -6,7 +6,7 @@ Run ./"Play Arcanum Renaissance.sh" from a terminal, or launch the script throug
 your file manager. If the archive tool discarded executable permissions, run:
 
   chmod +x arcanum-modern renaissance-launcher "Play Arcanum Renaissance.sh"
-  chmod +x ArcanumModern/launcher/renaissance-launcher-ui
+  chmod +x ArcanumModern/launcher/renaissance-launcher-ui ArcanumModern/hd/hd-media-helper
 
 The release workflow builds on Ubuntu 22.04 for x86-64 Linux with glibc 2.35
 or newer. Locally generated packages record their minimum glibc version in

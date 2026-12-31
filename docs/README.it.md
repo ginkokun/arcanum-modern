@@ -1,6 +1,6 @@
 # Arcanum Renaissance — Guida in italiano
 
-[English · Guida completa](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · **Italiano** · [Polski](README.pl.md) · [Русский](README.ru.md) · [Українська](README.uk.md)
+[English · Guida completa](../README.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md) · **Italiano** · [Polski](README.pl.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [日本語](README.ja.md)
 
 Con **Arcanum Renaissance** puoi controllare i compagni nei combattimenti a turni, confrontare l’equipaggiamento e tracciare un percorso sulla mappa. Il tutorial sull’isola ti permette di provare i comandi prima di iniziare la campagna.
 

@@ -1,4 +1,5 @@
 #include "ui/modern_subtitles.h"
+#include "ui/modern_japanese_text.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -235,7 +236,14 @@ static int wrap(const char* text, float scale, float limit, Line* lines, int cap
             const char* q = p;
             while (q < stop) {
                 const char* word = q;
-                while (q < stop && *q != ' ') q++;
+                int previous = 0;
+                while (q < stop && *q != ' ') {
+                    const char* next = q;
+                    int c = next_codepoint(&next);
+                    if (japanese_break(previous, c)) break;
+                    previous = c;
+                    q = next;
+                }
                 if (fit && measure(p, (size_t)(q - p), scale) > limit) {
                     q = word;
                     break;

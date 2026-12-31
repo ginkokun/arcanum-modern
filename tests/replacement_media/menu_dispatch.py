@@ -43,8 +43,6 @@ static int hd_actions;
 static bool graphics_hd_action(int type,int action){(void)type;if(action<702 || action>706)return false;++hd_actions;return true;}
 enum {VISUAL_MASTER_ACTION=644};
 static bool improved=true;
-static int world_map_clears;
-static void world_map_clear(void){++world_map_clears;}
 static bool modern_visual_improvements_enabled(void){return improved;}
 static bool modern_visual_improvements_set(bool active){improved=active;++changes;return true;}
 static struct { int deadline; } modern_graphics;
@@ -134,7 +132,7 @@ int main(void)
     assert(pending_action==target);
     dispatch(MM_WINDOW_OPTIONS);
     assert(improved && changes==2 && pending_action==-1 && !cyclic);
-    assert(refresh_art==2 && refresh_portraits==2 && world_map_clears==2);
+    assert(refresh_art==2 && refresh_portraits==2);
 
     pad_activate_focus(false);
     modern_graphics.deadline=1;

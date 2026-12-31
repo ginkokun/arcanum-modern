@@ -8,13 +8,14 @@
 
 enum {
     MODERN_HD_PRESETS = 3, /* movie sizes */
-    MODERN_HD_PICTURES = 3, /* portraits, story slides, world map */
+    MODERN_HD_PICTURES = 2, /* portraits, story slides */
     MODERN_HD_NO_MOVIES = -2, /* instead of a movie size: leave also agreed movies alone */
 };
 
 typedef enum ModernHdSource {
     MODERN_HD_SOURCE_NONE,
     MODERN_HD_SOURCE_OFFLINE,
+    MODERN_HD_SOURCE_BUSY, /* it answered, but has too much to do */
     MODERN_HD_SOURCE_CACHED,
     MODERN_HD_SOURCE_READY,
 } ModernHdSource;
@@ -41,6 +42,7 @@ enum {
     MODERN_HD_UNAVAILABLE = 5,
     MODERN_HD_DAMAGED = 6,
     MODERN_HD_UNSAFE_DRIVE = 8,
+    MODERN_HD_OVERLOADED = 9,
 };
 
 typedef enum ModernHdJobState {
@@ -76,6 +78,7 @@ void modern_hd_drop_unreachable(ModernHdFiles* files);
  * are not known it is 0 too, so nothing may start before `known` is set. */
 Uint64 modern_hd_space_missing(const ModernHdFiles* files, Uint64 needed);
 
+bool modern_hd_helper_present(void);
 SDL_Process* modern_hd_status_start(bool refresh);
 /* Reads the finished process, then releases it. */
 bool modern_hd_status_finish(SDL_Process* process, ModernHdFiles* files);

@@ -167,6 +167,7 @@ static const char* last_marker;
 static int marker_draws,left_rows,right_rows,trace_page;
 static bool trace_lines;
 static int codepoint(const char** str) { return (int)SDL_StepUTF8(str,NULL); }
+#include "ui/modern_japanese_text.h"
 static int glyph_index(int c) { (void)c; return 0; }
 static float text_measure(int font,const char* text) { (void)font; return (float)strlen(text); }
 static void text_draw(int font,const char* text,float x,float y,SDL_Color color) {

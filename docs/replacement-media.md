@@ -1,7 +1,7 @@
 # Optional replacement media
 
 **Options → Graphics → Improved graphics** is one switch for portraits, item icons,
-interface pictures, movies, story slides, the world map picture and detailed local maps. **On** is the
+interface pictures, movies, story slides and detailed local maps. **On** is the
 default: a replacement is used wherever a usable one is installed. **Off** brings
 back the original artwork everywhere, including the startup logos. It deletes no
 file and changes no camera, readability, gameplay or display setting.
@@ -10,7 +10,6 @@ file and changes no camera, readability, gameplay or display setting.
 | --- | --- | --- |
 | Portraits | `modern-ui/hd-portraits/` | Match the basename of the 64-pixel portrait and use `.png`; at most 2,048 × 2,048 and 64 MiB. |
 | Story slides | `modern-ui/hd-slides/` | `<module>-<original slide name>.png` in lower case, for example `arcanum-name.png`; at most 4,096 × 4,096 and 64 MiB. |
-| World map | `modern-ui/hd-worldmap/` | `<module>-<tile prefix>.png` in lower case, one picture of the whole map; its exact proportions, at least its size, at most 4,096 × 4,096 and 64 MiB. |
 | Items in the inventory and on the character | `modern-ui/hd-icons/` | Lowercase ART basename with `.png`, adding `.pN` before the extension for a nonzero palette; at most 1,024 × 1,024 and 8 MiB. |
 | Interface pictures | `modern-ui/hd-interface/` | Lowercase ART basename with `.png`; `.fN` before the extension for a later frame, then `.pN` for a nonzero palette, for example `drop_on.f1.png`; at most 2,048 × 2,048 and 8 MiB. The large schematic pictures belong here. The clock strip and the empty equipment slots keep the original, and the icons of the four active skills (prowling, pick pocket, disarm traps, repair) come from `skill-icons.png`. |
 | Movies | `modern-ui/hd-movies/<preset>/` or `modern-ui/hd-movies/` | Match the original `.bik` filename; see [Movie sizes](#movie-sizes); at most 3,840 × 2,160 and within the active renderer’s limits. |
@@ -28,10 +27,7 @@ If the worker is abandoned, the original starts without waiting for it;
 while the one timed-out operation drains, other requests also use the original.
 If reading or decoding fails later, including a short packet count at end of
 stream, the original starts from the beginning. Skipping is not a failure.
-Story slides cover the slides of the endings, deaths and credits. The world map
-picture replaces the terrain in the modern travel and continent views; the game
-still draws routes, places and the player's position. The classic interface keeps
-the original map. The default grave slide has its own artwork.
+Story slides cover the slides of the endings, deaths and credits. The game keeps its own travel and continent map; an old optional world-map picture is ignored. The default grave slide has its own artwork.
 
 The choice is saved, atomically, in `modern-ui/visual.ini`; until the player makes
 one, the file is absent.
@@ -104,9 +100,7 @@ The first check exercises PNG drawing with SDL software rendering and known
 synthetic reference pixels. It uses a stand-in for archived media and the
 blocking movie backend. It verifies fallback, toggling, and the persisted
 decision before the movie's first request. The stills check runs the production
-slide and world map paths the same way: each switch by itself, the master,
-another module, damaged, oversized and wrongly shaped files, and the position of
-a map point under its marker. Slide and credit replacements must match the original
+slide and game map paths the same way: the master switch, another module, damaged, oversized and wrongly shaped files, and the native terrain and markers with an obsolete HD map picture present. Slide and credit replacements must match the original
 aspect exactly. A bounded PNG header check precedes decoding (4096 pixels per
 axis, at most 64 MiB encoded); credits retain at most 64 MiB of logical RGBA
 replacement pixels across all pages, falling back page by page once the budget

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('sign_hd_catalogue', ROOT / 'tools/sign-hd-catalogue.py')
 SIGNER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(SIGNER)
-BASELINE = '0808d44e4f5a5b2f72c244bd32681e78b20c70b0e802f8172a37cfb407d98bc0'
+BASELINE = '8f67a860e556aa9a37ecd88d55320954e81cab589c591e339965931df3a25bba'
 MEDIA_PURPOSE = b'Arcanum Renaissance HD source catalogue\n'
 TEXTURE_PURPOSE = b'Arcanum Renaissance HD texture catalogue\n'
 
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as directory:
     der = bytes.fromhex('302e020100300506032b657004220420') + bytes([7])*32
     key.write_text('-----BEGIN PRIVATE KEY-----\n' + base64.b64encode(der).decode() + '\n-----END PRIVATE KEY-----\n')
     sources = folder / 'sources.json'
-    sources.write_text(json.dumps({'format': 2, 'components': {'movies': [], 'portraits': [], 'slides': [], 'worldmap': []}}))
+    sources.write_text(json.dumps({'format': 2, 'components': {'movies': [], 'portraits': [], 'slides': []}}))
     textures = folder / 'textures.json'
     textures.write_text('null')
 
@@ -36,8 +36,8 @@ with tempfile.TemporaryDirectory() as directory:
         return out.read_bytes()
 
     media = run('--sources', sources, folder / 'media')
-    # Exact output of the unmodified signer at 1966075c for this input and clock.
-    assert len(media) == 312 and hashlib.sha256(media).hexdigest() == BASELINE
+    # Exact output of the upstream signer at 64b1d1fc for this two-picture input and clock.
+    assert len(media) == 293 and hashlib.sha256(media).hexdigest() == BASELINE
     texture = run('--textures', textures, folder / 'texture')
     assert json.loads(texture.split(b'\n', 1)[1])['textures'] is None
     public = folder / 'public.pem'
