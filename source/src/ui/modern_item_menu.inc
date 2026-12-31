@@ -382,12 +382,6 @@ static void item_menu_tick(void)
     else if (choice >= 0) modern_inventory_give(item, to);
 }
 
-static void item_menu_line(SDL_FRect line)
-{
-    if (drawing_game_window) game_piece(PIECE_SEAM, line);
-    else fill(line, (SDL_Color) { 122, 92, 48, 255 });
-}
-
 static void item_menu_portrait(int64_t to, SDL_FRect rect, bool available)
 {
     if (drawing_game_window) game_piece(PIECE_SMALL_FACE, rect);
@@ -413,7 +407,7 @@ static void draw_item_menu(void)
     /* The wood alone would let the item grid show through. */
     if (!drawing_game_window) fill(menu.box, (SDL_Color) { 14, 9, 6, 255 });
     hud_panel(menu.box);
-    if (menu.line.w > 0) item_menu_line(menu.line);
+    if (menu.line.w > 0) fill(menu.line, (SDL_Color) { 122, 92, 48, 255 });
     if (menu.count) {
         const char* title = tr("Envoyer à", "Send to");
         SDL_FRect head = menu.header;
@@ -421,7 +415,7 @@ static void draw_item_menu(void)
         button_label(0, title, (SDL_FRect) { head.x, head.y, width, head.h }, false, MUTED);
         SDL_FRect rest = { head.x + width + 12, head.y, head.w - width - 12, head.h };
         if (menu.blocked) item_menu_reason(menu.blocked, item_menu.actor, rest);
-        else item_menu_line((SDL_FRect) { rest.x, rest.y + rest.h / 2, rest.w, 2 });
+        else fill((SDL_FRect) { rest.x, rest.y + rest.h / 2, rest.w, 2 }, (SDL_Color) { 122, 92, 48, 255 });
     }
     int member = 0;
     for (int i = 0; i < menu.row_count; i++) {
@@ -451,7 +445,7 @@ static void draw_item_menu(void)
             member++;
             SDL_FRect portrait = { r.x + 4, r.y + 3, side, side };
             item_menu_portrait(who, portrait, row->enabled);
-            if (!row->enabled) draw_item_mark(FIT_UNUSABLE, portrait.x + side - side * .4f, portrait.y - 1, side * .42f);
+            if (!row->enabled) draw_item_mark(FIT_UNUSABLE, portrait.x + side - side * .4f, portrait.y - 1, face_mark_side(side));
             SDL_strlcpy(name, actor_name(who), sizeof(name));
             text = name;
         } else if (row->choice == ITEM_MENU_DROP) {

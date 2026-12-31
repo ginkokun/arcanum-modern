@@ -1298,6 +1298,21 @@ static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
     return x - r.x;
 }
 
+/* Signs of buttons with their words, side by side. hints tells which words give way first
+ * and may be missing. Returns the width of the line. */
+static float pad_tips_line(const SDL_GamepadButton* glyphs, const char* const* labels, const bool* hints, int count, SDL_FRect r, bool draw)
+{
+    float x = r.x, gap = 24 * game_tips_letters[1]; /* the gaps give way with the hints */
+    for (int i = 0; i < count; i++) {
+        if (glyphs[i] != SDL_GAMEPAD_BUTTON_INVALID) {
+            if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, PAD_TIP, PAD_TIP }, glyphs[i]);
+            x += PAD_TIP + 6;
+        }
+        x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, game_tips_letters[hints && hints[i] ? 1 : 0], draw) + gap;
+    }
+    return x - gap - r.x;
+}
+
 static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
 {
     SDL_GamepadButton glyphs[8];
@@ -1324,15 +1339,7 @@ static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
     }
     glyphs[count] = modern_pad_back(&gamepad);
     labels[count++] = tr("Retour", "Back");
-    float x = r.x, gap = 24 * game_tips_letters[1]; /* the gaps give way with the hints */
-    for (int i = 0; i < count; i++) {
-        if (glyphs[i] != SDL_GAMEPAD_BUTTON_INVALID) {
-            if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, PAD_TIP, PAD_TIP }, glyphs[i]);
-            x += PAD_TIP + 6;
-        }
-        x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, game_tips_letters[hints[i] ? 1 : 0], draw) + gap;
-    }
-    return x - gap - r.x;
+    return pad_tips_line(glyphs, labels, hints, count, r, draw);
 }
 
 static float game_tips_height(void)
@@ -1386,8 +1393,11 @@ static void pad_draw(void)
     bool plaque_focus=confirming_menu || tutorial_choosing || expert_invite || (tutorial_invite && pad_draw_context==312);
     /* The item menu highlights its own row, not the item behind it. */
     if(modal && !plaque_focus && !pad_cursor_mode && pad_focus_index>=0 && !item_menu_valid()) {
+        SDL_FRect focus=pad_focus_nodes[pad_focus_index].rect,thing=inventory_hover_rect;
+        /* The frame goes round the whole thing, not round one of its cells. */
+        if(drawing_game_window && !inven_ui_drag_item_obj_get() && inside(thing,focus.x+focus.w/2,focus.y+focus.h/2))focus=thing;
         if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
-            pad_draw_focus(pad_focus_nodes[pad_focus_index].rect);
+            pad_draw_focus(focus);
     }
     int64_t actor=modal?0:combat_input_actor();
     bool combat=!modal && (combat_turn_based_is_active() || combat_critter_is_combat_mode_active(player_get_local_pc_obj()));

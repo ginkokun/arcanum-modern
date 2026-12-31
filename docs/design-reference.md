@@ -142,7 +142,7 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Button | Every command with a word. Red marks what is switched on. |
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
 | Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
-| Marks | Small brass castings on an item: a barred disc for what cannot be used, a triangle for a penalty, a red tag for what the merchant cannot afford. Their shapes differ, not only their colors. All marks of a window have one size, whatever the size of the item. |
+| Marks | Small castings on an item: a barred red disc for what cannot be used, an iron weight for a penalty, a gold coin with an exclamation mark for what the merchant cannot afford. Their shapes differ, not only their colors. All three are alike in size: 22 units, and 18 where the item is one cell wide or high, so that two stand side by side in one cell. |
 
 Places for things that are not worn show a cast shape of what belongs there.
 
@@ -158,7 +158,7 @@ Places for things that are not worn show a cast shape of what belongs there.
 
 Enlarged letters shrink where a label would be cut, but never below their size at 100 %.
 
-Translated names are longer than the English ones. On a card a name with a word too long to stand beside the picture goes under it, over the full width. A name of two lines spreads them as far as its place allows. Check a new window in every published language at 1280×800 and 800×600.
+Translated names are longer than the English ones. On a card a name with a word too long to stand beside the picture goes under it, over the full width. A name of two lines spreads them as far as its place allows. A figure that finds no room beside its name goes under it. In narrow windows and with large letters the cards reach further down, so that a card with arrows still shows at least three lines. Letters keep 4 units from the brass. Check a new window in every published language at 1280×800 and 800×600.
 
 ### Tips and messages
 
@@ -170,7 +170,7 @@ The world and the bars stay in view behind the window and do not answer to the p
 
 ### Missing pictures
 
-Without game-board.png or game-pieces.png the window has its former look. tests/game_windows draws both looks at several sizes of screen and letters and compares them. It fails when the painted window lacks a control or has a smaller one, cuts a text that could be read before, leaves its case, or cannot be clicked where it is seen.
+Without game-board.png or game-pieces.png the window has its former look. tests/game_windows draws both looks at several sizes of screen and letters and compares them. It fails when the painted window lacks a control, a mark, a portrait or a word, has a smaller one or smaller letters, cuts a text that could be read before, touches its brass, leaves its case, or cannot be clicked where it is seen.
 
 ## Control states
 

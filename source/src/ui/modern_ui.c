@@ -1929,7 +1929,7 @@ static void draw_quickslot_item(Hotkey* hk, SDL_FRect r)
         outline(r, GOLD);
         outline((SDL_FRect){r.x+1,r.y+1,r.w-2,r.h-2}, GOLD);
     }
-    if (hk->count >= 0) draw_quickslot_count(hk->count, r);
+    if (hk->count >= 0) draw_quickslot_count(hk->count, drawing_game_window ? (SDL_FRect) { r.x, r.y + 1.5f, r.w - .5f, r.h } : r);
 }
 
 #include "modern_bottom_bar.inc"
@@ -3859,9 +3859,10 @@ static void draw_quickslot_hint(void)
 static void draw_gameplay_hud(void)
 {
     int panel=native_panel();
-    bool show_bars=hud && !journal && (!panel || panel==4 || (game_window_over_world() && !tactical_active()));
+    bool show_bars=hud && !journal && (!panel || panel==4);
     if(show_bars && tactical_active())draw_tactical_preview();
-    if(hud_hidden)return;
+    /* Only the world is seen behind a painted window. */
+    if(hud_hidden || game_window_over_world())return;
 
     if(show_bars) {
         if(tactical_active())draw_tactical_hud();else draw_hud();

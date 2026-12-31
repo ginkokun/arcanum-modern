@@ -15,6 +15,7 @@ static Uint64 map_texture_time;
 static int map_texture_mode=-1;
 static float map_continent_texture_width,map_continent_texture_height;
 static int64_t inventory_hover,inventory_detail_object;
+static SDL_FRect inventory_hover_rect; /* the cells of a thing in a field */
 static int inventory_detail_kind,inventory_detail_scroll,inventory_detail_max;
 static ModernDetails inventory_details;
 static SDL_FRect inventory_detail_rect,inventory_rect;
@@ -200,7 +201,7 @@ static void draw_binding_bar(void)
             if(drawing_game_window) { /* clear of the brass, and large enough for enlarged letters */
                 SDL_FRect ink=button_text_bounds(0,number);
                 key.w=fmaxf(key.w,ceilf(ink.w)+2);key.h=fmaxf(key.h,ceilf(ink.h)+3);
-                key.x=r.x+6;key.y=r.y+r.h-5-key.h;
+                key.x=r.x+8;key.y=r.y+r.h-7-key.h;
             }
             if(!drawing_game_window || (hk && hk->type!=HOTKEY_NONE))fill(key,(SDL_Color){17,12,8,224});
             button_label(0,number,key,true,drawing_game_window?GAME_QUIET:GOLD);
@@ -358,7 +359,7 @@ static void inventory_grid(SDL_FRect r,int legacy_x,int legacy_y,int rows,int sc
         SDL_FRect icon={r.x+cc*cell+inset,r.y+rr*cell+inset,iw*cell-2*inset,ih*cell-2*inset};
         SDL_FRect footprint={r.x+cc*cell,r.y+rr*cell,iw*cell,ih*cell};
         if(inside(r,mouse_x,mouse_y) && inside(footprint,mouse_x,mouse_y)) {
-            inventory_hover=obj;
+            inventory_hover=obj;inventory_hover_rect=footprint;
             inventory_item_light(footprint);
         }
         tig_art_id_t icon_id = obj_field_int32_get(obj, OBJ_F_ITEM_INV_AID);
@@ -388,7 +389,10 @@ static void inventory_grid(SDL_FRect r,int legacy_x,int legacy_y,int rows,int sc
         if(modern_inventory_sale_status(obj)==SALE_SHORT_ON_GOLD) {
             /* Keep the native price quote on hover and the stack count visible. */
             SDL_FRect mark={footprint.x+footprint.w-15,footprint.y+1,14,17};
-            if(drawing_game_window)game_piece(PIECE_MARK_GOLD,(SDL_FRect){footprint.x+footprint.w-1-cast_mark_side,footprint.y+1,cast_mark_side,cast_mark_side});
+            if(drawing_game_window) {
+                float side=item_mark_side(footprint);
+                game_piece(PIECE_MARK_GOLD,(SDL_FRect){footprint.x+footprint.w-1-side,footprint.y+1,side,side});
+            }
             else {
                 fill(mark,(SDL_Color){66,24,12,255});outline(mark,GOLD);
                 fill((SDL_FRect){mark.x+6,mark.y+3,2,7},GOLD);
@@ -567,7 +571,7 @@ static void draw_requirements(const ModernRequirements* requirements,SDL_FRect r
         snprintf(value, sizeof(value), "%d / %d+", entry->current, entry->minimum);
         if (button_text_bounds(0, name).w + button_text_bounds(0, value).w + 12 > row.w)
             snprintf(value, sizeof(value), "%d/%d+", entry->current, entry->minimum);
-        inventory_value(row, name, value, entry->current >= entry->minimum ? MENU_IVORY : UI_RED);
+        inventory_value(row, name, value, entry->current >= entry->minimum ? MENU_IVORY : drawing_game_window ? GAME_BAD : UI_RED);
         if(inside(row,mouse_x,mouse_y))
             snprintf(button_overflow_hint, sizeof(button_overflow_hint), "%s  %d / %d+", name, entry->current, entry->minimum);
         row.y+=row.h;
@@ -765,7 +769,7 @@ static void inventory_stock(const ModernInventory* inv,SDL_FRect r)
     stock_last=count>STOCK_ROWS?count-STOCK_ROWS:0;
     stock_first=SDL_clamp(stock_first,0,stock_last);
     SDL_FRect tray=r;
-    r.w-=drawing_game_window?41:44;
+    r.w-=44;
     if(!drawing_game_window){fill(r,(SDL_Color){4,4,3,255});outline(r,GOLD);}
     float height=r.h/STOCK_ROWS;
     for(int i=0;i<STOCK_ROWS;i++){
@@ -809,7 +813,7 @@ static void inventory_stock(const ModernInventory* inv,SDL_FRect r)
         }
     }
     if(drawing_game_window){
-        game_scrollbar((SDL_FRect){tray.x+tray.w-40,tray.y+2,39,tray.h-4},735,736,stock_first,stock_last);
+        game_scrollbar((SDL_FRect){tray.x+tray.w-43.5f,tray.y+4.5f,39,tray.h-9},735,736,stock_first,stock_last);
         return;
     }
     float sx=r.x+r.w+5;
@@ -886,7 +890,7 @@ static void draw_inventory(void)
     ModernInventory inv;if(!modern_inventory_state(&inv))return;
     if(game_window_over_world())fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,117});
     else panel_backdrop();
-    inventory_hover=0;
+    inventory_hover=0;inventory_hover_rect=(SDL_FRect){0};
     drawing_game_window=game_sheet!=NULL;
     bool single=inv.mode==INVEN_UI_MODE_INVENTORY || inv.mode>=INVEN_UI_MODE_NPC_IDENTIFY;
     float w=fminf(1550,canvas_w-28),x=(canvas_w-w)/2,y=(canvas_h-834)/2+18;
@@ -894,7 +898,6 @@ static void draw_inventory(void)
     if(party){y+=10;inventory_party_layout((SDL_FRect){x,y,w,834});}
     inventory_rect=(SDL_FRect){x,y,w,834};
     InventoryPlaces p=drawing_game_window?game_inventory_places(&inv,single,inventory_rect):inventory_places(&inv,single,inventory_rect);
-    cast_mark_side=SDL_clamp(floorf(p.bag/20)-1,14.f,22.f); /* two of them fit side by side in a cell */
     if(drawing_game_window)game_case(inventory_rect);
     else frame(inventory_rect);
     if(party)draw_inventory_party(&inv);
@@ -1020,6 +1023,9 @@ static void draw_inventory(void)
             }
         }else hud_panel(inspector);
     }
+    ModernDetails comparison;
+    if(equipped)modern_inventory_details(inv.pc,equipped,0,&comparison);
+    if(drawing_game_window)game_cards_figures(&p,&inventory_details,inventory_detail_kind==0?inventory_detail_object:0,&comparison,equipped,inv.pc);
     button(p.compare,2406,tr("Comparer l'équipement","Compare equipment"),-1,inventory_compare,true);
     inventory_detail_rect=p.first;
     inventory_compare_rect=(SDL_FRect){0};
@@ -1027,7 +1033,6 @@ static void draw_inventory(void)
         inv.pc,inventory_detail_kind==0?inventory_detail_object:0,equipped);
     if(inventory_detail_scroll>inventory_detail_max)inventory_detail_scroll=inventory_detail_max;
     if(equipped){
-        ModernDetails comparison;modern_inventory_details(inv.pc,equipped,0,&comparison);
         inventory_compare_rect=p.second;
         button_label(0,tr("Actuellement équipé","Currently equipped"),p.caption,true,drawing_game_window?(SDL_Color){207,198,180,255}:SHEET_IVORY);
         inventory_compare_max=inventory_card(inventory_compare_rect,&comparison,inventory_compare_scroll,776,

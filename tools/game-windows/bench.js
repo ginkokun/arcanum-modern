@@ -131,7 +131,8 @@ function walnut(o={}){const g=o.gain||1,ox=o.x||0,oy=o.y||0,vert=o.vert;
   const r0=mix(.0185,.047,b)*l,g0=mix(.0108,.0272,b)*l,b0=mix(.0068,.0160,b)*l;
   const dry=(.80+.5*fib)*(.75+.5*fine)*(1-.5*pore)*g,q=bare*.62;
   M.d=[mix(r0,.064*dry,q),mix(g0,.0420*dry,q),mix(b0,.0275*dry,q)];
-  const dirt=ss(.03,1.5,cav)*.62+w.b*.55+rim*.42+.30*ss(.52,.75,fbm(ux*.02+7,uy*.02,4)),sc=w.s*(1-.5*bare);
+  /* old dirt lies along the grain; words stand on the wood of a case, so there it is faint */
+  const dirt=ss(.03,1.5,cav)*.62+w.b*.55+rim*.42+(o.calm?.10*ss(.52,.75,fbm(ux*.006+7,uy*.03,4)):.30*ss(.52,.75,fbm(ux*.02+7,uy*.02,4))),sc=w.s*(1-.5*bare);
   for(let k=0;k<3;k++){M.d[k]*=1-clamp(dirt,0,.86);M.d[k]=mix(M.d[k],[.100,.070,.047][k]*g,sc*.50);M.d[k]*=1-.80*crack;M.d[k]*=1-.62*ss(.25,.8,w.g)}
   const edge=ss(.08,.6,-cav)*(.35+.75*fib);for(let k=0;k<3;k++)M.d[k]=mix(M.d[k],[.092,.062,.040][k]*g,clamp(edge,0,1)*.72);
   M.f=[.04,.04,.04];M.r=mix(.72,.95,bare);M.s=.22*(1-.7*pore)*(1-.9*bare)*(1-.6*dirt);
@@ -185,7 +186,7 @@ Kit.prototype.casing=function(x,y,w,h,o={}){const e=o.edge||13,z=o.z||0,cut=o.cu
  const oct=(i,k)=>g=>{const a=x+i,b=y+i,r=x+w-i,d=y+h-i;g.beginPath();g.moveTo(a+k,b);g.lineTo(r-k,b);g.lineTo(r,b+k);g.lineTo(r,d-k);g.lineTo(r-k,d);g.lineTo(a+k,d);g.lineTo(a,d-k);g.lineTo(a,b+k);g.closePath();g.fill()};
  this.part({box:pad(x,y,w,h),draw:oct(0,7),z,prof:P.round(10,5),m:walnut({gain:.85,x:o.seed||0,y:(o.seed||0)*.7})});
  this.part({box:pad(x,y,w,h),draw:g=>{oct(e*.42,7)(g);g.globalCompositeOperation='destination-out';oct(e*.42+6.2,6)(g)},z:z+9,prof:P.rail(3.6,3.1),m:brass({x:(o.seed||0)+7})});
- this.part({box:pad(x,y,w,h),draw:oct(e*.42+6.2,5),z:z+9,prof:d=>-3.2*ss(.2,2.6,d),m:walnut({gain:o.gain||1,x:(o.seed||0)+300,y:(o.seed||0)*1.7})});
+ this.part({box:pad(x,y,w,h),draw:oct(e*.42+6.2,5),z:z+9,prof:d=>-3.2*ss(.2,2.6,d),m:walnut({gain:o.gain||1,calm:1,x:(o.seed||0)+300,y:(o.seed||0)*1.7})});
  for(const[fx,fy]of[[0,0],[1,0],[0,1],[1,1]]){const t=g=>{g.translate(fx?x+w:x,fy?y+h:y);g.scale(fx?-1:1,fy?-1:1)},B=[fx?x+w-c-2:x-2,fy?y+h-c-2:y-2,c+4,c+4];
   this.part({box:B,draw:g=>{t(g);g.beginPath();g.moveTo(1,8);g.lineTo(8,1);g.lineTo(c,1);g.lineTo(c-3,e+3);g.quadraticCurveTo(e+9,e+5,e+5,e+9);g.lineTo(e+3,c-3);g.lineTo(1,c);g.closePath();g.fill()},z:z+12,prof:P.round(2.6,1.6),m:steel({x:fx*70,y:fy*50})});
   const q=(a,b,r)=>this.screw(fx?x+w-a:x+a,fy?y+h-b:y+b,r,brass({age:.3}));if(c>30){q(13.5,13.5,4.6);q(c-8.5,9,2.5);q(9,c-8.5,2.5)}else q(9.5,9.5,3.3)}

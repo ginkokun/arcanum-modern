@@ -81,22 +81,26 @@ static void game_slices(SDL_Texture* texture, SDL_FRect src, const short ends[4]
 
 /* Lays one piece on the wood. rect is the piece itself; its shade falls outside.
  * A piece without ends is one drawing and is scaled as a whole. */
-static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)
+static void game_sheet_piece(SDL_Texture* sheet, const GamePiece* p, SDL_FRect rect, SDL_Color tint)
 {
-    const GamePiece* p = &game_pieces[piece];
     SDL_FRect src = { p->x, p->y, p->w, p->h };
-    if (!game_sheet || rect.w <= 0 || rect.h <= 0) return;
-    SDL_SetTextureColorMod(game_sheet, tint.r, tint.g, tint.b);
-    SDL_SetTextureAlphaMod(game_sheet, tint.a);
-    if (p->ends[0] || p->ends[1]) game_slices(game_sheet, src, p->ends, p->edge, GAME_PIECE_SCALE, rect);
+    if (!sheet || rect.w <= 0 || rect.h <= 0) return;
+    SDL_SetTextureColorMod(sheet, tint.r, tint.g, tint.b);
+    SDL_SetTextureAlphaMod(sheet, tint.a);
+    if (p->ends[0] || p->ends[1]) game_slices(sheet, src, p->ends, p->edge, GAME_PIECE_SCALE, rect);
     else {
         float x = p->edge * rect.w / p->w, y = p->edge * rect.h / p->h;
         src = (SDL_FRect) { src.x - p->edge, src.y - p->edge, src.w + 2 * p->edge, src.h + 2 * p->edge };
         SDL_FRect dst = menu_pixels(rect.x - x, rect.y - y, rect.x + rect.w + x, rect.y + rect.h + y);
-        SDL_RenderTexture(renderer, game_sheet, &src, &dst);
+        SDL_RenderTexture(renderer, sheet, &src, &dst);
     }
-    SDL_SetTextureColorMod(game_sheet, 255, 255, 255);
-    SDL_SetTextureAlphaMod(game_sheet, 255);
+    SDL_SetTextureColorMod(sheet, 255, 255, 255);
+    SDL_SetTextureAlphaMod(sheet, 255);
+}
+
+static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)
+{
+    game_sheet_piece(game_sheet, &game_pieces[piece], rect, tint);
 }
 
 static void game_piece(int piece, SDL_FRect rect)
@@ -202,10 +206,10 @@ static void game_arrow(SDL_FRect rect, int action, bool up, bool available)
     if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { rect, action, available };
 }
 
-/* Two arrows and a thumb between them, in a column. */
+/* Two arrows and a thumb between them, in a column. The arrows are as tall as the former ones. */
 static void game_scrollbar(SDL_FRect r, int up, int down, int first, int last)
 {
-    const float arrow = 46, thumb = 50;
+    const float arrow = 44, thumb = 50;
     SDL_FRect groove = { r.x + r.w / 2 - 5, r.y + arrow + 6, 10, r.h - 2 * arrow - 12 };
     game_arrow((SDL_FRect) { r.x, r.y, r.w, arrow }, up, true, first > 0);
     game_arrow((SDL_FRect) { r.x, r.y + r.h - arrow, r.w, arrow }, down, false, first < last);
@@ -223,9 +227,13 @@ static float game_line(void)
 /* The world stays in view behind the window, unless the window of 2001, which the
  * engine still paints there, would look out from under the case. It is 800 units wide
  * and reaches from 259 above the middle of the screen to 141 below it. */
+static bool game_hides_former(float width, float above)
+{
+    float scale = canvas_w / hrp_iso_window_width_get();
+    return 400 * scale < width / 2 - 4 && 259 * scale < above - 4;
+}
+
 static bool game_window_over_world(void)
 {
-    if (!game_sheet || native_panel() != 2 || mainmenu_ui_is_active()) return false;
-    float scale = canvas_w / hrp_iso_window_width_get();
-    return 400 * scale < fminf(1550, canvas_w - 28) / 2 - 4 && 259 * scale < 834 / 2 - 28 - 4;
+    return game_sheet && native_panel() == 2 && !mainmenu_ui_is_active() && game_hides_former(fminf(1550, canvas_w - 28), 834 / 2 - 28);
 }

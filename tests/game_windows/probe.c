@@ -4,7 +4,10 @@
  *
  * One line more than there, a place that the engine answers for:
  *   H x y w h place         cells, one worn thing, one row of a list, or a cast plate
- * F x y w h kind   P a button, A an arrow, G any other piece of the painted window
+ * F x y w h kind   P a button, A an arrow, T a frame of brass, R a strip of filters, G any other
+ *                  piece of the painted window; and in both looks M a mark of an item, V the
+ *                  mark of a merchant short of gold, H a portrait, O the lens, I a sign of
+ *                  money or ammunition, W one of attack or defence
  */
 #include <SDL3/SDL.h>
 static void probe_piece(int piece, SDL_FRect rect);
@@ -161,7 +164,12 @@ int hrp_iso_window_width_get(void) { return screen_w; }
 int hrp_iso_window_height_get(void) { return screen_h; }
 
 /* Lengths as the labels have them in the published languages. */
-const char* modern_inventory_text(int number) { return words(200 + number, number == 9 ? 14 : 12); }
+const char* modern_inventory_text(int number)
+{
+    /* Words of their own: check.py looks for them. */
+    return number == 9 ? "Gesamtgewichte" : number == 10 ? "Traglastgrad" : words(200 + number, 12);
+}
+
 const char* critter_encumbrance_level_name(int level) { return words(230 + level, 12); }
 const char* stat_short_name(int stat)
 {
@@ -169,7 +177,7 @@ const char* stat_short_name(int stat)
     return "SP";
 }
 
-char* item_error_str(int reason) { return words(240 + reason, 46); }
+char* item_error_str(int reason) { return words(240 + reason, 58); }
 
 void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
 {
@@ -484,7 +492,16 @@ tig_art_id_t tig_art_id_rotation_set(tig_art_id_t id, int rotation)
 
 static void probe_piece(int piece, SDL_FRect rect)
 {
-    probe_face(rect, piece == PIECE_BUTTON || piece == PIECE_BUTTON_ON || piece == PIECE_SORT ? 'P' : piece == PIECE_UP || piece == PIECE_DOWN ? 'A' : 'G');
+    char kind = 'G';
+    switch (piece) {
+    case PIECE_BUTTON: case PIECE_BUTTON_ON: case PIECE_SORT: kind = 'P'; break;
+    case PIECE_UP: case PIECE_DOWN: kind = 'A'; break;
+    case PIECE_TRAY: case PIECE_CARD: case PIECE_WELL: case PIECE_COUNTER: case PIECE_SLOT: kind = 'T'; break;
+    case PIECE_STRIP: kind = 'R'; break;
+    case PIECE_LENS: kind = 'O'; break;
+    case PIECE_MARK_GOLD: kind = 'V'; break;
+    }
+    probe_face(rect, kind);
 }
 
 /* ---- The windows ------------------------------------------------------------ */

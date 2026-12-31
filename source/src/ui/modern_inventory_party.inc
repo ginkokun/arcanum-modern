@@ -39,8 +39,10 @@ static void inventory_party_layout(SDL_FRect panel)
     }
     /* The painted window has a line of its own for the tips, unless the letters are large. */
     ModernInventory inv;
+    InventoryPlaces places;
+    inventory_columns(&places, panel, true, 12, 10);
     float tips = pad_inventory_tips(0, 0, false);
-    if (tips > 0 && game_sheet && modern_inventory_state(&inv) && game_tips_fit(&inv, panel.w - 48, GAME_WOOD)) tips = 0;
+    if (tips > 0 && game_sheet && modern_inventory_state(&inv) && game_tips_fit(&inv, game_wood_width(&places, panel), GAME_WOOD)) tips = 0;
     inventory_party.right = panel.x + panel.w - 4;
     inventory_party.names = total <= room - (tips > 0 ? tips + 12 : 0);
     float x = panel.x + 4, y = panel.y - height - 4;
@@ -163,7 +165,7 @@ static void draw_inventory_party(const ModernInventory* inv)
         if (!available) fill(portrait, (SDL_Color) { 12, 9, 6, 150 });
         else if (over && held && !shown) fill(portrait, (SDL_Color) { 240, 190, 90, 60 });
         if (!drawing_game_window) outline(portrait, shown || (over && available) ? UI_RED : MUTED);
-        if (reason) draw_item_mark(FIT_UNUSABLE, portrait.x + portrait.w - side * .36f, portrait.y - 2, side * .42f);
+        if (reason) draw_item_mark(FIT_UNUSABLE, portrait.x + portrait.w - side * .36f, portrait.y - 2, face_mark_side(side));
         const char* name = actor_name(member);
         if (inventory_party.names) {
             SDL_FRect label = { portrait.x + side + 9, r.y + 4, r.w - side - 24, r.h - 18 };
@@ -192,7 +194,12 @@ static void draw_inventory_party_hint(const ModernInventory* inv)
     }
     /* Beside the portraits there is no panel to hide, if it fits. */
     SDL_FRect beside = { last.x + last.w + 16, last.y, inventory_rect.x + inventory_rect.w - last.x - last.w - 20, last.h };
-    if (!inventory_party.names && button_text_bounds(BUTTON_FONT, text).w + 2 <= beside.w)
+    float width = ceilf(button_text_bounds(0, text).w) + 26, height = fminf(last.h, ceilf(text_line_height()) + 16);
+    if (drawing_game_window && width <= beside.w) {
+        SDL_FRect tip = { beside.x, beside.y + (beside.h - height) / 2, width, height };
+        hud_panel(tip);
+        button_label(0, text, (SDL_FRect) { tip.x + 12, tip.y + 4, tip.w - 24, tip.h - 8 }, true, GOLD);
+    } else if (!inventory_party.names && button_text_bounds(BUTTON_FONT, text).w + 2 <= beside.w)
         button_label(BUTTON_FONT, text, beside, false, MENU_IVORY);
     else {
         float center = tile.x + tile.w / 2;

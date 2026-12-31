@@ -121,6 +121,8 @@ static bool button_label(int font_id,const char* text,SDL_FRect rect,bool center
     SDL_GetRenderClipRect(renderer,&old_clip);
     clip=(SDL_Rect){(int)ceilf(rect.x),(int)ceilf(rect.y),
         (int)floorf(rect.x+rect.w)-(int)ceilf(rect.x),(int)floorf(rect.y+rect.h)-(int)ceilf(rect.y)};
+    if(drawing_game_window) /* the edge of a letter must not be lost at a place between two units */
+        clip=(SDL_Rect){(int)floorf(rect.x),(int)floorf(rect.y),(int)ceilf(rect.x+rect.w)-(int)floorf(rect.x),(int)ceilf(rect.y+rect.h)-(int)floorf(rect.y)};
     if(clipped)SDL_GetRectIntersection(&clip,&old_clip,&clip);
     SDL_SetRenderClipRect(renderer,&clip);
     if(drawing_game_window && layout.count==2) {

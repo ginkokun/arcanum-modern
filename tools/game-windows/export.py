@@ -35,9 +35,9 @@ WORK = (("board",), ("tray", "shield"), ("doll", "cuirass"), ("boots", "sword", 
          "small_face", "pin", "small_board", "small_on", "mark_no", "mark_low", "mark_gold", "halo"))
 
 
-def page(browser, call):
-    """What the call returns: pictures as data URLs and texts, by name."""
-    source = "\n".join((HERE / name).read_text(encoding="utf-8") for name in ("bench.js", "parts.js", "castings.js"))
+def page(browser, call, scripts=()):
+    """What the call returns: pictures as data URLs and texts, by name. scripts are read after those of this folder."""
+    source = "\n".join((HERE / name).read_text(encoding="utf-8") for name in ("bench.js", "parts.js", "castings.js", *scripts))
     shapes = "const SHAPES=" + json.dumps((HERE / "castings.glsl").read_text(encoding="utf-8")) + ";"
     with tempfile.TemporaryDirectory(prefix="game-windows-", ignore_cleanup_errors=True) as directory:
         file = Path(directory, "page.html")

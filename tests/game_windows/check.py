@@ -5,13 +5,15 @@ check.py SDL_INCLUDE_FOLDER. probe.c opens the inventory, a trade, a chest and t
 exchanges with the game's own drawing code, once with the pictures of
 tools/game-windows and once without them, which is the former look. The new look must
 not cost the player anything: every control and every place is there, in the same order
-and no smaller, and nothing is cut that could be read before. It stays in its case, and
-what can be clicked is where it is seen. tests/menu_windows has the screen that
-remembers and the sizes and languages.
+and no smaller, no letter, mark or portrait is smaller, and no word is cut or gone that
+could be read before. It stays in its case, nothing touches the brass, and what can be
+clicked is where it is seen. tests/menu_windows has the screen that remembers and the
+sizes and languages.
 """
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,17 +23,67 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from menu_windows import check as menu  # noqa: E402
 
 BOARD, SHEET = 'game-board.png', 'game-pieces.png'
+# The Steam Deck with large letters as well.
+SCREENS = (*menu.SCREENS, '1280x800:150:150')
 # The arrows of a card. A card that shows more needs none.
 CARD_ARROWS = ('770', '771', '776', '777')
+# The controller is in use in these and in all that end in -pad.
+PADS = ('inventory-crowd', 'inventory-size', 'repair')
 # A hint, a menu or a question lies over the window in these.
 COVERED = ('inventory-drag', 'inventory-menu', 'inventory-menu-pad', 'trade-quantity')
-HOOKS = {'modern_game_windows.inc': (
-    ('static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
-     'static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_piece(piece, rect);\n'),)}
+# What a player knows by its size, in both looks. The probe has the letters.
+SIGNS = {'M': 'mark of an item', 'V': 'mark for want of gold', 'H': 'portrait', 'O': 'lens', 'I': 'sign of money or ammunition', 'W': 'sign of attack or defence'}
+
+
+def before(line, call):
+    return line, call + line
+
+
+def within(head, call):
+    return head, head + call
+
+
+HOOKS = {
+    'modern_game_windows.inc': (
+        within('static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n', '    probe_piece(piece, rect);\n'),),
+    'modern_item_fit.inc': (
+        within('static void draw_item_mark(ItemFitMark mark,float x,float y,float size)\n{\n',
+               "    if(mark)probe_face((SDL_FRect){x,y,size,size},'M');\n"),),
+    'modern_panels.inc': (
+        before('    if(number<=0 || !draw_portrait(number,face)){\n', "    probe_face(face,'H');\n"),
+        within('        SDL_FRect round={r.x,r.y+(r.h-size)/2,size,size};\n', "        probe_face(round,'O');\n"),
+        within('static void inventory_stat_icon(int number,SDL_FRect rect)\n{\n', "    if(number==676 || number==677)probe_face(rect,'W');\n"),
+        before('                fill(mark,(SDL_Color){66,24,12,255});outline(mark,GOLD);\n', "                probe_face(mark,'V');\n"),
+        before('    if(proto && size>12)draw_art_id(', "    if(proto && size>12)probe_face((SDL_FRect){r.x,r.y,size,r.h},'I');\n")),
+    'modern_inventory_window.inc': (
+        within('static void game_portrait(int64_t viewer, int64_t obj, SDL_FRect face)\n{\n', "    probe_face(face, 'H');\n"),
+        before('    draw_portrait(portrait_get(inv->pc), face);\n', "    probe_face(face, 'H');\n"),
+        before('\n    if (coin) inventory_item(', "\n    if (coin) probe_face((SDL_FRect) { 0, 0, side, side }, 'I');"),
+        before('        if (proto && side > 12) inventory_item(', "        if (proto && side > 12) probe_face((SDL_FRect) { x, y, side, side }, 'I');\n")),
+}
+# The controller's line names what a button does here instead, and a hint for the mouse is not shown beside it.
+RENAMED = ('Confirm', 'Assign quick slot', 'Shift + click: transfer stack', 'Valider', 'Affecter un raccourci', 'Maj + clic : transférer la pile')
+# These names give way to another one of the same figure: the total weight and the speed.
+SHORTER = {'gesamtgewichte', 'sp'}
 
 
 def smaller(before, after):
     return after[2] < before[2] - .6 or after[3] < before[3] - .6
+
+
+def words(texts):
+    """The words that can be read, without those of a text that is cut."""
+    return {word for _, text in texts if not text.endswith('...') for word in re.findall(r"[^\W_]{2,}", text.lower())}
+
+
+def gone(before, after):
+    """Words that could be read before and cannot any more."""
+    new = words(after.texts)
+    allowed = {word for text in RENAMED for word in words([(None, text), (None, menu.longer(text))])} if '-pad' in after.name or after.name in PADS else set()
+    for word in sorted(words(before.texts) - new - allowed - SHORTER):
+        # A long word was broken at the end of a line, and is now broken elsewhere or whole.
+        if not word.isdigit() and not any(other.startswith(word) or other.endswith(word) for other in new):
+            yield word
 
 
 def named(window):
@@ -57,16 +109,20 @@ def lost(before, after):
     for rect, label in after.short:
         if label not in shortened:
             yield f'shortens "{label}": {rect}'
+    for word in gone(before, after):
+        yield f'does not say "{word}" any more'
+    for kind, name in SIGNS.items():
+        sizes = [sorted(min(rect[2:]) for rect, found in window.faces if found == kind) for window in (before, after)]
+        if len(sizes[0]) != len(sizes[1]):
+            yield f'has {len(sizes[1])} of {name} instead of {len(sizes[0])}'
+        for old_size, new_size in zip(*sizes):
+            if new_size < old_size - .6:
+                yield f'has a smaller {name}: {old_size:.1f} became {new_size:.1f}'
     # The same words in letters no smaller than before, unless they were cut there.
     cut = '\n'.join(shortened)
-    now_short = {text for _, text in after.short}
     heights = [{text: max(r[3] for r, t in window.texts if t == text) for _, text in window.texts} for window in (before, after)]
     for text, height in heights[0].items():
-        # A name may give way to the price beside it, which was cut and is whole now.
-        rows = [rect for rect, t in before.texts if t == text]
-        gave_way = any(label not in now_short and min(r[1] + r[3], c[1] + c[3]) > max(r[1], c[1]) and -20 < c[0] - r[0] - r[2] < 200
-                       for r in rows for c, label in before.short)
-        if heights[1].get(text, height) < height - .6 and text not in cut and not text.endswith('...') and not gave_way:
+        if heights[1].get(text, height) < height - .6 and text not in cut and not text.endswith('...'):
             yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
     known = {text for _, _, text in before.cut}
     for rect, rows, text in after.cut:
@@ -87,7 +143,7 @@ def misplaced(before, window):
     if menu.outside(case, window.canvas) > 0:
         yield f'does not fit on the screen: {case}'
     places, former = named(window), named(before)
-    faces = [face for face, _ in window.faces]
+    faces = [face for face, kind in window.faces if kind not in SIGNS]
     for name, rect in places.items():
         if menu.outside(rect, case) > 0:
             yield f'{name} leaves the case by {menu.outside(rect, case):.1f}'
@@ -108,6 +164,24 @@ def misplaced(before, window):
     if window.name in COVERED:
         return
     texts = [(rect, text) for rect, text in window.texts if rect[2] > 1 and text.strip()]
+    # Frames stand apart from each other or in one another, and letters clear of their brass.
+    frames = [(face, kind) for face, kind in window.faces if kind in 'TRP']
+    for i, (face, kind) in enumerate(frames):
+        for other, second in frames[i + 1:]:
+            if menu.overlap(face, other) > -1 and min(menu.outside(face, other), menu.outside(other, face)) > 1:
+                yield f'has frames that touch: {kind} {face} and {second} {other}'
+    for rect, text in texts:
+        around = [(face[2] * face[3], face) for face, kind in frames if kind in 'TP' and menu.overlap(rect, face) > min(rect[2:]) / 2]
+        if around and (min(around)[1], 'T') in frames and menu.outside(rect, min(around)[1]) > -7:
+            yield f'"{text}" is {-menu.outside(rect, min(around)[1]):.1f} from the edge of its frame'
+    # A card with arrows shows at least three lines.
+    controls = {action: rect for rect, _, action in window.controls}
+    for up, down in (CARD_ARROWS[:2], CARD_ARROWS[2:]):
+        if up in controls and down in controls:
+            top, bottom, right = controls[up][1] - 6, controls[down][1] + controls[down][3] + 6, controls[up][0]
+            lines = {round((rect[1] + rect[3] / 2) / 12) for rect, _ in texts if right - 400 < rect[0] < right and top < rect[1] + rect[3] / 2 < bottom}
+            if len(lines) < 3:
+                yield f'has a card with {len(lines)} lines beside its arrows'
     for i, (rect, text) in enumerate(texts):
         if menu.outside(rect, window.canvas) > 0:
             yield f'"{text}" leaves the screen'
@@ -157,7 +231,7 @@ def main():
                 said += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
             return len(after), said
 
-        jobs = [(language, menu.SCREENS[i::4]) for language in ('English', 'French', 'long') for i in range(4)]
+        jobs = [(language, SCREENS[i::4]) for language in ('English', 'French', 'long') for i in range(4)]
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             results = list(pool.map(lambda job: run(*job), jobs))
     count = sum(found for found, _ in results)

@@ -152,11 +152,11 @@ const PIECES = {
   pin: [8, 24, [0, 4, 0, 4], T => T.part({ box: pad(...p(0, 0, 8, 24)), draw: rr(...p(0, 0, 8, 24), 2), z: 2, prof: (d, x) => 4 * Math.sqrt(Math.max(0, 1 - ((x + OX * U - 4 * U) / (4 * U)) ** 2)), m: brass({ age: .6 }) }), { edge: 4 }],
   small_board: [330, 260, all(26), T => T.casing(...p(0, 0, 330, 260), { seed: 51, gain: .92, corner: 20, edge: 8 })],
   small_on: [246, 40, all(14, 5), T => { const q = p(0, 0, 246, 40); T.part({ box: pad(...q), draw: rr(...q, 2), z: { cut: 1.6 }, prof: P.flat(0), m: hot(...q) }); }, { edge: 4 }],
-  /* what does not suit: a badge of red enamel with a brass bar, and a brass plate with a warning cut into it */
+  /* what does not suit: the red sign of what is not allowed, and a weight: too heavy for this arm */
   mark_no: [36, 36, [0, 0, 0, 0], T => badge(T)],
-  mark_low: [36, 36, [0, 0, 0, 0], T => warning(T)],
-  /* the merchant is short of gold for it: a square tag */
-  mark_gold: [36, 36, [0, 0, 0, 0], T => tag(T)],
+  mark_low: [36, 36, [0, 0, 0, 0], T => weight(T)],
+  /* the merchant is short of gold for it: a coin */
+  mark_gold: [36, 36, [0, 0, 0, 0], T => coin(T)],
 };
 /* the plates of those who carry things; brass pins hold them to the case */
 function plate(T, on) {
@@ -165,25 +165,30 @@ function plate(T, on) {
   T.part({ box: pad(...q), draw: rr(...i, 3), z: { cut: 3 }, prof: P.flat(0), m: on ? hot(...i) : walnut({ gain: .55, x: 200 }) });
 }
 
-/* The marks are about 20 units wide in a window, so every part of them is thick. All look
- * equally large: a pointed one fills its square, a round one a little less, a square one least. */
+/* The marks are about 20 units wide in a window, so every part of them is thick. Each fills
+ * its square, and a dark edge keeps it apart from light things and from brass ones. */
+const around = () => pad(...p(-4, -4, 44, 44)), ink = () => lacquer([.004, .003, .002], { r: .8, s: .15, chip: 0 });
+const round = r => g => { g.beginPath(); g.arc(...p(18, 18), r * U, 0, 7); g.fill(); };
 function badge(T) {
-  const [x, y] = p(18, 18), r = 16.5 * U, box = pad(...p(0, 0, 36, 36)), disc = q => g => { g.beginPath(); g.arc(x, y, q, 0, 7); g.fill(); };
-  T.part({ box, draw: disc(r), z: 'on', prof: P.round(4.6, 3.4), m: brass({ age: .5, x: 12 }) });
-  T.part({ box, draw: disc(r - 4.3), z: { cut: 3 }, prof: P.flat(0), m: lacquer([.17, .0095, .006], { raw: 1, chip: .5, r: .7, s: .35 }) });
-  T.part({ box, draw: g => { g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillRect(-r + 2.5, -2.7, 2 * r - 5, 5.4); g.restore(); }, z: 'on', prof: P.round(3.6, 2.6), m: brass({ age: .25, x: 60 }) });
+  const [x, y] = p(18, 18), red = () => lacquer([.29, .013, .008], { raw: 1, chip: .4, r: .7, s: .3 });
+  T.part({ box: around(), draw: round(19.6), z: 'on', prof: P.flat(0), m: ink() });
+  T.part({ box: around(), draw: round(18), z: 'on', prof: P.round(2, 1.6), m: brass({ age: .3, x: 12 }) });
+  T.part({ box: around(), draw: round(16), z: { cut: 1.2 }, prof: P.flat(0), m: red() });
+  T.part({ box: around(), draw: g => { g.save(); round(9.8)(g); g.globalCompositeOperation = 'destination-out'; g.translate(x, y); g.rotate(Math.PI / 4); g.fillRect(-20 * U, -3.3 * U, 40 * U, 6.6 * U); g.restore(); }, z: { cut: 2.6 }, prof: P.flat(0), m: ink() });
 }
-function warning(T) {
-  const box = pad(...p(0, 0, 36, 36)), plate = g => { g.lineWidth = 5 * U; trace(g, [p(18, 3.8), p(33.2, 32), p(2.8, 32)], true); g.fill(); g.stroke(); };
-  T.part({ box, draw: plate, z: 'on', prof: P.round(3.6, 2.6), m: metal([.62, .40, .15], { rough: .62, age: .16, x: 4, green: .2 }) });
-  T.part({ box, draw: g => { g.beginPath(); g.roundRect(...p(15.5, 11.4, 5, 11), 1.8); g.fill(); g.beginPath(); g.arc(...p(18, 26.8), 2.7 * U, 0, 7); g.fill(); }, z: { cut: 2.4 }, prof: P.flat(0), m: lacquer([.004, .003, .002], { r: .8, s: .2, chip: 0 }) });
+function weight(T) {
+  const shape = more => g => {
+    g.lineWidth = (3 + 2 * more) * U; g.lineJoin = 'round'; trace(g, [p(8.6, 16), p(27.4, 16), p(34, 34), p(2, 34)], true); g.fill(); g.stroke();
+    g.beginPath(); g.lineWidth = (5.4 + 2 * more) * U; g.arc(...p(18, 9.2), 6.4 * U, 0, 7); g.stroke();
+  };
+  T.part({ box: around(), draw: shape(1.7), z: 'on', prof: P.flat(0), m: ink() });
+  T.part({ box: around(), draw: shape(0), z: 'on', prof: P.round(4, 3), m: metal([.66, .43, .17], { rough: .6, age: .12, x: 4, green: .15 }) });
 }
-
-function tag(T) {
-  const q = p(2.5, 2.5, 31, 31), box = pad(...q);
-  T.part({ box, draw: rr(...q, 4), z: 'on', prof: P.round(4, 2.8), m: brass({ age: .5, x: 22 }) });
-  T.part({ box, draw: rr(q[0] + 3.4, q[1] + 3.4, q[2] - 6.8, q[3] - 6.8, 1.4), z: { cut: 2.4 }, prof: P.flat(0), m: lacquer([.085, .012, .007], { raw: 1, chip: .5, r: .7, s: .3 }) });
-  T.part({ box, draw: g => { g.beginPath(); g.roundRect(...p(15.4, 8.4, 5.2, 11.4), 1.8); g.fill(); g.beginPath(); g.arc(...p(18, 25), 2.8 * U, 0, 7); g.fill(); }, z: 'on', prof: P.round(2.6, 1.8), m: brass({ age: .3, x: 90 }) });
+function coin(T) {
+  T.part({ box: around(), draw: round(19.6), z: 'on', prof: P.flat(0), m: ink() });
+  T.part({ box: around(), draw: g => { round(18)(g); g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 20; i++) { g.save(); g.translate(...p(18, 18)); g.rotate(i * Math.PI / 10); g.fillRect(16.4 * U, -.95 * U, 3 * U, 1.9 * U); g.restore(); } }, z: 'on', prof: P.round(2.4, 2), m: metal([.74, .48, .17], { rough: .5, age: .15, x: 14 }) });
+  T.part({ box: around(), draw: round(13.2), z: { cut: 1.4 }, prof: P.flat(0), m: metal([.60, .38, .13], { rough: .6, age: .3, x: 44 }) });
+  T.part({ box: around(), draw: g => { g.beginPath(); g.roundRect(...p(14.6, 6.6, 6.8, 14), 2.4); g.fill(); g.beginPath(); g.arc(...p(18, 26), 3.5 * U, 0, 7); g.fill(); }, z: { cut: 1.6 }, prof: P.flat(0), m: lacquer([.29, .011, .007], { raw: 1, chip: 0, r: .7, s: .3 }) });
 }
 
 /* one piece on its bare board */
@@ -213,7 +218,8 @@ async function make(names, pictures) {
   for (const n of names) { const { picture, ...place } = n === 'board' ? { picture: board() } : n === 'halo' ? halo() : CASTINGS[n] ? casting(n) : piece(n, art); made[n] = picture; places[n] = place; }
   return { ...made, places: JSON.stringify(places) };
 }
-async function sheet(order, places, pictures) {
+/* Where every picture lies on its sheet, and the lines of the table that says so. */
+async function lay(order, places, pictures, prefix) {
   const list = await Promise.all(order.map(async n => ({ ...places[n], picture: await load(pictures[n]) }))), W = 2048, floor = new Int32Array(W).fill(1);
   for (const s of [...list].sort((a, b) => b.picture.height - a.picture.height)) {
     const w = s.picture.width + 1; s.y = Infinity;
@@ -221,10 +227,13 @@ async function sheet(order, places, pictures) {
     floor.fill(s.y + s.picture.height + 1, s.x, s.x + w);
   }
   const c = document.createElement('canvas'); c.width = W; c.height = Math.ceil(Math.max(...floor) / 4) * 4; const g = c.getContext('2d'); for (const s of list) g.drawImage(s.picture, s.x, s.y);
-  const table = list.map(s => `    [PIECE_${s.name.toUpperCase()}] = { ${s.x + s.edge}, ${s.y + s.edge}, ${s.w}, ${s.h}, ${s.edge}, { ${s.ends.join(', ')} } },`), names = list.map(s => `    PIECE_${s.name.toUpperCase()},`);
+  return { picture: c, names: list.map(s => `    ${prefix}_${s.name.toUpperCase()},`), table: list.map(s => `    [${prefix}_${s.name.toUpperCase()}] = { ${s.x + s.edge}, ${s.y + s.edge}, ${s.w}, ${s.h}, ${s.edge}, { ${s.ends.join(', ')} } },`) };
+}
+async function sheet(order, places, pictures) {
+  const { picture: c, names, table } = await lay(order, places, pictures, 'PIECE');
   return { 'game-pieces.png': c, 'modern_game_pieces.inc': `/* Written by tools/game-windows/export.py: where every piece lies on game-pieces.png. */
 enum {
-    GAME_PIECES_WIDTH = ${W},
+    GAME_PIECES_WIDTH = ${c.width},
     GAME_PIECES_HEIGHT = ${c.height},
 };
 enum {
