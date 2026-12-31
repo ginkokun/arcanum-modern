@@ -1,5 +1,7 @@
 /* Button labels use a separate scale from reading text.
- * Fit by wrapping/truncating, never by shrinking the requested character size. */
+ * Fit by wrapping/truncating, never by shrinking the requested character size.
+ * Only in the windows of the menu enlarged letters give way before a label is
+ * cut, and never below their normal size. */
 static char button_overflow_hint[1024];
 
 typedef struct ButtonTextLayout {
@@ -97,22 +99,36 @@ static ButtonTextLayout button_text_layout(int font_id,const char* text,float wi
     return layout;
 }
 
+static float button_label_scale(int font_id,const char* text,float width,float height,ButtonTextLayout* layout)
+{
+    int enlarged=font_id>=4?button_scale:text_scale;
+    float scale=1,least=drawing_menu_window && enlarged>100?100.0f/enlarged:1;
+    *layout=button_text_layout(font_id,text,width,height);
+    /* Two lines that fill the whole button count as too large as well. */
+    while((layout->shortened || layout->height>height-(layout->count==2?8:0)) && scale>least) {
+        scale=fmaxf(least,scale-.04f);
+        *layout=button_text_layout(font_id,text,width/scale,height/scale);
+    }
+    return scale;
+}
+
 static bool button_label(int font_id,const char* text,SDL_FRect rect,bool center,SDL_Color color)
 {
     if(!text || !*text || rect.w<=0 || rect.h<=0)return false;
-    ButtonTextLayout layout=button_text_layout(font_id,text,rect.w,rect.h);
+    ButtonTextLayout layout;
+    float scale=button_label_scale(font_id,text,rect.w,rect.h,&layout);
     bool clipped=SDL_RenderClipEnabled(renderer);SDL_Rect old_clip,clip;
     SDL_GetRenderClipRect(renderer,&old_clip);
     clip=(SDL_Rect){(int)ceilf(rect.x),(int)ceilf(rect.y),
         (int)floorf(rect.x+rect.w)-(int)ceilf(rect.x),(int)floorf(rect.y+rect.h)-(int)ceilf(rect.y)};
     if(clipped)SDL_GetRectIntersection(&clip,&old_clip,&clip);
     SDL_SetRenderClipRect(renderer,&clip);
-    float y = rect.y + layout.top;
+    float y = rect.y + layout.top * scale;
     for(int i=0;i<layout.count;i++) {
         SDL_FRect ink=layout.ink[i];
-        text_draw(font_id,layout.lines[i],rect.x+(center?(rect.w-ink.w)/2:0)-ink.x,
-            y-ink.y,color);
-        y+=layout.step;
+        text_draw_scaled(font_id,layout.lines[i],rect.x+(center?(rect.w-ink.w*scale)/2:0)-ink.x*scale,
+            y-ink.y*scale,color,scale);
+        y+=layout.step*scale;
     }
     SDL_SetRenderClipRect(renderer,clipped?&old_clip:NULL);
     if(layout.shortened && inside(rect,mouse_x,mouse_y))

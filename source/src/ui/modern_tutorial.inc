@@ -147,10 +147,11 @@ static void tutorial_draw_invite(void)
             "Discover what makes Arcanum Renaissance different from the base game. Meet the guard and learn to travel and fight together."),MUTED,12},
     };
     SDL_FRect choices[3];
-    draw_startup_panel(lines,SDL_arraysize(lines),choices,SDL_arraysize(choices));
-    confirmation_button(choices[0],680,tr("Commencer le tutoriel","Start tutorial"),startup_key_choice);
-    confirmation_button(choices[1],681,tr("Plus tard","Later"),startup_key_choice);
-    confirmation_button(choices[2],682,tr("Ne plus proposer","Don’t ask again"),startup_key_choice);
+    const char* labels[]={tr("Commencer le tutoriel","Start tutorial"),tr("Plus tard","Later"),tr("Ne plus proposer","Don’t ask again")};
+    draw_startup_panel(lines,SDL_arraysize(lines),choices,labels,SDL_arraysize(choices));
+    confirmation_button(choices[0],680,labels[0],startup_key_choice);
+    confirmation_button(choices[1],681,labels[1],startup_key_choice);
+    confirmation_button(choices[2],682,labels[2],startup_key_choice);
 }
 
 // Preserve the module's normal start and override it only for a tutorial launch.

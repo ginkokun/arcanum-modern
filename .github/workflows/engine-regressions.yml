@@ -26,12 +26,10 @@ jobs:
             /shared/world_updates_format.h
             /shared/world_updates_codec.c
             /shared/world_updates_codec.h
+            /source/first_party/tig/include/
             /source/first_party/tig/src/database.c
             /source/first_party/tig/src/art.c
             /source/first_party/tig/src/video.c
-            /source/first_party/tig/include/tig/art.h
-            /source/first_party/tig/include/tig/types.h
-            /source/first_party/tig/include/tig/database.h
             /source/first_party/tig/src/compat.c
             /source/first_party/tig/src/file.c
             /source/first_party/tig/src/find_file.c
@@ -39,10 +37,6 @@ jobs:
             /source/first_party/tig/src/core.c
             /source/first_party/tig/src/message.c
             /source/first_party/mss_compat/src/mss_compat.c
-            /source/first_party/tig/include/tig/file.h
-            /source/first_party/tig/include/tig/text_encoding.h
-            /source/first_party/tig/include/tig/font.h
-            /source/first_party/tig/include/tig/color.h
             /source/CMakeLists.txt
             /source/third_party/stb/
             /game/modern-ui/Book.ttf
@@ -53,6 +47,13 @@ jobs:
             /game/modern-ui/menu-clockwork.png
             /game/modern-ui/menu-lamp.png
             /game/modern-ui/menu-orb.png
+            /game/modern-ui/menu-board-middle.png
+            /game/modern-ui/menu-board-middle-shade.png
+            /game/modern-ui/menu-board-wide.png
+            /game/modern-ui/menu-board-wide-shade.png
+            /game/modern-ui/menu-divider.png
+            /game/modern-ui/menu-plaques.png
+            /game/modern-ui/menu-logo.png
             /game/modern-ui/subtitles/
             /resources/aid/
             /resources/tutorial/
@@ -63,6 +64,15 @@ jobs:
             /tools/package-windows.py
             /tools/launcher/src/
             /tests/
+      # The headers alone: the same version that source/first_party/tig builds the game with.
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: libsdl-org/SDL
+          ref: release-3.4.8
+          path: build/sdl
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /include/SDL3/
       - name: Check gameplay and combat parity with Arcanum 1.0.7.4
         if: ${{ !cancelled() }}
         run: |
@@ -243,13 +253,16 @@ jobs:
       - name: Check that the menu's table fills every screen
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_scene.py
+      - name: Check that every menu window stays on its board and its controls where they are seen
+        if: ${{ !cancelled() }}
+        run: python3 tests/menu_windows/check.py build/sdl/include
       - name: Check the menu's clockwork, watch and light
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_motion.py
       - name: Check the open Options tab and the value bars
         if: ${{ !cancelled() }}
         run: python3 tests/test_option_tabs.py
-      - name: Check that both Graphics pages fit and turn
+      - name: Check that the pages of the Graphics and Game options turn
         if: ${{ !cancelled() }}
         run: python3 tests/test_graphics_pages.py
       - name: Check that Modern journal empty messages fit on the page

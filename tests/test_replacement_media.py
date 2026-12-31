@@ -118,7 +118,7 @@ def pad_test(tmp):
     source = (SRC / "ui/modern_gamepad_ui.inc").read_text()
     menu = (SRC / "ui/modern_ui.c").read_text()
     options_actions = re.search(
-        r'^enum\s*\{\s*OPTIONS_GAME_HELP_FOOTER\b[^{}]*\};', menu, re.M
+        r'^enum\s*\{\s*OPTIONS_PREVIOUS_PAGE_ACTION\b[^{}]*\};', menu, re.M
     ).group()
 
     functions = '\n'.join(re.search(

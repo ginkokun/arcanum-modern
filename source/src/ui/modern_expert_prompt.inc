@@ -52,7 +52,8 @@ static void expert_prompt_draw(void)
         {route, MUTED, 16},
     };
     SDL_FRect choices[2];
-    draw_startup_panel(lines, SDL_arraysize(lines), choices, SDL_arraysize(choices));
-    confirmation_button(choices[0], 688, tr("Activer Expert","Enable Expert"), startup_key_choice);
-    confirmation_button(choices[1], 689, tr("Garder Classique","Keep Classic"), startup_key_choice);
+    const char* labels[] = { tr("Activer Expert","Enable Expert"), tr("Garder Classique","Keep Classic") };
+    draw_startup_panel(lines, SDL_arraysize(lines), choices, labels, SDL_arraysize(choices));
+    confirmation_button(choices[0], 688, labels[0], startup_key_choice);
+    confirmation_button(choices[1], 689, labels[1], startup_key_choice);
 }

@@ -98,60 +98,52 @@ static const char* background_rule_error_label(const char* error)
 }
 static void draw_background_rules(int64_t obj,float x,float y,float w)
 {
-    text_in_button((SDL_FRect){x,y+94,w-166,38},621,
+    text_in_button((SDL_FRect){x,y+92,w-224,36},621,
         background_rules_draft.inherit?tr("Effets d’origine : conservés","Original effects: kept"):tr("Effets d’origine : remplacés","Original effects: replaced"),
         background_rules_draft.inherit,true);
-    menu_button((SDL_FRect){x+w-156,y+94,156,38},620,tr("Voir l’origine","View original"),true);
+    menu_button((SDL_FRect){x+w-216,y+92,216,36},620,tr("Voir l’origine","View original"),true);
     bool valid=background_rules_validate(background_rules_draft.text,background_rules_error,sizeof(background_rules_error));
+    float line=text_line_height();
     if(background_rules_mode==1) {
         for(int row=0;row<6;row++) {
             int index=background_rules_page*6+row;if(index>=BACKGROUND_RULE_CONTROL_COUNT)break;
-            const BackgroundRuleControl* c=&background_rule_controls[index];float top=y+149+row*53;
-            text_draw(1,background_rule_label(c),x,top+2,GOLD);
-            text_draw(0,c->key,x,top+25,MUTED);
+            const BackgroundRuleControl* c=&background_rule_controls[index];float top=y+138+row*56;
+            button_label(1,background_rule_label(c),(SDL_FRect){x,top+2,w-196,28},false,GOLD);
+            button_label(0,c->key,(SDL_FRect){x,top+28,w-196,26},false,MUTED);
             int which=!strcmp(c->key,"speed")?0:!strcmp(c->key,"maxfollowers")?1:-1;
             int value=background_rules_adjustment(background_rules_draft.text,c->key);
             if(which>=0)value+=background_bonuses[which];
             if(!strcmp(c->key,"alignment"))value/=10;
             char number[32];snprintf(number,sizeof(number),"%+d",value);
             int action=which>=0?614+which*2:630+row*2;
-            menu_button((SDL_FRect){x+w-190,top,38,38},action,"-",valid && (which<0 || background_bonus_step_allowed(obj,which,-1)));
-            text_draw(0,number,x+w-135,top+8,GOLD);
-            menu_button((SDL_FRect){x+w-38,top,38,38},action+1,"+",valid && (which<0 || background_bonus_step_allowed(obj,which,1)));
+            menu_stepper(x+w,top+11,number,action,action+1,valid && (which<0 || background_bonus_step_allowed(obj,which,-1)),
+                valid && (which<0 || background_bonus_step_allowed(obj,which,1)));
+            rule(x,top+56,w,MENU_ROW_LINE);
         }
-        char page[32];snprintf(page,sizeof(page),"%d / %d",background_rules_page+1,(BACKGROUND_RULE_CONTROL_COUNT+5)/6);
-        menu_button((SDL_FRect){x,y+479,44,36},623,"<",background_rules_page>0);
-        text_draw(0,page,x+62,y+487,GOLD);
-        menu_button((SDL_FRect){x+156,y+479,44,36},624,">",(background_rules_page+1)*6<BACKGROUND_RULE_CONTROL_COUNT);
-        menu_paragraph(tr("Bonus ajoutés aux effets conservés. Pour les pourcentages et les bornes, utilisez Avancé.",
-            "Bonuses added to retained effects. Use Advanced for percentages and bounds."),(SDL_FRect){x,y+526,w,44},0,MUTED);
+        menu_pager(x+w/2,y+484,623,624,background_rules_page,(BACKGROUND_RULE_CONTROL_COUNT+5)/6);
+        menu_explanation(tr("Bonus ajoutés aux effets conservés. Pour les pourcentages et les bornes, utilisez Avancé.",
+            "Bonuses added to retained effects. Use Advanced for percentages and bounds."),(SDL_FRect){x,y+536,w,fminf(3*line+1,74)},MUTED);
     } else {
         char inherited[BACKGROUND_RULE_TEXT]="";
         if(background_rules_mode==3)background_rules_describe(background_effect_get(background_get(obj)),inherited,sizeof(inherited));
         bool editable=background_rules_mode==2,focused=editable && background_text_field==5;
         const char* text=editable?background_rules_draft.text:inherited;
-        text_draw(0,editable?tr("Expressions natives supplémentaires","Additional native expressions"):tr("Effets de l’antécédent d’origine","Original background effects"),x,y+149,GOLD);
-        background_rules_rect=(SDL_FRect){x,y+180,w,244};
-        fill(background_rules_rect,(SDL_Color){12,9,6,235});outline(background_rules_rect,focused?GOLD:MUTED);
+        button_label(0,editable?tr("Expressions natives supplémentaires","Additional native expressions"):tr("Effets de l’antécédent d’origine","Original background effects"),(SDL_FRect){x,y+138,w,30},false,GOLD);
+        background_rules_rect=(SDL_FRect){x,y+172,w,210};
         if(editable && button_count<MAX_BUTTONS)buttons[button_count++]=(Button){background_rules_rect,622,true};
         char visible[BACKGROUND_RULE_TEXT+2];SDL_strlcpy(visible,text,sizeof(visible));
         if(focused)SDL_strlcat(visible,"|",sizeof(visible));
         if(!*visible)SDL_strlcpy(visible,editable?tr("Exemple : reaction -20, alignment max -200","Example: reaction -20, alignment max -200"):tr("Aucun effet numérique.","No numeric effects."),sizeof(visible));
-        SDL_FRect content={x+12,y+192,w-66,218};
-        int rows=menu_paragraph(visible,(SDL_FRect){content.x,content.y,content.w,0},0,GOLD);
-        background_rules_max_scroll=SDL_max(0,rows-(int)(content.h/text_line_height()));
-        if(background_rules_scroll>background_rules_max_scroll)background_rules_scroll=background_rules_max_scroll;
-        if(focused && background_text_replace && *text)fill(content,(SDL_Color){110,80,34,100});
-        menu_paragraph(visible,content,background_rules_scroll,GOLD);
-        menu_button((SDL_FRect){x+w-46,y+190,34,32},625,"^",background_rules_scroll>0);
-        menu_button((SDL_FRect){x+w-46,y+382,34,32},626,"v",background_rules_scroll<background_rules_max_scroll);
-        menu_paragraph(editable?tr("Séparez les effets par une virgule ou un retour à la ligne. Opérateurs : +, -, %, *, /, min, max. Alignement : 10 unités = 1 point affiché.",
+        background_rules_max_scroll=menu_text_well(background_rules_rect,visible,&background_rules_scroll,MENU_IVORY,625,626);
+        if(focused)outline(background_rules_rect,GOLD);
+        if(focused && background_text_replace && *text)fill((SDL_FRect){x+10,y+180,w-20,194},(SDL_Color){110,80,34,100});
+        menu_explanation(editable?tr("Séparez les effets par une virgule ou un retour à la ligne. Opérateurs : +, -, %, *, /, min, max. Alignement : 10 unités = 1 point affiché.",
             "Separate effects with commas or line breaks. Operators: +, -, %, *, /, min, max. Alignment: 10 units = 1 displayed point."):
             tr("Les règles spéciales (Éducateur, mage diurne…) restent celles de l’antécédent choisi, même si ses effets numériques sont remplacés.",
             "Special rules (Educator, Day Mage…) still come from the chosen background, even when its numeric effects are replaced."),
-            (SDL_FRect){x,y+437,w,70},0,MUTED);
-        menu_paragraph(valid?tr("Les effets personnalisés sont conservés dans modern-ui/background-effects.mes. Sauvegardez ce fichier avec vos parties.",
+            (SDL_FRect){x,y+392,w,109},MUTED);
+        menu_explanation(valid?tr("Les effets personnalisés sont conservés dans modern-ui/background-effects.mes. Sauvegardez ce fichier avec vos parties.",
             "Custom effects are stored in modern-ui/background-effects.mes. Back up this file with your saves."):background_rule_error_label(background_rules_error),
-            (SDL_FRect){x,y+515,w,55},0,valid?MUTED:UI_RED);
+            (SDL_FRect){x,y+508,w,100},valid?MUTED:UI_RED);
     }
 }

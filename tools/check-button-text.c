@@ -367,7 +367,7 @@ static void check_world_edges(void)
 
 static void check_confirmation(void)
 {
-    assert(confirmation_texture);
+    assert(menu_board_plain && menu_logo);
     assert(SDL_SetWindowSize(window,1600,900));
     button_scale=text_scale=100;
     capture_frame("confirmation-world");

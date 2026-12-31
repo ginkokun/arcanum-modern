@@ -25,39 +25,33 @@ typedef struct { float x, y; } SDL_FPoint;
 int main(void)
 {
     const SDL_FPoint size = { 800, 600 };
-    // The aspect of the panel's inside on screens from 4:3 to 21:9.
-    const float canvas[][2] = { { 1200, 900 }, { 1440, 900 }, { 1600, 900 }, { 2100, 900 } };
+    // The inside of the well on the wide board of the menu, the same on every screen.
+    const float w_inside = 896 - 12, h_inside = 610 - 12, aspect = w_inside / h_inside;
     int filled = 0;
 
-    for (int screen = 0; screen < 4; screen++) {
-        float width = canvas[screen][0], height = canvas[screen][1], panel_h = height - 196;
-        for (int left = 0; left < 800; left += 40) {
-            for (int top = 0; top < 600; top += 40) {
-                for (int w = 40; left + w <= 800; w += 40) {
-                    for (int h = 40; top + h <= 600; h += 40) {
-                        SDL_FRect crop = { left, top, w, h };
-                        float panel_w = fminf(width - 32, fmaxf(height * .69f,
-                            fminf(height * 1.12f, panel_h * crop.w / crop.h + 30)));
-                        float aspect = (panel_w - 36) / (panel_h - 36);
-                        SDL_FRect page = credit_fill_panel(crop, size, aspect);
+    for (int left = 0; left < 800; left += 40) {
+        for (int top = 0; top < 600; top += 40) {
+            for (int w = 40; left + w <= 800; w += 40) {
+                for (int h = 40; top + h <= 600; h += 40) {
+                    SDL_FRect crop = { left, top, w, h };
+                    SDL_FRect page = credit_fill_panel(crop, size, aspect);
 
-                        // All text stays, and nothing is read outside the picture.
-                        assert(page.x <= crop.x + .01f && page.y <= crop.y + .01f);
-                        assert(page.x + page.w >= crop.x + crop.w - .01f);
-                        assert(page.y + page.h >= crop.y + crop.h - .01f);
-                        assert(page.x >= 0 && page.y >= 0);
-                        assert(page.x + page.w <= 800.01f && page.y + page.h <= 600.01f);
+                    // All text stays, and nothing is read outside the picture.
+                    assert(page.x <= crop.x + .01f && page.y <= crop.y + .01f);
+                    assert(page.x + page.w >= crop.x + crop.w - .01f);
+                    assert(page.y + page.h >= crop.y + crop.h - .01f);
+                    assert(page.x >= 0 && page.y >= 0);
+                    assert(page.x + page.w <= 800.01f && page.y + page.h <= 600.01f);
 
-                        // The text keeps its size.
-                        float before = fminf((panel_w - 36) / crop.w, (panel_h - 36) / crop.h);
-                        float after = fminf((panel_w - 36) / page.w, (panel_h - 36) / page.h);
-                        assert(fabsf(before - after) < .01f * before);
+                    // The text keeps its size.
+                    float before = fminf(w_inside / crop.w, h_inside / crop.h);
+                    float after = fminf(w_inside / page.w, h_inside / page.h);
+                    assert(fabsf(before - after) < .01f * before);
 
-                        // The background reaches all four sides unless the picture ends first.
-                        bool full = fabsf(page.w - page.h * aspect) < .1f;
-                        assert(full || page.w > 799.9f || page.h > 599.9f);
-                        filled += full;
-                    }
+                    // The background reaches all four sides unless the picture ends first.
+                    bool full = fabsf(page.w - page.h * aspect) < .1f;
+                    assert(full || page.w > 799.9f || page.h > 599.9f);
+                    filled += full;
                 }
             }
         }

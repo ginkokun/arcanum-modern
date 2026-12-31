@@ -17,6 +17,8 @@ RENDERER = 'ArcanumModern/launcher/renaissance-launcher-ui'
 ASSETS = ('Book.ttf', 'Heading.ttf', 'FONT-LICENSE.txt', 'menu-background.png', 'main-menu.png', 'single-player.png',
           'menu-scene.png', 'menu-board.png', 'menu-board-plain.png', 'menu-board-shade.png',
           'menu-clockwork.png', 'menu-lamp.png', 'menu-orb.png',
+          'menu-board-middle.png', 'menu-board-middle-shade.png', 'menu-board-wide.png', 'menu-board-wide-shade.png',
+          'menu-divider.png', 'menu-plaques.png', 'menu-logo.png',
           'death-background.png', 'skill-icons.png', 'hud-atlas.png', 'top-bar.png', 'bottom-bar.png', 'play-panel.png',
           'control-icons.png', 'splash/splash1.png', 'splash/splash2.png', 'splash/splash3.png') + tuple(
     # English captions for cinematics and ending slides; language packs add the others.
