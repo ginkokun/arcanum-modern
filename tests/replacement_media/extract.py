@@ -35,7 +35,9 @@ assert "if (graphics) {" in source
 assert "switch_improved_graphics();" in source
 applied = re.search(r"^static void switch_improved_graphics\(void\)\n\{.*?^\}", ui, re.M | re.S)[0]
 assert applied.index("return;") < applied.index("refresh_media_art();") # nothing changes when the choice was not saved
-for refresher in ("refresh_media_art();", "refresh_media_portraits();", "world_map_clear();"):
+for refresher in ("apply_world_graphics();", "refresh_media_art();", "refresh_media_portraits();"):
     assert refresher in applied
+# The retired replacement world-map reader must not return through the switch.
+assert "world_map_clear();" not in applied
 Path(sys.argv[1]).write_text("#define ART_PNG_BUDGET ((size_t)16 * 1024 * 1024)\n" + "\n\n".join(blocks) + "\n")
 Path(sys.argv[2]).write_text(blocks[-1] + "\n")
