@@ -7,6 +7,8 @@
 #include <SDL3/SDL_render.h>
 #include "tig/text_encoding.h"
 
+#define MODERN_TRANSPARENT_DIALOGUE_KEY "modern transparent dialogue"
+
 typedef struct ModernCombatPreview {
     int64_t actor, target, location;
     int kind, cost, step_cost, chance, radius, count, range, fatigue_cost;

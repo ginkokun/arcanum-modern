@@ -18,6 +18,13 @@ for path in files:
         presents += 1
         want = f"tig_video_apply_gamma({match[1]});"
         assert lines[index - 1] == want, f"{path.relative_to(source)}: `{line}` needs `{want}` right before it"
-assert presents == 7, f"{presents} presents found: check that the new one shows the brightness"
+# HD startup and manual file dialogs share the direct-present helper. Count
+# its two call sites as distinct logical paths, not as two raw SDL calls.
+hd_source = (source / "src/ui/modern_map_startup.inc").read_text(encoding="utf-8")
+hd_calls = re.findall(r"^\s*hd_present\(([^()]+)\);\s*$", hd_source, re.MULTILINE)
+assert sorted(hd_calls) == ["d->manual", "manual_cursor"], "Check HD dialog and wait brightness paths"
+assert presents - 1 + len(hd_calls) == 7, (
+    f"{presents} raw presents plus shared HD paths: check every logical presentation"
+)
 assert gains == presents, f"{gains} brightness calls for {presents} presents"
 print("Brightness is applied before every present")

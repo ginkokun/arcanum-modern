@@ -2706,9 +2706,22 @@ bool modern_ui_confirm(const char* message)
 enum {
     OPTIONS_PREVIOUS_PAGE_ACTION = 671,
     OPTIONS_NEXT_PAGE_ACTION = 672,
+    DIALOGUE_BACKGROUND_ACTION = 421,
     EDGE_SCROLL_LESS_ACTION = 458,
     EDGE_SCROLL_MORE_ACTION = 459,
 };
+
+/* The original Modern dialogue appearance remains the default, also for
+ * absent or malformed settings in existing installations. */
+static bool modern_dialogue_transparent(void)
+{
+    const char* value = settings_get_str_value(&settings, MODERN_TRANSPARENT_DIALOGUE_KEY);
+    int enabled;
+    char trailing;
+    /* The legacy cfg loader can retain the line ending. Accept whitespace,
+     * but not a partial number or an arbitrary nonzero value. */
+    return value != NULL && sscanf(value, "%1d %c", &enabled, &trailing) == 1 && enabled == 1;
+}
 
 /* A setting with an explanation under its control. */
 static float option_explained(float x, float y, float w, const char* label, int action, const char* value, bool available, const char* help, float size)
@@ -2733,8 +2746,12 @@ static void draw_graphics_files_page(float x, float y, float w)
     char contents[512];
     snprintf(contents, sizeof(contents), "%s  ·  %s  ·  %s",
         tr("Cartes locales", "Local maps"), tr("Images", "Pictures"), tr("Vidéos", "Movies"));
-    option_explained(x, row, w, tr("Graphismes améliorés", "Improved graphics"), 446,
+    row = option_explained(x, row, w, tr("Graphismes améliorés", "Improved graphics"), 446,
         tr("Gérer les fichiers…", "Manage files…"), true, contents, 1);
+    option_explained(x, row, w, tr("Fond des dialogues", "Dialogue background"), DIALOGUE_BACKGROUND_ACTION,
+        modern_dialogue_transparent() ? tr("Transparent", "Transparent") : tr("Bois", "Wood"), true,
+        tr("Affiche le texte sans panneau devant les personnages.",
+            "Show dialogue text without panels obscuring characters."), 1);
 }
 
 /* The Graphics and the Game tab have a second page. */
@@ -3540,6 +3557,12 @@ void modern_ui_menu_tick(void)
     case 414: modern_graphics_apply(); break;
     case 415: modern_graphics_confirm(); break;
     case 416: modern_graphics_cancel(); break;
+    case DIALOGUE_BACKGROUND_ACTION:
+        if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
+            settings_set_value(&settings, MODERN_TRANSPARENT_DIALOGUE_KEY, !modern_dialogue_transparent());
+            settings_save(&settings);
+        }
+        break;
     case 425:
         if (type == MM_WINDOW_OPTIONS && options_tab < 0 && !modern_graphics.deadline) {
             if (modern_media_set(!modern_media_enabled())) {

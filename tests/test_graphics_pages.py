@@ -30,11 +30,12 @@ assert 'else if (options_page && !pending) draw_graphics_files_page(' in menu
 assert re.search(r'if \(options_page == 0\)\s*option_button\([^;]*, 414,', menu)
 # Every setting is on one page only.
 pages = [function(name) for name in ('draw_graphics_options', 'draw_graphics_files_page', 'draw_option_list', 'draw_game_files_page')]
-for page, own in enumerate((('410', '412', '429', 'EDGE_SCROLL_LESS_ACTION', '426', '474', '428'), ('425', '446'),
+for page, own in enumerate((('410', '412', '429', 'EDGE_SCROLL_LESS_ACTION', '426', '474', '428'), ('425', '446', 'DIALOGUE_BACKGROUND_ACTION'),
                             ('684', '476', '478', '449'), ('447', '448', '417', '419'))):
     for action in own:
         assert [bool(re.search(r'[ ,(]' + action + r'\b', text)) for text in pages] == [other == page for other in range(4)], action
 assert '"Manage files\u2026"' in pages[1] and '"Improved graphics"' in pages[1]
+assert 'modern_dialogue_transparent() ? tr("Transparent", "Transparent") : tr("Bois", "Wood")' in pages[1]
 assert 'manage_hd_files();' in source.split('case 446:', 1)[1].split('break;', 1)[0]
 # The page arrows come before the Key bindings tab, which uses the same numbers.
 tick = source[source.index('void modern_ui_menu_tick(void)\n{'):]
@@ -45,9 +46,10 @@ assert 'options_page = 0;' in opened and 'options_page_focus_pending = false;' i
 # A tab opens on its first page.
 assert 'options_page=0;' in tick[tick.index('case 406:'):tick.index('case 407:')]
 assert 'options_page = 0;' in tick[tick.index('case 407:'):tick.index('case 408:')]
-for action in ('417', '419', '425', '446', '447', '448', '449'):
+for action in ('417', '419', '425', '446', '447', '448', '449', 'DIALOGUE_BACKGROUND_ACTION'):
     assert re.search(rf'case {action}:|action=={action}\)', tick), action
 pad = (root / 'source/src/ui/modern_gamepad_ui.inc').read_text(encoding='utf-8')
+assert 'action==DIALOGUE_BACKGROUND_ACTION' in pad
 assert 'int page = step > 0 ? OPTIONS_NEXT_PAGE_ACTION : OPTIONS_PREVIOUS_PAGE_ACTION;' in pad
 assert pad.index('if (options_page_focus_pending && pad_options()') < pad.index('    options_page_focus_pending = false;')
 

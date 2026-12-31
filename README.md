@@ -391,6 +391,12 @@ cinematics and ending slides. The game uses subtitles from the selected
 [language pack](docs/language-packs.md#3-translate-the-text), then the
 campaign, and falls back to English.
 
+In **Options → Graphics** (page 2), choose **Dialogue background**:
+**Wood** keeps the standard dialogue panels (default), while **Transparent**
+shows outlined dialogue text and answers directly over the scene. The
+speaker's name, answer controls and scrolling remain. The preference is
+saved between sessions.
+
 **Text size** adjusts the HUD, dialogues, descriptions and journal.
 **Button label size** scales labels separately. Both range from 75% to 150%
 (default 100%). The journal’s **A− / A+** controls adjust reading size only.

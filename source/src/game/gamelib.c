@@ -346,6 +346,7 @@ bool gamelib_init(GameInitInfo* init_info)
     settings_register(&settings, MODERN_UNLIMITED_FOLLOWERS_KEY, "0", NULL);
     settings_register(&settings, MODERN_AUTOSAVE_KEY, "1", modern_autosave_reset);
     settings_register(&settings, MODERN_SUBTITLES_KEY, "1", NULL);
+    settings_register(&settings, MODERN_TRANSPARENT_DIALOGUE_KEY, "0", NULL);
     difficulty_changed();
 
     gamelib_mod_loaded = false;

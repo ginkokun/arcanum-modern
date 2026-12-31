@@ -910,8 +910,34 @@ static void hd_draw_wait(const char* text)
     drawing_menu_window = false;
 }
 
+/* The manual files dialog presents directly, outside the ordinary video
+ * overlay. Keep the same interface cursor as the options menu, but leave the
+ * early startup questions and the separate local map dialog unchanged. */
+static void hd_present(bool manual_cursor)
+{
+    if (manual_cursor) {
+        bool system_cursor = false;
+        if (!gamepad.active && SDL_GetMouseFocus() == window) {
+            float x, y;
+            tig_art_id_t art_id;
+            SDL_GetMouseState(&x, &y);
+            /* Use the same letterboxed coordinates as the dialog's hit tests.
+             * If the art cannot be drawn, retain a usable system pointer. */
+            system_cursor = !SDL_RenderCoordinatesFromWindow(renderer, x, y, &x, &y)
+                || tig_art_interface_id_create(0, 0, 0, 0, &art_id) != TIG_OK
+                || draw_art_id(art_id, (SDL_FRect) { x, y, 28, 35 }, true) != ART_DRAW_SUBMITTED;
+        }
+        if (system_cursor != SDL_CursorVisible()) {
+            if (system_cursor) SDL_ShowCursor();
+            else SDL_HideCursor();
+        }
+    }
+    tig_video_apply_gamma(renderer);
+    SDL_RenderPresent(renderer);
+}
+
 /* Waits for a helper outside the dialog. A longer wait says what it is for. */
-static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text)
+static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text, bool manual_cursor)
 {
     Uint64 started = SDL_GetTicks();
     while (!SDL_WaitProcess(process, false, NULL)) {
@@ -923,8 +949,7 @@ static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text)
         HdCanvas canvas = hd_canvas_open();
         hd_canvas_clear();
         hd_draw_wait(text);
-        tig_video_apply_gamma(renderer);
-        SDL_RenderPresent(renderer);
+        hd_present(manual_cursor);
         hd_canvas_close(&canvas);
     }
     return true;
@@ -937,7 +962,7 @@ static bool hd_dialog(HdDialog* d, const char* executable)
     bool proceed = true, finished = false;
     HdCanvas canvas = hd_canvas_open();
     bool cursor_visible = SDL_CursorVisible();
-    SDL_ShowCursor();
+    if (!d->manual) SDL_ShowCursor();
     /* Presses meant for the movies before it must not answer the question. */
     SDL_PumpEvents();
     SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_WHEEL);
@@ -956,8 +981,7 @@ static bool hd_dialog(HdDialog* d, const char* executable)
         hd_canvas_clear();
         hd_draw(d);
         if (!hd_available(d, d->selected)) hd_move(d, 1);
-        tig_video_apply_gamma(renderer);
-        SDL_RenderPresent(renderer);
+        hd_present(d->manual);
         SDL_Event event;
         HdAction choice = HD_NONE;
         modern_pad_sample(&gamepad, SDL_GetKeyboardFocus() == window);
@@ -1048,7 +1072,7 @@ static bool hd_dialog(HdDialog* d, const char* executable)
         /* A removal finishes by itself if the game is closing; otherwise the
          * other downloads wait for it. */
         int code = 0;
-        if (proceed && hd_wait(d->task, 60000, tr("Suppression…", "Deleting…"))) {
+        if (proceed && hd_wait(d->task, 60000, tr("Suppression…", "Deleting…"), d->manual)) {
             SDL_WaitProcess(d->task, false, &code);
             if (d->refusing && code != 0) modern_hd_forget();
             hd_resume_others(d);
@@ -1061,17 +1085,17 @@ static bool hd_dialog(HdDialog* d, const char* executable)
         map_cache_clear();
         SDL_strlcpy(modern_graphics.status, d->maps_ready ? tr("Les cartes HD sont prêtes.", "HD maps are ready.") : tr("Génération interrompue ; reprise possible ici.", "Generation stopped; you can resume here."), sizeof(modern_graphics.status));
     }
-    if (!cursor_visible) SDL_HideCursor();
+    if (!d->manual && !cursor_visible) SDL_HideCursor();
     hd_canvas_close(&canvas);
     return proceed;
 }
 
-static bool hd_status_wait(bool refresh, Uint64 timeout, ModernHdFiles* files)
+static bool hd_status_wait(bool refresh, Uint64 timeout, ModernHdFiles* files, bool manual_cursor)
 {
     SDL_Process* process = modern_hd_status_start(refresh);
     SDL_zerop(files);
     if (!process) return false;
-    if (!hd_wait(process, timeout, tr("Vérification…", "Checking…"))) {
+    if (!hd_wait(process, timeout, tr("Vérification…", "Checking…"), manual_cursor)) {
         SDL_KillProcess(process, true);
         SDL_WaitProcess(process, true, NULL);
         SDL_DestroyProcess(process);
@@ -1109,7 +1133,7 @@ static bool hd_continue(HdDialog* d, int size)
         return false;
     }
     /* It stopped fitting, so ask again and show how much is missing. */
-    if (hd_status_wait(true, 6000, &fresh) && fresh.source == MODERN_HD_SOURCE_READY) {
+    if (hd_status_wait(true, 6000, &fresh, false) && fresh.source == MODERN_HD_SOURCE_READY) {
         *files = fresh;
         modern_hd_drop_unreachable(files);
     }
@@ -1128,7 +1152,7 @@ static bool hd_offer_media(HdDialog* d)
     int screen = d->suggested, size = -1;
     /* After a refusal nothing is asked, so nothing is started either. */
     if (skip_hd_offer && !modern_hd_agreed()) return false;
-    if (!hd_status_wait(false, 3000, files)) return d->blocked = modern_hd_helper_blocked() && modern_hd_agreed() && !skip_hd_offer;
+    if (!hd_status_wait(false, 3000, files, false)) return d->blocked = modern_hd_helper_blocked() && modern_hd_agreed() && !skip_hd_offer;
     if (files->source == MODERN_HD_SOURCE_NONE) return false;
     for (int i = MODERN_HD_PRESETS - 1; i >= 0; i--) {
         if (files->presets[i].wanted && (size < 0 || i == screen)) size = i;
@@ -1139,7 +1163,7 @@ static bool hd_offer_media(HdDialog* d)
     bool ask_movies = !installed || !(hd_presets_offered & 1 << screen);
     bool ask_pictures = !installed || !(hd_presets_offered & PICTURES_OFFERED);
     if (skip_hd_offer || (!ask_movies && !ask_pictures)) return false;
-    if (!hd_status_wait(true, 6000, files) || files->source != MODERN_HD_SOURCE_READY) return false;
+    if (!hd_status_wait(true, 6000, files, false) || files->source != MODERN_HD_SOURCE_READY) return false;
     modern_hd_drop_unreachable(files);
     /* Each is asked about once, even when there is nothing to offer, but not
      * while its list could not be reached. */
@@ -1185,11 +1209,19 @@ static bool prepare_maps(const char* executable, bool manual)
     HdDialog* d = hd_dialog_new(manual);
     if (manual) {
         d->maps_ready = modern_maps_cached_ready() || modern_maps_ready();
+        /* Preserve the caller's cursor even across the preliminary wait,
+         * a fallback to the system cursor, and window close. */
+        bool cursor_visible = SDL_CursorVisible();
         /* The disk first, without a source; the file list may take longer. */
-        hd_status_wait(false, 3000, &d->files);
+        hd_status_wait(false, 3000, &d->files, true);
         d->retry_at = SDL_GetTicks() + 3000;
         hd_refresh(d);
-        return hd_dialog(d, executable);
+        bool proceed = hd_dialog(d, executable);
+        if (cursor_visible != SDL_CursorVisible()) {
+            if (cursor_visible) SDL_ShowCursor();
+            else SDL_HideCursor();
+        }
+        return proceed;
     }
     /* An answer takes a moment and the download runs on, so this comes first. */
     if (d->media_on && hd_offer_media(d)) {
@@ -1199,7 +1231,7 @@ static bool prepare_maps(const char* executable, bool manual)
     if (skip_map_generation || modern_maps_cached_ready() || modern_maps_ready()) return true;
     d = hd_dialog_new(false);
     d->maps_offered = true;
-    hd_status_wait(false, 3000, &d->files);
+    hd_status_wait(false, 3000, &d->files, false);
     d->retry_at = SDL_GetTicks() + 3000;
     return hd_dialog(d, executable);
 }

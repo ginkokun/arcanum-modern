@@ -692,6 +692,13 @@ int settings_get_value(Settings* from, const char* key)
     return 1;
 }
 
+static bool dialogue_transparent;
+const char* settings_get_str_value(Settings* from, const char* key)
+{
+    (void)from;
+    return !strcmp(key, MODERN_TRANSPARENT_DIALOGUE_KEY) && dialogue_transparent ? "1" : NULL;
+}
+
 bool modern_media_enabled(void) { return true; }
 bool modern_options_in_play(void) { return true; }
 int scroll_edge_speed_get(void) { return 100; }
@@ -1089,7 +1096,7 @@ static void credits_show(void)
 }
 
 static const char* const windows[] = {
-    "main", "pause", "single", "single-tutorial", "pick", "options-graphics", "options-files", "options-keep",
+    "main", "pause", "single", "single-tutorial", "pick", "options-graphics", "options-files", "options-files-transparent", "options-keep",
     "options-game", "options-game-2", "options-video", "options-audio", "options-keys", "options-pad",
     "options-pad-2", "load", "load-empty", "save", "save-over", "question", "question-long", "controls", "character",
     "ready-character", "portrait", "portrait-import", "expert", "tutorial", "save-directory", "save-directory-move",
@@ -1118,7 +1125,10 @@ static void draw_window(const char* name)
         options_show(-1, 0);
     else if (IS("options-files"))
         options_show(-1, 1);
-    else if (IS("options-keep")) {
+    else if (IS("options-files-transparent")) {
+        dialogue_transparent = true;
+        options_show(-1, 1);
+    } else if (IS("options-keep")) {
         modern_graphics.deadline = SDL_GetTicks() + 9000;
         options_show(-1, 0);
     } else if (IS("options-game"))
@@ -1253,6 +1263,7 @@ static void reset(void)
     confirming_menu = false;
     background_editor = false;
     key_gamepad = false;
+    dialogue_transparent = false;
     pad_options_page = key_page = save_page = 0;
     memset(&menu_info, 0, sizeof(menu_info));
     menu_info.buttons = menu_buttons;

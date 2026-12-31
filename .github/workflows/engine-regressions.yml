@@ -217,7 +217,9 @@ jobs:
           python3 tests/test_aid_descriptions.py
       - name: Check Modern dialogue pages
         if: ${{ !cancelled() }}
-        run: python3 tests/test_dialogue_pages.py
+        run: |
+          python3 tests/test_dialogue_pages.py
+          python3 tests/test_dialogue_background_preference.py
       - name: Check dialogue answers from the number pad
         if: ${{ !cancelled() }}
         run: python3 tests/test_dialogue_keys.py
@@ -256,6 +258,9 @@ jobs:
       - name: Check that the controller focus lights the brass without drawing over it
         if: ${{ !cancelled() }}
         run: python3 tests/test_focus_glow.py
+      - name: Check the manual HD files cursor and its restoration
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_hd_files_cursor.py
       - name: Check that the menu's table fills every screen
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_scene.py
