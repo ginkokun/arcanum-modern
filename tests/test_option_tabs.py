@@ -1,6 +1,6 @@
-"""The open Options tab is a brighter plaque, and a numeric option keeps its bar off the row's line.
+"""The open Options tab is the lit plaque, and a numeric option has its bar and number between its arrows.
 
-Compiles the production drawing functions against a recorder at both row heights.
+Compiles the production drawing functions against a recorder.
 """
 from pathlib import Path
 import os
@@ -14,7 +14,7 @@ source = (root / 'source/src/ui/modern_ui.c').read_text(encoding='utf-8')
 
 
 def function(name):
-    found = re.findall(r'^static (?:void|float) ' + name + r'\([^;{]*\)\n\{.*?^\}\n', source, re.S | re.M)
+    found = re.findall(r'^static (?:void|float|SDL_FRect) ' + name + r'\([^;{]*\)\n\{.*?^\}\n', source, re.S | re.M)
     assert len(found) == 1, name
     return found[0]
 
@@ -27,48 +27,40 @@ code = r"""
 #include <string.h>
 typedef struct { float x, y, w, h; } SDL_FRect;
 typedef struct { unsigned char r, g, b, a; } SDL_Color;
-typedef enum { BRASS_MENU = 1 } Brass;
 typedef struct { const char *label, *text; int value, maximum; bool enabled, numeric; } ModernOption;
-enum { MENU_BUTTON_FONT = 5 };
-static const SDL_Color GOLD = {210, 178, 105, 255}, MUTED = {163, 145, 111, 255}, TAB_GOLD = {255, 214, 120, 255};
-static int options_tab, brightened, plain, button_count, fill_count;
+enum { MENU_BUTTON_FONT = 5, MENU_ROW = 40, MENU_CONTROL = 34, MENU_LABEL = 448, MENU_VALUE = 448 };
+static const SDL_Color GOLD = {210, 178, 105, 255}, MUTED = {163, 145, 111, 255}, MENU_IVORY = {230, 215, 180, 255}, MENU_ROW_LINE = {104, 78, 48, 90};
+static int options_tab, button_count, grooves;
 static bool key_gamepad, active[4], available[4];
-static SDL_FRect buttons[4], fills[4], value_box;
-static void* main_menu_texture = &brightened;
+static SDL_FRect buttons[4], groove, value_box;
+static float filled, line_y;
 static float text_size(void) { return 20; }
-static void option_row(float x, float y, float w, const char* label, bool enabled) { (void)x; (void)y; (void)w; (void)label; (void)enabled; }
-static void option_button(SDL_FRect r, int action, const char* label, bool open, bool on) { (void)r; (void)action; (void)label; (void)open; (void)on; plain++; }
+static void rule(float x, float y, float w, SDL_Color c) { (void)x; (void)w; (void)c; line_y = y; }
+static SDL_Color menu_control_color(SDL_FRect r, bool selected, bool on) { (void)r; (void)selected; (void)on; return GOLD; }
 static void button(SDL_FRect r, int action, const char* label, int icon, bool selected, bool on)
 { (void)action; (void)label; (void)icon; assert(button_count < 4); active[button_count] = selected; available[button_count] = on; buttons[button_count++] = r; }
-static void brighten_plaque(SDL_FRect r, Brass brass) { (void)r; assert(brass == BRASS_MENU); brightened++; }
 static bool button_label(int font, const char* text, SDL_FRect r, bool center, SDL_Color color)
 { (void)font; (void)center; (void)color; if (*text) value_box = r; return false; }
-static void fill(SDL_FRect r, SDL_Color c) { (void)c; assert(fill_count < 4); fills[fill_count++] = r; }
-""" + ''.join(map(function, ('option_tab', 'option_label_width', 'option_choice', 'option_level'))) + r"""
+static void menu_groove(SDL_FRect r, float start, float length) { assert(!start); groove = r; filled = length; grooves++; }
+""" + ''.join(map(function, ('option_button', 'option_tab', 'option_label_width', 'option_control', 'option_row', 'option_choice', 'option_level'))) + r"""
 int main(void)
 {
-    option_tab((SDL_FRect){0, 0, 150, 44}, 406, "Game", true, true);
-    assert(brightened == 1 && !plain && button_count == 1 && !active[0] && available[0]);
-    option_tab((SDL_FRect){160, 0, 150, 44}, 407, "Video", false, true);
-    assert(brightened == 1 && plain == 1);
-    /* Without the texture the open tab still has to look different. */
-    main_menu_texture = NULL;
-    option_tab((SDL_FRect){0, 0, 150, 44}, 406, "Game", true, true);
-    assert(brightened == 1 && plain == 2);
+    option_tab((SDL_FRect){0, 0, 150, 36}, 406, "Game", true, true);
+    option_tab((SDL_FRect){160, 0, 150, 36}, 407, "Video", false, true);
+    assert(button_count == 2 && active[0] && !active[1] && available[0] && available[1]);
 
-    for (options_tab = 0; options_tab < 2; options_tab++) for (int value = 0; value <= 10; value += 5) {
-        float height = options_tab == 0 ? 32 : 42;
-        button_count = fill_count = 0;
-        option_level(64, 200, 640, "Text Duration", "5 / 10",
+    for (int value = 0; value <= 10; value += 5) {
+        button_count = grooves = 0;
+        option_level(64, 200, 896, "Text Duration", "5 / 10",
             &(ModernOption){.value = value, .maximum = 10, .enabled = true, .numeric = true}, 432, 433);
-        assert(button_count == 2 && fill_count == 2 && available[0] == (value > 0) && available[1] == (value < 10));
-        assert(fabsf(fills[1].w - fills[0].w * value / 10) < .01f);
-        /* The value stands above the bar; both stay between the arrows and inside the row. */
-        assert(value_box.y >= 200 && value_box.y + value_box.h <= fills[0].y + .01f);
-        assert(fills[0].x > buttons[0].x + buttons[0].w && fills[0].x + fills[0].w < buttons[1].x);
-        assert(fills[0].y + fills[0].h <= buttons[0].y + buttons[0].h && fills[0].y + fills[0].h <= 200 + height - 7);
+        assert(button_count == 2 && grooves == 1 && available[0] == (value > 0) && available[1] == (value < 10));
+        assert(fabsf(filled - value / 10.f) < .001f && line_y == 200 + MENU_ROW);
+        /* The bar and the number stand beside each other on the line of the label. */
+        assert(groove.x > buttons[0].x + buttons[0].w && groove.x + groove.w < value_box.x && value_box.x + value_box.w < buttons[1].x);
+        assert(groove.y + groove.h / 2 == 200 + MENU_ROW / 2.f && value_box.y + value_box.h / 2 == 200 + MENU_ROW / 2.f);
+        assert(buttons[0].y > 200 && buttons[0].y + buttons[0].h < line_y);
     }
-    puts("PASS: the open tab is a brighter plaque and value bars stay clear of the row's line");
+    puts("PASS: the open tab is the lit plaque, and value bars and numbers stand between the arrows");
 }
 """
 

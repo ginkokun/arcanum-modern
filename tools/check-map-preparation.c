@@ -102,7 +102,7 @@ int main(int argc,char** argv)
     SDL_SetRenderLogicalPresentation(renderer,(int)canvas_w,(int)canvas_h,SDL_LOGICAL_PRESENTATION_LETTERBOX);
 
 
-    assert(confirmation_texture);
+    assert(menu_board_plain && menu_logo);
     skip_map_generation=false;save_settings();
     text_scale=button_scale=100;update_geometry();
     press(SDL_SCANCODE_RETURN);

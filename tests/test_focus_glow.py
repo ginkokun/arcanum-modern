@@ -36,8 +36,8 @@ enum { SDL_BLENDMODE_NONE, SDL_BLENDMODE_BLEND, SDL_BLENDMODE_ADD, GLOW_SIZE = 4
 typedef struct { SDL_BlendMode blend; } SDL_Texture;
 typedef struct { int unused; } SDL_Renderer;
 static SDL_Renderer* renderer;
-static SDL_Texture glow, menu, atlas, *glow_texture, *main_menu_texture, *hud_atlas;
-typedef enum { BRASS_NONE, BRASS_MENU, BRASS_MAIN_MENU, BRASS_HUD } Brass;
+static SDL_Texture glow, menu, window_plaques, atlas, *glow_texture, *main_menu_texture, *menu_plaques, *hud_atlas;
+typedef enum { BRASS_NONE, BRASS_MENU, BRASS_WINDOW, BRASS_MAIN_MENU, BRASS_HUD } Brass;
 static bool whole_plaque;
 static const SDL_Color GOLD = {210, 178, 105, 255};
 static SDL_BlendMode draw_blend;
@@ -52,14 +52,15 @@ static void texture_frame(SDL_Texture* t, SDL_FRect src, SDL_FRect dst, float sx
 { (void)src; (void)sx; (void)sy; (void)edge; assert(t == glow_texture); spread = dst; glows++; }
 static void plaque(SDL_Texture* t, SDL_FRect r) { assert(t->blend == SDL_BLENDMODE_ADD); lit = r; plaques++; }
 static void menu_plaque_texture(SDL_FRect r, bool whole) { whole_plaque = whole; plaque(main_menu_texture, r); }
+static void menu_window_plaque(SDL_FRect r, bool light) { assert(!light); plaque(menu_plaques ? menu_plaques : main_menu_texture, r); }
 static void hud_button_texture(SDL_FRect r) { plaque(hud_atlas, r); }
 """ + ''.join(map(function, ('redden_wood', 'brighten_plaque', 'focus_glow'))) + r"""
 static void reset(void)
-{ lines = fills = glows = plaques = 0; draw_blend = SDL_BLENDMODE_NONE; menu.blend = atlas.blend = SDL_BLENDMODE_BLEND; }
+{ lines = fills = glows = plaques = 0; draw_blend = SDL_BLENDMODE_NONE; menu.blend = window_plaques.blend = atlas.blend = SDL_BLENDMODE_BLEND; }
 int main(void)
 {
     SDL_FRect r = {100, 50, 180, 36};
-    glow_texture = &glow; main_menu_texture = &menu; hud_atlas = &atlas;
+    glow_texture = &glow; main_menu_texture = &menu; menu_plaques = &window_plaques; hud_atlas = &atlas;
 
     reset(); redden_wood(r, 5);
     assert(fills == 1 && !lines && draw_blend == SDL_BLENDMODE_NONE);
@@ -72,8 +73,11 @@ int main(void)
         /* All of the plaque, or the darker middle shows as a rectangle. */
         assert(lit.x == r.x && lit.y == r.y && lit.w == r.w && lit.h == r.h);
         assert(spread.x < r.x && spread.y < r.y && spread.x + spread.w > r.x + r.w && spread.y + spread.h > r.y + r.h);
-        assert(menu.blend == SDL_BLENDMODE_BLEND && atlas.blend == SDL_BLENDMODE_BLEND);
+        assert(menu.blend == SDL_BLENDMODE_BLEND && window_plaques.blend == SDL_BLENDMODE_BLEND && atlas.blend == SDL_BLENDMODE_BLEND);
     }
+    /* Without its own plaques a window of the menu takes those of the main menu. */
+    menu_plaques = NULL; reset(); focus_glow(r, BRASS_WINDOW);
+    assert(glows == 1 && plaques == 1 && menu.blend == SDL_BLENDMODE_BLEND);
     /* A control without a plaque only gets the light round it. */
     reset(); focus_glow(r, BRASS_NONE); assert(glows == 1 && !plaques && !lines);
     /* Without the texture the focus must still be visible. */

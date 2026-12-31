@@ -591,14 +591,14 @@ static void check_gamepad_ui(void)
     check_pad_frame("gamepad-graphics-1280x800");
     /* Replacement media and local maps are on the second page. */
     check_pad_tap(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
-    assert(options_tab == -1 && graphics_page == 1);
-    assert(pad_focus_nodes[pad_focus_index].action == GRAPHICS_PREVIOUS_PAGE_ACTION);
+    assert(options_tab == -1 && options_page == 1);
+    assert(pad_focus_nodes[pad_focus_index].action == OPTIONS_PREVIOUS_PAGE_ACTION);
     check_pad_focus_action(425);
     check_pad_tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     assert(pad_focus_nodes[pad_focus_index].action == 446);
     check_pad_frame("gamepad-graphics-files-1280x800");
     check_pad_tap(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
-    assert(options_tab == -1 && graphics_page == 0);
+    assert(options_tab == -1 && options_page == 0);
     const int option_tabs[]={406,408,409};
     const char* option_captures[]={"gamepad-options-game-1280x800","gamepad-options-video-1280x800","gamepad-options-sound-1280x800"};
     for(int tab=0;tab<3;tab++) {

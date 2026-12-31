@@ -17,7 +17,7 @@ stat = function('SDL_FRect sheet_rect') + function('void sheet_stat_label')
 start = source.index('static void sheet_tab(')
 sheet = source[start:source.index('\n}', start) + 2]
 source = (root / 'source/src/ui/modern_button_text.inc').read_text()
-layout = source[source.index('typedef struct ButtonTextLayout'):source.index('static bool button_label(')]
+layout = source[source.index('typedef struct ButtonTextLayout'):source.index('static float button_label_scale(')]
 code = r'''
 #include <assert.h>
 #include <stdbool.h>
