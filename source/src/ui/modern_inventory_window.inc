@@ -270,9 +270,10 @@ static void game_owner(const ModernInventory* inv, SDL_FRect r, SDL_FRect toggle
 /* Who the inventory belongs to: a view of them in the world, and their name plate. */
 static void game_identity(const ModernInventory* inv, SDL_FRect r)
 {
-    float lens = fminf(122.5f, r.w * .254f), glass = lens * .86f, line = game_line();
+    /* The glass has its former size. Where its ring is higher than the plate, it takes the wood around. */
+    float lens = fminf(129, r.w * .254f), over = fmaxf(0, lens - r.h) / 2, glass = lens * .86f, line = game_line();
     /* The curls of the frame stand near the glass, and level with those of the case below. */
-    SDL_FRect round = { r.x + 5, r.y + (r.h - lens) / 2, lens, lens };
+    SDL_FRect round = { r.x + 5 - over, r.y + (r.h - lens) / 2, lens, lens };
     game_piece(PIECE_LENS, round);
     SDL_FRect view = { round.x + (lens - glass) / 2, round.y + (lens - glass) / 2, glass, glass };
     /* The lens counts its place from the old sheet: 88 of its units are the glass. */
@@ -282,7 +283,8 @@ static void game_identity(const ModernInventory* inv, SDL_FRect r)
             draw_art_id(tig_art_id_frame_set(tig_art_id_rotation_set(art, 4), 0),
                 (SDL_FRect) { view.x + glass * .18f, view.y + glass * .08f, glass * .64f, glass * .84f }, true);
     }
-    SDL_FRect plate = { round.x + lens + 13, r.y, r.x + r.w - 3 - round.x - lens - 13, r.h };
+    float beside = round.x + lens + 13 - over;
+    SDL_FRect plate = { beside, r.y, r.x + r.w - 3 - beside, r.h };
     game_piece(PIECE_NAME, plate);
     float side = fminf(87, plate.w * .245f);
     SDL_FRect face = { plate.x + 14, r.y + (r.h - side) / 2 - .5f, side, side };
@@ -908,7 +910,7 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
     InventoryPlaces p = { 0 };
     float x = r.x, y = r.y, w = r.w;
     inventory_columns(&p, r, single, 12, 10);
-    if (p.compact) p.rail -= 2, p.rw += 6; /* large figures need a sign beside them */
+    if (p.compact || text_scale > 110) p.rail -= 2, p.rw += 6; /* large figures need a sign beside them */
     const float left = p.left, cw = p.cw, right = p.right, bag = p.bag, rail = p.rail, rw = p.rw;
     const float top = single ? 23 : 18, bottom = single ? 684.5f : 703, rim = GAME_TRAY_RIM - .4f;
     bool loaded = inv->mode == INVEN_UI_MODE_BARTER && inv->target && obj_type_is_critter(obj_field_int32_get(inv->target, OBJ_F_TYPE));
@@ -957,7 +959,7 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
     p.purse = (SDL_FRect) { rail, single ? y + 68 : row, rw, single ? 242 : 239 };
     p.arrange = (SDL_FRect) { rail, y + (single ? 349 : 352), rw, 46 };
     p.totals = (SDL_FRect) { rail, y + 404, rw, 40 };
-    float plate = rw * 100 / 165;
+    float plate = fminf(rw * 100 / 165, 66.7f);
     p.plate = (SDL_FRect) { rail, y + bottom - plate, rw, plate };
     p.plate_step = plate + (single ? 10 : 6.5f);
     /* Narrow cards, and large letters, take the wood over the button as well. */

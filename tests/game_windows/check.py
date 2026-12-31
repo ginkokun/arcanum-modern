@@ -66,7 +66,8 @@ HOOKS = {
         before('        if (proto && side > 12) inventory_item(', "        if (proto && side > 12) probe_face((SDL_FRect) { x, y, side, side }, 'I');\n")),
 }
 # The controller's line names what a button does here instead, and a hint for the mouse is not shown beside it.
-RENAMED = ('Confirm', 'Assign quick slot', 'Shift + click: transfer stack', 'Valider', 'Affecter un raccourci', 'Maj + clic : transférer la pile')
+RENAMED = ('Confirm', 'Assign quick slot', 'Assign quick slot · LB/RB: scroll · LT/RT: filter', 'Shift + click: transfer stack',
+           'Valider', 'Affecter un raccourci', 'Maj + clic : transférer la pile')
 # These names give way to another one of the same figure: the total weight and the speed.
 SHORTER = {'gesamtgewichte', 'sp'}
 
