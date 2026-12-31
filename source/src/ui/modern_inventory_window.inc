@@ -656,11 +656,12 @@ static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action
     SDL_FRect title = { art.x + art.w + 11, art.y, r.x + r.w - pad - art.x - art.w - 11, art.h };
     const char* name = game_text(details->lines[0]);
     float top = art.y + art.h, high = size * (button_text_bounds(2, name).w > title.w ? 1.95f : 1.1f), full = r.w - 2 * pad;
-    /* A name that would be cut beside the picture goes under it. So does one that would be
-     * smaller than the text, if the card keeps room for its arrows. */
+    /* A name that would be cut beside the picture, or smaller than the text, goes under it
+     * if the card keeps room for its arrows. */
     ButtonTextLayout layout;
     float letters = button_label_scale(2, name, title.w, equipped ? high : title.h, &layout) * size;
-    bool under = layout.shortened, deltas_under = false, weapons = false;
+    bool under = false, deltas_under = false, weapons = false;
+    const float arrows = 98;
     int speed = 0, weight = 0;
     if (equipped) {
         weapons = obj_field_int32_get(item, OBJ_F_TYPE) == OBJ_TYPE_WEAPON && obj_field_int32_get(equipped, OBJ_F_TYPE) == OBJ_TYPE_WEAPON;
@@ -668,9 +669,9 @@ static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action
         weight = item_weight(item, pc) - item_weight(equipped, pc);
         deltas_under = !game_deltas_fit(title.w, weapons, speed, weight);
     }
-    if (letters < fonts[0].size) {
+    if (layout.shortened || letters < fonts[0].size) {
         float below = 4 + fonts[0].size * (button_text_bounds(2, name).w > full ? 1.95f : 1.1f) + (deltas_under ? 3 + 2 * line : 0);
-        under = under || r.y + r.h - top - below >= 100;
+        under = r.y + r.h - top - below >= arrows;
     }
     if (equipped) {
         if (!deltas_under) {
@@ -684,7 +685,7 @@ static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action
     if (under) {
         high = size * (button_text_bounds(2, name).w > full ? 1.95f : 1.1f);
         /* Its letters may come down to the size of the text to leave room for the arrows. */
-        float room = r.y + r.h - top - 4 - (deltas_under ? 3 + 2 * line : 0) - 98;
+        float room = r.y + r.h - top - 4 - (deltas_under ? 3 + 2 * line : 0) - arrows;
         high = SDL_clamp(room, high * fonts[0].size / size, high);
         title = (SDL_FRect) { r.x + pad, top + 4, full, high };
         top += 4 + high;
@@ -714,8 +715,9 @@ static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action
     card_draw(content, scroll, &requirements);
     if (maximum) {
         const float w = 34, h = 39, x = r.x + r.w - pad - w + 3;
-        game_arrow((SDL_FRect) { x, content.y, w, h }, action, true, scroll > 0);
-        game_arrow((SDL_FRect) { x, r.y + r.h - 9 - h, w, h }, action + 1, false, scroll < maximum);
+        const float down = r.y + r.h - 9 - h;
+        game_arrow((SDL_FRect) { x, fminf(content.y, down - h), w, h }, action, true, scroll > 0);
+        game_arrow((SDL_FRect) { x, down, w, h }, action + 1, false, scroll < maximum);
     }
     return maximum;
 }
