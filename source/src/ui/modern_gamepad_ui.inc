@@ -1324,15 +1324,15 @@ static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
     }
     glyphs[count] = modern_pad_back(&gamepad);
     labels[count++] = tr("Retour", "Back");
-    float x = r.x;
+    float x = r.x, gap = 24 * game_tips_letters[1]; /* the gaps give way with the hints */
     for (int i = 0; i < count; i++) {
         if (glyphs[i] != SDL_GAMEPAD_BUTTON_INVALID) {
             if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, PAD_TIP, PAD_TIP }, glyphs[i]);
             x += PAD_TIP + 6;
         }
-        x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, game_tips_letters[hints[i] ? 1 : 0], draw) + 24;
+        x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, game_tips_letters[hints[i] ? 1 : 0], draw) + gap;
     }
-    return x - 24 - r.x;
+    return x - gap - r.x;
 }
 
 static float game_tips_height(void)

@@ -59,9 +59,14 @@ def lost(before, after):
             yield f'shortens "{label}": {rect}'
     # The same words in letters no smaller than before, unless they were cut there.
     cut = '\n'.join(shortened)
+    now_short = {text for _, text in after.short}
     heights = [{text: max(r[3] for r, t in window.texts if t == text) for _, text in window.texts} for window in (before, after)]
     for text, height in heights[0].items():
-        if heights[1].get(text, height) < height - .6 and text not in cut and not text.endswith('...'):
+        # A name may give way to the price beside it, which was cut and is whole now.
+        rows = [rect for rect, t in before.texts if t == text]
+        gave_way = any(label not in now_short and min(r[1] + r[3], c[1] + c[3]) > max(r[1], c[1]) and -20 < c[0] - r[0] - r[2] < 200
+                       for r in rows for c, label in before.short)
+        if heights[1].get(text, height) < height - .6 and text not in cut and not text.endswith('...') and not gave_way:
             yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
     known = {text for _, _, text in before.cut}
     for rect, rows, text in after.cut:
