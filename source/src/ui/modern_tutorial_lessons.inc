@@ -51,6 +51,8 @@ static void tutorial_draw_lesson(void)
     static float initial_zoom;
     static bool initial_toggle,portrait_seen,search_seen;
     tutorial_next_rect=tutorial_note=(SDL_FRect){0};
+    float note_height=tutorial_note_height;
+    tutorial_note_height=0;
     if(!tutorial_available || tutorial_starting || !visible())return;
     int64_t pc=player_get_local_pc_obj();
     int64_t guide=tutorial_actor("G_9446D492_810B_D640_A404_25CBFAC90F01");
@@ -411,6 +413,7 @@ static void tutorial_draw_lesson(void)
         if(defeated)quest_state_set(pc,1980,QUEST_STATE_COMPLETED,guide);
         if(defeated)tutorial_save_marker("completed-v1");
         tutorial_skip=false;
+        tutorial_note_height=note_height; /* the next note follows in the next frame */
         return;
     }
     tutorial_skip=false;
@@ -458,13 +461,14 @@ static void tutorial_draw_lesson(void)
     if(tutorial_gamepad || (gamepad.active && gamepad.enabled && gamepad.device))top=tactical_active()?240:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+92;
     /* Journal filters sit below the book. Other panels put their controls
      * at the bottom of the screen, including the map's route button. */
-    float footer=tutorial_gamepad && panel && !journal?128:5;
+    float footer=work_window_shown()?work_lesson_footer(height):tutorial_gamepad && panel && !journal?128:5;
     /* Leave the quick slots and the inventory confirmation button accessible. */
     if(panel==2 && !journal && binding_dock.w>0)
         footer=fmaxf(5,canvas_h-binding_dock.y+(painted?4:8));
     SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:top,width,height};
     tutorial_pad_visible=tutorial_gamepad;
     if(panel==2)tutorial_note=note;
+    tutorial_note_height=height;
     if(tutorial_gamepad)hud_panel(note);
     else {fill(note,(SDL_Color){28,21,15,245});outline(note,GOLD);}
     menu_paragraph(hint,(SDL_FRect){note.x+12,note.y+(height-rows*text_line_height())/2,text_width,rows*text_line_height()},0,GOLD);

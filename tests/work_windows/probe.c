@@ -1,0 +1,472 @@
+/* Draws the spells, skills and schematics with the game's own code and writes down where
+ * everything goes. The screen that remembers is that of tests/menu_windows; here is the
+ * world these windows show. check.py builds and reads it.
+ *
+ * F x y w h kind   P a button, A an arrow, or the name of another piece of the painted window
+ * E x y w h rows text   an explanation that ends in dots, and how many rows of it are hidden
+ * M action way to  where the direction pad leads from a control
+ * N x y w h text   the slip with the whole text of an explanation
+ * Z piece times    a piece that is drawn out more than the eye forgives
+ */
+#include <SDL3/SDL.h>
+static void probe_piece(int piece, SDL_FRect rect);
+static void probe_fitting(int fitting, SDL_FRect rect);
+static void probe_dots(SDL_FRect rect, int rows, const char* text);
+#define PROBE_WORLD
+#define main menu_main
+#include "../menu_windows/probe.c"
+#undef main
+/* The way of the direction pad through the controls is the game's own. */
+#define modern_pad_detect_swap_confirm pad_detect_swap_confirm
+#include "ui/modern_gamepad.c"
+#undef modern_pad_detect_swap_confirm
+
+enum { HERO = 1, WANDS = 100, PARTS = 200, PART_ART = 1000, SIGN_ART = 5000 };
+
+typedef enum { PAD = 1, TURN = 2, BUSY = 4, TIRED = 8, SCROLLED = 16, MESSAGE = 32, SECOND = 64, ALONE = 128 } Traits;
+
+enum { NOWHERE = -1, SLOT = -2 };
+
+/* What is open. known: spells, or schematics of the discipline. more: maintained spells, or
+ * what a schematic lacks. on: the control under the pointer or in the controller's focus. */
+static const struct {
+    const char* name;
+    int panel, known, wands, more, traits, on;
+} opened[] = {
+    { "spells", 1, 7, 0, 0, 0, 1402 },
+    { "spells-crowd", 1, 12, 3, 10, PAD, 1403 },
+    { "spells-wands", 1, 12, 3, 2, SECOND | PAD, 1542 },
+    { "spells-last", 1, 12, 3, 7, SECOND | PAD, 1504 },
+    { "spells-kept", 1, 9, 0, 10, 0, 1509 },
+    { "spells-turn", 1, 10, 0, 1, TURN | PAD, 1500 },
+    { "spells-busy", 1, 10, 0, 4, TURN | BUSY, NOWHERE },
+    { "spells-tired", 1, 10, 0, 0, TIRED | PAD, 840 },
+    { "spells-none", 1, 0, 0, 0, 0, NOWHERE },
+    { "spells-slot", 1, 4, 0, 0, 0, SLOT },
+    { "spells-slot-pad", 1, 12, 0, 4, PAD, SLOT },
+    { "spells-slot-long", 1, 12, 0, 4, PAD | ALONE, SLOT },
+    { "skills", 2, 0, 0, 0, 0, 882 },
+    { "skills-pad", 2, 0, 0, 0, PAD, 880 },
+    { "skills-slot", 2, 0, 0, 0, 0, SLOT },
+    { "schematics", 7, 9, 0, 0, 0, 922 },
+    { "schematics-pad", 7, 9, 0, 1, PAD | SECOND, 541 },
+    { "schematics-found", 7, 9, 0, 1, PAD | SECOND, 923 },
+    { "schematics-kind", 7, 9, 0, 1, SECOND, 924 },
+    { "schematics-scrolled", 7, 9, 0, 2, SCROLLED | ALONE, 935 },
+    { "schematics-message", 7, 1, 0, 0, MESSAGE | PAD, 922 },
+    { "schematics-both", 7, 1, 0, 1, MESSAGE | PAD, 922 },
+    { "schematics-none", 7, 0, 0, 0, PAD, 924 },
+    { "schematics-said", 7, 0, 0, 0, MESSAGE | ALONE | PAD, 923 },
+};
+
+static int scene;
+static bool other_kind; /* the schematics of the kind the scene does not show */
+
+static bool has(Traits trait) { return opened[scene].traits & trait; }
+
+/* Longer than words() can make them. */
+static const char* sentence(int number, int length)
+{
+    static char texts[4][512];
+    static unsigned next;
+    char* text = texts[next++ % 4];
+    int first = SDL_min(length, 110);
+    snprintf(text, 512, "%s", words(number, first));
+    if (length > first) snprintf(text + first, (size_t)(512 - first), " %s.", words(number + 3, length - first - 2));
+    return text;
+}
+
+/* ---- What the windows ask the engine ---------------------------------------- */
+
+float SDL_fabsf(float x) { return x < 0 ? -x : x; }
+bool mainmenu_ui_is_active(void) { return false; }
+MainMenuWindowType mainmenu_ui_window_type_get(void) { return MM_WINDOW_MAINMENU; }
+IntgameMode intgame_mode_get(void) { return INTGAME_MODE_MAIN; }
+int inven_ui_is_created(void) { return 0; }
+int64_t inven_ui_drag_item_obj_get(void) { return 0; }
+bool SDL_HasRectIntersectionFloat(const SDL_FRect* a, const SDL_FRect* b)
+{
+    return a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h;
+}
+int wmap_ui_is_created(void) { return 0; }
+bool charedit_is_created(void) { return false; }
+const char* modern_written_text(void) { return NULL; }
+const struct DialogState* modern_dialog_state(void) { return NULL; }
+int modern_sleep_count(void) { return 0; }
+int modern_fate_count(void) { return 0; }
+
+/* A large screen shows more of the world than the window of 2001 was made for. */
+int hrp_iso_window_width_get(void) { return screen_w; }
+int hrp_iso_window_height_get(void) { return screen_h; }
+
+int64_t combat_input_actor(void) { return HERO; }
+bool combat_input_ready(int64_t critter) { return critter && !has(BUSY); }
+bool combat_turn_based_is_active(void) { return has(TURN); }
+bool combat_realtime_active(void) { return false; }
+bool combat_tactical_enabled(void) { return false; }
+int combat_action_points_get(void) { return 10; }
+bool player_is_local_pc_obj(int64_t object) { return object == HERO; }
+
+/* Names of 6 to 30 letters, as the spells have them in the published languages. */
+char* spell_name(int spell) { return words(400 + spell, 6 + spell * 11 % 25); }
+int spell_icon(int spell) { return spell; }
+bool spell_is_known(int64_t critter, int spell) { return critter == HERO && spell < opened[scene].known; }
+bool modern_spell_resources(int64_t critter, int spell, int* fatigue)
+{
+    (void)critter;
+    *fatigue = 5 + 5 * (spell % 9);
+    return !has(TIRED) || spell % 3 == 0;
+}
+
+int modern_maintained_spells(int64_t critter, int* ids, int* spells, int capacity)
+{
+    int count = SDL_min(opened[scene].more, capacity);
+    (void)critter;
+    for (int i = 0; i < count; i++) {
+        ids[i] = 50 + i;
+        spells[i] = 3 * i;
+    }
+    return count;
+}
+
+int item_list_get(int64_t owner, int64_t** items)
+{
+    static int64_t wands[8];
+    for (int i = 0; i < opened[scene].wands; i++) wands[i] = WANDS + i;
+    *items = wands;
+    return owner == HERO ? opened[scene].wands : 0;
+}
+
+void item_list_free(int64_t* items) { (void)items; }
+bool item_parent(int64_t item, int64_t* owner)
+{
+    *owner = HERO;
+    return item != 0;
+}
+
+bool item_is_identified(int64_t item) { return item != 0; }
+int item_magic_tech_complexity(int64_t item) { return item ? 50 : 0; }
+int item_inventory_location_get(int64_t item) { return item ? 0 : -1; }
+int mt_item_spell(int64_t item, int slot) { return slot ? 10000 : (int)(item % 40); }
+bool magictech_is_tech(int spell) { return spell < 0; }
+bool sub_45A030(int spell) { return spell < 0; }
+
+void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
+{
+    (void)pc;
+    snprintf(text, size, "%s", words(300 + (int)object, object == HERO ? 11 : 9 + (int)(object * 5 % 21)));
+}
+
+void object_examine(int64_t object, int64_t pc, char* text) { object_examine_display(object, pc, text, 1000); }
+
+int sub_579F50(int skill) { return skill == 3 ? -1 : 278 + skill; }
+
+Hotkey* modern_hotkey_get(int index)
+{
+    static Hotkey slots[10];
+    if (index < 0 || index > 9 || index % 3) return NULL;
+    slots[index] = (Hotkey) { .slot = index, .type = index % 2 ? HOTKEY_SKILL : HOTKEY_SPELL, .data = 1 + index / 3, .count = -1, .art_id = PART_ART };
+    /* The longest name: that of a thing and of the spell it holds. */
+    if (!index && opened[scene].panel == 1 && has(ALONE)) {
+        slots[index].type = HOTKEY_ITEM_SPELL;
+        slots[index].data = 9;
+        slots[index].item_obj.obj = WANDS + 9;
+    }
+    return &slots[index];
+}
+
+bool modern_schematic_state(ModernSchematic* state)
+{
+    int count = opened[scene].known;
+    if (opened[scene].panel != 7) return false;
+    *state = (ModernSchematic) { .tech = 4, .count = count, .page = has(SECOND) ? count - 1 : 0, .id = count ? 7 : -1, .art = 90,
+        .view = has(SECOND) != other_kind, .readiness = opened[scene].more, .name = words(500, 28), .description = has(MESSAGE) ? sentence(510, 90) : story };
+    if (!count) return true;
+    state->component1 = PARTS + 4;
+    state->component2 = has(ALONE) ? 0 : PARTS + 8;
+    state->requirements = (ModernRequirements) { has(ALONE) ? 1 : 2, { { 0, 3, 1 }, { 1, 2, 4 } } };
+    if (has(SCROLLED)) snprintf(state->firearms, sizeof(state->firearms), "%s: 12", words(501, 20));
+    return true;
+}
+
+/* Two reasons, then the help of the wheels and what the two kinds of schematics are. */
+const char* modern_schematic_text(int number) { return sentence(520 + number, number < 3 ? 46 : number == 3 ? 125 : 190); }
+
+/* Every picture of the game that is asked for exists, without its pixels. */
+static tig_art_id_t art_made(tig_art_id_t id, int w, int h)
+{
+    for (int i = 0; i < art_count; i++)
+        if (arts[i].id == id) return id;
+    art_store(id, picture("/menu-art", w, h), w, h, false, 0);
+    return id;
+}
+
+int obj_field_int32_get(int64_t object, int field)
+{
+    return field == OBJ_F_ITEM_INV_AID ? (int)art_made(PART_ART + (tig_art_id_t)object, 32, 64) : field == OBJ_F_ITEM_SPELL_MANA_STORE ? 20 : 0;
+}
+
+int tig_art_interface_id_create(unsigned int number, unsigned int frame, unsigned char a3, unsigned int a4, tig_art_id_t* id)
+{
+    (void)frame;
+    (void)a3;
+    (void)a4;
+    *id = art_made(SIGN_ART + number, 64, 64);
+    return TIG_OK;
+}
+
+int tig_art_type(tig_art_id_t id) { return id >= SIGN_ART ? TIG_ART_TYPE_INTERFACE : TIG_ART_TYPE_ITEM; }
+unsigned int tig_art_num_get(tig_art_id_t id) { return id >= SIGN_ART ? id - SIGN_ART : id; }
+
+/* ---- What check.py hooks into the drawing code ------------------------------ */
+
+/* Wood, paper and brass have a drawing, which blurs when it is drawn out. A shade, a thin
+ * line, plain wool and black lacquer have none. */
+static void probe_stretch(const char* sheet, int number, const GamePiece* p, SDL_FRect rect)
+{
+    const float size[2] = { rect.w * GAME_PIECE_SCALE, rect.h * GAME_PIECE_SCALE }, own[2] = { p->w, p->h };
+    for (int i = 0; i < 2; i++) {
+        float ends = p->ends[i] + p->ends[i + 2], times = p->ends[0] || p->ends[1] ? (size[i] - ends) / (own[i] - ends) : size[i] / own[i];
+        if (times > 1.5f) printf("Z\t%s %d\t%.2f\n", sheet, number, times);
+    }
+}
+
+static void probe_piece(int piece, SDL_FRect rect)
+{
+    static const char* const names[PIECE_COUNT] = { [PIECE_TRAY] = "TRAY", [PIECE_WELL] = "WELL", [PIECE_STRIP] = "STRIP", [PIECE_SLOT] = "SLOT",
+        [PIECE_BUTTON] = "P", [PIECE_BUTTON_ON] = "P", [PIECE_UP] = "A", [PIECE_DOWN] = "A" };
+    probe_line('F', rect);
+    printf("%s\n", names[piece] ? names[piece] : "-");
+    if (piece != PIECE_HALO && piece != PIECE_SEAM && piece != PIECE_TRAY && piece != PIECE_WELL) probe_stretch("game-pieces", piece, &game_pieces[piece], rect);
+}
+
+static void probe_fitting(int fitting, SDL_FRect rect)
+{
+    static const char* const names[FITTING_COUNT] = { [FITTING_PAPER] = "PAPER", [FITTING_TITLE] = "TITLE", [FITTING_SIGN] = "SIGN",
+        [FITTING_SKILL] = "SKILL", [FITTING_SLATE] = "SLATE", [FITTING_PREVIOUS] = "TURN", [FITTING_NEXT] = "TURN",
+        [FITTING_FIELD] = "FIELD", [FITTING_PLATE] = "P", [FITTING_KEY] = "P" };
+    probe_line('F', rect);
+    printf("%s\n", names[fitting] ? names[fitting] : "-");
+    probe_stretch("game-fittings", fitting, &game_fittings[fitting], rect);
+}
+
+static void probe_dots(SDL_FRect rect, int rows, const char* text)
+{
+    probe_line('E', rect);
+    printf("%d\t", rows);
+    probe_words(text);
+}
+
+/* ---- The windows ------------------------------------------------------------ */
+
+/* Everything of a frame that belongs to the open window, in the game's order. */
+static void window_draw(void)
+{
+    printf("R\n");
+    button_count = 0;
+    button_overflow_hint[0] = work_slip_text[0] = '\0';
+    /* The inventory was open a moment ago, with small letters in its tips and a thing under the pointer. */
+    inventory_hover_rect = (SDL_FRect) { 0, 0, canvas_w, canvas_h };
+    game_tips_letters[0] = game_tips_letters[1] = .7f;
+    drawing_play_panel = true;
+    draw_play_panels();
+    draw_binding_bar();
+    drawing_play_panel = false;
+    draw_quickslot_hint();
+    pad_draw();
+    if (game_fittings_sheet) assert(inventory_hover_rect.w == 0 && (!has(PAD) || game_tips_letters[0] == 1));
+}
+
+static void steps_write(void)
+{
+    static const char* const ways[] = { "left", "right", "up", "down" };
+    static const int across[] = { -1, 1, 0, 0 }, along[] = { 0, 0, -1, 1 };
+    pad_collect_focus();
+    for (int i = 0; i < pad_focus_count; i++) {
+        for (int way = 0; way < 4; way++) {
+            pad_focus_index = i;
+            pad_move_focus(across[way], along[way]);
+            assert(pad_focus_index >= 0 && pad_focus_index < pad_focus_count);
+            printf("M\t%d\t%s\t%d\n", pad_focus_nodes[i].action, ways[way], pad_focus_nodes[pad_focus_index].action);
+        }
+    }
+}
+
+/* The slip with the whole text of an explanation has room beside the part it explains, and
+ * hides neither that nor what one looks at to combine: the drawing, its description, the
+ * skills and the parts. */
+static void slip_check(void)
+{
+    if (!*work_slip_text) return;
+    SchematicPlaces p = schematic_places();
+    SDL_FRect slip = work_slip_place();
+    const SDL_FRect seen[] = { work_slip_part, p.slate, p.paper, p.need, p.part[0], p.part[1], p.combine };
+    int rows = text_paragraph(1, 1, work_slip_text, (SDL_FRect) { 0, 0, slip.w - 36, 0 }, 0, GAME_TEXT, false);
+    assert(slip.y >= 8 && slip.y + slip.h <= canvas_h - 8 && rows * text_line_height() + 24 <= slip.h + .01f);
+    /* An explanation of what the two kinds are belongs to a choice before that. */
+    for (int i = 0; i < (opened[scene].on == 922 ? (int)SDL_arraysize(seen) : 1); i++) assert(!SDL_HasRectIntersectionFloat(&slip, &seen[i]));
+    probe_line('N', slip);
+    probe_words(work_slip_text);
+}
+
+/* The name of a quick slot has the letters the player chose: on the wood, or on a slip that
+ * does not touch the case. */
+static void slot_check(void)
+{
+    char name[4096];
+    ButtonTextLayout layout;
+    if (opened[scene].on != SLOT || !game_fittings_sheet) return;
+    quickslot_hint(0, name, sizeof(name), !gamepad.active);
+    assert(*name);
+    if (work_slot_wood.w > 0 && button_label_scale(1, name, work_slot_wood.w, work_slot_wood.h, &layout) == 1 && !layout.shortened) return;
+    SDL_FRect slip = work_slot_slip(name, binding_slots[0]);
+    assert(slip.y >= work_slot_case.y + work_slot_case.h + 2 && slip.y + slip.h <= canvas_h - 2);
+    assert(slip.x >= 8 && slip.x + slip.w <= canvas_w - 8);
+}
+
+static void window_show(void)
+{
+    static int controller;
+    int on = opened[scene].on;
+    SDL_FRect place = { 0 };
+    reset();
+    memset(&gamepad, 0, sizeof(gamepad));
+    selector = opened[scene].panel < 7 ? opened[scene].panel : 0;
+    tactical_spell_page = has(SECOND);
+    /* The character sheet may have left its own scrolled. */
+    description_scroll = has(SCROLLED) ? 2 : opened[scene].known ? 0 : 3;
+    pad_focus_count = 0;
+    pad_focus_index = -1;
+    message_text[0] = '\0';
+    if (has(MESSAGE)) {
+        SDL_strlcpy(message_text, sentence(530, has(ALONE) ? 200 : 60), sizeof(message_text));
+        message_time = SDL_GetTicks();
+    }
+    if (has(PAD)) {
+        gamepad.active = gamepad.enabled = true;
+        gamepad.device = (SDL_Gamepad*)&controller;
+    }
+    window_draw();
+    assert(native_panel() == (opened[scene].panel < 7 ? 5 : 7));
+    for (int i = 0; i < button_count; i++)
+        if (buttons[i].action == on) place = buttons[i].rect;
+    if (on == SLOT) place = binding_slots[0];
+    /* A slot is no stop of the direction pad: the controller's pointer reaches it. */
+    pad_cursor_mode = on == SLOT && has(PAD);
+    if (on != NOWHERE) {
+        assert(place.w > 0);
+        mouse_x = place.x + place.w / 2;
+        mouse_y = place.y + place.h / 2;
+        for (int i = 0; i < pad_focus_count; i++)
+            if (pad_focus_nodes[i].action == on) pad_focus_index = i;
+        window_draw();
+        /* A press on a kind shows its schematic at once, and no slip over it. Its words are
+         * there again when the pointer comes back. */
+        if (!strcmp(opened[scene].name, "schematics-kind")) {
+            const bool cut = *work_slip_text;
+            other_kind = true;
+            window_draw();
+            assert(!!*work_slip_text == cut);
+            other_kind = false;
+            window_draw();
+            assert(!*work_slip_text);
+            mouse_x = mouse_y = -100;
+            window_draw();
+            mouse_x = place.x + place.w / 2;
+            mouse_y = place.y + place.h / 2;
+            window_draw();
+            assert(!!*work_slip_text == cut);
+        }
+    }
+    slip_check();
+    slot_check();
+    for (int i = 0; i < button_count; i++) probe_control(buttons[i].rect, buttons[i].enabled, "", buttons[i].action);
+    steps_write();
+    pad_cursor_mode = false;
+}
+
+/* The world shows behind the schematics only where they cover the window of 2001. */
+static void backdrop_check(void)
+{
+    int wide = screen_w;
+    scene = SDL_arraysize(opened) - 1;
+    screen_w = 800;
+    assert(!work_window_over_world());
+    screen_w = 1920;
+    assert(work_window_over_world());
+    screen_w = 800;
+    scene = 0;
+    selector = 1;
+    assert(work_window_over_world());
+    screen_w = wide;
+}
+
+/* No button lies under the note of a lesson, whose place tutorial_draw_lesson() takes from here. */
+static void lesson_clear(const SDL_FRect* controls, int count)
+{
+    const float below = canvas_h - work_lesson_footer(tutorial_note_height), above = below - tutorial_note_height;
+    assert(below <= canvas_h - 5 && above >= 8);
+    for (int i = 0; i < count; i++) assert(controls[i].y + controls[i].h <= above || controls[i].y >= below);
+}
+
+/* The case makes room for that note. The schematics are so high that a longer one lies over
+ * the row of their buttons instead. */
+static void lesson_check(void)
+{
+    const float middle = (canvas_h - 760) / 2;
+    assert(work_box(868, 760).y == middle);
+    for (int rows = 1; rows <= 3; rows++) {
+        tutorial_note_height = fmaxf(60, rows * text_line_height() + 16);
+        SDL_FRect box = work_box(868, 760);
+        assert(box.y >= 6 && box.y <= middle && (box.y == 6 || box.y + box.h < canvas_h - 5 - tutorial_note_height));
+        assert(text_scale > 100 || box.y > 8);
+        assert(skill_places().box.y >= 8 && skill_places().box.y <= (canvas_h - 610) / 2);
+        scene = 0;
+        selector = 1;
+        SpellPlaces spells = spell_places();
+        lesson_clear((SDL_FRect[]) { spells.kept, spells.previous, spells.next, spells.cancel }, 4);
+        SkillPlaces skills = skill_places();
+        lesson_clear((SDL_FRect[]) { skills.tray, skills.cancel }, 2);
+        scene = SDL_arraysize(opened) - 1;
+        SchematicPlaces p = schematic_places();
+        assert(p.box.y >= 6 && p.box.y + p.box.h <= canvas_h);
+        lesson_clear((SDL_FRect[]) { p.view[0], p.view[1], p.up, p.down, p.previous, p.next, p.combine, p.close, p.help }, 9);
+    }
+    tutorial_note_height = 0;
+}
+
+int main(int argc, char** argv)
+{
+    size_t size;
+    enabled = in_game = hud = true;
+    book_font_data = SDL_LoadFile("modern-ui/Book.ttf", &size);
+    assert(book_font_data);
+    glow_texture = picture("", GLOW_SIZE, GLOW_SIZE);
+    hud_atlas = picture("", 1536, 1024);
+    hud_atlas_width = 1536;
+    hud_atlas_height = 1024;
+    play_panel_texture = picture("", 1536, 1024);
+    pad_marks = picture("", 2016, 384);
+    control_icons_texture = picture("/menu-signs", 1774, 887);
+    skill_icons_texture = picture("/menu-skills", 1254, 1254);
+    art_made(PART_ART, 64, 64); /* what lies in the quick slots */
+    game_windows_load();
+    work_windows_load();
+    for (int i = 0; i < KB_COUNT; i++) key_binding[i] = key_defaults[i];
+    for (int i = 1; i < argc; i++) {
+        if (sscanf(argv[i], "%dx%d:%d:%d", &screen_w, &screen_h, &text_scale, &button_scale) != 4) return 2;
+        update_geometry();
+        assert(fabsf(canvas_h - 900) < 1);
+        for (scene = 0; scene < SDL_arraysize(opened); scene++) {
+            printf("W\t%s\t%s\t%.2f\t%.2f\n", opened[scene].name, argv[i], canvas_w, canvas_h);
+            window_show();
+            assert(!clip_on && zoom_x == 1 && zoom_y == 1);
+        }
+        backdrop_check();
+        lesson_check();
+    }
+    work_windows_release();
+    game_windows_release();
+    assert(!game_fittings_sheet && !game_sheet && !drawing_game_window);
+    return 0;
+}

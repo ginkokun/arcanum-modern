@@ -364,6 +364,7 @@ static const char* inventory_filter_name(int filter)
 }
 
 #include "modern_inventory_window.inc"
+#include "modern_work_windows.inc"
 
 /* The number of a pile lies on the lower edge of its cells, where the line of the
  * controller's focus runs. It is drawn once more over that line. */
@@ -1983,6 +1984,7 @@ static void draw_dialogue(void)
 static void draw_selector(void)
 {
     if(selector==1){draw_tactical_spells();return;}
+    if(game_fittings_sheet){draw_skill_window();return;}
     float w=fminf(1080,canvas_w-60),x=(canvas_w-w)/2,y=(canvas_h-700)/2;
     frame((SDL_FRect){x,y,w,700});
     binding_dock=(SDL_FRect){x+30,y+625,w-330,48};
@@ -2017,6 +2019,7 @@ static void draw_sleep(void)
 static void draw_schematic(void)
 {
     ModernSchematic scheme;if(!modern_schematic_state(&scheme))return;
+    if(game_fittings_sheet){draw_schematic_window(&scheme);return;}
     panel_backdrop();float w=fminf(1360,canvas_w-40),x=(canvas_w-w)/2,y=(canvas_h-800)/2;
     frame((SDL_FRect){x,y,w,800});
     centered(3,character_text(133),canvas_w/2,y+24,GOLD);
