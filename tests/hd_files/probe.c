@@ -259,7 +259,8 @@ static void probe_expect(const char* text)
         ok = (SDL_strstr(row.help, tr("Forte demande, réessayez plus tard", "High demand, try again later")) != NULL) == (*value == '1');
     } else if (SDL_strcmp(name, "busy_error") == 0) {
         ok = (SDL_strstr(hd_failure(MODERN_HD_OVERLOADED), tr("Forte demande, réessayez plus tard", "High demand, try again later")) != NULL
-              && !modern_hd_helper_blocked()) == (*value == '1');
+                 && !modern_hd_helper_blocked())
+            == (*value == '1');
     } else if (SDL_strcmp(name, "source") == 0) {
         static const char* const sources[] = { "none", "offline", "busy", "cached", "ready" };
         ok = (int)d->files.source == probe_name(value, sources, SDL_arraysize(sources));

@@ -42,7 +42,7 @@ foreach(name IN ITEMS
     dependency_source_packages dialog_camera dialog_mouse_release dialog_shutdown display_config
     ffmpeg_download floating_health follow_camera follow_input follower_commands follower_lifetime
     follower_limit follower_pickup follower_references follower_roster footstep_range
-    free_camera hd_media_manifest hd_movie_list hd_texture_signing hd_trial hotkey_assignment house_catalog hover_details hud_messages hud_transitions
+    free_camera hd_catalogue_signing hd_media_manifest hd_movie_list hd_texture_signing hd_trial hotkey_assignment house_catalog hover_details hud_messages hud_transitions
     interaction_path inventory_filters inventory_middle_sort inventory_search_input
     inventory_transfer_all keyboard_capture language_pack_export line_clipping linux_package
     localization_baseline lock_states macos_package maintained_spells manual_companion
@@ -164,6 +164,7 @@ native_test(engine tests/test_movie_replacement.c "${ENGINE_DIR}/check-movie-rep
 python_test(engine tests/test_movie_gamepad.py "${ENGINE_DIR}/check-movie")
 python_test(engine tests/test_movie_worker_runtime.py --audit "${ENGINE_DIR}"
     --worker "${ENGINE_DIR}/check-movie-worker" --movies "${ENGINE_DIR}/check-movie-replacement")
+native_test(engine tests/test_hd_slide.c "${ENGINE_DIR}/check-hd-slide")
 native_test(engine tests/test_ui_images.c "${ENGINE_DIR}/check-ui-images")
 native_test(engine tests/test_save_directory.c "${ENGINE_DIR}/check-save-directory")
 native_test(engine check-name-input "${ENGINE_DIR}/check-name-input")

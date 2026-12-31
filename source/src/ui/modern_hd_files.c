@@ -170,8 +170,10 @@ ModernHdPreset modern_hd_pictures(const ModernHdFiles* files)
     /* A complete healthy component does not make an overloaded unlisted one ready.
      * Keep a healthy downloadable component available, however. */
     if (busy) {
-        if (!obtainable) sum.source = MODERN_HD_SOURCE_BUSY;
-        else sum.needed = obtainable_bytes; /* Do not reserve space for unavailable work. */
+        if (!obtainable)
+            sum.source = MODERN_HD_SOURCE_BUSY;
+        else
+            sum.needed = obtainable_bytes; /* Do not reserve space for unavailable work. */
     }
     return sum;
 }

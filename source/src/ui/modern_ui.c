@@ -1,9 +1,9 @@
-#include "ui/modern_hd_slide.h"
+#include "game/area.h"
 #include "game/map.h"
-#include "game/modern_weapons.h"
 #include "game/modern_companions.h"
 #include "game/modern_progression.h"
-#include "game/area.h"
+#include "game/modern_weapons.h"
+#include "ui/modern_hd_slide.h"
 #include "ui/modern_map_generator.h"
 /* Arcanum Renaissance: native-resolution presentation, independent of world pixels.
  * Original artwork is read from the user's DAT files; gameplay remains upstream.
@@ -575,10 +575,10 @@ static bool make_font(NativeFont* font, unsigned char* data, float size)
             if (stbtt_InitFont(&face, data, 0)) {
                 int advance, bearing;
                 stbtt_GetCodepointHMetrics(&face, 0x65e5, &advance, &bearing);
-                float em = advance * stbtt_ScaleForPixelHeight(&face, size*next.density);
-                next.glyphs[JP_GLYPH] = (stbtt_packedchar){
-                    .x1 = 1, .y1 = 1, .yoff = -.88f*em, .xoff2 = em,
-                    .yoff2 = .12f*em, .xadvance = em };
+                float em = advance * stbtt_ScaleForPixelHeight(&face, size * next.density);
+                next.glyphs[JP_GLYPH] = (stbtt_packedchar) {
+                    .x1 = 1, .y1 = 1, .yoff = -.88f * em, .xoff2 = em, .yoff2 = .12f * em, .xadvance = em
+                };
             }
             *font = next;
         }
@@ -606,13 +606,13 @@ static void japanese_draw(int c, float pen, float baseline, float height, SDL_Co
     const stbtt_bakedchar* g = japanese_glyph(renderer, book_font_data, c, pixels);
     if (!g) {
         if (c != 0x3000 && fonts[0].texture)
-            text_draw_scaled(0, "?", pen, baseline-height, color, height/fonts[0].size);
+            text_draw_scaled(0, "?", pen, baseline - height, color, height / fonts[0].size);
         return;
     }
-    float ratio = height/pixels;
-    SDL_FRect src = { g->x0, g->y0, g->x1-g->x0, g->y1-g->y0 };
+    float ratio = height / pixels;
+    SDL_FRect src = { g->x0, g->y0, g->x1 - g->x0, g->y1 - g->y0 };
     if (src.w == 0 || src.h == 0) return;
-    SDL_FRect dst = { pen+g->xoff*ratio, baseline+g->yoff*ratio, src.w*ratio, src.h*ratio };
+    SDL_FRect dst = { pen + g->xoff * ratio, baseline + g->yoff * ratio, src.w * ratio, src.h * ratio };
     SDL_SetTextureColorMod(japanese.texture, color.r, color.g, color.b);
     SDL_SetTextureAlphaMod(japanese.texture, color.a);
     SDL_RenderTexture(renderer, japanese.texture, &src, &dst);
@@ -636,7 +636,7 @@ static void text_draw_scaled(int font_id, const char* text, float x, float y, SD
         if (c >= PAD_MARK_FIRST && c < PAD_MARK_FIRST + PAD_MARK_COUNT)
             pad_mark_draw(c - PAD_MARK_FIRST, dst, color);
         else if (japanese_character(c))
-            japanese_draw(c, pen, y+scale*font->size, scale*font->size, color);
+            japanese_draw(c, pen, y + scale * font->size, scale * font->size, color);
         else SDL_RenderTexture(renderer, font->texture, &src, &dst);
         pen += scale * g->xadvance / font->density;
     }
@@ -1302,13 +1302,13 @@ static void wrap_text(const char* input, int style, bool is_entry)
         if(!*p) break;
         const char *start=p,*scan=p,*last_space=NULL,*end=p;
         float width=0;
-        int previous=0;
+        int previous = 0;
         int f=(first && chapter<4)?0:1;
         while(*scan && *scan!='\n' && *scan!='\r') {
             const char* prev=scan;
             int c=codepoint(&scan);
-            if(japanese_break(previous,c)) last_space=prev;
-            previous=c;
+            if (japanese_break(previous, c)) last_space = prev;
+            previous = c;
             float advance=fonts[f].glyphs[glyph_index(c)].xadvance/fonts[f].density;
             if(width+advance>text_width || scan-start>=500) {
                 end=last_space?last_space:prev;
@@ -2137,9 +2137,10 @@ static void main_menu_label(SDL_FRect rect,const char* label,SDL_Color color,boo
                 y+(font->size+g->yoff/font->density)*scale+(pass?0:1.5f),
                 (g->xoff2-g->xoff)/font->density*scale,(g->yoff2-g->yoff)/font->density*scale};
             if (japanese_character(c))
-                japanese_draw(c, pen, y+font->size*scale+(pass?0:1.5f), font->size*scale,
-                    pass ? color : (SDL_Color){12,7,3,220});
-            else SDL_RenderTexture(renderer,font->texture,&src,&dst);
+                japanese_draw(c, pen, y + font->size * scale + (pass ? 0 : 1.5f), font->size * scale,
+                    pass ? color : (SDL_Color) { 12, 7, 3, 220 });
+            else
+                SDL_RenderTexture(renderer, font->texture, &src, &dst);
             pen+=g->xadvance/font->density*scale;
         }
     }
@@ -2359,13 +2360,13 @@ static int text_paragraph(int font,float line_height,const char* text,SDL_FRect 
         while(*text==' ' || *text=='\t' || *text=='\r') text++;
         if(!*text) break;
         const char *start=text,*scan=text,*space=NULL;
-        int previous=0;
+        int previous = 0;
         float width=0;char line[1024];
         // A CRLF is one line ending, not a glyph to measure or draw.
         while (*scan && *scan != '\n' && !(*scan == '\r' && scan[1] == '\n')) {
             const char* before=scan;int c=codepoint(&scan);
-            if(japanese_break(previous,c)) space=before;
-            previous=c;
+            if (japanese_break(previous, c)) space = before;
+            previous = c;
             float next=fonts[font].glyphs[glyph_index(c)].xadvance/fonts[font].density;
             if((width+next>rect.w || scan-start>1000) && before>start) {scan=space && space>start ? space : before;break;}
             if(*before==' ') space=before;
@@ -4117,10 +4118,10 @@ static void draw_maintained_spells(void)
     if(!integrated) {
         hud_panel(maintained_rect);
         // Keep both baselines inside the frame as the text size grows.
-        float label_y=y+32-fonts[0].size;
-        text_compact(tactical_text(TC_MAINTAINED),x+14,label_y,150,false,GOLD);
+        float label_y = y + 32 - fonts[0].size;
+        text_compact(tactical_text(TC_MAINTAINED), x + 14, label_y, 150, false, GOLD);
         char count[40];snprintf(count,sizeof(count),"%d / %d",maintained_count,capacity);
-        text_draw(0,count,x+14,label_y+24,MUTED);
+        text_draw(0, count, x + 14, label_y + 24, MUTED);
     }
     bool ready=combat_input_ready(actor) && intgame_mode_get()!=INTGAME_MODE_DIALOG;
     int hovered=-1;SDL_FRect hover={0};
