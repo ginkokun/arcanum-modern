@@ -99,9 +99,9 @@ int main(void) {
         hud_hidden=false;
         check(true);draw_gameplay_hud();
         assert(bars==1 && overlays==4 && previews==3*turn);
-        /* The bars stay behind an open inventory only while the world does, and not in combat. */
+        /* Only the world is seen behind an open inventory. */
         panel=2;bars=0;draw_gameplay_hud();assert(!bars);
-        over_world=true;draw_gameplay_hud();assert(bars==!turn && previews==3*turn);
+        over_world=true;draw_gameplay_hud();assert(!bars && previews==3*turn);
         panel=0;over_world=false;
     }
     tactical=false;
