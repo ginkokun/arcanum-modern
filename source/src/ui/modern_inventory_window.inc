@@ -102,10 +102,15 @@ static void game_load(int64_t actor, float x, float y, float width, float pitch,
     char value[80], label[256];
     snprintf(value, sizeof(value), "%d / %d", weight, capacity);
     const char* name = game_text(modern_inventory_text(9));
-    /* "Weight" when there is no room for "Total weight", and the figures alone before a cut word. */
+    /* "Weight" when there is no room for "Total weight". Large letters may make it smaller, but
+     * no smaller than letters of 100 %; before a cut word the figures stand alone. */
     float room = width - ceilf(button_text_bounds(0, value).w) - 9;
     if (button_text_bounds(0, name).w > room) name = game_text(modern_intgame_text(4));
-    if (button_text_bounds(0, name).w > room) name = "";
+    if (button_text_bounds(0, name).w * fminf(1, 100.0f / text_scale) > room) {
+        name = "";
+        if (inside((SDL_FRect) { x, y - line / 2, width, line }, mouse_x, mouse_y))
+            SDL_strlcpy(button_overflow_hint, game_text(modern_inventory_text(9)), sizeof(button_overflow_hint));
+    }
     inventory_value((SDL_FRect) { x, y - line / 2, width, line }, name, value, heavy ? GAME_BAD : GAME_TEXT);
     float ratio = capacity > 0 ? (float)weight / capacity : weight > 0 ? 1 : 0;
     game_gauge((SDL_FRect) { x, y + (pitch - 3.4f) / 2 - .5f, width, 3.4f }, ratio, heavy ? UI_RED : (SDL_Color) { 216, 180, 104, 255 });
