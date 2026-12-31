@@ -100,16 +100,15 @@ static bool safe = true, panel, dialog, menu, improved = true;
 static struct {
     unsigned deadline;
 } modern_graphics;
-static int refreshed;
+static int art_refreshed, portraits_refreshed;
 static bool modern_visual_improvements_enabled(void) { return improved; }
 static bool modern_visual_improvements_set(bool on)
 {
     improved = on;
     return true;
 }
-static void refresh_media_art(void) { ++refreshed; }
-static void refresh_media_portraits(void) { ++refreshed; }
-static void world_map_clear(void) { ++refreshed; }
+static void refresh_media_art(void) { ++art_refreshed; }
+static void refresh_media_portraits(void) { ++portraits_refreshed; }
 #define SDL_Log(...) ((void)0)
 static bool modern_graphics_safe(void) { return safe; }
 static bool graphics_key_context(void) { return !panel && !dialog && !menu; }
@@ -133,6 +132,8 @@ int main(int argc, char** argv)
         options_tab = strcmp(flow, "menu-wrong-tab") == 0 ? 0 : -1;
         menu_media_action(MM_WINDOW_OPTIONS, VISUAL_MASTER_ACTION);
         assert(settings.enabled == 1 && settings.saves == 0);
+        int accepted = safe && options_tab < 0;
+        assert(art_refreshed == accepted && portraits_refreshed == accepted);
     } else if (strncmp(flow, "audio", 5) == 0) {
         bool before = hd;
         options_tab = strcmp(flow, "audio-wrong-tab") == 0 ? -1 : 1;
@@ -145,6 +146,7 @@ int main(int argc, char** argv)
             menu_dispatch(MM_WINDOW_OPTIONS, 449);
             assert(hd == before && settings.enabled == 1 && settings.saves == 2);
         }
+        assert(art_refreshed == 0 && portraits_refreshed == 0);
     } else if (strncmp(flow, "key", 3) == 0) {
         panel = strcmp(flow, "key-panel") == 0;
         dialog = strcmp(flow, "key-dialog") == 0;
@@ -161,7 +163,7 @@ int main(int argc, char** argv)
         assert(handle_graphics_key_event(&event) == accepted);
         key_tick();
         assert(!graphics_key);
-        assert(refreshed == (accepted ? 3 : 0));
+        assert(art_refreshed == accepted && portraits_refreshed == accepted);
     } else {
         assert(strcmp(flow, "save") == 0);
         save_settings();
