@@ -1255,7 +1255,7 @@ static float pad_inventory_tips(float right,float y,bool draw)
 /* Controller tips on the wood under the window's fields. Y is named for what it does
  * to the thing in focus. The other names are those of the former strip. */
 static SDL_FRect game_tips;
-static float game_tips_letters = 1; /* the share of their size that enlarged letters keep */
+static float game_tips_letters[2] = { 1, 1 }; /* the share of their size that enlarged letters keep: names, hints */
 enum { PAD_TIP = 28 }; /* the height of a sign */
 
 /* Cuts "Assign quick slot · LB/RB: scroll" at its dots. */
@@ -1274,7 +1274,7 @@ static int pad_tip_parts(char* text, const char** parts, int room)
 }
 
 /* One tip. The signs of buttons in it are as tall as the one before it, and on the same line. */
-static float pad_tip(const char* text, SDL_FRect r, bool draw)
+static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
 {
     float x = r.x;
     while (*text) {
@@ -1289,7 +1289,7 @@ static float pad_tip(const char* text, SDL_FRect r, bool draw)
             char part[512];
             size_t length = sign ? (size_t)(sign - text) : strlen(text);
             SDL_strlcpy(part, text, SDL_min(length + 1, sizeof(part)));
-            width = ceilf(button_text_bounds(0, part).w * game_tips_letters) + 2;
+            width = ceilf(button_text_bounds(0, part).w * letters) + 2;
             if (draw) button_label(0, part, (SDL_FRect) { x, r.y, width, r.h }, false, GAME_TEXT);
             text += length;
         }
@@ -1302,6 +1302,7 @@ static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
 {
     SDL_GamepadButton glyphs[8];
     const char *labels[8], *parts[4];
+    bool hints[8] = { false };
     char former[1024];
     int count = 0;
     bool plain = item_menu_valid() || intgame_mode_get() == INTGAME_MODE_QUANTITY;
@@ -1318,6 +1319,7 @@ static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
     labels[count++] = item && inv->mode < INVEN_UI_MODE_NPC_IDENTIFY ? tr("Prendre", "Pick up") : tr("Valider", "Confirm");
     for (int i = theirs ? 1 : 0; i < part_count; i++) {
         glyphs[count] = i ? SDL_GAMEPAD_BUTTON_INVALID : SDL_GAMEPAD_BUTTON_WEST;
+        hints[count] = true;
         labels[count++] = parts[i];
     }
     glyphs[count] = modern_pad_back(&gamepad);
@@ -1328,7 +1330,7 @@ static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
             if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, PAD_TIP, PAD_TIP }, glyphs[i]);
             x += PAD_TIP + 6;
         }
-        x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, draw) + 24;
+        x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, game_tips_letters[hints[i] ? 1 : 0], draw) + 24;
     }
     return x - 24 - r.x;
 }
@@ -1352,7 +1354,7 @@ static bool game_tips_fit(const ModernInventory* inv, float width, float height)
 static SDL_FRect game_tips_place(const ModernInventory* inv, SDL_FRect wood, SDL_FRect beside, const char* message)
 {
     game_tips = (SDL_FRect) { 0 };
-    game_tips_letters = 1;
+    game_tips_letters[0] = game_tips_letters[1] = 1;
     if (!gamepad.active || !gamepad.enabled || !gamepad.device) return wood;
     float height = game_tips_height(), width = pad_game_tips(inv, game_tips, false);
     float lines = message ? menu_paragraph(message, (SDL_FRect) { 0, 0, beside.w, 0 }, 0, GOLD) * text_line_height() : 0;
@@ -1363,11 +1365,11 @@ static SDL_FRect game_tips_place(const ModernInventory* inv, SDL_FRect wood, SDL
     }
     /* The party's portraits leave room for the former tips there. */
     if (inv->mode == INVEN_UI_MODE_INVENTORY && inventory_party.count) return wood;
-    if (width > canvas_w - 24 && text_scale > 100) {
-        /* Wider than the screen: enlarged letters give way, but not below 100 %. */
-        game_tips_letters = 0;
-        float signs = pad_game_tips(inv, game_tips, false);
-        game_tips_letters = SDL_clamp((canvas_w - 24 - signs) / (width - signs), 100.f / text_scale, 1);
+    /* Wider than the screen: enlarged letters give way, but not below 100 %, and the hints first. */
+    for (int i = 1; i >= 0 && width > canvas_w - 24 && text_scale > 100; i--) {
+        game_tips_letters[i] = 0;
+        float others = pad_game_tips(inv, game_tips, false);
+        game_tips_letters[i] = width > others ? SDL_clamp((canvas_w - 24 - others) / (width - others), 100.f / text_scale, 1) : 1;
         width = pad_game_tips(inv, game_tips, false);
     }
     game_tips = (SDL_FRect) { fmaxf(12, (canvas_w - width) / 2), fmaxf(4, (inventory_rect.y - height) / 2), width, height };

@@ -656,10 +656,10 @@ static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action
     SDL_FRect title = { art.x + art.w + 11, art.y, r.x + r.w - pad - art.x - art.w - 11, art.h };
     const char* name = game_text(details->lines[0]);
     float top = art.y + art.h, high = size * (button_text_bounds(2, name).w > title.w ? 1.95f : 1.1f), full = r.w - 2 * pad;
-    /* A name with a word too long to stand beside the picture goes under it. */
+    /* A name that would be cut beside the picture, or smaller than the text, goes under it. */
     ButtonTextLayout layout;
-    button_label_scale(2, name, title.w, equipped ? high : title.h, &layout);
-    bool under = layout.shortened, deltas_under = false, weapons = false;
+    float letters = button_label_scale(2, name, title.w, equipped ? high : title.h, &layout) * size;
+    bool under = layout.shortened || letters < fonts[0].size, deltas_under = false, weapons = false;
     int speed = 0, weight = 0;
     if (equipped) {
         weapons = obj_field_int32_get(item, OBJ_F_TYPE) == OBJ_TYPE_WEAPON && obj_field_int32_get(equipped, OBJ_F_TYPE) == OBJ_TYPE_WEAPON;
