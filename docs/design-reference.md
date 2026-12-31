@@ -81,7 +81,7 @@ Use the installed game’s MES strings where available. Convert text for display
 
 ## Menu windows
 
-Every window of the menu is a board on the same table: the pause, the options, saves, the character screens, questions, the credits and the dialogs that the Renaissance adds. The windows of the game itself, such as the inventory or the Log Book, keep their own frame. modern_menu_windows.inc draws the shared parts. A new window of the menu uses them and adds no frame, color or button of its own. The character sheet can open the portrait windows during the game. Then they keep the places of their controls but use the frame and the buttons of the game.
+Every window of the menu is a board on the same table: the pause, the options, saves, the character screens, questions, the credits and the dialogs that the Renaissance adds. The windows of the game itself have a look of their own, described below. modern_menu_windows.inc draws the shared parts. A new window of the menu uses them and adds no frame, color or button of its own. The character sheet can open the portrait windows during the game. Then they keep the places of their controls but use the frame and the buttons of the game.
 
 ### Boards
 
@@ -120,6 +120,53 @@ When letters of more than 100% do not fit, they give way down to 100% before any
 ### Missing pictures
 
 A missing picture must never leave a window empty. Without a board the same places lie in a plain frame, and without the logo the name is written.
+
+## Game windows
+
+The windows that open over the world are one case of dark walnut with everything let into it. The inventory, the trade and the containers have this look; the Log Book, the bottom bar and the character sheet still have their former frames. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
+
+A window that changes its look must cost the player nothing. Every control stays, in the same order and place, no smaller and with no smaller letters than before. What the new look has no drawing for keeps its place in it.
+
+### Materials
+
+Wood, brass and steel are old and have no gloss. Light comes from the upper left, and every part throws its own shade to the lower right. Edges that hands touch are worn. Items keep their own pictures and only get a shade.
+
+| Part | Use |
+| --- | --- |
+| Case | The window. Its steel corners measure 37 units and nothing stands on them. |
+| Tray | A field of cells or a list, on dark wool, with a brass rim of 4 units outside the field. |
+| Well | Who the window shows: name, load, money and speed. A picture is a cell of the well and shares its rim. |
+| Steel plate and cards | What is known about an item. One tall card when there is nothing to compare. |
+| Counter | Figures that change, such as money and ammunition, with their signs on the wood beside them. |
+| Strip | The search and the filters. An even red marks the chosen filter and ends at the brass. |
+| Button | Every command with a word. Red marks what is switched on. |
+| Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
+| Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
+| Marks | Small brass castings on an item: a barred disc for what cannot be used, a triangle for a penalty, a red tag for what the merchant cannot afford. Their shapes differ, not only their colors. |
+
+Places for things that are not worn show a cast shape of what belongs there.
+
+### Letters
+
+| Color | Meaning |
+| --- | --- |
+| Ivory 240, 230, 204 | Figures and names. |
+| Bronze 183, 162, 121 | What a figure means. |
+| Yellow 255, 217, 104 | Whom or what the window shows. |
+| Gold 230, 196, 118 | Money and speed. |
+| Green 155, 212, 138 and red 255, 154, 124 | Better and worse than what is worn, and a reason why an item does not suit. |
+
+### Tips and messages
+
+Controller tips stand in the middle of the free wood, half way from the fields to the quick slots, and every sign of a button in them has the same height. A message appears to the left of the quick slots and does not move them. When enlarged letters or a long message do not leave room, the message takes the free wood and the tips stand above the window. In a trade the tips name Y as Buy or Sell, depending on whose item has the focus.
+
+### The world behind
+
+The world and the bars stay in view behind the window and do not answer to the pointer. In tactical combat, and where the window of 2001 would show beside the case, the plain backdrop is drawn instead.
+
+### Missing pictures
+
+Without game-board.png or game-pieces.png the window has its former look. tests/game_windows draws both looks at several sizes of screen and letters and compares them. It fails when the painted window lacks a control or has a smaller one, cuts a text that could be read before, leaves its case, or cannot be clicked where it is seen.
 
 ## Control states
 
@@ -216,8 +263,12 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-plaques.png | 348 × 336 | The dark and the lit plaque, and both mirrored. |
 | menu-divider.png | 222 × 32 | The ornament under a title. |
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
+| game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
+| game-pieces.png | 2048 × 2112 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
+
+tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
 ### Slicing and rotation
 

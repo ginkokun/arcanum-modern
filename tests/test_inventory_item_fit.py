@@ -123,6 +123,8 @@ static void ellipse(float x,float y,float a,float b,SDL_Color c){(void)x;(void)y
 static bool SDL_RenderGeometry(void* r,void* t,const SDL_Vertex* v,int n,const int* i,int m)
 {(void)r;(void)t;(void)v;(void)m;if(i){assert(n==4);quads++;}else{assert(n==3);triangles++;}return true;}
 static void hud_panel(SDL_FRect r){panel=r;panels_drawn++;}
+enum {PIECE_MARK_NO=1,PIECE_MARK_LOW};static bool drawing_game_window;static int cast_piece;
+static void game_piece(int piece,SDL_FRect r){assert(drawing_game_window && r.w==r.h && r.w>=14);cast_piece=piece;}
 /* Ten pixels a character; records which rows were drawn, by color. */
 static int reason_rows,body_rows,overflow;
 static int menu_paragraph(const char* s,SDL_FRect r,int offset,SDL_Color c)
@@ -234,6 +236,11 @@ int main(void)
     int checks=art_checks;for(int i=0;i<60;i++)draw_item_fit(MAIL,HERO,(SDL_FRect){0,0,80,80});
     assert(discs==180 && quads==60 && art_checks==checks);
     draw_item_fit(MAIL,VIRGIL,(SDL_FRect){0,0,80,80});assert(quads==60);
+    /* A painted window has the same two marks, cast. */
+    drawing_game_window=true;draw_item_fit(MAIL,HERO,(SDL_FRect){0,0,80,80});assert(cast_piece==PIECE_MARK_NO);
+    draw_item_fit(BOW,HERO,(SDL_FRect){0,0,40,120});assert(cast_piece==PIECE_MARK_LOW);
+    cast_piece=0;draw_item_fit(MAIL,VIRGIL,(SDL_FRect){0,0,80,80});assert(!cast_piece && quads==60 && triangles==2);
+    drawing_game_window=false;
     stats[HERO][STAT_STRENGTH]=15;ticks+=250;triangles=0;draw_item_fit(BOW,HERO,(SDL_FRect){0,0,40,120});assert(!triangles);reset();
 
     /* The reason comes first and every row can be reached, even in a short card. */

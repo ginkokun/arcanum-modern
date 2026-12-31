@@ -99,6 +99,12 @@ static void tactical_portrait(int64_t o,SDL_FRect r){assert(o && r.w>0);}
 static void draw_item_mark(int m,float x,float y,float s){assert(m==FIT_UNUSABLE && x && y && s);strcat(drawn,"!");}
 static bool control_symbol(SDL_FRect r,const char* s,bool a,bool h){(void)r;(void)a;(void)h;strcat(drawn,s);return true;}
 static bool button_label(int font,const char* t,SDL_FRect r,bool c,SDL_Color k){(void)font;(void)c;(void)k;assert(r.w>0);strcat(drawn,t);strcat(drawn,"|");return false;}
+/* The look of the painted inventory: the same rows, on its own pieces. */
+enum {PIECE_SEAM=1,PIECE_SMALL_FACE,PIECE_SMALL_ON};
+static const SDL_Color GAME_CHOSEN={4,4,4,255};
+static bool drawing_game_window;
+static int lit;
+static void game_piece(int piece,SDL_FRect r){assert(r.w>0 && r.h>0);if(piece==PIECE_SMALL_ON)lit++;}
 ''' + menu + r'''
 static void clear(void)
 {
@@ -238,6 +244,12 @@ int main(void)
     gamepad.active=false;assert(!item_menu_valid());item_menu_tick();assert(!item_menu.item && !item_menu_open_pad(SWORD,true));
     clear();gamepad.active=true;inv_mode=INVEN_UI_MODE_LOOT;assert(!item_menu_open_pad(SWORD,true));clear();gamepad.active=true;held=1;assert(!item_menu_open_pad(SWORD,true));
     clear();gamepad.active=true;assert(!item_menu_open_pad(0,true));owner=9;assert(!item_menu_open_pad(SWORD,true));
+    /* On the walnut case it has the same words and rows, and one lit row. */
+    clear();heavy=3;open_at(700,300);char plain[sizeof(drawn)];snprintf(plain,sizeof(plain),"%s",draw());
+    ItemMenuLayout before=item_menu_layout();
+    drawing_game_window=true;lit=0;assert(!strcmp(draw(),plain) && lit==1);
+    ItemMenuLayout after=item_menu_layout();assert(!memcmp(&before.box,&after.box,sizeof(before.box)) && before.row_count==after.row_count);
+    drawing_game_window=false;
     puts("PASS: item menu contents, first option, place on screen, pages, clicks, closing, controller and unchanged right clicks");
 }
 '''

@@ -124,11 +124,13 @@ static void item_fit_text(int64_t item,const ItemFit* fit,char* text,size_t capa
 }
 
 /* A triangle warns of a penalty, a barred disc means unusable: the shapes
- * differ, not only the colors. */
+ * differ, not only the colors. In a painted window they are cast in brass. */
 static void draw_item_mark(ItemFitMark mark,float x,float y,float size)
 {
     float cx=x+size/2,cy=y+size/2,r=size/2;
-    if(mark==FIT_PENALTY) {
+    if(drawing_game_window) {
+        if(mark)game_piece(mark==FIT_PENALTY?PIECE_MARK_LOW:PIECE_MARK_NO,(SDL_FRect){x,y,size,size});
+    } else if(mark==FIT_PENALTY) {
         const SDL_Color dark={24,14,6,255},amber={240,172,44,255};
         for(int layer=0;layer<2;layer++) {
             float inset=layer?size*.12f:0;

@@ -48,7 +48,10 @@ static void modern_followers_sync(bool native) { (void)native; }
 static void party_tick(void) {}
 static void panels_tick(void) {}
 static void item_menu_tick(void) {}
-static int native_panel(void) { return 0; }
+static int panel;
+static bool over_world;
+static int native_panel(void) { return panel; }
+static bool game_window_over_world(void) { return over_world; }
 static void logbook_ui_close(void) { journal=false; }
 static void modern_intgame_hud_hide(bool hide) { classic_hidden=hide; }
 static void activate(int action) { (void)action; }
@@ -96,6 +99,10 @@ int main(void) {
         hud_hidden=false;
         check(true);draw_gameplay_hud();
         assert(bars==1 && overlays==4 && previews==3*turn);
+        /* The bars stay behind an open inventory only while the world does, and not in combat. */
+        panel=2;bars=0;draw_gameplay_hud();assert(!bars);
+        over_world=true;draw_gameplay_hud();assert(bars==!turn && previews==3*turn);
+        panel=0;over_world=false;
     }
     tactical=false;
     /* New game, then the scripted conversation several frames later. */

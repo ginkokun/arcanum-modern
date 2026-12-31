@@ -1,0 +1,232 @@
+/* One look for the windows of the game itself: a case of dark walnut with everything
+ * let into it. tools/game-windows makes the pictures: the case, and one sheet with
+ * the pieces that lie on it, each with its own shade. docs/design-reference.md has the
+ * reasons for the numbers. drawing_game_window is set only while one of these windows
+ * is drawn; without the pictures it stays unset and the window keeps its former look. */
+#include "modern_game_pieces.inc"
+
+static SDL_Texture *game_board, *game_sheet;
+static bool drawing_game_window;
+
+static SDL_Texture* menu_picture_load(const char* path);
+static SDL_FRect menu_pixels(float left, float top, float right, float bottom);
+
+static const SDL_Color GAME_TEXT = { 240, 230, 204, 255 }; /* figures and names */
+static const SDL_Color GAME_QUIET = { 183, 162, 121, 255 }; /* what a figure means */
+static const SDL_Color GAME_GOLD = { 230, 196, 118, 255 }; /* money, speed */
+static const SDL_Color GAME_NAME = { 255, 217, 104, 255 }; /* whom or what the window shows */
+static const SDL_Color GAME_CHOSEN = { 255, 243, 214, 255 }; /* on red */
+static const SDL_Color GAME_GOOD = { 155, 212, 138, 255 };
+static const SDL_Color GAME_BAD = { 255, 154, 124, 255 };
+static const float GAME_BOARD_SCALE = 1.2f; /* pixels of the picture in one unit */
+static const float GAME_PIECE_SCALE = 1.5f;
+
+static void game_windows_release(void)
+{
+    SDL_DestroyTexture(game_board);
+    SDL_DestroyTexture(game_sheet);
+    game_board = game_sheet = NULL;
+    drawing_game_window = false;
+}
+
+/* Both pictures or none. The sheet must be the one the table was written for. */
+static void game_windows_load(void)
+{
+    float width = 0, height = 0;
+    game_board = menu_picture_load("modern-ui/game-board.png");
+    game_sheet = menu_picture_load("modern-ui/game-pieces.png");
+    if (game_sheet) SDL_GetTextureSize(game_sheet, &width, &height);
+    if (!game_board || width != GAME_PIECES_WIDTH || height != GAME_PIECES_HEIGHT) game_windows_release();
+}
+
+/* One direction of a piece: where its first end, its middle and its last end are in
+ * the picture, and the four lines between them on the screen. The ends keep their
+ * shape. The middle may be drawn out, or pressed together by a half; when even that is
+ * too long, only the middle part of it is used. */
+typedef struct GameSpan {
+    float from[3], size[3], line[4];
+} GameSpan;
+
+static GameSpan game_span(float at, float size, float first, float last, float edge, float scale, float to, float length)
+{
+    float fit = first + last > 0 ? fminf(1, length * scale / (first + last)) : 1;
+    float middle = size - first - last, room = fmaxf(0, length - (first + last) * fit / scale);
+    float used = fminf(middle, 2 * room * scale);
+    GameSpan span = { 0 };
+    span.from[0] = at - edge;
+    span.size[0] = first + edge;
+    span.from[1] = at + first + (middle - used) / 2;
+    span.size[1] = used;
+    span.from[2] = at + size - last;
+    span.size[2] = last + edge;
+    span.line[0] = to - edge / scale;
+    span.line[1] = to + first * fit / scale;
+    span.line[2] = to + length - last * fit / scale;
+    span.line[3] = to + length + edge / scale;
+    return span;
+}
+
+static void game_slices(SDL_Texture* texture, SDL_FRect src, const short ends[4], float edge, float scale, SDL_FRect rect)
+{
+    GameSpan h = game_span(src.x, src.w, ends[0], ends[2], edge, scale, rect.x, rect.w);
+    GameSpan v = game_span(src.y, src.h, ends[1], ends[3], edge, scale, rect.y, rect.h);
+    for (int y = 0; y < 3; y++) {
+        for (int x = 0; x < 3; x++) {
+            if (h.line[x + 1] - h.line[x] < .01f || v.line[y + 1] - v.line[y] < .01f) continue;
+            SDL_FRect part = { h.from[x], v.from[y], h.size[x], v.size[y] };
+            SDL_FRect dst = menu_pixels(h.line[x], v.line[y], h.line[x + 1], v.line[y + 1]);
+            SDL_RenderTexture(renderer, texture, &part, &dst);
+        }
+    }
+}
+
+/* Lays one piece on the wood. rect is the piece itself; its shade falls outside.
+ * A piece without ends is one drawing and is scaled as a whole. */
+static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)
+{
+    const GamePiece* p = &game_pieces[piece];
+    SDL_FRect src = { p->x, p->y, p->w, p->h };
+    if (!game_sheet || rect.w <= 0 || rect.h <= 0) return;
+    SDL_SetTextureColorMod(game_sheet, tint.r, tint.g, tint.b);
+    SDL_SetTextureAlphaMod(game_sheet, tint.a);
+    if (p->ends[0] || p->ends[1]) game_slices(game_sheet, src, p->ends, p->edge, GAME_PIECE_SCALE, rect);
+    else {
+        float x = p->edge * rect.w / p->w, y = p->edge * rect.h / p->h;
+        src = (SDL_FRect) { src.x - p->edge, src.y - p->edge, src.w + 2 * p->edge, src.h + 2 * p->edge };
+        SDL_FRect dst = menu_pixels(rect.x - x, rect.y - y, rect.x + rect.w + x, rect.y + rect.h + y);
+        SDL_RenderTexture(renderer, game_sheet, &src, &dst);
+    }
+    SDL_SetTextureColorMod(game_sheet, 255, 255, 255);
+    SDL_SetTextureAlphaMod(game_sheet, 255);
+}
+
+static void game_piece(int piece, SDL_FRect rect)
+{
+    game_piece_tinted(piece, rect, (SDL_Color) { 255, 255, 255, 255 });
+}
+
+/* Adds the piece once more: light falls on it. */
+static void game_piece_light(int piece, SDL_FRect rect, Uint8 strength)
+{
+    SDL_BlendMode blend;
+    SDL_GetTextureBlendMode(game_sheet, &blend);
+    SDL_SetTextureBlendMode(game_sheet, SDL_BLENDMODE_ADD);
+    game_piece_tinted(piece, rect, (SDL_Color) { 255, 255, 255, strength });
+    SDL_SetTextureBlendMode(game_sheet, blend);
+}
+
+/* The case. Its shade falls to the lower right, away from the lamp. */
+static void game_case(SDL_FRect rect)
+{
+    const short corners[4] = { 44, 44, 44, 44 };
+    float width, height;
+    SDL_GetTextureSize(game_board, &width, &height);
+    game_piece(PIECE_HALO, (SDL_FRect) { rect.x - 24, rect.y - 24, rect.w + 72, rect.h + 74 });
+    game_slices(game_board, (SDL_FRect) { 0, 0, width, height }, corners, 0, GAME_BOARD_SCALE, rect);
+}
+
+/* A small case for a menu or a hint. */
+static void game_box(SDL_FRect rect)
+{
+    game_piece(PIECE_HALO, (SDL_FRect) { rect.x - 18, rect.y - 18, rect.w + 42, rect.h + 43 });
+    /* The steel corners would cover the letters of a short hint. */
+    game_piece(rect.h < 60 ? PIECE_PLATE : PIECE_SMALL_BOARD, rect);
+}
+
+static void game_button_surface(SDL_FRect rect, bool chosen, bool available, bool hover, bool pressed)
+{
+    Uint8 shade = !available ? 110 : pressed ? 170 : 255;
+    game_piece_tinted(chosen ? PIECE_BUTTON_ON : PIECE_BUTTON, rect, (SDL_Color) { shade, shade, shade, 255 });
+    if (hover && !chosen) game_piece_tinted(PIECE_BUTTON_ON, rect, (SDL_Color) { shade, shade, shade, 105 });
+}
+
+static SDL_Color game_control_color(bool chosen, bool hover, bool available)
+{
+    if (!available) return (SDL_Color) { 138, 120, 90, 255 };
+    return chosen ? (SDL_Color) { 255, 210, 180, 255 } : hover ? GAME_CHOSEN : GAME_TEXT;
+}
+
+/* A fill that changes from its upper to its lower edge, or from left to right. */
+static void game_gradient(SDL_FRect r, SDL_Color from, SDL_Color to, bool sideways)
+{
+    SDL_FColor a = { from.r / 255.f, from.g / 255.f, from.b / 255.f, from.a / 255.f };
+    SDL_FColor b = { to.r / 255.f, to.g / 255.f, to.b / 255.f, to.a / 255.f };
+    SDL_Vertex v[4] = { { { r.x, r.y }, a, { 0, 0 } }, { { r.x + r.w, r.y }, sideways ? b : a, { 0, 0 } },
+        { { r.x + r.w, r.y + r.h }, b, { 0, 0 } }, { { r.x, r.y + r.h }, sideways ? a : b, { 0, 0 } } };
+    const int indices[6] = { 0, 1, 2, 0, 2, 3 };
+    SDL_RenderGeometry(renderer, NULL, v, 4, indices, 6);
+}
+
+/* Red light on the chosen row, darker towards its ends. */
+static void game_row_light(SDL_FRect r)
+{
+    r = menu_pixels(r.x, r.y, r.x + r.w, r.y + r.h);
+    SDL_FRect half = { r.x, r.y, r.w, r.h / 2 }, end = { r.x, r.y, r.w / 10, r.h };
+    game_gradient(half, (SDL_Color) { 150, 26, 14, 158 }, (SDL_Color) { 112, 16, 9, 143 }, false);
+    half.y += half.h;
+    game_gradient(half, (SDL_Color) { 112, 16, 9, 143 }, (SDL_Color) { 70, 8, 5, 153 }, false);
+    game_gradient(end, (SDL_Color) { 0, 0, 0, 128 }, (SDL_Color) { 0, 0, 0, 0 }, true);
+    end.x = r.x + r.w - end.w;
+    game_gradient(end, (SDL_Color) { 0, 0, 0, 0 }, (SDL_Color) { 0, 0, 0, 128 }, true);
+}
+
+/* Lamplight on the cells of the item under the pointer. */
+static void game_cell_light(SDL_FRect r)
+{
+    r = menu_pixels(r.x + 1, r.y + 1, r.x + r.w, r.y + r.h);
+    game_gradient(r, (SDL_Color) { 196, 128, 44, 122 }, (SDL_Color) { 120, 70, 20, 82 }, false);
+    outline(r, (SDL_Color) { 222, 176, 96, 190 });
+}
+
+/* A value beside its largest: the empty part stays visible. */
+static void game_gauge(SDL_FRect r, float ratio, SDL_Color color)
+{
+    r = menu_pixels(r.x, r.y, r.x + r.w, r.y + r.h);
+    fill(r, (SDL_Color) { 84, 64, 31, 255 });
+    fill((SDL_FRect) { r.x, r.y, r.w, r.h * .3f }, (SDL_Color) { 0, 0, 0, 102 });
+    if (ratio <= 0) return;
+    r.w *= SDL_min(ratio, 1);
+    fill(r, color);
+    fill((SDL_FRect) { r.x, r.y, r.w, r.h * .3f }, (SDL_Color) { 255, 240, 210, 80 });
+}
+
+/* The next or previous row. The painted arrow is never drawn out of shape. */
+static void game_arrow(SDL_FRect rect, int action, bool up, bool available)
+{
+    bool hover = available && inside(rect, mouse_x, mouse_y);
+    const GamePiece* p = &game_pieces[PIECE_UP];
+    float scale = fminf(rect.w / p->w, rect.h / p->h);
+    SDL_FRect face = { rect.x + (rect.w - p->w * scale) / 2, rect.y + (rect.h - p->h * scale) / 2, p->w * scale, p->h * scale };
+    Uint8 shade = !available ? 120 : hover && pressed_action == action ? 170 : 255;
+    game_piece_tinted(up ? PIECE_UP : PIECE_DOWN, face, (SDL_Color) { shade, shade, shade, 255 });
+    if (hover && !pad_focus_shown()) game_piece_light(up ? PIECE_UP : PIECE_DOWN, face, 90);
+    if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { rect, action, available };
+}
+
+/* Two arrows and a thumb between them, in a column. */
+static void game_scrollbar(SDL_FRect r, int up, int down, int first, int last)
+{
+    const float arrow = 46, thumb = 50;
+    SDL_FRect groove = { r.x + r.w / 2 - 5, r.y + arrow + 6, 10, r.h - 2 * arrow - 12 };
+    game_arrow((SDL_FRect) { r.x, r.y, r.w, arrow }, up, true, first > 0);
+    game_arrow((SDL_FRect) { r.x, r.y + r.h - arrow, r.w, arrow }, down, false, first < last);
+    if (groove.h < thumb + 10) return;
+    game_piece(PIECE_GROOVE, groove);
+    if (last > 0) game_piece(PIECE_THUMB, (SDL_FRect) { r.x + r.w / 2 - 8.3f, groove.y + 4 + (groove.h - thumb - 8) * SDL_clamp(first, 0, last) / last, 16.6f, thumb });
+}
+
+/* Lines of small letters stand closer in these windows than on a page of the book. */
+static float game_line(void)
+{
+    return ceilf(fonts[0].size * 1.04f);
+}
+
+/* The world stays in view behind the window, unless the window of 2001, which the
+ * engine still paints there, would look out from under the case. It is 800 units wide
+ * and reaches from 259 above the middle of the screen to 141 below it. */
+static bool game_window_over_world(void)
+{
+    if (!game_sheet || native_panel() != 2 || mainmenu_ui_is_active()) return false;
+    float scale = canvas_w / hrp_iso_window_width_get();
+    return 400 * scale < fminf(1550, canvas_w - 28) / 2 - 4 && 259 * scale < 834 / 2 - 28 - 4;
+}

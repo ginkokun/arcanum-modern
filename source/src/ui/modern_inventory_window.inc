@@ -1,0 +1,792 @@
+/* The inventory, trade and container windows on their walnut case. Included by
+ * modern_panels.inc. Only the look and the places are here: what a control does is
+ * the same with and without the pictures. */
+enum { GAME_TRAY_RIM = 4, /* the brass around a field of cells */
+    GAME_WOOD = 64, /* the free wood under the inventory */
+    GAME_BESIDE = 68 }; /* and beside the quick slots, for two lines of a message */
+
+static void inventory_stat_icon(int number, SDL_FRect rect);
+static void inventory_value(SDL_FRect row, const char* label, const char* value, SDL_Color color);
+static void draw_requirements(const ModernRequirements* req, SDL_FRect rect);
+
+/* A thing lies on the wool: a tight shade under it and a softer one beside it, both to
+ * the lower right. lift is how far the hand has raised it. */
+static ArtDrawResult game_item(tig_art_id_t id, SDL_FRect rect, float lift)
+{
+    static const float away[] = { 5.4f, 4.2f, 3, 1.8f };
+    static const Uint8 alpha[] = { 26, 38, 64, 120 };
+    ArtTexture* art = art_get(id);
+    if (art && art->texture) {
+        SDL_SetTextureColorMod(art->texture, 0, 0, 0);
+        for (int i = 0; i < SDL_arraysize(away); i++) {
+            float step = away[i] * (1 + 2 * lift);
+            SDL_SetTextureAlphaMod(art->texture, (Uint8)(alpha[i] * (1 - .35f * lift)));
+            draw_art_id(id, (SDL_FRect) { rect.x + step, rect.y + step * 1.107f, rect.w, rect.h }, true);
+        }
+        SDL_SetTextureColorMod(art->texture, 255, 255, 255);
+        SDL_SetTextureAlphaMod(art->texture, 255);
+    }
+    return draw_art_id(id, rect, true);
+}
+
+static ArtDrawResult inventory_item(tig_art_id_t id, SDL_FRect rect)
+{
+    return drawing_game_window ? game_item(id, rect, 0) : draw_art_id(id, rect, true);
+}
+
+static void inventory_item_light(SDL_FRect r)
+{
+    if (drawing_game_window) game_cell_light(r);
+    else fill(r, (SDL_Color) { 150, 98, 30, 105 });
+}
+
+/* A field of cells: lines of chalk on the wool, one pixel wide at every size. */
+static void inventory_cells(SDL_FRect r, int rows)
+{
+    float cell = r.w / 10;
+    if (!drawing_game_window) {
+        fill(r, (SDL_Color) { 3, 4, 5, 255 });
+        outline(r, MUTED);
+        for (int col = 1; col < 10; col++) fill((SDL_FRect) { r.x + col * cell, r.y, 1, r.h }, (SDL_Color) { 50, 52, 55, 255 });
+        for (int row = 1; row < rows; row++) rule(r.x, r.y + row * cell, r.w, (SDL_Color) { 50, 52, 55, 255 });
+        return;
+    }
+    const SDL_Color chalk = { 168, 148, 112, 62 };
+    float thin = fmaxf(1, roundf(density)) / density;
+    for (int col = 1; col < 10; col++) fill(menu_pixels(r.x + col * cell, r.y, r.x + col * cell + thin, r.y + r.h), chalk);
+    for (int row = 1; row < rows; row++) fill(menu_pixels(r.x, r.y + row * cell, r.x + r.w, r.y + row * cell + thin), chalk);
+}
+
+/* The tray around a field, or around a list and its arrows. */
+static void game_tray(SDL_FRect r)
+{
+    if (drawing_game_window) game_piece(PIECE_TRAY, (SDL_FRect) { r.x - GAME_TRAY_RIM, r.y - GAME_TRAY_RIM, r.w + 2 * GAME_TRAY_RIM, r.h + 2 * GAME_TRAY_RIM });
+}
+
+/* The case for what is worn. r is the square its nine places are counted in. */
+static void game_doll(SDL_FRect r)
+{
+    float k = r.w / 620; /* the drawing was made at 1920x1080 */
+    game_piece(PIECE_DOLL, (SDL_FRect) { r.x - .7f * k, r.y - 5.1f * k, 622 * k, 634 * k });
+}
+
+/* An empty place shows a worn casting of what belongs there. */
+static void game_casting(int slot, SDL_FRect r)
+{
+    static const int pieces[9] = { PIECE_HELM, PIECE_RING, PIECE_RING, PIECE_NECK, PIECE_SWORD, PIECE_SHIELD, PIECE_CUIRASS, PIECE_FIST, PIECE_BOOTS };
+    static const float places[9][4] = { { 310.3f, 91.9f, 172, 184 }, { 472.3f, 57.9f, 80.6f, 80.6f }, { 546.3f, 57.9f, 80.6f, 80.6f },
+        { 511.3f, 124.9f, 192, 116 }, { 104.3f, 292.9f, 203.8f, 301.8f }, { 515.3f, 286.9f, 207.4f, 311 }, { 310.3f, 292.9f, 257, 257 },
+        { 121.3f, 90.9f, 124.8f, 178.9f }, { 311.3f, 516.9f, 228.9f, 236.7f } };
+    float k = r.w / 620, w = places[slot][2] * k, h = places[slot][3] * k;
+    game_piece_tinted(pieces[slot], (SDL_FRect) { r.x + places[slot][0] * k - w / 2, r.y + places[slot][1] * k - h / 2, w, h }, (SDL_Color) { 255, 255, 255, 128 });
+}
+
+/* Weight, a bar and the load's level, with the first line's middle at y. */
+static void game_load(int64_t actor, float x, float y, float width, float pitch)
+{
+    int weight = item_total_weight(actor), capacity = stat_level_get(actor, STAT_CARRY_WEIGHT);
+    int level = critter_encumbrance_level_get(actor);
+    bool heavy = level >= ENCUMBRANCE_LEVEL_SIGNIFICANT;
+    float line = game_line();
+    char value[80], label[256];
+    snprintf(value, sizeof(value), "%d / %d", weight, capacity);
+    const char* name = game_text(modern_inventory_text(9));
+    /* "Weight" when there is no room for "Total weight", and the figures alone before a cut word. */
+    float room = width - button_text_bounds(1, value).w - 9;
+    if (button_text_bounds(0, name).w > room) name = game_text(modern_intgame_text(4));
+    if (button_text_bounds(0, name).w > room) name = "";
+    inventory_value((SDL_FRect) { x, y - line / 2, width, line }, name, value, heavy ? GAME_BAD : GAME_TEXT);
+    float ratio = capacity > 0 ? (float)weight / capacity : weight > 0 ? 1 : 0;
+    game_gauge((SDL_FRect) { x, y + (pitch - 3.4f) / 2 - .5f, width, 3.4f }, ratio, heavy ? UI_RED : (SDL_Color) { 216, 180, 104, 255 });
+    const char* level_name = game_text(critter_encumbrance_level_name(level));
+    snprintf(label, sizeof(label), "%s: %s", game_text(modern_inventory_text(10)), level_name);
+    int speed = stat_level_get(actor, STAT_SPEED);
+    snprintf(value, sizeof(value), "%s %d", game_text(stat_name(STAT_SPEED)), speed);
+    if (button_text_bounds(0, label).w + button_text_bounds(0, value).w + 9 > width)
+        snprintf(value, sizeof(value), "%s %d", game_text(stat_short_name(STAT_SPEED)), speed);
+    const char* status = button_text_bounds(0, label).w + button_text_bounds(0, value).w + 9 <= width ? label : level_name;
+    inventory_value((SDL_FRect) { x, y + pitch - line / 2, width, line }, status, value, GAME_GOLD);
+}
+
+/* A sign of the game with its figure to the right. */
+static void game_coins(int64_t owner, SDL_FRect r)
+{
+    char value[24];
+    snprintf(value, sizeof(value), "%d", item_gold_get(owner));
+    float width = ceilf(button_text_bounds(1, value).w) + 2, side = 48;
+    int64_t coin = sub_4685A0(BP_GOLD);
+    button_label(1, value, (SDL_FRect) { r.x + r.w - width, r.y, width, r.h }, true, GAME_TEXT);
+    if (coin) inventory_item(obj_field_int32_get(coin, OBJ_F_ITEM_INV_AID), (SDL_FRect) { r.x + r.w - width - 12 - side, r.y + (r.h - side) / 2, side, side });
+}
+
+/* Money and ammunition: the signs lie on the wood, the figures stand in one window. */
+static void game_purse(int64_t pc, SDL_FRect r)
+{
+    static const int prototypes[] = { BP_GOLD, BP_ARROW, BP_BULLET, BP_BATTERY, BP_FUEL };
+    const int count = SDL_arraysize(prototypes);
+    char value[24];
+    float widest = 0, row = r.h / count;
+    for (int i = 0; i < count; i++) {
+        snprintf(value, sizeof(value), "%d", i ? item_ammo_quantity_get(pc, i - 1) : item_gold_get(pc));
+        widest = fmaxf(widest, button_text_bounds(1, value).w);
+    }
+    float width = SDL_clamp(widest + 12, r.w * .56f, r.w - 26);
+    SDL_FRect counter = { r.x + r.w - width, r.y, width, r.h };
+    game_piece(PIECE_COUNTER, counter);
+    for (int i = 0; i < count; i++) {
+        float y = r.y + i * row, side = fminf(50, fminf(row + 2, r.w - width + 4));
+        int64_t proto = sub_4685A0(prototypes[i]);
+        if (i) game_piece(PIECE_SEAM, (SDL_FRect) { counter.x + 7, y - 1, width - 14, 2 });
+        if (proto) inventory_item(obj_field_int32_get(proto, OBJ_F_ITEM_INV_AID), (SDL_FRect) { r.x + (r.w - width - 4 - side) / 2, y + (row - side) / 2 + 1, side, side });
+        snprintf(value, sizeof(value), "%d", i ? item_ammo_quantity_get(pc, i - 1) : item_gold_get(pc));
+        button_label(1, value, (SDL_FRect) { counter.x + 5, y + 3, width - 10, row - 4 }, true, GAME_TEXT);
+    }
+}
+
+/* Attack or defence. In the case both lie in the painted corners; beside an open bag
+ * they are two rows of one window. */
+static void game_total(SDL_FRect bounds, SDL_FRect stat, bool on_rack, int row, const char* value, int action)
+{
+    bool hover = inside(stat, mouse_x, mouse_y);
+    SDL_Color color = hover ? GAME_NAME : GAME_TEXT;
+    if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { stat, action, true };
+    if (on_rack) {
+        float k = bounds.w / 620, side = 66 * k, y = bounds.y + 555 * k;
+        int font = button_text_bounds(3, value).w < 66 * k ? 3 : 2;
+        inventory_stat_icon(676 + row, (SDL_FRect) { bounds.x + (row ? 560.8f : 59.3f) * k - side / 2, y - side / 2, side, side });
+        button_label(font, value, (SDL_FRect) { bounds.x + (row ? 500.8f : 119.3f) * k - 40 * k, y - 25, 80 * k, 50 }, true, color);
+        return;
+    }
+    SDL_FRect cloth = { stat.x + 5, stat.y + (row ? 1 : 5), 35 * stat.w / 110, stat.h - 6 };
+    if (!row) game_piece(PIECE_COUNTER, (SDL_FRect) { stat.x, stat.y, stat.w, stat.h * 2 });
+    game_piece(row ? PIECE_BLUE : PIECE_RED, cloth);
+    if (row) game_piece(PIECE_SEAM, (SDL_FRect) { stat.x + 6, stat.y - 1, stat.w - 12, 2 });
+    float side = fminf(cloth.w - 4, 31), width = ceilf(button_text_bounds(1, value).w) + 2;
+    inventory_stat_icon(676 + row, (SDL_FRect) { cloth.x + (cloth.w - side) / 2, cloth.y + (cloth.h - side) / 2, side, side });
+    button_label(1, value, (SDL_FRect) { stat.x + stat.w - 12 - width, stat.y, width, stat.h }, true, color);
+}
+
+/* The one or the other person of an exchange: who, their money and their load. The
+ * place grows with the letters; the list below begins where it ends. */
+static float game_coins_width(int64_t owner)
+{
+    char value[24];
+    snprintf(value, sizeof(value), "%d", item_gold_get(owner));
+    return ceilf(button_text_bounds(1, value).w) + 62;
+}
+
+/* The room for the name of the other party. A long name takes two lines. */
+static float game_partner_name(const ModernInventory* inv, float width)
+{
+    if (inv->merchant) width -= game_coins_width(inv->target) + 6;
+    return fonts[2].size * (button_text_bounds(2, actor_name(inv->target)).w <= width ? 1.1f : 2.1f);
+}
+
+/* The picture of the other party is a cell of the header: their brass is one frame. */
+static float game_partner_face(float width, float height)
+{
+    return fminf(height, width * .25f);
+}
+
+static float game_header_height(const ModernInventory* inv, float width, bool loaded)
+{
+    if (!loaded) return 82;
+    float line = game_line(), load = line + fmaxf(27.5f, line + 7) + 7;
+    float low = fmaxf(82, fonts[2].size * 1.1f + load);
+    return fmaxf(low, game_partner_name(inv, width - game_partner_face(width, low) - 26) + load);
+}
+
+static void game_portrait(int64_t viewer, int64_t obj, SDL_FRect face)
+{
+    int number = obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE)) ? portrait_get(obj) : 0;
+    if (number > 0 && draw_portrait(number, face)) return;
+    if (intgame_examine_portrait(viewer, obj, &number)) {
+        draw_portrait(number, face);
+        return;
+    }
+    game_piece(PIECE_FACE, face);
+    draw_art(number, (SDL_FRect) { face.x + 3, face.y + 3, face.w - 6, face.h - 6 }, true);
+}
+
+static void game_partner(const ModernInventory* inv, SDL_FRect r, bool loaded)
+{
+    game_piece(PIECE_WELL, r);
+    if (!inv->target) return;
+    float line = game_line();
+    const float rim = 3.3f; /* the brass of a picture stands around it, that of the header inside */
+    SDL_FRect face = { r.x + rim, r.y + rim, game_partner_face(r.w, r.h) - 2 * rim, r.h - 2 * rim };
+    game_portrait(inv->pc, inv->target, face);
+    float x = face.x + face.w + rim + 13, width = r.x + r.w - 13 - x, coins = inv->merchant ? game_coins_width(inv->target) : 0;
+    float pitch = loaded ? fmaxf(27.5f, line + 7) : 0, name = game_partner_name(inv, width);
+    float top = r.y + (r.h - (loaded ? name + line + pitch : name)) / 2;
+    button_label(2, actor_name(inv->target), (SDL_FRect) { x, top, width - (coins ? coins + 6 : 0), name }, false, GAME_NAME);
+    if (coins) game_coins(inv->target, (SDL_FRect) { x + width - coins, top, coins, name });
+    if (loaded) game_load(inv->target, x, top + name + line / 2, width, pitch);
+}
+
+/* The person whose bag is on the right. toggle is the button under the name. */
+static void game_owner(const ModernInventory* inv, SDL_FRect r, SDL_FRect toggle)
+{
+    float line = game_line(), pitch = fmaxf(29, line + 7), x = toggle.x + toggle.w + 22;
+    game_piece(PIECE_WELL, r);
+    button_label(2, actor_name(inv->pc), (SDL_FRect) { toggle.x + 6, r.y + 5, toggle.w - 12, toggle.y - r.y - 7 }, false, GAME_NAME);
+    game_load(inv->pc, x, r.y + (r.h - pitch) / 2, r.x + r.w - 13 - x, pitch);
+}
+
+/* Who the inventory belongs to: a view of them in the world, and their name plate. */
+static void game_identity(const ModernInventory* inv, SDL_FRect r)
+{
+    float lens = fminf(122.5f, r.w * .33f - 48.5f), glass = lens * .86f, line = game_line();
+    float k = r.w / 518;
+    SDL_FRect round = { r.x + 11 * k, r.y + (r.h - lens) / 2, lens, lens };
+    game_piece(PIECE_LENS, round);
+    SDL_FRect view = { round.x + (lens - glass) / 2, round.y + (lens - glass) / 2, glass, glass };
+    /* The lens counts its place from the old sheet: 88 of its units are the glass. */
+    if (mainmenu_ui_is_active() || !sheet_draw_lens(inv->pc, (SDL_FRect) { view.x - 12 * glass / 88, view.y - 9 * glass / 88, glass / 88 * 800, 0 })) {
+        tig_art_id_t art = obj_field_int32_get(inv->pc, OBJ_F_CURRENT_AID);
+        if (tig_art_type(art) == TIG_ART_TYPE_CRITTER)
+            draw_art_id(tig_art_id_frame_set(tig_art_id_rotation_set(art, 4), 0),
+                (SDL_FRect) { view.x + glass * .18f, view.y + glass * .08f, glass * .64f, glass * .84f }, true);
+    }
+    SDL_FRect plate = { round.x + lens + 21 * k, r.y, r.x + r.w - 3 - round.x - lens - 21 * k, r.h };
+    game_piece(PIECE_NAME, plate);
+    float side = fminf(84, plate.w * .235f);
+    SDL_FRect face = { plate.x + 14, r.y + (r.h - side) / 2 - .5f, side, side };
+    draw_portrait(portrait_get(inv->pc), face);
+    inventory_face = (SDL_FRect) { 0 };
+    if (inventory_can_switch_member(inv)) {
+        inventory_face = (SDL_FRect) { face.x - 2, face.y - 2, side + 4, side + 4 };
+        if (inside(inventory_face, mouse_x, mouse_y)) outline(face, GAME_NAME);
+        if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { inventory_face, 2420, true };
+    }
+    /* The curls of the frame leave this much between them. */
+    float x = face.x + side + side * .095f, width = plate.x + plate.w - 40 - x, name = fonts[2].size * 1.1f, room = r.h - 14;
+    float pitch = SDL_clamp(room - name - line - 3, line + 7, 35.8f), gap = SDL_clamp(room - name - line - pitch, 0, 3);
+    float top = r.y + fminf(10.5f, (r.h - name - gap - line - pitch) / 2);
+    button_label(2, actor_name(inv->pc), (SDL_FRect) { x, top, width, name }, false, GAME_NAME);
+    game_load(inv->pc, x, top + name + gap + line / 2, width, pitch);
+}
+
+/* ---- the card of an item ---- */
+
+/* What the engine says about an item, sorted by how it is read: short figures stand in
+ * four columns under their names (five, when that saves a row), longer ones at the end of their own line, a share of the
+ * whole has a bar, and everything else is text. No word is left out. */
+typedef enum { CARD_FIGURES,
+    CARD_PAIR,
+    CARD_POWER,
+    CARD_WEAR,
+    CARD_NEED,
+    CARD_REASON,
+    CARD_TEXT } CardKind;
+enum { CARD_ROWS = 96,
+    CARD_COLUMNS = 5,
+    CARD_PAIRS = 64 };
+typedef struct CardRow {
+    int kind, count, lines, number;
+    const char *label[CARD_COLUMNS], *value[CARD_COLUMNS];
+} CardRow;
+static struct {
+    char text[48000];
+    size_t used;
+    const char *label[CARD_PAIRS], *value[CARD_PAIRS]; /* figures in the order of the engine */
+    int pairs;
+    CardRow rows[CARD_ROWS];
+    int count, lines;
+    float width, column;
+} card;
+
+static char* card_copy(const char* text)
+{
+    size_t length = strlen(text), room = sizeof(card.text) - card.used - 1;
+    char* copy = card.text + card.used;
+    if (length > room) length = room;
+    memcpy(copy, text, length);
+    copy[length] = 0;
+    card.used += SDL_min(length + 1, room);
+    return copy;
+}
+
+/* Lines of a card stand as close as its letters allow. */
+static float card_line(void)
+{
+    return fonts[0].size * 1.04f;
+}
+
+static int card_wrap(const char* text, float width)
+{
+    return text_paragraph(0, card_line(), text, (SDL_FRect) { 0, 0, width, 0 }, 0, GAME_TEXT, false);
+}
+
+/* The narrowest width that needs no more lines: the lines come out even. */
+static float card_even(const char* text, float width)
+{
+    int lines = card_wrap(text, width);
+    if (lines == 2)
+        for (float less = width - 8; less > width / 2 && card_wrap(text, less) == 2; less -= 8) width = less;
+    return width;
+}
+
+static CardRow* card_row(CardKind kind, int lines)
+{
+    if (card.count == CARD_ROWS) card.count--;
+    CardRow* row = &card.rows[card.count++];
+    *row = (CardRow) { .kind = kind, .lines = lines };
+    card.lines += lines;
+    return row;
+}
+
+/* Adds the figures of "D:1-5  TH:-10  Weight: 80 stone". False, and nothing added, when
+ * the line is anything else; it is then shown as it is. */
+static bool card_figures(const char* line)
+{
+    char* text = card_copy(line);
+    int count = card.pairs;
+    while (*text == ' ') text++;
+    while (*text) {
+        char* colon = strpbrk(text, ":[;\n");
+        if (!colon || *colon != ':' || colon == text || count == CARD_PAIRS) return false;
+        char* value = colon + 1;
+        while (*value == ' ') value++;
+        if (!*value || !strchr("0123456789+-?", *value)) return false;
+        char* end = value + strcspn(value, " \n");
+        /* One short word after the last figure is its unit. */
+        if (*end == ' ' && end[1] != ' ' && !strpbrk(end, ":\n") && strlen(end) <= 14) end += strlen(end);
+        char* next = end + strspn(end, " \n");
+        *colon = *end = 0;
+        card.label[count] = text;
+        card.value[count++] = value;
+        text = next;
+    }
+    bool found = count > card.pairs;
+    card.pairs = count;
+    return found;
+}
+
+/* The per cent of "50%", or -1. */
+static int card_percent(const char* text)
+{
+    int value = 0, used = 0;
+    return *text >= '0' && *text <= '9' && sscanf(text, "%d%%%n", &value, &used) == 1 && used && !text[used] ? value : -1;
+}
+
+/* How whole the thing is, from "80/80", or -1. */
+static int card_wear(const char* text)
+{
+    int now = 0, full = 0, used = 0;
+    if (sscanf(text, "%d/%d%n", &now, &full, &used) != 2 || text[used] || full <= 0) return -1;
+    return SDL_clamp(100 * now / full, 0, 100);
+}
+
+static void card_pair(const char* label, const char* value)
+{
+    int percent = card_percent(value);
+    bool bar = percent >= 0 && button_text_bounds(0, label).w + 110 * fonts[0].size / 20 < card.width;
+    CardRow* row = card_row(bar ? CARD_POWER : CARD_PAIR, 1);
+    row->label[0] = label;
+    row->value[0] = value;
+    row->number = percent;
+    if (bar) return;
+    row->lines = SDL_max(1, card_wrap(label, card.width - button_text_bounds(1, value).w - 14));
+    card.lines += row->lines - 1;
+}
+
+/* A figure and its name fit in one column. */
+static bool card_fits(int i, float column)
+{
+    return button_text_bounds(0, card.label[i]).w <= column && button_text_bounds(1, card.value[i]).w <= column;
+}
+
+static void card_sort(const ModernDetails* details, int first, const ModernRequirements* requirements, const char* reason, ItemFitMark mark, float width)
+{
+    const char* texts[20];
+    bool placed[CARD_PAIRS] = { false };
+    int text_count = 0;
+    const char* worn = NULL;
+    card.used = 0;
+    card.count = card.lines = card.pairs = 0;
+    card.width = width;
+    int columns = SDL_clamp((int)(width / (74 * fonts[0].size / 20)), 2, CARD_COLUMNS - 1);
+    card.column = width / columns;
+
+    for (int i = 0; i < requirements->count; i++) card_row(CARD_NEED, 1)->number = i;
+    if (*reason) {
+        CardRow* why = card_row(CARD_REASON, card_wrap(reason, width - card_line() - 8));
+        why->label[0] = reason;
+        why->number = mark;
+    }
+    for (int i = first; i < details->count && i < SDL_arraysize(details->lines); i++) {
+        const char* line = card_copy(game_text(details->lines[i]));
+        if (!*line) continue;
+        if (!worn && card_wear(line) >= 0) worn = line;
+        else if (!card_figures(line) && text_count < SDL_arraysize(texts)) texts[text_count++] = line;
+    }
+    int figures = 0, narrow = 0;
+    for (int i = 0; i < card.pairs; i++) {
+        if (card_percent(card.value[i]) >= 0 || !card_fits(i, card.column - 6)) continue;
+        /* The last column has no neighbour to keep away from. */
+        if (card_fits(i, width / (columns + 1) - (figures == columns ? 0 : 6))) narrow++;
+        figures++;
+    }
+    if (figures == columns + 1 && narrow == figures && columns < CARD_COLUMNS) card.column = width / ++columns;
+    CardRow* row = NULL;
+    /* Two columns of names over figures take as many lines as plain rows. */
+    bool stacked = columns > 2;
+    for (int i = 0; i < card.pairs; i++) {
+        if (!stacked || card_percent(card.value[i]) >= 0 || !card_fits(i, figures == columns ? card.column : card.column - 6)) continue;
+        if (!row || row->count == columns) row = card_row(CARD_FIGURES, 2);
+        row->label[row->count] = card.label[i];
+        row->value[row->count++] = card.value[i];
+        placed[i] = true;
+    }
+    for (int i = 0; i < card.pairs; i++) {
+        if (!placed[i]) card_pair(card.label[i], card.value[i]);
+    }
+    if (worn) {
+        CardRow* wear = card_row(CARD_WEAR, 1);
+        wear->value[0] = worn;
+        wear->number = card_wear(worn);
+    }
+    for (int i = 0; i < text_count; i++) card_row(CARD_TEXT, card_wrap(texts[i], width))->label[0] = texts[i];
+}
+
+static void card_need(const ModernRequirements* requirements, int index, SDL_FRect row)
+{
+    ModernRequirements one = { 0 };
+    one.count = 1;
+    one.entries[0] = requirements->entries[index];
+    draw_requirements(&one, row);
+}
+
+/* A paragraph writes from the top of its lines, a label in the middle of its place. */
+static void card_paragraph(const char* text, SDL_FRect rect, int skip, SDL_Color color)
+{
+    rect.y -= fonts[0].size * .25f;
+    text_paragraph(0, card_line(), text, rect, skip, color, false);
+}
+
+/* Draws the rows that are inside the content, beginning with line number scroll. */
+static void card_draw(SDL_FRect content, int scroll, const ModernRequirements* requirements)
+{
+    float line = card_line();
+    int visible = (int)(content.h / line + .01f), at = -scroll;
+    for (int i = 0; i < card.count && at < visible; at += card.rows[i++].lines) {
+        const CardRow* row = &card.rows[i];
+        float y = content.y + at * line, last = y + (row->lines - 1) * line;
+        int skip = at < 0 ? -at : 0;
+        if (skip >= row->lines) continue;
+        SDL_FRect rest = { content.x, y + skip * line, content.w, (SDL_min(visible, at + row->lines) - at - skip) * line + .5f };
+        bool ends = at + row->lines <= visible; /* its last line is inside */
+        switch (row->kind) {
+        case CARD_FIGURES:
+            /* A name without its figure would mislead; the arrows bring the whole row. */
+            if ((skip || !ends) && visible > 3) break;
+            for (int k = 0; k < row->count; k++) {
+                float x = content.x + k * card.column, width = card.column - (k + 1 < row->count ? 4 : 0);
+                if (!skip) button_label(0, row->label[k], (SDL_FRect) { x, y, width, line }, false, GAME_QUIET);
+                if (ends) button_label(1, row->value[k], (SDL_FRect) { x, last - 1, width, line }, false, GAME_TEXT);
+            }
+            break;
+        case CARD_NEED:
+            card_need(requirements, row->number, (SDL_FRect) { content.x, y, content.w, line });
+            break;
+        case CARD_REASON:
+            if (!skip) draw_item_mark((ItemFitMark)row->number, content.x, y + 1, line - 2);
+            rest.x += line + 8;
+            rest.w -= line + 8;
+            card_paragraph(row->label[0], rest, skip, row->number == FIT_PENALTY ? (SDL_Color) { 246, 190, 82, 255 } : GAME_BAD);
+            break;
+        case CARD_TEXT:
+            card_paragraph(row->label[0], rest, skip, GAME_TEXT);
+            break;
+        default: {
+            float width = row->value[0] ? ceilf(button_text_bounds(1, row->value[0]).w) + 2 : 0;
+            if (row->kind == CARD_WEAR) {
+                button_label(1, row->value[0], (SDL_FRect) { content.x, y, width, line }, false, GAME_TEXT);
+                game_gauge((SDL_FRect) { content.x + width + 12, y + line / 2 - 1.7f, content.w - width - 12, 3.4f }, row->number / 100.f, (SDL_Color) { 216, 180, 104, 255 });
+                break;
+            }
+            rest.w = card_even(row->label[0], rest.w - width - 12);
+            card_paragraph(row->label[0], rest, skip, GAME_QUIET);
+            if (ends) button_label(1, row->value[0], (SDL_FRect) { content.x + content.w - width, last, width, line }, true, GAME_TEXT);
+            if (row->kind == CARD_POWER) {
+                float x = content.x + ceilf(button_text_bounds(0, row->label[0]).w) + 10;
+                game_gauge((SDL_FRect) { x, y + line / 2 - 1.7f, content.x + content.w - width - 12 - x, 3.4f }, row->number / 100.f, (SDL_Color) { 111, 143, 196, 255 });
+            }
+        }
+        }
+    }
+}
+
+/* The differences to what is worn: names over their figures, or, when the names are too
+ * long to stand side by side, one line for each. */
+static void game_deltas(SDL_FRect r, bool weapons, int speed, int weight)
+{
+    const int labels[] = { 8, 4 }, differences[] = { speed, weight };
+    char figure[24];
+    float widths[2], line = card_line(), total = 0;
+    int first = weapons ? 0 : 1;
+    for (int i = first; i < 2; i++) {
+        snprintf(figure, sizeof(figure), "%+d", differences[i]);
+        widths[i] = ceilf(fmaxf(button_text_bounds(0, game_text(modern_intgame_text(labels[i]))).w, button_text_bounds(1, figure).w)) + 2;
+        total += widths[i] + (i > first ? 18 : 0);
+    }
+    for (int i = first; i < 2; i++) {
+        const char* name = game_text(modern_intgame_text(labels[i]));
+        int difference = differences[i];
+        snprintf(figure, sizeof(figure), "%+d", difference);
+        SDL_Color color = !difference ? GAME_TEXT : (difference > 0) == !i ? GAME_GOOD : GAME_BAD;
+        SDL_FRect label = { r.x, r.y, widths[i], line }, value = { r.x, r.y + line - 1, widths[i], line };
+        if (total > r.w) {
+            value.w = ceilf(button_text_bounds(1, figure).w) + 2;
+            if (!i && button_text_bounds(0, name).w + 8 + value.w > r.w) name = game_text(stat_short_name(STAT_SPEED));
+            label.w = fminf(ceilf(button_text_bounds(0, name).w) + 2, r.w - 8 - value.w);
+            value.x += label.w + 8;
+            value.y = r.y;
+            r.y += line;
+        } else r.x += widths[i] + 18;
+        button_label(0, name, label, false, GAME_QUIET);
+        button_label(1, figure, value, false, color);
+    }
+}
+
+/* Returns how far the card can be scrolled, in lines. */
+static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action, int64_t pc, int64_t item, int64_t equipped)
+{
+    game_piece(PIECE_CARD, r);
+    if (!details->count) return 0;
+    const float pad = 11.5f;
+    float line = card_line(), size = fonts[2].size;
+    bool thing = item && obj_handle_is_valid(item);
+    SDL_FRect art = { r.x + pad - 2, r.y + 7, 80, 94 };
+    if (thing) {
+        game_piece(PIECE_ART, art);
+        inventory_item(obj_field_int32_get(item, OBJ_F_ITEM_INV_AID), (SDL_FRect) { art.x + 7, art.y + 6, art.w - 14, art.h - 12 });
+        /* The examine icon includes the item's affinity and identified curses. */
+        if (details->icon >= 0) {
+            SDL_FRect icon = { art.x + art.w - 36, art.y + art.h - 36, 34, 34 };
+            fill((SDL_FRect) { icon.x - 1, icon.y - 1, icon.w + 1, icon.h + 1 }, (SDL_Color) { 0, 0, 0, 153 });
+            draw_art(details->icon, icon, true);
+        }
+    } else if (details->icon >= 0) draw_art(details->icon, (SDL_FRect) { art.x + 4, art.y + 4, art.w - 8, art.h - 8 }, true);
+
+    SDL_FRect title = { art.x + art.w + 11, art.y, r.x + r.w - pad - art.x - art.w - 11, art.h };
+    const char* name = game_text(details->lines[0]);
+    float top = art.y + art.h, high = size * (button_text_bounds(2, name).w > title.w ? 1.95f : 1.1f);
+    if (equipped) {
+        bool weapons = obj_field_int32_get(item, OBJ_F_TYPE) == OBJ_TYPE_WEAPON && obj_field_int32_get(equipped, OBJ_F_TYPE) == OBJ_TYPE_WEAPON;
+        int speed = weapons ? item_weapon_magic_speed(item, pc) - item_weapon_magic_speed(equipped, pc) : 0;
+        int weight = item_weight(item, pc) - item_weight(equipped, pc);
+        float gap = high > size * 1.5f ? 2 : 6, height = high + gap + 2 * line;
+        title.y = art.y + fmaxf(0, (art.h - height) / 2);
+        title.h = high;
+        float y = title.y + title.h + gap;
+        game_deltas((SDL_FRect) { title.x, y, title.w, 2 * line }, weapons, speed, weight);
+        top = fmaxf(top, y + 2 * line);
+    }
+    button_label(2, name, title, false, GAME_NAME);
+    int first = button_text_layout(2, name, title.w, title.h).shortened ? 0 : 1;
+    game_piece(PIECE_SEAM, (SDL_FRect) { r.x + pad, top + 5, r.w - 2 * pad, 2 });
+
+    SDL_FRect content = { r.x + pad, top + 10.5f, r.w - 2 * pad, r.y + r.h - 5 - top - 10.5f };
+    ModernRequirements requirements = modern_written_requirements(pc, item);
+    ItemFit fit = item_fit(item, pc);
+    char reason[4096] = "";
+    if (fit.mark) item_fit_text(item, &fit, reason, sizeof(reason));
+    int visible = (int)(content.h / line + .01f);
+    card_sort(details, first, &requirements, reason, fit.mark, content.w);
+    if (card.lines > visible) {
+        content.w -= 40;
+        card_sort(details, first, &requirements, reason, fit.mark, content.w);
+    }
+    int maximum = SDL_max(0, card.lines - visible);
+    scroll = SDL_min(scroll, maximum);
+    card_draw(content, scroll, &requirements);
+    if (maximum) {
+        const float w = 34, h = 39, x = r.x + r.w - pad - w + 3;
+        game_arrow((SDL_FRect) { x, content.y, w, h }, action, true, scroll > 0);
+        game_arrow((SDL_FRect) { x, r.y + r.h - 9 - h, w, h }, action + 1, false, scroll < maximum);
+    }
+    return maximum;
+}
+
+/* ---- places and controls ---- */
+
+/* The columns are those of the former window; only their edges have moved to make
+ * room for the brass. No control is smaller than it was. */
+/* Filters whose names need more room take it from the others in their row. These give
+ * up no more than the gap that stood between the former filters. */
+static void game_filter_widths(SDL_FRect* tabs, int count, int first)
+{
+    float need[5], lack = 0, spare = 0, x = tabs[0].x;
+    for (int i = 0; i < count; i++) {
+        need[i] = button_text_bounds(BUTTON_FONT, inventory_filter_name(first + i)).w + 10.5f;
+        if (tabs[i].w < need[i]) lack += need[i] - tabs[i].w;
+        else spare += fminf(3.5f, tabs[i].w - need[i]);
+    }
+    if (lack <= 0 || spare <= 0) return;
+    for (int i = 0; i < count; i++) {
+        float more = need[i] - tabs[i].w;
+        tabs[i].w += more > 0 ? more * fminf(1, spare / lack) : fmaxf(-3.5f, more) * fminf(1, lack / spare);
+        tabs[i].x = x;
+        x += tabs[i].w;
+    }
+}
+
+static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool single, SDL_FRect r)
+{
+    InventoryPlaces p = { 0 };
+    float x = r.x, y = r.y, w = r.w;
+    inventory_columns(&p, r, single, 12, 10);
+    const float left = p.left, cw = p.cw, right = p.right, bag = p.bag, rail = p.rail, rw = p.rw;
+    const float top = single ? 23 : 18, bottom = single ? 684.5f : 703, rim = GAME_TRAY_RIM - .4f;
+    bool loaded = inv->mode == INVEN_UI_MODE_BARTER && inv->target && obj_type_is_critter(obj_field_int32_get(inv->target, OBJ_F_TYPE));
+    float row = single ? y + 22 : y + 107;
+    /* What stands over and under a chest's field is as wide as the field and its arrows. */
+    bool field = !single && !inv->merchant;
+    float side = field ? left - rim : left, wide = field ? cw + rim - 2 : cw;
+
+    p.identity = (SDL_FRect) { side, y + top, wide, single ? 122.5f : game_header_height(inv, wide, loaded) };
+    p.player = (SDL_FRect) { right - rim, y + top, rail + rw - right + rim, 82 };
+    p.own_toggle = (SDL_FRect) { p.player.x + 8, p.player.y + 39, p.player.w * .43f, 36 };
+    p.target_toggle = (SDL_FRect) { side, fmaxf(row, p.identity.y + p.identity.h + 7), wide, 37 };
+    float list = single ? y + 164 : inventory_target_dressed(inv) ? p.target_toggle.y + p.target_toggle.h + 11 : p.target_toggle.y + rim;
+    p.rack = (SDL_FRect) { left, list, cw, y + (single ? 686 : bottom - rim) - list };
+    if (inv->merchant) p.rack.x += rim, p.rack.w -= 2 * rim;
+
+    /* Search and filters: two or three strips as wide as the field under them. */
+    SDL_FRect strip = { right - rim, row, bag + 2 * rim, 37 };
+    p.query = strip;
+    if (inv->merchant && !p.compact) {
+        p.sale = (SDL_FRect) { right + bag * .68f, row, bag * .32f + rim, 37 };
+        p.query.w = p.sale.x - 7.5f - p.query.x;
+    }
+    strip.y = row + (single ? 45 : 42);
+    const float cuts[] = { 0, .15f, .34f, .56f, .81f, 1 };
+    for (int i = 0; i < 5; i++) {
+        bool second = p.compact && i >= 3;
+        float from = p.compact ? (second ? (i - 3) * (inv->merchant ? 1 / 3.f : .5f) : i / 3.f) : cuts[i];
+        float to = p.compact ? (second ? (i - 2) * (inv->merchant ? 1 / 3.f : .5f) : (i + 1) / 3.f) : cuts[i + 1];
+        p.tabs[i] = (SDL_FRect) { strip.x + from * strip.w, strip.y + (second ? 41 : 0), (to - from) * strip.w, 37 };
+    }
+    game_filter_widths(p.tabs, p.compact ? 3 : 5, 0);
+    if (p.compact) game_filter_widths(p.tabs + 3, 2, 3);
+    if (p.compact && inv->merchant) p.sale = (SDL_FRect) { p.tabs[4].x + p.tabs[4].w, p.tabs[4].y, strip.x + strip.w - p.tabs[4].x - p.tabs[4].w, 37 };
+    p.grid = (SDL_FRect) { right, strip.y + (p.compact ? 41 : 0) + 37 + (single && !p.compact ? 14 : 8.6f), bag, 0 };
+
+    p.purse = (SDL_FRect) { rail, single ? y + 68 : row, rw, single ? 242 : 239 };
+    p.arrange = (SDL_FRect) { rail, y + (single ? 349 : 352), rw, 46 };
+    p.totals = (SDL_FRect) { rail, y + 404, rw, 40 };
+    float plate = rw * 100 / 165;
+    p.plate = (SDL_FRect) { rail, y + bottom - plate, rw, plate };
+    p.plate_step = plate + (single ? 10 : 6.5f);
+    p.inspector = (SDL_FRect) { p.detail, y + top + (single ? .5f : 0), p.dw - 2, bottom - top };
+    p.feedback = (SDL_FRect) { left, y + (single ? 700 : 706), x + w - 24 - left, single ? GAME_WOOD : 58 };
+    p.take = (SDL_FRect) { side, y + 709, wide / 2 - 3, 42 };
+    p.give = (SDL_FRect) { side + wide / 2 + 3, y + 709, wide / 2 - 3, 42 };
+    p.accept = (SDL_FRect) { x + w - 266, y + 766, 240, 48 };
+    return p;
+}
+
+static void game_inventory_cards(InventoryPlaces* p, bool two)
+{
+    SDL_FRect r = p->inspector;
+    p->first = (SDL_FRect) { r.x + 16.3f, r.y + 16.3f, r.w - 32.6f, two ? (r.h - 135.8f) / 2 : r.h - 90.3f };
+    p->compare = (SDL_FRect) { p->first.x - 4.7f, p->first.y + p->first.h + 15.8f, p->first.w + 9.4f, 42 };
+    p->caption = (SDL_FRect) { p->first.x, p->compare.y + 42, p->first.w, 45.5f };
+    p->second = (SDL_FRect) { p->first.x, p->caption.y + p->caption.h, p->first.w, p->first.h };
+}
+
+static void game_control(SDL_FRect rect, int action, bool available)
+{
+    if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { rect, action, available };
+}
+
+/* What is typed stands in a dark window; the lamp falls on it while it is in use. */
+static void game_search(SDL_FRect r, int action, const char* text, bool empty, bool active)
+{
+    game_piece(PIECE_STRIP, r);
+    if (active || (inside(r, mouse_x, mouse_y) && !pad_focus_shown())) game_piece_light(PIECE_STRIP, r, active ? 200 : 90);
+    button_label(0, text, (SDL_FRect) { r.x + 14, r.y + 2, r.w - 28, r.h - 4 }, false, active || !empty ? GAME_TEXT : GAME_QUIET);
+    game_control(r, action, true);
+}
+
+/* Filters in one strip, the chosen one lit. first and last are of one row. */
+static void game_filters(const InventoryPlaces* p, int first, int last, int action, int chosen)
+{
+    SDL_FRect strip = p->tabs[first];
+    strip.w = p->tabs[last].x + p->tabs[last].w - strip.x;
+    game_piece(PIECE_STRIP, strip);
+    for (int i = first; i <= last; i++) {
+        /* The red ends at the brass of the strip and at the lines between the names. */
+        SDL_FRect r = p->tabs[i];
+        float from = r.x + (i > first ? 1 : 3.4f), to = r.x + r.w - (i < last ? 1 : 3.4f);
+        SDL_FRect lit = { from, r.y + 3.4f, to - from, r.h - 6.8f };
+        bool hover = inside(r, mouse_x, mouse_y) && !pad_focus_shown();
+        if (i == chosen) game_piece(PIECE_STRIP_ON, lit);
+        else if (hover) game_piece_tinted(PIECE_STRIP_ON, lit, (SDL_Color) { 255, 255, 255, 105 });
+        if (i > first) game_piece(PIECE_STRIP_CUT, (SDL_FRect) { r.x - 1, r.y + 4, 2, r.h - 8 });
+        button_label(BUTTON_FONT, inventory_filter_name(i), (SDL_FRect) { r.x + 5, r.y + 2, r.w - 10, r.h - 4 }, true,
+            i == chosen || hover ? GAME_CHOSEN : (SDL_Color) { 220, 205, 170, 255 });
+        game_control(r, action + i, true);
+    }
+}
+
+/* A cast plate: hand, dice, arrow, or the sign for sorting. */
+static void game_cast_plate(int piece, SDL_FRect r, bool pressed)
+{
+    game_piece(piece, r);
+    if (inside(r, mouse_x, mouse_y) && !pad_focus_shown())
+        game_piece_tinted(piece, r, pressed ? (SDL_Color) { 150, 105, 90, 255 } : (SDL_Color) { 255, 190, 165, 255 });
+}
+
+/* One thing of a merchant's list: its look, name and price. */
+static void game_stock_row(SDL_FRect r, int64_t item, const char* label, int cost)
+{
+    int64_t coin = cost > 0 ? sub_4685A0(BP_GOLD) : 0;
+    char price[32];
+    bool tight = r.w < 400; /* then the margins go to the name */
+    float edge = tight ? 10 : 14, art = tight ? 60 : 68, end = r.x + r.w - (tight ? 12 : 22);
+    inventory_item(obj_field_int32_get(item, OBJ_F_ITEM_INV_AID), (SDL_FRect) { r.x + edge, r.y + 10, art, r.h - 20 });
+    if (cost > 0) {
+        snprintf(price, sizeof(price), "%d", cost);
+        float width = ceilf(button_text_bounds(1, price).w) + 2;
+        if (coin) inventory_item(obj_field_int32_get(coin, OBJ_F_ITEM_INV_AID), (SDL_FRect) { end - 30, r.y + (r.h - 28) / 2, 30, 28 });
+        end -= 36 + width;
+        button_label(1, price, (SDL_FRect) { end, r.y, width, r.h }, true, GAME_GOLD);
+        end -= tight ? 8 : 16;
+    }
+    SDL_FRect name = { r.x + edge + art + (tight ? 10 : 21), r.y, 0, r.h };
+    name.w = end - name.x;
+    button_label(button_text_bounds(2, label).w <= name.w ? 2 : 1, label, name, false, GAME_TEXT);
+}
+
+/* A quick slot. While a thing is carried, the slot under it lights up. */
+static void game_slot(SDL_FRect r, bool carrying)
+{
+    game_piece(PIECE_SLOT, r);
+    if (inside(r, mouse_x, mouse_y) && (carrying || !pad_focus_shown())) game_piece_light(PIECE_SLOT, r, carrying ? 160 : 70);
+}
+
+static void game_header(const ModernInventory* inv, bool single, const InventoryPlaces* p)
+{
+    if (single) {
+        game_identity(inv, p->identity);
+        return;
+    }
+    inventory_face = (SDL_FRect) { 0 };
+    game_partner(inv, p->identity, inv->mode == INVEN_UI_MODE_BARTER && inv->target && obj_type_is_critter(obj_field_int32_get(inv->target, OBJ_F_TYPE)));
+    game_owner(inv, p->player, p->own_toggle);
+}
+
+static int inventory_detail_card(SDL_FRect r, ModernDetails* details, int scroll, int action, int64_t pc, int64_t item, int64_t equipped);
+
+static int inventory_card(SDL_FRect r, ModernDetails* details, int scroll, int action, int64_t pc, int64_t item, int64_t equipped)
+{
+    return drawing_game_window ? game_card(r, details, scroll, action, pc, item, equipped)
+        : inventory_detail_card(r, details, scroll, action, pc, item, equipped);
+}
+
+/* Finds the line for the controller's tips, which pad_draw writes, and returns what is
+ * left for a message. */
+static SDL_FRect game_tips_place(const ModernInventory* inv, SDL_FRect wood, SDL_FRect beside, const char* message);

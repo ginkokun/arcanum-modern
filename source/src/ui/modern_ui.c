@@ -124,7 +124,8 @@ typedef enum { BRASS_NONE,
     BRASS_MENU,
     BRASS_WINDOW,
     BRASS_MAIN_MENU,
-    BRASS_HUD } Brass;
+    BRASS_HUD,
+    BRASS_GAME } Brass;
 
 typedef struct Button {
     SDL_FRect rect;
@@ -832,8 +833,14 @@ static void menu_plaque(SDL_FRect rect,bool available,bool pressed)
     SDL_SetTextureColorMod(texture,255,255,255);
 }
 
+#include "modern_game_windows.inc"
+
 static void hud_panel(SDL_FRect rect)
 {
+    if (drawing_game_window) {
+        game_box(rect);
+        return;
+    }
     if(play_panel_texture) {
         float width,height;SDL_GetTextureSize(play_panel_texture,&width,&height);
         float edge=fminf(10,rect.h*.2f);
@@ -859,6 +866,7 @@ static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,f
 
 static SDL_Color menu_control_color(SDL_FRect rect,bool selected,bool available)
 {
+    if (drawing_game_window) return game_control_color(selected, inside(rect, mouse_x, mouse_y), available);
     if (selected && drawing_menu_window) return FOCUS_IVORY;
     if(!available)return MUTED;
     if (selected) return UI_RED;
@@ -946,6 +954,10 @@ static void redden_wood(SDL_FRect rect, float edge)
 /* Adds the whole plaque once more. */
 static void brighten_plaque(SDL_FRect rect, Brass brass)
 {
+    if (brass == BRASS_GAME) {
+        if (game_sheet) game_piece_light(PIECE_BUTTON, rect, 255);
+        return;
+    }
     SDL_Texture* plaque = brass == BRASS_HUD ? hud_atlas : brass == BRASS_WINDOW && menu_plaques ? menu_plaques : main_menu_texture;
     if (brass == BRASS_NONE || !plaque) return;
     SDL_BlendMode blend;
@@ -1269,9 +1281,11 @@ static void button(SDL_FRect rect, int action, const char* label, int icon, bool
     bool hover=available && inside(rect,mouse_x,mouse_y);
     /* The controller's focus moves the pointer too, but has its own light. */
     bool reddened = active || (hover && !pad_focus_shown());
-    Brass brass = (drawing_hud || drawing_play_panel) && hud_atlas ? BRASS_HUD : drawing_menu_window && ornate_menu_style() ? BRASS_WINDOW
+    Brass brass = drawing_game_window ? BRASS_GAME : (drawing_hud || drawing_play_panel) && hud_atlas ? BRASS_HUD : drawing_menu_window && ornate_menu_style() ? BRASS_WINDOW
         : ornate_menu_style() ? BRASS_MENU : BRASS_NONE;
-    if((drawing_hud || drawing_play_panel) && hud_atlas) {
+    if (drawing_game_window) {
+        game_button_surface(rect, active, available, hover && !pad_focus_shown(), hover && pressed_action == action);
+    } else if((drawing_hud || drawing_play_panel) && hud_atlas) {
         hud_button_surface(rect,active,available,hover && pressed_action==action);
     } else if (drawing_menu_window && active && ornate_menu_style()) {
         menu_window_plaque(rect, true);
@@ -1291,7 +1305,7 @@ static void button(SDL_FRect rect, int action, const char* label, int icon, bool
             : (SDL_FRect){rect.x+8,rect.y+3,rect.w-16,rect.h-6};
         button_label(BUTTON_FONT,label,text_rect,icon<0,color);
     }
-    if(!available && !ornate_menu_style() && !((drawing_hud || drawing_play_panel) && hud_atlas)) fill(rect,(SDL_Color){0,0,0,85});
+    if(!available && !drawing_game_window && !ornate_menu_style() && !((drawing_hud || drawing_play_panel) && hud_atlas)) fill(rect,(SDL_Color){0,0,0,85});
     if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { rect, action, available, brass };
 }
 
@@ -1989,6 +2003,10 @@ static void menu_hover_sound(int action)
 
 static void menu_button(SDL_FRect rect, int action, const char* label, bool available)
 {
+    if (drawing_game_window && (!strcmp(label, "^") || !strcmp(label, "v"))) {
+        game_arrow(rect, action, *label == '^', available);
+        return;
+    }
     button(rect, action, "", -1, false, available);
     if(ornate_menu_style() && !drawing_menu_window) {
         main_menu_label(rect,label,menu_control_color(rect,false,available),available && pressed_action==action,false);
@@ -2335,8 +2353,10 @@ static bool draw_portrait(int number,SDL_FRect rect)
             tig_video_buffer_destroy(buffer);
         }
     }
-    fill(rect,(SDL_Color){17,12,9,255});outline(rect,GOLD);
-    rect.x+=5;rect.y+=5;rect.w-=10;rect.h-=10;
+    if (drawing_game_window) game_piece(PIECE_FACE, rect);
+    else {fill(rect,(SDL_Color){17,12,9,255});outline(rect,GOLD);}
+    float inset = drawing_game_window ? 3 : 5;
+    rect.x+=inset;rect.y+=inset;rect.w-=2*inset;rect.h-=2*inset;
     if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
     else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
     return (hd && hd->texture) || portrait_texture;
@@ -3815,7 +3835,7 @@ static void draw_quickslot_hint(void)
 static void draw_gameplay_hud(void)
 {
     int panel=native_panel();
-    bool show_bars=hud && !journal && (!panel || panel==4);
+    bool show_bars=hud && !journal && (!panel || panel==4 || (game_window_over_world() && !tactical_active()));
     if(show_bars && tactical_active())draw_tactical_preview();
     if(hud_hidden)return;
 
@@ -3850,6 +3870,7 @@ static void render_overlay(SDL_Renderer* target)
     button_overflow_hint[0]=0;
     tutorial_pad_visible=false;
     drawing_menu_window=false;
+    drawing_game_window=false;
     if(menu) {
         draw_menu();
         if(mainmenu_ui_window_type_get()==MM_WINDOW_MAINMENU && !confirming_menu) {
@@ -3859,6 +3880,9 @@ static void render_overlay(SDL_Renderer* target)
         }
     }
     else {
+        float pointer_x=mouse_x,pointer_y=mouse_y;
+        /* Nothing behind an open window answers to the pointer. */
+        if(game_window_over_world())mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
         draw_world_bubbles();
         world_hover_rect=(SDL_FRect){0};
@@ -3866,10 +3890,10 @@ static void render_overlay(SDL_Renderer* target)
         drawing_hud=true;
         draw_gameplay_hud();
         drawing_hud=false;
+        mouse_x=pointer_x;mouse_y=pointer_y;
         drawing_play_panel=true;
         if(journal || native_panel())button_count=0;
         if(journal) draw_journal();
-        float pointer_x=mouse_x,pointer_y=mouse_y;
         item_menu_hold_pointer();
         draw_play_panels();
         draw_binding_bar();
@@ -4421,6 +4445,7 @@ static bool modern_ui_start(void)
     glow_texture = make_glow();
     menu_scene_load();
     menu_windows_load();
+    game_windows_load();
     SDL_Surface* background=menu_scene?NULL:SDL_LoadPNG("modern-ui/menu-background.png");
     if(background) {
         menu_background_width=(float)background->w;menu_background_height=(float)background->h;
@@ -4970,6 +4995,7 @@ void modern_ui_exit(void)
     glow_texture = NULL;
     menu_scene_release();
     menu_windows_release();
+    game_windows_release();
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
     SDL_DestroyTexture(single_player_texture);single_player_texture=NULL;

@@ -36,8 +36,9 @@ enum { SDL_BLENDMODE_NONE, SDL_BLENDMODE_BLEND, SDL_BLENDMODE_ADD, GLOW_SIZE = 4
 typedef struct { SDL_BlendMode blend; } SDL_Texture;
 typedef struct { int unused; } SDL_Renderer;
 static SDL_Renderer* renderer;
-static SDL_Texture glow, menu, window_plaques, atlas, *glow_texture, *main_menu_texture, *menu_plaques, *hud_atlas;
-typedef enum { BRASS_NONE, BRASS_MENU, BRASS_WINDOW, BRASS_MAIN_MENU, BRASS_HUD } Brass;
+static SDL_Texture glow, menu, window_plaques, atlas, sheet, *glow_texture, *main_menu_texture, *menu_plaques, *hud_atlas, *game_sheet;
+enum { PIECE_BUTTON = 7 };
+typedef enum { BRASS_NONE, BRASS_MENU, BRASS_WINDOW, BRASS_MAIN_MENU, BRASS_HUD, BRASS_GAME } Brass;
 static bool whole_plaque;
 static const SDL_Color GOLD = {210, 178, 105, 255};
 static SDL_BlendMode draw_blend;
@@ -54,19 +55,20 @@ static void plaque(SDL_Texture* t, SDL_FRect r) { assert(t->blend == SDL_BLENDMO
 static void menu_plaque_texture(SDL_FRect r, bool whole) { whole_plaque = whole; plaque(main_menu_texture, r); }
 static void menu_window_plaque(SDL_FRect r, bool light) { assert(!light); plaque(menu_plaques ? menu_plaques : main_menu_texture, r); }
 static void hud_button_texture(SDL_FRect r) { plaque(hud_atlas, r); }
+static void game_piece_light(int piece, SDL_FRect r, Uint8 strength) { assert(piece == PIECE_BUTTON && strength); lit = r; plaques++; }
 """ + ''.join(map(function, ('redden_wood', 'brighten_plaque', 'focus_glow'))) + r"""
 static void reset(void)
 { lines = fills = glows = plaques = 0; draw_blend = SDL_BLENDMODE_NONE; menu.blend = window_plaques.blend = atlas.blend = SDL_BLENDMODE_BLEND; }
 int main(void)
 {
     SDL_FRect r = {100, 50, 180, 36};
-    glow_texture = &glow; main_menu_texture = &menu; menu_plaques = &window_plaques; hud_atlas = &atlas;
+    glow_texture = &glow; main_menu_texture = &menu; menu_plaques = &window_plaques; hud_atlas = &atlas; game_sheet = &sheet;
 
     reset(); redden_wood(r, 5);
     assert(fills == 1 && !lines && draw_blend == SDL_BLENDMODE_NONE);
     assert(filled.x == 105 && filled.y == 55 && filled.w == 170 && filled.h == 26);
 
-    for (Brass brass = BRASS_MENU; brass <= BRASS_HUD; brass++) {
+    for (Brass brass = BRASS_MENU; brass <= BRASS_GAME; brass++) {
         reset(); whole_plaque = false; focus_glow(r, brass);
         assert(whole_plaque == (brass == BRASS_MAIN_MENU));
         assert(glows == 1 && plaques == 1 && !lines);

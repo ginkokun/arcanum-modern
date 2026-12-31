@@ -1252,6 +1252,119 @@ static float pad_inventory_tips(float right,float y,bool draw)
     return total;
 }
 
+/* Controller tips on the wood under the window's fields. Y is named for what it does
+ * to the thing in focus. The other names are those of the former strip. */
+static SDL_FRect game_tips;
+enum { PAD_TIP = 28 }; /* the height of a sign */
+
+/* Cuts "Assign quick slot · LB/RB: scroll" at its dots. */
+static int pad_tip_parts(char* text, const char** parts, int room)
+{
+    int count = 0;
+    while (text && count < room) {
+        parts[count++] = text;
+        text = strstr(text, " · ");
+        if (text) {
+            *text = 0;
+            text += strlen(" · ");
+        }
+    }
+    return count;
+}
+
+/* One tip. The signs of buttons in it are as tall as the one before it, and on the same line. */
+static float pad_tip(const char* text, SDL_FRect r, bool draw)
+{
+    float x = r.x;
+    while (*text) {
+        const char* sign = strstr(text, "\xee\x80"); /* pad_mark_text() */
+        float width;
+        if (sign == text) {
+            int mark = (Uint8)text[2] - 0x80;
+            width = PAD_TIP * pad_mark_aspect(mark);
+            if (draw) pad_mark_draw(mark, (SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, width, PAD_TIP }, GOLD);
+            text += 3;
+        } else {
+            char part[512];
+            size_t length = sign ? (size_t)(sign - text) : strlen(text);
+            SDL_strlcpy(part, text, SDL_min(length + 1, sizeof(part)));
+            width = ceilf(button_text_bounds(0, part).w) + 2;
+            if (draw) button_label(0, part, (SDL_FRect) { x, r.y, width, r.h }, false, GAME_TEXT);
+            text += length;
+        }
+        x += width + (*text ? 2 : 0);
+    }
+    return x - r.x;
+}
+
+static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
+{
+    SDL_GamepadButton glyphs[8];
+    const char *labels[8], *parts[4];
+    char former[1024];
+    int count = 0;
+    bool plain = item_menu_valid() || intgame_mode_get() == INTGAME_MODE_QUANTITY;
+    int64_t item = plain || inven_ui_drag_item_obj_get() ? 0 : pad_inventory_item(), owner = 0;
+    if (item && !item_parent(item, &owner)) owner = 0;
+    bool theirs = item && owner != inv->pc;
+    pad_format_prompt(former, sizeof(former), pad_binding_hint());
+    int part_count = plain ? 0 : pad_tip_parts(former, parts, SDL_arraysize(parts));
+    if (item && inv->mode == INVEN_UI_MODE_BARTER && inv->target && !critter_pc_leader_get(inv->target)) {
+        glyphs[count] = SDL_GAMEPAD_BUTTON_NORTH;
+        labels[count++] = theirs ? tr("Acheter", "Buy") : tr("Vendre", "Sell");
+    }
+    glyphs[count] = modern_pad_confirm(&gamepad);
+    labels[count++] = item && inv->mode < INVEN_UI_MODE_NPC_IDENTIFY ? tr("Prendre", "Pick up") : tr("Valider", "Confirm");
+    for (int i = theirs ? 1 : 0; i < part_count; i++) {
+        glyphs[count] = i ? SDL_GAMEPAD_BUTTON_INVALID : SDL_GAMEPAD_BUTTON_WEST;
+        labels[count++] = parts[i];
+    }
+    glyphs[count] = modern_pad_back(&gamepad);
+    labels[count++] = tr("Retour", "Back");
+    float x = r.x;
+    for (int i = 0; i < count; i++) {
+        if (glyphs[i] != SDL_GAMEPAD_BUTTON_INVALID) {
+            if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, PAD_TIP, PAD_TIP }, glyphs[i]);
+            x += PAD_TIP + 6;
+        }
+        x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, draw) + 24;
+    }
+    return x - 24 - r.x;
+}
+
+static float game_tips_height(void)
+{
+    return fmaxf(PAD_TIP, ceilf(fonts[0].size * 1.35f));
+}
+
+/* Whether the tips fit on this wood, clear of what is over and under it, and two lines
+ * of a message beside the quick slots. */
+static bool game_tips_fit(const ModernInventory* inv, float width, float height)
+{
+    return game_tips_height() + 16 <= height && 2 * text_line_height() <= GAME_BESIDE && pad_game_tips(inv, (SDL_FRect) { 0 }, false) <= width;
+}
+
+/* Tips stand in the middle of the free wood, half way from the fields to the quick slots.
+ * They do not move for a message: it goes beside the quick slots. If it is too long for
+ * that place or the letters are too large, it keeps the free wood, and the tips take the
+ * place over the window, where they were. Returns the place of the message. */
+static SDL_FRect game_tips_place(const ModernInventory* inv, SDL_FRect wood, SDL_FRect beside, const char* message)
+{
+    game_tips = (SDL_FRect) { 0 };
+    if (!gamepad.active || !gamepad.enabled || !gamepad.device) return wood;
+    float height = game_tips_height(), width = pad_game_tips(inv, game_tips, false);
+    float lines = message ? menu_paragraph(message, (SDL_FRect) { 0, 0, beside.w, 0 }, 0, GOLD) * text_line_height() : 0;
+    if (game_tips_fit(inv, wood.w, wood.h) && lines <= beside.h) {
+        game_tips = (SDL_FRect) { wood.x, wood.y + (wood.h - height) / 2, wood.w, height };
+        beside.y += (beside.h - lines) / 2;
+        return beside;
+    }
+    /* The party's portraits leave room for the former tips there. */
+    if (inv->mode == INVEN_UI_MODE_INVENTORY && inventory_party.count) game_tips = (SDL_FRect) { 0 };
+    else game_tips = (SDL_FRect) { fmaxf(12, (canvas_w - width) / 2), fmaxf(4, (inventory_rect.y - height) / 2), width, height };
+    return wood;
+}
+
 static void pad_draw(void)
 {
     if(pad_screen()!=4)pad_collect_focus(); /* Dialogues collect before drawing the answers. */
@@ -1278,6 +1391,13 @@ static void pad_draw(void)
     bool inv_panel=native_panel()==2;
     ModernInventory inv_state={0};
     bool inv_single=inv_panel && modern_inventory_state(&inv_state) && inv_state.mode==INVEN_UI_MODE_INVENTORY;
+    if (inv_panel && game_sheet && !(inv_single && inventory_party.count && game_tips.w <= 0)) {
+        if (game_tips.w <= 0 || (!inv_state.pc && !modern_inventory_state(&inv_state))) return;
+        if (game_tips.y < inventory_rect.y)
+            fill((SDL_FRect) { game_tips.x - 8, game_tips.y - 2, game_tips.w + 16, game_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
+        pad_game_tips(&inv_state, game_tips, true);
+        return;
+    }
     bool binding=(inv_panel || native_panel()==5) && !item_menu_valid();
     float width=modal?((pad_options() || pad_sheet())?fminf(1160,canvas_w-24):inv_panel?fminf(1200,canvas_w-24):binding?740:native_panel()==3?980:360):fminf(1200,canvas_w-24);
     if(inv_single && inventory_party.count) {

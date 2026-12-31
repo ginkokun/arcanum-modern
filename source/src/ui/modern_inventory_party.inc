@@ -20,6 +20,7 @@ static bool inventory_party_visible(void)
 }
 
 static float pad_inventory_tips(float right,float y,bool draw);
+static bool game_tips_fit(const ModernInventory* inv, float width, float height);
 
 /* Every member's place in the strip above the panel. Portraits alone when the
  * names do not fit beside the controller tips. */
@@ -36,7 +37,10 @@ static void inventory_party_layout(SDL_FRect panel)
         widths[i] = fmaxf(108, ceilf(portrait + button_text_bounds(BUTTON_FONT, actor_name(members[i])).w + 28));
         total += widths[i] + gap;
     }
-    const float tips = pad_inventory_tips(0, 0, false);
+    /* The painted window has a line of its own for the tips, unless the letters are large. */
+    ModernInventory inv;
+    float tips = pad_inventory_tips(0, 0, false);
+    if (tips > 0 && game_sheet && modern_inventory_state(&inv) && game_tips_fit(&inv, panel.w - 48, GAME_WOOD)) tips = 0;
     inventory_party.right = panel.x + panel.w - 4;
     inventory_party.names = total <= room - (tips > 0 ? tips + 12 : 0);
     float x = panel.x + 4, y = panel.y - height - 4;
@@ -110,6 +114,27 @@ static void inventory_party_load(int64_t actor, SDL_FRect bar)
     if (ratio > 0) fill(bar, critter_encumbrance_level_get(actor) >= ENCUMBRANCE_LEVEL_SIGNIFICANT ? UI_RED : GOLD);
 }
 
+/* A plate stands on two pins that go down behind the case: none of them crosses its
+ * edge or stands over its steel corners. */
+static void inventory_party_pins(SDL_FRect r)
+{
+    const float corner = 44, width = 6.7f;
+    float inset = r.w * .25f, left = r.x + inset, right = r.x + r.w - inset - width;
+    float first = inventory_rect.x + corner, last = inventory_rect.x + inventory_rect.w - corner - width;
+    left = fmaxf(left, first);
+    right = fminf(right, last);
+    SDL_Rect above = { 0, 0, (int)canvas_w + 1, (int)inventory_rect.y };
+    SDL_SetRenderClipRect(renderer, &above);
+    if (right - left < 24) {
+        /* Without its name the plate is narrow: one pin in the middle. */
+        left = SDL_clamp(r.x + (r.w - width) / 2, first, last);
+        right = left;
+    }
+    game_piece(PIECE_PIN, (SDL_FRect) { left, r.y + r.h - 4, width, 20 });
+    if (right > left) game_piece(PIECE_PIN, (SDL_FRect) { right, r.y + r.h - 4, width, 20 });
+    SDL_SetRenderClipRect(renderer, NULL);
+}
+
 static void draw_inventory_party(const ModernInventory* inv)
 {
     int64_t held = inven_ui_drag_item_obj_get();
@@ -119,7 +144,11 @@ static void draw_inventory_party(const ModernInventory* inv)
         bool shown = member == inv->pc, over = inside(r, mouse_x, mouse_y);
         int reason = held && !shown ? modern_inventory_give_reason(held, member, 1) : 0;
         bool available = held ? !reason : shown || (inventory_can_switch_member(inv) && inventory_member_ready(member));
-        if (hud_atlas) hud_button_surface(r, shown, available, false);
+        if (drawing_game_window) {
+            inventory_party_pins(r);
+            game_piece(shown ? PIECE_PLATE_ON : PIECE_PLATE, r);
+            if (over && available && !shown) game_piece_tinted(PIECE_PLATE_ON, r, (SDL_Color) { 255, 255, 255, 105 });
+        } else if (hud_atlas) hud_button_surface(r, shown, available, false);
         else {
             fill(r, (SDL_Color) { 24, 17, 11, 255 });
             outline(r, shown || (over && available) ? UI_RED : MUTED);
@@ -127,17 +156,19 @@ static void draw_inventory_party(const ModernInventory* inv)
         float side = r.h - 10;
         SDL_FRect portrait = { r.x + 5, r.y + 5, side, side };
         if (!inventory_party.names) portrait.h -= 5;
-        fill(portrait, (SDL_Color) { 12, 9, 6, 255 });
-        tactical_portrait(member, (SDL_FRect) { portrait.x + 1, portrait.y + 1, portrait.w - 2, portrait.h - 2 });
+        if (drawing_game_window) game_piece(PIECE_SMALL_FACE, portrait);
+        else fill(portrait, (SDL_Color) { 12, 9, 6, 255 });
+        float inset = drawing_game_window ? 2.5f : 1;
+        tactical_portrait(member, (SDL_FRect) { portrait.x + inset, portrait.y + inset, portrait.w - 2 * inset, portrait.h - 2 * inset });
         if (!available) fill(portrait, (SDL_Color) { 12, 9, 6, 150 });
         else if (over && held && !shown) fill(portrait, (SDL_Color) { 240, 190, 90, 60 });
-        outline(portrait, shown || (over && available) ? UI_RED : MUTED);
+        if (!drawing_game_window) outline(portrait, shown || (over && available) ? UI_RED : MUTED);
         if (reason) draw_item_mark(FIT_UNUSABLE, portrait.x + portrait.w - side * .36f, portrait.y - 2, side * .42f);
         const char* name = actor_name(member);
         if (inventory_party.names) {
             SDL_FRect label = { portrait.x + side + 9, r.y + 4, r.w - side - 24, r.h - 18 };
             button_label(BUTTON_FONT, name, label, false,
-                available ? shown || over ? UI_RED : MENU_IVORY : (SDL_Color) { 128, 114, 88, 255 });
+                available ? drawing_game_window ? shown || over ? GAME_CHOSEN : GAME_TEXT : shown || over ? UI_RED : MENU_IVORY : (SDL_Color) { 128, 114, 88, 255 });
             inventory_party_load(member, (SDL_FRect) { label.x, r.y + r.h - 12, label.w, 4 });
         } else inventory_party_load(member, (SDL_FRect) { portrait.x, r.y + r.h - 9, portrait.w, 4 });
     }

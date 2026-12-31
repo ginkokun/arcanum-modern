@@ -608,11 +608,33 @@ static int tab_shown;
 static GameSaveInfo saved = { .version = 25, .pc_level = 24, .pc_name = "Lorem Ipsum" };
 static ModernHdDownload download;
 
+/* tests/game_windows has a world of its own. */
+#ifndef PROBE_WORLD
 bool mainmenu_ui_is_active(void) { return true; }
 MainMenuWindowType mainmenu_ui_window_type_get(void) { return shown; }
+IntgameMode intgame_mode_get(void) { return 0; }
+void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
+{
+    (void)object;
+    (void)pc;
+    snprintf(text, size, "Lorem Ipsum");
+}
+
+int stat_level_get(int64_t object, int stat)
+{
+    (void)object;
+    return 8 + stat % 13;
+}
+
+int obj_field_int32_get(int64_t object, int field)
+{
+    (void)field;
+    return (int)object;
+}
+#endif
+
 mes_file_handle_t mainmenu_ui_mes_file(void) { return 1; }
 bool slide_ui_is_active(void) { return false; }
-IntgameMode intgame_mode_get(void) { return 0; }
 int tig_button_is_hidden(tig_button_handle_t handle, bool* hidden)
 {
     (void)handle;
@@ -715,13 +737,6 @@ void datetime_format_time(DateTime* time, char* text, size_t size)
 }
 
 int64_t player_get_local_pc_obj(void) { return 1; }
-void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
-{
-    (void)object;
-    (void)pc;
-    snprintf(text, size, "Lorem Ipsum");
-}
-
 int tig_video_buffer_data(TigVideoBuffer* buffer, TigVideoBufferData* data)
 {
     (void)buffer;
@@ -803,12 +818,6 @@ void objid_id_to_str(char* text, ObjectID id)
     strcpy(text, "none");
 }
 
-int stat_level_get(int64_t object, int stat)
-{
-    (void)object;
-    return 8 + stat % 13;
-}
-
 int stat_base_get(int64_t object, int stat)
 {
     (void)object;
@@ -836,12 +845,6 @@ char* tech_skill_name(int skill) { return words(80 + skill, 14); }
 char* tech_discipline_name_get(int discipline) { return words(90 + discipline, 16); }
 bool item_is_item(int64_t object) { return object != 0; }
 int64_t sub_4685A0(int number) { return number; }
-int obj_field_int32_get(int64_t object, int field)
-{
-    (void)field;
-    return (int)object;
-}
-
 const char* description_get(int number) { return words(number, 10 + number % 14); }
 bool background_rules_validate(const char* text, char* error, size_t size)
 {

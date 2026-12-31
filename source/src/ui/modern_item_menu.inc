@@ -382,12 +382,20 @@ static void item_menu_tick(void)
     else if (choice >= 0) modern_inventory_give(item, to);
 }
 
+static void item_menu_line(SDL_FRect line)
+{
+    if (drawing_game_window) game_piece(PIECE_SEAM, line);
+    else fill(line, (SDL_Color) { 122, 92, 48, 255 });
+}
+
 static void item_menu_portrait(int64_t to, SDL_FRect rect, bool available)
 {
-    fill(rect, (SDL_Color) { 12, 9, 6, 255 });
-    tactical_portrait(to, (SDL_FRect) { rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2 });
+    if (drawing_game_window) game_piece(PIECE_SMALL_FACE, rect);
+    else fill(rect, (SDL_Color) { 12, 9, 6, 255 });
+    float inset = drawing_game_window ? 2.5f : 1;
+    tactical_portrait(to, (SDL_FRect) { rect.x + inset, rect.y + inset, rect.w - 2 * inset, rect.h - 2 * inset });
     if (!available) fill(rect, (SDL_Color) { 12, 9, 6, 150 });
-    outline(rect, MUTED);
+    if (!drawing_game_window) outline(rect, MUTED);
 }
 
 static void item_menu_reason(int reason, int64_t to, SDL_FRect area)
@@ -403,9 +411,9 @@ static void draw_item_menu(void)
     ItemMenuLayout menu = item_menu_layout();
     const SDL_Color ivory = MENU_IVORY, faded = { 128, 114, 88, 255 };
     /* The wood alone would let the item grid show through. */
-    fill(menu.box, (SDL_Color) { 14, 9, 6, 255 });
+    if (!drawing_game_window) fill(menu.box, (SDL_Color) { 14, 9, 6, 255 });
     hud_panel(menu.box);
-    if (menu.line.w > 0) fill(menu.line, (SDL_Color) { 122, 92, 48, 255 });
+    if (menu.line.w > 0) item_menu_line(menu.line);
     if (menu.count) {
         const char* title = tr("Envoyer à", "Send to");
         SDL_FRect head = menu.header;
@@ -413,18 +421,19 @@ static void draw_item_menu(void)
         button_label(0, title, (SDL_FRect) { head.x, head.y, width, head.h }, false, MUTED);
         SDL_FRect rest = { head.x + width + 12, head.y, head.w - width - 12, head.h };
         if (menu.blocked) item_menu_reason(menu.blocked, item_menu.actor, rest);
-        else fill((SDL_FRect) { rest.x, rest.y + rest.h / 2, rest.w, 2 }, (SDL_Color) { 122, 92, 48, 255 });
+        else item_menu_line((SDL_FRect) { rest.x, rest.y + rest.h / 2, rest.w, 2 });
     }
     int member = 0;
     for (int i = 0; i < menu.row_count; i++) {
         const ItemMenuRow* row = &menu.rows[i];
         SDL_FRect r = row->rect;
         bool over = item_menu.pad ? row->choice == item_menu.focus : row->enabled && inside(r, mouse_x, mouse_y);
-        if (over) {
+        if (over && drawing_game_window && row->enabled) game_piece(PIECE_SMALL_ON, r);
+        else if (over) {
             fill(r, row->enabled ? (SDL_Color) { 112, 24, 18, 235 } : (SDL_Color) { 46, 34, 24, 235 });
             outline(r, row->enabled ? UI_RED : MUTED);
         }
-        SDL_Color color = row->enabled ? ivory : faded;
+        SDL_Color color = row->enabled ? drawing_game_window && over ? GAME_CHOSEN : ivory : faded;
         if (row->choice == ITEM_MENU_PREVIOUS || row->choice == ITEM_MENU_NEXT) {
             control_symbol(r, row->choice == ITEM_MENU_NEXT ? ">" : "<", row->enabled, over);
             continue;
