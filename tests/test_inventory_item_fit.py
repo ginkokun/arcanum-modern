@@ -123,7 +123,7 @@ static void ellipse(float x,float y,float a,float b,SDL_Color c){(void)x;(void)y
 static bool SDL_RenderGeometry(void* r,void* t,const SDL_Vertex* v,int n,const int* i,int m)
 {(void)r;(void)t;(void)v;(void)m;if(i){assert(n==4);quads++;}else{assert(n==3);triangles++;}return true;}
 static void hud_panel(SDL_FRect r){panel=r;panels_drawn++;}
-enum {PIECE_MARK_NO=1,PIECE_MARK_LOW};static bool drawing_game_window;static int cast_piece;
+enum {PIECE_MARK_NO=1,PIECE_MARK_LOW};static bool drawing_game_window;static float cast_mark_side=20;static int cast_piece;
 static void game_piece(int piece,SDL_FRect r){assert(drawing_game_window && r.w==r.h && r.w>=14);cast_piece=piece;}
 /* Ten pixels a character; records which rows were drawn, by color. */
 static int reason_rows,body_rows,overflow;

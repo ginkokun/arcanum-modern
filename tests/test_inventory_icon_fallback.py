@@ -101,6 +101,7 @@ static int64_t modern_inventory_at(int x, int y)
 static int64_t inven_ui_drag_item_obj_get(void) { return 0; }
 static bool inventory_match(int64_t obj) { return obj == ITEM_HANDLE; }
 enum { SALE_UNFILTERED, SALE_SHORT_ON_GOLD, PIECE_MARK_GOLD };
+static float cast_mark_side=20;
 static void game_piece(int piece, SDL_FRect rect) { (void)piece; (void)rect; assert(false); }
 static void draw_item_fit(int64_t obj, int64_t viewer, SDL_FRect area) { (void)area; assert(obj == ITEM_HANDLE && viewer == 2); }
 static int modern_inventory_sale_status(int64_t obj) { assert(obj == ITEM_HANDLE); return SALE_UNFILTERED; }

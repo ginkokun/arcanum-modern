@@ -142,7 +142,7 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Button | Every command with a word. Red marks what is switched on. |
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
 | Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
-| Marks | Small brass castings on an item: a barred disc for what cannot be used, a triangle for a penalty, a red tag for what the merchant cannot afford. Their shapes differ, not only their colors. |
+| Marks | Small brass castings on an item: a barred disc for what cannot be used, a triangle for a penalty, a red tag for what the merchant cannot afford. Their shapes differ, not only their colors. All marks of a window have one size, whatever the size of the item. |
 
 Places for things that are not worn show a cast shape of what belongs there.
 
@@ -157,6 +157,8 @@ Places for things that are not worn show a cast shape of what belongs there.
 | Green 155, 212, 138 and red 255, 154, 124 | Better and worse than what is worn, and a reason why an item does not suit. |
 
 Enlarged letters shrink where a label would be cut, but never below their size at 100 %.
+
+Translated names are longer than the English ones. On a card a name with a word too long to stand beside the picture goes under it, over the full width. A name of two lines spreads them as far as its place allows. Check a new window in every published language at 1280×800 and 800×600.
 
 ### Tips and messages
 

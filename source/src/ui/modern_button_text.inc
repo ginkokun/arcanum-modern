@@ -104,8 +104,8 @@ static float button_label_scale(int font_id,const char* text,float width,float h
     int enlarged=font_id>=4?button_scale:text_scale;
     float scale=1,least=(drawing_menu_window || drawing_game_window) && enlarged>100?100.0f/enlarged:1;
     *layout=button_text_layout(font_id,text,width,height);
-    /* Two lines that fill the whole button count as too large as well. */
-    while((layout->shortened || layout->height>height-(layout->count==2?8:0)) && scale>least) {
+    /* Two lines that fill a whole button of the menu count as too large as well. */
+    while((layout->shortened || layout->height>height-(layout->count==2 && drawing_menu_window?8:0)) && scale>least) {
         scale=fmaxf(least,scale-.04f);
         *layout=button_text_layout(font_id,text,width/scale,height/scale);
     }
@@ -123,6 +123,11 @@ static bool button_label(int font_id,const char* text,SDL_FRect rect,bool center
         (int)floorf(rect.x+rect.w)-(int)ceilf(rect.x),(int)floorf(rect.y+rect.h)-(int)ceilf(rect.y)};
     if(clipped)SDL_GetRectIntersection(&clip,&old_clip,&clip);
     SDL_SetRenderClipRect(renderer,&clip);
+    if(drawing_game_window && layout.count==2) {
+        /* Two lines of a name stand as far apart as the place allows, up to the pitch of a text. */
+        float more=fmaxf(0,fminf(fonts[font_id].size*1.08f-layout.step,rect.h/scale-layout.height-4));
+        layout.step+=more;layout.top-=more/2;
+    }
     float y = rect.y + layout.top * scale;
     for(int i=0;i<layout.count;i++) {
         SDL_FRect ink=layout.ink[i];

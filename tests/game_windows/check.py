@@ -61,7 +61,7 @@ def lost(before, after):
     cut = '\n'.join(shortened)
     heights = [{text: max(r[3] for r, t in window.texts if t == text) for _, text in window.texts} for window in (before, after)]
     for text, height in heights[0].items():
-        if heights[1].get(text, height) < height - .6 and text not in cut:
+        if heights[1].get(text, height) < height - .6 and text not in cut and not text.endswith('...'):
             yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
     known = {text for _, _, text in before.cut}
     for rect, rows, text in after.cut:

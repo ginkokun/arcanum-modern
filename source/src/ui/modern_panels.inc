@@ -388,7 +388,7 @@ static void inventory_grid(SDL_FRect r,int legacy_x,int legacy_y,int rows,int sc
         if(modern_inventory_sale_status(obj)==SALE_SHORT_ON_GOLD) {
             /* Keep the native price quote on hover and the stack count visible. */
             SDL_FRect mark={footprint.x+footprint.w-15,footprint.y+1,14,17};
-            if(drawing_game_window)game_piece(PIECE_MARK_GOLD,mark);
+            if(drawing_game_window)game_piece(PIECE_MARK_GOLD,(SDL_FRect){footprint.x+footprint.w-1-cast_mark_side,footprint.y+1,cast_mark_side,cast_mark_side});
             else {
                 fill(mark,(SDL_Color){66,24,12,255});outline(mark,GOLD);
                 fill((SDL_FRect){mark.x+6,mark.y+3,2,7},GOLD);
@@ -894,6 +894,7 @@ static void draw_inventory(void)
     if(party){y+=10;inventory_party_layout((SDL_FRect){x,y,w,834});}
     inventory_rect=(SDL_FRect){x,y,w,834};
     InventoryPlaces p=drawing_game_window?game_inventory_places(&inv,single,inventory_rect):inventory_places(&inv,single,inventory_rect);
+    cast_mark_side=SDL_clamp(floorf(p.bag/20)-1,14.f,22.f); /* two of them fit side by side in a cell */
     if(drawing_game_window)game_case(inventory_rect);
     else frame(inventory_rect);
     if(party)draw_inventory_party(&inv);

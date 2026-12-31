@@ -155,8 +155,8 @@ const PIECES = {
   /* what does not suit: a badge of red enamel with a brass bar, and a brass plate with a warning cut into it */
   mark_no: [36, 36, [0, 0, 0, 0], T => badge(T)],
   mark_low: [36, 36, [0, 0, 0, 0], T => warning(T)],
-  /* the merchant is short of gold for it: a small tag */
-  mark_gold: [28, 34, [0, 0, 0, 0], T => tag(T)],
+  /* the merchant is short of gold for it: a square tag */
+  mark_gold: [36, 36, [0, 0, 0, 0], T => tag(T)],
 };
 /* the plates of those who carry things; brass pins hold them to the case */
 function plate(T, on) {
@@ -165,24 +165,25 @@ function plate(T, on) {
   T.part({ box: pad(...q), draw: rr(...i, 3), z: { cut: 3 }, prof: P.flat(0), m: on ? hot(...i) : walnut({ gain: .55, x: 200 }) });
 }
 
-/* Both are 20 units wide in a window, so every part of them is thick. */
+/* The marks are about 20 units wide in a window, so every part of them is thick. All look
+ * equally large: a pointed one fills its square, a round one a little less, a square one least. */
 function badge(T) {
-  const [x, y] = p(18, 18), r = 17 * U, box = pad(...p(0, 0, 36, 36)), disc = q => g => { g.beginPath(); g.arc(x, y, q, 0, 7); g.fill(); };
+  const [x, y] = p(18, 18), r = 16.5 * U, box = pad(...p(0, 0, 36, 36)), disc = q => g => { g.beginPath(); g.arc(x, y, q, 0, 7); g.fill(); };
   T.part({ box, draw: disc(r), z: 'on', prof: P.round(4.6, 3.4), m: brass({ age: .5, x: 12 }) });
   T.part({ box, draw: disc(r - 4.3), z: { cut: 3 }, prof: P.flat(0), m: lacquer([.17, .0095, .006], { raw: 1, chip: .5, r: .7, s: .35 }) });
   T.part({ box, draw: g => { g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillRect(-r + 2.5, -2.7, 2 * r - 5, 5.4); g.restore(); }, z: 'on', prof: P.round(3.6, 2.6), m: brass({ age: .25, x: 60 }) });
 }
 function warning(T) {
-  const box = pad(...p(0, 0, 36, 36)), plate = g => { g.lineWidth = 5 * U; trace(g, [p(18, 4.6), p(33, 31.4), p(3, 31.4)], true); g.fill(); g.stroke(); };
+  const box = pad(...p(0, 0, 36, 36)), plate = g => { g.lineWidth = 5 * U; trace(g, [p(18, 3.8), p(33.2, 32), p(2.8, 32)], true); g.fill(); g.stroke(); };
   T.part({ box, draw: plate, z: 'on', prof: P.round(3.6, 2.6), m: metal([.62, .40, .15], { rough: .62, age: .16, x: 4, green: .2 }) });
   T.part({ box, draw: g => { g.beginPath(); g.roundRect(...p(15.5, 11.4, 5, 11), 1.8); g.fill(); g.beginPath(); g.arc(...p(18, 26.8), 2.7 * U, 0, 7); g.fill(); }, z: { cut: 2.4 }, prof: P.flat(0), m: lacquer([.004, .003, .002], { r: .8, s: .2, chip: 0 }) });
 }
 
 function tag(T) {
-  const q = p(1, 1, 26, 32), box = pad(...q);
-  T.part({ box, draw: rr(...q, 3), z: 'on', prof: P.round(4, 2.8), m: brass({ age: .5, x: 22 }) });
+  const q = p(2.5, 2.5, 31, 31), box = pad(...q);
+  T.part({ box, draw: rr(...q, 4), z: 'on', prof: P.round(4, 2.8), m: brass({ age: .5, x: 22 }) });
   T.part({ box, draw: rr(q[0] + 3.4, q[1] + 3.4, q[2] - 6.8, q[3] - 6.8, 1.4), z: { cut: 2.4 }, prof: P.flat(0), m: lacquer([.085, .012, .007], { raw: 1, chip: .5, r: .7, s: .3 }) });
-  T.part({ box, draw: g => { g.beginPath(); g.roundRect(...p(11.8, 7.4, 4.4, 11.4), 1.6); g.fill(); g.beginPath(); g.arc(...p(14, 23.6), 2.5 * U, 0, 7); g.fill(); }, z: 'on', prof: P.round(2.6, 1.8), m: brass({ age: .3, x: 90 }) });
+  T.part({ box, draw: g => { g.beginPath(); g.roundRect(...p(15.4, 8.4, 5.2, 11.4), 1.8); g.fill(); g.beginPath(); g.arc(...p(18, 25), 2.8 * U, 0, 7); g.fill(); }, z: 'on', prof: P.round(2.6, 1.8), m: brass({ age: .3, x: 90 }) });
 }
 
 /* one piece on its bare board */
