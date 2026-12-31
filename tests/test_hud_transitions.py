@@ -52,7 +52,7 @@ static int panel;
 static bool over_world;
 static int native_panel(void) { return panel; }
 static bool game_window_over_world(void) { return over_world; }
-static bool work_window_shown(void) { return panel==5 || panel==7; }
+static bool work_window_shown(void) { return panel>=5 && panel<=8; }
 static void logbook_ui_close(void) { journal=false; }
 static void modern_intgame_hud_hide(bool hide) { classic_hidden=hide; }
 static void activate(int action) { (void)action; }
@@ -104,8 +104,8 @@ int main(void) {
         panel=2;bars=0;draw_gameplay_hud();assert(!bars);
         over_world=true;draw_gameplay_hud();assert(!bars && previews==3*turn);
         over_world=false;
-        /* Nor behind the spells, the skills and the schematics. */
-        for(panel=5;panel<=7;panel+=2){overlays=0;draw_gameplay_hud();assert(!overlays);}
+        /* Nor behind the spells and the skills, sleep, the schematics, and the points of fate. */
+        for(panel=5;panel<=8;panel++){overlays=0;draw_gameplay_hud();assert(!overlays);}
         panel=0;
     }
     tactical=false;

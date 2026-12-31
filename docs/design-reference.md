@@ -198,7 +198,25 @@ These windows stand in the same case and use the same trays, wells and buttons. 
 - A long explanation closes up its lines first. Its letters keep the size the player chose. If it is still too long, it ends in dots, and a slip over or under it, like that of any hint, has the whole text while the pointer or the controller's focus is on it. After a press on one of the two kinds of schematics its slip waits until one comes back to it, so what one chose lies open at once. The slip of the combining wheels lies on the two kinds of schematics, and leaves free what one looks at to decide: the drawing, its description, the skills and the parts.
 - What is out of reach is told in words beside the thing: not enough fatigue, a missing skill, a missing part. The reason comes first, and what the game has just said after it. The wheels are bright when they can turn, dim when something is missing, and dark without a schematic.
 
-Without game-fittings.png, or without the case, these windows have their former look. tests/work_windows compares both, as tests/game_windows does, measures the distances to the brass, and follows every press of the direction pad. For the schematics it has a table of where each press should lead.
+### Sleep, fate and amounts
+
+modern_small_windows.inc draws these with the same parts, and with these of its own:
+
+| Part | Use |
+| --- | --- |
+| Clock | The time of the game, with roman figures on old enamel, which lies in the shade of its brass ring. One picture serves every screen: where it is drawn smaller, its face is laid four times, half a pixel apart, so that its thin lines stay whole. |
+| Lamp | Red glass in a brass ring: dark, or lit while a point of fate is spent on that row. |
+| Minus, plus and two arrows | One less, one more, and all. Brass marks on buttons without words. |
+| Box | The board of a small question, with small steel corners. |
+
+- The rows of sleep keep their height. Over a row, a red hand turns to the hour at which the hero gets up, and the field under the clock says it in figures. Between two rows, where a click does nothing, both keep the last row, so the hand goes straight to the next. Nothing waits for the hand: a click sleeps at once, as before. Sleep until healed has no known end, so there is neither.
+- The clock has no hand for the seconds: the time of the game runs eight times faster than ours.
+- A chosen row of fate has a lit lamp, reddish letters and the plus of the former window in their colour. The light of the lamp is added to what it falls on, so its ring stays brass. The row under the pointer is red all over, so the two are never mistaken for each other.
+- What people say in the world can be read beside the points of fate, as before: the dark lies under their words, and the window over them.
+- The amount is asked in a small box with steel corners over the darkened inventory. Both keys and the number are equally high. The controller's ring goes around both keys and the number between them: left and right change it.
+- The controller's tips stand on the free wood. In the narrow column beside the hours long ones stand one under the other.
+
+Without game-fittings.png, or without the case, all these windows have their former look. tests/work_windows compares both, as tests/game_windows does, measures the distances to the brass, and follows every press of the direction pad. For the schematics it has a table of where each press should lead.
 
 ## Slips
 
@@ -309,13 +327,13 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
-| game-fittings.png | 2048 × 816 | What only the spells, skills and schematics need, on the same scale. |
+| game-fittings.png | 2048 × 1236 | What the inventory does not need: for spells, skills, schematics, sleep, fate and amounts, on the same scale. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
-tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 6.7 MB.
+tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 10.1 MB.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

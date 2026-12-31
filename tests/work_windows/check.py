@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the painted spells, skills and schematics with the windows they replace.
+"""Compare the painted spells, skills, schematics, sleep, fate and amounts with the windows they replace.
 
 check.py SDL_INCLUDE_FOLDER. probe.c opens them with the game's own drawing code, once
 with the picture of tools/game-fittings and once without it, which is the former look.
@@ -8,6 +8,8 @@ the same order and no smaller, no letter is smaller, and all of it stays in its 
 Besides, parts keep apart: no frame touches another, and letters and the controller's
 ring stay clear of the brass, at any size of the letters and in a language of long words.
 No piece of wood, paper or brass is drawn out more than one and a half times.
+The lamps burn in the rows of the points that are spent, and the clock shows the hour of the
+row under the pointer, or of the last one while the pointer is between two of them.
 An explanation ends in dots only where the former window lost its end as well. And a press
 of the direction pad leads where it led before.
 """
@@ -31,12 +33,17 @@ game.CARD_ARROWS = ('540', None, '541', None)
 HOOKS = {**game.HOOKS, 'modern_work_windows.inc': (
     ('static void work_piece_tinted(int fitting, SDL_FRect rect, SDL_Color tint)\n{\n',
      'static void work_piece_tinted(int fitting, SDL_FRect rect, SDL_Color tint)\n{\n    probe_fitting(fitting, rect);\n'),
-    ('        text = cut;\n', '        probe_dots(rect, rows - most, text);\n        text = cut;\n'))}
+    ('        text = cut;\n', '        probe_dots(rect, rows - most, text);\n        text = cut;\n')),
+    'modern_small_windows.inc': (
+        ('static void work_lamp(SDL_FRect r, bool lit)\n{\n', 'static void work_lamp(SDL_FRect r, bool lit)\n{\n    probe_lamp(r, lit);\n'),
+        ('    fill((SDL_FRect) { x - half, y - arm, 2 * half, 2 * arm }, color);\n',
+         '    fill((SDL_FRect) { x - half, y - arm, 2 * half, 2 * arm }, color);\n    probe_sign((SDL_FRect) { x - half, y - half, 2 * half, 2 * half });\n'),
+        ('static void draw_sleep_time(SDL_FRect r, int hours)\n{\n', 'static void draw_sleep_time(SDL_FRect r, int hours)\n{\n    probe_hours(hours);\n'))}
 # The windows are drawn on these screens too: large letters on a small screen are the hardest.
 SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150:150', '1280x1024:100:100')
 # How far the brass of a piece reaches in from its edge, and out of it, in units of the canvas.
 BRASS = {'P': (4.9, 0), 'A': (3.8, 0), 'SLOT': (3.8, 0), 'STRIP': (3.8, 0), 'TRAY': (4.4, 0), 'WELL': (4.4, 0), 'SLATE': (4.4, 0), 'FIELD': (3.4, 0),
-         'TITLE': (4.9, 0), 'SKILL': (10.4, 0), 'SIGN': (0, 2.5), 'PAPER': (0, 0), 'CASE': (11, 0)}
+         'TITLE': (4.9, 0), 'SKILL': (10.4, 0), 'SIGN': (0, 2.5), 'PAPER': (0, 0), 'LAMP': (0, 0), 'CLOCK': (23, 0), 'CASE': (11, 0)}
 FRAMES_APART, CLEAR = 2, 4
 # The ring is 3 units wide, on the edge of its control.
 RING = 1.5
@@ -53,6 +60,14 @@ WAYS = {('930', 'down'): ('934',), ('937', 'down'): ('924',), ('923', 'down'): (
         ('922', 'left'): ('921', '920'), ('922', 'right'): ('929',), ('929', 'left'): ('922',)}
 # Controls of one kind stand in rows; up and down may reach another column of the same row.
 KINDS = (range(1500, 1510), (*range(1400, 1480), *range(1540, 1560)))
+
+
+def framed(window):
+    """The small box of an amount is one piece of the sheet, and the case of that window."""
+    for face in [face for face in window.faces if face[1] == 'BOX']:
+        window.faces.remove(face)
+        if window.name.startswith('amount'):
+            window.pictures.append((face[0], '/' + game.BOARD))
 
 
 def misplaced(old, new):
@@ -162,6 +177,7 @@ def signs(window):
     """The size of the largest picture on every control."""
     drawn = [(rect, 1, 1) for rect, name in window.pictures if name.startswith('/menu-')]
     drawn += [(rect, *TURN) for rect, kind in window.faces if kind == 'TURN']
+    drawn += [(rect, 1, 1) for rect, kind in window.faces if kind == 'MARK']
     for place, _, action in window.controls:
         inside = [(rect[2] * across, rect[3] * along) for rect, across, along in drawn if menu.outside(rect, place) < 1]
         if inside:
@@ -172,8 +188,12 @@ def shrunk(old, new):
     now = dict(signs(new))
     for action, size in signs(old):
         least = UNFRAMED if action in SKILLS else 1
-        # The lamp of a schematic became two wheels.
-        if action in now and action != '922' and min(now[action][i] - size[i] * least for i in (0, 1)) < -.3:
+        # The lamp of a schematic became two wheels. An arrow of a description is one piece with its button.
+        if action == '922' or action in ARROWS:
+            continue
+        if action not in now:
+            yield f'has no sign on control {action}'
+        elif min(now[action][i] - size[i] * least for i in (0, 1)) < -.3:
             yield f'has a smaller sign on control {action}: {size} became {now[action]}'
 
 
@@ -186,6 +206,11 @@ def silent(old, new):
             # The dots themselves take the place of a word.
             if len(line) > 24 and line in text and ''.join(line[:-16 if text in cut else None].split()) not in shown:
                 yield f'hides {rows} rows of "{text[:40]}", which showed "{line}"'
+
+
+def own(output):
+    """The windows one by one. Behind an amount the inventory shows, in the look its own sheet gives it."""
+    return [[line for line in part.splitlines() if line.startswith('B')] if part.startswith('amount') else part for part in output.split('W\t')[1:]]
 
 
 every_gone = game.gone
@@ -253,12 +278,14 @@ def main():
             said = []
             # These windows need the case and the buttons of the others as well.
             for without in (game.BOARD, game.SHEET):
-                if draw(language, screens[:1], without, game.SLIP) not in former:
+                made = own(draw(language, screens[:1], without, game.SLIP))
+                if made != own(former)[:len(made)]:
                     said.append(f'{language}: without {without} the windows are not the former ones')
             (steps_before, former), (steps_after, painted) = steps(former), steps(painted)
             (before, asked), (after, asked_too) = menu.windows(former), menu.windows(painted)
             for window, taken in zip([*before, *after], [*steps_before, *steps_after]):
                 window.steps, window.dots, window.stretched, window.slip = taken
+                framed(window)
                 assert window.steps or not any(on == '1' for _, on, _ in window.controls), window.name
             said += [f'{language}: {text}' for text in {**asked, **asked_too}]
             assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
@@ -278,10 +305,10 @@ def main():
     said = [text for _, texts in results for text in texts]
     for text in said[:400]:
         print(text)
-    assert count > 600
+    assert count > 900
     if said:
         raise SystemExit(f'{len(said)} faults in {count} windows')
-    print(f'PASS: {count} windows of spells, skills and schematics keep what the former ones had, clear of the brass')
+    print(f'PASS: {count} windows keep what the former ones had, clear of the brass')
 
 
 if __name__ == '__main__':

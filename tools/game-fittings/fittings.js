@@ -1,4 +1,4 @@
-/* What the windows of spells, skills and schematics need beside the pieces of the inventory.
+/* What the windows of spells, skills, schematics, sleep, fate and amounts need beside the pieces of the inventory.
  * parts.js has the materials, the case and the common pieces; places are measured the same way:
  * pixels of the accepted drawing at 1920x1080, 1.2 of them make one unit of the interface. */
 function mark(T, x, y, w, h, path, height, m) {
@@ -52,6 +52,39 @@ function ragged(x, y, w, h, seed, k) {
   };
 }
 
+/* Roman figures as they are painted on enamel: thick and thin strokes with short feet. x runs across, y up, 1 is their height. */
+const FIGURES = {
+  I: [.34, [[[.10, 0], [.24, 0], [.24, 1], [.10, 1]], [[0, 0], [.34, 0], [.34, .05], [0, .05]], [[0, .95], [.34, .95], [.34, 1], [0, 1]]]],
+  V: [.78, [[[.08, 1], [.23, 1], [.45, .12], [.38, 0]], [[.38, 0], [.44, 0], [.70, 1], [.64, 1]], [[0, .95], [.32, .95], [.32, 1], [0, 1]], [[.52, .95], [.78, .95], [.78, 1], [.52, 1]]]],
+  X: [.78, [[[.06, 1], [.22, 1], [.72, 0], [.56, 0]], [[.10, 0], [.16, 0], [.68, 1], [.62, 1]], [[0, .95], [.31, .95], [.31, 1], [0, 1]], [[.50, .95], [.78, .95], [.78, 1], [.50, 1]], [[0, 0], [.27, 0], [.27, .05], [0, .05]], [[.47, 0], [.78, 0], [.78, .05], [.47, .05]]]],
+};
+const HOURS = ['XII', 'I', 'II', 'III', 'IIII', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+function dial(cx, cy, r) {
+  return g => {
+    for (const q of [.92, .86]) { g.beginPath(); g.arc(cx, cy, r * q, 0, 7); g.lineWidth = 1.1 * U; g.stroke(); }
+    for (let i = 0; i < 60; i++) { g.save(); g.translate(cx, cy); g.rotate(i * Math.PI / 30); const w = (i % 5 ? 1.3 : 3.6) * U; g.fillRect(-w / 2, -r * .92, w, r * .06); g.restore(); }
+    const size = r * .125, wide = r * .147, gap = .06;
+    HOURS.forEach((hour, i) => {
+      g.save(); g.translate(cx, cy); g.rotate(i * Math.PI / 6);
+      let x = -([...hour].reduce((sum, c) => sum + FIGURES[c][0] + gap, -gap)) * wide / 2;
+      for (const c of hour) { for (const line of FIGURES[c][1]) { trace(g, line.map(([a, b]) => [x + a * wide, -r * .641 - b * size]), true); g.fill(); } x += (FIGURES[c][0] + gap) * wide; }
+      g.restore();
+    });
+  };
+}
+/* old enamel: yellowed, and in the shade of its ring all around */
+const enamel = (cx, cy, r) => (M, ux, uy, cav) => {
+  const w = worn(ux, uy), n = fbm(ux * .02 + 4, uy * .02, 5), shade = clamp((Math.hypot(ux - cx, uy - cy) / r - .728) / .189, 0, 1), age = (ss(.4, .8, n) * .35 + w.b * .3 + .25 * ss(.3, 1.4, cav)) * (1 - shade);
+  M.d = [.40 * (1 - .45 * age), .345 * (1 - .6 * age), .245 * (1 - .75 * age)].map((v, i) => v * (1 - [.64, .62, .56][i] * shade) * (1 - .2 * w.s)); M.f = [.04, .04, .04]; M.r = .62 + .3 * age; M.s = .25;
+};
+/* a red glass in a brass ring, the lamp behind it out */
+function lamp(T) {
+  const c = p(13, 13, 13), q = pad(...p(0, 0, 26, 26));
+  T.part({ box: q, draw: disc(...c), at: c, z: 'on', prof: P.round(3.4, 2.6), m: brass({ x: 9, y: 40 }) });
+  T.part({ box: q, draw: disc(c[0], c[1], c[2] * .68), at: [c[0], c[1], c[2] * .68], z: { cut: 2 }, prof: P.dome(3, c[2] * .68), m: lacquer([.030, .0035, .003], { r: .45, s: .5, chip: 0 }) });
+}
+const cross = (s, a) => [[s / 2 - a, 0], [s / 2 + a, 0], [s / 2 + a, s / 2 - a], [s, s / 2 - a], [s, s / 2 + a], [s / 2 + a, s / 2 + a], [s / 2 + a, s], [s / 2 - a, s], [s / 2 - a, s / 2 + a], [0, s / 2 + a], [0, s / 2 - a], [s / 2 - a, s / 2 - a]];
+
 const FITTINGS = {
   /* the plate with the name of the window */
   title: [360, 66, [20, 12, 20, 12], T => {
@@ -86,5 +119,22 @@ const FITTINGS = {
     const q = p(0, 0, 64, 52), c = p(23, 32), s = p(47, 18); T.part({ box: pad(...q), draw: wheel(c[0], c[1], 17, 12, .1, 4), z: 'on', prof: P.bevel(2.4, 1.2), m: brass({ x: 3, age: .6 }) });
     T.part({ box: pad(...q), draw: wheel(s[0], s[1], 9.6, 8, .24, 0), z: 'on', prof: P.bevel(2.2, 1.1), m: steel({ x: 3, age: .5 }) });
   }],
+  /* the clock of the sleep, without its hands: those show the time of the game */
+  clock: [300, 300, [0, 0, 0, 0], T => {
+    const c = p(150, 150, 150), r = c[2] * .86, q = pad(...p(0, 0, 300, 300));
+    T.part({ box: q, draw: disc(...c), at: c, z: 'on', prof: P.round(9, 7), m: brass({ x: 77 }) });
+    T.part({ box: q, draw: ring(c[0], c[1], c[2] * .895, c[2] * .93), z: { cut: 0 }, prof: () => -1.4, m: oldBrass() });
+    T.part({ box: q, draw: disc(c[0], c[1], r), at: [c[0], c[1], r], z: { cut: 7 }, prof: d => 1.6 * Math.min(1, d / 40), m: enamel(c[0], c[1], r) });
+    T.part({ box: q, draw: dial(c[0], c[1], r), z: { cut: 0 }, follow: true, prof: () => 0, m: lacquer([.018, .013, .010], { r: .85, s: .1, chip: 0 }) });
+  }],
+  lamp: [26, 26, [0, 0, 0, 0], lamp],
+  /* the board of a small question, with small corners */
+  box: [700, 312, all(28), T => T.casing(...p(0, 0, 700, 312), { seed: 350, gain: 1.02, corner: 23, edge: 9 })],
+  /* less, more and all of it */
+  less: [34, 13, [0, 0, 0, 0], T => mark(T, 0, 0, 34, 13, [[0, .4], [34, .4], [34, 12.6], [0, 12.6]], 2.4, brass({ x: 640, age: .55 }))],
+  more: [34, 34, [0, 0, 0, 0], T => mark(T, 0, 0, 34, 34, cross(34, 6.1), 2.4, brass({ x: 1202, age: .55 }))],
+  most: [48, 27, [0, 0, 0, 0], T => { for (const x of [0, 25]) mark(T, 0, 0, 48, 27, [[x, 0], [x + 23, 13.5], [x, 27]], 1.9, brass({ x: 9 + x })); }],
+  /* the cap over the axle of the clock's hands */
+  axle: [18, 18, [0, 0, 0, 0], T => { const c = p(9, 9, 9); T.part({ box: pad(...p(0, 0, 18, 18)), draw: disc(...c), at: c, z: 'on', prof: P.dome(4, c[2]), m: brass({ x: 21, age: .4 }) }); }],
 };
 Object.assign(PIECES, FITTINGS);

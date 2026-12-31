@@ -1,6 +1,7 @@
-/* The windows of spells, skills and schematics on their walnut case. Included by
- * modern_panels.inc; modern_spell_window.inc draws the spells. Only the look and the
- * places are here: what a control does is the same with and without the pictures.
+/* The windows of skills and schematics on their walnut case, and what they share with
+ * modern_spell_window.inc and modern_small_windows.inc. Included by modern_panels.inc.
+ * Only the look and the places are here: what a control does is the same with and
+ * without the pictures.
  * tools/game-fittings makes the pieces the inventory does not have. */
 #include "modern_game_fittings.inc"
 
@@ -39,9 +40,16 @@ static void work_piece(int fitting, SDL_FRect rect)
     work_piece_tinted(fitting, rect, (SDL_Color) { 255, 255, 255, 255 });
 }
 
+/* Spells and skills, sleep, schematics, and the points of fate. */
 static bool work_window_shown(void)
 {
-    return game_fittings_sheet && (native_panel() == 5 || native_panel() == 7);
+    return game_fittings_sheet && native_panel() >= 5 && native_panel() <= 8;
+}
+
+/* The amount of a thing to take, over the inventory. */
+static bool work_quantity_shown(void)
+{
+    return game_fittings_sheet && native_panel() == 2 && intgame_mode_get() == INTGAME_MODE_QUANTITY;
 }
 
 /* In the middle of the screen, or higher while the note of a lesson lies at the bottom. */
@@ -79,25 +87,43 @@ static float work_lesson_footer(float note)
 static bool work_window_over_world(void)
 {
     SDL_FRect box = work_schematic_box();
-    return !mainmenu_ui_is_active() && (native_panel() == 5 || game_hides_former(box.w, canvas_h / 2 - box.y));
+    return !mainmenu_ui_is_active() && (native_panel() != 7 || game_hides_former(box.w, canvas_h / 2 - box.y));
 }
 
 static void work_backdrop(void)
 {
     inventory_hover_rect = (SDL_FRect) { 0 }; /* the controller's frame would go round the last thing of the inventory */
+    if (native_panel() == 8) return; /* work_backdrop_early() was there */
     if (work_window_over_world()) fill((SDL_FRect) { 0, 0, canvas_w, canvas_h }, (SDL_Color) { 0, 0, 0, 117 });
     else panel_backdrop();
 }
+
+/* What people say in the world can be read beside the points of fate, as before: the dark lies
+ * under their words, not over them. */
+static void work_backdrop_early(void)
+{
+    if (work_window_shown() && native_panel() == 8) fill((SDL_FRect) { 0, 0, canvas_w, canvas_h }, (SDL_Color) { 0, 0, 0, 117 });
+}
+
+/* Letters with their ink, not their line, in the middle of r. */
+static void work_ink(const char* text, SDL_FRect r, SDL_Color color, float scale)
+{
+    SDL_FRect ink = button_text_bounds(3, text);
+    text_draw_scaled(3, text, r.x + (r.w - ink.w * scale) / 2 - ink.x * scale, r.y + (r.h - ink.h * scale) / 2 - ink.y * scale, color, scale);
+}
+
+/* Where the letters of the window's name stand. */
+static float work_title_line;
 
 /* The name of the window on its brass plate, at the upper left corner of the wood. The
  * plate is higher for large letters, which stay clear of its brass and of the two screws,
  * and keeps clear of the steel corner, also where a small screen rounds both to its pixels.
  * Only a name that is too long or too high for the largest plate has smaller ones. */
-static void work_title(SDL_FRect box, const char* text)
+static SDL_FRect work_title(SDL_FRect box, const char* text)
 {
     const float side = 22, clear = 9, widest = box.w * .43f, highest = 54.8f;
-    SDL_FRect ink = button_text_bounds(3, text), plate;
-    if (ink.w <= 0 || ink.h <= 0) return;
+    SDL_FRect ink = button_text_bounds(3, text), plate = { 0 };
+    if (ink.w <= 0 || ink.h <= 0) return plate;
     float scale = fminf(1, fminf((widest - 2 * side) / ink.w, (highest - 2 * clear) / ink.h));
     plate.w = fmaxf(250, ceilf(ink.w * scale) + 2 * side);
     plate.h = SDL_clamp(ceilf(ink.h * scale) + 2 * clear, 40, highest);
@@ -105,7 +131,9 @@ static void work_title(SDL_FRect box, const char* text)
     plate.y = fmaxf(box.y + 18.2f, floorf(box.y + 42 - plate.h / 2));
     work_piece(FITTING_TITLE, plate);
     for (int i = 0; i < 2; i++) work_piece(FITTING_SCREW, (SDL_FRect) { plate.x + (i ? plate.w - 8.8f : 8.8f) - 10 / 3.f, plate.y + plate.h / 2 - 10 / 3.f, 20 / 3.f, 20 / 3.f });
-    text_draw_scaled(3, text, plate.x + (plate.w - ink.w * scale) / 2 - ink.x * scale, plate.y + (plate.h - ink.h * scale) / 2 - ink.y * scale, GAME_GOLD, scale);
+    work_ink(text, plate, GAME_GOLD, scale);
+    work_title_line = plate.y + (plate.h - ink.h * scale) / 2 + (fonts[3].size - ink.y) * scale;
+    return plate;
 }
 
 /* The controller's ring is 3 units wide and runs along the edge of a control: with 6 units
@@ -122,11 +150,13 @@ static bool work_hovered(SDL_FRect rect, int action)
 }
 
 /* A row on the wool: red light on it under the pointer and in the controller's focus, as in
- * a trade, and the control. The ring of the focus and the words of the row come later. */
+ * a trade, darker while it is held down, and the control. The ring of the focus and the
+ * words of the row come later. */
 static SDL_Color work_row(SDL_FRect rect, int action, bool available)
 {
     bool hover = available && work_hovered(rect, action);
     if (hover) game_row_light(rect);
+    if (hover && pressed_action == action) fill(rect, (SDL_Color) { 0, 0, 0, 90 });
     game_control(rect, action, available);
     return game_control_color(false, hover, available);
 }
@@ -192,14 +222,18 @@ static bool work_slot_hint(const char* text, SDL_FRect slot)
     return true;
 }
 
-/* Spells, skills and schematics have few tips: they stand on the wood, in the middle or
- * from the right.
- * Where the wood is too narrow for them they hang over the window, as before. */
+/* These windows have few tips: they stand on the wood, in the middle or from the right.
+ * On narrow wood they stand one under the other, and where that is too low as well they
+ * hang over the window, as before. */
 static void work_tips_place(SDL_FRect wood, bool center, SDL_FRect box)
 {
     work_tips = (SDL_FRect) { 0 };
     if (!gamepad.active || !gamepad.enabled || !gamepad.device) return;
-    float width = pad_work_tips(work_tips, false), height = game_tips_height();
+    float height = game_tips_height(), width = pad_work_tips((SDL_FRect) { 0, 0, 0, height }, false);
+    if (width > wood.w && wood.h >= 2.3f * height + 12) {
+        height *= 2.3f;
+        width = pad_work_tips((SDL_FRect) { 0, 0, 0, height }, false);
+    }
     work_tips_above = width > wood.w;
     if (!work_tips_above) work_tips = (SDL_FRect) { wood.x + (wood.w - width) / (center ? 2 : 1), wood.y + (wood.h - height) / 2, width, height };
     else work_tips = (SDL_FRect) { fmaxf(12, (canvas_w - width) / 2), fmaxf(4, (box.y - height) / 2), width, height };

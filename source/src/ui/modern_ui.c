@@ -3918,6 +3918,7 @@ static void render_overlay(SDL_Renderer* target)
         /* Nothing behind an open window answers to the pointer. */
         if(game_window_over_world() || work_window_shown())mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
+        work_backdrop_early();
         draw_world_bubbles();
         world_hover_rect=(SDL_FRect){0};
         if(!hud_region(mouse_x,mouse_y) && !hud)draw_world_hover();
