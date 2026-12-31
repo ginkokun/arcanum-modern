@@ -121,9 +121,10 @@ static struct {
 
 static SDL_FRect credit_button(enum CreditAction action)
 {
-    float width=fminf(202,(canvas_w-40)/4);
-    return (SDL_FRect){canvas_w/2+(action-CREDIT_PREVIOUS-2)*width+3,
-        canvas_h-69,width-6,52};
+    float left=canvas_w/2-448,top=(canvas_h-900)/2+MENU_FOOT;
+    if(action==CREDIT_RETURN)return (SDL_FRect){left,top,MENU_BACK,MENU_BUTTON};
+    if(action==CREDIT_PAUSE)return (SDL_FRect){left+896-200,top,200,MENU_BUTTON};
+    return (SDL_FRect){canvas_w/2+(action==CREDIT_PREVIOUS?-92:48),top,MENU_BUTTON,MENU_BUTTON};
 }
 
 static bool credit_available(enum CreditAction action)
@@ -175,54 +176,34 @@ static void draw_credits(SDL_Renderer* target)
     SDL_RendererLogicalPresentation old_mode;
     SDL_GetRenderLogicalPresentation(renderer,&old_w,&old_h,&old_mode);
     SDL_SetRenderLogicalPresentation(renderer,(int)canvas_w,(int)canvas_h,SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
-    float decor_scale=fmaxf(canvas_w/1672,canvas_h/941);
-    SDL_FRect decor={(canvas_w-1672*decor_scale)/2,(canvas_h-941*decor_scale)/2,
-        1672*decor_scale,941*decor_scale};
-    SDL_SetTextureColorMod(single_player_texture,135,135,135);
-    SDL_RenderTexture(renderer,single_player_texture,NULL,&decor);
-    SDL_SetTextureColorMod(single_player_texture,255,255,255);
-    SDL_FRect title={canvas_w/2-145,12,290,61};
-    menu_plaque(title,true,false);
-    centered(3,menu_text(sub_5496C0(MM_WINDOW_MAINMENU)->num+2),canvas_w/2,title.y+8,GOLD);
-
+    MenuWindow m=menu_window(true,menu_text(sub_5496C0(MM_WINDOW_MAINMENU)->num+2));
     CreditPage* current=&album.pages[album.index];
-    float panel_h=canvas_h-196;
-    float panel_w=fminf(canvas_w-32,fmaxf(canvas_h*.69f,
-        fminf(canvas_h*1.12f,panel_h*current->crop.w/current->crop.h+30)));
-    SDL_FRect panel={(canvas_w-panel_w)/2,81,panel_w,panel_h};
-    SDL_BlendMode old_blend;
-    SDL_GetRenderDrawBlendMode(renderer,&old_blend);
-    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
-    hud_panel(panel);
-    SDL_SetRenderDrawBlendMode(renderer,old_blend);
-    SDL_FRect crop=credit_fill_panel(current->crop,current->size,(panel.w-36)/(panel.h-36));
-    float scale=fminf((panel.w-36)/crop.w,(panel.h-36)/crop.h);
-    SDL_FRect page={canvas_w/2-crop.w*scale/2,
-        panel.y+(panel.h-crop.h*scale)/2,crop.w*scale,crop.h*scale};
+    SDL_FRect panel={m.x,m.y,m.w,m.foot-14-m.y};
+    menu_well(panel);
+    SDL_FRect crop=credit_fill_panel(current->crop,current->size,(panel.w-12)/(panel.h-12));
+    float scale=fminf((panel.w-12)/crop.w,(panel.h-12)/crop.h);
+    SDL_FRect page={canvas_w/2-crop.w*scale/2,panel.y+(panel.h-crop.h*scale)/2,crop.w*scale,crop.h*scale};
     Uint64 age=SDL_GetTicks()-album.page_started;
     Uint8 light=age>=320?255:(Uint8)(255*age/320);
     SDL_SetTextureColorMod(current->image,light,light,light);
     SDL_RenderTexture(renderer,current->image,&crop,&page);
 
-    char number[32];
-    snprintf(number,sizeof(number),"%d / %d",album.index+1,album.count);
-    SDL_FRect counter={canvas_w/2-50,canvas_h-114,100,34};
-    menu_plaque(counter,true,false);
-    main_menu_label(counter,number,GOLD,false,false);
     SDL_GetWindowSize(window,&w,&h);
     float x,y;
     SDL_GetMouseState(&x,&y);
     if(w>0 && h>0) {mouse_x=x*canvas_w/w;mouse_y=y*canvas_h/h;}
-    const char* labels[]={NULL,tr("Précédente","Previous"),
-        album.paused?tr("Reprendre","Resume"):tr("Pause","Pause"),
-        tr("Suivante","Next"),tr("Retour","Back")};
+    const char* labels[]={NULL,"<",album.paused?tr("Reprendre","Resume"):tr("Pause","Pause"),">",tr("Retour","Back")};
     for(int i=CREDIT_PREVIOUS;i<=CREDIT_RETURN;i++) {
         SDL_FRect rect=credit_button(i);
-        bool available=credit_available(i), down=album.pressed==i;
-        menu_plaque(rect,available,down);
-        main_menu_label(rect,labels[i],menu_control_color(rect,false,available),down,false);
+        bool available=credit_available(i), down=album.pressed==i, hot=available && inside(rect,mouse_x,mouse_y);
+        menu_button_surface(rect,available,down,hot);
+        if(!control_symbol(rect,labels[i],available,hot))
+            button_label(MENU_BUTTON_FONT,labels[i],(SDL_FRect){rect.x+14,rect.y+3+(down?1:0),rect.w-28,rect.h-6},true,menu_control_color(rect,false,available));
     }
+    char number[32];
+    snprintf(number,sizeof(number),"%d / %d",album.index+1,album.count);
+    button_label(1,number,(SDL_FRect){canvas_w/2-46,m.foot,92,MENU_BUTTON},true,GOLD);
+    drawing_menu_window=false;
     if(SDL_GetMouseFocus()==window) draw_art(0,(SDL_FRect){mouse_x,mouse_y,28,35},true);
     SDL_SetRenderLogicalPresentation(renderer,old_w,old_h,old_mode);
 }

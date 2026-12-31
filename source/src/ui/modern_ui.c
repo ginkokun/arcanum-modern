@@ -2125,6 +2125,8 @@ static bool draw_main_menu(void)
         fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
         SDL_RenderTexture(renderer,main_menu_texture,NULL,&bounds);
     }
+    float size = 1;
+    for (int i = 0; i < 4; i++) size = fminf(size, menu_label_scale(menu_text(info->num + i), MENU_BOARD_LABEL, 290 * bounds.w / 1672));
     for(int i=0;i<4;i++) {
         bool hidden=true;
         tig_button_is_hidden(info->buttons[i].button_handle,&hidden);
@@ -2138,7 +2140,7 @@ static bool draw_main_menu(void)
         if (hover && !pad_focus_shown()) redden_wood(rect, 5);
         SDL_Color color = hidden ? MUTED : hover ? (pad_focus_shown() ? FOCUS_IVORY : UI_RED)
                                                  : (SDL_Color) { 244, 225, 184, 255 };
-        main_menu_label(rect,menu_text(info->num+i),color,pressed,false);
+        menu_label(rect, menu_text(info->num + i), color, pressed, size);
         if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { rect, 500 + i, !hidden, BRASS_MAIN_MENU };
     }
     return true;
@@ -2151,27 +2153,19 @@ static bool draw_navigation_menu(MainMenuWindowType type)
     if(!ornate_menu_style())return false;
     bool pause=type==MM_WINDOW_MAINMENU_IN_PLAY || type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
     MainMenuWindowInfo* info=sub_5496C0(type);
-    SDL_FRect bounds=main_menu_bounds();float scale=bounds.w/1672;
-    if (!draw_menu_scene(menu_board_plain)) {
-        fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
-        SDL_RenderTexture(renderer,single_player_texture,NULL,&bounds);
-    }
-    SDL_FRect title={bounds.x+640*scale,bounds.y+162*scale,392*scale,83*scale};
-    main_menu_label(title,menu_text(pause?4000:type==MM_WINDOW_SINGLE_PLAYER?10:50),GOLD,false,true);
     bool replay=tutorial_available && type==MM_WINDOW_SINGLE_PLAYER;
-    float first=296+(5-info->num_buttons-(int)replay)*42;
-    if(replay) {
-        SDL_FRect rect={bounds.x+645*scale,bounds.y+first*scale,382*scale,72*scale};
-        menu_button(rect,680,tr("Tutoriel","Tutorial"),true);
-        first+=84;
-    }
+    menu_short_board(menu_text(pause?4000:type==MM_WINDOW_SINGLE_PLAYER?10:50));
+    int first=5-info->num_buttons-(int)replay, row=0;
+    float size=replay?menu_label_scale(tr("Tutoriel","Tutorial"),MENU_BOARD_LABEL,menu_board_label_width()):1;
+    for(int i=0;i<info->num_buttons;i++)
+        size=fminf(size,menu_label_scale(menu_text(pause && i==info->num_buttons-1?34:info->num+i),MENU_BOARD_LABEL,menu_board_label_width()));
+    if(replay) menu_board_button(menu_board_row(first,row++),680,tr("Tutoriel","Tutorial"),size,true);
     for(int i=0;i<info->num_buttons;i++) {
         int index=pause?(i==0?info->num_buttons-1:i-1):i;
         bool hidden=true;tig_button_is_hidden(info->buttons[index].button_handle,&hidden);
-        SDL_FRect rect={bounds.x+645*scale,bounds.y+(first+i*84)*scale,382*scale,72*scale};
         int label=pause && i==0?34:info->num+index;
         bool saving=info->buttons[index].field_10==MM_WINDOW_SAVE_GAME;
-        menu_button(rect,500+index,menu_text(label),!hidden && !(saving && modern_tutorial_active()));
+        menu_board_button(menu_board_row(first,row++),500+index,menu_text(label),size,!hidden && !(saving && modern_tutorial_active()));
     }
     return true;
 }
@@ -4258,8 +4252,8 @@ static bool handle_ui_event(SDL_Event* event)
                 if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat){
                     switch(event->key.scancode){
                     case SDL_SCANCODE_ESCAPE:pending_action=681;break;
-                    case SDL_SCANCODE_LEFT:tutorial_key_choice=450;break;
-                    case SDL_SCANCODE_RIGHT:tutorial_key_choice=451;break;
+                    case SDL_SCANCODE_LEFT:case SDL_SCANCODE_UP:tutorial_key_choice=450;break;
+                    case SDL_SCANCODE_RIGHT:case SDL_SCANCODE_DOWN:tutorial_key_choice=451;break;
                     case SDL_SCANCODE_TAB:tutorial_key_choice=tutorial_key_choice==450?451:450;break;
                     case SDL_SCANCODE_RETURN:pending_action=tutorial_key_choice==451?451:450;break;
                     default:break;
@@ -4471,7 +4465,6 @@ static bool modern_ui_start(void)
     pad_marks=panel_texture_load("modern-ui/gamepad-buttons.png",2016,384,
         modern_gamepad_buttons_png,modern_gamepad_buttons_png_size);
     pad_wheel_load();
-    confirmation_load();
     SDL_Surface* play_panel=SDL_LoadPNG("modern-ui/play-panel.png");
     if(play_panel) {
         play_panel_texture=SDL_CreateTextureFromSurface(renderer,play_panel);
