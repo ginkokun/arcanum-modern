@@ -23,7 +23,8 @@ The cache is stored in `modern-ui/local-maps/` inside the game folder, with a
 subfolder for each module, such as `Arcanum`. Allow approximately **8 GB** for
 Arcanum and Vormantown, plus temporary working space. Actual size depends on the
 installed game data. Generated maps are local files and are not included in
-release packages.
+release packages. The tutorial island comes with its own HD map in the tutorial
+pack. It works immediately and stays available when you clear the cache.
 
 Deleting the cache restores the original maps. If preparation fails, check
 the error code on screen and `modern-ui/.map-work/generation.log`.

@@ -26,6 +26,7 @@ static const char* tutorial_voice_id;
 static Uint64 tutorial_hello_started;
 static mes_file_handle_t tutorial_journal_fr=MES_FILE_HANDLE_INVALID, tutorial_journal_en=MES_FILE_HANDLE_INVALID;
 static bool tutorial_pack_loaded;
+static const char* tutorial_hd_map_folder;
 
 static void tutorial_voice_stop(void)
 {
@@ -55,6 +56,8 @@ void modern_tutorial_load(void)
         return;
     }
     tutorial_pack_loaded=true;
+    const char* hd="ArcanumModern/tutorial/base/townmap/tutorial-island/hd";
+    tutorial_hd_map_folder=SDL_GetPathInfo(hd,&info) && info.type==SDL_PATHTYPE_DIRECTORY ? hd : NULL;
 }
 
 const char* modern_tutorial_dialog_path(const char* path)
