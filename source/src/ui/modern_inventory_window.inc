@@ -656,16 +656,23 @@ static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action
     SDL_FRect title = { art.x + art.w + 11, art.y, r.x + r.w - pad - art.x - art.w - 11, art.h };
     const char* name = game_text(details->lines[0]);
     float top = art.y + art.h, high = size * (button_text_bounds(2, name).w > title.w ? 1.95f : 1.1f), full = r.w - 2 * pad;
-    /* A name that would be cut beside the picture, or smaller than the text, goes under it. */
+    /* A name that would be cut beside the picture goes under it. So does one that would be
+     * smaller than the text, if the card keeps room for its arrows. */
     ButtonTextLayout layout;
     float letters = button_label_scale(2, name, title.w, equipped ? high : title.h, &layout) * size;
-    bool under = layout.shortened || letters < fonts[0].size, deltas_under = false, weapons = false;
+    bool under = layout.shortened, deltas_under = false, weapons = false;
     int speed = 0, weight = 0;
     if (equipped) {
         weapons = obj_field_int32_get(item, OBJ_F_TYPE) == OBJ_TYPE_WEAPON && obj_field_int32_get(equipped, OBJ_F_TYPE) == OBJ_TYPE_WEAPON;
         speed = weapons ? item_weapon_magic_speed(item, pc) - item_weapon_magic_speed(equipped, pc) : 0;
         weight = item_weight(item, pc) - item_weight(equipped, pc);
         deltas_under = !game_deltas_fit(title.w, weapons, speed, weight);
+    }
+    if (letters < fonts[0].size) {
+        float below = 4 + fonts[0].size * (button_text_bounds(2, name).w > full ? 1.95f : 1.1f) + (deltas_under ? 3 + 2 * line : 0);
+        under = under || r.y + r.h - top - below >= 100;
+    }
+    if (equipped) {
         if (!deltas_under) {
             float above = under ? 0 : high + (high > size * 1.5f ? 2 : 6);
             title.y = art.y + fmaxf(0, (art.h - above - 2 * line) / 2);
@@ -676,6 +683,9 @@ static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action
     }
     if (under) {
         high = size * (button_text_bounds(2, name).w > full ? 1.95f : 1.1f);
+        /* Its letters may come down to the size of the text to leave room for the arrows. */
+        float room = r.y + r.h - top - 4 - (deltas_under ? 3 + 2 * line : 0) - 98;
+        high = SDL_clamp(room, high * fonts[0].size / size, high);
         title = (SDL_FRect) { r.x + pad, top + 4, full, high };
         top += 4 + high;
     }
