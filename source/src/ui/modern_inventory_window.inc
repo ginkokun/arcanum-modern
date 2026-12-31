@@ -161,7 +161,7 @@ static void game_purse(int64_t pc, SDL_FRect r)
     for (int i = 0; i < count; i++) {
         float y = r.y + i * row, side = fminf(50, fminf(row + 2, r.w - width + 5)), x = r.x + (r.w - width - 4 - side) / 2;
         int64_t proto = sub_4685A0(prototypes[i]);
-        if (i) game_piece(PIECE_SEAM, (SDL_FRect) { counter.x + 7, y - 1, width - 14, 2 });
+        if (i) game_seam((SDL_FRect) { counter.x + 7, y - 1, width - 14, 2 });
         SDL_FRect figure = { counter.x + 5, y + 3, width - 10, row - 4 };
         snprintf(value, sizeof(value), "%d", i ? item_ammo_quantity_get(pc, i - 1) : item_gold_get(pc));
         if (tight) {
@@ -194,7 +194,7 @@ static void game_total(SDL_FRect bounds, SDL_FRect stat, bool on_rack, int row, 
     SDL_FRect cloth = { stat.x + 5, stat.y + (row ? 1 : 5), SDL_clamp(end - wide - 2 - stat.x - 5, 24, 35), stat.h - 6 };
     if (!row) game_piece(PIECE_COUNTER, (SDL_FRect) { stat.x, stat.y, stat.w, stat.h * 2 });
     game_piece(row ? PIECE_BLUE : PIECE_RED, cloth);
-    if (row) game_piece(PIECE_SEAM, (SDL_FRect) { stat.x + 6, stat.y - 1, stat.w - 12, 2 });
+    if (row) game_seam((SDL_FRect) { stat.x + 6, stat.y - 1, stat.w - 12, 2 });
     float side = fminf(32, cloth.w + 2), left = cloth.x + cloth.w + 2;
     int font = wide <= end - left ? 2 : 1;
     float width = ceilf(button_text_bounds(font, value).w) + 2;
@@ -866,7 +866,7 @@ static int game_card(SDL_FRect r, ModernDetails* details, int scroll, int action
     } else if (details->icon >= 0) draw_art(details->icon, (SDL_FRect) { c.art.x + 4, c.art.y + 4, c.art.w - 8, c.art.h - 8 }, true);
     if (equipped) game_deltas(c.deltas, c.weapons, c.speed, c.weight);
     button_label(2, game_text(details->lines[0]), c.title, false, GAME_NAME);
-    game_piece(PIECE_SEAM, (SDL_FRect) { c.content.x, c.seam, c.content.w, 2 });
+    game_seam((SDL_FRect) { c.content.x, c.seam, c.content.w, 2 });
 
     ModernRequirements requirements = modern_written_requirements(pc, item);
     int maximum = game_card_text(details, &c, &c.content, &requirements, pc, item);

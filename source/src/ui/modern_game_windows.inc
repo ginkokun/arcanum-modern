@@ -118,6 +118,29 @@ static void game_piece_light(int piece, SDL_FRect rect, Uint8 strength)
     SDL_SetTextureBlendMode(game_sheet, blend);
 }
 
+/* The line between two rows or two columns: a cut and the brass at its bottom. Both are
+ * one row of pixels on the sheet. Scaled with their cell, they fell between the pixels
+ * of the screen in one place and not in the next, so each gets whole pixels of its own. */
+static void game_seam(SDL_FRect r)
+{
+    const GamePiece* p = &game_pieces[PIECE_SEAM];
+    bool upright = r.h > r.w;
+    float length = upright ? r.h : r.w, thick = fmaxf(1, roundf(density * .8f)) / density;
+    float across = roundf((upright ? r.x + r.w / 2 : r.y + r.h / 2) * density - thick * density / 2) / density;
+    if (!game_sheet || length <= 0) return;
+    for (int row = 0; row < 2; row++) {
+        /* The middle of the row, so that its neighbours are not mixed in. */
+        SDL_FRect src = { p->x, p->y + row + .49f, fminf(p->w, length * GAME_PIECE_SCALE), .02f };
+        float at = across + (row - 1) * thick;
+        SDL_FRect dst = upright ? menu_pixels(at, r.y, at + thick, r.y + r.h) : menu_pixels(r.x, at, r.x + r.w, at + thick);
+        if (!upright) SDL_RenderTexture(renderer, game_sheet, &src, &dst);
+        else {
+            SDL_FRect flat = { dst.x + (dst.w - dst.h) / 2, dst.y + (dst.h - dst.w) / 2, dst.h, dst.w };
+            SDL_RenderTextureRotated(renderer, game_sheet, &src, &flat, 90, NULL, SDL_FLIP_NONE);
+        }
+    }
+}
+
 /* The case. Its shade falls to the lower right, away from the lamp. */
 static void game_case(SDL_FRect rect)
 {

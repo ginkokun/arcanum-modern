@@ -23,8 +23,8 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from menu_windows import check as menu  # noqa: E402
 
 BOARD, SHEET = 'game-board.png', 'game-pieces.png'
-# The Steam Deck with large letters as well.
-SCREENS = (*menu.SCREENS, '1280x800:150:150')
+# The Steam Deck with large letters as well, and a screen of 5:4.
+SCREENS = (*menu.SCREENS, '1280x800:150:150', '1280x1024:125:125')
 # The arrows of a card. A card that shows more needs none.
 CARD_ARROWS = ('770', '771', '776', '777')
 # The controller is in use in these and in all that end in -pad.
@@ -201,6 +201,9 @@ def misplaced(before, window):
 def main():
     sdl = Path(sys.argv[1]).resolve()
     assert (sdl / 'SDL3/SDL.h').is_file(), f'{sdl} has no SDL headers'
+    # Scaled as a picture, a thin line vanishes between the pixels of the screen.
+    for source in (ROOT / 'source/src/ui').glob('*.inc'):
+        assert not re.search(r'game_piece\w*\(PIECE_SEAM', source.read_text(encoding='utf-8')), f'{source.name} draws a line without game_seam()'
     with tempfile.TemporaryDirectory(prefix='arcanum-game-windows-') as temp:
         temp = Path(temp)
         probe = menu.build(temp, sdl, 'game_windows', HOOKS)
