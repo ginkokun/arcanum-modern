@@ -56,6 +56,11 @@ static bool companion_scan_map(const char* folder,int map)
             CompanionSnapshot key={0};
             if(tig_file_fread(&key.id,24,1,diff)!=1){ok=false;break;}
             CompanionSnapshot* found=count?bsearch(&key,objects,count,sizeof(*objects),companion_snapshot_compare):NULL;
+            CompanionSnapshot inventory;
+            if(!found) {
+                snprintf(path,sizeof(path),"maps\\%s",map_list_info[map-1].name);
+                if(map_read_inventory_mob(path,key.id,&inventory,NULL))found=&inventory;
+            }
             if(!found || !obj_companion_diff(diff,found)){ok=false;break;}
         }
         tig_file_fclose(diff);

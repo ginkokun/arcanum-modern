@@ -13,6 +13,9 @@ typedef unsigned TigFadeFlags;
 
 #define TIG_FADE_OUT 0x0u
 #define TIG_FADE_IN 0x1u
+// Leaves out steps that come too late, so that a picture that is slow to draw
+// does not take longer than 60 steps a second.
+#define TIG_FADE_ON_TIME 0x2u
 
 typedef unsigned int TigVideoBufferCreateFlags;
 

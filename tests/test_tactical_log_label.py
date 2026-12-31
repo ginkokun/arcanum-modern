@@ -99,7 +99,7 @@ static const char* combat_mode_text(int mode) {return mode?speech->turns:speech-
     function(modern, 'static bool make_font('),
     function(bar, 'static SDL_FRect bottom_bar_rect('),
     function(bar, 'static SDL_FRect bottom_bar_message_rect('),
-    text[text.index('typedef struct ButtonTextLayout'):text.index('static bool button_label(')],
+    text[text.index('typedef struct ButtonTextLayout'):text.index('static float button_label_scale(')],
     function(combat, 'static const char* tactical_log_button_text('),
     function(combat, 'static void draw_tactical_round('),
     combat[combat.index('typedef struct CombatRow'):combat.index('static const char* combat_allies_text(')],

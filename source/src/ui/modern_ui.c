@@ -122,6 +122,7 @@ typedef struct ArtTexture {
 /* Whose brass shines around a focused control. */
 typedef enum { BRASS_NONE,
     BRASS_MENU,
+    BRASS_WINDOW,
     BRASS_MAIN_MENU,
     BRASS_HUD } Brass;
 
@@ -144,7 +145,6 @@ static const SDL_Color MENU_IVORY = {236, 216, 177, 255};
 static const SDL_Color INK = {47, 35, 25, 255};
 static const SDL_Color MUTED = {163, 145, 111, 255};
 static const SDL_Color UI_RED = {240, 55, 40, 255};
-static const SDL_Color TAB_GOLD = { 255, 214, 120, 255 };
 static const SDL_Color UI_RED_BORDER = {180, 40, 29, 255};
 static const SDL_Color FOCUS_IVORY = { 255, 240, 206, 255 };
 enum { GLOW_SIZE = 48 };
@@ -164,7 +164,6 @@ static SDL_Texture *wood_texture, *paper_texture;
 static SDL_Texture* glow_texture;
 static SDL_Texture* menu_background;
 static SDL_Texture* main_menu_texture;
-static SDL_Texture* confirmation_texture;
 static float main_menu_width, main_menu_height;
 static SDL_Texture* single_player_texture;
 static float single_player_width, single_player_height;
@@ -172,6 +171,8 @@ static SDL_Texture* hud_atlas;
 static float hud_atlas_width,hud_atlas_height;
 static bool drawing_hud;
 static bool drawing_play_panel;
+static bool drawing_menu_window; /* one of modern_menu_windows.inc */
+static SDL_Texture* menu_plaques;
 static SDL_Texture* play_panel_texture;
 static SDL_Texture* skill_icons_texture;
 static SDL_Texture* control_icons_texture;
@@ -187,8 +188,8 @@ static bool click_captured;
 static bool menu_suspended;
 static const int options_actions[]={407,406,408,409,418};
 static int options_tab=-1;
-static int graphics_page;
-static bool graphics_page_focus_pending;
+static int options_page; /* of the Graphics and the Game tab */
+static bool options_page_focus_pending;
 static bool key_gamepad;
 static mes_file_handle_t option_boolean_file=MES_FILE_HANDLE_INVALID;
 static mes_file_handle_t combat_mode_file=MES_FILE_HANDLE_INVALID;
@@ -226,7 +227,7 @@ static bool follow_walk_steered_by_stick(int64_t actor);
 static void pad_ui_tick(void);
 static void pad_draw(void);
 static void quickslot_hint(int slot,char* hint,size_t capacity,bool show_key);
-static void draw_pad_options(float x,float y,float w);
+static void draw_pad_options(float x,float y,float w,float foot);
 static bool pad_options_action(int action);
 static bool pad_world_ready(void);
 static bool pad_target_locked(void);
@@ -781,9 +782,11 @@ static void material(SDL_Texture* texture, SDL_FRect rect)
 static bool native_menu(void);
 static bool pad_focus_shown(void);
 static void main_menu_label(SDL_FRect rect,const char* label,SDL_Color color,bool pressed,bool title);
+static void menu_window_plaque(SDL_FRect rect, bool lit);
 
 static bool ornate_menu_style(void)
 {
+    if (drawing_menu_window) return main_menu_texture && fonts[4].texture;
     if(!single_player_texture || !main_menu_texture || !fonts[4].texture || !native_menu())return false;
     switch(mainmenu_ui_window_type_get()) {
     case MM_WINDOW_SINGLE_PLAYER:case MM_WINDOW_PICK_NEW_OR_PREGEN:
@@ -821,10 +824,12 @@ static void menu_plaque_texture(SDL_FRect rect, bool whole)
 
 static void menu_plaque(SDL_FRect rect,bool available,bool pressed)
 {
+    SDL_Texture* texture=drawing_menu_window && menu_plaques?menu_plaques:main_menu_texture;
     Uint8 shade=!available?115:pressed?185:255;
-    SDL_SetTextureColorMod(main_menu_texture,shade,shade,shade);
-    menu_plaque_texture(rect, false);
-    SDL_SetTextureColorMod(main_menu_texture,255,255,255);
+    SDL_SetTextureColorMod(texture,shade,shade,shade);
+    if (drawing_menu_window) menu_window_plaque(rect, false);
+    else menu_plaque_texture(rect, false);
+    SDL_SetTextureColorMod(texture,255,255,255);
 }
 
 static void hud_panel(SDL_FRect rect)
@@ -854,6 +859,7 @@ static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,f
 
 static SDL_Color menu_control_color(SDL_FRect rect,bool selected,bool available)
 {
+    if (selected && drawing_menu_window) return FOCUS_IVORY;
     if(!available)return MUTED;
     if (selected) return UI_RED;
     if (inside(rect, mouse_x, mouse_y)) return pad_focus_shown() ? FOCUS_IVORY : UI_RED;
@@ -940,13 +946,15 @@ static void redden_wood(SDL_FRect rect, float edge)
 /* Adds the whole plaque once more. */
 static void brighten_plaque(SDL_FRect rect, Brass brass)
 {
-    SDL_Texture* plaque = brass == BRASS_HUD ? hud_atlas : main_menu_texture;
+    SDL_Texture* plaque = brass == BRASS_HUD ? hud_atlas : brass == BRASS_WINDOW && menu_plaques ? menu_plaques : main_menu_texture;
     if (brass == BRASS_NONE || !plaque) return;
     SDL_BlendMode blend;
     SDL_GetTextureBlendMode(plaque, &blend);
     SDL_SetTextureBlendMode(plaque, SDL_BLENDMODE_ADD);
     if (brass == BRASS_HUD)
         hud_button_texture(rect);
+    else if (brass == BRASS_WINDOW)
+        menu_window_plaque(rect, false);
     else
         menu_plaque_texture(rect, brass == BRASS_MAIN_MENU);
     SDL_SetTextureBlendMode(plaque, blend);
@@ -1261,10 +1269,12 @@ static void button(SDL_FRect rect, int action, const char* label, int icon, bool
     bool hover=available && inside(rect,mouse_x,mouse_y);
     /* The controller's focus moves the pointer too, but has its own light. */
     bool reddened = active || (hover && !pad_focus_shown());
-    Brass brass = (drawing_hud || drawing_play_panel) && hud_atlas ? BRASS_HUD : ornate_menu_style() ? BRASS_MENU
-                                                                                                     : BRASS_NONE;
+    Brass brass = (drawing_hud || drawing_play_panel) && hud_atlas ? BRASS_HUD : drawing_menu_window && ornate_menu_style() ? BRASS_WINDOW
+        : ornate_menu_style() ? BRASS_MENU : BRASS_NONE;
     if((drawing_hud || drawing_play_panel) && hud_atlas) {
         hud_button_surface(rect,active,available,hover && pressed_action==action);
+    } else if (drawing_menu_window && active && ornate_menu_style()) {
+        menu_window_plaque(rect, true);
     } else if(ornate_menu_style()) {
         menu_button_surface(rect, available, hover && pressed_action == action, reddened);
     } else {
@@ -1980,7 +1990,7 @@ static void menu_hover_sound(int action)
 static void menu_button(SDL_FRect rect, int action, const char* label, bool available)
 {
     button(rect, action, "", -1, false, available);
-    if(ornate_menu_style()) {
+    if(ornate_menu_style() && !drawing_menu_window) {
         main_menu_label(rect,label,menu_control_color(rect,false,available),available && pressed_action==action,false);
         return;
     }
@@ -1990,6 +2000,9 @@ static void menu_button(SDL_FRect rect, int action, const char* label, bool avai
 }
 
 #include "modern_menu_scene.inc"
+static void draw_menu_background(void);
+static SDL_FRect main_menu_bounds(void);
+#include "modern_menu_windows.inc"
 
 static void draw_menu_background(void)
 {
@@ -2137,6 +2150,8 @@ static bool draw_main_menu(void)
         fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
         SDL_RenderTexture(renderer,main_menu_texture,NULL,&bounds);
     }
+    float size = 1;
+    for (int i = 0; i < 4; i++) size = fminf(size, menu_label_scale(menu_text(info->num + i), MENU_BOARD_LABEL, 290 * bounds.w / 1672));
     for(int i=0;i<4;i++) {
         bool hidden=true;
         tig_button_is_hidden(info->buttons[i].button_handle,&hidden);
@@ -2150,7 +2165,7 @@ static bool draw_main_menu(void)
         if (hover && !pad_focus_shown()) redden_wood(rect, 5);
         SDL_Color color = hidden ? MUTED : hover ? (pad_focus_shown() ? FOCUS_IVORY : UI_RED)
                                                  : (SDL_Color) { 244, 225, 184, 255 };
-        main_menu_label(rect,menu_text(info->num+i),color,pressed,false);
+        menu_label(rect, menu_text(info->num + i), color, pressed, size);
         if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { rect, 500 + i, !hidden, BRASS_MAIN_MENU };
     }
     return true;
@@ -2163,27 +2178,19 @@ static bool draw_navigation_menu(MainMenuWindowType type)
     if(!ornate_menu_style())return false;
     bool pause=type==MM_WINDOW_MAINMENU_IN_PLAY || type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
     MainMenuWindowInfo* info=sub_5496C0(type);
-    SDL_FRect bounds=main_menu_bounds();float scale=bounds.w/1672;
-    if (!draw_menu_scene(menu_board_plain)) {
-        fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
-        SDL_RenderTexture(renderer,single_player_texture,NULL,&bounds);
-    }
-    SDL_FRect title={bounds.x+640*scale,bounds.y+162*scale,392*scale,83*scale};
-    main_menu_label(title,menu_text(pause?4000:type==MM_WINDOW_SINGLE_PLAYER?10:50),GOLD,false,true);
     bool replay=tutorial_available && type==MM_WINDOW_SINGLE_PLAYER;
-    float first=296+(5-info->num_buttons-(int)replay)*42;
-    if(replay) {
-        SDL_FRect rect={bounds.x+645*scale,bounds.y+first*scale,382*scale,72*scale};
-        menu_button(rect,680,tr("Tutoriel","Tutorial"),true);
-        first+=84;
-    }
+    menu_short_board(menu_text(pause?4000:type==MM_WINDOW_SINGLE_PLAYER?10:50));
+    int first=5-info->num_buttons-(int)replay, row=0;
+    float size=replay?menu_label_scale(tr("Tutoriel","Tutorial"),MENU_BOARD_LABEL,menu_board_label_width()):1;
+    for(int i=0;i<info->num_buttons;i++)
+        size=fminf(size,menu_label_scale(menu_text(pause && i==info->num_buttons-1?34:info->num+i),MENU_BOARD_LABEL,menu_board_label_width()));
+    if(replay) menu_board_button(menu_board_row(first,row++),680,tr("Tutoriel","Tutorial"),size,true);
     for(int i=0;i<info->num_buttons;i++) {
         int index=pause?(i==0?info->num_buttons-1:i-1):i;
         bool hidden=true;tig_button_is_hidden(info->buttons[index].button_handle,&hidden);
-        SDL_FRect rect={bounds.x+645*scale,bounds.y+(first+i*84)*scale,382*scale,72*scale};
         int label=pause && i==0?34:info->num+index;
         bool saving=info->buttons[index].field_10==MM_WINDOW_SAVE_GAME;
-        menu_button(rect,500+index,menu_text(label),!hidden && !(saving && modern_tutorial_active()));
+        menu_board_button(menu_board_row(first,row++),500+index,menu_text(label),size,!hidden && !(saving && modern_tutorial_active()));
     }
     return true;
 }
@@ -2397,46 +2404,42 @@ static bool text_in_button(SDL_FRect rect,int action,const char* label,bool sele
 static void option_button(SDL_FRect r,int action,const char* label,bool selected,bool available)
 {
     button(r,action,"",-1,selected,available);
-    button_label(MENU_BUTTON_FONT,label,(SDL_FRect){r.x+8,r.y+3,r.w-16,r.h-6},true,
+    button_label(MENU_BUTTON_FONT,label,(SDL_FRect){r.x+14,r.y+3,r.w-28,r.h-6},true,
         menu_control_color(r,selected,available));
 }
 
 /* The open page's tab is a brighter plaque; only the controller's focus has light around it. */
 static void option_tab(SDL_FRect r, int action, const char* label, bool open, bool available)
 {
-    if (!open || !main_menu_texture) {
-        option_button(r, action, label, open, available);
-        return;
-    }
-    button(r, action, "", -1, false, available);
-    brighten_plaque(r, BRASS_MENU);
-    button_label(MENU_BUTTON_FONT, label, (SDL_FRect) { r.x + 8, r.y + 3, r.w - 16, r.h - 6 }, true, TAB_GOLD);
+    option_button(r, action, label, open, available);
 }
 
 static float option_label_width(float w)
 {
-    if(options_tab==3 && !key_gamepad)return fminf(w*.55f,fmaxf(300,15*text_size()));
-    return fminf(300,w*.45f);
+    if(options_tab==3 && !key_gamepad)return fminf(w*.55f,fmaxf(MENU_LABEL,15*text_size()));
+    return MENU_LABEL;
+}
+
+/* The place of a control in its row. */
+static SDL_FRect option_control(float x, float y, float w, float width)
+{
+    return (SDL_FRect) { x + option_label_width(w), y + (MENU_ROW - MENU_CONTROL) / 2, width, MENU_CONTROL };
 }
 
 static void option_row(float x,float y,float w,const char* label,bool enabled)
 {
-    float height=options_tab==0?32:options_tab==3?40:42;
-    button_label(1,label,(SDL_FRect){x,y,option_label_width(w)-12,height},false,enabled?GOLD:MUTED);
-    rule(x,y+(options_tab==0?32:options_tab==3?40:44),w,(SDL_Color){104,78,48,110});
+    button_label(1,label,(SDL_FRect){x,y,option_label_width(w)-12,MENU_ROW},false,enabled?GOLD:MUTED);
+    rule(x,y+MENU_ROW,w,MENU_ROW_LINE);
 }
 
 static void option_choice(float x,float y,float w,const char* label,const char* value,
     int left,int right,bool less,bool more,bool enabled)
 {
     option_row(x,y,w,label,enabled);
-    float label_width=option_label_width(w);
-    float cx=x+label_width,cw=fminf(355,w-label_width);
-    float height=options_tab==0?32:42;
-    float size=options_tab==0?30:36;
-    button((SDL_FRect){cx,y+(height-size)/2,36,size},left,"<",-1,false,less);
-    button_label(1,value,(SDL_FRect){cx+40,y,cw-80,height},true,enabled?(SDL_Color){240,224,191,255}:MUTED);
-    button((SDL_FRect){cx+cw-36,y+(height-size)/2,36,size},right,">",-1,false,more);
+    SDL_FRect r=option_control(x,y,w,MENU_VALUE);
+    button((SDL_FRect){r.x,r.y,r.h,r.h},left,"<",-1,false,less);
+    button_label(1,value,(SDL_FRect){r.x+r.h+8,y,r.w-2*r.h-16,MENU_ROW},true,enabled?MENU_IVORY:MUTED);
+    button((SDL_FRect){r.x+r.w-r.h,r.y,r.h,r.h},right,">",-1,false,more);
 }
 
 /* A numeric choice: the value above its bar, centred together between the arrows. */
@@ -2444,26 +2447,39 @@ static void option_level(float x, float y, float w, const char* label, const cha
     int left, int right)
 {
     bool enabled = option->enabled;
-    float height = options_tab == 0 ? 32 : 42, start = x + option_label_width(w), width = fminf(355, w - option_label_width(w));
-    SDL_FRect bar = { start + 50, y + height - 10, width - 100, 3 };
     option_choice(x, y, w, label, "", left, right, enabled && option->value > 0, enabled && option->value < option->maximum, enabled);
-    button_label(1, value, (SDL_FRect) { start + 40, y + 1, width - 80, height - 12 }, true,
-        enabled ? (SDL_Color) { 240, 224, 191, 255 } : MUTED);
-    fill(bar, (SDL_Color) { 76, 57, 37, 255 });
-    bar.w *= (float)option->value / option->maximum;
-    fill(bar, GOLD);
+    SDL_FRect r = option_control(x, y, w, MENU_VALUE);
+    /* The bar and its number stand on the line of the label. */
+    const float number = fmaxf(72, 4 * text_size()), inner = r.x + r.h + 14, width = r.w - 2 * r.h - 22 - number;
+    menu_groove((SDL_FRect) { inner, y + MENU_ROW / 2.f - 6, width, 12 }, 0, enabled ? (float)option->value / option->maximum : 0);
+    button_label(1, value, (SDL_FRect) { inner + width + 4, y, number, MENU_ROW }, true, enabled ? MENU_IVORY : MUTED);
 }
 
 static void option_section(float x,float y,float w,const char* title)
 {
-    button_label(2,title,(SDL_FRect){x,y-4,w,33},false,GOLD);
-    rule(x,y+31,w,(SDL_Color){151,114,65,210});
+    button_label(2,title,(SDL_FRect){x,y,w,MENU_ROW},false,GOLD);
+    rule(x,y+MENU_ROW,w,MENU_LINE);
 }
 
 #include "modern_keys.inc"
 
 #include "modern_background.inc"
 #include "modern_portrait_import.inc"
+
+/* One line of the character: a name above, the value between its arrows. */
+static bool character_choice(float x,float y,float w,float height,const char* label,const char* value,int action,bool chosen,
+    int less,int more,bool arrows,bool available)
+{
+    button_label(0,label,(SDL_FRect){x,y,w,26},false,MUTED);
+    float side=arrows?MENU_BUTTON+6:0;
+    bool shortened=text_in_button((SDL_FRect){x+side,y+28,w-2*side,height},action,value,chosen,true);
+    if(arrows) {
+        float top=y+28+(height-MENU_BUTTON)/2;
+        menu_button((SDL_FRect){x,top,MENU_BUTTON,MENU_BUTTON},less,"<",available);
+        menu_button((SDL_FRect){x+w-MENU_BUTTON,top,MENU_BUTTON,MENU_BUTTON},more,">",available);
+    }
+    return shortened;
+}
 
 static void draw_character_menu(void)
 {
@@ -2473,27 +2489,23 @@ static void draw_character_menu(void)
         if(c.editable && c.object==portrait_editor.object){draw_portrait_editor();return;}
         portrait_editor_close();
     }
-    float w=fminf(1360,canvas_w-40),h=800,x=(canvas_w-w)/2,y=(canvas_h-h)/2;
-    frame((SDL_FRect){x,y,w,h});
-    centered(3,menu_text(c.editable?421:420),canvas_w/2,y+22,GOLD);
-    rule(x+30,y+75,w-60,MUTED);
-    float left=x+30,lw=360,right=left+lw+35,rw=w-lw-95;
+    MenuWindow m=menu_window(true,menu_text(c.editable?421:420));
+    const float left=m.x,lw=320,right=left+lw+32,rw=m.w-lw-32,y=m.y,bottom=m.foot-20;
+    draw_portrait(c.portrait,(SDL_FRect){left+lw/2-80,y,160,160});
     if(background_editor && c.editable) {
-        draw_portrait(c.portrait,(SDL_FRect){left+98,y+97,164,164});
-        text_draw(2,game_text(c.name),left,y+303,GOLD);
-        text_draw(0,tr("Nom de l’antécédent","Background name"),left,y+360,MUTED);
-        text_in_button((SDL_FRect){left,y+389,lw,58},589,background_title,background_text_field==1,true);
-        text_draw(0,tr("Histoire personnelle","Personal history"),left,y+469,MUTED);
-        draw_background_history(left,y+500,lw);
-        draw_background_editor(&c,right,y+92,rw);
+        text_draw(2,game_text(c.name),left,y+172,GOLD);
+        button_label(0,tr("Nom de l’antécédent","Background name"),(SDL_FRect){left,y+212,lw,30},false,MUTED);
+        menu_field((SDL_FRect){left,y+244,lw,MENU_BUTTON},589,background_title,background_text_field==1,true);
+        button_label(0,tr("Histoire personnelle","Personal history"),(SDL_FRect){left,y+300,lw,30},false,MUTED);
+        draw_background_history(left,y+332,lw,m.foot-24);
+        draw_background_editor(&c,right,y,rw,m);
         return;
     }
-    draw_portrait(c.portrait,(SDL_FRect){left+98,y+97,164,164});
-    menu_button((SDL_FRect){left,y+153,66,52},502,"<",true);
-    menu_button((SDL_FRect){left+lw-66,y+153,66,52},503,">",true);
+    menu_button((SDL_FRect){left+16,y+58,MENU_BUTTON,MENU_BUTTON},502,"<",true);
+    menu_button((SDL_FRect){left+lw-16-MENU_BUTTON,y+58,MENU_BUTTON,MENU_BUTTON},503,">",true);
     if(!c.editable) {
         char count[32];snprintf(count,sizeof(count),"%d / %d",c.index,c.count);
-        centered(0,count,left+lw/2,y+269,MUTED);
+        button_label(0,count,(SDL_FRect){left,y+166,lw,34},true,MUTED);
     }
     const char* current_name=game_text(c.name);
     bool valid=!c.editable || (*c.name && strcmp(current_name,menu_text(500))!=0);
@@ -2501,43 +2513,31 @@ static void draw_character_menu(void)
     SDL_strlcpy(name,name_focused && !valid ? "" : current_name,sizeof(name));
     if(name_focused && (name_replace || !*name || (SDL_GetTicks()/500)%2==0))
         SDL_strlcat(name,*name ? " |" : "|",sizeof(name));
-    text_in_button((SDL_FRect){left,y+303,lw,58},522,name,name_focused,c.editable);
-    if(c.editable) menu_button((SDL_FRect){left,y+267,lw,30},512,tr("Importer un portrait…","Import portrait…"),true);
-    text_draw(0,character_text(5),left,y+386,MUTED);
-    text_in_button((SDL_FRect){left+48,y+412,lw-96,52},530,game_text(c.gender),description_tab==0,true);
-    if(c.editable) {
-        menu_button((SDL_FRect){left,y+412,42,52},520,"<",c.gender_editable);
-        menu_button((SDL_FRect){left+lw-42,y+412,42,52},521,">",c.gender_editable);
-    }
-    text_draw(0,menu_text(745),left,y+478,MUTED);
-    text_in_button((SDL_FRect){left+48,y+504,lw-96,52},531,game_text(c.race),description_tab==1,true);
-    if(c.editable) {
-        menu_button((SDL_FRect){left,y+504,42,52},504,"<",true);
-        menu_button((SDL_FRect){left+lw-42,y+504,42,52},505,">",true);
-    }
-    text_draw(0,menu_text(800),left,y+570,MUTED);
+    if(c.editable) menu_button((SDL_FRect){left,y+168,lw,MENU_CONTROL},512,tr("Importer un portrait…","Import portrait…"),true);
+    menu_field((SDL_FRect){left,y+212,lw,MENU_BUTTON},522,name,name_focused,c.editable);
+    character_choice(left,y+264,lw,MENU_BUTTON,character_text(5),game_text(c.gender),530,description_tab==0,520,521,c.editable,c.gender_editable);
+    character_choice(left,y+342,lw,MENU_BUTTON,menu_text(745),game_text(c.race),531,description_tab==1,504,505,c.editable,true);
     char personal_title[96],personal_story[1024];
     bool personal=background_profile_read(c.object,personal_title,sizeof(personal_title),personal_story,sizeof(personal_story));
-    bool background_shortened=text_in_button((SDL_FRect){left+48,y+596,lw-96,72},532,
-        personal?personal_title:modern_background_name(c.background_text),description_tab==2,true);
-    if(c.editable) {
-        menu_button((SDL_FRect){left,y+606,42,52},506,"<",true);
-        menu_button((SDL_FRect){left+lw-42,y+606,42,52},507,">",true);
-    }
-    if(c.editable) menu_button((SDL_FRect){left,y+675,lw,32},588,tr("Personnaliser…","Customize…"),true);
-    text_in_button((SDL_FRect){right,y+92,rw/2-8,44},533,menu_text(739),!derived_stats,true);
-    text_in_button((SDL_FRect){right+rw/2,y+92,rw/2,44},534,character_text(7),derived_stats,true);
+    bool background_shortened=character_choice(left,y+420,lw,60,menu_text(800),
+        personal?personal_title:modern_background_name(c.background_text),532,description_tab==2,506,507,c.editable,true);
+    if(c.editable) menu_button((SDL_FRect){left,y+518,lw,MENU_CONTROL},588,tr("Personnaliser…","Customize…"),true);
+
+    text_in_button((SDL_FRect){right,y,rw/2-4,36},533,menu_text(739),!derived_stats,true);
+    text_in_button((SDL_FRect){right+rw/2+4,y,rw/2-4,36},534,character_text(7),derived_stats,true);
     const int stats[]={STAT_STRENGTH,STAT_CONSTITUTION,STAT_DEXTERITY,STAT_BEAUTY,
         STAT_INTELLIGENCE,STAT_WILLPOWER,STAT_PERCEPTION,STAT_CHARISMA};
     for(int i=0;i<8;i++) {
-        float sx=right+(i/4)*rw/2,sy=y+145+(i%4)*39;
+        float column=rw/2-12,sx=right+(i/4)*(rw/2+12),sy=y+46+(i%4)*36;
         int stat=derived_stats?STAT_CARRY_WEIGHT+i:stats[i];
         char value[32];snprintf(value,sizeof(value),"%d",stat_level_get(c.object,stat));
-        text_draw(derived_stats?0:1,game_text(stat_name(stat)),sx,sy,GOLD);
-        text_draw(2,value,sx+rw/2-55,sy,GOLD);
+        float number=text_measure(2,value);
+        button_label(derived_stats?0:1,game_text(stat_name(stat)),(SDL_FRect){sx,sy,column-number-12,34},false,GOLD);
+        button_label(2,value,(SDL_FRect){sx+column-number,sy,number+2,34},false,MENU_IVORY);
+        rule(sx,sy+35,column,MENU_ROW_LINE);
     }
     const char* heading=personal && description_tab==2?menu_text(800):c.description_kind==0?character_text(5):c.description_kind==1?menu_text(745):menu_text(800);
-    text_draw(2,heading,right,y+325,GOLD);
+    button_label(2,heading,(SDL_FRect){right,y+200,rw,36},false,GOLD);
     char full_description[GAME_TEXT_PRESENTATION_CAPACITY];
     const char* detail;
     if(personal && description_tab==2) {
@@ -2546,80 +2546,80 @@ static void draw_character_menu(void)
     } else {
         detail=modern_background_description(&c,background_shortened,full_description,sizeof(full_description));
     }
-    description_panel(detail,(SDL_FRect){right,y+368,rw,300});
-    if(background_pending_profile.active && background_pending_profile.object==c.object)
-        text_draw(0,tr("Texte non enregistré : vérifiez le dossier modern-ui et réessayez.",
-            "Text not saved: check the modern-ui folder and try again."),right,y+683,GOLD);
-    else if(background_loadout.failed && background_loadout.object==c.object)
-        text_draw(0,tr("Équipement impossible à ajouter : réduisez les quantités et réessayez.",
-            "Could not add equipment: reduce quantities and try again."),right,y+683,GOLD);
-    menu_button((SDL_FRect){left,y+716,280,54},501,menu_text(7002),true);
-    menu_button((SDL_FRect){x+w-310,y+716,280,54},500,menu_text(7003),valid);
+    const char* failure=background_pending_profile.active && background_pending_profile.object==c.object
+        ?tr("Texte non enregistré : vérifiez le dossier modern-ui et réessayez.","Text not saved: check the modern-ui folder and try again.")
+        :background_loadout.failed && background_loadout.object==c.object
+        ?tr("Équipement impossible à ajouter : réduisez les quantités et réessayez.","Could not add equipment: reduce quantities and try again."):NULL;
+    if(failure)button_label(0,failure,(SDL_FRect){right,bottom-40,rw,40},false,GOLD);
+    description_max=menu_text_well((SDL_FRect){right,y+240,rw,bottom-(failure?46:0)-y-240},detail,&description_scroll,MENU_IVORY,540,541);
+    menu_window_rule(m);
+    option_button((SDL_FRect){m.x,m.foot,200,MENU_BUTTON},501,menu_text(7002),false,true);
+    option_button((SDL_FRect){m.x+m.w-200,m.foot,200,MENU_BUTTON},500,menu_text(7003),false,valid);
 }
 
 static void draw_load_menu(void)
 {
     bool saving=mainmenu_ui_window_type_get()==MM_WINDOW_SAVE_GAME;
     MainMenuWindowInfo* info=sub_5496C0(saving?MM_WINDOW_SAVE_GAME:MM_WINDOW_LOAD_GAME);
-    float w=fminf(1360,canvas_w-40),h=800,x=(canvas_w-w)/2,y=(canvas_h-h)/2;
-    frame((SDL_FRect){x,y,w,h});
-    centered(3,menu_text(saving?7021:7020),canvas_w/2,y+22,GOLD);
-    rule(x+30,y+75,w-60,MUTED);
-    float left=x+30,lw=w*.39f,right=left+lw+30,rw=w-lw-90;
+    MenuWindow m=menu_window(true,menu_text(saving?7021:7020));
+    const float lw=MENU_LIST, right=m.x+lw+32, rw=m.w-lw-32, y=m.y, step=64;
     int pages=(info->cnt+7)/8;if(pages<1)pages=1;
     if(save_page>=pages)save_page=pages-1;
+    menu_well((SDL_FRect){m.x,y,lw,8*step+8});
     for(int row=0;row<8;row++) {
         int index=save_page*8+row;if(index>=info->cnt)break;
-        text_in_button((SDL_FRect){left,y+104+row*62,lw,54},550+row,
-            saving && index==0?game_text(modern_mainmenu_save_name(index)):player_name_text(modern_mainmenu_save_name(index)),info->selected_index==index,true);
+        menu_list_row((SDL_FRect){m.x+6,y+6+row*step,lw-12,step-4},550+row,
+            saving && index==0?game_text(modern_mainmenu_save_name(index)):player_name_text(modern_mainmenu_save_name(index)),info->selected_index==index);
+        if(row<7 && index+1<info->cnt && info->selected_index!=index)
+            rule(m.x+18,y+6+row*step+step-4,lw-36,MENU_ROW_LINE);
     }
-    if(!info->cnt) centered(1,menu_text(5005),left+lw/2,y+290,MUTED);
-    menu_button((SDL_FRect){left,y+632,65,48},560,"<",save_page>0);
-    menu_button((SDL_FRect){left+lw-65,y+632,65,48},561,">",save_page+1<pages);
-    char count[64];snprintf(count,sizeof(count),"%d / %d",save_page+1,pages);
-    centered(0,count,left+lw/2,y+645,MUTED);
+    if(!info->cnt) menu_paragraph_aligned(menu_text(5005),(SDL_FRect){m.x+20,y+4*step-20,lw-40,90},0,MUTED,true);
+    menu_pager(m.x+lw/2,y+8*step+20,560,561,save_page,pages);
     const GameSaveInfo* save=modern_mainmenu_save_info();
     if(thumbnail_index!=info->selected_index) {
         SDL_DestroyTexture(save_texture);save_texture=NULL;thumbnail_index=info->selected_index;
         if(save)save_texture=texture_from_buffer(save->thumbnail_video_buffer,&thumbnail_width,&thumbnail_height);
     }
-    SDL_FRect preview={right,y+104,rw,300};
+    SDL_FRect preview={right,y,rw,280};
+    menu_well(preview);
     if(saving && info->selected_index==0) {
         int64_t pc=player_get_local_pc_obj();
         if(pc) {
-            draw_portrait(portrait_get(pc),(SDL_FRect){right+rw/2-100,y+110,200,200});
+            draw_portrait(portrait_get(pc),(SDL_FRect){right+rw/2-90,y+14,180,180});
             char name[2048];object_examine_display(pc,pc,name,sizeof(name));
-            centered(2,game_text(name),right+rw/2,y+334,GOLD);
+            button_label(2,game_text(name),(SDL_FRect){right+16,y+200,rw-32,36},true,GOLD);
             char level[160];snprintf(level,sizeof(level),"%s : %d",game_text(stat_name(STAT_LEVEL)),stat_level_get(pc,STAT_LEVEL));
-            centered(1,level,right+rw/2,y+374,MUTED);
+            button_label(1,level,(SDL_FRect){right+16,y+238,rw-32,30},true,MUTED);
         }
-    } else {
-        fill(preview,(SDL_Color){15,10,8,255});
-        fitted_texture(save_texture,thumbnail_width,thumbnail_height,preview);outline(preview,MUTED);
-    }
+        text_draw(1,menu_text(2210),right,y+304,GOLD);
+        char name[160];SDL_strlcpy(name,game_text(modern_mainmenu_save_description()),sizeof(name));
+        if(name_focused && (SDL_GetTicks()/500)%2==0)SDL_strlcat(name," |",sizeof(name));
+        menu_field((SDL_FRect){right,y+304+text_line_height()+8,rw,MENU_BUTTON},522,name,name_focused,true);
+    } else fitted_texture(save_texture,thumbnail_width,thumbnail_height,(SDL_FRect){right+6,y+6,rw-12,268});
     if(save) {
-        text_draw(2,save_header_text(save->pc_name,sizeof(save->pc_name)),right,y+422,GOLD);
+        float line=text_line_height()+5, row=y+296;
+        button_label(2,save_header_text(save->pc_name,sizeof(save->pc_name)),(SDL_FRect){right,row,rw,line+6},false,GOLD);
+        row+=line+8;
         char level[160],date[80],time[80];
         snprintf(level,sizeof(level),"%s : %d",game_text(stat_name(STAT_LEVEL)),save->pc_level);
-        text_draw(1,level,right,y+462,GOLD);
-        text_draw(1,game_text(modern_mainmenu_save_location()),right,y+498,GOLD);
+        text_draw(1,level,right,row,MENU_IVORY);row+=line;
+        text_draw(1,game_text(modern_mainmenu_save_location()),right,row,MENU_IVORY);row+=line;
         DateTime saved_time=save->datetime;
         datetime_format_date(&saved_time,date,sizeof(date));datetime_format_time(&saved_time,time,sizeof(time));
         char when[180];snprintf(when,sizeof(when),"%s  %s",date,time);
-        text_draw(0,game_text(when),right,y+535,MUTED);
-        menu_paragraph(save_header_text(save->description,sizeof(save->description)),(SDL_FRect){right,y+574,rw,81},0,GOLD);
-        if(!saving && save->version!=25)text_draw(1,menu_text(5004),right,y+666,(SDL_Color){230,120,95,255});
+        text_draw(0,game_text(when),right,row,MUTED);row+=line+8;
+        rule(right,row-6,rw,MENU_ROW_LINE);
+        float bottom=y+8*step+8;
+        if(!saving && save->version!=25) {
+            text_draw(1,menu_text(5004),right,bottom-line,UI_RED);
+            bottom-=line+4;
+        }
+        menu_paragraph(save_header_text(save->description,sizeof(save->description)),(SDL_FRect){right,row,rw,bottom-row},0,MENU_IVORY);
     }
-    if(saving && info->selected_index==0) {
-        text_draw(1,menu_text(2210),right,y+434,GOLD);
-        SDL_FRect field={right,y+480,rw,58};
-        char name[160];SDL_strlcpy(name,game_text(modern_mainmenu_save_description()),sizeof(name));
-        if(name_focused && (SDL_GetTicks()/500)%2==0)SDL_strlcat(name," |",sizeof(name));
-        text_in_button(field,522,name,name_focused,true);
-    }
-    menu_button((SDL_FRect){left,y+716,230,54},501,menu_text(54),true);
-    text_in_button((SDL_FRect){x+w/2-220,y+716,440,54},502,menu_text(7022),false,info->selected_index>=(saving?1:0));
-    menu_button((SDL_FRect){x+w-260,y+716,230,54},500,menu_text(saving?7021:7020),saving?info->selected_index>=0:save && save->version==25);
+    menu_window_rule(m);
+    option_button((SDL_FRect){m.x,m.foot,200,MENU_BUTTON},501,menu_text(54),false,true);
+    option_button((SDL_FRect){canvas_w/2-140,m.foot,280,MENU_BUTTON},502,menu_text(7022),false,info->selected_index>=(saving?1:0));
+    option_button((SDL_FRect){m.x+m.w-200,m.foot,200,MENU_BUTTON},500,menu_text(saving?7021:7020),false,saving?info->selected_index>=0:save && save->version==25);
 }
 
 static const int sheet_stats[]={-1,-1,STAT_STRENGTH,STAT_CONSTITUTION,STAT_DEXTERITY,STAT_BEAUTY,
@@ -2683,74 +2683,52 @@ bool modern_ui_confirm(const char* message)
 #include "modern_expert_prompt.inc"
 
 enum {
-    OPTIONS_GAME_HELP_FOOTER = 27,
-    OPTIONS_BACK_WIDTH = 144,
-    GRAPHICS_PREVIOUS_PAGE_ACTION = 419,
-    GRAPHICS_NEXT_PAGE_ACTION = 420,
+    OPTIONS_PREVIOUS_PAGE_ACTION = 671,
+    OPTIONS_NEXT_PAGE_ACTION = 672,
     EDGE_SCROLL_LESS_ACTION = 458,
     EDGE_SCROLL_MORE_ACTION = 459,
 };
 
-static float options_game_frame_height(float height, float top, float canvas_height)
-{
-    return fmaxf(height, fminf(height + OPTIONS_GAME_HELP_FOOTER, canvas_height - top - 8));
-}
-
-static void draw_autopick_help(const char* help, float x, float row, float width, float bottom)
-{
-    // Autopick is the last row: let its reading text use the empty footer
-    // beside Back without covering a control or requiring hover/focus.
-    const float top = row + 36;
-    const float inset = OPTIONS_BACK_WIDTH + 16;
-    SDL_FRect area = {x + inset, top, width - inset, bottom - top - 8};
-    if (area.w > 0 && area.h > 0) {
-        text_paragraph(0, text_size() + 3, help, area, 0, MUTED, false);
-    }
-}
-
-/* One setting of the second Graphics page, explained under its control. */
-static float draw_graphics_file_row(float x, float y, float w, const char* label, int action, const char* value, const char* help)
+/* A setting with an explanation under its control. */
+static float option_explained(float x, float y, float w, const char* label, int action, const char* value, bool available, const char* help, float size)
 {
     const float column = option_label_width(w);
-    SDL_FRect text = { x + column, y + 46, w - column, 0 };
-    text.h = menu_paragraph(help, text, 0, MUTED) * text_line_height();
-    button_label(1, label, (SDL_FRect) { x, y, column - 12, 42 }, false, GOLD);
-    option_button((SDL_FRect) { x + column, y + 3, w - column, 36 }, action, value, false, true);
-    menu_paragraph(help, text, 0, MUTED);
-    rule(x, text.y + text.h + 6, w, (SDL_Color) { 104, 78, 48, 110 });
-    return text.y + text.h + 14;
+    SDL_FRect text = { x + column, y + MENU_ROW + 2, w - column, 0 };
+    text.h = menu_explanation_height(help, text.w, size);
+    button_label(1, label, (SDL_FRect) { x, y, column - 12, MENU_ROW }, false, GOLD);
+    option_button(option_control(x, y, w, MENU_VALUE), action, value, false, available);
+    menu_explanation(help, text, MUTED);
+    rule(x, text.y + text.h + 8, w, MENU_ROW_LINE);
+    return text.y + text.h + 16;
 }
 
 static void draw_graphics_files_page(float x, float y, float w)
 {
-    option_section(x, y + 145, w, tr("Améliorations visuelles", "Visual enhancements"));
-    float row = draw_graphics_file_row(x, y + 186, w, tr("Médias de remplacement", "Replacement media"), 425,
-        modern_media_enabled() ? tr("Si disponibles", "When available") : tr("Originaux uniquement", "Originals only"),
+    option_section(x, y, w, tr("Améliorations visuelles", "Visual enhancements"));
+    float row = option_explained(x, y + MENU_ROW + 8, w, tr("Médias de remplacement", "Replacement media"), 425,
+        modern_media_enabled() ? tr("Si disponibles", "When available") : tr("Originaux uniquement", "Originals only"), true,
         tr("Des portraits, icônes d’objets et vidéos plus nets remplacent les originaux s’ils sont installés.",
-            "Clearer portraits, item icons and movies replace the originals when they are installed."));
+            "Clearer portraits, item icons and movies replace the originals when they are installed."), 1);
     char contents[512];
     snprintf(contents, sizeof(contents), "%s  ·  %s  ·  %s",
         tr("Cartes locales", "Local maps"), tr("Images", "Pictures"), tr("Vidéos", "Movies"));
-    draw_graphics_file_row(x, row, w, tr("Graphismes améliorés", "Improved graphics"), 446,
-        tr("Gérer les fichiers…", "Manage files…"), contents);
+    option_explained(x, row, w, tr("Graphismes améliorés", "Improved graphics"), 446,
+        tr("Gérer les fichiers…", "Manage files…"), true, contents, 1);
 }
 
-/* Page arrows between Back and Apply. */
-static void draw_graphics_pages(float x, float y, float w)
+/* The Graphics and the Game tab have a second page. */
+static bool options_paged(void)
 {
-    const float left = x + (OPTIONS_BACK_WIDTH + w - 310 - 162) / 2;
-    button((SDL_FRect) { left, y + 4, 36, 36 }, GRAPHICS_PREVIOUS_PAGE_ACTION, "<", -1, false, graphics_page > 0);
-    button_label(1, graphics_page ? "2 / 2" : "1 / 2", (SDL_FRect) { left + 40, y + 1, 82, 42 }, true, GOLD);
-    button((SDL_FRect) { left + 126, y + 4, 36, 36 }, GRAPHICS_NEXT_PAGE_ACTION, ">", -1, false, graphics_page < 1);
+    return options_tab <= 0 && !modern_graphics.deadline;
 }
 
-static bool graphics_page_action(int action)
+static bool options_page_action(int action)
 {
-    if (options_tab >= 0 || (action != GRAPHICS_PREVIOUS_PAGE_ACTION && action != GRAPHICS_NEXT_PAGE_ACTION)) return false;
-    int next = action == GRAPHICS_NEXT_PAGE_ACTION;
-    if (!modern_graphics.deadline && next != graphics_page) {
-        graphics_page = next;
-        graphics_page_focus_pending = true;
+    if (options_tab > 0 || (action != OPTIONS_PREVIOUS_PAGE_ACTION && action != OPTIONS_NEXT_PAGE_ACTION)) return false;
+    int next = action == OPTIONS_NEXT_PAGE_ACTION;
+    if (options_paged() && next != options_page) {
+        options_page = next;
+        options_page_focus_pending = true;
         /* A message such as "resume here" belongs to the page it was shown on. */
         modern_graphics.status[0] = '\0';
         button_count = 0;
@@ -2760,11 +2738,167 @@ static bool graphics_page_action(int action)
     return true;
 }
 
+/* "Yes" or "No" in the words of the game. */
+static const char* option_yes_no(bool on)
+{
+    MesFileEntry entry = { .num = on ? 1 : 0 };
+    if (option_boolean_file != MES_FILE_HANDLE_INVALID && mes_search(option_boolean_file, &entry)) return game_text(entry.str);
+    return on ? tr("Oui", "Yes") : tr("Non", "No");
+}
+
+static void draw_option_list(float x, float y, float w)
+{
+    const char* sections[] = { tr("Règles de jeu", "Game rules"), tr("Image et messages", "Visual effects and messages"), tr("Volume", "Volume") };
+    char value[256], label[256];
+    option_section(x, y, w, sections[options_tab]);
+    y += MENU_ROW + 8;
+    for (int i = 0; i < 8; i++) {
+        ModernOption option;
+        if (!modern_options_state(i, &option)) continue;
+        SDL_strlcpy(label, game_text(option.label), sizeof(label));
+        if (option.text) SDL_strlcpy(value, game_text(option.text), sizeof(value));
+        else snprintf(value, sizeof(value), "%d / %d", option.value, option.maximum);
+        if (option.numeric && option.maximum > 0)
+            option_level(x, y, w, label, value, &option, 430 + i * 2, 431 + i * 2);
+        else
+            option_choice(x, y, w, label, value, 430 + i * 2, 431 + i * 2, option.enabled && !option.numeric,
+                option.enabled && !option.numeric, option.enabled);
+        y += MENU_ROW;
+        if (options_tab != 0 || i != 1) continue;
+        bool enabled = !tig_net_is_active();
+        for (int camp = 0; camp < 2; camp++) {
+            bool expert = settings_get_value(&settings, camp ? MODERN_ALLY_AI_KEY : MODERN_ENEMY_AI_KEY) == 1;
+            option_choice(x, y, w, camp ? tr("IA des alliés", "Ally AI") : tr("IA des ennemis", "Enemy AI"),
+                expert ? tr("Expert", "Expert") : tr("Classique", "Classic"), 684 + camp * 2, 685 + camp * 2,
+                enabled && expert, enabled && !expert, enabled);
+            y += MENU_ROW;
+        }
+        ProgressionRules rules = modern_progression_rules(!modern_options_in_play());
+        const char* cap = rules.cap == 50 ? "50" : rules.cap == 100 ? "100" : tr("Sans limite", "Uncapped");
+        option_choice(x, y, w, tr("Niveau maximum", "Level cap"), cap, 476, 477,
+            enabled && rules.cap != 50, enabled && rules.cap != 0, enabled);
+        y += MENU_ROW;
+        snprintf(value, sizeof(value), "%d %%", rules.rate);
+        option_choice(x, y, w, tr("Gains d’expérience", "XP gain"), value, 478, 479,
+            enabled && rules.rate > XP_RATE_STEP, enabled && rules.rate < XP_RATE_MAX, enabled);
+        y += MENU_ROW;
+    }
+    if (options_tab == 1)
+        option_explained(x, y, w, tr("Sous-titres", "Subtitles"), 449, option_yes_no(settings_get_value(&settings, MODERN_SUBTITLES_KEY) != 0), true,
+            tr("Cinématiques et diapositives de fin.", "Movies and ending slides."), 1);
+}
+
+/* The second page of the Game tab: the settings that need an explanation. */
+static void draw_game_files_page(float x, float y, float w, float foot)
+{
+    bool alone = !tig_net_is_active();
+    const char* helps[] = { tr("Avant et après les combats, et avant les changements de zone.", "Before and after combat, and before changing areas."),
+        *modern_save_directory_get() ? tr("Personnalisé", "Custom") : tr("Dossier du jeu", "Game folder"),
+        tr("Ignore la limite de Charisme du groupe.", "Ignores the party’s Charisma limit."),
+        tr("Les compagnons ramassent les objets au sol. Oui par défaut dans le jeu original.",
+            "Companions collect items from the ground. Yes is the original game’s default.") };
+    /* Enlarged explanations give way together when the page would reach the footer. */
+    float size = 1;
+    const float least = text_scale > 100 ? 100.0f / text_scale : 1;
+    for (;; size = fmaxf(least, size - 0.04f)) {
+        float end = y + 2 * (MENU_ROW + 8) + 12 + 4 * (MENU_ROW + 18) + 12;
+        for (int i = 0; i < 4; i++) end += menu_explanation_height(helps[i], w - option_label_width(w), size);
+        if (end < foot || size <= least) break;
+    }
+    option_section(x, y, w, tr("Règles de jeu", "Game rules"));
+    y = option_explained(x, y + MENU_ROW + 8, w, tr("Sauvegardes automatiques", "Automatic saves"), 447,
+        option_yes_no(settings_get_value(&settings, MODERN_AUTOSAVE_KEY) != 0), true, helps[0], size);
+    y = option_explained(x, y, w, tr("Dossier des sauvegardes", "Save directory"), 448, tr("Modifier…", "Change…"), alone, helps[1], size);
+    y += 12;
+    option_section(x, y, w, tr("Compagnons", "Companions"));
+    y = option_explained(x, y + MENU_ROW + 8, w, tr("Compagnons illimités", "Unlimited companions"), 417,
+        option_yes_no(settings_get_value(&settings, MODERN_UNLIMITED_FOLLOWERS_KEY) != 0), alone, helps[2], size);
+    option_explained(x, y, w, tr("Ramassage automatique", "Automatic pickup"), 419,
+        option_yes_no(settings_get_value(&settings, MODERN_FOLLOWER_AUTO_PICKUP_KEY) != 0), alone, helps[3], size);
+}
+
+static void draw_graphics_options(float x, float y, float w, bool pending)
+{
+    ModernGraphics* g = &modern_graphics;
+    const float note = 30, gap = 10;
+    char text[64];
+    option_section(x, y, w, tr("Affichage", "Display"));
+    y += MENU_ROW + 8;
+    const char* modes[] = { tr("Fenêtre", "Windowed"), tr("Plein écran sans bordure", "Borderless fullscreen"), tr("Plein écran exclusif", "Exclusive fullscreen") };
+    option_choice(x, y, w, tr("Mode d’affichage", "Display mode"), modes[g->selected.mode], 410, 411, !pending, !pending, !pending);
+    y += MENU_ROW;
+    snprintf(text, sizeof(text), "%d × %d", g->selected.width, g->selected.height);
+    bool resize = !pending && g->count > 1 && g->selected.mode != 1;
+    option_choice(x, y, w, tr("Résolution", "Resolution"), text, 412, 413, resize, resize, resize);
+    y += MENU_ROW;
+    if (g->selected.mode == 1)
+        button_label(0, tr("Le plein écran sans bordure utilise la résolution du bureau.", "Borderless fullscreen uses the desktop resolution."),
+            (SDL_FRect) { x, y + 2, w, note }, false, MUTED);
+    y += note + gap;
+
+    option_section(x, y, w, tr("Déplacements", "Movement"));
+    y += MENU_ROW + 8;
+    option_row(x, y, w, tr("Mode de caméra", "Camera mode"), true);
+    option_button(option_control(x, y, w, MENU_VALUE), 429, follow_camera ? tr("Vue suivie", "Follow Camera") : tr("Libre", "Free"), false, !pending);
+    y += MENU_ROW;
+    button_label(0, follow_camera ? tr("Les touches de direction configurées déplacent le personnage.", "Your movement keys move the character.") : tr("Les touches de direction configurées déplacent la caméra.", "Your movement keys pan the camera."),
+        (SDL_FRect) { x, y + 2, w, note }, false, MUTED);
+    y += note + 6;
+    int edge_speed = scroll_edge_speed_get();
+    snprintf(text, sizeof(text), "%d %%", edge_speed);
+    option_choice(x, y, w, tr("Vitesse au bord de l’écran", "Edge scroll speed"), text, EDGE_SCROLL_LESS_ACTION, EDGE_SCROLL_MORE_ACTION,
+        !pending && edge_speed > SCROLL_EDGE_SPEED_MIN, !pending && edge_speed < SCROLL_EDGE_SPEED_MAX, true);
+    y += MENU_ROW + gap;
+
+    option_section(x, y, w, tr("Lisibilité", "Readability"));
+    y += MENU_ROW + 8;
+    snprintf(text, sizeof(text), "%d %%", text_scale);
+    option_choice(x, y, w, tr("Taille du texte", "Text size"), text, 426, 427, !pending && text_scale > 75, !pending && text_scale < 150, true);
+    y += MENU_ROW;
+    snprintf(text, sizeof(text), "%d %%", button_scale);
+    option_choice(x, y, w, tr("Taille du texte des boutons", "Button label size"), text, 474, 475, !pending && button_scale > 75, !pending && button_scale < 150, true);
+    y += MENU_ROW;
+    button_label(1, tr("Aperçu du texte", "Text preview"), (SDL_FRect) { x, y, option_label_width(w) - 12, MENU_ROW }, false, GOLD);
+    option_button(option_control(x, y, w, MENU_VALUE), 428, tr("Par défaut", "Defaults"), false, !pending && (text_scale != 100 || button_scale != 100));
+}
+
+static void draw_options_menu(void)
+{
+    ModernGraphics* g = &modern_graphics;
+    bool pending = g->deadline != 0;
+    MenuWindow m = menu_window(true, menu_text(12));
+    const char* tabs[] = { tr("Graphismes", "Graphics"), menu_text(4000), menu_text(4001), menu_text(4002), tr("Raccourcis", "Key bindings") };
+    const float gap = 8, tab = (m.w - 4 * gap) / 5, body = m.y + 36;
+    for (int i = 0; i < 5; i++)
+        option_tab((SDL_FRect) { m.x + i * (tab + gap), m.y - 8, tab, 36 }, options_actions[i], tabs[i], options_tab == i - 1, !pending);
+    if (options_tab == 3) draw_key_options(m.x, body, m.w, m.foot);
+    else if (options_tab == 0 && options_page) draw_game_files_page(m.x, body, m.w, m.foot);
+    else if (options_tab >= 0) draw_option_list(m.x, body, m.w);
+    else if (options_page && !pending) draw_graphics_files_page(m.x, body, m.w);
+    else draw_graphics_options(m.x, body, m.w, pending);
+    menu_window_rule(m);
+    if (pending) {
+        Uint64 now = SDL_GetTicks();
+        char question[180];
+        snprintf(question, sizeof(question), tr("Conserver cet affichage ? Rétablissement dans %d s.", "Keep these display settings? Reverting in %d s."),
+            g->deadline > now ? (int)((g->deadline - now + 999) / 1000) : 0);
+        option_button((SDL_FRect) { m.x, m.foot, MENU_BACK, MENU_BUTTON }, 416, tr("Rétablir", "Revert"), false, true);
+        button_label(1, question, (SDL_FRect) { m.x + MENU_BACK + 16, m.foot, m.w - 2 * MENU_BACK - 32, MENU_BUTTON }, true, GOLD);
+        option_button((SDL_FRect) { m.x + m.w - MENU_BACK, m.foot, MENU_BACK, MENU_BUTTON }, 415, tr("Conserver", "Keep"), false, true);
+        return;
+    }
+    option_button((SDL_FRect) { m.x, m.foot, MENU_BACK, MENU_BUTTON }, 405, menu_text(4003), false, true);
+    if (options_paged()) menu_pager(canvas_w / 2, m.foot, OPTIONS_PREVIOUS_PAGE_ACTION, OPTIONS_NEXT_PAGE_ACTION, options_page, 2);
+    if (options_tab >= 0) return;
+    if (*g->status) button_label(0, g->status, (SDL_FRect) { m.x, m.foot - 44, m.w, 30 }, true, GOLD);
+    if (options_page == 0)
+        option_button((SDL_FRect) { m.x + m.w - 304, m.foot, 304, MENU_BUTTON }, 414, tr("Appliquer l’affichage", "Apply display settings"), false, g->count > 0);
+}
+
 static void draw_menu(void)
 {
     MainMenuWindowType type=mainmenu_ui_window_type_get();
     if(tutorial_choosing && !confirming_menu){
-        draw_menu_background();
         draw_choice(tr("Quelles commandes voulez-vous apprendre ?","Which controls would you like to learn?"),
             tr("Clavier / souris","Keyboard / mouse"),tr("Manette","Gamepad"));
         return;
@@ -2772,198 +2906,42 @@ static void draw_menu(void)
     if(type==MM_WINDOW_MAINMENU && !confirming_menu && expert_invite){expert_prompt_draw();return;}
     if(type==MM_WINDOW_MAINMENU && !confirming_menu && tutorial_invite){tutorial_draw_invite();return;}
     if(type==MM_WINDOW_MAINMENU && !confirming_menu && draw_main_menu())return;
-    bool options = type == MM_WINDOW_OPTIONS;
     bool pause = type == MM_WINDOW_MAINMENU_IN_PLAY || type == MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
     if((pause || type==MM_WINDOW_SINGLE_PLAYER || type==MM_WINDOW_PICK_NEW_OR_PREGEN) && !confirming_menu && draw_navigation_menu(type))return;
-    if(type==MM_WINDOW_CHAREDIT)panel_backdrop();
-    else draw_menu_background();
     if (confirming_menu) {draw_choice(confirmation_text,menu_text(260),menu_text(54));return;}
     if(type==MM_WINDOW_NEW_CHAR || type==MM_WINDOW_PREGEN_CHAR) {draw_character_menu();return;}
     if(type==MM_WINDOW_LOAD_GAME || type==MM_WINDOW_SAVE_GAME) {draw_load_menu();return;}
-    if(type==MM_WINDOW_CHAREDIT) {draw_character_sheet();return;}
-    float w = options ? fminf(1010,canvas_w-32) : 610, h = options ? 830 : 660;
+    if(type==MM_WINDOW_CHAREDIT) {panel_backdrop();draw_character_sheet();return;}
+    if(type==MM_WINDOW_OPTIONS) {draw_options_menu();return;}
+    draw_menu_background();
+    float w = 610, h = 660;
     float x = (canvas_w-w)/2, y = (canvas_h-h)/2;
-    float frame_h = h;
-    if (options && options_tab == 0) {
-        frame_h = options_game_frame_height(h, y, canvas_h);
-    }
-    frame((SDL_FRect){x,y,w,frame_h});
-    centered(3, options ? menu_text(12) : "Arcanum Renaissance", canvas_w/2, y+33, GOLD);
+    frame((SDL_FRect){x,y,w,h});
+    centered(3, "Arcanum Renaissance", canvas_w/2, y+33, GOLD);
     const char* subtitle=pause ? menu_text(4000) :
         type==MM_WINDOW_SINGLE_PLAYER ? menu_text(10) : type==MM_WINDOW_PICK_NEW_OR_PREGEN ? menu_text(50) : "";
-    if (!options) {
-        centered(0,subtitle,canvas_w/2,y+80,MUTED);
-        rule(x+36,y+112,w-72,(SDL_Color){117,87,44,255});
-        MainMenuWindowInfo* info=sub_5496C0(type);
-        int count=info->num_buttons;
-        bool replay=tutorial_available && type==MM_WINDOW_SINGLE_PLAYER;
-        float first=y+144+(5-count-(int)replay)*35;
-        if(replay) {
-            menu_button((SDL_FRect){x+55,first,w-110,58},680,tr("Tutoriel","Tutorial"),true);
-            first+=81;
-        }
-        for (int row=0;row<count;row++) {
-            int index=pause ? (row==0 ? count-1 : row-1) : row;
-            MesFileEntry entry={0};entry.num=info->num+index;
-            mes_get_msg(mainmenu_ui_mes_file(),&entry);
-            char label[256];from_game(entry.str,label,sizeof(label));
-            if(pause && row==0) SDL_strlcpy(label,menu_text(34),sizeof(label));
-            bool hidden=true;
-            tig_button_is_hidden(info->buttons[index].button_handle,&hidden);
-            bool saving=info->buttons[index].field_10==MM_WINDOW_SAVE_GAME;
-            menu_button((SDL_FRect){x+55,first+row*81,w-110,58},500+index,label,!hidden && !(saving && modern_tutorial_active()));
-        }
-        if(type!=MM_WINDOW_MAINMENU) centered(0,menu_text(pause?34:4003),canvas_w/2,y+h-46,MUTED);
-        return;
+    centered(0,subtitle,canvas_w/2,y+80,MUTED);
+    rule(x+36,y+112,w-72,(SDL_Color){117,87,44,255});
+    MainMenuWindowInfo* info=sub_5496C0(type);
+    int count=info->num_buttons;
+    bool replay=tutorial_available && type==MM_WINDOW_SINGLE_PLAYER;
+    float first=y+144+(5-count-(int)replay)*35;
+    if(replay) {
+        menu_button((SDL_FRect){x+55,first,w-110,58},680,tr("Tutoriel","Tutorial"),true);
+        first+=81;
     }
-    ModernGraphics* g=&modern_graphics;
-    bool pending=g->deadline!=0;
-    float ox=x+64,ow=w-128;
-    const char* tabs[]={tr("Graphismes","Graphics"),menu_text(4000),menu_text(4001),menu_text(4002),tr("Raccourcis","Key bindings")};
-    float tab_width=(ow-24)/5;
-    for(int i=0;i<5;i++){
-        SDL_FRect tab={ox+i*(tab_width+6),y+83,tab_width,44};
-        option_tab(tab, options_actions[i], tabs[i], options_tab == i - 1, !pending);
+    for (int row=0;row<count;row++) {
+        int index=pause ? (row==0 ? count-1 : row-1) : row;
+        MesFileEntry entry={0};entry.num=info->num+index;
+        mes_get_msg(mainmenu_ui_mes_file(),&entry);
+        char label[256];from_game(entry.str,label,sizeof(label));
+        if(pause && row==0) SDL_strlcpy(label,menu_text(34),sizeof(label));
+        bool hidden=true;
+        tig_button_is_hidden(info->buttons[index].button_handle,&hidden);
+        bool saving=info->buttons[index].field_10==MM_WINDOW_SAVE_GAME;
+        menu_button((SDL_FRect){x+55,first+row*81,w-110,58},500+index,label,!hidden && !(saving && modern_tutorial_active()));
     }
-    if(options_tab==3)draw_key_options(ox,y,ow);
-    else if(options_tab>=0){
-        const char* sections[]={tr("Règles de jeu","Game rules"),tr("Image et messages","Visual effects and messages"),tr("Volume","Volume")};
-        option_section(ox,y+(options_tab==0?137:151),ow,sections[options_tab]);
-        float row=y+(options_tab==0?175:193);
-        for(int i=0;i<8;i++){
-            ModernOption option;
-            if(!modern_options_state(i,&option))continue;
-            char value[256],label[256];
-            SDL_strlcpy(label,game_text(option.label),sizeof(label));
-            if(option.text)SDL_strlcpy(value,game_text(option.text),sizeof(value));
-            else snprintf(value,sizeof(value),"%d / %d",option.value,option.maximum);
-            if (option.numeric && option.maximum > 0)
-                option_level(ox, row, ow, label, value, &option, 430 + i * 2, 431 + i * 2);
-            else
-                option_choice(ox, row, ow, label, value, 430 + i * 2, 431 + i * 2, option.enabled && !option.numeric,
-                    option.enabled && !option.numeric, option.enabled);
-            row+=options_tab==0?33:62;
-            if(options_tab==0 && i==1) {
-                bool enabled=!tig_net_is_active();
-                for (int camp=0;camp<2;camp++) {
-                    bool expert=settings_get_value(&settings,camp?MODERN_ALLY_AI_KEY:MODERN_ENEMY_AI_KEY)==1;
-                    option_choice(ox,row,ow,camp?tr("IA des alliés","Ally AI"):tr("IA des ennemis","Enemy AI"),
-                        expert?tr("Expert","Expert"):tr("Classique","Classic"),684+camp*2,685+camp*2,
-                        enabled && expert,enabled && !expert,enabled);
-                    row+=33;
-                }
-                ProgressionRules rules=modern_progression_rules(!modern_options_in_play());
-                const char* cap=rules.cap==50?"50":rules.cap==100?"100":tr("Sans limite","Uncapped");
-                option_choice(ox,row,ow,tr("Niveau maximum","Level cap"),cap,476,477,
-                    enabled && rules.cap!=50,enabled && rules.cap!=0,enabled);
-                row+=33;
-                snprintf(value,sizeof(value),"%d %%",rules.rate);
-                option_choice(ox,row,ow,tr("Gains d’expérience","XP gain"),value,478,479,
-                    enabled && rules.rate>25,enabled && rules.rate<100,enabled);
-                row+=33;
-            }
-        }
-        if(options_tab==1){
-            bool on=settings_get_value(&settings,MODERN_SUBTITLES_KEY)!=0;
-            MesFileEntry entry={.num=on?1:0};
-            const char* value=on?tr("Oui","Yes"):tr("Non","No");
-            if(option_boolean_file!=MES_FILE_HANDLE_INVALID && mes_search(option_boolean_file,&entry))value=game_text(entry.str);
-            option_row(ox,row,ow,tr("Sous-titres","Subtitles"),true);
-            option_button((SDL_FRect){ox+option_label_width(ow),row+1,155,30},449,value,false,true);
-            float hx=ox+option_label_width(ow)+172;
-            button_label(0,tr("Cinématiques et diapositives de fin.","Movies and ending slides."),
-                (SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
-        }
-        if(options_tab==0){
-            bool autosave=settings_get_value(&settings,MODERN_AUTOSAVE_KEY)!=0;
-            MesFileEntry entry={.num=autosave?1:0};
-            const char* value=autosave?tr("Oui","Yes"):tr("Non","No");
-            if(option_boolean_file!=MES_FILE_HANDLE_INVALID && mes_search(option_boolean_file,&entry))value=game_text(entry.str);
-            option_row(ox,row,ow,tr("Sauvegardes automatiques","Automatic saves"),true);
-            option_button((SDL_FRect){ox+option_label_width(ow),row+1,155,30},447,value,false,true);
-            float hx=ox+option_label_width(ow)+172;
-            button_label(0,tr("Avant et après les combats, et avant les changements de zone.",
-                "Before and after combat, and before changing areas."),(SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
-            row+=33;
-            option_row(ox,row,ow,tr("Dossier des sauvegardes","Save directory"),true);
-            option_button((SDL_FRect){ox+option_label_width(ow),row+1,155,30},448,tr("Modifier…","Change…"),false,!tig_net_is_active());
-            button_label(0,*modern_save_directory_get()?tr("Personnalisé","Custom"):tr("Dossier du jeu","Game folder"),
-                (SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
-            row+=33;
-            option_section(ox,row+4,ow,tr("Compagnons","Companions"));
-            row+=40;
-            for(int i=0;i<2;i++){
-                bool on=settings_get_value(&settings,i?MODERN_FOLLOWER_AUTO_PICKUP_KEY:MODERN_UNLIMITED_FOLLOWERS_KEY)!=0;
-                MesFileEntry entry={.num=on?1:0};
-                const char* value=on?tr("Oui","Yes"):tr("Non","No");
-                if(option_boolean_file!=MES_FILE_HANDLE_INVALID && mes_search(option_boolean_file,&entry))value=game_text(entry.str);
-                option_row(ox,row,ow,i?tr("Ramassage automatique","Automatic pickup"):tr("Compagnons illimités","Unlimited companions"),true);
-                option_button((SDL_FRect){ox+option_label_width(ow),row+1,155,30},i?419:417,value,false,!tig_net_is_active());
-                const char* help=i?tr("Les compagnons ramassent les objets au sol. Oui par défaut dans le jeu original.","Companions collect items from the ground. Yes is the original game’s default."):
-                    tr("Ignore la limite de Charisme du groupe.","Ignores the party’s Charisma limit.");
-                float hx=ox+option_label_width(ow)+172;
-                if (i == 1) {
-                    draw_autopick_help(help, ox, row, ow, y + frame_h);
-                } else {
-                    button_label(0,help,(SDL_FRect){hx,row,ox+ow-hx,32},false,MUTED);
-                }
-                row+=33;
-            }
-        }
-    } else if (graphics_page && !pending) {
-        draw_graphics_files_page(ox, y, ow);
-    } else {
-        option_section(ox,y+145,ow,tr("Affichage","Display"));
-        const char* modes[]={tr("Fenêtre","Windowed"),tr("Plein écran sans bordure","Borderless fullscreen"),tr("Plein écran exclusif","Exclusive fullscreen")};
-        option_choice(ox,y+186,ow,tr("Mode d’affichage","Display mode"),modes[g->selected.mode],410,411,!pending,!pending,!pending);
-        char resolution[64];snprintf(resolution,sizeof(resolution),"%d × %d",g->selected.width,g->selected.height);
-        bool resize=!pending && g->count>1 && g->selected.mode!=1;
-        option_choice(ox,y+234,ow,tr("Résolution","Resolution"),resolution,412,413,resize,resize,resize);
-        if(g->selected.mode==1)text_draw(0,tr("Le plein écran sans bordure utilise la résolution du bureau.","Borderless fullscreen uses the desktop resolution."),ox,y+281,MUTED);
-
-        y -= 43;
-        option_section(ox,y+365,ow,tr("Déplacements","Movement"));
-        option_row(ox,y+405,ow,tr("Mode de caméra","Camera mode"),true);
-        option_button((SDL_FRect){ox+option_label_width(ow),y+408,206,36},429,follow_camera?tr("Vue suivie","Follow Camera"):tr("Libre","Free"),false,!pending);
-        text_draw(0,follow_camera?tr("Les touches de direction configurées déplacent le personnage.","Your movement keys move the character."):
-            tr("Les touches de direction configurées déplacent la caméra.","Your movement keys pan the camera."),ox,y+448,MUTED);
-        int edge_speed = scroll_edge_speed_get();
-        char edge_value[16];
-        snprintf(edge_value, sizeof(edge_value), "%d %%", edge_speed);
-        option_choice(ox, y + 482, ow,
-            tr("Vitesse au bord de l’écran", "Edge scroll speed"), edge_value,
-            EDGE_SCROLL_LESS_ACTION, EDGE_SCROLL_MORE_ACTION,
-            !pending && edge_speed > SCROLL_EDGE_SPEED_MIN,
-            !pending && edge_speed < SCROLL_EDGE_SPEED_MAX, true);
-        y += 24;
-        option_section(ox,y+532,ow,tr("Lisibilité","Readability"));
-        char scale[32];snprintf(scale,sizeof(scale),"%d %%",text_scale);
-        option_choice(ox,y+572,ow,tr("Taille du texte","Text size"),scale,426,427,!pending && text_scale>75,!pending && text_scale<150,true);
-        snprintf(scale,sizeof(scale),"%d %%",button_scale);
-        option_choice(ox,y+620,ow,tr("Taille du texte des boutons","Button label size"),scale,474,475,!pending && button_scale>75,!pending && button_scale<150,true);
-        button_label(1,tr("Aperçu du texte","Text preview"),(SDL_FRect){ox,y+670,option_label_width(ow)-12,42},false,GOLD);
-        option_button((SDL_FRect){ox+option_label_width(ow),y+673,206,36},428,tr("Par défaut","Defaults"),false,!pending && (text_scale!=100 || button_scale!=100));
-        y += 19;
-    }
-    if(options_tab!=0)rule(ox,y+h-116,ow,(SDL_Color){151,114,65,210});
-    if(pending){
-        Uint64 now=SDL_GetTicks();
-        char question[180];snprintf(question,sizeof(question),tr("Conserver cet affichage ? Rétablissement dans %d s.","Keep these display settings? Reverting in %d s."),
-            g->deadline>now?(int)((g->deadline-now+999)/1000):0);
-        text_draw(1,question,ox,y+h-104,GOLD);
-        option_button((SDL_FRect){ox,y+h-68,160,44},416,tr("Rétablir","Revert"),false,true);
-        option_button((SDL_FRect){ox+ow-160,y+h-68,160,44},415,tr("Conserver","Keep"),false,true);
-    }else{
-        option_button((SDL_FRect){ox,y+h-72,OPTIONS_BACK_WIDTH,44},405,menu_text(4003),false,true);
-        if(options_tab<0){
-            if(*g->status)button_label(0,g->status,(SDL_FRect){ox+156,y+h-108,ow-312,36},true,GOLD);
-            draw_graphics_pages(ox, y + h - 72, ow);
-            if (graphics_page == 0) {
-                option_button((SDL_FRect) { ox + ow - 310, y + h - 72, 310, 44 }, 414,
-                    tr("Appliquer l’affichage", "Apply display settings"), false, g->count > 0);
-            }
-        }
-    }
+    if(type!=MM_WINDOW_MAINMENU) centered(0,menu_text(pause?34:4003),canvas_w/2,y+h-46,MUTED);
 }
 
 static void menu_name_focus(bool focus)
@@ -3479,8 +3457,8 @@ void modern_ui_menu_tick(void)
             save_page=selected>=0?selected/8:0;
         }
         options_tab=-1;key_edit=-1;
-        graphics_page = 0;
-        graphics_page_focus_pending = false;
+        options_page = 0;
+        options_page_focus_pending = false;
         if (type==MM_WINDOW_OPTIONS) modern_graphics_begin();
         menu_previous_type=type;
         menu_hovered_action=-1;
@@ -3508,7 +3486,7 @@ void modern_ui_menu_tick(void)
         if(options_tab>=0 && !modern_graphics.deadline)modern_options_adjust((action-430)/2,action%2?1:-1);
         return;
     }
-    if (type == MM_WINDOW_OPTIONS && graphics_page_action(action)) return;
+    if (type == MM_WINDOW_OPTIONS && options_page_action(action)) return;
     if(type==MM_WINDOW_OPTIONS && key_options_action(action))return;
     if(creation_menu_action(action))return;
     bool locked=type==MM_WINDOW_MAINMENU_IN_PLAY_LOCKED;
@@ -3520,11 +3498,11 @@ void modern_ui_menu_tick(void)
     case 403: modern_mainmenu_activate(locked?0:2); break;
     case 404: modern_mainmenu_activate(locked?1:3); break;
     case 405: if(type==MM_WINDOW_OPTIONS)modern_options_return();else mainmenu_ui_close(true); break;
-    case 406: if(!modern_graphics.deadline && modern_options_select(0))options_tab=0;break;
+    case 406: if(!modern_graphics.deadline && modern_options_select(0)){options_tab=0;options_page=0;}break;
     case 407:
         if (!modern_graphics.deadline) {
             options_tab = -1;
-            graphics_page = 0;
+            options_page = 0;
         }
         break;
     case 408: if(!modern_graphics.deadline && modern_options_select(1))options_tab=1;break;
@@ -3579,7 +3557,7 @@ void modern_ui_menu_tick(void)
             ProgressionRules rules=modern_progression_rules(defaults);
             if(action==476)rules.cap=rules.cap==0?100:50;
             else if(action==477)rules.cap=rules.cap==50?100:0;
-            else rules.rate=SDL_clamp(rules.rate+(action==478?-25:25),25,100);
+            else rules.rate=SDL_clamp(rules.rate+(action==478?-XP_RATE_STEP:XP_RATE_STEP),XP_RATE_STEP,XP_RATE_MAX);
             modern_progression_set_rules(rules,defaults);
             if(defaults)save_settings();
         }
@@ -3871,6 +3849,7 @@ static void render_overlay(SDL_Renderer* target)
     button_count=0;
     button_overflow_hint[0]=0;
     tutorial_pad_visible=false;
+    drawing_menu_window=false;
     if(menu) {
         draw_menu();
         if(mainmenu_ui_window_type_get()==MM_WINDOW_MAINMENU && !confirming_menu) {
@@ -4009,7 +3988,7 @@ static void load_settings(void)
         else if(sscanf(line,"TextSize=%d",&value)==1 && value>=16 && value<=26)legacy_book=25*((value+2)/5);
         else if(sscanf(line,"ButtonTextScale=%d",&value)==1 && value>=75 && value<=150 && value%25==0)button_scale=value;
         else if(sscanf(line,"LevelCap=%d",&value)==1 && (value==0 || value==50 || value==100))defaults.cap=value;
-        else if(sscanf(line,"XPGain=%d",&value)==1 && value>=25 && value<=100 && value%25==0)defaults.rate=value;
+        else if(sscanf(line,"XPGain=%d %c",&value,&trailing)==1 && modern_xp_rate_valid(value))defaults.rate=value;
         else if(sscanf(line,"SkipMapGeneration=%d",&value)==1)skip_map_generation=value==1;
         else if (sscanf(line, "SkipHdOffer=%d", &value) == 1) skip_hd_offer = value == 1;
         else if (sscanf(line, "HdMoviesOffered=%d", &value) == 1 && value >= 0 && value < 1 << (MODERN_HD_PRESETS + 1))
@@ -4269,8 +4248,8 @@ static bool handle_ui_event(SDL_Event* event)
                 if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat){
                     switch(event->key.scancode){
                     case SDL_SCANCODE_ESCAPE:pending_action=681;break;
-                    case SDL_SCANCODE_LEFT:tutorial_key_choice=450;break;
-                    case SDL_SCANCODE_RIGHT:tutorial_key_choice=451;break;
+                    case SDL_SCANCODE_LEFT:case SDL_SCANCODE_UP:tutorial_key_choice=450;break;
+                    case SDL_SCANCODE_RIGHT:case SDL_SCANCODE_DOWN:tutorial_key_choice=451;break;
                     case SDL_SCANCODE_TAB:tutorial_key_choice=tutorial_key_choice==450?451:450;break;
                     case SDL_SCANCODE_RETURN:pending_action=tutorial_key_choice==451?451:450;break;
                     default:break;
@@ -4441,6 +4420,7 @@ static bool modern_ui_start(void)
     wood_texture=make_material(false);paper_texture=make_material(true);
     glow_texture = make_glow();
     menu_scene_load();
+    menu_windows_load();
     SDL_Surface* background=menu_scene?NULL:SDL_LoadPNG("modern-ui/menu-background.png");
     if(background) {
         menu_background_width=(float)background->w;menu_background_height=(float)background->h;
@@ -4481,7 +4461,6 @@ static bool modern_ui_start(void)
     pad_marks=panel_texture_load("modern-ui/gamepad-buttons.png",2016,384,
         modern_gamepad_buttons_png,modern_gamepad_buttons_png_size);
     pad_wheel_load();
-    confirmation_load();
     SDL_Surface* play_panel=SDL_LoadPNG("modern-ui/play-panel.png");
     if(play_panel) {
         play_panel_texture=SDL_CreateTextureFromSurface(renderer,play_panel);
@@ -4990,13 +4969,13 @@ void modern_ui_exit(void)
     SDL_DestroyTexture(glow_texture);
     glow_texture = NULL;
     menu_scene_release();
+    menu_windows_release();
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
     SDL_DestroyTexture(single_player_texture);single_player_texture=NULL;
     SDL_DestroyTexture(top_bar_texture);top_bar_texture=NULL;
     SDL_DestroyTexture(bottom_bar_texture);bottom_bar_texture=NULL;
     for(int i=0;i<2;i++){SDL_DestroyTexture(bottom_bar_liquid[i]);bottom_bar_liquid[i]=NULL;}
-    SDL_DestroyTexture(confirmation_texture);confirmation_texture=NULL;
     SDL_DestroyTexture(pad_marks);pad_marks=NULL;
     SDL_DestroyTexture(pad_wheel_texture);pad_wheel_texture=NULL;
     pad_silhouette_reset();

@@ -81,10 +81,18 @@ static SDL_FRect credit_rect(CreditRect r)
     return (SDL_FRect){r.x,r.y,r.w,r.h};
 }
 
+static SDL_FRect credit_panel_rect(void)
+{
+    MenuWindow m=menu_window_place(true);
+    return (SDL_FRect){m.x,m.y,m.w,m.foot-14-m.y};
+}
+
 static bool credit_prepare_extra(CreditExtraPage page,CreditTeamLayout* team)
 {
+    SDL_FRect panel=credit_panel_rect();
     return main_menu_texture && credit_prepare_faces()
-        && credit_team_layout_fallback(page,canvas_w,canvas_h,
+        && credit_team_layout_in_panel_fallback(page,
+            (CreditRect){panel.x,panel.y,panel.w,panel.h},
             credit_team_label,credit_native_measure,NULL,team);
 }
 
@@ -114,11 +122,12 @@ static void credit_render_team(const CreditTeamLayout* team,Uint8 light)
 
 static SDL_FRect credit_button(enum CreditAction action)
 {
-    float width=fminf(202,(canvas_w-40)/4);
-    /* The enum may be unsigned: Previous and Pause need negative offsets. */
-    const int offset=(int)action-(int)CREDIT_PREVIOUS-2;
-    return (SDL_FRect){canvas_w/2+offset*width+3,
-        canvas_h-69,width-6,52};
+    MenuWindow m=menu_window_place(true);
+    const int index=(int)action-(int)CREDIT_PREVIOUS;
+    /* Four existing controls in their existing order, with room for the counter. */
+    const float counter_w=96, width=(m.w-counter_w)/4;
+    return (SDL_FRect){m.x+index*width+(index>=2?counter_w:0)+3,
+        m.foot,width-6,MENU_BUTTON};
 }
 
 static bool credit_available(enum CreditAction action)
@@ -190,30 +199,15 @@ static void draw_credits(SDL_Renderer* target)
     SDL_RendererLogicalPresentation old_mode;
     SDL_GetRenderLogicalPresentation(renderer,&old_w,&old_h,&old_mode);
     SDL_SetRenderLogicalPresentation(renderer,(int)canvas_w,(int)canvas_h,SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,255});
-    float decor_scale=fmaxf(canvas_w/1672,canvas_h/941);
-    SDL_FRect decor={(canvas_w-1672*decor_scale)/2,(canvas_h-941*decor_scale)/2,
-        1672*decor_scale,941*decor_scale};
-    SDL_SetTextureColorMod(single_player_texture,135,135,135);
-    SDL_RenderTexture(renderer,single_player_texture,NULL,&decor);
-    SDL_SetTextureColorMod(single_player_texture,255,255,255);
-    SDL_FRect title={canvas_w/2-145,12,290,61};
-    menu_plaque(title,true,false);
-    centered(3,menu_text(sub_5496C0(MM_WINDOW_MAINMENU)->num+2),canvas_w/2,title.y+8,GOLD);
+    menu_window(true,menu_text(sub_5496C0(MM_WINDOW_MAINMENU)->num+2));
 
     CreditTeamLayout team_layout;
     bool extra=credit_is_extra();
     album.team_link=(SDL_FRect){0};
     bool native_team=extra && credit_prepare_extra(credit_is_team()?CREDIT_TEAM:CREDIT_LOCALIZATIONS,&team_layout);
     if(extra && !native_team) album.team_unavailable=true;
-    float panel_w=fminf(canvas_w-32,canvas_h*1.12f);
-    SDL_FRect panel={(canvas_w-panel_w)/2,81,panel_w,canvas_h-196};
-    if(native_team) panel=credit_rect(team_layout.panel);
-    SDL_BlendMode old_blend;
-    SDL_GetRenderDrawBlendMode(renderer,&old_blend);
-    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
-    hud_panel(panel);
-    SDL_SetRenderDrawBlendMode(renderer,old_blend);
+    SDL_FRect panel=credit_panel_rect();
+    menu_well(panel);
     Uint64 age=SDL_GetTicks()-album.page_started;
     Uint8 light=age>=320?255:(Uint8)(255*age/320);
     if(native_team) {
@@ -246,9 +240,8 @@ static void draw_credits(SDL_Renderer* target)
 
     char number[32];
     snprintf(number,sizeof(number),"%d / %d",album.index+1,album.count);
-    SDL_FRect counter={canvas_w/2-50,canvas_h-114,100,34};
-    menu_plaque(counter,true,false);
-    main_menu_label(counter,number,GOLD,false,false);
+    SDL_FRect counter={canvas_w/2-48,menu_window_place(true).foot,96,MENU_BUTTON};
+    button_label(1,number,counter,true,GOLD);
     SDL_GetWindowSize(window,&w,&h);
     float x,y;
     SDL_GetMouseState(&x,&y);
@@ -259,7 +252,8 @@ static void draw_credits(SDL_Renderer* target)
     for(int i=CREDIT_PREVIOUS;i<=CREDIT_RETURN;i++) {
         SDL_FRect rect=credit_button(i);
         bool available=credit_available(i), down=album.pressed==i;
-        menu_plaque(rect,available,down);
+        bool hot=available && inside(rect,mouse_x,mouse_y);
+        menu_button_surface(rect,available,down,hot);
         SDL_Color color=menu_control_color(rect,false,available);
         if(gamepad.active && available) {
             const SDL_GamepadButton buttons[]={SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,modern_pad_confirm(&gamepad),
@@ -267,8 +261,10 @@ static void draw_credits(SDL_Renderer* target)
             pad_glyph((SDL_FRect){rect.x+10,rect.y+10,32,32},buttons[i-CREDIT_PREVIOUS]);
             rect.x+=36;rect.w-=36;
         }
-        main_menu_label(rect,labels[i],color,down,false);
+        button_label(MENU_BUTTON_FONT,labels[i],
+            (SDL_FRect){rect.x+10,rect.y+3+(down?1:0),rect.w-20,rect.h-6},true,color);
     }
+    drawing_menu_window=false;
     if(!gamepad.active && SDL_GetMouseFocus()==window) draw_art(0,(SDL_FRect){mouse_x,mouse_y,28,35},true);
     SDL_SetRenderLogicalPresentation(renderer,old_w,old_h,old_mode);
 }

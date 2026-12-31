@@ -17,6 +17,13 @@
 !/game/modern-ui/menu-clockwork.png
 !/game/modern-ui/menu-lamp.png
 !/game/modern-ui/menu-orb.png
+!/game/modern-ui/menu-board-middle.png
+!/game/modern-ui/menu-board-middle-shade.png
+!/game/modern-ui/menu-board-wide.png
+!/game/modern-ui/menu-board-wide-shade.png
+!/game/modern-ui/menu-divider.png
+!/game/modern-ui/menu-plaques.png
+!/game/modern-ui/menu-logo.png
 !/game/modern-ui/top-bar.png
 !/game/modern-ui/bottom-bar.png
 !/game/modern-ui/hud-atlas.png
@@ -27,6 +34,10 @@
 !/game/modern-ui/character-sheet.png
 !/game/modern-ui/character-panels.png
 !/game/modern-ui/death-background.png
+!/game/modern-ui/death-sky.png
+!/game/modern-ui/death-leaves.png
+!/game/modern-ui/death-scene.png
+!/game/modern-ui/death-front.png
 !/game/modern-ui/inventory-actions.png
 !/game/modern-ui/inventory-rack.png
 !/game/modern-ui/skill-icons.png

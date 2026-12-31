@@ -104,9 +104,9 @@ static void check_progression(void)
     assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2600 && stat_base_get(junior,STAT_EXPERIENCE_POINTS)==2550);
     settings_set_value(&settings,DIFFICULTY_KEY,GAME_DIFFICULTY_HARD);
     modern_combat_xp_add(pc,100);progression_settle();
-    assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2650 && stat_base_get(junior,STAT_EXPERIENCE_POINTS)==2600);
+    assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2675 && stat_base_get(junior,STAT_EXPERIENCE_POINTS)==2625);
     settings_set_value(&settings,DIFFICULTY_KEY,GAME_DIFFICULTY_NORMAL);
-    critter_give_xp(pc,-50);assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2600);
+    critter_give_xp(pc,-50);assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2625);
     puts("PASS: real-time combat with passive hero, difficulty applied once, scripted XP deductions preserved");
 
     assert(modern_progression_limit()==50 && modern_progression_rules(false).rate==100);
@@ -115,13 +115,17 @@ static void check_progression(void)
     assert(modern_progression_save());
     modern_progression_reset();
     assert(modern_progression_load() && modern_progression_rules(false).rate==25);
-    critter_give_xp(pc,3);assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2601);
-    critter_give_xp(pc,-1);assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2600);
+    critter_give_xp(pc,3);assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2626);
+    critter_give_xp(pc,-1);assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2625);
     modern_progression_set_rules((ProgressionRules){50,75},false);
     modern_combat_xp_add(pc,100);progression_settle();
-    assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2675 && stat_base_get(junior,STAT_EXPERIENCE_POINTS)==2675);
+    assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2700 && stat_base_get(junior,STAT_EXPERIENCE_POINTS)==2700);
     modern_progression_set_rules((ProgressionRules){50,50},false);
-    critter_give_xp(pc,100);assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2725);
+    critter_give_xp(pc,100);assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2750);
+    modern_progression_set_rules((ProgressionRules){50,200},false);
+    modern_combat_xp_add(junior,100);progression_settle();
+    assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==2950 && stat_base_get(junior,STAT_EXPERIENCE_POINTS)==2900);
+    critter_give_xp(pc,100);assert(stat_base_get(pc,STAT_EXPERIENCE_POINTS)==3150);
     level_set(pc,49);level_set(junior,49);
     modern_combat_xp_add(pc,2000000000);progression_settle();
     assert(stat_base_get(pc,STAT_LEVEL)==50 && stat_base_get(junior,STAT_LEVEL)==50);

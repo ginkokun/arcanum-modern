@@ -13,7 +13,7 @@ static const char rules_tag[4] = {'X','P','R','1'};
 static bool valid_rules(ProgressionRules rules)
 {
     return (rules.cap == 0 || rules.cap == 50 || rules.cap == 100)
-        && rules.rate >= 25 && rules.rate <= 100 && rules.rate % 25 == 0;
+        && modern_xp_rate_valid(rules.rate);
 }
 
 typedef enum ProgressionFileResult {

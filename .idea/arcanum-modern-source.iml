@@ -14,8 +14,8 @@
       <excludeFolder url="file://$MODULE_DIR$/../review" />
       <excludeFolder url="file://$MODULE_DIR$/../out" />
       <excludeFolder url="file://$MODULE_DIR$/../game" />
-      <excludeFolder url="file://$MODULE_DIR$/../source" />
-      <excludeFolder url="file://$MODULE_DIR$/../shared" />
+      <excludeFolder url="file://$MODULE_DIR$/../source/out" />
+      <excludeFolder url="file://$MODULE_DIR$/../source/android/.gradle" />
       <excludeFolder url="file://$MODULE_DIR$/../tools" />
       <excludeFolder url="file://$MODULE_DIR$/../tests" />
       <excludeFolder url="file://$MODULE_DIR$/../docs" />

@@ -29,6 +29,16 @@ static bool inside(SDL_FRect r,float x,float y){return x>=r.x&&y>=r.y&&x<r.x+r.w
 static void click(SDL_FRect r){SDL_Event event={.type=SDL_EVENT_MOUSE_BUTTON_DOWN,.button={true,SDL_BUTTON_LEFT,(r.x+r.w/2)*1280/canvas_w,(r.y+r.h/2)*800/canvas_h}}; assert(credit_event(&event));event.type=SDL_EVENT_MOUSE_BUTTON_UP;event.button.down=false;assert(credit_event(&event));}
 static void key(int code,bool repeat){SDL_Event event={.type=SDL_EVENT_KEY_DOWN,.key={repeat,code}};assert(credit_event(&event));}
 int main(void){
+    for(int ratio=0;ratio<4;ratio++){
+        canvas_w=(float[]){1125,1200,1440,2100}[ratio];
+        MenuWindow m=menu_window_place(true);
+        SDL_FRect previous=credit_button(CREDIT_PREVIOUS), pause=credit_button(CREDIT_PAUSE);
+        SDL_FRect next=credit_button(CREDIT_NEXT), back=credit_button(CREDIT_RETURN);
+        assert(previous.x>=m.x && previous.y==m.foot && back.x+back.w<=m.x+m.w);
+        assert(previous.x+previous.w<pause.x && pause.x+pause.w<canvas_w/2-48);
+        assert(next.x>canvas_w/2+48 && next.x+next.w<back.x);
+    }
+    canvas_w=1440;
     album.original_count=album.count=11;album.index=0;
     assert(!credit_is_team()&&!credit_available(CREDIT_PREVIOUS)&&credit_available(CREDIT_NEXT));
     click(credit_button(CREDIT_PREVIOUS));assert(album.action==CREDIT_NONE);

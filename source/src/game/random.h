@@ -8,6 +8,7 @@ void random_exit(void);
 void random_seed(unsigned int value);
 unsigned int random_seed_generate(void);
 int random_between(int lower, int upper);
+int random_between_state(unsigned int* state, int lower, int upper);
 int random_rand(void);
 
 #endif /* ARCANUM_GAME_RANDOM_H_ */

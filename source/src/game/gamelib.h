@@ -91,7 +91,8 @@ bool gamelib_init(GameInitInfo* init_info);
 void gamelib_reset(void);
 void gamelib_exit(void);
 void gamelib_splash_clear(void);
-void gamelib_ping(void);
+// False if a transfer closed the active map and could not open its destination.
+bool gamelib_ping(void);
 void gamelib_resize(GameResizeInfo* resize_info);
 void gamelib_default_module_name_set(const char* name);
 const char* gamelib_default_module_name_get(void);

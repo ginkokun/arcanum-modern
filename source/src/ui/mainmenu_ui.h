@@ -68,6 +68,7 @@ bool mainmenu_ui_handle(void);
 bool mainmenu_ui_is_active(void);
 TigWindowModalDialogChoice mainmenu_ui_confirm_quit(void);
 void mainmenu_ui_reset(void);
+void mainmenu_ui_recover_map_failure(void);
 void mainmenu_ui_open(void);
 void mainmenu_ui_close(bool back);
 MainMenuWindowType mainmenu_ui_pop_window_stack(void);

@@ -1,6 +1,8 @@
 /* Brightness setting, from the settings file to the presented pixels.
  * Compiles the real video.c, brightness.c and settings.c against SDL's dummy
  * video driver and software renderer. Draws colour patches only.
+ * Also checks that a fade covers a native slide in a window of another shape,
+ * and that a slow slide does not make it longer.
  * Run it in an empty directory. */
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -200,6 +202,26 @@ static void check_state(SDL_Renderer* renderer)
     CHECK(tig_video_set_gamma(1.0f) == TIG_OK);
 }
 
+static void draw_slide(SDL_Renderer* renderer)
+{
+    int w, h;
+    SDL_RendererLogicalPresentation mode;
+    CHECK(SDL_GetRenderLogicalPresentation(renderer, &w, &h, &mode));
+    CHECK(SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED));
+    CHECK(SDL_SetRenderDrawColor(renderer, 200, 160, 120, 255) && SDL_RenderFillRect(renderer, NULL));
+    CHECK(SDL_SetRenderLogicalPresentation(renderer, w, h, mode));
+}
+
+static int slow_frames;
+static Uint8 last_alpha;
+static void draw_slow(SDL_Renderer* renderer)
+{
+    (void)renderer;
+    ++slow_frames;
+    last_alpha = tig_fade_state.color.a;
+    SDL_Delay(50);
+}
+
 static void set_window(int width, int height)
 {
     CHECK(SDL_SetWindowSize(tig_video_state.window, width, height) && SDL_SyncWindow(tig_video_state.window));
@@ -280,6 +302,46 @@ int main(void)
     for (int y = 0; y < black->h; ++y)
         for (int x = 0; x < black->w; ++x) CHECK(at(black, x, y) == 0);
     SDL_DestroySurface(black);
+
+    /* A window of another shape than the world: a native slide fills it, and gets dark as a whole. */
+    settings_set_value(&settings, BRIGHTNESS_KEY, 0);
+    static const int shapes[][2] = { { 800, 900 }, { 1400, 600 }, { WIDTH, HEIGHT } };
+    for (size_t i = 0; i < SDL_arraysize(shapes); ++i) {
+        set_window(shapes[i][0], shapes[i][1]);
+        CHECK(SDL_SetRenderLogicalPresentation(renderer, WIDTH, HEIGHT, SDL_LOGICAL_PRESENTATION_LETTERBOX));
+        tig_video_set_slide_overlay(draw_slide);
+        for (int alpha = 0; alpha <= 255; alpha += 51) {
+            tig_fade_state.color.a = (Uint8)alpha;
+            SDL_Surface* s = flip();
+            CHECK(s->w == shapes[i][0] && s->h == shapes[i][1]);
+            Uint32 middle = at(s, s->w / 2, s->h / 2);
+            CHECK(SDL_abs((int)(middle >> 16) - 200 * (255 - alpha) / 255) <= 1);
+            for (int y = 0; y < s->h; ++y)
+                for (int x = 0; x < s->w; ++x) CHECK(at(s, x, y) == middle);
+            SDL_DestroySurface(s);
+        }
+        /* Without a slide the bars keep the clear colour under any fade. */
+        tig_video_set_slide_overlay(NULL);
+        tig_fade_state.color.r = tig_fade_state.color.a = 255;
+        SDL_Surface* s = flip();
+        CHECK(at(s, s->w / 2, s->h / 2) == 0xff0000 && at(s, 0, 0) == (i == 2 ? 0xff0000 : 0));
+        SDL_DestroySurface(s);
+        tig_fade_state.color.r = 0;
+        int w, h;
+        SDL_RendererLogicalPresentation mode;
+        CHECK(SDL_GetRenderLogicalPresentation(renderer, &w, &h, &mode));
+        CHECK(w == WIDTH && h == HEIGHT && mode == SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    }
+    /* 48 steps take 0.8 seconds, also when a picture takes 0.05. */
+    tig_video_set_slide_overlay(draw_slow);
+    for (int in = 0; in < 2; ++in) {
+        slow_frames = 0;
+        CHECK(tig_video_fade(0, 48, 0, TIG_FADE_ON_TIME | (in ? TIG_FADE_IN : 0)) == TIG_OK);
+        CHECK(slow_frames > 1 && slow_frames <= 17 && last_alpha == (in ? 6 : 249) && tig_fade_state.enabled == !in);
+    }
+    slow_frames = 0;
+    CHECK(tig_video_fade(0, 4, 0, 0) == TIG_OK && slow_frames == 4);
+    tig_video_set_slide_overlay(NULL);
     puts("fade: ok");
 
     settings_exit(&settings);

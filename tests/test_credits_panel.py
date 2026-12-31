@@ -17,4 +17,8 @@ assert 'tr("Contributeur principal","Core contributor")' in labels
 roles = re.findall(r'tr\("([^"]*)","([^"]*)"\) : "([^"]*)"', pages)
 assert len({en for _, en, _ in roles}) == 63
 assert all(fr and en == fallback for fr, en, fallback in roles)
+assert "menu_window(true," in viewer
+assert "menu_well(panel)" in viewer
+assert "credit_team_layout_in_panel_fallback" in viewer
+assert "drawing_menu_window=false" in viewer
 print("PASS native credits slides, localization and controller integration")

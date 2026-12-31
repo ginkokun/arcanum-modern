@@ -101,9 +101,13 @@ int main(int argc,char** argv){
                 assert(drawn-before==layout.count);
             }
             assert(lines==220);
-            for(int page=CREDIT_TEAM;page<=CREDIT_LOCALIZATIONS;page++){
+            for(int board=0;board<=1;board++) for(int page=CREDIT_TEAM;page<=CREDIT_LOCALIZATIONS;page++){
                 CreditTeamLayout team;
-                assert(credit_team_layout(page,canvas_w,canvas_h,
+                if(board) {
+                    CreditRect panel={(canvas_w-896)/2,(canvas_h-900)/2+171,896,610};
+                    assert(credit_team_layout_in_panel_fallback(page,panel,
+                        credit_team_label,credit_native_measure,NULL,&team));
+                } else assert(credit_team_layout(page,canvas_w,canvas_h,
                     credit_team_label,true,credit_native_measure,NULL,&team));
                 size_t expected=page==CREDIT_TEAM?sizeof(credit_team_rows)/sizeof(*credit_team_rows):
                     sizeof(credit_localization_rows)/sizeof(*credit_localization_rows);

@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project version="4">
   <component name="ExternalDependencies">
+    <plugin id="com.intellij.nativeDebug" />
+    <plugin id="com.intellij.clion" />
     <plugin id="org.jetbrains.plugins.clion.radler" />
+    <plugin id="com.intellij.clion-compdb" />
+    <plugin id="com.intellij.cmake" />
+    <plugin id="PythonCore" />
     <plugin id="Pythonid" />
-    <plugin id="org.rust.lang" />
+    <plugin id="com.jetbrains.rust" />
     <plugin id="JavaScript" />
     <plugin id="NodeJS" />
     <plugin id="com.jetbrains.sh" />

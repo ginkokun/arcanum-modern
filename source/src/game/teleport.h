@@ -35,6 +35,7 @@ void teleport_reset(void);
 void teleport_exit(void);
 void teleport_ping(tig_timestamp_t timestamp);
 bool teleport_do(TeleportData* teleport_data);
+void teleport_log_stage(const char* stage);
 bool teleport_is_teleporting(void);
 bool teleport_is_teleporting_obj(int64_t obj);
 

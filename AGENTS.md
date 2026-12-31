@@ -3,12 +3,20 @@
 ## Scope
 
 This repository contains Arcanum Renaissance and its complete engine source in
-`source/`. The local `game/` installation is a working copy; only the selected
-interface resources in `game/modern-ui/` belong in Git. Deploying validated builds
-and mod resources to the main game installation at `/mnt/sshd/Jeux/Arcanum/` is
-authorized. Never modify,
-overwrite, rename, or delete its saves. Any testing that writes saves must use an
-isolated game copy, not the main installation.
+`source/`. Only the selected interface resources in `game/modern-ui/` belong in Git.
+
+Use the main checkout's `game/` as the single reusable test installation, even
+when building from another worktree. Deploy each build for the user to test there.
+Keep the desktop shortcut `Arcanum Renaissance - Essai.lnk` pointed at
+`game/arcanum-modern.exe` with `game/` as its working directory. Replace test
+files and local saves freely without routine backups. Preserve tracked resources
+and uncommitted source edits. Remove temporary test installations after use.
+
+Keep test saves in `game/modules/<module>/Save/`. Never copy the main game's
+`modern-ui/save-directory.txt` into the test installation or link the two save
+folders. Deploying validated builds and mod resources to the main installation
+is authorized. Never modify, overwrite, rename or delete its saves, including
+external saves. Run tests that write saves only in the test installation.
 
 ## Source Organization
 

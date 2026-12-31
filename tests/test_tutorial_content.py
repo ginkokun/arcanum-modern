@@ -23,11 +23,20 @@ class TutorialContentTests(unittest.TestCase):
         self.builder.build(output)
         base = output / 'base'
         self.assertEqual((base / 'tutorial/session-v1').read_bytes(), b'1')
-        self.assertTrue((base / 'maps/Arcanum1-024-fixed/52747567503.sec').is_file())
-        self.assertTrue((base / 'maps/Arcanum1-024-fixed/52747567504.sec').is_file())
+        sectors = base / 'maps/Arcanum1-024-fixed'
+        self.assertEqual({p.stem for p in sectors.glob('*.sec')}, {
+            '52747567503', '52747567504', '52680458640', '52747567505',
+            '52814676367', '52814676368',
+        })
         self.assertTrue((base / 'scr/48874_guide.scr').is_file())
         self.assertEqual(len(list((base / 'tutorial/mobs').glob('*.mob'))), 7)
         self.assertEqual(len(list((base / 'townmap/tutorial-island').glob('*.bmp'))), 32)
+        hd = base / 'townmap/tutorial-island/hd'
+        self.assertEqual((hd / 'complete').read_bytes(), b'1 8192 4096 1024 4\n')
+        self.assertEqual(len(list(hd.glob('*.png'))), 128)
+        source_hd = ROOT / 'resources/tutorial/townmap/tutorial-island/hd'
+        for tile in hd.glob('*.png'):
+            self.assertEqual(tile.read_bytes(), (source_hd / tile.name).read_bytes())
         self.assertEqual({p.name for p in (base / 'sound/tutorial').glob('*.mp3')},
                          {p.name for p in (ROOT / 'resources/tutorial/sound').glob('*.mp3')})
         self.assertEqual((base / 'sound/tutorial/TUTORIAL_PORTRAIT.mp3').read_bytes(),
@@ -110,6 +119,17 @@ class TutorialContentTests(unittest.TestCase):
         (res / 'mobs/g_9446d492810bd640a40425cbfac90f01.mob').unlink()
         with self.assertRaisesRegex(ValueError, 'mobs'):
             self.builder.build(self.work / 'bad-mob', resources=res)
+
+    def test_rejects_incomplete_or_corrupt_hd_townmap(self):
+        res = self.work / 'res'
+        shutil.copytree(ROOT / 'resources/tutorial', res)
+        tile = res / 'townmap/tutorial-island/hd/0_0_0.png'
+        tile.write_bytes(tile.read_bytes()[:-12])
+        with self.assertRaisesRegex(ValueError, 'Corrupt HD townmap'):
+            self.builder.validate_resources(res)
+        tile.unlink()
+        with self.assertRaisesRegex(ValueError, 'Incomplete.*HD townmap'):
+            self.builder.validate_resources(res)
 
 
 if __name__ == '__main__':

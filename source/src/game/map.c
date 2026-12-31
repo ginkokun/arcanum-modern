@@ -596,6 +596,7 @@ bool map_open(const char* base_path, const char* save_path, bool a3)
         return false;
     }
 
+    teleport_log_stage("close_map");
     tig_debug_printf("map_open: map_close()...");
     tig_timer_now(&timestamp);
     start_timestamp = timestamp;
@@ -613,6 +614,7 @@ bool map_open(const char* base_path, const char* save_path, bool a3)
         tig_file_empty_directory(save_path);
     }
 
+    teleport_log_stage("properties");
     tig_debug_printf("map_open: reading properties file...");
     tig_timer_now(&timestamp);
     snprintf(path, sizeof(path), "%s\\map.prp", base_path);
@@ -663,6 +665,7 @@ bool map_open(const char* base_path, const char* save_path, bool a3)
     duration = tig_timer_elapsed(timestamp);
     tig_debug_printf("done.  Time (ms): %d\n", duration);
 
+    teleport_log_stage("mobile");
     tig_debug_printf("map_open: loading mobile objects...");
     tig_timer_now(&timestamp);
     if (!map_load_mobile(base_path, save_path)) {
@@ -673,6 +676,7 @@ bool map_open(const char* base_path, const char* save_path, bool a3)
     duration = tig_timer_elapsed(timestamp);
     tig_debug_printf("done.  Time (ms): %d\n", duration);
 
+    teleport_log_stage("dynamic");
     tig_debug_printf("map_open: loading mobile dynamic objects...");
     tig_timer_now(&timestamp);
     if (!map_editor) {
@@ -685,6 +689,7 @@ bool map_open(const char* base_path, const char* save_path, bool a3)
     duration = tig_timer_elapsed(timestamp);
     tig_debug_printf("done.  Time (ms): %d\n", duration);
 
+    teleport_log_stage("postprocess");
     tig_debug_printf("map_open: map_load_postprocess()...");
     tig_timer_now(&timestamp);
     map_load_postprocess();
@@ -699,6 +704,7 @@ bool map_open(const char* base_path, const char* save_path, bool a3)
         tig_file_empty_directory(map_save_path);
     }
 
+    teleport_log_stage("terrain");
     tig_debug_printf("map_open: loading terrain...");
     tig_timer_now(&timestamp);
     if (!terrain_open(map_base_path, map_save_path)) {
@@ -745,6 +751,7 @@ bool map_open(const char* base_path, const char* save_path, bool a3)
     duration = tig_timer_elapsed(timestamp);
     tig_debug_printf("done.  Time (ms): %d\n", duration);
 
+    teleport_log_stage("map_state");
     tig_debug_printf("map_open: setting initial map location and state...");
     tig_timer_now(&timestamp);
     location_limits_set(map_properties.width, map_properties.height);
@@ -1372,6 +1379,45 @@ void map_load_postprocess(void)
     }
 }
 
+// The mobile cache is keyed by the base module GUID. Enabling a patch can
+// add inventory MOBs without changing that GUID. A saved difference needs
+// its exact base object, never a substitute with the same prototype.
+static bool map_read_inventory_mob(const char* base_path, ObjectID id, CompanionSnapshot* snapshot, int64_t* obj)
+{
+    if (map_editor || id.type != OID_TYPE_GUID) {
+        return false;
+    }
+
+    // Archive names use Windows GUID notation, with the first three fields
+    // in the opposite byte order to their on-disk representation.
+    const uint8_t* g = id.d.g.data;
+    char path[TIG_MAX_PATH];
+    int len = snprintf(path, sizeof(path),
+        "%s\\G_%02X%02X%02X%02X_%02X%02X_%02X%02X_%02X%02X_%02X%02X%02X%02X%02X%02X.mob",
+        base_path, g[3], g[2], g[1], g[0], g[5], g[4], g[7], g[6],
+        g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+    if (len < 0 || len >= (int)sizeof(path)) {
+        return false;
+    }
+
+    TigFile* file = tig_file_fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+
+    // Check the whole record before obj_read registers anything in the pool.
+    bool ok = obj_companion_snapshot(file, snapshot)
+        && objid_is_equal(id, snapshot->id)
+        && obj_type_is_item(snapshot->type)
+        && (snapshot->object_flags & (OF_INVENTORY | OF_DYNAMIC | OF_DESTROYED | OF_EXTINCT)) == OF_INVENTORY
+        && tig_file_ftell(file) == tig_file_filelength(file);
+    if (ok && obj != NULL) {
+        ok = tig_file_fseek(file, 0, SEEK_SET) == 0 && obj_read(file, obj);
+    }
+    tig_file_fclose(file);
+    return ok;
+}
+
 // 0x410D10
 bool map_load_mobile(const char* base_path, const char* save_path)
 {
@@ -1477,6 +1523,7 @@ bool map_load_mobile(const char* base_path, const char* save_path)
 
     strcpy(fname, "mobile.md");
     if (tig_file_exists(path3, NULL)) {
+        teleport_log_stage("mobile_differences");
         stream = tig_file_fopen(path3, "rb");
         if (stream == NULL) {
             tig_debug_printf("Error opening differences file %s for reading\n", path3);
@@ -1486,13 +1533,19 @@ bool map_load_mobile(const char* base_path, const char* save_path)
         while (tig_file_fread(&oid, sizeof(oid), 1, stream) == 1) {
             obj = obj_pool_perm_lookup(oid);
             if (obj == OBJ_HANDLE_NULL) {
-                tig_file_fclose(stream);
-                tig_debug_printf("Error retrieving object handle to apply differences\n");
-                return false;
+                CompanionSnapshot snapshot;
+                if (!map_read_inventory_mob(base_path, oid, &snapshot, &obj)) {
+                    tig_file_fclose(stream);
+                    gamelib_save_log("map_read_failure", "mobile.md:missing_object");
+                    tig_debug_printf("Error retrieving object handle to apply differences\n");
+                    return false;
+                }
+                gamelib_save_log("map_read_recovery", "mobile.md:mounted_inventory");
             }
 
             if (!obj_dif_read(stream, obj)) {
                 tig_file_fclose(stream);
+                gamelib_save_log("map_read_failure", "mobile.md:difference");
                 tig_debug_printf("Error reading object differences\n");
                 return false;
             }
@@ -1577,20 +1630,30 @@ bool map_load_dynamic(const char* name)
     if (tig_file_exists(path, NULL)) {
         stream = tig_file_fopen(path, "rb");
         if (stream == NULL) {
+            gamelib_save_log("map_read_failure", "mobile.mdy:open");
             tig_debug_printf("Error opening mobile dynamic objects file %s for reading.\n", path);
             return false;
         }
 
-        while (obj_read(stream, &obj)) {
-            // Noop.
+        // EOF is valid only between objects. A failed obj_read can also set EOF
+        // in the middle of a record, so check for the next byte first.
+        const char* failure = NULL;
+        int ch;
+        while ((ch = tig_file_fgetc(stream)) != EOF) {
+            if (tig_file_ungetc(ch, stream) == EOF || !obj_read(stream, &obj)) {
+                failure = tig_file_feof(stream) ? "mobile.mdy:truncated" : "mobile.mdy:record";
+                break;
+            }
         }
-
-        if (tig_file_feof(stream) == 0) {
-            tig_file_fclose(stream);
-            tig_debug_printf("Error reading mobile dynamic objects from file %s\n", path);
+        if (tig_file_ferror(stream)) {
+            failure = "mobile.mdy:io";
         }
-
         tig_file_fclose(stream);
+        if (failure != NULL) {
+            gamelib_save_log("map_read_failure", failure);
+            tig_debug_printf("Error reading mobile dynamic objects from file %s\n", path);
+            return false;
+        }
     }
 
     return true;

@@ -81,19 +81,18 @@ static bool credit_team_line(const CreditTeamRow* row,CreditLabelText label,bool
     int n=snprintf(out,cap,"%s%s%s%s%s",head,*head && *row->value?": ":"",row->value,*tail?" ":"",tail);
     return n>0 && (size_t)n<cap;
 }
-static bool credit_team_layout(CreditExtraPage page,float canvas_w,float canvas_h,
+static bool credit_team_layout_in_panel(CreditExtraPage page,CreditRect panel,
     CreditLabelText label,bool localized,CreditMeasure measure,void* context,CreditTeamLayout* out)
 {
     if(!out) return false;
     *out=(CreditTeamLayout){0};
-    if(!measure || !label
-        || !isfinite(canvas_w)||!isfinite(canvas_h) || canvas_w<900 || canvas_h<600
+    if(!measure || !label || !isfinite(panel.x) || !isfinite(panel.y)
+        || !isfinite(panel.w) || !isfinite(panel.h) || panel.w<=0 || panel.h<=0
         || (page!=CREDIT_TEAM && page!=CREDIT_LOCALIZATIONS)) return false;
     const CreditTeamRow* rows=page==CREDIT_TEAM?credit_team_rows:credit_localization_rows;
     size_t count=page==CREDIT_TEAM?sizeof(credit_team_rows)/sizeof(*rows):sizeof(credit_localization_rows)/sizeof(*rows);
     if(count>CREDIT_TEAM_MAX_ROWS)return false;
-    float pw=fminf(canvas_w-32,1200), ph=canvas_h-196;
-    CreditRect panel={(canvas_w-pw)/2,81,pw,ph};
+    float pw=panel.w,ph=panel.h;
     float unit=fminf(pw/1066,ph/711), x=panel.x+(pw-1066*unit)/2,y=panel.y+(ph-711*unit)/2;
     if(page==CREDIT_TEAM){
         out->logo_src=(CreditRect){624,147,427,174};
@@ -123,6 +122,20 @@ static bool credit_team_layout(CreditExtraPage page,float canvas_w,float canvas_
     out->panel=panel; out->count=count;
     if(page==CREDIT_TEAM)out->link=out->rows[count-2].ink;
     return true;
+}
+static bool credit_team_layout(CreditExtraPage page,float canvas_w,float canvas_h,
+    CreditLabelText label,bool localized,CreditMeasure measure,void* context,CreditTeamLayout* out)
+{
+    if(!isfinite(canvas_w)||!isfinite(canvas_h) || canvas_w<900 || canvas_h<600) return false;
+    float pw=fminf(canvas_w-32,1200), ph=canvas_h-196;
+    return credit_team_layout_in_panel(page,(CreditRect){(canvas_w-pw)/2,81,pw,ph},
+        label,localized,measure,context,out);
+}
+static bool credit_team_layout_in_panel_fallback(CreditExtraPage page,CreditRect panel,
+    CreditLabelText label,CreditMeasure measure,void* context,CreditTeamLayout* out)
+{
+    return credit_team_layout_in_panel(page,panel,label,true,measure,context,out)
+        || credit_team_layout_in_panel(page,panel,label,false,measure,context,out);
 }
 static bool credit_team_layout_fallback(CreditExtraPage page,float canvas_w,float canvas_h,
     CreditLabelText label,CreditMeasure measure,void* context,CreditTeamLayout* out)

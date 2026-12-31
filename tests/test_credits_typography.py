@@ -25,6 +25,10 @@ pad=(src/"modern_gamepad.h").read_text(encoding="utf-8")
 nav=function(pad,"static inline SDL_GamepadButton modern_pad_confirm(")
 nav+=function(pad,"static inline SDL_GamepadButton modern_pad_back(")
 nav+=credits[credits.index("enum CreditAction {"):credits.index("static SDL_FRect credit_rect(")]
+menu=(src/"modern_menu_windows.inc").read_text(encoding="utf-8")
+nav+=menu[menu.index("enum {"):menu.index("/* The lines of every window:")]
+nav+=menu[menu.index("typedef struct MenuWindow {"):menu.index("static SDL_Texture *menu_board_middle")]
+nav+=function(menu,"static float menu_window_field(")+function(menu,"static MenuWindow menu_window_place(")
 nav+=credits[credits.index("static SDL_FRect credit_button("):credits.index("static void draw_credits(")]
 
 assert 'credit_original_text(slide,true,panel,&layout)' in credits

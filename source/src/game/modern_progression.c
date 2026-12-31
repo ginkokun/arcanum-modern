@@ -51,7 +51,7 @@ int modern_progression_gain(int amount)
     if (amount <= 0 || tig_net_is_active()) return amount;
     int64_t scaled = (int64_t)amount * current.rate + xp_remainder;
     xp_remainder = (unsigned)(scaled % 100);
-    return (int)(scaled / 100);
+    return (int)SDL_min(scaled / 100, (int64_t)PROGRESSION_XP_MAX);
 }
 
 int modern_progression_total(int64_t member, int xp, int gain)

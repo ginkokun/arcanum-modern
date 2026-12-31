@@ -2,5 +2,44 @@
 <project version="4">
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-french-pack" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-german-pack" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-german-pack/local/integration" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-german-pack/local/packs210/italian" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-german-pack/local/packs210/polish" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-german-pack/local/packs210/russian" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-german-pack/local/packs210/ukrainian" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-japanese-pack" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-japanese-pack/local/modern" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-russian-pack" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-russian-pack/build-labels-ru" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-spanish-pack" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-ukrainian-pack" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../arcanum-renaissance-ukrainian-pack/build-labels-uk" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../it-controls-127" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../ru-ashbury-127" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../uk-picker-127" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/compat-backgrounds" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/essai-179" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/essai-main" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/hd-italian-1230" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/hd-polish-1230" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/hd-review-1230" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/inventory-hd" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/issues-197-199" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/map-hd-italian" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/map-hd-russian" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/map-hd-ukrainian" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/party-control" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/pr215" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/pr215/build/pack-checks/french" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/pr215/build/pack-checks/german" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/pr215/build/pack-checks/italian" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/pr215/build/pack-checks/japanese" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/pr215/build/pack-checks/spanish" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/release272-french" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/release272-spanish" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/revue-cartes-166" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../worktrees/save-recovery" vcs="Git" />
   </component>
 </project>

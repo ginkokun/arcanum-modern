@@ -131,7 +131,7 @@ assert 'modern_subtitles_close(slide_ui_subtitles);' in slide
 gamelib = text('game/gamelib.c')
 assert 'settings_register(&settings, MODERN_SUBTITLES_KEY, "1", NULL);' in gamelib
 menu = text('ui/modern_ui.c')
-assert re.search(r'if\(options_tab==1\)\{\s*bool on=settings_get_value\(&settings,MODERN_SUBTITLES_KEY\)', menu)
+assert re.search(r'if \(options_tab == 1\)\s*option_explained\([^;]*, 449, option_yes_no\(settings_get_value\(&settings, MODERN_SUBTITLES_KEY\) != 0\)', menu)
 assert re.search(r'case 449:\s*if\(type==MM_WINDOW_OPTIONS && options_tab==1\)', menu)
 assert '(options_tab==1 && action==449)' in text('ui/modern_gamepad_ui.inc')
 

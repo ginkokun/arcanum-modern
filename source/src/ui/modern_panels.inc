@@ -1632,7 +1632,7 @@ static void draw_world_hover(void)
     float tx=x+78,ty=y+10;
     menu_paragraph(game_text(detail->title),(SDL_FRect){tx,ty,text_width,title_rows*text_line_height()},0,GOLD);ty+=title_rows*text_line_height();
     if(rows) {
-        menu_paragraph(game_text(description),(SDL_FRect){tx,ty,text_width,rows*text_line_height()},0,GOLD);ty+=rows*text_line_height();
+        draw_hover_text(detail,1,text_line_height(),game_text(description),(SDL_FRect){tx,ty,text_width,rows*text_line_height()},0,false);ty+=rows*text_line_height();
     }
     float column_width=(text_width-20*(detail->bar_count-1))/fmaxf(1,detail->bar_count);
     for(int j=0;j<detail->bar_count;j++) {

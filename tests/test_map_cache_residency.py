@@ -15,13 +15,21 @@ code = r'''
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <strings.h>
 #include <stdatomic.h>
 #include <pthread.h>
 #include <time.h>
 typedef uint64_t Uint64;
 typedef struct {int w,h;} SDL_Texture;
 typedef struct {int w,h;} SDL_Surface;
-typedef struct {int value;} TownMapInfo;
+typedef struct {int width,height;} TownMapInfo;
+typedef struct {int townmap;} ModernMap;
+static const char* tutorial_hd_map_folder;
+static const char* module="Arcanum";
+static const char* gamelib_current_module_name_get(void){return module;}
+static bool townmap_info(int id,TownMapInfo* info){*info=(TownMapInfo){8192,4096};return id>0;}
+#define SDL_strcasecmp strcasecmp
+#define SDL_strlcpy(dst,src,n) snprintf(dst,n,"%s",src)
 typedef pthread_mutex_t SDL_Mutex;
 typedef pthread_cond_t SDL_Condition;
 typedef struct {pthread_t id;int(*fn)(void*);void* data;} SDL_Thread;
@@ -55,7 +63,7 @@ static SDL_Texture* SDL_CreateTextureFromSurface(void* r,SDL_Surface* s){(void)r
 static void SDL_DestroySurface(SDL_Surface* s){if(s){surfaces--;free(s);}}
 static void SDL_DestroyTexture(SDL_Texture* t){assert(pthread_equal(main_thread,pthread_self()));if(t){live--;free(t);}}
 static void SDL_SetTextureScaleMode(SDL_Texture* t,int mode){(void)t;(void)mode;}
-''' + source[:source.index('static bool map_cache_prepare')] + r'''
+''' + source[:source.index('static SDL_Texture* map_overlay_texture')] + r'''
 static SDL_Texture* get(int x,int y,int level){
  for(int retry=0;retry<5000;retry++){
   map_cache_pump();map_cache_tile(x,y,level);
@@ -66,7 +74,20 @@ static SDL_Texture* get(int x,int y,int level){
  assert(!"loader did not finish");return NULL;
 }
 int main(void){
- main_thread=pthread_self();map_cache_available=true;gate=1;assert(map_cache_start());
+ main_thread=pthread_self();
+ ModernMap island={145};
+ assert(!map_cache_prepare(&island));
+ tutorial_hd_map_folder="island";
+ assert(map_cache_prepare(&island));
+ assert(!strcmp(map_cache_folder,"island"));
+ module="Vormantown";
+ assert(!map_cache_prepare(&island));
+ assert(!strcmp(map_cache_folder,"modern-ui/local-maps/Vormantown/145"));
+ module="Arcanum";
+ assert(!map_cache_prepare(&(ModernMap){21}));
+ assert(!strcmp(map_cache_folder,"modern-ui/local-maps/Arcanum/21"));
+ map_cache_clear();map_cache_folder[0]=0;
+ map_cache_available=true;gate=1;assert(map_cache_start());
  for(int x=0;x<40;x++)assert(!map_cache_tile(x,0,3));
  int pending=0;for(int i=0;i<MAP_CACHE_MAX_TILES;i++)pending+=map_cache_tiles[i].pending;
  assert(pending==MAP_CACHE_JOBS&&loads==0); /* UI never waits for a blocked decoder. */
@@ -98,4 +119,6 @@ with tempfile.TemporaryDirectory(prefix='arcanum-map-cache-') as directory:
     (path / 'test.c').write_text(code)
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c17', '-O2', '-pthread',
                     str(path / 'test.c'), '-o', str(path / 'test')], check=True)
-    subprocess.run([str(path / 'test')], check=True, timeout=30)
+    (path / 'island').mkdir()
+    (path / 'island/complete').write_text('1 8192 4096 1024 4\n')
+    subprocess.run([str(path / 'test')], cwd=path, check=True, timeout=30)

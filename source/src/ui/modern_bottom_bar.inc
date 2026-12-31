@@ -92,6 +92,49 @@ static void bottom_bar_resource(int value,int maximum,bool fatigue)
     }
 }
 
+/* Highlight the suffix only on the lock line. Keep the normal wrapping and
+ * pagination whenever a translated field needs more than one line. */
+static void draw_hover_text(const ModernDetails* detail, int font, float step,
+    const char* text, SDL_FRect rect, int offset, bool has_title)
+{
+    if (detail->empty_container) {
+        const char* status = has_title ? strchr(text, '\n') : text;
+        if (has_title && status) status++;
+        const char* end = status ? strchr(status, '\n') : NULL;
+        if (!end) end = text + strlen(text);
+        const char* suffix = status ? strstr(status, " (") : NULL;
+        if (suffix && suffix < end && end - status < 1000) {
+            char line[1000];
+            memcpy(line, status, end - status);
+            line[end - status] = 0;
+            if (text_measure(font, line) <= rect.w) {
+                int row = 0;
+                if (has_title) {
+                    char title[GAME_TEXT_PRESENTATION_CAPACITY];
+                    snprintf(title, sizeof(title), "%.*s", (int)(status - text - 1), text);
+                    row = text_paragraph(font, step, title, rect, offset, GOLD, false);
+                }
+                int visible = (int)(rect.h / step);
+                if (row >= offset && row < offset + visible) {
+                    line[suffix - status + 1] = 0;
+                    float y = rect.y + (row - offset) * step;
+                    text_draw(font, line, rect.x, y, GOLD);
+                    float x = rect.x + text_measure(font, line);
+                    line[suffix - status + 1] = '(';
+                    text_draw(font, line + (suffix - status) + 1, x, y, (SDL_Color){60, 235, 206, 255});
+                }
+                int skip = SDL_max(0, row + 1 - offset);
+                rect.y += skip * step;
+                rect.h -= skip * step;
+                if (*end && skip < visible)
+                    text_paragraph(font, step, end + 1, rect, SDL_max(0, offset - row - 1), GOLD, false);
+                return;
+            }
+        }
+    }
+    text_paragraph(font, step, text, rect, offset, GOLD, false);
+}
+
 static void bottom_bar_vitals(int64_t vitals)
 {
     if(!vitals || !obj_handle_is_valid(vitals))return;
@@ -160,7 +203,7 @@ static bool draw_bottom_hover(SDL_FRect content)
     int offset=0;
     if(rows>visible_rows && visible_rows>0)
         offset=((SDL_GetTicks()-since)/3500)%((rows+visible_rows-1)/visible_rows)*visible_rows;
-    text_paragraph(0,line_height,translated,text,offset,GOLD,false);
+    draw_hover_text(detail,0,line_height,translated,text,offset,true);
     float y=content.y+content.h-bar_height-extra_height;
     float gap=12,column=(content.w-gap*(detail->bar_count-1))/fmaxf(1,detail->bar_count);
     for(int j=0;j<detail->bar_count;j++) {

@@ -29,8 +29,8 @@ The engine uses the following sRGB values. Wood and metal vary with the lighting
 | Hex | Color | Use |
 | --- | --- | --- |
 | #D2B269 | Antique gold | Headings and standard labels on dark surfaces. |
-| #F5E0B8 | Ivory | The question in a confirmation dialog. |
-| #EED19A | Sand | Text on an idle wooden button. |
+| #ECD8B1 | Ivory | Labels on plaques, values, and the question in a dialog. |
+| #FFF0CE | Light ivory | The label on a lit plaque. |
 | #A3916F | Muted bronze | Secondary information and quiet visual cues. |
 | #2F2319 | Ink | Body text on Log Book pages. |
 | #F03728 | Vermilion | Active controls in selected menus. |
@@ -65,7 +65,8 @@ The game uses Noto Serif Regular from Book.ttf for interface text. The figures b
 
 | Size | Role | Use |
 | --- | --- | --- |
-| 42 | Menu title | Fit the title between the ornaments. |
+| 36 | Menu title | One line above the divider. |
+| 34 | Painted menus | The buttons of the main menu, the pause, and short questions. |
 | 30 | Panel heading | Identify the screen in one short line. |
 | 24 | Question or selection | Call attention to the decision at hand. |
 | 20 | Body text and controls | Log Book entries, help text, and button labels. |
@@ -78,21 +79,47 @@ Reading text and button labels scale independently from 75% to 150% in 25-point 
 
 Use the installed game’s MES strings where available. Convert text for display at the rendering boundary. Wrap at word breaks, then at whole characters if needed. Provide a way to read a list entry in full when its label is shortened.
 
-## Confirmation dialogs
+## Menu windows
 
-The title, question, and two actions form a vertical reading order. The rosette marks the center. The fine brass rules stop short of the title, and the screws sit in the corners.
+Every window of the menu is a board on the same table: the pause, the options, saves, the character screens, questions, the credits and the dialogs that the Renaissance adds. The windows of the game itself, such as the inventory or the Log Book, keep their own frame. modern_menu_windows.inc draws the shared parts. A new window of the menu uses them and adds no frame, color or button of its own. The character sheet can open the portrait windows during the game. Then they keep the places of their controls but use the frame and the buttons of the game.
 
-### Frame
+### Boards
 
-The panel measures 736 × 360 units including the shadow. Its source region is 1472 × 720 pixels. Align the crest, ornaments, and question on the same axis. Inset the message by 86 units on each side.
+There are three widths, and a window takes the narrowest one that holds it.
 
-### Message
+| Board | Column | Windows |
+| --- | --- | --- |
+| Short | 390 units | The main menu, the pause, and questions of a few lines. |
+| Middle | 632 units | Dialogs with a longer text, and those that ask about files. |
+| Wide | 896 units | Options, saves, characters, portraits, backgrounds, and the credits. |
 
-At 100%, the question uses a size of 24 and a line spacing of 32 units. If the text exceeds 48 units in height, split the extra height between the straight sections of the rails. Keep the medallions round.
+Credits use the same wide live board and well, preserving the native text pages, localization labels, contributor pages, page-specific link and existing navigation controls. The footer keeps the previous/pause/next/back order with the page counter in the center.
 
-### Actions
+The short and the middle board stand on the round stand, with the gun in front of them. The wide board stands in front of everything on the table. The lamp warms the left edge of a frame that it can reach, and the orb leaves a weak blue gleam on the right. Each board throws a shadow on the table. The lamp, the clockwork and the orb stay alive beside every window.
 
-Each button measures 256 × 64 units. Leave 24 units between them. Place the affirmative action on the left and Cancel on the right. The entire rectangle, including both ends, accepts input.
+### Title
+
+A title has 36 units, one line and the painted divider under it. It gets smaller before it is cut. A question carries the painted logo of the main menu instead.
+
+### Rows
+
+A setting takes a row of 40 units: the label in gold on the left, its control 448 units from the edge, and a thin line below. A section begins with a heading and a stronger line. A setting that needs an explanation has it under its control, in muted bronze. When a tab becomes crowded, give it a second page instead of narrower rows.
+
+### Buttons and wells
+
+All buttons are the painted plaque of the main menu. Its corners keep their shape at every size, and only the straight middle gets longer. The lit plaque marks an open tab or a chosen row. A list, a text, a picture or a field lies in a well, a dark place cut into the board. A value and a progress are the same brass rod in a groove.
+
+### Footer
+
+Back stands on the left, page arrows in the middle, and the action that finishes the window on the right, 44 units high above the lower edge of the board. The answers of a dialog stand one below the other with the affirmative one on top. The entire plaque accepts input.
+
+### Enlarged letters
+
+When letters of more than 100% do not fit, they give way down to 100% before anything is cut. tests/menu_windows draws every window at several sizes of screen and letters, in English, French and a language of long words. It fails when something leaves its board, overlaps, is cut, or cannot be clicked where it is seen.
+
+### Missing pictures
+
+A missing picture must never leave a window empty. Without a board the same places lie in a plain frame, and without the logo the name is written.
 
 ## Control states
 
@@ -100,15 +127,15 @@ Players need to distinguish the control they are pointing at, the one they are p
 
 ### Idle
 
-Each confirmation button has a walnut face, two slotted screws, and sand-colored text. When the mouse is outside the dialog, both choices carry equal visual weight.
+Each button is a walnut plaque in a brass rim with an ivory label. When the mouse is outside a dialog, all of its choices carry equal visual weight.
 
 ### Hover and focus
 
-The face turns red, rubies replace the screws, and the lettering brightens. Controller focus uses the same treatment. Keep the beveled edge clear of any extra rectangular outline.
+Under the mouse the wood reddens and the label turns vermilion. The controller’s focus lights the whole plaque and leaves a soft glow around it. Keep the beveled edge clear of any extra rectangular outline.
 
 ### Press and release
 
-Darken the face and lower the label by 2 units while the mouse button is down. Keep the hit area fixed. Releasing outside it cancels the click. Disabled controls stay visually inactive.
+Darken the face and lower the label by 1 unit while the mouse button is down. Keep the hit area fixed. Releasing outside it cancels the click. Disabled controls stay visually inactive.
 
 ### Game alerts
 
@@ -172,7 +199,7 @@ Separate the artwork from the information that changes during play. Paint socket
 
 | File | Pixels | Contents |
 | --- | --- | --- |
-| confirmation.png | 1472 × 864 | Frame at the top and two button faces below. |
+| confirmation.png | 1472 × 864 | The frame of earlier dialogs. No window uses it now. |
 | gamepad-wheel.png | 1536 × 2048 | Dial, sectors, dividers, and raised icons. |
 | top-bar.png | 1370 × 92 | Sockets for menu buttons and the clock. |
 | bottom-bar.png | 2171 × 436 | The assembled bar is 2080 pixels wide. |
@@ -183,8 +210,21 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-board-shade.png | 1673 × 181 | How much light the board takes off the table, multiplied over rows 579 to 941 of menu-scene.png at half size. |
 | menu-clockwork.png | 1000 × 932 | The wheels of the menu's clockwork, evenly lit, the light on them, the case, the clean dial, the gleam on its glass and a speck of dust. |
 | menu-lamp.png, menu-orb.png | 1673 × 471 | What the lamp and the orb add to the table when they glow. |
+| death-background.png | 1672 × 941 | The grave as a still picture, for when a picture of the moving one is missing. |
+| death-sky.png | 2196 × 340 | The sky of the death screen without a leaf, as bright as between the clouds. |
+| death-leaves.png | 2210 × 300 | Leaves and twigs, cut out. The branches bend them. |
+| death-scene.png | 2196 × 941 | Everything that stands, cut out against the sky. |
+| death-front.png | 2196 × 793 | What the mist passes behind, the seed stalks, dry leaves, and small maps that tell the engine where grass grows, how freely leaves move and what light a cloud leaves. |
+| menu-board-middle.png | 880 × 941 | The middle board on its stand, behind the gun. |
+| menu-board-wide.png | 1156 × 928 | The wide board. Its lower edge lies below the screen. |
+| menu-board-middle-shade.png, menu-board-wide-shade.png | 1673 × 181 | Their shadows on the table, as in menu-board-shade.png. |
+| menu-plaques.png | 348 × 336 | The dark and the lit plaque, and both mirrored. |
+| menu-divider.png | 222 × 32 | The ornament under a title. |
+| menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 
-The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. A replacement may have any resolution with the same proportions.
+The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
+
+The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 
 ### Slicing and rotation
 

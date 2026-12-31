@@ -7812,8 +7812,18 @@ void intgame_examine_container(int64_t pc_obj, int64_t container_obj, char* str)
         mes_file_entry.num = 10; // "Unlocked"
     }
     mes_get_msg(intgame_mes_file, &mes_file_entry);
+    char* status = mes_file_entry.str;
+    MesFileEntry empty = { .num = 5005 };
+    if (item_container_is_empty(container_obj)
+        && mes_search(mainmenu_ui_mes_file(), &empty) && *empty.str) {
+        int length = snprintf(buffer, sizeof(buffer), "%s (%s)", status, empty.str);
+        if (length > 0 && (size_t)length < sizeof(buffer)) {
+            status = buffer;
+            if (modern_details_capture) modern_details_capture->empty_container = true;
+        }
+    }
     intgame_message_window_write_text(intgame_rotwin_text_frame[intgame_iso_window_type].window_handle,
-        mes_file_entry.str,
+        status,
         &stru_5C70F8,
         intgame_flare12_red_font,
         MSG_TEXT_HALIGN_LEFT);

@@ -56,7 +56,7 @@ label=keys[keys.index('static const char* key_label(int i)'):]
 for binding,english in (('PREVIOUS','Previous party member'),('NEXT','Next party member')):
     line=next(x for x in label.splitlines() if 'KB_PARTY_'+binding in x)
     assert line.endswith('"'+english+'");'),line
-assert '228,36},key_action(i),' in function(keys,'draw_key_options')
+assert 'option_button(option_control(x,yy,w,MENU_VALUE),key_action(i),' in function(keys,'draw_key_options')
 code=prelude+keys[keys.index('enum {KB_'):keys.index('static const char* tr(')]
 code+='\n'.join(function(keys,n) for n in ['key_default','key_reset_defaults','key_save','key_allowed','key_load','key_assign','key_options_action'])
 code+=notes[notes.index('typedef struct JournalMark'):notes.index('static void notebook_action')]

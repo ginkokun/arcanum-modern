@@ -4,6 +4,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+enum { XP_RATE_STEP = 25, XP_RATE_MAX = 200 };
+
+static inline bool modern_xp_rate_valid(int rate)
+{
+    return rate >= XP_RATE_STEP && rate <= XP_RATE_MAX && rate % XP_RATE_STEP == 0;
+}
+
 typedef struct ProgressionRules {
     int cap; /* Zero uses the complete installed XP curve. */
     int rate;

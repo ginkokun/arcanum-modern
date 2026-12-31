@@ -1695,7 +1695,10 @@ bool mainmenu_ui_handle(void)
         tig_ping();
         tig_timer_now(&timestamp);
         timeevent_ping(timestamp);
-        gamelib_ping();
+        if (!gamelib_ping()) {
+            mainmenu_ui_recover_map_failure();
+            continue;
+        }
         iso_redraw();
         tig_window_display();
 
@@ -6192,6 +6195,16 @@ bool sub_549310(tig_button_handle_t button_handle)
     mainmenu_ui_reset();
 
     return true;
+}
+
+void mainmenu_ui_recover_map_failure(void)
+{
+    // Use the normal return-to-title path. The old map has already closed,
+    // so the pause menu must not offer Resume or Save.
+    sub_549310(TIG_BUTTON_HANDLE_INVALID);
+    if (gameuilib_wants_mainmenu()) {
+        mainmenu_ui_start(MM_TYPE_DEFAULT);
+    }
 }
 
 // 0x5493C0

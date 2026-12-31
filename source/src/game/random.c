@@ -8,6 +8,7 @@
 static unsigned int random_prev_value;
 
 static void random_set_prev_value(unsigned int value);
+static int random_next(unsigned int* state);
 
 /**
  * Called when the game is initialized.
@@ -63,12 +64,17 @@ unsigned int random_seed_generate(void)
  */
 int random_between(int lower, int upper)
 {
+    return random_between_state(&random_prev_value, lower, upper);
+}
+
+int random_between_state(unsigned int* state, int lower, int upper)
+{
     if (lower == upper) {
         return lower;
     } else if (lower < upper) {
-        return lower + random_rand() % (upper - lower + 1);
+        return lower + random_next(state) % (upper - lower + 1);
     } else {
-        return upper + random_rand() % (lower - upper + 1);
+        return upper + random_next(state) % (lower - upper + 1);
     }
 }
 
@@ -103,6 +109,11 @@ void random_set_prev_value(unsigned int value)
  */
 int random_rand(void)
 {
-    random_prev_value = 1664525u * random_prev_value + 1013904223u;
-    return (random_prev_value >> 8) & 0x7FFF;
+    return random_next(&random_prev_value);
+}
+
+static int random_next(unsigned int* state)
+{
+    *state = 1664525u * *state + 1013904223u;
+    return (*state >> 8) & 0x7FFF;
 }

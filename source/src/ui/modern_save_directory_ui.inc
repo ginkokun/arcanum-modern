@@ -84,33 +84,36 @@ static const char* save_directory_status(void)
 static void save_directory_draw(void)
 {
     button_count=0;button_overflow_hint[0]=0;
-    fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,200});
-    float w=fminf(1050,canvas_w-60),h=490,x=(canvas_w-w)/2,y=(canvas_h-h)/2;
-    hud_panel((SDL_FRect){x,y,w,h});
-    button_label(1,tr("Dossier des sauvegardes","Save directory"),(SDL_FRect){x+20,y+16,w-40,48},true,GOLD);
+    MenuWindow m=menu_window(false,tr("Dossier des sauvegardes","Save directory"));
     const char* current=modern_save_directory_get();
-    button_label(0,tr("Emplacement actuel","Current location"),(SDL_FRect){x+30,y+78,w-60,30},false,MUTED);
-    menu_paragraph(*current?current:modern_save_directory_default(),(SDL_FRect){x+30,y+118,w-60,90},0,GOLD);
+    const char* target=*save_directory_job.target?save_directory_job.target:modern_save_directory_default();
     bool waiting=save_directory_job.worker || SDL_GetAtomicInt(&save_directory_job.picker);
+    float line=text_line_height(),y=m.y,path=2*line+16;
+    button_label(0,tr("Emplacement actuel","Current location"),(SDL_FRect){m.x,y,m.w,line},false,MUTED);
+    y+=line+4;
+    menu_well((SDL_FRect){m.x,y,m.w,path});
+    menu_paragraph(*current?current:modern_save_directory_default(),(SDL_FRect){m.x+14,y+8,m.w-28,2*line+1},0,MENU_IVORY);
+    y+=path+16;
     if(save_directory_phase==0) {
         menu_paragraph(tr("Chaque campagne conserve ses sauvegardes dans un sous-dossier séparé. Vous pourrez choisir de déplacer les sauvegardes existantes.",
-            "Each campaign keeps its saves in a separate subdirectory. You can choose to move existing saves."),(SDL_FRect){x+30,y+218,w-60,100},0,MUTED);
-        float bw=(w-80)/3;
-        menu_button((SDL_FRect){x+20,y+h-76,bw,50},452,tr("Choisir un dossier…","Choose directory…"),!waiting);
-        menu_button((SDL_FRect){x+40+bw,y+h-76,bw,50},453,tr("Par défaut","Default location"),!waiting && *current);
-        menu_button((SDL_FRect){x+60+2*bw,y+h-76,bw,50},454,menu_text(4003),!waiting);
+            "Each campaign keeps its saves in a separate subdirectory. You can choose to move existing saves."),(SDL_FRect){m.x,y,m.w,menu_choice(m,0,3).y-y-8},0,MUTED);
+        option_button(menu_choice(m,0,3),452,tr("Choisir un dossier…","Choose directory…"),false,!waiting);
+        option_button(menu_choice(m,1,3),453,tr("Par défaut","Default location"),false,!waiting && *current);
+        option_button(menu_choice(m,2,3),454,menu_text(4003),false,!waiting);
     } else if(save_directory_phase==1) {
-        button_label(0,tr("Nouvel emplacement","New location"),(SDL_FRect){x+30,y+204,w-60,30},false,MUTED);
-        menu_paragraph(*save_directory_job.target?save_directory_job.target:modern_save_directory_default(),(SDL_FRect){x+30,y+244,w-60,75},0,GOLD);
-        menu_paragraph(tr("Déplacer les sauvegardes existantes vers ce dossier ?","Move existing saves to this directory?"),(SDL_FRect){x+30,y+332,w-60,60},0,GOLD);
-        float bw=(w-80)/3;
-        menu_button((SDL_FRect){x+20,y+h-76,bw,50},455,tr("Déplacer les sauvegardes","Move saves"),true);
-        menu_button((SDL_FRect){x+40+bw,y+h-76,bw,50},456,tr("Changer sans déplacer","Change without moving"),true);
-        menu_button((SDL_FRect){x+60+2*bw,y+h-76,bw,50},457,menu_text(54),true);
+        button_label(0,tr("Nouvel emplacement","New location"),(SDL_FRect){m.x,y,m.w,line},false,MUTED);
+        y+=line+4;
+        menu_well((SDL_FRect){m.x,y,m.w,path});
+        menu_paragraph(target,(SDL_FRect){m.x+14,y+8,m.w-28,2*line+1},0,MENU_IVORY);
+        y+=path+12;
+        menu_paragraph(tr("Déplacer les sauvegardes existantes vers ce dossier ?","Move existing saves to this directory?"),(SDL_FRect){m.x,y,m.w,menu_choice(m,0,3).y-y-4},0,GOLD);
+        option_button(menu_choice(m,0,3),455,tr("Déplacer les sauvegardes","Move saves"),false,true);
+        option_button(menu_choice(m,1,3),456,tr("Changer sans déplacer","Change without moving"),false,true);
+        option_button(menu_choice(m,2,3),457,menu_text(54),false,true);
     } else {
         menu_paragraph(save_directory_phase==2?tr("Vérification et changement du dossier en cours…","Checking and changing the save directory…"):save_directory_status(),
-            (SDL_FRect){x+30,y+218,w-60,170},0,GOLD);
-        if(!waiting)menu_button((SDL_FRect){x+w/2-150,y+h-76,300,50},454,menu_text(4003),true);
+            (SDL_FRect){m.x,y,m.w,menu_choice(m,0,1).y-y-8},0,GOLD);
+        if(!waiting)option_button(menu_choice(m,0,1),454,menu_text(4003),false,true);
     }
 }
 static bool save_directory_event(SDL_Event* event)

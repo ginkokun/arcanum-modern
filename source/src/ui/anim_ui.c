@@ -13,6 +13,7 @@
 #include "ui/intgame.h"
 #include "ui/inven_ui.h"
 #include "ui/mainmenu_ui.h"
+#include "ui/modern_death_scene.h"
 #include "ui/sleep_ui.h"
 #include "ui/slide_ui.h"
 #include "ui/wmap_ui.h"
@@ -88,6 +89,9 @@ bool anim_ui_load(GameLoadInfo* load_info)
     TimeEvent timeevent;
 
     (void)load_info;
+
+    // A death before the loading is undone, and so is its screen.
+    modern_death_scene_release();
 
     timeevent_clear_all_typed(TIMEEVENT_TYPE_AMBIENT_LIGHTING);
     timeevent.type = TIMEEVENT_TYPE_AMBIENT_LIGHTING;

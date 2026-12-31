@@ -338,7 +338,8 @@ int main(int argc, char** argv)
     main_menu_height = (float)image->h;
     main_menu_texture = SDL_CreateTextureFromSurface(renderer, image);
     SDL_DestroySurface(image);
-    confirmation_load();
+    menu_scene_load();
+    menu_windows_load();
     enabled = true;
     maps_present = SDL_getenv("PROBE_MAPS_READY") != NULL;
     steps = argv + 5;

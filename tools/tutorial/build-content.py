@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Validate and assemble the interactive tutorial runtime pack.
 
-All assets in the pack are original mod content (sectors 52747567503 and
-52747567504, 7 mobile objects, guide script/dialogues, island townmap 145,
+All assets in the pack are original mod content (two island sectors and four
+shoreline neighbors, 7 mobile objects, guide script/dialogues, island townmap 145,
 bilingual journal entries, and English voiceover clips). Zero base-game
 archives or MES files are copied or modified.
 """
@@ -12,10 +12,14 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 LANGUAGES = ('en', 'fr')
-SECTORS = ('52747567503.sec', '52747567504.sec')
+SECTORS = (
+    '52747567503.sec', '52747567504.sec',  # Island, townmap 145
+    '52680458640.sec', '52747567505.sec', '52814676367.sec', '52814676368.sec',
+)
 EXPECTED_MOBS = (
     'g_2411bc86cc811443bde1c31ec377ff39.mob',
     'g_2ac20546fdde714882a9cfc0a5d8330d.mob',
@@ -30,6 +34,28 @@ RUMOR_IDS = ('2980', '2981', '2982', '2983')
 # Native speech IDs retain 15 bits of the dialogue script number.
 GUIDE_SPEECH_DIR = f'{48874 & 0x7FFF:05d}'
 GUIDE_VOICE_LINES = ('1', '10')
+HD_TILE = 1024
+HD_LEVELS = 4
+
+
+def validate_hd_tile(path, side):
+    data = path.read_bytes()
+    if (not data.startswith(b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR')
+            or data[16:24] != struct.pack('>II', side, side)):
+        raise ValueError(f'Invalid HD townmap tile dimensions: {path.name}')
+    pos = 8
+    has_pixels = False
+    while pos + 12 <= len(data):
+        size, kind = struct.unpack_from('>I4s', data, pos)
+        end = pos + 8 + size
+        if end + 4 > len(data) or zlib.crc32(data[pos+4:end]) != struct.unpack_from('>I', data, end)[0]:
+            break
+        pos = end + 4
+        if kind == b'IDAT' and size:
+            has_pixels = True
+        if kind == b'IEND' and not size and has_pixels and pos == len(data):
+            return
+    raise ValueError(f'Corrupt HD townmap tile: {path.name}')
 
 
 def expected_voice_ids(lessons_source=ROOT / 'source/src/ui/modern_tutorial_lessons.inc'):
@@ -115,13 +141,21 @@ def validate_resources(resources=ROOT / 'resources/tutorial',
     tmi_bytes = tmi.read_bytes()
     if len(tmi_bytes) != 48:
         raise ValueError('Invalid tutorial-island.tmi size')
-    version, _, map_id, _, _, cols, rows = struct.unpack_from('<iiiiiii', tmi_bytes, 0)
-    if version != 2 or map_id != 145 or cols <= 0 or rows <= 0 or cols * rows > 256:
+    version, _, map_id, width, height, cols, rows = struct.unpack_from('<iiiiiii', tmi_bytes, 0)
+    if (version != 2 or map_id != 145 or cols <= 0 or rows <= 0 or cols * rows > 256
+            or (width, height) != (cols * HD_TILE, rows * HD_TILE)):
         raise ValueError('Invalid tutorial-island.tmi header')
     expected_bmps = {f'tutorial-island{i:06d}.bmp' for i in range(cols * rows)}
     found_bmps = {p.name for p in tmi_dir.glob('*.bmp')}
     if found_bmps != expected_bmps:
         raise ValueError('Incomplete or unexpected townmap tiles in tutorial-island')
+    hd = tmi_dir / 'hd'
+    tiles = {f'{level}_{x}_{y}.png': HD_TILE >> level
+             for level in range(HD_LEVELS) for y in range(rows) for x in range(cols)}
+    if {p.name for p in hd.glob('*.png')} != tiles.keys():
+        raise ValueError('Incomplete or unexpected HD townmap tiles in tutorial-island')
+    for name, side in tiles.items():
+        validate_hd_tile(hd / name, side)
 
     voice_ids = set(expected_voice_ids(lessons_source)) | gamepad_voice_ids()
     sound_dir = resources / 'sound'
@@ -133,13 +167,14 @@ def validate_resources(resources=ROOT / 'resources/tutorial',
     for clip in found_mp3s:
         if (sound_dir / f'{clip}.mp3').stat().st_size < 256:
             raise ValueError(f'Empty or corrupt voice clip: {clip}.mp3')
+    return width, height
 
 
 def build(output,
           resources=ROOT / 'resources/tutorial',
           journal_dir=ROOT / 'tutorial/journal',
           lessons_source=ROOT / 'source/src/ui/modern_tutorial_lessons.inc'):
-    validate_resources(resources, journal_dir, lessons_source)
+    width, height = validate_resources(resources, journal_dir, lessons_source)
     base = output / 'base'
     if base.exists():
         shutil.rmtree(base)
@@ -173,6 +208,11 @@ def build(output,
     for item in sorted((resources / 'townmap/tutorial-island').iterdir()):
         if item.is_file():
             shutil.copy2(item, tm_out / item.name)
+    hd_out = tm_out / 'hd'
+    hd_out.mkdir()
+    for tile in sorted((resources / 'townmap/tutorial-island/hd').glob('*.png')):
+        shutil.copy2(tile, hd_out / tile.name)
+    (hd_out / 'complete').write_bytes(f'1 {width} {height} {HD_TILE} {HD_LEVELS}\n'.encode('ascii'))
 
     snd_out = base / 'sound/tutorial'
     snd_out.mkdir(parents=True, exist_ok=True)

@@ -2097,13 +2097,56 @@ void sub_463C60(int64_t obj)
     }
 }
 
+static unsigned int container_loot_seed(int64_t loc)
+{
+    unsigned int seed = (unsigned int)loc;
+    int64_t pc = player_get_local_pc_obj();
+    if (pc != OBJ_HANDLE_NULL) {
+        char name[80];
+        seed += stat_level_get(pc, STAT_RACE) * background_get(pc);
+        seed += stat_level_get(pc, STAT_GENDER);
+        object_examine_bounded(pc, pc, name, sizeof(name));
+        size_t len = strlen(name);
+        for (size_t pos = 1; pos < len; pos += 2) {
+            seed += name[pos] * name[pos - 1];
+        }
+    }
+    return seed;
+}
+
+/* A pending one-shot inventory is deterministic. Stop at the first successful
+ * roll, before item creation could consume any further random numbers. */
+bool item_container_is_empty(int64_t obj)
+{
+    if (obj_field_int32_get(obj, OBJ_F_CONTAINER_INVENTORY_NUM) != 0) return false;
+
+    Script use;
+    obj_arrayfield_script_get(obj, OBJ_F_SCRIPTS_IDX, SAP_USE, &use);
+    if (use.num != 0) return false;
+
+    int source = item_inventory_source(obj);
+    if (source == 0) return true;
+    if ((obj_field_int32_get(obj, OBJ_F_CONTAINER_FLAGS) & OCOF_INVEN_SPAWN_ONCE) == 0)
+        return true; // Restocking inventories show their current contents.
+    if (item_editor || tig_net_is_active()) return false;
+
+    InvenSourceSet set = { 0 };
+    invensource_get_id_list(source, &set);
+    unsigned int state = container_loot_seed(obj_field_int64_get(obj, OBJ_F_LOCATION));
+    if (random_between_state(&state, set.min_coins, set.max_coins) > 0) return false;
+    for (int i = 0; i < set.cnt; i++) {
+        if (random_between_state(&state, 1, 100) <= set.rate[i]) return false;
+    }
+    return true;
+}
+
 // 0x463E20
 void sub_463E20(int64_t obj)
 {
     int obj_type;
     int inventory_source_fld;
     int source_id;
-    InvenSourceSet set;
+    InvenSourceSet set = { 0 };
     int64_t loc;
     bool spawn;
     int qty;
@@ -2141,26 +2184,7 @@ void sub_463E20(int64_t obj)
         invensource_get_id_list(source_id, &set);
 
         if (spawn) {
-            int seed = (int)loc;
-            int64_t pc_obj = player_get_local_pc_obj();
-
-            if (pc_obj != OBJ_HANDLE_NULL) {
-                char buffer[80];
-                int pos;
-                int len;
-
-                seed += stat_level_get(pc_obj, STAT_RACE) * background_get(pc_obj);
-                seed += stat_level_get(pc_obj, STAT_GENDER);
-
-                object_examine(pc_obj, pc_obj, buffer);
-                len = (int)strlen(buffer);
-
-                for (pos = 1; pos < len; pos += 2) {
-                    seed += buffer[pos] * buffer[pos - 1];
-                }
-            }
-
-            random_seed(seed);
+            random_seed(container_loot_seed(loc));
         }
 
         qty = random_between(set.min_coins, set.max_coins);

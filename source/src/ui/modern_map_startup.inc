@@ -64,18 +64,8 @@ static HdDialog hd_dialog_state; /* one dialog at a time; readable in a crash du
 
 static void map_progress_bar(SDL_FRect track, float fraction, bool waiting)
 {
-    fill(track,(SDL_Color){12,6,3,255});
-    outline(track,(SDL_Color){145,100,47,255});
-    float width=track.w-8;
-    SDL_FRect bar={track.x+4,track.y+4,width*fraction,track.h-8};
-    if(waiting) {
-        bar.w=width/5;
-        bar.x+=(width-bar.w)*(0.5f-0.5f*cosf((SDL_GetTicks()%2400)*6.2831853f/2400));
-    }
-    if(bar.w<1)return;
-    fill(bar,(SDL_Color){169,104,34,255});
-    fill((SDL_FRect){bar.x,bar.y,bar.w,bar.h/2},GOLD);
-    rule(bar.x,bar.y,bar.w,MENU_IVORY);
+    float length=waiting?.2f:fraction;
+    menu_groove(track,waiting?(1-length)*(0.5f-0.5f*cosf((SDL_GetTicks()%2400)*6.2831853f/2400)):0,length);
 }
 
 static const char* hd_size(char* text, size_t capacity, Uint64 bytes)
@@ -196,15 +186,18 @@ static void hd_stroke(float x1, float y1, float x2, float y2, float width, SDL_C
 
 static void hd_arrow(SDL_FRect r, bool right, bool available)
 {
+    /* The brass arrow of every other window. */
+    if (control_symbol(r, right ? ">" : "<", available, false)) return;
     float cx = r.x + r.w / 2, cy = r.y + r.h / 2, tip = right ? 5.0f : -5.0f;
     SDL_Color color = available ? GOLD : (SDL_Color) { 104, 78, 48, 255 };
     hd_stroke(cx - tip, cy - 9, cx + tip, cy, 3, color);
     hd_stroke(cx + tip, cy, cx - tip, cy + 9, 3, color);
 }
 
-static float hd_row_height(void)
+static float hd_row_height(const HdDialog* d)
 {
-    return fmaxf(70, text_line_height() * 2.6f);
+    /* The offer has a line of its own for the explanation of its only row. */
+    return fmaxf(68, text_line_height() * 2.4f) + (d->screen == HD_OFFER ? 14 : 0);
 }
 
 static SDL_FRect hd_snap(SDL_FRect r)
@@ -218,7 +211,7 @@ static SDL_FRect hd_snap(SDL_FRect r)
 static SDL_FRect hd_row(HdDialog* d, float x, float y, float w, HdAction action, bool available, const char* name,
     const char* detail, float right_width)
 {
-    SDL_FRect r = hd_snap((SDL_FRect) { x, y, w, hd_row_height() });
+    SDL_FRect r = hd_snap((SDL_FRect) { x, y, w, hd_row_height(d) });
     bool hot = d->selected == action;
     bool reddened = hot && !pad_focus_shown();
     if (main_menu_texture)
@@ -228,24 +221,29 @@ static SDL_FRect hd_row(HdDialog* d, float x, float y, float w, HdAction action,
         outline(r, reddened ? GOLD : MUTED);
     }
     hd_item(d, r, action, available);
-    SDL_FRect text = { x + 28, y, w - 56, r.h }; /* clear of the corner ornaments */
+    const float side = fmaxf(34, text_line_height() * 1.2f); /* clear of the corner ornaments, which grow with the row */
+    SDL_FRect text = { x + side, y, w - 2 * side, r.h };
     if (d->screen == HD_OFFER) {
         bool on = d->take_movies;
         SDL_FRect box = { x + 28, y + (r.h - 26) / 2, 26, 26 };
         outline(box, GOLD);
         outline((SDL_FRect) { box.x + 1, box.y + 1, 24, 24 }, GOLD);
         if (on) {
-            hd_stroke(box.x + 5, box.y + 13, box.x + 11, box.y + 20, 4, UI_RED);
-            hd_stroke(box.x + 10, box.y + 20, box.x + 22, box.y + 6, 4, UI_RED);
+            hd_stroke(box.x + 5, box.y + 13, box.x + 11, box.y + 20, 4, GOLD);
+            hd_stroke(box.x + 10, box.y + 20, box.x + 22, box.y + 6, 4, GOLD);
         }
         text.x += 44;
         text.w -= 44;
     }
     float label = text.w - right_width - 12;
-    float top = r.h * 0.52f;
-    button_label(2, name, (SDL_FRect) { text.x, y + 5, label, top - 5 }, false,
+    /* An explanation without room beside the size runs below it, as the one of the offer does. */
+    bool below = d->screen == HD_OFFER || text_measure(0, detail) > label;
+    float top = text_line_height() * 1.2f - 3, gap = d->screen == HD_OFFER ? 6 : 0;
+    float inset = (r.h - top - gap - text_line_height()) / 2;
+    button_label(2, name, (SDL_FRect) { text.x, y + inset, label, top }, false,
         reddened ? UI_RED : MENU_IVORY);
-    button_label(0, detail, (SDL_FRect) { text.x, y + top, label, r.h - top - 5 }, false, MUTED);
+    button_label(0, detail, (SDL_FRect) { text.x, y + inset + top + gap, below ? text.w : label, text_line_height() }, false, MUTED);
+    if (below) text.h = 2 * inset + top;
     return text;
 }
 
@@ -255,18 +253,21 @@ static void hd_value(SDL_FRect row, float y, float width, const char* text, SDL_
     button_label(2, text, (SDL_FRect) { x, y, row.x + row.w - x + 1, row.h }, false, color);
 }
 
+static float hd_spare; /* room between the text and the buttons */
+
 static float hd_button(HdDialog* d, float y, HdAction action, const char* label, bool available)
 {
-    float w = 420 * fmaxf(1, button_scale / 100.0f);
-    SDL_FRect r = { (canvas_w - w) / 2, y, w, 58 };
+    y += hd_spare;
+    hd_spare = 0;
+    SDL_FRect r = { (canvas_w - MENU_CHOICE) / 2, y, MENU_CHOICE, MENU_CHOICE_STEP - 8 };
     bool hot = d->selected == action && available;
     if (!available && main_menu_texture) {
         menu_plaque(r, false, false);
-        button_label(MENU_BUTTON_FONT, label, (SDL_FRect) { r.x + 24, r.y + 6.5f, r.w - 48, r.h - 16 }, true, MUTED);
+        button_label(MENU_BUTTON_FONT, label, (SDL_FRect) { r.x + 20, r.y + 3, r.w - 40, r.h - 6 }, true, MUTED);
     } else
         confirmation_button_face(r, label, hot && !pad_focus_shown(), hot && d->pressed == action);
     hd_item(d, r, action, available);
-    return y + 64;
+    return y + MENU_CHOICE_STEP;
 }
 
 static float hd_text(float x, float y, float w, int font, float step, const char* text, SDL_Color color)
@@ -282,7 +283,7 @@ static float hd_job(float x, float y, float w, const char* name, const char* sta
     button_label(2, name, (SDL_FRect) { x, y, w * 0.4f, step + 6 }, false, MENU_IVORY);
     float width = fminf(w * 0.6f - 12, text_measure(0, state));
     button_label(0, state, (SDL_FRect) { x + w - width, y, width + 1, step + 6 }, false, failed ? UI_RED : MUTED);
-    map_progress_bar((SDL_FRect) { x, y + step + 10, w, 22 }, fraction, waiting);
+    map_progress_bar((SDL_FRect) { x, y + step + 8, w, 16 }, fraction, waiting);
     return y + step + 48;
 }
 
@@ -383,16 +384,16 @@ static float hd_draw_offer(HdDialog* d, float x, float y, float w)
     if (d->advanced) {
         const char* suggested = modern_hd_preset_name(d->suggested);
         SDL_snprintf(text, sizeof(text), d->preset == d->suggested ? tr("Téléchargement. %s convient à cet écran", "Download. %s suits this screen") : tr("Téléchargement. Conseillé pour cet écran : %s", "Download. Best for this screen: %s"), suggested);
-        SDL_FRect row = hd_row(d, x, y, w, HD_MOVIES, true, tr("Vidéos", "Movies"), text, 270);
+        SDL_FRect row = hd_row(d, x, y, w, HD_MOVIES, true, tr("Vidéos", "Movies"), text, 236);
         float right = row.x + row.w;
-        SDL_FRect less = { right - 268, y, 40, row.h }, more = { right - 160, y, 40, row.h };
+        SDL_FRect less = { right - 236, y, 36, row.h }, more = { right - 128, y, 36, row.h };
         hd_arrow(less, false, hd_next_preset(d, -1) >= 0);
         hd_arrow(more, true, hd_next_preset(d, 1) >= 0);
-        button_label(2, modern_hd_preset_name(d->preset), (SDL_FRect) { less.x + 40, y, 68, row.h }, true, MENU_IVORY);
+        button_label(2, modern_hd_preset_name(d->preset), (SDL_FRect) { less.x + 36, y, 72, row.h }, true, MENU_IVORY);
         hd_item(d, less, HD_LESS, true);
         hd_item(d, more, HD_MORE, true);
-        hd_value(row, y, 116, hd_size(size, sizeof(size), d->files.presets[d->preset].needed), d->take_movies ? GOLD : MUTED);
-        y += hd_row_height() + 8;
+        hd_value(row, y, 88, hd_size(size, sizeof(size), d->files.presets[d->preset].needed), d->take_movies ? GOLD : MUTED);
+        y += hd_row_height(d) + 8;
     }
     if (!d->files.known)
         y = hd_text(x, y, w, 0, step, hd_space_unknown(), UI_RED);
@@ -510,7 +511,7 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
                                                   : tr("Créées sur cet ordinateur, 5 à 10 min", "Created on this computer, 5 to 10 min"),
         value);
     hd_value(row, y, value, label, maps ? GOLD : MUTED);
-    y += hd_row_height() + 8;
+    y += hd_row_height(d) + 8;
     bool listed = false;
     char space[128];
     for (int n = 0; n <= MODERN_HD_PRESETS; n++) {
@@ -559,7 +560,7 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
         row = hd_row(d, x, y, w, (HdAction)(HD_PRESET + i), available, name, text, value);
         hd_value(row, y, value, label, !available ? MUTED : d->confirm == i ? UI_RED
                                                                             : GOLD);
-        y += hd_row_height() + 8;
+        y += hd_row_height(d) + 8;
     }
     if (d->remove_code)
         SDL_snprintf(text, sizeof(text), "%s%s%s", tr("La suppression n’a pas pu se terminer.", "The files could not be deleted."),
@@ -578,14 +579,17 @@ static float hd_draw_manage(HdDialog* d, float x, float y, float w)
     return hd_button(d, y + 10, HD_PLAY, tr("Retour aux options", "Back to options"), true);
 }
 
-static float hd_draw_body(HdDialog* d, float x, float y, float w)
+static const char* hd_title(const HdDialog* d)
 {
-    d->item_count = 0;
-    const char* title = d->screen == HD_OFFER && d->maps_offered ? tr("Générer les cartes HD ?", "Generate HD maps?")
+    return d->screen == HD_OFFER && d->maps_offered ? tr("Générer les cartes HD ?", "Generate HD maps?")
         : d->screen == HD_OFFER                                  ? tr("Améliorer les graphismes ?", "Improve graphics?")
         : d->screen == HD_PROGRESS                               ? tr("Préparation des graphismes améliorés", "Preparing improved graphics")
                                                                  : tr("Fichiers des graphismes améliorés", "Improved graphics files");
-    y = hd_text(x, y, w, 2, 36 * text_scale / 100.0f, title, MENU_IVORY);
+}
+
+static float hd_draw_body(HdDialog* d, float x, float y, float w)
+{
+    d->item_count = 0;
     if (d->screen == HD_OFFER) return d->maps_offered ? hd_draw_maps_offer(d, x, y, w) : hd_draw_offer(d, x, y, w);
     if (d->screen == HD_PROGRESS) return hd_draw_progress(d, x, y, w);
     return hd_draw_manage(d, x, y, w);
@@ -593,19 +597,27 @@ static float hd_draw_body(HdDialog* d, float x, float y, float w)
 
 static void hd_draw(HdDialog* d)
 {
-    float w = fminf(900, canvas_w - 16), x = (canvas_w - w) / 2 + 84, inner = w - 168;
     /* Measure by drawing under the background, which then covers it. */
-    float height = hd_draw_body(d, x, 138, inner) + 66;
-    height = fmaxf(360, height);
-    float y = fmaxf(0, (canvas_h - height) / 2);
-    draw_menu_background();
-    confirmation_frame(w, y, height - 360);
-    hd_draw_body(d, x, y + 138, inner);
+    drawing_menu_window = true;
+    menu_choice_size = 0;
+    bool wide = false;
+    MenuWindow m = menu_window_place(wide);
+    float room = m.foot + MENU_BUTTON - m.y, height = hd_draw_body(d, m.x, m.y, m.w) - m.y;
+    if (height > room) {
+        wide = true;
+        m = menu_window_place(wide);
+        room = m.foot + MENU_BUTTON - m.y;
+        height = hd_draw_body(d, m.x, m.y, m.w) - m.y;
+    }
+    menu_window(wide, hd_title(d));
+    hd_spare = fmaxf(0, (room - height) / 2);
+    hd_draw_body(d, m.x, m.y + hd_spare, m.w);
     /* Last, so that the next row does not cover the light. */
     for (int i = 0; pad_focus_shown() && i < d->item_count; i++) {
         if (d->items[i].action == d->selected && d->items[i].available)
-            focus_glow(d->items[i].rect, main_menu_texture ? BRASS_MENU : BRASS_NONE);
+            focus_glow(d->items[i].rect, main_menu_texture ? BRASS_WINDOW : BRASS_NONE);
     }
+    drawing_menu_window = false;
 }
 
 static bool hd_navigable(const HdItem* item)
@@ -888,6 +900,16 @@ static void hd_canvas_close(const HdCanvas* old)
     SDL_SetRenderTarget(renderer, old->target);
 }
 
+/* The short board of a question, without the answers. */
+static void hd_draw_wait(const char* text)
+{
+    SDL_FRect bounds = main_menu_bounds();
+    float scale = bounds.w / 1672;
+    menu_short_board(NULL);
+    button_label(3, text, (SDL_FRect) { bounds.x + 632 * scale, bounds.y + 330 * scale, 408 * scale, 376 * scale }, true, MENU_IVORY);
+    drawing_menu_window = false;
+}
+
 /* Waits for a helper outside the dialog. A longer wait says what it is for. */
 static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text)
 {
@@ -900,8 +922,7 @@ static bool hd_wait(SDL_Process* process, Uint64 timeout, const char* text)
         if (elapsed < 300) continue;
         HdCanvas canvas = hd_canvas_open();
         hd_canvas_clear();
-        draw_menu_background();
-        button_label(2, text, (SDL_FRect) { 0, canvas_h / 2 - 40, canvas_w, 80 }, true, MENU_IVORY);
+        hd_draw_wait(text);
         tig_video_apply_gamma(renderer);
         SDL_RenderPresent(renderer);
         hd_canvas_close(&canvas);
@@ -1199,10 +1220,12 @@ static void draw_local_map_dialog(bool failed, const char* status, float fractio
         { failed ? tr("Journal : modern-ui/.map-work/generation.log", "Log: modern-ui/.map-work/generation.log") : NULL, GOLD, 4 },
         { status, MENU_IVORY, failed ? 12 : 50 },
     };
-    draw_startup_panel(lines, SDL_arraysize(lines), choices, 1);
-    if (!failed) map_progress_bar((SDL_FRect) { choices[0].x, lines[3].top - 36, choices[0].w, 22 }, fraction, waiting);
-    confirmation_button_face(choices[0], menu_text(failed ? 4003 : 54), !pad_focus_shown(), clicked == 0);
-    if (pad_focus_shown()) focus_glow(choices[0], main_menu_texture ? BRASS_MENU : BRASS_NONE);
+    const char* label = menu_text(failed ? 4003 : 54);
+    draw_startup_panel(lines, SDL_arraysize(lines), choices, &label, 1);
+    if (!failed) map_progress_bar((SDL_FRect) { choices[0].x, lines[3].top - 34, choices[0].w, 16 }, fraction, waiting);
+    confirmation_button_face(choices[0], label, !pad_focus_shown(), clicked == 0);
+    if (pad_focus_shown()) focus_glow(choices[0], main_menu_texture ? BRASS_WINDOW : BRASS_NONE);
+    drawing_menu_window = false;
 }
 
 static bool prepare_local_map_for(const char* executable, const ModernMap* target)

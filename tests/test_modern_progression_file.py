@@ -9,6 +9,7 @@ root = Path(__file__).resolve().parents[1]
 src = root / "source/src"
 codec = (src / "game/modern_progression_file.inc").read_text()
 progression = (src / "game/modern_progression.c").read_text()
+gain = progression[progression.index("int modern_progression_gain("):progression.index("int modern_progression_total(")]
 adapter = progression[progression.index("ModernProgressionLoadResult modern_progression_load(void)\n"):]
 gamelib = (src / "game/gamelib.c").read_text()
 autosave = (src / "game/modern_autosave.c").read_text()
@@ -189,11 +190,11 @@ static void test_progression(void)
 
     unsigned char bytes[FILE_MAX], output[FILE_MAX];
     const int counts[] = {0, 1, 128};
-    const int caps[] = {0, 50, 100}, rates[] = {25, 50, 75, 100};
+    const int caps[] = {0, 50, 100}, rates[] = {25, 50, 75, 100, 125, 150, 175, 200};
     const unsigned carries[] = {0, 25, 50, 75};
     const struct { int cap, rate; unsigned carry; } bad[] = {
         {1,75,50}, {25,75,50}, {75,75,50}, {-1,75,50}, {INT_MAX,75,50},
-        {50,0,50}, {50,24,50}, {50,125,50}, {50,-25,50},
+        {50,0,50}, {50,24,50}, {50,126,50}, {50,225,50}, {50,-25,50},
         {50,75,100}, {50,75,10}, {50,75,UINT_MAX},
         {0,0,0}, {-1,-1,UINT_MAX},
     };
@@ -288,6 +289,9 @@ typedef struct { unsigned char opaque[ID_SIZE]; } ObjectID;
 static const char* progression_path = "synthetic-progression.dat";
 static unsigned grace_remaining, xp_remainder;
 static ProgressionRules current;
+#define SDL_min(a,b) ((a)<(b)?(a):(b))
+#define tig_net_is_active() false
+''' + gain + r'''
 
 void modern_progression_reset(void)
 {
@@ -596,11 +600,19 @@ static void test_new_campaign(void)
 
 int main(void)
 {
+    for (int rate = 25; rate <= 200; rate += 25) {
+        current.rate = rate;
+        int total = 0;
+        for (int i = 0; i < 4; ++i) total += modern_progression_gain(1);
+        assert(total == rate / 25 && xp_remainder == 0);
+        assert(modern_progression_gain(-4) == -4);
+    }
+    assert(modern_progression_gain(2000000000) == 2000000000);
     test_progression();
     test_final_load();
     test_quickload();
     test_new_campaign();
-    puts("PASS: strict XPR1 boundary; 42 recovered / 144 valid combinations; exact non-default round trip; campaign and F8 lifecycle");
+    puts("PASS: XP scaling and saturation; strict XPR1 boundary; all eight rates; non-default round trip; campaign and F8 lifecycle");
     return 0;
 }
 '''

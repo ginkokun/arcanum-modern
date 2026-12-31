@@ -22,3 +22,4 @@
 !scopes/*.xml
 !runConfigurations/
 !runConfigurations/*.xml
+runConfigurations/*.local.xml

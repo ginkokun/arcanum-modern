@@ -36,7 +36,7 @@ code = r'''
 static bool SDL_RenamePath(const char* from, const char* to) { return rename(from, to) == 0; }
 #include "game/text_encoding_selection.h"
 
-typedef struct { int cap, rate; } ProgressionRules;
+#include "game/modern_progression.h"
 static ProgressionRules rules;
 #define modern_progression_rules(defaults) rules
 #define modern_progression_set_rules(value,defaults) (rules=(value))
@@ -81,6 +81,9 @@ int main(int argc, char** argv) {
     assert(map_exits_visible == (strcmp(action,"exits_hidden")!=0));
     if (!strncmp(action,"exits",5)) {
         assert(map_action(752));
+    } else if (!strcmp(action,"rate")) {
+        assert(rules.rate==atoi(getenv("EXPECTED_RATE")));
+        save_settings();
     } else if (!strcmp(action,"compare")) {
         assert(text_scale==125 && button_scale==150 && follow_camera && skip_map_generation);
         assert(rules.cap==100 && rules.rate==75 && game_encoding);
@@ -133,6 +136,11 @@ with tempfile.TemporaryDirectory() as work:
         subprocess.run([exe, *flags, action], cwd=folder, env=env, check=True)
 
     launch()
+    for rate in (25, 50, 75, 100, 125, 150, 175, 200, 201, 225, "125junk"):
+        ini.write_text(f"XPGain={rate}\n")
+        expected = 100 if rate in (201, 225, "125junk") else rate
+        launch(action="rate", EXPECTED_RATE=str(expected))
+        assert f"XPGain={expected}\n" in ini.read_text()
     ini.write_text("TextScale=125\nButtonTextScale=150\nFollowCamera=1\nSkipMapGeneration=1\n"
                    "LevelCap=100\nXPGain=75\nGameEncoding=utf-8\n")
     launch(action="compare")

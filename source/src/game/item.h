@@ -93,6 +93,7 @@ void sub_4639E0(int64_t obj, bool a2);
 void sub_463B30(int64_t obj, bool a2);
 void sub_463C60(int64_t obj);
 void sub_463E20(int64_t obj);
+bool item_container_is_empty(int64_t obj);
 void sub_4640C0(int64_t obj);
 bool npc_respawn_timevent_process(TimeEvent* timeevent);
 int item_inventory_source(int64_t obj);

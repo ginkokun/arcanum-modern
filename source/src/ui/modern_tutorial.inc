@@ -26,6 +26,7 @@ static const char* tutorial_voice_id;
 static Uint64 tutorial_hello_started;
 static mes_file_handle_t tutorial_journal_fr=MES_FILE_HANDLE_INVALID, tutorial_journal_en=MES_FILE_HANDLE_INVALID;
 static bool tutorial_pack_loaded;
+static const char* tutorial_hd_map_folder;
 
 static void tutorial_voice_stop(void)
 {
@@ -55,6 +56,8 @@ void modern_tutorial_load(void)
         return;
     }
     tutorial_pack_loaded=true;
+    const char* hd="ArcanumModern/tutorial/base/townmap/tutorial-island/hd";
+    tutorial_hd_map_folder=SDL_GetPathInfo(hd,&info) && info.type==SDL_PATHTYPE_DIRECTORY ? hd : NULL;
 }
 
 const char* modern_tutorial_dialog_path(const char* path)
@@ -147,10 +150,11 @@ static void tutorial_draw_invite(void)
             "Discover what makes Arcanum Renaissance different from the base game. Meet the guard and learn to travel and fight together."),MUTED,12},
     };
     SDL_FRect choices[3];
-    draw_startup_panel(lines,SDL_arraysize(lines),choices,SDL_arraysize(choices));
-    confirmation_button(choices[0],680,tr("Commencer le tutoriel","Start tutorial"),startup_key_choice);
-    confirmation_button(choices[1],681,tr("Plus tard","Later"),startup_key_choice);
-    confirmation_button(choices[2],682,tr("Ne plus proposer","Don’t ask again"),startup_key_choice);
+    const char* labels[]={tr("Commencer le tutoriel","Start tutorial"),tr("Plus tard","Later"),tr("Ne plus proposer","Don’t ask again")};
+    draw_startup_panel(lines,SDL_arraysize(lines),choices,labels,SDL_arraysize(choices));
+    confirmation_button(choices[0],680,labels[0],startup_key_choice);
+    confirmation_button(choices[1],681,labels[1],startup_key_choice);
+    confirmation_button(choices[2],682,labels[2],startup_key_choice);
 }
 
 // Preserve the module's normal start and override it only for a tutorial launch.

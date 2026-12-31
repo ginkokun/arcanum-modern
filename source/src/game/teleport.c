@@ -69,6 +69,38 @@ static TeleportObjectNode* teleport_free_head;
 // 0x6018BC
 static bool teleport_is_teleporting_pc;
 
+// A local map change spans the autosave in teleport_do and the next ping.
+static struct {
+    int from;
+    int to;
+    tig_timestamp_t started;
+    const char* stage;
+} map_change;
+
+static void teleport_log_change(const char* event)
+{
+    char detail[128];
+    snprintf(detail, sizeof(detail), "from=%d to=%d stage=%s elapsed_ms=%d",
+        map_change.from, map_change.to, map_change.stage, tig_timer_elapsed(map_change.started));
+    gamelib_save_log(event, detail);
+}
+
+void teleport_log_stage(const char* stage)
+{
+    if (map_change.stage != NULL) {
+        map_change.stage = stage;
+        teleport_log_change("map_change_stage");
+    }
+}
+
+static void teleport_log_end(const char* event)
+{
+    if (map_change.stage != NULL) {
+        teleport_log_change(event);
+        map_change.stage = NULL;
+    }
+}
+
 // 0x4D32D0
 bool teleport_init(GameInitInfo* init_info)
 {
@@ -82,6 +114,7 @@ bool teleport_init(GameInitInfo* init_info)
 // 0x4D3300
 void teleport_reset(void)
 {
+    teleport_log_end("map_change_cancelled");
     teleport_clear();
     teleport_pending = false;
 }
@@ -99,7 +132,8 @@ void teleport_ping(tig_timestamp_t timestamp)
 
     if (teleport_pending) {
         teleport_processing = true;
-        teleport_process(&current_teleport_data);
+        teleport_log_stage("prepare");
+        bool success = teleport_process(&current_teleport_data);
         teleport_processing = false;
 
         teleport_pending = false;
@@ -107,6 +141,11 @@ void teleport_ping(tig_timestamp_t timestamp)
         if ((current_teleport_data.flags & TELEPORT_IS_LOCAL_PC) != 0
             && (current_teleport_data.flags & TELEPORT_RENDER_LOCK) != 0) {
             gamelib_renderlock_release();
+        }
+        if (map_change.stage != NULL && success && map_current_map() != map_change.to) {
+            teleport_log_end("map_change_mismatch");
+        } else {
+            teleport_log_end(success ? "map_change_success" : "map_change_failure");
         }
     }
 }
@@ -122,7 +161,13 @@ bool teleport_do(TeleportData* teleport_data)
 
     if (player_is_local_pc_obj(teleport_data->obj)
         && teleport_data->map != -1 && teleport_data->map != map_current_map()) {
+        map_change.from = map_current_map();
+        map_change.to = teleport_data->map;
+        tig_timer_now(&map_change.started);
+        map_change.stage = "before_autosave";
+        teleport_log_change("map_change_begin");
         modern_autosave_before_map_change();
+        teleport_log_stage("queued");
     }
 
     current_teleport_data = *teleport_data;
@@ -225,7 +270,11 @@ bool teleport_process(TeleportData* teleport_data)
         object_list_destroy(&objects);
     }
 
-    schedule_teleport_obj_recursively(teleport_data->obj, teleport_data->loc);
+    teleport_log_stage("party");
+    if (!schedule_teleport_obj_recursively(teleport_data->obj, teleport_data->loc)) {
+        // Keep the existing transfer behavior, but record partial scheduling.
+        teleport_log_stage("party_schedule_failed");
+    }
 
     if (teleport_is_teleporting_pc) {
         object_flush();
@@ -238,6 +287,7 @@ bool teleport_process(TeleportData* teleport_data)
         timeevent_notify_pc_teleported(teleport_data->map);
     }
 
+    teleport_log_stage("transfer");
     if (!sub_4D39A0(teleport_data)) {
         return false;
     }
@@ -256,10 +306,12 @@ bool teleport_process(TeleportData* teleport_data)
         teleport_is_teleporting_pc = false;
 
         if (teleport_data->map != map) {
+            teleport_log_stage("open_map");
             if (!map_open_in_game(teleport_data->map, false, false)) {
                 return false;
             }
 
+            teleport_log_stage("arrival");
             location_origin_set(teleport_data->loc);
             sub_40D860();
         }
@@ -268,6 +320,7 @@ bool teleport_process(TeleportData* teleport_data)
             obj = obj_pool_perm_lookup(oid);
             if (obj != OBJ_HANDLE_NULL) {
                 if (player_get_local_pc_obj() == obj) {
+                    teleport_log_stage("precache");
                     map_precache_sectors(teleport_data->loc);
                 }
             }

@@ -31,9 +31,9 @@ character = function(menu, 'bool modern_mainmenu_character(')
 assert 'character->background_text = background_description_get_text(background);' in character
 assert 'background_description_get_name(' not in character
 assert 'sub_542DF0(background_description_get_name(background),' in menu
-assert re.search(r'background_shortened=text_in_button\([^;]+modern_background_name\(c.background_text\)', ui)
+assert re.search(r'background_shortened=character_choice\([^;]+modern_background_name\(c.background_text\)', ui)
 assert 'modern_background_description(&c,background_shortened,full_description,' in ui
-assert 'description_panel(detail,' in ui
+assert re.search(r'description_max=menu_text_well\([^;]+,detail,', ui)
 
 code = r'''
 #include <assert.h>
@@ -136,21 +136,27 @@ for declaration in ('static bool credit_spacing_codepoint(', 'static void native
 code += r'''
 static char drawn[8192];
 static float available_width;
-static void text_draw(int font,const char* text,float x,float y,SDL_Color color)
+/* The windows of the menu may shrink enlarged letters, never below 100 %. */
+static const bool drawing_menu_window=true;
+static int text_scale=100,button_scale=100;
+static void text_draw_scaled(int font,const char* text,float x,float y,SDL_Color color,float scale)
 {
     (void)x;(void)y;(void)color;
-    assert(text_measure(font,text) <= available_width + 1);
+    assert(scale==1 || scale*button_scale>=99.9f);
+    assert(text_measure(font,text)*scale <= available_width + 1);
     for(const char* p=text;*p;) assert(codepoint(&p)!='?');
     assert(SDL_strlcat(drawn,text,sizeof(drawn))<sizeof(drawn));
     assert(SDL_strlcat(drawn," ",sizeof(drawn))<sizeof(drawn));
 }
+static void text_draw(int font,const char* text,float x,float y,SDL_Color color)
+{text_draw_scaled(font,text,x,y,color,1);}
 '''
 code += '\n' + buttons
 code += r'''
 static void button(SDL_FRect rect,int action,const char* label,int icon,bool selected,bool available)
 {
     (void)label;(void)icon;(void)selected;
-    assert(action==532 && available && rect.w==264 && rect.h==72);
+    assert(action==532 && available && rect.w==220 && rect.h==60);
 }
 static SDL_Color menu_control_color(SDL_FRect rect,bool selected,bool available)
 {(void)rect;(void)selected;(void)available;return (SDL_Color){0};}
@@ -181,8 +187,8 @@ static void check_record(const char* title,const char* expected_name,const char*
     assert(!strcmp(modern_background_name(c.background_text),expected_name));
 
     drawn[0]=0;
-    available_width=240; /* 360 left column - 96 arrows - 24 text padding. */
-    bool clipped = text_in_button((SDL_FRect){0,0,264,72},532,
+    available_width=196; /* 320 left column - 100 arrows - 24 text padding. */
+    bool clipped = text_in_button((SDL_FRect){0,0,220,60},532,
         modern_background_name(c.background_text),true,true);
     if(clipped!=shortened) fprintf(stderr,"Unexpected clipping: %.1f (got %d, wanted %d) %s\n",fonts[0].size,clipped,shortened,title);
     assert(clipped==shortened);
@@ -248,7 +254,8 @@ int main(int argc,char** argv)
     const char* long_name="Зберігачка карт і листів зі старої ґуральні неподалік від західного мосту";
     for(int scale=75;scale<=150;scale+=25) {
         assert(make_font(&fonts[0],font,20*scale/100.f));
-        check_record(long_name,long_name,"\r\n",body,scale>=100);
+        text_scale=button_scale=scale;
+        check_record(long_name,long_name,"\r\n",body,true);
         check_record(split,split,"\n",body,false);
         check_record("Їжачок із Ґанку","Їжачок із Ґанку","\r\n",body,false);
         check_record("Tinkerer","Tinkerer","\n","Two ordinary lines.\nOnly the body appears here.",false);

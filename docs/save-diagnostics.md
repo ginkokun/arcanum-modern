@@ -110,6 +110,33 @@ unsuccessful optional open or a short read without either stream flag does
 not identify a cause. Ordinary absence of an optional file or field stays
 silent.
 
+## Map changes
+
+For a crash at a door or staircase, find the last `map_change_begin` in
+`save-events.log`. It precedes the autosave request. Each `map_change_stage`
+records the source and destination map numbers, the step reached and elapsed
+milliseconds since the request. The separate `phase` field still refers to
+saving or loading. Same-map moves and independent NPC transfers stay silent.
+
+The sequence ends with `map_change_success`, `map_change_failure`,
+`map_change_cancelled` on reset or `map_change_mismatch` if the transfer
+reported success but the active map differs from the destination. Success
+covers the transfer up to the end of the teleport callback. A later frame
+can still fail. An unfinished sequence only identifies the last recorded step.
+
+`map_read_failure` can occur during a transition or while loading a save.
+`mobile.md:missing_object` means a saved change references an object the
+engine could not find. Check the active module and patch archives against
+the installation where the save was created. If the mobile cache lacks
+an inventory item but a mounted map provides its exact MOB, the engine
+records `map_read_recovery` with `mobile.md:mounted_inventory` and applies
+the saved changes. A rejected change records `mobile.md:difference`.
+For `mobile.mdy`, `open` means an existing file could
+not be opened, `io` indicates a stream error, `truncated` indicates EOF
+inside an object and `record` indicates another record read failure.
+If the source map has closed and the destination cannot load, the game
+returns to the main menu. Load a known good save to resume.
+
 ## Crash reports are separate
 
 On Windows, `ArcanumModern/game-process.log` records the engine executable's

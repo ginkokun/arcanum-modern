@@ -35,4 +35,4 @@ La traducción original es de Clan DLAN y la adaptación V3 de L@Zar0. Los colab
 
 En **Opciones → Gráficos** puedes ajustar **Tamaño del texto** y **Texto de botones** por separado entre el 75 y el 150 %. Los mapas HD son opcionales y ocupan unos 8 GB. Puedes jugar con los mapas originales y generar los detallados más tarde.
 
-En **Opciones → Partida**, elige **Nivel máximo** (50, 100 o sin límite) y **Ganancia de EXP** (25, 50, 75 o 100 %). Las campañas nuevas empiezan con un límite de 50 y el 100 % de experiencia. Las partidas antiguas mantienen la progresión sin límite al 100 % hasta que la cambies.
+En **Opciones → Partida**, elige el **Nivel máximo** (50, 100 o sin límite) y ajusta la **Ganancia de EXP** del 25 al 200 % en pasos de 25 puntos porcentuales. Las campañas nuevas empiezan con un límite de 50 y el 100 % de experiencia. Las partidas antiguas mantienen la progresión sin límite al 100 % hasta que la cambies.
