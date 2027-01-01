@@ -10,7 +10,7 @@ stays on the screen, its words stay on their plates and off one another, a hint 
 cover what stands beside the part it explains, and the note of a lesson covers no more than
 it did. No piece is drawn out of its shape.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 import os
 from pathlib import Path
 import re
@@ -197,6 +197,35 @@ def read(output):
     return found, asked
 
 
+def draw(probe, language, screens, *without):
+    environment = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0', 'ARCANUM_UI_LANGUAGE': 'long' if language == 'long' else 'off',
+                   'PROBE_WITHOUT': ' '.join(f'modern-ui/{name}' for name in without)}
+    environment.pop('PROBE_FRENCH', None)
+    if language == 'French':
+        environment['PROBE_FRENCH'] = '1'
+    made = subprocess.run([str(probe), *screens], cwd=probe.parent, env=environment, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    if made.returncode:
+        raise SystemExit(f'{language}, without {without or "nothing"}: the probe stopped with {made.returncode}\n{made.stdout[-600:]}\n{made.stderr[-6000:]}')
+    return made.stdout
+
+
+def run(probe, language, screens):
+    """Draws both looks and compares them. It has a process of its own: the comparison takes as long as the drawing."""
+    former, painted = draw(probe, language, screens, HERO), draw(probe, language, screens)
+    said = []
+    # The sheet needs the pieces of the other windows as well.
+    if draw(probe, language, screens[:1], FITTINGS) not in former:
+        said.append(f'{language}: without {FITTINGS} the sheet is not the former one')
+    (before, asked), (after, asked_too) = read(former), read(painted)
+    said += [f'{language}: {text}' for text in {**asked, **asked_too}]
+    assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
+    for old, new in zip(before, after):
+        faults = ['has pieces of the new look without them'] if any(kind != 'P' for _, kind in old.faces) else []
+        faults += [*lost(old, new), *strayed(old, new), *misplaced(new)]
+        said += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
+    return len(after), said
+
+
 def main():
     sdl = Path(sys.argv[1]).resolve()
     assert (sdl / 'SDL3/SDL.h').is_file(), f'{sdl} has no SDL headers'
@@ -209,35 +238,9 @@ def main():
                 (temp / 'modern-ui' / path.name).symlink_to(path)
         menu.long_language(temp / 'modern-ui/language-packs/long')
 
-        def draw(language, screens, *without):
-            environment = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0', 'ARCANUM_UI_LANGUAGE': 'long' if language == 'long' else 'off',
-                           'PROBE_WITHOUT': ' '.join(f'modern-ui/{name}' for name in without)}
-            environment.pop('PROBE_FRENCH', None)
-            if language == 'French':
-                environment['PROBE_FRENCH'] = '1'
-            made = subprocess.run([str(probe), *screens], cwd=temp, env=environment, capture_output=True, text=True, encoding='utf-8', errors='replace')
-            if made.returncode:
-                raise SystemExit(f'{language}, without {without or "nothing"}: the probe stopped with {made.returncode}\n{made.stdout[-600:]}\n{made.stderr[-6000:]}')
-            return made.stdout
-
-        def run(language, screens):
-            former, painted = draw(language, screens, HERO), draw(language, screens)
-            said = []
-            # The sheet needs the pieces of the other windows as well.
-            if draw(language, screens[:1], FITTINGS) not in former:
-                said.append(f'{language}: without {FITTINGS} the sheet is not the former one')
-            (before, asked), (after, asked_too) = read(former), read(painted)
-            said += [f'{language}: {text}' for text in {**asked, **asked_too}]
-            assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
-            for old, new in zip(before, after):
-                faults = ['has pieces of the new look without them'] if any(kind != 'P' for _, kind in old.faces) else []
-                faults += [*lost(old, new), *strayed(old, new), *misplaced(new)]
-                said += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
-            return len(after), said
-
-        jobs = [(language, SCREENS[i::4]) for language in ('English', 'French', 'long') for i in range(4)]
-        with ThreadPoolExecutor(os.cpu_count()) as pool:
-            results = list(pool.map(lambda job: run(*job), jobs))
+        jobs = [(probe, language, SCREENS[i::4]) for language in ('English', 'French', 'long') for i in range(4)]
+        with ProcessPoolExecutor(os.cpu_count()) as pool:
+            results = list(pool.map(run, *zip(*jobs)))
     count = sum(found for found, _ in results)
     said = [text for _, texts in results for text in texts]
     kinds = {}

@@ -277,7 +277,7 @@ modern_sheet_window.inc draws the sheet of the hero, of a companion and of a her
 - A long name over the wheels darkens them. A word that had to shrink is told whole under the pointer, on its own place. The hint of a control covers neither it nor its neighbours.
 - Blessings are green, curses red, requirements that are not met red, and keys that cannot be pressed dark, as before.
 - The controller's signs stand over the window in the game and under it while a hero is made. The direction pad goes by the places of the former sheet, in sheet_former_place, so every press leads where it led before.
-- With the note of a lesson the window goes up for the mouse. For a controller the button that closes it goes to the top of the field, clear of the note.
+- With the note of a lesson the window goes up for the mouse. For a controller the button that closes it goes to the top of the field, clear of the note. A message then lies in the field, over the note, and for that moment takes the place of the words.
 
 Without game-hero.png the sheet has its former look. tests/sheet_window compares both.
 
