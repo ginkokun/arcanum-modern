@@ -992,13 +992,16 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
 static void game_inventory_cards(InventoryPlaces* p, bool two)
 {
     SDL_FRect r = p->inspector;
-    /* A merchant's panel is higher: most of that goes to what is worn. */
-    float more = r.h > 690 ? 1.5f : 0;
-    p->first = (SDL_FRect) { r.x + 16.3f, r.y + 16.3f, r.w - 32.6f, two ? (r.h - 137.4f) / 2 - more : r.h - 90.3f };
+    /* A merchant's panel is higher: most of that goes to what is worn. Large letters need
+     * all of it for the lines of both cards and for the two lines of the caption. */
+    bool large = text_scale > 100;
+    float more = r.h > 690 && !large ? 1.5f : 0;
+    p->first = (SDL_FRect) { r.x + 16.3f, r.y + 16.3f, r.w - 32.6f, two ? (r.h - (large ? 135.8f : 137.4f)) / 2 - more : r.h - 90.3f };
     float wide = fmaxf(p->first.w + 9.4f, p->compare.w);
     p->compare = (SDL_FRect) { p->first.x + (p->first.w - wide) / 2, p->first.y + p->first.h + 15, wide, 42 };
-    p->caption = (SDL_FRect) { p->first.x, p->compare.y + 42, p->first.w, 44 };
-    p->second = (SDL_FRect) { p->first.x, r.y + r.h - 17.9f - p->first.h - 2 * more, p->first.w, p->first.h + 1.6f + 2 * more };
+    p->caption = (SDL_FRect) { p->first.x, p->compare.y + 42, p->first.w, large ? 46.2f : 44 };
+    float second = p->first.h + (large ? 0 : 1.6f + 2 * more);
+    p->second = (SDL_FRect) { p->first.x, r.y + r.h - 16.3f - second, p->first.w, second };
 }
 
 static void game_control(SDL_FRect rect, int action, bool available)

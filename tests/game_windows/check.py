@@ -27,6 +27,8 @@ BOARD, SHEET, SLIP = 'game-board.png', 'game-pieces.png', 'game-slip.png'
 SCREENS = (*menu.SCREENS, '1280x800:150:150', '1280x1024:125:125')
 # The arrows of a card. A card that shows more needs none.
 CARD_ARROWS = ('770', '771', '776', '777')
+# The field for a part of a name.
+SEARCH = 'control 2400'
 # The controller is in use in these and in all that end in -pad.
 PADS = ('inventory-crowd', 'inventory-size', 'repair')
 # A hint, a menu or a question lies over the window in these.
@@ -177,7 +179,11 @@ def misplaced(before, window):
                 yield f'has frames that touch: {kind} {face} and {second} {other}'
     for rect, text in texts:
         around = [(face[2] * face[3], face) for face, kind in frames if kind in 'TP' and menu.overlap(rect, face) > min(rect[2:]) / 2]
-        if around and (min(around)[1], 'T') in frames and menu.outside(rect, min(around)[1]) > -7:
+        if not around:
+            continue
+        # Large letters fill the one line of the search, as they did before.
+        room = 4 if SEARCH in places and menu.near(places[SEARCH], min(around)[1], 2) else 7
+        if (min(around)[1], 'T') in frames and menu.outside(rect, min(around)[1]) > -room:
             yield f'"{text}" is {-menu.outside(rect, min(around)[1]):.1f} from the edge of its frame'
     # A card with arrows shows at least three lines.
     controls = {action: rect for rect, _, action in window.controls}
