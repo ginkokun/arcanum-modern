@@ -534,11 +534,11 @@ static void draw_aptitude_faces(int64_t vitals, bool combat)
     aptitude_lights(LOOK_FACE, left, world_seconds(), combat ? 3 : -1);
 }
 
-/* The board of the maintained spells in a fight. It is a slip like the hints, and they keep their brass,
- * so its wood and metal lie on a picture of their own over what hud_slip has just drawn. */
+/* The board of the maintained spells in a fight, over what hud_slip has just drawn. Slips that are worn
+ * (modern_aptitude_windows.inc) have the same wood and metal already, and it must not be laid twice. */
 static void draw_aptitude_slip(SDL_FRect r)
 {
-    if (!aptitude_live) return;
+    if (!aptitude_live || look_worn) return;
     SDL_FRect board = aptitude_find(LOOK_BOARD), end = aptitude_find(LOOK_BOARD_END);
     float tone = (abs(aptitude) - APTITUDE_CALM) / (100.0f - APTITUDE_CALM), right = r.x + r.w, edge = end.w / SLIP_SCALE;
     board.w = (r.w - edge / 2) * SLIP_SCALE; /* the wood goes on under the edge, which fades into it */
