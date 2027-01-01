@@ -505,12 +505,16 @@ static void signs_check(void)
     gauge_check(find(PANEL_THREAD, all), level_progress_towards_next_level(HERO) / 1000.f, 1, bottom_bar_rect(0, 0, 980, 1).w, bottom_bar_rect(0, 0, 1, 15).h);
     gauge_check(find(PANEL_COINS, all), 1, 1, bottom_bar_rect(0, 0, 76, 1).w, bottom_bar_rect(0, 0, 1, 44).h);
     assert(!find(PANEL_COUNT + 250, all) == !has(AMMO));
-    if (has(FIGHT)) {
+    if (has(LOOK)) { /* a frame and two gauges stand where the fighter whose turn it is would be */
+        assert(laid_times(PANEL_EYE) == 1 && laid_times(PANEL_TROUGH) == 2 && !laid_times(PANEL_POINTS_NONE));
+        assert(laid_times(has(POISON) ? PANEL_TUBE_POISON : PANEL_TUBE_HEALTH) == 1 && laid_times(PANEL_TUBE_FATIGUE) == 1);
+    }
+    if (has(FIGHT) && !has(LOOK)) {
         /* One cell for every point of action: 16 in all, 9 left, of which the order under the pointer would take 8. */
         assert(laid_times(PANEL_POINTS_LEFT) == (has(QUOTE) ? 1 : 9));
         assert(laid_times(PANEL_POINTS_SPENT) == 9 - laid_times(PANEL_POINTS_LEFT) && laid_times(PANEL_POINTS_NONE) == 7);
         assert(!laid_times(PANEL_KEY_LIGHT) == has(WAIT));
-    } else assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
+    } else if (!has(FIGHT)) assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
     for (int i = 0; i < button_count; i++) {
         SDL_FRect r = buttons[i].rect;
         int action = buttons[i].action;

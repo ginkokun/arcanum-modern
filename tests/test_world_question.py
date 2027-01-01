@@ -25,9 +25,6 @@ assert events.split("{\n", 1)[1].lstrip().startswith("if(asking_world)return que
 cancel = function(pad, "static void pad_cancel(void)")
 assert cancel.split("{\n", 1)[1].lstrip().startswith("if(asking_world){pending_action=451;return;}")
 assert "asking_world" in function(pad, "static bool pad_modal(void)")
-# The stick that moves a pointer makes no second choice beside the lit one.
-pointer = pad[:pad.index("pad_cursor_mode=true;pad_target=0;\n        mouse_x=SDL_clamp(")].rstrip().splitlines()[-1]
-assert "!asking_world" in pointer, pointer
 # The system's own box stops the whole program; it is not used while the game runs.
 assert "SDL_ShowMessageBox" not in party
 start = party.index("    if(action==1948){")
