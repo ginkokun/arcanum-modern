@@ -15,6 +15,11 @@ actions = source[a:b]
 a = sheet.index('typedef struct SheetDetail {')
 b = sheet.index('\nstatic void sheet_value(', a)
 select = sheet[a:b]
+def sheet_function(signature):
+    start = sheet.index('static ' + signature + '(')
+    return sheet[start:sheet.index('\n}', start) + 2] + '\n'
+
+derived = sheet_function('SDL_FRect sheet_rect') + sheet_function('void sheet_derived')
 a = sheet.index('static void sheet_stat_control(')
 stat_control = sheet[a:sheet.index('\n}', a)]
 # The controller draws its own focus frame. The stat row never needs an underline.
@@ -29,6 +34,8 @@ typedef uint64_t Uint64;
 #include <stdio.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 static struct {bool active;} gamepad;
+static bool pad_cursor_mode;
+static bool pad_focus_shown(void){return gamepad.active && !pad_cursor_mode;}
 static float mouse_x,mouse_y;
 static bool inside(SDL_FRect r,float x,float y){return x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h;}
 static int sheet_category=1,sheet_page,sheet_selected,description_scroll,sheet_scheme_page;
@@ -43,6 +50,15 @@ static void modern_charedit_adjust(int category,int index,int direction) {
     changed_category=category;changed_index=index;changed_direction=direction;
 }
 ''' + select + r'''
+enum { STAT_CARRY_WEIGHT, STAT_DAMAGE_BONUS, STAT_AC_ADJUSTMENT, STAT_SPEED,
+    STAT_HEAL_RATE, STAT_POISON_RECOVERY, STAT_REACTION_MODIFIER, STAT_MAX_FOLLOWERS };
+enum { RESISTANCE_TYPE_NORMAL, RESISTANCE_TYPE_MAGIC, RESISTANCE_TYPE_FIRE,
+    RESISTANCE_TYPE_POISON, RESISTANCE_TYPE_ELECTRICAL };
+#define sheet_readout(font,label,rect,center,color) ((void)(rect))
+#define sheet_value(label,value,rect) ((void)(value))
+#define stat_level_get(obj,stat) ((void)(obj),(stat))
+#define object_get_resistance(obj,resist,adjusted) ((void)(obj),(resist))
+''' + derived + r'''
 static void sheet_adjust_selected(int category,int index,int direction) {
     sheet_select_detail(category,index);
     modern_charedit_adjust(category,index,direction);
@@ -85,8 +101,41 @@ static void check_hover(void) {
     assert(sheet_footer_detail().index==1);
     action(651);assert(sheet_footer_detail().category==1);
 }
+static void check_derived_help(void) {
+    const SDL_FRect board={31,55,1200,600};
+    action(653);action(675);action(680);
+    for(int id=117;id<=131;id++) {
+        int i=id-118;
+        int x=id==117?42:id>=126?320:i<4?42:168;
+        int y=id==117 || id==126?288:id>=127?309+(id-127)*16:314+(i%4)*19;
+        int width=id==117?259:id>=126?131:i<4?115:135;
+        mouse_y=board.y+y*1.5f;
+        for(int edge=0;edge<2;edge++) {
+            mouse_x=board.x+(x+(edge?width-2:2))*1.5f;
+            sheet_derived(1,board);
+            SheetDetail d=sheet_footer_detail();
+            assert(d.category==SHEET_DERIVED_HELP && d.index==id && d.degree==-1);
+            assert(description_scroll==(edge?2:0));
+            description_scroll=2;
+        }
+    }
+    mouse_y=board.y+board.h+20;
+    sheet_derived(1,board);
+    assert(sheet_footer_detail().index==131 && description_scroll==2);
+    gamepad.active=true;
+    pad_cursor_mode=true;
+    mouse_x=board.x+200*1.5f;mouse_y=board.y+314*1.5f;
+    sheet_derived(1,board);
+    assert(sheet_footer_detail().index==122);
+    pad_cursor_mode=false;
+    sheet_derived(1,board);
+    SheetDetail d=sheet_footer_detail();
+    assert(d.category==3 && d.index==15 && d.degree==4 && !description_scroll);
+    gamepad.active=false;
+}
 int main(void) {
     check_hover();
+    check_derived_help();
     /* Attribute controls remain attributes even with the magic tab selected. */
     action(653); action(675); /* Last of sixteen colleges. */
     assert(sheet_selected==15 && sheet_detail_category==3);
