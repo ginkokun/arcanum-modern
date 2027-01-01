@@ -39,7 +39,7 @@ static const char* const default_labels[LABEL_COUNT][3] = {
     {"Feedbacks", "Feedbacks", "Opiniones"},
     {"Remove", "Retirer", "Quitar"},
     {"Refresh", "Actualiser", "Actualizar lista"},
-    {"Older releases on GitHub", "Versions plus anciennes sur GitHub", "Versiones anteriores en GitHub"},
+    {"Older releases on GitHub", "Anciennes versions sur GitHub", "Versiones anteriores en GitHub"},
     {"Send", "Envoyer", "Enviar"},
     {"Privacy", "Confidentialité", "Privacidad"},
     {"You like it? Star it on GitHub!", "Ça vous plaît ? Une étoile sur GitHub !", "¿Te gusta? ¡Dale una estrella en GitHub!"},
