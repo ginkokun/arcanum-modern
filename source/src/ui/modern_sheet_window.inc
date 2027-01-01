@@ -558,7 +558,7 @@ static void sheet_words(const char* text, SDL_FRect r, bool heading, float room,
     description_scroll = SDL_min(description_scroll, description_max);
     /* The name of the thing stands out from what is said of it. */
     for (int i = 0; i < seen; i++)
-        menu_paragraph(text, (SDL_FRect) { r.x + 12, r.y + top + i * pitch, wide, line }, description_scroll + i, heading && description_scroll + i == 0 ? GAME_NAME : GOLD);
+        menu_paragraph(text, (SDL_FRect) { r.x + 12, r.y + top + i * pitch, wide, line }, i, heading && description_scroll + i == 0 ? GAME_NAME : GOLD);
     menu_button(up, 540, "^", description_scroll > 0);
     menu_button(down, 541, "v", description_scroll < description_max);
 }
@@ -650,7 +650,7 @@ static void draw_sheet_window(int64_t obj, bool playing)
         button_label(1, scheme ? game_text(scheme) : "", (SDL_FRect) { field.x + 12 + aside, field.y + (one ? 8 : close ? 45 : 60), field.w - 24 - aside, one ? room - 9 : close ? 32 : 52 }, false, GAME_TEXT);
     } else {
         char detail[8192];
-        if (derived) SDL_strlcpy(detail, game_text(modern_charedit_text(shown.index == 117 ? 117 : shown.index - 1)), sizeof(detail));
+        if (derived) SDL_strlcpy(detail, game_text(modern_charedit_text(shown.index)), sizeof(detail));
         else sheet_detail_text(obj, shown, detail, sizeof(detail));
         sheet_words(detail, field, shown.category != 0 && !derived, room, under > 12);
     }
