@@ -478,7 +478,7 @@ int obj_field_int32_get(int64_t object, int field)
     if (field == FIELD_QUANTITY) return it->count;
     if (field == OBJ_F_ARMOR_FLAGS) return OARF_SIZE_SMALL;
     if (field == OBJ_F_ITEM_INV_AID || field == OBJ_F_WEAPON_PAPER_DOLL_AID || field == OBJ_F_ARMOR_PAPER_DOLL_AID)
-        return object == 20 && has(MERCHANT) ? art_painted() : art_made(ITEM_ART + it->w * 10 + it->h, 32 * it->w, 32 * it->h);
+        return object == THINGS + 20 && has(MERCHANT) ? art_painted() : art_made(ITEM_ART + it->w * 10 + it->h, 32 * it->w, 32 * it->h);
     if (field == OBJ_F_CURRENT_AID) return art_made(ITEM_ART, 40, 90);
     return 0;
 }
