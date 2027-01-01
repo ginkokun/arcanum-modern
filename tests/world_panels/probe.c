@@ -769,7 +769,7 @@ static void question_check(void)
     question.act = tr("Renvoyer", "Dismiss");
     asking_world = true;
     for (int i = 0; i < 2 * 4; i++) {
-        char text[200];
+        static char text[200]; /* the question is asked again below */
         SDL_strlcpy(text, words(5, 30 + i / 2 * 50), sizeof(text));
         question.text = text;
         question.focus = i % 4 ? 451 : 450;
