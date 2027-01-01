@@ -53,6 +53,8 @@ static bool over_world;
 static int native_panel(void) { return panel; }
 static bool game_window_over_world(void) { return over_world; }
 static bool work_window_shown(void) { return panel>=5 && panel<=9; }
+static bool book_painted;
+static bool journal_painted(void) { return book_painted; }
 static void logbook_ui_close(void) { journal=false; }
 static void modern_intgame_hud_hide(bool hide) { classic_hidden=hide; }
 static void activate(int action) { (void)action; }
@@ -107,6 +109,10 @@ int main(void) {
         /* Nor behind the spells and the skills, sleep, the schematics, the points of fate, and what one reads. */
         for(panel=5;panel<=9;panel++){overlays=0;draw_gameplay_hud();assert(!overlays);}
         panel=0;
+        /* Nor behind the log book on its case. In its former look the overlays stay. */
+        journal=true;overlays=0;draw_gameplay_hud();assert(overlays);
+        book_painted=true;overlays=0;draw_gameplay_hud();assert(!overlays);
+        journal=book_painted=false;
     }
     tactical=false;
     /* New game, then the scripted conversation several frames later. */

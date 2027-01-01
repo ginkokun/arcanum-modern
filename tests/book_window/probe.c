@@ -1,0 +1,322 @@
+/* Draws the log book with the game's own code and writes down where everything goes, in the lines
+ * of tests/work_windows, whose world is used here. Nothing else is open. check.py builds and reads it.
+ */
+#include <SDL3/SDL.h>
+static void probe_leaf(SDL_FRect rect);
+#define PROBE_BOOK
+#include "../work_windows/probe.c"
+
+enum { RUMOURS, QUESTS, ILLS = 3, NOTHING = 6, COMPANIONS };
+typedef enum { STARRED = 1 << 12, TYPING = 1 << 13, FOUND = 1 << 14, NONE = 1 << 15, LAST = 1 << 16, LONG = 1 << 17 } BookTraits;
+
+/* count: the entries of the chapter. on: the control under the pointer or in the controller's focus. */
+static const struct {
+    const char* name;
+    int chapter, count, traits, on;
+} books[] = {
+    { "log-rumours", RUMOURS, 14, 0, 205 },
+    { "log-rumours-pad", RUMOURS, 40, PAD, 102 },
+    { "log-quests", QUESTS, 24, 0, 211 },
+    { "log-quests-pad", QUESTS, 24, PAD | LAST, 204 },
+    { "log-quests-starred", QUESTS, 24, STARRED, 2300 },
+    { "log-quests-typing", QUESTS, 24, TYPING, 201 },
+    { "log-quests-found", QUESTS, 24, FOUND | TYPING | PAD, 201 },
+    { "log-quests-none", QUESTS, 24, NONE | PAD, 200 },
+    { "log-quests-long", QUESTS, 3, LONG, 203 },
+    { "log-ills", ILLS, 9, 0, 103 },
+    { "log-nothing", NOTHING, 0, PAD, 106 },
+    { "log-companions", COMPANIONS, 7, 0, 107 },
+    { "log-companions-pad", COMPANIONS, 2, PAD, 202 },
+    { "log-quests-lesson", QUESTS, 24, LESSON, 101 },
+    { "log-quests-lesson-pad", QUESTS, 24, LESSON | PAD, 213 },
+    { "log-companions-lesson", COMPANIONS, 7, LESSON, 200 },
+};
+
+static int shown_book, chapter_asked, leaves;
+
+static bool book_has(int trait) { return books[shown_book].traits & trait; }
+static void probe_leaf(SDL_FRect rect)
+{
+    const JournalPlaces p = journal_places();
+    assert(rect.x >= p.book.x && rect.x + rect.w <= p.book.x + p.book.w);
+    leaves++;
+}
+
+/* ---- What the log book asks the engine -------------------------------------- */
+
+int modern_logbook_select(int tab)
+{
+    chapter_asked = tab;
+    return tab == books[shown_book].chapter ? books[shown_book].count : 0;
+}
+
+int modern_logbook_id(int index) { return 300 + index; }
+int quest_state_get(int64_t pc, int quest)
+{
+    static const int states[] = { QUEST_STATE_ACCEPTED, QUEST_STATE_MENTIONED, QUEST_STATE_COMPLETED, QUEST_STATE_ACCEPTED, QUEST_STATE_BOTCHED, QUEST_STATE_ACHIEVED };
+    (void)pc;
+    return states[(quest - 300) % SDL_arraysize(states)];
+}
+
+/* A day, a time and a state with the gaps of the game, about as long as in the published languages, and
+ * what happened then, in one to several lines. */
+int modern_logbook_entry(int index, char* text, size_t size)
+{
+    static const int styles[] = { 1, 0, 2, 1, 3, 4 };
+    snprintf(text, size, "%s  10:45pm    %s", words(1000 + index, 11 + index % 5), chapter_asked == QUESTS ? words(1020 + index, 8 + index % 4) : "");
+    SDL_strlcat(text, "\n", size);
+    for (int i = 0; i < (book_has(LONG) ? 40 : 1); i++) {
+        if (i) SDL_strlcat(text, " ", size);
+        SDL_strlcat(text, sentence(1100 + 7 * index + i, 30 + index * 53 % 160), size);
+    }
+    SDL_strlcat(text, "\n\n", size);
+    return chapter_asked == QUESTS ? styles[index % SDL_arraysize(styles)] : chapter_asked == ILLS ? 3 : 0;
+}
+
+/* The longest names of the published languages. */
+const char* modern_logbook_tab_label(int tab) { return words(1300 + tab, tab % 2 ? 21 : 14); }
+const char* modern_logbook_state_label(int state) { return words(1320 + state, 11); }
+
+void modern_companions_refresh(void) { }
+int modern_companions_count(void) { return books[shown_book].chapter == COMPANIONS ? books[shown_book].count : 0; }
+const CompanionEntry* modern_companions_get(int index)
+{
+    static CompanionEntry entry;
+    entry = (CompanionEntry) { .description = index, .map = index + 1, .state = COMPANION_PRESENT + index % 6, .recovered = index % 2, .location = 7 };
+    return &entry;
+}
+
+bool modern_companions_coordinates(int map, int64_t location, int* west, int* south)
+{
+    (void)location;
+    *west = 1200 + map;
+    *south = 900 + map;
+    return map % 3 != 0;
+}
+
+bool map_get_area(int map, int* area)
+{
+    *area = map;
+    return true;
+}
+
+char* area_get_name(int area) { return words(1360 + area, 10 + area * 3 % 9); }
+
+/* ---- The log book ----------------------------------------------------------- */
+
+static void book_draw(void)
+{
+    printf("R\n");
+    button_count = 0;
+    button_overflow_hint[0] = '\0';
+    update_geometry();
+    drawing_game_window = false;
+    drawing_play_panel = true;
+    draw_journal();
+    draw_binding_bar();
+    drawing_play_panel = false;
+    pad_draw();
+}
+
+/* Every entry that begins on these pages has its marks, beside the first line, which ends before them. */
+static void marks_check(void)
+{
+    const int first = spread * 2 * lines_per_page;
+    int entries = 0;
+    for (int i = first; i < first + 2 * lines_per_page && i < (int)line_count; i++) entries += lines[i].entry_start && lines[i].entry >= 0;
+    assert(journal_target_count == entries);
+    if (!journal_painted()) return;
+    const JournalPlaces p = journal_places();
+    assert(lines_per_page * text_line_height() <= p.text[0].h + .01f);
+    for (int i = 0; i < (int)line_count; i++) {
+        const float wide = text_measure(lines[i].heading ? 0 : 1, lines[i].text);
+        assert(wide <= p.text[0].w - (lines[i].entry_start ? journal_marks_room : 0) + .01f);
+    }
+    /* No heading takes more rows than it did, and the marks stay on their page. */
+    const float former = (fminf(1270, canvas_w - 56) - 355) / 2 - 70;
+    for (int i = 0; chapter < 4 && i < (int)line_count; i++) {
+        if (!lines[i].entry_start || lines[i].entry < 0) continue;
+        for (int k = 0; k < books[shown_book].count; k++) {
+            char text[8192];
+            if (modern_logbook_id(k) != lines[i].entry) continue;
+            modern_logbook_entry(k, text, sizeof(text));
+            *strchr(text, '\n') = '\0';
+            if (text_measure(0, text) <= former) assert(i + 1 >= (int)line_count || !lines[i + 1].heading);
+        }
+    }
+    assert(p.text[0].x + p.marks + (chapter == 1 ? 56 : 27) < p.book.x + p.book.w / 2 - 1);
+    assert(p.text[1].x + p.marks + (chapter == 1 ? 56 : 27) < p.book.x + p.book.w - 20);
+    assert(chapter < 4 || p.marks >= former);
+    for (int side = 0; side < 2; side++) assert(p.text[side].x > p.book.x + 21 && p.text[side].x + p.text[side].w < p.book.x + p.book.w - 21);
+    /* The ribbon lies between the two columns. */
+    assert(p.text[0].x + p.text[0].w < p.book.x + p.book.w / 2 - 1 && p.text[1].x > p.book.x + p.book.w / 2 + 27);
+}
+
+/* All that the chapter says, as rebuild_book() gets it. */
+static const char* all_entries(void)
+{
+    static char all[65536];
+    char text[32768], needle[256], folded[65536];
+    all[0] = '\0';
+    fold_search(search, needle, sizeof(needle));
+    for (int i = 0; i < books[shown_book].count; i++) {
+        if (books[shown_book].chapter == COMPANIONS) companion_journal_entry(i, text, sizeof(text));
+        else modern_logbook_entry(i, text, sizeof(text));
+        fold_search(text, folded, sizeof(folded));
+        if (journal_favorites && journal_mark_index(chapter, modern_logbook_id(i)) < 0) continue;
+        if (*needle && !strstr(folded, needle)) continue;
+        assert(SDL_strlcat(all, text, sizeof(all)) < sizeof(all));
+    }
+    return all;
+}
+
+static void book_read(void)
+{
+    int turns = 0;
+    printf("Y\n");
+    for (spread = 0;; turns++) {
+        book_draw();
+        marks_check();
+        if (spread + 1 >= spread_count) break;
+        spread++;
+        assert(turns < 200);
+    }
+    printf("Q\t%d\t", turns);
+    probe_words(all_entries());
+    if (!book_has(LAST)) spread = 0;
+}
+
+static void book_show(void)
+{
+    static int controller;
+    SDL_FRect place = { 0 };
+    reset();
+    memset(&gamepad, 0, sizeof(gamepad));
+    scene = selector = 0;
+    pad_cursor_mode = false;
+    pad_focus_count = 0;
+    pad_focus_index = -1;
+    pad_draw_context = 0;
+    message_text[0] = search[0] = '\0';
+    objid_id_to_str(notebook_identity, obj_get_id(HERO)); /* no file of notes is read */
+    journal = dirty = true;
+    chapter = books[shown_book].chapter;
+    spread = quest_filter = 0;
+    searching = book_has(TYPING);
+    if (book_has(FOUND)) strcpy(search, "dolor");
+    if (book_has(NONE)) strcpy(search, "zzz");
+    tracked_quest = 303;
+    for (journal_mark_count = 0; journal_mark_count < 9; journal_mark_count++) journal_marks[journal_mark_count] = (JournalMark) { chapter, 300 + 2 * journal_mark_count };
+    journal_favorites = book_has(STARRED);
+    if (book_has(PAD)) {
+        gamepad.active = gamepad.enabled = true;
+        gamepad.device = (SDL_Gamepad*)&controller;
+    }
+    tutorial_note_height = book_has(LESSON) ? 3 * text_line_height() + 16 : 0;
+    book_read();
+    book_draw();
+    for (int i = 0; i < button_count; i++)
+        if (buttons[i].action == books[shown_book].on) place = buttons[i].rect;
+    assert(place.w > 0);
+    mouse_x = place.x + place.w / 2;
+    mouse_y = place.y + place.h / 2;
+    for (int i = 0; i < pad_focus_count; i++)
+        if (pad_focus_nodes[i].action == books[shown_book].on) pad_focus_index = i;
+    book_draw();
+    for (int i = 0; i < button_count; i++) probe_control(buttons[i].rect, buttons[i].enabled, "", buttons[i].action);
+    /* The controller's tips have the free wood, at any size of the letters and over a lesson too. */
+    if (journal_painted() && book_has(PAD)) assert(!work_tips_above && work_tips.w > 0);
+    steps_write();
+    tutorial_note_height = 0;
+}
+
+static bool leaf_after(int ticks)
+{
+    journal_leaf_from = SDL_GetTicks() - ticks;
+    leaves = 0;
+    book_draw();
+    return leaves > 0;
+}
+
+/* A leaf turns only after one press, for a quarter of a second, and never holds up the pages. */
+static void leaf_check(void)
+{
+    shown_book = 1;
+    spread = 0;
+    dirty = true;
+    chapter = books[shown_book].chapter;
+    search[0] = '\0';
+    journal_favorites = false;
+    journal_leaf_way = 0;
+    book_draw();
+    assert(spread_count > 2 && !leaf_after(100));
+    for (int way = 1; way >= -1; way -= 2) {
+        journal_leaf_from = 0;
+        spread += way;
+        book_draw();
+        assert(journal_leaf_way == way);
+        assert(leaf_after(0) && leaf_after(JOURNAL_LEAF_TIME / 2 + 9) && !leaf_after(JOURNAL_LEAF_TIME));
+        /* The next press comes soon after: the pages change, without a leaf. */
+        journal_leaf_from = SDL_GetTicks() - JOURNAL_LEAF_TIME;
+        spread += way;
+        book_draw();
+        assert(!leaf_after(50));
+        spread = 2;
+        book_draw();
+    }
+    /* Nor has a jump, another chapter, or a window that was closed in the meantime one. */
+    journal_leaf_from = 0;
+    spread = 0;
+    book_draw();
+    assert(!leaf_after(50));
+    journal_leaf_from = 0;
+    spread = 1;
+    journal_seen = SDL_GetTicks() - 300;
+    book_draw();
+    assert(!leaf_after(50));
+}
+
+/* Larger letters, a smaller screen and a lesson never leave the chapter without room for its rows. */
+static void rows_check(void)
+{
+    journal = true;
+    for (int lesson = 0; lesson <= 3; lesson++) {
+        tutorial_note_height = lesson ? fmaxf(60, lesson * text_line_height() + 16) : 0;
+        update_geometry();
+        const JournalPlaces p = journal_places();
+        assert(p.box.y >= 6 && p.box.x >= 8 && p.box.y + p.box.h <= canvas_h - 6);
+        if (lesson) assert(p.box.y + p.box.h < canvas_h - 5 - tutorial_note_height);
+        assert(lines_per_page >= 5);
+    }
+    tutorial_note_height = 0;
+    journal = false;
+    update_geometry();
+    assert(journal_marks_room == 0);
+}
+
+int main(int argc, char** argv)
+{
+    probe_start();
+    journal_window_load();
+    for (int i = 1; i < argc; i++) {
+        if (sscanf(argv[i], "%dx%d:%d:%d", &screen_w, &screen_h, &text_scale, &button_scale) != 4) return 2;
+        journal = false;
+        update_geometry();
+        for (shown_book = 0; shown_book < (int)SDL_arraysize(books); shown_book++) {
+            printf("W\t%s\t%s\t%.2f\t%.2f\n", books[shown_book].name, argv[i], canvas_w, canvas_h);
+            book_show();
+            assert(!clip_on && zoom_x == 1 && zoom_y == 1);
+        }
+        printf("W\tlog-check\t%s\t%.2f\t%.2f\n", argv[i], canvas_w, canvas_h);
+        if (journal_painted()) {
+            leaf_check();
+            rows_check();
+        }
+        printf("R\n");
+    }
+    journal_window_release();
+    work_windows_release();
+    game_windows_release();
+    assert(!game_book_sheet && !journal_painted());
+    return 0;
+}

@@ -257,6 +257,24 @@ modern_map_window.inc draws the frame around the town, the world and the contine
 
 Without game-papers.png only the maps and what one reads have their former look.
 
+### The log book
+
+modern_book_window.inc lays the log book on the case. The open book is that of game-papers.png, and these are its own:
+
+| Part | Use |
+| --- | --- |
+| Ribbon | Red cloth in the back of the book, between the two columns. It hides no letter. |
+| Star and pin | Ink outlines beside the first line of an entry. Gold fills the star of a favourite, red the pin of the quest that is followed, and a quest that cannot be followed has a pale pin. |
+
+- Chapters, search, filters, marks and the keys for the size of the letters are all there, in the same order and no lower than before. Filters and search are a little narrower and a third higher.
+- A second key closes the log book beside the two that turn the pages. The cross at the top stays.
+- Letters keep their size, and the title plate is higher for large ones, as on the other windows. Only the first line of an entry ends before the marks, the others take the whole column. With large letters, on a narrow screen and in the chapters without a pin the marks stand a little in the margin, and a heading that is still too long closes its wide gaps before it takes a second row, so a page has room for at least as much as before.
+- The note of a lesson covers no control: while it is there, the window and the book are lower.
+- One turn of the page lets a leaf pass over the book for a quarter of a second. The words and the controls under it are the new ones from the first moment. Pages that are leafed through quickly, another chapter and a jump have none.
+- The controller's tips stand on the free wood under the chapters. Up and down go along the chapters and on to the size of the letters, or along the marks of the entries and on to the filters; left and right lead from one to the other.
+
+Without game-book.png the log book has its former look. tests/book_window reads every chapter to its last page in both and compares them.
+
 ### Without the pictures
 
 Without game-fittings.png, or without the case, all these windows have their former look. tests/work_windows compares both, as tests/game_windows does, measures the distances to the brass, and follows every press of the direction pad. For the schematics it has a table of where each press should lead.
@@ -371,6 +389,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 | game-fittings.png | 2048 × 1340 | What the inventory does not need: for spells, skills, schematics, sleep, fate, amounts and maps, on the same scale. |
+| game-book.png | 128 × 752 | The ribbon and the marks of the log book. |
 | game-papers.png | 2048 × 2252 | What one reads: the book, a sheet, a plaque, the writing pad and the print, and the slip of a note, 1.2 pixels to a unit. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
@@ -380,6 +399,8 @@ tools/game-windows models the case and its pieces and lights them. It also write
 tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 11 MB.
 
 tools/game-papers makes game-papers.png and modern_game_papers.inc: 6.9 MB on the disk and 18.4 MB of texture memory.
+
+tools/game-book makes game-book.png and modern_game_book.inc: 31 KB on the disk and 0.4 MB of texture memory.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

@@ -137,7 +137,8 @@ def misplaced(old, new):
     new.faces = [(rect, '-' if kind in (*GROUNDS, *SIGNS) else kind if len(kind) == 1 else 'G') for rect, kind in parts]
     # A note on the map is the game's own picture, and the map is none of the parts.
     new.faces += [(rect, 'G') for rect, _, action in new.controls if action in MARKS or action in LYING and any(menu.outside(rect, ground) < 3 for ground in grounds)]
-    faults = list(game.misplaced(old, new))
+    # A spell or a skill is its picture and its name, on the paper itself.
+    faults = list(game.misplaced(old, new, sign=float('inf')))
     new.faces = parts
     return faults
 

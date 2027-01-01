@@ -185,7 +185,28 @@ def lost(before, after):
             yield f'hides {rows} rows of "{text[:40]}" and has no arrows: {rect}'
 
 
-def misplaced(before, window):
+# Attack and defence of the hero and of whom they look at: two corners of the doll, or two rows of one counter.
+CORNERS = tuple(f'control {action}' for action in (738, 739, 2410, 2411))
+
+
+def draws(face, kind, rect, sign):
+    """Whether this is the drawing of a control. A sign is that only when it fills it up to so much, and a
+    tray only when it is about as large, as the field of the search: the others merely hold things."""
+    return (menu.outside(face, rect) < 3 and (kind != 'G' or menu.outside(rect, face) < sign)
+            or menu.outside(rect, face) < 3 and (kind != 'T' or menu.outside(face, rect) < 12))
+
+
+def unseen(before, window, misplaced):
+    """The rule itself: when a button loses its plate, the test has to say so."""
+    plates = [face for face, kind in window.faces if kind == 'P']
+    for rect, _, action in [control for control in window.controls if any(menu.near(control[0], face, 2) for face in plates)][-1:]:
+        faces, window.faces = window.faces, [(face, kind) for face, kind in window.faces if kind != 'P' or menu.outside(face, rect) >= 3]
+        if not any(text.startswith(f'control {action} is not drawn') for text in misplaced(before, window)):
+            yield f'could lose the plate of control {action} unseen'
+        window.faces = faces
+
+
+def misplaced(before, window, sign=12):
     """What does not stand where it belongs."""
     boards = [rect for rect, name in window.pictures if name.endswith(BOARD)]
     if not boards:
@@ -196,11 +217,12 @@ def misplaced(before, window):
     if menu.outside(case, window.canvas) > 0:
         yield f'does not fit on the screen: {case}'
     places, former = named(window), named(before)
-    faces = [face for face, kind in window.faces if kind in 'PATRGL']
+    faces = [(face, kind) for face, kind in window.faces if kind in 'PATRGL']
+    shared = [face for face, kind in window.faces if kind in 'CT']
     for name, rect in places.items():
         if menu.outside(rect, case) > 0:
             yield f'{name} leaves the case by {menu.outside(rect, case):.1f}'
-        if name.startswith('control') and not any(menu.outside(rect, face) < 3 or menu.outside(face, rect) < 3 for face in faces):
+        if name.startswith('control') and not any(draws(face, kind, rect, sign) for face, kind in faces) and not (name in CORNERS and any(menu.outside(rect, face) < 3 for face in shared)):
             yield f'{name} is not drawn where it is clicked: {rect}'
     # The buttons of the window wait while a number is asked for.
     for face, kind in window.faces if window.name != 'trade-quantity' else ():
@@ -291,7 +313,7 @@ def main():
             assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
             for old, new in zip(before, after):
                 faults = ['has pictures of the new look without its sheet'] if any('/game-' in name for _, name in old.pictures) else []
-                faults += [*lost(old, new), *misplaced(old, new)]
+                faults += [*lost(old, new), *misplaced(old, new), *unseen(old, new, misplaced)]
                 said += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
             return len(after), said
 

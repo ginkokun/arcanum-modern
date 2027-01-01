@@ -185,7 +185,7 @@ static void game_button_surface(SDL_FRect rect, bool chosen, bool available, boo
 static SDL_Color game_control_color(bool chosen, bool hover, bool available)
 {
     if (!available) return (SDL_Color) { 138, 120, 90, 255 };
-    return chosen ? (SDL_Color) { 255, 210, 180, 255 } : hover ? GAME_CHOSEN : GAME_TEXT;
+    return chosen || hover ? GAME_CHOSEN : GAME_TEXT;
 }
 
 /* A fill that changes from its upper to its lower edge, or from left to right. */
