@@ -90,6 +90,14 @@ static bool SDL_SetRenderClipRect(void* r, const SDL_Rect* rect)
 static bool drawing_game_window;
 static void inventory_cells(SDL_FRect r, int rows) { assert(r.x == bounds.x && r.y == bounds.y && rows == 1); }
 static void inventory_item_light(SDL_FRect r) { (void)r; }
+static int lights;
+static void item_aura(int64_t item, tig_art_id_t id, SDL_FRect place, int inset)
+{
+    /* Under everything, and not cut at the frame. */
+    assert(item == ITEM_HANDLE && id == ICON_AID && inset == 3 && place.x == 20 && place.w == 32);
+    assert(!clipped && reads == 0 && labels == 0);
+    lights++;
+}
 static bool inside(SDL_FRect rect, float x, float y)
 {
     return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
@@ -172,9 +180,9 @@ static void frame(int x, int y, bool has_item, bool has_icon, bool draw_allowed)
     mouse_x = 25;
     mouse_y = 45;
     inventory_hover = 0;
-    reads = submissions = artwork = marker_fill = marker_outline = labels = 0;
+    reads = submissions = artwork = marker_fill = marker_outline = labels = lights = 0;
     inventory_grid(bounds, x, y, 1, 0, 2);
-    assert(!clipped);
+    assert(!clipped && lights == has_item);
 }
 int main(int argc, char** argv)
 {

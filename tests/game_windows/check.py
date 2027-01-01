@@ -6,7 +6,7 @@ exchanges with the game's own drawing code, once with the pictures of
 tools/game-windows and once without them, which is the former look. The new look must
 not cost the player anything: every control and every place is there, in the same order
 and no smaller, no letter, mark or portrait is smaller, and no word is cut or gone that
-could be read before. It stays in its case, nothing touches the brass, and what can be
+could be read before. probe.c itself checks the light around magical and cursed things. The window stays in its case, nothing touches the brass, and what can be
 clicked is where it is seen. tests/menu_windows has the screen that remembers and the
 sizes and languages.
 """
@@ -53,6 +53,9 @@ def within(head, call):
 HOOKS = {
     'modern_game_windows.inc': (
         within('static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n', '    probe_piece(piece, rect);\n'),),
+    # What lies under what: the lights around things, the light under the pointer, the things.
+    'modern_item_aura.inc': (
+        before('    SDL_SetTextureColorMod(aura->texture, color.r, color.g, color.b);\n', '    probe_lay(LAID_AURA, item, place, color);\n'),),
     'modern_item_fit.inc': (
         within('static void draw_item_mark(ItemFitMark mark,float x,float y,float size)\n{\n',
                "    if(mark)probe_face((SDL_FRect){x,y,size,size},'M');\n"),),
@@ -70,6 +73,8 @@ HOOKS = {
         before('                fill(mark,(SDL_Color){66,24,12,255});outline(mark,GOLD);\n', "                probe_face(mark,'V');\n"),
         before('    if(proto && size>12)draw_art_id(', "    if(proto && size>12)probe_face((SDL_FRect){r.x,r.y,size,r.h},'I');\n")),
     'modern_inventory_window.inc': (
+        within('static ArtDrawResult inventory_item(tig_art_id_t id, SDL_FRect rect)\n{\n', '    probe_lay(LAID_THING, 0, rect, (SDL_Color) { 0 });\n'),
+        within('static void inventory_item_light(SDL_FRect r)\n{\n', '    probe_lay(LAID_LIGHT, 0, r, (SDL_Color) { 0 });\n'),
         within('static void game_portrait(int64_t viewer, int64_t obj, SDL_FRect face)\n{\n', "    probe_face(face, 'H');\n"),
         before('    draw_portrait(portrait_get(inv->pc), face);\n', "    probe_face(face, 'H');\n"),
         before('    inventory_item(id, (SDL_FRect) { r.x + edge + (art - wide) / 2, r.y + (r.h - tall) / 2, wide, tall });\n',
