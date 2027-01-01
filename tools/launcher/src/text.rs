@@ -141,9 +141,9 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Обновляется %s. Можно играть, загрузка подождёт.", "Оновлюється %s. Можна грати, завантаження зачекає.", "Aggiornamento: %s. Puoi giocare, aspetterà.",
             "Aktualisierung: %s. Du kannst spielen, sie wartet.", "Aktualizacja: %s. Możesz grać, zaczeka.", "%sを更新中。プレイしても、更新はあとで続きます。",
         ],
-        "You can play without the improvements: nothing will ask again, they stay in Improvements." => [
-            "Можно играть без улучшений: больше не спросим, они останутся на своей вкладке.", "Можна грати без покращень: більше не питатимемо, вони лишаться на своїй вкладці.", "Puoi giocare senza i miglioramenti: nessuna nuova domanda, restano nella loro scheda.",
-            "Du kannst ohne Verbesserungen spielen: keine weitere Frage, sie bleiben im eigenen Reiter.", "Możesz grać bez ulepszeń: nie zapytamy ponownie, zostaną w swojej zakładce.", "改良なしでもプレイできます。今後は確認せず、改良のタブに残ります。",
+        "You can play without them: nothing will ask again, they stay in Improvements." => [
+            "Можно играть без них: больше не спросим, они останутся в «Улучшениях».", "Можна грати без них: більше не питатимемо, вони в «Покращеннях».", "Puoi giocare senza: nessuna nuova domanda, restano in Miglioramenti.",
+            "Du kannst ohne sie spielen: keine weitere Frage, sie bleiben in Verbesserungen.", "Możesz grać bez nich: nie zapytamy ponownie, zostaną w zakładce Ulepszenia.", "改良なしでもプレイできます。今後は確認せず、改良のタブに残ります。",
         ],
         "You can play without the improvements, they stay in Improvements." => [
             "Можно играть без улучшений, они останутся на своей вкладке.", "Можна грати без покращень, вони лишаться на своїй вкладці.", "Puoi giocare senza i miglioramenti, restano nella loro scheda.",
@@ -190,8 +190,8 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Wenn du ohne Installation fortfährst, wirst du nicht noch einmal gefragt.", "Jeśli przejdziesz dalej bez instalacji, pytanie już się nie pojawi.", "インストールせずに続けると、次回からは確認しません。",
         ],
         "The patch could not be installed." => [
-            "Патч не удалось установить.", "Патч не вдалося встановити.", "Non è stato possibile installare la patch.",
-            "Der Patch konnte nicht installiert werden.", "Nie udało się zainstalować patcha.", "パッチを導入できませんでした。",
+            "Патч не удалось установить.", "Патч не вдалося встановити.", "La patch non è stata installata.",
+            "Patch nicht installiert.", "Nie udało się zainstalować patcha.", "パッチを導入できませんでした。",
         ],
         "Patch only" => [
             "Только патч", "Лише патч", "Solo la patch",
@@ -258,8 +258,8 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Der Patch ist installiert. Wähle die Sprache noch einmal.", "Patch jest zainstalowany. Wybierz język jeszcze raz.", "パッチは導入済みです。もう一度言語を選ぶと再試行します。",
         ],
         "You can play: no partial patch is active." => [
-            "Играть можно: наполовину установленного патча в игре нет.", "Грати можна: наполовину встановленого патча в грі немає.", "Puoi giocare: nessuna patch parziale è attiva.",
-            "Du kannst spielen: Es ist kein unvollständiger Patch aktiv.", "Możesz grać: żaden niepełny patch nie jest aktywny.", "プレイできます。中途半端なパッチは有効になっていません。",
+            "Играть можно: в игре ничего не изменилось.", "Грати можна: у грі нічого не змінилося.", "Puoi giocare: nessuna patch parziale è attiva.",
+            "Du kannst spielen: Am Spiel wurde nichts geändert.", "Możesz grać: w grze nic się nie zmieniło.", "プレイできます。ゲームに変更はありません。",
         ],
         "You can play with the data already installed." => [
             "Играть можно с тем, что уже установлено.", "Грати можна з тим, що вже встановлено.", "Puoi giocare con i dati già installati.",
@@ -502,8 +502,8 @@ fn spanish(en: &str) -> &str {
         "If you continue without installing, you will not be asked again." => {
             "Si continúas sin instalar, no se te volverá a preguntar."
         }
-        "You can play without the improvements: nothing will ask again, they stay in Improvements." => {
-            "Puedes jugar sin las mejoras: no se volverá a preguntar, quedan en su pestaña."
+        "You can play without them: nothing will ask again, they stay in Improvements." => {
+            "Puedes jugar sin ellas: no se volverá a preguntar, quedan en Mejoras."
         }
         "You can play without the improvements, they stay in Improvements." => {
             "Puedes jugar sin las mejoras, quedan en su pestaña."

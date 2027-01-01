@@ -707,7 +707,7 @@ mod tests {
             v.pack.picker_name = "English".into();
         });
         let wait = "You can play as soon as it is done.";
-        let refusal = "You can play without the improvements: nothing will ask again, they stay in Improvements.";
+        let refusal = "You can play without them: nothing will ask again, they stay in Improvements.";
         for (phase, play, status, page, patch) in [
             (Phase::Current, ["Play · 4", "0"], ["0", "Your game is up to date.", ""], "news", "quiet"),
             (
@@ -870,7 +870,7 @@ mod tests {
             ui.window_state(&ui.renderer_state())
         };
         let uap = Phase::Awaiting(Offer::English);
-        let refusal = "You can play without the improvements: nothing will ask again, they stay in Improvements.";
+        let refusal = "You can play without them: nothing will ask again, they stay in Improvements.";
         let later = "You can play without the improvements, they stay in Improvements.";
         let window = show(&mut ui, uap, Patch::Unknown, HdState::Asking);
         assert!(window.contains("\nplay\tContinue without installing\t0\n") && window.contains("\nquestions\t1\n"));

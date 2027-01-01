@@ -171,8 +171,8 @@ pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) ->
         )
     } else {
         tr(
-            "Vous pouvez jouer sans les améliorations : la question ne reviendra pas, elles restent dans leur onglet.",
-            "You can play without the improvements: nothing will ask again, they stay in Improvements.",
+            "Vous pouvez jouer sans : plus de question, elles restent dans Améliorations.",
+            "You can play without them: nothing will ask again, they stay in Improvements.",
         )
     };
     // That all is well needs no words beside a question.
@@ -232,7 +232,7 @@ fn phase_lines(v: &View, language: &str) -> (bool, String, String) {
         (_, Phase::Installing | Phase::RestartPending | Phase::FrenchPackChoice(true))
         | (_, Phase::Preparing(Mode::Install | Mode::InstallHotfix)) => calm((status, wait())),
         (_, Phase::PreparationFailed) => warn((
-            tr("Le patch n’a pas pu être installé.", "The patch could not be installed."),
+            tr("Patch non installé.", "The patch could not be installed."),
             tr(
                 "Vous pouvez jouer : aucun patch partiel n’est actif.",
                 "You can play: no partial patch is active.",

@@ -118,6 +118,18 @@ Both share the agreement and settings, so the game does not ask again. A package
 without the helper offers nothing. The answer and the helper's exit code are in
 `ArcanumModern/launcher.log`.
 
+## Try again and an open game
+
+When the update check, the update, the patch or the HD files have failed, **Try again** beside
+the lines below **Play** repeats exactly that. It is not shown beside another job, and not when
+it would end the same way. The patch comes without another question, with the language that was
+chosen for it. An update first lets the HD files pause; what they have received is kept. The
+update itself is downloaded from the beginning.
+
+**Play** while the game is open keeps the launcher and says so. It refuses no card and stops no
+download. Starting the launcher over the game or over another launcher shows a short message, or
+writes to `ArcanumModern/launcher.log` that it could not be shown.
+
 ## Update boundaries
 
 At startup, the launcher reads [the project configuration](https://cdn.arcanum-renaissance.org/launcher.json)
