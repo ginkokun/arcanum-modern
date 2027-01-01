@@ -468,7 +468,7 @@ def test_cards_without_a_button(ui):
     cards = {kind: f'card\tpatch\t{kind}\t{title}\t{note}\t' for kind, note in (
         ('done', 'Installed'), ('wait', 'Its turn comes next.\\nIt starts by itself.'), ('busy', ''), ('failed', ''))}
     states = {kind: ui.state(new=ASKED[:-1] + (card,) + named('hd')) for kind, card in cards.items()}
-    frames = ui.run(*(step for state in states.values() for step in (state, 'frame')))[1:]
+    frames = ui.run(*(step for state in states.values() for step in (state, 'frame')))[len(HELLO):]
     assert len(set(frames)) == 3, 'A tick, a reason to wait, and two without a note'
     for state in states.values():
         assert not [name for name in targets(ui.run(state, 'targets')) if name == 'install-patch']
