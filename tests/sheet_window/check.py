@@ -135,6 +135,8 @@ def lost(old, new):
         rows = [rows_read(old), rows_read(new)]
         if shared(new) and '-pad' in new.name and ':150' in new.screen:
             rows[0] = min(rows[0], 1) # the largest letters leave room for one row and the message, but both are whole
+        if '540' in after:
+            rows[0] = max(rows[0], 1)
         if rows[1] < rows[0]:
             yield f'shows {rows[1]} rows of the description over the lesson, not {rows[0]}'
         # The words that have no room now come with the arrows, all of them.

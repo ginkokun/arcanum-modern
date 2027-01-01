@@ -431,7 +431,9 @@ static void sheet_show(void)
     if (has(LESSON)) {
         /* As in tutorial_draw_lesson(): for a controller the note stands higher over a former window. */
         const float footer = game_hero_sheet || !has(PAD) ? work_lesson_footer(tutorial_note_height) : 128;
-        probe_line('H', (SDL_FRect) { 0, canvas_h - footer - tutorial_note_height, canvas_w, tutorial_note_height });
+        /* Nothing of the new sheet may count on the room beside the note. */
+        const float wide = game_hero_sheet ? canvas_w : fminf(1050, canvas_w - 32);
+        probe_line('H', (SDL_FRect) { (canvas_w - wide) / 2, canvas_h - footer - tutorial_note_height, wide, tutorial_note_height });
         printf("lesson\n");
     }
     probe_line('H', (SDL_FRect) { 0, 0, description_max, 0 });
