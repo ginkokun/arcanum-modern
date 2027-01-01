@@ -863,6 +863,7 @@ impl App {
         view.pack.open = false;
         view.pack.language = "fr".into();
         view.pack_update = None;
+        view.before_patch = previous;
         view.phase = Phase::OfferFrenchPack;
         let view = self
             .changed

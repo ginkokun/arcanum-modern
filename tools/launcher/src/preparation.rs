@@ -162,7 +162,7 @@ impl View {
                 || matches!(self.pack_update, Some(PackUpdate::Failed(_) | PackUpdate::NotInstalled(_))))
     }
 
-    /// An improvement waits for its answer, its turn or its end. The countdown comes after it.
+    /// An improvement waits for its turn or its end. The countdown comes after it.
     pub fn holds_the_start(&self) -> bool {
         matches!(self.patch, Patch::Queued(_)) || self.hd_state.holds_the_start()
     }
@@ -244,10 +244,11 @@ impl View {
             self.percent
         }
     }
+    /// A question holds nothing. Only an older window waits for its answer.
     pub fn auto_start(&self) -> bool {
         !self.pack.open && !self.pack.picker_open && !self.pack.working && !self.pack.note.0
             && self.pack_update.is_none()
-            && self.ready
+            && (self.ready || self.question().is_some())
             && !self.game_open
             && !self.phase.fatal()
             && !self.phase.preparation_failed()
@@ -379,7 +380,7 @@ impl App {
     }
 
     /// Play. It refuses the cards that the player has seen, and leaves every other question for
-    /// the next start. False, if the game cannot start now.
+    /// the next start, also one that would only come now. False, if the game cannot start now.
     pub fn play_without(&self, cards: &[&str]) -> bool {
         let (mut free, mut hd) = (false, false);
         self.set(|v| {
@@ -387,8 +388,7 @@ impl App {
             if !free {
                 return;
             }
-            // A second press takes nothing back.
-            v.leaving |= v.asks();
+            v.leaving = true;
             if let Some(name) = v.question() {
                 if cards.contains(&name) {
                     v.answer(false);
@@ -821,7 +821,7 @@ echo 'fixture helper log'
                 let v = app.snapshot();
                 let lang = if probe % 2 == 0 { "fr" } else { "en" };
                 assert_eq!(v.phase.offer().unwrap().language(), lang);
-                assert!(!v.ready && !v.auto_start());
+                assert!(!v.ready);
                 assert!(v
                     .notes("en")
                     .contains(if lang == "fr" { "French" } else { "English" }));
@@ -1225,14 +1225,18 @@ echo 'fixture helper log'
         if !supported() {
             return Ok(());
         }
-        for code in [0, 1, 21] {
+        // `play`: pressed during the update check. No question comes after it.
+        for (code, play) in [(0, false), (1, false), (21, false), (21, true)] {
             let tmp = tempdir()?;
             fixture_helper(tmp.path(), code, false)?;
             let app = App::new(tmp.path().into(), vec![], false);
+            if play {
+                assert!(app.play_without(&[]));
+            }
             app.cancel();
             let worker = app.clone();
             let done = thread::spawn(move || worker.run());
-            if code == 21 {
+            if code == 21 && !play {
                 let start = Instant::now();
                 while app.phase().offer().is_none() {
                     assert!(start.elapsed() < Duration::from_secs(8) && !done.is_finished());
@@ -1244,7 +1248,7 @@ echo 'fixture helper log'
             done.join().unwrap();
             let v = app.snapshot();
             assert!(v.ready && !v.phase.fatal());
-            if code == 0 {
+            if code == 0 || play {
                 assert_eq!(v.phase, Phase::Skipped);
             }
             if code == 1 {

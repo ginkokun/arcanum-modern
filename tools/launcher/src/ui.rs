@@ -53,7 +53,8 @@ pub(crate) struct Controls {
     pub(crate) movie_sizes: bool,
     /// When the HD offer appeared.
     pub(crate) offered_at: Option<Instant>,
-    /// A card that came by itself is shown, see `open_cards`. It does not hold the countdown.
+    /// A card that came by itself is shown, see `working_cards`. Without a question beside it, it
+    /// does not hold the countdown.
     card_shown: bool,
     feedback_status: String,
     /// Ends with what to say, and with the message if it was sent.
@@ -63,6 +64,14 @@ pub(crate) struct Controls {
     /// When the game was found open last. It does not start by itself after that.
     game_asked: Option<Instant>,
 }
+
+/// The cards that open the page by themselves: an installation or a failure. A question has its
+/// number on the tab.
+fn working_cards(v: &View) -> [&'static str; 2] {
+    let [patch, hd] = open_cards(v);
+    [if v.question().is_some() { "" } else { patch }, if v.hd_state == HdState::Asking { "" } else { hd }]
+}
+
 impl Controls {
     fn new(app: &Arc<App>, prefs: Preferences) -> Self {
         let view = app.snapshot().one_by_one();
@@ -73,7 +82,7 @@ impl Controls {
             whole_list: false,
             tries_again: false,
             game_asked: None,
-            card_shown: open_cards(&view) != [""; 2],
+            card_shown: working_cards(&view) != [""; 2],
             view,
             ready_at: None,
             play: false,
@@ -112,7 +121,10 @@ impl Controls {
     }
 
     fn auto_start(&self) -> bool {
-        !self.feedback && !self.improvements && self.game_asked.is_none() && self.view.auto_start() && self.prefs.auto_play
+        let v = &self.view;
+        // An older window has nothing but the question, and this one may be showing it.
+        let asked = if self.together { self.card_shown && v.asks() } else { v.phase.has_offer() };
+        !self.feedback && !self.improvements && !asked && self.game_asked.is_none() && v.auto_start() && self.prefs.auto_play
     }
 
     fn game_is_open(&mut self) -> bool {
@@ -365,7 +377,7 @@ impl Controls {
         let (cards, before) = (open_cards(&v), open_cards(&self.view));
         if cards == [""; 2] {
             self.card_shown &= before == cards;
-        } else if cards.iter().zip(before).any(|(card, before)| !card.is_empty() && *card != before) {
+        } else if working_cards(&v).iter().zip(working_cards(&self.view)).any(|(card, before)| !card.is_empty() && *card != before) {
             self.card_shown = true;
         }
         self.movie_sizes &= v.phase == Phase::OfferHd;
@@ -387,7 +399,7 @@ impl Controls {
         {
             self.play = false;
         }
-        if v.ready {
+        if v.ready || (self.together && v.question().is_some()) {
             // What a job of the list has come to can be read first.
             if (self.view.pack.picker_pending && !v.pack.picker_pending)
                 || (self.view.pack.working && !v.pack.working)
@@ -396,7 +408,8 @@ impl Controls {
                 self.ready_at = Some(Instant::now());
             }
             self.ready_at.get_or_insert_with(Instant::now);
-        } else {
+        } else if !v.leaving {
+            // Otherwise the countdown is over, and the game waits only for what is going on.
             self.ready_at = None;
         }
         self.view = v;
@@ -404,6 +417,24 @@ impl Controls {
             || (self.closing && (self.view.ready || self.app.preview))
         {
             return Next::Close;
+        }
+        let asked = self.view.question().is_some();
+        if (asked || self.view.hd_state == HdState::Checking)
+            && self.sending.is_none()
+            && self.auto_start()
+            && self.seconds_left() == 0
+        {
+            // No answer: the question comes again at the next start. What is behind it, as the
+            // update of a language, is done first.
+            if !self.game_is_open() {
+                if asked {
+                    self.app.play_without(&[]);
+                } else {
+                    self.app.cancel();
+                }
+            }
+            self.view = self.look();
+            return Next::Wait;
         }
         if self.view.ready
             && !self.view.phase.fatal()
@@ -737,7 +768,7 @@ pub(crate) mod tests {
                 v.phase = question;
                 v.hd_state = HdState::Asking;
             });
-            assert!(ui.tick() == Next::Wait && ui.shows_improvements());
+            assert!(ui.tick() == Next::Wait && !ui.shows_improvements());
             ui.action(&format!("play:{seen}"));
             let v = ui.app.snapshot();
             assert_eq!((v.phase, v.hd_state), (phase, hd), "{question:?} {seen}");
@@ -760,13 +791,16 @@ pub(crate) mod tests {
     #[test]
     fn nothing_but_an_answer_answers() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        // Play during the update is no refusal: the patch still asks, and has to be answered.
+        // Play during the update is no refusal, and what would ask after it waits for the next start.
         let mut ui = together(tmp.path());
         ui.action("play:");
-        assert!(ui.play && ui.app.cancelled() && !ui.app.snapshot().leaving);
+        assert!(ui.play && ui.app.cancelled() && ui.app.snapshot().leaving);
+        ui.app.set(|v| (v.phase, v.hd_state, v.ready) = (Phase::Skipped, HdState::Asking, true));
+        assert!(ui.tick() == Next::Launch && !skips_hd(tmp.path()));
+        let mut ui = together(tmp.path());
         ui.app.set_phase(Phase::Awaiting(Offer::English));
-        assert!(ui.tick() == Next::Wait && !ui.play);
-        assert_eq!(ui.app.phase(), Phase::Awaiting(Offer::English));
+        ui.app.cancel();
+        assert!(ui.tick() == Next::Wait);
         // Installing takes back that earlier press.
         ui.action("install:hotfix");
         assert!(ui.app.phase().has_offer() && ui.app.cancelled());
@@ -837,13 +871,7 @@ pub(crate) mod tests {
             v.phase = Phase::Current;
             v.ready = true;
         });
-        for state in [
-            HdState::Checking,
-            HdState::Asking,
-            HdState::Waiting,
-            HdState::Downloading,
-            HdState::Failed(5),
-        ] {
+        for state in [HdState::Waiting, HdState::Downloading, HdState::Failed(5)] {
             ui.app.set(|v| v.hd_state = state);
             ui.tick();
             ui.ready_at = Some(Instant::now() - Duration::from_secs(8));
@@ -865,6 +893,59 @@ pub(crate) mod tests {
             v.hd_running = false;
         });
         assert!(ui.tick() == Next::Launch);
+        Ok(())
+    }
+
+    #[test]
+    fn no_question_opens_its_page_or_holds_the_start() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let over = |ui: &mut Controls| {
+            ui.ready_at = Some(Instant::now() - Duration::from_secs(5));
+            ui.tick() == Next::Launch
+        };
+        for question in [Phase::Awaiting(Offer::English), Phase::OfferFrenchPack] {
+            let mut ui = together(tmp.path());
+            ui.app.set(|v| (v.phase, v.hd_state) = (question, HdState::Asking));
+            assert!(ui.tick() == Next::Wait && !ui.shows_improvements());
+            assert!(ui.auto_start() && ui.seconds_left() == 4);
+            // Its page holds the countdown while it is open, and so does a feedback.
+            for page in ["improvements", "feedback"] {
+                ui.action(page);
+                assert!(!over(&mut ui) && ui.app.phase() == question, "{page}");
+            }
+            ui.action("news");
+            assert!(ui.tick() == Next::Wait && ui.seconds_left() == 4);
+            // The end of the countdown refuses nothing and stops nothing.
+            assert!(!over(&mut ui));
+            let v = ui.app.snapshot();
+            assert!(v.leaving && (v.phase, v.hd_state) == (Phase::Skipped, HdState::Asking));
+            assert!(!ui.app.cancelled() && !skips_hd(tmp.path()));
+            // What was behind the question goes on, and the game starts after it at once.
+            ui.app.set(|v| v.pack_update = Some(PackUpdate::Downloading("Deutsch".into())));
+            assert!(ui.tick() == Next::Wait);
+            ui.app.set(|v| (v.phase, v.pack_update, v.ready) = (Phase::Current, None, true));
+            assert!(ui.tick() == Next::Launch);
+        }
+        // The HD files are not waited for either.
+        let mut ui = together(tmp.path());
+        ui.app.set(|v| (v.phase, v.hd_state, v.ready) = (Phase::Current, HdState::Checking, true));
+        assert!(ui.tick() == Next::Wait && ui.auto_start() && !ui.app.cancelled());
+        assert!(!over(&mut ui) && ui.app.cancelled());
+        ui.app.set(|v| v.hd_state = HdState::Unknown);
+        assert!(ui.tick() == Next::Launch);
+        // An installation opens the page. While the other question is on it, the game waits.
+        let mut ui = together(tmp.path());
+        ui.app.set(|v| (v.phase, v.hd_state) = (Phase::Preparing(Mode::Install), HdState::Asking));
+        assert!(ui.tick() == Next::Wait && ui.shows_improvements());
+        ui.app.set(|v| (v.phase, v.ready) = (Phase::Current, true));
+        assert!(ui.tick() == Next::Wait && !over(&mut ui) && ui.shows_improvements());
+        ui.action("news");
+        assert!(ui.tick() == Next::Wait && over(&mut ui));
+        // An older window shows nothing else, and waits for the answer.
+        let mut ui = controls(tmp.path());
+        ui.app.set_phase(Phase::Awaiting(Offer::English));
+        assert!(ui.tick() == Next::Wait && !ui.auto_start());
+        assert!(!over(&mut ui) && ui.app.phase().has_offer());
         Ok(())
     }
 

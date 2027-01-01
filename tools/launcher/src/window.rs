@@ -130,13 +130,27 @@ fn language_line(v: &View, language: &str) -> String {
 }
 
 /// What goes on, and what follows from it for the player. True for a warning. Play refuses only
-/// what was seen, so beside a question that is still to come, or behind another page, nothing is
-/// promised about the next start. `cancelled`: an early Play has stopped all downloads.
+/// what was seen, so beside a question that is still to come nothing is promised about the next
+/// start. `in_view`: the cards are on the screen. `cancelled`: an early Play has stopped all
+/// downloads.
 pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) -> (bool, String, String) {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
     if v.tells_of_the_game() {
         let (first, second) = game_open(language);
         return (true, first, second);
+    }
+    if !in_view && v.asks() && !v.busy() {
+        // The questions have the number on their tab. Only the language of the player is told here.
+        let mut rest = v.clone();
+        if v.question().is_some() {
+            (rest.phase, rest.ready) = (v.before_patch, true);
+        }
+        if v.hd_state == HdState::Asking {
+            rest.hd_state = HdState::Unknown;
+        }
+        let (warning, first, second) = status_lines(&rest, language, false, cancelled);
+        let own = language_line(v, language);
+        return if own.is_empty() { (warning, first, second) } else { (warning, together(&first, &second), own) };
     }
     let resting = v.resting();
     let (warning, first, second) = match v.hd_state {
@@ -162,9 +176,9 @@ pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) ->
         };
         return (warning, first, second);
     }
-    let free = if in_view && v.phase == Phase::OfferFrenchPack {
+    let free = if v.phase == Phase::OfferFrenchPack {
         "Si vous continuez sans installer, la question ne sera plus posée.".into()
-    } else if !in_view || crate::hd_offer::asks_later(v.hd_state, cancelled) {
+    } else if crate::hd_offer::asks_later(v.hd_state, cancelled) {
         tr(
             "Vous pouvez jouer sans les améliorations, elles restent dans leur onglet.",
             "You can play without the improvements, they stay in Improvements.",

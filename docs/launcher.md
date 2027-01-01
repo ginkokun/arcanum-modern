@@ -15,10 +15,11 @@ The window is the wide board of the game's menu: **Play** and **Game language** 
 what the launcher is doing, and three tabs. A progress bar appears only while something
 is being downloaded or installed.
 
-- **News** shows the five latest stable releases, grouped by version.
-- **Improvements** has a card for the HD files and one for UAP or its Hotfixes. A number on
-  the tab counts the cards that ask something, and the tab opens by itself for a question,
-  but not while you write a feedback. Both cards ask at the same time, in any order.
+- **News** shows the five latest stable releases, grouped by version. The launcher always opens it.
+- **Improvements** has a card for the HD files and one for UAP or its Hotfixes. A red
+  number on the tab counts the cards that ask something. The tab opens by itself only for an
+  installation or a failure, and not while you write a feedback. Both cards ask at the same
+  time, in any order.
 - **Feedbacks** is described below.
 
 On a large screen the window opens at 1170 × 806 instead of 900 × 620, except in the game
@@ -59,11 +60,13 @@ The launcher closes its window, and with it the controller, before the game star
 - **Install** on a card installs that one. The other card keeps its question.
 - **Play** starts the game and means "not now" for each card that was on the screen for at
   least a second. Nothing asks for them again, and they stay in **Improvements** with their
-  **Install** key. A card that came later, or behind a feedback, was not refused and asks at
-  the next start. Closing the launcher is no refusal, and **Play** during the update check
-  is none either: the question about UAP still comes before the game.
-- The game does not start by itself while a question is open, an improvement is being
-  installed, or you have opened **Improvements**.
+  **Install** key. A card that was not seen was not refused: its number stays, also at the
+  next start. Closing the launcher is no refusal.
+- No question holds the game. **Play** starts it from every tab, also during the update check,
+  and what would have been asked after that waits for the next start.
+- With **Launch the game automatically**, the countdown runs while the tab has its number, and
+  its end refuses nothing. The game does not start by itself while an improvement is being
+  installed, or while **Improvements** or **Feedbacks** is open.
 - One job runs at a time. The patch and the languages come first: HD files that are being
   downloaded pause, go on by themselves afterwards, and keep what they have received.
 - A card that cannot be installed says why: the edition of the game is not known to the
@@ -74,7 +77,8 @@ The launcher closes its window, and with it the controller, before the game star
 ## A language with the patch
 
 The language packs need UAP 2.0.2 with Hotfixes 1.2.0. Before the patch is installed, its card
-offers the language of the system together with it, and says so below **Play** in that language:
+offers the language of the system together with it. **News** and the card say so below **Play**
+in that language:
 
 - **Install + Русский** installs the patch, then the language. **Patch only** installs the
   patch and is remembered as `declined-ru` in `modern-ui/language-packs`, where
@@ -91,13 +95,13 @@ offers the language of the system together with it, and says so below **Play** i
   patch stays, and the language can be chosen again in the list.
 
 A launcher and a window of different versions, as in the middle of an update, ask one
-question at a time.
+question at a time, and the game does not start by itself until it is answered.
 
 ## UAP and Hotfix preparation
 
 Before starting the game, the launcher checks for an optional UAP 2.0.2 Base +
-Race Mod installation or UAP Hotfixes 1.2.0. Offers require an explicit choice;
-automatic game startup pauses while an offer is shown. Skipping a Renaissance
+Race Mod installation or UAP Hotfixes 1.2.0. Nothing is installed without an explicit choice,
+and an offer does not hold the game. Skipping a Renaissance
 update does not skip this check. Closing an unanswered offer does not remember
 a refusal. A failed preparation leaves manual game startup available. When you open
 **Improvements**, the launcher also finds out what was refused before or is installed already.

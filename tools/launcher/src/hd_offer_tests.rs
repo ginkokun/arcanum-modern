@@ -279,7 +279,7 @@ fn install_choose_a_size_and_finish() -> Result<()> {
         fs::write(root.join("modern-ui/settings.ini"), "HdMoviesOffered=4\n")?;
         let calls = run(root, together, |ui, reach| {
             reach(ui, "offer", HdState::Asking);
-            assert!(!ui.view.auto_start() && ui.view.ready == together && ui.view.phase.has_offer() != together);
+            assert!(ui.view.auto_start() == together && ui.view.ready == together && ui.view.phase.has_offer() != together);
             if !together {
                 assert!(ui.view.notes("en").contains("Movies 1080  ·  2.0 GB  ·  Download. 1080 suits this screen"));
                 assert_eq!(ui.view.secondary_label("en"), "Install");

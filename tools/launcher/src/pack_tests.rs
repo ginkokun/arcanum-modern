@@ -834,7 +834,7 @@ fn french_prompt_outcomes() -> Result<()> {
                 std::thread::sleep(Duration::from_millis(1));
             }
             let view = ui.snapshot();
-            assert!(view.phase.has_offer() && !view.auto_start());
+            assert!(view.phase.has_offer());
             assert_eq!(view.pack.language, "fr");
             assert!(view.notes("fr").contains("256 Mo"));
             if action == "close" {

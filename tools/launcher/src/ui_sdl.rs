@@ -725,14 +725,13 @@ mod tests {
             v.pack.picker_name = "English".into();
         });
         let wait = "You can play as soon as it is done.";
-        let refusal = "You can play without them: nothing will ask again, they stay in Improvements.";
         for (phase, play, status, page, patch) in [
             (Phase::Current, ["Play · 4", "0"], ["0", "Your game is up to date.", ""], "news", "quiet"),
             (
                 Phase::Awaiting(Offer::English),
                 ["Continue without installing", "0"],
-                ["0", refusal, ""],
-                "improvements",
+                ["0", "Your game is up to date.", ""],
+                "news",
                 "ask",
             ),
             (Phase::Preparing(Mode::Install), ["Play", "0"], ["0", "Checking game files · 0 %", wait], "improvements", "busy"),
@@ -752,7 +751,7 @@ mod tests {
             ),
         ] {
             app.set(|v| {
-                v.phase = phase;
+                (v.phase, v.before_patch) = (phase, Phase::Current);
                 v.ready = !matches!(patch, "ask" | "busy");
             });
             ui.ready_at = None;
@@ -959,7 +958,7 @@ mod tests {
         let mut ui = Controls::new(&app, Preferences { language: "en".into(), auto_play: true });
         let show = |ui: &mut Controls, phase: Phase, patch: Patch, hd: HdState| {
             app.set(|v| {
-                (v.phase, v.patch, v.hd_state) = (phase, patch, hd);
+                (v.phase, v.before_patch, v.patch, v.hd_state) = (phase, Phase::Current, patch, hd);
                 v.ready = !phase.has_offer() && !matches!(phase, Phase::Preparing(_));
             });
             ui.tick();
@@ -978,6 +977,12 @@ mod tests {
         let window = show(&mut ui, Phase::Current, Patch::Available(Offer::English), HdState::Asking);
         assert!(window.contains("\nanswer\thd\thd\n") && !window.contains("\nanswer\tpatch") && !window.contains("\tInstall\n"));
         ui.renderer_action("window:1");
+        // The news are open, and the number on the other tab asks.
+        let window = show(&mut ui, uap, Patch::Unknown, HdState::Asking);
+        for line in ["page\tnews", "questions\t2", "play\tPlay · 4\t0", "status\t0\tYour game is up to date.\t"] {
+            assert!(window.lines().any(|l| l == line), "{line}\n{window}");
+        }
+        ui.renderer_action("improvements");
         for (phase, patch, hd, lines) in [
             (uap, Patch::Unknown, HdState::Asking, vec![
                 "play\tPlay\t0".to_owned(), format!("status\t0\t{refusal}\t"), "questions\t2".into(),
@@ -988,7 +993,7 @@ mod tests {
             // What was refused can still be installed, and nothing asks for it.
             (Phase::Current, Patch::Available(Offer::EnglishHotfix), HdState::Refused, vec![
                 "status\t0\tYour game is up to date.\t".into(), "questions\t".into(),
-                "answer\thd\thd".into(), "answer\tpatch\thotfix".into(), "page\tnews".into(),
+                "answer\thd\thd".into(), "answer\tpatch\thotfix".into(),
             ]),
             (Phase::Offline, Patch::Unknown, HdState::Asking, vec![
                 format!("status\t1\tUpdate check unavailable. You can still play.\t{refusal}"), "questions\t1".into(),
@@ -1030,15 +1035,31 @@ mod tests {
             let window = show(&mut ui, phase, patch, HdState::Checking);
             assert!(!window.contains("\nwith\t") && !window.contains(" + Русский"), "{window}");
         }
+        // It is told beside the other pages, too, and nothing is said of a refusal there.
+        for page in ["feedback", "news", "improvements"] {
+            ui.renderer_action(page);
+            for hd in [HdState::Unknown, HdState::Asking] {
+                let window = show(&mut ui, uap, Patch::Unknown, hd);
+                let first = if page == "improvements" { refusal } else { "Your game is up to date." };
+                let told = format!("\nstatus\t0\t{first}\tИгра есть на русском, вместе с патчем UAP: 488 МБ.\n");
+                assert!(window.contains(&told), "{page} {hd:?}\n{window}");
+            }
+        }
         app.set(|v| v.patch_language = None);
         // The French pack does not stay on the page, whatever else is still looked for.
         let window = show(&mut ui, Phase::OfferFrenchPack, Patch::Unknown, HdState::Checking);
         assert!(window.contains("\nstatus\t0\tSi vous continuez sans installer, la question ne sera plus posée.\t\n"));
-        // Nobody has seen the card behind these pages.
+        // Nothing is said of the cards behind these pages. What goes on or has failed is told.
         for page in ["feedback", "news"] {
             ui.renderer_action(page);
-            let window = show(&mut ui, Phase::Current, Patch::Unknown, HdState::Asking);
-            assert!(window.contains(&format!("\nstatus\t0\t{later}\t\n")) && window.contains("\nquestions\t1\n"), "{page}");
+            for (phase, status) in [
+                (Phase::Current, "0\tYour game is up to date.\t"),
+                (Phase::Offline, "1\tUpdate check unavailable.\tYou can still play."),
+                (Phase::OfferFrenchPack, "0\tYour game is up to date.\t"),
+            ] {
+                let window = show(&mut ui, phase, Patch::Unknown, HdState::Asking);
+                assert!(window.contains(&format!("\nstatus\t{status}\n")) && window.contains("\nquestions\t"), "{page}\n{window}");
+            }
         }
         // The cards say what they wait for, what is done, and why nothing is offered.
         let card = |window: &str, name: &str| {

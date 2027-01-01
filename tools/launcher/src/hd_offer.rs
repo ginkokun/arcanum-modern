@@ -59,7 +59,7 @@ pub enum HdState {
 
 impl HdState {
     pub fn holds_the_start(self) -> bool {
-        matches!(self, Self::Checking | Self::Asking | Self::Waiting | Self::Downloading | Self::Failed(_))
+        matches!(self, Self::Waiting | Self::Downloading | Self::Failed(_))
     }
 
     pub fn can_install(self) -> bool {

@@ -217,7 +217,7 @@ struct View {
     patch: Patch,
     /// The language that comes with it.
     patch_language: Option<packs::PatchLanguage>,
-    /// Play has answered the questions: no other one comes before the game.
+    /// The game was started, by Play or by the countdown: no question comes before it.
     leaving: bool,
     /// Play was pressed while the game is open. It has answered and stopped nothing.
     game_open: bool,
