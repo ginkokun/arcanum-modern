@@ -30,6 +30,24 @@ The launcher formats Markdown headings, lists, emphasis, strikethrough and code.
 Links show their destination as text. No external images or HTML are loaded.
 The notes remain available offline after loading once. Use the link above the notes to open the release history.
 
+## The controller
+
+Everything works with a controller, as well as with the mouse, the keyboard and a touch
+screen. Its letters appear beside the keys with the first press, or at once in the game mode
+of a Steam Deck, and go away when it is unplugged.
+
+- **The cross or the left stick** moves the ring, **A** presses what is in it. The first press
+  only shows the ring, except that **A** starts the game where **Play** has it.
+- **Y** opens and closes the list of languages, **X** cancels the download of a language or
+  presses **Try again**, **LB** and **RB** turn the pages, the right stick scrolls.
+- **B** closes the list, a question in it or the privacy text. It never closes the launcher.
+- While **Play** is grey, the ring waits on **Try again**, the language or the open page, and
+  goes back to **Play** once that works again, unless you have moved it.
+- A button that is held when the window opens or comes back is no press. Controllers with
+  the layout of Nintendo press with their own **A**.
+
+The launcher closes its window, and with it the controller, before the game starts.
+
 ## Answers to the improvements
 
 - **Install** on a card installs that one. The other card keeps its question.
@@ -192,9 +210,11 @@ an HTTPS relay and Amazon SES. Enter an email address if you would like a reply.
 Leave it blank to send only the message and launcher version. No save,
 diagnostic log or installation identifier is attached. The launcher
 pauses automatic game startup while this tab is open. An unsuccessful send keeps
-both fields available for another attempt. Drafts are not saved when the launcher
-closes. The Privacy button explains what is sent, and the GitHub button opens
-the project repository.
+both fields available for another attempt. A message that is not sent is kept in
+`modern-ui/feedback-draft.txt` and is there the next time. The file holds the text only, never
+the email address, and is deleted once the message is sent or emptied. The Privacy button
+explains in the place of the message what is sent, and a second press brings the message
+back. The GitHub button opens the project repository.
 
 The recipient address and AWS credentials are not distributed in the launcher.
 The service configuration lives in `tools/community-service/`; its deployment

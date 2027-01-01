@@ -117,6 +117,21 @@ fn save_preferences(root: &Path, p: &Preferences) {
     }
 }
 
+const DRAFT: &str = "modern-ui/feedback-draft.txt";
+/// What was written for the developer and not sent yet. Never an email address.
+fn load_draft(root: &Path) -> String {
+    let text = fs::read(root.join(DRAFT)).ok().and_then(|bytes| String::from_utf8(bytes).ok());
+    text.filter(|text| text.len() <= 8000 && !text.contains('\0')).unwrap_or_default()
+}
+fn save_draft(root: &Path, text: &str) {
+    let path = root.join(DRAFT);
+    if text.trim().is_empty() {
+        let _ = fs::remove_file(path);
+    } else {
+        let _ = write_private(&path, text);
+    }
+}
+
 /// The UI and worker share a single transition for each UAP offer.
 /// RestartPending belongs to the old process, Updated to its successor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

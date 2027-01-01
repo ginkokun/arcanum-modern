@@ -678,11 +678,11 @@ static void draw_stage(double seconds)
 
 /* ---- Wells, keys and signs ---- */
 enum Piece {
-    KEY_DARK, KEY_LIT, PLAQUE, WELL, WELL_OPEN, PANEL, RING, BADGE,
+    KEY_DARK, KEY_LIT, PLAQUE, WELL, WELL_OPEN, PANEL, RING, BADGE, BUTTON_ROUND, BUTTON_WIDE,
     SIGN_WEBSITE, SIGN_DISCORD, SIGN_GITHUB, SIGN_WEBSITE_LIT, SIGN_DISCORD_LIT, SIGN_GITHUB_LIT,
     ICON_DOWN, ICON_UP, ICON_CROSS, ICON_TICK, ICON_CHOSEN, ICON_DOWNLOAD, ICON_DONE, ICON_BIN, ICON_BIN_LIT
 };
-enum { PANEL_MARGIN = 18, KEPT_PIECES = 64 };
+enum { PANEL_MARGIN = 18, BUTTON_MARGIN = 5, KEPT_PIECES = 64 };
 static struct { int piece, w, h; SDL_Texture* texture; } kept[KEPT_PIECES];
 static int next_kept;
 static Uint8 shade = 255; // A pressed sign is darker.
@@ -814,6 +814,16 @@ static void paint_shape(Picture* to, enum Piece piece)
             } else if (piece == BADGE) {
                 dab(p, 0, .6f * covers((round_edge(u - 1, v - 2, w - 2, h - 2, h / 2 - 1)) * .7f));
                 dab(p, 0x8d2417, covers(round_edge(u - 1, v - 1, w - 2, h - 2, h / 2 - 1)));
+            } else if (piece == BUTTON_ROUND || piece == BUTTON_WIDE) {
+                // A dark button in a brass ring, lit from above.
+                float bw = w - 2 * BUTTON_MARGIN, bh = h - 2 * BUTTON_MARGIN, radius = piece == BUTTON_ROUND ? bh / 2 : 7;
+                float bx = u - BUTTON_MARGIN, by = v - BUTTON_MARGIN, edge = round_edge(bx, by, bw, bh, radius);
+                dab(p, 0, .8f * SDL_clamp(.5f - round_edge(bx, by - 2, bw, bh, radius) / 4.5f, 0.f, 1.f));
+                dab(p, 0xb08a4d, covers(edge - 1.5f));
+                float far_x = .62f * bw, far_y = .7f * bh, dx = bx - .38f * bw, dy = by - .3f * bh;
+                float t = SDL_min(1.f, SDL_sqrtf((dx * dx + dy * dy) / (far_x * far_x + far_y * far_y)) / .72f);
+                Uint32 dark = (Uint32)(0x4a - t * (0x4a - 0x15)) << 16 | (Uint32)(0x3a - t * (0x3a - 0x10)) << 8 | (Uint32)(0x28 - t * (0x28 - 0x0b));
+                dab(p, dark, covers(edge));
             } else {
                 float near = icon->side;
                 u *= icon->side / w;
@@ -904,6 +914,15 @@ static void draw_plaque(SDL_FRect r, enum Piece piece, float size, const char* l
 }
 
 /* A hollow with a brass rod in it: how far something has come, or where the text stands. */
+/* A button of the controller. Its name is the one that it has on the device. */
+static void draw_button(float x, float y, const char* name)
+{
+    bool wide = name[1] != 0;
+    SDL_FRect r = {x, y, wide ? 34.f : 24.f, 24};
+    draw_piece(wide ? BUTTON_WIDE : BUTTON_ROUND, (SDL_FRect){r.x - BUTTON_MARGIN, r.y - BUTTON_MARGIN, r.w + 2 * BUTTON_MARGIN, r.h + 2 * BUTTON_MARGIN});
+    text_in(r, HEADING, wide ? 13 : 15, name, color(0xf6e7c6), CENTER);
+}
+
 static void draw_groove(SDL_FRect r, float from, float to, bool down)
 {
     static const Stop brass[] = {{0, 0x603a16ff}, {.16f, 0xbe883eff}, {.33f, 0xe8c074ff}, {.5f, 0xce9848ff},

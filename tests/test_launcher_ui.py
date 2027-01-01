@@ -131,6 +131,55 @@ def test_feedback(ui):
     assert ui.run(form, 'click=message', 'type=a', ui.state(), 'key=space', 'key=return', 'focus') == ['focus nothing']
 
 
+def test_a_message_is_kept(ui):
+    def draft(text):
+        return 'draft:' + text.encode().hex()
+    def form(kept):
+        escaped = kept.replace('\\', '\\\\').replace('\n', '\\n').replace('\t', '\\t')
+        return ui.state('Status\nEmail', tab=1, new=(f'draft\t{escaped}',))
+    # It is told a moment after the last letter, once, and never the address.
+    assert ui.run(form(''), 'click=message', 'type=Темно', 'type= здесь', 'wait=1', 'wait=600', 'focus', 'click=email',
+                  'type=me@example.org', 'wait=1', 'wait=600', 'focus', 'message') == [draft('Темно здесь'), 'message', 'email', 'message Темно здесь']
+    # The window begins with it, and tells nothing that the launcher knows.
+    kept = 'A \\ b\tc\nd'
+    assert ui.run(form(kept), 'wait=600', 'message', 'click=message', 'key=backspace', 'click=play') == [
+        *('message ' + kept).split('\n'), draft(kept[:-1]), 'play']
+    # Before it is sent and before the window closes at the latest, also when nothing is left.
+    sent = 'feedback:' + 'Ten letters'.encode().hex()
+    assert ui.run(form('Ten letter'), 'click=message', 'type=s', 'click=send') == [draft('Ten letters'), sent]
+    assert ui.run(form('T'), 'click=message', 'key=backspace', 'key=escape') == ['draft:', 'quit']
+    # A new state does not bring the old text back, and an older launcher is told nothing.
+    assert ui.run(form('T'), 'click=message', 'type=o', 'wait=1', 'wait=600', form('T'), 'message') == [draft('To'), 'message To']
+    assert ui.run(ui.state(tab=1), 'click=message', 'type=a', 'wait=1', 'wait=600', 'key=escape') == ['quit']
+
+
+def test_the_controller(ui):
+    plain = ui.state(new=())
+    # The first press shows the ring. Only Play can be pressed without it, since that is where it is.
+    assert ui.run(plain, 'ring', 'pad=down', 'ring', 'pad=down', 'ring') == ['ring hidden', 'ring play', 'ring feedbacks']
+    assert ui.run(plain, 'pad=a') == ['play']
+    assert ui.run(plain, 'click=auto', 'pad=a', 'ring', 'pad=a') == ['auto-start', 'ring auto', 'auto-start']
+    # Everything that can be pressed is reached, on every page.
+    asked = ui.state(new=ASKED + named('hd', 'uap'), offer=21)
+    failed = ui.state(new=('again\tTry again\tagain:start',))
+    for state in (plain, asked, failed, ui.state(new=(), tab=1), ui.state(new=(), playable='false')):
+        reached = [line for line in ui.run(state, 'pad=down', 'reach') if line.startswith('reached')]
+        assert len(reached) == 1 and 'not' not in reached[0], reached
+    # The buttons with a letter.
+    assert ui.run(plain, 'pad=y', 'pad=rb', 'pad=x', 'pad=b') == ['game-language', 'improvements']
+    assert ui.run(failed, 'pad=x', 'pad=b') == ['again:start']
+    # A grey Play is left for what can be done, and a held button is one press.
+    assert ui.run(ui.state(new=('again\tTry again\tplay',), playable='false'), 'pad=down', 'ring') == ['ring again']
+    assert ui.run(plain, 'hold=a', 'wait=700', 'focus') == ['play', 'play']
+    # A held direction goes on, and a stick works as the cross does.
+    assert ui.run(plain, 'pad=down', 'hold=down', 'wait=500', 'focus', 'let-go=down', 'wait=500', 'focus') == ['auto'] * 2
+    assert ui.run(plain, 'pad=up', 'stick=30000', 'focus', 'stick=0', 'focus') == ['play', 'feedbacks']
+    # Without it the letters are gone, and the mouse and the keys work on.
+    before, shown, after = ui.run(plain, 'frame', 'pad=down', 'frame', 'unplug', 'frame')
+    assert before == after != shown
+    assert ui.run(plain, 'pad=down', 'unplug', 'ring', 'click=play', 'key=tab', 'focus') == ['ring hidden', 'play', 'language']
+
+
 def test_letters(ui):
     """Nothing that the font has is drawn as a question mark."""
     words = [('Čeština', '?e?tina'), ('Łódź', '?ód?'), ('Русский', '?' * 7), ('Українська', '?' * 10)]

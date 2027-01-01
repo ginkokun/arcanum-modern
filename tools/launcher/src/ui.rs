@@ -56,7 +56,10 @@ pub(crate) struct Controls {
     /// A card that came by itself is shown, see `open_cards`. It does not hold the countdown.
     card_shown: bool,
     feedback_status: String,
-    sending: Option<mpsc::Receiver<String>>,
+    /// Ends with what to say, and with the message if it was sent.
+    sending: Option<mpsc::Receiver<(String, Option<String>)>>,
+    /// The message that the window begins with.
+    draft: String,
     /// When the game was found open last. It does not start by itself after that.
     game_asked: Option<Instant>,
 }
@@ -82,6 +85,7 @@ impl Controls {
             offered_at: None,
             feedback_status: String::new(),
             sending: None,
+            draft: crate::load_draft(&app.root),
         }
     }
 
@@ -183,20 +187,21 @@ impl Controls {
         self.sending = Some(rx);
         let lang = self.prefs.language.clone();
         thread::spawn(move || {
-            let status = if send_feedback(&body, &email).is_ok() {
-                localized(
+            let _ = tx.send(if send_feedback(&body, &email).is_ok() {
+                let status = localized(
                     &lang,
                     "Merci, votre retour a été envoyé.",
                     "Thank you, your feedback was sent.",
-                )
+                );
+                (status, Some(body))
             } else {
-                localized(
+                let status = localized(
                     &lang,
                     "Envoi impossible. Vérifiez la connexion et le texte (10–2000 caractères).",
                     "Could not send. Check connection and text (10–2000 characters).",
-                )
-            };
-            let _ = tx.send(status);
+                );
+                (status, None)
+            });
         });
     }
 
@@ -368,7 +373,11 @@ impl Controls {
             self.offered_at = Some(Instant::now());
         }
         if let Some(rx) = &self.sending {
-            if let Ok(status) = rx.try_recv() {
+            if let Ok((status, sent)) = rx.try_recv() {
+                // What was changed meanwhile stays.
+                if sent.is_some_and(|sent| sent == crate::load_draft(&self.app.root)) {
+                    crate::save_draft(&self.app.root, "");
+                }
                 self.feedback_status = status;
                 self.sending = None;
             }
@@ -897,7 +906,7 @@ pub(crate) mod tests {
         ui.sending = Some(rx);
         ui.app.set(|v| v.phase = Phase::RestartPending);
         assert!(ui.tick() == Next::Wait);
-        tx.send("sent".into())?;
+        tx.send(("sent".into(), None))?;
         assert!(ui.tick() == Next::Close);
         assert_eq!(ui.feedback_status, "sent");
         Ok(())
