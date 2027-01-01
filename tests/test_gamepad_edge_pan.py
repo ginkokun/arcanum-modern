@@ -34,7 +34,7 @@ claim = between(pad, "    if(!gamepad.active){pad_radial=false;return;}", "    i
 # call that turns the pointer into the engine's mouse position.
 walk = between(pad, "        if(!tactical_active() && !pad_aiming() && gamepad.left.length>0.1f) {",
                "        if(pressed&PAD_BUTTON(modern_pad_confirm(&gamepad)))pad_world_activate();")
-point = between(pad, "    if(!pad_target_stick_blocked && gamepad.right.length>0.05f) {",
+point = between(pad, "    if(!pad_target_stick_blocked && !asking_world && gamepad.right.length>0.05f) {",
                 "    static bool pad_prev_lt")
 hover = between(pad, "    if(!modal && pad_cursor_mode && !hud_region(mouse_x,mouse_y))", "\n}")
 # Input that hands control back from the controller, and a disconnected device.
@@ -61,7 +61,7 @@ typedef struct { int x,y; } TigMouseState;
 static ModernGamepad gamepad={.cursor_speed=100};
 static TigMouseState engine_mouse={400,250};
 static bool enabled=true, pad_cursor_mode, pad_target_stick_blocked, pad_radial, pad_owns_pointer, tactical, aiming;
-static bool follow, menu, journal, ui_consumes;
+static bool follow, menu, journal, asking_world, ui_consumes;
 static int panel;
 static struct { int pages; } album;
 static struct { bool active; } portrait_editor;
@@ -143,6 +143,12 @@ int main(void)
     assert(frame(0,0)==-1);
     engine_mouse.x=0; assert(frame(0,0)==SCROLL_DIRECTION_LEFT);
     engine_mouse.x=799; assert(frame(0,0)==SCROLL_DIRECTION_RIGHT);
+
+    /* A question over the world has its lit answer and no pointer beside it. */
+    asking_world=true;
+    for(int i=0;i<30;i++) frame(0,-1);
+    assert(!pad_cursor_mode && mouse_x==800);
+    asking_world=false;
 
     /* The visible right-stick pointer pans, also while the stick rests. */
     push_pointer_left();

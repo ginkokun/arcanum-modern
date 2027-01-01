@@ -201,7 +201,7 @@ function keyLight() {
 }
 const cells = ([top, mid, low]) => () => { const c = canvas(762, 16.4), g = c.getContext('2d'); g.fillStyle = shades(g, [0, 0, 0, c.height], [[0, top], [.4, mid], [1, low]]); g.fillRect(0, 0, c.width, c.height); return c; };
 /* glass of a gauge in a groove of the order: bright to its very end, or a little of it could not be seen */
-const tubeGlass = ([top, mid, low]) => () => { const c = canvas(200, 10), g = c.getContext('2d'); g.beginPath(); g.roundRect(0, 0, 200, 10, 4); g.clip(); g.fillStyle = shades(g, [0, 0, 0, 10], [[0, top], [.4, mid], [1, low]]); g.fillRect(0, 0, 200, 10); g.fillStyle = 'rgba(255,236,205,.20)'; g.fillRect(0, 1.6, 200, 1.8); return c; };
+const tubeGlass = ([top, mid, low], h = 10) => () => { const c = canvas(200, h), g = c.getContext('2d'); g.beginPath(); g.roundRect(0, 0, 200, h, 4); g.clip(); g.fillStyle = shades(g, [0, 0, 0, h], [[0, top], [.4, mid], [1, low]]); g.fillRect(0, 0, 200, h); g.fillStyle = 'rgba(255,236,205,.20)'; g.fillRect(0, h * .16, 200, h * .18); return c; };
 /* the thread of a slip in the colour of what it says: drawn white, the engine gives the colour */
 function thread_() { const c = canvas(64, 64), g = c.getContext('2d'); g.scale(FINE, FINE); g.strokeStyle = '#fff'; g.lineWidth = 1.7; g.beginPath(); g.roundRect(2.6, 2.6, 64 / FINE - 5.2, 64 / FINE - 5.2, 3.4); g.stroke(); return c; }
 
@@ -249,6 +249,8 @@ const PANELS = {
   sign_cross: [18, 18, {}, T => mark(T, 18, 18, g => { stick(g, 3.6, 3.6, 14.4, 14.4, 3); stick(g, 14.4, 3.6, 3.6, 14.4, 3); }), { edge: 3 }],
   order: [...ORDER, {}, orderBoard, { edge: 18, seed: 233 }], seat: seat(0, 0), seat_on: seat(0, 1), seat_wide: seat(1, 0), seat_wide_on: seat(1, 1),
   eye: [...un(45, 54.4), {}, T => T.window(...p(...un(2.2, 2.2, 40.6, 50)), { t: 2.2 * 1.2 * U, r: 1.4, h: 2, deep: 2.2, m: brass({ x: 9, age: .6 }), fill: bed() }), { on: 0, edge: 3 }],
+  /* one groove for health, fatigue or poison of whoever is looked at, in the brass of the eye; cut to its length */
+  trough: [...un(330, 12.6), { left: 9, right: 9 }, T => T.window(...p(...un(2.2, 2.2, 325.6, 8.2)), { t: 2.2 * 1.2 * U, r: 1.4, h: 2, deep: 2.2, m: brass({ x: 9, y: 30, age: .6 }), fill: bed() }), { on: 0, edge: 3 }],
   points: [...un(...POINTS), {}, T => {
     const q = p(...un(0, 0, ...POINTS)), w = p(...un(2.5, 2.2, POINTS[0] - 5, 10.1)); T.part({ box: pad(...q), draw: rr(...q, 3), z: 'on', prof: P.round(2.4, 1.8), m: oldBrass({ x: 8, age: .7 }) });
     T.part({ box: pad(...w), draw: rr(...w, 1.5), z: { cut: 2.4 }, prof: P.flat(0), m: bed() });
@@ -360,14 +362,15 @@ function coins() {
   }
   return c;
 }
-const KEEP = { tube_ally: [5, 0, 5, 0], tube_foe: [5, 0, 5, 0], key_light: [10, 0, 10, 0], thread_state: [16, 16, 16, 16] };
+const KEEP = { ...Object.fromEntries(['ally', 'foe', 'health', 'fatigue', 'poison'].map(name => ['tube_' + name, [5, 0, 5, 0]])), key_light: [10, 0, 10, 0], thread_state: [16, 16, 16, 16] };
 const flat = (name, picture) => ({ name, picture, edge: 0, w: picture.width, h: picture.height, ends: KEEP[name] || [0, 0, 0, 0] });
 const PAINTED = {
   liquid_health: () => liquid(LIQUIDS.health), liquid_fatigue: () => liquid(LIQUIDS.fatigue), surface_health: () => surface(LIQUIDS.health), surface_fatigue: () => surface(LIQUIDS.fatigue), glass, thread, rings,
   bar_health: () => bar(['#3d0a08', '#8f1f16', '#d0463a']), bar_fatigue: () => bar(['#0c1a3d', '#274a94', '#5f87d8']), bar_poison: () => bar(['#12300d', '#346f27', '#6cb858']),
   seat_can: () => seatLight(0, 0), seat_can_wide: () => seatLight(1, 0), seat_aim: () => seatLight(0, 1), seat_aim_wide: () => seatLight(1, 1),
   key_light: keyLight, points_left: cells(['#5b8f4e', '#86bd70', '#3d6b33']), points_spent: cells(['#b8782c', '#e2a950', '#7d4c17']), points_none: cells(['#1d1811', '#39311f', '#2a2419']),
-  tube_ally: tubeGlass(['#3f7a3a', '#69b358', '#234a20']), tube_foe: tubeGlass(['#8c1f16', '#c23426', '#6d0f0c']), thread_state: thread_,
+  tube_ally: tubeGlass(['#3f7a3a', '#69b358', '#234a20']), tube_foe: tubeGlass(['#8c1f16', '#c23426', '#6d0f0c']),
+  tube_health: tubeGlass(['#a62a1e', '#d0463a', '#7a140e'], 16), tube_fatigue: tubeGlass(['#3a62b4', '#5f87d8', '#274a94'], 16), tube_poison: tubeGlass(['#4b9440', '#6cb858', '#2c6225'], 16), thread_state: thread_,
   coins, bubble, sky: skyDay, sky_pane: skyPane, ...Object.fromEntries(MOONS.map((_, n) => ['moon_' + n, () => moonShade(n)])),
 };
 

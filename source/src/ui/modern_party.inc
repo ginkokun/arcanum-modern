@@ -26,7 +26,19 @@ static bool party_can_dismiss(int64_t obj)
         && intgame_mode_get()==INTGAME_MODE_MAIN && !dialog_ui_is_local_pc_in_dialog()
         && critter_can_command_familiar(obj);
 }
-static SDL_FRect party_menu_rect(void){return (SDL_FRect){114,party_menu_y,265,party_can_dismiss(party_menu_obj)?329:294};}
+/* The orders of a companion. On the slip a row reaches from thread to thread, so that no
+ * place between two of them is without an answer. */
+static const float PARTY_ORDER=33.6f;
+static SDL_FRect party_menu_rect(void)
+{
+    int rows=party_can_dismiss(party_menu_obj)?9:8;
+    return (SDL_FRect){114,party_menu_y,265,slip_sheet?26.2f+rows*PARTY_ORDER:14+rows*35};
+}
+static SDL_FRect party_order_rect(SDL_FRect menu,int row)
+{
+    if(slip_sheet)return (SDL_FRect){menu.x+6.7f,menu.y+12.9f+row*PARTY_ORDER,menu.w-13.4f,PARTY_ORDER};
+    return (SDL_FRect){menu.x+8,menu.y+8+row*35,menu.w-16,31};
+}
 static SDL_FRect party_player_rect(void)
 {
     return party_rect(0);
@@ -123,6 +135,16 @@ static void party_tip(const char* detail,float y)
     tip.x=114;tip.y=fmaxf(8,fminf(canvas_h-tip.h-8,y));
     hud_tip(detail,tip,12,8);
 }
+static void party_order(SDL_FRect menu,int row,int action,const char* label,bool available)
+{
+    SDL_FRect r=party_order_rect(menu,row);
+    if(!slip_sheet){tactical_button(r,action,label,false,available);return;}
+    bool hover=available && !pad_focus_shown() && inside(r,mouse_x,mouse_y);
+    if(row)hud_slip_line(menu.x+20,r.y-0.5f,menu.w-40);
+    if(hover)game_row_light((SDL_FRect){r.x,r.y+0.8f,r.w,r.h-1.6f});
+    if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){r,action,available};
+    button_label(BUTTON_FONT,label,(SDL_FRect){r.x+3.5f,r.y+3,r.w-7,r.h-6},true,game_control_color(false,hover,available));
+}
 static void draw_party(void)
 {
     if(!party_visible())return;
@@ -179,16 +201,16 @@ static void draw_party(void)
         }
     }
     if(party_menu_obj){
-        SDL_FRect r=party_menu_rect();hud_panel(r);
+        SDL_FRect r=party_menu_rect();hud_slip(r);
         for(int i=0;i<8;i++){
             const char* label=game_text(modern_follower_text(i));
             if(i==FOLLOWER_UI_COMMAND_WAIT && critter_is_bound_familiar(party_menu_obj)
                 && (obj_field_int32_get(party_menu_obj,OBJ_F_NPC_FLAGS)&ONF_AI_WAIT_HERE))
                 label=tr("Suivre","Follow");
-            tactical_button((SDL_FRect){r.x+8,r.y+8+i*35,r.w-16,31},1940+i,label,false,modern_follower_command_available(party_menu_obj,i));
+            party_order(r,i,1940+i,label,modern_follower_command_available(party_menu_obj,i));
         }
         if(party_can_dismiss(party_menu_obj))
-            tactical_button((SDL_FRect){r.x+8,r.y+288,r.w-16,31},1948,tr("Renvoyer le familier","Dismiss familiar"),false,true);
+            party_order(r,8,1948,tr("Renvoyer le familier","Dismiss familiar"),true);
     }
 }
 static void party_control_portrait(int64_t obj)
@@ -247,14 +269,9 @@ static bool party_action(int action)
     if(action==1948){
         int64_t obj=party_action_obj;
         if(!party_can_dismiss(obj))return true;
-        const SDL_MessageBoxButtonData choices[]={
-            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT|SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,0,tr("Garder","Keep")},
-            {0,1,tr("Renvoyer","Dismiss")}
-        };
-        SDL_MessageBoxData box={SDL_MESSAGEBOX_WARNING,window,tr("Renvoyer le familier","Dismiss familiar"),
-            tr("Ce familier disparaîtra définitivement. Le renvoyer ?","This familiar will disappear permanently. Dismiss it?"),2,choices,NULL};
-        int choice=0;
-        if(SDL_ShowMessageBox(&box,&choice) && choice==1 && party_can_dismiss(obj)){
+        if(world_question(tr("Renvoyer le familier","Dismiss familiar"),
+            tr("Ce familier disparaîtra définitivement. Le renvoyer ?","This familiar will disappear permanently. Dismiss it?"),
+            tr("Garder","Keep"),tr("Renvoyer","Dismiss")) && party_can_dismiss(obj)){
             modern_party_set_grouped(obj,true);
             critter_dismiss_familiar(obj);
         }

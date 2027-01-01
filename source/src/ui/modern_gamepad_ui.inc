@@ -29,7 +29,7 @@ static bool pad_aiming(void)
 
 static bool pad_modal(void)
 {
-    return native_menu() || journal || native_panel() || album.pages || portrait_editor.active;
+    return native_menu() || asking_world || journal || native_panel() || album.pages || portrait_editor.active;
 }
 
 /* The engine keeps the controller pointer's last world position, which may be at a
@@ -58,6 +58,7 @@ static int pad_screen(void)
     if(portrait_editor.active)screen=302;
     if(intgame_mode_get()==INTGAME_MODE_QUANTITY)screen=303;
     if(save_directory_open)screen=304+save_directory_phase;
+    if(asking_world)screen=313;
     return screen;
 }
 
@@ -436,6 +437,7 @@ static void pad_activate_focus(bool secondary)
 
 static void pad_cancel(void)
 {
+    if(asking_world){pending_action=451;return;}
     if(save_directory_open){save_directory_cancel();return;}
     modern_pad_log("cancel",pad_screen(),intgame_mode_get());
     if(item_menu_valid()){item_menu_close();return;}
@@ -783,7 +785,7 @@ static void pad_ui_tick(void)
         |(gamepad.left_trigger?2:0)|(gamepad.right_trigger?4:0);
     if(navigation_now!=navigation){modern_pad_log("navigation",screen,navigation_now);navigation=navigation_now;}
     int mode=intgame_mode_get();
-    if(mode!=pad_target_mode) {
+    if(!asking_world && mode!=pad_target_mode) {
         pad_target_mode=mode;
         if(pad_aiming()) {
             pad_cursor_mode=true;pad_target=0;mouse_x=canvas_w/2;mouse_y=canvas_h/2;
@@ -955,7 +957,8 @@ static void pad_ui_tick(void)
      * pointer motion may replace a deliberately selected actor. */
     if(pad_target_stick_blocked && gamepad.right.length<=0.05f
         && !(gamepad.held&PAD_BUTTON(SDL_GAMEPAD_BUTTON_RIGHT_STICK)))pad_target_stick_blocked=false;
-    if(!pad_target_stick_blocked && gamepad.right.length>0.05f) {
+    /* A question has one ring for its answers and no second choice beside it. */
+    if(!pad_target_stick_blocked && !asking_world && gamepad.right.length>0.05f) {
         pad_cursor_mode=true;pad_target=0;
         mouse_x=SDL_clamp(mouse_x+gamepad.right.x*seconds*800*gamepad.cursor_speed/100,0,canvas_w-1);
         mouse_y=SDL_clamp(mouse_y+gamepad.right.y*seconds*800*gamepad.cursor_speed/100,0,canvas_h-1);
@@ -1467,6 +1470,7 @@ static void pad_draw(void)
         } else if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
             pad_draw_focus(focus);
     }
+    if(asking_world)return; /* its buttons are explained on its own wood */
     int64_t actor=modal?0:combat_input_actor();
     bool combat=!modal && (combat_turn_based_is_active() || combat_critter_is_combat_mode_active(player_get_local_pc_obj()));
     SDL_FRect selection={0};

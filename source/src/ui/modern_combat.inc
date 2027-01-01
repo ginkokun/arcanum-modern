@@ -305,7 +305,7 @@ static bool tactical_camera_event(SDL_Event* event)
         tactical_camera.buttons&=~SDL_BUTTON_MASK(event->button.button);
         return true;
     }
-    if(!modern_combat_input_blocked())return false;
+    if(asking_world || !modern_combat_input_blocked())return false;
     if((event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP)
         && (key_is(KB_MODE,event->key.scancode,event->key.mod)
             || key_is(KB_HUD,event->key.scancode,event->key.mod)))return false;

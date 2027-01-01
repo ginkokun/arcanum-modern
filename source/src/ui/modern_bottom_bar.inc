@@ -191,6 +191,30 @@ static SDL_FRect bottom_hover_overflow(SDL_FRect content,const ModernDetails* de
     return (SDL_FRect){content.x-12,content.y-10,content.w+24,content.h+20};
 }
 
+/* Whoever is looked at has the frame and the gauges of the fighter whose turn it is, who
+ * stands at the same place of the same window. */
+static void bottom_hover_portrait(int number,SDL_FRect content)
+{
+    if(!world_sheet){draw_portrait(number,(SDL_FRect){content.x,content.y+2,48,fminf(57,content.h-2)});return;}
+    world_piece(PANEL_EYE,(SDL_FRect){content.x+.1f,content.y+2.2f,45,54.4f});
+    portrait_picture(number,(SDL_FRect){content.x+2.3f,content.y+4.4f,40.6f,50});
+}
+
+/* The liquid is as long as in the former bar and a little higher. Between
+ * large letters a bar may have no room for two ends of brass. */
+static void bottom_hover_gauge(SDL_FRect bar,int kind,float fraction,SDL_Color color)
+{
+    if(!world_sheet || bar.w<13){
+        fill(bar, (SDL_Color) { 35, 30, 25, 255 });
+        fill((SDL_FRect){bar.x+1,bar.y+1,(bar.w-2)*fraction,bar.h-2},color);
+        outline(bar, MUTED);
+        return;
+    }
+    world_length(PANEL_TROUGH,(SDL_FRect){bar.x-1.2f,bar.y+bar.h/2-6.3f,bar.w+2.4f,12.6f},WORLD_LIGHT);
+    if(fraction>0)world_piece(kind==1?PANEL_TUBE_FATIGUE:kind==2?PANEL_TUBE_POISON:PANEL_TUBE_HEALTH,
+        (SDL_FRect){bar.x+1,bar.y+bar.h/2-4,fmaxf(2,(bar.w-2)*fraction),8});
+}
+
 static bool draw_bottom_hover(SDL_FRect content)
 {
     const ModernDetails* detail=bottom_hover_detail();if(!detail)return false;
@@ -201,11 +225,11 @@ static bool draw_bottom_hover(SDL_FRect content)
     float bar_height=detail->bar_count?line_height:0,extra_height=detail->extra_count && !compact?24:0;
     SDL_FRect overflow=bottom_hover_overflow(content,detail);
     if(overflow.h>0) {
-        hud_panel(overflow);
+        hud_slip(overflow);
         content=(SDL_FRect){overflow.x+12,overflow.y+10,overflow.w-24,overflow.h-20};
     }
     bool picture=detail->portrait>=0 || detail->icon>=0;
-    if(detail->portrait>=0)draw_portrait(detail->portrait,(SDL_FRect){content.x,content.y+2,48,fminf(57,content.h-2)});
+    if(detail->portrait>=0)bottom_hover_portrait(detail->portrait,content);
     else if(detail->icon>=0)draw_art(detail->icon,(SDL_FRect){content.x,content.y+2,48,48},true);
     if(picture){content.x+=58;content.w-=58;}
     char description[40100]="";size_t used=0;
@@ -245,10 +269,7 @@ static bool draw_bottom_hover(SDL_FRect content)
         const char* value=game_text(detail->lines[i]);float value_width=ceilf(button_text_bounds(0,value).w)+4;
         float x=content.x+j*(column+gap);
         SDL_FRect bar={x,y+(bar_height-9)/2,fmaxf(4,column-value_width-6),9};
-        fill(bar, (SDL_Color) { 35, 30, 25, 255 });
-        float fraction=fmaxf(0,fminf(1,detail->bar_values[j]/100.f));
-        fill((SDL_FRect){bar.x+1,bar.y+1,(bar.w-2)*fraction,bar.h-2},color);
-        outline(bar, MUTED);
+        bottom_hover_gauge(bar,kind,fmaxf(0,fminf(1,detail->bar_values[j]/100.f)),color);
         button_label(0,value,(SDL_FRect){x+bar.w+6,y,column-bar.w-6,bar_height},true,color);
     }
     float icons_x=compact?text.x+text.w:content.x;

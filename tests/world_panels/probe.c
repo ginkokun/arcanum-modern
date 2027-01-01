@@ -22,7 +22,7 @@ static void probe_sky(float middle, float midnight, float hour, int moon);
 enum { HERO = 1, FRIENDS, WOLVES = 40, GUN = 100, POTION, ITEM_ART = 1000, SIGN_ART = 5000 };
 
 typedef enum { FIGHT = 1, WAIT = 2, AMMO = 4, POINTS = 8, POISON = 16, LIT = 32, WORLD_MAP = 64, DIALOG = 128, REAL_TIME = 256,
-    LARGE = 512, HURT = 1024, MESSAGE = 2048, BANK = 4096, HINT = 8192, LOG = 16384, QUOTE = 32768 } Traits;
+    LARGE = 512, HURT = 1024, MESSAGE = 2048, BANK = 4096, HINT = 8192, LOG = 16384, QUOTE = 32768, LOOK = 65536 } Traits;
 enum { CLOCK = -1, CUT = -2 };
 
 static const struct {
@@ -44,6 +44,9 @@ static const struct {
     { "fight-quote", 1, 2, FIGHT | QUOTE },
     { "fight-quote-dear", 3, 1, FIGHT | QUOTE | LARGE },
     { "log", 1, 1, LOG | REAL_TIME },
+    { "look", 1, 1, LOOK },
+    { "look-large", 1, 1, LOOK | LARGE | POISON },
+    { "fight-look", 2, 1, FIGHT | LOOK },
     { "hint-hero", 1, 1, LARGE | HINT, 2730 },
     { "hint-clock", 1, 1, HINT, CLOCK },
     { "hint-plate", 2, 1, POINTS | HINT, 1800 },
@@ -80,7 +83,15 @@ bool modern_schematic_state(ModernSchematic* state)
 float SDL_fabsf(float x) { return x < 0 ? -x : x; }
 int hrp_iso_window_width_get(void) { return screen_w; }
 int hrp_iso_window_height_get(void) { return screen_h; }
-const ModernDetails* modern_hover_details(void) { return NULL; }
+/* Who lies under the pointer: a name, a level and two gauges with their figures. */
+const ModernDetails* modern_hover_details(void)
+{
+    static ModernDetails who = { .count = 4, .icon = -1, .portrait = 1, .bar_count = 2, .bar_values = { 55, 20 }, .bar_lines = { 2, 3 },
+        .title = "Magnus", .lines = { "Magnus", "Level: 9", "34 / 61", "9 / 44" } };
+    who.bar_kinds[0] = has(POISON) ? 2 : 0;
+    who.bar_kinds[1] = 1;
+    return has(LOOK) ? &who : NULL;
+}
 
 /* The clock of the game. */
 static int minute;
@@ -186,7 +197,11 @@ void location_xy(int64_t location, int64_t* x, int64_t* y)
     *y = screen_h / 2;
 }
 
-bool critter_can_command_familiar(int64_t critter) { return critter != 0; }
+static bool commands_familiar = true;
+bool critter_can_command_familiar(int64_t critter) { return critter && commands_familiar; }
+const char* modern_follower_text(int command) { return words(40 + command, 12); }
+bool modern_follower_command_available(int64_t critter, int command) { return critter && command != 3; }
+void modern_follower_log_menu(int64_t critter) { assert(critter); }
 bool critter_is_bound_familiar(int64_t critter)
 {
     (void)critter;
@@ -346,7 +361,7 @@ static const float MOST_STRETCH = 1.5f, FEWEST_PIXELS = 1.2f;
 static bool has_grain(int piece)
 {
     return !(piece >= PANEL_LIQUID_HEALTH && piece <= PANEL_BAR_POISON) && !(piece >= PANEL_SKY && piece <= PANEL_MOON_7)
-        && piece != PANEL_TUBE_ALLY && piece != PANEL_TUBE_FOE && !(piece >= PANEL_POINTS_LEFT && piece <= PANEL_POINTS_NONE)
+        && piece != PANEL_TUBE_ALLY && piece != PANEL_TUBE_FOE && !(piece >= PANEL_TUBE_HEALTH && piece <= PANEL_TUBE_POISON) && !(piece >= PANEL_POINTS_LEFT && piece <= PANEL_POINTS_NONE)
         && piece != PANEL_THREAD_STATE;
 }
 
@@ -490,12 +505,16 @@ static void signs_check(void)
     gauge_check(find(PANEL_THREAD, all), level_progress_towards_next_level(HERO) / 1000.f, 1, bottom_bar_rect(0, 0, 980, 1).w, bottom_bar_rect(0, 0, 1, 15).h);
     gauge_check(find(PANEL_COINS, all), 1, 1, bottom_bar_rect(0, 0, 76, 1).w, bottom_bar_rect(0, 0, 1, 44).h);
     assert(!find(PANEL_COUNT + 250, all) == !has(AMMO));
-    if (has(FIGHT)) {
+    if (has(LOOK)) { /* a frame and two gauges stand where the fighter whose turn it is would be */
+        assert(laid_times(PANEL_EYE) == 1 && laid_times(PANEL_TROUGH) == 2 && !laid_times(PANEL_POINTS_NONE));
+        assert(laid_times(has(POISON) ? PANEL_TUBE_POISON : PANEL_TUBE_HEALTH) == 1 && laid_times(PANEL_TUBE_FATIGUE) == 1);
+    }
+    if (has(FIGHT) && !has(LOOK)) {
         /* One cell for every point of action: 16 in all, 9 left, of which the order under the pointer would take 8. */
         assert(laid_times(PANEL_POINTS_LEFT) == (has(QUOTE) ? 1 : 9));
         assert(laid_times(PANEL_POINTS_SPENT) == 9 - laid_times(PANEL_POINTS_LEFT) && laid_times(PANEL_POINTS_NONE) == 7);
         assert(!laid_times(PANEL_KEY_LIGHT) == has(WAIT));
-    } else assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
+    } else if (!has(FIGHT)) assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
     for (int i = 0; i < button_count; i++) {
         SDL_FRect r = buttons[i].rect;
         int action = buttons[i].action;
@@ -668,7 +687,7 @@ static void names_check(void)
     stdout = lines;
 }
 
-/* The list of spells and the orders of a companion have the buttons of their own windows. */
+/* The list of spells has the buttons of its own window, and so have the orders of a companion without the slip. */
 static void buttons_check(void)
 {
     static const int actions[] = { 840, 1110, 1111, 1940, 1948 };
@@ -680,6 +699,130 @@ static void buttons_check(void)
         tactical_button((SDL_FRect) { 400, 400, 205, 34 }, actions[i], i == 1 ? "<" : "OK", false, true);
         assert(!laid_count && button_count == 1);
     }
+    button_count = 0;
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* Whoever is looked at: the gauge says as much as the former bar, on the same length and no lower,
+ * its brass stays clear of the figure beside it, and the frame leaves the face more room than before. */
+static void look_check(void)
+{
+    if (!world_sheet) return;
+    static const int liquids[] = { PANEL_TUBE_HEALTH, PANEL_TUBE_FATIGUE, PANEL_TUBE_POISON };
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    for (int w = 4; w < 440; w += 3)
+        for (int i = 0; i < 9; i++) {
+            SDL_FRect bar = { 500, 800, w, 9 };
+            float fraction = i % 3 / 2.0f;
+            laid_count = 0;
+            bottom_hover_gauge(bar, i / 3, fraction, GOLD);
+            assert(!laid_count == (w < 13));
+            if (!laid_count) continue;
+            SDL_FRect groove = laid[0].rect, liquid = laid[laid_count - 1].rect;
+            assert(laid[0].piece == PANEL_TROUGH && groove.x >= bar.x - 2 && groove.x + groove.w <= bar.x + bar.w + 2);
+            assert(laid_count == (fraction > 0 ? 2 : 1));
+            if (laid_count == 2) assert(laid[1].piece == liquids[i / 3] && fabsf(liquid.w - (w - 2) * fraction) < 0.01f && liquid.h > 7);
+        }
+    laid_count = 0;
+    bottom_hover_portrait(1, (SDL_FRect) { 500, 780, 437, 62 });
+    assert(laid_count == 1 && laid[0].piece == PANEL_EYE && laid[0].rect.x > 499.9f && laid[0].rect.x + laid[0].rect.w < 548);
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* The orders of a companion: as many as before, each at least as large, one right below the other
+ * so that no place between them is without an answer, and the whole menu on the screen. */
+static void orders_check(void)
+{
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    while (has(FIGHT) || !opened[scene].friends) scene++;
+    party_count = opened[scene].friends;
+    for (int i = 0; i < party_count; i++) party_members[i] = FRIENDS + i;
+    for (int i = 0; i < 2 * 10; i++) {
+        bool familiar = i % 2;
+        commands_familiar = familiar;
+        party_open_commands(FRIENDS, canvas_h * (i / 2) / 9);
+        SDL_FRect menu = party_menu_rect();
+        int row = 0, count = familiar ? 9 : 8;
+        button_count = 0;
+        draw_party();
+        assert(!slip_sheet || !memcmp(&last_slip, &menu, sizeof(menu)));
+        assert(menu.y >= 88 && menu.y + menu.h <= canvas_h - 129.9f);
+        for (int k = 0; k < button_count; k++) {
+            SDL_FRect r = buttons[k].rect;
+            if (buttons[k].action < 1940 || buttons[k].action > 1948) continue;
+            assert(buttons[k].action == 1940 + row && r.w > 248.9f && r.h > 30.9f);
+            assert(r.x > menu.x + 5 && r.x + r.w < menu.x + menu.w - 5 && r.y > menu.y + 5 && r.y + r.h < menu.y + menu.h - 5);
+            if (slip_sheet && row) assert(fabsf(r.y - buttons[k - 1].rect.y - buttons[k - 1].rect.h) < 0.01f);
+            row++;
+        }
+        assert(row == count);
+    }
+    commands_familiar = true;
+    party_menu_obj = 0;
+    button_count = scene = 0;
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* The question over the world is on the screen with both answers, the harmless one first, and
+ * nothing below it can be pressed. */
+static void question_check(void)
+{
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    static char title[40];
+    SDL_strlcpy(title, words(3, 22), sizeof(title));
+    question.title = title;
+    question.keep = tr("Garder", "Keep");
+    question.act = tr("Renvoyer", "Dismiss");
+    asking_world = true;
+    for (int i = 0; i < 2 * 4; i++) {
+        static char text[200]; /* the question is asked again below */
+        SDL_strlcpy(text, words(5, 30 + i / 2 * 50), sizeof(text));
+        question.text = text;
+        question.focus = i % 4 ? 451 : 450;
+        gamepad.active = gamepad.enabled = i % 2;
+        gamepad.device = i % 2 ? (SDL_Gamepad*)&gamepad : NULL;
+        panels_draw();
+        drawing_play_panel = true;
+        draw_world_question();
+        drawing_play_panel = false;
+        assert(button_count == 2 && buttons[0].action == 451 && buttons[1].action == 450 && !drawing_game_window);
+        SDL_FRect keep = buttons[0].rect, act = buttons[1].rect;
+        assert(keep.w == act.w && keep.w > 200 && keep.h == 50 && act.y == keep.y && act.x > keep.x + keep.w + 12);
+        assert(keep.x > 36.9f && act.x + act.w < canvas_w - 36.9f && keep.y > 60 && keep.y + keep.h < canvas_h - 36);
+        assert(pad_modal() && pad_screen() == 313);
+    }
+    /* A controller gives the lit answer, also after the mouse or the keyboard took over for a while. */
+    for (int i = 0; i < 3; i++) {
+        question.focus = 451;
+        pad_draw_context = -1;
+        for (int step = 0; step < 4; step++) {
+            gamepad.active = gamepad.enabled = step != 2;
+            gamepad.device = (SDL_Gamepad*)&gamepad;
+            if (step == 1 && i) pad_focus_index = 1;
+            if (step == 2 && i == 2) question.focus = 451;
+            drawing_play_panel = true;
+            draw_world_question();
+            drawing_play_panel = false;
+            pad_collect_focus();
+            assert(pad_focus_count == 2 && pad_focus_nodes[pad_focus_index].action == question.focus);
+        }
+        assert(question.focus == (i == 1 ? 450 : 451));
+        pending_action = -1;
+        pad_activate_focus(false);
+        assert(pending_action == question.focus);
+    }
+    pending_action = -1;
+    asking_world = false;
+    memset(&gamepad, 0, sizeof(gamepad));
     button_count = 0;
     fclose(stdout);
     stdout = lines;
@@ -770,6 +913,9 @@ int main(int argc, char** argv)
         portraits_check();
         names_check();
         buttons_check();
+        look_check();
+        orders_check();
+        question_check();
         motion_check();
         clock_check();
         sand_check();

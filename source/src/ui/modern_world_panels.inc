@@ -96,12 +96,13 @@ static void world_bubble(float x, float y, float size)
     SDL_RenderTexture(renderer, world_sheet, &(SDL_FRect) { p->x, p->y, p->w, p->h }, &(SDL_FRect) { x - size / 2, y - size / 2, size, size });
 }
 
-/* Seconds for what moves on the panels. They stand still while a window covers the world. */
+/* Seconds for what moves on the panels. They stand still while a window covers the world
+ * or a question stops it. */
 static float world_seconds(void)
 {
     static Uint64 seen, spent;
     Uint64 now = SDL_GetTicks();
-    if (!journal && !native_panel()) spent += SDL_min(now - seen, 100);
+    if (!journal && !native_panel() && !asking_world) spent += SDL_min(now - seen, 100);
     seen = now;
     return spent / 1000.0f;
 }

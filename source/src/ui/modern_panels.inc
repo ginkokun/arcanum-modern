@@ -1842,7 +1842,7 @@ static void draw_world_hover(void)
     if(height<86)height=86;
     float x=(canvas_w-width)/2,y=canvas_h-136-height;
     world_hover_rect=(SDL_FRect){x,y,width,height};
-    hud_panel(world_hover_rect);
+    hud_slip(world_hover_rect);
     if(detail->portrait>=0)draw_portrait(detail->portrait,(SDL_FRect){x+10,y+10,56,65});
     else if(detail->icon>=0)draw_art(detail->icon,(SDL_FRect){x+10,y+10,56,56},true);
     float tx=x+78,ty=y+10;
