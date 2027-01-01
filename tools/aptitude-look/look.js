@@ -8,11 +8,12 @@
 const TECHNOLOGY = SIDE === 1, TAU = 2 * Math.PI;
 
 /* ---- wood and metal of the side ---- */
+let patches = true; /* of oil: not on the boards of a conversation, which are cut to their height */
 {
   const plain = walnut;
   if (TECHNOLOGY) {
     /* wood soaked with machine oil, copper instead of brass, iron that has begun to rust */
-    walnut = o => { const f = plain(o); return (M, ...a) => { f(M, ...a); const oil = ss(.50, .74, fbm(a[0] * .013 + 4, a[1] * .017 + 9, 4)); M.d = [M.d[0] * mix(.80, .46, oil), M.d[1] * mix(.72, .42, oil), M.d[2] * mix(.62, .40, oil)]; M.r = mix(M.r, M.r * .72, oil * .6); }; };
+    walnut = o => { const f = plain(o); return (M, ...a) => { f(M, ...a); const oil = patches ? ss(.50, .74, fbm(a[0] * .013 + 4, a[1] * .017 + 9, 4)) : .25; M.d = [M.d[0] * mix(.80, .46, oil), M.d[1] * mix(.72, .42, oil), M.d[2] * mix(.62, .40, oil)]; M.r = mix(M.r, M.r * .72, oil * .6); }; };
     brass = o => metal([.62, .285, .135], { rough: .44, age: .70, green: .85, ...o });
     oldBrass = o => metal([.47, .200, .095], { age: .84, rough: .52, green: 1, ...o });
     steel = o => metal([.150, .146, .142], { dark: [.011, .0095, .008], rough: .50, age: .74, spots: .5, ...o, rust: Math.max(.34, (o && o.rust || 0) * 1.5) });
@@ -306,6 +307,7 @@ const FACES = ['face_fight', 'face_skills', 'face_spells', 'face_schematics'];
 const PIPES = [['low_0', 180, 445], ['low_1', 1994, 445], ['up_0', 512, 90], ['up_1', 1996, 90], ['ledge_0', 130, 0], ['ledge_1', 2054, 0]];
 /* what one page makes: panels in the wood and metal of the side, and all that is added to them if they are fitted */
 async function makeLook(names, fitted, pictures) {
+  patches = !names.includes("talk_answers");
   const art = cutSigns(await load(pictures.wheel)), still = [], live = [];
   for (const name of names) {
     const made = panel(name, art), { edge } = made, T = bench, id = 'PANEL_' + name.toUpperCase();

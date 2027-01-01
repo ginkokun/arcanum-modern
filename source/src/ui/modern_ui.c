@@ -4013,7 +4013,6 @@ static void draw_gameplay_hud(void)
     /* Only the world is seen behind a painted window. */
     if(hud_hidden || game_window_over_world())return;
 
-    aptitude_update();
     if(show_bars) {
         if(tactical_active())draw_tactical_hud();else draw_hud();
     }
@@ -4089,6 +4088,8 @@ static void render_overlay(SDL_Renderer* target)
         /* Nothing behind an open window or a question answers to the pointer. */
         if(game_window_over_world() || asking_world)mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
+        /* A conversation and what people say stay while the panels are hidden. */
+        if(!game_window_over_world())aptitude_update();
         draw_world_bubbles();
         world_hover_rect=(SDL_FRect){0};
         if(!hud_region(mouse_x,mouse_y) && !hud)draw_world_hover();
