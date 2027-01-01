@@ -95,6 +95,7 @@ const char* modern_written_text(void) { return NULL; }
 int inven_ui_is_created(void) { return 0; }
 int wmap_ui_is_created(void) { return 0; }
 int64_t inven_ui_drag_item_obj_get(void) { return 0; }
+#undef tig_net_is_active
 bool tig_net_is_active(void) { return false; }
 bool dialog_ui_is_local_pc_in_dialog(void) { return false; }
 bool combat_turn_based_is_active(void) { return false; }

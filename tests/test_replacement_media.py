@@ -142,6 +142,7 @@ static float mouse_x,mouse_y;
 static bool mainmenu_ui_is_active(void){return menu_active;}
 static int mainmenu_ui_window_type_get(void){return MM_WINDOW_OPTIONS;}
 static bool pad_sheet(void){return false;}
+static SDL_FRect pad_focus_place(PadFocus node){return node.rect;}
 static int intgame_mode_get(void){return 0;}
 static bool pad_action_available(int action){(void)action;return option_available;}
 static int pad_screen(void){return 0;}

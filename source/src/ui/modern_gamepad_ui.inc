@@ -321,12 +321,16 @@ static void pad_sheet_adjust(int dx)
     }else modern_pad_log("sheet-adjust-disabled",action,adjust);
 }
 
+/* On the painted character sheet the pad goes by the places of the former one. */
+static SDL_FRect pad_focus_place(PadFocus node)
+{
+    return pad_sheet() && game_hero_sheet && !portrait_editor.active?sheet_former_place(node.action,node.rect):node.rect;
+}
+
 static void pad_move_focus(int dx,int dy)
 {
     SDL_FRect rects[PAD_FOCUS_CAPACITY];
-    const bool sheet=pad_sheet() && game_hero_sheet && !portrait_editor.active;
-    for(int i=0;i<pad_focus_count;i++)
-        rects[i]=sheet?sheet_former_place(pad_focus_nodes[i].action,pad_focus_nodes[i].rect):pad_focus_nodes[i].rect;
+    for(int i=0;i<pad_focus_count;i++)rects[i]=pad_focus_place(pad_focus_nodes[i]);
     int action=pad_focus_index>=0?pad_focus_nodes[pad_focus_index].action:-1,desired=-1;
     int before=pad_focus_index;
     int pair=pad_sheet()?-1:pad_value_pair(action);
