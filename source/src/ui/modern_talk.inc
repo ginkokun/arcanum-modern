@@ -30,7 +30,7 @@ static void talk_words(SDL_FRect board, SDL_FRect view, int portrait, bool arrow
     talk_piece(PANEL_TALK_GLASS, (SDL_FRect) { view.x - 5, view.y - 6, arrows ? view.w + 12 : 414, view.h + 12 });
     /* Clear of the steel corner and of the glass. */
     world_piece(PANEL_EYE, (SDL_FRect) { view.x + 1, view.y - 62.5f, 42, 50.8f });
-    portrait_picture(portrait, (SDL_FRect) { view.x + 3.1f, view.y - 60.4f, 37.9f, 46.7f });
+    portrait_laid(portrait, (SDL_FRect) { view.x + 3.1f, view.y - 60.4f, 37.9f, 46.7f }, true);
 }
 
 /* An arrow with nothing to show is dim and does not answer. */

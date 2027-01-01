@@ -1975,7 +1975,7 @@ static void draw_dialogue(void)
     char speaker[1024];object_examine(state->npc_obj,state->pc_obj,speaker);
     dialogue_speaker(game_text(speaker),transparent?(SDL_FRect){rx,ry-60,400,36}:(SDL_FRect){rx+54,ry-60,346,36},transparent);
     if(!transparent && !boards)rule(rx+54,ry-20,346,MUTED);
-    SDL_FRect lines=dialogue_reply_view;if(boards)lines.x+=dialogue_reply_max?3:6; /* as wide as ever, farther from the edge of the glass */
+    SDL_FRect lines=dialogue_reply_view;if(boards)lines.x+=dialogue_reply_max?1:6; /* as wide as ever, 6 units or more from each edge of the glass */
     dialogue_text(reply,lines,dialogue_reply_scroll,plain,transparent);
     dialogue_scroll_button((SDL_FRect){rx+389,ry,30,30},822,"^",dialogue_reply_scroll>0);
     dialogue_scroll_button((SDL_FRect){rx+389,ry+reply_height-30,30,30},823,"v",dialogue_reply_scroll<dialogue_reply_max);

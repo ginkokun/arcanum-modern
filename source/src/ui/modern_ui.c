@@ -2367,8 +2367,9 @@ static HdPortrait* hd_portrait(int number)
     return oldest;
 }
 
-/* The picture alone, as large as it fits. */
-static bool portrait_picture(int number,SDL_FRect rect)
+static void covered_texture(SDL_Texture* texture,float width,float height,SDL_FRect rect,bool sign);
+/* The picture alone, as large as it fits, or so large that it fills the whole frame. */
+static bool portrait_laid(int number,SDL_FRect rect,bool fills)
 {
     hd_portraits_refresh();
     HdPortrait* hd = modern_media_enabled() ? hd_portrait(number) : NULL;
@@ -2386,10 +2387,15 @@ static bool portrait_picture(int number,SDL_FRect rect)
             tig_video_buffer_destroy(buffer);
         }
     }
-    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
-    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
-    return (hd && hd->texture) || portrait_texture;
+    bool sharp = hd && hd->texture;
+    SDL_Texture* texture = sharp ? hd->texture : portrait_texture;
+    float width = sharp ? hd->width : portrait_width, height = sharp ? hd->height : portrait_height;
+    if (fills) covered_texture(texture, width, height, rect, false);
+    else fitted_texture(texture, width, height, rect);
+    return texture != NULL;
 }
+
+static bool portrait_picture(int number,SDL_FRect rect) { return portrait_laid(number, rect, false); }
 
 static bool draw_portrait(int number,SDL_FRect rect)
 {

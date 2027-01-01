@@ -888,6 +888,9 @@ static void talk_check(void)
     int below_count = button_count;
     memcpy(below, buttons, sizeof(below));
     talking = true;
+    portrait_number = 1; /* that of everybody here, square like all of them */
+    portrait_texture = picture("", 64, 64);
+    portrait_width = portrait_height = 64;
     talk.npc_obj = FRIENDS;
     talk.pc_obj = HERO;
     for (int i = 0; i < 5 * 4 * 9; i++) {
@@ -953,6 +956,8 @@ static void talk_check(void)
     }
     assert(!drawn_out && !clip_on);
     talking = gamepad.active = false;
+    portrait_number = -1;
+    portrait_texture = NULL;
     button_count = laid_count = scene = 0;
     fclose(stdout);
     stdout = lines;
