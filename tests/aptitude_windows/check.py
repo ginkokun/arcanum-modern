@@ -38,8 +38,6 @@ MORE = {
 PROBES = {'game': ({**game.HOOKS, **game.LAYERS}, game.SCREENS), 'work': (work.HOOKS, work.SCREENS), 'book': (book.HOOKS, work.SCREENS)}
 # A pixel of a corner at its full size, and a unit of the large picture its ball is measured on, in units of the screen.
 PIXEL, BENCH = 1 / 1.5, .942
-# Both edges of a case are laid on whole pixels of the screen, and one of those is at most 1.25 units.
-ROUNDED = .65
 
 
 def number(name):
@@ -95,7 +93,7 @@ def drawn():
 def strays(worn, places):
     """New corners that do not lie as they were drawn: in the four corners of a large case, as large as their
     pictures, and before anything else is drawn on that case, so that their light lies under letters, things and keys."""
-    case, left, before = None, [], True
+    case, left, before, rounded = None, [], True, 0
     for line in (*worn.splitlines(), 'W\t'):
         kind, *values = line.split('\t')
         if kind == 'D' and values[4].endswith(CORNERS):
@@ -106,11 +104,14 @@ def strays(worn, places):
             own = places[next(side for side in CORNERS if values[4].endswith(side))]
             left = own[:] if left is None else left
             same = [place for place in own if max(abs(a - b) for a, b in zip(at, (
-                case[0] + (case[2] if place[0] % 2 else 0) + place[1], case[1] + (case[3] if place[0] > 1 else 0) + place[2], *place[3:]))) <= ROUNDED]
+                case[0] + (case[2] if place[0] % 2 else 0) + place[1], case[1] + (case[3] if place[0] > 1 else 0) + place[2], *place[3:]))) <= rounded]
             if not same:
                 yield f'not where or not as large as it was drawn: {line}'
             left = [place for place in left if place not in same]
         elif kind in 'WL':
+            if kind == 'W' and len(values) > 1:
+                # An edge of a case is laid on a whole pixel of the screen (menu_pixels), at most half of one away.
+                rounded = .5 * float(values[3]) / int(re.match(r'\d+x(\d+)', values[1])[1]) + .03
             if case and (left is None or left):
                 yield f'the case at {case} lacks {"every corner" if left is None else left}'
             case, left, before = (tuple(map(float, values[:4])), None, True) if kind == 'L' else (None, [], True)
