@@ -87,6 +87,9 @@ static bool SDL_SetRenderClipRect(void* r, const SDL_Rect* rect)
     clipped = rect != NULL;
     return true;
 }
+static bool drawing_game_window;
+static void inventory_cells(SDL_FRect r, int rows) { assert(r.x == bounds.x && r.y == bounds.y && rows == 1); }
+static void inventory_item_light(SDL_FRect r) { (void)r; }
 static bool inside(SDL_FRect rect, float x, float y)
 {
     return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
@@ -97,7 +100,10 @@ static int64_t modern_inventory_at(int x, int y)
 }
 static int64_t inven_ui_drag_item_obj_get(void) { return 0; }
 static bool inventory_match(int64_t obj) { return obj == ITEM_HANDLE; }
-enum { SALE_UNFILTERED, SALE_SHORT_ON_GOLD };
+enum { SALE_UNFILTERED, SALE_SHORT_ON_GOLD, PIECE_MARK_GOLD };
+static SDL_FRect inventory_hover_rect;
+static float item_mark_side(SDL_FRect area) { return area.w; }
+static void game_piece(int piece, SDL_FRect rect) { (void)piece; (void)rect; assert(false); }
 static void draw_item_fit(int64_t obj, int64_t viewer, SDL_FRect area) { (void)area; assert(obj == ITEM_HANDLE && viewer == 2); }
 static int modern_inventory_sale_status(int64_t obj) { assert(obj == ITEM_HANDLE); return SALE_UNFILTERED; }
 static int item_inventory_location_get(int64_t obj) { assert(obj == ITEM_HANDLE); return 0; }
@@ -153,7 +159,9 @@ static void modern_diagnostic_log_append(const char* path, const char* previous,
     assert(strcmp(message, expected) == 0);
     diagnostics++;
 }
-''' + result_type.group(0) + "\n" + function("modern_ui.c", "draw_art_id") + "\n" + function("modern_panels.inc", "inventory_grid") + r'''
+''' + result_type.group(0) + "\n" + function("modern_ui.c", "draw_art_id") + r'''
+static ArtDrawResult inventory_item(tig_art_id_t id, SDL_FRect rect) { return draw_art_id(id, rect, true); }
+''' + function("modern_panels.inc", "inventory_grid") + r'''
 static void frame(int x, int y, bool has_item, bool has_icon, bool draw_allowed)
 {
     legacy_x = x;

@@ -1,7 +1,8 @@
 /* One look for every window of the menu: the painted board in three widths, the
  * same title, rows, plaques and footer on each. docs/design-reference.md has the
- * reasons for the numbers. The windows of the game itself keep their own look:
- * drawing_menu_window is set only while one of these is drawn. */
+ * reasons for the numbers. The windows of the game itself have
+ * theirs in modern_game_windows.inc: drawing_menu_window is set only while one of
+ * these is drawn. */
 enum {
     MENU_ROW = 40, /* one setting */
     MENU_BUTTON = 44, /* a button of the footer */

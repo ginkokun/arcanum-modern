@@ -48,6 +48,8 @@ static ArtDrawResult draw_art_id(int id,SDL_FRect r,bool fit){
     assert(fit);draws++;icon=id;preview_rect=r;return ART_DRAW_SUBMITTED;
 }
 static void draw_art(int id,SDL_FRect r,bool fit){draw_art_id(id,r,fit);}
+static bool drawing_game_window;
+static ArtDrawResult game_item(int id,SDL_FRect r,float lift){assert(drawing_game_window && lift==1);return draw_art_id(id,r,true);}
 static int SDL_GetTicks(void){return 111;}
 static void modern_diagnostic_log_append(const char* path,const char* previous,const char* line){
     assert(strstr(path,"inventory-icons.log") && strstr(previous,"inventory-icons.previous.log"));
@@ -55,9 +57,12 @@ static void modern_diagnostic_log_append(const char* path,const char* previous,c
 }
 ''' + preview + '\n' + function + r'''
 static void check_preview(int64_t held,int expected,int width,int height){
-    draws=0;draw_drag_preview(held);
-    assert(draws==(expected?1:0));
-    if(expected)assert(icon==expected && preview_rect.w==width && preview_rect.h==height);
+    for(int look=0;look<2;look++) {
+        drawing_game_window=look;
+        draws=0;draw_drag_preview(held);
+        assert(draws==(expected?1:0));
+        if(expected)assert(icon==expected && preview_rect.w==width && preview_rect.h==height);
+    }
 }
 static bool event(int type,float x,float y){mouse_x=x;mouse_y=y;SDL_Event e={.type=type};e.button.button=SDL_BUTTON_LEFT;return binding_event(&e);}
 static void reset(void){binding_drag=(QuickBinding){0};binding_pending=(QuickBinding){0};binding_pressed=binding_moved=binding_cancel=click_captured=captured=false;pending_action=pressed_action=binding_action=-1;}

@@ -1252,6 +1252,202 @@ static float pad_inventory_tips(float right,float y,bool draw)
     return total;
 }
 
+/* Controller tips on the wood under the window's fields. Y is named for what it does
+ * to the thing in focus. The other names are those of the former strip. */
+static SDL_FRect game_tips;
+static bool game_tips_over; /* something lies on that wood, so they stand over the window */
+static float game_tips_letters[2] = { 1, 1 }; /* the share of their size that enlarged letters keep: names, hints */
+
+/* The height of a sign. It grows with the letters beside it, as in any other text. When those give
+ * way, only the sign before a tip does too, down to the size it had in the former strip. */
+static float pad_tip_sign(float letters)
+{
+    return fmaxf(28, fonts[0].size * 1.12f * letters);
+}
+
+/* Cuts "Assign quick slot · LB/RB: scroll" at its dots. */
+static int pad_tip_parts(char* text, const char** parts, int room)
+{
+    int count = 0;
+    while (text && count < room) {
+        parts[count++] = text;
+        text = strstr(text, " · ");
+        if (text) {
+            *text = 0;
+            text += strlen(" · ");
+        }
+    }
+    return count;
+}
+
+/* One tip. The signs of buttons in it are as tall as the one before it, and on the same line. */
+static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
+{
+    float x = r.x, height = pad_tip_sign(1);
+    while (*text) {
+        const char* sign = strstr(text, "\xee\x80"); /* pad_mark_text() */
+        float width;
+        if (sign == text) {
+            int mark = (Uint8)text[2] - 0x80;
+            width = height * pad_mark_aspect(mark);
+            if (draw) pad_mark_draw(mark, (SDL_FRect) { x, r.y + (r.h - height) / 2, width, height }, GOLD);
+            text += 3;
+        } else {
+            char part[512];
+            size_t length = sign ? (size_t)(sign - text) : strlen(text);
+            SDL_strlcpy(part, text, SDL_min(length + 1, sizeof(part)));
+            width = ceilf(button_text_bounds(0, part).w * letters) + 2;
+            if (draw) button_label(0, part, (SDL_FRect) { x, r.y, width, r.h }, false, GAME_TEXT);
+            text += length;
+        }
+        x += width + (*text ? 2 : 0);
+    }
+    return x - r.x;
+}
+
+/* Signs of buttons with their words, side by side. hints tells which words give way first
+ * and may be missing. Returns the width of the line. */
+static float pad_tips_line(const SDL_GamepadButton* glyphs, const char* const* labels, const bool* hints, int count, SDL_FRect r, bool draw)
+{
+    float give = game_tips_letters[1], x = r.x, gap = 24 * give * give, sign = pad_tip_sign(give); /* the gaps give way with the hints */
+    for (int i = 0; i < count; i++) {
+        if (glyphs[i] != SDL_GAMEPAD_BUTTON_INVALID) {
+            if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - sign) / 2, sign, sign }, glyphs[i]);
+            x += sign + 6;
+        }
+        x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, game_tips_letters[hints && hints[i] ? 1 : 0], draw) + gap;
+    }
+    return x - gap - r.x;
+}
+
+static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
+{
+    SDL_GamepadButton glyphs[8];
+    const char *labels[8], *parts[4];
+    bool hints[8] = { false };
+    char former[1024];
+    int count = 0;
+    bool plain = item_menu_valid() || intgame_mode_get() == INTGAME_MODE_QUANTITY;
+    int64_t item = plain || inven_ui_drag_item_obj_get() ? 0 : pad_inventory_item(), owner = 0;
+    if (item && !item_parent(item, &owner)) owner = 0;
+    bool theirs = item && owner != inv->pc;
+    pad_format_prompt(former, sizeof(former), pad_binding_hint());
+    int part_count = plain ? 0 : pad_tip_parts(former, parts, SDL_arraysize(parts));
+    if (item && inv->mode == INVEN_UI_MODE_BARTER && inv->target && !critter_pc_leader_get(inv->target)) {
+        glyphs[count] = SDL_GAMEPAD_BUTTON_NORTH;
+        labels[count++] = theirs ? tr("Acheter", "Buy") : tr("Vendre", "Sell");
+    }
+    glyphs[count] = modern_pad_confirm(&gamepad);
+    labels[count++] = item && inv->mode < INVEN_UI_MODE_NPC_IDENTIFY ? tr("Prendre", "Pick up") : tr("Valider", "Confirm");
+    for (int i = theirs ? 1 : 0; i < part_count; i++) {
+        glyphs[count] = i ? SDL_GAMEPAD_BUTTON_INVALID : SDL_GAMEPAD_BUTTON_WEST;
+        hints[count] = true;
+        labels[count++] = parts[i];
+    }
+    glyphs[count] = modern_pad_back(&gamepad);
+    labels[count++] = tr("Retour", "Back");
+    return pad_tips_line(glyphs, labels, hints, count, r, draw);
+}
+
+static float game_tips_height(void)
+{
+    return fmaxf(28, ceilf(fonts[0].size * 1.35f));
+}
+
+/* Whether the tips fit on this wood, clear of what is over and under it, and two lines
+ * of a message beside the quick slots. */
+static bool game_tips_fit(const ModernInventory* inv, float width, float height)
+{
+    return game_tips_height() + 16 <= height && 2 * text_line_height() <= GAME_BESIDE && pad_game_tips(inv, (SDL_FRect) { 0 }, false) <= width;
+}
+
+/* Tips stand in the middle of the free wood, half way from the fields to the quick slots.
+ * They do not move for a message: it goes beside the quick slots. If it is too long for
+ * that place or the letters are too large, it keeps the free wood, and the tips take the
+ * place over the window, where they were. So they do for a lesson, whose box lies on that
+ * wood. Returns the place of the message. */
+static SDL_FRect game_tips_place(const ModernInventory* inv, SDL_FRect wood, SDL_FRect beside, const char* message)
+{
+    game_tips = (SDL_FRect) { 0 };
+    game_tips_letters[0] = game_tips_letters[1] = 1;
+    game_tips_over = false;
+    if (!gamepad.active || !gamepad.enabled || !gamepad.device) return wood;
+    float height = game_tips_height(), width = pad_game_tips(inv, game_tips, false);
+    float lines = message ? menu_paragraph(message, (SDL_FRect) { 0, 0, beside.w, 0 }, 0, GOLD) * text_line_height() : 0;
+    bool fits = game_tips_fit(inv, wood.w, wood.h) && lines <= beside.h;
+    beside.y += (beside.h - lines) / 2;
+    if (fits && tutorial_note.h <= 0) {
+        game_tips = (SDL_FRect) { wood.x, wood.y + (wood.h - height) / 2, wood.w, height };
+        return beside;
+    }
+    game_tips_over = true;
+    /* The party's portraits leave room for the former tips there. */
+    if (inv->mode == INVEN_UI_MODE_INVENTORY && inventory_party.count) return fits ? beside : wood;
+    /* Wider than the screen: enlarged letters give way, but not below 100 %, and the hints first. */
+    for (int i = 1; i >= 0 && width > canvas_w - 24 && text_scale > 100; i--) {
+        game_tips_letters[i] = 0;
+        float others = pad_game_tips(inv, game_tips, false);
+        game_tips_letters[i] = width > others ? SDL_clamp((canvas_w - 24 - others) / (width - others), 100.f / text_scale, 1) : 1;
+        width = pad_game_tips(inv, game_tips, false);
+    }
+    game_tips = (SDL_FRect) { fmaxf(12, (canvas_w - width) / 2), fmaxf(4, (inventory_rect.y - height) / 2), width, height };
+    return fits ? beside : wood;
+}
+
+/* A part of the window: hints, a menu, a lesson and the thing in hand come over the tips. */
+static void game_tips_draw(const ModernInventory* inv)
+{
+    if (game_tips.w <= 0 || pad_radial || pad_binding.type) return;
+    if (game_tips_over) fill((SDL_FRect) { game_tips.x - 8, game_tips.y - 2, game_tips.w + 16, game_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
+    pad_game_tips(inv, game_tips, true);
+}
+
+/* One pixel wide, step pixels inside r; cut pixels are missing at each corner. */
+static void game_ring(SDL_FRect r, int step, int cut, SDL_Color color)
+{
+    float px = 1 / density, off = step * px, c = cut * px;
+    r = (SDL_FRect) { r.x + off, r.y + off, r.w - 2 * off, r.h - 2 * off };
+    fill((SDL_FRect) { r.x + c, r.y, r.w - 2 * c, px }, color);
+    fill((SDL_FRect) { r.x + c, r.y + r.h - px, r.w - 2 * c, px }, color);
+    c = fmaxf(c, px);
+    fill((SDL_FRect) { r.x, r.y + c, px, r.h - 2 * c }, color);
+    fill((SDL_FRect) { r.x + r.w - px, r.y + c, px, r.h - 2 * c }, color);
+}
+
+/* The focus in a painted window: a bright line around the thing, and its light. */
+static void game_focus(SDL_FRect r, SDL_FRect cell)
+{
+    bool control = false; /* whose own brass shines */
+    for (int i = 0; i < button_count; i++) {
+        if (!SDL_RectsEqualFloat(&buttons[i].rect, &r)) continue;
+        int total = buttons[i].action == INVENTORY_PC_ATTACK || buttons[i].action == INVENTORY_TARGET_ATTACK ? 0
+            : buttons[i].action == INVENTORY_PC_ATTACK + 1 || buttons[i].action == INVENTORY_TARGET_ATTACK + 1 ? 1 : -1;
+        /* In the narrow rail of an exchange the totals are two rows. */
+        if (total >= 0 && r.w < r.h * 1.2f) {
+            game_corner_light(r, total);
+            return;
+        }
+        control = true;
+    }
+    if (!control) SDL_SetTextureAlphaMod(glow_texture, 150);
+    pad_draw_focus(r);
+    SDL_SetTextureAlphaMod(glow_texture, 255);
+    if (control) return;
+    /* A large thing takes several steps to cross: the cell in focus is lighter. */
+    if (cell.w < r.w - 2 || cell.h < r.h - 2) fill(cell, (SDL_Color) { 255, 214, 140, 52 });
+    /* The line has round corners and throws some light inwards too. */
+    SDL_FRect line = menu_pixels(r.x - 1, r.y - 1, r.x + r.w + 1, r.y + r.h + 1);
+    int thick = SDL_max(2, (int)roundf(1.7f * density)), glow = (int)fminf(9 * density, fminf(line.w, line.h) * density * .2f);
+    for (int i = 0; i < thick + glow; i++) {
+        float fade = 1 - (float)(i - thick + 1) / (glow + 1), radius = thick + 1, up = fmaxf(0, radius - i - .5f);
+        game_ring(line, i, SDL_max(0, (int)roundf(radius - sqrtf(radius * radius - up * up)) - i), (SDL_Color) { 255, 212, 128, (Uint8)(i < thick ? 255 : 92 * fade * fade) });
+    }
+    for (int i = 0; i < 4; i++) { /* the inner corners */
+        float step = thick / density, px = 1 / density;
+        fill((SDL_FRect) { i & 1 ? line.x + line.w - step - px : line.x + step, i & 2 ? line.y + line.h - step - px : line.y + step, px, px }, (SDL_Color) { 255, 212, 128, 255 });
+    }
+}
+
 static void pad_draw(void)
 {
     if(pad_screen()!=4)pad_collect_focus(); /* Dialogues collect before drawing the answers. */
@@ -1262,8 +1458,14 @@ static void pad_draw(void)
     bool plaque_focus=confirming_menu || tutorial_choosing || expert_invite || (tutorial_invite && pad_draw_context==312);
     /* The item menu highlights its own row, not the item behind it. */
     if(modal && !plaque_focus && !pad_cursor_mode && pad_focus_index>=0 && !item_menu_valid()) {
-        if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
-            pad_draw_focus(pad_focus_nodes[pad_focus_index].rect);
+        SDL_FRect focus=pad_focus_nodes[pad_focus_index].rect,thing=inventory_hover_rect;
+        if(drawing_game_window) {
+            /* The frame goes round the whole thing, not round one of its cells. */
+            bool whole=!inven_ui_drag_item_obj_get() && inside(thing,focus.x+focus.w/2,focus.y+focus.h/2);
+            game_focus(whole?thing:focus,focus);
+            if(whole)inventory_pile_over(thing);
+        } else if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
+            pad_draw_focus(focus);
     }
     int64_t actor=modal?0:combat_input_actor();
     bool combat=!modal && (combat_turn_based_is_active() || combat_critter_is_combat_mode_active(player_get_local_pc_obj()));
@@ -1278,6 +1480,11 @@ static void pad_draw(void)
     bool inv_panel=native_panel()==2;
     ModernInventory inv_state={0};
     bool inv_single=inv_panel && modern_inventory_state(&inv_state) && inv_state.mode==INVEN_UI_MODE_INVENTORY;
+    if (inv_panel && game_sheet && !(inv_single && inventory_party.count && game_tips.w <= 0)) {
+        /* Over the veil of the question how many, which answers to the same buttons. */
+        if (intgame_mode_get() == INTGAME_MODE_QUANTITY && (inv_state.pc || modern_inventory_state(&inv_state))) game_tips_draw(&inv_state);
+        return;
+    }
     bool binding=(inv_panel || native_panel()==5) && !item_menu_valid();
     float width=modal?((pad_options() || pad_sheet())?fminf(1160,canvas_w-24):inv_panel?fminf(1200,canvas_w-24):binding?740:native_panel()==3?980:360):fminf(1200,canvas_w-24);
     if(inv_single && inventory_party.count) {

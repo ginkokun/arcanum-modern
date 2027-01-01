@@ -102,10 +102,10 @@ static ButtonTextLayout button_text_layout(int font_id,const char* text,float wi
 static float button_label_scale(int font_id,const char* text,float width,float height,ButtonTextLayout* layout)
 {
     int enlarged=font_id>=4?button_scale:text_scale;
-    float scale=1,least=drawing_menu_window && enlarged>100?100.0f/enlarged:1;
+    float scale=1,least=(drawing_menu_window || drawing_game_window) && enlarged>100?100.0f/enlarged:1;
     *layout=button_text_layout(font_id,text,width,height);
-    /* Two lines that fill the whole button count as too large as well. */
-    while((layout->shortened || layout->height>height-(layout->count==2?8:0)) && scale>least) {
+    /* Two lines that fill a whole button of the menu count as too large as well. */
+    while((layout->shortened || layout->height>height-(layout->count==2 && drawing_menu_window?8:0)) && scale>least) {
         scale=fmaxf(least,scale-.04f);
         *layout=button_text_layout(font_id,text,width/scale,height/scale);
     }
@@ -117,12 +117,34 @@ static bool button_label(int font_id,const char* text,SDL_FRect rect,bool center
     if(!text || !*text || rect.w<=0 || rect.h<=0)return false;
     ButtonTextLayout layout;
     float scale=button_label_scale(font_id,text,rect.w,rect.h,&layout);
+    const char* words=text;int first=codepoint(&words);
+    if(drawing_game_window && (scale<1 || layout.count==2) && first>=PAD_MARK_FIRST && first<PAD_MARK_FIRST+PAD_MARK_COUNT && *words) {
+        /* The sign of a button keeps its size when the words beside it give way, and stands before both of two lines. */
+        char sign[8]={0};memcpy(sign,text,words-text);
+        while(*words==' ')words++;
+        SDL_FRect ink=button_text_bounds(font_id,sign);
+        float beside=ink.w+fonts[font_id].size*.25f,wide=0;
+        scale=button_label_scale(font_id,words,rect.w-beside,rect.h,&layout);
+        for(int i=0;i<layout.count;i++)wide=fmaxf(wide,layout.ink[i].w*scale+1);
+        float x=rect.x+(center?fmaxf(0,rect.w-beside-wide)/2:0);
+        /* Two lines stay together, clear of the edges. */
+        float high=layout.count==2?fminf(rect.h,layout.height*scale+6):rect.h;
+        text_draw(font_id,sign,x-ink.x,rect.y+(rect.h-ink.h)/2-ink.y,color);
+        return button_label(font_id,words,(SDL_FRect){x+beside,rect.y+(rect.h-high)/2,wide,high},center,color);
+    }
     bool clipped=SDL_RenderClipEnabled(renderer);SDL_Rect old_clip,clip;
     SDL_GetRenderClipRect(renderer,&old_clip);
     clip=(SDL_Rect){(int)ceilf(rect.x),(int)ceilf(rect.y),
         (int)floorf(rect.x+rect.w)-(int)ceilf(rect.x),(int)floorf(rect.y+rect.h)-(int)ceilf(rect.y)};
+    if(drawing_game_window) /* the edge of a letter must not be lost at a place between two units */
+        clip=(SDL_Rect){(int)floorf(rect.x),(int)floorf(rect.y),(int)ceilf(rect.x+rect.w)-(int)floorf(rect.x),(int)ceilf(rect.y+rect.h)-(int)floorf(rect.y)};
     if(clipped)SDL_GetRectIntersection(&clip,&old_clip,&clip);
     SDL_SetRenderClipRect(renderer,&clip);
+    if(drawing_game_window && layout.count==2) {
+        /* Two lines of a name stand as far apart as the place allows, up to the pitch of a text. */
+        float more=fmaxf(0,fminf(fonts[font_id].size*1.08f-layout.step,rect.h/scale-layout.height-4));
+        layout.step+=more;layout.top-=more/2;
+    }
     float y = rect.y + layout.top * scale;
     for(int i=0;i<layout.count;i++) {
         SDL_FRect ink=layout.ink[i];

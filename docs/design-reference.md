@@ -81,7 +81,7 @@ Use the installed game’s MES strings where available. Convert text for display
 
 ## Menu windows
 
-Every window of the menu is a board on the same table: the pause, the options, saves, the character screens, questions, the credits and the dialogs that the Renaissance adds. The windows of the game itself, such as the inventory or the Log Book, keep their own frame. modern_menu_windows.inc draws the shared parts. A new window of the menu uses them and adds no frame, color or button of its own. The character sheet can open the portrait windows during the game. Then they keep the places of their controls but use the frame and the buttons of the game.
+Every window of the menu is a board on the same table: the pause, the options, saves, the character screens, questions, the credits and the dialogs that the Renaissance adds. The windows of the game itself have a look of their own, described below. modern_menu_windows.inc draws the shared parts. A new window of the menu uses them and adds no frame, color or button of its own. The character sheet can open the portrait windows during the game. Then they keep the places of their controls but use the frame and the buttons of the game.
 
 ### Boards
 
@@ -121,6 +121,65 @@ When letters of more than 100% do not fit, they give way down to 100% before any
 
 A missing picture must never leave a window empty. Without a board the same places lie in a plain frame, and without the logo the name is written.
 
+## Game windows
+
+The windows that open over the world are one case of dark walnut with everything let into it. The inventory, the trade and the containers have this look; the Log Book, the bottom bar and the character sheet still have their former frames. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
+
+A window that changes its look must cost the player nothing. Every control stays, in the same order and place, no smaller and with no smaller letters than before. What the new look has no drawing for keeps its place in it.
+
+### Materials
+
+Wood, brass and steel are old and have no gloss. Light comes from the upper left, and every part throws its own shade to the lower right. Edges that hands touch are worn. Items keep their own pictures and only get a shade.
+
+| Part | Use |
+| --- | --- |
+| Case | The window. Its steel corners measure 37 units and nothing stands on them. |
+| Tray | A field of cells or a list, on dark wool, with a brass rim of 4 units outside the field. |
+| Well | Who the window shows: name, load, money and speed. A picture is a cell of the well and shares its rim. |
+| Steel plate and cards | What is known about an item. One tall card when there is nothing to compare. |
+| Counter | Figures that change, such as money and ammunition, with their signs on the wood beside them. |
+| Strip | The filters. The search beside them is a dark counter to write in. An even red marks the chosen filter and ends at the brass. |
+| Line | Between rows or columns, drawn by game_seam: a dark cut of one pixel and the brass at its bottom, one pixel at 1920x1080 or two between the rows of a list, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light, and its brass is even, because on black every spot would show. |
+| Button | Every command with a word. Red marks what is switched on. |
+| Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
+| Sign of a container | A walnut chest with iron straps and a brass lock, a picture of its own (PIECE_CHEST), for any container that the game shows with its general sign. Safes, bodies and other containers with a sign of their own keep it. |
+| Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
+| Marks | Small castings on an item: a barred red disc for what cannot be used, an iron weight for a penalty, a gold coin with an exclamation mark for what the merchant cannot afford. Their shapes differ, not only their colors. All three are alike in size: 22 units, and 18 where the item is one cell wide or high, so that two stand side by side in one cell. |
+
+Places for things that are not worn show a cast shape of what belongs there.
+
+### Letters
+
+| Color | Meaning |
+| --- | --- |
+| Ivory 240, 230, 204 | Figures and names. |
+| Bronze 183, 162, 121 | What a figure means. |
+| Yellow 255, 217, 104 | Whom or what the window shows. |
+| Gold 230, 196, 118 | Money and speed. |
+| Green 155, 212, 138 and red 255, 154, 124 | Better and worse than what is worn, and a reason why an item does not suit. |
+
+Enlarged letters shrink where a label would be cut, but never below their size at 100 %.
+
+Translated names are longer than the English ones. On a card a name with a word too long to stand beside the picture goes under it, over the full width. A name of two lines spreads them as far as its place allows. A figure that finds no room beside its name goes under it. In narrow windows and with large letters the cards reach further down, so that a card with arrows still shows at least three lines. Letters keep 4 units from the brass. Check a new window in every published language at 1280×800 and 800×600.
+
+### Tips and messages
+
+Controller tips stand in the middle of the free wood, half way from the fields to the quick slots, and every sign of a button in them has the same height, which grows with the letters. On a button and inside a tip the sign of a button keeps its size when the words beside it give way; the sign before a tip may come down to 28 units. A message appears to the left of the quick slots and does not move them. When enlarged letters or a long message do not leave room, the message takes the free wood and the tips stand above the window. They stand there as well while a lesson lies on that wood, and a menu of an item opens above them. The cards then end above the lesson, which may ask for a button that stands there, and what stands over the player's field closes up, so that no less of its last row is in sight than in the former window. The lesson takes a wider box only over the worn figure and only where that saves a line. In a row of companions above the window the names then give way to the portraits. In a trade the tips name Y as Buy or Sell, depending on whose item has the focus.
+
+### The world behind
+
+The world stays in view behind the window and does not answer to the pointer. The bars of the game are not drawn under a window. Where the window of 2001 would show beside the case, the plain backdrop is drawn instead.
+
+### Missing pictures
+
+Without game-board.png or game-pieces.png the window has its former look. tests/game_windows draws both looks at several sizes of screen and letters and compares them. It fails when the painted window lacks a control, a mark, a portrait or a word, has a smaller one or smaller letters, cuts a text that could be read before, touches its brass, leaves its case, or cannot be clicked where it is seen.
+
+## Slips
+
+What pops up or only tells something lies on a slip: thin dark wood, one thread of brass 1.5 pixels wide at 1920 × 1080, a small shade. What holds buttons and gauges keeps the brass rail and the steel corners. hud_slip in modern_slip.inc draws it at any size: the corners keep their shape, the straight parts repeat. hud_slip_line draws the line between two rows of a menu. Without game-slip.png the former box is drawn.
+
+A hint is as high as its lines, whatever letters they have, with 14 units beside the text. Its letters and the length at which it takes a second line are those of the former hint.
+
 ## Control states
 
 Players need to distinguish the control they are pointing at, the one they are pressing, and an alert from the game. With a controller, show the new focus as soon as it moves.
@@ -131,7 +190,7 @@ Each button is a walnut plaque in a brass rim with an ivory label. When the mous
 
 ### Hover and focus
 
-Under the mouse the wood reddens and the label turns vermilion. The controller’s focus lights the whole plaque and leaves a soft glow around it. Keep the beveled edge clear of any extra rectangular outline.
+Under the mouse the wood reddens and the label turns vermilion. The controller’s focus lights the whole plaque and leaves a soft glow around it. An item, a row or a cell in a window of the game gets a bright line with round corners and a glow on both sides of it (game_focus). The number of a pile is drawn once more over that line. Keep the beveled edge clear of any extra rectangular outline.
 
 ### Press and release
 
@@ -205,6 +264,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | bottom-bar.png | 2171 × 436 | The assembled bar is 2080 pixels wide. |
 | hud-atlas.png | 1536 × 1024 | Panel and control components. |
 | play-panel.png | 1536 × 1024 | Frame for in-game windows. |
+| game-slip.png | 1272 × 604 | The slip: wood that can follow itself, its edge with the thread, 2 pixels to a unit. At the right its shade and the thread alone. |
 | menu-scene.png | 3346 × 941 | The table behind every menu, as wide as a 32:9 screen. |
 | menu-board.png, menu-board-plain.png | 720 × 941 | The wooden board with and without the logo and buttons, and what lies in front of it. |
 | menu-board-shade.png | 1673 × 181 | How much light the board takes off the table, multiplied over rows 579 to 941 of menu-scene.png at half size. |
@@ -221,8 +281,12 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-plaques.png | 348 × 336 | The dark and the lit plaque, and both mirrored. |
 | menu-divider.png | 222 × 32 | The ornament under a title. |
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
+| game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
+| game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
+
+tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

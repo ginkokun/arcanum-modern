@@ -41,7 +41,7 @@ static const SDL_Color MUTED={1,0,0,255},MENU_IVORY={2,0,0,255},UI_RED={3,0,0,25
 static void* hud_atlas;
 static SDL_FRect inventory_rect;
 static float mouse_x,mouse_y,canvas_w=1600,glyph=10;
-static int party_count,inv_mode,ui_mode,panel=2,name_length=8,marks,bars;
+static int party_count,inv_mode,ui_mode,panel=2,name_length=8,marks,bars,text_scale=100;
 static int64_t shown=1,held,heavy,given_to,switched_to;
 static bool main_menu,combat,binding_pressed,binding_moved,captured;
 static struct {int type;} binding_drag;
@@ -76,8 +76,36 @@ static void outline(SDL_FRect r,SDL_Color c){(void)r;(void)c;}
 static void hud_button_surface(SDL_FRect r,bool a,bool b,bool c){(void)r;(void)a;(void)b;(void)c;}
 static void tactical_portrait(int64_t o,SDL_FRect r){assert(o && r.w>0 && r.h>0);}
 static void draw_item_mark(int m,float x,float y,float s){assert(m==FIT_UNUSABLE && x>0 && y>0 && s>0);marks++;}
+static float face_mark_side(float face){assert(face>0);return face*.42f;}
 static bool button_label(int f,const char* t,SDL_FRect r,bool c,SDL_Color k){assert(f && !c && k.a && r.w>0);snprintf(beside,sizeof(beside),"%s",t);return false;}
+static void* slip_sheet;static void hud_slip(SDL_FRect r){assert(r.w>0 && r.h>0);}
+static float text_line_height(void){return 27;}
 static void hud_control_hint(const char* t,SDL_FRect r,float x,float w){assert(r.w>0 && w>0);snprintf(hint,sizeof(hint),"%s",t);hint_center=x;}
+/* The painted window: plates on pins over the case, and its own line for the tips. */
+typedef struct {int x,y,w,h;} SDL_Rect;
+enum {GAME_WOOD=64,PIECE_PIN=1,PIECE_PLATE,PIECE_PLATE_ON,PIECE_SMALL_FACE};
+static const SDL_Color GAME_CHOSEN={5,0,0,255},GAME_TEXT={6,0,0,255};
+static bool drawing_game_window,tips_fit;static void *game_sheet,*renderer;
+typedef struct {float left;} InventoryPlaces;
+static void inventory_columns(InventoryPlaces* p,SDL_FRect r,bool single,float a,float b){assert(single && a>0 && b>0);p->left=r.x+24;}
+static float game_wood_width(const InventoryPlaces* p,SDL_FRect r){return r.x+r.w-24-p->left;}
+static int pins,plates,chosen;static bool clipped;static SDL_FRect plate;
+static bool game_tips_fit(const ModernInventory* inv,float width,float height){assert(inv->mode==INVEN_UI_MODE_INVENTORY && width<inventory_rect.w && height==GAME_WOOD);return tips_fit;}
+static void SDL_SetRenderClipRect(void* to,const SDL_Rect* r)
+{assert(to==renderer && clipped==!r);clipped=r!=NULL;if(r)assert(r->x<=0 && r->x+r->w>=canvas_w && r->y<=0 && r->y+r->h<=inventory_rect.y);}
+static void game_piece(int piece,SDL_FRect r)
+{
+    assert(r.w>0 && r.h>0 && drawing_game_window);
+    if(piece==PIECE_PIN) {
+        /* Under its plate and beside the steel corners; the clip ends it at the edge of the case. */
+        assert(clipped && r.x>=inventory_rect.x+44 && r.x+r.w<=inventory_rect.x+inventory_rect.w-44 && r.y+r.h>=inventory_rect.y);
+        plate=r;pins++;
+    } else if(piece==PIECE_PLATE || piece==PIECE_PLATE_ON) {
+        assert(!clipped && plate.x>r.x && plate.x+plate.w<r.x+r.w && plate.y<r.y+r.h);
+        plates++;chosen+=piece==PIECE_PLATE_ON;
+    }
+}
+static void game_piece_tinted(int piece,SDL_FRect r,SDL_Color c){(void)c;assert(piece==PIECE_PLATE_ON && r.w>0);}
 ''' + row + r'''
 static void layout(int companions,float width,int letters)
 {
@@ -147,6 +175,20 @@ int main(void)
     layout(7,1172,18);point(3);draw();assert(!strcmp(beside,"000000000000000004") && !*hint);
     held=9;draw();assert(!strcmp(beside,"Give to 000000000000000004"));
     layout(18,1172,18);point(3);draw();assert(!strcmp(hint,"000000000000000004"));
+
+    /* On the walnut case every plate stands on its pins, whatever the party and the width. */
+    game_sheet=&game_sheet;
+    for(int width=1172;width<=1550;width+=378)for(int companions=1;companions<=18;companions++)for(int letters=2;letters<=30;letters+=7) {
+        layout(companions,width,letters);drawing_game_window=true;pins=plates=chosen=0;
+        ModernInventory inv;modern_inventory_state(&inv);draw_inventory_party(&inv);
+        assert(plates==inventory_party.count && chosen==1 && pins>=plates && pins<=2*plates && !clipped);
+        drawing_game_window=false;
+    }
+    /* The tips leave the row when the window has a line for them, and nothing lies on it. */
+    tips=580;layout(3,1172,12);assert(!inventory_party.names);
+    tips_fit=true;layout(3,1172,12);assert(inventory_party.names);
+    game_tips_over=true;layout(3,1172,12);assert(!inventory_party.names);game_tips_over=false;
+    game_sheet=NULL;layout(3,1172,12);assert(!inventory_party.names);
     puts("PASS: party row layout, dragging, switching, refusals, names and shared inventories");
 }
 '''

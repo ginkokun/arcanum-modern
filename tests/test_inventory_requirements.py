@@ -58,7 +58,8 @@ static bool mes_search(int file,MesFileEntry* entry) {
     'modern_written_requirements')) + r'''
 typedef struct {float x,y,w,h;} SDL_FRect;
 typedef struct {int r,g,b,a;} SDL_Color;
-static const SDL_Color UI_RED={1,0,0,0}, MENU_IVORY={2,0,0,0}, GOLD={3,0,0,0}, MUTED={4,0,0,0};
+static const SDL_Color UI_RED={1,0,0,0}, MENU_IVORY={2,0,0,0}, GOLD={3,0,0,0}, MUTED={4,0,0,0}, GAME_QUIET={5,0,0,0}, GAME_BAD={6,0,0,0};
+static bool drawing_game_window;
 #define SDL_clamp(v,min,max) fminf(max,fmaxf(min,v))
 static SDL_FRect identity={25,30,360,32},player={440,17,540,69};
 static char button_overflow_hint[1024], labels[24][256];
