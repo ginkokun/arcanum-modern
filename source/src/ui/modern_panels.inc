@@ -467,7 +467,7 @@ static void inventory_totals(SDL_FRect bounds,int64_t actor,bool target,bool on_
             stat.w=bounds.w*.238f;stat.h=bounds.h*.18f;
             if(drawing_game_window) { /* the whole of the painted corner */
                 float k=bounds.w/621.6f;
-                stat=(SDL_FRect){bounds.x+(i?445:14)*k,bounds.y+462*k,163*k,161*k};
+                stat=(SDL_FRect){bounds.x+(i?441:12.5f)*k,bounds.y+455.5f*k,165*k,164*k};
             }
         } else stat.y+=i*(drawing_game_window?bounds.h:37);
         char value[24];snprintf(value,sizeof(value),"%d",i?item_total_defence(actor):item_total_attack(actor));
