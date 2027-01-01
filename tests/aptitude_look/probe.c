@@ -50,6 +50,20 @@ bool SDL_SetTextureColorModFloat(SDL_Texture* texture, float r, float g, float b
     return texture != NULL;
 }
 
+static SDL_EventFilter watching;
+bool SDL_AddEventWatch(SDL_EventFilter filter, void* data)
+{
+    assert(filter && !watching && !data);
+    watching = filter;
+    return true;
+}
+
+void SDL_RemoveEventWatch(SDL_EventFilter filter, void* data)
+{
+    assert(filter == watching && !data);
+    watching = NULL;
+}
+
 static int finished;
 /* The finish of the board of the spells lies on that board and is as large as the picture of a slip. */
 static bool slip_finish(SDL_FRect src, SDL_FRect dst)
@@ -211,6 +225,50 @@ static void hero(int value)
     technology = value < 0 ? (-value * 10 + 54) / 55 : 0;
 }
 
+/* Three frames with the same points: how many pictures they load. */
+static int probe_frames(void)
+{
+    int former = probe_loads;
+    for (int frame = 0; frame < 3; frame++) aptitude_update();
+    return probe_loads - former;
+}
+
+static void probe_event(Uint32 type)
+{
+    SDL_Event event = { .type = type };
+    assert(watching && watching(NULL, &event));
+}
+
+/* What the renderer has lost is laid again from the files, once for all that was lost until then. */
+static void lost_check(void)
+{
+    static const Uint32 events[] = { SDL_EVENT_RENDER_TARGETS_RESET, SDL_EVENT_RENDER_DEVICE_RESET };
+    enum { CLEAN_STILL_LIVE = 3 };
+    assert(aptitude == 100 && aptitude_laid && !probe_frames());
+    for (int i = 0; i < SDL_arraysize(events); i++) {
+        probe_event(SDL_EVENT_MOUSE_MOTION);
+        probe_event(SDL_EVENT_WINDOW_RESIZED);
+        assert(!probe_frames());
+        for (int times = 1; times <= 2; times++) {
+            icons_asked = 0;
+            for (int k = 0; k < times; k++) probe_event(events[i]);
+            assert(probe_frames() == CLEAN_STILL_LIVE && icons_asked == SIGN_COUNT && !probe_frames());
+            assert(aptitude == 100 && aptitude_laid && aptitude_live && aptitude_signs && !target);
+        }
+    }
+    /* New points in the same frame: still once. */
+    probe_event(events[0]);
+    hero(-100);
+    assert(probe_frames() == CLEAN_STILL_LIVE && aptitude == -100 && aptitude_laid);
+    /* Plain panels are a picture like all others, and nothing of ours is lost with them. */
+    hero(0);
+    aptitude_update();
+    probe_event(events[0]);
+    assert(!probe_frames() && !aptitude_laid);
+    hero(100);
+    assert(probe_frames() == CLEAN_STILL_LIVE - 1 && aptitude_laid);
+}
+
 /* The sheets are loaded when the points change and not once more. */
 static void changes_check(void)
 {
@@ -240,6 +298,7 @@ static void changes_check(void)
     aptitude_update();
     icons_missing = false;
     assert(icons_asked == SIGN_COUNT && aptitude_laid && aptitude_live);
+    lost_check();
     /* In the panel the frame of a face is a piece with the metal of the panel. On a hint it is another one, in brass. */
     for (int i = 0; i < 2; i++) {
         laid_count = 0;
@@ -264,7 +323,7 @@ static void changes_check(void)
     assert(world_sheet && !aptitude_laid && !aptitude_live);
     aptitude_release();
     world_panels_release();
-    assert(!aptitude && !aptitude_laid && !aptitude_live && !aptitude_signs);
+    assert(!aptitude && !aptitude_laid && !aptitude_live && !aptitude_signs && !watching);
     probe_loads = 0;
     fclose(stdout);
     stdout = lines;

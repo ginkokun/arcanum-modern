@@ -3,8 +3,8 @@
  * at five steps. Only the look depends on it: nothing here is pressed, read or measured. tools/aptitude-look
  * makes the pictures. Without them, and with a hero between the two, the panels stay as they are.
  *
- * What stands still is laid on world_sheet once, when the points change. What moves is drawn every frame,
- * under all items, figures and letters. */
+ * What stands still is laid on world_sheet once, when the points change or the renderer has lost it. What
+ * moves is drawn every frame, under all items, figures and letters. */
 #include "modern_aptitude_pieces.inc"
 
 enum { APTITUDE_CALM = 10 };
@@ -33,6 +33,8 @@ static const SDL_FRect APTITUDE_SIGN = { 77.5f, 58.5f, 22, 22 }; /* the lowest; 
 static SDL_Texture* aptitude_signs; /* white shapes in a row, or NULL */
 static SDL_Texture* aptitude_live; /* NULL: the panels are as they are */
 static bool aptitude_laid; /* world_sheet carries a finish */
+static bool aptitude_lost; /* the renderer has lost what was laid */
+static bool aptitude_watched; /* aptitude_watch hears of it */
 static int aptitude; /* what the panels show: 0, or from -100, all technology, to 100, all magick */
 static bool aptitude_hint; /* what is drawn lies on a hint over the panel */
 static SDL_FRect aptitude_board; /* the panel that is drawn, without its shade, as it lies on the screen */
@@ -128,8 +130,19 @@ static void aptitude_signs_load(void)
     free(row);
 }
 
+/* A laid sheet lives in the memory of the graphics card alone, and no file brings it back. SDL pushes these two
+ * events from the renderer, on the thread that draws. A watch hears them whoever takes them from the queue. */
+static bool SDLCALL aptitude_watch(void* data, SDL_Event* event)
+{
+    (void)data;
+    if (event->type == SDL_EVENT_RENDER_TARGETS_RESET || event->type == SDL_EVENT_RENDER_DEVICE_RESET) aptitude_lost = true;
+    return true;
+}
+
 static void aptitude_release(void)
 {
+    if (aptitude_watched) SDL_RemoveEventWatch(aptitude_watch, NULL);
+    aptitude_watched = aptitude_lost = false;
     SDL_DestroyTexture(aptitude_signs);
     aptitude_signs = NULL;
     SDL_DestroyTexture(aptitude_live);
@@ -213,12 +226,18 @@ static bool aptitude_lay(SDL_Texture* still)
     return true;
 }
 
-/* Called before the panels are drawn; it works only when the points have changed. */
+/* Called before the panels are drawn; it works only when the points have changed or the laid sheet is lost. */
 static void aptitude_update(void)
 {
     int value = aptitude_own(player_get_local_pc_obj());
-    if (!world_sheet || value == aptitude) return;
+    bool lost = aptitude_laid && aptitude_lost;
+    if (!world_sheet || (value == aptitude && !lost)) return;
     aptitude = value;
+    aptitude_lost = false;
+    if (lost) {
+        SDL_DestroyTexture(aptitude_signs);
+        aptitude_signs = NULL;
+    }
     SDL_DestroyTexture(aptitude_live);
     aptitude_live = NULL;
     if (aptitude_laid) {
@@ -229,6 +248,7 @@ static void aptitude_update(void)
         aptitude_laid = false;
     }
     if (!value) return;
+    if (!aptitude_watched) aptitude_watched = SDL_AddEventWatch(aptitude_watch, NULL);
     SDL_Texture* still = aptitude_picture(aptitude_side()->still, aptitude_side()->still_height);
     if (still) aptitude_live = aptitude_picture(aptitude_side()->live, aptitude_side()->live_height);
     if (aptitude_live) aptitude_laid = aptitude_lay(still);
