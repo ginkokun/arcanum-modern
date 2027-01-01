@@ -29,8 +29,8 @@ PICTURES = [f'aptitude-{side}-{name}.png' for side in SIDES for name in ('hero',
 # The plain pictures that a side has copies of. A copy has no name.
 WORN = tuple(f'/game-{name}.png' for name in ('board', 'pieces', 'hero', 'fittings', 'papers', 'slip'))
 CORNERS = tuple(f'/aptitude-{side}-sheet.png' for side in SIDES)
-# How far the soft shade of a corner reaches out of its case, and its light into it, under all that lies on the case.
-OUT, DEEP = 12, 52
+# How far a corner may reach out of its case, and its light into it, under all that lies on the case.
+OUT, DEEP = 1, 53
 MORE = {
     'modern_aptitude.inc': look.HOOKS['modern_aptitude.inc'][:2],
     'modern_aptitude_windows.inc': (
