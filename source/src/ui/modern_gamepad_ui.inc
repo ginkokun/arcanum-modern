@@ -1432,7 +1432,7 @@ static const char* pad_sheet_hint(void)
 }
 
 /* The tips of the character sheet. If they are longer than the screen, they are told as over the
- * world, without brackets and strokes: the letters keep their size. */
+ * world, which is shorter: the letters keep their size. */
 static bool sheet_tips_short;
 
 static float pad_sheet_tips(SDL_FRect r, bool draw)
