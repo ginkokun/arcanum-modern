@@ -373,8 +373,9 @@ static void inventory_pile_over(SDL_FRect cells)
     if(!inventory_hover || sub_462410(inventory_hover,&quantity_field)==-1)return;
     char quantity[32];snprintf(quantity,sizeof(quantity),"%d",obj_field_int32_get(inventory_hover,quantity_field));
     SDL_FRect ink=button_text_bounds(0,quantity);
-    float x=cells.x+6,y=cells.y+cells.h-20;
-    fill((SDL_FRect){x+ink.x-3,y+ink.y-2,ink.w+6,ink.h+4},(SDL_Color){22,15,9,240});
+    float x=cells.x+6,y=cells.y+cells.h-20,top=y+ink.y-2;
+    /* Only as far as the line goes: what lies in the cell below stays in sight. */
+    fill((SDL_FRect){x+ink.x-3,top,ink.w+6,fminf(ink.h+4,cells.y+cells.h+2-top)},(SDL_Color){22,15,9,240});
     text_draw(0,quantity,x,y,GOLD);
 }
 

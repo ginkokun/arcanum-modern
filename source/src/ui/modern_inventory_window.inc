@@ -308,8 +308,8 @@ static void game_owner(const ModernInventory* inv, SDL_FRect r, SDL_FRect toggle
     float line = game_line(), pitch = fmaxf(29, line + 4), x = toggle.x + toggle.w + 10, end = r.x + r.w - 8;
     if (r.h > 82 && !game_load_splits(inv->pc, end - x - 18)) x += 13, end -= 5;
     game_piece(PIECE_WELL, r);
-    button_label(2, actor_name(inv->pc), (SDL_FRect) { toggle.x + 6, r.y + 5, toggle.w, 32 }, false, GAME_NAME);
-    game_load(inv->pc, x, r.y + (82 - pitch) / 2, end - x, pitch, false, false);
+    button_label(2, actor_name(inv->pc), (SDL_FRect) { toggle.x + 6, r.y + (r.h < 82 ? 2 : 5), toggle.w, 32 }, false, GAME_NAME);
+    game_load(inv->pc, x, r.y + (fminf(r.h, 82) - pitch) / 2, end - x, pitch, false, false);
 }
 
 /* Who the inventory belongs to: a view of them in the world, and their name plate. */
@@ -973,7 +973,9 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
     const float left = p.left, cw = p.cw, right = p.right, bag = p.bag, rail = p.rail, rw = p.rw;
     const float top = single ? 23 : 18, bottom = single ? 684.5f : lesson ? 690 : 703 + low, rim = GAME_TRAY_RIM - .4f;
     bool loaded = inv->mode == INVEN_UI_MODE_BARTER && inv->target && obj_type_is_critter(obj_field_int32_get(inv->target, OBJ_F_TYPE));
-    float row = single ? y + 22.5f : y + 107 + (low ? 10 : 0);
+    /* A lesson begins over the last row of the field. What stands over the field closes up then,
+     * so that no less of that row is in sight than in the former window. */
+    float row = single ? y + 22.5f : lesson ? y + 97 : y + 107 + (low ? 10 : 0);
     /* What stands over and under a list is as wide as its tray; over a chest's field, as wide
      * as the field and its arrows. */
     float side = single ? left : left - rim, wide = single ? cw : cw + rim - (inv->merchant ? 0 : 2);
@@ -981,8 +983,8 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
     /* A narrow window has room over its square case: the plate takes a line of it. */
     float plate_high = 122.5f + SDL_clamp(518 - cw, 0, game_line());
     p.identity = (SDL_FRect) { side, y + top, wide, single ? plate_high : game_header_height(inv, wide, loaded) };
-    p.player = (SDL_FRect) { right - rim, y + top, rail + rw - right + rim, low ? 88.3f : 82 };
-    p.own_toggle = (SDL_FRect) { p.player.x + 7.5f, p.player.y + (low ? 45 : 39), (p.player.w - 5 - 9.5f * air) * .43f, 36 };
+    p.player = (SDL_FRect) { right - rim, y + top, rail + rw - right + rim, low ? 88.3f : lesson ? 75 : 82 };
+    p.own_toggle = (SDL_FRect) { p.player.x + 7.5f, p.player.y + (low ? 45 : lesson ? 34 : 39), (p.player.w - 5 - 9.5f * air) * .43f, 36 };
     p.target_toggle = (SDL_FRect) { side, fmaxf(row, p.identity.y + p.identity.h + 7), wide, 37 };
     bool dressed = !single && inventory_target_dressed(inv);
     float list = single ? y + 41.5f + plate_high : dressed ? p.target_toggle.y + p.target_toggle.h + 8 : p.target_toggle.y + rim;
@@ -996,13 +998,14 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
         p.sale = (SDL_FRect) { right + bag * .68f, row, bag * .32f + rim, 37 };
         p.query.w = p.sale.x - 7.5f - p.query.x;
     }
-    strip.y = row + (single ? 44.5f : low ? 43.3f : 42);
+    strip.y = row + (single ? 44.5f : low ? 43.3f : lesson ? 40.6f : 42);
+    const float under = single || !lesson ? 41 : 40; /* the second strip of a narrow field */
     const float cuts[] = { 0, .152f, .342f, .5605f, .8095f, 1 };
     for (int i = 0; i < 5; i++) {
         bool second = p.compact && i >= 3;
         float from = p.compact ? (second ? (i - 3) * (inv->merchant ? 1 / 3.f : .5f) : i / 3.f) : cuts[i];
         float to = p.compact ? (second ? (i - 2) * (inv->merchant ? 1 / 3.f : .5f) : (i + 1) / 3.f) : cuts[i + 1];
-        p.tabs[i] = (SDL_FRect) { strip.x + from * strip.w, strip.y + (second ? 41 : 0), (to - from) * strip.w, 37 };
+        p.tabs[i] = (SDL_FRect) { strip.x + from * strip.w, strip.y + (second ? under : 0), (to - from) * strip.w, 37 };
     }
     game_filter_widths(p.tabs, p.compact ? 3 : 5, 0);
     if (p.compact) game_filter_widths(p.tabs + 3, 2, 3);
@@ -1013,7 +1016,7 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
         p.tabs[4].x -= 1.5f;
         p.tabs[4].w -= 1.5f;
     }
-    p.grid = (SDL_FRect) { right, strip.y + (p.compact ? 41 : 0) + 37 + (p.compact ? 8.6f : single ? 14 : low ? 10.4f : 8.6f), bag, 0 };
+    p.grid = (SDL_FRect) { right, strip.y + (p.compact ? under : 0) + 37 + (!single && lesson ? 6.4f : p.compact ? 8.6f : single ? 14 : low ? 10.4f : 8.6f), bag, 0 };
 
     p.purse = (SDL_FRect) { rail, single ? y + 68 : row + (low ? 1 : 0), rw, single ? 244.3f : low ? 223.5f : 239 };
     p.arrange = (SDL_FRect) { rail, y + (single ? 349 : lesson ? 350 : 352), rw, 46 };
@@ -1027,7 +1030,7 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
     if (lesson) p.inspector.h = fminf(p.inspector.h, tutorial_note.y + 12 - p.inspector.y);
     p.feedback = (SDL_FRect) { left, y + (single ? 700 : low ? 714.5f : 706), game_wood_width(&p, r), single ? GAME_WOOD : low ? 54 : 58 };
     /* Two lines of large letters stand clear of the brass. */
-    float taller = text_scale > 100 ? 10 : 0;
+    float taller = text_scale > 100 ? 14 : 0;
     p.take = (SDL_FRect) { side, y + 709 - taller, wide / 2 - 3, 42 + taller };
     p.give = (SDL_FRect) { side + wide / 2 + 3, p.take.y, p.take.w, p.take.h };
     p.accept = (SDL_FRect) { x + w - 266, r.y + 766, 240, 48 };
@@ -1055,6 +1058,17 @@ static void game_inventory_cards(InventoryPlaces* p, bool two)
         second -= keep;
     }
     p->second = (SDL_FRect) { p->first.x, r.y + r.h - 16.3f - second, p->first.w, second };
+}
+
+/* A lesson takes a wider box only where that saves it a line: over the worn figure, whose corners
+ * it would reach, and never over the case of the window. beside: what its text leaves free. */
+static float game_lesson_width(const char* lesson, float beside)
+{
+    ModernInventory inv;
+    const float width = fminf(1050, canvas_w - 32), wide = fminf(1400, inventory_rect.w - 60);
+    if (text_scale <= 100 || !modern_inventory_state(&inv) || inv.mode != INVEN_UI_MODE_INVENTORY) return width;
+    int rows = menu_paragraph(lesson, (SDL_FRect) { 0, 0, width - beside, 0 }, 0, GOLD);
+    return menu_paragraph(lesson, (SDL_FRect) { 0, 0, wide - beside, 0 }, 0, GOLD) < rows ? wide : width;
 }
 
 static void game_control(SDL_FRect rect, int action, bool available)

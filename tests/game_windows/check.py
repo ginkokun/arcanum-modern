@@ -32,7 +32,8 @@ SEARCH = 'control 2400'
 # The controller is in use in these and in all that end in -pad.
 PADS = ('inventory-crowd', 'inventory-size', 'repair')
 # A hint, a menu or a question lies over the window in these.
-COVERED = ('inventory-drag', 'inventory-menu', 'inventory-menu-pad', 'inventory-menu-worn-pad', 'inventory-lesson-pad', 'trade-lesson-pad', 'inventory-slot-pad', 'trade-quantity')
+COVERED = ('inventory-drag', 'inventory-menu', 'inventory-menu-pad', 'inventory-menu-worn-pad', 'inventory-lesson', 'inventory-lesson-pad',
+           'trade-lesson-pad', 'chest-lesson-pad', 'inventory-slot-pad', 'trade-quantity')
 # The last of the controller's tips.
 BACK = {text for name in ('Back', 'Retour') for text in (name, menu.longer(name))}
 # What a player knows by its size, in both looks. The probe has the letters.
@@ -53,10 +54,10 @@ HOOKS = {
     'modern_item_fit.inc': (
         within('static void draw_item_mark(ItemFitMark mark,float x,float y,float size)\n{\n',
                "    if(mark)probe_face((SDL_FRect){x,y,size,size},'M');\n"),),
-    # The glass of the lens as well: 88 of the 800 units of this place.
     # Every sign of a button is a kind of its own: the two looks do not show the same number of them.
     'modern_pad_icons.inc': (
         within('static void pad_mark_draw(int mark, SDL_FRect rect, SDL_Color tint)\n{\n', "    probe_face(rect, (char)('a' + mark));\n"),),
+    # The glass of the lens as well: 88 of the 800 units of this place.
     'modern_sheet.inc': (
         within('static bool sheet_draw_lens(int64_t obj,SDL_FRect board)\n{\n', "    probe_face((SDL_FRect){board.x,board.y,board.w*.11f,board.w*.11f},'O');\n"),),
     'modern_panels.inc': (
@@ -77,9 +78,11 @@ RENAMED = ('Confirm', 'Assign quick slot', 'Assign quick slot · LB/RB: scroll �
            'Valider', 'Affecter un raccourci', 'Maj + clic : transférer la pile')
 # These names give way to another one of the same figure: the total weight and the speed.
 SHORTER = {'gesamtgewichte', 'sp'}
-# How much more of a thing a lesson of two lines may cover than it did: the edge of the two corners of the figure, whose
-# numbers stay in sight, and a part of the last row of the player's own field, which begins lower than it did.
-LESSON = {'control 738': .16, 'control 739': .16, 'place 368,49': .06}
+# How much more of the two corners of the figure a lesson of two lines may cover than it did. Their signs and numbers
+# stand higher.
+LESSON = {'control 738': .13, 'control 739': .13}
+# The player's own field. A part of its last row is nothing beside the whole of it, and is looked at alone.
+OWN_FIELD = 'place 368,49,'
 # What the figures of a load mean. Letters of 100 % leave room for it, whatever the window.
 LOAD = ('Gesamtgewichte', 'Traglastgrad')
 
@@ -93,11 +96,22 @@ def words(texts):
     return {word for _, text in texts if not text.endswith('...') for word in re.findall(r"[^\W_]{2,}", text.lower())}
 
 
+def under(rect, window):
+    """How much of this lies under a lesson."""
+    lesson = next((face for face, kind in window.faces if kind == 'N'), (0, 0, 0, 0))
+    wide, high = (min(rect[i] + rect[i + 2], lesson[i] + lesson[i + 2]) - max(rect[i], lesson[i]) for i in (0, 1))
+    return max(wide, 0) * max(high, 0) / max(rect[2] * rect[3], 1)
+
+
+def in_sight(window):
+    return [(rect, text) for rect, text in window.texts if under(rect, window) < .3]
+
+
 def gone(before, after):
     """Words that could be read before and cannot any more."""
-    new = words(after.texts)
+    new = words(in_sight(after))
     allowed = {word for text in RENAMED for word in words([(None, text), (None, menu.longer(text))])} if '-pad' in after.name or after.name in PADS else set()
-    for word in sorted(words(before.texts) - new - allowed - SHORTER):
+    for word in sorted(words(in_sight(before)) - new - allowed - SHORTER):
         # A long word was broken at the end of a line, and is now broken elsewhere or whole.
         if not word.isdigit() and not any(other.startswith(word) or other.endswith(word) for other in new):
             yield word
@@ -110,11 +124,10 @@ def named(window):
 
 def hidden(window):
     """How much of everything that can be clicked lies under a lesson."""
-    lesson = next((face for face, kind in window.faces if kind == 'N'), None)
-    share = {}
-    for name, rect in named(window).items() if lesson else ():
-        wide, high = (min(rect[i] + rect[i + 2], lesson[i] + lesson[i + 2]) - max(rect[i], lesson[i]) for i in (0, 1))
-        share[name] = max(wide, 0) * max(high, 0) / (rect[2] * rect[3])
+    share = {name: under(rect, window) for name, rect in named(window).items()}
+    for name, (x, y, wide, high) in named(window).items():
+        if name.startswith(OWN_FIELD):
+            share[f'the last row of {name}'] = under((x, y + high - wide / 10, wide, wide / 10), window)
     return share
 
 

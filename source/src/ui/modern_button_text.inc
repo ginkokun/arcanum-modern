@@ -118,8 +118,8 @@ static bool button_label(int font_id,const char* text,SDL_FRect rect,bool center
     ButtonTextLayout layout;
     float scale=button_label_scale(font_id,text,rect.w,rect.h,&layout);
     const char* words=text;int first=codepoint(&words);
-    if(drawing_game_window && scale<1 && first>=PAD_MARK_FIRST && first<PAD_MARK_FIRST+PAD_MARK_COUNT && *words) {
-        /* The sign of a button keeps its size when the words beside it give way. */
+    if(drawing_game_window && (scale<1 || layout.count==2) && first>=PAD_MARK_FIRST && first<PAD_MARK_FIRST+PAD_MARK_COUNT && *words) {
+        /* The sign of a button keeps its size when the words beside it give way, and stands before both of two lines. */
         char sign[8]={0};memcpy(sign,text,words-text);
         while(*words==' ')words++;
         SDL_FRect ink=button_text_bounds(font_id,sign);

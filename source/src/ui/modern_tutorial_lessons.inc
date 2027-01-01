@@ -436,10 +436,6 @@ static void tutorial_draw_lesson(void)
         for(int k=0;k<3;k++){outline(r,glow);r.x--;r.y--;r.w+=2;r.h+=2;}
         break;
     }
-    /* Large letters over the inventory: a wide note is lower and leaves the totals in sight. */
-    ModernInventory inv;
-    bool figure=panel==2 && game_sheet && modern_inventory_state(&inv) && inv.mode==INVEN_UI_MODE_INVENTORY;
-    float width=fminf(figure && text_scale>100?1400:tutorial_gamepad && journal?1240:1050,canvas_w-32);
     char hint[768];int binding=target>=0?key_for_action(target):-1;
     if(tutorial_gamepad)pad_format_prompt(hint,sizeof(hint),line);
     else if(binding>=0)snprintf(hint,sizeof(hint),"%s  [%s]",line,key_name(binding));
@@ -451,7 +447,10 @@ static void tutorial_draw_lesson(void)
         skip_label=skip_icons;
     }
     float skip_width=fmaxf(106,text_measure(1,skip_label)+34);
-    float text_width=width-(optional?skip_width+39:24);
+    float beside=optional?skip_width+39:24;
+    bool painted=panel==2 && game_sheet;
+    float width=painted?game_lesson_width(hint,beside):fminf(tutorial_gamepad && journal?1240:1050,canvas_w-32);
+    float text_width=width-beside;
     int rows=menu_paragraph(hint,(SDL_FRect){0,0,text_width,0},0,GOLD);
     float height=fmaxf(60.0f,rows*text_line_height()+16.0f);
     float top=112;
@@ -462,7 +461,7 @@ static void tutorial_draw_lesson(void)
     float footer=tutorial_gamepad && panel && !journal?128:5;
     /* Leave the quick slots and the inventory confirmation button accessible. */
     if(panel==2 && !journal && binding_dock.w>0)
-        footer=fmaxf(5,canvas_h-binding_dock.y+8);
+        footer=fmaxf(5,canvas_h-binding_dock.y+(painted?4:8));
     SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:top,width,height};
     tutorial_pad_visible=tutorial_gamepad;
     if(panel==2)tutorial_note=note;
