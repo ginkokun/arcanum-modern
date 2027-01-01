@@ -13,7 +13,7 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     env:
       CC: gcc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all
     steps:
@@ -64,6 +64,9 @@ jobs:
             /game/modern-ui/game-board.png
             /game/modern-ui/game-pieces.png
             /game/modern-ui/world-panels.png
+            /game/modern-ui/game-fittings.png
+            /game/modern-ui/game-papers.png
+            /game/modern-ui/game-hero.png
             /game/modern-ui/subtitles/
             /resources/aid/
             /resources/tutorial/
@@ -292,6 +295,15 @@ jobs:
       - name: Check that the painted panels over the world keep every control, word and figure
         if: ${{ !cancelled() }}
         run: python3 tests/world_panels/check.py build/sdl/include
+      - name: Check that the painted spells, skills, schematics, sleep, fate and amounts keep theirs, clear of the brass
+        if: ${{ !cancelled() }}
+        run: python3 tests/work_windows/check.py build/sdl/include
+      - name: Check that the painted character sheet keeps every control, word and way of the direction pad
+        if: ${{ !cancelled() }}
+        run: python3 tests/sheet_window/check.py build/sdl/include
+      - name: Check the hour that the clock of the sleep window promises
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_sleep_hours.py
       - name: Check the menu's clockwork, watch and light
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_motion.py

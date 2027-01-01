@@ -322,10 +322,16 @@ static void pad_sheet_adjust(int dx)
     }else modern_pad_log("sheet-adjust-disabled",action,adjust);
 }
 
+/* On the painted character sheet the pad goes by the places of the former one. */
+static SDL_FRect pad_focus_place(PadFocus node)
+{
+    return pad_sheet() && game_hero_sheet && !portrait_editor.active?sheet_former_place(node.action,node.rect):node.rect;
+}
+
 static void pad_move_focus(int dx,int dy)
 {
     SDL_FRect rects[PAD_FOCUS_CAPACITY];
-    for(int i=0;i<pad_focus_count;i++)rects[i]=pad_focus_nodes[i].rect;
+    for(int i=0;i<pad_focus_count;i++)rects[i]=pad_focus_place(pad_focus_nodes[i]);
     int action=pad_focus_index>=0?pad_focus_nodes[pad_focus_index].action:-1,desired=-1;
     int before=pad_focus_index;
     int pair=pad_sheet()?-1:pad_value_pair(action);
@@ -341,6 +347,8 @@ static void pad_move_focus(int dx,int dy)
         return;
     }
     int panel=native_panel();
+    /* Nothing lies to the left of the first page of the schematics but the disciplines. */
+    if(panel==7 && action==921 && dx<0 && !pad_action_available(920))return;
     bool rows=pad_options() || pad_sheet() || native_menu() || journal
         || (panel>=5 && panel<=9) || intgame_mode_get()==INTGAME_MODE_QUANTITY;
     if(rows && pad_focus_index>=0) {
@@ -351,6 +359,10 @@ static void pad_move_focus(int dx,int dy)
             float y=rects[pad_focus_index].y+rects[pad_focus_index].h/2,best=FLT_MAX,across=FLT_MAX;
             for(int i=0;i<pad_focus_count;i++) {
                 int candidate=pad_focus_nodes[i].action;
+                /* The found schematics lie between two disciplines: the way up is to the inner one. */
+                if(panel==7 && action==924 && candidate==937)continue;
+                /* Down to the wheels, not to Accept in the same row. */
+                if(panel==7 && candidate==929 && pad_action_available(922))continue;
                 if(pad_sheet() && action>=600 && action<690) {
                     if((candidate>=690 && candidate<700) || candidate==3000 || candidate==2420)continue;
                     /* Small differences in bezel height do not create new rows. */
@@ -1213,6 +1225,11 @@ static bool pad_focus_shown(void)
     return gamepad.active && gamepad.enabled && gamepad.device && !pad_cursor_mode;
 }
 
+static bool pad_focus_on(int action)
+{
+    return pad_focus_shown() && pad_focus_index >= 0 && pad_focus_index < pad_focus_count && pad_focus_nodes[pad_focus_index].action == action;
+}
+
 static void pad_draw_focus(SDL_FRect rect)
 {
     Brass brass = BRASS_NONE;
@@ -1358,6 +1375,79 @@ static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
     return pad_tips_line(glyphs, labels, hints, count, r, draw);
 }
 
+/* A window that has just opened has its focus before the pointer is there. */
+static bool pad_work_focus(int action)
+{
+    return pad_draw_context == pad_screen() && pad_focus_index >= 0 && pad_focus_index < pad_focus_count && pad_focus_nodes[pad_focus_index].action == action;
+}
+
+static float pad_work_tip(bool back, SDL_FRect r, bool draw)
+{
+    const SDL_GamepadButton glyph[] = { back ? modern_pad_back(&gamepad) : modern_pad_confirm(&gamepad) };
+    const char* label[] = { back ? tr("Retour", "Back") : tr("Valider", "Confirm") };
+    game_tips_letters[0] = game_tips_letters[1] = 1; /* the inventory may have left smaller ones */
+    return pad_tips_line(glyph, label, NULL, 1, r, draw);
+}
+
+/* The tips of the windows of modern_work_windows.inc: the same as those of the former strip.
+ * On two lines if r has room for them. */
+static float pad_work_tips(SDL_FRect r, bool draw)
+{
+    const bool map = native_panel() == 3;
+    const SDL_GamepadButton none = SDL_GAMEPAD_BUTTON_INVALID;
+    const SDL_GamepadButton glyphs[] = { modern_pad_confirm(&gamepad), modern_pad_back(&gamepad), map ? none : SDL_GAMEPAD_BUTTON_WEST, none };
+    const char *labels[] = { tr("Valider", "Confirm"), tr("Retour", "Back"), pad_binding_hint(), NULL }, *parts[2];
+    char former[256];
+    int count = native_panel() == 5 ? 3 : 2;
+    if (map) {
+        pad_format_prompt(former, sizeof(former), tr("[LS] : déplacer · LT / RT : zoom", "[LS]: pan · LT / RT: zoom"));
+        /* While a note is written the left stick does not move the map. */
+        for (int i = memo_edit >= 0, found = pad_tip_parts(former, parts, 2); i < found; i++) labels[count++] = parts[i];
+    }
+    const float line = game_tips_height();
+    game_tips_letters[0] = game_tips_letters[1] = 1;
+    if (r.h < 2 * line) return pad_tips_line(glyphs, labels, NULL, count, r, draw);
+    float width = pad_work_tip(false, (SDL_FRect) { r.x, r.y, r.w, line }, draw);
+    return fmaxf(width, pad_work_tip(true, (SDL_FRect) { r.x, r.y + r.h - line, r.w, line }, draw));
+}
+
+static const char* pad_sheet_hint(void)
+{
+    return pad_action_available(2420)
+        ? tr("LT + gauche (-) / droite (+) · LB/RB (perso) · RT (zone)", "LT + left (-) / right (+) · LB/RB (member) · RT (section)")
+        : tr("LT + gauche (-) / droite (+) · LB/RB (zone)", "LT + left (-) / right (+) · LB/RB (section)");
+}
+
+/* The tips of the character sheet, in the letters that sheet_tips_place() left them. */
+static float pad_sheet_tips(SDL_FRect r, bool draw)
+{
+    const SDL_GamepadButton none = SDL_GAMEPAD_BUTTON_INVALID, glyphs[] = { modern_pad_confirm(&gamepad), modern_pad_back(&gamepad), none, none, none };
+    const char *labels[] = { tr("Valider", "Confirm"), tr("Retour", "Back"), NULL, NULL, NULL }, *parts[3];
+    const bool hints[] = { false, false, true, true, true };
+    char former[512];
+    pad_format_prompt(former, sizeof(former), pad_sheet_hint());
+    const int count = pad_tip_parts(former, parts, 3);
+    for (int i = 0; i < count; i++) labels[2 + i] = parts[i];
+    return pad_tips_line(glyphs, labels, hints, 2 + count, r, draw);
+}
+
+/* Over the window, or under it. Enlarged letters give way, but not below 100 %, and the hints first. */
+static void sheet_tips_place(SDL_FRect box, bool above)
+{
+    work_tips = work_tips_back = (SDL_FRect) { 0 };
+    if (!gamepad.active || !gamepad.enabled || !gamepad.device) return;
+    const float height = game_tips_height(), low = box.y + box.h;
+    game_tips_letters[0] = game_tips_letters[1] = 1;
+    float width = pad_sheet_tips(work_tips, false);
+    for (int i = 1; i >= 0 && width > canvas_w - 24 && text_scale > 100; i--) {
+        game_tips_letters[i] = 0;
+        const float others = pad_sheet_tips(work_tips, false);
+        game_tips_letters[i] = width > others ? SDL_clamp((canvas_w - 24 - others) / (width - others), 100.f / text_scale, 1) : 1;
+        width = pad_sheet_tips(work_tips, false);
+    }
+    work_tips = (SDL_FRect) { floorf(fmaxf(12, (canvas_w - width) / 2)), floorf(above ? (box.y - height) / 2 : low + (canvas_h - low - height) / 2), width, height };
+}
+
 static float game_tips_height(void)
 {
     return fmaxf(28, ceilf(fonts[0].size * 1.35f));
@@ -1490,6 +1580,21 @@ static void pad_draw(void)
         pad_draw_silhouette(pad_target,target,sx,sy,combat?(SDL_Color){228,32,24,255}:GOLD);
     } else if(!modal)pad_draw_interaction(tips);
     if(hud_hidden && !modal)return;
+    if (pad_sheet() && game_hero_sheet && drawing_game_window) {
+        fill((SDL_FRect) { work_tips.x - 8, work_tips.y - 2, work_tips.w + 16, work_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
+        pad_sheet_tips(work_tips, true);
+        return;
+    }
+    if (work_window_shown() || work_quantity_shown()) {
+        if (drawing_game_window && work_tips.w > 0) {
+            if (work_tips_above) fill((SDL_FRect) { work_tips.x - 8, work_tips.y - 2, work_tips.w + 16, work_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
+            if (work_tips_back.w > 0) {
+                pad_work_tip(false, work_tips, true);
+                pad_work_tip(true, work_tips_back, true);
+            } else pad_work_tips(work_tips, true);
+        }
+        return;
+    }
     bool inv_panel=native_panel()==2;
     ModernInventory inv_state={0};
     bool inv_single=inv_panel && modern_inventory_state(&inv_state) && inv_state.mode==INVEN_UI_MODE_INVENTORY;
@@ -1522,9 +1627,7 @@ static void pad_draw(void)
         } else pad_tip_add(PAD_NORTH,tr("Quitter le combat","Leave combat"));
         pad_tip_add(PAD_R3,tr("Cible suivante","Next target"));
     }
-    if(pad_sheet())pad_tips_read(pad_action_available(2420)
-        ?tr("LT + gauche (-) / droite (+) · LB/RB (perso) · RT (zone)","LT + left (-) / right (+) · LB/RB (member) · RT (section)")
-        :tr("LT + gauche (-) / droite (+) · LB/RB (zone)","LT + left (-) / right (+) · LB/RB (section)"),-1);
+    if(pad_sheet())pad_tips_read(pad_sheet_hint(),-1);
     else if(pad_options())pad_tips_read(tr("Haut/bas : ligne · Gauche/droite : régler · LB/RB : onglets","Up/down: row · Left/right: adjust · LB/RB: tabs"),-1);
     else if(binding)pad_tips_read(pad_binding_hint(),PAD_WEST);
     else if(native_panel()==3)pad_tips_read(tr("[LS] : déplacer · LT / RT : zoom","[LS]: pan · LT / RT: zoom"),-1);

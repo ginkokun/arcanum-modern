@@ -123,7 +123,7 @@ A missing picture must never leave a window empty. Without a board the same plac
 
 ## Game windows
 
-The windows that open over the world are one case of dark walnut with everything let into it. The inventory, the trade and the containers have this look, and so have the panels over the world; the Log Book and the character sheet still have their former frames. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
+The windows that open over the world are one case of dark walnut with everything let into it. The inventory, the trade and the containers have this look, and so have the panels over the world and the character sheet; the Log Book still has its former frame. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
 
 A window that changes its look must cost the player nothing. Every control stays, in the same order and place, no smaller and with no smaller letters than before. What the new look has no drawing for keeps its place in it.
 
@@ -133,7 +133,7 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 
 | Part | Use |
 | --- | --- |
-| Case | The window. Its steel corners measure 37 units and nothing stands on them. |
+| Case | The window. Its steel corners measure 37 units, nothing stands on them, and frames and controls keep 2 units away. |
 | Tray | A field of cells or a list, on dark wool, with a brass rim of 4 units outside the field. |
 | Well | Who the window shows: name, load, money and speed. A picture is a cell of the well and shares its rim. |
 | Steel plate and cards | What is known about an item. One tall card when there is nothing to compare. |
@@ -173,6 +173,117 @@ The world stays in view behind the window and does not answer to the pointer. Th
 ### Missing pictures
 
 Without game-board.png or game-pieces.png the window has its former look. tests/game_windows draws both looks at several sizes of screen and letters and compares them. It fails when the painted window lacks a control, a mark, a portrait or a word, has a smaller one or smaller letters, cuts a text that could be read before, touches its brass, leaves its case, or cannot be clicked where it is seen.
+
+### Spells, skills and schematics
+
+These windows stand in the same case and use the same trays, wells and buttons. modern_work_windows.inc and modern_spell_window.inc draw them, and modern_game_fittings.inc lists what the inventory does not have:
+
+| Part | Use |
+| --- | --- |
+| Title plate | The name of the window, engraved in brass, at the upper left corner of the wood. |
+| Sign frame and skill frame | Around the sign of a spell and the picture of a skill. |
+| Field, thin bars | The eight disciplines, side by side without gaps. The chosen one is lit red up to its edges, darker towards them. |
+| Wide plate, square key | The two kinds of schematics, whose explanations stand on them, and the key of the wheels. |
+| Slate | The drawing of a schematic. The game's own drawing lies on it. |
+| Pinned paper | What a schematic makes. Dark ink 47, 35, 25, the only field with dark letters. |
+| Wheels, plus and arrows | Combining, the two parts of a schematic, and turning a page. The number of the page stands between the arrows. |
+
+- Only the darkened world lies behind the window: no bars, as nothing there answers. This holds in tactical combat too. Where the schematics do not cover the window of 2001, the plain backdrop is drawn instead.
+- A row under the pointer or in the controller's focus lights up red, the same light as in a trade. The controller's ring goes around the whole row.
+- Frames stay 2 units apart or more. Letters and the ring stay 4 units clear of the brass of any frame, at every size of the letters; the ring may run along a thin line between two rows. The disciplines reach to the frame of their field, and their ring lies on it.
+- Wood, paper and brass are never drawn out more than one and a half times: what needs another shape gets a piece of its own.
+- A window keeps its size on every page. What is missing on a page leaves its place empty, and nothing moves under the pointer.
+- While the note of a lesson lies at the bottom of the screen, the case stands higher and leaves it room. The schematics are too high for a note of several lines: it lies over the row of their buttons then, as it always did for the controller, and covers none of them.
+- A quick slot's name stands on the free wood under the slots, or under the case when it is too long for the wood, and covers no other slot.
+- A long explanation closes up its lines first. Its letters keep the size the player chose. If it is still too long, it ends in dots, and a slip over or under it, like that of any hint, has the whole text while the pointer or the controller's focus is on it. After a press on one of the two kinds of schematics its slip waits until one comes back to it, so what one chose lies open at once. The slip of the combining wheels lies on the two kinds of schematics, and leaves free what one looks at to decide: the drawing, its description, the skills and the parts.
+- What is out of reach is told in words beside the thing: not enough fatigue, a missing skill, a missing part. The reason comes first, and what the game has just said after it. The wheels are bright when they can turn, dim when something is missing, and dark without a schematic.
+
+### Sleep, fate and amounts
+
+modern_small_windows.inc draws these with the same parts, and with these of its own:
+
+| Part | Use |
+| --- | --- |
+| Clock | The time of the game, with roman figures on old enamel, which lies in the shade of its brass ring. One picture serves every screen: where it is drawn smaller, its face is laid four times, half a pixel apart, so that its thin lines stay whole. |
+| Lamp | Red glass in a brass ring: dark, or lit while a point of fate is spent on that row. |
+| Minus, plus and two arrows | One less, one more, and all. Brass marks on buttons without words. |
+| Box | The board of a small question, with small steel corners. |
+
+- The rows of sleep keep their height. Over a row, a red hand turns to the hour at which the hero gets up, and the field under the clock says it in figures. Between two rows, where a click does nothing, both keep the last row, so the hand goes straight to the next. Nothing waits for the hand: a click sleeps at once, as before. Sleep until healed has no known end, so there is neither.
+- The clock has no hand for the seconds: the time of the game runs eight times faster than ours.
+- A chosen row of fate has a lit lamp, reddish letters and the plus of the former window in their colour. The light of the lamp is added to what it falls on, so its ring stays brass. The row under the pointer is red all over, so the two are never mistaken for each other.
+- What people say in the world can be read beside the points of fate, as before: the dark lies under their words, and the window over them.
+- The amount is asked in a small box with steel corners over the darkened inventory. Both keys and the number are equally high. The controller's ring goes around both keys and the number between them: left and right change it.
+- The controller's tips stand on the free wood. In the narrow column beside the hours long ones stand one under the other.
+
+### Letters, books, newspapers, telegrams and plaques
+
+What the hero reads lies on the case instead of hanging in the air. modern_written_windows.inc draws it with pieces of its own:
+
+| Part | Use |
+| --- | --- |
+| Writing pad | Old leather in a brass frame with a seam along its edge, under everything but the book. Its middle repeats as often as the width needs. |
+| Sheet | Paper with worn edges and folds. A newspaper is lighter, a telegram a little warmer. |
+| Holders | Four corners of leather, under which a letter is tucked. |
+| Open book | Leather covers with brass corners, wider than the pages. Each half is drawn out on its own, so that corners and back keep their shape. |
+| Plaque | Cast iron, cool grey and hardly scratched, in a raised frame with four brass screws. |
+| Print | A border of lozenges for the telegram, and the ornament under the title of a chapter. |
+
+- The thing has the place of the former page, or more of it, and letters of the same size. Nobody turns a page more often than before. A letter that fits shows no arrows.
+- The note of a lesson covers neither rows nor buttons: while it is there, the case is lower, and what has no room stands on the next page.
+- Paper is matt: no shine, only stains, folds and a darker edge. Folds are faint and lie between two rows, never through the letters.
+- Titles in a newspaper are brown and stay in one column with the first line of their article, unless that costs a page. No column of a newspaper and no page of a book begins with the empty row between two paragraphs; an empty row of the text itself stays where it is.
+- The name of the newspaper takes the room between the date and the price.
+- Words on a plaque are raised, stand in the middle and are as large as they fit, but never larger than font 3. A long text has the size of the other papers.
+- The border of a telegram lies 20 units inside the sheet, and its words 60. When these need more than one page, they take the room: 40 beside them, and 12 above and below the border.
+- Turning back, closing and turning on keep their order under the page. A letter is closed at the lower right corner, as before.
+- The world stays in view behind the case. When a letter is opened in the inventory and the window of 2001 would show beside the case, the plain backdrop is drawn instead.
+
+tests/work_windows also reads each of them from the first page to the last: every word must be there, in order.
+
+### Maps and notes
+
+modern_map_window.inc draws the frame around the town, the world and the continent, and the note one writes on them. The maps, their marks and the way across them are drawn as before. All three have one frame; only the way out of a town takes a little of the upper row, as before.
+
+- The two maps are halves of one strip. The lit half names the map that is open, which leaves the room of the former heading to the map: it is 70 units higher. Under the pointer the other half is lit too, but darker.
+- Every other control keeps its place in the row, and the lower buttons stay where they were. The compass that shows the ways out of town is lit while they are shown, and its needle is blue. A line under a map says where the hero and the pointer are, with places wide enough for any figures, so that nothing moves with the pointer.
+- An HD map that is ready says so in words. It is a button only while there is something to do.
+- With letters over 125 % the buttons are 9 units higher and hold two rows. They take that from the map.
+- A note is a slip of paper that points to its mark. It keeps between the sides of the map; a long one in large letters may reach over the upper or the lower row. The explanation of the route lies on the same thin slip as all others, and hides no more of the map than before.
+- A map smaller than its frame lies on the cloth of a tray, as lists do.
+- The two ways to place a note lie on a slip under their button, as the menu of an item, in rows 50 units high. While the explanation of the route is shown, the controller's signs hang over the window, as it takes their place.
+- One writes a note on paper and its coordinates in dark fields. What one is writing in is lighter and has the cursor, which also stands in the text of the note.
+- Under the note of a lesson the case gets lower from below: the map gives the room, and every button stays free.
+
+Without game-papers.png only the maps and what one reads have their former look.
+
+### Character sheet
+
+modern_sheet_window.inc draws the sheet of the hero, of a companion and of a hero who is being made. modern_sheet.inc still decides what it says and what each control does. tools/game-hero makes the pieces, each of them on its own, so that one can be replaced without the others.
+
+| Part | Look |
+| --- | --- |
+| Lens | A brass ring with a glass that shows the world around the hero. A new hero stands before the old carved disc. |
+| Names, portrait, table | Steel panels with dark fields let into the walnut. |
+| Attributes | A plate for the name, an oval window for the number, a round key on each side. Life and fatigue have one dial each, with a heart and a cross. |
+| Good and evil | A dial with a steel hand. |
+| Magick and technology | A paper scale with a brass pointer. |
+| Skills | Four panels with a glass tube of twenty ranks and brass wheels behind it. |
+| Disciplines, colleges, schemes | The game's own signs in round seats, and dark fields with rows like those of spells and schematics. |
+| Description | One field in brass along the foot of the window, with the way out beside it. |
+
+- The upper part has the scale of the former sheet and grows a little with letters over 100 %. The field and the buttons under it do not: a wider field shows the same number of rows.
+- A number changes at once. The liquid and the wheels follow for a moment. After that everything stands. Only the wheels of the row under the pointer, or in the focus of a controller, turn slowly.
+- A long name over the wheels darkens them. A word that had to shrink is told whole under the pointer, on its own place. The hint of a control covers neither it nor its neighbours.
+- Blessings are green, curses red, requirements that are not met red, and keys that cannot be pressed dark, as before.
+- The controller's signs stand over the window in the game and under it while a hero is made. The direction pad goes by the places of the former sheet, in sheet_former_place, so every press leads where it led before.
+- With the note of a lesson the window goes up for the mouse. For a controller the button that closes it goes to the top of the field, clear of the note. A message then lies in the field, over the note, and for that moment takes the place of the words.
+
+Without game-hero.png the sheet has its former look. tests/sheet_window compares both.
+
+### Without the pictures
+
+Without game-fittings.png, or without the case, all these windows have their former look. tests/work_windows compares both, as tests/game_windows does, measures the distances to the brass, and follows every press of the direction pad. For the schematics it has a table of where each press should lead.
 
 ## Slips
 
@@ -350,12 +461,21 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 | world-panels.png | 2048 × 1932 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
+| game-fittings.png | 2048 × 1340 | What the inventory does not need: for spells, skills, schematics, sleep, fate, amounts and maps, on the same scale. |
+| game-hero.png | 2048 × 1920 | The character sheet: lens, dials, plates, keys, tubes and wheels, 2.32 pixels to a unit of the sheet of 800 × 400. |
+| game-papers.png | 2048 × 2252 | What one reads: the book, a sheet, a plaque, the writing pad and the print, and the slip of a note, 1.2 pixels to a unit. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
 tools/world-panels models the panels over the world with the same materials and light, and writes modern_world_pieces.inc. The picture takes 16 MB of texture memory and replaces top-bar.png and bottom-bar.png, which take 4 MB and are then not loaded.
+
+tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 11 MB.
+
+tools/game-papers makes game-papers.png and modern_game_papers.inc: 6.9 MB on the disk and 18.4 MB of texture memory.
+
+tools/game-hero makes game-hero.png and modern_game_hero.inc: 3.9 MB on the disk and 15.7 MB of texture memory. The carved disc is cut from character-sheet.png.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

@@ -229,6 +229,7 @@ static void follow_walk_stop(void);
 static bool follow_walk_steered_by_stick(int64_t actor);
 static void pad_ui_tick(void);
 static void pad_draw(void);
+static bool pad_sheet(void);
 static void quickslot_hint(int slot,char* hint,size_t capacity,bool show_key);
 static void draw_pad_options(float x,float y,float w,float foot);
 static bool pad_options_action(int action);
@@ -784,6 +785,7 @@ static void material(SDL_Texture* texture, SDL_FRect rect)
 
 static bool native_menu(void);
 static bool pad_focus_shown(void);
+static bool pad_focus_on(int action);
 static void main_menu_label(SDL_FRect rect,const char* label,SDL_Color color,bool pressed,bool title);
 static void menu_window_plaque(SDL_FRect rect, bool lit);
 
@@ -1237,14 +1239,20 @@ typedef enum {
     ART_DRAW_SUBMISSION_REFUSED,
 } ArtDrawResult;
 
+static bool skill_icon_cell(int number, SDL_FRect* cell)
+{
+    const int icons[]={279,280,282,278};
+    /* Sample the supplied atlas directly: retain its alpha and silver frames. */
+    const SDL_FRect cells[]={{62,63,539,523},{655,63,539,523},{62,656,539,526},{655,656,539,526}};
+    for(int i=0;i<4;i++)if(number==icons[i]) {*cell=cells[i];return true;}
+    return false;
+}
+
 static ArtDrawResult draw_art_id(tig_art_id_t id, SDL_FRect rect, bool fit)
 {
     if(skill_icons_texture && tig_art_type(id)==TIG_ART_TYPE_INTERFACE) {
-        const int icons[]={279,280,282,278};
-        /* Sample the supplied atlas directly: retain its alpha and silver frames. */
-        const SDL_FRect cells[]={{62,63,539,523},{655,63,539,523},{62,656,539,526},{655,656,539,526}};
-        for(int i=0;i<4;i++)if(tig_art_num_get(id)==icons[i]) {
-            SDL_FRect src=cells[i];
+        SDL_FRect src;
+        if(skill_icon_cell(tig_art_num_get(id),&src)) {
             if(fit){float scale=fminf(rect.w/src.w,rect.h/src.h);rect.x+=(rect.w-src.w*scale)/2;rect.y+=(rect.h-src.h*scale)/2;rect.w=src.w*scale;rect.h=src.h*scale;}
             return SDL_RenderTexture(renderer,skill_icons_texture,&src,&rect)
                 ? ART_DRAW_SUBMITTED : ART_DRAW_SUBMISSION_REFUSED;
@@ -2272,6 +2280,7 @@ static const char* character_text(int number)
 
 static bool name_focused, name_replace, derived_stats;
 static int description_tab=2, description_scroll, description_max;
+static int description_step(void);
 static int save_page, sheet_category, sheet_page, sheet_selected;
 static SDL_Texture *portrait_texture, *save_texture;
 static int portrait_number=-1, thumbnail_index=-2;
@@ -2412,15 +2421,13 @@ static bool portrait_laid(int number,SDL_FRect rect,bool fills)
     return texture != NULL;
 }
 
-static bool portrait_picture(int number,SDL_FRect rect) { return portrait_laid(number, rect, false); }
-
 static bool draw_portrait(int number,SDL_FRect rect)
 {
     if (drawing_game_window) game_piece(PIECE_FACE, rect);
     else {fill(rect,(SDL_Color){17,12,9,255});outline(rect,GOLD);}
     float inset = drawing_game_window ? 3 : 5;
     rect.x+=inset;rect.y+=inset;rect.w-=2*inset;rect.h-=2*inset;
-    return portrait_picture(number,rect);
+    return portrait_laid(number,rect,false);
 }
 
 /* Where the line that starts here ends, at a width of room. */
@@ -3109,7 +3116,7 @@ static bool creation_menu_action(int action)
     if(action>=530 && action<=532) {description_tab=action-530;description_scroll=0;return true;}
     if(action==533 || action==534) {derived_stats=action==534;return true;}
     if(action==540 || action==541) {
-        description_scroll+=action==540?-3:3;
+        description_scroll+=action==540?-description_step():description_step();
         if(description_scroll<0)description_scroll=0;
         if(description_scroll>description_max)description_scroll=description_max;
         return true;
@@ -3986,6 +3993,7 @@ static void draw_quickslot_hint(void)
         }
     }
     char hint[4096];quickslot_hint(slot,hint,sizeof(hint),!gamepad.active);if(!*hint)return;
+    if(work_slot_hint(hint,anchor))return;
     float column=fminf(fminf(512,canvas_w-52),fmaxf(slip_sheet?0:122,text_measure(1,hint)));
     SDL_FRect box=hud_tip_size(hint,column,4,14,9);
     box.x=fmaxf(12,fminf(canvas_w-box.w-12,anchor.x+anchor.w/2-box.w/2));
@@ -3999,7 +4007,7 @@ static void draw_gameplay_hud(void)
     bool show_bars=hud && !journal && (!panel || panel==4);
     if(show_bars && tactical_active())draw_tactical_preview();
     /* Only the world is seen behind a painted window. */
-    if(hud_hidden || game_window_over_world())return;
+    if(hud_hidden || game_window_over_world() || work_window_shown())return;
 
     if(show_bars) {
         if(tactical_active())draw_tactical_hud();else draw_hud();
@@ -4074,8 +4082,9 @@ static void render_overlay(SDL_Renderer* target)
     else {
         float pointer_x=mouse_x,pointer_y=mouse_y;
         /* Nothing behind an open window or a question answers to the pointer. */
-        if(game_window_over_world() || asking_world)mouse_x=mouse_y=-1000;
+        if(game_window_over_world() || work_window_shown() || asking_world)mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
+        work_backdrop_early();
         draw_world_bubbles();
         world_hover_rect=(SDL_FRect){0};
         if(!hud_region(mouse_x,mouse_y) && !hud)draw_world_hover();
@@ -4097,6 +4106,7 @@ static void render_overlay(SDL_Renderer* target)
     if(!menu && item_menu_valid()){button_overflow_hint[0]=0;draw_item_menu();}
     else if(key_edit<0 && !*button_overflow_hint && !tutorial_pad_visible)draw_key_hint();
     if(!menu && !journal && !item_menu_valid())draw_quickslot_hint();
+    work_slip();
     draw_overflow_hint();
     if(save_directory_open)save_directory_draw();
     pad_draw();
@@ -4628,6 +4638,7 @@ static bool modern_ui_start(void)
     game_windows_load();
     slip_load();
     world_panels_load();
+    work_windows_load();
     SDL_Surface* background=menu_scene?NULL:SDL_LoadPNG("modern-ui/menu-background.png");
     if(background) {
         menu_background_width=(float)background->w;menu_background_height=(float)background->h;
@@ -5180,6 +5191,7 @@ void modern_ui_exit(void)
     game_windows_release();
     slip_release();
     world_panels_release();
+    work_windows_release();
     SDL_DestroyTexture(menu_background);menu_background=NULL;
     SDL_DestroyTexture(main_menu_texture);main_menu_texture=NULL;
     SDL_DestroyTexture(single_player_texture);single_player_texture=NULL;
