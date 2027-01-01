@@ -28,15 +28,22 @@ static void talk_words(SDL_FRect board, SDL_FRect view, int portrait, bool arrow
 {
     talk_piece(PANEL_TALK_WORDS, board);
     talk_piece(PANEL_TALK_GLASS, (SDL_FRect) { view.x - 5, view.y - 6, arrows ? view.w + 12 : 414, view.h + 12 });
-    /* Clear of the steel corner and of the glass. */
+    /* Beside the steel corner and clear of the glass. */
     world_piece(PANEL_EYE, (SDL_FRect) { view.x + 1, view.y - 62.5f, 42, 50.8f });
     portrait_laid(portrait, (SDL_FRect) { view.x + 3.1f, view.y - 60.4f, 37.9f, 46.7f }, true);
 }
 
-/* An arrow with nothing to show is dim and does not answer. */
+/* The plate of an arrow stands clear of the steel corners. What answers is the former place and
+ * the plate. With nothing to show it is dim and does not answer. */
 static void talk_arrow(SDL_FRect r, int action, bool active)
 {
+    bool up = action == 820 || action == 822, answers = action < 822;
+    SDL_FRect face = answers ? (SDL_FRect) { r.x - 4, up ? r.y + 10 : r.y + r.h - 48, 30, 38 }
+                             : (SDL_FRect) { r.x + 1, up ? r.y + 2 : r.y + r.h - 39.5f, 28, 35.5f };
+    SDL_FRect zone = { fminf(r.x, face.x), fminf(r.y, face.y), 0, 0 };
+    zone.w = fmaxf(r.x + r.w, face.x + face.w) - zone.x;
+    zone.h = fmaxf(r.y + r.h, face.y + face.h) - zone.y;
     int count = button_count;
-    game_arrow(r, action, action == 820 || action == 822, active);
+    world_button(up ? PANEL_TALK_UP : PANEL_TALK_DOWN, face, zone, action, active, 255);
     if (!active) button_count = count;
 }

@@ -13,6 +13,7 @@ static void probe_icon(int number, SDL_FRect rect);
 static void probe_talk(int piece, SDL_FRect rect);
 static void probe_piece(int piece, SDL_FRect rect);
 static void probe_slip(SDL_FRect rect);
+static void probe_light(SDL_FRect rect);
 static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame, bool sign);
 static void probe_sky(float middle, float midnight, float hour, int moon);
 #define PROBE_WORLD
@@ -863,6 +864,14 @@ static bool rect_within(SDL_FRect a, SDL_FRect b, float by)
 
 static bool rect_meets(SDL_FRect a, SDL_FRect b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
 
+static int lights;
+static SDL_FRect light;
+static void probe_light(SDL_FRect rect)
+{
+    light = rect;
+    lights++;
+}
+
 static void talk_say(char* text, size_t size, int number, int parts)
 {
     text[0] = '\0';
@@ -873,8 +882,9 @@ static void talk_say(char* text, size_t size, int number, int parts)
 }
 
 /* A conversation: one to five answers, short and long, the speaker at nine places of the screen,
- * mouse and controller. Everything answers exactly where it did before the boards, they lie where the
- * former boxes lay, and the straps to the bottom panel cover nothing that can be pressed there. */
+ * mouse and controller. Every answer is where it was before the boards, an arrow answers there and on its
+ * plate, the boards lie where the former boxes lay, and the straps to the bottom panel cover nothing that
+ * can be pressed there. */
 static void talk_check(void)
 {
     if (!world_sheet) return;
@@ -900,7 +910,9 @@ static void talk_check(void)
         for (int k = 0; k < talk.num_options; k++) talk_say(talk.options[k], sizeof(talk.options[k]), 300 + i * 5 + k, wordy ? 1 + k : 1);
         talk_x = screen_w * (i / 20 % 3) / 2;
         talk_y = screen_h * (i / 60) / 2;
-        gamepad.active = i % 2;
+        gamepad.active = gamepad.enabled = i % 2;
+        gamepad.device = i % 2 ? (SDL_Gamepad*)&gamepad : NULL;
+        mouse_x = mouse_y = -100;
         world_sheet = NULL;
         button_count = laid_count = 0;
         draw_dialogue();
@@ -920,13 +932,25 @@ static void talk_check(void)
         draw_dialogue();
         assert(!laid_count && button_count == count); /* "Transparent" has no boards */
         dialogue_transparent = false;
-        button_count = 0;
-        int faces = portraits;
+        button_count = lights = 0;
+        int faces = portraits, chosen = 0;
+        if (!(i % 2)) { /* the last answer that is seen lies under the pointer */
+            for (int k = 0; k < count; k++)
+                if (before[k].action < 820) chosen = k;
+            mouse_x = before[chosen].rect.x + 9;
+            mouse_y = before[chosen].rect.y + before[chosen].rect.h / 2;
+        }
         draw_dialogue();
         assert(button_count == count && dialogue_scroll == scroll && dialogue_reply_scroll == reply && portraits == faces + 1);
         assert(!memcmp(&view, &dialogue_view, sizeof(view)) && !memcmp(&lines_view, &dialogue_reply_view, sizeof(view)));
-        for (int k = 0; k < count; k++)
-            assert(before[k].action == buttons[k].action && !memcmp(&before[k].rect, &buttons[k].rect, sizeof(SDL_FRect)) && before[k].enabled == buttons[k].enabled);
+        for (int k = 0; k < count; k++) {
+            SDL_FRect was = before[k].rect, now = buttons[k].rect;
+            assert(before[k].action == buttons[k].action && before[k].enabled == buttons[k].enabled);
+            if (was.y == now.y && was.h == now.h && was.x == now.x && was.w == now.w) continue;
+            assert(before[k].action >= 820 && rect_within(was, now, -.01f) && now.w < was.w + 5 && now.h < was.h + 17);
+        }
+        /* One answer is lit: the first one with a controller, else that under the pointer. */
+        assert(lights == 1 && rect_within(before[chosen].rect, light, -.01f));
         assert(laid_times(PANEL_TALK_ANSWERS) == 1 && laid_times(PANEL_TALK_WORDS) == 1 && laid_times(PANEL_TALK_GLASS) == 2 && laid_times(PANEL_TALK_STRAP) == 2 && laid_times(PANEL_EYE) == 1);
         SDL_FRect answers = { 0 }, said = { 0 }, glass[2], face = { 0 };
         for (int k = 0, n = 0; k < laid_count; k++) {
@@ -935,6 +959,13 @@ static void talk_check(void)
             if (laid[k].piece == PANEL_TALK_WORDS) said = r;
             if (laid[k].piece == PANEL_TALK_GLASS) glass[n++] = r;
             if (laid[k].piece == PANEL_EYE) face = r;
+            if (laid[k].piece == PANEL_TALK_UP || laid[k].piece == PANEL_TALK_DOWN) {
+                /* The plate lies on the wood, clear of the corners, and its sign is no smaller than the former one. */
+                bool list = r.w > 29;
+                SDL_FRect board = list ? answers : said;
+                assert(rect_within(r, board, 9) && !rect_meets(r, glass[!list]) && r.w * 19.6f / 30 > (list ? 19.1f : 17.5f));
+                assert(r.y > board.y + 23 && r.y + r.h < board.y + board.h - 23);
+            }
             if (laid[k].piece != PANEL_TALK_STRAP) continue;
             /* From the wood of one board to that of the other. */
             assert(r.y < answers.y + answers.h && r.y > glass[0].y + glass[0].h && r.y + r.h > bottom_bar_rect(0, 0, 1, 1).y);
@@ -955,7 +986,9 @@ static void talk_check(void)
         dialogue_scroll = dialogue_reply_scroll = 0;
     }
     assert(!drawn_out && !clip_on);
-    talking = gamepad.active = false;
+    talking = false;
+    memset(&gamepad, 0, sizeof(gamepad));
+    mouse_x = mouse_y = -100;
     portrait_number = -1;
     portrait_texture = NULL;
     button_count = laid_count = scene = 0;

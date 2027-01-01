@@ -1772,8 +1772,6 @@ static void draw_map(void)
     draw_memo_editor();
 }
 
-#include "modern_talk.inc"
-
 static SDL_FRect dialogue_reply_view;
 static int dialogue_reply_scroll,dialogue_reply_max;
 static void dialogue_paragraph(const char* text,SDL_FRect rect,int offset,SDL_Color color)
@@ -1821,7 +1819,7 @@ static void dialogue_speaker(const char* text,SDL_FRect rect,bool transparent)
 static void dialogue_scroll_button(SDL_FRect rect,int action,const char* label,bool active)
 {
     if(talk_look()) {
-        bool room=action<822?dialogue_view.h>=80:dialogue_reply_max>0;
+        bool room=action<822?dialogue_view.h>=110:dialogue_reply_max>0;
         if(active || room)talk_arrow(rect,action,active);
         return;
     }

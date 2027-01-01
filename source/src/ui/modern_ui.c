@@ -3700,6 +3700,7 @@ void modern_ui_menu_tick(void)
 
 /* Native play panels share this file's text, materials and input helpers. */
 #include "modern_map_cache.inc"
+#include "modern_talk.inc"
 #include "modern_panels.inc"
 #include "modern_floating_health.inc"
 #include "modern_world_fight.inc"
