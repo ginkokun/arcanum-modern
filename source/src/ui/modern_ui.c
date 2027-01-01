@@ -861,13 +861,22 @@ static void hud_panel(SDL_FRect rect)
 static SDL_FRect quest_tracker_rect(void);
 static bool quest_tracker_shown(void);
 
+/* From a control to its hint. */
+static const float HUD_HINT_GAP = 6;
+
+/* Under a window of the game no hint has to keep clear of the tracked quest. */
+static bool hud_quest_near(void)
+{
+    return slip_sheet && quest_tracker_shown() && !journal && (!native_panel() || native_panel()==4);
+}
+
 /* Where a hint from y down to y + height has to end: before the tracked quest if it would
  * reach its words, or at the edge of the screen. The former hints know only that edge. */
 static float hud_tip_right(float y,float height)
 {
     SDL_FRect quest=quest_tracker_rect();
     float words=quest.y+11.3f+text_line_height()/5;
-    return slip_sheet && quest_tracker_shown() && y<quest.y+quest.h && y+height>words ? quest.x-8 : canvas_w-8;
+    return hud_quest_near() && y<quest.y+quest.h && y+height>words ? quest.x-8 : canvas_w-8;
 }
 
 /* What stands over the world below the top panel: the tips of a controller and a lesson, as
@@ -888,14 +897,14 @@ static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,f
     float text=fminf(fminf(max_width,canvas_w-16)-24,ceilf(button_text_bounds(0,label).w));
     ButtonTextLayout layout=button_text_layout(0,label,text,2*text_line_height());
     /* A slip is as high as its lines, whatever letters they have. */
-    float side=slip_sheet?14.2f:12,above=slip_sheet?0:10,gap=6,width=text+2*side;
+    float side=slip_sheet?14.2f:12,above=slip_sheet?0:10,gap=HUD_HINT_GAP,width=text+2*side;
     float height=slip_sheet?layout.count*text_line_height()+4.7f:ceilf(layout.height)+20;
     float y=anchor.y>canvas_h/2?anchor.y-height-gap:anchor.y+anchor.h+gap;
     y=fmaxf(8,fminf(canvas_h-height-8,y));
     /* Over the tracked quest a hint comes closer to its control. With large letters it then
      * covers the empty margin of the quest, but none of its words. */
     SDL_FRect quest=quest_tracker_rect();
-    if(slip_sheet && quest_tracker_shown() && y<quest.y && center_x+width/2>quest.x)
+    if(hud_quest_near() && y<quest.y && center_x+width/2>quest.x)
         y=fmaxf(y-gap+1,fminf(y,quest.y-height-2));
     SDL_FRect tip={fmaxf(8,fminf(hud_tip_right(y,height)-width,center_x-width/2)),y,width,height};
     /* There may be just room between its control and the tips of a controller. */

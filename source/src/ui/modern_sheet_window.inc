@@ -65,7 +65,7 @@ static void sheet_hint_at(SDL_FRect r, const char* text, SheetHint side)
 static SDL_FRect sheet_hint_anchor(void)
 {
     const SDL_FRect r = sheet_hint_part;
-    const float gap = slip_sheet ? 7.5f : 6, height = text_line_height() + (slip_sheet ? 4.7f : 20); /* of hud_control_hint() */
+    const float gap = HUD_HINT_GAP, height = text_line_height() + (slip_sheet ? 4.7f : 20); /* of hud_control_hint() */
     if (sheet_hint_side == HINT_POINTER) return (SDL_FRect) { mouse_x, mouse_y - 20, 1, 44 };
     const bool over = sheet_hint_side == HINT_OVER || sheet_hint_side == HINT_OVER_RIGHT;
     const float half = ceilf(button_text_bounds(0, button_overflow_hint).w) / 2 + (slip_sheet ? 14.2f : 12);

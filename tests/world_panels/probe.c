@@ -1230,6 +1230,16 @@ static void tips_hint_check(void)
         tip_check(!quest_tracker_shown() || last_hint.y < quest.y || last_hint.y >= quest.y + quest.h || last_hint.x + last_hint.w < quest.x);
     }
     tip_check(told_all > 0);
+    /* Under a window nobody sees the quest, and the hint of a control stays at its control. */
+    SDL_FRect quest = quest_tracker_rect(), key = { quest.x + 100, quest.y + 20, 40, 40 };
+    if (slip_sheet && quest_tracker_shown()) {
+        tip_check(hud_tip_right(key.y, 30) < quest.x);
+        journal = true;
+        tip_check(hud_tip_right(key.y, 30) == canvas_w - 8);
+        hud_control_hint("A", key, key.x + 20, 360);
+        tip_check(last_hint.x < key.x + 20 && last_hint.x + last_hint.w > key.x + 20);
+        journal = false;
+    }
     pad_cursor_mode = false;
     mouse_x = mouse_y = -100;
 }
