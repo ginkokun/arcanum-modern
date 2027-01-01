@@ -1,4 +1,4 @@
-/* Draws the spells, skills and schematics with the game's own code and writes down where
+/* Draws the spells, skills, schematics, sleep, fate and amounts with the game's own code and writes down where
  * everything goes. The screen that remembers is that of tests/menu_windows; here is the
  * world these windows show. check.py builds and reads it.
  *
@@ -12,6 +12,9 @@
 static void probe_piece(int piece, SDL_FRect rect);
 static void probe_fitting(int fitting, SDL_FRect rect);
 static void probe_dots(SDL_FRect rect, int rows, const char* text);
+static void probe_lamp(SDL_FRect rect, bool lit);
+static void probe_sign(SDL_FRect rect);
+static void probe_hours(int hours);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -26,9 +29,10 @@ enum { HERO = 1, WANDS = 100, PARTS = 200, PART_ART = 1000, SIGN_ART = 5000 };
 typedef enum { PAD = 1, TURN = 2, BUSY = 4, TIRED = 8, SCROLLED = 16, MESSAGE = 32, SECOND = 64, ALONE = 128 } Traits;
 
 enum { NOWHERE = -1, SLOT = -2 };
+enum { SPELLS = 1, SKILLS, AMOUNT, SLEEP = 6, SCHEMATICS, FATE };
 
-/* What is open. known: spells, or schematics of the discipline. more: maintained spells, or
- * what a schematic lacks. on: the control under the pointer or in the controller's focus. */
+/* What is open. known: spells, schematics of the discipline, rows, or the amount. more: maintained
+ * spells, what a schematic lacks, or the most one can take. on: the control under the pointer or in the controller's focus. */
 static const struct {
     const char* name;
     int panel, known, wands, more, traits, on;
@@ -48,6 +52,14 @@ static const struct {
     { "skills", 2, 0, 0, 0, 0, 882 },
     { "skills-pad", 2, 0, 0, 0, PAD, 880 },
     { "skills-slot", 2, 0, 0, 0, 0, SLOT },
+    { "sleep", SLEEP, 8, 0, 0, 0, 903 },
+    { "sleep-pad", SLEEP, 8, 0, 0, PAD, 907 },
+    { "sleep-wait-pad", SLEEP, 7, 0, 0, PAD, 908 },
+    { "fate", FATE, 12, 0, 0, 0, 974 },
+    { "fate-pad", FATE, 12, 0, 0, PAD, 972 },
+    { "amount", AMOUNT, 23, 0, 100, 0, 761 },
+    { "amount-pad", AMOUNT, 23344, 0, 23345, PAD, 760 },
+    { "amount-none-pad", AMOUNT, 0, 0, 9, PAD, 762 },
     { "schematics", 7, 9, 0, 0, 0, 922 },
     { "schematics-pad", 7, 9, 0, 1, PAD | SECOND, 541 },
     { "schematics-found", 7, 9, 0, 1, PAD | SECOND, 923 },
@@ -81,8 +93,8 @@ static const char* sentence(int number, int length)
 float SDL_fabsf(float x) { return x < 0 ? -x : x; }
 bool mainmenu_ui_is_active(void) { return false; }
 MainMenuWindowType mainmenu_ui_window_type_get(void) { return MM_WINDOW_MAINMENU; }
-IntgameMode intgame_mode_get(void) { return INTGAME_MODE_MAIN; }
-int inven_ui_is_created(void) { return 0; }
+IntgameMode intgame_mode_get(void) { return opened[scene].panel == AMOUNT ? INTGAME_MODE_QUANTITY : INTGAME_MODE_MAIN; }
+int inven_ui_is_created(void) { return opened[scene].panel == AMOUNT; }
 int64_t inven_ui_drag_item_obj_get(void) { return 0; }
 bool SDL_HasRectIntersectionFloat(const SDL_FRect* a, const SDL_FRect* b)
 {
@@ -92,8 +104,28 @@ int wmap_ui_is_created(void) { return 0; }
 bool charedit_is_created(void) { return false; }
 const char* modern_written_text(void) { return NULL; }
 const struct DialogState* modern_dialog_state(void) { return NULL; }
-int modern_sleep_count(void) { return 0; }
-int modern_fate_count(void) { return 0; }
+
+int modern_sleep_count(void) { return opened[scene].panel == SLEEP ? opened[scene].known : 0; }
+const char* modern_sleep_text(int option) { return words(600 + option, 6 + option * 13 % 25); }
+int modern_sleep_hours(int option) { return option < 7 ? 1 + 3 * option : 0; }
+int datetime_current_hour(void) { return 22; }
+int datetime_current_minute(void) { return 5; }
+int modern_fate_count(void) { return opened[scene].panel == FATE ? opened[scene].known : 0; }
+const char* modern_fate_text(int option) { return words(620 + option, 8 + option * 17 % 33); }
+bool modern_fate_active(int option) { return option % 3 == 0; }
+int stat_level_get(int64_t object, int stat) { return object == HERO && stat == STAT_FATE_POINTS ? 12 : 0; }
+void modern_quantity_state(int* value, int* maximum)
+{
+    *value = opened[scene].known;
+    *maximum = opened[scene].more;
+}
+
+/* The inventory behind an amount is empty. */
+bool modern_inventory_state(ModernInventory* inv)
+{
+    *inv = (ModernInventory) { .pc = HERO, .mode = INVEN_UI_MODE_INVENTORY };
+    return opened[scene].panel == AMOUNT;
+}
 
 /* A large screen shows more of the world than the window of 2001 was made for. */
 int hrp_iso_window_width_get(void) { return screen_w; }
@@ -234,7 +266,7 @@ static void probe_stretch(const char* sheet, int number, const GamePiece* p, SDL
 static void probe_piece(int piece, SDL_FRect rect)
 {
     static const char* const names[PIECE_COUNT] = { [PIECE_TRAY] = "TRAY", [PIECE_WELL] = "WELL", [PIECE_STRIP] = "STRIP", [PIECE_SLOT] = "SLOT",
-        [PIECE_BUTTON] = "P", [PIECE_BUTTON_ON] = "P", [PIECE_UP] = "A", [PIECE_DOWN] = "A" };
+        [PIECE_BUTTON] = "P", [PIECE_BUTTON_ON] = "P", [PIECE_UP] = "A", [PIECE_DOWN] = "A", [PIECE_SMALL_BOARD] = "BOX" };
     probe_line('F', rect);
     printf("%s\n", names[piece] ? names[piece] : "-");
     if (piece != PIECE_HALO && piece != PIECE_SEAM && piece != PIECE_TRAY && piece != PIECE_WELL) probe_stretch("game-pieces", piece, &game_pieces[piece], rect);
@@ -244,7 +276,8 @@ static void probe_fitting(int fitting, SDL_FRect rect)
 {
     static const char* const names[FITTING_COUNT] = { [FITTING_PAPER] = "PAPER", [FITTING_TITLE] = "TITLE", [FITTING_SIGN] = "SIGN",
         [FITTING_SKILL] = "SKILL", [FITTING_SLATE] = "SLATE", [FITTING_PREVIOUS] = "TURN", [FITTING_NEXT] = "TURN",
-        [FITTING_FIELD] = "FIELD", [FITTING_PLATE] = "P", [FITTING_KEY] = "P" };
+        [FITTING_FIELD] = "FIELD", [FITTING_PLATE] = "P", [FITTING_KEY] = "P", [FITTING_CLOCK] = "CLOCK",
+        [FITTING_LESS] = "MARK", [FITTING_MORE] = "MARK", [FITTING_MOST] = "MARK", [FITTING_LAMP] = "LAMP", [FITTING_BOX] = "BOX" };
     probe_line('F', rect);
     printf("%s\n", names[fitting] ? names[fitting] : "-");
     probe_stretch("game-fittings", fitting, &game_fittings[fitting], rect);
@@ -257,19 +290,42 @@ static void probe_dots(SDL_FRect rect, int rows, const char* text)
     probe_words(text);
 }
 
+static struct {
+    SDL_FRect rect;
+    bool lit;
+} lamps[16];
+static int lamp_count, hours_shown;
+
+static void probe_lamp(SDL_FRect rect, bool lit)
+{
+    assert(lamp_count < (int)SDL_arraysize(lamps));
+    lamps[lamp_count].rect = rect;
+    lamps[lamp_count++].lit = lit;
+}
+
+/* The sign of a control that is no picture. */
+static void probe_sign(SDL_FRect rect)
+{
+    probe_line('F', rect);
+    printf("MARK\n");
+}
+
+static void probe_hours(int hours) { hours_shown = hours; }
+
 /* ---- The windows ------------------------------------------------------------ */
 
 /* Everything of a frame that belongs to the open window, in the game's order. */
 static void window_draw(void)
 {
     printf("R\n");
-    button_count = 0;
+    button_count = lamp_count = hours_shown = 0;
     button_overflow_hint[0] = work_slip_text[0] = '\0';
     /* The inventory was open a moment ago, with small letters in its tips and a thing under the pointer. */
     inventory_hover_rect = (SDL_FRect) { 0, 0, canvas_w, canvas_h };
     game_tips_letters[0] = game_tips_letters[1] = .7f;
     drawing_play_panel = true;
-    draw_play_panels();
+    if (opened[scene].panel == AMOUNT) draw_quantity(); /* the inventory under it has a test of its own */
+    else draw_play_panels();
     draw_binding_bar();
     drawing_play_panel = false;
     draw_quickslot_hint();
@@ -324,6 +380,52 @@ static void slot_check(void)
     assert(slip.x >= 8 && slip.x + slip.w <= canvas_w - 8);
 }
 
+static SDL_FRect control_place(int action)
+{
+    for (int i = 0; i < button_count; i++)
+        if (buttons[i].action == action) return buttons[i].rect;
+    assert(!"this control is not there");
+    return (SDL_FRect) { 0 };
+}
+
+/* One lamp in every row, and the lit ones in the rows of the points that are spent. */
+static void lamp_check(void)
+{
+    if (opened[scene].panel != FATE || !game_fittings_sheet) return;
+    assert(lamp_count == opened[scene].known);
+    for (int i = 0; i < lamp_count; i++) {
+        SDL_FRect row = control_place(970 + i), lamp = lamps[i].rect;
+        assert(lamp.x >= row.x && lamp.x + lamp.w <= row.x + row.w && lamp.y >= row.y && lamp.y + lamp.h <= row.y + row.h);
+        assert(lamps[i].lit == modern_fate_active(i));
+    }
+}
+
+static int hours_at(float x, float y)
+{
+    mouse_x = x;
+    mouse_y = y;
+    window_draw();
+    return hours_shown;
+}
+
+/* The clock shows the hour of the row under the pointer. Between two rows, where a press does
+ * nothing, it keeps the last one, and outside the tray there is none. */
+static void hours_check(void)
+{
+    if (opened[scene].panel != SLEEP || !game_fittings_sheet || has(PAD)) return;
+    const SDL_FRect tray = sleep_places().tray;
+    const int rows = opened[scene].known;
+    assert(hours_at(1, 1) == 0);
+    for (int i = 0; i < rows; i++) {
+        SDL_FRect row = control_place(900 + i);
+        float next = i + 1 < rows ? control_place(901 + i).y : tray.y + tray.h;
+        assert(hours_at(row.x + row.w / 2, row.y + row.h / 2) == modern_sleep_hours(i));
+        assert(hours_at(row.x + row.w / 2, (row.y + row.h + next) / 2) == modern_sleep_hours(i));
+        for (int k = 0; k < button_count; k++) assert(!inside(buttons[k].rect, mouse_x, mouse_y));
+    }
+    assert(hours_at(tray.x - 9, tray.y + tray.h / 2) == 0);
+}
+
 static void window_show(void)
 {
     static int controller;
@@ -331,7 +433,7 @@ static void window_show(void)
     SDL_FRect place = { 0 };
     reset();
     memset(&gamepad, 0, sizeof(gamepad));
-    selector = opened[scene].panel < 7 ? opened[scene].panel : 0;
+    selector = opened[scene].panel <= SKILLS ? opened[scene].panel : 0;
     tactical_spell_page = has(SECOND);
     /* The character sheet may have left its own scrolled. */
     description_scroll = has(SCROLLED) ? 2 : opened[scene].known ? 0 : 3;
@@ -347,10 +449,11 @@ static void window_show(void)
         gamepad.device = (SDL_Gamepad*)&controller;
     }
     window_draw();
-    assert(native_panel() == (opened[scene].panel < 7 ? 5 : 7));
+    assert(native_panel() == (opened[scene].panel <= SKILLS ? 5 : opened[scene].panel == AMOUNT ? 2 : opened[scene].panel));
     for (int i = 0; i < button_count; i++)
         if (buttons[i].action == on) place = buttons[i].rect;
     if (on == SLOT) place = binding_slots[0];
+    hours_check();
     /* A slot is no stop of the direction pad: the controller's pointer reaches it. */
     pad_cursor_mode = on == SLOT && has(PAD);
     if (on != NOWHERE) {
@@ -380,6 +483,8 @@ static void window_show(void)
     }
     slip_check();
     slot_check();
+    lamp_check();
+    if (opened[scene].panel == SLEEP && game_fittings_sheet) assert(hours_shown == (on < 908 ? modern_sleep_hours(on - 900) : 0));
     for (int i = 0; i < button_count; i++) probe_control(buttons[i].rect, buttons[i].enabled, "", buttons[i].action);
     steps_write();
     pad_cursor_mode = false;
@@ -390,6 +495,7 @@ static void backdrop_check(void)
 {
     int wide = screen_w;
     scene = SDL_arraysize(opened) - 1;
+    assert(opened[scene].panel == SCHEMATICS);
     screen_w = 800;
     assert(!work_window_over_world());
     screen_w = 1920;
@@ -431,6 +537,11 @@ static void lesson_check(void)
         SchematicPlaces p = schematic_places();
         assert(p.box.y >= 6 && p.box.y + p.box.h <= canvas_h);
         lesson_clear((SDL_FRect[]) { p.view[0], p.view[1], p.up, p.down, p.previous, p.next, p.combine, p.close, p.help }, 9);
+        for (scene = 0; scene < SDL_arraysize(opened); scene++) {
+            if (opened[scene].panel != SLEEP && opened[scene].panel != FATE) continue;
+            box = opened[scene].panel == SLEEP ? sleep_places().box : fate_places().box;
+            assert(box.y > 8 && box.y + box.h < canvas_h - 5 - tutorial_note_height);
+        }
     }
     tutorial_note_height = 0;
 }

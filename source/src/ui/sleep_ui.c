@@ -748,6 +748,14 @@ const char* modern_sleep_text(int option)
 {
     MesFileEntry entry={.num=option+(sleep_ui_wait_mode?12:0)};mes_get_msg(sleep_ui_mes_file,&entry);return entry.str;
 }
+/* Every hour that has passed is followed by the question whether that was enough. */
+int modern_sleep_hours(int option)
+{
+    int hours = sleep_ui_hours[option];
+    if (hours > 0) return hours;
+    if (hours == UNTIL_HEALED_VAL) return 0;
+    return ((hours == UNTIL_MORNING_VAL ? 7 : 20) - datetime_current_hour() + 23) % 24 + 1;
+}
 void modern_sleep_choose(int option)
 {
     if(option<0){sleep_ui_close();return;}

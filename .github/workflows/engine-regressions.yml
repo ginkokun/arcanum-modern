@@ -280,9 +280,12 @@ jobs:
       - name: Check that the painted windows of the game keep every control, place and text
         if: ${{ !cancelled() }}
         run: python3 tests/game_windows/check.py build/sdl/include
-      - name: Check that the painted spells, skills and schematics keep theirs, clear of the brass
+      - name: Check that the painted spells, skills, schematics, sleep, fate and amounts keep theirs, clear of the brass
         if: ${{ !cancelled() }}
         run: python3 tests/work_windows/check.py build/sdl/include
+      - name: Check the hour that the clock of the sleep window promises
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_sleep_hours.py
       - name: Check the menu's clockwork, watch and light
         if: ${{ !cancelled() }}
         run: python3 tests/test_menu_motion.py

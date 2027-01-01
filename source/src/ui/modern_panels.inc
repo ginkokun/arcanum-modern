@@ -365,6 +365,7 @@ static const char* inventory_filter_name(int filter)
 
 #include "modern_inventory_window.inc"
 #include "modern_work_windows.inc"
+#include "modern_small_windows.inc"
 
 /* The number of a pile lies on the lower edge of its cells, where the line of the
  * controller's focus runs. It is drawn once more over that line. */
@@ -928,6 +929,21 @@ static void inventory_cards(InventoryPlaces* p,bool two)
     p->second=(SDL_FRect){p->first.x,p->compare.y+82,p->first.w,p->first.h};
 }
 
+static void draw_quantity(void)
+{
+    if(game_fittings_sheet){draw_quantity_window();return;}
+    int amount,max;modern_quantity_state(&amount,&max);
+    drawing_game_window=false; /* its own look, over the window */
+    float qx=canvas_w/2-280,qy=canvas_h/2-110;
+    fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,150});frame((SDL_FRect){qx,qy,560,220});
+    button_count=0;panel_region_count=0;
+    char number[80];snprintf(number,sizeof(number),"%d / %d",amount,max);centered(3,number,canvas_w/2,qy+30,GOLD);
+    menu_button((SDL_FRect){qx+25,qy+30,65,48},760,"-",amount>0);
+    menu_button((SDL_FRect){qx+470,qy+30,65,48},761,"+",amount<max);
+    menu_button((SDL_FRect){qx+190,qy+87,180,40},762,">>",true);
+    menu_button((SDL_FRect){qx+25,qy+145,240,50},763,menu_text(260),amount>0);
+    menu_button((SDL_FRect){qx+295,qy+145,240,50},764,menu_text(54),true);
+}
 static void draw_inventory(void)
 {
     ModernInventory inv;if(!modern_inventory_state(&inv))return;
@@ -1116,19 +1132,7 @@ static void draw_inventory(void)
     inventory_feedback_log(inv.mode,feedback_source,feedback_rows,feedback,p.plate.y+p.plate.h);
     if(party)draw_inventory_party_hint(&inv);
     if(refused)draw_item_refusal();
-    if(intgame_mode_get()==INTGAME_MODE_QUANTITY) {
-        int amount,max;modern_quantity_state(&amount,&max);
-        drawing_game_window=false; /* its own look, over the window */
-        float qx=canvas_w/2-280,qy=canvas_h/2-110;
-        fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,150});frame((SDL_FRect){qx,qy,560,220});
-        button_count=0;panel_region_count=0;
-        char number[80];snprintf(number,sizeof(number),"%d / %d",amount,max);centered(3,number,canvas_w/2,qy+30,GOLD);
-        menu_button((SDL_FRect){qx+25,qy+30,65,48},760,"-",amount>0);
-        menu_button((SDL_FRect){qx+470,qy+30,65,48},761,"+",amount<max);
-        menu_button((SDL_FRect){qx+190,qy+87,180,40},762,">>",true);
-        menu_button((SDL_FRect){qx+25,qy+145,240,50},763,menu_text(260),amount>0);
-        menu_button((SDL_FRect){qx+295,qy+145,240,50},764,menu_text(54),true);
-    }
+    if(intgame_mode_get()==INTGAME_MODE_QUANTITY)draw_quantity();
 }
 /* Font 744 is the game's book illustration atlas, not a text alphabet. */
 static void written_book_picture(const char* text,SDL_FRect rect,int offset,int font)
@@ -2010,6 +2014,7 @@ static void draw_selector(void)
 
 static void draw_sleep(void)
 {
+    if(game_fittings_sheet){draw_sleep_window();return;}
     float x=canvas_w/2-380,y=(canvas_h-700)/2;
     frame((SDL_FRect){x,y,760,700});
     for(int i=0;i<modern_sleep_count();i++)
@@ -2064,6 +2069,7 @@ static void draw_schematic(void)
 }
 static void draw_fate(void)
 {
+    if(game_fittings_sheet){draw_fate_window();return;}
     int count=modern_fate_count();float w=fminf(810,canvas_w-60),x=(canvas_w-w)/2,y=88;
     frame((SDL_FRect){x,y,w,646});
     char title[256];snprintf(title,sizeof(title),"%s : %d",game_text(stat_name(STAT_FATE_POINTS)),stat_level_get(player_get_local_pc_obj(),STAT_FATE_POINTS));
