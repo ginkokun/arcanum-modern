@@ -29,7 +29,7 @@ typedef struct {int type;struct {int a;}d;} ObjectID;
 static ObjectID oid={.type=OID_TYPE_A};
 enum {OBJ_TYPE_NPC=100,OBJ_TYPE_PC,STAT_PERCEPTION,ITEM_INV_LOC_WEAPON};
 static int field[16],skill,classification=SKILL_FIREARMS;
-static int npc_desc,pe=20,modifier,equipped=1,leader;
+static int npc_desc,pe=20,weapon_modifier,equipped=1,leader;
 static const char *actor_guid,*weapon_guid,*lookup;
 static bool objid_id_from_str(ObjectID* id,const char* s){*id=oid;lookup=s;return true;}
 static int64_t obj_pool_perm_lookup(ObjectID id){
@@ -43,7 +43,14 @@ static int64_t critter_pc_leader_get(int64_t actor){assert(actor==4);return lead
 #define tech_skill_stat(ts) STAT_PERCEPTION
 #define stat_level_get(obj,stat) pe
 #define tech_skill_base(actor,ts) ((actor)==3?skill:0)
-#define effect_adjust_tech_skill_level(obj,ts,level) ((level)+modifier)
+#define effect_adjust_tech_skill_level(obj,ts,level) ((level)+weapon_modifier)
+#define BASIC_SKILL_COUNT 12
+#define BASIC_SKILL_MELEE 2
+#define IS_TECH_SKILL(s) ((s)>=BASIC_SKILL_COUNT)
+#define GET_TECH_SKILL(s) ((s)-BASIC_SKILL_COUNT)
+#define GET_BASIC_SKILL(s) (s)
+#define critter_is_monstrous(actor) false
+#define effect_adjust_basic_skill_level(actor,bs,level) (level)
 static int tech_skill_level_for_weapon(int64_t obj,int ts,int64_t weapon);
 static bool network;
 static const char* module="Arcanum";
@@ -63,6 +70,7 @@ start = skills.index('static int max_skill_level_tbl[')
 code += skills[start:skills.index('};',start)+2] + '\n'
 start = skills.index('int max_skill_for_stat_level(int stat_level)\n{')
 code += skills[start:skills.index('\n}',start)+2] + '\n'
+code += 'static ' + skill_function('skill_rank') + '\n'
 code += skill_function('tech_skill_level_for_weapon') + r'''
 static void install(int id,WeaponBase b)
 {
@@ -138,7 +146,7 @@ int main(void)
         assert(modern_weapon_usable(4,1));equipped=1;
         skill=0;assert(!modern_weapon_usable(3,1));
         pe--;assert(!modern_weapon_usable(4,1));pe++;
-        modifier=-1;assert(!modern_weapon_usable(4,1));modifier=0;
+        weapon_modifier=-1;assert(!modern_weapon_usable(4,1));weapon_modifier=0;
         weapon_guid=NULL;assert(!modern_weapon_usable(4,1));
         weapon_guid=n->weapon_id;actor_guid=NULL;assert(!modern_weapon_usable(4,1));
     }

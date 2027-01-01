@@ -500,6 +500,61 @@ int basic_skill_base(int64_t obj, int bs)
     return 4 * basic_skill_points_get(obj, bs);
 }
 
+/* Evaluate both current ranks and hypothetical purchases without changing
+ * the critter, its training bits or the effects attached to it. */
+static int skill_rank(int64_t obj, int skill, int64_t weapon, int base, int stat_level, int* modifier)
+{
+    int minimum = 0;
+    int adjusted;
+    if (IS_TECH_SKILL(skill)) {
+        int ts = GET_TECH_SKILL(skill);
+        if (ts == TECH_SKILL_FIREARMS) {
+            minimum = modern_native_firearms_floor(obj, weapon, stat_level);
+        }
+        adjusted = effect_adjust_tech_skill_level(obj, ts, base < minimum ? minimum : base);
+    } else {
+        int bs = GET_BASIC_SKILL(skill);
+        int innate = bs == BASIC_SKILL_MELEE && critter_is_monstrous(obj) ? 20 : base;
+        adjusted = effect_adjust_basic_skill_level(obj, bs, innate);
+    }
+
+    if (modifier != NULL) *modifier = adjusted - base;
+    int cap = max_skill_for_stat_level(stat_level);
+    if (cap < minimum) cap = minimum;
+    if (cap > 20) cap = 20;
+    if (adjusted < 0) return 0;
+    return adjusted > cap ? cap : adjusted;
+}
+
+SkillProgress skill_progress(int64_t obj, int skill)
+{
+    SkillProgress result = { 0 };
+    if (skill < 0 || skill >= SKILL_COUNT || !obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE))) {
+        return result;
+    }
+
+    bool tech = IS_TECH_SKILL(skill);
+    int id = tech ? GET_TECH_SKILL(skill) : GET_BASIC_SKILL(skill);
+    result.points = tech ? tech_skill_points_get(obj, id) : basic_skill_points_get(obj, id);
+    result.stat = tech ? tech_skill_stat(id) : basic_skill_stat(id);
+    int level = stat_level_get(obj, result.stat);
+    int base = result.points * 4;
+    result.rank = skill_rank(obj, skill, OBJ_HANDLE_NULL, base, level, &result.modifier);
+    if (result.points < 5) {
+        result.required = tech ? tech_skill_min_stat_level_required(base + 4)
+                               : basic_skill_min_stat_level_required(base + 4);
+        // Compare both ranks at the same eligible attribute value. Raising
+        // the attribute can itself uncap a bonus before the point is spent.
+        int before = result.rank;
+        if (level < result.required) {
+            level = result.required;
+            before = skill_rank(obj, skill, OBJ_HANDLE_NULL, base, level, NULL);
+        }
+        result.gain = skill_rank(obj, skill, OBJ_HANDLE_NULL, base + 4, level, NULL) - before;
+    }
+    return result;
+}
+
 /**
  * Retrieves the effective skill level of a basic skill.
  *
@@ -507,43 +562,11 @@ int basic_skill_base(int64_t obj, int bs)
  */
 int basic_skill_level(int64_t obj, int bs)
 {
-    int skill_level;
-    int key_stat_level;
-
-    // Ensure object is a critter.
-    if (!obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE))) {
+    if (!obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE)) || !IS_BASIC_SKILL_VALID(bs)) {
         return 0;
     }
-
-    // Ensure skill is valid.
-    if (!IS_BASIC_SKILL_VALID(bs)) {
-        return 0;
-    }
-
-    // Special case: monstrous critters have a fixed base level of 20.
-    if (bs == BASIC_SKILL_MELEE && critter_is_monstrous(obj)) {
-        skill_level = 20;
-    } else {
-        skill_level = basic_skill_base(obj, bs);
-    }
-
-    // Apply effects.
-    skill_level = effect_adjust_basic_skill_level(obj, bs, skill_level);
-
-    // Clamp skill level to the valid range (0-20).
-    if (skill_level < 0) {
-        skill_level = 0;
-    } else if (skill_level > 20) {
-        skill_level = 20;
-    }
-
-    // Cap skill level based on the critter's key stat level.
-    key_stat_level = stat_level_get(obj, basic_skill_stat(bs));
-    if (skill_level > max_skill_for_stat_level(key_stat_level)) {
-        skill_level = max_skill_for_stat_level(key_stat_level);
-    }
-
-    return skill_level;
+    return skill_rank(obj, bs, OBJ_HANDLE_NULL, basic_skill_base(obj, bs),
+        stat_level_get(obj, basic_skill_stat(bs)), NULL);
 }
 
 /**
@@ -1043,42 +1066,11 @@ int tech_skill_level(int64_t obj, int ts)
 
 int tech_skill_level_for_weapon(int64_t obj, int ts, int64_t weapon)
 {
-    int skill_level;
-    int key_stat_level;
-
-    // Ensure object is a critter.
-    if (!obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE))) {
+    if (!obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE)) || !IS_TECH_SKILL_VALID(ts)) {
         return 0;
     }
-
-    // Ensure skill is valid.
-    if (!IS_TECH_SKILL_VALID(ts)) {
-        return 0;
-    }
-
-    key_stat_level = stat_level_get(obj, tech_skill_stat(ts));
-    int minimum = ts == TECH_SKILL_FIREARMS ? modern_native_firearms_floor(obj, weapon, key_stat_level) : 0;
-    skill_level = tech_skill_base(obj, ts);
-    if (skill_level < minimum) skill_level = minimum;
-
-    // Apply effects.
-    skill_level = effect_adjust_tech_skill_level(obj, ts, skill_level);
-
-    // Clamp skill level to the valid range (0-20).
-    if (skill_level < 0) {
-        skill_level = 0;
-    } else if (skill_level > 20) {
-        skill_level = 20;
-    }
-
-    // Cap skill level based on the critter's key stat level.
-    // The native proficiency only raises this weapon's cap to its minimum.
-    // Effects still apply and a Perception loss can disable the proficiency.
-    int cap = max_skill_for_stat_level(key_stat_level);
-    if (cap < minimum) cap = minimum;
-    if (skill_level > cap) skill_level = cap;
-
-    return skill_level;
+    return skill_rank(obj, BASIC_SKILL_COUNT + ts, weapon, tech_skill_base(obj, ts),
+        stat_level_get(obj, tech_skill_stat(ts)), NULL);
 }
 
 /**

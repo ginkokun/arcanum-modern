@@ -23,6 +23,8 @@ stat_feedback = stat_control[a:stat_control.index('    char number[', a)]
 code = r'''
 #include <assert.h>
 #include <stdbool.h>
+#include <stdint.h>
+typedef uint64_t Uint64;
 #include <stdio.h>
 typedef struct {float x,y,w,h;} SDL_FRect;
 static struct {bool active;} gamepad;
@@ -39,7 +41,13 @@ static int changed_category=-1,changed_index=-1,changed_direction;
 static void modern_charedit_adjust(int category,int index,int direction) {
     changed_category=category;changed_index=index;changed_direction=direction;
 }
-''' + select + '\nstatic bool action(int action){\n' + actions + r'''
+''' + select + r'''
+static void sheet_adjust_selected(int category,int index,int direction) {
+    sheet_select_detail(category,index);
+    modern_charedit_adjust(category,index,direction);
+}
+static bool action(int action){
+''' + actions + r'''
 return false;
 }
 static void expect_adjust(int button,int category,int index,int direction) {

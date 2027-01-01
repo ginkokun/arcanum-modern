@@ -167,9 +167,11 @@ jobs:
       - name: Check full companion inventory hit targets
         if: ${{ !cancelled() }}
         run: python3 tests/test_companion_grid.py
-      - name: Check effective skill bar segments
+      - name: Check skill gauges, prerequisites, purchases and refunds
         if: ${{ !cancelled() }}
-        run: python3 tests/test_sheet_skill_bar.py
+        run: |
+          python3 tests/test_sheet_skill_bar.py
+          python3 tests/test_skill_progress.py
       - name: Check that a missing art frame shows the first frame
         if: ${{ !cancelled() }}
         run: python3 tests/test_missing_art_frame.py

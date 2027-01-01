@@ -12,7 +12,7 @@ source = (game / "skill.c").read_text()
 
 
 def function(name):
-    match = re.search(rf"^int {name}\([^;]+?\)\n\{{.*?^\}}", source, re.M | re.S)
+    match = re.search(rf"^(?:static )?int {name}\([^;]+?\)\n\{{.*?^\}}", source, re.M | re.S)
     assert match, name
     return match.group()
 
@@ -39,6 +39,9 @@ static bool brilliant;
 #define obj_field_int32_get(obj, field) (obj)
 #define obj_type_is_critter(obj) ((obj) == PC || (obj) == NPC)
 #define obj_arrayfield_int32_get(obj, field, bs) points
+#define OBJ_HANDLE_NULL 0
+#define modern_native_firearms_floor(obj,weapon,stat) ((void)(obj),(void)(weapon),0)
+#define effect_adjust_tech_skill_level(obj,ts,level) (level)
 #define critter_is_monstrous(obj) false
 #define effect_adjust_basic_skill_level(obj, bs, level) ((level) + bonus)
 #define stat_level_get(obj, stat) ((stat) == STAT_DEXTERITY ? dexterity : 18)
@@ -52,7 +55,7 @@ code += source[source.index("#define SKILL_CHECK_HIT_LOC"):source.index("static 
 code += "\n".join(table(name) for name in ("skill_flags", "basic_skill_stats", "max_skill_level_tbl"))
 code += "\n" + "\n".join(function(name) for name in (
     "basic_skill_points_get", "basic_skill_base", "basic_skill_stat",
-    "max_skill_for_stat_level", "basic_skill_level", "basic_skill_effectiveness",
+    "max_skill_for_stat_level", "skill_rank", "basic_skill_level", "basic_skill_effectiveness",
 ))
 code += r"""
 static void check_dodge(int actor, int expected)
