@@ -340,6 +340,8 @@ static void pad_move_focus(int dx,int dy)
         return;
     }
     int panel=native_panel();
+    /* Nothing lies to the left of the first page of the schematics but the disciplines. */
+    if(panel==7 && action==921 && dx<0 && !pad_action_available(920))return;
     bool rows=pad_options() || pad_sheet() || native_menu() || journal
         || (panel>=5 && panel<=9) || intgame_mode_get()==INTGAME_MODE_QUANTITY;
     if(rows && pad_focus_index>=0) {
@@ -350,6 +352,10 @@ static void pad_move_focus(int dx,int dy)
             float y=rects[pad_focus_index].y+rects[pad_focus_index].h/2,best=FLT_MAX,across=FLT_MAX;
             for(int i=0;i<pad_focus_count;i++) {
                 int candidate=pad_focus_nodes[i].action;
+                /* The found schematics lie between two disciplines: the way up is to the inner one. */
+                if(panel==7 && action==924 && candidate==937)continue;
+                /* Down to the wheels, not to Accept in the same row. */
+                if(panel==7 && candidate==929 && pad_action_available(922))continue;
                 if(pad_sheet() && action>=600 && action<690) {
                     if((candidate>=690 && candidate<700) || candidate==3000 || candidate==2420)continue;
                     /* Small differences in bezel height do not create new rows. */
@@ -1349,6 +1355,21 @@ static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
     return pad_tips_line(glyphs, labels, hints, count, r, draw);
 }
 
+/* A window that has just opened has its focus before the pointer is there. */
+static bool pad_work_focus(int action)
+{
+    return pad_draw_context == pad_screen() && pad_focus_index >= 0 && pad_focus_index < pad_focus_count && pad_focus_nodes[pad_focus_index].action == action;
+}
+
+/* The tips of the spells, skills and schematics: the same as those of the former strip. */
+static float pad_work_tips(SDL_FRect r, bool draw)
+{
+    const SDL_GamepadButton glyphs[] = { modern_pad_confirm(&gamepad), modern_pad_back(&gamepad), SDL_GAMEPAD_BUTTON_WEST };
+    const char* labels[] = { tr("Valider", "Confirm"), tr("Retour", "Back"), pad_binding_hint() };
+    game_tips_letters[0] = game_tips_letters[1] = 1; /* the inventory may have left smaller ones */
+    return pad_tips_line(glyphs, labels, NULL, native_panel() == 5 ? 3 : 2, r, draw);
+}
+
 static float game_tips_height(void)
 {
     return fmaxf(28, ceilf(fonts[0].size * 1.35f));
@@ -1483,6 +1504,13 @@ static void pad_draw(void)
     if (inv_panel && game_sheet && !(inv_single && inventory_party.count && game_tips.w <= 0)) {
         /* Over the veil of the question how many, which answers to the same buttons. */
         if (intgame_mode_get() == INTGAME_MODE_QUANTITY && (inv_state.pc || modern_inventory_state(&inv_state))) game_tips_draw(&inv_state);
+        return;
+    }
+    if ((native_panel() == 5 || native_panel() == 7) && game_fittings_sheet) {
+        if (drawing_game_window && work_tips.w > 0) {
+            if (work_tips_above) fill((SDL_FRect) { work_tips.x - 8, work_tips.y - 2, work_tips.w + 16, work_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
+            pad_work_tips(work_tips, true);
+        }
         return;
     }
     bool binding=(inv_panel || native_panel()==5) && !item_menu_valid();

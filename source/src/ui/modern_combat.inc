@@ -810,6 +810,22 @@ static bool tactical_action(int action)
     return false;
 }
 
+/* What a spell costs, the thing it comes from, or why it cannot be cast now. */
+static bool selector_spell_price(int64_t actor,SelectorSpell entry,bool ready,bool ap,char* price,size_t size)
+{
+    int cost=0;
+    bool resources=entry.item || modern_spell_resources(actor,entry.spell,&cost);
+    if(!ready || !ap || !resources) {
+        SDL_strlcpy(price,!ready?tactical_text(TC_BUSY):!ap?tr("PA insuffisants","Insufficient AP"):tr("Fatigue insuffisante","Insufficient fatigue"),size);
+        return false;
+    }
+    if(entry.item){char name[1024];object_examine(entry.item,actor,name);SDL_strlcpy(price,game_text(name),size);}
+    else if(combat_turn_based_is_active())snprintf(price,size,"4 %s  ·  %s %d",tactical_text(TC_AP),game_text(modern_intgame_text(44)),cost);
+    else snprintf(price,size,"%s %d",game_text(modern_intgame_text(44)),cost);
+    return true;
+}
+
+#include "modern_spell_window.inc"
 
 static void draw_tactical_spells(void)
 {
@@ -817,27 +833,23 @@ static void draw_tactical_spells(void)
     int pages=selector_spell_pages,visible=selector_spell_count;
     int rows=(visible+1)/2;
     tactical_maintained_count=modern_maintained_spells(actor,tactical_maintained_ids,tactical_maintained_spells,32);
+    bool ready=!combat_turn_based_is_active() || combat_input_ready(actor);
+    bool ap=selector_spell_ap(actor);
+    if(game_fittings_sheet){draw_spell_window(actor,ready,ap);return;}
     float width=850,height=257+fmaxf(1,rows)*78+(tactical_maintained_count?85:0);
     float x=(canvas_w-width)/2,y=(canvas_h-height)/2;
     frame((SDL_FRect){x,y,width,height});
     binding_dock=(SDL_FRect){x+115,y+height-125,620,48};
     centered(2,game_text(modern_intgame_text(1000)),canvas_w/2,y+20,GOLD);
     text_compact(actor_name(actor),x+25,y+55,width-50,true,MUTED);
-    bool ready=!combat_turn_based_is_active() || combat_input_ready(actor);
-    bool ap=selector_spell_ap(actor);
     for(int i=0;i<visible;i++){
-        SelectorSpell entry=selector_spells[i];int spell=entry.spell,cost=0;
-        bool resources=entry.item || modern_spell_resources(actor,spell,&cost);
-        bool available=ready && ap && resources;
+        SelectorSpell entry=selector_spells[i];int spell=entry.spell;
+        char price[1024];
+        bool available=selector_spell_price(actor,entry,ready,ap,price,sizeof(price));
         SDL_FRect r={x+25+(i%2)*400,y+91+(i/2)*78,390,69};
         button(r,entry.item?1540+i:1400+spell,"",-1,false,available);
         draw_art(spell_icon(spell),(SDL_FRect){r.x+8,r.y+10,44,44},true);
         text_compact(game_text(spell_name(spell)),r.x+62,r.y+10,r.w-72,false,menu_control_color(r,false,available));
-        char price[1024];
-        if(entry.item){char name[1024];object_examine(entry.item,actor,name);SDL_strlcpy(price,game_text(name),sizeof(price));}
-        else if(combat_turn_based_is_active())snprintf(price,sizeof(price),"4 %s  ·  %s %d",tactical_text(TC_AP),game_text(modern_intgame_text(44)),cost);
-        else snprintf(price,sizeof(price),"%s %d",game_text(modern_intgame_text(44)),cost);
-        if(!available)snprintf(price,sizeof(price),"%s",!ready?tactical_text(TC_BUSY):!ap?tr("PA insuffisants","Insufficient AP"):tr("Fatigue insuffisante","Insufficient fatigue"));
         text_compact(price,r.x+62,r.y+39,r.w-72,false,available?GOLD:(SDL_Color){210,134,103,255});
     }
     if(!visible)centered(1,"—",canvas_w/2,y+111,MUTED);

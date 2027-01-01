@@ -133,7 +133,7 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 
 | Part | Use |
 | --- | --- |
-| Case | The window. Its steel corners measure 37 units and nothing stands on them. |
+| Case | The window. Its steel corners measure 37 units, nothing stands on them, and frames and controls keep 2 units away. |
 | Tray | A field of cells or a list, on dark wool, with a brass rim of 4 units outside the field. |
 | Well | Who the window shows: name, load, money and speed. A picture is a cell of the well and shares its rim. |
 | Steel plate and cards | What is known about an item. One tall card when there is nothing to compare. |
@@ -173,6 +173,32 @@ The world stays in view behind the window and does not answer to the pointer. Th
 ### Missing pictures
 
 Without game-board.png or game-pieces.png the window has its former look. tests/game_windows draws both looks at several sizes of screen and letters and compares them. It fails when the painted window lacks a control, a mark, a portrait or a word, has a smaller one or smaller letters, cuts a text that could be read before, touches its brass, leaves its case, or cannot be clicked where it is seen.
+
+### Spells, skills and schematics
+
+These windows stand in the same case and use the same trays, wells and buttons. modern_work_windows.inc and modern_spell_window.inc draw them, and modern_game_fittings.inc lists what the inventory does not have:
+
+| Part | Use |
+| --- | --- |
+| Title plate | The name of the window, engraved in brass, at the upper left corner of the wood. |
+| Sign frame and skill frame | Around the sign of a spell and the picture of a skill. |
+| Field, thin bars | The eight disciplines, side by side without gaps. The chosen one is lit red up to its edges, darker towards them. |
+| Wide plate, square key | The two kinds of schematics, whose explanations stand on them, and the key of the wheels. |
+| Slate | The drawing of a schematic. The game's own drawing lies on it. |
+| Pinned paper | What a schematic makes. Dark ink 47, 35, 25, the only field with dark letters. |
+| Wheels, plus and arrows | Combining, the two parts of a schematic, and turning a page. The number of the page stands between the arrows. |
+
+- Only the darkened world lies behind the window: no bars, as nothing there answers. This holds in tactical combat too. Where the schematics do not cover the window of 2001, the plain backdrop is drawn instead.
+- A row under the pointer or in the controller's focus lights up red, the same light as in a trade. The controller's ring goes around the whole row.
+- Frames stay 2 units apart or more. Letters and the ring stay 4 units clear of the brass of any frame, at every size of the letters; the ring may run along a thin line between two rows. The disciplines reach to the frame of their field, and their ring lies on it.
+- Wood, paper and brass are never drawn out more than one and a half times: what needs another shape gets a piece of its own.
+- A window keeps its size on every page. What is missing on a page leaves its place empty, and nothing moves under the pointer.
+- While the note of a lesson lies at the bottom of the screen, the case stands higher and leaves it room. The schematics are too high for a note of several lines: it lies over the row of their buttons then, as it always did for the controller, and covers none of them.
+- A quick slot's name stands on the free wood under the slots, or under the case when it is too long for the wood, and covers no other slot.
+- A long explanation closes up its lines first. Its letters keep the size the player chose. If it is still too long, it ends in dots, and a slip over or under it, like that of any hint, has the whole text while the pointer or the controller's focus is on it. After a press on one of the two kinds of schematics its slip waits until one comes back to it, so what one chose lies open at once. The slip of the combining wheels lies on the two kinds of schematics, and leaves free what one looks at to decide: the drawing, its description, the skills and the parts.
+- What is out of reach is told in words beside the thing: not enough fatigue, a missing skill, a missing part. The reason comes first, and what the game has just said after it. The wheels are bright when they can turn, dim when something is missing, and dark without a schematic.
+
+Without game-fittings.png, or without the case, these windows have their former look. tests/work_windows compares both, as tests/game_windows does, measures the distances to the brass, and follows every press of the direction pad. For the schematics it has a table of where each press should lead.
 
 ## Slips
 
@@ -283,10 +309,13 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
+| game-fittings.png | 2048 × 816 | What only the spells, skills and schematics need, on the same scale. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
+
+tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 6.7 MB.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

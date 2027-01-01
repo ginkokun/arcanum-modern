@@ -13,7 +13,7 @@ UI = Path(__file__).resolve().parents[1] / "source/src/ui"
 
 def function(path, name):
     source = (UI / path).read_text()
-    match = re.search(r"^static (?:void|ArtDrawResult) " + name + r"\([^\n]*\)\n\{", source, re.M)
+    match = re.search(r"^static (?:void|bool|ArtDrawResult) " + name + r"\([^\n]*\)\n\{", source, re.M)
     assert match, name
     return source[match.start():source.index("\n}", match.end()) + 2]
 
@@ -159,7 +159,7 @@ static void modern_diagnostic_log_append(const char* path, const char* previous,
     assert(strcmp(message, expected) == 0);
     diagnostics++;
 }
-''' + result_type.group(0) + "\n" + function("modern_ui.c", "draw_art_id") + r'''
+''' + result_type.group(0) + "\n" + function("modern_ui.c", "skill_icon_cell") + "\n" + function("modern_ui.c", "draw_art_id") + r'''
 static ArtDrawResult inventory_item(tig_art_id_t id, SDL_FRect rect) { return draw_art_id(id, rect, true); }
 ''' + function("modern_panels.inc", "inventory_grid") + r'''
 static void frame(int x, int y, bool has_item, bool has_icon, bool draw_allowed)
