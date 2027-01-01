@@ -52,6 +52,8 @@ static struct {
     const char *play, *first, *second, *caption, *name, *selected;
     const char *improvements, *release_notes, *notes_title, *languages, *auto_start;
     const char *news, *news_styles, *movies;
+    const char* questions;           // How many are open. A launcher that says it takes answers by name.
+    const char* answers[CARD_COUNT]; // The name of each card that can be installed.
     bool slow, warning, movies_warning, movies_tight, can_choose, improvements_open;
     Card cards[CARD_COUNT];
     struct { const char *command, *title, *size; bool chosen; } movie[MOVIE_LIMIT];
@@ -193,6 +195,10 @@ static void read_extra(char* data)
             int place = !strcmp(field[1], "hd") ? HD_CARD : !strcmp(field[1], "patch") ? PATCH_CARD : CARD_COUNT;
             if (place < CARD_COUNT)
                 extra.cards[place] = (Card){field[2], field[3], field[4], field[5], field[6], field[7]};
+        } else if (!strcmp(name, "questions") && count == 2) extra.questions = field[1];
+        else if (!strcmp(name, "answer") && count == 3) {
+            int place = !strcmp(field[1], "hd") ? HD_CARD : !strcmp(field[1], "patch") ? PATCH_CARD : CARD_COUNT;
+            if (place < CARD_COUNT) extra.answers[place] = field[2];
         } else if (!strcmp(name, "movies") && count == 4) {
             extra.movies_warning = *field[1] == '1';
             extra.movies = field[2];
@@ -239,7 +245,7 @@ static SDL_FRect flow_wells[FLOW_COUNT];
 
 static const float TEXT = 15.2f, CARD_TEXT = 14.6f;
 enum { INK = 0xecd8b1, NEWS_INK = 0xdfcdb5, GOLD = 0xc9ac78, BRIGHT = 0xfff0ce, KEY_INK = 0xffe6b4, MUTED = 0xa3916f,
-    WARNING = 0xf0a45c, RED = 0xf03728 };
+    WARNING = 0xf0a45c, RED = 0xf03728, DONE = 0xd9c07f };
 static struct {
     float left, right, top, bottom, line; // `line` is the top of the last line.
     SDL_FRect state, groove, content, title, hint, label, cards[CARD_COUNT], list;
@@ -339,6 +345,28 @@ static void fit_card(int card, SDL_FRect box)
     flow_wells[1 + card] = (SDL_FRect){box.x - 12, box.y - 6, box.w + 24, box.h + 12};
 }
 
+/* The two cards beside each other. True when the whole of both texts is in view. */
+static bool fit_cards(float share, bool warned)
+{
+    const SDL_FRect c = at.content;
+    float w = rounded((c.w - 10) * share);
+    at.cards[HD_CARD] = (SDL_FRect){c.x, c.y, w, c.h};
+    at.cards[PATCH_CARD] = (SDL_FRect){c.x + w + 10, c.y, c.w - w - 10, c.h};
+    for (int i = 0; i < CARD_COUNT; ++i) {
+        const Card* card = &extra.cards[i];
+        SDL_FRect r = at.cards[i];
+        float end = r.y + r.h - 8;
+        if (card->button && (*card->button || *card->note)) end = r.y + r.h - 46;
+        if (i == HD_CARD && extra.movie_count) {
+            float label_h = warned ? 34.f : 16.f;
+            at.label = (SDL_FRect){r.x + 12, r.y + r.h - 87 - label_h, r.w - 24, label_h};
+            end = at.label.y - 1;
+        }
+        fit_card(i, (SDL_FRect){r.x + 12, r.y + 28, r.w - 24, end - r.y - 28});
+    }
+    return !card_text[HD_CARD].last_top && !card_text[PATCH_CARD].last_top;
+}
+
 /* Everything follows from the size of the window and from what the launcher says. */
 static void arrange(void)
 {
@@ -386,23 +414,15 @@ static void arrange(void)
     flow_wells[NEWS_FLOW] = well;
     flow_fit(&news, (SDL_FRect){well.x + 14, well.y + 7, well.w - 48, well.h - 14}, TEXT, TEXT * LINE_HEIGHT);
 
-    // The warning takes a line of the text. A wider card makes up for it, and as it does not
-    // depend on the choice, the sizes stay where they are.
-    bool wider = extra.movies_tight && c.h < 206 && !(extra.cards[PATCH_CARD].button && *extra.cards[PATCH_CARD].button);
-    at.cards[HD_CARD] = (SDL_FRect){c.x, c.y, rounded((w - 10) * (wider ? .6f : .485f)), c.h};
-    at.cards[PATCH_CARD] = (SDL_FRect){c.x + at.cards[HD_CARD].w + 10, c.y, w - at.cards[HD_CARD].w - 10, c.h};
-    for (int i = 0; i < CARD_COUNT && has_improvements(); ++i) {
+    // A long text about HD takes the room that the other card can spare. The warning may come
+    // and go with the choice, and the sizes stay where they are.
+    static const float shares[] = {.485f, .54f, .6f};
+    size_t share = 0;
+    while (share < SDL_arraysize(shares) && !fit_cards(shares[share], extra.movies_tight)) ++share;
+    fit_cards(shares[share % SDL_arraysize(shares)], extra.movies_warning);
+    for (int i = 0; i < CARD_COUNT && view() == IMPROVEMENTS_VIEW; ++i) {
         const Card* card = &extra.cards[i];
         SDL_FRect r = at.cards[i];
-        float end = r.y + r.h - 8;
-        if (card->button && (*card->button || *card->note)) end = r.y + r.h - 46;
-        if (i == HD_CARD && extra.movie_count) {
-            float label_h = extra.movies_warning ? 34.f : 16.f;
-            at.label = (SDL_FRect){r.x + 12, r.y + r.h - 87 - label_h, r.w - 24, label_h};
-            end = at.label.y - 1;
-        }
-        fit_card(i, (SDL_FRect){r.x + 12, r.y + 28, r.w - 24, end - r.y - 28});
-        if (view() != IMPROVEMENTS_VIEW) continue;
         if (card->button && *card->button) {
             float button_w = text_width(HEADING, 17, card->button) > 182 ? 220.f : 210.f;
             put_item(INSTALL + i, (SDL_FRect){r.x + r.w - 12 - button_w, r.y + r.h - 45, button_w, 42}, true);
@@ -439,8 +459,9 @@ static void arrange(void)
         put_item(SIGN + i, (SDL_FRect){at.right + 2 - 44 - 48 * (2 - i), at.line - 2, 44, 44}, true);
 
     if (focus_item != NOTHING && !items[focus_item].is) {
-        // A letter typed for a field that is gone must not press anything.
-        focus_item = focus_item == MESSAGE || focus_item == EMAIL ? NOTHING : PLAY;
+        // A letter typed for a field that is gone must not press anything, nor a second press of Install.
+        bool nothing = focus_item == MESSAGE || focus_item == EMAIL || (focus_item >= MOVIE && focus_item < INSTALL_END);
+        focus_item = nothing ? NOTHING : PLAY;
         ring_shown = false;
     }
 }
@@ -508,6 +529,11 @@ static void read_state(const char* path)
         return;
     }
     read_extra(next_more);
+    static bool introduced;
+    if (extra.questions && !introduced) {
+        introduced = true;
+        action("window:1");
+    }
     SDL_free(parsed);
     SDL_free(seen);
     SDL_free(seen_more);
@@ -788,7 +814,7 @@ static void draw_card(int i)
     const Card* card = &extra.cards[i];
     SDL_FRect r = at.cards[i];
     if (!card->kind) return;
-    bool quiet = !strcmp(card->kind, "quiet");
+    bool quiet = !strcmp(card->kind, "quiet"), done = !strcmp(card->kind, "done");
     draw_well(r, false);
     SDL_FRect title = {r.x + 12, r.y + 5, r.w - 24, 21};
     float size_w = *card->size ? text_width(BOOK, TEXT, card->size) + 8 : 0;
@@ -802,7 +828,11 @@ static void draw_card(int i)
         draw_plaque(items[INSTALL + i].r, PLAQUE, 17, card->button, color(pointed_at(INSTALL + i) ? RED : KEY_INK));
         room -= items[INSTALL + i].r.w + 4;
     }
-    draw_lines((SDL_FRect){r.x + 12, r.y + r.h - 45, room, 42}, CARD_TEXT, 18, card->note, color(MUTED));
+    SDL_FRect last = {r.x + 12, r.y + r.h - 45, room, 42};
+    if (done) {
+        text_in(last, BOOK, TEXT, card->note, color(DONE), RIGHT);
+        draw_piece(ICON_DONE, (SDL_FRect){last.x + room - text_width(BOOK, TEXT, card->note) - 23, last.y + 13, 16, 16});
+    } else draw_lines(last, CARD_TEXT, 18, card->note, color(MUTED));
     if (i != HD_CARD || !extra.movie_count) return;
     draw_lines(at.label, CARD_TEXT, 17, extra.movies ? extra.movies : "", color(extra.movies_warning ? WARNING : GOLD));
     for (int n = 0; n < extra.movie_count; ++n) {
@@ -896,6 +926,44 @@ static void draw_last_line(void)
     text_in((SDL_FRect){r.x + r.w + 8, r.y, end - 10 - r.x - r.w - 8, 40}, BOOK, TEXT, version_text ? version_text : "", color(MUTED), RIGHT);
 }
 
+/* Play refuses the cards that were on the screen for a second, and no others: a press that was
+ * meant for Play alone is no answer. */
+static struct { char name[16]; Uint64 since; bool seen; } looked_at[CARD_COUNT];
+static void watch_cards(SDL_Window* window)
+{
+    bool open = view() == IMPROVEMENTS_VIEW && !picker_tab && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED);
+    for (int i = 0; i < CARD_COUNT; ++i) {
+        const char* name = extra.answers[i] ? extra.answers[i] : "";
+        if (strcmp(name, looked_at[i].name)) {
+            SDL_zero(looked_at[i]);
+            SDL_strlcpy(looked_at[i].name, name, sizeof(looked_at[i].name));
+        }
+        if (!open || !*name) looked_at[i].since = 0;
+        else if (!looked_at[i].since) looked_at[i].since = SDL_GetTicks() + 1;
+        else if (SDL_GetTicks() + 1 - looked_at[i].since >= 1000) looked_at[i].seen = true;
+    }
+}
+
+static void press_play(void)
+{
+    if (!extra.questions) {
+        action("play");
+        return;
+    }
+    bool hd = looked_at[HD_CARD].seen, patch = looked_at[PATCH_CARD].seen;
+    char answer[64];
+    snprintf(answer, sizeof(answer), "play:%s%s%s", hd ? looked_at[HD_CARD].name : "", hd && patch ? "," : "",
+        patch ? looked_at[PATCH_CARD].name : "");
+    action(answer);
+}
+
+static void press_install(int card)
+{
+    char answer[32] = "install";
+    if (extra.questions && extra.answers[card]) snprintf(answer, sizeof(answer), "install:%s", extra.answers[card]);
+    action(answer);
+}
+
 static void draw(void)
 {
     draw_stage(SDL_GetTicks() / 1000.);
@@ -903,7 +971,8 @@ static void draw(void)
     draw_language();
     draw_status();
     int asked = 0;
-    for (int i = 0; i < CARD_COUNT; ++i) asked += extra.cards[i].button && *extra.cards[i].button;
+    if (extra.questions) asked = atoi(extra.questions);
+    else for (int i = 0; i < CARD_COUNT; ++i) asked += extra.cards[i].button && *extra.cards[i].button;
     enum View shown = view();
     draw_tab(items[NEWS].r, chrome_label(LABEL_NEWS), shown == NEWS_VIEW, pointed_at(NEWS), 0);
     if (has_improvements())
@@ -980,7 +1049,7 @@ static void press(int item, const char* path, SDL_Window* window)
     if (item < 0 || !(items[item].is & ENABLED)) return;
     focus_item = item;
     switch (item) {
-    case PLAY: action("play"); break;
+    case PLAY: press_play(); break;
     case LANGUAGE: activate_language(); break;
     case NEWS: action("news"); break;
     case IMPROVEMENTS: action("improvements"); break;
@@ -994,7 +1063,7 @@ static void press(int item, const char* path, SDL_Window* window)
     default:
         if (item >= PACK && item < PACK_END) action(pack_actions[item - PACK]);
         else if (item >= MOVIE && item < MOVIE_END) action(extra.movie[item - MOVIE].command);
-        else if (item >= INSTALL && item < INSTALL_END) action("install");
+        else if (item >= INSTALL && item < INSTALL_END) press_install(item - INSTALL);
         else if (item >= SIGN) action(sign_actions[item - SIGN]);
     }
 }
@@ -1350,6 +1419,7 @@ int main(int argc, char** argv)
             update_stage(false);
             draw();
             SDL_RenderPresent(renderer);
+            watch_cards(window);
         }
         SDL_Delay(33);
     } while (handle_events(argv[1], window));

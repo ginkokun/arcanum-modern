@@ -1,4 +1,5 @@
 use crate::*;
+use renaissance_desktop::uap_protocol::{INSTALLED_ENGLISH, INSTALLED_FRENCH, UNKNOWN_GAME, UNKNOWN_PATCH};
 use std::process::Command;
 
 const HELPER: &str = if cfg!(windows) {
@@ -7,7 +8,134 @@ const HELPER: &str = if cfg!(windows) {
     "ArcanumModern/uap/uap-helper"
 };
 
+/// What is known about the patch while no phase speaks about it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Patch {
+    /// The start only learns whether there is something to ask.
+    #[default]
+    Unknown,
+    /// The page was opened, so the helper is asked, or will be.
+    Checking,
+    /// Refused before. It can still be installed, and nothing asks again.
+    Available(Offer),
+    /// Agreed to on the page. Another job ends first.
+    Queued(Offer),
+    /// Together with its Hotfixes, in this language.
+    Installed(&'static str),
+    Unavailable(Reason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    OldSystem,
+    UnknownGame,
+    UnknownPatch,
+    Other,
+}
+
+impl Patch {
+    pub fn offer(self) -> Option<Offer> {
+        match self {
+            Self::Available(offer) | Self::Queued(offer) => Some(offer),
+            _ => None,
+        }
+    }
+}
+
+/// The name of a patch in the answers of the window.
+pub fn offer_name(offer: Offer) -> &'static str {
+    if offer.hotfix() {
+        "hotfix"
+    } else {
+        "uap"
+    }
+}
+
 impl View {
+    /// The question that holds the start, by its name in the answers of the window.
+    pub fn question(&self) -> Option<&'static str> {
+        match self.phase {
+            Phase::OfferFrenchPack => Some("french"),
+            phase => phase.offer().map(offer_name),
+        }
+    }
+
+    pub fn asks(&self) -> bool {
+        self.question().is_some() || self.hd_state == HdState::Asking
+    }
+
+    fn answer(&mut self, install: bool) {
+        match self.phase {
+            Phase::OfferFrenchPack => self.phase = Phase::FrenchPackChoice(install),
+            Phase::Awaiting(offer) => {
+                self.phase = Phase::Preparing(offer.response(install));
+                self.stage = "check".into();
+            }
+            _ => {}
+        }
+    }
+
+    /// The patch and the languages go before the HD files: one job at a time.
+    pub fn others_turn(&self) -> bool {
+        self.pack.job
+            || matches!(self.patch, Patch::Queued(_))
+            || matches!(self.phase, Phase::Preparing(_) | Phase::FrenchPackChoice(true))
+            || matches!(self.pack_update, Some(PackUpdate::Downloading(_) | PackUpdate::Installing(_)))
+    }
+
+    /// Nothing but the HD files goes on, so the lines below Play are theirs.
+    pub fn resting(&self) -> bool {
+        self.pack_update.is_none()
+            && match self.phase {
+                Phase::Updated | Phase::Current | Phase::Skipped | Phase::Offline | Phase::UpdateFailed => self.ready,
+                Phase::HdDownload | Phase::HdFailed(_) => true,
+                _ => self.question().is_some(),
+            }
+    }
+
+    /// A failure is told. The HD files can go on below it.
+    pub fn failed(&self) -> bool {
+        self.ready
+            && (self.phase.preparation_failed() || matches!(self.pack_update, Some(PackUpdate::Failed(_))))
+    }
+
+    /// An improvement waits for its answer, its turn or its end. The countdown comes after it.
+    pub fn holds_the_start(&self) -> bool {
+        matches!(self.patch, Patch::Queued(_)) || self.hd_state.holds_the_start()
+    }
+
+    /// What an older window can show: one question at a time, and the HD files after everything
+    /// else, in phases of their own.
+    pub fn one_by_one(mut self) -> Self {
+        // Its Install answers the open question, so what was refused must not have one too.
+        if matches!(self.patch, Patch::Available(_)) {
+            self.patch = Patch::Unknown;
+        }
+        if self.hd_state == HdState::Refused {
+            self.hd_state = HdState::Unknown;
+        }
+        if !self.ready || self.phase.fatal() || self.phase.preparation_failed() {
+            self.hd_state = HdState::Unknown;
+            return self;
+        }
+        self.phase = match self.hd_state {
+            HdState::Checking => self.phase,
+            HdState::Asking => Phase::OfferHd,
+            HdState::Waiting | HdState::Downloading => Phase::HdDownload,
+            HdState::Failed(code) => Phase::HdFailed(code),
+            _ => return self,
+        };
+        self.ready = matches!(self.hd_state, HdState::Failed(_));
+        // Its message would stand in the place of theirs.
+        if self.hd_state != HdState::Checking {
+            self.pack_update = None;
+        }
+        if self.phase == Phase::OfferHd {
+            self.pack.open = false;
+        }
+        self
+    }
+
     pub fn finish_preparation(&mut self) {
         // Publish completion only once the new labels and picker are ready.
         if !matches!(self.pack_update, Some(PackUpdate::Failed(_))) {
@@ -18,6 +146,7 @@ impl View {
 
     pub fn busy(&self) -> bool {
         self.pack.working
+            || matches!(self.patch, Patch::Queued(_))
             || matches!(self.pack_update, Some(PackUpdate::Installing(_)))
             || matches!(
                 self.phase,
@@ -26,15 +155,15 @@ impl View {
                     | Phase::Probing
                     | Phase::Preparing(_)
                     | Phase::FrenchPackChoice(_)
-                    | Phase::HdChoice(false)
             )
     }
     pub fn progress(&self) -> i32 {
-        if let (Phase::HdChoice(true), Some(offer)) = (self.phase, &self.hd) {
-            return offer.percent();
+        if self.hd_state == HdState::Downloading && (self.resting() || self.failed()) {
+            return self.hd.as_ref().map_or(0, hd_offer::HdOffer::percent);
         }
         if self.pack_update.is_some()
-            || matches!(self.phase, Phase::Probing | Phase::FrenchPackChoice(_) | Phase::OfferHd | Phase::HdChoice(_) | Phase::HdFailed(_))
+            || self.phase.preparation_failed()
+            || matches!(self.phase, Phase::Probing | Phase::FrenchPackChoice(_) | Phase::OfferHd)
             || (!self.ready && matches!(self.phase, Phase::Updated | Phase::Current))
         {
             0
@@ -48,6 +177,7 @@ impl View {
             && self.ready
             && !self.phase.fatal()
             && !self.phase.preparation_failed()
+            && !self.holds_the_start()
     }
     pub fn play_label(&self, language: &str) -> String {
         if self.phase.has_offer() || matches!(self.pack_update, Some(PackUpdate::Downloading(_))) {
@@ -79,7 +209,7 @@ impl View {
         if matches!(self.phase, Phase::OfferFrenchPack | Phase::FrenchPackChoice(_) | Phase::FrenchPackFailed) {
             return "Arcanum en français".into();
         }
-        if matches!(self.phase, Phase::OfferHd | Phase::HdChoice(_) | Phase::HdFailed(_)) {
+        if matches!(self.phase, Phase::OfferHd | Phase::HdDownload | Phase::HdFailed(_)) {
             return localized(language, "Améliorer les graphismes ?", "Improve graphics?");
         }
         if matches!(
@@ -156,23 +286,91 @@ fn supported() -> bool {
 }
 
 impl App {
+    /// The answer of an older window, which shows one question at a time.
     pub fn respond(&self, install: bool) {
-        let mut view = self.state.lock().unwrap();
-        if view.phase == Phase::OfferFrenchPack {
-            view.phase = Phase::FrenchPackChoice(install);
-            self.changed.notify_one();
-        } else if view.phase == Phase::OfferHd {
-            view.phase = Phase::HdChoice(install);
-            self.changed.notify_one();
-        } else if let Phase::Awaiting(offer) = view.phase {
-            view.phase = Phase::Preparing(offer.response(install));
-            view.stage = "check".into();
-            self.changed.notify_one();
+        let mut hd = false;
+        self.set(|v| {
+            hd = v.question().is_none() && v.hd_state == HdState::Asking;
+            if hd {
+                v.hd_state = if install { HdState::Waiting } else { HdState::Refused };
+            } else {
+                v.answer(install);
+            }
+        });
+        if hd && !install {
+            self.remember_hd_refusal();
         }
+    }
+
+    /// Play. It refuses the cards that the player has seen, and leaves every other question for
+    /// the next start. False, if the game cannot start now.
+    pub fn play_without(&self, cards: &[&str]) -> bool {
+        let (mut free, mut hd) = (false, false);
+        self.set(|v| {
+            free = !v.busy() && !v.phase.fatal();
+            if !free {
+                return;
+            }
+            // A second press takes nothing back.
+            v.leaving |= v.asks();
+            if let Some(name) = v.question() {
+                if cards.contains(&name) {
+                    v.answer(false);
+                } else {
+                    v.phase = Phase::Skipped;
+                }
+            }
+            hd = v.hd_state == HdState::Asking && cards.contains(&"hd");
+            if hd {
+                v.hd_state = HdState::Refused;
+            }
+        });
+        if hd {
+            self.remember_hd_refusal();
+        }
+        free
+    }
+
+    /// The card with this name, whether it asks or was refused before. False, if it is gone.
+    pub fn install_card(&self, card: &str) -> bool {
+        let mut taken = true;
+        self.set(|v| {
+            match (card, v.hd_state, v.patch) {
+                ("hd", HdState::Asking | HdState::Refused, _) => v.hd_state = HdState::Waiting,
+                _ if v.question() == Some(card) => v.answer(true),
+                (_, _, Patch::Available(offer)) if offer_name(offer) == card => v.patch = Patch::Queued(offer),
+                _ => {
+                    taken = false;
+                    return;
+                }
+            }
+            v.leaving = false;
+            // An earlier Play has stopped all downloads.
+            self.cancel_update.store(false, Ordering::Release);
+        });
+        if taken {
+            self.look_for_hd(false);
+        }
+        taken
+    }
+
+    /// The player reads about the improvements: find out what the start did not need to know.
+    pub fn look_at_improvements(&self) {
+        self.set(|v| {
+            v.leaving = false;
+            self.cancel_update.store(false, Ordering::Release);
+            if v.patch == Patch::Unknown && !self.preview {
+                v.patch = Patch::Checking;
+            }
+        });
+        self.look_for_hd(true);
     }
 
     fn wait_for_choice(&self, offer: Offer) -> Option<Mode> {
         let mut view = self.state.lock().unwrap();
+        if view.leaving {
+            return None;
+        }
         view.pack.open = false;
         view.phase = Phase::Awaiting(offer);
         view.percent = 0;
@@ -214,16 +412,87 @@ impl App {
             self.set_phase(previous);
             return Ok(());
         };
+        self.carry_out(offer, mode)?;
+        self.set_phase(previous);
+        Ok(())
+    }
+
+    fn carry_out(&self, offer: Offer, mode: Mode) -> Result<()> {
         let lang = offer.language();
         let work = if offer.hotfix() {
             self.root.join("modern-ui/uap-hotfix").join(lang)
         } else {
             self.root.join(format!("modern-ui/uap-{lang}"))
         };
+        if matches!(mode, Mode::Decline | Mode::DeclineHotfix) {
+            // Without the record the question comes back. That is no reason to hold the game.
+            match self.helper(mode, lang, Some(&work)) {
+                Ok(0) => {}
+                Ok(exit) => self.log(format!("UAP {}: exit {exit}", mode.as_str())),
+                Err(e) => self.record(e),
+            }
+            self.set(|v| v.patch = Patch::Available(offer));
+            return Ok(());
+        }
+        self.wait_for_turn();
         let exit = self.helper(mode, lang, Some(&work))?;
         ensure!(exit == 0, "UAP {}: exit {exit}", mode.as_str());
-        self.set_phase(previous);
+        self.set(|v| v.patch = Patch::Installed(lang));
         Ok(())
+    }
+
+    /// After the start: what the player asks for on the page of the improvements.
+    pub fn serve_patch(self: &Arc<Self>) {
+        loop {
+            let due = |v: &View| {
+                v.ready && !v.pack.working && !v.phase.fatal() && matches!(v.patch, Patch::Checking | Patch::Queued(_))
+            };
+            let view = self.state.lock().unwrap();
+            let mut view = self.changed.wait_while(view, |v| !self.stopped() && !due(v)).unwrap();
+            if self.stopped() {
+                // Nobody else gives the turn to HD files that were agreed to.
+                if matches!(view.patch, Patch::Queued(_)) {
+                    view.patch = Patch::Unknown;
+                    self.changed.notify_all();
+                }
+                return;
+            }
+            let Patch::Queued(offer) = view.patch else {
+                drop(view);
+                let patch = self.available_patch();
+                self.set(|v| v.patch = patch);
+                continue;
+            };
+            // From here on as at the start: the languages follow the patch.
+            let (previous, mode) = (view.phase, offer.response(true));
+            view.patch = Patch::Unknown;
+            view.ready = false;
+            view.percent = 0;
+            view.stage = "check".into();
+            view.phase = Phase::Preparing(mode);
+            drop(view);
+            let patch = self.carry_out(offer, mode);
+            self.set_phase(previous);
+            self.prepare_rest(patch);
+            self.finish_preparation();
+        }
+    }
+
+    fn available_patch(&self) -> Patch {
+        if !supported() {
+            return Patch::Unavailable(Reason::OldSystem);
+        }
+        let code = self.helper(Mode::Available, "auto", None).unwrap_or_else(|e| {
+            self.record(e);
+            -1
+        });
+        match u8::try_from(code).unwrap_or_default() {
+            INSTALLED_FRENCH => Patch::Installed("fr"),
+            INSTALLED_ENGLISH => Patch::Installed("en"),
+            UNKNOWN_GAME => Patch::Unavailable(Reason::UnknownGame),
+            UNKNOWN_PATCH => Patch::Unavailable(Reason::UnknownPatch),
+            _ => Offer::try_from(code).map_or(Patch::Unavailable(Reason::Other), Patch::Available),
+        }
     }
 
     fn helper(&self, mode: Mode, lang: &str, work: Option<&Path>) -> Result<i32> {
@@ -315,8 +584,8 @@ pub mod tests {
             "{mode} {language}"
         )
         .unwrap();
-        if mode == "probe" {
-            std::process::exit(fs::read_to_string("probe-code").unwrap().parse().unwrap());
+        if mode == "probe" || mode == "available" {
+            std::process::exit(fs::read_to_string(format!("{mode}-code")).unwrap().parse().unwrap());
         }
         let work = if mode.ends_with("-hotfix") {
             format!("modern-ui/uap-hotfix/{language}")
@@ -346,7 +615,7 @@ pub mod tests {
                 r#"#!/bin/sh
 [ "$1" = --game ] && [ "$2" -ef . ] && [ "$3" = --mode ] && [ "$5" = --language ] || exit 9
 echo "$4 $6" >> uap-calls
-[ "$4" != probe ] || exit "$(cat probe-code)"
+case "$4" in probe|available) exit "$(cat "$4-code")" ;; esac
 case "$4" in
 *-hotfix) dir="modern-ui/uap-hotfix/$6" ;;
 *) dir="modern-ui/uap-$6" ;;
@@ -368,10 +637,11 @@ echo 'fixture helper log'
             return Ok(());
         }
         for probe in 20..=23 {
-            for choice in [Some(false), Some(true), None] {
+            // None: the installation fails. A refusal that cannot be written down holds nobody.
+            for (choice, fail) in [(Some(false), false), (Some(false), true), (Some(true), false), (None, true)] {
                 let tmp = tempdir()?;
                 let root = tmp.path();
-                fixture_helper(root, probe, choice.is_none())?;
+                fixture_helper(root, probe, fail)?;
                 let app = App::new(root.into(), vec![], false);
                 app.set_phase(Phase::Offline);
                 let worker = app.clone();
@@ -404,6 +674,12 @@ echo 'fixture helper log'
                 if choice.is_some() {
                     assert_eq!(v.phase, Phase::Offline);
                 }
+                let offer = Offer::try_from(probe).unwrap();
+                assert_eq!(v.patch, match choice {
+                    Some(true) => Patch::Installed(lang),
+                    Some(false) => Patch::Available(offer),
+                    None => Patch::Unknown,
+                });
                 let mode = if install { "install" } else { "decline" };
                 let suffix = if probe >= 22 { "-hotfix" } else { "" };
                 assert_eq!(
@@ -420,6 +696,125 @@ echo 'fixture helper log'
                 )?
                 .contains("fixture helper log"));
             }
+        }
+        Ok(())
+    }
+
+    /// Runs what follows the start beside the test, and ends it also when the test fails.
+    fn after_the_start(app: &Arc<App>, test: impl FnOnce()) {
+        struct Stop<'a>(&'a App);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.stop();
+            }
+        }
+        thread::scope(|scope| {
+            scope.spawn(|| app.serve_patch());
+            let _stop = Stop(app);
+            test();
+        });
+    }
+
+    fn wait(app: &App, what: &str, done: impl Fn(&View) -> bool) {
+        let start = Instant::now();
+        while !done(&app.snapshot()) {
+            assert!(start.elapsed() < Duration::from_secs(8), "{what}: {:?}", app.snapshot());
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_page_finds_out_what_the_start_did_not_ask() -> Result<()> {
+        if !supported() {
+            return Ok(());
+        }
+        for (code, patch) in [
+            (0, Patch::Unavailable(Reason::Other)),
+            // An older helper does not know the question.
+            (1, Patch::Unavailable(Reason::Other)),
+            (21, Patch::Available(Offer::English)),
+            (22, Patch::Available(Offer::FrenchHotfix)),
+            (30, Patch::Installed("fr")),
+            (31, Patch::Installed("en")),
+            (32, Patch::Unavailable(Reason::UnknownGame)),
+            (33, Patch::Unavailable(Reason::UnknownPatch)),
+        ] {
+            let tmp = tempdir()?;
+            fixture_helper(tmp.path(), 0, false)?;
+            fs::write(tmp.path().join("available-code"), code.to_string())?;
+            let app = App::new(tmp.path().into(), vec![], false);
+            app.set_phase(Phase::Checking);
+            after_the_start(&app, || {
+                // Opened during the update: it waits until the start is through.
+                app.look_at_improvements();
+                thread::sleep(Duration::from_millis(50));
+                assert!(!tmp.path().join("uap-calls").exists());
+                app.set(|v| {
+                    v.phase = Phase::Current;
+                    v.ready = true;
+                });
+                wait(&app, "answer", |v| v.patch != Patch::Checking);
+                assert_eq!(app.snapshot().patch, patch, "{code}");
+                // It is asked once, and Play was free meanwhile.
+                app.look_at_improvements();
+                assert!(!app.snapshot().busy());
+            });
+            assert_eq!(fs::read_to_string(tmp.path().join("uap-calls"))?, "available auto\n");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_patch_that_waited_leaves_its_turn_to_the_hd_files() -> Result<()> {
+        let tmp = tempdir()?;
+        let app = App::new(tmp.path().into(), vec![], false);
+        app.set(|v| {
+            v.patch = Patch::Queued(Offer::English);
+            v.pack.working = true;
+        });
+        assert!(app.snapshot().others_turn());
+        app.stop();
+        app.serve_patch();
+        assert!(!app.snapshot().others_turn());
+        Ok(())
+    }
+
+    #[test]
+    fn what_was_refused_is_installed_from_the_page() -> Result<()> {
+        let _labels = TEST_LABELS.lock().unwrap();
+        if !supported() {
+            return Ok(());
+        }
+        for (offer, call, fail) in [
+            (Offer::English, "install en\n", false),
+            (Offer::FrenchHotfix, "install-hotfix fr\n", false),
+            (Offer::English, "install en\n", true),
+        ] {
+            let tmp = tempdir()?;
+            fixture_helper(tmp.path(), 0, fail)?;
+            let app = App::new(tmp.path().into(), vec![], false);
+            app.set(|v| {
+                v.phase = Phase::Offline;
+                v.ready = true;
+                v.patch = Patch::Available(offer);
+                // A list of languages is read at this moment.
+                v.pack.working = true;
+            });
+            after_the_start(&app, || {
+                assert!(!app.install_card("hd") && app.install_card(offer_name(offer)));
+                let v = app.snapshot();
+                assert!(v.patch == Patch::Queued(offer) && v.busy() && v.others_turn() && !v.auto_start());
+                app.set(|v| v.pack.working = false);
+                wait(&app, "start", |v| matches!(v.phase, Phase::Preparing(_)) && !v.ready);
+                wait(&app, "end", |v| v.ready);
+            });
+            let v = app.snapshot();
+            if fail {
+                assert_eq!((v.phase, v.patch), (Phase::PreparationFailed, Patch::Unknown));
+            } else {
+                assert_eq!((v.phase, v.patch), (Phase::Offline, Patch::Installed(offer.language())));
+            }
+            assert_eq!(fs::read_to_string(tmp.path().join("uap-calls"))?, call);
         }
         Ok(())
     }

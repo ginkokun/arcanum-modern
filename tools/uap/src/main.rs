@@ -11,7 +11,9 @@ use archive::{archive_set, find_case, game_dat, optional_case, read_resource, Ar
 use backup::{backup_saves, Files, RESTORE};
 use hotfix::{Base, Hotfix};
 use renaissance_desktop::desktop_fs::{mkdir, write_private};
-use renaissance_desktop::uap_protocol::{Mode, Offer};
+use renaissance_desktop::uap_protocol::{
+    Mode, Offer, INSTALLED_ENGLISH, INSTALLED_FRENCH, UNKNOWN_GAME, UNKNOWN_PATCH,
+};
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -236,7 +238,7 @@ fn usage() {
   -language string
     \tauto, fr or en (default \"auto\")
   -mode string
-    \tprobe, install, decline, install-hotfix, decline-hotfix, localize (default \"probe\")
+    \tprobe, available, install, decline, install-hotfix, decline-hotfix, localize (default \"probe\")
   -output string
     \tLocalization check output directory",
         exe.to_string_lossy()
@@ -287,6 +289,35 @@ impl Args {
     }
 }
 
+fn has_patch(game: &Path) -> bool {
+    find_case(game, "Arcanum5.dat").is_ok()
+        || overlay_ready(game, "fr")
+        || overlay_ready(game, "en")
+}
+
+/// What can be installed now, whatever was refused before, or why there is nothing.
+fn available(game: &Path, c: &Catalog) -> u8 {
+    if has_patch(game) {
+        return match Base::available(game, c) {
+            Ok((_, Some(offer))) => offer.code(),
+            Ok((language, None)) if language == "fr" => INSTALLED_FRENCH,
+            Ok(_) => INSTALLED_ENGLISH,
+            Err(e) => {
+                println!("Hotfix not available: {e:#}");
+                UNKNOWN_PATCH
+            }
+        };
+    }
+    match c.edition(game) {
+        Ok("fr") => Offer::French.code(),
+        Ok(_) => Offer::English.code(),
+        Err(e) => {
+            println!("UAP not available: {e:#}");
+            UNKNOWN_GAME
+        }
+    }
+}
+
 fn run(args: Args) -> Result<u8> {
     let game = std::path::absolute(if args.game.as_os_str().is_empty() {
         Path::new(".")
@@ -302,11 +333,8 @@ fn run(args: Args) -> Result<u8> {
     );
     // Hotfixes always use the language of the active UAP installation.
     let language = match mode {
-        Some(Mode::Probe)
-            if find_case(&game, "Arcanum5.dat").is_ok()
-                || overlay_ready(&game, "fr")
-                || overlay_ready(&game, "en") =>
-        {
+        Some(Mode::Available) => return Ok(available(&game, &c)),
+        Some(Mode::Probe) if has_patch(&game) => {
             let offer = Base::probe(&game, &c).unwrap_or_else(|e| {
                 println!("Hotfix not offered: {e:#}");
                 None

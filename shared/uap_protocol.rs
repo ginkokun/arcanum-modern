@@ -54,9 +54,19 @@ impl TryFrom<i32> for Offer {
     }
 }
 
+/// Answers to `Mode::Available` beside the codes of the offers. An older helper does not know
+/// the question and exits with 1.
+pub const INSTALLED_FRENCH: u8 = 30;
+pub const INSTALLED_ENGLISH: u8 = 31;
+/// The game, or the patch that is there already, is not a known one.
+pub const UNKNOWN_GAME: u8 = 32;
+pub const UNKNOWN_PATCH: u8 = 33;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
     Probe,
+    /// Like `Probe`, whatever was refused before, and with the reason if nothing is offered.
+    Available,
     Install,
     Decline,
     InstallHotfix,
@@ -68,6 +78,7 @@ impl Mode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Probe => "probe",
+            Self::Available => "available",
             Self::Install => "install",
             Self::Decline => "decline",
             Self::InstallHotfix => "install-hotfix",
@@ -79,6 +90,7 @@ impl Mode {
     pub fn parse(name: &str) -> Option<Self> {
         [
             Self::Probe,
+            Self::Available,
             Self::Install,
             Self::Decline,
             Self::InstallHotfix,
@@ -108,8 +120,9 @@ mod tests {
         }
         assert_eq!(Mode::parse("probe"), Some(Mode::Probe));
         assert_eq!(Mode::parse("localize"), Some(Mode::Localize));
+        assert_eq!(Mode::parse("available"), Some(Mode::Available));
         assert!(Mode::parse("unknown").is_none());
-        for code in [-1, 0, 1, 19, 24, 276] {
+        for code in [-1, 0, 1, 19, 24, 30, 31, 32, 33, 276] {
             assert!(Offer::try_from(code).is_err());
         }
     }
