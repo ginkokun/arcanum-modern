@@ -388,9 +388,26 @@ The finish of the bottom panel, the top panel and the plates follows what the he
 | 60 | Copper pipes along the boards, to the lamp and the gauge; nuts at the corners of the top panel | Roots, and light that runs along them; six small balls in the top panel |
 | 75 | Copper rivets around the window in the middle | Nothing new: what glows only goes on growing brighter up to 100 |
 
-Whatever belongs to the panels only changes its wood and metal with them: the plates of the party, the small keys, and in a fight the order, the keys on their rail, the points of action, the log, the board of the maintained spells, the two boards of a conversation with their straps, and the frame and troughs of whoever lies under the pointer. What tells a state keeps its colour: the red of what is chosen, the gold around those who may act and around the key that ends the turn, the points themselves. Hints and menus that pop up keep their brass. The lower roots and pipes stay clear of the frame that a fight brings for its two keys.
+Whatever belongs to the panels only changes its wood and metal with them: the plates of the party, the small keys, and in a fight the order, the keys on their rail, the points of action, the log, the board of the maintained spells, the two boards of a conversation with their straps, and the frame and troughs of whoever lies under the pointer. What tells a state keeps its colour: the red of what is chosen, the gold around those who may act and around the key that ends the turn, the points themselves. Hints and menus that pop up go with the windows. The lower roots and pipes stay clear of the frame that a fight brings for its two keys.
 
 Only the look changes. Keys, figures, letters, flasks and icons stay as they are. Light falls on the panel and softly on the round faces with their signs, never on a letter or an item. A lamp lights only what is there at the step the hero has reached. What stands still is laid on the sheet once, when the points change, and again when the graphics card has lost it; only what moves is drawn in each frame. The signs are taken from the icons of the installed game. Without one of the pictures of a side its panels stay plain. tests/aptitude_look compares everything that can be pressed or read.
+
+The character sheet has the finish of the one whose sheet it is: a companion's sheet shows the companion. While a hero is made it answers every choice at once.
+
+| From | Technology | Magick |
+| --- | --- | --- |
+| 11 | Copper and lighter brass, warm walnut | Old silver, dark violet wood |
+| 15 | A lamp behind the lower number of the scale | Blue mist behind the upper number |
+| 30 | Larger steel corners with bolts | Silver corners, each with a ball |
+| 45 | Rivets on the steel panel, pipes between the columns | Stems cut into the steel, roots between the columns and behind the skills, with two small balls each |
+| 60 | Couplings on the pipes of the frames and of the black field; a governor over the key that closes | Roots on the frames; a large ball over that key, with three signs of the colleges on each side |
+| 75 | Nuts along the edge of the case | A twisted crest at the middle of its upper and lower edge |
+
+The governor and the large ball stand only where one key closes the sheet: not while a hero is made, and not in a lesson that needs the place. Light falls on wood, steel and frames, never on a letter, a number or a sign. On the steel it is another picture than on the frames of the skills, because those frames lie there on one page alone. tests/aptitude_sheet compares everything that can be pressed or read.
+
+All other windows over the world have the wood and metal of the player's own hero, whoever stands on the other side of a trade or owns the bag: the inventory, trades and containers, the log book, spells, skills, schematics, maps, sleep, fate, amounts, questions, what one reads, and the slips of hints. From 30 on a large case has the corners of the sheet, six tenths as large, so that each lies whole on the steel corner it covers. Paper, maps with their notes, items, icons, signs, fields, red keys and letters stay as they are, and nothing moves. The menu and its windows, also those opened during a game, and the launcher stay plain. tests/aptitude_windows compares every window at both ends of the scale with the plain one.
+
+While the game is drawn, the six pictures of the windows give way to copies in the wood and metal of the side, laid when the points change. The hero's copies stay. Those of a companion whose sheet was open are kept beside them for a minute, so that going from one to the other lays nothing again. Without one of the four pictures of a side everything but the panels stays plain.
 
 ### Missing pictures
 
@@ -507,6 +524,10 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-papers.png | 2048 × 2252 | What one reads: the book, a sheet, a plaque, the writing pad and the print, and the slip of a note, 1.2 pixels to a unit. |
 | aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 2136, 2048 × 2068 | The panels in the wood and metal of a side, and the fittings of its steps. |
 | aptitude-technology-live.png, aptitude-magick-live.png | 2048 × 1012, 2048 × 1368 | What moves on them, and the light of each step. |
+| aptitude-technology-hero.png, aptitude-magick-hero.png | 2048 × 1920 | game-hero.png in the wood and metal of a side. |
+| aptitude-technology-board.png, aptitude-magick-board.png | 1856 × 996 | game-board.png in the wood and metal of a side. |
+| aptitude-technology-sheet.png, aptitude-magick-sheet.png | 2048 × 872, 2048 × 1900 | The fittings of the character sheet for each step, their light and what moves. |
+| aptitude-technology-windows.png, aptitude-magick-windows.png | 2048 × 2160, 2048 × 2132 | The keys, frames and other wood and metal of all windows in the materials of a side. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
@@ -525,6 +546,8 @@ tools/game-book makes game-book.png and modern_game_book.inc: 31 KB on the disk 
 tools/game-signs makes game-signs.png and modern_game_signs.inc: 521 KB on the disk and 1 MB of texture memory. It follows the light through a model of each container, which takes a graphics card about ten minutes.
 
 tools/aptitude-look draws the panels of tools/world-panels once more in the materials of magick and of technology, adds the fittings, and writes modern_aptitude_pieces.inc. It has to run again after every change of a panel. The sheet of what moves takes 8 to 11 MB of texture memory while the hero leans to its side.
+
+export_sheet.py in the same folder does this for the character sheet: it draws the pieces of tools/game-hero, tools/game-windows and tools/game-fittings again and writes modern_aptitude_sheet_pieces.inc. It has to run again after every change of one of them. export_windows.py makes the pictures of the other windows the same way and writes modern_aptitude_windows_pieces.inc.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

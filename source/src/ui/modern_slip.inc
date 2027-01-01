@@ -51,7 +51,7 @@ static void hud_slip(SDL_FRect r)
 /* The line between two rows of a menu on a slip. It fades towards its ends. */
 static void hud_slip_line(float x, float y, float w)
 {
-    const SDL_Color none = { 206, 160, 88, 0 }, full = { 206, 160, 88, 77 };
+    const SDL_Color none = aptitude_metal((SDL_Color) { 206, 160, 88, 0 }), full = aptitude_metal((SDL_Color) { 206, 160, 88, 77 });
     SDL_FRect r = menu_pixels(x, y, x + w, y + 1 / density);
     r.w = w * .22f;
     game_gradient(r, none, full, true);

@@ -3886,7 +3886,7 @@ static void draw_maintained_spells(void)
         char count[40];snprintf(count,sizeof(count),"%d / %d",maintained_count,capacity);
         if(slip) {
             hud_slip(maintained_rect);
-            draw_aptitude_slip(maintained_rect);
+            if(!look_worn)draw_aptitude_slip(maintained_rect);
             /* Both lines keep their distance from the edges as the letters grow. */
             float line=y+23.3f+fonts[0].size*.25f-fonts[0].size;
             text_compact(tactical_text(TC_MAINTAINED),x+15.8f,line,150,false,GAME_TEXT);
@@ -4181,12 +4181,14 @@ static void render_overlay(SDL_Renderer* target)
     }
     else {
         float pointer_x=mouse_x,pointer_y=mouse_y;
+        aptitude_dress();
         /* Nothing behind an open window or a question answers to the pointer. */
-        if(game_window_over_world() || work_window_shown() || (journal && journal_painted()) || asking_world)mouse_x=mouse_y=-1000;
+        bool covered=game_window_over_world() || work_window_shown() || (journal && journal_painted());
+        if(covered || asking_world)mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
         work_backdrop_early();
         /* A conversation and what people say stay while the panels are hidden. */
-        if(!game_window_over_world())aptitude_update();
+        if(!covered)aptitude_update();
         draw_world_bubbles();
         world_hover_rect=(SDL_FRect){0};
         if(!hud_region(mouse_x,mouse_y) && !hud)draw_world_hover();
@@ -4212,6 +4214,7 @@ static void render_overlay(SDL_Renderer* target)
     draw_overflow_hint();
     if(save_directory_open)save_directory_draw();
     pad_draw();
+    aptitude_undress();
     SDL_SetRenderDrawBlendMode(renderer,old_blend);
     SDL_SetRenderLogicalPresentation(renderer,old_w,old_h,old_mode);
 }

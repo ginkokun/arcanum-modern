@@ -366,6 +366,8 @@ static const char* inventory_filter_name(int filter)
 #include "modern_inventory_window.inc"
 #include "modern_work_windows.inc"
 #include "modern_small_windows.inc"
+#include "modern_aptitude_windows.inc"
+#include "modern_aptitude_sheet.inc"
 #include "modern_sheet_window.inc"
 
 /* The number of a pile lies on the lower edge of its cells, where the line of the
@@ -1385,6 +1387,9 @@ static void draw_map_memos(ModernMap* map,SDL_FRect dest,float scale)
 {
     notebook_sync();memo_map_rect=dest;memo_map_state=*map;
     memo_hover=-1;
+    /* The notes belong to the map and keep their look. */
+    LookSuit* worn=look_worn;
+    look_wear(NULL);
     if(memos_visible)for(int i=0;i<map_memo_count;i++) {
         MapMemo* memo=&map_memos[i];if(!map_memo_matches(memo,map))continue;
         float x=dest.x+(memo->x-map->offset_x)*scale,y=dest.y+(memo->y-map->offset_y)*scale;
@@ -1394,6 +1399,7 @@ static void draw_map_memos(ModernMap* map,SDL_FRect dest,float scale)
             memo_hover=i;memo_hover_rect=r;
         }
     }
+    look_wear(worn);
 }
 #include "modern_map_memo_coordinates.inc"
 
