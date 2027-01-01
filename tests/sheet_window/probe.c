@@ -3,7 +3,8 @@
  * of them. check.py builds and reads it.
  *
  * F x y w h name   a piece of the painted window. STRETCHED: one that is drawn out of its shape
- * H x y w h name   "hovered", the control under the pointer, or "lesson", the note of a lesson
+ * H x y w h name   "hovered", the control under the pointer, or "lesson", the note of a lesson; for "hidden",
+ *                  w is how many rows of the description one has to scroll to
  * M action way to  where the direction pad leads from a control
  */
 #include <SDL3/SDL.h>
@@ -375,6 +376,8 @@ static void sheet_show(void)
         probe_line('H', (SDL_FRect) { 0, canvas_h - work_lesson_footer(tutorial_note_height) - tutorial_note_height, canvas_w, tutorial_note_height });
         printf("lesson\n");
     }
+    probe_line('H', (SDL_FRect) { 0, 0, description_max, 0 });
+    printf("hidden\n");
     for (int i = 0; i < button_count; i++) probe_control(buttons[i].rect, buttons[i].enabled, "", buttons[i].action);
     if (has(PAD)) steps_write();
 }

@@ -51,6 +51,7 @@ typedef enum SheetHint {
     HINT_POINTER,
     HINT_UNDER,
     HINT_OVER,
+    HINT_OVER_RIGHT, /* from the left edge of the part on: another control is beside it */
     HINT_ON,
 } SheetHint;
 
@@ -70,9 +71,11 @@ static SDL_FRect sheet_hint_anchor(void)
     const SDL_FRect r = sheet_hint_part;
     const float gap = slip_sheet ? 7.5f : 6, height = text_line_height() + (slip_sheet ? 4.7f : 20); /* of hud_control_hint() */
     if (sheet_hint_side == HINT_POINTER) return (SDL_FRect) { mouse_x, mouse_y - 20, 1, 44 };
-    const float y = sheet_hint_side == HINT_UNDER ? r.y + r.h + 4 : sheet_hint_side == HINT_OVER ? r.y - 4 - height : r.y + (r.h - height) / 2;
+    const bool over = sheet_hint_side == HINT_OVER || sheet_hint_side == HINT_OVER_RIGHT;
+    const float half = ceilf(button_text_bounds(0, button_overflow_hint).w) / 2 + (slip_sheet ? 14.2f : 12);
+    const float y = sheet_hint_side == HINT_UNDER ? r.y + r.h + 4 : over ? r.y - 4 - height : r.y + (r.h - height) / 2;
     /* A shortened word grows to the left: on its right stands its number. */
-    const float x = sheet_hint_side == HINT_ON ? r.x + r.w - ceilf(button_text_bounds(0, button_overflow_hint).w) / 2 - (slip_sheet ? 14.2f : 12) : mouse_x;
+    const float x = sheet_hint_side == HINT_ON ? r.x + r.w - half : sheet_hint_side == HINT_OVER_RIGHT ? fmaxf(mouse_x, r.x + half) : mouse_x;
     return (SDL_FRect) { x, y + height + gap > canvas_h / 2 ? y + height + gap : y - gap, 1, 0 };
 }
 
@@ -501,7 +504,7 @@ static void sheet_panel(int64_t obj, SDL_FRect board)
     const SDL_FRect schemes = sheet_at(board, 753, 20, 34, 34);
     sheet_key(HERO_SCHEMES, schemes, schemes, 654, false, true);
     if (sheet_category == 4) sheet_piece(HERO_SQUARE, work_inset(schemes, -schemes.w * .1f, -schemes.h * .1f));
-    sheet_hint_at(schemes, character_text(140), HINT_OVER);
+    sheet_hint_at(schemes, character_text(140), HINT_OVER_RIGHT);
     sheet_piece(HERO_PANEL, sheet_at(board, 503, 63, 236.5f, 326));
     if (sheet_category == 1) sheet_skills_works(obj, board);
     else if (sheet_category == 4) sheet_scheme_list(obj, board);
@@ -518,9 +521,10 @@ static void sheet_words(const char* text, SDL_FRect r, bool heading, float taken
     description_max = SDL_max(0, rows - SDL_max(1, (int)(words.h / line)));
     description_scroll = SDL_min(description_scroll, description_max);
     /* The name of the thing stands out from what is said of it. */
-    heading = heading && description_scroll == 0 && words.h >= line;
-    if (heading) menu_paragraph(text, (SDL_FRect) { words.x, words.y, words.w, line }, 0, GAME_NAME);
-    menu_paragraph(text, (SDL_FRect) { words.x, words.y + (heading ? line : 0), words.w, words.h - (heading ? line : 0) }, description_scroll + (heading ? 1 : 0), GOLD);
+    heading = heading && description_scroll == 0;
+    const bool room = words.h >= line; /* a message over the note of a lesson may take all of it */
+    if (room && heading) menu_paragraph(text, (SDL_FRect) { words.x, words.y, words.w, line }, 0, GAME_NAME);
+    if (room) menu_paragraph(text, (SDL_FRect) { words.x, words.y + (heading ? line : 0), words.w, words.h - (heading ? line : 0) }, description_scroll + (heading ? 1 : 0), GOLD);
     menu_button((SDL_FRect) { r.x + r.w - 44, r.y + 12, 36, 46 }, 540, "^", description_scroll > 0);
     menu_button((SDL_FRect) { r.x + r.w - 44, r.y + r.h - 58, 36, 46 }, 541, "v", description_scroll < description_max);
 }
@@ -597,8 +601,9 @@ static void draw_sheet_window(int64_t obj, bool playing)
     if (sheet_category == 4 && shown.category != 0) {
         const char* scheme = auto_level_scheme_name(auto_level_scheme_get(obj));
         description_scroll = description_max = 0;
-        button_label(2, character_text(140), (SDL_FRect) { field.x + 12, field.y + 17, field.w - 24, 40 }, false, GAME_NAME);
-        button_label(1, scheme ? game_text(scheme) : "", (SDL_FRect) { field.x + 12, field.y + 60, field.w - 24, inside_field ? 36 : 52 }, false, GAME_TEXT);
+        const SDL_FRect name = { field.x + 12, field.y + 60, field.w - 24, inside_field ? 36 : 52 };
+        if (!inside_field || notice.y >= name.y) button_label(2, character_text(140), (SDL_FRect) { name.x, field.y + 17, name.w, 40 }, false, GAME_NAME);
+        if (!inside_field || notice.y >= name.y + name.h) button_label(1, scheme ? game_text(scheme) : "", name, false, GAME_TEXT);
     } else {
         char detail[8192];
         sheet_detail_text(obj, shown, detail, sizeof(detail));

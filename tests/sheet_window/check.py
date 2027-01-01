@@ -59,6 +59,11 @@ def place(window, name):
     return next((rect for rect, kind in window.places if kind == name), None)
 
 
+def shared(window):
+    """A message lies in the field of the description while there is the note of a lesson."""
+    return window.name.startswith('lesson-message')
+
+
 def share(rect, lesson):
     """How much of this lies under the note of a lesson."""
     return max(0, menu.overlap(rect, lesson)) / min(rect[3], lesson[3])
@@ -66,14 +71,15 @@ def share(rect, lesson):
 
 def lost(old, new):
     before, after = controls(old), controls(new)
-    if [(action, on) for action, (_, on) in before.items()] != [(action, on) for action, (_, on) in after.items()]:
+    scrolls = ('540', '541') if shared(new) else ()
+    if [(action, action in scrolls or on) for action, (_, on) in before.items()] != [(action, action in scrolls or on) for action, (_, on) in after.items()]:
         changed = [action for action in {**before, **after} if before.get(action, (0, None))[1] != after.get(action, (0, None))[1]]
         yield f'has other controls: {changed or "in another order"}'
         return
     for action, (rect, _) in before.items():
         if game.smaller(rect, after[action][0]):
             yield f'has a smaller control {action}: {rect[2:]} became {after[action][0][2:]}'
-    for word in game.gone(old, new):
+    for word in () if shared(new) else game.gone(old, new):
         yield f'does not say "{word}" any more'
     known = {plain(text) for _, text in old.short}
     for rect, text in new.short:
@@ -83,15 +89,14 @@ def lost(old, new):
     for window, found in zip((old, new), heights):
         for rect, text in window.texts:
             found[plain(text)] = max(rect[3], found.get(plain(text), 0))
-    # A letter is measured with the edge of its picture, which is up to a pixel wide.
+    # A letter is measured with the edge of its picture, which is up to a pixel wide. What is left
+    # of a word that had no room says nothing: another word may be cut to the same letters.
     for text, height in heights[0].items():
-        if heights[1].get(text, height) < height * .97 - .6:
+        if not text.endswith('...') and heights[1].get(text, height) < height * .97 - .6:
             yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
-    # Of a description one reads as many rows at once.
-    hidden = [{text: min(rows for _, rows, other in window.cut if other == text) for *_, text in window.cut} for window in (old, new)]
-    for text, rows in hidden[1].items():
-        if int(rows) > int(hidden[0].get(text, 0)):
-            yield f'hides {rows} rows of "{text[:40]}", not {hidden[0].get(text, 0)}'
+    hidden = [place(window, 'hidden')[2] for window in (old, new)]
+    if hidden[1] > hidden[0] and not shared(new):
+        yield f'hides {hidden[1]:.0f} rows of the description, not {hidden[0]:.0f}'
     lessons = place(old, 'lesson'), place(new, 'lesson')
     if all(lessons):
         for action, (rect, _) in before.items():
@@ -102,7 +107,7 @@ def lost(old, new):
 
 def strayed(old, new):
     """Presses of the direction pad that lead somewhere else than on the former sheet."""
-    narrow = new.canvas[2] < 1400
+    narrow = new.canvas[2] < 1400 or shared(new)
     for (action, way), target in old.steps.items():
         reached = new.steps.get((action, way))
         if reached == target or narrow and FOOT & {action, target, reached}:
