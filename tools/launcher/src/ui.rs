@@ -217,6 +217,13 @@ impl Controls {
         });
     }
 
+    /// Something else was pressed: Play and the countdown begin anew.
+    fn start_over(&mut self) {
+        self.play = false;
+        self.ready_at = Some(Instant::now());
+        self.app.set(|v| v.leaving = false);
+    }
+
     fn turn_page(&mut self, page: &str) {
         self.improvements = page == "improvements";
         self.card_shown &= page != "news";
@@ -286,20 +293,17 @@ impl Controls {
             "game-language" | "cancel-picker" | "close-picker" if self.together || !v.phase.has_offer() => {
                 self.app.game_language_command(action);
                 self.feedback = false;
-                self.play = false;
-                self.ready_at = Some(Instant::now());
+                self.start_over();
                 return;
             }
             command if ["pack:", "zip-folder", "pick:install:"].iter().any(|name| command.starts_with(name)) => {
                 self.app.list_command(command);
-                self.play = false;
-                self.ready_at = Some(Instant::now());
+                self.start_over();
                 return;
             }
             command if command.starts_with("pick:") => {
                 self.app.game_language_command(command);
-                self.play = false;
-                self.ready_at = Some(Instant::now());
+                self.start_over();
                 // The card of the patch says the rest, once its helper has told whether there is one.
                 if self.together && command.starts_with("pick:patch:") {
                     self.feedback = false;
@@ -316,8 +320,7 @@ impl Controls {
                 });
                 self.feedback = action == "feedback";
                 self.turn_page(action);
-                self.play = false;
-                self.ready_at = Some(Instant::now());
+                self.start_over();
             }
             // Both can be read while a language is installed.
             "news" | "improvements" if !v.pack.open => self.turn_page(action),
@@ -926,6 +929,15 @@ pub(crate) mod tests {
             ui.app.set(|v| (v.phase, v.pack_update, v.ready) = (Phase::Current, None, true));
             assert!(ui.tick() == Next::Launch);
         }
+        // Another page takes Play back, and then the countdown is seen in full.
+        let mut ui = together(tmp.path());
+        ui.action("play:");
+        ui.action("feedback");
+        ui.action("news");
+        assert!(!ui.play && !ui.app.snapshot().leaving);
+        assert!(!over(&mut ui));
+        ui.app.set(|v| (v.phase, v.ready) = (Phase::Current, true));
+        assert!(ui.tick() == Next::Wait && ui.seconds_left() == 4);
         // The HD files are not waited for either.
         let mut ui = together(tmp.path());
         ui.app.set(|v| (v.phase, v.hd_state, v.ready) = (Phase::Current, HdState::Checking, true));

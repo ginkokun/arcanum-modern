@@ -839,6 +839,8 @@ impl App {
                 && !game_running(&self.root)
             {
                 self.prompt_french_pack(&mut s);
+                // The list could be used meanwhile.
+                s.cache();
             } else {
                 self.update_selected_pack(&mut s, &|| self.cancelled());
             }
@@ -863,6 +865,7 @@ impl App {
         view.pack.open = false;
         view.pack.language = "fr".into();
         view.pack_update = None;
+        view.pack.update_picker(store, false);
         view.before_patch = previous;
         view.phase = Phase::OfferFrenchPack;
         let view = self

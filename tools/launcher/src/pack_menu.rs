@@ -556,9 +556,9 @@ impl Store {
 }
 
 impl View {
-    /// Whether the list can be used: after the start, and beside the question about a patch.
+    /// Whether the list can be used: after the start, and beside a question.
     pub(super) fn has_languages(&self) -> bool {
-        let asked = self.phase.offer().is_some();
+        let asked = self.question().is_some();
         (self.ready || asked) && (!self.phase.has_offer() || asked) && !self.phase.fatal()
     }
 }
@@ -619,7 +619,7 @@ impl App {
                 return;
             }
             // Beside the question about a patch the list says which language comes with it.
-            asked = v.phase.offer().is_some();
+            asked = v.question().is_some();
             if !v.has_languages() || self.preview {
                 return;
             }
@@ -718,6 +718,8 @@ impl App {
                     result
                 });
                 store.cache();
+                // A choice also answers the question about French.
+                let asked = asked && (store.choice() == "auto" || !self.drop_french_question());
                 page.language = if asked { self.language.clone() } else { store.load_labels() };
                 page.picker_status = match result {
                     None => String::new(),
@@ -744,6 +746,18 @@ impl App {
             }
         }
         self.finish_game_language_picker(page, opening);
+    }
+
+    /// False, if it is not asked.
+    fn drop_french_question(&self) -> bool {
+        let mut dropped = false;
+        self.set(|v| {
+            dropped = v.phase == Phase::OfferFrenchPack;
+            if dropped {
+                v.phase = Phase::Skipped;
+            }
+        });
+        dropped
     }
 
     /// The language that was agreed to with the patch, which is there now. False, if there is none.

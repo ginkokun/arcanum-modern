@@ -50,7 +50,7 @@ pub fn checksum(state: &str) -> u32 {
     state.bytes().fold(2_166_136_261_u32, |hash, b| (hash ^ u32::from(b)).wrapping_mul(16_777_619))
 }
 
-/// The cards that are open by themselves: a question, its installation or its failure.
+/// The cards that have more to tell than the others: a question, its installation or its failure.
 pub fn open_cards(v: &View) -> [&'static str; 2] {
     let patch = match v.phase {
         Phase::Awaiting(_) | Phase::Preparing(Mode::Install | Mode::InstallHotfix) => "patch",

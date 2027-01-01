@@ -194,7 +194,7 @@ impl App {
             if !v.pack.picker_open || v.pack.working || !v.has_languages() || self.preview {
                 return;
             }
-            let asked = v.phase.offer().is_some();
+            let asked = v.question().is_some();
             let page = &mut v.pack;
             let lang = page.language.clone();
             let tr = |fr: &str, en: &str| localized(&lang, fr, en);

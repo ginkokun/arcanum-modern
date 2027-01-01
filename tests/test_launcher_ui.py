@@ -273,8 +273,8 @@ def test_links_of_the_news(ui):
         assert ui.run(state(), 'point=link-1', 'mouse', other, 'mouse') == ['hand', 'arrow']
     # An address in the news of an older launcher stays text. So does a range that is not there.
     for new in (None, ('link\t2',), ('link\t900000\t900001\thttps://example.org',), ('link\tx\ty\tz',)):
-        old = ui.state(text, new=new)
-        assert ui.run(old, 'point=news', 'mouse', 'frame')[0] == 'arrow'
+        old = ui.state(text, new=new, heading='')
+        assert ui.run(state(), 'point=link-1', 'mouse', old, 'mouse', 'press=news') == ['hand', 'arrow'], new
     # A message above the news moves them.
     long = '1 0\nGame language\n' + 'The address could not be reached. ' * 8 + '\nCancel'
     assert ui.run(state(picker=long), *press('link-1'), *press('link-end-1')) == answers[:1] * 2

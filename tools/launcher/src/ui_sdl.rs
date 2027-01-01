@@ -303,8 +303,8 @@ impl Controls {
 
     fn can_choose_language(&self) -> bool {
         let v = &self.view;
-        // A language can come with the patch that the question is about.
-        let asked = self.together && v.phase.offer().is_some();
+        // Nobody has to answer a question before choosing a language.
+        let asked = self.together && v.question().is_some();
         (asked || (v.ready && !v.phase.has_offer())) && !v.busy() && !v.phase.fatal() && !self.app.preview
     }
 
@@ -1069,6 +1069,8 @@ mod tests {
         for (phase, patch) in [(Phase::OfferFrenchPack, Patch::Unknown), (Phase::Current, Patch::Installed("en"))] {
             let window = show(&mut ui, phase, patch, HdState::Checking);
             assert!(!window.contains("\nwith\t") && !window.contains(" + Русский"), "{window}");
+            let usable = window.contains("\nlanguage\tGame language\t…\t\t1\n");
+            assert!(usable || phase != Phase::OfferFrenchPack, "{window}");
         }
         // It is told beside the other pages, too, and nothing is said of a refusal there.
         for page in ["feedback", "news", "improvements"] {

@@ -812,7 +812,8 @@ fn french_offer_respects_system_edition_and_choice() -> Result<()> {
 
 #[test]
 fn french_prompt_outcomes() -> Result<()> {
-    for action in ["accept", "decline", "close", "failed"] {
+    let _labels = TEST_LABELS.lock().unwrap();
+    for action in ["accept", "decline", "close", "failed", "list"] {
         let (root, mut s) = fixture("en", false);
         s.engine = "2.6.1".into();
         let mut p = s.release("fr").unwrap().clone();
@@ -837,8 +838,20 @@ fn french_prompt_outcomes() -> Result<()> {
             assert!(view.phase.has_offer());
             assert_eq!(view.pack.language, "fr");
             assert!(view.notes("fr").contains("256 Mo"));
+            assert!(!view.pack.picker_name.is_empty());
             if action == "close" {
                 ui.stop();
+            } else if action == "list" {
+                // To keep the language is a choice as well.
+                for command in ["game-language", "pick:local:off"] {
+                    assert_eq!(ui.phase(), Phase::OfferFrenchPack);
+                    ui.game_language_command(command);
+                    while ui.snapshot().pack.working {
+                        assert!(start.elapsed() < Duration::from_secs(10), "{command}");
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                assert!(!ui.snapshot().pack.picker_open);
             } else {
                 ui.respond(action != "decline");
             }
@@ -846,6 +859,7 @@ fn french_prompt_outcomes() -> Result<()> {
         app.prompt_french_pack(&mut s);
         responder.join().unwrap();
         assert_eq!(app.phase().preparation_failed(), action == "failed");
+        assert!(action != "list" || (app.phase() == Phase::Current && s.choice() == "off"));
         assert_eq!(s.offer_french("fr"), matches!(action, "close" | "failed"));
         assert_eq!(s.language(), if action == "accept" { "fr" } else { "en" });
         assert_eq!(s.dir.join("fr").exists(), action == "accept");

@@ -74,7 +74,7 @@ pub fn offer_name(offer: Offer) -> &'static str {
 }
 
 impl View {
-    /// The question that holds the start, by its name in the answers of the window.
+    /// The question that waits for an answer, by its name in the answers of the window.
     pub fn question(&self) -> Option<&'static str> {
         match self.phase {
             Phase::OfferFrenchPack => Some("french"),
