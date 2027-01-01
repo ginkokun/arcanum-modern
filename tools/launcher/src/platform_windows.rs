@@ -41,6 +41,12 @@ fn primary_language(id: u16) -> &'static str {
     match id & 0x3ff {
         0x0a => "es",
         0x0c => "fr",
+        0x07 => "de",
+        0x10 => "it",
+        0x11 => "ja",
+        0x15 => "pl",
+        0x19 => "ru",
+        0x22 => "uk",
         _ => "en",
     }
 }
@@ -241,6 +247,9 @@ mod tests {
     fn french_display_language_is_independent_of_region() {
         for id in [0x040c, 0x080c, 0x0c0c, 0x100c, 0x140c, 0x180c] {
             assert_eq!(primary_language(id), "fr");
+        }
+        for (id, want) in [(0x0419, "ru"), (0x0422, "uk"), (0x0410, "it"), (0x0c07, "de"), (0x0415, "pl"), (0x0411, "ja"), (0x0405, "en")] {
+            assert_eq!(primary_language(id), want);
         }
         assert_eq!(primary_language(0x1009), "en");
         assert_eq!(primary_language(0x080a), "es");

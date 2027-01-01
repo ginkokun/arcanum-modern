@@ -153,6 +153,8 @@ enum PackUpdate {
     Downloading(String),
     Installing(String),
     Failed(String),
+    /// It was to come with the patch, which is there.
+    NotInstalled(String),
 }
 
 impl Phase {
@@ -198,6 +200,8 @@ struct View {
     stage: String,
     /// What is known about the patch beside its phases.
     patch: Patch,
+    /// The language that comes with it.
+    patch_language: Option<packs::PatchLanguage>,
     /// Play has answered the questions: no other one comes before the game.
     leaving: bool,
     hd: Option<hd_offer::HdOffer>,
@@ -217,6 +221,8 @@ struct App {
     language: String,
     /// The display in pixels, once the window has told it.
     screen: std::sync::OnceLock<(u32, u32)>,
+    /// The language of the system.
+    system: std::sync::OnceLock<String>,
     state: Mutex<View>,
     cancel_update: AtomicBool,
     language_selection: std::sync::atomic::AtomicU8,
@@ -273,6 +279,7 @@ impl App {
             preview,
             language,
             screen: Default::default(),
+            system: Default::default(),
             state: Mutex::new(v),
             cancel_update: AtomicBool::new(false),
             language_selection: 0.into(),
@@ -336,13 +343,14 @@ impl App {
         self.finish_preparation();
     }
 
-    /// The languages depend on the patch, so they come after it.
-    fn prepare_rest(&self, patch: Result<()>) {
-        if let Err(e) = patch {
+    /// The languages depend on the patch, so they come after it. `patch`: it was installed now.
+    fn prepare_rest(&self, patch: Result<bool>) {
+        let installed = patch.unwrap_or_else(|e| {
             self.record(e);
             self.set_phase(Phase::PreparationFailed);
-        }
-        if !self.stopped() {
+            false
+        });
+        if !self.stopped() && !(installed && self.install_patch_language()) {
             self.prepare_packs();
         }
     }

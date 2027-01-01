@@ -47,6 +47,24 @@ The notes remain available offline after loading once. Use the link above the no
   the drive is not safe for HD files, or their list could not be loaded. In the last case,
   open the tab again to retry.
 
+## A language with the patch
+
+The language packs need UAP 2.0.2 with Hotfixes 1.2.0. Before the patch is installed, its card
+offers the language of the system together with it, and says so below **Play** in that language:
+
+- **Install + Русский** installs the patch, then the language. **Patch only** installs the
+  patch and is remembered as `declined-ru` in `modern-ui/language-packs`, where
+  `declined-fr` already keeps the answer to the question about French. **Play** refuses the
+  card as before, and says nothing about the language.
+- It is offered only for the English edition, if the pack will fit this version of Renaissance
+  once the patch is there, and if the player has not chosen a game language, English included.
+  With an `Arcanum5.dat` in the game folder no language is offered.
+- In the list, such a language is marked **Needs UAP 2.0.2** or **Needs Hotfixes 1.2.0**.
+  Choosing it opens the card with that language. If no patch can be installed, the reason is
+  shown instead.
+- If the patch fails, the language is not tried. If the language fails or is cancelled, the
+  patch stays, and the language can be chosen again in the list.
+
 A launcher and a window of different versions, as in the middle of an update, ask one
 question at a time.
 

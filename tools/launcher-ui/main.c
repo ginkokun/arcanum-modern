@@ -54,6 +54,7 @@ static struct {
     const char *news, *news_styles, *movies;
     const char* questions;           // How many are open. A launcher that says it takes answers by name.
     const char* answers[CARD_COUNT]; // The name of each card that can be installed.
+    const char *with, *only;         // The patch with a language: the answer, and the key for the patch alone.
     bool slow, warning, movies_warning, movies_tight, can_choose, improvements_open;
     Card cards[CARD_COUNT];
     struct { const char *command, *title, *size; bool chosen; } movie[MOVIE_LIMIT];
@@ -199,6 +200,9 @@ static void read_extra(char* data)
         else if (!strcmp(name, "answer") && count == 3) {
             int place = !strcmp(field[1], "hd") ? HD_CARD : !strcmp(field[1], "patch") ? PATCH_CARD : CARD_COUNT;
             if (place < CARD_COUNT) extra.answers[place] = field[2];
+        } else if (!strcmp(name, "with") && count == 4 && !strcmp(field[1], "patch")) {
+            extra.with = field[2];
+            extra.only = field[3];
         } else if (!strcmp(name, "movies") && count == 4) {
             extra.movies_warning = *field[1] == '1';
             extra.movies = field[2];
@@ -229,7 +233,7 @@ enum Item {
     PACK, PACK_END = PACK + 5,
     MOVIE = PACK_END, MOVIE_END = MOVIE + MOVIE_LIMIT,
     INSTALL = MOVIE_END, INSTALL_END = INSTALL + CARD_COUNT,
-    AUTO_START = INSTALL_END, SIGN, SIGN_END = SIGN + 3, ITEM_COUNT = SIGN_END
+    PATCH_ONLY = INSTALL_END, AUTO_START, SIGN, SIGN_END = SIGN + 3, ITEM_COUNT = SIGN_END
 };
 enum { SHOWN = 1, ENABLED = 2 };
 static struct { SDL_FRect r; int is; } items[ITEM_COUNT];
@@ -368,6 +372,13 @@ static bool fit_cards(float share, bool warned)
 }
 
 /* Everything follows from the size of the window and from what the launcher says. */
+/* The name of a language makes the words of this key longer. */
+static float install_size(const char* label)
+{
+    size_t letters = SDL_utf8strlen(label);
+    return letters > 20 ? 14.5f : letters > 16 ? 15.5f : 17;
+}
+
 static void arrange(void)
 {
     SDL_zero(items);
@@ -424,8 +435,9 @@ static void arrange(void)
         const Card* card = &extra.cards[i];
         SDL_FRect r = at.cards[i];
         if (card->button && *card->button) {
-            float button_w = text_width(HEADING, 17, card->button) > 182 ? 220.f : 210.f;
+            float size = install_size(card->button), button_w = text_width(HEADING, size, card->button) > 182 || size < 15 ? 220.f : 210.f;
             put_item(INSTALL + i, (SDL_FRect){r.x + r.w - 12 - button_w, r.y + r.h - 45, button_w, 42}, true);
+            if (i == PATCH_CARD && extra.with) put_item(PATCH_ONLY, (SDL_FRect){r.x + 12, r.y + r.h - 45, 122, 42}, true);
         }
         for (int n = 0; i == HD_CARD && n < extra.movie_count; ++n) {
             float each = (r.w - 24) / extra.movie_count;
@@ -460,7 +472,7 @@ static void arrange(void)
 
     if (focus_item != NOTHING && !items[focus_item].is) {
         // A letter typed for a field that is gone must not press anything, nor a second press of Install.
-        bool nothing = focus_item == MESSAGE || focus_item == EMAIL || (focus_item >= MOVIE && focus_item < INSTALL_END);
+        bool nothing = focus_item == MESSAGE || focus_item == EMAIL || (focus_item >= MOVIE && focus_item <= PATCH_ONLY);
         focus_item = nothing ? NOTHING : PLAY;
         ring_shown = false;
     }
@@ -627,7 +639,8 @@ static void picker_choose(int index)
     if (!read_row(index, &row)) return;
     if (strcmp(row.command, "language") == 0 || SDL_strncmp(row.command, "pick:local:", 11) == 0
         || SDL_strncmp(row.command, "pick:download:", 14) == 0
-        || SDL_strncmp(row.command, "pick:info:", 10) == 0) action(row.command);
+        || SDL_strncmp(row.command, "pick:info:", 10) == 0
+        || SDL_strncmp(row.command, "pick:patch:", 11) == 0) action(row.command);
 }
 
 static SDL_FRect picker_state_area(SDL_FRect row)
@@ -659,7 +672,7 @@ static void draw_picker(void)
         if (!read_row(index, &row)) continue;
         SDL_FRect r = picker_row(i), inner = {r.x + 1.5f, r.y, r.w - 3, r.h};
         bool manage = !*row.state, can_load = !SDL_strncmp(row.command, "pick:download:", 14);
-        bool away = !SDL_strncmp(row.command, "pick:info:", 10), old_mark = !SDL_strncmp(row.name, "* ", 2);
+        bool away = !SDL_strncmp(row.command, "pick:info:", 10) || !SDL_strncmp(row.command, "pick:patch:", 11), old_mark = !SDL_strncmp(row.name, "* ", 2);
         bool chosen = extra.data ? extra.selected && *extra.selected && !strcmp(row.command, extra.selected) : old_mark;
         bool pointed = index == picker_index || inside(r, mouse_x, mouse_y);
         if (manage) fill((SDL_FRect){r.x + 8, r.y, r.w - 16, 1}, color(0x5d4122));
@@ -825,9 +838,11 @@ static void draw_card(int i)
     draw_rod(&card_text[i], flow_wells[1 + i]);
     float room = r.w - 24;
     if (items[INSTALL + i].is) {
-        draw_plaque(items[INSTALL + i].r, PLAQUE, 17, card->button, color(pointed_at(INSTALL + i) ? RED : KEY_INK));
+        draw_plaque(items[INSTALL + i].r, PLAQUE, install_size(card->button), card->button, color(pointed_at(INSTALL + i) ? RED : KEY_INK));
         room -= items[INSTALL + i].r.w + 4;
     }
+    if (i == PATCH_CARD && items[PATCH_ONLY].is)
+        draw_plaque(items[PATCH_ONLY].r, PLAQUE, 14.5f, extra.only, color(pointed_at(PATCH_ONLY) ? RED : GOLD));
     SDL_FRect last = {r.x + 12, r.y + r.h - 45, room, 42};
     if (done) {
         text_in(last, BOOK, TEXT, card->note, color(DONE), RIGHT);
@@ -957,10 +972,12 @@ static void press_play(void)
     action(answer);
 }
 
-static void press_install(int card)
+/* `alone`: the small key of the patch card. */
+static void press_install(int card, bool alone)
 {
-    char answer[32] = "install";
-    if (extra.questions && extra.answers[card]) snprintf(answer, sizeof(answer), "install:%s", extra.answers[card]);
+    char answer[64] = "install";
+    const char* name = card == PATCH_CARD && extra.with && !alone ? extra.with : extra.answers[card];
+    if (extra.questions && name) snprintf(answer, sizeof(answer), "install:%s", name);
     action(answer);
 }
 
@@ -1063,7 +1080,8 @@ static void press(int item, const char* path, SDL_Window* window)
     default:
         if (item >= PACK && item < PACK_END) action(pack_actions[item - PACK]);
         else if (item >= MOVIE && item < MOVIE_END) action(extra.movie[item - MOVIE].command);
-        else if (item >= INSTALL && item < INSTALL_END) press_install(item - INSTALL);
+        else if (item >= INSTALL && item < INSTALL_END) press_install(item - INSTALL, false);
+        else if (item == PATCH_ONLY) press_install(PATCH_CARD, true);
         else if (item >= SIGN) action(sign_actions[item - SIGN]);
     }
 }

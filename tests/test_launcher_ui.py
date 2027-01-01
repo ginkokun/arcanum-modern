@@ -404,6 +404,26 @@ def test_answers_name_their_card(ui):
     assert len(set(frames)) == 3
 
 
+def test_a_language_comes_with_the_patch(ui):
+    card = ASKED[-1].replace('\tNeeds 2 GB\tInstall', '\t\tInstall + Русский')
+    state = ui.state(new=ASKED[:-1] + (card, 'with\tpatch\tuap+ru\tPatch only') + named('hd', 'uap'), offer=21)
+    assert ui.run(state, 'click=install-patch', 'click=patch-only', 'click=install-hd', 'wait=1100', 'click=play')[1:] == [
+        'install:uap+ru', 'install:uap', 'install:hd', 'play:hd,uap'], 'Play refuses the patch, not the language'
+    seen = targets(ui.run(state, 'targets'))
+    assert seen['patch-only'][:2] == (122, 42) and seen['install-patch'][0] >= 210
+    # The keys are reached one after the other, and a card that answers does not press anything else.
+    busy = ui.state(new=ASKED[:-1] + (card.replace('\task\t', '\tbusy\t').replace('Install + Русский', ''),) + named('hd'))
+    lines = ui.run(state, 'click=install-patch', 'key=tab', 'focus', 'key=return', busy, 'focus', 'key=return', 'focus')
+    assert lines == ['window:1', 'install:uap+ru', 'patch-only', 'install:uap', 'focus nothing', 'focus nothing'], lines
+    # Without the card that asks there is no second key, whatever the file says.
+    later = ui.state(new=ASKED[:-1] + (ASKED[-1].replace('\task\t', '\tdone\t').replace('\tInstall', '\t'), 'with\tpatch\tuap+ru\tPatch only') + named('hd'))
+    assert 'patch-only' not in targets(ui.run(later, 'targets'))
+    # A language in the list that needs the patch is chosen like every other one.
+    rows = ui.state('pick:local:off\tEnglish\tSelected\npick:patch:ru\tРусский\tNeeds UAP 2.0.2', tab=3, heading='')
+    lines = ui.run(ui.state(), 'click=language', rows, 'click=row-2')
+    assert lines == ['game-language', 'pick:patch:ru'], lines
+
+
 def test_cards_without_a_button(ui):
     title = 'UAP 2.0.2, Hotfixes 1.2.0\t485 MB\tUnofficial patch.'
     cards = {kind: f'card\tpatch\t{kind}\t{title}\t{note}\t' for kind, note in (
@@ -489,7 +509,10 @@ def card_texts():
         return (name, *french_and_spanish(name))
     names = ('In HD: %s.', 'movies', 'portraits', 'story slides', 'The places you walk through keep their original graphics.',
              'Later: here or in Options > Graphics.')
-    for (title, *parts, places, later), *patches in zip(zip(*map(both, names)), both(uap), both(hotfix)):
+    needs = [f' {first} {second}.' for first, second in zip(both('Needs 2 GB'), both('and room for saves'))]
+    for (title, *parts, places, later), *patches, need in zip(zip(*map(both, names)), both(uap), both(hotfix), needs):
+        # With a language, the second key stands in the place of the note.
+        yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(patches[0] + need)
         for text, note in zip(patches, (sizes[1], '')):
             yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(text, note)
     for later in window_words()[names[-1]]:
@@ -514,6 +537,11 @@ def test_words_keep_their_size(ui):
         room[name] = 320
         texts = [part for part in texts if part[0] != name] + [
             (name, line) for text in (name, *words[name], *french_and_spanish(name)) for line in re.split(r'(?<=\.) |(?<=。)', text)]
+    # What a language says of itself before its pack is there.
+    source = (ROOT/'tools/launcher/src/text.rs').read_text(encoding='utf-8').split('fn in_own_words', 1)[1].split('return None', 1)[0]
+    own = re.findall(r'=> "([^"]*%p[^"]*)"', source)
+    assert len(own) == 8
+    texts += [('', text.replace('%p', 'UAP Hotfixes').replace('%s', '> 485')) for text in own]
     assert len(texts) >= 8 * len(words) > 100, len(texts)
     examples = {'%s free': '100,5 GB', 'Movie size, %s suits this screen:': '1080'}
     widths = ui.run(ui.state(), *(f'width={text.replace("%s", examples.get(name, "Українська 1.10.10"))}' for name, text in texts))

@@ -5,7 +5,7 @@ static const char* const item_names[ITEM_COUNT] = {
     "message", "email", "send", "privacy", "star",
     "previous", "next", "apply", "remove", "refresh",
     "movie-1", "movie-2", "movie-3", "movie-4", "movie-5", "movie-6",
-    "install-hd", "install-patch", "auto", "website", "discord", "github",
+    "install-hd", "install-patch", "patch-only", "auto", "website", "discord", "github",
 };
 
 static bool place_of(const char* name, SDL_FRect* r)
