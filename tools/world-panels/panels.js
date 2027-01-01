@@ -148,12 +148,71 @@ const glow = (x, y, w, h) => { const wood = walnut({ gain: 2, x: x * 3, y: y * 2
   wood(M, ux, uy, cav); const g = (M.d[0] + M.d[1] + M.d[2]) * 5.4, v = (uy - y) / h, k = (.42 + .66 * g) * mix(1.2, .55, v) * (1 - .6 * ss(.5, 1.02, Math.abs((ux - x) / w * 2 - 1)));
   M.d = [.082 * k, .011 * k * mix(1.4, .7, v), .005 * k]; M.r = .75; M.s *= .6; M.emit = .014 * k; M.e = [1, .13, .02];
 }; };
-const partyPlate = on => [112.8, 153, { top: 72, bottom: 12, left: 12, right: 12 }, T => {
+const partyPlate = on => [112.8, 153, { top: 67.2, bottom: 12, left: 12, right: 12 }, T => {
   const q = p(0, 0, 112.8, 153), i = p(4.6, 4.6, 103.6, 143.8);
   T.part({ box: pad(...q), draw: rr(...q, 4), z: 0, prof: P.round(5, 3), m: walnut({ gain: .8, x: 10, y: 20 }) });
   T.window(...i, { t: 4.6 * U, r: 2.4, h: 3.4, deep: 2.6, m: brass({ x: on * 90, y: 5, age: .6 }), fill: on ? glow(...i) : walnut({ gain: .70, x: 340, y: 700 }) });
   T.window(...p(30.9, 8.7, 51, 51), { t: 2.2 * U, r: 1.2, h: 1.8, deep: 2.2, m: brass({ x: 60 + on * 30, y: 9, age: .65 }) });
 }];
+
+/* ---- the order of a fight: a board with pointed ends of steel, and one seat for every fighter ---- */
+const ORDER = [1116, 79.2], SEAT = 63.6, SEATS = [88.8, 180];
+function orderBoard(T) {
+  const [W, H] = ORDER, m = H / 2; hands(T.w, T.h, [[68, 54, 50, 20, 1], [598, 68, 500, 20, .6]].map(([a, b, c, d, e]) => [...p(a, b), c * U, d * U, e]));
+  const points = i => [p(i, m), p(40, i * .6), p(W - 40, i * .6), p(W - i, m), p(W - 40, H - i * .6), p(40, H - i * .6)], B = [0, 0, T.w, T.h];
+  T.part({ box: B, draw: area(points(0)), z: 0, prof: P.round(9, 4), m: walnut({ gain: 1, x: 900, y: 400 }) });
+  for (const y of [1.3, H - 4.5]) { const q = p(100, y, W - 139, 3.2); T.part({ box: pad(...q), draw: g => g.fillRect(...q), z: 7, prof: P.rail(2.6, 1.3), m: brass({ x: 3, y: y + 12 }) }); }
+  const arc = (x, f) => [...Array(25)].map((_, i) => p(x + f * 7 * Math.sin(i / 24 * Math.PI), 4 + (H - 8) * i / 24)), end = (x, s, f, o) => T.part({ box: B, draw: area([p(s > 0 ? 1 : W - 1, m), p(s > 0 ? 40.6 : W - 40.6, .8), p(x, .8), ...arc(x, f), p(x, H - .8), p(s > 0 ? 40.6 : W - 40.6, H - .8)]), z: 9, prof: P.round(4.6, 2.6), m: steel({ rust: .30, age: .72, ...o }) });
+  end(135, 1, -1, { x: 40, y: 11 }); end(W - 39, -1, 1, { x: 140, y: 51 });
+  T.window(...p(37.5, 9.5, 87, 23), { t: 3.2 * U, r: 1.8, h: 2.4, deep: 3.4, m: brass({ x: 5, y: 44 }), fill: bed() });
+  for (const [x, y] of [[10.5, 39.6], [W - 10.5, 39.6], [W - 30, 14], [W - 30, 65.2]]) T.rivet(...p(x, y), 4 * U, brass({ x: x * 3, y: y * 5, age: .5 }));
+}
+/* one seat: the face, the name beside it and the groove of the gauge. The one whose turn it is glows */
+const seat = (wide, on) => [SEATS[wide], SEAT, {}, T => {
+  const w = SEATS[wide], n = wide * 2 + on, i = p(4, 4, w - 8, SEAT - 8), g = wide ? [52, 45.5, 122, 8] : [45.6, 44, 38.4, 7], q = p(...g);
+  T.part({ box: pad(...p(0, 0, w, SEAT)), draw: rr(...p(0, 0, w, SEAT), 4), z: 0, prof: P.round(5, 3), m: walnut({ gain: .8, x: n * 190, y: n * 72 }) });
+  T.window(...i, { t: 4 * U, r: 2.4, h: 3.4, deep: 2.6, m: brass({ x: n * 290 + 7, y: n * 70, age: .6 }), fill: on ? glow(...i) : walnut({ gain: .70, x: n * 290 + 40, y: n * 360 + 300 }) });
+  T.window(...p(...EYES[wide]), { t: 1.6 * U, r: 1.2, h: 1.6, deep: 2.2, m: brass({ x: n * 190, y: 7, age: .65 }), fill: bed() });
+  T.part({ box: pad(...q), draw: rr(...q, q[3] / 2), z: { cut: 1.8 }, prof: P.flat(0), m: lacquer([.006, .005, .004], { r: .6, s: .3 }) });
+}];
+const EYES = [[6.6, 7.4, 34.8, 48.8], [7.4, 7.4, 36, 48.8]];
+/* light around a seat: gold for those who may act now, two red lines for the target */
+function seatLight(wide, aim) {
+  const e = 6, w = SEATS[wide], c = canvas((w + 2 * e) * FINE, (SEAT + 2 * e) * FINE), g = c.getContext('2d'); g.scale(FINE, FINE); g.translate(e, e);
+  const line = (d, l, r) => { g.lineWidth = l; g.beginPath(); g.roundRect(d, d, w - 2 * d, SEAT - 2 * d, r); g.stroke(); };
+  if (aim) { g.strokeStyle = '#e8412c'; line(1.6, 2, 4); line(5.4, 1.4, 4); } else { g.shadowColor = 'rgba(255,186,84,.75)'; g.shadowBlur = 12 * FINE; g.strokeStyle = '#f0c069'; line(2, 1.8, 4); }
+  return c;
+}
+
+/* ---- what a fight lays on the dark screen: the face, the points of action, four keys in one rail. Units of the screen ---- */
+const un = (...l) => l.map(v => v * 1.2);
+const RAIL = [443, 31.5], KEY_SIZE = [330, 23.4], POINTS = [386, 14.5];
+/* the keys are as long as their words: five lengths, so that none is drawn out or pressed by more than a quarter */
+const SLATS = [50, 76, 112, 165, 240];
+const railLong = [...un(...RAIL), { left: 9, right: 9 }, T => {
+  const q = p(...un(0, 0, ...RAIL)), w = p(...un(3, 2.9, RAIL[0] - 6, 25.7)); T.part({ box: pad(...q), draw: rr(...q, 4), z: 'on', prof: P.round(3.4, 2.4), m: brass({ x: 31, y: 7, age: .55 }) });
+  T.part({ box: pad(...w), draw: rr(...w, 2.4), z: { cut: 3.4 }, prof: P.flat(0), m: bed() });
+}, { on: 0, edge: 3 }];
+const post = [...un(3, 26.5), {}, T => { const q = p(...un(0, 0, 3, 26.5)); T.part({ box: pad(...q), draw: g => g.fillRect(...q), z: 'on', prof: P.round(3.4, 1.5), m: brass({ x: 44, y: 9, age: .55 }) }); }, { on: -1.6, edge: 2 }];
+const slat = (i, on) => [...un(SLATS[i], KEY_SIZE[1]), { left: 9, right: 9 }, T => { const q = p(...un(0, 0, SLATS[i], KEY_SIZE[1])); T.part({ box: pad(...q), draw: rr(...q, 2), z: 'on', prof: P.round(2.8, 2.4), m: on ? glow(...q) : walnut({ gain: .66, x: 90 + i * 260, y: 70 + i * 90 }) }); }, { on: -3.4, edge: 2 }];
+/* the key that waits to be pressed: a thread of light along its rim. It is the same all along, so it may have any length */
+function keyLight() {
+  const c = canvas(KEY_SIZE[0] * 2, KEY_SIZE[1] * 2), g = c.getContext('2d'); g.scale(2, 2); g.shadowColor = 'rgba(255,186,84,.75)'; g.shadowBlur = 8; g.strokeStyle = '#e9b95f'; g.lineWidth = 1.6; g.beginPath(); g.roundRect(1.6, 1.6, KEY_SIZE[0] - 3.2, KEY_SIZE[1] - 3.2, 1.8); g.stroke(); return c;
+}
+const cells = ([top, mid, low]) => () => { const c = canvas(762, 16.4), g = c.getContext('2d'); g.fillStyle = shades(g, [0, 0, 0, c.height], [[0, top], [.4, mid], [1, low]]); g.fillRect(0, 0, c.width, c.height); return c; };
+/* glass of a gauge in a groove of the order: bright to its very end, or a little of it could not be seen */
+const tubeGlass = ([top, mid, low]) => () => { const c = canvas(200, 10), g = c.getContext('2d'); g.beginPath(); g.roundRect(0, 0, 200, 10, 4); g.clip(); g.fillStyle = shades(g, [0, 0, 0, 10], [[0, top], [.4, mid], [1, low]]); g.fillRect(0, 0, 200, 10); g.fillStyle = 'rgba(255,236,205,.20)'; g.fillRect(0, 1.6, 200, 1.8); return c; };
+/* the thread of a slip in the colour of what it says: drawn white, the engine gives the colour */
+function thread_() { const c = canvas(64, 64), g = c.getContext('2d'); g.scale(FINE, FINE); g.strokeStyle = '#fff'; g.lineWidth = 1.7; g.beginPath(); g.roundRect(2.6, 2.6, 64 / FINE - 5.2, 64 / FINE - 5.2, 3.4); g.stroke(); return c; }
+
+/* ---- the log of a fight: a board like those of the windows, felt under four entries ---- */
+const LOG = [1176, 381.6];
+function logBoard(T) {
+  const [w, h] = LOG; hands(T.w, T.h, [[604, 376, 330, 12, .6], [1104, 34, 70, 24, .6]].map(([a, b, c, d, e]) => [...p(a, b), c * U, d * U, e]));
+  T.casing(...p(0, 0, w, h), { seed: 96, gain: .86, corner: 26, edge: 9, cut: 9 });
+  T.window(...p(20, 56, w - 40, 307), { t: 4, r: 2.5, h: 2.8, deep: 5, m: oldBrass({ y: 9, age: .55 }), fill: felt(undefined, { x: 33 }) });
+  for (let i = 1; i < 4; i++) T.part({ box: pad(...p(38, 55 + i * 76.75, w - 76, 3)), draw: rr(...p(38, 56 + i * 76.75, w - 76, 1.2), .3), z: { cut: 0 }, follow: true, prof: () => -1, m: oldBrass({ age: 1.2, y: i }) });
+}
 
 /* name: width and height of the drawing, what keeps its shape, how it is made. `on` is the height of the ground it lies on */
 const PANELS = {
@@ -172,6 +231,7 @@ const PANELS = {
   face_cover: roundFace(34.4, (T, art, x, y) => { face(T, x, y, 34.4, steel({ x: 3, y: 9, age: .8, rust: .3 }), .1, WIDE); for (let i = 0; i < 4; i++) T.screw(x + Math.cos(i * Math.PI / 2 + .6) * 22, y + Math.sin(i * Math.PI / 2 + .6) * 22, 2.6, oldBrass(), i * 1.3 + .4); }, WIDE),
   /* a window in the brass of the purse, for the ammunition, and the frame of the two keys of a fight */
   purse: [156, 45, { left: 12, top: 12, right: 12, bottom: 12 }, T => T.window(5, 5, 156 * U - 10, 45 * U - 10, { t: 5, r: 2.5, h: 3.4, deep: 5 }), { on: 0 }],
+  purse_tall: [156, 58, { left: 12, top: 12, right: 12, bottom: 12 }, T => T.window(5, 5, 156 * U - 10, 58 * U - 10, { t: 5, r: 2.5, h: 3.4, deep: 5 }), { on: 0 }],
   frame_keys: [117, 63, {}, T => {
     T.window(...p(4.5, 4.5, 108, 54), { t: 4 * U, r: 2, h: 3.2, deep: 4.6, fill: bed(), m: brass({ x: 50, y: 9 }) }); const q = p(57, 3.5, 3, 56);
     T.part({ box: pad(...q), draw: g => g.fillRect(...q), z: 'on', prof: P.round(7, 1.3), m: brass({ x: 70 }) });
@@ -186,11 +246,21 @@ const PANELS = {
   sign_right: [24, 24, {}, T => mark(T, 24, 24, g => { trace(g, [p(19.5, 12), p(4.5, 2), p(4.5, 22)], true); g.fill(); }), { edge: 3 }],
   sign_together: [18, 18, {}, T => mark(T, 18, 18, g => { stick(g, 2.5, 5.8, 15.5, 5.8, 3); stick(g, 2.5, 12.2, 15.5, 12.2, 3); }), { edge: 3 }],
   sign_apart: [18, 18, {}, T => mark(T, 18, 18, g => stick(g, 4.4, 15.6, 13.6, 2.4, 3.2)), { edge: 3 }],
+  sign_cross: [18, 18, {}, T => mark(T, 18, 18, g => { stick(g, 3.6, 3.6, 14.4, 14.4, 3); stick(g, 14.4, 3.6, 3.6, 14.4, 3); }), { edge: 3 }],
+  order: [...ORDER, {}, orderBoard, { edge: 18, seed: 233 }], seat: seat(0, 0), seat_on: seat(0, 1), seat_wide: seat(1, 0), seat_wide_on: seat(1, 1),
+  eye: [...un(45, 54.4), {}, T => T.window(...p(...un(2.2, 2.2, 40.6, 50)), { t: 2.2 * 1.2 * U, r: 1.4, h: 2, deep: 2.2, m: brass({ x: 9, age: .6 }), fill: bed() }), { on: 0, edge: 3 }],
+  points: [...un(...POINTS), {}, T => {
+    const q = p(...un(0, 0, ...POINTS)), w = p(...un(2.5, 2.2, POINTS[0] - 5, 10.1)); T.part({ box: pad(...q), draw: rr(...q, 3), z: 'on', prof: P.round(2.4, 1.8), m: oldBrass({ x: 8, age: .7 }) });
+    T.part({ box: pad(...w), draw: rr(...w, 1.5), z: { cut: 2.4 }, prof: P.flat(0), m: bed() });
+  }, { on: 0, edge: 3 }],
+  rail: railLong, post, ...Object.fromEntries([0, 1].flatMap(on => SLATS.map((_, i) => [(on ? 'slat_on_' : 'slat_') + i, slat(i, on)]))),
+  spell_window: [...un(41, 46), {}, T => T.window(...p(3.6, 3.6, 42, 48), { t: 3.4 * U, r: 2, h: 2.4, deep: 5, fill: walnut({ gain: .26, y: 7 }), m: brass({ x: 50, y: 77 }) }), { on: 0, edge: 3 }],
+  log: [...LOG, {}, logBoard, { edge: 18, seed: 96, fine: 1 }], // as fine as the boards of the windows
   sign_plus: [18, 18, {}, T => mark(T, 18, 18, g => { stick(g, 1.8, 9, 16.2, 9, 4.6); stick(g, 9, 1.8, 9, 16.2, 4.6); }, [1.25, .92, .42]), { edge: 3 }],
 };
 
 function stage(w, h, more, seed) {
-  const e = more.edge ?? 6; K = 2 * FINE / U; OX = OY = -e; HM = null; const T = new Kit((w + 2 * e) * U, (h + 2 * e) * U, K); wearMap(T.w, T.h, more.seed || seed);
+  const e = more.edge ?? 6; K = 2 * (more.fine || FINE) / U; OX = OY = -e; HM = null; const T = new Kit((w + 2 * e) * U, (h + 2 * e) * U, K); wearMap(T.w, T.h, more.seed || seed);
   T.part({ box: [0, 0, T.w, T.h], draw: rr(-2, -2, T.w + 4, T.h + 4, 0), z: more.on === undefined ? 0 : 9 + more.on, prof: P.flat(0), m: bare }); return T;
 }
 /* parts whose own places begin at 0, 0 though the picture has an edge */
@@ -204,9 +274,9 @@ function panel(name, art) {
     const e = 30, w = 1960, h = 411, s = 2 / HALF; K = 2 * s; HM = null; const T = new Kit((w + 2 * e) / s, (h + 2 * e) / s, K); wearMap(T.w, T.h, 3);
     T.part({ box: [0, 0, T.w, T.h], draw: rr(-2, -2, T.w + 4, T.h + 4, 0), z: 0, prof: P.flat(0), m: bare }); bottomPanel(moved(T, e / s, e / s)); return { name, picture: T.render(s), edge: e, w, h, ends: [0, 0, 0, 0] };
   }
-  const [w, h, ends, draw, more = {}] = PANELS[name], e = Math.round((more.edge ?? 6) * FINE), T = stage(w, h, more, 11 + name.length * 7 + name.charCodeAt(0));
-  if (name === 'purse') moved(T, 6 * U, 6 * U); draw(T, art);
-  return { name, picture: T.render(FINE / U), edge: e, w: Math.round(w * FINE), h: Math.round(h * FINE), ends: ['left', 'top', 'right', 'bottom'].map(k => Math.round((ends[k] || 0) * FINE)) };
+  const [w, h, ends, draw, more = {}] = PANELS[name], f = more.fine || FINE, e = Math.round((more.edge ?? 6) * f), T = stage(w, h, more, 11 + name.length * 7 + name.charCodeAt(0));
+  if (name.startsWith('purse')) moved(T, 6 * U, 6 * U); draw(T, art);
+  return { name, picture: T.render(f / U), edge: e, w: Math.round(w * f), h: Math.round(h * f), ends: ['left', 'top', 'right', 'bottom'].map(k => Math.round((ends[k] || 0) * f)) };
 }
 
 /* ---- glass, liquid and sand: painted, not modelled ---- */
@@ -290,10 +360,14 @@ function coins() {
   }
   return c;
 }
-const flat = (name, picture) => ({ name, picture, edge: 0, w: picture.width, h: picture.height, ends: [0, 0, 0, 0] });
+const KEEP = { tube_ally: [5, 0, 5, 0], tube_foe: [5, 0, 5, 0], key_light: [10, 0, 10, 0], thread_state: [16, 16, 16, 16] };
+const flat = (name, picture) => ({ name, picture, edge: 0, w: picture.width, h: picture.height, ends: KEEP[name] || [0, 0, 0, 0] });
 const PAINTED = {
   liquid_health: () => liquid(LIQUIDS.health), liquid_fatigue: () => liquid(LIQUIDS.fatigue), surface_health: () => surface(LIQUIDS.health), surface_fatigue: () => surface(LIQUIDS.fatigue), glass, thread, rings,
   bar_health: () => bar(['#3d0a08', '#8f1f16', '#d0463a']), bar_fatigue: () => bar(['#0c1a3d', '#274a94', '#5f87d8']), bar_poison: () => bar(['#12300d', '#346f27', '#6cb858']),
+  seat_can: () => seatLight(0, 0), seat_can_wide: () => seatLight(1, 0), seat_aim: () => seatLight(0, 1), seat_aim_wide: () => seatLight(1, 1),
+  key_light: keyLight, points_left: cells(['#5b8f4e', '#86bd70', '#3d6b33']), points_spent: cells(['#b8782c', '#e2a950', '#7d4c17']), points_none: cells(['#1d1811', '#39311f', '#2a2419']),
+  tube_ally: tubeGlass(['#3f7a3a', '#69b358', '#234a20']), tube_foe: tubeGlass(['#8c1f16', '#c23426', '#6d0f0c']), thread_state: thread_,
   coins, bubble, sky: skyDay, sky_pane: skyPane, ...Object.fromEntries(MOONS.map((_, n) => ['moon_' + n, () => moonShade(n)])),
 };
 

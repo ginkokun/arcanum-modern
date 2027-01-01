@@ -181,9 +181,9 @@ A hint is as high as its lines, whatever letters they have, with 14 units beside
 
 ## Panels over the world
 
-The top panel, the bottom panel and the plates of the party are of the same walnut, steel and brass as the game windows, and use their colors and letters. modern_world_panels.inc draws the parts; modern_top_bar.inc, modern_bottom_bar.inc and modern_party.inc put them together. In a fight the order of turns and the commands inside the bottom panel still have their former look. The tracked quest only tells something and lies on a slip. The look has no setting.
+The top panel, the bottom panel, the plates of the party and the order of a fight are of the same walnut, steel and brass as the game windows, and use their colors and letters. modern_world_panels.inc draws the parts, and modern_world_fight.inc those of a fight; modern_top_bar.inc, modern_bottom_bar.inc, modern_party.inc and modern_combat.inc put them together. The tracked quest, the maintained spells of a fight and the price of an order only tell something and lie on slips. The look has no setting.
 
-The rule of the game windows holds here too: every control keeps its order and answers where it did, no smaller and with no smaller letters. Five controls moved by up to 15 units or grew on purpose; tests/world_panels lists them. The panels cover no more of the world than the former ones.
+The rule of the game windows holds here too: every control keeps its order and answers where it did, no smaller and with no smaller letters. Some controls moved by up to 15 units or grew on purpose; tests/world_panels lists them. The panels cover no more of the world than the former ones.
 
 ### Parts
 
@@ -197,6 +197,23 @@ The rule of the game windows holds here too: every control keeps its order and a
 | Time of day | Twenty-four hours painted on plaster, with a gilded sun at noon and a silver moon at midnight. The middle of the window is now, and 3.65 hours lie on each side, as on the strip of the original game. The shade over the moon has the eight phases of the game's own month. |
 | Plate | A member of the party. Its red wood glows in the middle and dies away to the sides and below: whom the player commands. The portrait is as large as the keys beside it allow. The groove holds health above and fatigue below; poison turns health green. |
 | Small key | The arrows for pages, the plus for unspent points, and the sign for staying together or apart. |
+
+### In a fight
+
+| Part | Use |
+| --- | --- |
+| Order of turns | A board with pointed ends of steel. Each fighter has a seat with a high portrait, a name and a groove for health: green for the party, red for all others. Up to five fighters get seats of 150 units, wide enough for most names. With six or more the seats have 74 units, and ten of them stand side by side. |
+| Who and whom | Red wood for the fighter whose turn it is, gold around those who may act now, two red lines around the target. |
+| Points of action | One cell for each point behind one glass. Green stays, amber is what the order under the pointer would take, dark is spent. |
+| Keys | They lie on one rail of brass, as long as their words, with a post between two of them. Red marks what is switched on. The key that ends the turn waits in a thread of light. |
+| Log | Dark wool in a case with steel corners. The last entry is brighter than the others. After a fight the log lies 32 units higher, so that the key that opened it also closes it. |
+| Price of an order | A slip with a green or red thread: it can be paid or not. |
+
+The name of a fighter hangs below its seat. Where the maintained spells are in the way it hangs below them, and with a controller beside them. The price of an attack by portrait leaves room for it and does not move while the pointer goes along the seats.
+
+### Stretching
+
+No wood, paper or brass is drawn out by more than 1.5 times. A long part is cut to its length, or baked in several lengths; only what is light, glass or liquid may have any length. tests/world_panels measures every piece it sees.
 
 ### Edges
 
@@ -212,7 +229,7 @@ A lit sign breathes slowly between 86% and 100% of its brightness. The sand glas
 
 ### Missing pictures
 
-Without world-panels.png, or without the pictures of the game windows, the former panels are drawn. Without game-slip.png alone the hints and the tracked quest are the former ones, only that the hint of the clock is drawn over the quest. tests/world_panels compares both looks in seventeen situations, at several sizes of screen and letters and in three languages. It fails when a control or a figure is missing or smaller, when a control answers in another place than before and is not on the short list of those that moved on purpose, when a hint lacks a word, when its words leave the slip, when it stands apart from its control or touches the words of the quest, when two panels overlap, when something is not drawn where it is clicked, when anything moves under the pointer, and when the painted hour is not that of the clock.
+Without world-panels.png, or without the pictures of the game windows, the former panels are drawn. Without game-slip.png alone the hints and the tracked quest are the former ones, only that the hint of the clock is drawn over the quest. tests/world_panels compares both looks in twenty-four situations, at several sizes of screen and letters and in three languages. It fails when a control or a figure is missing or smaller, when a control answers in another place than before and is not on the short list of those that moved on purpose, when a hint lacks a word, when its words leave the slip, when it stands apart from its control or touches the words of the quest, when two panels overlap, when something is not drawn where it is clicked, when anything moves under the pointer, and when the painted hour is not that of the clock.
 
 ## Control states
 

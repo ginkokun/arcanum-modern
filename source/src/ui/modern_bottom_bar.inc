@@ -298,7 +298,7 @@ static void draw_bottom_bar_pieces(int64_t pc,bool available,bool combat,int amm
 
     /* With a weapon that needs ammunition: a second window in peace, one for both in a fight. */
     bool ammo=ammo_type>=0;
-    if(ammo)world_piece(PANEL_PURSE,combat?bottom_bar_rect(153,176,279,102):bottom_bar_rect(153,271,279,77));
+    if(ammo)world_piece(combat?PANEL_PURSE_TALL:PANEL_PURSE,combat?bottom_bar_rect(153,176,279,102):bottom_bar_rect(153,271,279,77));
     char value[32];snprintf(value,sizeof(value),"%d",item_gold_get(pc));
     world_piece(PANEL_COINS,bottom_bar_rect(165,combat && ammo?184:195,76.4f,44.6f));
     world_number(0,value,combat && ammo?bottom_bar_rect(245,187,175,49):bottom_bar_rect(245,195,175,51),GAME_GOLD);

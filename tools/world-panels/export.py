@@ -24,14 +24,18 @@ scene = windows.scene
 SCRIPTS = (HERE.parent / "game-windows/bench.js", HERE.parent / "game-windows/parts.js", HERE / "sky.js", HERE / "panels.js")
 
 SIGNS = ("gear", "book", "map", "globe", "bag")
-# What one page makes; the first two take longest. The order in the table is that of all lists.
+# What one page makes; the two panels and the log take longest. The order in the table is that of all lists.
 WORK = (("bottom",), ("top",),
         tuple("key_" + name for name in SIGNS) + tuple("lit_" + name for name in SIGNS)
         + ("face_blank", "face_fight", "face_skills", "face_spells", "face_schematics", "face_cover"),
         ("purse", "coins", "frame_keys", "plate", "plate_on", "gauges", "key", "key_on", "tiny", "tiny_on", "sign_left", "sign_right", "sign_together", "sign_apart", "sign_plus",
          "liquid_health", "liquid_fatigue", "surface_health", "surface_fatigue", "bubble", "glass", "thread", "rings", "bar_health", "bar_fatigue", "bar_poison")
         + tuple("sand_%d" % i for i in range(15)),
-        ("sky", "sky_pane") + tuple("moon_%d" % i for i in range(8)))
+        ("sky", "sky_pane") + tuple("moon_%d" % i for i in range(8)),
+        # The fight
+        ("order", "seat", "seat_on", "seat_wide", "seat_wide_on", "seat_can", "seat_can_wide", "seat_aim", "seat_aim_wide", "tube_ally", "tube_foe", "sign_cross",
+         "eye", "points", "points_left", "points_spent", "points_none", "rail", "post", "key_light", "spell_window", "thread_state", "purse_tall") + tuple("slat_%d" % i for i in range(5)) + tuple("slat_on_%d" % i for i in range(5)),
+        ("log",))
 
 
 def page(browser, call):

@@ -128,7 +128,8 @@ static void pad_draw_silhouette(int64_t o,TigRect r,float x,float y,SDL_Color c)
 static int64_t under=-1; /* -1: nothing a click would act on, 0: ground. */
 static bool modern_combat_preview(ModernCombatPreview* p){p->target=under;return under>=0;}
 static bool modern_combat_preview_at(ModernCombatPreview* p,int x,int y,int64_t t){(void)x;(void)y;p->target=t;return true;}
-""" + function(combat, "static SDL_FRect tactical_order_rect(int column)") + module + over_hud + function(pad, "static bool pad_combat_preview(ModernCombatPreview* preview)") + r"""
+static void* world_sheet;
+""" + function(combat, "static bool tactical_order_wide(void)") + function(combat, "static SDL_FRect tactical_order_rect(int column)") + module + over_hud + function(pad, "static bool pad_combat_preview(ModernCombatPreview* preview)") + r"""
 /* The buttons as drawn: every fighter on the page, whoever they are. */
 static int hit(float x,float y)
 {
@@ -191,7 +192,7 @@ static void reset(void)
 }
 /* A left click that must not become an order, only show who was clicked. */
 static void only_camera(int64_t o){int n=focused;tap();assert(!orders && focused==n+1 && looked==o);tactical_camera.moving=false;}
-int main(void)
+static void look(void)
 {
     /* Pointing shows the opponent and moves nothing. */
     reset();assert(!modern_portrait_target() && !ring() && preview()==-1);
@@ -309,6 +310,18 @@ int main(void)
     assert(!modern_portrait_target() && !ring());
     reset();place(WOLF);press(SDL_BUTTON_LEFT);gamepad.active=pad_cursor_mode=true;
     release(SDL_BUTTON_LEFT);assert(!orders && !focused);
+}
+int main(void)
+{
+    look();
+    /* With the painted bar up to five fighters have wider seats. */
+    world_sheet=&now;look();
+    reset();assert(tactical_order_rect(1).w==150 && tactical_order_rect(4).x+150<(canvas_w+930)/2);
+    tactical_count=6;order[1]=WOLF;order[2]=ALLY;order[5]=GUARD;frame();assert(tactical_order_rect(1).w==74);
+    /* One of six goes: the seats grow under a still pointer, and a click meant for another counts for nothing. */
+    over(3);now+=PORTRAIT_SETTLE;frame();assert(modern_portrait_target()==BANDIT);
+    tactical_count=5;frame();assert(modern_portrait_target()==WOLF);tap();assert(!orders && !focused);
+    now+=PORTRAIT_SETTLE;tap();assert(orders==1 && ordered==WOLF);
     puts("PASS: initiative bar targeting");
 }
 """
