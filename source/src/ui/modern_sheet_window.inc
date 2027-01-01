@@ -74,8 +74,9 @@ static SDL_FRect sheet_hint_anchor(void)
     const bool over = sheet_hint_side == HINT_OVER || sheet_hint_side == HINT_OVER_RIGHT;
     const float half = ceilf(button_text_bounds(0, button_overflow_hint).w) / 2 + (slip_sheet ? 14.2f : 12);
     float y = sheet_hint_side == HINT_UNDER ? r.y + r.h + 4 : over ? r.y - 4 - height : r.y + (r.h - height) / 2;
-    /* A long one has no room on the right of the tab, and goes over it: the tab begins 14 of 34 parts higher. */
-    if (sheet_hint_side == HINT_OVER_RIGHT && r.x + 2 * half > canvas_w - 8) y -= r.w * 14 / 34;
+    /* A long one has no room on the right of the tab, and goes over it: the tab begins 14 of 34 parts higher.
+     * There the controller's tips would cover it, so that it goes under the part. */
+    if (sheet_hint_side == HINT_OVER_RIGHT && r.x + 2 * half > canvas_w - 8) y = gamepad.active ? r.y + r.h + 4 : y - r.w * 14 / 34;
     /* A shortened word grows to the left: on its right stands its number. */
     const float x = sheet_hint_side == HINT_ON ? r.x + r.w - half : sheet_hint_side == HINT_OVER_RIGHT ? fmaxf(mouse_x, r.x + half) : mouse_x;
     return (SDL_FRect) { x, y + height + gap > canvas_h / 2 ? y + height + gap : y - gap, 1, 0 };
