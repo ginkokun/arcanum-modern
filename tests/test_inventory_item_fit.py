@@ -119,7 +119,8 @@ static char* item_error_str(int reason)
     return "Refused.";
 }
 static float text_line_height(void){return line;}
-static void fill(SDL_FRect r,SDL_Color c){(void)r;(void)c;}
+/* The ground under the thing on a card is brown. */
+static void fill(SDL_FRect r,SDL_Color c){if(r.w==77 && r.h==92)assert(c.r==22 && c.g==15 && c.b==9 && c.a==255);}
 static void outline(SDL_FRect r,SDL_Color c){(void)r;(void)c;}
 static void ellipse(float x,float y,float a,float b,SDL_Color c){(void)x;(void)y;(void)a;(void)b;(void)c;discs++;}
 static bool SDL_RenderGeometry(void* r,void* t,const SDL_Vertex* v,int n,const int* i,int m)
@@ -147,10 +148,11 @@ typedef struct {int count;} ModernRequirements;
 static ModernRequirements modern_written_requirements(int64_t a,int64_t b){(void)a;(void)b;return (ModernRequirements){0};}
 static void draw_requirements(const ModernRequirements* r,SDL_FRect b){(void)r;(void)b;}
 static void texture_frame(void* t,SDL_FRect a,SDL_FRect b,int c,int d,int e){(void)t;(void)a;(void)b;(void)c;(void)d;(void)e;}
-static void draw_art_id(tig_art_id_t a,SDL_FRect r,bool b){(void)a;(void)r;(void)b;}
-/* Inside the frame of the card, which is 77 by 92. */
-static void item_aura_framed(int64_t o,tig_art_id_t a,SDL_FRect r,int inset){(void)o;(void)a;assert(r.w==71 && r.h==86 && inset==1);}
-static void draw_art(int a,SDL_FRect r,bool b){(void)a;(void)r;(void)b;}
+/* On a card the light lies inside the frame, which is 77 by 92, and the thing on the light. */
+static int card_light;
+static void item_aura_framed(int64_t o,tig_art_id_t a,SDL_FRect r,int inset){(void)o;(void)a;assert(r.w==71 && r.h==86 && inset==1 && !card_light);card_light=1;}
+static void draw_art_id(tig_art_id_t a,SDL_FRect r,bool b){(void)a;(void)b;assert(card_light && r.w==69 && r.h==84);card_light=0;}
+static void draw_art(int a,SDL_FRect r,bool b){(void)a;(void)b;assert(r.w==34 && r.h==34);}
 static void button_label(int a,const char* s,SDL_FRect r,bool b,SDL_Color c){(void)a;(void)s;(void)r;(void)b;(void)c;}
 static SDL_FRect button_text_bounds(int a,const char* s){(void)a;return (SDL_FRect){0,0,strlen(s)*10,20};}
 static void inventory_delta(SDL_FRect r,int a,int b,bool c){(void)r;(void)a;(void)b;(void)c;}
@@ -259,7 +261,7 @@ int main(void)
     stats[HERO][STAT_STRENGTH]=15;ticks+=250;triangles=0;draw_item_fit(BOW,HERO,(SDL_FRect){0,0,40,120});assert(!triangles);reset();
 
     /* The reason comes first and every row can be reached, even in a short card. */
-    static ModernDetails d;d.count=9;d.icon=-1;strcpy(d.lines[0],"Bow");for(int i=1;i<9;i++)strcpy(d.lines[i],"line");
+    static ModernDetails d;d.count=9;d.icon=676;strcpy(d.lines[0],"Bow");for(int i=1;i<9;i++)strcpy(d.lines[i],"line");
     for(line=20;line<=41;line+=10)for(float h=265;h<=600;h+=335) {
         SDL_FRect card={0,0,260,h};
         reason_rows=body_rows=overflow=0;int maximum=inventory_detail_card(card,&d,0,770,HERO,BOW,0);

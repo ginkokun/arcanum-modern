@@ -77,12 +77,15 @@ HOOKS = {
         before('\n    if (coin) inventory_item(', "\n    if (coin) probe_face((SDL_FRect) { 0, 0, side, side }, 'I');"),
         before('        if (proto && side > 12) inventory_item(', "        if (proto && side > 12) probe_face((SDL_FRect) { x, y, side, side }, 'I');\n")),
 }
-# What lies under what: the lights around things, the light under the pointer, the things. Only this probe asks.
+# What lies under what: the lights around things, the light under the pointer, the things and the signs on their
+# cards. Only this probe asks.
 LAYERS = {
     'modern_item_aura.inc': (
-        before('    SDL_RenderTexture(renderer, aura->texture, &from, &to);\n', '    probe_lay(framed ? LAID_CARD : LAID_AURA, item, framed ? to : place, color);\n'),),
+        before('    SDL_RenderTexture(renderer, aura->texture, &from, &to);\n', '    probe_lay(framed ? LAID_CARD : LAID_AURA, item, framed ? to : place, color);\n'
+               '    probe_aura(from, to, place);\n'),),
     'modern_inventory_window.inc': (
         *HOOKS['modern_inventory_window.inc'],
+        before('            draw_art(details->icon, icon, true);\n', '            probe_lay(LAID_SIGN, 0, icon, (SDL_Color) { 0 });\n'),
         within('static ArtDrawResult inventory_item(tig_art_id_t id, SDL_FRect rect)\n{\n', '    probe_lay(LAID_THING, 0, rect, (SDL_Color) { 0 });\n'),
         within('static void inventory_item_light(SDL_FRect r)\n{\n', '    probe_lay(LAID_LIGHT, 0, r, (SDL_Color) { 0 });\n')),
 }

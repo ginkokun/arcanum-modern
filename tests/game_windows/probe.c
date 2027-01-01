@@ -11,8 +11,9 @@
  */
 #include <SDL3/SDL.h>
 static void probe_piece(int piece, SDL_FRect rect);
-enum { LAID_AURA, LAID_LIGHT, LAID_THING, LAID_CARD };
+enum { LAID_AURA, LAID_LIGHT, LAID_THING, LAID_CARD, LAID_GROUND, LAID_SIGN };
 static void probe_lay(int kind, long long item, SDL_FRect rect, SDL_Color color);
+static void probe_aura(SDL_FRect from, SDL_FRect to, SDL_FRect place);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -552,6 +553,7 @@ static void probe_piece(int piece, SDL_FRect rect)
     case PIECE_DOLL: kind = 'C'; break;
     }
     probe_face(rect, kind);
+    if (piece == PIECE_TRAY) probe_lay(LAID_GROUND, 0, rect, (SDL_Color) { 0 });
 }
 
 /* Everything of a frame that lies in a field or on a figure, in the order in which it is drawn. */
@@ -574,6 +576,13 @@ static void probe_lay(int kind, long long item, SDL_FRect rect, SDL_Color color)
     laid[laid_count].cut = clip_on;
     laid[laid_count].clip = clip_rect;
     laid[laid_count++].color = color;
+}
+
+/* What is taken of the picture of a light lies where it was made for: its margin begins outside the cells. */
+static void probe_aura(SDL_FRect from, SDL_FRect to, SDL_FRect place)
+{
+    assert(fabsf(from.x * AURA_STEP - AURA_MARGIN - to.x + place.x) < .01f && fabsf(from.y * AURA_STEP - AURA_MARGIN - to.y + place.y) < .01f);
+    assert(fabsf(from.w * AURA_STEP - to.w) < .01f && fabsf(from.h * AURA_STEP - to.h) < .01f);
 }
 
 /* ---- The windows ------------------------------------------------------------ */
@@ -702,10 +711,22 @@ static char aura_of_kind(int64_t object, int kind)
 static char aura_of(int64_t object) { return aura_of_kind(object, LAID_AURA); }
 
 /* What the light of this thing is, where it has one. */
-static char aura_due(const Thing* it) { return it->complexity <= 0 ? '-' : it->flags == (OIF_HEXED | OIF_IDENTIFIED) ? 'R' : 'B'; }
+static char aura_due(const Thing* it)
+{
+    /* Only magic can hide a curse. */
+    bool known = it->complexity <= 0 || (it->flags & OIF_IDENTIFIED) != 0;
+    return (it->flags & OIF_HEXED) != 0 && known ? 'R' : it->complexity > 0 ? 'B' : '-';
+}
 
-/* The card of a thing has the light too. It stays inside the frame, whose inner edge is card.x + 13.5 and
- * card.y + 11 or, without the pictures, 3 units in from a frame of 77 by 92, and the thing lies on it. */
+static bool laid_at(int number, int kind, float x, float y, float w, float h)
+{
+    const SDL_FRect r = number < laid_count ? laid[number].rect : (SDL_FRect) { 0 };
+    return number < laid_count && laid[number].kind == kind && fabsf(r.x - x) < .1f && fabsf(r.y - y) < .1f && fabsf(r.w - w) < .1f && fabsf(r.h - h) < .1f;
+}
+
+/* Every card of a thing has, one upon the other, the brown ground of the fields in a frame of 80 by 94, the light
+ * if one is due, which ends at the brass, the thing, and the sign of the game in the corner. Without the pictures
+ * the light ends 3 units inside a frame of 77 by 92, and tests/test_inventory_item_fit.py looks at the rest. */
 static void auras_cards_check(void)
 {
     int64_t shown[2] = { inventory_detail_kind == 0 ? inventory_detail_object : 0, 0 };
@@ -716,16 +737,16 @@ static void auras_cards_check(void)
         const SDL_FRect card = i ? inventory_compare_rect : inventory_detail_rect;
         const float x = card.x + (game_sheet ? 13.5f : 18), y = card.y + (game_sheet ? 11 : 15);
         assert(thing(shown[i]) && aura_of_kind(shown[i], LAID_CARD) == aura_due(thing(shown[i])));
-        for (int k = 0; k < laid_count; k++) {
-            if (laid[k].kind != LAID_CARD || laid[k].item != shown[i]) continue;
-            const SDL_FRect r = laid[k].rect;
-            lit++;
-            assert(fabsf(r.x - x) < .1f && fabsf(r.y - y) < .1f && fabsf(r.w - (game_sheet ? 72 : 71)) < .1f && fabsf(r.h - 86) < .1f);
-            if (!game_sheet) continue;
-            assert(k + 1 < laid_count && laid[k + 1].kind == LAID_THING);
-            const SDL_FRect on = laid[k + 1].rect;
-            assert(on.x > r.x && on.y > r.y && on.x + on.w < r.x + r.w && on.y + on.h < r.y + r.h && on.w >= 69 && on.h >= 84);
-        }
+        int k = 0;
+        bool light = aura_due(thing(shown[i])) != '-';
+        if (game_sheet) {
+            while (k < laid_count && !laid_at(k, LAID_GROUND, x - 4, y - 4, 80, 94)) k++;
+            assert(k < laid_count);
+            k++;
+        } else while (light && k < laid_count && (laid[k].kind != LAID_CARD || laid[k].item != shown[i])) k++;
+        if (light) assert(laid_at(k, LAID_CARD, x, y, game_sheet ? 72 : 71, 86) && laid[k].item == shown[i]);
+        lit += light;
+        if (game_sheet) assert(laid_at(k + light, LAID_THING, x + 1, y + 1, 70, 84) && laid_at(k + light + 1, LAID_SIGN, x + 40, y + 54, 34, 34));
     }
     for (int i = 0; i < laid_count; i++) lit -= laid[i].kind == LAID_CARD;
     assert(!lit);
@@ -747,7 +768,7 @@ static void auras_check(void)
     ModernInventory inv;
     modern_inventory_state(&inv);
     for (int i = 0; i < laid_count; i++)
-        for (int k = 0; laid[i].kind == LAID_AURA && k < i; k++) assert(laid[k].kind == LAID_AURA || !aura_meets(i, laid[k].rect));
+        for (int k = 0; laid[i].kind == LAID_AURA && k < i; k++) assert(laid[k].kind == LAID_AURA || laid[k].kind == LAID_GROUND || !aura_meets(i, laid[k].rect));
     for (int i = 0; i < SDL_arraysize(things); i++) {
         const Thing* it = &things[i];
         if (!it->w) continue;
@@ -771,7 +792,8 @@ static void auras_cards_live_check(void)
     assert(inventory_detail_object == THINGS && inventory_compare_rect.w > 0 && aura_of_kind(THINGS, LAID_CARD) == 'B' && aura_of_kind(THINGS + 10, LAID_CARD) == 'B');
     int made = aura_count;
     static const struct { int complexity, flags; char light; } kinds[] = {
-        { 40, OIF_HEXED, 'B' }, { 40, OIF_HEXED | OIF_IDENTIFIED, 'R' }, { 40, OIF_IDENTIFIED, 'B' }, { 0, OIF_IDENTIFIED, '-' }, { -40, OIF_IDENTIFIED, '-' } };
+        { 40, OIF_HEXED, 'B' }, { 40, OIF_HEXED | OIF_IDENTIFIED, 'R' }, { 40, OIF_IDENTIFIED, 'B' }, { 0, OIF_IDENTIFIED, '-' }, { -40, OIF_IDENTIFIED, '-' },
+        { 0, OIF_HEXED, 'R' }, { -40, OIF_HEXED, 'R' } };
     for (int i = 0; i < SDL_arraysize(kinds); i++) {
         enchant(0, kinds[i].complexity, kinds[i].flags);
         window_draw();
