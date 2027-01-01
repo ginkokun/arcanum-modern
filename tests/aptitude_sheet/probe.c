@@ -83,7 +83,7 @@ static SDL_Texture* plain[COAT_COUNT];
 
 /* One frame of the game: the hero's windows, and among them the sheet of this one. Says how many pictures were
  * loaded for it. Whatever is worn, the plain pictures are in their places after it. */
-static int frame(int64_t object, int value)
+static int game_frame(int64_t object, int value)
 {
     const int former = loads;
     aptitude_dress();
@@ -104,8 +104,8 @@ static int frame(int64_t object, int value)
 /* Shows the sheet of this one twice, and says how many pictures were loaded for it. */
 static int looked_at(int64_t object, int value)
 {
-    const int found = frame(object, value);
-    assert(!frame(object, value));
+    const int found = game_frame(object, value);
+    assert(!game_frame(object, value));
     return found;
 }
 
