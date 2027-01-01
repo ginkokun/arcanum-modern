@@ -103,6 +103,7 @@ static bool button_label(int font,const char* t,SDL_FRect r,bool c,SDL_Color k){
 enum {PIECE_SEAM=1,PIECE_SMALL_FACE,PIECE_SMALL_ON};
 static const SDL_Color GAME_CHOSEN={4,4,4,255};
 static bool drawing_game_window;
+static float face_mark_side(float face){assert(face>0);return face*.42f;}
 static int lit;
 static void game_piece(int piece,SDL_FRect r){assert(r.w>0 && r.h>0);if(piece==PIECE_SMALL_ON)lit++;}
 ''' + menu + r'''

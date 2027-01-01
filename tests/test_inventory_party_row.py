@@ -76,13 +76,19 @@ static void outline(SDL_FRect r,SDL_Color c){(void)r;(void)c;}
 static void hud_button_surface(SDL_FRect r,bool a,bool b,bool c){(void)r;(void)a;(void)b;(void)c;}
 static void tactical_portrait(int64_t o,SDL_FRect r){assert(o && r.w>0 && r.h>0);}
 static void draw_item_mark(int m,float x,float y,float s){assert(m==FIT_UNUSABLE && x>0 && y>0 && s>0);marks++;}
+static float face_mark_side(float face){assert(face>0);return face*.42f;}
 static bool button_label(int f,const char* t,SDL_FRect r,bool c,SDL_Color k){assert(f && !c && k.a && r.w>0);snprintf(beside,sizeof(beside),"%s",t);return false;}
+static void hud_panel(SDL_FRect r){assert(r.w>0 && r.h>0);}
+static float text_line_height(void){return 27;}
 static void hud_control_hint(const char* t,SDL_FRect r,float x,float w){assert(r.w>0 && w>0);snprintf(hint,sizeof(hint),"%s",t);hint_center=x;}
 /* The painted window: plates on pins over the case, and its own line for the tips. */
 typedef struct {int x,y,w,h;} SDL_Rect;
 enum {GAME_WOOD=64,PIECE_PIN=1,PIECE_PLATE,PIECE_PLATE_ON,PIECE_SMALL_FACE};
 static const SDL_Color GAME_CHOSEN={5,0,0,255},GAME_TEXT={6,0,0,255};
 static bool drawing_game_window,tips_fit;static void *game_sheet,*renderer;
+typedef struct {float left;} InventoryPlaces;
+static void inventory_columns(InventoryPlaces* p,SDL_FRect r,bool single,float a,float b){assert(single && a>0 && b>0);p->left=r.x+24;}
+static float game_wood_width(const InventoryPlaces* p,SDL_FRect r){return r.x+r.w-24-p->left;}
 static int pins,plates,chosen;static bool clipped;static SDL_FRect plate;
 static bool game_tips_fit(const ModernInventory* inv,float width,float height){assert(inv->mode==INVEN_UI_MODE_INVENTORY && width<inventory_rect.w && height==GAME_WOOD);return tips_fit;}
 static void SDL_SetRenderClipRect(void* to,const SDL_Rect* r)

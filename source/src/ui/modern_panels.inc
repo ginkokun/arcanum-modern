@@ -776,7 +776,7 @@ static void inventory_stock(const ModernInventory* inv,SDL_FRect r)
         SDL_FRect row={r.x+2,r.y+i*height+2,r.w-4,height-4};
         if(drawing_game_window){
             row=(SDL_FRect){r.x,r.y+i*height,r.w,height};
-            if(i)game_piece(PIECE_SEAM,(SDL_FRect){row.x+15,row.y-1,row.w-36,2});
+            if(i)game_seam((SDL_FRect){row.x+15,row.y-1,row.w-36,2});
         }else if(i)rule(r.x+1,row.y-2,r.w-2,MUTED);
         if(stock_first+i>=count){
             if(held)panel_region(row,24,225,0,0,2);

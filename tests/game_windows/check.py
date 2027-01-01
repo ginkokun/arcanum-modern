@@ -23,8 +23,8 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from menu_windows import check as menu  # noqa: E402
 
 BOARD, SHEET = 'game-board.png', 'game-pieces.png'
-# The Steam Deck with large letters as well.
-SCREENS = (*menu.SCREENS, '1280x800:150:150')
+# The Steam Deck with large letters as well, and a screen of 5:4.
+SCREENS = (*menu.SCREENS, '1280x800:150:150', '1280x1024:125:125')
 # The arrows of a card. A card that shows more needs none.
 CARD_ARROWS = ('770', '771', '776', '777')
 # The controller is in use in these and in all that end in -pad.
@@ -49,9 +49,13 @@ HOOKS = {
     'modern_item_fit.inc': (
         within('static void draw_item_mark(ItemFitMark mark,float x,float y,float size)\n{\n',
                "    if(mark)probe_face((SDL_FRect){x,y,size,size},'M');\n"),),
+    # The glass of the lens as well: 88 of the 800 units of this place.
+    'modern_sheet.inc': (
+        within('static bool sheet_draw_lens(int64_t obj,SDL_FRect board)\n{\n', "    probe_face((SDL_FRect){board.x,board.y,board.w*.11f,board.w*.11f},'O');\n"),),
     'modern_panels.inc': (
         before('    if(number<=0 || !draw_portrait(number,face)){\n', "    probe_face(face,'H');\n"),
-        within('        SDL_FRect round={r.x,r.y+(r.h-size)/2,size,size};\n', "        probe_face(round,'O');\n"),
+        # Its painting has a margin of wood around the ring.
+        within('        SDL_FRect round={r.x,r.y+(r.h-size)/2,size,size};\n', "        probe_face((SDL_FRect){round.x+size*.05f,round.y+size*.05f,size*.9f,size*.9f},'O');\n"),
         within('static void inventory_stat_icon(int number,SDL_FRect rect)\n{\n', "    if(number==676 || number==677)probe_face(rect,'W');\n"),
         before('                fill(mark,(SDL_Color){66,24,12,255});outline(mark,GOLD);\n', "                probe_face(mark,'V');\n"),
         before('    if(proto && size>12)draw_art_id(', "    if(proto && size>12)probe_face((SDL_FRect){r.x,r.y,size,r.h},'I');\n")),
@@ -62,7 +66,8 @@ HOOKS = {
         before('        if (proto && side > 12) inventory_item(', "        if (proto && side > 12) probe_face((SDL_FRect) { x, y, side, side }, 'I');\n")),
 }
 # The controller's line names what a button does here instead, and a hint for the mouse is not shown beside it.
-RENAMED = ('Confirm', 'Assign quick slot', 'Shift + click: transfer stack', 'Valider', 'Affecter un raccourci', 'Maj + clic : transférer la pile')
+RENAMED = ('Confirm', 'Assign quick slot', 'Assign quick slot · LB/RB: scroll · LT/RT: filter', 'Shift + click: transfer stack',
+           'Valider', 'Affecter un raccourci', 'Maj + clic : transférer la pile')
 # These names give way to another one of the same figure: the total weight and the speed.
 SHORTER = {'gesamtgewichte', 'sp'}
 
@@ -196,6 +201,9 @@ def misplaced(before, window):
 def main():
     sdl = Path(sys.argv[1]).resolve()
     assert (sdl / 'SDL3/SDL.h').is_file(), f'{sdl} has no SDL headers'
+    # Scaled as a picture, a thin line vanishes between the pixels of the screen.
+    for source in (ROOT / 'source/src/ui').glob('*.inc'):
+        assert not re.search(r'game_piece\w*\(PIECE_SEAM', source.read_text(encoding='utf-8')), f'{source.name} draws a line without game_seam()'
     with tempfile.TemporaryDirectory(prefix='arcanum-game-windows-') as temp:
         temp = Path(temp)
         probe = menu.build(temp, sdl, 'game_windows', HOOKS)

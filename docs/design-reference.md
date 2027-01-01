@@ -139,6 +139,7 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Steel plate and cards | What is known about an item. One tall card when there is nothing to compare. |
 | Counter | Figures that change, such as money and ammunition, with their signs on the wood beside them. |
 | Strip | The search and the filters. An even red marks the chosen filter and ends at the brass. |
+| Line | Between rows or columns, drawn by game_seam: a dark cut and the brass at its bottom, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. |
 | Button | Every command with a word. Red marks what is switched on. |
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
 | Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
@@ -166,7 +167,7 @@ Controller tips stand in the middle of the free wood, half way from the fields t
 
 ### The world behind
 
-The world and the bars stay in view behind the window and do not answer to the pointer. In tactical combat, and where the window of 2001 would show beside the case, the plain backdrop is drawn instead.
+The world stays in view behind the window and does not answer to the pointer. The bars of the game are not drawn under a window. In tactical combat, and where the window of 2001 would show beside the case, the plain backdrop is drawn instead.
 
 ### Missing pictures
 

@@ -52,18 +52,25 @@ def page(browser, call, scripts=()):
     return found
 
 
-def run(browser):
+def pieces(browser, work, page=page):
+    """The pictures that the pages of work make, by name, and their places."""
     made, places = {}, {}
-    with ThreadPoolExecutor(len(WORK)) as pool:
-        for found in pool.map(lambda names: page(browser, "make(%s,pictures)" % json.dumps(names)), WORK):
+    with ThreadPoolExecutor(len(work)) as pool:
+        for found in pool.map(lambda names: page(browser, "make(%s,pictures)" % json.dumps(names)), work):
             places |= json.loads(found.pop("places"))
             made |= found
+    return made, places
+
+
+def run(browser):
+    made, places = pieces(browser, WORK)
     board = made.pop("board")
     return {"game-board.png": board} | page(browser, "sheet(%s,%s,%s)" % (json.dumps(list(made)), json.dumps(places), json.dumps(made)))
 
 
-if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(description, run):
+    """The command line of this script and of those that make other sheets with its tools."""
+    cli = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--browser", default=next(filter(None, map(shutil.which, scene.BROWSERS)), None))
     cli.add_argument("--output", type=Path, default=scene.ROOT / "game/modern-ui")
     cli.add_argument("--places", type=Path, default=scene.ROOT / "source/src/ui")
@@ -78,3 +85,7 @@ if __name__ == "__main__":
         else:
             (args.places / name).write_text(text, encoding="utf-8", newline="\n")
             print(name)
+
+
+if __name__ == "__main__":
+    main(__doc__, run)
