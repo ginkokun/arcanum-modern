@@ -464,7 +464,8 @@ static float tactical_name_half(void)
 static float tactical_name_center(void)
 {
     SDL_FRect party=party_player_rect();
-    return fmaxf(tactical_named_seat.x+tactical_named_seat.w/2,party.x+party.w+11+tactical_name_half());
+    float center=tactical_named_seat.x+tactical_named_seat.w/2,half=tactical_name_half();
+    return fmaxf(fminf(center,canvas_w-11-half),party.x+party.w+11+half);
 }
 
 static bool tactical_name_meets_spells(void)

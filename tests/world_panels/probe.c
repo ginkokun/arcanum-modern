@@ -634,27 +634,32 @@ static void portraits_check(void)
     stdout = lines;
 }
 
-/* A long name stands below the board of the spells, with a controller beside it, and never over the party. */
+/* The name of a fighter never covers the party or the board of the spells, and stays on the screen:
+ * every seat of a short and of a long order, no board and boards of every width, mouse and controller. */
 static void names_check(void)
 {
     if (!world_sheet || !slip_sheet) return;
     FILE* lines = stdout;
+    int count = tactical_count;
     stdout = fopen("/dev/null", "w");
     assert(stdout);
     while (!has(FIGHT)) scene++;
     assert(tactical_active() && !quest_tracker_shown());
-    maintained_rect = (SDL_FRect) { (canvas_w - 482) / 2, 82, 482, 64 };
-    for (int length = 4; length < 90; length += 6) for (int seat = 0; seat < 4; seat++) {
-        gamepad.active = seat < 2;
-        tactical_named_seat = (SDL_FRect) { canvas_w / 2 + (seat % 2 ? 60 : -230), 20, 170, 56 };
+    for (int i = 0; i < 2 * 7 * 6 * 15; i++) {
+        int board = i / 2 % 7, length = 4 + i / 14 % 6 * 16, seat = i / 84;
+        float w = board ? 190 + fminf(board, 5) * 46 + (board > 5 ? 62 : 0) : 0;
+        gamepad.active = i % 2;
+        tactical_count = seat < 5 ? 5 : 10;
+        tactical_named_seat = tactical_order_rect(seat < 5 ? seat : seat - 5);
+        maintained_rect = (SDL_FRect) { (canvas_w - w) / 2, 82, w, w ? 64 : 0 };
         SDL_strlcpy(tactical_named, words(30, length), sizeof(tactical_named));
-        assert(tactical_name_meets_spells());
         draw_tactical_name();
-        if (!gamepad.active) assert(last_slip.y > maintained_rect.y + maintained_rect.h);
-        else if (seat) assert(last_slip.x > maintained_rect.x + maintained_rect.w);
-        else assert(last_slip.x + last_slip.w < maintained_rect.x);
-        assert(last_slip.x > party_player_rect().x + party_player_rect().w && last_slip.x + last_slip.w < canvas_w);
+        SDL_FRect name = last_slip, party = party_player_rect();
+        assert(name.x > party.x + party.w && name.x + name.w < canvas_w - 7.9f);
+        assert(name.y > tactical_named_seat.y + tactical_named_seat.h);
+        assert(!w || name.x + name.w < maintained_rect.x || name.x > maintained_rect.x + w || name.y > maintained_rect.y + 64);
     }
+    tactical_count = count;
     gamepad.active = false;
     tactical_named[0] = '\0';
     maintained_rect = (SDL_FRect) { 0 };
