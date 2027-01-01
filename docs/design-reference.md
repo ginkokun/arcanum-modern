@@ -190,6 +190,8 @@ A question over the world has the rail and the steel corners, because it holds b
 
 The top panel, the bottom panel, the plates of the party and the order of a fight are of the same walnut, steel and brass as the game windows, and use their colors and letters. modern_world_panels.inc draws the parts, and modern_world_fight.inc those of a fight; modern_top_bar.inc, modern_bottom_bar.inc, modern_party.inc and modern_combat.inc put them together. The tracked quest, the maintained spells of a fight and the price of an order only tell something and lie on slips. The look has no setting.
 
+A conversation on "Wood" has two boards of the same wood, drawn by modern_talk.inc: what the other one says, and the answers, strapped to the bottom panel. They lie where the former boxes lay and are as large. Words stand on dark glass, the face in the frame of the bottom panel, and the chosen answer has the red light of a list. The plates of the arrows stand on the wood, clear of the steel corners, with signs no smaller than on any other button; an arrow with nothing to show is dim and does not answer. On "Transparent" none of this is drawn.
+
 The rule of the game windows holds here too: every control keeps its order and answers where it did, no smaller and with no smaller letters. Some controls moved by up to 15 units or grew on purpose. In a fight of up to five the seats are twice as wide, so each stands further to the right, and after a fight the log lies 32 units higher. tests/world_panels lists them all. The panels cover no more of the world than the former ones.
 
 ### Parts

@@ -29,6 +29,8 @@ HOOKS = {
         ('static void world_part(int piece, SDL_FRect rect, float left, float top, float right, float bottom, SDL_Color tint)\n{\n',
          'static void world_part(int piece, SDL_FRect rect, float left, float top, float right, float bottom, SDL_Color tint)\n{\n'
          '    probe_world(piece, rect, right, bottom - top);\n'),),
+    'modern_talk.inc': (
+        ('static void talk_piece(int piece, SDL_FRect r)\n{\n', 'static void talk_piece(int piece, SDL_FRect r)\n{\n    probe_talk(piece, r);\n'),),
     'modern_world_fight.inc': (
         ('static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
          'static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_length(piece, rect);\n'),),
@@ -45,7 +47,8 @@ HOOKS = {
          '    probe_portrait(texture, src, dst, rect, sign);\n}\nstatic bool tactical_portrait_fills;\n'),),
     'modern_game_windows.inc': (
         ('static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
-         'static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_piece(piece, rect);\n'),),
+         'static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_piece(piece, rect);\n'),
+        ('static void game_row_light(SDL_FRect r)\n{\n', 'static void game_row_light(SDL_FRect r)\n{\n    probe_light(r);\n'),),
 }
 # Quick slots and maintained spells lie in recesses of the panels, the figure of fate in its window; the quest is a board.
 BAKED = {*map(str, range(300, 320)), *map(str, range(2500, 2505)), '4', '2301'}

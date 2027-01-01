@@ -10,8 +10,10 @@
 static void probe_world(int piece, SDL_FRect rect, float across, float high);
 static void probe_length(int piece, SDL_FRect rect);
 static void probe_icon(int number, SDL_FRect rect);
+static void probe_talk(int piece, SDL_FRect rect);
 static void probe_piece(int piece, SDL_FRect rect);
 static void probe_slip(SDL_FRect rect);
+static void probe_light(SDL_FRect rect);
 static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame, bool sign);
 static void probe_sky(float middle, float midnight, float hour, int moon);
 #define PROBE_WORLD
@@ -70,7 +72,24 @@ int inven_ui_is_created(void) { return 0; }
 int wmap_ui_is_created(void) { return 0; }
 bool charedit_is_created(void) { return false; }
 const char* modern_written_text(void) { return NULL; }
-const struct DialogState* modern_dialog_state(void) { return NULL; }
+static DialogState talk;
+static bool talking;
+static int talk_x, talk_y;
+const struct DialogState* modern_dialog_state(void) { return talking ? &talk : NULL; }
+const char* dialog_ui_full_text(const DialogState* state, int field)
+{
+    (void)state;
+    (void)field;
+    return NULL;
+}
+
+bool modern_dialog_anchor(int* x, int* y)
+{
+    *x = talk_x;
+    *y = talk_y;
+    return true;
+}
+
 bool dialog_ui_is_local_pc_in_dialog(void) { return false; }
 int modern_sleep_count(void) { return 0; }
 int modern_fate_count(void) { return 0; }
@@ -139,6 +158,8 @@ void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
     (void)pc;
     snprintf(text, size, "%s", words((int)object, 5 + (int)object * 3 % 16));
 }
+
+void object_examine(int64_t object, int64_t pc, char* text) { object_examine_display(object, pc, text, 1000); }
 
 void object_get_rect(int64_t object, unsigned int flags, TigRect* rect)
 {
@@ -398,6 +419,14 @@ static void probe_length(int piece, SDL_FRect rect)
     assert(laid_count < SDL_arraysize(laid));
     laid[laid_count++] = (struct Laid) { piece, rect, 1, 1 };
     probe_face(rect, 'G');
+}
+
+/* The boards of a conversation are as fine as those of the windows. */
+static void probe_talk(int piece, SDL_FRect rect)
+{
+    stretch_check(piece, rect, GAME_BOARD_SCALE);
+    assert(laid_count < SDL_arraysize(laid));
+    laid[laid_count++] = (struct Laid) { piece, rect, 1, 1 };
 }
 
 /* The icons of the game come after the pieces. */
@@ -828,6 +857,156 @@ static void question_check(void)
     stdout = lines;
 }
 
+static bool rect_within(SDL_FRect a, SDL_FRect b, float by)
+{
+    return a.x >= b.x + by && a.y >= b.y + by && a.x + a.w <= b.x + b.w - by && a.y + a.h <= b.y + b.h - by;
+}
+
+static bool rect_meets(SDL_FRect a, SDL_FRect b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
+
+static int lights;
+static SDL_FRect light;
+static void probe_light(SDL_FRect rect)
+{
+    light = rect;
+    lights++;
+}
+
+static void talk_say(char* text, size_t size, int number, int parts)
+{
+    text[0] = '\0';
+    for (int i = 0; i < parts; i++) {
+        if (i) SDL_strlcat(text, " ", size);
+        SDL_strlcat(text, words(number + i, parts > 1 ? 90 : 14), size);
+    }
+}
+
+/* A conversation: one to five answers, short and long, the speaker at nine places of the screen,
+ * mouse and controller. Every answer is where it was before the boards, an arrow answers there and on its
+ * plate, the boards lie where the former boxes lay, and the straps to the bottom panel cover nothing that
+ * can be pressed there. */
+static void talk_check(void)
+{
+    if (!world_sheet) return;
+    static Button before[MAX_BUTTONS], below[MAX_BUTTONS];
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    SDL_Texture* sheet = world_sheet;
+    while (!has(DIALOG)) scene++;
+    panels_draw();
+    int below_count = button_count;
+    memcpy(below, buttons, sizeof(below));
+    talking = true;
+    portrait_number = 1; /* that of everybody here, square like all of them */
+    portrait_texture = picture("", 64, 64);
+    portrait_width = portrait_height = 64;
+    talk.npc_obj = FRIENDS;
+    talk.pc_obj = HERO;
+    for (int i = 0; i < 5 * 4 * 9; i++) {
+        bool wordy = i / 5 % 2, tail = i / 5 % 4 > 1;
+        talk.num_options = i % 5 + 1;
+        talk_say(talk.reply, sizeof(talk.reply), 60 + i, wordy ? 10 : 1);
+        for (int k = 0; k < talk.num_options; k++) talk_say(talk.options[k], sizeof(talk.options[k]), 300 + i * 5 + k, wordy ? 1 + k : 1);
+        talk_x = screen_w * (i / 20 % 3) / 2;
+        talk_y = screen_h * (i / 60) / 2;
+        gamepad.active = gamepad.enabled = i % 2;
+        gamepad.device = i % 2 ? (SDL_Gamepad*)&gamepad : NULL;
+        mouse_x = mouse_y = -100;
+        world_sheet = NULL;
+        button_count = laid_count = 0;
+        draw_dialogue();
+        if (tail) {
+            dialogue_scroll = dialogue_max;
+            dialogue_reply_scroll = dialogue_reply_max;
+            button_count = 0;
+            draw_dialogue();
+        }
+        int count = button_count, scroll = dialogue_scroll, reply = dialogue_reply_scroll;
+        SDL_FRect view = dialogue_view, lines_view = dialogue_reply_view;
+        memcpy(before, buttons, sizeof(before));
+        assert(!laid_count && count);
+        dialogue_transparent = true;
+        world_sheet = sheet;
+        button_count = 0;
+        draw_dialogue();
+        assert(!laid_count && button_count == count); /* "Transparent" has no boards */
+        dialogue_transparent = false;
+        button_count = lights = 0;
+        int faces = portraits, chosen = 0;
+        if (!(i % 2)) { /* the last answer that is seen lies under the pointer */
+            for (int k = 0; k < count; k++)
+                if (before[k].action < 820) chosen = k;
+            mouse_x = before[chosen].rect.x + 9;
+            mouse_y = before[chosen].rect.y + before[chosen].rect.h / 2;
+        }
+        draw_dialogue();
+        assert(button_count == count && dialogue_scroll == scroll && dialogue_reply_scroll == reply && portraits == faces + 1);
+        assert(!memcmp(&view, &dialogue_view, sizeof(view)) && !memcmp(&lines_view, &dialogue_reply_view, sizeof(view)));
+        for (int k = 0; k < count; k++) {
+            SDL_FRect was = before[k].rect, now = buttons[k].rect;
+            assert(before[k].action == buttons[k].action && before[k].enabled == buttons[k].enabled);
+            if (was.y == now.y && was.h == now.h && was.x == now.x && was.w == now.w) continue;
+            assert(before[k].action >= 820 && rect_within(was, now, -.01f) && now.w < was.w + 5 && now.h < was.h + 17);
+        }
+        /* One answer is lit: the first one with a controller, else that under the pointer. */
+        assert(lights == 1 && rect_within(before[chosen].rect, light, -.01f));
+        assert(laid_times(PANEL_TALK_ANSWERS) == 1 && laid_times(PANEL_TALK_WORDS) == 1 && laid_times(PANEL_TALK_GLASS) == 2 && laid_times(PANEL_TALK_STRAP) == 2 && laid_times(PANEL_EYE) == 1);
+        int plates = (view.h >= 110) + (dialogue_reply_max > 0); /* dim ones are there too */
+        assert(laid_times(PANEL_TALK_UP) == plates && laid_times(PANEL_TALK_DOWN) == plates);
+        SDL_FRect answers = { 0 }, said = { 0 }, glass[2], face = { 0 };
+        for (int k = 0, n = 0; k < laid_count; k++) {
+            SDL_FRect r = laid[k].rect;
+            if (laid[k].piece == PANEL_TALK_ANSWERS) answers = r;
+            if (laid[k].piece == PANEL_TALK_WORDS) said = r;
+            if (laid[k].piece == PANEL_TALK_GLASS) glass[n++] = r;
+            if (laid[k].piece == PANEL_EYE) face = r;
+            if (laid[k].piece == PANEL_TALK_UP || laid[k].piece == PANEL_TALK_DOWN) {
+                /* The plate lies on the wood, clear of the corners, and its sign is no smaller than the former one. */
+                bool list = r.w > 29;
+                SDL_FRect board = list ? answers : said;
+                assert(rect_within(r, board, 9) && !rect_meets(r, glass[!list]) && r.w * 19.6f / 30 > (list ? 19.1f : 17.5f));
+                assert(r.y > board.y + 23 && r.y + r.h < board.y + board.h - 23);
+            }
+            if (laid[k].piece != PANEL_TALK_STRAP) continue;
+            /* From the wood of one board to that of the other. */
+            assert(r.y < answers.y + answers.h && r.y > glass[0].y + glass[0].h && r.y + r.h > bottom_bar_rect(0, 0, 1, 1).y);
+            for (int b = 0; b < below_count; b++) assert(!rect_meets(r, below[b].rect));
+        }
+        assert(answers.x == view.x - 18 && answers.y == view.y - 16 && answers.w == view.w + 76 && answers.h == view.h + 32);
+        assert(said.x == lines_view.x - 16 && said.y == lines_view.y - 74 && said.w == 444 && said.h == lines_view.h + 94);
+        /* The glass leaves the rails free and holds all lines; the face touches neither it nor a rail. */
+        assert(rect_within(glass[0], answers, 9) && rect_within(glass[1], said, 9) && rect_within(view, glass[0], .9f) && rect_within(lines_view, glass[1], 4.9f));
+        assert(rect_within(face, said, 9) && !rect_meets(face, glass[1]));
+        for (int k = 0; k < count; k++) {
+            SDL_FRect r = buttons[k].rect;
+            bool arrow = buttons[k].action >= 820;
+            assert(rect_within(r, buttons[k].action < 822 ? answers : said, 4));
+            if (arrow) {
+                /* The light of a controller goes round the plate that is seen. */
+                SDL_FRect plate = talk_plate(r, buttons[k].action);
+                int seen = 0;
+                for (int l = 0; l < laid_count; l++) {
+                    SDL_FRect p = laid[l].rect;
+                    seen += laid[l].piece == (buttons[k].action % 2 ? PANEL_TALK_DOWN : PANEL_TALK_UP) && p.x == plate.x && p.y == plate.y && p.w == plate.w && p.h == plate.h;
+                }
+                assert(seen == 1 && !rect_meets(r, glass[buttons[k].action >= 822]));
+            } else assert(rect_within(r, glass[0], .9f));
+        }
+        dialogue_scroll = dialogue_reply_scroll = 0;
+    }
+    assert(!drawn_out && !clip_on);
+    talking = false;
+    memset(&gamepad, 0, sizeof(gamepad));
+    mouse_x = mouse_y = -100;
+    portrait_number = -1;
+    SDL_DestroyTexture(portrait_texture);
+    portrait_texture = NULL;
+    button_count = laid_count = scene = 0;
+    fclose(stdout);
+    stdout = lines;
+}
+
 /* A month of the clock in steps of 47 minutes, that end on every part of the painted strip. */
 static void clock_check(void)
 {
@@ -916,6 +1095,7 @@ int main(int argc, char** argv)
         look_check();
         orders_check();
         question_check();
+        talk_check();
         motion_check();
         clock_check();
         sand_check();
