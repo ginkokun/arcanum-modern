@@ -22,7 +22,7 @@ static void probe_sky(float middle, float midnight, float hour, int moon);
 enum { HERO = 1, FRIENDS, WOLVES = 40, GUN = 100, POTION, ITEM_ART = 1000, SIGN_ART = 5000 };
 
 typedef enum { FIGHT = 1, WAIT = 2, AMMO = 4, POINTS = 8, POISON = 16, LIT = 32, WORLD_MAP = 64, DIALOG = 128, REAL_TIME = 256,
-    LARGE = 512, HURT = 1024, MESSAGE = 2048, BANK = 4096, HINT = 8192, LOG = 16384, QUOTE = 32768 } Traits;
+    LARGE = 512, HURT = 1024, MESSAGE = 2048, BANK = 4096, HINT = 8192, LOG = 16384, QUOTE = 32768, LOOK = 65536 } Traits;
 enum { CLOCK = -1, CUT = -2 };
 
 static const struct {
@@ -44,6 +44,9 @@ static const struct {
     { "fight-quote", 1, 2, FIGHT | QUOTE },
     { "fight-quote-dear", 3, 1, FIGHT | QUOTE | LARGE },
     { "log", 1, 1, LOG | REAL_TIME },
+    { "look", 1, 1, LOOK },
+    { "look-large", 1, 1, LOOK | LARGE | POISON },
+    { "fight-look", 2, 1, FIGHT | LOOK },
     { "hint-hero", 1, 1, LARGE | HINT, 2730 },
     { "hint-clock", 1, 1, HINT, CLOCK },
     { "hint-plate", 2, 1, POINTS | HINT, 1800 },
@@ -80,7 +83,15 @@ bool modern_schematic_state(ModernSchematic* state)
 float SDL_fabsf(float x) { return x < 0 ? -x : x; }
 int hrp_iso_window_width_get(void) { return screen_w; }
 int hrp_iso_window_height_get(void) { return screen_h; }
-const ModernDetails* modern_hover_details(void) { return NULL; }
+/* Who lies under the pointer: a name, a level and two gauges with their figures. */
+const ModernDetails* modern_hover_details(void)
+{
+    static ModernDetails who = { .count = 4, .icon = -1, .portrait = 1, .bar_count = 2, .bar_values = { 55, 20 }, .bar_lines = { 2, 3 },
+        .title = "Magnus", .lines = { "Magnus", "Level: 9", "34 / 61", "9 / 44" } };
+    who.bar_kinds[0] = has(POISON) ? 2 : 0;
+    who.bar_kinds[1] = 1;
+    return has(LOOK) ? &who : NULL;
+}
 
 /* The clock of the game. */
 static int minute;

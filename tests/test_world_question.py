@@ -25,6 +25,9 @@ assert events.split("{\n", 1)[1].lstrip().startswith("if(asking_world)return que
 cancel = function(pad, "static void pad_cancel(void)")
 assert cancel.split("{\n", 1)[1].lstrip().startswith("if(asking_world){pending_action=451;return;}")
 assert "asking_world" in function(pad, "static bool pad_modal(void)")
+# The stick that moves a pointer makes no second choice beside the lit one.
+pointer = pad[:pad.index("pad_cursor_mode=true;pad_target=0;\n        mouse_x=SDL_clamp(")].rstrip().splitlines()[-1]
+assert "!asking_world" in pointer, pointer
 # The system's own box stops the whole program; it is not used while the game runs.
 assert "SDL_ShowMessageBox" not in party
 start = party.index("    if(action==1948){")
@@ -41,14 +44,17 @@ enum { SDL_EVENT_KEY_DOWN = 1, SDL_EVENT_KEY_UP, SDL_EVENT_TEXT_INPUT, SDL_EVENT
     SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP, SDL_EVENT_WINDOW_FOCUS_LOST };
 enum { SDL_BUTTON_LEFT = 1, SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT };
 enum { SDL_SCANCODE_A = 4, SDL_SCANCODE_Y = 28, SDL_SCANCODE_RETURN = 40, SDL_SCANCODE_ESCAPE, SDL_SCANCODE_TAB = 43, SDL_SCANCODE_SPACE,
-    SDL_SCANCODE_RIGHT = 79, SDL_SCANCODE_LEFT, SDL_SCANCODE_KP_ENTER = 88 };
+    SDL_SCANCODE_RIGHT = 79, SDL_SCANCODE_LEFT, SDL_SCANCODE_KP_ENTER = 88, SDL_SCANCODE_LALT = 226, SDL_KMOD_ALT = 0x300 };
 enum { TIG_OK, TIG_EMPTY, TIG_MESSAGE_QUIT, TIG_MESSAGE_REDRAW };
-typedef struct { int type; struct { int scancode; bool repeat; } key; struct { int button; bool down; float x, y; } button; } SDL_Event;
+typedef struct { int type; struct { int scancode; bool repeat; int mod; } key; struct { int button; bool down; float x, y; } button; } SDL_Event;
 typedef struct { int type; } TigMessage;
 static int window, canvas_w = 1600, canvas_h = 900, pressed_action = -1, pending_action = -1, button_count, confirmation_choice, pings;
 static bool click_captured, asking_world, quit, passed_on, familiar = true, goes_away;
 static int dismissed, grouped;
 static const SDL_Event* script;
+static bool keys[512], highlighted;
+static const bool* SDL_GetKeyboardState(int* count) { assert(!count); return keys; }
+static void object_highlight_mode_set(bool on) { highlighted = on; }
 static const char* said[4];
 static void SDL_GetWindowSize(int w, int* x, int* y) { (void)w; *x = 800; *y = 450; }
 /* Keep lies at the left, the other answer at the right. */
@@ -83,9 +89,9 @@ static bool party_action(int action)
 """ + dismiss + r"""
     return false;
 }
-#define PRESS(k) { .type = SDL_EVENT_KEY_DOWN, .key = { SDL_SCANCODE_##k, false } }
-#define KEY(k) PRESS(k), { .type = SDL_EVENT_KEY_UP, .key = { SDL_SCANCODE_##k, false } }
-#define HELD(k) { .type = SDL_EVENT_KEY_DOWN, .key = { SDL_SCANCODE_##k, true } }
+#define PRESS(k) { .type = SDL_EVENT_KEY_DOWN, .key = { SDL_SCANCODE_##k, false, 0 } }
+#define KEY(k) PRESS(k), { .type = SDL_EVENT_KEY_UP, .key = { SDL_SCANCODE_##k, false, 0 } }
+#define HELD(k) { .type = SDL_EVENT_KEY_DOWN, .key = { SDL_SCANCODE_##k, true, 0 } }
 #define DOWN(b, x) { .type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = { b, true, x, 250 } }
 #define UP(b, x) { .type = SDL_EVENT_MOUSE_BUTTON_UP, .button = { b, false, x, 250 } }
 /* Both answers, in pixels of a window of half the size of the canvas. */
@@ -132,6 +138,12 @@ int main(void)
     click_captured = false;
     assert(!ASK(DOWN(SDL_BUTTON_RIGHT, WOOD), PRESS(ESCAPE)) && click_captured);
     assert(!ASK(DOWN(SDL_BUTTON_RIGHT, WOOD), UP(SDL_BUTTON_RIGHT, WOOD), PRESS(ESCAPE)) && !click_captured);
+    /* Another window is called, and the key that lights up the world is let go or still held. */
+    assert(!ASK({ .type = SDL_EVENT_KEY_DOWN, .key = { SDL_SCANCODE_TAB, false, SDL_KMOD_ALT } }, PRESS(RETURN)));
+    highlighted = true;
+    assert(!ASK(PRESS(ESCAPE)) && !highlighted);
+    highlighted = keys[SDL_SCANCODE_LALT] = true;
+    assert(!ASK(PRESS(ESCAPE)) && highlighted);
     /* One ring for all. The list of the last window says nothing about this one. */
     question.focus = 451;
     controller = true;

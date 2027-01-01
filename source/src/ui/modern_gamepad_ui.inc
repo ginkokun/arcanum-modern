@@ -957,7 +957,8 @@ static void pad_ui_tick(void)
      * pointer motion may replace a deliberately selected actor. */
     if(pad_target_stick_blocked && gamepad.right.length<=0.05f
         && !(gamepad.held&PAD_BUTTON(SDL_GAMEPAD_BUTTON_RIGHT_STICK)))pad_target_stick_blocked=false;
-    if(!pad_target_stick_blocked && gamepad.right.length>0.05f) {
+    /* A question has one ring for its answers and no second choice beside it. */
+    if(!pad_target_stick_blocked && !asking_world && gamepad.right.length>0.05f) {
         pad_cursor_mode=true;pad_target=0;
         mouse_x=SDL_clamp(mouse_x+gamepad.right.x*seconds*800*gamepad.cursor_speed/100,0,canvas_w-1);
         mouse_y=SDL_clamp(mouse_y+gamepad.right.y*seconds*800*gamepad.cursor_speed/100,0,canvas_h-1);

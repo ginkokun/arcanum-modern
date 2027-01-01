@@ -17,6 +17,8 @@ static bool world_question(const char* title, const char* text, const char* keep
     bool agreed = confirmation_wait();
     asking_world = false;
     pressed_action = -1;
+    /* The world did not hear that the key was let go which lights up what lies about. */
+    if (!SDL_GetKeyboardState(NULL)[SDL_SCANCODE_LALT]) object_highlight_mode_set(false);
     return agreed;
 }
 
@@ -32,7 +34,9 @@ static bool question_event(const SDL_Event* event)
         case SDL_SCANCODE_SPACE: pending_action = question.focus; break;
         case SDL_SCANCODE_LEFT: question.focus = 451; break;
         case SDL_SCANCODE_RIGHT: question.focus = 450; break;
-        case SDL_SCANCODE_TAB: question.focus = question.focus == 450 ? 451 : 450; break;
+        case SDL_SCANCODE_TAB:
+            if (!(event->key.mod & SDL_KMOD_ALT)) question.focus = question.focus == 450 ? 451 : 450;
+            break;
         default: break;
         }
         break;
