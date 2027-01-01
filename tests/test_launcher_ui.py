@@ -198,6 +198,13 @@ def test_long_errors(ui):
     # Notes keep their styles below the error, and a short status leaves them alone.
     for text in (error, 'Language selected'):
         assert not same(status(text, styles='|md1:0,5,1;'), status(text))
+    # Beside "Try again" there is less room. Whatever does not fit there is above the news too.
+    for words in range(4, 9):
+        text = 'Language change failed: ' + 'the server is away, ' * 2 + 'again and ' * words
+        for more in ((), ('again\tTry again\tagain:start',)):
+            def ends(end):
+                return ui.state('Notes', picker=f'1 0\nGame language: English\n{text}{end}\nCancel', new=more)
+            assert not same(ends('first'), ends('other')), (words, more)
     # Beyond the visible rows the text scrolls; an overlong status is cut, not dropped.
     assert not same(status('Ошибка ' * 2000), status(''))
     assert same(status(error, 1), status(error + 'other', 1))
@@ -420,7 +427,7 @@ def test_cards_of_the_improvements(ui):
 
 
 # What the window says once, when a launcher takes its answers by name: all that it can do.
-HELLO = ['window:1', 'window:2']
+HELLO = ['window:1', 'window:2', 'window:3']
 
 
 def named(*names, asked=None):
@@ -485,7 +492,7 @@ def test_cards_without_a_button(ui):
     cards = {kind: f'card\tpatch\t{kind}\t{title}\t{note}\t' for kind, note in (
         ('done', 'Installed'), ('wait', 'Its turn comes next.\\nIt starts by itself.'), ('busy', ''), ('failed', ''))}
     states = {kind: ui.state(new=ASKED[:-1] + (card,) + named('hd')) for kind, card in cards.items()}
-    frames = ui.run(*(step for state in states.values() for step in (state, 'frame')))[1:]
+    frames = ui.run(*(step for state in states.values() for step in (state, 'frame')))[len(HELLO):]
     assert len(set(frames)) == 3, 'A tick, a reason to wait, and two without a note'
     for state in states.values():
         assert not [name for name in targets(ui.run(state, 'targets')) if name == 'install-patch']

@@ -86,10 +86,15 @@ impl View {
         self.question().is_some() || self.hd_state == HdState::Asking
     }
 
-    /// The failure that the lines below Play tell of, if it can be tried again. Never beside
-    /// another job.
+    /// Play has found the game open. A job that goes on has more to tell.
+    pub fn tells_of_the_game(&self) -> bool {
+        self.game_open && !self.busy()
+    }
+
+    /// What the lines below Play tell of, if it can be tried again. No second job begins beside
+    /// another one.
     pub fn again(&self) -> Option<Again> {
-        if self.game_open {
+        if self.tells_of_the_game() {
             return Some(Again::Play);
         }
         if !self.ready || self.busy() || self.pack_update.is_some() {
@@ -459,6 +464,7 @@ impl App {
                 (Again::Patch, Some(offer)) => {
                     v.phase = v.before_patch;
                     v.patch = Patch::Queued(offer);
+                    v.patch_language.clone_from(&v.tried_language);
                 }
                 // The patch was not even found out.
                 (Again::Start | Again::Patch, _) => {
@@ -556,7 +562,10 @@ impl App {
             self.set(|v| v.patch = Patch::Available(offer));
             return Ok(false);
         }
-        self.set(|v| v.tried_patch = Some(offer));
+        self.set(|v| {
+            v.tried_patch = Some(offer);
+            v.tried_language.clone_from(&v.patch_language);
+        });
         self.wait_for_turn();
         // The list of languages can be open beside the question.
         drop(self.changed.wait_while(self.state.lock().unwrap(), |v| v.pack.working).unwrap());
@@ -592,8 +601,9 @@ impl App {
                 return;
             }
             if view.start_again {
-                drop(view);
-                self.wait_for_turn();
+                // An update replaces the helper, which may still be looking for HD files.
+                let ends = |v: &View| !v.hd_running && (v.hd_state != HdState::Checking || self.stopped());
+                drop(self.changed.wait_while(view, |v| !ends(v)).unwrap());
                 self.run();
                 continue;
             }
@@ -604,6 +614,10 @@ impl App {
                     self.look_for_patch_language(offer);
                 }
                 self.set(|v| {
+                    // "Try again" was pressed meanwhile.
+                    if v.patch != Patch::Checking {
+                        return;
+                    }
                     v.patch = patch;
                     if patch.offer().is_none() {
                         v.language_without_patch();
@@ -733,6 +747,9 @@ pub mod tests {
             "{mode} {language}"
         )
         .unwrap();
+        while Path::new(&format!("{mode}-wait")).exists() {
+            thread::sleep(Duration::from_millis(10));
+        }
         if mode == "probe" || mode == "available" {
             std::process::exit(fs::read_to_string(format!("{mode}-code")).unwrap().parse().unwrap());
         }
@@ -764,6 +781,7 @@ pub mod tests {
                 r#"#!/bin/sh
 [ "$1" = --game ] && [ "$2" -ef . ] && [ "$3" = --mode ] && [ "$5" = --language ] || exit 9
 echo "$4 $6" >> uap-calls
+while [ -f "$4-wait" ]; do sleep 0.05; done
 case "$4" in probe|available) exit "$(cat "$4-code")" ;; esac
 case "$4" in
 *-hotfix) dir="modern-ui/uap-hotfix/$6" ;;
@@ -983,6 +1001,8 @@ echo 'fixture helper log'
             assert_eq!(v.again(), None);
             v.game_open = true;
             assert_eq!(v.again(), Some(Again::Play));
+            v.pack.working = true;
+            assert_eq!(v.again(), None);
         }
     }
 
@@ -1036,6 +1056,35 @@ echo 'fixture helper log'
             });
             assert_eq!(fs::read_to_string(tmp.path().join("uap-calls"))?.matches("install en").count(), 2);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_patch_is_tried_again_while_the_page_looks_for_it() -> Result<()> {
+        let _labels = TEST_LABELS.lock().unwrap();
+        if !supported() {
+            return Ok(());
+        }
+        let tmp = tempdir()?;
+        fixture_helper(tmp.path(), 0, false)?;
+        fs::write(tmp.path().join("available-code"), "21")?;
+        fs::write(tmp.path().join("available-wait"), "")?;
+        let app = App::new(tmp.path().into(), vec![], false);
+        let found = PatchLanguage { id: "zz".into(), name: "Test".into(), size: None, picked: None };
+        app.set(|v| {
+            (v.phase, v.ready) = (Phase::PreparationFailed, true);
+            // The patch alone was asked for, and the page has found a language since then.
+            (v.tried_patch, v.patch_language) = (Some(Offer::English), Some(found));
+        });
+        after_the_start(&app, || {
+            app.look_at_improvements();
+            wait(&app, "helper", |_| tmp.path().join("uap-calls").exists());
+            app.try_again("again:patch");
+            assert!(app.snapshot().patch == Patch::Queued(Offer::English) && app.snapshot().patch_language.is_none());
+            fs::remove_file(tmp.path().join("available-wait")).unwrap();
+            wait(&app, "patch", |v| v.ready && v.patch == Patch::Installed("en"));
+        });
+        assert_eq!(fs::read_to_string(tmp.path().join("uap-calls"))?.matches("install en").count(), 1);
         Ok(())
     }
 

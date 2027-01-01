@@ -210,6 +210,7 @@ struct View {
     start_again: bool,
     /// The patch whose installation began last, and what the launcher told before it.
     tried_patch: Option<Offer>,
+    tried_language: Option<packs::PatchLanguage>,
     before_patch: Phase,
     hd: Option<hd_offer::HdOffer>,
     hd_state: HdState,

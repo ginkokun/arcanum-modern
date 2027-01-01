@@ -258,8 +258,8 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Der Patch ist installiert. Wähle die Sprache noch einmal.", "Patch jest zainstalowany. Wybierz język jeszcze raz.", "パッチは導入済みです。もう一度言語を選ぶと再試行します。",
         ],
         "You can play: no partial patch is active." => [
-            "Играть можно: в игре ничего не изменилось.", "Грати можна: у грі нічого не змінилося.", "Puoi giocare: nessuna patch parziale è attiva.",
-            "Du kannst spielen: Am Spiel wurde nichts geändert.", "Możesz grać: w grze nic się nie zmieniło.", "プレイできます。ゲームに変更はありません。",
+            "Играть можно: незаконченной установки нет.", "Грати можна: незавершеного встановлення немає.", "Puoi giocare: nessuna patch parziale è attiva.",
+            "Du kannst spielen: Kein halb installierter Patch ist aktiv.", "Możesz grać: żadna niepełna łatka nie jest aktywna.", "プレイできます。途中までのパッチは使われません。",
         ],
         "You can play with the data already installed." => [
             "Играть можно с тем, что уже установлено.", "Грати можна з тим, що вже встановлено.", "Puoi giocare con i dati già installati.",
@@ -274,11 +274,11 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "plus Spielstände", "i miejsca na zapisy", "セーブの控えは別",
         ],
         "Unofficial patch with the Race Mod, in %s. Changes quests, scripts, statistics, items and races; a campaign in progress may hit blocked quests or incompatibilities. Saves are copied and checked first, original files stay. HD maps must be prepared again." => [
-            "Неофициальный патч с Race Mod, язык: %s. Меняет задания, скрипты, параметры, предметы и расы; в начатой игре возможны сбои и тупики. Сохранения копируются и проверяются, оригиналы остаются. HD-карты нужно готовить заново.", "Неофіційний патч із Race Mod, мова: %s. Змінює завдання, скрипти, параметри, предмети й раси; у розпочатій грі можливі збої й глухі кути. Збереження копіюються й перевіряються, оригінали лишаються. HD-мапи треба готувати знову.", "Patch non ufficiale con Race Mod, lingua: %s. Cambia missioni, script, statistiche, oggetti e razze; una partita in corso può bloccarsi o essere incompatibile. Salvataggi copiati e verificati, originali conservati. Le mappe HD vanno rifatte.",
-            "Inoffizieller Patch mit Race Mod, Sprache: %s. Ändert Quests, Skripte, Werte, Gegenstände und Völker; im laufenden Spiel sind Fehler oder Sackgassen möglich. Spielstände werden kopiert und geprüft, Originale bleiben. HD-Karten neu erstellen.", "Nieoficjalny patch z Race Mod, język: %s. Zmienia zadania, skrypty, statystyki, przedmioty i rasy; w rozpoczętej grze możliwe są błędy i blokady zadań. Zapisy są kopiowane i sprawdzane, oryginały zostają. Mapy HD trzeba przygotować ponownie.", "Race Mod入りの非公式パッチ（%s）。クエスト、スクリプト、能力値、アイテム、種族を変更します。進行中のゲームではクエストが止まるなどの不具合が出ることがあります。セーブは先にコピーして検証し、元のファイルは残ります。HDマップは作り直しが必要です。",
+            "Неофициальный патч с Race Mod, язык: %s. Меняет задания, скрипты, параметры, предметы и расы; в начатой игре возможны сбои заданий. Сначала копия и проверка сохранений, оригиналы остаются. HD-карты нужно готовить заново.", "Неофіційний патч із Race Mod, мова: %s. Змінює завдання, скрипти, параметри, предмети й раси; у розпочатій грі можливі збої завдань. Спершу копія й перевірка збережень, оригінали лишаються. HD-мапи треба готувати знову.", "Patch non ufficiale con Race Mod, lingua: %s. Cambia missioni, script, statistiche, oggetti e razze; una partita in corso può bloccarsi o essere incompatibile. Salvataggi prima copiati e verificati, originali conservati. Le mappe HD vanno rifatte.",
+            "Inoffizieller Patch mit Race Mod, Sprache: %s. Ändert Quests, Skripte, Werte, Gegenstände und Völker; im laufenden Spiel können Quests hängen oder Fehler auftreten. Spielstände werden erst kopiert und geprüft, Originale bleiben. HD-Karten müssen neu erstellt werden.", "Nieoficjalny patch z Race Mod, język: %s. Zmienia zadania, skrypty, statystyki, przedmioty i rasy; w rozpoczętej grze możliwe są błędy i blokady zadań. Zapisy są najpierw kopiowane i sprawdzane, oryginały zostają. Mapy HD trzeba przygotować ponownie.", "Race Mod入りの非公式パッチ（%s）。クエスト、スクリプト、能力値、アイテム、種族を変更します。進行中のゲームではクエストが止まるなどの不具合が出ることがあります。セーブは先にコピーして検証し、元のファイルは残ります。HDマップは作り直しが必要です。",
         ],
         "Fix dialogues, items and areas, in %s. Your UAP stays. Saves are copied and checked first. HD maps must be prepared again. Some fixes may not reach a game in progress." => [
-            "Исправляют диалоги, предметы и места, язык: %s. Ваш UAP остаётся. Сохранения копируются и проверяются. HD-карты нужно готовить заново. В начатой игре сработает не всё.", "Виправляють діалоги, предмети й місця, мова: %s. Ваш UAP лишається. Збереження копіюються й перевіряються. HD-мапи треба готувати знову. У розпочатій грі спрацює не все.", "Correggono dialoghi, oggetti e zone, lingua: %s. Il tuo UAP resta. I salvataggi sono prima copiati e verificati. Le mappe HD vanno rifatte. Alcune correzioni possono non agire su una partita in corso.",
+            "Исправляют диалоги, предметы и места, язык: %s. Ваш UAP остаётся. Сохранения сначала копируются и проверяются. HD-карты нужно готовить заново. В начатой игре сработает не всё.", "Виправляють діалоги, предмети й місця, мова: %s. Ваш UAP лишається. Збереження спершу копіюються й перевіряються. HD-мапи треба готувати знову. У розпочатій грі спрацює не все.", "Correggono dialoghi, oggetti e zone, lingua: %s. Il tuo UAP resta. I salvataggi sono prima copiati e verificati. Le mappe HD vanno rifatte. Alcune correzioni possono non agire su una partita in corso.",
             "Korrigieren Dialoge, Gegenstände und Gebiete, Sprache: %s. Dein UAP bleibt. Spielstände werden erst kopiert und geprüft. HD-Karten müssen neu erstellt werden. Manches wirkt im laufenden Spiel nicht.", "Poprawiają dialogi, przedmioty i obszary, język: %s. Twój UAP zostaje. Zapisy są najpierw kopiowane i sprawdzane. Mapy HD trzeba przygotować ponownie. W rozpoczętej grze część poprawek może nie działać.", "会話、アイテム、エリアを修正します（%s）。導入済みのUAPは残ります。セーブは先にコピーして検証します。HDマップは作り直しが必要です。進行中のゲームには効かない修正もあります。",
         ],
         "What happened is written in ArcanumModern/launcher.log, modern-ui/uap-probe.log and preparation.log in modern-ui/uap-en, uap-fr or uap-hotfix." => [
@@ -573,13 +573,13 @@ fn spanish(en: &str) -> &str {
         "The patch is installed. Choose the language again to retry." => {
             "El parche está instalado. Vuelve a elegir el idioma para reintentarlo."
         }
-        "Needs 2 GB" => "Reserva 2 GB",
+        "Needs 2 GB" => "Requiere 2 GB",
         "and room for saves" => "y para las copias",
         "Unofficial patch with the Race Mod, in %s. Changes quests, scripts, statistics, items and races; a campaign in progress may hit blocked quests or incompatibilities. Saves are copied and checked first, original files stay. HD maps must be prepared again." => {
-            "Parche no oficial con Race Mod, en %s. Cambia misiones, scripts, características, objetos y razas; una partida en curso puede bloquearse o ser incompatible. Las partidas se copian y verifican, los originales se conservan. Habrá que regenerar los mapas HD."
+            "Parche no oficial con Race Mod, en %s. Cambia misiones, scripts, características, objetos y razas; una partida en curso puede bloquearse o ser incompatible. Antes se copian y verifican las partidas, los originales se conservan. Habrá que regenerar los mapas HD."
         }
         "Fix dialogues, items and areas, in %s. Your UAP stays. Saves are copied and checked first. HD maps must be prepared again. Some fixes may not reach a game in progress." => {
-            "Corrigen diálogos, objetos y zonas, en %s. Tu UAP se conserva. Las partidas se copian y verifican. Habrá que regenerar los mapas HD. Algunas correcciones no afectan a partidas en curso."
+            "Corrigen diálogos, objetos y zonas, en %s. Tu UAP se conserva. Antes se copian y verifican las partidas. Habrá que regenerar los mapas HD. Algunas correcciones no afectan a partidas en curso."
         }
         _ => en,
     }
@@ -587,7 +587,7 @@ fn spanish(en: &str) -> &str {
 
 pub fn status_text(v: &View, language: &str) -> String {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
-    if v.game_open {
+    if v.tells_of_the_game() {
         let (first, second) = crate::window::game_open(language);
         return format!("{first} {second}");
     }

@@ -134,7 +134,7 @@ fn language_line(v: &View, language: &str) -> String {
 /// promised about the next start. `cancelled`: an early Play has stopped all downloads.
 pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) -> (bool, String, String) {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
-    if v.game_open {
+    if v.tells_of_the_game() {
         let (first, second) = game_open(language);
         return (true, first, second);
     }
@@ -280,7 +280,7 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
         );
         // What "Try again" downloads, with the language that comes too.
         let size = v.tried_patch.map_or_else(String::new, |offer| {
-            size_text(language, download_size(offer, v.patch_language.as_ref()))
+            size_text(language, download_size(offer, v.tried_language.as_ref()))
         });
         return Card { kind: "failed", title, size, text, ..Default::default() };
     }
@@ -317,7 +317,7 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
     let (mut text, mut note) = if hotfix {
         (
             tr(
-                "Corrigent dialogues, objets et zones, en %s. Votre UAP est conservé. Sauvegardes copiées et vérifiées. Cartes HD à préparer de nouveau. Certaines corrections n’agissent pas sur une partie en cours.",
+                "Corrigent dialogues, objets et zones, en %s. Votre UAP est conservé. Sauvegardes d’abord copiées et vérifiées. Cartes HD à préparer de nouveau. Certaines corrections n’agissent pas sur une partie en cours.",
                 "Fix dialogues, items and areas, in %s. Your UAP stays. Saves are copied and checked first. HD maps must be prepared again. Some fixes may not reach a game in progress.",
             ),
             String::new(),
@@ -325,7 +325,7 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
     } else {
         (
             tr(
-                "Patch non officiel avec Race Mod, en %s. Modifie quêtes, scripts, caractéristiques, objets et races ; une partie en cours peut se bloquer ou être incompatible. Sauvegardes copiées, originaux conservés. Cartes HD à préparer de nouveau.",
+                "Patch non officiel avec Race Mod, en %s. Modifie quêtes, scripts, caractéristiques, objets et races ; une partie en cours peut se bloquer ou être incompatible. Sauvegardes d’abord copiées et vérifiées, originaux conservés. Cartes HD à préparer de nouveau.",
                 "Unofficial patch with the Race Mod, in %s. Changes quests, scripts, statistics, items and races; a campaign in progress may hit blocked quests or incompatibilities. Saves are copied and checked first, original files stay. HD maps must be prepared again.",
             ),
             // Two lines beside the button.
@@ -392,8 +392,8 @@ mod tests {
         let _labels = crate::TEST_LABELS.lock().unwrap();
         for (language, words) in [
             ("en", ["2 GB", "Saves are copied", "HD maps", "campaign in progress"]),
-            ("fr", ["2 Go", "Sauvegardes copiées", "Cartes HD", "partie en cours"]),
-            ("es", ["2 GB", "partidas se copian", "mapas HD", "partida en curso"]),
+            ("fr", ["2 Go", "Sauvegardes d’abord copiées et vérifiées", "Cartes HD", "partie en cours"]),
+            ("es", ["2 GB", "copian y verifican las partidas", "mapas HD", "partida en curso"]),
         ] {
             let v = View { phase: Phase::Awaiting(Offer::English), ..View::default() };
             let card = patch_card(&v, v.phase.offer(), language);

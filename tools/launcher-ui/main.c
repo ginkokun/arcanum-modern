@@ -317,7 +317,9 @@ static void append(char** text, unsigned char** styles, size_t* size, const char
     *size += n;
 }
 
-static bool is_long(const char* status) { return text_width(BOOK, TEXT, status) > at.right - at.left; }
+/* Try again takes some of the line. */
+static float status_width(void) { return at.state.w - (extra.again ? items[AGAIN].r.w + 10 : 0); }
+static bool is_long(const char* status) { return text_width(BOOK, TEXT, status) > status_width(); }
 
 /* A status that does not fit on its line, such as an error with a long address,
  * is also shown in full above the news, where it wraps and scrolls. */
@@ -602,6 +604,7 @@ static void read_state(const char* path)
         // A launcher knows the levels up to its own.
         action("window:1");
         action("window:2");
+        action("window:3");
     }
     SDL_free(parsed);
     SDL_free(seen);
@@ -1027,7 +1030,7 @@ static void draw_status(void)
         SDL_FRect key = items[AGAIN].r;
         draw_key(key, extra.again, pointed_at(AGAIN) ? BRIGHT : 0xffd99a, false, pointed_at(AGAIN));
         // In the middle of the window, if there is room beside the key.
-        float widest = SDL_max(text_width(BOOK, TEXT, first), two ? text_width(BOOK, TEXT, second) : 0), side = key.w + 10;
+        float widest = SDL_max(text_width(BOOK, TEXT, first), two ? text_width(BOOK, TEXT, second) : 0), side = r.w - status_width();
         r.w -= side;
         if (widest <= r.w - side) {
             r.x += side;

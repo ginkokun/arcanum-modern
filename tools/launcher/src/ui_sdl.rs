@@ -170,7 +170,7 @@ impl Controls {
             v.progress(),
             self.prefs.auto_play,
             // An older window has nothing else to try again with.
-            !v.busy() && !v.phase.fatal() && !(self.together && v.game_open),
+            !v.busy() && !v.phase.fatal() && !(self.tries_again && v.tells_of_the_game()),
             !v.busy(),
             v.phase.offer().map_or(u8::from(v.phase.has_offer()), |offer| offer.code()),
             u8::from(!COMMUNITY_URL.is_empty() && !self.app.preview),
@@ -332,7 +332,9 @@ impl Controls {
         }
         if let Some(level) = action.strip_prefix("window:") {
             self.together = true;
-            self.whole_list = level != "1";
+            let level = level.parse::<u32>().unwrap_or(1);
+            self.whole_list = level >= 2;
+            self.tries_again = level >= 3;
             return;
         }
         if let Some((width, height)) = action.strip_prefix("display:").and_then(|s| s.split_once(':')) {
@@ -844,8 +846,10 @@ mod tests {
         assert!(ui.tick() == Next::Wait && !ui.auto_start());
         // An older window has only Play to try it again with.
         assert!(playable(&ui) && ui.renderer_state().contains("\nThe game is open. Close it to update it or to start it again.\n"));
-        ui.renderer_action("window:2");
-        assert!(!playable(&ui));
+        for (level, grey) in [("window:1", false), ("window:2", false), ("window:3", true), ("window:4", true)] {
+            ui.renderer_action(level);
+            assert_eq!(playable(&ui), !grey, "{level}");
+        }
         let window = ui.window_state("");
         assert!(window.contains("\nstatus\t1\tThe game is open.\tClose it to update it or to start it again.\nagain\tTry again\tplay\n"), "{window}");
         // It is closed now, so the same key starts it.
@@ -856,6 +860,42 @@ mod tests {
         ui.renderer_action("again:start");
         assert!(app.snapshot().start_again && ui.tick() == Next::Wait);
         assert!(!ui.window_state("").contains("\nagain\t"));
+        Ok(())
+    }
+
+    #[test]
+    fn that_the_game_is_open_hides_nothing_else() -> Result<()> {
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let tmp = tempfile::tempdir()?;
+        let app = App::new(tmp.path().to_owned(), vec![], false);
+        let mut ui = Controls::new(&app, Preferences { language: "en".into(), auto_play: true });
+        ui.renderer_action("window:3");
+        let open = |ui: &mut Controls, ago: u64| {
+            app.set(|v| {
+                *v = View { ready: true, phase: Phase::Current, game_open: true, ..Default::default() };
+            });
+            ui.view = app.snapshot();
+            ui.game_asked = Instant::now().checked_sub(Duration::from_secs(ago));
+            assert!(ui.tick() == Next::Wait);
+        };
+        let told = |ui: &Controls| ui.window_state("").contains("\tThe game is open.\t");
+        open(&mut ui, 0);
+        assert!(told(&ui));
+        // A job has more to tell, and what has failed is tried again itself.
+        app.set(|v| (v.ready, v.phase) = (false, Phase::Preparing(crate::Mode::Install)));
+        assert!(ui.tick() == Next::Wait && !told(&ui) && !ui.window_state("").contains("\nagain\t"));
+        app.set(|v| (v.ready, v.phase) = (true, Phase::PreparationFailed));
+        assert!(ui.tick() == Next::Wait && !told(&ui) && ui.window_state("").contains("\tagain:patch\n"));
+        open(&mut ui, 0);
+        app.set(|v| v.hd_state = HdState::Failed(5));
+        assert!(ui.tick() == Next::Wait && !told(&ui));
+        // So does something else that the player does.
+        open(&mut ui, 0);
+        ui.renderer_action("pick:local:movies-800");
+        assert!(!app.snapshot().game_open);
+        // Once it is closed, Play works again. Nothing starts by itself.
+        open(&mut ui, 60);
+        assert!(!told(&ui) && !ui.auto_start() && ui.renderer_state().split(' ').nth(2) == Some("true"));
         Ok(())
     }
 

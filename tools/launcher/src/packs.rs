@@ -63,6 +63,8 @@ struct Store {
     /// Of the download that `fetch` is busy with.
     loading: Loading,
     catalogue_url: Option<String>,
+    /// An interrupted installation is put right when its pack is read.
+    repairs: bool,
     // Reuse checks within one rendering pass. Mutations check disk afresh.
     checked: Option<RefCell<HashMap<String, Rc<Pack>>>>,
 }
@@ -139,6 +141,7 @@ impl Store {
             other_patch: false,
             catalogue,
             checked: None,
+            repairs: true,
             language_override: std::env::var_os(LANGUAGE).map(|s| s.to_string_lossy().into_owned()),
             #[cfg(test)]
             catalogue_url: Some(catalogue_url()),
@@ -317,9 +320,10 @@ impl Store {
         }
         let path = self.dir.join(locale);
         // Recover an interruption between the two installation renames.
-        if path
-            .symlink_metadata()
-            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        if self.repairs
+            && path
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
         {
             let old = self.dir.join(format!("{locale}.previous"));
             if validate(&old).is_ok_and(|m| m.meta.locale == locale) {
@@ -711,9 +715,13 @@ fn legacy_encoding(locale: &str) -> Option<&'static str> {
     }
 }
 
-/// The words of the chosen language, and its name. Changes nothing in the folder.
+/// The words of the chosen language, and its name. Changes nothing in the folder: another
+/// launcher may be at work there.
 pub fn load_labels(root: &Path, engine: &str) -> Option<String> {
-    Some(Store::open(root, engine).ok()?.load_labels()).filter(|language| !language.is_empty())
+    let mut store = Store::open(root, engine).ok()?;
+    store.cache();
+    store.repairs = false;
+    Some(store.load_labels()).filter(|language| !language.is_empty())
 }
 
 pub fn pack_environment(root: &Path, cmd: &mut Command) {
@@ -786,7 +794,8 @@ impl App {
         self.set(|v| {
             // What was chosen in the list stays, also if it was chosen a moment ago.
             let chosen = v.pack.picker_pending || store.choice() != "auto";
-            if !chosen && v.patch_language.as_ref().is_none_or(|l| l.picked.is_none()) {
+            let taken = chosen || matches!(v.patch, crate::Patch::Queued(_));
+            if !taken && v.patch_language.as_ref().is_none_or(|l| l.picked.is_none()) {
                 v.patch_language = language;
             }
             if v.pack.picker_name.is_empty() {
