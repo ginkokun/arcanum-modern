@@ -16,6 +16,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -132,7 +133,7 @@ def misplaced(new):
             yield f'draws a piece out of its shape: {kind}'
         elif menu.outside(rect, case) > 0:
             yield f'{kind} {rect} leaves the case'
-    texts = [(rect, text) for rect, text in new.texts if rect[2] > 1 and text.strip()]
+    texts = sorted(((rect, text) for rect, text in new.texts if rect[2] > 1 and text.strip()), key=lambda it: it[0][1])
     plates = [(rect, kind) for rect, kind in new.faces if kind in ('WORDS', 'NAMES', 'TABLE', 'PANEL', 'PLATE', 'OVAL', 'WORKS')]
     slips = [rect for rect, name in new.pictures if name.endswith(SLIP)]
     hint = None
@@ -148,6 +149,8 @@ def misplaced(new):
             if menu.overlap(rect, plate) > rect[3] / 2 and menu.outside(rect, plate) > -CLEAR:
                 yield f'"{text}" is {-menu.outside(rect, plate):.1f} from the edge of {kind}'
         for other, second in texts[i + 1:]:
+            if other[1] > rect[1] + rect[3]:
+                break
             if menu.overlap(rect, other) > 2.5 and not (hint and menu.overlap(other, hint) > 0) and not (text == second and menu.near(rect, other, 3)):
                 yield f'"{text}" and "{second}" overlap by {menu.overlap(rect, other):.1f}'
     hovered = place(new, 'hovered')
@@ -202,11 +205,18 @@ def main():
             if language == 'French':
                 environment['PROBE_FRENCH'] = '1'
             began = time.monotonic()
-            try:
-                made = subprocess.run([str(probe), *screens], cwd=temp, env=environment, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
-            except subprocess.TimeoutExpired as late:
-                raise SystemExit(f'{language}, without {without or "nothing"}: the probe has not ended\n{late.stdout[-600:]}')
-            print(f'{language} {screens} without {without}: {time.monotonic() - began:.1f} s, {len(made.stdout)} letters', flush=True)
+            with subprocess.Popen([str(probe), *screens], cwd=temp, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as running:
+                threading.Timer(50, running.kill).start()
+                said = running.stdout.read(40_000_000)
+                running.kill()
+            said = said.decode('utf-8', 'replace')
+            windows = [line for line in said.splitlines() if line.startswith('W')]
+            print(f'{language} {screens} without {without}: {time.monotonic() - began:.1f} s, {len(said)} letters, {len(windows)} windows, last {windows[-1:]}', flush=True)
+            if len(said) > 30_000_000 or running.returncode:
+                lines = said.splitlines()
+                print('\n'.join(lines[-12:]), flush=True)
+                os._exit(3)
+            made = subprocess.CompletedProcess([], 0, said, '')
             if made.returncode:
                 raise SystemExit(f'{language}, without {without or "nothing"}: the probe stopped with {made.returncode}\n{made.stdout[-600:]}\n{made.stderr[-6000:]}')
             return made.stdout
@@ -235,7 +245,7 @@ def main():
     said = [text for _, texts in results for text in texts]
     for text in said[:400]:
         print(text)
-    assert count > 800
+    assert count > 1000
     if said:
         raise SystemExit(f'{len(said)} faults in {count} sheets')
     print(f'PASS: {count} character sheets keep what the former ones had')
