@@ -700,6 +700,9 @@ impl App {
         if let Ok(mut s) = Store::open(&self.root, &engine) {
             s.catalogue_url = self.source.get().map(|source| source.catalogue.clone());
             s.cache();
+            // The HD card waits for these words, but not for the network.
+            let lang = s.load_labels();
+            self.set(|v| v.pack.language = lang);
             if !self.stopped()
                 && !self.phase().preparation_failed()
                 && s.offer_french(&crate::platform::system_language())
@@ -718,8 +721,11 @@ impl App {
     }
 
     fn prompt_french_pack(&self, store: &mut Store) {
-        let previous = self.phase();
         let mut view = self.state.lock().unwrap();
+        if view.leaving {
+            return;
+        }
+        let previous = view.phase;
         view.pack.open = false;
         view.pack.language = "fr".into();
         view.pack_update = None;
@@ -734,6 +740,7 @@ impl App {
         drop(view);
         match choice {
             Phase::FrenchPackChoice(true) => {
+                self.wait_for_turn();
                 let result = store.choose_game_language("fr", true, &|| self.stopped(), || true);
                 store.cache();
                 if let Err(e) = result {
@@ -799,6 +806,7 @@ impl App {
                     v.pack_update = Some(PackUpdate::Downloading(label.clone()));
                 });
                 s.checked = None;
+                self.wait_for_turn();
                 let result = s
                     .stage_download(locale, cancelled, || {
                         self.set(|v| v.pack_update = Some(PackUpdate::Installing(label.clone())));

@@ -131,7 +131,7 @@ twice. The original game and saves stay in place. See the [translator guide](htt
 ### Manually installed translations
 
 These settings apply only to translations installed outside the launcher.
-If a patch is incompatible with your translation, choose **Continue without installing**.
+If a patch is incompatible with your translation, do not install it. **Play** starts the game without it.
 
 Close the game. Open or create `modern-ui/settings.ini` in the game folder.
 Keep a single `GameEncoding` line with no section header. Use plain text

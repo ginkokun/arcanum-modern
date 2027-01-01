@@ -347,18 +347,76 @@ def test_cards_of_the_improvements(ui):
     places = [[line for line in ui.run(ui.state(new=room[:2] + [f'movies\t{warning}\tText\t1'] + room[3:], offer=1), 'targets')
                if 'movie' in line or 'install' in line] for warning in (0, 1)]
     assert places[0] == places[1] and len(places[0]) == 5, places
-    # And the text has room in every language: the wheel does not move it.
-    for text in hd_texts():
-        card = '\t'.join([*room[1].split('\t')[:5], text, *room[1].split('\t')[6:]])
-        state = ui.state(new=[room[0], card, 'movies\t1\tThe movies need 3 GB more space.\\nPictures only.\t1', *room[3:]], offer=1)
-        seen = ui.run(state, 'point=movie-1', 'frame', 'wheel=-1', 'frame')
-        assert seen[0] == seen[1], text
+    # And both texts have room in every language.
+    warning = 'movies\t1\tThe movies need 3 GB more space.\\nPictures only.\t1'
+    shown = [(words, sizes, patch) for text, later, patch in card_texts()
+             for words, sizes in ((f'{text} {later}', room[2]), (text, warning))]
+    steps = []
+    for words, sizes, patch in shown:
+        card = '\t'.join([*room[1].split('\t')[:5], words, *room[1].split('\t')[6:]])
+        steps += [ui.state(new=[room[0], card, sizes, *room[3:-1], patch], offer=1), 'cards']
+    lines = ui.run(*steps, ui.state(new=[room[0], card.replace(words, words * 3), *room[2:]], offer=1), 'cards')
+    for end, texts in zip(lines, shown):
+        assert end == 'below the end: 0 0', (end, texts)
+    assert len(lines) == len(shown) + 1 and lines[-1] != lines[0]
     # Each answer, warning and number is drawn.
     variants = [ASKED, ASKED[:-1], ASKED[:1] + (ASKED[1].replace('96', '95'),) + ASKED[2:],
                 ASKED[:2] + (ASKED[2].replace('\t0\t', '\t1\t'),) + ASKED[3:],
                 ASKED[:3] + (ASKED[3][:-1] + '1', ASKED[4][:-1] + '0') + ASKED[5:], ASKED + ('later\tunknown', 'card\tnew\t')]
     drawn = ui.frames(*(ui.state(new=lines, offer=21) for lines in variants))
     assert len(set(drawn[:-1])) == len(drawn) - 1 and drawn[-1] == drawn[0]
+
+
+def named(*names, asked=None):
+    """What a launcher adds that takes its answers by name: the open questions, and the cards that can be installed."""
+    return (f'questions\t{len(names) if asked is None else asked or ""}',
+            *(f'answer\t{"hd" if name == "hd" else "patch"}\t{name}' for name in names))
+
+
+def test_answers_name_their_card(ui):
+    both = ui.state(new=ASKED + named('hd', 'uap'), offer=21)
+    # A launcher that gives no names gets the words of the window before.
+    assert ui.run(ui.state(new=ASKED, offer=21), 'wait=1100', 'click=play') == ['play']
+    # The window says once that it can do this, before anything else.
+    assert ui.run(both, 'click=install-hd', both, 'click=install-patch', 'click=movie-1') == [
+        'window:1', 'install:hd', 'install:uap', 'pick:local:movies-800']
+    other = ui.state(new=ASKED[:-1] + (ASKED[-1].replace('UAP 2.0.2', 'UAP Hotfixes'),) + named('hd', 'hotfix'), offer=13)
+    assert ui.run(other, 'click=install-patch', 'wait=1100', 'click=play')[1:] == ['install:hotfix', 'play:hd,hotfix']
+    # Play refuses what was on the screen for a second, and nothing else.
+    def play(*steps):
+        return ui.run(*steps, 'click=play')[-1]
+    assert play(both) == 'play:' and play(both, 'wait=700') == 'play:'
+    assert play(both, 'wait=1100') == 'play:hd,uap'
+    news = ui.state(new=('page\tnews', *ASKED[1:], *named('hd', 'uap')), offer=21)
+    writing = ui.state(new=ASKED + named('hd', 'uap'), offer=21, tab=1)
+    languages = ui.state(new=ASKED + named('hd', 'uap'), offer=21, tab=3)
+    assert ui.run(both, other, news, 'click=play').count('window:1') == 1
+    assert play(languages, 'wait=1100', both, 'wait=10') == 'play:', 'The list covers the cards'
+    for elsewhere in (news, writing):
+        assert play(both, 'wait=1100', elsewhere, 'wait=10') == 'play:hd,uap', 'They were seen before'
+        assert play(elsewhere, 'wait=1100') == 'play:', 'Nobody saw the questions behind another page'
+        assert play(both, 'wait=10', elsewhere, 'wait=1100', both, 'wait=10') == 'play:', 'A moment is not enough'
+    alone = ui.state(new=ASKED[:1] + ASKED[7:] + named('uap'), offer=21)
+    assert play(alone, 'wait=1100', both, 'wait=10') == 'play:uap', 'The other card has just arrived'
+    assert play(both, 'wait=1100', alone, 'wait=10') == 'play:uap' and play(alone, 'wait=1100', other, 'wait=10') == 'play:'
+    # The red number counts questions. What was refused stays, without a number.
+    frames = [ui.run(ui.state(new=ASKED + named('hd', 'uap', asked=n), offer=21), 'frame')[-1] for n in (0, 1, 2)]
+    assert len(set(frames)) == 3
+
+
+def test_cards_without_a_button(ui):
+    title = 'UAP 2.0.2, Hotfixes 1.2.0\t485 MB\tUnofficial patch.'
+    cards = {kind: f'card\tpatch\t{kind}\t{title}\t{note}\t' for kind, note in (
+        ('done', 'Installed'), ('wait', 'Its turn comes next.\\nIt starts by itself.'), ('busy', ''), ('failed', ''))}
+    states = {kind: ui.state(new=ASKED[:-1] + (card,) + named('hd')) for kind, card in cards.items()}
+    frames = ui.run(*(step for state in states.values() for step in (state, 'frame')))[1:]
+    assert len(set(frames)) == 3, 'A tick, a reason to wait, and two without a note'
+    for state in states.values():
+        assert not [name for name in targets(ui.run(state, 'targets')) if name == 'install-patch']
+    # A card that answers does not hand its key press on to Play.
+    asked = ui.state(new=ASKED + named('hd', 'uap'), offer=21)
+    lines = ui.run(asked, 'click=install-patch', states['busy'], 'focus', 'key=return', 'focus')
+    assert 'focus nothing' in lines and not any(line.startswith('play') for line in lines), lines
 
 
 def test_the_two_files_belong_together(ui):
@@ -419,25 +477,43 @@ def french_and_spanish(name):
         yield from (json.loads(text) for text in re.findall(pattern, code)[:1])
 
 
-def hd_texts():
-    """What the HD files are, in the languages of the launcher, and the longest text of the released packs."""
-    names = ('In HD: %s.', 'movies', 'portraits', 'story slides', 'The places you walk through keep their original graphics.')
-    for title, *parts, places in (names, *zip(*map(french_and_spanish, names))):
-        yield f'{title.replace("%s", ", ".join(parts))} {places}'
-    yield 'У HD: ролики, портрети, сюжетні ілюстрації. Місця, якими ви ходите, залишаються з оригінальною графікою.'
+def card_texts():
+    """Both cards in the languages of the launcher, and the longest text of the released packs. Those run
+    with UAP, so that beside them only the Hotfixes can ask."""
+    sizes = '\tUAP\t485 MB\t', 'Needs 2 GB\\nand room for saves'
+    source = (ROOT/'tools/launcher/src/window.rs').read_text(encoding='utf-8')
+    uap, hotfix = (re.search(rf'"({start}[^"]*)"', source)[1] for start in ('Unofficial patch', 'Fix dialogues'))
+    def patch(text, note=''):
+        return f'card\tpatch\task{sizes[0]}{text.replace("%s", "English")}\t{note}\tInstall'
+    def both(name):
+        return (name, *french_and_spanish(name))
+    names = ('In HD: %s.', 'movies', 'portraits', 'story slides', 'The places you walk through keep their original graphics.',
+             'Later: here or in Options > Graphics.')
+    for (title, *parts, places, later), *patches in zip(zip(*map(both, names)), both(uap), both(hotfix)):
+        for text, note in zip(patches, (sizes[1], '')):
+            yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(text, note)
+    for later in window_words()[names[-1]]:
+        text = 'У HD: ролики, портрети, сюжетні ілюстрації. Місця, якими ви ходите, залишаються з оригінальною графікою.'
+        yield text, later, patch(hotfix)
+        yield text, later, 'card\tpatch\tquiet\tUAP\t\tNone now.\t\t'
 
 
 def test_words_keep_their_size(ui):
     """No sentence of a released language becomes smaller than the letters of the older window."""
     words = window_words()
     room = {'Improvements': 260, 'Release notes': 260, 'None': 78, '%s free': 128, 'Movie size, %s suits this screen:': 340,
-            'Needs 2 GB': 150, 'and room for saves': 150}
+            'Needs 2 GB': 150, 'and room for saves': 150, 'Installed': 320}
     # A message about the language leaves one line for the state and what follows from it.
     before = {'You can play: no partial patch is active.': words['The patch could not be installed.'],
               'If you play now, a new version waits for the next start.': ['Проверяются обновления… ·'] * 6}
     texts = [(name, text) for name, all_texts in words.items() for text in all_texts]
     texts += [('', f'{first} {second}') for name, firsts in before.items() for first, second in zip(firsts, words[name])]
     texts += [(name, text) for name in words | room for text in (name, *french_and_spanish(name))]
+    # Each sentence has a line of its own in the card.
+    for name in ('Its turn comes next. It starts by itself.', 'Paused for now. It goes on by itself.'):
+        room[name] = 320
+        texts = [part for part in texts if part[0] != name] + [
+            (name, line) for text in (name, *words[name], *french_and_spanish(name)) for line in re.split(r'(?<=\.) |(?<=。)', text)]
     assert len(texts) >= 8 * len(words) > 100, len(texts)
     examples = {'%s free': '100,5 GB', 'Movie size, %s suits this screen:': '1080'}
     widths = ui.run(ui.state(), *(f'width={text.replace("%s", examples.get(name, "Українська 1.10.10"))}' for name, text in texts))

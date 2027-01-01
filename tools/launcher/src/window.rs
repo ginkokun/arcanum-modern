@@ -1,13 +1,14 @@
 //! `state.txt.window`: what the window shows beyond `state.txt`. An older window does not read
 //! it, and an older launcher does not write it. Each line is a name and its values between
 //! tabs, and the window skips the names that it does not know.
+use crate::preparation::Reason;
 use crate::text::{localized, status_text};
 use crate::*;
 
 /// One of the two improvements.
 #[derive(Debug, Default, PartialEq)]
 pub struct Card {
-    /// "ask", "busy", "failed", or "quiet" when there is nothing to decide.
+    /// "ask", "busy", "wait", "done", "failed", or "quiet" when there is nothing to decide.
     pub kind: &'static str,
     pub title: String,
     pub size: String,
@@ -48,17 +49,22 @@ pub fn checksum(state: &str) -> u32 {
     state.bytes().fold(2_166_136_261_u32, |hash, b| (hash ^ u32::from(b)).wrapping_mul(16_777_619))
 }
 
-/// The card that is open by itself: a question, its installation or its failure.
-pub fn open_card(phase: Phase) -> &'static str {
-    match phase {
+/// The cards that are open by themselves: a question, its installation or its failure.
+pub fn open_cards(v: &View) -> [&'static str; 2] {
+    let patch = match v.phase {
         Phase::Awaiting(_) | Phase::Preparing(Mode::Install | Mode::InstallHotfix) => "patch",
         Phase::PreparationFailed => "patch failed",
         Phase::OfferFrenchPack | Phase::FrenchPackChoice(true) => "french",
         Phase::FrenchPackFailed => "french failed",
-        Phase::OfferHd | Phase::HdChoice(true) => "hd",
-        Phase::HdFailed(_) => "hd failed",
+        _ if matches!(v.patch, Patch::Queued(_)) => "patch",
         _ => "",
-    }
+    };
+    let hd = match v.hd_state {
+        HdState::Asking | HdState::Waiting | HdState::Downloading => "hd",
+        HdState::Failed(_) => "hd failed",
+        _ => "",
+    };
+    [patch, hd]
 }
 
 /// The second sentence has a line of its own.
@@ -74,8 +80,70 @@ pub fn sentences(text: &str) -> (String, String) {
     (text.into(), String::new())
 }
 
-/// What goes on, and what follows from it for the player. True for a warning.
-pub fn status_lines(v: &View, language: &str) -> (bool, String, String) {
+/// Each sentence on a line of its own.
+pub fn lines(text: &str) -> String {
+    let (first, second) = sentences(text);
+    format!("{first}\n{second}").trim_end().into()
+}
+
+/// What goes on, and what follows from it for the player. True for a warning. Play refuses only
+/// what was seen, so beside a question that is still to come, or behind another page, nothing is
+/// promised about the next start. `cancelled`: an early Play has stopped all downloads.
+pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) -> (bool, String, String) {
+    let tr = |fr: &str, en: &str| localized(language, fr, en);
+    let resting = v.resting();
+    let (warning, first, second) = match v.hd_state {
+        HdState::Downloading | HdState::Failed(_) if resting => {
+            let (warning, text) = crate::hd_offer::status_line(v, language);
+            let (first, second) = if warning { sentences(&text) } else { (text, String::new()) };
+            (warning, first, second)
+        }
+        _ => phase_lines(v, language),
+    };
+    let together = || {
+        let between = match first.chars().last() {
+            _ if second.is_empty() => "",
+            Some('。') => "",
+            Some('.') => " ",
+            _ => " · ",
+        };
+        format!("{first}{between}{second}")
+    };
+    if !v.asks() || v.busy() {
+        if v.hd_state == HdState::Downloading && v.failed() {
+            return (warning, together(), crate::hd_offer::status_line(v, language).1);
+        }
+        let second = match v.hd_state {
+            HdState::Downloading if resting => tr(
+                "Vous pouvez jouer : le téléchargement continue en arrière-plan.",
+                "You can play now: the download continues in the background.",
+            ),
+            HdState::Checking if resting && second.is_empty() => crate::hd_offer::checking(language),
+            _ => second,
+        };
+        return (warning, first, second);
+    }
+    let free = if in_view && v.phase == Phase::OfferFrenchPack {
+        "Si vous continuez sans installer, la question ne sera plus posée.".into()
+    } else if !in_view || crate::hd_offer::asks_later(v.hd_state, cancelled) {
+        tr(
+            "Vous pouvez jouer sans les améliorations, elles restent dans leur onglet.",
+            "You can play without the improvements, they stay in Improvements.",
+        )
+    } else {
+        tr(
+            "Vous pouvez jouer sans les améliorations : la question ne reviendra pas, elles restent dans leur onglet.",
+            "You can play without the improvements: nothing will ask again, they stay in Improvements.",
+        )
+    };
+    // That all is well needs no words beside a question.
+    if resting && !warning && v.hd_state != HdState::Downloading {
+        return (false, free, crate::hd_offer::later_line(v, language));
+    }
+    (warning, together(), free)
+}
+
+fn phase_lines(v: &View, language: &str) -> (bool, String, String) {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
     let status = status_text(v, language).replace("  ·  ", " · ");
     let wait = || tr("Vous pourrez jouer dès la fin.", "You can play as soon as it is done.");
@@ -97,27 +165,6 @@ pub fn status_lines(v: &View, language: &str) -> (bool, String, String) {
         )),
         (_, Phase::Installing | Phase::RestartPending | Phase::FrenchPackChoice(true))
         | (_, Phase::Preparing(Mode::Install | Mode::InstallHotfix)) => calm((status, wait())),
-        (_, Phase::Awaiting(_)) => calm((
-            status,
-            tr(
-                "Si vous continuez sans installer, la question ne sera plus posée.",
-                "If you continue without installing, you will not be asked again.",
-            ),
-        )),
-        (_, Phase::OfferFrenchPack) => {
-            calm((status, "Si vous continuez sans installer, la question ne sera plus posée.".into()))
-        }
-        (_, Phase::OfferHd) => calm(sentences(&tr(
-            "Si vous continuez sans installer, la question ne sera plus posée. Vous pourrez télécharger plus tard dans Options > Graphismes.",
-            "If you continue without installing, you will not be asked again. You can download later in Options > Graphics.",
-        ))),
-        (_, Phase::HdChoice(true)) => calm((
-            status,
-            tr(
-                "Vous pouvez jouer : le téléchargement continue en arrière-plan.",
-                "You can play now: the download continues in the background.",
-            ),
-        )),
         (_, Phase::PreparationFailed) => warn((
             tr("Le patch n’a pas pu être installé.", "The patch could not be installed."),
             tr(
@@ -125,7 +172,7 @@ pub fn status_lines(v: &View, language: &str) -> (bool, String, String) {
                 "You can play: no partial patch is active.",
             ),
         )),
-        (_, Phase::FrenchPackFailed | Phase::HdFailed(_))
+        (_, Phase::FrenchPackFailed)
         | (_, Phase::Offline | Phase::UpdateFailed | Phase::GameRunning | Phase::RecoveryFailed) => warn(sentences(&status)),
         _ => calm((status, String::new())),
     }
@@ -148,6 +195,12 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
         let size = if kind == "failed" { String::new() } else { "256 Mo".into() };
         return Card { kind, title: v.heading(language), size, text, button, ..Default::default() };
     }
+    let offer = match v.patch {
+        // Together with its Hotfixes.
+        Patch::Installed("fr") => Some(Offer::French),
+        Patch::Installed(_) => Some(Offer::English),
+        patch => v.phase.offer().or(patch.offer()).or(offer),
+    };
     let hotfix = offer.is_some_and(Offer::hotfix);
     let title = String::from(if hotfix { "UAP Hotfixes 1.2.0" } else { "UAP 2.0.2, Hotfixes 1.2.0" });
     if v.phase == Phase::PreparationFailed {
@@ -161,15 +214,30 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
         );
         return Card { kind: "failed", title, text, ..Default::default() };
     }
-    let (Some(offer), "patch") = (offer, open_card(v.phase)) else {
-        let checked = !matches!(
-            v.phase,
-            Phase::Checking | Phase::Downloading | Phase::Verifying | Phase::Installing | Phase::RestartPending | Phase::Probing
-        );
-        let text = if checked {
-            tr("Aucun patch n’est proposé pour le moment.", "No patch is offered now.")
-        } else {
-            tr("Vérification de l'UAP et des Hotfixes…", "Checking UAP and Hotfixes…")
+    let kind = match (v.phase, v.patch) {
+        (Phase::Awaiting(_), _) => "ask",
+        (Phase::Preparing(Mode::Install | Mode::InstallHotfix), _) => "busy",
+        (_, Patch::Available(_)) => "ask",
+        (_, Patch::Queued(_)) => "wait",
+        (_, Patch::Installed(_)) => "done",
+        _ => "quiet",
+    };
+    let (Some(offer), true) = (offer, kind != "quiet") else {
+        let checking = v.phase.updating() || v.phase == Phase::Probing || (v.patch == Patch::Checking && !v.phase.fatal());
+        let text = match v.patch {
+            _ if checking => tr("Vérification de l'UAP et des Hotfixes…", "Checking UAP and Hotfixes…"),
+            Patch::Unavailable(Reason::UnknownGame) => tr(
+                "Le patch ne connaît pas cette édition du jeu, il n’est donc pas proposé.",
+                "This edition of the game is not one that the patch knows, so it is not offered.",
+            ),
+            Patch::Unavailable(Reason::UnknownPatch) => tr(
+                "Le patch du dossier du jeu n’est pas l’UAP 2.0.2, ou ses fichiers ont été modifiés. Rien n’est proposé pour lui.",
+                "The patch in the game folder is not UAP 2.0.2, or its files were changed. Nothing is offered for it.",
+            ),
+            Patch::Unavailable(Reason::OldSystem) => {
+                tr("Le patch nécessite macOS 13 ou une version plus récente.", "The patch needs macOS 13 or newer.")
+            }
+            _ => tr("Aucun patch n’est proposé pour le moment.", "No patch is offered now."),
         };
         return Card { kind: "quiet", title: "UAP, Hotfixes".into(), text, ..Default::default() };
     };
@@ -194,14 +262,20 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
             format!("{}\n{}", tr("2 Go requis", "Needs 2 GB"), tr("plus les copies", "and room for saves")),
         )
     };
-    let asking = matches!(v.phase, Phase::Awaiting(_));
     Card {
-        kind: if asking { "ask" } else { "busy" },
+        kind,
         title,
         size,
         text: text.replacen("%s", &edition, 1),
-        note,
-        button: if asking { install() } else { String::new() },
+        note: match kind {
+            "wait" => lines(&tr(
+                "C’est le prochain. Il démarrera seul.",
+                "Its turn comes next. It starts by itself.",
+            )),
+            "done" => tr("Installé", "Installed"),
+            _ => note,
+        },
+        button: if kind == "ask" { install() } else { String::new() },
     }
 }
 

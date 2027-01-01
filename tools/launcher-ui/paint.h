@@ -680,7 +680,7 @@ static void draw_stage(double seconds)
 enum Piece {
     KEY_DARK, KEY_LIT, PLAQUE, WELL, WELL_OPEN, PANEL, RING, BADGE,
     SIGN_WEBSITE, SIGN_DISCORD, SIGN_GITHUB, SIGN_WEBSITE_LIT, SIGN_DISCORD_LIT, SIGN_GITHUB_LIT,
-    ICON_DOWN, ICON_UP, ICON_CROSS, ICON_TICK, ICON_CHOSEN, ICON_DOWNLOAD
+    ICON_DOWN, ICON_UP, ICON_CROSS, ICON_TICK, ICON_CHOSEN, ICON_DOWNLOAD, ICON_DONE
 };
 enum { PANEL_MARGIN = 18, KEPT_PIECES = 64 };
 static struct { int piece, w, h; SDL_Texture* texture; } kept[KEPT_PIECES];
@@ -792,6 +792,7 @@ static const Icon icons[] = {
     [ICON_TICK - ICON_DOWN] = {18, 2.4f, 0xf1d08c, 2, {{4, 9.5f, 7.6f, 13.3f}, {7.6f, 13.3f, 14, 5}}},
     [ICON_CHOSEN - ICON_DOWN] = {17, 1.6f, 0xf1d08c, 2, {{2.5f, 9, 6.5f, 13}, {6.5f, 13, 14.5f, 4}}},
     [ICON_DOWNLOAD - ICON_DOWN] = {17, 1.6f, 0xb9925a, 4, {{8.5f, 2, 8.5f, 10.5f}, {5, 7.3f, 8.5f, 10.9f}, {8.5f, 10.9f, 12, 7.3f}, {3, 14.3f, 14, 14.3f}}},
+    [ICON_DONE - ICON_DOWN] = {16, 2.1f, 0xd9c07f, 2, {{2.7f, 8.4f, 6.2f, 12}, {6.2f, 12, 13.3f, 3.6f}}},
 };
 
 static void paint_shape(Picture* to, enum Piece piece)

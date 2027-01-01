@@ -118,6 +118,50 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Обновляется %s. Можно играть, загрузка подождёт.", "Оновлюється %s. Можна грати, завантаження зачекає.", "Aggiornamento: %s. Puoi giocare, aspetterà.",
             "Aktualisierung: %s. Du kannst spielen, sie wartet.", "Aktualizacja: %s. Możesz grać, zaczeka.", "%sを更新中。プレイしても、更新はあとで続きます。",
         ],
+        "You can play without the improvements: nothing will ask again, they stay in Improvements." => [
+            "Можно играть без улучшений: больше не спросим, они останутся на своей вкладке.", "Можна грати без покращень: більше не питатимемо, вони лишаться на своїй вкладці.", "Puoi giocare senza i miglioramenti: nessuna nuova domanda, restano nella loro scheda.",
+            "Du kannst ohne Verbesserungen spielen: keine weitere Frage, sie bleiben im eigenen Reiter.", "Możesz grać bez ulepszeń: nie zapytamy ponownie, zostaną w swojej zakładce.", "改良なしでもプレイできます。今後は確認せず、改良のタブに残ります。",
+        ],
+        "You can play without the improvements, they stay in Improvements." => [
+            "Можно играть без улучшений, они останутся на своей вкладке.", "Можна грати без покращень, вони лишаться на своїй вкладці.", "Puoi giocare senza i miglioramenti, restano nella loro scheda.",
+            "Du kannst ohne Verbesserungen spielen, sie bleiben im eigenen Reiter.", "Możesz grać bez ulepszeń, zostaną w swojej zakładce.", "改良なしでもプレイできます。改良のタブに残ります。",
+        ],
+        "Later: here or in Options > Graphics." => [
+            "Позже: здесь или в «Настройки > Графика».", "Пізніше: тут або в «Налаштування > Графіка».", "Più tardi: qui o in Opzioni > Grafica.",
+            "Später: hier oder unter Optionen > Grafik.", "Później: tutaj lub w Opcje > Grafika.", "あとで導入：ここ、または「オプション > グラフィック」。",
+        ],
+        "Downloading HD files" => [
+            "Загружаем HD", "Завантажуємо HD", "Scaricamento dei file HD",
+            "HD-Dateien werden geladen", "Pobieranie plików HD", "HDファイルをダウンロード中",
+        ],
+        "Checking the HD files…" => [
+            "Проверяем файлы HD…", "Перевіряємо файли HD…", "Controllo dei file HD…",
+            "HD-Dateien werden geprüft…", "Sprawdzanie plików HD…", "HDファイルを確認中…",
+        ],
+        "Its turn comes next. It starts by itself." => [
+            "Сейчас идёт другая установка. Эта начнётся сама.", "Зараз триває інше встановлення. Це почнеться саме.", "È in corso un’altra installazione. Poi parte da sola.",
+            "Zuerst läuft etwas anderes. Danach startet es von selbst.", "Trwa inna instalacja. Potem ruszy samo.", "別の導入が進行中です。終わると自動で始まります。",
+        ],
+        "Paused for now. It goes on by itself." => [
+            "Пока на паузе. Продолжится само.", "Поки на паузі. Продовжиться саме.", "In pausa per ora. Riprende da solo.",
+            "Kurz angehalten. Es geht von selbst weiter.", "Chwilowo wstrzymane. Ruszy dalej samo.", "一時停止中です。自動で再開します。",
+        ],
+        "The list of HD files could not be loaded. Open this page again to retry." => [
+            "Не удалось загрузить список файлов HD. Откройте эту вкладку ещё раз, чтобы повторить.", "Не вдалося завантажити список файлів HD. Відкрийте цю вкладку ще раз, щоб повторити.", "Impossibile caricare l’elenco dei file HD. Riapri questa scheda per riprovare.",
+            "Die Liste der HD-Dateien konnte nicht geladen werden. Öffne diese Seite erneut, um es noch einmal zu versuchen.", "Nie udało się pobrać listy plików HD. Otwórz tę zakładkę ponownie, aby spróbować jeszcze raz.", "HDファイルの一覧を読み込めませんでした。このタブをもう一度開くと再試行します。",
+        ],
+        "This edition of the game is not one that the patch knows, so it is not offered." => [
+            "Патч не знает это издание игры, поэтому не предлагается.", "Патч не знає цього видання гри, тому не пропонується.", "La patch non conosce questa edizione del gioco, perciò non è proposta.",
+            "Der Patch kennt diese Ausgabe des Spiels nicht und wird daher nicht angeboten.", "Patch nie zna tego wydania gry, więc nie jest proponowany.", "このゲームの版にはパッチが対応していないため、導入できません。",
+        ],
+        "The patch in the game folder is not UAP 2.0.2, or its files were changed. Nothing is offered for it." => [
+            "В папке игры другой патч, не UAP 2.0.2, или его файлы изменены. Для него ничего не предлагается.", "У теці гри інший патч, не UAP 2.0.2, або його файли змінено. Для нього нічого не пропонується.", "La patch nella cartella del gioco non è UAP 2.0.2 oppure i suoi file sono stati modificati. Non c’è nulla da proporre.",
+            "Der Patch im Spielordner ist nicht UAP 2.0.2, oder seine Dateien wurden geändert. Dafür wird nichts angeboten.", "Patch w folderze gry to nie UAP 2.0.2 albo jego pliki zmieniono. Nic się do niego nie proponuje.", "ゲームフォルダーのパッチはUAP 2.0.2ではないか、ファイルが変更されています。導入できるものはありません。",
+        ],
+        "The patch needs macOS 13 or newer." => [
+            "Для патча нужна macOS 13 или новее.", "Для патча потрібна macOS 13 або новіша.", "La patch richiede macOS 13 o successivo.",
+            "Der Patch benötigt macOS 13 oder neuer.", "Patch wymaga systemu macOS 13 lub nowszego.", "パッチにはmacOS 13以降が必要です。",
+        ],
         "If you continue without installing, you will not be asked again." => [
             "Если продолжить без установки, вопрос больше не появится.", "Якщо продовжити без встановлення, запитання більше не з’явиться.", "Se continui senza installare, la domanda non tornerà.",
             "Wenn du ohne Installation fortfährst, wirst du nicht noch einmal gefragt.", "Jeśli przejdziesz dalej bez instalacji, pytanie już się nie pojawi.", "インストールせずに続けると、次回からは確認しません。",
@@ -287,7 +331,7 @@ fn spanish(en: &str) -> &str {
         "In HD: %s." => "En HD: %s.",
         "movies" => "vídeos",
         "portraits" => "retratos",
-        "story slides" => "ilustraciones de la historia",
+        "story slides" => "ilustraciones",
         "The places you walk through keep their original graphics." => {
             "Los lugares que recorres conservan sus gráficos originales."
         }
@@ -338,6 +382,27 @@ fn spanish(en: &str) -> &str {
         "If you continue without installing, you will not be asked again." => {
             "Si continúas sin instalar, no se te volverá a preguntar."
         }
+        "You can play without the improvements: nothing will ask again, they stay in Improvements." => {
+            "Puedes jugar sin las mejoras: no se volverá a preguntar, quedan en su pestaña."
+        }
+        "You can play without the improvements, they stay in Improvements." => {
+            "Puedes jugar sin las mejoras, quedan en su pestaña."
+        }
+        "Later: here or in Options > Graphics." => "Más tarde: aquí o en Opciones > Gráficos.",
+        "Downloading HD files" => "Descargando los archivos HD",
+        "Checking the HD files…" => "Comprobando los archivos HD…",
+        "Its turn comes next. It starts by itself." => "Hay otra instalación en curso. Después empezará sola.",
+        "Paused for now. It goes on by itself." => "En pausa por ahora. Seguirá sola.",
+        "The list of HD files could not be loaded. Open this page again to retry." => {
+            "No se pudo cargar la lista de archivos HD. Vuelve a abrir esta página para reintentarlo."
+        }
+        "This edition of the game is not one that the patch knows, so it is not offered." => {
+            "El parche no conoce esta edición del juego y por eso no se ofrece."
+        }
+        "The patch in the game folder is not UAP 2.0.2, or its files were changed. Nothing is offered for it." => {
+            "El parche de la carpeta del juego no es el UAP 2.0.2 o sus archivos han cambiado. No se ofrece nada para él."
+        }
+        "The patch needs macOS 13 or newer." => "El parche necesita macOS 13 o posterior.",
         "The patch could not be installed." => "No se pudo instalar el parche.",
         "You can play: no partial patch is active." => {
             "Puedes jugar: no hay ningún parche a medias."
@@ -394,7 +459,7 @@ pub fn status_text(v: &View, language: &str) -> String {
         Phase::FrenchPackChoice(true) => "Installation du pack français…".into(),
         Phase::FrenchPackChoice(false) => "Enregistrement du choix…".into(),
         Phase::FrenchPackFailed => "Le jeu reste en anglais.".into(),
-        Phase::HdChoice(_) | Phase::HdFailed(_) => crate::hd_offer::status(v, language),
+        Phase::HdDownload | Phase::HdFailed(_) => crate::hd_offer::status(v, language),
         Phase::OfferFrenchPack | Phase::OfferHd | Phase::Awaiting(_) => tr(
             "Installation facultative : choisissez une option.",
             "Optional installation: choose an option.",

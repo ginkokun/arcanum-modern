@@ -17,7 +17,8 @@ is being downloaded or installed.
 
 - **News** shows the five latest stable releases, grouped by version.
 - **Improvements** has a card for the HD files and one for UAP or its Hotfixes. A number on
-  the tab counts the cards that ask something, and the tab opens by itself for a question.
+  the tab counts the cards that ask something, and the tab opens by itself for a question,
+  but not while you write a feedback. Both cards ask at the same time, in any order.
 - **Feedbacks** is described below.
 
 On a large screen the window opens at 1170 × 806 instead of 900 × 620, except in the game
@@ -29,13 +30,34 @@ The launcher formats Markdown headings, lists, emphasis, strikethrough and code.
 Links show their destination as text. No external images or HTML are loaded.
 The notes remain available offline after loading once. Use the link above the notes to open the release history.
 
+## Answers to the improvements
+
+- **Install** on a card installs that one. The other card keeps its question.
+- **Play** starts the game and means "not now" for each card that was on the screen for at
+  least a second. Nothing asks for them again, and they stay in **Improvements** with their
+  **Install** key. A card that came later, or behind a feedback, was not refused and asks at
+  the next start. Closing the launcher is no refusal, and **Play** during the update check
+  is none either: the question about UAP still comes before the game.
+- The game does not start by itself while a question is open, an improvement is being
+  installed, or you have opened **Improvements**.
+- One job runs at a time. The patch and the languages come first: HD files that are being
+  downloaded pause, go on by themselves afterwards, and keep what they have received.
+- A card that cannot be installed says why: the edition of the game is not known to the
+  patch, the patch in the game folder is not UAP 2.0.2 or was changed, macOS is too old,
+  the drive is not safe for HD files, or their list could not be loaded. In the last case,
+  open the tab again to retry.
+
+A launcher and a window of different versions, as in the middle of an update, ask one
+question at a time.
+
 ## UAP and Hotfix preparation
 
 Before starting the game, the launcher checks for an optional UAP 2.0.2 Base +
 Race Mod installation or UAP Hotfixes 1.2.0. Offers require an explicit choice;
 automatic game startup pauses while an offer is shown. Skipping a Renaissance
 update does not skip this check. Closing an unanswered offer does not remember
-a refusal. A failed preparation leaves manual game startup available.
+a refusal. A failed preparation leaves manual game startup available. When you open
+**Improvements**, the launcher also finds out what was refused before or is installed already.
 
 The bundled UAP helper detects the game edition and preserves existing choices.
 It downloads the UAP installer and the Hotfixes ZIP from the Renaissance CDN.
@@ -54,20 +76,20 @@ starts and loads these overlays. HD map preparation remains in the game.
 
 ## HD download offer
 
-After the update, UAP and language checks, the launcher asks once whether to improve the
-graphics. Its card shows what is included, the download size and the free space, and a key
-for each movie size and for no movies. The pictures are never separate choices.
+After the update check, beside the question about UAP, the launcher asks once whether to
+improve the graphics. Its card shows what is included, the download size and the free space,
+and a key for each movie size and for no movies. The pictures are never separate choices.
 
 - **Install** starts `ArcanumModern/hd/hd-media-helper`, the same helper as in the game. The
   bar shows its progress. **Play** stops it, and the game continues the download.
-- **Continue without installing** is remembered as `SkipHdOffer=1` in `modern-ui/settings.ini`.
-  The download stays available in the game under **Options > Graphics**. The button does
-  not react in the first second, because **Play** was in its place.
-- Closing the launcher is no answer.
+- A refusal is remembered as `SkipHdOffer=1` in `modern-ui/settings.ini`. The download stays
+  available on the card and in the game under **Options > Graphics**.
 - A failure shows its reason and leaves the game playable. What was received is kept, and
   the game continues with it. A drive that HD files cannot be installed on safely is
-  remembered like a refusal.
-- Movies that do not fit are left out, and the pictures are installed.
+  remembered in `modern-ui/hd-unsafe-drive` with the folder of the game, so that the card
+  offers them again when the game has moved.
+- Movies that do not fit are left out, and the pictures are installed. The free space is
+  read again before the download starts.
 
 The launcher asks only if no HD file is installed or agreed to, the source answers
 within ten seconds, **Replacement media** is not **Originals only**, and the display
@@ -96,7 +118,7 @@ After a successful update, the launcher restarts automatically and resumes
 game preparation without repeating the game update check. Turning off automatic
 game startup keeps the new launcher open until you choose **Play**.
 
-After checking or updating the game, the launcher checks the catalogue for a
+After the question about UAP, the launcher checks the catalogue for a
 newer compatible version of your selected language pack. It verifies and
 installs the update before starting the game. If the download or verification
 fails, the installed files remain available. **Play without updating** skips
