@@ -118,7 +118,7 @@ static void world(void)
         wear(12, HERO, OBJ_TYPE_GENERIC, 1);
     }
     if (has(MERCHANT)) {
-        for (int i = 0; i < 11; i++) put(20 + i, SELLER, i == 2 ? OBJ_TYPE_WEAPON : OBJ_TYPE_GENERIC, 1, i == 2 ? 4 : 1, i % 10, i / 10);
+        for (int i = 0; i < 11; i++) put(20 + i, SELLER, i == 2 ? OBJ_TYPE_WEAPON : OBJ_TYPE_GENERIC, i == 3 ? 3 : 1, i == 2 ? 4 : i == 3 ? 2 : 1, i % 10, i / 10);
         things[21].count = 12;
     } else if (other) {
         put(40, other, OBJ_TYPE_WEAPON, 1, 4, 0, 0);
