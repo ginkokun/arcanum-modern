@@ -76,6 +76,9 @@ HOOKS = {
 # The controller's line names what a button does here instead, and a hint for the mouse is not shown beside it.
 RENAMED = ('Confirm', 'Assign quick slot', 'Assign quick slot · LB/RB: scroll · LT/RT: filter', 'Shift + click: transfer stack',
            'Valider', 'Affecter un raccourci', 'Maj + clic : transférer la pile')
+# Without the pictures the row of tips is that of every other window, where signs and letters grow without a limit. Here
+# the signs had 28 units, and in the longest language this word may fall back to letters of 100 %.
+TIP_SIGN, TIP_WORDS = 28, 'Assign'
 # These names give way to another one of the same figure: the total weight and the speed.
 SHORTER = {'gesamtgewichte', 'sp'}
 # How much more of the two corners of the figure a lesson of two lines may cover than it did. Their signs and numbers
@@ -169,12 +172,14 @@ def lost(before, after):
                 yield f'has a smaller {name}: {old_size:.1f} became {new_size:.1f}'
     marks = [{kind: min(min(rect[2:]) for rect, found in window.faces if found == kind) for _, kind in window.faces if kind.islower()} for window in (before, after)]
     for kind, size in marks[0].items():
-        if marks[1].get(kind, size) < size - .6:
+        if marks[1].get(kind, size) < min(size, TIP_SIGN) - .6:
             yield f'has a smaller sign of button {ord(kind) - ord("a")}: {size:.1f} became {marks[1][kind]:.1f}'
     # The same words in letters no smaller than before, unless they were cut there.
     cut = '\n'.join(shortened)
     heights = [{text: max(r[3] for r, t in window.texts if t == text) for _, text in window.texts} for window in (before, after)]
     for text, height in heights[0].items():
+        if text.startswith(TIP_WORDS):
+            height /= max(1, int(after.screen.split(':')[1]) / 100)
         if heights[1].get(text, height) < height - .6 and text not in cut and not text.endswith('...'):
             yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
     known = {text for _, _, text in before.cut}

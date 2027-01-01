@@ -486,6 +486,26 @@ size_t SDL_strlcpy(char* to, const char* from, size_t size)
     return length;
 }
 
+bool SDL_HasRectIntersectionFloat(const SDL_FRect* a, const SDL_FRect* b)
+{
+    return a->x <= b->x + b->w && b->x <= a->x + a->w && a->y <= b->y + b->h && b->y <= a->y + a->h;
+}
+
+char* SDL_UCS4ToUTF8(Uint32 c, char* to)
+{
+    if (c < 0x80) *to++ = (char)c;
+    else if (c < 0x800) {
+        *to++ = (char)(0xc0 | c >> 6);
+        *to++ = (char)(0x80 | (c & 63));
+    } else {
+        assert(c < 0x10000);
+        *to++ = (char)(0xe0 | c >> 12);
+        *to++ = (char)(0x80 | (c >> 6 & 63));
+        *to++ = (char)(0x80 | (c & 63));
+    }
+    return to;
+}
+
 size_t SDL_strlcat(char* to, const char* from, size_t size)
 {
     size_t used = strlen(to);

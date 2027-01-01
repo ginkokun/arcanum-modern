@@ -29,6 +29,8 @@ HOOKS = {
         ('static void world_part(int piece, SDL_FRect rect, float left, float top, float right, float bottom, SDL_Color tint)\n{\n',
          'static void world_part(int piece, SDL_FRect rect, float left, float top, float right, float bottom, SDL_Color tint)\n{\n'
          '    probe_world(piece, rect, right, bottom - top);\n'),),
+    'modern_talk.inc': (
+        ('static void talk_piece(int piece, SDL_FRect r)\n{\n', 'static void talk_piece(int piece, SDL_FRect r)\n{\n    probe_talk(piece, r);\n'),),
     'modern_world_fight.inc': (
         ('static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
          'static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_length(piece, rect);\n'),),
@@ -38,6 +40,17 @@ HOOKS = {
     'modern_top_bar.inc': (
         ('    SDL_FRect dst = menu_pixels(r.x, r.y, r.x + r.w, r.y + r.h);\n',
          '    probe_sky(from + seen / 2, midnight, hour, moon);\n    SDL_FRect dst = menu_pixels(r.x, r.y, r.x + r.w, r.y + r.h);\n'),),
+    'modern_pad_tips.inc': (
+        ('    if (draw) button_label(0, tip->text,', '    if (draw) probe_tip(tip->text, tip->signs, tip->count, (SDL_FRect) { start, y - sign / 2, x + width - start, sign }, x);\n'
+         '    if (draw) button_label(0, tip->text,'),
+        ('static void pad_tips_shade(SDL_FRect r)\n{\n', 'static void pad_tips_shade(SDL_FRect r)\n{\n    probe_shade(r);\n'),),
+    'modern_gamepad_ui.inc': (
+        ('static bool pad_world_ready(void)\n{\n', 'static bool pad_world_ready(void)\n{\n    if(probe_near)return true;\n'),
+        ('static int64_t pad_front_target(int64_t actor)\n{\n',
+         'static int64_t pad_front_target(int64_t actor)\n{\n    if(probe_near)return probe_near;\n'),
+        ('static bool pad_target_valid(int64_t actor)\n{\n', 'static bool pad_target_valid(int64_t actor)\n{\n    if(probe_aimed)return true;\n'),
+        ('sx, float sy, SDL_Color tint)\n{\n    const int pad = 2;\n',
+         'sx, float sy, SDL_Color tint)\n{\n    if(probe_near || probe_aimed)return;\n    const int pad = 2;\n')),
     'modern_slip.inc': (
         ('static void hud_slip(SDL_FRect r)\n{\n', 'static void hud_slip(SDL_FRect r)\n{\n    probe_slip(r);\n'),),
     'modern_combat.inc': (
@@ -45,7 +58,8 @@ HOOKS = {
          '    probe_portrait(texture, src, dst, rect, sign);\n}\nstatic bool tactical_portrait_fills;\n'),),
     'modern_game_windows.inc': (
         ('static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
-         'static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_piece(piece, rect);\n'),),
+         'static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_piece(piece, rect);\n'),
+        ('static void game_row_light(SDL_FRect r)\n{\n', 'static void game_row_light(SDL_FRect r)\n{\n    probe_light(r);\n'),),
 }
 # Quick slots and maintained spells lie in recesses of the panels, the figure of fate in its window; the quest is a board.
 BAKED = {*map(str, range(300, 320)), *map(str, range(2500, 2505)), '4', '2301'}

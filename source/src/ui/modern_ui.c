@@ -868,6 +868,18 @@ static float hud_tip_right(float y,float height)
     return slip_sheet && quest_tracker_shown() && y<quest.y+quest.h && y+height>words ? quest.x-8 : canvas_w-8;
 }
 
+/* What stands over the world below the top panel: the tips of a controller and a lesson, as
+ * they were last drawn. */
+static SDL_FRect pad_tips_over,tutorial_over;
+
+/* A hint that would lie under one of them goes below it. */
+static float hud_tip_clear(SDL_FRect tip,SDL_FRect tips)
+{
+    const SDL_FRect over[]={tips,tutorial_over};
+    for(int i=0;i<2;i++)if(over[i].w>0 && SDL_HasRectIntersectionFloat(&tip,&over[i]))tip.y=over[i].y+over[i].h+3;
+    return tip.y;
+}
+
 /* Size short HUD hints from the visible glyphs, not a fixed-height plaque. */
 static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,float max_width)
 {
@@ -884,6 +896,11 @@ static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,f
     if(slip_sheet && quest_tracker_shown() && y<quest.y && center_x+width/2>quest.x)
         y=fmaxf(y-gap+1,fminf(y,quest.y-height-2));
     SDL_FRect tip={fmaxf(8,fminf(hud_tip_right(y,height)-width,center_x-width/2)),y,width,height};
+    /* There may be just room between its control and the tips of a controller. */
+    float close=pad_tips_over.y-height;
+    if(pad_tips_over.w>0 && close<y && close>anchor.y+anchor.h-2 && anchor.y<canvas_h/2 && SDL_HasRectIntersectionFloat(&tip,&pad_tips_over))tip.y=y=close;
+    else tip.y=hud_tip_clear(tip,pad_tips_over);
+    if(tip.y!=y)tip.x=fmaxf(8,fminf(hud_tip_right(tip.y,height)-width,tip.x));
     hud_slip(tip);
     button_label(0,label,(SDL_FRect){tip.x+side,tip.y+above,tip.w-2*side,tip.h-2*above},true,slip_sheet?GAME_TEXT:GOLD);
 }
@@ -1881,7 +1898,7 @@ static int menu_paragraph(const char* text,SDL_FRect rect,int offset,SDL_Color c
 static int menu_paragraph_aligned(const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
 static int text_paragraph(int font,float line_height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
 static bool draw_portrait(int number,SDL_FRect rect);
-static bool portrait_picture(int number,SDL_FRect rect);
+static bool portrait_laid(int number,SDL_FRect rect,bool fills);
 static void world_length(int piece,SDL_FRect rect,SDL_Color tint);
 static bool hud_region(float x,float y);
 static SDL_FRect bottom_bar_rect(float x,float y,float w,float h);
@@ -2378,8 +2395,9 @@ static HdPortrait* hd_portrait(int number)
     return oldest;
 }
 
-/* The picture alone, as large as it fits. */
-static bool portrait_picture(int number,SDL_FRect rect)
+static void covered_texture(SDL_Texture* texture,float width,float height,SDL_FRect rect,bool sign);
+/* The picture alone, as large as it fits, or so large that it fills the whole frame. */
+static bool portrait_laid(int number,SDL_FRect rect,bool fills)
 {
     hd_portraits_refresh();
     HdPortrait* hd = modern_media_enabled() ? hd_portrait(number) : NULL;
@@ -2397,10 +2415,15 @@ static bool portrait_picture(int number,SDL_FRect rect)
             tig_video_buffer_destroy(buffer);
         }
     }
-    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
-    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
-    return (hd && hd->texture) || portrait_texture;
+    bool sharp = hd && hd->texture;
+    SDL_Texture* texture = sharp ? hd->texture : portrait_texture;
+    float width = sharp ? hd->width : portrait_width, height = sharp ? hd->height : portrait_height;
+    if (fills) covered_texture(texture, width, height, rect, false);
+    else fitted_texture(texture, width, height, rect);
+    return texture != NULL;
 }
+
+static bool portrait_picture(int number,SDL_FRect rect) { return portrait_laid(number, rect, false); }
 
 static bool draw_portrait(int number,SDL_FRect rect)
 {
@@ -3705,6 +3728,7 @@ void modern_ui_menu_tick(void)
 
 /* Native play panels share this file's text, materials and input helpers. */
 #include "modern_map_cache.inc"
+#include "modern_talk.inc"
 #include "modern_panels.inc"
 #include "modern_floating_health.inc"
 #include "modern_world_fight.inc"
@@ -3715,6 +3739,7 @@ void modern_ui_menu_tick(void)
 #include "modern_sheet_members.inc"
 #include "modern_inventory_party.inc"
 #include "modern_item_menu.inc"
+#include "modern_pad_tips.inc"
 #include "modern_gamepad_ui.inc"
 #include "modern_confirmation.inc"
 #include "modern_question.inc"
@@ -3812,7 +3837,13 @@ static void draw_maintained_spells(void)
         SDL_FRect content={xx+14,y+(slip_sheet?77:86),w-28,0};int lines=menu_paragraph(name,content,0,GOLD);
         if(lines>3)lines=3;
         content.h=lines*line;
-        hud_slip((SDL_FRect){xx,y+74,w,content.h+(slip_sheet?line+4.7f:50)});
+        SDL_FRect box={xx,y+74,w,content.h+(slip_sheet?line+4.7f:50)};
+        float below=hud_tip_clear(box,pad_tips_over)-box.y;
+        if(below>0) {
+            box.y+=below;content.y+=below;
+            box.x=fmaxf(8,fminf(hud_tip_right(box.y,box.h)-w,xx));content.x+=box.x-xx;xx=box.x;
+        }
+        hud_slip(box);
         menu_paragraph(name,content,0,slip_sheet?GAME_TEXT:GOLD);
         text_compact(order,xx+14,content.y+content.h+(slip_sheet?0:8),w-28,false,slip_sheet?GAME_QUIET:MUTED);
     }
@@ -4006,6 +4037,9 @@ static void draw_overflow_hint(void)
     SDL_FRect box=hud_tip_size(button_overflow_hint,column,4,12,8);
     box.x=fmaxf(12,fminf(canvas_w-box.w-12,mouse_x-box.w/2));
     box.y=fmaxf(8,fminf(canvas_h-box.h-8,mouse_y+24));
+    float y=hud_tip_clear(box,pad_tips_over);
+    if(y!=box.y)box.x=fmaxf(12,fminf(hud_tip_right(y,box.h)-box.w,box.x));
+    box.y=y;
     hud_tip(button_overflow_hint,box,12,8);
 }
 
@@ -4030,6 +4064,7 @@ static void render_overlay(SDL_Renderer* target)
     button_count=0;
     button_overflow_hint[0]=0;
     tutorial_pad_visible=false;
+    if(menu || asking_world)tutorial_over=(SDL_FRect){0};
     drawing_menu_window=false;
     drawing_game_window=false;
     if(menu) {

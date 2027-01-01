@@ -197,7 +197,7 @@ static void bottom_hover_portrait(int number,SDL_FRect content)
 {
     if(!world_sheet){draw_portrait(number,(SDL_FRect){content.x,content.y+2,48,fminf(57,content.h-2)});return;}
     aptitude_frame((SDL_FRect){content.x+.1f,content.y+2.2f,45,54.4f});
-    portrait_picture(number,(SDL_FRect){content.x+2.3f,content.y+4.4f,40.6f,50});
+    portrait_laid(number,(SDL_FRect){content.x+2.3f,content.y+4.4f,40.6f,50},true);
 }
 
 /* The liquid is as long as in the former bar and a little higher. Between

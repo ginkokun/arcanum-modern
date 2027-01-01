@@ -190,6 +190,8 @@ A question over the world has the rail and the steel corners, because it holds b
 
 The top panel, the bottom panel, the plates of the party and the order of a fight are of the same walnut, steel and brass as the game windows, and use their colors and letters. modern_world_panels.inc draws the parts, and modern_world_fight.inc those of a fight; modern_top_bar.inc, modern_bottom_bar.inc, modern_party.inc and modern_combat.inc put them together. The tracked quest, the maintained spells of a fight and the price of an order only tell something and lie on slips. The look has no setting.
 
+A conversation on "Wood" has two boards of the same wood, drawn by modern_talk.inc: what the other one says, and the answers, strapped to the bottom panel. They lie where the former boxes lay and are as large. Words stand on dark glass, the face in the frame of the bottom panel, and the chosen answer has the red light of a list. The plates of the arrows stand on the wood, clear of the steel corners, with signs no smaller than on any other button; an arrow with nothing to show is dim and does not answer. On "Transparent" none of this is drawn.
+
 The rule of the game windows holds here too: every control keeps its order and answers where it did, no smaller and with no smaller letters. Some controls moved by up to 15 units or grew on purpose. In a fight of up to five the seats are twice as wide, so each stands further to the right, and after a fight the log lies 32 units higher. tests/world_panels lists them all. The panels cover no more of the world than the former ones.
 
 ### Parts
@@ -229,6 +231,8 @@ The two boards of the bottom panel are cut out in a quarter of a circle around t
 ### Light
 
 Hover adds light to a face and leaves its size and place alone. The light falls on the face, while the hit area is the whole recess. A pressed face gets darker, an unavailable one is dim. While the focus of the controller shows, the pointer lights no key.
+
+What the buttons of a controller do stands in one row below the top panel, drawn by modern_pad_tips.inc: the sign, then its word, without colons, dots or brackets between the two. The shade behind it has no edges, only a faint thread of brass above and below. Between the party and the tracked quest the row takes as few lines as fit, and a sign never parts from its word. Over a window it is one line, 4 units clear of the brass of its frame; over a menu it lies on the lower wood of the board. Signs are 28 units high and grow with the letters. Any other row of tips over the world or over a window uses pad_tips_shade for its ground. A hint, a lesson and a name over the world never lie on the row: hud_tip_clear puts them right below it, unless there is just room between it and their control. The name of what the controller is about to use stands on a slip with the same sign.
 
 ### Motion
 
