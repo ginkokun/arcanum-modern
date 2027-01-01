@@ -104,9 +104,8 @@ static float button_label_scale(int font_id,const char* text,float width,float h
     int enlarged=font_id>=4?button_scale:text_scale;
     float scale=1,least=(drawing_menu_window || drawing_game_window) && enlarged>100?100.0f/enlarged:1;
     *layout=button_text_layout(font_id,text,width,height);
-    /* Two lines that fill a whole button of the menu count as too large as well. The layout is
-     * measured in full letters, and the button in the letters as they are drawn. */
-    while((layout->shortened || layout->height*scale>height-(layout->count==2 && drawing_menu_window?8:0)) && scale>least) {
+    /* Two lines that fill a whole button of the menu count as too large as well. */
+    while((layout->shortened || layout->height>height-(layout->count==2 && drawing_menu_window?8:0)) && scale>least) {
         scale=fmaxf(least,scale-.04f);
         *layout=button_text_layout(font_id,text,width/scale,height/scale);
     }
