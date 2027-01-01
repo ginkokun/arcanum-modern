@@ -17,6 +17,7 @@ static bool world_question(const char* title, const char* text, const char* keep
     bool agreed = confirmation_wait();
     asking_world = false;
     pressed_action = -1;
+    pad_target_mode = INTGAME_MODE_MAIN; /* who was aiming with a controller gets the pointer back */
     /* The world did not hear that the key was let go which lights up what lies about. */
     if (!SDL_GetKeyboardState(NULL)[SDL_SCANCODE_LALT]) object_highlight_mode_set(false);
     return agreed;
