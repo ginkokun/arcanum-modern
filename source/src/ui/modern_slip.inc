@@ -12,10 +12,7 @@ static void slip_release(void)
 
 static void slip_load(void)
 {
-    float width = 0, height = 0;
-    slip_sheet = menu_picture_load("modern-ui/game-slip.png");
-    if (slip_sheet) SDL_GetTextureSize(slip_sheet, &width, &height);
-    if (width != 1272 || height != 604) slip_release();
+    slip_sheet = game_sheet_load("modern-ui/game-slip.png", 1272, 604);
 }
 
 /* Lays a stretch of the picture, again and again where it is shorter than its place. */
