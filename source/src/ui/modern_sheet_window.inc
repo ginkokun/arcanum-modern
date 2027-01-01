@@ -95,7 +95,7 @@ static void sheet_hint_over(SDL_FRect r, float above, const char* text)
  * long a word gets smaller and is told whole under the pointer, as in sheet_readout(). */
 static void sheet_word(int font, const char* text, SDL_FRect r, float align, SDL_Color color)
 {
-    const SDL_FRect ink = button_text_bounds(font, text), capital = button_text_bounds(font, "H"), tail = button_text_bounds(font, "Hg");
+    const SDL_FRect ink = button_text_bounds(font, text), capital = button_text_bounds(font, "H"), tail = button_text_bounds(font, font == 3 ? text : "Hg");
     if (ink.w <= 0 || ink.h <= 0) return;
     const float scale = fminf(1, fminf(r.w / ink.w, r.h / ink.h));
     if (scale < .8f) sheet_hint_at(r, text, HINT_ON);
@@ -410,7 +410,7 @@ static void sheet_degree_row(int64_t obj, int i, bool learned, SDL_FRect r, floa
             button_label(0, items, (SDL_FRect) { words.x, words.y + words.h, words.w, words.h }, false, MENU_IVORY);
         }
         words.w -= need;
-        sheet_need(obj, STAT_INTELLIGENCE, tech_degree_min_intelligence_get(i + 1), (SDL_FRect) { words.x + words.w + unit, words.y, need - unit, words.h }, 1);
+        sheet_need(obj, STAT_INTELLIGENCE, tech_degree_min_intelligence_get(i + 1), (SDL_FRect) { words.x + words.w + unit, words.y, need - 2.5f * unit, words.h }, 1);
     } else {
         const int spell = sheet_selected * 5 + i;
         const int stats[] = { STAT_WILLPOWER, STAT_INTELLIGENCE, STAT_LEVEL };
