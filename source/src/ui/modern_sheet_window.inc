@@ -650,7 +650,7 @@ static void draw_sheet_window(int64_t obj, bool playing)
         button_label(1, scheme ? game_text(scheme) : "", (SDL_FRect) { field.x + 12 + aside, field.y + (one ? 8 : close ? 45 : 60), field.w - 24 - aside, one ? room - 9 : close ? 32 : 52 }, false, GAME_TEXT);
     } else {
         char detail[8192];
-        if (derived) SDL_strlcpy(detail, game_text(modern_charedit_text(shown.index)), 60);
+        if (derived) SDL_strlcpy(detail, game_text(modern_charedit_text(shown.index == 117 ? 117 : shown.index - 1)), sizeof(detail));
         else sheet_detail_text(obj, shown, detail, sizeof(detail));
         sheet_words(detail, field, shown.category != 0 && !derived, room, under > 12);
     }
