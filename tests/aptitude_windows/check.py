@@ -34,7 +34,7 @@ MORE = {
         ('look_power(2) <= 0) return;\n', 'look_power(2) <= 0) return;\n    probe_corners(box);\n'),),
     'modern_ui.c': (
         ('static void update_geometry(void)\n{\n', 'static void update_geometry(void)\n{\n    probe_dress();\n'),)}
-PROBES = {'game': (game.HOOKS, game.SCREENS), 'work': (work.HOOKS, work.SCREENS), 'book': (book.HOOKS, work.SCREENS)}
+PROBES = {'game': ({**game.HOOKS, **game.LAYERS}, game.SCREENS), 'work': (work.HOOKS, work.SCREENS), 'book': (book.HOOKS, work.SCREENS)}
 # A pixel of a corner at its full size, and a unit of the large picture its ball is measured on, in units of the screen.
 PIXEL, BENCH = 1 / 1.5, .942
 
@@ -77,11 +77,17 @@ def alike(plain, worn):
     """What differs between two outputs beside the wood and the metal. Corners are for large cases alone."""
     def kept(output):
         return [line for line in output.splitlines() if line[:2] != 'L\t' and not (line[:2] == 'D\t' and line.endswith(WORN))]
+    window, here, notes = '', set(plain.splitlines()), 0
     for line in worn.splitlines():
+        window = line if line[:2] == 'W\t' else window
         if line[:2] == 'D\t' and line.endswith(WORN):
-            return f'draws the plain {line}'
+            # The notes on a map keep their look.
+            if not window.startswith('W\tmap') or line not in here or max(map(float, line.split('\t')[3:5])) > 40:
+                return f'{window}: draws the plain {line}'
+            notes += 1
+    if 'W\tmap-town\t' in worn and not notes:
+        return 'the notes on a map have another look'
     one, other = kept(plain), kept(worn)
-    window = ''
     for a, b in zip(one, other):
         window = a if a[:2] == 'W\t' else window
         if a != b:
