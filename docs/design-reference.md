@@ -270,7 +270,8 @@ modern_book_window.inc lays the log book on the case. The open book is that of g
 - A second key closes the log book beside the two that turn the pages. The cross at the top stays.
 - Letters keep their size, and the title plate is higher for large ones, as on the other windows. Only the first line of an entry ends before the marks, the others take the whole column. With large letters, on a narrow screen and in the chapters without a pin the marks stand a little in the margin, and a heading that is still too long closes its wide gaps before it takes a second row, so a page has room for at least as much as before.
 - The note of a lesson covers no control: while it is there, the window and the book are lower.
-- One turn of the page lets a leaf pass over the book for a quarter of a second. The words and the controls under it are the new ones from the first moment. Pages that are leafed through quickly, another chapter and a jump have none.
+- One turn of the page lets a leaf pass over the book for a quarter of a second. It has the former page in front and the new one on its back, drawn narrower as it stands up, so nothing flashes at its first or last moment. The words and the controls under it are the new ones from the first moment.
+- In a narrow book the whole of the paper is pressed together. Other pieces lose a part of their middle when they get less than half as long; across a page that would be a seam. Pages that are leafed through quickly, another chapter and a jump have none.
 - The controller's tips stand on the free wood under the chapters. Up and down go along the chapters and on to the size of the letters, or along the marks of the entries and on to the filters; left and right lead from one to the other.
 
 Without game-book.png the log book has its former look. tests/book_window reads every chapter to its last page in both and compares them.

@@ -86,16 +86,23 @@ static void written_fold(SDL_FRect paper, float at, float text, float line)
     written_piece(PAPER_FOLD, (SDL_FRect) { paper.x, y - wide / 2, paper.w, wide });
 }
 
-/* The open book. Each cover is drawn out between its brass corners and the shade of the
- * back. game_slices() adds the edge to either side of a piece: here it is a part of the
- * book as well, and so the two covers meet in the middle. */
-static void written_covers(SDL_FRect r)
+/* One half of the open book r. Each cover is drawn out between its brass corners and the shade
+ * of the back. game_slices() adds the edge to either side of a piece: here it is a part of the
+ * book as well, and so the two covers meet in the middle. In a narrow or a low book the whole
+ * of the paper is pressed together, as a part cut out of it leaves a seam across the page. */
+static void written_cover(SDL_FRect r, bool right)
 {
     const GamePiece* p = &game_papers[PAPER_BOOK];
     const float half = p->w / 2.0f - p->edge, room = p->edge / GAME_BOARD_SCALE;
-    const short left[4] = { 90, 90, 148, 90 }, right[4] = { 148, 90, 90, 90 };
-    game_slices(game_papers_sheet, (SDL_FRect) { p->x, p->y, half, p->h }, left, p->edge, GAME_BOARD_SCALE, (SDL_FRect) { r.x, r.y, r.w / 2 - room, r.h });
-    game_slices(game_papers_sheet, (SDL_FRect) { p->x + p->w - half, p->y, half, p->h }, right, p->edge, GAME_BOARD_SCALE, (SDL_FRect) { r.x + r.w / 2 + room, r.y, r.w / 2 - room, r.h });
+    const short ends[2][4] = { { 90, 90, 148, 90 }, { 148, 90, 90, 90 } };
+    game_slices_pressed(game_papers_sheet, (SDL_FRect) { right ? p->x + p->w - half : p->x, p->y, half, p->h }, ends[right], p->edge, GAME_BOARD_SCALE,
+        (SDL_FRect) { right ? r.x + r.w / 2 + room : r.x, r.y, r.w / 2 - room, r.h }, 8);
+}
+
+static void written_covers(SDL_FRect r)
+{
+    written_cover(r, false);
+    written_cover(r, true);
 }
 
 /* A lozenge between two lines, in the empty row under the title of a chapter. */

@@ -16,6 +16,7 @@ static void probe_piece(int piece, SDL_FRect rect);
 static void probe_fitting(int fitting, SDL_FRect rect);
 static void probe_paper(int paper, SDL_FRect rect);
 static void probe_leather(SDL_FRect rect, float wide);
+static void probe_cut(SDL_Texture* texture, float across, float down);
 static void probe_dots(SDL_FRect rect, int rows, const char* text);
 static void probe_lamp(SDL_FRect rect, bool lit);
 static void probe_sign(SDL_FRect rect);
@@ -642,6 +643,12 @@ static void probe_paper(int paper, SDL_FRect rect)
     probe_line('F', rect);
     printf("%s\n", names[paper] ? names[paper] : "-");
     probe_stretch("game-papers", paper, &game_papers[paper], GAME_BOARD_SCALE, rect);
+}
+
+/* Where the middle of a page was cut out, its stains break off. The slips of the map are too small for that. */
+static void probe_cut(SDL_Texture* texture, float across, float down)
+{
+    if (!probe_map() && texture && strstr(((Picture*)texture)->name, "game-papers")) assert(across < .01f && down < .01f);
 }
 
 /* The middle of the leather is laid several times. wide: the piece with one of them. */

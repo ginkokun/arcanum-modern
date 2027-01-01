@@ -132,6 +132,20 @@ static void draw_journal_filters(const JournalPlaces* p)
     button_label(BUTTON_FONT, tr("Favoris", "Favorites"), (SDL_FRect) { favorites.x + 40, favorites.y + 3, favorites.w - 50, high - 6 }, true, color);
 }
 
+/* One page with its title and its number, moved by so much. Without a hint it has no controls. */
+static void journal_page(const JournalPlaces* p, int page, float right, float down, const char** hint, SDL_FRect* hovered)
+{
+    SDL_FRect text = p->text[page % 2];
+    char number[32];
+    text.x += right;
+    text.y += down;
+    button_label(2, journal_chapter_label(chapter), (SDL_FRect) { text.x, p->book.y + down + 30, text.w, fonts[2].size + 14 }, true, INK);
+    written_ornament((SDL_FRect) { text.x - text.w * .095f, p->line + down - 9, text.w * 1.19f, 20 });
+    journal_rows(page, text.x, text.y, text.x + p->marks, hint, hovered);
+    snprintf(number, sizeof(number), "- %d -", page + 1);
+    button_label(0, number, (SDL_FRect) { text.x, text.y + text.h + 2, text.w, fonts[0].size + 8 }, true, (SDL_Color) { 92, 70, 44, 255 });
+}
+
 /* A leaf turns where the pages were turned one by one. It only passes over the page: the words
  * and the controls under it are the new ones from the first moment. Pages that are leafed
  * through quickly stay without it. */
@@ -150,22 +164,40 @@ static void journal_leaf_notice(void)
     journal_seen_lines = (int)line_count;
 }
 
-static void journal_leaf(SDL_FRect r)
+/* The leaf has the former page in front and the new one on its back, so that the first moment looks
+ * like the one and the last like the other. Both are drawn as they lie, only narrower: there is no
+ * picture of them that could be lost. */
+static void journal_leaf(const JournalPlaces* p)
 {
     const Uint64 now = SDL_GetTicks();
     if (!journal_leaf_way || now >= journal_leaf_from + JOURNAL_LEAF_TIME) return;
     const float t = (now - journal_leaf_from) / (float)JOURNAL_LEAF_TIME, e = t * t * (3 - 2 * t);
     const float angle = SDL_PI_F * (journal_leaf_way > 0 ? e : 1 - e), across = cosf(angle), up = sinf(angle);
-    const GamePiece* p = &game_papers[PAPER_BOOK];
-    const float side = 26, edge = 23, back = r.x + r.w / 2, wide = (r.w / 2 - 21.7f) * fabsf(across), rise = 12 * up;
+    const SDL_FRect r = p->book;
     const bool right = across > 0;
-    if (wide < 1) return;
-    const SDL_FRect from = { right ? p->x + p->w / 2.0f + 2 : p->x + side, p->y + edge, p->w / 2.0f - side - 2, p->h - 2 * edge };
-    const SDL_FRect leaf = { right ? back : back - wide, r.y + 17.9f - rise, wide, r.h - 35.8f + 2 * rise };
+    const float back = r.x + r.w / 2, middle = r.y + r.h / 2, width = r.w / 2 - 21.7f, height = r.h - 35.8f;
+    const float narrow = fabsf(across), high = 1 + 24 * up / height;
+    const SDL_FRect leaf = { right ? back : back - width * narrow, middle - height * high / 2, width * narrow, height * high };
+    if (leaf.w < 1) return;
     const SDL_Color dark = { 20, 8, 0, (Uint8)(110 * up) }, none = { 20, 8, 0, 0 };
     const float shade = 14 + 34 * up;
-    game_gradient((SDL_FRect) { right ? leaf.x + wide : leaf.x - shade, r.y + 17.9f, shade, r.h - 35.8f }, right ? dark : none, right ? none : dark, true);
-    SDL_RenderTexture(renderer, game_papers_sheet, &from, &leaf);
+    game_gradient((SDL_FRect) { right ? leaf.x + leaf.w : leaf.x - shade, r.y + 17.9f, shade, height }, right ? dark : none, right ? none : dark, true);
+    /* The back of the book stays where it is when everything gets narrower. */
+    const float aside = back * (1 - narrow) / narrow, down = middle * (1 - high) / high;
+    const SDL_FRect paper = { (right ? back : back - width) + aside, middle - height / 2 + down, width, height };
+    const SDL_Rect clip = { (int)ceilf(paper.x), (int)ceilf(paper.y), (int)floorf(paper.x + width) - (int)ceilf(paper.x), (int)floorf(paper.y + height) - (int)ceilf(paper.y) };
+    const float pointer = mouse_x;
+    const int first = SDL_min(spread, spread - journal_leaf_way);
+    float x, y;
+    SDL_GetRenderScale(renderer, &x, &y);
+    SDL_SetRenderScale(renderer, x * narrow, y * high);
+    SDL_SetRenderClipRect(renderer, &clip);
+    mouse_x = -1000;
+    written_cover((SDL_FRect) { r.x + aside, r.y + down, r.w, r.h }, right);
+    journal_page(p, first * 2 + (right ? 1 : 2), aside, down, NULL, NULL);
+    mouse_x = pointer;
+    SDL_SetRenderClipRect(renderer, NULL);
+    SDL_SetRenderScale(renderer, x, y);
     fill(leaf, (SDL_Color) { 24, 12, 2, (Uint8)(70 * up) });
 }
 
@@ -209,16 +241,8 @@ static void draw_journal_window(void)
     written_covers(p.book);
     if (dirty) rebuild_book();
     journal_leaf_notice();
-    for (int side = 0; side < 2; side++) {
-        const SDL_FRect text = p.text[side];
-        char number[32];
-        button_label(2, journal_chapter_label(chapter), (SDL_FRect) { text.x, p.book.y + 30, text.w, fonts[2].size + 14 }, true, INK);
-        written_ornament((SDL_FRect) { text.x - text.w * .095f, p.line - 9, text.w * 1.19f, 20 });
-        journal_rows(side, text.x, text.y, text.x + p.marks, &hint, &hovered);
-        snprintf(number, sizeof(number), "- %d -", spread * 2 + side + 1);
-        button_label(0, number, (SDL_FRect) { text.x, text.y + text.h + 2, text.w, fonts[0].size + 8 }, true, (SDL_Color) { 92, 70, 44, 255 });
-    }
-    journal_leaf(p.book);
+    for (int side = 0; side < 2; side++) journal_page(&p, spread * 2 + side, 0, 0, &hint, &hovered);
+    journal_leaf(&p);
     /* The ribbon lies in the back of the book, between the two columns. */
     const GamePiece* ribbon = &game_book[BOOK_RIBBON];
     journal_piece(BOOK_RIBBON, (SDL_FRect) { p.book.x + p.book.w / 2 - 1, p.book.y + 9, ribbon->w / GAME_BOARD_SCALE, p.book.h - 6 }, (SDL_Color) { 255, 255, 255, 255 });

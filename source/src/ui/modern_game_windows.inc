@@ -40,17 +40,17 @@ static void game_windows_load(void)
 
 /* One direction of a piece: where its first end, its middle and its last end are in
  * the picture, and the four lines between them on the screen. The ends keep their
- * shape. The middle may be drawn out, or pressed together by a half; when even that is
+ * shape. The middle may be drawn out, or pressed together so many times; when even that is
  * too long, only the middle part of it is used. */
 typedef struct GameSpan {
     float from[3], size[3], line[4];
 } GameSpan;
 
-static GameSpan game_span(float at, float size, float first, float last, float edge, float scale, float to, float length)
+static GameSpan game_span(float at, float size, float first, float last, float edge, float scale, float to, float length, float press)
 {
     float fit = first + last > 0 ? fminf(1, length * scale / (first + last)) : 1;
     float middle = size - first - last, room = fmaxf(0, length - (first + last) * fit / scale);
-    float used = fminf(middle, 2 * room * scale);
+    float used = fminf(middle, press * room * scale);
     GameSpan span = { 0 };
     span.from[0] = at - edge;
     span.size[0] = first + edge;
@@ -65,10 +65,10 @@ static GameSpan game_span(float at, float size, float first, float last, float e
     return span;
 }
 
-static void game_slices(SDL_Texture* texture, SDL_FRect src, const short ends[4], float edge, float scale, SDL_FRect rect)
+static void game_slices_pressed(SDL_Texture* texture, SDL_FRect src, const short ends[4], float edge, float scale, SDL_FRect rect, float press)
 {
-    GameSpan h = game_span(src.x, src.w, ends[0], ends[2], edge, scale, rect.x, rect.w);
-    GameSpan v = game_span(src.y, src.h, ends[1], ends[3], edge, scale, rect.y, rect.h);
+    GameSpan h = game_span(src.x, src.w, ends[0], ends[2], edge, scale, rect.x, rect.w, press);
+    GameSpan v = game_span(src.y, src.h, ends[1], ends[3], edge, scale, rect.y, rect.h, press);
     for (int y = 0; y < 3; y++) {
         for (int x = 0; x < 3; x++) {
             if (h.line[x + 1] - h.line[x] < .01f || v.line[y + 1] - v.line[y] < .01f) continue;
@@ -77,6 +77,11 @@ static void game_slices(SDL_Texture* texture, SDL_FRect src, const short ends[4]
             SDL_RenderTexture(renderer, texture, &part, &dst);
         }
     }
+}
+
+static void game_slices(SDL_Texture* texture, SDL_FRect src, const short ends[4], float edge, float scale, SDL_FRect rect)
+{
+    game_slices_pressed(texture, src, ends, edge, scale, rect, 2);
 }
 
 /* Lays one piece on the wood. rect is the piece itself; its shade falls outside.

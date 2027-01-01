@@ -6,7 +6,8 @@ the pictures of tools/game-book and without them, which is the former look. What
 and tests/work_windows ask of their windows holds here too. Besides:
 Every chapter is read from the first page to the last, and nobody turns more pages than before.
 Every entry that begins on a page has its star, and a quest its pin, clear of the letters.
-The leaf in the air only follows a single turn of the page and is gone a quarter of a second later.
+The leaf in the air only follows a single turn of the page and is gone a quarter of a second later. It
+has the former page in front and the new one on its back, at first and at last in their places, and no controls.
 """
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -24,8 +25,9 @@ game, menu = work.game, work.menu
 BOOK = 'game-book.png'
 HOOKS = {**work.HOOKS, 'modern_book_window.inc': (
     ('    const float side = 22;\n', "    probe_face(r, 'G');\n    const float side = 22;\n"),
-    ('    SDL_RenderTexture(renderer, game_papers_sheet, &from, &leaf);\n',
-     '    SDL_RenderTexture(renderer, game_papers_sheet, &from, &leaf);\n    probe_leaf(leaf);\n'))}
+    ('    written_cover((SDL_FRect) { r.x + aside,', '    probe_leaf(leaf);\n    written_cover((SDL_FRect) { r.x + aside,')),
+    'modern_ui.c': (
+        ('        text_draw(l->heading?0:1,l->text,x,y,c);\n', '        text_draw(l->heading?0:1,l->text,x,y,c);\n        probe_row(start+row,x,y,!hint);\n'),)}
 CROSS, CLOSE, TURNS, FILTERS = '200', '206', ('204', '205'), ('210', '211', '212', '213', '214', '2300')
 # What stands side by side: left and right go along each of these.
 LINES = ('201', CROSS), FILTERS, ('202', '203', *TURNS, CLOSE)

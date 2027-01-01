@@ -1644,10 +1644,11 @@ static void journal_mark(SDL_FRect r,int action,bool pin,bool active,bool availa
     journal_symbol(r,pin,active,available);
 }
 
-/* The rows of one page, and the marks of the entries that begin there. */
-static void journal_rows(int side,float x,float top,float marks,const char** hint,SDL_FRect* hovered)
+/* The rows of one page, and the marks of the entries that begin there. Without a hint it is only a
+ * picture of them, for the leaf in the air. */
+static void journal_rows(int page,float x,float top,float marks,const char** hint,SDL_FRect* hovered)
 {
-    int start=(spread*2+side)*lines_per_page;
+    int start=page*lines_per_page;
     for(int row=0;row<lines_per_page && start+row<(int)line_count;row++) {
         BookLine* l=&lines[start+row];
         SDL_Color c=INK;
@@ -1657,17 +1658,22 @@ static void journal_rows(int side,float x,float top,float marks,const char** hin
         else if(l->style==3) c=(SDL_Color){121,44,36,255};
         float y=top+row*text_line_height();
         text_draw(l->heading?0:1,l->text,x,y,c);
-        if(l->entry_start && l->entry>=0 && journal_target_count<64){
-            int index=journal_target_count++;journal_targets[index]=(JournalMark){chapter,l->entry};
+        if(l->entry_start && l->entry>=0 && (!hint || journal_target_count<64)){
             bool favorite=journal_mark_index(chapter,l->entry)>=0,tracked=tracked_quest==l->entry;
             float middle=drawing_game_window?y+(text_line_height()-27)/2:y;
             SDL_FRect star={marks,middle,27,27},pin={marks+(drawing_game_window?29:30),middle,27,27};
-            journal_mark(star,2000+index*2,false,favorite,true);
-            if(inside(star,mouse_x,mouse_y)){*hovered=star;*hint=favorite?tr("Retirer des favoris","Remove favorite"):tr("Ajouter aux favoris","Add favorite");}
-            if(chapter==1){
-                bool can_track=l->style==1 || tracked;
-                journal_mark(pin,2001+index*2,true,tracked,can_track);
-                if(inside(pin,mouse_x,mouse_y)){*hovered=pin;*hint=tracked?tr("Ne plus suivre cette quête","Stop tracking quest"):can_track?tr("Suivre cette quête","Track quest"):tr("Cette quête n’est pas en cours","This quest is not in progress");}
+            if(!hint){
+                journal_ink(star,false,favorite,true);
+                if(chapter==1)journal_ink(pin,true,tracked,l->style==1 || tracked);
+            }else{
+                int index=journal_target_count++;journal_targets[index]=(JournalMark){chapter,l->entry};
+                journal_mark(star,2000+index*2,false,favorite,true);
+                if(inside(star,mouse_x,mouse_y)){*hovered=star;*hint=favorite?tr("Retirer des favoris","Remove favorite"):tr("Ajouter aux favoris","Add favorite");}
+                if(chapter==1){
+                    bool can_track=l->style==1 || tracked;
+                    journal_mark(pin,2001+index*2,true,tracked,can_track);
+                    if(inside(pin,mouse_x,mouse_y)){*hovered=pin;*hint=tracked?tr("Ne plus suivre cette quête","Stop tracking quest"):can_track?tr("Suivre cette quête","Track quest"):tr("Cette quête n’est pas en cours","This quest is not in progress");}
+                }
             }
         }
         if(l->style==4 && !l->heading) rule(x,y+text_size()*.65f,text_measure(1,l->text),c);
@@ -1726,7 +1732,7 @@ static void draw_journal(void)
     rule(pages[1].x+24,book.y+65,pages[1].w-48,(SDL_Color){137,115,75,150});
     if(dirty) rebuild_book();
     for(int side=0;side<2;side++) {
-        journal_rows(side,pages[side].x+22,book.y+80,pages[side].x+pages[side].w-63,&symbol_hint,&symbol_hover);
+        journal_rows(spread*2+side,pages[side].x+22,book.y+80,pages[side].x+pages[side].w-63,&symbol_hint,&symbol_hover);
         char number[32];snprintf(number,sizeof(number),"- %d -",spread*2+side+1);
         button_label(0,number,(SDL_FRect){pages[side].x,book.y+book.h-43,pages[side].w,27},true,INK);
     }
