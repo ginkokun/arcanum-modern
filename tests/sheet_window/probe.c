@@ -86,7 +86,8 @@ static const struct {
     { "lesson-message-pad", SCHEMES, 0, LESSON | MESSAGE | PAD, NOWHERE },
     { "table", SKILLS, 0, 0, TABLE },
     { "table-cursor", SCHEMES, 0, PAD | CURSOR, TABLE },
-    { "table-create", MAGICK, 0, CREATE, TABLE },
+    { "table-create", TECH, 0, CREATE, TABLE },
+    { "table-companion", MAGICK, 0, COMPANION | PARTY, TABLE },
     { "table-lesson", SCHEMES, 0, LESSON, TABLE },
 };
 

@@ -244,6 +244,13 @@ static void sheet_pair(const char* label, int value, SDL_FRect r)
     sheet_word(1, number, (SDL_FRect) { r.x + r.w - width, r.y, width, r.h }, 1, GAME_GOLD);
 }
 
+/* The game's own words on a row. Its place is as wide as on the former sheet, a little wider than the words may be. */
+static void sheet_row_help(SDL_FRect row, int text)
+{
+    const float side = row.h * .12f;
+    sheet_hover_detail((SDL_FRect) { row.x - side, row.y, row.w + 2 * side, row.h }, SHEET_DERIVED_HELP, text, -1);
+}
+
 static void sheet_table(int64_t obj, SDL_FRect board)
 {
     const int stats[] = { STAT_CARRY_WEIGHT, STAT_DAMAGE_BONUS, STAT_AC_ADJUSTMENT, STAT_SPEED,
@@ -254,18 +261,18 @@ static void sheet_table(int64_t obj, SDL_FRect board)
     const SDL_FRect derived = sheet_at(board, 46, 285, 255, 18), resistance = sheet_at(board, 315, 285, 138, 18);
     sheet_word(2, character_text(7), derived, .5f, GAME_TEXT);
     sheet_word(2, character_text(8), resistance, .5f, GAME_TEXT);
-    sheet_hover_detail(derived, SHEET_DERIVED_HELP, 117, -1);
-    sheet_hover_detail(resistance, SHEET_DERIVED_HELP, 126, -1);
+    sheet_row_help(derived, 117);
+    sheet_row_help(resistance, 126);
     const float more = text_scale > 100 ? 1 : 0; /* enlarged letters go as near to the brass as they may */
     for (int i = 0; i < 8; i++) {
         const SDL_FRect row = sheet_at(board, i < 4 ? 46 : 170 - 2 * more, 307.8f + i % 4 * 17.8f, i < 4 ? 113 + 3 * more : 131 + 5 * more, 17);
         sheet_pair(game_text(stat_name(stats[i])), stat_level_get(obj, stats[i]), row);
-        sheet_hover_detail(row, SHEET_DERIVED_HELP, 118 + i, -1);
+        sheet_row_help(row, 118 + i);
     }
     for (int i = 0; i < 5; i++) {
         const SDL_FRect row = sheet_at(board, 320, 305.5f + i * 15.6f, 130, 15.6f);
         sheet_pair(character_text(12 + i), object_get_resistance(obj, resist[i], true), row);
-        sheet_hover_detail(row, SHEET_DERIVED_HELP, 127 + i, -1);
+        sheet_row_help(row, 127 + i);
     }
 }
 
