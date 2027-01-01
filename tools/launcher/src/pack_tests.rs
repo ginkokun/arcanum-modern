@@ -1721,16 +1721,21 @@ fn game_language_lists_all_catalogue_packs_and_explains_blocked_rows() -> Result
         });
         app.game_language_command("pick:download:ru"); // reject a forged download from such a row
         assert!(app.snapshot().pack.picker_open);
-        let older = app.snapshot().one_by_one().pack.picker_choices.into_iter().find(|r| r.id == "ru").unwrap();
-        assert_eq!(older.command(), "pick:info:ru");
-        app.game_language_command(if told { "pick:info:ru" } else { "pick:patch:ru" });
+        app.game_language_command("pick:patch:ru");
         let v = app.snapshot();
         assert!(!v.pack.picker_open && !v.pack.picker_pending && !v.pack.working);
         let reason = "Hotfixes 1.2.0 (installed: 1.1.0)";
         assert_eq!(v.pack.picker_status.contains(reason), told, "{phase:?} {patch:?}");
         assert_eq!(v.patch_language.as_ref().is_some_and(|l| l.id == "ru"), card, "{phase:?} {patch:?}");
-        // An older window has no card for it.
-        assert!(v.one_by_one().pack.picker_status.contains(reason));
+        // An older window has no card for it, and its list closes as before.
+        app.set(|v| (v.pack, v.patch_language) = (page.clone(), None));
+        let older = app.snapshot().one_by_one().pack.picker_choices.into_iter().find(|r| r.id == "ru").unwrap();
+        assert_eq!(older.command(), "pick:info:ru");
+        app.game_language_command("pick:info:ru");
+        let v = app.snapshot();
+        assert!(v.patch_language.is_none() && v.one_by_one().pack.picker_status.contains(reason));
+        app.game_language_command("close-picker");
+        assert!(app.snapshot().one_by_one().pack.picker_status.is_empty());
     }
     assert_eq!(store.choice(), "auto");
     assert!(!store.dir.join("ru").exists());
@@ -1870,7 +1875,18 @@ fn game_language_returns_to_legacy_spanish_offline() -> Result<()> {
     assert_eq!(fresh.choice(), "auto");
     assert_eq!(fresh.active(), "legacy");
     assert!(!fresh.dir.join("es").exists());
-    assert_eq!(click("game-language").picker_selected, "auto");
+    let page = click("game-language");
+    assert_eq!(page.picker_selected, "auto");
+    assert_eq!(page.picker_choices.last().unwrap().command(), "language");
+    click("close-picker");
+    // Beside the question about a patch their page cannot open, so the list does not lead there.
+    app.set(|v| {
+        v.ready = false;
+        v.phase = Phase::Awaiting(Offer::English);
+    });
+    let page = click("game-language");
+    assert!(page.picker_open && page.picker_choices.len() > 1);
+    assert!(page.picker_choices.iter().all(|row| row.command() != "language"));
     assert_eq!(downloads.load(Ordering::Relaxed), 0);
     Ok(())
 }
@@ -1978,6 +1994,9 @@ fn the_list_tells_what_a_language_waits_for() -> Result<()> {
         assert_eq!(row(&s, "ru"), (command.into(), state.into()), "{edition}");
     }
     s.edition = "en".into();
+    // Nobody can say for which edition a damaged pack was.
+    put(root.path(), "modern-ui/language-packs/zz/pack.json", "damaged");
+    assert_eq!(row(&s, "zz"), ("pick:info:zz".into(), "Unavailable".into()));
     s.engine = "2.4.0".into();
     assert_eq!(row(&s, "ru"), ("pick:info:ru".into(), "Unavailable".into()));
     Ok(())

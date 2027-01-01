@@ -132,9 +132,7 @@ impl View {
         }
         self.pack.picker_choices.iter_mut().for_each(LanguageChoice::forget_patch);
         // It has no card for the language.
-        if !self.pack.picker_open {
-            self.language_without_patch();
-        }
+        self.patch_language = None;
         if !self.ready || self.phase.fatal() || self.phase.preparation_failed() {
             self.hd_state = HdState::Unknown;
             return self;
@@ -147,8 +145,8 @@ impl View {
             _ => return self,
         };
         self.ready = matches!(self.hd_state, HdState::Failed(_));
-        // Its message would stand in the place of theirs.
-        if self.hd_state != HdState::Checking {
+        // Its message would stand in the place of theirs. After a failure both have room.
+        if !matches!(self.hd_state, HdState::Checking | HdState::Failed(_)) {
             self.pack_update = None;
         }
         if self.phase == Phase::OfferHd {
@@ -474,6 +472,10 @@ impl App {
         self.wait_for_turn();
         // The list of languages can be open beside the question.
         drop(self.changed.wait_while(self.state.lock().unwrap(), |v| v.pack.working).unwrap());
+        self.set(|v| {
+            v.pack.picker_open = false;
+            v.pack.picker_choices.clear();
+        });
         let exit = self.helper(mode, lang, Some(&work))?;
         ensure!(exit == 0, "UAP {}: exit {exit}", mode.as_str());
         self.set(|v| v.patch = Patch::Installed(lang));

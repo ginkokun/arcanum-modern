@@ -806,10 +806,10 @@ pub(crate) mod tests {
             (HdState::Unavailable(5), Phase::Current, true),
         ] {
             assert_eq!(view(Phase::Current, state, true), (phase, ready), "{state:?}");
-            // A language that could not be updated leaves the lines to the HD files.
+            // A language that could not be updated leaves the lines to the HD files, until they fail too.
             let pack_update = Some(PackUpdate::Failed("Deutsch".into()));
             let v = View { phase: Phase::Current, hd_state: state, ready: true, pack_update, ..View::default() }.one_by_one();
-            assert_eq!(v.pack_update.is_none(), phase != Phase::Current, "{state:?}");
+            assert_eq!(v.pack_update.is_none(), matches!(phase, Phase::OfferHd | Phase::HdDownload), "{state:?}");
         }
     }
 

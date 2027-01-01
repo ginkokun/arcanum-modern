@@ -187,7 +187,7 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Nicht für diese Ausgabe", "Nie do tego wydania", "この版には非対応",
         ],
         "%s needs %s. Both are installed together: %s" => [
-            "%s: нужен %s. Установятся вместе: %s", "%s: потрібен %s. Встановляться разом: %s", "%s richiede %s. Si installano insieme: %s",
+            "%s работает с %s. Установятся вместе: %s", "%s працює з %s. Встановляться разом: %s", "%s richiede %s. Si installano insieme: %s",
             "%s benötigt %s. Beides wird zusammen installiert: %s", "%s wymaga %s. Zainstalują się razem: %s", "%sには%sが必要です。まとめて導入します：%s",
         ],
         "%s could not be installed." => [
@@ -196,7 +196,7 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
         ],
         "The patch is installed. Choose the language again to retry." => [
             "Патч установлен. Чтобы повторить, выберите язык ещё раз.", "Патч встановлено. Щоб повторити, виберіть мову ще раз.", "La patch è installata. Scegli di nuovo la lingua per riprovare.",
-            "Der Patch ist installiert. Wähle die Sprache erneut, um es noch einmal zu versuchen.", "Patch jest zainstalowany. Aby spróbować ponownie, wybierz język jeszcze raz.", "パッチは導入済みです。もう一度言語を選ぶと再試行します。",
+            "Der Patch ist installiert. Wähle die Sprache noch einmal.", "Patch jest zainstalowany. Wybierz język jeszcze raz.", "パッチは導入済みです。もう一度言語を選ぶと再試行します。",
         ],
         "You can play: no partial patch is active." => [
             "Играть можно: наполовину установленного патча в игре нет.", "Грати можна: наполовину встановленого патча в грі немає.", "Puoi giocare: nessuna patch parziale è attiva.",

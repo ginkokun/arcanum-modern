@@ -61,7 +61,7 @@ offers the language of the system together with it, and says so below **Play** i
   With an `Arcanum5.dat` in the game folder no language is offered.
 - In the list, such a language is marked **Needs UAP 2.0.2** or **Needs Hotfixes 1.2.0**.
   Choosing it opens the card with that language. If no patch can be installed, the reason is
-  shown instead.
+  shown instead. While the question is open, the list has no **Manage languages…**.
 - If the patch fails, the language is not tried. If the language fails or is cancelled, the
   patch stays, and the language can be chosen again in the list.
 

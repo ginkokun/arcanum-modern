@@ -531,7 +531,12 @@ def test_words_keep_their_size(ui):
     # A message about the language leaves one line for the state and what follows from it.
     before = {'You can play: no partial patch is active.': words['The patch could not be installed.'],
               'If you play now, a new version waits for the next start.': ['Проверяются обновления… ·'] * 6}
-    texts = [(name, text) for name, all_texts in words.items() for text in all_texts]
+    # The patch is there, its language is not, and the HD files still ask.
+    missed, again = '%s could not be installed.', 'The patch is installed. Choose the language again to retry.'
+    firsts = [text.replace('%s', 'Українська') for text in (missed, *words[missed], *french_and_spanish(missed))]
+    pairs = [f'{first} {second}' for first, second in zip(firsts, (again, *words[again], *french_and_spanish(again)))]
+    texts = [('', text) for text in pairs]
+    texts += [(name, text) for name, all_texts in words.items() for text in all_texts]
     texts += [('', f'{first} {second}') for name, firsts in before.items() for first, second in zip(firsts, words[name])]
     texts += [(name, text) for name in words | room for text in (name, *french_and_spanish(name))]
     # Each sentence has a line of its own in the card.

@@ -481,10 +481,9 @@ impl PackPage {
 
 impl Store {
     fn is_for_another_edition(&self, locale: &str) -> bool {
-        let fits = |m: &Meta| m.editions.contains(&self.edition);
-        !self.edition.is_empty()
-            && !self.releases(locale).any(|p| fits(&p.meta))
-            && !self.local(locale).is_ok_and(|p| fits(&p.meta))
+        let local = self.local(locale).ok();
+        let mut packs = self.releases(locale).map(|p| &p.meta).chain(local.iter().map(|p| &p.meta)).peekable();
+        !self.edition.is_empty() && packs.peek().is_some() && !packs.any(|m| m.editions.contains(&self.edition))
     }
 }
 
@@ -544,7 +543,9 @@ impl App {
                     // This is an explanation, not a selection or download. The card of a patch
                     // that can bring the language has its own words, unless it tells of a failure.
                     let no_patch = matches!(v.patch, Patch::Unavailable(_) | Patch::Installed(_));
-                    let patch = row.patch.clone().filter(|_| asked || !no_patch);
+                    // An older window has no such card, and asks for the explanation.
+                    let card = command.starts_with("pick:patch:") && (asked || !no_patch);
+                    let patch = row.patch.clone().filter(|_| card);
                     let card = patch.is_some() && v.phase != Phase::PreparationFailed;
                     page.picker_open = false;
                     page.picker_choices.clear();
@@ -628,6 +629,10 @@ impl App {
                     }
                 };
                 page.update_picker(&store, page.picker_open);
+                if asked {
+                    // The languages have their own page, which comes after the answer.
+                    page.picker_choices.pop();
+                }
             }
             Err(e) => {
                 page.picker_open = false;

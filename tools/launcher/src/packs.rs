@@ -752,8 +752,9 @@ impl App {
         let mut page = PackPage { language: self.language.clone(), ..Default::default() };
         page.update_picker(&store, false);
         self.set(|v| {
-            // What was chosen in the list stays.
-            if v.patch_language.as_ref().is_none_or(|l| l.picked.is_none()) {
+            // What was chosen in the list stays, also if it was chosen a moment ago.
+            let chosen = v.pack.picker_pending || store.choice() != "auto";
+            if !chosen && v.patch_language.as_ref().is_none_or(|l| l.picked.is_none()) {
                 v.patch_language = language;
             }
             if v.pack.picker_name.is_empty() {
