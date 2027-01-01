@@ -51,7 +51,7 @@ typedef enum SheetHint {
     HINT_POINTER,
     HINT_UNDER,
     HINT_OVER,
-    HINT_OVER_RIGHT, /* from the left edge of the part on: another control is beside it */
+    HINT_OVER_RIGHT, /* clear of the tab on the left of the part */
     HINT_ON,
 } SheetHint;
 
@@ -73,7 +73,9 @@ static SDL_FRect sheet_hint_anchor(void)
     if (sheet_hint_side == HINT_POINTER) return (SDL_FRect) { mouse_x, mouse_y - 20, 1, 44 };
     const bool over = sheet_hint_side == HINT_OVER || sheet_hint_side == HINT_OVER_RIGHT;
     const float half = ceilf(button_text_bounds(0, button_overflow_hint).w) / 2 + (slip_sheet ? 14.2f : 12);
-    const float y = sheet_hint_side == HINT_UNDER ? r.y + r.h + 4 : over ? r.y - 4 - height : r.y + (r.h - height) / 2;
+    float y = sheet_hint_side == HINT_UNDER ? r.y + r.h + 4 : over ? r.y - 4 - height : r.y + (r.h - height) / 2;
+    /* A long one has no room on the right of the tab, and goes over it: the tab begins 14 of 34 parts higher. */
+    if (sheet_hint_side == HINT_OVER_RIGHT && r.x + 2 * half > canvas_w - 8) y -= r.w * 14 / 34;
     /* A shortened word grows to the left: on its right stands its number. */
     const float x = sheet_hint_side == HINT_ON ? r.x + r.w - half : sheet_hint_side == HINT_OVER_RIGHT ? fmaxf(mouse_x, r.x + half) : mouse_x;
     return (SDL_FRect) { x, y + height + gap > canvas_h / 2 ? y + height + gap : y - gap, 1, 0 };
@@ -85,7 +87,7 @@ static void sheet_hint_over(SDL_FRect r, float above, const char* text)
 {
     if (!inside(r, mouse_x, mouse_y)) return;
     sheet_hint_at(r, text, HINT_OVER);
-    sheet_hint_part.y -= above;
+    sheet_hint_part.y -= above - 4; /* close to the signs: the tabs are right over them */
 }
 
 /* One line of letters. Words of one row stand on one line, whether they have tails or not. Too

@@ -85,14 +85,14 @@ def lost(old, new):
     for rect, text in new.short:
         if plain(text) not in known:
             yield f'shortens "{text}": {rect}'
-    heights = [{}, {}]
+    heights = [{}, {}] # the name of a scheme stands in the field as well, in larger letters
     for window, found in zip((old, new), heights):
         for rect, text in window.texts:
             found[plain(text)] = max(rect[3], found.get(plain(text), 0))
     # A letter is measured with the edge of its picture, which is up to a pixel wide. What is left
     # of a word that had no room says nothing: another word may be cut to the same letters.
     for text, height in heights[0].items():
-        if not text.endswith('...') and heights[1].get(text, height) < height * .97 - .6:
+        if not text.endswith('...') and not shared(new) and heights[1].get(text, height) < height * .97 - .6:
             yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
     hidden = [place(window, 'hidden')[2] for window in (old, new)]
     if hidden[1] > hidden[0] and not shared(new):
