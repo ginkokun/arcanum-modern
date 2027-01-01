@@ -1,5 +1,5 @@
-/* Draws the spells, skills, schematics, sleep, fate and amounts with the game's own code and writes down where
- * everything goes. The screen that remembers is that of tests/menu_windows; here is the
+/* Draws the spells, skills, schematics, sleep, fate, amounts and what one reads with the game's own code and
+ * writes down where everything goes. The screen that remembers is that of tests/menu_windows; here is the
  * world these windows show. check.py builds and reads it.
  *
  * F x y w h kind   P a button, A an arrow, or the name of another piece of the painted window
@@ -7,10 +7,14 @@
  * M action way to  where the direction pad leads from a control
  * N x y w h text   the slip with the whole text of an explanation
  * Z piece times    a piece that is drawn out more than the eye forgives
+ * Y                 what follows is read from the first page to the last
+ * Q turns text      the end of that: how often one had to turn, and all there is to read
  */
 #include <SDL3/SDL.h>
 static void probe_piece(int piece, SDL_FRect rect);
 static void probe_fitting(int fitting, SDL_FRect rect);
+static void probe_paper(int paper, SDL_FRect rect);
+static void probe_leather(SDL_FRect rect, float wide);
 static void probe_dots(SDL_FRect rect, int rows, const char* text);
 static void probe_lamp(SDL_FRect rect, bool lit);
 static void probe_sign(SDL_FRect rect);
@@ -26,13 +30,15 @@ static void probe_hours(int hours);
 
 enum { HERO = 1, WANDS = 100, PARTS = 200, PART_ART = 1000, SIGN_ART = 5000 };
 
-typedef enum { PAD = 1, TURN = 2, BUSY = 4, TIRED = 8, SCROLLED = 16, MESSAGE = 32, SECOND = 64, ALONE = 128 } Traits;
+typedef enum { PAD = 1, TURN = 2, BUSY = 4, TIRED = 8, SCROLLED = 16, MESSAGE = 32, SECOND = 64, ALONE = 128, BAG = 256,
+    HARD = 512, LESSON = 1024 } Traits;
 
 enum { NOWHERE = -1, SLOT = -2 };
-enum { SPELLS = 1, SKILLS, AMOUNT, SLEEP = 6, SCHEMATICS, FATE };
+enum { SPELLS = 1, SKILLS, AMOUNT, SLEEP = 6, SCHEMATICS, FATE, READING };
 
 /* What is open. known: spells, schematics of the discipline, rows, or the amount. more: maintained
- * spells, what a schematic lacks, or the most one can take. on: the control under the pointer or in the controller's focus. */
+ * spells, what a schematic lacks, the most one can take, or the kind of what one reads, which has
+ * known paragraphs and is open after wands turns. on: the control under the pointer or in the controller's focus. */
 static const struct {
     const char* name;
     int panel, known, wands, more, traits, on;
@@ -60,6 +66,29 @@ static const struct {
     { "amount", AMOUNT, 23, 0, 100, 0, 761 },
     { "amount-pad", AMOUNT, 23344, 0, 23345, PAD, 760 },
     { "amount-none-pad", AMOUNT, 0, 0, 9, PAD, 762 },
+    { "letter", READING, 3, 0, WRITTEN_TYPE_NOTE, 0, 990 },
+    { "letter-bag", READING, 9, 2, WRITTEN_TYPE_NOTE, BAG, 992 },
+    { "letter-last-pad", READING, 9, 99, WRITTEN_TYPE_NOTE, PAD, 991 },
+    { "book", READING, 3, 0, WRITTEN_TYPE_BOOK, 0, 990 },
+    { "book-pad", READING, 10, 1, WRITTEN_TYPE_BOOK, PAD, 990 },
+    { "news", READING, 5, 0, WRITTEN_TYPE_NEWSPAPER, 0, 992 },
+    { "news-pad", READING, 14, 1, WRITTEN_TYPE_NEWSPAPER, PAD | BAG, 990 },
+    { "telegram", READING, 1, 0, WRITTEN_TYPE_TELEGRAM, 0, 990 },
+    { "telegram-pad", READING, 9, 0, WRITTEN_TYPE_TELEGRAM, PAD, 990 },
+    { "plaque", READING, 5, 0, WRITTEN_TYPE_PLAQUE, 0, 991 },
+    { "plaque-pad", READING, 10, 99, WRITTEN_TYPE_PLAQUE, PAD, 990 },
+    { "plaque-full", READING, 1, 0, WRITTEN_TYPE_PLAQUE, ALONE, 990 },
+    { "letter-hard", READING, 7, 0, WRITTEN_TYPE_NOTE, HARD, 990 },
+    { "book-hard", READING, 10, 0, WRITTEN_TYPE_BOOK, HARD | PAD, 990 },
+    { "news-hard", READING, 16, 0, WRITTEN_TYPE_NEWSPAPER, HARD, 990 },
+    { "telegram-hard", READING, 7, 0, WRITTEN_TYPE_TELEGRAM, HARD, 990 },
+    { "plaque-hard", READING, 5, 0, WRITTEN_TYPE_PLAQUE, HARD, 990 },
+    { "letter-lesson", READING, 9, 0, WRITTEN_TYPE_NOTE, LESSON, 990 },
+    { "letter-lesson-pad", READING, 9, 99, WRITTEN_TYPE_NOTE, LESSON | PAD, 990 },
+    { "book-lesson", READING, 10, 0, WRITTEN_TYPE_BOOK, LESSON, 992 },
+    { "news-lesson-pad", READING, 14, 1, WRITTEN_TYPE_NEWSPAPER, LESSON | PAD, 990 },
+    { "telegram-lesson", READING, 9, 0, WRITTEN_TYPE_TELEGRAM, LESSON, 990 },
+    { "plaque-lesson-pad", READING, 10, 0, WRITTEN_TYPE_PLAQUE, LESSON | PAD, 990 },
     { "schematics", 7, 9, 0, 0, 0, 922 },
     { "schematics-pad", 7, 9, 0, 1, PAD | SECOND, 541 },
     { "schematics-found", 7, 9, 0, 1, PAD | SECOND, 923 },
@@ -91,10 +120,32 @@ static const char* sentence(int number, int length)
 /* ---- What the windows ask the engine ---------------------------------------- */
 
 float SDL_fabsf(float x) { return x < 0 ? -x : x; }
+
+/* The texts here are whole, so only their letters are read. */
+Uint32 SDL_StepUTF8(const char** text, size_t* left)
+{
+    const unsigned char* s = (const unsigned char*)*text;
+    const int more = *s < 0x80 ? 0 : *s < 0xE0 ? 1 : *s < 0xF0 ? 2 : 3;
+    Uint32 c = more ? *s & (0x3F >> more) : *s;
+    (void)left;
+    for (int i = 1; i <= more; i++) c = c << 6 | (s[i] & 0x3F);
+    *text += more + 1;
+    return c;
+}
+
+char* SDL_UCS4ToUTF8(Uint32 c, char* to)
+{
+    const int more = c < 0x80 ? 0 : c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+    static const int first[] = { 0, 0xC0, 0xE0, 0xF0 };
+    *to++ = (char)(first[more] | c >> 6 * more);
+    for (int i = more - 1; i >= 0; i--) *to++ = (char)(0x80 | (c >> 6 * i & 0x3F));
+    return to;
+}
+
 bool mainmenu_ui_is_active(void) { return false; }
 MainMenuWindowType mainmenu_ui_window_type_get(void) { return MM_WINDOW_MAINMENU; }
 IntgameMode intgame_mode_get(void) { return opened[scene].panel == AMOUNT ? INTGAME_MODE_QUANTITY : INTGAME_MODE_MAIN; }
-int inven_ui_is_created(void) { return opened[scene].panel == AMOUNT; }
+int inven_ui_is_created(void) { return opened[scene].panel == AMOUNT || has(BAG); }
 int64_t inven_ui_drag_item_obj_get(void) { return 0; }
 bool SDL_HasRectIntersectionFloat(const SDL_FRect* a, const SDL_FRect* b)
 {
@@ -102,7 +153,6 @@ bool SDL_HasRectIntersectionFloat(const SDL_FRect* a, const SDL_FRect* b)
 }
 int wmap_ui_is_created(void) { return 0; }
 bool charedit_is_created(void) { return false; }
-const char* modern_written_text(void) { return NULL; }
 const struct DialogState* modern_dialog_state(void) { return NULL; }
 
 int modern_sleep_count(void) { return opened[scene].panel == SLEEP ? opened[scene].known : 0; }
@@ -249,14 +299,108 @@ int tig_art_interface_id_create(unsigned int number, unsigned int frame, unsigne
 
 int tig_art_type(tig_art_id_t id) { return id >= SIGN_ART ? TIG_ART_TYPE_INTERFACE : TIG_ART_TYPE_ITEM; }
 unsigned int tig_art_num_get(tig_art_id_t id) { return id >= SIGN_ART ? id - SIGN_ART : id; }
+tig_art_id_t tig_art_id_frame_set(tig_art_id_t id, int frame)
+{
+    (void)frame;
+    return id;
+}
+
+/* ---- What one reads --------------------------------------------------------- */
+
+/* Rows are hardest to find in other scripts, between empty rows, in words longer than a row, and
+ * where one is like the next. */
+static const char* const hard[] = {
+    "Ночной сторож пришёл в семь.\n\n\nОн принёс фонарь, чай и две новости: ґудзик знайшовся, а мост всё ещё стоит, хотя за него никто "
+    "не ручался.\n\nСтало тихо.",
+    "Loremipsumdolorsitametconsecteturadipiscingelitseddoeiusmodtemporincididuntutlaboreetdoloremagnaaliquautenimadminimveniamquisnostrud"
+    "exercitationullamcolaborisnisiutaliquip ex ea commodo consequat.",
+    "夕方にぜんまいを二度巻けば、小さな歯車が朝まで芯を送り続けます。火薬や紙には近づけないでください。"
+    "光が揺れたら、大きな歯車の歯を乾いたブラシで掃除しましょう。最初の一台は、夜警のために作られました。",
+    "Nulla pariatur excepteur.\nNulla pariatur excepteur.\nNulla pariatur excepteur.\n\nNulla pariatur excepteur.",
+    "Zażółć gęślą jaźń.\r\nÜbergrößenträger.\r\n\r\nDéjà vu, naïve façade: sint occaecat cupidatat non proident, sunt in culpa qui.",
+};
+
+static const char* passage(int number, int length)
+{
+    static char texts[4][1024];
+    static unsigned next;
+    char* text = texts[next++ % 4];
+    if (has(HARD)) return hard[number % SDL_arraysize(hard)];
+    for (int size = 0; size < length;) size += snprintf(text + size, (size_t)(1024 - size), "%s%s.", size ? " " : "", words(number++, 90));
+    return text;
+}
+
+/* As many rows as a plate has room for in its middle letters. */
+static const char* rows_full(void)
+{
+    static char text[1024];
+    int size = 0;
+    for (int i = 0; i < 21; i++) size += snprintf(text + size, sizeof(text) - (size_t)size, "%s%s", i ? "\n" : "", words(960 + i, 14));
+    return text;
+}
+
+int modern_written_kind(void) { return opened[scene].panel == READING ? opened[scene].more : -1; }
+bool modern_written_is_book(void) { return modern_written_kind() == WRITTEN_TYPE_BOOK; }
+
+/* The longer letters and telegrams come in pieces, as they do in a translation. */
+bool modern_written_has_long_text(void) { return opened[scene].known > 6; }
+const char* modern_written_body_fragment(int index)
+{
+    if (index / 2 >= opened[scene].known) return NULL;
+    return index % 2 ? modern_written_kind() == WRITTEN_TYPE_NOTE ? "\n" : " STOP " : passage(700 + 9 * (index / 2), 500);
+}
+
+const char* modern_written_text(void)
+{
+    static char text[8192];
+    static int made = -1;
+    const char* part;
+    if (opened[scene].panel != READING) return NULL;
+    if (made == scene) return text;
+    made = scene;
+    text[0] = '\0';
+    for (int i = 0; (part = modern_written_body_fragment(i)) != NULL; i++) assert(SDL_strlcat(text, part, sizeof(text)) < sizeof(text));
+    return text;
+}
+
+int modern_written_paragraph_count(void) { return modern_written_kind() == WRITTEN_TYPE_TELEGRAM ? MODERN_WRITTEN_TELEGRAM_BODY + 2 : opened[scene].known; }
+
+/* Chapters and articles with their titles, a picture, the lines of a form, or a few words on a plaque. */
+const char* modern_written_book_paragraph(int index, bool* centered, int* font)
+{
+    const int kind = modern_written_kind();
+    const bool crowd = opened[scene].known > 6;
+    *centered = false;
+    *font = 0;
+    if (index < 0 || index >= modern_written_paragraph_count()) return NULL;
+    if (kind == WRITTEN_TYPE_BOOK && index == 2) {
+        *font = 744;
+        return " ";
+    }
+    if (kind == WRITTEN_TYPE_NEWSPAPER && index == 7) return NULL;
+    if (kind == WRITTEN_TYPE_TELEGRAM) {
+        if (index == MODERN_WRITTEN_TELEGRAM_BODY) return modern_written_text();
+        *centered = index % 3 == 0;
+        return index % 3 == 2 ? NULL : words(800 + index, 10 + index * 7 % 30);
+    }
+    *centered = kind == WRITTEN_TYPE_BOOK ? index % 4 == 0 : kind == WRITTEN_TYPE_NEWSPAPER ? index % 2 == 0 : !crowd;
+    if (has(ALONE)) return rows_full();
+    return *centered && !has(HARD) ? words(820 + index, 12 + index * 11 % 31) : passage(840 + 9 * index, crowd ? 700 : 260);
+}
+
+const char* modern_written_heading(int index)
+{
+    static const int lengths[] = { 24, 96, 18, 17 };
+    return modern_written_kind() == WRITTEN_TYPE_NEWSPAPER && index >= 0 && index < 4 ? words(950 + index, lengths[index]) : "";
+}
 
 /* ---- What check.py hooks into the drawing code ------------------------------ */
 
 /* Wood, paper and brass have a drawing, which blurs when it is drawn out. A shade, a thin
  * line, plain wool and black lacquer have none. */
-static void probe_stretch(const char* sheet, int number, const GamePiece* p, SDL_FRect rect)
+static void probe_stretch(const char* sheet, int number, const GamePiece* p, float scale, SDL_FRect rect)
 {
-    const float size[2] = { rect.w * GAME_PIECE_SCALE, rect.h * GAME_PIECE_SCALE }, own[2] = { p->w, p->h };
+    const float size[2] = { rect.w * scale, rect.h * scale }, own[2] = { p->w, p->h };
     for (int i = 0; i < 2; i++) {
         float ends = p->ends[i] + p->ends[i + 2], times = p->ends[0] || p->ends[1] ? (size[i] - ends) / (own[i] - ends) : size[i] / own[i];
         if (times > 1.5f) printf("Z\t%s %d\t%.2f\n", sheet, number, times);
@@ -269,7 +413,7 @@ static void probe_piece(int piece, SDL_FRect rect)
         [PIECE_BUTTON] = "P", [PIECE_BUTTON_ON] = "P", [PIECE_UP] = "A", [PIECE_DOWN] = "A", [PIECE_SMALL_BOARD] = "BOX" };
     probe_line('F', rect);
     printf("%s\n", names[piece] ? names[piece] : "-");
-    if (piece != PIECE_HALO && piece != PIECE_SEAM && piece != PIECE_TRAY && piece != PIECE_WELL) probe_stretch("game-pieces", piece, &game_pieces[piece], rect);
+    if (piece != PIECE_HALO && piece != PIECE_SEAM && piece != PIECE_TRAY && piece != PIECE_WELL) probe_stretch("game-pieces", piece, &game_pieces[piece], GAME_PIECE_SCALE, rect);
 }
 
 static void probe_fitting(int fitting, SDL_FRect rect)
@@ -280,7 +424,24 @@ static void probe_fitting(int fitting, SDL_FRect rect)
         [FITTING_LESS] = "MARK", [FITTING_MORE] = "MARK", [FITTING_MOST] = "MARK", [FITTING_LAMP] = "LAMP", [FITTING_BOX] = "BOX" };
     probe_line('F', rect);
     printf("%s\n", names[fitting] ? names[fitting] : "-");
-    probe_stretch("game-fittings", fitting, &game_fittings[fitting], rect);
+    probe_stretch("game-fittings", fitting, &game_fittings[fitting], GAME_PIECE_SCALE, rect);
+}
+
+static void probe_paper(int paper, SDL_FRect rect)
+{
+    static const char* const names[PAPER_COUNT] = { [PAPER_PAD] = "PAD", [PAPER_PLAQUE] = "PLAQUE", [PAPER_BOOK] = "BOOK", [PAPER_HOLDER_LEFT] = "HOLDER",
+        [PAPER_HOLDER_RIGHT] = "HOLDER", [PAPER_HOLDER_LOW_LEFT] = "HOLDER", [PAPER_HOLDER_LOW_RIGHT] = "HOLDER" };
+    probe_line('F', rect);
+    printf("%s\n", names[paper] ? names[paper] : "-");
+    probe_stretch("game-papers", paper, &game_papers[paper], GAME_BOARD_SCALE, rect);
+}
+
+/* The middle of the leather is laid several times. wide: the piece with one of them. */
+static void probe_leather(SDL_FRect rect, float wide)
+{
+    probe_line('F', rect);
+    printf("PAD\n");
+    probe_stretch("game-papers", PAPER_PAD, &game_papers[PAPER_PAD], GAME_BOARD_SCALE, (SDL_FRect) { rect.x, rect.y, wide, rect.h });
 }
 
 static void probe_dots(SDL_FRect rect, int rows, const char* text)
@@ -330,7 +491,7 @@ static void window_draw(void)
     drawing_play_panel = false;
     draw_quickslot_hint();
     pad_draw();
-    if (game_fittings_sheet) assert(inventory_hover_rect.w == 0 && (!has(PAD) || game_tips_letters[0] == 1));
+    if (work_window_shown() || work_quantity_shown()) assert(inventory_hover_rect.w == 0 && (!has(PAD) || game_tips_letters[0] == 1));
 }
 
 static void steps_write(void)
@@ -426,6 +587,39 @@ static void hours_check(void)
     assert(hours_at(tray.x - 9, tray.y + tray.h / 2) == 0);
 }
 
+/* Everything written on it, on one line. */
+static const char* all_there_is(void)
+{
+    static char all[16384];
+    bool centered;
+    int font;
+    if (modern_written_kind() == WRITTEN_TYPE_NOTE) return modern_written_text();
+    all[0] = '\0';
+    for (int i = 0; i < modern_written_paragraph_count(); i++) {
+        const char* text = modern_written_book_paragraph(i, &centered, &font);
+        if (text) assert(SDL_strlcat(all, text, sizeof(all)) < sizeof(all));
+    }
+    return all;
+}
+
+/* From the first page to the last with the game's own buttons. */
+static void read_through(void)
+{
+    int turns = 0;
+    printf("Y\n");
+    for (written_scroll = 0;; turns++) {
+        window_draw();
+        if (written_scroll >= written_max) break;
+        const int before = written_scroll;
+        panels_action(992);
+        assert(written_scroll > before && turns < 200);
+    }
+    printf("Q\t%d\t", turns);
+    probe_words(all_there_is());
+    written_scroll = 0;
+    for (int i = 0; i < opened[scene].wands; i++) panels_action(992);
+}
+
 static void window_show(void)
 {
     static int controller;
@@ -448,6 +642,8 @@ static void window_show(void)
         gamepad.active = gamepad.enabled = true;
         gamepad.device = (SDL_Gamepad*)&controller;
     }
+    tutorial_note_height = has(LESSON) ? 3 * text_line_height() + 16 : 0;
+    if (opened[scene].panel == READING) read_through();
     window_draw();
     assert(native_panel() == (opened[scene].panel <= SKILLS ? 5 : opened[scene].panel == AMOUNT ? 2 : opened[scene].panel));
     for (int i = 0; i < button_count; i++)
@@ -501,6 +697,10 @@ static void backdrop_check(void)
     screen_w = 1920;
     assert(work_window_over_world());
     screen_w = 800;
+    selector = 0;
+    /* Nor behind what is read out of the inventory. */
+    for (scene = 0; scene < SDL_arraysize(opened); scene++)
+        if (opened[scene].panel == READING) assert(work_window_over_world() == !has(BAG));
     scene = 0;
     selector = 1;
     assert(work_window_over_world());
@@ -522,6 +722,7 @@ static void lesson_check(void)
     const float middle = (canvas_h - 760) / 2;
     assert(work_box(868, 760).y == middle);
     for (int rows = 1; rows <= 3; rows++) {
+        scene = 0;
         tutorial_note_height = fmaxf(60, rows * text_line_height() + 16);
         SDL_FRect box = work_box(868, 760);
         assert(box.y >= 6 && box.y <= middle && (box.y == 6 || box.y + box.h < canvas_h - 5 - tutorial_note_height));
@@ -538,6 +739,10 @@ static void lesson_check(void)
         assert(p.box.y >= 6 && p.box.y + p.box.h <= canvas_h);
         lesson_clear((SDL_FRect[]) { p.view[0], p.view[1], p.up, p.down, p.previous, p.next, p.combine, p.close, p.help }, 9);
         for (scene = 0; scene < SDL_arraysize(opened); scene++) {
+            if (opened[scene].panel == READING) {
+                box = work_written_box();
+                lesson_clear(&box, 1);
+            }
             if (opened[scene].panel != SLEEP && opened[scene].panel != FATE) continue;
             box = opened[scene].panel == SLEEP ? sleep_places().box : fate_places().box;
             assert(box.y > 8 && box.y + box.h < canvas_h - 5 - tutorial_note_height);
@@ -550,6 +755,7 @@ int main(int argc, char** argv)
 {
     size_t size;
     enabled = in_game = hud = true;
+    game_encoding = GAME_TEXT_UTF8;
     book_font_data = SDL_LoadFile("modern-ui/Book.ttf", &size);
     assert(book_font_data);
     glow_texture = picture("", GLOW_SIZE, GLOW_SIZE);
@@ -578,6 +784,6 @@ int main(int argc, char** argv)
     }
     work_windows_release();
     game_windows_release();
-    assert(!game_fittings_sheet && !game_sheet && !drawing_game_window);
+    assert(!game_fittings_sheet && !game_papers_sheet && !game_sheet && !drawing_game_window);
     return 0;
 }

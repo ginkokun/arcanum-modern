@@ -4,30 +4,44 @@
  * without the pictures.
  * tools/game-fittings makes the pieces the inventory does not have. */
 #include "modern_game_fittings.inc"
+#include "modern_game_papers.inc"
 
 static SDL_Texture* game_fittings_sheet;
+static SDL_Texture* game_papers_sheet; /* what one reads */
 enum { SCHEMATIC_KEYS = 734 }; /* where the lowest row of the schematics begins, in their case */
 
 static SDL_FRect work_tips; /* where the controller's tips stand, empty without one */
+static SDL_FRect work_tips_back; /* the tip of the way back, if it stands apart */
 static bool work_tips_above;
 
 static bool pad_work_focus(int action);
 static float pad_work_tips(SDL_FRect r, bool draw);
+static float pad_work_tip(bool back, SDL_FRect r, bool draw);
 static float game_tips_height(void);
 
 static void work_windows_release(void)
 {
     SDL_DestroyTexture(game_fittings_sheet);
-    game_fittings_sheet = NULL;
+    SDL_DestroyTexture(game_papers_sheet);
+    game_fittings_sheet = game_papers_sheet = NULL;
 }
 
-/* Without the sheet, or without the case, these windows keep their former look. */
+static SDL_Texture* work_sheet_load(const char* name, int width, int height)
+{
+    float w = 0, h = 0;
+    SDL_Texture* sheet = menu_picture_load(name);
+    if (!sheet) return NULL;
+    SDL_GetTextureSize(sheet, &w, &h);
+    if (w == width && h == height) return sheet;
+    SDL_DestroyTexture(sheet);
+    return NULL;
+}
+
+/* Without their sheet, or without the case, these windows keep their former look. */
 static void work_windows_load(void)
 {
-    float width = 0, height = 0;
-    if (game_sheet) game_fittings_sheet = menu_picture_load("modern-ui/game-fittings.png");
-    if (game_fittings_sheet) SDL_GetTextureSize(game_fittings_sheet, &width, &height);
-    if (width != GAME_FITTINGS_WIDTH || height != GAME_FITTINGS_HEIGHT) work_windows_release();
+    if (game_sheet) game_fittings_sheet = work_sheet_load("modern-ui/game-fittings.png", GAME_FITTINGS_WIDTH, GAME_FITTINGS_HEIGHT);
+    if (game_fittings_sheet) game_papers_sheet = work_sheet_load("modern-ui/game-papers.png", GAME_PAPERS_WIDTH, GAME_PAPERS_HEIGHT);
 }
 
 static void work_piece_tinted(int fitting, SDL_FRect rect, SDL_Color tint)
@@ -40,10 +54,11 @@ static void work_piece(int fitting, SDL_FRect rect)
     work_piece_tinted(fitting, rect, (SDL_Color) { 255, 255, 255, 255 });
 }
 
-/* Spells and skills, sleep, schematics, and the points of fate. */
+/* Spells and skills, sleep, schematics, the points of fate, and what one reads. */
 static bool work_window_shown(void)
 {
-    return game_fittings_sheet && native_panel() >= 5 && native_panel() <= 8;
+    const int panel = native_panel();
+    return panel == 9 ? game_papers_sheet != NULL : game_fittings_sheet && panel >= 5 && panel <= 8;
 }
 
 /* The amount of a thing to take, over the inventory. */
@@ -81,13 +96,27 @@ static float work_lesson_footer(float note)
     return canvas_h - (canvas_h - 1000 / 1.2f) / 2 - SCHEMATIC_KEYS + 6;
 }
 
+/* What is read in two pages or in columns is wider. All of them are as high as the screen and
+ * cannot rise over the note of a lesson: they get lower, and what has no room stands on the
+ * next page. */
+static SDL_FRect work_written_box(void)
+{
+    const int kind = modern_written_kind();
+    const float note = tutorial_note_height > 0 ? tutorial_note_height + 5 : 7.3f;
+    return work_box(fminf(kind == WRITTEN_TYPE_BOOK || kind == WRITTEN_TYPE_NEWSPAPER ? 1350 : 1020, canvas_w - 28), canvas_h - 16 - note);
+}
+
 /* The world stays in view behind the window, darker and without the bars. Behind the
- * schematics the engine still paints the window of 2001, as game_window_over_world() has
- * it for the inventory: where that would look out from under the case, nothing is seen. */
+ * schematics, and behind a letter opened in the inventory, the engine still paints the
+ * window of 2001, as game_window_over_world() has it for the inventory: where that would
+ * look out from under the case, nothing is seen. */
 static bool work_window_over_world(void)
 {
-    SDL_FRect box = work_schematic_box();
-    return !mainmenu_ui_is_active() && (native_panel() != 7 || game_hides_former(box.w, canvas_h / 2 - box.y));
+    const int panel = native_panel();
+    if (mainmenu_ui_is_active()) return false;
+    if (panel != 7 && (panel != 9 || !inven_ui_is_created())) return true;
+    SDL_FRect box = panel == 7 ? work_schematic_box() : work_written_box();
+    return game_hides_former(box.w, canvas_h / 2 - box.y);
 }
 
 static void work_backdrop(void)
@@ -227,7 +256,7 @@ static bool work_slot_hint(const char* text, SDL_FRect slot)
  * hang over the window, as before. */
 static void work_tips_place(SDL_FRect wood, bool center, SDL_FRect box)
 {
-    work_tips = (SDL_FRect) { 0 };
+    work_tips = work_tips_back = (SDL_FRect) { 0 };
     if (!gamepad.active || !gamepad.enabled || !gamepad.device) return;
     float height = game_tips_height(), width = pad_work_tips((SDL_FRect) { 0, 0, 0, height }, false);
     if (width > wood.w && wood.h >= 2.3f * height + 12) {
@@ -239,6 +268,17 @@ static void work_tips_place(SDL_FRect wood, bool center, SDL_FRect box)
     else work_tips = (SDL_FRect) { fmaxf(12, (canvas_w - width) / 2), fmaxf(4, (box.y - height) / 2), width, height };
     work_tips.x = floorf(work_tips.x);
     work_tips.y = floorf(work_tips.y);
+}
+
+/* One tip on either side of a button in the middle. */
+static void work_tips_sides(SDL_FRect left, SDL_FRect right)
+{
+    work_tips = work_tips_back = (SDL_FRect) { 0 };
+    work_tips_above = false;
+    if (!gamepad.active || !gamepad.enabled || !gamepad.device) return;
+    const float height = game_tips_height(), confirm = pad_work_tip(false, (SDL_FRect) { 0, 0, 0, height }, false), back = pad_work_tip(true, (SDL_FRect) { 0, 0, 0, height }, false);
+    work_tips = (SDL_FRect) { floorf(left.x + (left.w - confirm) / 2), floorf(left.y + (left.h - height) / 2), confirm, height };
+    work_tips_back = (SDL_FRect) { floorf(right.x + (right.w - back) / 2), work_tips.y, back, height };
 }
 
 /* ---- skills ---- */

@@ -1184,27 +1184,57 @@ static char* written_utf8_body(void)
     return body;
 }
 
-static int written_document_page(SDL_FRect rect,int offset,SDL_Color color,const char* telegram_body)
+typedef struct WrittenStyle {
+    int font;
+    float line;
+    SDL_Color ink,title;
+    bool raised; /* letters of iron, with their shadow */
+    bool close; /* a title stands right over its text, in the same column */
+    bool ornament; /* or over an ornament in the empty row */
+    int page; /* the rows of a page or a column, if none should begin with an empty row */
+} WrittenStyle;
+static bool written_text_follows(int index)
 {
-    int row=0,visible_rows=(int)(rect.h/text_line_height());
+    bool centered_text=false;int font=0;
+    return modern_written_book_paragraph(index,&centered_text,&font) && !centered_text && font!=744 && font!=488;
+}
+static void written_ornament(SDL_FRect row);
+static int written_document_page(SDL_FRect rect,int offset,const WrittenStyle* style,const char* telegram_body)
+{
+    const float line=style->line;
+    int row=0,end=0,visible_rows=(int)(rect.h/line);
     for(int i=0;i<modern_written_paragraph_count();i++) {
         bool centered_text=false;int font=0;
         const char* source=modern_written_book_paragraph(i,&centered_text,&font);
         if(!source)continue;
         const char* text=telegram_body && i==MODERN_WRITTEN_TELEGRAM_BODY?telegram_body:game_text(source);
-        int rows=(font==744 || font==488)?(int)ceilf(162/text_line_height()):menu_paragraph(text,(SDL_FRect){0,0,rect.w,0},0,INK);
+        bool picture=font==744 || font==488;
+        int rows=picture?(int)ceilf(162/line):text_paragraph(style->font,line,text,(SDL_FRect){0,0,rect.w,0},0,style->ink,false);
+        bool title=(style->close || style->ornament) && centered_text && !picture && rows<=3 && written_text_follows(i+1);
+        if(title && style->close && row%style->page+rows>=style->page)row+=style->page-row%style->page;
         int skip=offset>row?offset-row:0,start=row>offset?row-offset:0;
         if(start<visible_rows && skip<rows) {
-            SDL_FRect part={rect.x,rect.y+start*text_line_height(),rect.w,(visible_rows-start)*text_line_height()};
-            if(font==744 || font==488)written_book_picture(source,part,skip,font);
-            else menu_paragraph_aligned(text,part,skip,color,centered_text);
+            SDL_FRect part={rect.x,rect.y+start*line,rect.w,(visible_rows-start)*line};
+            if(picture)written_book_picture(source,part,skip,font);
+            else {
+                part.h+=line/2; /* it is divided by line again */
+                if(style->raised)text_paragraph(style->font,line,text,(SDL_FRect){part.x+1.2f,part.y+1.6f,part.w,part.h},skip,(SDL_Color){0,0,0,200},centered_text);
+                text_paragraph(style->font,line,text,part,skip,centered_text?style->title:style->ink,centered_text);
+            }
         }
-        row+=rows+1;
+        row+=rows;end=row;
+        if(title && style->close)continue;
+        if(style->page && row%style->page==0)continue;
+        if(title && row>=offset && row<offset+visible_rows)written_ornament((SDL_FRect){rect.x,rect.y+(row-offset)*line,rect.w,line});
+        row++;
     }
-    return row>0?row-1:0;
+    return end;
 }
 static int written_book_page(SDL_FRect rect,int offset)
-{return written_document_page(rect,offset,INK,NULL);}
+{
+    const WrittenStyle style={.font=1,.line=text_line_height(),.ink=INK,.title=INK};
+    return written_document_page(rect,offset,&style,NULL);
+}
 static void draw_written_document(void)
 {
     bool news=modern_written_kind()==WRITTEN_TYPE_NEWSPAPER;
@@ -1234,12 +1264,13 @@ static void draw_written_document(void)
     int rows=(int)(page.h/text_line_height());if(rows<1)rows=1;
     written_step=rows*columns;
     char* telegram_body=modern_written_kind()==WRITTEN_TYPE_TELEGRAM?written_utf8_body():NULL;
-    int total=written_document_page((SDL_FRect){0,0,column_width,0},0,ink,telegram_body);
+    const WrittenStyle style={.font=1,.line=text_line_height(),.ink=ink,.title=ink};
+    int total=written_document_page((SDL_FRect){0,0,column_width,0},0,&style,telegram_body);
     written_max=total>0?((total-1)/written_step)*written_step:0;
     if(written_scroll>written_max)written_scroll=written_max;
     written_scroll=(written_scroll/written_step)*written_step;
     for(int i=0;i<columns;i++){
-        written_document_page(page,written_scroll+i*rows,ink,telegram_body);
+        written_document_page(page,written_scroll+i*rows,&style,telegram_body);
         if(i+1<columns)fill((SDL_FRect){page.x+page.w+21,page.y,1,page.h},(SDL_Color){108,94,68,180});
         page.x+=column_width+44;
     }
@@ -1274,8 +1305,10 @@ static void draw_written_book(void)
     menu_button((SDL_FRect){x+w-95,y+h+12,80,42},992,">",written_scroll<written_max);
     menu_button((SDL_FRect){x+w/2-115,y+h+12,230,42},990,menu_text(4003),true);
 }
+#include "modern_written_windows.inc"
 static void draw_written(void)
 {
+    if(game_papers_sheet){draw_written_window();return;}
     if(modern_written_is_book()){draw_written_book();return;}
     if(modern_written_kind()!=WRITTEN_TYPE_NOTE){draw_written_document();return;}
     written_step=3;
