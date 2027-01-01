@@ -148,6 +148,11 @@ def test_a_message_is_kept(ui):
     sent = 'feedback:' + 'Ten letters'.encode().hex()
     assert ui.run(form('Ten letter'), 'click=message', 'type=s', 'click=send') == [draft('Ten letters'), sent]
     assert ui.run(form('T'), 'click=message', 'key=backspace', 'key=escape') == ['draft:', 'quit']
+    # What is pasted on Windows is the same text after the next start.
+    assert ui.run(form(''), 'click=message', 'type=a\r\nb', 'wait=1', 'wait=600') == [draft('a\nb')]
+    # What becomes of the message is seen, also when it is sent from below the privacy text.
+    seen, *_, still_seen = ui.run(form('Ten letters'), 'click=send', 'frame', 'click=privacy', 'click=send', 'frame')[1:]
+    assert seen == still_seen
     # A new state does not bring the old text back, and an older launcher is told nothing.
     assert ui.run(form('T'), 'click=message', 'type=o', 'wait=1', 'wait=600', form('T'), 'message') == [draft('To'), 'message To']
     assert ui.run(ui.state(tab=1), 'click=message', 'type=a', 'wait=1', 'wait=600', 'key=escape') == ['quit']
@@ -162,12 +167,23 @@ def test_the_controller(ui):
     # Everything that can be pressed is reached, on every page.
     asked = ui.state(new=ASKED + named('hd', 'uap'), offer=21)
     failed = ui.state(new=('again\tTry again\tagain:start',))
-    for state in (plain, asked, failed, ui.state(new=(), tab=1), ui.state(new=(), playable='false')):
+    for state in (plain, asked, failed, ui.state(new=(), tab=1), ui.state(new=(), playable='false'),
+                  ui.state('Status\nEmail', tab=1, new=('again\tTry again\tagain:patch',))):
         reached = [line for line in ui.run(state, 'pad=down', 'reach') if line.startswith('reached')]
         assert len(reached) == 1 and 'not' not in reached[0], reached
     # The buttons with a letter.
     assert ui.run(plain, 'pad=y', 'pad=rb', 'pad=x', 'pad=b') == ['game-language', 'improvements']
-    assert ui.run(failed, 'pad=x', 'pad=b') == ['again:start']
+    assert ui.run(failed, 'wait=600', 'pad=x', 'pad=b') == ['again:start']
+    # The second of two presses does not begin what has taken the place of the first.
+    loading = ui.state(new=('again\tTry again\tagain:patch',), picker='0 1\nGame language: English\nDownload\nCancel')
+    patch = ui.state(new=('again\tTry again\tagain:patch',))
+    assert ui.run(loading, 'wait=600', 'pad=x', patch, 'pad=x', 'wait=600', 'pad=x') == ['cancel-picker', 'again:patch']
+    # After one card is answered, the ring does not go to Play while that would refuse the other.
+    working = (ASKED[0], 'card\thd\twork\tHD\t\ttext\t\t')
+    other = ui.state(new=(*working, ASKED[-1]) + named('uap'))
+    done = ui.state(new=(*working, 'card\tpatch\tdone\tUAP\t\ttext\t\t') + named())
+    assert ui.run(asked, 'click=install-hd', 'pad=down', other, 'wait=1', 'wait=1500', 'ring', done, 'wait=1', 'wait=1500', 'ring')[1:] == [
+        'ring improvements', 'ring play']
     # A grey Play is left for what can be done, and a held button is one press.
     assert ui.run(ui.state(new=('again\tTry again\tplay',), playable='false'), 'pad=down', 'ring') == ['ring again']
     assert ui.run(plain, 'hold=a', 'wait=700', 'focus') == ['play', 'play']
@@ -665,9 +681,9 @@ def test_words_keep_their_size(ui):
         room[name] = 320
         texts = [part for part in texts if part[0] != name] + [
             (name, line) for text in (name, *words[name], *french_and_spanish(name)) for line in re.split(r'(?<=\.) |(?<=。)', text)]
-    # The texts of the cards have several lines, see card_texts().
+    # The privacy text and those of the cards have several lines, see card_texts().
     for name in words:
-        if name.startswith(('Unofficial patch', 'Fix dialogues', 'What happened')):
+        if name.startswith(('Unofficial patch', 'Fix dialogues', 'What happened', 'An unsent message')):
             room[name] = float('inf')
     # "Try again" stands beside the two lines.
     failed, still = 'The patch could not be installed.', 'You can play: no partial patch is active.'

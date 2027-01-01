@@ -280,7 +280,9 @@ static struct {
     bool shown;                  // Its buttons are drawn, from the first use until it is gone.
     bool swapped;                // A is on the right.
     bool waits;                  // The ring had to leave Play, and comes back.
-    Uint64 ready, pressed, moved, again;
+    bool answered;               // It was on a card that is being installed now.
+    Uint32 x_does;
+    Uint64 ready, pressed, moved, again, x_since;
     int way_x, way_y, held_x, held_y;
     float stick_x, stick_y, scroll, rest;
 } pad;
@@ -551,10 +553,19 @@ static void arrange(void)
         // A letter typed for a field that is gone must not press anything, nor a second press of Install.
         bool nothing = focus_item == AGAIN || focus_item == MESSAGE || focus_item == EMAIL || (focus_item >= MOVIE && focus_item <= PATCH_ONLY);
         // With a controller the ring finds its place in place_ring().
-        pad.waits |= focus_item == AGAIN || (focus_item >= INSTALL && focus_item <= PATCH_ONLY);
+        pad.answered = focus_item >= INSTALL && focus_item <= PATCH_ONLY;
+        pad.waits |= focus_item == AGAIN || pad.answered;
         focus_item = nothing || pad.shown ? NOTHING : PLAY;
         ring_shown &= pad.shown;
     }
+}
+
+static int open_questions(void)
+{
+    if (extra.questions) return atoi(extra.questions);
+    int asked = 0;
+    for (int i = 0; i < CARD_COUNT; ++i) asked += extra.cards[i].button && *extra.cards[i].button;
+    return asked;
 }
 
 static Uint32 checksum(const char* data)
@@ -644,7 +655,10 @@ static void read_state(const char* path)
         focus_item = LANGUAGE;
     }
     // The question of an older launcher turns this box into its Install key.
-    if (next_offer && !offer && !extra.data && focus_item == AUTO_START) focus_item = PLAY;
+    if (next_offer && !offer && !extra.data && focus_item == AUTO_START) {
+        focus_item = PLAY;
+        pad.moved = SDL_GetTicks();
+    }
     percent = next_percent;
     offer = next_offer;
     packs_tab = next_tab == 2;
@@ -1305,9 +1319,7 @@ static void draw(void)
         draw_button(items[PLAY].r.x - 36, items[PLAY].r.y + items[PLAY].r.h / 2 - 12, "A");
     draw_language();
     draw_status();
-    int asked = 0;
-    if (extra.questions) asked = atoi(extra.questions);
-    else for (int i = 0; i < CARD_COUNT; ++i) asked += extra.cards[i].button && *extra.cards[i].button;
+    int asked = open_questions();
     enum View shown = view();
     if (pad.shown) {
         draw_button(at.left, items[NEWS].r.y + 3, "LB");
@@ -1429,7 +1441,11 @@ static void press(int item, const char* path)
     case FEEDBACKS: action("feedback"); break;
     case RELEASES: action("releases"); break;
     case MESSAGE: case EMAIL: break;
-    case SEND: send_feedback(); break;
+    case SEND:
+        // What becomes of it is told where the privacy text is.
+        if (privacy.text) show_privacy(path);
+        send_feedback();
+        break;
     case PRIVACY: show_privacy(path); break;
     case STAR: action("github"); break;
     case AUTO_START: action(extra.data ? "auto-start" : "auto"); break;
@@ -1524,7 +1540,11 @@ static void append_feedback(const char* input)
     size_t capacity = focus_item == EMAIL ? sizeof(feedback_email) : sizeof(feedback_text);
     size_t n = strlen(field), add = strlen(input);
     if (focus_item == EMAIL && strpbrk(input, "\r\n")) return;
-    if (add < capacity - n) memcpy(field + n, input, add + 1);
+    if (add >= capacity - n) return;
+    // Windows pastes two characters for the end of a line.
+    for (; *input; ++input)
+        if (*input != '\r') field[n++] = *input;
+    field[n] = 0;
 }
 
 static bool feedback_event(const SDL_Event* event)

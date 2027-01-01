@@ -4,7 +4,7 @@
 
 enum { PAD_FIRST = 400, PAD_NEXT = 120 }; // Milliseconds until a held direction goes on.
 
-/* As in the menus of the game: first along the row or the column. */
+/* First along the row, and up or down to the nearest row that has something there. */
 static int next_item(int from, int x, int y)
 {
     SDL_FRect a = items[from].r;
@@ -16,7 +16,8 @@ static int next_item(int from, int x, int y)
         float dx = b.x + b.w / 2 - a.x - a.w / 2, dy = b.y + b.h / 2 - a.y - a.h / 2, ahead = dx * x + dy * y;
         if (ahead <= 1) continue;
         bool aligned = x ? b.y < a.y + a.h && b.y + b.h > a.y : b.x < a.x + a.w && b.x + b.w > a.x;
-        float score = ahead + 3 * SDL_fabsf(dx * y - dy * x) + (aligned ? 0 : 10000);
+        float aside = SDL_fabsf(dx * y - dy * x);
+        float score = ahead + (aligned && y ? .02f : 3) * aside + (aligned ? 0 : 10000);
         if (score < best) {
             best = score;
             found = i;
@@ -39,8 +40,9 @@ static void place_ring(void)
         pad.waits |= focus_item == PLAY;
         focus_item = pad.waits && items[AGAIN].is ? AGAIN : picker_pending ? LANGUAGE : open_tab();
         pad.moved = now;
-    } else if (pad.waits && playable && now - SDL_max(pad.moved, pad.pressed) >= PATIENCE) {
-        pad.waits = false;
+    } else if (pad.waits && playable && !(pad.answered && open_questions()) && now - SDL_max(pad.moved, pad.pressed) >= PATIENCE) {
+        // While the other card still asks, Play would be an answer to it.
+        pad.waits = pad.answered = false;
         focus_item = PLAY;
         pad.moved = now;
     }
@@ -55,7 +57,7 @@ static bool pad_key(SDL_Keycode key)
 static void pad_go(int x, int y)
 {
     if (pad_key(x < 0 ? SDLK_LEFT : x > 0 ? SDLK_RIGHT : y < 0 ? SDLK_UP : SDLK_DOWN)) return;
-    pad.waits = false;
+    pad.waits = pad.answered = false;
     if (focus_item != NOTHING) focus_item = next_item(focus_item, x, y);
 }
 
@@ -86,6 +88,16 @@ static void pad_turn_page(int step, const char* path)
     if (before != NEWS && before != IMPROVEMENTS && before != FEEDBACKS) focus_item = before;
 }
 
+/* The same button cancels one thing and begins another. Right after a change it does neither: the
+ * press was meant for what was there before. */
+static void watch_x(void)
+{
+    Uint32 does = picker_pending ? 1 : items[AGAIN].is ? checksum(extra.again_command) : 0;
+    if (does == pad.x_does) return;
+    pad.x_does = does;
+    pad.x_since = SDL_GetTicks();
+}
+
 static void pad_press(int button, const char* path, SDL_Window* window)
 {
     enum { A = SDL_GAMEPAD_BUTTON_SOUTH, B = SDL_GAMEPAD_BUTTON_EAST, X = SDL_GAMEPAD_BUTTON_WEST, Y = SDL_GAMEPAD_BUTTON_NORTH, CAREFUL = 500 };
@@ -99,6 +111,7 @@ static void pad_press(int button, const char* path, SDL_Window* window)
     }
     ring_shown = true;
     place_ring();
+    watch_x();
     switch (button) {
     case A:
         // Nobody has seen yet what would be pressed.
@@ -116,7 +129,7 @@ static void pad_press(int button, const char* path, SDL_Window* window)
         if (!pad_key(SDLK_ESCAPE) && privacy.text) show_privacy(path);
         break;
     case X:
-        if (picker_tab) break;
+        if (picker_tab || now - pad.x_since < CAREFUL) break;
         if (picker_pending) action("cancel-picker");
         else if (items[AGAIN].is) press(AGAIN, path);
         break;
@@ -223,6 +236,7 @@ static void pad_tick(void)
 {
     Uint64 now = SDL_GetTicks();
     place_ring();
+    watch_x();
     // A stick that has gone a step has to come back further than it went.
     float least = pad.way_x || pad.way_y ? .4f : .55f;
     int x = pad.held_x, y = pad.held_y;

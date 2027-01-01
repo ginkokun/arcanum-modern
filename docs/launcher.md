@@ -42,7 +42,11 @@ of a Steam Deck, and go away when it is unplugged.
   presses **Try again**, **LB** and **RB** turn the pages, the right stick scrolls.
 - **B** closes the list, a question in it or the privacy text. It never closes the launcher.
 - While **Play** is grey, the ring waits on **Try again**, the language or the open page, and
-  goes back to **Play** once that works again, unless you have moved it.
+  goes back to **Play** once that works again, unless you have moved it. After **Install** on
+  one card it stays there as long as the other card asks, since **Play** would refuse that one.
+- **X** does nothing for half a second after its meaning has changed, so a second press of
+  **Cancel** does not become **Try again**.
+- With several controllers, the first one that was connected works, as in the game.
 - A button that is held when the window opens or comes back is no press. Controllers with
   the layout of Nintendo press with their own **A**.
 
@@ -213,7 +217,7 @@ pauses automatic game startup while this tab is open. An unsuccessful send keeps
 both fields available for another attempt. A message that is not sent is kept in
 `modern-ui/feedback-draft.txt` and is there the next time. The file holds the text only, never
 the email address, and is deleted once the message is sent or emptied. The Privacy button
-explains in the place of the message what is sent, and a second press brings the message
+explains in the place of the message what is sent and what stays on the computer, and a second press brings the message
 back. The GitHub button opens the project repository.
 
 The recipient address and AWS credentials are not distributed in the launcher.

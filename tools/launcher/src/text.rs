@@ -83,6 +83,14 @@ fn picker_fallback(language: &str, en: &str) -> Option<&'static str> {
 fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
     let column = ["ru", "uk", "it", "de", "pl", "ja"].iter().position(|l| *l == language)?;
     let labels = match en {
+        "An unsent message is kept only on this computer, without the address, until you send or clear it." => [
+            "Неотправленное сообщение хранится только на этом компьютере, без адреса, пока вы его не отправите или не сотрёте.",
+            "Ненадіслане повідомлення зберігається лише на цьому комп’ютері, без адреси, доки ви його не надішлете або не зітрете.",
+            "Un messaggio non inviato resta solo su questo computer, senza l’indirizzo, finché non lo invii o lo cancelli.",
+            "Eine nicht gesendete Nachricht bleibt nur auf diesem Computer, ohne die Adresse, bis du sie sendest oder löschst.",
+            "Niewysłana wiadomość pozostaje tylko na tym komputerze, bez adresu, dopóki jej nie wyślesz lub nie usuniesz.",
+            "未送信のメッセージは、送信または消去するまで、アドレスを含めずにこのコンピューターにのみ保存されます。",
+        ],
         "Improvements" => [
             "Улучшения", "Покращення", "Miglioramenti",
             "Verbesserungen", "Ulepszenia", "改良",
@@ -442,6 +450,9 @@ fn spanish(en: &str) -> &str {
         }
         "Keep personal information out of the message. No logs, saves or computer identifiers are attached. The connection requires your IP address, but the feedback service does not record it in application logs." => {
             "No incluyas datos personales en el mensaje. No se adjuntan registros, partidas ni identificadores del equipo. La conexión requiere tu dirección IP, pero el servicio no la guarda en sus registros de aplicación."
+        }
+        "An unsent message is kept only on this computer, without the address, until you send or clear it." => {
+            "Un mensaje sin enviar se guarda solo en este equipo, sin la dirección, hasta que lo envíes o lo borres."
         }
         "Privacy" => "Privacidad",
         "You like it? Star it on GitHub!" => "¿Te gusta? ¡Dale una estrella en GitHub!",
