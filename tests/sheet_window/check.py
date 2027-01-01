@@ -150,8 +150,13 @@ def lost(old, new):
         if plain(text) not in known:
             yield f'shortens "{text}": {rect}'
     heights = [{}, {}] # the name of a scheme stands in the field as well, in larger letters
+    # A word of the table that was drawn under four fifths of its size was told in a hint as well. Where it is
+    # now larger there is no hint any more: then the word is compared with the word, not with its hint.
+    told = slip(old) if 'table' in new.name and not slip(new) else None
     for window, found in zip((old, new), heights):
         for rect, text in window.texts:
+            if window is old and told and menu.outside(rect, told) <= 0:
+                continue
             found[plain(text)] = max(rect[3], found.get(plain(text), 0))
     # A letter is measured with the edge of its picture, which is up to a pixel wide. What is left
     # of a word that had no room says nothing: another word may be cut to the same letters.
@@ -249,7 +254,8 @@ def misplaced(new):
             for action in family if under in family else ():
                 if action != under and action in places and menu.overlap(hint, places[action][0]) > 1:
                     yield f'has the hint of control {under} over control {action}'
-        if under is None and menu.overlap(hint, hovered) > 0:
+        # A shortened word of the table is told whole over itself.
+        if under is None and 'table' not in new.name and menu.overlap(hint, hovered) > 0:
             yield 'has the hint of the dial over the dial'
 
 
