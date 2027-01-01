@@ -24,5 +24,11 @@ static void probe_dress(void)
     if (!game_sheet) return;
     if (!game_fittings_sheet) work_windows_load();
     if (!slip_sheet) slip_load();
+    /* Laying a copy is not drawing a window. */
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
     aptitude_dress();
+    fclose(stdout);
+    stdout = lines;
 }

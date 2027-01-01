@@ -134,7 +134,7 @@ def main():
                     found.append(f'{name}, {language}, {points} without {picture}: not the windows themselves')
             return middle.count('W\t'), found
 
-        same = [(-10, ()), (5, ())] + [(100 if 'magick' in name else -100, (name,)) for name in PICTURES]
+        same = [(-5, ()), (10, ())] + [(100 if 'magick' in name else -100, (name,)) for name in PICTURES]
         jobs = [(name, language, PROBES[name][1][i::4], same[i::4] if language == 'English' else ())
                 for name in PROBES for language in ('English', 'long') for i in range(4)]
         results = list(pool.map(lambda job: run(*job), jobs))

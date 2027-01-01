@@ -3,12 +3,28 @@
  * belongs to an item are never touched. */
 const ALIKE = 3; /* a step of 255 that no eye sees */
 const ROUND = 24; /* what the bend of a corner takes */
+/* A cast sign is rubbed bright by fingers: it must be seen as well as the plain one. The arrows lie in the middle of their key. */
+const SIGNS = ['less', 'more', 'most', 'plus', 'previous', 'next', 'gears', 'compass', 'compass_on', 'up', 'down'];
+
+const light = v => { v /= 255; return v <= .04 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+const lightness = (d, i, gain = 1) => [.2126, .7152, .0722].reduce((a, f, k) => a + f * light(Math.min(255, d[i + k] * gain)), 0);
+/* Makes the metal of a sign as light as it is on the plain sheet. */
+function rubbed(d, old, w, h, keyed) {
+  const of = []; let want = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, l = old[i + 3] ? lightness(old, i) : 0; if (old[i + 3] < 128 || keyed && (Math.abs(x / w - .5) > .25 || Math.abs(y / h - .5) > .22 || l < .03)) continue;
+    if (Math.max(...[0, 1, 2].map(k => Math.abs(d[i + k] - old[i + k]))) > ALIKE) { of.push(i); want += l; }
+  }
+  let gain = 1; while (gain < 2 && of.reduce((a, i) => a + lightness(d, i, gain), 0) < want) gain += .01;
+  for (const i of of) for (let k = 0; k < 3; k++) d[i + k] = Math.min(255, Math.round(d[i + k] * gain));
+}
 
 /* What of a piece differs, in up to four parts: the screws of a sheet of paper need not carry the paper along, and a
  * frame not what it goes round. */
 function differing(made, plain, p) {
   const w = made.width, h = made.height, c = blank(w, h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(plain, p.x, p.y, w, h, 0, 0, w, h);
   const old = g.getImageData(0, 0, w, h).data; g.clearRect(0, 0, w, h); g.drawImage(made, 0, 0); const im = g.getImageData(0, 0, w, h), d = im.data;
+  if (SIGNS.includes(p.name)) rubbed(d, old, w, h, p.name === 'up' || p.name === 'down');
   const box = [0, 1, 2, 3].map(() => [w, h, 0, 0]);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = (y * w + x) * 4; if (!old[i + 3] || Math.max(...[0, 1, 2].map(k => Math.abs(d[i + k] - old[i + k]))) <= ALIKE) d[i + 3] = 0;
