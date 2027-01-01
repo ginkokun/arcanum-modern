@@ -3684,6 +3684,7 @@ void modern_ui_menu_tick(void)
 #include "modern_map_cache.inc"
 #include "modern_panels.inc"
 #include "modern_floating_health.inc"
+#include "modern_world_fight.inc"
 #include "modern_combat.inc"
 #include "modern_portrait_target.inc"
 #include "modern_party.inc"
@@ -3727,13 +3728,22 @@ static void draw_maintained_spells(void)
     int visible=slots-maintained_page*page_size;if(visible>page_size)visible=page_size;
     float width=190+visible*46+(pages>1?62:0),x=(canvas_w-width)/2,y=82;
     maintained_rect=integrated?top_bar_rect(535,10,340,72):(SDL_FRect){x,y,width,64};
+    bool slip=!integrated && world_sheet && slip_sheet;
     if(!integrated) {
-        hud_panel(maintained_rect);
-        // Keep both baselines inside the frame as the text size grows.
-        float label_y=y+32-fonts[0].size;
-        text_compact(tactical_text(TC_MAINTAINED),x+14,label_y,150,false,GOLD);
         char count[40];snprintf(count,sizeof(count),"%d / %d",maintained_count,capacity);
-        text_draw(0,count,x+14,label_y+24,MUTED);
+        if(slip) {
+            hud_slip(maintained_rect);
+            /* Both lines keep their distance from the edges as the letters grow. */
+            float line=y+23.3f+fonts[0].size*.25f-fonts[0].size;
+            text_compact(tactical_text(TC_MAINTAINED),x+15.8f,line,150,false,GAME_TEXT);
+            text_draw(0,count,x+15.8f,line+fmaxf(20,fonts[0].size*.8f),GAME_QUIET);
+        } else {
+            hud_panel(maintained_rect);
+            // Keep both baselines inside the frame as the text size grows.
+            float label_y=y+32-fonts[0].size;
+            text_compact(tactical_text(TC_MAINTAINED),x+14,label_y,150,false,GOLD);
+            text_draw(0,count,x+14,label_y+24,MUTED);
+        }
     }
     bool ready=combat_input_ready(actor) && intgame_mode_get()!=INTGAME_MODE_DIALOG;
     int hovered=-1;SDL_FRect hover={0};
@@ -3742,11 +3752,16 @@ static void draw_maintained_spells(void)
         SDL_FRect r=integrated?top_bar_spell_rect(i):(SDL_FRect){x+174+i*46,y+10,40,44};
         SDL_FRect icon={r.x+4,r.y+4,r.w-8,r.h-8};
         if(integrated && world_sheet)icon=top_bar_rect(547+i*70,22,48,49);
+        else if(slip) {
+            r=(SDL_FRect){x+173.67f+i*46,y+9,41,46};
+            icon=(SDL_FRect){r.x+3,r.y+3,35,40};
+            world_piece(PANEL_SPELL_WINDOW,r);
+        }
         else if(integrated && top_bar_texture)top_bar_control(r,2500+i,active && ready,r);
         else button(r,2500+i,"",-1,active,active && ready);
         if(active)draw_art(spell_icon(maintained_spells[index]),icon,true);
         /* The sign of a spell stays bright while it cannot be stopped. */
-        if(integrated && world_sheet)top_bar_control(r,2500+i,active && ready,active && !ready?(SDL_FRect){0}:icon);
+        if(slip || (integrated && world_sheet))top_bar_control(r,2500+i,active && ready,active && !ready?(SDL_FRect){0}:icon);
         if(active) {
             if(inside(r,mouse_x,mouse_y)){hovered=index;hover=r;}
         }
@@ -3754,7 +3769,7 @@ static void draw_maintained_spells(void)
     if(pages>1) {
         SDL_FRect left=integrated?top_bar_rect(780,29,38,38):(SDL_FRect){x+width-70,y+18,26,28};
         SDL_FRect right=integrated?top_bar_rect(830,29,38,38):(SDL_FRect){x+width-40,y+18,26,28};
-        if(integrated && world_sheet) {
+        if(slip || (integrated && world_sheet)) {
             world_key(PANEL_SIGN_LEFT,left,left,2505,maintained_page>0);
             world_key(PANEL_SIGN_RIGHT,right,right,2506,maintained_page+1<pages);
         } else {
@@ -3941,7 +3956,9 @@ static void draw_gameplay_hud(void)
     if(hud && !journal && !panel)draw_tactical_log();
     draw_party();
     draw_quest_tracker();
-    if(show_bars && !tactical_active())draw_clock_hint();
+    if(show_bars) {
+        if(tactical_active())draw_tactical_name();else draw_clock_hint();
+    }
 }
 
 /* The key that does the same as the control under the pointer. */

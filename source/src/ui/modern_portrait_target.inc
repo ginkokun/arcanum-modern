@@ -6,7 +6,7 @@ enum { PORTRAIT_NO_BAR=-2, PORTRAIT_SETTLE=600 };
 /* Whose portrait the pointer was on. When the bar itself moved, clicks aimed at
  * the previous fighter must not become orders against the next one: they count
  * for nothing until the button has rested for a moment. */
-static struct { int slot; int64_t obj; Uint64 settled; } portrait_hover={.slot=PORTRAIT_NO_BAR};
+static struct { int slot; int64_t obj; Uint64 settled; bool wide; } portrait_hover={.slot=PORTRAIT_NO_BAR};
 static struct { int64_t obj,actor; ObjectID id; int mode; bool look,pad; } portrait_pressed;
 
 static int64_t portrait_target_viewer(void)
@@ -29,7 +29,7 @@ static int portrait_slot(void)
     if(!tactical_active() || mainmenu_ui_is_active() || native_panel() || journal || !hud || hud_hidden)
         return PORTRAIT_NO_BAR;
     if(gamepad.active ? modern_gamepad_pointer_parked() : pointer_outside)return -1;
-    for(int j=0;j<10;j++)if(inside(tactical_order_rect(j),mouse_x,mouse_y))return j;
+    for(int j=0;j<(tactical_order_wide()?5:10);j++)if(inside(tactical_order_rect(j),mouse_x,mouse_y))return j;
     return -1;
 }
 
@@ -57,11 +57,12 @@ static void portrait_target_tick(void)
     int slot=portrait_slot();
     int64_t obj=slot<0?OBJ_HANDLE_NULL:tactical_order_actor(tactical_page*10+slot);
     if(obj!=portrait_hover.obj) {
-        bool bar_moved=slot==portrait_hover.slot || portrait_hover.slot==PORTRAIT_NO_BAR;
+        /* So it did when its seats changed their width. */
+        bool bar_moved=slot==portrait_hover.slot || portrait_hover.slot==PORTRAIT_NO_BAR || portrait_hover.wide!=tactical_order_wide();
         portrait_hover.settled=bar_moved?SDL_GetTicks()+PORTRAIT_SETTLE:0;
         tactical_preview_time=0;tactical_has_preview=false;
     } else if(!gamepad.active && portrait_settling() && SDL_GetMouseState(NULL,NULL))portrait_hover.settled=SDL_GetTicks()+PORTRAIT_SETTLE;
-    portrait_hover.slot=slot;portrait_hover.obj=obj;
+    portrait_hover.slot=slot;portrait_hover.obj=obj;portrait_hover.wide=tactical_order_wide();
 }
 
 static bool portrait_target_preview(ModernCombatPreview* preview)

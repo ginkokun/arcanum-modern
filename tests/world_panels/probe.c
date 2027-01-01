@@ -3,13 +3,16 @@
  * party, its fight and what it carries. check.py builds and reads it.
  *
  * F x y w h kind   P a face that can be pressed, B a board on which other things lie,
- *                  G any other piece, N the slip of a hint, C the control it speaks of
+ *                  G any other piece, N the slip of a hint, C the control it speaks of,
+ *                  Q the slip with the price of an order
  */
 #include <SDL3/SDL.h>
 static void probe_world(int piece, SDL_FRect rect, float across, float high);
+static void probe_length(int piece, SDL_FRect rect);
 static void probe_icon(int number, SDL_FRect rect);
 static void probe_piece(int piece, SDL_FRect rect);
 static void probe_slip(SDL_FRect rect);
+static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame, bool sign);
 static void probe_sky(float middle, float midnight, float hour, int moon);
 #define PROBE_WORLD
 #define main menu_main
@@ -19,7 +22,7 @@ static void probe_sky(float middle, float midnight, float hour, int moon);
 enum { HERO = 1, FRIENDS, WOLVES = 40, GUN = 100, POTION, ITEM_ART = 1000, SIGN_ART = 5000 };
 
 typedef enum { FIGHT = 1, WAIT = 2, AMMO = 4, POINTS = 8, POISON = 16, LIT = 32, WORLD_MAP = 64, DIALOG = 128, REAL_TIME = 256,
-    LARGE = 512, HURT = 1024, MESSAGE = 2048, BANK = 4096, HINT = 8192 } Traits;
+    LARGE = 512, HURT = 1024, MESSAGE = 2048, BANK = 4096, HINT = 8192, LOG = 16384, QUOTE = 32768 } Traits;
 enum { CLOCK = -1, CUT = -2 };
 
 static const struct {
@@ -34,8 +37,13 @@ static const struct {
     { "message", 2, 3, MESSAGE | LIT },
     { "real-time", 4, 2, REAL_TIME | AMMO },
     { "fight", 2, 1, FIGHT | AMMO },
-    { "fight-wait", 1, 2, FIGHT | WAIT | LIT },
+    { "fight-wait", 1, 7, FIGHT | WAIT | LIT },
     { "fight-crowd", 9, 5, FIGHT | AMMO | POINTS | POISON | LARGE },
+    { "fight-hurt", 1, 0, FIGHT | HURT },
+    { "fight-log", 2, 2, FIGHT | LOG },
+    { "fight-quote", 1, 2, FIGHT | QUOTE },
+    { "fight-quote-dear", 3, 1, FIGHT | QUOTE | LARGE },
+    { "log", 1, 1, LOG | REAL_TIME },
     { "hint-hero", 1, 1, LARGE | HINT, 2730 },
     { "hint-clock", 1, 1, HINT, CLOCK },
     { "hint-plate", 2, 1, POINTS | HINT, 1800 },
@@ -43,6 +51,8 @@ static const struct {
     { "hint-slot", 1, 1, HINT, 301 },
     { "hint-key", 1, 1, HINT, 9 },
     { "hint-cut", 1, 1, HINT, CUT },
+    { "hint-seat", 1, 3, FIGHT | HINT | QUOTE, 1201 },
+    { "hint-seat-last", 7, 1, FIGHT | HINT | QUOTE | LARGE, 1209 },
 };
 
 static int scene;
@@ -132,6 +142,50 @@ int critter_fatigue_max(int64_t critter) { return has(LARGE) ? 1012 : 36 + (int)
 int critter_fatigue_current(int64_t critter) { return has(HURT) ? -10 : critter % 2 ? critter_fatigue_max(critter) : 9; }
 bool critter_is_active(int64_t critter) { return critter != 0; }
 bool critter_is_dead(int64_t critter) { return !critter; }
+size_t SDL_utf8strlcpy(char* to, const char* from, size_t size)
+{
+    size_t length = strlen(from);
+    if (length >= size) {
+        length = size - 1;
+        while (length && ((unsigned char)from[length] & 0xC0) == 0x80) length--;
+    }
+    memcpy(to, from, length);
+    to[length] = 0;
+    return length;
+}
+
+bool critter_is_concealed(int64_t critter) { return !critter; }
+bool combat_attacks_party(int64_t critter, int64_t actor)
+{
+    (void)actor;
+    return critter >= WOLVES;
+}
+
+bool ai_surrendered(int64_t critter, int64_t* source)
+{
+    (void)source;
+    return !critter;
+}
+
+int64_t obj_field_int64_get(int64_t object, int field)
+{
+    (void)object;
+    (void)field;
+    return 0;
+}
+
+bool roof_is_covered_loc(int64_t location, bool faded)
+{
+    (void)faded;
+    return location != 0;
+}
+
+void location_xy(int64_t location, int64_t* x, int64_t* y)
+{
+    *x = screen_w / 2 + location;
+    *y = screen_h / 2;
+}
+
 bool critter_can_command_familiar(int64_t critter) { return critter != 0; }
 bool critter_is_bound_familiar(int64_t critter)
 {
@@ -141,12 +195,13 @@ bool critter_is_bound_familiar(int64_t critter)
 
 int64_t critter_pc_leader_get(int64_t critter) { return critter >= FRIENDS && critter < WOLVES ? HERO : 0; }
 bool player_is_local_pc_obj(int64_t object) { return object == HERO; }
+static int shown_portrait = -1; /* the number of a portrait, or the sign of a creature */
 bool intgame_examine_portrait(int64_t pc, int64_t object, int* number)
 {
     (void)pc;
     (void)object;
-    *number = 432;
-    return false;
+    *number = shown_portrait < 0 ? 432 : shown_portrait;
+    return shown_portrait >= 0;
 }
 
 int stat_level_get(int64_t object, int stat)
@@ -284,13 +339,50 @@ static struct Laid {
 } laid[512];
 static int laid_count;
 
+/* Wood, paper and brass keep their grain: nothing is drawn out by more than half, and nothing has
+ * fewer pixels than the case of the game windows, 1.2 to a unit. What is only light or a liquid has
+ * no grain, and may have any length. */
+static const float MOST_STRETCH = 1.5f, FEWEST_PIXELS = 1.2f;
+static bool has_grain(int piece)
+{
+    return !(piece >= PANEL_LIQUID_HEALTH && piece <= PANEL_BAR_POISON) && !(piece >= PANEL_SKY && piece <= PANEL_MOON_7)
+        && piece != PANEL_TUBE_ALLY && piece != PANEL_TUBE_FOE && !(piece >= PANEL_POINTS_LEFT && piece <= PANEL_POINTS_NONE)
+        && piece != PANEL_THREAD_STATE;
+}
+
+static int drawn_out;
+static void stretch_check(int piece, SDL_FRect rect, float scale)
+{
+    const GamePiece* p = &world_pieces[piece];
+    float w = rect.w * scale, h = rect.h * scale, sides = p->ends[0] + p->ends[2], caps = p->ends[1] + p->ends[3];
+    /* Of a piece with ends only the middle grows. Any other grows as a whole and must keep its shape. */
+    float across = sides + caps ? (w - sides) / (p->w - sides) : w * p->h / (h * p->w);
+    float down = sides + caps ? (h - caps) / (p->h - caps) : 1 / across;
+    bool sharp = sides + caps || (p->w >= rect.w * FEWEST_PIXELS * 0.99f && p->h >= rect.h * FEWEST_PIXELS * 0.99f);
+    if (!has_grain(piece) || (across <= MOST_STRETCH && down <= MOST_STRETCH && sharp)) return;
+    fprintf(stderr, "piece %d at %.1f x %.1f is drawn out %.2f times across and %.2f down%s\n", piece, rect.w, rect.h, across, down, sharp ? "" : " and has too few pixels");
+    drawn_out++;
+}
+
 static void probe_world(int piece, SDL_FRect rect, float across, float high)
 {
+    stretch_check(piece, rect, WORLD_SCALE);
     assert(laid_count < SDL_arraysize(laid));
     laid[laid_count++] = (struct Laid) { piece, rect, across, high };
     bool face = (piece >= PANEL_KEY_GEAR && piece <= PANEL_FACE_SCHEMATICS) || (piece >= PANEL_PLATE && piece <= PANEL_PLATE_ON)
-        || (piece >= PANEL_KEY && piece <= PANEL_TINY_ON);
-    probe_face(rect, face ? 'P' : piece <= PANEL_TOP ? 'B' : 'G');
+        || (piece >= PANEL_KEY && piece <= PANEL_TINY_ON) || (piece >= PANEL_SEAT && piece <= PANEL_SEAT_WIDE_ON)
+        || (piece >= PANEL_SLAT_0 && piece <= PANEL_SLAT_ON_4);
+    probe_face(rect, face ? 'P' : piece <= PANEL_TOP || piece == PANEL_ORDER || piece == PANEL_LOG ? 'B' : 'G');
+}
+
+/* This one is cut to its length. */
+static void probe_length(int piece, SDL_FRect rect)
+{
+    stretch_check(piece, rect, world_pieces[piece].h / rect.h);
+    assert(!has_grain(piece) || rect.h * FEWEST_PIXELS <= world_pieces[piece].h);
+    assert(laid_count < SDL_arraysize(laid));
+    laid[laid_count++] = (struct Laid) { piece, rect, 1, 1 };
+    probe_face(rect, 'G');
 }
 
 /* The icons of the game come after the pieces. */
@@ -306,14 +398,28 @@ static void probe_piece(int piece, SDL_FRect rect)
     probe_face(rect, 'G');
 }
 
-/* The quest is a board of its own; a hint comes and goes over the others. */
+/* The quest is a board of its own, and so are the maintained spells of a fight. What an order
+ * costs is drawn before all panels. A hint comes and goes over the others. */
 static int hints;
+static SDL_FRect last_slip;
 static void probe_slip(SDL_FRect rect)
 {
+    last_slip = rect;
     SDL_FRect quest = quest_tracker_rect();
-    bool hint = memcmp(&rect, &quest, sizeof(quest));
+    bool quote = has(QUOTE) && !button_count, hint = !quote && memcmp(&rect, &quest, sizeof(quest)) && memcmp(&rect, &maintained_rect, sizeof(rect));
     hints += hint;
-    if (hint || slip_sheet) probe_face(rect, hint ? 'N' : 'B');
+    assert(!quote || world_sheet); /* the former price has a box */
+    if (hint || slip_sheet) probe_face(rect, hint ? 'N' : quote ? 'Q' : 'B');
+}
+
+/* A face fills its frame. Of the sign of a creature no more than an eighth stays outside. Nothing is drawn beside the frame. */
+static int portraits;
+static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame, bool sign)
+{
+    assert(sign ? src.w > texture->w * 0.874f && src.h > texture->h * 0.874f : dst.w > frame.w - 0.01f && dst.h > frame.h - 0.01f);
+    assert(fabsf(dst.w / src.w - dst.h / src.h) < 0.001f);
+    assert(dst.x > frame.x - 0.01f && dst.y > frame.y - 0.01f && dst.x + dst.w < frame.x + frame.w + 0.01f && dst.y + dst.h < frame.y + frame.h + 0.01f);
+    portraits++;
 }
 
 /* What stands in the middle of the window is as far from the moon at midnight as the clock is from twelve. */
@@ -354,6 +460,13 @@ static const struct Laid* find(int piece, SDL_FRect place)
     return NULL;
 }
 
+static int laid_times(int piece)
+{
+    int times = 0;
+    for (int i = 0; i < laid_count; i++) times += laid[i].piece == piece;
+    return times;
+}
+
 static float share(int value, int maximum) { return fmaxf(0, fminf(1, (float)value / maximum)); }
 
 /* A gauge says as much as before and is no smaller than given. */
@@ -377,7 +490,12 @@ static void signs_check(void)
     gauge_check(find(PANEL_THREAD, all), level_progress_towards_next_level(HERO) / 1000.f, 1, bottom_bar_rect(0, 0, 980, 1).w, bottom_bar_rect(0, 0, 1, 15).h);
     gauge_check(find(PANEL_COINS, all), 1, 1, bottom_bar_rect(0, 0, 76, 1).w, bottom_bar_rect(0, 0, 1, 44).h);
     assert(!find(PANEL_COUNT + 250, all) == !has(AMMO));
-    if (!has(FIGHT)) assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
+    if (has(FIGHT)) {
+        /* One cell for every point of action: 16 in all, 9 left, of which the order under the pointer would take 8. */
+        assert(laid_times(PANEL_POINTS_LEFT) == (has(QUOTE) ? 1 : 9));
+        assert(laid_times(PANEL_POINTS_SPENT) == 9 - laid_times(PANEL_POINTS_LEFT) && laid_times(PANEL_POINTS_NONE) == 7);
+        assert(!laid_times(PANEL_KEY_LIGHT) == has(WAIT));
+    } else assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
     for (int i = 0; i < button_count; i++) {
         SDL_FRect r = buttons[i].rect;
         int action = buttons[i].action;
@@ -394,7 +512,21 @@ static void signs_check(void)
             assert(sign && sign->rect.w * 14.4f / 18 > 10.9f);
         } else if (action == 1930 || action == 1931 || action == 2505 || action == 2506) {
             const struct Laid* sign = find(action == 1930 || action == 2505 ? PANEL_SIGN_LEFT : PANEL_SIGN_RIGHT, r);
-            if (sign || action < 2000 || !has(FIGHT)) assert(sign && sign->rect.h * 20 / 24 > fminf(r.w, r.h) * 0.61f);
+            /* Without its slip the board of the spells is the former one. */
+            if (action < 2000 || slip_sheet) assert(sign && sign->rect.h * 20 / 24 > fminf(r.w, r.h) * 0.61f);
+        } else if (action == 1101 || action == 1102 || action == 1107 || action == 1108) {
+            /* These keys had 31 x 25 and 32 x 27 units. */
+            const struct Laid* sign = find(action == 1101 || action == 1107 ? PANEL_SIGN_LEFT : PANEL_SIGN_RIGHT, r);
+            assert(sign && sign->rect.h * 20 / 24 > (action < 1105 ? 25 : 27) * 0.61f);
+        } else if (action >= 1200 && action < 1328) {
+            int64_t critter = tactical_order[action - 1200];
+            float left = share(object_hp_current(critter), object_hp_max(critter));
+            const struct Laid* tube = find(critter < WOLVES ? PANEL_TUBE_ALLY : PANEL_TUBE_FOE, r);
+            assert(!tube == (left <= 0) && (!tube || (tube->rect.w >= left * 30 && tube->rect.h >= 4)));
+            SDL_FRect around = { r.x - 5, r.y - 5, r.w + 10, r.h + 10 };
+            bool lit = find(PANEL_SEAT_CAN, around) || find(PANEL_SEAT_CAN_WIDE, around);
+            assert(lit == combat_shared_turn_available(critter));
+            assert(find(critter == HERO ? r.w > 100 ? PANEL_SEAT_WIDE_ON : PANEL_SEAT_ON : r.w > 100 ? PANEL_SEAT_WIDE : PANEL_SEAT, r));
         }
     }
 }
@@ -443,13 +575,25 @@ static void panels_show(void)
         SDL_strlcpy(message_text, words(9, 44), sizeof(message_text));
         message_time = SDL_GetTicks();
     }
+    tactical_log_open = has(LOG);
+    tactical_log_scroll = 0;
+    tactical_line_count = tactical_line_head = has(LOG) ? 6 : 0;
+    for (int i = 0; i < tactical_line_count; i++) SDL_strlcpy(tactical_lines[i], words(20 + i, 30 + i * 20), sizeof(tactical_lines[i]));
+    tactical_has_preview = has(QUOTE);
+    tactical_preview = (ModernCombatPreview) { .actor = HERO, .target = WOLVES + 1, .kind = 1, .cost = 8, .step_cost = 2, .chance = 45, .count = 3,
+        .range = 1, .reachable = true, .affordable = !has(LARGE), .fatigue = has(LARGE), .in_range = true, .resources = true };
     tracked_quest = 7;
     tracked_refresh = 0;
     minute = scene * 6 % 60;
     panels_draw();
     pointer_check();
+    if (has(QUOTE) && !has(HINT)) {
+        mouse_x = canvas_w / 2;
+        mouse_y = canvas_h / 2;
+    }
     panels_draw();
     signs_check();
+    assert(!drawn_out);
     if (has(HINT)) {
         SDL_FRect pointed = opened[scene].pointed == CLOCK ? top_bar_rect(1076, 17, 250, 57) : (SDL_FRect) { canvas_w / 2 - 60, canvas_h / 2 - 20, 120, 40 };
         for (int i = 0; i < button_count; i++)
@@ -459,10 +603,86 @@ static void panels_show(void)
         hints = 0;
         panels_draw();
         assert(hints == 1);
-        probe_face(pointed, 'C');
-        mouse_x = mouse_y = -100;
+        probe_face(tactical_name_meets_spells() ? maintained_rect : pointed, 'C');
     }
+    mouse_x = mouse_y = -100;
     for (int i = 0; i < button_count; i++) probe_control(buttons[i].rect, buttons[i].enabled, "", buttons[i].action);
+}
+
+/* Every face that the game remembers is also drawn, and there are enough for 32 in two sizes. */
+static void portraits_check(void)
+{
+    int count = SDL_arraysize(tactical_portraits);
+    assert(count >= 64);
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    tactical_portraits_clear();
+    for (int i = 0; i < count; i++) {
+        tactical_portraits[i].number = i * 2 + 1;
+        tactical_portraits[i].width = 53 + i % 3 * 20;
+        tactical_portraits[i].height = 64;
+        tactical_portraits[i].texture = picture("", 53 + i % 3 * 20, 64);
+    }
+    tactical_portrait_count = count;
+    portraits = 0;
+    for (shown_portrait = 0; shown_portrait < count; shown_portrait++) tactical_portrait_framed(HERO, (SDL_FRect) { 10, 10, 29, 40.67f });
+    assert(portraits == count);
+    shown_portrait = -1;
+    tactical_portraits_clear();
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* The name of a fighter never covers the party or the board of the spells, and stays on the screen:
+ * every seat of a short and of a long order, no board and boards of every width, mouse and controller. */
+static void names_check(void)
+{
+    if (!world_sheet || !slip_sheet) return;
+    FILE* lines = stdout;
+    int count = tactical_count;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    while (!has(FIGHT)) scene++;
+    assert(tactical_active() && !quest_tracker_shown());
+    for (int i = 0; i < 2 * 7 * 6 * 15; i++) {
+        int board = i / 2 % 7, length = 4 + i / 14 % 6 * 16, seat = i / 84;
+        float w = board ? 190 + fminf(board, 5) * 46 + (board > 5 ? 62 : 0) : 0;
+        gamepad.active = i % 2;
+        tactical_count = seat < 5 ? 5 : 10;
+        tactical_named_seat = tactical_order_rect(seat < 5 ? seat : seat - 5);
+        maintained_rect = (SDL_FRect) { (canvas_w - w) / 2, 82, w, w ? 64 : 0 };
+        SDL_strlcpy(tactical_named, words(30, length), sizeof(tactical_named));
+        draw_tactical_name();
+        SDL_FRect name = last_slip, party = party_player_rect();
+        assert(name.x > party.x + party.w && name.x + name.w < canvas_w - 7.9f);
+        assert(name.y > tactical_named_seat.y + tactical_named_seat.h);
+        assert(!w || name.x + name.w < maintained_rect.x || name.x > maintained_rect.x + w || name.y > maintained_rect.y + 64);
+    }
+    tactical_count = count;
+    gamepad.active = false;
+    tactical_named[0] = '\0';
+    maintained_rect = (SDL_FRect) { 0 };
+    scene = 0;
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* The list of spells and the orders of a companion have the buttons of their own windows. */
+static void buttons_check(void)
+{
+    static const int actions[] = { 840, 1110, 1111, 1940, 1948 };
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    for (int i = 0; i < SDL_arraysize(actions); i++) {
+        laid_count = button_count = 0;
+        tactical_button((SDL_FRect) { 400, 400, 205, 34 }, actions[i], i == 1 ? "<" : "OK", false, true);
+        assert(!laid_count && button_count == 1);
+    }
+    button_count = 0;
+    fclose(stdout);
+    stdout = lines;
 }
 
 /* A month of the clock in steps of 47 minutes, that end on every part of the painted strip. */
@@ -547,6 +767,9 @@ int main(int argc, char** argv)
             assert(!clip_on && zoom_x == 1 && zoom_y == 1);
         }
         scene = 0;
+        portraits_check();
+        names_check();
+        buttons_check();
         motion_check();
         clock_check();
         sand_check();

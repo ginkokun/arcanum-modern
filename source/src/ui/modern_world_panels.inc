@@ -63,18 +63,22 @@ static void world_button(int piece, SDL_FRect rect, SDL_FRect zone, int action, 
     if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { zone, action, available };
 }
 
-/* A small key with a painted sign. */
-static void world_key(int sign, SDL_FRect rect, SDL_FRect zone, int action, bool available)
+/* A small key with a painted sign of this size. */
+static void world_key_sign(int sign, float size, SDL_FRect rect, SDL_FRect zone, int action, bool available)
 {
     bool hover = available && !pad_focus_shown() && inside(zone, mouse_x, mouse_y);
     Uint8 shade = !available ? WORLD_DIM : hover && pressed_action == action ? 170 : 255;
     bool tiny = rect.w < 22;
-    float size = tiny ? 13.8f : rect.h * 0.75f;
     SDL_Color tint = { shade, shade, shade, 255 };
     world_part(tiny ? PANEL_TINY : PANEL_KEY, rect, 0, 0, 1, 1, tint);
     if (hover) world_part(tiny ? PANEL_TINY_ON : PANEL_KEY_ON, rect, 0, 0, 1, 1, (SDL_Color) { shade, shade, shade, 150 });
     world_part(sign, (SDL_FRect) { rect.x + (rect.w - size) / 2, rect.y + (rect.h - size) / 2, size, size }, 0, 0, 1, 1, tint);
     if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { zone, action, available };
+}
+
+static void world_key(int sign, SDL_FRect rect, SDL_FRect zone, int action, bool available)
+{
+    world_key_sign(sign, rect.w < 22 ? 13.8f : rect.h * 0.75f, rect, zone, action, available);
 }
 
 /* A figure in its window: whole at any length, only smaller. */
