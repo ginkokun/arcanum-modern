@@ -44,6 +44,7 @@ FOOT = {'500', '501', '540', '541', '720'}
 CLEAR = 4
 SHADE = 16 # around a slip, in units
 SCREW = 3 # from a screw to the nearest part
+STRIP = 41 # the former tips of a controller end here
 ARROW = 10 # from the words of the description to the arrows beside them
 IVORY = 236, 216, 177 # in which the parts of a schematic were written
 
@@ -155,6 +156,12 @@ def lost(old, new):
             found[plain(text)] = max(rect[3], found.get(plain(text), 0))
     # A letter is measured with the edge of its picture, which is up to a pixel wide. What is left
     # of a word that had no room says nothing: another word may be cut to the same letters.
+    # The former tips of a controller cut their words when the letters had no room in the row. Here
+    # the letters give way, and every word is whole.
+    tips = [plain(text) for rect, text in old.texts if rect[1] + rect[3] < STRIP]
+    if any(text.endswith('...') for text in tips):
+        for text in tips:
+            heights[0].pop(text, 0)
     for text, height in heights[0].items():
         if not text.endswith('...') and not shared(new) and heights[1].get(text, height) < height * .97 - .6:
             yield f'draws "{text}" smaller: {height:.1f} became {heights[1][text]:.1f}'
