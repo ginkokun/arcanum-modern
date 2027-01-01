@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 static void probe_leaf(SDL_FRect rect);
 static void probe_hint(void);
+static void probe_sheet(void);
 static void probe_row(int line, float x, float y, bool air);
 #define PROBE_BOOK
 #include "../work_windows/probe.c"
@@ -53,6 +54,12 @@ typedef struct Rows {
 } Rows;
 
 static Rows pages_rows, leaf_rows, kept_rows;
+static int papers, under; /* the sheets over the pages, and the fewest rows that lay there before one of them */
+
+static void probe_sheet(void)
+{
+    under = papers++ ? SDL_min(under, pages_rows.count) : pages_rows.count;
+}
 
 static void probe_row(int line, float x, float y, bool air)
 {
@@ -128,7 +135,7 @@ static void book_draw(void)
 {
     printf("R\n");
     pages_rows.count = leaf_rows.count = kept_rows.count = 0;
-    leaves = hints = 0;
+    leaves = hints = papers = 0;
     button_count = 0;
     button_overflow_hint[0] = '\0';
     update_geometry();
@@ -257,6 +264,8 @@ static bool leaf_after(int ticks)
     journal_leaf_from = SDL_GetTicks() - ticks;
     book_draw();
     assert(leaves || !kept_rows.count);
+    /* Both lie on paper of their own, over the rows of the new pages. */
+    assert(papers == 2 * leaves && (!leaves || under == pages_rows.count));
     return leaves > 0;
 }
 
@@ -334,7 +343,32 @@ static void leaf_check(void)
         spread = 2;
         book_draw();
     }
+    /* The last pages may be short. */
+    spread = spread_count - 2;
+    book_draw();
+    journal_leaf_from = 0;
+    book_draw();
+    const Rows former = pages_rows;
+    spread++;
+    book_draw();
+    assert(journal_leaf_way == 1);
+    assert(leaf_shows(0, 2 * spread - 1, &former, 2 * spread - 2, &former));
+    assert(leaf_shows(JOURNAL_LEAF_TIME * 3 / 4, 2 * spread, NULL, 2 * spread - 2, &former));
+    /* Several steps of the wheel at once take the leaf out of the air, in either direction. */
+    for (int way = 1; way >= -1; way -= 2) {
+        spread = way > 0 ? 0 : 1;
+        book_draw();
+        journal_leaf_from = 0;
+        spread++;
+        book_draw();
+        assert(leaf_after(50));
+        spread += 2 * way;
+        book_draw();
+        assert(!leaves && !kept_rows.count && !leaf_after(50));
+    }
     /* Nor has a jump, another chapter, or a window that was closed in the meantime one. */
+    spread = 2;
+    book_draw();
     journal_leaf_from = 0;
     spread = 0;
     book_draw();
@@ -388,6 +422,7 @@ int main(int argc, char** argv)
         if (journal_painted()) {
             leaf_check();
             rows_check();
+            assert(!clip_on && zoom_x == 1 && zoom_y == 1);
         }
         printf("R\n");
     }

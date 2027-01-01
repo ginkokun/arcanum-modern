@@ -153,8 +153,10 @@ static void journal_leaf_notice(bool other_entries)
     const Uint64 now = SDL_GetTicks();
     const int way = spread - journal_seen_spread;
     if (now > journal_seen + 200 || other_entries || chapter != journal_seen_chapter || (int)line_count != journal_seen_lines) journal_leaf_way = 0;
-    else if (way == 1 || way == -1) {
-        journal_leaf_way = now < journal_leaf_from + 2 * JOURNAL_LEAF_TIME ? 0 : way;
+    else if (way) {
+        /* A wheel may turn several pages between two pictures. */
+        const bool alone = (way == 1 || way == -1) && now >= journal_leaf_from + 2 * JOURNAL_LEAF_TIME;
+        journal_leaf_way = alone ? way : 0;
         journal_leaf_from = now;
     }
     journal_seen = now;

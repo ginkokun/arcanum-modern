@@ -1645,7 +1645,7 @@ static void journal_mark(SDL_FRect r,int action,bool pin,bool active,bool availa
 }
 
 /* The rows of one page, and the marks of the entries that begin there. Without a hint it is only a
- * picture of them, for the leaf in the air. */
+ * picture of them, for the leaf in the air and the page that it will cover. */
 static void journal_rows(int page,float x,float top,float marks,const char** hint,SDL_FRect* hovered)
 {
     int start=page*lines_per_page;
