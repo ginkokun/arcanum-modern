@@ -152,9 +152,11 @@ static const ModernDetails* bottom_hover_detail(void)
  * for its placement and for the inspection card that is painted afterwards. */
 static SDL_FRect bottom_hover_overflow(SDL_FRect content,const ModernDetails* detail)
 {
-    if(!detail)return (SDL_FRect){0};
+    /* Character gauges always stay in the black panel. In combat we
+     * share one line between the name and description above the gauges. */
+    if(!detail || detail->bar_count)return (SDL_FRect){0};
     float line_height=fminf(text_line_height(),floorf(bottom_bar_message_rect().h/3));
-    float needed=2*line_height+(detail->bar_count?line_height:0)+(detail->extra_count?24:0);
+    float needed=2*line_height+(detail->extra_count?24:0);
     if(needed<=content.h)return (SDL_FRect){0};
     content.w=fminf(canvas_w-80,720);
     content.x=(canvas_w-content.w)/2;
@@ -168,14 +170,16 @@ static bool draw_bottom_hover(SDL_FRect content)
     const ModernDetails* detail=bottom_hover_detail();if(!detail)return false;
     /* In combat the turn controls occupy the lower part of the panel. */
     float line_height=fminf(text_line_height(),floorf(bottom_bar_message_rect().h/3));
-    float bar_height=detail->bar_count?line_height:0,extra_height=detail->extra_count?24:0;
+    bool compact=detail->bar_count && 3*line_height+(detail->extra_count?24:0)>content.h;
+    if(compact)line_height=fminf(line_height,floorf(content.h/2));
+    float bar_height=detail->bar_count?line_height:0,extra_height=detail->extra_count && !compact?24:0;
     SDL_FRect overflow=bottom_hover_overflow(content,detail);
     if(overflow.h>0) {
         hud_panel(overflow);
         content=(SDL_FRect){overflow.x+12,overflow.y+10,overflow.w-24,overflow.h-20};
     }
     bool picture=detail->portrait>=0 || detail->icon>=0;
-    if(detail->portrait>=0)draw_portrait(detail->portrait,(SDL_FRect){content.x,content.y+2,48,57});
+    if(detail->portrait>=0)draw_portrait(detail->portrait,(SDL_FRect){content.x,content.y+2,48,fminf(57,content.h-2)});
     else if(detail->icon>=0)draw_art(detail->icon,(SDL_FRect){content.x,content.y+2,48,48},true);
     if(picture){content.x+=58;content.w-=58;}
     char description[40100]="";size_t used=0;
@@ -192,7 +196,9 @@ static bool draw_bottom_hover(SDL_FRect content)
     /* Use the common reading size. Reserve scaled rows for numeric gauges;
      * long translated descriptions paginate inside the black panel. */
     SDL_FRect text={content.x,content.y,content.w,content.h-bar_height-extra_height};
-    char body[45000];snprintf(body,sizeof(body),"%s%s%s",detail->title,*description?"\n":"",description);
+    if(compact)text.w-=detail->extra_count*24;
+    const char* separator=compact?"   |   ":"\n";
+    char body[45000];snprintf(body,sizeof(body),"%s%s%s",detail->title,*description?separator:"",description);
     const char* translated=game_text(body);
     int rows=text_paragraph(0,line_height,translated,(SDL_FRect){0,0,text.w,0},0,GOLD,false);
     int visible_rows=(int)(text.h/line_height);
@@ -219,8 +225,10 @@ static bool draw_bottom_hover(SDL_FRect content)
         outline(bar, MUTED);
         button_label(0,value,(SDL_FRect){x+bar.w+6,y,column-bar.w-6,bar_height},true,color);
     }
+    float icons_x=compact?text.x+text.w:content.x;
+    float icons_y=compact?text.y:y+bar_height;
     for(int i=0;i<detail->extra_count;i++)
-        draw_art(detail->extra_icons[i],(SDL_FRect){content.x+i*24,y+bar_height,22,22},true);
+        draw_art(detail->extra_icons[i],(SDL_FRect){icons_x+i*24,icons_y,22,22},true);
     return true;
 }
 
@@ -266,9 +274,9 @@ static void draw_bottom_bar(int64_t pc,bool available,bool combat,int64_t vitals
         top_bar_native_button(bottom_bar_rect(280,294,90,96),1104,modern_intgame_icon(1),false,available);
     } else top_bar_native_button(bottom_bar_rect(1774,258,134,136),8,471,true,available);
 
-    draw_art(474,bottom_bar_rect(169,207,56,35),true);
+    draw_art(474,bottom_bar_rect(163,193,82,62),true);
     char gold[32];snprintf(gold,sizeof(gold),"%d",item_gold_get(pc));
-    bottom_bar_number(gold,bottom_bar_rect(230,198,185,51));
+    bottom_bar_number(gold,bottom_bar_rect(245,198,175,51));
 
     SDL_FRect content=bottom_bar_message_rect();
     if(!combat && combat_realtime_active()){

@@ -437,10 +437,10 @@ static void inventory_totals(SDL_FRect bounds,int64_t actor,bool target,bool on_
         int action=(target?INVENTORY_TARGET_ATTACK:INVENTORY_PC_ATTACK)+i;
         SDL_FRect stat=bounds;
         if(on_rack) {
-            stat.x+=bounds.w*(i?.755f:.045f);
-            stat.y+=bounds.h*.815f;
-            stat.w=bounds.w*.20f;stat.h=bounds.h*.13f;
-            if(drawing_game_window)stat=(SDL_FRect){bounds.x+bounds.w*(i?.73f:.035f),bounds.y+bounds.h*.80f,bounds.w*.235f,bounds.h*.18f};
+            stat.x+=bounds.w*(i?.722f:.04f);
+            stat.y+=bounds.h*.77f;
+            stat.w=bounds.w*.238f;stat.h=bounds.h*.18f;
+            if(drawing_game_window){stat.x=bounds.x+bounds.w*(i?.727f:.035f);stat.y=bounds.y+bounds.h*.80f;}
         } else stat.y+=i*(drawing_game_window?bounds.h:37);
         char value[24];snprintf(value,sizeof(value),"%d",i?item_total_defence(actor):item_total_attack(actor));
         if(drawing_game_window)game_total(bounds,stat,on_rack,i,value,action);
@@ -448,7 +448,7 @@ static void inventory_totals(SDL_FRect bounds,int64_t actor,bool target,bool on_
             if(on_rack && inventory_rack){
                 if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){stat,action,true};
             }else button(stat,action,"",-1,false,true);
-            float size=fminf(stat.h-4,stat.w*.55f);
+            float size=fminf(stat.h-4,stat.w*(on_rack?.63f:.55f));
             inventory_stat_icon(676+i,(SDL_FRect){stat.x+(i?stat.w-size:0),stat.y+(stat.h-size)/2,size,size});
             button_label(2,value,(SDL_FRect){stat.x+(i?0:size),stat.y,stat.w-size,stat.h},true,
                 inside(stat,mouse_x,mouse_y)?SHEET_GOLD:SHEET_IVORY);

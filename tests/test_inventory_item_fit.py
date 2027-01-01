@@ -61,7 +61,9 @@ static int spell_min_intelligence(int spell){return spell;}
 static bool item_is_identified(int64_t o){return f[o][OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY]<=0 || f[o][IDENTIFIED];}
 static int item_inventory_location_get(int64_t o){return f[o][SLOT];}
 static bool item_parent(int64_t o,int64_t* owner){*owner=f[o][OWNER];return *owner!=0;}
-static int64_t follower;
+static int64_t follower, dog;
+#define BP_BRUTE_FANG 28344
+#define sub_49B290(o) ((o)==dog ? BP_BRUTE_FANG : 0)
 static int64_t critter_pc_leader_get(int64_t c){return c==follower?1:0;}
 static bool player_is_local_pc_obj(int64_t o){return o==1;}
 static int item_adjust_magic(int64_t o,int64_t owner,int value){(void)o;(void)owner;return value;}
@@ -83,7 +85,7 @@ static int tig_art_exists(tig_art_id_t a){art_checks++;return tig_art_critter_id
 ''' + "".join([item[item.index("static unsigned int item_race_to_armor_size_tbl"):item.index("};", item.index("static unsigned int item_race_to_armor_size_tbl")) + 3]
       .replace("[RACE_COUNT]", "[11]")] + [function(item, name) for name in (
     "item_armor_size", "item_weapon_min_strength", "item_critter_transformed", "item_repels_critter", "item_weapon_art_usable",
-    "item_armor_fit", "item_armor_art_usable", "sub_464D20", "item_unsuited", "item_weapon_known_min_strength")]) + r'''
+    "item_armor_fit", "item_armor_art_usable", "item_is_party_dog", "sub_464D20", "item_unsuited", "item_weapon_known_min_strength")]) + r'''
 typedef uint64_t Uint64;typedef uint8_t Uint8;
 typedef struct {float x,y,w,h;} SDL_FRect;typedef struct {float x,y;} SDL_FPoint;
 typedef struct {Uint8 r,g,b,a;} SDL_Color;typedef struct {float r,g,b,a;} SDL_FColor;
@@ -185,6 +187,16 @@ static const char* why(int64_t o,int64_t who)
 int main(void)
 {
     reset();
+    /* A recruited Dog can carry gear, but neither an empty nor an occupied slot accepts it. */
+    dog=VIRGIL;
+    assert(sub_464D20(MAIL,ITEM_INV_LOC_ARMOR,VIRGIL)==ITEM_CANNOT_OK);
+    follower=VIRGIL;
+    for(int slot=1000;slot<=1008;slot++)assert(sub_464D20(DAGGER,slot,VIRGIL)==ITEM_CANNOT_NOT_WIELDABLE);
+    f[PLATE][OWNER]=VIRGIL;f[PLATE][SLOT]=ITEM_INV_LOC_ARMOR;
+    assert(sub_464D20(MAIL,ITEM_INV_LOC_ARMOR,VIRGIL)==ITEM_CANNOT_NOT_WIELDABLE);
+    assert(item_unsuited(MAIL,VIRGIL)==ITEM_CANNOT_NOT_WIELDABLE);
+    assert(item_unsuited(DAGGER,VIRGIL)==ITEM_CANNOT_NOT_WIELDABLE);
+    dog=0;follower=0;reset();
     /* Strength: a penalty, with the figures of skill.c. */
     assert(mark(BOW,HERO)==FIT_PENALTY && mark(DAGGER,HERO)==FIT_GOOD);
     assert(!strncmp(why(BOW,HERO),"Low strength -15",16));HAS(why(BOW,HERO),"Strength: 9. The weapon needs 12.");

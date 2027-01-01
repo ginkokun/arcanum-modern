@@ -12,7 +12,7 @@ root = Path(__file__).resolve().parents[1] / 'source/src'
 
 def function(file, name):
     text = (root / file).read_text()
-    match = re.search(rf'^(?:int|bool|void|AutoLevelError) {name}\([^;]+?\)\n\{{.*?^\}}', text, re.S | re.M)
+    match = re.search(rf'^(?:static )?(?:int|bool|void|AutoLevelError) {name}\([^;]+?\)\n\{{.*?^\}}', text, re.S | re.M)
     if not match:
         raise ValueError(f'Missing function {name}')
     return match.group()
@@ -218,14 +218,38 @@ static void item_weapon_damage(int item,int actor,int type,int skill,bool critic
     *low = *high = type==0 ? (item==1 ? 12 : 5) : 0;
 }
 """
+code += r"""
+static int prototype,leader,records;
+#define BP_BRUTE_FANG 28344
+#define sub_49B290(o) prototype
+#define critter_pc_leader_get(o) leader
+#define SDL_GetTicks() 345
+static void modern_diagnostic_log_append(const char *file, const char *old, const char *message) {
+    if (!strstr(file,"companion-inventory.log") || !strstr(old,".previous.log")
+        || !strstr(message,"ticks_ms=345 event=insert") || !strstr(message,"slot=8 count=")) abort();
+    records++;
+}
+#undef obj_field_int32_get
+#define obj_field_int32_get(obj,field) OBJ_TYPE_NPC
+"""
+code += function('game/item.c', 'item_is_party_dog')
+code += '\n' + function('game/item.c', 'item_log_dog_inventory')
+code += "\n#undef obj_field_int32_get\n#define obj_field_int32_get(obj,key) 2\n"
 code += '\n' + function('game/item.c', 'item_wield_best')
 code += r"""
 #undef obj_field_int32_get
-#define obj_field_int32_get(obj,field) ((obj)==1 ? OBJ_TYPE_PC : OBJ_TYPE_NPC)
+#define obj_field_int32_get(obj,field) ((int)((obj)==1 ? OBJ_TYPE_PC : OBJ_TYPE_NPC))
 enum {ITEM_CANNOT_NO_ROOM=10, ITEM_CANNOT_NOT_DROPPABLE};
 static int holder=1, removal_error, shown_error, insert_checks;
-#define item_parent(item,out) (*(out)=holder,true)
-#define item_transfer_ex(...) false
+#undef IS_WEAR_INV_LOC
+#define IS_WEAR_INV_LOC(slot) ((slot)>=1000 && (slot)<=1008)
+static bool item_parent(int item,int64_t* out){if(out)*out=holder;return holder!=0;}
+typedef struct {int type,inventory_location;} Packet28;
+#define sub_4F0640(...) ((void)0)
+#define tig_net_send_app_all(ptr,size) ((void)(ptr),abort())
+#define tf_add(...) abort()
+#define object_pickup(...) ((void)0)
+static bool item_transfer_ex(int64_t item_obj, int64_t critter_obj, int inventory_location);
 #define object_script_execute(...) true
 #define item_check_remove(item) removal_error
 #define item_error_msg(actor,rc) (shown_error=(rc))
@@ -238,6 +262,7 @@ static int holder=1, removal_error, shown_error, insert_checks;
 #define item_decay(...) ((void)0)
 """
 code += '\n' + function('game/item.c', 'sub_461CA0')
+code += '\n' + function('game/item.c', 'item_transfer_ex')
 code += r"""
 static int failures;
 static void check(const char *test, int actual, int expected) {
@@ -329,6 +354,23 @@ int main(void){
     blocked_weapon=1;
     item_wield_best(10, ITEM_INV_LOC_WEAPON, 11);
     check("skip unusable top scorer", equipped, 2);
+    prototype=BP_BRUTE_FANG; leader=1; equipped=0;
+    item_wield_best(10, ITEM_INV_LOC_WEAPON, 0);
+    check("Dog keeps chest loot in the bag", equipped, 0);
+    holder=1; insert_checks=0;
+    for(int slot=1000;slot<=1008;slot++)check("Dog rejects a direct swap",item_transfer_ex(3,10,slot),false);
+    check("equipment stays with the giver",holder,1);
+    holder=0;
+    check("Dog rejects pickup into a worn slot",item_transfer_ex(3,10,1001),false);
+    check("no item was inserted",insert_checks,0);
+    check("Dog accepts pickup into the bag",item_transfer_ex(3,10,-1),true);
+    check("bag belongs to Dog",holder,10);
+    item_log_dog_inventory(10, 2, "insert", 8);
+    leader=0;
+    item_log_dog_inventory(10, 2, "insert", 8);
+    check("only log recruited dog transfers", records, 1);
+    item_wield_best(10, ITEM_INV_LOC_WEAPON, 0);
+    check("independent animals still choose equipment", equipped, 2);
     return failures ? 1 : 0;
 }
 """

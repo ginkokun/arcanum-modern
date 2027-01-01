@@ -614,6 +614,15 @@ bool item_transfer(int64_t item_obj, int64_t critter_obj)
     return item_transfer_ex(item_obj, critter_obj, -1);
 }
 
+/* Dog uses the brute fang prototype. Only a recruited companion should
+ * keep loot in the bag instead of silently equipping it during an AI tick. */
+static bool item_is_party_dog(int64_t owner)
+{
+    return obj_field_int32_get(owner, OBJ_F_TYPE) == OBJ_TYPE_NPC
+        && sub_49B290(owner) == BP_BRUTE_FANG
+        && critter_pc_leader_get(owner) != OBJ_HANDLE_NULL;
+}
+
 // 0x461810
 bool item_transfer_ex(int64_t item_obj, int64_t critter_obj, int inventory_location)
 {
@@ -622,6 +631,11 @@ bool item_transfer_ex(int64_t item_obj, int64_t critter_obj, int inventory_locat
     int rc;
     int new_inventory_location;
     int slots[960];
+
+    // Direct transfers can bypass the equipment UI. Reject before pickup or removal.
+    if (IS_WEAR_INV_LOC(inventory_location) && item_is_party_dog(critter_obj)) {
+        return false;
+    }
 
     if (tig_net_is_active()
         && !tig_net_is_host()) {
@@ -2780,7 +2794,7 @@ int sub_464D20(int64_t item_obj, int inventory_location, int64_t critter_obj)
     int64_t weapon_obj;
     int reason;
 
-    if (item_critter_transformed(critter_obj)) {
+    if (item_is_party_dog(critter_obj) || item_critter_transformed(critter_obj)) {
         return ITEM_CANNOT_NOT_WIELDABLE;
     }
 
@@ -2879,6 +2893,7 @@ int item_unsuited(int64_t item_obj, int64_t critter_obj)
 
     int inventory_location = item_location_get(item_obj);
     if (!IS_WEAR_INV_LOC(inventory_location)) return ITEM_CANNOT_OK;
+    if (item_is_party_dog(critter_obj)) return ITEM_CANNOT_NOT_WIELDABLE;
     if (item_repels_critter(item_obj, critter_obj)) return ITEM_CANNOT_WIELD_MAGIC_ITEMS;
 
     if (inventory_location == ITEM_INV_LOC_ARMOR) {
@@ -2998,6 +3013,17 @@ tig_art_id_t sub_4650D0(int64_t critter_obj)
     return art_id;
 }
 
+static void item_log_dog_inventory(int64_t owner, int64_t item, const char* event, int slot)
+{
+    if (!item_is_party_dog(owner)) return;
+    char line[180];
+    snprintf(line, sizeof(line), "ticks_ms=%llu event=%s type=%d slot=%d count=%d",
+        (unsigned long long)SDL_GetTicks(), event, obj_field_int32_get(item, OBJ_F_TYPE),
+        slot, obj_field_int32_get(owner, OBJ_F_CRITTER_INVENTORY_NUM));
+    modern_diagnostic_log_append("ArcanumModern/companion-inventory.log",
+        "ArcanumModern/companion-inventory.previous.log", line);
+}
+
 // 0x465170
 void item_wield_best(int64_t critter_obj, int inventory_location, int64_t target_obj)
 {
@@ -3010,6 +3036,8 @@ void item_wield_best(int64_t critter_obj, int inventory_location, int64_t target
     int best_ranged_weapon_worth;
     int64_t best_ranged_weapon_obj;
     int64_t item_obj;
+
+    if (item_is_party_dog(critter_obj)) return;
 
     cnt = obj_field_int32_get(critter_obj, OBJ_F_CRITTER_INVENTORY_NUM);
     equipped_item_obj = item_wield_get(critter_obj, inventory_location);
@@ -3937,6 +3965,7 @@ void item_insert(int64_t item_obj, int64_t parent_obj, int inventory_location)
             qty = obj_field_int32_get(item_obj, qty_fld);
             existing_qty = obj_field_int32_get(existing_item_obj, qty_fld);
             obj_field_int32_set(existing_item_obj, qty_fld, existing_qty + qty);
+            item_log_dog_inventory(parent_obj, item_obj, "stack", item_inventory_location_get(existing_item_obj));
 
             object_drop(item_obj, obj_field_int64_get(parent_obj, OBJ_F_LOCATION));
             sub_466D60(parent_obj);
@@ -3958,6 +3987,7 @@ void item_insert(int64_t item_obj, int64_t parent_obj, int inventory_location)
     obj_field_int32_set(item_obj, OBJ_F_ITEM_INV_LOCATION, inventory_location);
     obj_field_handle_set(item_obj, OBJ_F_ITEM_PARENT, parent_obj);
 
+    item_log_dog_inventory(parent_obj, item_obj, "insert", inventory_location);
     mt_item_notify_pickup(item_obj, parent_obj);
 
     if (IS_WEAR_INV_LOC(inventory_location)) {
@@ -4561,6 +4591,7 @@ void item_force_remove(int64_t item_obj, int64_t parent_obj)
 
     obj_arrayfield_length_set(parent_obj, inventory_list_fld, cnt);
     obj_field_int32_set(parent_obj, inventory_num_fld, cnt);
+    item_log_dog_inventory(parent_obj, item_obj, "remove", inventory_location);
 
     if (!dword_5E8820) {
         obj_field_int32_set(item_obj, OBJ_F_ITEM_INV_LOCATION, -1);
