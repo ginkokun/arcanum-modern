@@ -32,7 +32,7 @@ HOOKS = {'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
     '#define game_piece(piece, ...) (probe_fitting(piece, __VA_ARGS__), game_piece(piece, __VA_ARGS__))\n'
     '#define button_label(font, label, ...) (probe_ink(label, __VA_ARGS__), button_label(font, label, __VA_ARGS__))\n'
     '#define SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip) (probe_hand(angle, *(hand), *(pivot)), SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip))\n'
-    '#define SDL_GetTicks probe_ticks\n'
+    '#define SDL_GetTicks sheet_ticks\n'
     '#include "modern_sheet_window.inc"\n#undef game_piece\n#undef button_label\n#undef SDL_RenderTextureRotated\n#undef SDL_GetTicks\n'),), 'modern_sheet_window.inc': (
     game.within('static void sheet_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n', '    probe_hero(piece, rect);\n'),)}
 # A hint stands clear of all controls of the row it belongs to.

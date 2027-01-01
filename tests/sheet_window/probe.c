@@ -12,7 +12,7 @@ static void probe_hero(int piece, SDL_FRect rect);
 static void probe_fitting(int piece, SDL_FRect rect);
 static void probe_ink(const char* label, SDL_FRect rect, bool center, SDL_Color color);
 static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot);
-static Uint64 probe_ticks(void);
+static Uint64 sheet_ticks(void);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -98,15 +98,6 @@ Uint32 SDL_StepUTF8(const char** text, size_t* left)
     for (int i = 1; i <= more; i++) c = c << 6 | (s[i] & 0x3F);
     *text += more + 1;
     return c;
-}
-
-char* SDL_UCS4ToUTF8(Uint32 c, char* to)
-{
-    const int more = c < 0x80 ? 0 : c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
-    static const int first[] = { 0, 0xC0, 0xE0, 0xF0 };
-    *to++ = (char)(first[more] | c >> 6 * more);
-    for (int i = more - 1; i >= 0; i--) *to++ = (char)(0x80 | (c >> 6 * i & 0x3F));
-    return to;
 }
 
 bool mainmenu_ui_is_active(void) { return has(CREATE); }
@@ -330,7 +321,7 @@ static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot)
 
 /* A second between two drawings: what moves is then in its lasting state. */
 static int sheets_drawn;
-static Uint64 probe_ticks(void) { return 100000 + (Uint64)sheets_drawn * 1000; }
+static Uint64 sheet_ticks(void) { return 100000 + (Uint64)sheets_drawn * 1000; }
 
 /* ---- The sheet -------------------------------------------------------------- */
 
@@ -402,7 +393,7 @@ static void sheet_show(void)
     message_text[0] = '\0';
     if (has(MESSAGE)) {
         SDL_strlcpy(message_text, words(530, has(LONG) ? 140 : 60), sizeof(message_text));
-        message_time = probe_ticks();
+        message_time = sheet_ticks();
     }
     if (has(PAD)) {
         gamepad.active = gamepad.enabled = true;

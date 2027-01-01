@@ -162,24 +162,11 @@ Uint32 SDL_StepUTF8(const char** text, size_t* left)
     return c;
 }
 
-char* SDL_UCS4ToUTF8(Uint32 c, char* to)
-{
-    const int more = c < 0x80 ? 0 : c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
-    static const int first[] = { 0, 0xC0, 0xE0, 0xF0 };
-    *to++ = (char)(first[more] | c >> 6 * more);
-    for (int i = more - 1; i >= 0; i--) *to++ = (char)(0x80 | (c >> 6 * i & 0x3F));
-    return to;
-}
-
 bool mainmenu_ui_is_active(void) { return false; }
 MainMenuWindowType mainmenu_ui_window_type_get(void) { return MM_WINDOW_MAINMENU; }
 IntgameMode intgame_mode_get(void) { return opened[scene].panel == AMOUNT ? INTGAME_MODE_QUANTITY : INTGAME_MODE_MAIN; }
 int inven_ui_is_created(void) { return opened[scene].panel == AMOUNT || has(BAG); }
 int64_t inven_ui_drag_item_obj_get(void) { return 0; }
-bool SDL_HasRectIntersectionFloat(const SDL_FRect* a, const SDL_FRect* b)
-{
-    return a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h;
-}
 int wmap_ui_is_created(void) { return opened[scene].panel == MAP; }
 bool charedit_is_created(void) { return false; }
 const struct DialogState* modern_dialog_state(void) { return NULL; }

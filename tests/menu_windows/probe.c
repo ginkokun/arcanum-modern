@@ -493,16 +493,10 @@ bool SDL_HasRectIntersectionFloat(const SDL_FRect* a, const SDL_FRect* b)
 
 char* SDL_UCS4ToUTF8(Uint32 c, char* to)
 {
-    if (c < 0x80) *to++ = (char)c;
-    else if (c < 0x800) {
-        *to++ = (char)(0xc0 | c >> 6);
-        *to++ = (char)(0x80 | (c & 63));
-    } else {
-        assert(c < 0x10000);
-        *to++ = (char)(0xe0 | c >> 12);
-        *to++ = (char)(0x80 | (c >> 6 & 63));
-        *to++ = (char)(0x80 | (c & 63));
-    }
+    const int more = c < 0x80 ? 0 : c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+    static const int first[] = { 0, 0xC0, 0xE0, 0xF0 };
+    *to++ = (char)(first[more] | c >> 6 * more);
+    for (int i = more - 1; i >= 0; i--) *to++ = (char)(0x80 | (c >> 6 * i & 0x3F));
     return to;
 }
 
