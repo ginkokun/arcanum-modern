@@ -365,6 +365,28 @@ impl Base {
         Ok(())
     }
 
+    fn offer(&self) -> Offer {
+        if self.language == "fr" {
+            Offer::FrenchHotfix
+        } else {
+            Offer::EnglishHotfix
+        }
+    }
+
+    /// The language of the patch, and the Hotfixes unless they are there already.
+    pub fn available(game: &Path, c: &Catalog) -> Result<(String, Option<Offer>)> {
+        let base = Self::inspect(game, None, c)?;
+        let h = Hotfix::load()?;
+        let offer = if ready(&base.destination, &base.language, VERSION, &h.assets).is_ok() {
+            None
+        } else {
+            base.check_destination()?;
+            base.check_inputs(&h)?;
+            Some(base.offer())
+        };
+        Ok((base.language, offer))
+    }
+
     pub fn probe(game: &Path, c: &Catalog) -> Result<Option<Offer>> {
         let base = Self::inspect(game, None, c)?;
         let h = Hotfix::load()?;
@@ -381,11 +403,7 @@ impl Base {
             return Ok(None);
         }
         base.check_inputs(&h)?;
-        Ok(Some(if base.language == "fr" {
-            Offer::FrenchHotfix
-        } else {
-            Offer::EnglishHotfix
-        }))
+        Ok(Some(base.offer()))
     }
 }
 

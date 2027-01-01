@@ -18,14 +18,14 @@ Utilisez votre exemplaire français ou anglais d’**Arcanum 1.0.7.4**. Fermez l
 
 **Édition anglaise** — Installez l’UAP 2.0.2 et les correctifs 1.2.0 depuis le lanceur. Si votre système est en français, le lanceur vous propose le [pack français](https://github.com/adraenor/arcanum-renaissance-french-pack) avec les textes et les voix de la campagne. Vous pouvez aussi le choisir dans **Langue du jeu** : choisissez **Français** avec l’indication **Télécharger** pour l’installer et l’activer.
 
-L’édition anglaise accepte aussi les packs [allemand](README.de.md), [espagnol](README.es.md), [italien](README.it.md), [polonais](README.pl.md), [russe](README.ru.md) et [ukrainien](README.uk.md). Si une langue manque, ouvrez **Langue du jeu → Gérer les langues… → Actualiser**. Choisissez la langue marquée **Version d’origine** pour revenir à la langue du jeu installé.
+L’édition anglaise accepte aussi les packs [allemand](README.de.md), [espagnol](README.es.md), [italien](README.it.md), [polonais](README.pl.md), [russe](README.ru.md) et [ukrainien](README.uk.md). Si une langue manque, ouvrez **Langue du jeu** et choisissez **Actualiser** au bas de la liste. Choisissez la langue marquée **Version d’origine** pour revenir à la langue du jeu installé.
 
 ## Choisir les correctifs
 
 Sur une installation française d’origine reconnue, le lanceur propose l’**Unofficial Arcanum Patch 2.0.2** avec **Base**, **Race Mod** et les correctifs **1.2.0 de Dergash**.
 
 - **Installer** télécharge environ 485 Mo. Prévoyez 2 Go d’espace temporaire et la place pour la copie de vos sauvegardes. Renaissance reprend les textes français de votre jeu et conserve les conditions de dialogue, les scripts et les règles de l’UAP. Les voix d’origine sont conservées.
-- **Continuer sans installer** mémorise votre choix. Pour revoir la proposition, fermez le lanceur puis supprimez uniquement `modern-ui/uap-fr/choice`.
+- **Jouer** lance le jeu sans le patch, et le lanceur ne repose plus la question. Le patch reste disponible dans l’onglet **Améliorations**. Pour revoir la question, fermez le lanceur puis supprimez uniquement `modern-ui/uap-fr/choice`.
 - Si vous utilisez déjà l’UAP français de Renaissance, le lanceur peut proposer les correctifs 1.2.0 séparément. La préférence correspondante se trouve dans `modern-ui/uap-hotfix/fr/choice`.
 
 **Partie en cours** — L’UAP peut modifier le déroulement des quêtes. Avant activation, Renaissance crée une copie vérifiée dans `save-backups`. Pour revenir aux données d’origine, fermez le jeu et renommez `modern-ui/uap-fr/active`. Pour retirer uniquement les correctifs supplémentaires, renommez le sous-dossier `hotfix`. Une partie enregistrée avec l’UAP peut en dépendre.

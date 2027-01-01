@@ -1,5 +1,4 @@
-/* Shared by the game and the native launcher's SDL renderer.
- * Book.ttf includes ArcJP Serif. Keep one bounded, lazy texture, independent
+/* Book.ttf includes ArcJP Serif. Keep one bounded, lazy texture, independent
  * of the number of point sizes and the number of characters in the font. */
 #ifndef MODERN_JAPANESE_H
 #define MODERN_JAPANESE_H

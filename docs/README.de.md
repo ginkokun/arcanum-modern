@@ -19,7 +19,7 @@ Wenn du bereits eine deutsche Übersetzung installiert hast, verwende eine unver
 ## Auf Deutsch spielen
 
 1. Installiere im Launcher den **Unofficial Arcanum Patch 2.0.2** mit **Base** und **Race Mod** sowie die **Hotfixes 1.2.0** von Dergash. Der UAP kann den Verlauf laufender Aufgaben ändern. Renaissance sichert deine Spielstände vor der Aktivierung.
-2. Öffne **Game language** und wähle **Deutsch** mit dem Hinweis **Download**. Fehlt der Eintrag, aktualisiere die Liste über **Manage languages… → Refresh**.
+2. Öffne **Game language** und wähle **Deutsch** mit dem Hinweis **Download**. Fehlt der Eintrag, aktualisiere die Liste mit **Refresh** am Ende der Liste.
 3. Klicke auf **Spielen**. Die Benutzeroberfläche, die Dialoge und die Stimmen der Kampagne sind auf Deutsch. Die Filme und die Sprachausgabe des Tutorials bleiben auf Englisch.
 
 Unter **Optionen → Visuelle Effekte und Meldungen → Untertitel** kannst du deutsche Untertitel für die Filme und Schlussbilder ein- und ausschalten.

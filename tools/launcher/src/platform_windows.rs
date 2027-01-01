@@ -22,11 +22,12 @@ pub(super) fn message(text: &str) {
         );
     }
 }
-pub(crate) fn open_url(url: &str) {
+/// A page, or a folder. False, if nothing opens it.
+pub(crate) fn open_url(url: &str) -> bool {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     unsafe {
         ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(url).as_ptr(),
-            null(), null(), SW_SHOWNORMAL);
+            null(), null(), SW_SHOWNORMAL) as isize > 32
     }
 }
 
@@ -41,6 +42,12 @@ fn primary_language(id: u16) -> &'static str {
     match id & 0x3ff {
         0x0a => "es",
         0x0c => "fr",
+        0x07 => "de",
+        0x10 => "it",
+        0x11 => "ja",
+        0x15 => "pl",
+        0x19 => "ru",
+        0x22 => "uk",
         _ => "en",
     }
 }
@@ -81,7 +88,7 @@ pub fn instance(root: &Path) -> Result<impl Drop> {
         let guard = Handle(mutex);
         ensure!(
             GetLastError() != ERROR_ALREADY_EXISTS,
-            "Arcanum Renaissance is already running. / Arcanum Renaissance est déjà lancé."
+            AlreadyOpen
         );
         Ok(guard)
     }
@@ -127,11 +134,10 @@ pub fn game_running(root: &Path) -> bool {
 }
 
 pub(super) fn bootstrap(exe: &Path, root: &Path, args: &[String]) -> Result<()> {
-    let _guard = instance(root)?;
-    ensure!(
-        !game_running(root),
-        "Close Arcanum Renaissance first. / Fermez d’abord Arcanum Renaissance."
-    );
+    let _guard = instance(root).map_err(|e| refusal(root, e))?;
+    if game_running(root) {
+        return Err(refusal(root, AlreadyOpen.into()));
+    }
     let dir = PathBuf::from(env::var_os("LOCALAPPDATA").context("cache directory unavailable")?)
         .join("ArcanumRenaissance/launcher");
     fs::create_dir_all(&dir)?;
@@ -241,6 +247,9 @@ mod tests {
     fn french_display_language_is_independent_of_region() {
         for id in [0x040c, 0x080c, 0x0c0c, 0x100c, 0x140c, 0x180c] {
             assert_eq!(primary_language(id), "fr");
+        }
+        for (id, want) in [(0x0419, "ru"), (0x0422, "uk"), (0x0410, "it"), (0x0c07, "de"), (0x0415, "pl"), (0x0411, "ja"), (0x0405, "en")] {
+            assert_eq!(primary_language(id), want);
         }
         assert_eq!(primary_language(0x1009), "en");
         assert_eq!(primary_language(0x080a), "es");

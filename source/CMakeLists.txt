@@ -620,9 +620,7 @@ if(APPLE)
 endif()
 
 if((UNIX OR WIN32) AND NOT ANDROID)
-    set(launcher_icons
-        "${CMAKE_CURRENT_SOURCE_DIR}/../tools/launcher/assets/website.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../tools/launcher/assets/discord.png")
+    set(launcher_icons "${CMAKE_CURRENT_SOURCE_DIR}/../tools/launcher/assets/signs.png")
     set(launcher_data "${CMAKE_CURRENT_BINARY_DIR}/launcher_images.c")
     add_custom_command(OUTPUT "${launcher_data}"
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/embed-ui.py" "${launcher_data}" ${launcher_icons}

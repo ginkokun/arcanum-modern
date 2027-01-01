@@ -1,6 +1,9 @@
 use crate::{
-    has_game_archive, load_preferences, packs::pack_environment, App, GAME, LAUNCHER,
-    TRANSACTION_DIR,
+    has_game_archive, installed_version, load_preferences,
+    packs::{load_labels, pack_environment},
+    process_log::ProcessLog,
+    text::localized,
+    window, App, GAME, LAUNCHER, TRANSACTION_DIR,
 };
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
@@ -16,6 +19,40 @@ use std::{
 #[cfg_attr(unix, path = "platform_unix.rs")]
 mod native;
 pub use native::{game_running, instance, restart_launcher, system_language};
+
+/// Another launcher, or one that waits for its game to end.
+#[derive(Debug)]
+pub struct AlreadyOpen;
+
+impl std::fmt::Display for AlreadyOpen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Arcanum Renaissance is already running")
+    }
+}
+impl std::error::Error for AlreadyOpen {}
+
+/// What the player is told instead of a second window, in the language of the launcher.
+fn refusal(root: &Path, error: anyhow::Error) -> anyhow::Error {
+    if !error.is::<AlreadyOpen>() {
+        return error;
+    }
+    let language = installed_version(root)
+        .and_then(|version| load_labels(root, &version))
+        .unwrap_or_else(|| load_preferences(root).language);
+    let text = if game_running(root) {
+        let (first, second) = window::game_open(&language);
+        format!("{first} {second}")
+    } else {
+        localized(&language, "Le lanceur est déjà ouvert.", "The launcher is already open.")
+    };
+    let mut log = ProcessLog::new(root, "launcher.log");
+    log.event("refused", &error.to_string());
+    #[cfg(unix)]
+    if let Err(e) = crate::ui::tell(root, &text) {
+        log.event("message", &format!("not shown: {e:#}"));
+    }
+    anyhow::Error::msg(text)
+}
 
 pub fn run() -> Result<()> {
     let result = entry();
@@ -55,7 +92,7 @@ fn entry() -> Result<()> {
     } else {
         root.to_owned()
     };
-    let _guard = instance(&root)?;
+    let _guard = instance(&root).map_err(|e| refusal(&root, e))?;
     if !preview {
         let diagnostic = if cfg!(windows) {
             "Place the complete Renaissance package in your Arcanum game folder.\nPlacez Renaissance dans le dossier de votre jeu Arcanum."
@@ -69,7 +106,9 @@ fn entry() -> Result<()> {
         );
     }
     #[cfg(unix)]
-    ensure!(!game_running(&root), "Close Arcanum Renaissance first.");
+    if game_running(&root) {
+        return Err(refusal(&root, AlreadyOpen.into()));
+    }
     let mut prefs = load_preferences(&root);
     if preview {
         #[cfg(windows)]
@@ -98,7 +137,6 @@ pub fn run_game(root: &Path, args: &[String]) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 pub(crate) use native::software;
-#[cfg(windows)]
 pub(crate) use native::open_url;
 
 #[cfg(test)]
@@ -108,7 +146,18 @@ mod tests {
         let first = tempfile::tempdir()?;
         let second = tempfile::tempdir()?;
         let guard = super::instance(first.path())?;
-        assert!(super::instance(first.path()).is_err());
+        let error = super::instance(first.path()).err().unwrap();
+        assert!(error.is::<super::AlreadyOpen>());
+        {
+            let _labels = crate::TEST_LABELS.lock().unwrap();
+            crate::text::set_labels("en", "en", Default::default());
+            std::fs::create_dir_all(first.path().join("modern-ui"))?;
+            std::fs::write(first.path().join("modern-ui/launcher.json"), r#"{"language":"en"}"#)?;
+            assert_eq!(super::refusal(first.path(), error).to_string(), "The launcher is already open.");
+            // Without a window program that can show it, the journal says so.
+            let log = std::fs::read_to_string(first.path().join("ArcanumModern/launcher.log"))?;
+            assert!(log.contains("already running") && log.contains("not shown") == cfg!(unix), "{log}");
+        }
         assert!(super::instance(second.path()).is_ok());
         drop(guard);
         assert!(super::instance(first.path()).is_ok());
