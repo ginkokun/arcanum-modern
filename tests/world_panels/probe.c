@@ -195,13 +195,13 @@ bool critter_is_bound_familiar(int64_t critter)
 
 int64_t critter_pc_leader_get(int64_t critter) { return critter >= FRIENDS && critter < WOLVES ? HERO : 0; }
 bool player_is_local_pc_obj(int64_t object) { return object == HERO; }
-static int portrait_number = -1; /* the number of a portrait, or the sign of a creature */
+static int shown_portrait = -1; /* the number of a portrait, or the sign of a creature */
 bool intgame_examine_portrait(int64_t pc, int64_t object, int* number)
 {
     (void)pc;
     (void)object;
-    *number = portrait_number < 0 ? 432 : portrait_number;
-    return portrait_number >= 0;
+    *number = shown_portrait < 0 ? 432 : shown_portrait;
+    return shown_portrait >= 0;
 }
 
 int stat_level_get(int64_t object, int stat)
@@ -621,9 +621,9 @@ static void portraits_check(void)
     }
     tactical_portrait_count = count;
     portraits = 0;
-    for (portrait_number = 0; portrait_number < count; portrait_number++) tactical_portrait_framed(HERO, (SDL_FRect) { 10, 10, 29, 40.67f });
+    for (shown_portrait = 0; shown_portrait < count; shown_portrait++) tactical_portrait_framed(HERO, (SDL_FRect) { 10, 10, 29, 40.67f });
     assert(portraits == count);
-    portrait_number = -1;
+    shown_portrait = -1;
     tactical_portraits_clear();
     fclose(stdout);
     stdout = lines;

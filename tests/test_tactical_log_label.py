@@ -55,6 +55,7 @@ static void fill(SDL_FRect r,SDL_Color c) {frame=r;(void)c;}
 static void outline(SDL_FRect r,SDL_Color c) {assert(r.y==frame.y);(void)c;}
 static void text_draw_scaled(int,const char*,float,float,SDL_Color,float);
 static float canvas_w,canvas_h,density;
+static void* world_sheet; /* the painted panels */
 static SDL_Texture atlas;
 static SDL_Texture* rgba_texture(int w,int h,Uint32* pixels)
 {assert(w>0 && h>0 && pixels);return &atlas;}
@@ -164,6 +165,9 @@ int main(int argc,char** argv)
                 speech=&languages[l];language=speech->code;level="Level";caption=l?"A long journal caption":"Log Book";
                 SDL_FRect content=bottom_bar_message_rect();
                 CombatRow row=combat_row(content);
+                /* The painted rail lies two units higher, in a fight by turns as in real time. */
+                world_sheet=&row;CombatRow rail=combat_row(content);world_sheet=NULL;
+                assert(fabsf(row.mode.y-rail.mode.y-2)<.01f && rail.mode.x==row.mode.x && rail.mode.w==row.mode.w);
                 SDL_FRect slot[]={row.allies,row.log,row.mode,row.end};
                 assert(fabsf(slot[0].x-content.x)<.01f && fabsf(slot[3].x+slot[3].w-content.x-content.w)<.01f);
                 for(int j=0;j<3;j++)assert(slot[j].w>INSET && slot[j+1].x>=slot[j].x+slot[j].w+2.9f);
