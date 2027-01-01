@@ -1079,7 +1079,6 @@ static void draw_language(void)
     draw_lines((SDL_FRect){field.x + 9, field.y, room, field.h}, size, 17, name, color(enabled ? INK : MUTED));
 }
 
-/* What the launcher does, and what follows from it. */
 /* Two sentences on one line. */
 static void join(char* line, size_t size, const char* a, const char* b)
 {
@@ -1089,6 +1088,7 @@ static void join(char* line, size_t size, const char* a, const char* b)
     snprintf(line, size, "%s%s%s", a, between, b);
 }
 
+/* What the launcher does, and what follows from it. */
 static void draw_status(void)
 {
     const char *state_line = first_line(), *more = extra.second ? extra.second : "";

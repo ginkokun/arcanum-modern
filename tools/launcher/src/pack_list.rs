@@ -253,7 +253,11 @@ impl App {
             let result = self.carry_out_job(&mut store, &job);
             // What was changed is read again from the disk.
             store.cache();
-            page.language = if asked { self.language.clone() } else { store.load_labels() };
+            if !asked {
+                page.language = store.load_labels();
+            } else if page.language.is_empty() {
+                page.language = self.language.clone();
+            }
             page.update_picker(&store, true);
             if asked {
                 page.picker_choices.pop();

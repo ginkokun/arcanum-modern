@@ -813,7 +813,7 @@ fn french_offer_respects_system_edition_and_choice() -> Result<()> {
 #[test]
 fn french_prompt_outcomes() -> Result<()> {
     let _labels = TEST_LABELS.lock().unwrap();
-    for action in ["accept", "decline", "close", "failed", "list"] {
+    for action in ["accept", "decline", "close", "failed", "list", "cancel"] {
         let (root, mut s) = fixture("en", false);
         s.engine = "2.6.1".into();
         let mut p = s.release("fr").unwrap().clone();
@@ -852,6 +852,23 @@ fn french_prompt_outcomes() -> Result<()> {
                     }
                 }
                 assert!(!ui.snapshot().pack.picker_open);
+            } else if action == "cancel" {
+                // The list keeps the language of the window, and one language comes at a time.
+                ui.game_language_command("game-language");
+                while ui.snapshot().pack.working {
+                    assert!(start.elapsed() < Duration::from_secs(10));
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(ui.snapshot().pack.language, "fr");
+                for comes in [true, false] {
+                    ui.set(|v| v.pack.picker_pending = comes);
+                    assert_eq!(crate::window::patch_card(&ui.snapshot(), None, "fr").button.is_empty(), comes);
+                    if comes {
+                        assert!(!ui.install_card("french"));
+                        assert_eq!(ui.phase(), Phase::OfferFrenchPack);
+                    }
+                }
+                ui.stop();
             } else {
                 ui.respond(action != "decline");
             }
@@ -860,7 +877,7 @@ fn french_prompt_outcomes() -> Result<()> {
         responder.join().unwrap();
         assert_eq!(app.phase().preparation_failed(), action == "failed");
         assert!(action != "list" || (app.phase() == Phase::Current && s.choice() == "off"));
-        assert_eq!(s.offer_french("fr"), matches!(action, "close" | "failed"));
+        assert_eq!(s.offer_french("fr"), matches!(action, "close" | "failed" | "cancel"));
         assert_eq!(s.language(), if action == "accept" { "fr" } else { "en" });
         assert_eq!(s.dir.join("fr").exists(), action == "accept");
         assert_eq!(s.dir.join("declined-fr").exists(), action == "decline");

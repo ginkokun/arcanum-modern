@@ -419,7 +419,7 @@ impl App {
             }
             match (card, v.hd_state, v.patch) {
                 ("hd", HdState::Asking | HdState::Refused, _) => v.hd_state = HdState::Waiting,
-                _ if v.question() == Some(card) => v.answer(true),
+                _ if v.question() == Some(card) && (card != "french" || !v.language_comes()) => v.answer(true),
                 (_, _, Patch::Available(offer)) if offer_name(offer) == card => v.patch = Patch::Queued(offer),
                 _ => {
                     taken = false;

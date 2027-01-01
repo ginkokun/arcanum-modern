@@ -279,7 +279,7 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
             Phase::OfferFrenchPack => (
                 "ask",
                 "Votre jeu est en anglais. Les textes et les voix de la campagne peuvent être installés en français. Vous pourrez revenir à l’anglais avec le choix de la langue, en haut à droite.".into(),
-                install(),
+                if v.language_comes() { String::new() } else { install() },
             ),
             Phase::FrenchPackFailed => ("failed", v.notes(language), String::new()),
             _ => ("busy", v.notes(language), String::new()),

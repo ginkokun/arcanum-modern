@@ -155,7 +155,7 @@ without the helper offers nothing. The answer and the helper's exit code are in
 ## Try again and an open game
 
 When the update check, the update, the patch or the HD files have failed, **Try again** beside
-the lines below **Play** repeats exactly that, once the question about the patch has its answer. No second job begins beside another one, and the key is not there when
+the lines below **Play** repeats exactly that, once the question about the patch or about French has its answer. No second job begins beside another one, and the key is not there when
 it would end the same way. The patch comes without another question, with the language that was
 chosen for it. An update first lets the HD files pause; what they have received is kept. The
 update itself is downloaded from the beginning.

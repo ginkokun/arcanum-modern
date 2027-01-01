@@ -556,6 +556,11 @@ impl Store {
 }
 
 impl View {
+    /// The list brings a language, which also answers the question about French.
+    pub(super) fn language_comes(&self) -> bool {
+        self.pack.picker_pending || self.pack.job
+    }
+
     /// Whether the list can be used: after the start, and beside a question.
     pub(super) fn has_languages(&self) -> bool {
         let asked = self.question().is_some();
@@ -720,7 +725,11 @@ impl App {
                 store.cache();
                 // A choice also answers the question about French.
                 let asked = asked && (store.choice() == "auto" || !self.drop_french_question());
-                page.language = if asked { self.language.clone() } else { store.load_labels() };
+                if !asked {
+                    page.language = store.load_labels();
+                } else if page.language.is_empty() {
+                    page.language = self.language.clone();
+                }
                 page.picker_status = match result {
                     None => String::new(),
                     Some(Ok(())) => localized(&page.language, "Langue sélectionnée", "Language selected"),
