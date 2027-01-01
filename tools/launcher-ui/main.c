@@ -580,7 +580,7 @@ static void read_state(const char* path)
 }
 
 /* ---- The open list of languages ---- */
-enum { PICKER_VISIBLE = 11, PICKER_ROW = 27, PICKER_STATE_WIDTH = 150, PICKER_ICON = 44 };
+enum { PICKER_VISIBLE = 11, PICKER_ROW = 27, PICKER_STATE_WIDTH = 170, PICKER_ICON = 44 };
 static SDL_FRect picker_row(int row)
 {
     return (SDL_FRect){at.list.x, at.list.y + 4 + PICKER_ROW * row, at.list.w, PICKER_ROW};
@@ -645,7 +645,7 @@ static void picker_choose(int index)
 
 static SDL_FRect picker_state_area(SDL_FRect row)
 {
-    return (SDL_FRect){row.x + row.w - PICKER_ICON - PICKER_STATE_WIDTH, row.y, PICKER_STATE_WIDTH, row.h};
+    return (SDL_FRect){row.x + row.w - PICKER_ICON - PICKER_STATE_WIDTH - 1.5f, row.y, PICKER_STATE_WIDTH, row.h};
 }
 
 static int picker_rows(void) { return SDL_clamp(picker_count(), 1, PICKER_VISIBLE); }

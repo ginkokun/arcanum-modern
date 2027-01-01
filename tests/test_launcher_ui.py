@@ -525,7 +525,9 @@ def test_words_keep_their_size(ui):
     """No sentence of a released language becomes smaller than the letters of the older window."""
     words = window_words()
     room = {'Improvements': 260, 'Release notes': 260, 'None': 78, '%s free': 128, 'Movie size, %s suits this screen:': 340,
-            'Needs 2 GB': 150, 'and room for saves': 150, 'Installed': 320}
+            'Needs 2 GB': 150, 'and room for saves': 150, 'Installed': 320,
+            # Beside the name of a language in the list.
+            'Needs UAP 2.0.2': 170, 'Needs Hotfixes 1.2.0': 170, 'Not for this edition': 170}
     # A message about the language leaves one line for the state and what follows from it.
     before = {'You can play: no partial patch is active.': words['The patch could not be installed.'],
               'If you play now, a new version waits for the next start.': ['Проверяются обновления… ·'] * 6}
@@ -545,6 +547,10 @@ def test_words_keep_their_size(ui):
     assert len(texts) >= 8 * len(words) > 100, len(texts)
     examples = {'%s free': '100,5 GB', 'Movie size, %s suits this screen:': '1080'}
     widths = ui.run(ui.state(), *(f'width={text.replace("%s", examples.get(name, "Українська 1.10.10"))}' for name, text in texts))
+    # The size of a pack stands before this word.
+    for word in ('Download', 'Télécharger', 'Descargar', 'Скачать', 'Завантажити'):
+        texts.append(('Needs UAP 2.0.2', f'256 МБ · {word}'))
+        widths += ui.run(ui.state(), f'width=256 МБ · {word}')
     for (name, text), width in zip(texts, widths):
         assert float(width.split()[1]) * 13.95 / 15.2 <= room.get(name, 764), (text, width)
 

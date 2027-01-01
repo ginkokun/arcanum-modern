@@ -1788,7 +1788,7 @@ fn active_legacy_spanish_does_not_mark_a_managed_download_as_selected() -> Resul
     let row = rows.next().unwrap();
     assert!(rows.next().is_none());
     assert_eq!(row.title, "Español");
-    assert_eq!(row.state, "Download");
+    assert_eq!(row.state, "2.5 MB · Download");
     assert_eq!(row.command(), "pick:download:es");
 
     let app = App::new(root.path().to_owned(), Vec::new(), false);
