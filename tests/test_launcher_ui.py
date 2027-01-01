@@ -182,8 +182,13 @@ def test_the_controller(ui):
     working = (ASKED[0], 'card\thd\twork\tHD\t\ttext\t\t')
     other = ui.state(new=(*working, ASKED[-1]) + named('uap'))
     done = ui.state(new=(*working, 'card\tpatch\tdone\tUAP\t\ttext\t\t') + named())
-    assert ui.run(asked, 'click=install-hd', 'pad=down', other, 'wait=1', 'wait=1500', 'ring', done, 'wait=1', 'wait=1500', 'ring')[1:] == [
-        'ring improvements', 'ring play']
+    again = ui.state(new=(*ASKED, *named('hd'), 'again\tTry again\tagain:patch'))
+    for first, pressed in ((asked, 'install-hd'), (again, 'again')):
+        lines = ui.run(first, f'click={pressed}', 'pad=down', other, 'wait=1', 'wait=1500', 'ring', done, 'wait=1', 'wait=1500', 'ring')
+        assert lines[-2:] == ['ring improvements', 'ring play'], lines
+    # A page is turned, and the ring does not wander to Play by itself.
+    lines = ui.run(asked, 'wait=1', 'click=install-hd', 'pad=down', 'pad=lb', ui.state(new=named('hd', 'uap')), 'wait=1', 'wait=1500', 'ring')
+    assert lines[-1] == 'ring news', lines
     # A grey Play is left for what can be done, and a held button is one press.
     assert ui.run(ui.state(new=('again\tTry again\tplay',), playable='false'), 'pad=down', 'ring') == ['ring again']
     assert ui.run(plain, 'hold=a', 'wait=700', 'focus') == ['play', 'play']

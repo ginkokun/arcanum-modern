@@ -42,8 +42,8 @@ of a Steam Deck, and go away when it is unplugged.
   presses **Try again**, **LB** and **RB** turn the pages, the right stick scrolls.
 - **B** closes the list, a question in it or the privacy text. It never closes the launcher.
 - While **Play** is grey, the ring waits on **Try again**, the language or the open page, and
-  goes back to **Play** once that works again, unless you have moved it. After **Install** on
-  one card it stays there as long as the other card asks, since **Play** would refuse that one.
+  goes back to **Play** once that works again, unless you have moved it. After **Install** or
+  **Try again** it stays there as long as another card asks, since **Play** would refuse that.
 - **X** does nothing for half a second after its meaning has changed, so a second press of
   **Cancel** does not become **Try again**.
 - With several controllers, the first one that was connected works, as in the game.

@@ -280,7 +280,7 @@ static struct {
     bool shown;                  // Its buttons are drawn, from the first use until it is gone.
     bool swapped;                // A is on the right.
     bool waits;                  // The ring had to leave Play, and comes back.
-    bool answered;               // It was on a card that is being installed now.
+    bool answered;               // It was on Install or Try again, which has been pressed.
     Uint32 x_does;
     Uint64 ready, pressed, moved, again, x_since;
     int way_x, way_y, held_x, held_y;
@@ -553,8 +553,8 @@ static void arrange(void)
         // A letter typed for a field that is gone must not press anything, nor a second press of Install.
         bool nothing = focus_item == AGAIN || focus_item == MESSAGE || focus_item == EMAIL || (focus_item >= MOVIE && focus_item <= PATCH_ONLY);
         // With a controller the ring finds its place in place_ring().
-        pad.answered = focus_item >= INSTALL && focus_item <= PATCH_ONLY;
-        pad.waits |= focus_item == AGAIN || pad.answered;
+        pad.answered = focus_item == AGAIN || (focus_item >= INSTALL && focus_item <= PATCH_ONLY);
+        pad.waits |= pad.answered;
         focus_item = nothing || pad.shown ? NOTHING : PLAY;
         ring_shown &= pad.shown;
     }

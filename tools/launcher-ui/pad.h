@@ -41,7 +41,7 @@ static void place_ring(void)
         focus_item = pad.waits && items[AGAIN].is ? AGAIN : picker_pending ? LANGUAGE : open_tab();
         pad.moved = now;
     } else if (pad.waits && playable && !(pad.answered && open_questions()) && now - SDL_max(pad.moved, pad.pressed) >= PATIENCE) {
-        // While the other card still asks, Play would be an answer to it.
+        // While a card still asks, Play would be an answer to it.
         pad.waits = pad.answered = false;
         focus_item = PLAY;
         pad.moved = now;
@@ -84,8 +84,8 @@ static void pad_turn_page(int step, const char* path)
     do i += step; while (i >= 0 && i <= last && !items[tabs[i]].is);
     if (i < 0 || i > last) return;
     press(tabs[i], path);
-    // The ring stays where it was, and on the tabs it goes along.
-    if (before != NEWS && before != IMPROVEMENTS && before != FEEDBACKS) focus_item = before;
+    // The ring stays on what every page has. From anything else it goes to the tab.
+    if (before == PLAY || before == LANGUAGE || before == AGAIN || before >= AUTO_START) focus_item = before;
 }
 
 /* The same button cancels one thing and begins another. Right after a change it does neither: the
