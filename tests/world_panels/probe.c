@@ -339,9 +339,10 @@ static struct Laid {
 } laid[512];
 static int laid_count;
 
-/* Wood, paper and brass keep their grain: nothing is drawn out or enlarged by more than half. What is
- * only light, glass or a liquid has none, and may have any length. */
-static const float MOST_STRETCH = 1.5f;
+/* Wood, paper and brass keep their grain: nothing is drawn out by more than half, and nothing has
+ * fewer pixels than the case of the game windows, 1.2 to a unit. What is only light or a liquid has
+ * no grain, and may have any length. */
+static const float MOST_STRETCH = 1.5f, FEWEST_PIXELS = 1.2f;
 static bool has_grain(int piece)
 {
     return !(piece >= PANEL_LIQUID_HEALTH && piece <= PANEL_BAR_POISON) && !(piece >= PANEL_SKY && piece <= PANEL_MOON_7)
@@ -355,10 +356,11 @@ static void stretch_check(int piece, SDL_FRect rect, float scale)
     const GamePiece* p = &world_pieces[piece];
     float w = rect.w * scale, h = rect.h * scale, sides = p->ends[0] + p->ends[2], caps = p->ends[1] + p->ends[3];
     /* Of a piece with ends only the middle grows. Any other grows as a whole and must keep its shape. */
-    float across = sides + caps ? (w - sides) / (p->w - sides) : fmaxf(w / p->w, w * p->h / (h * p->w));
-    float down = sides + caps ? (h - caps) / (p->h - caps) : fmaxf(h / p->h, h * p->w / (w * p->h));
-    if (!has_grain(piece) || (across <= MOST_STRETCH && down <= MOST_STRETCH)) return;
-    fprintf(stderr, "piece %d at %.1f x %.1f is drawn out %.2f times across and %.2f down\n", piece, rect.w, rect.h, across, down);
+    float across = sides + caps ? (w - sides) / (p->w - sides) : w * p->h / (h * p->w);
+    float down = sides + caps ? (h - caps) / (p->h - caps) : 1 / across;
+    bool sharp = sides + caps || (p->w >= rect.w * FEWEST_PIXELS * 0.99f && p->h >= rect.h * FEWEST_PIXELS * 0.99f);
+    if (!has_grain(piece) || (across <= MOST_STRETCH && down <= MOST_STRETCH && sharp)) return;
+    fprintf(stderr, "piece %d at %.1f x %.1f is drawn out %.2f times across and %.2f down%s\n", piece, rect.w, rect.h, across, down, sharp ? "" : " and has too few pixels");
     drawn_out++;
 }
 
@@ -377,7 +379,7 @@ static void probe_world(int piece, SDL_FRect rect, float across, float high)
 static void probe_length(int piece, SDL_FRect rect)
 {
     stretch_check(piece, rect, world_pieces[piece].h / rect.h);
-    assert(rect.h * WORLD_SCALE <= world_pieces[piece].h * MOST_STRETCH);
+    assert(!has_grain(piece) || rect.h * FEWEST_PIXELS <= world_pieces[piece].h);
     assert(laid_count < SDL_arraysize(laid));
     laid[laid_count++] = (struct Laid) { piece, rect, 1, 1 };
     probe_face(rect, 'G');

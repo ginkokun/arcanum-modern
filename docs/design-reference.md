@@ -213,7 +213,7 @@ The name of a fighter hangs below its seat. Where the maintained spells are in t
 
 ### Stretching
 
-No wood, paper or brass is drawn out or enlarged by more than 1.5 times. A long part is cut to its length, or baked in several lengths; only what is light or liquid may have any length. tests/world_panels measures every piece of world-panels.png with a grain. A slip repeats its wood instead, and is not measured.
+No wood, paper or brass is drawn out by more than 1.5 times, and no piece has fewer than 1.2 pixels to a unit, as many as the case of the game windows. A long part is cut to its length, or baked in several lengths; only what is light or liquid may have any length. tests/world_panels measures every piece of world-panels.png with a grain. A slip repeats its wood instead, and is not measured.
 
 ### Edges
 
