@@ -51,6 +51,7 @@ static const struct {
     { "inventory-menu-pad", INVEN_UI_MODE_INVENTORY, MENU | PAD, 2, 0 },
     { "inventory-menu-worn-pad", INVEN_UI_MODE_INVENTORY, MENU | PAD, 6, 10 },
     { "inventory-message-pad", INVEN_UI_MODE_INVENTORY, LONG | PAD, 5, 0 },
+    { "inventory-lesson", INVEN_UI_MODE_INVENTORY, LESSON | HOVER | ALONE, 2, 0 },
     { "inventory-lesson-pad", INVEN_UI_MODE_INVENTORY, LESSON | PAD, 2, 0 },
     { "inventory-slot-pad", INVEN_UI_MODE_INVENTORY, SLOT | PAD, 2, 0 },
     { "trade", INVEN_UI_MODE_BARTER, MERCHANT | HOVER, 0, 20 },
@@ -65,6 +66,7 @@ static const struct {
     { "exchange-dressed", INVEN_UI_MODE_BARTER, DRESSED, 2, -1 },
     { "chest", INVEN_UI_MODE_LOOT, HOVER, 2, 40 },
     { "chest-pad", INVEN_UI_MODE_LOOT, PAD, 0, 41 },
+    { "chest-lesson-pad", INVEN_UI_MODE_LOOT, LESSON | PAD, 0, 41 },
     { "pocket", INVEN_UI_MODE_STEAL, 0, 0, 40 },
     { "service", INVEN_UI_MODE_NPC_IDENTIFY, MESSAGE, 0, 0 },
     { "repair", INVEN_UI_MODE_NPC_REPAIR, PAD | MESSAGE, 0, 1 },
@@ -515,8 +517,9 @@ static void probe_piece(int piece, SDL_FRect rect)
 /* A lesson's box of two lines over the quick slots, where tutorial_draw_lesson() has it. */
 static void lesson_draw(void)
 {
-    float width = fminf(1050, canvas_w - 32), height = fmaxf(60, 2 * text_line_height() + 16);
-    tutorial_note = (SDL_FRect) { (canvas_w - width) / 2, binding_dock.y - 8 - height, width, height };
+    float width = game_sheet ? game_lesson_width(story, 24) : fminf(1050, canvas_w - 32), height = fmaxf(60, 2 * text_line_height() + 16);
+    tutorial_note = (SDL_FRect) { (canvas_w - width) / 2, binding_dock.y - (game_sheet ? 4 : 8) - height, width, height };
+    probe_face(tutorial_note, 'N');
     hud_panel(tutorial_note);
     menu_paragraph(story, (SDL_FRect) { tutorial_note.x + 12, tutorial_note.y + 8, width - 24, 2 * text_line_height() }, 0, GOLD);
 }

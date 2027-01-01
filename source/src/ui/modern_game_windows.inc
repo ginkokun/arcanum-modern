@@ -120,19 +120,21 @@ static void game_piece_light(int piece, SDL_FRect rect, Uint8 strength)
 
 /* The line between two rows or two columns: a cut and the brass at its bottom. Both are
  * one row of pixels on the sheet. Scaled with their cell, they fell between the pixels
- * of the screen in one place and not in the next, so each gets whole pixels of its own. */
+ * of the screen in one place and not in the next, so each gets whole pixels of its own:
+ * at 1920x1080 one, and the brass two in a place that is three units thick. */
 static void game_seam(SDL_FRect r)
 {
     const GamePiece* p = &game_pieces[PIECE_SEAM];
     bool upright = r.h > r.w;
     float length = upright ? r.h : r.w, thick = fmaxf(1, roundf(density * .8f)) / density;
+    float brass = fmaxf(1, roundf(density * .7f * ((upright ? r.w : r.h) - 1))) / density;
     float across = roundf((upright ? r.x + r.w / 2 : r.y + r.h / 2) * density - thick * density / 2) / density;
     if (!game_sheet || length <= 0) return;
     for (int row = 0; row < 2; row++) {
         /* The middle of the row, so that its neighbours are not mixed in. */
         SDL_FRect src = { p->x, p->y + row + .49f, fminf(p->w, length * GAME_PIECE_SCALE), .02f };
-        float at = across + (row - 1) * thick;
-        SDL_FRect dst = upright ? menu_pixels(at, r.y, at + thick, r.y + r.h) : menu_pixels(r.x, at, r.x + r.w, at + thick);
+        float from = row ? across : across - thick, to = row ? across + brass : across;
+        SDL_FRect dst = upright ? menu_pixels(from, r.y, to, r.y + r.h) : menu_pixels(r.x, from, r.x + r.w, to);
         if (!upright) SDL_RenderTexture(renderer, game_sheet, &src, &dst);
         else {
             SDL_FRect flat = { dst.x + (dst.w - dst.h) / 2, dst.y + (dst.h - dst.w) / 2, dst.h, dst.w };
@@ -141,23 +143,18 @@ static void game_seam(SDL_FRect r)
     }
 }
 
-/* The line under the head of a card stands out from it: its upper edge takes the light. */
+/* The line under the head of a card stands out from it: its upper edge takes the light.
+ * On that black ground the green of the old brass would show as stripes, so it is evened out. */
 static void game_rule(SDL_FRect r)
 {
     const GamePiece* p = &game_pieces[PIECE_SEAM];
     SDL_FRect src = { p->x, p->y + 1.49f, fminf(p->w, r.w * GAME_PIECE_SCALE), .02f };
     float thick = fmaxf(1, roundf(density * .8f)) / density, top = roundf(r.y * density) / density;
-    SDL_BlendMode blend;
     if (!game_sheet) return;
     SDL_FRect dst = menu_pixels(r.x, top, r.x + r.w, top + 2 * thick);
     SDL_RenderTexture(renderer, game_sheet, &src, &dst);
-    SDL_GetTextureBlendMode(game_sheet, &blend);
-    SDL_SetTextureBlendMode(game_sheet, SDL_BLENDMODE_ADD);
-    SDL_SetTextureAlphaMod(game_sheet, 160);
-    dst = menu_pixels(r.x, top, r.x + r.w, top + thick);
-    SDL_RenderTexture(renderer, game_sheet, &src, &dst);
-    SDL_SetTextureAlphaMod(game_sheet, 255);
-    SDL_SetTextureBlendMode(game_sheet, blend);
+    fill(dst, (SDL_Color) { 75, 50, 21, 170 });
+    fill(menu_pixels(r.x, top, r.x + r.w, top + thick), (SDL_Color) { 112, 88, 60, 215 });
 }
 
 /* The case. Its shade falls to the lower right, away from the lamp. */

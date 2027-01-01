@@ -365,6 +365,20 @@ static const char* inventory_filter_name(int filter)
 
 #include "modern_inventory_window.inc"
 
+/* The number of a pile lies on the lower edge of its cells, where the line of the
+ * controller's focus runs. It is drawn once more over that line. */
+static void inventory_pile_over(SDL_FRect cells)
+{
+    int quantity_field;
+    if(!inventory_hover || sub_462410(inventory_hover,&quantity_field)==-1)return;
+    char quantity[32];snprintf(quantity,sizeof(quantity),"%d",obj_field_int32_get(inventory_hover,quantity_field));
+    SDL_FRect ink=button_text_bounds(0,quantity);
+    float x=cells.x+6,y=cells.y+cells.h-20,top=y+ink.y-2;
+    /* Only as far as the line goes: what lies in the cell below stays in sight. */
+    fill((SDL_FRect){x+ink.x-3,top,ink.w+6,fminf(ink.h+4,cells.y+cells.h+2-top)},(SDL_Color){22,15,9,240});
+    text_draw(0,quantity,x,y,GOLD);
+}
+
 static void inventory_grid(SDL_FRect r,int legacy_x,int legacy_y,int rows,int scroll,int64_t actor)
 {
     float cell=r.w/10;r.h=rows*cell;
@@ -467,7 +481,7 @@ static void inventory_totals(SDL_FRect bounds,int64_t actor,bool target,bool on_
             stat.w=bounds.w*.238f;stat.h=bounds.h*.18f;
             if(drawing_game_window) { /* the whole of the painted corner */
                 float k=bounds.w/621.6f;
-                stat=(SDL_FRect){bounds.x+(i?445:14)*k,bounds.y+462*k,163*k,161*k};
+                stat=(SDL_FRect){bounds.x+(i?441:12.5f)*k,bounds.y+455.5f*k,165*k,164*k};
             }
         } else stat.y+=i*(drawing_game_window?bounds.h:37);
         char value[24];snprintf(value,sizeof(value),"%d",i?item_total_defence(actor):item_total_attack(actor));
@@ -804,7 +818,7 @@ static void inventory_stock(const ModernInventory* inv,SDL_FRect r)
         SDL_FRect row={r.x+2,r.y+i*height+2,r.w-4,height-4};
         if(drawing_game_window){
             row=(SDL_FRect){r.x,r.y+i*height,r.w,height};
-            if(i)game_seam((SDL_FRect){row.x+15,row.y-1,row.w-36,2});
+            if(i)game_seam((SDL_FRect){row.x+15,row.y-1.5f,row.w-36,3});
         }else if(i)rule(r.x+1,row.y-2,r.w-2,MUTED);
         if(stock_first+i>=count){
             if(held)panel_region(row,24,225,0,0,2);
@@ -1828,7 +1842,7 @@ static void draw_world_hover(void)
     if(height<86)height=86;
     float x=(canvas_w-width)/2,y=canvas_h-136-height;
     world_hover_rect=(SDL_FRect){x,y,width,height};
-    hud_panel(world_hover_rect);
+    hud_slip(world_hover_rect);
     if(detail->portrait>=0)draw_portrait(detail->portrait,(SDL_FRect){x+10,y+10,56,65});
     else if(detail->icon>=0)draw_art(detail->icon,(SDL_FRect){x+10,y+10,56,56},true);
     float tx=x+78,ty=y+10;

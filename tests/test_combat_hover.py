@@ -157,7 +157,7 @@ static bool pad_target_locked(void){return locked;}
 static void object_get_rect(int64_t target,int flags,TigRect* rect){(void)target;(void)flags;*rect=target_rect;}
 static int hrp_iso_window_width_get(void){return (int)(canvas_w*world_factor);}
 static int hrp_iso_window_height_get(void){return (int)(canvas_h*world_factor);}
-static void hud_panel(SDL_FRect r){painted=r;}
+static void hud_slip(SDL_FRect r){painted=r;}
 ''' + base_geometry + bottom_helpers + inspection + combat_helpers + quote + r'''
 static bool overlap(SDL_FRect a,SDL_FRect b){
     return a.w>0 && a.h>0 && b.w>0 && b.h>0

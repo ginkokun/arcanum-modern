@@ -61,7 +61,7 @@ typedef struct { int x,y; } TigMouseState;
 static ModernGamepad gamepad={.cursor_speed=100};
 static TigMouseState engine_mouse={400,250};
 static bool enabled=true, pad_cursor_mode, pad_target_stick_blocked, pad_radial, pad_owns_pointer, tactical, aiming;
-static bool follow, menu, journal, ui_consumes;
+static bool follow, menu, journal, asking_world, ui_consumes;
 static int panel;
 static struct { int pages; } album;
 static struct { bool active; } portrait_editor;

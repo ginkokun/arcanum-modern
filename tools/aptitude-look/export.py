@@ -26,7 +26,7 @@ spec.loader.exec_module(panels)
 windows, scene = panels.windows, panels.scene
 FITTED = ("bottom",), ("top",)
 # These only change their wood and metal
-TONED = (("plate", "plate_on", "purse", "purse_tall", "face_cover", "frame_keys", "key", "key_on", "tiny", "tiny_on", "eye", "points", "rail", "post", "spell_window"),
+TONED = (("plate", "plate_on", "purse", "purse_tall", "face_cover", "frame_keys", "key", "key_on", "tiny", "tiny_on", "eye", "points", "rail", "post", "spell_window", "trough"),
          ("order", "seat", "seat_on", "seat_wide", "seat_wide_on") + tuple("slat_%s%d" % (on, i) for on in ("", "on_") for i in range(5)),
          ("log",))
 # look.js gives the materials other values and reads what the light has made, so these lines of bench.js become open

@@ -123,6 +123,9 @@ jobs:
       - name: Check that the middle button slides the world view and the maps
         if: ${{ !cancelled() }}
         run: python3 tests/test_view_slide.py
+      - name: Check that a question over the world needs a plain yes
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_world_question.py
       - name: Check edge scrolling speed, limits and persistence
         if: ${{ !cancelled() }}
         run: python3 tests/test_edge_scroll_speed.py

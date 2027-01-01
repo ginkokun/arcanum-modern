@@ -34,7 +34,7 @@ WORK = (("bottom",), ("top",),
         ("sky", "sky_pane") + tuple("moon_%d" % i for i in range(8)),
         # The fight
         ("order", "seat", "seat_on", "seat_wide", "seat_wide_on", "seat_can", "seat_can_wide", "seat_aim", "seat_aim_wide", "tube_ally", "tube_foe", "sign_cross",
-         "eye", "points", "points_left", "points_spent", "points_none", "rail", "post", "key_light", "spell_window", "thread_state", "purse_tall") + tuple("slat_%d" % i for i in range(5)) + tuple("slat_on_%d" % i for i in range(5)),
+         "eye", "points", "points_left", "points_spent", "points_none", "rail", "post", "key_light", "spell_window", "thread_state", "purse_tall", "trough", "tube_health", "tube_fatigue", "tube_poison") + tuple("slat_%d" % i for i in range(5)) + tuple("slat_on_%d" % i for i in range(5)),
         ("log",))
 
 

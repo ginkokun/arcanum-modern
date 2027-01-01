@@ -29,7 +29,7 @@ static bool pad_aiming(void)
 
 static bool pad_modal(void)
 {
-    return native_menu() || journal || native_panel() || album.pages || portrait_editor.active;
+    return native_menu() || asking_world || journal || native_panel() || album.pages || portrait_editor.active;
 }
 
 /* The engine keeps the controller pointer's last world position, which may be at a
@@ -58,6 +58,7 @@ static int pad_screen(void)
     if(portrait_editor.active)screen=302;
     if(intgame_mode_get()==INTGAME_MODE_QUANTITY)screen=303;
     if(save_directory_open)screen=304+save_directory_phase;
+    if(asking_world)screen=313;
     return screen;
 }
 
@@ -436,6 +437,7 @@ static void pad_activate_focus(bool secondary)
 
 static void pad_cancel(void)
 {
+    if(asking_world){pending_action=451;return;}
     if(save_directory_open){save_directory_cancel();return;}
     modern_pad_log("cancel",pad_screen(),intgame_mode_get());
     if(item_menu_valid()){item_menu_close();return;}
@@ -1257,7 +1259,13 @@ static float pad_inventory_tips(float right,float y,bool draw)
 static SDL_FRect game_tips;
 static bool game_tips_over; /* something lies on that wood, so they stand over the window */
 static float game_tips_letters[2] = { 1, 1 }; /* the share of their size that enlarged letters keep: names, hints */
-enum { PAD_TIP = 28 }; /* the height of a sign */
+
+/* The height of a sign. It grows with the letters beside it, as in any other text. When those give
+ * way, only the sign before a tip does too, down to the size it had in the former strip. */
+static float pad_tip_sign(float letters)
+{
+    return fmaxf(28, fonts[0].size * 1.12f * letters);
+}
 
 /* Cuts "Assign quick slot · LB/RB: scroll" at its dots. */
 static int pad_tip_parts(char* text, const char** parts, int room)
@@ -1277,14 +1285,14 @@ static int pad_tip_parts(char* text, const char** parts, int room)
 /* One tip. The signs of buttons in it are as tall as the one before it, and on the same line. */
 static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
 {
-    float x = r.x;
+    float x = r.x, height = pad_tip_sign(1);
     while (*text) {
         const char* sign = strstr(text, "\xee\x80"); /* pad_mark_text() */
         float width;
         if (sign == text) {
             int mark = (Uint8)text[2] - 0x80;
-            width = PAD_TIP * pad_mark_aspect(mark);
-            if (draw) pad_mark_draw(mark, (SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, width, PAD_TIP }, GOLD);
+            width = height * pad_mark_aspect(mark);
+            if (draw) pad_mark_draw(mark, (SDL_FRect) { x, r.y + (r.h - height) / 2, width, height }, GOLD);
             text += 3;
         } else {
             char part[512];
@@ -1303,11 +1311,11 @@ static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
  * and may be missing. Returns the width of the line. */
 static float pad_tips_line(const SDL_GamepadButton* glyphs, const char* const* labels, const bool* hints, int count, SDL_FRect r, bool draw)
 {
-    float x = r.x, gap = 24 * game_tips_letters[1]; /* the gaps give way with the hints */
+    float give = game_tips_letters[1], x = r.x, gap = 24 * give * give, sign = pad_tip_sign(give); /* the gaps give way with the hints */
     for (int i = 0; i < count; i++) {
         if (glyphs[i] != SDL_GAMEPAD_BUTTON_INVALID) {
-            if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, PAD_TIP, PAD_TIP }, glyphs[i]);
-            x += PAD_TIP + 6;
+            if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - sign) / 2, sign, sign }, glyphs[i]);
+            x += sign + 6;
         }
         x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, game_tips_letters[hints && hints[i] ? 1 : 0], draw) + gap;
     }
@@ -1345,7 +1353,7 @@ static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
 
 static float game_tips_height(void)
 {
-    return fmaxf(PAD_TIP, ceilf(fonts[0].size * 1.35f));
+    return fmaxf(28, ceilf(fonts[0].size * 1.35f));
 }
 
 /* Whether the tips fit on this wood, clear of what is over and under it, and two lines
@@ -1396,21 +1404,49 @@ static void game_tips_draw(const ModernInventory* inv)
     pad_game_tips(inv, game_tips, true);
 }
 
+/* One pixel wide, step pixels inside r; cut pixels are missing at each corner. */
+static void game_ring(SDL_FRect r, int step, int cut, SDL_Color color)
+{
+    float px = 1 / density, off = step * px, c = cut * px;
+    r = (SDL_FRect) { r.x + off, r.y + off, r.w - 2 * off, r.h - 2 * off };
+    fill((SDL_FRect) { r.x + c, r.y, r.w - 2 * c, px }, color);
+    fill((SDL_FRect) { r.x + c, r.y + r.h - px, r.w - 2 * c, px }, color);
+    c = fmaxf(c, px);
+    fill((SDL_FRect) { r.x, r.y + c, px, r.h - 2 * c }, color);
+    fill((SDL_FRect) { r.x + r.w - px, r.y + c, px, r.h - 2 * c }, color);
+}
+
 /* The focus in a painted window: a bright line around the thing, and its light. */
 static void game_focus(SDL_FRect r, SDL_FRect cell)
 {
     bool control = false; /* whose own brass shines */
-    for (int i = 0; i < button_count; i++) control |= SDL_RectsEqualFloat(&buttons[i].rect, &r);
+    for (int i = 0; i < button_count; i++) {
+        if (!SDL_RectsEqualFloat(&buttons[i].rect, &r)) continue;
+        int total = buttons[i].action == INVENTORY_PC_ATTACK || buttons[i].action == INVENTORY_TARGET_ATTACK ? 0
+            : buttons[i].action == INVENTORY_PC_ATTACK + 1 || buttons[i].action == INVENTORY_TARGET_ATTACK + 1 ? 1 : -1;
+        /* In the narrow rail of an exchange the totals are two rows. */
+        if (total >= 0 && r.w < r.h * 1.2f) {
+            game_corner_light(r, total);
+            return;
+        }
+        control = true;
+    }
     if (!control) SDL_SetTextureAlphaMod(glow_texture, 150);
     pad_draw_focus(r);
     SDL_SetTextureAlphaMod(glow_texture, 255);
     if (control) return;
     /* A large thing takes several steps to cross: the cell in focus is lighter. */
     if (cell.w < r.w - 2 || cell.h < r.h - 2) fill(cell, (SDL_Color) { 255, 214, 140, 52 });
+    /* The line has round corners and throws some light inwards too. */
     SDL_FRect line = menu_pixels(r.x - 1, r.y - 1, r.x + r.w + 1, r.y + r.h + 1);
-    for (int i = 0; i < 2 || i < roundf(2 * density); i++) {
-        float step = i / density;
-        outline((SDL_FRect) { line.x + step, line.y + step, line.w - 2 * step, line.h - 2 * step }, (SDL_Color) { 255, 212, 128, 255 });
+    int thick = SDL_max(2, (int)roundf(1.7f * density)), glow = (int)fminf(9 * density, fminf(line.w, line.h) * density * .2f);
+    for (int i = 0; i < thick + glow; i++) {
+        float fade = 1 - (float)(i - thick + 1) / (glow + 1), radius = thick + 1, up = fmaxf(0, radius - i - .5f);
+        game_ring(line, i, SDL_max(0, (int)roundf(radius - sqrtf(radius * radius - up * up)) - i), (SDL_Color) { 255, 212, 128, (Uint8)(i < thick ? 255 : 92 * fade * fade) });
+    }
+    for (int i = 0; i < 4; i++) { /* the inner corners */
+        float step = thick / density, px = 1 / density;
+        fill((SDL_FRect) { i & 1 ? line.x + line.w - step - px : line.x + step, i & 2 ? line.y + line.h - step - px : line.y + step, px, px }, (SDL_Color) { 255, 212, 128, 255 });
     }
 }
 
@@ -1429,9 +1465,11 @@ static void pad_draw(void)
             /* The frame goes round the whole thing, not round one of its cells. */
             bool whole=!inven_ui_drag_item_obj_get() && inside(thing,focus.x+focus.w/2,focus.y+focus.h/2);
             game_focus(whole?thing:focus,focus);
+            if(whole)inventory_pile_over(thing);
         } else if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
             pad_draw_focus(focus);
     }
+    if(asking_world)return; /* its buttons are explained on its own wood */
     int64_t actor=modal?0:combat_input_actor();
     bool combat=!modal && (combat_turn_based_is_active() || combat_critter_is_combat_mode_active(player_get_local_pc_obj()));
     SDL_FRect selection={0};

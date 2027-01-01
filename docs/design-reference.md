@@ -139,9 +139,10 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Steel plate and cards | What is known about an item. One tall card when there is nothing to compare. |
 | Counter | Figures that change, such as money and ammunition, with their signs on the wood beside them. |
 | Strip | The filters. The search beside them is a dark counter to write in. An even red marks the chosen filter and ends at the brass. |
-| Line | Between rows or columns, drawn by game_seam: a dark cut and the brass at its bottom, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light. |
+| Line | Between rows or columns, drawn by game_seam: a dark cut of one pixel and the brass at its bottom, one pixel at 1920x1080 or two between the rows of a list, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light, and its brass is even, because on black every spot would show. |
 | Button | Every command with a word. Red marks what is switched on. |
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
+| Sign of a container | A walnut chest with iron straps and a brass lock, a picture of its own (PIECE_CHEST), for any container that the game shows with its general sign. Safes, bodies and other containers with a sign of their own keep it. |
 | Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
 | Marks | Small castings on an item: a barred red disc for what cannot be used, an iron weight for a penalty, a gold coin with an exclamation mark for what the merchant cannot afford. Their shapes differ, not only their colors. All three are alike in size: 22 units, and 18 where the item is one cell wide or high, so that two stand side by side in one cell. |
 
@@ -163,7 +164,7 @@ Translated names are longer than the English ones. On a card a name with a word 
 
 ### Tips and messages
 
-Controller tips stand in the middle of the free wood, half way from the fields to the quick slots, and every sign of a button in them has the same height. A message appears to the left of the quick slots and does not move them. When enlarged letters or a long message do not leave room, the message takes the free wood and the tips stand above the window. They stand there as well while a lesson lies on that wood, and a menu of an item opens above them. In a row of companions above the window the names then give way to the portraits. In a trade the tips name Y as Buy or Sell, depending on whose item has the focus.
+Controller tips stand in the middle of the free wood, half way from the fields to the quick slots, and every sign of a button in them has the same height, which grows with the letters. On a button and inside a tip the sign of a button keeps its size when the words beside it give way; the sign before a tip may come down to 28 units. A message appears to the left of the quick slots and does not move them. When enlarged letters or a long message do not leave room, the message takes the free wood and the tips stand above the window. They stand there as well while a lesson lies on that wood, and a menu of an item opens above them. The cards then end above the lesson, which may ask for a button that stands there, and what stands over the player's field closes up, so that no less of its last row is in sight than in the former window. The lesson takes a wider box only over the worn figure and only where that saves a line. In a row of companions above the window the names then give way to the portraits. In a trade the tips name Y as Buy or Sell, depending on whose item has the focus.
 
 ### The world behind
 
@@ -177,7 +178,13 @@ Without game-board.png or game-pieces.png the window has its former look. tests/
 
 What pops up or only tells something lies on a slip: thin dark wood, one thread of brass 1.5 pixels wide at 1920 × 1080, a small shade. What holds buttons and gauges keeps the brass rail and the steel corners. hud_slip in modern_slip.inc draws it at any size: the corners keep their shape, the straight parts repeat. hud_slip_line draws the line between two rows of a menu. Without game-slip.png the former box is drawn.
 
-A hint is as high as its lines, whatever letters they have, with 14 units beside the text. Its letters and the length at which it takes a second line are those of the former hint. The tracked quest never lies on a hint, and no hint covers its words. The hint of the clock or of the rest key comes closer to its control, and with large letters it may cover the empty margin of the quest. That of a plate takes one more line, that of a spell moves to the left. hud_tip draws one of several lines in the same way: what a plate says about a member of the party, the name of a quick slot, and the whole text of a label that was cut.
+A hint is as high as its lines, whatever letters they have, with 14 units beside the text. The strip of a lesson has the same margins, and is never lower than its button needs. Its letters and the length at which it takes a second line are those of the former hint. The tracked quest never lies on a hint, and no hint covers its words. The hint of the clock or of the rest key comes closer to its control, and with large letters it may cover the empty margin of the quest. That of a plate takes one more line, that of a spell moves to the left. hud_tip draws one of several lines in the same way: what a plate says about a member of the party, the name of a quick slot, and the whole text of a label that was cut. A long message of the game, the card of a thing under the pointer that is too long for the window of the bottom panel, and the strip of a lesson lie on slips as well, each as large and at the same place as before. They keep the margins of their former boxes, because several lines need more air than one. The key that skips a lesson is a button of the game windows.
+
+Whoever lies under the pointer is shown in the window of the bottom panel with the frame of the fighter whose turn it is, at the same place, and with gauges in troughs of the same brass: red for health, blue for fatigue, green for poison. A trough is cut to its length. Where large letters leave a bar less than 13 units, the former bar is drawn, because the brass has no room.
+
+The orders of a companion are a menu on a slip. A row is 33.6 units high and reaches from line to line, so that no place between two of them is without an answer; under the pointer it turns red. An order that cannot be given stays in its place and is dim.
+
+A question over the world has the rail and the steel corners, because it holds buttons. draw_world_question draws it: 583 units wide, its title, its words, two buttons of 50 units, and with a controller the tips for both below them, over a veil of 150 of 255. The world and everything that moves on the panels stand still, and nothing below the veil answers. The harmless answer is the first one and has the glow of the focus, so Enter gives it; Escape, the back button of a controller and closing the game give it always. Only the arrows, Tab and the controller move the glow, and all of them move the same one: whoever takes over finds it where it is seen. Under the pointer an answer turns red, but that does not change what Enter does.
 
 ## Panels over the world
 
@@ -240,13 +247,13 @@ The finish of the bottom panel, the top panel and the plates follows what the he
 | 60 | Copper pipes along the boards, to the lamp and the gauge; nuts at the corners of the top panel | Roots, and light that runs along them; six small balls in the top panel |
 | 75 | Copper rivets around the window in the middle | Nothing new: what glows only goes on growing brighter up to 100 |
 
-Whatever belongs to the panels only changes its wood and metal with them: the plates of the party, the small keys, and in a fight the order, the keys on their rail, the points of action, the log and the board of the maintained spells. What tells a state keeps its colour: the red of what is chosen, the gold around those who may act and around the key that ends the turn, the points themselves. Hints and menus that pop up keep their brass. The lower roots and pipes stay clear of the frame that a fight brings for its two keys.
+Whatever belongs to the panels only changes its wood and metal with them: the plates of the party, the small keys, and in a fight the order, the keys on their rail, the points of action, the log, the board of the maintained spells, and the frame and troughs of whoever lies under the pointer. What tells a state keeps its colour: the red of what is chosen, the gold around those who may act and around the key that ends the turn, the points themselves. Hints and menus that pop up keep their brass. The lower roots and pipes stay clear of the frame that a fight brings for its two keys.
 
 Only the look changes. Keys, figures, letters, flasks and icons stay as they are. Light falls on the panel and softly on the round faces with their signs, never on a letter or an item. A lamp lights only what is there at the step the hero has reached. What stands still is laid on the sheet once, when the points change; only what moves is drawn in each frame. The signs are taken from the icons of the installed game. Without one of the pictures of a side its panels stay plain. tests/aptitude_look compares everything that can be pressed or read.
 
 ### Missing pictures
 
-Without world-panels.png, or without the pictures of the game windows, the former panels are drawn. Without game-slip.png alone the hints, the tracked quest, the maintained spells of a fight and the price of an order are the former ones, only that the hint of the clock is drawn over the quest. tests/world_panels compares both looks in twenty-four situations, at several sizes of screen and letters and in three languages. It fails when a control or a figure is missing or smaller, when a control answers in another place than before and is not on the short list of those that moved on purpose, when a hint lacks a word, when its words leave the slip, when it stands apart from its control or touches the words of the quest, when two panels overlap, when something is not drawn where it is clicked, when anything moves under the pointer, and when the painted hour is not that of the clock.
+Without world-panels.png, or without the pictures of the game windows, the former panels are drawn. Without game-slip.png alone the hints, the tracked quest, the maintained spells of a fight, the price of an order, the orders of a companion and the lessons are the former ones, only that the hint of the clock is drawn over the quest. tests/world_panels compares both looks in twenty-four situations, at several sizes of screen and letters and in three languages. It fails when a control or a figure is missing or smaller, when a control answers in another place than before and is not on the short list of those that moved on purpose, when a hint lacks a word, when its words leave the slip, when it stands apart from its control or touches the words of the quest, when two panels overlap, when something is not drawn where it is clicked, when anything moves under the pointer, and when the painted hour is not that of the clock.
 
 ## Control states
 
@@ -258,7 +265,7 @@ Each button is a walnut plaque in a brass rim with an ivory label. When the mous
 
 ### Hover and focus
 
-Under the mouse the wood reddens and the label turns vermilion. The controller’s focus lights the whole plaque and leaves a soft glow around it. Keep the beveled edge clear of any extra rectangular outline.
+Under the mouse the wood reddens and the label turns vermilion. The controller’s focus lights the whole plaque and leaves a soft glow around it. An item, a row or a cell in a window of the game gets a bright line with round corners and a glow on both sides of it (game_focus). The number of a pile is drawn once more over that line. Keep the beveled edge clear of any extra rectangular outline.
 
 ### Press and release
 
@@ -350,9 +357,9 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-divider.png | 222 × 32 | The ornament under a title. |
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
-| game-pieces.png | 2048 × 2112 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
-| world-panels.png | 2048 × 1920 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
-| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 1652, 2048 × 1588 | The panels in the wood and metal of a side, and the fittings of its steps. |
+| game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
+| world-panels.png | 2048 × 1932 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
+| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 1672, 2048 × 1604 | The panels in the wood and metal of a side, and the fittings of its steps. |
 | aptitude-technology-live.png, aptitude-magick-live.png | 2048 × 1012, 2048 × 1368 | What moves on them, and the light of each step. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.

@@ -33,7 +33,7 @@ static bool key_is(int binding,int key,int mod){
     assert(binding==KB_MODE);
     return key==SDL_SCANCODE_SPACE && !mod;
 }
-static bool enabled=true,active=true,menu,valid=true,keys[SDL_SCANCODE_COUNT];
+static bool enabled=true,active=true,menu,asking_world,valid=true,keys[SDL_SCANCODE_COUNT];
 static bool tactical_has_preview,click_captured;
 static int64_t tactical_actor=1,turn=1,x,y;
 static int pending_action,pressed_action,sounds,volume=90,stops,redraws;
@@ -80,7 +80,10 @@ int main(void){
     event.key.scancode=SDL_SCANCODE_SPACE;
     assert(!tactical_camera_event(&event));
     event.type=SDL_EVENT_KEY_UP;assert(!tactical_camera_event(&event));
-    event.type=SDL_EVENT_MOUSE_BUTTON_DOWN;event.button.button=3;assert(tactical_camera_event(&event));
+    event.type=SDL_EVENT_MOUSE_BUTTON_DOWN;event.button.button=3;
+    /* A question over the world must get its answer. */
+    asking_world=true;assert(!tactical_camera_event(&event));asking_world=false;
+    assert(tactical_camera_event(&event));
     now+=499;assert(modern_combat_input_blocked());
     now++;assert(!modern_combat_input_blocked());
     event.type=SDL_EVENT_MOUSE_BUTTON_UP;assert(tactical_camera_event(&event));

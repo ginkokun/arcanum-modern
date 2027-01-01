@@ -199,6 +199,7 @@ static int menu_previous_type = -1;
 static int menu_hovered_action = -1;
 static bool confirming_menu;
 static int confirmation_choice;
+static bool asking_world; /* a question stands over the world, which waits for its answer */
 static char confirmation_text[512];
 static int pressed_action = -1, pressed_button, pending_action = -1;
 static bool pointer_outside;
@@ -1880,6 +1881,8 @@ static int menu_paragraph(const char* text,SDL_FRect rect,int offset,SDL_Color c
 static int menu_paragraph_aligned(const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
 static int text_paragraph(int font,float line_height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
 static bool draw_portrait(int number,SDL_FRect rect);
+static bool portrait_picture(int number,SDL_FRect rect);
+static void world_length(int piece,SDL_FRect rect,SDL_Color tint);
 static bool hud_region(float x,float y);
 static SDL_FRect bottom_bar_rect(float x,float y,float w,float h);
 static SDL_FRect bottom_bar_message_rect(void);
@@ -1907,7 +1910,7 @@ static void draw_hud_message(void)
     content.h=rows*text_line_height();
     content.y=bottom_bar_rect(0,0,0,0).y-28-content.h;
     SDL_FRect box={content.x-16,content.y-12,width,content.h+24};
-    hud_panel(box);
+    hud_slip(box);
     menu_paragraph(message_text,content,0,GOLD);
 }
 
@@ -2375,7 +2378,8 @@ static HdPortrait* hd_portrait(int number)
     return oldest;
 }
 
-static bool draw_portrait(int number,SDL_FRect rect)
+/* The picture alone, as large as it fits. */
+static bool portrait_picture(int number,SDL_FRect rect)
 {
     hd_portraits_refresh();
     HdPortrait* hd = modern_media_enabled() ? hd_portrait(number) : NULL;
@@ -2393,13 +2397,18 @@ static bool draw_portrait(int number,SDL_FRect rect)
             tig_video_buffer_destroy(buffer);
         }
     }
+    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
+    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
+    return (hd && hd->texture) || portrait_texture;
+}
+
+static bool draw_portrait(int number,SDL_FRect rect)
+{
     if (drawing_game_window) game_piece(PIECE_FACE, rect);
     else {fill(rect,(SDL_Color){17,12,9,255});outline(rect,GOLD);}
     float inset = drawing_game_window ? 3 : 5;
     rect.x+=inset;rect.y+=inset;rect.w-=2*inset;rect.h-=2*inset;
-    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
-    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
-    return (hd && hd->texture) || portrait_texture;
+    return portrait_picture(number,rect);
 }
 
 /* Wrap at Unicode character boundaries, preserving text and explicit newlines.
@@ -2712,12 +2721,12 @@ static void sheet_item(int64_t obj,int category,int index,const char** name,cons
 #include "modern_sheet.inc"
 
 static void draw_choice(const char* question,const char* left,const char* right);
+static bool world_question(const char* title,const char* text,const char* keep,const char* act);
 
-bool modern_ui_confirm(const char* message)
+/* The game stands still until one of two answers is given: 450 agrees, 451 does not. */
+static bool confirmation_wait(void)
 {
-    modern_graphics_cancel();
-    from_game(message,confirmation_text,sizeof(confirmation_text));
-    confirmation_choice=-1;confirming_menu=true;
+    confirmation_choice=-1;
     pending_action=-1;button_count=0;pressed_action=-1;click_captured=false;
     while (confirmation_choice<0) {
         tig_ping();
@@ -2728,14 +2737,28 @@ bool modern_ui_confirm(const char* message)
         }
         TigMessage msg;
         while (tig_message_dequeue(&msg)==TIG_OK) {
-            if (msg.type==TIG_MESSAGE_QUIT) confirmation_choice=0;
+            if (msg.type==TIG_MESSAGE_QUIT) {
+                confirmation_choice=0;
+                /* The world asks about leaving as soon as this question is gone. */
+                if (asking_world) {tig_message_enqueue(&msg);break;}
+            }
             if (msg.type==TIG_MESSAGE_REDRAW) gamelib_redraw();
         }
         tig_window_display();
         SDL_Delay(1);
     }
-    confirming_menu=false;button_count=0;
+    pending_action=-1;button_count=0;
     return confirmation_choice==1;
+}
+
+bool modern_ui_confirm(const char* message)
+{
+    modern_graphics_cancel();
+    from_game(message,confirmation_text,sizeof(confirmation_text));
+    confirming_menu=true;
+    bool agreed=confirmation_wait();
+    confirming_menu=false;
+    return agreed;
 }
 
 #include "modern_startup.inc"
@@ -3694,6 +3717,7 @@ void modern_ui_menu_tick(void)
 #include "modern_item_menu.inc"
 #include "modern_gamepad_ui.inc"
 #include "modern_confirmation.inc"
+#include "modern_question.inc"
 #include "modern_save_directory_ui.inc"
 
 /* Stable-size maintenance controls for the character currently controlled. */
@@ -4018,8 +4042,8 @@ static void render_overlay(SDL_Renderer* target)
     }
     else {
         float pointer_x=mouse_x,pointer_y=mouse_y;
-        /* Nothing behind an open window answers to the pointer. */
-        if(game_window_over_world())mouse_x=mouse_y=-1000;
+        /* Nothing behind an open window or a question answers to the pointer. */
+        if(game_window_over_world() || asking_world)mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
         draw_world_bubbles();
         world_hover_rect=(SDL_FRect){0};
@@ -4035,7 +4059,8 @@ static void render_overlay(SDL_Renderer* target)
         draw_play_panels();
         draw_binding_bar();
         mouse_x=pointer_x;mouse_y=pointer_y;
-        tutorial_draw_lesson();
+        if(asking_world)draw_world_question();
+        else tutorial_draw_lesson();
         drawing_play_panel=false;
     }
     if(!menu && item_menu_valid()){button_overflow_hint[0]=0;draw_item_menu();}
@@ -4063,7 +4088,7 @@ static void render_cursor(SDL_Renderer* target)
     SDL_RendererLogicalPresentation old_mode;
     SDL_GetRenderLogicalPresentation(renderer, &old_w, &old_h, &old_mode);
     SDL_SetRenderLogicalPresentation(renderer, (int)canvas_w, (int)canvas_h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    if (native_menu() || journal || native_panel() || (hud && hud_region(x, y)))
+    if (native_menu() || asking_world || journal || native_panel() || (hud && hud_region(x, y)))
         draw_art(0, (SDL_FRect){x, y, 28, 35}, true);
     else tig_mouse_display_native(renderer, x, y, 1.0f);
     SDL_SetRenderLogicalPresentation(renderer, old_w, old_h, old_mode);
@@ -4311,6 +4336,7 @@ static bool handle_binding_event(SDL_Event* event)
 
 static bool handle_ui_event(SDL_Event* event)
 {
+    if(asking_world)return question_event(event);
     if(save_directory_open && save_directory_event(event))return true;
     if(album.pages) return credit_event(event);
     if(portrait_editor.active){
