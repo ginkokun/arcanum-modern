@@ -40,7 +40,11 @@ static ModernMap memo_map_state;
 static int memo_hover,buttons,last_button;
 static float mouse_x,mouse_y;
 static bool inside(SDL_FRect r,float x,float y){return x>=r.x&&y>=r.y&&x<r.x+r.w&&y<r.y+r.h;}
-static void button(SDL_FRect r,int action,const char* text,int icon,bool active,bool allowed){(void)r;(void)text;(void)icon;(void)active;assert(allowed);buttons++;last_button=action;}
+/* The look of the hero's side. The notes are drawn without it, and it is on again after them. */
+typedef struct{int value;}LookSuit;
+static LookSuit look_suit,*look_worn=&look_suit;
+static void look_wear(LookSuit* suit){look_worn=suit;}
+static void button(SDL_FRect r,int action,const char* text,int icon,bool active,bool allowed){(void)r;(void)text;(void)icon;(void)active;assert(allowed&&!look_worn);buttons++;last_button=action;}
 static void memo_focus(int i){memo_edit=i;}
 static void memo_close(void){memo_edit=-1;}
 static bool memo_coordinate_position(int* x,int* y){*x=10;*y=20;return true;}
@@ -57,7 +61,7 @@ int main(void){
  assert(memo_action(752)&&!map_exits_visible&&memos_visible);
  assert(memo_action(2191));draw_map_memos(&a,rect,1);assert(!buttons&&memo_hover==-1&&map_memo_count==4);
  assert(memo_action(752)&&map_exits_visible&&!memos_visible);
- assert(memo_action(2191));draw_map_memos(&a,rect,1);assert(buttons==1&&last_button==2201&&memo_hover==1);
+ assert(memo_action(2191));draw_map_memos(&a,rect,1);assert(buttons==1&&last_button==2201&&memo_hover==1&&look_worn==&look_suit);
  buttons=0;draw_map_memos(&b,rect,1);assert(buttons==1&&last_button==2202&&memo_hover==2);
  buttons=0;draw_map_memos(&c,rect,1);assert(!buttons&&memo_hover==-1);
  assert(memo_action(2201)&&memo_edit==-1); /* stale foreign click */
