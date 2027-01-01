@@ -343,10 +343,11 @@ impl App {
 
     fn run(self: &Arc<Self>) {
         self.update();
+        // Also before a restart: another pass would find nothing new, and the restart would be lost.
+        self.set(|v| v.start_again = false);
         if self.phase() == Phase::RestartPending {
             return;
         }
-        self.set(|v| v.start_again = false);
         if !self.phase().fatal() && !self.stopped() {
             self.look_for_hd(false);
             let patch = self.prepare_uap();
