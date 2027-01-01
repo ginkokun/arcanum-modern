@@ -785,7 +785,7 @@ static void pad_ui_tick(void)
         |(gamepad.left_trigger?2:0)|(gamepad.right_trigger?4:0);
     if(navigation_now!=navigation){modern_pad_log("navigation",screen,navigation_now);navigation=navigation_now;}
     int mode=intgame_mode_get();
-    if(mode!=pad_target_mode) {
+    if(!asking_world && mode!=pad_target_mode) {
         pad_target_mode=mode;
         if(pad_aiming()) {
             pad_cursor_mode=true;pad_target=0;mouse_x=canvas_w/2;mouse_y=canvas_h/2;
