@@ -449,6 +449,8 @@ def test_the_window_follows_the_desktop_scale(ui):
     sizes, rows = moved(f'1,{large}', f'2,{large}', f'1,{large}', before=('size=1350x930',))
     assert [size[:4] for size in sizes] == [(1350, 930, 1350, 930), (2700, 1860, 1350, 930), (1350, 930, 1350, 930)], sizes
     assert len(set(rows)) == 1, rows
+    # Enlarged by hand on a 200% display it shows more, and not larger letters.
+    assert ui.run(state, f'desktop=2,{large}', 'size=2700x1860', 'text')[-1] == rows[0]
     # Where there is no room it shrinks as a whole, and back on the large display it has the size from before.
     sizes, rows = moved(f'1,{large}', f'2,{full_hd}', f'1,{large}', before=('size=1350x930',))
     assert sizes[1] == (1350, 930, 900, 620, 1350, 930) and sizes[0] == sizes[2] and rows[0] == rows[2], sizes

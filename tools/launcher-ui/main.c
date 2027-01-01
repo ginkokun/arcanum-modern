@@ -1667,8 +1667,6 @@ static bool window_event(const SDL_Event* event, const char* path)
 static bool stage_ready;
 static Uint64 stage_due; // When the table and the board are painted for a new size.
 
-// Window points keep the text at a stable size across Retina and standard
-// displays. Only scale down when the original layout cannot fit.
 enum { COMFORTABLE = 26, SMALL = 20, SMALLEST = 14 }; // Times 45 by 31.
 
 /* SDL sizes a window in points on macOS and Wayland, and in pixels on Windows and X11, where the
@@ -1683,6 +1681,8 @@ static float window_scale(SDL_Window* window)
     return SDL_max(scale, 1);
 }
 
+// Launcher units keep the text at a stable size across Retina, scaled and
+// standard displays. Only scale down when the original layout cannot fit.
 static bool update_layout(SDL_Window* window)
 {
     int w, h;
