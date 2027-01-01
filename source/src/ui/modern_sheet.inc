@@ -136,7 +136,7 @@ static void sheet_select_detail(int category,int index)
  * A preview must never change the discipline or the controller selection. */
 static void sheet_hover_detail(SDL_FRect row,int category,int index,int degree)
 {
-    if(pad_focus_shown() || !inside(row,mouse_x,mouse_y))return;
+    if(gamepad.active || !inside(row,mouse_x,mouse_y))return;
     if(sheet_preview.category==category && sheet_preview.index==index && sheet_preview.degree==degree)return;
     if(category!=1 || sheet_warning.index!=index)sheet_warning.obj=0;
     sheet_preview=(SheetDetail){category,index,degree};
