@@ -240,6 +240,14 @@ static void changes_check(void)
     aptitude_update();
     icons_missing = false;
     assert(icons_asked == SIGN_COUNT && aptitude_laid && aptitude_live);
+    /* In the panel the frame of a face is a piece with the metal of the panel. On a hint it is another one, in brass. */
+    for (int i = 0; i < 2; i++) {
+        laid_count = 0;
+        aptitude_hint = i;
+        aptitude_frame((SDL_FRect) { 500, 500, 45, 54.4f });
+        assert(laid_count == !i);
+    }
+    aptitude_hint = laid_count = 0;
     /* If the clean sheet cannot be read again, the panels stay as they are until it can. */
     char* without = strdup(getenv("PROBE_WITHOUT"));
     setenv("PROBE_WITHOUT", "modern-ui/world-panels.png", 1);

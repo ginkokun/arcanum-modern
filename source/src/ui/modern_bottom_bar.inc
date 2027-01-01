@@ -196,7 +196,7 @@ static SDL_FRect bottom_hover_overflow(SDL_FRect content,const ModernDetails* de
 static void bottom_hover_portrait(int number,SDL_FRect content)
 {
     if(!world_sheet){draw_portrait(number,(SDL_FRect){content.x,content.y+2,48,fminf(57,content.h-2)});return;}
-    world_piece(PANEL_EYE,(SDL_FRect){content.x+.1f,content.y+2.2f,45,54.4f});
+    aptitude_frame((SDL_FRect){content.x+.1f,content.y+2.2f,45,54.4f});
     portrait_picture(number,(SDL_FRect){content.x+2.3f,content.y+4.4f,40.6f,50});
 }
 
@@ -229,6 +229,7 @@ static bool draw_bottom_hover(SDL_FRect content)
         content=(SDL_FRect){overflow.x+12,overflow.y+10,overflow.w-24,overflow.h-20};
     }
     bool picture=detail->portrait>=0 || detail->icon>=0;
+    aptitude_hint=overflow.h>0;
     if(detail->portrait>=0)bottom_hover_portrait(detail->portrait,content);
     else if(detail->icon>=0)draw_art(detail->icon,(SDL_FRect){content.x,content.y+2,48,48},true);
     if(picture){content.x+=58;content.w-=58;}

@@ -34,6 +34,7 @@ static SDL_Texture* aptitude_signs; /* white shapes in a row, or NULL */
 static SDL_Texture* aptitude_live; /* NULL: the panels are as they are */
 static bool aptitude_laid; /* world_sheet carries a finish */
 static int aptitude; /* what the panels show: 0, or from -100, all technology, to 100, all magick */
+static bool aptitude_hint; /* what is drawn lies on a hint over the panel */
 static SDL_FRect aptitude_board; /* the panel that is drawn, without its shade, as it lies on the screen */
 
 /* Only the points the hero has spent count. stat_level_get would add the hour, the ground and every spell,
@@ -137,18 +138,43 @@ static void aptitude_release(void)
     aptitude = 0;
 }
 
+/* Below the panels their sheet keeps the frame of a face in plain brass, for the hints. */
+static SDL_FRect aptitude_brass(void)
+{
+    const GamePiece* p = &world_pieces[PANEL_EYE];
+    return (SDL_FRect) { 1, WORLD_PIECES_HEIGHT + 1, p->w + 2 * p->edge, p->h + 2 * p->edge };
+}
+
+/* The frame of whoever lies under the pointer. In the panel it has the metal of the panel, on a hint it is brass. */
+static void aptitude_frame(SDL_FRect r)
+{
+    const GamePiece* p = &world_pieces[PANEL_EYE];
+    if (!aptitude_laid || !aptitude_hint) {
+        world_piece(PANEL_EYE, r);
+        return;
+    }
+    float x = p->edge * r.w / p->w, y = p->edge * r.h / p->h;
+    SDL_FRect src = aptitude_brass(), dst = menu_pixels(r.x - x, r.y - y, r.x + r.w + x, r.y + r.h + y);
+    SDL_RenderTexture(renderer, world_sheet, &src, &dst);
+}
+
 /* Lays the finish on a copy of the clean sheet. The outline of a panel never changes: its wood and metal
  * only take another colour, whatever their edge lets through. A renderer that cannot do that keeps the plain panels. */
 static bool aptitude_lay(SDL_Texture* still)
 {
-    SDL_Texture* sheet = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, WORLD_PIECES_WIDTH, WORLD_PIECES_HEIGHT);
+    const GamePiece* eye = &world_pieces[PANEL_EYE];
+    SDL_FRect board = { 0, 0, WORLD_PIECES_WIDTH, WORLD_PIECES_HEIGHT }, brass = aptitude_brass();
+    /* with the clear line around it, or its edge would take in whatever is there */
+    brass = (SDL_FRect) { brass.x - 1, brass.y - 1, brass.w + 2, brass.h + 2 };
+    SDL_FRect clean = { eye->x - eye->edge - 1, eye->y - eye->edge - 1, brass.w, brass.h };
+    SDL_Texture* sheet = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, WORLD_PIECES_WIDTH, (int)(brass.y + brass.h));
     SDL_Texture* target = SDL_GetRenderTarget(renderer);
     if (!sheet || !SDL_SetRenderTarget(renderer, sheet)) {
         SDL_DestroyTexture(sheet);
         return false;
     }
     SDL_SetTextureBlendMode(world_sheet, SDL_BLENDMODE_NONE);
-    bool whole = SDL_RenderTexture(renderer, world_sheet, NULL, NULL);
+    bool whole = SDL_RenderTexture(renderer, world_sheet, &board, &board) && SDL_RenderTexture(renderer, world_sheet, &clean, &brass);
     SDL_SetTextureBlendMode(world_sheet, SDL_BLENDMODE_BLEND);
     SDL_BlendMode tone = SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_BLENDOPERATION_ADD,
         SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
