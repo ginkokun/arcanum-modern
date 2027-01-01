@@ -952,6 +952,8 @@ static void talk_check(void)
         /* One answer is lit: the first one with a controller, else that under the pointer. */
         assert(lights == 1 && rect_within(before[chosen].rect, light, -.01f));
         assert(laid_times(PANEL_TALK_ANSWERS) == 1 && laid_times(PANEL_TALK_WORDS) == 1 && laid_times(PANEL_TALK_GLASS) == 2 && laid_times(PANEL_TALK_STRAP) == 2 && laid_times(PANEL_EYE) == 1);
+        int plates = (view.h >= 110) + (dialogue_reply_max > 0); /* dim ones are there too */
+        assert(laid_times(PANEL_TALK_UP) == plates && laid_times(PANEL_TALK_DOWN) == plates);
         SDL_FRect answers = { 0 }, said = { 0 }, glass[2], face = { 0 };
         for (int k = 0, n = 0; k < laid_count; k++) {
             SDL_FRect r = laid[k].rect;
@@ -980,8 +982,16 @@ static void talk_check(void)
             SDL_FRect r = buttons[k].rect;
             bool arrow = buttons[k].action >= 820;
             assert(rect_within(r, buttons[k].action < 822 ? answers : said, 4));
-            if (arrow) assert(!rect_meets(r, glass[buttons[k].action >= 822]));
-            else assert(rect_within(r, glass[0], .9f));
+            if (arrow) {
+                /* The light of a controller goes round the plate that is seen. */
+                SDL_FRect plate = talk_plate(r, buttons[k].action);
+                int seen = 0;
+                for (int l = 0; l < laid_count; l++) {
+                    SDL_FRect p = laid[l].rect;
+                    seen += laid[l].piece == (buttons[k].action % 2 ? PANEL_TALK_DOWN : PANEL_TALK_UP) && p.x == plate.x && p.y == plate.y && p.w == plate.w && p.h == plate.h;
+                }
+                assert(seen == 1 && !rect_meets(r, glass[buttons[k].action >= 822]));
+            } else assert(rect_within(r, glass[0], .9f));
         }
         dialogue_scroll = dialogue_reply_scroll = 0;
     }

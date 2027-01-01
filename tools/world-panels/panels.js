@@ -239,7 +239,7 @@ function talkStrap(T) {
 const talkArrow = up => [...un(30, 38), {}, T => {
   T.window(...p(...un(4, 4, 22, 30)), { t: 4 * U, r: 2, h: 2.2, deep: 2.4, fill: walnut({ gain: .55, x: 900, y: up ? 500 : 620 }), m: brass({ x: 30, y: 12 }) });
   T.part({ box: pad(...p(...un(0, 0, 30, 38))), draw: g => { trace(g, [[15, up ? 11.4 : 26.6], [5.2, up ? 26.4 : 11.6], [24.8, up ? 26.4 : 11.6]].map(q => p(...un(...q))), true); g.fill(); }, z: 'on', prof: P.bevel(1.8, 1.4), m: metal([.92, .64, .29], { rough: .5, age: .25, green: .15, x: 54 }) });
-}, { on: 0, edge: 3 }];
+}, { on: 0, edge: 3, seed: up ? 117 : 41 }];
 
 /* name: width and height of the drawing, what keeps its shape, how it is made. `on` is the height of the ground it lies on */
 const PANELS = {

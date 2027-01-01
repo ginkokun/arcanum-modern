@@ -33,17 +33,22 @@ static void talk_words(SDL_FRect board, SDL_FRect view, int portrait, bool arrow
     portrait_laid(portrait, (SDL_FRect) { view.x + 3.1f, view.y - 60.4f, 37.9f, 46.7f }, true);
 }
 
-/* The plate of an arrow stands clear of the steel corners. What answers is the former place and
- * the plate. With nothing to show it is dim and does not answer. */
+/* The plate of an arrow in the place that answers: on the wood, clear of the steel corners. */
+static SDL_FRect talk_plate(SDL_FRect zone, int action)
+{
+    bool up = action == 820 || action == 822;
+    if (action < 822) return (SDL_FRect) { zone.x, zone.y + (up ? 10 : 0), 30, 38 };
+    return (SDL_FRect) { zone.x + 1, zone.y + (up ? 2 : 0), 28, 35.5f };
+}
+
+/* The former place of an arrow answers, and so does its plate. With nothing to show it is dim
+ * and does not answer. */
 static void talk_arrow(SDL_FRect r, int action, bool active)
 {
     bool up = action == 820 || action == 822, answers = action < 822;
-    SDL_FRect face = answers ? (SDL_FRect) { r.x - 4, up ? r.y + 10 : r.y + r.h - 48, 30, 38 }
-                             : (SDL_FRect) { r.x + 1, up ? r.y + 2 : r.y + r.h - 39.5f, 28, 35.5f };
-    SDL_FRect zone = { fminf(r.x, face.x), fminf(r.y, face.y), 0, 0 };
-    zone.w = fmaxf(r.x + r.w, face.x + face.w) - zone.x;
-    zone.h = fmaxf(r.y + r.h, face.y + face.h) - zone.y;
+    float high = answers ? 48 : up ? 37.5f : 39.5f;
+    SDL_FRect zone = { answers ? r.x - 4 : r.x, up ? r.y : r.y + r.h - high, answers ? 36 : 30, high };
     int count = button_count;
-    world_button(up ? PANEL_TALK_UP : PANEL_TALK_DOWN, face, zone, action, active, 255);
+    world_button(up ? PANEL_TALK_UP : PANEL_TALK_DOWN, talk_plate(zone, action), zone, action, active, 255);
     if (!active) button_count = count;
 }

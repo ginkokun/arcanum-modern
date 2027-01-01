@@ -1467,8 +1467,9 @@ static void pad_draw(void)
             bool whole=!inven_ui_drag_item_obj_get() && inside(thing,focus.x+focus.w/2,focus.y+focus.h/2);
             game_focus(whole?thing:focus,focus);
             if(whole)inventory_pile_over(thing);
-        } else if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
-            pad_draw_focus(focus);
+        } else if(pad_draw_context!=4)pad_draw_focus(focus);
+        else if(pad_focus_nodes[pad_focus_index].action>=820)
+            pad_draw_focus(talk_look()?talk_plate(focus,pad_focus_nodes[pad_focus_index].action):focus);
     }
     if(asking_world)return; /* its buttons are explained on its own wood */
     int64_t actor=modal?0:combat_input_actor();
