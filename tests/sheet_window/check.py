@@ -109,9 +109,12 @@ def described(window):
 
 
 def rows_read(window):
-    """How many rows of the description stand clear of the note of a lesson."""
+    """How many rows of the description stand clear of the note of a lesson, and of a message that lies in the field."""
     lows = []
+    plate = slip(window)
     for rect, _ in described(window):
+        if plate and menu.overlap(rect, plate) > 0:
+            continue
         low = rect[1] + rect[3]
         if share(rect, place(window, 'lesson')) < .05 and not any(abs(low - other) < 10 for other in lows):
             lows.append(low)
