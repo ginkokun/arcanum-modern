@@ -1396,6 +1396,18 @@ static void game_tips_draw(const ModernInventory* inv)
     pad_game_tips(inv, game_tips, true);
 }
 
+/* One pixel wide, step pixels inside r; cut pixels are missing at each corner. */
+static void game_ring(SDL_FRect r, int step, int cut, SDL_Color color)
+{
+    float px = 1 / density, off = step * px, c = cut * px;
+    r = (SDL_FRect) { r.x + off, r.y + off, r.w - 2 * off, r.h - 2 * off };
+    fill((SDL_FRect) { r.x + c, r.y, r.w - 2 * c, px }, color);
+    fill((SDL_FRect) { r.x + c, r.y + r.h - px, r.w - 2 * c, px }, color);
+    c = fmaxf(c, px);
+    fill((SDL_FRect) { r.x, r.y + c, px, r.h - 2 * c }, color);
+    fill((SDL_FRect) { r.x + r.w - px, r.y + c, px, r.h - 2 * c }, color);
+}
+
 /* The focus in a painted window: a bright line around the thing, and its light. */
 static void game_focus(SDL_FRect r, SDL_FRect cell)
 {
@@ -1417,10 +1429,16 @@ static void game_focus(SDL_FRect r, SDL_FRect cell)
     if (control) return;
     /* A large thing takes several steps to cross: the cell in focus is lighter. */
     if (cell.w < r.w - 2 || cell.h < r.h - 2) fill(cell, (SDL_Color) { 255, 214, 140, 52 });
+    /* The line has round corners and throws some light inwards too. */
     SDL_FRect line = menu_pixels(r.x - 1, r.y - 1, r.x + r.w + 1, r.y + r.h + 1);
-    for (int i = 0; i < 2 || i < roundf(2 * density); i++) {
-        float step = i / density;
-        outline((SDL_FRect) { line.x + step, line.y + step, line.w - 2 * step, line.h - 2 * step }, (SDL_Color) { 255, 212, 128, 255 });
+    int thick = SDL_max(2, (int)roundf(2.5f * density)), glow = (int)fminf(9 * density, fminf(line.w, line.h) * density * .2f);
+    for (int i = 0; i < thick + glow; i++) {
+        float fade = 1 - (float)(i - thick + 1) / (glow + 1), radius = thick + 1, up = fmaxf(0, radius - i - .5f);
+        game_ring(line, i, SDL_max(0, (int)roundf(radius - sqrtf(radius * radius - up * up)) - i), (SDL_Color) { 255, 212, 128, (Uint8)(i < thick ? 255 : 92 * fade * fade) });
+    }
+    for (int i = 0; i < 4; i++) { /* the inner corners */
+        float step = thick / density, px = 1 / density;
+        fill((SDL_FRect) { i & 1 ? line.x + line.w - step - px : line.x + step, i & 2 ? line.y + line.h - step - px : line.y + step, px, px }, (SDL_Color) { 255, 212, 128, 255 });
     }
 }
 

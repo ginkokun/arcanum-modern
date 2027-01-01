@@ -230,6 +230,7 @@ static void game_corner_light(SDL_FRect stat, int row)
     SDL_SetTextureBlendMode(game_sheet, SDL_BLENDMODE_ADD);
     SDL_SetTextureAlphaMod(game_sheet, 150);
     for (float y = stat.y; y < bottom - .5f; y += 3) {
+        if (tutorial_note.h > 0 && y + 3 > tutorial_note.y) break; /* a lesson covers the rest */
         float up = bottom - y - 1.5f, reach = fminf(stat.w, sqrtf(171 * 171 * k * k - up * up)); /* it bulges a little */
         SDL_FRect dst = menu_pixels(row ? stat.x + stat.w - reach : stat.x, y, row ? stat.x + stat.w : stat.x + reach, fminf(bottom, y + 3));
         SDL_FRect src = { p->x + (dst.x - left) * wide, p->y + (dst.y - top) * high, dst.w * wide, dst.h * high };
@@ -280,7 +281,9 @@ static void game_portrait(int64_t viewer, int64_t obj, SDL_FRect face)
         return;
     }
     game_piece(PIECE_FACE, face);
-    draw_art(number, (SDL_FRect) { face.x + 3, face.y + 3, face.w - 6, face.h - 6 }, true);
+    SDL_FRect sign = { face.x + 3, face.y + 3, face.w - 6, face.h - 6 };
+    if (number == 435) game_piece(PIECE_CHEST, sign); /* containericon.art: any container without a sign of its own */
+    else draw_art(number, sign, true);
 }
 
 static void game_partner(const ModernInventory* inv, SDL_FRect r, bool loaded)
@@ -809,7 +812,7 @@ static GameCard game_card_places(SDL_FRect r, const ModernDetails* details, int6
     if (!item_fit(item, pc).mark && button_text_bounds(2, name).w > r.w - 113) lines--;
     float need = fmaxf(99.5f, 17 + lines * line);
     c.art = (SDL_FRect) { r.x + pad - 2, r.y + 7, 80, 94 };
-    float beside = r.w > 333 ? 12 : 11;
+    float beside = (r.w > 333 ? 12 : 11) + (text_scale > 100 ? 0 : 1.2f); /* large letters need the room */
     SDL_FRect art = c.art, title = { art.x + art.w + beside, art.y, r.x + r.w - pad - art.x - art.w - beside, art.h };
     float top = art.y + art.h, high = size * (button_text_bounds(2, name).w > title.w ? 1.95f : 1.1f), full = r.w - 2 * pad;
     float pitch = line, end = r.y + r.h;

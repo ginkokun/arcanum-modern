@@ -436,7 +436,8 @@ static void tutorial_draw_lesson(void)
         for(int k=0;k<3;k++){outline(r,glow);r.x--;r.y--;r.w+=2;r.h+=2;}
         break;
     }
-    float width=fminf(tutorial_gamepad && journal?1240:1050,canvas_w-32);
+    /* Large letters over the inventory: a wide note is lower and leaves the totals in sight. */
+    float width=fminf(panel==2 && game_sheet && text_scale>100?1400:tutorial_gamepad && journal?1240:1050,canvas_w-32);
     char hint[768];int binding=target>=0?key_for_action(target):-1;
     if(tutorial_gamepad)pad_format_prompt(hint,sizeof(hint),line);
     else if(binding>=0)snprintf(hint,sizeof(hint),"%s  [%s]",line,key_name(binding));

@@ -139,9 +139,10 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Steel plate and cards | What is known about an item. One tall card when there is nothing to compare. |
 | Counter | Figures that change, such as money and ammunition, with their signs on the wood beside them. |
 | Strip | The filters. The search beside them is a dark counter to write in. An even red marks the chosen filter and ends at the brass. |
-| Line | Between rows or columns, drawn by game_seam: a dark cut and the brass at its bottom, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light. |
+| Line | Between rows or columns, drawn by game_seam: a dark cut of one pixel and the brass at its bottom, two pixels at 1920x1080, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light, and its brass is even, because on black every spot would show. |
 | Button | Every command with a word. Red marks what is switched on. |
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
+| Sign of a container | A walnut chest with iron straps and a brass lock, a picture of its own (PIECE_CHEST), for any container that the game shows with its general sign. Safes, bodies and other containers with a sign of their own keep it. |
 | Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
 | Marks | Small castings on an item: a barred red disc for what cannot be used, an iron weight for a penalty, a gold coin with an exclamation mark for what the merchant cannot afford. Their shapes differ, not only their colors. All three are alike in size: 22 units, and 18 where the item is one cell wide or high, so that two stand side by side in one cell. |
 
@@ -189,7 +190,7 @@ Each button is a walnut plaque in a brass rim with an ivory label. When the mous
 
 ### Hover and focus
 
-Under the mouse the wood reddens and the label turns vermilion. The controller’s focus lights the whole plaque and leaves a soft glow around it. Keep the beveled edge clear of any extra rectangular outline.
+Under the mouse the wood reddens and the label turns vermilion. The controller’s focus lights the whole plaque and leaves a soft glow around it. An item, a row or a cell in a window of the game gets a bright line with round corners and a glow on both sides of it (game_focus). Keep the beveled edge clear of any extra rectangular outline.
 
 ### Press and release
 
@@ -281,7 +282,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-divider.png | 222 × 32 | The ornament under a title. |
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
-| game-pieces.png | 2048 × 2112 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
+| game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
