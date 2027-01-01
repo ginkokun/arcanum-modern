@@ -33,7 +33,7 @@ typedef struct Thing {
 enum { SMALL_SIZE = 1, HEAVY_WEAPON };
 
 typedef enum { MERCHANT = 1, DRESSED = 2, PAD = 4, HOVER = 8, DRAG = 16, MENU = 32, QUANTITY = 64, MESSAGE = 128,
-    ALONE = 256, SHOP = 512, POOR = 1024 } Traits;
+    ALONE = 256, SHOP = 512, POOR = 1024, LESSON = 2048, LONG = 4096, SLOT = 8192 } Traits;
 
 /* What is open. thing: what the pointer or the controller stands on. */
 static const struct {
@@ -49,10 +49,15 @@ static const struct {
     { "inventory-drag", INVEN_UI_MODE_INVENTORY, DRAG, 2, 0 },
     { "inventory-menu", INVEN_UI_MODE_INVENTORY, MENU, 9, 0 },
     { "inventory-menu-pad", INVEN_UI_MODE_INVENTORY, MENU | PAD, 2, 0 },
+    { "inventory-menu-worn-pad", INVEN_UI_MODE_INVENTORY, MENU | PAD, 6, 10 },
+    { "inventory-message-pad", INVEN_UI_MODE_INVENTORY, LONG | PAD, 5, 0 },
+    { "inventory-lesson-pad", INVEN_UI_MODE_INVENTORY, LESSON | PAD, 2, 0 },
+    { "inventory-slot-pad", INVEN_UI_MODE_INVENTORY, SLOT | PAD, 2, 0 },
     { "trade", INVEN_UI_MODE_BARTER, MERCHANT | HOVER, 0, 20 },
     { "trade-pad", INVEN_UI_MODE_BARTER, MERCHANT | PAD | POOR, 2, 0 },
     { "trade-message", INVEN_UI_MODE_BARTER, MERCHANT | MESSAGE, 0, 1 },
     { "trade-message-pad", INVEN_UI_MODE_BARTER, MERCHANT | MESSAGE | PAD, 0, 21 },
+    { "trade-lesson-pad", INVEN_UI_MODE_BARTER, MERCHANT | LESSON | PAD, 0, 21 },
     { "trade-dressed", INVEN_UI_MODE_BARTER, MERCHANT | DRESSED, 0, -1 },
     { "trade-quantity", INVEN_UI_MODE_BARTER, MERCHANT | QUANTITY, 0, -1 },
     { "exchange", INVEN_UI_MODE_BARTER, 0, 2, 0 },
@@ -207,7 +212,8 @@ bool modern_inventory_state(ModernInventory* inv)
     inv->use_x = 720;
     inv->gamble_x = 740;
     inv->drop_y = inv->use_y = inv->gamble_y = 500;
-    inv->feedback = has(MESSAGE) ? "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor." : NULL;
+    inv->feedback = has(MESSAGE) ? "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor."
+        : has(LONG) ? "Lorem ipsum: 5. Dolor sit amet 7. Consectetur adipiscing elit sed 5 do eiusmod tempor. Incididunt ut labore et dolore." : NULL;
     return true;
 }
 
@@ -506,6 +512,26 @@ static void probe_piece(int piece, SDL_FRect rect)
 
 /* ---- The windows ------------------------------------------------------------ */
 
+/* A lesson's box of two lines over the quick slots, where tutorial_draw_lesson() has it. */
+static void lesson_draw(void)
+{
+    float width = fminf(1050, canvas_w - 32), height = fmaxf(60, 2 * text_line_height() + 16);
+    tutorial_note = (SDL_FRect) { (canvas_w - width) / 2, binding_dock.y - 8 - height, width, height };
+    hud_panel(tutorial_note);
+    menu_paragraph(story, (SDL_FRect) { tutorial_note.x + 12, tutorial_note.y + 8, width - 24, 2 * text_line_height() }, 0, GOLD);
+}
+
+/* The controller's tips are not under what lies over the window. */
+static void tips_check(void)
+{
+    if (!game_sheet || !has(PAD)) return;
+    bool above = game_tips_over || game_tips.y < inventory_rect.y;
+    if (has(LESSON)) assert(above && game_tips.y + game_tips.h < tutorial_note.y);
+    if (!item_menu_valid() || game_tips.w <= 0 || above) return;
+    SDL_FRect box = item_menu_layout().box;
+    assert(box.y + box.h <= game_tips.y || box.y < 8.5f);
+}
+
 /* Everything of a frame that belongs to the open window, in the game's order. */
 static void window_draw(void)
 {
@@ -516,7 +542,9 @@ static void window_draw(void)
     draw_play_panels();
     draw_binding_bar();
     drawing_play_panel = false;
+    if (has(LESSON)) lesson_draw();
     if (item_menu_valid()) draw_item_menu();
+    else draw_quickslot_hint();
     pad_draw();
 }
 
@@ -552,6 +580,7 @@ static void window_show(void)
     inventory_detail_object = 0;
     inventory_detail_kind = inventory_detail_scroll = inventory_compare_scroll = 0;
     item_menu_close();
+    tutorial_note = (SDL_FRect) { 0 };
     pad_focus_count = 0;
     pad_focus_index = -1;
     party_count = opened[scene].party;
@@ -573,8 +602,13 @@ static void window_show(void)
         mouse_y = inventory_party.tiles[1].y + 20;
     }
     if (has(MENU)) assert(has(PAD) ? item_menu_open_pad(object, true) : item_menu_open(object));
+    if (has(SLOT)) {
+        mouse_x = binding_slots[3].x + 10;
+        mouse_y = binding_slots[3].y + 10;
+    }
     if (!has(PAD | HOVER | DRAG | MENU)) mouse_x = mouse_y = -100;
     window_draw();
+    tips_check();
     for (int i = 0; i < button_count; i++) probe_control(buttons[i].rect, buttons[i].enabled, "", buttons[i].action);
     for (int i = 0; i < panel_region_count; i++) {
         const PanelRegion* r = &panel_regions[i];

@@ -1255,6 +1255,7 @@ static float pad_inventory_tips(float right,float y,bool draw)
 /* Controller tips on the wood under the window's fields. Y is named for what it does
  * to the thing in focus. The other names are those of the former strip. */
 static SDL_FRect game_tips;
+static bool game_tips_over; /* something lies on that wood, so they stand over the window */
 static float game_tips_letters[2] = { 1, 1 }; /* the share of their size that enlarged letters keep: names, hints */
 enum { PAD_TIP = 28 }; /* the height of a sign */
 
@@ -1357,21 +1358,25 @@ static bool game_tips_fit(const ModernInventory* inv, float width, float height)
 /* Tips stand in the middle of the free wood, half way from the fields to the quick slots.
  * They do not move for a message: it goes beside the quick slots. If it is too long for
  * that place or the letters are too large, it keeps the free wood, and the tips take the
- * place over the window, where they were. Returns the place of the message. */
+ * place over the window, where they were. So they do for a lesson, whose box lies on that
+ * wood. Returns the place of the message. */
 static SDL_FRect game_tips_place(const ModernInventory* inv, SDL_FRect wood, SDL_FRect beside, const char* message)
 {
     game_tips = (SDL_FRect) { 0 };
     game_tips_letters[0] = game_tips_letters[1] = 1;
+    game_tips_over = false;
     if (!gamepad.active || !gamepad.enabled || !gamepad.device) return wood;
     float height = game_tips_height(), width = pad_game_tips(inv, game_tips, false);
     float lines = message ? menu_paragraph(message, (SDL_FRect) { 0, 0, beside.w, 0 }, 0, GOLD) * text_line_height() : 0;
-    if (game_tips_fit(inv, wood.w, wood.h) && lines <= beside.h) {
+    bool fits = game_tips_fit(inv, wood.w, wood.h) && lines <= beside.h;
+    beside.y += (beside.h - lines) / 2;
+    if (fits && tutorial_note.h <= 0) {
         game_tips = (SDL_FRect) { wood.x, wood.y + (wood.h - height) / 2, wood.w, height };
-        beside.y += (beside.h - lines) / 2;
         return beside;
     }
+    game_tips_over = true;
     /* The party's portraits leave room for the former tips there. */
-    if (inv->mode == INVEN_UI_MODE_INVENTORY && inventory_party.count) return wood;
+    if (inv->mode == INVEN_UI_MODE_INVENTORY && inventory_party.count) return fits ? beside : wood;
     /* Wider than the screen: enlarged letters give way, but not below 100 %, and the hints first. */
     for (int i = 1; i >= 0 && width > canvas_w - 24 && text_scale > 100; i--) {
         game_tips_letters[i] = 0;
@@ -1380,7 +1385,33 @@ static SDL_FRect game_tips_place(const ModernInventory* inv, SDL_FRect wood, SDL
         width = pad_game_tips(inv, game_tips, false);
     }
     game_tips = (SDL_FRect) { fmaxf(12, (canvas_w - width) / 2), fmaxf(4, (inventory_rect.y - height) / 2), width, height };
-    return wood;
+    return fits ? beside : wood;
+}
+
+/* A part of the window: hints, a menu, a lesson and the thing in hand come over the tips. */
+static void game_tips_draw(const ModernInventory* inv)
+{
+    if (game_tips.w <= 0 || pad_radial || pad_binding.type) return;
+    if (game_tips_over) fill((SDL_FRect) { game_tips.x - 8, game_tips.y - 2, game_tips.w + 16, game_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
+    pad_game_tips(inv, game_tips, true);
+}
+
+/* The focus in a painted window: a bright line around the thing, and its light. */
+static void game_focus(SDL_FRect r, SDL_FRect cell)
+{
+    bool control = false; /* whose own brass shines */
+    for (int i = 0; i < button_count; i++) control |= SDL_RectsEqualFloat(&buttons[i].rect, &r);
+    if (!control) SDL_SetTextureAlphaMod(glow_texture, 150);
+    pad_draw_focus(r);
+    SDL_SetTextureAlphaMod(glow_texture, 255);
+    if (control) return;
+    /* A large thing takes several steps to cross: the cell in focus is lighter. */
+    if (cell.w < r.w - 2 || cell.h < r.h - 2) fill(cell, (SDL_Color) { 255, 214, 140, 52 });
+    SDL_FRect line = menu_pixels(r.x - 1, r.y - 1, r.x + r.w + 1, r.y + r.h + 1);
+    for (int i = 0; i < 2 || i < roundf(2 * density); i++) {
+        float in = i / density;
+        outline((SDL_FRect) { line.x + in, line.y + in, line.w - 2 * in, line.h - 2 * in }, (SDL_Color) { 255, 212, 128, 255 });
+    }
 }
 
 static void pad_draw(void)
@@ -1394,9 +1425,11 @@ static void pad_draw(void)
     /* The item menu highlights its own row, not the item behind it. */
     if(modal && !plaque_focus && !pad_cursor_mode && pad_focus_index>=0 && !item_menu_valid()) {
         SDL_FRect focus=pad_focus_nodes[pad_focus_index].rect,thing=inventory_hover_rect;
-        /* The frame goes round the whole thing, not round one of its cells. */
-        if(drawing_game_window && !inven_ui_drag_item_obj_get() && inside(thing,focus.x+focus.w/2,focus.y+focus.h/2))focus=thing;
-        if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
+        if(drawing_game_window) {
+            /* The frame goes round the whole thing, not round one of its cells. */
+            bool whole=!inven_ui_drag_item_obj_get() && inside(thing,focus.x+focus.w/2,focus.y+focus.h/2);
+            game_focus(whole?thing:focus,focus);
+        } else if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
             pad_draw_focus(focus);
     }
     int64_t actor=modal?0:combat_input_actor();
@@ -1413,10 +1446,8 @@ static void pad_draw(void)
     ModernInventory inv_state={0};
     bool inv_single=inv_panel && modern_inventory_state(&inv_state) && inv_state.mode==INVEN_UI_MODE_INVENTORY;
     if (inv_panel && game_sheet && !(inv_single && inventory_party.count && game_tips.w <= 0)) {
-        if (game_tips.w <= 0 || (!inv_state.pc && !modern_inventory_state(&inv_state))) return;
-        if (game_tips.y < inventory_rect.y)
-            fill((SDL_FRect) { game_tips.x - 8, game_tips.y - 2, game_tips.w + 16, game_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
-        pad_game_tips(&inv_state, game_tips, true);
+        /* Over the veil of the question how many, which answers to the same buttons. */
+        if (intgame_mode_get() == INTGAME_MODE_QUANTITY && (inv_state.pc || modern_inventory_state(&inv_state))) game_tips_draw(&inv_state);
         return;
     }
     bool binding=(inv_panel || native_panel()==5) && !item_menu_valid();

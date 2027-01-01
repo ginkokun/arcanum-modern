@@ -24,7 +24,7 @@ from menu_windows import check as menu  # noqa: E402
 
 BOARD, SHEET, SLIP = 'game-board.png', 'game-pieces.png', 'game-slip.png'
 # The Steam Deck with large letters as well, and a screen of 5:4.
-SCREENS = (*menu.SCREENS, '1280x800:150:150', '1280x1024:125:125')
+SCREENS = (*menu.SCREENS, '1280x800:150:150', '1280x1024:125:125', '1280x1024:100:100')
 # The arrows of a card. A card that shows more needs none.
 CARD_ARROWS = ('770', '771', '776', '777')
 # The field for a part of a name.
@@ -32,7 +32,9 @@ SEARCH = 'control 2400'
 # The controller is in use in these and in all that end in -pad.
 PADS = ('inventory-crowd', 'inventory-size', 'repair')
 # A hint, a menu or a question lies over the window in these.
-COVERED = ('inventory-drag', 'inventory-menu', 'inventory-menu-pad', 'trade-quantity')
+COVERED = ('inventory-drag', 'inventory-menu', 'inventory-menu-pad', 'inventory-menu-worn-pad', 'inventory-lesson-pad', 'trade-lesson-pad', 'inventory-slot-pad', 'trade-quantity')
+# The last of the controller's tips.
+BACK = {text for name in ('Back', 'Retour') for text in (name, menu.longer(name))}
 # What a player knows by its size, in both looks. The probe has the letters.
 SIGNS = {'M': 'mark of an item', 'V': 'mark for want of gold', 'H': 'portrait', 'O': 'lens', 'I': 'sign of money or ammunition', 'W': 'sign of attack or defence'}
 
@@ -72,6 +74,8 @@ RENAMED = ('Confirm', 'Assign quick slot', 'Assign quick slot · LB/RB: scroll �
            'Valider', 'Affecter un raccourci', 'Maj + clic : transférer la pile')
 # These names give way to another one of the same figure: the total weight and the speed.
 SHORTER = {'gesamtgewichte', 'sp'}
+# What the figures of a load mean. Letters of 100 % leave room for it, whatever the window.
+LOAD = ('Gesamtgewichte', 'Traglastgrad')
 
 
 def smaller(before, after):
@@ -118,6 +122,11 @@ def lost(before, after):
             yield f'shortens "{label}": {rect}'
     for word in gone(before, after):
         yield f'does not say "{word}" any more'
+    if after.screen.split(':')[1] == '100':
+        for name in LOAD:
+            told = [sum(name in text for _, text in window.texts) for window in (before, after)]
+            if told[1] < told[0]:
+                yield f'says "{name}" {told[1]} times instead of {told[0]}'
     for kind, name in SIGNS.items():
         sizes = [sorted(min(rect[2:]) for rect, found in window.faces if found == kind) for window in (before, after)]
         if len(sizes[0]) != len(sizes[1]):
@@ -169,6 +178,9 @@ def misplaced(before, window):
             if depth > 1 and (first not in former or second not in former or menu.overlap(former[first], former[second]) <= 1):
                 yield f'{first} and {second} overlap by {depth:.1f}'
     if window.name in COVERED:
+        # Only the question how many has the tips over its veil.
+        if window.name != 'trade-quantity' and window.texts[-1][1] in BACK:
+            yield 'has its tips over what covers the window'
         return
     texts = [(rect, text) for rect, text in window.texts if rect[2] > 1 and text.strip()]
     # Frames stand apart from each other or in one another, and letters clear of their brass.

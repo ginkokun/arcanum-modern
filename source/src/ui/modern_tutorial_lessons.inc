@@ -50,7 +50,7 @@ static void tutorial_draw_lesson(void)
     static unsigned initial_slot;
     static float initial_zoom;
     static bool initial_toggle,portrait_seen,search_seen;
-    tutorial_next_rect=(SDL_FRect){0};
+    tutorial_next_rect=tutorial_note=(SDL_FRect){0};
     if(!tutorial_available || tutorial_starting || !visible())return;
     int64_t pc=player_get_local_pc_obj();
     int64_t guide=tutorial_actor("G_9446D492_810B_D640_A404_25CBFAC90F01");
@@ -462,6 +462,7 @@ static void tutorial_draw_lesson(void)
         footer=fmaxf(5,canvas_h-binding_dock.y+8);
     SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:top,width,height};
     tutorial_pad_visible=tutorial_gamepad;
+    if(panel==2)tutorial_note=note;
     if(tutorial_gamepad)hud_panel(note);
     else {fill(note,(SDL_Color){28,21,15,245});outline(note,GOLD);}
     menu_paragraph(hint,(SDL_FRect){note.x+12,note.y+(height-rows*text_line_height())/2,text_width,rows*text_line_height()},0,GOLD);

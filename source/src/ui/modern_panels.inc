@@ -465,7 +465,10 @@ static void inventory_totals(SDL_FRect bounds,int64_t actor,bool target,bool on_
             stat.x+=bounds.w*(i?.722f:.04f);
             stat.y+=bounds.h*.77f;
             stat.w=bounds.w*.238f;stat.h=bounds.h*.18f;
-            if(drawing_game_window){stat.x=bounds.x+bounds.w*(i?.727f:.035f);stat.y=bounds.y+bounds.h*.80f;}
+            if(drawing_game_window) { /* the whole of the painted corner */
+                float k=bounds.w/621.6f;
+                stat=(SDL_FRect){bounds.x+(i?445:14)*k,bounds.y+462*k,163*k,161*k};
+            }
         } else stat.y+=i*(drawing_game_window?bounds.h:37);
         char value[24];snprintf(value,sizeof(value),"%d",i?item_total_defence(actor):item_total_attack(actor));
         if(drawing_game_window)game_total(bounds,stat,on_rack,i,value,action);
@@ -1048,7 +1051,7 @@ static void draw_inventory(void)
             }
         }else hud_panel(inspector);
     }
-    ModernDetails comparison;
+    ModernDetails comparison={0};
     if(equipped)modern_inventory_details(inv.pc,equipped,0,&comparison);
     if(drawing_game_window)game_cards_figures(&p,&inventory_details,inventory_detail_kind==0?inventory_detail_object:0,&comparison,equipped,inv.pc);
     button(p.compare,2406,tr("Comparer l'équipement","Compare equipment"),-1,inventory_compare,true);
@@ -1069,6 +1072,7 @@ static void draw_inventory(void)
         /* Clear of the steel corner, and of Back in a shop of the menu. */
         float beside=mainmenu_ui_is_active()?236:16;
         feedback=game_tips_place(&inv,feedback,(SDL_FRect){p.left+beside,y+756,binding_dock.x-12-p.left-beside,GAME_BESIDE},quote);
+        if(intgame_mode_get()!=INTGAME_MODE_QUANTITY)game_tips_draw(&inv);
     }
     if(!feedback_source && (inv.mode==INVEN_UI_MODE_BARTER || inv.mode==INVEN_UI_MODE_LOOT)
         && !(drawing_game_window && gamepad.active && gamepad.enabled && gamepad.device))

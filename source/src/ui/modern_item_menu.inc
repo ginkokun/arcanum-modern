@@ -118,6 +118,14 @@ static void item_menu_row(ItemMenuLayout* menu, SDL_FRect rect, int choice, bool
     menu->rows[menu->row_count++] = (ItemMenuRow) { rect, choice, enabled };
 }
 
+static SDL_FRect game_tips;
+
+/* The controller's menu ends over the tips on the wood of the window. */
+static float item_menu_floor(void)
+{
+    return item_menu.pad && game_tips.w > 0 && game_tips.y > canvas_h / 2 ? game_tips.y - 4 : canvas_h;
+}
+
 /* The first option lies under the pointer that opened the menu. Near the
  * bottom the menu is reversed, so this holds there too. Without one, no other
  * option takes its place: a second click must never give or drop the item. */
@@ -137,7 +145,7 @@ static ItemMenuLayout item_menu_layout(void)
     float fixed = 2 * pad + (menu.action ? row : 0) + (item_menu.assign ? row : 0) + header + separator + row;
     float below = canvas_h - 8 - (item_menu.y - pad - row / 2), above = item_menu.y + pad + row / 2 - 8;
     /* The controller has its own highlight, so its menu keeps one order and may move. */
-    if (item_menu.pad) below = canvas_h - 16;
+    if (item_menu.pad) below = item_menu_floor() - 16;
     bool reversed = !item_menu.pad && above > below && fixed + SDL_min(menu.count, ITEM_MENU_ROWS) * row > below;
     int per_page = SDL_clamp((int)(((reversed ? above : below) - fixed) / row), 2, ITEM_MENU_ROWS);
     menu.pages = 1;
@@ -184,7 +192,7 @@ static ItemMenuLayout item_menu_layout(void)
     float x = SDL_clamp(item_menu.x - 22, 8.f, fmaxf(8, canvas_w - width - 8));
     float y = item_menu.y - pad - lead / 2;
     if (reversed) y = item_menu.y + pad + lead / 2 - height;
-    y = SDL_clamp(y, 8.f, fmaxf(8, canvas_h - height - 8));
+    y = SDL_clamp(y, 8.f, fmaxf(8, item_menu_floor() - height - 8));
     menu.box = (SDL_FRect) { x, y, width, height };
 
     float inner = width - 2 * pad, at = y + pad;
