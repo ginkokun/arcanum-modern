@@ -214,6 +214,28 @@ function logBoard(T) {
   for (let i = 1; i < 4; i++) T.part({ box: pad(...p(38, 55 + i * 76.75, w - 76, 3)), draw: rr(...p(38, 56 + i * 76.75, w - 76, 1.2), .3), z: { cut: 0 }, follow: true, prof: () => -1, m: oldBrass({ age: 1.2, y: i }) });
 }
 
+/* ---- the conversation: a board for what the other one says and one for the answers, the black glass that is let into
+ * both, and the straps that hold the answers on the bottom panel. Places are pixels of the screen at 1920x1080. The
+ * ends keep their shape; between them the words are drawn out by a half at most, the answers by less ---- */
+const TALK = { words: [532.8, 306], answers: [1291.2, 202], glass: [1209.6, 216] }, talkEnds = (top = 32) => ({ left: 32, top, right: 32, bottom: 32 });
+function talkWords(T) {
+  const [w, h] = TALK.words; hands(T.w, T.h, [[w * .5, h - 6, 230, 22, .8], [8, h * .55, 26, 80, .7]].map(([a, b, c, d, e]) => [...p(a, b), c * U, d * U, e]));
+  T.casing(...p(0, 0, w, h), { seed: 63, gain: 1.02, corner: 22, edge: 9 });
+  T.part({ box: pad(...p(84, 63.6, 415, 5)), draw: rr(...p(84, 64.6, 415, 2), .6), z: 'on', prof: P.round(1.2, .8), m: oldBrass() });
+}
+function talkAnswers(T) {
+  const [w, h] = TALK.answers; hands(T.w, T.h, [[w * .48, h - 4, 500, 26, .8], [8, h * .5, 34, 70, .8], [w - 8, h * .5, 34, 70, .8]].map(([a, b, c, d, e]) => [...p(a, b), c * U, d * U, e]));
+  T.casing(...p(0, 0, w, h), { seed: 19, gain: 1.02, corner: 23, edge: 9 });
+}
+function talkGlass(T) {
+  const q = p(0, 0, ...TALK.glass); T.part({ box: pad(...q), draw: rr(...q, 7), z: { cut: -.9 }, prof: P.round(.9, 1.1), m: walnut({ gain: .8, x: 457 }) });
+  T.part({ box: pad(...q), draw: rr(q[0] + 2.4, q[1] + 2.4, q[2] - 4.8, q[3] - 4.8, 5), z: { cut: 5 }, prof: P.flat(0), m: blackGlass() });
+}
+function talkStrap(T) {
+  const q = p(0, 0, 26, 54); T.part({ box: pad(...q), draw: rr(...q, 4), z: 'on', prof: P.round(3, 2), m: steel({ x: 560, age: .5 }) });
+  for (const d of [11, 43]) T.screw(...p(13, d), 7 * U, brass({ age: .3 }));
+}
+
 /* name: width and height of the drawing, what keeps its shape, how it is made. `on` is the height of the ground it lies on */
 const PANELS = {
   top: [1116, 75, {}, topPanel, { edge: 18, seed: 211 }],
@@ -258,6 +280,8 @@ const PANELS = {
   rail: railLong, post, ...Object.fromEntries([0, 1].flatMap(on => SLATS.map((_, i) => [(on ? 'slat_on_' : 'slat_') + i, slat(i, on)]))),
   spell_window: [...un(41, 46), {}, T => T.window(...p(3.6, 3.6, 42, 48), { t: 3.4 * U, r: 2, h: 2.4, deep: 5, fill: walnut({ gain: .26, y: 7 }), m: brass({ x: 50, y: 77 }) }), { on: 0, edge: 3 }],
   log: [...LOG, {}, logBoard, { edge: 18, seed: 96, fine: 1 }], // as fine as the boards of the windows
+  talk_words: [...TALK.words, talkEnds(78), talkWords, { edge: 18, seed: 9, fine: 1 }], talk_answers: [...TALK.answers, talkEnds(), talkAnswers, { edge: 18, seed: 6, fine: 1 }],
+  talk_glass: [...TALK.glass, { left: 14, top: 14, right: 14, bottom: 14 }, talkGlass, { on: 0, edge: 3, fine: 1 }], talk_strap: [26, 54, {}, talkStrap, { on: 0, edge: 6 }],
   sign_plus: [18, 18, {}, T => mark(T, 18, 18, g => { stick(g, 1.8, 9, 16.2, 9, 4.6); stick(g, 9, 1.8, 9, 16.2, 4.6); }, [1.25, .92, .42]), { edge: 3 }],
 };
 

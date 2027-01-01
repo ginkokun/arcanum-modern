@@ -29,6 +29,8 @@ HOOKS = {
         ('static void world_part(int piece, SDL_FRect rect, float left, float top, float right, float bottom, SDL_Color tint)\n{\n',
          'static void world_part(int piece, SDL_FRect rect, float left, float top, float right, float bottom, SDL_Color tint)\n{\n'
          '    probe_world(piece, rect, right, bottom - top);\n'),),
+    'modern_talk.inc': (
+        ('static void talk_piece(int piece, SDL_FRect r)\n{\n', 'static void talk_piece(int piece, SDL_FRect r)\n{\n    probe_talk(piece, r);\n'),),
     'modern_world_fight.inc': (
         ('static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
          'static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_length(piece, rect);\n'),),

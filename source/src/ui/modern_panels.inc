@@ -1772,6 +1772,8 @@ static void draw_map(void)
     draw_memo_editor();
 }
 
+#include "modern_talk.inc"
+
 static SDL_FRect dialogue_reply_view;
 static int dialogue_reply_scroll,dialogue_reply_max;
 static void dialogue_paragraph(const char* text,SDL_FRect rect,int offset,SDL_Color color)
@@ -1811,11 +1813,18 @@ static void dialogue_speaker(const char* text,SDL_FRect rect,bool transparent)
             button_label(0,text,halo,false,(SDL_Color){0,0,0,255});
         }
     }
-    button_label(0,text,rect,false,GOLD);
+    /* The head of the board has larger letters; a long name keeps those of the text. */
+    bool large=talk_look() && text_measure(2,text)<=rect.w;
+    button_label(large?2:0,text,rect,false,talk_look()?GAME_NAME:GOLD);
 }
 
 static void dialogue_scroll_button(SDL_FRect rect,int action,const char* label,bool active)
 {
+    if(talk_look()) {
+        bool room=action<822?dialogue_view.h>=80:dialogue_reply_max>0;
+        if(active || room)talk_arrow(rect,action,active);
+        return;
+    }
     if(!active)return;
     button(rect,action,label,-1,false,true);
 }
@@ -1915,7 +1924,8 @@ static bool dialogue_page_changed(const DialogState* state)
 static void draw_dialogue(void)
 {
     const DialogState* state=modern_dialog_state();if(!state)return;
-    bool transparent=modern_dialogue_transparent();
+    bool transparent=modern_dialogue_transparent(),boards=talk_look();
+    SDL_Color plain=boards?GAME_TEXT:(SDL_Color){245,237,216,255};
     bool new_page=dialogue_page_changed(state);
     if(new_page)dialogue_scroll=dialogue_reply_scroll=0;
     float width=fminf(1000,canvas_w-140),x=(canvas_w-width)/2;
@@ -1940,7 +1950,10 @@ static void draw_dialogue(void)
         float top=fmaxf(r.y,dialogue_view.y),bottom=fminf(r.y+r.h,dialogue_view.y+dialogue_view.h);
         if(bottom>top && button_count<MAX_BUTTONS)buttons[button_count++]=(Button){{r.x,top,r.w,bottom-top},800+i,true};
     }
-    if(!transparent && choices_height>0)hud_panel((SDL_FRect){x-18,dialogue_view.y-16,width+76,dialogue_view.h+32});
+    if(!transparent && choices_height>0) {
+        SDL_FRect board={x-18,dialogue_view.y-16,width+76,dialogue_view.h+32};
+        if(boards)talk_answers(board,dialogue_view);else hud_panel(board);
+    }
     int ax=0,ay=0;modern_dialog_anchor(&ax,&ay);
     float rx=ax*canvas_w/hrp_iso_window_width_get()-190;
     float ry=ay*canvas_h/hrp_iso_window_height_get();
@@ -1951,16 +1964,19 @@ static void draw_dialogue(void)
     dialogue_reply_view=(SDL_FRect){rx,ry,380,reply_height};
     dialogue_reply_max=rows-(int)(reply_height/text_line_height());if(dialogue_reply_max<0)dialogue_reply_max=0;
     if(dialogue_reply_scroll>dialogue_reply_max)dialogue_reply_scroll=dialogue_reply_max;
-    if(!transparent) {
-        hud_panel((SDL_FRect){rx-16,ry-74,444,reply_height+94});
+    SDL_FRect words={rx-16,ry-74,444,reply_height+94};
+    if(boards)talk_words(words,dialogue_reply_view,portrait_get(state->npc_obj),dialogue_reply_max>0);
+    else if(!transparent) {
+        hud_panel(words);
         SDL_FRect portrait={rx,ry-60,40,48};
         fill(portrait,(SDL_Color){12,9,6,255});outline(portrait,MUTED);
         draw_portrait(portrait_get(state->npc_obj),(SDL_FRect){portrait.x+3,portrait.y+3,34,42});
     }
     char speaker[1024];object_examine(state->npc_obj,state->pc_obj,speaker);
     dialogue_speaker(game_text(speaker),transparent?(SDL_FRect){rx,ry-60,400,36}:(SDL_FRect){rx+54,ry-60,346,36},transparent);
-    if(!transparent)rule(rx+54,ry-20,346,MUTED);
-    dialogue_text(reply,dialogue_reply_view,dialogue_reply_scroll,(SDL_Color){245,237,216,255},transparent);
+    if(!transparent && !boards)rule(rx+54,ry-20,346,MUTED);
+    SDL_FRect lines=dialogue_reply_view;if(boards)lines.x+=dialogue_reply_max?3:6; /* as wide as ever, farther from the edge of the glass */
+    dialogue_text(reply,lines,dialogue_reply_scroll,plain,transparent);
     dialogue_scroll_button((SDL_FRect){rx+389,ry,30,30},822,"^",dialogue_reply_scroll>0);
     dialogue_scroll_button((SDL_FRect){rx+389,ry+reply_height-30,30,30},823,"v",dialogue_reply_scroll<dialogue_reply_max);
     dialogue_scroll_button((SDL_FRect){x+width+16,dialogue_view.y,32,32},820,"^",dialogue_scroll>0);
@@ -1971,11 +1987,13 @@ static void draw_dialogue(void)
         const char* option=dialogue_visible_text(state,i+1);
         SDL_FRect r=choices[i];
         bool selected=focus>=0?focus==800+i:inside(r,mouse_x,mouse_y) && inside(dialogue_view,mouse_x,mouse_y);
-        SDL_Color color=selected?UI_RED:(SDL_Color){245,237,216,255};
-        if (selected && !transparent) fill(r, UI_RED_WASH);
+        SDL_Color color=!selected?plain:boards?GAME_CHOSEN:UI_RED,figure=boards && !selected?GAME_GOLD:color;
+        float inset=boards?2:0; /* the light reaches the edge of the glass, the letters stay clear of it */
+        if (selected && boards) game_row_light(r);
+        else if (selected && !transparent) fill(r, UI_RED_WASH);
         char number[8];snprintf(number,sizeof(number),"%d",i+1);
-        dialogue_text(number,(SDL_FRect){x,r.y+4,28,text_line_height()},0,color,transparent);
-        dialogue_text(option,(SDL_FRect){x+40,r.y+4,width-48,r.h-8},0,color,transparent);
+        dialogue_text(number,(SDL_FRect){x+5*inset,r.y+4,28-4*inset,text_line_height()},0,figure,transparent);
+        dialogue_text(option,(SDL_FRect){x+40+inset,r.y+4,width-48,r.h-8},0,color,transparent);
     }
     SDL_SetRenderClipRect(renderer,NULL);
 }
