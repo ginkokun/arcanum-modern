@@ -173,10 +173,13 @@ def lost(old, new):
 
 def explained(old, new):
     """Each text explains the same name and number as on the former sheet."""
+    def words(window, place):
+        """The name and the number. Large letters may draw each word of a name by itself."""
+        found = [plain(text).removesuffix('...') for at, text in sorted(window.texts) if menu.overlap(at, place) > min(at[2], at[3]) / 2]
+        return ' '.join(found[:-1]), ' '.join(found[-1:])
+
     def rows(window):
-        return {kind: (rect, sorted(plain(text).removesuffix('...') for at, text in window.texts
-                                    if menu.overlap(at, rect) > min(at[2], at[3]) / 2))
-                for rect, kind in window.places if kind.startswith('help ')}
+        return {kind: (rect, words(window, rect)) for rect, kind in window.places if kind.startswith('help ')}
 
     before, after = rows(old), rows(new)
     if before.keys() != after.keys() or len(after) != (15 if new.name.startswith('table') else 0):
@@ -184,13 +187,13 @@ def explained(old, new):
         return
     if after and not any(text.startswith('124 ') for _, text in described(new)): # the one under the pointer
         yield 'does not show the text of what is under the pointer'
-    for kind, (rect, words) in after.items():
+    for kind, (rect, said) in after.items():
         area, known = before[kind]
         if game.smaller(area, rect):
             yield f'has a smaller place for {kind}: {area[2:]} became {rect[2:]}'
         # A name may be cut on one of the two sheets.
-        if not words or len(words) != len(known) or not all(a.startswith(b) or b.startswith(a) for a, b in zip(known, words)):
-            yield f'has {kind} at "{words}", not at "{known}"'
+        if not said[1] or bool(said[0]) != bool(known[0]) or not all(a.startswith(b) or b.startswith(a) for a, b in zip(known, said)):
+            yield f'has {kind} at "{said}", not at "{known}"'
         for other, (place_too, _) in after.items():
             if other > kind and menu.overlap(rect, place_too) > .5:
                 yield f'has {kind} and {other} over one another'
