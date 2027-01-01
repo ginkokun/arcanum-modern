@@ -198,6 +198,18 @@ pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) ->
     (warning, together(&first, &second), free)
 }
 
+/// Beside the other pages, while the card of the patch asks: what cannot be made up for later.
+pub fn patch_advice(v: &View, language: &str, in_view: bool) -> String {
+    if in_view || v.phase.offer().is_none() {
+        return String::new();
+    }
+    localized(
+        language,
+        "Mieux vaut installer le patch avant une nouvelle partie.",
+        "It's best to install the patch before a new campaign.",
+    )
+}
+
 pub fn game_open(language: &str) -> (String, String) {
     (
         localized(language, "Le jeu est ouvert.", "The game is open."),

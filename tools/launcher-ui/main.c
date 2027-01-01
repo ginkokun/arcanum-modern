@@ -51,7 +51,7 @@ enum { HD_CARD, PATCH_CARD, CARD_COUNT, MOVIE_LIMIT = 6, PACK_LIMIT = 64, LINK_L
 typedef struct Card { const char *kind, *title, *size, *text, *note, *button; } Card;
 static struct {
     char* data; // All strings below are parts of it.
-    const char *play, *first, *second, *caption, *name, *selected;
+    const char *play, *first, *second, *advice, *caption, *name, *selected;
     const char *again, *again_command; // The key beside the lines of a failure.
     const char* draft;                 // Of the message, from the last time.
     const char *improvements, *release_notes, *notes_title, *languages, *auto_start;
@@ -189,7 +189,8 @@ static void read_extra(char* data)
             extra.warning = *field[1] == '1';
             extra.first = field[2];
             extra.second = field[3];
-        } else if (!strcmp(name, "again") && count == 3) {
+        } else if (!strcmp(name, "advice") && count == 2) extra.advice = field[1];
+        else if (!strcmp(name, "again") && count == 3) {
             extra.again = field[1];
             extra.again_command = field[2];
         } else if (!strcmp(name, "language") && count == 5) {
@@ -1079,16 +1080,35 @@ static void draw_language(void)
 }
 
 /* What the launcher does, and what follows from it. */
+/* Two sentences on one line. */
+static void join(char* line, size_t size, const char* a, const char* b)
+{
+    size_t length = strlen(a);
+    const char* between = "";
+    if (*b) between = length > 2 && !strcmp(a + length - 3, "。") ? "" : length && a[length - 1] == '.' ? " " : " · ";
+    snprintf(line, size, "%s%s%s", a, between, b);
+}
+
 static void draw_status(void)
 {
-    const char *state_line = first_line(), *more = extra.second ? extra.second : "", *between = "";
+    const char *state_line = first_line(), *more = extra.second ? extra.second : "";
     char first[2 * sizeof(picker_status)], second[sizeof(picker_status)];
     SDL_utf8strlcpy(second, *picker_status ? picker_status : more, sizeof(second));
     if (!*picker_status) more = "";
     // A message about the language takes the second line: the whole state stands on the first.
-    size_t length = strlen(state_line);
-    if (*more) between = length > 2 && !strcmp(state_line + length - 3, "。") ? "" : length && state_line[length - 1] == '.' ? " " : " · ";
-    snprintf(first, sizeof(first), "%s%s%s", state_line, between, more);
+    join(first, sizeof(first), state_line, more);
+    // The advice takes the room that is left, and never the place of another line.
+    if (extra.advice && !*second) SDL_utf8strlcpy(second, extra.advice, sizeof(second));
+    else if (extra.advice) {
+        char beside[sizeof(first)], above[sizeof(first)];
+        join(beside, sizeof(beside), first, extra.advice);
+        join(above, sizeof(above), first, second);
+        if (!extra.warning && !is_long(beside)) SDL_utf8strlcpy(first, beside, sizeof(first));
+        else if (!*picker_status && !is_long(above)) {
+            SDL_utf8strlcpy(first, above, sizeof(first));
+            SDL_utf8strlcpy(second, extra.advice, sizeof(second));
+        }
+    }
     SDL_FRect r = at.state;
     bool two = *second != 0;
     if (extra.again) {

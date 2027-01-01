@@ -341,6 +341,28 @@ def test_a_message_about_the_language_hides_nothing(ui):
     assert len(set(drawn)) == len(drawn)
 
 
+def test_the_advice_takes_only_free_room(ui):
+    advice = 'Install the patch before a new campaign.'
+
+    def same(line, shown, warning=0, message=''):
+        picker = f'1 0\nGame language: English\n{message}\nCancel'
+        (a, b), (c, d) = line, shown
+        frames = ui.frames(ui.state(picker=picker, new=(f'status\t{warning}\t{a}\t{b}', f'advice\t{advice}')),
+                           ui.state(picker=picker, new=(f'status\t{warning}\t{c}\t{d}',)))
+        return frames[0] == frames[1]
+    ready, own = 'The game is ready.', 'Das Spiel gibt es auf Deutsch.'
+    long = 'A line about the language which is so long that nothing else has any room beside it here.'
+    assert same((ready, ''), (ready, advice))
+    assert same((ready, own), (f'{ready} {advice}', own)) and same((ready, long), (f'{ready} {advice}', long))
+    # A warning keeps its colour for itself.
+    assert same(('No connection.', 'You can play.'), ('No connection. You can play.', advice), warning=1)
+    # Without room on either line it gives way.
+    assert same((long, own), (long, own)) and same((long, own), (long, own), warning=1)
+    assert same((ready, long), (ready, long), warning=1)
+    assert same((long, ''), (long, ''), message='es: Saved language unavailable')
+    assert same((ready, ''), (f'{ready} {advice}', ''), message='es: Saved language unavailable')
+
+
 def test_the_list_of_languages(ui):
     shut = ui.state()
     waiting = ui.state(picker='0 1\nGame language: English\n\nCancel')

@@ -198,11 +198,17 @@ impl Controls {
         }
         out.add("play", &[&play, flag(slow)]);
         out.add("auto", &[&self.tr("Lancer le jeu automatiquement", "Launch the game automatically")]);
-        let (warning, first, mut second) = window::status_lines(v, lang, !self.feedback && self.shows_improvements(), self.app.cancelled());
+        let in_view = !self.feedback && self.shows_improvements();
+        let (warning, first, mut second) = window::status_lines(v, lang, in_view, self.app.cancelled());
         if second.is_empty() && v.pack.picker_fixed {
             second = self.tr("ARCANUM_UI_LANGUAGE définit la langue.", "ARCANUM_UI_LANGUAGE controls the language.");
         }
         out.add("status", &[flag(warning), &first, &second]);
+        // The window shows it where the lines above leave room.
+        let advice = window::patch_advice(v, lang, in_view);
+        if !advice.is_empty() {
+            out.add("advice", &[&advice]);
+        }
         if let Some(again) = v.again() {
             out.add("again", &[&self.tr("Réessayer", "Try again"), again.command()]);
         }
@@ -1072,6 +1078,19 @@ mod tests {
                 let first = if page == "improvements" { refusal } else { "Your game is up to date." };
                 let told = format!("\nstatus\t0\t{first}\tИгра есть на русском, вместе с патчем UAP: 488 МБ.\n");
                 assert!(window.contains(&told), "{page} {hd:?}\n{window}");
+            }
+        }
+        // So is that the patch belongs before a new campaign, for as long as its card asks.
+        let advice = "\nadvice\tIt's best to install the patch before a new campaign.\n";
+        for page in ["feedback", "improvements", "news"] {
+            ui.renderer_action(page);
+            for (phase, asks) in [
+                (uap, true), (Phase::Awaiting(Offer::EnglishHotfix), true), (Phase::OfferFrenchPack, false),
+                (Phase::Current, false), (Phase::Skipped, false), (Phase::Preparing(crate::Mode::Install), false),
+            ] {
+                let window = show(&mut ui, phase, Patch::Unknown, HdState::Asking);
+                assert_eq!(window.contains(advice), asks && page != "improvements", "{page} {phase:?}\n{window}");
+                assert_eq!(window.matches("\nadvice\t").count(), window.matches(advice).count());
             }
         }
         app.set(|v| v.patch_language = None);

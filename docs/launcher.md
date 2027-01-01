@@ -66,6 +66,9 @@ The launcher closes its window, and with it the controller, before the game star
   next start. Closing the launcher is no refusal.
 - No question holds the game. **Play** starts it from every tab, also during the update check,
   and what would have been asked after that waits for the next start.
+- While the card of the patch asks, a line below **Play** says on the other tabs that the patch
+  is best installed before a new campaign. It gives way to the line about the language if both do
+  not fit. It holds nothing and is not a key.
 - With **Launch the game automatically**, the countdown runs while the tab has its number, and
   its end refuses nothing. The game does not start by itself while an improvement is being
   installed, or while **Improvements** or **Feedbacks** is open.

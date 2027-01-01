@@ -153,6 +153,10 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Можно играть без них: больше не спросим, они останутся в «Улучшениях».", "Можна грати без них: більше не питатимемо, вони в «Покращеннях».", "Puoi giocare senza: nessuna nuova domanda, restano in Miglioramenti.",
             "Du kannst ohne sie spielen: keine weitere Frage, sie bleiben in Verbesserungen.", "Możesz grać bez nich: nie zapytamy ponownie, zostaną w zakładce Ulepszenia.", "改良なしでもプレイできます。今後は確認せず、改良のタブに残ります。",
         ],
+        "It's best to install the patch before a new campaign." => [
+            "Патч лучше установить до начала новой игры.", "Патч краще встановити до початку нової гри.", "È meglio installare la patch prima di una nuova partita.",
+            "Installiere den Patch am besten vor einem neuen Spiel.", "Patch najlepiej zainstalować przed rozpoczęciem nowej gry.", "パッチは新しいゲームを始める前に導入するのがおすすめです。",
+        ],
         "You can play without the improvements, they stay in Improvements." => [
             "Можно играть без улучшений, они останутся на своей вкладке.", "Можна грати без покращень, вони лишаться на своїй вкладці.", "Puoi giocare senza i miglioramenti, restano nella loro scheda.",
             "Du kannst ohne Verbesserungen spielen, sie bleiben im eigenen Reiter.", "Możesz grać bez ulepszeń, zostaną w swojej zakładce.", "改良なしでもプレイできます。改良のタブに残ります。",
@@ -536,6 +540,7 @@ fn spanish(en: &str) -> &str {
         "You can play without them: nothing will ask again, they stay in Improvements." => {
             "Puedes jugar sin ellas: no se volverá a preguntar, quedan en Mejoras."
         }
+        "It's best to install the patch before a new campaign." => "Es mejor instalar el parche antes de una nueva partida.",
         "You can play without the improvements, they stay in Improvements." => {
             "Puedes jugar sin las mejoras, quedan en su pestaña."
         }
