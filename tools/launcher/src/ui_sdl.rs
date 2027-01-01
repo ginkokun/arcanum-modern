@@ -1,5 +1,5 @@
 use super::*;
-use crate::{process_log::ProcessLog, text::pack_labels};
+use crate::{packs::LanguageChoice, process_log::ProcessLog, text::pack_labels, window::{self, Lines}};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(target_os = "linux")]
@@ -168,6 +168,63 @@ impl Controls {
         )
     }
 
+    /// Everything that the window shows beyond `state`, which was just composed.
+    fn window_state(&self, state: &str) -> String {
+        let v = &self.view;
+        let lang = &self.prefs.language;
+        let flag = |on: bool| if on { "1" } else { "0" };
+        let mut out = Lines::default();
+        out.add("for", &[&format!("{:08x}", window::checksum(state))]);
+
+        let slow = !v.ready && matches!(v.phase, Phase::Downloading | Phase::Verifying);
+        let mut play = if v.phase.has_offer() || slow { v.play_label(lang) } else { self.tr("Jouer", "Play") };
+        if self.auto_start() {
+            play.push_str(&format!(" · {}", self.seconds_left()));
+        }
+        out.add("play", &[&play, flag(slow)]);
+        out.add("auto", &[&self.tr("Lancer le jeu automatiquement", "Launch the game automatically")]);
+        let (warning, first, mut second) = window::status_lines(v, lang);
+        if second.is_empty() && v.pack.picker_fixed {
+            second = self.tr("ARCANUM_UI_LANGUAGE définit la langue.", "ARCANUM_UI_LANGUAGE controls the language.");
+        }
+        out.add("status", &[flag(warning), &first, &second]);
+
+        let p = &v.pack;
+        let selected = p.picker_choices.iter().find(|e| !e.id.is_empty() && e.id == p.picker_selected);
+        out.add("language", &[
+            &self.tr("Langue du jeu", "Game language"),
+            if p.picker_name.is_empty() { "…" } else { &p.picker_name },
+            &selected.map(LanguageChoice::command).unwrap_or_default(),
+            flag(self.can_choose_language()),
+        ]);
+        out.add("languages", &[self.tr("Gérer les langues…", "Manage languages…").trim_end_matches('…')]);
+
+        out.add("improvements", &[&self.tr("Améliorations", "Improvements")]);
+        out.add("page", &[if self.shows_improvements() { "improvements" } else { "news" }]);
+        crate::hd_offer::show(v, lang, &mut out);
+        out.add_card("patch", &window::patch_card(v, self.patch, lang));
+
+        let release_notes = self.tr("Notes de version", "Release notes");
+        let none = v.notes.text.is_empty();
+        let title = if none || v.tag.is_empty() { String::new() } else { format!("{release_notes} · {}", v.tag) };
+        out.add("release-notes", &[&release_notes, &title]);
+        // The window keeps the news while `state.txt` carries something else.
+        let elsewhere = self.feedback || p.open || p.picker_open || v.notes(lang) != v.notes.text;
+        if elsewhere || none {
+            let empty = self.tr(
+                "Les notes de la dernière release s’afficheront ici.",
+                "The latest release notes will appear here.",
+            );
+            out.add("news", &[&v.notes.styles, if none { &empty } else { &v.notes.text }]);
+        }
+        out.0
+    }
+
+    fn can_choose_language(&self) -> bool {
+        let v = &self.view;
+        v.ready && !v.busy() && !v.phase.has_offer() && !v.phase.fatal() && !self.app.preview
+    }
+
     fn renderer_language(&self) -> String {
         let v = &self.view;
         let p = &v.pack;
@@ -183,8 +240,7 @@ impl Controls {
         } else {
             p.picker_title.clone()
         };
-        let enabled = v.ready && !v.busy() && !v.phase.has_offer() && !v.phase.fatal() && !self.app.preview;
-        format!("{} {}\n{}\n{}\n{}", u8::from(enabled), u8::from(p.picker_pending),
+        format!("{} {}\n{}\n{}\n{}", u8::from(self.can_choose_language()), u8::from(p.picker_pending),
             title.replace(['\r', '\n'], " "),
             p.picker_status.replace(['\r', '\n'], " "),
             self.tr("Annuler", "Cancel"))
@@ -255,7 +311,7 @@ fn publish_state(dir: &Path, name: &str) -> io::Result<()> {
     fs::rename(source, destination)
 }
 
-fn write_state(dir: &Path, text: &str, language: &str, picker: &str) -> io::Result<()> {
+fn write_state(dir: &Path, text: &str, language: &str, picker: &str, window: &str) -> io::Result<()> {
     let write = |name: &str, data: &str| {
         let mut options = fs::OpenOptions::new();
         #[cfg(unix)]
@@ -266,6 +322,8 @@ fn write_state(dir: &Path, text: &str, language: &str, picker: &str) -> io::Resu
     write("state.txt.privacy", &community_notice(language))?;
     write("state.txt.language.new", picker)?;
     publish_state(dir, "state.txt.language")?;
+    write("state.txt.window.new", window)?;
+    publish_state(dir, "state.txt.window")?;
     write("state.txt.new", text)?;
     publish_state(dir, "state.txt")
 }
@@ -308,7 +366,8 @@ fn attempt(
     let mut ui = Controls::new(app, prefs);
     let mut last = ui.renderer_state();
     let mut last_language = ui.renderer_language();
-    write_state(dir, &last, &ui.prefs.language, &last_language)?;
+    let mut last_window = ui.window_state(&last);
+    write_state(dir, &last, &ui.prefs.language, &last_language, &last_window)?;
     let renderer = app.root.join(RENDERER);
     // Windows locks running executables. Keep the installed renderer replaceable
     // while the update worker commits a new package.
@@ -370,12 +429,14 @@ fn attempt(
         let next = ui.tick();
         let state = ui.renderer_state();
         let language = ui.renderer_language();
-        if last != state || last_language != language {
-            if let Err(e) = write_state(dir, &state, &ui.prefs.language, &language) {
+        let window = ui.window_state(&state);
+        if last != state || last_language != language || last_window != window {
+            if let Err(e) = write_state(dir, &state, &ui.prefs.language, &language, &window) {
                 break Err(e);
             }
             last = state;
             last_language = language;
+            last_window = window;
         }
         if next != Next::Wait {
             break Ok(next);
@@ -435,13 +496,13 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("state.txt");
-        write_state(dir.path(), "old", "en", "")?;
+        write_state(dir.path(), "old", "en", "", "")?;
         let reader = fs::OpenOptions::new().read(true).share_mode(1).open(&path)?;
         let release = thread::spawn(move || {
             thread::sleep(Duration::from_millis(10));
             drop(reader);
         });
-        write_state(dir.path(), "ready", "en", "")?;
+        write_state(dir.path(), "ready", "en", "", "")?;
         release.join().unwrap();
         assert_eq!(fs::read_to_string(path)?, "ready");
         Ok(())
@@ -556,6 +617,86 @@ mod tests {
                 assert!(!lines[6].is_empty() && !state.contains('\r'));
             }
         }
+        Ok(())
+    }
+
+    /// The names and the numbers of values that read_extra() in tools/launcher-ui/main.c knows.
+    #[test]
+    fn window_protocol() -> Result<()> {
+        use crate::{Mode, PackUpdate};
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let tmp = tempfile::tempdir()?;
+        let app = App::new(tmp.path().to_owned(), vec![], false);
+        let mut ui = Controls::new(&app, Preferences {
+            language: "en".into(),
+            auto_play: true,
+        });
+        app.set(|v| {
+            v.ready = true;
+            v.phase = Phase::Current;
+            v.tag = "v2.9.0".into();
+            v.pack.picker_name = "English".into();
+        });
+        let wait = "You can play as soon as it is done.";
+        let refusal = "If you continue without installing, you will not be asked again.";
+        for (phase, play, status, page, patch) in [
+            (Phase::Current, ["Play · 4", "0"], ["0", "Your game is up to date.", ""], "news", "quiet"),
+            (
+                Phase::Awaiting(Offer::English),
+                ["Continue without installing", "0"],
+                ["0", "Optional installation: choose an option.", refusal],
+                "improvements",
+                "ask",
+            ),
+            (Phase::Preparing(Mode::Install), ["Play", "0"], ["0", "Checking game files · 0 %", wait], "improvements", "busy"),
+            (
+                Phase::PreparationFailed,
+                ["Play", "0"],
+                ["1", "The patch could not be installed.", "You can play: no partial patch is active."],
+                "improvements",
+                "failed",
+            ),
+            (
+                Phase::Offline,
+                ["Play · 4", "0"],
+                ["1", "Update check unavailable.", "You can still play."],
+                "news",
+                "quiet",
+            ),
+        ] {
+            app.set(|v| {
+                v.phase = phase;
+                v.ready = !matches!(patch, "ask" | "busy");
+            });
+            ui.ready_at = None;
+            assert!(ui.tick() == Next::Wait);
+            let state = ui.renderer_state();
+            let window = ui.window_state(&state);
+            let lines: Vec<Vec<_>> = window.lines().map(|line| line.split('\t').collect()).collect();
+            let line = |name: &str| lines.iter().find(|l| l[0] == name).map(|l| &l[1..]).unwrap();
+            assert_eq!(line("for"), [format!("{:08x}", window::checksum(&state))]);
+            assert_eq!(line("play"), play, "{phase:?}");
+            assert_eq!(line("status"), status, "{phase:?}");
+            assert_eq!(line("page"), [page], "{phase:?}");
+            assert_eq!(line("auto"), ["Launch the game automatically"]);
+            let can_choose = if ui.view.ready { "1" } else { "0" };
+            assert_eq!(line("language"), ["Game language", "English", "", can_choose], "{phase:?}");
+            assert_eq!(line("release-notes"), ["Release notes", ""]);
+            assert_eq!(line("news"), ["", "The latest release notes will appear here."]);
+            for (name, count) in [("improvements", 1), ("languages", 1)] {
+                assert_eq!(line(name).len(), count);
+            }
+            let cards: Vec<_> = lines.iter().filter(|l| l[0] == "card").collect();
+            assert!(cards.len() == 2 && cards.iter().all(|card| card.len() == 8));
+            assert_eq!((cards[0][1], cards[0][2], cards[1][1], cards[1][2]), ("hd", "quiet", "patch", patch));
+            assert_eq!(cards[1][7], if patch == "ask" { "Install" } else { "" });
+        }
+        // Its own language waits, the game does not.
+        app.set(|v| v.pack_update = Some(PackUpdate::Downloading("Français 1.1.0".into())));
+        assert!(ui.tick() == Next::Wait);
+        let window = ui.window_state("");
+        assert!(window.contains("\nplay\tPlay\t0\n"));
+        assert!(window.contains("\nstatus\t0\tUpdating Français 1.1.0.\tYou can play, it will wait.\n"));
         Ok(())
     }
 

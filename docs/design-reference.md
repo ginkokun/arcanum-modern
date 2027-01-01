@@ -224,6 +224,8 @@ Separate the artwork from the information that changes during play. Paint socket
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
+The launcher draws its window with menu-scene.png, menu-lamp.png, menu-orb.png, menu-board-wide.png, menu-plaques.png and menu-logo.png, so a replacement changes it too.
+
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 
 ### Slicing and rotation

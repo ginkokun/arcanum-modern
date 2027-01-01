@@ -8,17 +8,26 @@ check; it is a routing convention, not authentication.
 
 The window supports English, French and Spanish. Release notes come from the release provider and retain their original language. By default, the launcher waits
 for **Play** so you can read the notes. Check **Launch the game automatically**
-to start the game after the countdown. The launcher remembers your choice for
+to start the game after a countdown, which the **Play** button shows. The launcher remembers your choice for
 this installation. Each metadata check has a six-second timeout. The game has no separate update notification.
 
-The News tab shows the five latest stable releases, grouped by version.
-Drag a window edge or corner to enlarge the launcher at its original 45:31
-aspect ratio. The panel fits more text across and shows more lines without
-enlarging the font.
+The window is the wide board of the game's menu: **Play** and **Game language** above, then
+what the launcher is doing, and three tabs. A progress bar appears only while something
+is being downloaded or installed.
+
+- **News** shows the five latest stable releases, grouped by version.
+- **Improvements** has a card for the HD files and one for UAP or its Hotfixes. A number on
+  the tab counts the cards that ask something, and the tab opens by itself for a question.
+- **Feedbacks** is described below.
+
+On a large screen the window opens at 1170 × 806 instead of 900 × 620, except in the game
+mode of a Steam Deck, where it fills the screen. Drag a window edge or corner to enlarge
+it at its original 45:31 aspect ratio. The panel fits more text across and shows more
+lines without enlarging the font.
 Scroll with the wheel, arrow keys, Page Up, Page Down or the scrollbar.
 The launcher formats Markdown headings, lists, emphasis, strikethrough and code.
 Links show their destination as text. No external images or HTML are loaded.
-The notes remain available offline after loading once. Use the link below the notes to open the release history.
+The notes remain available offline after loading once. Use the link above the notes to open the release history.
 
 ## UAP and Hotfix preparation
 
@@ -46,9 +55,8 @@ starts and loads these overlays. HD map preparation remains in the game.
 ## HD download offer
 
 After the update, UAP and language checks, the launcher asks once whether to improve the
-graphics. It shows what is included, the download size and the free space. **Advanced**, in
-place of the language button, chooses the movie size or no movies. The pictures are never
-separate choices.
+graphics. Its card shows what is included, the download size and the free space, and a key
+for each movie size and for no movies. The pictures are never separate choices.
 
 - **Install** starts `ArcanumModern/hd/hd-media-helper`, the same helper as in the game. The
   bar shows its progress. **Play** stops it, and the game continues the download.
@@ -143,12 +151,21 @@ are collected by this feature.
 
 `tools/build-launcher.py --target windows|linux|macos --output PATH` uses Rust 1.85+
 and the shared Cargo lockfile. All three desktop packages include the
-`renaissance-launcher-ui` CMake target linked with SDL, the launcher background
-and the Book font. All platforms package the renderer as
+`renaissance-launcher-ui` CMake target linked with SDL. It draws with the Book and Heading
+fonts and the pictures of the menu in `game/modern-ui`. It needs `Book.ttf`; without
+one of the others it opens plainer. The launcher background is only for the windows of older launchers. All platforms package the renderer as
 `ArcanumModern/launcher/renaissance-launcher-ui` for compatibility with older
 updaters. Windows adds `.exe` to the temporary copy it runs. The Rust launcher handles updates,
 preferences and game startup. The SDL child process only handles presentation
 and input. Players need no separate SDL installation.
+
+The two programs talk through private files in a temporary directory and the output of
+the window. `state.txt` has the format of the first SDL launcher, so that during an update
+one of the two can still be older. What is newer is in `state.txt.window`: a name and its
+values on each line. It begins with the checksum of the `state.txt` it belongs to.
+`tools/launcher/src/window.rs` writes it, and `read_extra()` in
+`tools/launcher-ui/main.c` reads it. `tools/launcher-ui/export-signs.py` rebuilds the
+brass signs of the website, Discord and GitHub.
 
 Run `cargo test --locked -p renaissance-launcher` at the repository root. Tests cover verified downloads, corrupt
 archives, personal-file preservation, rollback, interrupted recovery and Unix
@@ -160,7 +177,7 @@ the bootstrap. Set `RENAISSANCE_ENGINE_BINARY` for the Windows engine redirect
 test. These tests use disposable fixtures.
 
 `tests/test_launcher_ui.py PATH_TO_RENDERER` exercises the SDL interface in the supported
-languages without a desktop. Release jobs run the launcher tests on their native
+languages without a desktop. `tools/launcher-ui/check.h` lists the steps that it can send. Release jobs run the launcher tests on their native
 platforms, validate archive contents and permissions, and retain the installer
 tests for shortcuts and uninstall behavior. macOS packaging signs the launcher,
 renderer, engine and application bundle with ad-hoc signatures, then verifies

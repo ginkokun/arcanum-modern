@@ -18,6 +18,7 @@ mod source;
 mod text;
 mod ui;
 mod update;
+mod window;
 
 use anyhow::{ensure, Result};
 use install::*;

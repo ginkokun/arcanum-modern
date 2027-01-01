@@ -61,13 +61,82 @@ fn picker_fallback(language: &str, en: &str) -> Option<&'static str> {
         "Download" => ["Скачать", "Завантажити"],
         "Installed" => ["Установлен", "Встановлено"],
         "Unavailable" => ["Недоступен", "Недоступно"],
-        _ => return None,
+        _ => return window_fallback(language, en),
     };
     match language {
         "ru" => Some(labels[0]),
         "uk" => Some(labels[1]),
         _ => None,
     }
+}
+
+/// Words that are newer than the released packs, for the locales that have one.
+fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
+    let column = ["ru", "uk", "it", "de", "pl", "ja"].iter().position(|l| *l == language)?;
+    let labels = match en {
+        "Improvements" => [
+            "Улучшения", "Покращення", "Miglioramenti",
+            "Verbesserungen", "Ulepszenia", "改良",
+        ],
+        "Release notes" => [
+            "Что нового", "Що нового", "Note di rilascio",
+            "Versionshinweise", "Informacje o wersji", "リリースノート",
+        ],
+        "HD movies and pictures" => [
+            "Ролики и картинки в HD", "Ролики й картинки в HD", "Filmati e immagini HD",
+            "HD-Videos und -Bilder", "Filmy i obrazy HD", "HDの動画と画像",
+        ],
+        "Movie size, %s suits this screen:" => [
+            "Размер роликов, экрану подходит %s:", "Розмір роликів, екрану підходить %s:", "Dimensione filmati, qui va bene %s:",
+            "Videogröße, %s passt zum Bildschirm:", "Rozmiar filmów, do ekranu pasuje %s:", "動画サイズ（この画面には%s）：",
+        ],
+        "None" => [
+            "Без них", "Без них", "Nessuno",
+            "Keine", "Bez", "なし",
+        ],
+        "%s free" => [
+            "Свободно %s", "Вільно %s", "%s liberi",
+            "%s frei", "Wolne: %s", "空き %s",
+        ],
+        "Install or change them in the game: Options > Graphics." => [
+            "Установить или изменить их можно в игре: «Настройки > Графика».", "Встановити чи змінити їх можна в грі: «Налаштування > Графіка».", "Si installano o si cambiano nel gioco: Opzioni > Grafica.",
+            "Im Spiel installieren oder ändern: Optionen > Grafik.", "Zainstalujesz je lub zmienisz w grze: Opcje > Grafika.", "ゲーム内の「オプション > グラフィック」で導入や変更ができます。",
+        ],
+        "No patch is offered now." => [
+            "Сейчас патч не предлагается.", "Зараз патч не пропонується.", "Ora non è proposta alcuna patch.",
+            "Zurzeit wird kein Patch angeboten.", "Obecnie nie ma patcha do instalacji.", "現在、導入できるパッチはありません。",
+        ],
+        "If you play now, a new version waits for the next start." => [
+            "Если начать сейчас, новая версия подождёт до следующего запуска.", "Якщо почати зараз, нова версія зачекає до наступного запуску.", "Se giochi ora, la nuova versione aspetta il prossimo avvio.",
+            "Wenn du jetzt spielst, wartet eine neue Version bis zum nächsten Start.", "Jeśli zagrasz teraz, nowa wersja zaczeka do następnego uruchomienia.", "今すぐ始めると、新しいバージョンは次回の起動時に適用されます。",
+        ],
+        "You can play as soon as it is done." => [
+            "Играть можно сразу, как закончится.", "Грати можна, щойно завершиться.", "Potrai giocare appena finisce.",
+            "Du kannst spielen, sobald es fertig ist.", "Zagrasz, gdy tylko się zakończy.", "完了するとプレイできます。",
+        ],
+        "Updating %s. You can play, it will wait." => [
+            "Обновляется %s. Можно играть, загрузка подождёт.", "Оновлюється %s. Можна грати, завантаження зачекає.", "Aggiornamento: %s. Puoi giocare, aspetterà.",
+            "Aktualisierung: %s. Du kannst spielen, sie wartet.", "Aktualizacja: %s. Możesz grać, zaczeka.", "%sを更新中。プレイしても、更新はあとで続きます。",
+        ],
+        "If you continue without installing, you will not be asked again." => [
+            "Если продолжить без установки, вопрос больше не появится.", "Якщо продовжити без встановлення, запитання більше не з’явиться.", "Se continui senza installare, la domanda non tornerà.",
+            "Wenn du ohne Installation fortfährst, wirst du nicht noch einmal gefragt.", "Jeśli przejdziesz dalej bez instalacji, pytanie już się nie pojawi.", "インストールせずに続けると、次回からは確認しません。",
+        ],
+        "The patch could not be installed." => [
+            "Патч не удалось установить.", "Патч не вдалося встановити.", "Non è stato possibile installare la patch.",
+            "Der Patch konnte nicht installiert werden.", "Nie udało się zainstalować patcha.", "パッチを導入できませんでした。",
+        ],
+        "You can play: no partial patch is active." => [
+            "Играть можно: наполовину установленного патча в игре нет.", "Грати можна: наполовину встановленого патча в грі немає.", "Puoi giocare: nessuna patch parziale è attiva.",
+            "Du kannst spielen: Es ist kein unvollständiger Patch aktiv.", "Możesz grać: żaden niepełny patch nie jest aktywny.", "プレイできます。中途半端なパッチは有効になっていません。",
+        ],
+        "You can play with the data already installed." => [
+            "Играть можно с тем, что уже установлено.", "Грати можна з тим, що вже встановлено.", "Puoi giocare con i dati già installati.",
+            "Du kannst mit den bereits installierten Daten spielen.", "Możesz grać z już zainstalowanymi danymi.", "すでに導入済みのデータでプレイできます。",
+        ],
+        _ => return None,
+    };
+    Some(labels[column])
 }
 
 #[cfg(any(not(windows), test))]
@@ -251,6 +320,44 @@ fn spanish(en: &str) -> &str {
             "En este tipo de unidad no se pueden instalar los archivos HD de forma segura."
         }
         "Preparation could not be completed." => "No se pudo completar la preparación.",
+        "Improvements" => "Mejoras",
+        "Release notes" => "Notas de la versión",
+        "HD movies and pictures" => "Vídeos e imágenes HD",
+        "Movie size, %s suits this screen:" => "Tamaño de vídeo, aquí va bien %s:",
+        "None" => "Sin vídeos",
+        "%s free" => "%s libres",
+        "Install or change them in the game: Options > Graphics." => {
+            "Se instalan o se cambian en el juego: Opciones > Gráficos."
+        }
+        "No patch is offered now." => "Ahora no se ofrece ningún parche.",
+        "If you play now, a new version waits for the next start." => {
+            "Si juegas ahora, la nueva versión esperará al próximo inicio."
+        }
+        "You can play as soon as it is done." => "Podrás jugar en cuanto termine.",
+        "Updating %s. You can play, it will wait." => "Actualizando %s. Puedes jugar, esperará.",
+        "If you continue without installing, you will not be asked again." => {
+            "Si continúas sin instalar, no se te volverá a preguntar."
+        }
+        "The patch could not be installed." => "No se pudo instalar el parche.",
+        "You can play: no partial patch is active." => {
+            "Puedes jugar: no hay ningún parche a medias."
+        }
+        "You can play with the data already installed." => {
+            "Puedes jugar con los archivos ya instalados."
+        }
+        "What happened is written in ArcanumModern/launcher.log, modern-ui/uap-probe.log and preparation.log in modern-ui/uap-en, uap-fr or uap-hotfix." => {
+            "Consulta ArcanumModern/launcher.log, modern-ui/uap-probe.log y preparation.log en modern-ui/uap-en, uap-fr o uap-hotfix."
+        }
+        "485 MB" => "485 MB",
+        "1.1 MB" => "1,1 MB",
+        "Needs 2 GB" => "Reserva 2 GB",
+        "and room for saves" => "y para las copias",
+        "Unofficial patch with the Race Mod, in %s. Changes quests, scripts, statistics, items and races; a campaign in progress may hit blocked quests or incompatibilities. Saves are copied and checked first, original files stay. HD maps must be prepared again." => {
+            "Parche no oficial con Race Mod, en %s. Cambia misiones, scripts, características, objetos y razas; una partida en curso puede bloquearse o ser incompatible. Las partidas se copian y verifican, los originales se conservan. Habrá que regenerar los mapas HD."
+        }
+        "Fix dialogues, items and areas, in %s. Your UAP stays. Saves are copied and checked first. HD maps must be prepared again. Some fixes may not reach a game in progress." => {
+            "Corrigen diálogos, objetos y zonas, en %s. Tu UAP se conserva. Las partidas se copian y verifican. Habrá que regenerar los mapas HD. Algunas correcciones no afectan a partidas en curso."
+        }
         _ => en,
     }
 }

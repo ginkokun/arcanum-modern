@@ -2,7 +2,8 @@
 use crate::{
     community_notice, save_preferences, send_feedback,
     text::{localized, status_text},
-    App, Phase, Preferences, View, COMMUNITY_URL,
+    window::open_card,
+    App, Offer, Phase, Preferences, View, COMMUNITY_URL,
 };
 use anyhow::Result;
 use std::{
@@ -34,23 +35,33 @@ pub(crate) struct Controls {
     pub(crate) play: bool,
     closing: bool,
     feedback: bool,
+    /// The player looks at the improvements. The game does not start by itself meanwhile.
+    improvements: bool,
+    /// The patch that was offered last.
+    patch: Option<Offer>,
     /// The list of movie sizes is open.
     pub(crate) movie_sizes: bool,
     /// When the HD offer appeared.
     pub(crate) offered_at: Option<Instant>,
+    /// A card that came by itself is shown, see `open_card`. It does not hold the countdown.
+    card_shown: bool,
     feedback_status: String,
     sending: Option<mpsc::Receiver<String>>,
 }
 impl Controls {
     fn new(app: &Arc<App>, prefs: Preferences) -> Self {
+        let view = app.snapshot();
         Self {
             app: app.clone(),
             prefs,
-            view: app.snapshot(),
+            card_shown: !open_card(view.phase).is_empty(),
+            view,
             ready_at: None,
             play: false,
             closing: false,
             feedback: false,
+            improvements: false,
+            patch: None,
             movie_sizes: false,
             offered_at: None,
             feedback_status: String::new(),
@@ -66,8 +77,12 @@ impl Controls {
         COUNTDOWN.saturating_sub(self.ready_at.map_or(0, |t| t.elapsed().as_secs()))
     }
 
+    pub(crate) fn shows_improvements(&self) -> bool {
+        self.improvements || self.card_shown
+    }
+
     fn auto_start(&self) -> bool {
-        !self.feedback && self.view.auto_start() && self.prefs.auto_play
+        !self.feedback && !self.improvements && self.view.auto_start() && self.prefs.auto_play
     }
 
     fn can_send(&self) -> bool {
@@ -135,6 +150,11 @@ impl Controls {
         });
     }
 
+    fn turn_page(&mut self, page: &str) {
+        self.improvements = page == "improvements";
+        self.card_shown &= page != "news";
+    }
+
     pub(crate) fn action(&mut self, action: &str) {
         let v = self.app.snapshot();
         if matches!(v.phase, Phase::OfferFrenchPack | Phase::OfferHd) && self.view.phase != v.phase && action != "quit" {
@@ -168,17 +188,23 @@ impl Controls {
                 self.ready_at = Some(Instant::now());
                 return;
             }
-            "news" | "feedback" | "language" if !v.pack.working => {
+            "news" | "improvements" | "feedback" | "language" if !v.pack.working => {
                 self.app.pack_command(if action == "language" {
                     "open"
                 } else {
                     "close"
                 });
                 self.feedback = action == "feedback";
+                self.turn_page(action);
                 self.play = false;
                 self.ready_at = Some(Instant::now());
             }
+            // Both can be read while a language is installed.
+            "news" | "improvements" if !v.pack.open => self.turn_page(action),
             "play" | "auto" | "install" if v.phase.has_offer() => {
+                // The news come back with the card. Improvements opened after the answer stay.
+                self.card_shown = self.shows_improvements();
+                self.improvements = false;
                 self.play = false;
                 self.app.respond(action != "play");
             }
@@ -190,7 +216,7 @@ impl Controls {
                 self.closing = true;
                 self.app.stop();
             }
-            "auto" => {
+            "auto" | "auto-start" => {
                 self.prefs.auto_play = !self.prefs.auto_play;
                 self.ready_at = Some(Instant::now());
             }
@@ -200,7 +226,7 @@ impl Controls {
             }
             _ => {}
         }
-        if !self.app.preview && (cfg!(unix) || action == "auto") {
+        if !self.app.preview && (cfg!(unix) || matches!(action, "auto" | "auto-start")) {
             save_preferences(&self.app.root, &self.prefs);
         }
     }
@@ -217,6 +243,11 @@ impl Controls {
         }
         if v.pack.open || v.pack.picker_open || matches!(v.phase, Phase::OfferFrenchPack | Phase::OfferHd) {
             self.feedback = false;
+        }
+        self.patch = v.phase.offer().or(self.patch);
+        let card = open_card(v.phase);
+        if open_card(self.view.phase) != card {
+            self.card_shown = !card.is_empty();
         }
         self.movie_sizes &= v.phase == Phase::OfferHd;
         if v.phase == Phase::OfferHd && self.view.phase != v.phase {
@@ -361,6 +392,93 @@ pub(crate) mod tests {
         assert!(ui.tick() == Next::Wait);
         ui.app.set(|v| v.pack.open = false);
         assert!(ui.tick() == Next::Launch);
+        Ok(())
+    }
+
+    #[test]
+    fn improvements_hold_the_countdown_until_they_are_left_or_answered() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut ui = controls(tmp.path());
+        ui.app.set(|v| v.ready = true);
+        for (action, held) in [("improvements", true), ("news", false), ("improvements", true), ("feedback", true)] {
+            ui.action(action);
+            assert_eq!(ui.improvements, action == "improvements");
+            ui.ready_at = Some(Instant::now() - Duration::from_secs(5));
+            assert_eq!(ui.tick() == Next::Wait, held, "{action}");
+        }
+        // An answer brings the news back, and with them the countdown.
+        ui.app.set_phase(Phase::Awaiting(Offer::EnglishHotfix));
+        ui.action("improvements");
+        assert!(ui.tick() == Next::Wait && ui.improvements);
+        ui.action("play");
+        ui.app.set_phase(Phase::Current);
+        assert!(ui.tick() == Next::Wait && !ui.improvements);
+        Ok(())
+    }
+
+    #[test]
+    fn the_page_on_screen_is_the_one_that_holds_the_countdown() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut ui = controls(tmp.path());
+        ui.app.set(|v| v.ready = true);
+        assert!(ui.tick() == Next::Wait);
+        let later = |ui: &mut Controls| {
+            ui.ready_at = Some(Instant::now() - Duration::from_secs(5));
+            ui.tick() == Next::Launch
+        };
+        // Turned while a language is installed.
+        for (page, starts) in [("improvements", false), ("news", true)] {
+            ui.app.set(|v| v.pack.working = true);
+            assert!(ui.tick() == Next::Wait);
+            ui.action(page);
+            ui.app.set(|v| v.pack.working = false);
+            assert_eq!((later(&mut ui), ui.shows_improvements()), (starts, !starts), "{page}");
+        }
+        // Left for the feedback, which the list of languages closes.
+        ui.action("improvements");
+        ui.action("feedback");
+        ui.app.set(|v| v.pack.picker_open = true);
+        assert!(!later(&mut ui) && !ui.feedback);
+        ui.app.set(|v| v.pack.picker_open = false);
+        assert!(later(&mut ui) && !ui.shows_improvements());
+        // A card that came by itself holds nothing, and the news stay open once they are chosen.
+        ui.app.set_phase(Phase::HdChoice(true));
+        assert!(later(&mut ui) && ui.shows_improvements());
+        ui.action("news");
+        assert!(later(&mut ui) && !ui.shows_improvements());
+        ui.app.set_phase(Phase::HdFailed(1));
+        assert!(!later(&mut ui) && ui.shows_improvements());
+        // After an answer the card stays until the work is done. Its end does not close what is
+        // being read, if the player has opened the page since.
+        for read in [false, true] {
+            ui.app.set_phase(Phase::Awaiting(Offer::EnglishHotfix));
+            for action in ["news", "improvements", "install"] {
+                ui.tick();
+                ui.action(action);
+            }
+            ui.tick();
+            assert!(ui.shows_improvements() && !ui.improvements);
+            if read {
+                ui.action("improvements");
+            }
+            ui.app.set_phase(Phase::Current);
+            assert_eq!((later(&mut ui), ui.shows_improvements()), (!read, read));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_automatic_start_is_not_an_answer() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        std::fs::create_dir(tmp.path().join("modern-ui"))?;
+        let mut ui = controls(tmp.path());
+        for (phase, auto_play) in [(Phase::Awaiting(Offer::English), false), (Phase::OfferFrenchPack, true)] {
+            ui.app.set_phase(phase);
+            assert!(ui.tick() == Next::Wait);
+            ui.action("auto-start");
+            assert_eq!((ui.app.phase(), ui.prefs.auto_play), (phase, auto_play));
+            assert_eq!(crate::load_preferences(tmp.path()).auto_play, auto_play);
+        }
         Ok(())
     }
 

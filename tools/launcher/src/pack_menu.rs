@@ -41,6 +41,10 @@ pub struct PackPage {
     pub picker_pending: bool,
     pub picker_choices: Vec<LanguageChoice>,
     pub picker_title: String,
+    /// The language in use, without the caption.
+    pub picker_name: String,
+    /// The environment decides, not the player.
+    pub picker_fixed: bool,
     pub picker_status: String,
     pub picker_selected: String,
 }
@@ -348,6 +352,8 @@ impl PackPage {
             let unavailable = tr("Langue enregistrée indisponible", "Saved language unavailable");
             self.picker_status = format!("{requested}: {unavailable}");
         }
+        self.picker_name.clone_from(&effective);
+        self.picker_fixed = override_active;
         let name = if override_active {
             format!("{effective} ({})", tr("Variable d’environnement", "Environment override"))
         } else {
