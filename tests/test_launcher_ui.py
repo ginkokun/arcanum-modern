@@ -569,15 +569,16 @@ def card_texts():
         yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(patches[0] + need)
         for text, note in zip(patches, (sizes[1], '')):
             yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(text, note)
-    installed = patch(uap, 'Installed').replace('\task\t', '\tdone\t').removesuffix('Install')
-    for text, later in zip((
+    words = window_words()
+    for text, later, fixes, whole in zip((
             'В HD: ролики, портреты, сюжетные иллюстрации. Места, по которым вы ходите, остаются с оригинальной графикой.',
             'У HD: ролики, портрети, сюжетні ілюстрації. Місця, якими ви ходите, залишаються з оригінальною графікою.',
             'In HD: filmati, ritratti, illustrazioni della storia. I luoghi che attraversi mantengono la grafica originale.',
             'In HD: Filme, Porträts, Bilder zur Geschichte. Die Orte, die du durchquerst, behalten ihre Originalgrafik.',
             'W HD: filmy, portrety, ilustracje fabularne. Miejsca, które odwiedzasz, zachowają oryginalną grafikę.',
-            'HD化する項目：ムービー, 肖像画, 物語のスライド 移動中の風景は元のグラフィックのままです。'), window_words()[names[-1]]):
-        for other in (patch(hotfix), installed, 'card\tpatch\tquiet\tUAP\t\tNone now.\t\t'):
+            'HD化する項目：ムービー, 肖像画, 物語のスライド 移動中の風景は元のグラフィックのままです。'), words[names[-1]], words[hotfix], words[uap]):
+        installed = patch(whole, 'Installed').replace('\task\t', '\tdone\t').removesuffix('Install')
+        for other in (patch(fixes), installed, 'card\tpatch\tquiet\tUAP\t\tNone now.\t\t'):
             yield text, later, other
 
 
@@ -604,6 +605,16 @@ def test_words_keep_their_size(ui):
         room[name] = 320
         texts = [part for part in texts if part[0] != name] + [
             (name, line) for text in (name, *words[name], *french_and_spanish(name)) for line in re.split(r'(?<=\.) |(?<=。)', text)]
+    # The texts of the cards have several lines, see card_texts().
+    for name in words:
+        if name.startswith(('Unofficial patch', 'Fix dialogues', 'What happened')):
+            room[name] = float('inf')
+    # "Try again" stands beside the two lines.
+    failed, still = 'The patch could not be installed.', 'You can play: no partial patch is active.'
+    room['You can play without them: nothing will ask again, they stay in Improvements.'] = 594
+    room[failed + still] = 594
+    texts += [(failed + still, f'{first} {second}') for first, second in zip(
+        (failed, *words[failed], *french_and_spanish(failed)), (still, *words[still], *french_and_spanish(still)))]
     # What a language says of itself before its pack is there.
     source = (ROOT/'tools/launcher/src/text.rs').read_text(encoding='utf-8').split('fn in_own_words', 1)[1].split('return None', 1)[0]
     own = re.findall(r'=> "([^"]*%p[^"]*)"', source)

@@ -336,7 +336,8 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
     if let Some(with) = with {
         // A second key stands there.
         if !note.is_empty() {
-            text.push_str(&format!(" {}.", note.replace('\n', " ")));
+            let end = if text.ends_with('。') { '。' } else { '.' };
+            text.push_str(&format!(" {}{end}", note.replace('\n', " ")));
             note.clear();
         }
         if kind == "ask" {

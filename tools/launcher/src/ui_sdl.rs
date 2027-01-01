@@ -160,6 +160,11 @@ impl Controls {
         } else {
             ""
         };
+        let mut installed = self.tr("Version installée : ", "Installed version: ");
+        // The space at the end is easily lost in the table of a pack.
+        if installed.ends_with(':') {
+            installed.push(' ');
+        }
         format!(
             "{} {} {} {} {} {tab} {} {} {language}{styles}{labels}\n{status}\n{}{}\n{heading}\n{}\n{}\n{}",
             v.progress(),
@@ -170,7 +175,7 @@ impl Controls {
             v.phase.offer().map_or(u8::from(v.phase.has_offer()), |offer| offer.code()),
             u8::from(!COMMUNITY_URL.is_empty() && !self.app.preview),
             u8::from(self.sending.is_some()),
-            self.tr("Version installée : ", "Installed version: "),
+            installed,
             v.installed,
             v.play_label(lang),
             v.secondary_label(lang),
