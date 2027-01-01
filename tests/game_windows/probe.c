@@ -461,6 +461,15 @@ static tig_art_id_t art_made(tig_art_id_t id, int w, int h)
     return id;
 }
 
+/* A thing of one cell that was painted anew, with twice the pixels. */
+static tig_art_id_t art_painted(void)
+{
+    for (int i = 0; i < art_count; i++)
+        if (arts[i].id == ITEM_ART + 90) return arts[i].id;
+    art_png_bytes += 64 * 64 * 4;
+    return art_store(ITEM_ART + 90, picture("", 64, 64), 64, 64, true, 0)->id;
+}
+
 int obj_field_int32_get(int64_t object, int field)
 {
     const Thing* it = thing(object);
@@ -469,7 +478,7 @@ int obj_field_int32_get(int64_t object, int field)
     if (field == FIELD_QUANTITY) return it->count;
     if (field == OBJ_F_ARMOR_FLAGS) return OARF_SIZE_SMALL;
     if (field == OBJ_F_ITEM_INV_AID || field == OBJ_F_WEAPON_PAPER_DOLL_AID || field == OBJ_F_ARMOR_PAPER_DOLL_AID)
-        return art_made(ITEM_ART + it->w * 10 + it->h, 32 * it->w, 32 * it->h);
+        return object == 20 && has(MERCHANT) ? art_painted() : art_made(ITEM_ART + it->w * 10 + it->h, 32 * it->w, 32 * it->h);
     if (field == OBJ_F_CURRENT_AID) return art_made(ITEM_ART, 40, 90);
     return 0;
 }
