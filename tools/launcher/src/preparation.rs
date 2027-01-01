@@ -473,6 +473,10 @@ impl App {
         // The list of languages can be open beside the question.
         drop(self.changed.wait_while(self.state.lock().unwrap(), |v| v.pack.working).unwrap());
         self.set(|v| {
+            // Its own status goes with it. Any other reason below Play stays.
+            if v.pack.picker_open {
+                v.pack.picker_status.clear();
+            }
             v.pack.picker_open = false;
             v.pack.picker_choices.clear();
         });
@@ -832,6 +836,25 @@ echo 'fixture helper log'
         app.stop();
         app.serve_patch();
         assert!(!app.snapshot().others_turn());
+        Ok(())
+    }
+
+    #[test]
+    fn the_list_of_languages_closes_before_the_installation() -> Result<()> {
+        for open in [true, false] {
+            let tmp = tempdir()?;
+            let app = App::new(tmp.path().into(), vec![], false);
+            app.set(|v| {
+                v.pack.picker_open = open;
+                v.pack.picker_choices = vec![LanguageChoice::default()];
+                v.pack.picker_status = "reason".into();
+            });
+            // There is no helper, so nothing after the list is reached.
+            assert!(app.carry_out(Offer::English, Mode::Install).is_err());
+            let page = app.snapshot().pack;
+            assert!(!page.picker_open && page.picker_choices.is_empty());
+            assert_eq!(page.picker_status.is_empty(), open);
+        }
         Ok(())
     }
 

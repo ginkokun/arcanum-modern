@@ -360,7 +360,9 @@ static bool fit_cards(float share, bool warned)
         const Card* card = &extra.cards[i];
         SDL_FRect r = at.cards[i];
         float end = r.y + r.h - 8;
-        if (card->button && (*card->button || *card->note)) end = r.y + r.h - 46;
+        // A note of one line, such as "Installed", needs less than a key.
+        if (card->button && (*card->button || *card->note))
+            end = r.y + r.h - (*card->button || strchr(card->note, '\n') ? 46 : 31);
         if (i == HD_CARD && extra.movie_count) {
             float label_h = warned ? 34.f : 16.f;
             at.label = (SDL_FRect){r.x + 12, r.y + r.h - 87 - label_h, r.w - 24, label_h};

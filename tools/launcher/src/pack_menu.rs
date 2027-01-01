@@ -629,7 +629,7 @@ impl App {
                     }
                 };
                 page.update_picker(&store, page.picker_open);
-                if asked {
+                if asked && page.picker_open {
                     // The languages have their own page, which comes after the answer.
                     page.picker_choices.pop();
                 }

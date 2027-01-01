@@ -1975,6 +1975,23 @@ fn a_language_comes_with_the_patch_only_if_it_will_fit() -> Result<()> {
 }
 
 #[test]
+fn the_first_look_for_a_language_leaves_a_choice_alone() -> Result<()> {
+    let root = tempdir()?;
+    for choosing in [false, true] {
+        let app = App::new(root.path().to_owned(), Vec::new(), false);
+        app.system.set("ru".into()).unwrap();
+        app.set(|v| {
+            v.installed = "2.8.1".into();
+            v.pack.picker_pending = choosing;
+        });
+        app.look_for_patch_language(Offer::English);
+        let language = app.snapshot().patch_language.map(|l| l.id);
+        assert_eq!(language.as_deref(), if choosing { None } else { Some("ru") });
+    }
+    Ok(())
+}
+
+#[test]
 fn the_list_tells_what_a_language_waits_for() -> Result<()> {
     let root = tempdir()?;
     let mut s = Store::open(root.path(), "2.8.1")?;

@@ -187,7 +187,7 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Nicht für diese Ausgabe", "Nie do tego wydania", "この版には非対応",
         ],
         "%s needs %s. Both are installed together: %s" => [
-            "%s работает с %s. Установятся вместе: %s", "%s працює з %s. Встановляться разом: %s", "%s richiede %s. Si installano insieme: %s",
+            "%s: нужно установить %s. Установятся вместе: %s", "%s: треба встановити %s. Встановляться разом: %s", "%s richiede %s. Si installano insieme: %s",
             "%s benötigt %s. Beides wird zusammen installiert: %s", "%s wymaga %s. Zainstalują się razem: %s", "%sには%sが必要です。まとめて導入します：%s",
         ],
         "%s could not be installed." => [

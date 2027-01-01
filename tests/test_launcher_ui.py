@@ -491,15 +491,17 @@ def window_words():
 
 def french_and_spanish(name):
     """Spanish has its own table, and French stands beside the English words."""
-    code = '\n'.join(file.read_text(encoding='utf-8') for file in (ROOT/'tools/launcher/src').glob('*.rs'))
+    code = '\n'.join(re.split(r'#\[cfg\(test\)\]\n(?:pub )?mod \w+ \{', file.read_text(encoding='utf-8'))[0]
+                     for file in (ROOT/'tools/launcher/src').glob('*.rs') if not file.stem.endswith('tests'))
     literal, english = r'"(?:[^"\\]|\\.)*"', re.escape(json.dumps(name, ensure_ascii=False))
-    for pattern in (rf'({literal}),\s*{english}', rf'{english} => (?:\{{\s*)?({literal})'):
+    # In the table of another language the phrase before it is a different one.
+    for pattern in (rf'({literal}),\s*{english}(?!\s*=>)', rf'{english} => (?:\{{\s*)?({literal})'):
         yield from (json.loads(text) for text in re.findall(pattern, code)[:1])
 
 
 def card_texts():
-    """Both cards in the languages of the launcher, and the longest text of the released packs. Those run
-    with UAP, so that beside them only the Hotfixes can ask."""
+    """Both cards in the languages of the launcher, and the long texts of the released packs. Those run
+    with UAP, so that it is installed beside them, or only its Hotfixes ask."""
     sizes = '\tUAP\t485 MB\t', 'Needs 2 GB\\nand room for saves'
     source = (ROOT/'tools/launcher/src/window.rs').read_text(encoding='utf-8')
     uap, hotfix = (re.search(rf'"({start}[^"]*)"', source)[1] for start in ('Unofficial patch', 'Fix dialogues'))
@@ -515,10 +517,16 @@ def card_texts():
         yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(patches[0] + need)
         for text, note in zip(patches, (sizes[1], '')):
             yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(text, note)
-    for later in window_words()[names[-1]]:
-        text = 'У HD: ролики, портрети, сюжетні ілюстрації. Місця, якими ви ходите, залишаються з оригінальною графікою.'
-        yield text, later, patch(hotfix)
-        yield text, later, 'card\tpatch\tquiet\tUAP\t\tNone now.\t\t'
+    installed = patch(uap, 'Installed').replace('\task\t', '\tdone\t').removesuffix('Install')
+    for text, later in zip((
+            'В HD: ролики, портреты, сюжетные иллюстрации. Места, по которым вы ходите, остаются с оригинальной графикой.',
+            'У HD: ролики, портрети, сюжетні ілюстрації. Місця, якими ви ходите, залишаються з оригінальною графікою.',
+            'In HD: filmati, ritratti, illustrazioni della storia. I luoghi che attraversi mantengono la grafica originale.',
+            'In HD: Filme, Porträts, Bilder zur Geschichte. Die Orte, die du durchquerst, behalten ihre Originalgrafik.',
+            'W HD: filmy, portrety, ilustracje fabularne. Miejsca, które odwiedzasz, zachowają oryginalną grafikę.',
+            'HD化する項目：ムービー, 肖像画, 物語のスライド 移動中の風景は元のグラフィックのままです。'), window_words()[names[-1]]):
+        for other in (patch(hotfix), installed, 'card\tpatch\tquiet\tUAP\t\tNone now.\t\t'):
+            yield text, later, other
 
 
 def test_words_keep_their_size(ui):
