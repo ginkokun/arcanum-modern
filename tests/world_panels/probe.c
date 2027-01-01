@@ -12,7 +12,7 @@ static void probe_length(int piece, SDL_FRect rect);
 static void probe_icon(int number, SDL_FRect rect);
 static void probe_piece(int piece, SDL_FRect rect);
 static void probe_slip(SDL_FRect rect);
-static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame);
+static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame, bool sign);
 static void probe_sky(float middle, float midnight, float hour, int moon);
 #define PROBE_WORLD
 #define main menu_main
@@ -401,8 +401,10 @@ static void probe_piece(int piece, SDL_FRect rect)
 /* The quest is a board of its own, and so are the maintained spells of a fight. What an order
  * costs is drawn before all panels. A hint comes and goes over the others. */
 static int hints;
+static SDL_FRect last_slip;
 static void probe_slip(SDL_FRect rect)
 {
+    last_slip = rect;
     SDL_FRect quest = quest_tracker_rect();
     bool quote = has(QUOTE) && !button_count, hint = !quote && memcmp(&rect, &quest, sizeof(quest)) && memcmp(&rect, &maintained_rect, sizeof(rect));
     hints += hint;
@@ -410,11 +412,12 @@ static void probe_slip(SDL_FRect rect)
     if (hint || slip_sheet) probe_face(rect, hint ? 'N' : quote ? 'Q' : 'B');
 }
 
-/* Of a face no more than an eighth stays outside its frame, and nothing is drawn beside it. */
+/* A face fills its frame. Of the sign of a creature no more than an eighth stays outside. Nothing is drawn beside the frame. */
 static int portraits;
-static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame)
+static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame, bool sign)
 {
-    assert(src.w > texture->w * 0.874f && src.h > texture->h * 0.874f && fabsf(dst.w / src.w - dst.h / src.h) < 0.001f);
+    assert(sign ? src.w > texture->w * 0.874f && src.h > texture->h * 0.874f : dst.w > frame.w - 0.01f && dst.h > frame.h - 0.01f);
+    assert(fabsf(dst.w / src.w - dst.h / src.h) < 0.001f);
     assert(dst.x > frame.x - 0.01f && dst.y > frame.y - 0.01f && dst.x + dst.w < frame.x + frame.w + 0.01f && dst.y + dst.h < frame.y + frame.h + 0.01f);
     portraits++;
 }
@@ -631,6 +634,32 @@ static void portraits_check(void)
     stdout = lines;
 }
 
+/* A long name stands below the board of the spells, with a controller beside it, and never over the party. */
+static void names_check(void)
+{
+    if (!world_sheet || !slip_sheet) return;
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    maintained_rect = (SDL_FRect) { (canvas_w - 482) / 2, 82, 482, 64 };
+    for (int length = 4; length < 90; length += 6) for (int seat = 0; seat < 4; seat++) {
+        gamepad.active = seat < 2;
+        tactical_named_seat = (SDL_FRect) { canvas_w / 2 + (seat % 2 ? 60 : -230), 20, 170, 56 };
+        SDL_strlcpy(tactical_named, words(30, length), sizeof(tactical_named));
+        assert(tactical_name_meets_spells());
+        draw_tactical_name();
+        if (!gamepad.active) assert(last_slip.y > maintained_rect.y + maintained_rect.h);
+        else if (seat) assert(last_slip.x > maintained_rect.x + maintained_rect.w);
+        else assert(last_slip.x + last_slip.w < maintained_rect.x);
+        assert(last_slip.x > party_player_rect().x + party_player_rect().w && last_slip.x + last_slip.w < canvas_w);
+    }
+    gamepad.active = false;
+    tactical_named[0] = '\0';
+    maintained_rect = (SDL_FRect) { 0 };
+    fclose(stdout);
+    stdout = lines;
+}
+
 /* The list of spells and the orders of a companion have the buttons of their own windows. */
 static void buttons_check(void)
 {
@@ -731,6 +760,7 @@ int main(int argc, char** argv)
         }
         scene = 0;
         portraits_check();
+        names_check();
         buttons_check();
         motion_check();
         clock_check();

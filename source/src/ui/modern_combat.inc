@@ -11,7 +11,7 @@ static Uint64 tactical_preview_time;
 enum { TACTICAL_LOG_CAPACITY = 128, TACTICAL_LOG_ROWS = 4 };
 static char tactical_lines[TACTICAL_LOG_CAPACITY][4096];
 static int tactical_line_count, tactical_line_head, tactical_log_scroll;
-static struct { int number; SDL_Texture* texture; float width,height; } tactical_portraits[64]; /* square for the party, high for the order of the fight */
+static struct { int number; SDL_Texture* texture; float width,height; } tactical_portraits[64]; /* small for the party, large for the order of the fight */
 static int tactical_portrait_count;
 
 /* Rendering can occur inside engine transitions, before the next UI tick.
@@ -179,12 +179,14 @@ static void tactical_portraits_clear(void)
     for(int i=0;i<tactical_portrait_count;i++)SDL_DestroyTexture(tactical_portraits[i].texture);
     tactical_portrait_count=0;
 }
-/* A picture that fills its frame, but loses no more than an eighth of its width or height:
- * the square sign of a creature stays whole enough, with a dark stripe above and below. */
-static void covered_texture(SDL_Texture* texture,float width,float height,SDL_FRect rect)
+/* A picture that fills its frame: what is too much of it stays outside. The sign of a creature
+ * has to be told by its outline, so it loses no more than an eighth of its width or height and
+ * may leave a dark stripe above and below. */
+static void covered_texture(SDL_Texture* texture,float width,float height,SDL_FRect rect,bool sign)
 {
     if(!texture || width<=0 || height<=0)return;
-    float across=rect.w/width,down=rect.h/height,scale=fminf(fmaxf(across,down),fminf(across,down)*8/7);
+    float across=rect.w/width,down=rect.h/height,scale=fmaxf(across,down);
+    if(sign)scale=fminf(scale,fminf(across,down)*8/7);
     SDL_FRect src={0,0,fminf(width,rect.w/scale),fminf(height,rect.h/scale)};
     src.x=(width-src.w)/2;src.y=(height-src.h)/2;
     SDL_FRect dst={rect.x+(rect.w-src.w*scale)/2,rect.y+(rect.h-src.h*scale)/2,src.w*scale,src.h*scale};
@@ -199,11 +201,11 @@ static void tactical_portrait(int64_t actor,SDL_FRect rect)
     if(!portrait){
         tig_art_id_t id;ArtTexture* art;
         if(tactical_portrait_fills && tig_art_interface_id_create(number,0,0,0,&id)==TIG_OK && (art=art_get(id)))
-            covered_texture(art->texture,art->width,art->height,rect);
+            covered_texture(art->texture,art->width,art->height,rect,true);
         else draw_art(number,rect,true);
         return;
     }
-    /* The high picture of a face for a high frame, the square one for a square frame. */
+    /* Faces are square, 64 or 128 pixels wide. A frame that is filled shows a part of the large one. */
     int key=number*2+tactical_portrait_fills;
     int i=0;while(i<tactical_portrait_count && tactical_portraits[i].number!=key)i++;
     if(i==tactical_portrait_count && i<(int)SDL_arraysize(tactical_portraits)){
@@ -220,7 +222,7 @@ static void tactical_portrait(int64_t actor,SDL_FRect rect)
         }
     }
     if(i>=(int)SDL_arraysize(tactical_portraits))return;
-    if(tactical_portrait_fills)covered_texture(tactical_portraits[i].texture,tactical_portraits[i].width,tactical_portraits[i].height,rect);
+    if(tactical_portrait_fills)covered_texture(tactical_portraits[i].texture,tactical_portraits[i].width,tactical_portraits[i].height,rect,false);
     else fitted_texture(tactical_portraits[i].texture,tactical_portraits[i].width,tactical_portraits[i].height,rect);
 }
 /* The face in a frame that is higher than wide. */
@@ -446,8 +448,9 @@ static SDL_FRect tactical_quote_position(SDL_FRect quote,SDL_FRect inspection,SD
 
 /* The name of the fighter whose seat is under the pointer. It goes below the board of the
  * maintained spells when that lies under the seat. With a controller the hints of its
- * buttons begin there, so the name goes beside the board: on the left between the party
- * and the board, in two lines if need be, and over the party only when it is longer still. */
+ * buttons begin there, so the name goes beside the board: between the party and the board,
+ * or between the board and the edge of the screen, in two lines if need be. It never lies
+ * over the party. */
 static char tactical_named[1024];
 static SDL_FRect tactical_named_seat;
 static SDL_FRect maintained_rect;
@@ -458,9 +461,15 @@ static float tactical_name_half(void)
     return fminf(270,text_measure(0,tactical_named)/2+14.2f);
 }
 
+static float tactical_name_center(void)
+{
+    SDL_FRect party=party_player_rect();
+    return fmaxf(tactical_named_seat.x+tactical_named_seat.w/2,party.x+party.w+11+tactical_name_half());
+}
+
 static bool tactical_name_meets_spells(void)
 {
-    float center=tactical_named_seat.x+tactical_named_seat.w/2,half=tactical_name_half();
+    float center=tactical_name_center(),half=tactical_name_half();
     return *tactical_named && maintained_rect.w>0 && center+half>maintained_rect.x-4
         && center-half<maintained_rect.x+maintained_rect.w+4;
 }
@@ -469,16 +478,19 @@ static void draw_tactical_name(void)
 {
     if(!*tactical_named)return;
     SDL_FRect anchor=tactical_named_seat;
-    float center=anchor.x+anchor.w/2,most=540;
+    float center=tactical_name_center(),most=540;
     if(tactical_name_meets_spells()) {
         if(!gamepad.active)anchor=maintained_rect;
-        else if(center<canvas_w/2) {
+        else {
             SDL_FRect party=party_player_rect();
-            float end=maintained_rect.x-8,room=end-party.x-party.w-8;
-            if(room<2*tactical_name_half() && room>60
-                && !button_text_layout(0,tactical_named,room-28.4f,2*text_line_height()).shortened)most=room-4.4f;
-            center=end-fminf(tactical_name_half(),(most+4.4f)/2);
-        } else center=maintained_rect.x+maintained_rect.w+tactical_name_half()+8;
+            bool left=center<canvas_w/2;
+            float from=left?party.x+party.w+8:maintained_rect.x+maintained_rect.w+8;
+            float to=left?maintained_rect.x-8:hud_tip_right(anchor.y+anchor.h+6,2*text_line_height()+5);
+            ButtonTextLayout name=button_text_layout(0,tactical_named,fmaxf(80,fminf(most,to-from)-28.4f),2*text_line_height());
+            float wide=ceilf(fmaxf(name.ink[0].w,name.ink[1].w));
+            most=wide+24;
+            center=left?to-wide/2-14.2f:from+wide/2+14.2f;
+        }
     }
     hud_control_hint(tactical_named,anchor,center,most);
 }

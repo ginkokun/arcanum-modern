@@ -42,7 +42,7 @@ HOOKS = {
         ('static void hud_slip(SDL_FRect r)\n{\n', 'static void hud_slip(SDL_FRect r)\n{\n    probe_slip(r);\n'),),
     'modern_combat.inc': (
         ('    SDL_RenderTexture(renderer,texture,&src,&dst);\n}\nstatic bool tactical_portrait_fills;\n',
-         '    probe_portrait(texture, src, dst, rect);\n}\nstatic bool tactical_portrait_fills;\n'),),
+         '    probe_portrait(texture, src, dst, rect, sign);\n}\nstatic bool tactical_portrait_fills;\n'),),
     'modern_game_windows.inc': (
         ('static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
          'static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_piece(piece, rect);\n'),),
