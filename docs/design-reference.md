@@ -173,6 +173,12 @@ The world stays in view behind the window and does not answer to the pointer. Th
 
 Without game-board.png or game-pieces.png the window has its former look. tests/game_windows draws both looks at several sizes of screen and letters and compares them. It fails when the painted window lacks a control, a mark, a portrait or a word, has a smaller one or smaller letters, cuts a text that could be read before, touches its brass, leaves its case, or cannot be clicked where it is seen.
 
+## Slips
+
+What pops up or only tells something lies on a slip: thin dark wood, one thread of brass 1.5 pixels wide at 1920 × 1080, a small shade. What holds buttons and gauges keeps the brass rail and the steel corners. hud_slip in modern_slip.inc draws it at any size: the corners keep their shape, the straight parts repeat. hud_slip_line draws the line between two rows of a menu. Without game-slip.png the former box is drawn.
+
+A hint is as high as its lines, whatever letters they have, with 14 units beside the text. Its letters and the length at which it takes a second line are those of the former hint.
+
 ## Control states
 
 Players need to distinguish the control they are pointing at, the one they are pressing, and an alert from the game. With a controller, show the new focus as soon as it moves.
@@ -257,6 +263,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | bottom-bar.png | 2171 × 436 | The assembled bar is 2080 pixels wide. |
 | hud-atlas.png | 1536 × 1024 | Panel and control components. |
 | play-panel.png | 1536 × 1024 | Frame for in-game windows. |
+| game-slip.png | 1272 × 604 | The slip: wood that can follow itself, its edge with the thread, 2 pixels to a unit. At the right its shade and the thread alone. |
 | menu-scene.png | 3346 × 941 | The table behind every menu, as wide as a 32:9 screen. |
 | menu-board.png, menu-board-plain.png | 720 × 941 | The wooden board with and without the logo and buttons, and what lies in front of it. |
 | menu-board-shade.png | 1673 × 181 | How much light the board takes off the table, multiplied over rows 579 to 941 of menu-scene.png at half size. |
