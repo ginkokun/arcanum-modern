@@ -2,8 +2,8 @@
 use crate::{
     community_notice, save_preferences, send_feedback,
     text::{localized, status_text},
-    window::open_card,
-    App, Offer, Phase, Preferences, View, COMMUNITY_URL,
+    window::open_cards,
+    App, HdState, Offer, Phase, Preferences, View, COMMUNITY_URL,
 };
 use anyhow::Result;
 use std::{
@@ -30,6 +30,8 @@ pub(crate) enum Next {
 pub(crate) struct Controls {
     pub(crate) app: Arc<App>,
     prefs: Preferences,
+    /// The window shows all questions at once, and its answers name them.
+    pub(crate) together: bool,
     pub(crate) view: View,
     ready_at: Option<Instant>,
     pub(crate) play: bool,
@@ -43,18 +45,19 @@ pub(crate) struct Controls {
     pub(crate) movie_sizes: bool,
     /// When the HD offer appeared.
     pub(crate) offered_at: Option<Instant>,
-    /// A card that came by itself is shown, see `open_card`. It does not hold the countdown.
+    /// A card that came by itself is shown, see `open_cards`. It does not hold the countdown.
     card_shown: bool,
     feedback_status: String,
     sending: Option<mpsc::Receiver<String>>,
 }
 impl Controls {
     fn new(app: &Arc<App>, prefs: Preferences) -> Self {
-        let view = app.snapshot();
+        let view = app.snapshot().one_by_one();
         Self {
             app: app.clone(),
             prefs,
-            card_shown: !open_card(view.phase).is_empty(),
+            together: false,
+            card_shown: open_cards(&view) != [""; 2],
             view,
             ready_at: None,
             play: false,
@@ -71,6 +74,16 @@ impl Controls {
 
     fn tr(&self, fr: &str, en: &str) -> String {
         localized(&self.prefs.language, fr, en)
+    }
+
+    /// The state as this window can show it.
+    fn look(&self) -> View {
+        let v = self.app.snapshot();
+        if self.together {
+            v
+        } else {
+            v.one_by_one()
+        }
     }
 
     fn seconds_left(&self) -> u64 {
@@ -155,9 +168,40 @@ impl Controls {
         self.card_shown &= page != "news";
     }
 
+    /// The answers name their cards, so that none of them reaches a question that has just come.
+    fn answer(&mut self, v: &View, action: &str) -> bool {
+        // Without the names of cards, as when the window cannot read them, Play only starts the game.
+        if let Some(seen) = action.strip_prefix("play:").or((action == "play").then_some("")) {
+            if self.app.play_without(&seen.split(',').collect::<Vec<_>>()) {
+                self.play = true;
+                self.app.cancel();
+            }
+        } else if let Some(card) = action.strip_prefix("install:") {
+            let asked = v.question() == Some(card) || (card == "hd" && v.hd_state == HdState::Asking);
+            if self.app.install_card(card) {
+                self.play = false;
+                // As below. A card that was opened to install it stays.
+                if asked {
+                    self.card_shown = self.shows_improvements();
+                    self.improvements = false;
+                }
+            }
+        } else if let Some(name) = action.strip_prefix("pick:local:movies-") {
+            self.app.choose_movies(name);
+        } else {
+            // Without a name it is not clear what would be answered.
+            return action == "install";
+        }
+        true
+    }
+
     pub(crate) fn action(&mut self, action: &str) {
-        let v = self.app.snapshot();
-        if matches!(v.phase, Phase::OfferFrenchPack | Phase::OfferHd) && self.view.phase != v.phase && action != "quit" {
+        let v = self.look();
+        if self.together {
+            if self.answer(&v, action) {
+                return;
+            }
+        } else if matches!(v.phase, Phase::OfferFrenchPack | Phase::OfferHd) && self.view.phase != v.phase && action != "quit" {
             return;
         }
         if v.phase == Phase::OfferHd {
@@ -226,6 +270,9 @@ impl Controls {
             }
             _ => {}
         }
+        if self.together && action == "improvements" {
+            self.app.look_at_improvements();
+        }
         if !self.app.preview && (cfg!(unix) || matches!(action, "auto" | "auto-start")) {
             save_preferences(&self.app.root, &self.prefs);
         }
@@ -234,20 +281,26 @@ impl Controls {
     // Snapshot once per tick, never hold the application lock while calling
     // the window system (which may dispatch more messages synchronously).
     pub(crate) fn tick(&mut self) -> Next {
-        let v = self.app.snapshot();
+        let v = self.look();
         if !v.pack.language.is_empty() && self.prefs.language != v.pack.language {
             self.prefs.language.clone_from(&v.pack.language);
             if cfg!(windows) {
                 self.feedback_status.clear();
             }
         }
-        if v.pack.open || v.pack.picker_open || matches!(v.phase, Phase::OfferFrenchPack | Phase::OfferHd) {
+        // With all the questions on one page, a feedback that is being written stays open.
+        if v.pack.open
+            || v.pack.picker_open
+            || (!self.together && matches!(v.phase, Phase::OfferFrenchPack | Phase::OfferHd))
+        {
             self.feedback = false;
         }
         self.patch = v.phase.offer().or(self.patch);
-        let card = open_card(v.phase);
-        if open_card(self.view.phase) != card {
-            self.card_shown = !card.is_empty();
+        let (cards, before) = (open_cards(&v), open_cards(&self.view));
+        if cards == [""; 2] {
+            self.card_shown &= before == cards;
+        } else if cards.iter().zip(before).any(|(card, before)| !card.is_empty() && *card != before) {
+            self.card_shown = true;
         }
         self.movie_sizes &= v.phase == Phase::OfferHd;
         if v.phase == Phase::OfferHd && self.view.phase != v.phase {
@@ -265,7 +318,9 @@ impl Controls {
             self.play = false;
         }
         if v.ready {
-            if self.view.pack.picker_pending && !v.pack.picker_pending {
+            if (self.view.pack.picker_pending && !v.pack.picker_pending)
+                || (self.view.holds_the_start() && !v.holds_the_start())
+            {
                 self.ready_at = Some(Instant::now());
             }
             self.ready_at.get_or_insert_with(Instant::now);
@@ -281,6 +336,7 @@ impl Controls {
         if self.view.ready
             && !self.view.phase.fatal()
             && self.sending.is_none()
+            && !self.view.hd_ends()
             && (self.play || (self.auto_start() && self.seconds_left() == 0))
         {
             return Next::Launch;
@@ -442,11 +498,11 @@ pub(crate) mod tests {
         ui.app.set(|v| v.pack.picker_open = false);
         assert!(later(&mut ui) && !ui.shows_improvements());
         // A card that came by itself holds nothing, and the news stay open once they are chosen.
-        ui.app.set_phase(Phase::HdChoice(true));
+        ui.app.set_phase(Phase::FrenchPackChoice(true));
         assert!(later(&mut ui) && ui.shows_improvements());
         ui.action("news");
         assert!(later(&mut ui) && !ui.shows_improvements());
-        ui.app.set_phase(Phase::HdFailed(1));
+        ui.app.set_phase(Phase::FrenchPackFailed);
         assert!(!later(&mut ui) && ui.shows_improvements());
         // After an answer the card stays until the work is done. Its end does not close what is
         // being read, if the player has opened the page since.
@@ -552,6 +608,188 @@ pub(crate) mod tests {
         ui.app.set(|v| v.phase = Phase::RecoveryFailed);
         assert!(ui.tick() == Next::Wait);
         Ok(())
+    }
+
+    /// As with a window that shows both improvements at once.
+    fn together(root: &std::path::Path) -> Controls {
+        let _ = std::fs::create_dir(root.join("modern-ui"));
+        let mut ui = controls(root);
+        ui.together = true;
+        ui
+    }
+
+    fn skips_hd(root: &std::path::Path) -> bool {
+        std::fs::read_to_string(root.join("modern-ui/settings.ini")).is_ok_and(|text| text.contains("SkipHdOffer=1"))
+    }
+
+    #[test]
+    fn play_refuses_only_the_cards_that_were_seen() -> Result<()> {
+        let uap = Phase::Awaiting(Offer::English);
+        let refused = Phase::Preparing(Mode::Decline);
+        for (question, seen, phase, hd) in [
+            (uap, "uap,hd", refused, HdState::Refused),
+            (uap, "uap", refused, HdState::Asking),
+            (uap, "hd", Phase::Skipped, HdState::Refused),
+            (uap, "", Phase::Skipped, HdState::Asking),
+            // Another question has taken the place of the one that was seen.
+            (uap, "french", Phase::Skipped, HdState::Asking),
+            (Phase::Awaiting(Offer::EnglishHotfix), "uap", Phase::Skipped, HdState::Asking),
+            (Phase::Awaiting(Offer::EnglishHotfix), "hotfix", Phase::Preparing(Mode::DeclineHotfix), HdState::Asking),
+            (Phase::OfferFrenchPack, "uap", Phase::Skipped, HdState::Asking),
+            (Phase::OfferFrenchPack, "french,hd", Phase::FrenchPackChoice(false), HdState::Refused),
+            (Phase::Current, "hd", Phase::Current, HdState::Refused),
+            (Phase::Current, "uap", Phase::Current, HdState::Asking),
+        ] {
+            let tmp = tempfile::tempdir()?;
+            let mut ui = together(tmp.path());
+            ui.app.set(|v| {
+                v.phase = question;
+                v.hd_state = HdState::Asking;
+            });
+            assert!(ui.tick() == Next::Wait && ui.shows_improvements());
+            ui.action(&format!("play:{seen}"));
+            let v = ui.app.snapshot();
+            assert_eq!((v.phase, v.hd_state), (phase, hd), "{question:?} {seen}");
+            assert_eq!(skips_hd(tmp.path()), hd == HdState::Refused, "{question:?} {seen}");
+            assert!(ui.play && v.leaving && ui.app.cancelled() && !ui.app.stopped());
+            // A second press while the rest is checked does not bring other questions back.
+            ui.app.set_phase(Phase::Current);
+            ui.action("play:");
+            assert!(ui.app.snapshot().leaving);
+            // One press is enough, and no other question holds the start.
+            ui.app.set(|v| {
+                v.phase = Phase::Current;
+                v.ready = true;
+            });
+            assert!(ui.tick() == Next::Launch);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_but_an_answer_answers() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        // Play during the update is no refusal: the patch still asks, and has to be answered.
+        let mut ui = together(tmp.path());
+        ui.action("play:");
+        assert!(ui.play && ui.app.cancelled() && !ui.app.snapshot().leaving);
+        ui.app.set_phase(Phase::Awaiting(Offer::English));
+        assert!(ui.tick() == Next::Wait && !ui.play);
+        assert_eq!(ui.app.phase(), Phase::Awaiting(Offer::English));
+        // Installing takes back that earlier press.
+        ui.action("install:hotfix");
+        assert!(ui.app.phase().has_offer() && ui.app.cancelled());
+        ui.action("install:uap");
+        assert_eq!(ui.app.phase(), Phase::Preparing(Mode::Install));
+        assert!(!ui.app.cancelled() && ui.tick() == Next::Wait);
+        // Nothing can be started or closed during the installation, but HD can be agreed to.
+        ui.action("play:uap,hd");
+        ui.action("quit");
+        assert!(!ui.play && !ui.app.cancelled() && !ui.app.stopped());
+        ui.app.set(|v| v.hd_state = HdState::Asking);
+        ui.action("install:hd");
+        assert_eq!(ui.app.snapshot().hd_state, HdState::Waiting);
+
+        // Closing, the other pages and the automatic start are no answers either.
+        let mut ui = together(tmp.path());
+        let open = (Phase::Awaiting(Offer::English), HdState::Asking);
+        ui.app.set(|v| (v.phase, v.hd_state) = open);
+        for action in ["news", "feedback", "improvements", "auto-start", "install", "quit"] {
+            ui.action(action);
+            ui.tick();
+            let v = ui.app.snapshot();
+            assert_eq!((v.phase, v.hd_state), open, "{action}");
+        }
+        assert!(ui.app.stopped() && !skips_hd(tmp.path()));
+
+        // A window that could not read the names still starts the game, and refuses nothing.
+        let mut ui = together(tmp.path());
+        ui.app.set(|v| (v.phase, v.hd_state) = open);
+        ui.action("play");
+        let v = ui.app.snapshot();
+        assert!(ui.play && v.leaving && (v.phase, v.hd_state) == (Phase::Skipped, HdState::Asking));
+        Ok(())
+    }
+
+    #[test]
+    fn questions_do_not_interrupt_a_feedback() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        for both in [true, false] {
+            let mut ui = together(tmp.path());
+            ui.together = both;
+            ui.action("feedback");
+            ui.app.set_phase(Phase::OfferFrenchPack);
+            assert!(ui.tick() == Next::Wait);
+            assert_eq!(ui.feedback, both);
+            ui.action("improvements");
+            assert!(ui.tick() == Next::Wait && !ui.feedback && ui.shows_improvements());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_game_starts_after_the_helper_and_the_countdown_after_the_improvements() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut ui = together(tmp.path());
+        ui.app.set(|v| {
+            v.phase = Phase::Current;
+            v.ready = true;
+        });
+        for state in [
+            HdState::Checking,
+            HdState::Asking,
+            HdState::Waiting,
+            HdState::Downloading,
+            HdState::Failed(5),
+        ] {
+            ui.app.set(|v| v.hd_state = state);
+            ui.tick();
+            ui.ready_at = Some(Instant::now() - Duration::from_secs(8));
+            assert!(ui.tick() == Next::Wait, "{state:?}");
+            ui.app.set(|v| v.hd_state = HdState::Installed);
+            assert!(ui.tick() == Next::Wait && ui.seconds_left() == 4, "{state:?}");
+        }
+        ui.ready_at = Some(Instant::now() - Duration::from_secs(8));
+        assert!(ui.tick() == Next::Launch);
+
+        ui.app.set(|v| {
+            v.hd_state = HdState::Downloading;
+            v.hd_running = true;
+        });
+        ui.action("play:hd");
+        assert!(ui.play && ui.app.cancelled() && ui.tick() == Next::Wait);
+        ui.app.set(|v| {
+            v.hd_state = HdState::InGame;
+            v.hd_running = false;
+        });
+        assert!(ui.tick() == Next::Launch);
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_window_gets_one_question_at_a_time() {
+        let view = |phase, hd_state, ready| {
+            let v = View { phase, hd_state, ready, ..View::default() }.one_by_one();
+            (v.phase, v.ready)
+        };
+        let patch = Phase::Awaiting(Offer::English);
+        // HD comes after everything else, whenever it was found.
+        for state in [HdState::Checking, HdState::Asking, HdState::Waiting, HdState::Downloading, HdState::Failed(5)] {
+            assert_eq!(view(patch, state, false), (patch, false));
+            assert_eq!(view(Phase::PreparationFailed, state, true), (Phase::PreparationFailed, true));
+        }
+        for (state, phase, ready) in [
+            (HdState::Checking, Phase::Current, false),
+            (HdState::Asking, Phase::OfferHd, false),
+            (HdState::Waiting, Phase::HdDownload, false),
+            (HdState::Downloading, Phase::HdDownload, false),
+            (HdState::Failed(5), Phase::HdFailed(5), true),
+            (HdState::Refused, Phase::Current, true),
+            (HdState::Installed, Phase::Current, true),
+            (HdState::Unavailable(5), Phase::Current, true),
+        ] {
+            assert_eq!(view(Phase::Current, state, true), (phase, ready), "{state:?}");
+        }
     }
 
     #[test]

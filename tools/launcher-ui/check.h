@@ -131,6 +131,7 @@ static bool check_step(const char* step, const char** path, SDL_Window* window)
     else if (!strcmp(name, "focus")) puts(focus_item == NOTHING ? "focus nothing" : item_names[focus_item]);
     else if (!strcmp(name, "text"))
         printf("text line %d of %d, %d in view, %.0f wide\n", news.top, news.count, flow_rows(&news, news.top), news.box.w);
+    else if (!strcmp(name, "cards")) printf("below the end: %d %d\n", card_text[HD_CARD].last_top, card_text[PATCH_CARD].last_top);
     else if (!strcmp(name, "targets")) {
         for (int i = 0; i < ITEM_COUNT; ++i)
             if (items[i].is) printf("target %s %.2f %.2f %.2f %.2f %s\n", item_names[i], items[i].r.x, items[i].r.y,
@@ -170,6 +171,7 @@ static int run_check(int argc, char** argv, SDL_Window* window)
         }
         read_state(path);
         if (!state) return 1;
+        watch_cards(window);
         if (!handle_events(path, window)) break;
     }
     fflush(stdout);

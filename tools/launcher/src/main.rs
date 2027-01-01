@@ -7,12 +7,14 @@ use renaissance_desktop::{
 };
 
 mod hd_offer;
+use hd_offer::HdState;
 mod install;
 mod notes;
 use notes::{history_text, release_text, Notes};
 mod packs;
 mod platform;
 mod preparation;
+use preparation::Patch;
 mod process_log;
 mod source;
 mod text;
@@ -139,8 +141,9 @@ enum Phase {
     OfferFrenchPack,
     FrenchPackChoice(bool),
     FrenchPackFailed,
+    // Only in what an older window is shown, see `View::one_by_one`.
     OfferHd,
-    HdChoice(bool),
+    HdDownload,
     HdFailed(i32),
 }
 
@@ -172,6 +175,14 @@ impl Phase {
     fn fatal(self) -> bool {
         matches!(self, Self::GameRunning | Self::RecoveryFailed)
     }
+
+    /// The launcher is busy with its own version, and everything else comes after it.
+    fn updating(self) -> bool {
+        matches!(
+            self,
+            Self::Checking | Self::Downloading | Self::Verifying | Self::Installing | Self::RestartPending
+        )
+    }
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -185,7 +196,16 @@ struct View {
     installed: String,
     ready: bool,
     stage: String,
+    /// What is known about the patch beside its phases.
+    patch: Patch,
+    /// Play has answered the questions: no other one comes before the game.
+    leaving: bool,
     hd: Option<hd_offer::HdOffer>,
+    hd_state: HdState,
+    /// The helper downloads HD files at this moment.
+    hd_running: bool,
+    /// The player has opened the page of the improvements.
+    hd_opened: bool,
 }
 
 struct App {
@@ -267,6 +287,7 @@ impl App {
     }
     fn set(&self, f: impl FnOnce(&mut View)) {
         f(&mut self.state.lock().unwrap());
+        self.changed.notify_all();
     }
     fn set_phase(&self, phase: Phase) {
         self.set(|v| v.phase = phase);
@@ -287,7 +308,7 @@ impl App {
         self.log(format_args!("{e:#}"));
     }
     fn cancel(&self) {
-        self.cancel_update.store(true, Ordering::Release);
+        self.set(|_| self.cancel_update.store(true, Ordering::Release));
     }
     fn cancelled(&self) -> bool {
         self.cancel_update.load(Ordering::Acquire)
@@ -308,17 +329,25 @@ impl App {
             return;
         }
         if !self.phase().fatal() && !self.stopped() {
-            if let Err(e) = self.prepare_uap() {
-                self.record(e);
-                self.set_phase(Phase::PreparationFailed);
-            }
-            if !self.stopped() {
-                self.prepare_packs();
-            }
-            if let Err(e) = self.prepare_hd() {
-                self.record(e);
-            }
+            self.look_for_hd(false);
+            let patch = self.prepare_uap();
+            self.prepare_rest(patch);
         }
+        self.finish_preparation();
+    }
+
+    /// The languages depend on the patch, so they come after it.
+    fn prepare_rest(&self, patch: Result<()>) {
+        if let Err(e) = patch {
+            self.record(e);
+            self.set_phase(Phase::PreparationFailed);
+        }
+        if !self.stopped() {
+            self.prepare_packs();
+        }
+    }
+
+    fn finish_preparation(self: &Arc<Self>) {
         self.set(View::finish_preparation);
         if self.snapshot().pack.open {
             self.pack_command("open");
@@ -330,11 +359,16 @@ impl App {
             return ui::show_launcher(self, p);
         }
         let shown = thread::scope(|scope| {
-            let worker = scope.spawn(|| self.run());
+            let worker = scope.spawn(|| {
+                self.run();
+                self.serve_patch();
+            });
+            let hd = scope.spawn(|| self.serve_hd());
             let shown = ui::show_launcher(self, p);
             self.stop();
+            let (worker, hd) = (worker.join(), hd.join());
             worker
-                .join()
+                .and(hd)
                 .map(|()| shown)
                 .map_err(|_| anyhow::anyhow!("launcher worker failed"))
         })?;

@@ -30,6 +30,8 @@ impl LanguageChoice {
 pub struct PackPage {
     pub open: bool,
     pub working: bool,
+    /// Packs are changed, not only listed.
+    pub job: bool,
     pub confirm: bool,
     pub index: usize,
     pub id: String,
@@ -169,6 +171,7 @@ impl App {
                 return;
             }
             page.working = true;
+            page.job = matches!(cmd, "apply" | "remove");
             page.action.clear();
             if cmd == "open" {
                 page.index = 0;
@@ -187,6 +190,9 @@ impl App {
         let app = self.clone();
         let command = cmd.to_owned();
         std::thread::spawn(move || {
+            if page.job {
+                app.wait_for_turn();
+            }
             match Store::open(&app.root, &engine) {
                 Ok(mut store) => {
                     store.catalogue_url = app.source.get().map(|source| source.catalogue.clone());
@@ -195,6 +201,7 @@ impl App {
                 Err(err) => page.text = err.to_string(),
             }
             page.working = false;
+            page.job = false;
             app.set(|v| v.pack = page);
         });
     }
@@ -506,6 +513,7 @@ impl App {
                 page.picker_choices.clear();
             }
             page.working = true;
+            page.job = matches!(choice, Some(("download", _)));
             page.picker_status = localized(
                 &page.language, "Vérification des langues…", "Checking languages…",
             );
@@ -522,6 +530,9 @@ impl App {
         let choice = choice.map(|(kind, id)| (kind == "download", id.to_owned()));
         let opening = choice.is_none();
         std::thread::spawn(move || {
+            if page.job {
+                app.wait_for_turn();
+            }
             match open_store(&app.root, &engine) {
                 Ok(mut store) => {
                     let cancelled = || app.game_language_cancelled();
@@ -563,6 +574,7 @@ impl App {
     pub(super) fn finish_game_language_picker(&self, mut page: PackPage, opening: bool) {
         page.picker_pending = false;
         page.working = false;
+        page.job = false;
         self.set(|v| {
             // Escape or an outside click can dismiss the list while its
             // worker is validating packs. Do not reopen from its snapshot.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{packs::LanguageChoice, process_log::ProcessLog, text::pack_labels, window::{self, Lines}};
+use crate::{packs::LanguageChoice, preparation::offer_name, process_log::ProcessLog, text::pack_labels, window::{self, Lines}};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(target_os = "linux")]
@@ -177,13 +177,13 @@ impl Controls {
         out.add("for", &[&format!("{:08x}", window::checksum(state))]);
 
         let slow = !v.ready && matches!(v.phase, Phase::Downloading | Phase::Verifying);
-        let mut play = if v.phase.has_offer() || slow { v.play_label(lang) } else { self.tr("Jouer", "Play") };
+        let mut play = if slow || (!self.together && v.phase.has_offer()) { v.play_label(lang) } else { self.tr("Jouer", "Play") };
         if self.auto_start() {
             play.push_str(&format!(" · {}", self.seconds_left()));
         }
         out.add("play", &[&play, flag(slow)]);
         out.add("auto", &[&self.tr("Lancer le jeu automatiquement", "Launch the game automatically")]);
-        let (warning, first, mut second) = window::status_lines(v, lang);
+        let (warning, first, mut second) = window::status_lines(v, lang, !self.feedback && self.shows_improvements());
         if second.is_empty() && v.pack.picker_fixed {
             second = self.tr("ARCANUM_UI_LANGUAGE définit la langue.", "ARCANUM_UI_LANGUAGE controls the language.");
         }
@@ -201,8 +201,18 @@ impl Controls {
 
         out.add("improvements", &[&self.tr("Améliorations", "Improvements")]);
         out.add("page", &[if self.shows_improvements() { "improvements" } else { "news" }]);
+        // A window that reads this line says so, and is then shown all questions at once.
+        let asked = u8::from(v.question().is_some()) + u8::from(v.hd_state == HdState::Asking);
+        out.add("questions", &[&if asked == 0 { String::new() } else { asked.to_string() }]);
         crate::hd_offer::show(v, lang, &mut out);
         out.add_card("patch", &window::patch_card(v, self.patch, lang));
+        // The name of each card in the answers of the window.
+        if v.hd_state.can_install() {
+            out.add("answer", &["hd", "hd"]);
+        }
+        if let Some(name) = v.question().or(v.patch.offer().map(offer_name)) {
+            out.add("answer", &["patch", name]);
+        }
 
         let release_notes = self.tr("Notes de version", "Release notes");
         let none = v.notes.text.is_empty();
@@ -251,6 +261,10 @@ impl Controls {
             if let Some((body, email)) = decode_feedback(fields) {
                 self.send(body, email);
             }
+            return;
+        }
+        if action == "window:1" {
+            self.together = true;
             return;
         }
         if let Some((width, height)) = action.strip_prefix("display:").and_then(|s| s.split_once(':')) {
@@ -638,13 +652,13 @@ mod tests {
             v.pack.picker_name = "English".into();
         });
         let wait = "You can play as soon as it is done.";
-        let refusal = "If you continue without installing, you will not be asked again.";
+        let refusal = "You can play without the improvements: nothing will ask again, they stay in Improvements.";
         for (phase, play, status, page, patch) in [
             (Phase::Current, ["Play · 4", "0"], ["0", "Your game is up to date.", ""], "news", "quiet"),
             (
                 Phase::Awaiting(Offer::English),
                 ["Continue without installing", "0"],
-                ["0", "Optional installation: choose an option.", refusal],
+                ["0", refusal, ""],
                 "improvements",
                 "ask",
             ),
@@ -690,6 +704,10 @@ mod tests {
             assert!(cards.len() == 2 && cards.iter().all(|card| card.len() == 8));
             assert_eq!((cards[0][1], cards[0][2], cards[1][1], cards[1][2]), ("hd", "quiet", "patch", patch));
             assert_eq!(cards[1][7], if patch == "ask" { "Install" } else { "" });
+            let asks = patch == "ask";
+            assert_eq!(line("questions"), [if asks { "1" } else { "" }]);
+            assert_eq!(window.contains("\nanswer\tpatch\tuap\n"), asks);
+            assert!(!window.contains("\nanswer\thd"));
         }
         // Its own language waits, the game does not.
         app.set(|v| v.pack_update = Some(PackUpdate::Downloading("Français 1.1.0".into())));
@@ -697,6 +715,88 @@ mod tests {
         let window = ui.window_state("");
         assert!(window.contains("\nplay\tPlay\t0\n"));
         assert!(window.contains("\nstatus\t0\tUpdating Français 1.1.0.\tYou can play, it will wait.\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_window_that_says_so_shows_all_questions_at_once() -> Result<()> {
+        use crate::{preparation::Reason, Patch};
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let tmp = tempfile::tempdir()?;
+        let app = App::new(tmp.path().to_owned(), vec![], false);
+        let mut ui = Controls::new(&app, Preferences { language: "en".into(), auto_play: true });
+        let show = |ui: &mut Controls, phase: Phase, patch: Patch, hd: HdState| {
+            app.set(|v| {
+                (v.phase, v.patch, v.hd_state) = (phase, patch, hd);
+                v.ready = !phase.has_offer() && !matches!(phase, Phase::Preparing(_));
+            });
+            ui.tick();
+            ui.window_state(&ui.renderer_state())
+        };
+        let uap = Phase::Awaiting(Offer::English);
+        let refusal = "You can play without the improvements: nothing will ask again, they stay in Improvements.";
+        let later = "You can play without the improvements, they stay in Improvements.";
+        let window = show(&mut ui, uap, Patch::Unknown, HdState::Asking);
+        assert!(window.contains("\nplay\tContinue without installing\t0\n") && window.contains("\nquestions\t1\n"));
+        // The Install of such a window has no name, so there is only one.
+        let window = show(&mut ui, uap, Patch::Unknown, HdState::Refused);
+        assert!(window.contains("\nanswer\tpatch\tuap\n") && !window.contains("\nanswer\thd"));
+        let window = show(&mut ui, Phase::Current, Patch::Available(Offer::English), HdState::Asking);
+        assert!(window.contains("\nanswer\thd\thd\n") && !window.contains("\nanswer\tpatch") && !window.contains("\tInstall\n"));
+        ui.renderer_action("window:1");
+        for (phase, patch, hd, lines) in [
+            (uap, Patch::Unknown, HdState::Asking, vec![
+                "play\tPlay\t0".to_owned(), format!("status\t0\t{refusal}\t"), "questions\t2".into(),
+                "answer\thd\thd".into(), "answer\tpatch\tuap".into(), "page\timprovements".into(),
+            ]),
+            // HD files that are still looked for ask at the next start.
+            (uap, Patch::Unknown, HdState::Checking, vec![format!("status\t0\t{later}\t"), "questions\t1".into()]),
+            // What was refused can still be installed, and nothing asks for it.
+            (Phase::Current, Patch::Available(Offer::EnglishHotfix), HdState::Refused, vec![
+                "status\t0\tYour game is up to date.\t".into(), "questions\t".into(),
+                "answer\thd\thd".into(), "answer\tpatch\thotfix".into(), "page\tnews".into(),
+            ]),
+            (Phase::Offline, Patch::Unknown, HdState::Asking, vec![
+                format!("status\t1\tUpdate check unavailable. You can still play.\t{refusal}"), "questions\t1".into(),
+            ]),
+            (Phase::Current, Patch::Unknown, HdState::Failed(5), vec![
+                "status\t1\tNo connection.\tThe downloaded part is kept.".into(), "questions\t".into(),
+            ]),
+        ] {
+            let window = show(&mut ui, phase, patch, hd);
+            for line in lines {
+                assert!(window.lines().any(|l| l == line), "{phase:?} {hd:?}: {line}\n{window}");
+            }
+        }
+        // Nobody has seen the card behind these pages.
+        for page in ["feedback", "news"] {
+            ui.renderer_action(page);
+            let window = show(&mut ui, Phase::Current, Patch::Unknown, HdState::Asking);
+            assert!(window.contains(&format!("\nstatus\t0\t{later}\t\n")) && window.contains("\nquestions\t1\n"), "{page}");
+        }
+        // The cards say what they wait for, what is done, and why nothing is offered.
+        let card = |window: &str, name: &str| {
+            let line = window.lines().find(|l| l.starts_with(&format!("card\t{name}\t"))).unwrap();
+            line.split('\t').map(str::to_owned).collect::<Vec<_>>()
+        };
+        let window = show(&mut ui, Phase::Current, Patch::Installed("en"), HdState::Checking);
+        let patch = card(&window, "patch");
+        assert_eq!((&*patch[2], &*patch[3], &*patch[6], &*patch[7]), ("done", "UAP 2.0.2, Hotfixes 1.2.0", "Installed", ""));
+        assert_eq!(card(&window, "hd")[5], "Checking the HD files…");
+        // They are looked for once the update is through.
+        let window = show(&mut ui, Phase::Checking, Patch::Unknown, HdState::Unknown);
+        assert_eq!(card(&window, "hd")[5], "Checking the HD files…");
+        for (reason, words) in [
+            (Reason::OldSystem, "macOS 13"),
+            (Reason::UnknownGame, "This edition of the game"),
+            (Reason::UnknownPatch, "is not UAP 2.0.2"),
+            (Reason::Other, "No patch is offered now."),
+        ] {
+            let window = show(&mut ui, Phase::Current, Patch::Unavailable(reason), HdState::Unavailable(5));
+            let patch = card(&window, "patch");
+            assert!(patch[2] == "quiet" && patch[5].contains(words), "{}", patch[5]);
+            assert!(card(&window, "hd")[5].ends_with("Open this page again to retry."));
+        }
         Ok(())
     }
 
