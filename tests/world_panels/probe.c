@@ -990,6 +990,7 @@ static void talk_check(void)
     memset(&gamepad, 0, sizeof(gamepad));
     mouse_x = mouse_y = -100;
     portrait_number = -1;
+    SDL_DestroyTexture(portrait_texture);
     portrait_texture = NULL;
     button_count = laid_count = scene = 0;
     fclose(stdout);
