@@ -495,7 +495,7 @@ static void sheet_scheme_list(int64_t obj, SDL_FRect board)
     work_turn(previous, 655, false, sheet_scheme_page > 0);
     work_turn(next, 656, true, sheet_scheme_page + 1 < pages);
     /* On bare steel the number is hard to read. */
-    const float high = text_scale > 100 ? 27 : 22;
+    const float high = text_scale > 100 ? 30 : 22;
     game_piece(PIECE_WELL, sheet_at(board, 621.25f - 33, 356 - high / 2, 66, high));
     work_page(previous, next, sheet_scheme_page + 1, pages);
 }
@@ -627,8 +627,8 @@ static void draw_sheet_window(int64_t obj, bool playing)
         const char* scheme = auto_level_scheme_name(auto_level_scheme_get(obj));
         description_scroll = description_max = 0;
         const bool low = under > field.h - 112; /* the note leaves less room than the two names take */
-        const SDL_FRect name = { field.x + 12, field.y + (low ? 35 : 60), field.w - 24, low ? 27 : inside_field ? 36 : 52 };
-        if (!inside_field || notice.y >= name.y) button_label(2, character_text(140), (SDL_FRect) { name.x, field.y + (low ? 7 : 17), name.w, low ? 27 : 40 }, false, GAME_NAME);
+        const SDL_FRect name = { field.x + 12, field.y + (low ? 45 : 60), field.w - 24, low ? 32 : inside_field ? 36 : 52 };
+        if (!inside_field || notice.y >= name.y) button_label(2, character_text(140), (SDL_FRect) { name.x, field.y + (low ? 10 : 17), name.w, low ? 33 : 40 }, false, GAME_NAME);
         if (!inside_field || notice.y >= name.y + name.h) button_label(1, scheme ? game_text(scheme) : "", name, false, GAME_TEXT);
     } else {
         char detail[8192];

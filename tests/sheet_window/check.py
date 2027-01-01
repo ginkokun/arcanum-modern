@@ -90,6 +90,8 @@ def light(color):
 
 def described(window):
     """The texts beside the arrows of the description."""
+    if '540' not in controls(window):
+        return [] # the field has only the name of a scheme
     up = controls(window)['540'][0]
     return [(rect, text) for rect, text in window.texts if up[1] - 14 < rect[1] < up[1] + 140 and rect[0] < up[0] and rect[2] > 1]
 
