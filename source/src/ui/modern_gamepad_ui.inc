@@ -1258,10 +1258,11 @@ static SDL_FRect game_tips;
 static bool game_tips_over; /* something lies on that wood, so they stand over the window */
 static float game_tips_letters[2] = { 1, 1 }; /* the share of their size that enlarged letters keep: names, hints */
 
-/* The height of a sign. It grows with the letters beside it, as in any other text, and gives way with them. */
-static float pad_tip_sign(void)
+/* The height of a sign. It grows with the letters beside it, as in any other text. When those give
+ * way, only the sign before a tip does too, down to the size it had in the former strip. */
+static float pad_tip_sign(float letters)
 {
-    return fmaxf(28, fonts[0].size * 1.12f * game_tips_letters[1]);
+    return fmaxf(28, fonts[0].size * 1.12f * letters);
 }
 
 /* Cuts "Assign quick slot · LB/RB: scroll" at its dots. */
@@ -1282,7 +1283,7 @@ static int pad_tip_parts(char* text, const char** parts, int room)
 /* One tip. The signs of buttons in it are as tall as the one before it, and on the same line. */
 static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
 {
-    float x = r.x, height = pad_tip_sign();
+    float x = r.x, height = pad_tip_sign(1);
     while (*text) {
         const char* sign = strstr(text, "\xee\x80"); /* pad_mark_text() */
         float width;
@@ -1308,7 +1309,7 @@ static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
  * and may be missing. Returns the width of the line. */
 static float pad_tips_line(const SDL_GamepadButton* glyphs, const char* const* labels, const bool* hints, int count, SDL_FRect r, bool draw)
 {
-    float x = r.x, gap = 24 * game_tips_letters[1], sign = pad_tip_sign(); /* the gaps give way with the hints */
+    float give = game_tips_letters[1], x = r.x, gap = 24 * give * give, sign = pad_tip_sign(give); /* the gaps give way with the hints */
     for (int i = 0; i < count; i++) {
         if (glyphs[i] != SDL_GAMEPAD_BUTTON_INVALID) {
             if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - sign) / 2, sign, sign }, glyphs[i]);
@@ -1436,7 +1437,7 @@ static void game_focus(SDL_FRect r, SDL_FRect cell)
     if (cell.w < r.w - 2 || cell.h < r.h - 2) fill(cell, (SDL_Color) { 255, 214, 140, 52 });
     /* The line has round corners and throws some light inwards too. */
     SDL_FRect line = menu_pixels(r.x - 1, r.y - 1, r.x + r.w + 1, r.y + r.h + 1);
-    int thick = SDL_max(2, (int)roundf(2.5f * density)), glow = (int)fminf(9 * density, fminf(line.w, line.h) * density * .2f);
+    int thick = SDL_max(2, (int)roundf(1.7f * density)), glow = (int)fminf(9 * density, fminf(line.w, line.h) * density * .2f);
     for (int i = 0; i < thick + glow; i++) {
         float fade = 1 - (float)(i - thick + 1) / (glow + 1), radius = thick + 1, up = fmaxf(0, radius - i - .5f);
         game_ring(line, i, SDL_max(0, (int)roundf(radius - sqrtf(radius * radius - up * up)) - i), (SDL_Color) { 255, 212, 128, (Uint8)(i < thick ? 255 : 92 * fade * fade) });
@@ -1462,6 +1463,7 @@ static void pad_draw(void)
             /* The frame goes round the whole thing, not round one of its cells. */
             bool whole=!inven_ui_drag_item_obj_get() && inside(thing,focus.x+focus.w/2,focus.y+focus.h/2);
             game_focus(whole?thing:focus,focus);
+            if(whole)inventory_pile_over(thing);
         } else if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
             pad_draw_focus(focus);
     }
