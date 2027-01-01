@@ -272,6 +272,33 @@ static float game_header_height(const ModernInventory* inv, float width, bool lo
     return fmaxf(low, game_partner_name(inv, width - game_partner_face(width, low) - 26) + load + 8);
 }
 
+/* The signs that intgame_examine_portrait() chooses for the kinds of containers, by their number in
+ * interface.mes, and the pictures of tools/game-signs for them. A number that is not here, or all of
+ * them without game-signs.png, shows the sign of the game. */
+static const struct {
+    short number, sign;
+} container_signs[] = {
+    { 435, SIGN_CHEST }, /* containericon.art: chests, barrels, crates, whatever has no sign of its own */
+    { 832, SIGN_JUNK },
+    { 833, SIGN_BODY },
+    { 834, SIGN_SAFE },
+    { 835, SIGN_BIN },
+    { 836, SIGN_PLANT },
+    { 837, SIGN_ALTAR_GOOD },
+    { 838, SIGN_ALTAR_NEUTRAL },
+    { 839, SIGN_ALTAR_EVIL },
+};
+
+static bool container_sign(int number, SDL_FRect rect)
+{
+    for (int i = 0; game_signs_sheet && i < (int)SDL_arraysize(container_signs); i++) {
+        if (container_signs[i].number != number) continue;
+        game_sheet_piece(game_signs_sheet, &game_signs[container_signs[i].sign], rect, (SDL_Color) { 255, 255, 255, 255 });
+        return true;
+    }
+    return false;
+}
+
 static void game_portrait(int64_t viewer, int64_t obj, SDL_FRect face)
 {
     int number = obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE)) ? portrait_get(obj) : 0;
@@ -282,8 +309,7 @@ static void game_portrait(int64_t viewer, int64_t obj, SDL_FRect face)
     }
     game_piece(PIECE_FACE, face);
     SDL_FRect sign = { face.x + 3, face.y + 3, face.w - 6, face.h - 6 };
-    if (number == 435) game_piece(PIECE_CHEST, sign); /* containericon.art: any container without a sign of its own */
-    else draw_art(number, sign, true);
+    if (!container_sign(number, sign)) draw_art(number, sign, true);
 }
 
 static void game_partner(const ModernInventory* inv, SDL_FRect r, bool loaded)

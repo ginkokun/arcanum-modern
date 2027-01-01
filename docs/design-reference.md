@@ -142,7 +142,7 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Line | Between rows or columns, drawn by game_seam: a dark cut of one pixel and the brass at its bottom, one pixel at 1920x1080 or two between the rows of a list, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light, and its brass is even, because on black every spot would show. |
 | Button | Every command with a word. Red marks what is switched on. |
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
-| Sign of a container | A walnut chest with iron straps and a brass lock, a picture of its own (PIECE_CHEST), for any container that the game shows with its general sign. Safes, bodies and other containers with a sign of their own keep it. |
+| Sign of a container | One picture for every sign that the engine has for its kinds of containers: a walnut chest for the general one, a safe, a bin, a plant, junk, a body, and a good, a neutral and an evil altar. All are modelled and stand in one light. The table container_signs in modern_inventory_window.inc gives the number of each: a kind that is not in it, and all of them without game-signs.png, have the sign of the game. |
 | Plate on pins | A member of the party. The pins go down behind the case and never cross its edge. |
 | Marks | Small castings on an item: a barred red disc for what cannot be used, an iron weight for a penalty, a gold coin with an exclamation mark for what the merchant cannot afford. Their shapes differ, not only their colors. All three are alike in size: 22 units, and 18 where the item is one cell wide or high, so that two stand side by side in one cell. |
 
@@ -391,6 +391,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 | game-fittings.png | 2048 × 1340 | What the inventory does not need: for spells, skills, schematics, sleep, fate, amounts and maps, on the same scale. |
 | game-book.png | 128 × 752 | The ribbon and the marks of the log book. |
+| game-signs.png | 508 × 508 | The nine signs of containers, each as large as a screen of 3840 × 2160 shows it. |
 | game-papers.png | 2048 × 2252 | What one reads: the book, a sheet, a plaque, the writing pad and the print, and the slip of a note, 1.2 pixels to a unit. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
@@ -402,6 +403,8 @@ tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with th
 tools/game-papers makes game-papers.png and modern_game_papers.inc: 6.9 MB on the disk and 18.4 MB of texture memory.
 
 tools/game-book makes game-book.png and modern_game_book.inc: 31 KB on the disk and 0.4 MB of texture memory.
+
+tools/game-signs makes game-signs.png and modern_game_signs.inc: 521 KB on the disk and 1 MB of texture memory. It follows the light through a model of each container, which takes a graphics card about ten minutes.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

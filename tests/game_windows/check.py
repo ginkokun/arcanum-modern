@@ -23,6 +23,8 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from menu_windows import check as menu  # noqa: E402
 
 BOARD, SHEET, SLIP = 'game-board.png', 'game-pieces.png', 'game-slip.png'
+# The signs of containers, and the windows that have one: the last container is of an unknown kind.
+CONTAINERS, SIGNED = 'game-signs.png', {'chest': True, 'chest-pad': True, 'chest-lesson-pad': False}
 # The Steam Deck with large letters as well, and a screen of 5:4.
 SCREENS = (*menu.SCREENS, '1280x800:150:150', '1280x1024:125:125', '1280x1024:100:100')
 # The arrows of a card. A card that shows more needs none.
@@ -309,6 +311,13 @@ def main():
             if draw(language, screens[:1], BOARD, SLIP) not in former:
                 said.append(f'{language}: without {BOARD} the windows are not the former ones')
             (before, asked), (after, asked_too) = menu.windows(former), menu.windows(painted)
+            for window in after:
+                if any(name.endswith(CONTAINERS) for _, name in window.pictures) != SIGNED.get(window.name, False):
+                    said.append(f'{language}, {window.screen}: {window.name} has the wrong sign of a container')
+            # Without their sheet every container has the sign of the game, which probe.c asks for, and all else stays.
+            for window, plain in zip(after, menu.windows(draw(language, screens[:1], CONTAINERS))[0]):
+                if plain.pictures != [found for found in window.pictures if not found[1].endswith(CONTAINERS)]:
+                    said.append(f'{language}, {window.screen}: {window.name} without {CONTAINERS} changes more than the sign')
             said += [f'{language}: {text}' for text in {**asked, **asked_too}]
             assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
             for old, new in zip(before, after):

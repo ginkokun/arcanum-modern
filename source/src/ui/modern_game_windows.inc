@@ -4,8 +4,9 @@
  * reasons for the numbers. drawing_game_window is set only while one of these windows
  * is drawn; without the pictures it stays unset and the window keeps its former look. */
 #include "modern_game_pieces.inc"
+#include "modern_game_signs.inc"
 
-static SDL_Texture *game_board, *game_sheet;
+static SDL_Texture *game_board, *game_sheet, *game_signs_sheet;
 
 static SDL_Texture* menu_picture_load(const char* path);
 static SDL_FRect menu_pixels(float left, float top, float right, float bottom);
@@ -24,7 +25,8 @@ static void game_windows_release(void)
 {
     SDL_DestroyTexture(game_board);
     SDL_DestroyTexture(game_sheet);
-    game_board = game_sheet = NULL;
+    SDL_DestroyTexture(game_signs_sheet);
+    game_board = game_sheet = game_signs_sheet = NULL;
     drawing_game_window = false;
 }
 
@@ -36,6 +38,13 @@ static void game_windows_load(void)
     game_sheet = menu_picture_load("modern-ui/game-pieces.png");
     if (game_sheet) SDL_GetTextureSize(game_sheet, &width, &height);
     if (!game_board || width != GAME_PIECES_WIDTH || height != GAME_PIECES_HEIGHT) game_windows_release();
+    if (!game_sheet) return;
+    /* Without these the containers have the signs of the game. */
+    game_signs_sheet = menu_picture_load("modern-ui/game-signs.png");
+    if (game_signs_sheet) SDL_GetTextureSize(game_signs_sheet, &width, &height);
+    if (width == GAME_SIGNS_WIDTH && height == GAME_SIGNS_HEIGHT) return;
+    SDL_DestroyTexture(game_signs_sheet);
+    game_signs_sheet = NULL;
 }
 
 /* One direction of a piece: where its first end, its middle and its last end are in
