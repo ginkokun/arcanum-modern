@@ -232,6 +232,8 @@ The two boards of the bottom panel are cut out in a quarter of a circle around t
 
 Hover adds light to a face and leaves its size and place alone. The light falls on the face, while the hit area is the whole recess. A pressed face gets darker, an unavailable one is dim. While the focus of the controller shows, the pointer lights no key.
 
+What the buttons of a controller do stands in one row below the top panel, drawn by modern_pad_tips.inc: the sign, then its word, without colons, dots or brackets between the two. The shade behind it has no edges, only a faint thread of brass above and below. Between the party and the tracked quest the row takes as few lines as fit, and a sign never parts from its word. Over a window it is one line, 4 units clear of the brass of its frame; over a menu it lies on the lower wood of the board. Signs are 28 units high and grow with the letters. Any other row of tips over the world or over a window uses pad_tips_shade for its ground. A hint, a lesson and a name over the world never lie on the row: hud_tip_clear puts them right below it, unless there is just room between it and their control. The name of what the controller is about to use stands on a slip with the same sign.
+
 ### Motion
 
 A lit sign breathes slowly between 86% and 100% of its brightness. The sand glass has a picture for every four minutes of the hour, and two grains fall by the clock of the game. Five small bubbles rise through each flask in about half a minute. All of them stand still while a window is open. No motion delays a command.

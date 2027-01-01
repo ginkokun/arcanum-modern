@@ -40,6 +40,17 @@ HOOKS = {
     'modern_top_bar.inc': (
         ('    SDL_FRect dst = menu_pixels(r.x, r.y, r.x + r.w, r.y + r.h);\n',
          '    probe_sky(from + seen / 2, midnight, hour, moon);\n    SDL_FRect dst = menu_pixels(r.x, r.y, r.x + r.w, r.y + r.h);\n'),),
+    'modern_pad_tips.inc': (
+        ('    if (draw) button_label(0, tip->text,', '    if (draw) probe_tip(tip->text, tip->signs, tip->count, (SDL_FRect) { start, y - sign / 2, x + width - start, sign }, x);\n'
+         '    if (draw) button_label(0, tip->text,'),
+        ('static void pad_tips_shade(SDL_FRect r)\n{\n', 'static void pad_tips_shade(SDL_FRect r)\n{\n    probe_shade(r);\n'),),
+    'modern_gamepad_ui.inc': (
+        ('static bool pad_world_ready(void)\n{\n', 'static bool pad_world_ready(void)\n{\n    if(probe_near)return true;\n'),
+        ('static int64_t pad_front_target(int64_t actor)\n{\n',
+         'static int64_t pad_front_target(int64_t actor)\n{\n    if(probe_near)return probe_near;\n'),
+        ('static bool pad_target_valid(int64_t actor)\n{\n', 'static bool pad_target_valid(int64_t actor)\n{\n    if(probe_aimed)return true;\n'),
+        ('sx, float sy, SDL_Color tint)\n{\n    const int pad = 2;\n',
+         'sx, float sy, SDL_Color tint)\n{\n    if(probe_near || probe_aimed)return;\n    const int pad = 2;\n')),
     'modern_slip.inc': (
         ('static void hud_slip(SDL_FRect r)\n{\n', 'static void hud_slip(SDL_FRect r)\n{\n    probe_slip(r);\n'),),
     'modern_combat.inc': (

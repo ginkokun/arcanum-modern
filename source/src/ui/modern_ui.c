@@ -868,6 +868,18 @@ static float hud_tip_right(float y,float height)
     return slip_sheet && quest_tracker_shown() && y<quest.y+quest.h && y+height>words ? quest.x-8 : canvas_w-8;
 }
 
+/* What stands over the world below the top panel: the tips of a controller and a lesson, as
+ * they were last drawn. */
+static SDL_FRect pad_tips_over,tutorial_over;
+
+/* A hint that would lie under one of them goes below it. */
+static float hud_tip_clear(SDL_FRect tip,SDL_FRect tips)
+{
+    const SDL_FRect over[]={tips,tutorial_over};
+    for(int i=0;i<2;i++)if(over[i].w>0 && SDL_HasRectIntersectionFloat(&tip,&over[i]))tip.y=over[i].y+over[i].h+3;
+    return tip.y;
+}
+
 /* Size short HUD hints from the visible glyphs, not a fixed-height plaque. */
 static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,float max_width)
 {
@@ -884,6 +896,11 @@ static void hud_control_hint(const char* label,SDL_FRect anchor,float center_x,f
     if(slip_sheet && quest_tracker_shown() && y<quest.y && center_x+width/2>quest.x)
         y=fmaxf(y-gap+1,fminf(y,quest.y-height-2));
     SDL_FRect tip={fmaxf(8,fminf(hud_tip_right(y,height)-width,center_x-width/2)),y,width,height};
+    /* There may be just room between its control and the tips of a controller. */
+    float close=pad_tips_over.y-height;
+    if(pad_tips_over.w>0 && close<y && close>anchor.y+anchor.h-2 && anchor.y<canvas_h/2 && SDL_HasRectIntersectionFloat(&tip,&pad_tips_over))tip.y=y=close;
+    else tip.y=hud_tip_clear(tip,pad_tips_over);
+    if(tip.y!=y)tip.x=fmaxf(8,fminf(hud_tip_right(tip.y,height)-width,tip.x));
     hud_slip(tip);
     button_label(0,label,(SDL_FRect){tip.x+side,tip.y+above,tip.w-2*side,tip.h-2*above},true,slip_sheet?GAME_TEXT:GOLD);
 }
@@ -3711,6 +3728,7 @@ void modern_ui_menu_tick(void)
 #include "modern_sheet_members.inc"
 #include "modern_inventory_party.inc"
 #include "modern_item_menu.inc"
+#include "modern_pad_tips.inc"
 #include "modern_gamepad_ui.inc"
 #include "modern_confirmation.inc"
 #include "modern_question.inc"
@@ -3807,7 +3825,13 @@ static void draw_maintained_spells(void)
         SDL_FRect content={xx+14,y+(slip_sheet?77:86),w-28,0};int lines=menu_paragraph(name,content,0,GOLD);
         if(lines>3)lines=3;
         content.h=lines*line;
-        hud_slip((SDL_FRect){xx,y+74,w,content.h+(slip_sheet?line+4.7f:50)});
+        SDL_FRect box={xx,y+74,w,content.h+(slip_sheet?line+4.7f:50)};
+        float below=hud_tip_clear(box,pad_tips_over)-box.y;
+        if(below>0) {
+            box.y+=below;content.y+=below;
+            box.x=fmaxf(8,fminf(hud_tip_right(box.y,box.h)-w,xx));content.x+=box.x-xx;xx=box.x;
+        }
+        hud_slip(box);
         menu_paragraph(name,content,0,slip_sheet?GAME_TEXT:GOLD);
         text_compact(order,xx+14,content.y+content.h+(slip_sheet?0:8),w-28,false,slip_sheet?GAME_QUIET:MUTED);
     }
@@ -4000,6 +4024,9 @@ static void draw_overflow_hint(void)
     SDL_FRect box=hud_tip_size(button_overflow_hint,column,4,12,8);
     box.x=fmaxf(12,fminf(canvas_w-box.w-12,mouse_x-box.w/2));
     box.y=fmaxf(8,fminf(canvas_h-box.h-8,mouse_y+24));
+    float y=hud_tip_clear(box,pad_tips_over);
+    if(y!=box.y)box.x=fmaxf(12,fminf(hud_tip_right(y,box.h)-box.w,box.x));
+    box.y=y;
     hud_tip(button_overflow_hint,box,12,8);
 }
 
@@ -4024,6 +4051,7 @@ static void render_overlay(SDL_Renderer* target)
     button_count=0;
     button_overflow_hint[0]=0;
     tutorial_pad_visible=false;
+    if(menu || asking_world)tutorial_over=(SDL_FRect){0};
     drawing_menu_window=false;
     drawing_game_window=false;
     if(menu) {

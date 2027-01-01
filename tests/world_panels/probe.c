@@ -14,8 +14,13 @@ static void probe_talk(int piece, SDL_FRect rect);
 static void probe_piece(int piece, SDL_FRect rect);
 static void probe_slip(SDL_FRect rect);
 static void probe_light(SDL_FRect rect);
+static void probe_tip(const char* text, const int* signs, int count, SDL_FRect rect, float words_at);
+static void probe_shade(SDL_FRect rect);
 static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame, bool sign);
 static void probe_sky(float middle, float midnight, float hour, int moon);
+/* What stands in front of the hero, and whether the controller holds a target. */
+static int64_t probe_near;
+static bool probe_aimed;
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -65,12 +70,13 @@ static bool has(Traits trait) { return opened[scene].traits & trait; }
 
 /* ---- What the panels ask the engine ----------------------------------------- */
 
-bool mainmenu_ui_is_active(void) { return false; }
-MainMenuWindowType mainmenu_ui_window_type_get(void) { return MM_WINDOW_MAINMENU; }
+static enum { SHOWN_NONE, SHOWN_SHEET, SHOWN_MAP, SHOWN_SLOTS, SHOWN_OPTIONS, SHOWN_COUNT } shown_window;
+bool mainmenu_ui_is_active(void) { return shown_window == SHOWN_OPTIONS; }
+MainMenuWindowType mainmenu_ui_window_type_get(void) { return shown_window == SHOWN_OPTIONS ? MM_WINDOW_OPTIONS : MM_WINDOW_MAINMENU; }
 IntgameMode intgame_mode_get(void) { return has(DIALOG) ? INTGAME_MODE_DIALOG : INTGAME_MODE_MAIN; }
 int inven_ui_is_created(void) { return 0; }
-int wmap_ui_is_created(void) { return 0; }
-bool charedit_is_created(void) { return false; }
+int wmap_ui_is_created(void) { return shown_window == SHOWN_MAP; }
+bool charedit_is_created(void) { return shown_window == SHOWN_SHEET; }
 const char* modern_written_text(void) { return NULL; }
 static DialogState talk;
 static bool talking;
@@ -147,10 +153,11 @@ bool combat_companion_ai_get(void) { return false; }
 bool combat_companion_ai_pending(void) { return false; }
 bool combat_player_controls(int64_t critter) { return critter && critter < WOLVES; }
 bool combat_shared_turn_available(int64_t critter) { return critter == FRIENDS; }
+static bool armed; /* a fight in real time, with the quest and the top panel */
 bool combat_critter_is_combat_mode_active(int64_t critter)
 {
     (void)critter;
-    return has(FIGHT);
+    return has(FIGHT) || armed;
 }
 
 void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
@@ -161,11 +168,11 @@ void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
 
 void object_examine(int64_t object, int64_t pc, char* text) { object_examine_display(object, pc, text, 1000); }
 
+static TigRect stands; /* on the screen, whom the controller is at */
 void object_get_rect(int64_t object, unsigned int flags, TigRect* rect)
 {
-    (void)object;
     (void)flags;
-    *rect = (TigRect) { 0, 0, 0, 0 };
+    *rect = (probe_near && object == probe_near) || (probe_aimed && !object) ? stands : (TigRect) { 0, 0, 0, 0 };
 }
 
 int object_hp_max(int64_t critter) { return has(LARGE) ? 1240 : 40 + (int)critter * 7; }
@@ -445,13 +452,14 @@ static void probe_piece(int piece, SDL_FRect rect)
 /* The quest is a board of its own, and so are the maintained spells of a fight. What an order
  * costs is drawn before all panels. A hint comes and goes over the others. */
 static int hints;
-static SDL_FRect last_slip;
+static SDL_FRect last_slip, last_hint;
 static void probe_slip(SDL_FRect rect)
 {
     last_slip = rect;
     SDL_FRect quest = quest_tracker_rect();
     bool quote = has(QUOTE) && !button_count, hint = !quote && memcmp(&rect, &quest, sizeof(quest)) && memcmp(&rect, &maintained_rect, sizeof(rect));
     hints += hint;
+    if (hint) last_hint = rect;
     assert(!quote || world_sheet); /* the former price has a box */
     if (hint || slip_sheet) probe_face(rect, hint ? 'N' : quote ? 'Q' : 'B');
 }
@@ -697,6 +705,8 @@ static void names_check(void)
         int board = i / 2 % 7, length = 4 + i / 14 % 6 * 16, seat = i / 84;
         float w = board ? 190 + fminf(board, 5) * 46 + (board > 5 ? 62 : 0) : 0;
         gamepad.active = i % 2;
+        /* With a controller two rows of its tips stand below, and the price of an order right below those. */
+        pad_tips_over = i % 2 ? (SDL_FRect) { 100, 154.2f, canvas_w - 200, 79.5f } : (SDL_FRect) { 0 };
         tactical_count = seat < 5 ? 5 : 10;
         tactical_named_seat = tactical_order_rect(seat < 5 ? seat : seat - 5);
         maintained_rect = (SDL_FRect) { (canvas_w - w) / 2, 82, w, w ? 64 : 0 };
@@ -704,11 +714,13 @@ static void names_check(void)
         draw_tactical_name();
         SDL_FRect name = last_slip, party = party_player_rect();
         assert(name.x > party.x + party.w && name.x + name.w < canvas_w - 7.9f);
-        assert(name.y > tactical_named_seat.y + tactical_named_seat.h);
+        assert(name.y > tactical_named_seat.y + tactical_named_seat.h - 2);
+        assert(i % 2 == 0 || name.y + name.h < 154.3f);
         assert(!w || name.x + name.w < maintained_rect.x || name.x > maintained_rect.x + w || name.y > maintained_rect.y + 64);
     }
     tactical_count = count;
     gamepad.active = false;
+    pad_tips_over = (SDL_FRect) { 0 };
     tactical_named[0] = '\0';
     maintained_rect = (SDL_FRect) { 0 };
     scene = 0;
@@ -1041,6 +1053,244 @@ static void sand_check(void)
     stdout = lines;
 }
 
+/* The row that says what the buttons of a controller do. */
+static struct {
+    char text[256];
+    int signs[2], count;
+    SDL_FRect rect;
+    float words_at;
+} told[24];
+static int told_count, shades;
+static SDL_FRect shade;
+
+static void probe_tip(const char* text, const int* signs, int count, SDL_FRect rect, float words_at)
+{
+    assert(told_count < (int)SDL_arraysize(told));
+    SDL_strlcpy(told[told_count].text, text, sizeof(told[0].text));
+    told[told_count].signs[0] = count ? signs[0] : -1;
+    told[told_count].signs[1] = count > 1 ? signs[1] : -1;
+    told[told_count].count = count;
+    told[told_count].rect = rect;
+    told[told_count++].words_at = words_at;
+}
+
+static void probe_shade(SDL_FRect rect)
+{
+    shade = rect;
+    shades++;
+}
+
+/* All faults of the row are told, not only the first one. */
+static int tip_faults;
+static void tip_fault(const char* what, int line)
+{
+    if (tip_faults++ < 24) fprintf(stderr, "%d: %s, %dx%d:%d, window %d: %s\n", line, opened[scene < (int)SDL_arraysize(opened) ? scene : 0].name, screen_w, screen_h, text_scale, shown_window, what);
+}
+#define tip_check(what) ((what) ? (void)0 : tip_fault(#what, __LINE__))
+
+/* A published prompt becomes signs and words: nothing joins them, no bracket is left alone, and a word
+ * after its sign begins with a capital. */
+static void tips_read_check(void)
+{
+    static const struct {
+        const char* prompt;
+        int sign, count;
+        struct { int first, second; const char* text; } tips[6];
+    } read[] = {
+        { "LB: quick slots \u00b7 RB: menus \u00b7 LT / RT: zoom \u00b7 L3: switch member \u00b7 Start: pause", -1, 5,
+            { { PAD_LB, -1, "Quick slots" }, { PAD_RB, -1, "Menus" }, { PAD_LT, PAD_RT, "Zoom" }, { PAD_L3, -1, "Switch member" }, { PAD_MENU, -1, "Pause" } } },
+        { "LB : raccourcis \u00b7 LT / RT : zoom", -1, 2, { { PAD_LB, -1, "Raccourcis" }, { PAD_LT, PAD_RT, "Zoom" } } },
+        { "LT + left (-) / right (+) \u00b7 LB/RB (member) \u00b7 RT (section)", -1, 3,
+            { { PAD_LT, -1, "+ left (-) / right (+)" }, { PAD_LB, PAD_RB, "Member" }, { PAD_RT, -1, "Section" } } },
+        { "LT\uff0b\u5de6\uff08\uff0d\uff09/ \u53f3\uff08\uff0b\uff09 \u00b7 LB/RB\u3067\u9805\u76ee\u5207\u66ff", -1, 2,
+            { { PAD_LT, -1, "\uff0b\u5de6\uff08\uff0d\uff09/ \u53f3\uff08\uff0b\uff09" }, { PAD_LB, PAD_RB, "\u9805\u76ee\u5207\u66ff" } } },
+        { "Oben/unten: Zeile \u00b7 Links/rechts: \u00e4ndern \u00b7 LB/RB: \u00f6ffnen", -1, 3,
+            { { -1, -1, "Oben/unten: Zeile" }, { -1, -1, "Links/rechts: \u00e4ndern" }, { PAD_LB, PAD_RB, "\u00d6ffnen" } } },
+        { "[LS]: \u043f\u0435\u0440\u0435\u043c\u0456\u0441\u0442\u0438\u0442\u0438 \u00b7 LT / RT: \u0456\u043d\u0448\u0435", -1, 2,
+            { { PAD_LS, -1, "\u041f\u0435\u0440\u0435\u043c\u0456\u0441\u0442\u0438\u0442\u0438" }, { PAD_LT, PAD_RT, "\u0406\u043d\u0448\u0435" } } },
+        { "Assign quick slot \u00b7 LB/RB: \u015bci\u0105ga", PAD_WEST, 2, { { PAD_WEST, -1, "Assign quick slot" }, { PAD_LB, PAD_RB, "\u015aci\u0105ga" } } },
+        { "Start: first \u00b7 second", -1, 2, { { PAD_MENU, -1, "First" }, { -1, -1, "second" } } },
+    };
+    for (size_t i = 0; i < SDL_arraysize(read); i++) {
+        pad_tip_count = 0;
+        pad_tips_read(read[i].prompt, read[i].sign);
+        tip_check(pad_tip_count == read[i].count);
+        for (int k = 0; k < pad_tip_count; k++) {
+            int first = read[i].tips[k].first, second = read[i].tips[k].second;
+            tip_check(!strcmp(pad_tips[k].text, read[i].tips[k].text));
+            tip_check(pad_tips[k].count == (first >= 0) + (second >= 0) && !pad_tips[k].frame);
+            tip_check((first < 0 || pad_tips[k].signs[0] == first) && (second < 0 || pad_tips[k].signs[1] == second));
+        }
+    }
+    /* A list that is too long stays within its room. */
+    pad_tip_count = 0;
+    for (int i = 0; i < 9; i++) pad_tips_read("LB: a \u00b7 RB: b", -1);
+    tip_check(pad_tip_count == SDL_arraysize(pad_tips));
+    pad_tip_count = 0;
+}
+
+/* Each sign stands before its word, in the order of the list, on the shade and on the screen. */
+static int tips_rows(bool whole)
+{
+    int rows = 1;
+    tip_check(told_count && shades);
+    tip_check(shade.y > 0 && shade.y + shade.h < canvas_h);
+    for (int i = 0; i < told_count; i++) {
+        SDL_FRect r = told[i].rect;
+        tip_check(*told[i].text && (!whole || !strstr(told[i].text, "...")) && !strstr(told[i].text, "\u00b7"));
+        for (const char* c = told[i].text; *c;) {
+            int letter = codepoint(&c);
+            tip_check(letter < PAD_MARK_FIRST || letter >= PAD_MARK_FIRST + PAD_MARK_COUNT); /* no sign among the words */
+        }
+        tip_check(r.h >= 28 && rect_within(r, shade, 1) && r.x > 11 && r.x + r.w < canvas_w - 11);
+        /* Only the soft ends of the shade are free of signs and words. */
+        tip_check(r.x > shade.x + 11 && r.x + r.w < shade.x + shade.w - 11);
+        /* The word is whole. */
+        tip_check(button_text_bounds(0, told[i].text).w < r.x + r.w - told[i].words_at + 0.1f);
+        float line = text_scale * 0.2f;
+        if (!i) continue;
+        SDL_FRect before = told[i - 1].rect;
+        if (fabsf(before.y - r.y) < 1) tip_check(r.x >= before.x + before.w + 7.9f);
+        else {
+            rows++;
+            tip_check(r.y >= before.y + before.h && r.y + r.h / 2 - before.y - before.h / 2 > line);
+        }
+    }
+    return rows;
+}
+
+/* The hints of the top panel and of the party keep clear of the row that was last drawn. */
+static void tips_hint_check(void)
+{
+    static Button top[MAX_BUTTONS + 1];
+    SDL_FRect row = pad_tips_over, bar = top_bar_rect(0, 0, 0, TOP_BAR_SOURCE_HEIGHT);
+    int count = 0;
+    tip_check(row.w > 0 && !memcmp(&row, &shade, sizeof(row)));
+    pad_cursor_mode = true; /* else the pointer is out of use and names nobody */
+    for (int i = 0; i < button_count; i++) {
+        int action = buttons[i].action;
+        if (buttons[i].rect.y + buttons[i].rect.h < (has(FIGHT) ? row.y : bar.h + 2) || action == 2730 || (action >= 1800 && action < 1928)) top[count++] = buttons[i];
+    }
+    int told_all = 0;
+    if (!has(FIGHT)) top[count++].rect = top_bar_rect(1076, 17, 250, 57);
+    const SDL_FRect within = { row.x + 1, row.y + 1, row.w - 2, row.h - 2 };
+    for (int i = 0; i < count; i++) {
+        mouse_x = top[i].rect.x + top[i].rect.w / 2;
+        mouse_y = top[i].rect.y + top[i].rect.h / 2;
+        hints = 0;
+        panels_draw();
+        if (!has(HINT)) draw_key_hint();
+        tip_check(hints || i < count - 1 || has(FIGHT)); /* the clock always tells the date */
+        if (!hints) continue;
+        told_all++;
+        tip_check(!rect_meets(last_hint, within) && last_hint.x > 7 && last_hint.x + last_hint.w < canvas_w - 7);
+        if (opened[scene].pointed == CUT) continue; /* the whole of a cut word goes with the pointer */
+        SDL_FRect quest = quest_tracker_rect();
+        tip_check(!quest_tracker_shown() || last_hint.y < quest.y || last_hint.y >= quest.y + quest.h || last_hint.x + last_hint.w < quest.x);
+    }
+    tip_check(told_all > 0);
+    pad_cursor_mode = false;
+    mouse_x = mouse_y = -100;
+}
+
+static void tips_draw(void)
+{
+    told_count = shades = 0;
+    pad_draw();
+}
+
+/* The name over what stands in front of the hero keeps clear of the row. */
+static void tips_plate_check(void)
+{
+    const SDL_FRect row = pad_tips_over, within = { row.x + 1, row.y + 1, row.w - 2, row.h - 2 };
+    for (int i = 0; i < 12; i++) {
+        probe_near = 77;
+        stands = (TigRect) { screen_w / 2 - 30, (int)((i * 25 + 5) * screen_h / canvas_h), 60, 80 };
+        last_slip = (SDL_FRect) { 0 };
+        tips_draw();
+        tip_check(last_slip.w > 40 && !rect_meets(last_slip, within));
+        tip_check(!memcmp(&row, &pad_tips_over, sizeof(row)));
+    }
+    probe_near = 0;
+}
+
+/* The row goes below the target it would lie on. */
+static void tips_aim_check(void)
+{
+    float from = shade.y - 20, to = shade.y + shade.h + 20;
+    probe_aimed = true;
+    stands = (TigRect) { screen_w / 2 - 30, (int)(from * screen_h / canvas_h), 60, (int)((to - from) * screen_h / canvas_h) };
+    tips_draw();
+    probe_aimed = false;
+    tip_check(shade.y > to && shade.y < to + 9 && shade.y + shade.h < canvas_h * 2 / 3 && !memcmp(&shade, &pad_tips_over, sizeof(shade)));
+    tips_draw();
+}
+
+/* Over the world the row meets neither the top panel nor the party nor the tracked quest; over a window it
+ * is one row, clear of the frame that begins at 45 units and of the brass of a menu's board. */
+static void tips_check(void)
+{
+    if (!world_sheet) return;
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    tips_read_check();
+    bool published = strcmp(getenv("ARCANUM_UI_LANGUAGE"), "long"); /* else "Start" is no name of a button */
+    for (int i = 0; i < 2 * (int)SDL_arraysize(opened); i++) {
+        scene = i / 2;
+        armed = i % 2;
+        if (has(DIALOG) || (armed && has(FIGHT))) continue;
+        panels_show();
+        gamepad.active = gamepad.enabled = true;
+        gamepad.device = (SDL_Gamepad*)&gamepad;
+        tips_draw();
+        int rows = tips_rows(true), fight = has(FIGHT) || armed, world = party_count > 0 && !fight && !tactical_active();
+        tip_check(shades == 1 && told_count == (fight ? 8 : 6 + world));
+        tip_check(told[0].signs[0] == PAD_SOUTH && told[1].signs[0] == PAD_EAST && (!published || told[told_count - 1].signs[0] == PAD_MENU));
+        tip_check(rows <= (has(FIGHT) ? 2 : 4));
+        SDL_FRect top = top_bar_rect(0, 0, 0, TOP_BAR_SOURCE_HEIGHT);
+        tip_check(shade.y > top.y + top.h + 8 && (!has(FIGHT) || (shade.y > 146 && shade.y + shade.h < 238)));
+        if (slip_sheet && !has(QUOTE)) tips_hint_check();
+        if (slip_sheet && !fight && !tactical_active()) tips_plate_check();
+        if (fight) tips_aim_check();
+        /* The soft ends may reach under a neighbour, the signs and words may not. */
+        for (int i = 0; i < told_count; i++) {
+            SDL_FRect r = told[i].rect;
+            if (party_visible()) tip_check(r.x > party_player_rect().x + party_player_rect().w + 4 && shade.x >= party_player_rect().x + party_player_rect().w);
+            if (quest_tracker_shown()) tip_check(r.x + r.w < quest_tracker_rect().x - 4);
+            tip_check(r.x + r.w < canvas_w - 11);
+        }
+    }
+    armed = false;
+    scene = 0;
+    panels_show();
+    gamepad.active = gamepad.enabled = true;
+    gamepad.device = (SDL_Gamepad*)&gamepad;
+    for (shown_window = SHOWN_SHEET; shown_window < SHOWN_COUNT; shown_window++) {
+        button_count = 0;
+        selector = shown_window == SHOWN_SLOTS;
+        tips_draw();
+        /* Words longer than those of any published language may be cut there. */
+        tip_check(tips_rows(published || canvas_w > 1300 || text_scale < 150) == 1 && shades == 1 && told_count >= 3);
+        tip_check(told[0].signs[0] == PAD_SOUTH && told[1].signs[0] == PAD_EAST);
+        if (shown_window == SHOWN_OPTIONS) tip_check(shade.y >= canvas_h - 33 && shade.y + shade.h < canvas_h);
+        else tip_check(shade.y >= 4 && shade.y + shade.h <= 41);
+    }
+    shown_window = SHOWN_NONE;
+    selector = false;
+    talking = true;
+    tips_draw();
+    tip_check(tips_rows(true) == 1 && told_count == 2 && shade.y + shade.h < top_bar_rect(0, 0, 0, TOP_BAR_SOURCE_HEIGHT).h);
+    talking = false;
+    /* Nothing is said while nobody holds the controller. */
+    gamepad.active = false;
+    tips_draw();
+    tip_check(!told_count && !shades);
+    memset(&gamepad, 0, sizeof(gamepad));
+    fclose(stdout);
+    stdout = lines;
+}
+
 /* A lit sign is never dim and waits while a window is open. */
 static void motion_check(void)
 {
@@ -1097,9 +1347,11 @@ int main(int argc, char** argv)
         question_check();
         talk_check();
         motion_check();
+        tips_check();
         clock_check();
         sand_check();
     }
+    assert(!tip_faults);
     slip_release();
     world_panels_release();
     game_windows_release();
