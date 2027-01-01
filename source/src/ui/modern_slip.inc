@@ -62,3 +62,28 @@ static void hud_slip_line(float x, float y, float w)
     r.x += w - r.w;
     game_gradient(r, full, none, true);
 }
+
+static int menu_paragraph(const char* text, SDL_FRect rect, int offset, SDL_Color color);
+
+/* How large a tip of several lines is; column is the room for its words. The slip has the
+ * margins of a short hint. Without it the tip keeps those of its former box. */
+static SDL_FRect hud_tip_size(const char* text, float column, int most, float side, float above)
+{
+    int rows = menu_paragraph(text, (SDL_FRect) { 0, 0, column, 0 }, 0, GOLD);
+    if (slip_sheet) {
+        side = 14.2f;
+        above = 2.35f;
+    }
+    return (SDL_FRect) { 0, 0, column + 2 * side, SDL_min(rows, most) * text_line_height() + 2 * above };
+}
+
+static void hud_tip(const char* text, SDL_FRect box, float side, float above)
+{
+    if (slip_sheet) {
+        side = 14.2f;
+        above = 3;
+    }
+    hud_slip(box);
+    /* A hair more than the words need, or a rounding would wrap them once more. */
+    menu_paragraph(text, (SDL_FRect) { box.x + side, box.y + above, box.w - 2 * side + .01f, box.h - above }, 0, slip_sheet ? GAME_TEXT : GOLD);
+}

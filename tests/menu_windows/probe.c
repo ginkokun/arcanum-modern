@@ -354,10 +354,8 @@ bool SDL_GetWindowSize(SDL_Window* w, int* width, int* height)
 
 /* ---- A computer with a mouse far away and no controller ------------------ */
 
-Uint64 SDL_GetTicks(void)
-{
-    return 100000;
-}
+static Uint64 probe_ticks = 100000;
+Uint64 SDL_GetTicks(void) { return probe_ticks; }
 
 SDL_MouseButtonFlags SDL_GetMouseState(float* x, float* y)
 {

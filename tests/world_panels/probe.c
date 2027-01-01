@@ -1,0 +1,559 @@
+/* Draws the panels over the world with the game's own code and writes down where
+ * everything goes. The screen that remembers is that of tests/menu_windows; here is the
+ * party, its fight and what it carries. check.py builds and reads it.
+ *
+ * F x y w h kind   P a face that can be pressed, B a board on which other things lie,
+ *                  G any other piece, N the slip of a hint, C the control it speaks of
+ */
+#include <SDL3/SDL.h>
+static void probe_world(int piece, SDL_FRect rect, float across, float high);
+static void probe_icon(int number, SDL_FRect rect);
+static void probe_piece(int piece, SDL_FRect rect);
+static void probe_slip(SDL_FRect rect);
+static void probe_sky(float middle, float midnight, float hour, int moon);
+#define PROBE_WORLD
+#define main menu_main
+#include "../menu_windows/probe.c"
+#undef main
+
+enum { HERO = 1, FRIENDS, WOLVES = 40, GUN = 100, POTION, ITEM_ART = 1000, SIGN_ART = 5000 };
+
+typedef enum { FIGHT = 1, WAIT = 2, AMMO = 4, POINTS = 8, POISON = 16, LIT = 32, WORLD_MAP = 64, DIALOG = 128, REAL_TIME = 256,
+    LARGE = 512, HURT = 1024, MESSAGE = 2048, BANK = 4096, HINT = 8192 } Traits;
+enum { CLOCK = -1, CUT = -2 };
+
+static const struct {
+    const char* name;
+    int friends, spells, traits, pointed; /* the control under the pointer, the clock, or a label that was cut */
+} opened[] = {
+    { "street", 1, 1, 0 },
+    { "alone", 0, 0, DIALOG },
+    { "crowd", 9, 5, AMMO | POINTS | POISON | LIT | WORLD_MAP },
+    { "large", 2, 3, AMMO | LARGE },
+    { "hurt", 3, 4, HURT | BANK },
+    { "message", 2, 3, MESSAGE | LIT },
+    { "real-time", 4, 2, REAL_TIME | AMMO },
+    { "fight", 2, 1, FIGHT | AMMO },
+    { "fight-wait", 1, 2, FIGHT | WAIT | LIT },
+    { "fight-crowd", 9, 5, FIGHT | AMMO | POINTS | POISON | LARGE },
+    { "hint-hero", 1, 1, LARGE | HINT, 2730 },
+    { "hint-clock", 1, 1, HINT, CLOCK },
+    { "hint-plate", 2, 1, POINTS | HINT, 1800 },
+    { "hint-spell", 1, 3, HINT, 2500 },
+    { "hint-slot", 1, 1, HINT, 301 },
+    { "hint-key", 1, 1, HINT, 9 },
+    { "hint-cut", 1, 1, HINT, CUT },
+};
+
+static int scene;
+static bool has(Traits trait) { return opened[scene].traits & trait; }
+
+/* ---- What the panels ask the engine ----------------------------------------- */
+
+bool mainmenu_ui_is_active(void) { return false; }
+MainMenuWindowType mainmenu_ui_window_type_get(void) { return MM_WINDOW_MAINMENU; }
+IntgameMode intgame_mode_get(void) { return has(DIALOG) ? INTGAME_MODE_DIALOG : INTGAME_MODE_MAIN; }
+int inven_ui_is_created(void) { return 0; }
+int wmap_ui_is_created(void) { return 0; }
+bool charedit_is_created(void) { return false; }
+const char* modern_written_text(void) { return NULL; }
+const struct DialogState* modern_dialog_state(void) { return NULL; }
+bool dialog_ui_is_local_pc_in_dialog(void) { return false; }
+int modern_sleep_count(void) { return 0; }
+int modern_fate_count(void) { return 0; }
+bool modern_schematic_state(ModernSchematic* state)
+{
+    (void)state;
+    return false;
+}
+
+float SDL_fabsf(float x) { return x < 0 ? -x : x; }
+int hrp_iso_window_width_get(void) { return screen_w; }
+int hrp_iso_window_height_get(void) { return screen_h; }
+const ModernDetails* modern_hover_details(void) { return NULL; }
+
+/* The clock of the game. */
+static int minute;
+DateTime sub_45A7C0(void)
+{
+    int64_t now = 55000000 + (int64_t)minute * 60000 + 3000, day = 86400000;
+    return (DateTime) { .days = 3 + now / day, .milliseconds = now % day };
+}
+
+int datetime_current_hour(void) { return 15; }
+int datetime_current_minute(void) { return minute; }
+int datetime_seconds_since_reference_date(DateTime* time) { return time->days * 86400 + time->milliseconds / 1000; }
+
+void datetime_format_datetime(DateTime* time, char* text, size_t size)
+{
+    (void)time;
+    snprintf(text, size, "14 septembre 1885, 15:42");
+}
+
+bool combat_tactical_enabled(void) { return true; }
+bool combat_turn_based_is_active(void) { return has(FIGHT); }
+bool combat_realtime_active(void) { return has(REAL_TIME); }
+bool combat_input_ready(int64_t critter)
+{
+    (void)critter;
+    return !has(WAIT);
+}
+
+int64_t combat_input_actor(void) { return HERO; }
+int64_t combat_turn_based_whos_turn_get(void) { return HERO; }
+int combat_turn_based_turn_get(void) { return 12; }
+int combat_action_points_get(void) { return 9; }
+bool combat_companion_ai_get(void) { return false; }
+bool combat_companion_ai_pending(void) { return false; }
+bool combat_player_controls(int64_t critter) { return critter && critter < WOLVES; }
+bool combat_shared_turn_available(int64_t critter) { return critter == FRIENDS; }
+bool combat_critter_is_combat_mode_active(int64_t critter)
+{
+    (void)critter;
+    return has(FIGHT);
+}
+
+void object_examine_display(int64_t object, int64_t pc, char* text, size_t size)
+{
+    (void)pc;
+    snprintf(text, size, "%s", words((int)object, 5 + (int)object * 3 % 16));
+}
+
+void object_get_rect(int64_t object, unsigned int flags, TigRect* rect)
+{
+    (void)object;
+    (void)flags;
+    *rect = (TigRect) { 0, 0, 0, 0 };
+}
+
+int object_hp_max(int64_t critter) { return has(LARGE) ? 1240 : 40 + (int)critter * 7; }
+int object_hp_current(int64_t critter) { return has(HURT) ? -3 : has(LARGE) ? 1118 : critter % 2 ? object_hp_max(critter) : 21; }
+int critter_fatigue_max(int64_t critter) { return has(LARGE) ? 1012 : 36 + (int)critter; }
+int critter_fatigue_current(int64_t critter) { return has(HURT) ? -10 : critter % 2 ? critter_fatigue_max(critter) : 9; }
+bool critter_is_active(int64_t critter) { return critter != 0; }
+bool critter_is_dead(int64_t critter) { return !critter; }
+bool critter_can_command_familiar(int64_t critter) { return critter != 0; }
+bool critter_is_bound_familiar(int64_t critter)
+{
+    (void)critter;
+    return false;
+}
+
+int64_t critter_pc_leader_get(int64_t critter) { return critter >= FRIENDS && critter < WOLVES ? HERO : 0; }
+bool player_is_local_pc_obj(int64_t object) { return object == HERO; }
+bool intgame_examine_portrait(int64_t pc, int64_t object, int* number)
+{
+    (void)pc;
+    (void)object;
+    *number = 432;
+    return false;
+}
+
+int stat_level_get(int64_t object, int stat)
+{
+    return stat == STAT_POISON_LEVEL ? (has(POISON) && object % 2 ? 40 : 0) : stat == STAT_UNSPENT_POINTS ? has(POINTS)
+        : stat == STAT_INTELLIGENCE ? 20 : stat == STAT_SPEED ? 16 : stat == STAT_FATE_POINTS ? 3 : 8;
+}
+
+bool modern_charedit_manual_follower(int64_t object) { return object % 2 == 0; }
+bool modern_party_detached(int64_t object) { return object % 3 == 0; }
+int64_t modern_party_selected(void) { return 0; }
+int modern_progression_limit(void) { return 50; }
+int level_progress_towards_next_level(int64_t object)
+{
+    (void)object;
+    return has(HURT) ? 0 : has(LARGE) ? 1000 : 215;
+}
+
+int level_experience_points_to_next_level(int64_t object)
+{
+    (void)object;
+    return 5850;
+}
+
+int64_t item_wield_get(int64_t object, int location) { return object == HERO && location == ITEM_INV_LOC_WEAPON && has(AMMO) ? GUN : 0; }
+int item_weapon_ammo_type(int64_t item) { return item == GUN ? 0 : 10000; }
+int item_ammo_quantity_get(int64_t object, int kind)
+{
+    (void)object;
+    (void)kind;
+    return has(LARGE) ? 99999 : 48;
+}
+
+int item_gold_get(int64_t object)
+{
+    (void)object;
+    return has(LARGE) ? 12345678 : 23345;
+}
+
+int item_inventory_location_get(int64_t item) { return item == GUN ? ITEM_INV_LOC_WEAPON : 0; }
+/* Every picture of the game that is asked for exists, without its pixels. */
+static tig_art_id_t art_made(tig_art_id_t id, int w, int h)
+{
+    for (int i = 0; i < art_count; i++)
+        if (arts[i].id == id) return id;
+    art_store(id, picture("", w, h), w, h, false, 0);
+    return id;
+}
+
+/* One that was not made is a gap of this test. */
+int tig_art_frame_data(tig_art_id_t id, TigArtFrameData* data)
+{
+    (void)data;
+    printf("X\tthe picture %u\n", id);
+    return TIG_ERR_GENERIC;
+}
+
+int modern_intgame_icon(int slot)
+{
+    static const int icons[2][4] = { { 169, 186, 187, 193 }, { 561, 559, 560, 558 } };
+    return slot < 0 || slot > 3 ? 137 : slot == 3 && has(WORLD_MAP) ? (has(LIT) ? 195 : 194) : icons[has(LIT)][slot];
+}
+
+int modern_maintained_spells(int64_t actor, int* ids, int* spells, int capacity)
+{
+    (void)actor;
+    (void)capacity;
+    for (int i = 0; i < opened[scene].spells; i++) ids[i] = spells[i] = i;
+    return opened[scene].spells;
+}
+
+int spell_icon(int spell) { return 600 + spell; }
+char* spell_name(int spell) { return words(100 + spell, 18); }
+Hotkey* modern_hotkey_get(int index)
+{
+    static Hotkey slots[20];
+    if (index < 0 || index > 19 || index % 10 == 6) return NULL;
+    slots[index] = (Hotkey) { .slot = index, .type = index % 3 ? HOTKEY_SPELL : HOTKEY_ITEM, .count = index ? 2 : -1, .data = index, .art_id = art_made(ITEM_ART + 11, 32, 32) };
+    if (!(index % 3)) slots[index].item_obj.obj = index ? POTION : GUN;
+    return &slots[index];
+}
+
+int quest_get_logbook_data(int64_t pc, QuestLogbookEntry* entries)
+{
+    (void)pc;
+    entries[0] = (QuestLogbookEntry) { .num = 7, .state = QUEST_STATE_ACCEPTED };
+    return 1;
+}
+
+void quest_copy_description(int64_t pc, int quest, char* text, size_t size)
+{
+    (void)pc;
+    (void)quest;
+    snprintf(text, size, "%s", words(3, has(LARGE) ? 90 : 40));
+}
+
+int obj_field_int32_get(int64_t object, int field)
+{
+    if (field == OBJ_F_TYPE) return object == GUN ? OBJ_TYPE_WEAPON : object == POTION ? OBJ_TYPE_FOOD : object == HERO ? OBJ_TYPE_PC : OBJ_TYPE_NPC;
+    if (field == OBJ_F_ITEM_INV_AID) return art_made(ITEM_ART + 12, 32, 96);
+    return 0;
+}
+
+int tig_art_interface_id_create(unsigned int number, unsigned int frame, unsigned char a3, unsigned int a4, tig_art_id_t* id)
+{
+    (void)frame;
+    (void)a3;
+    (void)a4;
+    *id = art_made(SIGN_ART + number, 64, 64);
+    return TIG_OK;
+}
+
+int tig_art_type(tig_art_id_t id) { return id >= SIGN_ART ? TIG_ART_TYPE_INTERFACE : TIG_ART_TYPE_ITEM; }
+unsigned int tig_art_num_get(tig_art_id_t id) { return id >= SIGN_ART ? id - SIGN_ART : id; }
+tig_art_id_t tig_art_id_frame_set(tig_art_id_t id, int frame)
+{
+    (void)frame;
+    return id;
+}
+
+tig_art_id_t tig_art_id_frame_inc(tig_art_id_t id) { return id; }
+tig_art_id_t tig_art_id_rotation_set(tig_art_id_t id, int rotation)
+{
+    (void)rotation;
+    return id;
+}
+
+/* ---- What check.py hooks into the drawing code ------------------------------ */
+
+/* What the last frame laid on the panels, and how much of it. */
+static struct Laid {
+    int piece;
+    SDL_FRect rect;
+    float across, high;
+} laid[512];
+static int laid_count;
+
+static void probe_world(int piece, SDL_FRect rect, float across, float high)
+{
+    assert(laid_count < SDL_arraysize(laid));
+    laid[laid_count++] = (struct Laid) { piece, rect, across, high };
+    bool face = (piece >= PANEL_KEY_GEAR && piece <= PANEL_FACE_SCHEMATICS) || (piece >= PANEL_PLATE && piece <= PANEL_PLATE_ON)
+        || (piece >= PANEL_KEY && piece <= PANEL_TINY_ON);
+    probe_face(rect, face ? 'P' : piece <= PANEL_TOP ? 'B' : 'G');
+}
+
+/* The icons of the game come after the pieces. */
+static void probe_icon(int number, SDL_FRect rect)
+{
+    assert(laid_count < SDL_arraysize(laid));
+    laid[laid_count++] = (struct Laid) { PANEL_COUNT + number, rect, 1, 1 };
+}
+
+static void probe_piece(int piece, SDL_FRect rect)
+{
+    (void)piece;
+    probe_face(rect, 'G');
+}
+
+/* The quest is a board of its own; a hint comes and goes over the others. */
+static int hints;
+static void probe_slip(SDL_FRect rect)
+{
+    SDL_FRect quest = quest_tracker_rect();
+    bool hint = memcmp(&rect, &quest, sizeof(quest));
+    hints += hint;
+    if (hint || slip_sheet) probe_face(rect, hint ? 'N' : 'B');
+}
+
+/* What stands in the middle of the window is as far from the moon at midnight as the clock is from twelve. */
+static int skies, moons;
+static void probe_sky(float middle, float midnight, float hour, int moon)
+{
+    float painted = fmodf((middle - midnight) / hour + 48, 24), clock = sub_45A7C0().milliseconds / 3600000.0f, apart = fabsf(painted - clock);
+    assert(fminf(apart, 24 - apart) < 0.01f);
+    moons |= 1 << moon;
+    skies++;
+}
+
+/* ---- The panels ------------------------------------------------------------- */
+
+static void panels_draw(void)
+{
+    printf("R\n");
+    button_count = laid_count = 0;
+    button_overflow_hint[0] = '\0';
+    drawing_hud = true;
+    draw_gameplay_hud();
+    drawing_hud = false;
+    if (!has(HINT)) return;
+    draw_key_hint();
+    draw_quickslot_hint();
+    if (opened[scene].pointed == CUT && mouse_x >= 0) SDL_strlcpy(button_overflow_hint, words(11, 70), sizeof(button_overflow_hint));
+    draw_overflow_hint();
+}
+
+/* A piece within a place, NULL when it is not there. */
+static const struct Laid* find(int piece, SDL_FRect place)
+{
+    for (int i = 0; i < laid_count; i++) {
+        SDL_FRect r = laid[i].rect;
+        if (laid[i].piece == piece && r.x > place.x - 1 && r.y > place.y - 1 && r.x + r.w < place.x + place.w + 1 && r.y + r.h < place.y + place.h + 1)
+            return &laid[i];
+    }
+    return NULL;
+}
+
+static float share(int value, int maximum) { return fmaxf(0, fminf(1, (float)value / maximum)); }
+
+/* A gauge says as much as before and is no smaller than given. */
+static void gauge_check(const struct Laid* gauge, float across, float high, float w, float h)
+{
+    assert(gauge && fabsf(gauge->across - across) < 0.001f && fabsf(gauge->high - high) < 0.001f);
+    assert(gauge->rect.w >= w && gauge->rect.h >= h);
+}
+
+/* Gauges, signs and icons have no words that check.py could miss. The sizes are those of the former
+ * look, but for two lengths: the gauges of a plate had 82 units, and the thread of experience was 1.5 %
+ * longer. Both have become thicker. A sign fills only a part of its piece. */
+static void signs_check(void)
+{
+    if (!world_sheet) return;
+    SDL_FRect all = { 0, 0, canvas_w, canvas_h }, tube = bottom_bar_rect(47, 90, 72, 238);
+    float health = share(object_hp_current(HERO), object_hp_max(HERO)), fatigue = share(critter_fatigue_current(HERO), critter_fatigue_max(HERO));
+    if (health > 0) gauge_check(find(PANEL_LIQUID_HEALTH, all), 1, health, tube.w, tube.h);
+    if (fatigue > 0) gauge_check(find(PANEL_LIQUID_FATIGUE, all), 1, fatigue, tube.w, tube.h);
+    assert(find(PANEL_GLASS, all));
+    gauge_check(find(PANEL_THREAD, all), level_progress_towards_next_level(HERO) / 1000.f, 1, bottom_bar_rect(0, 0, 980, 1).w, bottom_bar_rect(0, 0, 1, 15).h);
+    gauge_check(find(PANEL_COINS, all), 1, 1, bottom_bar_rect(0, 0, 76, 1).w, bottom_bar_rect(0, 0, 1, 44).h);
+    assert(!find(PANEL_COUNT + 250, all) == !has(AMMO));
+    if (!has(FIGHT)) assert(find(has(LIT) ? PANEL_LIT_GEAR : PANEL_KEY_GEAR, all) && find(has(LIT) ? PANEL_LIT_BOOK : PANEL_KEY_BOOK, all));
+    for (int i = 0; i < button_count; i++) {
+        SDL_FRect r = buttons[i].rect;
+        int action = buttons[i].action;
+        if (action == 2730 || (action >= 1800 && action < 1928)) {
+            int64_t critter = action == 2730 ? HERO : party_members[action - 1800];
+            bool poisoned = stat_level_get(critter, STAT_POISON_LEVEL) >= 20;
+            gauge_check(find(poisoned ? PANEL_BAR_POISON : PANEL_BAR_HEALTH, r), share(object_hp_current(critter), object_hp_max(critter)), 1, 78, 4);
+            gauge_check(find(PANEL_BAR_FATIGUE, r), share(critter_fatigue_current(critter), critter_fatigue_max(critter)), 1, 78, 3);
+        } else if (action >= 2600 && action < 2728) {
+            const struct Laid* sign = find(modern_party_detached(party_members[action - 2600]) ? PANEL_SIGN_APART : PANEL_SIGN_TOGETHER, r);
+            assert(sign && sign->rect.w * 13 / 18 > 9.8f);
+        } else if (action >= 2800 && action < 2928) {
+            const struct Laid* sign = find(PANEL_SIGN_PLUS, r);
+            assert(sign && sign->rect.w * 14.4f / 18 > 10.9f);
+        } else if (action == 1930 || action == 1931 || action == 2505 || action == 2506) {
+            const struct Laid* sign = find(action == 1930 || action == 2505 ? PANEL_SIGN_LEFT : PANEL_SIGN_RIGHT, r);
+            if (sign || action < 2000 || !has(FIGHT)) assert(sign && sign->rect.h * 20 / 24 > fminf(r.w, r.h) * 0.61f);
+        }
+    }
+}
+
+/* Under the pointer nothing moves, comes or goes that can be pressed. */
+static void pointer_check(void)
+{
+    static Button still[MAX_BUTTONS];
+    int count = button_count;
+    memcpy(still, buttons, sizeof(still));
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    for (int i = 0; i < count; i++) {
+        mouse_x = still[i].rect.x + still[i].rect.w / 2;
+        mouse_y = still[i].rect.y + still[i].rect.h / 2;
+        for (int held = 0; held < 2; held++) {
+            pressed_action = held ? still[i].action : -1;
+            panels_draw();
+            assert(button_count == count);
+            for (int k = 0; k < count; k++)
+                assert(!memcmp(&buttons[k].rect, &still[k].rect, sizeof(SDL_FRect)) && buttons[k].action == still[k].action && buttons[k].enabled == still[k].enabled);
+        }
+    }
+    fclose(stdout);
+    stdout = lines;
+    pressed_action = -1;
+    mouse_x = mouse_y = -100;
+}
+
+static void panels_show(void)
+{
+    reset();
+    memset(&gamepad, 0, sizeof(gamepad));
+    party_count = opened[scene].friends;
+    for (int i = 0; i < party_count; i++) party_members[i] = FRIENDS + i;
+    party_page = maintained_page = 0;
+    party_menu_obj = 0;
+    tactical_actor = tactical_vitals = has(FIGHT) ? HERO : 0;
+    tactical_count = 0;
+    if (has(FIGHT))
+        for (int i = 0; i < party_count + 4; i++) tactical_order[tactical_count++] = i < 3 ? WOLVES + i : HERO + i - 3;
+    hotbar_mods = has(BANK) ? SDL_KMOD_SHIFT : 0;
+    message_text[0] = '\0';
+    if (has(MESSAGE)) {
+        SDL_strlcpy(message_text, words(9, 44), sizeof(message_text));
+        message_time = SDL_GetTicks();
+    }
+    tracked_quest = 7;
+    tracked_refresh = 0;
+    minute = scene * 6 % 60;
+    panels_draw();
+    pointer_check();
+    panels_draw();
+    signs_check();
+    if (has(HINT)) {
+        SDL_FRect pointed = opened[scene].pointed == CLOCK ? top_bar_rect(1076, 17, 250, 57) : (SDL_FRect) { canvas_w / 2 - 60, canvas_h / 2 - 20, 120, 40 };
+        for (int i = 0; i < button_count; i++)
+            if (buttons[i].action == opened[scene].pointed) pointed = buttons[i].rect;
+        mouse_x = pointed.x + pointed.w / 2;
+        mouse_y = pointed.y + pointed.h / 2;
+        hints = 0;
+        panels_draw();
+        assert(hints == 1);
+        probe_face(pointed, 'C');
+        mouse_x = mouse_y = -100;
+    }
+    for (int i = 0; i < button_count; i++) probe_control(buttons[i].rect, buttons[i].enabled, "", buttons[i].action);
+}
+
+/* A month of the clock in steps of 47 minutes, that end on every part of the painted strip. */
+static void clock_check(void)
+{
+    if (!world_sheet) return;
+    int former = minute;
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    skies = moons = 0;
+    for (minute = 0; minute < 28 * 24 * 60; minute += 47) top_bar_clock(top_bar_rect(1076, 17, 250, 57), sub_45A7C0());
+    assert(skies == (28 * 24 * 60 + 46) / 47 && moons == 0xFF);
+    minute = former;
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* The sand glass has a picture for every four minutes of the hour, and only that one is drawn. */
+static void sand_check(void)
+{
+    if (!world_sheet) return;
+    int former = minute;
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    for (minute = 0; minute < 60; minute++) {
+        laid_count = 0;
+        top_bar_sand(sub_45A7C0());
+        assert(laid_count == 1 && laid[0].piece == PANEL_SAND_0 + minute / 4);
+    }
+    minute = former;
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* A lit sign is never dim and waits while a window is open. */
+static void motion_check(void)
+{
+    if (!world_sheet) return;
+    static const int signs[] = { 169, 561, 187, 560, 193, 558, 194, 195, 186, 559 };
+    static const int pieces[] = { PANEL_KEY_GEAR, PANEL_LIT_GEAR, PANEL_KEY_BOOK, PANEL_LIT_BOOK, PANEL_KEY_MAP, PANEL_LIT_MAP, PANEL_KEY_GLOBE,
+        PANEL_LIT_GLOBE, PANEL_KEY_BAG, PANEL_LIT_BAG };
+    for (int i = 0; i < SDL_arraysize(signs); i++) assert(top_bar_sign(signs[i]) == pieces[i]);
+    int dim = 255, bright = 0;
+    for (int i = 0; i < 100; i++, probe_ticks += 100) {
+        dim = SDL_min(dim, world_breath());
+        bright = SDL_max(bright, world_breath());
+    }
+    assert(dim >= 219 && bright > dim + 30);
+    journal = true;
+    Uint8 held = world_breath();
+    for (int i = 0; i < 100; i++, probe_ticks += 100) assert(world_breath() == held);
+    journal = false;
+}
+
+int main(int argc, char** argv)
+{
+    size_t size;
+    enabled = in_game = hud = true;
+    book_font_data = SDL_LoadFile("modern-ui/Book.ttf", &size);
+    assert(book_font_data);
+    glow_texture = picture("", GLOW_SIZE, GLOW_SIZE);
+    hud_atlas = picture("", 1536, 1024);
+    hud_atlas_width = 1536;
+    hud_atlas_height = 1024;
+    play_panel_texture = picture("", 1536, 1024);
+    top_bar_texture = picture("", 1370, 92);
+    bottom_bar_texture = picture("", 2080, 436);
+    pad_marks = picture("", 2016, 384);
+    game_windows_load();
+    world_panels_load();
+    slip_load();
+    strcpy(notebook_identity, "none");
+    for (int i = 0; i < KB_COUNT; i++) key_binding[i] = key_defaults[i];
+    for (int i = 1; i < argc; i++) {
+        if (sscanf(argv[i], "%dx%d:%d:%d", &screen_w, &screen_h, &text_scale, &button_scale) != 4) return 2;
+        update_geometry();
+        for (scene = 0; scene < SDL_arraysize(opened); scene++) {
+            printf("W\t%s\t%s\t%.2f\t%.2f\n", opened[scene].name, argv[i], canvas_w, canvas_h);
+            panels_show();
+            assert(!clip_on && zoom_x == 1 && zoom_y == 1);
+        }
+        scene = 0;
+        motion_check();
+        clock_check();
+        sand_check();
+    }
+    slip_release();
+    world_panels_release();
+    game_windows_release();
+    assert(!slip_sheet && !world_sheet && !game_sheet);
+    return 0;
+}
