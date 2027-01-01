@@ -78,6 +78,25 @@ static bool has(Traits trait) { return opened[scene].traits & trait; }
 /* ---- What the sheet asks the engine ----------------------------------------- */
 
 float SDL_fabsf(float x) { return x < 0 ? -x : x; }
+Uint32 SDL_StepUTF8(const char** text, size_t* left)
+{
+    const unsigned char* s = (const unsigned char*)*text;
+    const int more = *s < 0x80 ? 0 : *s < 0xE0 ? 1 : *s < 0xF0 ? 2 : 3;
+    Uint32 c = more ? *s & (0x3F >> more) : *s;
+    (void)left;
+    for (int i = 1; i <= more; i++) c = c << 6 | (s[i] & 0x3F);
+    *text += more + 1;
+    return c;
+}
+
+char* SDL_UCS4ToUTF8(Uint32 c, char* to)
+{
+    const int more = c < 0x80 ? 0 : c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+    static const int first[] = { 0, 0xC0, 0xE0, 0xF0 };
+    *to++ = (char)(first[more] | c >> 6 * more);
+    for (int i = more - 1; i >= 0; i--) *to++ = (char)(0x80 | (c >> 6 * i & 0x3F));
+    return to;
+}
 
 bool mainmenu_ui_is_active(void) { return has(CREATE); }
 MainMenuWindowType mainmenu_ui_window_type_get(void) { return has(CREATE) ? MM_WINDOW_CHAREDIT : MM_WINDOW_MAINMENU; }
@@ -404,7 +423,6 @@ int main(int argc, char** argv)
         assert(fabsf(canvas_h - 900) < 1);
         for (scene = 0; scene < (int)SDL_arraysize(opened); scene++) {
             printf("W\t%s\t%s\t%.2f\t%.2f\n", opened[scene].name, argv[i], canvas_w, canvas_h);
-            fflush(stdout);
             sheet_show();
             assert(!clip_on && zoom_x == 1 && zoom_y == 1);
         }

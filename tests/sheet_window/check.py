@@ -16,8 +16,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tests'))
@@ -189,9 +187,7 @@ def main():
     assert (sdl / 'SDL3/SDL.h').is_file(), f'{sdl} has no SDL headers'
     with tempfile.TemporaryDirectory(prefix='arcanum-sheet-window-') as temp:
         temp = Path(temp)
-        began = time.monotonic()
         probe = menu.build(temp, sdl, 'sheet_window', HOOKS)
-        print(f'built in {time.monotonic() - began:.1f} s', flush=True)
         (temp / 'modern-ui').mkdir()
         for path in menu.PICTURES.iterdir():
             if path.is_file():
@@ -204,19 +200,7 @@ def main():
             environment.pop('PROBE_FRENCH', None)
             if language == 'French':
                 environment['PROBE_FRENCH'] = '1'
-            began = time.monotonic()
-            with subprocess.Popen([str(probe), *screens], cwd=temp, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as running:
-                threading.Timer(50, running.kill).start()
-                said = running.stdout.read(40_000_000)
-                running.kill()
-            said = said.decode('utf-8', 'replace')
-            windows = [line for line in said.splitlines() if line.startswith('W')]
-            print(f'{language} {screens} without {without}: {time.monotonic() - began:.1f} s, {len(said)} letters, {len(windows)} windows, last {windows[-1:]}', flush=True)
-            if len(said) > 30_000_000 or running.returncode:
-                lines = said.splitlines()
-                print('\n'.join(lines[-12:]), flush=True)
-                os._exit(3)
-            made = subprocess.CompletedProcess([], 0, said, '')
+            made = subprocess.run([str(probe), *screens], cwd=temp, env=environment, capture_output=True, text=True, encoding='utf-8', errors='replace')
             if made.returncode:
                 raise SystemExit(f'{language}, without {without or "nothing"}: the probe stopped with {made.returncode}\n{made.stdout[-600:]}\n{made.stderr[-6000:]}')
             return made.stdout
@@ -227,7 +211,6 @@ def main():
             # The sheet needs the pieces of the other windows as well.
             if draw(language, screens[:1], FITTINGS) not in former:
                 said.append(f'{language}: without {FITTINGS} the sheet is not the former one')
-            began = time.monotonic()
             (before, asked), (after, asked_too) = read(former), read(painted)
             said += [f'{language}: {text}' for text in {**asked, **asked_too}]
             assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
@@ -235,7 +218,6 @@ def main():
                 faults = ['has pieces of the new look without them'] if any(kind != 'P' for _, kind in old.faces) else []
                 faults += [*lost(old, new), *strayed(old, new), *misplaced(new)]
                 said += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
-            print(f'{language} {screens} compared in {time.monotonic() - began:.1f} s', flush=True)
             return len(after), said
 
         jobs = [(language, SCREENS[i::4]) for language in ('English', 'French', 'long') for i in range(4)]
