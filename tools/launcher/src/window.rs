@@ -134,6 +134,10 @@ fn language_line(v: &View, language: &str) -> String {
 /// promised about the next start. `cancelled`: an early Play has stopped all downloads.
 pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) -> (bool, String, String) {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
+    if v.tells_of_the_game() {
+        let (first, second) = game_open(language);
+        return (true, first, second);
+    }
     let resting = v.resting();
     let (warning, first, second) = match v.hd_state {
         HdState::Downloading | HdState::Failed(_) if resting => {
@@ -167,8 +171,8 @@ pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) ->
         )
     } else {
         tr(
-            "Vous pouvez jouer sans les améliorations : la question ne reviendra pas, elles restent dans leur onglet.",
-            "You can play without the improvements: nothing will ask again, they stay in Improvements.",
+            "Vous pouvez jouer sans : plus de question, elles restent dans Améliorations.",
+            "You can play without them: nothing will ask again, they stay in Improvements.",
         )
     };
     // That all is well needs no words beside a question.
@@ -178,6 +182,17 @@ pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) ->
         return (false, free, if later.is_empty() { language_line(v, language) } else { later });
     }
     (warning, together(&first, &second), free)
+}
+
+pub fn game_open(language: &str) -> (String, String) {
+    (
+        localized(language, "Le jeu est ouvert.", "The game is open."),
+        localized(
+            language,
+            "Fermez-le pour le mettre à jour ou le relancer.",
+            "Close it to update it or to start it again.",
+        ),
+    )
 }
 
 fn phase_lines(v: &View, language: &str) -> (bool, String, String) {
@@ -217,14 +232,14 @@ fn phase_lines(v: &View, language: &str) -> (bool, String, String) {
         (_, Phase::Installing | Phase::RestartPending | Phase::FrenchPackChoice(true))
         | (_, Phase::Preparing(Mode::Install | Mode::InstallHotfix)) => calm((status, wait())),
         (_, Phase::PreparationFailed) => warn((
-            tr("Le patch n’a pas pu être installé.", "The patch could not be installed."),
+            tr("Patch non installé.", "The patch could not be installed."),
             tr(
                 "Vous pouvez jouer : aucun patch partiel n’est actif.",
                 "You can play: no partial patch is active.",
             ),
         )),
-        (_, Phase::FrenchPackFailed)
-        | (_, Phase::Offline | Phase::UpdateFailed | Phase::GameRunning | Phase::RecoveryFailed) => warn(sentences(&status)),
+        (_, Phase::GameRunning) => warn(game_open(language)),
+        (_, Phase::FrenchPackFailed | Phase::Offline | Phase::UpdateFailed | Phase::RecoveryFailed) => warn(sentences(&status)),
         _ => calm((status, String::new())),
     }
 }
@@ -263,7 +278,11 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
                 "What happened is written in ArcanumModern/launcher.log, modern-ui/uap-probe.log and preparation.log in modern-ui/uap-en, uap-fr or uap-hotfix.",
             )
         );
-        return Card { kind: "failed", title, text, ..Default::default() };
+        // What "Try again" downloads, with the language that comes too.
+        let size = v.tried_patch.map_or_else(String::new, |offer| {
+            size_text(language, download_size(offer, v.tried_language.as_ref()))
+        });
+        return Card { kind: "failed", title, size, text, ..Default::default() };
     }
     let kind = match (v.phase, v.patch) {
         (Phase::Awaiting(_), _) => "ask",
@@ -298,7 +317,7 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
     let (mut text, mut note) = if hotfix {
         (
             tr(
-                "Corrigent dialogues, objets et zones, en %s. Votre UAP est conservé. Sauvegardes copiées et vérifiées. Cartes HD à préparer de nouveau. Certaines corrections n’agissent pas sur une partie en cours.",
+                "Corrigent dialogues, objets et zones, en %s. Votre UAP est conservé. Sauvegardes d’abord copiées et vérifiées. Cartes HD à préparer de nouveau. Certaines corrections n’agissent pas sur une partie en cours.",
                 "Fix dialogues, items and areas, in %s. Your UAP stays. Saves are copied and checked first. HD maps must be prepared again. Some fixes may not reach a game in progress.",
             ),
             String::new(),
@@ -306,7 +325,7 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
     } else {
         (
             tr(
-                "Patch non officiel avec Race Mod, en %s. Modifie quêtes, scripts, caractéristiques, objets et races ; une partie en cours peut se bloquer ou être incompatible. Sauvegardes copiées, originaux conservés. Cartes HD à préparer de nouveau.",
+                "Patch non officiel avec Race Mod, en %s. Modifie quêtes, scripts, caractéristiques, objets et races ; une partie en cours peut se bloquer ou être incompatible. Sauvegardes d’abord copiées et vérifiées, originaux conservés. Cartes HD à préparer de nouveau.",
                 "Unofficial patch with the Race Mod, in %s. Changes quests, scripts, statistics, items and races; a campaign in progress may hit blocked quests or incompatibilities. Saves are copied and checked first, original files stay. HD maps must be prepared again.",
             ),
             // Two lines beside the button.
@@ -317,7 +336,8 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
     if let Some(with) = with {
         // A second key stands there.
         if !note.is_empty() {
-            text.push_str(&format!(" {}.", note.replace('\n', " ")));
+            let end = if text.ends_with('。') { '。' } else { '.' };
+            text.push_str(&format!(" {}{end}", note.replace('\n', " ")));
             note.clear();
         }
         if kind == "ask" {
@@ -372,8 +392,8 @@ mod tests {
         let _labels = crate::TEST_LABELS.lock().unwrap();
         for (language, words) in [
             ("en", ["2 GB", "Saves are copied", "HD maps", "campaign in progress"]),
-            ("fr", ["2 Go", "Sauvegardes copiées", "Cartes HD", "partie en cours"]),
-            ("es", ["2 GB", "partidas se copian", "mapas HD", "partida en curso"]),
+            ("fr", ["2 Go", "Sauvegardes d’abord copiées et vérifiées", "Cartes HD", "partie en cours"]),
+            ("es", ["2 GB", "copian y verifican las partidas", "mapas HD", "partida en curso"]),
         ] {
             let v = View { phase: Phase::Awaiting(Offer::English), ..View::default() };
             let card = patch_card(&v, v.phase.offer(), language);

@@ -15,9 +15,13 @@ use std::{
 #[path = "ui_sdl.rs"]
 mod native;
 pub use native::show_launcher;
+#[cfg(unix)]
+pub use native::tell;
 
 const COUNTDOWN: u64 = 4;
 const TICK_MS: u32 = 100;
+/// Seconds between two looks at whether the game is still open.
+const GAME_CHECK: u64 = 2;
 const DISCORD_URL: &str = "https://discord.gg/QNAjr6fHVf";
 
 #[derive(PartialEq, Eq)]
@@ -34,6 +38,8 @@ pub(crate) struct Controls {
     pub(crate) together: bool,
     /// Its list of languages can do what the page of an older window does.
     pub(crate) whole_list: bool,
+    /// It has the key "Try again", and Play can be grey meanwhile.
+    tries_again: bool,
     pub(crate) view: View,
     ready_at: Option<Instant>,
     pub(crate) play: bool,
@@ -51,6 +57,8 @@ pub(crate) struct Controls {
     card_shown: bool,
     feedback_status: String,
     sending: Option<mpsc::Receiver<String>>,
+    /// When the game was found open last. It does not start by itself after that.
+    game_asked: Option<Instant>,
 }
 impl Controls {
     fn new(app: &Arc<App>, prefs: Preferences) -> Self {
@@ -60,6 +68,8 @@ impl Controls {
             prefs,
             together: false,
             whole_list: false,
+            tries_again: false,
+            game_asked: None,
             card_shown: open_cards(&view) != [""; 2],
             view,
             ready_at: None,
@@ -98,7 +108,31 @@ impl Controls {
     }
 
     fn auto_start(&self) -> bool {
-        !self.feedback && !self.improvements && self.view.auto_start() && self.prefs.auto_play
+        !self.feedback && !self.improvements && self.game_asked.is_none() && self.view.auto_start() && self.prefs.auto_play
+    }
+
+    fn game_is_open(&mut self) -> bool {
+        let open = self.app.game_is_open();
+        if open {
+            self.game_asked = Some(Instant::now());
+        }
+        open
+    }
+
+    /// That the game is open is told until it is closed, or until something else has failed.
+    fn watch_the_game(&mut self, v: View) -> View {
+        let failed = |v: &View| (v.phase.preparation_failed(), matches!(v.hd_state, HdState::Failed(_)));
+        let (now, before) = (failed(&v), failed(&self.view));
+        if !v.game_open {
+            return v;
+        } else if (now.0 && !before.0) || (now.1 && !before.1) {
+            self.app.set(|v| v.game_open = false);
+        } else if self.game_asked.is_some_and(|t| t.elapsed().as_secs() >= GAME_CHECK) {
+            self.game_is_open();
+        } else {
+            return v;
+        }
+        self.look()
     }
 
     fn can_send(&self) -> bool {
@@ -175,7 +209,10 @@ impl Controls {
     fn answer(&mut self, v: &View, action: &str) -> bool {
         // Without the names of cards, as when the window cannot read them, Play only starts the game.
         if let Some(seen) = action.strip_prefix("play:").or((action == "play").then_some("")) {
-            if self.app.play_without(&seen.split(',').collect::<Vec<_>>()) {
+            // Before anything is refused or stopped.
+            if self.game_is_open() {
+                self.play = false;
+            } else if self.app.play_without(&seen.split(',').collect::<Vec<_>>()) {
                 self.play = true;
                 self.app.cancel();
             }
@@ -191,6 +228,9 @@ impl Controls {
             }
         } else if let Some(name) = action.strip_prefix("pick:local:movies-") {
             self.app.choose_movies(name);
+        } else if action.starts_with("again:") {
+            self.app.try_again(action);
+            self.play = false;
         } else {
             // Without a name it is not clear what would be answered.
             return action == "install";
@@ -199,6 +239,10 @@ impl Controls {
     }
 
     pub(crate) fn action(&mut self, action: &str) {
+        // Something else is done now. Play finds out again.
+        if ["install", "pick:", "pack:", "again:"].iter().any(|name| action.starts_with(name)) {
+            self.app.set(|v| v.game_open = false);
+        }
         let v = self.look();
         if self.together {
             if self.answer(&v, action) {
@@ -277,6 +321,7 @@ impl Controls {
             }
             "auto" | "auto-start" => {
                 self.prefs.auto_play = !self.prefs.auto_play;
+                self.game_asked = None;
                 self.ready_at = Some(Instant::now());
             }
             "previous" | "next" | "apply" | "remove" | "refresh" if v.pack.open => {
@@ -297,6 +342,7 @@ impl Controls {
     // the window system (which may dispatch more messages synchronously).
     pub(crate) fn tick(&mut self) -> Next {
         let v = self.look();
+        let v = self.watch_the_game(v);
         if !v.pack.language.is_empty() && self.prefs.language != v.pack.language {
             self.prefs.language.clone_from(&v.pack.language);
             if cfg!(windows) {
@@ -356,6 +402,12 @@ impl Controls {
             && !self.view.hd_ends()
             && (self.play || (self.auto_start() && self.seconds_left() == 0))
         {
+            // Opened meanwhile, or the window is an older one. It stays and says so.
+            if self.game_is_open() {
+                self.play = false;
+                self.view = self.look();
+                return Next::Wait;
+            }
             return Next::Launch;
         }
         Next::Wait

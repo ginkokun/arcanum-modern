@@ -79,7 +79,7 @@ pub fn instance(root: &Path) -> Result<Instance> {
         .open(path)?;
     ensure!(
         unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
-        "Arcanum Renaissance is already running"
+        AlreadyOpen
     );
     Ok(Instance(file))
 }

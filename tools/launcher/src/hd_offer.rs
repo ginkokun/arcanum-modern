@@ -31,7 +31,7 @@ const PICTURES: [&str; 2] = ["portraits", "slides"];
 const NO_SPACE: i32 = 4;
 const UNAVAILABLE: i32 = 5;
 const DAMAGED: i32 = 6;
-const UNSAFE_DRIVE: i32 = 8;
+pub const UNSAFE_DRIVE: i32 = 8;
 const OVERLOADED: i32 = 9;
 /// Bits of `HdMoviesOffered`: one for each size, then the pictures.
 const PICTURES_OFFERED: u32 = 1 << SIZES.len();

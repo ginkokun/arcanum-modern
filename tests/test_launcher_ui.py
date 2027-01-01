@@ -165,6 +165,23 @@ def test_links_and_the_order_of_tab(ui):
     assert ui.run(ui.state(), 'click=releases', 'click=feedbacks', 'click=news') == ['releases', 'feedback', 'news']
 
 
+def test_try_again(ui):
+    def failed(command='again:start', label='Try again', **more):
+        return ui.state(new=(f'again\t{label}\t{command}',), **more)
+    seen = targets(ui.run(failed(), 'targets'))
+    assert seen['again'] == (160, 30, True)
+    assert 'again' not in targets(ui.run(ui.state(new=()), 'targets'))
+    for command in ('again:start', 'again:patch', 'again:hd'):
+        assert ui.run(failed(command), 'click=again', 'key=return', 'held=return', 'key=space') == [command] * 3
+    # While the game is open, Play is grey, and this key gives the same answer as Play.
+    assert ui.run(failed('play', playable='false'), 'click=play', 'click=again') == ['play']
+    asked = ui.state(new=ASKED + named('hd', 'uap') + ('again\tTry again\tplay',), offer=21)
+    assert ui.run(asked, 'wait=1100', 'click=again')[-1] == 'play:hd,uap'
+    assert ui.run(failed(), 'key=tab', 'key=tab', 'focus', 'key=tab', 'focus') == ['again', 'news']
+    # A second press after it is gone must not start the game.
+    assert ui.run(failed(), 'click=again', ui.state(new=()), 'focus') == ['again:start', 'focus nothing']
+
+
 def test_long_errors(ui):
     error = 'Language change failed: https://example.org/' + 'language-pack/' * 12
 
@@ -181,6 +198,13 @@ def test_long_errors(ui):
     # Notes keep their styles below the error, and a short status leaves them alone.
     for text in (error, 'Language selected'):
         assert not same(status(text, styles='|md1:0,5,1;'), status(text))
+    # Beside "Try again" there is less room. Whatever does not fit there is above the news too.
+    for words in range(4, 9):
+        text = 'Language change failed: ' + 'the server is away, ' * 2 + 'again and ' * words
+        for more in ((), ('again\tTry again\tagain:start',)):
+            def ends(end):
+                return ui.state('Notes', picker=f'1 0\nGame language: English\n{text}{end}\nCancel', new=more)
+            assert not same(ends('first'), ends('other')), (words, more)
     # Beyond the visible rows the text scrolls; an overlong status is cut, not dropped.
     assert not same(status('Ошибка ' * 2000), status(''))
     assert same(status(error, 1), status(error + 'other', 1))
@@ -403,7 +427,7 @@ def test_cards_of_the_improvements(ui):
 
 
 # What the window says once, when a launcher takes its answers by name: all that it can do.
-HELLO = ['window:1', 'window:2']
+HELLO = ['window:1', 'window:2', 'window:3']
 
 
 def named(*names, asked=None):
@@ -556,15 +580,16 @@ def card_texts():
         yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(patches[0] + need)
         for text, note in zip(patches, (sizes[1], '')):
             yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(text, note)
-    installed = patch(uap, 'Installed').replace('\task\t', '\tdone\t').removesuffix('Install')
-    for text, later in zip((
+    words = window_words()
+    for text, later, fixes, whole in zip((
             'В HD: ролики, портреты, сюжетные иллюстрации. Места, по которым вы ходите, остаются с оригинальной графикой.',
             'У HD: ролики, портрети, сюжетні ілюстрації. Місця, якими ви ходите, залишаються з оригінальною графікою.',
             'In HD: filmati, ritratti, illustrazioni della storia. I luoghi che attraversi mantengono la grafica originale.',
             'In HD: Filme, Porträts, Bilder zur Geschichte. Die Orte, die du durchquerst, behalten ihre Originalgrafik.',
             'W HD: filmy, portrety, ilustracje fabularne. Miejsca, które odwiedzasz, zachowają oryginalną grafikę.',
-            'HD化する項目：ムービー, 肖像画, 物語のスライド 移動中の風景は元のグラフィックのままです。'), window_words()[names[-1]]):
-        for other in (patch(hotfix), installed, 'card\tpatch\tquiet\tUAP\t\tNone now.\t\t'):
+            'HD化する項目：ムービー, 肖像画, 物語のスライド 移動中の風景は元のグラフィックのままです。'), words[names[-1]], words[hotfix], words[uap]):
+        installed = patch(whole, 'Installed').replace('\task\t', '\tdone\t').removesuffix('Install')
+        for other in (patch(fixes), installed, 'card\tpatch\tquiet\tUAP\t\tNone now.\t\t'):
             yield text, later, other
 
 
@@ -591,6 +616,16 @@ def test_words_keep_their_size(ui):
         room[name] = 320
         texts = [part for part in texts if part[0] != name] + [
             (name, line) for text in (name, *words[name], *french_and_spanish(name)) for line in re.split(r'(?<=\.) |(?<=。)', text)]
+    # The texts of the cards have several lines, see card_texts().
+    for name in words:
+        if name.startswith(('Unofficial patch', 'Fix dialogues', 'What happened')):
+            room[name] = float('inf')
+    # "Try again" stands beside the two lines.
+    failed, still = 'The patch could not be installed.', 'You can play: no partial patch is active.'
+    room['You can play without them: nothing will ask again, they stay in Improvements.'] = 594
+    room[failed + still] = 594
+    texts += [(failed + still, f'{first} {second}') for first, second in zip(
+        (failed, *words[failed], *french_and_spanish(failed)), (still, *words[still], *french_and_spanish(still)))]
     # What a language says of itself before its pack is there.
     source = (ROOT/'tools/launcher/src/text.rs').read_text(encoding='utf-8').split('fn in_own_words', 1)[1].split('return None', 1)[0]
     own = re.findall(r'=> "([^"]*%p[^"]*)"', source)

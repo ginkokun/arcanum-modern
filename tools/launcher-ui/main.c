@@ -51,6 +51,7 @@ typedef struct Card { const char *kind, *title, *size, *text, *note, *button; } 
 static struct {
     char* data; // All strings below are parts of it.
     const char *play, *first, *second, *caption, *name, *selected;
+    const char *again, *again_command; // The key beside the lines of a failure.
     const char *improvements, *release_notes, *notes_title, *languages, *auto_start;
     const char *news, *news_styles, *movies;
     const char* questions;           // How many are open. A launcher that says it takes answers by name.
@@ -184,6 +185,9 @@ static void read_extra(char* data)
             extra.warning = *field[1] == '1';
             extra.first = field[2];
             extra.second = field[3];
+        } else if (!strcmp(name, "again") && count == 3) {
+            extra.again = field[1];
+            extra.again_command = field[2];
         } else if (!strcmp(name, "language") && count == 5) {
             extra.caption = field[1];
             extra.name = field[2];
@@ -255,7 +259,7 @@ static enum View view(void)
 
 /* In the order of the Tab key. */
 enum Item {
-    NOTHING = -1, PLAY, LANGUAGE, NEWS, IMPROVEMENTS, FEEDBACKS, RELEASES,
+    NOTHING = -1, PLAY, LANGUAGE, AGAIN, NEWS, IMPROVEMENTS, FEEDBACKS, RELEASES,
     MESSAGE, EMAIL, SEND, PRIVACY, STAR,
     PACK, PACK_END = PACK + 5,
     MOVIE = PACK_END, MOVIE_END = MOVIE + MOVIE_LIMIT,
@@ -313,7 +317,9 @@ static void append(char** text, unsigned char** styles, size_t* size, const char
     *size += n;
 }
 
-static bool is_long(const char* status) { return text_width(BOOK, TEXT, status) > at.right - at.left; }
+/* Try again takes some of the line. */
+static float status_width(void) { return at.state.w - (extra.again ? items[AGAIN].r.w + 10 : 0); }
+static bool is_long(const char* status) { return text_width(BOOK, TEXT, status) > status_width(); }
 
 /* A status that does not fit on its line, such as an error with a long address,
  * is also shown in full above the news, where it wraps and scrolls. */
@@ -445,6 +451,7 @@ static void arrange(void)
     fit_note();
     y += key.h + 6;
     at.state = (SDL_FRect){at.left, y, w, 40};
+    if (extra.again) put_item(AGAIN, (SDL_FRect){at.right - 160, y + 5, 160, 30}, true);
     y += 42;
     at.groove = (SDL_FRect){middle - key.w / 2 - 40, y, key.w + 80, 7};
     y += 11;
@@ -518,7 +525,7 @@ static void arrange(void)
 
     if (focus_item != NOTHING && !items[focus_item].is) {
         // A letter typed for a field that is gone must not press anything, nor a second press of Install.
-        bool nothing = focus_item == MESSAGE || focus_item == EMAIL || (focus_item >= MOVIE && focus_item <= PATCH_ONLY);
+        bool nothing = focus_item == AGAIN || focus_item == MESSAGE || focus_item == EMAIL || (focus_item >= MOVIE && focus_item <= PATCH_ONLY);
         focus_item = nothing ? NOTHING : PLAY;
         ring_shown = false;
     }
@@ -597,6 +604,7 @@ static void read_state(const char* path)
         // A launcher knows the levels up to its own.
         action("window:1");
         action("window:2");
+        action("window:3");
     }
     SDL_free(parsed);
     SDL_free(seen);
@@ -1018,6 +1026,17 @@ static void draw_status(void)
     snprintf(first, sizeof(first), "%s%s%s", state_line, between, more);
     SDL_FRect r = at.state;
     bool two = *second != 0;
+    if (extra.again) {
+        SDL_FRect key = items[AGAIN].r;
+        draw_key(key, extra.again, pointed_at(AGAIN) ? BRIGHT : 0xffd99a, false, pointed_at(AGAIN));
+        // In the middle of the window, if there is room beside the key.
+        float widest = SDL_max(text_width(BOOK, TEXT, first), two ? text_width(BOOK, TEXT, second) : 0), side = r.w - status_width();
+        r.w -= side;
+        if (widest <= r.w - side) {
+            r.x += side;
+            r.w -= side;
+        }
+    }
     if (two) {
         r.h = 20;
         if (*picker_status) shorten(second, sizeof(second), TEXT, r.w);
@@ -1305,6 +1324,10 @@ static void press(int item, const char* path, SDL_Window* window)
     switch (item) {
     case PLAY: press_play(); break;
     case LANGUAGE: activate_language(); break;
+    case AGAIN:
+        if (!strcmp(extra.again_command, "play")) press_play();
+        else action(extra.again_command);
+        break;
     case NEWS: action("news"); break;
     case IMPROVEMENTS: action("improvements"); break;
     case FEEDBACKS: action("feedback"); break;
@@ -1640,6 +1663,9 @@ static bool handle_events(const char* path, SDL_Window* window)
 int main(int argc, char** argv)
 {
     bool check = argc > 5 && !strcmp(argv[4], "--check");
+    // Without a window: the game or another launcher is open.
+    if (argc == 3 && !strcmp(argv[1], "--message"))
+        return SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Arcanum Renaissance", argv[2], NULL) ? 0 : 1;
     if (argc != 4 && !check) return 2;
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "%s\n", SDL_GetError());

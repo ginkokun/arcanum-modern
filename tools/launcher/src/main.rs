@@ -204,6 +204,14 @@ struct View {
     patch_language: Option<packs::PatchLanguage>,
     /// Play has answered the questions: no other one comes before the game.
     leaving: bool,
+    /// Play was pressed while the game is open. It has answered and stopped nothing.
+    game_open: bool,
+    /// The start is repeated, once the HD files have paused.
+    start_again: bool,
+    /// The patch whose installation began last, and what the launcher told before it.
+    tried_patch: Option<Offer>,
+    tried_language: Option<packs::PatchLanguage>,
+    before_patch: Phase,
     hd: Option<hd_offer::HdOffer>,
     hd_state: HdState,
     /// The pack that is downloaded at this moment.
@@ -335,6 +343,8 @@ impl App {
 
     fn run(self: &Arc<Self>) {
         self.update();
+        // Also before a restart: another pass would find nothing new, and the restart would be lost.
+        self.set(|v| v.start_again = false);
         if self.phase() == Phase::RestartPending {
             return;
         }

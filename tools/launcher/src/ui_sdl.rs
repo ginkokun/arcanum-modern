@@ -55,6 +55,14 @@ fn encode_labels(labels: [Option<String>; 8]) -> String {
     }
 }
 
+/// A short message instead of the window. An older window does not know how, and ends at once.
+#[cfg(unix)]
+pub fn tell(root: &Path, text: &str) -> Result<()> {
+    let status = Command::new(root.join(RENDERER)).current_dir(root).args(["--message", text]).status()?;
+    ensure!(status.success(), "{status}");
+    Ok(())
+}
+
 pub fn show_launcher(app: &Arc<App>, prefs: Preferences) -> Result<()> {
     let driver = env::var("SDL_RENDER_DRIVER").unwrap_or_default();
     let forced = env::var("RENAISSANCE_LAUNCHER_SOFTWARE").as_deref() == Ok("1");
@@ -152,16 +160,22 @@ impl Controls {
         } else {
             ""
         };
+        let mut installed = self.tr("Version installée : ", "Installed version: ");
+        // The space at the end is easily lost in the table of a pack.
+        if installed.ends_with(':') {
+            installed.push(' ');
+        }
         format!(
             "{} {} {} {} {} {tab} {} {} {language}{styles}{labels}\n{status}\n{}{}\n{heading}\n{}\n{}\n{}",
             v.progress(),
             self.prefs.auto_play,
-            !v.busy() && !v.phase.fatal(),
+            // An older window has nothing else to try again with.
+            !v.busy() && !v.phase.fatal() && !(self.tries_again && v.tells_of_the_game()),
             !v.busy(),
             v.phase.offer().map_or(u8::from(v.phase.has_offer()), |offer| offer.code()),
             u8::from(!COMMUNITY_URL.is_empty() && !self.app.preview),
             u8::from(self.sending.is_some()),
-            self.tr("Version installée : ", "Installed version: "),
+            installed,
             v.installed,
             v.play_label(lang),
             v.secondary_label(lang),
@@ -189,6 +203,9 @@ impl Controls {
             second = self.tr("ARCANUM_UI_LANGUAGE définit la langue.", "ARCANUM_UI_LANGUAGE controls the language.");
         }
         out.add("status", &[flag(warning), &first, &second]);
+        if let Some(again) = v.again() {
+            out.add("again", &[&self.tr("Réessayer", "Try again"), again.command()]);
+        }
 
         let p = &v.pack;
         let selected = p.picker_choices.iter().find(|e| !e.id.is_empty() && e.id == p.picker_selected);
@@ -315,7 +332,9 @@ impl Controls {
         }
         if let Some(level) = action.strip_prefix("window:") {
             self.together = true;
-            self.whole_list = level != "1";
+            let level = level.parse::<u32>().unwrap_or(1);
+            self.whole_list = level >= 2;
+            self.tries_again = level >= 3;
             return;
         }
         if let Some((width, height)) = action.strip_prefix("display:").and_then(|s| s.split_once(':')) {
@@ -695,7 +714,7 @@ mod tests {
             v.pack.picker_name = "English".into();
         });
         let wait = "You can play as soon as it is done.";
-        let refusal = "You can play without the improvements: nothing will ask again, they stay in Improvements.";
+        let refusal = "You can play without them: nothing will ask again, they stay in Improvements.";
         for (phase, play, status, page, patch) in [
             (Phase::Current, ["Play · 4", "0"], ["0", "Your game is up to date.", ""], "news", "quiet"),
             (
@@ -817,6 +836,70 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_can_be_tried_again() -> Result<()> {
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let tmp = tempfile::tempdir()?;
+        let app = App::new(tmp.path().to_owned(), vec![], false);
+        let mut ui = Controls::new(&app, Preferences { language: "en".into(), auto_play: true });
+        app.set(|v| (v.ready, v.phase, v.game_open) = (true, Phase::Offline, true));
+        let playable = |ui: &Controls| ui.renderer_state().split(' ').nth(2) == Some("true");
+        assert!(ui.tick() == Next::Wait && !ui.auto_start());
+        // An older window has only Play to try it again with.
+        assert!(playable(&ui) && ui.renderer_state().contains("\nThe game is open. Close it to update it or to start it again.\n"));
+        for (level, grey) in [("window:1", false), ("window:2", false), ("window:3", true), ("window:4", true)] {
+            ui.renderer_action(level);
+            assert_eq!(playable(&ui), !grey, "{level}");
+        }
+        let window = ui.window_state("");
+        assert!(window.contains("\nstatus\t1\tThe game is open.\tClose it to update it or to start it again.\nagain\tTry again\tplay\n"), "{window}");
+        // It is closed now, so the same key starts it.
+        ui.renderer_action("play:");
+        assert!(ui.tick() == Next::Launch);
+        ui.play = false;
+        assert!(ui.window_state("").contains("\nstatus\t1\tUpdate check unavailable.\tYou can still play.\nagain\tTry again\tagain:start\n"));
+        ui.renderer_action("again:start");
+        assert!(app.snapshot().start_again && ui.tick() == Next::Wait);
+        assert!(!ui.window_state("").contains("\nagain\t"));
+        Ok(())
+    }
+
+    #[test]
+    fn that_the_game_is_open_hides_nothing_else() -> Result<()> {
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let tmp = tempfile::tempdir()?;
+        let app = App::new(tmp.path().to_owned(), vec![], false);
+        let mut ui = Controls::new(&app, Preferences { language: "en".into(), auto_play: true });
+        ui.renderer_action("window:3");
+        let open = |ui: &mut Controls, ago: u64| {
+            app.set(|v| {
+                *v = View { ready: true, phase: Phase::Current, game_open: true, ..Default::default() };
+            });
+            ui.view = app.snapshot();
+            ui.game_asked = Instant::now().checked_sub(Duration::from_secs(ago));
+            assert!(ui.tick() == Next::Wait);
+        };
+        let told = |ui: &Controls| ui.window_state("").contains("\tThe game is open.\t");
+        open(&mut ui, 0);
+        assert!(told(&ui));
+        // A job has more to tell, and what has failed is tried again itself.
+        app.set(|v| (v.ready, v.phase) = (false, Phase::Preparing(crate::Mode::Install)));
+        assert!(ui.tick() == Next::Wait && !told(&ui) && !ui.window_state("").contains("\nagain\t"));
+        app.set(|v| (v.ready, v.phase) = (true, Phase::PreparationFailed));
+        assert!(ui.tick() == Next::Wait && !told(&ui) && ui.window_state("").contains("\tagain:patch\n"));
+        open(&mut ui, 0);
+        app.set(|v| v.hd_state = HdState::Failed(5));
+        assert!(ui.tick() == Next::Wait && !told(&ui));
+        // So does something else that the player does.
+        open(&mut ui, 0);
+        ui.renderer_action("pick:local:movies-800");
+        assert!(!app.snapshot().game_open);
+        // Once it is closed, Play works again. Nothing starts by itself.
+        open(&mut ui, 60);
+        assert!(!told(&ui) && !ui.auto_start() && ui.renderer_state().split(' ').nth(2) == Some("true"));
+        Ok(())
+    }
+
+    #[test]
     fn a_window_that_says_so_shows_all_questions_at_once() -> Result<()> {
         use crate::{preparation::Reason, Patch};
         let _labels = crate::TEST_LABELS.lock().unwrap();
@@ -832,7 +915,7 @@ mod tests {
             ui.window_state(&ui.renderer_state())
         };
         let uap = Phase::Awaiting(Offer::English);
-        let refusal = "You can play without the improvements: nothing will ask again, they stay in Improvements.";
+        let refusal = "You can play without them: nothing will ask again, they stay in Improvements.";
         let later = "You can play without the improvements, they stay in Improvements.";
         let window = show(&mut ui, uap, Patch::Unknown, HdState::Asking);
         assert!(window.contains("\nplay\tContinue without installing\t0\n") && window.contains("\nquestions\t1\n"));
