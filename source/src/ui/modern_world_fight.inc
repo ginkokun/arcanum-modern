@@ -50,8 +50,9 @@ static void world_seat(SDL_FRect r, int action, bool chosen)
 {
     bool wide = r.w > 100, hover = !pad_focus_shown() && inside(r, mouse_x, mouse_y);
     int on = wide ? PANEL_SEAT_WIDE_ON : PANEL_SEAT_ON;
-    world_piece(chosen ? on : wide ? PANEL_SEAT_WIDE : PANEL_SEAT, r);
-    if (hover && !chosen) world_part(on, r, 0, 0, 1, 1, (SDL_Color) { 255, 255, 255, 105 });
+    Uint8 shade = hover && pressed_action == action ? 170 : 255;
+    world_part(chosen ? on : wide ? PANEL_SEAT_WIDE : PANEL_SEAT, r, 0, 0, 1, 1, (SDL_Color) { shade, shade, shade, 255 });
+    if (hover && !chosen) world_part(on, r, 0, 0, 1, 1, (SDL_Color) { shade, shade, shade, 105 });
     if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { r, action, true };
 }
 
@@ -114,7 +115,9 @@ static void world_slat(SDL_FRect r, int action, const char* label, bool chosen, 
         world_length(PANEL_KEY_LIGHT, face, WORLD_LIGHT);
         if (!hover) color = (SDL_Color) { 255, 227, 168, 255 };
     }
-    button_label(BUTTON_FONT, label, (SDL_FRect) { r.x + 3.5f, r.y + 3, r.w - 7, r.h - 6 }, true, color);
+    /* A label is cut at whole units: between two of them large letters would lose their tails. */
+    float top = floorf(r.y + 3), low = ceilf(r.y + r.h - 3);
+    button_label(BUTTON_FONT, label, (SDL_FRect) { r.x + 3.5f, top, r.w - 7, low - top }, true, color);
     if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { r, action, available };
 }
 

@@ -183,7 +183,7 @@ A hint is as high as its lines, whatever letters they have, with 14 units beside
 
 The top panel, the bottom panel, the plates of the party and the order of a fight are of the same walnut, steel and brass as the game windows, and use their colors and letters. modern_world_panels.inc draws the parts, and modern_world_fight.inc those of a fight; modern_top_bar.inc, modern_bottom_bar.inc, modern_party.inc and modern_combat.inc put them together. The tracked quest, the maintained spells of a fight and the price of an order only tell something and lie on slips. The look has no setting.
 
-The rule of the game windows holds here too: every control keeps its order and answers where it did, no smaller and with no smaller letters. Some controls moved by up to 15 units or grew on purpose; tests/world_panels lists them. The panels cover no more of the world than the former ones.
+The rule of the game windows holds here too: every control keeps its order and answers where it did, no smaller and with no smaller letters. Some controls moved by up to 15 units or grew on purpose. In a fight of up to five the seats are twice as wide, so each stands further to the right, and after a fight the log lies 32 units higher. tests/world_panels lists them all. The panels cover no more of the world than the former ones.
 
 ### Parts
 
@@ -202,18 +202,18 @@ The rule of the game windows holds here too: every control keeps its order and a
 
 | Part | Use |
 | --- | --- |
-| Order of turns | A board with pointed ends of steel. Each fighter has a seat with a high portrait, a name and a groove for health: green for the party, red for all others. Up to five fighters get seats of 150 units, wide enough for most names. With six or more the seats have 74 units, and ten of them stand side by side. |
+| Order of turns | A board with pointed ends of steel. Each fighter has a seat with a high portrait, a name and a groove for health: green for the party, red for all others. A portrait fills its frame, but no more than an eighth of it is cut off, so that the square sign of a creature can be told. Up to five fighters get seats of 150 units, wide enough for most names. With six or more the seats have 74 units, and ten of them stand side by side. |
 | Who and whom | Red wood for the fighter whose turn it is, gold around those who may act now, two red lines around the target. |
 | Points of action | One cell for each point behind one glass. Green stays, amber is what the order under the pointer would take, dark is spent. |
 | Keys | They lie on one rail of brass, as long as their words, with a post between two of them. Red marks what is switched on. The key that ends the turn waits in a thread of light. |
 | Log | Dark wool in a case with steel corners. The last entry is brighter than the others. After a fight the log lies 32 units higher, so that the key that opened it also closes it. |
 | Price of an order | A slip with a green or red thread: it can be paid or not. |
 
-The name of a fighter hangs below its seat. Where the maintained spells are in the way it hangs below them, and with a controller beside them. The price of an attack by portrait leaves room for it and does not move while the pointer goes along the seats.
+The name of a fighter hangs below its seat. Where the maintained spells are in the way it hangs below them, and with a controller beside them, clear of the party. The price of an attack by portrait leaves room for it and does not move while the pointer goes along the seats.
 
 ### Stretching
 
-No wood, paper or brass is drawn out by more than 1.5 times. A long part is cut to its length, or baked in several lengths; only what is light, glass or liquid may have any length. tests/world_panels measures every piece it sees.
+No wood, paper or brass is drawn out or enlarged by more than 1.5 times. A long part is cut to its length, or baked in several lengths; only what is light or liquid may have any length. tests/world_panels measures every piece of world-panels.png with a grain. A slip repeats its wood instead, and is not measured.
 
 ### Edges
 
@@ -229,7 +229,7 @@ A lit sign breathes slowly between 86% and 100% of its brightness. The sand glas
 
 ### Missing pictures
 
-Without world-panels.png, or without the pictures of the game windows, the former panels are drawn. Without game-slip.png alone the hints and the tracked quest are the former ones, only that the hint of the clock is drawn over the quest. tests/world_panels compares both looks in twenty-four situations, at several sizes of screen and letters and in three languages. It fails when a control or a figure is missing or smaller, when a control answers in another place than before and is not on the short list of those that moved on purpose, when a hint lacks a word, when its words leave the slip, when it stands apart from its control or touches the words of the quest, when two panels overlap, when something is not drawn where it is clicked, when anything moves under the pointer, and when the painted hour is not that of the clock.
+Without world-panels.png, or without the pictures of the game windows, the former panels are drawn. Without game-slip.png alone the hints, the tracked quest, the maintained spells of a fight and the price of an order are the former ones, only that the hint of the clock is drawn over the quest. tests/world_panels compares both looks in twenty-four situations, at several sizes of screen and letters and in three languages. It fails when a control or a figure is missing or smaller, when a control answers in another place than before and is not on the short list of those that moved on purpose, when a hint lacks a word, when its words leave the slip, when it stands apart from its control or touches the words of the quest, when two panels overlap, when something is not drawn where it is clicked, when anything moves under the pointer, and when the painted hour is not that of the clock.
 
 ## Control states
 
@@ -334,13 +334,13 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2112 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
-| world-panels.png | 2048 × 1268 | The panels over the world and everything on them, 2 pixels to a unit. |
+| world-panels.png | 2048 × 1920 | The panels over the world and everything on them, 2 pixels to a unit. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
-tools/world-panels models the panels over the world with the same materials and light, and writes modern_world_pieces.inc. The picture takes 10 MB of texture memory and replaces top-bar.png and bottom-bar.png, which take 4 MB and are then not loaded.
+tools/world-panels models the panels over the world with the same materials and light, and writes modern_world_pieces.inc. The picture takes 16 MB of texture memory and replaces top-bar.png and bottom-bar.png, which take 4 MB and are then not loaded.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

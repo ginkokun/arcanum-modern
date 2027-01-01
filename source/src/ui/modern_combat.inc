@@ -149,7 +149,9 @@ static void draw_tactical_log(void)
     bool older=tactical_log_scroll<tactical_line_count-TACTICAL_LOG_ROWS,newer=tactical_log_scroll>0;
     if(world_sheet) {
         world_piece(PANEL_LOG,r);
-        world_line(2,tactical_text(TC_LOG),r.x+21.7f,r.y+31.7f,800,1,false,GAME_GOLD);
+        /* Larger letters keep clear of the steel corner. */
+        float clear=21.7f+fmaxf(0,fminf(8,fonts[2].size-24));
+        world_line(2,tactical_text(TC_LOG),r.x+clear,r.y+31.7f,820-clear,1,false,GAME_GOLD);
         const int signs[]={PANEL_SIGN_LEFT,PANEL_SIGN_RIGHT,PANEL_SIGN_CROSS},actions[]={1107,1108,1106};
         for(int i=0;i<3;i++) {
             SDL_FRect face={r.x+846.7f+i*40,r.y+11.7f,33.3f,28.3f};
@@ -177,13 +179,16 @@ static void tactical_portraits_clear(void)
     for(int i=0;i<tactical_portrait_count;i++)SDL_DestroyTexture(tactical_portraits[i].texture);
     tactical_portrait_count=0;
 }
-/* A picture that fills its whole frame: what is too much of it stays outside. */
+/* A picture that fills its frame, but loses no more than an eighth of its width or height:
+ * the square sign of a creature stays whole enough, with a dark stripe above and below. */
 static void covered_texture(SDL_Texture* texture,float width,float height,SDL_FRect rect)
 {
     if(!texture || width<=0 || height<=0)return;
-    float scale=fmaxf(rect.w/width,rect.h/height);
-    SDL_FRect src={(width-rect.w/scale)/2,(height-rect.h/scale)/2,rect.w/scale,rect.h/scale};
-    SDL_RenderTexture(renderer,texture,&src,&rect);
+    float across=rect.w/width,down=rect.h/height,scale=fminf(fmaxf(across,down),fminf(across,down)*8/7);
+    SDL_FRect src={0,0,fminf(width,rect.w/scale),fminf(height,rect.h/scale)};
+    src.x=(width-src.w)/2;src.y=(height-src.h)/2;
+    SDL_FRect dst={rect.x+(rect.w-src.w*scale)/2,rect.y+(rect.h-src.h*scale)/2,src.w*scale,src.h*scale};
+    SDL_RenderTexture(renderer,texture,&src,&dst);
 }
 static bool tactical_portrait_fills;
 static void tactical_portrait(int64_t actor,SDL_FRect rect)
@@ -214,7 +219,7 @@ static void tactical_portrait(int64_t actor,SDL_FRect rect)
             tig_video_buffer_destroy(buffer);
         }
     }
-    if(i>=32)return;
+    if(i>=(int)SDL_arraysize(tactical_portraits))return;
     if(tactical_portrait_fills)covered_texture(tactical_portraits[i].texture,tactical_portraits[i].width,tactical_portraits[i].height,rect);
     else fitted_texture(tactical_portraits[i].texture,tactical_portraits[i].width,tactical_portraits[i].height,rect);
 }
@@ -441,10 +446,12 @@ static SDL_FRect tactical_quote_position(SDL_FRect quote,SDL_FRect inspection,SD
 
 /* The name of the fighter whose seat is under the pointer. It goes below the board of the
  * maintained spells when that lies under the seat. With a controller the hints of its
- * buttons begin there, so the name goes beside the board. */
+ * buttons begin there, so the name goes beside the board: on the left between the party
+ * and the board, in two lines if need be, and over the party only when it is longer still. */
 static char tactical_named[1024];
 static SDL_FRect tactical_named_seat;
 static SDL_FRect maintained_rect;
+static SDL_FRect party_player_rect(void);
 
 static float tactical_name_half(void)
 {
@@ -462,13 +469,18 @@ static void draw_tactical_name(void)
 {
     if(!*tactical_named)return;
     SDL_FRect anchor=tactical_named_seat;
-    float center=anchor.x+anchor.w/2;
+    float center=anchor.x+anchor.w/2,most=540;
     if(tactical_name_meets_spells()) {
         if(!gamepad.active)anchor=maintained_rect;
-        else if(center<canvas_w/2)center=maintained_rect.x-tactical_name_half()-8;
-        else center=maintained_rect.x+maintained_rect.w+tactical_name_half()+8;
+        else if(center<canvas_w/2) {
+            SDL_FRect party=party_player_rect();
+            float end=maintained_rect.x-8,room=end-party.x-party.w-8;
+            if(room<2*tactical_name_half() && room>60
+                && !button_text_layout(0,tactical_named,room-28.4f,2*text_line_height()).shortened)most=room-4.4f;
+            center=end-fminf(tactical_name_half(),(most+4.4f)/2);
+        } else center=maintained_rect.x+maintained_rect.w+tactical_name_half()+8;
     }
-    hud_control_hint(tactical_named,anchor,center,540);
+    hud_control_hint(tactical_named,anchor,center,most);
 }
 
 static void draw_tactical_preview(void)
@@ -536,9 +548,10 @@ static void draw_tactical_preview(void)
         if(current<maximum){char deficit[40];snprintf(deficit,sizeof(deficit),"  (−%d)",maximum-current);SDL_strlcat(health,deficit,sizeof(health));}
     }
     float step=text_line_height();
-    float height=step*(1+(int)(*health!=0)+(int)(*detail!=0))+(slip_sheet?6.3f:12);
+    bool slip=world_sheet && slip_sheet; /* without one of the two pictures the quote is the former one */
+    float height=step*(1+(int)(*health!=0)+(int)(*detail!=0))+(slip?6.3f:12);
     float width=fmaxf(text_measure(0,detail),fmaxf(text_measure(0,line),text_measure(0,health)));
-    width=fminf(canvas_w-24,slip_sheet?fminf(910,width+30.01f):fminf(900,width+42));
+    width=fminf(canvas_w-24,slip?fminf(910,width+30.01f):fminf(900,width+42));
     float x=fminf(canvas_w-width-12,fmaxf(12,mouse_x-width/2)),y=fminf(bottom_bar_rect(0,0,0,0).y-12-height,mouse_y+36);
     SDL_FRect target_rect={0};
     if(p->target && obj_handle_is_valid(p->target) && pad_target_locked()) {
@@ -573,24 +586,32 @@ static void draw_tactical_preview(void)
     x=quote.x;y=quote.y;
     SDL_Color first=p->affordable?GOLD:red,second=p->affordable?MUTED:red,third=GOLD;
     float side=10,above=6;
-    if(slip_sheet) {
+    if(slip) {
         side=15;above=1.8f;
         first=p->affordable?GAME_GOLD:GAME_BAD;second=p->affordable?GAME_QUIET:GAME_BAD;third=GAME_GOLD;
         hud_slip(quote);
-    } else fill(quote,(SDL_Color){16,12,9,225});
-    if(slip_sheet && world_sheet)world_thread(quote,p->affordable?green:red);
-    else outline(quote,p->affordable?green:red);
+        world_thread(quote,p->affordable?green:red);
+    } else {
+        fill(quote,(SDL_Color){16,12,9,225});
+        outline(quote,p->affordable?green:red);
+    }
     text_compact(line,x+side,y+above,width-2*side,false,first);
     if(*detail)text_compact(detail,x+side,y+above+step,width-2*side,false,second);
     if(*health)text_compact(health,x+side,y+above+step*(1+(int)(*detail!=0)),width-2*side,false,third);
 }
 static void tactical_button(SDL_FRect r,int action,const char* label,bool selected,bool available)
 {
-    if(world_sheet){world_slat(r,action,label,selected,available);return;}
     button(r,action,"",-1,selected,available);
     if(!control_symbol(r,label,available,selected || (available && inside(r,mouse_x,mouse_y))))
         button_label(BUTTON_FONT, label, (SDL_FRect) { r.x + 3.5f, r.y + 3, r.w - 7, r.h - 6 },
             true, menu_control_color(r, selected, available));
+}
+
+/* A key of the fight on the bottom panel. */
+static void combat_key(SDL_FRect r,int action,const char* label,bool selected,bool available)
+{
+    if(world_sheet)world_slat(r,action,label,selected,available);
+    else tactical_button(r,action,label,selected,available);
 }
 
 static const char* tactical_log_button_text(void)
@@ -659,6 +680,7 @@ static CombatRow combat_row(SDL_FRect content)
         total = room;
     }
     float x = content.x, spare = (room + 0.5f - total) / 4; /* never lose a letter to rounding */
+    if (world_sheet) content.h -= 2; /* the rail lies within the dark screen */
     SDL_FRect* slots[] = { &row.allies, &row.log, &row.mode, &row.end };
     for (int i = 0; i < 4; i++) {
         float width = text[i] + inset + spare;
@@ -680,7 +702,7 @@ static void draw_combat_mode_button(SDL_FRect content, bool turn_based)
 {
     SDL_FRect slot = combat_row(content).mode;
     if (world_sheet && !turn_based) world_rail(slot);
-    tactical_button(slot, 1112, combat_mode_text(turn_based ? 0 : 1), false,
+    combat_key(slot, 1112, combat_mode_text(turn_based ? 0 : 1), false,
         !tig_net_is_active() && intgame_mode_get() != INTGAME_MODE_DIALOG);
 }
 
@@ -738,7 +760,6 @@ static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect cont
                 i*maximum<pa*cells?(preview && i*maximum>=after*cells?(SDL_Color){215,157,70,255}:(SDL_Color){126,173,108,255}):(SDL_Color){57,49,35,255});
         }
     }
-    if(world_sheet)content.h-=2; /* the rail lies within the dark screen */
     CombatRow row = combat_row(content);
     SDL_FRect ai = row.allies, end = row.end;
     if(world_sheet) {
@@ -750,13 +771,13 @@ static void draw_tactical_bottom_content(int64_t actor,bool ready,SDL_FRect cont
     draw_combat_mode_button(content,true);
     bool automatic=combat_companion_ai_get();char label[128];
     combat_allies_label(ai, automatic, combat_companion_ai_pending(), label, sizeof(label));
-    tactical_button(ai,1109,label,automatic,!tig_net_is_active());
-    tactical_button(row.log, 1106, tactical_log_button_text(), tactical_log_open, true);
+    combat_key(ai,1109,label,automatic,!tig_net_is_active());
+    combat_key(row.log, 1106, tactical_log_button_text(), tactical_log_open, true);
     if (row.end_key)
         snprintf(label, sizeof(label), "%s [%s]", tactical_text(TC_END), key_name(KB_END));
     else
         SDL_strlcpy(label, tactical_text(TC_END), sizeof(label));
-    tactical_button(end,1100,label,false,ready);
+    combat_key(end,1100,label,false,ready);
     if(ready && !world_sheet)outline((SDL_FRect){end.x+2,end.y+2,end.w-4,end.h-4},GOLD);
     if(inside(ai,mouse_x,mouse_y)) {
         /* The explanatory hint already covers the shortened button label. */

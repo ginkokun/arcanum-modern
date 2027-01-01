@@ -20,7 +20,7 @@ modern = (ui / 'modern_ui.c').read_text()
 bar = (ui / 'modern_bottom_bar.inc').read_text()
 text = (ui / 'modern_button_text.inc').read_text()
 assert "draw_tactical_round((SDL_FRect){tx+29,18,77,22},round);" in combat
-assert 'tactical_button(row.log, 1106, tactical_log_button_text(), tactical_log_open, true);' in combat
+assert 'combat_key(row.log, 1106, tactical_log_button_text(), tactical_log_open, true);' in combat
 assert 'if(action==1106){tactical_log_open=!tactical_log_open;return true;}' in combat
 assert 'game_text(modern_intgame_text(1004))' in modern  # full Modern journal caption
 assert 'dword_64C674 = 1004;' in (ui / 'intgame.c').read_text()  # Classic still uses MES

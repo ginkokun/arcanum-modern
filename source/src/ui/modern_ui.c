@@ -3724,7 +3724,7 @@ static void draw_maintained_spells(void)
             hud_slip(maintained_rect);
             /* Both lines keep their distance from the edges as the letters grow. */
             float line=y+23.3f+fonts[0].size*.25f-fonts[0].size;
-            text_compact(tactical_text(TC_MAINTAINED),x+15.8f,line,156,false,GAME_TEXT);
+            text_compact(tactical_text(TC_MAINTAINED),x+15.8f,line,150,false,GAME_TEXT);
             text_draw(0,count,x+15.8f,line+fmaxf(20,fonts[0].size*.8f),GAME_QUIET);
         } else {
             hud_panel(maintained_rect);

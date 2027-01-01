@@ -12,6 +12,7 @@ static void probe_length(int piece, SDL_FRect rect);
 static void probe_icon(int number, SDL_FRect rect);
 static void probe_piece(int piece, SDL_FRect rect);
 static void probe_slip(SDL_FRect rect);
+static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame);
 static void probe_sky(float middle, float midnight, float hour, int moon);
 #define PROBE_WORLD
 #define main menu_main
@@ -194,12 +195,13 @@ bool critter_is_bound_familiar(int64_t critter)
 
 int64_t critter_pc_leader_get(int64_t critter) { return critter >= FRIENDS && critter < WOLVES ? HERO : 0; }
 bool player_is_local_pc_obj(int64_t object) { return object == HERO; }
+static int portrait_number = -1; /* the number of a portrait, or the sign of a creature */
 bool intgame_examine_portrait(int64_t pc, int64_t object, int* number)
 {
     (void)pc;
     (void)object;
-    *number = 432;
-    return false;
+    *number = portrait_number < 0 ? 432 : portrait_number;
+    return portrait_number >= 0;
 }
 
 int stat_level_get(int64_t object, int stat)
@@ -337,7 +339,7 @@ static struct Laid {
 } laid[512];
 static int laid_count;
 
-/* Wood, paper and brass keep their grain: nothing is drawn out by more than half. What is
+/* Wood, paper and brass keep their grain: nothing is drawn out or enlarged by more than half. What is
  * only light, glass or a liquid has none, and may have any length. */
 static const float MOST_STRETCH = 1.5f;
 static bool has_grain(int piece)
@@ -353,8 +355,8 @@ static void stretch_check(int piece, SDL_FRect rect, float scale)
     const GamePiece* p = &world_pieces[piece];
     float w = rect.w * scale, h = rect.h * scale, sides = p->ends[0] + p->ends[2], caps = p->ends[1] + p->ends[3];
     /* Of a piece with ends only the middle grows. Any other grows as a whole and must keep its shape. */
-    float across = sides + caps ? (w - sides) / (p->w - sides) : w * p->h / (h * p->w);
-    float down = sides + caps ? (h - caps) / (p->h - caps) : 1 / across;
+    float across = sides + caps ? (w - sides) / (p->w - sides) : fmaxf(w / p->w, w * p->h / (h * p->w));
+    float down = sides + caps ? (h - caps) / (p->h - caps) : fmaxf(h / p->h, h * p->w / (w * p->h));
     if (!has_grain(piece) || (across <= MOST_STRETCH && down <= MOST_STRETCH)) return;
     fprintf(stderr, "piece %d at %.1f x %.1f is drawn out %.2f times across and %.2f down\n", piece, rect.w, rect.h, across, down);
     drawn_out++;
@@ -375,6 +377,7 @@ static void probe_world(int piece, SDL_FRect rect, float across, float high)
 static void probe_length(int piece, SDL_FRect rect)
 {
     stretch_check(piece, rect, world_pieces[piece].h / rect.h);
+    assert(rect.h * WORLD_SCALE <= world_pieces[piece].h * MOST_STRETCH);
     assert(laid_count < SDL_arraysize(laid));
     laid[laid_count++] = (struct Laid) { piece, rect, 1, 1 };
     probe_face(rect, 'G');
@@ -401,7 +404,17 @@ static void probe_slip(SDL_FRect rect)
     SDL_FRect quest = quest_tracker_rect();
     bool quote = has(QUOTE) && !button_count, hint = !quote && memcmp(&rect, &quest, sizeof(quest)) && memcmp(&rect, &maintained_rect, sizeof(rect));
     hints += hint;
+    assert(!quote || world_sheet); /* the former price has a box */
     if (hint || slip_sheet) probe_face(rect, hint ? 'N' : quote ? 'Q' : 'B');
+}
+
+/* Of a face no more than an eighth stays outside its frame, and nothing is drawn beside it. */
+static int portraits;
+static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame)
+{
+    assert(src.w > texture->w * 0.874f && src.h > texture->h * 0.874f && fabsf(dst.w / src.w - dst.h / src.h) < 0.001f);
+    assert(dst.x > frame.x - 0.01f && dst.y > frame.y - 0.01f && dst.x + dst.w < frame.x + frame.w + 0.01f && dst.y + dst.h < frame.y + frame.h + 0.01f);
+    portraits++;
 }
 
 /* What stands in the middle of the window is as far from the moon at midnight as the clock is from twelve. */
@@ -591,6 +604,48 @@ static void panels_show(void)
     for (int i = 0; i < button_count; i++) probe_control(buttons[i].rect, buttons[i].enabled, "", buttons[i].action);
 }
 
+/* Every face that the game remembers is also drawn, and there are enough for 32 in two sizes. */
+static void portraits_check(void)
+{
+    int count = SDL_arraysize(tactical_portraits);
+    assert(count >= 64);
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    tactical_portraits_clear();
+    for (int i = 0; i < count; i++) {
+        tactical_portraits[i].number = i * 2 + 1;
+        tactical_portraits[i].width = 53 + i % 3 * 20;
+        tactical_portraits[i].height = 64;
+        tactical_portraits[i].texture = picture("", 53 + i % 3 * 20, 64);
+    }
+    tactical_portrait_count = count;
+    portraits = 0;
+    for (portrait_number = 0; portrait_number < count; portrait_number++) tactical_portrait_framed(HERO, (SDL_FRect) { 10, 10, 29, 40.67f });
+    assert(portraits == count);
+    portrait_number = -1;
+    tactical_portraits_clear();
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* The list of spells and the orders of a companion have the buttons of their own windows. */
+static void buttons_check(void)
+{
+    static const int actions[] = { 840, 1110, 1111, 1940, 1948 };
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    for (int i = 0; i < SDL_arraysize(actions); i++) {
+        laid_count = button_count = 0;
+        tactical_button((SDL_FRect) { 400, 400, 205, 34 }, actions[i], i == 1 ? "<" : "OK", false, true);
+        assert(!laid_count && button_count == 1);
+    }
+    button_count = 0;
+    fclose(stdout);
+    stdout = lines;
+}
+
 /* A month of the clock in steps of 47 minutes, that end on every part of the painted strip. */
 static void clock_check(void)
 {
@@ -673,6 +728,8 @@ int main(int argc, char** argv)
             assert(!clip_on && zoom_x == 1 && zoom_y == 1);
         }
         scene = 0;
+        portraits_check();
+        buttons_check();
         motion_check();
         clock_check();
         sand_check();

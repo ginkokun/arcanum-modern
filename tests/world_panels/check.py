@@ -40,6 +40,9 @@ HOOKS = {
          '    probe_sky(from + seen / 2, midnight, hour, moon);\n    SDL_FRect dst = menu_pixels(r.x, r.y, r.x + r.w, r.y + r.h);\n'),),
     'modern_slip.inc': (
         ('static void hud_slip(SDL_FRect r)\n{\n', 'static void hud_slip(SDL_FRect r)\n{\n    probe_slip(r);\n'),),
+    'modern_combat.inc': (
+        ('    SDL_RenderTexture(renderer,texture,&src,&dst);\n}\nstatic bool tactical_portrait_fills;\n',
+         '    probe_portrait(texture, src, dst, rect);\n}\nstatic bool tactical_portrait_fills;\n'),),
     'modern_game_windows.inc': (
         ('static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
          'static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_piece(piece, rect);\n'),),
@@ -63,12 +66,12 @@ MOVED = {
 
 def shifted(name, by, action, window):
     """How far this control moved. Up to five fighters have a seat for their whole name, the four
-    keys of a fight lie on a rail, and after a fight the log lies higher, so that the key that
-    opens it stays free."""
+    keys of a fight lie on a rail, and so does the one of them that real time has as well. After
+    a fight the log lies higher, so that the key that opens it stays free."""
     seats = fighters(window)
     if 1200 <= int(action) < 1328 and seats <= 5:
         return (int(action) - 1200) * 76.2, 0, 76, 0
-    if seats and not name and action in ('1100', '1106', '1109', '1112'):
+    if not name and (action == '1112' or seats and action in ('1100', '1106', '1109')):
         return 0, -2, 0, 0
     if 'log' in name and not seats:
         return by[0], by[1] - 32, *by[2:]
@@ -226,7 +229,9 @@ def main():
             (before, asked), (after, asked_too) = menu.windows(former), menu.windows(painted)
             # Without the slip the quest and the hints are the former ones, and say no more than those on it.
             for old, slip, new in zip(before, after, menu.windows(draw(language, screens, SLIP))[0]):
-                if not fighters(new) and quest(old) != quest(new):
+                # In a fight a price or a name may hang there, which has another place without it.
+                over = fighters(new) and ('quote' in new.name or 'hint' in new.name)
+                if not over and quest(old) != quest(new):
                     faulty.append(f'{language}, {new.screen}: without {SLIP} {new.name} has not the former quest')
                 for word in said(new) - said(slip):
                     faulty.append(f'{language}, {new.screen}: {new.name} says "{word}" only without {SLIP}')
