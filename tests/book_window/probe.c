@@ -315,6 +315,13 @@ static void leaf_check(void)
     assert(!leaf_after(50));
     journal_leaf_from = 0;
     spread = 1;
+    dirty = true; /* other entries, as many lines */
+    book_draw();
+    assert(!leaf_after(50));
+    spread = 0;
+    book_draw();
+    journal_leaf_from = 0;
+    spread = 1;
     journal_seen = SDL_GetTicks() - 300;
     book_draw();
     assert(!leaf_after(50));

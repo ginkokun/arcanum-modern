@@ -149,11 +149,11 @@ static void journal_page(const JournalPlaces* p, int page, float right, float do
 /* A leaf turns where the pages were turned one by one. It only passes over the page: the words
  * and the controls under it are the new ones from the first moment. Pages that are leafed
  * through quickly stay without it. */
-static void journal_leaf_notice(void)
+static void journal_leaf_notice(bool other_entries)
 {
     const Uint64 now = SDL_GetTicks();
     const int way = spread - journal_seen_spread;
-    if (now > journal_seen + 200 || chapter != journal_seen_chapter || (int)line_count != journal_seen_lines) journal_leaf_way = 0;
+    if (now > journal_seen + 200 || other_entries || chapter != journal_seen_chapter || (int)line_count != journal_seen_lines) journal_leaf_way = 0;
     else if (way == 1 || way == -1) {
         journal_leaf_way = now < journal_leaf_from + 2 * JOURNAL_LEAF_TIME ? 0 : way;
         journal_leaf_from = now;
@@ -178,10 +178,10 @@ static void journal_leaf(const JournalPlaces* p)
     const float back = r.x + r.w / 2, middle = r.y + r.h / 2, width = r.w / 2 - 21.7f, height = r.h - 35.8f;
     const float narrow = fabsf(across), high = 1 + 24 * up / height;
     const SDL_FRect leaf = { right ? back : back - width * narrow, middle - height * high / 2, width * narrow, height * high };
-    if (leaf.w < 1) return;
     const SDL_Color dark = { 20, 8, 0, (Uint8)(110 * up) }, none = { 20, 8, 0, 0 };
     const float shade = 14 + 34 * up;
-    game_gradient((SDL_FRect) { right ? leaf.x + leaf.w : leaf.x - shade, r.y + 17.9f, shade, height }, right ? dark : none, right ? none : dark, true);
+    game_gradient((SDL_FRect) { right ? leaf.x + leaf.w : leaf.x - shade, leaf.y, shade, leaf.h }, right ? dark : none, right ? none : dark, true);
+    if (leaf.w < 1) return;
     /* The back of the book stays where it is when everything gets narrower. */
     const float aside = back * (1 - narrow) / narrow, down = middle * (1 - high) / high;
     const SDL_FRect paper = { (right ? back : back - width) + aside, middle - height / 2 + down, width, height };
@@ -239,8 +239,9 @@ static void draw_journal_window(void)
     }
 
     written_covers(p.book);
+    const bool other_entries = dirty; /* another filter, other letters */
     if (dirty) rebuild_book();
-    journal_leaf_notice();
+    journal_leaf_notice(other_entries);
     for (int side = 0; side < 2; side++) journal_page(&p, spread * 2 + side, 0, 0, &hint, &hovered);
     journal_leaf(&p);
     /* The ribbon lies in the back of the book, between the two columns. */
