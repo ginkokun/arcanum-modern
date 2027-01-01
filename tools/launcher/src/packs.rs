@@ -498,7 +498,7 @@ impl Store {
             expected.is_none_or(|p| p.sha256 == digest(data)),
             "SHA-256 mismatch"
         );
-        let (stage, hash, pack) = self.unpack(data)?;
+        let (stage, hash, pack) = self.unpack(data, &|| false)?;
         let m = pack.meta;
         self.compatible(&m)?;
         self.published(&m, &hash, expected)?;
@@ -506,13 +506,13 @@ impl Store {
     }
 
     /// Into a folder of its own, which goes away with the result.
-    fn unpack(&self, data: &[u8]) -> Result<(tempfile::TempDir, String, Pack)> {
+    fn unpack(&self, data: &[u8], cancelled: &dyn Fn() -> bool) -> Result<(tempfile::TempDir, String, Pack)> {
         crate::mkdir(&self.dir)?;
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         builder.permissions(fs::Permissions::from_mode(0o700));
         let stage = builder.prefix(".stage-").tempdir_in(&self.dir)?;
-        extract(data, stage.path())?;
+        extract(data, stage.path(), cancelled)?;
         let pack = validate(stage.path())?;
         Ok((stage, digest(data), pack))
     }

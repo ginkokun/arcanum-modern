@@ -414,7 +414,7 @@ def test_answers_name_their_card(ui):
     assert ui.run(ui.state(new=ASKED, offer=21), 'wait=1100', 'click=play') == ['play']
     # The window says once that it can do this, before anything else.
     assert ui.run(both, 'click=install-hd', both, 'click=install-patch', 'click=movie-1') == [
-        'window:1', 'install:hd', 'install:uap', 'pick:local:movies-800']
+        'window:2', 'install:hd', 'install:uap', 'pick:local:movies-800']
     other = ui.state(new=ASKED[:-1] + (ASKED[-1].replace('UAP 2.0.2', 'UAP Hotfixes'),) + named('hd', 'hotfix'), offer=13)
     assert ui.run(other, 'click=install-patch', 'wait=1100', 'click=play')[1:] == ['install:hotfix', 'play:hd,hotfix']
     # Play refuses what was on the screen for a second, and nothing else.
@@ -425,7 +425,7 @@ def test_answers_name_their_card(ui):
     news = ui.state(new=('page\tnews', *ASKED[1:], *named('hd', 'uap')), offer=21)
     writing = ui.state(new=ASKED + named('hd', 'uap'), offer=21, tab=1)
     languages = ui.state(new=ASKED + named('hd', 'uap'), offer=21, tab=3)
-    assert ui.run(both, other, news, 'click=play').count('window:1') == 1
+    assert ui.run(both, other, news, 'click=play').count('window:2') == 1
     assert play(languages, 'wait=1100', both, 'wait=10') == 'play:', 'The list covers the cards'
     for elsewhere in (news, writing):
         assert play(both, 'wait=1100', elsewhere, 'wait=10') == 'play:hd,uap', 'They were seen before'
@@ -449,7 +449,7 @@ def test_a_language_comes_with_the_patch(ui):
     # The keys are reached one after the other, and a card that answers does not press anything else.
     busy = ui.state(new=ASKED[:-1] + (card.replace('\task\t', '\tbusy\t').replace('Install + Русский', ''),) + named('hd'))
     lines = ui.run(state, 'click=install-patch', 'key=tab', 'focus', 'key=return', busy, 'focus', 'key=return', 'focus')
-    assert lines == ['window:1', 'install:uap+ru', 'patch-only', 'install:uap', 'focus nothing', 'focus nothing'], lines
+    assert lines == ['window:2', 'install:uap+ru', 'patch-only', 'install:uap', 'focus nothing', 'focus nothing'], lines
     # Without the card that asks there is no second key, whatever the file says.
     later = ui.state(new=ASKED[:-1] + (ASKED[-1].replace('\task\t', '\tdone\t').replace('\tInstall', '\t'), 'with\tpatch\tuap+ru\tPatch only') + named('hd'))
     assert 'patch-only' not in targets(ui.run(later, 'targets'))

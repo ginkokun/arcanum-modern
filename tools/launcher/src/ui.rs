@@ -32,6 +32,8 @@ pub(crate) struct Controls {
     prefs: Preferences,
     /// The window shows all questions at once, and its answers name them.
     pub(crate) together: bool,
+    /// Its list of languages can do what the page of an older window does.
+    pub(crate) whole_list: bool,
     pub(crate) view: View,
     ready_at: Option<Instant>,
     pub(crate) play: bool,
@@ -57,6 +59,7 @@ impl Controls {
             app: app.clone(),
             prefs,
             together: false,
+            whole_list: false,
             card_shown: open_cards(&view) != [""; 2],
             view,
             ready_at: None,
@@ -330,7 +333,9 @@ impl Controls {
             self.play = false;
         }
         if v.ready {
+            // What a job of the list has come to can be read first.
             if (self.view.pack.picker_pending && !v.pack.picker_pending)
+                || (self.view.pack.working && !v.pack.working)
                 || (self.view.holds_the_start() && !v.holds_the_start())
             {
                 self.ready_at = Some(Instant::now());
@@ -372,6 +377,18 @@ pub(crate) mod tests {
                 auto_play: true,
             },
         )
+    }
+
+    #[test]
+    fn a_job_of_the_closed_list_starts_the_countdown_again() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut ui = controls(tmp.path());
+        ui.app.set(|v| (v.ready, v.pack.working) = (true, true));
+        assert!(ui.tick() == Next::Wait);
+        ui.ready_at = Some(Instant::now() - Duration::from_secs(60));
+        ui.app.set(|v| v.pack.working = false);
+        assert!(ui.tick() == Next::Wait && ui.auto_start() && ui.seconds_left() > 0);
+        Ok(())
     }
 
     #[test]

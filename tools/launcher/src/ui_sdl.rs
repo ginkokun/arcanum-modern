@@ -120,7 +120,7 @@ impl Controls {
             (2, v.pack.action.clone(), v.pack.text.clone())
         } else if v.pack.picker_open {
             // A window with the new list has no page to lead to.
-            let options = v.pack.picker_choices.iter().filter(|e| !(self.together && e.manages())).map(|e| {
+            let options = v.pack.picker_choices.iter().filter(|e| !(self.whole_list && e.manages())).map(|e| {
                 let active = !e.manages() && e.id == v.pack.picker_selected;
                 let title = e.title.replace(['\r', '\n', '\t'], " ");
                 let state = e.state.replace(['\r', '\n', '\t'], " ");
@@ -241,12 +241,19 @@ impl Controls {
     fn show_list(&self, out: &mut Lines) {
         let p = &self.view.pack;
         let flag = |on: bool| if on { "1" } else { "0" };
+        let (mut warning, mut note) = p.note.clone();
+        if note.is_empty() {
+            // Update has taken the place of the words in such a row.
+            let unfit = p.picker_choices.iter().filter(|e| e.outdated());
+            note = unfit.map(|e| format!("{} {}: {}", e.title, e.version.as_deref().unwrap_or_default(), e.state)).collect::<Vec<_>>().join("\n");
+            warning = !note.is_empty();
+        }
         out.add("list", &[
             &self.tr("Actualiser", "Refresh"),
             &self.tr("Depuis un ZIP…", "From a ZIP…"),
             &self.tr("Annuler", "Cancel"),
-            &p.note.1,
-            flag(p.note.0),
+            &note,
+            flag(warning),
             flag(p.working),
         ]);
         for row in &p.picker_choices {
@@ -306,8 +313,9 @@ impl Controls {
             }
             return;
         }
-        if action == "window:1" {
+        if let Some(level) = action.strip_prefix("window:") {
             self.together = true;
+            self.whole_list = level != "1";
             return;
         }
         if let Some((width, height)) = action.strip_prefix("display:").and_then(|s| s.split_once(':')) {
@@ -755,7 +763,9 @@ mod tests {
             v.pack.note = (true, "Failed: no\tnetwork".into());
             v.zips.files = crate::packs::test_zips();
         });
-        ui.together = true;
+        ui.renderer_action("window:1");
+        assert!(ui.renderer_state().contains("Manage languages…"));
+        ui.renderer_action("window:2");
         assert!(ui.tick() == Next::Wait);
         let window = ui.window_state("");
         for line in [
@@ -767,6 +777,14 @@ mod tests {
             assert!(window.lines().any(|l| l == line), "{line}\n{window}");
         }
         assert!(ui.renderer_state().ends_with("\npick:local:de\tDeutsch\tInstalled"));
+        // Update has the place of the reason, so the line above the keys tells it.
+        app.set(|v| {
+            v.pack.note = Default::default();
+            let german = &mut v.pack.picker_choices[0];
+            (german.state, german.unavailable) = ("Too old for this version".into(), Some("requires 2.0".into()));
+        });
+        assert!(ui.tick() == Next::Wait);
+        assert!(ui.window_state("").contains("\tCancel\tDeutsch 1.0.1: Too old for this version\t1\t0\n"));
         // While a pack comes, its name stands in the field and the amount beside the words.
         app.set(|v| {
             (v.pack.picker_open, v.pack.picker_pending, v.pack.working) = (false, true, true);
@@ -782,7 +800,7 @@ mod tests {
         assert!(!window.contains("\nlist\t") && window.contains("\nlanguage\tGame language\tDeutsch\t"), "{window}");
         assert!(ui.renderer_language().contains("\nDownloading language… 1.4 MB of 2.8 MB\n"));
         assert_eq!(ui.view.progress(), 50);
-        ui.together = false;
+        (ui.together, ui.whole_list) = (false, false);
         app.set(|v| {
             (v.pack, v.loading) = (Default::default(), None);
             v.zips.files.clear();

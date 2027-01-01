@@ -670,7 +670,7 @@ fn pack_candidate() -> Result<()> {
     };
     let data = regular(Path::new(&src), PACK_LIMIT)?;
     let stage = tempdir()?;
-    extract(&data, stage.path())?;
+    extract(&data, stage.path(), &|| false)?;
     let pack = validate(stage.path())?;
     println!(
         "{} ({}) {}, {} files, SHA-256 {}",
@@ -2045,7 +2045,10 @@ fn the_list_updates_and_removes_packs() -> Result<()> {
         drop(held);
         drop(app.changed.wait_while(app.state.lock().unwrap(), |v| v.pack.working).unwrap());
         let page = app.snapshot().pack;
-        assert!(!page.picker_open && page.note == Default::default());
+        assert!(!page.picker_open && page.note == (told, String::new()));
+        // It is not lost by a start that nobody has pressed.
+        app.set(|v| v.ready = true);
+        assert_eq!(app.snapshot().auto_start(), !told);
         assert_eq!(page.picker_status.starts_with("Failed: "), told, "{}", page.picker_status);
     }
     Ok(())
@@ -2103,7 +2106,7 @@ fn a_zip_file_says_whether_it_can_be_installed() -> Result<()> {
     s.install(&archive(&meta, &[("interface.tsv", "Level\tOne")]), None)?;
     let check = |meta: &Meta, text: &str| {
         put(&s.dir, "a.zip", archive(meta, &[("interface.tsv", text)]));
-        s.check_zip("a.zip", "en").0
+        s.check_zip("a.zip", "en", &|| false).0
     };
     let no = |reason: &str| ZipCheck::No(reason.into());
     let changes: [(fn(&mut Meta), _); 6] = [
@@ -2123,9 +2126,11 @@ fn a_zip_file_says_whether_it_can_be_installed() -> Result<()> {
     // A translator tries the next text under the same number.
     assert_eq!(check(&meta, "Level\tTwo"), ZipCheck::Fits);
     put(&s.dir, "a.zip", &data);
-    assert_eq!(s.check_zip("a.zip", "en").0, ZipCheck::Fits);
+    assert_eq!(s.check_zip("a.zip", "en", &|| false).0, ZipCheck::Fits);
+    let left = s.check_zip("a.zip", "en", &|| true).1.unwrap();
+    assert_eq!(left.to_string(), "cancelled");
     put(&s.dir, "a.zip", &data[..data.len() / 2]);
-    assert_eq!(s.check_zip("a.zip", "en").0, no("Not a language pack"));
+    assert_eq!(s.check_zip("a.zip", "en", &|| false).0, no("Not a language pack"));
     assert!(!names(&s.dir).iter().any(|name| name.starts_with(".stage-")));
     Ok(())
 }

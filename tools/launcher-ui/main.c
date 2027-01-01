@@ -376,7 +376,7 @@ static void fit_card(int card, SDL_FRect box)
     flow_wells[1 + card] = (SDL_FRect){box.x - 12, box.y - 6, box.w + 24, box.h + 12};
 }
 
-/* The line above the keys of the list. What went wrong is never cut: it takes more lines. */
+/* The line above the keys of the list. What went wrong takes up to six lines. */
 static void fit_note(void)
 {
     static const float sizes[] = {15.2f, 14.6f, 13.95f, 14.6f};
@@ -594,7 +594,7 @@ static void read_state(const char* path)
     static bool introduced;
     if (extra.questions && !introduced) {
         introduced = true;
-        action("window:1");
+        action("window:2");
     }
     SDL_free(parsed);
     SDL_free(seen);
@@ -715,6 +715,10 @@ static bool read_row(int index, Row* row)
 /* What can be pressed: a row, its Update and its bin; instead of them the two answers about a
  * removal; and below the rows Refresh and the ZIP. */
 enum { ROW_CELL, UPDATE_CELL, BIN_CELL, CELL_COUNT, REMOVE_CELL = 0, KEEP_CELL = 1, REFRESH_CELL = 0, ZIP_CELL = 1 };
+static bool row_chosen(const Row* row)
+{
+    return extra.data ? extra.selected && *extra.selected && !strcmp(row->command, extra.selected) : !SDL_strncmp(row->name, "* ", 2);
+}
 static bool removal_asked(const Row* row) { return *removal && *row->remove && !strcmp(row->id, removal); }
 static SDL_FRect picker_area(int index, int cell)
 {
@@ -732,7 +736,10 @@ static SDL_FRect picker_area(int index, int cell)
         return cell == KEEP_CELL ? (SDL_FRect){x + 251, r.y + .5f, end - 8 - x - 251, PICKER_KEY} : none;
     }
     if (cell == ROW_CELL) return r;
-    if (cell == UPDATE_CELL && *row.update) return (SDL_FRect){end - PICKER_ICON - 8 - 202, r.y + .5f, 202, PICKER_KEY};
+    if (cell == UPDATE_CELL && *row.update) {
+        float w = row_chosen(&row) ? 168 : 202; // The mark needs its room too.
+        return (SDL_FRect){end - PICKER_ICON - 8 - w, r.y + .5f, w, PICKER_KEY};
+    }
     if (cell == BIN_CELL && *row.remove) return (SDL_FRect){end - PICKER_ICON, r.y, PICKER_ICON, r.h};
     return none;
 }
@@ -858,7 +865,7 @@ static void draw_picker_row(int index)
     bool manage = !*row.state && !row.file && !*row.update, can_load = row.fits || !SDL_strncmp(row.command, "pick:download:", 14) || !SDL_strncmp(row.command, "pick:install:", 13);
     bool away = (row.file && !row.fits) || !SDL_strncmp(row.command, "pick:info:", 10) || !SDL_strncmp(row.command, "pick:patch:", 11);
     bool old_mark = !SDL_strncmp(row.name, "* ", 2), asked = removal_asked(&row);
-    bool chosen = extra.data ? extra.selected && *extra.selected && !strcmp(row.command, extra.selected) : old_mark;
+    bool chosen = row_chosen(&row);
     int cell = picker_cell_at(index, mouse_x, mouse_y);
     bool pointed = (ring_shown && index == picker_index) || cell >= 0;
     if (manage) fill((SDL_FRect){r.x + 8, r.y, r.w - 16, 1}, color(0x5d4122));
@@ -877,7 +884,9 @@ static void draw_picker_row(int index)
     if (bin.w > 0) state_area.x -= 8;
     float end = update.w > 0 ? update.x : state_area.x;
     char* title = row.name + (old_mark ? 2 : 0);
-    draw_row_name((SDL_FRect){inner.x + 13, r.y, end - inner.x - 21, r.h}, title, sizeof(row.name) - 2, row.version, ink);
+    float mark = chosen && update.w > 0 ? 17 : 0;
+    if (mark) draw_piece(ICON_CHOSEN, (SDL_FRect){inner.x + 8, r.y + 6, 15, 15});
+    draw_row_name((SDL_FRect){inner.x + 13 + mark, r.y, end - inner.x - 21 - mark, r.h}, title, sizeof(row.name) - 2, row.version, ink);
     if (update.w > 0) draw_picker_key(index, UPDATE_CELL, row.update, 0xffd99a);
     else {
         clip_to(state_area);

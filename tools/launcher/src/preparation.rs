@@ -198,7 +198,7 @@ impl View {
         }
     }
     pub fn auto_start(&self) -> bool {
-        !self.pack.open && !self.pack.picker_open && !self.pack.working
+        !self.pack.open && !self.pack.picker_open && !self.pack.working && !self.pack.note.0
             && self.pack_update.is_none()
             && self.ready
             && !self.phase.fatal()

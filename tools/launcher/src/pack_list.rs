@@ -138,9 +138,9 @@ impl PackPage {
 
 impl Store {
     /// Why a file cannot be installed, in a few words. The same checks as when it is.
-    pub(super) fn check_zip(&self, name: &str, language: &str) -> (ZipCheck, Option<anyhow::Error>) {
+    pub(super) fn check_zip(&self, name: &str, language: &str, cancelled: &dyn Fn() -> bool) -> (ZipCheck, Option<anyhow::Error>) {
         let tr = |fr: &str, en: &str| ZipCheck::No(localized(language, fr, en));
-        let unpacked = regular(&self.dir.join(name), PACK_LIMIT).and_then(|data| self.unpack(&data));
+        let unpacked = regular(&self.dir.join(name), PACK_LIMIT).and_then(|data| self.unpack(&data, cancelled));
         let (_stage, hash, pack) = match unpacked {
             Ok(unpacked) => unpacked,
             Err(e) => {
@@ -280,7 +280,8 @@ impl App {
             // The list can be closed meanwhile. What went wrong is then told below Play.
             page.picker_open = v.pack.picker_open;
             page.picker_status = if !page.picker_open && (job.loads() || note.0) { note.1.clone() } else { String::new() };
-            page.note = if page.picker_open { note } else { Default::default() };
+            // A failure holds the start until the list is opened again.
+            page.note = if page.picker_open { note } else { (note.0, String::new()) };
             if let Job::Remove(id) = &job {
                 // It does not come with the patch any more, unless it is chosen again.
                 if v.patch_language.as_ref().is_some_and(|l| l.id == *id) {
@@ -414,29 +415,24 @@ impl App {
                 })
                 .collect();
             next = v.zips.files.iter().find(|file| file.check == ZipCheck::Waiting).cloned();
-            v.checks_zip = next.is_some();
         });
         let Some(file) = next else { return };
         let v = self.snapshot();
+        let cancelled = || self.stopped() || !self.state.lock().unwrap().watches_zips();
         let (check, reason) = match Store::open(&self.root, &v.installed) {
-            Ok(store) => store.check_zip(&file.name, &v.pack.language),
+            Ok(store) => store.check_zip(&file.name, &v.pack.language, &cancelled),
             Err(e) => (ZipCheck::No(localized(&v.pack.language, "Échec", "Failed")), Some(e)),
         };
+        if cancelled() {
+            return;
+        }
         if let Some(e) = reason {
             self.log(format!("language pack {}: {e:#}", file.name));
         }
         self.set(|v| {
-            v.checks_zip = false;
             if let Some(known) = v.zips.files.iter_mut().find(|known| **known == file) {
                 known.check = check;
             }
         });
-    }
-
-    /// The game can take the place of the launcher, and a half unpacked file would stay behind.
-    pub fn leave_zips(&self) {
-        self.set(|v| v.zips = Zips::default());
-        let view = self.state.lock().unwrap();
-        drop(self.changed.wait_timeout_while(view, Duration::from_secs(10), |v| v.checks_zip).unwrap());
     }
 }

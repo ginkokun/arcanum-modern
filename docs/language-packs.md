@@ -87,7 +87,7 @@ selection keeps the previous language. If a previously saved pack is unavailable
 shows the actual fallback language without changing the saved choice. The
 row of an installed pack shows its version, the update if there is one, and a bin to remove
 it. **Refresh** and **From a ZIP…** are at the end of the list. Use the pointer or keyboard (Tab to the control, arrows and Enter;
-Escape closes the list). A controller configured by the platform to send those inputs uses
+Left and Right reach the update and the bin of a row; Escape closes the list). A controller configured by the platform to send those inputs uses
 the same navigation; the launcher does not add native controller bindings.
 
 The launcher remembers each installation's choice. For development, `ARCANUM_UI_LANGUAGE=de-demo` explicitly selects the directory `modern-ui/language-packs/de-demo/`. Unset it before testing the launcher's selection. The **Original edition** entry disables optional and legacy overlays without removing files. When a previous Spanish overlay is on disk and no managed Spanish pack is installed, **Spanish (existing installation)** activates the existing files offline; the managed **Español** download is separate.
