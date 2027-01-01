@@ -764,9 +764,11 @@ mod tests {
             v.zips.files = crate::packs::test_zips();
         });
         ui.renderer_action("window:1");
-        assert!(ui.renderer_state().contains("Manage languages…"));
+        assert!(ui.tick() == Next::Wait);
+        assert!(ui.renderer_state().contains("\nlanguage\t"));
         ui.renderer_action("window:2");
         assert!(ui.tick() == Next::Wait);
+        assert!(!ui.renderer_state().contains("\nlanguage\t"));
         let window = ui.window_state("");
         for line in [
             "list\tRefresh\tFrom a ZIP…\tCancel\tFailed: no\\tnetwork\t1\t0",

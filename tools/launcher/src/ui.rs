@@ -517,6 +517,7 @@ pub(crate) mod tests {
             assert!(ui.tick() == Next::Wait);
             ui.action(page);
             ui.app.set(|v| v.pack.working = false);
+            assert!(ui.tick() == Next::Wait);
             assert_eq!((later(&mut ui), ui.shows_improvements()), (starts, !starts), "{page}");
         }
         // Left for the feedback, which the list of languages closes.
