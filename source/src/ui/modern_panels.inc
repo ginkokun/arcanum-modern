@@ -181,7 +181,37 @@ static void binding_tick(void)
     if(binding_cancel){sub_575770();sub_573730();intgame_refresh_cursor();binding_cancel=false;}
 }
 static void game_slot(SDL_FRect r, bool carrying);
+static ArtDrawResult game_item(tig_art_id_t id, SDL_FRect rect, float lift);
 
+/* The inventory and the shortcut bar can track the same mouse drag.
+ * Draw one preview above both, including when pickup is still pending. */
+static void draw_drag_preview(int64_t held)
+{
+    bool binding=binding_pressed && binding_moved;
+    bool item_binding=binding && binding_drag.type==HOTKEY_ITEM;
+    SDL_FRect preview={mouse_x+12,mouse_y+12,48,48};
+    if(held || item_binding) {
+        int64_t item=held?held:binding_drag.item;
+        if(!obj_handle_is_valid(item))return;
+        if(held && !(item_binding && binding_slot_at(mouse_x,mouse_y)>=0)) {
+            preview.w=72;preview.h=88;
+        }
+        int art=obj_field_int32_get(item,OBJ_F_ITEM_INV_AID);
+        ArtDrawResult result=drawing_game_window?game_item(art,preview,1):draw_art_id(art,preview,true);
+        static bool logged_overlap;
+        if(!logged_overlap && held && item_binding) {
+            logged_overlap=true;
+            char line[144];
+            snprintf(line,sizeof(line),"ticks_ms=%llu event=inventory_drag_preview same_item=%d submitted=%d",
+                (unsigned long long)SDL_GetTicks(),held==binding_drag.item,result==ART_DRAW_SUBMITTED);
+            modern_diagnostic_log_append("ArcanumModern/inventory-icons.log",
+                "ArcanumModern/inventory-icons.previous.log",line);
+        }
+    } else if(binding) {
+        if(binding_drag.type==HOTKEY_SPELL || binding_drag.type==HOTKEY_ITEM_SPELL)draw_art(spell_icon(binding_drag.data),preview,true);
+        else if(binding_drag.type==HOTKEY_SKILL)draw_art(sub_579F50(binding_drag.data),preview,true);
+    }
+}
 static void draw_binding_bar(void)
 {
     int p=native_panel();binding_bar_visible=(p==2 || p==5) && binding_dock.w>0 && intgame_mode_get()!=INTGAME_MODE_QUANTITY;
@@ -207,12 +237,7 @@ static void draw_binding_bar(void)
             button_label(0,number,key,true,drawing_game_window?GAME_QUIET:GOLD);
         }
     }
-    if(binding_pressed && binding_moved) {
-        if(binding_drag.type==HOTKEY_ITEM && obj_handle_is_valid(binding_drag.item))
-            draw_art_id(obj_field_int32_get(binding_drag.item,OBJ_F_ITEM_INV_AID),(SDL_FRect){mouse_x+12,mouse_y+12,48,48},true);
-        else if(binding_drag.type==HOTKEY_SPELL || binding_drag.type==HOTKEY_ITEM_SPELL)draw_art(spell_icon(binding_drag.data),(SDL_FRect){mouse_x+12,mouse_y+12,48,48},true);
-        else if(binding_drag.type==HOTKEY_SKILL)draw_art(sub_579F50(binding_drag.data),(SDL_FRect){mouse_x+12,mouse_y+12,48,48},true);
-    }
+    draw_drag_preview(p==2?inven_ui_drag_item_obj_get():0);
 }
 static bool binding_event(SDL_Event* event)
 {
@@ -1072,12 +1097,6 @@ static void draw_inventory(void)
     inventory_feedback_log(inv.mode,feedback_source,feedback_rows,feedback,p.plate.y+p.plate.h);
     if(party)draw_inventory_party_hint(&inv);
     if(refused)draw_item_refusal();
-    int64_t drag=inven_ui_drag_item_obj_get();
-    if(drag){
-        SDL_FRect hand={mouse_x+12,mouse_y+12,72,88};
-        if(drawing_game_window)game_item(obj_field_int32_get(drag,OBJ_F_ITEM_INV_AID),hand,1);
-        else draw_art_id(obj_field_int32_get(drag,OBJ_F_ITEM_INV_AID),hand,true);
-    }
     if(intgame_mode_get()==INTGAME_MODE_QUANTITY) {
         int amount,max;modern_quantity_state(&amount,&max);
         drawing_game_window=false; /* its own look, over the window */

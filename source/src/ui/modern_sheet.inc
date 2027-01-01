@@ -107,10 +107,37 @@ static void sheet_readout(int font,const char* text,SDL_FRect r,bool center,SDL_
         r.y+(r.h-ink.h*scale)/2-ink.y*scale,color,scale);
 }
 
+typedef struct SheetDetail {
+    int category,index,degree;
+} SheetDetail;
+
+static SheetDetail sheet_preview={-1,0,-1};
+
 static void sheet_select_detail(int category,int index)
 {
+    sheet_preview.category=-1;
     sheet_detail_category=category;sheet_detail_index=index;
     sheet_degree=-1;description_scroll=0;
+}
+
+/* Keep the description while the pointer travels to the scroll buttons.
+ * A preview must never change the discipline or the controller selection. */
+static void sheet_hover_detail(SDL_FRect row,int category,int index,int degree)
+{
+    if(gamepad.active || !inside(row,mouse_x,mouse_y))return;
+    if(sheet_preview.category==category && sheet_preview.index==index && sheet_preview.degree==degree)return;
+    sheet_preview=(SheetDetail){category,index,degree};
+    description_scroll=0;
+}
+
+static SheetDetail sheet_footer_detail(void)
+{
+    if(sheet_preview.category>=0) {
+        if(!gamepad.active)return sheet_preview;
+        sheet_preview.category=-1;
+        description_scroll=0;
+    }
+    return (SheetDetail){sheet_detail_category,sheet_detail_index,sheet_degree};
 }
 
 static void sheet_value(const char* label,int value,SDL_FRect r)
@@ -136,6 +163,15 @@ static void sheet_surface(SDL_FRect board)
         return;
     }
     SDL_RenderTexture(renderer,sheet_texture,NULL,&board);
+    /* The HD board has three engraved dividers around the attribute columns.
+     * Continue the adjacent wood grain under the localized labels. */
+    const int dividers[]={254,566,882};
+    for(int i=0;i<3;i++) {
+        SDL_FRect wood={dividers[i]-11,251,10,328};
+        SDL_FRect strip={board.x+board.w*dividers[i]/1774,board.y+board.h*wood.y/887,
+            board.w*wood.w/1774,board.h*wood.h/887};
+        SDL_RenderTexture(renderer,sheet_texture,&wood,&strip);
+    }
     if(sheet_category!=1) {
         const SDL_FRect frames[]={{0,0,615,851},{616,0,615,851},{1232,0,615,851}};
         SDL_RenderTexture(renderer,sheet_panels,&frames[sheet_category-2],&pane);
@@ -372,9 +408,7 @@ static void sheet_stat_control(int64_t obj,int index,SDL_FRect board)
         sheet_region(sheet_rect(board,x-51,y-8,51,35),690+index);
     }
     sheet_region(sheet_rect(board,x+19,y-8,gap-19,35),690+index);
-    sheet_hint(row,name);
-    bool active=sheet_detail_category==0 && sheet_detail_index==index;
-    if(active || inside(row,mouse_x,mouse_y))rule(row.x,row.y+row.h,row.w,active?SHEET_GOLD:GOLD);
+    sheet_hover_detail(row,0,index,-1);
     char number[32];snprintf(number,sizeof(number),"%d",value);
     SDL_Color color=vital?SHEET_IVORY:sheet_stat_color(obj,sheet_stats[index]);
     SDL_FRect readout=vital && sheet_texture?sheet_vital_face(board,index)
@@ -403,6 +437,7 @@ static void sheet_derived(int64_t obj,SDL_FRect board)
 static void sheet_schemes(int64_t obj,SDL_FRect board)
 {
     if(sheet_scheme_object!=obj)sheet_scheme_focus();
+    sheet_hover_detail(sheet_rect(board,510,70,220,310),4,0,-1);
     int count=modern_charedit_scheme_count(),pages=SDL_max(1,(count+7)/8);
     if(sheet_scheme_page>=pages)sheet_scheme_page=pages-1;
     int current=auto_level_scheme_get(obj);
@@ -447,7 +482,8 @@ static void sheet_skills_panel(int64_t obj,SDL_FRect board)
         SDL_FRect r=sheet_rect(board,515,y,213,56);
         sheet_region(r,660+row);
         if(sheet_texture)fill(sheet_rect(board,516,y+1,211,19),(SDL_Color){5,4,2,158});
-        bool active=sheet_detail_category==1 && sheet_detail_index==index;
+        sheet_hover_detail(r,1,index,-1);
+        bool active=gamepad.active && sheet_detail_category==1 && sheet_detail_index==index;
         if (active || inside(r, mouse_x, mouse_y)) fill(r, (SDL_Color) { 255, 190, 90, active ? 52 : 30 });
         char caption[512];snprintf(caption,sizeof(caption),"%s%s%s",label,training?" · ":"",training?game_text(training_name(training)):"");
         sheet_readout(2,caption,sheet_rect(board,520,y+2,166,18),false,active?SHEET_GOLD:SHEET_IVORY);
@@ -494,6 +530,7 @@ static void sheet_degrees(int64_t obj,SDL_FRect board)
             int side=tech?32:24;
             icon=sheet_rect(board,503+(tech?tech_x[i]:college_x[i]),63+(tech?(i%2?29:7):(i<8?15:40)),side,side);
         }
+        sheet_hover_detail(icon,sheet_category,i,-1);
         sheet_icon(icon,660+i,tech?306+i:spell_college_small_icon(i),
             game_text(tech?tech_discipline_name_get(i):spell_college_name(i)),sheet_selected==i);
     }
@@ -502,6 +539,7 @@ static void sheet_degrees(int64_t obj,SDL_FRect board)
     sheet_item(obj,sheet_category,sheet_selected,&label,&description,&value);
     char caption[512];snprintf(caption,sizeof(caption),"%s   %d / %d",label,value,rows);
     if(!tech && !sheet_texture)fill(sheet_rect(board,510,130,220,27),(SDL_Color){9,8,7,210});
+    sheet_hover_detail(sheet_rect(board,517,130,209,27),sheet_category,sheet_selected,-1);
     sheet_readout(2,caption,sheet_rect(board,541,130,157,27),true,SHEET_GOLD);
     bool editable=modern_charedit_editable();
     sheet_adjust_button(sheet_rect(board,517,130,24,24),640,648,editable && value>0);
@@ -510,7 +548,8 @@ static void sheet_degrees(int64_t obj,SDL_FRect board)
     for(int i=0;i<rows;i++) {
         int y=159+i*(tech?33:45),height=tech?31:43;
         SDL_FRect r=sheet_rect(board,510,y,220,height);
-        bool selected=sheet_detail_category==sheet_category && sheet_degree==i;
+        sheet_hover_detail(r,sheet_category,sheet_selected,i);
+        bool selected=gamepad.active && sheet_detail_category==sheet_category && sheet_degree==i;
         sheet_region(r,676+i);
         bool hover = inside(r, mouse_x, mouse_y);
         fill(r, selected ? (SDL_Color) { 92, 58, 20, 225 } : hover ? (SDL_Color) { 52, 35, 16, 200 }
@@ -572,26 +611,27 @@ static void draw_character_sheet(void)
 
     float fy=board.y+height+10;
     SDL_FRect footer={board.x,fy,width-214,152};
-    if(sheet_category==4 && sheet_detail_category!=0) {
+    SheetDetail shown=sheet_footer_detail();
+    if(sheet_category==4 && shown.category!=0) {
         description_scroll=description_max=0;
         const char* scheme=auto_level_scheme_name(auto_level_scheme_get(obj));
         button_label(2,character_text(140),(SDL_FRect){footer.x+20,fy+17,footer.w-40,40},false,SHEET_GOLD);
         button_label(1,scheme?game_text(scheme):"",(SDL_FRect){footer.x+20,fy+60,footer.w-40,52},false,SHEET_IVORY);
     } else {
         const char *label,*description;int value;
-        sheet_item(obj,sheet_detail_category,sheet_detail_index,&label,&description,&value);
+        sheet_item(obj,shown.category,shown.index,&label,&description,&value);
         char detail[8192];
-        if(sheet_degree>=0 && sheet_detail_category==2) {
-            label=game_text(schematic_ui_learned_schematic_product_name(sheet_detail_index,sheet_degree+1));
-            description=game_text(tech_degree_description_get(sheet_degree+1,sheet_detail_index));
-        } else if(sheet_degree>=0 && sheet_detail_category==3) {
-            label=game_text(spell_name(sheet_detail_index*5+sheet_degree));
-            description=game_text(spell_description(sheet_detail_index*5+sheet_degree));
+        if(shown.degree>=0 && shown.category==2) {
+            label=game_text(schematic_ui_learned_schematic_product_name(shown.index,shown.degree+1));
+            description=game_text(tech_degree_description_get(shown.degree+1,shown.index));
+        } else if(shown.degree>=0 && shown.category==3) {
+            label=game_text(spell_name(shown.index*5+shown.degree));
+            description=game_text(spell_description(shown.index*5+shown.degree));
         }
-        if(sheet_detail_category==0)SDL_strlcpy(detail,description,sizeof(detail));
-        else if(sheet_detail_category==2 && sheet_degree>=0) {
+        if(shown.category==0)SDL_strlcpy(detail,description,sizeof(detail));
+        else if(shown.category==2 && shown.degree>=0) {
             char item1[2048]={0},item2[2048]={0};
-            schematic_ui_learned_schematic_component_names(sheet_detail_index,sheet_degree+1,item1,item2);
+            schematic_ui_learned_schematic_component_names(shown.index,shown.degree+1,item1,item2);
             snprintf(detail,sizeof(detail),"%s\n%s + %s\n%s",label,game_text(item1),game_text(item2),description);
         } else snprintf(detail,sizeof(detail),"%s\n%s",label,description);
         description_panel(detail,footer);
