@@ -251,12 +251,22 @@ static void sheet_table(int64_t obj, SDL_FRect board)
     const int resist[] = { RESISTANCE_TYPE_NORMAL, RESISTANCE_TYPE_MAGIC, RESISTANCE_TYPE_FIRE,
         RESISTANCE_TYPE_POISON, RESISTANCE_TYPE_ELECTRICAL };
     sheet_piece(HERO_TABLE, sheet_at(board, 18.5f, 277, 466, 113));
-    sheet_word(2, character_text(7), sheet_at(board, 46, 285, 255, 18), .5f, GAME_TEXT);
-    sheet_word(2, character_text(8), sheet_at(board, 315, 285, 138, 18), .5f, GAME_TEXT);
+    const SDL_FRect derived = sheet_at(board, 46, 285, 255, 18), resistance = sheet_at(board, 315, 285, 138, 18);
+    sheet_word(2, character_text(7), derived, .5f, GAME_TEXT);
+    sheet_word(2, character_text(8), resistance, .5f, GAME_TEXT);
+    sheet_hover_detail(derived, SHEET_DERIVED_HELP, 117, -1);
+    sheet_hover_detail(resistance, SHEET_DERIVED_HELP, 126, -1);
     const float more = text_scale > 100 ? 1 : 0; /* enlarged letters go as near to the brass as they may */
-    for (int i = 0; i < 8; i++)
-        sheet_pair(game_text(stat_name(stats[i])), stat_level_get(obj, stats[i]), sheet_at(board, i < 4 ? 46 : 170 - 2 * more, 307.8f + i % 4 * 17.8f, i < 4 ? 113 + 3 * more : 131 + 5 * more, 17));
-    for (int i = 0; i < 5; i++) sheet_pair(character_text(12 + i), object_get_resistance(obj, resist[i], true), sheet_at(board, 320, 305.5f + i * 15.6f, 130, 15.6f));
+    for (int i = 0; i < 8; i++) {
+        const SDL_FRect row = sheet_at(board, i < 4 ? 46 : 170 - 2 * more, 307.8f + i % 4 * 17.8f, i < 4 ? 113 + 3 * more : 131 + 5 * more, 17);
+        sheet_pair(game_text(stat_name(stats[i])), stat_level_get(obj, stats[i]), row);
+        sheet_hover_detail(row, SHEET_DERIVED_HELP, 118 + i, -1);
+    }
+    for (int i = 0; i < 5; i++) {
+        const SDL_FRect row = sheet_at(board, 320, 305.5f + i * 15.6f, 130, 15.6f);
+        sheet_pair(character_text(12 + i), object_get_resistance(obj, resist[i], true), row);
+        sheet_hover_detail(row, SHEET_DERIVED_HELP, 127 + i, -1);
+    }
 }
 
 /* ---- the panel of skills, technology, magick and schemes ---- */
@@ -633,7 +643,9 @@ static void draw_sheet_window(int64_t obj, bool playing)
     }
 
     sheet_piece(HERO_WORDS, field);
-    if (sheet_category == 4 && shown.category != 0) {
+    if (shown.category == SHEET_DERIVED_HELP) {
+        sheet_words(game_text(modern_charedit_text(shown.index)), field, false, room, under > 12);
+    } else if (sheet_category == 4 && shown.category != 0) {
         const char* scheme = auto_level_scheme_name(auto_level_scheme_get(obj));
         description_scroll = description_max = 0;
         /* The two names stand closer where there is less room, and side by side where there is the least. */

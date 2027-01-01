@@ -9,7 +9,8 @@ or gone, and the direction pad leads from each control to the same one as before
 stays on the screen, its words stay on their plates and off one another, a hint does not
 cover what stands beside the part it explains, and the note of a lesson covers no more than
 it did. No piece is drawn out of its shape, the screws of the steel stand clear of everything,
-and the parts of a schematic are written no darker. The probe looks itself whether all stands still at rest.
+and the parts of a schematic are written no darker. The names and numbers of the table are
+explained by the same texts. The probe looks itself whether all stands still at rest.
 """
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy
@@ -28,7 +29,8 @@ from menu_windows import check as menu  # noqa: E402
 HERO, FITTINGS, SLIP = 'game-hero.png', 'game-fittings.png', 'game-slip.png'
 SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150:150', '1280x1024:100:100')
 # The modern_panels.inc that includes the window has to lie beside it, or the one without the hook is read.
-HOOKS = {'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
+HOOKS = {'modern_sheet.inc': (
+    game.within('static void sheet_hover_detail(SDL_FRect row,int category,int index,int degree)\n{\n', '    probe_help(row, category, index);\n'),), 'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
     '#define game_piece(piece, ...) (probe_fitting(piece, __VA_ARGS__), game_piece(piece, __VA_ARGS__))\n'
     '#define button_label(font, label, ...) (probe_ink(label, __VA_ARGS__), button_label(font, label, __VA_ARGS__))\n'
     '#define SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip) (probe_hand(angle, *(hand), *(pivot)), SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip))\n'
@@ -169,6 +171,29 @@ def lost(old, new):
                 yield f'has {covered[1]:.0%} of control {action} under the lesson, not {covered[0]:.0%}'
 
 
+def explained(old, new):
+    """Each text explains the same name and number as on the former sheet."""
+    def rows(window):
+        return {kind: (rect, sorted(plain(text).removesuffix('...') for at, text in window.texts
+                                    if menu.overlap(at, rect) > min(at[2], at[3]) / 2))
+                for rect, kind in window.places if kind.startswith('help ')}
+
+    before, after = rows(old), rows(new)
+    if before.keys() != after.keys() or len(after) != (15 if new.name.startswith('table') else 0):
+        yield f'explains {len(after)} parts of the table, not {len(before)}'
+        return
+    for kind, (rect, words) in after.items():
+        area, known = before[kind]
+        if game.smaller(area, rect):
+            yield f'has a smaller place for {kind}: {area[2:]} became {rect[2:]}'
+        # A name may be cut on one of the two sheets.
+        if not words or len(words) != len(known) or not all(a.startswith(b) or b.startswith(a) for a, b in zip(known, words)):
+            yield f'has {kind} at "{words}", not at "{known}"'
+        for other, (place_too, _) in after.items():
+            if other > kind and menu.overlap(rect, place_too) > .5:
+                yield f'has {kind} and {other} over one another'
+
+
 def strayed(old, new):
     """Presses of the direction pad that lead somewhere else than on the former sheet."""
     narrow = new.canvas[2] < 1400 or shared(new)
@@ -295,7 +320,7 @@ def run(probe, language, screens):
     assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
     for old, new in zip(before, after):
         faults = ['has pieces of the new look without them'] if any(kind != 'P' for _, kind in old.faces) else []
-        faults += [*lost(old, new), *strayed(old, new), *misplaced(new)]
+        faults += [*lost(old, new), *explained(old, new), *strayed(old, new), *misplaced(new)]
         said += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
     return len(after), said
 

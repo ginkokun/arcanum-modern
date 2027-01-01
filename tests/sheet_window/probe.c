@@ -4,7 +4,8 @@
  *
  * F x y w h name   a piece of the painted window. STRETCHED: one that is drawn out of its shape
  * H x y w h name   "hovered", the control under the pointer, or "lesson", the note of a lesson; for "hidden",
- *                  w is how many rows of the description one has to scroll to
+ *                  w is how many rows of the description one has to scroll to; "help N", a name or a number of the
+ *                  table that is explained by the text N
  * M action way to  where the direction pad leads from a control
  */
 #include <SDL3/SDL.h>
@@ -13,6 +14,7 @@ static void probe_fitting(int piece, SDL_FRect rect);
 static void probe_ink(const char* label, SDL_FRect rect, bool center, SDL_Color color);
 static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot);
 static Uint64 sheet_ticks(void);
+static void probe_help(SDL_FRect row, int category, int index);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -33,10 +35,11 @@ typedef enum {
     FAR = 32, /* level 51, all magick and all evil */
     MESSAGE = 64,
     LONG = 1024, /* a message of more than one line */
+    CURSOR = 2048, /* the controller moves a pointer */
     LESSON = 128,
 } Traits;
 
-enum { NOWHERE = -1, DIAL = -2 };
+enum { NOWHERE = -1, DIAL = -2, TABLE = -3 };
 enum { SKILLS = 1, TECH, MAGICK, SCHEMES };
 
 /* part: the group of skills, the discipline or the college. on: the control under the pointer or in the
@@ -81,6 +84,10 @@ static const struct {
     { "lesson-message-long", SKILLS, 0, LESSON | MESSAGE | LONG, NOWHERE },
     { "lesson-message-long-pad", SKILLS, 0, LESSON | MESSAGE | LONG | PAD, 660 },
     { "lesson-message-pad", SCHEMES, 0, LESSON | MESSAGE | PAD, NOWHERE },
+    { "table", SKILLS, 0, 0, TABLE },
+    { "table-cursor", SCHEMES, 0, PAD | CURSOR, TABLE },
+    { "table-create", MAGICK, 0, CREATE, TABLE },
+    { "table-lesson", SCHEMES, 0, LESSON, TABLE },
 };
 
 static int scene;
@@ -319,6 +326,17 @@ static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot)
     hand_axis = (SDL_FPoint) { hand.x + pivot.x, hand.y + pivot.y };
 }
 
+/* What the names and numbers of the table are explained by. */
+enum { HELP_FIRST = 117, HELP_COUNT = 15 };
+static SDL_FRect helps[HELP_COUNT];
+
+static void probe_help(SDL_FRect row, int category, int index)
+{
+    if (category != SHEET_DERIVED_HELP) return;
+    assert(index >= HELP_FIRST && index < HELP_FIRST + HELP_COUNT);
+    helps[index - HELP_FIRST] = row;
+}
+
 /* A second between two drawings: what moves is then in its lasting state. */
 static int sheets_drawn;
 static Uint64 sheet_ticks(void) { return 100000 + (Uint64)sheets_drawn * 1000; }
@@ -370,8 +388,46 @@ static void rest_check(void)
     for (int i = 0; i < button_count; i++) {
         const int row = buttons[i].action - 660;
         if (sheet_category != SKILLS || row < 0 || row > 3) continue;
-        const bool on = has(PAD) ? pad_focus_index >= 0 && pad_focus_nodes[pad_focus_index].action == 660 + row : inside(buttons[i].rect, mouse_x, mouse_y);
+        const bool on = has(PAD) && !has(CURSOR) ? pad_focus_index >= 0 && pad_focus_nodes[pad_focus_index].action == 660 + row : inside(buttons[i].rect, mouse_x, mouse_y);
         assert((sheet_works[row].speed != 0) == on);
+    }
+}
+
+static void point_at(SDL_FRect place)
+{
+    mouse_x = place.x + place.w / 2;
+    mouse_y = place.y + place.h / 2;
+    sheet_draw();
+}
+
+/* Every name and number of the table is explained, and the words stay on the way to the arrow that moves them. */
+static void table_check(void)
+{
+    const SheetDetail chosen = sheet_footer_detail();
+    for (int i = 0; i < HELP_COUNT; i++) {
+        description_scroll = 2;
+        point_at(helps[i]);
+        const SheetDetail shown = sheet_footer_detail();
+        assert(shown.category == SHEET_DERIVED_HELP && shown.index == HELP_FIRST + i && shown.degree == -1);
+        assert(description_scroll == 0 && description_max > 0);
+    }
+    for (int i = 0; i < button_count; i++) {
+        if (buttons[i].action != 541) continue;
+        assert(buttons[i].enabled);
+        point_at(buttons[i].rect);
+        break;
+    }
+    assert(sheet_footer_detail().index == HELP_FIRST + HELP_COUNT - 1);
+    if (has(CURSOR)) {
+        pad_cursor_mode = false;
+        sheet_draw();
+        assert(sheet_footer_detail().category == chosen.category && sheet_footer_detail().index == chosen.index);
+        pad_cursor_mode = true;
+    }
+    point_at(helps[HELP_COUNT / 2]);
+    for (int i = 0; i < HELP_COUNT; i++) {
+        probe_line('H', helps[i]);
+        printf("help %d\n", HELP_FIRST + i);
     }
 }
 
@@ -382,6 +438,8 @@ static void sheet_show(void)
     SDL_FRect place = { 0 };
     reset();
     memset(&gamepad, 0, sizeof(gamepad));
+    memset(helps, 0, sizeof(helps));
+    pad_cursor_mode = has(CURSOR);
     sheet_category = category;
     sheet_page = category == SKILLS ? part : 0;
     sheet_selected = category == SKILLS ? part * 4 : part;
@@ -418,6 +476,7 @@ static void sheet_show(void)
         probe_line('H', place);
         printf("hovered\n");
     }
+    if (on == TABLE) table_check();
     if (game_hero_sheet) rest_check();
     if (has(LESSON)) {
         /* As in tutorial_draw_lesson(): for a controller the note stands higher over a former window. */

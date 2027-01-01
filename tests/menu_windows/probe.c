@@ -687,7 +687,7 @@ const char* modern_intgame_text(int number)
     return words(number, number == 1004 ? 8 : 14);
 }
 
-const char* modern_charedit_text(int number) { return words(10000 + number, number == 5 ? 10 : 17); }
+const char* modern_charedit_text(int number) { return words(10000 + number, number == 5 ? 10 : number >= 117 && number <= 131 ? 900 : 17); }
 void tig_debug_printf(const char* format, ...) { (void)format; }
 bool gamelib_in_load(void) { return false; }
 bool gamelib_in_reset(void) { return false; }
