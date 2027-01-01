@@ -17,10 +17,10 @@ const TECHNOLOGY = SIDE === 1, TAU = 2 * Math.PI;
     oldBrass = o => metal([.47, .200, .095], { age: .84, rough: .52, green: 1, ...o });
     steel = o => metal([.150, .146, .142], { dark: [.011, .0095, .008], rough: .50, age: .74, spots: .5, ...o, rust: Math.max(.34, (o && o.rust || 0) * 1.5) });
   } else {
-    /* night-blue wood, old silver, bluish steel without rust */
+    /* night-blue wood, old silver, bluish steel without rust. What is tarnished all over, the lines between the entries of the log, is pale and not black */
     walnut = o => { const f = plain(o); return (M, ...a) => { f(M, ...a); M.d = [M.d[0] * .47, M.d[1] * .52, M.d[2] * .92]; }; };
     brass = o => metal([.37, .375, .385], { dark: [.0065, .0075, .0120], rough: .34, age: .80, ...o, green: 0 });
-    oldBrass = o => metal([.27, .28, .305], { dark: [.0065, .0075, .0120], age: .88, rough: .42, ...o, green: 0 });
+    oldBrass = o => metal([.27, .28, .305], { dark: o && o.age > 1 ? [.028, .029, .032] : [.0065, .0075, .0120], age: .88, rough: .42, ...o, green: 0 });
     steel = o => metal([.066, .076, .120], { dark: [.0045, .0055, .0110], rough: .50, age: .72, spots: .35, ...o, rust: 0 });
   }
   dull = steel;
@@ -308,7 +308,9 @@ const PIPES = [['low_0', 180, 445], ['low_1', 1994, 445], ['up_0', 512, 90], ['u
 async function makeLook(names, fitted, pictures) {
   const art = cutSigns(await load(pictures.wheel)), still = [], live = [];
   for (const name of names) {
-    const { picture, edge } = panel(name, art), T = bench, id = 'PANEL_' + name.toUpperCase();
+    const made = panel(name, art), { edge } = made, T = bench, id = 'PANEL_' + name.toUpperCase();
+    /* as large as its place on world-panels.png, which may be one pixel more than what was drawn */
+    const picture = painted(made.w + 2 * edge, made.h + 2 * edge, g => g.drawImage(made.picture, 0, 0));
     const put = (list, c, more, light) => { for (const b of boxes(c, light)) list.push({ panel: id, picture: cutout(c, b), left: b[0] - edge, top: b[1] - edge, ...more }); };
     still.push({ panel: id, step: 0, picture, left: -edge, top: -edge }); if (!fitted) continue;
     const top = name === 'top', scale = top ? FINE / U : PX;
@@ -320,7 +322,7 @@ async function makeLook(names, fitted, pictures) {
     for (const reached of top ? [2, 4] : TECHNOLOGY ? [1, 2, 3, 5] : [1, 3, 4]) {
       T.z = plain[0].slice(); T.id = plain[1].slice(); T.parts = [...plain[2]]; OX = plain[3]; OY = plain[4]; REACHED = reached;
       const lamps = (top ? TECHNOLOGY ? topTechnology : topMagick : TECHNOLOGY ? technology : magick)(T); T.render(scale);
-      const added = T.fittings(reached), places = boxes(added); put(still, added, { step: reached }); if (!top && !TECHNOLOGY && reached === 3) put(live, T.fittings(3, true), { step: 3, kind: 'LOOK_OVER' });
+      const added = rimmed(T.fittings(reached), picture), places = boxes(added); put(still, added, { step: reached }); if (!top && !TECHNOLOGY && reached === 3) put(live, T.fittings(3, true), { step: 3, kind: 'LOOK_OVER' });
       for (const [n, x, y] of rounds) { const d = PANELS[n][0]; OX = d / 2 - x / U; OY = d / 2 - y / U; PANELS[n][3]({ __proto__: T, part: o => Kit.prototype.part.call(T, o) }, art); }
       T.render(scale);
       for (const key in lamps) {
@@ -340,10 +342,20 @@ async function makeLook(names, fitted, pictures) {
     if (!top && TECHNOLOGY) {
       const list = await Promise.all(PIPES.map(([n]) => load(pictures[n])));
       /* they are in pixels of two and a half to a half of the drawing */
-      put(still, painted(picture.width, picture.height, g => { g.imageSmoothingQuality = 'high'; g.translate(edge, edge); g.scale(PX / 2.5, PX / 2.5); PIPES.forEach(([, x, y], i) => g.drawImage(list[i], x, y)); }), { step: 4 });
+      put(still, rimmed(painted(picture.width, picture.height, g => { g.imageSmoothingQuality = 'high'; g.translate(edge, edge); g.scale(PX / 2.5, PX / 2.5); PIPES.forEach(([, x, y], i) => g.drawImage(list[i], x, y)); }), picture), { step: 4 });
     }
   }
   return pack({ still, live });
+}
+/* The engine lays a fitting on a picture whose own edge lets something through, and mixes with the colour there as if it were
+ * solid: a bright root would get a dark rim. So its colour is made stronger there by as much as that takes away. */
+function rimmed(c, panel) {
+  const g = c.getContext('2d'), im = g.getImageData(0, 0, c.width, c.height), q = im.data, p = panel.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  for (let i = 3; i < q.length; i += 4) {
+    if (!q[i] || p[i] === 255) continue; const a = q[i] / 255, b = p[i] / 255, e = a / (a + b * (1 - a));
+    for (let k = 1; k < 4; k++) q[i - k] = clamp((q[i - k] * e - p[i - k] * (e - a)) / a, 0, 255);
+  }
+  g.putImageData(im, 0, 0); return c;
 }
 const meet = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
 /* no point differs by more than a hundredth */

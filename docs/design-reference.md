@@ -352,7 +352,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2112 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 | world-panels.png | 2048 × 1920 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
-| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 1640, 2048 × 1584 | The panels in the wood and metal of a side, and the fittings of its steps. |
+| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 1652, 2048 × 1588 | The panels in the wood and metal of a side, and the fittings of its steps. |
 | aptitude-technology-live.png, aptitude-magick-live.png | 2048 × 1012, 2048 × 1368 | What moves on them, and the light of each step. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
