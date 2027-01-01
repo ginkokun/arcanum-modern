@@ -1,6 +1,6 @@
 /* The light around a magical or a cursed thing: the outline of its picture, a little wider and soft.
  * Included by modern_ui.c. It lies under all things of a field and fades out just outside the cells of its
- * own, so a neighbour is never covered and two lights do not run together. Lengths are units of the canvas. */
+ * own, so a neighbour is never covered and every light stays with its thing. Lengths are units of the canvas. */
 enum { AURA_STEP = 3, /* one texel: the light has no detail that needs more */
     AURA_MARGIN = 15 }; /* how far its picture goes beyond the cells */
 
@@ -15,8 +15,8 @@ typedef struct {
 static ItemAura auras[192];
 static int aura_count;
 
-/* The colour follows the sign on the card of the thing, see intgame_item_icon_get(): red for a curse that is
- * known, blue for magic. A curse that is not known yet looks like magic. */
+/* The rule is that of the name in the message window of 2001, see intgame_examine_item(): one colour for a curse
+ * that is known, another for magic of any kind, scrolls as well. A curse that is not known yet looks like magic. */
 static bool item_aura_color(int64_t item, SDL_Color* color)
 {
     if ((obj_field_int32_get(item, OBJ_F_ITEM_FLAGS) & OIF_HEXED) != 0 && item_is_identified(item)) *color = (SDL_Color) { 112, 20, 14, 153 };
@@ -96,8 +96,9 @@ static SDL_Texture* aura_texture(const ArtTexture* art, int across, int along, i
     return texture;
 }
 
-/* place: the cells of the thing, in which its picture keeps inset units to every side. */
-static void item_aura(int64_t item, tig_art_id_t id, SDL_FRect place, int inset)
+/* place: the cells of the thing, in which its picture keeps inset units to every side. framed: nothing is drawn
+ * outside of place. */
+static void item_aura_draw(int64_t item, tig_art_id_t id, SDL_FRect place, int inset, bool framed)
 {
     static Uint64 stamp;
     SDL_Color color;
@@ -123,10 +124,22 @@ static void item_aura(int64_t item, tig_art_id_t id, SDL_FRect place, int inset)
     aura->last_use = ++stamp;
     SDL_SetTextureColorMod(aura->texture, color.r, color.g, color.b);
     SDL_SetTextureAlphaMod(aura->texture, color.a);
-    float across, along;
-    SDL_GetTextureSize(aura->texture, &across, &along);
-    SDL_RenderTexture(renderer, aura->texture, NULL, &(SDL_FRect) { place.x - AURA_MARGIN, place.y - AURA_MARGIN, across * AURA_STEP, along * AURA_STEP });
+    SDL_FRect from = { 0 }, to = { place.x - AURA_MARGIN, place.y - AURA_MARGIN, 0, 0 };
+    SDL_GetTextureSize(aura->texture, &from.w, &from.h);
+    to.w = from.w * AURA_STEP;
+    to.h = from.h * AURA_STEP;
+    if (framed) {
+        from = (SDL_FRect) { AURA_MARGIN / AURA_STEP, AURA_MARGIN / AURA_STEP, place.w / AURA_STEP, place.h / AURA_STEP };
+        to = place;
+    }
+    SDL_RenderTexture(renderer, aura->texture, &from, &to);
 }
+
+/* In a field or on the figure, where the light may fall on the frame. */
+static void item_aura(int64_t item, tig_art_id_t id, SDL_FRect place, int inset) { item_aura_draw(item, id, place, inset, false); }
+
+/* In the small frame of a card: place is what its brass leaves free. */
+static void item_aura_framed(int64_t item, tig_art_id_t id, SDL_FRect place, int inset) { item_aura_draw(item, id, place, inset, true); }
 
 static void item_auras_release(void)
 {
