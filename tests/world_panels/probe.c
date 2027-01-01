@@ -641,6 +641,8 @@ static void names_check(void)
     FILE* lines = stdout;
     stdout = fopen("/dev/null", "w");
     assert(stdout);
+    while (!has(FIGHT)) scene++;
+    assert(tactical_active() && !quest_tracker_shown());
     maintained_rect = (SDL_FRect) { (canvas_w - 482) / 2, 82, 482, 64 };
     for (int length = 4; length < 90; length += 6) for (int seat = 0; seat < 4; seat++) {
         gamepad.active = seat < 2;
@@ -656,6 +658,7 @@ static void names_check(void)
     gamepad.active = false;
     tactical_named[0] = '\0';
     maintained_rect = (SDL_FRect) { 0 };
+    scene = 0;
     fclose(stdout);
     stdout = lines;
 }
