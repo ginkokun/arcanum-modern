@@ -13,7 +13,7 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     env:
       CC: gcc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all
     steps:
@@ -426,7 +426,7 @@ jobs:
   # than all the checks above, so that each has a machine of its own.
   painted:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
