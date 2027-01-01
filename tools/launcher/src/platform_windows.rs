@@ -22,11 +22,12 @@ pub(super) fn message(text: &str) {
         );
     }
 }
-pub(crate) fn open_url(url: &str) {
+/// A page, or a folder. False, if nothing opens it.
+pub(crate) fn open_url(url: &str) -> bool {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     unsafe {
         ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(url).as_ptr(),
-            null(), null(), SW_SHOWNORMAL);
+            null(), null(), SW_SHOWNORMAL) as isize > 32
     }
 }
 

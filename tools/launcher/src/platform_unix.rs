@@ -37,6 +37,12 @@ pub fn system_language() -> String {
     "en".into()
 }
 
+/// A page, or a folder. False, if nothing opens it.
+pub(crate) fn open_url(url: &str) -> bool {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    Command::new(opener).arg(url).status().is_ok_and(|status| status.success())
+}
+
 pub struct Instance(fs::File);
 
 impl Drop for Instance {

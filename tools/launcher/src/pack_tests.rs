@@ -670,7 +670,7 @@ fn pack_candidate() -> Result<()> {
     };
     let data = regular(Path::new(&src), PACK_LIMIT)?;
     let stage = tempdir()?;
-    extract(&data, stage.path())?;
+    extract(&data, stage.path(), &|| false)?;
     let pack = validate(stage.path())?;
     println!(
         "{} ({}) {}, {} files, SHA-256 {}",
@@ -1363,7 +1363,7 @@ fn game_language_failed_selection_rolls_back_published_pack() -> Result<()> {
 
 #[test]
 fn game_language_menu_names_and_leave_advanced_management() -> Result<()> {
-    let (_root, mut s) = fixture("en", false);
+    let (root, mut s) = fixture("en", false);
     let mut m = custom(&s);
     m.name = "Українська".into();
     s.install(&archive(&m, &[("interface.tsv", "Level\tРівень")]), None)?;
@@ -1386,9 +1386,19 @@ fn game_language_menu_names_and_leave_advanced_management() -> Result<()> {
     assert!(s.options().iter().any(|entry| entry.command == "import"));
     s.legacy = false;
     s.language_override = Some("es".into());
-    let mut page = PackPage::default();
+    let mut page = PackPage { language: "en".into(), ..Default::default() };
     page.update_picker(&s, true);
-    assert_eq!(page.picker_choices.len(), 1);
+    // The environment has chosen. The packs can still be installed, updated and removed.
+    let commands: Vec<_> = page.picker_choices.iter().map(LanguageChoice::command).collect();
+    for command in ["pick:info:off", "pick:install:es", "pick:info:zz", "language"] {
+        assert!(commands.iter().any(|c| c == command), "{command}: {commands:?}");
+    }
+    assert!(!commands.iter().any(|c| c.starts_with("pick:local:") || c.starts_with("pick:download:")));
+    assert_eq!(page.picker_status, "ARCANUM_UI_LANGUAGE controls the language.");
+    // An older window cannot install without choosing.
+    let app = App::new(root.path().to_owned(), Vec::new(), false);
+    app.set(|v| v.pack = page);
+    assert_eq!(app.snapshot().one_by_one().pack.picker_choices.len(), 1);
     Ok(())
 }
 
@@ -1449,9 +1459,13 @@ fn closing_picker_during_checks_does_not_restore_stale_modal() -> Result<()> {
     app.finish_game_language_picker(stale, true);
     let page = app.snapshot().pack;
     assert!(!page.working && !page.picker_open);
-    assert!(page.picker_choices.is_empty());
     assert!(page.picker_status.is_empty());
     assert!(!page.picker_title.is_empty());
+    // What was found is there at once the next time, without a second look.
+    assert!(!page.picker_choices.is_empty());
+    app.game_language_command_with_store("game-language", |_, _| panic!("the list is ready"));
+    let page = app.snapshot().pack;
+    assert!(page.picker_open && !page.working && page.picker_status.is_empty());
     Ok(())
 }
 
@@ -1931,6 +1945,271 @@ fn the_size_of_a_pack_belongs_to_one_file() {
     assert_eq!(state(&s), "Download");
 }
 
+/// Spanish 1.0.0 is installed, and 1.1.0 is published.
+fn two_versions(s: &mut Store) -> Result<Vec<u8>> {
+    let mut old = s.release("es").unwrap().clone();
+    old.meta.version = "1.0.0".into();
+    let first = archive(&old.meta, &[("interface.tsv", "Level\tAnterior")]);
+    old.sha256 = digest(&first);
+    let mut new = old.clone();
+    new.meta.version = "1.1.0".into();
+    let second = archive(&new.meta, &[("interface.tsv", "Level\tNivel")]);
+    new.sha256 = digest(&second);
+    s.catalogue.packs = vec![old, new];
+    s.install(&first, None)?;
+    Ok(second)
+}
+
+/// The list as it is shown, over `s`.
+fn open_list(root: &TempDir, s: &Store) -> Arc<App> {
+    let app = App::new(root.path().to_owned(), Vec::new(), false);
+    let mut page = PackPage { language: "en".into(), picker_open: true, ..Default::default() };
+    page.update_picker(s, true);
+    app.set(|v| (v.ready, v.installed, v.pack) = (true, s.engine.clone(), page));
+    app
+}
+
+/// Carries out a command of the list. `data` is what the server has.
+fn press(app: &Arc<App>, s: &Store, command: &str, data: Option<Vec<u8>>) -> PackPage {
+    let (catalogue, fixed) = (s.catalogue.clone(), s.language_override.clone());
+    app.list_command_with_store(command, move |root, engine| {
+        let mut store = Store::open(root, engine)?;
+        (store.catalogue, store.language_override) = (catalogue, fixed);
+        store.fetch = Box::new(move |_, _, _, _| data.clone().context("offline"));
+        Ok(store)
+    });
+    let start = Instant::now();
+    while app.snapshot().pack.working {
+        assert!(start.elapsed() < Duration::from_secs(10), "timeout: {command}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    app.snapshot().pack
+}
+
+#[test]
+fn the_list_updates_and_removes_packs() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    let (root, mut s) = fixture("en", false);
+    s.language_override = None;
+    let data = two_versions(&mut s)?;
+    let app = open_list(&root, &s);
+    let spanish = |page: &PackPage| page.picker_choices.iter().find(|row| row.id == "es").unwrap().clone();
+    let row = spanish(&app.snapshot().pack);
+    assert_eq!((row.command().as_str(), row.state.as_str()), ("pick:local:es", "Installed"));
+    assert_eq!((row.version.as_deref(), row.update.as_deref()), (Some("1.0.0"), Some("1.1.0")));
+
+    // Without the server the old version stays, and the reason is told below Play.
+    let page = press(&app, &s, "pack:update:es", None);
+    assert!(!page.picker_open && !page.picker_pending && !page.job && page.picker_coming.is_empty());
+    assert!(page.picker_status.starts_with("Failed: "), "{}", page.picker_status);
+    assert_eq!(s.local("es")?.meta.version, "1.0.0");
+
+    app.game_language_command("game-language");
+    let page = press(&app, &s, "pack:update:es", Some(data));
+    assert_eq!(page.picker_status, "Español 1.1.0 · Installed");
+    assert_eq!(s.local("es")?.meta.version, "1.1.0");
+    // To update is not to choose.
+    assert_eq!((s.choice().as_str(), page.picker_selected.as_str()), ("auto", "off"));
+    assert!(spanish(&page).update.is_none());
+
+    app.game_language_command("game-language");
+    let changed = (true, "List changed. Please select again.".to_owned());
+    for command in ["pack:update:es", "pack:remove:fr", "pack:import:6e6f2e7a6970", "pick:install:es", "pack:x"] {
+        let page = press(&app, &s, command, None);
+        assert!(page.picker_open && page.note == changed, "{command}: {:?}", page.note);
+    }
+    s.select("es")?;
+    let page = press(&app, &s, "pack:remove:es", None);
+    assert!(page.picker_open && !page.job);
+    assert_eq!(page.note, (false, "Done".into()));
+    assert_eq!((s.choice().as_str(), page.picker_name.as_str()), ("off", "English"));
+    assert!(!s.dir.join("es").exists());
+    let row = spanish(&page);
+    assert!(row.version.is_none() && row.command() == "pick:download:es");
+
+    // The list can be closed meanwhile. Only what went wrong is then told.
+    for (data, told) in [(None, true), (Some(BUNDLED.to_vec()), false)] {
+        app.set(|v| (v.pack.picker_open, v.pack.picker_status) = (true, String::new()));
+        let gate = Arc::new(std::sync::Mutex::new(()));
+        let held = gate.lock().unwrap();
+        let wait = gate.clone();
+        app.list_command_with_store("pack:refresh", move |root, engine| {
+            drop(wait.lock().unwrap());
+            let mut store = Store::open(root, engine)?;
+            store.catalogue_url = Some("x".into());
+            store.fetch = Box::new(move |_, _, _, _| data.clone().context("offline"));
+            Ok(store)
+        });
+        assert_eq!(app.snapshot().pack.note, (false, "Checking languages…".into()));
+        app.game_language_command("close-picker");
+        drop(held);
+        drop(app.changed.wait_while(app.state.lock().unwrap(), |v| v.pack.working).unwrap());
+        let page = app.snapshot().pack;
+        assert!(!page.picker_open && page.note == (told, String::new()));
+        // It is not lost by a start that nobody has pressed.
+        app.set(|v| v.ready = true);
+        assert_eq!(app.snapshot().auto_start(), !told);
+        assert_eq!(page.picker_status.starts_with("Failed: "), told, "{}", page.picker_status);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_list_installs_without_choosing_what_the_environment_has_chosen() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    let (root, mut s) = fixture("en", false);
+    let data = spanish(&mut s, true);
+    s.language_override = Some("zz".into());
+    let app = open_list(&root, &s);
+    let page = press(&app, &s, "pick:install:es", Some(data));
+    assert_eq!(page.picker_status, format!("Español {} · Installed", s.local("es")?.meta.version));
+    assert_eq!(s.choice(), "auto");
+    Ok(())
+}
+
+#[test]
+fn a_cancelled_update_keeps_the_installed_version() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    let (root, mut s) = fixture("en", false);
+    s.language_override = None;
+    let data = two_versions(&mut s)?;
+    let app = open_list(&root, &s);
+    let (pressing, catalogue) = (app.clone(), s.catalogue.clone());
+    app.list_command_with_store("pack:update:es", move |root, engine| {
+        let mut store = Store::open(root, engine)?;
+        store.catalogue = catalogue;
+        store.fetch = Box::new(move |_, _, _, _| {
+            let v = pressing.snapshot();
+            assert!(v.pack.picker_pending && v.pack.job && v.loading.is_some());
+            assert_eq!(v.pack.picker_coming, "Español");
+            pressing.game_language_command("cancel-picker");
+            Ok(data.clone())
+        });
+        Ok(store)
+    });
+    drop(app.changed.wait_while(app.state.lock().unwrap(), |v| v.pack.working).unwrap());
+    let v = app.snapshot();
+    assert_eq!(v.pack.picker_status, "Language change cancelled");
+    assert!(v.loading.is_none());
+    assert_eq!(s.local("es")?.meta.version, "1.0.0");
+    assert!(!names(&s.dir).iter().any(|name| name.starts_with(".stage-")));
+    Ok(())
+}
+
+#[test]
+fn a_zip_file_says_whether_it_can_be_installed() -> Result<()> {
+    let (_root, mut s) = fixture("en", false);
+    let data = spanish(&mut s, true);
+    let published = s.release("es").unwrap().meta.clone();
+    let mut meta = custom(&s);
+    (meta.minimum, meta.maximum, meta.version) = ("2.0.0".into(), "9.0.0".into(), "1.2.0".into());
+    s.install(&archive(&meta, &[("interface.tsv", "Level\tOne")]), None)?;
+    let check = |meta: &Meta, text: &str| {
+        put(&s.dir, "a.zip", archive(meta, &[("interface.tsv", text)]));
+        s.check_zip("a.zip", "en", &|| false).0
+    };
+    let no = |reason: &str| ZipCheck::No(reason.into());
+    let changes: [(fn(&mut Meta), _); 6] = [
+        (|_| (), no("Already installed")),
+        (|m| m.version = "1.1.0".into(), no("Older than installed")),
+        (|m| m.version = "1.3.0".into(), ZipCheck::Fits),
+        (|m| m.minimum = "2.9.0".into(), no("Needs Renaissance 2.9.0")),
+        (|m| m.maximum = "2.4.0".into(), no("Too old for this version")),
+        (|m| m.editions = vec!["fr".into()], no("Not for this edition")),
+    ];
+    for (change, expected) in changes {
+        let mut meta = meta.clone();
+        change(&mut meta);
+        assert_eq!(check(&meta, "Level\tOne"), expected, "{meta:?}");
+    }
+    assert_eq!(check(&published, "Level\tOne"), no("Not the published pack"));
+    // A translator tries the next text under the same number.
+    assert_eq!(check(&meta, "Level\tTwo"), ZipCheck::Fits);
+    put(&s.dir, "a.zip", &data);
+    assert_eq!(s.check_zip("a.zip", "en", &|| false).0, ZipCheck::Fits);
+    let left = s.check_zip("a.zip", "en", &|| true).1.unwrap();
+    assert_eq!(left.to_string(), "cancelled");
+    put(&s.dir, "a.zip", &data[..data.len() / 2]);
+    assert_eq!(s.check_zip("a.zip", "en", &|| false).0, no("Not a language pack"));
+    assert!(!names(&s.dir).iter().any(|name| name.starts_with(".stage-")));
+    Ok(())
+}
+
+#[test]
+fn a_zip_file_is_imported_from_the_list() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    let (root, mut s) = fixture("en", false);
+    s.language_override = None;
+    let app = open_list(&root, &s);
+    let data = archive(&custom(&s), &[("interface.tsv", "Level\tLayer")]);
+    put(&s.dir, "My pack.ZIP", &data[..9]);
+    app.look_at_zips();
+    assert!(app.snapshot().zips.files.is_empty()); // Nobody has asked for it.
+    app.list_command("zip-folder");
+    let hint = "Put the file in the opened folder: it appears here.";
+    assert_eq!(app.snapshot().pack.note.1, hint);
+    // In a test no folder opens, and the line tells where it is.
+    let start = Instant::now();
+    while app.snapshot().pack.note.1 == hint {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(app.snapshot().pack.note.1, "ZIP import: place the file in modern-ui/language-packs/");
+
+    let check = || {
+        app.look_at_zips();
+        app.snapshot().zips.files.iter().map(|file| file.check.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(check(), [ZipCheck::New]);
+    put(&s.dir, "My pack.ZIP", &data); // It was still being copied.
+    assert_eq!(check(), [ZipCheck::New]);
+    let import = format!("pack:import:{}", hex::encode("My pack.ZIP"));
+    assert!(press(&app, &s, &import, None).note.0);
+    assert_eq!(check(), [ZipCheck::Fits]);
+    let page = press(&app, &s, &import, None);
+    assert!(page.picker_open);
+    assert_eq!(page.note, (false, "Imported. Select the language to activate it.".into()));
+    assert!(page.picker_choices.iter().any(|row| row.command() == "pick:local:zz"));
+    assert_eq!(s.choice(), "auto");
+    assert_eq!(check(), [ZipCheck::No("Already installed".into())]);
+    app.game_language_command("close-picker");
+    assert!(app.snapshot().zips == Zips::default());
+    Ok(())
+}
+
+#[test]
+fn the_list_is_prepared_before_it_is_opened() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    let (root, _) = fixture("en", false);
+    let app = App::new(root.path().to_owned(), Vec::new(), false);
+    app.set(|v| v.ready = true);
+    app.prepare_packs();
+    app.prepare_list();
+    let page = app.snapshot().pack;
+    assert!(!page.picker_open && !page.working && page.picker_choices.len() > 2);
+    app.game_language_command_with_store("game-language", |_, _| panic!("the list is ready"));
+    assert!(app.snapshot().pack.picker_open);
+    // The patch and the languages change what fits.
+    app.game_language_command("close-picker");
+    app.prepare_packs();
+    assert!(app.snapshot().pack.picker_choices.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_download_tells_how_much_is_there() {
+    let loading = Loading::default();
+    assert_eq!((loading.amount("en"), loading.percent()), (None, 0));
+    loading.add(1_000_000);
+    assert_eq!((loading.amount("en").as_deref(), loading.percent()), (Some("1 MB"), 0));
+    loading.begin(2_800_000);
+    assert_eq!(loading.amount("en"), None);
+    loading.add(700_000);
+    assert_eq!((loading.amount("en").as_deref(), loading.percent()), (Some("0.7 MB of 2.8 MB"), 25));
+    loading.add(9_000_000);
+    assert_eq!((loading.amount("fr").as_deref(), loading.percent()), (Some("2,8 Mo sur 2,8 Mo"), 100));
+}
+
 #[test]
 fn a_language_comes_with_the_patch_only_if_it_will_fit() -> Result<()> {
     // English game files without the patch.
@@ -2013,9 +2292,13 @@ fn the_list_tells_what_a_language_waits_for() -> Result<()> {
     s.edition = "en".into();
     // Nobody can say for which edition a damaged pack was.
     put(root.path(), "modern-ui/language-packs/zz/pack.json", "damaged");
-    assert_eq!(row(&s, "zz"), ("pick:info:zz".into(), "Unavailable".into()));
+    assert_eq!(row(&s, "zz"), ("pick:info:zz".into(), "Invalid pack".into()));
     s.engine = "2.4.0".into();
-    assert_eq!(row(&s, "ru"), ("pick:info:ru".into(), "Unavailable".into()));
+    let (command, state) = row(&s, "ru");
+    assert_eq!(command, "pick:info:ru");
+    assert!(state.starts_with("Needs Renaissance 2."), "{state}");
+    s.engine = "99.0.0".into();
+    assert_eq!(row(&s, "ru"), ("pick:info:ru".into(), "Too old for this version".into()));
     Ok(())
 }
 

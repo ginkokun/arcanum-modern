@@ -21,6 +21,11 @@ use std::time::{Duration, Instant};
 #[path = "pack_validation.rs"]
 mod validation;
 use validation::*;
+#[path = "pack_list.rs"]
+mod list;
+#[cfg(test)]
+pub use list::test_zips;
+pub use list::{Loading, ZipCheck, Zips};
 #[path = "pack_menu.rs"]
 mod menu;
 pub use menu::{LanguageChoice, PackPage, PatchLanguage};
@@ -55,6 +60,8 @@ struct Store {
     language_override: Option<String>,
     catalogue: Catalogue,
     fetch: Box<Fetch>,
+    /// Of the download that `fetch` is busy with.
+    loading: Loading,
     catalogue_url: Option<String>,
     // Reuse checks within one rendering pass. Mutations check disk afresh.
     checked: Option<RefCell<HashMap<String, Rc<Pack>>>>,
@@ -117,6 +124,8 @@ impl Store {
             .ok()
             .filter(|c| c.revision > bundled.revision)
             .unwrap_or(bundled);
+        let loading = Loading::default();
+        let counted = loading.clone();
         let mut s = Self {
             root: root.to_owned(),
             dir,
@@ -135,9 +144,10 @@ impl Store {
             catalogue_url: Some(catalogue_url()),
             #[cfg(not(test))]
             catalogue_url: None,
-            fetch: Box::new(|url, limit, timeout, cancelled| {
-                read_remote(url, limit, timeout, cancelled)
+            fetch: Box::new(move |url, limit, timeout, cancelled| {
+                read_remote(url, limit, timeout, cancelled, &counted)
             }),
+            loading,
         };
         for lang in ["fr", "en"] {
             let base = root.join(format!("modern-ui/uap-{lang}/active"));
@@ -423,10 +433,17 @@ impl Store {
             return Some((release, Ok(())));
         }
         let highest = releases().max_by_key(release_version)?;
+        Some((highest, self.compatible(&self.nearest_release(locale)?.meta)))
+    }
+
+    /// The release whose reason is told when none is compatible.
+    fn nearest_release(&self, locale: &str) -> Option<&Release> {
+        let releases = || self.catalogue.packs.iter().filter(|p| p.meta.locale == locale);
+        let highest = releases().max_by_key(|p| version(&p.meta.version))?;
         // When the engine is older than every minimum, show the range with
         // the lowest minimum that makes sense for the installed edition and
         // patches. Otherwise retain the highest release's normal reason.
-        let reason = if releases().all(|p| newer(&self.engine, &p.meta.minimum)) {
+        Some(if releases().all(|p| newer(&self.engine, &p.meta.minimum)) {
             releases()
                 .filter(|p| self.matches_installation(&p.meta))
                 .min_by_key(|p| {
@@ -435,8 +452,7 @@ impl Store {
                 .unwrap_or(highest)
         } else {
             highest
-        };
-        Some((highest, self.compatible(&reason.meta)))
+        })
     }
 
     #[cfg(test)]
@@ -478,29 +494,40 @@ impl Store {
         data: &[u8],
         expected: Option<&Release>,
     ) -> Result<(tempfile::TempDir, Meta)> {
-        let hash = digest(data);
         ensure!(
-            expected.is_none_or(|p| p.sha256 == hash),
+            expected.is_none_or(|p| p.sha256 == digest(data)),
             "SHA-256 mismatch"
         );
+        let (stage, hash, pack) = self.unpack(data, &|| false)?;
+        let m = pack.meta;
+        self.compatible(&m)?;
+        self.published(&m, &hash, expected)?;
+        Ok((stage, m))
+    }
+
+    /// Into a folder of its own, which goes away with the result.
+    fn unpack(&self, data: &[u8], cancelled: &dyn Fn() -> bool) -> Result<(tempfile::TempDir, String, Pack)> {
         crate::mkdir(&self.dir)?;
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         builder.permissions(fs::Permissions::from_mode(0o700));
         let stage = builder.prefix(".stage-").tempdir_in(&self.dir)?;
-        extract(data, stage.path())?;
+        extract(data, stage.path(), cancelled)?;
         let pack = validate(stage.path())?;
-        let m = pack.meta;
-        self.compatible(&m)?;
+        Ok((stage, digest(data), pack))
+    }
+
+    /// A language of the catalogue is only taken as it was published.
+    fn published(&self, m: &Meta, hash: &str, expected: Option<&Release>) -> Result<()> {
         if let Some(p) = expected {
-            ensure!(hash == p.sha256 && m == p.meta, "catalogue mismatch");
+            ensure!(hash == p.sha256 && *m == p.meta, "catalogue mismatch");
         } else if self.releases(&m.locale).next().is_some() {
             ensure!(
-                self.releases(&m.locale).any(|p| m == p.meta && hash == p.sha256),
+                self.releases(&m.locale).any(|p| *m == p.meta && hash == p.sha256),
                 "catalogue mismatch"
             );
         }
-        Ok((stage, m))
+        Ok(())
     }
 
     fn publish_install(&self, stage: tempfile::TempDir, m: Meta) -> Result<()> {
@@ -805,6 +832,10 @@ impl App {
             self.set(|v| {
                 v.pack.language = lang;
                 v.pack.update_picker(&s, false);
+                // What was shown beside a question speaks of the time before the patch.
+                if !v.pack.picker_open {
+                    v.pack.picker_choices.clear();
+                }
             });
         }
     }
@@ -830,7 +861,9 @@ impl App {
         match choice {
             Phase::FrenchPackChoice(true) => {
                 self.wait_for_turn();
+                self.set(|v| v.loading = Some(store.loading.clone()));
                 let result = store.choose_game_language("fr", true, &|| self.stopped(), || true);
+                self.set(|v| v.loading = None);
                 store.cache();
                 if let Err(e) = result {
                     self.record(format!("French language pack: {e:#}"));
@@ -896,11 +929,16 @@ impl App {
                 });
                 s.checked = None;
                 self.wait_for_turn();
+                self.set(|v| v.loading = Some(s.loading.clone()));
                 let result = s
                     .stage_download(locale, cancelled, || {
-                        self.set(|v| v.pack_update = Some(PackUpdate::Installing(label.clone())));
+                        self.set(|v| {
+                            v.loading = None;
+                            v.pack_update = Some(PackUpdate::Installing(label.clone()));
+                        });
                     })
                     .and_then(|(stage, meta)| s.publish_install(stage, meta));
+                self.set(|v| v.loading = None);
                 s.cache();
                 let info = format!(
                     "locale={locale} from={from} to={to} elapsed_ms={}",

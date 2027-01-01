@@ -15,6 +15,19 @@ static bool place_of(const char* name, SDL_FRect* r)
         *r = picker_row(row - 1);
         return picker_tab && row > 0 && row <= picker_count();
     }
+    static const struct { const char* name; int cell; } cells[] = {
+        {"update-%d", UPDATE_CELL}, {"bin-%d", BIN_CELL}, {"remove-%d", REMOVE_CELL}, {"keep-%d", KEEP_CELL},
+    };
+    for (size_t i = 0; i < SDL_arraysize(cells); ++i)
+        if (sscanf(name, cells[i].name, &row) == 1) {
+            *r = picker_area(picker_scroll + row - 1, cells[i].cell);
+            return picker_tab && r->w > 0;
+        }
+    bool zip = !strcmp(name, "list-zip");
+    if (zip || !strcmp(name, "list-refresh")) {
+        *r = picker_area(picker_count(), zip ? ZIP_CELL : REFRESH_CELL);
+        return picker_tab && r->w > 0;
+    }
     if (!strcmp(name, "sky")) { // Between the lamp and the orb.
         *r = (SDL_FRect){canvas_w * .4f, 0, canvas_w * .2f, stage.top - 12};
         return true;
@@ -84,6 +97,7 @@ static bool push_key(const char* name, bool repeat)
     static const struct { const char* name; SDL_Keycode key; SDL_Keymod mod; } keys[] = {
         {"tab", SDLK_TAB, 0}, {"back-tab", SDLK_TAB, SDL_KMOD_SHIFT}, {"return", SDLK_RETURN, 0}, {"space", SDLK_SPACE, 0},
         {"escape", SDLK_ESCAPE, 0}, {"backspace", SDLK_BACKSPACE, 0}, {"up", SDLK_UP, 0}, {"down", SDLK_DOWN, 0},
+        {"left", SDLK_LEFT, 0}, {"right", SDLK_RIGHT, 0},
         {"page-up", SDLK_PAGEUP, 0}, {"page-down", SDLK_PAGEDOWN, 0},
     };
     for (size_t i = 0; i < SDL_arraysize(keys); ++i)

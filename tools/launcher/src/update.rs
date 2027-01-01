@@ -6,6 +6,7 @@ use std::io::Read;
 use std::sync::{mpsc, LazyLock};
 use url::Url;
 
+use crate::packs::Loading;
 use crate::source::{Feed, Source, LOCATION};
 pub static COMMUNITY_URL: &str = "https://3r6pol811l.execute-api.eu-west-3.amazonaws.com";
 const CHECK: Duration = Duration::from_secs(6);
@@ -245,15 +246,21 @@ fn stream(
     limit: u64,
     timeout: Duration,
     cancelled: impl Fn() -> bool,
+    loading: &Loading,
     mut consume: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
     ensure!(!cancelled(), "cancelled");
     let deadline = Instant::now() + timeout;
     let url = url.to_owned();
     let (tx, rx) = mpsc::sync_channel(2);
+    loading.begin(0);
+    let expected = loading.clone();
     thread::spawn(move || {
         let produce = || -> Result<()> {
-            let mut reader = get(&url, deadline)?.into_reader().take(limit + 1);
+            let response = get(&url, deadline)?;
+            let length = response.header("Content-Length").and_then(|length| length.parse().ok());
+            expected.begin(length.unwrap_or(0));
+            let mut reader = response.into_reader().take(limit + 1);
             let mut buf = [0; 65536];
             loop {
                 let n = reader.read(&mut buf)?;
@@ -281,6 +288,7 @@ fn stream(
         }
         total += chunk.len() as u64;
         ensure!(total <= limit, "response too large");
+        loading.add(chunk.len() as u64);
         consume(&chunk)?;
     }
 }
@@ -290,9 +298,10 @@ pub fn read_remote(
     limit: u64,
     timeout: Duration,
     cancelled: impl Fn() -> bool,
+    loading: &Loading,
 ) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    stream(url, limit, timeout, cancelled, |chunk| {
+    stream(url, limit, timeout, cancelled, loading, |chunk| {
         bytes.extend_from_slice(chunk);
         Ok(())
     })?;
@@ -334,7 +343,7 @@ impl App {
             }
             return Ok(());
         }
-        stream(url, limit, timeout, || self.cancelled(), consume)
+        stream(url, limit, timeout, || self.cancelled(), &Loading::default(), consume)
     }
 
     fn fetch(&self, url: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>> {
@@ -768,7 +777,7 @@ mod tests {
             &base,
             "https://release-assets.githubusercontent.com/download",
         )?;
-        assert!(read_remote(RELEASES_URL, 1, CHECK, || true).is_err());
+        assert!(read_remote(RELEASES_URL, 1, CHECK, || true, &Loading::default()).is_err());
         Ok(())
     }
 

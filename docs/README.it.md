@@ -17,7 +17,7 @@ Per giocare in italiano ti serve **Arcanum 1.0.7.4 in inglese**. Se hai già ins
 ## Giocare in italiano
 
 1. Dal launcher installa **Unofficial Arcanum Patch 2.0.2** con **Base** e **Race Mod**, poi gli **Hotfix 1.2.0** di Dergash. L’UAP può modificare lo svolgimento delle missioni già iniziate. Prima di attivarlo, Renaissance crea una copia dei salvataggi.
-2. Apri **Game language** e scegli **Italiano** con l’indicazione **Download**. Se la lingua non compare, aggiorna l’elenco da **Manage languages… → Refresh**.
+2. Apri **Game language** e scegli **Italiano** con l’indicazione **Download**. Se la lingua non compare, premi **Refresh** in fondo all’elenco.
 3. Premi **Gioca**. Il [pacchetto italiano](https://github.com/adraenor/arcanum-renaissance-italian-pack) traduce l’interfaccia, i dialoghi e i testi della campagna. Le voci restano in inglese.
 
 Per tornare all’inglese, apri **Lingua del gioco** e scegli **English** con l’indicazione **Edizione originale**. Il pacchetto rimane installato e puoi riattivarlo anche senza connessione.

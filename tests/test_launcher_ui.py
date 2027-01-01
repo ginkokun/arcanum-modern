@@ -232,6 +232,41 @@ def test_the_list_of_languages(ui):
     assert long[1] != other[1], 'Different states stay visible beside a long name'
 
 
+def test_the_list_changes_packs(ui):
+    """What the page "Manage languages" did is in the list itself."""
+    rows = ('pick:local:off\tEnglish\tOriginal edition\npick:local:de\tDeutsch\tInstalled\n'
+            'pick:local:uk\tУкраїнська\tInstalled\npick:install:ru\tРусский\tDownload')
+    packs = ('pack\tpick:local:de\tde\t1.0.1\tUpdate to 1.0.2\tRemove: Deutsch',
+             'pack\tpick:local:uk\tuk\t1.0.11\t\tRemove: Українська')
+    files = ('zip\tpack:import:6d79\tmy-pack.zip\tInstall\t1', 'zip\tpack:import:6e\tnotes.zip\tNot a language pack\t0')
+
+    def scene(note='', busy=0, lines=packs, text=rows):
+        return ui.state(text, tab=3, heading='', new=(f'list\tRefresh\tFrom a ZIP…\tCancel\t{note}\t0\t{busy}', *lines))
+
+    opened = scene()
+    assert ui.run(opened, 'click=row-1', 'click=update-2', 'click=row-3', 'click=row-4', 'click=list-refresh', 'click=list-zip') == [
+        'pick:local:off', 'pack:update:de', 'pick:local:uk', 'pick:install:ru', 'pack:refresh', 'zip-folder']
+    # A bin asks, and only the second press removes. Everything else is a no.
+    assert ui.run(opened, 'click=bin-2', 'click=remove-2') == ['pack:remove:de']
+    assert ui.run(opened, 'click=bin-2', 'click=keep-2', 'click=bin-3', 'click=bin-2', 'key=return', 'click=row-3') == ['pick:local:uk']
+    assert ui.run(opened, 'click=bin-2', 'key=escape', 'key=escape') == ['close-picker']
+    # The same from the keyboard, where the frame stands on Cancel.
+    steps = ['key=down', 'key=right', 'key=right', 'key=return']
+    assert ui.run(opened, *steps, 'key=return', 'key=escape') == ['close-picker']
+    assert ui.run(opened, *steps, 'key=left', 'key=return') == ['pack:remove:de']
+    assert ui.run(opened, 'key=down', 'key=right', 'key=return') == ['pack:update:de']
+    assert ui.run(opened, *['key=down'] * 4, 'key=return', 'key=right', 'key=return') == ['pack:refresh', 'zip-folder']
+    # A file that cannot be installed says why, and does nothing.
+    assert ui.run(scene(lines=packs + files), 'click=row-5', 'click=row-6') == ['pack:import:6d79']
+    # Only one job at a time.
+    busy = scene(busy=1)
+    assert ui.run(busy, 'click=row-1', 'click=update-2', 'click=bin-2', 'click=list-refresh', 'click=list-zip', 'key=escape') == ['close-picker']
+    frames = ui.frames(opened, busy, scene('Done'), scene(lines=packs[:1]), scene(lines=packs + files))
+    assert len(set(frames)) == len(frames), frames
+    # An older launcher has no such line, and its list leads to its page.
+    assert ui.run(ui.state(LANGUAGES, tab=3, heading='', new=()), 'click=row-6') == ['language']
+
+
 def test_a_long_name_is_complete(ui):
     """The field below "Game language" has room for two lines."""
     names = ['Spanish (existing installation)', 'Spanish (existing installatiom)']
@@ -367,6 +402,10 @@ def test_cards_of_the_improvements(ui):
     assert len(set(drawn[:-1])) == len(drawn) - 1 and drawn[-1] == drawn[0]
 
 
+# What the window says once, when a launcher takes its answers by name: all that it can do.
+HELLO = ['window:1', 'window:2']
+
+
 def named(*names, asked=None):
     """What a launcher adds that takes its answers by name: the open questions, and the cards that can be installed."""
     return (f'questions\t{len(names) if asked is None else asked or ""}',
@@ -379,9 +418,9 @@ def test_answers_name_their_card(ui):
     assert ui.run(ui.state(new=ASKED, offer=21), 'wait=1100', 'click=play') == ['play']
     # The window says once that it can do this, before anything else.
     assert ui.run(both, 'click=install-hd', both, 'click=install-patch', 'click=movie-1') == [
-        'window:1', 'install:hd', 'install:uap', 'pick:local:movies-800']
+        *HELLO, 'install:hd', 'install:uap', 'pick:local:movies-800']
     other = ui.state(new=ASKED[:-1] + (ASKED[-1].replace('UAP 2.0.2', 'UAP Hotfixes'),) + named('hd', 'hotfix'), offer=13)
-    assert ui.run(other, 'click=install-patch', 'wait=1100', 'click=play')[1:] == ['install:hotfix', 'play:hd,hotfix']
+    assert ui.run(other, 'click=install-patch', 'wait=1100', 'click=play') == [*HELLO, 'install:hotfix', 'play:hd,hotfix']
     # Play refuses what was on the screen for a second, and nothing else.
     def play(*steps):
         return ui.run(*steps, 'click=play')[-1]
@@ -390,7 +429,7 @@ def test_answers_name_their_card(ui):
     news = ui.state(new=('page\tnews', *ASKED[1:], *named('hd', 'uap')), offer=21)
     writing = ui.state(new=ASKED + named('hd', 'uap'), offer=21, tab=1)
     languages = ui.state(new=ASKED + named('hd', 'uap'), offer=21, tab=3)
-    assert ui.run(both, other, news, 'click=play').count('window:1') == 1
+    assert ui.run(both, other, news, 'click=play').count(HELLO[-1]) == 1
     assert play(languages, 'wait=1100', both, 'wait=10') == 'play:', 'The list covers the cards'
     for elsewhere in (news, writing):
         assert play(both, 'wait=1100', elsewhere, 'wait=10') == 'play:hd,uap', 'They were seen before'
@@ -407,14 +446,14 @@ def test_answers_name_their_card(ui):
 def test_a_language_comes_with_the_patch(ui):
     card = ASKED[-1].replace('\tNeeds 2 GB\tInstall', '\t\tInstall + Русский')
     state = ui.state(new=ASKED[:-1] + (card, 'with\tpatch\tuap+ru\tPatch only') + named('hd', 'uap'), offer=21)
-    assert ui.run(state, 'click=install-patch', 'click=patch-only', 'click=install-hd', 'wait=1100', 'click=play')[1:] == [
-        'install:uap+ru', 'install:uap', 'install:hd', 'play:hd,uap'], 'Play refuses the patch, not the language'
+    assert ui.run(state, 'click=install-patch', 'click=patch-only', 'click=install-hd', 'wait=1100', 'click=play') == [
+        *HELLO, 'install:uap+ru', 'install:uap', 'install:hd', 'play:hd,uap'], 'Play refuses the patch, not the language'
     seen = targets(ui.run(state, 'targets'))
     assert seen['patch-only'][:2] == (122, 42) and seen['install-patch'][0] >= 210
     # The keys are reached one after the other, and a card that answers does not press anything else.
     busy = ui.state(new=ASKED[:-1] + (card.replace('\task\t', '\tbusy\t').replace('Install + Русский', ''),) + named('hd'))
     lines = ui.run(state, 'click=install-patch', 'key=tab', 'focus', 'key=return', busy, 'focus', 'key=return', 'focus')
-    assert lines == ['window:1', 'install:uap+ru', 'patch-only', 'install:uap', 'focus nothing', 'focus nothing'], lines
+    assert lines == [*HELLO, 'install:uap+ru', 'patch-only', 'install:uap', 'focus nothing', 'focus nothing'], lines
     # Without the card that asks there is no second key, whatever the file says.
     later = ui.state(new=ASKED[:-1] + (ASKED[-1].replace('\task\t', '\tdone\t').replace('\tInstall', '\t'), 'with\tpatch\tuap+ru\tPatch only') + named('hd'))
     assert 'patch-only' not in targets(ui.run(later, 'targets'))
@@ -429,7 +468,7 @@ def test_cards_without_a_button(ui):
     cards = {kind: f'card\tpatch\t{kind}\t{title}\t{note}\t' for kind, note in (
         ('done', 'Installed'), ('wait', 'Its turn comes next.\\nIt starts by itself.'), ('busy', ''), ('failed', ''))}
     states = {kind: ui.state(new=ASKED[:-1] + (card,) + named('hd')) for kind, card in cards.items()}
-    frames = ui.run(*(step for state in states.values() for step in (state, 'frame')))[1:]
+    frames = ui.run(*(step for state in states.values() for step in (state, 'frame')))[len(HELLO):]
     assert len(set(frames)) == 3, 'A tick, a reason to wait, and two without a note'
     for state in states.values():
         assert not [name for name in targets(ui.run(state, 'targets')) if name == 'install-patch']
@@ -491,7 +530,7 @@ def window_words():
 
 def french_and_spanish(name):
     """Spanish has its own table, and French stands beside the English words."""
-    code = '\n'.join(re.split(r'#\[cfg\(test\)\]\n(?:pub )?mod \w+ \{', file.read_text(encoding='utf-8'))[0]
+    code = '\n'.join(re.split(r'#\[cfg\(test\)\]\n(?:pub(?:\(\w+\))? )?mod \w+ \{', file.read_text(encoding='utf-8'))[0]
                      for file in (ROOT/'tools/launcher/src').glob('*.rs') if not file.stem.endswith('tests'))
     literal, english = r'"(?:[^"\\]|\\.)*"', re.escape(json.dumps(name, ensure_ascii=False))
     # In the table of another language the phrase before it is a different one.

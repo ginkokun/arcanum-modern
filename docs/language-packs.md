@@ -77,16 +77,17 @@ export RENAISSANCE_PACK_CANDIDATE="$PWD/dist/arcanum-de-demo-1.0.0.zip"
 (cd ../arcanum-modern/tools/launcher && cargo test --locked pack_candidate -- --nocapture)
 ```
 
-Use a disposable game copy. Place the ZIP directly in `modern-ui/language-packs/`. In **Game language → Manage languages…**, use the arrows to find the ZIP, choose **Import**, then select the installed language. For a locale already listed in the catalogue the launcher verifies the published digest. Use the candidate test above for an unpublished update and an isolated checkout with the proposed catalogue entry for playtesting.
+Use a disposable game copy. In **Game language**, choose **From a ZIP…** and put the ZIP directly in the folder that opens, `modern-ui/language-packs/`. The list shows the file and, if it cannot be installed, the reason. Choose it to install it, then select the installed language. The same version can be installed again with other texts. For a locale already listed in the catalogue the launcher verifies the published digest. Use the candidate test above for an unpublished update and an isolated checkout with the proposed catalogue entry for playtesting.
 
 Check both fonts at several text sizes, including accents, punctuation, long names, wrapping, scrolling and the footer. Test the tutorial, inventory, dialogue, books, journal, housing and combat. Save and restart offline. Choose the base language marked **Original edition**, reload and check the underlying language. Test Arcanum → Vormantown → Arcanum if your pack contains campaign files.
 
 In **Game language**, choose an **Installed** entry to switch offline or a **Download** entry
 to install and activate the pack after verification. A cancelled or failed
 selection keeps the previous language. If a previously saved pack is unavailable, the dropdown
-shows the actual fallback language without changing the saved choice. **Manage languages…**
-opens the existing ZIP import, update and removal tools. Use the pointer or keyboard (Tab to the control, arrows and Enter;
-Escape closes the list). A controller configured by the platform to send those inputs uses
+shows the actual fallback language without changing the saved choice. The
+row of an installed pack shows its version, the update if there is one, and a bin to remove
+it. **Refresh** and **From a ZIP…** are at the end of the list. Use the pointer or keyboard (Tab to the control, arrows and Enter;
+Left and Right reach the update and the bin of a row; Escape closes the list). A controller configured by the platform to send those inputs uses
 the same navigation; the launcher does not add native controller bindings.
 
 The launcher remembers each installation's choice. For development, `ARCANUM_UI_LANGUAGE=de-demo` explicitly selects the directory `modern-ui/language-packs/de-demo/`. Unset it before testing the launcher's selection. The **Original edition** entry disables optional and legacy overlays without removing files. When a previous Spanish overlay is on disk and no managed Spanish pack is installed, **Spanish (existing installation)** activates the existing files offline; the managed **Español** download is separate.

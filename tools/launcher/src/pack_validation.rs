@@ -397,12 +397,13 @@ pub(super) fn validate(dir: &Path) -> Result<Pack> {
     Ok(m)
 }
 
-pub(super) fn extract(data: &[u8], stage: &Path) -> Result<()> {
+pub(super) fn extract(data: &[u8], stage: &Path, cancelled: &dyn Fn() -> bool) -> Result<()> {
     ensure!(data.len() as u64 <= PACK_LIMIT, "archive too large");
     let mut archive = crate::open_zip(Cursor::new(data), MAX_MEMBERS + 1)?;
     let mut seen = HashSet::new();
     let mut sizes = PackSize::default();
     for i in 0..archive.len() {
+        ensure!(!cancelled(), "cancelled");
         let mut file = archive.by_index(i)?;
         let name = file.name();
         let size = file.size();

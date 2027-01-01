@@ -184,15 +184,18 @@ fn phase_lines(v: &View, language: &str) -> (bool, String, String) {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
     let status = status_text(v, language).replace("  ·  ", " · ");
     let wait = || tr("Vous pourrez jouer dès la fin.", "You can play as soon as it is done.");
+    let loaded = v.loading.as_ref().and_then(|l| l.amount(language));
     let calm = |(first, second)| (false, first, second);
     let warn = |(first, second)| (true, first, second);
     if let Some(coming) = v.coming_language() {
         let loading = tr("Téléchargement de la langue…", "Downloading language…");
-        return calm((format!("{} · {loading}", coming.name), wait()));
+        let loaded = loaded.map(|amount| format!(" {amount}")).unwrap_or_default();
+        return calm((format!("{} · {loading}{loaded}", coming.name), wait()));
     }
     match (&v.pack_update, v.phase) {
         (Some(PackUpdate::Downloading(pack)), _) => calm(sentences(
-            &tr("Mise à jour : %s. Vous pouvez jouer, elle attendra.", "Updating %s. You can play, it will wait.").replacen("%s", pack, 1),
+            &tr("Mise à jour : %s. Vous pouvez jouer, elle attendra.", "Updating %s. You can play, it will wait.")
+                .replacen("%s", &loaded.map_or_else(|| pack.clone(), |amount| format!("{pack}, {amount}")), 1),
         )),
         (Some(PackUpdate::Installing(_)), _) => calm((status, wait())),
         (Some(PackUpdate::Failed(_)), _) => warn((status, String::new())),

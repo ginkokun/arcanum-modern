@@ -17,7 +17,7 @@ Potrzebujesz **angielskiego wydania Arcanum 1.0.7.4** oraz **Arcanum Renaissance
 ## Jak włączyć język polski
 
 1. W programie startowym zainstaluj **Unofficial Arcanum Patch 2.0.2** z komponentami **Base** i **Race Mod** oraz **Hotfixes 1.2.0** autorstwa Dergasha. UAP może zmienić przebieg rozpoczętych zadań. Przed jego włączeniem Renaissance tworzy kopię zapasową zapisów gry.
-2. Otwórz **Game language** i wybierz **Polski** z oznaczeniem **Download**. Jeśli na liście brakuje polskiego, odśwież ją za pomocą **Manage languages… → Refresh**.
+2. Otwórz **Game language** i wybierz **Polski** z oznaczeniem **Download**. Jeśli na liście brakuje polskiego, odśwież ją przyciskiem **Refresh** na jej końcu.
 3. Kliknij **Graj**. [Polski pakiet językowy](https://github.com/ginkokun/arcanum-renaissance-polish-pack) tłumaczy interfejs, dialogi i teksty kampanii. Głosy i filmy pozostają w języku angielskim. Pakiet nie zawiera polskich napisów do filmów.
 
 Aby wrócić do języka angielskiego, otwórz **Język gry** i wybierz **English** z oznaczeniem **Oryginalne wydanie**. Polski pakiet pozostanie na dysku. Możesz go ponownie włączyć bez połączenia z internetem.

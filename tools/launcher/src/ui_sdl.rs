@@ -1,5 +1,5 @@
 use super::*;
-use crate::{packs::LanguageChoice, process_log::ProcessLog, text::pack_labels, window::{self, Lines}};
+use crate::{packs::{LanguageChoice, ZipCheck}, process_log::ProcessLog, text::pack_labels, window::{self, Lines}};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(target_os = "linux")]
@@ -119,8 +119,9 @@ impl Controls {
         } else if v.pack.open {
             (2, v.pack.action.clone(), v.pack.text.clone())
         } else if v.pack.picker_open {
-            let options = v.pack.picker_choices.iter().map(|e| {
-                let active = !e.id.is_empty() && e.id == v.pack.picker_selected;
+            // A window with the new list has no page to lead to.
+            let options = v.pack.picker_choices.iter().filter(|e| !(self.whole_list && e.manages())).map(|e| {
+                let active = !e.manages() && e.id == v.pack.picker_selected;
                 let title = e.title.replace(['\r', '\n', '\t'], " ");
                 let state = e.state.replace(['\r', '\n', '\t'], " ");
                 format!("{}\t{}{}\t{}", e.command(), if active { "* " } else { "" }, title, state)
@@ -193,11 +194,19 @@ impl Controls {
         let selected = p.picker_choices.iter().find(|e| !e.id.is_empty() && e.id == p.picker_selected);
         out.add("language", &[
             &self.tr("Langue du jeu", "Game language"),
-            if p.picker_name.is_empty() { "…" } else { &p.picker_name },
+            match (&p.picker_coming, &p.picker_name) {
+                (coming, _) if p.picker_pending && !coming.is_empty() => coming,
+                (_, name) if name.is_empty() => "…",
+                (_, name) => name,
+            },
             &selected.map(LanguageChoice::command).unwrap_or_default(),
             flag(self.can_choose_language()),
         ]);
         out.add("languages", &[self.tr("Gérer les langues…", "Manage languages…").trim_end_matches('…')]);
+
+        if p.picker_open {
+            self.show_list(&mut out);
+        }
 
         out.add("improvements", &[&self.tr("Améliorations", "Improvements")]);
         out.add("page", &[if self.shows_improvements() { "improvements" } else { "news" }]);
@@ -228,6 +237,42 @@ impl Controls {
         out.0
     }
 
+    /// The keys of the list, and what its rows offer besides choosing them.
+    fn show_list(&self, out: &mut Lines) {
+        let p = &self.view.pack;
+        let flag = |on: bool| if on { "1" } else { "0" };
+        let (mut warning, mut note) = p.note.clone();
+        if note.is_empty() {
+            // Update has taken the place of the words in such a row.
+            let unfit = p.picker_choices.iter().filter(|e| e.outdated());
+            note = unfit.map(|e| format!("{} {}: {}", e.title, e.version.as_deref().unwrap_or_default(), e.state)).collect::<Vec<_>>().join("\n");
+            warning = !note.is_empty();
+        }
+        out.add("list", &[
+            &self.tr("Actualiser", "Refresh"),
+            &self.tr("Depuis un ZIP…", "From a ZIP…"),
+            &self.tr("Annuler", "Cancel"),
+            &note,
+            flag(warning),
+            flag(p.working),
+        ]);
+        for row in &p.picker_choices {
+            let Some(version) = &row.version else { continue };
+            let update = row.update.as_ref().map(|next| self.tr("Mettre à jour : %s", "Update to %s").replacen("%s", next, 1));
+            let remove = format!("{}: {}", self.tr("Retirer", "Remove"), row.title);
+            out.add("pack", &[&row.command(), &row.id, version, &update.unwrap_or_default(), &remove]);
+        }
+        for file in &self.view.zips.files {
+            let state = match &file.check {
+                ZipCheck::New | ZipCheck::Waiting => self.tr("Vérification des langues…", "Checking languages…"),
+                ZipCheck::Fits => self.tr("Installer", "Install"),
+                ZipCheck::No(reason) => reason.clone(),
+            };
+            let answer = format!("pack:import:{}", hex::encode(&file.name));
+            out.add("zip", &[&answer, &file.name, &state, flag(file.check == ZipCheck::Fits)]);
+        }
+    }
+
     fn can_choose_language(&self) -> bool {
         let v = &self.view;
         // A language can come with the patch that the question is about.
@@ -250,9 +295,14 @@ impl Controls {
         } else {
             p.picker_title.clone()
         };
+        let mut status = p.picker_status.replace(['\r', '\n'], " ");
+        let loaded = v.loading.as_ref().and_then(|l| l.amount(&self.prefs.language));
+        if let (true, false, Some(amount)) = (p.picker_pending, status.is_empty(), loaded) {
+            status.push_str(&format!(" {amount}"));
+        }
         format!("{} {}\n{}\n{}\n{}", u8::from(self.can_choose_language()), u8::from(p.picker_pending),
             title.replace(['\r', '\n'], " "),
-            p.picker_status.replace(['\r', '\n'], " "),
+            status,
             self.tr("Annuler", "Cancel"))
     }
 
@@ -263,8 +313,9 @@ impl Controls {
             }
             return;
         }
-        if action == "window:1" {
+        if let Some(level) = action.strip_prefix("window:") {
             self.together = true;
+            self.whole_list = level != "1";
             return;
         }
         if let Some((width, height)) = action.strip_prefix("display:").and_then(|s| s.split_once(':')) {
@@ -275,19 +326,11 @@ impl Controls {
             return self.action(action);
         };
         #[cfg(windows)]
-        crate::platform::open_url(url);
+        let _ = crate::platform::open_url(url);
         #[cfg(unix)]
         let url = url.to_owned();
         #[cfg(unix)]
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        #[cfg(unix)]
-        thread::spawn(move || {
-            let _ = Command::new(opener).arg(url).status();
-        });
+        thread::spawn(move || crate::platform::open_url(&url));
     }
 
     fn link_url(&self, action: &str) -> Option<&str> {
@@ -709,6 +752,61 @@ mod tests {
             assert_eq!(window.contains("\nanswer\tpatch\tuap\n"), asks);
             assert!(!window.contains("\nanswer\thd"));
         }
+        // The list: its keys, what its rows offer, and the ZIP files. The page of an older window
+        // has no row of its own.
+        app.set(|v| {
+            let mut german = LanguageChoice::default();
+            (german.id, german.title, german.state) = ("de".into(), "Deutsch".into(), "Installed".into());
+            (german.version, german.update) = (Some("1.0.1".into()), Some("1.0.2".into()));
+            v.pack.picker_choices = vec![german, LanguageChoice::default()];
+            v.pack.picker_open = true;
+            v.pack.note = (true, "Failed: no\tnetwork".into());
+            v.zips.files = crate::packs::test_zips();
+        });
+        ui.renderer_action("window:1");
+        assert!(ui.tick() == Next::Wait);
+        assert!(ui.renderer_state().contains("\nlanguage\t"));
+        ui.renderer_action("window:2");
+        assert!(ui.tick() == Next::Wait);
+        assert!(!ui.renderer_state().contains("\nlanguage\t"));
+        let window = ui.window_state("");
+        for line in [
+            "list\tRefresh\tFrom a ZIP…\tCancel\tFailed: no\\tnetwork\t1\t0",
+            "pack\tpick:local:de\tde\t1.0.1\tUpdate to 1.0.2\tRemove: Deutsch",
+            "zip\tpack:import:612e7a6970\ta.zip\tInstall\t1",
+            "zip\tpack:import:622e7a6970\tb.zip\tNot a language pack\t0",
+        ] {
+            assert!(window.lines().any(|l| l == line), "{line}\n{window}");
+        }
+        assert!(ui.renderer_state().ends_with("\npick:local:de\tDeutsch\tInstalled"));
+        // Update has the place of the reason, so the line above the keys tells it.
+        app.set(|v| {
+            v.pack.note = Default::default();
+            let german = &mut v.pack.picker_choices[0];
+            (german.state, german.unavailable) = ("Too old for this version".into(), Some("requires 2.0".into()));
+        });
+        assert!(ui.tick() == Next::Wait);
+        assert!(ui.window_state("").contains("\tCancel\tDeutsch 1.0.1: Too old for this version\t1\t0\n"));
+        // While a pack comes, its name stands in the field and the amount beside the words.
+        app.set(|v| {
+            (v.pack.picker_open, v.pack.picker_pending, v.pack.working) = (false, true, true);
+            v.pack.picker_coming = "Deutsch".into();
+            v.pack.picker_status = "Downloading language…".into();
+            let loading = crate::packs::Loading::default();
+            loading.begin(2_800_000);
+            loading.add(1_400_000);
+            v.loading = Some(loading);
+        });
+        assert!(ui.tick() == Next::Wait);
+        let window = ui.window_state("");
+        assert!(!window.contains("\nlist\t") && window.contains("\nlanguage\tGame language\tDeutsch\t"), "{window}");
+        assert!(ui.renderer_language().contains("\nDownloading language… 1.4 MB of 2.8 MB\n"));
+        assert_eq!(ui.view.progress(), 50);
+        (ui.together, ui.whole_list) = (false, false);
+        app.set(|v| {
+            (v.pack, v.loading) = (Default::default(), None);
+            v.zips.files.clear();
+        });
         // Its own language waits, the game does not.
         app.set(|v| v.pack_update = Some(PackUpdate::Downloading("Français 1.1.0".into())));
         assert!(ui.tick() == Next::Wait);

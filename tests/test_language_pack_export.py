@@ -42,7 +42,7 @@ for path in sorted((root/'tools/launcher/src').rglob('*.rs')):
             launcher.add(en)
 assert {'Unavailable', 'Changes unavailable', 'List changed. Please select again.',
         'Already installed', 'Selected', 'Original edition', 'Download',
-        'The installed pack is invalid or incompatible. See Manage languages.'} <= launcher
+        'The installed pack is invalid or incompatible.', 'Update to %s', 'Not the published pack'} <= launcher
 # SDL-only static captions are looked up as a group rather than via tr().
 sdl = (root/'tools/launcher/src/ui_sdl.rs').read_text(encoding='utf-8')
 chrome = re.search(r'const CHROME_LABELS: \[&str; 8\] = \[(.*?)\];', sdl, re.S)

@@ -61,6 +61,15 @@ fn picker_fallback(language: &str, en: &str) -> Option<&'static str> {
         "Download" => ["Скачать", "Завантажити"],
         "Installed" => ["Установлен", "Встановлено"],
         "Unavailable" => ["Недоступен", "Недоступно"],
+        "Refresh" => ["Обновить список", "Оновити список"],
+        "Remove" => ["Удалить", "Видалити"],
+        "Cancel" => ["Отмена", "Скасувати"],
+        "Install" => ["Установить", "Встановити"],
+        "Checking languages…" => ["Проверяем языки…", "Перевіряємо мови…"],
+        "Invalid pack" => ["Пакет повреждён", "Пакет пошкоджено"],
+        "Failed" => ["Не получилось", "Не вдалося"],
+        "Done" => ["Готово", "Готово"],
+        "Imported. Select the language to activate it." => ["Добавлен. Выберите его в списке.", "Додано. Виберіть його у списку."],
         _ => return window_fallback(language, en),
     };
     match language {
@@ -190,6 +199,42 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "%s: нужно установить %s. Установятся вместе: %s", "%s: треба встановити %s. Встановляться разом: %s", "%s richiede %s. Si installano insieme: %s",
             "%s benötigt %s. Beides wird zusammen installiert: %s", "%s wymaga %s. Zainstalują się razem: %s", "%sには%sが必要です。まとめて導入します：%s",
         ],
+        "Update to %s" => [
+            "Обновить до %s", "Оновити до %s", "Aggiorna a %s",
+            "Auf %s aktualisieren", "Zaktualizuj do %s", "%sに更新",
+        ],
+        "From a ZIP…" => [
+            "Из ZIP…", "Із ZIP…", "Da uno ZIP…",
+            "Aus einer ZIP…", "Z pliku ZIP…", "ZIPから…",
+        ],
+        "Put the file in the opened folder: it appears here." => [
+            "Положите ZIP в открытую папку.", "Покладіть ZIP у відкриту папку.", "Metti il file nella cartella aperta: apparirà qui.",
+            "Lege die Datei in den geöffneten Ordner.", "Umieść plik w otwartym folderze.", "開いたフォルダーにファイルを置いてください。",
+        ],
+        "Not a language pack" => [
+            "Это не языковой пакет", "Це не мовний пакет", "Non è un pacchetto lingua",
+            "Kein Sprachpaket", "To nie pakiet językowy", "言語パックではありません",
+        ],
+        "Needs Renaissance %s" => [
+            "Нужен Renaissance %s", "Потрібен Renaissance %s", "Richiede Renaissance %s",
+            "Benötigt Renaissance %s", "Wymaga Renaissance %s", "Renaissance %sが必要",
+        ],
+        "Too old for this version" => [
+            "Устарел для этой версии", "Застарів для цієї версії", "Troppo vecchio",
+            "Zu alt für diese Version", "Za stary dla tej wersji", "このバージョンには古すぎます",
+        ],
+        "Not the published pack" => [
+            "Отличается от изданного", "Відрізняється від виданого", "Diverso dal pubblicato",
+            "Weicht vom Original ab", "Inny niż opublikowany", "公開版と異なります",
+        ],
+        "Older than installed" => [
+            "Старее установленного", "Старіший за встановлений", "Più vecchio di quello attuale",
+            "Älter als installiert", "Starszy od zainstalowanego", "導入済みより古い版です",
+        ],
+        "The installed pack is invalid or incompatible." => [
+            "Установленный пакет повреждён или не подходит.", "Встановлений пакет пошкоджено або він не підходить.", "Il pacchetto installato non è valido o non è compatibile.",
+            "Das installierte Paket ist ungültig oder nicht kompatibel.", "Zainstalowany pakiet jest nieprawidłowy lub niezgodny.", "導入済みのパックが無効か、対応していません。",
+        ],
         "%s could not be installed." => [
             "Не удалось установить: %s.", "Не вдалося встановити: %s.", "Impossibile installare: %s.",
             "%s konnte nicht installiert werden.", "Nie udało się zainstalować: %s.", "%sを導入できませんでした。",
@@ -269,9 +314,6 @@ fn spanish(en: &str) -> &str {
         "Original edition" => "Edición original",
         "Spanish (existing installation)" => "Español (instalación existente)",
         "Already installed" => "Ya está instalado",
-        "The installed pack is invalid or incompatible. See Manage languages." => {
-            "El paquete instalado no es válido o es incompatible. Consulta Gestionar idiomas."
-        }
         "Manage languages…" => "Gestionar idiomas…",
         "Downloading language…" => "Descargando el idioma…",
         "Cancelling language change…" => "Cancelando el cambio de idioma…",
@@ -472,6 +514,17 @@ fn spanish(en: &str) -> &str {
         }
         "What happened is written in ArcanumModern/launcher.log, modern-ui/uap-probe.log and preparation.log in modern-ui/uap-en, uap-fr or uap-hotfix." => {
             "Consulta ArcanumModern/launcher.log, modern-ui/uap-probe.log y preparation.log en modern-ui/uap-en, uap-fr o uap-hotfix."
+        }
+        "Update to %s" => "Actualizar a %s",
+        "From a ZIP…" => "Desde un ZIP…",
+        "Put the file in the opened folder: it appears here." => "Pon el archivo en la carpeta abierta: aparecerá aquí.",
+        "Not a language pack" => "No es un paquete de idioma",
+        "Needs Renaissance %s" => "Requiere Renaissance %s",
+        "Too old for this version" => "Demasiado antiguo",
+        "Not the published pack" => "Distinto del publicado",
+        "Older than installed" => "Más antiguo que el actual",
+        "The installed pack is invalid or incompatible." => {
+            "El paquete instalado no es válido o es incompatible."
         }
         "Patch only" => "Solo el parche",
         "Needs UAP 2.0.2" => "Requiere UAP 2.0.2",
