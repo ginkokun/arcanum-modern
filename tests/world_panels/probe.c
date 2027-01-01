@@ -186,7 +186,11 @@ void location_xy(int64_t location, int64_t* x, int64_t* y)
     *y = screen_h / 2;
 }
 
-bool critter_can_command_familiar(int64_t critter) { return critter != 0; }
+static bool commands_familiar = true;
+bool critter_can_command_familiar(int64_t critter) { return critter && commands_familiar; }
+const char* modern_follower_text(int command) { return words(40 + command, 12); }
+bool modern_follower_command_available(int64_t critter, int command) { return critter && command != 3; }
+void modern_follower_log_menu(int64_t critter) { assert(critter); }
 bool critter_is_bound_familiar(int64_t critter)
 {
     (void)critter;
@@ -668,7 +672,7 @@ static void names_check(void)
     stdout = lines;
 }
 
-/* The list of spells and the orders of a companion have the buttons of their own windows. */
+/* The list of spells has the buttons of its own window, and so have the orders of a companion without the slip. */
 static void buttons_check(void)
 {
     static const int actions[] = { 840, 1110, 1111, 1940, 1948 };
@@ -680,6 +684,80 @@ static void buttons_check(void)
         tactical_button((SDL_FRect) { 400, 400, 205, 34 }, actions[i], i == 1 ? "<" : "OK", false, true);
         assert(!laid_count && button_count == 1);
     }
+    button_count = 0;
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* The orders of a companion: as many as before, each at least as large, one right below the other
+ * so that no place between them is without an answer, and the whole menu on the screen. */
+static void orders_check(void)
+{
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    while (has(FIGHT) || !opened[scene].friends) scene++;
+    party_count = opened[scene].friends;
+    for (int i = 0; i < party_count; i++) party_members[i] = FRIENDS + i;
+    for (int i = 0; i < 2 * 10; i++) {
+        bool familiar = i % 2;
+        commands_familiar = familiar;
+        party_open_commands(FRIENDS, canvas_h * (i / 2) / 9);
+        SDL_FRect menu = party_menu_rect();
+        int row = 0, count = familiar ? 9 : 8;
+        button_count = 0;
+        draw_party();
+        assert(!slip_sheet || !memcmp(&last_slip, &menu, sizeof(menu)));
+        assert(menu.y >= 88 && menu.y + menu.h <= canvas_h - 129.9f);
+        for (int k = 0; k < button_count; k++) {
+            SDL_FRect r = buttons[k].rect;
+            if (buttons[k].action < 1940 || buttons[k].action > 1948) continue;
+            assert(buttons[k].action == 1940 + row && r.w > 248.9f && r.h > 30.9f);
+            assert(r.x > menu.x + 5 && r.x + r.w < menu.x + menu.w - 5 && r.y > menu.y + 5 && r.y + r.h < menu.y + menu.h - 5);
+            if (slip_sheet && row) assert(fabsf(r.y - buttons[k - 1].rect.y - buttons[k - 1].rect.h) < 0.01f);
+            row++;
+        }
+        assert(row == count);
+    }
+    commands_familiar = true;
+    party_menu_obj = 0;
+    button_count = scene = 0;
+    fclose(stdout);
+    stdout = lines;
+}
+
+/* The question over the world is on the screen with both answers, the harmless one first, and
+ * nothing below it can be pressed. */
+static void question_check(void)
+{
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    static char title[40];
+    SDL_strlcpy(title, words(3, 22), sizeof(title));
+    question.title = title;
+    question.keep = tr("Garder", "Keep");
+    question.act = tr("Renvoyer", "Dismiss");
+    asking_world = true;
+    for (int i = 0; i < 2 * 4; i++) {
+        char text[200];
+        SDL_strlcpy(text, words(5, 30 + i / 2 * 50), sizeof(text));
+        question.text = text;
+        question.focus = i % 4 ? 451 : 450;
+        gamepad.active = gamepad.enabled = i % 2;
+        gamepad.device = i % 2 ? (SDL_Gamepad*)&gamepad : NULL;
+        panels_draw();
+        drawing_play_panel = true;
+        draw_world_question();
+        drawing_play_panel = false;
+        assert(button_count == 2 && buttons[0].action == 451 && buttons[1].action == 450 && !drawing_game_window);
+        SDL_FRect keep = buttons[0].rect, act = buttons[1].rect;
+        assert(keep.w == act.w && keep.w > 200 && keep.h == 50 && act.y == keep.y && act.x > keep.x + keep.w + 12);
+        assert(keep.x > 36.9f && act.x + act.w < canvas_w - 36.9f && keep.y > 60 && keep.y + keep.h < canvas_h - 36);
+        assert(pad_modal() && pad_screen() == 313);
+    }
+    asking_world = false;
+    memset(&gamepad, 0, sizeof(gamepad));
     button_count = 0;
     fclose(stdout);
     stdout = lines;
@@ -770,6 +848,8 @@ int main(int argc, char** argv)
         portraits_check();
         names_check();
         buttons_check();
+        orders_check();
+        question_check();
         motion_check();
         clock_check();
         sand_check();

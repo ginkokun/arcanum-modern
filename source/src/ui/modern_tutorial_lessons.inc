@@ -465,12 +465,14 @@ static void tutorial_draw_lesson(void)
     SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:top,width,height};
     tutorial_pad_visible=tutorial_gamepad;
     if(panel==2)tutorial_note=note;
-    if(tutorial_gamepad)hud_panel(note);
+    if(slip_sheet || tutorial_gamepad)hud_slip(note);
     else {fill(note,(SDL_Color){28,21,15,245});outline(note,GOLD);}
-    menu_paragraph(hint,(SDL_FRect){note.x+12,note.y+(height-rows*text_line_height())/2,text_width,rows*text_line_height()},0,GOLD);
+    menu_paragraph(hint,(SDL_FRect){note.x+12,note.y+(height-rows*text_line_height())/2,text_width,rows*text_line_height()},0,slip_sheet?GAME_TEXT:GOLD);
     if(optional){
         tutorial_next_rect=(SDL_FRect){note.x+note.w-skip_width-11,note.y+(height-42)/2,skip_width,42};
-        menu_plaque(tutorial_next_rect,true,false);
-        button_label(1,skip_label,tutorial_next_rect,true,GOLD);
+        bool key=slip_sheet && game_sheet,hover=key && !pad_focus_shown() && inside(tutorial_next_rect,mouse_x,mouse_y);
+        if(key)game_button_surface(tutorial_next_rect,false,true,hover,false);
+        else menu_plaque(tutorial_next_rect,true,false);
+        button_label(1,skip_label,tutorial_next_rect,true,key?game_control_color(false,hover,true):GOLD);
     }
 }

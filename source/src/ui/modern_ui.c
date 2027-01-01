@@ -199,6 +199,7 @@ static int menu_previous_type = -1;
 static int menu_hovered_action = -1;
 static bool confirming_menu;
 static int confirmation_choice;
+static bool asking_world; /* a question stands over the world, which waits for its answer */
 static char confirmation_text[512];
 static int pressed_action = -1, pressed_button, pending_action = -1;
 static bool pointer_outside;
@@ -1896,7 +1897,7 @@ static void draw_hud_message(void)
     content.h=rows*text_line_height();
     content.y=bottom_bar_rect(0,0,0,0).y-28-content.h;
     SDL_FRect box={content.x-16,content.y-12,width,content.h+24};
-    hud_panel(box);
+    hud_slip(box);
     menu_paragraph(message_text,content,0,GOLD);
 }
 
@@ -2701,12 +2702,12 @@ static void sheet_item(int64_t obj,int category,int index,const char** name,cons
 #include "modern_sheet.inc"
 
 static void draw_choice(const char* question,const char* left,const char* right);
+static bool world_question(const char* title,const char* text,const char* keep,const char* act);
 
-bool modern_ui_confirm(const char* message)
+/* The game stands still until one of two answers is given: 450 agrees, 451 does not. */
+static bool confirmation_wait(void)
 {
-    modern_graphics_cancel();
-    from_game(message,confirmation_text,sizeof(confirmation_text));
-    confirmation_choice=-1;confirming_menu=true;
+    confirmation_choice=-1;
     pending_action=-1;button_count=0;pressed_action=-1;click_captured=false;
     while (confirmation_choice<0) {
         tig_ping();
@@ -2723,8 +2724,18 @@ bool modern_ui_confirm(const char* message)
         tig_window_display();
         SDL_Delay(1);
     }
-    confirming_menu=false;button_count=0;
+    pending_action=-1;button_count=0;
     return confirmation_choice==1;
+}
+
+bool modern_ui_confirm(const char* message)
+{
+    modern_graphics_cancel();
+    from_game(message,confirmation_text,sizeof(confirmation_text));
+    confirming_menu=true;
+    bool agreed=confirmation_wait();
+    confirming_menu=false;
+    return agreed;
 }
 
 #include "modern_startup.inc"
@@ -3683,6 +3694,7 @@ void modern_ui_menu_tick(void)
 #include "modern_item_menu.inc"
 #include "modern_gamepad_ui.inc"
 #include "modern_confirmation.inc"
+#include "modern_question.inc"
 #include "modern_save_directory_ui.inc"
 
 /* Stable-size maintenance controls for the character currently controlled. */
@@ -4005,8 +4017,8 @@ static void render_overlay(SDL_Renderer* target)
     }
     else {
         float pointer_x=mouse_x,pointer_y=mouse_y;
-        /* Nothing behind an open window answers to the pointer. */
-        if(game_window_over_world())mouse_x=mouse_y=-1000;
+        /* Nothing behind an open window or a question answers to the pointer. */
+        if(game_window_over_world() || asking_world)mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
         draw_world_bubbles();
         world_hover_rect=(SDL_FRect){0};
@@ -4022,7 +4034,8 @@ static void render_overlay(SDL_Renderer* target)
         draw_play_panels();
         draw_binding_bar();
         mouse_x=pointer_x;mouse_y=pointer_y;
-        tutorial_draw_lesson();
+        if(asking_world)draw_world_question();
+        else tutorial_draw_lesson();
         drawing_play_panel=false;
     }
     if(!menu && item_menu_valid()){button_overflow_hint[0]=0;draw_item_menu();}
@@ -4050,7 +4063,7 @@ static void render_cursor(SDL_Renderer* target)
     SDL_RendererLogicalPresentation old_mode;
     SDL_GetRenderLogicalPresentation(renderer, &old_w, &old_h, &old_mode);
     SDL_SetRenderLogicalPresentation(renderer, (int)canvas_w, (int)canvas_h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    if (native_menu() || journal || native_panel() || (hud && hud_region(x, y)))
+    if (native_menu() || asking_world || journal || native_panel() || (hud && hud_region(x, y)))
         draw_art(0, (SDL_FRect){x, y, 28, 35}, true);
     else tig_mouse_display_native(renderer, x, y, 1.0f);
     SDL_SetRenderLogicalPresentation(renderer, old_w, old_h, old_mode);
@@ -4298,6 +4311,7 @@ static bool handle_binding_event(SDL_Event* event)
 
 static bool handle_ui_event(SDL_Event* event)
 {
+    if(asking_world)return question_event(event);
     if(save_directory_open && save_directory_event(event))return true;
     if(album.pages) return credit_event(event);
     if(portrait_editor.active){

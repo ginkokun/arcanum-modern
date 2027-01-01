@@ -201,7 +201,7 @@ static bool draw_bottom_hover(SDL_FRect content)
     float bar_height=detail->bar_count?line_height:0,extra_height=detail->extra_count && !compact?24:0;
     SDL_FRect overflow=bottom_hover_overflow(content,detail);
     if(overflow.h>0) {
-        hud_panel(overflow);
+        hud_slip(overflow);
         content=(SDL_FRect){overflow.x+12,overflow.y+10,overflow.w-24,overflow.h-20};
     }
     bool picture=detail->portrait>=0 || detail->icon>=0;

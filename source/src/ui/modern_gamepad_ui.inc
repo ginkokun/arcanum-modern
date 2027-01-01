@@ -29,7 +29,7 @@ static bool pad_aiming(void)
 
 static bool pad_modal(void)
 {
-    return native_menu() || journal || native_panel() || album.pages || portrait_editor.active;
+    return native_menu() || asking_world || journal || native_panel() || album.pages || portrait_editor.active;
 }
 
 /* The engine keeps the controller pointer's last world position, which may be at a
@@ -58,6 +58,7 @@ static int pad_screen(void)
     if(portrait_editor.active)screen=302;
     if(intgame_mode_get()==INTGAME_MODE_QUANTITY)screen=303;
     if(save_directory_open)screen=304+save_directory_phase;
+    if(asking_world)screen=313;
     return screen;
 }
 
@@ -436,6 +437,7 @@ static void pad_activate_focus(bool secondary)
 
 static void pad_cancel(void)
 {
+    if(asking_world){pending_action=451;return;}
     if(save_directory_open){save_directory_cancel();return;}
     modern_pad_log("cancel",pad_screen(),intgame_mode_get());
     if(item_menu_valid()){item_menu_close();return;}
@@ -1467,6 +1469,7 @@ static void pad_draw(void)
         } else if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
             pad_draw_focus(focus);
     }
+    if(asking_world)return; /* its buttons are explained on its own wood */
     int64_t actor=modal?0:combat_input_actor();
     bool combat=!modal && (combat_turn_based_is_active() || combat_critter_is_combat_mode_active(player_get_local_pc_obj()));
     SDL_FRect selection={0};

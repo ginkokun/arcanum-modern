@@ -13,7 +13,7 @@ static struct {
 static bool view_slide_ready(void)
 {
     return hud && !follow_camera && world_zoom_allowed() && !native_panel() && !native_menu()
-        && !menu_suspended && !slide_ui_is_active() && !modern_combat_input_blocked();
+        && !menu_suspended && !asking_world && !slide_ui_is_active() && !modern_combat_input_blocked();
 }
 
 static void view_slide_stop(void)
