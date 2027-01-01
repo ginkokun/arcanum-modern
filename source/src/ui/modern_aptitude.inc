@@ -53,6 +53,14 @@ static float aptitude_power(int step)
     return beyond < 0 ? 0 : 0.5f + 0.5f * beyond / (100 - APTITUDE_STEPS[step]);
 }
 
+/* The highest step there is at this aptitude. */
+static int aptitude_reached(void)
+{
+    int step = SDL_arraysize(APTITUDE_STEPS) - 1;
+    while (step > 0 && abs(aptitude) < APTITUDE_STEPS[step]) step--;
+    return step;
+}
+
 static SDL_Texture* aptitude_picture(const char* path, int height)
 {
     float w = 0, h = 0;
@@ -388,12 +396,13 @@ static void aptitude_magick(const float* left, float now)
 static void aptitude_lights(int kind, const float* left, float now, int covered)
 {
     const AptitudeSide* side = aptitude_side();
+    int reached = aptitude_reached();
     float pixel = aptitude_board.w / world_pieces[kind == LOOK_TOP || kind == LOOK_TOP_FACE ? PANEL_TOP : PANEL_BOTTOM].w;
     SDL_SetTextureBlendMode(aptitude_live, SDL_BLENDMODE_ADD);
     for (int i = 0; i < side->light_count; i++) {
         const AptitudeLight* l = &side->lights[i];
         float power = l->kind == kind ? aptitude_power(l->step) : 0;
-        if (power <= 0 || (kind == LOOK_FACE && l->face == covered)) continue;
+        if (power <= 0 || reached < l->from || reached > l->to || (kind == LOOK_FACE && l->face == covered)) continue;
         if (aptitude < 0) power *= 0.95f + 0.035f * sinf(now * 9.1f + l->step) * sinf(now * 2.3f) + 0.02f * sinf(now * 23);
         else power *= 0.66f + 0.34f * aptitude_breath(now, 0);
         if (aptitude > 0 && l->step == 3) power *= aptitude_ember(left[l->left > world_pieces[PANEL_BOTTOM].w / 2], now);

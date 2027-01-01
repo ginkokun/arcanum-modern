@@ -90,10 +90,12 @@ static Uint32 icon_color(int sign, int x, int y)
 }
 
 static bool icons_missing;
+static int icons_asked;
 static Uint32* probe_icon_pixels(int id, void* size)
 {
     for (int i = 0; i < SIGN_COUNT; i++) {
         if (id != SIGN_ART + spell_college_large_icon(APTITUDE_SIGNS[i].college)) continue;
+        icons_asked++;
         if (icons_missing) return NULL;
         Uint32* pixels = malloc(SIGN_SIDE * SIGN_SIDE * sizeof(Uint32));
         for (int k = 0; k < SIGN_SIDE * SIGN_SIDE; k++) pixels[k] = icon_color(i, k % SIGN_SIDE, k / SIGN_SIDE);
@@ -129,6 +131,10 @@ static void points_check(void)
                 last = power;
             }
             assert(last > 0.999f);
+            aptitude = side * APTITUDE_STEPS[step];
+            assert(aptitude_reached() == step);
+            aptitude -= side;
+            assert(aptitude_reached() == step - 1);
         }
     }
     aptitude = 0;
@@ -185,6 +191,14 @@ static void sheets_check(void)
         for (int k = 0; k < side->light_count; k++) {
             const AptitudeLight* l = &side->lights[k];
             assert(l->x > 0 && l->y > 0 && l->x + l->w < WORLD_PIECES_WIDTH && l->y + l->h < side->live_height);
+            assert(l->step <= l->from && l->from <= l->to && l->to < SDL_arraysize(APTITUDE_STEPS));
+            /* No lamp lights what is not there yet. The pipes of technology are traced and bring their own light. */
+            int panel = l->kind == LOOK_LIGHT ? PANEL_BOTTOM : l->kind == LOOK_TOP ? PANEL_TOP : -1;
+            for (int j = 0; j < side->fitting_count; j++) {
+                const AptitudeFitting* f = &side->fittings[j];
+                if (f->panel != panel || f->step <= l->from || f->step > l->to || (!i && f->step == 4)) continue;
+                assert(f->left >= l->left + l->w || f->left + f->w <= l->left || f->top >= l->top + l->h || f->top + f->h <= l->top);
+            }
         }
     }
     const AptitudeWay* last = &magick_ways[SDL_arraysize(magick_ways) - 1];
@@ -217,11 +231,15 @@ static void changes_check(void)
         for (int frame = 0; frame < 3; frame++) aptitude_update();
         assert(probe_loads == former);
     }
+    /* Without the icons of the game there are no signs, and all else is there. */
+    SDL_DestroyTexture(aptitude_signs);
+    aptitude_signs = NULL;
     icons_missing = true;
+    icons_asked = 0;
     hero(100);
     aptitude_update();
     icons_missing = false;
-    assert(aptitude_laid && aptitude_live);
+    assert(icons_asked == SIGN_COUNT && aptitude_laid && aptitude_live);
     /* If the clean sheet cannot be read again, the panels stay as they are until it can. */
     char* without = strdup(getenv("PROBE_WITHOUT"));
     setenv("PROBE_WITHOUT", "modern-ui/world-panels.png", 1);

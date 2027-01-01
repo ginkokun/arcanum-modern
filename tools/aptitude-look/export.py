@@ -8,7 +8,7 @@ wood and metal of each side and adds the fittings of every step. After a change 
 script has to run again, so that the finish lies on it point for point. The wheels, the ball, the
 stone and the pipes lie finished in traced/. Nothing is cut out of the original game.
 The places of the pictures go to source/src/ui/modern_aptitude_pieces.inc. A headless Chrome,
-Chromium or Edge does the work, four pages at once. A run takes about a minute.
+Chromium or Edge does the work, four pages at once. A run takes one to two minutes.
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +26,7 @@ spec.loader.exec_module(panels)
 windows, scene = panels.windows, panels.scene
 FITTED = ("bottom",), ("top",)
 # These only change their wood and metal
-TONED = (("plate", "plate_on", "purse", "purse_tall", "frame_keys", "key", "key_on", "tiny", "tiny_on", "eye", "points", "rail", "post", "spell_window"),
+TONED = (("plate", "plate_on", "purse", "purse_tall", "face_cover", "frame_keys", "key", "key_on", "tiny", "tiny_on", "eye", "points", "rail", "post", "spell_window"),
          ("order", "seat", "seat_on", "seat_wide", "seat_wide_on") + tuple("slat_%s%d" % (on, i) for on in ("", "on_") for i in range(5)),
          ("log",))
 # look.js gives the materials other values and reads what the light has made, so these lines of bench.js become open
@@ -88,7 +88,7 @@ typedef struct AptitudeFitting {
 } AptitudeFitting;
 enum { LOOK_LIGHT, LOOK_FACE, LOOK_TOP, LOOK_TOP_FACE, LOOK_OVER, LOOK_TRAIN, LOOK_NEEDLE, LOOK_NEEDLE_SHADE, LOOK_CAP, LOOK_BALL, LOOK_BEAD, LOOK_STONE, LOOK_DOT, LOOK_BOARD, LOOK_BOARD_END };
 typedef struct AptitudeLight {
-    short kind, step, face, x, y, w, h, left, top; /* face is the round button it falls on */
+    short kind, step, from, to, face, x, y, w, h, left, top; /* seen while the step reached is one of from to to; face is the round button it falls on */
 } AptitudeLight;
 typedef struct AptitudeWay {
     short first, count;

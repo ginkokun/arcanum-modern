@@ -38,8 +38,8 @@ const paper = (col, o = {}) => (M, ux, uy) => {
 };
 
 /* ---- what belongs to a step ---- */
-let STEP = 0;
-const at = (step, draw) => { STEP = step; draw(); STEP = 0; };
+let STEP = 0, REACHED = 5;
+const at = (step, draw) => { if (step > REACHED) return; STEP = step; draw(); STEP = 0; };
 { const part = Kit.prototype.part; Kit.prototype.part = function (o) { if (STEP) o.step = STEP; return part.call(this, o); }; }
 
 const sheetOf = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); return [c, g, g.createImageData(w, h)]; };
@@ -138,7 +138,7 @@ function technology(T) {
       for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + .39; T.rivet(x + Math.cos(a) * r * .905, y + Math.sin(a) * r * .905, 1.5, iron({ age: .3 })); }
     }
   });
-  /* the pipes of the fourth step are traced, see trace.py */
+  /* the pipes of the fourth step are traced, see PIPES */
   at(5, () => {
     for (let i = 0; i < 9; i++) { const x = ((SLOTS[i] + WIDTHS[i]) / 2 + SLOTS[i + 1] / 2) / 2; for (const y of [8.4, 29, 50]) T.rivet(x, y, 1.75, cop({ age: .25, x: x * 2 })); }
     for (let i = 0; i <= 14; i++) for (const y of [78, 211]) T.rivet(284 + i * 33.7, y, 2, cop({ age: .25, x: i * 9 }));
@@ -301,6 +301,8 @@ const dot = () => painted(64, 64, g => { const s = g.createRadialGradient(32, 32
 const cutout = (from, [x, y, w, h], clip) => painted(w, h, g => { if (clip) { g.beginPath(); g.arc(clip[0] - x, clip[1] - y, clip[2], 0, 7); g.clip(); } g.drawImage(from, -x, -y); });
 /* the engine has the faces of the round buttons as pieces of their own, so the light on them is one too */
 const FACES = ['face_fight', 'face_skills', 'face_spells', 'face_schematics'];
+/* The traced pipes, each with its own light and shade. The lower left valve sits at the bend, like the right one: further left it
+ * would reach the frame that a fight brings for its two keys. */
 const PIPES = [['low_0', 180, 445], ['low_1', 1994, 445], ['up_0', 512, 90], ['up_1', 1996, 90], ['ledge_0', 130, 0], ['ledge_1', 2054, 0]];
 /* what one page makes: panels in the wood and metal of the side, and all that is added to them if they are fitted */
 async function makeLook(names, fitted, pictures) {
@@ -310,24 +312,44 @@ async function makeLook(names, fitted, pictures) {
     const put = (list, c, more, light) => { for (const b of boxes(c, light)) list.push({ panel: id, picture: cutout(c, b), left: b[0] - edge, top: b[1] - edge, ...more }); };
     still.push({ panel: id, step: 0, picture, left: -edge, top: -edge }); if (!fitted) continue;
     const top = name === 'top', scale = top ? FINE / U : PX;
-    const lamps = (top ? TECHNOLOGY ? topTechnology : topMagick : TECHNOLOGY ? technology : magick)(T); T.render(scale);
-    for (const step of new Set(T.parts.map(q => q && q.step).filter(Boolean))) put(still, T.fittings(step), { step });
+    /* the faces lie in their collars while the light is drawn */
+    const rounds = top ? [['face_blank', ...tp(39, 45)]] : FACES.map((n, i) => [n, BUTTONS[i][0] + T.dx, BUTTONS[i][1] + T.dy]), r = (top ? 30 * TOP * U * ROUND.face : 34.4 * WIDE.face) * scale;
+    /* Each step is drawn with what is there by then and no more, or a lamp would light a root that has not grown yet.
+     * Where a further step leaves the light as it was and adds nothing in its place, its picture lasts longer. */
+    const plain = [T.z, T.id, T.parts, OX, OY], layers = {};
+    for (const reached of top ? [2, 4] : TECHNOLOGY ? [1, 2, 3, 5] : [1, 3, 4]) {
+      T.z = plain[0].slice(); T.id = plain[1].slice(); T.parts = [...plain[2]]; OX = plain[3]; OY = plain[4]; REACHED = reached;
+      const lamps = (top ? TECHNOLOGY ? topTechnology : topMagick : TECHNOLOGY ? technology : magick)(T); T.render(scale);
+      const added = T.fittings(reached), places = boxes(added); put(still, added, { step: reached }); if (!top && !TECHNOLOGY && reached === 3) put(live, T.fittings(3, true), { step: 3, kind: 'LOOK_OVER' });
+      for (const [n, x, y] of rounds) { const d = PANELS[n][0]; OX = d / 2 - x / U; OY = d / 2 - y / U; PANELS[n][3]({ __proto__: T, part: o => Kit.prototype.part.call(T, o) }, art); }
+      T.render(scale);
+      for (const key in lamps) {
+        const glow = top ? 'lines' : true, step = +key; if (step > reached) continue;
+        const c = T.light(step, lamps[key]), lasts = (name, picture, show) => {
+          const list = layers[name] ??= [], last = list.at(-1); if (last) last.to = reached - 1;
+          if (last && alike(last.picture, picture) && (name !== step || !boxes(picture, glow).some(b => places.some(f => meet(b, f))))) last.to = 5; else list.push({ from: reached, to: 5, picture, show });
+        };
+        lasts(step, c, (c, more) => put(live, c, { step, kind: top ? 'LOOK_TOP' : 'LOOK_LIGHT', ...more }, glow));
+        rounds.forEach(([, x, y], face) => {
+          const X = x * scale, Y = y * scale, b = [Math.floor(X - r - 1), Math.floor(Y - r - 1), Math.ceil(2 * r + 3), Math.ceil(2 * r + 3)];
+          lasts(step + '_' + face, cutout(c, b, [X, Y, r]), (q, more) => { for (const [a, d, w, h] of boxes(q, true)) live.push({ panel: id, step, face, kind: top ? 'LOOK_TOP_FACE' : 'LOOK_FACE', picture: cutout(q, [a, d, w, h]), left: b[0] + a - edge, top: b[1] + d - edge, ...more }); });
+        });
+      }
+    }
+    REACHED = 5; for (const list of Object.values(layers)) for (const { from, to, picture, show } of list) show(picture, { from, to });
     if (!top && TECHNOLOGY) {
       const list = await Promise.all(PIPES.map(([n]) => load(pictures[n])));
       /* they are in pixels of two and a half to a half of the drawing */
       put(still, painted(picture.width, picture.height, g => { g.imageSmoothingQuality = 'high'; g.translate(edge, edge); g.scale(PX / 2.5, PX / 2.5); PIPES.forEach(([, x, y], i) => g.drawImage(list[i], x, y)); }), { step: 4 });
-    } else if (!top) put(live, T.fittings(3, true), { step: 3, kind: 'LOOK_OVER' });
-    /* the faces lie in their collars while the light is drawn */
-    const rounds = top ? [['face_blank', ...tp(39, 45)]] : FACES.map((n, i) => [n, BUTTONS[i][0] + T.dx, BUTTONS[i][1] + T.dy]), r = (top ? 30 * TOP * U * ROUND.face : 34.4 * WIDE.face) * scale;
-    for (const [n, x, y] of rounds) { const d = PANELS[n][0]; OX = d / 2 - x / U; OY = d / 2 - y / U; PANELS[n][3]({ __proto__: T, part: o => Kit.prototype.part.call(T, o) }, art); }
-    T.render(scale);
-    for (const key in lamps) {
-      const step = +key, c = T.light(step, lamps[key]);
-      put(live, c, { step, kind: top ? 'LOOK_TOP' : 'LOOK_LIGHT' }, top ? 'lines' : true);
-      rounds.forEach(([, x, y], face) => { const X = x * scale, Y = y * scale, b = [Math.floor(X - r - 1), Math.floor(Y - r - 1), Math.ceil(2 * r + 3), Math.ceil(2 * r + 3)], q = cutout(c, b, [X, Y, r]); for (const [a, d, w, h] of boxes(q, true)) live.push({ panel: id, step, face, kind: top ? 'LOOK_TOP_FACE' : 'LOOK_FACE', picture: cutout(q, [a, d, w, h]), left: b[0] + a - edge, top: b[1] + d - edge }); });
     }
   }
   return pack({ still, live });
+}
+const meet = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+/* no point differs by more than a hundredth */
+function alike(a, b) {
+  const [p, q] = [a, b].map(c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data);
+  for (let i = 0; i < p.length; i++) if (Math.abs(p[i] - q[i]) > 3) return false; return true;
 }
 const pack = o => { const r = {}; for (const list of Object.values(o)) list.forEach(q => { const n = 'p' + Object.keys(r).length; r[n] = q.picture; q.picture = n; }); return { ...r, lists: JSON.stringify(o) }; };
 /* The board of the maintained spells is a slip (../world-panels/slip.js), and so are all hints, which keep their brass.
@@ -376,6 +398,6 @@ async function lookSheet(name, list, pictures) {
     floor.fill(s.y + s.image.height + 1, s.x, s.x + w);
   }
   const c = canvas(W, Math.ceil(Math.max(...floor) / 4) * 4), g = c.getContext('2d'); for (const s of list) g.drawImage(s.image, s.x, s.y);
-  const row = s => `    { ${[still ? s.panel : s.kind, s.step, ...(still ? [] : [s.face || 0]), s.x, s.y, s.image.width, s.image.height, s.left, s.top].join(', ')} },`;
+  const row = s => `    { ${[still ? s.panel : s.kind, s.step, ...(still ? [] : [s.from ?? s.step, s.to ?? 5, s.face || 0]), s.x, s.y, s.image.width, s.image.height, s.left, s.top].join(', ')} },`;
   return { [`aptitude-${side}-${name}.png`]: c, height: String(c.height), table: `static const ${still ? 'AptitudeFitting' : 'AptitudeLight'} ${side}_${name}[] = {\n${list.sort((a, b) => a.step - b.step).map(row).join('\n')}\n};\n` + (still || TECHNOLOGY ? '' : ways()) };
 }
