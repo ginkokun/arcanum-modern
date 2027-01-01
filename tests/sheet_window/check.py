@@ -9,7 +9,8 @@ or gone, and the direction pad leads from each control to the same one as before
 stays on the screen, its words stay on their plates and off one another, a hint does not
 cover what stands beside the part it explains, and the note of a lesson covers no more than
 it did. No piece is drawn out of its shape, the screws of the steel stand clear of everything,
-and the parts of a schematic are written no darker. The probe looks itself whether all stands still at rest.
+and the parts of a schematic are written no darker. The names and numbers of the table are
+explained by the same texts. The probe looks itself whether all stands still at rest.
 """
 from concurrent.futures import ProcessPoolExecutor
 from copy import copy
@@ -28,7 +29,8 @@ from menu_windows import check as menu  # noqa: E402
 HERO, FITTINGS, SLIP = 'game-hero.png', 'game-fittings.png', 'game-slip.png'
 SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150:150', '1280x1024:100:100')
 # The modern_panels.inc that includes the window has to lie beside it, or the one without the hook is read.
-HOOKS = {'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
+HOOKS = {'modern_sheet.inc': (
+    game.within('static void sheet_hover_detail(SDL_FRect row,int category,int index,int degree)\n{\n', '    probe_help(row, category, index);\n'),), 'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
     '#define game_piece(piece, ...) (probe_fitting(piece, __VA_ARGS__), game_piece(piece, __VA_ARGS__))\n'
     '#define button_label(font, label, ...) (probe_ink(label, __VA_ARGS__), button_label(font, label, __VA_ARGS__))\n'
     '#define SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip) (probe_hand(angle, *(hand), *(pivot)), SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip))\n'
@@ -150,13 +152,8 @@ def lost(old, new):
         if plain(text) not in known:
             yield f'shortens "{text}": {rect}'
     heights = [{}, {}] # the name of a scheme stands in the field as well, in larger letters
-    # A word of the table that was drawn under four fifths of its size was told in a hint as well. Where it is
-    # now larger there is no hint any more: then the word is compared with the word, not with its hint.
-    told = slip(old) if 'table' in new.name and not slip(new) else None
     for window, found in zip((old, new), heights):
         for rect, text in window.texts:
-            if window is old and told and menu.outside(rect, told) <= 0:
-                continue
             found[plain(text)] = max(rect[3], found.get(plain(text), 0))
     # A letter is measured with the edge of its picture, which is up to a pixel wide. What is left
     # of a word that had no room says nothing: another word may be cut to the same letters.
@@ -172,6 +169,34 @@ def lost(old, new):
             covered = share(rect, lessons[0]), share(after[action][0], lessons[1])
             if covered[1] > covered[0] + .04:
                 yield f'has {covered[1]:.0%} of control {action} under the lesson, not {covered[0]:.0%}'
+
+
+def explained(old, new):
+    """Each text explains the same name and number as on the former sheet."""
+    def words(window, place):
+        """The name and the number. Large letters may draw each word of a name by itself."""
+        found = [plain(text).removesuffix('...') for at, text in sorted(window.texts) if menu.overlap(at, place) > min(at[2], at[3]) / 2]
+        return ' '.join(found[:-1]), ' '.join(found[-1:])
+
+    def rows(window):
+        return {kind: (rect, words(window, rect)) for rect, kind in window.places if kind.startswith('help ')}
+
+    before, after = rows(old), rows(new)
+    if before.keys() != after.keys() or len(after) != (15 if new.name.startswith('table') else 0):
+        yield f'explains {len(after)} parts of the table, not {len(before)}'
+        return
+    if after and not any(text.startswith('124 ') for _, text in described(new)): # the one under the pointer
+        yield 'does not show the text of what is under the pointer'
+    for kind, (rect, said) in after.items():
+        area, known = before[kind]
+        if game.smaller(area, rect):
+            yield f'has a smaller place for {kind}: {area[2:]} became {rect[2:]}'
+        # A name may be cut on one of the two sheets.
+        if not said[1] or bool(said[0]) != bool(known[0]) or not all(a.startswith(b) or b.startswith(a) for a, b in zip(known, said)):
+            yield f'has {kind} at "{said}", not at "{known}"'
+        for other, (place_too, _) in after.items():
+            if other > kind and menu.overlap(rect, place_too) > .5:
+                yield f'has {kind} and {other} over one another'
 
 
 def strayed(old, new):
@@ -254,8 +279,7 @@ def misplaced(new):
             for action in family if under in family else ():
                 if action != under and action in places and menu.overlap(hint, places[action][0]) > 1:
                     yield f'has the hint of control {under} over control {action}'
-        # A shortened word of the table is told whole over itself.
-        if under is None and 'table' not in new.name and menu.overlap(hint, hovered) > 0:
+        if under is None and menu.overlap(hint, hovered) > 0:
             yield 'has the hint of the dial over the dial'
 
 
@@ -301,7 +325,7 @@ def run(probe, language, screens):
     assert [(w.name, w.screen) for w in before] == [(w.name, w.screen) for w in after]
     for old, new in zip(before, after):
         faults = ['has pieces of the new look without them'] if any(kind != 'P' for _, kind in old.faces) else []
-        faults += [*lost(old, new), *strayed(old, new), *misplaced(new)]
+        faults += [*lost(old, new), *explained(old, new), *strayed(old, new), *misplaced(new)]
         said += [f'{language}, {new.screen}: {new.name} {text}' for text in dict.fromkeys(faults)]
     return len(after), said
 

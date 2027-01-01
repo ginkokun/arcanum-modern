@@ -4,7 +4,8 @@
  *
  * F x y w h name   a piece of the painted window. STRETCHED: one that is drawn out of its shape
  * H x y w h name   "hovered", the control under the pointer, or "lesson", the note of a lesson; for "hidden",
- *                  w is how many rows of the description one has to scroll to
+ *                  w is how many rows of the description one has to scroll to; "help N", a name or a number of the
+ *                  table that is explained by the text N
  * M action way to  where the direction pad leads from a control
  */
 #include <SDL3/SDL.h>
@@ -13,6 +14,7 @@ static void probe_fitting(int piece, SDL_FRect rect);
 static void probe_ink(const char* label, SDL_FRect rect, bool center, SDL_Color color);
 static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot);
 static Uint64 sheet_ticks(void);
+static void probe_help(SDL_FRect row, int category, int index);
 #define PROBE_WORLD
 #define main menu_main
 #include "../menu_windows/probe.c"
@@ -33,15 +35,15 @@ typedef enum {
     FAR = 32, /* level 51, all magick and all evil */
     MESSAGE = 64,
     LONG = 1024, /* a message of more than one line */
+    CURSOR = 2048, /* the controller moves a pointer */
     LESSON = 128,
 } Traits;
 
-enum { NOWHERE = -1, DIAL = -2 };
+enum { NOWHERE = -1, DIAL = -2, TABLE = -3 };
 enum { SKILLS = 1, TECH, MAGICK, SCHEMES };
 
 /* part: the group of skills, the discipline or the college. on: the control under the pointer or in the
- * controller's focus. From 117 to 131 it is a line or a title of the table under the gauges, by the number
- * of its description in charedit.mes. */
+ * controller's focus. */
 static const struct {
     const char* name;
     int category, part, traits, on;
@@ -65,12 +67,6 @@ static const struct {
     { "magick-lower", MAGICK, 4, SPENT, 668 },
     { "magick-pad", MAGICK, 9, PARTY | PAD, 669 },
     { "schemes", SCHEMES, 0, 0, 665 },
-    { "skills-table", SKILLS, 0, PARTY, 122 },
-    { "skills-table-title", SKILLS, 1, 0, 117 },
-    { "magick-table", MAGICK, 3, FAR, 129 },
-    { "schemes-table", SCHEMES, 0, 0, 126 },
-    { "skills-table-pad", SKILLS, 0, PAD, 119 },
-    { "create-table", SKILLS, 0, CREATE, 131 },
     { "schemes-tab", SCHEMES, 0, PARTY, 654 },
     { "schemes-pad", SCHEMES, 0, PAD, 656 },
     { "schemes-companion", SCHEMES, 0, COMPANION | PARTY, 653 },
@@ -88,6 +84,11 @@ static const struct {
     { "lesson-message-long", SKILLS, 0, LESSON | MESSAGE | LONG, NOWHERE },
     { "lesson-message-long-pad", SKILLS, 0, LESSON | MESSAGE | LONG | PAD, 660 },
     { "lesson-message-pad", SCHEMES, 0, LESSON | MESSAGE | PAD, NOWHERE },
+    { "table", SKILLS, 0, 0, TABLE },
+    { "table-cursor", SCHEMES, 0, PAD | CURSOR, TABLE },
+    { "table-create", TECH, 0, CREATE, TABLE },
+    { "table-companion", MAGICK, 0, COMPANION | PARTY, TABLE },
+    { "table-lesson", SCHEMES, 0, LESSON, TABLE },
 };
 
 static int scene;
@@ -326,6 +327,17 @@ static void probe_hand(double angle, SDL_FRect hand, SDL_FPoint pivot)
     hand_axis = (SDL_FPoint) { hand.x + pivot.x, hand.y + pivot.y };
 }
 
+/* What the names and numbers of the table are explained by. */
+enum { HELP_FIRST = 117, HELP_COUNT = 15 };
+static SDL_FRect helps[HELP_COUNT];
+
+static void probe_help(SDL_FRect row, int category, int index)
+{
+    if (category != SHEET_DERIVED_HELP) return;
+    assert(index >= HELP_FIRST && index < HELP_FIRST + HELP_COUNT);
+    helps[index - HELP_FIRST] = row;
+}
+
 /* A second between two drawings: what moves is then in its lasting state. */
 static int sheets_drawn;
 static Uint64 sheet_ticks(void) { return 100000 + (Uint64)sheets_drawn * 1000; }
@@ -377,46 +389,46 @@ static void rest_check(void)
     for (int i = 0; i < button_count; i++) {
         const int row = buttons[i].action - 660;
         if (sheet_category != SKILLS || row < 0 || row > 3) continue;
-        const bool on = has(PAD) ? pad_focus_index >= 0 && pad_focus_nodes[pad_focus_index].action == 660 + row : inside(buttons[i].rect, mouse_x, mouse_y);
+        const bool on = has(PAD) && !has(CURSOR) ? pad_focus_index >= 0 && pad_focus_nodes[pad_focus_index].action == 660 + row : inside(buttons[i].rect, mouse_x, mouse_y);
         assert((sheet_works[row].speed != 0) == on);
     }
 }
 
-static bool in_table(int on) { return on >= 117 && on <= 131; }
-
-/* Where a line or a title of the table was described on the former sheet, by the places of two tabs. */
-static SDL_FRect table_place(int id)
+static void point_at(SDL_FRect place)
 {
-    SDL_FPoint tab[2] = { { 0 } };
-    for (int i = 0; i < button_count; i++) {
-        const SDL_FRect r = buttons[i].rect;
-        if (buttons[i].action == 651 || buttons[i].action == 653) tab[buttons[i].action == 653] = (SDL_FPoint) { r.x + r.w / 2, r.y + r.h / 2 };
-    }
-    const float s = (tab[1].x - tab[0].x) / 136.5f;
-    const SDL_FRect board = { tab[0].x - 547.4f * s, tab[0].y - 30.6f * s, 800 * s, 400 * s };
-    const int i = id - 118;
-    assert(s > 0);
-    if (id == 117) return sheet_rect(board, 42, 283, 259, 18);
-    if (id == 126) return sheet_rect(board, 317, 283, 136, 18);
-    if (id > 126) return sheet_rect(board, 320, 302 + (id - 127) * 16, 131, 15);
-    return sheet_rect(board, i < 4 ? 42 : 168, 306 + i % 4 * 19, i < 4 ? 115 : 135, 17);
+    mouse_x = place.x + place.w / 2;
+    mouse_y = place.y + place.h / 2;
+    sheet_draw();
 }
 
-/* The pointer finds every description where it found it on the former sheet: in the middle of the line and at
- * both its ends. For a controller the field keeps what is chosen. */
+/* Every name and number of the table is explained, and the words stay on the way to the arrow that moves them. */
 static void table_check(void)
 {
-    for (int id = 117; id <= 131; id++) {
-        for (int part = 0; part < 3; part++) {
-            const SDL_FRect place = table_place(id);
-            mouse_x = place.x + 3 + (place.w - 6) * part / 2;
-            mouse_y = place.y + place.h / 2;
-            description_scroll = 1;
-            sheet_draw();
-            const SheetDetail shown = sheet_footer_detail();
-            if (has(PAD)) assert(shown.category == sheet_category && shown.index == sheet_selected);
-            else assert(shown.category == SHEET_DERIVED_HELP && shown.index == id && shown.degree == -1);
-        }
+    const SheetDetail chosen = sheet_footer_detail();
+    for (int i = 0; i < HELP_COUNT; i++) {
+        description_scroll = 2;
+        point_at(helps[i]);
+        const SheetDetail shown = sheet_footer_detail();
+        assert(shown.category == SHEET_DERIVED_HELP && shown.index == HELP_FIRST + i && shown.degree == -1);
+        assert(description_scroll == 0 && description_max > 0);
+    }
+    for (int i = 0; i < button_count; i++) {
+        if (buttons[i].action != 541) continue;
+        assert(buttons[i].enabled);
+        point_at(buttons[i].rect);
+        break;
+    }
+    assert(sheet_footer_detail().index == HELP_FIRST + HELP_COUNT - 1);
+    if (has(CURSOR)) {
+        pad_cursor_mode = false;
+        sheet_draw();
+        assert(sheet_footer_detail().category == chosen.category && sheet_footer_detail().index == chosen.index);
+        pad_cursor_mode = true;
+    }
+    point_at(helps[HELP_COUNT / 2]);
+    for (int i = 0; i < HELP_COUNT; i++) {
+        probe_line('H', helps[i]);
+        printf("help %d\n", HELP_FIRST + i);
     }
 }
 
@@ -427,6 +439,8 @@ static void sheet_show(void)
     SDL_FRect place = { 0 };
     reset();
     memset(&gamepad, 0, sizeof(gamepad));
+    memset(helps, 0, sizeof(helps));
+    pad_cursor_mode = has(CURSOR);
     sheet_category = category;
     sheet_page = category == SKILLS ? part : 0;
     sheet_selected = category == SKILLS ? part * 4 : part;
@@ -453,10 +467,6 @@ static void sheet_show(void)
         const SDL_FRect box = sheet_box();
         place = (SDL_FRect) { box.x + 17.4f * box.w / 818, box.y + 140.9f * box.w / 818, 97.2f * box.w / 818, 97.2f * box.w / 818 };
     }
-    if (in_table(on)) {
-        table_check();
-        place = table_place(on);
-    }
     if (on >= 0) assert(place.w > 0);
     if (place.w > 0) {
         mouse_x = place.x + place.w / 2;
@@ -467,6 +477,7 @@ static void sheet_show(void)
         probe_line('H', place);
         printf("hovered\n");
     }
+    if (on == TABLE) table_check();
     if (game_hero_sheet) rest_check();
     if (has(LESSON)) {
         /* As in tutorial_draw_lesson(): for a controller the note stands higher over a former window. */
