@@ -3,6 +3,7 @@
  */
 #include <SDL3/SDL.h>
 static void probe_leaf(SDL_FRect rect);
+static void probe_hint(void);
 static void probe_row(int line, float x, float y, bool air);
 #define PROBE_BOOK
 #include "../work_windows/probe.c"
@@ -33,7 +34,7 @@ static const struct {
     { "log-companions-lesson", COMPANIONS, 7, LESSON, 200 },
 };
 
-static int shown_book, chapter_asked, leaves;
+static int shown_book, chapter_asked, leaves, hints;
 
 static bool book_has(int trait) { return books[shown_book].traits & trait; }
 static void probe_leaf(SDL_FRect rect)
@@ -43,17 +44,19 @@ static void probe_leaf(SDL_FRect rect)
     leaves++;
 }
 
-/* Where the rows of the pages and of the leaf were drawn last, on the screen. */
+static void probe_hint(void) { hints++; }
+
+/* Where the rows of the pages, of the leaf and of the page that it will cover were drawn last, on the screen. */
 typedef struct Rows {
     int count, line[256];
     SDL_FPoint at[256];
 } Rows;
 
-static Rows pages_rows, leaf_rows;
+static Rows pages_rows, leaf_rows, kept_rows;
 
 static void probe_row(int line, float x, float y, bool air)
 {
-    Rows* rows = air ? &leaf_rows : &pages_rows;
+    Rows* rows = !air ? &pages_rows : leaves ? &leaf_rows : &kept_rows;
     assert(rows->count < 256);
     rows->line[rows->count] = line;
     rows->at[rows->count++] = (SDL_FPoint) { x * zoom_x, y * zoom_y };
@@ -124,7 +127,8 @@ char* area_get_name(int area) { return words(1360 + area, 10 + area * 3 % 9); }
 static void book_draw(void)
 {
     printf("R\n");
-    pages_rows.count = leaf_rows.count = 0;
+    pages_rows.count = leaf_rows.count = kept_rows.count = 0;
+    leaves = hints = 0;
     button_count = 0;
     button_overflow_hint[0] = '\0';
     update_geometry();
@@ -251,24 +255,35 @@ static void book_show(void)
 static bool leaf_after(int ticks)
 {
     journal_leaf_from = SDL_GetTicks() - ticks;
-    leaves = 0;
     book_draw();
+    assert(leaves || !kept_rows.count);
     return leaves > 0;
 }
 
-/* The leaf in the air shows this page, every row of it and nothing else. still: the pages as they lie;
- * then the leaf has to lie on them as well. It adds nothing that can be pressed. */
-static bool leaf_shows(int ticks, int page, const Rows* still)
+/* These are the rows of this page, every one of them and nothing else, on its side of the book.
+ * still: the pages as they lie; then they have to lie there as well. */
+static bool rows_are(const Rows* rows, int page, const Rows* still)
 {
     const JournalPlaces p = journal_places();
     const float back = p.book.x + p.book.w / 2;
-    if (!leaf_after(ticks) || leaf_rows.count != SDL_clamp((int)line_count - page * lines_per_page, 0, lines_per_page)) return false;
-    for (int i = 0; i < leaf_rows.count; i++) {
-        const float x = leaf_rows.at[i].x;
-        if (leaf_rows.line[i] != page * lines_per_page + i || (page % 2 ? x < back : x > back)) return false;
+    if (rows->count != SDL_clamp((int)line_count - page * lines_per_page, 0, lines_per_page)) return false;
+    for (int i = 0; i < rows->count; i++) {
+        const float x = rows->at[i].x;
+        bool found = !still;
+        if (rows->line[i] != page * lines_per_page + i || (page % 2 ? x < back : x > back)) return false;
         for (int j = 0; still && j < still->count; j++)
-            if (still->line[j] == leaf_rows.line[i] && (fabsf(still->at[j].x - x) > .1f || fabsf(still->at[j].y - leaf_rows.at[i].y) > .1f)) return false;
+            if (still->line[j] == rows->line[i]) found = fabsf(still->at[j].x - x) <= .1f && fabsf(still->at[j].y - rows->at[i].y) <= .1f;
+        if (!found) return false;
     }
+    return true;
+}
+
+/* The leaf in the air shows this page, over one that keeps the words it had. Neither adds anything that
+ * can be pressed: the marks are those of the new pages. */
+static bool leaf_shows(int ticks, int page, const Rows* still, int kept, const Rows* former)
+{
+    if (!leaf_after(ticks) || !rows_are(&leaf_rows, page, still) || !rows_are(&kept_rows, kept, former)) return false;
+    marks_check();
     const int leaf_controls = button_count, leaf_targets = journal_target_count;
     return !leaf_after(JOURNAL_LEAF_TIME) && button_count == leaf_controls && journal_target_count == leaf_targets;
 }
@@ -289,17 +304,28 @@ static void leaf_check(void)
         journal_leaf_from = 0;
         const Rows former = pages_rows;
         /* In front of the leaf is the right page of the earlier spread, on its back the left one of the next. */
-        const int front = 2 * SDL_min(spread, spread + way) + 1;
+        const int front = 2 * SDL_min(spread, spread + way) + 1, kept = way > 0 ? front - 1 : front + 2;
         spread += way;
         book_draw();
         assert(journal_leaf_way == way);
         assert(leaf_after(0) && leaf_after(JOURNAL_LEAF_TIME / 2 + 9) && !leaf_after(JOURNAL_LEAF_TIME));
         const Rows now = pages_rows;
         assert(former.count && now.count);
-        assert(leaf_shows(0, way > 0 ? front : front + 1, &former));
-        assert(leaf_shows(JOURNAL_LEAF_TIME / 4, way > 0 ? front : front + 1, NULL));
-        assert(leaf_shows(JOURNAL_LEAF_TIME * 3 / 4, way > 0 ? front + 1 : front, NULL));
-        assert(leaf_shows(JOURNAL_LEAF_TIME - 1, way > 0 ? front + 1 : front, &now));
+        assert(leaf_shows(0, way > 0 ? front : front + 1, &former, kept, &former));
+        assert(leaf_shows(JOURNAL_LEAF_TIME / 4, way > 0 ? front : front + 1, NULL, kept, &former));
+        assert(leaf_shows(JOURNAL_LEAF_TIME * 3 / 4, way > 0 ? front + 1 : front, NULL, kept, &former));
+        assert(leaf_shows(JOURNAL_LEAF_TIME - 1, way > 0 ? front + 1 : front, &now, kept, &former));
+        /* A star that is not seen yet says nothing under the pointer. */
+        const float back = journal_places().book.x + journal_places().book.w / 2, pointer_x = mouse_x, pointer_y = mouse_y;
+        int star = 0;
+        while (star < button_count && (buttons[star].action < 2000 || buttons[star].action >= 2128 || (buttons[star].rect.x < back) != (way > 0))) star++;
+        assert(star < button_count);
+        mouse_x = buttons[star].rect.x + buttons[star].rect.w / 2;
+        mouse_y = buttons[star].rect.y + buttons[star].rect.h / 2;
+        assert(leaf_after(50) && !hints);
+        assert(!leaf_after(JOURNAL_LEAF_TIME) && hints == 1);
+        mouse_x = pointer_x;
+        mouse_y = pointer_y;
         /* The next press comes soon after: the pages change, without a leaf. */
         journal_leaf_from = SDL_GetTicks() - JOURNAL_LEAF_TIME;
         spread += way;
