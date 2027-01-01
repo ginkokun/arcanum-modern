@@ -20,20 +20,23 @@ static const SDL_FPoint APTITUDE_ROUNDS[] = { { 242, 28 }, { 802.5f, 28 } }, APT
 
 /* The signs beside the flask are the game's own, from the icons of three colleges. An icon shows its sign in
  * one flat colour: color is that colour, and both points lie on the sign. */
-enum { COLLEGE_SIGN_SIDE = 64, COLLEGE_SIGN_COUNT = 3 };
+enum { COLLEGE_SIGN_SIDE = 64, COLLEGE_SIGN_COUNT = 6, COLLEGE_SIGN_PANEL = 3 }; /* the panel has the first three, the character sheet all */
 static const struct {
     short college, r, g, b, x1, y1, x2, y2;
 } APTITUDE_SIGNS[COLLEGE_SIGN_COUNT] = {
     { COLLEGE_FIRE, 121, 0, 0, 32, 40, 43, 22 },
     { COLLEGE_FORCE, 255, 247, 222, 27, 20, 43, 38 },
     { COLLEGE_CONVEYANCE, 228, 199, 241, 29, 29, 35, 55 },
+    { COLLEGE_DIVINATION, 37, 19, 2, 23, 15, 24, 42 },
+    { COLLEGE_MENTAL, 132, 254, 226, 20, 27, 32, 40 },
+    { COLLEGE_SUMMONING, 233, 209, 247, 34, 32, 24, 27 },
 };
 static const SDL_FRect APTITUDE_SIGN = { 77.5f, 58.5f, 22, 22 }; /* the lowest; each next is 21.5 higher */
 
 static SDL_Texture* aptitude_signs; /* white shapes in a row, or NULL */
 static SDL_Texture* aptitude_live; /* NULL: the panels are as they are */
 static bool aptitude_laid; /* world_sheet carries a finish */
-static bool aptitude_lost; /* the renderer has lost what was laid */
+static bool aptitude_lost, look_lost; /* the renderer has lost what was laid, for the panels and for the character sheet */
 static bool aptitude_watched; /* aptitude_watch hears of it */
 static int aptitude; /* what the panels show: 0, or from -100, all technology, to 100, all magick */
 static bool aptitude_hint; /* what is drawn lies on a hint over the panel */
@@ -50,11 +53,13 @@ static int aptitude_own(int64_t pc)
 static const AptitudeSide* aptitude_side(void) { return &aptitude_sides[aptitude > 0]; }
 
 /* 0 before the step is reached, then from a half to all of it at the end of the scale. */
-static float aptitude_power(int step)
+static float aptitude_power_at(int value, int step)
 {
-    int beyond = abs(aptitude) - APTITUDE_STEPS[step];
+    int beyond = abs(value) - APTITUDE_STEPS[step];
     return beyond < 0 ? 0 : 0.5f + 0.5f * beyond / (100 - APTITUDE_STEPS[step]);
 }
+
+static float aptitude_power(int step) { return aptitude_power_at(aptitude, step); }
 
 /* The highest step there is at this aptitude. */
 static int aptitude_reached(void)
@@ -135,14 +140,24 @@ static void aptitude_signs_load(void)
 static bool SDLCALL aptitude_watch(void* data, SDL_Event* event)
 {
     (void)data;
-    if (event->type == SDL_EVENT_RENDER_TARGETS_RESET || event->type == SDL_EVENT_RENDER_DEVICE_RESET) aptitude_lost = true;
+    if (event->type == SDL_EVENT_RENDER_TARGETS_RESET || event->type == SDL_EVENT_RENDER_DEVICE_RESET) aptitude_lost = look_lost = true;
     return true;
 }
 
+static void aptitude_listen(void)
+{
+    if (!aptitude_watched) aptitude_watched = SDL_AddEventWatch(aptitude_watch, NULL);
+}
+
+/* modern_aptitude_sheet.inc */
+static void aptitude_sheet_release(void);
+static void aptitude_sheet_rest(void);
+
 static void aptitude_release(void)
 {
+    aptitude_sheet_release();
     if (aptitude_watched) SDL_RemoveEventWatch(aptitude_watch, NULL);
-    aptitude_watched = aptitude_lost = false;
+    aptitude_watched = aptitude_lost = look_lost = false;
     SDL_DestroyTexture(aptitude_signs);
     aptitude_signs = NULL;
     SDL_DestroyTexture(aptitude_live);
@@ -205,7 +220,7 @@ static bool aptitude_lay(SDL_Texture* still)
         /* the signs are cut into the wood: a dark cut, and its lower edge catches the light */
         float pixel = world_pieces[PANEL_BOTTOM].w / APTITUDE_HALVES;
         aptitude_signs_load();
-        for (int i = 0; i < 2 * COLLEGE_SIGN_COUNT && aptitude_signs; i++) {
+        for (int i = 0; i < 2 * COLLEGE_SIGN_PANEL && aptitude_signs; i++) {
             SDL_FRect src = { i / 2 * COLLEGE_SIGN_SIDE, 0, COLLEGE_SIGN_SIDE, COLLEGE_SIGN_SIDE }, at = APTITUDE_SIGN;
             float off = i % 2 ? 0 : 0.5f;
             SDL_FRect dst = { world_pieces[PANEL_BOTTOM].x + (at.x + off) * pixel, world_pieces[PANEL_BOTTOM].y + (at.y - i / 2 * 21.5f + off) * pixel, at.w * pixel, at.h * pixel };
@@ -231,6 +246,7 @@ static void aptitude_update(void)
 {
     int value = aptitude_own(player_get_local_pc_obj());
     bool lost = aptitude_laid && aptitude_lost;
+    aptitude_sheet_rest();
     if (!world_sheet || (value == aptitude && !lost)) return;
     aptitude = value;
     aptitude_lost = false;
@@ -248,7 +264,7 @@ static void aptitude_update(void)
         aptitude_laid = false;
     }
     if (!value) return;
-    if (!aptitude_watched) aptitude_watched = SDL_AddEventWatch(aptitude_watch, NULL);
+    aptitude_listen();
     SDL_Texture* still = aptitude_picture(aptitude_side()->still, aptitude_side()->still_height);
     if (still) aptitude_live = aptitude_picture(aptitude_side()->live, aptitude_side()->live_height);
     if (aptitude_live) aptitude_laid = aptitude_lay(still);
@@ -276,23 +292,29 @@ static SDL_FRect aptitude_place(float x, float y, float w, float h)
     return (SDL_FRect) { aptitude_board.x + x * unit, aptitude_board.y + y * unit, w * unit, h * unit };
 }
 
-static void aptitude_draw(SDL_FRect src, SDL_FRect dst, float light, float alpha)
+static void aptitude_draw_from(SDL_Texture* sheet, SDL_FRect src, SDL_FRect dst, float light, float alpha)
 {
-    SDL_SetTextureColorModFloat(aptitude_live, light, light, light);
-    SDL_SetTextureAlphaModFloat(aptitude_live, alpha);
-    SDL_RenderTexture(renderer, aptitude_live, &src, &dst);
+    SDL_SetTextureColorModFloat(sheet, light, light, light);
+    SDL_SetTextureAlphaModFloat(sheet, alpha);
+    SDL_RenderTexture(renderer, sheet, &src, &dst);
 }
 
+static void aptitude_draw(SDL_FRect src, SDL_FRect dst, float light, float alpha) { aptitude_draw_from(aptitude_live, src, dst, light, alpha); }
+
 /* A film lies in cells with an edge of one pixel. Each picture fades into the next, so eight in a second are enough. */
-static void aptitude_film(int kind, int columns, int frames, float w, float h, float when, SDL_FRect dst, float light)
+static void aptitude_frames(SDL_Texture* sheet, SDL_FRect film, int columns, int frames, float w, float h, float when, SDL_FRect dst, float light)
 {
-    SDL_FRect film = aptitude_find(kind);
     int first = (int)when;
     for (int i = 0; i < 2; i++) {
         int n = (first + i) % frames;
         SDL_FRect src = { film.x + n % columns * (w + 2) + 1, film.y + n / columns * (h + 2) + 1, w, h };
-        aptitude_draw(src, dst, light, i ? when - first : 1);
+        aptitude_draw_from(sheet, src, dst, light, i ? when - first : 1);
     }
+}
+
+static void aptitude_film(int kind, int columns, int frames, float w, float h, float when, SDL_FRect dst, float light)
+{
+    aptitude_frames(aptitude_live, aptitude_find(kind), columns, frames, w, h, when, dst, light);
 }
 
 /* A number between 0 and 1 that is always the same for the same n. */
@@ -427,7 +449,7 @@ static void aptitude_magick(const float* left, float now)
         aptitude_motes(APTITUDE_ROUNDS[i].x, APTITUDE_ROUNDS[i].y, now, (i + 2) * 1.37f, aptitude_power(3) * left[i]);
     /* the signs smoulder one after another, from below */
     if (aptitude_signs) SDL_SetTextureBlendMode(aptitude_signs, SDL_BLENDMODE_ADD);
-    for (int i = 0; i < COLLEGE_SIGN_COUNT && aptitude_signs && aptitude_power(2) > 0; i++) {
+    for (int i = 0; i < COLLEGE_SIGN_PANEL && aptitude_signs && aptitude_power(2) > 0; i++) {
         SDL_FRect src = { i * COLLEGE_SIGN_SIDE, 0, COLLEGE_SIGN_SIDE, COLLEGE_SIGN_SIDE }, dst = aptitude_place(APTITUDE_SIGN.x, APTITUDE_SIGN.y - i * 21.5f, APTITUDE_SIGN.w, APTITUDE_SIGN.h);
         float wave = fmaxf(0, sinf(now * 1.25f - i * 0.9f));
         SDL_SetTextureColorMod(aptitude_signs, 26, 92, 250);

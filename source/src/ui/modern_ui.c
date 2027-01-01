@@ -4144,11 +4144,12 @@ static void render_overlay(SDL_Renderer* target)
     else {
         float pointer_x=mouse_x,pointer_y=mouse_y;
         /* Nothing behind an open window or a question answers to the pointer. */
-        if(game_window_over_world() || work_window_shown() || (journal && journal_painted()) || asking_world)mouse_x=mouse_y=-1000;
+        bool covered=game_window_over_world() || work_window_shown() || (journal && journal_painted());
+        if(covered || asking_world)mouse_x=mouse_y=-1000;
         if(!hud_hidden)draw_floating_health();
         work_backdrop_early();
         /* A conversation and what people say stay while the panels are hidden. */
-        if(!game_window_over_world())aptitude_update();
+        if(!covered)aptitude_update();
         draw_world_bubbles();
         world_hover_rect=(SDL_FRect){0};
         if(!hud_region(mouse_x,mouse_y) && !hud)draw_world_hover();

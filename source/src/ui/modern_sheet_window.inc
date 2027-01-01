@@ -33,6 +33,7 @@ static void sheet_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)
 static void sheet_piece(int piece, SDL_FRect rect)
 {
     sheet_piece_tinted(piece, rect, (SDL_Color) { 255, 255, 255, 255 });
+    aptitude_on_piece(piece, rect);
 }
 
 /* Adds the piece once more: light falls on it. */
@@ -302,6 +303,7 @@ static void sheet_works_step(int64_t obj, const int ranks[4], int turning)
 
 static void sheet_wheels(SDL_FRect works, int row)
 {
+    if (aptitude_rooted()) return;
     const GamePiece *p = &game_hero[HERO_WHEELS0 + row], *whole = &game_hero[HERO_WORKS0 + row];
     const int turn = (int)(sheet_works[row].phase * HERO_TURNS) % HERO_TURNS;
     const float k = works.w / whole->w, rim = 5.09f; /* the brass around the works, in pixels of the picture */
@@ -610,7 +612,7 @@ static void draw_sheet_window(int64_t obj, bool playing)
     else inventory_hover_rect = (SDL_FRect) { 0 }; /* as in work_backdrop() */
     drawing_game_window = true;
     sheet_hint_side = HINT_POINTER;
-    game_case(box);
+    draw_aptitude_case(obj, box, playing);
     sheet_head(obj, board, playing);
     sheet_dial(obj, board);
     sheet_aptitude(obj, board);
@@ -660,6 +662,7 @@ static void draw_sheet_window(int64_t obj, bool playing)
     if (!playing) menu_button((SDL_FRect) { leave.x, leave.y - 62, leave.w, leave.h }, 501, menu_text(7002), true);
     menu_button(leave, playing ? 720 : 500, menu_text(playing ? 260 : 7003), true);
 
+    draw_aptitude_end();
     /* While a hero is made the controller's tips stand under the window, in the game over it. */
     sheet_tips_place(box, playing);
     if (message) {

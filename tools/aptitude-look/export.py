@@ -35,9 +35,9 @@ OPEN = (("const brass=o=>", "let brass=o=>"), ("const clamp=", "const SIDE=%d,cl
         ("g.putImageData(im,0,0);return cv}", "g.putImageData(im,0,0);Object.assign(this,{out,ow,oh,full});return cv}"))
 
 
-def page(browser, side, call, pictures=None):
+def page(browser, side, call, pictures=None, scripts=(*panels.SCRIPTS, HERE.parent / "world-panels/slip.js", HERE / "finish.js", HERE / "look.js"), constants=""):
     """What the call returns: pictures as data URLs and texts, by name."""
-    source = "\n".join(name.read_text(encoding="utf-8") for name in (*panels.SCRIPTS, HERE.parent / "world-panels/slip.js", HERE / "look.js"))
+    source = "\n".join(name.read_text(encoding="utf-8") for name in scripts)
     for old, new in OPEN:
         if source.count(old) != 1:
             raise SystemExit("bench.js has changed: " + old)
@@ -47,7 +47,7 @@ def page(browser, side, call, pictures=None):
             file.stem: "data:image/webp;base64," + base64.b64encode(file.read_bytes()).decode("ascii") for file in (HERE / "traced").glob("*.webp")}
     with tempfile.TemporaryDirectory(prefix="aptitude-look-", ignore_cleanup_errors=True) as directory:
         file = Path(directory, "page.html")
-        file.write_text(windows.PAGE % ("", source, "const layers=pictures=>" + call + ";", json.dumps(pictures)), encoding="utf-8")
+        file.write_text(windows.PAGE % (constants, source, "const layers=pictures=>" + call + ";", json.dumps(pictures)), encoding="utf-8")
         result = subprocess.run([
             browser, "--headless=new", "--disable-gpu", "--no-first-run", "--force-device-scale-factor=1",
             f"--user-data-dir={Path(directory, 'profile')}", "--virtual-time-budget=20000", "--dump-dom", file.as_uri(),
