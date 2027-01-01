@@ -231,9 +231,14 @@ function talkGlass(T) {
   const q = p(0, 0, ...TALK.glass); T.part({ box: pad(...q), draw: rr(...q, 7), z: { cut: -.9 }, prof: P.round(.9, 1.1), m: walnut({ gain: .8, x: 457 }) });
   T.part({ box: pad(...q), draw: rr(q[0] + 2.4, q[1] + 2.4, q[2] - 4.8, q[3] - 4.8, 5), z: { cut: 5 }, prof: P.flat(0), m: blackGlass() });
 }
+/* One screw holds it to the board of the answers. Below, it is bent over the rounded upper edge of the bottom panel and
+ * held to its wood by two small screws. */
 function talkStrap(T) {
-  const q = p(0, 0, 26, 54); T.part({ box: pad(...q), draw: rr(...q, 4), z: 'on', prof: P.round(3, 2), m: steel({ x: 560, age: .5 }) });
-  for (const d of [11, 43]) T.screw(...p(13, d), 7 * U, brass({ age: .3 }));
+  const [x, y, w, h] = p(0, 0, 26, 54), middle = y + 41.25 * U, half = 5.75 * U;
+  T.part({ box: pad(x, y, w, h), draw: rr(x, y, w, h, 4), z: 'on', m: steel({ x: 560, age: .5 }),
+    prof: (d, a, b) => P.round(3, 2)(d) + 6.5 * U * Math.sqrt(Math.max(0, 1 - ((b - middle) / half) ** 2)) });
+  T.screw(...p(13, 11), 7 * U, brass({ age: .3 }));
+  for (const [i, a] of [6.5, 19.5].entries()) T.screw(...p(a, 50.3), 2.5 * U, brass({ age: .3 }), .7 + i);
 }
 /* the plate of an arrow, as that of a list in the windows, with a sign as large as on any other button: in units */
 const talkArrow = up => [...un(30, 38), {}, T => {

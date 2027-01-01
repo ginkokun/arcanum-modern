@@ -986,6 +986,7 @@ static void talk_check(void)
         int plates = (view.h >= 110) + (dialogue_reply_max > 0); /* dim ones are there too */
         assert(laid_times(PANEL_TALK_UP) == plates && laid_times(PANEL_TALK_DOWN) == plates);
         SDL_FRect answers = { 0 }, said = { 0 }, glass[2], face = { 0 };
+        float strap_from[2] = { 0, 1 };
         for (int k = 0, n = 0; k < laid_count; k++) {
             SDL_FRect r = laid[k].rect;
             if (laid[k].piece == PANEL_TALK_ANSWERS) answers = r;
@@ -1003,7 +1004,21 @@ static void talk_check(void)
             /* From the wood of one board to that of the other. */
             assert(r.y < answers.y + answers.h && r.y > glass[0].y + glass[0].h && r.y + r.h > bottom_bar_rect(0, 0, 1, 1).y);
             for (int b = 0; b < below_count; b++) assert(!rect_meets(r, below[b].rect));
+            /* Each is as far from the middle as the other, its bend lies on the rounded edge, and it is 3 units clear of
+             * the nearest collar and of the brass before the gears. The places are those of bottomPanel() in panels.js. */
+            SDL_FRect panel = bottom_bar_rect(0, 0, BOTTOM_BAR_SOURCE_WIDTH, BOTTOM_BAR_SOURCE_HEIGHT);
+            static const float collars[][2] = { { 146.5f, 49.4f }, { 923.5f, 48.8f } };
+            const float drawn = panel.w / 1040;
+            bool left = r.x < canvas_w / 2;
+            strap_from[left] = fabsf(r.x + r.w / 2 - panel.x - panel.w / 2);
+            assert(r.y + r.h * 35.5f / 54 < panel.y + 3 * drawn && r.y + r.h * 47 / 54 > panel.y + 9 * drawn);
+            for (int c = 0; c < 2; c++) {
+                float x = panel.x + collars[c][0] * drawn, y = panel.y + collars[c][1] * drawn;
+                assert(hypotf(x - fmaxf(r.x, fminf(r.x + r.w, x)), y - fmaxf(r.y, fminf(r.y + r.h, y))) >= 34.4f * drawn + 3);
+            }
+            assert(left ? r.x + r.w + 3 <= panel.x + 199.8f * drawn : r.x - 3 >= panel.x + 844.7f * drawn);
         }
+        assert(fabsf(strap_from[0] - strap_from[1]) < .01f);
         assert(answers.x == view.x - 18 && answers.y == view.y - 16 && answers.w == view.w + 76 && answers.h == view.h + 32);
         assert(said.x == lines_view.x - 16 && said.y == lines_view.y - 74 && said.w == 444 && said.h == lines_view.h + 94);
         /* The glass leaves the rails free and holds all lines; the face touches neither it nor a rail. */
@@ -1482,7 +1497,7 @@ static void speech_check(void)
         speech_frames(1);
         for (int i = 0; i < 8; i++) speaks(.34f + .045f * i, .42f + .03f * (i % 3), words(i, i % 3 ? 20 : 90));
         speech_frames(60);
-        for (int i = 0; i < 8 && open; i++) tip_check(tail_off(i) < 32);
+        for (int i = 0; i < 8 && open && !has(FIGHT); i++) tip_check(tail_off(i) < 32); /* in a fight a panel is above them */
         /* The longest line of a script is not cut. */
         spoken_count = 0;
         char script[1000] = "";
