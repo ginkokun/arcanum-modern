@@ -1400,7 +1400,17 @@ static void game_tips_draw(const ModernInventory* inv)
 static void game_focus(SDL_FRect r, SDL_FRect cell)
 {
     bool control = false; /* whose own brass shines */
-    for (int i = 0; i < button_count; i++) control |= SDL_RectsEqualFloat(&buttons[i].rect, &r);
+    for (int i = 0; i < button_count; i++) {
+        if (!SDL_RectsEqualFloat(&buttons[i].rect, &r)) continue;
+        int total = buttons[i].action == INVENTORY_PC_ATTACK || buttons[i].action == INVENTORY_TARGET_ATTACK ? 0
+            : buttons[i].action == INVENTORY_PC_ATTACK + 1 || buttons[i].action == INVENTORY_TARGET_ATTACK + 1 ? 1 : -1;
+        /* In the narrow rail of an exchange the totals are two rows. */
+        if (total >= 0 && r.w < r.h * 1.2f) {
+            game_corner_light(r, total);
+            return;
+        }
+        control = true;
+    }
     if (!control) SDL_SetTextureAlphaMod(glow_texture, 150);
     pad_draw_focus(r);
     SDL_SetTextureAlphaMod(glow_texture, 255);

@@ -218,6 +218,27 @@ static void game_total(SDL_FRect bounds, SDL_FRect stat, bool on_rack, int row, 
     button_label(font, value, (SDL_FRect) { left, stat.y, fminf(width, end - left), stat.h }, true, color);
 }
 
+/* Light on a total in a corner of the doll: on the quarter of a circle that is painted there,
+ * in strips of whole pixels. stat is the place of the total in game_total(). */
+static void game_corner_light(SDL_FRect stat, int row)
+{
+    const GamePiece* p = &game_pieces[PIECE_DOLL];
+    float k = stat.w / 165, left = stat.x - (row ? 441.7f : 13.2f) * k, top = stat.y - 460.6f * k;
+    float wide = p->w / (622 * k), high = p->h / (634 * k), bottom = stat.y + stat.h;
+    SDL_BlendMode blend;
+    SDL_GetTextureBlendMode(game_sheet, &blend);
+    SDL_SetTextureBlendMode(game_sheet, SDL_BLENDMODE_ADD);
+    SDL_SetTextureAlphaMod(game_sheet, 150);
+    for (float y = stat.y; y < bottom - .5f; y += 3) {
+        float up = bottom - y - 1.5f, reach = fminf(stat.w, sqrtf(171 * 171 * k * k - up * up)); /* it bulges a little */
+        SDL_FRect dst = menu_pixels(row ? stat.x + stat.w - reach : stat.x, y, row ? stat.x + stat.w : stat.x + reach, fminf(bottom, y + 3));
+        SDL_FRect src = { p->x + (dst.x - left) * wide, p->y + (dst.y - top) * high, dst.w * wide, dst.h * high };
+        SDL_RenderTexture(renderer, game_sheet, &src, &dst);
+    }
+    SDL_SetTextureAlphaMod(game_sheet, 255);
+    SDL_SetTextureBlendMode(game_sheet, blend);
+}
+
 /* The one or the other person of an exchange: who, their money and their load. The
  * place grows with the letters; the list below begins where it ends. */
 static float game_coins_width(int64_t owner)
