@@ -31,7 +31,8 @@ typedef struct DialogState {
 #define DIALOG_MODERN_TEXT_CAPACITY 8192
 #define BOTTOM_BAR_SOURCE_WIDTH 1920
 #define BOTTOM_BAR_SOURCE_HEIGHT 160
-static const SDL_Color GOLD={1,1,1,255},MUTED={2,2,2,255},UI_RED={3,3,3,255},UI_RED_WASH={4,4,4,255},UI_RED_BORDER={5,5,5,255};
+static const SDL_Color GOLD={1,1,1,255},MUTED={2,2,2,255},UI_RED={3,3,3,255},UI_RED_WASH={4,4,4,255},UI_RED_BORDER={5,5,5,255},
+    GAME_TEXT={6,6,6,255},GAME_NAME={7,7,7,255},GAME_GOLD={8,8,8,255},GAME_CHOSEN={9,9,9,255};
 static Button buttons[MAX_BUTTONS];static int button_count;
 static float canvas_w=1600,canvas_h=900,mouse_x=-1,mouse_y=-1;
 static void* renderer;
@@ -44,6 +45,14 @@ static bool transparent;
 static int red_number,red_fills,red_borders,wood_panels,portraits,names,name_halos,text_halos;
 static char drawn_speaker[1024];
 static bool modern_dialogue_transparent(void){return transparent;}
+/* The boards of tools/world-panels: with their picture "Wood" has them, "Transparent" never. */
+static bool painted;
+static int answer_boards,word_boards,row_lights,arrows_on_wood;
+static bool talk_look(void){return painted && !transparent;}
+static void talk_answers(SDL_FRect board,SDL_FRect view){(void)board;(void)view;answer_boards++;}
+static void talk_words(SDL_FRect board,SDL_FRect view,int portrait,bool arrows){(void)board;(void)view;(void)portrait;word_boards++;arrows_on_wood=arrows;}
+static void game_row_light(SDL_FRect r){(void)r;row_lights++;}
+static float text_measure(int f,const char* s){(void)f;return strlen(s)*9.0f;}
 static const char* full_text[6];
 static const char* dialog_ui_full_text(const DialogState* state,int field){(void)state;return full_text[field];}
 static const DialogState* modern_dialog_state(void){return active?&current:NULL;}
@@ -56,7 +65,7 @@ static int menu_paragraph(const char* s,SDL_FRect r,int offset,SDL_Color c){
     if(r.h>0) {
         if(c.r==0) {if(c.a==255)text_halos++;}
         else {
-            if(c.r==UI_RED.r && strlen(s)==1 && *s>='1' && *s<='5')red_number=*s-'0';
+            if(c.r==(talk_look()?GAME_CHOSEN:UI_RED).r && strlen(s)==1 && *s>='1' && *s<='5')red_number=*s-'0';
             if(drawn_count<16 && strlen(s)>1)SDL_strlcpy(drawn[drawn_count++],s,DIALOG_MODERN_TEXT_CAPACITY);
         }
     }
@@ -105,10 +114,10 @@ static void page(int64_t npc,const char* reply,int count,const char* const* opti
 }
 static void draw(void){
     red_number=red_fills=red_borders=button_count=drawn_count=0;
-    wood_panels=portraits=names=name_halos=text_halos=0;
+    wood_panels=portraits=names=name_halos=text_halos=answer_boards=word_boards=row_lights=0;
     draw_dialogue();
 }
-static void check_red(int number){assert(red_number==number && red_fills==(!transparent && !!number) && red_borders==0);}
+static void check_red(int number){assert(red_number==number && red_fills==(!transparent && !painted && !!number) && row_lights==(talk_look() && !!number) && red_borders==0);}
 /* The current reply and every visible option are drawn; option buttons carry
  * the index of the option drawn at that place. */
 static void check_content(void){
@@ -207,6 +216,23 @@ int main(void){
     gamepad.active=false;pad_cursor_mode=true;mouse_x=400;mouse_y=680;draw();check_red(2);
     transparent=false;draw();check_red(2);
     assert(wood_panels==2 && portraits==1 && name_halos==0 && text_halos==0);
+
+    /* The painted boards change neither the hit boxes nor the scroll state, and "Transparent" does not have them. */
+    page(7,reply,5,first);gamepad.active=true;pad_cursor_mode=false;draw();scroll_down();draw();
+    memcpy(saved,buttons,sizeof(saved));
+    saved_count=button_count;saved_scroll=dialogue_scroll;saved_reply_scroll=dialogue_reply_scroll;
+    saved_view=dialogue_view;saved_reply=dialogue_reply_view;
+    painted=true;draw();check_content();check_red(red_number);
+    assert(red_number && answer_boards==1 && word_boards==1 && arrows_on_wood && !wood_panels && !portraits && names==1 && !name_halos && !text_halos);
+    assert(!strcmp(drawn_speaker,"Speaker"));
+    assert(button_count==saved_count && dialogue_scroll==saved_scroll && dialogue_reply_scroll==saved_reply_scroll);
+    assert(!memcmp(&dialogue_view,&saved_view,sizeof(saved_view)) && !memcmp(&dialogue_reply_view,&saved_reply,sizeof(saved_reply)));
+    for(int i=0;i<saved_count;i++)assert(saved[i].action==buttons[i].action && !memcmp(&saved[i].rect,&buttons[i].rect,sizeof(SDL_FRect)));
+    page(7,"RR",5,second);draw();check_content();check_red(1);assert(!arrows_on_wood && dialogue_scroll==0);
+    transparent=true;draw();check_content();check_red(1);
+    assert(!answer_boards && !word_boards && !wood_panels && names==1 && name_halos==4);
+    transparent=false;
+    puts("PASS: the painted boards of Wood preserve speaker, geometry, controls and scrolling");
     puts("PASS: Wood and Transparent preserve speaker, geometry, controls and scrolling; only Wood renders panels");
     puts("PASS: red follows controller focus on opening, movement and page changes, and pointer in cursor mode");
     puts("PASS: full tails reset scroll; redraw and barter keep scroll; drawn options preserve indices");

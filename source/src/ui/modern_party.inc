@@ -26,7 +26,19 @@ static bool party_can_dismiss(int64_t obj)
         && intgame_mode_get()==INTGAME_MODE_MAIN && !dialog_ui_is_local_pc_in_dialog()
         && critter_can_command_familiar(obj);
 }
-static SDL_FRect party_menu_rect(void){return (SDL_FRect){114,party_menu_y,265,party_can_dismiss(party_menu_obj)?329:294};}
+/* The orders of a companion. On the slip a row reaches from thread to thread, so that no
+ * place between two of them is without an answer. */
+static const float PARTY_ORDER=33.6f;
+static SDL_FRect party_menu_rect(void)
+{
+    int rows=party_can_dismiss(party_menu_obj)?9:8;
+    return (SDL_FRect){114,party_menu_y,265,slip_sheet?26.2f+rows*PARTY_ORDER:14+rows*35};
+}
+static SDL_FRect party_order_rect(SDL_FRect menu,int row)
+{
+    if(slip_sheet)return (SDL_FRect){menu.x+6.7f,menu.y+12.9f+row*PARTY_ORDER,menu.w-13.4f,PARTY_ORDER};
+    return (SDL_FRect){menu.x+8,menu.y+8+row*35,menu.w-16,31};
+}
 static SDL_FRect party_player_rect(void)
 {
     return party_rect(0);
@@ -58,6 +70,82 @@ static void party_tick(void)
         if(!found)party_menu_obj=0;
     }
 }
+/* The small keys on a plate answer in a square of 22 units; the drawn key leaves the
+ * frames of the plate and of the portrait their distance. */
+static void party_key(int sign,float x,float y,int action,bool available)
+{
+    world_key(sign,(SDL_FRect){x+1,y+1,20,20},(SDL_FRect){x,y,22,22},action,available);
+}
+/* One plate: the face, the name, health and fatigue, and the keys to group and to spend
+ * points when they have an action. */
+static void party_plate(int64_t obj,SDL_FRect r,int action,bool selected,const char* name,int group,int points)
+{
+    int hp=object_hp_current(obj),max=object_hp_max(obj);
+    int ft=critter_fatigue_current(obj),ftmax=critter_fatigue_max(obj);
+    float health=fmaxf(0,fminf(1,max>0?(float)hp/max:0)),fatigue=fmaxf(0,fminf(1,ftmax>0?(float)ft/ftmax:0));
+    bool poisoned=stat_level_get(obj,STAT_POISON_LEVEL)>=20;
+    char values[60];snprintf(values,sizeof(values),"%d / %d",hp,max);
+    if(world_sheet) {
+        bool hover=inside(r,mouse_x,mouse_y);
+        world_piece(selected?PANEL_PLATE_ON:PANEL_PLATE,r);
+        if(hover && !selected && !pad_focus_shown())world_part(PANEL_PLATE_ON,r,0,0,1,1,(SDL_Color){255,255,255,105});
+        if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){r,action,true};
+        /* Large letters need two lines for the name and two for the values: the gauges
+         * draw together a little, never below their former size. */
+        float line=text_line_height(),tight=fmaxf(0,fminf(2.5f,(line-27)*0.2f));
+        tactical_portrait(obj,(SDL_FRect){r.x+26,r.y+7.5f,42,42});
+        float two_lines=button_text_bounds(0,name).w>r.w-14?3.5f-tight:0;
+        button_label(0,name,(SDL_FRect){r.x+7,r.y+54.5f,r.w-14,line+two_lines},true,game_control_color(false,hover,true));
+        SDL_FRect groove={r.x+7,r.y+58+line-tight,80,17.5f-tight};
+        float k=groove.h/17.5f;
+        world_piece(PANEL_GAUGES,groove);
+        world_part(poisoned?PANEL_BAR_POISON:PANEL_BAR_HEALTH,(SDL_FRect){groove.x+1,groove.y+1.6f*k,78,5.4f*k},0,0,health,1,WORLD_LIGHT);
+        world_part(PANEL_BAR_FATIGUE,(SDL_FRect){groove.x+1,groove.y+10.6f*k,78,4.6f*k},0,0,fatigue,1,WORLD_LIGHT);
+        button_label(0,values,(SDL_FRect){r.x+5,r.y+r.h-4-tight*0.4f-line,r.w-10,line},true,GAME_GOLD);
+        if(group>=0)party_key(modern_party_detached(obj)?PANEL_SIGN_APART:PANEL_SIGN_TOGETHER,r.x+2.8f,r.y+3,group,intgame_mode_get()==INTGAME_MODE_MAIN);
+        if(points>=0)party_key(PANEL_SIGN_PLUS,r.x+69.2f,r.y+28,points,true);
+        return;
+    }
+    button(r,action,"",-1,selected,true);
+    if(group>=0)button((SDL_FRect){r.x+4,r.y+4,22,22},group,modern_party_detached(obj)?"/":"=",-1,false,intgame_mode_get()==INTGAME_MODE_MAIN);
+    SDL_FRect portrait={r.x+27,r.y+6,40,48};
+    fill(portrait,(SDL_Color){12,9,6,255});outline(portrait,selected?GOLD:MUTED);
+    tactical_portrait(obj,(SDL_FRect){portrait.x+3,portrait.y+3,portrait.w-6,portrait.h-6});
+    if(points>=0) {
+        SDL_FRect badge={portrait.x+portrait.w-13,portrait.y+portrait.h-16,19,19};
+        button(badge,points,"",-1,false,true);
+        fill(badge,(SDL_Color){44,31,12,255});outline(badge,GOLD);
+        fill((SDL_FRect){badge.x+8,badge.y+4,3,11},GOLD);
+        fill((SDL_FRect){badge.x+4,badge.y+8,11,3},GOLD);
+    }
+    button_label(0,name,(SDL_FRect){r.x+7,r.y+56,r.w-14,text_line_height()},true,menu_control_color(r,selected,true));
+    float bar_y=r.y+58+text_line_height();
+    fill((SDL_FRect){r.x+6,bar_y,82,4},(SDL_Color){49,30,25,255});
+    fill((SDL_FRect){r.x+6,bar_y,82*health,4},poisoned?(SDL_Color){90,174,75,255}:(SDL_Color){192,54,42,255});
+    fill((SDL_FRect){r.x+6,bar_y+6,82,3},(SDL_Color){29,30,49,255});
+    fill((SDL_FRect){r.x+6,bar_y+6,82*fatigue,3},(SDL_Color){83,113,213,255});
+    button_label(0,values,(SDL_FRect){r.x+4,bar_y+12,r.w-8,text_line_height()},true,GOLD);
+}
+/* What a plate says under the pointer, in full. It stands beside the plates. */
+static void party_tip(const char* detail,float y)
+{
+    if(tutorial_gamepad && modern_tutorial_active())y=fmaxf(y,canvas_h*0.42f);
+    float room=fminf(fminf(canvas_w-162,696),hud_tip_right(y,text_line_height())-114-28.4f);
+    SDL_FRect tip=hud_tip_size(detail,fminf(room,text_measure(0,detail)),100,12,8);
+    tip.x=114;tip.y=fmaxf(8,fminf(canvas_h-tip.h-8,y));
+    tip.y=hud_tip_clear(tip,pad_tips_over);
+    hud_tip(detail,tip,12,8);
+}
+static void party_order(SDL_FRect menu,int row,int action,const char* label,bool available)
+{
+    SDL_FRect r=party_order_rect(menu,row);
+    if(!slip_sheet){tactical_button(r,action,label,false,available);return;}
+    bool hover=available && !pad_focus_shown() && inside(r,mouse_x,mouse_y);
+    if(row)hud_slip_line(menu.x+20,r.y-0.5f,menu.w-40);
+    if(hover)game_row_light((SDL_FRect){r.x,r.y+0.8f,r.w,r.h-1.6f});
+    if(button_count<MAX_BUTTONS)buttons[button_count++]=(Button){r,action,available};
+    button_label(BUTTON_FONT,label,(SDL_FRect){r.x+3.5f,r.y+3,r.w-7,r.h-6},true,game_control_color(false,hover,available));
+}
 static void draw_party(void)
 {
     if(!party_visible())return;
@@ -66,37 +154,17 @@ static void draw_party(void)
     if(pc && obj_handle_is_valid(pc)) {
         SDL_FRect hr=party_player_rect();
         bool hero_selected=tactical_active()?pc==tactical_actor:!modern_party_selected();
-        button(hr,2730,"",-1,hero_selected,true);
-        SDL_FRect portrait={hr.x+27,hr.y+6,40,48};
-        fill(portrait,(SDL_Color){12,9,6,255});outline(portrait,hero_selected?GOLD:MUTED);
-        tactical_portrait(pc,(SDL_FRect){portrait.x+3,portrait.y+3,portrait.w-6,portrait.h-6});
         char hname[1024];object_examine_display(pc,pc,hname,sizeof(hname));
-        button_label(0,game_text(hname),(SDL_FRect){hr.x+7,hr.y+56,hr.w-14,text_line_height()},true,menu_control_color(hr,hero_selected,true));
-        float bar_y=hr.y+58+text_line_height();
+        party_plate(pc,hr,2730,hero_selected,game_text(hname),-1,-1);
         int hp=object_hp_current(pc),max=object_hp_max(pc);
         int ft=critter_fatigue_current(pc),ftmax=critter_fatigue_max(pc);
-        SDL_Color health=stat_level_get(pc,STAT_POISON_LEVEL)>=20?(SDL_Color){90,174,75,255}:(SDL_Color){192,54,42,255};
-        fill((SDL_FRect){hr.x+6,bar_y,82,4},(SDL_Color){49,30,25,255});
-        fill((SDL_FRect){hr.x+6,bar_y,82*fmaxf(0,fminf(1,max>0?(float)hp/max:0)),4},health);
-        fill((SDL_FRect){hr.x+6,bar_y+6,82,3},(SDL_Color){29,30,49,255});
-        fill((SDL_FRect){hr.x+6,bar_y+6,82*fmaxf(0,fminf(1,ftmax>0?(float)ft/ftmax:0)),3},(SDL_Color){83,113,213,255});
-        char values[60];snprintf(values,sizeof(values),"%d / %d",hp,max);
-        button_label(0,values,(SDL_FRect){hr.x+4,bar_y+12,hr.w-8,text_line_height()},true,GOLD);
         if(inside(hr,mouse_x,mouse_y) && !party_menu_obj){
             button_overflow_hint[0]=0;
             char detail[1200];
             snprintf(detail,sizeof(detail),"%s  ·  %s : %d / %d  ·  %s : %d / %d  ·  %s",
                 game_text(hname),character_text(106),hp,max,character_text(107),ft,ftmax,
                 hero_selected?tr("Contrôlé","Controlled"):tr("Cliquer pour contrôler","Click to control"));
-            float width=fminf(fminf(canvas_w-138,720),text_measure(0,detail)+24);
-            SDL_FRect content={126,0,width-24,0};
-            int rows=menu_paragraph(detail,content,0,GOLD);
-            float height=rows*text_line_height()+16;
-            float tip_y=hr.y+15;
-            if(tutorial_gamepad && modern_tutorial_active())tip_y=fmaxf(tip_y,canvas_h*0.42f);
-            SDL_FRect tip={114,fmaxf(8,fminf(canvas_h-height-8,tip_y)),width,height};
-            hud_panel(tip);content.y=tip.y+8;content.h=height-16;
-            menu_paragraph(detail,content,0,GOLD);
+            party_tip(detail,hr.y+15);
         }
     }
     int comp_rows=party_companion_rows();
@@ -105,31 +173,11 @@ static void draw_party(void)
         int64_t obj=party_members[index];if(!obj_handle_is_valid(obj))continue;
         SDL_FRect r=party_rect(1+row);
         bool selected=(tactical_active() && obj==tactical_actor) || obj==modern_party_selected();
-        button(r,1800+index,"",-1,selected,true);
-        if(exploration)button((SDL_FRect){r.x+4,r.y+4,22,22},2600+index,modern_party_detached(obj)?"/":"=",-1,false,intgame_mode_get()==INTGAME_MODE_MAIN);
-        SDL_FRect portrait={r.x+27,r.y+6,40,48};
-        fill(portrait,(SDL_Color){12,9,6,255});outline(portrait,selected?GOLD:MUTED);
-        tactical_portrait(obj,(SDL_FRect){portrait.x+3,portrait.y+3,portrait.w-6,portrait.h-6});
-        bool has_points=party_has_points(obj);
-        if(has_points) {
-            SDL_FRect badge={portrait.x+portrait.w-13,portrait.y+portrait.h-16,19,19};
-            button(badge,2800+index,"",-1,false,true);
-            fill(badge,(SDL_Color){44,31,12,255});outline(badge,GOLD);
-            fill((SDL_FRect){badge.x+8,badge.y+4,3,11},GOLD);
-            fill((SDL_FRect){badge.x+4,badge.y+8,11,3},GOLD);
-        }
         char name[1024];object_examine_display(obj,player_get_local_pc_obj(),name,sizeof(name));
-        button_label(0,game_text(name),(SDL_FRect){r.x+7,r.y+56,r.w-14,text_line_height()},true,menu_control_color(r,selected,true));
-        float bar_y=r.y+58+text_line_height();
+        bool has_points=party_has_points(obj);
+        party_plate(obj,r,1800+index,selected,game_text(name),exploration?2600+index:-1,has_points?2800+index:-1);
         int hp=object_hp_current(obj),max=object_hp_max(obj);
         int ft=critter_fatigue_current(obj),ftmax=critter_fatigue_max(obj);
-        SDL_Color health=stat_level_get(obj,STAT_POISON_LEVEL)>=20?(SDL_Color){90,174,75,255}:(SDL_Color){192,54,42,255};
-        fill((SDL_FRect){r.x+6,bar_y,82,4},(SDL_Color){49,30,25,255});
-        fill((SDL_FRect){r.x+6,bar_y,82*fmaxf(0,fminf(1,max>0?(float)hp/max:0)),4},health);
-        fill((SDL_FRect){r.x+6,bar_y+6,82,3},(SDL_Color){29,30,49,255});
-        fill((SDL_FRect){r.x+6,bar_y+6,82*fmaxf(0,fminf(1,ftmax>0?(float)ft/ftmax:0)),3},(SDL_Color){83,113,213,255});
-        char values[60];snprintf(values,sizeof(values),"%d / %d",hp,max);
-        button_label(0,values,(SDL_FRect){r.x+4,bar_y+12,r.w-8,text_line_height()},true,GOLD);
         if(inside(r,mouse_x,mouse_y) && !party_menu_obj){
             /* This complete description also covers truncated names/values. */
             button_overflow_hint[0]=0;
@@ -138,33 +186,32 @@ static void draw_party(void)
                 size_t used=strlen(detail);
                 snprintf(detail+used,sizeof(detail)-used,"  ·  %s : %d (+)",character_text(0),stat_level_get(obj,STAT_UNSPENT_POINTS));
             }
-            float width=fminf(fminf(canvas_w-138,720),text_measure(0,detail)+24);
-            SDL_FRect content={126,0,width-24,0};
-            int rows=menu_paragraph(detail,content,0,GOLD);
-            float height=rows*text_line_height()+16;
-            float tip_y=r.y+15;
-            if(tutorial_gamepad && modern_tutorial_active())tip_y=fmaxf(tip_y,canvas_h*0.42f);
-            SDL_FRect tip={114,fmaxf(8,fminf(canvas_h-height-8,tip_y)),width,height};
-            hud_panel(tip);content.y=tip.y+8;content.h=height-16;
-            menu_paragraph(detail,content,0,GOLD);
+            party_tip(detail,r.y+15);
         }
     }
     if(party_count>comp_rows){
         float y=88+(1+comp_rows)*party_row_height();
-        button((SDL_FRect){12,y,43,27},1930,"<",-1,false,party_page>0);
-        button((SDL_FRect){63,y,43,27},1931,">",-1,false,(party_page+1)*comp_rows<party_count);
+        SDL_FRect left={12,y,43,27},right={63,y,43,27};
+        bool more=(party_page+1)*comp_rows<party_count;
+        if(world_sheet) {
+            world_key(PANEL_SIGN_LEFT,left,left,1930,party_page>0);
+            world_key(PANEL_SIGN_RIGHT,right,right,1931,more);
+        } else {
+            button(left,1930,"<",-1,false,party_page>0);
+            button(right,1931,">",-1,false,more);
+        }
     }
     if(party_menu_obj){
-        SDL_FRect r=party_menu_rect();hud_panel(r);
+        SDL_FRect r=party_menu_rect();hud_slip(r);
         for(int i=0;i<8;i++){
             const char* label=game_text(modern_follower_text(i));
             if(i==FOLLOWER_UI_COMMAND_WAIT && critter_is_bound_familiar(party_menu_obj)
                 && (obj_field_int32_get(party_menu_obj,OBJ_F_NPC_FLAGS)&ONF_AI_WAIT_HERE))
                 label=tr("Suivre","Follow");
-            tactical_button((SDL_FRect){r.x+8,r.y+8+i*35,r.w-16,31},1940+i,label,false,modern_follower_command_available(party_menu_obj,i));
+            party_order(r,i,1940+i,label,modern_follower_command_available(party_menu_obj,i));
         }
         if(party_can_dismiss(party_menu_obj))
-            tactical_button((SDL_FRect){r.x+8,r.y+288,r.w-16,31},1948,tr("Renvoyer le familier","Dismiss familiar"),false,true);
+            party_order(r,8,1948,tr("Renvoyer le familier","Dismiss familiar"),true);
     }
 }
 static void party_control_portrait(int64_t obj)
@@ -223,14 +270,9 @@ static bool party_action(int action)
     if(action==1948){
         int64_t obj=party_action_obj;
         if(!party_can_dismiss(obj))return true;
-        const SDL_MessageBoxButtonData choices[]={
-            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT|SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,0,tr("Garder","Keep")},
-            {0,1,tr("Renvoyer","Dismiss")}
-        };
-        SDL_MessageBoxData box={SDL_MESSAGEBOX_WARNING,window,tr("Renvoyer le familier","Dismiss familiar"),
-            tr("Ce familier disparaîtra définitivement. Le renvoyer ?","This familiar will disappear permanently. Dismiss it?"),2,choices,NULL};
-        int choice=0;
-        if(SDL_ShowMessageBox(&box,&choice) && choice==1 && party_can_dismiss(obj)){
+        if(world_question(tr("Renvoyer le familier","Dismiss familiar"),
+            tr("Ce familier disparaîtra définitivement. Le renvoyer ?","This familiar will disappear permanently. Dismiss it?"),
+            tr("Garder","Keep"),tr("Renvoyer","Dismiss")) && party_can_dismiss(obj)){
             modern_party_set_grouped(obj,true);
             critter_dismiss_familiar(obj);
         }

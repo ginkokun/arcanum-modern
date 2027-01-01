@@ -137,7 +137,7 @@ code += r'''
 static char drawn[8192];
 static float available_width;
 /* The windows of the menu may shrink enlarged letters, never below 100 %. */
-static const bool drawing_menu_window=true;
+static const bool drawing_menu_window=true, drawing_game_window=false;
 static int text_scale=100,button_scale=100;
 static void text_draw_scaled(int font,const char* text,float x,float y,SDL_Color color,float scale)
 {
@@ -162,6 +162,7 @@ static SDL_Color menu_control_color(SDL_FRect rect,bool selected,bool available)
 {(void)rect;(void)selected;(void)available;return (SDL_Color){0};}
 '''
 code += '\n' + function(ui, 'static bool text_in_button(')
+code += '\n' + function(ui, 'static const char* text_line_end(')
 code += '\n' + function(ui, 'static int text_paragraph(')
 code += r'''
 static void without_whitespace(char* text)
