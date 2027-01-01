@@ -29,8 +29,6 @@ PICTURES = [f'aptitude-{side}-{name}.png' for side in SIDES for name in ('hero',
 # The plain pictures that a side has copies of. A copy has no name.
 WORN = tuple(f'/game-{name}.png' for name in ('board', 'pieces', 'hero', 'fittings', 'papers', 'slip'))
 CORNERS = tuple(f'/aptitude-{side}-sheet.png' for side in SIDES)
-# How far a corner may reach out of its case, and its light into it, under all that lies on the case.
-OUT, DEEP = 1, 53
 MORE = {
     'modern_aptitude.inc': look.HOOKS['modern_aptitude.inc'][:2],
     'modern_aptitude_windows.inc': (
@@ -40,6 +38,8 @@ MORE = {
 PROBES = {'game': ({**game.HOOKS, **game.LAYERS}, game.SCREENS), 'work': (work.HOOKS, work.SCREENS), 'book': (book.HOOKS, work.SCREENS)}
 # A pixel of a corner at its full size, and a unit of the large picture its ball is measured on, in units of the screen.
 PIXEL, BENCH = 1 / 1.5, .942
+# Both edges of a case are laid on whole pixels of the screen, and one of those is at most 1.25 units.
+ROUNDED = .65
 
 
 def number(name):
@@ -76,22 +76,68 @@ def corners():
                 yield f'{side}: corner {name} reaches {out:.1f} beyond the steel corner of the case'
 
 
-def strays(worn):
-    """New corners and their light that lie elsewhere than in the corners of a large case."""
-    case = None
-    for line in worn.splitlines():
+def drawn():
+    """Each picture of a new corner as it was drawn, in units from the corner of the case it belongs to: its silver or
+    steel, its ball, what holds the ball, and the light, which is the widest (131 pixels, or 52.4 units)."""
+    size, table = number('LOOK_LESS'), (menu.UI / 'modern_aptitude_sheet_pieces.inc').read_text(encoding='utf-8')
+    found = {}
+    for side in SIDES:
+        rows = re.findall(r'LOOK_CORNER \+ (\d), LOOK_(?:LAID|ABOVE|LIT), \d, \d+, \d+, (\d+), (\d+), (-?\d+), (-?\d+) ', table.split(f'{side}_sheet[]')[1].split('};')[0])
+        places = [(int(name), *(int(v) * PIXEL * size for v in (left, top, w, h))) for name, w, h, left, top in rows]
+        if side == 'magick':
+            middle, radius = 17 * BENCH * size, 10.95 * BENCH * size
+            places += [(name, (-1 if name % 2 else 1) * middle - radius, (-1 if name > 1 else 1) * middle - radius, 2 * radius, 2 * radius) for name in range(4)]
+        assert {name for name, *_ in places} == set(range(4))
+        found[f'/aptitude-{side}-sheet.png'] = places
+    return found
+
+
+def strays(worn, places):
+    """New corners that do not lie as they were drawn: in the four corners of a large case, as large as their
+    pictures, and before anything else is drawn on that case, so that their light lies under letters, things and keys."""
+    case, left, before = None, [], True
+    for line in (*worn.splitlines(), 'W\t'):
         kind, *values = line.split('\t')
-        if kind in 'WL':
-            case = tuple(map(float, values[:4])) if kind == 'L' else None
-        elif kind == 'D' and values[4].endswith(CORNERS):
-            x, y, w, h = map(float, values[:4])
-            far = [min(start - at, at + size - end) for at, size, start, end in ((x, w, case[0], case[0] + case[2]), (y, h, case[1], case[1] + case[3]))] if case else [0]
-            deep = [min(at + size - start, end - at) for at, size, start, end in ((x, w, case[0], case[0] + case[2]), (y, h, case[1], case[1] + case[3]))] if case else [99]
-            if max(far) > OUT or max(deep) > DEEP:
-                yield line
+        if kind == 'D' and values[4].endswith(CORNERS):
+            at = list(map(float, values[:4]))
+            if not case or not before:
+                yield f'drawn without a case or over what lies on it: {line}'
+                continue
+            own = places[next(side for side in CORNERS if values[4].endswith(side))]
+            left = own[:] if left is None else left
+            same = [place for place in own if max(abs(a - b) for a, b in zip(at, (
+                case[0] + (case[2] if place[0] % 2 else 0) + place[1], case[1] + (case[3] if place[0] > 1 else 0) + place[2], *place[3:]))) <= ROUNDED]
+            if not same:
+                yield f'not where or not as large as it was drawn: {line}'
+            left = [place for place in left if place not in same]
+        elif kind in 'WL':
+            if case and (left is None or left):
+                yield f'the case at {case} lacks {"every corner" if left is None else left}'
+            case, left, before = (tuple(map(float, values[:4])), None, True) if kind == 'L' else (None, [], True)
+        else:
+            before = False
 
 
-def alike(plain, worn):
+def broken(worn):
+    """Outputs of a program with one corner wrong each. All of them must be found."""
+    lines = worn.splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith('L\t'))
+    corners = [i for i in range(first + 1, len(lines)) if lines[i].endswith(CORNERS)]
+    end = next(i for i in range(first + 1, len(lines)) if not lines[i].endswith(CORNERS))
+    largest = max((i for i in corners if i < end), key=lambda i: float(lines[i].split('\t')[3]))
+
+    def changed(i, *by):
+        kind, *values = lines[i].split('\t')
+        return [*lines[:i], '\t'.join([kind, *(f'{float(v) + d:.2f}' for v, d in zip(values, by)), *values[4:]]), *lines[i + 1:]]
+    yield 'a corner two units further in', changed(corners[0], 2, 2, 0, 0)
+    yield 'a corner two units outside', changed(corners[0], -2, 0, 0, 0)
+    yield 'the widest picture two units wider', changed(largest, 0, 0, 2, 0)
+    yield 'the widest picture a tenth larger', changed(largest, 0, 0, 5, 5)
+    yield 'a corner missing', lines[:corners[0]] + lines[corners[0] + 1:]
+    yield 'the widest picture over what lies on the case', [*lines[:largest], *lines[largest + 1:end + 1], lines[largest], *lines[end + 1:]]
+
+
+def alike(plain, worn, places):
     """What differs between two outputs beside the wood, the metal and the corners."""
     def kept(output):
         return [line for line in output.splitlines() if line[:2] != 'L\t' and not (line[:2] == 'D\t' and line.endswith((*WORN, *CORNERS)))]
@@ -105,10 +151,8 @@ def alike(plain, worn):
             notes += 1
     if 'W\tmap-town\t' in worn and not notes:
         return 'the notes on a map have another look'
-    for line in strays(worn):
-        return f'a corner lies astray: {line}'
-    if worn.count('L\t') * 4 > sum(line.endswith(CORNERS) for line in worn.splitlines()):
-        return 'a large case lacks a corner'
+    for fault in strays(worn, places):
+        return f'a corner {fault}'
     one, other = kept(plain), kept(worn)
     for a, b in zip(one, other):
         window = a if a[:2] == 'W\t' else window
@@ -120,7 +164,7 @@ def alike(plain, worn):
 def main():
     sdl = Path(sys.argv[1]).resolve()
     assert (sdl / 'SDL3/SDL.h').is_file(), f'{sdl} has no SDL headers'
-    said = list(corners())
+    said, places = list(corners()), drawn()
     with tempfile.TemporaryDirectory(prefix='arcanum-aptitude-windows-') as temp, ThreadPoolExecutor(os.cpu_count()) as pool:
         temp = Path(temp)
 
@@ -148,9 +192,11 @@ def main():
             found, middle = [], draw(name, language, screens, 0)
             for points in (-100, 100) if language == 'English' else (100,):
                 worn = draw(name, language, screens, points)
-                fault = alike(middle, worn)
+                fault = alike(middle, worn, places)
                 if fault or 'L\t' not in worn:
                     found.append(f'{name}, {language}, {points}: {fault or "no case has corners"}')
+                else:
+                    found += [f'{name}, {language}, {points}: nobody would see {what}' for what, lines in broken(worn) if not any(strays('\n'.join(lines), places))]
             for points, picture in same:
                 if draw(name, language, screens[:1], points, *picture) not in middle:
                     found.append(f'{name}, {language}, {points} without {picture}: not the windows themselves')
