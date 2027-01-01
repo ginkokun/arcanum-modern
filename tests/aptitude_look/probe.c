@@ -50,11 +50,26 @@ bool SDL_SetTextureColorModFloat(SDL_Texture* texture, float r, float g, float b
     return texture != NULL;
 }
 
+static int finished;
+/* The finish of the board of the spells lies on that board and is as large as the picture of a slip. */
+static bool slip_finish(SDL_FRect src, SDL_FRect dst)
+{
+    SDL_FRect board = aptitude_find(LOOK_BOARD), end = aptitude_find(LOOK_BOARD_END), r = maintained_rect;
+    bool left = src.x == board.x && src.y == board.y;
+    if (!left && (src.x != end.x || src.y != end.y)) return false;
+    float pixel = 1.01f / density;
+    assert(src.w <= board.w && src.h == board.h && board.h == end.h && board.h == r.h * SLIP_SCALE);
+    assert(fabsf(dst.w - src.w / SLIP_SCALE) <= pixel && fabsf(dst.y - r.y) <= pixel && fabsf(dst.h - r.h) <= pixel);
+    assert(left ? fabsf(dst.x - r.x) <= pixel && dst.x + dst.w < r.x + r.w : fabsf(dst.x + dst.w - r.x - r.w) <= pixel);
+    finished++;
+    return true;
+}
+
 /* Everything that moves lies on the panel and is drawn as large as its picture, measured on that of the panel:
  * nothing of glass, metal or stone is stretched. Only the soft dot of light has any size. */
-static int finished;
 static void probe_finish(SDL_FRect src, SDL_FRect dst)
 {
+    if (slip_finish(src, dst)) return;
     const GamePiece* p = &world_pieces[aptitude_board.w > 8 * aptitude_board.h ? PANEL_TOP : PANEL_BOTTOM];
     float pixel = aptitude_board.w / p->w, across = dst.w / src.w / pixel, down = dst.h / src.h / pixel, edge = (p->edge + 1) * pixel;
     SDL_FRect dot = aptitude > 0 ? aptitude_find(LOOK_DOT) : (SDL_FRect) { 0 };

@@ -24,6 +24,8 @@ const TECHNOLOGY = SIDE === 1, TAU = 2 * Math.PI;
     steel = o => metal([.066, .076, .120], { dark: [.0045, .0055, .0110], rough: .50, age: .72, spots: .35, ...o, rust: 0 });
   }
   dull = steel;
+  /* what is chosen glows through the same wood on every side: its red tells a state */
+  const side = walnut; walnut = o => o.gain === 2 ? plain(o) : side(o);
 }
 const iron = o => metal([.150, .146, .142], { dark: [.011, .0095, .008], rough: .52, age: .72, spots: .5, rust: .42, ...o });
 const silver = o => metal([.43, .42, .405], { dark: [.0070, .0075, .0105], rough: .34, age: .66, ...o });
@@ -180,14 +182,15 @@ function root(T, pts, w, wave, turns, z, o = {}) {
     const r = w * (1 - thin * (i + .5) / turns); T.part({ box: B, draw: cord(line.map(v => [v[0], v[1]]), r), z: z + (above ? w * .8 : 0), prof: P.round(r * 1.35, r), m: silver({ x: i * 13 + s * 40, y: s * 30, age: .74 }) });
   }
   const m = o.thorns ?? 0;
-  for (let i = 0; i < m; i++) { const t = (i + .6) / m, s = i % 2 ? -1 : 1, [x, y, a] = on(t, s * wave * .6), l = o.length * (1 - .5 * thin * t); T.part({ box: B, draw: thorn(x, y, a + s * .62, l, l * .30), z: z + w * .5, prof: P.round(1.6, 1.1), m: silver({ x: x + s * 9, y: y * 3, age: .62 }) }); }
+  for (let i = 0; i < m; i++) { const t = (i + .6) / m, s = i % 2 ? -1 : 1, [x, y, a] = on(t, s * wave * .6), l = o.length * (1 - .5 * thin * t), lean = o.flat && Math.abs(Math.sin(a)) < .2 && Math.sin(a + s * .62) < 0 ? .12 : .62; T.part({ box: B, draw: thorn(x, y, a + s * lean, l, l * .30), z: z + w * .5, prof: P.round(1.6, 1.1), m: silver({ x: x + s * 9, y: y * 3, age: .62 }) }); }
 }
-/* the roots of the left half: from the flask to the stone, and on to the ball. Their tips stay clear of the frames of the numbers */
+/* the roots of the left half: from the flask to the stone, and on to the ball. Their tips stay clear of the frames of the numbers,
+ * and the lower ones of the frame that a fight brings: they end under its corner, and what points up there lies flat */
 const mirror = l => l.map(([x, y]) => [1043.4 - x, y]), RISE = [[212, 204], [228, 201], [234, 192], [233.5, 181]], CLIMB = [[233, 93], [231, 82], [221, 72], [214.5, 64], [214, 54], [220, 45]];
-const TIP = [[86.5, 192.5], [88, 198.5], [95, 203], [110, 204.4], [127, 203.7], [144, 203.3], [161, 204], [178, 204.5], [195, 203.7]];
+const TIP = [[99, 205], [112, 204.9], [127, 204.4], [144, 204.1], [161, 204.5], [178, 204.8], [195, 204.2]];
 const ROOTS = [
-  { line: [...TIP, ...RISE], w: 1.9, wave: 1.7, turns: 16, z: 10, thorns: 11, length: 8, back: 1, thin: .16 }, { line: CLIMB, w: 1.8, wave: 1.5, turns: 7, z: 10.5, thorns: 5, length: 7 }, { line: [[217, 6.2], [131, 5.6], [52, 6.2]], w: 1.8, wave: 1.5, turns: 15, z: 7, thorns: 9, length: 7.5 },
-  { line: [...TIP.map(([x, y]) => [1038 - x, y]), ...mirror(RISE)], w: 1.9, wave: 1.7, turns: 16, z: 10, thorns: 11, length: 8, back: 1, thin: .16 }, { line: mirror(CLIMB), w: 1.8, wave: 1.5, turns: 7, z: 10.5, thorns: 5, length: 7 }, { line: [[823.5, 6.2], [909, 5.6], [986, 6.2]], w: 1.8, wave: 1.5, turns: 15, z: 7, thorns: 9, length: 7.5 },
+  { line: [...TIP, ...RISE], w: 1.9, wave: 1.7, turns: 15, z: 10, thorns: 10, length: 8, back: 1, thin: .16, flat: 1 }, { line: CLIMB, w: 1.8, wave: 1.5, turns: 7, z: 10.5, thorns: 5, length: 7 }, { line: [[217, 6.2], [131, 5.6], [52, 6.2]], w: 1.8, wave: 1.5, turns: 15, z: 7, thorns: 9, length: 7.5 },
+  { line: [...TIP.map(([x, y]) => [1038 - x, y]), ...mirror(RISE)], w: 1.9, wave: 1.7, turns: 15, z: 10, thorns: 10, length: 8, back: 1, thin: .16, flat: 1 }, { line: mirror(CLIMB), w: 1.8, wave: 1.5, turns: 7, z: 10.5, thorns: 5, length: 7 }, { line: [[823.5, 6.2], [909, 5.6], [986, 6.2]], w: 1.8, wave: 1.5, turns: 15, z: 7, thorns: 9, length: 7.5 },
 ];
 function magick(T) {
   const lights = { 1: [], 3: [] };
@@ -327,9 +330,21 @@ async function makeLook(names, fitted, pictures) {
   return pack({ still, live });
 }
 const pack = o => { const r = {}; for (const list of Object.values(o)) list.forEach(q => { const n = 'p' + Object.keys(r).length; r[n] = q.picture; q.picture = n; }); return { ...r, lists: JSON.stringify(o) }; };
+/* The board of the maintained spells is a slip (../world-panels/slip.js), and so are all hints, which keep their brass.
+ * So its finish is a picture of its own, laid as hud_slip lays it: the board as long as it gets, without its right edge, and that edge */
+function spellBoard() {
+  const wood = slipWood(), w = 964, h = 128, e = EDGE_SLIP, [W, H] = WOOD, mid = e + GAP, far = [W + mid + GAP, H + mid + GAP], rows = [[0, 0, e], [e, mid, h - 2 * e], [h - e, far[1], e]];
+  const end = painted(e, h, g => { for (const [y, v, k] of rows) g.drawImage(wood, far[0], v, e, k, 0, y, e, k); });
+  const board = painted(w, h, g => {
+    g.drawImage(wood, mid, mid, w - e / 2, h - e, e / 2, e / 2, w - e / 2, h - e);
+    for (const [y, v, k] of rows) { g.drawImage(wood, 0, v, e, k, 0, y, e, k); if (k === e) g.drawImage(wood, mid, v, w - e, e, e, y, w - e, e); }
+  });
+  return [['LOOK_BOARD', board], ['LOOK_BOARD_END', end]];
+}
 /* what moves. The wheels, the ball and the stone are traced, see traced/ */
 async function makeFilms(pictures) {
   const live = [], put = (kind, picture) => live.push({ kind, picture, step: 0, left: 0, top: 0 });
+  for (const part of spellBoard()) put(...part);
   if (TECHNOLOGY) {
     const wheels = await Promise.all([0, 30, 60, 90].map(i => load(pictures['train_' + i])));
     put('LOOK_TRAIN', film(120, 20, 57, 110, (g, i, ...to) => g.drawImage(...cellOf(wheels[i / 30 | 0], 10, 3, i % 30), ...to)));

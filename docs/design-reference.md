@@ -240,7 +240,7 @@ The finish of the bottom panel, the top panel and the plates follows what the he
 | 60 | Copper pipes along the boards, to the lamp and the gauge; nuts at the corners of the top panel | Roots, and light that runs along them; six small balls in the top panel |
 | 75 | Copper rivets around the window in the middle | Nothing new: what glows only goes on growing brighter up to 100 |
 
-The plates of the party, the small keys and the frames that come in a fight only change their wood and metal; the red of the chosen plate stays.
+Whatever belongs to the panels only changes its wood and metal with them: the plates of the party, the small keys, and in a fight the order, the keys on their rail, the points of action, the log and the board of the maintained spells. What tells a state keeps its colour: the red of what is chosen, the gold around those who may act and around the key that ends the turn, the points themselves. Hints and menus that pop up keep their brass. The lower roots and pipes stay clear of the frame that a fight brings for its two keys.
 
 Only the look changes. Keys, figures, letters, flasks and icons stay as they are. Light falls on the panel and softly on the round faces with their signs, never on a letter or an item. What stands still is laid on the sheet once, when the points change; only what moves is drawn in each frame. The signs are taken from the icons of the installed game. Without one of the pictures of a side its panels stay plain. tests/aptitude_look compares everything that can be pressed or read.
 
@@ -352,8 +352,8 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2112 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 | world-panels.png | 2048 × 1920 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
-| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 1092, 2048 × 1064 | The panels in the wood and metal of a side, and the fittings of its steps. |
-| aptitude-technology-live.png, aptitude-magick-live.png | 2048 × 676, 2048 × 788 | What moves on them, and the light of each step. |
+| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 1640, 2048 × 1584 | The panels in the wood and metal of a side, and the fittings of its steps. |
+| aptitude-technology-live.png, aptitude-magick-live.png | 2048 × 804, 2048 × 956 | What moves on them, and the light of each step. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
@@ -361,7 +361,7 @@ tools/game-windows models the case and its pieces and lights them. It also write
 
 tools/world-panels models the panels over the world with the same materials and light, and writes modern_world_pieces.inc. The picture takes 16 MB of texture memory and replaces top-bar.png and bottom-bar.png, which take 4 MB and are then not loaded.
 
-tools/aptitude-look draws the panels of tools/world-panels once more in the materials of magick and of technology, adds the fittings, and writes modern_aptitude_pieces.inc. It has to run again after every change of a panel. The sheet of what moves takes 6 MB of texture memory while the hero leans to its side.
+tools/aptitude-look draws the panels of tools/world-panels once more in the materials of magick and of technology, adds the fittings, and writes modern_aptitude_pieces.inc. It has to run again after every change of a panel. The sheet of what moves takes 6 to 8 MB of texture memory while the hero leans to its side.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 
