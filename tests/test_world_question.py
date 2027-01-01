@@ -78,6 +78,8 @@ static int64_t party_action_obj = 7;
 static struct { int action; } pad_focus_nodes[2] = { { 451 }, { 450 } };
 static int pad_focus_count = 2, pad_focus_index, pad_draw_context;
 static bool controller;
+enum { INTGAME_MODE_MAIN, INTGAME_MODE_SPELL };
+static int pad_target_mode;
 static int pad_screen(void) { return 313; }
 static bool pad_focus_shown(void) { return controller; }
 """ + function(ui, "static bool confirmation_wait(void)") + question[:question.index("static void draw_world_question(void)")] + r"""
@@ -99,9 +101,11 @@ static bool ask(const SDL_Event* events)
     script = events;
     pings = 0;
     familiar = true;
+    pad_target_mode = INTGAME_MODE_SPELL;
     pressed_action = 450; /* what was pressed before must not answer */
     pending_action = 450;
     assert(party_action(1948));
+    assert(pad_target_mode == INTGAME_MODE_MAIN); /* an aim is taken up anew */
     assert(!asking_world && pending_action == -1 && !button_count && !script->type);
     said[0] = question.title; said[1] = question.text; said[2] = question.keep; said[3] = question.act;
     goes_away = false;
