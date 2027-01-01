@@ -131,6 +131,10 @@ impl View {
             self.hd_state = HdState::Unknown;
         }
         self.pack.picker_choices.iter_mut().for_each(LanguageChoice::forget_patch);
+        if self.pack.picker_fixed {
+            // It cannot install without choosing.
+            self.pack.picker_choices.retain(LanguageChoice::manages);
+        }
         // It has no card for the language.
         self.patch_language = None;
         if !self.ready || self.phase.fatal() || self.phase.preparation_failed() {
@@ -179,6 +183,9 @@ impl View {
     pub fn progress(&self) -> i32 {
         if self.hd_state == HdState::Downloading && (self.resting() || self.failed()) {
             return self.hd.as_ref().map_or(0, hd_offer::HdOffer::percent);
+        }
+        if let Some(loading) = &self.loading {
+            return loading.percent();
         }
         if self.pack_update.is_some()
             || self.phase.preparation_failed()

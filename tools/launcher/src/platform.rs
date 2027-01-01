@@ -98,7 +98,6 @@ pub fn run_game(root: &Path, args: &[String]) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 pub(crate) use native::software;
-#[cfg(windows)]
 pub(crate) use native::open_url;
 
 #[cfg(test)]

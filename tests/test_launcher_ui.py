@@ -232,6 +232,41 @@ def test_the_list_of_languages(ui):
     assert long[1] != other[1], 'Different states stay visible beside a long name'
 
 
+def test_the_list_changes_packs(ui):
+    """What the page "Manage languages" did is in the list itself."""
+    rows = ('pick:local:off\tEnglish\tOriginal edition\npick:local:de\tDeutsch\tInstalled\n'
+            'pick:local:uk\tУкраїнська\tInstalled\npick:install:ru\tРусский\tDownload')
+    packs = ('pack\tpick:local:de\tde\t1.0.1\tUpdate to 1.0.2\tRemove: Deutsch',
+             'pack\tpick:local:uk\tuk\t1.0.11\t\tRemove: Українська')
+    files = ('zip\tpack:import:6d79\tmy-pack.zip\tInstall\t1', 'zip\tpack:import:6e\tnotes.zip\tNot a language pack\t0')
+
+    def scene(note='', busy=0, lines=packs, text=rows):
+        return ui.state(text, tab=3, heading='', new=(f'list\tRefresh\tFrom a ZIP…\tCancel\t{note}\t0\t{busy}', *lines))
+
+    opened = scene()
+    assert ui.run(opened, 'click=row-1', 'click=update-2', 'click=row-3', 'click=row-4', 'click=list-refresh', 'click=list-zip') == [
+        'pick:local:off', 'pack:update:de', 'pick:local:uk', 'pick:install:ru', 'pack:refresh', 'zip-folder']
+    # A bin asks, and only the second press removes. Everything else is a no.
+    assert ui.run(opened, 'click=bin-2', 'click=remove-2') == ['pack:remove:de']
+    assert ui.run(opened, 'click=bin-2', 'click=keep-2', 'click=bin-3', 'click=bin-2', 'key=return', 'click=row-3') == ['pick:local:uk']
+    assert ui.run(opened, 'click=bin-2', 'key=escape', 'key=escape') == ['close-picker']
+    # The same from the keyboard, where the frame stands on Cancel.
+    steps = ['key=down', 'key=right', 'key=right', 'key=return']
+    assert ui.run(opened, *steps, 'key=return', 'key=escape') == ['close-picker']
+    assert ui.run(opened, *steps, 'key=left', 'key=return') == ['pack:remove:de']
+    assert ui.run(opened, 'key=down', 'key=right', 'key=return') == ['pack:update:de']
+    assert ui.run(opened, *['key=down'] * 4, 'key=return', 'key=right', 'key=return') == ['pack:refresh', 'zip-folder']
+    # A file that cannot be installed says why, and does nothing.
+    assert ui.run(scene(lines=packs + files), 'click=row-5', 'click=row-6') == ['pack:import:6d79']
+    # Only one job at a time.
+    busy = scene(busy=1)
+    assert ui.run(busy, 'click=row-1', 'click=update-2', 'click=bin-2', 'click=list-refresh', 'click=list-zip', 'key=escape') == ['close-picker']
+    frames = ui.frames(opened, busy, scene('Done'), scene(lines=packs[:1]), scene(lines=packs + files))
+    assert len(set(frames)) == len(frames), frames
+    # An older launcher has no such line, and its list leads to its page.
+    assert ui.run(ui.state(LANGUAGES, tab=3, heading='', new=()), 'click=row-6') == ['language']
+
+
 def test_a_long_name_is_complete(ui):
     """The field below "Game language" has room for two lines."""
     names = ['Spanish (existing installation)', 'Spanish (existing installatiom)']
@@ -491,7 +526,7 @@ def window_words():
 
 def french_and_spanish(name):
     """Spanish has its own table, and French stands beside the English words."""
-    code = '\n'.join(re.split(r'#\[cfg\(test\)\]\n(?:pub )?mod \w+ \{', file.read_text(encoding='utf-8'))[0]
+    code = '\n'.join(re.split(r'#\[cfg\(test\)\]\n(?:pub(?:\(\w+\))? )?mod \w+ \{', file.read_text(encoding='utf-8'))[0]
                      for file in (ROOT/'tools/launcher/src').glob('*.rs') if not file.stem.endswith('tests'))
     literal, english = r'"(?:[^"\\]|\\.)*"', re.escape(json.dumps(name, ensure_ascii=False))
     # In the table of another language the phrase before it is a different one.

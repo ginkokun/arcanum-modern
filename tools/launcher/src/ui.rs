@@ -226,6 +226,12 @@ impl Controls {
                 self.ready_at = Some(Instant::now());
                 return;
             }
+            command if ["pack:", "zip-folder", "pick:install:"].iter().any(|name| command.starts_with(name)) => {
+                self.app.list_command(command);
+                self.play = false;
+                self.ready_at = Some(Instant::now());
+                return;
+            }
             command if command.starts_with("pick:") => {
                 self.app.game_language_command(command);
                 self.play = false;

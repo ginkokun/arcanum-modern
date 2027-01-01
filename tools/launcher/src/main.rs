@@ -206,6 +206,9 @@ struct View {
     leaving: bool,
     hd: Option<hd_offer::HdOffer>,
     hd_state: HdState,
+    /// The pack that is downloaded at this moment.
+    loading: Option<packs::Loading>,
+    zips: packs::Zips,
     /// The helper downloads HD files at this moment.
     hd_running: bool,
     /// The player has opened the page of the improvements.
@@ -360,6 +363,7 @@ impl App {
         if self.snapshot().pack.open {
             self.pack_command("open");
         }
+        self.prepare_list();
     }
 
     fn run_launcher(self: &Arc<Self>, p: Preferences) -> Result<()> {
@@ -372,11 +376,13 @@ impl App {
                 self.serve_patch();
             });
             let hd = scope.spawn(|| self.serve_hd());
+            let zips = scope.spawn(|| self.serve_zips());
             let shown = ui::show_launcher(self, p);
             self.stop();
-            let (worker, hd) = (worker.join(), hd.join());
+            let (worker, hd, zips) = (worker.join(), hd.join(), zips.join());
             worker
                 .and(hd)
+                .and(zips)
                 .map(|()| shown)
                 .map_err(|_| anyhow::anyhow!("launcher worker failed"))
         })?;

@@ -23,7 +23,8 @@ static const char* const sign_actions[] = {"website", "discord", "github"};
 static char *state, *status_text, *version_text, *heading, *play_text, *auto_text, *state_notes;
 static int percent, automatic, playable, closable = 1, offer;
 static int packs_tab, feedback_tab, community_available, community_busy, language;
-static int picker_tab, picker_index, picker_scroll, picker_enabled, picker_pending;
+static int picker_tab, picker_index, picker_cell, picker_scroll, picker_enabled, picker_pending;
+static char removal[16]; // The language whose removal is asked about.
 static char picker_caption[256] = "Game language";
 static char picker_status[4096], picker_cancel[64] = "Cancel";
 /* Match the order of CHROME_LABELS in the Rust state producer. */
@@ -45,7 +46,7 @@ static const char* const default_labels[LABEL_COUNT][3] = {
 };
 
 /* state.txt.window: what the older window did not know. An older launcher does not write it. */
-enum { HD_CARD, PATCH_CARD, CARD_COUNT, MOVIE_LIMIT = 6 };
+enum { HD_CARD, PATCH_CARD, CARD_COUNT, MOVIE_LIMIT = 6, PACK_LIMIT = 64 };
 typedef struct Card { const char *kind, *title, *size, *text, *note, *button; } Card;
 static struct {
     char* data; // All strings below are parts of it.
@@ -59,6 +60,12 @@ static struct {
     Card cards[CARD_COUNT];
     struct { const char *command, *title, *size; bool chosen; } movie[MOVIE_LIMIT];
     int movie_count;
+    // The list of languages: its keys and the line above them, what belongs to the rows of
+    // `state_notes`, and the files that were put into the folder.
+    struct { const char *refresh, *zip, *cancel, *note; bool warning, busy; } list;
+    struct { const char *command, *id, *version, *update, *remove; } pack[PACK_LIMIT];
+    struct { const char *command, *name, *state; bool fits; } zip[PACK_LIMIT];
+    int pack_count, zip_count;
 } extra;
 
 static void action(const char* name) { puts(name); fflush(stdout); }
@@ -213,6 +220,26 @@ static void read_extra(char* data)
             extra.movie[i].title = field[2];
             extra.movie[i].size = field[3];
             extra.movie[i].chosen = *field[4] == '1';
+        } else if (!strcmp(name, "list") && count == 7) {
+            extra.list.refresh = field[1];
+            extra.list.zip = field[2];
+            extra.list.cancel = field[3];
+            extra.list.note = field[4];
+            extra.list.warning = *field[5] == '1';
+            extra.list.busy = *field[6] == '1';
+        } else if (!strcmp(name, "pack") && count == 6 && extra.pack_count < PACK_LIMIT) {
+            int i = extra.pack_count++;
+            extra.pack[i].command = field[1];
+            extra.pack[i].id = field[2];
+            extra.pack[i].version = field[3];
+            extra.pack[i].update = field[4];
+            extra.pack[i].remove = field[5];
+        } else if (!strcmp(name, "zip") && count == 5 && extra.zip_count < PACK_LIMIT) {
+            int i = extra.zip_count++;
+            extra.zip[i].command = field[1];
+            extra.zip[i].name = field[2];
+            extra.zip[i].state = field[3];
+            extra.zip[i].fits = *field[4] == '1';
         }
         line = next;
     }
@@ -242,7 +269,7 @@ static bool ring_shown;             // Since the keyboard was used to move.
 static float mouse_x = -1, mouse_y = -1;
 static bool mouse_down;
 
-static Flow news, card_text[CARD_COUNT];
+static Flow news, card_text[CARD_COUNT], list_note;
 enum { NEWS_FLOW, FLOW_COUNT = 1 + CARD_COUNT };
 static Flow* flows[FLOW_COUNT] = {&news, &card_text[HD_CARD], &card_text[PATCH_CARD]};
 static SDL_FRect flow_wells[FLOW_COUNT];
@@ -349,6 +376,18 @@ static void fit_card(int card, SDL_FRect box)
     flow_wells[1 + card] = (SDL_FRect){box.x - 12, box.y - 6, box.w + 24, box.h + 12};
 }
 
+/* The line above the keys of the list. What went wrong is never cut: it takes more lines. */
+static void fit_note(void)
+{
+    static const float sizes[] = {15.2f, 14.6f, 13.95f, 14.6f};
+    const char* text = extra.list.note;
+    flow_set(&list_note, text && *text ? SDL_strdup(text) : NULL, NULL);
+    for (size_t i = 0; i < SDL_arraysize(sizes); ++i) {
+        flow_fit(&list_note, (SDL_FRect){at.list.x + 8.5f, at.list.y, at.list.w - 17, 18.f * 6}, sizes[i], 18);
+        if (list_note.count <= 1) break;
+    }
+}
+
 /* The two cards beside each other. True when the whole of both texts is in view. */
 static bool fit_cards(float share, bool warned)
 {
@@ -369,6 +408,10 @@ static bool fit_cards(float share, bool warned)
             end = at.label.y - 1;
         }
         fit_card(i, (SDL_FRect){r.x + 12, r.y + 28, r.w - 24, end - r.y - 28});
+        // A text that scrolls needs the whole foot for its arrows.
+        float foot = r.y + r.h - 46;
+        if (card_text[i].last_top && end > foot && card->button && (*card->button || *card->note))
+            fit_card(i, (SDL_FRect){r.x + 12, r.y + 28, r.w - 24, foot - r.y - 28});
     }
     return !card_text[HD_CARD].last_top && !card_text[PATCH_CARD].last_top;
 }
@@ -399,6 +442,7 @@ static void arrange(void)
     float x = rounded(key.x + key.w + 16), y = at.top, list_w = 405, field_w = SDL_min(at.right - x, list_w);
     put_item(LANGUAGE, (SDL_FRect){x, y, field_w, key.h}, picker_pending || can_choose_language());
     at.list = (SDL_FRect){x + field_w - list_w, y + key.h + 2, list_w, 0};
+    fit_note();
     y += key.h + 6;
     at.state = (SDL_FRect){at.left, y, w, 40};
     y += 42;
@@ -496,6 +540,9 @@ static bool belongs(const char* more, const char* data)
 
 static bool same_text(const char* a, const char* b) { return a && b ? !strcmp(a, b) : a == b; }
 
+static int picker_count(void);
+static void picker_move(int offset);
+
 static void read_state(const char* path)
 {
     enum { PATIENCE = 1000 };
@@ -542,6 +589,7 @@ static void read_state(const char* path)
         if (changed && state) arrange();
         return;
     }
+    int files = extra.zip_count;
     read_extra(next_more);
     static bool introduced;
     if (extra.questions && !introduced) {
@@ -555,7 +603,8 @@ static void read_state(const char* path)
     seen = data;
     seen_more = more;
     if (picker_tab != (next_tab == 3)) {
-        picker_scroll = picker_index = 0;
+        picker_scroll = picker_index = picker_cell = 0;
+        *removal = 0;
         focus_item = LANGUAGE;
     }
     // The question of an older launcher turns this box into its Install key.
@@ -579,10 +628,12 @@ static void read_state(const char* path)
     auto_text = fields[5];
     state_notes = fields[6];
     arrange();
+    // A file that has just been put into the folder comes into view.
+    if (picker_tab && extra.zip_count > files) picker_move(picker_count() - 1 - picker_index);
 }
 
 /* ---- The open list of languages ---- */
-enum { PICKER_VISIBLE = 11, PICKER_ROW = 27, PICKER_STATE_WIDTH = 170, PICKER_ICON = 44 };
+enum { PICKER_VISIBLE = 11, PICKER_ROW = 27, PICKER_STATE_WIDTH = 170, PICKER_ICON = 44, PICKER_KEY = 26 };
 static SDL_FRect picker_row(int row)
 {
     return (SDL_FRect){at.list.x, at.list.y + 4 + PICKER_ROW * row, at.list.w, PICKER_ROW};
@@ -598,19 +649,25 @@ static const char* picker_line(int index)
     return line && *line ? line : NULL;
 }
 
-static int picker_count(void)
+static int picker_lines(void)
 {
     int n = 0;
     while (picker_line(n)) ++n;
     return n;
 }
+static int picker_count(void) { return picker_lines() + extra.zip_count; }
 
-static void picker_move(int offset)
+/* The keys below the rows. An older launcher has a page for them. */
+static bool picker_foot(void) { return extra.list.refresh && picker_count() > 0; }
+enum { NOTE_LINES = 6 };
+static float picker_note_height(void) { return list_note.count > 0 ? 25 + list_note.pitch * (SDL_min(list_note.count, NOTE_LINES) - 1) : 0; }
+
+/* How many rows are in view. */
+static int picker_rows(void)
 {
-    int n = picker_count();
-    picker_index = SDL_clamp(picker_index + offset, 0, n > 0 ? n - 1 : 0);
-    if (picker_index < picker_scroll) picker_scroll = picker_index;
-    if (picker_index >= picker_scroll + PICKER_VISIBLE) picker_scroll = picker_index - PICKER_VISIBLE + 1;
+    int most = PICKER_VISIBLE;
+    if (picker_foot()) most = (int)((at.bottom - 40 - at.list.y - 36 - SDL_max(picker_note_height() - 3, 0)) / PICKER_ROW);
+    return SDL_clamp(picker_count(), 1, most);
 }
 
 static void picker_field(char* out, size_t capacity, const char* start, const char* end)
@@ -621,26 +678,137 @@ static void picker_field(char* out, size_t capacity, const char* start, const ch
     out[length] = 0;
 }
 
-typedef struct Row { char command[48], name[256], state[128]; } Row;
+typedef struct Row {
+    char command[48], name[256], state[128];
+    const char *id, *version, *update, *remove, *file; // Of a pack, and of a file that can become one.
+    bool fits;
+} Row;
 static bool read_row(int index, Row* row)
 {
+    *row = (Row){.id = "", .version = "", .update = "", .remove = ""};
     const char* line = picker_line(index);
-    if (!line) return false;
+    if (!line) {
+        int i = index - picker_lines();
+        if (i < 0 || i >= extra.zip_count) return false;
+        row->file = extra.zip[i].command;
+        row->fits = extra.zip[i].fits;
+        SDL_utf8strlcpy(row->name, extra.zip[i].name, sizeof(row->name));
+        SDL_utf8strlcpy(row->state, extra.zip[i].state, sizeof(row->state));
+        return true;
+    }
     const char *end = line + strcspn(line, "\n"), *tab = memchr(line, '\t', (size_t)(end - line));
     if (!tab || tab - line >= (int)sizeof(row->command)) return false;
     picker_field(row->command, sizeof(row->command), line, tab++);
     const char* separator = memchr(tab, '\t', (size_t)(end - tab));
     picker_field(row->name, sizeof(row->name), tab, separator ? separator : end);
     picker_field(row->state, sizeof(row->state), separator ? separator + 1 : end, end);
+    for (int i = 0; i < extra.pack_count; ++i)
+        if (!strcmp(extra.pack[i].command, row->command)) {
+            row->id = extra.pack[i].id;
+            row->version = extra.pack[i].version;
+            row->update = extra.pack[i].update;
+            row->remove = extra.pack[i].remove;
+        }
     return true;
 }
 
-static void picker_choose(int index)
+/* What can be pressed: a row, its Update and its bin; instead of them the two answers about a
+ * removal; and below the rows Refresh and the ZIP. */
+enum { ROW_CELL, UPDATE_CELL, BIN_CELL, CELL_COUNT, REMOVE_CELL = 0, KEEP_CELL = 1, REFRESH_CELL = 0, ZIP_CELL = 1 };
+static bool removal_asked(const Row* row) { return *removal && *row->remove && !strcmp(row->id, removal); }
+static SDL_FRect picker_area(int index, int cell)
+{
+    SDL_FRect none = {0}, r = picker_row(index - picker_scroll);
+    float x = r.x + 1.5f, end = r.x + r.w - 1.5f;
+    if (index == picker_count()) {
+        if (!picker_foot() || cell > ZIP_CELL) return none;
+        float y = picker_row(picker_rows()).y + 7 + picker_note_height();
+        return cell == REFRESH_CELL ? (SDL_FRect){x + 7, y, 218, PICKER_KEY} : (SDL_FRect){x + 233, y, end - 7 - x - 233, PICKER_KEY};
+    }
+    Row row;
+    if (index < picker_scroll || index >= picker_scroll + picker_rows() || !read_row(index, &row)) return none;
+    if (removal_asked(&row)) {
+        if (cell == REMOVE_CELL) return (SDL_FRect){x + 13, r.y + .5f, 230, PICKER_KEY};
+        return cell == KEEP_CELL ? (SDL_FRect){x + 251, r.y + .5f, end - 8 - x - 251, PICKER_KEY} : none;
+    }
+    if (cell == ROW_CELL) return r;
+    if (cell == UPDATE_CELL && *row.update) return (SDL_FRect){end - PICKER_ICON - 8 - 202, r.y + .5f, 202, PICKER_KEY};
+    if (cell == BIN_CELL && *row.remove) return (SDL_FRect){end - PICKER_ICON, r.y, PICKER_ICON, r.h};
+    return none;
+}
+
+static int picker_cell_at(int index, float x, float y)
+{
+    for (int cell = CELL_COUNT - 1; cell >= 0; --cell) {
+        SDL_FRect r = picker_area(index, cell);
+        if (r.w > 0 && inside(r, x, y)) return cell;
+    }
+    return -1;
+}
+
+static void picker_move(int offset)
+{
+    int n = picker_count(), last = picker_foot() ? n : n - 1, before = picker_index;
+    picker_index = SDL_clamp(picker_index + offset, 0, SDL_max(last, 0));
+    int shown = SDL_min(picker_index, n - 1), rows = picker_rows();
+    if (shown < picker_scroll) picker_scroll = shown;
+    if (shown >= picker_scroll + rows) picker_scroll = shown - rows + 1;
+    picker_scroll = SDL_clamp(picker_scroll, 0, SDL_max(n - rows, 0));
+    if (picker_index != before) {
+        picker_cell = 0;
+        *removal = 0;
+    }
+    if (picker_area(picker_index, picker_cell).w <= 0) picker_cell = 0;
+}
+
+static void picker_wheel(int offset)
+{
+    int rows = picker_rows();
+    picker_scroll = SDL_clamp(picker_scroll + offset, 0, SDL_max(picker_count() - rows, 0));
+    picker_move(SDL_clamp(picker_index, picker_scroll, picker_scroll + rows - 1) - picker_index);
+}
+
+static void picker_turn(int step)
+{
+    for (int cell = picker_cell + step; cell >= 0 && cell < CELL_COUNT; cell += step)
+        if (picker_area(picker_index, cell).w > 0) {
+            picker_cell = cell;
+            return;
+        }
+}
+
+static void picker_choose(int index, int cell)
 {
     Row row;
+    char answer[64];
+    if (picker_foot() && extra.list.busy) return;
+    if (index == picker_count()) {
+        if (picker_foot()) action(cell == ZIP_CELL ? "zip-folder" : "pack:refresh");
+        return;
+    }
     if (!read_row(index, &row)) return;
-    if (strcmp(row.command, "language") == 0 || SDL_strncmp(row.command, "pick:local:", 11) == 0
+    if (removal_asked(&row)) {
+        snprintf(answer, sizeof(answer), "pack:remove:%s", row.id);
+        if (cell == REMOVE_CELL) action(answer);
+        *removal = 0;
+        picker_cell = ROW_CELL;
+        return;
+    }
+    *removal = 0;
+    if (cell == BIN_CELL) {
+        // The frame stands on the answer that changes nothing.
+        SDL_strlcpy(removal, row.id, sizeof(removal));
+        picker_index = index;
+        picker_cell = KEEP_CELL;
+    } else if (cell == UPDATE_CELL) {
+        snprintf(answer, sizeof(answer), "pack:update:%s", row.id);
+        action(answer);
+    } else if (row.file) {
+        if (row.fits) action(row.file);
+    }
+    else if (strcmp(row.command, "language") == 0 || SDL_strncmp(row.command, "pick:local:", 11) == 0
         || SDL_strncmp(row.command, "pick:download:", 14) == 0
+        || SDL_strncmp(row.command, "pick:install:", 13) == 0
         || SDL_strncmp(row.command, "pick:info:", 10) == 0
         || SDL_strncmp(row.command, "pick:patch:", 11) == 0) action(row.command);
 }
@@ -650,8 +818,78 @@ static SDL_FRect picker_state_area(SDL_FRect row)
     return (SDL_FRect){row.x + row.w - PICKER_ICON - PICKER_STATE_WIDTH - 1.5f, row.y, PICKER_STATE_WIDTH, row.h};
 }
 
-static int picker_rows(void) { return SDL_clamp(picker_count(), 1, PICKER_VISIBLE); }
-static SDL_FRect picker_box(void) { return (SDL_FRect){at.list.x, at.list.y, at.list.w, picker_rows() * PICKER_ROW + 8.f}; }
+static SDL_FRect picker_box(void)
+{
+    float h = picker_rows() * PICKER_ROW + 8.f;
+    if (picker_foot()) h += 7 + picker_note_height() + PICKER_KEY + 2;
+    return (SDL_FRect){at.list.x, at.list.y, at.list.w, h};
+}
+
+static void draw_key(SDL_FRect r, const char* label, int ink, bool on, bool pointed)
+{
+    if (on) fill(r, (SDL_Color){122, 81, 31, 102});
+    frame(r, 1, color(on || pointed ? 0xd2a45a : 0x6a4d2a));
+    text_in((SDL_FRect){r.x + 6, r.y, r.w - 12, r.h}, BOOK, TEXT, label, color((Uint32)ink), CENTER);
+}
+
+static void draw_picker_key(int index, int cell, const char* label, int ink)
+{
+    SDL_FRect r = picker_area(index, cell);
+    bool pointed = !extra.list.busy && inside(r, mouse_x, mouse_y);
+    draw_key(r, label, extra.list.busy ? MUTED : pointed ? BRIGHT : ink, false, pointed);
+}
+
+/* The name, and the installed version behind it. */
+static void draw_row_name(SDL_FRect r, char* title, size_t capacity, const char* version, SDL_Color ink)
+{
+    shorten(title, capacity, TEXT, r.w);
+    clip_to(r);
+    text_in(r, BOOK, TEXT, title, ink, LEFT);
+    float used = text_width(BOOK, TEXT, title) + 8, room = r.w - used;
+    if (*version && room > 0) text_in((SDL_FRect){r.x + used, r.y, room, r.h}, BOOK, TEXT, version, color(MUTED), LEFT);
+    SDL_SetRenderClipRect(renderer, NULL);
+}
+
+static void draw_picker_row(int index)
+{
+    Row row;
+    if (!read_row(index, &row)) return;
+    SDL_FRect r = picker_row(index - picker_scroll), inner = {r.x + 1.5f, r.y, r.w - 3, r.h};
+    bool manage = !*row.state && !row.file && !*row.update, can_load = row.fits || !SDL_strncmp(row.command, "pick:download:", 14) || !SDL_strncmp(row.command, "pick:install:", 13);
+    bool away = (row.file && !row.fits) || !SDL_strncmp(row.command, "pick:info:", 10) || !SDL_strncmp(row.command, "pick:patch:", 11);
+    bool old_mark = !SDL_strncmp(row.name, "* ", 2), asked = removal_asked(&row);
+    bool chosen = extra.data ? extra.selected && *extra.selected && !strcmp(row.command, extra.selected) : old_mark;
+    int cell = picker_cell_at(index, mouse_x, mouse_y);
+    bool pointed = (ring_shown && index == picker_index) || cell >= 0;
+    if (manage) fill((SDL_FRect){r.x + 8, r.y, r.w - 16, 1}, color(0x5d4122));
+    if (chosen || pointed || asked) fill(inner, (SDL_Color){122, 81, 31, chosen || asked ? 140 : 92});
+    if (asked) {
+        draw_picker_key(index, REMOVE_CELL, row.remove, 0xffd99a);
+        draw_picker_key(index, KEEP_CELL, extra.list.cancel, 0xffd99a);
+        return;
+    }
+    SDL_Color ink = color(chosen || pointed ? BRIGHT : INK);
+    if (manage) {
+        text_in((SDL_FRect){r.x + 14, r.y, r.w - 28, r.h}, BOOK, TEXT, row.name, color(pointed ? BRIGHT : 0xffd99a), CENTER);
+        return;
+    }
+    SDL_FRect state_area = picker_state_area(r), bin = picker_area(index, BIN_CELL), update = picker_area(index, UPDATE_CELL);
+    if (bin.w > 0) state_area.x -= 8;
+    float end = update.w > 0 ? update.x : state_area.x;
+    char* title = row.name + (old_mark ? 2 : 0);
+    draw_row_name((SDL_FRect){inner.x + 13, r.y, end - inner.x - 21, r.h}, title, sizeof(row.name) - 2, row.version, ink);
+    if (update.w > 0) draw_picker_key(index, UPDATE_CELL, row.update, 0xffd99a);
+    else {
+        clip_to(state_area);
+        text_in(state_area, BOOK, TEXT, row.state, color(away ? MUTED : 0xc9b28a), RIGHT);
+        SDL_SetRenderClipRect(renderer, NULL);
+    }
+    if (bin.w > 0) {
+        fill((SDL_FRect){bin.x, bin.y, 1, bin.h}, color(0x5d4122));
+        draw_piece(cell == BIN_CELL && !extra.list.busy ? ICON_BIN_LIT : ICON_BIN, (SDL_FRect){bin.x + 14, r.y + 5, 17, 17});
+    } else if (chosen || can_load)
+        draw_piece(chosen ? ICON_CHOSEN : ICON_DOWNLOAD, (SDL_FRect){inner.x + inner.w - 27, r.y + 5, 17, 17});
+}
 
 static void draw_picker(void)
 {
@@ -668,36 +906,24 @@ static void draw_picker(void)
         text_in((SDL_FRect){r.x + 14, r.y, r.w - 28, r.h}, BOOK, TEXT, *heading ? heading : "Checking languages...", color(MUTED), LEFT);
         return;
     }
-    for (int i = 0; i < rows; ++i) {
-        Row row;
-        int index = i + picker_scroll;
-        if (!read_row(index, &row)) continue;
-        SDL_FRect r = picker_row(i), inner = {r.x + 1.5f, r.y, r.w - 3, r.h};
-        bool manage = !*row.state, can_load = !SDL_strncmp(row.command, "pick:download:", 14);
-        bool away = !SDL_strncmp(row.command, "pick:info:", 10) || !SDL_strncmp(row.command, "pick:patch:", 11), old_mark = !SDL_strncmp(row.name, "* ", 2);
-        bool chosen = extra.data ? extra.selected && *extra.selected && !strcmp(row.command, extra.selected) : old_mark;
-        bool pointed = index == picker_index || inside(r, mouse_x, mouse_y);
-        if (manage) fill((SDL_FRect){r.x + 8, r.y, r.w - 16, 1}, color(0x5d4122));
-        if (chosen || pointed) fill(inner, (SDL_Color){122, 81, 31, chosen ? 140 : 92});
-        if (index == picker_index && ring_shown) frame(inner, 1, color(0xffe3a6));
-        SDL_Color ink = color(chosen || pointed ? BRIGHT : INK);
-        if (manage) {
-            text_in((SDL_FRect){r.x + 14, r.y, r.w - 28, r.h}, BOOK, TEXT, row.name, color(pointed ? BRIGHT : 0xffd99a), CENTER);
-            continue;
+    for (int i = 0; i < rows; ++i) draw_picker_row(i + picker_scroll);
+    if (picker_foot()) {
+        float y = picker_row(rows).y;
+        fill((SDL_FRect){box.x + 8.5f, y + 2, box.w - 17, 1}, color(0x5d4122));
+        if (list_note.count > 0) {
+            list_note.box.y = y + 7 + (22 - list_note.pitch) / 2;
+            draw_flow(&list_note, color(extra.list.warning ? WARNING : MUTED));
         }
-        SDL_FRect state_area = picker_state_area(r), name = {inner.x + 13, r.y, state_area.x - inner.x - 21, r.h};
-        char* title = row.name + (old_mark ? 2 : 0);
-        shorten(title, sizeof(row.name) - 2, TEXT, name.w);
-        clip_to(name);
-        text_in(name, BOOK, TEXT, title, ink, LEFT);
-        clip_to(state_area);
-        text_in(state_area, BOOK, TEXT, row.state, color(away ? MUTED : 0xc9b28a), RIGHT);
-        SDL_SetRenderClipRect(renderer, NULL);
-        if (chosen || can_load)
-            draw_piece(chosen ? ICON_CHOSEN : ICON_DOWNLOAD, (SDL_FRect){inner.x + inner.w - 27, r.y + 5, 17, 17});
+        draw_picker_key(count, REFRESH_CELL, extra.list.refresh, GOLD);
+        draw_picker_key(count, ZIP_CELL, extra.list.zip, GOLD);
+    }
+    if (ring_shown) {
+        SDL_FRect r = picker_area(picker_index, picker_cell);
+        if (r.w == at.list.w) r = (SDL_FRect){r.x + 1.5f, r.y, r.w - 3, r.h};
+        frame(r, 1, color(0xffe3a6));
     }
     if (count > rows) {
-        float length = box.h - 8, from = length * picker_scroll / count;
+        float length = rows * PICKER_ROW, from = length * picker_scroll / count;
         fill((SDL_FRect){box.x + box.w - 5, box.y + 4 + from, 3, length * rows / count}, color(0xa87a3a));
     }
 }
@@ -744,7 +970,7 @@ static void draw_language(void)
         SDL_utf8strlcpy(name, colon ? colon + 1 + strspn(colon + 1, " ") : picker_caption, sizeof(name));
     }
     text_in((SDL_FRect){r.x + 1, r.y - 2, r.w - 2, 19}, BOOK, TEXT, caption, color(GOLD), LEFT);
-    bool enabled = (items[LANGUAGE].is & ENABLED) != 0;
+    bool enabled = (items[LANGUAGE].is & ENABLED) || picker_tab;
     draw_well(field, picker_tab || pointed_at(LANGUAGE));
     float room = field.w - 9 - 10;
     if (enabled) {
@@ -811,9 +1037,7 @@ static void draw_small_key(enum Item item, const char* label, bool on)
 {
     SDL_FRect r = items[item].r;
     bool enabled = (items[item].is & ENABLED) != 0;
-    if (on) fill(r, (SDL_Color){122, 81, 31, 102});
-    frame(r, 1, color(on || pointed_at(item) ? 0xd2a45a : 0x6a4d2a));
-    text_in((SDL_FRect){r.x + 6, r.y, r.w - 12, r.h}, BOOK, TEXT, label, color(!enabled ? MUTED : on || pointed_at(item) ? BRIGHT : GOLD), CENTER);
+    draw_key(r, label, !enabled ? MUTED : on || pointed_at(item) ? BRIGHT : GOLD, on, pointed_at(item));
 }
 
 static void draw_news(void)
@@ -1109,29 +1333,37 @@ static bool picker_event(const SDL_Event* event)
     if (!picker_tab) return false;
     switch (event->type) {
     case SDL_EVENT_MOUSE_WHEEL:
-        picker_move(event->wheel.y > 0 ? -3 : 3);
+        picker_wheel(event->wheel.y > 0 ? -3 : 3);
         return true;
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (event->button.button == SDL_BUTTON_LEFT) {
-            for (int i = 0; i < PICKER_VISIBLE && picker_line(i + picker_scroll); ++i) {
-                if (inside(picker_row(i), event->button.x, event->button.y)) {
-                    picker_choose(i + picker_scroll);
+            for (int i = picker_scroll; i <= picker_count(); ++i) {
+                int cell = picker_cell_at(i, event->button.x, event->button.y);
+                if (cell >= 0) {
+                    picker_choose(i, cell);
                     return true;
                 }
             }
-            action("close-picker");
+            if (!picker_foot() || !inside(picker_box(), event->button.x, event->button.y)) action("close-picker");
         }
         return true;
     case SDL_EVENT_KEY_DOWN:
         ring_shown = true;
         switch (event->key.key) {
-        case SDLK_ESCAPE: action("close-picker"); break;
+        case SDLK_ESCAPE:
+            if (*removal) {
+                *removal = 0;
+                picker_cell = ROW_CELL;
+            } else action("close-picker");
+            break;
         case SDLK_UP: picker_move(-1); break;
         case SDLK_DOWN: picker_move(1); break;
-        case SDLK_PAGEUP: picker_move(-PICKER_VISIBLE); break;
-        case SDLK_PAGEDOWN: picker_move(PICKER_VISIBLE); break;
+        case SDLK_LEFT: picker_turn(-1); break;
+        case SDLK_RIGHT: picker_turn(1); break;
+        case SDLK_PAGEUP: picker_move(-picker_rows()); break;
+        case SDLK_PAGEDOWN: picker_move(picker_rows()); break;
         case SDLK_TAB: picker_move(event->key.mod & SDL_KMOD_SHIFT ? -1 : 1); break;
-        case SDLK_RETURN: case SDLK_SPACE: picker_choose(picker_index); break;
+        case SDLK_RETURN: case SDLK_SPACE: picker_choose(picker_index, picker_cell); break;
         }
         return true;
     default: return false;

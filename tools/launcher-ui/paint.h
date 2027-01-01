@@ -680,7 +680,7 @@ static void draw_stage(double seconds)
 enum Piece {
     KEY_DARK, KEY_LIT, PLAQUE, WELL, WELL_OPEN, PANEL, RING, BADGE,
     SIGN_WEBSITE, SIGN_DISCORD, SIGN_GITHUB, SIGN_WEBSITE_LIT, SIGN_DISCORD_LIT, SIGN_GITHUB_LIT,
-    ICON_DOWN, ICON_UP, ICON_CROSS, ICON_TICK, ICON_CHOSEN, ICON_DOWNLOAD, ICON_DONE
+    ICON_DOWN, ICON_UP, ICON_CROSS, ICON_TICK, ICON_CHOSEN, ICON_DOWNLOAD, ICON_DONE, ICON_BIN, ICON_BIN_LIT
 };
 enum { PANEL_MARGIN = 18, KEPT_PIECES = 64 };
 static struct { int piece, w, h; SDL_Texture* texture; } kept[KEPT_PIECES];
@@ -784,7 +784,10 @@ static float round_edge(float x, float y, float w, float h, float radius)
 }
 static float covers(float distance) { return SDL_clamp(.5f - distance * density, 0.f, 1.f); }
 
-typedef struct Icon { float side, stroke; Uint32 rgb; int count; float lines[5][4]; } Icon;
+typedef struct Icon { float side, stroke; Uint32 rgb; int count; float lines[9][4]; } Icon;
+/* The lid, its handle, the sides and the bottom, and two ribs. */
+#define BIN_LINES {3, 4.6f, 14, 4.6f}, {6.5f, 4.4f, 6.5f, 2.7f}, {6.5f, 2.7f, 10.5f, 2.7f}, {10.5f, 2.7f, 10.5f, 4.4f}, \
+    {4.4f, 4.8f, 5.1f, 14.4f}, {5.1f, 14.4f, 11.9f, 14.4f}, {11.9f, 14.4f, 12.6f, 4.8f}, {7.2f, 7.2f, 7.2f, 12}, {9.8f, 7.2f, 9.8f, 12}
 static const Icon icons[] = {
     [ICON_DOWN - ICON_DOWN] = {12, 2, 0xd2a45a, 2, {{1, 3.5f, 6, 8.5f}, {6, 8.5f, 11, 3.5f}}},
     [ICON_UP - ICON_DOWN] = {12, 2, 0xd2a45a, 2, {{1, 8.5f, 6, 3.5f}, {6, 3.5f, 11, 8.5f}}},
@@ -793,6 +796,8 @@ static const Icon icons[] = {
     [ICON_CHOSEN - ICON_DOWN] = {17, 1.6f, 0xf1d08c, 2, {{2.5f, 9, 6.5f, 13}, {6.5f, 13, 14.5f, 4}}},
     [ICON_DOWNLOAD - ICON_DOWN] = {17, 1.6f, 0xb9925a, 4, {{8.5f, 2, 8.5f, 10.5f}, {5, 7.3f, 8.5f, 10.9f}, {8.5f, 10.9f, 12, 7.3f}, {3, 14.3f, 14, 14.3f}}},
     [ICON_DONE - ICON_DOWN] = {16, 2.1f, 0xd9c07f, 2, {{2.7f, 8.4f, 6.2f, 12}, {6.2f, 12, 13.3f, 3.6f}}},
+    [ICON_BIN - ICON_DOWN] = {17, 1.6f, 0xb9925a, 9, {BIN_LINES}},
+    [ICON_BIN_LIT - ICON_DOWN] = {17, 1.6f, 0xf03728, 9, {BIN_LINES}},
 };
 
 static void paint_shape(Picture* to, enum Piece piece)
