@@ -7,7 +7,7 @@
  * F x y w h kind   P a button, A an arrow, T a frame of brass, R a strip of filters, G any other
  *                  piece of the painted window; and in both looks M a mark of an item, V the
  *                  mark of a merchant short of gold, H a portrait, O the lens, I a sign of
- *                  money or ammunition, W one of attack or defence
+ *                  money or ammunition, W one of attack or defence, S a thing in a merchant's list
  */
 #include <SDL3/SDL.h>
 static void probe_piece(int piece, SDL_FRect rect);
@@ -118,7 +118,7 @@ static void world(void)
         wear(12, HERO, OBJ_TYPE_GENERIC, 1);
     }
     if (has(MERCHANT)) {
-        for (int i = 0; i < 11; i++) put(20 + i, SELLER, i == 2 ? OBJ_TYPE_WEAPON : OBJ_TYPE_GENERIC, 1, 1, i % 10, i / 10);
+        for (int i = 0; i < 11; i++) put(20 + i, SELLER, i == 2 ? OBJ_TYPE_WEAPON : OBJ_TYPE_GENERIC, 1, i == 2 ? 4 : 1, i % 10, i / 10);
         things[21].count = 12;
     } else if (other) {
         put(40, other, OBJ_TYPE_WEAPON, 1, 4, 0, 0);

@@ -799,7 +799,7 @@ static void inventory_scroll(int direction)
     }else modern_inventory_scroll(direction);
 }
 
-static void inventory_stock(const ModernInventory* inv,SDL_FRect r)
+static void inventory_stock(const ModernInventory* inv,SDL_FRect r,float cell)
 {
     int count=0;
     int64_t held=inven_ui_drag_item_obj_get();
@@ -846,7 +846,7 @@ static void inventory_stock(const ModernInventory* inv,SDL_FRect r)
         /* NPC-to-player only. Never run the player's scripted sell check here. */
         int cost=inv->target!=modern_party_selected()?item_cost(obj,inv->target,inv->pc,false):0;
         if(drawing_game_window){
-            game_stock_row(row,obj,label,cost);
+            game_stock_row(row,obj,label,cost,cell);
             continue;
         }
         if(cost>0){
@@ -978,7 +978,7 @@ static void draw_inventory(void)
             text_in_button(p.target_toggle,734,inventory_toggle_label(inv.target_paperdoll),false,true);
         if(inv.merchant){
             game_tray(p.rack);
-            inventory_stock(&inv,p.rack);
+            inventory_stock(&inv,p.rack,p.grid.w/10);
         }else if(inv.target_paperdoll)equipment_slots(p.rack,1,inv.mode,inv.target);
         else if(inv.rows==12 && !inv.scroll_limit) {
             float tw=fminf(p.cw,p.rack.h*10/12);

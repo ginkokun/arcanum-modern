@@ -72,6 +72,8 @@ HOOKS = {
     'modern_inventory_window.inc': (
         within('static void game_portrait(int64_t viewer, int64_t obj, SDL_FRect face)\n{\n', "    probe_face(face, 'H');\n"),
         before('    draw_portrait(portrait_get(inv->pc), face);\n', "    probe_face(face, 'H');\n"),
+        before('    inventory_item(obj_field_int32_get(item, OBJ_F_ITEM_INV_AID), (SDL_FRect) { r.x + edge + (art - wide) / 2,',
+               "    probe_face((SDL_FRect) { r.x + edge + (art - wide) / 2, r.y + (r.h - tall) / 2, wide, tall }, 'S');\n"),
         before('\n    if (coin) inventory_item(', "\n    if (coin) probe_face((SDL_FRect) { 0, 0, side, side }, 'I');"),
         before('        if (proto && side > 12) inventory_item(', "        if (proto && side > 12) probe_face((SDL_FRect) { x, y, side, side }, 'I');\n")),
 }
@@ -237,6 +239,17 @@ def misplaced(before, window, sign=12):
         rects = [*places.values()]
         if kind == 'P' and not any(menu.near(rect, face, 2) for rect in rects) or kind == 'A' and not any(menu.outside(face, rect) < 1 for rect in rects):
             yield f'shows a button that cannot be clicked: {face}'
+    # A thing for sale is no larger than in the player's bag beside the list. The third one is four cells high.
+    goods = [face for face, kind in window.faces if kind == 'S']
+    cell = next((rect[2] / 10 for name, rect in places.items() if name.startswith(OWN_FIELD)), None)
+    if goods and cell:
+        for i, face in enumerate(goods):
+            if face[2] > cell + .1 or face[3] > cell * (4 if i == 2 else 1) + .1:
+                yield f'shows a thing for sale larger than in the bag: {face}, a cell is {cell:.1f}'
+        if min(min(face[2:]) for face in goods) < min(cell, 50) - .1 or goods[2][3] < cell + 1:
+            yield f'shows things for sale smaller than they may be: {goods}'
+    elif window.name.startswith(('trade', 'shop')) and not goods:
+        yield 'shows nothing for sale'
     names = list(places)
     for i, first in enumerate(names):
         for second in names[i + 1:]:
