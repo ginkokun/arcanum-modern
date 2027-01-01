@@ -28,9 +28,9 @@ static void talk_words(SDL_FRect board, SDL_FRect view, int portrait, bool arrow
 {
     talk_piece(PANEL_TALK_WORDS, board);
     talk_piece(PANEL_TALK_GLASS, (SDL_FRect) { view.x - 5, view.y - 6, arrows ? view.w + 12 : 414, view.h + 12 });
-    /* Beside the steel corner and clear of the glass. */
-    world_piece(PANEL_EYE, (SDL_FRect) { view.x + 1, view.y - 62.5f, 42, 50.8f });
-    portrait_laid(portrait, (SDL_FRect) { view.x + 3.1f, view.y - 60.4f, 37.9f, 46.7f }, true);
+    /* Wood is seen between its frame and the steel corner, the glass and the name. */
+    world_piece(PANEL_EYE, (SDL_FRect) { view.x + 3.5f, view.y - 60.7f, 40.5f, 49 });
+    portrait_laid(portrait, (SDL_FRect) { view.x + 5.5f, view.y - 58.7f, 36.5f, 45 }, true);
 }
 
 /* The plate of an arrow in the place that answers: on the wood, clear of the steel corners. */

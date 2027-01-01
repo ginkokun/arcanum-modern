@@ -133,6 +133,7 @@ static void party_tip(const char* detail,float y)
     float room=fminf(fminf(canvas_w-162,696),hud_tip_right(y,text_line_height())-114-28.4f);
     SDL_FRect tip=hud_tip_size(detail,fminf(room,text_measure(0,detail)),100,12,8);
     tip.x=114;tip.y=fmaxf(8,fminf(canvas_h-tip.h-8,y));
+    tip.y=hud_tip_clear(tip,pad_tips_over);
     hud_tip(detail,tip,12,8);
 }
 static void party_order(SDL_FRect menu,int row,int action,const char* label,bool available)

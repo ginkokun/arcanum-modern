@@ -50,7 +50,7 @@ static void tutorial_draw_lesson(void)
     static unsigned initial_slot;
     static float initial_zoom;
     static bool initial_toggle,portrait_seen,search_seen;
-    tutorial_next_rect=tutorial_note=(SDL_FRect){0};
+    tutorial_next_rect=tutorial_note=tutorial_over=(SDL_FRect){0};
     if(!tutorial_available || tutorial_starting || !visible())return;
     int64_t pc=player_get_local_pc_obj();
     int64_t guide=tutorial_actor("G_9446D492_810B_D640_A404_25CBFAC90F01");
@@ -460,6 +460,7 @@ static void tutorial_draw_lesson(void)
     float top=112;
     // A connected controller can still show its HUD during keyboard lessons.
     if(tutorial_gamepad || (gamepad.active && gamepad.enabled && gamepad.device))top=tactical_active()?240:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+92;
+    if(pad_tips_over.w>0)top=fmaxf(top,pad_tips_over.y+pad_tips_over.h+8);
     /* Journal filters sit below the book. Other panels put their controls
      * at the bottom of the screen, including the map's route button. */
     float footer=tutorial_gamepad && panel && !journal?128:5;
@@ -469,6 +470,7 @@ static void tutorial_draw_lesson(void)
     SDL_FRect note={(canvas_w-width)/2,panel||journal?canvas_h-height-footer:top,width,height};
     tutorial_pad_visible=tutorial_gamepad;
     if(panel==2)tutorial_note=note;
+    if(!panel && !journal)tutorial_over=note;
     if(slip_sheet || tutorial_gamepad)hud_slip(note);
     else {fill(note,(SDL_Color){28,21,15,245});outline(note,GOLD);}
     menu_paragraph(hint,(SDL_FRect){note.x+side,note.y+(height-rows*text_line_height())/2+(slip_sheet?.65f:0),text_width,rows*text_line_height()},0,slip_sheet?GAME_TEXT:GOLD);

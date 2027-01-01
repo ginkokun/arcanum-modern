@@ -1173,7 +1173,8 @@ static void pad_draw_silhouette(int64_t obj, TigRect rect, float sx, float sy, S
     SDL_RenderTexture(renderer, pad_silhouette_tex, NULL, &dst);
 }
 
-static void pad_draw_interaction(void)
+/* tips is the row below the top panel, which the plate keeps clear of. */
+static void pad_draw_interaction(SDL_FRect tips)
 {
     if(pad_cursor_mode || party_menu_obj || !pad_world_ready() || intgame_mode_get()!=INTGAME_MODE_MAIN || tactical_active())return;
     int64_t actor=combat_input_actor();
@@ -1187,7 +1188,8 @@ static void pad_draw_interaction(void)
     char raw[MAX_STRING]="";
     object_examine_display(obj,player_get_local_pc_obj(),raw,sizeof(raw));
     const char* name=game_text(raw);
-    float width=*name?fminf(420,text_measure(0,name)+54):38;
+    float sign=slip_sheet?pad_tip_sign(1):28;
+    float width=*name?fminf(392+sign,text_measure(0,name)+26+sign):sign+10;
     float height=fmaxf(38,text_line_height()+6);
     float left=SDL_clamp(bounds.x+(bounds.w-width)/2,4,canvas_w-width-4);
     float top=bounds.y;
@@ -1196,9 +1198,12 @@ static void pad_draw_interaction(void)
     if(left<(player.x+player.width)*sx && left+width>player.x*sx && top-height<(player.y+player.height)*sy)
         top=fminf(top,player.y*sy);
     SDL_FRect prompt={left,SDL_clamp(top-height-5,4,canvas_h-height-4),width,height};
-    fill(prompt,(SDL_Color){12,9,7,225});
-    pad_glyph((SDL_FRect){left+5,prompt.y+(height-28)/2,28,28},modern_pad_confirm(&gamepad));
-    if(*name)text_compact(name,left+42,prompt.y+(height-text_line_height())/2,width-50,false,MENU_IVORY);
+    prompt.y=hud_tip_clear(prompt,tips);
+    if(slip_sheet)hud_slip(prompt);
+    else fill(prompt,(SDL_Color){12,9,7,225});
+    pad_glyph((SDL_FRect){left+(slip_sheet && *name?7.5f:5),prompt.y+(height-sign)/2,sign,sign},modern_pad_confirm(&gamepad));
+    if(*name && slip_sheet)button_label(0,name,(SDL_FRect){left+13.7f+sign,prompt.y,width-sign-19,height},false,GAME_TEXT);
+    else if(*name)text_compact(name,left+42,prompt.y+(height-text_line_height())/2,width-50,false,MENU_IVORY);
 }
 
 /* The controller moves a focus between controls, as opposed to a free pointer. */
@@ -1453,6 +1458,8 @@ static void game_focus(SDL_FRect r, SDL_FRect cell)
 
 static void pad_draw(void)
 {
+    SDL_FRect tips=pad_tips_over;
+    pad_tips_over=(SDL_FRect){0};
     if(pad_screen()!=4)pad_collect_focus(); /* Dialogues collect before drawing the answers. */
     if(!gamepad.active || !gamepad.enabled || !gamepad.device)return;
     if(pad_radial || pad_binding.type){pad_draw_wheel();return;}
@@ -1480,7 +1487,7 @@ static void pad_draw(void)
         float sx=canvas_w/hrp_iso_window_width_get(),sy=canvas_h/hrp_iso_window_height_get();
         selection=(SDL_FRect){target.x*sx,target.y*sy,target.width*sx,target.height*sy};
         pad_draw_silhouette(pad_target,target,sx,sy,combat?(SDL_Color){228,32,24,255}:GOLD);
-    } else if(!modal)pad_draw_interaction();
+    } else if(!modal)pad_draw_interaction(tips);
     if(hud_hidden && !modal)return;
     bool inv_panel=native_panel()==2;
     ModernInventory inv_state={0};
@@ -1491,7 +1498,6 @@ static void pad_draw(void)
         return;
     }
     bool binding=(inv_panel || native_panel()==5) && !item_menu_valid();
-    float width=modal?((pad_options() || pad_sheet())?fminf(1160,canvas_w-24):inv_panel?fminf(1200,canvas_w-24):binding?740:native_panel()==3?980:360):fminf(1200,canvas_w-24);
     if(inv_single && inventory_party.count) {
         /* The party's portraits share this row. */
         SDL_FRect last=inventory_party.tiles[inventory_party.count-1];
@@ -1499,50 +1505,49 @@ static void pad_draw(void)
         if(pad_inventory_tips(right,last.y+(last.h-40)/2,false)<=room)pad_inventory_tips(right,last.y+(last.h-40)/2,true);
         return;
     }
-    float x=(canvas_w-width)/2;
-    /* The tactical maintained-spells panel occupies y=82..146. */
-    float y=modal?(native_menu()?canvas_h-36:8):tactical_active()?154:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+8;
-    if(combat && SDL_HasRectIntersectionFloat(&selection,&(SDL_FRect){x,y,width,76}))
-        y=selection.y+selection.h+6;
-    /* On the lower wood of a menu's board, below its brass. */
-    if(modal)fill((SDL_FRect){x,y+(native_menu()?3:0),width,40},(SDL_Color){12,9,7,220});
-    float first=modal?x:x+(width-(combat?980:360))/2;
-    pad_glyph((SDL_FRect){first+8,y+6,28,28},modern_pad_confirm(&gamepad));
-    button_label(0,modal?tr("Valider","Confirm"):pad_aiming()?tr("Viser","Target"):combat?tr("Attaquer","Attack"):tr("Interagir","Interact"),(SDL_FRect){first+44,y+2,125,36},true,GOLD);
-    pad_glyph((SDL_FRect){first+188,y+6,28,28},modern_pad_back(&gamepad));
-    button_label(0,tr("Retour","Back"),(SDL_FRect){first+224,y+2,125,36},true,GOLD);
+    pad_tip_count=0;
+    pad_tip_add(pad_button_mark(modern_pad_confirm(&gamepad)),
+        modal?tr("Valider","Confirm"):pad_aiming()?tr("Viser","Target"):combat?tr("Attaquer","Attack"):tr("Interagir","Interact"));
+    pad_tip_add(pad_button_mark(modern_pad_back(&gamepad)),tr("Retour","Back"));
     if(combat) {
-        pad_glyph((SDL_FRect){first+368,y+6,28,28},SDL_GAMEPAD_BUTTON_NORTH);
         int64_t portrait=modern_portrait_target();
         if(portrait) {
-            // Show the camera focus frame and the name of its subject.
-            float cx=first+420,cy=y+20;
-            for(int i=-1;i<=1;i+=2)for(int j=-1;j<=1;j+=2){
-                fill((SDL_FRect){cx+i*8-4,cy+j*9-1,8,2},GOLD);
-                fill((SDL_FRect){cx+i*11-1,cy+j*6-4,2,8},GOLD);
-            }
-            fill((SDL_FRect){cx-2,cy-2,4,4},GOLD);
-            char name[MAX_STRING]="";
+            char name[MAX_STRING]="",line[1024];
             object_examine_display(portrait,player_get_local_pc_obj(),name,sizeof(name));
-            text_compact(game_text(name),first+441,y+20-text_line_height()/2,180,false,GOLD);
-        } else button_label(0,tr("Quitter le combat","Leave combat"),(SDL_FRect){first+404,y+2,208,36},true,GOLD);
-        pad_glyph((SDL_FRect){first+638,y+6,40,28},SDL_GAMEPAD_BUTTON_RIGHT_STICK);
-        button_label(0,tr("Cible suivante","Next target"),(SDL_FRect){first+686,y+2,286,36},true,GOLD);
+            SDL_strlcpy(line,game_text(name),sizeof(line));
+            button_text_fit(0,line,180*fmaxf(1,text_scale/100.0f));
+            pad_tip_add(PAD_NORTH,line);
+            pad_tips[pad_tip_count-1].frame=true;
+        } else pad_tip_add(PAD_NORTH,tr("Quitter le combat","Leave combat"));
+        pad_tip_add(PAD_R3,tr("Cible suivante","Next target"));
     }
-    if(pad_sheet()) {
-        pad_hint(0,pad_action_available(2420)
-            ?tr("LT + gauche (-) / droite (+) · LB/RB (perso) · RT (zone)","LT + left (-) / right (+) · LB/RB (member) · RT (section)")
-            :tr("LT + gauche (-) / droite (+) · LB/RB (zone)","LT + left (-) / right (+) · LB/RB (section)"),
-            (SDL_FRect){x+365,y+2,width-373,36},true,MUTED);
-    } else if(pad_options()) {
-        pad_hint(0,tr("Haut/bas : ligne · Gauche/droite : régler · LB/RB : onglets","Up/down: row · Left/right: adjust · LB/RB: tabs"),
-            (SDL_FRect){x+365,y+2,width-373,36},true,MUTED);
-    } else if(binding) {
-        pad_glyph((SDL_FRect){x+368,y+6,28,28},SDL_GAMEPAD_BUTTON_WEST);
-        pad_hint(0,pad_binding_hint(),(SDL_FRect){x+404,y+2,width-412,36},true,GOLD);
-    } else if(native_panel()==3)pad_hint(0,tr("[LS] : déplacer · LT / RT : zoom","[LS]: pan · LT / RT: zoom"),(SDL_FRect){x+365,y+2,width-373,36},true,MUTED);
-    if(!modal)pad_hint(0,(!combat && !tactical_active() && party_count>0)
+    if(pad_sheet())pad_tips_read(pad_action_available(2420)
+        ?tr("LT + gauche (-) / droite (+) · LB/RB (perso) · RT (zone)","LT + left (-) / right (+) · LB/RB (member) · RT (section)")
+        :tr("LT + gauche (-) / droite (+) · LB/RB (zone)","LT + left (-) / right (+) · LB/RB (section)"),-1);
+    else if(pad_options())pad_tips_read(tr("Haut/bas : ligne · Gauche/droite : régler · LB/RB : onglets","Up/down: row · Left/right: adjust · LB/RB: tabs"),-1);
+    else if(binding)pad_tips_read(pad_binding_hint(),PAD_WEST);
+    else if(native_panel()==3)pad_tips_read(tr("[LS] : déplacer · LT / RT : zoom","[LS]: pan · LT / RT: zoom"),-1);
+    if(!modal)pad_tips_read((!combat && !tactical_active() && party_count>0)
         ? tr("LB : raccourcis · RB : menus · LT / RT : zoom · L3 : perso · Start : pause","LB: quick slots · RB: menus · LT / RT: zoom · L3: switch member · Start: pause")
-        : tr("LB : raccourcis · RB : menus · LT / RT : zoom · Start : pause","LB: quick slots · RB: menus · LT / RT: zoom · Start: pause"),
-        (SDL_FRect){x+8,y+38,width-16,34},true,MUTED);
+        : tr("LB : raccourcis · RB : menus · LT / RT : zoom · Start : pause","LB: quick slots · RB: menus · LT / RT: zoom · Start: pause"),-1);
+    if(modal) {
+        /* On the lower wood of a menu's board, below its brass; over a window, 4 units clear of
+         * its frame. */
+        PadTipsPlace row={4,12,canvas_w-12,36.67f};
+        if(native_menu())row=(PadTipsPlace){canvas_h-32.5f,12,canvas_w-12,32};
+        if(native_panel()==4) {
+            /* On the top panel, whose empty recesses should not show between the letters. */
+            row=(PadTipsPlace){9.3f,12,canvas_w-12,42.5f};
+            pad_tips_shade(pad_tips_lay(row,false));
+        }
+        pad_tips_lay(row,true);
+        return;
+    }
+    /* The tactical maintained-spells panel occupies y=82..146. */
+    PadTipsPlace place={tactical_active()?154.2f:top_bar_rect(0,0,0,TOP_BAR_SOURCE_HEIGHT).h+9.2f,12,canvas_w-11.7f,0};
+    if(party_visible())place.left=party_player_rect().x+party_player_rect().w+6.5f;
+    if(quest_tracker_shown())place.right=quest_tracker_rect().x-6.7f;
+    tips=pad_tips_lay(place,false);
+    if(combat && SDL_HasRectIntersectionFloat(&selection,&tips))place.top=selection.y+selection.h+6;
+    pad_tips_over=pad_tips_lay(place,true);
 }
