@@ -243,7 +243,7 @@ static void draw_item_refusal(void)
     float y=item_refusal.y>canvas_h/2?item_refusal.y-height-24:item_refusal.y+34;
     SDL_FRect box={SDL_clamp(item_refusal.x-width/2,16.f,canvas_w-width-16),
         SDL_clamp(y,8.f,fmaxf(8,canvas_h-height-8)),width,height};
-    hud_panel(box);
+    hud_slip(box);
     draw_item_mark(FIT_UNUSABLE,box.x+14,box.y+12+(line-side)/2,side);
-    menu_paragraph(item_refusal.text,(SDL_FRect){box.x+side+24,box.y+12,text_width,height-24},0,GOLD);
+    menu_paragraph(item_refusal.text,(SDL_FRect){box.x+side+24,box.y+12,text_width,height-24},0,slip_sheet?GAME_TEXT:GOLD);
 }
