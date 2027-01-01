@@ -234,6 +234,10 @@ Hover adds light to a face and leaves its size and place alone. The light falls 
 
 What the buttons of a controller do stands in one row below the top panel, drawn by modern_pad_tips.inc: the sign, then its word, without colons, dots or brackets between the two. The shade behind it has no edges, only a faint thread of brass above and below. Between the party and the tracked quest the row takes as few lines as fit, and a sign never parts from its word. Over a window it is one line, 4 units clear of the brass of its frame; over a menu it lies on the lower wood of the board. Signs are 28 units high and grow with the letters. Any other row of tips over the world or over a window uses pad_tips_shade for its ground. A hint, a lesson and a name over the world never lie on the row: hud_tip_clear puts them right below it, unless there is just room between it and their control. The name of what the controller is about to use stands on a slip with the same sign.
 
+### What people say
+
+A line over a head lies on a flat plate of its own, drawn by modern_speech.inc: dark enough to read on any ground, with one thin thread and a small tail that points at the speaker. It has no wood and no corners of steel, for it belongs to the person and not to the panels. The plate is as long as its longest row, at most 358 units of words at the usual size of letters, and keeps the four colors of the engine. Plates never lie on each other, on a panel, on the party or on the tracked quest while another place is near: the shortest is placed first, a longer one stands aside or up to 125 units higher, and only then below the speaker with its tail turned up. A plate keeps its place beside its speaker and looks for another only when it comes to cover something or to leave the screen; it glides there.
+
 ### Motion
 
 A lit sign breathes slowly between 86% and 100% of its brightness. The sand glass has a picture for every four minutes of the hour, and two grains fall by the clock of the game. Five small bubbles rise through each flask in about half a minute. All of them stand still while a window is open. No motion delays a command.

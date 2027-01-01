@@ -16,6 +16,7 @@ static void probe_slip(SDL_FRect rect);
 static void probe_light(SDL_FRect rect);
 static void probe_tip(const char* text, const int* signs, int count, SDL_FRect rect, float words_at);
 static void probe_shade(SDL_FRect rect);
+static void probe_speech(SDL_FRect rect, float tail, int side);
 static void probe_portrait(SDL_Texture* texture, SDL_FRect src, SDL_FRect dst, SDL_FRect frame, bool sign);
 static void probe_sky(float middle, float midnight, float hour, int moon);
 /* What stands in front of the hero, and whether the controller holds a target. */
@@ -94,6 +95,15 @@ bool modern_dialog_anchor(int* x, int* y)
     *x = talk_x;
     *y = talk_y;
     return true;
+}
+
+static ModernBubble spoken[8];
+static int spoken_count;
+int modern_bubbles(ModernBubble* bubbles, int capacity)
+{
+    assert(spoken_count <= capacity);
+    memcpy(bubbles, spoken, sizeof(*spoken) * spoken_count);
+    return spoken_count;
 }
 
 bool dialog_ui_is_local_pc_in_dialog(void) { return false; }
@@ -390,7 +400,7 @@ static bool has_grain(int piece)
 {
     return !(piece >= PANEL_LIQUID_HEALTH && piece <= PANEL_BAR_POISON) && !(piece >= PANEL_SKY && piece <= PANEL_MOON_7)
         && piece != PANEL_TUBE_ALLY && piece != PANEL_TUBE_FOE && !(piece >= PANEL_TUBE_HEALTH && piece <= PANEL_TUBE_POISON) && !(piece >= PANEL_POINTS_LEFT && piece <= PANEL_POINTS_NONE)
-        && piece != PANEL_THREAD_STATE;
+        && piece != PANEL_THREAD_STATE && piece != PANEL_SPEECH_SHADE && piece != PANEL_SPEECH_TAIL_SHADE;
 }
 
 static int drawn_out;
@@ -1307,6 +1317,137 @@ static void tips_check(void)
     stdout = lines;
 }
 
+/* ---- What people say -------------------------------------------------------- */
+
+static struct { SDL_FRect rect; float tail; int side; } plates[8];
+static int plate_count;
+static void probe_speech(SDL_FRect rect, float tail, int side)
+{
+    assert(plate_count < SDL_arraysize(plates));
+    plates[plate_count].rect = rect;
+    plates[plate_count].tail = tail;
+    plates[plate_count++].side = side;
+}
+
+static void speaks(float x, float y, const char* text)
+{
+    static char said[8][1000];
+    SDL_strlcpy(said[spoken_count], text, sizeof(said[0]));
+    spoken[spoken_count] = (ModernBubble) { .text = said[spoken_count], .type = spoken_count % 4, .speaker = 500 + spoken_count, .width = 200, .height = 40,
+        .head_x = (int)(x * screen_w), .head_y = (int)(y * screen_h) };
+    spoken_count++;
+}
+
+/* Draws so many frames of 16 ms. No plate leaves the screen or its own tail in any of them. */
+static void speech_frames(int frames)
+{
+    for (int i = 0; i < frames; i++) {
+        probe_ticks += 16;
+        plate_count = laid_count = 0;
+        draw_world_bubbles();
+        tip_check(plate_count == spoken_count);
+        for (int k = 0; k < plate_count; k++) {
+            SDL_FRect r = plates[k].rect;
+            tip_check(r.x > 19 && r.x + r.w < canvas_w - 19 && r.y > 89 && r.y + r.h < canvas_h - 149);
+            tip_check(plates[k].tail > r.x + 14 && plates[k].tail < r.x + r.w - 14);
+        }
+        if (gamepad.active) tips_draw();
+    }
+}
+
+static bool speech_free(void)
+{
+    SDL_FRect taken[24];
+    int count = speech_taken(taken);
+    for (int i = 0; i < plate_count; i++) taken[count++] = plates[i].rect;
+    for (int i = 0; i < plate_count; i++)
+        for (int k = 0; k < count - plate_count + i; k++)
+            if (rect_meets(plates[i].rect, taken[k])) return false;
+    return true;
+}
+
+static void speech_check(void)
+{
+    if (!world_sheet) return;
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    for (scene = 0; scene < SDL_arraysize(opened); scene++) {
+        if (has(DIALOG) || has(HINT) || has(LOG)) continue;
+        panels_show();
+        spoken_count = 0;
+        speech_frames(1);
+        assert(!speech_count);
+        /* Several speak at once: every line can be read, and a plate that has its place stays there. */
+        speaks(.25f, .48f, words(3, 30));
+        speaks(.55f, .50f, words(4, 110));
+        speaks(.66f, .47f, words(5, 12));
+        speech_frames(1);
+        tip_check(speech_free()); /* at once, when they appear */
+        SDL_FRect at[3] = { plates[0].rect, plates[1].rect, plates[2].rect };
+        speech_frames(40);
+        for (int i = 0; i < 3; i++) tip_check(!memcmp(&at[i], &plates[i].rect, sizeof(*at)) && plates[i].side);
+        /* The view moves: the plates go with the speakers, and not otherwise. */
+        float dx = 12 * canvas_w / screen_w, dy = 6 * canvas_h / screen_h;
+        for (int i = 0; i < 3; i++) spoken[i].head_x += 12, spoken[i].head_y += 6;
+        speech_frames(1);
+        for (int i = 0; i < 3; i++) {
+            SDL_FRect r = plates[i].rect;
+            if (at[i].x < 21 || r.x + r.w > canvas_w - 21) continue;
+            tip_check(fabsf(r.x - at[i].x - dx) < 1.7f && fabsf(r.y - at[i].y - dy) < 1.7f);
+        }
+        /* One walks past the others: a plate glides out of the way and never jumps. */
+        for (int step = 0; step < 200; step++) {
+            SDL_FRect before[3];
+            for (int i = 0; i < 3; i++) before[i] = plates[i].rect;
+            spoken[2].head_x -= screen_w / 400;
+            speech_frames(1);
+            for (int i = 0; i < 3; i++) tip_check(fabsf(plates[i].rect.x - before[i].x) < canvas_w / 6 && fabsf(plates[i].rect.y - before[i].y) < canvas_h / 12);
+        }
+        speech_frames(60);
+        tip_check(speech_free());
+        /* One line ends, the others stay where they are. */
+        SDL_FRect longest = plates[0].rect;
+        spoken_count = 2;
+        speech_frames(1);
+        tip_check(!memcmp(&longest, &plates[0].rect, sizeof(longest)));
+        /* A speaker at the edge of the screen, or behind a panel. */
+        for (int place = 0; place < 25; place++) {
+            static const float across[] = { 0, .04f, .5f, .93f, 1 }, down[] = { 0, .08f, .2f, .6f, .99f };
+            spoken_count = 0;
+            speech_frames(1);
+            speaks(across[place % 5], down[place / 5], words(4, place % 2 ? 24 : 110));
+            speech_frames(1);
+            tip_check(speech_free() && plates[0].side);
+        }
+        /* The longest line of a script is not cut. */
+        spoken_count = 0;
+        char script[1000] = "";
+        while (strlen(script) < 850) SDL_strlcat(script, words(6, 90), sizeof(script)), SDL_strlcat(script, " ", sizeof(script));
+        speaks(.5f, .5f, script);
+        speech_frames(1);
+        tip_check(plates[0].rect.h > 5 * SPEECH_ROW * text_scale / 100);
+    }
+    /* The controller is at the speaker: his line leaves his name free. */
+    scene = 0;
+    panels_show();
+    gamepad.active = gamepad.enabled = true;
+    gamepad.device = (SDL_Gamepad*)&gamepad;
+    probe_near = 77;
+    stands = (TigRect) { screen_w / 2 - 30, screen_h / 2, 60, 80 };
+    spoken_count = 0;
+    speaks(.5f, .5f, words(3, 30));
+    speech_frames(60);
+    tip_check(pad_prompt_over.w > 0 && speech_free());
+    probe_near = 0;
+    spoken_count = 0;
+    memset(&gamepad, 0, sizeof(gamepad));
+    tips_draw();
+    tip_check(pad_prompt_over.w == 0);
+    fclose(stdout);
+    stdout = lines;
+}
+
 /* A lit sign is never dim and waits while a window is open. */
 static void motion_check(void)
 {
@@ -1364,6 +1505,7 @@ int main(int argc, char** argv)
         talk_check();
         motion_check();
         tips_check();
+        speech_check();
         clock_check();
         sand_check();
     }

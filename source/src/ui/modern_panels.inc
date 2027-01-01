@@ -1872,12 +1872,14 @@ static void draw_world_hover(void)
     if(detail->bar_count)ty+=26;
     for(int i=0;i<detail->extra_count;i++)draw_art(detail->extra_icons[i],(SDL_FRect){tx+i*28,ty,24,24},true);
 }
+static void draw_speech(const ModernBubble* bubbles,int count,const SDL_Color* colors);
 static void draw_world_bubbles(void)
 {
     if(journal || !visible())return;
     int panel=native_panel();if(panel && panel!=4 && panel!=8)return;
     ModernBubble bubbles[8];int count=modern_bubbles(bubbles,8);
     const SDL_Color colors[]={{235,229,207,255},{255,115,100,255},{136,229,138,255},{142,174,255,255}};
+    if(world_sheet){draw_speech(bubbles,count,colors);return;}
     float sx=canvas_w/hrp_iso_window_width_get(),sy=canvas_h/hrp_iso_window_height_get();
     for(int i=0;i<count;i++) {
         ModernBubble* b=&bubbles[i];const char* text=game_text(b->text);

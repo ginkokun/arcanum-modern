@@ -46,7 +46,7 @@ static void text_draw(int font,const char* text,float x,float y,SDL_Color color)
     paint->y=y;
 }
 '''
-code += '\n' + function('text_measure') + '\n' + function('text_paragraph')
+code += '\n' + function('text_measure') + '\n' + function('text_line_end') + '\n' + function('text_paragraph')
 code += r'''
 static void compare(const char* lf,const char* crlf,float width)
 {

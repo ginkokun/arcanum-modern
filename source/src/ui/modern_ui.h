@@ -171,6 +171,8 @@ void modern_fate_sync(bool native);
 typedef struct ModernBubble {
     const char* text;
     int type,x,y,width,height;
+    int64_t speaker;
+    int head_x,head_y; /* where a line over the speaker ends; the feet are 100 lower */
 } ModernBubble;
 int modern_bubbles(ModernBubble* bubbles,int capacity);
 void modern_bubbles_sync(bool native);

@@ -1199,6 +1199,7 @@ static void pad_draw_interaction(SDL_FRect tips)
         top=fminf(top,player.y*sy);
     SDL_FRect prompt={left,SDL_clamp(top-height-5,4,canvas_h-height-4),width,height};
     prompt.y=hud_tip_clear(prompt,tips);
+    pad_prompt_over=prompt;
     if(slip_sheet)hud_slip(prompt);
     else fill(prompt,(SDL_Color){12,9,7,225});
     pad_glyph((SDL_FRect){left+(slip_sheet && *name?7.5f:5),prompt.y+(height-sign)/2,sign,sign},modern_pad_confirm(&gamepad));
@@ -1459,7 +1460,7 @@ static void game_focus(SDL_FRect r, SDL_FRect cell)
 static void pad_draw(void)
 {
     SDL_FRect tips=pad_tips_over;
-    pad_tips_over=(SDL_FRect){0};
+    pad_tips_over=pad_prompt_over=(SDL_FRect){0};
     if(pad_screen()!=4)pad_collect_focus(); /* Dialogues collect before drawing the answers. */
     if(!gamepad.active || !gamepad.enabled || !gamepad.device)return;
     if(pad_radial || pad_binding.type){pad_draw_wheel();return;}

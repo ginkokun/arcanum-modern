@@ -178,6 +178,7 @@ static void text_draw(int font,const char* text,float x,float y,SDL_Color color)
 
 }
 '''
+code += '\n' + function(modern, 'text_line_end')
 code += '\n' + function(modern, 'text_paragraph')
 code += '\n' + function(mes, 'mes_load_written_document')
 names_start=written.index('static const char* written_ui_mes_file_names')

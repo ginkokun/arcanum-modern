@@ -6,7 +6,7 @@ import os, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
 ui=(root/'source/src/ui/modern_ui.c').read_text()
 bottom=(root/'source/src/ui/modern_bottom_bar.inc').read_text()
-wrap=ui[ui.index('/* Wrap at Unicode character boundaries'):ui.index('\nstatic void description_panel(')]
+wrap=ui[ui.index('/* Where the line that starts here ends'):ui.index('\nstatic void description_panel(')]
 bar=(bottom[bottom.index('#define BOTTOM_BAR_WIDTH'):bottom.index('\nstatic void bottom_bar_load(')]
     +bottom[bottom.index('\nstatic SDL_FRect bottom_bar_rect('):bottom.index('\n/* Counters must never truncate')])
 message=ui[ui.index('static bool hud_message_visible('):ui.index('#include "modern_top_bar.inc"')]
