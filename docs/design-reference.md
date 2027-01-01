@@ -212,16 +212,18 @@ A lit sign breathes slowly between 86% and 100% of its brightness. The sand glas
 
 ### Magick and technology
 
-The finish of the panels follows what the hero has learned, from −100, all technology, to 100, all magick: 50 points for every point of magick less 55 for every point of technology, divided by ten. The ground, the hour and spells do not count, or the panels would flicker on the road. From −10 to 10 the panels are as above. Beyond that wood and metal change with every point, and at 15, 30, 45, 60 and 75 something is added.
+The finish of the bottom panel, the top panel and the plates follows what the hero has learned, from −100, all technology, to 100, all magick: 50 points for every point of magick less 55 for every point of technology, divided by ten. The ground, the hour and spells do not count, or the panels would flicker on the road. From −10 to 10 the panels are as above. Beyond that wood and metal change with every point, and at 15, 30, 45, 60 and 75 something is added.
 
 | From | Technology | Magick |
 | --- | --- | --- |
 | 11 | Copper and lighter brass, warm walnut | Old silver, dark violet wood |
 | 15 | Lamps in the holders | Floating stones, held by thorns |
-| 30 | A slot with turning wheels | Three signs of the colleges, cut into the wood |
+| 30 | A slot with turning wheels; copper rivets along the top panel | Three signs of the colleges, cut into the wood; vines with a little light, cut into the steel of the top panel |
 | 45 | Two gauges: health at the left, fatigue at the right. The needle stands at the right when the flask is full and trembles in the red when it is nearly empty | Two balls: bright over a full flask, nearly black over an empty one |
-| 60 | Pipes from the flask to the lamp and the gauge | Roots, and light that runs along them |
+| 60 | Pipes from the flask to the lamp and the gauge; nuts at the corners of the top panel | Roots, and light that runs along them; six small balls in the top panel |
 | 75 | Copper rivets | A stronger glow |
+
+The plates of the party, the small keys and the frames that come in a fight only change their wood and metal; the red of the chosen plate stays.
 
 Only the look changes. Keys, figures, letters, signs, flasks and icons stay as they are, and light falls on the panel and the round faces, never on a letter or an item. What stands still is laid on the sheet once, when the points change; only what moves is drawn in each frame. The signs are taken from the icons of the installed game. Without one of the pictures of a side its panels stay plain. tests/aptitude_look compares everything that can be pressed or read.
 
@@ -333,7 +335,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2112 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 | world-panels.png | 2048 × 1268 | The panels over the world and everything on them, 2 pixels to a unit. |
-| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 624, 2048 × 644 | The panels in the wood and metal of a side, and the fittings of its steps. |
+| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 1092, 2048 × 1064 | The panels in the wood and metal of a side, and the fittings of its steps. |
 | aptitude-technology-live.png, aptitude-magick-live.png | 2048 × 676, 2048 × 788 | What moves on them, and the light of each step. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.

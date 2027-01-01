@@ -56,7 +56,7 @@ bool SDL_SetTextureColorModFloat(SDL_Texture* texture, float r, float g, float b
 static int finished;
 static void probe_finish(SDL_FRect src, SDL_FRect dst)
 {
-    const GamePiece* p = &world_pieces[PANEL_BOTTOM];
+    const GamePiece* p = &world_pieces[aptitude_board.w > 8 * aptitude_board.h ? PANEL_TOP : PANEL_BOTTOM];
     float across = dst.w / src.w, down = dst.h / src.h, edge = (p->edge + 1) * aptitude_board.w / p->w;
     assert(across > 0 && down > 0 && across / down < 1.5f && down / across < 1.5f);
     assert(dst.x > aptitude_board.x - edge && dst.x + dst.w < aptitude_board.x + aptitude_board.w + edge);

@@ -1884,6 +1884,8 @@ static bool hud_region(float x,float y);
 static SDL_FRect bottom_bar_rect(float x,float y,float w,float h);
 static SDL_FRect bottom_bar_message_rect(void);
 
+#include "modern_aptitude.inc"
+
 static bool hud_message_visible(void)
 {
     return *message_text && SDL_GetTicks()-message_time
@@ -1910,7 +1912,6 @@ static void draw_hud_message(void)
 }
 
 
-#include "modern_aptitude.inc"
 #include "modern_top_bar.inc"
 
 /* Keep the item visible behind the count, including on bright spell art. */

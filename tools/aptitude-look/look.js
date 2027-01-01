@@ -4,7 +4,7 @@
  *   fittings what is added at one of five steps, with the shade right beside it;
  *   light    what the lamps of a step add to everything around them.
  * SIDE is 1 for technology and 2 for magick. Places on the bottom panel are halves of the
- * 2080x436 picture, as in bottomPanel. */
+ * 2080x436 picture, as in bottomPanel; places on the top panel are those of topPanel. */
 const TECHNOLOGY = SIDE === 1, TAU = 2 * Math.PI;
 
 /* ---- wood and metal of the side ---- */
@@ -43,12 +43,12 @@ const at = (step, draw) => { STEP = step; draw(); STEP = 0; };
 const sheetOf = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); return [c, g, g.createImageData(w, h)]; };
 /* only the fittings of one step; over: those that lie above what moves */
 Kit.prototype.fittings = function (step, over) {
-  const { K, W, H, id, parts, out, ow, oh } = this, s = W / ow | 0 || 1, whole = new Float32Array(ow * oh), f = 1 / (s * s);
+  const { K, W, H, id, parts, out, ow, oh } = this, s = W / ow | 0 || 1, whole = new Float32Array(ow * oh), high = new Float32Array(ow * oh), f = 1 / (s * s);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const q = parts[id[y * W + x]]; if (!q || q.step !== step || (over && !q.over)) continue;
-    const X = (x / s) | 0, Y = (y / s) | 0; if (X >= ow || Y >= oh) continue; whole[Y * ow + X] += f;
+    const X = (x / s) | 0, Y = (y / s) | 0; if (X >= ow || Y >= oh) continue; whole[Y * ow + X] += f; if (!q.carved) high[Y * ow + X] += f;
   }
-  const shade = this.blur(whole, ow, oh, Math.max(1, Math.round((over ? .7 : 1.7) * K / s))), [c, g, im] = sheetOf(ow, oh);
+  const shade = this.blur(high, ow, oh, Math.max(1, Math.round((over ? .7 : 1.7) * K / s))), [c, g, im] = sheetOf(ow, oh);
   for (let i = 0; i < ow * oh; i++) {
     const n = out[i * 4 + 3]; if (!n) continue; const a = Math.max(whole[i], ss(.02, .42, shade[i])); if (a < .004) continue;
     for (let k = 0; k < 3; k++) im.data[i * 4 + k] = tone(out[i * 4 + k] / n); im.data[i * 4 + 3] = Math.min(255, 255 * a * Math.min(1, n / this.full));
@@ -218,6 +218,44 @@ function magick(T) {
   return lights;
 }
 
+/* ---- the top panel, in the places of its former picture ---- */
+function topTechnology(T) {
+  at(2, () => {
+    for (let i = 1; i < 9; i++) for (const y of [6.5, 86]) T.rivet(...tp(14 + i * 50.5, y), 2.5, cop({ x: i * 9, age: .3 }));
+    for (const x of [905, 962, 1000, 1066, 1110, 1154, 1198, 1242, 1286, 1330]) for (const y of [7.5, 85.5]) if (y < 50 || x > 930) T.rivet(...tp(x, y), 2.5, cop({ x, age: .3 }));
+  });
+  /* nuts with six sides where the brass heads were */
+  at(4, () => {
+    for (const [a, b] of [[13.5, 15], [13.5, 77.5], [1356.5, 15], [1356.5, 77.5]]) {
+      const [x, y] = tp(a, b), r = 4.4 * U, six = g => { g.beginPath(); for (let i = 0; i < 6; i++) g.lineTo(x + Math.cos(a + i * Math.PI / 3) * r, y + Math.sin(a + i * Math.PI / 3) * r); g.closePath(); g.fill(); };
+      T.part({ box: pad(x - r * 1.4, y - r * 1.4, r * 2.8, r * 2.8), draw: disc(x, y, r * 1.28), at: [x, y, r * 1.28], z: 'on', prof: P.round(r * .22, r * .2), m: iron({ x: x * 3, age: .5 }) });
+      T.part({ box: pad(x - r, y - r, 2 * r, 2 * r), draw: six, z: 'on', prof: P.bevel(r * .62, r * .24), m: cop({ x: a, age: .2 }) });
+      T.part({ box: pad(x - r, y - r, 2 * r, 2 * r), draw: disc(x, y, r * .46), at: [x, y, r * .46], z: 'on', prof: P.dome(r * .3, r * .46), m: iron({ x: x * 5, age: .3 }) });
+    }
+  });
+  return {};
+}
+const BEADS = [[13.5, 15], [13.5, 77.5], [463, 15], [884, 15], [1356.5, 15], [1356.5, 77.5]];
+function topMagick(T) {
+  /* a vine cut into the steel, with a little light in it */
+  const wave = (a, b, y, n, h) => T.part({
+    box: pad(...tp(a, y - 9), (b - a) * TOP * U, 18 * TOP * U), z: { cut: 0 }, follow: true, carved: true, prof: d => -.7 * Math.min(1, d / .5), m: lacquer([.008, .010, .022], { r: .5, s: .3 }), glow: () => [.012, .045, .42], draw: g => {
+      const on = (t, v) => tp(a + (b - a) * t, y + v); g.lineWidth = 1.25; g.beginPath(); for (let i = 0; i <= 120; i++) g.lineTo(...on(i / 120, h * Math.sin(i / 120 * n * Math.PI))); g.stroke();
+      for (let i = 0; i < n; i++) { const s = i % 2 ? -1 : 1; thorn(...on((i + .5) / n, s * h * .9), -s * .5, 6.6, 1.9)(g); }
+    },
+  });
+  at(2, () => { wave(26, 412, 85.2, 17, 1.5); wave(26, 120, 6.6, 5, 1.3); wave(952, 1336, 85.2, 17, 1.5); wave(905, 1050, 6.6, 7, 1.3); });
+  /* a ring of silver around a small ball; its living light is a film */
+  return { 2: [], 4: BEADS.map(([a, b]) => {
+    const [x, y] = tp(a, b), r = 7.2 * U, q = r * .76;
+    at(4, () => {
+      T.part({ box: pad(x - r, y - r, 2 * r, 2 * r), draw: disc(x, y, r), at: [x, y, r], z: 'on', prof: P.round(2.2, 1.5), m: silver({ x: a }) });
+      T.part({ box: pad(x - q, y - q, 2 * q, 2 * q), draw: disc(x, y, q), at: [x, y, q], z: 15, prof: d => { const t = clamp(1 - d / q, 0, 1); return q * .62 * Math.sqrt(1 - t * t * .97); }, m: M => { M.d = [.003, .006, .026]; M.f = [.05, .05, .055]; M.r = .2; M.s = 1; } });
+    });
+    return { x, y, z: 26, r: 58, s: 15, i: 4.4, c: BLUE };
+  }) };
+}
+
 /* ---- pictures ---- */
 /* boxes around what is not empty; what lies nearer than two cells is one box */
 function boxes(c, light) {
@@ -229,7 +267,7 @@ function boxes(c, light) {
       const j = todo.pop(), q = cell[j], X = j % W, Y = j / W | 0; b[0] = Math.min(b[0], q[0]); b[1] = Math.min(b[1], q[1]); b[2] = Math.max(b[2], q[2]); b[3] = Math.max(b[3], q[3]);
       for (let v = Math.max(0, Y - 2); v <= Math.min(H - 1, Y + 2); v++) for (let u = Math.max(0, X - 2); u <= Math.min(W - 1, X + 2); u++) if (cell[v * W + u] && !seen[v * W + u]) { seen[v * W + u] = 1; todo.push(v * W + u); }
     }
-    if (!light || b[2] - b[0] > 12 && b[3] - b[1] > 12) list.push([b[0], b[1], b[2] - b[0], b[3] - b[1]]);
+    if (!light || b[2] - b[0] > 12 && b[3] - b[1] > (light === 'lines' ? 4 : 12)) list.push([b[0], b[1], b[2] - b[0], b[3] - b[1]]);
   }
   return list;
 }
@@ -261,27 +299,29 @@ const cutout = (from, [x, y, w, h], clip) => painted(w, h, g => { if (clip) { g.
 /* the engine has the faces of the round buttons as pieces of their own, so the light on them is one too */
 const FACES = ['face_fight', 'face_skills', 'face_spells', 'face_schematics'];
 const PIPES = [['low_0', 180, 445], ['low_1', 1994, 445], ['up_0', 512, 90], ['up_1', 1996, 90], ['ledge_0', 130, 0], ['ledge_1', 2054, 0]];
-/* what one page makes: a panel in the wood and metal of the side, or one of them with all that is added to it */
+/* what one page makes: panels in the wood and metal of the side, and all that is added to them if they are fitted */
 async function makeLook(names, fitted, pictures) {
   const art = cutSigns(await load(pictures.wheel)), still = [], live = [];
   for (const name of names) {
     const { picture, edge } = panel(name, art), T = bench, id = 'PANEL_' + name.toUpperCase();
     const put = (list, c, more, light) => { for (const b of boxes(c, light)) list.push({ panel: id, picture: cutout(c, b), left: b[0] - edge, top: b[1] - edge, ...more }); };
-    if (!fitted) { still.push({ panel: id, step: 0, picture, left: -edge, top: -edge }); continue; }
-    const lamps = (TECHNOLOGY ? technology : magick)(T); T.render(PX);
+    still.push({ panel: id, step: 0, picture, left: -edge, top: -edge }); if (!fitted) continue;
+    const top = name === 'top', scale = top ? FINE / U : PX;
+    const lamps = (top ? TECHNOLOGY ? topTechnology : topMagick : TECHNOLOGY ? technology : magick)(T); T.render(scale);
     for (const step of new Set(T.parts.map(q => q && q.step).filter(Boolean))) put(still, T.fittings(step), { step });
-    if (TECHNOLOGY) {
+    if (!top && TECHNOLOGY) {
       const list = await Promise.all(PIPES.map(([n]) => load(pictures[n])));
       /* they are in pixels of two and a half to a half of the drawing */
       put(still, painted(picture.width, picture.height, g => { g.imageSmoothingQuality = 'high'; g.translate(edge, edge); g.scale(PX / 2.5, PX / 2.5); PIPES.forEach(([, x, y], i) => g.drawImage(list[i], x, y)); }), { step: 4 });
-    } else put(live, T.fittings(3, true), { step: 3, kind: 'LOOK_OVER' });
+    } else if (!top) put(live, T.fittings(3, true), { step: 3, kind: 'LOOK_OVER' });
     /* the faces lie in their collars while the light is drawn */
-    FACES.forEach((n, i) => { const d = PANELS[n][0], [x, y] = BUTTONS[i]; OX = d / 2 - (x + T.dx) / U; OY = d / 2 - (y + T.dy) / U; PANELS[n][3]({ __proto__: T, part: o => Kit.prototype.part.call(T, o) }, art); });
-    T.render(PX);
+    const rounds = top ? [['face_blank', ...tp(39, 45)]] : FACES.map((n, i) => [n, BUTTONS[i][0] + T.dx, BUTTONS[i][1] + T.dy]), r = (top ? 30 * TOP * U * ROUND.face : 34.4 * WIDE.face) * scale;
+    for (const [n, x, y] of rounds) { const d = PANELS[n][0]; OX = d / 2 - x / U; OY = d / 2 - y / U; PANELS[n][3]({ __proto__: T, part: o => Kit.prototype.part.call(T, o) }, art); }
+    T.render(scale);
     for (const key in lamps) {
       const step = +key, c = T.light(step, lamps[key]);
-      put(live, c, { step, kind: 'LOOK_LIGHT' }, true);
-      BUTTONS.forEach(([x, y], face) => { const r = 34.4 * WIDE.face * PX, X = (x + T.dx) * PX, Y = (y + T.dy) * PX, b = [Math.floor(X - r - 1), Math.floor(Y - r - 1), Math.ceil(2 * r + 3), Math.ceil(2 * r + 3)], q = cutout(c, b, [X, Y, r]); for (const [a, d, w, h] of boxes(q, true)) live.push({ panel: id, step, face, kind: 'LOOK_FACE', picture: cutout(q, [a, d, w, h]), left: b[0] + a - edge, top: b[1] + d - edge }); });
+      put(live, c, { step, kind: top ? 'LOOK_TOP' : 'LOOK_LIGHT' }, top ? 'lines' : true);
+      rounds.forEach(([, x, y], face) => { const X = x * scale, Y = y * scale, b = [Math.floor(X - r - 1), Math.floor(Y - r - 1), Math.ceil(2 * r + 3), Math.ceil(2 * r + 3)], q = cutout(c, b, [X, Y, r]); for (const [a, d, w, h] of boxes(q, true)) live.push({ panel: id, step, face, kind: top ? 'LOOK_TOP_FACE' : 'LOOK_FACE', picture: cutout(q, [a, d, w, h]), left: b[0] + a - edge, top: b[1] + d - edge }); });
     }
   }
   return pack({ still, live });
@@ -297,6 +337,7 @@ async function makeFilms(pictures) {
   } else {
     const ball = await load(pictures.ball), stone = await load(pictures.stone);
     put('LOOK_BALL', film(96, 16, 80, 80, (g, i, ...to) => g.drawImage(...cellOf(ball, 12, 8, i), ...to)));
+    put('LOOK_BEAD', film(96, 24, 20, 20, (g, i, ...to) => g.drawImage(...cellOf(ball, 12, 8, i), ...to)));
     put('LOOK_STONE', film(72, 24, 34, 95, (g, i, ...to) => g.drawImage(...cellOf(stone, 12, 6, i), ...to))); put('LOOK_DOT', dot());
   }
   return pack({ live });

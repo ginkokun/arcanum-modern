@@ -12,6 +12,10 @@ static const int APTITUDE_STEPS[] = { APTITUDE_CALM, 15, 30, 45, 60, 75 };
 /* Places on the bottom panel are halves of the picture that bottom_bar_rect measures with. */
 static const float APTITUDE_HALVES = 1040, APTITUDE_ROUND = 25.4f, APTITUDE_BALL = 20.32f, APTITUDE_STONE = 50;
 static const SDL_FRect APTITUDE_TRAIN = { 71.5f, 18, 30, 58 };
+/* The small balls of the top panel, in the places of its former picture, which was so wide. */
+static const float APTITUDE_TOP = 1370;
+static const SDL_FPoint APTITUDE_BEADS[] = { { 13.5f, 15 }, { 13.5f, 77.5f }, { 463, 15 }, { 884, 15 }, { 1356.5f, 15 }, { 1356.5f, 77.5f } };
+static const float APTITUDE_BEAD = 7;
 static const SDL_FPoint APTITUDE_ROUNDS[] = { { 242, 28 }, { 802.5f, 28 } }, APTITUDE_STONES[] = { { 233, 136 }, { 810.4f, 136 } };
 
 /* The signs beside the flask are the game's own, from the icons of three colleges. An icon shows its sign in
@@ -29,7 +33,7 @@ static const SDL_FRect APTITUDE_SIGN = { 77.5f, 58.5f, 22, 22 }; /* the lowest; 
 static SDL_Texture* aptitude_signs; /* white shapes in a row, or NULL */
 static SDL_Texture* aptitude_live; /* NULL: the panels are as they are */
 static int aptitude; /* what world_sheet shows: 0, or from -100, all technology, to 100, all magick */
-static SDL_FRect aptitude_board; /* the bottom panel without its shade, as it lies on the screen */
+static SDL_FRect aptitude_board; /* the panel that is drawn, without its shade, as it lies on the screen */
 
 /* Only the points the hero has spent count. stat_level_get would add the hour, the ground and every spell,
  * and the panels would flicker on the road. */
@@ -376,11 +380,11 @@ static void aptitude_magick(const float* left, float now)
     SDL_SetTextureBlendMode(aptitude_live, SDL_BLENDMODE_BLEND);
 }
 
-/* What the lamps, the stones and the balls add: to the panel, or to the round faces that lie on it. */
+/* What the lamps, the stones and the balls add: to a panel, or to the round faces that lie on the bottom one. */
 static void aptitude_lights(int kind, const float* left, float now, int covered)
 {
     const AptitudeSide* side = aptitude_side();
-    float pixel = aptitude_board.w / world_pieces[PANEL_BOTTOM].w;
+    float pixel = aptitude_board.w / world_pieces[kind == LOOK_TOP || kind == LOOK_TOP_FACE ? PANEL_TOP : PANEL_BOTTOM].w;
     SDL_SetTextureBlendMode(aptitude_live, SDL_BLENDMODE_ADD);
     for (int i = 0; i < side->light_count; i++) {
         const AptitudeLight* l = &side->lights[i];
@@ -400,15 +404,41 @@ static void aptitude_flasks(int64_t vitals, float* left)
     for (int i = 0; i < 2; i++) left[i] = whole[i] > 0 ? SDL_clamp((float)now[i] / whole[i], 0, 1) : 0;
 }
 
-/* Everything that moves on the bottom panel; rect is where world_piece has just laid it. */
-static void draw_aptitude_bar(SDL_FRect rect, int64_t vitals)
+/* rect is where world_piece has just laid a whole panel. */
+static void aptitude_lie(int panel, SDL_FRect rect)
 {
-    if (!aptitude_live) return;
-    const GamePiece* p = &world_pieces[PANEL_BOTTOM];
-    float left[2], now = world_seconds(), x = p->edge * rect.w / p->w, y = p->edge * rect.h / p->h;
+    const GamePiece* p = &world_pieces[panel];
+    float x = p->edge * rect.w / p->w, y = p->edge * rect.h / p->h;
     SDL_FRect whole = menu_pixels(rect.x - x, rect.y - y, rect.x + rect.w + x, rect.y + rect.h + y);
     float pixel = whole.w / (p->w + 2 * p->edge);
     aptitude_board = (SDL_FRect) { whole.x + p->edge * pixel, whole.y + p->edge * pixel, p->w * pixel, p->h * pixel };
+}
+
+/* Everything that moves on the top panel. Technology has only rivets and nuts there. */
+static void draw_aptitude_top(SDL_FRect rect)
+{
+    if (!aptitude_live || aptitude < 0) return;
+    float now = world_seconds(), power = aptitude_power(4);
+    aptitude_lie(PANEL_TOP, rect);
+    for (int i = 0; i < (int)SDL_arraysize(APTITUDE_BEADS) && power > 0; i++) {
+        float unit = aptitude_board.w / APTITUDE_TOP, r = APTITUDE_BEAD * unit;
+        aptitude_film(LOOK_BEAD, 24, 96, 20, 20, now * 9 + i * 42.47f, (SDL_FRect) { aptitude_board.x + APTITUDE_BEADS[i].x * unit - r, aptitude_board.y + APTITUDE_BEADS[i].y * unit - r, 2 * r, 2 * r }, 0.38f + 0.62f * power);
+    }
+    aptitude_lights(LOOK_TOP, NULL, now, -1);
+}
+
+/* The light on the round button at the left of it, once that is drawn. */
+static void draw_aptitude_top_face(void)
+{
+    if (aptitude_live && aptitude > 0) aptitude_lights(LOOK_TOP_FACE, NULL, world_seconds(), -1);
+}
+
+/* Everything that moves on the bottom panel. */
+static void draw_aptitude_bar(SDL_FRect rect, int64_t vitals)
+{
+    if (!aptitude_live) return;
+    float left[2], now = world_seconds();
+    aptitude_lie(PANEL_BOTTOM, rect);
     aptitude_flasks(vitals, left);
     if (aptitude < 0) aptitude_technology(left, now);
     else aptitude_magick(left, now);

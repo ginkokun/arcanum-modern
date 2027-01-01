@@ -60,6 +60,7 @@ static bool intgame_is_compact_interface(void) { return compact; }
 static int intgame_mode_get(void) { return mode; }
 static int iso_interface_window_get(void) { return rotating; }
 static int bars, overlays, previews, clocks;
+static void aptitude_update(void) {}
 static void draw_hud(void) { assert(!tactical); bars++; }
 static void draw_tactical_hud(void) { assert(tactical); bars++; }
 static void draw_tactical_preview(void) { previews++; }

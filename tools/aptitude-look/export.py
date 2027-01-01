@@ -24,7 +24,8 @@ spec = importlib.util.spec_from_file_location("world_panels_export", HERE.parent
 panels = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(panels)
 windows, scene = panels.windows, panels.scene
-TONED = (("bottom",), ("purse",))
+FITTED = ("bottom",), ("top",)
+TONED = ("plate", "plate_on", "purse", "frame_keys", "key", "key_on", "tiny", "tiny_on")
 # look.js gives the materials other values and reads what the light has made, so these lines of bench.js become open
 OPEN = (("const brass=o=>", "let brass=o=>"), ("const clamp=", "const SIDE=%d,clamp="),
         ("g.putImageData(im,0,0);return cv}", "g.putImageData(im,0,0);Object.assign(this,{out,ow,oh,full});return cv}"))
@@ -55,7 +56,7 @@ def page(browser, side, call, pictures=None):
 
 def run(browser):
     calls = [(side, "makeLook(%s,%s,pictures)" % (json.dumps(names), fitted)) for side in (1, 2)
-             for names, fitted in [(("bottom",), "true")] + [(names, "false") for names in TONED]] + [(side, "makeFilms(pictures)") for side in (1, 2)]
+             for names, fitted in [(names, "true") for names in FITTED] + [(TONED, "false")]] + [(side, "makeFilms(pictures)") for side in (1, 2)]
     lists = {(side, name): ([], {}) for side in (1, 2) for name in ("still", "live")}
     with ThreadPoolExecutor(4) as pool:
         for number, ((side, _), found) in enumerate(zip(calls, pool.map(lambda call: page(browser, *call), calls))):
@@ -82,7 +83,7 @@ HEAD = """/* Written by tools/aptitude-look/export.py: where the finish of both 
 typedef struct AptitudeFitting {
     short panel, step, x, y, w, h, left, top;
 } AptitudeFitting;
-enum { LOOK_LIGHT, LOOK_FACE, LOOK_OVER, LOOK_TRAIN, LOOK_NEEDLE, LOOK_NEEDLE_SHADE, LOOK_CAP, LOOK_BALL, LOOK_STONE, LOOK_DOT };
+enum { LOOK_LIGHT, LOOK_FACE, LOOK_TOP, LOOK_TOP_FACE, LOOK_OVER, LOOK_TRAIN, LOOK_NEEDLE, LOOK_NEEDLE_SHADE, LOOK_CAP, LOOK_BALL, LOOK_BEAD, LOOK_STONE, LOOK_DOT };
 typedef struct AptitudeLight {
     short kind, step, face, x, y, w, h, left, top; /* face is the round button it falls on */
 } AptitudeLight;
