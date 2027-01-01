@@ -228,6 +228,7 @@ static void follow_walk_stop(void);
 static bool follow_walk_steered_by_stick(int64_t actor);
 static void pad_ui_tick(void);
 static void pad_draw(void);
+static bool pad_sheet(void);
 static void quickslot_hint(int slot,char* hint,size_t capacity,bool show_key);
 static void draw_pad_options(float x,float y,float w,float foot);
 static bool pad_options_action(int action);
@@ -783,6 +784,7 @@ static void material(SDL_Texture* texture, SDL_FRect rect)
 
 static bool native_menu(void);
 static bool pad_focus_shown(void);
+static bool pad_focus_on(int action);
 static void main_menu_label(SDL_FRect rect,const char* label,SDL_Color color,bool pressed,bool title);
 static void menu_window_plaque(SDL_FRect rect, bool lit);
 
@@ -2234,6 +2236,7 @@ static const char* character_text(int number)
 
 static bool name_focused, name_replace, derived_stats;
 static int description_tab=2, description_scroll, description_max;
+static int description_step(void);
 static int save_page, sheet_category, sheet_page, sheet_selected;
 static SDL_Texture *portrait_texture, *save_texture;
 static int portrait_number=-1, thumbnail_index=-2;
@@ -2346,7 +2349,8 @@ static HdPortrait* hd_portrait(int number)
     return oldest;
 }
 
-static bool draw_portrait(int number,SDL_FRect rect)
+/* The face alone: what lies around it is drawn before. */
+static bool draw_portrait_picture(int number,SDL_FRect rect)
 {
     hd_portraits_refresh();
     HdPortrait* hd = modern_media_enabled() ? hd_portrait(number) : NULL;
@@ -2364,13 +2368,18 @@ static bool draw_portrait(int number,SDL_FRect rect)
             tig_video_buffer_destroy(buffer);
         }
     }
+    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
+    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
+    return (hd && hd->texture) || portrait_texture;
+}
+
+static bool draw_portrait(int number,SDL_FRect rect)
+{
     if (drawing_game_window) game_piece(PIECE_FACE, rect);
     else {fill(rect,(SDL_Color){17,12,9,255});outline(rect,GOLD);}
     float inset = drawing_game_window ? 3 : 5;
     rect.x+=inset;rect.y+=inset;rect.w-=2*inset;rect.h-=2*inset;
-    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
-    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
-    return (hd && hd->texture) || portrait_texture;
+    return draw_portrait_picture(number,rect);
 }
 
 /* Wrap at Unicode character boundaries, preserving text and explicit newlines.
@@ -3037,7 +3046,7 @@ static bool creation_menu_action(int action)
     if(action>=530 && action<=532) {description_tab=action-530;description_scroll=0;return true;}
     if(action==533 || action==534) {derived_stats=action==534;return true;}
     if(action==540 || action==541) {
-        description_scroll+=action==540?-3:3;
+        description_scroll+=action==540?-description_step():description_step();
         if(description_scroll<0)description_scroll=0;
         if(description_scroll>description_max)description_scroll=description_max;
         return true;

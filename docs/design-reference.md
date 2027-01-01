@@ -123,7 +123,7 @@ A missing picture must never leave a window empty. Without a board the same plac
 
 ## Game windows
 
-The windows that open over the world are one case of dark walnut with everything let into it. The inventory, the trade and the containers have this look; the Log Book, the bottom bar and the character sheet still have their former frames. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
+The windows that open over the world are one case of dark walnut with everything let into it. The inventory, the trade and the containers have this look; the Log Book and the bottom bar still have their former frames. modern_game_windows.inc draws the shared parts, and modern_inventory_window.inc the parts of these windows. The look has no setting.
 
 A window that changes its look must cost the player nothing. Every control stays, in the same order and place, no smaller and with no smaller letters than before. What the new look has no drawing for keeps its place in it.
 
@@ -257,6 +257,30 @@ modern_map_window.inc draws the frame around the town, the world and the contine
 
 Without game-papers.png only the maps and what one reads have their former look.
 
+### Character sheet
+
+modern_sheet_window.inc draws the sheet of the hero, of a companion and of a hero who is being made. modern_sheet.inc still decides what it says and what each control does. tools/game-hero makes the pieces, each of them on its own, so that one can be replaced without the others.
+
+| Part | Look |
+| --- | --- |
+| Lens | A brass ring with a glass that shows the world around the hero. A new hero stands before the old carved disc. |
+| Names, portrait, table | Steel panels with dark fields let into the walnut. |
+| Attributes | A plate for the name, an oval window for the number, a round key on each side. Life and fatigue have one dial each, with a heart and a cross. |
+| Good and evil | A dial with a steel hand. |
+| Magick and technology | A paper scale with a brass pointer. |
+| Skills | Four panels with a glass tube of twenty ranks and brass wheels behind it. |
+| Disciplines, colleges, schemes | The game's own signs in round seats, and dark fields with rows like those of spells and schematics. |
+| Description | One field in brass along the foot of the window, with the way out beside it. |
+
+- The upper part has the scale of the former sheet and grows a little with letters over 100 %. The field and the buttons under it do not: a wider field shows the same number of rows.
+- A number changes at once. The liquid and the wheels follow for a moment. After that everything stands. Only the wheels of the row under the pointer, or in the focus of a controller, turn slowly.
+- A long name over the wheels darkens them. A word that had to shrink is told whole under the pointer, on its own place. The hint of a control covers neither it nor its neighbours.
+- Blessings are green, curses red, requirements that are not met red, and keys that cannot be pressed dark, as before.
+- The controller's signs stand over the window in the game and under it while a hero is made. The direction pad goes by the places of the former sheet, in sheet_former_place, so every press leads where it led before.
+- With the note of a lesson the window goes up for the mouse. For a controller the button that closes it goes to the top of the field, clear of the note. A message then lies in the field, over the note, and for that moment takes the place of the words.
+
+Without game-hero.png the sheet has its former look. tests/sheet_window compares both.
+
 ### Without the pictures
 
 Without game-fittings.png, or without the case, all these windows have their former look. tests/work_windows compares both, as tests/game_windows does, measures the distances to the brass, and follows every press of the direction pad. For the schematics it has a table of where each press should lead.
@@ -371,6 +395,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 | game-fittings.png | 2048 × 1340 | What the inventory does not need: for spells, skills, schematics, sleep, fate, amounts and maps, on the same scale. |
+| game-hero.png | 2048 × 1920 | The character sheet: lens, dials, plates, keys, tubes and wheels, 2.32 pixels to a unit of the sheet of 800 × 400. |
 | game-papers.png | 2048 × 2252 | What one reads: the book, a sheet, a plaque, the writing pad and the print, and the slip of a note, 1.2 pixels to a unit. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
@@ -380,6 +405,8 @@ tools/game-windows models the case and its pieces and lights them. It also write
 tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 11 MB.
 
 tools/game-papers makes game-papers.png and modern_game_papers.inc: 6.9 MB on the disk and 18.4 MB of texture memory.
+
+tools/game-hero makes game-hero.png and modern_game_hero.inc: 3.9 MB on the disk and 15.7 MB of texture memory. The carved disc is cut from character-sheet.png.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 

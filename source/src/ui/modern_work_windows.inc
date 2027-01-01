@@ -5,6 +5,7 @@
  * tools/game-fittings makes the pieces the inventory does not have. */
 #include "modern_game_fittings.inc"
 #include "modern_game_papers.inc"
+#include "modern_game_hero.inc"
 
 static SDL_Texture* game_fittings_sheet;
 static SDL_Texture* game_papers_sheet; /* what one reads */
@@ -18,12 +19,15 @@ static bool pad_work_focus(int action);
 static float pad_work_tips(SDL_FRect r, bool draw);
 static float pad_work_tip(bool back, SDL_FRect r, bool draw);
 static float game_tips_height(void);
+static SDL_FRect sheet_box(void);
+static void sheet_tips_place(SDL_FRect box, bool above);
 
 static void work_windows_release(void)
 {
     SDL_DestroyTexture(game_fittings_sheet);
     SDL_DestroyTexture(game_papers_sheet);
-    game_fittings_sheet = game_papers_sheet = NULL;
+    SDL_DestroyTexture(game_hero_sheet);
+    game_fittings_sheet = game_papers_sheet = game_hero_sheet = NULL;
 }
 
 static SDL_Texture* work_sheet_load(const char* name, int width, int height)
@@ -42,6 +46,7 @@ static void work_windows_load(void)
 {
     if (game_sheet) game_fittings_sheet = work_sheet_load("modern-ui/game-fittings.png", GAME_FITTINGS_WIDTH, GAME_FITTINGS_HEIGHT);
     if (game_fittings_sheet) game_papers_sheet = work_sheet_load("modern-ui/game-papers.png", GAME_PAPERS_WIDTH, GAME_PAPERS_HEIGHT);
+    if (game_fittings_sheet) game_hero_sheet = work_sheet_load("modern-ui/game-hero.png", GAME_HERO_WIDTH, GAME_HERO_HEIGHT);
 }
 
 static void work_piece_tinted(int fitting, SDL_FRect rect, SDL_Color tint)
@@ -54,10 +59,11 @@ static void work_piece(int fitting, SDL_FRect rect)
     work_piece_tinted(fitting, rect, (SDL_Color) { 255, 255, 255, 255 });
 }
 
-/* The map, spells and skills, sleep, schematics, the points of fate, and what one reads. */
+/* The character sheet, the map, spells and skills, sleep, schematics, the points of fate, and what one reads. */
 static bool work_window_shown(void)
 {
     const int panel = native_panel();
+    if (panel == 1) return game_hero_sheet && !portrait_editor.active;
     return panel == 9 || panel == 3 ? game_papers_sheet != NULL : game_fittings_sheet && panel >= 5 && panel <= 8;
 }
 
@@ -115,15 +121,15 @@ static SDL_FRect work_map_box(void)
 }
 
 /* The world stays in view behind the window, darker and without the bars. Behind the
- * schematics and the map, and behind a letter opened in the inventory, the engine still paints the
+ * sheet, the schematics and the map, and behind a letter opened in the inventory, the engine still paints the
  * window of 2001, as game_window_over_world() has it for the inventory: where that would
  * look out from under the case, nothing is seen. */
 static bool work_window_over_world(void)
 {
     const int panel = native_panel();
     if (mainmenu_ui_is_active()) return false;
-    if (panel != 7 && panel != 3 && (panel != 9 || !inven_ui_is_created())) return true;
-    SDL_FRect box = panel == 7 ? work_schematic_box() : panel == 3 ? work_map_box() : work_written_box();
+    if (panel != 1 && panel != 7 && panel != 3 && (panel != 9 || !inven_ui_is_created())) return true;
+    SDL_FRect box = panel == 1 ? sheet_box() : panel == 7 ? work_schematic_box() : panel == 3 ? work_map_box() : work_written_box();
     return game_hides_former(box.w, canvas_h / 2 - box.y);
 }
 

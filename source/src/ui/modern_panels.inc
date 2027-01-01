@@ -366,6 +366,7 @@ static const char* inventory_filter_name(int filter)
 #include "modern_inventory_window.inc"
 #include "modern_work_windows.inc"
 #include "modern_small_windows.inc"
+#include "modern_sheet_window.inc"
 
 /* The number of a pile lies on the lower edge of its cells, where the line of the
  * controller's focus runs. It is drawn once more over that line. */
@@ -2157,7 +2158,7 @@ static void draw_play_panels(void)
     panel_region_count=0;binding_dock=(SDL_FRect){0};
     drawing_game_window=false;
     switch(native_panel()) {
-    case 1:panel_backdrop();draw_character_sheet();break;
+    case 1:if(!game_hero_sheet || portrait_editor.active)panel_backdrop();draw_character_sheet();break;
     case 2:draw_inventory();break;
     case 9:draw_written();break;
     case 3:draw_map();break;
@@ -2486,7 +2487,7 @@ static bool panels_event(SDL_Event* event)
         else if(p==9)pending_action=event->wheel.y>0?991:992;
         else if(p==4)pending_action=inside(dialogue_reply_view,mouse_x,mouse_y)?(event->wheel.y>0?822:823):(event->wheel.y>0?820:821);
         else if(p==2)pending_action=inside(inventory_compare_rect,mouse_x,mouse_y)?(event->wheel.y>0?776:777):inside(inventory_detail_rect,mouse_x,mouse_y)?(event->wheel.y>0?770:771):(event->wheel.y>0?735:736);
-        else if(p==1 || p==7){description_scroll+=event->wheel.y>0?-3:3;if(description_scroll<0)description_scroll=0;if(description_scroll>description_max)description_scroll=description_max;}
+        else if(p==1 || p==7){description_scroll+=event->wheel.y>0?-description_step():description_step();if(description_scroll<0)description_scroll=0;if(description_scroll>description_max)description_scroll=description_max;}
         return true;
     }
     if(event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP) {

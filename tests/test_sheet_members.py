@@ -11,7 +11,8 @@ inventory = (ui / "modern_inventory_members.inc").read_text(encoding="utf-8")
 step = inventory[inventory.index("static bool inventory_member_ready("):inventory.index("/* Look through the party's inventories")]
 members = (ui / "modern_sheet_members.inc").read_text(encoding="utf-8")
 sheet = (ui / "modern_sheet.inc").read_text(encoding="utf-8")
-face = sheet[sheet.index("    bool switches=playing"):sheet.index("    char name[MAX_STRING];sub_57CD60")]
+start = sheet.index("    bool switches=playing")
+face = sheet[start:sheet.index("\n}", start) + 1]
 
 code = r"""
 #include <assert.h>

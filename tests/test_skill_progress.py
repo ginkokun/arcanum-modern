@@ -79,7 +79,7 @@ static void modern_charedit_adjust(int category,int index,int direction) {
 }
 '''
 code += sheet[sheet.index("typedef struct SheetDetail {"):sheet.index("/* Keep the description while")]
-code += sheet[sheet.index("static SkillProgress sheet_progress("):sheet.index("static void sheet_requirement(")]
+code += sheet[sheet.index("static SkillProgress sheet_progress("):sheet.index("/* What a skill, a degree or a spell asks")]
 code += r'''
 static void buy(int sk) {sheet_adjust_selected(1,sk,1);}
 static void refund(int sk) {sheet_adjust_selected(1,sk,-1);}
