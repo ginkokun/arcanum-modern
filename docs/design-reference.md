@@ -180,9 +180,11 @@ What pops up or only tells something lies on a slip: thin dark wood, one thread 
 
 A hint is as high as its lines, whatever letters they have, with 14 units beside the text. Its letters and the length at which it takes a second line are those of the former hint. The tracked quest never lies on a hint, and no hint covers its words. The hint of the clock or of the rest key comes closer to its control, and with large letters it may cover the empty margin of the quest. That of a plate takes one more line, that of a spell moves to the left. hud_tip draws one of several lines in the same way: what a plate says about a member of the party, the name of a quick slot, and the whole text of a label that was cut. A long message of the game, the card of a thing under the pointer that is too long for the window of the bottom panel, and the strip of a lesson lie on slips as well, each as large and at the same place as before. They keep the margins of their former boxes, because several lines need more air than one. The key that skips a lesson is a button of the game windows.
 
+Whoever lies under the pointer is shown in the window of the bottom panel with the frame of the fighter whose turn it is, at the same place, and with gauges in troughs of the same brass: red for health, blue for fatigue, green for poison. A trough is cut to its length. Where large letters leave a bar less than 13 units, the former bar is drawn, because the brass has no room.
+
 The orders of a companion are a menu on a slip. A row is 33.6 units high and reaches from line to line, so that no place between two of them is without an answer; under the pointer it turns red. An order that cannot be given stays in its place and is dim.
 
-A question over the world has the rail and the steel corners, because it holds buttons. draw_world_question draws it: 583 units wide, its title, its words, two buttons of 50 units, and with a controller the tips for both below them, over a veil of 150 of 255. The world and everything that moves on the panels stand still, and nothing below the veil answers. The harmless answer is the first one and has the glow of the focus, so Enter gives it; Escape, the back button of a controller and closing the game give it always. Only the arrows, Tab and the controller move the glow. Under the pointer an answer turns red, but that does not change what Enter does.
+A question over the world has the rail and the steel corners, because it holds buttons. draw_world_question draws it: 583 units wide, its title, its words, two buttons of 50 units, and with a controller the tips for both below them, over a veil of 150 of 255. The world and everything that moves on the panels stand still, and nothing below the veil answers. The harmless answer is the first one and has the glow of the focus, so Enter gives it; Escape, the back button of a controller and closing the game give it always. Only the arrows, Tab and the controller move the glow, and all of them move the same one: whoever takes over finds it where it is seen. Under the pointer an answer turns red, but that does not change what Enter does.
 
 ## Panels over the world
 
@@ -339,7 +341,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
-| world-panels.png | 2048 × 1920 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
+| world-panels.png | 2048 × 1932 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 

@@ -46,7 +46,7 @@ enum { TIG_OK, TIG_EMPTY, TIG_MESSAGE_QUIT, TIG_MESSAGE_REDRAW };
 typedef struct { int type; struct { int scancode; bool repeat; } key; struct { int button; bool down; float x, y; } button; } SDL_Event;
 typedef struct { int type; } TigMessage;
 static int window, canvas_w = 1600, canvas_h = 900, pressed_action = -1, pending_action = -1, button_count, confirmation_choice, pings;
-static bool click_captured, asking_world, quit, familiar = true, goes_away;
+static bool click_captured, asking_world, quit, passed_on, familiar = true, goes_away;
 static int dismissed, grouped;
 static const SDL_Event* script;
 static const char* said[4];
@@ -62,6 +62,7 @@ static void tig_ping(void)
 }
 static void pad_ui_tick(void) { }
 static int tig_message_dequeue(TigMessage* m) { if (!quit) return TIG_EMPTY; quit = false; m->type = TIG_MESSAGE_QUIT; return TIG_OK; }
+static void tig_message_enqueue(TigMessage* m) { assert(m->type == TIG_MESSAGE_QUIT && !passed_on); passed_on = true; }
 static void gamelib_redraw(void) { }
 static void tig_window_display(void) { }
 static void SDL_Delay(int ms) { (void)ms; }
@@ -70,6 +71,12 @@ static bool party_can_dismiss(int64_t obj) { return obj == 7 && familiar; }
 static bool modern_party_set_grouped(int64_t obj, bool on) { assert(obj == 7 && on); return grouped++, true; }
 static void critter_dismiss_familiar(int64_t obj) { assert(obj == 7 && grouped == dismissed + 1); dismissed++; }
 static int64_t party_action_obj = 7;
+/* A controller has its own list of what can be chosen: here both answers. */
+static struct { int action; } pad_focus_nodes[2] = { { 451 }, { 450 } };
+static int pad_focus_count = 2, pad_focus_index, pad_draw_context;
+static bool controller;
+static int pad_screen(void) { return 313; }
+static bool pad_focus_shown(void) { return controller; }
 """ + function(ui, "static bool confirmation_wait(void)") + question[:question.index("static void draw_world_question(void)")] + r"""
 static bool party_action(int action)
 {
@@ -122,9 +129,33 @@ int main(void)
         { .type = SDL_EVENT_MOUSE_MOTION, .button = { 0, false, ACT, 250 } }, PRESS(RETURN)));
     /* Answered by a key with the button down: the release that follows is not for the world. */
     assert(!ASK(DOWN(SDL_BUTTON_LEFT, ACT), PRESS(ESCAPE)) && click_captured);
+    click_captured = false;
+    assert(!ASK(DOWN(SDL_BUTTON_RIGHT, WOOD), PRESS(ESCAPE)) && click_captured);
+    assert(!ASK(DOWN(SDL_BUTTON_RIGHT, WOOD), UP(SDL_BUTTON_RIGHT, WOOD), PRESS(ESCAPE)) && !click_captured);
+    /* One ring for all. The list of the last window says nothing about this one. */
+    question.focus = 451;
+    controller = true;
+    pad_focus_index = 1;
+    question_ring();
+    assert(question.focus == 451);
+    /* The controller lays it on the other answer, a touch of the mouse leaves it there. */
+    pad_draw_context = 313;
+    question_ring();
+    assert(question.focus == 450);
+    controller = false;
+    question_ring();
+    assert(question.focus == 450 && pad_focus_nodes[pad_focus_index].action == 450);
+    /* The keyboard brings it back, and the controller takes it over there. */
+    SDL_Event left = PRESS(LEFT);
+    assert(question_event(&left));
+    question_ring();
+    controller = true;
+    question_ring();
+    assert(question.focus == 451 && pad_focus_nodes[pad_focus_index].action == 451);
+    controller = false;
     /* Closing the game keeps the familiar, and one that is gone meanwhile is not sent away. */
     quit = true;
-    assert(!ask((const SDL_Event[]) { { .type = 0 } }) && !quit);
+    assert(!ask((const SDL_Event[]) { { .type = 0 } }) && !quit && passed_on); /* and the game does close */
     goes_away = true;
     assert(!ASK(DOWN(SDL_BUTTON_LEFT, ACT), UP(SDL_BUTTON_LEFT, ACT)));
     /* What concerns the window itself goes on to the engine. */

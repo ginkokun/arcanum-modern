@@ -16,6 +16,7 @@ static bool world_question(const char* title, const char* text, const char* keep
     asking_world = true;
     bool agreed = confirmation_wait();
     asking_world = false;
+    pressed_action = -1;
     return agreed;
 }
 
@@ -38,10 +39,10 @@ static bool question_event(const SDL_Event* event)
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: {
         int ww, wh;
+        click_captured = event->button.down; /* a key may answer before the release, which is not for the world */
         SDL_GetWindowSize(window, &ww, &wh);
         if (ww <= 0 || wh <= 0 || event->button.button != SDL_BUTTON_LEFT) break;
         int action = hit(event->button.x * canvas_w / ww, event->button.y * canvas_h / wh);
-        click_captured = event->button.down; /* a key may answer before the release, which is not for the world */
         if (event->button.down) pressed_action = action;
         else {
             if (action >= 0 && action == pressed_action) pending_action = action;
@@ -58,8 +59,20 @@ static bool question_event(const SDL_Event* event)
     return true;
 }
 
+/* One ring for all: a controller that lays it on the other answer leaves it there for the
+ * keyboard, and takes it over where it stands. Nobody gives another answer than the lit one. */
+static void question_ring(void)
+{
+    if (pad_draw_context != pad_screen()) return;
+    if (pad_focus_shown()) {
+        if (pad_focus_index >= 0) question.focus = pad_focus_nodes[pad_focus_index].action;
+    } else for (int i = 0; i < pad_focus_count; i++)
+        if (pad_focus_nodes[i].action == question.focus) pad_focus_index = i;
+}
+
 static void draw_world_question(void)
 {
+    question_ring();
     const float side = 25, top = 23.3f, key = 50, step = 32 * text_scale / 100.0f, line = text_line_height();
     bool pad = gamepad.active && gamepad.enabled && gamepad.device;
     SDL_Color name = game_sheet ? GAME_NAME : GOLD, plain = game_sheet ? GAME_TEXT : GOLD;
@@ -94,6 +107,7 @@ static void draw_world_question(void)
         game_tips_letters[0] = game_tips_letters[1] = 1;
         row.x = (canvas_w - pad_tips_line(signs, labels, NULL, 2, row, false)) / 2;
         pad_tips_line(signs, labels, NULL, 2, row, true);
-    } else pad_draw_focus(question.focus == 450 ? act : keep);
+    }
+    if (!pad_focus_shown()) pad_draw_focus(question.focus == 450 ? act : keep);
     drawing_game_window = false;
 }

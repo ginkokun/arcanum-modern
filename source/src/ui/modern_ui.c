@@ -1872,6 +1872,8 @@ static int menu_paragraph(const char* text,SDL_FRect rect,int offset,SDL_Color c
 static int menu_paragraph_aligned(const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
 static int text_paragraph(int font,float line_height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
 static bool draw_portrait(int number,SDL_FRect rect);
+static bool portrait_picture(int number,SDL_FRect rect);
+static void world_length(int piece,SDL_FRect rect,SDL_Color tint);
 static bool hud_region(float x,float y);
 static SDL_FRect bottom_bar_rect(float x,float y,float w,float h);
 static SDL_FRect bottom_bar_message_rect(void);
@@ -2365,7 +2367,8 @@ static HdPortrait* hd_portrait(int number)
     return oldest;
 }
 
-static bool draw_portrait(int number,SDL_FRect rect)
+/* The picture alone, as large as it fits. */
+static bool portrait_picture(int number,SDL_FRect rect)
 {
     hd_portraits_refresh();
     HdPortrait* hd = modern_media_enabled() ? hd_portrait(number) : NULL;
@@ -2383,13 +2386,18 @@ static bool draw_portrait(int number,SDL_FRect rect)
             tig_video_buffer_destroy(buffer);
         }
     }
+    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
+    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
+    return (hd && hd->texture) || portrait_texture;
+}
+
+static bool draw_portrait(int number,SDL_FRect rect)
+{
     if (drawing_game_window) game_piece(PIECE_FACE, rect);
     else {fill(rect,(SDL_Color){17,12,9,255});outline(rect,GOLD);}
     float inset = drawing_game_window ? 3 : 5;
     rect.x+=inset;rect.y+=inset;rect.w-=2*inset;rect.h-=2*inset;
-    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
-    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
-    return (hd && hd->texture) || portrait_texture;
+    return portrait_picture(number,rect);
 }
 
 /* Wrap at Unicode character boundaries, preserving text and explicit newlines.
@@ -2718,7 +2726,11 @@ static bool confirmation_wait(void)
         }
         TigMessage msg;
         while (tig_message_dequeue(&msg)==TIG_OK) {
-            if (msg.type==TIG_MESSAGE_QUIT) confirmation_choice=0;
+            if (msg.type==TIG_MESSAGE_QUIT) {
+                confirmation_choice=0;
+                /* The world asks about leaving as soon as this question is gone. */
+                if (asking_world) {tig_message_enqueue(&msg);break;}
+            }
             if (msg.type==TIG_MESSAGE_REDRAW) gamelib_redraw();
         }
         tig_window_display();

@@ -350,7 +350,7 @@ static const float MOST_STRETCH = 1.5f, FEWEST_PIXELS = 1.2f;
 static bool has_grain(int piece)
 {
     return !(piece >= PANEL_LIQUID_HEALTH && piece <= PANEL_BAR_POISON) && !(piece >= PANEL_SKY && piece <= PANEL_MOON_7)
-        && piece != PANEL_TUBE_ALLY && piece != PANEL_TUBE_FOE && !(piece >= PANEL_POINTS_LEFT && piece <= PANEL_POINTS_NONE)
+        && piece != PANEL_TUBE_ALLY && piece != PANEL_TUBE_FOE && !(piece >= PANEL_TUBE_HEALTH && piece <= PANEL_TUBE_POISON) && !(piece >= PANEL_POINTS_LEFT && piece <= PANEL_POINTS_NONE)
         && piece != PANEL_THREAD_STATE;
 }
 
@@ -689,6 +689,35 @@ static void buttons_check(void)
     stdout = lines;
 }
 
+/* Whoever is looked at: the gauge says as much as the former bar, on the same length and no lower,
+ * its brass stays clear of the figure beside it, and the frame leaves the face more room than before. */
+static void look_check(void)
+{
+    if (!world_sheet) return;
+    static const int liquids[] = { PANEL_TUBE_HEALTH, PANEL_TUBE_FATIGUE, PANEL_TUBE_POISON };
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
+    for (int w = 4; w < 440; w += 3)
+        for (int i = 0; i < 9; i++) {
+            SDL_FRect bar = { 500, 800, w, 9 };
+            float fraction = i % 3 / 2.0f;
+            laid_count = 0;
+            bottom_hover_gauge(bar, i / 3, fraction, GOLD);
+            assert(!laid_count == (w < 13));
+            if (!laid_count) continue;
+            SDL_FRect groove = laid[0].rect, liquid = laid[laid_count - 1].rect;
+            assert(laid[0].piece == PANEL_TROUGH && groove.x >= bar.x - 2 && groove.x + groove.w <= bar.x + bar.w + 2);
+            assert(laid_count == (fraction > 0 ? 2 : 1));
+            if (laid_count == 2) assert(laid[1].piece == liquids[i / 3] && fabsf(liquid.w - (w - 2) * fraction) < 0.01f && liquid.h > 7);
+        }
+    laid_count = 0;
+    bottom_hover_portrait(1, (SDL_FRect) { 500, 780, 437, 62 });
+    assert(laid_count == 1 && laid[0].piece == PANEL_EYE && laid[0].rect.x > 499.9f && laid[0].rect.x + laid[0].rect.w < 548);
+    fclose(stdout);
+    stdout = lines;
+}
+
 /* The orders of a companion: as many as before, each at least as large, one right below the other
  * so that no place between them is without an answer, and the whole menu on the screen. */
 static void orders_check(void)
@@ -756,6 +785,27 @@ static void question_check(void)
         assert(keep.x > 36.9f && act.x + act.w < canvas_w - 36.9f && keep.y > 60 && keep.y + keep.h < canvas_h - 36);
         assert(pad_modal() && pad_screen() == 313);
     }
+    /* A controller gives the lit answer, also after the mouse or the keyboard took over for a while. */
+    for (int i = 0; i < 3; i++) {
+        question.focus = 451;
+        pad_draw_context = -1;
+        for (int step = 0; step < 4; step++) {
+            gamepad.active = gamepad.enabled = step != 2;
+            gamepad.device = (SDL_Gamepad*)&gamepad;
+            if (step == 1 && i) pad_focus_index = 1;
+            if (step == 2 && i == 2) question.focus = 451;
+            drawing_play_panel = true;
+            draw_world_question();
+            drawing_play_panel = false;
+            pad_collect_focus();
+            assert(pad_focus_count == 2 && pad_focus_nodes[pad_focus_index].action == question.focus);
+        }
+        assert(question.focus == (i == 1 ? 450 : 451));
+        pending_action = -1;
+        pad_activate_focus(false);
+        assert(pending_action == question.focus);
+    }
+    pending_action = -1;
     asking_world = false;
     memset(&gamepad, 0, sizeof(gamepad));
     button_count = 0;
@@ -848,6 +898,7 @@ int main(int argc, char** argv)
         portraits_check();
         names_check();
         buttons_check();
+        look_check();
         orders_check();
         question_check();
         motion_check();
