@@ -20,10 +20,10 @@ static const SDL_FPoint APTITUDE_ROUNDS[] = { { 242, 28 }, { 802.5f, 28 } }, APT
 
 /* The signs beside the flask are the game's own, from the icons of three colleges. An icon shows its sign in
  * one flat colour: color is that colour, and both points lie on the sign. */
-enum { SIGN_SIDE = 64, SIGN_COUNT = 3 };
+enum { COLLEGE_SIGN_SIDE = 64, COLLEGE_SIGN_COUNT = 3 };
 static const struct {
     short college, r, g, b, x1, y1, x2, y2;
-} APTITUDE_SIGNS[SIGN_COUNT] = {
+} APTITUDE_SIGNS[COLLEGE_SIGN_COUNT] = {
     { COLLEGE_FIRE, 121, 0, 0, 32, 40, 43, 22 },
     { COLLEGE_FORCE, 255, 247, 222, 27, 20, 43, 38 },
     { COLLEGE_CONVEYANCE, 228, 199, 241, 29, 29, 35, 55 },
@@ -83,18 +83,18 @@ static int aptitude_sign_distance(Uint32 color, int sign)
 /* Writes the shape of a sign: everything of its colour that hangs together with one of its two points. */
 static void aptitude_sign_cut(const Uint32* icon, int sign, Uint32* row)
 {
-    static short queue[SIGN_SIDE * SIGN_SIDE];
-    static bool seen[SIGN_SIDE * SIGN_SIDE];
+    static short queue[COLLEGE_SIGN_SIDE * COLLEGE_SIGN_SIDE];
+    static bool seen[COLLEGE_SIGN_SIDE * COLLEGE_SIGN_SIDE];
     int count = 0;
     memset(seen, 0, sizeof(seen));
     for (int k = 0; k < 2; k++) {
         int x = k ? APTITUDE_SIGNS[sign].x2 : APTITUDE_SIGNS[sign].x1, y = k ? APTITUDE_SIGNS[sign].y2 : APTITUDE_SIGNS[sign].y1, best = -1, least = 40;
         for (int i = y - 3; i <= y + 3; i++) {
             for (int j = x - 3; j <= x + 3; j++) {
-                int d = aptitude_sign_distance(icon[i * SIGN_SIDE + j], sign) + 2 * (abs(i - y) + abs(j - x));
+                int d = aptitude_sign_distance(icon[i * COLLEGE_SIGN_SIDE + j], sign) + 2 * (abs(i - y) + abs(j - x));
                 if (d < least) {
                     least = d;
-                    best = i * SIGN_SIDE + j;
+                    best = i * COLLEGE_SIGN_SIDE + j;
                 }
             }
         }
@@ -103,10 +103,10 @@ static void aptitude_sign_cut(const Uint32* icon, int sign, Uint32* row)
         queue[count++] = best;
     }
     for (int i = 0; i < count; i++) {
-        int at = queue[i], x = at % SIGN_SIDE, y = at / SIGN_SIDE, alpha = SDL_clamp((72 - aptitude_sign_distance(icon[at], sign)) * 255 / 48, 0, 255);
-        row[y * SIGN_SIDE * SIGN_COUNT + sign * SIGN_SIDE + x] = (Uint32)alpha << 24 | 0xffffff;
-        if (alpha < 128 || x < 1 || y < 1 || x > SIGN_SIDE - 2 || y > SIGN_SIDE - 2) continue;
-        const int next[] = { at - 1, at + 1, at - SIGN_SIDE, at + SIGN_SIDE };
+        int at = queue[i], x = at % COLLEGE_SIGN_SIDE, y = at / COLLEGE_SIGN_SIDE, alpha = SDL_clamp((72 - aptitude_sign_distance(icon[at], sign)) * 255 / 48, 0, 255);
+        row[y * COLLEGE_SIGN_SIDE * COLLEGE_SIGN_COUNT + sign * COLLEGE_SIGN_SIDE + x] = (Uint32)alpha << 24 | 0xffffff;
+        if (alpha < 128 || x < 1 || y < 1 || x > COLLEGE_SIGN_SIDE - 2 || y > COLLEGE_SIGN_SIDE - 2) continue;
+        const int next[] = { at - 1, at + 1, at - COLLEGE_SIGN_SIDE, at + COLLEGE_SIGN_SIDE };
         for (int k = 0; k < 4; k++) {
             if (seen[next[k]]) continue;
             seen[next[k]] = true;
@@ -117,16 +117,16 @@ static void aptitude_sign_cut(const Uint32* icon, int sign, Uint32* row)
 
 static void aptitude_signs_load(void)
 {
-    Uint32* row = aptitude_signs ? NULL : calloc(SIGN_SIDE * SIGN_SIDE * SIGN_COUNT, sizeof(Uint32));
+    Uint32* row = aptitude_signs ? NULL : calloc(COLLEGE_SIGN_SIDE * COLLEGE_SIGN_SIDE * COLLEGE_SIGN_COUNT, sizeof(Uint32));
     if (!row) return;
-    for (int i = 0; i < SIGN_COUNT; i++) {
+    for (int i = 0; i < COLLEGE_SIGN_COUNT; i++) {
         tig_art_id_t id;
         TigArtFrameData size;
         Uint32* icon = tig_art_interface_id_create(spell_college_large_icon(APTITUDE_SIGNS[i].college), 0, 0, 0, &id) == TIG_OK ? art_pixels(id, &size) : NULL;
-        if (icon && size.width == SIGN_SIDE && size.height == SIGN_SIDE) aptitude_sign_cut(icon, i, row);
+        if (icon && size.width == COLLEGE_SIGN_SIDE && size.height == COLLEGE_SIGN_SIDE) aptitude_sign_cut(icon, i, row);
         free(icon);
     }
-    aptitude_signs = rgba_texture(SIGN_SIDE * SIGN_COUNT, SIGN_SIDE, row);
+    aptitude_signs = rgba_texture(COLLEGE_SIGN_SIDE * COLLEGE_SIGN_COUNT, COLLEGE_SIGN_SIDE, row);
     free(row);
 }
 
@@ -205,8 +205,8 @@ static bool aptitude_lay(SDL_Texture* still)
         /* the signs are cut into the wood: a dark cut, and its lower edge catches the light */
         float pixel = world_pieces[PANEL_BOTTOM].w / APTITUDE_HALVES;
         aptitude_signs_load();
-        for (int i = 0; i < 2 * SIGN_COUNT && aptitude_signs; i++) {
-            SDL_FRect src = { i / 2 * SIGN_SIDE, 0, SIGN_SIDE, SIGN_SIDE }, at = APTITUDE_SIGN;
+        for (int i = 0; i < 2 * COLLEGE_SIGN_COUNT && aptitude_signs; i++) {
+            SDL_FRect src = { i / 2 * COLLEGE_SIGN_SIDE, 0, COLLEGE_SIGN_SIDE, COLLEGE_SIGN_SIDE }, at = APTITUDE_SIGN;
             float off = i % 2 ? 0 : 0.5f;
             SDL_FRect dst = { world_pieces[PANEL_BOTTOM].x + (at.x + off) * pixel, world_pieces[PANEL_BOTTOM].y + (at.y - i / 2 * 21.5f + off) * pixel, at.w * pixel, at.h * pixel };
             SDL_SetTextureColorMod(aptitude_signs, i % 2 ? 7 : 120, i % 2 ? 9 : 92, i % 2 ? 20 : 78);
@@ -427,8 +427,8 @@ static void aptitude_magick(const float* left, float now)
         aptitude_motes(APTITUDE_ROUNDS[i].x, APTITUDE_ROUNDS[i].y, now, (i + 2) * 1.37f, aptitude_power(3) * left[i]);
     /* the signs smoulder one after another, from below */
     if (aptitude_signs) SDL_SetTextureBlendMode(aptitude_signs, SDL_BLENDMODE_ADD);
-    for (int i = 0; i < SIGN_COUNT && aptitude_signs && aptitude_power(2) > 0; i++) {
-        SDL_FRect src = { i * SIGN_SIDE, 0, SIGN_SIDE, SIGN_SIDE }, dst = aptitude_place(APTITUDE_SIGN.x, APTITUDE_SIGN.y - i * 21.5f, APTITUDE_SIGN.w, APTITUDE_SIGN.h);
+    for (int i = 0; i < COLLEGE_SIGN_COUNT && aptitude_signs && aptitude_power(2) > 0; i++) {
+        SDL_FRect src = { i * COLLEGE_SIGN_SIDE, 0, COLLEGE_SIGN_SIDE, COLLEGE_SIGN_SIDE }, dst = aptitude_place(APTITUDE_SIGN.x, APTITUDE_SIGN.y - i * 21.5f, APTITUDE_SIGN.w, APTITUDE_SIGN.h);
         float wave = fmaxf(0, sinf(now * 1.25f - i * 0.9f));
         SDL_SetTextureColorMod(aptitude_signs, 26, 92, 250);
         SDL_SetTextureAlphaModFloat(aptitude_signs, aptitude_power(2) * (0.42f + 0.58f * wave * wave));

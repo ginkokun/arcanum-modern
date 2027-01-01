@@ -107,13 +107,13 @@ static bool icons_missing;
 static int icons_asked;
 static Uint32* probe_icon_pixels(int id, void* size)
 {
-    for (int i = 0; i < SIGN_COUNT; i++) {
+    for (int i = 0; i < COLLEGE_SIGN_COUNT; i++) {
         if (id != SIGN_ART + spell_college_large_icon(APTITUDE_SIGNS[i].college)) continue;
         icons_asked++;
         if (icons_missing) return NULL;
-        Uint32* pixels = malloc(SIGN_SIDE * SIGN_SIDE * sizeof(Uint32));
-        for (int k = 0; k < SIGN_SIDE * SIGN_SIDE; k++) pixels[k] = icon_color(i, k % SIGN_SIDE, k / SIGN_SIDE);
-        *(TigArtFrameData*)size = (TigArtFrameData) { .width = SIGN_SIDE, .height = SIGN_SIDE };
+        Uint32* pixels = malloc(COLLEGE_SIGN_SIDE * COLLEGE_SIGN_SIDE * sizeof(Uint32));
+        for (int k = 0; k < COLLEGE_SIGN_SIDE * COLLEGE_SIGN_SIDE; k++) pixels[k] = icon_color(i, k % COLLEGE_SIGN_SIDE, k / COLLEGE_SIGN_SIDE);
+        *(TigArtFrameData*)size = (TigArtFrameData) { .width = COLLEGE_SIGN_SIDE, .height = COLLEGE_SIGN_SIDE };
         return pixels;
     }
     assert(!"another icon than those of the three colleges");
@@ -173,15 +173,15 @@ static void gauges_check(void)
 /* A sign is what hangs together with its points; the patch apart and the ground are not. */
 static void signs_cut_check(void)
 {
-    static Uint32 row[SIGN_SIDE * SIGN_SIDE * SIGN_COUNT];
-    for (int i = 0; i < SIGN_COUNT; i++) {
+    static Uint32 row[COLLEGE_SIGN_SIDE * COLLEGE_SIGN_SIDE * COLLEGE_SIGN_COUNT];
+    for (int i = 0; i < COLLEGE_SIGN_COUNT; i++) {
         TigArtFrameData size;
         Uint32* icon = probe_icon_pixels(SIGN_ART + spell_college_large_icon(APTITUDE_SIGNS[i].college), &size);
         aptitude_sign_cut(icon, i, row);
-        for (int k = 0; k < SIGN_SIDE * SIGN_SIDE; k++) {
-            int x = k % SIGN_SIDE, y = k / SIGN_SIDE;
+        for (int k = 0; k < COLLEGE_SIGN_SIDE * COLLEGE_SIGN_SIDE; k++) {
+            int x = k % COLLEGE_SIGN_SIDE, y = k / COLLEGE_SIGN_SIDE;
             bool on = icon[k] != 0xff505a50 && !(x > 50 && y > 56);
-            assert(row[y * SIGN_SIDE * SIGN_COUNT + i * SIGN_SIDE + x] >> 24 == (on ? 255 : 0));
+            assert(row[y * COLLEGE_SIGN_SIDE * COLLEGE_SIGN_COUNT + i * COLLEGE_SIGN_SIDE + x] >> 24 == (on ? 255 : 0));
         }
         free(icon);
     }
@@ -252,7 +252,7 @@ static void lost_check(void)
         for (int times = 1; times <= 2; times++) {
             icons_asked = 0;
             for (int k = 0; k < times; k++) probe_event(events[i]);
-            assert(probe_frames() == CLEAN_STILL_LIVE && icons_asked == SIGN_COUNT && !probe_frames());
+            assert(probe_frames() == CLEAN_STILL_LIVE && icons_asked == COLLEGE_SIGN_COUNT && !probe_frames());
             assert(aptitude == 100 && aptitude_laid && aptitude_live && aptitude_signs && !target);
         }
     }
@@ -297,7 +297,7 @@ static void changes_check(void)
     hero(100);
     aptitude_update();
     icons_missing = false;
-    assert(icons_asked == SIGN_COUNT && aptitude_laid && aptitude_live);
+    assert(icons_asked == COLLEGE_SIGN_COUNT && aptitude_laid && aptitude_live);
     lost_check();
     /* In the panel the frame of a face is a piece with the metal of the panel. On a hint it is another one, in brass. */
     for (int i = 0; i < 2; i++) {
