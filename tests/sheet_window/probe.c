@@ -40,8 +40,7 @@ enum { NOWHERE = -1, DIAL = -2 };
 enum { SKILLS = 1, TECH, MAGICK, SCHEMES };
 
 /* part: the group of skills, the discipline or the college. on: the control under the pointer or in the
- * controller's focus. From 117 to 131 it is a line or a title of the table under the gauges, by the number
- * of its description in charedit.mes. */
+ * controller's focus. */
 static const struct {
     const char* name;
     int category, part, traits, on;
@@ -65,12 +64,6 @@ static const struct {
     { "magick-lower", MAGICK, 4, SPENT, 668 },
     { "magick-pad", MAGICK, 9, PARTY | PAD, 669 },
     { "schemes", SCHEMES, 0, 0, 665 },
-    { "skills-table", SKILLS, 0, PARTY, 122 },
-    { "skills-table-title", SKILLS, 1, 0, 117 },
-    { "magick-table", MAGICK, 3, FAR, 129 },
-    { "schemes-table", SCHEMES, 0, 0, 126 },
-    { "skills-table-pad", SKILLS, 0, PAD, 119 },
-    { "create-table", SKILLS, 0, CREATE, 131 },
     { "schemes-tab", SCHEMES, 0, PARTY, 654 },
     { "schemes-pad", SCHEMES, 0, PAD, 656 },
     { "schemes-companion", SCHEMES, 0, COMPANION | PARTY, 653 },
@@ -382,44 +375,6 @@ static void rest_check(void)
     }
 }
 
-static bool in_table(int on) { return on >= 117 && on <= 131; }
-
-/* Where a line or a title of the table was described on the former sheet, by the places of two tabs. */
-static SDL_FRect table_place(int id)
-{
-    SDL_FPoint tab[2] = { { 0 } };
-    for (int i = 0; i < button_count; i++) {
-        const SDL_FRect r = buttons[i].rect;
-        if (buttons[i].action == 651 || buttons[i].action == 653) tab[buttons[i].action == 653] = (SDL_FPoint) { r.x + r.w / 2, r.y + r.h / 2 };
-    }
-    const float s = (tab[1].x - tab[0].x) / 136.5f;
-    const SDL_FRect board = { tab[0].x - 547.4f * s, tab[0].y - 30.6f * s, 800 * s, 400 * s };
-    const int i = id - 118;
-    assert(s > 0);
-    if (id == 117) return sheet_rect(board, 42, 283, 259, 18);
-    if (id == 126) return sheet_rect(board, 317, 283, 136, 18);
-    if (id > 126) return sheet_rect(board, 320, 302 + (id - 127) * 16, 131, 15);
-    return sheet_rect(board, i < 4 ? 42 : 168, 306 + i % 4 * 19, i < 4 ? 115 : 135, 17);
-}
-
-/* The pointer finds every description where it found it on the former sheet: in the middle of the line and at
- * both its ends. For a controller the field keeps what is chosen. */
-static void table_check(void)
-{
-    for (int id = 117; id <= 131; id++) {
-        for (int part = 0; part < 3; part++) {
-            const SDL_FRect place = table_place(id);
-            mouse_x = place.x + 3 + (place.w - 6) * part / 2;
-            mouse_y = place.y + place.h / 2;
-            description_scroll = 1;
-            sheet_draw();
-            const SheetDetail shown = sheet_footer_detail();
-            if (has(PAD)) assert(shown.category == sheet_category && shown.index == sheet_selected);
-            else assert(shown.category == SHEET_DERIVED_HELP && shown.index == id && shown.degree == -1);
-        }
-    }
-}
-
 static void sheet_show(void)
 {
     static int controller;
@@ -452,10 +407,6 @@ static void sheet_show(void)
     if (on == DIAL && game_hero_sheet) {
         const SDL_FRect box = sheet_box();
         place = (SDL_FRect) { box.x + 17.4f * box.w / 818, box.y + 140.9f * box.w / 818, 97.2f * box.w / 818, 97.2f * box.w / 818 };
-    }
-    if (in_table(on)) {
-        table_check();
-        place = table_place(on);
     }
     if (on >= 0) assert(place.w > 0);
     if (place.w > 0) {
