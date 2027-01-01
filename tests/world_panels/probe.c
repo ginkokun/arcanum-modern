@@ -768,7 +768,16 @@ static void look_check(void)
             if (laid_count == 2) assert(laid[1].piece == liquids[i / 3] && fabsf(liquid.w - (w - 2) * fraction) < 0.01f && liquid.h > 7);
         }
     laid_count = 0;
+    int faces = portraits;
+    SDL_DestroyTexture(portrait_texture);
+    portrait_number = 1;
+    portrait_width = portrait_height = 64;
+    portrait_texture = picture("", 64, 64);
     bottom_hover_portrait(1, (SDL_FRect) { 500, 780, 437, 62 });
+    assert(portraits == faces + 1); /* the face fills its frame, which probe_portrait looks after */
+    portrait_number = -1;
+    SDL_DestroyTexture(portrait_texture);
+    portrait_texture = NULL;
     assert(laid_count == 1 && laid[0].piece == PANEL_EYE && laid[0].rect.x > 499.9f && laid[0].rect.x + laid[0].rect.w < 548);
     fclose(stdout);
     stdout = lines;
@@ -989,7 +998,14 @@ static void talk_check(void)
         assert(said.x == lines_view.x - 16 && said.y == lines_view.y - 74 && said.w == 444 && said.h == lines_view.h + 94);
         /* The glass leaves the rails free and holds all lines; the face touches neither it nor a rail. */
         assert(rect_within(glass[0], answers, 9) && rect_within(glass[1], said, 9) && rect_within(view, glass[0], .9f) && rect_within(lines_view, glass[1], 4.9f));
-        assert(rect_within(face, said, 9) && !rect_meets(face, glass[1]));
+        assert(rect_within(face, said, 9) && !rect_meets(face, glass[1]) && face.w >= 40 && face.h >= 48);
+        /* The dark edge of the steel corner on the sheet, from the corner of the board, and 2 units of wood to the face. */
+        static const float steel[][2] = { { 20, 3.4f }, { 19.2f, 5.9f }, { 18.3f, 8.4f }, { 17.5f, 12.5f }, { 15.8f, 13.4f }, { 13.3f, 15.9f }, { 7.5f, 18.4f } };
+        for (int k = 0; k < (int)SDL_arraysize(steel); k++) {
+            float across = fmaxf(face.x - said.x - steel[k][0], 0), down = fmaxf(face.y - said.y - steel[k][1], 0);
+            assert(across * across + down * down >= 4);
+        }
+        assert(face.x + face.w < lines_view.x + 48); /* the name begins at 54 */
         for (int k = 0; k < count; k++) {
             SDL_FRect r = buttons[k].rect;
             bool arrow = buttons[k].action >= 820;

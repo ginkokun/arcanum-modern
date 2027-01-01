@@ -1889,7 +1889,7 @@ static int menu_paragraph(const char* text,SDL_FRect rect,int offset,SDL_Color c
 static int menu_paragraph_aligned(const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
 static int text_paragraph(int font,float line_height,const char* text,SDL_FRect rect,int offset,SDL_Color color,bool align_center);
 static bool draw_portrait(int number,SDL_FRect rect);
-static bool portrait_picture(int number,SDL_FRect rect);
+static bool portrait_laid(int number,SDL_FRect rect,bool fills);
 static void world_length(int piece,SDL_FRect rect,SDL_Color tint);
 static bool hud_region(float x,float y);
 static SDL_FRect bottom_bar_rect(float x,float y,float w,float h);
