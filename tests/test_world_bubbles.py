@@ -31,8 +31,10 @@ code = r'''
 #define FREE free
 typedef int tig_timestamp_t;
 typedef struct {int x,y,width,height;} TigRect;
-typedef struct {int flags;int64_t obj;int timestamp,duration;TigRect rect;char* text;int type;} TextBubble;
-typedef struct {const char* text;int type,x,y,width,height;} ModernBubble;
+typedef struct {int flags;int64_t obj;int timestamp,duration;TigRect rect;int pos;char* text;int type;} TextBubble;
+typedef struct {const char* text;int type,x,y,width,height;int64_t speaker;int head_x,head_y;} ModernBubble;
+#define TB_POS_TOP 0
+#define TB_POS_RIGHT 2
 static TextBubble tb_text_bubbles[8];
 static bool tb_enabled=true;
 static struct {int type;} tb_view_options;
@@ -40,7 +42,8 @@ static TigRect tb_iso_content_rect={0,0,1280,720};
 static int invalidations,gamelib_ping_time,tb_text_duration=6000;
 static int64_t dialog_actor;
 static int64_t modern_dialog_actor(void){return dialog_actor;}
-static void tb_get_rect(TextBubble* b,TigRect* r){*r=b->rect;}
+/* The original may put a line beside its speaker. */
+static void tb_get_rect(TextBubble* b,TigRect* r){*r=b->rect;if(b->pos==TB_POS_RIGHT){r->x+=180;r->y+=150;}}
 static int obj_field_int32_get(int64_t o,int f){(void)o;(void)f;return 1;}
 static void obj_field_int32_set(int64_t o,int f,int v){(void)o;(void)f;(void)v;}
 static void invalidate(TigRect* r){(void)r;invalidations++;}
@@ -58,6 +61,9 @@ int main(void){
  add(0,1,"Original localized text",100);add(1,2,"Other speaker",400);add(2,3,"Off screen",1400);
  assert(modern_bubbles(result,8)==2);assert(strcmp(result[0].text,"Original localized text")==0);
  assert(modern_bubbles(result,1)==1);
+ tb_text_bubbles[1].pos=TB_POS_RIGHT;assert(modern_bubbles(result,8)==2);
+ assert(result[1].speaker==2 && result[1].x==580 && result[1].y==350 && result[1].head_x==500 && result[1].head_y==300);
+ assert(tb_text_bubbles[1].pos==TB_POS_RIGHT);tb_text_bubbles[1].pos=TB_POS_TOP;
  dialog_actor=1;assert(modern_bubbles(result,8)==1 && result[0].type==1);dialog_actor=0;
  tb_enabled=false;assert(modern_bubbles(result,8)==0);tb_enabled=true;
  tb_expire_in(2,TB_EXPIRE_NEVER);tb_ping(6001);

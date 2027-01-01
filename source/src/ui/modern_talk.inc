@@ -19,8 +19,9 @@ static void talk_answers(SDL_FRect board, SDL_FRect view)
     talk_piece(PANEL_TALK_GLASS, (SDL_FRect) { view.x - 3, view.y - 1, view.w + 8, view.h + 2 });
     if (!hud || hud_hidden) return;
     SDL_FRect panel = bottom_bar_rect(0, 0, BOTTOM_BAR_SOURCE_WIDTH, BOTTOM_BAR_SOURCE_HEIGHT);
+    /* Bent over its upper edge, between the collar of a button and the brass let in before the gears. */
     for (int side = -1; side <= 1; side += 2)
-        world_piece(PANEL_TALK_STRAP, (SDL_FRect) { panel.x + panel.w * (.5f + .34f * side) - 10.8f, panel.y - 29.3f, 21.6f, 45 });
+        world_piece(PANEL_TALK_STRAP, (SDL_FRect) { panel.x + panel.w * (.5f + .328f * side) - 10.8f, panel.y - 29.3f, 21.6f, 45 });
 }
 
 /* Arrows stand on the wood, so the glass ends before them. */
