@@ -52,7 +52,7 @@ impl LanguageChoice {
 
     /// The installed version does not fit, and the next one does.
     pub fn outdated(&self) -> bool {
-        self.update.is_some() && self.unavailable.is_some() && !self.only_install
+        self.update.is_some() && self.unavailable.is_some()
     }
 
     /// The row that leads to the page of an older window.
