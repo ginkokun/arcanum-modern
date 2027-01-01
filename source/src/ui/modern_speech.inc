@@ -111,17 +111,17 @@ static float speech_place(Speech* s, const SDL_FRect* taken, int count, int pane
     SpeechPlate* p = &s->plate;
     const float above = SPEECH_TAIL + 10 / 3.0f, heavy = 11;
     SDL_FPoint first = speech_at(s, -p->w / 2, -p->h);
-    /* A panel stands where his plate could go, over him or higher. */
-    const float highest = fminf(first.y, s->head.y - p->h) - SPEECH_FAR;
-    const float lost = speech_cover(s->head.x - 15, highest, 30, s->foot - highest, taken, panels, 0, 0) > 0 ? 39 * SPEECH_STEP : 9 * SPEECH_STEP;
-    float low = speech_at(s, 15 - p->w, 0).x, high = speech_at(s, -15, 0).x;
     bool room = s->head.y - p->h >= 90;
+    const float under = fmaxf(90, s->foot + SPEECH_TAIL);
+    /* A panel stands where his plate could go: over him or higher, or below him where there is no room above. */
+    const float highest = fminf(first.y, s->head.y - p->h) - SPEECH_FAR, lowest = room ? s->foot : under + p->h;
+    const float lost = speech_cover(s->head.x - 15, highest, 30, lowest - highest, taken, panels, 0, 0) > 0 ? 39 * SPEECH_STEP : 9 * SPEECH_STEP;
+    float low = speech_at(s, 15 - p->w, 0).x, high = speech_at(s, -15, 0).x;
     float cover = speech_cover(first.x, first.y, p->w, p->h, taken, count, SPEECH_GAP, above);
     /* Over the speaker lies only what has no other place. */
     float best = cover * heavy + (room ? 0 : 2000);
     SDL_FPoint found = first;
     if (!room || cover > 0) {
-        float under = fmaxf(90, s->foot + SPEECH_TAIL);
         if (room) best = 1e9f;
         for (int side = room ? 0 : 1; side < 2; side++) {
             float from = side ? under : first.y;
