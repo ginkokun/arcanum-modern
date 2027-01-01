@@ -557,7 +557,7 @@ impl Store {
 
 impl View {
     /// The list brings a language, which also answers the question about French.
-    pub(super) fn language_comes(&self) -> bool {
+    pub fn language_comes(&self) -> bool {
         self.pack.picker_pending || self.pack.job
     }
 
