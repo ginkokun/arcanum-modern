@@ -7,7 +7,7 @@ which is the former look. The new look must not cost the player anything: every 
 there, in the same order and no smaller, and every word and figure, in letters no smaller.
 What can be clicked is where it is seen, nothing crosses the edge of what it lies on, and
 under the pointer nothing moves. The probe itself looks after what has no words: gauges, signs and
-icons. tests/menu_windows has the screen that remembers, the
+icons, and that no wood, paper or brass is drawn out by more than half. tests/menu_windows has the screen that remembers, the
 sizes and the languages; tests/game_windows compares.
 """
 from collections import Counter
@@ -29,6 +29,9 @@ HOOKS = {
         ('static void world_part(int piece, SDL_FRect rect, float left, float top, float right, float bottom, SDL_Color tint)\n{\n',
          'static void world_part(int piece, SDL_FRect rect, float left, float top, float right, float bottom, SDL_Color tint)\n{\n'
          '    probe_world(piece, rect, right, bottom - top);\n'),),
+    'modern_world_fight.inc': (
+        ('static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
+         'static void world_length(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_length(piece, rect);\n'),),
     'modern_bottom_bar.inc': (
         ('static void world_icon(int number, SDL_FRect r)\n{\n',
          'static void world_icon(int number, SDL_FRect r)\n{\n    probe_icon(number, r);\n'),),
@@ -37,15 +40,15 @@ HOOKS = {
          '    probe_sky(from + seen / 2, midnight, hour, moon);\n    SDL_FRect dst = menu_pixels(r.x, r.y, r.x + r.w, r.y + r.h);\n'),),
     'modern_slip.inc': (
         ('static void hud_slip(SDL_FRect r)\n{\n', 'static void hud_slip(SDL_FRect r)\n{\n    probe_slip(r);\n'),),
+    'modern_combat.inc': (
+        ('    SDL_RenderTexture(renderer,texture,&src,&dst);\n}\nstatic bool tactical_portrait_fills;\n',
+         '    probe_portrait(texture, src, dst, rect, sign);\n}\nstatic bool tactical_portrait_fills;\n'),),
     'modern_game_windows.inc': (
         ('static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n',
          'static void game_piece_tinted(int piece, SDL_FRect rect, SDL_Color tint)\n{\n    probe_piece(piece, rect);\n'),),
 }
 # Quick slots and maintained spells lie in recesses of the panels, the figure of fate in its window; the quest is a board.
 BAKED = {*map(str, range(300, 320)), *map(str, range(2500, 2505)), '4', '2301'}
-# The fight keeps its own look until its turn comes, and there the maintained spells have a frame of their own.
-FIGHT = {*map(str, range(1100, 1113)), *map(str, range(1200, 1330))}
-SPELLS = {*map(str, range(2500, 2507))}
 SCREENS = (*menu.SCREENS, '1280x800:150:150')
 # Every other control answers where it always did. These moved or grew on purpose: x, y, width and height in units.
 SCALE = 930 / 1370, 980 / 2080  # a pixel of the top and of the bottom panel
@@ -55,7 +58,24 @@ MOVED = {
     'the key for points': (lambda action, rect: 2800 <= int(action) < 2928, (15.2, -10, 3, 3)),
     'the character in a fight': (lambda action, rect: action == '1105', tuple(v * SCALE[1] for v in (0, -7, 28.5, 15))),
     'the bag in a fight': (lambda action, rect: action == '1104', tuple(v * SCALE[1] for v in (12.5, -7, 13, 15))),
+    'the key that turns the order': (lambda action, rect: action in ('1101', '1102'), (-.5, 0, 2.2, 2.3)),
+    'the key on the log': (lambda action, rect: action in ('1106', '1107', '1108') and rect[2] == 32, (-13.3, 6.7, 1.3, 1.3)),
+    'the spell in a fight': (lambda action, rect: 2500 <= int(action) < 2505 and rect[3] == 44, (-1 / 3, -1, 1, 2)),
 }
+
+
+def shifted(name, by, action, window):
+    """How far this control moved. Up to five fighters have a seat for their whole name, the four
+    keys of a fight lie on a rail, and so does the one of them that real time has as well. After
+    a fight the log lies higher, so that the key that opens it stays free."""
+    seats = fighters(window)
+    if 1200 <= int(action) < 1328 and seats <= 5:
+        return (int(action) - 1200) * 76.2, 0, 76, 0
+    if not name and (action == '1112' or seats and action in ('1100', '1106', '1109')):
+        return 0, -2, 0, 0
+    if 'log' in name and not seats:
+        return by[0], by[1] - 32, *by[2:]
+    return by
 
 
 def said(window):
@@ -73,10 +93,15 @@ def quest(window):
     return [(rect, text) for rect, text in window.texts if rect[0] > window.canvas[2] - 335 and 85 < rect[1] < 201]
 
 
+def fighters(window):
+    return sum(1200 <= int(action) < 1328 for _, _, action in window.controls)
+
+
 def moved(before, after):
     """Controls that do not answer where they did, but for those of the list."""
     for (old, _, action), (new, _, other) in zip(before.controls, after.controls):
         name, shift = next(((name, by) for name, (fits, by) in MOVED.items() if fits(action, old)), ('', (0, 0, 0, 0)))
+        shift = shifted(name, shift, action, before)
         if action != other or not menu.near(new, tuple(a + b for a, b in zip(old, shift)), .1):
             yield f'control {action} {name} answers at {new} instead of {old} moved by {shift}'
 
@@ -99,19 +124,36 @@ def misplaced(before, window):
         yield 'has no panels'
         return
     grounds = boards + plates
+    # The log is as wide as the bottom panel, and on a narrow screen the party has always stood before it.
+    log = [rect for rect in boards if rect[2] > 900 and rect[3] > 250]
+    if len(log) != window.name.endswith('log'):
+        yield f'has {len(log)} logs'
     for i, first in enumerate(grounds):
         if menu.outside(first, window.canvas) > 0:
             yield f'a panel leaves the screen: {first}'
         for second in grounds[i + 1:]:
-            if menu.overlap(first, second) > 0:
+            if menu.overlap(first, second) > 0 and not (first in log and second in plates and window.canvas[2] < 1190):
                 yield f'two panels overlap: {first} and {second}'
     for rect, _, action in window.controls:
-        if action in FIGHT or window.name.startswith('fight') and action in SPELLS:
-            continue
         if action not in BAKED and not any(menu.outside(face, rect) < 1 and face[2] > rect[2] * .75 and face[3] > rect[3] * .75 for face in faces):
             yield f'control {action} is not drawn where it is clicked: {rect}'
         if action in BAKED and not any(menu.outside(rect, board) < 1 for board in boards):
             yield f'control {action} lies on no panel: {rect}'
+    quotes = [rect for rect, kind in window.faces if kind == 'Q']
+    if len(quotes) != ('quote' in window.name or window.name == 'hint-seat'):
+        yield f'has {len(quotes)} prices of an order'
+    for quote in quotes:
+        if menu.outside(quote, window.canvas) > 0:
+            yield f'the price of an order leaves the screen: {quote}'
+        for other in [*boards, *(rect for rect, kind in window.faces if kind == 'N')]:
+            if menu.overlap(quote, other) > 0:
+                yield f'the price of an order lies under a panel: {quote} and {other}'
+        rows = [(rect, text) for rect, text in window.texts if menu.overlap(rect, quote) > 0]
+        if len({rect[1] for rect, _ in rows}) < 2:
+            yield f'the price of an order has {len(rows)} lines'
+        for rect, text in rows:
+            if menu.outside(rect, (quote[0] + 13, quote[1], quote[2] - 26, quote[3])) > .6:
+                yield f'"{text}" leaves the price of an order: {rect} on {quote}'
     hints = [rect for rect, kind in window.faces if kind == 'N']
     if len(hints) != window.name.startswith('hint'):
         yield f'has {len(hints)} hints'
@@ -187,7 +229,9 @@ def main():
             (before, asked), (after, asked_too) = menu.windows(former), menu.windows(painted)
             # Without the slip the quest and the hints are the former ones, and say no more than those on it.
             for old, slip, new in zip(before, after, menu.windows(draw(language, screens, SLIP))[0]):
-                if quest(old) != quest(new):
+                # In a fight a price or a name may hang there, which has another place without it.
+                over = fighters(new) and ('quote' in new.name or 'hint' in new.name)
+                if not over and quest(old) != quest(new):
                     faulty.append(f'{language}, {new.screen}: without {SLIP} {new.name} has not the former quest')
                 for word in said(new) - said(slip):
                     faulty.append(f'{language}, {new.screen}: {new.name} says "{word}" only without {SLIP}')
