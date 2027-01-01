@@ -1258,10 +1258,11 @@ static SDL_FRect game_tips;
 static bool game_tips_over; /* something lies on that wood, so they stand over the window */
 static float game_tips_letters[2] = { 1, 1 }; /* the share of their size that enlarged letters keep: names, hints */
 
-/* The height of a sign. It grows with the letters beside it, as in any other text, but does not give way with them. */
-static float pad_tip_sign(void)
+/* The height of a sign. It grows with the letters beside it, as in any other text. When those give
+ * way, only the sign before a tip does too, down to the size it had in the former strip. */
+static float pad_tip_sign(float letters)
 {
-    return fmaxf(28, fonts[0].size * 1.12f);
+    return fmaxf(28, fonts[0].size * 1.12f * letters);
 }
 
 /* Cuts "Assign quick slot · LB/RB: scroll" at its dots. */
@@ -1282,7 +1283,7 @@ static int pad_tip_parts(char* text, const char** parts, int room)
 /* One tip. The signs of buttons in it are as tall as the one before it, and on the same line. */
 static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
 {
-    float x = r.x, height = pad_tip_sign();
+    float x = r.x, height = pad_tip_sign(1);
     while (*text) {
         const char* sign = strstr(text, "\xee\x80"); /* pad_mark_text() */
         float width;
@@ -1308,7 +1309,7 @@ static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
  * and may be missing. Returns the width of the line. */
 static float pad_tips_line(const SDL_GamepadButton* glyphs, const char* const* labels, const bool* hints, int count, SDL_FRect r, bool draw)
 {
-    float x = r.x, gap = 24 * game_tips_letters[1], sign = pad_tip_sign(); /* the gaps give way with the hints */
+    float give = game_tips_letters[1], x = r.x, gap = 24 * give * give, sign = pad_tip_sign(give); /* the gaps give way with the hints */
     for (int i = 0; i < count; i++) {
         if (glyphs[i] != SDL_GAMEPAD_BUTTON_INVALID) {
             if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - sign) / 2, sign, sign }, glyphs[i]);

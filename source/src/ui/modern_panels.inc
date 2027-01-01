@@ -16,7 +16,6 @@ static int map_texture_mode=-1;
 static float map_continent_texture_width,map_continent_texture_height;
 static int64_t inventory_hover,inventory_detail_object;
 static SDL_FRect inventory_hover_rect; /* the cells of a thing in a field */
-static char inventory_hover_pile[32]; /* and how many it is, if it is a pile */
 static int inventory_detail_kind,inventory_detail_scroll,inventory_detail_max;
 static ModernDetails inventory_details;
 static SDL_FRect inventory_detail_rect,inventory_rect;
@@ -370,11 +369,13 @@ static const char* inventory_filter_name(int filter)
  * controller's focus runs. It is drawn once more over that line. */
 static void inventory_pile_over(SDL_FRect cells)
 {
-    if(!*inventory_hover_pile)return;
-    SDL_FRect ink=button_text_bounds(0,inventory_hover_pile);
+    int quantity_field;
+    if(!inventory_hover || sub_462410(inventory_hover,&quantity_field)==-1)return;
+    char quantity[32];snprintf(quantity,sizeof(quantity),"%d",obj_field_int32_get(inventory_hover,quantity_field));
+    SDL_FRect ink=button_text_bounds(0,quantity);
     float x=cells.x+6,y=cells.y+cells.h-20;
     fill((SDL_FRect){x+ink.x-3,y+ink.y-2,ink.w+6,ink.h+4},(SDL_Color){22,15,9,240});
-    text_draw(0,inventory_hover_pile,x,y,GOLD);
+    text_draw(0,quantity,x,y,GOLD);
 }
 
 static void inventory_grid(SDL_FRect r,int legacy_x,int legacy_y,int rows,int scroll,int64_t actor)
@@ -396,7 +397,7 @@ static void inventory_grid(SDL_FRect r,int legacy_x,int legacy_y,int rows,int sc
         SDL_FRect icon={r.x+cc*cell+inset,r.y+rr*cell+inset,iw*cell-2*inset,ih*cell-2*inset};
         SDL_FRect footprint={r.x+cc*cell,r.y+rr*cell,iw*cell,ih*cell};
         if(inside(r,mouse_x,mouse_y) && inside(footprint,mouse_x,mouse_y)) {
-            inventory_hover=obj;inventory_hover_rect=footprint;inventory_hover_pile[0]=0;
+            inventory_hover=obj;inventory_hover_rect=footprint;
             inventory_item_light(footprint);
         }
         tig_art_id_t icon_id = obj_field_int32_get(obj, OBJ_F_ITEM_INV_AID);
@@ -422,7 +423,6 @@ static void inventory_grid(SDL_FRect r,int legacy_x,int legacy_y,int rows,int sc
         if(sub_462410(obj,&quantity_field)!=-1) {
             char quantity[32];snprintf(quantity,sizeof(quantity),"%d",obj_field_int32_get(obj,quantity_field));
             text_draw(0,quantity,footprint.x+6,footprint.y+footprint.h-20,GOLD);
-            if(obj==inventory_hover)SDL_strlcpy(inventory_hover_pile,quantity,sizeof(inventory_hover_pile));
         }
         if(modern_inventory_sale_status(obj)==SALE_SHORT_ON_GOLD) {
             /* Keep the native price quote on hover and the stack count visible. */
@@ -931,7 +931,7 @@ static void draw_inventory(void)
     ModernInventory inv;if(!modern_inventory_state(&inv))return;
     if(game_window_over_world())fill((SDL_FRect){0,0,canvas_w,canvas_h},(SDL_Color){0,0,0,117});
     else panel_backdrop();
-    inventory_hover=0;inventory_hover_rect=(SDL_FRect){0};inventory_hover_pile[0]=0;
+    inventory_hover=0;inventory_hover_rect=(SDL_FRect){0};
     drawing_game_window=game_sheet!=NULL;
     bool single=inv.mode==INVEN_UI_MODE_INVENTORY || inv.mode>=INVEN_UI_MODE_NPC_IDENTIFY;
     float w=fminf(1550,canvas_w-28),x=(canvas_w-w)/2,y=(canvas_h-834)/2+18;

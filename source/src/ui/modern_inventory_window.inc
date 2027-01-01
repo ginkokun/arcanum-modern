@@ -1016,15 +1016,15 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
     p.grid = (SDL_FRect) { right, strip.y + (p.compact ? 41 : 0) + 37 + (p.compact ? 8.6f : single ? 14 : low ? 10.4f : 8.6f), bag, 0 };
 
     p.purse = (SDL_FRect) { rail, single ? y + 68 : row + (low ? 1 : 0), rw, single ? 244.3f : low ? 223.5f : 239 };
-    p.arrange = (SDL_FRect) { rail, y + (single ? 349 : 352), rw, 46 };
-    p.totals = (SDL_FRect) { rail, y + (low ? 408.5f : 404), rw, low ? 41 : 40 };
+    p.arrange = (SDL_FRect) { rail, y + (single ? 349 : lesson ? 350 : 352), rw, 46 };
+    p.totals = (SDL_FRect) { rail, y + (low ? 408.5f : lesson ? 400 : 404), rw, low ? 41 : lesson ? 38 : 40 };
     float plate = fminf(rw * 100 / 165, 66.7f);
     p.plate = (SDL_FRect) { rail, y + bottom - plate, rw, plate };
-    p.plate_step = plate + (single ? 10 : low ? 8.5f : 6.5f);
+    p.plate_step = plate + (single ? 10 : low ? 8.5f : lesson ? 4.5f : 6.5f);
     /* Narrow cards, and large letters, take the wood over the button as well. */
     p.inspector = (SDL_FRect) { p.detail, y + top + (single ? .5f : 0), p.dw - 2, (p.compact ? 750 : bottom) - top };
-    /* A lesson lies on that wood. It may ask for the button of the cards, so they end over it. */
-    if (lesson) p.inspector.h = fminf(p.inspector.h, tutorial_note.y - 5 - p.inspector.y);
+    /* A lesson lies on that wood. It may ask for the button of the cards, so they end over it; only the rim of the steel lies under it. */
+    if (lesson) p.inspector.h = fminf(p.inspector.h, tutorial_note.y + 12 - p.inspector.y);
     p.feedback = (SDL_FRect) { left, y + (single ? 700 : low ? 714.5f : 706), game_wood_width(&p, r), single ? GAME_WOOD : low ? 54 : 58 };
     /* Two lines of large letters stand clear of the brass. */
     float taller = text_scale > 100 ? 10 : 0;
@@ -1046,6 +1046,14 @@ static void game_inventory_cards(InventoryPlaces* p, bool two)
     p->compare = (SDL_FRect) { p->first.x + (p->first.w - wide) / 2, p->first.y + p->first.h + 15, wide, 42 };
     p->caption = (SDL_FRect) { p->first.x, p->compare.y + 42, p->first.w, large ? 46.2f : 44 };
     float second = p->first.h + (large ? 0 : 1.6f + 2 * more);
+    if (two && tutorial_note.h > 0) {
+        /* Lower cards: the one with the differences keeps the height that the former one had. */
+        float keep = SDL_clamp(269 - p->first.h, 0, 14);
+        p->first.h += keep;
+        p->compare.y += keep;
+        p->caption.y += keep;
+        second -= keep;
+    }
     p->second = (SDL_FRect) { p->first.x, r.y + r.h - 16.3f - second, p->first.w, second };
 }
 
