@@ -29,6 +29,7 @@ HOOKS = {**world.HOOKS, 'modern_aptitude.inc': (
      'static SDL_Texture* aptitude_picture(const char* path, int height)\n{\n    probe_loads++;\n'),
     ('static void aptitude_draw(SDL_FRect src, SDL_FRect dst, float light, float alpha)\n{\n',
      'static void aptitude_draw(SDL_FRect src, SDL_FRect dst, float light, float alpha)\n{\n    probe_finish(src, dst);\n'),
+    ('        SDL_RenderTextureRotated(renderer, aptitude_live, ', '        probe_finish(src, dst);\n        SDL_RenderTextureRotated(renderer, aptitude_live, '),
 )}
 
 

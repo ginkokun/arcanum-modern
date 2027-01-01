@@ -32,7 +32,8 @@ static const SDL_FRect APTITUDE_SIGN = { 77.5f, 58.5f, 22, 22 }; /* the lowest; 
 
 static SDL_Texture* aptitude_signs; /* white shapes in a row, or NULL */
 static SDL_Texture* aptitude_live; /* NULL: the panels are as they are */
-static int aptitude; /* what world_sheet shows: 0, or from -100, all technology, to 100, all magick */
+static bool aptitude_laid; /* world_sheet carries a finish */
+static int aptitude; /* what the panels show: 0, or from -100, all technology, to 100, all magick */
 static SDL_FRect aptitude_board; /* the panel that is drawn, without its shade, as it lies on the screen */
 
 /* Only the points the hero has spent count. stat_level_get would add the hour, the ground and every spell,
@@ -124,11 +125,12 @@ static void aptitude_release(void)
     aptitude_signs = NULL;
     SDL_DestroyTexture(aptitude_live);
     aptitude_live = NULL;
+    aptitude_laid = false;
     aptitude = 0;
 }
 
 /* Lays the finish on a copy of the clean sheet. The outline of a panel never changes: its wood and metal
- * only take another colour, whatever their edge lets through. */
+ * only take another colour, whatever their edge lets through. A renderer that cannot do that keeps the plain panels. */
 static bool aptitude_lay(SDL_Texture* still)
 {
     SDL_Texture* sheet = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, WORLD_PIECES_WIDTH, WORLD_PIECES_HEIGHT);
@@ -147,7 +149,7 @@ static bool aptitude_lay(SDL_Texture* still)
         const AptitudeFitting* f = &side->fittings[i];
         const GamePiece* p = &world_pieces[f->panel];
         if (abs(aptitude) < APTITUDE_STEPS[f->step]) continue;
-        if (f->step || !SDL_SetTextureBlendMode(still, tone)) SDL_SetTextureBlendMode(still, SDL_BLENDMODE_BLEND);
+        whole &= SDL_SetTextureBlendMode(still, f->step ? SDL_BLENDMODE_BLEND : tone);
         SDL_SetTextureAlphaModFloat(still, f->step ? 1 : (abs(aptitude) - APTITUDE_CALM) / (100.0f - APTITUDE_CALM));
         SDL_FRect src = { f->x, f->y, f->w, f->h }, dst = { p->x + f->left, p->y + f->top, f->w, f->h };
         whole &= SDL_RenderTexture(renderer, still, &src, &dst);
@@ -183,18 +185,20 @@ static void aptitude_update(void)
     int value = aptitude_own(player_get_local_pc_obj());
     if (!world_sheet || value == aptitude) return;
     aptitude = value;
-    if (aptitude_live) {
-        SDL_DestroyTexture(aptitude_live);
-        aptitude_live = NULL;
+    SDL_DestroyTexture(aptitude_live);
+    aptitude_live = NULL;
+    if (aptitude_laid) {
         SDL_Texture* clean = aptitude_picture("modern-ui/world-panels.png", WORLD_PIECES_HEIGHT);
         if (!clean) return; /* the former panels are not loaded: these stay as they are */
         SDL_DestroyTexture(world_sheet);
         world_sheet = clean;
+        aptitude_laid = false;
     }
     if (!value) return;
     SDL_Texture* still = aptitude_picture(aptitude_side()->still, aptitude_side()->still_height);
     if (still) aptitude_live = aptitude_picture(aptitude_side()->live, aptitude_side()->live_height);
-    if (aptitude_live && !aptitude_lay(still)) {
+    if (aptitude_live) aptitude_laid = aptitude_lay(still);
+    if (!aptitude_laid) {
         SDL_DestroyTexture(aptitude_live);
         aptitude_live = NULL;
     }
@@ -400,6 +404,8 @@ static void aptitude_lights(int kind, const float* left, float now, int covered)
 
 static void aptitude_flasks(int64_t vitals, float* left)
 {
+    left[0] = left[1] = 0;
+    if (!vitals || !obj_handle_is_valid(vitals)) return;
     int whole[] = { object_hp_max(vitals), critter_fatigue_max(vitals) }, now[] = { object_hp_current(vitals), critter_fatigue_current(vitals) };
     for (int i = 0; i < 2; i++) left[i] = whole[i] > 0 ? SDL_clamp((float)now[i] / whole[i], 0, 1) : 0;
 }

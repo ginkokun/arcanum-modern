@@ -220,12 +220,12 @@ The finish of the bottom panel, the top panel and the plates follows what the he
 | 15 | Lamps in the holders | Floating stones, held by thorns |
 | 30 | A slot with turning wheels; copper rivets along the top panel | Three signs of the colleges, cut into the wood; vines with a little light, cut into the steel of the top panel |
 | 45 | Two gauges: health at the left, fatigue at the right. The needle stands at the right when the flask is full and trembles in the red when it is nearly empty | Two balls: bright over a full flask, nearly black over an empty one |
-| 60 | Pipes from the flask to the lamp and the gauge; nuts at the corners of the top panel | Roots, and light that runs along them; six small balls in the top panel |
-| 75 | Copper rivets | A stronger glow |
+| 60 | Copper pipes along the boards, to the lamp and the gauge; nuts at the corners of the top panel | Roots, and light that runs along them; six small balls in the top panel |
+| 75 | Copper rivets around the window in the middle | Nothing new: what glows only goes on growing brighter up to 100 |
 
 The plates of the party, the small keys and the frames that come in a fight only change their wood and metal; the red of the chosen plate stays.
 
-Only the look changes. Keys, figures, letters, signs, flasks and icons stay as they are, and light falls on the panel and the round faces, never on a letter or an item. What stands still is laid on the sheet once, when the points change; only what moves is drawn in each frame. The signs are taken from the icons of the installed game. Without one of the pictures of a side its panels stay plain. tests/aptitude_look compares everything that can be pressed or read.
+Only the look changes. Keys, figures, letters, flasks and icons stay as they are. Light falls on the panel and softly on the round faces with their signs, never on a letter or an item. What stands still is laid on the sheet once, when the points change; only what moves is drawn in each frame. The signs are taken from the icons of the installed game. Without one of the pictures of a side its panels stay plain. tests/aptitude_look compares everything that can be pressed or read.
 
 ### Missing pictures
 

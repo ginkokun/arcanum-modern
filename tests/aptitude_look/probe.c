@@ -8,9 +8,7 @@ static int probe_points(int64_t pc, int stat);
 static Uint32* probe_icon_pixels(int id, void* size);
 static void probe_finish(SDL_FRect src, SDL_FRect dst);
 static int probe_loads;
-#define main world_main
 #include "../world_panels/probe.c"
-#undef main
 
 static int magick, technology;
 static int probe_points(int64_t pc, int stat)
@@ -52,13 +50,16 @@ bool SDL_SetTextureColorModFloat(SDL_Texture* texture, float r, float g, float b
     return texture != NULL;
 }
 
-/* Everything that moves lies on the panel and keeps its shape: nothing is stretched one way more than the other. */
+/* Everything that moves lies on the panel and is drawn as large as its picture, measured on that of the panel:
+ * nothing of glass, metal or stone is stretched. Only the soft dot of light has any size. */
 static int finished;
 static void probe_finish(SDL_FRect src, SDL_FRect dst)
 {
     const GamePiece* p = &world_pieces[aptitude_board.w > 8 * aptitude_board.h ? PANEL_TOP : PANEL_BOTTOM];
-    float across = dst.w / src.w, down = dst.h / src.h, edge = (p->edge + 1) * aptitude_board.w / p->w;
-    assert(across > 0 && down > 0 && across / down < 1.5f && down / across < 1.5f);
+    float pixel = aptitude_board.w / p->w, across = dst.w / src.w / pixel, down = dst.h / src.h / pixel, edge = (p->edge + 1) * pixel;
+    SDL_FRect dot = aptitude > 0 ? aptitude_find(LOOK_DOT) : (SDL_FRect) { 0 };
+    assert(across > 0 && down > 0);
+    if (src.x != dot.x || src.y != dot.y) assert(across > 0.9f && across < 1.1f && down > 0.9f && down < 1.1f);
     assert(dst.x > aptitude_board.x - edge && dst.x + dst.w < aptitude_board.x + aptitude_board.w + edge);
     assert(dst.y > aptitude_board.y - edge && dst.y + dst.h < aptitude_board.y + aptitude_board.h + edge);
     finished++;
@@ -185,6 +186,9 @@ static void hero(int value)
 static void changes_check(void)
 {
     static const int values[] = { 0, -100, -55, 50, 0 };
+    FILE* lines = stdout;
+    stdout = fopen("/dev/null", "w");
+    assert(stdout);
     world_panels_load();
     SDL_Texture* first = world_sheet;
     aptitude_update();
@@ -202,27 +206,47 @@ static void changes_check(void)
     hero(100);
     aptitude_update();
     icons_missing = false;
+    assert(aptitude_laid && aptitude_live);
+    /* If the clean sheet cannot be read again, the panels stay as they are until it can. */
+    char* without = strdup(getenv("PROBE_WITHOUT"));
+    setenv("PROBE_WITHOUT", "modern-ui/world-panels.png", 1);
+    first = world_sheet;
+    hero(-100);
+    aptitude_update();
+    assert(world_sheet == first && aptitude_laid && !aptitude_live);
+    setenv("PROBE_WITHOUT", without, 1);
+    free(without);
+    hero(0);
+    aptitude_update();
+    assert(world_sheet && !aptitude_laid && !aptitude_live);
     aptitude_release();
     world_panels_release();
-    assert(!aptitude && !aptitude_live && !aptitude_signs);
+    assert(!aptitude && !aptitude_laid && !aptitude_live && !aptitude_signs);
     probe_loads = 0;
+    fclose(stdout);
+    stdout = lines;
 }
 
-int main(int argc, char** argv)
+static bool pictures;
+static void after_panels(void)
+{
+    /* What is missing is not asked for again in every frame. */
+    assert(probe_loads <= 2);
+    assert(!finished == (aptitude_own(HERO) == 0 || !pictures));
+}
+
+/* The main of tests/world_panels draws the screens. These checks come before and after it. */
+__attribute__((constructor)) static void before_panels(void)
 {
     points_check();
     gauges_check();
     signs_cut_check();
     sheets_check();
-    bool pictures = !strstr(getenv("PROBE_WITHOUT"), "aptitude");
+    pictures = !strstr(getenv("PROBE_WITHOUT"), "aptitude");
     hero(0);
     game_windows_load();
     if (pictures) changes_check();
     game_windows_release();
     hero(atoi(getenv("PROBE_APTITUDE")));
-    int failed = world_main(argc, argv);
-    /* What is missing is not asked for again in every frame. */
-    assert(probe_loads <= 2);
-    assert(!finished == (aptitude_own(HERO) == 0 || !pictures));
-    return failed;
+    atexit(after_panels);
 }
