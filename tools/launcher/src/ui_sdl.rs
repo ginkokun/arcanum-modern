@@ -1,5 +1,5 @@
 use super::*;
-use crate::{packs::LanguageChoice, preparation::offer_name, process_log::ProcessLog, text::pack_labels, window::{self, Lines}};
+use crate::{packs::LanguageChoice, process_log::ProcessLog, text::pack_labels, window::{self, Lines}};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(target_os = "linux")]
@@ -210,9 +210,7 @@ impl Controls {
         if v.hd_state.can_install() {
             out.add("answer", &["hd", "hd"]);
         }
-        if let Some(name) = v.question().or(v.patch.offer().map(offer_name)) {
-            out.add("answer", &["patch", name]);
-        }
+        window::show_patch_answers(v, lang, &mut out);
 
         let release_notes = self.tr("Notes de version", "Release notes");
         let none = v.notes.text.is_empty();
@@ -232,7 +230,9 @@ impl Controls {
 
     fn can_choose_language(&self) -> bool {
         let v = &self.view;
-        v.ready && !v.busy() && !v.phase.has_offer() && !v.phase.fatal() && !self.app.preview
+        // A language can come with the patch that the question is about.
+        let asked = self.together && v.phase.offer().is_some();
+        (asked || (v.ready && !v.phase.has_offer())) && !v.busy() && !v.phase.fatal() && !self.app.preview
     }
 
     fn renderer_language(&self) -> String {
@@ -781,6 +781,24 @@ mod tests {
             let window = show(&mut ui, uap, Patch::Unknown, hd);
             assert!(window.contains(&format!("\nstatus\t0\t{line}\t\n")), "{hd:?} {cancelled}\n{window}");
         }
+        // A language comes with the patch, until the patch is there or something else asks.
+        let russian = crate::packs::PatchLanguage { id: "ru".into(), name: "Русский".into(), size: Some(3_142_639), picked: None };
+        app.set(|v| v.patch_language = Some(russian));
+        for (phase, patch, name, size) in [
+            (uap, Patch::Unknown, "uap", "488 MB"),
+            (Phase::Current, Patch::Available(Offer::EnglishHotfix), "hotfix", "4.2 MB"),
+        ] {
+            let window = show(&mut ui, phase, patch, HdState::Checking);
+            assert!(window.contains(&format!("\nanswer\tpatch\t{name}\nwith\tpatch\t{name}+ru\tPatch only\n")), "{window}");
+            assert!(window.contains(&format!("\t{size}\t")) && window.contains("\tInstall + Русский\n"), "{window}");
+            // It can also be chosen in the list.
+            assert!(window.contains("\nlanguage\tGame language\t…\t\t1\n"), "{window}");
+        }
+        for (phase, patch) in [(Phase::OfferFrenchPack, Patch::Unknown), (Phase::Current, Patch::Installed("en"))] {
+            let window = show(&mut ui, phase, patch, HdState::Checking);
+            assert!(!window.contains("\nwith\t") && !window.contains(" + Русский"), "{window}");
+        }
+        app.set(|v| v.patch_language = None);
         // The French pack does not stay on the page, whatever else is still looked for.
         let window = show(&mut ui, Phase::OfferFrenchPack, Patch::Unknown, HdState::Checking);
         assert!(window.contains("\nstatus\t0\tSi vous continuez sans installer, la question ne sera plus posée.\t\n"));

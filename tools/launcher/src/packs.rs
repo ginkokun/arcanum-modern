@@ -2,7 +2,7 @@
 //! repository, version and digest. A ZIP can never choose its own update server.
 use crate::text::{localized, set_labels};
 use crate::{
-    game_running, newer, read_manifest, read_remote, version, App, PackUpdate, Phase, BUILD_VERSION,
+    game_running, newer, read_manifest, read_remote, version, App, Offer, PackUpdate, Phase, BUILD_VERSION,
 };
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
@@ -23,13 +23,17 @@ mod validation;
 use validation::*;
 #[path = "pack_menu.rs"]
 mod menu;
-pub use menu::{LanguageChoice, PackPage};
+pub use menu::{LanguageChoice, PackPage, PatchLanguage};
 #[cfg(test)]
 #[path = "pack_tests.rs"]
 mod tests;
 
 const BUNDLED: &[u8] = include_bytes!("../language-packs-2.json");
 const CATALOGUE_CACHE: &str = "catalogue-2.json";
+/// What the packs weigh. Released launchers refuse a catalogue with a new field.
+const SIZES: &str = include_str!("../language-pack-sizes.txt");
+const UAP: &str = "2.0.2";
+const HOTFIX: &str = "1.2.0";
 const LEGACY: &str = "modern-ui/uap-en/active/hotfix/spanish";
 const LANGUAGE: &str = "ARCANUM_UI_LANGUAGE";
 const ENCODING: &str = "ARCANUM_GAME_ENCODING";
@@ -46,6 +50,8 @@ struct Store {
     reported_hotfix: Option<String>,
     legacy_marker: bool,
     legacy: bool,
+    /// `Arcanum5.dat` was put there by hand, and hides the patch that the launcher installs.
+    other_patch: bool,
     language_override: Option<String>,
     catalogue: Catalogue,
     fetch: Box<Fetch>,
@@ -56,6 +62,22 @@ struct Store {
 
 fn digest(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
+}
+
+/// Of this very file: an older one says nothing about a newer one.
+fn pack_size(p: &Release) -> Option<u64> {
+    SIZES.lines().find_map(|line| {
+        let (sha256, rest) = line.split_once(' ')?;
+        let (size, asset) = rest.split_once(' ')?;
+        if sha256 == p.sha256 && asset == p.asset { size.parse().ok() } else { None }
+    })
+}
+
+fn fits(m: &Meta, edition: &str, uap: &str, hotfix: &str) -> bool {
+    let has = |lang: &str| m.editions.iter().any(|e| e == lang);
+    (has(edition) || (edition.is_empty() && has("fr") && has("en")))
+        && (m.uap.is_empty() || m.uap == uap)
+        && (m.hotfix.is_empty() || m.hotfix == hotfix)
 }
 
 fn names(dir: &Path) -> Vec<String> {
@@ -105,6 +127,7 @@ impl Store {
             reported_hotfix: None,
             legacy_marker: false,
             legacy: false,
+            other_patch: false,
             catalogue,
             checked: None,
             language_override: std::env::var_os(LANGUAGE).map(|s| s.to_string_lossy().into_owned()),
@@ -153,6 +176,7 @@ impl Store {
                 s.reported_hotfix = None;
                 s.legacy_marker = false;
                 s.legacy = false;
+                s.other_patch = true;
             }
             if s.edition.is_empty() && file.eq_ignore_ascii_case("arcanum3.dat") {
                 s.edition = match fs::metadata(root.join(file)).map(|m| m.len()) {
@@ -171,17 +195,45 @@ impl Store {
     }
 
     fn matches_installation(&self, m: &Meta) -> bool {
-        let has = |lang: &str| m.editions.iter().any(|e| e == lang);
-        (has(&self.edition) || (self.edition.is_empty() && has("fr") && has("en")))
-            && (m.uap.is_empty() || m.uap == self.uap)
-            && (m.hotfix.is_empty() || m.hotfix == self.hotfix)
+        fits(m, &self.edition, &self.uap, &self.hotfix)
+    }
+
+    fn suits_engine(&self, m: &Meta) -> bool {
+        valid_version(&self.engine) && !newer(&self.engine, &m.minimum) && !newer(&m.maximum, &self.engine)
+    }
+
+    /// A language that fits once the patch of this edition is installed: its name, and what it
+    /// adds to the download. The same conditions as in `choose_game_language`, which follows.
+    fn with_patch(&self, locale: &str, edition: &str) -> Option<(String, Option<u64>)> {
+        let fits = |m: &Meta| !self.other_patch && self.suits_engine(m) && fits(m, edition, UAP, HOTFIX);
+        match self.local(locale) {
+            Ok(pack) => fits(&pack.meta).then(|| (pack.meta.name.clone(), Some(0))),
+            // Damaged, or not ours.
+            Err(_) if self.dir.join(locale).symlink_metadata().is_ok() => None,
+            Err(_) => self
+                .releases(locale)
+                .filter(|p| fits(&p.meta))
+                .max_by_key(|p| version(&p.meta.version))
+                .map(|p| (p.meta.name.clone(), pack_size(p))),
+        }
+    }
+
+    /// The language of the system, for a player who has not decided about the language yet.
+    fn language_for(&self, offer: Offer, system: &str) -> Option<PatchLanguage> {
+        let undecided = self.language_override.is_none()
+            && !self.legacy_marker
+            && self.choice() == "auto"
+            && !self.dir.join(format!("declined-{system}")).exists();
+        if !undecided || system == offer.language() {
+            return None;
+        }
+        let (name, size) = self.with_patch(system, offer.language())?;
+        Some(PatchLanguage { id: system.into(), name, size, picked: None })
     }
 
     fn compatible(&self, m: &Meta) -> Result<()> {
         ensure!(
-            valid_version(&self.engine)
-                && !newer(&self.engine, &m.minimum)
-                && !newer(&m.maximum, &self.engine),
+            self.suits_engine(m),
             "requires Renaissance {}–{}",
             m.minimum,
             m.maximum
@@ -685,6 +737,43 @@ fn pack_environment_with(
 }
 
 impl App {
+    fn system_language(&self) -> &str {
+        self.system.get_or_init(|| if cfg!(test) { "en".into() } else { crate::platform::system_language() })
+    }
+
+    /// Before the question about a patch: the language that can come with it, and the name of
+    /// the one in use. Everything else about the languages follows after the patch.
+    pub fn look_for_patch_language(&self, offer: Offer) {
+        let store = match Store::open(&self.root, &self.snapshot().installed) {
+            Ok(store) => store,
+            Err(e) => return self.record(e),
+        };
+        let language = store.language_for(offer, self.system_language());
+        let mut page = PackPage { language: self.language.clone(), ..Default::default() };
+        page.update_picker(&store, false);
+        self.set(|v| {
+            // What was chosen in the list stays, also if it was chosen a moment ago.
+            let chosen = v.pack.picker_pending || store.choice() != "auto";
+            if !chosen && v.patch_language.as_ref().is_none_or(|l| l.picked.is_none()) {
+                v.patch_language = language;
+            }
+            if v.pack.picker_name.is_empty() {
+                v.pack.picker_title = page.picker_title;
+                v.pack.picker_name = page.picker_name;
+                v.pack.picker_fixed = page.picker_fixed;
+            }
+        });
+    }
+
+    /// "Patch only" was the answer to the language of the system.
+    pub fn remember_refused_language(&self, id: &str) {
+        let saved = Store::open(&self.root, BUILD_VERSION)
+            .and_then(|store| store.write(&format!("declined-{id}"), b"1\n"));
+        if let Err(e) = saved {
+            self.record(format!("language preference: {e:#}"));
+        }
+    }
+
     pub fn prepare_packs(&self) {
         let engine = self.snapshot().installed;
         self.set(|v| {
@@ -705,7 +794,7 @@ impl App {
             self.set(|v| v.pack.language = lang);
             if !self.stopped()
                 && !self.phase().preparation_failed()
-                && s.offer_french(&crate::platform::system_language())
+                && s.offer_french(self.system_language())
                 && !game_running(&self.root)
             {
                 self.prompt_french_pack(&mut s);

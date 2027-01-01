@@ -177,7 +177,7 @@ impl Controls {
                 self.app.cancel();
             }
         } else if let Some(card) = action.strip_prefix("install:") {
-            let asked = v.question() == Some(card) || (card == "hd" && v.hd_state == HdState::Asking);
+            let asked = v.question() == card.split('+').next() || (card == "hd" && v.hd_state == HdState::Asking);
             if self.app.install_card(card) {
                 self.play = false;
                 // As below. A card that was opened to install it stays.
@@ -219,7 +219,7 @@ impl Controls {
             }
         }
         match action {
-            "game-language" | "cancel-picker" | "close-picker" => {
+            "game-language" | "cancel-picker" | "close-picker" if self.together || !v.phase.has_offer() => {
                 self.app.game_language_command(action);
                 self.feedback = false;
                 self.play = false;
@@ -230,6 +230,12 @@ impl Controls {
                 self.app.game_language_command(command);
                 self.play = false;
                 self.ready_at = Some(Instant::now());
+                // The card of the patch says the rest, once its helper has told whether there is one.
+                if self.together && command.starts_with("pick:patch:") {
+                    self.feedback = false;
+                    self.turn_page("improvements");
+                    self.app.look_at_improvements();
+                }
                 return;
             }
             "news" | "improvements" | "feedback" | "language" if !v.pack.working => {
@@ -690,6 +696,17 @@ pub(crate) mod tests {
         ui.action("install:hd");
         assert_eq!(ui.app.snapshot().hd_state, HdState::Waiting);
 
+        // A language without its patch leads to the card of the patch, from every page.
+        let mut ui = together(tmp.path());
+        ui.app.set(|v| {
+            v.phase = Phase::Current;
+            v.ready = true;
+        });
+        ui.action("feedback");
+        ui.action("pick:patch:ru");
+        assert!(ui.tick() == Next::Wait && ui.shows_improvements() && !ui.feedback);
+        assert_eq!(ui.app.snapshot().patch, crate::Patch::Checking);
+
         // Closing, the other pages and the automatic start are no answers either.
         let mut ui = together(tmp.path());
         let open = (Phase::Awaiting(Offer::English), HdState::Asking);
@@ -789,10 +806,10 @@ pub(crate) mod tests {
             (HdState::Unavailable(5), Phase::Current, true),
         ] {
             assert_eq!(view(Phase::Current, state, true), (phase, ready), "{state:?}");
-            // A language that could not be updated leaves the lines to the HD files.
+            // A language that could not be updated leaves the lines to the HD files, until they fail too.
             let pack_update = Some(PackUpdate::Failed("Deutsch".into()));
             let v = View { phase: Phase::Current, hd_state: state, ready: true, pack_update, ..View::default() }.one_by_one();
-            assert_eq!(v.pack_update.is_none(), phase != Phase::Current, "{state:?}");
+            assert_eq!(v.pack_update.is_none(), matches!(phase, Phase::OfferHd | Phase::HdDownload), "{state:?}");
         }
     }
 

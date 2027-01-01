@@ -1,5 +1,6 @@
 use super::*;
-use crate::TEST_LABELS;
+use crate::preparation::Reason;
+use crate::{Patch, TEST_LABELS};
 use std::cell::Cell;
 use std::io::Cursor;
 use tempfile::{tempdir, TempDir};
@@ -1378,7 +1379,7 @@ fn game_language_menu_names_and_leave_advanced_management() -> Result<()> {
     assert_eq!(rows[0].command(), "pick:local:off");
     assert_eq!(rows[0].title, "English");
     assert_eq!(rows[0].state, "Selected");
-    assert!(rows.iter().any(|r| r.command() == "pick:download:es" && r.title == "Español" && r.state == "Download"));
+    assert!(rows.iter().any(|r| r.command() == "pick:download:es" && r.title == "Español" && r.state == "2.5 MB · Download"));
     assert!(rows.iter().any(|r| r.title == m.name && r.state == "Installed" && r.command() == "pick:local:zz"));
     assert_eq!(rows.last().unwrap().command(), "language");
     assert!(!rows.iter().any(|r| r.id == "auto" || r.title == "Disabled"));
@@ -1702,20 +1703,40 @@ fn game_language_lists_all_catalogue_packs_and_explains_blocked_rows() -> Result
     page.update_picker(&store, true);
     for id in ["es", "fr", "ru", "uk"] {
         let row = page.picker_choices.iter().find(|r| r.id == id).unwrap();
-        assert_eq!(row.command(), format!("pick:info:{id}"));
-        assert_eq!(row.state, "Unavailable");
+        assert_eq!(row.command(), format!("pick:patch:{id}"));
+        assert_eq!(row.state, "Needs Hotfixes 1.2.0");
     }
     let app = App::new(root.path().to_owned(), Vec::new(), false);
-    app.set(|v| {
-        v.ready = true;
-        v.pack = page;
-    });
-    app.game_language_command("pick:download:ru"); // reject a forged download from an info row
-    assert!(app.snapshot().pack.picker_open);
-    app.game_language_command("pick:info:ru");
-    let page = app.snapshot().pack;
-    assert!(!page.picker_open && !page.picker_pending && !page.working);
-    assert!(page.picker_status.contains("Hotfixes 1.2.0 (installed: 1.1.0)"));
+    // The card of the patch tells it, if there can be one.
+    for (phase, patch, told, card) in [
+        (Phase::Current, Patch::Unknown, false, true),
+        (Phase::Current, Patch::Available(Offer::EnglishHotfix), false, true),
+        (Phase::Awaiting(Offer::EnglishHotfix), Patch::Unknown, false, true),
+        (Phase::PreparationFailed, Patch::Unknown, true, true),
+        (Phase::Current, Patch::Unavailable(Reason::UnknownPatch), true, false),
+    ] {
+        app.set(|v| {
+            v.ready = !phase.has_offer();
+            (v.phase, v.patch, v.pack, v.patch_language) = (phase, patch, page.clone(), None);
+        });
+        app.game_language_command("pick:download:ru"); // reject a forged download from such a row
+        assert!(app.snapshot().pack.picker_open);
+        app.game_language_command("pick:patch:ru");
+        let v = app.snapshot();
+        assert!(!v.pack.picker_open && !v.pack.picker_pending && !v.pack.working);
+        let reason = "Hotfixes 1.2.0 (installed: 1.1.0)";
+        assert_eq!(v.pack.picker_status.contains(reason), told, "{phase:?} {patch:?}");
+        assert_eq!(v.patch_language.as_ref().is_some_and(|l| l.id == "ru"), card, "{phase:?} {patch:?}");
+        // An older window has no card for it, and its list closes as before.
+        app.set(|v| (v.pack, v.patch_language) = (page.clone(), None));
+        let older = app.snapshot().one_by_one().pack.picker_choices.into_iter().find(|r| r.id == "ru").unwrap();
+        assert_eq!(older.command(), "pick:info:ru");
+        app.game_language_command("pick:info:ru");
+        let v = app.snapshot();
+        assert!(v.patch_language.is_none() && v.one_by_one().pack.picker_status.contains(reason));
+        app.game_language_command("close-picker");
+        assert!(app.snapshot().one_by_one().pack.picker_status.is_empty());
+    }
     assert_eq!(store.choice(), "auto");
     assert!(!store.dir.join("ru").exists());
 
@@ -1726,7 +1747,7 @@ fn game_language_lists_all_catalogue_packs_and_explains_blocked_rows() -> Result
     for id in ["es", "fr", "ru", "uk"] {
         let row = page.picker_choices.iter().find(|r| r.id == id).unwrap();
         assert_eq!(row.command(), format!("pick:download:{id}"));
-        assert_eq!(row.state, "Download");
+        assert!(row.state.ends_with(" MB · Download"), "{}", row.state);
     }
     Ok(())
 }
@@ -1772,7 +1793,7 @@ fn active_legacy_spanish_does_not_mark_a_managed_download_as_selected() -> Resul
     let row = rows.next().unwrap();
     assert!(rows.next().is_none());
     assert_eq!(row.title, "Español");
-    assert_eq!(row.state, "Download");
+    assert_eq!(row.state, "2.5 MB · Download");
     assert_eq!(row.command(), "pick:download:es");
 
     let app = App::new(root.path().to_owned(), Vec::new(), false);
@@ -1854,7 +1875,18 @@ fn game_language_returns_to_legacy_spanish_offline() -> Result<()> {
     assert_eq!(fresh.choice(), "auto");
     assert_eq!(fresh.active(), "legacy");
     assert!(!fresh.dir.join("es").exists());
-    assert_eq!(click("game-language").picker_selected, "auto");
+    let page = click("game-language");
+    assert_eq!(page.picker_selected, "auto");
+    assert_eq!(page.picker_choices.last().unwrap().command(), "language");
+    click("close-picker");
+    // Beside the question about a patch their page cannot open, so the list does not lead there.
+    app.set(|v| {
+        v.ready = false;
+        v.phase = Phase::Awaiting(Offer::English);
+    });
+    let page = click("game-language");
+    assert!(page.picker_open && page.picker_choices.len() > 1);
+    assert!(page.picker_choices.iter().all(|row| row.command() != "language"));
     assert_eq!(downloads.load(Ordering::Relaxed), 0);
     Ok(())
 }
@@ -1869,11 +1901,157 @@ fn game_language_picker_keeps_action_separate_from_a_long_name() -> Result<()> {
     page.update_picker(&store, true);
     let row = page.picker_choices.iter().find(|row| row.id == "es").unwrap();
     assert_eq!(row.title, name);
-    assert_eq!(row.state, "Download");
+    assert_eq!(row.state, "2.5 MB · Download");
     store.language_override = Some("es".into());
     page.language = "es".into();
     page.update_picker(&store, true);
     assert!(page.picker_title.contains("Configurado por el entorno"));
+    Ok(())
+}
+
+#[test]
+fn the_size_of_a_pack_belongs_to_one_file() {
+    for line in SIZES.lines() {
+        let fields: Vec<_> = line.split(' ').collect();
+        assert!(fields.len() == 3 && fields[0].len() == 64 && fields[1].parse::<u64>().is_ok(), "{line}");
+    }
+    let (_root, mut s) = fixture("en", false);
+    s.engine = "2.8.1".into();
+    s.catalogue.packs.retain(|p| p.meta.locale != "fr" || p.meta.version == "1.1.1");
+    let state = |s: &Store| {
+        let mut page = PackPage { language: "en".into(), ..Default::default() };
+        page.update_picker(s, true);
+        page.picker_choices.into_iter().find(|r| r.id == "fr").unwrap().state
+    };
+    assert_eq!(state(&s), "256 MB · Download");
+    // A newer file of which nothing is known.
+    for pack in &mut s.catalogue.packs {
+        pack.sha256 = digest(b"new");
+    }
+    assert_eq!(state(&s), "Download");
+}
+
+#[test]
+fn a_language_comes_with_the_patch_only_if_it_will_fit() -> Result<()> {
+    // English game files without the patch.
+    let root = tempdir()?;
+    let mut s = Store::open(root.path(), "2.8.1")?;
+    s.language_override = None;
+    let offered = |s: &Store, offer, system: &str| s.language_for(offer, system).map(|l| l.name);
+    for (system, name) in [
+        ("ru", Some("Русский")), ("uk", Some("Українська")), ("es", Some("Español")), ("fr", Some("Français")),
+        ("it", Some("Italiano")), ("de", Some("Deutsch")), ("pl", Some("Polski")), ("ja", Some("日本語")),
+        ("en", None), ("xx", None),
+    ] {
+        for offer in [Offer::English, Offer::EnglishHotfix] {
+            assert_eq!(offered(&s, offer, system).as_deref(), name, "{system}");
+        }
+        // No pack is made for the French edition.
+        assert_eq!(offered(&s, Offer::French, system), None, "{system}");
+    }
+    // An answer about the language is remembered, and so is one from before.
+    s.write("declined-ru", b"1\n")?;
+    assert!(offered(&s, Offer::English, "ru").is_none() && offered(&s, Offer::English, "uk").is_some());
+    for choice in ["off", "es"] {
+        s.write_selected(choice)?;
+        assert_eq!(offered(&s, Offer::English, "uk"), None, "{choice}");
+    }
+    s.select("auto")?;
+    for engine in ["2.4.0", "3.0.0"] {
+        s.engine = engine.into();
+        assert_eq!(offered(&s, Offer::English, "uk"), None, "{engine}");
+    }
+    s.engine = "2.8.1".into();
+    s.language_override = Some("de".into());
+    assert_eq!(offered(&s, Offer::English, "uk"), None);
+    s.language_override = None;
+    // It hides the patch that the launcher installs.
+    put(root.path(), "Arcanum5.dat", "by hand");
+    let mut s = Store::open(root.path(), "2.8.1")?;
+    s.language_override = None;
+    assert_eq!(offered(&s, Offer::EnglishHotfix, "uk"), None);
+    assert!(s.with_patch("uk", "en").is_none());
+    Ok(())
+}
+
+#[test]
+fn the_first_look_for_a_language_leaves_a_choice_alone() -> Result<()> {
+    let root = tempdir()?;
+    for choosing in [false, true] {
+        let app = App::new(root.path().to_owned(), Vec::new(), false);
+        app.system.set("ru".into()).unwrap();
+        app.set(|v| {
+            v.installed = "2.8.1".into();
+            v.pack.picker_pending = choosing;
+        });
+        app.look_for_patch_language(Offer::English);
+        let language = app.snapshot().patch_language.map(|l| l.id);
+        assert_eq!(language.as_deref(), if choosing { None } else { Some("ru") });
+    }
+    Ok(())
+}
+
+#[test]
+fn the_list_tells_what_a_language_waits_for() -> Result<()> {
+    let root = tempdir()?;
+    let mut s = Store::open(root.path(), "2.8.1")?;
+    s.language_override = None;
+    let row = |s: &Store, id: &str| {
+        let mut page = PackPage { language: "en".into(), ..Default::default() };
+        page.update_picker(s, true);
+        let row = page.picker_choices.into_iter().find(|r| r.id == id).unwrap();
+        (row.command(), row.state)
+    };
+    for (edition, command, state) in [
+        ("en", "pick:patch:ru", "Needs UAP 2.0.2"),
+        ("fr", "pick:info:ru", "Not for this edition"),
+        ("", "pick:info:ru", "Unavailable"),
+    ] {
+        s.edition = edition.into();
+        assert_eq!(row(&s, "ru"), (command.into(), state.into()), "{edition}");
+    }
+    s.edition = "en".into();
+    // Nobody can say for which edition a damaged pack was.
+    put(root.path(), "modern-ui/language-packs/zz/pack.json", "damaged");
+    assert_eq!(row(&s, "zz"), ("pick:info:zz".into(), "Unavailable".into()));
+    s.engine = "2.4.0".into();
+    assert_eq!(row(&s, "ru"), ("pick:info:ru".into(), "Unavailable".into()));
+    Ok(())
+}
+
+#[test]
+fn the_language_follows_its_patch() -> Result<()> {
+    let _labels = TEST_LABELS.lock().unwrap();
+    for there in [true, false] {
+        let (root, s) = fixture("en", false);
+        if there {
+            s.install(&archive(&custom(&s), &[("interface.tsv", "Play\tStart")]), None)?;
+        }
+        let app = App::new(root.path().to_owned(), Vec::new(), false);
+        assert!(!app.install_patch_language());
+        app.set(|v| {
+            v.installed = "2.5.0".into();
+            v.phase = Phase::Current;
+            v.patch = Patch::Installed("en");
+            v.patch_language = Some(PatchLanguage { id: "zz".into(), name: "Test".into(), size: None, picked: None });
+        });
+        assert!(app.install_patch_language());
+        app.set(crate::View::finish_preparation);
+        let v = app.snapshot();
+        assert!(v.patch_language.is_none() && !v.pack.working && !v.pack.picker_pending && !v.pack.job);
+        assert_eq!(s.active(), if there { "zz" } else { "" });
+        assert_eq!(v.failed(), !there);
+        let lines = crate::window::status_lines(&v, "en", true, false);
+        if there {
+            assert_eq!(v.pack.picker_status, "Language selected");
+            assert_eq!(v.pack.picker_name, "Test");
+        } else {
+            let retry = "The patch is installed. Choose the language again to retry.";
+            assert_eq!(lines, (true, "Test could not be installed.".into(), retry.into()));
+            assert!(v.pack.picker_status.is_empty() && !v.auto_start());
+            assert_eq!(s.choice(), "auto");
+        }
+    }
     Ok(())
 }
 
@@ -1893,9 +2071,10 @@ fn matching_local_and_catalogue_rejections_show_the_hotfix_reason_once() -> Resu
     let app = App::new(root.path().to_owned(), Vec::new(), false);
     app.set(|v| {
         v.ready = true;
+        v.patch = Patch::Unavailable(Reason::UnknownPatch);
         v.pack = page;
     });
-    app.game_language_command("pick:info:es");
+    app.game_language_command("pick:patch:es");
     let reason = app.snapshot().pack.picker_status;
     assert_eq!(reason.matches("Hotfixes 1.2.0 (installed: 1.1.0)").count(), 1, "{reason}");
     Ok(())

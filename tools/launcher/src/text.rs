@@ -170,6 +170,34 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Патч не удалось установить.", "Патч не вдалося встановити.", "Non è stato possibile installare la patch.",
             "Der Patch konnte nicht installiert werden.", "Nie udało się zainstalować patcha.", "パッチを導入できませんでした。",
         ],
+        "Patch only" => [
+            "Только патч", "Лише патч", "Solo la patch",
+            "Nur der Patch", "Tylko patch", "パッチのみ",
+        ],
+        "Needs UAP 2.0.2" => [
+            "Нужен UAP 2.0.2", "Потрібен UAP 2.0.2", "Richiede UAP 2.0.2",
+            "Benötigt UAP 2.0.2", "Wymaga UAP 2.0.2", "UAP 2.0.2が必要",
+        ],
+        "Needs Hotfixes 1.2.0" => [
+            "Нужны Hotfixes 1.2.0", "Потрібні Hotfixes 1.2.0", "Richiede Hotfixes 1.2.0",
+            "Benötigt Hotfixes 1.2.0", "Wymaga Hotfixes 1.2.0", "Hotfixes 1.2.0が必要",
+        ],
+        "Not for this edition" => [
+            "Не для этого издания", "Не для цього видання", "Non per questa edizione",
+            "Nicht für diese Ausgabe", "Nie do tego wydania", "この版には非対応",
+        ],
+        "%s needs %s. Both are installed together: %s" => [
+            "%s: нужно установить %s. Установятся вместе: %s", "%s: треба встановити %s. Встановляться разом: %s", "%s richiede %s. Si installano insieme: %s",
+            "%s benötigt %s. Beides wird zusammen installiert: %s", "%s wymaga %s. Zainstalują się razem: %s", "%sには%sが必要です。まとめて導入します：%s",
+        ],
+        "%s could not be installed." => [
+            "Не удалось установить: %s.", "Не вдалося встановити: %s.", "Impossibile installare: %s.",
+            "%s konnte nicht installiert werden.", "Nie udało się zainstalować: %s.", "%sを導入できませんでした。",
+        ],
+        "The patch is installed. Choose the language again to retry." => [
+            "Патч установлен. Чтобы повторить, выберите язык ещё раз.", "Патч встановлено. Щоб повторити, виберіть мову ще раз.", "La patch è installata. Scegli di nuovo la lingua per riprovare.",
+            "Der Patch ist installiert. Wähle die Sprache noch einmal.", "Patch jest zainstalowany. Wybierz język jeszcze raz.", "パッチは導入済みです。もう一度言語を選ぶと再試行します。",
+        ],
         "You can play: no partial patch is active." => [
             "Играть можно: наполовину установленного патча в игре нет.", "Грати можна: наполовину встановленого патча в грі немає.", "Puoi giocare: nessuna patch parziale è attiva.",
             "Du kannst spielen: Es ist kein unvollständiger Patch aktiv.", "Możesz grać: żaden niepełny patch nie jest aktywny.", "プレイできます。中途半端なパッチは有効になっていません。",
@@ -190,9 +218,41 @@ pub fn ui_language(locale: &str) -> String {
         .split(['_', '-', '.', '@', ':'])
         .find(|s| !s.is_empty())
     {
-        Some(lang @ ("es" | "fr")) => lang.into(),
+        Some(lang @ ("es" | "fr" | "ru" | "uk" | "it" | "de" | "pl" | "ja")) => lang.into(),
         _ => "en".into(),
     }
+}
+
+/// Three digits at most: "3.1 MB", "488 MB".
+fn amount(bytes: u64, comma: bool) -> String {
+    let tenths = (bytes + 50_000) / 100_000;
+    if tenths >= 1000 || tenths % 10 == 0 {
+        return ((bytes + 500_000) / 1_000_000).to_string();
+    }
+    format!("{}{}{}", tenths / 10, if comma { ',' } else { '.' }, tenths % 10)
+}
+
+pub fn megabytes(language: &str, bytes: u64) -> String {
+    let comma = localized(language, "%u,%u Go", "%u.%u GB").contains(',');
+    localized(language, "%u Mo", "%u MB").replacen("%u", &amount(bytes, comma), 1)
+}
+
+/// Before its pack is there, a language can only speak for itself. `bytes`: with the patch,
+/// `exact` if the size of the pack is known.
+pub fn in_own_words(language: &str, hotfix: bool, bytes: u64, exact: bool) -> Option<String> {
+    let text = match language {
+        "fr" => "En français, textes et voix, avec le patch %p : %s Mo. Retour à l’anglais par la liste.",
+        "es" => "El juego está disponible en español, con el parche %p: %s MB.",
+        "ru" => "Игра есть на русском, вместе с патчем %p: %s МБ.",
+        "uk" => "Гра є українською, разом із патчем %p: %s МБ.",
+        "it" => "Il gioco è disponibile in italiano, insieme alla patch %p: %s MB.",
+        "de" => "Das Spiel gibt es auf Deutsch, zusammen mit dem Patch %p: %s MB.",
+        "pl" => "Gra jest dostępna po polsku, razem z patchem %p: %s MB.",
+        "ja" => "日本語でも遊べます。パッチ%pと一緒に導入します：%s MB。",
+        _ => return None,
+    };
+    let size = format!("{}{}", if exact { "" } else { "> " }, amount(bytes, language != "ja"));
+    Some(text.replacen("%p", if hotfix { "UAP Hotfixes" } else { "UAP" }, 1).replacen("%s", &size, 1))
 }
 
 fn spanish(en: &str) -> &str {
@@ -413,8 +473,15 @@ fn spanish(en: &str) -> &str {
         "What happened is written in ArcanumModern/launcher.log, modern-ui/uap-probe.log and preparation.log in modern-ui/uap-en, uap-fr or uap-hotfix." => {
             "Consulta ArcanumModern/launcher.log, modern-ui/uap-probe.log y preparation.log en modern-ui/uap-en, uap-fr o uap-hotfix."
         }
-        "485 MB" => "485 MB",
-        "1.1 MB" => "1,1 MB",
+        "Patch only" => "Solo el parche",
+        "Needs UAP 2.0.2" => "Requiere UAP 2.0.2",
+        "Needs Hotfixes 1.2.0" => "Requiere Hotfixes 1.2.0",
+        "Not for this edition" => "No es para esta edición",
+        "%s needs %s. Both are installed together: %s" => "%s requiere %s. Se instalan juntos: %s",
+        "%s could not be installed." => "No se pudo instalar: %s.",
+        "The patch is installed. Choose the language again to retry." => {
+            "El parche está instalado. Vuelve a elegir el idioma para reintentarlo."
+        }
         "Needs 2 GB" => "Reserva 2 GB",
         "and room for saves" => "y para las copias",
         "Unofficial patch with the Race Mod, in %s. Changes quests, scripts, statistics, items and races; a campaign in progress may hit blocked quests or incompatibilities. Saves are copied and checked first, original files stay. HD maps must be prepared again." => {
@@ -446,6 +513,9 @@ pub fn status_text(v: &View, language: &str) -> String {
                 tr("Langue du jeu", "Game language"),
                 tr("Échec", "Failed")
             ),
+            PackUpdate::NotInstalled(name) => {
+                tr("Installation impossible : %s.", "%s could not be installed.").replacen("%s", name, 1)
+            }
         };
     }
     match v.phase {
@@ -571,6 +641,13 @@ mod tests {
             ("fr-FR", "fr"),
             ("fr-SN", "fr"),
             ("en-FR", "en"),
+            ("ru_RU.UTF-8", "ru"),
+            ("uk-UA", "uk"),
+            ("it", "it"),
+            ("de_AT.UTF-8", "de"),
+            ("pl_PL", "pl"),
+            ("ja-JP", "ja"),
+            ("cs_CZ", "en"),
             ("C", "en"),
         ] {
             assert_eq!(ui_language(locale), want, "{locale}");

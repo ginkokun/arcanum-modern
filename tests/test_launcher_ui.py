@@ -404,6 +404,26 @@ def test_answers_name_their_card(ui):
     assert len(set(frames)) == 3
 
 
+def test_a_language_comes_with_the_patch(ui):
+    card = ASKED[-1].replace('\tNeeds 2 GB\tInstall', '\t\tInstall + Русский')
+    state = ui.state(new=ASKED[:-1] + (card, 'with\tpatch\tuap+ru\tPatch only') + named('hd', 'uap'), offer=21)
+    assert ui.run(state, 'click=install-patch', 'click=patch-only', 'click=install-hd', 'wait=1100', 'click=play')[1:] == [
+        'install:uap+ru', 'install:uap', 'install:hd', 'play:hd,uap'], 'Play refuses the patch, not the language'
+    seen = targets(ui.run(state, 'targets'))
+    assert seen['patch-only'][:2] == (122, 42) and seen['install-patch'][0] >= 210
+    # The keys are reached one after the other, and a card that answers does not press anything else.
+    busy = ui.state(new=ASKED[:-1] + (card.replace('\task\t', '\tbusy\t').replace('Install + Русский', ''),) + named('hd'))
+    lines = ui.run(state, 'click=install-patch', 'key=tab', 'focus', 'key=return', busy, 'focus', 'key=return', 'focus')
+    assert lines == ['window:1', 'install:uap+ru', 'patch-only', 'install:uap', 'focus nothing', 'focus nothing'], lines
+    # Without the card that asks there is no second key, whatever the file says.
+    later = ui.state(new=ASKED[:-1] + (ASKED[-1].replace('\task\t', '\tdone\t').replace('\tInstall', '\t'), 'with\tpatch\tuap+ru\tPatch only') + named('hd'))
+    assert 'patch-only' not in targets(ui.run(later, 'targets'))
+    # A language in the list that needs the patch is chosen like every other one.
+    rows = ui.state('pick:local:off\tEnglish\tSelected\npick:patch:ru\tРусский\tNeeds UAP 2.0.2', tab=3, heading='')
+    lines = ui.run(ui.state(), 'click=language', rows, 'click=row-2')
+    assert lines == ['game-language', 'pick:patch:ru'], lines
+
+
 def test_cards_without_a_button(ui):
     title = 'UAP 2.0.2, Hotfixes 1.2.0\t485 MB\tUnofficial patch.'
     cards = {kind: f'card\tpatch\t{kind}\t{title}\t{note}\t' for kind, note in (
@@ -471,15 +491,17 @@ def window_words():
 
 def french_and_spanish(name):
     """Spanish has its own table, and French stands beside the English words."""
-    code = '\n'.join(file.read_text(encoding='utf-8') for file in (ROOT/'tools/launcher/src').glob('*.rs'))
+    code = '\n'.join(re.split(r'#\[cfg\(test\)\]\n(?:pub )?mod \w+ \{', file.read_text(encoding='utf-8'))[0]
+                     for file in (ROOT/'tools/launcher/src').glob('*.rs') if not file.stem.endswith('tests'))
     literal, english = r'"(?:[^"\\]|\\.)*"', re.escape(json.dumps(name, ensure_ascii=False))
-    for pattern in (rf'({literal}),\s*{english}', rf'{english} => (?:\{{\s*)?({literal})'):
+    # In the table of another language the phrase before it is a different one.
+    for pattern in (rf'({literal}),\s*{english}(?!\s*=>)', rf'{english} => (?:\{{\s*)?({literal})'):
         yield from (json.loads(text) for text in re.findall(pattern, code)[:1])
 
 
 def card_texts():
-    """Both cards in the languages of the launcher, and the longest text of the released packs. Those run
-    with UAP, so that beside them only the Hotfixes can ask."""
+    """Both cards in the languages of the launcher, and the long texts of the released packs. Those run
+    with UAP, so that it is installed beside them, or only its Hotfixes ask."""
     sizes = '\tUAP\t485 MB\t', 'Needs 2 GB\\nand room for saves'
     source = (ROOT/'tools/launcher/src/window.rs').read_text(encoding='utf-8')
     uap, hotfix = (re.search(rf'"({start}[^"]*)"', source)[1] for start in ('Unofficial patch', 'Fix dialogues'))
@@ -489,24 +511,40 @@ def card_texts():
         return (name, *french_and_spanish(name))
     names = ('In HD: %s.', 'movies', 'portraits', 'story slides', 'The places you walk through keep their original graphics.',
              'Later: here or in Options > Graphics.')
-    for (title, *parts, places, later), *patches in zip(zip(*map(both, names)), both(uap), both(hotfix)):
+    needs = [f' {first} {second}.' for first, second in zip(both('Needs 2 GB'), both('and room for saves'))]
+    for (title, *parts, places, later), *patches, need in zip(zip(*map(both, names)), both(uap), both(hotfix), needs):
+        # With a language, the second key stands in the place of the note.
+        yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(patches[0] + need)
         for text, note in zip(patches, (sizes[1], '')):
             yield f'{title.replace("%s", ", ".join(parts))} {places}', later, patch(text, note)
-    for later in window_words()[names[-1]]:
-        text = 'У HD: ролики, портрети, сюжетні ілюстрації. Місця, якими ви ходите, залишаються з оригінальною графікою.'
-        yield text, later, patch(hotfix)
-        yield text, later, 'card\tpatch\tquiet\tUAP\t\tNone now.\t\t'
+    installed = patch(uap, 'Installed').replace('\task\t', '\tdone\t').removesuffix('Install')
+    for text, later in zip((
+            'В HD: ролики, портреты, сюжетные иллюстрации. Места, по которым вы ходите, остаются с оригинальной графикой.',
+            'У HD: ролики, портрети, сюжетні ілюстрації. Місця, якими ви ходите, залишаються з оригінальною графікою.',
+            'In HD: filmati, ritratti, illustrazioni della storia. I luoghi che attraversi mantengono la grafica originale.',
+            'In HD: Filme, Porträts, Bilder zur Geschichte. Die Orte, die du durchquerst, behalten ihre Originalgrafik.',
+            'W HD: filmy, portrety, ilustracje fabularne. Miejsca, które odwiedzasz, zachowają oryginalną grafikę.',
+            'HD化する項目：ムービー, 肖像画, 物語のスライド 移動中の風景は元のグラフィックのままです。'), window_words()[names[-1]]):
+        for other in (patch(hotfix), installed, 'card\tpatch\tquiet\tUAP\t\tNone now.\t\t'):
+            yield text, later, other
 
 
 def test_words_keep_their_size(ui):
     """No sentence of a released language becomes smaller than the letters of the older window."""
     words = window_words()
     room = {'Improvements': 260, 'Release notes': 260, 'None': 78, '%s free': 128, 'Movie size, %s suits this screen:': 340,
-            'Needs 2 GB': 150, 'and room for saves': 150, 'Installed': 320}
+            'Needs 2 GB': 150, 'and room for saves': 150, 'Installed': 320,
+            # Beside the name of a language in the list.
+            'Needs UAP 2.0.2': 170, 'Needs Hotfixes 1.2.0': 170, 'Not for this edition': 170}
     # A message about the language leaves one line for the state and what follows from it.
     before = {'You can play: no partial patch is active.': words['The patch could not be installed.'],
               'If you play now, a new version waits for the next start.': ['Проверяются обновления… ·'] * 6}
-    texts = [(name, text) for name, all_texts in words.items() for text in all_texts]
+    # The patch is there, its language is not, and the HD files still ask.
+    missed, again = '%s could not be installed.', 'The patch is installed. Choose the language again to retry.'
+    firsts = [text.replace('%s', 'Українська') for text in (missed, *words[missed], *french_and_spanish(missed))]
+    pairs = [f'{first} {second}' for first, second in zip(firsts, (again, *words[again], *french_and_spanish(again)))]
+    texts = [('', text) for text in pairs]
+    texts += [(name, text) for name, all_texts in words.items() for text in all_texts]
     texts += [('', f'{first} {second}') for name, firsts in before.items() for first, second in zip(firsts, words[name])]
     texts += [(name, text) for name in words | room for text in (name, *french_and_spanish(name))]
     # Each sentence has a line of its own in the card.
@@ -514,9 +552,18 @@ def test_words_keep_their_size(ui):
         room[name] = 320
         texts = [part for part in texts if part[0] != name] + [
             (name, line) for text in (name, *words[name], *french_and_spanish(name)) for line in re.split(r'(?<=\.) |(?<=。)', text)]
+    # What a language says of itself before its pack is there.
+    source = (ROOT/'tools/launcher/src/text.rs').read_text(encoding='utf-8').split('fn in_own_words', 1)[1].split('return None', 1)[0]
+    own = re.findall(r'=> "([^"]*%p[^"]*)"', source)
+    assert len(own) == 8
+    texts += [('', text.replace('%p', 'UAP Hotfixes').replace('%s', '> 485')) for text in own]
     assert len(texts) >= 8 * len(words) > 100, len(texts)
     examples = {'%s free': '100,5 GB', 'Movie size, %s suits this screen:': '1080'}
     widths = ui.run(ui.state(), *(f'width={text.replace("%s", examples.get(name, "Українська 1.10.10"))}' for name, text in texts))
+    # The size of a pack stands before this word.
+    for word in ('Download', 'Télécharger', 'Descargar', 'Скачать', 'Завантажити'):
+        texts.append(('Needs UAP 2.0.2', f'256 МБ · {word}'))
+        widths += ui.run(ui.state(), f'width=256 МБ · {word}')
     for (name, text), width in zip(texts, widths):
         assert float(width.split()[1]) * 13.95 / 15.2 <= room.get(name, 764), (text, width)
 

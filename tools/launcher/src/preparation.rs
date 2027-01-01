@@ -1,3 +1,4 @@
+use crate::packs::{LanguageChoice, PatchLanguage};
 use crate::*;
 use renaissance_desktop::uap_protocol::{INSTALLED_ENGLISH, INSTALLED_FRENCH, UNKNOWN_GAME, UNKNOWN_PATCH};
 use std::process::Command;
@@ -75,6 +76,20 @@ impl View {
         }
     }
 
+    /// No patch is offered that could bring the chosen language: what is left is the reason why
+    /// it does not fit.
+    fn language_without_patch(&mut self) {
+        if let Some(reason) = self.patch_language.take().and_then(|l| l.picked) {
+            self.pack.picker_status = reason;
+        }
+    }
+
+    /// The language that comes after its patch, at this moment.
+    pub fn coming_language(&self) -> Option<&PatchLanguage> {
+        let now = self.pack.picker_pending && matches!(self.patch, Patch::Installed(_));
+        self.patch_language.as_ref().filter(|_| now)
+    }
+
     /// The patch and the languages go before the HD files: one job at a time.
     pub fn others_turn(&self) -> bool {
         self.pack.job
@@ -96,7 +111,8 @@ impl View {
     /// A failure is told. The HD files can go on below it.
     pub fn failed(&self) -> bool {
         self.ready
-            && (self.phase.preparation_failed() || matches!(self.pack_update, Some(PackUpdate::Failed(_))))
+            && (self.phase.preparation_failed()
+                || matches!(self.pack_update, Some(PackUpdate::Failed(_) | PackUpdate::NotInstalled(_))))
     }
 
     /// An improvement waits for its answer, its turn or its end. The countdown comes after it.
@@ -114,6 +130,9 @@ impl View {
         if self.hd_state == HdState::Refused {
             self.hd_state = HdState::Unknown;
         }
+        self.pack.picker_choices.iter_mut().for_each(LanguageChoice::forget_patch);
+        // It has no card for the language.
+        self.patch_language = None;
         if !self.ready || self.phase.fatal() || self.phase.preparation_failed() {
             self.hd_state = HdState::Unknown;
             return self;
@@ -126,8 +145,8 @@ impl View {
             _ => return self,
         };
         self.ready = matches!(self.hd_state, HdState::Failed(_));
-        // Its message would stand in the place of theirs.
-        if self.hd_state != HdState::Checking {
+        // Its message would stand in the place of theirs. After a failure both have room.
+        if !matches!(self.hd_state, HdState::Checking | HdState::Failed(_)) {
             self.pack_update = None;
         }
         if self.phase == Phase::OfferHd {
@@ -138,7 +157,7 @@ impl View {
 
     pub fn finish_preparation(&mut self) {
         // Publish completion only once the new labels and picker are ready.
-        if !matches!(self.pack_update, Some(PackUpdate::Failed(_))) {
+        if !matches!(self.pack_update, Some(PackUpdate::Failed(_) | PackUpdate::NotInstalled(_))) {
             self.pack_update = None;
         }
         self.ready = true;
@@ -294,6 +313,8 @@ impl App {
             if hd {
                 v.hd_state = if install { HdState::Waiting } else { HdState::Refused };
             } else {
+                // It did not show a language.
+                v.patch_language = None;
                 v.answer(install);
             }
         });
@@ -332,9 +353,15 @@ impl App {
     }
 
     /// The card with this name, whether it asks or was refused before. False, if it is gone.
-    pub fn install_card(&self, card: &str) -> bool {
-        let mut taken = true;
+    /// `uap+ru`: together with the language on its key. Without one, only the patch.
+    pub fn install_card(&self, answer: &str) -> bool {
+        let (card, language) = answer.split_once('+').map_or((answer, None), |(card, id)| (card, Some(id)));
+        let (mut taken, mut refused) = (true, None);
         self.set(|v| {
+            if language.is_some() && language != v.patch_language.as_ref().map(|l| l.id.as_str()) {
+                taken = false;
+                return;
+            }
             match (card, v.hd_state, v.patch) {
                 ("hd", HdState::Asking | HdState::Refused, _) => v.hd_state = HdState::Waiting,
                 _ if v.question() == Some(card) => v.answer(true),
@@ -344,10 +371,16 @@ impl App {
                     return;
                 }
             }
+            if language.is_none() && !matches!(card, "hd" | "french") {
+                refused = v.patch_language.take().filter(|l| l.picked.is_none());
+            }
             v.leaving = false;
             // An earlier Play has stopped all downloads.
             self.cancel_update.store(false, Ordering::Release);
         });
+        if let Some(language) = refused {
+            self.remember_refused_language(&language.id);
+        }
         if taken {
             self.look_for_hd(false);
         }
@@ -367,6 +400,7 @@ impl App {
     }
 
     fn wait_for_choice(&self, offer: Offer) -> Option<Mode> {
+        self.look_for_patch_language(offer);
         let mut view = self.state.lock().unwrap();
         if view.leaving {
             return None;
@@ -388,9 +422,10 @@ impl App {
         }
     }
 
-    pub fn prepare_uap(&self) -> Result<()> {
+    /// True, if a patch was installed.
+    pub fn prepare_uap(&self) -> Result<bool> {
         if !supported() {
-            return Ok(());
+            return Ok(false);
         }
         ensure!(
             self.root.join(HELPER).exists(),
@@ -400,24 +435,24 @@ impl App {
         self.set_phase(Phase::Probing);
         let probe = self.helper(Mode::Probe, "auto", None)?;
         if self.stopped() {
-            return Ok(());
+            return Ok(false);
         }
         if probe == 0 {
             self.set_phase(previous);
-            return Ok(());
+            return Ok(false);
         }
         let offer = Offer::try_from(probe)
             .map_err(|code| anyhow::anyhow!("UAP probe exited with {code}"))?;
         let Some(mode) = self.wait_for_choice(offer) else {
             self.set_phase(previous);
-            return Ok(());
+            return Ok(false);
         };
-        self.carry_out(offer, mode)?;
+        let installed = self.carry_out(offer, mode)?;
         self.set_phase(previous);
-        Ok(())
+        Ok(installed)
     }
 
-    fn carry_out(&self, offer: Offer, mode: Mode) -> Result<()> {
+    fn carry_out(&self, offer: Offer, mode: Mode) -> Result<bool> {
         let lang = offer.language();
         let work = if offer.hotfix() {
             self.root.join("modern-ui/uap-hotfix").join(lang)
@@ -432,13 +467,23 @@ impl App {
                 Err(e) => self.record(e),
             }
             self.set(|v| v.patch = Patch::Available(offer));
-            return Ok(());
+            return Ok(false);
         }
         self.wait_for_turn();
+        // The list of languages can be open beside the question.
+        drop(self.changed.wait_while(self.state.lock().unwrap(), |v| v.pack.working).unwrap());
+        self.set(|v| {
+            // Its own status goes with it. Any other reason below Play stays.
+            if v.pack.picker_open {
+                v.pack.picker_status.clear();
+            }
+            v.pack.picker_open = false;
+            v.pack.picker_choices.clear();
+        });
         let exit = self.helper(mode, lang, Some(&work))?;
         ensure!(exit == 0, "UAP {}: exit {exit}", mode.as_str());
         self.set(|v| v.patch = Patch::Installed(lang));
-        Ok(())
+        Ok(true)
     }
 
     /// After the start: what the player asks for on the page of the improvements.
@@ -460,7 +505,15 @@ impl App {
             let Patch::Queued(offer) = view.patch else {
                 drop(view);
                 let patch = self.available_patch();
-                self.set(|v| v.patch = patch);
+                if let Patch::Available(offer) = patch {
+                    self.look_for_patch_language(offer);
+                }
+                self.set(|v| {
+                    v.patch = patch;
+                    if patch.offer().is_none() {
+                        v.language_without_patch();
+                    }
+                });
                 continue;
             };
             // From here on as at the start: the languages follow the patch.
@@ -744,6 +797,9 @@ echo 'fixture helper log'
             fs::write(tmp.path().join("available-code"), code.to_string())?;
             let app = App::new(tmp.path().into(), vec![], false);
             app.set_phase(Phase::Checking);
+            app.set(|v| v.patch_language = Some(PatchLanguage {
+                id: "ru".into(), name: "Русский".into(), size: None, picked: Some("requires UAP 2.0.2".into()),
+            }));
             after_the_start(&app, || {
                 // Opened during the update: it waits until the start is through.
                 app.look_at_improvements();
@@ -755,6 +811,10 @@ echo 'fixture helper log'
                 });
                 wait(&app, "answer", |v| v.patch != Patch::Checking);
                 assert_eq!(app.snapshot().patch, patch, "{code}");
+                // Nothing brings the language, so the list says why it does not fit.
+                let told = app.snapshot().pack.picker_status == "requires UAP 2.0.2";
+                assert_eq!(told, patch.offer().is_none(), "{code}");
+                assert_eq!(app.snapshot().patch_language.is_some(), !told, "{code}");
                 // It is asked once, and Play was free meanwhile.
                 app.look_at_improvements();
                 assert!(!app.snapshot().busy());
@@ -780,15 +840,38 @@ echo 'fixture helper log'
     }
 
     #[test]
+    fn the_list_of_languages_closes_before_the_installation() -> Result<()> {
+        for open in [true, false] {
+            let tmp = tempdir()?;
+            let app = App::new(tmp.path().into(), vec![], false);
+            app.set(|v| {
+                v.pack.picker_open = open;
+                v.pack.picker_choices = vec![LanguageChoice::default()];
+                v.pack.picker_status = "reason".into();
+            });
+            // There is no helper, so nothing after the list is reached.
+            assert!(app.carry_out(Offer::English, Mode::Install).is_err());
+            let page = app.snapshot().pack;
+            assert!(!page.picker_open && page.picker_choices.is_empty());
+            assert_eq!(page.picker_status.is_empty(), open);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn what_was_refused_is_installed_from_the_page() -> Result<()> {
         let _labels = TEST_LABELS.lock().unwrap();
         if !supported() {
             return Ok(());
         }
-        for (offer, call, fail) in [
-            (Offer::English, "install en\n", false),
-            (Offer::FrenchHotfix, "install-hotfix fr\n", false),
-            (Offer::English, "install en\n", true),
+        // "zz" is no language that can be downloaded.
+        let language = PatchLanguage { id: "zz".into(), name: "Test".into(), size: None, picked: None };
+        for (offer, call, fail, with) in [
+            (Offer::English, "install en\n", false, None),
+            (Offer::FrenchHotfix, "install-hotfix fr\n", false, None),
+            (Offer::English, "install en\n", true, None),
+            (Offer::English, "install en\n", false, Some(&language)),
+            (Offer::English, "install en\n", true, Some(&language)),
         ] {
             let tmp = tempdir()?;
             fixture_helper(tmp.path(), 0, fail)?;
@@ -797,11 +880,13 @@ echo 'fixture helper log'
                 v.phase = Phase::Offline;
                 v.ready = true;
                 v.patch = Patch::Available(offer);
+                v.patch_language = with.cloned();
                 // A list of languages is read at this moment.
                 v.pack.working = true;
             });
             after_the_start(&app, || {
-                assert!(!app.install_card("hd") && app.install_card(offer_name(offer)));
+                let answer = with.map_or(offer_name(offer).into(), |l| format!("{}+{}", offer_name(offer), l.id));
+                assert!(!app.install_card("hd") && app.install_card(&answer));
                 let v = app.snapshot();
                 assert!(v.patch == Patch::Queued(offer) && v.busy() && v.others_turn() && !v.auto_start());
                 app.set(|v| v.pack.working = false);
@@ -810,11 +895,65 @@ echo 'fixture helper log'
             });
             let v = app.snapshot();
             if fail {
+                // The language still belongs to the patch, and nothing was tried without it.
                 assert_eq!((v.phase, v.patch), (Phase::PreparationFailed, Patch::Unknown));
+                assert_eq!((v.patch_language.as_ref(), &v.pack_update), (with, &None));
             } else {
                 assert_eq!((v.phase, v.patch), (Phase::Offline, Patch::Installed(offer.language())));
+                assert_eq!(v.pack_update, with.map(|l| PackUpdate::NotInstalled(l.name.clone())));
+                assert!(v.patch_language.is_none());
             }
             assert_eq!(fs::read_to_string(tmp.path().join("uap-calls"))?, call);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_key_says_which_language_comes_with_the_patch() -> Result<()> {
+        let language = |picked: Option<&str>| PatchLanguage {
+            id: "ru".into(), name: "Русский".into(), size: Some(3_142_639), picked: picked.map(str::to_owned),
+        };
+        for (answer, picked, taken, stays, refused) in [
+            ("uap+ru", None, true, true, false),
+            ("uap+ru", Some("requires UAP 2.0.2"), true, true, false),
+            // The language was changed in the moment of the press.
+            ("uap+uk", None, false, true, false),
+            ("hotfix+ru", None, false, true, false),
+            ("uap", None, true, false, true),
+            // Who chose the language in the list has not refused it, only its patch for now.
+            ("uap", Some("requires UAP 2.0.2"), true, false, false),
+            ("hotfix", None, false, true, false),
+        ] {
+            for phase in [Phase::Awaiting(Offer::English), Phase::Current] {
+                let tmp = tempdir()?;
+                let app = App::new(tmp.path().into(), vec![], false);
+                app.set(|v| {
+                    v.phase = phase;
+                    v.ready = !phase.has_offer();
+                    v.patch = if v.ready { Patch::Available(Offer::English) } else { Patch::Unknown };
+                    v.patch_language = Some(language(picked));
+                });
+                assert_eq!(app.install_card(answer), taken, "{answer} {phase:?}");
+                let v = app.snapshot();
+                assert_eq!(v.phase == Phase::Preparing(Mode::Install) || v.patch == Patch::Queued(Offer::English), taken);
+                assert_eq!(v.patch_language.is_some(), stays, "{answer} {phase:?}");
+                let file = tmp.path().join("modern-ui/language-packs/declined-ru");
+                assert_eq!(file.exists(), refused, "{answer} {phase:?}");
+            }
+        }
+        // Play refuses the patch, and says nothing about the language. Neither does an older window.
+        for older in [false, true] {
+            let tmp = tempdir()?;
+            let app = App::new(tmp.path().into(), vec![], false);
+            app.set(|v| {
+                v.phase = Phase::Awaiting(Offer::English);
+                v.patch_language = Some(language(None));
+            });
+            if older { app.respond(true) } else { assert!(app.play_without(&["uap"])) }
+            let mode = if older { Mode::Install } else { Mode::Decline };
+            assert_eq!(app.phase(), Phase::Preparing(mode));
+            assert_eq!(app.snapshot().patch_language.is_none(), older);
+            assert!(!tmp.path().join("modern-ui/language-packs/declined-ru").exists());
         }
         Ok(())
     }

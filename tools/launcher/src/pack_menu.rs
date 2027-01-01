@@ -1,9 +1,23 @@
 use super::*;
+use crate::text::megabytes;
+use crate::Patch;
 use std::sync::atomic::Ordering;
 
 const PENDING: u8 = 0;
 const CANCELLED: u8 = 1;
 const SELECTING: u8 = 2;
+
+/// A language that is installed together with the patch: without it, its pack does not fit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PatchLanguage {
+    pub id: String,
+    pub name: String,
+    /// What it adds to the download, if that is known.
+    pub size: Option<u64>,
+    /// Chosen in the list, which says why it does not fit yet. Otherwise it is the language of
+    /// the system.
+    pub picked: Option<String>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LanguageChoice {
@@ -12,6 +26,7 @@ pub struct LanguageChoice {
     pub state: String,
     pub download: bool,
     unavailable: Option<String>,
+    patch: Option<PatchLanguage>,
 }
 
 impl LanguageChoice {
@@ -19,9 +34,18 @@ impl LanguageChoice {
         if self.id.is_empty() {
             "language".into()
         } else {
-            let kind = if self.unavailable.is_some() { "info" } else if self.download { "download" } else { "local" };
+            let kind = if self.patch.is_some() { "patch" } else if self.unavailable.is_some() { "info" } else if self.download { "download" } else { "local" };
             format!("pick:{kind}:{}", self.id)
         }
+    }
+
+    /// An older window sends no "pick:patch:". It takes such a row for an explanation.
+    pub fn forget_patch(&mut self) {
+        self.patch = None;
+    }
+
+    fn answers(&self, command: &str) -> bool {
+        self.command() == command || (self.patch.is_some() && command == format!("pick:info:{}", self.id))
     }
 }
 
@@ -417,10 +441,22 @@ impl PackPage {
                     ))),
                     _ => (false, Some(option.detail)),
                 };
+                let patch = unavailable.as_ref().and_then(|reason| {
+                    let (name, size) = store.with_patch(&option.id, &store.edition)?;
+                    Some(PatchLanguage { id: option.id.clone(), name, size, picked: Some(reason.clone()) })
+                });
                 let state = if option.id == self.picker_selected {
                     tr("Sélectionné", "Selected")
                 } else if download {
-                    tr("Télécharger", "Download")
+                    let size = store.release_choice(&option.id).and_then(|(p, _)| pack_size(p));
+                    let size = size.map(|size| megabytes(lang, size) + " · ").unwrap_or_default();
+                    size + &tr("Télécharger", "Download")
+                } else if patch.is_some() && store.uap.is_empty() {
+                    tr("UAP 2.0.2 requis", "Needs UAP 2.0.2")
+                } else if patch.is_some() {
+                    tr("Hotfixes 1.2.0 requis", "Needs Hotfixes 1.2.0")
+                } else if store.is_for_another_edition(&option.id) {
+                    tr("Autre édition du jeu", "Not for this edition")
                 } else if unavailable.is_some() {
                     tr("Indisponible", "Unavailable")
                 } else {
@@ -432,6 +468,7 @@ impl PackPage {
                     state,
                     download,
                     unavailable,
+                    patch,
                 });
             }
         }
@@ -439,6 +476,14 @@ impl PackPage {
             title: tr("Gérer les langues…", "Manage languages…"),
             ..Default::default()
         });
+    }
+}
+
+impl Store {
+    fn is_for_another_edition(&self, locale: &str) -> bool {
+        let local = self.local(locale).ok();
+        let mut packs = self.releases(locale).map(|p| &p.meta).chain(local.iter().map(|p| &p.meta)).peekable();
+        !self.edition.is_empty() && packs.peek().is_some() && !packs.any(|m| m.editions.contains(&self.edition))
     }
 }
 
@@ -462,7 +507,7 @@ impl App {
         command: &str,
         open_store: impl FnOnce(&Path, &str) -> Result<Store> + Send + 'static,
     ) {
-        let mut start = None;
+        let (mut start, mut asked) = (None, false);
         let choice = command.strip_prefix("pick:").and_then(|s| s.split_once(':'));
         self.set(|v| {
             let page = &mut v.pack;
@@ -485,18 +530,27 @@ impl App {
             if page.working {
                 return;
             }
-            if !v.ready || v.phase.has_offer() || v.phase.fatal() || self.preview {
+            // Beside the question about a patch the list says which language comes with it.
+            asked = v.phase.offer().is_some();
+            if !(v.ready || asked) || (v.phase.has_offer() && !asked) || v.phase.fatal() || self.preview {
                 return;
             }
             if choice.is_some() {
-                let Some(row) = page.picker_open.then(|| page.picker_choices.iter().find(|row| row.command() == command)).flatten() else {
+                let Some(row) = page.picker_open.then(|| page.picker_choices.iter().find(|row| row.answers(command))).flatten() else {
                     return;
                 };
                 if let Some(reason) = row.unavailable.clone() {
-                    // This is an explanation, not a selection or download.
+                    // This is an explanation, not a selection or download. The card of a patch
+                    // that can bring the language has its own words, unless it tells of a failure.
+                    let no_patch = matches!(v.patch, Patch::Unavailable(_) | Patch::Installed(_));
+                    // An older window has no such card, and asks for the explanation.
+                    let card = command.starts_with("pick:patch:") && (asked || !no_patch);
+                    let patch = row.patch.clone().filter(|_| card);
+                    let card = patch.is_some() && v.phase != Phase::PreparationFailed;
                     page.picker_open = false;
                     page.picker_choices.clear();
-                    page.picker_status = reason;
+                    page.picker_status = if card { String::new() } else { reason };
+                    v.patch_language = patch;
                     return;
                 }
             } else if command != "game-language" {
@@ -508,6 +562,7 @@ impl App {
             page.picker_pending = choice.is_some();
             if choice.is_some() {
                 v.pack_update = None;
+                v.patch_language = None;
             }
             if choice.is_none() {
                 page.picker_choices.clear();
@@ -525,50 +580,99 @@ impl App {
             self.language_selection.store(PENDING, Ordering::Release);
             start = Some((page.clone(), v.installed.clone()));
         });
-        let Some((mut page, engine)) = start else { return; };
+        let Some((page, engine)) = start else { return; };
         let app = self.clone();
         let choice = choice.map(|(kind, id)| (kind == "download", id.to_owned()));
+        std::thread::spawn(move || app.serve_picker(page, &engine, choice, asked, open_store));
+    }
+
+    /// `choice`: whether it may be downloaded, and the language. `asked`: a question is open, and
+    /// keeps its words.
+    fn serve_picker(
+        &self,
+        mut page: PackPage,
+        engine: &str,
+        choice: Option<(bool, String)>,
+        asked: bool,
+        open_store: impl FnOnce(&Path, &str) -> Result<Store>,
+    ) {
         let opening = choice.is_none();
-        std::thread::spawn(move || {
-            if page.job {
-                app.wait_for_turn();
-            }
-            match open_store(&app.root, &engine) {
-                Ok(mut store) => {
-                    let cancelled = || app.game_language_cancelled();
-                    let result = choice.map(|(download, id)| {
-                        let result = store.choose_game_language(&id, download, &cancelled, || {
-                            app.begin_game_language_selection()
-                        });
-                        if result.is_ok() && id == "es" && store.legacy_marker {
-                            if let Err(e) = store.migrate_spanish(&|| app.stopped()) {
-                                app.record(format!("Spanish cleanup: {e:#}"));
-                            }
-                        }
-                        result
+        if page.job {
+            self.wait_for_turn();
+        }
+        match open_store(&self.root, engine) {
+            Ok(mut store) => {
+                let cancelled = || self.game_language_cancelled();
+                let result = choice.map(|(download, id)| {
+                    let result = store.choose_game_language(&id, download, &cancelled, || {
+                        self.begin_game_language_selection()
                     });
-                    store.cache();
-                    page.language = store.load_labels();
-                    page.picker_status = match result {
-                        None => String::new(),
-                        Some(Ok(())) => localized(&page.language, "Langue sélectionnée", "Language selected"),
-                        Some(Err(_)) if app.language_selection.load(Ordering::Acquire) != SELECTING && cancelled() => {
-                            localized(&page.language, "Téléchargement annulé", "Language change cancelled")
+                    if result.is_ok() && id == "es" && store.legacy_marker {
+                        if let Err(e) = store.migrate_spanish(&|| self.stopped()) {
+                            self.record(format!("Spanish cleanup: {e:#}"));
                         }
-                        Some(Err(e)) => {
-                            app.record(format!("language choice: {e:#}"));
-                            format!("{}: {e:#}", localized(&page.language, "Échec", "Language change failed"))
-                        }
-                    };
-                    page.update_picker(&store, page.picker_open);
-                }
-                Err(e) => {
-                    page.picker_open = false;
-                    page.picker_status = e.to_string();
+                    }
+                    result
+                });
+                store.cache();
+                page.language = if asked { self.language.clone() } else { store.load_labels() };
+                page.picker_status = match result {
+                    None => String::new(),
+                    Some(Ok(())) => localized(&page.language, "Langue sélectionnée", "Language selected"),
+                    Some(Err(_)) if self.language_selection.load(Ordering::Acquire) != SELECTING && cancelled() => {
+                        localized(&page.language, "Téléchargement annulé", "Language change cancelled")
+                    }
+                    Some(Err(e)) => {
+                        self.record(format!("language choice: {e:#}"));
+                        self.miss_patch_language()
+                            .unwrap_or_else(|| format!("{}: {e:#}", localized(&page.language, "Échec", "Language change failed")))
+                    }
+                };
+                page.update_picker(&store, page.picker_open);
+                if asked && page.picker_open {
+                    // The languages have their own page, which comes after the answer.
+                    page.picker_choices.pop();
                 }
             }
-            app.finish_game_language_picker(page, opening);
+            Err(e) => {
+                page.picker_open = false;
+                page.picker_status = self.miss_patch_language().unwrap_or_else(|| e.to_string());
+            }
+        }
+        self.finish_game_language_picker(page, opening);
+    }
+
+    /// The language that was agreed to with the patch, which is there now. False, if there is none.
+    pub fn install_patch_language(&self) -> bool {
+        let mut start = None;
+        self.set(|v| {
+            let Some(language) = &v.patch_language else { return };
+            let page = &mut v.pack;
+            page.open = false;
+            page.confirm = false;
+            page.picker_open = false;
+            page.picker_choices.clear();
+            page.picker_status.clear();
+            page.picker_pending = true;
+            page.working = true;
+            page.job = true;
+            v.pack_update = None;
+            v.percent = 0;
+            self.language_selection.store(PENDING, Ordering::Release);
+            start = Some((page.clone(), v.installed.clone(), language.id.clone()));
         });
+        let Some((page, engine, id)) = start else { return false };
+        self.serve_picker(page, &engine, Some((true, id)), false, Store::open);
+        self.set(|v| v.patch_language = None);
+        true
+    }
+
+    /// The patch stays without the language that was to come with it. The lines below Play tell
+    /// so, and nothing has to be said beside them.
+    fn miss_patch_language(&self) -> Option<String> {
+        let name = self.snapshot().coming_language()?.name.clone();
+        self.set(|v| v.pack_update = Some(PackUpdate::NotInstalled(name)));
+        Some(String::new())
     }
 
     pub(super) fn finish_game_language_picker(&self, mut page: PackPage, opening: bool) {
