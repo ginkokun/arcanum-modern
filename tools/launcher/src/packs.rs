@@ -23,7 +23,7 @@ mod validation;
 use validation::*;
 #[path = "pack_menu.rs"]
 mod menu;
-pub use menu::PackPage;
+pub use menu::{LanguageChoice, PackPage};
 #[cfg(test)]
 #[path = "pack_tests.rs"]
 mod tests;

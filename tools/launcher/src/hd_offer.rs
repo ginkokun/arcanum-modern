@@ -1,6 +1,7 @@
 //! "Improve graphics?" before the game starts. The helper downloads, as in the game, and
 //! its agreement and the game's settings are shared, so that nobody is asked twice.
 //! What the launcher does not finish, the game continues.
+use crate::window::{sentences, Card, Lines};
 use crate::*;
 use std::process::{Child, Command, Stdio};
 
@@ -151,7 +152,8 @@ impl HdOffer {
         }
     }
 
-    fn describe(&self, language: &str, asking: bool) -> String {
+    /// What is installed, and what keeps its original graphics.
+    fn contents(&self, language: &str) -> [String; 2] {
         let tr = |fr: &str, en: &str| localized(language, fr, en);
         let mut names = Vec::new();
         if self.movies() > 0 {
@@ -163,13 +165,78 @@ impl HdOffer {
                 _ => tr("illustrations de l’histoire", "story slides"),
             });
         }
-        let mut lines = vec![
-            tr("En haute définition : %s.", "In HD: %s.").replacen("%s", &names.join(", "), 1),
+        [
+            tr("En HD : %s.", "In HD: %s.").replacen("%s", &names.join(", "), 1),
             tr(
                 "Les lieux que vous parcourez gardent leurs graphismes d’origine.",
                 "The places you walk through keep their original graphics.",
             ),
-        ];
+        ]
+    }
+
+    /// The movies that do not fit are left out.
+    fn shortage(&self, language: &str) -> Option<String> {
+        let missing = self.missing().max(self.left_out);
+        (missing > 0).then(|| {
+            localized(
+                language,
+                "Il manque %s pour les vidéos. Les images seront installées dès maintenant.",
+                "The movies need %s more space. The pictures will be installed now.",
+            )
+            .replacen("%s", &size(language, missing), 1)
+        })
+    }
+
+    /// The card of this offer, and below its text the movie sizes.
+    pub fn show(&self, language: &str, asking: bool, out: &mut Lines) {
+        let tr = |fr: &str, en: &str| localized(language, fr, en);
+        let mut card = Card {
+            kind: if asking { "ask" } else { "busy" },
+            title: title(language),
+            size: size(language, self.total()),
+            text: self.contents(language).join(" "),
+            ..Default::default()
+        };
+        if !asking {
+            if let Some(i) = self.chosen {
+                card.note = format!("{} · {}", SIZES[i].0, size(language, self.movies()));
+            }
+            card.text.extend(self.shortage(language).map(|text| format!("\n{text}")));
+            out.add_card("hd", &card);
+            return;
+        }
+        card.note = tr("%s libres", "%s free").replacen("%s", &size(language, self.free), 1);
+        card.button = tr("Installer", "Install");
+        out.add_card("hd", &card);
+        let Some(suggested) = self.suggested else {
+            return;
+        };
+        let shortage = self.shortage(language);
+        let suits = tr("Taille des vidéos, %s convient ici :", "Movie size, %s suits this screen:");
+        let label = match &shortage {
+            Some(text) => {
+                let (first, second) = sentences(text);
+                format!("{first}\n{second}").trim_end().into()
+            }
+            None => suits.replacen("%s", SIZES[suggested].0, 1),
+        };
+        let flag = |on: bool| if on { "1" } else { "0" };
+        let fits = |bytes: u64| self.total() - self.movies() + bytes + SPACE_MARGIN <= self.free;
+        out.add("movies", &[flag(shortage.is_some()), &label, flag(!self.sizes.iter().all(|s| fits(s.1)))]);
+        let mut add = |name: &str, title: &str, bytes: &str, chosen: bool| {
+            out.add("movie", &[&format!("pick:local:movies-{name}"), title, bytes, flag(chosen)]);
+        };
+        for &(i, bytes) in &self.sizes {
+            add(SIZES[i].0, SIZES[i].0, &size(language, bytes), self.chosen == Some(i));
+        }
+        if !self.pictures.is_empty() {
+            add("none", &tr("Sans", "None"), "–", self.chosen.is_none());
+        }
+    }
+
+    fn describe(&self, language: &str, asking: bool) -> String {
+        let tr = |fr: &str, en: &str| localized(language, fr, en);
+        let mut lines = self.contents(language).to_vec();
         if let Some(i) = self.chosen {
             let mut line = format!("{}  ·  {}", movies_title(language, i), size(language, self.movies()));
             if self.chosen == self.suggested {
@@ -183,16 +250,7 @@ impl HdOffer {
                 .replacen("%s", &size(language, self.total()), 1)
                 .replacen("%s", &size(language, self.free), 1),
         );
-        let missing = self.missing().max(self.left_out);
-        if missing > 0 {
-            lines.push(
-                tr(
-                    "Il manque %s pour les vidéos. Les images seront installées dès maintenant.",
-                    "The movies need %s more space. The pictures will be installed now.",
-                )
-                .replacen("%s", &size(language, missing), 1),
-            );
-        }
+        lines.extend(self.shortage(language));
         lines.push(if asking {
             tr(
                 "Si vous continuez sans installer, la question ne sera plus posée. Vous pourrez télécharger plus tard dans Options > Graphismes.",
@@ -262,6 +320,29 @@ fn failure(language: &str, code: i32) -> String {
         _ => ("La préparation n’a pas pu se terminer.", "Preparation could not be completed."),
     };
     localized(language, fr, en)
+}
+
+fn title(language: &str) -> String {
+    localized(language, "Vidéos et images HD", "HD movies and pictures")
+}
+
+/// The card of the window about HD files.
+pub fn show(view: &View, language: &str, out: &mut Lines) {
+    let card = match (view.phase, &view.hd) {
+        (Phase::OfferHd, Some(offer)) => return offer.show(language, true, out),
+        (Phase::HdChoice(true), Some(offer)) => return offer.show(language, false, out),
+        (Phase::HdFailed(_), _) => Card { kind: "failed", text: notes(view, language).unwrap_or_default(), ..Default::default() },
+        _ => Card {
+            kind: "quiet",
+            text: localized(
+                language,
+                "À installer ou à modifier dans le jeu : Options > Graphismes.",
+                "Install or change them in the game: Options > Graphics.",
+            ),
+            ..Default::default()
+        },
+    };
+    out.add_card("hd", &Card { title: title(language), ..card });
 }
 
 /// Heading and text for a phase about HD files.

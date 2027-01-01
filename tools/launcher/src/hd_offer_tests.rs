@@ -57,6 +57,41 @@ fn suggests_what_suits_the_screen_and_fits() {
 }
 
 #[test]
+fn the_card_carries_every_choice() {
+    let _labels = crate::TEST_LABELS.lock().unwrap();
+    let card = |o: &HdOffer, asking| {
+        let mut out = Lines::default();
+        o.show("en", asking, &mut out);
+        out.0
+    };
+    let mut o = offer(&answer("ready", 9 * GB, &PARTS, &[], &[]), (1920, 1080)).unwrap();
+    let text = "In HD: movies, portraits, story slides. The places you walk through keep their original graphics.";
+    assert_eq!(
+        card(&o, true),
+        format!(
+            "card\thd\task\tHD movies and pictures\t2.1 GB\t{text}\t9.0 GB free\tInstall\n\
+             movies\t0\tMovie size, 1080 suits this screen:\t0\n\
+             movie\tpick:local:movies-800\t800\t1.0 GB\t0\n\
+             movie\tpick:local:movies-1080\t1080\t2.0 GB\t1\n\
+             movie\tpick:local:movies-1440\t1440\t3.0 GB\t0\n\
+             movie\tpick:local:movies-none\tNone\t–\t0\n"
+        )
+    );
+    assert_eq!(card(&o, false), format!("card\thd\tbusy\tHD movies and pictures\t2.1 GB\t{text}\t1080 · 2.0 GB\t\n"));
+    o.choose("none");
+    assert!(card(&o, true).contains("\tNone\t–\t1\n") && !card(&o, true).contains("In HD: movies"));
+    // Without pictures there is nothing left to install without movies.
+    let o = offer(&answer("ready", 9 * GB, &PARTS[..3], &[], &[]), (1280, 800)).unwrap();
+    assert!(!card(&o, true).contains("movies-none"));
+    let o = offer(&answer("ready", GB, &PARTS, &[], &[]), (1280, 800)).unwrap();
+    let text = card(&o, true);
+    assert!(text.contains("movies\t1\tThe movies need ") && text.contains(" more space.\\nThe pictures will be installed now.\t1\n"));
+    // One of the sizes does not fit, the suggested one does.
+    let o = offer(&answer("ready", 3 * GB, &PARTS, &[], &[]), (1920, 1080)).unwrap();
+    assert!(card(&o, true).contains("movies\t0\tMovie size, 1080 suits this screen:\t1\n"));
+}
+
+#[test]
 fn leaves_the_rest_to_the_game() {
     let screen = (1280, 800);
     for source in ["offline", "busy"] {
