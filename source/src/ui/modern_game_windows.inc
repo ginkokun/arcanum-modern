@@ -121,13 +121,13 @@ static void game_piece_light(int piece, SDL_FRect rect, Uint8 strength)
 /* The line between two rows or two columns: a cut and the brass at its bottom. Both are
  * one row of pixels on the sheet. Scaled with their cell, they fell between the pixels
  * of the screen in one place and not in the next, so each gets whole pixels of its own:
- * the cut one at 1920x1080, the brass two. */
+ * at 1920x1080 one, and the brass two in a place that is three units thick. */
 static void game_seam(SDL_FRect r)
 {
     const GamePiece* p = &game_pieces[PIECE_SEAM];
     bool upright = r.h > r.w;
     float length = upright ? r.h : r.w, thick = fmaxf(1, roundf(density * .8f)) / density;
-    float brass = fmaxf(1, roundf(density * 1.4f)) / density;
+    float brass = fmaxf(1, roundf(density * .7f * ((upright ? r.w : r.h) - 1))) / density;
     float across = roundf((upright ? r.x + r.w / 2 : r.y + r.h / 2) * density - thick * density / 2) / density;
     if (!game_sheet || length <= 0) return;
     for (int row = 0; row < 2; row++) {

@@ -515,8 +515,9 @@ static void probe_piece(int piece, SDL_FRect rect)
 /* A lesson's box of two lines over the quick slots, where tutorial_draw_lesson() has it. */
 static void lesson_draw(void)
 {
-    float width = fminf(game_sheet && text_scale > 100 ? 1400 : 1050, canvas_w - 32), height = fmaxf(60, 2 * text_line_height() + 16);
+    float width = fminf(game_sheet && text_scale > 100 && opened[scene].mode == INVEN_UI_MODE_INVENTORY ? 1400 : 1050, canvas_w - 32), height = fmaxf(60, 2 * text_line_height() + 16);
     tutorial_note = (SDL_FRect) { (canvas_w - width) / 2, binding_dock.y - 8 - height, width, height };
+    probe_face(tutorial_note, 'N');
     hud_panel(tutorial_note);
     menu_paragraph(story, (SDL_FRect) { tutorial_note.x + 12, tutorial_note.y + 8, width - 24, 2 * text_line_height() }, 0, GOLD);
 }

@@ -77,6 +77,9 @@ RENAMED = ('Confirm', 'Assign quick slot', 'Assign quick slot · LB/RB: scroll �
            'Valider', 'Affecter un raccourci', 'Maj + clic : transférer la pile')
 # These names give way to another one of the same figure: the total weight and the speed.
 SHORTER = {'gesamtgewichte', 'sp'}
+# How much more of a thing a lesson of two lines may cover than it did: the edge of the two corners of the figure, whose
+# numbers stay in sight, and a part of the last row of the player's own field, which begins lower than it did.
+LESSON = {'control 738': .16, 'control 739': .16, 'place 368,49': .06}
 # What the figures of a load mean. Letters of 100 % leave room for it, whatever the window.
 LOAD = ('Gesamtgewichte', 'Traglastgrad')
 
@@ -105,6 +108,16 @@ def named(window):
     return {**{f'control {action}': rect for rect, _, action in window.controls}, **{f'place {place}': rect for rect, place in window.places}}
 
 
+def hidden(window):
+    """How much of everything that can be clicked lies under a lesson."""
+    lesson = next((face for face, kind in window.faces if kind == 'N'), None)
+    share = {}
+    for name, rect in named(window).items() if lesson else ():
+        wide, high = (min(rect[i] + rect[i + 2], lesson[i] + lesson[i + 2]) - max(rect[i], lesson[i]) for i in (0, 1))
+        share[name] = max(wide, 0) * max(high, 0) / (rect[2] * rect[3])
+    return share
+
+
 def lost(before, after):
     """What the player had and does not have any more."""
     was, now = ([(action, on) for _, on, action in window.controls if action not in CARD_ARROWS] for window in (before, after))
@@ -130,6 +143,10 @@ def lost(before, after):
             told = [sum(name in text for _, text in window.texts) for window in (before, after)]
             if told[1] < told[0]:
                 yield f'says "{name}" {told[1]} times instead of {told[0]}'
+    covered = hidden(before)
+    for name, share in hidden(after).items():
+        if share > covered.get(name, 0) + next((more for start, more in LESSON.items() if name.startswith(start)), .04):
+            yield f'has {share:.0%} of {name} under the lesson instead of {covered.get(name, 0):.0%}'
     for kind, name in SIGNS.items():
         sizes = [sorted(min(rect[2:]) for rect, found in window.faces if found == kind) for window in (before, after)]
         if len(sizes[0]) != len(sizes[1]):
@@ -166,7 +183,7 @@ def misplaced(before, window):
     if menu.outside(case, window.canvas) > 0:
         yield f'does not fit on the screen: {case}'
     places, former = named(window), named(before)
-    faces = [face for face, kind in window.faces if kind not in SIGNS]
+    faces = [face for face, kind in window.faces if kind in 'PATRGL']
     for name, rect in places.items():
         if menu.outside(rect, case) > 0:
             yield f'{name} leaves the case by {menu.outside(rect, case):.1f}'

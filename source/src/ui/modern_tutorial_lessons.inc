@@ -437,7 +437,9 @@ static void tutorial_draw_lesson(void)
         break;
     }
     /* Large letters over the inventory: a wide note is lower and leaves the totals in sight. */
-    float width=fminf(panel==2 && game_sheet && text_scale>100?1400:tutorial_gamepad && journal?1240:1050,canvas_w-32);
+    ModernInventory inv;
+    bool figure=panel==2 && game_sheet && modern_inventory_state(&inv) && inv.mode==INVEN_UI_MODE_INVENTORY;
+    float width=fminf(figure && text_scale>100?1400:tutorial_gamepad && journal?1240:1050,canvas_w-32);
     char hint[768];int binding=target>=0?key_for_action(target):-1;
     if(tutorial_gamepad)pad_format_prompt(hint,sizeof(hint),line);
     else if(binding>=0)snprintf(hint,sizeof(hint),"%s  [%s]",line,key_name(binding));

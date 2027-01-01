@@ -139,7 +139,7 @@ Wood, brass and steel are old and have no gloss. Light comes from the upper left
 | Steel plate and cards | What is known about an item. One tall card when there is nothing to compare. |
 | Counter | Figures that change, such as money and ammunition, with their signs on the wood beside them. |
 | Strip | The filters. The search beside them is a dark counter to write in. An even red marks the chosen filter and ends at the brass. |
-| Line | Between rows or columns, drawn by game_seam: a dark cut of one pixel and the brass at its bottom, two pixels at 1920x1080, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light, and its brass is even, because on black every spot would show. |
+| Line | Between rows or columns, drawn by game_seam: a dark cut of one pixel and the brass at its bottom, one pixel at 1920x1080 or two between the rows of a list, each on whole pixels of the screen. A line scaled like a picture is bright in one row and gone in the next. The line under the head of a card, game_rule, stands out from it instead: its upper edge takes the light, and its brass is even, because on black every spot would show. |
 | Button | Every command with a word. Red marks what is switched on. |
 | Cast plate | The hand, the dice, the arrow and the sign for sorting, each with its picture alone. |
 | Sign of a container | A walnut chest with iron straps and a brass lock, a picture of its own (PIECE_CHEST), for any container that the game shows with its general sign. Safes, bodies and other containers with a sign of their own keep it. |
@@ -164,7 +164,7 @@ Translated names are longer than the English ones. On a card a name with a word 
 
 ### Tips and messages
 
-Controller tips stand in the middle of the free wood, half way from the fields to the quick slots, and every sign of a button in them has the same height. A message appears to the left of the quick slots and does not move them. When enlarged letters or a long message do not leave room, the message takes the free wood and the tips stand above the window. They stand there as well while a lesson lies on that wood, and a menu of an item opens above them. In a row of companions above the window the names then give way to the portraits. In a trade the tips name Y as Buy or Sell, depending on whose item has the focus.
+Controller tips stand in the middle of the free wood, half way from the fields to the quick slots, and every sign of a button in them has the same height, which grows with the letters. In tips and on buttons the sign of a button keeps its size when the words beside it give way. A message appears to the left of the quick slots and does not move them. When enlarged letters or a long message do not leave room, the message takes the free wood and the tips stand above the window. They stand there as well while a lesson lies on that wood, and a menu of an item opens above them. The cards, the list and the plates then end above the lesson, which may ask for a button that stands there. In a row of companions above the window the names then give way to the portraits. In a trade the tips name Y as Buy or Sell, depending on whose item has the focus.
 
 ### The world behind
 
@@ -190,7 +190,7 @@ Each button is a walnut plaque in a brass rim with an ivory label. When the mous
 
 ### Hover and focus
 
-Under the mouse the wood reddens and the label turns vermilion. The controller’s focus lights the whole plaque and leaves a soft glow around it. An item, a row or a cell in a window of the game gets a bright line with round corners and a glow on both sides of it (game_focus). Keep the beveled edge clear of any extra rectangular outline.
+Under the mouse the wood reddens and the label turns vermilion. The controller’s focus lights the whole plaque and leaves a soft glow around it. An item, a row or a cell in a window of the game gets a bright line with round corners and a glow on both sides of it (game_focus). The number of a pile is drawn once more over that line. Keep the beveled edge clear of any extra rectangular outline.
 
 ### Press and release
 

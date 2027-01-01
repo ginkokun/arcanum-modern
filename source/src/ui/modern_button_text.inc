@@ -117,6 +117,21 @@ static bool button_label(int font_id,const char* text,SDL_FRect rect,bool center
     if(!text || !*text || rect.w<=0 || rect.h<=0)return false;
     ButtonTextLayout layout;
     float scale=button_label_scale(font_id,text,rect.w,rect.h,&layout);
+    const char* words=text;int first=codepoint(&words);
+    if(drawing_game_window && scale<1 && first>=PAD_MARK_FIRST && first<PAD_MARK_FIRST+PAD_MARK_COUNT && *words) {
+        /* The sign of a button keeps its size when the words beside it give way. */
+        char sign[8]={0};memcpy(sign,text,words-text);
+        while(*words==' ')words++;
+        SDL_FRect ink=button_text_bounds(font_id,sign);
+        float beside=ink.w+fonts[font_id].size*.25f,wide=0;
+        scale=button_label_scale(font_id,words,rect.w-beside,rect.h,&layout);
+        for(int i=0;i<layout.count;i++)wide=fmaxf(wide,layout.ink[i].w*scale+1);
+        float x=rect.x+(center?fmaxf(0,rect.w-beside-wide)/2:0);
+        /* Two lines stay together, clear of the edges. */
+        float high=layout.count==2?fminf(rect.h,layout.height*scale+6):rect.h;
+        text_draw(font_id,sign,x-ink.x,rect.y+(rect.h-ink.h)/2-ink.y,color);
+        return button_label(font_id,words,(SDL_FRect){x+beside,rect.y+(rect.h-high)/2,wide,high},center,color);
+    }
     bool clipped=SDL_RenderClipEnabled(renderer);SDL_Rect old_clip,clip;
     SDL_GetRenderClipRect(renderer,&old_clip);
     clip=(SDL_Rect){(int)ceilf(rect.x),(int)ceilf(rect.y),

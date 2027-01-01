@@ -964,13 +964,14 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
     float x = r.x, w = r.w;
     /* Letters of 100 % leave the fields of a merchant some of the wood under them, and a
      * wide window some of its width for the wood before the cards. */
-    float low = inv->merchant && text_scale <= 100 ? 12 : 0, air = low ? SDL_clamp((r.w - 1450) / 100, 0, 1) : 0;
+    bool lesson = tutorial_note.h > 0; /* it lies on the lowest wood, where the former window had nothing */
+    float low = inv->merchant && text_scale <= 100 && !lesson ? 12 : 0, air = low ? SDL_clamp((r.w - 1450) / 100, 0, 1) : 0;
     float y = r.y + (low ? .8f : 0);
     inventory_columns(&p, r, single, 12 + 9.5f * air, single && text_scale <= 100 ? 11 : 10 + 6.7f * air);
     p.compare.w = p.dw - 32 + 16.2f * air; /* as wide as the former button */
     if (p.compact || text_scale > 110) p.rail -= 2, p.rw += 6; /* large figures need a sign beside them */
     const float left = p.left, cw = p.cw, right = p.right, bag = p.bag, rail = p.rail, rw = p.rw;
-    const float top = single ? 23 : 18, bottom = single ? 684.5f : 703 + low, rim = GAME_TRAY_RIM - .4f;
+    const float top = single ? 23 : 18, bottom = single ? 684.5f : lesson ? 690 : 703 + low, rim = GAME_TRAY_RIM - .4f;
     bool loaded = inv->mode == INVEN_UI_MODE_BARTER && inv->target && obj_type_is_critter(obj_field_int32_get(inv->target, OBJ_F_TYPE));
     float row = single ? y + 22.5f : y + 107 + (low ? 10 : 0);
     /* What stands over and under a list is as wide as its tray; over a chest's field, as wide
@@ -1022,6 +1023,8 @@ static InventoryPlaces game_inventory_places(const ModernInventory* inv, bool si
     p.plate_step = plate + (single ? 10 : low ? 8.5f : 6.5f);
     /* Narrow cards, and large letters, take the wood over the button as well. */
     p.inspector = (SDL_FRect) { p.detail, y + top + (single ? .5f : 0), p.dw - 2, (p.compact ? 750 : bottom) - top };
+    /* A lesson lies on that wood. It may ask for the button of the cards, so they end over it. */
+    if (lesson) p.inspector.h = fminf(p.inspector.h, tutorial_note.y - 5 - p.inspector.y);
     p.feedback = (SDL_FRect) { left, y + (single ? 700 : low ? 714.5f : 706), game_wood_width(&p, r), single ? GAME_WOOD : low ? 54 : 58 };
     /* Two lines of large letters stand clear of the brass. */
     float taller = text_scale > 100 ? 10 : 0;

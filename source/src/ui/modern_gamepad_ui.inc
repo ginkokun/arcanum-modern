@@ -1258,10 +1258,10 @@ static SDL_FRect game_tips;
 static bool game_tips_over; /* something lies on that wood, so they stand over the window */
 static float game_tips_letters[2] = { 1, 1 }; /* the share of their size that enlarged letters keep: names, hints */
 
-/* The height of a sign. It grows with the letters beside it, as in any other text, and gives way with them. */
+/* The height of a sign. It grows with the letters beside it, as in any other text, but does not give way with them. */
 static float pad_tip_sign(void)
 {
-    return fmaxf(28, fonts[0].size * 1.12f * game_tips_letters[1]);
+    return fmaxf(28, fonts[0].size * 1.12f);
 }
 
 /* Cuts "Assign quick slot · LB/RB: scroll" at its dots. */
@@ -1436,7 +1436,7 @@ static void game_focus(SDL_FRect r, SDL_FRect cell)
     if (cell.w < r.w - 2 || cell.h < r.h - 2) fill(cell, (SDL_Color) { 255, 214, 140, 52 });
     /* The line has round corners and throws some light inwards too. */
     SDL_FRect line = menu_pixels(r.x - 1, r.y - 1, r.x + r.w + 1, r.y + r.h + 1);
-    int thick = SDL_max(2, (int)roundf(2.5f * density)), glow = (int)fminf(9 * density, fminf(line.w, line.h) * density * .2f);
+    int thick = SDL_max(2, (int)roundf(1.7f * density)), glow = (int)fminf(9 * density, fminf(line.w, line.h) * density * .2f);
     for (int i = 0; i < thick + glow; i++) {
         float fade = 1 - (float)(i - thick + 1) / (glow + 1), radius = thick + 1, up = fmaxf(0, radius - i - .5f);
         game_ring(line, i, SDL_max(0, (int)roundf(radius - sqrtf(radius * radius - up * up)) - i), (SDL_Color) { 255, 212, 128, (Uint8)(i < thick ? 255 : 92 * fade * fade) });
@@ -1462,6 +1462,7 @@ static void pad_draw(void)
             /* The frame goes round the whole thing, not round one of its cells. */
             bool whole=!inven_ui_drag_item_obj_get() && inside(thing,focus.x+focus.w/2,focus.y+focus.h/2);
             game_focus(whole?thing:focus,focus);
+            if(whole)inventory_pile_over(thing);
         } else if(pad_draw_context!=4 || pad_focus_nodes[pad_focus_index].action>=820)
             pad_draw_focus(focus);
     }
