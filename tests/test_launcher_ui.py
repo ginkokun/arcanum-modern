@@ -165,6 +165,23 @@ def test_links_and_the_order_of_tab(ui):
     assert ui.run(ui.state(), 'click=releases', 'click=feedbacks', 'click=news') == ['releases', 'feedback', 'news']
 
 
+def test_try_again(ui):
+    def failed(command='again:start', label='Try again', **more):
+        return ui.state(new=(f'again\t{label}\t{command}',), **more)
+    seen = targets(ui.run(failed(), 'targets'))
+    assert seen['again'] == (160, 30, True)
+    assert 'again' not in targets(ui.run(ui.state(new=()), 'targets'))
+    for command in ('again:start', 'again:patch', 'again:hd'):
+        assert ui.run(failed(command), 'click=again', 'key=return', 'held=return', 'key=space') == [command] * 3
+    # While the game is open, Play is grey, and this key gives the same answer as Play.
+    assert ui.run(failed('play', playable='false'), 'click=play', 'click=again') == ['play']
+    asked = ui.state(new=ASKED + named('hd', 'uap') + ('again\tTry again\tplay',), offer=21)
+    assert ui.run(asked, 'wait=1100', 'click=again')[-1] == 'play:hd,uap'
+    assert ui.run(failed(), 'key=tab', 'key=tab', 'focus', 'key=tab', 'focus') == ['again', 'news']
+    # A second press after it is gone must not start the game.
+    assert ui.run(failed(), 'click=again', ui.state(new=()), 'focus') == ['again:start', 'focus nothing']
+
+
 def test_long_errors(ui):
     error = 'Language change failed: https://example.org/' + 'language-pack/' * 12
 

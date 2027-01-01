@@ -88,7 +88,7 @@ pub fn instance(root: &Path) -> Result<impl Drop> {
         let guard = Handle(mutex);
         ensure!(
             GetLastError() != ERROR_ALREADY_EXISTS,
-            "Arcanum Renaissance is already running. / Arcanum Renaissance est déjà lancé."
+            AlreadyOpen
         );
         Ok(guard)
     }
@@ -134,11 +134,10 @@ pub fn game_running(root: &Path) -> bool {
 }
 
 pub(super) fn bootstrap(exe: &Path, root: &Path, args: &[String]) -> Result<()> {
-    let _guard = instance(root)?;
-    ensure!(
-        !game_running(root),
-        "Close Arcanum Renaissance first. / Fermez d’abord Arcanum Renaissance."
-    );
+    let _guard = instance(root).map_err(|e| refusal(root, e))?;
+    if game_running(root) {
+        return Err(refusal(root, AlreadyOpen.into()));
+    }
     let dir = PathBuf::from(env::var_os("LOCALAPPDATA").context("cache directory unavailable")?)
         .join("ArcanumRenaissance/launcher");
     fs::create_dir_all(&dir)?;

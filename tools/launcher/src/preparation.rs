@@ -34,6 +34,27 @@ pub enum Reason {
     Other,
 }
 
+/// What "Try again" repeats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    Play,
+    Start,
+    Patch,
+    Hd,
+}
+
+impl Again {
+    /// The answer of the window. It knows itself which cards Play refuses.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::Play => "play",
+            Self::Start => "again:start",
+            Self::Patch => "again:patch",
+            Self::Hd => "again:hd",
+        }
+    }
+}
+
 impl Patch {
     pub fn offer(self) -> Option<Offer> {
         match self {
@@ -65,6 +86,26 @@ impl View {
         self.question().is_some() || self.hd_state == HdState::Asking
     }
 
+    /// The failure that the lines below Play tell of, if it can be tried again. Never beside
+    /// another job.
+    pub fn again(&self) -> Option<Again> {
+        if self.game_open {
+            return Some(Again::Play);
+        }
+        if !self.ready || self.busy() || self.pack_update.is_some() {
+            return None;
+        }
+        match (self.hd_state, self.phase) {
+            // That would end the same way.
+            (HdState::Failed(crate::hd_offer::UNSAFE_DRIVE), _) if self.resting() => None,
+            (HdState::Failed(_), _) if self.resting() => Some(Again::Hd),
+            (HdState::Downloading, _) if self.resting() => None,
+            (_, Phase::Offline | Phase::UpdateFailed | Phase::GameRunning) => Some(Again::Start),
+            (_, Phase::PreparationFailed) => Some(Again::Patch),
+            _ => None,
+        }
+    }
+
     fn answer(&mut self, install: bool) {
         match self.phase {
             Phase::OfferFrenchPack => self.phase = Phase::FrenchPackChoice(install),
@@ -93,6 +134,7 @@ impl View {
     /// The patch and the languages go before the HD files: one job at a time.
     pub fn others_turn(&self) -> bool {
         self.pack.job
+            || self.start_again
             || matches!(self.patch, Patch::Queued(_))
             || matches!(self.phase, Phase::Preparing(_) | Phase::FrenchPackChoice(true))
             || matches!(self.pack_update, Some(PackUpdate::Downloading(_) | PackUpdate::Installing(_)))
@@ -201,6 +243,7 @@ impl View {
         !self.pack.open && !self.pack.picker_open && !self.pack.working && !self.pack.note.0
             && self.pack_update.is_none()
             && self.ready
+            && !self.game_open
             && !self.phase.fatal()
             && !self.phase.preparation_failed()
             && !self.holds_the_start()
@@ -394,6 +437,40 @@ impl App {
         taken
     }
 
+    /// Play while the game is open only tells so.
+    pub fn game_is_open(&self) -> bool {
+        let open = !self.preview && game_running(&self.root);
+        self.set(|v| v.game_open = open);
+        open
+    }
+
+    /// "Try again", unless what it was about has changed meanwhile.
+    pub fn try_again(&self, command: &str) {
+        self.set(|v| {
+            let Some(again) = v.again().filter(|again| again.command() == command) else { return };
+            v.leaving = false;
+            // An earlier Play has stopped all downloads.
+            self.cancel_update.store(false, Ordering::Release);
+            match (again, v.tried_patch) {
+                // That is an answer of its own.
+                (Again::Play, _) => {}
+                (Again::Hd, _) => v.hd_state = HdState::Waiting,
+                // Without another question, and with the language that was to come with it.
+                (Again::Patch, Some(offer)) => {
+                    v.phase = v.before_patch;
+                    v.patch = Patch::Queued(offer);
+                }
+                // The patch was not even found out.
+                (Again::Start | Again::Patch, _) => {
+                    v.start_again = true;
+                    v.ready = false;
+                    v.phase = Phase::Checking;
+                    v.percent = 0;
+                }
+            }
+        });
+    }
+
     /// The player reads about the improvements: find out what the start did not need to know.
     pub fn look_at_improvements(&self) {
         self.set(|v| {
@@ -439,7 +516,10 @@ impl App {
             "UAP helper missing: {HELPER}"
         );
         let previous = self.phase();
-        self.set_phase(Phase::Probing);
+        self.set(|v| {
+            (v.before_patch, v.tried_patch) = (previous, None);
+            v.phase = Phase::Probing;
+        });
         let probe = self.helper(Mode::Probe, "auto", None)?;
         if self.stopped() {
             return Ok(false);
@@ -476,6 +556,7 @@ impl App {
             self.set(|v| v.patch = Patch::Available(offer));
             return Ok(false);
         }
+        self.set(|v| v.tried_patch = Some(offer));
         self.wait_for_turn();
         // The list of languages can be open beside the question.
         drop(self.changed.wait_while(self.state.lock().unwrap(), |v| v.pack.working).unwrap());
@@ -497,7 +578,8 @@ impl App {
     pub fn serve_patch(self: &Arc<Self>) {
         loop {
             let due = |v: &View| {
-                v.ready && !v.pack.working && !v.phase.fatal() && matches!(v.patch, Patch::Checking | Patch::Queued(_))
+                let patch = v.ready && !v.phase.fatal() && matches!(v.patch, Patch::Checking | Patch::Queued(_));
+                !v.pack.working && (v.start_again || patch)
             };
             let view = self.state.lock().unwrap();
             let mut view = self.changed.wait_while(view, |v| !self.stopped() && !due(v)).unwrap();
@@ -508,6 +590,12 @@ impl App {
                     self.changed.notify_all();
                 }
                 return;
+            }
+            if view.start_again {
+                drop(view);
+                self.wait_for_turn();
+                self.run();
+                continue;
             }
             let Patch::Queued(offer) = view.patch else {
                 drop(view);
@@ -526,6 +614,7 @@ impl App {
             // From here on as at the start: the languages follow the patch.
             let (previous, mode) = (view.phase, offer.response(true));
             view.patch = Patch::Unknown;
+            view.before_patch = previous;
             view.ready = false;
             view.percent = 0;
             view.stage = "check".into();
@@ -862,6 +951,122 @@ echo 'fixture helper log'
             assert!(!page.picker_open && page.picker_choices.is_empty());
             assert_eq!(page.picker_status.is_empty(), open);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn what_can_be_tried_again() {
+        let failed = HdState::Failed(5);
+        let drive = HdState::Failed(crate::hd_offer::UNSAFE_DRIVE);
+        for (phase, hd, again) in [
+            (Phase::Current, HdState::Unknown, None),
+            (Phase::Skipped, HdState::Downloading, None),
+            (Phase::Offline, HdState::Unknown, Some(Again::Start)),
+            (Phase::UpdateFailed, HdState::Asking, Some(Again::Start)),
+            (Phase::GameRunning, HdState::Unknown, Some(Again::Start)),
+            (Phase::RecoveryFailed, HdState::Unknown, None),
+            (Phase::PreparationFailed, HdState::Unknown, Some(Again::Patch)),
+            // The lines tell of the patch first.
+            (Phase::PreparationFailed, HdState::Downloading, Some(Again::Patch)),
+            (Phase::PreparationFailed, failed, Some(Again::Patch)),
+            (Phase::Current, failed, Some(Again::Hd)),
+            (Phase::Offline, failed, Some(Again::Hd)),
+            (Phase::Current, drive, None),
+        ] {
+            let mut v = View { phase, hd_state: hd, ready: true, ..Default::default() };
+            assert_eq!(v.again(), again, "{phase:?} {hd:?}");
+            // Never beside another job.
+            v.pack.working = true;
+            assert_eq!(v.again(), None);
+            v.pack.working = false;
+            v.ready = false;
+            assert_eq!(v.again(), None);
+            v.game_open = true;
+            assert_eq!(v.again(), Some(Again::Play));
+        }
+    }
+
+    #[test]
+    fn a_failed_patch_is_tried_again_without_a_question() -> Result<()> {
+        let _labels = TEST_LABELS.lock().unwrap();
+        if !supported() {
+            return Ok(());
+        }
+        for start in [true, false] {
+            let tmp = tempdir()?;
+            fixture_helper(tmp.path(), 21, true)?;
+            let app = App::new(tmp.path().into(), vec![], false);
+            // Offline is what it says again, once the patch is there.
+            app.set(|v| {
+                v.phase = Phase::Offline;
+                v.ready = !start;
+                v.patch = if start { Patch::Unknown } else { Patch::Queued(Offer::English) };
+                v.hd_running = true;
+            });
+            after_the_start(&app, || {
+                if start {
+                    thread::scope(|scope| {
+                        scope.spawn(|| {
+                            let patch = app.prepare_uap();
+                            app.prepare_rest(patch);
+                            app.finish_preparation();
+                        });
+                        wait(&app, "question", |v| v.phase.offer().is_some());
+                        app.respond(true);
+                        app.set(|v| v.hd_running = false);
+                    });
+                }
+                app.set(|v| v.hd_running = false);
+                wait(&app, "failure", |v| v.ready && v.phase == Phase::PreparationFailed);
+                fs::remove_file(tmp.path().join("helper-fail")).unwrap();
+                // Another answer, or one that came too late, does nothing.
+                app.try_again("again:hd");
+                assert_eq!(app.snapshot().again(), Some(Again::Patch));
+                // The HD files go on meanwhile. Their helper ends first.
+                app.cancel();
+                app.set(|v| v.hd_running = true);
+                app.try_again("again:patch");
+                app.try_again("again:patch");
+                assert!(app.snapshot().others_turn() && app.snapshot().again().is_none() && !app.cancelled());
+                thread::sleep(Duration::from_millis(50));
+                assert_eq!(fs::read_to_string(tmp.path().join("uap-calls")).unwrap().matches("install en").count(), 1);
+                app.set(|v| v.hd_running = false);
+                wait(&app, "patch", |v| v.ready && v.patch == Patch::Installed("en"));
+                assert_eq!(app.phase(), Phase::Offline);
+            });
+            assert_eq!(fs::read_to_string(tmp.path().join("uap-calls"))?.matches("install en").count(), 2);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_start_is_repeated_once_the_hd_files_have_paused() -> Result<()> {
+        let _labels = TEST_LABELS.lock().unwrap();
+        if !supported() {
+            return Ok(());
+        }
+        let tmp = tempdir()?;
+        fixture_helper(tmp.path(), 0, false)?;
+        let mut app = App::new(tmp.path().into(), vec![], false);
+        // No other address answers in this test.
+        Arc::get_mut(&mut app).unwrap().responses.insert("none".into(), vec![]);
+        app.cancel(); // An earlier Play.
+        app.set(|v| {
+            (v.phase, v.ready, v.leaving, v.hd_running) = (Phase::Offline, true, true, true);
+        });
+        after_the_start(&app, || {
+            app.try_again("again:start");
+            let v = app.snapshot();
+            assert!(v.phase == Phase::Checking && !v.ready && v.others_turn() && !v.leaving);
+            thread::sleep(Duration::from_millis(50));
+            assert_eq!(app.phase(), Phase::Checking);
+            app.set(|v| v.hd_running = false);
+            wait(&app, "start", |v| v.ready);
+            let v = app.snapshot();
+            assert_eq!((v.phase, v.again()), (Phase::Offline, Some(Again::Start)));
+            assert!(!v.others_turn());
+        });
+        assert_eq!(fs::read_to_string(tmp.path().join("uap-calls"))?, "probe auto\n");
         Ok(())
     }
 

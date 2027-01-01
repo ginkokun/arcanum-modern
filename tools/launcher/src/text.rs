@@ -119,6 +119,20 @@ fn window_fallback(language: &str, en: &str) -> Option<&'static str> {
             "Если начать сейчас, новая версия подождёт до следующего запуска.", "Якщо почати зараз, нова версія зачекає до наступного запуску.", "Se giochi ora, la nuova versione aspetta il prossimo avvio.",
             "Wenn du jetzt spielst, wartet eine neue Version bis zum nächsten Start.", "Jeśli zagrasz teraz, nowa wersja zaczeka do następnego uruchomienia.", "今すぐ始めると、新しいバージョンは次回の起動時に適用されます。",
         ],
+        "Try again" => ["Повторить", "Повторити", "Riprova", "Erneut versuchen", "Spróbuj ponownie", "再試行"],
+        "The game is open." => [
+            "Игра уже открыта.", "Гра вже відкрита.", "Il gioco è aperto.",
+            "Das Spiel ist geöffnet.", "Gra jest uruchomiona.", "ゲームは起動中です。",
+        ],
+        "Close it to update it or to start it again." => [
+            "Закройте её, чтобы обновить или запустить заново.", "Закрийте її, щоб оновити або запустити знову.",
+            "Chiudilo per aggiornarlo o riavviarlo.", "Schließ es, um es zu aktualisieren oder neu zu starten.",
+            "Zamknij ją, aby ją zaktualizować lub uruchomić ponownie.", "更新または再起動するには、ゲームを終了してください。",
+        ],
+        "The launcher is already open." => [
+            "Лаунчер уже открыт.", "Лаунчер уже відкрито.", "Il launcher è già aperto.",
+            "Der Launcher ist bereits geöffnet.", "Launcher jest już otwarty.", "ランチャーは既に起動しています。",
+        ],
         "You can play as soon as it is done." => [
             "Играть можно сразу, как закончится.", "Грати можна, щойно завершиться.", "Potrai giocare appena finisce.",
             "Du kannst spielen, sobald es fertig ist.", "Zagrasz, gdy tylko się zakończy.", "完了するとプレイできます。",
@@ -479,6 +493,10 @@ fn spanish(en: &str) -> &str {
         "If you play now, a new version waits for the next start." => {
             "Si juegas ahora, la nueva versión esperará al próximo inicio."
         }
+        "Try again" => "Reintentar",
+        "The game is open." => "El juego está abierto.",
+        "Close it to update it or to start it again." => "Ciérralo para actualizarlo o volver a iniciarlo.",
+        "The launcher is already open." => "El lanzador ya está abierto.",
         "You can play as soon as it is done." => "Podrás jugar en cuanto termine.",
         "Updating %s. You can play, it will wait." => "Actualizando %s. Puedes jugar, esperará.",
         "If you continue without installing, you will not be asked again." => {
@@ -549,6 +567,10 @@ fn spanish(en: &str) -> &str {
 
 pub fn status_text(v: &View, language: &str) -> String {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
+    if v.game_open {
+        let (first, second) = crate::window::game_open(language);
+        return format!("{first} {second}");
+    }
     if let Some(update) = &v.pack_update {
         return match update {
             PackUpdate::Checking => tr("Vérification des langues…", "Checking languages…"),

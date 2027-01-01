@@ -15,6 +15,8 @@ use std::{
 #[path = "ui_sdl.rs"]
 mod native;
 pub use native::show_launcher;
+#[cfg(unix)]
+pub use native::tell;
 
 const COUNTDOWN: u64 = 4;
 const TICK_MS: u32 = 100;
@@ -175,7 +177,10 @@ impl Controls {
     fn answer(&mut self, v: &View, action: &str) -> bool {
         // Without the names of cards, as when the window cannot read them, Play only starts the game.
         if let Some(seen) = action.strip_prefix("play:").or((action == "play").then_some("")) {
-            if self.app.play_without(&seen.split(',').collect::<Vec<_>>()) {
+            // Before anything is refused or stopped.
+            if self.app.game_is_open() {
+                self.play = false;
+            } else if self.app.play_without(&seen.split(',').collect::<Vec<_>>()) {
                 self.play = true;
                 self.app.cancel();
             }
@@ -191,6 +196,9 @@ impl Controls {
             }
         } else if let Some(name) = action.strip_prefix("pick:local:movies-") {
             self.app.choose_movies(name);
+        } else if action.starts_with("again:") {
+            self.app.try_again(action);
+            self.play = false;
         } else {
             // Without a name it is not clear what would be answered.
             return action == "install";
@@ -356,6 +364,12 @@ impl Controls {
             && !self.view.hd_ends()
             && (self.play || (self.auto_start() && self.seconds_left() == 0))
         {
+            // Opened meanwhile, or the window is an older one. It stays and says so.
+            if self.app.game_is_open() {
+                self.play = false;
+                self.view = self.look();
+                return Next::Wait;
+            }
             return Next::Launch;
         }
         Next::Wait

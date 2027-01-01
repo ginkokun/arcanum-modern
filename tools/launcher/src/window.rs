@@ -134,6 +134,10 @@ fn language_line(v: &View, language: &str) -> String {
 /// promised about the next start. `cancelled`: an early Play has stopped all downloads.
 pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) -> (bool, String, String) {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
+    if v.game_open {
+        let (first, second) = game_open(language);
+        return (true, first, second);
+    }
     let resting = v.resting();
     let (warning, first, second) = match v.hd_state {
         HdState::Downloading | HdState::Failed(_) if resting => {
@@ -180,6 +184,17 @@ pub fn status_lines(v: &View, language: &str, in_view: bool, cancelled: bool) ->
     (warning, together(&first, &second), free)
 }
 
+pub fn game_open(language: &str) -> (String, String) {
+    (
+        localized(language, "Le jeu est ouvert.", "The game is open."),
+        localized(
+            language,
+            "Fermez-le pour le mettre à jour ou le relancer.",
+            "Close it to update it or to start it again.",
+        ),
+    )
+}
+
 fn phase_lines(v: &View, language: &str) -> (bool, String, String) {
     let tr = |fr: &str, en: &str| localized(language, fr, en);
     let status = status_text(v, language).replace("  ·  ", " · ");
@@ -223,8 +238,8 @@ fn phase_lines(v: &View, language: &str) -> (bool, String, String) {
                 "You can play: no partial patch is active.",
             ),
         )),
-        (_, Phase::FrenchPackFailed)
-        | (_, Phase::Offline | Phase::UpdateFailed | Phase::GameRunning | Phase::RecoveryFailed) => warn(sentences(&status)),
+        (_, Phase::GameRunning) => warn(game_open(language)),
+        (_, Phase::FrenchPackFailed | Phase::Offline | Phase::UpdateFailed | Phase::RecoveryFailed) => warn(sentences(&status)),
         _ => calm((status, String::new())),
     }
 }
@@ -263,7 +278,11 @@ pub fn patch_card(v: &View, offer: Option<Offer>, language: &str) -> Card {
                 "What happened is written in ArcanumModern/launcher.log, modern-ui/uap-probe.log and preparation.log in modern-ui/uap-en, uap-fr or uap-hotfix.",
             )
         );
-        return Card { kind: "failed", title, text, ..Default::default() };
+        // What "Try again" downloads, with the language that comes too.
+        let size = v.tried_patch.map_or_else(String::new, |offer| {
+            size_text(language, download_size(offer, v.patch_language.as_ref()))
+        });
+        return Card { kind: "failed", title, size, text, ..Default::default() };
     }
     let kind = match (v.phase, v.patch) {
         (Phase::Awaiting(_), _) => "ask",

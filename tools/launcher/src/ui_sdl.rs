@@ -55,6 +55,14 @@ fn encode_labels(labels: [Option<String>; 8]) -> String {
     }
 }
 
+/// A short message instead of the window. An older window does not know how, and ends at once.
+#[cfg(unix)]
+pub fn tell(root: &Path, text: &str) -> Result<()> {
+    let status = Command::new(root.join(RENDERER)).current_dir(root).args(["--message", text]).status()?;
+    ensure!(status.success(), "{status}");
+    Ok(())
+}
+
 pub fn show_launcher(app: &Arc<App>, prefs: Preferences) -> Result<()> {
     let driver = env::var("SDL_RENDER_DRIVER").unwrap_or_default();
     let forced = env::var("RENAISSANCE_LAUNCHER_SOFTWARE").as_deref() == Ok("1");
@@ -156,7 +164,8 @@ impl Controls {
             "{} {} {} {} {} {tab} {} {} {language}{styles}{labels}\n{status}\n{}{}\n{heading}\n{}\n{}\n{}",
             v.progress(),
             self.prefs.auto_play,
-            !v.busy() && !v.phase.fatal(),
+            // An older window has nothing else to try again with.
+            !v.busy() && !v.phase.fatal() && !(self.together && v.game_open),
             !v.busy(),
             v.phase.offer().map_or(u8::from(v.phase.has_offer()), |offer| offer.code()),
             u8::from(!COMMUNITY_URL.is_empty() && !self.app.preview),
@@ -189,6 +198,9 @@ impl Controls {
             second = self.tr("ARCANUM_UI_LANGUAGE définit la langue.", "ARCANUM_UI_LANGUAGE controls the language.");
         }
         out.add("status", &[flag(warning), &first, &second]);
+        if let Some(again) = v.again() {
+            out.add("again", &[&self.tr("Réessayer", "Try again"), again.command()]);
+        }
 
         let p = &v.pack;
         let selected = p.picker_choices.iter().find(|e| !e.id.is_empty() && e.id == p.picker_selected);
@@ -813,6 +825,32 @@ mod tests {
         let window = ui.window_state("");
         assert!(window.contains("\nplay\tPlay\t0\n"));
         assert!(window.contains("\nstatus\t0\tUpdating Français 1.1.0.\tYou can play, it will wait.\n"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_failure_can_be_tried_again() -> Result<()> {
+        let _labels = crate::TEST_LABELS.lock().unwrap();
+        let tmp = tempfile::tempdir()?;
+        let app = App::new(tmp.path().to_owned(), vec![], false);
+        let mut ui = Controls::new(&app, Preferences { language: "en".into(), auto_play: true });
+        app.set(|v| (v.ready, v.phase, v.game_open) = (true, Phase::Offline, true));
+        let playable = |ui: &Controls| ui.renderer_state().split(' ').nth(2) == Some("true");
+        assert!(ui.tick() == Next::Wait && !ui.auto_start());
+        // An older window has only Play to try it again with.
+        assert!(playable(&ui) && ui.renderer_state().contains("\nThe game is open. Close it to update it or to start it again.\n"));
+        ui.renderer_action("window:2");
+        assert!(!playable(&ui));
+        let window = ui.window_state("");
+        assert!(window.contains("\nstatus\t1\tThe game is open.\tClose it to update it or to start it again.\nagain\tTry again\tplay\n"), "{window}");
+        // It is closed now, so the same key starts it.
+        ui.renderer_action("play:");
+        assert!(ui.tick() == Next::Launch);
+        ui.play = false;
+        assert!(ui.window_state("").contains("\nstatus\t1\tUpdate check unavailable.\tYou can still play.\nagain\tTry again\tagain:start\n"));
+        ui.renderer_action("again:start");
+        assert!(app.snapshot().start_again && ui.tick() == Next::Wait);
+        assert!(!ui.window_state("").contains("\nagain\t"));
         Ok(())
     }
 

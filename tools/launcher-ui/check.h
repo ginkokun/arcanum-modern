@@ -1,7 +1,7 @@
 /* tests/test_launcher_ui.py drives the real window, hidden: `--check step step ...`.
  * Each step is a word, or a word and a value after `=`. */
 static const char* const item_names[ITEM_COUNT] = {
-    "play", "language", "news", "improvements", "feedbacks", "releases",
+    "play", "language", "again", "news", "improvements", "feedbacks", "releases",
     "message", "email", "send", "privacy", "star",
     "previous", "next", "apply", "remove", "refresh",
     "movie-1", "movie-2", "movie-3", "movie-4", "movie-5", "movie-6",

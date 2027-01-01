@@ -204,6 +204,13 @@ struct View {
     patch_language: Option<packs::PatchLanguage>,
     /// Play has answered the questions: no other one comes before the game.
     leaving: bool,
+    /// Play was pressed while the game is open. It has answered and stopped nothing.
+    game_open: bool,
+    /// The start is repeated, once the HD files have paused.
+    start_again: bool,
+    /// The patch whose installation began last, and what the launcher told before it.
+    tried_patch: Option<Offer>,
+    before_patch: Phase,
     hd: Option<hd_offer::HdOffer>,
     hd_state: HdState,
     /// The pack that is downloaded at this moment.
@@ -338,6 +345,7 @@ impl App {
         if self.phase() == Phase::RestartPending {
             return;
         }
+        self.set(|v| v.start_again = false);
         if !self.phase().fatal() && !self.stopped() {
             self.look_for_hd(false);
             let patch = self.prepare_uap();

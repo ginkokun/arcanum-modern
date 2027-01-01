@@ -711,6 +711,11 @@ fn legacy_encoding(locale: &str) -> Option<&'static str> {
     }
 }
 
+/// The words of the chosen language, and its name. Changes nothing in the folder.
+pub fn load_labels(root: &Path, engine: &str) -> Option<String> {
+    Some(Store::open(root, engine).ok()?.load_labels()).filter(|language| !language.is_empty())
+}
+
 pub fn pack_environment(root: &Path, cmd: &mut Command) {
     pack_environment_with(root, cmd, |name| std::env::var_os(name));
 }
