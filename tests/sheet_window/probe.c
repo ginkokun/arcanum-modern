@@ -5,7 +5,8 @@
  * F x y w h name   a piece of the painted window. STRETCHED: one that is drawn out of its shape
  * H x y w h name   "hovered", the control under the pointer, or "lesson", the note of a lesson; for "hidden",
  *                  w is how many rows of the description one has to scroll to; "help N", where the table is
- *                  described by the text N, and "described N", which of them is under the pointer
+ *                  described by the text N, and "described N", which of them is under the pointer;
+ *                  "read N", if it is read to its last row
  * M action way to  where the direction pad leads from a control
  */
 #include <SDL3/SDL.h>
@@ -413,6 +414,23 @@ static void probe_help(SDL_FRect row, int category, int index)
     if (category == SHEET_DERIVED_HELP && in_table(index)) helps[index - 117] = row;
 }
 
+/* Presses the arrow under the description until there is no more to read. */
+static void read_on(void)
+{
+    for (;;) {
+        bool more = false;
+        for (int i = 0; i < button_count; i++) more |= buttons[i].action == 541 && buttons[i].enabled;
+        assert(more == (description_scroll < description_max));
+        if (!more) return;
+        const SheetDetail shown = sheet_footer_detail();
+        const int row = description_scroll;
+        assert(creation_menu_action(541));
+        sheet_draw();
+        assert(sheet_footer_detail().category == shown.category && sheet_footer_detail().index == shown.index);
+        assert(description_scroll > row);
+    }
+}
+
 /* The pointer finds every description where it found it on the former sheet: in the middle of the line and at
  * both its ends, the controller's pointer as well. For the focus of a controller the field keeps what is chosen. */
 static void table_check(void)
@@ -441,12 +459,9 @@ static void table_check(void)
     assert(arrow.w > 0);
     mouse_x = arrow.x + arrow.w / 2;
     mouse_y = arrow.y + arrow.h / 2;
-    for (int i = 0; i < 2; i++) {
-        sheet_draw();
-        assert(sheet_footer_detail().category == SHEET_DERIVED_HELP && sheet_footer_detail().index == 131);
-        assert(description_max > 0 && description_scroll == (i ? description_max : 0));
-        description_scroll = description_max;
-    }
+    sheet_draw();
+    assert(sheet_footer_detail().category == SHEET_DERIVED_HELP && sheet_footer_detail().index == 131 && description_scroll == 1);
+    read_on();
     if (has(CURSOR)) {
         pad_cursor_mode = false;
         sheet_draw();
@@ -505,8 +520,9 @@ static void sheet_show(void)
         probe_line('H', place);
         printf("hovered\n");
         if (in_table(on) && (!has(PAD) || has(CURSOR))) {
+            if (has(CURSOR)) read_on();
             probe_line('H', place);
-            printf("described %d\n", on);
+            printf("%s %d\n", has(CURSOR) ? "read" : "described", on);
         }
         for (int i = 0; in_table(on) && i < 15; i++) {
             probe_line('H', helps[i]);

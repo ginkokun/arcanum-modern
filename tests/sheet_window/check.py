@@ -30,7 +30,8 @@ HERO, FITTINGS, SLIP = 'game-hero.png', 'game-fittings.png', 'game-slip.png'
 SCREENS = (*menu.SCREENS, '1280x800:125:125', '1280x800:150:150', '1920x1080:150:150', '1280x1024:100:100')
 # The modern_panels.inc that includes the window has to lie beside it, or the one without the hook is read.
 HOOKS = {'modern_sheet.inc': (
-    game.within('static void sheet_hover_detail(SDL_FRect row,int category,int index,int degree)\n{\n', '    probe_help(row, category, index);\n'),), 'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
+    game.within('static void sheet_hover_detail(SDL_FRect row,int category,int index,int degree)\n{\n', '    probe_help(row, category, index);\n'),),
+    'modern_panels.inc': (('#include "modern_sheet_window.inc"\n',
     '#define game_piece(piece, ...) (probe_fitting(piece, __VA_ARGS__), game_piece(piece, __VA_ARGS__))\n'
     '#define button_label(font, label, ...) (probe_ink(label, __VA_ARGS__), button_label(font, label, __VA_ARGS__))\n'
     '#define SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip) (probe_hand(angle, *(hand), *(pivot)), SDL_RenderTextureRotated(to, from, part, hand, angle, pivot, flip))\n'
@@ -183,8 +184,15 @@ def explained(new):
         name, _, number = kind.partition(' ')
         if name == 'described' and not any(text.startswith(f'{number} ') for _, text in described(new)):
             yield f'does not show the description {number}'
-        for rect, text in new.texts if name == 'help' else ():
-            if menu.overlap(rect, under) < min(rect[2], rect[3]) / 2 or hint and menu.outside(rect, hint) <= 0:
+        if name == 'read' and not any(text.split()[-1:] == [number] for _, text in described(new)):
+            yield f'does not show the last row of the description {number}'
+        if name != 'help':
+            continue
+        found = [(rect, text) for rect, text in new.texts if menu.overlap(rect, under) > min(rect[2], rect[3]) / 2]
+        if not found:
+            yield f'describes nothing in {kind}'
+        for rect, text in found:
+            if hint and menu.outside(rect, hint) <= 0:
                 continue
             if rect[0] < under[0] - .6 or rect[0] + rect[2] > under[0] + under[2] + .6:
                 yield f'describes only a part of "{text}" in {kind}: {rect}, {under}'

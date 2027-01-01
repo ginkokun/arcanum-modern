@@ -689,9 +689,9 @@ const char* modern_intgame_text(int number)
 
 const char* modern_charedit_text(int number)
 {
-    static char helps[15][1100]; /* what the derived stats and the resistances are: long, and each with its number */
+    static char helps[15][1100]; /* what the derived stats and the resistances are: long, and each between its numbers */
     if (number < 117 || number > 131) return words(10000 + number, number == 5 ? 10 : 17);
-    snprintf(helps[number - 117], sizeof(helps[0]), "%d %s %s %s", number, story, story, story);
+    snprintf(helps[number - 117], sizeof(helps[0]), "%d %s %s %s %d", number, story, story, story, number);
     return helps[number - 117];
 }
 void tig_debug_printf(const char* format, ...) { (void)format; }

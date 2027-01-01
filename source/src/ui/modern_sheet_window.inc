@@ -256,7 +256,7 @@ static void sheet_table(int64_t obj, SDL_FRect board)
     /* What each of them means is told under the pointer, in places as wide as on the former sheet. */
     sheet_hover_detail(sheet_at(board, 42, 283, 259, 20), SHEET_DERIVED_HELP, 117, -1);
     sheet_hover_detail(sheet_at(board, 315, 283, 138, 20), SHEET_DERIVED_HELP, 126, -1);
-    for (int i = 0; i < 8; i++) sheet_hover_detail(sheet_at(board, i < 4 ? 42 : 168, 307.4f + i % 4 * 17.8f, i < 4 ? 120 : 136, 17.8f), SHEET_DERIVED_HELP, 118 + i, -1);
+    for (int i = 0; i < 8; i++) sheet_hover_detail(sheet_at(board, i < 4 ? 42 : 168, 307.4f + i % 4 * 17.8f, i < 4 ? 118 : 136, 17.8f), SHEET_DERIVED_HELP, 118 + i, -1);
     for (int i = 0; i < 5; i++) sheet_hover_detail(sheet_at(board, 320, 305.5f + i * 15.6f, 131, 15.6f), SHEET_DERIVED_HELP, 127 + i, -1);
     const float more = text_scale > 100 ? 1 : 0; /* enlarged letters go as near to the brass as they may */
     for (int i = 0; i < 8; i++)
@@ -650,7 +650,7 @@ static void draw_sheet_window(int64_t obj, bool playing)
         button_label(1, scheme ? game_text(scheme) : "", (SDL_FRect) { field.x + 12 + aside, field.y + (one ? 8 : close ? 45 : 60), field.w - 24 - aside, one ? room - 9 : close ? 32 : 52 }, false, GAME_TEXT);
     } else {
         char detail[8192];
-        if (derived) SDL_strlcpy(detail, game_text(modern_charedit_text(shown.index == 117 ? 117 : shown.index - 1)), sizeof(detail));
+        if (derived) SDL_strlcpy(detail, game_text(modern_charedit_text(shown.index)), sizeof(detail));
         else sheet_detail_text(obj, shown, detail, sizeof(detail));
         sheet_words(detail, field, shown.category != 0 && !derived, room, under > 12);
     }
