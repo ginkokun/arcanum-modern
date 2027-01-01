@@ -3879,7 +3879,7 @@ static void draw_maintained_spells(void)
         char count[40];snprintf(count,sizeof(count),"%d / %d",maintained_count,capacity);
         if(slip) {
             hud_slip(maintained_rect);
-            draw_aptitude_slip(maintained_rect);
+            if(!look_worn)draw_aptitude_slip(maintained_rect);
             /* Both lines keep their distance from the edges as the letters grow. */
             float line=y+23.3f+fonts[0].size*.25f-fonts[0].size;
             text_compact(tactical_text(TC_MAINTAINED),x+15.8f,line,150,false,GAME_TEXT);

@@ -175,8 +175,8 @@ async function makeLook(names, fitted, pictures) {
   }
   return pack({ still, live });
 }
-/* The board of the maintained spells is a slip (../world-panels/slip.js), and so are all hints, which keep their brass.
- * So its finish is a picture of its own, laid as hud_slip lays it: the board as long as it gets, without its right edge, and that edge */
+/* The board of the maintained spells is a slip (../world-panels/slip.js). Its finish is a picture of its own
+ * for when the pictures of the windows are missing, laid as hud_slip lays it: the board as long as it gets, without its right edge, and that edge */
 function spellBoard() {
   const wood = slipWood(), w = 964, h = 128, e = EDGE_SLIP, [W, H] = WOOD, mid = e + GAP, far = [W + mid + GAP, H + mid + GAP], rows = [[0, 0, e], [e, mid, h - 2 * e], [h - e, far[1], e]];
   const end = painted(e, h, g => { for (const [y, v, k] of rows) g.drawImage(wood, far[0], v, e, k, 0, y, e, k); });
