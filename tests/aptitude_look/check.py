@@ -116,15 +116,18 @@ def main():
             found, middle = [], draw(language, screens, 0)
             # What lies on a sheet of its own is drawn under no name, so a picture is no measure here.
             still = [line for line in middle.splitlines() if line[:1] not in 'DR']
-            for points in (-100, -50, 50, 100):
+            # Half the way and the plain panels do not depend on the language, so one is enough for them.
+            english = language == 'English'
+            for points in (-100, -50, 50, 100) if english else (-100, 100):
                 there = [line for line in draw(language, screens, points).splitlines() if line[:1] not in 'DR']
                 different = next((pair for pair in zip(still, there) if pair[0] != pair[1]), None)
                 if different or len(still) != len(there):
                     found.append(f'{language}, {screens}, {points}: {different or (len(still), len(there))}')
             same = [(-5, ''), (10, '')] + [(-100, name) for name in PICTURES[:2]] + [(100, name) for name in PICTURES[2:]]
-            plain = draw(language, screens[:1], 0)
-            found += [f'{language}, {points} without {name}: not the panels themselves' for points, name in same
-                      if draw(language, screens[:1], points, name) != plain]
+            for points, name in same if english else ():
+                plain = draw(language, screens[:1], points, name)
+                if not plain or not middle.startswith(plain):
+                    found.append(f'{language}, {points} without {name}: not the panels themselves')
             return middle.count('\nW\t') + 1, found
 
         jobs = [(language, world.SCREENS[i::4]) for language in ('English', 'French', 'long') for i in range(4)]

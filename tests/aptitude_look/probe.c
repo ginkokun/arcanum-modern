@@ -248,6 +248,8 @@ static void changes_check(void)
         assert(laid_count == !i);
     }
     aptitude_hint = laid_count = 0;
+    SDL_FRect brass = aptitude_brass();
+    assert(brass.x >= 1 && brass.y > WORLD_PIECES_HEIGHT && brass.x + brass.w < world_sheet->w && brass.y + brass.h < world_sheet->h);
     /* If the clean sheet cannot be read again, the panels stay as they are until it can. */
     char* without = strdup(getenv("PROBE_WITHOUT"));
     setenv("PROBE_WITHOUT", "modern-ui/world-panels.png", 1);
