@@ -141,6 +141,25 @@ static void game_seam(SDL_FRect r)
     }
 }
 
+/* The line under the head of a card stands out from it: its upper edge takes the light. */
+static void game_rule(SDL_FRect r)
+{
+    const GamePiece* p = &game_pieces[PIECE_SEAM];
+    SDL_FRect src = { p->x, p->y + 1.49f, fminf(p->w, r.w * GAME_PIECE_SCALE), .02f };
+    float thick = fmaxf(1, roundf(density * .8f)) / density, top = roundf(r.y * density) / density;
+    SDL_BlendMode blend;
+    if (!game_sheet) return;
+    SDL_FRect dst = menu_pixels(r.x, top, r.x + r.w, top + 2 * thick);
+    SDL_RenderTexture(renderer, game_sheet, &src, &dst);
+    SDL_GetTextureBlendMode(game_sheet, &blend);
+    SDL_SetTextureBlendMode(game_sheet, SDL_BLENDMODE_ADD);
+    SDL_SetTextureAlphaMod(game_sheet, 160);
+    dst = menu_pixels(r.x, top, r.x + r.w, top + thick);
+    SDL_RenderTexture(renderer, game_sheet, &src, &dst);
+    SDL_SetTextureAlphaMod(game_sheet, 255);
+    SDL_SetTextureBlendMode(game_sheet, blend);
+}
+
 /* The case. Its shade falls to the lower right, away from the lamp. */
 static void game_case(SDL_FRect rect)
 {

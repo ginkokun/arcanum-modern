@@ -200,8 +200,8 @@ static void draw_binding_bar(void)
             SDL_FRect key={r.x+4,r.y+r.h-18,hotbar_offset()?21:13,15};
             if(drawing_game_window) { /* clear of the brass, and large enough for enlarged letters */
                 SDL_FRect ink=button_text_bounds(0,number);
-                key.w=fmaxf(key.w,ceilf(ink.w)+2);key.h=fmaxf(key.h,ceilf(ink.h)+3);
-                key.x=r.x+8;key.y=r.y+r.h-7-key.h;
+                key.w=fmaxf(key.w,ceilf(ink.w)+2);key.h=fmaxf(key.h,ceilf(ink.h));
+                key.x=r.x+5;key.y=r.y+r.h-4-fmaxf(0,text_scale-100)*.05f-key.h;
             }
             if(!drawing_game_window || (hk && hk->type!=HOTKEY_NONE))fill(key,(SDL_Color){17,12,8,224});
             button_label(0,number,key,true,drawing_game_window?GAME_QUIET:GOLD);
@@ -898,7 +898,7 @@ static void draw_inventory(void)
     if(party){y+=10;inventory_party_layout((SDL_FRect){x,y,w,834});}
     inventory_rect=(SDL_FRect){x,y,w,834};
     InventoryPlaces p=drawing_game_window?game_inventory_places(&inv,single,inventory_rect):inventory_places(&inv,single,inventory_rect);
-    if(drawing_game_window)game_case(inventory_rect);
+    if(drawing_game_window)game_case((SDL_FRect){x+1.7f,y,w-3.4f,830});
     else frame(inventory_rect);
     if(party)draw_inventory_party(&inv);
     binding_dock=(SDL_FRect){x+w*.28f,y+766,w*.44f,48};
