@@ -10681,9 +10681,15 @@ bool sub_42E9B0(AnimRunInfo* run_info)
         int first_step = run_info->path.curr;
         while (run_info->path.curr < run_info->path.max && combat_action_points_get() > 0) {
             rot = run_info->path.rotations[run_info->path.curr];
-            if (!location_in_dir(loc, rot, &next_loc)
-                || anim_combat_step_occupied(obj, next_loc)
-                || sub_427110(run_info, obj, loc)
+            if (!location_in_dir(loc, rot, &next_loc)) break;
+            if (anim_combat_step_occupied(obj, next_loc)) {
+                /* No progress leaves the original destination on the stack.
+                 * Do not replay a route through an occupied tile. */
+                if (run_info->path.curr == first_step)
+                    anim_interrupt(&run_info->id, PRIORITY_HIGHEST);
+                break;
+            }
+            if (sub_427110(run_info, obj, loc)
                 || !sub_430FC0(run_info)) {
                 break;
             }
@@ -11837,6 +11843,9 @@ bool sub_4305D0(AnimRunInfo* run_info)
                 sub_430490(obj, 0, 0);
                 dword_5DE6E4 = 0;
                 run_info->path.flags |= 0x01;
+                /* Returning false alone pops the step and lets its parent
+                 * request the same blocked move again without spending AP. */
+                anim_interrupt(&run_info->id, PRIORITY_HIGHEST);
                 return false;
             }
 

@@ -206,11 +206,10 @@ static SDL_FRect run_case(void){
 }
 
 int main(void){
-    /* Gauge makes the inspection exceed the space above turn controls. The
-     * actual overflow frame covers most of the old bottom-clamped quote. */
+    /* Even with turn controls the gauges must not create a floating card. */
     mouse_x=720;mouse_y=630;detail=(ModernDetails){.bar_count=1};
     target_rect=(TigRect){700,600,40,50};
-    run_case();assert(painted.h>0);
+    run_case();assert(painted.h==0);
     (void)tactical_actor;
     /* Independent review red: moving the quote above the inspection
      * must not undo the locked target protection. */
@@ -237,7 +236,7 @@ int main(void){
                             mouse_y=vertical==0?20:vertical==1?350:bottom_bar_rect(0,0,0,0).y-4;
                             target_rect=(TigRect){(int)mouse_x-20,(int)mouse_y-30,40,50};
                             quote_text_width=vertical==0?378:vertical==1?600:950;
-                            run_case();assert(last_feasible);cases++;
+                            run_case();assert(last_feasible);if(gauge)assert(painted.h==0);cases++;
                         }
                     }
                 }
@@ -248,7 +247,9 @@ int main(void){
     canvas_w=1440;reading_scale=100;locked=false;portrait=0;gamepad.active=false;mouse_x=720;mouse_y=630;quote_text_width=378;
     has_detail=false;SDL_FRect no_detail=run_case();assert(painted.h==0);
     has_detail=true;over_hud=true;SDL_FRect skipped=run_case();assert(painted.h==0&&skipped.y==no_detail.y&&skipped.x==no_detail.x);
-    portrait=2;run_case();assert(painted.h>0);portrait=0;over_hud=false;
+    portrait=2;run_case();assert(painted.h==0);
+    detail=(ModernDetails){.extra_count=1};run_case();assert(painted.h>0);
+    portrait=0;over_hud=false;
     has_detail=true;hud_hidden=true;SDL_FRect hidden=run_case();assert(painted.h==0&&hidden.y==no_detail.y&&hidden.x==no_detail.x);
     /* Target rectangles use world coordinates: non-unity viewport vectors
      * must be mapped into logical canvas space before avoidance. */

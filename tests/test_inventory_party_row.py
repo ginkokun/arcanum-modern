@@ -78,7 +78,7 @@ static void tactical_portrait(int64_t o,SDL_FRect r){assert(o && r.w>0 && r.h>0)
 static void draw_item_mark(int m,float x,float y,float s){assert(m==FIT_UNUSABLE && x>0 && y>0 && s>0);marks++;}
 static float face_mark_side(float face){assert(face>0);return face*.42f;}
 static bool button_label(int f,const char* t,SDL_FRect r,bool c,SDL_Color k){assert(f && !c && k.a && r.w>0);snprintf(beside,sizeof(beside),"%s",t);return false;}
-static void hud_panel(SDL_FRect r){assert(r.w>0 && r.h>0);}
+static void* slip_sheet;static void hud_slip(SDL_FRect r){assert(r.w>0 && r.h>0);}
 static float text_line_height(void){return 27;}
 static void hud_control_hint(const char* t,SDL_FRect r,float x,float w){assert(r.w>0 && w>0);snprintf(hint,sizeof(hint),"%s",t);hint_center=x;}
 /* The painted window: plates on pins over the case, and its own line for the tips. */

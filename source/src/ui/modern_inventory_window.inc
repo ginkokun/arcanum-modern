@@ -184,10 +184,10 @@ static void game_total(SDL_FRect bounds, SDL_FRect stat, bool on_rack, int row, 
     SDL_Color color = hover ? GAME_NAME : GAME_TEXT;
     if (button_count < MAX_BUTTONS) buttons[button_count++] = (Button) { stat, action, true };
     if (on_rack) {
-        float k = bounds.w / 620, side = 69 * k, y = bounds.y + 555 * k;
-        int font = button_text_bounds(3, value).w < 66 * k ? 3 : 2;
-        inventory_stat_icon(676 + row, (SDL_FRect) { bounds.x + (row ? 560.8f : 59.3f) * k - side / 2, y - side / 2, side, side });
-        button_label(font, value, (SDL_FRect) { bounds.x + (row ? 500.8f : 119.3f) * k - 40 * k, y - 25, 80 * k, 50 }, true, color);
+        float k = bounds.w / 620, side = 93 * k, y = bounds.y + 552 * k;
+        int font = button_text_bounds(3, value).w < 54 * k ? 3 : 2;
+        inventory_stat_icon(676 + row, (SDL_FRect) { bounds.x + (row ? 560.5f : 59.5f) * k - side / 2, y - side / 2, side, side });
+        button_label(font, value, (SDL_FRect) { bounds.x + (row ? 499 : 121) * k - 40 * k, y - 25, 80 * k, 50 }, true, color);
         return;
     }
     float end = stat.x + stat.w - 6.5f, wide = ceilf(button_text_bounds(2, value).w) + 2;

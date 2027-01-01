@@ -197,8 +197,8 @@ static void draw_inventory_party_hint(const ModernInventory* inv)
     float width = ceilf(button_text_bounds(0, text).w) + 26, height = fminf(last.h, ceilf(text_line_height()) + 16);
     if (drawing_game_window && width <= beside.w) {
         SDL_FRect tip = { beside.x, beside.y + (beside.h - height) / 2, width, height };
-        hud_panel(tip);
-        button_label(0, text, (SDL_FRect) { tip.x + 12, tip.y + 4, tip.w - 24, tip.h - 8 }, true, GOLD);
+        hud_slip(tip);
+        button_label(0, text, (SDL_FRect) { tip.x + 12, tip.y + 4, tip.w - 24, tip.h - 8 }, true, slip_sheet ? GAME_TEXT : GOLD);
     } else if (!inventory_party.names && button_text_bounds(BUTTON_FONT, text).w + 2 <= beside.w)
         button_label(BUTTON_FONT, text, beside, false, MENU_IVORY);
     else {

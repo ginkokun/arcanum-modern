@@ -3,7 +3,7 @@
  *
  * probe SCREEN...   SCREEN is WIDTHxHEIGHT:TEXT_SCALE:BUTTON_SCALE
  *
- * PROBE_WITHOUT names a picture that this installation lacks. PROBE_FRENCH is
+ * PROBE_WITHOUT names the pictures that this installation lacks. PROBE_FRENCH is
  * set for a French game. check.py adds the four probe_* calls to the drawing code.
  *
  * One line per item, in the units of the 900 lines high canvas:
@@ -67,7 +67,7 @@ SDL_Surface* SDL_LoadPNG(const char* file)
 {
     unsigned char head[24];
     const char* without = getenv("PROBE_WITHOUT");
-    if (without && !strcmp(file, without)) return NULL;
+    if (without && strstr(without, file)) return NULL;
     FILE* f = fopen(file, "rb");
     if (!f) return NULL;
     bool ok = fread(head, 1, sizeof(head), f) == sizeof(head);

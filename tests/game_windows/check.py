@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tests'))
 from menu_windows import check as menu  # noqa: E402
 
-BOARD, SHEET = 'game-board.png', 'game-pieces.png'
+BOARD, SHEET, SLIP = 'game-board.png', 'game-pieces.png', 'game-slip.png'
 # The Steam Deck with large letters as well, and a screen of 5:4.
 SCREENS = (*menu.SCREENS, '1280x800:150:150', '1280x1024:125:125')
 # The arrows of a card. A card that shows more needs none.
@@ -213,22 +213,22 @@ def main():
                 (temp / 'modern-ui' / path.name).symlink_to(path)
         menu.long_language(temp / 'modern-ui/language-packs/long')
 
-        def draw(language, screens, without):
+        def draw(language, screens, *without):
             environment = {**os.environ, 'ASAN_OPTIONS': 'detect_leaks=0', 'ARCANUM_UI_LANGUAGE': 'long' if language == 'long' else 'off',
-                           'PROBE_WITHOUT': f'modern-ui/{without}'}
+                           'PROBE_WITHOUT': ' '.join(f'modern-ui/{name}' for name in without)}
             environment.pop('PROBE_FRENCH', None)
             if language == 'French':
                 environment['PROBE_FRENCH'] = '1'
             made = subprocess.run([str(probe), *screens], cwd=temp, env=environment, capture_output=True, text=True, encoding='utf-8')
             if made.returncode:
-                raise SystemExit(f'{language}, without {without}: the probe stopped with {made.returncode}\n{made.stdout[-600:]}\n{made.stderr[-6000:]}')
+                raise SystemExit(f'{language}, without {without or "nothing"}: the probe stopped with {made.returncode}\n{made.stdout[-600:]}\n{made.stderr[-6000:]}')
             return made.stdout
 
         def run(language, screens):
-            former, painted = draw(language, screens, SHEET), draw(language, screens, '')
+            former, painted = draw(language, screens, SHEET, SLIP), draw(language, screens)
             said = []
             # Half of the pictures is as good as none.
-            if draw(language, screens[:1], BOARD) not in former:
+            if draw(language, screens[:1], BOARD, SLIP) not in former:
                 said.append(f'{language}: without {BOARD} the windows are not the former ones')
             (before, asked), (after, asked_too) = menu.windows(former), menu.windows(painted)
             said += [f'{language}: {text}' for text in {**asked, **asked_too}]

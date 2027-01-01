@@ -56,7 +56,7 @@ enum { TIG_OK, ART_DRAW_SUBMITTED, MAX_BUTTONS=10, OBJ_F_TYPE, OBJ_TYPE_WEAPON,
 static Button buttons[MAX_BUTTONS];
 static int slots[9], next, dragged, inventory_hover, button_count, values[2], labels;
 static int inventory_rack=1, ids[11], draws, failed, logs, actor_seen, kind;
-static float hover_x=-1;
+static float hover_x=-1,stat_size;
 static bool drawing_game_window;
 static int dolls, castings, game_values[2];
 static SDL_FRect game_rects[2];
@@ -66,6 +66,7 @@ static int tig_art_interface_id_create(int n,int a,int b,int c,int *id){
 }
 static int draw_art_id(int id,SDL_FRect r,bool fit){
     assert(fit && r.w>0 && r.h>0 && draws<11);
+    if(id==676 || id==677)stat_size=r.w;
     ids[draws++]=id; return failed?0:ART_DRAW_SUBMITTED;
 }
 static void modern_diagnostic_log_append(const char *file,const char *backup,const char *line){
@@ -83,8 +84,9 @@ int main(void){
     assert(draws==11 && !memcmp(ids,native,sizeof(native)));
     assert(button_count==2 && buttons[0].action==738 && buttons[1].action==739);
     assert(values[0]==11 && values[1]==12 && !logs);
-    assert(buttons[0].rect.y>360 && buttons[0].rect.y+buttons[0].rect.h<460);
+    assert(buttons[0].rect.y>360 && buttons[0].rect.y+buttons[0].rect.h<r.y+r.h);
 
+    assert(stat_size>=r.w*.14f);
     hover_x=buttons[1].rect.x;
     next=draws=button_count=labels=0;
     slots[4]=OBJ_TYPE_WEAPON;

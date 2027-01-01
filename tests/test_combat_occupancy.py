@@ -24,9 +24,17 @@ typedef struct {ObjectNode* head;} ObjectList;
 typedef struct {struct {int64_t loc;} params[1];} Goal;
 typedef struct {
     struct {int curr, max, flags; int rotations[3];} path;
+    int id;
     Goal goals[1], *cur_stack_data;
 } AnimRunInfo;
 static bool turn_based = true;
+enum { PRIORITY_HIGHEST = 7 };
+static int interrupts;
+static bool anim_interrupt(int* id,int priority) {
+    assert(*id==42 && priority==PRIORITY_HIGHEST);
+    interrupts++;
+    return true;
+}
 static int ap, locks, reports, resets, dword_5DE6E4;
 static int64_t position, occupied;
 static ObjectNode blocker = {2, NULL}, corpse = {3, NULL}, self = {1, &corpse};
@@ -60,17 +68,22 @@ static bool advance(AnimRunInfo* run_info, bool instant) {
     return true;
 }
 int main(void) {
-    AnimRunInfo run={.path={.max=3,.rotations={1,1,1}}};
+    AnimRunInfo run={.id=42,.path={.max=3,.rotations={1,1,1}}};
     run.cur_stack_data=run.goals;
     position=10;occupied=11;ap=3;
     assert(!advance(&run,true) && position==10 && ap==3 && !run.path.curr && reports==1);
+    assert(interrupts==1);
     occupied=13;
     assert(!advance(&run,true) && position==12 && ap==1 && run.path.curr==2 && reports==2);
+    assert(interrupts==1); /* Valid fast prefix has already set the goal to our position. */
+    assert(run.goals[0].params[0].loc==12);
     assert(!advance(&run,false) && position==12 && resets==1 && reports==3 && run.path.flags==1);
+    assert(interrupts==2 && ap==1);
     occupied=14;
     assert(advance(&run,false) && position==13 && reports==3);
     turn_based=false;
     assert(advance(&run,false) && position==14 && reports==3 && !locks);
+    assert(interrupts==2);
     puts("PASS: blocked first and later steps, AP, animated and fast movement, bodies and real time");
 }
 '''
