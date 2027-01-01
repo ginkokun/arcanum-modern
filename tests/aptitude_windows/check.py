@@ -28,6 +28,9 @@ SIDES = 'technology', 'magick'
 PICTURES = [f'aptitude-{side}-{name}.png' for side in SIDES for name in ('hero', 'board', 'sheet', 'windows')]
 # The plain pictures that a side has copies of. A copy has no name.
 WORN = tuple(f'/game-{name}.png' for name in ('board', 'pieces', 'hero', 'fittings', 'papers', 'slip'))
+CORNERS = tuple(f'/aptitude-{side}-sheet.png' for side in SIDES)
+# How far the soft shade of a corner reaches out of its case, and the picture into it.
+OUT, DEEP = 12, 46
 MORE = {
     'modern_aptitude.inc': look.HOOKS['modern_aptitude.inc'][:2],
     'modern_aptitude_windows.inc': (
@@ -73,20 +76,39 @@ def corners():
                 yield f'{side}: corner {name} reaches {out:.1f} beyond the steel corner of the case'
 
 
+def strays(worn):
+    """New corners and their light that lie elsewhere than in the corners of a large case."""
+    case = None
+    for line in worn.splitlines():
+        kind, *values = line.split('\t')
+        if kind in 'WL':
+            case = tuple(map(float, values[:4])) if kind == 'L' else None
+        elif kind == 'D' and values[4].endswith(CORNERS):
+            x, y, w, h = map(float, values[:4])
+            far = [min(start - at, at + size - end) for at, size, start, end in ((x, w, case[0], case[0] + case[2]), (y, h, case[1], case[1] + case[3]))] if case else [0]
+            deep = [min(at + size - start, end - at) for at, size, start, end in ((x, w, case[0], case[0] + case[2]), (y, h, case[1], case[1] + case[3]))] if case else [99]
+            if max(far) > OUT or max(deep) > DEEP:
+                yield line
+
+
 def alike(plain, worn):
-    """What differs between two outputs beside the wood and the metal. Corners are for large cases alone."""
+    """What differs between two outputs beside the wood, the metal and the corners."""
     def kept(output):
-        return [line for line in output.splitlines() if line[:2] != 'L\t' and not (line[:2] == 'D\t' and line.endswith(WORN))]
+        return [line for line in output.splitlines() if line[:2] != 'L\t' and not (line[:2] == 'D\t' and line.endswith((*WORN, *CORNERS)))]
     window, here, notes = '', set(plain.splitlines()), 0
     for line in worn.splitlines():
         window = line if line[:2] == 'W\t' else window
         if line[:2] == 'D\t' and line.endswith(WORN):
-            # The notes on a map keep their look.
-            if not window.startswith('W\tmap') or line not in here or max(map(float, line.split('\t')[3:5])) > 40:
+            # The notes on a map keep their look, also under the window of a note.
+            if not window.startswith(('W\tmap', 'W\tnote')) or line not in here or max(map(float, line.split('\t')[3:5])) > 40:
                 return f'{window}: draws the plain {line}'
             notes += 1
     if 'W\tmap-town\t' in worn and not notes:
         return 'the notes on a map have another look'
+    for line in strays(worn):
+        return f'a corner lies astray: {line}'
+    if worn.count('L\t') * 4 > sum(line.endswith(CORNERS) for line in worn.splitlines()):
+        return 'a large case lacks a corner'
     one, other = kept(plain), kept(worn)
     for a, b in zip(one, other):
         window = a if a[:2] == 'W\t' else window
