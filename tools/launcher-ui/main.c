@@ -594,6 +594,8 @@ static void read_state(const char* path)
     static bool introduced;
     if (extra.questions && !introduced) {
         introduced = true;
+        // A launcher knows the levels up to its own.
+        action("window:1");
         action("window:2");
     }
     SDL_free(parsed);
