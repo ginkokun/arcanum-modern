@@ -178,8 +178,9 @@ def misplaced(before, window):
             if depth > 1 and (first not in former or second not in former or menu.overlap(former[first], former[second]) <= 1):
                 yield f'{first} and {second} overlap by {depth:.1f}'
     if window.name in COVERED:
-        # Only the question how many has the tips over its veil.
-        if window.name != 'trade-quantity' and window.texts[-1][1] in BACK:
+        # Only the question how many has the tips over its veil. Those over the window are in nobody's way.
+        rect, text = window.texts[-1]
+        if window.name != 'trade-quantity' and text in BACK and rect[1] > window.canvas[3] / 2:
             yield 'has its tips over what covers the window'
         return
     texts = [(rect, text) for rect, text in window.texts if rect[2] > 1 and text.strip()]

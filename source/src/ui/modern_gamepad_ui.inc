@@ -1409,8 +1409,8 @@ static void game_focus(SDL_FRect r, SDL_FRect cell)
     if (cell.w < r.w - 2 || cell.h < r.h - 2) fill(cell, (SDL_Color) { 255, 214, 140, 52 });
     SDL_FRect line = menu_pixels(r.x - 1, r.y - 1, r.x + r.w + 1, r.y + r.h + 1);
     for (int i = 0; i < 2 || i < roundf(2 * density); i++) {
-        float in = i / density;
-        outline((SDL_FRect) { line.x + in, line.y + in, line.w - 2 * in, line.h - 2 * in }, (SDL_Color) { 255, 212, 128, 255 });
+        float step = i / density;
+        outline((SDL_FRect) { line.x + step, line.y + step, line.w - 2 * step, line.h - 2 * step }, (SDL_Color) { 255, 212, 128, 255 });
     }
 }
 

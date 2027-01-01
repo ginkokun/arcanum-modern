@@ -41,7 +41,7 @@ static const SDL_Color MUTED={1,0,0,255},MENU_IVORY={2,0,0,255},UI_RED={3,0,0,25
 static void* hud_atlas;
 static SDL_FRect inventory_rect;
 static float mouse_x,mouse_y,canvas_w=1600,glyph=10;
-static int party_count,inv_mode,ui_mode,panel=2,name_length=8,marks,bars;
+static int party_count,inv_mode,ui_mode,panel=2,name_length=8,marks,bars,text_scale=100;
 static int64_t shown=1,held,heavy,given_to,switched_to;
 static bool main_menu,combat,binding_pressed,binding_moved,captured;
 static struct {int type;} binding_drag;
@@ -184,9 +184,10 @@ int main(void)
         assert(plates==inventory_party.count && chosen==1 && pins>=plates && pins<=2*plates && !clipped);
         drawing_game_window=false;
     }
-    /* The tips leave the row when the window has a line for them. */
+    /* The tips leave the row when the window has a line for them, and nothing lies on it. */
     tips=580;layout(3,1172,12);assert(!inventory_party.names);
     tips_fit=true;layout(3,1172,12);assert(inventory_party.names);
+    game_tips_over=true;layout(3,1172,12);assert(!inventory_party.names);game_tips_over=false;
     game_sheet=NULL;layout(3,1172,12);assert(!inventory_party.names);
     puts("PASS: party row layout, dragging, switching, refusals, names and shared inventories");
 }
