@@ -868,7 +868,7 @@ echo 'fixture helper log'
     }
 
     /// Runs what follows the start beside the test, and ends it also when the test fails.
-    fn after_the_start(app: &Arc<App>, test: impl FnOnce()) {
+    pub fn after_the_start(app: &Arc<App>, test: impl FnOnce()) {
         struct Stop<'a>(&'a App);
         impl Drop for Stop<'_> {
             fn drop(&mut self) {
@@ -882,7 +882,7 @@ echo 'fixture helper log'
         });
     }
 
-    fn wait(app: &App, what: &str, done: impl Fn(&View) -> bool) {
+    pub fn wait(app: &App, what: &str, done: impl Fn(&View) -> bool) {
         let start = Instant::now();
         while !done(&app.snapshot()) {
             assert!(start.elapsed() < Duration::from_secs(8), "{what}: {:?}", app.snapshot());
