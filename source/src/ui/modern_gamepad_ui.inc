@@ -324,7 +324,9 @@ static void pad_sheet_adjust(int dx)
 static void pad_move_focus(int dx,int dy)
 {
     SDL_FRect rects[PAD_FOCUS_CAPACITY];
-    for(int i=0;i<pad_focus_count;i++)rects[i]=pad_focus_nodes[i].rect;
+    const bool sheet=pad_sheet() && game_hero_sheet && !portrait_editor.active;
+    for(int i=0;i<pad_focus_count;i++)
+        rects[i]=sheet?sheet_former_place(pad_focus_nodes[i].action,pad_focus_nodes[i].rect):pad_focus_nodes[i].rect;
     int action=pad_focus_index>=0?pad_focus_nodes[pad_focus_index].action:-1,desired=-1;
     int before=pad_focus_index;
     int pair=pad_sheet()?-1:pad_value_pair(action);
@@ -1391,6 +1393,43 @@ static float pad_work_tips(SDL_FRect r, bool draw)
     return fmaxf(width, pad_work_tip(true, (SDL_FRect) { r.x, r.y + r.h - line, r.w, line }, draw));
 }
 
+static const char* pad_sheet_hint(void)
+{
+    return pad_action_available(2420)
+        ? tr("LT + gauche (-) / droite (+) · LB/RB (perso) · RT (zone)", "LT + left (-) / right (+) · LB/RB (member) · RT (section)")
+        : tr("LT + gauche (-) / droite (+) · LB/RB (zone)", "LT + left (-) / right (+) · LB/RB (section)");
+}
+
+/* The tips of the character sheet, in the letters that sheet_tips_place() left them. */
+static float pad_sheet_tips(SDL_FRect r, bool draw)
+{
+    const SDL_GamepadButton none = SDL_GAMEPAD_BUTTON_INVALID, glyphs[] = { modern_pad_confirm(&gamepad), modern_pad_back(&gamepad), none, none, none };
+    const char *labels[] = { tr("Valider", "Confirm"), tr("Retour", "Back"), NULL, NULL, NULL }, *parts[3];
+    const bool hints[] = { false, false, true, true, true };
+    char former[512];
+    pad_format_prompt(former, sizeof(former), pad_sheet_hint());
+    const int count = pad_tip_parts(former, parts, 3);
+    for (int i = 0; i < count; i++) labels[2 + i] = parts[i];
+    return pad_tips_line(glyphs, labels, hints, 2 + count, r, draw);
+}
+
+/* Over the window, or under it. Enlarged letters give way, but not below 100 %, and the hints first. */
+static void sheet_tips_place(SDL_FRect box, bool above)
+{
+    work_tips = work_tips_back = (SDL_FRect) { 0 };
+    if (!gamepad.active || !gamepad.enabled || !gamepad.device) return;
+    const float height = game_tips_height(), low = box.y + box.h;
+    game_tips_letters[0] = game_tips_letters[1] = 1;
+    float width = pad_sheet_tips(work_tips, false);
+    for (int i = 1; i >= 0 && width > canvas_w - 24 && text_scale > 100; i--) {
+        game_tips_letters[i] = 0;
+        const float others = pad_sheet_tips(work_tips, false);
+        game_tips_letters[i] = width > others ? SDL_clamp((canvas_w - 24 - others) / (width - others), 100.f / text_scale, 1) : 1;
+        width = pad_sheet_tips(work_tips, false);
+    }
+    work_tips = (SDL_FRect) { floorf(fmaxf(12, (canvas_w - width) / 2)), floorf(above ? (box.y - height) / 2 : low + (canvas_h - low - height) / 2), width, height };
+}
+
 static float game_tips_height(void)
 {
     return fmaxf(28, ceilf(fonts[0].size * 1.35f));
@@ -1519,6 +1558,11 @@ static void pad_draw(void)
         pad_draw_silhouette(pad_target,target,sx,sy,combat?(SDL_Color){228,32,24,255}:GOLD);
     } else if(!modal)pad_draw_interaction();
     if(hud_hidden && !modal)return;
+    if (pad_sheet() && game_hero_sheet && drawing_game_window) {
+        fill((SDL_FRect) { work_tips.x - 8, work_tips.y - 2, work_tips.w + 16, work_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
+        pad_sheet_tips(work_tips, true);
+        return;
+    }
     if (work_window_shown() || work_quantity_shown()) {
         if (drawing_game_window && work_tips.w > 0) {
             if (work_tips_above) fill((SDL_FRect) { work_tips.x - 8, work_tips.y - 2, work_tips.w + 16, work_tips.h + 4 }, (SDL_Color) { 12, 9, 7, 220 });
@@ -1577,10 +1621,7 @@ static void pad_draw(void)
         button_label(0,tr("Cible suivante","Next target"),(SDL_FRect){first+686,y+2,286,36},true,GOLD);
     }
     if(pad_sheet()) {
-        pad_hint(0,pad_action_available(2420)
-            ?tr("LT + gauche (-) / droite (+) · LB/RB (perso) · RT (zone)","LT + left (-) / right (+) · LB/RB (member) · RT (section)")
-            :tr("LT + gauche (-) / droite (+) · LB/RB (zone)","LT + left (-) / right (+) · LB/RB (section)"),
-            (SDL_FRect){x+365,y+2,width-373,36},true,MUTED);
+        pad_hint(0,pad_sheet_hint(),(SDL_FRect){x+365,y+2,width-373,36},true,MUTED);
     } else if(pad_options()) {
         pad_hint(0,tr("Haut/bas : ligne · Gauche/droite : régler · LB/RB : onglets","Up/down: row · Left/right: adjust · LB/RB: tabs"),
             (SDL_FRect){x+365,y+2,width-373,36},true,MUTED);

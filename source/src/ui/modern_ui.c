@@ -2346,7 +2346,8 @@ static HdPortrait* hd_portrait(int number)
     return oldest;
 }
 
-static bool draw_portrait(int number,SDL_FRect rect)
+/* The face alone: what lies around it is drawn before. */
+static bool draw_portrait_picture(int number,SDL_FRect rect)
 {
     hd_portraits_refresh();
     HdPortrait* hd = modern_media_enabled() ? hd_portrait(number) : NULL;
@@ -2364,13 +2365,18 @@ static bool draw_portrait(int number,SDL_FRect rect)
             tig_video_buffer_destroy(buffer);
         }
     }
+    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
+    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
+    return (hd && hd->texture) || portrait_texture;
+}
+
+static bool draw_portrait(int number,SDL_FRect rect)
+{
     if (drawing_game_window) game_piece(PIECE_FACE, rect);
     else {fill(rect,(SDL_Color){17,12,9,255});outline(rect,GOLD);}
     float inset = drawing_game_window ? 3 : 5;
     rect.x+=inset;rect.y+=inset;rect.w-=2*inset;rect.h-=2*inset;
-    if (hd && hd->texture) fitted_texture(hd->texture, hd->width, hd->height, rect);
-    else fitted_texture(portrait_texture, portrait_width, portrait_height, rect);
-    return (hd && hd->texture) || portrait_texture;
+    return draw_portrait_picture(number,rect);
 }
 
 /* Wrap at Unicode character boundaries, preserving text and explicit newlines.
