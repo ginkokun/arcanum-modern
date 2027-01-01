@@ -1257,7 +1257,12 @@ static float pad_inventory_tips(float right,float y,bool draw)
 static SDL_FRect game_tips;
 static bool game_tips_over; /* something lies on that wood, so they stand over the window */
 static float game_tips_letters[2] = { 1, 1 }; /* the share of their size that enlarged letters keep: names, hints */
-enum { PAD_TIP = 28 }; /* the height of a sign */
+
+/* The height of a sign. It grows with the letters beside it, as in any other text, and gives way with them. */
+static float pad_tip_sign(void)
+{
+    return fmaxf(28, fonts[0].size * 1.12f * game_tips_letters[1]);
+}
 
 /* Cuts "Assign quick slot · LB/RB: scroll" at its dots. */
 static int pad_tip_parts(char* text, const char** parts, int room)
@@ -1277,14 +1282,14 @@ static int pad_tip_parts(char* text, const char** parts, int room)
 /* One tip. The signs of buttons in it are as tall as the one before it, and on the same line. */
 static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
 {
-    float x = r.x;
+    float x = r.x, height = pad_tip_sign();
     while (*text) {
         const char* sign = strstr(text, "\xee\x80"); /* pad_mark_text() */
         float width;
         if (sign == text) {
             int mark = (Uint8)text[2] - 0x80;
-            width = PAD_TIP * pad_mark_aspect(mark);
-            if (draw) pad_mark_draw(mark, (SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, width, PAD_TIP }, GOLD);
+            width = height * pad_mark_aspect(mark);
+            if (draw) pad_mark_draw(mark, (SDL_FRect) { x, r.y + (r.h - height) / 2, width, height }, GOLD);
             text += 3;
         } else {
             char part[512];
@@ -1303,11 +1308,11 @@ static float pad_tip(const char* text, SDL_FRect r, float letters, bool draw)
  * and may be missing. Returns the width of the line. */
 static float pad_tips_line(const SDL_GamepadButton* glyphs, const char* const* labels, const bool* hints, int count, SDL_FRect r, bool draw)
 {
-    float x = r.x, gap = 24 * game_tips_letters[1]; /* the gaps give way with the hints */
+    float x = r.x, gap = 24 * game_tips_letters[1], sign = pad_tip_sign(); /* the gaps give way with the hints */
     for (int i = 0; i < count; i++) {
         if (glyphs[i] != SDL_GAMEPAD_BUTTON_INVALID) {
-            if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - PAD_TIP) / 2, PAD_TIP, PAD_TIP }, glyphs[i]);
-            x += PAD_TIP + 6;
+            if (draw) pad_glyph((SDL_FRect) { x, r.y + (r.h - sign) / 2, sign, sign }, glyphs[i]);
+            x += sign + 6;
         }
         x += pad_tip(labels[i], (SDL_FRect) { x, r.y, 0, r.h }, game_tips_letters[hints && hints[i] ? 1 : 0], draw) + gap;
     }
@@ -1345,7 +1350,7 @@ static float pad_game_tips(const ModernInventory* inv, SDL_FRect r, bool draw)
 
 static float game_tips_height(void)
 {
-    return fmaxf(PAD_TIP, ceilf(fonts[0].size * 1.35f));
+    return fmaxf(28, ceilf(fonts[0].size * 1.35f));
 }
 
 /* Whether the tips fit on this wood, clear of what is over and under it, and two lines

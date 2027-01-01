@@ -54,6 +54,9 @@ HOOKS = {
         within('static void draw_item_mark(ItemFitMark mark,float x,float y,float size)\n{\n',
                "    if(mark)probe_face((SDL_FRect){x,y,size,size},'M');\n"),),
     # The glass of the lens as well: 88 of the 800 units of this place.
+    # Every sign of a button is a kind of its own: the two looks do not show the same number of them.
+    'modern_pad_icons.inc': (
+        within('static void pad_mark_draw(int mark, SDL_FRect rect, SDL_Color tint)\n{\n', "    probe_face(rect, (char)('a' + mark));\n"),),
     'modern_sheet.inc': (
         within('static bool sheet_draw_lens(int64_t obj,SDL_FRect board)\n{\n', "    probe_face((SDL_FRect){board.x,board.y,board.w*.11f,board.w*.11f},'O');\n"),),
     'modern_panels.inc': (
@@ -134,6 +137,10 @@ def lost(before, after):
         for old_size, new_size in zip(*sizes):
             if new_size < old_size - .6:
                 yield f'has a smaller {name}: {old_size:.1f} became {new_size:.1f}'
+    marks = [{kind: min(min(rect[2:]) for rect, found in window.faces if found == kind) for _, kind in window.faces if kind.islower()} for window in (before, after)]
+    for kind, size in marks[0].items():
+        if marks[1].get(kind, size) < size - .6:
+            yield f'has a smaller sign of button {ord(kind) - ord("a")}: {size:.1f} became {marks[1][kind]:.1f}'
     # The same words in letters no smaller than before, unless they were cut there.
     cut = '\n'.join(shortened)
     heights = [{text: max(r[3] for r, t in window.texts if t == text) for _, text in window.texts} for window in (before, after)]
