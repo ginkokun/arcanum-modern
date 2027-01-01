@@ -242,6 +242,23 @@ A line over a head lies on a flat plate of its own, drawn by modern_speech.inc: 
 
 A lit sign breathes slowly between 86% and 100% of its brightness. The sand glass has a picture for every four minutes of the hour, and two grains fall by the clock of the game. Five small bubbles rise through each flask in about half a minute. All of them stand still while a window is open. No motion delays a command.
 
+### Magick and technology
+
+The finish of the bottom panel, the top panel and the plates follows what the hero has learned, from −100, all technology, to 100, all magick: 50 points for every point of magick less 55 for every point of technology, divided by ten. The ground, the hour and spells do not count, or the panels would flicker on the road. From −10 to 10 the panels are as above. Beyond that wood and metal change with every point, and at 15, 30, 45, 60 and 75 something is added.
+
+| From | Technology | Magick |
+| --- | --- | --- |
+| 11 | Copper and lighter brass, warm walnut | Old silver, dark violet wood |
+| 15 | Lamps in the holders | Floating stones, held by thorns |
+| 30 | A slot with turning wheels; copper rivets along the top panel | Three signs of the colleges, cut into the wood; vines with a little light, cut into the steel of the top panel |
+| 45 | Two gauges: health at the left, fatigue at the right. The needle stands at the right when the flask is full and trembles in the red when it is nearly empty | Two balls: bright over a full flask, nearly black over an empty one |
+| 60 | Copper pipes along the boards, to the lamp and the gauge; nuts at the corners of the top panel | Roots, and light that runs along them; six small balls in the top panel |
+| 75 | Copper rivets around the window in the middle | Nothing new: what glows only goes on growing brighter up to 100 |
+
+Whatever belongs to the panels only changes its wood and metal with them: the plates of the party, the small keys, and in a fight the order, the keys on their rail, the points of action, the log, the board of the maintained spells, the two boards of a conversation with their straps, and the frame and troughs of whoever lies under the pointer. What tells a state keeps its colour: the red of what is chosen, the gold around those who may act and around the key that ends the turn, the points themselves. Hints and menus that pop up keep their brass. The lower roots and pipes stay clear of the frame that a fight brings for its two keys.
+
+Only the look changes. Keys, figures, letters, flasks and icons stay as they are. Light falls on the panel and softly on the round faces with their signs, never on a letter or an item. A lamp lights only what is there at the step the hero has reached. What stands still is laid on the sheet once, when the points change, and again when the graphics card has lost it; only what moves is drawn in each frame. The signs are taken from the icons of the installed game. Without one of the pictures of a side its panels stay plain. tests/aptitude_look compares everything that can be pressed or read.
+
 ### Missing pictures
 
 Without world-panels.png, or without the pictures of the game windows, the former panels are drawn. Without game-slip.png alone the hints, the tracked quest, the maintained spells of a fight, the price of an order, the orders of a companion and the lessons are the former ones, only that the hint of the clock is drawn over the quest. tests/world_panels compares both looks in twenty-seven situations, at several sizes of screen and letters and in three languages. It fails when a control or a figure is missing or smaller, when a control answers in another place than before and is not on the short list of those that moved on purpose, when a hint lacks a word, when its words leave the slip, when it stands apart from its control or touches the words of the quest, when two panels overlap, when something is not drawn where it is clicked, when anything moves under the pointer, and when the painted hour is not that of the clock.
@@ -350,12 +367,16 @@ Separate the artwork from the information that changes during play. Paint socket
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2152 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
 | world-panels.png | 2048 × 1932 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
+| aptitude-technology-still.png, aptitude-magick-still.png | 2048 × 2136, 2048 × 2068 | The panels in the wood and metal of a side, and the fittings of its steps. |
+| aptitude-technology-live.png, aptitude-magick-live.png | 2048 × 1012, 2048 × 1368 | What moves on them, and the light of each step. |
 
 The menu pictures are calculated by tools/menu-scene from menu-background.png, main-menu.png and single-player.png. tools/menu-windows builds the wide boards, the plaques, the divider and the logo from the same paintings. A replacement may have any resolution with the same proportions, except menu-plaques.png and menu-divider.png, which are measured in pixels.
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
 tools/world-panels models the panels over the world with the same materials and light, and writes modern_world_pieces.inc. The picture takes 16 MB of texture memory and replaces top-bar.png and bottom-bar.png, which take 4 MB and are then not loaded.
+
+tools/aptitude-look draws the panels of tools/world-panels once more in the materials of magick and of technology, adds the fittings, and writes modern_aptitude_pieces.inc. It has to run again after every change of a panel. The sheet of what moves takes 8 to 11 MB of texture memory while the hero leans to its side.
 
 The pictures of the moving death screen are calculated by tools/death-scene from death-background.png. A replacement must keep their sizes; the engine shows death-background.png if one of them is missing or does not fit, and with the software renderer. A replaced death-background.png is therefore seen only without the four, or after calculating them again, which works only for a retouched version of the same painting.
 
