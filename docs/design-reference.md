@@ -516,7 +516,7 @@ Separate the artwork from the information that changes during play. Paint socket
 | menu-logo.png | 440 × 172 | The name of the game, lifted off the main menu. |
 | game-board.png | 1856 × 996 | The case of a game window, 1.2 pixels to a unit. |
 | game-pieces.png | 2048 × 2112 | Everything that lies on it, 1.5 pixels to a unit, each piece with its shade. |
-| world-panels.png | 2048 × 1932 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
+| world-panels.png | 2048 × 2472 | The panels over the world and everything on them, 2 pixels to a unit; only the case of the log has 1.2. |
 | game-fittings.png | 2048 × 1340 | What the inventory does not need: for spells, skills, schematics, sleep, fate, amounts and maps, on the same scale. |
 | game-hero.png | 2048 × 1920 | The character sheet: lens, dials, plates, keys, tubes and wheels, 2.32 pixels to a unit of the sheet of 800 × 400. |
 | game-book.png | 128 × 752 | The ribbon and the marks of the log book. |
@@ -533,7 +533,7 @@ The menu pictures are calculated by tools/menu-scene from menu-background.png, m
 
 tools/game-windows models the case and its pieces and lights them. It also writes modern_game_pieces.inc, the places on the sheet, so the two always change together. The pictures take 25 MB of texture memory.
 
-tools/world-panels models the panels over the world with the same materials and light, and writes modern_world_pieces.inc. The picture takes 16 MB of texture memory and replaces top-bar.png and bottom-bar.png, which take 4 MB and are then not loaded.
+tools/world-panels models the panels over the world with the same materials and light, and writes modern_world_pieces.inc. The picture takes 20 MB of texture memory and replaces top-bar.png and bottom-bar.png, which take 4 MB and are then not loaded.
 
 tools/game-fittings makes game-fittings.png and modern_game_fittings.inc with the same materials and light. This sheet takes another 11 MB.
 

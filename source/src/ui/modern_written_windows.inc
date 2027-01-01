@@ -182,7 +182,7 @@ static void draw_newspaper(SDL_FRect pad)
     const float head = written_masthead(paper, text, false);
     text.y = paper.y + head;
     text.h = paper.h - head - 17;
-    WrittenStyle style = { .font = 1, .line = text_line_height(), .ink = INK, .title = { 104, 54, 20, 255 }, .page = (int)(text.h / text_line_height()) };
+    WrittenStyle style = { .font = 1, .line = text_line_height(), .ink = INK, .title = { 104, 54, 20, 255 }, .page = SDL_max(1, (int)(text.h / text_line_height())) };
     SDL_FRect column = { text.x, text.y, (text.w - 88) / 3, text.h };
     const SDL_FRect flow = { 0, 0, column.w, 0 };
     const int rows = style.page, most = written_document_page(flow, 0, &style, NULL);
@@ -276,7 +276,7 @@ static void draw_book(SDL_FRect book)
 {
     const float cover = 17.5f, width = fminf(1280, canvas_w - 80) / 2 - 80, room = book.w / 2 - cover - width;
     const float bottom = book.y + book.h - 20;
-    const WrittenStyle style = { .font = 1, .line = text_line_height(), .ink = INK, .title = INK, .ornament = true, .page = (int)((book.h - 85) / text_line_height()) };
+    const WrittenStyle style = { .font = 1, .line = text_line_height(), .ink = INK, .title = INK, .ornament = true, .page = SDL_max(1, (int)((book.h - 85) / text_line_height())) };
     SDL_FRect page = { book.x + cover + room * .556f, book.y + 30, width, book.h - 85 };
     const int rows = style.page;
     char number[24];
